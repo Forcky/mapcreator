@@ -62,6 +62,12 @@
           <label class="radio"><input type="radio" name="layouts" value="reverse"> Finish to start only</label>
         </fieldset>
 
+        <fieldset>
+          <legend>Traffic lights</legend>
+          <label class="radio"><input type="radio" name="signals" value="flashing" checked> Flashing amber, as on a closed road</label>
+          <label class="radio"><input type="radio" name="signals" value="cycling"> Cycling: green, amber, red (AI cars don't stop)</label>
+        </fieldset>
+
         <label for="track-name" class="field-label">Track name <span class="optional">(optional)</span></label>
         <input type="text" id="track-name" class="text-input" maxlength="60" autocomplete="off" spellcheck="false" aria-describedby="track-id-hint">
         <p id="track-id-hint" class="hint">Folder name in Assetto Corsa: <code id="track-id"></code></p>

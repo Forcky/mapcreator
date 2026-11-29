@@ -49,6 +49,12 @@ class Kerbs(StrEnum):
     NONE = "none"  # none anywhere: every road is built as it was before kerbs, for a comparison build
 
 
+class Signals(StrEnum):
+    """What the traffic signals show (`core.signals`)."""
+    FLASHING = "flashing"  # out of normal service, as on a closed road: every amber flashing at 1 Hz
+    CYCLING = "cycling"  # in service: each junction's two phase groups take turns (a track script); AI cars run reds
+
+
 class Waypoint(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -85,6 +91,8 @@ class Job(BaseModel):
     junctions: Junctions = Junctions.CLOSED
     # Kerbs and footpaths on town roads (`core.kerbs`): "none" builds every road as before them.
     kerbs: Kerbs = Kerbs.AUTO
+    # Traffic signals (`core.signals`): flashing amber (a closed road), or "cycling" through green, amber and red.
+    signals: Signals = Signals.FLASHING
 
     @field_validator("waypoints")
     @classmethod
