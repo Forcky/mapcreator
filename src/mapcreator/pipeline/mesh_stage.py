@@ -97,17 +97,29 @@ def _water(c, rb, dem, settings: Settings, region, extra=None) -> list[water_cor
         return []
 
 
-def _ground(region, c, settings: Settings):
+def _ground(region, c, settings: Settings, dem=None):
     """The region's ground classes over the terrain corridor (`core.grass.GroundMap`), or None: without a map
-    for the region, or if it can't be read (the ground is then one material, as before)."""
+    for the region, or if it can't be read (the ground is then one material, as before). `dem`: its heights, for
+    the mainland's alpine rule, and whether it's fine enough for cut batters (`cut_batters`)."""
     if region.grass is None:
         return None, "none"
     try:
-        gmap = region.grass(c["xy"], TERRAIN_CORRIDOR_M + 10, settings)
+        gmap = region.grass(c["xy"], TERRAIN_CORRIDOR_M + 10, settings,
+                            elevation=dem.sample if dem is not None else None)
     except Exception as e:  # noqa: BLE001 - the ground's classes are scenery, not the road
         log.warning("ground classes unavailable (%s: %s); one terrain material", type(e).__name__, e)
         return None, "unavailable"
-    return (gmap, "ok") if gmap is not None and len(gmap) else (None, "empty")
+    if gmap is None:
+        return None, "none"  # no mirror configured
+    return (gmap, "ok") if len(gmap) else (None, "empty")
+
+
+def cut_batters(dem) -> bool:
+    """Whether the cut batter rule (`classmap.cut_batters`) runs on this DEM: on a fine one (Tasmania's 2 m, GA's 5 m,
+    a state DEM), not on DEM-S, whose 30 m cells smooth a cutting away and show natural hillsides as steep instead
+    (MAINLAND_GRASS research: Cunninghams Gap's rainforest escarpment). The national fallback says which it chose
+    (`NationalElevation.use_fine`)."""
+    return bool(getattr(dem, "use_fine", True))
 
 
 def _ground_shares(meshes, frame: LocalFrame, centre_xy: np.ndarray) -> dict:
@@ -130,6 +142,16 @@ def _ground_shares(meshes, frame: LocalFrame, centre_xy: np.ndarray) -> dict:
             shares[m.material] = shares.get(m.material, 0.0) + float(a_m) / float(weight.sum())
         out[key] = {name: round(v, 4) for name, v in sorted(shares.items(), key=lambda kv: -kv[1])}
     return out
+
+
+def _cut_area(meshes) -> float:
+    """The cut batters' area on the slope (m^2): the terrain's triangles of the cut material."""
+    total = 0.0
+    for m in meshes:
+        if m.material == grass.CUT_MATERIAL and len(m.triangles):
+            p = np.asarray(m.positions, dtype=float)[m.triangles]
+            total += float(np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1).sum() / 2)
+    return round(total, 1)
 
 
 def built_stubs(work: WorkDir, job: Job) -> list[dict]:
@@ -323,7 +345,8 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         meshes += mesh.terrain_meshes(rb, TERRAIN_CORRIDOR_M, ground, frame, extra=extra)
     else:
         meshes += mesh.terrain_meshes(rb, TERRAIN_CORRIDOR_M, ground, frame, ground=gmap.materials,
-                                      classes=grass.MESHES, fold_skirt=True, extra=extra, cut=grass.CUT_MATERIAL)
+                                      classes=grass.MESHES, fold_skirt=True, extra=extra,
+                                      cut=grass.CUT_MATERIAL if getattr(gmap, "cuts", True) else None)
     meshes += water_core.meshes(water, frame)
     if decks:
         deck_meshes, decks.stats = decks.meshes(rb, frame, ground, cut=cut)
@@ -453,7 +476,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     dem.load_corridor(c["xy"], profile_stage.CORRIDOR_M)
 
     frame = frame_for(c["xy"], c["z"])
-    gmap, ground_note = _ground(region, c, settings)
+    gmap, ground_note = _ground(region, c, settings, dem)
+    if gmap is not None:
+        gmap.cuts = cut_batters(dem)
     out = work.stage(STAGE)
     found = route_stage.junctions(work, job)
     # Side roads' stubs (`core.stubs`): the road's skirt is held short of them, its verge and skirt cut across their
@@ -718,6 +743,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, KERBS, {"version": kerbs_core.FORMAT_VERSION, **kerb_stats,
                                        "crossings": kerb.records})
     used = {m.material for m in meshes}
+    look = gmap.look if gmap is not None else grass.TASMANIA
     scene = Scene(
         frame=frame,
         meshes=meshes,
@@ -734,8 +760,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             # The bridges over the route: their concrete and its darker underside (`core.crossing_roads`).
             **{name: Material(name, texture=crossing_roads.CONCRETE_TEXTURE, properties=props)
                for name, props in crossing_roads.KN5_PROPERTIES.items() if name in used},
-            # The terrain's materials: `terrain` alone, or with a vegetation map those of its ground classes.
-            **{c.material: Material(c.material, texture=c.texture) for c in grass.CLASSES if c.material in used},
+            # The terrain's materials: `terrain` alone, or with a vegetation map those of its ground classes, each
+            # with its look's texture (the arid look's cut batters are red, `grass.ARID`).
+            **{c.material: Material(c.material, texture=look.texture(c)) for c in grass.CLASSES if c.material in used},
             "rail": Material("rail", texture="steel"),
             # The footbridges' and rail bridges' ballast and the paths' surfaces (`core.rail_and_paths`); their
             # concrete is the crossing roads' bridges' (above), and their steel the guard rails'.
@@ -764,6 +791,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     ground_summary = {"source": " + ".join(a.dataset for a in gmap.attributions) if gmap is not None else ground_note}
     if gmap is not None:
         ground_summary |= {"areas": len(gmap), **_ground_shares(meshes, frame, c["xy"])}
+        if look is not grass.TASMANIA:  # the mainland's (`core.landcover`): which look, and why
+            ground_summary |= {"look": look.key, "arid_share": round(float(getattr(gmap, "arid_share", 0.0)), 3),
+                               "cut_batters": bool(gmap.cuts), "cut_m2": _cut_area(meshes),
+                               **({"missing": list(gmap.notes)} if gmap.notes else {})}
     work.write_json(STAGE, "grass.json", ground_summary)
     credits = list(gmap.attributions if gmap is not None else ())
     if any(r["drawn"] for r in lines_built.records):

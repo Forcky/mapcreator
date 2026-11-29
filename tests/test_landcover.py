@@ -1,0 +1,433 @@
+"""The mainland's ground classes (`core.landcover`, MAINLAND_GRASS research, Q1-Q13 answered 29 Nov 2026): NVIS
+subgroups to classes, CLUM's land use on cleared land, WorldCover at 10 m, the arid look, the alpine rule, the cut
+batters' DEM gate, the fallback without CLUM, and the three looks' atlases and Grass FX."""
+
+import json
+import logging
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import rasterio
+from pyproj import Transformer
+from rasterio.transform import from_origin
+
+from mapcreator import regions
+from mapcreator.core import grass, grassfx, landcover, package, textures, validate
+from mapcreator.core.grass import (ALPINE, BARE, BARE_RED, CHENOPOD, CHENOPOD_W, CROP, FOREST, HEATH, HUMMOCK,
+                                   HUMMOCK_W, MULGA, PASTURE, PASTURE_DRY, ROUGH, SALT, SCRUB_RED, TUSSOCK, WET,
+                                   WOODLAND)
+from mapcreator.pipeline import mesh_stage, track_stage
+from mapcreator.providers.abares import clum
+from mapcreator.providers.dcceew import nvis
+
+TREE, SHRUB, GRASS_WC, CROP_WC, BUILT, BARE_WC, WATER_WC, WETLAND, MOSS = 10, 20, 30, 40, 50, 60, 80, 90, 100
+
+
+def _classify(mvs, wc=SHRUB, clum_code=None, elevation=None, arid=False):
+    """One point's class."""
+    return landcover.classify(np.array([mvs]), np.array([wc]),
+                              None if elevation is None else np.array([elevation], dtype=float),
+                              None if clum_code is None else np.array([clum_code]), arid=arid)[0]
+
+
+# -- NVIS subgroups -> classes (Q2) --------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("numbers,key", [
+    ((1, 2, 3, 4, 6, 8, 11, 12, 13, 14, 15, 16, 26, 28, 40, 47, 53, 54, 58, 60, 62, 74, 75), FOREST),
+    ((5, 7, 9, 19, 48, 59, 70, 71, 79, 97), WOODLAND),
+    ((34, 35, 36, 37, 64), TUSSOCK),
+    ((38, 41, 44, 57, 63), WET),
+    ((30, 49, 50, 80, 32, 21, 25), HEATH),
+    ((33,), HUMMOCK),
+    ((10, 18, 23, 27, 51, 52, 66, 72), HUMMOCK_W),
+    ((31, 39, 93), CHENOPOD),
+    ((22, 56, 65, 73), CHENOPOD_W),
+    ((29, 55, 68, 69), SCRUB_RED),
+    ((20, 24, 45, 61, 67), MULGA),
+    ((90, 91, 92), ROUGH),
+    ((17, 42), BARE),
+    ((43,), SALT),
+    ((98,), PASTURE),
+])
+def test_nvis_subgroups_take_the_classes_of_the_design(numbers, key):
+    assert set(landcover.nvis_classes(np.array(numbers)).tolist()) == {key}
+
+
+def test_every_subgroup_is_in_one_class_and_unknown_is_a_gap():
+    numbers = [n for ns in landcover._NVIS.values() for n in ns]
+    assert len(numbers) == len(set(numbers)) == 83  # every NVIS 7.0 subgroup (the raster's others: 0, 99)
+    assert landcover.nvis_classes(np.array([99, 0, 255, 300])).tolist() == [grass.UNKNOWN] * 4
+    # Every class but the mainland's own heath, and the arid forms the look makes, is one of Tasmania's or new.
+    assert set(landcover._NVIS) - {landcover.WATER} <= set(grass.BY_KEY)
+
+
+def test_the_twelve_mainland_classes_have_materials_textures_and_letters():
+    new = (HUMMOCK, HUMMOCK_W, CHENOPOD, CHENOPOD_W, SCRUB_RED, MULGA, BARE_RED, SALT, PASTURE_DRY, CROP, HEATH,
+           ALPINE)
+    assert [grass.BY_KEY[k].letter for k in new] == list("HAQDUVEJLNOZ")
+    for k in new:
+        c = grass.BY_KEY[k]
+        assert c.material.startswith("terrain_") and c.texture in textures.LIBRARY and c.material in grass.MESHES
+        assert sum(s in f"1GRASS_T012{c.letter}" for s in package.SURFACE_KEYS + ("WALL",)) == 1
+    # Tasmania's classes come first, in their order, so a Tasmanian track's materials don't move.
+    assert [c.key for c in grass.CLASSES[:12]] == [grass.PASTURE, grass.SHORT, TUSSOCK, WOODLAND, grass.MOOR, WET,
+                                                    grass.BRACKEN, ROUGH, FOREST, grass.CANOPY, BARE, grass.CUT]
+
+
+def test_mainland_ground_textures_are_red_where_arid_and_keep_tasmanias_seeds():
+    names = list(textures.GROUND_COVERS)
+    assert names[:10] == ["ground_short", "ground_tussock", "ground_moor", "ground_wet", "ground_bracken",
+                          "ground_rough", "ground_woodland", "ground_forest", "ground_canopy", "ground_bare"]
+    for name in ("ground_hummock", "ground_chenopod", "ground_mulga", "ground_bare_red", "ground_scrub_red"):
+        r, g, b = np.asarray(textures.LIBRARY[name](size=128)).reshape(-1, 3).mean(axis=0)
+        assert r > g > b and r > 1.25 * b, name
+    salt = np.asarray(textures.LIBRARY["ground_salt"](size=128)).reshape(-1, 3).mean(axis=0)
+    assert salt.min() > 170  # a pale crust
+    cut = np.asarray(textures.LIBRARY["ground_cut_red"](size=128)).reshape(-1, 3).mean(axis=0)
+    clay = np.asarray(textures.LIBRARY["ground_cut"](size=128)).reshape(-1, 3).mean(axis=0)
+    assert cut[0] - cut[2] > clay[0] - clay[2]  # redder than Tasmania's clay
+
+
+# -- land use and WorldCover (Q5, Q6, Q7) ----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("code,use", [
+    (113, landcover.USE_NATIVE), (221, landcover.USE_NATIVE), (210, landcover.USE_NATIVE),
+    (311, landcover.USE_PLANTATION), (412, landcover.USE_PLANTATION),
+    (331, landcover.USE_CROP), (338, landcover.USE_CROP), (432, landcover.USE_CROP),
+    (325, landcover.USE_PASTURE), (423, landcover.USE_PASTURE), (343, landcover.USE_PASTURE),  # horticulture
+    (365, landcover.USE_PASTURE), (520, landcover.USE_PASTURE), (542, landcover.USE_PASTURE),  # rural residential
+    (563, landcover.USE_PASTURE), (540, landcover.USE_TOWN), (541, landcover.USE_TOWN),
+    (572, ""), (575, ""), (553, ""), (555, ""), (610, ""), (clum.NO_DATA, ""), (0, ""),
+])
+def test_land_use_codes_say_what_the_ground_is_and_roads_and_resorts_say_nothing(code, use):
+    assert landcover.land_use(np.array([code])).tolist() == [use]
+
+
+def test_cleared_land_is_crop_pasture_or_town_by_its_land_use():
+    assert _classify(98, GRASS_WC, 331) == CROP and _classify(98, CROP_WC, 436) == CROP
+    assert _classify(98, GRASS_WC, 325) == PASTURE and _classify(98, TREE, 451) == PASTURE  # an orchard
+    assert _classify(98, GRASS_WC, 541) == PASTURE  # lawns, as Tasmania's towns
+    assert _classify(98, TREE, 541) == WOODLAND  # a leafy town: the Dandenong Ranges' villages
+    assert _classify(98, TREE, 541, arid=True) == MULGA and _classify(98, GRASS_WC, 541, arid=True) == PASTURE_DRY
+    # Regrowth and unknown cells take land use too; native vegetation keeps its class whatever CLUM says.
+    assert _classify(91, GRASS_WC, 331) == CROP and _classify(99, GRASS_WC, 325) == PASTURE
+    assert _classify(36, GRASS_WC, 325) == TUSSOCK and _classify(3, TREE, 331) == FOREST
+
+
+def test_transport_and_recreation_leave_nvis_and_worldcover_to_decide():
+    for code in (572, 553):
+        assert _classify(3, TREE, code) == FOREST  # a road reserve through forest stays forest
+        assert _classify(98, GRASS_WC, code) == PASTURE
+        assert _classify(36, GRASS_WC, code) == TUSSOCK
+
+
+def test_plantations_are_forest_and_cleared_cells_under_bush_too():
+    assert _classify(36, TREE, 311) == FOREST and _classify(36, TREE, 311, arid=True) == SCRUB_RED
+    # NVIS "cleared" in a national park where WorldCover sees trees: a road reserve generalised to 100 m.
+    assert _classify(98, TREE, 113) == FOREST and _classify(98, GRASS_WC, 113) == PASTURE
+    assert _classify(98, TREE, 113, arid=True) == SCRUB_RED
+
+
+def test_worldcover_finds_paddocks_bare_ground_wetland_towns_and_water():
+    assert _classify(3, GRASS_WC, 325) == PASTURE and _classify(3, CROP_WC, 331) == CROP  # a paddock in a forest cell
+    assert _classify(3, GRASS_WC, 113) == FOREST  # grass in a national park's forest isn't a paddock
+    assert _classify(36, TREE, 325) == TUSSOCK  # trees in an open class leave it alone
+    assert _classify(36, BARE_WC) == BARE and _classify(36, BARE_WC, arid=True) == BARE_RED
+    assert _classify(43, BARE_WC, arid=True) == SALT  # a salt pan stays salt
+    assert _classify(3, WETLAND) == WET and _classify(98, BUILT) == PASTURE
+    assert _classify(3, WATER_WC) == BARE and _classify(46, SHRUB) == BARE  # under the water mesh
+    assert _classify(99, SHRUB) == PASTURE and _classify(99, SHRUB, arid=True) == PASTURE_DRY  # a gap
+
+
+# -- the arid look (Q3) ------------------------------------------------------------------------------------------------
+
+def test_a_track_is_arid_when_a_quarter_of_the_native_vegetation_round_it_is_arid_only():
+    # 24 cells of spinifex among 100 native: temperate; 25: arid. Cleared land and gaps don't count.
+    native = np.array([33] * 25 + [3] * 75 + [98] * 300 + [99] * 50)
+    assert landcover.arid_share(native) == pytest.approx(0.25) and landcover.is_arid(0.25)
+    assert not landcover.is_arid(landcover.arid_share(np.array([33] * 24 + [3] * 76 + [98] * 300)))
+    assert landcover.arid_share(np.array([98, 99])) == 0.0
+    # Every arid-only class counts; heath doesn't (it's coastal heath in the temperate look).
+    assert landcover.arid_share(np.array([31, 22, 29, 20, 43, 10, 33])) == 1.0
+    assert landcover.arid_share(np.array([30, 49, 50])) == 0.0
+
+
+def test_in_the_arid_look_forest_woodland_heath_bare_and_pasture_take_red_ground():
+    assert [_classify(n, SHRUB, arid=True) for n in (3, 5, 30, 17, 98)] == [SCRUB_RED, MULGA, MULGA, BARE_RED,
+                                                                            PASTURE_DRY]
+    assert [_classify(n, SHRUB) for n in (3, 5, 30, 17, 98)] == [FOREST, WOODLAND, HEATH, BARE, PASTURE]
+    assert _classify(36, SHRUB, arid=True) == TUSSOCK and _classify(33, SHRUB, arid=True) == HUMMOCK  # unchanged
+
+
+def test_the_region_is_sampled_within_25_km_of_the_road():
+    line = np.column_stack([np.linspace(0, 10_000, 101), np.zeros(101)])
+    pts = landcover.region_points(line)
+    d = np.hypot(np.clip(pts[:, 0], 0, 10_000) - pts[:, 0], pts[:, 1])
+    assert d.max() <= landcover.REGION_M and d.max() > landcover.REGION_M - 500
+    assert np.isclose(len(pts) * 500 ** 2, 10_000 * 50_000 + np.pi * 25_000 ** 2, rtol=0.02)
+
+
+# -- alpine (Q8) -------------------------------------------------------------------------------------------------------
+
+def test_open_ground_from_1300_m_is_alpine():
+    for mvs in (36, 38, 30, 17):  # tussock, wet tussock, heath, rock
+        assert _classify(mvs, SHRUB, elevation=1300.0) == ALPINE
+        assert _classify(mvs, SHRUB, elevation=1299.0) != ALPINE
+    assert _classify(59, TREE, elevation=1700.0) == WOODLAND  # snow gum woodland stays woodland
+    assert _classify(3, TREE, elevation=1700.0) == FOREST
+    assert _classify(59, MOSS, elevation=1700.0) == ALPINE and _classify(59, MOSS, elevation=900.0) == WOODLAND
+    assert _classify(36, SHRUB, elevation=np.nan) == TUSSOCK and _classify(36, SHRUB) == TUSSOCK  # no height: no rule
+
+
+# -- the cut batters' DEM gate (Q9) ------------------------------------------------------------------------------------
+
+def test_cut_batters_only_where_the_dem_is_fine():
+    from mapcreator.providers.ga.dem_5m import NationalElevation
+
+    assert mesh_stage.cut_batters(SimpleNamespace(sample=None))  # Tasmania's 2 m DEM has no choice to make
+    dem = NationalElevation.__new__(NationalElevation)
+    dem.chosen = None
+    assert not mesh_stage.cut_batters(dem)  # DEM-S
+    dem.chosen = object()
+    assert mesh_stage.cut_batters(dem)  # GA's 5 m or a state DEM
+    # The arid look's cut is red rock, Tasmania's and the temperate look's clay.
+    cut = grass.BY_KEY[grass.CUT]
+    assert grass.ARID.texture(cut) == "ground_cut_red" and grass.TEMPERATE.texture(cut) == "ground_cut"
+    assert grass.TASMANIA.texture(cut) == "ground_cut"
+
+
+# -- the providers and the region (Q1; CLUM mirrored, missing CLUM) ----------------------------------------------------
+
+@pytest.fixture
+def mirrors(tmp_path):
+    """Small NVIS and CLUM rasters round an MGA55 point. NVIS: 3 km of cleared land (98) with 1 km of spinifex (33)
+    to the east. CLUM: dryland cropping (331) west of the centre, transport (572) east of it."""
+    centre = np.array([500_000.0, 5_200_000.0])
+    ex, ny = Transformer.from_crs(28355, nvis.EPSG, always_xy=True).transform(*centre)
+    cells = np.full((60, 60), 98, dtype=np.uint8)
+    cells[:, 45:] = 33
+    nv = tmp_path / "mvs.tif"
+    with rasterio.open(nv, "w", driver="GTiff", width=60, height=60, count=1, dtype="uint8", crs=f"EPSG:{nvis.EPSG}",
+                       transform=from_origin(ex - 3000, ny + 3000, 100, 100)) as dst:
+        dst.write(cells, 1)
+    cx, cy = Transformer.from_crs(28355, clum.EPSG, always_xy=True).transform(*centre)
+    codes = np.full((80, 80), 331, dtype=np.uint16)
+    codes[:, 40:] = 572
+    cl = tmp_path / "clum.tif"
+    with rasterio.open(cl, "w", driver="GTiff", width=80, height=80, count=1, dtype="uint16", crs=f"EPSG:{clum.EPSG}",
+                       nodata=clum.NO_DATA, transform=from_origin(cx - 2000, cy + 2000, 50, 50)) as dst:
+        dst.write(codes, 1)
+    return nv, cl, centre
+
+
+class _Cover:
+    """WorldCover without the network: grassland everywhere."""
+
+    def __init__(self, *a, **k):
+        pass
+
+    def load_corridor(self, *a, **k):
+        pass
+
+    def classes(self, x, y):
+        return np.full(np.shape(x), GRASS_WC, dtype=np.int32)
+
+
+@pytest.fixture
+def no_network(monkeypatch):
+    from mapcreator.providers.esa import worldcover
+
+    monkeypatch.setattr(worldcover, "WorldCover", _Cover)
+
+
+def test_clum_codes_come_from_the_cell_under_each_point(mirrors):
+    _, path, centre = mirrors
+    source = clum.Clum(str(path), 28355)
+    source.load_corridor(centre[None], 1500.0)
+    x = centre[0] + np.array([-1000.0, 1000.0, 90_000.0])
+    assert source.codes(x, np.full(3, centre[1])).tolist() == [331, 572, clum.NO_DATA]
+
+
+def _ground(settings, centre, caplog):
+    line = np.column_stack([centre[0] + np.linspace(-1200, 1200, 25), np.full(25, centre[1])])
+    with caplog.at_level(logging.WARNING):
+        return regions._mainland_grass(28355)(line, 300.0, settings)
+
+
+def test_the_mainland_ground_map_uses_nvis_clum_and_worldcover(mirrors, tmp_path, no_network, caplog):
+    nv, cl, centre = mirrors
+    gmap = _ground(SimpleNamespace(nvis_source=str(nv), clum_source=str(cl), cache_dir=tmp_path), centre, caplog)
+    assert isinstance(gmap, landcover.RasterGroundMap) and len(gmap) == 1 and not gmap.notes
+    xy = np.column_stack([centre[0] + np.array([-800.0, 800.0, 2000.0]), np.full(3, centre[1])])
+    # Cropping to the west; to the east, transport says nothing, so NVIS's cleared land is pasture (dry: the only
+    # native vegetation within 25 km is spinifex); then the spinifex.
+    assert gmap.look is grass.ARID and gmap.arid_share == 1.0
+    assert gmap.classes(xy).tolist() == [CROP, PASTURE_DRY, HUMMOCK]
+    assert [a.dataset for a in gmap.attributions] == [nvis.ATTRIBUTION.dataset, clum.ATTRIBUTION.dataset,
+                                                      "ESA WorldCover 10 m 2021 v200 (land cover)"]
+    assert not caplog.records
+
+
+def test_without_clum_the_classes_come_from_nvis_and_worldcover_with_a_warning(mirrors, tmp_path, no_network, caplog):
+    nv, _, centre = mirrors
+    xy = np.column_stack([centre[0] + np.array([-800.0, 800.0]), np.full(2, centre[1])])
+    for clum_source, note in (("", "CLUM not configured"), (str(tmp_path / "missing.tif"), "CLUM unavailable")):
+        caplog.clear()
+        gmap = _ground(SimpleNamespace(nvis_source=str(nv), clum_source=clum_source, cache_dir=tmp_path), centre,
+                       caplog)
+        assert gmap.notes == (note,) and gmap.clum is None
+        assert gmap.classes(xy).tolist() == [PASTURE_DRY, PASTURE_DRY]  # no crop without land use
+        assert clum.ATTRIBUTION not in gmap.attributions
+        assert any("NVIS and WorldCover only" in r.getMessage() for r in caplog.records)
+    # Without the NVIS mirror there's no ground map at all: one terrain material, as before.
+    assert _ground(SimpleNamespace(nvis_source="", clum_source="", cache_dir=tmp_path), centre, caplog) is None
+
+
+def test_the_look_is_judged_on_the_region_not_the_corridor(mirrors, tmp_path, no_network, caplog):
+    nv, cl, centre = mirrors
+    # A road 1 km long in the west of the cleared land: its 300 m corridor holds no native vegetation at all, but
+    # the spinifex 1.5-3 km east is all there is within 25 km, so the track is arid.
+    line = np.column_stack([centre[0] + np.linspace(-2500, -1500, 11), np.full(11, centre[1])])
+    settings = SimpleNamespace(nvis_source=str(nv), clum_source=str(cl), cache_dir=tmp_path)
+    gmap = regions._mainland_grass(28355)(line, 300.0, settings)
+    near = np.column_stack([centre[0] + np.linspace(-2700, -1300, 50), np.full(50, centre[1])])
+    assert set(gmap.classes(near).tolist()) <= {CROP, PASTURE_DRY} and gmap.look is grass.ARID
+
+
+def test_the_ground_map_keeps_tasmanias_warp_and_canopy():
+    gmap = landcover.RasterGroundMap(lambda x, y: np.full(len(x), 3), arid_share=0.0)
+    xy = np.column_stack([np.zeros(2), np.zeros(2)])
+    assert gmap.materials(xy, np.array([10.0, 600.0])).tolist() == ["terrain_forest", "terrain_canopy"]
+    arid = landcover.RasterGroundMap(lambda x, y: np.full(len(x), 3), arid_share=0.9)
+    assert arid.look is grass.ARID
+    assert arid.materials(xy, np.array([10.0, 600.0])).tolist() == ["terrain_scrub_red"] * 2  # no green canopy
+
+
+# -- the looks: atlases and Grass FX (Q4, Q11) -----------------------------------------------------------------------
+
+@pytest.mark.parametrize("look", list(grassfx.LAYOUTS))
+def test_each_looks_atlas_layout_fits_the_8_by_4_grid_without_overlap(look):
+    layout = grassfx.LAYOUTS[look]
+    taken = np.zeros((grassfx.ROWS, grassfx.COLUMNS), int)
+    for p in layout.pieces:
+        assert 1 <= p.col and p.col - 1 + p.w <= grassfx.COLUMNS and 0 <= p.row and p.row + p.h <= grassfx.ROWS
+        taken[p.row:p.row + p.h, p.col - 1:p.col - 1 + p.w] += 1
+    assert taken.max() == 1 and taken[0].tolist() == [1] * grassfx.COLUMNS
+    # Every piece its look's groups use is in its atlas.
+    used = {piece for group in grass.LOOKS[look].groups for piece, _, _ in group}
+    assert used <= set(layout.pieces)
+    assert all(p.name in grassfx.DRAW for p in layout.pieces)
+
+
+def test_tasmanias_layout_is_todays():
+    assert grassfx.LAYOUTS["tasmania"].pieces == grassfx.PIECES and grass.TASMANIA.groups == grass.GROUPS
+    assert grass.TASMANIA.configurations == grass.CONFIGURATIONS and not grass.TASMANIA.configs
+
+
+@pytest.fixture(scope="module")
+def atlases():
+    return {look: np.asarray(grassfx.atlas(look=look)).astype(int) for look in grassfx.LAYOUTS}
+
+
+def _cells(a, p):
+    x, y, w, h = p.pixels()
+    return a[y:y + h, x:x + w]
+
+
+def test_the_mainland_atlases_share_tasmanias_kept_pieces_exactly(atlases):
+    tas = atlases["tasmania"]
+    for look in ("temperate", "arid"):
+        for p in grassfx.LAYOUTS[look].keeps:
+            assert np.array_equal(_cells(atlases[look], p), _cells(tas, p)), (look, p.name)
+        for p in grassfx.LAYOUTS[look].adds:
+            cells = _cells(atlases[look], p)
+            assert 0.05 < (cells[..., 3] > 0).mean() < 0.9, p.name  # something drawn, standing in its block
+            assert (cells[-8:, :, 3] > 0).mean() > (cells[:8, :, 3] > 0).mean(), p.name  # on its bottom edge
+            if p.colours == grassfx.SYNCED:
+                assert (cells[..., 0] == 0).all() and (cells[..., 2] == 0).all(), p.name
+            else:
+                solid = cells[cells[..., 3] >= 128]
+                assert ((solid[:, 0] > 0) | (solid[:, 2] > 0)).any(), p.name  # flowers or seed stalks
+
+
+def test_the_arid_atlas_leaves_out_what_no_group_uses(atlases):
+    # The rushes' and bracken's cells are spare there: transparent, plain green.
+    for p in (grassfx.RUSHES, grassfx.BRACKEN, grassfx.BRACKEN_BROWN):
+        assert p not in grassfx.LAYOUTS["arid"].pieces
+        cells = _cells(atlases["arid"], p)
+        assert (cells[..., 3] == 0).all() and (cells[..., 0] == 0).all() and (cells[..., 2] == 0).all(), p.name
+
+
+def test_the_atlases_are_dxt5_and_differ_by_look():
+    dds = {look: grassfx.atlas_dds(look=look) for look in ("temperate", "arid")}
+    for look, data in dds.items():
+        assert data[:4] == b"DDS " and data[84:88] == b"DXT5" and len(data) > 2048 * 1024
+    assert dds["temperate"] != dds["arid"]
+
+
+def _ini(materials, look):
+    ground = [c.material for c in grass.CLASSES if c.material in materials]
+    return validate.ini_sections(package.ext_config_ini(
+        grass_materials=[m for m in ["grass", *ground] if m in materials and grass.grows(m, look)],
+        road_materials=["road"], version="t", bare_ground=[m for m in ground if not grass.grows(m, look)],
+        grass_fx=grass.grass_fx(materials, look)))
+
+
+def _maps(sections):
+    out = {}
+    for n, v in sections:
+        if n.startswith("GRASS_FX_ADJUSTMENT_"):
+            for m in v["MATERIALS"].split(", "):
+                assert m not in out
+                out[m] = v["MAP"]
+    return out
+
+
+def test_the_temperate_look_grows_heath_in_c_and_alpine_in_b():
+    used = ["grass", "terrain", "terrain_tussock", "terrain_woodland", "terrain_wet", "terrain_rough",
+            "terrain_forest", "terrain_heath", "terrain_alpine", "terrain_crop", "terrain_cut"]
+    sections = _ini(used, grass.TEMPERATE)
+    by = dict(sections)
+    assert _maps(sections) == {"grass": "A", "terrain_tussock": "B", "terrain_woodland": "B, 0.5",
+                               "terrain_alpine": "B, 0.6", "terrain_heath": "C", "terrain_wet": "C",
+                               "terrain_rough": "D, 0.6"}
+    assert by["GRASS_FX_TEXTURE_GROUP_1"]["PIECE_0"] == grassfx.HEATH.key()
+    assert by["GRASS_FX_CONFIGURATION_C"]["TEXTURE_GROUP_1_CHANCE"] == "1"
+    assert {"terrain_crop", "terrain_forest", "terrain_cut"} <= set(by["RAIN_FX"]["ROUGH_MATERIALS"].split(", "))
+    assert "terrain_crop" not in by["GRASS_FX"]["GRASS_MATERIALS"].split(", ")  # crop: a texture only (Q5)
+
+
+def test_the_arid_look_grows_spinifex_in_c_and_saltbush_in_d():
+    used = ["grass", "terrain_pasture_dry", "terrain_tussock", "terrain_mulga", "terrain_hummock",
+            "terrain_hummock_w", "terrain_chenopod", "terrain_chenopod_w", "terrain_scrub_red", "terrain_bare_red",
+            "terrain_salt", "terrain_wet", "terrain_rough", "terrain_crop"]
+    sections = _ini(used, grass.ARID)
+    by = dict(sections)
+    assert _maps(sections) == {"grass": "A", "terrain_tussock": "B", "terrain_mulga": "B, 0.4",
+                               "terrain_hummock": "C", "terrain_hummock_w": "C, 0.5", "terrain_chenopod": "D",
+                               "terrain_chenopod_w": "D, 0.5"}
+    grows = by["GRASS_FX"]["GRASS_MATERIALS"].split(", ")
+    # Dry pasture, wetland and regrowth take the base configuration (CSP's defaults); red ground and salt none.
+    assert {"terrain_pasture_dry", "terrain_wet", "terrain_rough"} <= set(grows)
+    assert not {"terrain_scrub_red", "terrain_bare_red", "terrain_salt", "terrain_crop"} & set(grows)
+    assert [n for n, _ in sections if n.startswith("GRASS_FX_TEXTURE_GROUP_")] == [
+        "GRASS_FX_TEXTURE_GROUP_0", "GRASS_FX_TEXTURE_GROUP_1", "GRASS_FX_TEXTURE_GROUP_2"]  # group 3 unused
+    assert by["GRASS_FX_TEXTURE_GROUP_1"]["PIECE_0"] == grassfx.SPINIFEX.key()
+    assert by["GRASS_FX_TEXTURE_GROUP_2"]["PIECE_2"] == grassfx.BLUEBUSH.key()
+    for name in "ABCD":
+        values = by[f"GRASS_FX_CONFIGURATION_{name}"]
+        assert all(f"TEXTURE_GROUP_{g}_CHANCE" in values for g in range(4)), name
+        assert values["TEXTURE_GROUP_3_CHANCE"] == "0"
+
+
+def test_the_track_stage_takes_its_look_from_the_mesh_stage(tmp_path):
+    from mapcreator.pipeline.workdir import WorkDir
+
+    work = WorkDir(tmp_path)
+    assert track_stage._grass_look(work) is grass.TASMANIA  # no grass.json: Tasmania's, as before
+    (tmp_path / mesh_stage.STAGE).mkdir()
+    for written, look in (({"source": "TASVEG"}, grass.TASMANIA), ({"look": "arid"}, grass.ARID),
+                          ({"look": "temperate"}, grass.TEMPERATE)):
+        (tmp_path / mesh_stage.STAGE / "grass.json").write_text(json.dumps(written), encoding="utf-8")
+        assert track_stage._grass_look(work) is look
