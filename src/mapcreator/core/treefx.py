@@ -275,6 +275,12 @@ FAMILY_BANDS = {
     "plantation_euc": ((25.0, {"euc_young": 1.0}), (np.inf, {"euc_tall": 1.0})),
     "willow": ((9.0, {"euc_young": 1.0}), (np.inf, {"euc_spread": 1.0})),
     "mallee": ((np.inf, {"euc_young": 1.0}),),  # a low eucalypt until mallee has its own multi-stemmed model
+    # Street trees (`core.street_trees`) until a plane or a pear has a model of its own: a planted broadleaf draws as
+    # the myrtle's dense domed crown from low down, and a young one (up to 9 m: the myrtle can't go lower at the 0.3
+    # size clip) as the wattle's small rounded one. A street tree of unknown species is mostly broadleaf, with a share of
+    # gums (an estimate of Hobart's mix: its layer names no species).
+    "broadleaf": ((9.0, {"wattle": 1.0}), (np.inf, {"myrtle": 1.0})),
+    "street": ((9.0, {"wattle": 1.0}), (np.inf, {"myrtle": 0.7, "euc_spread": 0.3})),
 }
 SIZE_CLIP = (0.3, 3.0)  # a tree's scale against its model's own height (trees.txt `size`)
 # Every model a track ships costs draw calls and memory, about 0.3% of frame rate each (the gaming PC's 4 against

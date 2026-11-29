@@ -338,6 +338,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     pack = any(m in mat_index for m in grass.PACK_MATERIALS)
     if pack:
         summary["grass_fx_atlas_mb"] = _write_grass_atlas(work, ext)
+    # Cycling lights (the job's `signals: cycling`): the track script that lights the lens meshes in turn, next to
+    # ext_config.ini, which loads it (`core.signals.cycle_script`). A flashing build has no lens meshes and no script.
+    cycle = signals.cycle_script([m.name for s in scenes for m in s.meshes])
+    if cycle is not None:
+        _write_text(ext / signals.SCRIPT_FILE, cycle, encoding="ascii")
+        summary["signals"] = "cycling"
     _write_text(ext / "ext_config.ini", package.ext_config_ini(
         grass_materials=[n for n in ["grass", *ground] if n in mat_index and grass.grows(n)],
         road_materials=[n for n in ("road", "road_plain", "kerb") if n in mat_index], version=__version__,
@@ -352,7 +358,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         retro_materials=retro_materials(scenes, mats),
         # The traffic signals' amber, flashing (`core.signals`, Q1 of the traffic lights research).
         flashing=([signals.AMBER_MATERIAL], signals.flash_condition(), signals.FLASH_EMISSIVE)
-        if signals.AMBER_MATERIAL in mat_index else None),
+        if signals.AMBER_MATERIAL in mat_index else None,
+        script=signals.SCRIPT_FILE if cycle is not None else None),
         encoding="ascii")
     _write_centreline(track_dir, job, c, sec, region, lonlat, attributions, plan, rings, ramps)
 

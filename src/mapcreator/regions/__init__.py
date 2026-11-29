@@ -57,6 +57,10 @@ class Region:
     # The councils' own kerb lines for a list of bboxes (`providers.councils.kerb_lines.KerbLines`), or None: they set
     # where a town road's kerb stands, where they have one (`core.kerbs`). The callable returns None without a mirror.
     kerb_lines: Callable[[list, Settings], object] | None = None
+    # A council's street trees for a list of bboxes (`providers.councils.street_trees.StreetTrees`), or None: they stand
+    # in the nature strips and footpaths beside that council's own kerbs (`core.street_trees`). The callable returns
+    # None without a mirror, or with one that has no trees.
+    street_trees: Callable[[list, Settings], object] | None = None
     # A vegetation map for the corridor (`core.species.VegetationMap`, `SvtmMap` or `NvisMap`), by centreline and
     # reach; the callable may return None (no mirror configured). A map names the sources it used
     # (`attributions`); the region's is credited for one that doesn't.
@@ -134,6 +138,23 @@ def _tas_kerb_lines(boxes, settings: Settings):
     return out
 
 
+def _tas_street_trees(boxes, settings: Settings):
+    """The City of Hobart's street trees in the boxes, from the kerb lines' mirror (`kerb_lines`; or, in development,
+    `live` from ArcGIS Online); None where it's not set, or the mirror has no trees."""
+    if not settings.kerb_lines:
+        return None
+    from mapcreator.providers.councils import street_trees as st
+
+    out = None
+    for box in boxes:
+        got = (st.live(box, settings.cache_dir, settings.user_agent) if settings.kerb_lines == "live"
+               else st.read(settings.kerb_lines, box))
+        if got is None:
+            return None
+        out = got if out is None else out.merged(got)
+    return out
+
+
 def _tas_vegetation(centre_xy, reach_m: float, settings: Settings):
     from mapcreator.core.species import VegetationMap
     from mapcreator.providers.tas_list.tasveg import communities
@@ -187,6 +208,7 @@ TASMANIA = Region(
     parcels=_tas_parcels,
     parcels_attribution=_tas_parcels_attribution(),
     kerb_lines=_tas_kerb_lines,
+    street_trees=_tas_street_trees,
     vegetation=_tas_vegetation,
     vegetation_attribution=_tas_vegetation_attribution(),
     grass=_tas_grass,
