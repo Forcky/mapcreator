@@ -65,7 +65,7 @@ A job with `"layouts": "both"` produces:
 | `1GRASS_JS<k>_V###L/R` (a slip ramp's verges), `1GRASS_JS<k>_I` (its taper's verge and its nose island) | GRASS | `grass` |
 | `1ROAD_JF<k>_###`, `1ROAD_JF<k>_G`, `1GRAVEL_JF<k>_…`, `1GRASS_JF<k>_V###L/R`, `1GRASS_JF<k>_I` (a shallow fork's gore stub, drawn as a slip ramp is; `<k>` its junction's id) | as a slip ramp's | as a slip ramp's |
 | `1GRASS_T###` (terrain) | GRASS | `terrain`: `ground` |
-| `1GRASS_T###P`, `…S`, `…T` and so on (terrain and skirt, with ground classes: each class's own meshes, named by their first chunk; `…C` the cut batters) | GRASS | the class's, e.g. `terrain_moor`: `ground_moor` (see "Grass FX" below) |
+| `1GRASS_T###P`, `…S`, `…T` and so on (terrain and skirt, with ground classes: each class's own meshes, named by their first chunk; `…C` the cut batters; the mainland's classes `…H`, `…A`, `…Q`, `…D`, `…U`, `…V`, `…E`, `…J`, `…L`, `…N`, `…O`, `…Z`) | GRASS | the class's, e.g. `terrain_moor`: `ground_moor` (see "Grass FX" below) |
 | `1WALL_RAIL_L/R###`, `1WALL_END_START/FINISH`, `1WALL_TRUNK_###`, `1WALL_POWER_n`, `1WALL_PIER_X<k>`, `1WALL_ABUT_X<k>`, `1WALL_BRIDGE_<k>L/R`, `1WALL_PIER_FB<n>` / `RB<n>`, `1WALL_ABUT_FB<n>` / `RB<n>`, `1WALL_SIGNAL_k` (signal and blade posts) and `1WALL_SIGN_k` (regulatory sign posts) (invisible, `isRenderable` 0), and `1WALL_BUILDINGS` | solid barrier (no KEY: any physics mesh named WALL) | |
 | `RAIL_*`, `BUILDING_ROOF_*`, `WATER_*`, `POWER_*`, `FURNITURE_*`, `SIGNAL_k`, `SIGN_k` (regulatory signs and zebra stripes) | visual only (no leading digit) | |
 | `BRIDGE_X<k>_ROAD`, `_CONCRETE`, `_SOFFIT`, `_RAIL` (a bridge over the route: its road, its concrete, its underside, its steel rail) | visual only | the road's material; `bridge_concrete` and `bridge_soffit`: `kerb`; `rail`: `steel` |
@@ -160,7 +160,7 @@ _EXT_PERLIN_PERSISTENCE=0.5
 
 Vanilla AC ignores this folder. `ext_config.ini` holds:
 
-- **Grass FX and Rain FX:** grass grows on the grass and terrain materials, and the road gets puddles. With ground classes (Tasmania), Grass FX grows each class's own grass from our own atlas (see "Grass FX" below), and every ground material, grass or not (forest, canopy, bare ground and cut batters too), is rough for Rain FX.
+- **Grass FX and Rain FX:** grass grows on the grass and terrain materials, and the road gets puddles. With ground classes (Tasmania, and the mainland where the NVIS mirror is configured), Grass FX grows each class's own grass from our own atlas (see "Grass FX" below), and every ground material, grass or not (forest, canopy, bare ground and cut batters too), is rough for Rain FX.
   - The seal (`road`, `road_plain`) occludes grass, gets puddles and soaks.
   - Gravel gets puddles too and is rough (no reflections, only darker when wet). One-lane gravel (`gravel_narrow`) is also a grass material, so Grass FX grows blades on its grass strip (CSP's default colour mask grows grass only on green, mid-dark pixels); two-lane gravel occludes grass instead.
   - No tiling fix (`ksPerPixel_tilingfix`) on the gravel: it shifts the texture at random and would break the wheel paths.
@@ -220,10 +220,41 @@ Where the region has a vegetation map for the ground (TASVEG in Tasmania), the t
   - **Normals are shared:** the vertex normals are the whole terrain's (`mesh.terrain_meshes`), so two classes' meshes meet without a change of shading. Each mesh's own normals differed there by 3-12 degrees (median to p90).
 - **Cut batters** (`classmap.cut_batters`, the `terrain_cut` material, mesh letter `C`): ground whose slope, averaged by area over 4 m, is over 35 degrees, standing above the road (its nearest carriageway edge) and within 25 m of that edge, is bare earth (`textures.ground_cut`: clay brown, darker streaks down the face spread evenly so any 5 m of it has its share, a few narrow paler bands, stones), whatever the map says. Fills below the road keep their class: they're grassed or planted. Patches and holes under 100 m^2 are dropped or filled, so a knoll or a 4 m blip isn't one. It grows no grass, it's rough for Rain FX and a Tree FX surface like the other bare ground, and its mesh is GRASS for physics.
   - **Its texture runs up the face:** u is the distance along the road at the point's offset (the station, less the offset times the heading's difference from its trend over 20 m, so the streaks run straight up the face with no shear and fan out along the radii of a steady bend; measured from the absolute heading instead, a cut beside a road heading west had its streaks lying nearly flat), v the distance from the carriageway's edge straight across and up (`classmap.road_uv`), both repeating every 16 m. On a planar batter that's the face's own metres, so a 50-degree face isn't stretched 1.56 times up the slope as the plan projection stretches the other classes. Whole repeats are taken off each mesh group's coordinates to keep them small. Where the nearest point of the centreline jumps (the inside of a hairpin) u jumps too, and a triangle there smears its texture.
-  - Tasmania only: the mainland has no ground classes yet, so no cut class either.
+  - **Only on a fine DEM:** Tasmania's 2 m, and on the mainland GA's 5 m or a state DEM (`mesh_stage.cut_batters`, `NationalElevation.use_fine`). On DEM-S (about 30 m) the rule can't see a cutting and finds natural hillsides instead: Cunninghams Gap's rainforest escarpment (MAINLAND_GRASS research), so it's off there and the steep ground keeps its class.
+  - **In the arid look** the cut is red-orange rock and earth (`ground_cut_red`), the same material with another texture.
 - **Texture density:** the ground classes' textures are 1024 px (`textures.GROUND_COVER_PX`), 1.6 cm a texel at their 16 m repeat, as dense as pasture's `ground` (8 m on 512 px). `ground` stays 512 px: the mainland's single terrain material uses it. At 512 px a forest floor on a 50-degree cutting was 5-7 cm a texel, in DXT1 blocks of 20-30 cm. Each class texture is about 0.5 MB deflated in each KN5 that uses it.
 - **No rows:** each class's texture (pasture's aside) repeats every 16 m, with patches small beside the repeat, and where grass grows its texture coordinates are warped by up to 4 m in long, smooth waves of world position (`mesh.warped_uv`). With one big patch every 8 m, the repeat lined tussocks up in faint rows across Lyell Highway's moorland plain. The warp is a function of position alone, so meshes of a class meet without a seam. Forest, far canopy and bare ground grow no grass and aren't warped: warped coordinates deflate worse (about 3 MB more in each of Lyell Highway's KN5s if all its ground were).
-- **Without a map** (the mainland so far, or a failed TASVEG read) the terrain is one `terrain` material and Grass FX keeps CSP's defaults: the track is as before.
+- **Without a map** (a mainland worker without the NVIS mirror, or a failed read) the terrain is one `terrain` material and Grass FX keeps CSP's defaults: the track is as before.
+
+#### The mainland's ground classes (`core/landcover.py`)
+
+Outside Tasmania the classes come from national rasters, per point: NVIS 7.0's extant subgroups (100 m) for the class, ABARES' Catchment Scale Land Use (CLUM, 50 m) on cleared land, ESA WorldCover (10 m) for structure, and the DEM for alpine ground. The mainland adds twelve classes, after Tasmania's (so a Tasmanian track's materials keep their order and letters):
+
+| Class | NVIS 7.0 subgroups, and the rules | Material (mesh letter) | Grass FX |
+|---|---|---|---|
+| Spinifex (hummock grassland) | 33 | `terrain_hummock` (H) | C (arid look) |
+| Spinifex under mulga, mallee, she-oak or eucalypts | 10, 18, 23, 27, 51, 52, 66, 72 | `terrain_hummock_w` (A) | C at 0.5 |
+| Saltbush, bluebush, samphire | 31, 39, 93 | `terrain_chenopod` (Q) | D (arid look) |
+| Saltbush under trees | 22, 56, 65, 73 | `terrain_chenopod_w` (D) | D at 0.5 |
+| Red mallee scrub; forest and plantations in the arid look | 29, 55, 68, 69 | `terrain_scrub_red` (U) | none |
+| Mulga: red-soil woodland with sparse tussock; woodland and heath in the arid look | 20, 24, 45, 61, 67 | `terrain_mulga` (V) | B at 0.4 |
+| Red sand, rock, claypan: bare ground in the arid look | 17, 42, WorldCover bare | `terrain_bare_red` (E) | none |
+| Salt lakes and pans | 43 | `terrain_salt` (J) | none |
+| Dry pasture: cleared land in the arid look | 98 with CLUM pasture or towns | `terrain_pasture_dry` (L) | base `[GRASS_FX]`, as pasture |
+| Cropping: stubble, no rows | CLUM 330-339, 430-439 on cleared land | `terrain_crop` (N) | none |
+| Heath: low shrubland on sand | 21, 25, 30, 32, 49, 50, 80 | `terrain_heath` (O) | C (temperate look) |
+| Alpine herbfield, snow grass and heath | tussock, wetland, heath or bare ground at or above 1,300 m, and WorldCover's moss and lichen there | `terrain_alpine` (Z) | B at 0.6 |
+
+Tasmania's classes take the rest: tussock (34-37, 64), grassy woodland (5, 7, 9, 19, 48, 59, 70, 71, 79, 97, and leafy towns), wetland (38, 41, 44, 57, 63, and WorldCover's herbaceous wetland), regrowth (90-92), bare ground (17, 42), forest (everything else woody, and CLUM's plantations), and pasture (98 with CLUM's pasture, horticulture, rural residential, utilities and towns, and any gap). The rules, in order: the look; plantations; cropping, pasture and towns on NVIS's cleared, regrowth or unknown cells (a town is grassy woodland where WorldCover sees trees); NVIS's cleared cells under WorldCover's trees in CLUM's conservation or native forest are forest; WorldCover's grass or crop inside a woody class where CLUM says pasture or crop is a paddock; WorldCover's bare, wetland, built-up and water; gaps are pasture; then alpine. CLUM's transport (570-579) and services and recreation (550-559) are ignored: it maps road reserves at 50 m and Mt Hotham's resort as recreation. Water is bare ground under the water mesh. Then everything Tasmania's classes get applies: the warp, the tidy, far forest as canopy, and the cut batters.
+
+- **Three looks** (`grass.LOOKS`), one a track, each its own atlas of the same 8 x 4 grid (`grassfx.LAYOUTS`; CSP allows only four configurations and four texture groups a track):
+  - **Tasmania:** unchanged.
+  - **Temperate mainland:** group 1 is heath shrubs (two low rounded shrubs, 2 x 1, synced; one in flower, 1 x 2, pink, white or yellow) in buttongrass's cells, and C is heath (wetland on its own ground shares it). D is regrowth's, with bracken.
+  - **Arid:** group 1 is spinifex (two hummocks of stiff radiating needles, 2 x 1, synced; one with straw seed stalks, 1 x 2) in buttongrass's cells, group 2 saltbush (two mounds, 2 x 1) and a bluebush (1 x 1) in the sedge's and the spare cells, and group 3 is unused: its section is left out and every configuration's `TEXTURE_GROUP_3_CHANCE` is 0. C is spinifex, D saltbush; wetland and regrowth take the base configuration. The rushes' and bracken's cells are spare.
+  - A track is **arid** when the arid-only classes (spinifex, saltbush, red scrub, mulga, salt and their wooded forms) are at least 25% of the native vegetation in NVIS cells within 25 km of its road, sampled every 500 m (`landcover.arid_share`). Regional on purpose: Flinders Ranges Way's corridor is mostly cleared (0.19), its region 0.29.
+  - Each look's atlas draws Tasmania's pieces with the same generator, keeps those it uses, and draws its own over the swapped cells from a generator of its own, so the shared pieces are identical in every look and Tasmania's atlas is byte for byte as before.
+- **The arid ground does the work:** synced blades take the ground's colour, and CSP's base blades always show near the camera on 0.2.11, so the red sand must fail the mask and the olive-straw hummock patches and silver-grey shrub patches pass it. Only the seed stalks and flowers are coloured, since a coloured piece fades to green with distance on 0.2.11.
+- **Without CLUM** (no mirror) the classes come from NVIS and WorldCover alone, with a warning, and `grass.json` says what was missing: cleared land is all pasture, with no crop or leafy towns. `04_mesh/grass.json` also records the look, the arid share, whether the cut batters ran, and their area.
 
 Keys, all from CSP's Grass FX page (cup.acstuff.club/docs/csp/tracks/grass-fx) and used as in CSP's shipped track configs (acc-extension-config at commit `433c553`):
 

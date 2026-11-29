@@ -336,8 +336,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # The terrain's materials: `terrain`, or with ground classes those of the classes present (`core.grass`).
     ground = [c.material for c in grass.CLASSES if c.material in mat_index]
     pack = any(m in mat_index for m in grass.PACK_MATERIALS)
+    look = _grass_look(work)
     if pack:
-        summary["grass_fx_atlas_mb"] = _write_grass_atlas(work, ext)
+        summary["grass_fx_atlas_mb"] = _write_grass_atlas(work, ext, look)
     # Cycling lights (the job's `signals: cycling`): the track script that lights the lens meshes in turn, next to
     # ext_config.ini, which loads it (`core.signals.cycle_script`). A flashing build has no lens meshes and no script.
     cycle = signals.cycle_script([m.name for s in scenes for m in s.meshes])
@@ -345,12 +346,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         _write_text(ext / signals.SCRIPT_FILE, cycle, encoding="ascii")
         summary["signals"] = "cycling"
     _write_text(ext / "ext_config.ini", package.ext_config_ini(
-        grass_materials=[n for n in ["grass", *ground] if n in mat_index and grass.grows(n)],
+        grass_materials=[n for n in ["grass", *ground] if n in mat_index and grass.grows(n, look)],
         road_materials=[n for n in ("road", "road_plain", "kerb") if n in mat_index], version=__version__,
         gravel_materials=[n for n in ("gravel", "gravel_narrow") if n in mat_index],
         grassy_gravel=[n for n in ("gravel_narrow",) if n in mat_index],
-        bare_ground=[n for n in ground if not grass.grows(n)],
-        grass_fx=grass.grass_fx(mat_index) if pack else None,
+        bare_ground=[n for n in ground if not grass.grows(n, look)],
+        grass_fx=grass.grass_fx(mat_index, look) if pack else None,
         dirt_colours=textures.tyre_dirt_colours() if has_gravel else None,
         water_materials=["water"] if "water" in mat_index else [], water_type=water_type or "LAKE",
         tree_list=tree_list[0] if tree_list else None,
@@ -408,12 +409,21 @@ def unsealed_runs(s: np.ndarray, unsealed: np.ndarray, *, reverse: bool = False)
     return [(total - b, total - a) for a, b in reversed(runs)]
 
 
-def _write_grass_atlas(work: WorkDir, ext) -> float:
-    """Write the Grass FX atlas (`core.grassfx`) next to ext_config.ini; it's the same for every track, so it's
-    drawn once per work folder. Returns its size in MB."""
-    cached = work.stage(STAGE + "_cache") / "grass_fx_atlas.dds"
+def _grass_look(work: WorkDir) -> grass.Look:
+    """The track's grass look (`grass.LOOKS`), as the mesh stage chose it (`grass.json`): Tasmania's unless it names
+    a mainland one."""
+    path = work.root / mesh_stage.STAGE / "grass.json"
+    key = json.loads(path.read_text(encoding="utf-8")).get("look") if path.exists() else None
+    return grass.LOOKS.get(key or "", grass.TASMANIA)
+
+
+def _write_grass_atlas(work: WorkDir, ext, look: grass.Look = grass.TASMANIA) -> float:
+    """Write the look's Grass FX atlas (`core.grassfx`) next to ext_config.ini; it's the same for every track of a
+    look, so it's drawn once per work folder. Returns its size in MB."""
+    name = "grass_fx_atlas.dds" if look is grass.TASMANIA else f"grass_fx_atlas_{look.key}.dds"
+    cached = work.stage(STAGE + "_cache") / name
     if not cached.exists():
-        cached.write_bytes(grassfx.atlas_dds())
+        cached.write_bytes(grassfx.atlas_dds(look=look.key))
     out = ext / grassfx.FILE
     out.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(cached, out)

@@ -334,6 +334,129 @@ def sedge(piece: Piece, rng: np.random.Generator) -> Image.Image:
     return im
 
 
+# -- the mainland's pieces ----------------------------------------------------------------------------------------
+
+def _stems(d, rng, box, n: int, *, spread: float, length: tuple[float, float], lean: float, curl: tuple[float, float],
+           width: tuple[float, float], fan: float, dome: float, root: float, taper: float,
+           height: float = 1.0) -> list[np.ndarray]:
+    """`_leaves`, drawn the same way, returning each stem's points: so a piece can put flowers or seeds at their
+    tips. `height` scales the stems to that share of the box's height."""
+    w, h = box
+    tips = []
+    for depth in sorted(rng.uniform(0, 1, n)):
+        x = w / 2 + np.clip(rng.normal(0, spread * w), -0.42 * w, 0.42 * w)
+        off = (x - w / 2) / (w / 2)
+        a = rng.normal(0, lean) + fan * off
+        size = h * height * rng.uniform(*length) * (1 - dome * off ** 2)
+        c = np.sign(a or 1.0) * rng.uniform(*curl)
+        pts = _fitted(np.array([x, h - 1.0]), size, a, c, box, 2.0 * SUPERSAMPLE)
+        _blade(d, pts, rng.uniform(*width) * SUPERSAMPLE, _shade(depth, rng, root=root), taper=taper)
+        tips.append(pts)
+    return tips
+
+
+def heath_shrub(piece: Piece, rng: np.random.Generator) -> Image.Image:
+    """A low rounded heath shrub: a dome of fine wiry stems, each tipped with a cluster of tiny leaves."""
+    im, d, box = _canvas(piece)
+    stems = _stems(d, rng, box, int(rng.integers(110, 161)), spread=0.15, length=(0.3, 0.75), lean=0.18,
+                   curl=(0.0, 0.3), width=(1.4, 2.2), fan=0.75, dome=0.7, root=125.0, taper=0.4)
+    _leaf_clusters(d, rng, stems, (2.6, 4.2), per=(8, 15))
+    return im
+
+
+def _leaf_clusters(d, rng, stems: list[np.ndarray], size: tuple[float, float], per: tuple[int, int]) -> None:
+    """Tiny synced leaves along each stem's outer half, lighter towards its tip: a shrub's dense, rounded crown."""
+    for pts in stems:
+        for _ in range(int(rng.integers(*per))):
+            i = int(len(pts) * rng.uniform(0.45, 1.0)) - 1
+            p = pts[i] + rng.normal(0, 2.5 * SUPERSAMPLE, 2)
+            r = rng.uniform(*size) * SUPERSAMPLE
+            d.ellipse([p[0] - r, p[1] - r * 0.7, p[0] + r, p[1] + r * 0.7],
+                      fill=_green(TIP_G * rng.uniform(0.82, 1.0) * (0.92 + 0.08 * i / len(pts))))
+
+
+# A flowering heath's colours: pink (Epacris), white (Leucopogon) or yellow (pea flowers), one a shrub.
+HEATH_FLOWERS = ((214.0, 118.0, 160.0), (236.0, 232.0, 222.0), (226.0, 194.0, 64.0))
+
+
+def heath_flowering(piece: Piece, rng: np.random.Generator) -> Image.Image:
+    """A taller heath shrub (synced) in flower: small pink, white or yellow flowers (coloured) over its outer
+    stems."""
+    im, d, box = _canvas(piece)
+    stems = _stems(d, rng, box, int(rng.integers(80, 121)), spread=0.15, length=(0.35, 0.75), lean=0.16,
+                   curl=(0.0, 0.3), width=(1.4, 2.2), fan=0.7, dome=0.6, root=125.0, taper=0.4, height=0.7)
+    _leaf_clusters(d, rng, stems, (2.4, 3.8), per=(6, 12))
+    colour = np.array(HEATH_FLOWERS[int(rng.integers(0, len(HEATH_FLOWERS)))])
+    for pts in stems:
+        for _ in range(int(rng.integers(1, 4))):
+            p = pts[int(len(pts) * rng.uniform(0.7, 1.0)) - 1] + rng.normal(0, 2.0 * SUPERSAMPLE, 2)
+            r = rng.uniform(2.2, 3.4) * SUPERSAMPLE
+            d.ellipse([p[0] - r, p[1] - r, p[0] + r, p[1] + r], fill=_rgb(colour * rng.uniform(0.88, 1.06)))
+    return im
+
+
+def spinifex(piece: Piece, rng: np.random.Generator) -> Image.Image:
+    """A spinifex (Triodia) hummock: a dome of stiff, straight, needle-pointed leaves radiating from its base,
+    the outer ones lying nearly flat."""
+    im, d, box = _canvas(piece)
+    _stems(d, rng, box, int(rng.integers(220, 321)), spread=0.2, length=(0.45, 0.9), lean=0.18, curl=(0.0, 0.08),
+           width=(1.3, 2.1), fan=1.35, dome=0.45, root=140.0, taper=1.0)
+    return im
+
+
+def spinifex_seeding(piece: Piece, rng: np.random.Generator) -> Image.Image:
+    """A spinifex hummock (synced) with tall straw seed stalks (coloured) rising out of it, each with its narrow
+    seed head."""
+    im, d, box = _canvas(piece)
+    w, h = box
+    _stems(d, rng, box, int(rng.integers(150, 221)), spread=0.2, length=(0.45, 0.9), lean=0.18, curl=(0.0, 0.08),
+           width=(1.3, 2.1), fan=1.35, dome=0.45, root=140.0, taper=1.0, height=0.4)
+    for _ in range(int(rng.integers(9, 17))):
+        x = w / 2 + rng.normal(0, 0.12 * w)
+        a, c = rng.normal(0, 0.14), rng.normal(0, 0.08)
+        pts = _fitted(np.array([x, h - 1.0]), h * rng.uniform(0.6, 0.96), a, c, box, 8 * SUPERSAMPLE)
+        straw = np.array([200.0, 176.0, 118.0]) * rng.uniform(0.9, 1.08)
+        _blade(d, pts, 1.6 * SUPERSAMPLE, lambda t, s=straw: _rgb(s * (0.82 + 0.18 * t)), taper=0.2)
+        head = pts[-4:]  # the seed head: the stalk's last few points, thicker and darker
+        _blade(d, head, 4.0 * SUPERSAMPLE, lambda t, s=straw: _rgb(s * 0.84), taper=0.8)
+    return im
+
+
+def _mound(d, rng, box, n: int, *, width: float, height: float, leaf: tuple[float, float]) -> None:
+    """A dome of small synced leaves (`width` and `height` as shares of the box), drawn back to front: darker low
+    and inside, lighter on its crown, with a few dark twigs at its foot."""
+    w, h = box
+    for _ in range(int(rng.integers(5, 9))):
+        x = w / 2 + rng.normal(0, 0.12 * w)
+        pts = _stem(np.array([x, h - 1.0]), h * rng.uniform(0.15, 0.35), rng.normal(0, 0.6), rng.normal(0, 0.3), 5)
+        _blade(d, pts, 2.0 * SUPERSAMPLE, lambda t: _green(ROOT_G * 0.7), taper=0.5)
+    u = rng.uniform(-1, 1, n * 2)
+    v = rng.uniform(0, 1, n * 2)
+    keep = (u ** 2 + v ** 2) <= 1.0
+    u, v = u[keep][:n], v[keep][:n]
+    depth = rng.uniform(0, 1, len(u))
+    for i in np.argsort(depth):  # back first
+        x = w / 2 + u[i] * width * w / 2
+        y = h - 1.0 - v[i] * height * h
+        r = rng.uniform(*leaf) * SUPERSAMPLE
+        g = (ROOT_G + (TIP_G - ROOT_G) * v[i] ** 0.6) * (0.85 + 0.15 * depth[i]) * rng.uniform(0.94, 1.04)
+        d.ellipse([x - r, y - r * 0.75, x + r, y + r * 0.75], fill=_green(g))
+
+
+def saltbush(piece: Piece, rng: np.random.Generator) -> Image.Image:
+    """A saltbush (Atriplex) mound: a broad, low dome of small dense leaves."""
+    im, d, box = _canvas(piece)
+    _mound(d, rng, box, int(rng.integers(1400, 1901)), width=0.82, height=0.72, leaf=(2.4, 4.2))
+    return im
+
+
+def bluebush(piece: Piece, rng: np.random.Generator) -> Image.Image:
+    """A bluebush (Maireana) dome: rounder and more compact than saltbush, with finer leaves."""
+    im, d, box = _canvas(piece)
+    _mound(d, rng, box, int(rng.integers(900, 1301)), width=0.8, height=0.85, leaf=(2.0, 3.4))
+    return im
+
+
 # The atlas's layout. The groups and configurations that use these pieces are in `core.grass`.
 BASE = tuple(Piece(f"base_{i}", i + 1, 0) for i in range(COLUMNS))
 POA, POA_2 = Piece("poa", 1, 1, 2, 1), Piece("poa_2", 3, 1, 2, 1)
@@ -350,38 +473,88 @@ DRAW = {**{p.name: base_clump for p in BASE}, POA.name: poa_tussock, POA_2.name:
         BUTTONGRASS_FLOWERING.name: buttongrass_flowering, RUSHES.name: rushes, SEDGE.name: sedge}
 PIECES = BASE + (POA, POA_2, THEMEDA, RANK, BRACKEN, BUTTONGRASS, BUTTONGRASS_2, BUTTONGRASS_FLOWERING, RUSHES,
                  BRACKEN_BROWN, SEDGE)
+
+# The mainland's looks (`core.grass.LOOKS`) each have an atlas of their own, on the same grid: Tasmania's, with only
+# the swapped groups' cells redrawn.
+# - Temperate: heath shrubs in buttongrass's cells.
+# - Arid: spinifex in buttongrass's cells; saltbush in the sedge's and the spare cells beside it, and a bluebush in a
+#   spare cell. The rushes and bracken (no group uses them there) are left out, their cells spare.
+HEATH, HEATH_2 = Piece("heath", 1, 2, 2, 1), Piece("heath_2", 3, 2, 2, 1)
+HEATH_FLOWERING = Piece("heath_flowering", 5, 2, 1, 2, colours=MIXED)
+SPINIFEX, SPINIFEX_2 = Piece("spinifex", 1, 2, 2, 1), Piece("spinifex_2", 3, 2, 2, 1)
+SPINIFEX_SEEDING = Piece("spinifex_seeding", 5, 2, 1, 2, colours=MIXED)
+SALTBUSH, SALTBUSH_2 = Piece("saltbush", 1, 3, 2, 1), Piece("saltbush_2", 3, 3, 2, 1)
+BLUEBUSH = Piece("bluebush", 7, 3)
+DRAW |= {HEATH.name: heath_shrub, HEATH_2.name: heath_shrub, HEATH_FLOWERING.name: heath_flowering,
+         SPINIFEX.name: spinifex, SPINIFEX_2.name: spinifex, SPINIFEX_SEEDING.name: spinifex_seeding,
+         SALTBUSH.name: saltbush, SALTBUSH_2.name: saltbush, BLUEBUSH.name: bluebush}
+
+
+@dataclass(frozen=True)
+class Layout:
+    """One look's atlas: Tasmania's pieces it keeps, and its own drawn over them from a generator of its own (seeded
+    SEED + `seed_offset`), so Tasmania's atlas and the pieces the looks share stay exactly as they were."""
+
+    key: str
+    keeps: tuple[Piece, ...]
+    adds: tuple[Piece, ...] = ()
+    seed_offset: int = 0
+
+    @property
+    def pieces(self) -> tuple[Piece, ...]:
+        return self.keeps + self.adds
+
+
+_BUTTONGRASS = (BUTTONGRASS, BUTTONGRASS_2, BUTTONGRASS_FLOWERING)
+LAYOUTS = {
+    "tasmania": Layout("tasmania", PIECES),
+    "temperate": Layout("temperate", tuple(p for p in PIECES if p not in _BUTTONGRASS),
+                        (HEATH, HEATH_2, HEATH_FLOWERING), 101),
+    "arid": Layout("arid", tuple(p for p in PIECES if p not in _BUTTONGRASS + (RUSHES, SEDGE, BRACKEN, BRACKEN_BROWN)),
+                   (SPINIFEX, SPINIFEX_2, SPINIFEX_SEEDING, SALTBUSH, SALTBUSH_2, BLUEBUSH), 202),
+}
+
+
 def _downsample(img: Image.Image, size: tuple[int, int]) -> Image.Image:
     return img.convert("RGBa").resize(size, Image.Resampling.LANCZOS).convert("RGBA")
 
 
-def atlas(seed: int = SEED) -> Image.Image:
-    """The atlas, RGBA, SIZE. Pieces are drawn in PIECES order from one generator, so a piece added at the end
-    leaves the others as they were."""
+def atlas(seed: int = SEED, look: str = "tasmania") -> Image.Image:
+    """The atlas of a look (`LAYOUTS`), RGBA, SIZE. Tasmania's pieces are drawn in PIECES order from one generator,
+    so a piece added at the end leaves the others as they were; every look draws them all, so the generator runs the
+    same, and pastes those it keeps. Its own pieces follow, from their own generator."""
+    layout = LAYOUTS[look]
     rng = np.random.default_rng(seed)
     out = Image.new("RGBA", SIZE, (0, 0, 0, 0))
     for p in PIECES:
+        drawn = DRAW[p.name](p, rng)
+        if p in layout.keeps:
+            x, y, w, h = p.pixels()
+            out.paste(_downsample(drawn, (w, h)), (x, y))
+    own = np.random.default_rng(seed + layout.seed_offset)
+    for p in layout.adds:
         x, y, w, h = p.pixels()
-        out.paste(_downsample(DRAW[p.name](p, rng), (w, h)), (x, y))
-    return fill(out)
+        out.paste(_downsample(DRAW[p.name](p, own), (w, h)), (x, y))
+    return fill(out, layout.pieces)
 
 
-def _cell_owner() -> np.ndarray:
-    """(ROWS, COLUMNS): the index in PIECES of the piece covering each cell, or -1 for a spare cell."""
+def _cell_owner(pieces: tuple[Piece, ...] = PIECES) -> np.ndarray:
+    """(ROWS, COLUMNS): the index in `pieces` of the piece covering each cell, or -1 for a spare cell."""
     owner = np.full((ROWS, COLUMNS), -1)
-    for i, p in enumerate(PIECES):
+    for i, p in enumerate(pieces):
         owner[p.row:p.row + p.h, p.col - 1:p.col - 1 + p.w] = i
     return owner
 
 
-def fill(level: Image.Image) -> Image.Image:
+def fill(level: Image.Image, pieces: tuple[Piece, ...] = PIECES) -> Image.Image:
     """`level` (the atlas or one of its mips) with each transparent pixel set to the mean colour of its piece's
     opaque pixels, green only unless the piece has its own colours, so filtering at a blade's edge stays on its
     colour. A synced piece is made green only throughout, and a mixed one wherever a pixel is leaf
     (`LEAF_SHARE`). Spare cells get a plain synced green."""
     a = np.asarray(level.convert("RGBA")).copy()
     cw, ch = max(a.shape[1] // COLUMNS, 1), max(a.shape[0] // ROWS, 1)
-    owner = _cell_owner()
-    for i in [*range(len(PIECES)), -1]:
+    owner = _cell_owner(pieces)
+    for i in [*range(len(pieces)), -1]:
         cells = np.argwhere(owner == i)
         if not len(cells):
             continue
@@ -390,7 +563,7 @@ def fill(level: Image.Image) -> Image.Image:
             mask[r * ch:(r + 1) * ch, c * cw:(c + 1) * cw] = True
         solid = mask & (a[..., 3] >= 128)
         colour = a[solid][:, :3].mean(axis=0) if solid.any() else np.array([0.0, 200.0, 0.0])
-        kind = PIECES[i].colours if i >= 0 else SYNCED
+        kind = pieces[i].colours if i >= 0 else SYNCED
         if kind != OWN:
             colour = np.array([0.0, colour[1], 0.0])
         clear = mask & (a[..., 3] == 0)
@@ -404,6 +577,7 @@ def fill(level: Image.Image) -> Image.Image:
     return Image.fromarray(a, "RGBA")
 
 
-def atlas_dds(seed: int = SEED) -> bytes:
-    """The atlas as DXT5 with mips, each level filled (`fill`)."""
-    return textures.to_dds(atlas(seed), "DXT5", fill=fill)
+def atlas_dds(seed: int = SEED, look: str = "tasmania") -> bytes:
+    """A look's atlas as DXT5 with mips, each level filled (`fill`)."""
+    pieces = LAYOUTS[look].pieces
+    return textures.to_dds(atlas(seed, look), "DXT5", fill=lambda level: fill(level, pieces))

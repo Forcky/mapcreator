@@ -1,0 +1,18 @@
+{
+  "track_id": "wallan_whittlesea_road",
+  "waypoints": [
+    {
+      "lon": 145.06606,
+      "lat": -37.449044
+    },
+    {
+      "lon": 145.047448,
+      "lat": -37.418601
+    },
+    {
+      "lon": 145.024061,
+      "lat": -37.417605
+    }
+  ],
+  "layouts": "forward"
+}

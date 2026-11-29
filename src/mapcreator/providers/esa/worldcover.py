@@ -29,6 +29,14 @@ ATTRIBUTION = Attribution(
     licence="CC BY 4.0",
     licence_url="https://creativecommons.org/licenses/by/4.0/",
 )
+# The same data, credited for the mainland's ground classes (`core.landcover`): bare ground, wetland, built-up,
+# grassland and cropland as well as trees.
+LAND_COVER = Attribution(
+    dataset="ESA WorldCover 10 m 2021 v200 (land cover)",
+    holder=ATTRIBUTION.holder,
+    licence=ATTRIBUTION.licence,
+    licence_url=ATTRIBUTION.licence_url,
+)
 URL = ("/vsicurl/https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/"
        "ESA_WorldCover_10m_2021_v200_{tile}_Map.tif")
 TREE, SHRUB, GRASS, CROP, BUILT, WATER = 10, 20, 30, 40, 50, 80
@@ -66,9 +74,15 @@ class WorldCover:
     def classes(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
         x, y = np.asarray(x, float), np.asarray(y, float)
         lon, lat = self.to_lonlat.transform(x, y)
-        names = np.array([tile_name(a, b) for a, b in zip(np.atleast_1d(lon), np.atleast_1d(lat))])
+        # Each point's tile, as `tile_name` names it, by its 3 degree cell: one name per cell, not per point (the
+        # ground classes ask for a few million points).
+        cell = np.floor(np.column_stack([np.atleast_1d(lon), np.atleast_1d(lat)]) / 3).astype(np.int64)
+        cells, which = np.unique(cell, axis=0, return_inverse=True)
+        which = which.reshape(-1)
         out = np.zeros(x.shape, dtype=np.int32)
-        for name in np.unique(names):
-            m = names == name
-            out[m] = self._tile(name).sample_nearest(x[m], y[m])
+        flat = out.reshape(-1)
+        xf, yf = np.atleast_1d(x).reshape(-1), np.atleast_1d(y).reshape(-1)
+        for i, (lo, la) in enumerate(cells):
+            m = which == i
+            flat[m] = self._tile(tile_name(lo * 3.0, la * 3.0)).sample_nearest(xf[m], yf[m])
         return out

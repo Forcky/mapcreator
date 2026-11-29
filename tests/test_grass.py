@@ -67,8 +67,12 @@ def test_every_class_has_its_own_material_texture_and_mesh_letter():
     assert grass.BY_KEY[grass.PASTURE].tile_m == 8.0 and grass.BY_KEY[grass.UNKNOWN] is grass.BY_KEY[grass.PASTURE]
     assert "terrain" not in grass.PACK_MATERIALS
     for field in ("key", "material", "texture", "letter"):
-        values = [getattr(c, field) for c in grass.CLASSES]
+        # Spinifex and saltbush under trees share their open forms' ground; nothing else shares a texture.
+        values = [getattr(c, field) for c in grass.CLASSES
+                  if field != "texture" or c.key not in (grass.HUMMOCK_W, grass.CHENOPOD_W)]
         assert len(set(values)) == len(values)
+    assert grass.BY_KEY[grass.HUMMOCK_W].texture == grass.BY_KEY[grass.HUMMOCK].texture
+    assert grass.BY_KEY[grass.CHENOPOD_W].texture == grass.BY_KEY[grass.CHENOPOD].texture
     assert all(c.texture in textures.LIBRARY for c in grass.CLASSES)
     # A class letter never makes a terrain mesh match a second surface KEY.
     for c in grass.CLASSES:
@@ -204,7 +208,9 @@ DOCUMENTED = {
     "ADJUSTMENT": {"MATERIALS", "MAP"},
 }
 
-EVERY_GROUND = ["grass", "gravel_narrow"] + [c.material for c in grass.CLASSES]
+# Tasmania's classes: those up to the cut (the mainland's come after, `test_landcover.py`).
+TASMANIAN = grass.CLASSES[:[c.key for c in grass.CLASSES].index(grass.CUT) + 1]
+EVERY_GROUND = ["grass", "gravel_narrow"] + [c.material for c in TASMANIAN]
 
 
 def _pack_ini(materials):

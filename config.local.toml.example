@@ -18,6 +18,12 @@
 # a Geofabrik extract: python -m mapcreator.providers.osm.index build australia-latest.osm.pbf <index>
 # osm_index = "D:/mirror/osm/australia.sqlite"                             # MAPCREATOR_OSM_INDEX
 
+# Outside Tasmania: NVIS 7.0's vegetation subgroups as a COG (providers/dcceew/nvis.py). It types the made-up trees
+# and gives the ground classes for the grass; without it the terrain is one material. ABARES' land use (CLUM), as
+# python scripts/mirror_clum.py <folder> writes it, tells cropping, pasture and towns apart in those classes.
+# nvis_source = "D:/mirror/nvis/nvis7_0_mvs_9473.tif"                     # MAPCREATOR_NVIS
+# clum_source = "D:/mirror/clum/clum_50m_2023_v2_3577.tif"                # MAPCREATOR_CLUM
+
 # The councils' kerb lines (City of Hobart, Glenorchy), mirrored into one file by
 # python scripts/mirror_kerb_lines.py <file>. Without it, town roads' kerbs come from the rules alone.
 # "live" reads the councils' servers directly: development only, never on a worker.
