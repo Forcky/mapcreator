@@ -20,8 +20,10 @@ either council's area gets a warning. For development only, `MAPCREATOR_KERB_LIN
 from their hosts instead (`live`), cached; never set it on a worker.
 
 The mirror (`FORMAT_VERSION`): table `sources` (name, url, licence, fetched, modified, features), table `lines` (id,
-source, kind: `kerb` or `edge`, its line as WKB in EPSG:28355) and an R*Tree `lines_rtree` on their boxes. A refresh
-writes a new file and moves it into place, so no build reads a half-written one.
+source, kind: `kerb` or `edge`, its line as WKB in EPSG:28355) and an R*Tree `lines_rtree` on their boxes. The same file
+holds the City of Hobart's street trees (`street_trees`: tables `trees` and `trees_rtree`, their own format version),
+from the same ArcGIS organisation. A refresh writes a new file and moves it into place, so no build reads a
+half-written one.
 """
 
 from __future__ import annotations
@@ -193,9 +195,11 @@ def _gpkg_wkb(blob: bytes) -> bytes:
     return blob[8 + envelope:]
 
 
-def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dict]) -> None:
+def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dict],
+                 trees: dict[str, list] | None = None) -> None:
     """Write the mirror at `path` (a new file, moved into place when complete): `sources` is each source's
-    (kind, line) list, `meta` its url, licence and dates."""
+    (kind, line) list, `meta` its url, licence and dates; `trees`, if given, each street-tree source's rows, into the
+    same file (`street_trees.write_tables`)."""
     path = Path(path)
     tmp = path.with_suffix(path.suffix + ".part")
     tmp.unlink(missing_ok=True)
@@ -223,6 +227,10 @@ def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dic
                 x0, y0, x1, y1 = line.bounds
                 con.execute("INSERT INTO lines VALUES (?, ?, ?, ?)", (k, name, kind, shapely.to_wkb(line)))
                 con.execute("INSERT INTO lines_rtree VALUES (?, ?, ?, ?, ?)", (k, x0, x1, y0, y1))
+        if trees is not None:
+            from mapcreator.providers.councils import street_trees
+
+            street_trees.write_tables(con, trees, meta)
         con.commit()
     finally:
         con.close()

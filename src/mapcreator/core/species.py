@@ -50,8 +50,11 @@ DRY_SMOOTH, DRY_ROUGH, SNOW_GUM = "dry_smooth", "dry_rough", "snow_gum"
 WET, RAINFOREST, CONIFER = "wet", "rainforest", "conifer"
 TEA_TREE, WATTLE, BLACKWOOD, SHE_OAK, BANKSIA = "tea_tree", "wattle", "blackwood", "she_oak", "banksia"
 REGROWTH, PINE, PLANTATION, WILLOW, MALLEE = "regrowth", "pine", "plantation_euc", "willow", "mallee"
+# Street trees (`core.street_trees`), never from a vegetation map: a planted broadleaf (plane, pear, elm, oak, maple),
+# and a street tree of unknown species, the default.
+BROADLEAF, STREET = "broadleaf", "street"
 FAMILIES = (DRY_SMOOTH, DRY_ROUGH, SNOW_GUM, WET, RAINFOREST, CONIFER, TEA_TREE, WATTLE, BLACKWOOD, SHE_OAK,
-            BANKSIA, REGROWTH, PINE, PLANTATION, WILLOW, MALLEE)
+            BANKSIA, REGROWTH, PINE, PLANTATION, WILLOW, MALLEE, BROADLEAF, STREET)
 # A made-up tree's height by family: (mean, spread, lowest, highest) in metres. Canopy-model crowns keep their
 # measured heights.
 HEIGHT_M = {
@@ -62,6 +65,8 @@ HEIGHT_M = {
     SHE_OAK: (9.0, 3.0, 4.0, 16.0), BANKSIA: (9.0, 3.0, 4.0, 16.0), REGROWTH: (10.0, 4.0, 4.0, 22.0),
     PINE: (22.0, 6.0, 8.0, 40.0), PLANTATION: (25.0, 7.0, 10.0, 45.0), WILLOW: (12.0, 3.0, 6.0, 20.0),
     MALLEE: (6.0, 2.0, 4.0, 10.0),  # from 4 m: euc_young, which draws it, can't go below 3.6 m (the 0.3 clip)
+    # Street trees with no height of their own (no canopy-model crown at them): kept small and pruned (estimate).
+    BROADLEAF: (10.0, 3.0, 4.0, 20.0), STREET: (9.0, 3.0, 4.0, 18.0),
 }
 
 MIXED_SPLIT = 0.6  # share of the local tallest crown above which a crown in mixed wet forest is the eucalypt
@@ -445,6 +450,54 @@ class SvtmMap:
 
     def height_caps(self, where: np.ndarray) -> np.ndarray:
         return np.full(len(where), FOREST_HEIGHT_M)
+
+
+# A street tree's family from its species name (`street_family`): by genus, the first word of a botanical name, or by
+# a word of a common name. Planted exotic broadleaves are BROADLEAF; natives take their bush family. Anything else,
+# and no name at all (Hobart's layer has none), is STREET.
+STREET_GENERA = {
+    DRY_SMOOTH: "eucalyptus corymbia angophora",
+    WATTLE: "acacia",
+    TEA_TREE: "melaleuca callistemon leptospermum kunzea",
+    SHE_OAK: "allocasuarina casuarina",
+    BANKSIA: "banksia",
+    CONIFER: "cupressus araucaria sequoia sequoiadendron cedrus chamaecyparis podocarpus taxodium metasequoia",
+    PINE: "pinus",
+    RAINFOREST: "nothofagus atherosperma",
+    WILLOW: "salix",
+    BROADLEAF: ("platanus pyrus prunus malus ulmus quercus acer fraxinus liquidambar tilia betula celtis zelkova "
+                "gleditsia lophostemon tristaniopsis olea ginkgo magnolia lagerstroemia robinia jacaranda cercis "
+                "sorbus crataegus populus pistacia koelreuteria carpinus fagus aesculus liriodendron"),
+}
+STREET_COMMON = {
+    DRY_SMOOTH: "gum eucalypt eucalyptus ironbark peppermint stringybark",
+    WATTLE: "wattle",
+    BLACKWOOD: "blackwood",
+    TEA_TREE: "paperbark bottlebrush teatree tea-tree",
+    SHE_OAK: "she-oak sheoak",
+    BANKSIA: "banksia",
+    CONIFER: "cypress cedar redwood",
+    PINE: "pine",
+    WILLOW: "willow",
+    BROADLEAF: ("plane pear cherry plum apple elm oak maple ash liquidambar sweetgum linden lime birch hackberry "
+                "olive ginkgo magnolia crepe crabapple rowan hawthorn poplar pistachio hornbeam beech chestnut"),
+}
+_GENUS = {g: family for family, names in STREET_GENERA.items() for g in names.split()}
+_COMMON = {w: family for family, names in STREET_COMMON.items() for w in names.split()}
+
+
+def street_family(name: str | None) -> str:
+    """A street tree's family from its species, botanical ("Platanus x acerifolia") or common ("London plane");
+    STREET where it's unknown."""
+    words = re.findall(r"[a-z][a-z\-]*", str(name or "").lower())
+    if not words:
+        return STREET
+    if words[0] in _GENUS:
+        return _GENUS[words[0]]
+    for w in reversed(words):  # "London plane", "Manchurian pear": the last word names the tree
+        if w in _COMMON:
+            return _COMMON[w]
+    return STREET
 
 
 def made_up_heights(families: np.ndarray, rng: np.random.Generator) -> np.ndarray:
