@@ -78,11 +78,96 @@ def test_a_coarse_stretch_is_capped_and_pinned_while_fine_stretches_keep_their_h
     z_raw = road + bump
     fine = (s < 1200) | (s > 1800)
     prof = pf.mixed_profile(s, z_raw, np.zeros(s.size, bool), fine)
-    assert np.abs(prof.grade).max() <= pf.COARSE_MAX_GRADE + 0.01
+    # The final light smoothing rounds the cap's corners, overshooting it a little.
+    assert np.abs(prof.grade).max() <= pf.COARSE_MAX_GRADE + 0.015
     far = (s < 1000) | (s > 2000)
     assert np.abs(prof.z[far] - pf.smooth_profile(s, z_raw, np.zeros(s.size, bool)).z[far]).max() < 0.05
     every_fine = pf.mixed_profile(s, road, np.zeros(s.size, bool), np.ones(s.size, bool))
     assert np.allclose(every_fine.z, pf.smooth_profile(s, road, np.zeros(s.size, bool)).z)
+
+
+def _pinched_climb(length_m: float = 20000.0):
+    """A steady 6% climb read off a coarse DEM: every 400 m the line samples the hillside beside the road, a
+    10 m bump 60 m long (grades to 58%), as the Great Alpine Road does on Vicmap's 10 m DEM."""
+    s = np.arange(0.0, length_m)
+    road = 400 + 0.06 * s
+    phase = np.mod(s, 400.0)
+    bump = np.where(phase < 60, 10.0 * np.sin(np.pi * phase / 60) ** 2, 0.0)
+    return s, road, road + bump
+
+
+def test_the_grade_cap_stays_on_the_dem_along_a_long_climb():
+    # Spreading the height each pinch loses over the whole road put the Great Alpine Road 64 m off its DEM.
+    s, road, z = _pinched_climb()
+    capped = pf.limit_grade(s, z)
+    assert np.abs(np.diff(capped)).max() <= pf.COARSE_MAX_GRADE + 1e-9
+    assert np.abs(capped - z).max() <= 10.0  # never further off than a bump is high
+    assert np.abs(capped - road).max() <= 10.0
+    between = (np.mod(s, 400.0) > 100) & (np.mod(s, 400.0) < 350)  # clear of the bumps it is back on the DEM
+    assert np.abs(capped - z)[between].max() < 1e-6
+
+
+def test_the_grade_cap_leaves_a_profile_within_it_alone():
+    s = np.arange(0.0, 2000.0)
+    z = 100 + 0.08 * s + 5 * np.sin(s / 200)
+    assert np.allclose(pf.limit_grade(s, z), z)
+    assert np.allclose(pf.limit_grade(s, z, keep_ends=True), z)
+
+
+def test_the_grade_cap_is_the_nearest_capped_profile():
+    from scipy.optimize import linprog
+
+    rng = np.random.default_rng(3)
+    for _ in range(40):
+        n = int(rng.integers(2, 30))
+        s = np.cumsum(rng.uniform(0.5, 3.0, n))
+        z = np.cumsum(rng.normal(0.0, 1.0, n))
+        cap = float(rng.uniform(0.05, 0.8))
+        rise = cap * np.diff(s)
+        out = pf.limit_grade(s, z, cap)
+        assert np.all(np.abs(np.diff(out)) <= rise + 1e-9)
+        # Least total |difference| subject to the cap, as a linear program over heights and differences.
+        eye, step = np.eye(n), np.diff(np.eye(n), axis=0)
+        a_ub = np.block([[eye, -eye], [-eye, -eye], [step, np.zeros((n - 1, n))], [-step, np.zeros((n - 1, n))]])
+        b_ub = np.r_[z, -z, rise, rise]
+        best = linprog(np.r_[np.zeros(n), np.ones(n)], A_ub=a_ub, b_ub=b_ub,
+                       bounds=[(None, None)] * n + [(0, None)] * n).fun
+        assert np.abs(out - z).sum() == pytest.approx(best, abs=1e-6)
+
+
+def test_the_caps_corners_are_rounded_where_it_bit_and_nowhere_else():
+    s, road, z = _pinched_climb(4000.0)
+    capped = pf.limit_grade(s, z)
+    sharp = pf.smooth_profile(s, capped, np.zeros(s.size, bool))
+    rounded = pf.smooth_profile(s, pf.round_cap(s, z, capped), np.zeros(s.size, bool))
+    tightest = lambda p: 1 / np.abs(p.vertical_curvature[100:-100]).max()  # noqa: E731
+    assert tightest(sharp) < 100 < 150 < tightest(rounded)
+    assert np.abs(rounded.grade).max() <= pf.COARSE_MAX_GRADE + 0.01
+    assert np.abs(rounded.z - z).max() <= 10.0
+    # Untouched by the cap, or outside `within`, a profile is left exactly as it is.
+    gentle = 100 + 0.05 * s
+    assert np.array_equal(pf.round_cap(s, gentle, pf.limit_grade(s, gentle)), pf.limit_grade(s, gentle))
+    assert np.array_equal(pf.round_cap(s, z, capped, within=np.zeros(s.size, bool)), capped)
+    # `cap_grade` caps the rounded profile again, keeping the corners round.
+    for keep_ends in (False, True):
+        out = pf.cap_grade(s, z, keep_ends=keep_ends)
+        assert np.abs(np.diff(out)).max() <= pf.COARSE_MAX_GRADE + 1e-9
+        assert tightest(pf.smooth_profile(s, out, np.zeros(s.size, bool))) > 150
+    assert pf.cap_grade(s, z, keep_ends=True)[0] == z[0]
+    assert np.array_equal(pf.cap_grade(s, gentle), gentle)
+
+
+def test_the_grade_cap_can_keep_its_ends():
+    s, road, z = _pinched_climb(2000.0)
+    z = z.copy()
+    z[:30] += np.linspace(8.0, 0.0, 30)  # a pinch at the very start
+    kept = pf.limit_grade(s, z, keep_ends=True)
+    assert kept[0] == z[0] and kept[-1] == pytest.approx(z[-1])
+    assert np.abs(np.diff(kept)).max() <= pf.COARSE_MAX_GRADE + 1e-9
+    assert pf.limit_grade(s, z)[0] != z[0]  # free ends run through the pinch instead
+    # An end out of reach of the cap is brought as near as it allows.
+    steep = np.array([0.0, 100.0])
+    assert pf.limit_grade(np.array([0.0, 10.0]), steep, keep_ends=True).tolist() == [0.0, 1.5]
 
 
 def test_straight_line_has_no_curvature():
