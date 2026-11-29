@@ -47,6 +47,26 @@ def test_page_has_no_inline_script_or_style():
     assert "javascript:" not in html.lower()
 
 
+def test_every_choice_on_the_form_is_a_job_option_the_script_sends():
+    """Each radio group is a Job field, each value one it accepts, the checked one its default, and app.js sends it."""
+    from mapcreator.job import Job
+
+    html = INDEX.read_text(encoding="utf-8")
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    radios = re.findall(r'<input type="radio" name="([a-z_]+)" value="([a-z_0-9]+)"( checked)?>', html)
+    groups: dict[str, list] = {}
+    for name, value, checked in radios:
+        groups.setdefault(name, []).append((value, bool(checked)))
+    assert {"width", "layouts", "signals"} <= set(groups)
+    for name, values in groups.items():
+        default = Job.model_fields[name].default
+        assert [v for v, checked in values if checked] == [default.value]
+        for value, _ in values:
+            Job.model_validate({"track_id": "t", "waypoints": [{"lon": 147.3, "lat": -42.8},
+                                                                {"lon": 147.31, "lat": -42.8}], name: value})
+        assert f'{name}: checkedValue("{name}")' in script
+
+
 def test_page_references_only_files_that_exist():
     html = INDEX.read_text(encoding="utf-8")
     local = [ref for ref in re.findall(r'(?:src|href)="([^"]+)"', html)

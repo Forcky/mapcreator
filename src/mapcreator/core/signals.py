@@ -40,6 +40,11 @@ VicRoads, and Austroads' AGTM Part 10 (the research's 4a):
   vehicle face's amber flashes at 1 Hz, all in step, and the pedestrian lanterns are dark. The amber lenses are a
   material of their own, `AMBER_MATERIAL`, and `package.ext_config_ini` flashes it (`FLASH_*`). Red and green stay
   unlit.
+- **Cycling lights** (phase 3, Q2), only for a job with `signals: cycling`: each junction's legs fall in two phase
+  groups (`phase_groups`) that take turns, green, amber, all red (`cycle_state`), and the pedestrian lanterns walk
+  with the traffic beside them. Every lens and figure goes in a lens mesh of its start slot, group and colour
+  (`lens_key`, on `LENS_MATERIAL`), and a track Lua script lights them (`cycle_script`). The posts, faces and
+  everything else are as in the flashing build.
 - **Collision** (Q5): every signal and blade post is solid, an invisible box round it from a metre below the verge
   to `COLLIDER_TOP_M` (`1WALL_SIGNAL_k`). Lanterns, boards, arms and blades are visual only.
 
@@ -61,6 +66,7 @@ Sizes the sources don't give are marked as estimates.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -152,6 +158,9 @@ ABBREVIATIONS = {
 MATERIAL = "signal"
 RETRO_MATERIAL = "signal_retro"
 AMBER_MATERIAL = "signal_amber"
+# Cycling lights only (`signals: cycling`): every lens and pedestrian figure, each lens mesh given its own copy of it in
+# game by the track script (`cycle_script`).
+LENS_MATERIAL = "signal_lens"
 TEXTURE = "signals"
 # The KN5's values by day. No specular on the boards' faces and the blades (their border and lettering), nor on the
 # housings: AC adds the specular term on top of the texture, so the headlights lit black legends grey (the closures'
@@ -160,6 +169,7 @@ KN5_PROPERTIES = {
     MATERIAL: {"ksAmbient": 0.4, "ksDiffuse": 0.6, "ksSpecular": 0.0, "ksSpecularEXP": 10.0},
     RETRO_MATERIAL: {"ksAmbient": 0.4, "ksDiffuse": 0.6, "ksSpecular": 0.0, "ksSpecularEXP": 10.0},
     AMBER_MATERIAL: {"ksAmbient": 0.4, "ksDiffuse": 0.6, "ksSpecular": 0.0, "ksSpecularEXP": 10.0},
+    LENS_MATERIAL: {"ksAmbient": 0.4, "ksDiffuse": 0.6, "ksSpecular": 0.0, "ksSpecularEXP": 10.0},
 }
 # ksDiffuse at night: the boards' white border and the blades as the speed signs' faces (`furniture.NIGHT_DIFFUSE`).
 NIGHT_DIFFUSE = {RETRO_MATERIAL: 2.0}
@@ -180,6 +190,75 @@ def flash_condition() -> dict[str, str]:
     return {"NAME": FLASH_CONDITION, "INPUT": "ONE", "FLASHING_FREQUENCY": f"{FLASH_FREQUENCY_HZ:g}",
             "FLASHING_SMOOTHNESS": f"{FLASH_SMOOTHNESS:g}", "FLASHING_SKIP_OFF_STATE": "0",
             "FLASHING_NOISE_AMPLITUDE": "0", "FLASHING_MIN_VALUE": "0.0", "FLASHING_SYNCED": "1"}
+
+
+# -- cycling lights (phase 3, the job's `signals: cycling`) -----------------------------------------------------------
+# Each junction's legs fall in two phase groups (`phase_groups`), and a track Lua script (`cycle_script`) runs them in
+# turn: group A green, amber, all red, then group B the same (the research's phase 3; the timings are generic
+# estimates, not a real controller's). AC's AI doesn't see them and drives through a red.
+CYCLE_GREEN_S = 30.0
+CYCLE_AMBER_S = 4.0
+CYCLE_ALL_RED_S = 2.0
+CYCLE_PHASE_S = CYCLE_GREEN_S + CYCLE_AMBER_S + CYCLE_ALL_RED_S
+CYCLE_S = 2 * CYCLE_PHASE_S
+# The pedestrian lanterns walk with the vehicles moving beside them (the group not crossing their crosswalk): the green
+# figure for the first part of that green, then the red figure flashing at 1 Hz until the amber (the clearance, about
+# a 15 m crossing at 1.2 m/s: estimate), and steady red the rest of the cycle.
+PED_CLEAR_S = 12.0
+PED_WALK_S = CYCLE_GREEN_S - PED_CLEAR_S
+# A leg within this of the route's own line through a junction goes in group A, the rest in B (`phase_groups`).
+GROUP_AXIS_DEG = 20.0
+# Each junction's cycle starts when traffic leaving the previous one on a green would arrive at this speed (a green
+# wave for the forward layout), rounded to one of CYCLE_SLOTS starts: the junctions that start together share their
+# lens meshes, so the draw calls stay at most CYCLE_SLOTS x 2 groups x 5 colours however long the route.
+GREEN_WAVE_KMH = 50.0
+CYCLE_SLOTS = 6
+CYCLE_SLOT_S = CYCLE_S / CYCLE_SLOTS
+LENS_PREFIX = "SIGNAL_LENS_"
+# The colours a lens mesh can be, and each one's ksEmissive when lit: the flashing amber's (FLASH_EMISSIVE, 0.025 of
+# 255) for amber, and red and green at the same strength. CM's re-implementation of ksPerPixel multiplies ksEmissive
+# by the texture (`ac-format.md`, "Specular, added untextured"); if CSP does too, the lenses' colours in the atlas set
+# the hue as well. Estimates, to tune in game (`docs/known-issues.md`).
+LENS_COLOURS = ("RED", "AMBER", "GREEN", "PED_RED", "PED_GREEN")
+CYCLE_EMISSIVE = {"RED": (6.375, 0.5, 0.0), "AMBER": (6.375, 3.75, 0.0), "GREEN": (0.25, 6.375, 4.25),
+                  "PED_RED": (6.375, 0.5, 0.0), "PED_GREEN": (0.25, 6.375, 4.25)}
+SCRIPT_FILE = "signals.lua"  # next to ext_config.ini, loaded by its `[SCRIPT_...]` section
+LENS_KEY = "lens:"  # a `_Builder` part that is a cycling lens mesh, not a material
+
+
+def lens_key(slot: int, group: str, colour: str) -> str:
+    """The `_Builder` part of the lenses of one colour in one group of the junctions starting in `slot`; its meshes
+    are `SIGNAL_LENS_<slot><group>_<colour>_<k>` (`_Builder.meshes`)."""
+    return f"{LENS_KEY}{slot}{group}_{colour}"
+
+
+def cycle_slot(station_m: float) -> int:
+    """The start slot of a junction `station_m` along the route (GREEN_WAVE_KMH)."""
+    return int(round(station_m / (GREEN_WAVE_KMH / 3.6) / CYCLE_SLOT_S)) % CYCLE_SLOTS
+
+
+def cycle_state(t: float, group: str) -> tuple[str, float]:
+    """What a group shows `t` seconds into its junction's cycle: ("GREEN" | "AMBER" | "RED", seconds into its own
+    phase). Group A's green starts at 0, B's at CYCLE_PHASE_S. `cycle_script`'s Lua does the same."""
+    x = (t - (0.0 if group == "A" else CYCLE_PHASE_S)) % CYCLE_S
+    if x < CYCLE_GREEN_S:
+        return "GREEN", x
+    if x < CYCLE_GREEN_S + CYCLE_AMBER_S:
+        return "AMBER", x
+    return "RED", x
+
+
+def lens_lit(colour: str, t: float, group: str) -> bool:
+    """Whether a lens of `colour` in `group` is lit `t` seconds into its junction's cycle (the Lua's `lit`)."""
+    state, x = cycle_state(t, group)
+    if colour in ("RED", "AMBER", "GREEN"):
+        return state == colour
+    walking = state == "GREEN" and x < PED_WALK_S
+    if colour == "PED_GREEN":
+        return walking
+    if walking:
+        return False
+    return (x % 1.0) < 0.5 if state == "GREEN" else True  # flashing in the clearance, steady after
 
 
 # =====================================================================================================================
@@ -390,6 +469,34 @@ def pedestrian_legs(site: dict) -> list[dict]:
     return list(site["legs"])
 
 
+def phase_groups(site: dict) -> list[str]:
+    """Each leg's phase group for cycling lights, "A" or "B", in the order of `site["legs"]`, from the junction's own
+    geometry (the legs' headings): the route's road through the site is A, everything crossing or joining it B.
+    - The line is the route's own approach from before the site (the forward layout's; its leg after, if it has none
+      before). Every leg within GROUP_AXIS_DEG of that line, either way, is A: the opposite approach on the same road,
+      and a divided road's other carriageway beside it. The rest are B. A crossroads: the route's road A, the side
+      road B, so opposite approaches share a group. A T: the road through it A and the stem B, or the stem A and the
+      road across B where the route comes up the stem.
+    - Measured against the route's own line, not the junction's most nearly opposite pair of legs: in a fork, or where
+      one road merges into another at a shallow angle (Campbell Street into Davey Street in Hobart, 28 degrees), the
+      most opposite pair can be two different streets, and traffic crossing the route's would show green with it.
+    - A fifth or sixth leg is A only if it runs within GROUP_AXIS_DEG of the route's line, otherwise B with the side
+      roads. A real five-way site gives it a third phase; two phases are the simplification, so B's approaches can
+      cross each other (they never cross A's).
+    - A mid-block crossing's legs are all A: B is the pedestrians' phase, with every vehicle face red."""
+    legs = site["legs"]
+    if site.get("kind") == "mid_block" or len(legs) < 2:
+        return ["A"] * len(legs)
+    ref = next((leg for leg in legs if leg.get("route") == "before"),
+               next((leg for leg in legs if leg.get("route") == "after"), legs[0]))
+    line = (math.cos(float(ref["heading"])), math.sin(float(ref["heading"])))
+    groups = []
+    for leg in legs:
+        a = _angle((math.cos(float(leg["heading"])), math.sin(float(leg["heading"]))), line)
+        groups.append("A" if min(a, 180.0 - a) <= GROUP_AXIS_DEG + 1e-9 else "B")
+    return groups
+
+
 # =====================================================================================================================
 # Street-name blades
 # =====================================================================================================================
@@ -588,6 +695,10 @@ class _Builder:
         self.material = materials[0]  # the plain one: prisms, beams and the colliders take it
         self.colliders: list[tuple] = []  # (e, n, h0, h1, half width)
 
+    def part(self, material: str | None) -> tuple:
+        """A material's part, or a cycling lens mesh's (`lens_key`), which is added the first time it's used."""
+        return self.parts.setdefault(material or self.material, ([], [], [], []))
+
     def quad(self, c, right, up, w, h, normal, cell, material=None, flip_u=False):
         """A rectangle centred on `c` (3D), `w` along `right` and `h` along `up`, seen from the side `normal` points
         to, with an atlas cell on it."""
@@ -596,7 +707,7 @@ class _Builder:
             u0, u1 = u1, u0
         r, u = np.asarray(right, float) * w / 2, np.asarray(up, float) * h / 2
         c = np.asarray(c, float)
-        pos, nrm, uv, tri = self.parts[material or self.material]
+        pos, nrm, uv, tri = self.part(material)
         i = len(pos)
         pos.extend([c - r - u, c + r - u, c + r + u, c - r + u])
         nrm.extend([np.asarray(normal, float)] * 4)
@@ -610,7 +721,7 @@ class _Builder:
         u0, v0, u1, v1 = self.tex.cells[cell]
         uc, vc, ur, vr = (u0 + u1) / 2, (v0 + v1) / 2, (u1 - u0) / 2 * 0.9, (v1 - v0) / 2 * 0.9
         right, up, c = np.asarray(right, float), np.asarray(up, float), np.asarray(c, float)
-        pos, nrm, uv, tri = self.parts[material or self.material]
+        pos, nrm, uv, tri = self.part(material)
         i = len(pos)
         pos.append(c)
         nrm.append(np.asarray(normal, float))
@@ -633,7 +744,7 @@ class _Builder:
         fx = (pts[:, 0] - lo[0]) / span[0]
         fy = (pts[:, 1] - lo[1]) / span[1]
         right, up, c = np.asarray(right, float), np.asarray(up, float), np.asarray(c, float)
-        pos, nrm, uv, tri = self.parts[material or self.material]
+        pos, nrm, uv, tri = self.part(material)
         i = len(pos)
         mid = pts.mean(axis=0)
         pos.append(c + right * mid[0] + up * mid[1])
@@ -713,9 +824,15 @@ class _Builder:
     def meshes(self, frame: LocalFrame, prefix: str = "SIGNAL") -> list[Mesh]:
         out = []
         for material, (pos, nrm, uv, tri) in self.parts.items():
-            if pos:
+            if pos and not material.startswith(LENS_KEY):
                 out += _pack(frame, f"{prefix}_", material, np.array(pos, float), np.array(nrm, float),
                              np.array(uv, float), np.array(tri, dtype=np.int64), start=len(out))
+        # Cycling lights' lenses: a mesh (or more, past the vertex limit) per start slot, group and colour, each named
+        # for them (`LENS_PREFIX`), which the track script finds by name.
+        for key, (pos, nrm, uv, tri) in self.parts.items():
+            if pos and key.startswith(LENS_KEY):
+                out += _pack(frame, f"{LENS_PREFIX}{key[len(LENS_KEY):]}_", LENS_MATERIAL, np.array(pos, float),
+                             np.array(nrm, float), np.array(uv, float), np.array(tri, dtype=np.int64), start=0)
         if self.colliders:
             pos, nrm, uv, tri = [], [], [], []
             for e, n, h0, h1, hw in self.colliders:
@@ -920,7 +1037,13 @@ def face_plan(site: dict, tangent: np.ndarray) -> list[tuple[tuple[str, str], np
     """Every vehicle face a site's approaches get (module docstring): (its post, as (side, "before" or "after"), the
     way it faces (2D, back along its approach), its role, the approach's lanes). `tangent`: the route's direction at
     the site. A route approach faces back along the route; a side road's faces out along that road."""
+    return [face[:4] for face in _faces(site, tangent)]
+
+
+def _faces(site: dict, tangent: np.ndarray) -> list[tuple[tuple[str, str], np.ndarray, str, int, int]]:
+    """`face_plan`'s faces, each with the index of its approach's leg in `site["legs"]` last."""
     tangent = _unit(tangent)
+    index = {id(leg): k for k, leg in enumerate(site["legs"])}
     out = []
     for (kind, which), leg in approaches(site):
         if kind == "route":
@@ -928,7 +1051,7 @@ def face_plan(site: dict, tangent: np.ndarray) -> list[tuple[tuple[str, str], np
         else:
             facing = np.array([math.cos(leg["heading"]), math.sin(leg["heading"])])
         for role, key in zip(ROLES, FACE_POSTS[(kind, which)]):
-            out.append((key, facing, role, int(leg.get("lanes") or 0)))
+            out.append((key, facing, role, int(leg.get("lanes") or 0), index[id(leg)]))
     return out
 
 
@@ -942,11 +1065,13 @@ def arm_length(lanes: int) -> float:
 
 
 def build(sites: Sequence[dict], blade_sites: Sequence[BladeSite], road: _Road, frame: LocalFrame, *,
-          mouths: Sequence = (), blocked: dict | None = None, station_of=None) -> Built:
+          mouths: Sequence = (), blocked: dict | None = None, station_of=None, cycling: bool = False) -> Built:
     """The signals and blades as meshes in AC axes, their atlas and a summary. `mouths`: the side roads' mouths
     (`core.junctions.Mouth`), whose ends set the corners; `blocked`: per side, the stations no post stands at (the
     furniture's mouths: side roads', ramps', roundabouts' and driveways', and the route's bridges). `station_of(site)`
-    finds a site's station on the centreline."""
+    finds a site's station on the centreline. `cycling` (the job's `signals: cycling`): every lens and pedestrian figure
+    goes in a lens mesh of its junction's start slot, phase group and colour (`lens_key`), for the track script to
+    light, instead of the flashing amber's material; nothing else changes."""
     texts = sorted({abbreviate(name) for b in blade_sites for name, _ in b.names})
     tex = atlas(texts)
     b = _Builder(tex)
@@ -968,35 +1093,48 @@ def build(sites: Sequence[dict], blade_sites: Sequence[BladeSite], road: _Road, 
                 continue
             e, n, h = road.place(i, side, POST_OFFSET_M)
             posts[(side, end)] = Post(side, end, i, e, n, h)
-        faces = []  # (post key, facing (2D), role, lanes)
-        for key, facing, role, lanes in face_plan(site, road.tangent(road.index(at))):
+        faces = []  # (post key, facing (2D), role, lanes, its approach's leg)
+        for key, facing, role, lanes, leg_k in _faces(site, road.tangent(road.index(at))):
             if key not in posts:
                 stats["faces_left_out"] += 1
                 continue
-            faces.append((key, facing, role, lanes))
+            faces.append((key, facing, role, lanes, leg_k))
+        groups = phase_groups(site) if cycling else None
+        slot = cycle_slot(at) if cycling else None
         if not posts:
             continue
         stats["sites"] += 1
         stats[f"{site['kind']}_sites"] += 1
-        for key, facing, role, lanes in faces:
+        for key, facing, role, lanes, leg_k in faces:
             p = posts[key]
+            lens = (slot, groups[leg_k]) if cycling else None
             if role == "primary" and lanes >= MAST_LANES and not p.mast:
                 p.mast = True
-                _mast(b, p, facing, arm_length(lanes))
+                _mast(b, p, facing, arm_length(lanes), lens)
                 stats["mast_arms"] += 1
                 stats["vehicle_faces"] += 1
-            _vehicle_face(b, p, facing)
+            _vehicle_face(b, p, facing, lens)
             p.faces += 1
             stats["vehicle_faces"] += 1
         # Pedestrian lanterns and buttons: a crosswalk across each leg that has one, a lantern and a button at each end.
+        # Cycling, a crosswalk across the route's own legs walks with B: the route's traffic (A) drives in along one
+        # and out along the other, even where the route turns and its way out is B. One across a side road walks with
+        # the group the side road isn't in (A, unless it runs on the route's line). A mid-block crossing's walks with
+        # B, the pedestrians' own phase.
         walks = set()
+        walk_group: dict = {}
         if site["kind"] == "mid_block":  # one crosswalk, between the two approaches' primary posts
             walks.add((("L", "before"), ("R", "after")))
+            walk_group[(("L", "before"), ("R", "after"))] = "B"
         for leg in pedestrian_legs(site) if site["kind"] == "junction" else ():
             if leg.get("route"):
-                walks.add((("L", leg["route"]), ("R", leg["route"])))
+                walk = (("L", leg["route"]), ("R", leg["route"]))
             else:
-                walks.add(((leg["side"], "before"), (leg["side"], "after")))
+                walk = ((leg["side"], "before"), (leg["side"], "after"))
+            walks.add(walk)
+            if cycling and walk not in walk_group:
+                own = groups[next(k for k, x in enumerate(site["legs"]) if x is leg)]
+                walk_group[walk] = "B" if leg.get("route") or own == "A" else "A"
         for a_key, b_key in sorted(walks):
             if a_key not in posts or b_key not in posts:
                 continue
@@ -1005,7 +1143,7 @@ def build(sites: Sequence[dict], blade_sites: Sequence[BladeSite], road: _Road, 
                 toward = np.array([q.e - p.e, q.n - p.n])
                 if float(np.hypot(*toward)) < 0.5:
                     continue
-                _pedestrian(b, p, toward, road)
+                _pedestrian(b, p, toward, road, (slot, walk_group[(a_key, b_key)]) if cycling else None)
                 stats["pedestrian_lanterns"] += 1
                 stats["buttons"] += 1
         for p in posts.values():
@@ -1019,6 +1157,10 @@ def build(sites: Sequence[dict], blade_sites: Sequence[BladeSite], road: _Road, 
                         "mast_arms": sorted(f"{p.side}_{p.end}" for p in posts.values() if p.mast),
                         "vehicle_faces": len(faces) + sum(p.mast for p in posts.values()),
                         "crosswalks": len(walks)})
+        if cycling:
+            records[-1]["cycle"] = {"slot": slot, "groups": groups,
+                                    "crosswalk_groups": {f"{a[0]}_{a[1]}-{c[0]}_{c[1]}": g
+                                                         for (a, c), g in sorted(walk_group.items())}}
     for bs in blade_sites:
         stats["blade_junctions"] += 1
         record = {"node": bs.node, "station_m": round(bs.station_m, 2), "names": [n for n, _ in bs.names],
@@ -1055,8 +1197,119 @@ def build(sites: Sequence[dict], blade_sites: Sequence[BladeSite], road: _Road, 
             for (name, h_road), top in zip(bs.names, tops):
                 _blade(b, p, abbreviate(name), h_road, top, tex)
                 stats["blades"] += 1
-    return Built(b.meshes(frame), tex if (b.parts[MATERIAL][0] or b.parts[RETRO_MATERIAL][0]) else None, stats,
+    meshes = b.meshes(frame)
+    if cycling:
+        lens_meshes = [m for m in meshes if m.name.startswith(LENS_PREFIX)]
+        stats["cycling"] = {"lens_meshes": len(lens_meshes),
+                            "slots": len({_lens_parts(m.name)[0] for m in lens_meshes}),
+                            "lens_vertices": int(sum(len(m.positions) for m in lens_meshes))}
+    return Built(meshes, tex if (b.parts[MATERIAL][0] or b.parts[RETRO_MATERIAL][0]) else None, stats,
                  records, [(e, n, h0 + COLLIDER_BELOW_M) for e, n, h0, _, _ in b.colliders])
+
+
+# =====================================================================================================================
+# Cycling lights: the track script
+# =====================================================================================================================
+
+_LENS_NAME = re.compile(rf"^{LENS_PREFIX}(\d+)([AB])_({'|'.join(LENS_COLOURS)})_(\d+)$")
+
+
+def _lens_parts(name: str) -> tuple[int, str, str] | None:
+    """A lens mesh's (start slot, group, colour), from its name; None for any other mesh."""
+    m = _LENS_NAME.match(name)
+    return (int(m.group(1)), m.group(2), m.group(3)) if m else None
+
+
+def _lua_rgb(v: tuple[float, float, float]) -> str:
+    return "rgb(" + ", ".join(f"{x:g}" for x in v) + ")"
+
+
+def cycle_script(mesh_names: Sequence[str]) -> str | None:
+    """The track Lua script that cycles the lights (`extension/signals.lua`), from the track's mesh names: one entry
+    per lens set (start slot, group, colour) and its meshes, found by name. None when there are no lens meshes (a
+    flashing build, or no signals).
+
+    What it calls is CSP's documented track-script API (acc-lua-sdk): `ac.findMeshes(filter)` for each mesh by name
+    (`lib_scene.lua`), `ac.SceneReference:ensureUniqueMaterials()` once, so setting one set's ksEmissive doesn't set
+    every mesh sharing `signal_lens` ("ensures all materials are unique, allowing to alter their textures and material
+    properties without affecting the rest of the scene"), then `setMaterialProperty('ksEmissive', rgb(...))` as CSP's
+    own example animates a semaphore (acc-lua-examples, `tracks/README.md`), and `script.update(dt)`, which a
+    `[SCRIPT_...]` section's script has called as the sim updates (`ac_track_script.lua`). A property is set only when
+    its set turns on or off, not every frame. The schedule is `lens_lit`'s."""
+    sets: dict[tuple[int, str, str], list[str]] = {}
+    for name in mesh_names:
+        parts = _lens_parts(name)
+        if parts is not None:
+            sets.setdefault(parts, []).append(name)
+    if not sets:
+        return None
+    lights = []
+    for (slot, group, colour), names in sorted(sets.items()):
+        meshes = ", ".join(f"'{n}'" for n in sorted(names, key=lambda n: int(n.rsplit("_", 1)[1])))
+        lights.append(f"  {{ slot = {slot}, group = '{group}', colour = '{colour}', meshes = {{ {meshes} }} }},")
+    emissive = "\n".join(f"  {c} = {_lua_rgb(CYCLE_EMISSIVE[c])}," for c in LENS_COLOURS)
+    text = f"""-- Traffic signals, cycling: generated by mapcreator (core/signals.py, cycle_script). Not hand-edited.
+-- Loaded by ext_config.ini's [SCRIPT_...] section. Each junction's two phase groups take turns: green, amber, all
+-- red, then the other group. The pedestrian lanterns walk with the group beside them. AC's AI ignores the lights.
+local GREEN, AMBER, ALL_RED = {CYCLE_GREEN_S:g}, {CYCLE_AMBER_S:g}, {CYCLE_ALL_RED_S:g}
+local PHASE = GREEN + AMBER + ALL_RED
+local CYCLE = 2 * PHASE
+local WALK = {PED_WALK_S:g}
+local SLOT = {CYCLE_SLOT_S:g}
+local ON = {{
+{emissive}
+}}
+local OFF = rgb(0, 0, 0)
+
+local LIGHTS = {{
+{chr(10).join(lights)}
+}}
+
+for _, light in ipairs(LIGHTS) do
+  light.refs = {{}}
+  for _, name in ipairs(light.meshes) do
+    local ref = ac.findMeshes(name)
+    if #ref > 0 then
+      ref:ensureUniqueMaterials()
+      table.insert(light.refs, ref)
+    end
+  end
+end
+
+-- What a group shows t seconds into its junction's cycle, and how far into its own phase.
+local function state(t, group)
+  local x = (t - (group == 'A' and 0 or PHASE)) % CYCLE
+  if x < GREEN then return 'GREEN', x end
+  if x < GREEN + AMBER then return 'AMBER', x end
+  return 'RED', x
+end
+
+local function lit(colour, t, group)
+  local s, x = state(t, group)
+  if colour == 'RED' or colour == 'AMBER' or colour == 'GREEN' then return s == colour end
+  local walking = s == 'GREEN' and x < WALK
+  if colour == 'PED_GREEN' then return walking end
+  if walking then return false end
+  if s == 'GREEN' then return x % 1 < 0.5 end
+  return true
+end
+
+local time = 0
+
+function script.update(dt)
+  time = (time + dt) % CYCLE
+  for _, light in ipairs(LIGHTS) do
+    local on = lit(light.colour, (time - light.slot * SLOT) % CYCLE, light.group)
+    if on ~= light.on then
+      light.on = on
+      for _, ref in ipairs(light.refs) do
+        ref:setMaterialProperty('ksEmissive', on and ON[light.colour] or OFF)
+      end
+    end
+  end
+end
+"""
+    return text.replace("\n", "\r\n")
 
 
 def _post(b: _Builder, p: Post) -> None:
@@ -1067,9 +1320,9 @@ def _post(b: _Builder, p: Post) -> None:
     b.collider(p.e, p.n, p.h - COLLIDER_BELOW_M, p.h + COLLIDER_TOP_M, COLLIDER_W)
 
 
-def _lantern(b: _Builder, centre: np.ndarray, facing: np.ndarray) -> None:
+def _lantern(b: _Builder, centre: np.ndarray, facing: np.ndarray, lens: tuple[int, str] | None = None) -> None:
     """A vehicle lantern on its target board: the board, the housing, three visors and three lenses (red, amber,
-    green from the top)."""
+    green from the top). `lens` (start slot, phase group), cycling: the lenses go in their lens meshes."""
     f = np.array([*_unit(facing), 0.0])
     r = _right(facing)
     w, h, dep = LANTERN
@@ -1079,10 +1332,10 @@ def _lantern(b: _Builder, centre: np.ndarray, facing: np.ndarray) -> None:
           (RETRO_MATERIAL, MATERIAL, MATERIAL, MATERIAL, MATERIAL, MATERIAL))
     b.box(centre, facing, w, h, dep, ("black", "black", "black", "black", "black"))
     front = centre + f * (dep / 2 + 0.003)
-    for k, (cell, material) in enumerate((("lens_red", MATERIAL), ("lens_amber", AMBER_MATERIAL),
-                                         ("lens_green", MATERIAL))):
+    for k, (cell, material, colour) in enumerate((("lens_red", MATERIAL, "RED"), ("lens_amber", AMBER_MATERIAL, "AMBER"),
+                                                 ("lens_green", MATERIAL, "GREEN"))):
         c = front + _UP * (ASPECT_M * (1 - k)) * 1.25
-        b.disc(c, r, _UP, ASPECT_M / 2, f, cell, material)
+        b.disc(c, r, _UP, ASPECT_M / 2, f, cell, material if lens is None else lens_key(*lens, colour))
         # The visor: its underside and its two sides, reaching VISOR_M forward over the top of the lens.
         top = c + _UP * (ASPECT_M / 2 + 0.01)
         b.quad(top + f * VISOR_M / 2, r, f, ASPECT_M + 0.02, VISOR_M, -_UP, "black")
@@ -1091,17 +1344,17 @@ def _lantern(b: _Builder, centre: np.ndarray, facing: np.ndarray) -> None:
                    VISOR_M, ASPECT_M * 0.8, r * sgn, "black")
 
 
-def _vehicle_face(b: _Builder, p: Post, facing: np.ndarray) -> None:
+def _vehicle_face(b: _Builder, p: Post, facing: np.ndarray, lens: tuple[int, str] | None = None) -> None:
     """A face on a post: the lantern's back BRACKET_M from the post's axis on the side it faces, its top at
     LANTERN_TOP_M."""
     f = np.array([*_unit(facing), 0.0])
     centre = np.array([p.e, p.n, p.h + LANTERN_TOP_M - LANTERN[1] / 2]) + f * (BRACKET_M + LANTERN[2] / 2)
-    _lantern(b, centre, facing)
+    _lantern(b, centre, facing, lens)
     b.beam(np.array([p.e, p.n, p.h + LANTERN_TOP_M - LANTERN[1] / 2]),
            centre - f * (LANTERN[2] / 2 + BOARD[2] + BOARD_GAP_M), 0.06)
 
 
-def _mast(b: _Builder, p: Post, facing: np.ndarray, arm: float) -> None:
+def _mast(b: _Builder, p: Post, facing: np.ndarray, arm: float, lens: tuple[int, str] | None = None) -> None:
     """The primary post as a mast arm: the column, its outreach over the lanes (to the right of the traffic it faces)
     and the overhead face at the outreach's end."""
     f = _unit(facing)
@@ -1114,14 +1367,15 @@ def _mast(b: _Builder, p: Post, facing: np.ndarray, arm: float) -> None:
     b.beam(base, tip, ARM_D)
     centre = tip - np.array([*(right_of_traffic * 0.4), 0.0])
     centre[2] = p.h + MAST_CLEARANCE_M + LANTERN[1] / 2 + 0.1
-    _lantern(b, centre + np.array([*(_unit(facing) * 0.05), 0.0]), facing)
+    _lantern(b, centre + np.array([*(_unit(facing) * 0.05), 0.0]), facing, lens)
     b.beam(np.array([centre[0], centre[1], tip[2] - 0.02]), np.array([centre[0], centre[1], centre[2] + LANTERN[1] / 2]),
            0.05)
 
 
-def _pedestrian(b: _Builder, p: Post, toward: np.ndarray, road: _Road) -> None:
+def _pedestrian(b: _Builder, p: Post, toward: np.ndarray, road: _Road, lens: tuple[int, str] | None = None) -> None:
     """A pedestrian lantern on the post, aimed along the crosswalk at its far end, and the push button below it on
-    the side away from the road."""
+    the side away from the road. `lens` (start slot, the group it walks with), cycling: its figures go in their lens
+    meshes."""
     f = _unit(toward)
     f3 = np.array([*f, 0.0])
     w, h, dep = PED
@@ -1129,8 +1383,10 @@ def _pedestrian(b: _Builder, p: Post, toward: np.ndarray, road: _Road) -> None:
     b.box(centre, f, w, h, dep, ("black", "black", "black", "black", "black"))
     r = _right(f)
     front = centre + f3 * (dep / 2 + 0.003)
-    b.quad(front + _UP * h / 4, r, _UP, w * 0.8, h / 2 * 0.85, f3, "ped_red")
-    b.quad(front - _UP * h / 4, r, _UP, w * 0.8, h / 2 * 0.85, f3, "ped_green")
+    b.quad(front + _UP * h / 4, r, _UP, w * 0.8, h / 2 * 0.85, f3, "ped_red",
+           None if lens is None else lens_key(*lens, "PED_RED"))
+    b.quad(front - _UP * h / 4, r, _UP, w * 0.8, h / 2 * 0.85, f3, "ped_green",
+           None if lens is None else lens_key(*lens, "PED_GREEN"))
     b.beam(np.array([p.e, p.n, centre[2]]), centre - f3 * dep / 2, 0.05)
     # The button: on the side of the post away from the road, facing the footpath where the pedestrian waits, a
     # little towards the crosswalk it serves (a post at two crosswalks has two side by side).

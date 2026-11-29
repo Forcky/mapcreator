@@ -495,6 +495,7 @@
       waypoints: jobWaypoints(),
       width: checkedValue("width"),
       layouts: checkedValue("layouts"),
+      signals: checkedValue("signals"),
     }, el.submit, "Build my track");
   }
 

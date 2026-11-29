@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from mapcreator.job import Job, WidthOption, straight_line_m
+from mapcreator.job import Job, Signals, WidthOption, straight_line_m
 
 WP = [{"lon": 147.33, "lat": -42.81}, {"lon": 147.42, "lat": -42.74}]
 
@@ -10,6 +10,13 @@ def test_minimal_job_defaults():
     job = Job.model_validate({"track_id": "grasstree_hill", "waypoints": WP})
     assert job.width is WidthOption.AS_MAPPED
     assert job.layouts.value == "both"
+    assert job.signals is Signals.FLASHING  # the traffic signals flash amber unless cycling is asked for
+
+
+def test_signals_are_flashing_or_cycling_and_nothing_else():
+    assert Job.model_validate({"track_id": "t", "waypoints": WP, "signals": "cycling"}).signals is Signals.CYCLING
+    with pytest.raises(ValidationError):
+        Job.model_validate({"track_id": "t", "waypoints": WP, "signals": "dark"})
 
 
 @pytest.mark.parametrize("track_id", ["Grasstree", "has space", "x" * 33, "../etc", "", "a-b"])
