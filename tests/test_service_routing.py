@@ -41,7 +41,8 @@ def test_dev_router_routes_on_the_osm_graph():
         return straight_road()
 
     preview = DevRouter(settings=OVERPASS, fetch=fake_fetch).preview(HOBART)
-    assert len(queries) == 1 and "highway" in queries[0]
+    # The roads, then the service roads and tracks: tracks are routed on (`test_forestry_tracks.py`).
+    assert len(queries) == 2 and "highway" in queries[0] and "service|track" in queries[1]
     start, end = preview["coordinates"][0], preview["coordinates"][-1]
     assert start == pytest.approx([147.301, -42.80], abs=1e-5)
     assert end == pytest.approx([147.319, -42.80], abs=1e-5)
