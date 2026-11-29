@@ -513,7 +513,9 @@ def _write_driveways(data: dict, route: osm_graph.Route, region, settings: Setti
     road_ways += [e for e in data["elements"] if e["type"] == "way" and e["id"] not in route_ids
                   and junctions_core.driveway_kind(e.get("tags") or {}) == "private_road"
                   and on_route.intersection(e["nodes"])]
-    service_ways = [e for e in service["elements"] if e["type"] == "way"]
+    # They keep what a layout 4 index kept of them, so a mouth is the same from either layout (`index.DRIVEWAY_TAGS`).
+    service_ways = [{**e, "tags": {k: v for k, v in (e.get("tags") or {}).items() if k in osm_index.DRIVEWAY_TAGS}}
+                    for e in service["elements"] if e["type"] == "way"]
     used = {n for w in road_ways + service_ways for n in w["nodes"]}
     nodes = {e["id"]: e for e in data["elements"] + service["elements"] if e["type"] == "node" and e["id"] in used}
     net = osm_graph.build({"elements": list(nodes.values()) + road_ways + service_ways}, region.to_xy())

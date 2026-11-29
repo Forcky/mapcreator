@@ -7,8 +7,8 @@ read OpenStreetMap from a Geofabrik extract instead. Reading a 900 MB
 one pass keeps the drivable highway ways (the classes `overpass.DRIVABLE`
 asks for), railways and paths (`overpass.RAILWAYS` and `overpass.PATHS`, which
 cross roads on bridges and under them), service roads and tracks
-(`overpass.SERVICE`: driveways among them, whose mouths are kept clear; never
-routed on), closed `building=*` ways and overhead
+(`overpass.SERVICE`: driveways among them, whose mouths are kept clear; from
+layout 5, tracks keep the tags a route on them needs), closed `building=*` ways and overhead
 power lines (`power=line` and `power=minor_line`), with their node coordinates
 resolved, in a SQLite file with an R*Tree per kind on the ways' lon/lat boxes.
 The nodes of the drivable roads that carry a tag a build places something by
@@ -68,16 +68,25 @@ from mapcreator.providers.osm.overpass import DRIVABLE, PATHS, RAILWAYS, SERVICE
 # Layout 4 gained the tagged road nodes (`road_nodes`) before any layout 4 index was built for production, so a
 # layout 4 file built before them (it has no `road_nodes` table) still reads, without them, as layout 3 reads without
 # the service ways.
-SCHEMA_VERSION = "4"
-READABLE_SCHEMAS = ("1", "2", "3", "4")
+# Layout 5 keeps the tags a track is routed by (`TRACK_TAGS`) as well. A layout 4 index still answers everything, and
+# its tracks come back without them: a route can't use one (`tracks`), and says so.
+SCHEMA_VERSION = "5"
+READABLE_SCHEMAS = ("1", "2", "3", "4", "5")
 POWER_LINES = frozenset({"line", "minor_line"})
 RAILWAY_CLASSES = frozenset(RAILWAYS.split("|"))
 PATH_CLASSES = frozenset(PATHS.split("|"))
 SERVICE_CLASSES = frozenset(SERVICE.split("|"))
-# What a service road or track keeps of its tags (layout 4): what it is, who may use it and how wide and what surface
-# it is (for its mouth's width), its name, and whether it's level with the road it meets.
-SERVICE_TAGS = ("highway", "service", "access", "motor_vehicle", "vehicle", "name", "surface", "width", "area",
-                "bridge", "tunnel", "layer")
+# What a service road or track kept of its tags in layout 4: what it is, who may use it and how wide and what surface
+# it is (for its mouth's width), its name, and whether it's level with the road it meets. A driveway's mouth is still
+# found from these alone (`DRIVEWAY_TAGS`), so it's the same from either layout.
+DRIVEWAY_TAGS = ("highway", "service", "access", "motor_vehicle", "vehicle", "name", "surface", "width", "area",
+                 "bridge", "tunnel", "layer")
+# And, from layout 5, what a route on a track needs (the forestry tracks research, phase 1): its grade, smoothness and
+# whether it's four-wheel drive only, the first access key a car obeys, its lanes, speed, direction and width (as a
+# road's), and whether it fords a stream or is open only part of the year.
+TRACK_TAGS = ("tracktype", "smoothness", "4wd_only", "motorcar", "lanes", "maxspeed", "oneway", "ford", "seasonal",
+              "narrow")
+SERVICE_TAGS = DRIVEWAY_TAGS + TRACK_TAGS
 # What a railway or path keeps of its tags: what it is, its name, whether it's on a bridge, in a tunnel or on an
 # embankment, and what decides how it looks. Its node ids are kept too: a path or level crossing that meets a road at
 # grade shares a node with it, and a bridge doesn't.
@@ -253,6 +262,7 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
                 "railway_classes": RAILWAYS,
                 "path_classes": PATHS,
                 "service_classes": SERVICE,
+                "service_tags": "|".join(SERVICE_TAGS),
                 "road_node_highway": "|".join(sorted(ROAD_NODE_HIGHWAY)),
                 "road_node_keys": "|".join(ROAD_NODE_KEYS),
                 **{k: str(v) for k, v in counts.items()},
@@ -566,8 +576,8 @@ def railways_and_paths(index_path: str | os.PathLike, bbox: tuple[float, float, 
 def service_ways(index_path: str | os.PathLike, bbox: tuple[float, float, float, float]) -> dict:
     """The service roads and tracks crossing `bbox` (`overpass.SERVICE`: driveways among them) as Overpass JSON, like
     `query` gives the roads: each way whole, with its node ids (a driveway meets the road it leaves at a shared node)
-    and `SERVICE_TAGS` of its tags. Only to keep their mouths clear: never routed on, never given a stub, never a
-    crossing. `graph.build` must not be given them with the roads the route is found on.
+    and `SERVICE_TAGS` of its tags (`DRIVEWAY_TAGS` in a layout 4 index). Here only to keep their mouths clear: never
+    given a stub, never a crossing. The route is found on the roads and the tracks alone (`tracks`), never on these.
 
     An index built before they were kept (layouts 1 to 3) raises `IndexUnavailable`, and the caller goes on without
     them until the index is rebuilt.
@@ -579,6 +589,23 @@ def service_ways(index_path: str | os.PathLike, bbox: tuple[float, float, float,
                                    "were indexed; rebuild it")
         rows = _candidates(con, "service", area)
     return _overpass_json(rows, area)
+
+
+def tracks(index_path: str | os.PathLike, bbox: tuple[float, float, float, float]) -> tuple[dict, bool]:
+    """The tracks (`highway=track`) crossing `bbox` as Overpass JSON, like `service_ways` gives them, and whether they
+    can be routed on: a layout 5 index keeps the tags a route on a track needs (`TRACK_TAGS`: its grade above all), and
+    a layout 4 one doesn't, so its tracks come back with False, for the router to name and refuse.
+
+    An index built before service roads and tracks were kept (layouts 1 to 3) raises `IndexUnavailable`.
+    """
+    area = _check_bbox(bbox)
+    with closing(_connect(index_path)) as con:
+        schema = _schema(con)
+        if schema in ("1", "2", "3"):
+            raise IndexUnavailable(f"{Path(index_path).name} was built before driveways, service roads and tracks "
+                                   "were indexed; rebuild it")
+        rows = [r for r in _candidates(con, "service", area) if json.loads(r[1]).get("highway") == "track"]
+    return _overpass_json(rows, area), schema not in ("1", "2", "3", "4")
 
 
 def has_road_nodes(con: sqlite3.Connection) -> bool:
@@ -851,8 +878,11 @@ def main(argv: list[str] | None = None) -> int:
         ways = [e for e in service["elements"] if e["type"] == "way"]
         n_drive = sum(w["tags"].get("service") == "driveway" for w in ways)
         n_track = sum(w["tags"].get("highway") == "track" for w in ways)
+        graded = (f", {sum('tracktype' in w['tags'] for w in ways if w['tags'].get('highway') == 'track'):,} "
+                  "of them graded" if meta.get("schema") not in ("1", "2", "3", "4") else
+                  ", without their grades (built before layout 5: tracks aren't routed)")
         print(f"service roads and tracks: {n_drive:,} driveways, {len(ways) - n_drive - n_track:,} other service "
-              f"roads, {n_track:,} tracks ({t_service:.3f} s)")
+              f"roads, {n_track:,} tracks{graded} ({t_service:.3f} s)")
     if tagged is None:
         print("tagged road nodes: not in this index (built before they were kept, in layout 4); rebuild it")
     else:

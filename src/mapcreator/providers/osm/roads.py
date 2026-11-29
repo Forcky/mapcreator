@@ -67,6 +67,27 @@ def service_ways_for_bbox(bbox: tuple[float, float, float, float], settings: Set
     return index.as_indexed(data, ("service",))
 
 
+def tracks_for_bbox(bbox: tuple[float, float, float, float], settings: Settings, *,
+                    fetch: Callable[[str, Settings], dict] | None = None) -> tuple[dict, bool]:
+    """Overpass-style JSON for the tracks (`highway=track`) crossing `bbox` (west, south, east, north, WGS84), from the
+    same source as `for_bbox`, and whether they carry the tags a route on them needs (`index.TRACK_TAGS`).
+
+    From Overpass, they're the service query's tracks, narrowed to what the index keeps (`index.as_indexed`), so a
+    build routes on the same tracks from either source: True. A layout 4 index keeps its tracks without their grades:
+    False, and the router refuses them by name. An index from before layout 4 raises `index.IndexUnavailable` (one of
+    `INDEX_ERRORS`), and the caller routes without tracks.
+    """
+    if settings.osm_index:
+        return index.tracks(settings.osm_index, bbox)
+    west, south, east, north = bbox
+    data = index.as_indexed((fetch or overpass.fetch)(overpass.service_query_for_bbox(south, west, north, east),
+                                                      settings), ("service",))
+    ways = [e for e in data["elements"] if e["type"] == "way" and e["tags"].get("highway") == "track"]
+    used = {n for w in ways for n in w["nodes"]}
+    nodes = [e for e in data["elements"] if e["type"] == "node" and e["id"] in used]
+    return {**data, "elements": nodes + ways}, True
+
+
 def road_nodes_for_bbox(bbox: tuple[float, float, float, float], settings: Settings, *,
                         fetch: Callable[[str, Settings], dict] | None = None) -> dict:
     """Overpass-style JSON for the tagged nodes on the drivable roads crossing `bbox` (west, south, east, north,
