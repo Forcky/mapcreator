@@ -8,7 +8,8 @@ straight rural road.
 **What a route may use** (`refusal`; the forestry tracks research's Q3 and Q5, 29 Nov 2026). The drivable classes, and
 tracks (`highway=track`) graded 1 to 3 or not graded, unless `4wd_only=yes`. Any way whose first access key a car
 obeys (`motorcar`, `motor_vehicle`, `vehicle`, `access`, as GraphHopper's car profile reads them) says `private` or
-`no` is refused, a road as much as a track: no route runs up someone's farm track or driveway. `forestry`, `permit`,
+`no` is refused, a road as much as a track: no route runs up someone's farm track or driveway; except `no` on a forestry
+road (`forestry_closed`: `access=forestry` with `motor_vehicle=no`, say), which is routed. `forestry`, `permit`,
 `agricultural`, `permissive` and `destination` are routed, with a note in the preview (`pipeline.route_stage`). A
 refused way stays in the graph, so a point with nothing a route may use within `MAX_SNAP_M`, but a refused way, is
 told why, by name (`refusal_message`). Tracks cost `TRACK_FACTOR` times their length, so a route takes one only where a
@@ -104,6 +105,17 @@ def access_value(tags: dict) -> tuple[str, str] | None:
     return None
 
 
+def forestry_closed(tags: dict) -> bool:
+    """A forestry road closed to other motor vehicles: the first access key a car obeys says `no` (and nothing else),
+    and one of `ACCESS_KEYS` says `forestry`, as in `access=forestry` with `motor_vehicle=no` (2.6 km of Blackfish Road,
+    Rally Tasmania's power stage). The maintainer's decision of 30 Nov 2026: route these as forestry roads, with the
+    same note. `private` is still refused, and so is `no` with no forestry tag."""
+    found = access_value(tags)
+    if found is None or any(v.strip() != "no" for v in found[1].split(";")):
+        return False
+    return any("forestry" in (v.strip() for v in str(tags.get(k) or "").lower().split(";")) for k in ACCESS_KEYS)
+
+
 def refusal(tags: dict, *, tracks: bool = True) -> str | None:
     """Why a route can't use a way with these tags, or None if it can (module notes):
 
@@ -111,9 +123,12 @@ def refusal(tags: dict, *, tracks: bool = True) -> str | None:
     - "grade": a track graded anything but 1 to 3 (grade4 and grade5 are soft: the research's phase 2);
     - "4wd": a track tagged `4wd_only=yes`;
     - "no_grades": a track, when the data doesn't say how firm it is (`tracks` False: an index from before layout 5).
+
+    A forestry road closed to other motor vehicles (`forestry_closed`) isn't refused.
     """
     found = access_value(tags)
-    if found is not None and all(v.strip() in REFUSED_ACCESS for v in found[1].split(";")):
+    if (found is not None and all(v.strip() in REFUSED_ACCESS for v in found[1].split(";"))
+            and not forestry_closed(tags)):
         return "private"
     if tags.get("highway") != "track":
         return None

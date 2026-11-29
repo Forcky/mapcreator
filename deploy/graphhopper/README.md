@@ -9,7 +9,7 @@ The map page's route previews come from this. Builds don't use it: the worker ro
 - **Tracks:** graded 1 to 3 or not graded (`track_type`, the one encoded value this needs beyond GraphHopper's defaults). Grade 4 and 5 are refused.
 - **Weights:** tracks at a fifth of the priority (the build's class factor of 5), service roads gone, residential streets 0.8 and living streets 0.5, so a route between sparse points keeps to the main road and takes a track only where a point is on it.
 
-What it can't match, because GraphHopper has no encoded value for it: `4wd_only=yes` (the build refuses it; 179 km in Tasmania), and `permit`, which GraphHopper reads as `private` (`RoadAccess.find`), so the preview refuses a permit road the build would take. A gate tagged `access=private` on a track's node stops the preview, and the build, which has no node tags for tracks, drives through it.
+What it can't match, because GraphHopper has no encoded value for it: `4wd_only=yes` (the build refuses it; 179 km in Tasmania), and `permit`, which GraphHopper reads as `private` (`RoadAccess.find`), so the preview refuses a permit road the build would take; and a forestry road closed to other motor vehicles (`access=forestry` with `motor_vehicle=no`), which the build routes: `road_access` takes the first key, `no`, and no other encoded value keeps `forestry` (`foot_road_access` and `bike_road_access` read it as `yes`), so only a custom tag parser, or an extract with the `no` dropped on those ways, would let the preview through. A gate tagged `access=private` on a track's node stops the preview, and the build, which has no node tags for tracks, drives through it.
 
 ## Build the image
 

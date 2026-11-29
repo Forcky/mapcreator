@@ -172,7 +172,9 @@ ACCESS_LINE = ("Includes forestry roads and tracks, built as closed roads. The r
 def access_kind(tags: dict) -> str | None:
     """What the preview notes about a road or track the route uses: "forestry", "permit" or "agricultural" when the
     first access key a car obeys says so (`graph.access_value`), else "track" for any `highway=track`; None for an
-    ordinary road."""
+    ordinary road. A forestry road closed to other motor vehicles (`graph.forestry_closed`) is "forestry" too."""
+    if osm_graph.forestry_closed(tags):
+        return "forestry"
     found = osm_graph.access_value(tags)
     values = [v.strip() for v in found[1].split(";")] if found else []
     for kind in RESTRICTED_ACCESS:

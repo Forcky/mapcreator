@@ -42,7 +42,21 @@ def _osm(nodes: dict[int, tuple[float, float]], ways: list[tuple[int, list[int],
     ({"highway": "track", "access": "private;no"}, "private"),
     # The first key a car obeys decides, as GraphHopper's car profile reads them.
     ({"highway": "track", "access": "private", "motorcar": "yes"}, None),
-    ({"highway": "track", "access": "forestry", "motor_vehicle": "no"}, "private"),  # half of Blackfish Road
+    # A forestry road closed to other motor vehicles is routed (the maintainer's decision, 30 Nov 2026): 2.6 km of
+    # Blackfish Road. Any of the four keys may say forestry; the refusing one must say no, never private.
+    ({"highway": "track", "access": "forestry", "motor_vehicle": "no"}, None),
+    ({"highway": "track", "access": "forestry", "motorcar": "no"}, None),
+    ({"highway": "track", "access": "forestry", "vehicle": "no"}, None),
+    ({"highway": "unclassified", "access": "forestry", "motor_vehicle": "no"}, None),  # a road too
+    ({"highway": "track", "motor_vehicle": "forestry", "motorcar": "no"}, None),
+    ({"highway": "track", "vehicle": "forestry", "motor_vehicle": "no", "access": "no"}, None),
+    ({"highway": "track", "motorcar": "forestry", "access": "no"}, None),  # the first key says forestry anyway
+    ({"highway": "track", "access": "forestry", "motor_vehicle": "private"}, "private"),
+    ({"highway": "track", "access": "forestry", "motor_vehicle": "no;private"}, "private"),
+    ({"highway": "track", "access": "agricultural", "motor_vehicle": "no"}, "private"),
+    ({"highway": "track", "access": "permit", "motor_vehicle": "no"}, "private"),
+    ({"highway": "track", "access": "no", "motor_vehicle": "no"}, "private"),
+    ({"highway": "track", "access": "forestry", "motor_vehicle": "no", "tracktype": "grade4"}, "grade"),
     ({"highway": "track", "access": "yes", "motor_vehicle": "private"}, "private"),
     # Routed, with a note.
     ({"highway": "track", "access": "forestry"}, None),
@@ -141,6 +155,19 @@ def test_a_route_avoids_a_track_unless_a_point_is_on_it():
     assert {on.ways[i]["id"] for i in on.seg_way} == {20}
 
 
+def test_a_forestry_track_closed_to_other_motor_vehicles_is_routed_where_a_point_is_on_it():
+    closed = {"tracktype": "grade2", "access": "forestry", "motor_vehicle": "no", "name": "Blackfish Road"}
+    on = graph.route(_bend(closed), np.array([[0.0, 0.0], [500.0, 2.0], [1000.0, 0.0]]))
+    assert {on.ways[i]["id"] for i in on.seg_way} == {20}
+    off = graph.route(_bend(closed), np.array([[0.0, 0.0], [1000.0, 0.0]]))
+    assert {off.ways[i]["id"] for i in off.seg_way} == {10}  # costed as any track
+    # Without the forestry tag it's refused, by name.
+    with pytest.raises(graph.RouteError, match=r"^Point 2 is on a private track \(Blackfish Road\), tagged "
+                                               r"motor_vehicle=no\."):
+        g = _bend({"tracktype": "grade2", "motor_vehicle": "no", "name": "Blackfish Road"})
+        graph.route(g, np.array([[0.0, 0.0], [500.0, -2.0], [1000.0, 0.0]]))
+
+
 def test_a_track_a_route_may_not_use_is_never_a_shortcut():
     r = graph.route(_bend({"tracktype": "grade5"}), np.array([[0.0, 0.0], [1000.0, 0.0]]))
     assert {r.ways[i]["id"] for i in r.seg_way} == {10}
@@ -184,6 +211,13 @@ def test_access_kinds_and_the_preview_notes():
     assert route_stage.access_kind({"highway": "track", "access": "forestry"}) == "forestry"
     assert route_stage.access_kind({"highway": "unclassified", "motor_vehicle": "permit"}) == "permit"
     assert route_stage.access_kind({"highway": "track", "access": "agricultural;forestry"}) == "forestry"
+    # A forestry road closed to other motor vehicles gets the forestry note, and its tracks the access line.
+    closed = {"highway": "track", "access": "forestry", "motor_vehicle": "no"}
+    assert route_stage.access_kind(closed) == "forestry"
+    assert route_stage.access_kind({"highway": "unclassified", "access": "forestry", "vehicle": "no"}) == "forestry"
+    assert route_stage.uses_restricted_roads([{"tags": {"highway": "unclassified", "access": "forestry",
+                                                        "motor_vehicle": "no"}}])
+    assert graph.forestry_closed(closed) and not graph.forestry_closed({"highway": "track", "motor_vehicle": "no"})
     assert route_stage.access_kind({"highway": "track", "access": "permissive"}) == "track"
     assert route_stage.access_kind({"highway": "unclassified", "access": "destination"}) is None
     assert route_stage.access_kind({"highway": "secondary"}) is None
