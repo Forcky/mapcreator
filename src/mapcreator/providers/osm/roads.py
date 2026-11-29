@@ -132,9 +132,9 @@ def selection_note(sel: dict[str, str], *, build: str, source_url: str = "") -> 
     lines = (f" Railways and paths were selected with the filters {sel['overpass_lines_filter']}, narrowed to what "
              "the index builder keeps (src/mapcreator/providers/osm/index.py)." if sel.get("overpass_lines_filter")
              else "")
-    service = (f" Service roads and tracks, whose mouths are kept clear, were selected with the filter "
-               f"{sel['overpass_service_filter']}, narrowed the same way." if sel.get("overpass_service_filter")
-               else "")
+    service = (f" Service roads and tracks (any track the route drives, and the mouths kept clear) were selected with "
+               f"the filter {sel['overpass_service_filter']}, narrowed the same way."
+               if sel.get("overpass_service_filter") else "")
     return (f"The OpenStreetMap data was selected from an Overpass API server with the filter "
             f"{sel['overpass_filter']} around the route (src/mapcreator/providers/osm/overpass.py{at}, "
             f"build {build}).{lines}{service}")

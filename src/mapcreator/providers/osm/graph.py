@@ -4,6 +4,16 @@ Each waypoint is projected onto its nearest road segment and spliced into the
 graph as a virtual node. That way the route starts and ends exactly where it
 was asked to, not at the nearest OSM node, which can be 100+ m away on a
 straight rural road.
+
+**What a route may use** (`refusal`; the forestry tracks research's Q3 and Q5, 29 Nov 2026). The drivable classes, and
+tracks (`highway=track`) graded 1 to 3 or not graded, unless `4wd_only=yes`. Any way whose first access key a car
+obeys (`motorcar`, `motor_vehicle`, `vehicle`, `access`, as GraphHopper's car profile reads them) says `private` or
+`no` is refused, a road as much as a track: no route runs up someone's farm track or driveway; except `no` on a forestry
+road (`forestry_closed`: `access=forestry` with `motor_vehicle=no`, say), which is routed. `forestry`, `permit`,
+`agricultural`, `permissive` and `destination` are routed, with a note in the preview (`pipeline.route_stage`). A
+refused way stays in the graph, so a point with nothing a route may use within `MAX_SNAP_M`, but a refused way, is
+told why, by name (`refusal_message`). Tracks cost `TRACK_FACTOR` times their length, so a route takes one only where a
+point is on it, as the preview's router weights them (a fifth of the priority).
 """
 
 from __future__ import annotations
@@ -28,6 +38,16 @@ CLASS_FACTOR = {
     "residential": 1.3, "living_street": 2.0,
 }
 LINK_FACTOR = 1.1
+# A track costs this many times its length: GraphHopper's 0.2 priority for one (deploy/graphhopper/mapcreator_car.json).
+TRACK_FACTOR = 5.0
+CLASS_FACTOR["track"] = TRACK_FACTOR
+
+# Who may drive a way: the first of these keys that's tagged decides, as GraphHopper's car profile reads them
+# (`OSMRoadAccessParser.toOSMRestrictions(CAR)`).
+ACCESS_KEYS = ("motorcar", "motor_vehicle", "vehicle", "access")
+REFUSED_ACCESS = frozenset({"private", "no"})
+# Track grades a route may use, besides none at all (grade4 and grade5 are the forestry research's phase 2).
+ROUTABLE_GRADES = frozenset({"grade1", "grade2", "grade3"})
 
 
 class RouteError(ValueError):
@@ -44,6 +64,7 @@ class RoadGraph:
     seg_fwd: np.ndarray  # (m,) bool: a -> b allowed
     seg_rev: np.ndarray  # (m,) bool: b -> a allowed
     ways: list[dict] = field(default_factory=list)  # {"id": osm id, "tags": {...}}
+    refused: list[str | None] = field(default_factory=list)  # per way: why a route can't use it (`refusal`), or None
 
 
 @dataclass
@@ -52,6 +73,14 @@ class Route:
     seg_way: np.ndarray  # (k-1,) way index for each polyline segment
     ways: list[dict]
     retraced_m: float  # length of road driven more than once
+
+    def on(self, g: RoadGraph) -> Route:
+        """The same route with its ways indexed into another graph's (`g.ways`), which must hold every way it uses.
+        The route stage finds a route on the roads and tracks, then reads it against the roads and only the tracks it
+        uses (`pipeline.route_stage`), so a track leaving it is a driveway's mouth, not a junction."""
+        index_of = {w["id"]: i for i, w in enumerate(g.ways)}
+        seg_way = np.array([index_of[self.ways[int(w)]["id"]] for w in self.seg_way], dtype=np.int64)
+        return Route(xy=self.xy, seg_way=seg_way, ways=g.ways, retraced_m=self.retraced_m)
 
 
 def _direction(tags: dict) -> tuple[bool, bool]:
@@ -67,6 +96,72 @@ def _direction(tags: dict) -> tuple[bool, bool]:
     return True, True
 
 
+def access_value(tags: dict) -> tuple[str, str] | None:
+    """The first of `ACCESS_KEYS` that's tagged, and its value (lower case), or None."""
+    for key in ACCESS_KEYS:
+        value = str(tags.get(key) or "").strip().lower()
+        if value:
+            return key, value
+    return None
+
+
+def forestry_closed(tags: dict) -> bool:
+    """A forestry road closed to other motor vehicles: the first access key a car obeys says `no` (and nothing else),
+    and one of `ACCESS_KEYS` says `forestry`, as in `access=forestry` with `motor_vehicle=no` (2.6 km of Blackfish Road,
+    Rally Tasmania's power stage). The maintainer's decision of 30 Nov 2026: route these as forestry roads, with the
+    same note. `private` is still refused, and so is `no` with no forestry tag."""
+    found = access_value(tags)
+    if found is None or any(v.strip() != "no" for v in found[1].split(";")):
+        return False
+    return any("forestry" in (v.strip() for v in str(tags.get(k) or "").lower().split(";")) for k in ACCESS_KEYS)
+
+
+def refusal(tags: dict, *, tracks: bool = True) -> str | None:
+    """Why a route can't use a way with these tags, or None if it can (module notes):
+
+    - "private": its first access key says `private` or `no` (every part of a value like `private;no`);
+    - "grade": a track graded anything but 1 to 3 (grade4 and grade5 are soft: the research's phase 2);
+    - "4wd": a track tagged `4wd_only=yes`;
+    - "no_grades": a track, when the data doesn't say how firm it is (`tracks` False: an index from before layout 5).
+
+    A forestry road closed to other motor vehicles (`forestry_closed`) isn't refused.
+    """
+    found = access_value(tags)
+    if (found is not None and all(v.strip() in REFUSED_ACCESS for v in found[1].split(";"))
+            and not forestry_closed(tags)):
+        return "private"
+    if tags.get("highway") != "track":
+        return None
+    if not tracks:
+        return "no_grades"
+    grade = str(tags.get("tracktype") or "").strip().lower()
+    if grade and grade not in ROUTABLE_GRADES:
+        return "grade"
+    if str(tags.get("4wd_only") or "").strip().lower() == "yes":
+        return "4wd"
+    return None
+
+
+def refusal_message(point: int, tags: dict, reason: str) -> str:
+    """What to tell the person when point `point` (0-based) is on a way a route can't use (`refusal`) and nothing a
+    route may use is in reach."""
+    n = point + 1
+    what = "track" if tags.get("highway") == "track" else "road"
+    name = f" ({tags['name']})" if tags.get("name") else ""
+    if reason == "private":
+        key, value = access_value(tags)
+        return (f"Point {n} is on a private {what}{name}, tagged {key}={value}. Private roads and tracks can't be "
+                "built: move the point onto a public road or track.")
+    if reason == "grade":
+        return (f"Point {n} is on a soft track{name}, tagged tracktype={tags.get('tracktype')}. Tracks graded 4 or 5 "
+                "can't be built yet: move the point onto a road or a firmer track.")
+    if reason == "4wd":
+        return (f"Point {n} is on a four-wheel-drive track{name}, tagged 4wd_only=yes. These can't be built yet: move "
+                "the point onto a road or another track.")
+    return (f"Point {n} is on a track{name}, and this server's map data can't route tracks yet (its OpenStreetMap "
+            "index needs rebuilding): move the point onto a road.")
+
+
 def _factor(tags: dict) -> float:
     hw = tags.get("highway", "")
     if hw.endswith("_link"):
@@ -74,7 +169,9 @@ def _factor(tags: dict) -> float:
     return CLASS_FACTOR.get(hw, 1.5)
 
 
-def build(osm: dict, to_xy: Transformer) -> RoadGraph:
+def build(osm: dict, to_xy: Transformer, *, tracks: bool = True) -> RoadGraph:
+    """The graph of every way in `osm` (Overpass-style JSON), each with why a route can't use it (`refusal`). `tracks`
+    False refuses every track: the data doesn't say how firm they are (an OSM index from before layout 5)."""
     nodes = {e["id"]: (e["lon"], e["lat"]) for e in osm["elements"] if e["type"] == "node"}
     ways = [e for e in osm["elements"] if e["type"] == "way"]
     if not ways:
@@ -110,11 +207,14 @@ def build(osm: dict, to_xy: Transformer) -> RoadGraph:
         seg_fwd=np.asarray(fwd, dtype=bool),
         seg_rev=np.asarray(rev, dtype=bool),
         ways=way_list,
+        refused=[refusal(w["tags"], tracks=tracks) for w in way_list],
     )
 
 
-def _nearest_segment(g: RoadGraph, p: np.ndarray) -> tuple[int, float, np.ndarray, float]:
-    """Index of the nearest segment, the parameter t along it, the projected point, and the distance."""
+def _nearest_segment(g: RoadGraph, p: np.ndarray,
+                     among: np.ndarray | None = None) -> tuple[int, float, np.ndarray, float]:
+    """Index of the nearest segment (of those `among` marks, one bool per segment), the parameter t along it, the
+    projected point, and the distance; -1 and an infinite distance when `among` marks none."""
     pa = g.xy[g.seg_a]
     pb = g.xy[g.seg_b]
     d = pb - pa
@@ -122,13 +222,28 @@ def _nearest_segment(g: RoadGraph, p: np.ndarray) -> tuple[int, float, np.ndarra
     t = np.clip(((p - pa) * d).sum(axis=1) / len2, 0.0, 1.0)
     proj = pa + d * t[:, None]
     dist = np.hypot(*(proj - p).T)
+    if among is not None:
+        if not among.any():
+            return -1, 0.0, p, float("inf")
+        dist = np.where(among, dist, np.inf)
     i = int(np.argmin(dist))
     return i, float(t[i]), proj[i], float(dist[i])
 
 
+def usable(g: RoadGraph) -> np.ndarray:
+    """Per segment: whether a route may use its way (`RoadGraph.refused`)."""
+    if not g.refused:
+        return np.ones(len(g.seg_a), dtype=bool)
+    ok = np.array([r is None for r in g.refused], dtype=bool)
+    return ok[g.seg_way]
+
+
 def route(g: RoadGraph, waypoints_xy: np.ndarray, *, max_snap_m: float = MAX_SNAP_M) -> Route:
-    """Shortest class-weighted route through the waypoints in order, respecting one-way rules."""
+    """Shortest class-weighted route through the waypoints in order, respecting one-way rules, on the ways a route may
+    use (`refusal`). A waypoint with none of those within `max_snap_m` raises: by name when a refused way is in reach
+    (`refusal_message`), else with the distance to the nearest usable one."""
     n = len(g.xy)
+    ok = usable(g)
     seg_len = np.hypot(*(g.xy[g.seg_b] - g.xy[g.seg_a]).T)
     factor = np.array([_factor(g.ways[wi]["tags"]) for wi in g.seg_way])
     cost = seg_len * factor
@@ -142,6 +257,8 @@ def route(g: RoadGraph, waypoints_xy: np.ndarray, *, max_snap_m: float = MAX_SNA
         way_of.append(wi)
 
     for k in range(len(g.seg_a)):
+        if not ok[k]:
+            continue
         u, v, wi = int(g.seg_a[k]), int(g.seg_b[k]), int(g.seg_way[k])
         if g.seg_fwd[k]:
             add(u, v, cost[k], wi)
@@ -153,8 +270,14 @@ def route(g: RoadGraph, waypoints_xy: np.ndarray, *, max_snap_m: float = MAX_SNA
     virtual = []
     on_segment: dict[int, list[tuple[float, int]]] = {}
     for j, p in enumerate(np.asarray(waypoints_xy, dtype=float)):
-        k, t, proj, dist = _nearest_segment(g, p)
+        k, t, proj, dist = _nearest_segment(g, p, ok)
         if dist > max_snap_m:
+            kr, _, _, dist_r = _nearest_segment(g, p, ~ok)
+            if dist_r <= max_snap_m:
+                wr = int(g.seg_way[kr])
+                raise RouteError(refusal_message(j, g.ways[wr]["tags"], g.refused[wr]))
+            if not np.isfinite(dist):
+                raise RouteError("no drivable roads in the area")
             raise RouteError(f"waypoint {j + 1} is {dist:.0f} m from the nearest drivable road")
         vi = n + j
         virtual.append(vi)

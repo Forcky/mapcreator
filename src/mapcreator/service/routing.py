@@ -17,8 +17,12 @@ with, so the page can stop it before anyone submits. A preview through a small
 roundabout says so (`roundabouts`, `core.roundabouts.preview_notes`): the
 route's path round a ring of 10.3 m radius or less may bend tighter than the
 5 m a build accepts. GraphHopper names the stretches on a roundabout as a path
-detail; the ring's radius is fitted to the route's points round it. Every
-exception here carries a message that is safe to show the person using the map.
+detail; the ring's radius is fitted to the route's points round it. A preview on
+a track or a forestry, permit or farm road says so, stretch by stretch, and that
+gates and fords aren't drawn (`tracks`; the forestry tracks research, phase 1).
+A point the router had to move further than a build would (`MAX_SNAP_M`) is
+refused, as the build would refuse it. Every exception here carries a message
+that is safe to show the person using the map.
 """
 
 from __future__ import annotations
@@ -36,7 +40,7 @@ from mapcreator import config
 from mapcreator.core import junctions as junctions_core
 from mapcreator.core import roundabouts
 from mapcreator.core.centreline import cumulative
-from mapcreator.job import Waypoint
+from mapcreator.job import MAX_SNAP_M, Waypoint
 from mapcreator.pipeline import route_stage
 from mapcreator.providers.osm import graph as osm_graph
 from mapcreator.providers.osm import overpass
@@ -92,12 +96,22 @@ class TunnelNote(TypedDict):
     message: str
 
 
+class TrackNote(TypedDict):
+    lon: float  # the stretch's middle (the first stretch's start, for the gates and fords note)
+    lat: float
+    along_m: float
+    length_m: float
+    kind: str  # "forestry", "permit", "agricultural", "track"; or "gates": the note that gates and fords aren't drawn
+    message: str
+
+
 class RoutePreview(TypedDict):
     coordinates: list[list[float]]  # [[lon, lat], ...]
     length_m: float
     turns_back: NotRequired[TurnBack]  # only when the route drives road twice, which no build accepts
     roundabouts: NotRequired[list[RoundaboutNote]]  # only for a small roundabout, or one the build may find too tight
     tunnels: NotRequired[list[TunnelNote]]  # only where the route goes through a tunnel
+    tracks: NotRequired[list[TrackNote]]  # only where it uses a track or a forestry, permit or farm road
 
 
 class Router(Protocol):
@@ -126,12 +140,15 @@ def check_region(waypoints: Sequence[Waypoint]) -> Region:
 
 def _preview(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np.ndarray,
              rings: Sequence[dict] = (), names: Sequence[str | None] | None = None,
-             tunnels: Sequence[tuple[float, float]] = (), points_xy: np.ndarray | None = None) -> RoutePreview:
+             tunnels: Sequence[tuple[float, float]] = (), points_xy: np.ndarray | None = None,
+             access: Sequence[dict] = (), fords: int = 0) -> RoutePreview:
     """The preview for the page; `xy` is the same line in the region's metres, to measure any road driven twice.
     `rings`: the roundabouts it drives, as `roundabouts.preview_notes` takes them (`from_m`, `to_m` along `xy`,
     `radius_m`). `names`: the road each segment of `xy` is on, where the router says (`route_stage.u_turn`).
     `tunnels`: the stretches through a tunnel (from, to, in metres along `xy`). `points_xy`: the person's points in
-    the same metres, so a turn back at one of them names it (`route_stage.turn_back_place`)."""
+    the same metres, so a turn back at one of them names it (`route_stage.turn_back_place`). `access`: the stretches
+    on a track or a forestry, permit or farm road (`route_stage.access_spans`); `fords`: how many fords it goes
+    through, where the router knows."""
     out: RoutePreview = {"coordinates": [[round(float(a), 6), round(float(b), 6)] for a, b in zip(lon, lat)],
                          "length_m": round(float(length_m), 1)}
     if rings:
@@ -148,6 +165,8 @@ def _preview(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np
                            "lat": round(float(np.interp((a + b) / 2, s, lat)), 6),
                            "along_m": round(a, 1), "length_m": round(b - a, 1), "message": tunnel_message(a, b - a)}
                           for a, b in _merged(tunnels)]
+    if access or fords:
+        out["tracks"] = track_notes(lon, lat, xy, access, fords)
     found = route_stage.turn_back(xy)
     if found is not None:
         back, retraced_m = found
@@ -181,6 +200,28 @@ def tunnel_message(along_m: float, length_m: float) -> str:
     """The preview's note about a tunnel on the route."""
     return (f"The route goes through a tunnel {route_stage._distance(along_m)} along ({route_stage._distance(length_m)} "
             "long). Tunnels aren't covered yet: it's built as an open cutting with grassy banks and no roof.")
+
+
+def track_notes(lon: Sequence[float], lat: Sequence[float], xy: np.ndarray, access: Sequence[dict],
+                fords: int = 0) -> list[TrackNote]:
+    """The preview's notes about the route's stretches on tracks and forestry, permit and farm roads, one each
+    (`route_stage.access_message`), then that gates and fords aren't drawn (`route_stage.gates_message`)."""
+    s = cumulative(xy)
+
+    def at(m: float) -> tuple[float, float]:
+        return round(float(np.interp(m, s, lon)), 6), round(float(np.interp(m, s, lat)), 6)
+
+    notes: list[TrackNote] = []
+    for sp in access:
+        a, b = float(sp["from_m"]), float(sp["to_m"])
+        x, y = at((a + b) / 2)
+        notes.append({"lon": x, "lat": y, "along_m": round(a, 1), "length_m": round(b - a, 1), "kind": sp["kind"],
+                      "message": route_stage.access_message(sp["kind"], a, b - a, sp.get("name"))})
+    first = float(access[0]["from_m"]) if access else 0.0
+    x, y = at(first)
+    notes.append({"lon": x, "lat": y, "along_m": round(first, 1), "length_m": 0.0, "kind": "gates",
+                  "message": route_stage.gates_message(fords)})
+    return notes
 
 
 def _merged(spans: Sequence[tuple[float, float]], gap_m: float = 5.0) -> list[tuple[float, float]]:
@@ -228,9 +269,9 @@ class DevRouter:
                                     reason=f"map data: {type(e).__name__}") from e
         to_xy = region.to_xy()
         wx, wy = to_xy.transform(lons, lats)
+        tracks, routable = route_stage.tracks_for(bbox, settings, fetch=self._fetch)
         try:
-            graph = osm_graph.build(data, to_xy)
-            route = osm_graph.route(graph, np.column_stack([wx, wy]))
+            route, graph, _ = route_stage.find_route(data, tracks, routable, to_xy, np.column_stack([wx, wy]))
         except osm_graph.RouteError as e:
             raise NoRoute(_sentence(str(e)), reason="no route in the OSM graph") from e
         lon, lat = region.to_lonlat().transform(route.xy[:, 0], route.xy[:, 1])
@@ -238,7 +279,8 @@ class DevRouter:
         rings = [{"from_m": r["route_from_m"], "to_m": r["route_to_m"], "radius_m": r["radius_m"]}
                  for r in junctions_core.find(graph, route.xy)["roundabouts"] if r["on_route"]]
         return _preview(lon, lat, cumulative(route.xy)[-1], route.xy, rings, route_stage.segment_names(route),
-                        route_stage.tunnel_spans(route), np.column_stack([wx, wy]))
+                        route_stage.tunnel_spans(route), np.column_stack([wx, wy]),
+                        route_stage.route_access_spans(route), route_stage.ford_count(route))
 
 
 # GraphHopper names the reason for a 400 in hints[].details (Java exception class names).
@@ -259,8 +301,12 @@ class GraphHopperRouter:
     # The road each stretch is on, for a U-turn's check that the route left the road and came back onto it (checked
     # on the same GraphHopper 11; GraphHopper keeps street names in every graph).
     STREET_DETAIL = "street_name"
-    # Bridge, tunnel, ferry or road, for the preview's tunnel note.
+    # Bridge, tunnel, ferry, ford or road, for the preview's tunnel note and its count of fords.
     ENVIRONMENT_DETAIL = "road_environment"
+    # The road's class and who may use it (the encoded values `road_class` and `road_access`), for the notes on tracks
+    # and forestry and farm roads. GraphHopper reads `permit` as `private`, so a permit road never gets this far.
+    CLASS_DETAIL = "road_class"
+    ACCESS_DETAIL = "road_access"
 
     def __init__(self, base_url: str, *, client: httpx.Client | None = None, timeout_s: float = 10.0,
                  profile: str = "car"):
@@ -268,7 +314,8 @@ class GraphHopperRouter:
         self._client = client or httpx.Client(timeout=timeout_s, follow_redirects=False)
         self._profile = profile
         # The details asked for. One the router says it lacks is dropped (only that one), and not asked for again.
-        self._details = [self.ROUNDABOUT_DETAIL, self.STREET_DETAIL, self.ENVIRONMENT_DETAIL]
+        self._details = [self.ROUNDABOUT_DETAIL, self.STREET_DETAIL, self.ENVIRONMENT_DETAIL, self.CLASS_DETAIL,
+                         self.ACCESS_DETAIL]
 
     def preview(self, waypoints: Sequence[Waypoint]) -> RoutePreview:
         region = check_region(waypoints)
@@ -330,8 +377,73 @@ class GraphHopperRouter:
         xy = np.column_stack([x, y])
         points_xy = (np.column_stack(to_xy.transform([w.lon for w in waypoints], [w.lat for w in waypoints]))
                      if waypoints else None)
-        return _preview(lon, lat, length, xy, GraphHopperRouter._rings(path, xy),
-                        GraphHopperRouter._names(path, len(xy) - 1), GraphHopperRouter._tunnels(path, xy), points_xy)
+        if points_xy is not None:
+            GraphHopperRouter._check_snaps(path, points_xy, to_xy)
+        names = GraphHopperRouter._names(path, len(xy) - 1)
+        return _preview(lon, lat, length, xy, GraphHopperRouter._rings(path, xy), names,
+                        GraphHopperRouter._tunnels(path, xy), points_xy,
+                        GraphHopperRouter._access(path, xy, names), GraphHopperRouter._fords(path, xy))
+
+    @staticmethod
+    def _check_snaps(path: dict, points_xy: np.ndarray, to_xy) -> None:
+        """Refuse a point GraphHopper moved further onto a road than a build would (`MAX_SNAP_M`). It snaps a
+        point to the nearest road its car may use however far that is, so a point on a private road or a soft track,
+        which neither router uses, would otherwise preview from a road the build won't reach. From the path's
+        `snapped_waypoints`, one per point; without them nothing is checked."""
+        try:
+            snapped = path["snapped_waypoints"]["coordinates"]
+            if len(snapped) != len(points_xy):
+                return
+            sx, sy = to_xy.transform([float(c[0]) for c in snapped], [float(c[1]) for c in snapped])
+        except (KeyError, TypeError, ValueError, IndexError):
+            return
+        moved = np.hypot(np.asarray(sx) - points_xy[:, 0], np.asarray(sy) - points_xy[:, 1])
+        for i, m in enumerate(moved):
+            if m > MAX_SNAP_M:
+                raise NoRoute(f"Point {i + 1} is {m:.0f} m from the nearest road or track a car can use, and a build "
+                              f"only takes points within {MAX_SNAP_M:.0f} m of one. Private roads and tracks, and "
+                              "tracks graded 4 or 5, can't be built: move the point onto a public road or track.",
+                              reason="a point snapped too far")
+
+    @staticmethod
+    def _spans_of(path: dict, detail: str, segments: int) -> list | None:
+        """A path detail's value for each segment of the path, from its [from point, to point, value] spans,
+        or None without it."""
+        details = path.get("details")
+        spans = details.get(detail) if isinstance(details, dict) else None
+        if not isinstance(spans, list):
+            return None
+        out: list = [None] * segments
+        try:
+            for a, b, value in spans:
+                for k in range(max(int(a), 0), min(int(b), segments)):
+                    out[k] = value
+        except (TypeError, ValueError):
+            return None
+        return out
+
+    @staticmethod
+    def _access(path: dict, xy: np.ndarray, names: list[str | None] | None) -> list[dict]:
+        """The stretches on a track or a forestry or farm road (`route_stage.access_spans`), from the
+        `road_class` and `road_access` details, read as the build reads the ways' tags (`route_stage.access_kind`)."""
+        n = len(xy) - 1
+        classes = GraphHopperRouter._spans_of(path, GraphHopperRouter.CLASS_DETAIL, n) or [None] * n
+        access = GraphHopperRouter._spans_of(path, GraphHopperRouter.ACCESS_DETAIL, n) or [None] * n
+        kinds = []
+        for c, a in zip(classes, access):
+            tags = {"highway": str(c).lower()} if c is not None else {}
+            if a is not None and str(a).lower() != "yes":
+                tags["access"] = str(a).lower()
+            kinds.append(route_stage.access_kind(tags))
+        return route_stage.access_spans(cumulative(xy), kinds, names)
+
+    @staticmethod
+    def _fords(path: dict, xy: np.ndarray) -> int:
+        """How many fords the path goes through, from the `road_environment` detail."""
+        env = GraphHopperRouter._spans_of(path, GraphHopperRouter.ENVIRONMENT_DETAIL, len(xy) - 1)
+        if env is None:
+            return 0
+        return len(route_stage._spans(cumulative(xy), [str(v).lower() == "ford" for v in env]))
 
     @staticmethod
     def _tunnels(path: dict, xy: np.ndarray) -> list[tuple[float, float]]:

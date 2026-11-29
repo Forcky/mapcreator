@@ -117,11 +117,11 @@ def test_graphhopper_preview_says_where_it_turns_back():
 
 def test_the_message_names_the_point_and_its_side_street():
     assert route_stage.turns_back_message(64.7, 3298.6, point=4, road="Side Street", side_street=True) == (
-        "Point 5 is in a side street (Side Street), so the route drives 65 m in and back out. Move it onto the road "
-        "you mean, or remove it.")
+        "Point 5 is in a side road or track (Side Street), so the route drives 65 m in and back out. Move it onto the "
+        "road you mean, or remove it.")
     assert route_stage.turns_back_message(64.7, 3298.6, point=4, side_street=True) == (
-        "Point 5 is in a side street, so the route drives 65 m in and back out. Move it onto the road you mean, or "
-        "remove it.")
+        "Point 5 is in a side road or track, so the route drives 65 m in and back out. Move it onto the road you mean, "
+        "or remove it.")
     assert route_stage.turns_back_message(140.0, 900.0, point=2, road="Main Road") == (
         "The route turns back on itself at point 3 (Main Road) and drives 140 m of road twice. A track can't go "
         "back the way it came: move point 3 onto the road you mean, or remove it.")
@@ -177,7 +177,7 @@ INTO_THE_SIDE_STREET = [Waypoint(lon=147.301, lat=-42.80), Waypoint(lon=SIDE_STR
 
 def test_the_build_names_the_point_in_a_side_street(tmp_path, monkeypatch):
     monkeypatch.setattr(route_stage.osm_roads, "for_bbox", lambda bbox, settings: road_with_side_street())
-    with pytest.raises(route_stage.RouteTurnsBack, match=r"^Point 2 is in a side street \(Side Street\), so the "
+    with pytest.raises(route_stage.RouteTurnsBack, match=r"^Point 2 is in a side road or track \(Side Street\), so the "
                                                          r"route drives 5\d m in and back out\. Move it onto the "
                                                          r"road you mean, or remove it\.$") as exc:
         route_stage.run(Job(track_id="side", waypoints=INTO_THE_SIDE_STREET), config.load(), WorkDir(tmp_path / "w"))
@@ -188,7 +188,7 @@ def test_dev_router_preview_names_the_point_in_a_side_street():
     turn = DevRouter(settings=OVERPASS, fetch=lambda q, s: road_with_side_street()).preview(
         INTO_THE_SIDE_STREET)["turns_back"]
     assert [turn["lon"], turn["lat"]] == pytest.approx([SIDE_STREET_LON, -42.7995], abs=1e-6)
-    assert re.match(r"^Point 2 is in a side street \(Side Street\), so the route drives 5\d m in and back out\.",
+    assert re.match(r"^Point 2 is in a side road or track \(Side Street\), so the route drives 5\d m in and back out\.",
                     turn["message"])
 
 
@@ -205,7 +205,7 @@ def test_graphhopper_preview_names_the_point_from_its_street_names():
     points = [Waypoint(lon=147.301, lat=-42.8), Waypoint(lon=147.3101, lat=-42.7995), Waypoint(lon=147.319, lat=-42.8)]
     turn = router.preview(points)["turns_back"]
     assert [turn["lon"], turn["lat"]] == [147.31, -42.7995]
-    assert re.match(r"^Point 2 is in a side street \(Side Street\), so the route drives 5\d m in and back out\. "
+    assert re.match(r"^Point 2 is in a side road or track \(Side Street\), so the route drives 5\d m in and back out\. "
                     r"Move it onto the road you mean, or remove it\.$", turn["message"])
 
 
@@ -353,7 +353,8 @@ def test_graphhopper_is_asked_for_roundabouts_and_street_names():
 
     router = GraphHopperRouter("http://router.example.org:8989/", client=httpx.Client(transport=httpx.MockTransport(handler)))
     router.preview(HOBART)
-    assert asked == [["roundabout", "street_name", "road_environment"]]
+    # And the road class and access, for the notes on tracks and forestry roads (`test_forestry_tracks.py`).
+    assert asked == [["roundabout", "street_name", "road_environment", "road_class", "road_access"]]
 
 
 # -- back alongside itself -------------------------------------------------------------------------------------------
