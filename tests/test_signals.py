@@ -328,3 +328,148 @@ def test_the_sign_font_is_overpass_and_the_speed_signs_use_it():
     finally:
         lt.font = orig
     assert (drawn != other).any()
+
+
+# ----- cycling lights (phase 3) -----
+
+def _legs(*headings_deg, route=("before", "after")):
+    """Legs at these headings (degrees, outwards), the first two the route's before and after."""
+    legs = []
+    for k, h in enumerate(headings_deg):
+        legs.append({"route": route[k] if k < len(route) else None, "side": None if k < len(route) else "L",
+                     "inbound": True, "lanes": 1, "heading": math.radians(h), "crossing": False})
+    return {"kind": "junction", "legs": legs}
+
+
+def test_phase_groups_put_opposite_approaches_together():
+    # A crossroads: the route's two legs, then the side road's.
+    assert signals.phase_groups(_legs(180, 0, 90, 270)) == ["A", "A", "B", "B"]
+    # A skewed one, the route kinked a little at the junction: still the two roads.
+    assert signals.phase_groups(_legs(185, 0, 80, 265)) == ["A", "A", "B", "B"]
+    # A T: the road through it is A, the stem B.
+    assert signals.phase_groups(_legs(180, 0, 90)) == ["A", "A", "B"]
+    # The route coming up the stem of a T and turning: the stem A, the road across B.
+    assert signals.phase_groups(_legs(270, 0, 180)) == ["A", "B", "B"]
+    # The route merging into another road at a shallow angle (Campbell Street into Davey Street in Hobart, the other
+    # road's approach 28 degrees off Campbell Street's line): that approach is B, and waits for the route's. (The route
+    # turns 26 degrees there, so its own way out is B as well: an outbound leg, which has no faces.)
+    assert signals.phase_groups(_legs(73, -133, 45)) == ["A", "B", "B"]
+    # A Y: the route's leg A, the other two B.
+    assert signals.phase_groups(_legs(180, 60, 300)) == ["A", "B", "B"]
+    # Five legs: a fifth within 20 degrees of the route's line runs with it, any other with the side roads.
+    assert signals.phase_groups(_legs(180, 0, 90, 270, 15)) == ["A", "A", "B", "B", "A"]
+    assert signals.phase_groups(_legs(180, 0, 90, 270, 40)) == ["A", "A", "B", "B", "B"]
+    # A fork (Davey and Murray Streets in Hobart): a side road nearly opposite another isn't taken for the route's
+    # road; only legs on the route's own line are A.
+    assert signals.phase_groups(_legs(12, -132, -27, 102, 153)) == ["A", "B", "B", "B", "B"]
+    # A mid-block crossing: every leg A; B is the pedestrians' phase.
+    assert signals.phase_groups({**_legs(180, 0), "kind": "mid_block"}) == ["A", "A"]
+    # The test site: the route's legs A, North and South Streets B.
+    assert signals.phase_groups(_site()) == ["A", "A", "B", "B"]
+
+
+def test_the_cycle_is_green_amber_all_red_then_the_other_group():
+    g, y, r = signals.CYCLE_GREEN_S, signals.CYCLE_AMBER_S, signals.CYCLE_ALL_RED_S
+    assert (g, y, r, signals.CYCLE_S) == (30.0, 4.0, 2.0, 72.0)
+    states = {t: (signals.cycle_state(t, "A")[0], signals.cycle_state(t, "B")[0])
+              for t in (0, 29.9, 30, 33.9, 34, 35.9, 36, 65.9, 66, 69.9, 70, 71.9, 72)}
+    assert states == {0: ("GREEN", "RED"), 29.9: ("GREEN", "RED"), 30: ("AMBER", "RED"), 33.9: ("AMBER", "RED"),
+                      34: ("RED", "RED"), 35.9: ("RED", "RED"), 36: ("RED", "GREEN"), 65.9: ("RED", "GREEN"),
+                      66: ("RED", "AMBER"), 69.9: ("RED", "AMBER"), 70: ("RED", "RED"), 71.9: ("RED", "RED"),
+                      72: ("GREEN", "RED")}
+    # Never green or amber in both groups at once, and exactly one vehicle colour lit per group at any time.
+    for t in np.arange(0.0, 72.0, 0.25):
+        assert not (signals.cycle_state(t, "A")[0] != "RED" and signals.cycle_state(t, "B")[0] != "RED")
+        for grp in "AB":
+            assert sum(signals.lens_lit(c, t, grp) for c in ("RED", "AMBER", "GREEN")) == 1
+    # The pedestrians: walking for the first 18 s of their group's green, the red figure flashing at 1 Hz to the
+    # amber, then steady red; never both figures lit.
+    assert signals.lens_lit("PED_GREEN", 0, "A") and signals.lens_lit("PED_GREEN", 17.9, "A")
+    assert not signals.lens_lit("PED_GREEN", 18, "A") and signals.lens_lit("PED_RED", 18.2, "A")
+    assert not signals.lens_lit("PED_RED", 18.7, "A") and signals.lens_lit("PED_RED", 19.2, "A")
+    assert signals.lens_lit("PED_RED", 31, "A") and signals.lens_lit("PED_RED", 50, "A")
+    assert signals.lens_lit("PED_GREEN", 36, "B") and not signals.lens_lit("PED_GREEN", 0, "B")
+    for t in np.arange(0.0, 72.0, 0.1):
+        assert not (signals.lens_lit("PED_GREEN", t, "A") and signals.lens_lit("PED_RED", t, "A"))
+    # Each junction starts in one of six slots, 12 s apart: a 50 km/h green wave (13.9 m/s, so 167 m a slot).
+    assert signals.CYCLE_SLOT_S == 12.0
+    assert [signals.cycle_slot(s) for s in (0, 80, 170, 340, 1000)] == [0, 0, 1, 2, 0]
+
+
+def test_cycling_puts_every_lens_and_figure_in_its_slots_group_and_colour_and_nothing_else_moves():
+    road, frame = _road(), LocalFrame(0.0, 0.0, 0.0)
+    mouths = [_mouth("L", 200, 190, 212), _mouth("R", 200, 194, 206)]
+    flashing = signals.build([_site()], [], road, frame, mouths=mouths)
+    cycling = signals.build([_site()], [], road, frame, mouths=mouths, cycling=True)
+    assert not any(m.name.startswith(signals.LENS_PREFIX) for m in flashing.meshes)
+    lens = {m.name: m for m in cycling.meshes if m.name.startswith(signals.LENS_PREFIX)}
+    slot = signals.cycle_slot(200.0)
+    colours = ("RED", "AMBER", "GREEN", "PED_RED", "PED_GREEN")
+    assert set(lens) == {f"SIGNAL_LENS_{slot}{g}_{c}_0" for g in "AB" for c in colours}
+    assert {m.material for m in lens.values()} == {signals.LENS_MATERIAL}
+    # 12-sided fans: 13 vertices a lens. 11 faces (9 and two mast arms'): the route's 7 are A, North Street's 4 B.
+    assert len(lens[f"SIGNAL_LENS_{slot}A_RED_0"].positions) == 13 * 7
+    assert len(lens[f"SIGNAL_LENS_{slot}B_GREEN_0"].positions) == 13 * 4
+    # 8 pedestrian lanterns, 4 walking with each group, a quad per figure.
+    assert len(lens[f"SIGNAL_LENS_{slot}A_PED_GREEN_0"].positions) == 4 * 4
+    # The flashing amber's material is gone; nothing is added or lost, only moved into the lens meshes.
+    assert signals.AMBER_MATERIAL not in {m.material for m in cycling.meshes}
+    assert sum(len(m.positions) for m in cycling.meshes) == sum(len(m.positions) for m in flashing.meshes)
+    assert {k: v for k, v in cycling.stats.items() if k != "cycling"} == flashing.stats
+    assert cycling.stats["cycling"] == {"lens_meshes": 10, "slots": 1, "lens_vertices": 13 * 33 + 4 * 16}
+    # Crosswalks across the route walk with B (the side road's traffic beside them), across the side roads with A.
+    assert cycling.records[0]["cycle"] == {"slot": slot, "groups": ["A", "A", "B", "B"], "crosswalk_groups": {
+        "L_after-R_after": "B", "L_before-L_after": "A", "L_before-R_before": "B", "R_before-R_after": "A"}}
+    assert "cycle" not in flashing.records[0]
+    # Where the route turns, its way out is B, but its crosswalk still walks with B: the route's traffic (A) drives
+    # out across it.
+    turning = _site()
+    turning["legs"][1]["heading"] = 1.2  # the route leaves 69 degrees off its line in
+    turned = signals.build([turning], [], road, frame, mouths=mouths, cycling=True).records[0]["cycle"]
+    assert turned["groups"] == ["A", "B", "B", "B"]
+    assert turned["crosswalk_groups"]["L_after-R_after"] == "B" and turned["crosswalk_groups"]["L_before-L_after"] == "A"
+    # A mid-block crossing's pedestrians walk in B, when every vehicle face is red; it has no B vehicle faces.
+    mid = signals.build([_site("mid_block", node=7)], [], road, frame, cycling=True)
+    names = {m.name for m in mid.meshes if m.name.startswith(signals.LENS_PREFIX)}
+    assert {n for n in names if "PED" in n} == {f"SIGNAL_LENS_{slot}B_PED_RED_0", f"SIGNAL_LENS_{slot}B_PED_GREEN_0"}
+    assert not any(n.startswith(f"SIGNAL_LENS_{slot}B_") and "PED" not in n for n in names)
+
+
+def test_the_track_script_lights_each_lens_set_by_name():
+    names = ["SIGNAL_0", "SIGNAL_LENS_2A_RED_0", "SIGNAL_LENS_2A_PED_RED_0", "SIGNAL_LENS_0B_GREEN_1",
+             "SIGNAL_LENS_0B_GREEN_0", "1WALL_SIGNAL_0"]
+    text = signals.cycle_script(names)
+    assert text is not None and "\n" not in text.replace("\r\n", "")
+    lines = text.split("\r\n")
+    assert "local GREEN, AMBER, ALL_RED = 30, 4, 2" in lines and "local WALK = 18" in lines
+    assert "local SLOT = 12" in lines
+    # One entry per set, its meshes in order, sorted by slot, group and colour.
+    entries = [ln.strip() for ln in lines if ln.strip().startswith("{ slot =")]
+    assert entries == ["{ slot = 0, group = 'B', colour = 'GREEN', meshes = "
+                       "{ 'SIGNAL_LENS_0B_GREEN_0', 'SIGNAL_LENS_0B_GREEN_1' } },",
+                       "{ slot = 2, group = 'A', colour = 'PED_RED', meshes = { 'SIGNAL_LENS_2A_PED_RED_0' } },",
+                       "{ slot = 2, group = 'A', colour = 'RED', meshes = { 'SIGNAL_LENS_2A_RED_0' } },"]
+    # CSP's documented calls: find each mesh, give it its own material, set its emissive as it turns on and off.
+    assert "    local ref = ac.findMeshes(name)" in lines and "      ref:ensureUniqueMaterials()" in lines
+    assert "        ref:setMaterialProperty('ksEmissive', on and ON[light.colour] or OFF)" in lines
+    assert "function script.update(dt)" in lines
+    assert "  AMBER = rgb(6.375, 3.75, 0)," in lines
+    # The Lua's schedule is the Python's: the same thresholds.
+    assert "  if x < GREEN then return 'GREEN', x end" in lines
+    assert "  local walking = s == 'GREEN' and x < WALK" in lines
+    # Balanced braces, and every block opened is closed (there's no Lua here to run it: it's checked in game).
+    assert text.count("{") == text.count("}") and text.count("(") == text.count(")")
+    opened = sum(ln.rstrip().endswith((" do", " then")) or ln.lstrip().startswith(("function ", "local function "))
+                 for ln in lines if not ln.rstrip().endswith(" end"))
+    assert opened == sum(ln.strip() == "end" for ln in lines)
+    assert signals.cycle_script(["SIGNAL_0", "1WALL_SIGNAL_0"]) is None
+
+
+def test_ext_config_loads_the_track_script_only_when_cycling():
+    text = package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="t",
+                                  script=signals.SCRIPT_FILE)
+    lines = text.split("\r\n")
+    k = lines.index("[SCRIPT_...]")
+    assert lines[k + 1] == "SCRIPT=signals.lua"
+    assert "CONDITION" not in text  # no flashing alongside it
+    assert "SCRIPT" not in package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="t")

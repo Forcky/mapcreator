@@ -40,7 +40,7 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import water as water_core
 from mapcreator.core.layout import layouts_for
 from mapcreator.core.scene import LocalFrame, Material, Scene
-from mapcreator.job import Job
+from mapcreator.job import Job, Signals
 from mapcreator.pipeline import profile_stage, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.base import OSM_LINES
@@ -403,7 +403,8 @@ def _signals(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, ru
     blade_sites = signals.blades_for(found, c["s"], c["xy"], c["heading"], c["run"], runs, station)
     road = signals._Road(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"], sec["half_right"],
                          sec["slope_left"], sec["slope_right"], kerb.kerbs if kerb is not None else None)
-    return signals.build(sites, blade_sites, road, frame, mouths=mouth_list, blocked=blocked, station_of=station)
+    return signals.build(sites, blade_sites, road, frame, mouths=mouth_list, blocked=blocked, station_of=station,
+                         cycling=job.signals == Signals.CYCLING)
 
 
 def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, meshes: list, dem, drive: list,
@@ -745,7 +746,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             # The furniture's materials (plain, reflectors, the boards' faces) all draw on the one atlas.
             **{name: Material(name, furniture.MATERIAL) for name in sorted({m.material for m in furn})},
             # The signals' and blades' (`core.signals`): their own KN5 values, the boards' and blades' faces brighter
-            # at night, and the amber lenses flashing (`package.ext_config_ini`).
+            # at night, and the amber lenses flashing (`package.ext_config_ini`); or, cycling, every lens on
+            # `signal_lens`, lit by the track script (`signals.cycle_script`).
             **{name: Material(name, signals.TEXTURE, properties=signals.KN5_PROPERTIES[name],
                               night_diffuse=signals.NIGHT_DIFFUSE.get(name))
                for name in sorted({m.material for m in sig.meshes if m.renderable})},
