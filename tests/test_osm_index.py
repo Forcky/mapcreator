@@ -250,7 +250,7 @@ def test_build_keeps_drivable_roads_and_closed_buildings(extract, tmp_path):
     assert json.loads(rows[30][2]) == {"building": "house", "building:levels": "2"}
     assert rows[30][4] is None
     meta = index.metadata(tmp_path / "out.sqlite")
-    assert meta["source"] == "fixture.osm" and meta["roads"] == "6" and meta["schema"] == index.SCHEMA_VERSION == "4"
+    assert meta["source"] == "fixture.osm" and meta["roads"] == "6" and meta["schema"] == index.SCHEMA_VERSION == "5"
     assert meta["railways"] == "2" and meta["paths"] == "3" and meta["railway_classes"] == overpass.RAILWAYS
     assert meta["service_ways"] == "3" and meta["service_classes"] == overpass.SERVICE
     assert not (tmp_path / "out.sqlite.partial").exists()
@@ -568,10 +568,11 @@ def test_service_roads_and_tracks_come_back_apart_from_the_roads_with_their_node
     data = index.service_ways(osm_index, QUERY)
     ways = {e["id"]: e for e in data["elements"] if e["type"] == "way"}
     assert list(ways) == [16, 17, 18]
-    # What they are, who may use them and their surface; not who runs them or what grade a track is.
+    # What they are, who may use them and their surface, and a track's grade (layout 5); not who runs them.
     assert ways[17] == {"type": "way", "id": 17, "nodes": [4, 90],
                         "tags": {"highway": "service", "service": "driveway", "access": "private"}}
-    assert ways[18]["tags"] == {"highway": "track", "surface": "gravel"} and ways[16]["nodes"] == [5, 9]
+    assert ways[18]["tags"] == {"highway": "track", "tracktype": "grade3", "surface": "gravel"}  # its grade: layout 5
+    assert ways[16]["nodes"] == [5, 9]
     assert {e["id"] for e in data["elements"] if e["type"] == "node"} == {4, 5, 6, 9, 90, 91}
     # The roads query, which the router is built from, never holds one.
     assert [e["id"] for e in index.query(osm_index, QUERY)["elements"] if e["type"] == "way"] == [10, 11, 12]
