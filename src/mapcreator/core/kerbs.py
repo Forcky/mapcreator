@@ -2,8 +2,9 @@
 
 The kerbs and footpaths research (24 Nov 2026; every question answered "as proposed") measured Hobart's and Glenorchy's
 town roads against the councils' own kerb lines. This module draws what it proposed for phase 1, and takes phase 2's
-data where it's mirrored: the councils' kerb lines (`council_sides`) set where a kerb stands. Phase 2's street trees,
-and parking bays, parking signs along the kerb and pram ramps (phase 3), are later.
+data where it's mirrored: the councils' kerb lines (`council_sides`) set where a kerb stands, and the City of Hobart's
+street trees stand beside its own kerbs (`core.street_trees`). Parking bays, parking signs along the kerb and pram ramps
+(phase 3) are later.
 
 **A kerb is its own feature.** The road's centreline, profile, tags and routing stay OpenStreetMap's alone; a kerb and
 its footpath are drawn beside the road, like the buildings, and only set where the road's edge is drawn. Nothing here

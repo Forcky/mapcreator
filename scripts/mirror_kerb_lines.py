@@ -1,15 +1,20 @@
-"""Mirror the councils' kerb lines into one local file for the build worker (`providers/councils/kerb_lines.py`).
+"""Mirror the councils' kerb lines, and the City of Hobart's street trees, into one local file for the build worker
+(`providers/councils/kerb_lines.py`, `providers/councils/street_trees.py`).
 
     python scripts/mirror_kerb_lines.py D:/mirror/kerb_lines.sqlite
 
 Then point the worker at it (`kerb_lines` in config.local.toml, or `MAPCREATOR_KERB_LINES`). Run it from a host
 that may reach the councils' servers, not from the worker: the worker reads the file and needs no egress for it.
-Monthly is plenty (Hobart's layer was last edited 17 Nov 2026; Glenorchy's file 8 Nov 2026).
+Monthly is plenty (Hobart's layer was last edited 17 Nov 2026; Glenorchy's file 8 Nov 2026; Hobart's trees October
+2018).
 
 It reads:
 - the City of Hobart's Road Formation, layer 0 of
   https://services1.arcgis.com/NHqdsnvwfSTg42I8/arcgis/rest/services/Road_Formation/FeatureServer, its Top of Kerb
   (`roatkb`) and Edge of Formation (`roaeof`) lines (about 50,000), 1,000 a page, in EPSG:28355 (CC BY 4.0);
+- the City of Hobart's street trees, layer 0 of
+  https://services1.arcgis.com/NHqdsnvwfSTg42I8/arcgis/rest/services/TreesWithAssetID/FeatureServer, its road trees
+  (`roatree`, about 11,500 points), 1,000 a page, in EPSG:28355 (CC BY 4.0): the same host and ArcGIS organisation;
 - Glenorchy City Council's kerbs, https://maps.gcc.tas.gov.au/OpenData/gpkg/kerbs.zip (about 2.7 MB; 3,456 lines,
   EPSG:28355, CC BY 3.0 AU).
 
@@ -25,6 +30,7 @@ import sys
 from pathlib import Path
 
 from mapcreator.providers.councils import kerb_lines as kl
+from mapcreator.providers.councils import street_trees as st
 
 
 def main(argv=None) -> int:
@@ -34,12 +40,16 @@ def main(argv=None) -> int:
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     hobart = kl.hobart_lines()
     print(f"Hobart: {len(hobart)} lines", flush=True)
+    trees, trees_modified = st.hobart_trees()
+    print(f"Hobart: {len(trees)} street trees (last edited {trees_modified})", flush=True)
     glenorchy = kl.glenorchy_lines()
     print(f"Glenorchy: {len(glenorchy)} lines", flush=True)
     kl.write_mirror(args.out, {kl.HOBART: hobart, kl.GLENORCHY: glenorchy}, {
         kl.HOBART: {"url": kl.HOBART_LAYER, "licence": "CC BY 4.0", "fetched": now},
         kl.GLENORCHY: {"url": kl.GLENORCHY_ZIP, "licence": "CC BY 3.0 AU", "fetched": now},
-    })
+        st.HOBART_TREES: {"url": st.HOBART_TREES_LAYER, "licence": "CC BY 4.0", "fetched": now,
+                          "modified": trees_modified},
+    }, trees={st.HOBART_TREES: trees})
     print(f"wrote {args.out} ({args.out.stat().st_size / 1e6:.1f} MB)")
     return 0
 
