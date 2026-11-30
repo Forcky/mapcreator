@@ -39,7 +39,9 @@ Where this differs from the paper:
 - It needs no QP library. The curvature limits go into an augmented Lagrangian (multipliers updated
   between rounds), and each round is minimised within the bounds by a projected Newton method (`_newton`)
   on a banded, five-wide Hessian: each step is one banded Cholesky solve, so a long road costs little more
-  per station than a short one.
+  per station than a short one. Where a round starts far from its minimum, an interior point method first
+  finds which stations end on a bound (`_interior`), in far fewer steps than the projected Newton method
+  takes to find them itself.
 """
 
 from __future__ import annotations
@@ -47,7 +49,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.linalg import solveh_banded
+from scipy.linalg import cho_solve_banded, cholesky_banded, solveh_banded
 from scipy.ndimage import maximum_filter1d, minimum_filter1d
 
 STEP_M = 2.0  # between optimisation stations
@@ -77,8 +79,18 @@ LIMIT_FROM_RADIUS_M = 150.0
 ITERATIONS = 3  # linearisations: the second and third correct the first in tight bends
 AL_ROUNDS = 4  # multiplier updates for the curvature limits, per linearisation
 AL_PENALTY = 100.0  # the limits' penalty, against 1 for the curvature itself
-MAX_NEWTON_STEPS = 400  # per round; Grasstree Hill (12.8 km) takes about 120 in the first, then a handful
+MAX_NEWTON_STEPS = 400  # per round; after the interior point phase, Great Alpine Road (50 km) takes about 15
 NEWTON_TOL_M = 1e-8
+# The interior point phase (`_interior`) starts a tenth of each station's room in from its bounds, with each bound's
+# multiplier at least INTERIOR_START, and stops when the mean product of a station's room to a bound and that
+# bound's multiplier is below INTERIOR_GAP. A station then within INTERIOR_SNAP_M of a bound is put on it. In Great
+# Alpine Road's first round (50 km), at 1e-12 that put 1,971 of the 1,997 stations that end on a bound there, and 20
+# others, and the projected Newton method settled in 16 steps (229 from the centreline); at 1e-9, only 347, in 92.
+INTERIOR_INSET = 0.1
+INTERIOR_START = 1e-3
+INTERIOR_GAP = 1e-12
+INTERIOR_SNAP_M = 1e-5
+INTERIOR_STEPS = 80  # at most, per round; it takes 15-25
 
 
 @dataclass
@@ -88,7 +100,7 @@ class Offsets:
     lo: np.ndarray  # the bounds n was held within
     hi: np.ndarray
     limit: np.ndarray  # the curvature limit (1/m) at each station
-    steps: int  # projected Newton steps, all rounds and linearisations together
+    steps: int  # interior point and projected Newton steps, all rounds and linearisations together
     margin: np.ndarray | None = None  # the margin from each edge (m) the bounds were drawn with
     hold_until: float = 0.0  # the line is on the centreline up to here and from `hold_from` on
     hold_from: float = np.inf
@@ -168,6 +180,12 @@ def _curvature_rows(p: np.ndarray, nrm: np.ndarray, n: np.ndarray):
     return k0, A, B, C
 
 
+def _dot(a, b) -> float:
+    """a . b, summed by numpy itself rather than a BLAS dot, which may hand a long vector to a thread pool: the
+    solver takes thousands of these, and each would wait on the pool's threads."""
+    return float(np.einsum("i,i->", a, b))
+
+
 def _rows_times(A, B, C, x):
     """D x, D being the rows' tridiagonal matrix (A, B, C)."""
     y = B * x
@@ -194,10 +212,11 @@ def _rows_gram(A, B, C, w):
     return d0, d1, d2
 
 
-def _solve_free(d0, d1, d2, idx, rhs):
-    """Solve the banded matrix (d0, d1, d2) restricted to the stations `idx` (sorted): still five wide."""
+def _banded(d0, d1, d2, idx):
+    """The banded matrix (d0, d1, d2) restricted to the stations `idx` (sorted), in solveh_banded's upper form:
+    still five wide."""
     m = len(idx)
-    ab = np.zeros((3, m))  # upper form: ab[2] the diagonal, ab[1, 1:] and ab[0, 2:] the super-diagonals
+    ab = np.zeros((3, m))  # ab[2] the diagonal, ab[1, 1:] and ab[0, 2:] the super-diagonals
     ab[2] = d0[idx]
     if m > 1:  # neighbours in idx: one or two stations apart in the road (or further, and then unlinked)
         gap = np.diff(idx)
@@ -207,7 +226,12 @@ def _solve_free(d0, d1, d2, idx, rhs):
     if m > 2:
         gap2 = idx[2:] - idx[:-2]
         ab[0, 2:] = np.where(gap2 == 2, d2[np.minimum(idx[:-2], len(d2) - 1)], 0.0)
-    return solveh_banded(ab, rhs, check_finite=False)
+    return ab
+
+
+def _solve_free(d0, d1, d2, idx, rhs):
+    """Solve the banded matrix (d0, d1, d2) restricted to the stations `idx` (sorted)."""
+    return solveh_banded(_banded(d0, d1, d2, idx), rhs, check_finite=False)
 
 
 @dataclass
@@ -232,7 +256,7 @@ class _Round:
 
     def value(self, x) -> float:
         k, over, under = self.parts(x)
-        return 0.5 * (k @ k + self.eps * (x @ x)) + (over @ over + under @ under) / (2 * self.mu)
+        return 0.5 * (_dot(k, k) + self.eps * _dot(x, x)) + (_dot(over, over) + _dot(under, under)) / (2 * self.mu)
 
     def gradient_and_hessian(self, x):
         k, over, under = self.parts(x)
@@ -241,7 +265,73 @@ class _Round:
         return g, d0 + self.eps, d1, d2
 
 
-def _newton(problem: _Round, lo, hi, x0) -> tuple[np.ndarray, int]:
+def _interior(problem: _Round, lo, hi, x, fixed) -> tuple[np.ndarray, int]:
+    """The first phase of `_newton`: close in on the round's minimum by a primal-dual interior point method, with
+    Mehrotra's predictor-corrector (Nocedal and Wright, "Numerical Optimization", 2nd ed., 2006, sections 14.2
+    and 16.6). The bounds enter each Newton step as a diagonal term, so a step is still one banded Cholesky
+    factorisation (solved twice), and the number of steps hardly depends on how many stations end up at a bound.
+    It stops once the mean product of each station's room to a bound and the bound's multiplier is below
+    INTERIOR_GAP: the stations then pressed against a bound are the ones `_projected_newton` holds there to
+    settle the minimum exactly. Returns x and the steps taken."""
+    free = np.flatnonzero(~fixed)
+    steps = 0
+    if not len(free):
+        return x, steps
+    lo_f, hi_f = lo[free], hi[free]
+    width = hi_f - lo_f
+    x = x.copy()  # strictly inside: a warm start sits on the bounds
+    x[free] = np.clip(x[free], lo_f + INTERIOR_INSET * width, hi_f - INTERIOR_INSET * width)
+    g = problem.gradient_and_hessian(x)[0][free]
+    z_lo = np.maximum(g, 0.0) + INTERIOR_START  # the bounds' multipliers: what the gradient presses on each with
+    z_hi = np.maximum(-g, 0.0) + INTERIOR_START
+    m = 2 * len(free)
+    for steps in range(1, INTERIOR_STEPS + 1):
+        s_lo, s_hi = x[free] - lo_f, hi_f - x[free]
+        gap = (_dot(s_lo, z_lo) + _dot(s_hi, z_hi)) / m
+        if gap < INTERIOR_GAP:
+            break
+        g, d0, d1, d2 = problem.gradient_and_hessian(x)
+        g = g[free]
+        ab = _banded(d0, d1, d2, free)
+        ab[2] += z_lo / s_lo + z_hi / s_hi
+        try:
+            chol = cholesky_banded(ab, check_finite=False)
+        except np.linalg.LinAlgError:  # too ill-conditioned to go on: the projected Newton method takes it from here
+            break
+
+        def direction(c_lo, c_hi):
+            """The Newton step (dx, dz_lo, dz_hi) towards the room-multiplier products c_lo and c_hi."""
+            dx = cho_solve_banded((chol, False), -g + c_lo / s_lo - c_hi / s_hi, check_finite=False)
+            return dx, (c_lo - z_lo * dx) / s_lo - z_lo, (c_hi + z_hi * dx) / s_hi - z_hi
+
+        # Predictor: straight for the bounds, uncentred, to see how far that gets.
+        dx, dz_lo, dz_hi = direction(0.0, 0.0)
+        a = _to_boundary((s_lo, dx), (s_hi, -dx), (z_lo, dz_lo), (z_hi, dz_hi))
+        a = min(a, 1.0)
+        gap_aff = (_dot(s_lo + a * dx, z_lo + a * dz_lo) + _dot(s_hi - a * dx, z_hi + a * dz_hi)) / m
+        target = (gap_aff / gap) ** 3 * gap
+        # Corrector: centred as far as the predictor fell short, less its second-order error.
+        dx, dz_lo, dz_hi = direction(target - dx * dz_lo, target + dx * dz_hi)
+        a = min(1.0, 0.995 * _to_boundary((s_lo, dx), (s_hi, -dx), (z_lo, dz_lo), (z_hi, dz_hi)))
+        x[free] += a * dx
+        z_lo, z_hi = z_lo + a * dz_lo, z_hi + a * dz_hi
+    # A station this close to a bound presses on it: put it there.
+    s_lo, s_hi = x[free] - lo_f, hi_f - x[free]
+    x[free] = np.where(s_lo < INTERIOR_SNAP_M, lo_f, np.where(s_hi < INTERIOR_SNAP_M, hi_f, x[free]))
+    return x, steps
+
+
+def _to_boundary(*pairs) -> float:
+    """The largest a keeping every v + a dv positive, for the (v, dv) pairs; inf if none shrinks."""
+    a = np.inf
+    for v, dv in pairs:
+        neg = dv < 0
+        if neg.any():
+            a = min(a, float((-v[neg] / dv[neg]).min()))
+    return a
+
+
+def _projected_newton(problem: _Round, lo, hi, x0) -> tuple[np.ndarray, int]:
     """Minimise `problem` for lo <= x <= hi by Bertsekas's projected Newton method ("Projected Newton methods
     for optimization problems with simple constraints", SIAM J. Control and Optimization 20(2), 1982). Each
     step takes a Newton step on the stations off their bounds (one banded solve) and a scaled gradient step on
@@ -267,7 +357,7 @@ def _newton(problem: _Round, lo, hi, x0) -> tuple[np.ndarray, int]:
             xn = np.clip(x + a * step, lo, hi)
             fn = problem.value(xn)
             # Armijo's rule as Bertsekas states it for this method.
-            want = -a * (g[free] @ step[free]) + g[held] @ (x[held] - xn[held])
+            want = -a * _dot(g[free], step[free]) + _dot(g[held], x[held] - xn[held])
             if fx - fn >= 1e-4 * want or a < 1e-9:
                 break
             a *= 0.5
@@ -275,6 +365,24 @@ def _newton(problem: _Round, lo, hi, x0) -> tuple[np.ndarray, int]:
             break
         x, fx = xn, fn
     return x, steps
+
+
+def _newton(problem: _Round, lo, hi, x0, far: bool = False) -> tuple[np.ndarray, int]:
+    """Minimise `problem` for lo <= x <= hi by the projected Newton method (`_projected_newton`), to NEWTON_TOL_M.
+    When x0 is `far` from the minimum, an interior point phase (`_interior`) first finds the stations to hold at
+    a bound, and the projected Newton method then settles the minimum from there.
+
+    The projected Newton method alone finds that set slowly from far off: a few stations at a time, with one step
+    length for the whole road that the most awkward bend cuts short. On a 50 km road (Great Alpine Road) the
+    first round took about 230 steps, each with four or more evaluations to back off along a path bent by the
+    bounds; from where the interior point phase leaves it, about 35 steps in all. From a line already found,
+    it's quick on its own. Either way the answer is the projected Newton method's, to its tolerance. Returns x,
+    always within the bounds, and the steps of both phases together."""
+    x, found = np.clip(x0, lo, hi), 0
+    if far:
+        x, found = _interior(problem, lo, hi, x, hi - lo < 1e-12)
+    x, settled = _projected_newton(problem, lo, hi, x)
+    return x, found + settled
 
 
 def offsets(d: np.ndarray, e: np.ndarray, n: np.ndarray, heading: np.ndarray, curvature: np.ndarray,
@@ -287,8 +395,8 @@ def offsets(d: np.ndarray, e: np.ndarray, n: np.ndarray, heading: np.ndarray, cu
     `hold_until` and `hold_from` (metres along the road) bound the stretch the line may leave the centreline;
     outside it the offset is 0. `margin` is the room kept from each edge, one value or one per sample of the
     road (`edge_margin` of the planned speed there). `start`, a line already found at the same stations, is
-    where the solve begins, with its multipliers: a re-solve after the margins change then takes far fewer
-    steps (Grasstree Hill: 180 for the first solve, then 49 and 19). `clearance` is the room to keep from the
+    where the solve begins, with its multipliers: a re-solve after the margins change then takes fewer steps
+    (Great Alpine Road: 153 for the first solve, then 87 and 52). `clearance` is the room to keep from the
     left and the right edge, one value per sample of the road each, past the centreline if need be (`bounds`).
     """
     s = np.arange(d[0], d[-1] + 1e-9, step)
@@ -319,11 +427,14 @@ def offsets(d: np.ndarray, e: np.ndarray, n: np.ndarray, heading: np.ndarray, cu
             lam_hi, lam_lo = start.lam_hi, start.lam_lo
     total = 0
     if (hi - lo).max() > 1e-9:
-        for _ in range(ITERATIONS):
+        for it in range(ITERATIONS):
             k0, A, B, C = _curvature_rows(p, nrm, x)
-            for _ in range(AL_ROUNDS):
+            for r in range(AL_ROUNDS):
                 problem = _Round(k0, A, B, C, eps, limit, lam_hi, lam_lo, AL_PENALTY)
-                x, steps = _newton(problem, lo, hi, x)
+                # The first round starts from the centreline, or from a line found with other margins or no room
+                # from the edges for a slide out of a bend: far from its minimum in places. Each later round
+                # starts from the last one's minimum.
+                x, steps = _newton(problem, lo, hi, x, far=it == 0 and r == 0)
                 total += steps
                 k, lam_hi, lam_lo = problem.parts(x)
                 if np.all(np.abs(k) <= limit * 1.001):
