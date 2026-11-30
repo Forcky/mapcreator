@@ -108,7 +108,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         prof.z_raw = z_raw
     if coarse:
         first = prof
-        capped = pf.limit_grade(line.s, first.z)
+        capped = pf.cap_grade(line.s, first.z)
         prof = pf.smooth_profile(line.s, capped, np.zeros(len(line.s), bool), cutoff_m=pf.DEFAULT_CUTOFF_M)
         prof.z_raw, prof.filled = z_raw, first.filled
     st = pf.stats(line.s, prof)

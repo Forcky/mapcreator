@@ -493,7 +493,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     ramp_plan = section_stage.ramps(work, job)
     if ramp_plan:  # and of the slip ramps' tapers, gores and nose islands (`core.ramps`)
         planned_mouths = ramps_core.with_masks(planned_mouths, ramp_plan, c["s"])
-    bridge_plan = bridges_core.plan(c, mouths=planned_mouths, names=[r["tags"].get("name") for r in runs])
+    # On coarse ground a bridge's gap is assumed (`bridges.assumed_gap`), unless a road, railway or path crosses under it.
+    under = bridges_core.under_stations(c, route_stage.crossings(work) + route_stage.crossing_lines(work))
+    bridge_plan = bridges_core.plan(c, mouths=planned_mouths, names=[r["tags"].get("name") for r in runs],
+                                    under=under)
     decks = bridges_core.Decks(bridge_plan, c, sec, planned_mouths)
     decks = decks if decks else None  # nothing to build: no bridge, and no fill to batter
     lonlat = region.to_lonlat().transform(c["xy"][::50, 0], c["xy"][::50, 1])

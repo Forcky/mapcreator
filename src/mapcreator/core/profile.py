@@ -28,12 +28,13 @@ smoothing and a grade cap), pinned to the fine profile where they meet it.
 
 from __future__ import annotations
 
+import heapq
 import math
 from dataclasses import dataclass
 
 import numpy as np
 from scipy.interpolate import make_smoothing_spline
-from scipy.ndimage import grey_closing
+from scipy.ndimage import distance_transform_edt, grey_closing
 
 
 @dataclass
@@ -188,6 +189,11 @@ def smooth_profile(s: np.ndarray, z_raw: np.ndarray, fill_mask: np.ndarray, *,
 
 
 COARSE_MAX_GRADE = 0.15
+# The capped profile holds the cap right up to a crest or a sag and turns there: 15% up to -15% down within a few
+# metres. Where the cap changed the profile, its corners are rounded across this wavelength (`round_cap`), tapering
+# out over as far again: on the Great Alpine Road no crest or sag then has a vertical radius under 150 m (62 m and
+# 114 m at the tightest with the last 40 m pass alone).
+CAP_ROUNDING_M = 120.0
 
 # Ground texture: LiDAR ground is rough at 2 m (ditches, banks, a road's own cut and fill); a coarse model
 # resampled onto a 2 m grid is smooth between its own cells. Measured as the RMS Laplacian of 40 m patches
@@ -202,25 +208,98 @@ TEXTURE_OFFSET_M = 15.0  # patch centres this far either side of the centreline:
 COARSE_LIKE_M = 25.0  # how the coarse parts behave: their smoothing cutoff is 8 cells of this
 
 
-def limit_grade(s: np.ndarray, z: np.ndarray, max_grade: float = COARSE_MAX_GRADE) -> np.ndarray:
-    """Cap the grade while keeping both end heights.
+def limit_grade(s: np.ndarray, z: np.ndarray, max_grade: float = COARSE_MAX_GRADE, *,
+                keep_ends: bool = False) -> np.ndarray:
+    """The profile nearest `z` whose grade never exceeds `max_grade`: least total |height difference| from `z`.
 
-    On a coarse DEM a hillside road samples the hillside, not the road, and
-    reads 30%+ grades. Integrate the clipped grade, then spread the height it
-    loses or gains back over the stations that weren't clipped, so the climb
-    between the ends is unchanged.
+    On a coarse DEM a hillside road samples the hillside, not the road, and reads 30%+ grades over a few tens
+    of metres. The capped profile runs straight through each such pinch at the cap and is back on the DEM
+    within a few hundred metres, so a pinch costs only its own height. (Spreading the height every pinch lost
+    over the rest of the road instead put the Great Alpine Road up to 64 m off its DEM: 109 m lost on the
+    climb from Harrietville, given back a little at a time over 50 km.)
+
+    With `keep_ends`, the first height is kept exactly and the last as nearly as the cap allows, for a
+    stretch joined to other profiles at both ends.
+
+    Solved exactly by dynamic programming over the stations (the "slope trick"): the cost of the best profile
+    up to a station, as a function of its height, is convex and piecewise linear; its breakpoints are held in
+    two heaps (left of the minimum, right of it). Each step widens the minimum by the grade allowed over the
+    step and adds |height - z| for the new station. Walking back, each station takes its own best height
+    nearest `z`, within the cap of the next. O(n log n).
     """
-    ds = np.diff(s)
-    g = np.diff(z) / ds
-    clipped = np.clip(g, -max_grade, max_grade)
-    for _ in range(20):
-        missing = (z[-1] - z[0]) - float(np.sum(clipped * ds))
-        free = np.abs(clipped) < max_grade - 1e-9
-        if abs(missing) < 1e-6 or not free.any():
-            break
-        clipped[free] += missing / float(np.sum(ds[free]))
-        clipped = np.clip(clipped, -max_grade, max_grade)
-    return z[0] + np.concatenate([[0.0], np.cumsum(clipped * ds)])
+    z = np.asarray(z, dtype=float)
+    n = len(z)
+    if n < 2:
+        return z.copy()
+    rise = max_grade * np.diff(np.asarray(s, dtype=float))
+    best = np.empty(n)  # each station's best height, given those before it, nearest its own z
+    # Heaps of breakpoints, stored less a lazy shift: `left` (negated, a max-heap) and `right`.
+    if keep_ends:  # a slope steeper than every other station's together holds the first height
+        left, right, start = [-z[0]] * (n + 1), [z[0]] * (n + 1), 1
+        best[0] = z[0]
+    else:
+        left, right, start = [], [], 0
+    shift_left = shift_right = 0.0
+    for i in range(start, n):
+        if i:
+            shift_left -= rise[i - 1]
+            shift_right += rise[i - 1]
+        a = z[i]
+        # Add max(height - a, 0): a goes left, the left heap's top moves right.
+        top = -heapq.heappushpop(left, -(a - shift_left)) + shift_left
+        heapq.heappush(right, top - shift_right)
+        # Add max(a - height, 0): a goes right, the right heap's top moves left.
+        top = heapq.heappushpop(right, a - shift_right) + shift_right
+        heapq.heappush(left, -(top - shift_left))
+        best[i] = _within(a, -left[0] + shift_left, right[0] + shift_right)
+    out = np.empty(n)
+    out[-1] = best[-1]
+    if keep_ends:
+        reach = float(rise.sum())
+        out[-1] = min(max(z[-1], z[0] - reach), z[0] + reach)
+    for i in range(n - 2, -1, -1):
+        out[i] = _within(best[i], out[i + 1] - rise[i], out[i + 1] + rise[i])
+    if keep_ends:
+        out[0] = z[0]  # exactly, not to the last bit of the heaps' shifts
+    return out
+
+
+def _within(x: float, lo: float, hi: float, tol: float = 1e-9) -> float:
+    """x clipped to [lo, hi], but x itself when it is out by no more than rounding in the heaps' shifts, so a
+    profile the cap doesn't touch comes back exactly as it was."""
+    return x if lo - tol <= x <= hi + tol else min(max(x, lo), hi)
+
+
+def round_cap(s: np.ndarray, before: np.ndarray, capped: np.ndarray, *, cutoff_m: float = CAP_ROUNDING_M,
+              within: np.ndarray | None = None) -> np.ndarray:
+    """`capped` (`limit_grade` of `before`) with its corners rounded: smoothed across `cutoff_m` where the cap
+    changed it, tapering to `capped` itself over `cutoff_m` beyond. Elsewhere, and outside `within` (stations),
+    it is `capped` exactly, so a profile the cap didn't touch is unchanged."""
+    changed = np.abs(capped - before) > 1e-6
+    if not changed.any() or len(s) < 5:
+        return capped
+    step = float(s[1] - s[0])
+    weight = np.clip(1 - distance_transform_edt(~changed) * step / cutoff_m, 0.0, 1.0)
+    if within is not None:
+        weight = np.where(within, weight, 0.0)
+    smooth = smooth_profile(s, capped, np.zeros(len(s), dtype=bool), cutoff_m=cutoff_m).z
+    return capped + weight * (smooth - capped)
+
+
+def cap_grade(s: np.ndarray, z: np.ndarray, max_grade: float = COARSE_MAX_GRADE, *,
+              keep_ends: bool = False) -> np.ndarray:
+    """`limit_grade` with its corners rounded (`round_cap`), capped once more: the rounding overshoots the cap by
+    a point or two (16.9% over 10 m on the Great Alpine Road), and capping that again leaves the corners round.
+    With `keep_ends`, the ends stay where `limit_grade` puts them."""
+    capped = limit_grade(s, z, max_grade, keep_ends=keep_ends)
+    within = None
+    if keep_ends:
+        within = np.ones(len(s), dtype=bool)
+        within[[0, -1]] = False
+    rounded = round_cap(s, z, capped, within=within)
+    if rounded is capped:
+        return capped
+    return limit_grade(s, rounded, max_grade, keep_ends=keep_ends)
 
 
 def ground_texture(sample, x: np.ndarray, y: np.ndarray, *, grid: float = TEXTURE_GRID_M,
@@ -285,7 +364,7 @@ def mixed_profile(s: np.ndarray, z_raw: np.ndarray, fill_mask: np.ndarray, fine:
         start = base.z[lo] if a > 0 else seg[0]
         end = base.z[hi] if b < n else seg[-1]
         seg += (start - seg[0]) * (1 - t) + (end - seg[-1]) * t
-        z[lo:hi + 1] = limit_grade(s[lo:hi + 1], seg, max_grade)
+        z[lo:hi + 1] = cap_grade(s[lo:hi + 1], seg, max_grade, keep_ends=True)
     out = smooth_profile(s, z, np.zeros(n, dtype=bool))
     out.z_raw, out.filled = z_raw, base.filled
     return out
