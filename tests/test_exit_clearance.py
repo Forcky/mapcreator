@@ -186,3 +186,25 @@ def test_the_validator_warns_where_a_line_apexes_early_without_the_room(tmp_path
     rep = validate.Report()
     validate.exit_clearance_checks(rep, "reverse", line, ini)
     assert rep.warnings == [] and rep.passed == [f"reverse: no early apex short of {NEED:g} m from the outside edge"]
+
+
+def test_a_line_that_only_reaches_the_middle_after_the_inside_half_is_not_an_early_apex():
+    """A public build (Perth, 28 Nov 2026) failed validation with an IndexError: fast_lane.ai's rounded edge distances
+    put the line exactly on the road's middle from the end of the closing part through the tight part's start, so
+    it was never strictly on the outside half there. That bend is not an early apex, and nothing raises."""
+    import numpy as np
+    from mapcreator.core import ai_line
+    n = 300
+    s = np.arange(n, dtype=float)
+    radius = np.full(n, 1000.0)
+    radius[100:130] = 140.0  # closing part (within EXIT_OPEN of the least)
+    radius[130:171] = 100.0  # tight part
+    radius[171:200] = 140.0
+    turn = np.ones(n)  # a left-hand bend
+    grade = np.full(n, -0.05)  # descending
+    side_left = np.full(n, 3.0)
+    side_right = np.full(n, 3.0)  # on the middle
+    side_left[100:129] = 2.0  # nearer the left edge: the inside half of a left-hander
+    side_right[100:129] = 4.0
+    found = ai_line.exit_stretches(s, radius, turn, grade, side_left, side_right)
+    assert found == []
