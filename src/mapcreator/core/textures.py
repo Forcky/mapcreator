@@ -112,6 +112,29 @@ GROUND_COVERS = {
     "ground_canopy": ((46, 62, 38), (((34, 46, 30), 0.3, 1.1), ((60, 78, 46), 0.15, 1.0))),
     # Sand, mud, rock and pans.
     "ground_bare": ((150, 142, 124), (((124, 122, 116), 0.3, 1.1), ((98, 92, 82), 0.1, 0.9))),
+    # The mainland's (`core.landcover`), added after Tasmania's so those keep their seeds. The arid ones are red
+    # ground that fails the grass mask, with patches that pass it where the class grows something: the blades take
+    # the patches' colour (`grass.ARID`).
+    # Spinifex, open and under trees: red-orange sand with olive-straw hummock patches and a little dark litter.
+    "ground_hummock": ((186, 102, 58), (((156, 148, 96), 0.45, 1.0), ((92, 70, 50), 0.05, 0.9))),
+    # Saltbush and bluebush: red-brown loam with silver-grey shrub patches and dark gibber stones.
+    "ground_chenopod": ((160, 108, 76), (((148, 154, 130), 0.35, 1.0), ((72, 58, 50), 0.08, 0.7))),
+    # Mallee and arid scrub, and forest in the arid look: red-brown litter, grey-green low shrubs, pale bark strips.
+    "ground_scrub_red": ((138, 92, 64), (((104, 112, 88), 0.2, 1.0), ((178, 162, 138), 0.06, 0.6))),
+    # Mulga: red soil with straw tussock patches and litter.
+    "ground_mulga": ((172, 104, 66), (((170, 152, 98), 0.25, 1.0), ((112, 82, 60), 0.1, 0.9))),
+    # Red sand, rock and claypan: paler patches and rock.
+    "ground_bare_red": ((190, 108, 62), (((206, 142, 96), 0.25, 1.1), ((122, 98, 86), 0.08, 0.8))),
+    # Salt lakes and pans: a white-grey crust with damp grey.
+    "ground_salt": ((214, 210, 198), (((172, 170, 162), 0.25, 1.2), ((196, 186, 168), 0.1, 0.9))),
+    # Cleared grazing land in the arid look: straw-olive with red-brown soil.
+    "ground_pasture_dry": ((164, 150, 98), (((150, 104, 72), 0.25, 1.0), ((132, 132, 84), 0.15, 1.0))),
+    # Cropping: stubble straw with soil and a little green regrowth. No rows (a paddock's direction isn't known).
+    "ground_crop": ((186, 166, 112), (((138, 112, 84), 0.15, 0.9), ((120, 130, 80), 0.06, 0.8))),
+    # Heath: grey-green with pale sand and dark shrub mottle.
+    "ground_heath": ((104, 112, 84), (((196, 186, 160), 0.2, 1.0), ((64, 72, 52), 0.2, 1.0))),
+    # Alpine herbfield and snow grass: pale yellow-green, herb green, and bright grey rock outside the mask.
+    "ground_alpine": ((150, 156, 104), (((110, 130, 70), 0.25, 1.0), ((178, 178, 174), 0.08, 0.8))),
 }
 PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked across it
 # The ground classes' textures are 1024 px: at their 16 m repeat that's 1.6 cm a texel, as dense as pasture's 8 m
@@ -148,9 +171,16 @@ def _streaks(size: int, beta: float, stretch: float, seed: int) -> np.ndarray:
     return out / max(out.max(), 1e-12)
 
 
-def ground_cut(size: int = GROUND_COVER_PX, seed: int = 251) -> Image.Image:
+# A cut batter's colours: its earth, the streaks washed down it, and its pale weathered bands.
+CUT_CLAY = ((142.0, 110.0, 80.0), (92.0, 72.0, 56.0), (170.0, 146.0, 112.0))
+# In the arid look (`grass.ARID`): red-orange rock and earth.
+CUT_RED = ((168.0, 92.0, 56.0), (110.0, 60.0, 42.0), (196.0, 140.0, 100.0))
+
+
+def ground_cut(size: int = GROUND_COVER_PX, seed: int = 251, colours=CUT_CLAY) -> Image.Image:
     """A cut batter's bare earth (`grass.CUT`): clay brown, with darker streaks washed down the face, paler
-    weathered bands, and stones. One texture statewide: nothing in the pipeline says what rock a cutting is in.
+    weathered bands, and stones. One texture a look (`CUT_RED` in the arid one): nothing in the pipeline says what
+    rock a cutting is in.
 
     The streaks are spread evenly: their noise less its own mean over a sixth of the tile (about 2.7 m at the
     cut's 16 m repeat), so every piece of a face 5 m long has a fair share of them. Left to the noise, one 5 m
@@ -158,13 +188,14 @@ def ground_cut(size: int = GROUND_COVER_PX, seed: int = 251) -> Image.Image:
     it read as a flat, pale tan panel (Strickland Avenue, 24 Nov 2026). The pale bands are narrow and few for the
     same reason."""
     grain = 0.55 * tileable_noise(size, 1.5, seed) + 0.45 * tileable_noise(size, 0.4, seed + 1)
-    rgb = _mix(np.array([142.0, 110.0, 80.0]), grain, np.full(3, 0.4)).astype(float)
+    earth, streak, band = colours
+    rgb = _mix(np.array(earth), grain, np.full(3, 0.4)).astype(float)
     wash = _streaks(size, 0.9, 6.0, seed + 2)
     wash = _uniform(wash - uniform_filter(wash, size // 6, mode="wrap"))
     dark = np.clip((wash - 0.75) / PATCH_EDGE + 0.5, 0.0, 1.0)[..., None]  # about a quarter, in streaks
-    rgb = rgb * (1 - 0.8 * dark) + _mix(np.array([92.0, 72.0, 56.0]), grain, np.full(3, 0.3)) * 0.8 * dark
+    rgb = rgb * (1 - 0.8 * dark) + _mix(np.array(streak), grain, np.full(3, 0.3)) * 0.8 * dark
     pale = np.clip((_uniform(_streaks(size, 1.1, 6.0, seed + 3)) - 0.92) / PATCH_EDGE + 0.5, 0.0, 1.0)[..., None]
-    rgb = rgb * (1 - 0.6 * pale) + _mix(np.array([170.0, 146.0, 112.0]), grain, np.full(3, 0.3)) * 0.6 * pale
+    rgb = rgb * (1 - 0.6 * pale) + _mix(np.array(band), grain, np.full(3, 0.3)) * 0.6 * pale
     pebbles = _uniform(tileable_noise(size, 0.8, seed + 4))
     for colour, lo, hi in (((178, 170, 156), 0.96, 1.0), ((62, 56, 50), 0.0, 0.03)):  # pale and dark stones
         t = ((pebbles >= lo) & (pebbles <= hi))[..., None]
@@ -428,4 +459,5 @@ def ballast(size: int = 256, seed: int = 81) -> Image.Image:
 LIBRARY = {"asphalt": asphalt, "road_marked": road_marked, "road_plain": road_plain, "gravel_road": gravel_road,
            "gravel_road_narrow": gravel_road_narrow, "grass": grass, "ground": ground, "steel": steel, "water": water,
            "kerb": kerb, "ballast": ballast, "ground_cut": ground_cut,
+           "ground_cut_red": partial(ground_cut, seed=271, colours=CUT_RED),
            **{name: partial(ground_cover, name) for name in GROUND_COVERS}}

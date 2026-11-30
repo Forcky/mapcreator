@@ -4,10 +4,12 @@ graphhopper:
   graph.location: /data/graph-car
   # Not drivable: leaving them out keeps the graph small.
   import.osm.ignored_highways: footway,cycleway,path,pedestrian,steps,bridleway,corridor
-  graph.encoded_values: car_access, car_average_speed, road_access, road_class, max_speed
+  # track_type: a track's grade, so mapcreator_car.json can refuse grade4 and grade5 tracks as the build does.
+  graph.encoded_values: car_access, car_average_speed, road_access, road_class, max_speed, track_type
   profiles:
     - name: car
-      custom_model_files: [car.json, mapcreator_car.json]
+      # The whole model, in place of GraphHopper's car.json: it lets forestry and farm roads and tracks through.
+      custom_model_files: [mapcreator_car.json]
   profiles_ch:
     - profile: car
   # The graph is paged from disk: serving Australia then needs well under 1 GB of heap.

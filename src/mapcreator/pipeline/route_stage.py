@@ -160,6 +160,140 @@ def segment_names(route: osm_graph.Route) -> list[str | None]:
     return [route.ways[w]["tags"].get("name") for w in route.seg_way]
 
 
+# ----- forestry roads and tracks (the forestry tracks research, phase 1) -----
+
+# Access values a route may use that still deserve a note: the road is someone's to close (Q3).
+RESTRICTED_ACCESS = ("forestry", "permit", "agricultural")
+# The line the track's description and ATTRIBUTION.txt carry when its route uses a track or one of those roads (Q8).
+ACCESS_LINE = ("Includes forestry roads and tracks, built as closed roads. The real roads may be closed, gated or "
+               "private: don't drive them without permission.")
+
+
+def access_kind(tags: dict) -> str | None:
+    """What the preview notes about a road or track the route uses: "forestry", "permit" or "agricultural" when the
+    first access key a car obeys says so (`graph.access_value`), else "track" for any `highway=track`; None for an
+    ordinary road. A forestry road closed to other motor vehicles (`graph.forestry_closed`) is "forestry" too."""
+    if osm_graph.forestry_closed(tags):
+        return "forestry"
+    found = osm_graph.access_value(tags)
+    values = [v.strip() for v in found[1].split(";")] if found else []
+    for kind in RESTRICTED_ACCESS:
+        if kind in values:
+            return kind
+    return "track" if tags.get("highway") == "track" else None
+
+
+def access_spans(s: np.ndarray, kinds: Sequence[str | None],
+                 names: Sequence[str | None] | None = None) -> list[dict]:
+    """The stretches of a line whose segments have one `access_kind`, in order: `{"kind", "from_m", "to_m", "name"}`,
+    the name the stretch's longest part has (or None). `s` is the line's stations, one more than `kinds`."""
+    out: list[dict] = []
+    k = 0
+    while k < len(kinds):
+        kind = kinds[k]
+        e = k
+        while e + 1 < len(kinds) and kinds[e + 1] == kind:
+            e += 1
+        if kind is not None:
+            by_name: dict[str, float] = {}
+            for j in range(k, e + 1):
+                name = names[j] if names is not None else None
+                if name:
+                    by_name[name] = by_name.get(name, 0.0) + float(s[j + 1] - s[j])
+            out.append({"kind": kind, "from_m": float(s[k]), "to_m": float(s[e + 1]),
+                        "name": max(by_name, key=by_name.get) if by_name else None})
+        k = e + 1
+    return out
+
+
+def route_access_spans(route: osm_graph.Route) -> list[dict]:
+    """`access_spans` of a routed line, from its ways' tags."""
+    return access_spans(cumulative(route.xy), [access_kind(route.ways[w]["tags"]) for w in route.seg_way],
+                        segment_names(route))
+
+
+def track_metres(route: osm_graph.Route) -> float:
+    """Metres of the route on `highway=track`."""
+    seg = np.hypot(*np.diff(route.xy, axis=0).T)
+    return float(sum(m for m, w in zip(seg, route.seg_way) if route.ways[int(w)]["tags"].get("highway") == "track"))
+
+
+def ford_count(route: osm_graph.Route) -> int:
+    """How many fords the route drives through, as ways tagged `ford` (or `highway=ford`). A ford mapped on a node of
+    the road, as most are, isn't in the data the build routes on, so it isn't counted."""
+    flags = [str(route.ways[w]["tags"].get("ford") or "no").strip().lower() not in ("no", "")
+             or route.ways[w]["tags"].get("highway") == "ford" for w in route.seg_way]
+    return len(_spans(cumulative(route.xy), flags))
+
+
+def access_message(kind: str, from_m: float, length_m: float, name: str | None = None) -> str:
+    """The preview's note about a stretch of the route on a track or a forestry, permit or farm road (Q3 and §2c)."""
+    of = f"{_distance(length_m)} of this route{f' ({name})' if name else ''}"
+    where = f"The first {of}" if from_m < 1.0 else f"From {_distance(from_m)}, {of}"
+    if kind == "forestry":
+        return (f"{where} is a forestry road (access=forestry). In the game it's a closed road. The real road is "
+                "managed for logging and can be closed or gated: don't drive it without the manager's permission.")
+    if kind == "permit":
+        return (f"{where} needs a permit (access=permit). In the game it's a closed road. The real road can be closed "
+                "or gated: don't drive it without permission.")
+    if kind == "agricultural":
+        return (f"{where} is a farm road (access=agricultural). In the game it's a closed road. The real road is for "
+                "farm vehicles and may be gated or private: don't drive it without the owner's permission.")
+    return (f"{where} is a track. Tracks like this are often on forestry or private land, with gates. In the game it's "
+            "a closed road; the real one may not be open to the public.")
+
+
+def gates_message(fords: int = 0) -> str:
+    """The preview's note that gates and fords aren't drawn (Q7), counting the fords where the router knows them."""
+    counted = f"The route goes through {fords} ford{'s' if fords != 1 else ''}. " if fords else ""
+    return f"{counted}Gates and fords aren't drawn: the road runs straight through them."
+
+
+def uses_restricted_roads(runs: list[dict]) -> bool:
+    """Whether a route's runs (runs.json) use a track or a forestry, permit or farm road: then the track's description
+    and ATTRIBUTION.txt carry `ACCESS_LINE`."""
+    return any(access_kind(r.get("tags") or {}) is not None for r in runs)
+
+
+def tracks_for(bbox: tuple[float, float, float, float], settings: Settings, *, fetch=None) -> tuple[dict, bool]:
+    """The tracks a route may be found on in `bbox` (`osm_roads.tracks_for_bbox`) and whether they carry their grades.
+    None to be had (an index from before layout 4, or Overpass not answering): none, and the route keeps to roads."""
+    try:
+        return osm_roads.tracks_for_bbox(bbox, settings, **({"fetch": fetch} if fetch is not None else {}))
+    except osm_roads.INDEX_ERRORS:
+        log.warning("tracks not routed: the OSM index was built before tracks were kept")
+    except httpx.HTTPError:
+        log.warning("tracks not routed: the Overpass server didn't answer")
+    return {"elements": []}, False
+
+
+def with_ways(data: dict, extra: dict, ids: set[int] | None = None) -> dict:
+    """`data` (Overpass-style JSON) with the ways of `extra` (those in `ids`, or all) and the nodes they use added."""
+    ways = [e for e in extra.get("elements", []) if e["type"] == "way" and (ids is None or e["id"] in ids)]
+    if not ways:
+        return data
+    have = {e["id"] for e in data["elements"] if e["type"] == "node"}
+    used = {n for w in ways for n in w["nodes"]} - have
+    nodes = [e for e in extra["elements"] if e["type"] == "node" and e["id"] in used]
+    old_nodes = [e for e in data["elements"] if e["type"] == "node"]
+    old_ways = [e for e in data["elements"] if e["type"] != "node"]
+    return {**data, "elements": old_nodes + nodes + old_ways + ways}
+
+
+def find_route(data: dict, tracks: dict, routable: bool, to_xy, waypoints_xy: np.ndarray, *,
+               max_snap_m: float | None = None) -> tuple[osm_graph.Route, osm_graph.RoadGraph, dict]:
+    """Route through the waypoints on the roads in `data` and the `tracks` (refused by name unless `routable`), then
+    read it against the roads and only the tracks it uses: the route, that graph and that data. The rest of the build
+    works on those, so a track leaving the route is a driveway's mouth (`find_driveways`), never a junction."""
+    full = osm_graph.build(with_ways(data, tracks), to_xy, tracks=routable)
+    kw = {"max_snap_m": max_snap_m} if max_snap_m is not None else {}
+    route = osm_graph.route(full, waypoints_xy, **kw)
+    used = {route.ways[int(w)]["id"] for w in route.seg_way if route.ways[int(w)]["tags"].get("highway") == "track"}
+    data = with_ways(data, tracks, used) if used else data
+    g = osm_graph.build(data, to_xy)
+    return route.on(g), g, data
+
+
 # Another part of the route this close (centreline to centreline) is a road over the route's own: two 3.2 m half
 # widths overlap below 6.4 m. "Another part" is the junction finder's rule (much further along than straight across),
 # so a hairpin's legs, whose along-distance is short, aren't another part.
@@ -228,8 +362,8 @@ def turns_back_message(retraced_m: float, along_m: float, *, point: int | None =
     if side_street:
         street = f" ({road})" if road else ""
         amount = f" {_distance(retraced_m)}" if retraced_m > RETRACE_LIMIT_M else ""
-        return (f"Point {n} is in a side street{street}, so the route drives{amount} in and back out. Move it onto "
-                "the road you mean, or remove it.")
+        return (f"Point {n} is in a side road or track{street}, so the route drives{amount} in and back out. Move it "
+                "onto the road you mean, or remove it.")
     on = f" ({road})" if road else ""
     return (f"The route turns back on itself at point {n}{on}{twice}. A track can't go back the way it came: move "
             f"point {n} onto the road you mean, or remove it.")
@@ -298,6 +432,9 @@ def _distance(m: float) -> str:
 
 KEEP_TAGS = ("highway", "ref", "name", "lanes", "width", "surface", "oneway", "maxspeed", "bridge", "tunnel", "layer",
              "narrow", "lane_markings",
+             # A track's grade (its width, `core.section`) and who may drive a road or track, for the access notes
+             # (`access_kind`) and the track's description (`uses_restricted_roads`).
+             "tracktype", "smoothness", "4wd_only", "ford", "motorcar", "motor_vehicle", "vehicle", "access",
              # Where the footpaths are on a kerbed town road, and what they're made of (`core.kerbs`).
              "sidewalk", "sidewalk:both", "sidewalk:left", "sidewalk:right", "sidewalk:surface",
              "sidewalk:both:surface", "sidewalk:left:surface", "sidewalk:right:surface")
@@ -365,10 +502,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     region = job_region(job.waypoints)
 
     data = osm_roads.for_bbox(_bbox(job, 0.02), settings)
+    tracks, routable = tracks_for(_bbox(job, 0.02), settings)
     to_xy = region.to_xy()
-    g = osm_graph.build(data, to_xy)
     wx, wy = to_xy.transform([w.lon for w in job.waypoints], [w.lat for w in job.waypoints])
-    route = osm_graph.route(g, np.column_stack([wx, wy]))
+    # On the roads and the tracks; then the roads and the tracks it uses are what the rest of the build sees.
+    route, g, data = find_route(data, tracks, routable, to_xy, np.column_stack([wx, wy]))
 
     length = float(cumulative(route.xy)[-1])
     if length > job.max_length_km * 1000:
@@ -407,6 +545,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     work.write_json(STAGE, OSM_SELECTION, osm_roads.selection(settings))
     summary = {"length_m": round(length, 1), "retraced_m": round(route.retraced_m, 1), "ways": len(route_runs),
                "region": region.key, "sharp_turns": sharp}
+    spans = route_access_spans(route)
+    if spans:  # on tracks or forestry, permit or farm roads: what the preview noted, for the build's log
+        summary["access"] = [{**sp, "from_m": round(sp["from_m"], 1), "to_m": round(sp["to_m"], 1)} for sp in spans]
+        summary["track_m"] = round(track_metres(route), 1)
+        if summary["track_m"] > 0 and not settings.osm_index:  # from Overpass: ATTRIBUTION.txt names the tracks' filter
+            work.write_json(STAGE, OSM_SELECTION, {**work.read_json(STAGE, OSM_SELECTION),
+                                                   "overpass_service_filter": osm_roads.SERVICE_SELECTION})
     summary |= _write_crossings(g, route, region, work)
     summary |= _write_crossing_lines(data, g, route, region, settings, work)
     if job.junctions == Junctions.CLOSED:
@@ -513,9 +658,10 @@ def _write_driveways(data: dict, route: osm_graph.Route, region, settings: Setti
     road_ways += [e for e in data["elements"] if e["type"] == "way" and e["id"] not in route_ids
                   and junctions_core.driveway_kind(e.get("tags") or {}) == "private_road"
                   and on_route.intersection(e["nodes"])]
-    # They keep what a layout 4 index kept of them, so a mouth is the same from either layout (`index.DRIVEWAY_TAGS`).
+    # A track the route drives is in the road data already (`find_route`), with all its tags. The rest keep what a
+    # layout 4 index kept of them, so a mouth is the same from either layout (`index.DRIVEWAY_TAGS`).
     service_ways = [{**e, "tags": {k: v for k, v in (e.get("tags") or {}).items() if k in osm_index.DRIVEWAY_TAGS}}
-                    for e in service["elements"] if e["type"] == "way"]
+                    for e in service["elements"] if e["type"] == "way" and e["id"] not in route_ids]
     used = {n for w in road_ways + service_ways for n in w["nodes"]}
     nodes = {e["id"]: e for e in data["elements"] + service["elements"] if e["type"] == "node" and e["id"] in used}
     net = osm_graph.build({"elements": list(nodes.values()) + road_ways + service_ways}, region.to_xy())

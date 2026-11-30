@@ -35,10 +35,28 @@ drawn: Grass FX takes each blade's colour from the ground under it.
   then tidied (`classmap.tidy`): an 8 m majority, then regions under 100 m^2 merged into their neighbours.
 - Steep ground cut into the hill above the road, within 25 m of it, is a cut batter (`classmap.cut_batters`):
   bare earth, no grass, its texture laid up the face. Fills below the road keep their class.
-- Without a vegetation map (the mainland so far, or a failed fetch), none of this applies: the terrain is one
-  `terrain` material and Grass FX keeps today's defaults.
+- Without a vegetation map (a mainland worker without the NVIS mirror, or a failed fetch), none of this applies:
+  the terrain is one `terrain` material and Grass FX keeps today's defaults.
 
-Tasmania's classes come from TASVEG 5.0 community codes (`TASVEG`), as tree families do (`core.species`).
+Tasmania's classes come from TASVEG 5.0 community codes (`TASVEG`), as tree families do (`core.species`). The
+mainland's come from NVIS, ABARES' land use and WorldCover (`core.landcover`), and add twelve classes of their own:
+
+| Class | Material | Grass FX (its look) |
+|---|---|---|
+| Spinifex (hummock grassland); spinifex under trees | `terrain_hummock`; `terrain_hummock_w` | C; C at 0.5 (arid) |
+| Saltbush and bluebush; under trees | `terrain_chenopod`; `terrain_chenopod_w` | D; D at 0.5 (arid) |
+| Red mallee scrub, and forest in the arid look | `terrain_scrub_red` | none |
+| Mulga: red-soil woodland with sparse tussock | `terrain_mulga` | B at 0.4 (arid) |
+| Red sand, rock, claypan; salt pans | `terrain_bare_red`; `terrain_salt` | none |
+| Cleared grazing land in the arid look | `terrain_pasture_dry` | base `[GRASS_FX]`, as pasture |
+| Cropping (stubble) | `terrain_crop` | none |
+| Heath | `terrain_heath` | C (temperate) |
+| Alpine herbfield, snow grass and heath, at or above 1,300 m | `terrain_alpine` | B at 0.6 (temperate) |
+
+A track has one of three looks (`LOOKS`), each with its own atlas (`grassfx.LAYOUTS`) and configurations, since CSP
+allows only four of each a track: Tasmania's, unchanged; the temperate mainland's, with heath shrubs in place of
+buttongrass; and the arid look, with spinifex in C and saltbush in D, where wetland and regrowth take the base
+configuration and a cut batter is red rock (`ground_cut_red`).
 
 Grass FX keys (`grass_fx`) are only those CSP documents (cup.acstuff.club/docs/csp/tracks/grass-fx) or names in
 its changelogs, each as used in CSP's own shipped track configs (acc-extension-config, commit 433c553, 3 Nov
@@ -58,6 +76,11 @@ from mapcreator.core import grassfx, scenery
 PASTURE, SHORT, TUSSOCK, WOODLAND, MOOR, WET = "pasture", "short", "tussock", "woodland", "moor", "wet"
 BRACKEN, ROUGH, FOREST, CANOPY, BARE, UNKNOWN = "bracken", "rough", "forest", "canopy", "bare", "unknown"
 CUT = "cut"  # a cut batter beside the road: bare earth, whatever the map says (`classmap.cut_batters`)
+# The mainland's own (`core.landcover`): spinifex and saltbush, open and under trees; red scrub (mallee, and forest in
+# the arid look); mulga; red bare ground; salt pans; dry pasture; cropping; heath; alpine.
+HUMMOCK, HUMMOCK_W, CHENOPOD, CHENOPOD_W = "hummock", "hummock_wooded", "chenopod", "chenopod_wooded"
+SCRUB_RED, MULGA, BARE_RED, SALT = "scrub_red", "mulga", "bare_red", "salt"
+PASTURE_DRY, CROP, HEATH, ALPINE = "pasture_dry", "crop", "heath", "alpine"
 
 
 @dataclass(frozen=True)
@@ -95,6 +118,24 @@ CLASSES = (
     # Not from the map: steep ground cut into the hill above the road (`classmap.cut_batters`). Its texture
     # coordinates run along the road and up the face (`classmap.road_uv`), not in plan.
     GroundClass(CUT, "terrain_cut", "ground_cut", "C", None),
+    # The mainland's (`core.landcover`), after Tasmania's so a Tasmanian track's materials keep their order. Each
+    # class's configuration here is the one its look gives it (`LOOKS`): spinifex and saltbush only occur in the arid
+    # look, heath and alpine only in the temperate one. Wooded spinifex and saltbush share the open forms' ground.
+    GroundClass(HUMMOCK, "terrain_hummock", "ground_hummock", "H", "C"),
+    GroundClass(HUMMOCK_W, "terrain_hummock_w", "ground_hummock", "A", "C", 0.5),
+    GroundClass(CHENOPOD, "terrain_chenopod", "ground_chenopod", "Q", "D"),
+    GroundClass(CHENOPOD_W, "terrain_chenopod_w", "ground_chenopod", "D", "D", 0.5),
+    GroundClass(SCRUB_RED, "terrain_scrub_red", "ground_scrub_red", "U", None),
+    GroundClass(MULGA, "terrain_mulga", "ground_mulga", "V", "B", 0.4),
+    GroundClass(BARE_RED, "terrain_bare_red", "ground_bare_red", "E", None),
+    GroundClass(SALT, "terrain_salt", "ground_salt", "J", None),
+    # Cleared grazing land in the arid look: the base configuration, as pasture, on straw ground that passes little
+    # of CSP's default mask, so it grows few blades.
+    GroundClass(PASTURE_DRY, "terrain_pasture_dry", "ground_pasture_dry", "L", ""),
+    # Stubble about 0.2 m high: a ground texture only (no rows: no open source gives a paddock's direction).
+    GroundClass(CROP, "terrain_crop", "ground_crop", "N", None),
+    GroundClass(HEATH, "terrain_heath", "ground_heath", "O", "C"),
+    GroundClass(ALPINE, "terrain_alpine", "ground_alpine", "Z", "B", 0.6),
 )
 # A point no area of the map holds (a gap between polygons) is drawn as pasture: today's ground.
 BY_KEY = {**{c.key: c for c in CLASSES}, UNKNOWN: CLASSES[0]}
@@ -183,6 +224,9 @@ class GroundMap:
     def __init__(self, areas: list[tuple[shapely.Geometry, str]], attributions: tuple = ()):
         self.areas = [(g, k) for g, k in areas if not g.is_empty]
         self.attributions = attributions  # the sources to credit (`providers.base.Attribution`s)
+        self.look = TASMANIA  # the track's pieces and configurations (`LOOKS`)
+        self.notes: tuple[str, ...] = ()  # sources that were missing, for grass.json
+        self.cuts = True  # whether the cut batters are marked (only on a fine DEM: `mesh_stage.cut_batters`)
 
     def __len__(self) -> int:
         return len(self.areas)
@@ -279,21 +323,90 @@ CONFIGURATIONS = {
 MASK_BLUR = "2"
 
 
-def grows(material: str) -> bool:
+# -- looks: which pieces and configurations a track has ----------------------------------------------------------
+# CSP allows four configurations and four texture groups in one atlas a track, so each look is its own set of them,
+# its own atlas of today's 8 x 4 grid (`grassfx.LAYOUTS`), chosen per track: Tasmania's (TASVEG), or on the mainland
+# the arid test (`landcover.arid_share`). Every number is a starting guess, to tune in game with the Grass FX debug
+# app (`docs/known-issues.md`).
+
+@dataclass(frozen=True)
+class Look:
+    key: str
+    groups: tuple  # four texture groups (an empty one is left out of ext_config.ini)
+    configurations: dict
+    # Classes whose configuration differs from their `GroundClass` in this look: key -> (configuration, weight).
+    configs: dict
+    # Classes whose ground texture differs in this look: key -> `textures.LIBRARY` name.
+    textures: dict
+
+    def config(self, c: GroundClass) -> tuple[str | None, float]:
+        return self.configs.get(c.key, (c.config, c.weight))
+
+    def texture(self, c: GroundClass) -> str:
+        return self.textures.get(c.key, c.texture)
+
+
+TASMANIA = Look("tasmania", GROUPS, CONFIGURATIONS, {}, {})
+
+# Temperate mainland: heath shrubs in group 1 in place of buttongrass, and C is heath (wetland on its own darker
+# ground shares it, as it shares moorland's in Tasmania). Bracken stays in group 3 for regrowth's D.
+TEMPERATE_GROUPS = (
+    GROUPS[0],
+    # 1: heath: two low rounded shrubs, and one in flower (pink, white or yellow) that sways less.
+    ((grassfx.HEATH, None, 0.6), (grassfx.HEATH_2, None, 0.6), (grassfx.HEATH_FLOWERING, 0.25, 0.4)),
+    GROUPS[2],
+    GROUPS[3],
+)
+TEMPERATE = Look("temperate", TEMPERATE_GROUPS, {
+    **CONFIGURATIONS,
+    # C: heath, with a few sedges; the grey-green passes the mask and the pale sand doesn't.
+    "C": {"SHAPE_SIZE": "2.5", "SHAPE_TIDY": "0.2", "MASK_MAIN_THRESHOLD": "0.2", "MASK_RED_THRESHOLD": "0.2",
+          "TEXTURE_BASE_CHANCE": "0.5", **NO_PIECES, "TEXTURE_GROUP_1_CHANCE": "1", "TEXTURE_GROUP_2_CHANCE": "0.2"},
+}, {}, {})
+
+# Arid: spinifex in group 1 and C, saltbush and bluebush in group 2 and D; tussock stands in for Mitchell grass.
+# Group 3 is unused. Wetland and regrowth (rare out there) take the base configuration, as pasture does. A cut
+# batter is red rock and earth.
+ARID_GROUPS = (
+    GROUPS[0],
+    # 1: spinifex: two hummocks of stiff radiating needles, and one with straw seed stalks.
+    ((grassfx.SPINIFEX, None, 0.3), (grassfx.SPINIFEX_2, None, 0.3), (grassfx.SPINIFEX_SEEDING, 0.3, 0.6)),
+    # 2: saltbush: two mounds of small dense leaves, and a bluebush dome.
+    ((grassfx.SALTBUSH, None, 0.2), (grassfx.SALTBUSH_2, None, 0.2), (grassfx.BLUEBUSH, 0.4, 0.2)),
+    (),
+)
+ARID = Look("arid", ARID_GROUPS, {
+    "A": CONFIGURATIONS["A"],
+    "B": CONFIGURATIONS["B"],
+    # C: spinifex. Synced blades take the ground's colour: the olive-straw hummock patches must pass the mask and the
+    # red-orange sand fail it (the mask's formula isn't documented: tune).
+    "C": {"SHAPE_SIZE": "2.5", "SHAPE_TIDY": "0", "MASK_MAIN_THRESHOLD": "0.15", "MASK_RED_THRESHOLD": "0.25",
+          "MASK_MAX_LUMINANCE": "0.6", "TEXTURE_BASE_CHANCE": "0.3", **NO_PIECES, "TEXTURE_GROUP_1_CHANCE": "1"},
+    # D: saltbush and bluebush: rounded shrubs, not ragged grass.
+    "D": {"SHAPE_SIZE": "2", "SHAPE_TIDY": "0.5", "MASK_MAIN_THRESHOLD": "0.1", "MASK_RED_THRESHOLD": "0.15",
+          "MASK_MAX_LUMINANCE": "0.6", "TEXTURE_BASE_CHANCE": "0.2", **NO_PIECES, "TEXTURE_GROUP_2_CHANCE": "1"},
+}, {WET: ("", 1.0), ROUGH: ("", 1.0)}, {CUT: "ground_cut_red"})
+
+LOOKS = {look.key: look for look in (TASMANIA, TEMPERATE, ARID)}
+
+
+def grows(material: str, look: Look = TASMANIA) -> bool:
     """Whether Grass FX grows on a ground material (a class with a configuration, or the verge)."""
     c = BY_MATERIAL.get(material)
-    return material in VERGE_MATERIALS if c is None else c.config is not None
+    return material in VERGE_MATERIALS if c is None else look.config(c)[0] is not None
 
 
-def grass_fx(materials: Iterable[str]) -> tuple[dict[str, str], list[tuple[str, dict[str, str]]]]:
+def grass_fx(materials: Iterable[str], look: Look = TASMANIA) -> tuple[dict[str, str], list[tuple[str, dict[str, str]]]]:
     """The grass pack's part of ext_config.ini, for a track whose KN5 has `materials`: the keys [GRASS_FX] gains
     beside its material lists, and the sections after it (texture groups, configurations A to D, and an
-    adjustment per configuration and weight, naming the materials present that take it)."""
+    adjustment per configuration and weight, naming the materials present that take it), in the track's `look`."""
     present = set(materials)
     keys = {"MASK_BLUR": MASK_BLUR, "TEXTURE": grassfx.FILE,
             "TEXTURE_GRID": f"{grassfx.COLUMNS}, {grassfx.ROWS}", **BASE}
     sections: list[tuple[str, dict[str, str]]] = []
-    for g, pieces in enumerate(GROUPS):
+    for g, pieces in enumerate(look.groups):
+        if not pieces:
+            continue
         values: dict[str, str] = {}
         for n, (piece, chance, wind) in enumerate(pieces):
             values[f"PIECE_{n}"] = piece.key()
@@ -302,11 +415,12 @@ def grass_fx(materials: Iterable[str]) -> tuple[dict[str, str], list[tuple[str, 
             if wind is not None:
                 values[f"PIECE_{n}_WIND"] = f"{wind:g}"
         sections.append((f"GRASS_FX_TEXTURE_GROUP_{g}", values))
-    sections += [(f"GRASS_FX_CONFIGURATION_{name}", dict(values)) for name, values in CONFIGURATIONS.items()]
+    sections += [(f"GRASS_FX_CONFIGURATION_{name}", dict(values)) for name, values in look.configurations.items()]
     maps: dict[tuple[str, float], list[str]] = {("A", 1.0): [m for m in VERGE_MATERIALS if m in present]}
     for c in CLASSES:
-        if c.config and c.material in present:
-            maps.setdefault((c.config, c.weight), []).append(c.material)
+        config, weight = look.config(c)
+        if config and c.material in present:
+            maps.setdefault((config, weight), []).append(c.material)
     adjustments = [(cfg, w, mats) for (cfg, w), mats in sorted(maps.items()) if mats]
     for i, (cfg, w, mats) in enumerate(adjustments):
         sections.append((f"GRASS_FX_ADJUSTMENT_{i}", {"MATERIALS": ", ".join(mats),

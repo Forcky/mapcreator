@@ -49,7 +49,7 @@ def test_driveway_kinds(tags, kind):
     (DRIVEWAY, 3.5, "driveway"),  # the research's 1.75 m half width
     ({**DRIVEWAY, "width": "5"}, 5.0, "width"),
     ({"highway": "track"}, 4.0, "class"),  # unsealed unless tagged sealed
-    ({"highway": "track", "surface": "asphalt"}, 6.0, "class"),
+    ({"highway": "track", "surface": "asphalt"}, 4.0, "class"),  # a track is one lane, sealed or not
     ({"highway": "service", "surface": "gravel"}, 5.0, "class"),
     ({"highway": "residential", "access": "private"}, 5.8, "class"),
 ])

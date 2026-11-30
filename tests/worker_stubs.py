@@ -22,7 +22,7 @@ from mapcreator.service.worker import BuildOutput
 
 SUMMARY = {"title": "Test Road", "length_m": 1000.0}
 # Settings the build reads from the worker's environment (through mapcreator.config).
-ENV = ("MAPCREATOR_SOURCE_URL", "MAPCREATOR_NVIS", "MAPCREATOR_SVTM")
+ENV = ("MAPCREATOR_SOURCE_URL", "MAPCREATOR_NVIS", "MAPCREATOR_SVTM", "MAPCREATOR_CLUM")
 _HELD: list[bytes] = []  # memory a build keeps hold of, as a module-level cache would
 
 
@@ -72,7 +72,8 @@ class Build:
                 "job_json": json.loads((work / "job.json").read_text(encoding="utf-8")),
                 "env": {k: os.environ.get(k) for k in ENV},
                 "settings": {"source_url": settings.source_url, "nvis_source": settings.nvis_source,
-                             "svtm_source": settings.svtm_source}}
+                             "svtm_source": settings.svtm_source,
+                             "clum_source": settings.clum_source}}
         if self.start_process and first:
             seen["started_pid"] = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"]).pid
         if self.record:

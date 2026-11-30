@@ -41,6 +41,10 @@ class Settings:
     # Local COG mirror of NSW's State Vegetation Type Map, with its PCT table beside it (providers/nsw/svtm.py);
     # in NSW it types the made-up trees ahead of NVIS. Empty means NVIS types them there too.
     svtm_source: str = ""
+    # Local copy of ABARES' Catchment Scale Land Use of Australia, Dec 2023 v2 (providers/abares/clum.py; written by
+    # scripts/mirror_clum.py). With NVIS it tells cropping, pasture and towns apart in the mainland's ground classes.
+    # Empty means they come from NVIS and WorldCover alone, with a warning.
+    clum_source: str = ""
     # Where this code is published, such as a repository's web address. ATTRIBUTION.txt names it as the place to
     # find how the OpenStreetMap data was selected (ODbL 4.6), so a fork points at its own code. Empty leaves the
     # address out.
@@ -84,6 +88,7 @@ def load() -> Settings:
         not in ("0", "false", "no", "off"),
         nvis_source=get("MAPCREATOR_NVIS", "nvis_source", ""),
         svtm_source=get("MAPCREATOR_SVTM", "svtm_source", ""),
+        clum_source=get("MAPCREATOR_CLUM", "clum_source", ""),
         source_url=get("MAPCREATOR_SOURCE_URL", "source_url", "").strip(),
         kerb_lines=get("MAPCREATOR_KERB_LINES", "kerb_lines", "").strip(),
     )

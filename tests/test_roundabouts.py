@@ -393,7 +393,7 @@ def test_graphhopper_previews_ask_for_the_roundabout_detail_and_warn_of_a_small_
 
     router = GraphHopperRouter("http://router.example.org:8989", client=httpx.Client(transport=httpx.MockTransport(handler)))
     preview = router.preview([Waypoint(lon=147.296, lat=-42.80), Waypoint(lon=147.304, lat=-42.80)])
-    assert seen[0]["details"] == ["roundabout", "street_name", "road_environment"]
+    assert seen[0]["details"] == ["roundabout", "street_name", "road_environment", "road_class", "road_access"]
     (note,) = preview["roundabouts"]
     assert note["radius_m"] == pytest.approx(10.0, abs=0.5) and "small roundabout" in note["message"]
 
@@ -420,11 +420,12 @@ def test_a_graphhopper_without_a_detail_is_asked_again_without_that_one_and_not_
     router, seen = _lacking({"road_environment"})
     router.preview(pts)
     router.preview(pts)
-    assert seen == [["roundabout", "street_name", "road_environment"], ["roundabout", "street_name"],
-                    ["roundabout", "street_name"]]
+    asked = ["roundabout", "street_name", "road_environment", "road_class", "road_access"]
+    assert seen == [asked, ["roundabout", "street_name", "road_class", "road_access"],
+                    ["roundabout", "street_name", "road_class", "road_access"]]
     router, seen = _lacking({"roundabout", "road_environment"})
     assert "roundabouts" not in router.preview(pts)
-    assert seen == [["roundabout", "street_name", "road_environment"], ["street_name"]]
+    assert seen == [asked, ["street_name", "road_class", "road_access"]]
 
 
 def test_a_graphhopper_that_won_t_say_which_detail_it_lacks_is_asked_without_any():
@@ -432,4 +433,4 @@ def test_a_graphhopper_that_won_t_say_which_detail_it_lacks_is_asked_without_any
     router, seen = _lacking({"roundabout"}, message="Cannot find the path details")
     router.preview(pts)
     router.preview(pts)
-    assert seen == [["roundabout", "street_name", "road_environment"], None, None]
+    assert seen == [["roundabout", "street_name", "road_environment", "road_class", "road_access"], None, None]

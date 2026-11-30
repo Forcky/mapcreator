@@ -8,8 +8,9 @@ Regions are checked in order, best data first:
 - Anywhere else in Australia falls back to national data: GA's 5 m LiDAR DEM where it covers
   the whole road (the populated coast, the Murray-Darling and towns), else GA's ~30 m DEM-S,
   ESA WorldCover trees typed by NSW's State Vegetation Type Map in NSW and NVIS 7.0's
-  vegetation subgroups elsewhere when their mirrors are configured, and OSM building
-  footprints and power lines when a local OSM index is configured (none without one).
+  vegetation subgroups elsewhere when their mirrors are configured, ground classes for the grass
+  from NVIS, ABARES' land use and WorldCover when the NVIS mirror is (`core.landcover`), and OSM
+  building footprints and power lines when a local OSM index is configured (none without one).
   That region works in the MGA zone of the
   route's mean longitude, so a route may cross a zone boundary (the Great
   Ocean Road crosses 144°E); over a route of tens of kilometres the extra
@@ -66,8 +67,9 @@ class Region:
     # (`attributions`); the region's is credited for one that doesn't.
     vegetation: Callable[..., object] | None = None
     vegetation_attribution: Attribution | None = None
-    # The ground's classes for the grass (`core.grass.GroundMap`), by centreline and reach; None leaves the terrain
-    # one material with CSP's default grass, as the mainland is until its classes are mapped.
+    # The ground's classes for the grass (`core.grass.GroundMap`), by centreline, reach and settings, with the DEM's
+    # sampler as `elevation` (the mainland's alpine rule); the callable may return None (no mirror configured), and
+    # None here leaves the terrain one material with CSP's default grass.
     grass: Callable[..., object] | None = None
     country: str = "Australia"
     state: str = ""
@@ -162,7 +164,7 @@ def _tas_vegetation(centre_xy, reach_m: float, settings: Settings):
     return VegetationMap(communities(centre_xy, reach_m, settings))
 
 
-def _tas_grass(centre_xy, reach_m: float, settings: Settings):
+def _tas_grass(centre_xy, reach_m: float, settings: Settings, elevation=None):
     from mapcreator.core.grass import GroundMap, tasveg_areas
     from mapcreator.providers.tas_list.tasveg import ATTRIBUTION, communities
 
@@ -259,6 +261,61 @@ def _mainland_vegetation(epsg: int) -> Callable:
     return vegetation
 
 
+def _mainland_grass(epsg: int) -> Callable:
+    """The ground's classes (`core.landcover.RasterGroundMap`) from NVIS's subgroups (`nvis_source`), ABARES' land use
+    (`clum_source`), WorldCover and the DEM's heights (`elevation`, a sampler); None without the NVIS mirror, so the
+    terrain stays one material. Without CLUM, or if WorldCover can't be read, the classes come from what's left,
+    with a warning."""
+
+    def ground(centre_xy, reach_m: float, settings: Settings, elevation=None):
+        if not settings.nvis_source:
+            return None
+        import logging
+
+        import numpy as np
+
+        from mapcreator.core import landcover
+        from mapcreator.providers.dcceew import nvis
+
+        log = logging.getLogger(__name__)
+        source = nvis.Nvis(settings.nvis_source, epsg)
+        source.load_corridor(centre_xy, landcover.REGION_M)  # the corridor, and the region the look is judged on
+        region = landcover.region_points(centre_xy)
+        share = landcover.arid_share(source.subgroups(region[:, 0], region[:, 1]))
+        credits, notes = [nvis.ATTRIBUTION], []
+        clum = None
+        if settings.clum_source:
+            try:
+                from mapcreator.providers.abares import clum as clum_mod
+
+                clum = clum_mod.Clum(settings.clum_source, epsg)
+                clum.load_corridor(centre_xy, reach_m)
+                credits.append(clum_mod.ATTRIBUTION)
+            except Exception as e:  # noqa: BLE001 - land use refines the classes; NVIS and WorldCover still work
+                log.warning("CLUM land use unavailable (%s: %s); ground classes from NVIS and WorldCover only",
+                            type(e).__name__, e)
+                clum, notes = None, notes + ["CLUM unavailable"]
+        else:
+            log.warning("no CLUM mirror configured (clum_source); ground classes from NVIS and WorldCover only")
+            notes.append("CLUM not configured")
+        cover = None
+        try:
+            from mapcreator.providers.esa.worldcover import LAND_COVER, WorldCover
+
+            cover = WorldCover(settings.cache_dir, epsg)
+            cover.load_corridor(np.asarray(centre_xy, dtype=float), reach_m)
+            credits.append(LAND_COVER)
+        except Exception as e:  # noqa: BLE001 - WorldCover refines the classes at 10 m; NVIS still works
+            log.warning("WorldCover unavailable for the ground classes (%s: %s)", type(e).__name__, e)
+            cover, notes = None, notes + ["WorldCover unavailable"]
+        return landcover.RasterGroundMap(
+            source.subgroups, worldcover=cover.classes if cover is not None else None, elevation=elevation,
+            clum=clum.codes if clum is not None else None, arid_share=share, attributions=tuple(credits),
+            notes=tuple(notes))
+
+    return ground
+
+
 def _nvis_attribution() -> Attribution:
     from mapcreator.providers.dcceew.nvis import ATTRIBUTION
 
@@ -298,7 +355,7 @@ def australia(zone: int) -> Region:
                   attributions=(OSM, DEM_S), buildings=_osm_buildings(epsg), buildings_attribution=OSM_BUILDINGS,
                   power=_osm_power(epsg), power_attribution=OSM_POWER,
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
-                  height_datum="AHD (approximately; SRTM-derived)")
+                  grass=_mainland_grass(epsg), height_datum="AHD (approximately; SRTM-derived)")
 
 
 # What users are told is supported (names and extents for the map page): Tasmania with

@@ -206,6 +206,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     surface_tags = package.surface_tags(unsealed_m, float(c["s"][-1] - c["s"][0]))
     unsealed_note = (f" {unsealed_m / 1000:.1f} km of {(c['s'][-1] - c['s'][0]) / 1000:.1f} km unsealed."
                      if unsealed_m > 0 else "")
+    # On a track or a forestry, permit or farm road: say the real roads may be closed (the forestry research's Q8).
+    access_note = route_stage.uses_restricted_roads(runs)
+    if access_note:
+        unsealed_note += " " + route_stage.ACCESS_LINE
     layouts = layouts_for(job.layouts.value)
     multi = len(layouts) > 1
     summary = {"title": title, "unsealed_m": round(unsealed_m, 1), "layouts": {}}
@@ -325,15 +329,16 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     osm_note = osm_roads.selection_note(route_stage.osm_selection(work, settings), build=buildinfo.version(),
                                         source_url=settings.source_url)
     _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), osm_note=osm_note,
-                       side_roads=bool(plan) or bool(ramps), rings=bool(rings))
+                       side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note)
     water_file = work.root / mesh_stage.STAGE / "water.json"
     water_type = json.loads(water_file.read_text(encoding="utf-8")).get("type") if water_file.exists() else None
     summary["tree_fx_trees"] = tree_list[1] if tree_list else 0
     # The terrain's materials: `terrain`, or with ground classes those of the classes present (`core.grass`).
     ground = [c.material for c in grass.CLASSES if c.material in mat_index]
     pack = any(m in mat_index for m in grass.PACK_MATERIALS)
+    look = _grass_look(work)
     if pack:
-        summary["grass_fx_atlas_mb"] = _write_grass_atlas(work, ext)
+        summary["grass_fx_atlas_mb"] = _write_grass_atlas(work, ext, look)
     # Cycling lights (the job's `signals: cycling`): the track script that lights the lens meshes in turn, next to
     # ext_config.ini, which loads it (`core.signals.cycle_script`). A flashing build has no lens meshes and no script.
     cycle = signals.cycle_script([m.name for s in scenes for m in s.meshes])
@@ -341,12 +346,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         _write_text(ext / signals.SCRIPT_FILE, cycle, encoding="ascii")
         summary["signals"] = "cycling"
     _write_text(ext / "ext_config.ini", package.ext_config_ini(
-        grass_materials=[n for n in ["grass", *ground] if n in mat_index and grass.grows(n)],
+        grass_materials=[n for n in ["grass", *ground] if n in mat_index and grass.grows(n, look)],
         road_materials=[n for n in ("road", "road_plain", "kerb") if n in mat_index], version=__version__,
         gravel_materials=[n for n in ("gravel", "gravel_narrow") if n in mat_index],
         grassy_gravel=[n for n in ("gravel_narrow",) if n in mat_index],
-        bare_ground=[n for n in ground if not grass.grows(n)],
-        grass_fx=grass.grass_fx(mat_index) if pack else None,
+        bare_ground=[n for n in ground if not grass.grows(n, look)],
+        grass_fx=grass.grass_fx(mat_index, look) if pack else None,
         dirt_colours=textures.tyre_dirt_colours() if has_gravel else None,
         water_materials=["water"] if "water" in mat_index else [], water_type=water_type or "LAKE",
         tree_list=tree_list[0] if tree_list else None,
@@ -404,12 +409,21 @@ def unsealed_runs(s: np.ndarray, unsealed: np.ndarray, *, reverse: bool = False)
     return [(total - b, total - a) for a, b in reversed(runs)]
 
 
-def _write_grass_atlas(work: WorkDir, ext) -> float:
-    """Write the Grass FX atlas (`core.grassfx`) next to ext_config.ini; it's the same for every track, so it's
-    drawn once per work folder. Returns its size in MB."""
-    cached = work.stage(STAGE + "_cache") / "grass_fx_atlas.dds"
+def _grass_look(work: WorkDir) -> grass.Look:
+    """The track's grass look (`grass.LOOKS`), as the mesh stage chose it (`grass.json`): Tasmania's unless it names
+    a mainland one."""
+    path = work.root / mesh_stage.STAGE / "grass.json"
+    key = json.loads(path.read_text(encoding="utf-8")).get("look") if path.exists() else None
+    return grass.LOOKS.get(key or "", grass.TASMANIA)
+
+
+def _write_grass_atlas(work: WorkDir, ext, look: grass.Look = grass.TASMANIA) -> float:
+    """Write the look's Grass FX atlas (`core.grassfx`) next to ext_config.ini; it's the same for every track of a
+    look, so it's drawn once per work folder. Returns its size in MB."""
+    name = "grass_fx_atlas.dds" if look is grass.TASMANIA else f"grass_fx_atlas_{look.key}.dds"
+    cached = work.stage(STAGE + "_cache") / name
     if not cached.exists():
-        cached.write_bytes(grassfx.atlas_dds())
+        cached.write_bytes(grassfx.atlas_dds(look=look.key))
     out = ext / grassfx.FILE
     out.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(cached, out)
@@ -467,10 +481,12 @@ def _drop_colliders_on_road(scenes: list[Scene]) -> list[dict]:
 
 
 def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bool = False,
-                       osm_note: str = "", side_roads: bool = False, rings: bool = False) -> None:
+                       osm_note: str = "", side_roads: bool = False, rings: bool = False,
+                       access_note: bool = False) -> None:
     """`osm_note` says how the OpenStreetMap data was selected (`osm_roads.selection_note`, ODbL 4.6). `side_roads`:
     the track has side roads' stubs, whose centrelines centreline.geojson holds too; `rings`: and roundabouts' rings
-    (`core.roundabouts`)."""
+    (`core.roundabouts`). `access_note`: its route uses a track or a forestry, permit or farm road, so it says the real
+    roads may be closed (`route_stage.ACCESS_LINE`)."""
     held = ("." if not (side_roads or rings) else ", and those of the side roads' first metres." if not rings
             else ", and those of the roundabouts' rings and the side roads' first metres.")
     lines = [
@@ -489,6 +505,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         *(["power.geojson holds the OpenStreetMap power lines used to place this track's towers, poles and wires,",
             "also under the ODbL 1.0."] if power_geojson else []),
         *([osm_note] if osm_note else []),
+        *(["", route_stage.ACCESS_LINE] if access_note else []),
         "",
         "Textures, 3D tree models and building materials are procedurally generated by mapcreator.",
         "This track requires Custom Shaders Patch (CSP), which draws its trees and water. It isn't built to work without it.",

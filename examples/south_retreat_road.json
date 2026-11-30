@@ -1,0 +1,11 @@
+{
+  "track_id": "south_retreat_road",
+  "waypoints": [
+    {"lon": 147.180155, "lat": -41.192310},
+    {"lon": 147.162758, "lat": -41.192395},
+    {"lon": 147.150269, "lat": -41.186983},
+    {"lon": 147.143069, "lat": -41.166207}
+  ],
+  "width": "as_mapped",
+  "layouts": "both"
+}

@@ -68,6 +68,12 @@ MIN_SURFACE_RUN_M = 50.0
 UNSEALED_WIDTH = {"motorway": 6.5, "trunk": 6.5, "primary": 6.5, "secondary": 6.0, "tertiary": 5.5,
                   "unclassified": 5.0, "residential": 5.0, "road": 5.0, "track": 4.0}
 UNSEALED_DEFAULT_M = 5.0
+# A track (`highway=track`) with no `width`, `lanes` or `narrow`, sealed or not: 4.0 m, the top of the Forest Practices
+# Code 2020's spur pavements (Table 1: 3.7-4.0 m), and 3.7 m for grade3, the Code's narrower spur (the forestry tracks
+# research's Q5, 29 Nov 2026). Always one lane, with the grass strip (`single_lane`). Grade4 and grade5 aren't routed
+# yet (phase 2: 3.2 m), so a side track graded so keeps the class default for its mouth.
+TRACK_WIDTH = {"grade3": 3.7}
+TRACK_DEFAULT_M = 4.0
 UNSEALED_LANE_M = 3.0  # per tagged lane on gravel: lanes=2 makes 6.0 m
 # `narrow=yes` with no width. OSM's lanes page gives as its example "a narrow two-way road without marked lanes
 # and with an estimated width of four metres".
@@ -115,6 +121,9 @@ def width_from_tags(tags: dict, unsealed: bool = False) -> tuple[float, str]:
         return max(int(lanes) * lane_w, MIN_LANES_WIDTH_M), "lanes"
     if tags.get("narrow") == "yes":
         return NARROW_M, "narrow"
+    if base == "track":
+        grade = str(tags.get("tracktype") or "").strip().lower()
+        return TRACK_WIDTH.get(grade, TRACK_DEFAULT_M), "class"
     oneway = tags.get("oneway") in ("yes", "true", "1", "-1")
     if oneway and hw.endswith("_link"):
         return max(lane_w, MIN_LANES_WIDTH_M), "class"
@@ -180,6 +189,8 @@ def single_lane(tags: dict, width_m: float, unsealed: bool) -> bool:
       5.5 m, isn't). OSM's lanes page likewise assumes one lane for unclassified roads and tracks.
     """
     lanes = str(tags.get("lanes") or "")
+    if tags.get("highway") == "track" and not lanes.isdigit():
+        return True  # a track is one lane, sealed or not (the forestry tracks research's Q5)
     if not unsealed:
         return lanes == "1" or tags.get("lane_markings") == "no"
     if lanes.isdigit():
@@ -205,8 +216,13 @@ def run_sections(tags: list[dict], lengths: list[float]) -> list[RunSection]:
     """
     lengths = [float(m) for m in lengths]
     own = [surface_class(t) for t in tags]
+    # An untagged track is unsealed in its own right, not whatever the road beside it is: a forest spur off a sealed
+    # road is gravel. It still counts as untagged (`RunSection.tagged`). With nothing tagged at all, the fallback below
+    # decides every run, as before.
+    labels = ([UNSEALED if o is None and t.get("highway") == "track" else o for o, t in zip(own, tags)]
+              if any(o is not None for o in own) else own)
     fallback = [UNSEALED if t.get("highway") == "track" else SEALED for t in tags]
-    surface = settle(own, lengths, fallback)
+    surface = settle(labels, lengths, fallback)
     widths = [width_from_tags(t, s == UNSEALED) for t, s in zip(tags, surface)]
     single = [single_lane(t, w, s == UNSEALED) for t, (w, _), s in zip(tags, widths, surface)]
     for _, a, b, _ in _stretches(surface, lengths):
