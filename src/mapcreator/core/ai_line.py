@@ -443,7 +443,10 @@ def exit_stretches(s: np.ndarray, radius: np.ndarray, turn: np.ndarray, grade: n
             inside = closing[outward[closing] < 0]
             if not len(inside):
                 continue
-            first = int(inside[-1]) + 1 + int(np.flatnonzero(outward[int(inside[-1]) + 1:t0 + 1] > 0)[0])
+            off = np.flatnonzero(outward[int(inside[-1]) + 1:t0 + 1] > 0)
+            if not len(off):  # never strictly on the outside half before the tight part (e.g. on the middle exactly,
+                continue  # as fast_lane.ai's rounded edge distances can put it): not an early apex
+            first = int(inside[-1]) + 1 + int(off[0])
             back = np.flatnonzero(outward[first:end + 1] <= 0)
             last = first + int(back[0]) - 1 if len(back) else end
             if s[last] - s[first] < EXIT_HOLD_M:
