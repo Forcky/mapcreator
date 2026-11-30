@@ -26,6 +26,13 @@ height over the DEM's ground under the centreline, `z - z_raw` (none over the se
   built on the ground. Its two end rows are the abutments.
 - **Piers** in an open span over PIER_SPAN_M long whose gap is over PIER_GAP_M: the span split into stretches of
   about PIER_SPAN_M, a pier at each split where the gap there is over PIER_GAP_M.
+- **On coarse ground** (a bridge most of whose stations aren't `fine` in `centreline.npz`: a coarse DEM, or a coarse
+  stretch of a fine grid), the DEM can't see the gully or river under a bridge, and the profile, which now keeps to
+  the DEM (`profile.limit_grade`), runs over it on the ground. There the gap is taken as at least an assumed one
+  (`assumed_gap`): ABUT_GAP_M at the bridge's ends, deepening at COARSE_BANK along it to `coarse_depth` of its length.
+  The open span and piers follow from that, and the ground under and beside the open span is carved down to it
+  (`carved`). The profile isn't touched, so neither are the road's grades. A bridge with a road, railway or path
+  crossing under it (`under`) is left to its DEM gap: what runs under is drawn on the DEM.
 
 **The road and the ground** (the mesh stage, through `core.mesh`):
 - **The kerb strip** is the ribbon's own verge column moved in to KERB_M from the road's edge and raised KERB_RISE_M
@@ -40,7 +47,8 @@ height over the DEM's ground under the centreline, `z - z_raw` (none over the se
   bridge's end (the skirt, then the terrain) meets the row as it meets the road's on the ground: the ground covers
   everything round the abutment in plan, with no gap a car could find.
 - **Under the deck** the ground is kept at least CLEAR_M below the underside (`ground`, as `water.lowered` lowers it
-  under water), over the deck's plan and GUARD_M beyond. Points under the deck and along its edges join the terrain
+  under water), over the deck's plan and GUARD_M beyond. On coarse ground it's first carved to the assumed gap under
+  the open span, rising at BATTER from GUARD_M beyond the fascias to meet the DEM (`carved`). Points under the deck and along its edges join the terrain
   (`edges`), so its triangles follow the ground there, never a long one from an abutment's foot to the other's.
 - **Batters** (`ground`, and the ribbon's skirt): on untagged fills (`filled` in `centreline.npz`, less bridges,
   tunnels and the humps under crossing roads), padded by BATTER_PAD_M, and on bridges' closed stretches and their
@@ -119,6 +127,16 @@ PIER_COLUMNS_WIDE_M = 12.0  # three columns under a deck at least this wide, els
 PIER_END_M = 3.0  # no pier within this of an abutment
 PIER_BURY_M = 0.5  # a column's foot is this far below the lowest ground round it
 CONCRETE_TILE_M = 2.0  # the concrete's texture repeats every this many metres
+# On coarse ground (`assumed_gap`): a bridge's gap is assumed to be at least COARSE_DEPTH_M[0] + COARSE_DEPTH_M[1] x its
+# length, at most COARSE_DEPTH_M[2] (a guess: about 3 m under a 10 m creek bridge, 4.5 m under a 40 m one, 6 m under a
+# 75 m one, and no more than a tall river bridge's 8 m). It's that deep from where the ground, falling COARSE_BANK m a
+# metre from ABUT_GAP_M under the road at each end (an abutment's foot as the open deck has it: the underside less
+# CLEAR_M), reaches it.
+COARSE_DEPTH_M = (2.5, 0.05, 8.0)
+COARSE_BANK = 1 / 1.5  # a spill-through abutment's 1:1.5 bank
+ABUT_GAP_M = DECK_DEPTH_M + CLEAR_M
+COARSE_SHARE = 0.5  # a bridge is on coarse ground where more than this share of its stations aren't fine
+UNDER_MATCH_M = 20.0  # a crossing under the route is on the bridge whose station is within this of its point
 
 KERB_MATERIAL = "kerb"  # the roundabout island's concrete kerb (`core.roundabouts`)
 # One generic style (Q3): the bridges over the route's concrete, and its darker underside (`core.crossing_roads`, which
@@ -137,15 +155,57 @@ def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
 
 # -- the plan ----------------------------------------------------------------------------------------------------------
 
-def plan(c, *, mouths: dict[str, np.ndarray] | None = None, names: list[str] | None = None) -> list[dict]:
+def coarse_depth(length_m: float) -> float:
+    """The gap assumed under a bridge this long on coarse ground (COARSE_DEPTH_M)."""
+    base, per_m, most = COARSE_DEPTH_M
+    return float(min(base + per_m * max(float(length_m), 0.0), most))
+
+
+def assumed_gap(s: np.ndarray, i0: int, i1: int, depth: float) -> np.ndarray:
+    """The gap assumed under a bridge on coarse ground at each of its stations i0..i1: ABUT_GAP_M at its ends, deepening
+    at COARSE_BANK to `depth`."""
+    s = np.asarray(s, float)
+    d = np.minimum(s[i0:i1 + 1] - s[i0], s[i1] - s[i0:i1 + 1])
+    return np.minimum(float(depth), ABUT_GAP_M + COARSE_BANK * d)
+
+
+def coarse_bridges(c, under: np.ndarray | None = None) -> list[tuple[int, int]]:
+    """The bridges (rows, as `plan` has them) on coarse ground: more than COARSE_SHARE of their stations not `fine`,
+    and nothing crossing under them (`under`, a station mask). None without `fine` in `c` (a profile from before it)."""
+    if "fine" not in c or "bridge" not in c:
+        return []
+    coarse = ~np.asarray(c["fine"], bool)
+    out = []
+    for i0, i1 in _runs(c["bridge"]):
+        if i1 > i0 and coarse[i0:i1 + 1].mean() > COARSE_SHARE and (under is None or not under[i0:i1 + 1].any()):
+            out.append((i0, i1))
+    return out
+
+
+def under_stations(c, crossings: list[dict]) -> np.ndarray:
+    """Stations where a road, railway or path crosses under the route (`crossings.json` and `crossing_lines.json`'s
+    records with `relation` "under"): each its point's nearest station, within UNDER_MATCH_M."""
+    xy = np.asarray(c["xy"], float)
+    out = np.zeros(len(xy), bool)
+    pts = [r["xy"] for r in crossings if r.get("relation") == "under" and r.get("xy") is not None]
+    if pts and len(xy):
+        d, i = cKDTree(xy).query(np.asarray(pts, float).reshape(-1, 2), distance_upper_bound=UNDER_MATCH_M)
+        out[i[np.isfinite(d)]] = True
+    return out
+
+
+def plan(c, *, mouths: dict[str, np.ndarray] | None = None, names: list[str] | None = None,
+         under: np.ndarray | None = None) -> list[dict]:
     """The route's bridges, as bridges.json lists them (without the geometry `Decks.records` adds). `c` is the
-    centreline (`centreline.npz`: s, bridge, z, z_raw, run), `mouths` the side roads' mouths per side
-    (`junctions.masks`), `names` each run's way name (or None)."""
+    centreline (`centreline.npz`: s, bridge, z, z_raw, run, fine), `mouths` the side roads' mouths per side
+    (`junctions.masks`), `names` each run's way name (or None), `under` the stations where something crosses under
+    the route (`under_stations`). On coarse ground the gap is at least the assumed one (`assumed_gap`)."""
     s = np.asarray(c["s"], float)
     n = len(s)
     if "bridge" not in c or not np.asarray(c["bridge"]).any():
         return []
     gap = np.nan_to_num(np.asarray(c["z"], float) - np.asarray(c["z_raw"], float), nan=np.inf)
+    coarse = set(coarse_bridges(c, under))
     step = float(s[1] - s[0]) if n > 1 else 1.0
     blocked = np.zeros(n, bool)
     if mouths is not None:
@@ -159,9 +219,14 @@ def plan(c, *, mouths: dict[str, np.ndarray] | None = None, names: list[str] | N
         rec = {"id": len(out), "rows": [i0, i1], "from_m": round(float(s[i0]), 1), "to_m": round(float(s[i1]), 1),
                "length_m": round(float(s[i1] - s[i0]), 1),
                "gap_max_m": round(float(finite.max()), 2) if len(finite) else None,
-               "look": "parapets", "open_rows": None, "piers_m": []}
+               "look": "parapets", "open_rows": None, "piers_m": [], "assumed_gap_m": None}
         if names is not None and "run" in c:
             rec["name"] = names[int(np.asarray(c["run"])[i0])]
+        if (i0, i1) in coarse:
+            depth = coarse_depth(s[i1] - s[i0])
+            rec["assumed_gap_m"] = round(depth, 2)
+            g = np.fmax(g, assumed_gap(s, i0, i1, depth))
+            gap[i0:i1 + 1] = g  # for the piers
         deep = np.flatnonzero(g >= OPEN_GAP_M)
         if len(deep):
             a, b = max(i0 + int(deep[0]), END_ROWS), min(i0 + int(deep[-1]), n - 1 - END_ROWS)
@@ -316,6 +381,53 @@ def embanked(sample, c, sec, rows: np.ndarray, kerb: dict[str, np.ndarray] | Non
     return raised
 
 
+def carved(sample, c, sec, bridges: list[dict]):
+    """`sample` (a DEM sampler) with the ground under and beside each open span on coarse ground (a bridge with an
+    `assumed_gap_m`) at most its assumed gap (`assumed_gap`) below the road: down to it under the deck and GUARD_M
+    beyond its fascias, then rising at BATTER to meet the ground, out to BATTER_REACH_M from the centreline. Only
+    beside the open span's inner stations, so its abutments' rows keep their ground. `sample` itself where no bridge
+    has one. The scenery stage stands its trees on this too."""
+    spans = [b for b in bridges if b.get("assumed_gap_m") and b.get("open_rows")]
+    if not spans:
+        return sample
+    s = np.asarray(c["s"], float)
+    xy = np.asarray(c["xy"], float)
+    z = np.asarray(c["z"], float)
+    n = len(s)
+    floor = np.full(n, np.nan)
+    for b in spans:
+        i0, i1 = b["rows"]
+        a, bb = b["open_rows"]
+        g = assumed_gap(s, i0, i1, float(b["assumed_gap_m"]))
+        floor[a + 1:bb] = z[a + 1:bb] - g[a + 1 - i0:bb - i0]
+    inside = np.isfinite(floor)
+    if not inside.any():
+        return sample
+    beyond = KERB_M + PARAPET_W + GUARD_M
+    edge = {"L": np.asarray(sec["half_left"], float) + beyond, "R": np.asarray(sec["half_right"], float) + beyond}
+    nrm = _normals(np.asarray(c["heading"], float))
+    tree = cKDTree(xy)
+
+    def lowered(x, y):
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        h = np.array(sample(x, y), dtype=float, copy=True)
+        pts = np.column_stack([x.ravel(), y.ravel()])
+        d, i = tree.query(pts, distance_upper_bound=BATTER_REACH_M, workers=cpus.count())
+        near = np.isfinite(d)
+        near[near] = inside[i[near]]
+        if not near.any():
+            return h
+        k = i[near]
+        lateral = ((pts[near] - xy[k]) * nrm[k]).sum(axis=1)
+        out = np.where(lateral > 0, edge["L"][k], edge["R"][k])
+        bowl = floor[k] + BATTER * np.maximum(np.abs(lateral) - out, 0.0)
+        flat = h.reshape(-1)
+        flat[near] = np.fmin(flat[near], bowl)
+        return flat.reshape(h.shape)
+
+    return lowered
+
+
 def under_decks(sample, decks: list[tuple[shapely.Geometry, np.ndarray, np.ndarray]], inside=None):
     """`sample` with the ground inside each deck's zone (polygon, its stations' points, the highest the ground may
     stand at each) kept at or below the nearest station's height; there from `inside` instead, where given (the
@@ -463,8 +575,9 @@ class Decks:
         return top, foot
 
     def ground(self, sample):
-        """The terrain's sampler: `sample` (the DEM, lowered under water) with the batters, and kept CLEAR_M under
-        each open deck's underside."""
+        """The terrain's sampler: `sample` (the DEM, lowered under water), carved under open spans on coarse ground
+        (`carved`), with the batters, and kept CLEAR_M under each open deck's underside."""
+        sample = carved(sample, self.c, self.sec, self.bridges)
         raised = self.embanked(sample)
         if not self.spans:
             return raised

@@ -46,10 +46,13 @@ def road(dem, rows=(165, 235), n=N, angle=0.0):
     return c, sec
 
 
-def built(dem=None, rows=(165, 235), skirt=True, mouths=None, corridor=120.0, angle=0.0):
-    """Everything the mesh stage builds for the road and its bridge, in its order."""
+def built(dem=None, rows=(165, 235), skirt=True, mouths=None, corridor=120.0, angle=0.0, fine=None):
+    """Everything the mesh stage builds for the road and its bridge, in its order. `fine`: the centreline's `fine`
+    (all of it, or a mask), or None for a profile without it."""
     dem = dem or gully(angle=angle)
     c, sec = road(dem, rows, angle=angle)
+    if fine is not None:
+        c["fine"] = np.broadcast_to(np.asarray(fine, bool), (N,)).copy()
     plan = bridges.plan(c, mouths=mouths, names=["Test Road"])
     decks = bridges.Decks(plan, c, sec, mouths)
     rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
@@ -118,6 +121,96 @@ def test_the_open_span_keeps_clear_of_side_roads_mouths_and_the_parapet_out_of_t
 def test_untagged_bridges_and_tunnels_are_not_bridges():
     c, sec = road(gully(), rows=None)
     assert bridges.plan(c) == []
+
+
+# -- on coarse ground --------------------------------------------------------------------------------------------------
+
+def level(x, y):
+    """A coarse DEM that can't see the gully under the bridge: level with the road."""
+    return np.full(np.shape(x), DECK)
+
+
+def test_the_assumed_gap_deepens_from_the_abutments_to_a_depth_set_by_the_bridge_s_length():
+    assert bridges.coarse_depth(10.0) == pytest.approx(3.0)
+    assert bridges.coarse_depth(40.0) == pytest.approx(4.5)
+    assert bridges.coarse_depth(75.0) == pytest.approx(6.25)
+    assert bridges.coarse_depth(500.0) == bridges.COARSE_DEPTH_M[2]
+    s = np.arange(100.0)
+    g = bridges.assumed_gap(s, 10, 80, 6.0)
+    assert len(g) == 71 and g[0] == g[-1] == pytest.approx(bridges.ABUT_GAP_M)
+    assert g[1] - g[0] == pytest.approx(bridges.COARSE_BANK) and g.max() == 6.0
+    assert (g >= bridges.OPEN_GAP_M).all()
+
+
+def test_a_bridge_on_coarse_ground_is_an_open_deck_with_piers_where_the_dem_sees_no_gap():
+    c, sec = road(level)
+    (fine,) = bridges.plan(c)  # no `fine` in the profile: as before
+    c["fine"] = np.ones(N, bool)
+    assert bridges.plan(c) == [fine]  # LiDAR: as before
+    assert fine["look"] == "parapets" and fine["assumed_gap_m"] is None
+    c["fine"] = np.zeros(N, bool)
+    (b,) = bridges.plan(c)
+    assert b["assumed_gap_m"] == pytest.approx(bridges.coarse_depth(70.0)) == 6.0
+    assert b["look"] == "open" and b["open_rows"] == [165, 235] and b["gap_max_m"] == 0.0  # the DEM's own gap
+    assert len(b["piers_m"]) == 2
+    assert np.array_equal(c["z"], np.full(N, DECK))  # the profile is the profile's: no climb
+    # Mostly LiDAR: as before.
+    c["fine"][:] = True
+    c["fine"][165:190] = False
+    assert bridges.plan(c)[0]["assumed_gap_m"] is None
+
+
+def test_a_road_railway_or_path_under_the_bridge_leaves_it_to_the_dem():
+    c, sec = road(level)
+    c["fine"] = np.zeros(N, bool)
+    under = bridges.under_stations(c, [{"relation": "under", "xy": [200.0, 1.0]},
+                                       {"relation": "over", "xy": [300.0, 0.0]}])
+    assert np.flatnonzero(under).tolist() == [200]
+    (b,) = bridges.plan(c, under=under)
+    assert b["assumed_gap_m"] is None and b["look"] == "parapets"
+
+
+def test_on_coarse_ground_the_ground_under_the_open_span_is_carved_and_rises_at_1_in_2_beside_it():
+    c, sec, plan, decks, rb, meshes, deck_meshes, stats = built(dem=level, fine=False)
+    (b,) = plan
+    depth = b["assumed_gap_m"]
+    terrain = validate._Cover(triangles(meshes, "1GRASS"))
+    # Under the middle of the deck the ground is the assumed gap down.
+    mid = ac([[200.0, 0.0], [200.0, 2.0], [200.0, -3.0]])[:, [0, 2]]
+    assert terrain.top(mid) == pytest.approx(DECK - depth, abs=0.05)
+    # Beside the deck it rises at 1:2 from GUARD_M past the fascia, to the DEM.
+    edge = HALF + bridges.KERB_M + bridges.PARAPET_W + bridges.GUARD_M
+    ground = decks.ground(level)
+    for off in (4.0, 8.0):
+        h = ground(np.array([200.0, 200.0]), np.array([edge + off, -edge - off]))
+        assert h == pytest.approx(DECK - depth + bridges.BATTER * off)
+    assert ground(np.array([200.0]), np.array([edge + 2 * depth + 1.0]))[0] == DECK
+    # Past the abutments the ground is the DEM's.
+    assert ground(np.array([160.0, 240.0]), np.array([8.0, -8.0])) == pytest.approx(DECK)
+    # Piers stand on the carved ground, and the open deck passes its checks with no hole round it.
+    assert stats["piers"] == 2
+    concrete = triangles(deck_meshes, "BRIDGE_0").reshape(-1, 3)
+    for at in b["piers_m"]:
+        near = concrete[np.abs(concrete[:, 0] - at) < 1.2]
+        assert near[:, 1].min() < DECK - depth - 0.3
+    assert validate.bridge_failures(validate.mesh_nodes(meshes + deck_meshes),
+                                    [(0, chk) for chk in bridges.checks(decks.records(rb), FRAME)]) == {0: []}
+    holes, _ = validate.ground_holes(validate.mesh_nodes(meshes + deck_meshes))
+    assert not len(holes), holes[:5]
+
+
+def test_carving_only_ever_lowers_the_ground_and_never_on_fine_ground():
+    dem = gully()
+    c, sec, plan, decks, rb, meshes, deck_meshes, stats = built(dem=dem, fine=False)
+    (b,) = plan
+    x, y = np.meshgrid(np.arange(150.0, 250.0, 1.0), np.arange(-30.0, 30.0, 1.0))
+    carved = bridges.carved(dem, c, sec, plan)(x, y)
+    assert (carved <= dem(x, y) + 1e-9).all()
+    # Where the gully is deeper than the assumed gap the ground is the DEM's.
+    assert carved[30, 50] == dem(np.array([200.0]), np.array([0.0]))[0]
+    # On fine ground nothing is carved.
+    c2, sec2, plan2, *_ = built(dem=dem, fine=True)
+    assert bridges.carved(dem, c2, sec2, plan2) is dem
 
 
 # -- the ribbon and the ground -----------------------------------------------------------------------------------------

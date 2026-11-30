@@ -34,6 +34,7 @@ import shapely
 from mapcreator.config import Settings
 from mapcreator.core import mesh as base_mesh
 from mapcreator.core import junctions, power, reach, scenery, species, sprites, stubs, treefx
+from mapcreator.core import bridges as bridges_core
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import ramps as ramps_core
@@ -185,7 +186,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     trees, street_fam, replaced, street_summary = _street_trees(region, settings, trees, c, sec, kerbed, road_clear,
                                                                 footprints, canopy is not None, attributions,
                                                                 street_rng)
-    ground = dem.sample(trees.xy[:, 0], trees.xy[:, 1]) if len(trees) else np.zeros(0)
+    # On coarse ground the mesh stage carves the gully under a bridge's open span (`bridges.carved`): the trees there
+    # stand on it. It runs beside this stage, so its plan is worked out here again, without side roads' mouths, which
+    # only ever shorten an open span.
+    on_ground = bridges_core.carved(dem.sample, c, sec, bridges_core.plan(
+        c, under=bridges_core.under_stations(c, route_stage.crossings(work) + route_stage.crossing_lines(work))))
+    ground = on_ground(trees.xy[:, 0], trees.xy[:, 1]) if len(trees) else np.zeros(0)
     ok = np.isfinite(ground)
     trees, ground = trees.subset(ok), ground[ok]
     street_fam = street_fam[ok] if street_fam is not None else None
