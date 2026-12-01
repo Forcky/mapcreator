@@ -545,7 +545,7 @@ The signs and zebras as drawn: `version` (1) and `drawn`, a record per sign and 
 
 ## Kerbs and footpaths on town roads (`core/kerbs.py`)
 
-Phase 1 of the kerbs and footpaths research (24 Nov 2026; the maintainer's answer to Q1-Q14: "Yes to all", every proposal as written): kerbs and footpaths from rules, OSM's `sidewalk` tags and theLIST's cadastral parcels; and, where their mirror is configured, phase 2's data, the City of Hobart's and Glenorchy's own kerb lines (below). Hobart's street trees (phase 2) and phase 3's pram ramps (below) are in; its parking bays, parking signs along the kerb and bus stops are later. A job with `"kerbs": "none"` builds every road as before.
+Phase 1 of the kerbs and footpaths research (24 Nov 2026; the maintainer's answer to Q1-Q14: "Yes to all", every proposal as written): kerbs and footpaths from rules, OSM's `sidewalk` tags and theLIST's cadastral parcels; and, where their mirror is configured, phase 2's data, the City of Hobart's and Glenorchy's own kerb lines (below). Hobart's street trees (phase 2) and phase 3's pram ramps and Hobart's parking bays, yellow lines and parking signs (below) are in; a bus stop gets its sign's post, and shelters are later. A job with `"kerbs": "none"` builds every road as before.
 
 **A kerb is its own feature.** The road's centreline, profile, tags and routing stay OpenStreetMap's alone. A kerb and its footpath stand beside the road, like a building, and only set where the road's edge is drawn: nothing moves the centreline, and no other road dataset is merged into it.
 
