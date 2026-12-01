@@ -25,6 +25,15 @@ class is worked out per point from what each raster says there, by these rules, 
 7. **Alpine:** tussock, wetland, heath or bare ground at or above ALPINE_FROM_M, and WorldCover's moss and lichen
    up there, are alpine.
 
+**State maps** (phase 2), where a state's own map is finer than NVIS, take NVIS's place in step 1 wherever they
+class a point (`classify`'s `state`): NSW's State Vegetation Type Map (5 m Plant Community Types, by formation and
+vegetation class: `svtm_class`) and Victoria's Ecological Vegetation Classes (10 m, by EVC and EVC group:
+`evc_class`). The SVTM also says where land isn't native vegetation ("Not classified", CLEARED), which then counts
+as NVIS's cleared land in steps 3 and 4. Victoria's map has no such class (it leaves out cleared, non-native and bare
+ground), so where it has no EVC, NVIS decides. Both name alpine vegetation outright, so step 7's height rule is
+only for points the state maps don't class; their alpine ground stays alpine where WorldCover sees bare rock. The
+look (step 2) is still NVIS's, judged on the region round the road.
+
 Without CLUM (no mirror), steps 3 and 4 are skipped and the classes come from NVIS and WorldCover alone: cleared
 land is all pasture. NVIS's cells are 100 m and dominant-type only, so WorldCover and CLUM do the fine work near
 the road. MAINLAND_GRASS research (28 Nov 2026) measured these rules on seven roads.
@@ -91,6 +100,120 @@ WC_SNOW, WC_WATER, WC_WETLAND, WC_MANGROVE, WC_MOSS = 70, 80, 90, 95, 100
 USE_CROP, USE_PASTURE, USE_TOWN, USE_PLANTATION, USE_NATIVE = "crop", "pasture", "town", "plantation", "native"
 
 
+CLEARED = "cleared"  # a state map's word that a point isn't native vegetation (NSW SVTM's "Not classified")
+
+# NSW's State Vegetation Type Map (SVTM, C2.0.M2.2): each PCT's formation names its class (`svtm_class`), unless its
+# vegetation class is one of SVTM_CLASS. Shrubby forests are forest; forests with grass in the understorey are
+# woodland, as NVIS's grassy open forest is.
+SVTM_FORMATION = {
+    "Rainforests": FOREST,
+    "Wet Sclerophyll Forests (Shrubby sub-formation)": FOREST,
+    "Wet Sclerophyll Forests (Grassy sub-formation)": WOODLAND,
+    "Dry Sclerophyll Forests (Shrubby sub-formation)": FOREST,
+    "Dry Sclerophyll Forests (Shrub/grass sub-formation)": WOODLAND,
+    "Forested Wetlands": FOREST,  # swamp oak, paperbark and river oak forest
+    "Grassy Woodlands": WOODLAND,  # with the snow gum of "Subalpine Woodlands", as NVIS 59
+    "Semi-arid Woodlands (Grassy sub-formation)": WOODLAND,  # box, coolibah and brigalow on grey clays
+    "Semi-arid Woodlands (Shrubby sub-formation)": SCRUB_RED,  # cypress, belah, mallee and box over shrubs, red soil
+    "Grasslands": TUSSOCK,
+    "Heathlands": HEATH,
+    "Alpine Complex": ALPINE,
+    "Freshwater Wetlands": WET,  # sedgeland, swamp heath, bog and lignum
+    "Saline Wetlands": WET,  # saltmarsh
+    "Arid Shrublands (Chenopod sub-formation)": CHENOPOD,
+    "Arid Shrublands (Acacia sub-formation)": MULGA,
+}
+SVTM_CLASS = {
+    "Alpine Bogs and Fens": WET,
+    "Mangrove Swamps": FOREST,  # NVIS 40
+    "Inland Saline Lakes": SALT,
+    "Inland Riverine Forests": WOODLAND,  # river red gum over grass and sedge on flooded flats
+    "Gibber Transition Shrublands": CHENOPOD_W,  # gidgee and whitewood over chenopods
+}
+SVTM_NOT_NATIVE = "Not classified"  # PCT 0: inside NSW, not native vegetation (cleared land, towns, plantations)
+
+
+def svtm_class(formation: str, veg_class: str) -> str:
+    """The class of an SVTM Plant Community Type, from its formation and vegetation class (the mirror's table):
+    CLEARED for "Not classified", "" for a formation this doesn't know (NVIS then decides)."""
+    if formation == SVTM_NOT_NATIVE:
+        return CLEARED
+    return SVTM_CLASS.get(veg_class) or SVTM_FORMATION.get(formation, "")
+
+
+# Victoria's Ecological Vegetation Classes (NV2005_EVCBCS): an EVC's name says its structure and understorey
+# ("Grassy Dry Forest", "Heathy Woodland", "Swampy Riparian Complex", "Alpine Grassland"), so its class comes from
+# the words of its name (`evc_class`), else its EVC group's (EVC_GROUP). A mosaic or complex ("Plains Grassy
+# Woodland/Gilgai Wetland Mosaic") takes its first EVC's.
+EVC_GROUP = {
+    "Rainforests": FOREST,
+    "Wet or Damp Forests": FOREST,
+    "Lowland Forests": FOREST,
+    "Dry Forests": FOREST,
+    "Riparian Scrubs or Swampy Scrubs and Woodlands": FOREST,  # riparian forest, scrub and thicket
+    "Box Ironbark Forests or dry/lower fertility Woodlands": WOODLAND,
+    "Plains Woodlands or Forests": WOODLAND,
+    "Lower Slopes or Hills Woodlands": WOODLAND,
+    "Herb-rich Woodlands": WOODLAND,
+    "Riverine Grassy Woodlands or Forests": WOODLAND,
+    "Montane Grasslands, Shrublands or Woodlands": WOODLAND,
+    "Heathy Woodlands": HEATH,  # open eucalypts over heath, as NVIS's banksia woodland
+    "Heathlands": HEATH,
+    "Coastal Scrubs Grasslands and Woodlands": HEATH,
+    "Rocky Outcrop or Escarpment Scrubs": HEATH,
+    "Wetlands": WET,
+    "Salt-tolerant and/or succulent Shrublands": WET,  # saltmarsh; samphire and salt lakes by name
+    "Plains Grasslands and Chenopod Shrublands": TUSSOCK,
+    "Mallee": SCRUB_RED,
+    "Sub-alpine Grasslands, Shrublands or Woodlands": ALPINE,
+}
+EVC_NOT_NATIVE = "No native vegetation recorded"  # water bodies, beaches, rock: by name, else NVIS decides
+EVC_NOT_NATIVE_CLASS = {"Dunes": BARE, "Sandy Beach": BARE, "Bare Rock": BARE, "Rocky Shore": BARE,
+                        "Alpine Crag Complex": ALPINE}
+_EVC_WET = ("Swamp", "Wetland", "Marsh", "Saltmarsh", "Sedg", "Lignum", "Aquatic", "Billabong", "Lagoon", "Reed",
+            "Lake", "Pond", "Meadow", "Rushy")
+
+
+def evc_class(name: str, group: str) -> str:
+    """The class of a Victorian EVC from its name and EVC group (the mirror's table); "" where it says nothing
+    about the ground (water bodies, unknown), so NVIS decides. Alpine and sub-alpine EVCs are alpine, their bogs
+    and fens wetland and their snow gum woodland woodland; heathy EVCs are heath, unless forest; swampy, sedgy and
+    other wetland EVCs are wetland, unless forest; grassy forest and woodland are woodland."""
+    first = name.strip().removeprefix("Mosaic of ").split("/")[0].strip()
+
+    def has(*words: str) -> bool:
+        return any(w in first for w in words)
+
+    treed = has("Woodland", "Forest")
+    if group == EVC_NOT_NATIVE:
+        return EVC_NOT_NATIVE_CLASS.get(first, "")
+    if has("Peatland", "Fen", "Bog"):
+        return WET
+    if has("Alpine", "alpine", "Snowpatch"):
+        return WOODLAND if treed else ALPINE
+    if has("Mangrove", "Rainforest", "Vine-rich"):
+        return FOREST
+    if has("Saline Lake"):
+        return SALT
+    if has("Samphire"):
+        return CHENOPOD
+    if has("Chenopod"):
+        return CHENOPOD_W if has("Woodland", "Mallee") else CHENOPOD
+    if has("Mallee"):
+        return SCRUB_RED
+    if has(*_EVC_WET):
+        return FOREST if has("Forest") else WET
+    if has("Heath", "Banksia"):
+        return FOREST if has("Forest") and group != "Heathy Woodlands" else HEATH
+    if has("Grassland", "Herbland", "Herbfield"):
+        return TUSSOCK
+    if has("Grassy") and treed:
+        return WOODLAND
+    if has("Shrubland") and not treed and EVC_GROUP.get(group) in (WOODLAND, TUSSOCK, HEATH, SCRUB_RED):
+        return HEATH
+    return EVC_GROUP.get(group, "")
+
+
 def nvis_classes(codes: np.ndarray) -> np.ndarray:
     """The class of each NVIS subgroup number (UNKNOWN for 99, no data and anything unnamed)."""
     c = np.asarray(codes, dtype=np.int64)
@@ -129,10 +252,17 @@ def is_arid(share: float) -> bool:
 
 
 def classify(nvis: np.ndarray, worldcover: np.ndarray, elevation: np.ndarray | None = None,
-             clum: np.ndarray | None = None, *, arid: bool = False) -> np.ndarray:
+             clum: np.ndarray | None = None, *, arid: bool = False, state: np.ndarray | None = None) -> np.ndarray:
     """Each point's class key (`grass.BY_KEY`) from what each source says there (module docstring): NVIS subgroup
-    numbers, WorldCover classes, heights (or None: no alpine), and CLUM's ALUM codes (or None: no land use)."""
+    numbers, WorldCover classes, heights (or None: no alpine), CLUM's ALUM codes (or None: no land use), and a state
+    map's classes (or None): a class key, CLEARED, or "" where the state map says nothing and NVIS decides."""
     base = nvis_classes(nvis)
+    by_state = np.zeros(len(base), dtype=bool)
+    if state is not None:
+        s = np.asarray(state, dtype=object)
+        said = s != ""
+        base[said] = np.where(s[said] == CLEARED, PASTURE, s[said])
+        by_state = said & (s != CLEARED)
     wc = np.asarray(worldcover, dtype=np.int64)
     k = base.copy()
     if arid:
@@ -155,10 +285,33 @@ def classify(nvis: np.ndarray, worldcover: np.ndarray, elevation: np.ndarray | N
     k[wc == WC_BUILT] = pasture
     k[k == UNKNOWN] = pasture
     k[(k == WATER) | (wc == WC_WATER)] = BARE_RED if arid else BARE
-    if elevation is not None:
+    if elevation is not None:  # where a state map doesn't say: it names alpine vegetation itself
         high = np.nan_to_num(np.asarray(elevation, dtype=float), nan=-1e9) >= ALPINE_FROM_M
-        k[high & (np.isin(k, ALPINE_FROM) | (wc == WC_MOSS))] = ALPINE
+        k[high & ~by_state & (np.isin(k, ALPINE_FROM) | (wc == WC_MOSS))] = ALPINE
+    if state is not None:  # bare rock in a state map's alpine country: alpine ground has its own rock
+        k[by_state & (base == ALPINE) & (k == (BARE_RED if arid else BARE))] = ALPINE
     return k
+
+
+def state_classes(sample: Callable[[np.ndarray, np.ndarray], np.ndarray], classes: dict[int, str],
+                  no_data: int | None = None) -> Callable[[np.ndarray, np.ndarray], np.ndarray]:
+    """A sampler of a state map's classes (`classify`'s `state`) from a sampler of its numbers (PCTs, EVCs) and
+    each number's class (`svtm_class`, `evc_class`): "" for a number not in `classes`, and for `no_data`."""
+    size = max([*classes, 0, no_data or 0]) + 1
+    lookup = np.full(size, "", dtype=object)
+    for n, k in classes.items():
+        lookup[n] = k
+    if no_data is not None:
+        lookup[no_data] = ""
+
+    def at(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        n = np.asarray(sample(x, y), dtype=np.int64)
+        out = np.full(len(n), "", dtype=object)
+        ok = (n >= 0) & (n < size)
+        out[ok] = lookup[n[ok]]
+        return out
+
+    return at
 
 
 Sampler = Callable[[np.ndarray, np.ndarray], np.ndarray]
@@ -166,18 +319,45 @@ Sampler = Callable[[np.ndarray, np.ndarray], np.ndarray]
 
 class RasterGroundMap(grass.GroundMap):
     """Ground classes over a mainland corridor, from samplers of each source (x, y in the region's CRS -> values):
-    `nvis` (subgroup numbers), `worldcover` (classes), `elevation` (heights) and `clum` (ALUM codes), each but NVIS
-    optional. The class at a point is `classify`'s; `materials` is `GroundMap`'s (warped edges, far forest as
-    canopy)."""
+    `nvis` (subgroup numbers), `worldcover` (classes), `elevation` (heights), `clum` (ALUM codes) and `states` (state
+    maps' classes, `state_classes`, each with its credit; at a point the first that says anything, so a road along a
+    border takes each state's own), each but NVIS optional. The class at a point is `classify`'s; `materials` is
+    `GroundMap`'s (warped edges, far forest as canopy). A state map is credited once it has classed a point."""
 
     def __init__(self, nvis: Sampler, *, worldcover: Sampler | None = None, elevation: Sampler | None = None,
-                 clum: Sampler | None = None, arid_share: float = 0.0, attributions: tuple = (),
-                 notes: tuple[str, ...] = ()):
+                 clum: Sampler | None = None, states: tuple = (), arid_share: float = 0.0,
+                 attributions: tuple = (), notes: tuple[str, ...] = ()):
+        self.states = tuple(states)  # (sampler, credit) pairs
+        self._used: set[int] = set()
         super().__init__([], attributions=attributions)
         self.nvis, self.worldcover, self.elevation, self.clum = nvis, worldcover, elevation, clum
         self.arid_share = arid_share
         self.look = grass.ARID if is_arid(arid_share) else grass.TEMPERATE
         self.notes = tuple(notes)  # what was missing, for grass.json
+
+    @property
+    def attributions(self) -> tuple:
+        """The sources' credits, with each state map's once it has classed a point."""
+        return self._credits + tuple(c for i, (_, c) in enumerate(self.states) if i in self._used)
+
+    @attributions.setter
+    def attributions(self, value) -> None:
+        self._credits = tuple(value)
+
+    def state(self, x: np.ndarray, y: np.ndarray) -> np.ndarray | None:
+        """The state maps' class at each point (`classify`'s `state`), or None without any."""
+        if not self.states:
+            return None
+        out = np.full(len(x), "", dtype=object)
+        for i, (sample, _) in enumerate(self.states):
+            gap = out == ""
+            if not gap.any():
+                break
+            said = sample(x[gap], y[gap])
+            if (said != "").any():
+                out[gap] = said
+                self._used.add(i)
+        return out
 
     def __len__(self) -> int:
         return 1  # never empty: every point has a class
@@ -189,7 +369,8 @@ class RasterGroundMap(grass.GroundMap):
         x, y = xy[:, 0], xy[:, 1]
         wc = self.worldcover(x, y) if self.worldcover is not None else np.zeros(len(xy), dtype=np.int64)
         return classify(self.nvis(x, y), wc, self.elevation(x, y) if self.elevation is not None else None,
-                        self.clum(x, y) if self.clum is not None else None, arid=self.look is grass.ARID)
+                        self.clum(x, y) if self.clum is not None else None, arid=self.look is grass.ARID,
+                        state=self.state(x, y))
 
 
 def region_points(centre_xy: np.ndarray, reach_m: float = REGION_M, step_m: float = REGION_STEP_M) -> np.ndarray:
