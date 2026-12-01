@@ -90,12 +90,13 @@ def built_kerbs(kerbs: kc.Kerbs, s: np.ndarray, ramp_plan: list, rings: list) ->
 
 
 def driveway_crossings(kerbs: kc.Kerbs, found: list, stub_plan: list, driveways: list, s, xy, heading, half_l,
-                       half_r) -> tuple[dict, list]:
+                       half_r, extra=()) -> tuple[dict, list]:
     """The KC vehicular crossings at the driveways' mouths (`kerbs.crossovers`), clear of the side roads' mouths, as
-    the mesh stage draws them: each station's crossover weight per side, and a record of each."""
+    the mesh stage draws them: each station's crossover weight per side, and a record of each. `extra`: more mouths,
+    a council's own driveways (`core.parking.driveways`)."""
     from mapcreator.core import stubs
 
-    drive = jn.mouths(driveways, s, xy, heading, half_l, half_r, band_m=1.0, margin_m=0.0)
+    drive = jn.mouths(driveways, s, xy, heading, half_l, half_r, band_m=1.0, margin_m=0.0) + list(extra)
     clear = None
     if found:
         side_mouths = jn.mouths(found, s, xy, heading, half_l, half_r, stubs=stubs.by_junction(stub_plan),

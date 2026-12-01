@@ -435,7 +435,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 ## Kerbs and footpaths (town roads)
 
-Phase 1 of the kerbs and footpaths research (`docs/ac-format.md`, "Kerbs and footpaths on town roads"): from rules, OSM's `sidewalk` tags and theLIST's cadastral parcels. The councils' own kerb lines (phase 2) are in, and so are phase 3's pram ramps ("Pram ramps" below); its parking bays and parking signs along the kerb are later.
+Phase 1 of the kerbs and footpaths research (`docs/ac-format.md`, "Kerbs and footpaths on town roads"): from rules, OSM's `sidewalk` tags and theLIST's cadastral parcels. The councils' own kerb lines (phase 2) are in, and so are phase 3's pram ramps and Hobart's parking bays, yellow lines and parking signs ("Pram ramps" and "Parking restrictions" below).
 
 - **To check in game** (CSP 0.2.11):
   - **kerb feel at 20, 60 and 100 km/h:** a wheel over the kerb square on and at a shallow angle, on `examples/west_hobart_hill_street.json` and `examples/hobart_cbd_signals.json`. The hidden ramp is 150 mm over 600 mm (`kerbs.RAMP_M`); the roundabout island's 150 mm over 0.3 m gave 0.7 g, so this should be about half. Note the g trace as for the roundabout's (11 Nov). The ramp's length is the knob;

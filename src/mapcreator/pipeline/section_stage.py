@@ -18,6 +18,7 @@ from mapcreator.core import dem_age
 from mapcreator.core import forks as forks_core
 from mapcreator.core import junctions as jn
 from mapcreator.core import kerbs as kerbs_core
+from mapcreator.core import parking as parking_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import profile as pf
 from mapcreator.core import ramps as ramps_core
@@ -43,6 +44,9 @@ RAMPS = "ramps.json"
 # The pram ramps on the kerbed town stretches: on the route's kerb and on the side roads' kerb returns
 # (`core.pram_ramps`; the format is in docs/ac-format.md).
 PRAM_RAMPS = "pram_ramps.json"
+# The parking restrictions along the kerbed stretches: a council's (Road Kerb Use) and OSM's parking bays
+# (`core.parking`; the format is in docs/ac-format.md).
+KERB_USE = "kerb_use.json"
 
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
@@ -163,9 +167,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                     ramps_planned=doc["ramps"] if doc is not None else [])
     # Pram ramps (`core.pram_ramps`), planned once everything that takes the kerb's edge is: the mesh stage cuts them
     # into the kerbs, and the scenery stage keeps trees off them.
+    zones, parking_summary = _kerb_use(work, job, settings, region, c, runs, half_l, half_r, kerbed, found)
     pram_summary = _pram_ramps(work, job, region, c, half_l, half_r, kerbed, found,
                                plan["stubs"] if found else [], doc["ramps"] if doc is not None else [],
-                               ring_plan["roundabouts"] if rings else [])
+                               ring_plan["roundabouts"] if rings else [], parking_core.driveways(zones))
     sources: dict[str, float] = {}
     inherited: dict[str, float] = {}
     for r, run, m in zip(per_run, runs, lengths):
@@ -193,11 +198,76 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"crossing_roads": cross_summary} if cross_summary is not None else {}) | (
         {"ramps": ramp_summary} if ramp_summary is not None else {}) | (
         {"forks": fork_summary} if fork_summary is not None else {}) | {"kerbs": kerb_plan.summary} | (
-        {"pram_ramps": pram_summary} if pram_summary is not None else {})
+        {"pram_ramps": pram_summary} if pram_summary is not None else {}) | (
+        {"parking": parking_summary} if parking_summary is not None else {})
+
+
+def _kerb_use(work: WorkDir, job: Job, settings: Settings, region, c, runs: list[dict], half_l, half_r, kerbed,
+              found: list) -> tuple[list[dict], dict | None]:
+    """The parking restrictions along the kerbed stretches (`core.parking`): a council's, from its kerb restrictions
+    (`providers.councils.kerb_use`, read from the kerb lines' mirror), projected onto the kerb as built, and OSM's
+    parking bays where it gives an orientation. Writes kerb_use.json and credits the council's data; removes a stale
+    one where nothing is kerbed. Without the council's data (no mirror, or one without it) only OSM's, with one quiet
+    line in the log."""
+    import logging
+    from dataclasses import asdict
+
+    log = logging.getLogger(__name__)
+    path = work.stage(STAGE) / KERB_USE
+    if kerbed is None:
+        path.unlink(missing_ok=True)
+        return [], None
+    s = np.asarray(c["s"], float)
+    on = (kerbed.k["L"] > 0.5) | (kerbed.k["R"] > 0.5)
+    source = getattr(region, "kerb_use", None)
+    got, state = None, "none"
+    if source is not None:
+        try:
+            got = source(kerbs_core.stretch_boxes(c["xy"], on), settings)
+            state = "ok" if got is not None else "none"
+        except Exception as e:  # noqa: BLE001 - the restrictions are paint and signs, not the road
+            log.warning("kerb restrictions unavailable (%s: %s); no parking bays or signs from them",
+                        type(e).__name__, e)
+            state = "unavailable"
+        if got is None and state == "none":
+            log.info("parking: no kerb restrictions (no kerb lines mirror, or it holds none); none drawn")
+    council = []
+    if got is not None and len(got):
+        council = parking_core.project(s, c["xy"], c["heading"], half_l, half_r, kerbed.k, got.restrictions)
+    # OSM's bays keep clear of the side roads' mouths, as the road rules keep the kerb clear (ARR r 170).
+    keep = {"L": np.zeros(len(s), bool), "R": np.zeros(len(s), bool)}
+    if found:
+        signalled = {int(st["node"]) for st in route_stage.signals(work, job)}
+        for near, lit in ((parking_core.OSM_JUNCTION_CLEAR_M, False), (parking_core.OSM_SIGNALS_CLEAR_M, True)):
+            js = [j for j in found if (int(j.get("node", -1)) in signalled) == lit]
+            if js:
+                m = jn.masks(jn.mouths(js, s, c["xy"], c["heading"], half_l, half_r, margin_m=near), s)
+                keep = {k: keep[k] | m[k] for k in "LR"}
+    osm = parking_core.osm_zones(s, c["run"], [r["tags"] for r in runs], [bool(r.get("reversed")) for r in runs],
+                                 kerbed.k, council, keep)
+    zones = sorted(council + osm, key=lambda z: (z["side"], z["from_m"]))
+    summary = {"council": state, "council_zones": len(council), "osm_zones": len(osm), **parking_core.summary(zones)}
+    work.write_json(STAGE, KERB_USE, {"version": parking_core.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}",
+                                      "summary": summary, "zones": zones})
+    if council:  # the council's data used: its credit beside the kerb lines' (`_plan_kerbs`)
+        credits_path = work.stage(STAGE) / ATTRIBUTIONS
+        credits = work.read_json(STAGE, ATTRIBUTIONS) if credits_path.exists() else []
+        for a in got.attributions():
+            if asdict(a) not in credits:
+                credits.append(asdict(a))
+        work.write_json(STAGE, ATTRIBUTIONS, credits)
+    return zones, summary
+
+
+def kerb_use(work: WorkDir) -> list[dict]:
+    """The parking zones the section stage found (`core.parking`), as kerb_use.json lists them: none for a section
+    stage run before them, or with nothing kerbed."""
+    path = work.root / STAGE / KERB_USE
+    return work.read_json(STAGE, KERB_USE)["zones"] if path.exists() else []
 
 
 def _pram_ramps(work: WorkDir, job: Job, region, c, half_l, half_r, kerbed, found: list, stub_plan: list,
-                ramp_plan: list, rings: list) -> dict | None:
+                ramp_plan: list, rings: list, council_driveways=()) -> dict | None:
     """Plan the pram ramps (`core.pram_ramps.plan`) on the kerbs as the mesh stage builds them, and write
     pram_ramps.json; or remove a stale one where nothing is kerbed."""
     path = work.stage(STAGE) / PRAM_RAMPS
@@ -207,7 +277,7 @@ def _pram_ramps(work: WorkDir, job: Job, region, c, half_l, half_r, kerbed, foun
     s = np.asarray(c["s"], float)
     built = pram_core.built_kerbs(kerbed, s, ramp_plan, rings)
     x, _ = pram_core.driveway_crossings(built, found, stub_plan, route_stage.driveways(work, job), s, c["xy"],
-                                       c["heading"], half_l, half_r)
+                                       c["heading"], half_l, half_r, council_driveways)
     doc = pram_core.plan(s, c["xy"], c["heading"], half_l, half_r, built, x, found=found, stub_plan=stub_plan,
                          sites=route_stage.signals(work, job), crossings=route_stage.pedestrian_crossings(work, job))
     work.write_json(STAGE, PRAM_RAMPS, {"version": doc.pop("version"), "crs": f"EPSG:{region.epsg}", **doc})

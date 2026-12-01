@@ -33,6 +33,7 @@ from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
 from mapcreator.core import furniture, grass, junctions, mesh, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
+from mapcreator.core import parking as parking_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import signs as signs_core
 from mapcreator.core import crossing_roads, rail_and_paths
@@ -78,6 +79,8 @@ KERBS = "kerbs.json"
 # The regulatory signs and zebra crossings as drawn (`core.signs`): each sign's post, or why it isn't drawn, and each
 # zebra's stripes.
 SIGNS = "signs.json"
+# The parking bays, yellow lines and parking signs as drawn (`core.parking`): each post, or why it isn't drawn.
+PARKING = "parking.json"
 
 log = logging.getLogger(__name__)
 
@@ -243,8 +246,10 @@ def _kerbed(work: WorkDir, job: Job, found, plan, ramp_plan, rings, c, sec) -> _
         return None
     s = np.asarray(c["s"], float)
     kerbs = pram_core.built_kerbs(kerbs, s, ramp_plan, rings)
+    # The driveways OSM maps, and in Hobart the council's own (Q10; `core.parking.driveways`).
+    council = parking_core.driveways(section_stage.kerb_use(work))
     x, records = pram_core.driveway_crossings(kerbs, found, plan, route_stage.driveways(work, job), s, c["xy"],
-                                              c["heading"], sec["half_left"], sec["half_right"])
+                                              c["heading"], sec["half_left"], sec["half_right"], council)
     # The pram ramps on the route's kerb (`core.pram_ramps`), as planned on these same kerbs and crossings; any that
     # meets a crossing after all is left out.
     pram = section_stage.pram_ramps(work, job)
@@ -489,6 +494,46 @@ def _area(meshes) -> float:
         a, b = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
         total += float(np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2)
     return total
+
+
+def _parking(work: WorkDir, c, sec, frame: LocalFrame, rb, runs: list[dict], kerb: _Kerbed | None, found, plan,
+             post_mouths: dict | None, posts: list) -> parking_core.Built:
+    """The parking bays, yellow lines and parking signs along the kerbs (`core.parking`), from the section stage's zones:
+    the paint on the road and channel of the ribbon as built, clear of driveways' crossings, pram ramps and side
+    roads' mouths; the posts on the footpath, clear of those and of `post_mouths` (where the signals' posts keep out),
+    and of `posts` already standing ((e, n) each)."""
+    zones = section_stage.kerb_use(work)
+    if kerb is None or not zones:
+        return parking_core.Built([], None, {})
+    s = np.asarray(c["s"], float)
+    oneway = np.array([kerbs_core._oneway(r["tags"]) for r in runs], bool)[np.asarray(c["run"], int)]
+
+    def flow_of(side):
+        return lambda st: 1 if side == "L" or oneway[int(np.clip(np.searchsorted(s, st), 0, len(s) - 1))] else -1
+
+    flow = {side: flow_of(side) for side in "LR"}
+    tight = junctions.masks(junctions.mouths(found, s, c["xy"], c["heading"], sec["half_left"], sec["half_right"],
+                                             stubs=stubs.by_junction(plan), margin_m=0.0), s) if found else None
+    paint_blocked = {}
+    for side in "LR":
+        blocked = (kerb.x[side] > 0) | (kerb.p[side] > 0) | (kerb.kerbs.k[side] < 0.99)
+        if tight is not None:
+            blocked |= tight[side]
+        paint_blocked[side] = blocked
+    post_blocked = {side: paint_blocked[side] | (post_mouths[side] if post_mouths is not None else False)
+                    for side in "LR"}
+    post_plan = parking_core.post_plan(zones, flow)
+    b = parking_core.builder(parking_core.panel_keys(post_plan))
+    painted = parking_core.paint(b, zones, rb, s, kerb.kerbs.k, paint_blocked)
+    road = signals._Road(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"], sec["half_right"],
+                         sec["slope_left"], sec["slope_right"], kerb.kerbs)
+    signed = parking_core.signs(b, post_plan, road, flow, post_blocked, posts)
+    stats = {"zones": len(zones), "bays": painted.bays, "bay_zones": painted.bay_zones,
+             "yellow_m": round(painted.yellow_m, 1), "bay_lines_m": round(painted.lines_m, 1), "posts": signed.posts,
+             "panels": signed.panels, "posts_left_out": signed.left_out}
+    out = parking_core.meshes(b, frame)
+    stats["vertices"] = int(sum(len(m.positions) for m in out))
+    return parking_core.Built(out, b.tex, stats, signed.records)
 
 
 def frame_for(xy: np.ndarray, z: np.ndarray) -> LocalFrame:
@@ -743,6 +788,16 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if sgn.atlas is not None:
         textures[signs_core.TEXTURE] = str(out / f"{signs_core.TEXTURE}.png")
         sgn.atlas.image.save(textures[signs_core.TEXTURE])
+    # Parking bays, yellow lines and parking signs (`core.parking`), on the road as built and on the footpaths, clear of
+    # every post standing.
+    standing = [(e, n) for e, n, _ in sig.posts] + [(r["e"], r["n"]) for r in sgn.records if "e" in r]
+    park = _parking(work, c, sec, frame, rb, runs, kerb, found, plan, post_mouths, standing)
+    meshes += park.meshes
+    (out / PARKING).unlink(missing_ok=True)
+    if park.meshes:
+        work.write_json(STAGE, PARKING, {"version": parking_core.FORMAT_VERSION, **park.stats, "drawn": park.records})
+        textures[parking_core.TEXTURE] = str(out / f"{parking_core.TEXTURE}.png")
+        park.atlas.image.save(textures[parking_core.TEXTURE])
     meshes += roadside.end_walls(c["s"], c["xy"], c["z"], c["heading"], dem.sample, frame)
     # Railways and paths crossing the route (`core.rail_and_paths`), on the ground and road built above.
     lines_built = _rail_and_paths(work, c, sec, frame, dem, meshes, rb, built, crossed.get("built"),
@@ -829,6 +884,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             **{name: Material(name, signs_core.TEXTURE, properties=signs_core.KN5_PROPERTIES[name],
                               night_diffuse=signs_core.NIGHT_DIFFUSE.get(name))
                for name in sorted({m.material for m in sgn.meshes if m.renderable})},
+            # The parking signs' and paint (`core.parking`): the faces brighter at night, no specular.
+            **{name: Material(name, parking_core.TEXTURE, properties=parking_core.KN5_PROPERTIES[name],
+                              night_diffuse=parking_core.NIGHT_DIFFUSE.get(name))
+               for name in sorted({m.material for m in park.meshes if m.renderable})},
             # The closures' (closure, closure_retro) and the police cars' (with their own KN5 and night values).
             **(closed.materials if closed is not None else {}),
         },
@@ -874,4 +933,5 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"driveways": driveway_stats} if driveway_stats is not None else {}) | (
         {"crossing_roads": cross_stats} if cross_stats is not None else {}) | (
         {"rail_and_paths": lines_built.stats} if lines_built.records else {}) | (
-        {"bridges": decks.stats} if decks else {}) | ({"kerbs": kerb_stats} if kerb_stats is not None else {})
+        {"bridges": decks.stats} if decks else {}) | ({"kerbs": kerb_stats} if kerb_stats is not None else {}) | (
+        {"parking": park.stats} if park.stats else {})

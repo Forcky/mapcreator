@@ -62,6 +62,10 @@ class Region:
     # in the nature strips and footpaths beside that council's own kerbs (`core.street_trees`). The callable returns
     # None without a mirror, or with one that has no trees.
     street_trees: Callable[[list, Settings], object] | None = None
+    # A council's kerb restrictions for a list of bboxes (`providers.councils.kerb_use.KerbUse`), or None: the parking
+    # bays, yellow lines and parking signs along its kerbs, and its driveways (`core.parking`). The callable returns
+    # None without a mirror, or with one that has none.
+    kerb_use: Callable[[list, Settings], object] | None = None
     # A vegetation map for the corridor (`core.species.VegetationMap`, `SvtmMap` or `NvisMap`), by centreline and
     # reach; the callable may return None (no mirror configured). A map names the sources it used
     # (`attributions`); the region's is credited for one that doesn't.
@@ -157,6 +161,27 @@ def _tas_street_trees(boxes, settings: Settings):
     return out
 
 
+def _tas_kerb_use(boxes, settings: Settings):
+    """The City of Hobart's Road Kerb Use in the boxes, from the kerb lines' mirror (`kerb_lines`; or, in development,
+    `live` from ArcGIS Online); None where it's not set, or the mirror has none. A restriction in two boxes is one."""
+    if not settings.kerb_lines:
+        return None
+    from mapcreator.providers.councils import kerb_use as ku
+
+    out, seen = ku.KerbUse(), set()
+    for box in boxes:
+        got = (ku.live(box, settings.cache_dir, settings.user_agent) if settings.kerb_lines == "live"
+               else ku.read(settings.kerb_lines, box))
+        if got is None:
+            return None
+        for r in got.restrictions:
+            if r.id not in seen:
+                seen.add(r.id)
+                out.restrictions.append(r)
+        out.sources |= got.sources
+    return out
+
+
 def _tas_vegetation(centre_xy, reach_m: float, settings: Settings):
     from mapcreator.core.species import VegetationMap
     from mapcreator.providers.tas_list.tasveg import communities
@@ -211,6 +236,7 @@ TASMANIA = Region(
     parcels_attribution=_tas_parcels_attribution(),
     kerb_lines=_tas_kerb_lines,
     street_trees=_tas_street_trees,
+    kerb_use=_tas_kerb_use,
     vegetation=_tas_vegetation,
     vegetation_attribution=_tas_vegetation_attribution(),
     grass=_tas_grass,
