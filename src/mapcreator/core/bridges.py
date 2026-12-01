@@ -49,7 +49,10 @@ height over the DEM's ground under the centreline, `z - z_raw` (none over the se
 - **Under the deck** the ground is kept at least CLEAR_M below the underside (`ground`, as `water.lowered` lowers it
   under water), over the deck's plan and GUARD_M beyond. On coarse ground it's first carved to the assumed gap under
   the open span, rising at BATTER from GUARD_M beyond the fascias to meet the DEM (`carved`). Points under the deck and along its edges join the terrain
-  (`edges`), so its triangles follow the ground there, never a long one from an abutment's foot to the other's.
+  (`edges`), so its triangles follow the ground there, never a long one from an abutment's foot to the other's. They
+  start GROUND_END_M past each abutment, so the ground rising to an abutment's outer corner, at the deck's level,
+  stays within the deck's first metre. A road drawn under the deck (`core.crossing_roads`) stands its skirt on the
+  ground kept clear there too (`Decks.capped`).
 - **Batters** (`ground`, and the ribbon's skirt): on untagged fills (`filled` in `centreline.npz`, less bridges,
   tunnels and the humps under crossing roads), padded by BATTER_PAD_M, and on bridges' closed stretches and their
   approaches, padded by BATTER_APPROACH_M, the ground beside the road is at least `verge - BATTER x distance` past
@@ -110,7 +113,7 @@ GUARD_M = 0.5  # and so does the ground this far beyond its fascia
 ABUT_SET_M = 0.1  # an abutment's foot is this far into the span from its row
 GROUND_STEP_M = 2.0  # points under an open deck: every this many metres along it
 GROUND_ACROSS_M = 4.0  # and at most this far apart across it
-GROUND_END_M = 2.0  # starting this far from each abutment (the terrain's lattice keeps 2.5 m from the footprint)
+GROUND_END_M = 1.0  # starting this far from each abutment (the terrain's lattice keeps 2.5 m from the footprint)
 UNDER_CLEAR_OF_M = 1.5  # and this far from any other piece of ground under the deck (a road crossing under it)
 COLLIDER = (-0.3, 1.0)  # the parapet's collider, below and above the kerb (as `roadside.COLLIDER`)
 REFLECTOR_SPACING_M = 18.0  # a reflector on each parapet every this many metres (12-24 m, the research's 4a)
@@ -583,6 +586,16 @@ class Decks:
             return raised
         xy = np.asarray(self.c["xy"], float)
         return under_decks(raised, [(sp.zone, xy[sp.a:sp.b + 1], sp.cap) for sp in self.spans], inside=sample)
+
+    def capped(self, sample):
+        """`sample` kept CLEAR_M under each open deck's underside, and nothing else: the ground a road crossing under
+        the route stands its skirt on (`core.crossing_roads`). With ground classes that skirt is folded into the
+        terrain, and from the DEM alone it could stand under the deck's edge within CLEAR_M of its underside, or over
+        it, where the terrain round it is kept clear."""
+        if not self.spans:
+            return sample
+        xy = np.asarray(self.c["xy"], float)
+        return under_decks(sample, [(sp.zone, xy[sp.a:sp.b + 1], sp.cap) for sp in self.spans])
 
     def footprint_points(self, fp: mesh.Footprint | None, ground) -> mesh.Footprint | None:
         """`fp` with the abutments' feet and the points under each open deck (`edges`), their heights from `ground`

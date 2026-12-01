@@ -303,7 +303,9 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         # Roads crossing the route (`core.crossing_roads`): each its own ribbon, clear of the ground taken already.
         taken = mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra)[1]
         others = np.vstack([main_xy] + [stubs._centre(st) for st in plan])
-        cross_built = crossing_roads.build(crossing, taken, frame, dem.sample, skirt=gmap is None, others_xy=others)
+        # A road under an open deck stands its skirt on the ground kept clear under the deck (`bridges.Decks.capped`).
+        cross_ground = decks.capped(dem.sample) if decks else dem.sample
+        cross_built = crossing_roads.build(crossing, taken, frame, cross_ground, skirt=gmap is None, others_xy=others)
         extra = crossing_roads.footprint(extra, cross_built, len(c["s"]))
         if crossed is not None:
             crossed["built"] = cross_built
