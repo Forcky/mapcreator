@@ -240,3 +240,22 @@ def test_station_masks_keep_posts_off_the_route_s_ramps():
     assert m["L"][197:204].all() and not m["L"][195] and not m["L"][205]
     assert pram_ramps.station_masks({"route": []}, s) is None
     assert pram_ramps.summary(doc)["by_source"] == {"crossing": 2}
+
+
+def test_a_crossing_at_a_kerbed_side_road_s_corner_is_its_return_s_ramp():
+    from tests.test_stubs import flat, junction, road
+
+    c, sec = road()
+    j = {**junction(300.0, 90.0), "flare_radius_m": kerbs.RETURN_M, "node": 0}
+    st = stubs.plan([j], c, sec, flat())["stubs"][0]
+    st["kerb"] = True
+    n = len(c["s"])
+    k = np.ones(n)
+    kb = kerbs.Kerbs({"L": k, "R": k}, {"L": np.full(n, 2.5), "R": np.full(n, 2.5)},
+                     {"L": np.full(n, 2.5), "R": np.full(n, 2.5)}, {"L": np.zeros(n, bool), "R": np.zeros(n, bool)})
+    doc = pram_ramps.plan(c["s"], c["xy"], c["heading"], sec["half_left"], sec["half_right"], kb,
+                          {"L": np.zeros(n), "R": np.zeros(n)}, found=[j], stub_plan=[st],
+                          crossings=[{"node": 7, "xy": [297.0, 0.0], "at_m": 297.0}])
+    assert [(r["side"], r["ref"]) for r in doc["served_by_returns"]] == [("L", 7)]
+    assert [(r["side"], r["ref"]) for r in doc["route"]] == [("R", 7)]  # the far side has full kerb
+    assert not doc["skipped"]

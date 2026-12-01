@@ -279,10 +279,11 @@ def return_centre(pts: np.ndarray) -> float | None:
 
 def return_paved(d: np.ndarray, c: int, paved_main: float) -> np.ndarray:
     """The footpath carried round a return to its ramp (Q9): the route's footpath width from where the return leaves
-    the route's kerb to a wing past the ramp, then gone over a metre; nothing at the stub's end."""
+    the route's kerb to a metre past the ramp's wing, then none (ending across one quad, never a few millimetres
+    wide, which would leave a sliver between it and the grass behind); nothing at the stub's end."""
     d = np.asarray(d, float)
     lo, hi = kc.pram_span(d, c)
-    out = paved_main * np.clip(1.0 - (d - hi), 0.0, 1.0)
+    out = np.where(d <= hi + 1.0, float(paved_main), 0.0)
     out[-1] = 0.0
     return out
 
