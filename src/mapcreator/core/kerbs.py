@@ -4,7 +4,7 @@ The kerbs and footpaths research (24 Nov 2026; every question answered "as propo
 town roads against the councils' own kerb lines. This module draws what it proposed for phase 1, and takes phase 2's
 data where it's mirrored: the councils' kerb lines (`council_sides`) set where a kerb stands, and the City of Hobart's
 street trees stand beside its own kerbs (`core.street_trees`). Phase 3's pram ramps are cut into the kerb here
-(`core.pram_ramps` says where); its parking bays and parking signs are later.
+(`core.pram_ramps` says where); its parking bays, yellow lines and parking signs stand along it (`core.parking`).
 
 **A kerb is its own feature.** The road's centreline, profile, tags and routing stay OpenStreetMap's alone; a kerb and
 its footpath are drawn beside the road, like the buildings, and only set where the road's edge is drawn. Nothing here
