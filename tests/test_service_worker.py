@@ -350,7 +350,8 @@ def test_the_builds_log_records_come_out_at_the_workers_levels(env, caplog):
 
 def test_the_build_process_gets_the_workers_environment_and_settings(env, tmp_path, monkeypatch):
     values = {"MAPCREATOR_SOURCE_URL": "https://example.org/mapcreator", "MAPCREATOR_NVIS": "/mirror/nvis.tif",
-              "MAPCREATOR_SVTM": "/mirror/svtm.tif", "MAPCREATOR_CLUM": "/mirror/clum.tif"}
+              "MAPCREATOR_SVTM": "/mirror/svtm.tif", "MAPCREATOR_CLUM": "/mirror/clum.tif",
+              "MAPCREATOR_EVC": "/mirror/evc.tif"}
     for k, v in values.items():
         monkeypatch.setenv(k, v)
     submit(env)
@@ -359,7 +360,8 @@ def test_the_build_process_gets_the_workers_environment_and_settings(env, tmp_pa
     [seen] = records(record)
     assert seen["env"] == values
     assert seen["settings"] == {"source_url": "https://example.org/mapcreator", "nvis_source": "/mirror/nvis.tif",
-                                "svtm_source": "/mirror/svtm.tif", "clum_source": "/mirror/clum.tif"}
+                                "svtm_source": "/mirror/svtm.tif", "clum_source": "/mirror/clum.tif",
+                                "evc_source": "/mirror/evc.tif"}
 
 
 def test_an_older_web_app_that_refuses_failure_codes_still_gets_the_failure():

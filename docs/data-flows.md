@@ -44,7 +44,7 @@ Two machines, in production:
 
 The web app never connects to the worker, and holds no storage key. Its own outbound traffic is flow 5 only (and flow 6 inside its private network). The worker's job never contains a URL or a path, so flows 8 and 9 go only where the worker's own configuration says.
 
-Operator flows, outside any job: downloading the OSM extract and building the index (`Dockerfile.index`), mirroring the DEM and canopy (`scripts/mirror.py`), ABARES' land use (`scripts/mirror_clum.py`: one 158 MB zip from `www.agriculture.gov.au`, once, into a COG; NVIS 7.0 and NSW's SVTM are one-off conversions the same way) and the councils' kerb lines and the City of Hobart's street trees (`scripts/mirror_kerb_lines.py`: the City of Hobart's Road Formation and TreesWithAssetID from ArcGIS Online, `services1.arcgis.com`, and Glenorchy's kerbs from `maps.gcc.tas.gov.au`, into one SQLite file, monthly), importing the router graph from the same extract. The worker reads the kerb lines' mirror (street trees included) and never asks either council's server: ArcGIS Online's host serves every one of its customers, so it stays off the worker's allowlist.
+Operator flows, outside any job: downloading the OSM extract and building the index (`Dockerfile.index`), mirroring the DEM and canopy (`scripts/mirror.py`), ABARES' land use (`scripts/mirror_clum.py`: one 158 MB zip from `www.agriculture.gov.au`, once, into a COG; NVIS 7.0 and NSW's SVTM are one-off conversions the same way), Victoria's EVCs (`scripts/mirror_evc.py`: the open WFS at `opendata.maps.vic.gov.au`, paged 5,000 polygons a request, once, burnt into a 10 m COG) and the councils' kerb lines and the City of Hobart's street trees (`scripts/mirror_kerb_lines.py`: the City of Hobart's Road Formation and TreesWithAssetID from ArcGIS Online, `services1.arcgis.com`, and Glenorchy's kerbs from `maps.gcc.tas.gov.au`, into one SQLite file, monthly), importing the router graph from the same extract. The worker reads the kerb lines' mirror (street trees included) and never asks either council's server: ArcGIS Online's host serves every one of its customers, so it stays off the worker's allowlist.
 
 ## A job, end to end
 
@@ -94,7 +94,7 @@ The region (`regions/`) decides the CRS and the providers. Tasmania uses theLIST
 | worker, temporary folder | the work folders of the job being built | deleted when the job ends, success or not |
 | worker, cache (`MAPCREATOR_CACHE_DIR`) | downloaded DEM and land-cover tiles, compressed textures, Overpass answers in development | until cleared; holds open data only |
 | worker, logs | stage timings and tracebacks | the container's log rotation |
-| worker host, mirrors | OSM index, DEM, canopy model, NVIS, SVTM, CLUM, the councils' kerb lines | replaced by the operator (refresh monthly) |
+| worker host, mirrors | OSM index, DEM, canopy model, NVIS, SVTM, CLUM, Victoria's EVCs, the councils' kerb lines | replaced by the operator (refresh monthly) |
 
 No account, email address or name is collected. The track name the user types becomes part of the track id and the AC folder name.
 
@@ -134,7 +134,8 @@ Pipeline settings (`config.py`), from the environment or `config.local.toml`:
 | `MAPCREATOR_OSM_INDEX` | the local OSM index; without it, roads come from Overpass (development only) and the national fallback has no buildings |
 | `MAPCREATOR_TAS_DEM` | the Tasmanian 2 m DEM: a local mirror path, or the cloud-optimised GeoTIFF's URL |
 | `MAPCREATOR_TAS_CHM` | the Tasmanian canopy height model; without it, trees come from WorldCover |
-| `MAPCREATOR_NVIS`, `MAPCREATOR_SVTM` | NVIS 7.0's and NSW's vegetation mirrors: outside Tasmania they type the made-up trees, and NVIS gives the ground classes for the grass; without NVIS the terrain is one material |
+| `MAPCREATOR_NVIS`, `MAPCREATOR_SVTM` | NVIS 7.0's and NSW's vegetation mirrors: outside Tasmania they type the made-up trees and give the ground classes for the grass (the SVTM in NSW, NVIS elsewhere); without NVIS the terrain is one material |
+| `MAPCREATOR_EVC` | Victoria's EVC mirror (`scripts/mirror_evc.py`): with NVIS, the ground classes in Victoria, alpine and heath among them; without it NVIS gives them there, with a warning |
 | `MAPCREATOR_CLUM` | ABARES' land use mirror (`scripts/mirror_clum.py`): with NVIS, cropping, pasture and towns in the mainland's ground classes; without it they come from NVIS and WorldCover alone, with a warning |
 | `MAPCREATOR_META_CANOPY` | `0` turns off the Meta/WRI canopy mask on WorldCover trees (on by default) |
 | `MAPCREATOR_CACHE_DIR`, `MAPCREATOR_WORK_DIR` | tile cache, and where the CLI writes work folders (the worker uses a temporary folder per job) |

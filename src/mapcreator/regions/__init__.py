@@ -9,7 +9,8 @@ Regions are checked in order, best data first:
   the whole road (the populated coast, the Murray-Darling and towns), else GA's ~30 m DEM-S,
   ESA WorldCover trees typed by NSW's State Vegetation Type Map in NSW and NVIS 7.0's
   vegetation subgroups elsewhere when their mirrors are configured, ground classes for the grass
-  from NVIS, ABARES' land use and WorldCover when the NVIS mirror is (`core.landcover`), and OSM
+  from NVIS, ABARES' land use and WorldCover when the NVIS mirror is (`core.landcover`), with
+  NSW's SVTM and Victoria's EVCs ahead of NVIS in their states when those are mirrored, and OSM
   building footprints and power lines when a local OSM index is configured (none without one).
   That region works in the MGA zone of the
   route's mean longitude, so a route may cross a zone boundary (the Great
@@ -298,6 +299,13 @@ def _mainland_grass(epsg: int) -> Callable:
         else:
             log.warning("no CLUM mirror configured (clum_source); ground classes from NVIS and WorldCover only")
             notes.append("CLUM not configured")
+        states = []  # each (sampler, credit): credited once it has classed a point (`RasterGroundMap.attributions`)
+        for state in _STATE_GROUND:
+            sampler, credit, note = state(centre_xy, reach_m, settings, epsg)
+            if sampler is not None:
+                states.append((sampler, credit))
+            if note:
+                notes.append(note)
         cover = None
         try:
             from mapcreator.providers.esa.worldcover import LAND_COVER, WorldCover
@@ -310,10 +318,83 @@ def _mainland_grass(epsg: int) -> Callable:
             cover, notes = None, notes + ["WorldCover unavailable"]
         return landcover.RasterGroundMap(
             source.subgroups, worldcover=cover.classes if cover is not None else None, elevation=elevation,
-            clum=clum.codes if clum is not None else None, arid_share=share, attributions=tuple(credits),
-            notes=tuple(notes))
+            clum=clum.codes if clum is not None else None, states=tuple(states), arid_share=share,
+            attributions=tuple(credits), notes=tuple(notes))
 
     return ground
+
+
+def _may_be_in(centre_xy, epsg: int, area: str) -> bool:
+    """Whether the centreline may be in a state (`regions.states`, a coarse outline by name)."""
+    import numpy as np
+    from pyproj import Transformer
+
+    from mapcreator.providers.base import LONLAT_CRS
+    from mapcreator.regions import states
+
+    lon, lat = Transformer.from_crs(epsg, LONLAT_CRS, always_xy=True).transform(
+        *np.asarray(centre_xy, float).reshape(-1, 2).T)
+    return states.may_be_in(getattr(states, area), lon, lat)
+
+
+def _state_ground(name: str, setting: str, load: Callable, area: str) -> Callable:
+    """One state map's ground classes over a corridor (`landcover.state_classes`), as (sampler, credit, note):
+    the sampler None where the corridor is outside the map or the map has nothing there; without the mirror, or
+    if it can't be read, a warning and a note (for grass.json) when the road may be in that state (`area`, an
+    outline in `regions.states`), and NVIS classes the ground there."""
+
+    def state(centre_xy, reach_m: float, settings: Settings, epsg: int):
+        import logging
+
+        log = logging.getLogger(__name__)
+        source = getattr(settings, setting, "")
+        if not source:
+            if _may_be_in(centre_xy, epsg, area):
+                log.warning("no %s mirror configured (%s); ground classes there from NVIS", name, setting)
+                return None, None, f"{name} not configured"
+            return None, None, ""
+        try:
+            sampler, credit = load(source, centre_xy, reach_m, epsg)
+        except Exception as e:  # noqa: BLE001 - the state map refines the classes; NVIS still gives them
+            log.warning("%s unavailable (%s: %s); ground classes there from NVIS", name, type(e).__name__, e)
+            return None, None, f"{name} unavailable"
+        return sampler, credit, ""
+
+    return state
+
+
+def _svtm_ground(source: str, centre_xy, reach_m: float, epsg: int):
+    """NSW's SVTM: each PCT's class by its formation and vegetation class; None outside NSW."""
+    from mapcreator.core import landcover
+    from mapcreator.providers.nsw import svtm
+
+    pcts = svtm.Svtm(source, epsg)
+    pcts.load_corridor(centre_xy, reach_m)
+    if not any((b != svtm.NO_DATA).any() for b in pcts.blocks.values()):
+        return None, None  # none of it is in NSW
+    classes = {n: landcover.svtm_class(p.formation, p.veg_class) for n, p in pcts.table.items()}
+    classes[svtm.NOT_NATIVE] = landcover.CLEARED
+    return landcover.state_classes(pcts.pcts, classes, no_data=svtm.NO_DATA), svtm.ATTRIBUTION
+
+
+def _evc_ground(source: str, centre_xy, reach_m: float, epsg: int):
+    """Victoria's EVCs: each EVC's class by its number and group; None where the corridor has none."""
+    from mapcreator.core import landcover
+    from mapcreator.providers.vic import evc
+
+    evcs = evc.Evcs(source, epsg)
+    evcs.load_corridor(centre_xy, reach_m)
+    if not any((b != evc.NO_DATA).any() for b in evcs.blocks.values()):
+        return None, None  # outside Victoria, or no native vegetation near the road
+    classes = {n: landcover.evc_class(e.name, e.group) for n, e in evcs.table.items()}
+    return landcover.state_classes(evcs.evcs, classes, no_data=evc.NO_DATA), evc.ATTRIBUTION
+
+
+# The state maps finer than NVIS for the ground classes (MAINLAND_GRASS phase 2), in the order they're asked.
+_STATE_GROUND = (
+    _state_ground("SVTM", "svtm_source", _svtm_ground, "NSW"),
+    _state_ground("EVC", "evc_source", _evc_ground, "VICTORIA"),
+)
 
 
 def _nvis_attribution() -> Attribution:
