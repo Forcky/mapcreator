@@ -303,6 +303,40 @@ def test_each_abutment_s_face_shares_the_road_s_row_and_the_terrain_s_foot():
     assert not len(holes), holes[:5]
 
 
+def test_the_ground_under_the_deck_starts_within_the_checks_first_metre_of_each_abutment():
+    # An abutment's outer corners are at the deck's level; with the first points under the deck 2 m in, a terrain
+    # triangle from a corner reached in past the checks' first metre within 0.45 m of the underside, and the deck was
+    # built on the ground (Wanneroo Road over the Mitchell Freeway's ramps, 1 Dec 2026).
+    c, sec, plan, decks, rb, meshes, deck_meshes, stats = built()
+    (sp,) = decks.spans
+    pts = decks._under(rb, sp)
+    rows = decks._nearest_rows(sp, pts)
+    s = c["s"]
+    assert s[rows.min()] - s[sp.a] <= bridges.GROUND_END_M <= 1.0
+    assert s[sp.b] - s[rows.max()] <= bridges.GROUND_END_M
+    # Every edge row of the deck's check (the deck less its first and last metre) has ground points under it.
+    assert {sp.a + 1, sp.b - 1} <= set(rows.tolist())
+
+
+def test_a_road_under_an_open_deck_stands_its_skirt_on_the_ground_kept_clear_under_it():
+    # Reid Highway under Wanneroo Road (1 Dec 2026): from the DEM alone, its skirt (folded into the terrain with ground
+    # classes) stood under the deck's edge above the underside, where the terrain round it was kept clear.
+    c, sec, plan, decks, rb, meshes, deck_meshes, stats = built()
+    (sp,) = decks.spans
+    high = lambda x, y: np.full(np.shape(x), DECK + 1.0)  # noqa: E731 - ground at the deck's level everywhere
+    capped = decks.capped(high)
+    xy = c["xy"]
+    mid = (sp.a + sp.b) // 2
+    under = np.array([xy[mid] + [0.0, HALF + 0.5], xy[mid] - [0.0, HALF + 0.5], xy[sp.a + 2]])
+    assert (capped(under[:, 0], under[:, 1]) <= sp.cap.max() + 1e-9).all()
+    away = np.array([[xy[sp.a - 20, 0], 0.0], [xy[mid, 0], 30.0]])
+    assert capped(away[:, 0], away[:, 1]) == pytest.approx(DECK + 1.0)  # beyond the deck, the ground as it is
+    # Not raised by the batters, and without an open deck, the sampler itself.
+    assert decks.capped(gully())(np.array([150.0]), np.array([0.0])) == pytest.approx(gully()(150.0, 0.0))
+    shallow = bridges.Decks(bridges.plan(road(gully(depth=1.0))[0]), *road(gully(depth=1.0)))
+    assert shallow.capped(high) is high
+
+
 def test_the_parapets_colliders_stand_flush_with_their_faces_with_no_gap_and_no_wall_above():
     c, sec, plan, decks, rb, meshes, deck_meshes, stats = built()
     walls = [m for m in deck_meshes if m.name.startswith(bridges.COLLIDER_PREFIX)]
