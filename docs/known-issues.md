@@ -494,6 +494,19 @@ Phase 1 of the kerbs and footpaths research (`docs/ac-format.md`, "Kerbs and foo
 - **Not on:** roundabouts (their own kerbs, a later look), slip ramps and forks, bridges (their kerb strip), tunnels, unsealed roads, motorways and fast trunk roads.
 - **The rest of the road stays as it was.** On Grasstree Hill only Risdon Vale's edge is kerbed (1.06-1.35 km), on Brinktop Road Richmond's streets (0-1.2 km), on the Esperance coast road Dover's: the AI line moves only on those stretches. The terrain's triangulation is one Delaunay over the whole corridor, so a few hundred terrain vertices far from a town can differ (diagonals of the lattice's squares, where four points are on a circle); the ground's shape doesn't.
 
+### Pram ramps (phase 3a)
+
+TSD-R18 type A ramps with yellow warning TGSIs (`docs/ac-format.md`, "Pram ramps"), at the route's mapped crossings, the signals' crosswalks across it and every kerbed side road's returns.
+- **To check in game** (needs the gaming PC):
+  - **a wheel over a ramp** square on and at a shallow angle at 30 and 60 km/h, against one over the plain kerb beside it (the g trace, as for the kerbs): the ramp's foot is its own physics, 150 mm over 1.5 m (1 in 10), so it should be gentler than the kerb's hidden 1 in 4. The wings are the hidden ramp, lower and longer;
+  - **the look by day and night**, at Macquarie and Elizabeth Streets on `examples/hobart_cbd_signals.json`: the face dropping flush with the channel, the 45-degree wings, the TGSIs' yellow (a look, Q8: any colour with 30% luminance contrast complies), and the footpath carried round each return to its ramp;
+  - **frame rate** at the same probe point against main: on the CBD route the ramps add 26 meshes (12 of them TGSIs) and about 800 KN5 vertices net (the foot replaces the hidden ramp's quads under it).
+- **Where they go is an estimate.** A crossing at a CBD corner is drawn by its return's ramp, not on the route's kerb where the node is (`served_by_returns`: 27 on the CBD route); a crossing node a ramp can't be fitted near (a driveway's crossing, another ramp, a mouth with no kerbed stub) is left out (`skipped`: 10 sides on the CBD route, 6 on Glenorchy's Main Road). The ramps' own places from Hobart's Top of Kerb notches are later.
+- **The foot is drawn to whole rows,** a metre apart along the route, so it's 2 m wide there rather than TSD-R18's 1.5 m (a return's points are closer: 1.5-1.8 m).
+- **Every kerbed side road gets ramps on both returns** (Q9's rule), whether or not a crossing is mapped; a return too short for a ramp and its wings (a skewed corner) gets none.
+- **Directional TGSIs** (from the building line to the ramp) aren't drawn: nobody sees them from a car.
+- **On the examples** (main against this, the councils' kerb lines mirrored, 2 Dec 2026), ramps on the route's kerb and on returns, the TGSIs' area, KN5 vertices and the zip: `hobart_cbd_signals` 39 and 42, 86 m², 262,556 to 263,335, 14.77 to 14.82 MB; `west_hobart_hill_street` 0 and 12, 10 m², 244,822 to 244,954, 9.73 to 9.75 MB; `sandy_bay_york_street` 4 and 6, 10 m²; `sandy_bay_road_divided` 10 and 10, 22 m²; `glenorchy_main_road` 16 and 24, 42 m²; `bellerive_york_street` 4 and 16, 20 m²; `brinktop_road` (Richmond) 0 and 18, 20 m²; `grasstree_hill` (Risdon Vale) 0 and 4, 4 m². The racing lines (`fast_lane.ai`) are byte for byte main's on every one; every build validates with the same checks and warnings as main, and no collider is dropped. Build time and peak memory are within the runs' noise (CBD 55.2 to 55.8 s, 386 to 392 MB).
+
 ## Roadside furniture
 
 - **To check in game:**
