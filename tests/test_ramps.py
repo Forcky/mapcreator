@@ -578,6 +578,9 @@ def test_a_ramp_that_cant_be_built_is_listed_not_raised():
     b = ramps.build(broken, rb, c["s"], FRAME, flat(), skirt=True, others=c["xy"])
     assert ramps.RAMP_ID_BASE in b.failed and b.meshes == [] and not b.cut["L"].any()
     assert ramps.faults_of({}, b) == {ramps.RAMP_ID_BASE: ["not_built"]}
+    # The checks find nothing drawn and no seam where nothing is: it's not built, and that's all it says.
+    found = {"ramp:200000": ["not_drawn", "seam"], "ramp:200000:island": []}
+    assert ramps.faults_of(found, b) == {ramps.RAMP_ID_BASE: ["not_built"]}
 
 
 # -- checks, closures, masks and gates ----------------------------------------------------------------------------------

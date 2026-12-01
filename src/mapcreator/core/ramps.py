@@ -25,7 +25,8 @@ or `two_way`. `select` picks the ways: links only. A shallow fork of any other c
   the paved area between the road's edge and the ramp's outer edge, so the road widens by the ramp's lane;
 - **the gore**, from the split to the nose, where the ramp's inner edge is NOSE_W_M beyond the road's edge: paved,
   and painted where the road is marked (below);
-- **the nose island**, from the nose to where the gap is ISLAND_END_W_M: mown grass between the two roads' verges,
+- **the nose island**, from the nose to where the gap is ISLAND_END_W_M (or on, until the road's skirt clears the
+  ramp's verge, `_far_end`): mown grass between the two roads' verges,
   falling from the roads' level at the nose to the ground at its far end;
 - **the ramp stub**, the ramp's own ribbon from the nose for STUB_M.
 The taper and the gore are one throat, triangulated over the road's own edge vertices, the ramp stub's first row and
@@ -103,6 +104,7 @@ MAX_BLEND_GRADE = stubs.MAX_BLEND_GRADE
 DEM_SMOOTH_M = stubs.DEM_SMOOTH_M
 MIN_RIBBON_M = stubs.MIN_RIBBON_M  # a ramp with less than this of its own ribbon past the island isn't drawn
 LEAD_M = 20.0  # ramps.json keeps the ramp's rows from this far before the nose
+FAR_END_MAX_M = 15.0  # the nose island runs on along the road at most this far for the road's skirt to clear the ramp
 CLEAR_M = stubs.CLEAR_M
 STRUCTURE_CLEAR_M = 1.0  # a ramp keeps this far from a bridge's piers and abutments (`core.crossing_roads`)
 PIER_R_M = 0.45  # a pier column's radius (`crossing_roads.PIER_R`)
@@ -277,6 +279,36 @@ class _Candidate:
     island_row: int  # and its inner verge comes back here
 
 
+def _far_end(m: stubs._Mainline, side: str, sign: float, end_row: int, dirn: int, xy, inner, nrm, es_in: float,
+             k: int, last: int) -> int | None:
+    """The island's far end on the road: `end_row` (square to the road from where the gap reaches ISLAND_END_W_M),
+    or the first row past it, within FAR_END_MAX_M, where the road's skirt stays off the ramp's inner verge. The skirt
+    reaches as far as the mesh stage's cap lets it at most (`stubs.side_caps` from the ramp's own ribbon rows, as
+    `centres` gives them): half way to the ramp's centreline, so beside a ramp far wider than the road, and more so where
+    the road bends away from it, square to the road it reached over the ramp's verge. The nose island's outline then
+    crossed itself, and the ramp was left out (State Circle's gore stub off Kings Avenue, Canberra, 1 Dec 2026). None
+    if no row within reach will do; a row past the road's end if it runs out first."""
+    k0 = max(k - int(LEAD_M), 0)
+    rows = stubs._ribbon_rows({"ribbon_from_m": k - k0, "rows": {"d": range(last + 1 - k0)}}) + k0
+    centres = np.asarray(xy, float)[rows]
+    edge = mesh.VERGE_M + stubs.SKIRT_MIN_M  # the ramp's verge and the least of its skirt
+    band = shapely.Polygon(np.vstack([inner[k:last + 1],
+                                      (inner[k:last + 1] + es_in * edge * nrm[k:last + 1])[::-1]])).buffer(0)
+    reach = mesh.VERGE_M + mesh.SKIRT_STEPS_M[-1]
+    for step in range(int(FAR_END_MAX_M) + 1):
+        rr = end_row + dirn * step
+        if not 0 <= rr < len(m.s):
+            return rr  # past the road's end: `road_end` says so
+        caps = stubs.side_caps(m.xy[rr:rr + 1], m.nrm[rr:rr + 1], centres, stubs.REACH_M)
+        cap = float(caps[0 if side == "L" else 1][0])
+        out = min(reach, max(cap - float(m.half[side][rr]), mesh.VERGE_M + 0.5))  # the skirt's end, past the edge
+        skirt = shapely.LineString([m.edge(rr, side) + sign * mesh.VERGE_M * m.nrm[rr],
+                                    m.edge(rr, side) + sign * out * m.nrm[rr]])
+        if not band.intersects(skirt):
+            return rr
+    return None
+
+
 def _candidate(r: dict, m: stubs._Mainline, dem_sample, width_factor: float) -> tuple[_Candidate | None, str | None]:
     """A ramp's plan, or why there's none."""
     side = jn.SIDE_CODE[r["side"]]
@@ -379,6 +411,13 @@ def _candidate(r: dict, m: stubs._Mainline, dem_sample, width_factor: float) -> 
     nose_row = int(round(m.row(s_nose)))
     s_end = float(near.project(inner[kc])[0][0])
     end_row = int(round(m.row(s_end)))
+    # The road's skirt at the island's far end keeps off the ramp's inner verge (`_far_end`): beside a ramp far wider
+    # than the road, or where the road bends away from it, it can reach the verge, and the island runs on.
+    far = _far_end(m, side, sign, end_row, dirn, xy, inner, nrm, es_in, k, last)
+    if far is None:
+        return None, "island"
+    if far != end_row:
+        end_row, s_end = far, float(m.s[far]) if 0 <= far < len(m.s) else s_end
     order = [taper_row, split_row, nose_row, end_row]
     if dirn < 0:
         order = order[::-1]
@@ -1411,14 +1450,17 @@ def without_ramps(found: dict) -> dict:
 
 
 def faults_of(found: dict, built: Built | None = None) -> dict[int, list[str]]:
-    """The ramps' faults by their ids, from `stubs.faults`' result, and any ramp `build` couldn't draw."""
+    """The ramps' faults by their ids, from `stubs.faults`' result, and any ramp `build` couldn't draw: that one's only
+    fault is `not_built`, since the checks find nothing drawn (`not_drawn`) and no seam (`seam`) where nothing is."""
+    failed = built.failed if built is not None else {}
     out: dict[int, list[str]] = {}
     for key, v in found.items():
         if is_ramp_key(key) and v:
             rid = int(key.split(":")[1])
-            out.setdefault(rid, []).extend(f"island {f}" if key.endswith(":island") else f for f in v)
-    for rid, why in (built.failed if built is not None else {}).items():
-        out.setdefault(rid, []).append("not_built")
+            if rid not in failed:
+                out.setdefault(rid, []).extend(f"island {f}" if key.endswith(":island") else f for f in v)
+    for rid in failed:
+        out[rid] = ["not_built"]
     return out
 
 
