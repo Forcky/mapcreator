@@ -24,7 +24,7 @@ mesh      04_mesh      road chunks (≤ 65,535 vertices each), verges, the side 
                        their flares, each roundabout's ring, island and closed exits, each slip ramp's
                        taper, painted gore, nose island and 60 m stub (and each shallow fork's, its stub to 100 m
                        in from the road's edge), adaptive terrain corridor (in
-                       ground classes from TASVEG in Tasmania and NVIS, CLUM and WorldCover elsewhere, for Grass FX), the route's own bridges (a kerb strip and
+                       ground classes from TASVEG in Tasmania, NSW's SVTM and Victoria's EVCs in their states, and NVIS, CLUM and WorldCover elsewhere, for Grass FX), the route's own bridges (a kerb strip and
                        parapets; an open deck over the ground, with abutments and piers, where the gap allows;
                        bridges.json), 1:2 batters on fills, guard rails (up to a bridge over a gap) and furniture (none in
                        side roads' mouths, on a roundabout's island side or on a bridge), traffic signals at OSM's
