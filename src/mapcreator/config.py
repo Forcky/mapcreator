@@ -39,8 +39,12 @@ class Settings:
     # types the made-up trees. Empty means they're typed by height alone.
     nvis_source: str = ""
     # Local COG mirror of NSW's State Vegetation Type Map, with its PCT table beside it (providers/nsw/svtm.py);
-    # in NSW it types the made-up trees ahead of NVIS. Empty means NVIS types them there too.
+    # in NSW it types the made-up trees and gives the ground classes ahead of NVIS. Empty means NVIS does both there.
     svtm_source: str = ""
+    # Local COG of Victoria's Ecological Vegetation Classes, with its EVC table beside it (providers/vic/evc.py;
+    # written by scripts/mirror_evc.py). In Victoria it gives the ground classes ahead of NVIS, alpine and heath
+    # among them. Empty means NVIS gives them there, with a warning.
+    evc_source: str = ""
     # Local copy of ABARES' Catchment Scale Land Use of Australia, Dec 2023 v2 (providers/abares/clum.py; written by
     # scripts/mirror_clum.py). With NVIS it tells cropping, pasture and towns apart in the mainland's ground classes.
     # Empty means they come from NVIS and WorldCover alone, with a warning.
@@ -88,6 +92,7 @@ def load() -> Settings:
         not in ("0", "false", "no", "off"),
         nvis_source=get("MAPCREATOR_NVIS", "nvis_source", ""),
         svtm_source=get("MAPCREATOR_SVTM", "svtm_source", ""),
+        evc_source=get("MAPCREATOR_EVC", "evc_source", ""),
         clum_source=get("MAPCREATOR_CLUM", "clum_source", ""),
         source_url=get("MAPCREATOR_SOURCE_URL", "source_url", "").strip(),
         kerb_lines=get("MAPCREATOR_KERB_LINES", "kerb_lines", "").strip(),
