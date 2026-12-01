@@ -786,7 +786,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                 "tgsi_m2": round(_area(m for m in meshes if m.name.startswith(kerbs_core.TGSI)), 1)}
         work.write_json(STAGE, KERBS, {"version": kerbs_core.FORMAT_VERSION, **kerb_stats,
                                        "crossings": kerb.records,
-                                       **({"pram_ramps": kerb.pram["route"]} if kerb.pram is not None else {})})
+                                       **({"ramps": kerb.pram["route"]} if kerb.pram is not None else {})})
     used = {m.material for m in meshes}
     look = gmap.look if gmap is not None else grass.TASMANIA
     scene = Scene(
