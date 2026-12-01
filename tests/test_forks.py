@@ -305,6 +305,28 @@ def test_the_throat_joins_the_road_s_edge_and_the_stub_without_a_crack_or_an_ove
 
 
 @pytest.mark.parametrize("skirt", [True, False])
+def test_a_wide_fork_s_nose_island_runs_on_until_the_road_s_skirt_clears_its_verge(skirt, monkeypatch):
+    # A four-lane fork off a two-lane road: the road's skirt is held short of the fork's centreline only, half way
+    # between them, so square to the road at the gap's 7 m it reached over the fork's verge, the nose island's outline
+    # crossed itself and the gore stub wasn't built (State Circle off Kings Avenue, Canberra, 1 Dec 2026).
+    j = fork_junction(360.0, -10.0)
+    j["tags"]["lanes"] = "4"
+    c, sec, plan, rb, b, meshes, terrain = built([j], skirt=skirt)
+    (r,) = plan
+    assert b.failed == {} and b.stats["gores"] == 1
+    end = r["island"]["mainline_rows"][1]
+    far_end = ramps._far_end
+    monkeypatch.setattr(ramps, "_far_end", lambda m, side, sign, end_row, *a: end_row)  # as before
+    _, _, before, _, b0, _, _ = built([j], skirt=skirt)
+    assert before[0]["island"]["mainline_rows"][1] < end and list(b0.failed) == [0]
+    # Where the road's skirt can't clear it within FAR_END_MAX_M, the gore stub isn't planned: Q8, left out with why.
+    monkeypatch.setattr(ramps, "_far_end", far_end)
+    monkeypatch.setattr(ramps, "FAR_END_MAX_M", 0.0)
+    _, fp = plan_forks([j])
+    assert fp["ramps"] == [] and fp["skipped"] == [{"junction": 0, "name": "Fork Road", "reason": "island", "fork": True}]
+
+
+@pytest.mark.parametrize("skirt", [True, False])
 def test_the_terrain_fits_round_the_gore_stub_and_its_nose_with_no_gap_and_nothing_over_it(skirt):
     c, sec, plan, rb, b, meshes, terrain = built([fork_junction(400.0, 7.0)], dem_h=GROUND - 0.6, skirt=skirt)
     (r,) = plan
