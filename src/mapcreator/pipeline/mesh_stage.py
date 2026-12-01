@@ -33,6 +33,7 @@ from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
 from mapcreator.core import furniture, grass, junctions, mesh, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
+from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import signs as signs_core
 from mapcreator.core import crossing_roads, rail_and_paths
 from mapcreator.core import ramps as ramps_core
@@ -193,12 +194,22 @@ def built_ramps(work: WorkDir, job: Job) -> list[dict]:
 
 class _Kerbed:
     """The kerbs on the route's town stretches as built (`core.kerbs`): the section's, less any where a roundabout or
-    a slip ramp took the road's edge (`kerbs.Kerbs.without`), with a vehicular crossing at each driveway's mouth."""
+    a slip ramp took the road's edge (`kerbs.Kerbs.without`), with a vehicular crossing at each driveway's mouth and
+    the pram ramps the section stage planned (`core.pram_ramps`)."""
 
-    def __init__(self, kerbs: kerbs_core.Kerbs, s: np.ndarray, x: dict, records: list):
+    def __init__(self, kerbs: kerbs_core.Kerbs, s: np.ndarray, x: dict, records: list, p: dict | None = None,
+                 pram: dict | None = None):
         self.kerbs, self.s, self.x, self.records = kerbs, np.asarray(s, float), x, records
+        self.p = p if p is not None else {k: np.zeros(len(self.s)) for k in "LR"}
+        self.pram = pram  # pram_ramps.json, the ramps on the route's kerb as drawn, or None
         self.quads = {k: kerbs.quads(k) for k in "LR"}
         self.stats: dict = {}
+
+    def returns(self) -> dict:
+        """Each kerb return's ramp, by (junction, flare), its centre's distance along the flare (`stubs.build`)."""
+        if not self.pram:
+            return {}
+        return {(r["junction"], r["flare"]): float(r["centre_m"]) for r in self.pram.get("returns", [])}
 
     def meshes(self, rb, s, frame: LocalFrame, cut: dict | None) -> tuple[list, dict]:
         """The road's own kerbs, footpaths and grass behind them, less the quads cut for a side road's mouth."""
@@ -207,16 +218,18 @@ class _Kerbed:
         drawn = {}
         for side in "LR":
             q = self.quads[side] & ~(np.asarray(cut[side], bool) if cut is not None else False)
-            k, x = self.kerbs.k[side], self.x[side]
+            k, x, p = self.kerbs.k[side], self.x[side], self.p[side]
             conc = self.kerbs.concrete[side] | (x > 0)
-            cols = kerbs_core.ribbon_columns(rb, side, k, x, self.kerbs.paved[side])
-            kerbs_core.add_strip(pieces, cols, q, np.asarray(s, float), win, conc[:-1] | conc[1:])
+            cols = kerbs_core.ribbon_columns(rb, side, k, x, self.kerbs.paved[side], p)
+            kerbs_core.add_strip(pieces, cols, q, np.asarray(s, float), win, conc[:-1] | conc[1:], p)
             drawn[side] = q
         out = kerbs_core.meshes(pieces, frame)
         step = float(s[1] - s[0]) if len(s) > 1 else 1.0
         stats = {"kerb_m": {k: round(float(drawn[k].sum() * step), 1) for k in "LR"},
                  "crossovers": len(self.records), "meshes": len(out),
                  "vertices": int(sum(len(m.positions) for m in out))}
+        if self.pram is not None:
+            stats["pram_ramps"] = len(self.pram.get("route", []))
         return out, stats
 
 
@@ -229,23 +242,24 @@ def _kerbed(work: WorkDir, job: Job, found, plan, ramp_plan, rings, c, sec) -> _
     if kerbs is None:
         return None
     s = np.asarray(c["s"], float)
-    blocked = {"L": np.zeros(len(s), bool), "R": np.zeros(len(s), bool)}
-    if ramp_plan:
-        rm = ramps_core.masks(ramp_plan, s)
-        blocked = {k: blocked[k] | rm[k] for k in "LR"}
-    if rings:
-        arc = rb_core.cam_mask(rings, s)
-        blocked = {k: blocked[k] | arc for k in "LR"}
-    kerbs = kerbs.without(blocked, s)
-    drive = junctions.mouths(route_stage.driveways(work, job), s, c["xy"], c["heading"], sec["half_left"],
-                             sec["half_right"], band_m=1.0, margin_m=0.0)
-    clear = None
-    if found:
-        side_mouths = junctions.mouths(found, s, c["xy"], c["heading"], sec["half_left"], sec["half_right"],
-                                       stubs=stubs.by_junction(plan), margin_m=kerbs_core.CROSSOVER_CLEAR_M)
-        clear = junctions.masks(side_mouths, s)
-    x, records = kerbs_core.crossovers(s, drive, kerbs, clear)
-    return _Kerbed(kerbs, s, x, records)
+    kerbs = pram_core.built_kerbs(kerbs, s, ramp_plan, rings)
+    x, records = pram_core.driveway_crossings(kerbs, found, plan, route_stage.driveways(work, job), s, c["xy"],
+                                              c["heading"], sec["half_left"], sec["half_right"])
+    # The pram ramps on the route's kerb (`core.pram_ramps`), as planned on these same kerbs and crossings; any that
+    # meets a crossing after all is left out.
+    pram = section_stage.pram_ramps(work, job)
+    p = {k: np.zeros(len(s)) for k in "LR"}
+    if pram is not None:
+        keep = []
+        for r in pram.get("route", []):
+            span = (s >= r["from_m"] - 1e-6) & (s <= r["to_m"] + 1e-6)
+            if (x[r["side"]][span] > 0).any() or (kerbs.k[r["side"]][span] < 0.99).any():
+                continue
+            keep.append(r)
+        pram = {**pram, "route": keep}
+        for side in "LR":
+            p[side] = kerbs_core.pram_weights(s, [r["row"] for r in keep if r["side"] == side])
+    return _Kerbed(kerbs, s, x, records, p, pram)
 
 
 def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(), crossing=None, crossed=None,
@@ -275,7 +289,8 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     main_xy = np.vstack([c["xy"], ring_pts]) if rings else c["xy"]
     main_xy = ramps_core.with_centres(main_xy, ramps)
     built = (stubs.build(plan, rb, c["s"], frame, dem.sample, skirt=gmap is None, main_xy=main_xy,
-                         kerbs=kerb.kerbs if kerb is not None else None)
+                         kerbs=kerb.kerbs if kerb is not None else None,
+                         pram=kerb.returns() if kerb is not None else None)
              if plan else None)
     extra = built.footprint if built is not None else None
     ring_built = None
@@ -433,11 +448,12 @@ def _signals(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, ru
 
 
 def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, meshes: list, dem, drive: list,
-           blocked: dict[str, np.ndarray] | None, sig: signals.Built, kerb: _Kerbed | None = None) -> signs_core.Built:
+           blocked: dict[str, np.ndarray] | None, sig: signals.Built, kerb: _Kerbed | None = None,
+           ramp_zone=None) -> signs_core.Built:
     """The regulatory signs and zebra crossings (`core.signs`): on the route's verge clear of `blocked`, as the
     signals' posts are; beside the side roads that have stubs, outside every side road's and driveway's carriageway
-    and stub; on the signals' and blades' posts where theirs would stand beside one; standing on the ground built
-    (`meshes`), the zebras on the road's surface."""
+    and stub, and off the pram ramps (`ramp_zone`); on the signals' and blades' posts where theirs would stand beside
+    one; standing on the ground built (`meshes`), the zebras on the road's surface."""
     doc = route_stage.signs(work, job)
     if not doc.get("signs") and not doc.get("zebras"):
         return signs_core.Built([], None, {})
@@ -446,6 +462,8 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
                              stubs=by_id) if found else []
     with_stub = {m.junction["id"]: m for m in every if m.junction.get("id") in by_id}
     keep_out = [m.corridor(signs_core.SIDE_CLEAR_M) for m in every + list(drive)]
+    if ramp_zone is not None:
+        keep_out.append(ramp_zone)
     reach = signs_core.REACH_M + signs_core.MAX_SHIFT_M + 20.0
     areas = [(x - reach, y - reach, x + reach, y + reach)
              for x, y in (r["xy"] for r in doc.get("signs", []) + doc.get("zebras", []))]
@@ -463,6 +481,16 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
                          sec["slope_left"], sec["slope_right"], kerb.kerbs if kerb is not None else None)
     return signs_core.build(doc, road, frame, mouths=with_stub, all_mouths=every, keep_out=keep_out, blocked=blocked,
                             posts=sig.posts, height=height, road_height=road_top, station_of=station)
+
+
+def _area(meshes) -> float:
+    """The plan area (square metres) of meshes' triangles, in AC axes (x, z)."""
+    total = 0.0
+    for m in meshes:
+        t = np.asarray(m.positions, float)[np.asarray(m.triangles)][:, :, [0, 2]]
+        a, b = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
+        total += float(np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2)
+    return total
 
 
 def frame_for(xy: np.ndarray, z: np.ndarray) -> LocalFrame:
@@ -693,6 +721,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     short_drive = [m for m in drive if m.s1 - m.s0 <= signals.ALONGSIDE_MOUTH_M]
     post_mouths = furniture_mouths(mouths, junctions.masks(short_drive, c["s"]) if short_drive else None,
                                    decks.parapet if decks and decks.bridges else None)
+    # Nor on a pram ramp or its wings (`core.pram_ramps`): the ramps keep clear of the signals' corners already.
+    on_ramps = pram_core.station_masks(kerb.pram if kerb is not None else None, c["s"])
+    if on_ramps is not None:
+        post_mouths = on_ramps if post_mouths is None else {k: post_mouths[k] | on_ramps[k] for k in "LR"}
     sig = _signals(work, job, found, plan, c, sec, frame, runs, post_mouths, kerb)
     meshes += sig.meshes
     (out / SIGNALS).unlink(missing_ok=True)
@@ -703,7 +735,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         sig.atlas.image.save(textures[signals.TEXTURE])
     # Regulatory signs and zebra crossings (`core.signs`): GIVE WAY and STOP where OSM tags them, ONE WAY and NO ENTRY
     # from `oneway`, pedestrian crossings' signs and stripes; kept out of the same mouths as the signals' posts.
-    sgn = _signs(work, job, found, plan, c, sec, frame, meshes, dem, drive, post_mouths, sig, kerb)
+    sgn = _signs(work, job, found, plan, c, sec, frame, meshes, dem, drive, post_mouths, sig, kerb,
+                 ramp_zone=pram_core.zone(kerb.pram if kerb is not None else None, c["s"], c["xy"], c["heading"],
+                                          sec["half_left"], sec["half_right"], plan))
     meshes += sgn.meshes
     (out / SIGNS).unlink(missing_ok=True)
     if sgn.records:
@@ -746,8 +780,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         returns = built.stats.get("kerb_returns", 0) if built is not None else 0
         kerb_stats = {**kerb.stats, "returns": returns,
                       "posts_on_footpath": len(kerb.kerbs.placed)}
+        if kerb.pram is not None:  # the pram ramps (`core.pram_ramps`) as drawn, and their TGSIs
+            kerb_stats["pram_ramps"] = {
+                "route": len(kerb.pram.get("route", [])),
+                "returns": built.stats.get("pram_ramps_on_returns", 0) if built is not None else 0,
+                "tgsi_meshes": sum(m.name.startswith(kerbs_core.TGSI) for m in meshes),
+                "tgsi_m2": round(_area(m for m in meshes if m.name.startswith(kerbs_core.TGSI)), 1)}
         work.write_json(STAGE, KERBS, {"version": kerbs_core.FORMAT_VERSION, **kerb_stats,
-                                       "crossings": kerb.records})
+                                       "crossings": kerb.records,
+                                       **({"ramps": kerb.pram["route"]} if kerb.pram is not None else {})})
     used = {m.material for m in meshes}
     look = gmap.look if gmap is not None else grass.TASMANIA
     scene = Scene(
@@ -763,6 +804,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                if rb_core.KERB_MATERIAL in used else {}),
             # A kerbed town road's footpaths, asphalt or concrete (`core.kerbs`); its kerbs are the island's concrete.
             **{name: Material(name, texture=tex) for name, tex in kerbs_core.PATH_TEXTURES.items() if name in used},
+            # The pram ramps' TGSIs (`core.kerbs`), our own yellow texture.
+            **({kerbs_core.TGSI_MATERIAL: Material(kerbs_core.TGSI_MATERIAL, texture=kerbs_core.TGSI_MATERIAL)}
+               if kerbs_core.TGSI_MATERIAL in used else {}),
             # The bridges over the route: their concrete and its darker underside (`core.crossing_roads`).
             **{name: Material(name, texture=crossing_roads.CONCRETE_TEXTURE, properties=props)
                for name, props in crossing_roads.KN5_PROPERTIES.items() if name in used},

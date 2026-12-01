@@ -18,6 +18,7 @@ from mapcreator.core import dem_age
 from mapcreator.core import forks as forks_core
 from mapcreator.core import junctions as jn
 from mapcreator.core import kerbs as kerbs_core
+from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import profile as pf
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
@@ -39,6 +40,9 @@ CROSSING_ROADS = "crossing_roads.json"
 # The slip ramps: their tapers, gores, nose islands and stubs (`core.ramps`); and the shallow forks' gore stubs, drawn
 # the same way (`core.forks`, `fork: true`).
 RAMPS = "ramps.json"
+# The pram ramps on the kerbed town stretches: on the route's kerb and on the side roads' kerb returns
+# (`core.pram_ramps`; the format is in docs/ac-format.md).
+PRAM_RAMPS = "pram_ramps.json"
 
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
@@ -157,6 +161,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # above, so a slip ramp or a gore under a deck is drawn, and the deck stands clear of it.
     cross_summary = _crossing_roads(work, job, region, c, section, dem,
                                     ramps_planned=doc["ramps"] if doc is not None else [])
+    # Pram ramps (`core.pram_ramps`), planned once everything that takes the kerb's edge is: the mesh stage cuts them
+    # into the kerbs, and the scenery stage keeps trees off them.
+    pram_summary = _pram_ramps(work, job, region, c, half_l, half_r, kerbed, found,
+                               plan["stubs"] if found else [], doc["ramps"] if doc is not None else [],
+                               ring_plan["roundabouts"] if rings else [])
     sources: dict[str, float] = {}
     inherited: dict[str, float] = {}
     for r, run, m in zip(per_run, runs, lengths):
@@ -183,7 +192,33 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     } | ({"junction_stubs": stub_summary} if stub_summary is not None else {})       | ({"roundabouts": ring_summary} if ring_summary is not None else {}) | (
         {"crossing_roads": cross_summary} if cross_summary is not None else {}) | (
         {"ramps": ramp_summary} if ramp_summary is not None else {}) | (
-        {"forks": fork_summary} if fork_summary is not None else {}) | {"kerbs": kerb_plan.summary}
+        {"forks": fork_summary} if fork_summary is not None else {}) | {"kerbs": kerb_plan.summary} | (
+        {"pram_ramps": pram_summary} if pram_summary is not None else {})
+
+
+def _pram_ramps(work: WorkDir, job: Job, region, c, half_l, half_r, kerbed, found: list, stub_plan: list,
+                ramp_plan: list, rings: list) -> dict | None:
+    """Plan the pram ramps (`core.pram_ramps.plan`) on the kerbs as the mesh stage builds them, and write
+    pram_ramps.json; or remove a stale one where nothing is kerbed."""
+    path = work.stage(STAGE) / PRAM_RAMPS
+    if kerbed is None:
+        path.unlink(missing_ok=True)
+        return None
+    s = np.asarray(c["s"], float)
+    built = pram_core.built_kerbs(kerbed, s, ramp_plan, rings)
+    x, _ = pram_core.driveway_crossings(built, found, stub_plan, route_stage.driveways(work, job), s, c["xy"],
+                                       c["heading"], half_l, half_r)
+    doc = pram_core.plan(s, c["xy"], c["heading"], half_l, half_r, built, x, found=found, stub_plan=stub_plan,
+                         sites=route_stage.signals(work, job), crossings=route_stage.pedestrian_crossings(work, job))
+    work.write_json(STAGE, PRAM_RAMPS, {"version": doc.pop("version"), "crs": f"EPSG:{region.epsg}", **doc})
+    return pram_core.summary(doc)
+
+
+def pram_ramps(work: WorkDir, job: Job) -> dict | None:
+    """The pram ramps the section stage planned (`core.pram_ramps`), as pram_ramps.json has them: None for a section
+    stage run before them, or with nothing kerbed."""
+    path = work.root / STAGE / PRAM_RAMPS
+    return work.read_json(STAGE, PRAM_RAMPS) if path.exists() else None
 
 
 def _crossing_roads(work: WorkDir, job: Job, region, c, section: dict, dem,

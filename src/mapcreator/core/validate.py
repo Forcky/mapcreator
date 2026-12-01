@@ -312,7 +312,9 @@ def kerb_checks(rep: Report, label: str, data: dict, dummies: dict, line: ai_lin
     loose = int((gap > KERB_JOIN_M).sum())
     rep.check(loose == 0, f"{label}: every kerb ramp joins the road and the footpath with no gap"
               + (f" ({loose} of {len(rp)} vertices loose, the worst {gap.max():.3f} m off)" if loose else ""))
-    tri = np.concatenate([n["vertices"]["pos"].astype(float)[n["indices"].reshape(-1, 3)] for n in ramps])
+    # The pram ramps' surfaces (`kerbs.is_pram`) are road a car drives, as the hidden ramps are: nothing stands on them.
+    prams = [n for n in meshes if kerbs.is_pram(n["name"])]
+    tri = np.concatenate([n["vertices"]["pos"].astype(float)[n["indices"].reshape(-1, 3)] for n in ramps + prams])
     plan = shapely.union_all(shapely.polygons(tri[:, :, [0, 2]]).tolist())
     shapely.prepare(plan)
     on = []

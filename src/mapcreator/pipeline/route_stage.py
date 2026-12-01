@@ -17,6 +17,7 @@ from mapcreator.config import Settings
 from mapcreator.core import centreline
 from mapcreator.core import crossings as crossings_core
 from mapcreator.core import junctions as junctions_core
+from mapcreator.core import pram_ramps
 from mapcreator.core import rail_and_paths
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import signals as signals_core
@@ -51,6 +52,9 @@ SIGNALS = "signals.json"
 # The regulatory signs (GIVE WAY and STOP where OSM tags them, ONE WAY and NO ENTRY from `oneway`, pedestrian crossing
 # signs) and zebra crossings along the route (`core.signs`; the format is in docs/ac-format.md).
 SIGNS = "signs.json"
+# The pedestrian crossings mapped on the route, where pram ramps go (`core.pram_ramps`; the format is in
+# docs/ac-format.md).
+PEDESTRIAN_CROSSINGS = "pedestrian_crossings.json"
 
 
 class RouteTooLong(osm_graph.RouteError):
@@ -566,12 +570,14 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         road_nodes = _road_nodes(data, region, settings, _bbox(job, 0.02))
         summary |= _write_signals(road_nodes, g, route, region, work)
         summary |= _write_signs(road_nodes, g, route, region, work, found["junctions"])
+        summary |= _write_pedestrian_crossings(road_nodes, route, region, work)
     else:
         (work.stage(STAGE) / JUNCTIONS).unlink(missing_ok=True)  # built without them, as before they were found
         (work.stage(STAGE) / RAMPS).unlink(missing_ok=True)
         (work.stage(STAGE) / DRIVEWAYS).unlink(missing_ok=True)
         (work.stage(STAGE) / SIGNALS).unlink(missing_ok=True)
         (work.stage(STAGE) / SIGNS).unlink(missing_ok=True)
+        (work.stage(STAGE) / PEDESTRIAN_CROSSINGS).unlink(missing_ok=True)
     return summary
 
 
@@ -624,6 +630,17 @@ def _write_signs(road_nodes: tuple[list | None, str | None], g: osm_graph.RoadGr
     kinds = [s["kind"] for s in found["signs"]]
     return {"signs": {k: kinds.count(k) for k in sorted(set(kinds))} | {"zebras": len(found["zebras"]),
                                                                        "skipped": len(found["skipped"])}}
+
+
+def _write_pedestrian_crossings(road_nodes: tuple[list | None, str | None], route: osm_graph.Route, region,
+                                work: WorkDir) -> dict:
+    """Write pedestrian_crossings.json (`core.pram_ramps.find`): the crossing nodes on the route, where pram ramps go.
+    Without the tagged road nodes the file lists none and says why."""
+    nodes, why = road_nodes
+    found = pram_ramps.find(route.xy, nodes or [], to_lonlat=region.to_lonlat())
+    head = {"version": found.pop("version"), "crs": f"EPSG:{region.epsg}"}
+    work.write_json(STAGE, PEDESTRIAN_CROSSINGS, {**head, **({"unavailable": why} if why is not None else {}), **found})
+    return {"pedestrian_crossings": len(found["crossings"])}
 
 
 def _write_driveways(data: dict, route: osm_graph.Route, region, settings: Settings, work: WorkDir) -> dict:
@@ -802,6 +819,15 @@ def signals(work: WorkDir, job: Job) -> list[dict]:
     if job.junctions != Junctions.CLOSED or not path.exists():
         return []
     return work.read_json(STAGE, SIGNALS)["sites"]
+
+
+def pedestrian_crossings(work: WorkDir, job: Job) -> list[dict]:
+    """The crossing nodes on the route (`core.pram_ramps.find`), as pedestrian_crossings.json lists them: none for a
+    job built without junctions, or a route stage run before they were found."""
+    path = work.root / STAGE / PEDESTRIAN_CROSSINGS
+    if job.junctions != Junctions.CLOSED or not path.exists():
+        return []
+    return work.read_json(STAGE, PEDESTRIAN_CROSSINGS)["crossings"]
 
 
 def signs(work: WorkDir, job: Job) -> dict:

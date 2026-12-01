@@ -456,7 +456,27 @@ def ballast(size: int = 256, seed: int = 81) -> Image.Image:
     return Image.fromarray(np.clip(grey * (1 - 0.5 * rust) + brown * 0.5 * rust, 0, 255).astype(np.uint8))
 
 
-LIBRARY = {"asphalt": asphalt, "road_marked": road_marked, "road_plain": road_plain, "gravel_road": gravel_road,
+TGSI_DOTS = 12  # truncated domes across one tile (TGSI_TILE_M, 0.6 m): 50 mm centres
+
+
+def tgsi(size: int = 256, seed: int = 91) -> Image.Image:
+    """Yellow warning TGSIs for a pram ramp (`core.kerbs`): a square grid of truncated domes, TGSI_DOTS a tile, each
+    lit on its upper side and shaded below, on a slightly darker yellow base with fine grain. Our own drawing; the
+    colour is a look (Q8), not a rule: any with 30% luminance contrast against the path complies."""
+    yy, xx = np.mgrid[0:size, 0:size].astype(float)
+    cell = size / TGSI_DOTS
+    u, v = (xx % cell) / cell - 0.5, (yy % cell) / cell - 0.5
+    r = np.hypot(u, v)
+    dome = np.clip((0.32 - r) / 0.06, 0.0, 1.0)  # a dome's footprint, 0.64 of its cell, soft-edged
+    light = np.clip(0.5 - v * 1.6, 0.0, 1.0)  # lit from above (the far side of each dome, as drawn)
+    grain = tileable_noise(size, 0.4, seed)
+    base = np.array([196.0, 160.0, 28.0]) * (0.92 + 0.1 * grain[..., None])
+    top = np.array([236.0, 196.0, 40.0]) * (0.85 + 0.3 * light[..., None])
+    rgb = base * (1 - dome[..., None]) + top * dome[..., None]
+    return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
+
+
+LIBRARY = {"asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_plain": road_plain, "gravel_road": gravel_road,
            "gravel_road_narrow": gravel_road_narrow, "grass": grass, "ground": ground, "steel": steel, "water": water,
            "kerb": kerb, "ballast": ballast, "ground_cut": ground_cut,
            "ground_cut_red": partial(ground_cut, seed=271, colours=CUT_RED),
