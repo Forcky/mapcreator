@@ -238,6 +238,20 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         height = trees.height.copy()
         height[generic] = species.made_up_heights(families[generic], rng)
         trees = scenery.Trees(trees.xy, height)
+    kerb_ramps_cleared = 0
+    if kerbed is not None and len(trees):
+        # Beside a kerb, a tree whose trunk's collider would reach the kerb's hidden ramp (a road mesh) is left out, as
+        # a side road's are: after its draws, now its height is known (`street_trees.clear_of_ramps`). A street tree
+        # was placed clear of it already.
+        from mapcreator.core import street_trees as st
+
+        near = generic & ~st.clear_of_ramps(trees.xy, trees.height, xy, c["heading"], sec["half_left"],
+                                            sec["half_right"], kerbed)
+        if keep_trees is not None:
+            near &= keep_trees
+        kerb_ramps_cleared = int(near.sum())
+        if kerb_ramps_cleared:
+            keep_trees = ~near if keep_trees is None else keep_trees & ~near
     if vmap is not None:
         credits = vmap.attributions or (region.vegetation_attribution,)  # SVTM's map names NVIS too, if it used it
         vegetation = {"source": " + ".join(a.dataset for a in credits)}
@@ -292,6 +306,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         "tree_fx_folded": folded,
         "vegetation": vegetation,
         **({"street_trees": street_summary} if street_summary is not None else {}),
+        **({"kerb_ramps_cleared_of_trees": kerb_ramps_cleared} if kerb_ramps_cleared else {}),
         "trunk_colliders": sum(len(m.positions) for m in colliders) // (2 * scenery.TRUNK_SIDES),
         "trunk_collider_meshes": len(colliders),
         "buildings": len(footprints) if keep_buildings is None else int(keep_buildings.sum()),
