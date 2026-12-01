@@ -3,8 +3,8 @@
 The kerbs and footpaths research (24 Nov 2026; every question answered "as proposed") measured Hobart's and Glenorchy's
 town roads against the councils' own kerb lines. This module draws what it proposed for phase 1, and takes phase 2's
 data where it's mirrored: the councils' kerb lines (`council_sides`) set where a kerb stands, and the City of Hobart's
-street trees stand beside its own kerbs (`core.street_trees`). Parking bays, parking signs along the kerb and pram ramps
-(phase 3) are later.
+street trees stand beside its own kerbs (`core.street_trees`). Phase 3's pram ramps are cut into the kerb here
+(`core.pram_ramps` says where); its parking bays and parking signs are later.
 
 **A kerb is its own feature.** The road's centreline, profile, tags and routing stay OpenStreetMap's alone; a kerb and
 its footpath are drawn beside the road, like the buildings, and only set where the road's edge is drawn. Nothing here
@@ -58,6 +58,15 @@ and the footpath ends at the return.
 vehicular crossing: CROSSOVER_M wide (or the way's own width, if wider) with WING_M transitions, the kerb's face sloped
 over CROSSOVER_KC_M from a 20 mm lip and its ramp lower and longer, the footpath across it concrete. Wings are joined
 where less than CROSSOVER_JOIN_M of kerb would be left between two. None is inferred from the parcels.
+
+**Pram ramps** (phase 3, Q8): LGAT TSD-R18's type A, a third weight `p` along the kerb beside the crossover's `x`. Where
+it's 1 the face drops flush with the channel and the kerb's back moves out to PRAM_RAMP_M behind the face, so the ramp
+rises RAMP_RISE_M at 1 in 10 (steeper, to 1 in 8 at PRAM_MIN_RAMP_M, where the footpath is too narrow for that and a
+PRAM_LANDING_M landing); it falls to 0 over PRAM_WING_M either side, the 45-degree wings. That ramp is gentle enough to
+drive, so where `p` is 1 the drawn ramp is the physics as well (`1ROAD_<tag>KP###`, ROAD, drawn in the kerb's concrete)
+and no hidden ramp lies under it; over the wings the hidden ramp runs as at a kerb, lower and longer. Warning TGSIs
+(`TGSI_<tag>###`, drawn only) lie across the ramp TGSI_DEPTH_M deep, TGSI_SETBACK_M back from the face, as wide as it,
+in yellow (`textures.tgsi`, our own).
 
 **Furniture and scenery** (Q10): signal posts, blades and signs stand POST_BEHIND_M behind the kerb face on the
 footpath; no guide posts; trees TREE_BEHIND_M or more behind the kerb face and none further than TREE_INTO_PATH_M into
@@ -153,6 +162,18 @@ CROSSOVER_JOIN_M = 0.5  # wings dropped where less kerb than this would be left 
 CROSSOVER_KC_M = 0.9  # the KC vehicular crossing: 900 wide overall, its face sloped from a 20 mm lip
 CROSSOVER_LIP_M = 0.02
 CROSSOVER_CLEAR_M = 3.0  # no crossover this near a side road's mouth (the return's kerb meets the road's there)
+# -- pram ramps (TSD-R18-v3 type A; AS 1428.1 and AS/NZS 1428.4.1 as council drawings quote them) -----------------
+PRAM_W_M = 1.5  # the ramp's width along the kerb ("1.5 m wide"); drawn to whole rows (`pram_weights`)
+PRAM_WING_M = 1.5  # each wing along the kerb: the 45-degree flare from the ramp's back to the kerb's
+PRAM_RAMP_M = 1.5  # the ramp behind the face: RAMP_RISE_M over it is 1 in 10
+PRAM_MIN_RAMP_M = 1.2  # and no shorter: 1 in 8, AS 1428.1's limit
+PRAM_LANDING_M = 0.5  # the footpath left level behind a full-length ramp, or the ramp shortens
+PRAM_KERB_GAP_M = 0.6  # TSD-R18: "Kerb upstand between adjacent ramps at intersections to be 0.6m (min)"
+TGSI_SETBACK_M = 0.3  # warning TGSIs 300 mm back from the kerb's face (AS/NZS 1428.4.1 via City of Sydney C27)
+TGSI_DEPTH_M = 0.6  # and 600 mm deep
+TGSI_LIFT_M = 0.008  # a drawn decal this far above the ramp, which it follows
+TGSI_TILE_M = 0.6  # its texture's repeat
+TGSI_MATERIAL = "tgsi"
 # -- what stands beside a kerbed road -------------------------------------------------------------------------------
 POST_BEHIND_M = 0.6  # signal posts, blades and signs, behind the kerb face (Spec 730: at least 0.5 m)
 TREE_BEHIND_M = 0.8
@@ -174,11 +195,19 @@ FOOTWAY = "1FOOTWAY_"
 # The hidden ramps: 1ROAD_KB### along the route, 1ROAD_<tag>KB### along a side road's stub and returns (tag J...: a
 # stub's, so the checks count it as the stub's road, not the route's).
 RAMP_NAME = re.compile(r"^1ROAD_\w*?KB\d{3}")
+# A pram ramp's drawn and physical surface: 1ROAD_KP### along the route, 1ROAD_<tag>KP### on a return.
+PRAM_NAME = re.compile(r"^1ROAD_\w*?KP\d{3}")
+TGSI = "TGSI_"
 
 
 def is_ramp(name: str) -> bool:
     """A kerb's hidden ramp mesh (`meshes`)."""
     return bool(RAMP_NAME.match(name))
+
+
+def is_pram(name: str) -> bool:
+    """A pram ramp's surface mesh (`meshes`): drawn, and road."""
+    return bool(PRAM_NAME.match(name))
 
 
 # -- which stretches --------------------------------------------------------------------------------------------------
@@ -901,6 +930,42 @@ def crossovers(s: np.ndarray, mouths: list, kerbs: Kerbs, clear: dict | None = N
     return x, records
 
 
+# -- pram ramps --------------------------------------------------------------------------------------------------------
+
+def pram_weights(d: np.ndarray, centres) -> np.ndarray:
+    """The pram-ramp weight row by row along a kerb (`d`: each row's distance along it, increasing): for each ramp,
+    centred on row `c` of `centres`, 1 from row c - 1 to row c + 1 (PRAM_W_M, drawn to whole rows: the rows are about
+    a metre apart, so the ramp's level foot is 1.5 to 2 m wide), falling linearly to 0 over PRAM_WING_M either side."""
+    d = np.asarray(d, float)
+    n = len(d)
+    p = np.zeros(n)
+    for c in centres:
+        c = int(c)
+        lo, hi = d[max(c - 1, 0)], d[min(c + 1, n - 1)]
+        if hi - lo < PRAM_W_M - 1e-6:  # rows closer than a metre: the foot reaches PRAM_W_M all the same
+            mid = d[c]
+            lo, hi = min(lo, mid - PRAM_W_M / 2), max(hi, mid + PRAM_W_M / 2)
+        gap = np.maximum(np.maximum(lo - d, d - hi), 0.0)
+        p = np.maximum(p, np.clip(1.0 - gap / PRAM_WING_M, 0.0, 1.0))
+    return p
+
+
+def pram_span(d: np.ndarray, c: int) -> tuple[float, float]:
+    """The stretch of kerb (from, to along `d`) a ramp centred on row c changes, its wings included."""
+    p = pram_weights(d, [c])
+    on = np.flatnonzero(p > 0)
+    d = np.asarray(d, float)
+    lo = d[max(on[0] - 1, 0)] if len(on) else d[c]
+    hi = d[min(on[-1] + 1, len(d) - 1)] if len(on) else d[c]
+    return float(lo), float(hi)
+
+
+def full_quads(p: np.ndarray) -> np.ndarray:
+    """The quads (between rows i and i + 1) wholly on a ramp's level foot: both rows' weight 1."""
+    p = np.asarray(p, float)
+    return (p[:-1] >= 0.999) & (p[1:] >= 0.999)
+
+
 # -- meshes ------------------------------------------------------------------------------------------------------------
 
 @dataclass
@@ -916,23 +981,34 @@ class Columns:
     out: np.ndarray
 
 
-def columns(lip: np.ndarray, out: np.ndarray, k: np.ndarray, x: np.ndarray, paved: np.ndarray) -> Columns:
-    """The kerb's columns between `lip` and `out` (rows, 3: e, n, h), with weight `k` (0..1), crossover weight `x` and
-    the paved footpath's width from the face (`paved`), per row. Each lies on the line from lip to out in plan; at
-    k = 0 they're on that line in height too (the plain verge's plane), so a kerb's tapered end meets a verge with no
-    step. Computed element by element, so two pieces given the same row get the same vertices."""
+def pram_back(length: np.ndarray) -> np.ndarray:
+    """A pram ramp's back, from the lip, where the kerb's columns span `length` (lip to the footpath's back edge):
+    PRAM_RAMP_M behind the face, shortened to leave a PRAM_LANDING_M landing, but never under PRAM_MIN_RAMP_M."""
+    path = np.asarray(length, float) - CHANNEL_M
+    return CHANNEL_M + np.clip(path - PRAM_LANDING_M, PRAM_MIN_RAMP_M, PRAM_RAMP_M)
+
+
+def columns(lip: np.ndarray, out: np.ndarray, k: np.ndarray, x: np.ndarray, paved: np.ndarray,
+            p: np.ndarray | None = None) -> Columns:
+    """The kerb's columns between `lip` and `out` (rows, 3: e, n, h), with weight `k` (0..1), crossover weight `x`,
+    pram-ramp weight `p` (none where not given; never both `x` and `p` on one row) and the paved footpath's width from
+    the face (`paved`), per row. Each lies on the line from lip to out in plan; at k = 0 they're on that line in height
+    too (the plain verge's plane), so a kerb's tapered end meets a verge with no step. Computed element by element, so
+    two pieces given the same row get the same vertices. Where `p` is 1 the toe and the face's top are one point, flush
+    with the lip, and the top-to-back strip is the ramp."""
     lip, out = np.asarray(lip, float), np.asarray(out, float)
     k, x, paved = (np.asarray(a, float) for a in (k, x, paved))
+    p = np.zeros(len(lip)) if p is None else np.asarray(p, float)
     dx, dy = out[:, 0] - lip[:, 0], out[:, 1] - lip[:, 1]
     length = np.sqrt(dx * dx + dy * dy)
     ux, uy = dx / np.maximum(length, 1e-9), dy / np.maximum(length, 1e-9)
     plane = (out[:, 2] - lip[:, 2]) / np.maximum(length, 1e-9)
     room = np.maximum(length - 0.05, 0.0)
-    back_off = np.minimum(RAMP_M + (CROSSOVER_KC_M - RAMP_M) * x, room)
+    back_off = np.minimum(RAMP_M + (CROSSOVER_KC_M - RAMP_M) * x + (pram_back(length) - RAMP_M) * p, room)
     toe_off = np.minimum(CHANNEL_M, back_off)
-    top_off = np.minimum((1 - x) * (CHANNEL_M + FACE_BATTER_M) + x * back_off, back_off)
-    toe_rel = (1 - x) * -CHANNEL_DIP_M + x * CROSSOVER_LIP_M
-    top_rel = RAMP_RISE_M - (1 - x) * KERB_TOP_M * TOP_FALL
+    top_off = np.minimum((1 - x - p) * (CHANNEL_M + FACE_BATTER_M) + x * back_off + p * CHANNEL_M, back_off)
+    toe_rel = (1 - x - p) * -CHANNEL_DIP_M + x * CROSSOVER_LIP_M
+    top_rel = (1 - p) * (RAMP_RISE_M - (1 - x) * KERB_TOP_M * TOP_FALL)
 
     def at(off, rel):
         h = lip[:, 2] + k * rel + (1 - k) * plane * off
@@ -982,31 +1058,64 @@ class Pieces:
     paths: dict  # (material, window) -> pieces
     grass: dict
     count: dict
+    pram: dict = field(default_factory=dict)  # a pram ramp's level foot, drawn and physical
+    tgsi: dict = field(default_factory=dict)  # its TGSIs, drawn only
 
     @classmethod
     def empty(cls) -> "Pieces":
         return cls({}, {}, {}, {}, {"rows": 0})
 
 
+def _along_row(cols: Columns, off: np.ndarray) -> np.ndarray:
+    """Points on the ramp's surface (the face's top to the kerb's back) `off` metres from the lip, row by row."""
+    a, b = cols.top, cols.back
+    da = np.hypot(a[:, 0] - cols.lip[:, 0], a[:, 1] - cols.lip[:, 1])
+    db = np.hypot(b[:, 0] - cols.lip[:, 0], b[:, 1] - cols.lip[:, 1])
+    t = np.clip((off - da) / np.maximum(db - da, 1e-9), 0.0, 1.0)[:, None]
+    return a + (b - a) * t
+
+
+def tgsi_columns(cols: Columns) -> tuple[np.ndarray, np.ndarray]:
+    """The TGSIs' two edges across a ramp, row by row: TGSI_SETBACK_M and TGSI_SETBACK_M + TGSI_DEPTH_M behind the
+    face (each kept on the ramp), on its surface, TGSI_LIFT_M above it."""
+    back = np.hypot(cols.back[:, 0] - cols.lip[:, 0], cols.back[:, 1] - cols.lip[:, 1])
+    near = np.minimum(CHANNEL_M + TGSI_SETBACK_M, back - 0.1)
+    far = np.minimum(near + TGSI_DEPTH_M, back - 0.05)
+    lift = np.array([0.0, 0.0, TGSI_LIFT_M])
+    return _along_row(cols, near) + lift, _along_row(cols, far) + lift
+
+
 def add_strip(pieces: Pieces, cols: Columns, quads: np.ndarray, along: np.ndarray, window: np.ndarray,
-              concrete: np.ndarray) -> None:
+              concrete: np.ndarray, p: np.ndarray | None = None) -> None:
     """One side of one ribbon's (or flare's) kerb, its quads `quads` (rows - 1), into `pieces`: the drawn kerb (its
     channel, face and top as three strips, so the face's edges stay hard), the hidden ramp, the paved footpath by
     material (`concrete` per quad) and the grass behind it. `along`: each row's distance along, for texture
-    coordinates; `window`: each quad's window number."""
+    coordinates; `window`: each quad's window number. `p`: the pram-ramp weight row by row (`columns`' own): on a
+    ramp's level foot (`full_quads`) the kerb's three strips are drawn as physical road instead (`pram`), with no
+    hidden ramp under them, and its TGSIs on top."""
     quads = np.asarray(quads, bool)
     if not quads.any():
         return
     window = np.asarray(window, int)
+    foot = full_quads(p) & quads if p is not None else np.zeros(len(quads), bool)
+    edges = tgsi_columns(cols) if foot.any() else None
     for w in np.unique(window[quads]):
         q = quads & (window == w)
+        on = foot & q
         for a, b in ((cols.lip, cols.toe), (cols.toe, cols.top), (cols.top, cols.back)):
-            piece = _strip(a, b, q, along, KERB_TILE_M)
+            piece = _strip(a, b, q & ~on, along, KERB_TILE_M)
             if piece is not None:
                 pieces.visual.setdefault(int(w), []).append(piece)
-        piece = _strip(cols.lip, cols.back, q, along, KERB_TILE_M)
+            piece = _strip(a, b, _area_ok(a, b, on, 0.005), along, KERB_TILE_M)
+            if piece is not None:
+                pieces.pram.setdefault(int(w), []).append(piece)
+        piece = _strip(cols.lip, cols.back, q & ~on, along, KERB_TILE_M)
         if piece is not None:
             pieces.ramp.setdefault(int(w), []).append(piece)
+        if edges is not None and on.any():
+            piece = _strip(edges[0], edges[1], on, along, TGSI_TILE_M)
+            if piece is not None:
+                pieces.tgsi.setdefault(int(w), []).append(piece)
         for conc in (False, True):
             qq = _area_ok(cols.back, cols.paved, q & (np.asarray(concrete, bool) == conc))
             piece = _strip(cols.back, cols.paved, qq, along, PATH_TILE_M, planar=True)
@@ -1019,7 +1128,8 @@ def add_strip(pieces: Pieces, cols: Columns, quads: np.ndarray, along: np.ndarra
     pieces.count["rows"] = pieces.count.get("rows", 0) + int(quads.sum())
 
 
-def ribbon_columns(rb, side: str, k: np.ndarray, x: np.ndarray, paved: np.ndarray) -> Columns:
+def ribbon_columns(rb, side: str, k: np.ndarray, x: np.ndarray, paved: np.ndarray,
+                   p: np.ndarray | None = None) -> Columns:
     """`columns` along a ribbon (`mesh.Ribbon`) on `side`: its road edge and its verge column (the footpath's back
     edge where kerbed)."""
     if side == "L":
@@ -1028,13 +1138,14 @@ def ribbon_columns(rb, side: str, k: np.ndarray, x: np.ndarray, paved: np.ndarra
         edge, outer = rb.road_cols.stop - 1, rb.road_cols.stop
     lip = np.column_stack([rb.e[:, edge], rb.n[:, edge], rb.h[:, edge]])
     out = np.column_stack([rb.e[:, outer], rb.n[:, outer], rb.h[:, outer]])
-    return columns(lip, out, k, x, paved)
+    return columns(lip, out, k, x, paved, p)
 
 
 def meshes(pieces: Pieces, frame, tag: str = "") -> list:
     """The kerb pieces as meshes, packed by kind and material per window: `KERB_<tag>###` (drawn, not physical),
-    `1ROAD_<tag>KB###` (the hidden ramp), `1FOOTWAY_<tag>###A` or `C` (asphalt or concrete) and `1GRASS_<tag>K###`.
-    The ramp's texture coordinates and material are the kerb's, though it's never drawn."""
+    `1ROAD_<tag>KB###` (the hidden ramp), `1FOOTWAY_<tag>###A` or `C` (asphalt or concrete), `1GRASS_<tag>K###`, and
+    at pram ramps `1ROAD_<tag>KP###` (drawn and physical) and `TGSI_<tag>###` (drawn only). The hidden ramp's texture
+    coordinates and material are the kerb's, though it's never drawn."""
     from mapcreator.core import mesh
 
     out = []
@@ -1044,6 +1155,10 @@ def meshes(pieces: Pieces, frame, tag: str = "") -> list:
         for m in mesh.soup_meshes(f"1ROAD_{tag}KB{w:03d}", KERB_MATERIAL, ps, frame):
             m.renderable = False
             out.append(m)
+    for w, ps in sorted(pieces.pram.items()):
+        out += mesh.soup_meshes(f"1ROAD_{tag}KP{w:03d}", KERB_MATERIAL, ps, frame)
+    for w, ps in sorted(pieces.tgsi.items()):
+        out += mesh.soup_meshes(f"{TGSI}{tag}{w:03d}", TGSI_MATERIAL, ps, frame)
     for (material, w), ps in sorted(pieces.paths.items(), key=lambda kv: (kv[0][1], kv[0][0])):
         out += mesh.soup_meshes(f"{FOOTWAY}{tag}{w:03d}{'C' if material.endswith('concrete') else 'A'}", material, ps,
                                 frame)

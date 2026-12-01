@@ -37,6 +37,7 @@ from mapcreator.core import junctions, power, reach, scenery, species, sprites, 
 from mapcreator.core import bridges as bridges_core
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
+from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core.scene import Material, Scene
@@ -213,12 +214,22 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         driveways_cleared = {"found": len(drive), "trees": before - int(keep_trees.sum())}
     if replaced is not None:
         keep_trees = ~replaced if keep_trees is None else keep_trees & ~replaced
+    # Pram ramps (`core.pram_ramps`, the section stage's plan): no tree on a ramp or its wings, which are road.
+    ramps_zone = pram_core.zone(section_stage.pram_ramps(work, job), c["s"], xy, c["heading"], sec["half_left"],
+                                sec["half_right"], section_stage.stubs(work, job))
+    pram_cleared = 0
+    if ramps_zone is not None and len(trees):
+        shapely.prepare(ramps_zone)
+        on_ramp = shapely.contains_xy(ramps_zone, trees.xy[:, 0], trees.xy[:, 1])
+        before = len(trees) if keep_trees is None else int(keep_trees.sum())
+        keep_trees = ~on_ramp if keep_trees is None else keep_trees & ~on_ramp
+        pram_cleared = before - int(keep_trees.sum())
 
     meshes = scenery.building_meshes(footprints, dem.sample, frame, rng, keep=keep_buildings)
 
     out = work.stage(STAGE)
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,
-                                         blocked=side_roads_zone(power.ON_ROAD_MARGIN_M))
+                                         blocked=_with(side_roads_zone(power.ON_ROAD_MARGIN_M), ramps_zone))
     meshes += power_meshes
     where = vmap.at(trees.xy) if vmap is not None else None
     capped = 0
@@ -292,6 +303,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         "tree_fx_folded": folded,
         "vegetation": vegetation,
         **({"street_trees": street_summary} if street_summary is not None else {}),
+        **({"pram_ramps_cleared_of_trees": pram_cleared} if pram_cleared else {}),
         "trunk_colliders": sum(len(m.positions) for m in colliders) // (2 * scenery.TRUNK_SIDES),
         "trunk_collider_meshes": len(colliders),
         "buildings": len(footprints) if keep_buildings is None else int(keep_buildings.sum()),
@@ -302,6 +314,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         "triangles": int(sum(len(m.triangles) for m in meshes)),
     } | ({"junctions": {"found": len(found), "side_roads_cleared_of": cleared}} if cleared is not None else {}) | (
         {"driveways": driveways_cleared} if driveways_cleared is not None else {})
+
+
+def _with(zone, extra):
+    """Two zones as one, either of them None."""
+    if zone is None or extra is None:
+        return extra if zone is None else zone
+    return shapely.union(zone, extra)
 
 
 STREET_SEED = 0x57EE7  # the street trees' own generator: `_seed(job)` xor this

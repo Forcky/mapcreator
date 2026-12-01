@@ -1149,12 +1149,15 @@ def _throat_uv(pts: np.ndarray, leg: _Leg) -> np.ndarray:
     return np.column_stack([u0 + (u1 - u0) * _tri_wave(lateral / band), along / leg.tile])
 
 
-def _flare_verge(leg: _Leg, rb: mesh.Ribbon, name: str, main_kerb: tuple[float, float] | None = None):
+def _flare_verge(leg: _Leg, rb: mesh.Ribbon, name: str, main_kerb: tuple[float, float] | None = None,
+                 ramp_m: float | None = None):
     """A mown verge along a flare, from the mainline's verge to the stub's: (piece, its outline, its outer edge's
-    points and heights, and None). Where the flare's a kerb return (`main_kerb`: the mainline's kerb weight and paved
-    footpath width at the flare's row, or the stub kerbed), the piece is None and the last item the kerb's columns
-    (`kerbs.columns`) round it, from the mainline's kerb to the stub's: the footpath ends there (Q8), and behind the
-    kerb is grass at the kerb's height."""
+    points and heights, None and None). Where the flare's a kerb return (`main_kerb`: the mainline's kerb weight and
+    paved footpath width at the flare's row, or the stub kerbed), the piece is None and the fourth item the kerb's
+    columns (`kerbs.columns`) round it, from the mainline's kerb to the stub's: the footpath ends there (Q8), and
+    behind the kerb is grass at the kerb's height. With a pram ramp on the return (`ramp_m`, its centre's distance
+    along the flare, `core.pram_ramps`), the last item is its weight per point (else None), and the footpath is
+    carried round the return to it (`pram_ramps.return_paved`)."""
     es, row, fxy, fh = leg.flares[name]
     edge_col = rb.road_cols.start if leg.side == "L" else rb.road_cols.stop - 1
     verge_col = edge_col - 1 if leg.side == "L" else edge_col + 1
@@ -1186,13 +1189,26 @@ def _flare_verge(leg: _Leg, rb: mesh.Ribbon, name: str, main_kerb: tuple[float, 
     if k_main > 0 or k_stub > 0:
         paved = np.zeros(len(fxy))
         paved[0] = paved_main
+        p = None
+        if ramp_m is not None and min(k_main, k_stub) >= 0.99:
+            from mapcreator.core import pram_ramps
+
+            d = pram_ramps.along(fxy)
+            c = pram_ramps.return_row(d, ramp_m)
+            if c is not None:
+                p = kerbs_core.pram_weights(d, [c])
+                paved = pram_ramps.return_paved(d, c, paved_main)
+                # Paved to within a few centimetres of the outer edge is paved to it: no sliver of grass between.
+                room = np.hypot(*(outer - fxy).T) - kerbs_core.CHANNEL_M
+                paved = np.where(paved > room - 0.05, np.maximum(room, paved), paved)
+                paved[0] = paved_main
         cols = kerbs_core.columns(np.column_stack([fxy, fh]), np.column_stack([outer, outer_h]), k,
-                                  np.zeros(len(fxy)), paved)
-        return None, np.vstack([fxy, outer[::-1]]), (outer, outer_h), cols
+                                  np.zeros(len(fxy)), paved, p)
+        return None, np.vstack([fxy, outer[::-1]]), (outer, outer_h), cols, p
     strip_xy = np.stack([fxy, outer], axis=1)  # (points, 2 columns, 2)
     strip_h = np.stack([fh, outer_h], axis=1)
     piece = (np.column_stack([strip_xy.reshape(-1, 2), strip_h.ravel()]), None, mesh._grid_triangles(len(fxy), 2))
-    return piece, np.vstack([fxy, outer[::-1]]), (outer, outer_h), None
+    return piece, np.vstack([fxy, outer[::-1]]), (outer, outer_h), None, None
 
 
 def _cluster_throat(legs: list[_Leg], rb: mesh.Ribbon):
@@ -1262,7 +1278,8 @@ def _cluster_throat(legs: list[_Leg], rb: mesh.Ribbon):
 
 
 def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, dem_sample, *, skirt: bool,
-          main_xy: np.ndarray, name_tag: str = "", kerbs: "kerbs_core.Kerbs | None" = None) -> Built:
+          main_xy: np.ndarray, name_tag: str = "", kerbs: "kerbs_core.Kerbs | None" = None,
+          pram: dict | None = None) -> Built:
     """The stubs' meshes, the mainline's cut and edge break, and the terrain's footprint, from the plan's stubs.
 
     `rb` is the mainline's ribbon (built with `mainline_caps`), `s` its stations, `main_xy` its centreline points.
@@ -1282,6 +1299,7 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
     grass: dict[int, list] = {}
     ribbons, patches, edges = [], [], []
     kerb_pieces, returns = kerbs_core.Pieces.empty(), [0]  # the kerb returns and the stubs' own kerbs (`core.kerbs`)
+    ramps_on_returns = [0]
     centres = [_centre(st) for st in stubs]
     vertices, merged = 0, 0
     # A stub's skirt stops short of other stubs' ribbons, and of its cluster's other throats as well: their whole
@@ -1323,15 +1341,18 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
     def verge(leg: _Leg, name: str) -> None:
         row = leg.flares[name][1]
         main_kerb = (float(kerbs.k[leg.side][row]), float(kerbs.paved[leg.side][row])) if kerbs is not None else None
-        piece, patch, edge, cols = _flare_verge(leg, rb, name, main_kerb)
+        ramp_m = (pram or {}).get((leg.st["junction"], name))
+        piece, patch, edge, cols, p = _flare_verge(leg, rb, name, main_kerb, ramp_m)
         if cols is None:
             grass.setdefault(leg.window, []).append(piece)
-        else:  # a kerb return (`core.kerbs`)
+        else:  # a kerb return (`core.kerbs`), its footpath the route's concrete or asphalt where it's carried round
             fxy = cols.lip[:, :2]
             along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(fxy, axis=0).T))])
             q = np.ones(len(fxy) - 1, bool)
-            kerbs_core.add_strip(kerb_pieces, cols, q, along, np.full(len(q), leg.window), np.zeros(len(q), bool))
+            conc = np.full(len(q), bool(kerbs.concrete[leg.side][row]) if kerbs is not None else False)
+            kerbs_core.add_strip(kerb_pieces, cols, q, along, np.full(len(q), leg.window), conc, p)
             returns[0] += 1
+            ramps_on_returns[0] += int(p is not None)
         patches.append(patch)
         edges.append(edge)
 
@@ -1378,6 +1399,8 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
         stats["clusters"] = merged
     if returns[0]:
         stats["kerb_returns"] = returns[0]
+    if ramps_on_returns[0]:
+        stats["pram_ramps_on_returns"] = ramps_on_returns[0]
     return Built(meshes, cut, edge_break, mesh.Footprint(cut, ribbons, patches, edges), stats)
 
 

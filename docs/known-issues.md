@@ -435,7 +435,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 ## Kerbs and footpaths (town roads)
 
-Phase 1 of the kerbs and footpaths research (`docs/ac-format.md`, "Kerbs and footpaths on town roads"): from rules, OSM's `sidewalk` tags and theLIST's cadastral parcels. The councils' own kerb lines (phase 2) and parking bays, parking signs along the kerb and pram ramps (phase 3) are later.
+Phase 1 of the kerbs and footpaths research (`docs/ac-format.md`, "Kerbs and footpaths on town roads"): from rules, OSM's `sidewalk` tags and theLIST's cadastral parcels. The councils' own kerb lines (phase 2) are in, and so are phase 3's pram ramps ("Pram ramps" below); its parking bays and parking signs along the kerb are later.
 
 - **To check in game** (CSP 0.2.11):
   - **kerb feel at 20, 60 and 100 km/h:** a wheel over the kerb square on and at a shallow angle, on `examples/west_hobart_hill_street.json` and `examples/hobart_cbd_signals.json`. The hidden ramp is 150 mm over 600 mm (`kerbs.RAMP_M`); the roundabout island's 150 mm over 0.3 m gave 0.7 g, so this should be about half. Note the g trace as for the roundabout's (11 Nov). The ramp's length is the knob;
@@ -485,7 +485,7 @@ Phase 1 of the kerbs and footpaths research (`docs/ac-format.md`, "Kerbs and foo
     - `glenorchy_main_road` (Main Road, secondary): 12.0 to 12.8 m (p10 8.6 to 12.0 m: its one-way, one-lane stretches were drawn 8.6 m wide, a lane plus two parking lanes). The line moves up to 2.1 m.
     - The country towns' secondary main streets widen, 11.0 to 12.8 m: Richmond on `brinktop_road`, Risdon Vale on `grasstree_hill`, Dover on `esperance_coast_road` (measured only in Hobart and Glenorchy: unchecked there). The line moves up to 1.1 m in Richmond and Dover; on Grasstree Hill not at all.
     - Every build validates as before. With the councils' kerb lines (`hobart_cbd_signals`, `glenorchy_main_road`), a side changes only where its council has no kerb, and within 10 m of those stretches (the 6 m easing): 15.8 m against 16.8 m median on the CBD loop, 11.7 against 11.2 m on Main Road.
-- **No footpath across a side road's mouth** (Q8, phase 1): it ends where the return begins, and the kerb runs round the return and 10 m up the stub. No pram ramps (phase 3).
+- **The footpath reaches a side road's mouth only at its pram ramps** (Q8, phase 1; phase 3a's Q9): it's carried round each kerbed return to the return's pram ramp and ends a wing past it, and the kerb runs on round the return and 10 m up the stub. No footpath runs up the stub.
 - **Driveways only where OSM maps them** (Q9): 1-4 a km against a real 50-100. A real crossing missing from the kerb isn't noticed on a closed road.
 - **Footpaths at the standard widths** where the parcels don't give 1.2-6 m behind the kerb (about half the kerbed length on the examples: the parcels' boundary is further out on a wide reserve, or a junction's mouth or a car park is beside the road), and everywhere outside Tasmania (no cadastre yet) or if theLIST doesn't answer.
 - **The councils' kerb lines** (Hobart's, Glenorchy's) are used only where their mirror is configured (`kerb_lines`). Phase 1's returns, build-outs and medians still come from the rules: a council's line sets where the road's edge is drawn along the street, not round its corners (its own returns, islands and build-outs are for later). A council's Top of Kerb on an island or a median within 2.5 m of the centreline, or across the road, isn't taken as the edge. Glenorchy's lines are mostly from 2016 aerial imagery, 0.5 m accuracy.

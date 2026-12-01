@@ -38,6 +38,8 @@ MATERIAL_PROPS = {
     # kerb and its footpaths (`core.kerbs`: footpath_asphalt, footpath_concrete) take the same.
     "kerb": {"ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.04, "ksSpecularEXP": 20.0},
     "footpath": {"ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.04, "ksSpecularEXP": 20.0},
+    # A pram ramp's TGSIs (`core.kerbs`): moulded plastic, a little more sheen than the concrete round them.
+    "tgsi": {"ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.08, "ksSpecularEXP": 24.0},
     # Loose stone and fines: about as matte as the grass, a little less than the asphalt's sheen. road_plain and
     # gravel_narrow take their base material's values (the name before the underscore).
     "gravel": {"ksAmbient": 0.36, "ksDiffuse": 0.44, "ksSpecular": 0.02, "ksSpecularEXP": 15.0},
