@@ -146,6 +146,32 @@ def test_the_street_models_trunks_fit_the_allowance():
             lower = top
 
 
+def test_a_generic_tree_beside_a_kerb_is_kept_only_where_its_trunk_clears_the_ramp():
+    # Great Alpine Road's kerbed stretch: a big gum 0.85 m behind the kerb face, as the clear zones allow, had its
+    # trunk's collider over the kerb's hidden ramp, and the safety net dropped it (1 Dec 2026).
+    p, s, xy, heading, kb = kerbed_road(x1=600.0)  # kerbed to about 740 m
+    path = float(kb.path["L"][500])
+    plain = int(np.flatnonzero((kb.k["L"] < 0.5) & (kb.k["R"] < 0.5))[-50])
+    pts = np.array([[500, FACE + 0.85],  # in the band, a 30 m tree: too near
+                    [510, FACE + 0.85],  # in the band, an 8 m one: clear
+                    [520, FACE + path + 1.0],  # past the footpath: clear
+                    [530, -(FACE + 0.85)],  # the right side's band, a 30 m tree: too near
+                    [plain, FACE + 0.85]])  # beside no kerb: its own clearance, as before
+    h = np.array([30.0, 8.0, 30.0, 30.0, 30.0])
+    got = st.clear_of_ramps(pts, h, xy, heading, p.half["L"], p.half["R"], kb)
+    assert got.tolist() == [False, True, True, False, True]
+    kept = got[:4]  # the kerbed ones kept
+    behind = np.abs(pts[:4, 1]) - FACE
+    assert (behind[kept] - st.TRUNK_PER_M * h[:4][kept] >= st.KERB_BACK_M + st.TRUNK_SLACK_M).all()
+    # Every Tree FX model's trunk is within the allowance, and a tree drawn at the smallest size Tree FX allows has a
+    # trunk that clears the ramp from the nearest place the clear zones let a tree stand.
+    lib = treefx.library()
+    for name, model in lib.items():
+        assert treefx.trunk_radius(model) / model.box[0] * 1.15 <= st.TRUNK_PER_M, name
+    floor = max(treefx.trunk_radius(m) for m in lib.values()) * treefx.SIZE_CLIP[0] * 1.15
+    assert kerbs.TREE_BEHIND_M - floor >= st.KERB_BACK_M + st.TRUNK_SLACK_M
+
+
 def test_the_council_s_trees_replace_generic_ones_in_the_reserve_and_at_their_own_points():
     p, s, xy, heading, kb = kerbed_road(x1=600.0)
     sides = st.covered(s, xy, heading, kb, council_kerbs(x1=600.0))

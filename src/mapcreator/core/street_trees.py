@@ -62,6 +62,26 @@ def min_behind(height) -> np.ndarray:
     return np.clip(KERB_BACK_M + TRUNK_SLACK_M + TRUNK_PER_M * h, kc.TREE_BEHIND_M, kc.TREE_INTO_PATH_M)
 
 
+def clear_of_ramps(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs) -> np.ndarray:
+    """Whether each tree's trunk collider clears the kerb's hidden ramp (a road mesh) by TRUNK_SLACK_M: always, off a
+    kerbed side; on one, where it stands KERB_BACK_M + TRUNK_SLACK_M + TRUNK_PER_M x its height or more behind the kerb
+    face, as a council tree does (`min_behind`). The clear zones (`kerbs.clear_zones`) let any tree stand from
+    TREE_BEHIND_M behind the face, and a big trunk there reached the ramp. TRUNK_PER_M bounds every Tree FX model's
+    trunk, not just the street ones'; a tree too short to be drawn at its own height (`treefx.SIZE_CLIP`) is drawn with a
+    trunk under 0.35 m, which clears the ramp from TREE_BEHIND_M."""
+    points, height = np.asarray(points, float).reshape(-1, 2), np.asarray(height, float)
+    xy, heading = np.asarray(xy, float), np.asarray(heading, float)
+    if not len(points) or len(xy) < 2:
+        return np.ones(len(points), bool)
+    _, i = cKDTree(xy).query(points)
+    nrm = np.column_stack([-np.sin(heading[i]), np.cos(heading[i])])
+    across = ((points - xy[i]) * nrm).sum(axis=1)
+    left = across > 0
+    face = np.where(left, np.asarray(half_l, float)[i], np.asarray(half_r, float)[i]) + kc.CHANNEL_M
+    kerbed = np.where(left, kerbs.k["L"][i], kerbs.k["R"][i]) > 0.5
+    return ~kerbed | (np.abs(across) - face >= KERB_BACK_M + TRUNK_SLACK_M + TRUNK_PER_M * height)
+
+
 def covered(s, xy, heading, kerbs: kc.Kerbs, council_kerbs: list) -> dict:
     """Per side ("L", "R"), the stations whose kerb is the council's own (`council_kerbs`: its Top of Kerb lines),
     found within COVER_REACH_M along the road; all False without its lines."""
