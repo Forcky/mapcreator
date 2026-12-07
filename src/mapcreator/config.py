@@ -57,6 +57,11 @@ class Settings:
     # writes. Empty means kerbs come from the rules alone. `live` reads the councils' own servers instead: for
     # development only, never on a worker.
     kerb_lines: str = ""
+    # Tasmania's speed limits on State roads (`providers/tas_list/speed_limits.py`): the local mirror
+    # `scripts/mirror_speed_limits.py` writes. On the State roads it covers, the speed signs and curve markers follow
+    # its zones instead of OSM's `maxspeed` (`core/speed_zones.py`). Empty means they follow OSM alone. `live` reads
+    # the layer's own host instead: for development only, never on a worker.
+    speed_limits: str = ""
 
 
 DEFAULT_TAS_DEM = (
@@ -96,4 +101,5 @@ def load() -> Settings:
         clum_source=get("MAPCREATOR_CLUM", "clum_source", ""),
         source_url=get("MAPCREATOR_SOURCE_URL", "source_url", "").strip(),
         kerb_lines=get("MAPCREATOR_KERB_LINES", "kerb_lines", "").strip(),
+        speed_limits=get("MAPCREATOR_SPEED_LIMITS", "speed_limits", "").strip(),
     )

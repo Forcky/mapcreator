@@ -81,6 +81,13 @@ KERBS = "kerbs.json"
 SIGNS = "signs.json"
 # The parking bays, yellow lines and parking signs as drawn (`core.parking`): each post, or why it isn't drawn.
 PARKING = "parking.json"
+# The speed limits the furniture used (`core.speed_zones`): where a government's speed zones covered the route, and
+# where they and OSM's `maxspeed` agree or disagree, with the disagreeing stretches.
+SPEED_LIMITS = "speed_limits.json"
+# A route on a road OSM classes this high, or with a `ref`, is likely on a State road: going without the State roads'
+# speed zones there gets a warning.
+STATE_ROAD_CLASSES = ("motorway", "trunk", "primary", "secondary", "motorway_link", "trunk_link", "primary_link",
+                      "secondary_link")
 
 log = logging.getLogger(__name__)
 
@@ -433,6 +440,40 @@ def furniture_mouths(*masks: dict[str, np.ndarray] | None) -> dict[str, np.ndarr
     return {k: np.logical_or.reduce([np.asarray(m[k], bool) for m in given]) for k in "LR"}
 
 
+def speed_limits(region, settings: Settings, c, runs: list[dict]):
+    """The limits the furniture uses, forward and backward (`core.speed_zones`): the region's speed zones where they
+    cover the route, OSM's `maxspeed` elsewhere. Returns (forward, backward, summary, credit): the summary None where
+    the region has no speed zones (as on the mainland), the credit None unless a zone was used. Without the zones (not
+    configured, or the mirror can't be read) every limit is OSM's, with a warning where the route looks to be on a
+    State road; the summary's `state` says which (`not_configured`, `unavailable` or `ok`)."""
+    from mapcreator.core import speed_zones
+
+    osm = furniture.speed_limits(c["run"], runs)
+    source = getattr(region, "speed_limits", None)
+    if source is None:
+        return osm, osm, None, None
+    state_road = any((r.get("tags") or {}).get("highway") in STATE_ROAD_CLASSES or (r.get("tags") or {}).get("ref")
+                     for r in runs)
+    try:
+        got = source(speed_zones.boxes(c["xy"]), settings)
+    except Exception as e:  # noqa: BLE001 - the signs follow OSM instead
+        log.warning("State roads' speed limits unavailable (%s: %s); speed signs and curve markers from OSM's "
+                    "maxspeed", type(e).__name__, e)
+        return osm, osm, {"state": "unavailable"}, None
+    if got is None:
+        if state_road:
+            log.warning("no State roads' speed limits configured (speed_limits), though the route looks to be on a "
+                        "State road; speed signs and curve markers from OSM's maxspeed")
+        return osm, osm, {"state": "not_configured"}, None
+    zones = list(got.zones)
+    projected = speed_zones.project(c["s"], c["xy"], c["heading"], zones)
+    forward, backward = speed_zones.merge(osm, projected)
+    summary = {"state": "ok", **speed_zones.compare(c["s"], osm, projected,
+                                                    names=[f"{z.name} ({z.road_no})" for z in zones])}
+    used = bool(projected.covered.any())
+    return forward, backward, summary, region.speed_limits_attribution if used else None
+
+
 def _signals(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, runs,
              blocked: dict[str, np.ndarray] | None, kerb: _Kerbed | None = None) -> signals.Built:
     """The traffic signals along the route and the street-name blades at its named junctions (`core.signals`), their
@@ -740,7 +781,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if on_bridge.any():
             rail_stats["on_bridges_m"] = round(float(on_bridge.sum() * (c["s"][1] - c["s"][0])), 1)
     meshes += rails
-    limits = furniture.speed_limits(c["run"], runs)
+    # The speed signs and the CAMs' limit: a State road's own speed zones where they cover, else OSM's `maxspeed`.
+    limits, limits_back, speed_summary, speed_credit = speed_limits(region, settings, c, runs)
+    (out / SPEED_LIMITS).unlink(missing_ok=True)
+    if speed_summary is not None:
+        work.write_json(STAGE, SPEED_LIMITS, speed_summary)
     # Nothing stands on a bridge but its parapets and their reflectors: no guide post, curve marker or sign, as in a
     # side road's mouth (a post due there goes up just past it, a sign moves off it).
     # Nor in a driveway's mouth.
@@ -752,7 +797,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         mouth_l=furn_mouths["L"] if furn_mouths is not None else None,
         mouth_r=furn_mouths["R"] if furn_mouths is not None else None,
         **({"no_cams": rb_core.cam_mask(rings, c["s"])} if rings else {}),
-        kerbs=kerb.kerbs if kerb is not None else None)
+        kerbs=kerb.kerbs if kerb is not None else None, limits_reverse=limits_back)
     if decks and decks.bridges:
         furn += bridges_core.reflectors(decks, rb, frame, atlas)
     meshes += furn
@@ -909,6 +954,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     credits = list(gmap.attributions if gmap is not None else ())
     if any(r["drawn"] for r in lines_built.records):
         credits.append(OSM_LINES)  # footbridges, rail bridges and the lines under the route's bridges
+    if speed_credit is not None:
+        credits.append(speed_credit)  # the State roads' speed zones, where the signs used one
     work.write_json(STAGE, "attributions.json", [asdict(a) for a in credits])
     if settings.preview_obj:
         scene.write_obj(out / "preview.obj")
@@ -936,4 +983,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"crossing_roads": cross_stats} if cross_stats is not None else {}) | (
         {"rail_and_paths": lines_built.stats} if lines_built.records else {}) | (
         {"bridges": decks.stats} if decks else {}) | ({"kerbs": kerb_stats} if kerb_stats is not None else {}) | (
-        {"parking": park.stats} if park.stats else {})
+        {"parking": park.stats} if park.stats else {}) | (
+        {"speed_limits": {k: v for k, v in speed_summary.items() if k != "disagree"}
+         | ({"disagree_stretches": len(speed_summary["disagree"])} if "disagree" in speed_summary else {})}
+        if speed_summary is not None else {})

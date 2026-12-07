@@ -10,8 +10,10 @@ cite it), the way the road markings are:
   speed is at least 15 km/h below the speed limit, at least three per curve so three are in view, boards
   back to back for both directions. Their spacing here is an approximation: the AS 1742.2 table isn't
   openly published. None on unsealed road: a bend partly on gravel counts only by its sealed part.
-- **Speed limit signs** where OpenStreetMap's `maxspeed` changes along the route, and once near each
-  layout's start, on the left for each direction of travel.
+- **Speed limit signs** where the limit changes along the route, and once near each layout's start, on the left
+  for each direction of travel. The limit is a State road's own speed zone where one covers the route, else
+  OpenStreetMap's `maxspeed` (`core.speed_zones`); a zone may differ by direction (a buffer zone before a town),
+  so each direction's signs follow its own limit.
 
 The textures are drawn here into one atlas: the numerals are in Overpass (`core.lettering`, SIL OFL 1.1), the sign
 font the traffic lights research chose (Q7, 24 Nov 2026); they were in Pillow's built-in Aileron before.
@@ -53,8 +55,8 @@ CAM_OFFSET_M = 2.0
 CAM_BOARD = (0.45, 0.6)  # width, height
 CAM_BOTTOM_M = 1.2
 CAM_MIN_CURVE_M = 15.0  # shorter tight spots (a kink in the centreline) get none
-DEFAULT_LIMIT_KMH = 80.0  # where OSM gives no limit: the speed CAMs are judged against. Tasmania's rural default is
-# 100 km/h, but winding back roads are mostly posted lower; at 100 a 20 km coast road got 723 CAMs (4 Nov).
+DEFAULT_LIMIT_KMH = 80.0  # where no zone and no OSM tag gives a limit: the speed CAMs are judged against.
+# Tasmania's rural default is 100 km/h, but winding back roads are mostly posted lower; at 100 a 20 km coast road got 723 CAMs (4 Nov).
 
 SIGN_BOARD = (0.45, 0.6)
 SIGN_BOTTOM_M = 1.5
@@ -151,12 +153,14 @@ def _spacing(radius: float, outside: bool) -> float:
 
 def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, superelevation, limits,
               frame: LocalFrame, rail_l=None, rail_r=None, unsealed=None, mouth_l=None,
-              mouth_r=None, no_cams=None, kerbs=None) -> tuple[list[Mesh], dict, Atlas]:
+              mouth_r=None, no_cams=None, kerbs=None, limits_reverse=None) -> tuple[list[Mesh], dict, Atlas]:
     """Guide posts, CAMs and speed signs along the road: meshes (in AC axes), a summary, and the texture atlas
     their material uses.
 
-    `limits` is the posted speed at each station (NaN where unknown), `rail_l`/`rail_r` where a guard rail runs
-    on that side (no guide posts there), `unsealed` where the road is gravel (no guide posts or CAMs there; speed
+    `limits` is the posted speed at each station (NaN where unknown) for traffic going the way the stations run, and
+    `limits_reverse` for traffic going the other way, where a zone differs by direction (`core.speed_zones`; None:
+    the same both ways). A bend's CAMs are judged against the higher of the two. `rail_l`/`rail_r` where a guard
+    rail runs on that side (no guide posts there), `unsealed` where the road is gravel (no guide posts or CAMs there; speed
     signs as mapped). `mouth_l`/`mouth_r` are side roads' mouths on that side (`core.junctions.masks`): nothing
     stands in one. A guide post due in a mouth goes up just past it, a CAM there is left out, and a speed sign moves
     to the nearest station clear of it. Left is left of the direction the stations run (the forward layout).
@@ -183,7 +187,9 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     half = {"L": np.asarray(half_l, float), "R": np.asarray(half_r, float)}
     slope = {"L": np.asarray(slope_l, float), "R": np.asarray(slope_r, float)}
     sign = {"L": 1.0, "R": -1.0}
-    known = sorted({int(v) for v in np.asarray(limits)[np.isfinite(limits)]})
+    limits = np.asarray(limits, dtype=float)
+    back = limits if limits_reverse is None else np.asarray(limits_reverse, dtype=float)
+    known = sorted({int(v) for v in np.concatenate([limits, back]) if np.isfinite(v)})
     tex = atlas(known)
     builder = _Builder(tex)
 
@@ -205,7 +211,8 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         return e, nn, h
 
     # CAMs first: the outside of a qualifying curve has them instead of guide posts.
-    limit = np.where(np.isfinite(limits), limits, DEFAULT_LIMIT_KMH)
+    either = np.fmax(limits, back)  # the higher of the two directions' limits, NaN only where both are
+    limit = np.where(np.isfinite(either), either, DEFAULT_LIMIT_KMH)
     advisory = np.sqrt(127.0 * radius * (np.abs(superelevation) + CAM_SIDE_FRICTION))
     tight = (advisory <= limit - CAM_SPEED_DROP_KMH) & (advisory <= CAM_MAX_ADVISORY_KMH)
     cam_zone = {"L": np.zeros(n, bool), "R": np.zeros(n, bool)}
@@ -271,16 +278,17 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
             posts[side] += 1
 
     signs = 0
-    known_at = np.isfinite(limits)
+    known_at, back_at = np.isfinite(limits), np.isfinite(back)
     changes = [i for i in range(1, n) if known_at[i] and known_at[i - 1] and limits[i] != limits[i - 1]]
+    back_changes = [i for i in range(1, n) if back_at[i] and back_at[i - 1] and back[i] != back[i - 1]]
     placements = [(i, "L", float(limits[i]), 1.0) for i in changes]  # forward traffic, entering the new zone
-    placements += [(i - 1, "R", float(limits[i - 1]), -1.0) for i in changes]  # reverse traffic, the other way
+    placements += [(i - 1, "R", float(back[i - 1]), -1.0) for i in back_changes]  # reverse traffic, the other way
     first = int(np.searchsorted(s, s[0] + SIGN_FROM_START_M))
     last = int(np.searchsorted(s, s[-1] - SIGN_FROM_START_M))
     if 0 < first < n and known_at[first]:
         placements.append((first, "L", float(limits[first]), 1.0))
-    if 0 < last < n and known_at[last]:
-        placements.append((last, "R", float(limits[last]), -1.0))
+    if 0 < last < n and back_at[last]:
+        placements.append((last, "R", float(back[last]), -1.0))
     for i, side, value, facing in placements:
         if mouths is not None and mouths[side][i]:
             i = _clear_station(i, mouths[side])
