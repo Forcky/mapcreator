@@ -259,3 +259,51 @@ def test_a_crossing_at_a_kerbed_side_road_s_corner_is_its_return_s_ramp():
     assert [(r["side"], r["ref"]) for r in doc["served_by_returns"]] == [("L", 7)]
     assert [(r["side"], r["ref"]) for r in doc["route"]] == [("R", 7)]  # the far side has full kerb
     assert not doc["skipped"]
+
+
+# -- timing gates ----------------------------------------------------------------------------------------------------
+
+def test_a_timing_gate_moves_off_a_crossing_s_ramps_and_spans_the_road_clear_of_them():
+    """A mapped crossing at the start gate's usual 50 m (Hobart's Davey Street, 8 Dec 2026): its ramps' feet are road
+    out to 1.95 m from the lip, and a kerbed road's gate ends 0.95 m out, on them, so the validator failed it ("gate
+    spans the road"). The gate moves clear of the ramps and their wings, both ends off the road."""
+    from mapcreator.core.layout import (GATE_CLEAR_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, RoadModel,
+                                        gate_distances, logic_dummies)
+
+    n, half = 401, 3.0
+    s, doc = straight_plan(n, crossings=(GATE_FROM_END_M,), kerbed=(0, n - 1))
+    assert sorted(r["side"] for r in doc["route"]) == ["L", "R"]
+    xy = np.column_stack([s, np.zeros(n)])
+    k = kerbs.ramp_in(np.ones(n, bool), s, kerbs.KERB_TAPER_M)
+    kb = kerbs.Kerbs({"L": k, "R": k}, {"L": np.full(n, 2.5), "R": np.full(n, 2.5)},
+                     {"L": np.full(n, 2.5), "R": np.full(n, 2.5)}, {"L": np.zeros(n, bool), "R": np.zeros(n, bool)})
+    rb = mesh.build_ribbon(xy, np.full(n, GROUND), np.zeros(n), np.zeros(n), np.full(n, half), np.full(n, half),
+                           np.full(n, section.CROWN), np.full(n, section.CROWN),
+                           lambda x, y: np.full(np.shape(x), GROUND - 0.3), **kb.ribbon())
+    pieces = kerbs.Pieces.empty()
+    for side in "LR":
+        p = kerbs.pram_weights(s, [r["row"] for r in doc["route"] if r["side"] == side])
+        cols = kerbs.ribbon_columns(rb, side, kb.k[side], np.zeros(n), kb.paved[side], p)
+        kerbs.add_strip(pieces, cols, kb.quads(side), s, kerbs.windows(s), np.zeros(n - 1, bool), p)
+    meshes = (mesh.ribbon_meshes(rb, s, FRAME, skirt=True, kerb={k: kb.quads(k) for k in "LR"})
+              + kerbs.meshes(pieces, FRAME))
+    road = validate.RoadSurface(validate.mesh_nodes(meshes)["nodes"])
+    model = RoadModel.from_arrays(s, xy, np.full(n, GROUND), np.zeros(n), np.zeros(n), np.zeros(n),
+                                  np.full(n, half), np.full(n, half), np.full(n, section.CROWN),
+                                  np.full(n, section.CROWN), False, kerb_l=k, kerb_r=k)
+    # As the track stage places them on a kerbed stretch: GATE_BEHIND_M behind the kerb's face.
+    wider = [(a, b, kerbs.CHANNEL_M + kerbs.GATE_BEHIND_M - GATE_OUTSIDE_EDGE_M) for a, b in kb.intervals(s, False)]
+
+    def ends_on_road(avoid) -> list[bool]:
+        gate = {d.name: np.asarray(d.position) for d in logic_dummies(model, FRAME, avoid, wider)}
+        return [road.height(p[0], p[2], below=p[1] + 1.0, within=2.0) is not None
+                for p in (gate["AC_AB_START_L"], gate["AC_AB_START_R"])]
+
+    assert ends_on_road([]) == [True, True]  # where the regression put it
+    avoid = pram_ramps.layout_intervals(doc["route"], s, False)
+    start, _ = gate_distances(model, avoid)
+    assert start != GATE_FROM_END_M and all(start <= a - GATE_CLEAR_M or start >= b + GATE_CLEAR_M for a, b in avoid)
+    assert ends_on_road(avoid) == [False, False]
+    # In reverse, the stretches are measured from the other end.
+    back = pram_ramps.layout_intervals(doc["route"], s, True)
+    assert back == sorted((s[-1] - b, s[-1] - a) for a, b in avoid)

@@ -652,10 +652,14 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
         span = float(np.linalg.norm(pl - pr))
         mid = (pl + pr) / 2
         # Each end off the road at its own level: a road drawn under the route's bridge, far below, doesn't count.
-        spans = (span >= MIN_GATE_M and road.height(mid[0], mid[2], below=mid[1] + 1.0, within=2.0) is not None
-                 and road.height(pl[0], pl[2], below=pl[1] + 1.0, within=2.0) is None
-                 and road.height(pr[0], pr[2], below=pr[1] + 1.0, within=2.0) is None)
-        rep.check(spans, f"{label}: {gate} gate spans the road ({span:.1f} m, ends beyond both edges)")
+        on = {where: road.height(p[0], p[2], below=p[1] + 1.0, within=2.0) is not None
+              for where, p in (("middle", mid), ("left end", pl), ("right end", pr))}
+        spans = span >= MIN_GATE_M and on["middle"] and not on["left end"] and not on["right end"]
+        # Where it fails, say which part: an end on the road (a pram ramp's foot, say) or the middle off it.
+        why = ([] if span >= MIN_GATE_M else ["too short"]) + ([] if on["middle"] else ["middle off the road"]) + [
+            f"{where} on the road" for where in ("left end", "right end") if on[where]]
+        rep.check(spans, f"{label}: {gate} gate spans the road ({span:.1f} m, ends beyond both edges)"
+                  + (f": {', '.join(why)}" if why else ""))
 
     try:
         line = ai_line.read(ai_path)
