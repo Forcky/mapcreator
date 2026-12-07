@@ -168,6 +168,15 @@ def built_stubs(work: WorkDir, job: Job) -> list[dict]:
     return work.read_json(STAGE, STUBS)["stubs"]
 
 
+def built_pram_ramps(work: WorkDir, job: Job) -> list[dict]:
+    """The pram ramps on the route's kerb as the mesh stage drew them (`KERBS`' `ramps`, `core.pram_ramps`): the
+    section stage's plan, less any it left out. The section stage's plan where the mesh stage hasn't run."""
+    path = work.root / STAGE / KERBS
+    if path.exists():
+        return work.read_json(STAGE, KERBS).get("ramps", [])
+    return (section_stage.pram_ramps(work, job) or {}).get("route", [])
+
+
 def built_roundabouts(work: WorkDir, job: Job) -> list[dict]:
     """The roundabouts as the mesh stage built them (`ROUNDABOUTS`): the section stage's plan, less any ring or exit it
     left out. The section stage's plan where the mesh stage hasn't run."""

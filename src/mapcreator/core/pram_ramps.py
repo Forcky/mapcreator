@@ -302,6 +302,18 @@ def station_masks(doc: dict | None, s: np.ndarray) -> dict[str, np.ndarray] | No
     return out
 
 
+def layout_intervals(route: list[dict], s: np.ndarray, reverse: bool) -> list[tuple[float, float]]:
+    """The route's ramps as drawn (`plan`'s "route"), wings included, as (from, to) metres from a layout's start, on
+    either side: no timing gate stands beside one (`layout.gate_distances`). A ramp's foot is drivable road out to
+    PRAM_RAMP_M behind the kerb's face, and its wings' hidden ramp nearly as far, past where a gate's end stands on a
+    kerbed road (`kerbs.GATE_BEHIND_M`), so a gate there would end on the road."""
+    s0, total = float(s[0]), float(s[-1] - s[0])
+    spans = [(float(r["from_m"]) - s0, float(r["to_m"]) - s0) for r in route]
+    if reverse:
+        spans = [(total - b, total - a) for a, b in spans]
+    return sorted(spans)
+
+
 def zone(doc: dict | None, s, xy, heading, half_l, half_r, stub_plan=()) -> shapely.Geometry | None:
     """The ground each ramp takes, wings included, from the road's edge to ZONE_BEHIND_M behind its back: no tree
     stands there, and no sign's post. Route ramps from the plan's stations; a return's round its flare's points."""
