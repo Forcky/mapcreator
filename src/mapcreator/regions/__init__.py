@@ -4,7 +4,8 @@ Regions are checked in order, best data first:
 - Tasmania has 2 m LiDAR elevation, a canopy model, building footprints,
   TasNetworks' transmission lines and towers, and TASVEG's vegetation
   communities, which say what kind of tree each one is and what grows on
-  the ground.
+  the ground; and, where mirrored, the State roads' speed zones for the
+  speed signs (`providers.tas_list.speed_limits`).
 - Anywhere else in Australia falls back to national data: GA's 5 m LiDAR DEM where it covers
   the whole road (the populated coast, the Murray-Darling and towns), else GA's ~30 m DEM-S,
   ESA WorldCover trees typed by NSW's State Vegetation Type Map in NSW and NVIS 7.0's
@@ -67,6 +68,11 @@ class Region:
     # bays, yellow lines and parking signs along its kerbs, and its driveways (`core.parking`). The callable returns
     # None without a mirror, or with one that has none.
     kerb_use: Callable[[list, Settings], object] | None = None
+    # A government's speed zones for a list of bboxes (`providers.tas_list.speed_limits.SpeedZones`), or None: on the
+    # roads they cover they set the speed signs and the CAMs' limit (`core.speed_zones`), never the road. The callable
+    # returns None without a mirror; `speed_limits_attribution` is credited where a zone was used.
+    speed_limits: Callable[[list, Settings], object] | None = None
+    speed_limits_attribution: Attribution | None = None
     # A vegetation map for the corridor (`core.species.VegetationMap`, `SvtmMap` or `NvisMap`), by centreline and
     # reach; the callable may return None (no mirror configured). A map names the sources it used
     # (`attributions`); the region's is credited for one that doesn't.
@@ -183,6 +189,27 @@ def _tas_kerb_use(boxes, settings: Settings):
     return out
 
 
+def _tas_speed_limits(boxes, settings: Settings):
+    """The State roads' speed zones in the boxes, from the mirror `speed_limits` names (or, in development, `live`
+    from the layer's host); None where it's not set. A zone in two boxes is one."""
+    if not settings.speed_limits:
+        return None
+    from mapcreator.providers.tas_list import speed_limits as sl
+
+    out = sl.SpeedZones()
+    for box in boxes:
+        got = (sl.live(box, settings.cache_dir, settings.user_agent) if settings.speed_limits == "live"
+               else sl.read(settings.speed_limits, box))
+        out = out.merged(got)
+    return out
+
+
+def _tas_speed_limits_attribution() -> Attribution:
+    from mapcreator.providers.tas_list.speed_limits import ATTRIBUTION
+
+    return ATTRIBUTION
+
+
 def _tas_vegetation(centre_xy, reach_m: float, settings: Settings):
     from mapcreator.core.species import VegetationMap
     from mapcreator.providers.tas_list.tasveg import communities
@@ -238,6 +265,8 @@ TASMANIA = Region(
     kerb_lines=_tas_kerb_lines,
     street_trees=_tas_street_trees,
     kerb_use=_tas_kerb_use,
+    speed_limits=_tas_speed_limits,
+    speed_limits_attribution=_tas_speed_limits_attribution(),
     vegetation=_tas_vegetation,
     vegetation_attribution=_tas_vegetation_attribution(),
     grass=_tas_grass,

@@ -24,6 +24,7 @@ Mirrors make builds fast. Without them the worker reads elevation over HTTPS at 
 | OpenStreetMap, Australia | ~0.9 GB `.osm.pbf` | `https://download.geofabrik.de/australia-oceania/australia-latest.osm.pbf` |
 | OSM index | SQLite, built from the extract | `python -m mapcreator.providers.osm.index build australia-latest.osm.pbf australia.sqlite` (needs the `osm` extra: pyosmium) |
 | Councils' kerb lines (City of Hobart, Glenorchy) | about 10 MB SQLite | `python scripts/mirror_kerb_lines.py <dir>/kerb_lines.sqlite`, from a host that may reach `services1.arcgis.com` and `maps.gcc.tas.gov.au` (not the worker), monthly; then set `MAPCREATOR_KERB_LINES` on the worker and mount the file read-only. Optional: without it, town roads' kerbs come from the rules |
+| Tasmania's speed limits on State roads (Building Tasmania) | about 3 MB SQLite | `python scripts/mirror_speed_limits.py <dir>/speed_limits.sqlite`, from a host that may reach `data.stategrowth.tas.gov.au` (not the worker), monthly; then set `MAPCREATOR_SPEED_LIMITS` on the worker and mount the file read-only. Optional: without it, speed signs and the CAMs' limit come from OSM's `maxspeed` alone |
 
 To build the index without installing Python on the host, use the one-shot index image:
 
