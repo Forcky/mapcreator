@@ -903,10 +903,20 @@ Coordinates are in the region's metric CRS (`crs`), as `route.npz`'s are, rounde
   - `way_length_m`: the whole way's length (a bridge is usually its own way, so this is the bridge's length when `bridge` is true); `line`: the way's line within 150 m of the crossing, along it; `line_at_m`: where the crossing is along `line`;
   - `route`: the route's own way there: `way_id`, `level`, `bridge`, `tunnel`, and `maxheight` where it carries one (a signed clearance);
   - `maxheight_beside`, for another road's bridge over the route: the `maxheight` of the other roads under that bridge (the other carriageway's, usually), where any carries one;
+  - `bridge_record`, only in a build that reads a road authority's bridge records (`structures` in the settings; in Tasmania, State Growth's, licence unconfirmed and so off by default) and only where one matches (`core/bridge_records.py`): the records, kept beside OSM's tags, never in them. `clearance_record_m`, the least clearance recorded under the structure, with `clearance_match_m` (its point's distance from the crossing) and `clearance` (`name`, `number`, `road`, `lanes_m`, and `by`: `number` for the nearest clearance with the same structure number as the crossing's structure, within 80 m; else `place`, the nearest within 30 m); `span_type` and `max_width_m` (null where not recorded; Tasmania's `MAX_WIDTH` is not a deck width, so nothing is built from it), with `structure_match_m` and `structure` (`name`, `number`, `asset_type`, `road`, and `by`: `line` where the structure's own line runs along the road it carries, within 25 m of the crossing and 30° of its heading; `point` for one without a line, within 30 m); `sources`. For a crossing over the route, `core/crossings.signed_under` takes `clearance_record_m` ahead of `maxheight` (`signed_on` and `maxheight_on`: `bridge record`); under the route's own bridge, it's the room for the road below and changes nothing;
   - `road`: the crossing road's line within 150 m either side of the crossing, followed past its way's ends into the way that turns least (under 60°), so a road drawn some way past the crossing doesn't stop where its way does (a bridge is usually its own way). The route's own ways aren't followed into. `line`; `at_m`, where the crossing is along it; `ways`, each way along it in order: `way_id`, `from_m` and `to_m` along `line`, `bridge`, `tunnel`, `level` and `highway`; `ends`, why it stopped before and after the crossing: `length`, `dead_end` or `route`. A closed way (a loop) is followed round.
   - A way crossing the route twice (a loop under a highway's two decks) is listed at each point.
 - `unresolved`: crossings where the two ways' levels are the same (a missing junction node or a missing `layer`), with the same fields but no `relation`. Nothing is built on them.
 - The route's own ways are left out, so a route crossing itself on a loop isn't listed.
+
+### `01_route/bridge_records.json`
+
+Written only by a build that reads bridge records (`structures` in the settings), so a build without them writes the route stage's files as before. A new field may be added at any time; a change to an existing field's meaning raises `version`.
+
+- `version`: 1. `crs`. `state`: `ok`, or `unavailable` (the records couldn't be read: clearances come from `maxheight` alone, with a warning). `in_box`: how many `structures` and `clearances` were read round the route (200 m more).
+- `clearances`: each crossing over the route (`file`: `crossings` or `crossing_lines`) with a clearance from OSM or a record: `crossing`, `at_m`, `way_id`, `name`; `osm_maxheight_m` and `osm_on` (as `crossings.osm_signed_under` reads OSM alone); `record_m`, `record` (its name) and `match_m`; `difference_m` (the record's less OSM's); `verdict`: `agree` (within 0.05 m), `disagree`, `record_only` or `osm_only`. Tasmania's clearance records cover major roads, to about 5 m, so `osm_only` isn't a disagreement.
+- `route_bridges`: each run of the route on an OSM bridge (`way_id`, `name`, `from_m`, `to_m`), with the structure carrying it where one matches (its line within 25 m of the run and along it, or its point within 30 m): `structure`, `span_type`, `max_width_m`, `structure_match_m`, `sources`. For the report only.
+- The route stage's summary adds `bridge_records`: `state`, `matched` (crossings with a `bridge_record`), `route_bridges_matched`, the count of each verdict and `disagreements` (file, crossing, name, both clearances, the difference). The sources matched are credited in `ATTRIBUTION.txt` (`01_route/attributions.json`).
 
 ## Bridges the elevation data doesn't hold (`core/dem_age.py`)
 
@@ -1013,7 +1023,7 @@ A path's surface comes from `surface` (sealed: asphalt; concrete or pavers: conc
 
 The same format as `crossings.json` (above), for railways and paths, with:
 - `kind`: `railway` or `path` (a way with a path's `highway` is a path, even with a `railway` tag: a rail trail); `railway`: its `railway` tag; `tags`: every tag the index keeps (`index.LINE_TAGS`);
-- `route.maxheight`, where the route's way there carries one;
+- `route.maxheight`, where the route's way there carries one; `bridge_record`, as in `crossings.json`;
 - for each crossing over the route, `structure`: `deck` (the whole bridge's line, as above; null for a way that isn't a bridge), `deck_at_m` (where the route crosses it), `ways` (how many ways it took) and `approaches` (the line on from each end, 40 m, [from its start, from its end], each starting at the deck's end; empty at an end the deck was cut short of, or where nothing carries the line on);
 - and `roads_crossed`: every road the deck passes over, along it: `line_at_m`, `way_id`, `angle_deg`, `route` (one of the route's own ways), and the road's `highway`, `lanes`, `width`, `oneway`, `narrow` and `maxheight` tags.
 - `unavailable`, instead of any crossings, says why there are none: an OSM index built before layout 3, or Overpass not answering.

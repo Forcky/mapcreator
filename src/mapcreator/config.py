@@ -57,6 +57,10 @@ class Settings:
     # writes. Empty means kerbs come from the rules alone. `live` reads the councils' own servers instead: for
     # development only, never on a worker.
     kerb_lines: str = ""
+    # The State's bridge records (`providers/tas_list/structures.py`): the local mirror `scripts/mirror_structures.py`
+    # writes. Their licences are unconfirmed, so this stays empty on a worker until they are. Empty means clearances
+    # come from OSM's `maxheight` alone. `live` reads the State Growth services instead: for development only.
+    structures: str = ""
 
 
 DEFAULT_TAS_DEM = (
@@ -96,4 +100,5 @@ def load() -> Settings:
         clum_source=get("MAPCREATOR_CLUM", "clum_source", ""),
         source_url=get("MAPCREATOR_SOURCE_URL", "source_url", "").strip(),
         kerb_lines=get("MAPCREATOR_KERB_LINES", "kerb_lines", "").strip(),
+        structures=get("MAPCREATOR_STRUCTURES", "structures", "").strip(),
     )

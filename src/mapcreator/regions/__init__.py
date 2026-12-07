@@ -67,6 +67,10 @@ class Region:
     # bays, yellow lines and parking signs along its kerbs, and its driveways (`core.parking`). The callable returns
     # None without a mirror, or with one that has none.
     kerb_use: Callable[[list, Settings], object] | None = None
+    # A road authority's bridge records for a list of bboxes (`providers.tas_list.structures.Records`), or None: the
+    # structures and the clearances under them, matched to OSM's bridges by the route stage (`core.bridge_records`) and
+    # kept beside OSM's tags. The callable returns None without a mirror (`structures` in the settings).
+    structures: Callable[[list, Settings], object] | None = None
     # A vegetation map for the corridor (`core.species.VegetationMap`, `SvtmMap` or `NvisMap`), by centreline and
     # reach; the callable may return None (no mirror configured). A map names the sources it used
     # (`attributions`); the region's is credited for one that doesn't.
@@ -183,6 +187,21 @@ def _tas_kerb_use(boxes, settings: Settings):
     return out
 
 
+def _tas_structures(boxes, settings: Settings):
+    """State Growth's bridge records in the boxes, from the mirror `structures` names (or, in development, `live` from
+    its services); None where it's not set. Their licences are unconfirmed: the setting stays empty on a worker."""
+    if not settings.structures:
+        return None
+    from mapcreator.providers.tas_list import structures as st
+
+    out = st.Records()
+    for box in boxes:
+        got = (st.live(box, settings.cache_dir, settings.user_agent) if settings.structures == "live"
+               else st.read(settings.structures, box))
+        out = out.merged(got)
+    return out
+
+
 def _tas_vegetation(centre_xy, reach_m: float, settings: Settings):
     from mapcreator.core.species import VegetationMap
     from mapcreator.providers.tas_list.tasveg import communities
@@ -238,6 +257,7 @@ TASMANIA = Region(
     kerb_lines=_tas_kerb_lines,
     street_trees=_tas_street_trees,
     kerb_use=_tas_kerb_use,
+    structures=_tas_structures,
     vegetation=_tas_vegetation,
     vegetation_attribution=_tas_vegetation_attribution(),
     grass=_tas_grass,

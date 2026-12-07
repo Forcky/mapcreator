@@ -34,6 +34,11 @@
 # "live" reads the councils' servers directly: development only, never on a worker.
 # kerb_lines = "D:/mirror/kerb_lines.sqlite"                               # MAPCREATOR_KERB_LINES
 
+# Tasmania's bridge records (State Growth's structures and low bridge clearances), mirrored into one file by
+# python scripts/mirror_structures.py <file>. Their licences are unconfirmed: leave this empty for any build you
+# publish. Without it, clearances come from OSM's maxheight alone. "live" reads the services directly: development only.
+# structures = "D:/mirror/structures.sqlite"                               # MAPCREATOR_STRUCTURES
+
 # Where the code you run is published. ATTRIBUTION.txt points there for how the OSM data was selected (ODbL 4.6).
 # Empty (the default) leaves the address out.
 # source_url = "https://example.org/your/mapcreator"                      # MAPCREATOR_SOURCE_URL

@@ -24,7 +24,9 @@ the other roads under the same bridge (`maxheight_beside`: the other carriageway
 reads them. A bridge over the route whose road is signed under the 4.6 m the elevation data must otherwise show is
 drawn at its signed height (the maintainer, 18 Nov 2026: "drawn at real height for low bridges"): `core.dem_age`
 takes the sign as the bar a bridge must clear, and `core.crossing_roads` and `core.rail_and_paths` draw its deck at
-it. A sign under SIGNED_FLOOR_M is taken for a slip, not a bridge.
+it. A sign under SIGNED_FLOOR_M is taken for a slip, not a bridge. **A bridge record** (`core.bridge_records`, where
+the build reads one): a road authority's recorded clearance under the bridge, matched to it by place, is kept as the
+crossing's `bridge_record` beside OSM's tags, and `signed_under` takes it ahead of `maxheight`.
 """
 
 from __future__ import annotations
@@ -75,10 +77,26 @@ def signed_height(value) -> float | None:
     return float(m.group(1)) if m else None
 
 
+RECORD = "bridge record"
+
+
 def signed_under(crossing: dict) -> tuple[float | None, str | None]:
-    """The clearance the road under a bridge over the route is signed for: the route's own `maxheight` there, else the
-    lowest of the other roads under the same bridge (`maxheight_beside`, or a record's `roads_crossed`), and where it
-    was found ("route" or "another road under the bridge"). (None, None) without one."""
+    """The clearance the road under a bridge over the route is signed for, and where it was found: a road authority's
+    record of the clearance under that bridge, matched to it by the route stage (`bridge_record`'s
+    `clearance_record_m`, `core.bridge_records`; RECORD), ahead of OSM's (`osm_signed_under`). (None, None) without
+    one. A record is read only where the crossing way is over the route: under the route's own bridge it's the room
+    for the road below."""
+    if crossing.get("relation") == "over":
+        record = (crossing.get("bridge_record") or {}).get("clearance_record_m")
+        if record is not None:
+            return float(record), RECORD
+    return osm_signed_under(crossing)
+
+
+def osm_signed_under(crossing: dict) -> tuple[float | None, str | None]:
+    """The clearance OSM signs under a bridge over the route: the route's own `maxheight` there, else the lowest of the
+    other roads under the same bridge (`maxheight_beside`, or a record's `roads_crossed`), and where it was found
+    ("route" or "another road under the bridge"). (None, None) without one."""
     own = signed_height((crossing.get("route") or {}).get("maxheight"))
     if own is not None:
         return own, "route"
