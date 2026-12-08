@@ -42,6 +42,10 @@
 # python scripts/mirror_structures.py <file>. Their licences are unconfirmed: leave this empty for any build you
 # publish. Without it, clearances come from OSM's maxheight alone. "live" reads the services directly: development only.
 # structures = "D:/mirror/structures.sqlite"                               # MAPCREATOR_STRUCTURES
+# Tasmania's newer LiDAR project DEMs (Kingborough 2022, Hobart City 2023/24, ...), ordered from ELVIS and unzipped
+# one folder per project (providers/tas_list/lidar_projects.py). Where one is more accurate than the statewide DEM,
+# the elevation comes from it. Their licence isn't confirmed yet: leave this empty on anything that publishes tracks.
+# tas_lidar_projects = "D:/mirror/tas-lidar"                               # MAPCREATOR_TAS_LIDAR
 
 # Where the code you run is published. ATTRIBUTION.txt points there for how the OSM data was selected (ODbL 4.6).
 # Empty (the default) leaves the address out.

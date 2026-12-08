@@ -139,6 +139,19 @@ def test_the_surveys_name_the_dem_s_lidar_and_the_newer_ones():
     assert "Kingborough 2022 is newer, but builds can't use it yet" in text
 
 
+def test_a_newer_survey_on_hand_but_outranked_is_named_as_less_accurate_not_unusable():
+    """With newer project DEMs on hand (`providers.tas_list.elevation`), one ranked below a more accurate one there is
+    named for what it is; one the build hasn't got keeps the old wording."""
+    surveys = [[{"name": "Hobart City 2023/24", "completed": "2024-02-17", "in_dem": True},
+                {"name": "Greater Hobart 2026", "completed": "2026-06-30", "in_dem": False, "on_hand": True},
+                {"name": "Hobart 2027", "completed": "2027-02-01", "in_dem": False}]]
+    (b,) = judge([over()], ground(), surveys=surveys).bridges
+    text = b.warning()
+    assert "its newest LiDAR there is Hobart City 2023/24, finished February 2024" in text
+    assert "Greater Hobart 2026 is newer, but less accurate than the LiDAR used here" in text
+    assert "Hobart 2027 is newer, but builds can't use it yet" in text
+
+
 def test_a_highway_s_two_decks_over_the_route_share_one_line_at_the_worst():
     def sample(x, y):
         x, y = np.asarray(x, float), np.asarray(y, float)
@@ -234,6 +247,23 @@ class _Region:
         return _Dem()
 
 
+class _PerPlaceDem(_Dem):
+    """A DEM that picks its source per place, as `providers.tas_list.elevation.TasElevation` does."""
+
+    decision = {"skipped": {"Mystery 2025": "not in theLIST's LiDAR index"}}
+
+    def along(self, xy):
+        return {"stretches": [{"source": "Kingborough 2022", "from_m": 0.0, "to_m": 400.0},
+                              {"source": "Tasmania 2 m DEM (2021)", "from_m": 401.0, "to_m": 1000.0}],
+                "seams": [{"at_m": 401.0, "from": "Kingborough 2022", "to": "Tasmania 2 m DEM (2021)",
+                           "blend_from_m": 380.0, "blend_to_m": 420.0}],
+                "share_m": {"Kingborough 2022": 400.0, "Tasmania 2 m DEM (2021)": 600.0}, "feather_m": 40.0,
+                "blend_m": 40.0}
+
+    def ranking(self):
+        return [{"name": "Kingborough 2022", "completed": "2022-02-23"}]
+
+
 def _route(work, crossings):
     xy = np.column_stack([np.arange(0, 1001.0, 10.0), np.zeros(101)])
     runs = [{"from_m": 0.0, "to_m": 1000.0, "way_id": 1, "tags": {"highway": "secondary", "surface": "asphalt"}}]
@@ -267,6 +297,24 @@ def test_without_crossings_nothing_is_flagged_and_an_older_profile_stage_gives_n
     out = profile_stage.run(Job(track_id="t", waypoints=HOBART), config.load(), work)
     assert out["bridges_checked"] == 0 and out["dem_warnings"] == []
     assert work.read_json(profile_stage.STAGE, dem_age.FILE)["bridges"] == []
+    # The statewide DEM alone picks nothing per place: no report of sources, and the summary as it was.
+    assert not (work.root / profile_stage.STAGE / profile_stage.DEM_SOURCES).exists()
+    assert "dem_sources_m" not in out and "dem_seams" not in out
+
+
+def test_a_dem_that_picks_per_place_has_its_stretches_and_seams_written(tmp_path, monkeypatch):
+    region = _Region()
+    region.elevation = lambda settings: _PerPlaceDem()
+    monkeypatch.setattr(profile_stage, "job_region", lambda waypoints: region)
+    work = WorkDir(tmp_path / "work")
+    _route(work, [])
+    out = profile_stage.run(Job(track_id="t", waypoints=HOBART), config.load(), work)
+    doc = work.read_json(profile_stage.STAGE, profile_stage.DEM_SOURCES)
+    assert doc["ranking"][0]["name"] == "Kingborough 2022"
+    assert doc["skipped"] == {"Mystery 2025": "not in theLIST's LiDAR index"}
+    assert [st["source"] for st in doc["stretches"]] == ["Kingborough 2022", "Tasmania 2 m DEM (2021)"]
+    assert out["dem_sources_m"] == {"Kingborough 2022": 400.0, "Tasmania 2 m DEM (2021)": 600.0}
+    assert out["dem_seams"] == 1
 
 
 def test_a_road_signed_under_4_6_m_under_a_bridge_takes_its_sign_as_the_bar():

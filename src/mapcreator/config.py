@@ -66,6 +66,11 @@ class Settings:
     # writes. Their licences are unconfirmed, so this stays empty on a worker until they are. Empty means clearances
     # come from OSM's `maxheight` alone. `live` reads the State Growth services instead: for development only.
     structures: str = ""
+    # A local folder of Tasmania's newer LiDAR project DEMs, one sub-folder per project as ELVIS delivers its tiles
+    # (`providers/tas_list/lidar_projects.py`). Where one is more accurate than the statewide 2 m DEM, the elevation
+    # comes from it (`providers/tas_list/elevation.py`). Empty (the default) uses the statewide DEM alone. Their licence
+    # isn't confirmed: keep it empty on a worker until it is.
+    tas_lidar_projects: str = ""
 
 
 DEFAULT_TAS_DEM = (
@@ -107,4 +112,5 @@ def load() -> Settings:
         kerb_lines=get("MAPCREATOR_KERB_LINES", "kerb_lines", "").strip(),
         speed_limits=get("MAPCREATOR_SPEED_LIMITS", "speed_limits", "").strip(),
         structures=get("MAPCREATOR_STRUCTURES", "structures", "").strip(),
+        tas_lidar_projects=get("MAPCREATOR_TAS_LIDAR", "tas_lidar_projects", "").strip(),
     )

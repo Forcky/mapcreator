@@ -27,6 +27,7 @@ CORRIDOR_M = reach.DEM_M
 FILL_TAGS = {"bridge", "tunnel"}
 # A crossing (route distance) is matched to the nearest smoothed-centreline station within this of where it falls.
 CROSSING_MATCH_M = 50.0
+DEM_SOURCES = "dem_sources.json"  # which elevation source each stretch took, where the DEM picks per place
 
 
 def _fill_mask(run_idx: np.ndarray, runs: list[dict]) -> np.ndarray:
@@ -144,6 +145,14 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     }
     summary |= _dem_age(work, line, route["xy"], z_raw, prof.z, fine & ~strip.coarse if strip is not None else fine,
                         dem)
+    # Sources that pick their data per place (Tasmania's newer LiDAR over the statewide DEM) say which each stretch
+    # took, and where the seams between them are.
+    if hasattr(dem, "along"):
+        along = dem.along(line.xy)
+        work.write_json(STAGE, DEM_SOURCES, along | {"ranking": dem.ranking(),
+                                                     "skipped": (dem.decision or {}).get("skipped", {})})
+        summary["dem_sources_m"] = along["share_m"]
+        summary["dem_seams"] = len(along["seams"])
     work.write_json(STAGE, "stats.json", summary)
     _plot(work, line, prof, summary)
     return summary
