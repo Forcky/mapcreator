@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from dataclasses import asdict
 
 import httpx
 import numpy as np
 from scipy.spatial import cKDTree
 
 from mapcreator.config import Settings
+from mapcreator.core import bridge_records
 from mapcreator.core import centreline
 from mapcreator.core import crossings as crossings_core
 from mapcreator.core import junctions as junctions_core
@@ -55,6 +57,12 @@ SIGNS = "signs.json"
 # The pedestrian crossings mapped on the route, where pram ramps go (`core.pram_ramps`; the format is in
 # docs/ac-format.md).
 PEDESTRIAN_CROSSINGS = "pedestrian_crossings.json"
+# A road authority's bridge records matched to OSM's bridges, and where OSM's clearances and theirs disagree
+# (`core.bridge_records`): written only where the build reads records (`structures` in the settings).
+BRIDGE_RECORDS = "bridge_records.json"
+# The sources this stage used beyond OSM, for the track's ATTRIBUTION.txt (the bridge records', where one matched).
+ATTRIBUTIONS = "attributions.json"
+RECORDS_MARGIN_M = 200.0  # the bridge records are read in the route's box with this much more round it
 
 
 class RouteTooLong(osm_graph.RouteError):
@@ -556,8 +564,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if summary["track_m"] > 0 and not settings.osm_index:  # from Overpass: ATTRIBUTION.txt names the tracks' filter
             work.write_json(STAGE, OSM_SELECTION, {**work.read_json(STAGE, OSM_SELECTION),
                                                    "overpass_service_filter": osm_roads.SERVICE_SELECTION})
-    summary |= _write_crossings(g, route, region, work)
-    summary |= _write_crossing_lines(data, g, route, region, settings, work)
+    (work.stage(STAGE) / ATTRIBUTIONS).unlink(missing_ok=True)
+    (work.stage(STAGE) / BRIDGE_RECORDS).unlink(missing_ok=True)
+    records, records_state = _bridge_records(route, region, settings)
+    summary |= _write_crossings(g, route, region, work, records)
+    summary |= _write_crossing_lines(data, g, route, region, settings, work, records)
+    if records_state is not None:
+        summary |= _write_bridge_records(records, records_state, route, route_runs, region, work)
     if job.junctions == Junctions.CLOSED:
         found = junctions_core.find(g, route.xy, to_lonlat=region.to_lonlat())
         work.write_json(STAGE, JUNCTIONS, {"version": found.pop("version"), "crs": f"EPSG:{region.epsg}", **found})
@@ -688,10 +701,64 @@ def _write_driveways(data: dict, route: osm_graph.Route, region, settings: Setti
     return {"driveways": {k: kinds.count(k) for k in ("driveway", "service", "track", "private_road")}}
 
 
-def _write_crossings(g: osm_graph.RoadGraph, route: osm_graph.Route, region, work: WorkDir) -> dict:
-    """Write crossings.json (`core.crossings`) whatever the job's junctions option: the profile is built on it."""
+def _bridge_records(route: osm_graph.Route, region, settings: Settings):
+    """The region's bridge records round the route (`Region.structures`), and their state: (None, None) where the build
+    reads none (`structures` not set, or no source for the region), so its files are as they were without them;
+    (None, "unavailable") where they can't be read, with a warning; else (the records, "ok")."""
+    source = getattr(region, "structures", None)
+    if source is None or not settings.structures:
+        return None, None
+    lo = route.xy.min(axis=0) - RECORDS_MARGIN_M
+    hi = route.xy.max(axis=0) + RECORDS_MARGIN_M
+    try:
+        got = source([(float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1]))], settings)
+    except Exception as e:  # noqa: BLE001 - OSM's maxheight decides instead
+        log.warning("bridge records unavailable (%s: %s); clearances from OSM's maxheight alone", type(e).__name__, e)
+        return None, "unavailable"
+    if got is None:
+        return None, None
+    return got, "ok"
+
+
+def _write_bridge_records(records, state: str, route: osm_graph.Route, route_runs: list[dict], region,
+                          work: WorkDir) -> dict:
+    """Write bridge_records.json (`core.bridge_records`): the records matched to the crossings and to the route's own
+    bridges, and each bridge over the route where OSM's clearance and the record's disagree; and credit the sources
+    used. Returns the summary's `bridge_records`."""
+    head = {"version": bridge_records.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}", "state": state}
+    if records is None:
+        work.write_json(STAGE, BRIDGE_RECORDS, {**head, "clearances": [], "route_bridges": []})
+        return {"bridge_records": {"state": state}}
+    found = {"crossings": crossings(work), "crossing_lines": crossing_lines(work)}
+    clearances = [item for name, cs in found.items() for item in bridge_records.report(cs, name)]
+    own = bridge_records.route_bridges(route_runs, route.xy, records)
+    used = {s for cs in found.values() for c in cs for s in (c.get("bridge_record") or {}).get("sources", [])}
+    used |= {s for b in own for s in b.get("sources", [])}
+    work.write_json(STAGE, BRIDGE_RECORDS, {**head, "in_box": {"structures": len(records.structures),
+                                                               "clearances": len(records.clearances)},
+                                            "clearances": clearances, "route_bridges": own})
+    credits = records.attributions(used)
+    if credits:
+        work.write_json(STAGE, ATTRIBUTIONS, [asdict(a) for a in credits])
+    verdicts = [c["verdict"] for c in clearances]
+    return {"bridge_records": {
+        "state": state,
+        "matched": sum("bridge_record" in c for cs in found.values() for c in cs),
+        "route_bridges_matched": sum("structure" in b for b in own),
+        **{v: verdicts.count(v) for v in ("agree", "disagree", "record_only", "osm_only")},
+        "disagreements": [{k: c[k] for k in ("file", "crossing", "name", "osm_maxheight_m", "record_m",
+                                             "difference_m") if k in c}
+                          for c in clearances if c["verdict"] == "disagree"],
+    }}
+
+
+def _write_crossings(g: osm_graph.RoadGraph, route: osm_graph.Route, region, work: WorkDir, records=None) -> dict:
+    """Write crossings.json (`core.crossings`) whatever the job's junctions option: the profile is built on it. With
+    bridge records (`_bridge_records`), each crossing one matches gets them as `bridge_record`."""
     found = crossings_core.find(g, route.xy, route.seg_way, to_lonlat=region.to_lonlat())
     _signed_heights(found["crossings"], g, route)
+    if records is not None:
+        bridge_records.annotate(found["crossings"], records, route.xy)
     work.write_json(STAGE, CROSSINGS, {"version": found.pop("version"), "crs": f"EPSG:{region.epsg}", **found})
     return {"crossings": {"over": sum(c["relation"] == "over" for c in found["crossings"]),
                           "under": sum(c["relation"] == "under" for c in found["crossings"]),
@@ -720,7 +787,7 @@ LINES_MARGIN_DEG = 0.003  # railways and paths are fetched in the route's box wi
 
 
 def _write_crossing_lines(data: dict, g: osm_graph.RoadGraph, route: osm_graph.Route, region, settings: Settings,
-                          work: WorkDir) -> dict:
+                          work: WorkDir, records=None) -> dict:
     """Write crossing_lines.json (`core.rail_and_paths`): the railways and paths crossing over or under the route, each
     over it with the whole bridge it's part of, its approaches and the roads that bridge passes over. Without them
     (an OSM index built before they were kept, or Overpass not answering) the file lists none and says why, and the
@@ -773,6 +840,8 @@ def _write_crossing_lines(data: dict, g: osm_graph.RoadGraph, route: osm_graph.R
         c["structure"] = st
         if st.get("deck"):
             c["roads_crossed"] = rail_and_paths.roads_crossed(np.array(st["deck"]), g, route_ways=route_ids)
+    if records is not None:
+        bridge_records.annotate(found["crossings"], records, route.xy)
     work.write_json(STAGE, CROSSING_LINES, {**head, "version": found.pop("version"), **found})
     return {"crossing_lines": {"over": sum(c["relation"] == "over" for c in found["crossings"]),
                                "under": sum(c["relation"] == "under" for c in found["crossings"]),

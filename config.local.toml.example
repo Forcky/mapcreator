@@ -38,6 +38,10 @@
 # python scripts/mirror_speed_limits.py <file>. On the State roads it covers, speed signs and curve markers follow
 # its zones; without it they follow OSM's maxspeed alone. "live" reads the layer's host directly: development only.
 # speed_limits = "D:/mirror/speed_limits.sqlite"                           # MAPCREATOR_SPEED_LIMITS
+# Tasmania's bridge records (State Growth's structures and low bridge clearances), mirrored into one file by
+# python scripts/mirror_structures.py <file>. Their licences are unconfirmed: leave this empty for any build you
+# publish. Without it, clearances come from OSM's maxheight alone. "live" reads the services directly: development only.
+# structures = "D:/mirror/structures.sqlite"                               # MAPCREATOR_STRUCTURES
 
 # Where the code you run is published. ATTRIBUTION.txt points there for how the OSM data was selected (ODbL 4.6).
 # Empty (the default) leaves the address out.

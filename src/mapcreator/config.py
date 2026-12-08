@@ -62,6 +62,10 @@ class Settings:
     # its zones instead of OSM's `maxspeed` (`core/speed_zones.py`). Empty means they follow OSM alone. `live` reads
     # the layer's own host instead: for development only, never on a worker.
     speed_limits: str = ""
+    # The State's bridge records (`providers/tas_list/structures.py`): the local mirror `scripts/mirror_structures.py`
+    # writes. Their licences are unconfirmed, so this stays empty on a worker until they are. Empty means clearances
+    # come from OSM's `maxheight` alone. `live` reads the State Growth services instead: for development only.
+    structures: str = ""
 
 
 DEFAULT_TAS_DEM = (
@@ -102,4 +106,5 @@ def load() -> Settings:
         source_url=get("MAPCREATOR_SOURCE_URL", "source_url", "").strip(),
         kerb_lines=get("MAPCREATOR_KERB_LINES", "kerb_lines", "").strip(),
         speed_limits=get("MAPCREATOR_SPEED_LIMITS", "speed_limits", "").strip(),
+        structures=get("MAPCREATOR_STRUCTURES", "structures", "").strip(),
     )

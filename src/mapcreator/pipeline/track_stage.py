@@ -142,7 +142,7 @@ def _attributions(region, work: WorkDir):
     from mapcreator.providers.base import Attribution
 
     out = list(region.attributions)
-    for stage in (profile_stage.STAGE, section_stage.STAGE, scenery_stage.STAGE, mesh_stage.STAGE):
+    for stage in (route_stage.STAGE, profile_stage.STAGE, section_stage.STAGE, scenery_stage.STAGE, mesh_stage.STAGE):
         path = work.root / stage / "attributions.json"
         if path.exists():
             for d in json.loads(path.read_text(encoding="utf-8")):

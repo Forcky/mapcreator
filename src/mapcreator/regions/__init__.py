@@ -73,6 +73,10 @@ class Region:
     # returns None without a mirror; `speed_limits_attribution` is credited where a zone was used.
     speed_limits: Callable[[list, Settings], object] | None = None
     speed_limits_attribution: Attribution | None = None
+    # A road authority's bridge records for a list of bboxes (`providers.tas_list.structures.Records`), or None: the
+    # structures and the clearances under them, matched to OSM's bridges by the route stage (`core.bridge_records`) and
+    # kept beside OSM's tags. The callable returns None without a mirror (`structures` in the settings).
+    structures: Callable[[list, Settings], object] | None = None
     # A vegetation map for the corridor (`core.species.VegetationMap`, `SvtmMap` or `NvisMap`), by centreline and
     # reach; the callable may return None (no mirror configured). A map names the sources it used
     # (`attributions`); the region's is credited for one that doesn't.
@@ -204,6 +208,21 @@ def _tas_speed_limits(boxes, settings: Settings):
     return out
 
 
+def _tas_structures(boxes, settings: Settings):
+    """State Growth's bridge records in the boxes, from the mirror `structures` names (or, in development, `live` from
+    its services); None where it's not set. Their licences are unconfirmed: the setting stays empty on a worker."""
+    if not settings.structures:
+        return None
+    from mapcreator.providers.tas_list import structures as st
+
+    out = st.Records()
+    for box in boxes:
+        got = (st.live(box, settings.cache_dir, settings.user_agent) if settings.structures == "live"
+               else st.read(settings.structures, box))
+        out = out.merged(got)
+    return out
+
+
 def _tas_speed_limits_attribution() -> Attribution:
     from mapcreator.providers.tas_list.speed_limits import ATTRIBUTION
 
@@ -267,6 +286,7 @@ TASMANIA = Region(
     kerb_use=_tas_kerb_use,
     speed_limits=_tas_speed_limits,
     speed_limits_attribution=_tas_speed_limits_attribution(),
+    structures=_tas_structures,
     vegetation=_tas_vegetation,
     vegetation_attribution=_tas_vegetation_attribution(),
     grass=_tas_grass,
