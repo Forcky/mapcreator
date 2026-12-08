@@ -17,9 +17,17 @@ from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import graph
 from mapcreator.service import worker
 from mapcreator.service.routing import DevRouter, GraphHopperRouter
+from mapcreator.providers.osm import overpass
 IDENT = Transformer.from_crs(4326, 4326, always_xy=True)
 HOBART = [Waypoint(lon=147.301, lat=-42.8001), Waypoint(lon=147.319, lat=-42.7999)]
 OVERPASS = replace(config.load(), osm_index="")  # roads from the fake Overpass below, whatever the local config
+
+
+@pytest.fixture(autouse=True)
+def _no_other_osm(monkeypatch):
+    """The route stage's other OSM asks (road nodes, driveways, railways and paths) find nothing, unless a test
+    stubs them itself: no test asks the public Overpass server (`tests/conftest.py`)."""
+    monkeypatch.setattr(overpass, "fetch", lambda query, settings, **kw: {"elements": []})
 
 
 def straight_road() -> dict:

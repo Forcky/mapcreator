@@ -15,10 +15,18 @@ from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import graph
 from mapcreator.providers.osm import index as osm_index
 from test_junctions import network, north, post_stations
+from mapcreator.providers.osm import overpass
 
 FRAME = LocalFrame(0.0, 0.0, 0.0)
 HALF = 3.2
 DRIVEWAY = {"highway": "service", "service": "driveway"}
+
+
+@pytest.fixture(autouse=True)
+def _no_other_osm(monkeypatch):
+    """The route stage's other OSM asks (road nodes, driveways, railways and paths) find nothing, unless a test
+    stubs them itself: no test asks the public Overpass server (`tests/conftest.py`)."""
+    monkeypatch.setattr(overpass, "fetch", lambda query, settings, **kw: {"elements": []})
 
 
 def find(g, start=10.0, end=990.0):

@@ -27,6 +27,13 @@ ROAD_Z = 100.0
 
 # -- the pieces --------------------------------------------------------------------------------------------------
 
+@pytest.fixture(autouse=True)
+def _no_other_osm(monkeypatch):
+    """The route stage's other OSM asks (road nodes, driveways, railways and paths) find nothing, unless a test
+    stubs them itself: no test asks the public Overpass server (`tests/conftest.py`)."""
+    monkeypatch.setattr(overpass, "fetch", lambda query, settings, **kw: {"elements": []})
+
+
 def _closed_and_outward(piece: decks.Piece) -> None:
     """Every triangle faces away from the solid's middle (its winding and its vertex normals agree), and every edge
     is shared by exactly two triangles, matched by position: a closed solid, faces with their own vertices."""

@@ -23,6 +23,11 @@ HALF = 3.2
 RESIDENTIAL = {"highway": "residential"}
 
 
+def _offline(query, settings):
+    """Stands in for `overpass.fetch`: a test never asks the public server (it hangs when Overpass is busy)."""
+    return {"elements": []}
+
+
 def osm(nodes: dict[int, tuple[float, float]], ways: list[tuple[int, list[int], dict]]):
     els = [{"type": "node", "id": i, "lon": x, "lat": y} for i, (x, y) in nodes.items()]
     els += [{"type": "way", "id": w, "nodes": refs, "tags": tags} for w, refs, tags in ways]
@@ -473,6 +478,7 @@ def hobart_roads() -> dict:
 
 def test_the_route_stage_writes_junctions_json_and_none_writes_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(route_stage.osm_roads, "for_bbox", lambda bbox, settings: hobart_roads())
+    monkeypatch.setattr(overpass, "fetch", _offline)  # the other OSM asks (nodes, driveways, lines): none
     settings, work = config.load(), WorkDir(tmp_path / "work")
     job = Job(track_id="hobart", waypoints=HOBART)
     result = route_stage.run(job, settings, work)
