@@ -39,6 +39,10 @@ class TasDem(BlockRaster):
         self._cache_dir = Path(cache_dir)
         self._user_agent = user_agent
 
+    # The DEM's own release: the LiDAR finished before it is what it can hold (`surveys`, `lidar_mask`). A newer
+    # project's DEM read beside it has its own (`tas_list.elevation`).
+    dem_date = DEM_DATE
+
     def lidar_mask(self, xy: np.ndarray) -> np.ndarray:
         return lidar_mask(xy, self._cache_dir, self._user_agent)
 
@@ -63,12 +67,17 @@ def surveys(xy: np.ndarray, cache_dir: Path, user_agent: str, *, around: np.ndar
     xy = np.asarray(xy, dtype=float).reshape(-1, 2)
     if not len(xy):
         return []
-    features = lidar_index.projects(_box(xy if around is None else around), cache_dir, user_agent)
+    return surveys_in(lidar_index.projects(_box(xy if around is None else around), cache_dir, user_agent), xy)
+
+
+def surveys_in(features: list[dict], xy: np.ndarray, dem_date: dt.date = DEM_DATE) -> list[list[dict]]:
+    """`surveys` from index features already read: `in_dem` is whether each was finished before `dem_date`."""
+    xy = np.asarray(xy, dtype=float).reshape(-1, 2)
     out: list[list[dict]] = [[] for _ in range(len(xy))]
     for name, done, shape in lidar_index.footprints(features):
         shapely.prepare(shape)
         for i in np.flatnonzero(shapely.contains_xy(shape, xy[:, 0], xy[:, 1])):
-            out[int(i)].append({"name": name, "completed": done.isoformat(), "in_dem": done < DEM_DATE})
+            out[int(i)].append({"name": name, "completed": done.isoformat(), "in_dem": done < dem_date})
     return out
 
 

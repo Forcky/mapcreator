@@ -910,7 +910,7 @@ Coordinates are in the region's metric CRS (`crs`), as `route.npz`'s are, rounde
 
 ## Bridges the elevation data doesn't hold (`core/dem_age.py`)
 
-A bare-earth DEM made before a bridge was built shows the ground from before it. Summerleas Road under the Huon Highway is the case in point: the LiDAR there is from 2011, and the interchange from 2016-2018, so the DEM shows the old crossroads and the build runs both roads at one level. Newer surveys exist but can't be used yet (`docs/data-sources.md`, "Newer LiDAR surveys"). So the profile stage finds such bridges and the build warns. Nothing is drawn differently.
+A bare-earth DEM made before a bridge was built shows the ground from before it. Summerleas Road under the Huon Highway is the case in point: the LiDAR there is from 2011, and the interchange from 2016-2018, so the DEM shows the old crossroads and the build runs both roads at one level. Newer surveys exist but can't be used in production yet (`docs/data-sources.md`, "Newer LiDAR surveys"). So the profile stage finds such bridges and the build warns. Nothing is drawn differently. Where a build reads a newer project's DEM (`tas_lidar_projects`, off in production), the bridge is judged on that DEM, and its survey counts as held.
 
 - **Which bridges:** every crossing in `crossings.json` whose upper road is a tagged bridge: another road's bridge over the route, or the route's own bridge over another road. Ways crossing at several points (a highway's carriageways, a loop under two decks) are one bridge, judged at the worst point.
 - **The test:**

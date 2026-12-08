@@ -84,6 +84,70 @@ def test_the_lidar_index_keeps_only_projects_the_dem_can_hold(settings, monkeypa
     assert len(calls) == asked  # the same box again comes from the cache
 
 
+def test_the_lidar_index_s_detailed_answers_are_kept_apart_from_its_plain_ones(settings, monkeypatch):
+    """A plain answer cached before density and accuracy were asked for is never read as a detailed one."""
+    from mapcreator.providers.tas_list import lidar_index
+
+    asked = []
+
+    def fake_get(url, params=None, **kw):
+        asked.append(params["outFields"])
+        attrs = {"PROJ_NAME": "Kingborough 2022", "COMPLETED": 1.6456e12}
+        if "PPM" in params["outFields"]:
+            attrs |= {"PPM": "4 pls/m²", "VER_ACC": "≤ 0.30m (95%)"}
+        return httpx.Response(200, json={"features": [{"attributes": attrs, "geometry": {"rings": []}}]},
+                              request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(lidar_index.httpx, "get", fake_get)
+    box = (500000, 5250000, 501000, 5251000)
+    plain = lidar_index.projects(box, settings.cache_dir, "t")
+    detail = lidar_index.projects(box, settings.cache_dir, "t", detail=True)
+    assert "PPM" not in plain[0]["attributes"] and detail[0]["attributes"]["PPM"] == "4 pls/m²"
+    assert asked == [lidar_index.FIELDS, lidar_index.DETAIL_FIELDS]
+    assert lidar_index.projects(box, settings.cache_dir, "t", detail=True) == detail and len(asked) == 2
+    assert {p.parent.name for p in settings.cache_dir.rglob("*.json")} == {"tas_lidar_index",
+                                                                          "tas_lidar_index_detail"}
+
+
+def test_a_cut_short_elevation_decision_is_made_again(tmp_path, monkeypatch):
+    """`TasElevation` keeps its ranking per road; a truncated entry reads as none, and the road is ranked again."""
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from mapcreator.providers.tas_list import elevation
+
+    folder = tmp_path / "lidar" / "Synthetic 2025"
+    folder.mkdir(parents=True)
+    with rasterio.open(folder / "t.tif", "w", driver="GTiff", width=300, height=300, count=1, dtype="float32",
+                       crs="EPSG:28355", transform=from_origin(500000.0, 5250300.0, 1.0, 1.0)) as ds:
+        ds.write(np.full((1, 300, 300), 5.0, dtype="float32"))
+    (folder / "source.json").write_text('{"completed": "2025-06-30", "vertical_95_m": 0.1}', encoding="utf-8")
+
+    class Base:
+        resolution_m, dem_date = 2.0, elevation.dt.date(2021, 8, 14)
+
+        def load_corridor(self, xy, m):
+            return 1
+
+        def sample(self, x, y):
+            return np.zeros(np.shape(x))
+
+    monkeypatch.setattr(elevation.lidar_index, "projects", lambda *a, **k: [])
+    ranked = []
+    real = elevation.TasElevation.rank
+    monkeypatch.setattr(elevation.TasElevation, "rank", lambda self, near=None: ranked.append(1) or real(self, near))
+    xy = np.array([[500050.0, 5250150.0], [500250.0, 5250150.0]])
+    elevation.TasElevation(Base(), tmp_path / "lidar", tmp_path / "cache").load_corridor(xy, 50.0)
+    elevation.TasElevation(Base(), tmp_path / "lidar", tmp_path / "cache").load_corridor(xy, 50.0)
+    assert len(ranked) == 1  # the second stage read the decision
+    (entry,) = (tmp_path / "cache" / "tas_lidar" / "decisions").glob("*.json")
+    entry.write_text('{"version": 1, "sour', encoding="utf-8")
+    again = elevation.TasElevation(Base(), tmp_path / "lidar", tmp_path / "cache")
+    again.load_corridor(xy, 50.0)
+    assert len(ranked) == 2 and [e["name"] for e in again.ranking()] == ["Synthetic 2025"]
+    assert again.sample(np.array([500150.0]), np.array([5250150.0]))[0] == pytest.approx(5.0)
+
+
 def test_an_overpass_answer_with_a_remark_is_used_but_not_kept(settings, monkeypatch):
     answers = [{"elements": [], "remark": "runtime error: Query timed out"}, {"elements": [{"type": "node"}]}]
     monkeypatch.setattr(overpass, "_post", lambda query, s: answers.pop(0))

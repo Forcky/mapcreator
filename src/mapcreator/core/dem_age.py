@@ -5,7 +5,8 @@ now stands (Summerleas Road under the Huon Highway: LiDAR from 2011, the interch
 runs both roads at one level. Tasmania's statewide DEM (released August 2021) holds only LiDAR finished before it, and
 the newer surveys theLIST's index lists (Kingborough 2022 there) aren't published in a form a build can fetch
 (`docs/data-sources.md`, "Newer LiDAR surveys"). So the build says so: this module finds those bridges and words the
-warning.
+warning. Where a build has a newer project's DEM on hand (`providers.tas_list.elevation`, off in production until its
+licence is confirmed), the DEM sampled there is that project's, its survey counts as held, and a bridge it shows holds.
 
 **The shared wording.** `PREDATES` and `COARSE` are the reasons, and `warning()` makes the line. The crossing roads'
 stage uses the same helper when it leaves an overpass deck out (`then="its deck is left out"`), so the build gives
@@ -89,7 +90,9 @@ class Bridge:
     lower_m: float | None = None  # the lowest DEM along the lower road within NEAR_M
     separation_m: float | None = None
     surveys: list[dict] = field(default_factory=list)  # the LiDAR the DEM holds there, oldest first (if known)
-    newer_surveys: list[dict] = field(default_factory=list)  # LiDAR over it the DEM doesn't hold
+    # LiDAR over it the DEM doesn't hold; `on_hand` marks a newer project the build has but ranked below a more
+    # accurate one there (`providers.tas_list.elevation`).
+    newer_surveys: list[dict] = field(default_factory=list)
     surveys_known: bool = False  # whether the DEM said which surveys lie over it (theLIST's index, in Tasmania)
     signed_m: float | None = None  # the clearance the road under it is signed for, where that's the bar (under 4.6 m)
 
@@ -108,10 +111,16 @@ class Bridge:
             parts.append(f"its newest LiDAR there is {last['name']}, finished {_month(last['completed'])}")
         elif self.verdict == "coarse" and self.surveys_known:
             parts.append("there's no LiDAR in it there")
-        if self.newer_surveys:
-            names = ", ".join(s["name"] for s in self.newer_surveys)
-            parts.append(f"{names} {'is' if len(self.newer_surveys) == 1 else 'are'} newer, but builds can't use "
-                         f"{'it' if len(self.newer_surveys) == 1 else 'them'} yet")
+        held = [s for s in self.newer_surveys if s.get("on_hand")]
+        if held:  # a newer project the build has, outranked here by a more accurate one
+            names = ", ".join(s["name"] for s in held)
+            parts.append(f"{names} {'is' if len(held) == 1 else 'are'} newer, but less accurate than the LiDAR "
+                         f"used here")
+        missing = [s for s in self.newer_surveys if not s.get("on_hand")]
+        if missing:
+            names = ", ".join(s["name"] for s in missing)
+            parts.append(f"{names} {'is' if len(missing) == 1 else 'are'} newer, but builds can't use "
+                         f"{'it' if len(missing) == 1 else 'them'} yet")
         return "; ".join(parts)
 
 

@@ -57,6 +57,11 @@ class Settings:
     # writes. Empty means kerbs come from the rules alone. `live` reads the councils' own servers instead: for
     # development only, never on a worker.
     kerb_lines: str = ""
+    # A local folder of Tasmania's newer LiDAR project DEMs, one sub-folder per project as ELVIS delivers its tiles
+    # (`providers/tas_list/lidar_projects.py`). Where one is more accurate than the statewide 2 m DEM, the elevation
+    # comes from it (`providers/tas_list/elevation.py`). Empty (the default) uses the statewide DEM alone. Their licence
+    # isn't confirmed: keep it empty on a worker until it is.
+    tas_lidar_projects: str = ""
 
 
 DEFAULT_TAS_DEM = (
@@ -96,4 +101,5 @@ def load() -> Settings:
         clum_source=get("MAPCREATOR_CLUM", "clum_source", ""),
         source_url=get("MAPCREATOR_SOURCE_URL", "source_url", "").strip(),
         kerb_lines=get("MAPCREATOR_KERB_LINES", "kerb_lines", "").strip(),
+        tas_lidar_projects=get("MAPCREATOR_TAS_LIDAR", "tas_lidar_projects", "").strip(),
     )

@@ -97,3 +97,46 @@ def test_a_wgs84_raster_is_reached_with_the_same_datum_shift(tmp_path):
     e, n = 526950.0, 5252458.0
     assert r.to_raster.transform(e, n) == pytest.approx(
         Transformer.from_crs(28355, LONLAT_CRS, always_xy=True).transform(e, n), abs=1e-9)
+
+
+def test_tasmania_s_elevation_is_the_statewide_dem_unless_a_lidar_projects_folder_is_set(tmp_path):
+    """`tas_lidar_projects` empty (the default, and production's until the licence is confirmed): the statewide DEM,
+    as before. Set: the most accurate source per place over it (`providers.tas_list.elevation`)."""
+    from dataclasses import replace
+
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from mapcreator import config
+    from mapcreator.providers.tas_list.dem import TasDem
+    from mapcreator.providers.tas_list.elevation import TasElevation
+
+    statewide = tmp_path / "dem.tif"
+    with rasterio.open(statewide, "w", driver="GTiff", width=16, height=16, count=1, dtype="float32",
+                       crs="EPSG:28355", transform=from_origin(500000.0, 5251000.0, 2.0, 2.0)) as ds:
+        ds.write(np.zeros((1, 16, 16), dtype="float32"))
+    folder = tmp_path / "lidar" / "Kingborough 2022"
+    folder.mkdir(parents=True)
+    with rasterio.open(folder / "t.tif", "w", driver="GTiff", width=8, height=8, count=1, dtype="float32",
+                       crs="EPSG:28355", transform=from_origin(500000.0, 5251000.0, 1.0, 1.0)) as ds:
+        ds.write(np.ones((1, 8, 8), dtype="float32"))
+    settings = replace(config.load(), cache_dir=tmp_path / "cache", tas_dem_source=str(statewide),
+                       tas_lidar_projects="")
+    plain = TASMANIA.elevation(settings)
+    assert type(plain) is TasDem
+    wrapped = TASMANIA.elevation(replace(settings, tas_lidar_projects=str(tmp_path / "lidar")))
+    assert isinstance(wrapped, TasElevation) and isinstance(wrapped.base, TasDem)
+    assert [p.name for p in wrapped.projects] == ["Kingborough 2022"]
+    with pytest.raises(FileNotFoundError):  # set but wrong: the build fails, it doesn't quietly drop the setting
+        TASMANIA.elevation(replace(settings, tas_lidar_projects=str(tmp_path / "nowhere")))
+
+
+def test_the_lidar_projects_setting_reads_its_environment_variable(monkeypatch):
+    from mapcreator import config
+
+    monkeypatch.setattr(config, "_file_settings", lambda: {})
+    monkeypatch.setenv("MAPCREATOR_TAS_LIDAR", " D:/mirror/tas-lidar ")
+    assert config.load().tas_lidar_projects == "D:/mirror/tas-lidar"
+    monkeypatch.delenv("MAPCREATOR_TAS_LIDAR")
+    assert config.load().tas_lidar_projects == ""
