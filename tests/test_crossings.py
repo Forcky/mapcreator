@@ -15,10 +15,15 @@ from mapcreator.core.scene import LocalFrame
 from mapcreator.job import Job
 from mapcreator.pipeline import profile_stage, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
-from mapcreator.providers.osm import graph
+from mapcreator.providers.osm import graph, overpass
 
 IDENT = Transformer.from_crs(4326, 4326, always_xy=True)  # the test networks are drawn in metres
 SECONDARY = {"highway": "secondary"}
+
+
+def _offline(query, settings):
+    """Stands in for `overpass.fetch`: a test never asks the public server (it hangs when Overpass is busy)."""
+    return {"elements": []}
 
 
 def osm(nodes: dict[int, tuple[float, float]], ways: list[tuple[int, list[int], dict]]):
@@ -134,6 +139,7 @@ def hobart_roads() -> dict:
 @pytest.mark.parametrize("junctions", ["closed", "none"])
 def test_the_route_stage_writes_crossings_json_whatever_the_junctions_option(tmp_path, monkeypatch, junctions):
     monkeypatch.setattr(route_stage.osm_roads, "for_bbox", lambda bbox, settings: hobart_roads())
+    monkeypatch.setattr(overpass, "fetch", _offline)  # the other OSM asks (nodes, driveways, lines): none
     work = WorkDir(tmp_path / "work")
     assert route_stage.crossings(work) == []  # before the route stage, or a route stage from before crossings
     out = route_stage.run(Job(track_id="hobart", waypoints=HOBART, junctions=junctions), config.load(), work)
