@@ -237,17 +237,21 @@ def _tas_speed_limits_attribution() -> Attribution:
 
 
 def _tas_vegetation(centre_xy, reach_m: float, settings: Settings):
+    """The trees' communities, from the ground classes' query (`reach.GROUND_M`): one TASVEG query a build."""
+    from mapcreator.core import reach
     from mapcreator.core.species import VegetationMap
     from mapcreator.providers.tas_list.tasveg import communities
 
-    return VegetationMap(communities(centre_xy, reach_m, settings))
+    return VegetationMap(communities(centre_xy, reach_m, settings, query_m=max(reach_m, reach.GROUND_M)))
 
 
 def _tas_grass(centre_xy, reach_m: float, settings: Settings, elevation=None):
+    from mapcreator.core import reach
     from mapcreator.core.grass import GroundMap, tasveg_areas
     from mapcreator.providers.tas_list.tasveg import ATTRIBUTION, communities
 
-    return GroundMap(tasveg_areas(communities(centre_xy, reach_m, settings)), attributions=(ATTRIBUTION,))
+    return GroundMap(tasveg_areas(communities(centre_xy, reach_m, settings, query_m=max(reach_m, reach.GROUND_M))),
+                     attributions=(ATTRIBUTION,))
 
 
 def _tas_vegetation_attribution() -> Attribution:
@@ -318,6 +322,43 @@ def _osm_buildings(epsg: int) -> Callable[[tuple, Settings], list]:
     return buildings
 
 
+def _nvis_corridor(source: str, epsg: int, centre_xy, reach_m: float):
+    """NVIS's cells for the corridor (`Nvis.load_corridor(centre_xy, reach_m)`), cut from one read a build: the ground
+    classes' (`landcover.REGION_M` round the corridor's box), shared by the stages (`providers.corridor_memo`)."""
+    from mapcreator.core import landcover
+    from mapcreator.providers import corridor_memo
+    from mapcreator.providers.dcceew import nvis
+
+    load_m = max(reach_m, landcover.REGION_M)
+
+    def load():
+        reader = nvis.Nvis(source, epsg)
+        reader.load_corridor(centre_xy, load_m)
+        return reader
+
+    key = ("nvis", source, epsg, corridor_memo.corridor_key(centre_xy), load_m)
+    return corridor_memo.shared(key, load).subset(centre_xy, reach_m)
+
+
+def _svtm_corridor(source: str, epsg: int, centre_xy, reach_m: float, halo_m: float = 0.0):
+    """SVTM's blocks for the corridor (`Svtm.load_corridor(centre_xy, reach_m, halo_m)`), cut from one read a build:
+    out to the ground classes' reach (`reach.GROUND_M`) with the trees' halo (`species.SVTM_NEAREST_M`), shared by
+    the stages (`providers.corridor_memo`)."""
+    from mapcreator.core import reach, species
+    from mapcreator.providers import corridor_memo
+    from mapcreator.providers.nsw import svtm
+
+    load_m, load_halo = max(reach_m, reach.GROUND_M), max(halo_m, species.SVTM_NEAREST_M)
+
+    def load():
+        reader = svtm.Svtm(source, epsg)
+        reader.load_corridor(centre_xy, load_m, halo_m=load_halo)
+        return reader
+
+    key = ("svtm", source, epsg, corridor_memo.corridor_key(centre_xy), load_m, load_halo)
+    return corridor_memo.shared(key, load).subset(centre_xy, reach_m, halo_m)
+
+
 def _mainland_vegetation(epsg: int) -> Callable:
     """Tree families from the local mirrors: NSW's SVTM where the corridor is in NSW (`svtm_source`), NVIS's
     subgroups elsewhere (`nvis_source`); none without either."""
@@ -329,14 +370,12 @@ def _mainland_vegetation(epsg: int) -> Callable:
         if settings.nvis_source:
             from mapcreator.providers.dcceew import nvis
 
-            source = nvis.Nvis(settings.nvis_source, epsg)
-            source.load_corridor(centre_xy, reach_m)
+            source = _nvis_corridor(settings.nvis_source, epsg, centre_xy, reach_m)
             nvis_map = species.NvisMap(source, attributions=(nvis.ATTRIBUTION,))
         if settings.svtm_source:
             from mapcreator.providers.nsw import svtm
 
-            source = svtm.Svtm(settings.svtm_source, epsg)
-            source.load_corridor(centre_xy, reach_m, halo_m=species.SVTM_NEAREST_M)
+            source = _svtm_corridor(settings.svtm_source, epsg, centre_xy, reach_m, halo_m=species.SVTM_NEAREST_M)
             if any((b != svtm.NO_DATA).any() for b in source.blocks.values()):  # some of it is in NSW
                 return species.SvtmMap(source, nvis_map, attributions=(svtm.ATTRIBUTION,))
         return nvis_map
@@ -361,8 +400,8 @@ def _mainland_grass(epsg: int) -> Callable:
         from mapcreator.providers.dcceew import nvis
 
         log = logging.getLogger(__name__)
-        source = nvis.Nvis(settings.nvis_source, epsg)
-        source.load_corridor(centre_xy, landcover.REGION_M)  # the corridor, and the region the look is judged on
+        # The corridor, and the region the look is judged on.
+        source = _nvis_corridor(settings.nvis_source, epsg, centre_xy, landcover.REGION_M)
         region = landcover.region_points(centre_xy)
         share = landcover.arid_share(source.subgroups(region[:, 0], region[:, 1]))
         credits, notes = [nvis.ATTRIBUTION], []
@@ -450,8 +489,7 @@ def _svtm_ground(source: str, centre_xy, reach_m: float, epsg: int):
     from mapcreator.core import landcover
     from mapcreator.providers.nsw import svtm
 
-    pcts = svtm.Svtm(source, epsg)
-    pcts.load_corridor(centre_xy, reach_m)
+    pcts = _svtm_corridor(source, epsg, centre_xy, reach_m)
     if not any((b != svtm.NO_DATA).any() for b in pcts.blocks.values()):
         return None, None  # none of it is in NSW
     classes = {n: landcover.svtm_class(p.formation, p.veg_class) for n, p in pcts.table.items()}

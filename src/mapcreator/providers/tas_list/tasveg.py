@@ -28,6 +28,7 @@ from shapely.ops import substring
 from mapcreator.config import Settings
 from mapcreator.core.species import Community
 from mapcreator.providers import cache as cache_io
+from mapcreator.providers import corridor_memo
 from mapcreator.providers.base import Attribution
 
 ATTRIBUTION = Attribution(
@@ -123,32 +124,76 @@ def esri_polygon(rings: list) -> shapely.Geometry:
     return shapely.union_all([p for p in parts if not p.is_empty])
 
 
-def from_features(features: list[dict]) -> list[Community]:
+def _community(feature: dict) -> Community | None:
+    """A feature as a community; None for one whose polygon came back empty."""
+    a = feature.get("attributes") or {}
+    geom = esri_polygon((feature.get("geometry") or {}).get("rings") or [])
+    if geom.is_empty:
+        return None
+    return Community(geom, (a.get("VEGCODE") or "").strip().upper(), (a.get("NOTABLE_TR") or "").strip().upper(),
+                     (a.get("NOTABLE_TD") or "").strip(), (a.get("WEED_TYPE") or "").strip().upper())
+
+
+def from_features(features: list[dict], within: list[shapely.Geometry | None] | None = None) -> list[Community]:
+    """The communities, each once (by OBJECTID, the first time it comes). With `within` (one area or None per
+    feature), a feature counts only if its polygon touches its area, and otherwise as if it hadn't come."""
     out, seen = [], set()
-    for f in features:
-        a = f.get("attributes") or {}
-        oid = a.get("OBJECTID")
+    for i, f in enumerate(features):
+        oid = (f.get("attributes") or {}).get("OBJECTID")
         if oid in seen:
             continue
-        seen.add(oid)
-        geom = esri_polygon((f.get("geometry") or {}).get("rings") or [])
-        if geom.is_empty:
+        c = _community(f)
+        area = within[i] if within is not None else None
+        if area is not None and (c is None or not area.intersects(c.polygon)):
             continue
-        out.append(Community(geom, (a.get("VEGCODE") or "").strip().upper(), (a.get("NOTABLE_TR") or "").strip().upper(),
-                             (a.get("NOTABLE_TD") or "").strip(), (a.get("WEED_TYPE") or "").strip().upper()))
+        seen.add(oid)
+        if c is not None:
+            out.append(c)
     return out
 
 
-def communities(centre_xy: np.ndarray, reach_m: float, settings: Settings) -> list[Community]:
-    """TASVEG communities (MGA55) within `reach_m` of the centreline, from cache when available."""
-    features = []
-    for piece in _pieces(np.asarray(centre_xy, dtype=float), reach_m):
-        geometry = _esri_json(piece)
-        key = hashlib.sha256(json.dumps(geometry["rings"]).encode()).hexdigest()[:16]
-        cache = settings.cache_dir / "tasveg" / f"{key}.json"
+def _query_area(geometry: dict) -> shapely.Geometry:
+    """A query polygon (`_esri_json`) as the server reads it: its rounded rings, the first the exterior."""
+    rings = geometry["rings"]
+    area = shapely.Polygon(rings[0], rings[1:])
+    area = area if area.is_valid else shapely.make_valid(area)
+    shapely.prepare(area)
+    return area
+
+
+def _answer(geometry: dict, settings: Settings) -> list[dict]:
+    """theLIST's features for one query polygon: from the cache, else asked for and cached. Asked once a build,
+    even by two stages at once (`providers.corridor_memo`)."""
+    key = hashlib.sha256(json.dumps(geometry["rings"]).encode()).hexdigest()[:16]
+    cache = settings.cache_dir / "tasveg" / f"{key}.json"
+
+    def load() -> list[dict]:
         got = cache_io.read_json(cache)
         if got is None:
             got = _fetch(geometry, settings)
             cache_io.write_json(cache, got)  # only complete answers are cached
-        features.extend(got)
-    return from_features(features)
+        return got
+
+    return corridor_memo.shared(("tasveg", str(cache)), load)
+
+
+def communities(centre_xy: np.ndarray, reach_m: float, settings: Settings,
+                query_m: float | None = None) -> list[Community]:
+    """TASVEG communities (MGA55) within `reach_m` of the centreline, from cache when available.
+
+    With `query_m` past `reach_m`, theLIST is asked for the corridor out to `query_m`, and of each piece's answer
+    only the polygons that touch that piece's `reach_m` query polygon are kept, in the order they came: the
+    communities a `reach_m` query gives (its polygons lie inside the `query_m` ones, and the server answers in the
+    same order), from the one query and cache entry a build shares between the trees and the ground."""
+    xy = np.asarray(centre_xy, dtype=float)
+    wanted = [_esri_json(p) for p in _pieces(xy, reach_m)]
+    asked = [_esri_json(p) for p in _pieces(xy, query_m)] if query_m is not None and query_m > reach_m else None
+    if asked is None or len(asked) != len(wanted):  # pieces pair up one to one; if not, ask for the reach itself
+        return from_features([f for g in wanted for f in _answer(g, settings)])
+    features, within = [], []
+    for small, big in zip(wanted, asked):
+        got = _answer(big, settings)
+        area = _query_area(small)
+        features += got
+        within += [area] * len(got)
+    return from_features(features, within)

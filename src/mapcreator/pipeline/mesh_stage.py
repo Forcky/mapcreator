@@ -115,7 +115,7 @@ def _ground(region, c, settings: Settings, dem=None):
     if region.grass is None:
         return None, "none"
     try:
-        gmap = region.grass(c["xy"], TERRAIN_CORRIDOR_M + 10, settings,
+        gmap = region.grass(c["xy"], reach.GROUND_M, settings,
                             elevation=dem.sample if dem is not None else None)
     except Exception as e:  # noqa: BLE001 - the ground's classes are scenery, not the road
         log.warning("ground classes unavailable (%s: %s); one terrain material", type(e).__name__, e)
