@@ -26,11 +26,15 @@ def gully(depth=10.0, centre=200.0, width=80.0, angle=0.0):
     return sample
 
 
-def road(dem, rows=(165, 235), n=N, angle=0.0):
+def road(dem, rows=(165, 235), n=N, angle=0.0, radius=None):
     """A straight road from the origin at DECK, `angle` radians north of east (along y = 0 by default), a station
-    every metre, 6.4 m wide, tagged a bridge on `rows`."""
+    every metre, 6.4 m wide, tagged a bridge on `rows`. `radius`: bending left on a curve this tight instead."""
     s = np.arange(n, dtype=float)
+    heading, curvature = np.full(n, angle), np.zeros(n)
     xy = np.column_stack([s * np.cos(angle), s * np.sin(angle)])
+    if radius is not None:
+        heading, curvature = angle + s / radius, np.full(n, 1.0 / radius)
+        xy = radius * np.column_stack([np.sin(heading) - np.sin(angle), np.cos(angle) - np.cos(heading)])
     bridge = np.zeros(n, bool)
     if rows is not None:
         bridge[rows[0]:rows[1] + 1] = True
@@ -38,7 +42,7 @@ def road(dem, rows=(165, 235), n=N, angle=0.0):
     filled = bridge.copy()
     if rows is not None:
         filled[rows[0] - 3:rows[1] + 4] = True
-    c = {"s": s, "xy": xy, "heading": np.full(n, angle), "curvature": np.zeros(n), "z": np.full(n, DECK),
+    c = {"s": s, "xy": xy, "heading": heading, "curvature": curvature, "z": np.full(n, DECK),
          "z_raw": z_raw, "bridge": bridge, "filled": filled, "tunnel": np.zeros(n, bool), "under": np.zeros(n, bool),
          "run": np.zeros(n, int), "grade": np.zeros(n)}
     sec = {"half_left": np.full(n, HALF), "half_right": np.full(n, HALF), "slope_left": np.full(n, CROWN),
@@ -46,11 +50,11 @@ def road(dem, rows=(165, 235), n=N, angle=0.0):
     return c, sec
 
 
-def built(dem=None, rows=(165, 235), skirt=True, mouths=None, corridor=120.0, angle=0.0, fine=None):
+def built(dem=None, rows=(165, 235), skirt=True, mouths=None, corridor=120.0, angle=0.0, fine=None, radius=None):
     """Everything the mesh stage builds for the road and its bridge, in its order. `fine`: the centreline's `fine`
-    (all of it, or a mask), or None for a profile without it."""
+    (all of it, or a mask), or None for a profile without it. `radius`: the road on a curve (`road`)."""
     dem = dem or gully(angle=angle)
-    c, sec = road(dem, rows, angle=angle)
+    c, sec = road(dem, rows, angle=angle, radius=radius)
     if fine is not None:
         c["fine"] = np.broadcast_to(np.asarray(fine, bool), (N,)).copy()
     plan = bridges.plan(c, mouths=mouths, names=["Test Road"])
@@ -316,6 +320,72 @@ def test_the_ground_under_the_deck_starts_within_the_checks_first_metre_of_each_
     assert s[sp.b] - s[rows.max()] <= bridges.GROUND_END_M
     # Every edge row of the deck's check (the deck less its first and last metre) has ground points under it.
     assert {sp.a + 1, sp.b - 1} <= set(rows.tolist())
+
+
+def cutting(depth, centre=200.0, width=40.0, angle=0.0, radius=None):
+    """A DEM: level at DECK, with a flat-floored cutting `depth` deep across the road (`road`, the same `angle` or
+    `radius`), `width` along it, its middle `centre` metres along the road."""
+    def sample(x, y):
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        if radius is None:
+            along = x * np.cos(angle) + y * np.sin(angle)
+        else:  # round the curve's centre, from the road's start
+            cx, cy = -radius * np.sin(angle), radius * np.cos(angle)
+            along = radius * np.mod(np.arctan2(y - cy, x - cx) - np.arctan2(-cy, -cx), 2 * np.pi)
+        return np.where(np.abs(along - centre) < width / 2, DECK - depth, DECK)
+    return sample
+
+
+def ground_margin(meshes, decks, rb, step=0.1):
+    """How far the highest ground (the grass meshes) over the open deck's check (`bridges.checks`: its plan less the
+    first and last metre) stands above BRIDGE_GROUND_CLEAR_M under its underside, sampled every `step` metres: the
+    check's own grid is 1 m, and finds a sliver of high ground only where a point happens to fall in it."""
+    (chk,) = bridges.checks(decks.records(rb), FRAME)
+    pts = validate._grid_in(chk.deck, step)
+    along, under = chk.underside
+    i = np.argmin(((pts[:, None, :] - along[None, :, :]) ** 2).sum(axis=2), axis=1)
+    top = validate._Cover(triangles([m for m in meshes if m.name[:1].isdigit() and "GRASS" in m.name])).top(pts)
+    return float(np.nanmax(top - (under[i] - validate.BRIDGE_GROUND_CLEAR_M)))
+
+
+# A cutting about 1.6 m deep: just deep enough for an open deck, its floor within CLEAR_M of the underside, so the
+# ground under the whole deck is capped. The terrain's triangles from each abutment's outer corners (at the deck's
+# level) stood up to about 0.5 m over the checks' line in a sliver past their first metre while the points under the deck
+# nearest the abutment were dropped, and the deck failed on whichever track the checks' 1 m grid fell in that sliver
+# (Bass Highway, Huon Highway, 9 Dec 2026).
+@pytest.mark.parametrize("angle, shift, radius", [(0.0, 0.0, None), (0.6, 0.25, None), (0.0, 0.0, 60.0)],
+                         ids=["straight", "angled", "curved"])
+def test_a_just_open_deck_s_ground_is_capped_right_up_to_its_abutments(angle, shift, radius):
+    dem = cutting(1.6, centre=200.0 + shift, angle=angle, radius=radius)
+    c, sec, plan, decks, rb, meshes, deck_meshes, stats = built(dem=dem, rows=(175, 225), angle=angle, radius=radius)
+    (b,) = plan
+    assert b["look"] == "open" and b["gap_max_m"] == pytest.approx(1.6, abs=0.01)
+    (sp,) = decks.spans
+    # The points under the deck kept for the terrain (after the abutments' feet) reach the checks' first and last rows.
+    kept = np.vstack([p for p, _ in decks.footprint_points(decks.footprint(rb, None), decks.ground(dem)).edges[2:]])
+    rows = decks._nearest_rows(sp, kept)
+    assert rows.min() == sp.a + 1 and rows.max() == sp.b - 1
+    # Nowhere over the deck's check does the ground stand within CLEAR_M of the underside: the whole 5 cm between the
+    # cap and the checks' line is left, wherever the checks' grid falls.
+    assert ground_margin(meshes, decks, rb) <= -(bridges.CLEAR_M - validate.BRIDGE_GROUND_CLEAR_M) + 1e-6
+    data = validate.mesh_nodes(meshes + deck_meshes)
+    assert validate.bridge_failures(data, [(0, chk) for chk in bridges.checks(decks.records(rb), FRAME)]) == {0: []}
+    holes, _ = validate.ground_holes(data)
+    assert not len(holes), holes[:5]
+
+
+def test_the_points_under_a_deck_still_keep_clear_of_other_pieces_of_ground():
+    # Only the deck's own abutments stopped keeping the points off: another piece (here a patch standing in for a road
+    # drawn under the deck) still does, by UNDER_CLEAR_OF_M.
+    c, sec, plan, decks, rb, meshes, deck_meshes, stats = built()
+    (sp,) = decks.spans
+    mid = c["xy"][(sp.a + sp.b) // 2]
+    patch = np.array([mid + [-4.0, -20.0], mid + [4.0, -20.0], mid + [4.0, 20.0], mid + [-4.0, 20.0]])
+    fp = decks.footprint(rb, mesh.Footprint({"L": np.zeros(N - 1, bool), "R": np.zeros(N - 1, bool)}, [], [patch], []))
+    kept = np.vstack([p for p, _ in decks.footprint_points(fp, decks.ground(gully())).edges[2:]])
+    assert shapely.distance(shapely.Polygon(patch), shapely.points(kept)).min() >= bridges.UNDER_CLEAR_OF_M - 1e-6
+    rows = decks._nearest_rows(sp, kept)
+    assert rows.min() == sp.a + 1 and rows.max() == sp.b - 1
 
 
 def test_a_road_under_an_open_deck_stands_its_skirt_on_the_ground_kept_clear_under_it():

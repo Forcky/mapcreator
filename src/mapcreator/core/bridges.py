@@ -487,6 +487,7 @@ class Decks:
         self.batter = batter_rows(c, bridges)
         self.spans: list[_Span] = []
         self._rb: mesh.Ribbon | None = None
+        self._abutments: list[np.ndarray] = []  # the abutments' faces in plan, as `footprint` added them to `patches`
         self.stats: dict = {}
 
     def __bool__(self) -> bool:
@@ -531,6 +532,7 @@ class Decks:
         its abutments' faces in it (`patches`)."""
         self._rb = rb
         self.spans = []
+        self._abutments = []
         for b in self.bridges:
             if b["open_rows"] is None:
                 continue
@@ -546,6 +548,7 @@ class Decks:
             for row in (sp.a, sp.b):
                 top, foot = self._abutment_plan(rb, sp, row)
                 patches.append(np.vstack([top, foot[::-1]]))
+        self._abutments = patches
         return replace(base, spans=list(base.spans or []) + [(sp.a, sp.b, c0, c1) for sp in self.spans],
                        patches=list(base.patches) + patches)
 
@@ -606,8 +609,13 @@ class Decks:
         edges = []
         # Other pieces of ground (a road drawn under the deck, `core.crossing_roads`; a side road's stub) keep the points
         # under the deck off them: a point inside one would join a triangle reaching across it, dropped, leaving a hole.
+        # Not the decks' own abutments' faces: `_under` already keeps GROUND_END_M off them, and kept off by
+        # UNDER_CLEAR_OF_M too, the points nearest each abutment went, so the terrain's triangles from its outer corners,
+        # at the deck's level, reached in past the checks' first metre, within BRIDGE_GROUND_CLEAR_M of the underside.
+        own = self._abutments
         pieces = [shapely.Polygon(np.column_stack([r.e[i, k], r.n[i, k]])) for r in fp.ribbons
-                  for i, k in [mesh._outline_index(r)]] + [shapely.Polygon(ring) for ring in fp.patches]
+                  for i, k in [mesh._outline_index(r)]] + [shapely.Polygon(ring) for ring in fp.patches
+                                                           if not any(ring is p for p in own)]
         blocked = shapely.unary_union([g.buffer(0) for g in pieces]).buffer(UNDER_CLEAR_OF_M) if pieces else None
         if blocked is not None:
             shapely.prepare(blocked)
