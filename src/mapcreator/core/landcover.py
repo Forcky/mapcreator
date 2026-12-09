@@ -27,11 +27,15 @@ class is worked out per point from what each raster says there, by these rules, 
 
 **State maps** (phase 2), where a state's own map is finer than NVIS, take NVIS's place in step 1 wherever they
 class a point (`classify`'s `state`): NSW's State Vegetation Type Map (5 m Plant Community Types, by formation and
-vegetation class: `svtm_class`) and Victoria's Ecological Vegetation Classes (10 m, by EVC and EVC group:
-`evc_class`). The SVTM also says where land isn't native vegetation ("Not classified", CLEARED), which then counts
-as NVIS's cleared land in steps 3 and 4. Victoria's map has no such class (it leaves out cleared, non-native and bare
-ground), so where it has no EVC, NVIS decides. Both name alpine vegetation outright, so step 7's height rule is
-only for points the state maps don't class; their alpine ground stays alpine where WorldCover sees bare rock. The
+vegetation class: `svtm_class`), Victoria's Ecological Vegetation Classes (10 m, by EVC and EVC group:
+`evc_class`) and Queensland's Regional Ecosystems (10 m from 1:100,000 polygons whose positional accuracy is 100 m,
+by each polygon's dominant broad vegetation group, refined by its dominant RE's words in the REDD: `qld_re_class`).
+The SVTM also says where land isn't native vegetation ("Not classified", CLEARED), which then counts as NVIS's
+cleared land in steps 3 and 4. Victoria's map has no such class (it leaves out cleared, non-native and bare ground),
+so where it has no EVC, NVIS decides; Queensland's maps cleared land as "non-remnant" (which may be regrowth), and
+there, on plantations and on water, NVIS decides too. NSW's and Victoria's maps name alpine vegetation outright, so
+step 7's height rule is only for points the state maps don't class (Queensland's few peaks over 1,300 m are
+rainforest and heath, which its map names); their alpine ground stays alpine where WorldCover sees bare rock. The
 look (step 2) is still NVIS's, judged on the region round the road.
 
 Without CLUM (no mirror), steps 3 and 4 are skipped and the classes come from NVIS and WorldCover alone: cleared
@@ -212,6 +216,116 @@ def evc_class(name: str, group: str) -> str:
     if has("Shrubland") and not treed and EVC_GROUP.get(group) in (WOODLAND, TUSSOCK, HEATH, SCRUB_RED):
         return HEATH
     return EVC_GROUP.get(group, "")
+
+
+# Queensland's Regional Ecosystems (remnant 2021, v13.1): each polygon's dominant Broad Vegetation Group at 1:1M
+# (`dbvg1m`, 98 groups such as "29b") gives its class (`qld_re_class`) by the group's number (QLD_BVG_GROUP), or by
+# the group itself (QLD_BVG) where groups under one number differ. Then the words of the dominant RE's own
+# description (REDD: its short description, structure and wetland system; a vegetation community such as
+# "12.8.14a" has its own paragraph) refine it, as an EVC's name does: heath, chenopods, spinifex, sedgeland, grassland
+# and shrubland among woodland groups, and rainforest and shrubby forest among grassy ones.
+QLD_BVG_GROUP = {
+    **{n: FOREST for n in range(1, 9)},  # rainforest, vine thicket, wet tall open forest
+    **{n: WOODLAND for n in range(9, 19)},  # eucalypt open forest and woodland, mostly over grass
+    19: HUMMOCK_W,  # eucalypt low open woodland over spinifex
+    20: FOREST,  # cypress pine (NVIS: Callitris forest)
+    21: WOODLAND,  # Melaleuca viridiflora low woodland over grass
+    22: FOREST,  # Melaleuca swamp forest (as the SVTM's forested wetlands)
+    23: MULGA,
+    24: FOREST,  # lancewood and bendee thicket on residuals
+    25: FOREST,  # brigalow
+    26: MULGA,  # gidgee and blackwood: Acacia woodland over a sparse ground layer
+    27: WOODLAND,  # boree, whitewood and beefwood low open woodland on the downs
+    28: HEATH,  # coastal dune complexes
+    29: HEATH,
+    30: TUSSOCK,  # Mitchell grass and bluegrass
+    31: TUSSOCK,  # forbland and short grass on downs (chenopods by the RE's words)
+    32: TUSSOCK,
+    33: HUMMOCK,
+    34: WET,  # lacustrine and palustrine wetlands
+    35: FOREST,  # mangroves
+}
+QLD_BVG = {
+    "16d": BARE,  # river beds, open water, sand or rock
+    "21b": HEATH,  # Melaleuca tall shrubland
+    "24b": HEATH,  # Senna open shrubland
+    "28b": FOREST, "28c": FOREST, "28e": FOREST,  # Acacia, Asteromyrtus and swamp box forest behind the dunes
+    "28d": BARE,  # sand cays
+    "35b": SALT,  # bare saltpans and samphire
+}
+QLD_RE_NOT_RE = {"sand": BARE}  # sand in water; non-remnant, plantation, water, ocean, estuary and the rest: ""
+_QLD_CHENOPOD = ("atriplex", "maireana", "saltbush", "bluebush", "chenopod")
+_QLD_SAMPHIRE = ("tecticornia", "samphire", "halosarcia")
+_QLD_WET = ("sedgeland", "swamp", "lagoon", "lake", "marsh", "bog", "fernland", "rushland", "eleocharis",
+            "spikerush", "waterhole")
+_QLD_RAINFOREST = ("vine forest", "vine thicket", "vine fern", "rainforest", "vineland", "fern forest", "fern thicket",
+                   "mangrove")
+_QLD_BARE = ("bare", "rock pavement", "saltpan", "salt pan", "mud flat", "mudflat")
+_QLD_OPEN = ("grassland", "sedgeland", "herbland", "forbland")
+# The formations a description may lead with: the first one it names is the RE's (its dominant species come first).
+_QLD_FORMS = (*_QLD_RAINFOREST, *_QLD_BARE, *_QLD_OPEN, "woodland", "forest", "thicket", "shrubland", "scrub",
+              "heath", "fernland")
+_QLD_TREED = (*_QLD_RAINFOREST, "woodland", "forest", "thicket")
+
+
+def qld_re_class(re1: str, bvg: str, description: str = "", structure: str = "", wetland: str = "") -> str:
+    """The class of a Queensland Regional Ecosystem polygon from its dominant RE (`re1`) and dominant Broad Vegetation
+    Group (`dbvg1m`), with the RE's description, structure and wetland system from the REDD (the mirror's table);
+    "" for non-remnant land, plantations, water and anything unknown, so CLUM and NVIS decide.
+
+    The group gives the class; the description refines it by the formation it leads with ("Triodia pungens hummock
+    grassland", "Eucalyptus crebra woodland with patches of semi-evergreen vine thicket": woodland) and the plants it
+    names. Spinifex (Triodia), chenopods and samphire, and heath, count wherever they're named in a woody or
+    shrubby RE, but in a grassland or sedgeland only among the dominant species before it ("Astrebla tussock
+    grassland ... occasionally with Chenopodium" stays grassland)."""
+    re1, bvg = re1.strip(), bvg.strip()
+    if not re1 or not re1[0].isdigit():
+        return QLD_RE_NOT_RE.get(re1, "")
+    number = "".join(ch for ch in bvg if ch.isdigit())
+    base = QLD_BVG.get(bvg) or (QLD_BVG_GROUP.get(int(number), "") if number else "")
+    if not base:
+        return ""
+    text = " " + "".join(ch if ch.isalnum() or ch in "-/" else " " for ch in description.lower()) + " "
+    form = structure.lower()
+    at = {w: text.find(f" {w}") for w in _QLD_FORMS}
+    named = {w: i for w, i in at.items() if i >= 0}
+    lead = min(named, key=lambda w: (named[w], -len(w))) if named else ""
+    cut = named.get(lead, len(text))
+
+    def has(*words: str) -> bool:
+        return any(f" {w}" in text for w in words)
+
+    def said(*words: str) -> bool:
+        """Named, or in a grassland or sedgeland named before its formation."""
+        if lead in _QLD_OPEN:
+            return any(0 <= text.find(f" {w}") < cut for w in words)
+        return has(*words)
+
+    treed = any(w in form for w in ("forest", "woodland")) if form else lead in _QLD_TREED
+    if lead in _QLD_RAINFOREST or form in ("closed forest", "low closed forest", "closed vineland"):
+        return FOREST
+    if lead in _QLD_BARE or form == "bare":
+        return base if base == WET else SALT if base == SALT or lead in ("saltpan", "salt pan") else BARE
+    if said("triodia") or "hummock" in form:
+        return HUMMOCK_W if treed else HUMMOCK
+    if said(*_QLD_CHENOPOD):
+        return CHENOPOD_W if treed else CHENOPOD
+    if said(*_QLD_SAMPHIRE) and not treed:
+        return SALT if base == SALT else CHENOPOD
+    if said("heath") or "heath" in form:
+        return FOREST if lead == "forest" else HEATH
+    if not treed and base != BARE and ("sedgeland" in form or lead in ("sedgeland", "fernland") or has(*_QLD_WET)
+                                       or wetland in ("Palustrine", "Lacustrine")):
+        return WET
+    if not treed and ("grassland" in form or lead == "grassland"):
+        return TUSSOCK
+    if not treed and ("shrubland" in form or "scrub" in form or lead in ("shrubland", "scrub")):
+        return base if base in (MULGA, SCRUB_RED, CHENOPOD, HEATH, SALT, BARE) else HEATH
+    if treed and has("grassy"):
+        return WOODLAND
+    if treed and (has("shrubby", "ferns", "fern") or form == "tall open forest"):
+        return FOREST
+    return base
 
 
 def nvis_classes(codes: np.ndarray) -> np.ndarray:

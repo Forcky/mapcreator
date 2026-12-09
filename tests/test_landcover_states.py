@@ -1,5 +1,5 @@
-"""The mainland's ground classes from the state maps (MAINLAND_GRASS phase 2): NSW's SVTM and Victoria's EVCs ahead
-of NVIS, with NVIS where they say nothing or aren't mirrored."""
+"""The mainland's ground classes from the state maps (MAINLAND_GRASS phase 2): NSW's SVTM, Victoria's EVCs and
+Queensland's Regional Ecosystems ahead of NVIS, with NVIS where they say nothing or aren't mirrored."""
 
 import csv
 import gzip
@@ -16,11 +16,12 @@ from rasterio.transform import from_origin
 
 from mapcreator import regions
 from mapcreator.core import landcover
-from mapcreator.core.grass import (ALPINE, BARE, BARE_RED, CHENOPOD, CHENOPOD_W, CROP, FOREST, HEATH, MULGA,
-                                   PASTURE, SALT, SCRUB_RED, TUSSOCK, WET, WOODLAND)
+from mapcreator.core.grass import (ALPINE, BARE, BARE_RED, CHENOPOD, CHENOPOD_W, CROP, FOREST, HEATH, HUMMOCK,
+                                   HUMMOCK_W, MULGA, PASTURE, SALT, SCRUB_RED, TUSSOCK, WET, WOODLAND)
 from mapcreator.core.landcover import CLEARED
 from mapcreator.providers.dcceew import nvis
 from mapcreator.providers.nsw import svtm
+from mapcreator.providers.qld import regional_ecosystems as qre
 from mapcreator.providers.vic import evc
 
 TREE, SHRUB, GRASS_WC, BARE_WC, MOSS = 10, 20, 30, 60, 100
@@ -169,6 +170,90 @@ def test_evc_names_and_groups_give_their_classes(name, group, key):
 
 def test_an_unknown_evc_group_leaves_the_point_to_nvis():
     assert landcover.evc_class("Some Future Vegetation", "Some future group") == ""
+
+
+# -- Queensland's Regional Ecosystems: broad vegetation groups and the REDD's words -> ground classes ------------------
+
+def test_every_broad_vegetation_group_number_has_a_class():
+    # The remnant map's dominant BVGs (1:1M) run 1a to 35b (98 groups); each number has a class.
+    assert set(landcover.QLD_BVG_GROUP) == set(range(1, 36)) and "" not in landcover.QLD_BVG_GROUP.values()
+
+
+@pytest.mark.parametrize("bvg,key", [
+    ("1a", FOREST), ("2a", FOREST), ("6a", FOREST), ("7a", FOREST), ("8a", FOREST),  # rainforest, wet tall forest
+    ("9h", WOODLAND), ("11a", WOODLAND), ("13d", WOODLAND), ("16a", WOODLAND), ("16d", BARE),
+    ("19a", HUMMOCK_W), ("20a", FOREST), ("21a", WOODLAND), ("21b", HEATH), ("22a", FOREST),
+    ("23a", MULGA), ("24a", FOREST), ("24b", HEATH), ("25a", FOREST), ("26a", MULGA), ("27a", WOODLAND),
+    ("28a", HEATH), ("28b", FOREST), ("28d", BARE), ("29a", HEATH), ("29b", HEATH), ("30a", TUSSOCK),
+    ("31a", TUSSOCK), ("32a", TUSSOCK), ("33a", HUMMOCK), ("34c", WET), ("35a", FOREST), ("35b", SALT),
+])
+def test_a_broad_vegetation_group_gives_the_class_when_the_re_says_nothing_more(bvg, key):
+    assert landcover.qld_re_class("1.1.1", bvg) == key
+
+
+@pytest.mark.parametrize("re1,bvg,description,structure,wetland,key", [
+    # Cunninghams Gap (the Cunningham Highway): heath and rock pavement on the rhyolite, the fern thicket above it,
+    # wet tall forest, grassy open forest on basalt, and a community with its own words.
+    ("12.8.19", "29b", "Heath and rock pavement with scattered shrubs or open woodland on Cainozoic igneous hills and "
+     "mountains", "Open Shrubland", "Not a Wetland", HEATH),
+    ("12.8.7", "6a", "Simple microphyll fern thicket with Acmena smithii on Cainozoic igneous rocks", "Closed Forest",
+     "Not a Wetland", FOREST),
+    ("12.8.9", "8a", "Lophostemon confertus open forest on Cainozoic igneous rocks", "Tall Open Forest",
+     "Not a Wetland", FOREST),
+    ("12.8.14", "11a", "Eucalyptus eugenioides, E. biturbinata, E. melliodora +/- E. tereticornis, Corymbia "
+     "intermedia open forest on Cainozoic igneous rocks", "Open Forest", "Not a Wetland", WOODLAND),
+    ("12.8.14b", "11a", "Eucalyptus quadrangulata, E. eugenioides +/- E. biturbinata tall open forest. Commonly has a "
+     "moist ground layer dominated by ferns e.g. Blechnum neohollandicum.", "", "Not a Wetland", FOREST),
+    ("12.8.20", "9h", "Shrubby woodland with Eucalyptus racemosa subsp. racemosa or E. dura on Cainozoic igneous rocks",
+     "Woodland", "Not a Wetland", FOREST),
+    # A woodland that names vine thicket in passing stays woodland; one that leads with it is forest.
+    ("11.12.7", "13c", "Eucalyptus crebra woodland with patches of semi-evergreen vine thicket on igneous rocks",
+     "Woodland", "Not a Wetland", WOODLAND),
+    ("2.2.3", "28a", "Semi-deciduous microphyll vine thicket on coastal dunes", "Low Woodland", "Not a Wetland",
+     FOREST),
+    # Heathy woodland is heath, as Victoria's "Heathy Woodland".
+    ("12.5.12", "9g", "Eucalyptus racemosa subsp. racemosa, E. latisinensis +/- Corymbia gummifera woodland with a "
+     "heathy understorey", "Woodland", "Not a Wetland", HEATH),
+    # Spinifex: hummock grassland, and woodland over it.
+    ("1.11.12", "19a", "Triodia pungens hummock grassland (north)", "Hummock Grassland", "Not a Wetland", HUMMOCK),
+    ("5.5.6a", "33b", "Corymbia terminalis low open woodland over Triodia pungens open hummock grassland", "",
+     "Not a Wetland", HUMMOCK_W),
+    # Chenopods lead, or sit under the trees; named after a grassland's own species, they don't.
+    ("5.9.5", "31b", "Atriplex spp. and/or Sclerolaena spp. and/or Salsola australis open herbland on Cretaceous "
+     "sediments", "Open Herbland", "Not a Wetland", CHENOPOD),
+    ("5.3.8a", "16a", "Eucalyptus coolabah low open woodland with a distinct and semi-continuous, low shrub layer of "
+     "Chenopodium auricomum", "", "Riverine", CHENOPOD_W),
+    ("4.3.16a", "30a", "Astrebla elymoides tussock grassland, commonly with Astrebla spp., Eulalia aurea, occasionally "
+     "with Chenopodium auricomum", "", "Not a Wetland", TUSSOCK),
+    # Wetland, grassland and shrubland among woodland groups; samphire and mud flats in the saltpans' group.
+    ("3.3.64", "22b", "Baloskion tetraphyllum and/or Leptocarpus spp. sedgeland", "Open Sedgeland", "Palustrine", WET),
+    ("10.3.7", "16a", "Astrebla squarrosa and Brachyachne convergens grassland on alluvium", "Tussock Grassland",
+     "Not a Wetland", TUSSOCK),
+    ("11.9.11", "25a", "Acacia harpophylla shrubland on fine-grained sedimentary rocks", "Tall Shrubland",
+     "Not a Wetland", HEATH),
+    ("11.1.2a", "35b", "Bare mud flats on Quaternary estuarine deposits, with very isolated individual stunted "
+     "mangroves", "", "Intertidal", SALT),
+    ("8.1.1", "35b", "Mangrove closed forest to open shrubland of marine clay plains and estuaries", "Closed Forest",
+     "Intertidal", FOREST),
+    ("8.1.2", "35b", "Samphire open forbland on saltpans and plains adjacent to mangroves", "Open Forbland",
+     "Intertidal", SALT),
+    # River channels stay bare, though they name waterholes; rock pavements are bare.
+    ("12.3.7b", "16d", "Naturally occurring instream waterholes and lagoons, both permanent and intermittent", "",
+     "Riverine", BARE),
+    ("3.12.34", "29b", "Igneous rock pavements associated with mountains and some offshore islands", "Bare",
+     "Not a Wetland", BARE),
+])
+def test_the_dominant_res_words_refine_its_group(re1, bvg, description, structure, wetland, key):
+    assert landcover.qld_re_class(re1, bvg, description, structure, wetland) == key
+
+
+@pytest.mark.parametrize("re1,bvg,key", [
+    ("non-remnant", "non-remnant", ""), ("plantation", "plantation", ""), ("water", "water", ""),
+    ("ocean", "water", ""), ("estuary", "water", ""), ("sand", "water", BARE), ("", "", ""),
+    ("1.1.1", "", ""), ("1.1.1", "99z", ""),
+])
+def test_non_remnant_land_plantations_water_and_the_unknown_leave_the_point_to_clum_and_nvis(re1, bvg, key):
+    assert landcover.qld_re_class(re1, bvg) == key
 
 
 # -- The state step in classify -------------------------------------------------------------------------------------
@@ -322,15 +407,26 @@ def _xy(centre, *dx):
     ("Echuca", 144.75, -36.15, "VICTORIA"), ("Mallacoota", 149.75, -37.56, "VICTORIA"),
     ("Albury", 146.92, -36.07, "NSW"), ("Moama", 144.76, -36.11, "NSW"), ("Eden", 149.9, -37.07, "NSW"),
     ("Springwood", 150.57, -33.7, "NSW"), ("Canberra", 149.13, -35.28, "NSW"), ("Thredbo", 148.3, -36.5, "NSW"),
-    ("Broken Hill", 141.47, -31.95, "NSW"), ("Tweed Heads", 153.54, -28.18, "NSW"),
-    ("Brisbane", 153.03, -27.47, None), ("Goondiwindi", 150.31, -28.55, None), ("Warwick", 152.03, -28.21, None),
-    ("Adelaide", 138.6, -34.93, None),
+    ("Broken Hill", 141.47, -31.95, "NSW"), ("Tweed Heads", 153.54, -28.18, "NSW"), ("Mungindi", 148.98, -28.98, "NSW"),
+    ("Brisbane", 153.03, -27.47, "QUEENSLAND"), ("Goondiwindi", 150.31, -28.55, "QUEENSLAND"),
+    ("Warwick", 152.03, -28.21, "QUEENSLAND"), ("Cunninghams Gap", 152.39, -28.06, "QUEENSLAND"),
+    ("Cairns", 145.77, -16.92, "QUEENSLAND"), ("Mt Isa", 139.49, -20.73, "QUEENSLAND"),
+    ("Camooweal", 138.12, -19.92, "QUEENSLAND"), ("Birdsville", 139.35, -25.9, "QUEENSLAND"),
+    ("Thursday Island", 142.22, -10.58, "QUEENSLAND"), ("Saibai", 142.62, -9.38, "QUEENSLAND"),
+    ("Adelaide", 138.6, -34.93, None), ("Tennant Creek", 134.19, -19.65, None), ("Innamincka", 140.73, -27.74, None),
 ])
 def test_the_state_outlines_put_towns_on_their_side_of_the_border(town, lon, lat, state):
     from mapcreator.regions import states
 
-    assert {s for s in ("VICTORIA", "NSW") if states.may_be_in(getattr(states, s), [lon], [lat])} == \
-        ({state} if state else set())
+    found = {s for s in ("VICTORIA", "NSW", "QUEENSLAND") if states.may_be_in(getattr(states, s), [lon], [lat])}
+    assert found == ({state} if state else set())
+
+
+def test_the_queensland_outline_shares_the_nsw_border_without_overlapping_it():
+    from mapcreator.regions import states
+
+    assert states.QUEENSLAND.is_valid and states.QUEENSLAND.intersection(states.NSW).area == 0
+    assert states.QUEENSLAND.touches(states.NSW)
 
 
 def test_the_evc_reader_loads_the_corridor_and_names_each_evc(evc_mirror):
@@ -492,3 +588,360 @@ def test_the_evc_mirror_refuses_a_layer_that_changed_while_paging(tmp_path, monk
     assert len(list((tmp_path / "evc" / "work" / "pages").glob("*.json.gz"))) == 2
     assert not (tmp_path / "evc" / f"{mirror.NAME}.tif").exists()
     assert gzip.decompress((tmp_path / "evc" / "work" / "pages" / "00000000.json.gz").read_bytes())
+
+
+# -- Queensland's Regional Ecosystems: the reader and the region -----------------------------------------------------
+
+MGA56 = 28356
+GAP_LONLAT = (152.3954, -28.0601)  # Cunninghams Gap, in the polygon of re "12.8.19/12.8.7"
+QLD_ROWS = [  # id, re1, dbvg1m, description, structure, wetland
+    (1, "12.8.19", "29b", "Heath and rock pavement with scattered shrubs or open woodland on Cainozoic igneous hills "
+     "and mountains", "Open Shrubland", "Not a Wetland"),
+    (2, "non-remnant", "non-remnant", "", "", ""),
+    (3, "12.8.9", "8a", "Lophostemon confertus open forest on Cainozoic igneous rocks", "Tall Open Forest",
+     "Not a Wetland"),
+]
+
+
+def _qld_mirror(folder, centre, epsg, cells):
+    """A 2 km square RE grid (10 m, EPSG:3577) round `centre` (in `epsg`), with QLD_ROWS as its table."""
+    ex, ny = Transformer.from_crs(epsg, qre.EPSG, always_xy=True).transform(*centre)
+    path = folder / "qld_re.tif"
+    with rasterio.open(path, "w", driver="GTiff", width=200, height=200, count=1, dtype="uint16",
+                       crs=f"EPSG:{qre.EPSG}", nodata=qre.NO_DATA, transform=from_origin(ex - 1000, ny + 1000, 10, 10),
+                       tiled=True, blockxsize=128, blockysize=128) as dst:
+        dst.write(cells.astype(np.uint16), 1)
+    with open(folder / "qld_re.csv", "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["id", "re1", "dbvg1m", "description", "structure", "wetland", "bvg_description"])
+        for row in QLD_ROWS:
+            w.writerow([*row, ""])
+    return path
+
+
+@pytest.fixture
+def qld_mirror(tmp_path):
+    """An RE grid round Cunninghams Gap (MGA56): heath (12.8.19) to the west, non-remnant land in the middle, wet tall
+    forest (12.8.9) to the east; NVIS all cleared."""
+    centre = np.array(Transformer.from_crs(7844, MGA56, always_xy=True).transform(*GAP_LONLAT))
+    cells = np.full((200, 200), 2)
+    cells[:, :80] = 1
+    cells[:, 120:] = 3
+    return _qld_mirror(tmp_path, centre, MGA56, cells), centre, _nvis(tmp_path, centre, MGA56)
+
+
+def test_the_qld_re_reader_loads_the_corridor_and_names_each_pair(qld_mirror):
+    path, centre, _ = qld_mirror
+    source = qre.RegionalEcosystems(str(path), MGA56)
+    source.load_corridor(centre[None], 300.0)
+    assert source.table[1] == qre.RegionalEcosystem("12.8.19", "29b", QLD_ROWS[0][3], "Open Shrubland", "Not a Wetland")
+    assert source.numbers(*_xy(centre, -700, 0, 700, 50_000).T).tolist() == [1, 2, 3, qre.NO_DATA]
+
+
+def test_queenslands_res_give_heath_and_forest_and_nvis_the_non_remnant_land(qld_mirror, tmp_path, no_network,
+                                                                            caplog):
+    path, centre, nv = qld_mirror
+    settings = SimpleNamespace(nvis_source=str(nv), clum_source="", qld_re_source=str(path), cache_dir=tmp_path)
+    gmap = _ground(MGA56, centre, settings, caplog)
+    # Heath on the rhyolite, non-remnant land left to NVIS (cleared: pasture), then the wet tall forest.
+    assert gmap.classes(_xy(centre, -700, 0, 700)).tolist() == [HEATH, PASTURE, FOREST]
+    assert qre.ATTRIBUTION in gmap.attributions and gmap.notes == ("CLUM not configured",)
+    assert "Queensland RE" not in caplog.text
+
+
+def test_queenslands_non_remnant_land_takes_clums_land_use(qld_mirror, tmp_path, no_network, caplog, monkeypatch):
+    from mapcreator.providers.abares import clum as clum_mod
+
+    class _Clum:  # cropping everywhere
+        def __init__(self, *a, **k):
+            pass
+
+        def load_corridor(self, *a, **k):
+            pass
+
+        def codes(self, x, y):
+            return np.full(len(x), 331)
+
+    monkeypatch.setattr(clum_mod, "Clum", _Clum)
+    path, centre, nv = qld_mirror
+    settings = SimpleNamespace(nvis_source=str(nv), clum_source="clum.tif", qld_re_source=str(path),
+                               cache_dir=tmp_path)
+    gmap = _ground(MGA56, centre, settings, caplog)
+    # Cropping doesn't overrule the REs' native classes; on the non-remnant land it's crop.
+    assert gmap.classes(_xy(centre, -700, 0, 700)).tolist() == [HEATH, CROP, FOREST]
+
+
+def test_without_the_qld_re_mirror_queensland_is_nvis_with_a_warning(qld_mirror, tmp_path, no_network, caplog):
+    path, centre, nv = qld_mirror
+    for source, note in (("", "Queensland RE not configured"),
+                         (str(tmp_path / "missing.tif"), "Queensland RE unavailable")):
+        caplog.clear()
+        settings = SimpleNamespace(nvis_source=str(nv), clum_source="", qld_re_source=source, cache_dir=tmp_path)
+        gmap = _ground(MGA56, centre, settings, caplog)
+        assert gmap.notes == ("CLUM not configured", note) and qre.ATTRIBUTION not in gmap.attributions
+        assert gmap.classes(_xy(centre, -700, 700)).tolist() == [PASTURE, PASTURE]
+        assert any("Queensland RE" in r.getMessage() and "from NVIS" in r.getMessage() for r in caplog.records)
+
+
+def test_no_queensland_warning_for_a_road_nowhere_near_it(evc_mirror, tmp_path, no_network, caplog):
+    path, centre, nv = evc_mirror
+    settings = SimpleNamespace(nvis_source=str(nv), clum_source="", evc_source=str(path), qld_re_source="",
+                               cache_dir=tmp_path)
+    gmap = _ground(MGA55, centre, settings, caplog)
+    assert gmap.notes == ("CLUM not configured",) and "Queensland" not in caplog.text
+
+
+@pytest.fixture
+def border_mirrors(tmp_path):
+    """The NSW-Queensland border near Wallangarra (MGA56), drawn as a north-south line through the centre: the SVTM
+    has heath (PCT 1083) to the west and no data to the east; the RE map has nothing to the west and wet tall forest
+    (12.8.9) to the east; NVIS all cleared."""
+    centre = np.array(Transformer.from_crs(7844, MGA56, always_xy=True).transform(151.93, -28.92))
+    ex, ny = Transformer.from_crs(MGA56, svtm.EPSG, always_xy=True).transform(*centre)
+    cells = np.full((400, 400), svtm.NO_DATA, dtype=np.uint16)
+    cells[:, :200] = 1083
+    nsw = tmp_path / "nsw"
+    nsw.mkdir()
+    with rasterio.open(nsw / "svtm.tif", "w", driver="GTiff", width=400, height=400, count=1, dtype="uint16",
+                       crs="EPSG:3308", nodata=svtm.NO_DATA, transform=from_origin(ex - 1000, ny + 1000, 5, 5)) as dst:
+        dst.write(cells, 1)
+    with open(nsw / "svtm.csv", "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["PCTID", "PCTName", "vegClass", "vegForm"])
+        w.writerow([1083, "Blue Mountains Heath", "Sydney Montane Heaths", "Heathlands"])
+    qld = tmp_path / "qld"
+    qld.mkdir()
+    cells = np.zeros((200, 200))
+    cells[:, 100:] = 3
+    return nsw / "svtm.tif", _qld_mirror(qld, centre, MGA56, cells), centre, _nvis(tmp_path, centre, MGA56)
+
+
+def test_along_the_nsw_queensland_border_each_state_classes_and_is_credited_for_its_own_side(border_mirrors, tmp_path,
+                                                                                             no_network, caplog):
+    nsw, qld, centre, nv = border_mirrors
+    settings = SimpleNamespace(nvis_source=str(nv), clum_source="", svtm_source=str(nsw), qld_re_source=str(qld),
+                               cache_dir=tmp_path)
+    gmap = _ground(MGA56, centre, settings, caplog)
+    assert gmap.classes(_xy(centre, -600, -300, 300, 600)).tolist() == [HEATH, HEATH, FOREST, FOREST]
+    assert svtm.ATTRIBUTION in gmap.attributions and qre.ATTRIBUTION in gmap.attributions
+    assert gmap.notes == ("CLUM not configured",)
+    # A road on the NSW side only: the RE map's blocks reach it, but it classes none of its ground.
+    line = np.column_stack([centre[0] + np.linspace(-900, -500, 5), np.full(5, centre[1])])
+    gmap = regions._mainland_grass(MGA56)(line, 50.0, settings)
+    assert gmap.classes(_xy(centre, -900, -700, -500)).tolist() == [HEATH] * 3
+    assert svtm.ATTRIBUTION in gmap.attributions and qre.ATTRIBUTION not in gmap.attributions
+
+
+def test_queenslands_res_are_credited_in_attribution_txt_through_the_mesh_stage(qld_mirror, tmp_path, no_network,
+                                                                               caplog):
+    from dataclasses import asdict
+
+    from mapcreator.pipeline import mesh_stage, track_stage
+    from mapcreator.pipeline.workdir import WorkDir
+    from mapcreator.providers.base import Attribution
+
+    path, centre, nv = qld_mirror
+    settings = SimpleNamespace(nvis_source=str(nv), clum_source="", qld_re_source=str(path), cache_dir=tmp_path)
+    gmap = _ground(MGA56, centre, settings, caplog)
+    gmap.materials(_xy(centre, -700, 0, 700), np.full(3, 10.0))  # as the mesh stage does, before it credits
+    work = WorkDir(tmp_path / "work")
+    work.write_json(mesh_stage.STAGE, "attributions.json", [asdict(a) for a in gmap.attributions])
+    credited = track_stage._attributions(SimpleNamespace(attributions=()), work)
+    assert qre.ATTRIBUTION in credited and all(isinstance(a, Attribution) for a in credited)
+    line = qre.ATTRIBUTION.line()
+    assert "CC BY 4.0" in line and "© The State of Queensland" in line and "Regional Ecosystem Description" in line
+    assert qre.ATTRIBUTION.redistributable
+
+
+# -- The Queensland RE mirror script, against a stand-in MapServer and REDD ------------------------------------------
+
+def _mirror_qld():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "mirror_qld_re", Path(__file__).resolve().parents[1] / "scripts" / "mirror_qld_re.py")
+    mirror = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mirror)
+    return mirror
+
+
+def _xlsx(rows: list[list[str]]) -> bytes:
+    """A one-sheet workbook as Excel writes it: the headings as shared strings, the rest inline."""
+    import io
+    import zipfile
+    from xml.sax.saxutils import escape
+
+    def col(i):
+        return "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[i]
+
+    head = rows[0]
+    sst = "".join(f"<si><t>{escape(v)}</t></si>" for v in head)
+    body = ['<row r="1">' + "".join(f'<c r="{col(i)}1" t="s"><v>{i}</v></c>' for i in range(len(head))) + "</row>"]
+    for n, row in enumerate(rows[1:], 2):
+        cells = "".join(f'<c r="{col(i)}{n}" t="inlineStr"><is><t>{escape(v)}</t></is></c>'
+                        for i, v in enumerate(row) if v != "")
+        body.append(f'<row r="{n}">{cells}</row>')
+    ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("xl/sharedStrings.xml", f"<sst {ns}>{sst}</sst>")
+        z.writestr("xl/worksheets/sheet1.xml", f"<worksheet {ns}><sheetData>{''.join(body)}</sheetData></worksheet>")
+    return out.getvalue()
+
+
+REDD_HEAD = ["SORT_ORDER", "NAME", "DEFUNCT", "DESCRIPTION", "SHORT_DESCRIPTION", "WETLAND_SYSTEM", "STRUCTURE_CODE",
+             "BVG1M"]
+REDD_ROWS = [
+    ["1483", "12.8.19", "Active", "Heath and rock pavement with scattered shrubs or open woodland. Not a Wetland. "
+     "(BVG1M: 29b).", "Heath and rock pavement with scattered shrubs or open woodland on Cainozoic igneous hills and "
+     "mountains", "Not a Wetland", "Open Shrubland", "29b"],
+    ["1478", "12.8.14", "Active", "Eucalyptus eugenioides open forest. Occurs on Cainozoic igneous rocks. Not a "
+     "Wetland. (BVG1M: 11a).\n\nVegetation communities in this regional ecosystem include:\n12.8.14a: Eucalyptus "
+     "moluccana open forest +/- E. tereticornis. Understorey generally sparse. Occurs on Cainozoic igneous rocks. Not "
+     "a Wetland. (BVG1M: 13d).\n12.8.14x1: [RE not in use]†: This regional ecosystem is now mapped as "
+     "12.9-10.5d. Woodland of Eucalyptus eugenioides. Occurs on sediments. Contains Palustrine. (BVG1M: 8a).",
+     "Eucalyptus eugenioides open forest on Cainozoic igneous rocks", "Not a Wetland", "Open Forest", "11a"],
+]
+
+
+def test_the_redd_workbook_is_read_and_each_re_and_community_described():
+    mirror = _mirror_qld()
+    redd = mirror.redd_table(mirror.read_xlsx(_xlsx([REDD_HEAD, *REDD_ROWS])))
+    assert set(redd) == {"12.8.19", "12.8.14"} and redd["12.8.19"]["BVG1M"] == "29b"
+    assert mirror.community(redd, "12.8.19") == (REDD_ROWS[0][4], "Open Shrubland", "Not a Wetland")
+    # A community: the first part of its own paragraph (to "Occurs"), no structure, its own wetland system.
+    assert mirror.community(redd, "12.8.14a") == ("Eucalyptus moluccana open forest +/- E. tereticornis. Understorey "
+                                                  "generally sparse.", "", "Not a Wetland")
+    assert mirror.community(redd, "12.8.14x1") == ("This regional ecosystem is now mapped as 12.9-10.5d. Woodland of "
+                                                   "Eucalyptus eugenioides.", "", "Contains Palustrine")
+    # One the REDD doesn't describe takes its RE's words; a label or an unknown RE has none.
+    assert mirror.community(redd, "12.8.14z") == (REDD_ROWS[1][4], "", "Not a Wetland")
+    assert mirror.community(redd, "non-remnant") == ("", "", "") == mirror.community(redd, "99.9.9")
+
+
+def test_the_redd_workbook_is_found_by_its_version_and_a_missing_one_stops_the_mirror():
+    mirror = _mirror_qld()
+    package = {"result": {"resources": [
+        {"name": "Regional Ecosystem Description Database (Version 13.1)", "format": "XLSX", "url": "a.xlsx"},
+        {"name": "Regional Ecosystem Description Database (Version 13.1)", "format": "PDF", "url": "a.pdf"}]}}
+    assert mirror.redd_url(package) == "a.xlsx"
+    package["result"]["resources"].pop(0)
+    with pytest.raises(SystemExit, match="no REDD workbook for version 13.1"):
+        mirror.redd_url(package)
+
+
+@pytest.mark.parametrize("re1,base", [("12.8.19", "12.8.19"), ("12.8.14a", "12.8.14"), ("2.2.1x1", "2.2.1"),
+                                      ("12.9-10.17e", "12.9-10.17"), ("10.3.15ax1", "10.3.15"), ("non-remnant", ""),
+                                      ("water", ""), ("", "")])
+def test_a_communitys_re(re1, base):
+    assert _mirror_qld().base_re(re1) == base
+
+
+REDD_URL = "https://example.org/redd_v13_1.xlsx"
+
+
+def _qld_feature(oid, re1, bvg, poly):
+    return {"type": "Feature", "id": oid, "geometry": shapely.geometry.mapping(poly),
+            "properties": {"objectid": oid, "re1": re1, "dbvg1m": bvg}}
+
+
+def _stand_in_service(mirror, monkeypatch, features, ids=None):
+    """The MapServer (ids, batches of GeoJSON, the BVG table) and the REDD download, without the network."""
+    by_id = {f["properties"]["objectid"]: f for f in features}
+    calls = []
+
+    def query(table, params):
+        calls.append((table, params))
+        if table == qre.BVG_TABLE:
+            return {"features": [{"attributes": {"dbvg1m": "29b", "bvg_description": "Open shrublands to open heaths"}},
+                                 {"attributes": {"dbvg1m": "13d", "bvg_description": "Gum-topped box woodlands"}}]}
+        assert params["returnIdsOnly"] == "true"
+        return {"objectIds": list(reversed(ids if ids is not None else list(by_id)))}
+
+    def fetch(url, data=None, tries=6):
+        calls.append((url, data))
+        if url == qre.REDD_API:
+            return json.dumps({"result": {"resources": [
+                {"name": "Regional Ecosystem Description Database (Version 13.0)", "format": "XLSX", "url": "old"},
+                {"name": "Regional Ecosystem Description Database (Version 13.1)", "format": "XLSX",
+                 "url": REDD_URL}]}}).encode()
+        if url == REDD_URL:
+            return _xlsx([REDD_HEAD, *REDD_ROWS])
+        assert url.endswith(f"/{qre.LAYER}/query") and data["outSR"] == "3577" and data["f"] == "geojson"
+        wanted = [int(v) for v in data["objectIds"].split(",")]
+        return json.dumps({"type": "FeatureCollection", "features": [by_id[i] for i in wanted if i in by_id]}).encode()
+
+    monkeypatch.setattr(mirror, "query", query)
+    monkeypatch.setattr(mirror, "fetch", fetch)
+    return calls
+
+
+def test_the_qld_re_mirror_pages_buckets_burns_joins_and_checks(tmp_path, monkeypatch):
+    mirror = _mirror_qld()
+    monkeypatch.setattr(mirror, "BATCH", 2)
+    monkeypatch.setattr(mirror, "TILE", 128)  # 1.28 km tiles, so a polygon spans several
+    monkeypatch.setattr(mirror, "FLUSH_BYTES", 100)  # flush the tiles' records often
+    bbox = (152.38, -28.07, 152.41, -28.05)
+    transform, width, height = mirror.grid(bbox)
+    gx, gy = Transformer.from_crs(4283, qre.EPSG, always_xy=True).transform(*GAP_LONLAT)
+    x0, y0 = transform.c, transform.f
+    features = [
+        _qld_feature(11, "12.8.19", "29b", shapely.box(gx - 400, gy - 300, gx + 400, gy + 300)),
+        _qld_feature(12, "12.8.14a", "13d", shapely.box(x0 + 50, y0 - 900, x0 + 1400, y0 - 50)),
+        _qld_feature(13, "non-remnant", "non-remnant", shapely.box(x0 - 5000, y0 - 2000, x0 + 600, y0 - 1000)),
+        _qld_feature(14, "12.8.19", "29b", shapely.box(x0 + 1500, y0 - 400, x0 + 1700, y0 - 50)),
+        _qld_feature(15, "", "", shapely.box(x0 + 2000, y0 - 400, x0 + 2100, y0 - 300)),  # no RE: not burnt
+    ]
+    calls = _stand_in_service(mirror, monkeypatch, features)
+    out = tmp_path / "qld_re"
+    assert mirror.main([str(out), "--bbox", *map(str, bbox)]) == 0
+    # The ids inside the box first, then batches of two in id order.
+    assert calls[0][0] == qre.LAYER and calls[0][1]["geometry"] == ",".join(map(str, bbox))
+    assert [c[1]["objectIds"] for c in calls if isinstance(c[0], str) and c[0] not in (qre.REDD_API, REDD_URL)] == \
+        ["11,12", "13,14", "15"]
+    record = json.loads((out / f"{mirror.NAME}.json").read_text(encoding="utf-8"))
+    assert record["polygons"] == 5 and record["burnt"] == 4 and record["pairs"] == 3 and record["pairs_described"] == 2
+    assert record["cunninghams_gap"] is True and record["polygons_checked"] > 0 and record["bbox"] == list(bbox)
+    assert record["epsg"] == 3577 and record["licence"] == "CC BY 4.0" and not (out / "work").exists()
+    assert record["redd"] == REDD_URL
+    table = qre.read_table(out / f"{mirror.NAME}.csv")
+    assert {(r.re1, r.bvg) for r in table.values()} == {("12.8.19", "29b"), ("12.8.14a", "13d"),
+                                                        ("non-remnant", "non-remnant")}
+    number = {r.re1: n for n, r in table.items()}
+    assert table[number["12.8.14a"]].description.startswith("Eucalyptus moluccana open forest")
+    with open(out / f"{mirror.NAME}.csv", encoding="utf-8", newline="") as f:
+        assert {r["dbvg1m"]: r["bvg_description"] for r in csv.DictReader(f)}["29b"] == "Open shrublands to open heaths"
+    with rasterio.open(out / f"{mirror.NAME}.tif") as src:
+        assert src.crs.to_epsg() == qre.EPSG and src.res == (10.0, 10.0) and src.nodata == qre.NO_DATA
+        assert src.tags(ns="IMAGE_STRUCTURE").get("LAYOUT") == "COG"
+        got = [int(v[0]) for v in src.sample([(gx, gy), (x0 + 700, y0 - 500), (x0 + 300, y0 - 1500),
+                                              (x0 + 2050, y0 - 350), (x0 + 30, y0 - height * 10 + 30)])]
+    # The heath, the community, the non-remnant polygon cut to the grid, the polygon with no RE, and open ground.
+    assert got == [number["12.8.19"], number["12.8.14a"], number["non-remnant"], 0, 0]
+
+
+def test_the_qld_re_mirror_refuses_a_batch_the_service_cant_fill(tmp_path, monkeypatch):
+    mirror = _mirror_qld()
+    monkeypatch.setattr(mirror, "BATCH", 2)
+    bbox = (152.38, -28.07, 152.41, -28.05)
+    transform, _, _ = mirror.grid(bbox)
+    poly = shapely.box(transform.c + 100, transform.f - 500, transform.c + 400, transform.f - 100)
+    # The ids list three polygons, but the service has lost the third by the time it's asked for.
+    _stand_in_service(mirror, monkeypatch, [_qld_feature(1, "12.8.19", "29b", poly),
+                                            _qld_feature(2, "12.8.19", "29b", poly)], ids=[1, 2, 3])
+    with pytest.raises(SystemExit, match="asked for 1 polygons, got 0"):
+        mirror.main([str(tmp_path / "qld_re"), "--bbox", *map(str, bbox)])
+    # The batch that came is kept for a rerun; nothing half-written is left where a build would read it.
+    assert len(list((tmp_path / "qld_re" / "work" / "pages").glob("*.json.gz"))) == 1
+    assert not (tmp_path / "qld_re" / f"{mirror.NAME}.tif").exists()
+
+
+def test_the_whole_state_mirror_refuses_a_polygon_outside_its_grid(tmp_path, monkeypatch):
+    mirror = _mirror_qld()
+    monkeypatch.setattr(mirror, "QUEENSLAND_LONLAT", (152.38, -28.07, 152.41, -28.05))  # a small "state"
+    transform, _, _ = mirror.grid(mirror.QUEENSLAND_LONLAT)
+    far = shapely.box(transform.c - 9000, transform.f - 500, transform.c + 400, transform.f - 100)
+    _stand_in_service(mirror, monkeypatch, [_qld_feature(1, "12.8.19", "29b", far)])
+    with pytest.raises(SystemExit, match="outside the grid"):
+        mirror.main([str(tmp_path / "qld_re")])

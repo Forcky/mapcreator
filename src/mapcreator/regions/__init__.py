@@ -472,10 +472,26 @@ def _evc_ground(source: str, centre_xy, reach_m: float, epsg: int):
     return landcover.state_classes(evcs.evcs, classes, no_data=evc.NO_DATA), evc.ATTRIBUTION
 
 
+def _qld_re_ground(source: str, centre_xy, reach_m: float, epsg: int):
+    """Queensland's Regional Ecosystems: each polygon's class by its dominant RE and broad vegetation group; None
+    outside Queensland. Non-remnant land, plantations and water have no class, so CLUM and NVIS decide there."""
+    from mapcreator.core import landcover
+    from mapcreator.providers.qld import regional_ecosystems as qre
+
+    res = qre.RegionalEcosystems(source, epsg)
+    res.load_corridor(centre_xy, reach_m)
+    if not any((b != qre.NO_DATA).any() for b in res.blocks.values()):
+        return None, None  # none of it is in Queensland
+    classes = {n: landcover.qld_re_class(r.re1, r.bvg, r.description, r.structure, r.wetland)
+               for n, r in res.table.items()}
+    return landcover.state_classes(res.numbers, classes, no_data=qre.NO_DATA), qre.ATTRIBUTION
+
+
 # The state maps finer than NVIS for the ground classes (MAINLAND_GRASS phase 2), in the order they're asked.
 _STATE_GROUND = (
     _state_ground("SVTM", "svtm_source", _svtm_ground, "NSW"),
     _state_ground("EVC", "evc_source", _evc_ground, "VICTORIA"),
+    _state_ground("Queensland RE", "qld_re_source", _qld_re_ground, "QUEENSLAND"),
 )
 
 

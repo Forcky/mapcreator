@@ -86,6 +86,14 @@ The KN5, `fast_lane.ai`, Tree FX and track-folder writers in `src/mapcreator/cor
 - Licence: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - Change: none. The tile is stored as downloaded.
 
+### Regional Ecosystem Description Database excerpts
+
+- Where: `tests/test_landcover_states.py` (a few Queensland regional ecosystems' short descriptions and structures, quoted to check `landcover.qld_re_class` and the mirror's join)
+- Source: [Regional Ecosystem Description Database (REDD) version 13.1](https://www.data.qld.gov.au/dataset/regional-ecosystem-description-database), Queensland Herbarium
+- Attribution: © The State of Queensland 2025 (Department of the Environment, Tourism, Science and Innovation)
+- Licence: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- Change: some descriptions shortened or paraphrased, to test one rule each.
+
 ## Data
 
 Built tracks credit their data sources in `ATTRIBUTION.txt` and `ui_track.json`. See `docs/data-sources.md`.

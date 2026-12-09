@@ -24,10 +24,12 @@
 # nvis_source = "D:/mirror/nvis/nvis7_0_mvs_9473.tif"                     # MAPCREATOR_NVIS
 # clum_source = "D:/mirror/clum/clum_50m_2023_v2_3577.tif"                # MAPCREATOR_CLUM
 # State maps, finer than NVIS, for the trees and the ground classes in their own state: NSW's SVTM as a COG with its
-# PCT table beside it (providers/nsw/svtm.py), and Victoria's EVCs as python scripts/mirror_evc.py <folder> writes
-# them (providers/vic/evc.py; ground classes only).
+# PCT table beside it (providers/nsw/svtm.py), Victoria's EVCs as python scripts/mirror_evc.py <folder> writes
+# them (providers/vic/evc.py; ground classes only), and Queensland's Regional Ecosystems as
+# python scripts/mirror_qld_re.py <folder> writes them (providers/qld/regional_ecosystems.py; ground classes only).
 # svtm_source = "D:/mirror/svtm/svtm_c2_0_m2_2_pct_3308.tif"              # MAPCREATOR_SVTM
 # evc_source = "D:/mirror/evc/nv2005_evcbcs_10m_3111.tif"                 # MAPCREATOR_EVC
+# qld_re_source = "D:/mirror/qld_re/qld_re_v13_1_remnant_10m_3577.tif"    # MAPCREATOR_QLD_RE
 
 # The councils' kerb lines (City of Hobart, Glenorchy), mirrored into one file by
 # python scripts/mirror_kerb_lines.py <file>. Without it, town roads' kerbs come from the rules alone.
