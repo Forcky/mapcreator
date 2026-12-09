@@ -351,6 +351,24 @@ def test_the_mainland_atlases_share_tasmanias_kept_pieces_exactly(atlases):
                 assert ((solid[:, 0] > 0) | (solid[:, 2] > 0)).any(), p.name  # flowers or seed stalks
 
 
+def test_the_temperate_atlas_draws_saltbush_where_bracken_was_and_keeps_its_heath(atlases, monkeypatch):
+    layout = grassfx.LAYOUTS["temperate"]
+    for p in (grassfx.BRACKEN, grassfx.BRACKEN_BROWN):
+        assert p not in layout.pieces
+    for p in (grassfx.SALTBUSH_TEMPERATE, grassfx.SALTBUSH_2, grassfx.BLUEBUSH):
+        assert p in layout.adds and p.colours == grassfx.SYNCED
+    # The heath is drawn first from the look's own generator, so it's exactly as it was before the saltbush.
+    heath = (grassfx.HEATH, grassfx.HEATH_2, grassfx.HEATH_FLOWERING)
+    assert layout.adds[:3] == heath
+    monkeypatch.setitem(grassfx.LAYOUTS, "temperate", grassfx.Layout("temperate", layout.keeps, heath, 101))
+    before = np.asarray(grassfx.atlas(look="temperate")).astype(int)
+    for p in heath:
+        assert np.array_equal(_cells(atlases["temperate"], p), _cells(before, p)), p.name
+    # Three cells stay spare: the part-browned bracken's two and the last of row 3.
+    owner = grassfx._cell_owner(layout.pieces)
+    assert sorted(map(tuple, np.argwhere(owner == -1).tolist())) == [(2, 6), (2, 7), (3, 7)]
+
+
 def test_the_arid_atlas_leaves_out_what_no_group_uses(atlases):
     # The rushes' and bracken's cells are spare there: transparent, plain green.
     for p in (grassfx.RUSHES, grassfx.BRACKEN, grassfx.BRACKEN_BROWN):
@@ -389,13 +407,81 @@ def test_the_temperate_look_grows_heath_in_c_and_alpine_in_b():
             "terrain_forest", "terrain_heath", "terrain_alpine", "terrain_crop", "terrain_cut"]
     sections = _ini(used, grass.TEMPERATE)
     by = dict(sections)
+    # Regrowth is sparse tussock (B at 0.6): D is saltbush in this look.
     assert _maps(sections) == {"grass": "A", "terrain_tussock": "B", "terrain_woodland": "B, 0.5",
                                "terrain_alpine": "B, 0.6", "terrain_heath": "C", "terrain_wet": "C",
-                               "terrain_rough": "D, 0.6"}
+                               "terrain_rough": "B, 0.6"}
     assert by["GRASS_FX_TEXTURE_GROUP_1"]["PIECE_0"] == grassfx.HEATH.key()
     assert by["GRASS_FX_CONFIGURATION_C"]["TEXTURE_GROUP_1_CHANCE"] == "1"
     assert {"terrain_crop", "terrain_forest", "terrain_cut"} <= set(by["RAIN_FX"]["ROUGH_MATERIALS"].split(", "))
     assert "terrain_crop" not in by["GRASS_FX"]["GRASS_MATERIALS"].split(", ")  # crop: a texture only (Q5)
+
+
+SALTBUSH_D = {"SHAPE_SIZE": "2", "SHAPE_TIDY": "0.5", "MASK_MAIN_THRESHOLD": "0.1", "MASK_RED_THRESHOLD": "0.15",
+              "MASK_MAX_LUMINANCE": "0.6", "TEXTURE_BASE_CHANCE": "0.2"}
+
+
+def test_the_temperate_look_grows_saltbush_on_chenopod_ground():
+    # The Riverina's and the saltmarsh EVCs' chenopod ground: saltbush and bluebush, not bracken.
+    used = ["grass", "terrain_chenopod", "terrain_chenopod_w", "terrain_heath", "terrain_rough"]
+    sections = _ini(used, grass.TEMPERATE)
+    by = dict(sections)
+    assert _maps(sections) == {"grass": "A", "terrain_chenopod": "D", "terrain_chenopod_w": "D, 0.5",
+                               "terrain_heath": "C", "terrain_rough": "B, 0.6"}
+    group = by["GRASS_FX_TEXTURE_GROUP_3"]
+    assert [group[f"PIECE_{n}"] for n in range(3)] == [
+        grassfx.SALTBUSH_TEMPERATE.key(), grassfx.SALTBUSH_2.key(), grassfx.BLUEBUSH.key()]
+    assert not {k for k in group if k.startswith("PIECE_3")}
+    # The same pieces, chances and sway as the arid look's saltbush group, the first mound in cells of its own.
+    arid = dict(_ini(["terrain_chenopod"], grass.ARID))["GRASS_FX_TEXTURE_GROUP_2"]
+    assert {k: v for k, v in group.items() if k != "PIECE_0"} == {k: v for k, v in arid.items() if k != "PIECE_0"}
+    assert grassfx.SALTBUSH_TEMPERATE.w == grassfx.SALTBUSH.w and grassfx.SALTBUSH_TEMPERATE.h == grassfx.SALTBUSH.h
+    assert grassfx.DRAW[grassfx.SALTBUSH_TEMPERATE.name] is grassfx.DRAW[grassfx.SALTBUSH.name]
+    # D is the arid look's saltbush, from group 3; no bracken anywhere in the look.
+    d = by["GRASS_FX_CONFIGURATION_D"]
+    assert {k: d[k] for k in SALTBUSH_D} == SALTBUSH_D
+    assert [d[f"TEXTURE_GROUP_{g}_CHANCE"] for g in range(4)] == ["0", "0", "0", "1"]
+    pieces = {p for g in grass.TEMPERATE.groups for p, _, _ in g}
+    assert not {grassfx.BRACKEN, grassfx.BRACKEN_BROWN} & pieces
+    # Heath and wetland keep C, its heath and sedges, as before.
+    c = by["GRASS_FX_CONFIGURATION_C"]
+    assert (c["TEXTURE_GROUP_1_CHANCE"], c["TEXTURE_GROUP_2_CHANCE"], c["TEXTURE_GROUP_3_CHANCE"]) == ("1", "0.2", "0")
+
+
+def test_tasmania_and_the_arid_look_keep_their_d():
+    assert grass.TASMANIA.configurations["D"] == grass.CONFIGURATIONS["D"]  # bracken and rank grass
+    assert grass.TASMANIA.groups[3] == ((grassfx.BRACKEN, None, 0.6), (grassfx.BRACKEN_BROWN, 0.5, 0.6))
+    assert grass.ARID.configurations["D"] == {**SALTBUSH_D, **grass.NO_PIECES, "TEXTURE_GROUP_2_CHANCE": "1"}
+    assert grass.ARID.groups[2] == ((grassfx.SALTBUSH, None, 0.2), (grassfx.SALTBUSH_2, None, 0.2),
+                                    (grassfx.BLUEBUSH, 0.4, 0.2))
+    assert grass.ARID.configs == {WET: ("", 1.0), ROUGH: ("", 1.0)}
+
+
+def test_a_temperate_track_on_chenopod_ground_gets_saltbush_end_to_end(tmp_path):
+    """Synthetic stage run: NVIS saltbush (31) and saltbush under trees (22) in a temperate region (arid share 0)
+    give the chenopod materials, the track's ext_config.ini grows saltbush on them, and its atlas has the pieces."""
+    from mapcreator.pipeline.workdir import WorkDir
+
+    # Saltbush west of x = 500 m, saltbush under trees east of it; the points sit well clear of the edge's warp.
+    gmap = landcover.RasterGroundMap(lambda x, y: np.where(np.asarray(x) < 500.0, 31, 22), arid_share=0.0)
+    assert gmap.look is grass.TEMPERATE
+    xy = np.column_stack([[0.0, 1000.0], [0.0, 0.0]])
+    materials = gmap.materials(xy, np.array([10.0, 10.0])).tolist()
+    assert materials == ["terrain_chenopod", "terrain_chenopod_w"]
+    sections = _ini(["grass", *materials], gmap.look)
+    by = dict(sections)
+    assert _maps(sections) == {"grass": "A", "terrain_chenopod": "D", "terrain_chenopod_w": "D, 0.5"}
+    assert by["GRASS_FX_CONFIGURATION_D"]["TEXTURE_GROUP_3_CHANCE"] == "1"
+    assert by["GRASS_FX_TEXTURE_GROUP_3"]["PIECE_2"] == grassfx.BLUEBUSH.key()
+    # The track stage writes the temperate atlas, the same size as before (DXT5, 2048 x 1024, 9 mips).
+    (tmp_path / mesh_stage.STAGE).mkdir()
+    (tmp_path / mesh_stage.STAGE / "grass.json").write_text(json.dumps({"look": "temperate"}), encoding="utf-8")
+    work = WorkDir(tmp_path)
+    ext = tmp_path / "extension"
+    mb = track_stage._write_grass_atlas(work, ext, track_stage._grass_look(work))
+    data = (ext / grassfx.FILE).read_bytes()
+    assert data == grassfx.atlas_dds(look="temperate") and data[84:88] == b"DXT5"
+    assert len(data) == len(grassfx.atlas_dds(look="arid")) and mb == pytest.approx(2.8, abs=0.05)
 
 
 def test_the_arid_look_grows_spinifex_in_c_and_saltbush_in_d():

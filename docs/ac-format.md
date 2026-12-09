@@ -236,7 +236,7 @@ Outside Tasmania the classes come from national rasters, per point: NVIS 7.0's e
 |---|---|---|---|
 | Spinifex (hummock grassland) | 33 | `terrain_hummock` (H) | C (arid look) |
 | Spinifex under mulga, mallee, she-oak or eucalypts | 10, 18, 23, 27, 51, 52, 66, 72 | `terrain_hummock_w` (A) | C at 0.5 |
-| Saltbush, bluebush, samphire | 31, 39, 93 | `terrain_chenopod` (Q) | D (arid look) |
+| Saltbush, bluebush, samphire | 31, 39, 93 | `terrain_chenopod` (Q) | D (arid and temperate looks) |
 | Saltbush under trees | 22, 56, 65, 73 | `terrain_chenopod_w` (D) | D at 0.5 |
 | Red mallee scrub; forest and plantations in the arid look | 29, 55, 68, 69 | `terrain_scrub_red` (U) | none |
 | Mulga: red-soil woodland with sparse tussock; woodland and heath in the arid look | 20, 24, 45, 61, 67 | `terrain_mulga` (V) | B at 0.4 |
@@ -251,7 +251,7 @@ Tasmania's classes take the rest: tussock (34-37, 64), grassy woodland (5, 7, 9,
 
 - **Three looks** (`grass.LOOKS`), one a track, each its own atlas of the same 8 x 4 grid (`grassfx.LAYOUTS`; CSP allows only four configurations and four texture groups a track):
   - **Tasmania:** unchanged.
-  - **Temperate mainland:** group 1 is heath shrubs (two low rounded shrubs, 2 x 1, synced; one in flower, 1 x 2, pink, white or yellow) in buttongrass's cells, and C is heath (wetland on its own ground shares it). D is regrowth's, with bracken.
+  - **Temperate mainland:** group 1 is heath shrubs (two low rounded shrubs, 2 x 1, synced; one in flower, 1 x 2, pink, white or yellow) in buttongrass's cells, and C is heath (wetland on its own ground shares it). Group 3 is saltbush, the arid look's pieces (two mounds, 2 x 1, and a bluebush, 1 x 1, the second mound and the bluebush in the same cells as there, the first in the green bracken's cells, since the sedge keeps its own), and D is the arid look's saltbush configuration, so the chenopod classes (riverine chenopod woodland along the Murray and in the Riverina, the EVCs' samphire and chenopod shrublands, NVIS 31, 39 and 93 and their wooded forms) grow saltbush, not bracken. Samphire is in the same class, so it grows the saltbush mounds too: the atlas has no lower succulent piece. Since CSP allows only four configurations, regrowth (NVIS 90-92), which had D with bracken, takes B at 0.6, sparse tussock with the rank grass it had from group 0; bracken fernland is TASVEG's alone, so the look has no bracken and its cells are spare but for the first mound's.
   - **Arid:** group 1 is spinifex (two hummocks of stiff radiating needles, 2 x 1, synced; one with straw seed stalks, 1 x 2) in buttongrass's cells, group 2 saltbush (two mounds, 2 x 1) and a bluebush (1 x 1) in the sedge's and the spare cells, and group 3 is unused: its section is left out and every configuration's `TEXTURE_GROUP_3_CHANCE` is 0. C is spinifex, D saltbush; wetland and regrowth take the base configuration. The rushes' and bracken's cells are spare.
   - A track is **arid** when the arid-only classes (spinifex, saltbush, red scrub, mulga, salt and their wooded forms) are at least 25% of the native vegetation in NVIS cells within 25 km of its road, sampled every 500 m (`landcover.arid_share`). Regional on purpose: Flinders Ranges Way's corridor is mostly cleared (0.19), its region 0.29.
   - Each look's atlas draws Tasmania's pieces with the same generator, keeps those it uses, and draws its own over the swapped cells from a generator of its own, so the shared pieces are identical in every look and Tasmania's atlas is byte for byte as before.
