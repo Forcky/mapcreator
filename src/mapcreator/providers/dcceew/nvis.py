@@ -13,10 +13,13 @@ non-native classes "should not be used for analyses", so NVIS only types trees, 
 
 from __future__ import annotations
 
+import copy
+
 import numpy as np
 import rasterio
 from pyproj import Transformer
-from rasterio.windows import from_bounds
+from rasterio import windows
+from rasterio.windows import Window, from_bounds
 
 from mapcreator.providers.base import Attribution
 
@@ -34,21 +37,39 @@ class Nvis:
     """The subgroup at points in a region's CRS, read from a local COG for one corridor."""
 
     def __init__(self, source: str, region_epsg: int):
-        self.source = source
+        self.source, self._region_epsg = source, region_epsg
         self._to_nvis = Transformer.from_crs(region_epsg, EPSG, always_xy=True)
         self._cells = None
 
     def load_corridor(self, centre_xy: np.ndarray, reach_m: float) -> None:
         """Read the cells under the corridor's bounding box, plus one cell all round."""
+        with rasterio.open(self.source) as src:
+            self._src_transform, self._res = src.transform, abs(src.res[0])
+            self._window = self._corridor_window(centre_xy, reach_m)
+            self._cells = src.read(1, window=self._window, boundless=True, fill_value=NO_DATA)
+            self._transform = src.window_transform(self._window)
+
+    def _corridor_window(self, centre_xy: np.ndarray, reach_m: float) -> Window:
         xy = np.asarray(centre_xy, dtype=float)
         x0, y0 = xy.min(axis=0) - reach_m
         x1, y1 = xy.max(axis=0) + reach_m
         w, s, e, n = self._to_nvis.transform_bounds(x0, y0, x1, y1, densify_pts=21)
-        with rasterio.open(self.source) as src:
-            res = abs(src.res[0])
-            window = from_bounds(w - res, s - res, e + res, n + res, src.transform).round_offsets().round_lengths()
-            self._cells = src.read(1, window=window, boundless=True, fill_value=NO_DATA)
-            self._transform = src.window_transform(window)
+        res = self._res
+        return from_bounds(w - res, s - res, e + res, n + res, self._src_transform).round_offsets().round_lengths()
+
+    def subset(self, centre_xy: np.ndarray, reach_m: float) -> Nvis:
+        """A reader over the cells `load_corridor(centre_xy, reach_m)` would read, cut from the cells loaded (for a
+        reach at least as far), without reading again (`providers.corridor_memo`). The cells are a view."""
+        window = self._corridor_window(centre_xy, reach_m)
+        r0, c0 = int(window.row_off - self._window.row_off), int(window.col_off - self._window.col_off)
+        h, w = int(window.height), int(window.width)
+        if r0 < 0 or c0 < 0 or r0 + h > self.cells.shape[0] or c0 + w > self.cells.shape[1]:
+            raise ValueError("the corridor reaches past the cells loaded")
+        out = copy.copy(self)
+        out._to_nvis = Transformer.from_crs(self._region_epsg, EPSG, always_xy=True)  # each caller its own
+        out._window, out._cells = window, self.cells[r0:r0 + h, c0:c0 + w]
+        out._transform = windows.transform(window, self._src_transform)
+        return out
 
     @property
     def cells(self) -> np.ndarray:

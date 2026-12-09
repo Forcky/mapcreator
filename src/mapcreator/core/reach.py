@@ -6,6 +6,9 @@
 - **Power** (`POWER_M`): power-line supports stand anywhere on the terrain, their whole base within
   `POWER_MARGIN_M` of its edge. Towers are tall, few and cheap to draw, so they reach past the trees (the
   maintainer's decision, 4 Nov 2026).
+- **Ground** (`GROUND_M`): the ground's classes are read 10 m past the terrain. The vegetation maps behind the trees
+  (out to `SCENERY_M` and 10 m) are read once a build, out to here, and the trees take their part of that read
+  (`providers.corridor_memo`).
 - **DEM** (`DEM_M`): elevation tiles are read `DEM_MARGIN_M` beyond the terrain, so every terrain point is sampled
   inside them.
 
@@ -21,3 +24,4 @@ DEM_MARGIN_M = 100.0
 TERRAIN_M = SCENERY_M + TERRAIN_MARGIN_M
 POWER_M = TERRAIN_M - POWER_MARGIN_M
 DEM_M = TERRAIN_M + DEM_MARGIN_M
+GROUND_M = TERRAIN_M + 10.0
