@@ -118,7 +118,7 @@ SVTM_FORMATION = {
     "Grasslands": TUSSOCK,
     "Heathlands": HEATH,
     "Alpine Complex": ALPINE,
-    "Freshwater Wetlands": WET,  # sedgeland, swamp heath, bog and lignum
+    "Freshwater Wetlands": WET,  # sedgeland, bog and lignum (its swamp heath is heath: SVTM_CLASS)
     "Saline Wetlands": WET,  # saltmarsh
     "Arid Shrublands (Chenopod sub-formation)": CHENOPOD,
     "Arid Shrublands (Acacia sub-formation)": MULGA,
@@ -129,6 +129,10 @@ SVTM_CLASS = {
     "Inland Saline Lakes": SALT,
     "Inland Riverine Forests": WOODLAND,  # river red gum over grass and sedge on flooded flats
     "Gibber Transition Shrublands": CHENOPOD_W,  # gidgee and whitewood over chenopods
+    # Wet heath: tall to closed heathland of banksia, tea-tree and paperbark over a dense sedge layer, on waterlogged
+    # sand and peat (most of BioNet's 30 PCTs in it; a few are sedgeland). Heath, not open wetland, as Victoria's
+    # "Wet Heathland" EVC is. The SVTM's other heath outside "Heathlands", "Alpine Heaths", stays alpine.
+    "Coastal Heath Swamps": HEATH,
 }
 SVTM_NOT_NATIVE = "Not classified"  # PCT 0: inside NSW, not native vegetation (cleared land, towns, plantations)
 

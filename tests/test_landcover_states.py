@@ -75,10 +75,48 @@ def test_every_svtm_formation_has_a_class(formation, key):
     ("Forested Wetlands", "Coastal Swamp Forests", FOREST),
     ("Arid Shrublands (Acacia sub-formation)", "Gibber Transition Shrublands", CHENOPOD_W),
     ("Heathlands", "Sydney Montane Heaths", HEATH),
+    ("Freshwater Wetlands", "Coastal Heath Swamps", HEATH),  # wet heath, not open wetland
+    ("Freshwater Wetlands", "Montane Bogs and Fens", WET),
+    ("Freshwater Wetlands", "Coastal Freshwater Lagoons", WET),
     ("Grassy Woodlands", "Subalpine Woodlands", WOODLAND),
 ])
 def test_svtm_classes_that_differ_from_their_formation(formation, veg_class, key):
     assert landcover.svtm_class(formation, veg_class) == key
+
+
+# Every SVTM vegetation class named a heath (the SVTM C2.0.M2.2's own table, Dec 2026): heath, but alpine heath
+# is alpine, as every alpine class is.
+SVTM_HEATHS = [
+    ("Heathlands", "Coastal Headland Heaths", HEATH),
+    ("Heathlands", "Northern Montane Heaths", HEATH),
+    ("Heathlands", "South Coast Heaths", HEATH),
+    ("Heathlands", "Southern Montane Heaths", HEATH),
+    ("Heathlands", "Sydney Coastal Heaths", HEATH),
+    ("Heathlands", "Sydney Montane Heaths", HEATH),
+    ("Heathlands", "Wallum Sand Heaths", HEATH),
+    ("Freshwater Wetlands", "Coastal Heath Swamps", HEATH),
+    ("Alpine Complex", "Alpine Heaths", ALPINE),
+]
+
+
+@pytest.mark.parametrize("formation,veg_class,key", SVTM_HEATHS)
+def test_every_svtm_heath_class_is_heath(formation, veg_class, key):
+    assert landcover.svtm_class(formation, veg_class) == key
+
+
+def test_lady_wakehurst_drives_svtm_classes_stay_forest():
+    # Every class the SVTM maps within 250 m of the drive (C2.0.M2.2, Dec 2026) bar the cleared road reserve and a
+    # sliver of headland heath: wet and dry sclerophyll forest and rainforest, the seacliff banksia-bangalay forest
+    # among them. The SVTM's 5 m mapping wins over NVIS's 100 m banksia woodland there.
+    for formation, veg_class in [
+            ("Wet Sclerophyll Forests (Shrubby sub-formation)", "North Coast Wet Sclerophyll Forests"),
+            ("Rainforests", "Subtropical Rainforests"), ("Rainforests", "Littoral Rainforests"),
+            ("Rainforests", "Northern Warm Temperate Rainforests"),
+            ("Dry Sclerophyll Forests (Shrubby sub-formation)", "Sydney Coastal Dry Sclerophyll Forests")]:
+        assert landcover.svtm_class(formation, veg_class) == FOREST, veg_class
+    assert landcover.svtm_class("Wet Sclerophyll Forests (Grassy sub-formation)",
+                                "Northern Hinterland Wet Sclerophyll Forests") == WOODLAND
+    assert landcover.svtm_class("Heathlands", "Coastal Headland Heaths") == HEATH
 
 
 def test_an_unknown_svtm_formation_leaves_the_point_to_nvis():
