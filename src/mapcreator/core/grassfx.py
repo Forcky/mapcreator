@@ -476,7 +476,9 @@ PIECES = BASE + (POA, POA_2, THEMEDA, RANK, BRACKEN, BUTTONGRASS, BUTTONGRASS_2,
 
 # The mainland's looks (`core.grass.LOOKS`) each have an atlas of their own, on the same grid: Tasmania's, with only
 # the swapped groups' cells redrawn.
-# - Temperate: heath shrubs in buttongrass's cells.
+# - Temperate: heath shrubs in buttongrass's cells; saltbush in the green bracken's cells and the spare cells of row 3
+#   (the arid look's second mound and bluebush, in the same cells as there), for chenopod ground. Bracken (no group
+#   uses it there) is left out.
 # - Arid: spinifex in buttongrass's cells; saltbush in the sedge's and the spare cells beside it, and a bluebush in a
 #   spare cell. The rushes and bracken (no group uses them there) are left out, their cells spare.
 HEATH, HEATH_2 = Piece("heath", 1, 2, 2, 1), Piece("heath_2", 3, 2, 2, 1)
@@ -485,9 +487,12 @@ SPINIFEX, SPINIFEX_2 = Piece("spinifex", 1, 2, 2, 1), Piece("spinifex_2", 3, 2, 
 SPINIFEX_SEEDING = Piece("spinifex_seeding", 5, 2, 1, 2, colours=MIXED)
 SALTBUSH, SALTBUSH_2 = Piece("saltbush", 1, 3, 2, 1), Piece("saltbush_2", 3, 3, 2, 1)
 BLUEBUSH = Piece("bluebush", 7, 3)
+# The temperate look's first saltbush mound: the sedge holds the arid one's cells there.
+SALTBUSH_TEMPERATE = Piece("saltbush_temperate", 7, 1, 2, 1)
 DRAW |= {HEATH.name: heath_shrub, HEATH_2.name: heath_shrub, HEATH_FLOWERING.name: heath_flowering,
          SPINIFEX.name: spinifex, SPINIFEX_2.name: spinifex, SPINIFEX_SEEDING.name: spinifex_seeding,
-         SALTBUSH.name: saltbush, SALTBUSH_2.name: saltbush, BLUEBUSH.name: bluebush}
+         SALTBUSH.name: saltbush, SALTBUSH_2.name: saltbush, BLUEBUSH.name: bluebush,
+         SALTBUSH_TEMPERATE.name: saltbush}
 
 
 @dataclass(frozen=True)
@@ -508,8 +513,9 @@ class Layout:
 _BUTTONGRASS = (BUTTONGRASS, BUTTONGRASS_2, BUTTONGRASS_FLOWERING)
 LAYOUTS = {
     "tasmania": Layout("tasmania", PIECES),
-    "temperate": Layout("temperate", tuple(p for p in PIECES if p not in _BUTTONGRASS),
-                        (HEATH, HEATH_2, HEATH_FLOWERING), 101),
+    # Its own pieces drawn in this order, so the heath (first) is as it was before the saltbush joined it.
+    "temperate": Layout("temperate", tuple(p for p in PIECES if p not in _BUTTONGRASS + (BRACKEN, BRACKEN_BROWN)),
+                        (HEATH, HEATH_2, HEATH_FLOWERING, SALTBUSH_TEMPERATE, SALTBUSH_2, BLUEBUSH), 101),
     "arid": Layout("arid", tuple(p for p in PIECES if p not in _BUTTONGRASS + (RUSHES, SEDGE, BRACKEN, BRACKEN_BROWN)),
                    (SPINIFEX, SPINIFEX_2, SPINIFEX_SEEDING, SALTBUSH, SALTBUSH_2, BLUEBUSH), 202),
 }

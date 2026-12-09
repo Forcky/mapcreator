@@ -44,7 +44,7 @@ mainland's come from NVIS, ABARES' land use and WorldCover (`core.landcover`), a
 | Class | Material | Grass FX (its look) |
 |---|---|---|
 | Spinifex (hummock grassland); spinifex under trees | `terrain_hummock`; `terrain_hummock_w` | C; C at 0.5 (arid) |
-| Saltbush and bluebush; under trees | `terrain_chenopod`; `terrain_chenopod_w` | D; D at 0.5 (arid) |
+| Saltbush and bluebush; under trees | `terrain_chenopod`; `terrain_chenopod_w` | D; D at 0.5 (arid and temperate) |
 | Red mallee scrub, and forest in the arid look | `terrain_scrub_red` | none |
 | Mulga: red-soil woodland with sparse tussock | `terrain_mulga` | B at 0.4 (arid) |
 | Red sand, rock, claypan; salt pans | `terrain_bare_red`; `terrain_salt` | none |
@@ -55,8 +55,9 @@ mainland's come from NVIS, ABARES' land use and WorldCover (`core.landcover`), a
 
 A track has one of three looks (`LOOKS`), each with its own atlas (`grassfx.LAYOUTS`) and configurations, since CSP
 allows only four of each a track: Tasmania's, unchanged; the temperate mainland's, with heath shrubs in place of
-buttongrass; and the arid look, with spinifex in C and saltbush in D, where wetland and regrowth take the base
-configuration and a cut batter is red rock (`ground_cut_red`).
+buttongrass and saltbush in D in place of bracken, where regrowth takes sparse tussock (B at 0.6); and the arid look,
+with spinifex in C and saltbush in D, where wetland and regrowth take the base configuration and a cut batter is
+red rock (`ground_cut_red`).
 
 Grass FX keys (`grass_fx`) are only those CSP documents (cup.acstuff.club/docs/csp/tracks/grass-fx) or names in
 its changelogs, each as used in CSP's own shipped track configs (acc-extension-config, commit 433c553, 3 Nov
@@ -120,9 +121,12 @@ CLASSES = (
     GroundClass(CUT, "terrain_cut", "ground_cut", "C", None),
     # The mainland's (`core.landcover`), after Tasmania's so a Tasmanian track's materials keep their order. Each
     # class's configuration here is the one its look gives it (`LOOKS`): spinifex and saltbush only occur in the arid
-    # look, heath and alpine only in the temperate one. Wooded spinifex and saltbush share the open forms' ground.
+    # look, heath and alpine only in the temperate one, saltbush in both. Wooded spinifex and saltbush share the open
+    # forms' ground.
     GroundClass(HUMMOCK, "terrain_hummock", "ground_hummock", "H", "C"),
     GroundClass(HUMMOCK_W, "terrain_hummock_w", "ground_hummock", "A", "C", 0.5),
+    # Saltbush, bluebush and samphire: one class (NVIS 31, 39 and 93 together), so samphire grows the saltbush mounds
+    # too; the atlas has no succulent piece.
     GroundClass(CHENOPOD, "terrain_chenopod", "ground_chenopod", "Q", "D"),
     GroundClass(CHENOPOD_W, "terrain_chenopod_w", "ground_chenopod", "D", "D", 0.5),
     GroundClass(SCRUB_RED, "terrain_scrub_red", "ground_scrub_red", "U", None),
@@ -348,21 +352,43 @@ class Look:
 
 TASMANIA = Look("tasmania", GROUPS, CONFIGURATIONS, {}, {})
 
+
+def _saltbush(group: int) -> dict[str, str]:
+    """D in the mainland's looks: saltbush and bluebush, rounded shrubs, not ragged grass, from texture `group`. The
+    silver-grey patches of `ground_chenopod` pass the mask and its red-brown loam doesn't."""
+    return {"SHAPE_SIZE": "2", "SHAPE_TIDY": "0.5", "MASK_MAIN_THRESHOLD": "0.1", "MASK_RED_THRESHOLD": "0.15",
+            "MASK_MAX_LUMINANCE": "0.6", "TEXTURE_BASE_CHANCE": "0.2", **NO_PIECES,
+            f"TEXTURE_GROUP_{group}_CHANCE": "1"}
+
+
+def _saltbush_group(first: grassfx.Piece) -> tuple:
+    """The mainland's saltbush texture group: two mounds of small dense leaves (`first` and `SALTBUSH_2`), and a
+    bluebush dome."""
+    return ((first, None, 0.2), (grassfx.SALTBUSH_2, None, 0.2), (grassfx.BLUEBUSH, 0.4, 0.2))
+
+
 # Temperate mainland: heath shrubs in group 1 in place of buttongrass, and C is heath (wetland on its own darker
-# ground shares it, as it shares moorland's in Tasmania). Bracken stays in group 3 for regrowth's D.
+# ground shares it, as it shares moorland's in Tasmania). Group 3 and D are saltbush, as the arid look's group 2
+# and D, for the chenopod ground of the Riverina and the Murray and the EVCs' samphire and chenopod shrublands,
+# which took bracken before. CSP allows only four configurations, so regrowth, which had D with bracken, takes
+# sparse tussock (B at 0.6) with the rank grass it had from group 0; bracken fernland (TASVEG's FPF) is Tasmania's
+# only.
 TEMPERATE_GROUPS = (
     GROUPS[0],
     # 1: heath: two low rounded shrubs, and one in flower (pink, white or yellow) that sways less.
     ((grassfx.HEATH, None, 0.6), (grassfx.HEATH_2, None, 0.6), (grassfx.HEATH_FLOWERING, 0.25, 0.4)),
     GROUPS[2],
-    GROUPS[3],
+    # 3: saltbush (`_saltbush_group`), the first mound in cells of its own (the sedge holds the arid one's).
+    _saltbush_group(grassfx.SALTBUSH_TEMPERATE),
 )
 TEMPERATE = Look("temperate", TEMPERATE_GROUPS, {
     **CONFIGURATIONS,
     # C: heath, with a few sedges; the grey-green passes the mask and the pale sand doesn't.
     "C": {"SHAPE_SIZE": "2.5", "SHAPE_TIDY": "0.2", "MASK_MAIN_THRESHOLD": "0.2", "MASK_RED_THRESHOLD": "0.2",
           "TEXTURE_BASE_CHANCE": "0.5", **NO_PIECES, "TEXTURE_GROUP_1_CHANCE": "1", "TEXTURE_GROUP_2_CHANCE": "0.2"},
-}, {}, {})
+    # D: saltbush and bluebush, as the arid look's.
+    "D": _saltbush(3),
+}, {ROUGH: ("B", 0.6)}, {})
 
 # Arid: spinifex in group 1 and C, saltbush and bluebush in group 2 and D; tussock stands in for Mitchell grass.
 # Group 3 is unused. Wetland and regrowth (rare out there) take the base configuration, as pasture does. A cut
@@ -371,8 +397,8 @@ ARID_GROUPS = (
     GROUPS[0],
     # 1: spinifex: two hummocks of stiff radiating needles, and one with straw seed stalks.
     ((grassfx.SPINIFEX, None, 0.3), (grassfx.SPINIFEX_2, None, 0.3), (grassfx.SPINIFEX_SEEDING, 0.3, 0.6)),
-    # 2: saltbush: two mounds of small dense leaves, and a bluebush dome.
-    ((grassfx.SALTBUSH, None, 0.2), (grassfx.SALTBUSH_2, None, 0.2), (grassfx.BLUEBUSH, 0.4, 0.2)),
+    # 2: saltbush (`_saltbush_group`).
+    _saltbush_group(grassfx.SALTBUSH),
     (),
 )
 ARID = Look("arid", ARID_GROUPS, {
@@ -382,9 +408,8 @@ ARID = Look("arid", ARID_GROUPS, {
     # red-orange sand fail it (the mask's formula isn't documented: tune).
     "C": {"SHAPE_SIZE": "2.5", "SHAPE_TIDY": "0", "MASK_MAIN_THRESHOLD": "0.15", "MASK_RED_THRESHOLD": "0.25",
           "MASK_MAX_LUMINANCE": "0.6", "TEXTURE_BASE_CHANCE": "0.3", **NO_PIECES, "TEXTURE_GROUP_1_CHANCE": "1"},
-    # D: saltbush and bluebush: rounded shrubs, not ragged grass.
-    "D": {"SHAPE_SIZE": "2", "SHAPE_TIDY": "0.5", "MASK_MAIN_THRESHOLD": "0.1", "MASK_RED_THRESHOLD": "0.15",
-          "MASK_MAX_LUMINANCE": "0.6", "TEXTURE_BASE_CHANCE": "0.2", **NO_PIECES, "TEXTURE_GROUP_2_CHANCE": "1"},
+    # D: saltbush and bluebush (`_saltbush`).
+    "D": _saltbush(2),
 }, {WET: ("", 1.0), ROUGH: ("", 1.0)}, {CUT: "ground_cut_red"})
 
 LOOKS = {look.key: look for look in (TASMANIA, TEMPERATE, ARID)}
