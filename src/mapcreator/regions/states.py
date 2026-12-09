@@ -1,7 +1,8 @@
 """Coarse outlines of the states whose own vegetation maps the mainland's ground classes use (`core.landcover`), in
 longitude and latitude, to say whether a road may be in one when its map isn't mirrored (a warning, nothing more).
 
-They follow the Murray (Victoria and NSW) and the 29th parallel and the border rivers (NSW and Queensland) at about
+They follow the Murray (Victoria and NSW), the 29th parallel and the border rivers (NSW and Queensland), and the
+141st and 138th meridians and the 26th parallel (Queensland, South Australia and the Northern Territory) at about
 0.3 degree, and run out to sea, so a road within a few kilometres of a border may be counted in both states. With
 a map mirrored, the map itself says where it has data.
 """
@@ -18,9 +19,13 @@ _MURRAY = [(140.96, -34.02), (141.5, -34.13), (142.16, -34.18), (142.5, -34.6), 
            (149.98, -37.505)]
 VICTORIA = shapely.Polygon(_MURRAY + [(150.5, -37.8), (150.5, -39.6), (140.96, -39.6)])
 # NSW (with the ACT): the 29th parallel, the border rivers and ranges to Point Danger, the sea, the Murray.
-NSW = shapely.Polygon([(140.99, -29.0), (148.95, -29.0), (149.5, -28.6), (150.4, -28.65), (151.0, -28.85),
-                       (151.6, -28.95), (152.0, -28.55), (152.5, -28.35), (153.0, -28.25), (153.55, -28.16),
-                       (154.5, -28.16), (154.5, -37.8), (150.5, -37.8)] + _MURRAY[::-1])
+_QLD_NSW = [(140.99, -29.0), (148.95, -29.0), (149.5, -28.6), (150.4, -28.65), (151.0, -28.85), (151.6, -28.95),
+            (152.0, -28.55), (152.5, -28.35), (153.0, -28.25), (153.55, -28.16), (154.5, -28.16)]
+NSW = shapely.Polygon(_QLD_NSW + [(154.5, -37.8), (150.5, -37.8)] + _MURRAY[::-1])
+# Queensland, with Torres Strait: the NSW border, the 141st meridian north to the 26th parallel, west to the 138th
+# meridian, north through the Gulf to 9 degrees south (Torres Strait's islands, short of Papua New Guinea), then the
+# sea.
+QUEENSLAND = shapely.Polygon(_QLD_NSW[::-1] + [(140.99, -26.0), (138.0, -26.0), (138.0, -9.0), (154.5, -9.0)])
 
 
 def may_be_in(area: shapely.Polygon, lon: np.ndarray, lat: np.ndarray) -> bool:

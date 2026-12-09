@@ -45,6 +45,10 @@ class Settings:
     # written by scripts/mirror_evc.py). In Victoria it gives the ground classes ahead of NVIS, alpine and heath
     # among them. Empty means NVIS gives them there, with a warning.
     evc_source: str = ""
+    # Local COG of Queensland's Regional Ecosystems (remnant 2021, v13.1), with its table beside it
+    # (providers/qld/regional_ecosystems.py; written by scripts/mirror_qld_re.py). In Queensland it gives the ground
+    # classes ahead of NVIS, heath, spinifex and wetland among them. Empty means NVIS gives them there, with a warning.
+    qld_re_source: str = ""
     # Local copy of ABARES' Catchment Scale Land Use of Australia, Dec 2023 v2 (providers/abares/clum.py; written by
     # scripts/mirror_clum.py). With NVIS it tells cropping, pasture and towns apart in the mainland's ground classes.
     # Empty means they come from NVIS and WorldCover alone, with a warning.
@@ -107,6 +111,7 @@ def load() -> Settings:
         nvis_source=get("MAPCREATOR_NVIS", "nvis_source", ""),
         svtm_source=get("MAPCREATOR_SVTM", "svtm_source", ""),
         evc_source=get("MAPCREATOR_EVC", "evc_source", ""),
+        qld_re_source=get("MAPCREATOR_QLD_RE", "qld_re_source", ""),
         clum_source=get("MAPCREATOR_CLUM", "clum_source", ""),
         source_url=get("MAPCREATOR_SOURCE_URL", "source_url", "").strip(),
         kerb_lines=get("MAPCREATOR_KERB_LINES", "kerb_lines", "").strip(),
