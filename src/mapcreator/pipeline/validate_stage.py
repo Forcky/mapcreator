@@ -213,7 +213,8 @@ def _dem_age_warnings(work: WorkDir, covered: set | None = None) -> list[str]:
     if not covered:
         return list(doc.get("warnings") or [])
     bridges = [dem_age.Bridge(**b) for b in doc.get("bridges") or [] if not set(b.get("crossings") or []) & covered]
-    return dem_age.Report(bridges, doc.get("not_bridges", 0), doc.get("unmatched", 0)).warnings()
+    return dem_age.Report(bridges, doc.get("not_bridges", 0), doc.get("unmatched", 0),
+                          doc.get("dem_release")).warnings()
 
 
 def signed_decks(work: WorkDir) -> dict[str, float]:

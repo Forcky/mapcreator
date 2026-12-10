@@ -2,11 +2,13 @@
 
 A bare-earth DEM made before a bridge was built shows the ground from before: the old crossroads where an interchange
 now stands (Summerleas Road under the Huon Highway: LiDAR from 2011, the interchange from 2016-2018). The build then
-runs both roads at one level. Tasmania's statewide DEM (released August 2021) holds only LiDAR finished before it, and
-the newer surveys theLIST's index lists (Kingborough 2022 there) aren't published in a form a build can fetch
-(`docs/data-sources.md`, "Newer LiDAR surveys"). So the build says so: this module finds those bridges and words the
-warning. Where a build has a newer project's DEM on hand (`providers.tas_list.elevation`, off in production until its
-licence is confirmed), the DEM sampled there is that project's, its survey counts as held, and a bridge it shows holds.
+runs both roads at one level. A release of Tasmania's statewide DEM holds only the LiDAR finished before it: the 2021
+release (14 Aug 2021) has Mount Wellington 2011 at Kingston, and the 2026-08-07 release has Kingborough 2022 there
+too. Which surveys a release holds comes with the surveys a build is given (`in_dem`, worked out against the DEM's
+release by the provider), and the report records the release (`dem_release`). So the build says so: this module finds
+the bridges a release doesn't hold and words the warning. Where a build has a newer project's DEM on hand
+(`providers.tas_list.elevation`, off in production for now), the DEM sampled there is that project's, its survey counts
+as held, and a bridge it shows holds.
 
 **The shared wording.** `PREDATES` and `COARSE` are the reasons, and `warning()` makes the line. The crossing roads'
 stage uses the same helper when it leaves an overpass deck out (`then="its deck is left out"`), so the build gives
@@ -129,6 +131,7 @@ class Report:
     bridges: list[Bridge]
     not_bridges: int  # crossings whose upper way isn't a tagged bridge: not judged
     unmatched: int  # crossings not found on the smoothed centreline
+    dem_release: str | None = None  # the elevation data's release (ISO), where the provider states one
 
     def flagged(self) -> list[Bridge]:
         return [b for b in self.bridges if b.flagged]
@@ -164,6 +167,7 @@ class Report:
                 "rule": {"min_clearance_m": MIN_CLEARANCE_M, "near_m": NEAR_M,
                          "upper": "the bridge's own level: the DEM at its ends (the route's: its profile)",
                          "lower": "the lowest DEM along the lower road within near_m of the crossing"},
+                "dem_release": self.dem_release,
                 "bridges": [asdict(b) for b in self.bridges], "not_bridges": self.not_bridges,
                 "unmatched": self.unmatched, "warnings": self.warnings()}
 
@@ -211,13 +215,15 @@ def _lowest_along(c: dict, sample) -> float | None:
 
 
 def judge(crossings: list[dict], stations: list[float | None], s: np.ndarray, z_raw: np.ndarray, z: np.ndarray,
-          fine: np.ndarray, sample, *, surveys: list[list[dict]] | None = None) -> Report:
+          fine: np.ndarray, sample, *, surveys: list[list[dict]] | None = None,
+          dem_release: dt.date | None = None) -> Report:
     """Judge every bridge over or under the route (the module docstring).
 
     `crossings` are crossings.json's; `stations` each one's station on the smoothed centreline (None if it isn't on
     it). `s`, `z_raw`, `z` and `fine` are the centreline's stations, its raw DEM heights, its profile and where the
     DEM is fine. `sample(x, y)` reads the DEM. `surveys`, if the DEM knows them, are the LiDAR surveys over each
-    crossing (`{"name", "completed", "in_dem"}`, oldest first).
+    crossing (`{"name", "completed", "in_dem"}`, oldest first), `in_dem` judged against `dem_release`, the DEM's
+    release, which the report records.
     """
     s, z_raw, z = (np.asarray(a, dtype=float) for a in (s, z_raw, z))
     fine = np.asarray(fine, dtype=bool)
@@ -266,7 +272,7 @@ def judge(crossings: list[dict], stations: list[float | None], s: np.ndarray, z_
         groups.setdefault(key, []).append(b)
     bridges = [_worst(g) for g in groups.values()]
     bridges.sort(key=lambda b: b.along_m)
-    return Report(bridges, not_bridges, unmatched)
+    return Report(bridges, not_bridges, unmatched, dem_release.isoformat() if dem_release is not None else None)
 
 
 def _worst(group: list[Bridge]) -> Bridge:

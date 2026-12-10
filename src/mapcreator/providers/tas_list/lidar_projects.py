@@ -27,11 +27,12 @@ The folder is read like `BlockRaster` reads a COG: in blocks of `BLOCK` cells on
 corridor touches, each cached on disk as .npy (keyed by the folder's path and its files' names, sizes and times, so a
 re-delivered project is read again).
 
-LICENCE NOT CONFIRMED (checked 8 Dec 2026): theLIST's index is CC BY 3.0 AU, but no primary source states a licence
-for the project DEMs themselves. ELVIS says only "most" of its data is CC BY, and Launceston 2024 was an area capture
-by State Growth, so it may have another custodian. The setting stays empty in production until the licence of each
-project is confirmed in writing (`docs/data-sources.md`, "Newer LiDAR surveys"). The attribution line below is the
-form Land Tasmania's guidelines give for CC BY 3.0 AU data, to be checked against what is confirmed.
+LICENCE: CC BY 4.0. The Department of Natural Resources and Environment Tasmania (NRE Tas) confirmed in writing
+(December 2026) that all of Tasmania's LiDAR data downloaded through ELVIS is released under CC BY 4.0, the
+project-based point clouds and DEM tiles included, and that tracks may be derived from it for any purpose with the
+credit "Tracks derived from LiDAR data from the Department of Natural Resources and Environment Tasmania, © State of
+Tasmania" (`docs/data-sources.md`, "Newer LiDAR surveys"). theLIST's index itself is still CC BY 3.0 AU. The setting
+stays empty in production for now.
 """
 
 from __future__ import annotations
@@ -64,15 +65,15 @@ ALIGN_TOL = 0.01  # a tile's origin may sit this far off the project's grid, in 
 
 
 def attribution(name: str) -> Attribution:
-    """The credit for one project used in a track. LICENCE TO BE CONFIRMED (module docstring): the CC BY 3.0 AU
-    form of Land Tasmania's attribution guidelines, "<Project> LiDAR from theLIST ©State of Tasmania, licensed CC BY
-    3.0 AU; smoothed and modified"."""
+    """The credit for one project used in a track: "Kingborough 2022 LiDAR DEM: © State of Tasmania, CC BY 4.0 (...)".
+    NRE Tas's own sentence ("Tracks derived from LiDAR data from ...") is on the statewide DEM's line, which a track
+    using a project always has too (`elevation.TasElevation.attributions`), so it isn't repeated on every project's.
+    ATTRIBUTION.txt marks the changes for every source at once."""
     return Attribution(
-        dataset=f"{name} LiDAR from theLIST",
+        dataset=f"{name} LiDAR DEM",
         holder="© State of Tasmania",
-        licence="CC BY 3.0 AU",
-        licence_url="https://creativecommons.org/licenses/by/3.0/au/",
-        note="Smoothed and modified.",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
     )
 
 

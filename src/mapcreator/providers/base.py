@@ -61,9 +61,15 @@ OSM_LINES = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Tasmania's State DEM, credited as NRE Tas asked (Dec 2026: all of Tasmania's LiDAR data through ELVIS is CC BY 4.0).
+# A build names the release it read (`tas_list.dem.attribution`: "Tasmania 2 m DEM (2026-08-07 release)"), which takes
+# the place of this undated line in ATTRIBUTION.txt.
+NRE_TAS_LIDAR_CREDIT = ("Tracks derived from LiDAR data from the Department of Natural Resources and Environment "
+                        "Tasmania, © State of Tasmania.")
 TAS_DEM = Attribution(
-    dataset='"Tasmania 2 metre DEM" from theLIST',
+    dataset="Tasmania 2 m DEM",
     holder="© State of Tasmania",
-    licence="CC BY 3.0 AU",
-    licence_url="https://creativecommons.org/licenses/by/3.0/au/",
+    licence="CC BY 4.0",
+    licence_url="https://creativecommons.org/licenses/by/4.0/",
+    note=NRE_TAS_LIDAR_CREDIT,
 )

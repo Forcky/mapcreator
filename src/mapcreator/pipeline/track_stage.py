@@ -147,8 +147,18 @@ def _attributions(region, work: WorkDir):
         if path.exists():
             for d in json.loads(path.read_text(encoding="utf-8")):
                 a = Attribution(**d)
-                if a not in out:
+                if a in out:
+                    continue
+                # A stage that names the release it read ("Tasmania 2 m DEM (2026-08-07 release)") takes the place of
+                # the region's undated line for the same source.
+                undated = next((i for i, r in enumerate(out) if r in region.attributions
+                                and a.dataset.startswith(r.dataset + " (")
+                                and (a.holder, a.licence, a.licence_url, a.note)
+                                == (r.holder, r.licence, r.licence_url, r.note)), None)
+                if undated is None:
                     out.append(a)
+                else:
+                    out[undated] = a
     return out
 
 

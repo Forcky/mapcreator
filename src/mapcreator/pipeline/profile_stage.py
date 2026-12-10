@@ -170,7 +170,8 @@ def _dem_age(work: WorkDir, line: cl.Centreline, route_xy: np.ndarray, z_raw: np
             surveys = dem.surveys(np.array([c["xy"] for c in found], dtype=float), around=line.xy)
         except Exception as e:  # noqa: BLE001 - the survey names only add to the warning's detail
             log.warning("LiDAR index unavailable for the bridges (%s: %s)", type(e).__name__, e)
-    report = dem_age.judge(found, stations, line.s, z_raw, z, fine, dem.sample, surveys=surveys)
+    report = dem_age.judge(found, stations, line.s, z_raw, z, fine, dem.sample, surveys=surveys,
+                           dem_release=getattr(dem, "dem_date", None))
     work.write_json(STAGE, dem_age.FILE, report.as_dict())
     return report.summary()
 
