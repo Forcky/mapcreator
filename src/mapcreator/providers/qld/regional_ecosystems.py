@@ -18,7 +18,8 @@ The State serves it from an ArcGIS MapServer (layer 2) and as a QSpatial downloa
 it once with `scripts/mirror_qld_re.py`, which pages the MapServer, burns the polygons into a 10 m grid in GDA94 /
 Australian Albers (EPSG:3577, one grid for a state three MGA zones wide), writes it as a COG, and writes the table as
 a CSV beside it with the same name. Point `qld_re_source` at the COG. Only the corridor's blocks are read, as for
-Victoria's EVCs.
+Victoria's EVCs, once a build for both the ground classes and the trees (`core.species.QldReMap`, which types trees
+by each RE's description).
 """
 
 from __future__ import annotations
@@ -76,15 +77,19 @@ def read_table(path: str | Path) -> dict[int, RegionalEcosystem]:
 
 class RegionalEcosystems(evc.Evcs):
     """The RE numbers at points in a region's CRS, read from a local COG for one corridor (the EVC reader's blocks,
-    with this map's CRS and table)."""
+    with this map's CRS and table), with an optional halo (`load_corridor(..., halo_m)`) for the trees' search for
+    the nearest typed RE, and `subset` to cut a smaller corridor from one read."""
+
+    epsg = EPSG
 
     def __init__(self, source: str, region_epsg: int):
         from pyproj import Transformer
 
-        self.source = source
+        self.source, self._region_epsg = source, region_epsg
         self.table = read_table(Path(source).with_suffix(".csv"))
         self._to_evc = Transformer.from_crs(region_epsg, EPSG, always_xy=True)
         self._blocks = None
+        self.halo = 0
 
     def numbers(self, x, y):
         """The grid number at each point; NO_DATA outside Queensland or the loaded blocks."""
