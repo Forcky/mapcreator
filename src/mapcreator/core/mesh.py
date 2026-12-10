@@ -908,7 +908,10 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
 
     pts = np.vstack([ring, lattice])
     hts = np.concatenate([ring_h, lattice_h])
-    tri = Delaunay(pts).simplices
+    # Triangulated about the points' own middle: Qhull lifts each point to x^2 + y^2, and in the region's coordinates
+    # (northings of 5 to 7 million metres) that rounds away enough to join a point to a far one past a nearer one: an
+    # open deck's abutment corner, at the deck's level, to a point 3 m into the span (Springwood Road, NSW, Dec 2026).
+    tri = Delaunay(pts - pts.mean(axis=0)).simplices
     cen = pts[tri].mean(axis=1)
     # Keep triangles in the corridor but outside the road footprint.
     shapely.prepare(corridor)
