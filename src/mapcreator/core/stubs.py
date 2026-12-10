@@ -1005,7 +1005,9 @@ def _triangulate(boundary: np.ndarray, inner: np.ndarray) -> np.ndarray:
         edges = {frozenset(e) for t in tri.tolist() for e in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))}
         return all(frozenset((k, (k + 1) % nb)) in edges for k in range(nb))
 
-    tri = Delaunay(pts).simplices
+    # About the points' own middle, as `mesh.terrain_meshes` does: at the region's northings (5 to 7 million metres)
+    # Qhull's rounding can join a point to a far one past a nearer one.
+    tri = Delaunay(pts - pts.mean(axis=0)).simplices
     cen = pts[tri].mean(axis=1)
     tri = tri[shapely.contains_xy(poly, cen[:, 0], cen[:, 1])]
     if ok(tri):
