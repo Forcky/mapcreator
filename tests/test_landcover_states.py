@@ -934,9 +934,9 @@ def test_the_qld_re_mirror_pages_buckets_burns_joins_and_checks(tmp_path, monkey
     calls = _stand_in_service(mirror, monkeypatch, features)
     out = tmp_path / "qld_re"
     assert mirror.main([str(out), "--bbox", *map(str, bbox)]) == 0
-    # The ids inside the box first, then batches of two in id order.
+    # The ids inside the box first, then batches of two in id order (fetched by a pool, so in any order).
     assert calls[0][0] == qre.LAYER and calls[0][1]["geometry"] == ",".join(map(str, bbox))
-    assert [c[1]["objectIds"] for c in calls if isinstance(c[0], str) and c[0] not in (qre.REDD_API, REDD_URL)] == \
+    assert sorted(c[1]["objectIds"] for c in calls[1:] if isinstance(c[0], str) and c[0] not in (qre.REDD_API, REDD_URL)) == \
         ["11,12", "13,14", "15"]
     record = json.loads((out / f"{mirror.NAME}.json").read_text(encoding="utf-8"))
     assert record["polygons"] == 5 and record["burnt"] == 4 and record["pairs"] == 3 and record["pairs_described"] == 2
