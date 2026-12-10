@@ -2,6 +2,8 @@
 the ribbon, the open deck with the terrain running on under it, the abutments' seams with the road and the ground, the
 parapets' colliders flush with their faces, 1:2 batters on fills, the meshes' names and budget, and the checks."""
 
+import math
+
 import numpy as np
 import pytest
 import shapely
@@ -26,10 +28,11 @@ def gully(depth=10.0, centre=200.0, width=80.0, angle=0.0):
     return sample
 
 
-def road(dem, rows=(165, 235), n=N, angle=0.0, radius=None, origin=(0.0, 0.0)):
+def road(dem, rows=(165, 235), n=N, angle=0.0, radius=None, origin=(0.0, 0.0), grade=0.0):
     """A straight road from the origin at DECK, `angle` radians north of east (along y = 0 by default), a station
     every metre, 6.4 m wide, tagged a bridge on `rows`. `radius`: bending left on a curve this tight instead.
-    `origin`: starting there instead (`dem` is then sampled from it, `far`)."""
+    `origin`: starting there instead (`dem` is then sampled from it, `far`). `grade`: rising this much a metre from
+    DECK at the origin (the DEM as given: `graded` tilts it to match)."""
     s = np.arange(n, dtype=float)
     heading, curvature = np.full(n, angle), np.zeros(n)
     xy = np.column_stack([s * np.cos(angle), s * np.sin(angle)])
@@ -44,12 +47,20 @@ def road(dem, rows=(165, 235), n=N, angle=0.0, radius=None, origin=(0.0, 0.0)):
     filled = bridge.copy()
     if rows is not None:
         filled[rows[0] - 3:rows[1] + 4] = True
-    c = {"s": s, "xy": xy, "heading": heading, "curvature": curvature, "z": np.full(n, DECK),
+    c = {"s": s, "xy": xy, "heading": heading, "curvature": curvature, "z": DECK + grade * s,
          "z_raw": z_raw, "bridge": bridge, "filled": filled, "tunnel": np.zeros(n, bool), "under": np.zeros(n, bool),
-         "run": np.zeros(n, int), "grade": np.zeros(n)}
+         "run": np.zeros(n, int), "grade": np.full(n, float(grade))}
     sec = {"half_left": np.full(n, HALF), "half_right": np.full(n, HALF), "slope_left": np.full(n, CROWN),
            "slope_right": np.full(n, CROWN), "style": np.zeros(n, np.int8)}
     return c, sec
+
+
+def graded(dem, grade, angle=0.0):
+    """`dem` rising `grade` a metre along a straight road heading `angle` (`road`), as the road does."""
+    def sample(x, y):
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        return dem(x, y) + grade * (x * np.cos(angle) + y * np.sin(angle))
+    return sample
 
 
 def far(dem, origin):
@@ -58,15 +69,16 @@ def far(dem, origin):
 
 
 def built(dem=None, rows=(165, 235), skirt=True, mouths=None, corridor=120.0, angle=0.0, fine=None, radius=None,
-          origin=None):
+          origin=None, grade=0.0):
     """Everything the mesh stage builds for the road and its bridge, in its order. `fine`: the centreline's `fine`
     (all of it, or a mask), or None for a profile without it. `radius`: the road on a curve (`road`). `origin`: the
-    road and `dem` moved there (a projected CRS's coordinates, as a build has them), with the frame's origin there."""
+    road and `dem` moved there (a projected CRS's coordinates, as a build has them), with the frame's origin there.
+    `grade`: the road rising this much a metre (`road`); give a `dem` tilted to match (`graded`)."""
     dem = dem or gully(angle=angle)
     frame = FRAME
     if origin is not None:
         dem, frame = far(dem, origin), LocalFrame(origin[0], origin[1], 0.0)
-    c, sec = road(dem, rows, angle=angle, radius=radius, origin=origin or (0.0, 0.0))
+    c, sec = road(dem, rows, angle=angle, radius=radius, origin=origin or (0.0, 0.0), grade=grade)
     if fine is not None:
         c["fine"] = np.broadcast_to(np.asarray(fine, bool), (N,)).copy()
     plan = bridges.plan(c, mouths=mouths, names=["Test Road"])
@@ -372,14 +384,19 @@ SPRINGWOOD = (283460.0, 6274076.0)  # a build's coordinates (MGA zone 56): Sprin
 # Delaunay rounded away enough to join an abutment's outer corner to a point 3 m into the span, and its triangle stood
 # 0.8 m over the checks' line (Springwood Road, NSW, 10 Dec 2026: `mesh.terrain_meshes` now triangulates about the
 # points' middle).
-@pytest.mark.parametrize("angle, shift, radius, origin",
-                         [(0.0, 0.0, None, None), (0.6, 0.25, None, None), (0.0, 0.0, 60.0, None),
-                          (0.0, 0.0, None, SPRINGWOOD)],
-                         ids=["straight", "angled", "curved", "far"])
-def test_a_just_open_deck_s_ground_is_capped_right_up_to_its_abutments(angle, shift, radius, origin):
-    dem = cutting(1.6, centre=200.0 + shift, angle=angle, radius=radius)
+# On a grade the ground under the deck was capped at each point's nearest row's cap, and the checks read the underside
+# at their point's nearest row, so between rows the capped ground stood up to the grade x 1 m nearer the line than the
+# cap's 5 cm: 4.1 cm of it left on Summerleas Road's 2% (10 Dec 2026), 2.2 cm on the 5% deck here and 0.6 cm on the
+# 8% one. The cap now runs from row to row, held to each row's and its neighbours' lowest (`bridges._Span.held`).
+@pytest.mark.parametrize("angle, shift, radius, origin, grade",
+                         [(0.0, 0.0, None, None, 0.0), (0.6, 0.25, None, None, 0.0), (0.0, 0.0, 60.0, None, 0.0),
+                          (0.0, 0.0, None, SPRINGWOOD, 0.0), (0.0, 0.37, None, None, 0.05),
+                          (0.6, 0.0, None, None, -0.08)],
+                         ids=["straight", "angled", "curved", "far", "rising", "falling"])
+def test_a_just_open_deck_s_ground_is_capped_right_up_to_its_abutments(angle, shift, radius, origin, grade):
+    dem = graded(cutting(1.6, centre=200.0 + shift, angle=angle, radius=radius), grade, angle)
     c, sec, plan, decks, rb, meshes, deck_meshes, stats = built(dem=dem, rows=(175, 225), angle=angle, radius=radius,
-                                                                origin=origin)
+                                                                origin=origin, grade=grade)
     frame = FRAME if origin is None else LocalFrame(origin[0], origin[1], 0.0)
     (b,) = plan
     assert b["look"] == "open" and b["gap_max_m"] == pytest.approx(1.6, abs=0.01)
@@ -648,6 +665,74 @@ def test_a_road_drawn_under_the_open_deck_runs_on_under_it_with_no_hole_round_it
     assert surface.height(200.0, 0.0, below=DECK + 0.3) == pytest.approx(DECK, abs=0.01)
     low = surface.height(200.0, 0.0, below=DECK - 5.0)
     assert low is not None and math.isclose(low, DECK - 10.0, abs_tol=0.5)
+
+
+def skewed_trench(depth=7.0, a=175.0, b=225.0, bank=15.0, skew=0.0):
+    """A DEM: level at DECK, with a trench `depth` deep across the road (`road`) between stations `a` and `b`, its
+    sides falling over `bank` metres and skewed `skew` radians from square, so one side of the road is still high
+    where the other has fallen away."""
+    def sample(x, y):
+        along = np.asarray(x, float) + np.asarray(y, float) * np.tan(skew)
+        return DECK - depth * np.clip(np.minimum(along - a, b - along) / bank, 0.0, 1.0)
+    return sample
+
+
+def road_along(at, skew_deg):
+    """A secondary road crossing under the route at station `at`, along a `skewed_trench`'s floor."""
+    th = math.radians(90.0 + skew_deg)
+    line = [[at + t * math.cos(th), t * math.sin(th)] for t in np.linspace(-150.0, 150.0, 61)]
+    return {"id": 0, "at_m": at, "xy": [at, 0.0], "relation": "under", "angle_deg": 90.0 - abs(skew_deg),
+            "way_id": 7, "highway": "secondary", "name": "Trench Road", "level": 0.0, "bridge": False, "tunnel": False,
+            "tags": {"highway": "secondary"}, "line": line, "line_at_m": 150.0,
+            "route": {"way_id": 1, "level": 1.0, "bridge": True, "tunnel": False},
+            "road": {"line": line, "at_m": 150.0, "ends": ["length", "length"],
+                     "ways": [{"way_id": 7, "from_m": 0.0, "to_m": 300.0, "bridge": False, "tunnel": False,
+                               "level": 0.0, "highway": "secondary"}]}}
+
+
+# A road under the deck near an abutment, where the bank beside the deck is still high: the road's skirt climbs it, and
+# a skirt vertex just beside the deck, left on the DEM, stood its quad up to 0.57 m over the checks' line under the
+# deck's edge (the ground Summerleas Road's crossing road was thought to leave, 9 Dec 2026). Either of the deck's ends,
+# either way skewed; with ground classes the skirt goes with the terrain, and the terrain carried it.
+@pytest.mark.parametrize("at, skew", [(192.0, 35.0), (208.0, -35.0), (194.0, 45.0)], ids=["start", "end", "steep"])
+@pytest.mark.parametrize("skirt", [True, False], ids=["skirt", "classes"])
+def test_a_road_under_the_deck_beside_an_abutment_keeps_its_ground_capped_and_its_surface(at, skew, skirt):
+    from mapcreator.core import crossing_roads as cr
+
+    dem = skewed_trench(skew=math.radians(skew))
+    c, sec = road(dem, rows=(175, 225))
+    p = cr.plan([road_along(at, skew)], c, sec, dem)
+    assert p["roads"], p
+    plan = bridges.plan(c)
+    decks = bridges.Decks(plan, c, sec)
+    rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
+                           sec["slope_left"], sec["slope_right"], decks.embanked(dem), **decks.verges())
+    extra = decks.footprint(rb, None)
+    (sp,) = decks.spans
+    taken = mesh.terrain_region(rb, 120.0, extra)[1]
+    loose = cr.build(p, taken, FRAME, decks.capped(dem), skirt=skirt)  # as before: not held
+    b = cr.build(p, taken, FRAME, decks.capped(dem), skirt=skirt, hold=decks.hold)
+    assert b.pieces and [q["rows"] for q in b.pieces] == [q["rows"] for q in loose.pieces]
+    # The road itself is as it was, vertex for vertex: only its verges and skirts are lowered, and only beside the deck.
+    assert verts(b.meshes, "1ROAD") == verts(loose.meshes, "1ROAD")
+    moved_at = []
+    for held, was in zip(b.ribbons, loose.ribbons):
+        moved = held.h != was.h
+        assert (held.h <= was.h).all() and not moved[:, held.road_cols].any()
+        moved_at.append(np.column_stack([held.e[moved], held.n[moved]]))
+    moved_at = np.vstack(moved_at)
+    assert len(moved_at) and shapely.distance(sp.zone, shapely.points(moved_at)).max() < 6.0
+    extra = cr.footprint(extra, b, len(c["s"]))
+    ground = decks.ground(dem)
+    extra = decks.footprint_points(extra, ground)
+    meshes = mesh.ribbon_meshes(rb, c["s"], FRAME, skirt=skirt, cut=decks.cut(None), kerb=decks.kerb()) + b.meshes
+    meshes += mesh.terrain_meshes(rb, 120.0, ground, FRAME, extra=extra, fold_skirt=not skirt)
+    deck_meshes, _ = decks.meshes(rb, FRAME, ground)
+    assert ground_margin(meshes, decks, rb) <= -(bridges.CLEAR_M - validate.BRIDGE_GROUND_CLEAR_M) + 1e-6
+    data = validate.mesh_nodes(meshes + deck_meshes)
+    assert validate.bridge_failures(data, [(0, chk) for chk in bridges.checks(decks.records(rb), FRAME)]) == {0: []}
+    around = validate._grid_in(shapely.box(160.0, -30.0, 240.0, 30.0), 0.71)
+    assert np.isfinite(validate._Cover(triangles(meshes + deck_meshes)).top(ac(around)[:, [0, 2]])).all()
 
 
 def test_the_terrain_s_footprint_leaves_the_open_span_out_for_what_runs_under_the_deck():

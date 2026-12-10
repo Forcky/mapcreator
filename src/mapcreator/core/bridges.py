@@ -52,7 +52,11 @@ height over the DEM's ground under the centreline, `z - z_raw` (none over the se
   (`edges`), so its triangles follow the ground there, never a long one from an abutment's foot to the other's. They
   start GROUND_END_M past each abutment, so the ground rising to an abutment's outer corner, at the deck's level,
   stays within the deck's first metre. A road drawn under the deck (`core.crossing_roads`) stands its skirt on the
-  ground kept clear there too (`Decks.capped`).
+  ground kept clear there too (`Decks.capped`), and its verges and skirts are held down in every quad that reaches
+  under the deck, so none climbs in from a vertex on the bank beside it (`Decks.hold`); its road is never moved. The
+  cap runs from row to row, each row's held to its neighbours' (`_Span.held`, `Decks.cap_at`): the checks read the
+  underside at their point's nearest row, so on a grade a cap stepping at half way left the ground up to the grade x
+  1 m nearer their line than CLEAR_M.
 - **Batters** (`ground`, and the ribbon's skirt): on untagged fills (`filled` in `centreline.npz`, less bridges,
   tunnels and the humps under crossing roads), padded by BATTER_PAD_M, and on bridges' closed stretches and their
   approaches, padded by BATTER_APPROACH_M, the ground beside the road is at least `verge - BATTER x distance` past
@@ -431,26 +435,24 @@ def carved(sample, c, sec, bridges: list[dict]):
     return lowered
 
 
-def under_decks(sample, decks: list[tuple[shapely.Geometry, np.ndarray, np.ndarray]], inside=None):
-    """`sample` with the ground inside each deck's zone (polygon, its stations' points, the highest the ground may
-    stand at each) kept at or below the nearest station's height; there from `inside` instead, where given (the
+def under_decks(sample, decks: list[tuple[shapely.Geometry, object]], inside=None):
+    """`sample` with the ground inside each deck's zone (polygon, and the highest the ground may stand at given points,
+    a function of an (m, 2) array) kept at or below that height; there from `inside` instead, where given (the
     ground without the batters, which belong to the embankment beside the abutment, not under the deck)."""
     if not decks:
         return sample
-    zones = [(zone, cKDTree(pts), cap) for zone, pts, cap in decks]
-    for zone, _, _ in zones:
+    for zone, _ in decks:
         shapely.prepare(zone)
 
     def capped(x, y):
         x, y = np.asarray(x, float), np.asarray(y, float)
         h = np.array(sample(x, y), dtype=float, copy=True)
         flat, xs, ys = h.reshape(-1), x.reshape(-1), y.reshape(-1)
-        for zone, tree, cap in zones:
+        for zone, cap_at in decks:
             hit = shapely.contains_xy(zone, xs, ys)
             if hit.any():
-                _, i = tree.query(np.column_stack([xs[hit], ys[hit]]))
                 below = flat[hit] if inside is None else np.asarray(inside(xs[hit], ys[hit]), dtype=float)
-                flat[hit] = np.fmin(below, cap[i])
+                flat[hit] = np.fmin(below, cap_at(np.column_stack([xs[hit], ys[hit]])))
         return flat.reshape(h.shape)
 
     return capped
@@ -469,6 +471,16 @@ class _Span:
     cap: np.ndarray  # (rows,) the highest the ground may stand under the deck, per row a..b
     zone: shapely.Geometry  # where the ground is capped: the deck's plan and GUARD_M beyond
     feet: dict = field(default_factory=dict)  # row -> (points (m, 2), heights (m,)): the abutments' feet
+
+    @property
+    def held(self) -> np.ndarray:
+        """`cap` held to the lowest of each row's and its neighbours' (`Decks.cap_at` interpolates it between rows).
+        The checks read the underside at the row nearest each point; between rows k and k+1 this stays under both rows'
+        caps, so the ground interpolated there is CLEAR_M under whichever the checks read, on a grade too."""
+        out = self.cap.copy()
+        out[1:] = np.minimum(out[1:], self.cap[:-1])
+        out[:-1] = np.minimum(out[:-1], self.cap[1:])
+        return out
 
 
 class Decks:
@@ -587,8 +599,7 @@ class Decks:
         raised = self.embanked(sample)
         if not self.spans:
             return raised
-        xy = np.asarray(self.c["xy"], float)
-        return under_decks(raised, [(sp.zone, xy[sp.a:sp.b + 1], sp.cap) for sp in self.spans], inside=sample)
+        return under_decks(raised, self._zones(), inside=sample)
 
     def capped(self, sample):
         """`sample` kept CLEAR_M under each open deck's underside, and nothing else: the ground a road crossing under
@@ -597,8 +608,62 @@ class Decks:
         it, where the terrain round it is kept clear."""
         if not self.spans:
             return sample
-        xy = np.asarray(self.c["xy"], float)
-        return under_decks(sample, [(sp.zone, xy[sp.a:sp.b + 1], sp.cap) for sp in self.spans])
+        return under_decks(sample, self._zones())
+
+    def _zones(self) -> list:
+        return [(sp.zone, lambda pts, sp=sp: self.cap_at(sp, pts)) for sp in self.spans]
+
+    def cap_at(self, sp: _Span, pts: np.ndarray) -> np.ndarray:
+        """The highest the ground may stand at each point (m, 2) under `sp`: its rows' caps held to their neighbours'
+        (`_Span.held`), interpolated at the point's station along the deck (its nearest row's, plus the way along its
+        heading), so the ground between two rows follows the line between their caps, not a step at half way."""
+        pts = np.asarray(pts, float).reshape(-1, 2)
+        if not len(pts):
+            return np.zeros(0)
+        rows = slice(sp.a, sp.b + 1)
+        xy, s, hd = (np.asarray(self.c[k], float)[rows] for k in ("xy", "s", "heading"))
+        _, i = cKDTree(xy).query(pts)
+        along = (pts[:, 0] - xy[i, 0]) * np.cos(hd[i]) + (pts[:, 1] - xy[i, 1]) * np.sin(hd[i])
+        return np.interp(np.clip(s[i] + along, s[0], s[-1]), s, sp.held)
+
+    def hold(self, rb: mesh.Ribbon) -> int:
+        """Lower, in place, another road's ribbon's ground (`rb`: a road crossing under the route,
+        `core.crossing_roads`) wherever it reaches under an open deck: every verge and skirt vertex of a quad that
+        overlaps a deck's zone is held to that deck's cap (`cap_at`), those just outside the zone too, so none of its
+        triangles reaches into the deck's plan from a vertex left on the DEM beside it. The road's own vertices are
+        never moved: a road standing within CLEAR_M of the underside is a real conflict, for the checks to find.
+        Returns how many were lowered."""
+        if not self.spans:
+            return 0
+        rows, cols = rb.e.shape
+        if rows < 2 or cols < 2:
+            return 0
+        quads = np.stack([np.stack([rb.e[r0:r1, c0:c1], rb.n[r0:r1, c0:c1]], axis=-1)
+                          for r0, r1, c0, c1 in ((0, -1, 0, -1), (0, -1, 1, None), (1, None, 1, None),
+                                                 (1, None, 0, -1))], axis=2)  # (rows-1, cols-1, 4, 2)
+        lo, hi = quads.min(axis=2), quads.max(axis=2)
+        road = np.zeros(cols, bool)
+        road[rb.road_cols] = True
+        lowered = 0
+        for sp in self.spans:
+            x0, y0, x1, y1 = sp.zone.bounds
+            near = (lo[..., 0] <= x1) & (hi[..., 0] >= x0) & (lo[..., 1] <= y1) & (hi[..., 1] >= y0)
+            if not near.any():
+                continue
+            qi, qj = np.nonzero(near)
+            touch = shapely.intersects(sp.zone, shapely.polygons(quads[qi, qj]))
+            if not touch.any():
+                continue
+            mark = np.zeros((rows, cols), bool)
+            for dr, dc in ((0, 0), (0, 1), (1, 0), (1, 1)):
+                mark[qi[touch] + dr, qj[touch] + dc] = True
+            mark &= ~road[None, :]
+            r, k = np.nonzero(mark)
+            cap = self.cap_at(sp, np.column_stack([rb.e[r, k], rb.n[r, k]]))
+            over = rb.h[r, k] > cap
+            rb.h[r[over], k[over]] = cap[over]
+            lowered += int(over.sum())
+        return lowered
 
     def footprint_points(self, fp: mesh.Footprint | None, ground) -> mesh.Footprint | None:
         """`fp` with the abutments' feet and the points under each open deck (`edges`), their heights from `ground`
@@ -622,7 +687,7 @@ class Decks:
         for sp in self.spans:
             for row in (sp.a, sp.b):
                 _, foot = self._abutment_plan(rb, sp, row)
-                cap = sp.cap[row - sp.a]
+                cap = self.cap_at(sp, foot)
                 h = np.fmin(np.asarray(ground(foot[:, 0], foot[:, 1]), float), cap)
                 h = np.where(np.isfinite(h), h, cap)
                 sp.feet[row] = (foot, h)
@@ -632,7 +697,7 @@ class Decks:
                 pts = pts[~shapely.contains_xy(blocked, pts[:, 0], pts[:, 1])]
             if len(pts):
                 h = np.asarray(ground(pts[:, 0], pts[:, 1]), float)
-                cap = sp.cap[np.clip(self._nearest_rows(sp, pts) - sp.a, 0, sp.b - sp.a)]
+                cap = self.cap_at(sp, pts)
                 edges.append((pts, np.where(np.isfinite(h), np.fmin(h, cap), cap)))
         return replace(fp, edges=list(fp.edges) + edges)
 
