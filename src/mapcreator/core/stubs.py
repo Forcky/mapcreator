@@ -89,9 +89,12 @@ COARSE_STEP_M = 2.0  # and a row every this many metres beyond
 MAIN_REACH_M = 300.0  # along the mainline either side of a junction, the stretch its stub is measured against
 # The throat is plain surface, no lines: its texture coordinates stay inside a band of each road texture with no
 # markings (sealed) or no wheel path (gravel), mirrored back and forth across it every `band` metres.
-THROAT_U = {"road": (0.07, 0.43), "road_plain": (0.09, 0.43), "gravel": (0.19, 0.31), "gravel_narrow": (0.13, 0.23)}
+# Dirt's textures are drawn as gravel's are (`textures.dirt_road`), so their throats take the same band.
+THROAT_U = {"road": (0.07, 0.43), "road_plain": (0.09, 0.43), "gravel": (0.19, 0.31), "gravel_narrow": (0.13, 0.23),
+            "dirt": (0.19, 0.31), "dirt_narrow": (0.13, 0.23)}
 TEXTURE_WIDTH_M = {"road": textures.ROAD_MARKED_WIDTH_M, "road_plain": textures.ROAD_PLAIN_WIDTH_M,
-                   "gravel": textures.GRAVEL_WIDTH_M[2], "gravel_narrow": textures.GRAVEL_WIDTH_M[1]}
+                   "gravel": textures.GRAVEL_WIDTH_M[2], "gravel_narrow": textures.GRAVEL_WIDTH_M[1],
+                   "dirt": textures.GRAVEL_WIDTH_M[2], "dirt_narrow": textures.GRAVEL_WIDTH_M[1]}
 WINDOW_M = 400.0  # stubs' meshes are packed by material per this much of the mainline, as trunk colliders are
 
 
@@ -298,12 +301,12 @@ def _candidate(j: dict, m: _Mainline, dem_sample, width_factor: float, scale: di
     tags = {**(j.get("tags") or {}), "highway": j.get("highway")}
     surface = sec.surface_class(tags)
     if surface is None:  # untagged: as the mainline is where it meets it
-        surface = sec.UNSEALED if sec.is_unsealed(m.style[int(round(m.row(at)))]) else sec.SEALED
-    unsealed = surface == sec.UNSEALED
+        surface = sec.surface_of_style(m.style[int(round(m.row(at)))])
+    unsealed = sec.loose(surface)
     mapped, source = sec.width_from_tags(tags, unsealed=unsealed)
     width = mapped * width_factor
     w = width / 2
-    style = sec.style_code(unsealed, sec.single_lane(tags, mapped, unsealed))
+    style = sec.style_for(surface, sec.single_lane(tags, mapped, unsealed))
     crown = sec.CROWN_UNSEALED if unsealed else sec.CROWN
 
     # Where each edge leaves the mainline's edge: the corners.
@@ -978,7 +981,7 @@ def mainline_caps(stubs: list[dict], xy: np.ndarray, heading: np.ndarray,
 class Built:
     """The stubs' meshes and what the mainline and terrain need to make room for them."""
 
-    meshes: list[Mesh]  # roads (1ROAD_J / 1GRAVEL_J) and verges (1GRASS_J), packed by material per WINDOW_M
+    meshes: list[Mesh]  # roads (1ROAD_J / 1GRAVEL_J / 1DIRT_J) and verges (1GRASS_J), packed by material per WINDOW_M
     cut: dict[str, np.ndarray]  # the mainline's verge and skirt quads taken out, per side (`mesh.ribbon_meshes`)
     edge_break: dict[str, np.ndarray]  # the mainline's rows whose edge line breaks, per side
     footprint: mesh.Footprint  # for the terrain (`mesh.terrain_meshes(extra=)`)
@@ -1077,7 +1080,7 @@ def _leg(st: dict, rb: mesh.Ribbon, dem_sample, skirt: bool, others: np.ndarray)
                            (z[sel] - zl[sel]) / half[sel], (z[sel] - zr[sel]) / half[sel], dem_sample,
                            skirt_cap_l=cap_l, skirt_cap_r=cap_r, path_l=path, path_r=path)
     material = st["style"]
-    tile = textures.GRAVEL_TILE_M if st["surface"] == sec.UNSEALED else textures.ROAD_TILE_M
+    tile = sec.tile_m(st["surface"], textures.ROAD_TILE_M, textures.GRAVEL_TILE_M)
 
     # The stub's own road and verges.
     rc = sb.road_cols
@@ -1384,9 +1387,9 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
             verge(leg, name)
 
     meshes: list[Mesh] = kerbs_core.meshes(kerb_pieces, frame, tag=f"J{name_tag}")
-    letter = {"road": "", "road_plain": "N", "gravel": "", "gravel_narrow": "N"}
+    letter = {"road": "", "road_plain": "N", "gravel": "", "gravel_narrow": "N", "dirt": "", "dirt_narrow": "N"}
     for (material, window), pieces in sorted(roads.items(), key=lambda kv: (kv[0][1], kv[0][0])):
-        key = "1GRAVEL" if sec.is_unsealed(sec.STYLES.index(material)) else "1ROAD"
+        key = sec.mesh_key(sec.STYLES.index(material))
         meshes += mesh.soup_meshes(f"{key}_J{name_tag}{window:03d}{letter[material]}", material, pieces, frame)
     for window, pieces in sorted(grass.items()):
         # As the mainline's verges: AC x and z over 6 m, so they meet without a seam.

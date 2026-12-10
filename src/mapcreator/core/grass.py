@@ -150,8 +150,8 @@ CUT_MATERIAL = BY_KEY[CUT].material
 MESHES = {c.material: (c.letter, c.tile_m, c.warp) for c in CLASSES}
 # Materials that only exist with a vegetation map: one of these in a track means it has the grass pack.
 PACK_MATERIALS = tuple(c.material for c in CLASSES if c.material != "terrain")
-# The mown verge strip and a single-lane gravel road's grass strip: configuration A wherever the pack is on.
-VERGE_MATERIALS = ("grass", "gravel_narrow")
+# The mown verge strip and a single-lane gravel or dirt road's grass strip: configuration A wherever the pack is on.
+VERGE_MATERIALS = ("grass", "gravel_narrow", "dirt_narrow")
 CANOPY_FROM_M = scenery.NEAR_M  # 250 m: where made-up trees thin to their far bands
 CANOPY_BLEND_M = 60.0
 # A triangle takes the class of a point up to this far from its centre near the road, moved in smooth waves of where

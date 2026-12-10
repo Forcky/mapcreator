@@ -5,15 +5,17 @@ graph as a virtual node. That way the route starts and ends exactly where it
 was asked to, not at the nearest OSM node, which can be 100+ m away on a
 straight rural road.
 
-**What a route may use** (`refusal`; the forestry tracks research's Q3 and Q5, 29 Nov 2026). The drivable classes, and
-tracks (`highway=track`) graded 1 to 3 or not graded, unless `4wd_only=yes`. Any way whose first access key a car
+**What a route may use** (`refusal`; the forestry tracks research's Q3 and Q5, 29 Nov 2026, and its phase 2). The
+drivable classes; tracks (`highway=track`) graded 1 to 5 or not graded, unless `4wd_only=yes`; and public service roads
+(`highway=service` with no `service=*` subtype, `overpass.public_service`; the maintainer's decision of 11 Dec 2026),
+never a driveway, car park aisle, alley or drive-through. Any way whose first access key a car
 obeys (`motorcar`, `motor_vehicle`, `vehicle`, `access`, as GraphHopper's car profile reads them) says `private` or
 `no` is refused, a road as much as a track: no route runs up someone's farm track or driveway; except `no` on a forestry
 road (`forestry_closed`: `access=forestry` with `motor_vehicle=no`, say), which is routed. `forestry`, `permit`,
 `agricultural`, `permissive` and `destination` are routed, with a note in the preview (`pipeline.route_stage`). A
 refused way stays in the graph, so a point with nothing a route may use within `MAX_SNAP_M`, but a refused way, is
-told why, by name (`refusal_message`). Tracks cost `TRACK_FACTOR` times their length, so a route takes one only where a
-point is on it, as the preview's router weights them (a fifth of the priority).
+told why, by name (`refusal_message`). Tracks and service roads cost `TRACK_FACTOR` times their length, so a route takes
+one only where a point is on it, as the preview's router weights them (a fifth of the priority).
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import dijkstra
 
 from mapcreator.job import MAX_SNAP_M
+from mapcreator.providers.osm.overpass import public_service
 
 # A snapped waypoint this close to a node is on it.
 ON_NODE_M = 1.0
@@ -38,16 +41,24 @@ CLASS_FACTOR = {
     "residential": 1.3, "living_street": 2.0,
 }
 LINK_FACTOR = 1.1
-# A track costs this many times its length: GraphHopper's 0.2 priority for one (deploy/graphhopper/mapcreator_car.json).
+# A track or a service road costs this many times its length: GraphHopper's 0.2 priority for one
+# (deploy/graphhopper/mapcreator_car.json).
 TRACK_FACTOR = 5.0
 CLASS_FACTOR["track"] = TRACK_FACTOR
+CLASS_FACTOR["service"] = TRACK_FACTOR
 
 # Who may drive a way: the first of these keys that's tagged decides, as GraphHopper's car profile reads them
 # (`OSMRoadAccessParser.toOSMRestrictions(CAR)`).
 ACCESS_KEYS = ("motorcar", "motor_vehicle", "vehicle", "access")
 REFUSED_ACCESS = frozenset({"private", "no"})
-# Track grades a route may use, besides none at all (grade4 and grade5 are the forestry research's phase 2).
-ROUTABLE_GRADES = frozenset({"grade1", "grade2", "grade3"})
+# Track grades a route may use, besides none at all: grade4 and grade5, the soft tracks, since the forestry research's
+# phase 2 (they're dirt, `core.section`). Australia's grade6 to grade8 aren't (Tasmania has none).
+ROUTABLE_GRADES = frozenset({"grade1", "grade2", "grade3", "grade4", "grade5"})
+
+
+# What `refusal_message` calls a service road with a subtype.
+SERVICE_LABELS = {"driveway": "driveway", "parking_aisle": "car park aisle", "alley": "lane",
+                  "drive-through": "drive-through", "emergency_access": "emergency access road"}
 
 
 class RouteError(ValueError):
@@ -120,7 +131,8 @@ def refusal(tags: dict, *, tracks: bool = True) -> str | None:
     """Why a route can't use a way with these tags, or None if it can (module notes):
 
     - "private": its first access key says `private` or `no` (every part of a value like `private;no`);
-    - "grade": a track graded anything but 1 to 3 (grade4 and grade5 are soft: the research's phase 2);
+    - "service": a service road with a `service=*` subtype (a driveway, a car park's aisle, an alley, a drive-through);
+    - "grade": a track graded anything but 1 to 5;
     - "4wd": a track tagged `4wd_only=yes`;
     - "no_grades": a track, when the data doesn't say how firm it is (`tracks` False: an index from before layout 5).
 
@@ -130,6 +142,8 @@ def refusal(tags: dict, *, tracks: bool = True) -> str | None:
     if (found is not None and all(v.strip() in REFUSED_ACCESS for v in found[1].split(";"))
             and not forestry_closed(tags)):
         return "private"
+    if tags.get("highway") == "service":
+        return None if public_service(tags) else "service"
     if tags.get("highway") != "track":
         return None
     if not tracks:
@@ -146,15 +160,20 @@ def refusal_message(point: int, tags: dict, reason: str) -> str:
     """What to tell the person when point `point` (0-based) is on a way a route can't use (`refusal`) and nothing a
     route may use is in reach."""
     n = point + 1
-    what = "track" if tags.get("highway") == "track" else "road"
+    what = {"track": "track", "service": "service road"}.get(tags.get("highway"), "road")
     name = f" ({tags['name']})" if tags.get("name") else ""
     if reason == "private":
         key, value = access_value(tags)
         return (f"Point {n} is on a private {what}{name}, tagged {key}={value}. Private roads and tracks can't be "
                 "built: move the point onto a public road or track.")
+    if reason == "service":
+        value = str(tags.get("service") or "").strip()
+        label = SERVICE_LABELS.get(value.lower(), "service road")
+        return (f"Point {n} is on a {label}{name}, tagged service={value}. Driveways, car parks and lanes can't be "
+                "built: move the point onto a road or track.")
     if reason == "grade":
-        return (f"Point {n} is on a soft track{name}, tagged tracktype={tags.get('tracktype')}. Tracks graded 4 or 5 "
-                "can't be built yet: move the point onto a road or a firmer track.")
+        return (f"Point {n} is on a track{name} tagged tracktype={tags.get('tracktype')}, which can't be built: tracks "
+                "graded 1 to 5 can. Move the point onto a road or a firmer track.")
     if reason == "4wd":
         return (f"Point {n} is on a four-wheel-drive track{name}, tagged 4wd_only=yes. These can't be built yet: move "
                 "the point onto a road or another track.")

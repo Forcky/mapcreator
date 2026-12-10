@@ -18,10 +18,11 @@ from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
+from mapcreator.core import section as sec_core
 from mapcreator.core import (ai_line, closures, furniture, grass, grassfx, junctions, kn5, package, signals, stubs,
                              textures, treefx, validate)
-from mapcreator.core.layout import (AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout, RoadModel,
-                                    finish_distance, gate_distances, layouts_for, logic_dummies)
+from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
+                                    RoadModel, finish_distance, gate_distances, layouts_for, logic_dummies)
 from mapcreator.core.scene import Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import mesh_stage, profile_stage, route_stage, scenery_stage, section_stage
@@ -41,9 +42,11 @@ MATERIAL_PROPS = {
     "footpath": {"ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.04, "ksSpecularEXP": 20.0},
     # A pram ramp's TGSIs (`core.kerbs`): moulded plastic, a little more sheen than the concrete round them.
     "tgsi": {"ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.08, "ksSpecularEXP": 24.0},
-    # Loose stone and fines: about as matte as the grass, a little less than the asphalt's sheen. road_plain and
-    # gravel_narrow take their base material's values (the name before the underscore).
+    # Loose stone and fines: about as matte as the grass, a little less than the asphalt's sheen. road_plain,
+    # gravel_narrow and dirt_narrow take their base material's values (the name before the underscore). Dirt has
+    # less stone to catch the light than gravel.
     "gravel": {"ksAmbient": 0.36, "ksDiffuse": 0.44, "ksSpecular": 0.02, "ksSpecularEXP": 15.0},
+    "dirt": {"ksAmbient": 0.36, "ksDiffuse": 0.44, "ksSpecular": 0.01, "ksSpecularEXP": 15.0},
     "grass": {"ksAmbient": 0.36, "ksDiffuse": 0.44, "ksSpecular": 0.005, "ksSpecularEXP": 18.0},
     "terrain": {"ksAmbient": 0.36, "ksDiffuse": 0.44, "ksSpecular": 0.005, "ksSpecularEXP": 18.0},
     "walls": {"ksAmbient": 0.4, "ksDiffuse": 0.6, "ksSpecular": 0.05, "ksSpecularEXP": 10.0},
@@ -213,7 +216,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     width = sec["half_left"] + sec["half_right"]
     unsealed = _unsealed(sec)
+    dirt = _dirt(sec)
     has_gravel = any(m.name.startswith("1GRAVEL") for m in scene.meshes)
+    has_dirt = any(m.name.startswith("1DIRT") for m in scene.meshes)
     has_footway = any(m.name.startswith(kerbs_core.FOOTWAY) for m in scene.meshes)
     unsealed_m = _unsealed_m(c["s"], sec)
     surface_tags = package.surface_tags(unsealed_m, float(c["s"][-1] - c["s"][0]))
@@ -289,21 +294,22 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         map_png.save(layout_dir / "map.png")
         data = layout_dir / "data"
         _write_text(data / "map.ini", map_ini, encoding="ascii")
-        _write_text(data / "surfaces.ini", package.surfaces_ini(gravel=has_gravel, footway=has_footway),
-                    encoding="ascii")
+        _write_text(data / "surfaces.ini", package.surfaces_ini(gravel=has_gravel, footway=has_footway,
+                                                                dirt=has_dirt), encoding="ascii")
         _write_text(data / "lighting.ini", package.lighting_ini(), encoding="ascii")
         _write_text(data / "groove.ini", package.groove_ini(), encoding="ascii")
         _write_text(data / "crew.ini", package.crew_ini(), encoding="ascii")
-        # The AI at AI_GRAVEL_PACE over unsealed road up to the finish, slower into bends it would take faster than
-        # the road allows (a crest, a steep descent, no banking: #63), then ramped down over the run-off after the
-        # finish, to all but stopped where its line ends. The hints are fractions of the racing line's own length,
-        # which is shorter than the road's. A sealed track with no such bend gets the run-off ramp alone, as before.
+        # The AI at AI_GRAVEL_PACE over gravel and AI_DIRT_PACE over dirt up to the finish, slower into bends it would
+        # take faster than the road allows (a crest, a steep descent, no banking: #63), then ramped down over the
+        # run-off after the finish, to all but stopped where its line ends. The hints are fractions of the racing
+        # line's own length, which is shorter than the road's. A sealed track with no such bend gets the run-off ramp
+        # alone, as before.
         # The bends are found from the line as written, as the validator reads it back. Where the line apexes early
         # and the road is too narrow for the room the AI's slide out of the bend needs, the bend gets a hint too.
         bends = ai_line.bend_hints(ai_line.read(layout_dir / "ai" / "fast_lane.ai"), ai_line.road_banking(road, line))
         bends += ai_line.exit_hints(line)
         hints = ai_line.pace_hints(road.length, finish_distance(road.length), line=line, bends=bends,
-                                   unsealed=unsealed_runs(c["s"], unsealed, reverse=lay.reverse))
+                                   unsealed=unsealed_runs(c["s"], unsealed, reverse=lay.reverse, dirt=dirt))
         _write_text(data / "ai_hints.ini", package.ai_hints_ini(hints), encoding="ascii")
 
         direction = package.compass(float(np.arctan2(road.n[-1] - road.n[0], road.e[-1] - road.e[0])))
@@ -366,11 +372,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     _write_text(ext / "ext_config.ini", package.ext_config_ini(
         grass_materials=[n for n in ["grass", *ground] if n in mat_index and grass.grows(n, look)],
         road_materials=[n for n in ("road", "road_plain", "kerb") if n in mat_index], version=__version__,
-        gravel_materials=[n for n in ("gravel", "gravel_narrow") if n in mat_index],
-        grassy_gravel=[n for n in ("gravel_narrow",) if n in mat_index],
+        gravel_materials=[n for n in ("gravel", "gravel_narrow", "dirt", "dirt_narrow") if n in mat_index],
+        grassy_gravel=[n for n in ("gravel_narrow", "dirt_narrow") if n in mat_index],
         bare_ground=[n for n in ground if not grass.grows(n, look)],
         grass_fx=grass.grass_fx(mat_index, look) if pack else None,
-        dirt_colours=textures.tyre_dirt_colours() if has_gravel else None,
+        dirt_colours=(textures.tyre_dirt_colours() if has_gravel
+                      else textures.tyre_dirt_colours("dirt_road") if has_dirt else None),
         water_materials=["water"] if "water" in mat_index else [], water_type=water_type or "LAKE",
         tree_list=tree_list[0] if tree_list else None,
         tree_surfaces=[*ground, "grass"] if "grass" in mat_index else ground,
@@ -399,32 +406,44 @@ def _unsealed(sec) -> np.ndarray:
     return sec["unsealed"].astype(bool) if "unsealed" in sec else np.zeros(len(sec["s"]), dtype=bool)
 
 
+def _dirt(sec) -> np.ndarray:
+    """Whether each station is dirt (`section.is_dirt`); none for a section stage from before styles."""
+    return sec_core.is_dirt(sec["style"]) if "style" in sec else np.zeros(len(sec["s"]), dtype=bool)
+
+
 def _unsealed_m(s: np.ndarray, sec) -> float:
     return float(np.diff(s)[_unsealed(sec)[:-1]].sum())
 
 
-def _surface_stretches(unsealed: np.ndarray) -> list[tuple[int, int]]:
-    """(first, last) station of each stretch of one surface class. A change at station i starts a stretch there,
-    as it starts a new chunk of road mesh (`mesh.road_chunks`), so the 1GRAVEL_### meshes cover exactly the
-    unsealed stretches."""
-    cuts = [0, *np.flatnonzero(np.diff(unsealed.astype(np.int8))) + 1, len(unsealed) - 1]
+def _surface_stretches(unsealed: np.ndarray, dirt: np.ndarray | None = None) -> list[tuple[int, int]]:
+    """(first, last) station of each stretch of one surface class: sealed, gravel or (with `dirt`, a subset of
+    `unsealed`) dirt. A change at station i starts a stretch there, as it starts a new chunk of road mesh
+    (`mesh.road_chunks`), so the 1GRAVEL_### and 1DIRT_### meshes cover exactly the unsealed stretches."""
+    code = unsealed.astype(np.int8) + (np.asarray(dirt, dtype=np.int8) if dirt is not None else 0)
+    cuts = [0, *np.flatnonzero(np.diff(code)) + 1, len(unsealed) - 1]
     return [(a, b) for a, b in zip(cuts, cuts[1:]) if b > a]
 
 
-def surface_runs(s: np.ndarray, unsealed: np.ndarray) -> list[dict]:
-    """Stretches of one surface class along the road, for centreline.geojson."""
-    return [{"from_m": round(float(s[a]), 1), "to_m": round(float(s[b]), 1),
-             "surface_class": "unsealed" if unsealed[a] else "sealed"} for a, b in _surface_stretches(unsealed)]
+def surface_runs(s: np.ndarray, unsealed: np.ndarray, dirt: np.ndarray | None = None) -> list[dict]:
+    """Stretches of one surface class along the road (sealed, unsealed or dirt), for centreline.geojson."""
+    def name(i: int) -> str:
+        return "dirt" if dirt is not None and dirt[i] else "unsealed" if unsealed[i] else "sealed"
+
+    return [{"from_m": round(float(s[a]), 1), "to_m": round(float(s[b]), 1), "surface_class": name(a)}
+            for a, b in _surface_stretches(unsealed, dirt)]
 
 
-def unsealed_runs(s: np.ndarray, unsealed: np.ndarray, *, reverse: bool = False) -> list[tuple[float, float]]:
+def unsealed_runs(s: np.ndarray, unsealed: np.ndarray, *, reverse: bool = False,
+                  dirt: np.ndarray | None = None) -> list[tuple[float, float] | tuple[float, float, float]]:
     """The unsealed stretches as (from, to) metres from a layout's start, in driving order, for its pace hints.
-    The reverse layout runs from the centreline's far end, as its RoadModel does."""
-    runs = [(float(s[a] - s[0]), float(s[b] - s[0])) for a, b in _surface_stretches(unsealed) if unsealed[a]]
+    The reverse layout runs from the centreline's far end, as its RoadModel does. With `dirt`, a dirt stretch is
+    (from, to, AI_DIRT_PACE), its own hint (`ai_line.gravel_hints`)."""
+    runs = [(float(s[a] - s[0]), float(s[b] - s[0])) + ((AI_DIRT_PACE,) if dirt is not None and dirt[a] else ())
+            for a, b in _surface_stretches(unsealed, dirt) if unsealed[a]]
     if not reverse:
         return runs
     total = float(s[-1] - s[0])
-    return [(total - b, total - a) for a, b in reversed(runs)]
+    return [(total - r[1], total - r[0], *r[2:]) for r in reversed(runs)]
 
 
 def _grass_look(work: WorkDir) -> grass.Look:
@@ -555,7 +574,7 @@ def _write_centreline(track_dir, job: Job, c, sec, region, lonlat, attributions,
             "width_m": [round(float(v), 2) for v in width],
             "superelevation": [round(float(v), 4) for v in sec["superelevation"][idx]],
             # Sealed or unsealed, from OSM's `surface` with untagged and short runs settled (core/section.py).
-            "surface_runs": surface_runs(c["s"], _unsealed(sec)),
+            "surface_runs": surface_runs(c["s"], _unsealed(sec), _dirt(sec)),
             "height_datum": region.height_datum,
             "license": "ODbL-1.0",
             "attribution": "; ".join(a.line() for a in attributions),

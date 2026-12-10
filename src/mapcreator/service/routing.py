@@ -19,7 +19,8 @@ route's path round a ring of 10.3 m radius or less may bend tighter than the
 5 m a build accepts. GraphHopper names the stretches on a roundabout as a path
 detail; the ring's radius is fitted to the route's points round it. A preview on
 a track or a forestry, permit or farm road says so, stretch by stretch, and that
-gates and fords aren't drawn (`tracks`; the forestry tracks research, phase 1).
+gates and fords aren't drawn (`tracks`; the forestry tracks research, phase 1);
+and so does one on a soft track, built as loose dirt (phase 2).
 A point the router had to move further than a build would (`MAX_SNAP_M`) is
 refused, as the build would refuse it. Every exception here carries a message
 that is safe to show the person using the map.
@@ -105,7 +106,8 @@ class TrackNote(TypedDict):
     lat: float
     along_m: float
     length_m: float
-    kind: str  # "forestry", "permit", "agricultural", "track"; or "gates": the note that gates and fords aren't drawn
+    kind: str  # "forestry", "permit", "agricultural", "track"; "soft" (a soft track, built as dirt); or "gates": the
+    # note that gates and fords aren't drawn
     message: str
 
 
@@ -146,14 +148,14 @@ def check_region(waypoints: Sequence[Waypoint]) -> Region:
 def _preview(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np.ndarray,
              rings: Sequence[dict] = (), names: Sequence[str | None] | None = None,
              tunnels: Sequence[tuple[float, float]] = (), points_xy: np.ndarray | None = None,
-             access: Sequence[dict] = (), fords: int = 0) -> RoutePreview:
+             access: Sequence[dict] = (), fords: int = 0, soft: Sequence[dict] = ()) -> RoutePreview:
     """The preview for the page; `xy` is the same line in the region's metres, to measure any road driven twice.
     `rings`: the roundabouts it drives, as `roundabouts.preview_notes` takes them (`from_m`, `to_m` along `xy`,
     `radius_m`). `names`: the road each segment of `xy` is on, where the router says (`route_stage.u_turn`).
     `tunnels`: the stretches through a tunnel (from, to, in metres along `xy`). `points_xy`: the person's points in
     the same metres, so a turn back at one of them names it (`route_stage.turn_back_place`). `access`: the stretches
     on a track or a forestry, permit or farm road (`route_stage.access_spans`); `fords`: how many fords it goes
-    through, where the router knows."""
+    through, where the router knows; `soft`: the stretches on a soft track built as dirt (`route_stage.soft_kind`)."""
     out: RoutePreview = {"coordinates": [[round(float(a), 6), round(float(b), 6)] for a, b in zip(lon, lat)],
                          "length_m": round(float(length_m), 1)}
     if rings:
@@ -170,8 +172,8 @@ def _preview(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np
                            "lat": round(float(np.interp((a + b) / 2, s, lat)), 6),
                            "along_m": round(a, 1), "length_m": round(b - a, 1), "message": tunnel_message(a, b - a)}
                           for a, b in _merged(tunnels)]
-    if access or fords:
-        out["tracks"] = track_notes(lon, lat, xy, access, fords)
+    if access or fords or soft:
+        out["tracks"] = track_notes(lon, lat, xy, access, fords, soft)
     # Too short for the start and finish gates: refused before anything else, as the build's route stage does.
     if length_m < route_stage.MIN_LENGTH_M:
         out["too_short"] = {"message": route_stage.too_short_message(float(length_m))}
@@ -212,9 +214,10 @@ def tunnel_message(along_m: float, length_m: float) -> str:
 
 
 def track_notes(lon: Sequence[float], lat: Sequence[float], xy: np.ndarray, access: Sequence[dict],
-                fords: int = 0) -> list[TrackNote]:
+                fords: int = 0, soft: Sequence[dict] = ()) -> list[TrackNote]:
     """The preview's notes about the route's stretches on tracks and forestry, permit and farm roads, one each
-    (`route_stage.access_message`), then that gates and fords aren't drawn (`route_stage.gates_message`)."""
+    (`route_stage.access_message`), then on soft tracks built as dirt (`route_stage.soft_message`), then that gates and
+    fords aren't drawn (`route_stage.gates_message`)."""
     s = cumulative(xy)
 
     def at(m: float) -> tuple[float, float]:
@@ -226,7 +229,13 @@ def track_notes(lon: Sequence[float], lat: Sequence[float], xy: np.ndarray, acce
         x, y = at((a + b) / 2)
         notes.append({"lon": x, "lat": y, "along_m": round(a, 1), "length_m": round(b - a, 1), "kind": sp["kind"],
                       "message": route_stage.access_message(sp["kind"], a, b - a, sp.get("name"))})
-    first = float(access[0]["from_m"]) if access else 0.0
+    for sp in soft:
+        a, b = float(sp["from_m"]), float(sp["to_m"])
+        x, y = at((a + b) / 2)
+        notes.append({"lon": x, "lat": y, "along_m": round(a, 1), "length_m": round(b - a, 1), "kind": "soft",
+                      "message": route_stage.soft_message(sp["kind"], a, b - a, sp.get("name"))})
+    starts = [float(spans[0]["from_m"]) for spans in (access, soft) if spans]
+    first = min(starts) if starts else 0.0
     x, y = at(first)
     notes.append({"lon": x, "lat": y, "along_m": round(first, 1), "length_m": 0.0, "kind": "gates",
                   "message": route_stage.gates_message(fords)})
@@ -289,7 +298,8 @@ class DevRouter:
                  for r in junctions_core.find(graph, route.xy)["roundabouts"] if r["on_route"]]
         return _preview(lon, lat, cumulative(route.xy)[-1], route.xy, rings, route_stage.segment_names(route),
                         route_stage.tunnel_spans(route), np.column_stack([wx, wy]),
-                        route_stage.route_access_spans(route), route_stage.ford_count(route))
+                        route_stage.route_access_spans(route), route_stage.ford_count(route),
+                        route_stage.route_soft_spans(route))
 
 
 # GraphHopper names the reason for a 400 in hints[].details (Java exception class names).
@@ -316,6 +326,10 @@ class GraphHopperRouter:
     # and forestry and farm roads. GraphHopper reads `permit` as `private`, so a permit road never gets this far.
     CLASS_DETAIL = "road_class"
     ACCESS_DETAIL = "road_access"
+    # A track's grade and the road's surface (the encoded values `track_type` and `surface`), for the note on soft
+    # tracks, which the build draws as dirt unless their surface says gravel or a seal (`route_stage.soft_kind`).
+    TRACK_TYPE_DETAIL = "track_type"
+    SURFACE_DETAIL = "surface"
 
     def __init__(self, base_url: str, *, client: httpx.Client | None = None, timeout_s: float = 10.0,
                  profile: str = "car"):
@@ -324,7 +338,7 @@ class GraphHopperRouter:
         self._profile = profile
         # The details asked for. One the router says it lacks is dropped (only that one), and not asked for again.
         self._details = [self.ROUNDABOUT_DETAIL, self.STREET_DETAIL, self.ENVIRONMENT_DETAIL, self.CLASS_DETAIL,
-                         self.ACCESS_DETAIL]
+                         self.ACCESS_DETAIL, self.TRACK_TYPE_DETAIL, self.SURFACE_DETAIL]
 
     def preview(self, waypoints: Sequence[Waypoint]) -> RoutePreview:
         region = check_region(waypoints)
@@ -391,7 +405,8 @@ class GraphHopperRouter:
         names = GraphHopperRouter._names(path, len(xy) - 1)
         return _preview(lon, lat, length, xy, GraphHopperRouter._rings(path, xy), names,
                         GraphHopperRouter._tunnels(path, xy), points_xy,
-                        GraphHopperRouter._access(path, xy, names), GraphHopperRouter._fords(path, xy))
+                        GraphHopperRouter._access(path, xy, names), GraphHopperRouter._fords(path, xy),
+                        GraphHopperRouter._soft(path, xy, names))
 
     @staticmethod
     def _check_snaps(path: dict, points_xy: np.ndarray, to_xy) -> None:
@@ -410,8 +425,8 @@ class GraphHopperRouter:
         for i, m in enumerate(moved):
             if m > MAX_SNAP_M:
                 raise NoRoute(f"Point {i + 1} is {m:.0f} m from the nearest road or track a car can use, and a build "
-                              f"only takes points within {MAX_SNAP_M:.0f} m of one. Private roads and tracks, and "
-                              "tracks graded 4 or 5, can't be built: move the point onto a public road or track.",
+                              f"only takes points within {MAX_SNAP_M:.0f} m of one. Private roads and tracks, "
+                              "driveways and car parks can't be built: move the point onto a public road or track.",
                               reason="a point snapped too far")
 
     @staticmethod
@@ -444,6 +459,25 @@ class GraphHopperRouter:
             if a is not None and str(a).lower() != "yes":
                 tags["access"] = str(a).lower()
             kinds.append(route_stage.access_kind(tags))
+        return route_stage.access_spans(cumulative(xy), kinds, names)
+
+    @staticmethod
+    def _soft(path: dict, xy: np.ndarray, names: list[str | None] | None) -> list[dict]:
+        """The stretches on a soft track built as dirt (`route_stage.soft_kind`), from the `road_class`, `track_type`
+        and `surface` details, read as the build reads the ways' tags. Without `surface` a soft track is taken to be
+        untagged, so dirt; without `track_type`, none."""
+        n = len(xy) - 1
+        classes = GraphHopperRouter._spans_of(path, GraphHopperRouter.CLASS_DETAIL, n) or [None] * n
+        grades = GraphHopperRouter._spans_of(path, GraphHopperRouter.TRACK_TYPE_DETAIL, n) or [None] * n
+        surfaces = GraphHopperRouter._spans_of(path, GraphHopperRouter.SURFACE_DETAIL, n) or [None] * n
+        kinds = []
+        for c, g, s in zip(classes, grades, surfaces):
+            tags = {"highway": str(c).lower()} if c is not None else {}
+            if g is not None:
+                tags["tracktype"] = str(g).lower()
+            if s is not None:
+                tags["surface"] = str(s).lower()
+            kinds.append(route_stage.soft_kind(tags))
         return route_stage.access_spans(cumulative(xy), kinds, names)
 
     @staticmethod

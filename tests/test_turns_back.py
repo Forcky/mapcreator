@@ -362,7 +362,9 @@ def test_graphhopper_is_asked_for_roundabouts_and_street_names():
     router = GraphHopperRouter("http://router.example.org:8989/", client=httpx.Client(transport=httpx.MockTransport(handler)))
     router.preview(HOBART)
     # And the road class and access, for the notes on tracks and forestry roads (`test_forestry_tracks.py`).
-    assert asked == [["roundabout", "street_name", "road_environment", "road_class", "road_access"]]
+    # And the track's grade and the surface, for the note on soft tracks (`test_dirt_and_service_roads.py`).
+    assert asked == [["roundabout", "street_name", "road_environment", "road_class", "road_access", "track_type",
+                      "surface"]]
 
 
 # -- back alongside itself -------------------------------------------------------------------------------------------

@@ -415,7 +415,7 @@ def _rail_and_paths(work: WorkDir, c, sec, frame: LocalFrame, dem, meshes, rb, b
         lo, hi = pts.min(axis=0) - 10.0, pts.max(axis=0) + 10.0
         areas.append((float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1])))
     ground = stub_closures.TopSurface([m for m in meshes if m.name.startswith("1GRASS")], frame, areas)
-    road = stub_closures.TopSurface([m for m in meshes if m.name.startswith(("1ROAD", "1GRAVEL"))], frame, areas)
+    road = stub_closures.TopSurface([m for m in meshes if m.name.startswith(mesh.ROAD_PREFIXES)], frame, areas)
     if extra is None:
         extra = built.footprint if built is not None else None
     footprint = mesh.terrain_region(rb, 1.0, extra)[1]
@@ -525,7 +525,7 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
     areas = [(x - reach, y - reach, x + reach, y + reach)
              for x, y in (r["xy"] for r in doc.get("signs", []) + doc.get("zebras", []))]
     ground = stub_closures.TopSurface(meshes, frame, areas)
-    road_top = stub_closures.TopSurface([m for m in meshes if m.name.startswith(("1ROAD", "1GRAVEL"))], frame, areas)
+    road_top = stub_closures.TopSurface([m for m in meshes if m.name.startswith(mesh.ROAD_PREFIXES)], frame, areas)
 
     def height(e, n):
         h = ground(e, n)
@@ -906,7 +906,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         frame=frame,
         meshes=meshes,
         materials={
-            # The road's materials are those its chunks use: road, road_plain, gravel, gravel_narrow.
+            # The road's materials are those its chunks use: road, road_plain, gravel, gravel_narrow, dirt,
+            # dirt_narrow.
             **{name: Material(name, texture=mesh.ROAD_TEXTURE[name])
                for name in sorted({m.material for m in meshes if m.material in mesh.ROAD_TEXTURE})},
             "grass": Material("grass", texture="grass"),

@@ -56,7 +56,7 @@ def _osm(nodes: dict[int, tuple[float, float]], ways: list[tuple[int, list[int],
     ({"highway": "track", "access": "agricultural", "motor_vehicle": "no"}, "private"),
     ({"highway": "track", "access": "permit", "motor_vehicle": "no"}, "private"),
     ({"highway": "track", "access": "no", "motor_vehicle": "no"}, "private"),
-    ({"highway": "track", "access": "forestry", "motor_vehicle": "no", "tracktype": "grade4"}, "grade"),
+    ({"highway": "track", "access": "forestry", "motor_vehicle": "no", "tracktype": "grade4"}, None),  # phase 2
     ({"highway": "track", "access": "yes", "motor_vehicle": "private"}, "private"),
     # Routed, with a note.
     ({"highway": "track", "access": "forestry"}, None),
@@ -70,8 +70,9 @@ def _osm(nodes: dict[int, tuple[float, float]], ways: list[tuple[int, list[int],
     ({"highway": "track"}, None),
     ({"highway": "track", "tracktype": "grade1"}, None),
     ({"highway": "track", "tracktype": "Grade3"}, None),
-    ({"highway": "track", "tracktype": "grade4"}, "grade"),
-    ({"highway": "track", "tracktype": "grade5"}, "grade"),
+    ({"highway": "track", "tracktype": "grade4"}, None),  # the soft tracks, since phase 2
+    ({"highway": "track", "tracktype": "grade5"}, None),
+    ({"highway": "track", "tracktype": "grade5", "4wd_only": "yes"}, "4wd"),  # four-wheel drive is still refused
     ({"highway": "track", "tracktype": "grade6"}, "grade"),  # mainland Australia's extra grades
     ({"highway": "track", "4wd_only": "yes"}, "4wd"),
     ({"highway": "track", "4wd_only": "recommended"}, None),
@@ -86,8 +87,8 @@ def test_without_their_grades_every_track_is_refused_but_roads_are_not():
     assert graph.refusal({"highway": "track", "access": "private"}, tracks=False) == "private"
 
 
-# Metres, through the identity transform: a road east along y = 0, a private lane on east from its end, a soft track
-# north from its middle, and a public road 160 m north of the lane's far end.
+# Metres, through the identity transform: a road east along y = 0, a private lane on east from its end, a track graded
+# past 5 north from its middle, and a public road 160 m north of the lane's far end.
 REFUSALS = {1: (0, 0), 2: (500, 0), 3: (1000, 0), 4: (1500, 0), 5: (500, 600), 6: (1500, 160), 7: (2000, 160)}
 
 
@@ -95,7 +96,7 @@ def _refusals() -> graph.RoadGraph:
     return graph.build(_osm(REFUSALS, [
         (10, [1, 2, 3], {"highway": "secondary", "name": "Main Road"}),
         (11, [3, 4], {"highway": "unclassified", "access": "private", "name": "Private Lane"}),
-        (12, [2, 5], {"highway": "track", "tracktype": "grade4", "name": "Soft Track"}),
+        (12, [2, 5], {"highway": "track", "tracktype": "grade6", "name": "Rough Track"}),
         (13, [6, 7], {"highway": "residential"}),
     ]), IDENT)
 
@@ -114,9 +115,9 @@ def test_a_point_on_a_private_road_is_refused_by_name():
         graph.route(_refusals(), np.array([[100.0, 0.0], [1300.0, 0.0]]))
 
 
-def test_a_point_on_a_soft_track_is_refused_by_name():
-    with pytest.raises(graph.RouteError, match=r"^Point 2 is on a soft track \(Soft Track\), tagged "
-                                               r"tracktype=grade4\. Tracks graded 4 or 5 can't be built yet"):
+def test_a_point_on_a_track_graded_past_5_is_refused_by_name():
+    with pytest.raises(graph.RouteError, match=r"^Point 2 is on a track \(Rough Track\) tagged tracktype=grade6, "
+                                               r"which can't be built: tracks graded 1 to 5 can\."):
         graph.route(_refusals(), np.array([[100.0, 0.0], [500.0, 550.0]]))
 
 
@@ -169,7 +170,7 @@ def test_a_forestry_track_closed_to_other_motor_vehicles_is_routed_where_a_point
 
 
 def test_a_track_a_route_may_not_use_is_never_a_shortcut():
-    r = graph.route(_bend({"tracktype": "grade5"}), np.array([[0.0, 0.0], [1000.0, 0.0]]))
+    r = graph.route(_bend({"tracktype": "grade5", "4wd_only": "yes"}), np.array([[0.0, 0.0], [1000.0, 0.0]]))
     assert {r.ways[i]["id"] for i in r.seg_way} == {10}
 
 
@@ -476,18 +477,22 @@ def test_graphhopper_refuses_a_point_it_moved_further_than_a_build_would():
 
 
 def test_the_graphhopper_model_routes_what_the_build_routes():
-    """The router's model (deploy/graphhopper) against the build's rules: tracks at a fifth of the priority (the build's
-    factor of 5), grade4 and grade5 refused, service roads never, forestry and farm roads let through, one file."""
+    """The router's model (deploy/graphhopper) against the build's rules: tracks and service roads at a fifth of the
+    priority (the build's factor of 5), tracks of every grade refused only when private, forestry and farm roads let
+    through, one file. The service roads with a subtype and the `4wd_only=yes` ways are left out of the routing copy of
+    the extract the router imports (phase 2; `test_dirt_and_service_roads.py`)."""
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1] / "deploy" / "graphhopper"
     model = json.loads((root / "mapcreator_car.json").read_text(encoding="utf-8"))
     rules = {r["if"]: r["multiply_by"] for r in model["priority"]}
-    assert rules["road_class == TRACK"] == str(1 / graph.TRACK_FACTOR)
-    assert rules["road_class == SERVICE"] == "0"
-    assert rules["road_class == TRACK && (track_type == GRADE4 || track_type == GRADE5)"] == "0"
-    access = next(k for k in rules if k.startswith("!car_access"))
+    assert rules["road_class == SERVICE || road_class == TRACK"] == str(1 / graph.TRACK_FACTOR)
+    assert "road_class == SERVICE" not in rules and not any("GRADE" in k for k in rules)
+    assert rules["road_class == TRACK && (road_access == PRIVATE || road_access == NO)"] == "0"
+    access = next(k for k in rules if "!car_access" in k)
+    assert access.startswith("road_class != TRACK && ")  # a soft track has no car_access: GraphHopper's car skips it
     assert "road_access == FORESTRY" in access and "road_access == AGRICULTURAL" in access and rules[access] == "0"
+    assert "road_class == SERVICE" in access
     assert model["speed"] == [{"if": "true", "limit_to": "car_average_speed"}]
     config_yml = (root / "config.yml").read_text(encoding="utf-8")
     assert "custom_model_files: [mapcreator_car.json]" in config_yml and "track_type" in config_yml

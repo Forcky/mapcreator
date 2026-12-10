@@ -55,6 +55,10 @@ AI_RUNOFF_RAMP = ((150.0, 0.5), (60.0, 0.2), (0.0, 0.0))
 # little on a straight, or over a straight crest: the GRAVEL surface's lower friction (`package.GRAVEL_SURFACE`)
 # is the other lever.
 AI_GRAVEL_PACE = 0.8
+# And over dirt (`package.DIRT_SURFACE`, the forestry tracks research's phase 2): a little slower than over gravel, as
+# its grip is lower. Untested in game; like the gravel's it scales corner speed only, so the DIRT surface's own
+# friction is the lever on a straight.
+AI_DIRT_PACE = 0.7
 SPAWN_BEFORE_GATE_M = 8.0
 HOTLAP_BEFORE_GATE_M = 30.0
 SPAWN_HEIGHT_M = 0.3

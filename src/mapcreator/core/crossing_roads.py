@@ -279,9 +279,9 @@ def _look(crossing: dict, width_factor: float) -> dict:
     """Width, surface and look by the route's rules (`core.section`), from the crossing way's tags."""
     tags = {**(crossing.get("tags") or {}), "highway": crossing.get("highway")}
     surface = sec.surface_class(tags) or sec.SEALED
-    unsealed = surface == sec.UNSEALED
+    unsealed = sec.loose(surface)
     mapped, source = sec.width_from_tags(tags, unsealed=unsealed)
-    style = sec.style_code(unsealed, sec.single_lane(tags, mapped, unsealed))
+    style = sec.style_for(surface, sec.single_lane(tags, mapped, unsealed))
     return {"surface": surface, "style": sec.STYLES[style], "width_m": round(mapped * width_factor, 3),
             "width_mapped_m": round(mapped, 2), "width_source": source,
             "crown": sec.CROWN_UNSEALED if unsealed else sec.CROWN}
@@ -838,7 +838,7 @@ class GroundUnderDecks:
 class Built:
     """The crossing roads' meshes, and what the terrain needs to make room for them."""
 
-    meshes: list[Mesh]  # roads (1ROAD_X / 1GRAVEL_X) and verges (1GRASS_X), packed by material per WINDOW_M
+    meshes: list[Mesh]  # roads (1ROAD_X / 1GRAVEL_X / 1DIRT_X) and verges (1GRASS_X), packed by material per WINDOW_M
     ribbons: list[mesh.Ribbon]  # for the terrain's footprint
     edges: list[tuple[np.ndarray, np.ndarray]]  # their first rows' road vertices, which the footprint needs too
     pieces: list[dict]  # what was drawn: road id, the plan's rows (first and last) and its ribbon's outline
@@ -943,7 +943,7 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
             edges.append((np.column_stack([rb.e[0, rc], rb.n[0, rc]]), rb.h[0, rc].copy()))
             pieces.append({**_piece(r, a, b), "outline": _r2(outline)})
             window = int(float(r["station_m"]) // WINDOW_M)
-            tile = textures.GRAVEL_TILE_M if r["surface"] == sec.UNSEALED else textures.ROAD_TILE_M
+            tile = sec.tile_m(r["surface"], textures.ROAD_TILE_M, textures.GRAVEL_TILE_M)
             e, n, h = rb.e[:, rc], rb.n[:, rc], rb.h[:, rc]
             nr, nc = e.shape
             uv = np.column_stack([np.tile(np.linspace(0, 1, nc), nr), np.repeat(ss[sel] / tile, nc)])
@@ -959,9 +959,9 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
             left_out.append({"road": r["id"], "kind": r["kind"], "name": r.get("name"), "highway": r.get("highway"),
                              "station_m": r["station_m"], "label": r.get("label"), "why": why})
     meshes: list[Mesh] = []
-    letter = {"road": "", "road_plain": "N", "gravel": "", "gravel_narrow": "N"}
+    letter = {"road": "", "road_plain": "N", "gravel": "", "gravel_narrow": "N", "dirt": "", "dirt_narrow": "N"}
     for (material, window), parts in sorted(road_parts.items(), key=lambda kv: (kv[0][1], kv[0][0])):
-        key = "1GRAVEL" if sec.is_unsealed(sec.STYLES.index(material)) else "1ROAD"
+        key = sec.mesh_key(sec.STYLES.index(material))
         meshes += mesh.soup_meshes(f"{key}_X{window:03d}{letter[material]}", material, parts, frame)
     for window, parts in sorted(grass.items()):
         parts = [(p, frame.to_ac(p[:, 0], p[:, 1], p[:, 2])[:, [0, 2]] / 6.0, t) for p, _, t in parts]
@@ -1134,7 +1134,7 @@ def deck_meshes(d: dict, frame: LocalFrame, ground_sample) -> tuple[list[Mesh], 
     pos = frame.to_ac(pts[..., 0], pts[..., 1], hts)
     up = np.zeros_like(pos)
     up[..., 1] = 1.0
-    tile = textures.GRAVEL_TILE_M if d["surface"] == sec.UNSEALED else textures.ROAD_TILE_M
+    tile = sec.tile_m(d["surface"], textures.ROAD_TILE_M, textures.GRAVEL_TILE_M)
     uv = np.stack(np.broadcast_arrays(np.linspace(0, 1, 5)[None, :], (ss / tile)[:, None]), axis=-1)
     road.grid(pos, up, uv)
     for sign in (1.0, -1.0):

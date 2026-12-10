@@ -69,7 +69,7 @@ OVERSHOOT_AHEAD_DEG = 30.0  # and the side road leaves within this of the way a 
 CAR_SPACING_M = 2000.0  # Q7: at most one per 2 km
 CARS_MAX = 6  # Q7: and six a track
 CLASS_RANK = {"trunk": 0, "primary": 1, "secondary": 2, "tertiary": 3}  # the biggest side roads first; links after
-GROUND_PREFIXES = ("1ROAD", "1GRAVEL", "1GRASS")  # the meshes props stand on
+GROUND_PREFIXES = ("1ROAD", "1GRAVEL", "1DIRT", "1GRASS")  # the meshes props stand on
 
 
 # -- the ground the props stand on -----------------------------------------------------------------------------

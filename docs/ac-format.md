@@ -46,9 +46,11 @@ A job with `"layouts": "both"` produces:
 |---|---|---|
 | `1ROAD_###` (sealed road) | ROAD | `road`: `road_marked` (edge lines and a dashed centre line), or `road_plain`: `road_plain` (edge lines only) on a single-lane seal |
 | `1GRAVEL_###` (unsealed road) | GRAVEL | `gravel`: `gravel_road` (two lanes), or `gravel_narrow`: `gravel_road_narrow` (one lane, with a grass strip) |
+| `1DIRT_###` (dirt road and soft tracks) | DIRT | `dirt`: `dirt_road` (two lanes), or `dirt_narrow`: `dirt_road_narrow` (one lane, with a grass strip) |
 | `1GRASS_V###L/R` (verge and skirt; with ground classes, the 2 m verge alone) | GRASS | `grass` |
 | `1ROAD_J###`, `1ROAD_J###N` (side roads' stubs and their throats, sealed: two lanes, one lane) | ROAD | `road`: `road_marked`; `road_plain`: `road_plain` |
 | `1GRAVEL_J###`, `1GRAVEL_J###N` (stubs, unsealed: two lanes, one lane) | GRAVEL | `gravel`: `gravel_road`; `gravel_narrow`: `gravel_road_narrow` |
+| `1DIRT_J###`, `1DIRT_J###N` (stubs, dirt), and `1DIRT_` wherever the table names a `1GRAVEL_` mesh: rings, throats, exits, crossing roads, slip ramps and forks on dirt | DIRT | `dirt`: `dirt_road`; `dirt_narrow`: `dirt_road_narrow` |
 | `1GRASS_J###` (stubs' verges and their flares' verges; without ground classes, the stubs' skirts too) | GRASS | `grass` |
 | `1ROAD_RB<k>_###`, `1GRAVEL_RB<k>_###` (a roundabout's ring), `1ROAD_RB<k>_T` / `_TN` (its throats) | ROAD (GRAVEL) | the road's materials |
 | `1ROAD_RB<k>_K` (a roundabout island's apron and kerb) | ROAD | `kerb`: `kerb` |
@@ -76,28 +78,31 @@ A job with `"layouts": "both"` produces:
 | `FOOTBRIDGE_<n>_STEEL`, `RAILBRIDGE_<n>_STEEL` (a railing; a barrier's rail and the running rails), `RAILBRIDGE_<n>_BALLAST` | visual only | `rail`: `steel`; `ballast`: `ballast` |
 | `FOOTBRIDGE_<n>_ON_<MATERIAL>`, `RAILBRIDGE_<n>_ON_<MATERIAL>` (their approaches, on the ground), `PATH_UNDER_<n>_<MATERIAL>`, `RAILWAY_UNDER_<n>_<MATERIAL>` (under the route's bridges) | visual only | `path_asphalt`: `asphalt`, `path_ground`: `ground`, `bridge_concrete`: `kerb`, `ballast`, `rail` |
 
-- Each physics mesh name matches exactly one KEY. There is deliberately no `WALL` KEY, because defining one is reported to make walls driveable. No KEY contains another (`GRAVEL` overlaps neither `ROAD` nor `GRASS`), and the validator checks both rules, and that the layout's `surfaces.ini` defines the KEY of every physics mesh.
-- **Road chunks:** the road is cut into chunks of 200 m, and also wherever its look changes (sealed or unsealed, one lane or two). Neighbouring chunks share their boundary row of vertices, so there's no gap and no step where the seal ends. The chunk number `###` runs on across `1ROAD` and `1GRAVEL`, and each chunk's verges carry the same number.
-- **Where the road is unsealed** comes from OSM's `surface` (`core/section.py`):
+- Each physics mesh name matches exactly one KEY. There is deliberately no `WALL` KEY, because defining one is reported to make walls driveable. No KEY contains another (`GRAVEL` and `DIRT` overlap neither `ROAD` nor `GRASS`, nor each other), and the validator checks both rules, and that the layout's `surfaces.ini` defines the KEY of every physics mesh.
+- **Road chunks:** the road is cut into chunks of 200 m, and also wherever its look changes (sealed, gravel or dirt, one lane or two). Neighbouring chunks share their boundary row of vertices, so there's no gap and no step where the seal ends. The chunk number `###` runs on across `1ROAD`, `1GRAVEL` and `1DIRT`, and each chunk's verges carry the same number.
+- **Where the road is unsealed** comes from OSM's `surface` (`core/section.py`), in three classes:
   - sealed: `asphalt`, `paved`, `concrete` (and `concrete:*`), `chipseal`, `sealed`, `paving_stones`, `sett`, `metal`;
-  - unsealed: `unpaved`, `gravel`, `fine_gravel`, `compacted`, `pebblestone`, `dirt`, `earth`, `ground`, `mud`, `sand`, `rock`, `grass`, `woodchips`;
-  - anything else, or no tag, takes the class of the longer stretch beside it (with nothing tagged at all: unsealed on `highway=track`, sealed otherwise);
+  - unsealed, drawn as gravel: `unpaved`, `gravel`, `fine_gravel`, `compacted`, `pebblestone`, `rock`, `grass`, `woodchips`;
+  - dirt, the looser of the two (the forestry tracks research's phase 2): `dirt`, `earth`, `ground`, `mud`, `sand`. Its width, crown and lanes follow the unsealed rules; only its surface, look and AI hint differ;
+  - an untagged track (`highway=track`) is unsealed in its own right, even beside a sealed road: dirt at `tracktype=grade4` or `grade5`, gravel otherwise (`section.track_surface`). A soft track whose `surface` says gravel or a seal is drawn as that;
+  - anything else, or no tag, takes the class of the longer stretch beside it (with nothing tagged at all: unsealed, or dirt, on `highway=track` as above, sealed otherwise);
   - then any stretch shorter than 50 m takes its longer neighbour's class, shortest first, so a 10 m culvert or an untagged bridge doesn't make a sliver. Bridges get no exception.
 - **Cross-section:** the carriageway carries a crown of 2.5% on a seal and 4.5% on gravel (NATSPEC AUS-SPEC 0052, unsealed rural roads: "more than 4%"). Width and crown both change gradually over 60 m.
   - **Camber** (superelevation) comes from the DEM either side of the road. Its limit follows the width: 4% at or under 5.0 m, rising in a straight line to 7% at 6.4 m and wider (`section.camber_limit`). On a 4 m road the DEM's two samples are only 3 m apart and catch the hillside and the cut and fill beside it, so before the limit a third of Lower Swamp Road sat at 7%.
   - **Crown in bends:** as the camber grows, the high side turns until, at a camber equal to the crown, the road is one plane. A road under 6.4 m always keeps some crown: at least 0.5% fall either side of the centre at or under 5 m, fading to none at 6.4 m (`section.crown_kept`). So a single-lane road is never one tilted plane. At its 4% limit, a single-lane road, sealed or gravel, falls 4.5% on its low side and rises 3.5% on its high side.
   - Width comes from the `width` tag (raised to 3 m if under it), else `lanes`, else `narrow=yes` (4.5 m), else the class default. `lanes=1` is 4.0 m on either surface.
-  - A track (`highway=track`), sealed or not: 4.0 m, or 3.7 m at `tracktype=grade3`, from the Forest Practices Code 2020's spur pavements (Table 1: 3.7-4.0 m; the forestry tracks research's Q5). Always one lane, with the grass strip on gravel, unless `lanes` says otherwise. An untagged track is unsealed even beside a sealed road. Grade 4 and 5 tracks aren't routed (phase 2: 3.2 m).
+  - A track (`highway=track`), sealed or not: 4.0 m, or 3.7 m at `tracktype=grade3`, from the Forest Practices Code 2020's spur pavements (Table 1: 3.7-4.0 m; the forestry tracks research's Q5). Grade 4 and 5 tracks, the soft ones, are 3.2 m (phase 2), inside the Code's access-track pavements (3.0-3.7 m). Always one lane, with the grass strip on gravel and dirt, unless `lanes` says otherwise.
   - Sealed class defaults: twice the class lane width (secondary 6.4, tertiary 6.0, unclassified and residential 5.8 m).
   - Unsealed class defaults: trunk and primary 6.5, secondary 6.0, tertiary 5.5, unclassified, residential and road 5.0 m; a tagged lane is 3.0 m. AUS-SPEC 0052 asks for at least a 6.0 m formation, verges included, for a single-lane unsealed road and 7.5 m for two lanes, and our road gets 2 m of grass verge either side. These are guideline minima, to be calibrated against measured roads.
   - The job's width option (+15% or +30%) multiplies all of them.
 - **Markings:**
   - A two-lane seal has edge lines and a dashed centre line (`road_marked`).
   - A single-lane seal (`lanes=1` or `lane_markings=no`) has no centre line, and keeps its edge lines (`road_plain`). Most Tasmanian single-lane seals have neither.
-  - Gravel has no markings. A gravel run is one lane (`gravel_narrow`) with `lanes=1` or `narrow=yes`, or with no `lanes` tag when it's under 5.5 m wide as mapped (so unclassified and residential gravel at 5.0 m is one lane, and tertiary at 5.5 m is two).
+  - Gravel and dirt have no markings. A gravel run is one lane (`gravel_narrow`, or `dirt_narrow` on dirt) with `lanes=1` or `narrow=yes`, or with no `lanes` tag when it's under 5.5 m wide as mapped (so unclassified and residential gravel at 5.0 m is one lane, and tertiary at 5.5 m is two).
   - Runs shorter than 50 m join their neighbours here too, within one surface, so a short single-lane bridge keeps the road's centre line.
 - **Edge lines break across a side road's mouth** (the maintainer's decision, 10 Nov 2026): over the mouth's rows, between its flares' tangent points, the outer road vertex on that side takes a `u` just inside the painted line (`mesh.EDGE_BREAK_MARGIN_U`, 0.012, past the line's outer edge: 0.043 on `road_marked`, drawn for 6.4 m, and 0.062 on `road_plain`, drawn for 4 m; 1 less that on the right). The quad beside it then shows plain asphalt, and the line tapers out over the metre either side. No new texture or material. Gravel has no lines, so nothing changes there.
 - **Textures:** `u` runs 0 to 1 across the carriageway, so lines and wheel paths sit in the same place whatever the width. `road_marked` and `road_plain` repeat every 12 m along the road; the gravel textures every 24 m, at 512 x 2048 px (about 1 cm a pixel). The gravel has a pair of darker, compacted wheel paths per lane with fewer stones, loose ridges between and beside them, and a few potholes. The one-lane gravel adds a patchy grass strip about 0.3 m wide down the middle and green fringes at the edges, for CSP's Grass FX. The palette is the mean colours of the CC0 photo texture `gravel_ground_01` (Poly Haven), a grey-brown.
+  - **Dirt** (`dirt_road`, `dirt_road_narrow`) is the same generator with a darker, browner palette (derived from the gravel's, towards forest soil; to check in game), blotchier brightness, darker ruts in the wheel paths, under half the light stones and more potholes (`textures.DIRT_LOOK`). Same size, repeat and wheel-path places, so a stub's throat takes the same band of it.
 - **Terrain:** `1GRASS_T###` reaches 700 m either side of the road, and the world ends there. It's one Delaunay surface over lattices of 4 m to 60 m out, 8 m to 140 m, 16 m to 300 m, then 32 m. It used to end at 300 m, and power towers further out stood on nothing. It's triangulated about its points' middle: in the region's own coordinates (millions of metres) Qhull's rounding made triangles that weren't Delaunay's (10 Dec 2026, `docs/known-issues.md`).
   - **It meets the road's ground without a hole** (`mesh._constrain`, 17 Nov 2026). Its inner edge is the outline of everything the road takes (the road's ribbon, side roads' stubs and flares, roundabouts, crossing roads), and every edge of that outline is an edge of a terrain triangle. A plain Delaunay triangulation doesn't promise that: where a lattice point stood near a long outline edge (a skirt's last 5 m step, across a skewed stub's first row) or two pieces met at a sharp angle, triangles reached across the outline, and the ones dropped for lying over the road left holes of up to a few square metres. So every triangle the outline passes through is taken out, and the ground those covered is triangulated again with the outline as its edges (shapely's constrained Delaunay triangulation). That adds no points of its own. Where two pieces' outlines cross (a stub's skirt reaching over the road's), the crossing is neither's vertex, and a terrain point there would meet both edges in T-junctions: rounded to the KN5's 32-bit floats, those open into cracks a fraction of a millimetre wide, and on Esperance Coast Road (18 Nov 2026) the hole check found one 4.4 km from the origin. So the terrain meets a crossing lying over both pieces instead (`mesh._crossings`): it takes the end of one of the two edges, just inside the other piece (most crossings are within a few centimetres of one), so it shares that whole edge; or, further from both, its point stands 2 cm inside both edges (rounding moves a point by about 2 mm at most, 30 km out), at the mean of the two edges' heights there. It changes a few dozen to a few hundred triangles a track, all beside the road's ground; everything else is as Delaunay made it.
   - **Ground classes:** where the region has a vegetation map for the ground (TASVEG in Tasmania), each terrain triangle takes the class of the ground near its centre (warped and tidied, below), and each class's triangles are gathered from consecutive 400 m chunks into meshes of about 24,000 triangles (or 3.2 km with at least a quarter of that), named by their first chunk and the class's letter (`1GRASS_T012P`). So a track has about as many terrain meshes as without classes: Grasstree Hill 32 (33 without, 167 with a mesh per class per chunk). The skirt beyond the 2 m verge joins the terrain and takes its class too, so under forest only the verge is mown grass. One capital letter never spells a second surface KEY. Without a map, the terrain is one `terrain` mesh per chunk, as before.
@@ -119,7 +124,7 @@ A job with `"layouts": "both"` produces:
 
 ## Surfaces (`data/surfaces.ini`)
 
-`ROAD` (friction 0.98) and `GRASS` (0.75, `grass.wav`, dirt 1, not a valid track, `_EXT_SURFACE_TYPE=GRASS`) on every track, `GRAVEL` as `[SURFACE_2]` only on a track with unsealed road, and `FOOTWAY` after them only on a track with kerbed town roads' footpaths: ROAD's values but `IS_VALID_TRACK=0`, so running on a footpath counts as off the track, as grass does (the kerbs research's Q4). Not AC's own `KERB`, a race track's rumble strip with its sound and vibration. GRAVEL's:
+`ROAD` (friction 0.98) and `GRASS` (0.75, `grass.wav`, dirt 1, not a valid track, `_EXT_SURFACE_TYPE=GRASS`) on every track, `GRAVEL` as `[SURFACE_2]` only on a track with gravel road, `FOOTWAY` after them only on a track with kerbed town roads' footpaths, and `DIRT` last, only on a track with dirt road (so a track without it is written as before): ROAD's values but `IS_VALID_TRACK=0`, so running on a footpath counts as off the track, as grass does (the kerbs research's Q4). Not AC's own `KERB`, a race track's rumble strip with its sound and vibration. GRAVEL's:
 
 ```ini
 [SURFACE_2]
@@ -144,7 +149,7 @@ _EXT_PERLIN_OCTAVES=3
 _EXT_PERLIN_PERSISTENCE=0.5
 ```
 
-- **One KEY for every unsealed `surface` value** in v1. `unpaved` and `gravel` are 92% of the unsealed length in the Derwent Valley and the Huon. A second, looser `DIRT` key for `dirt`, `earth`, `ground`, `mud` and `sand` can follow if testing shows the difference is worth it.
+- **Two unsealed KEYs** since the forestry tracks research's phase 2 (Q6, accepted 29 Nov 2026): `GRAVEL`, and the looser `DIRT` for `dirt`, `earth`, `ground`, `mud` and `sand` and for soft tracks (below). `unpaved` and `gravel` are 92% of the unsealed length on the routable roads of the Derwent Valley and the Huon; on tracks, `dirt` and `ground` are 17% of the tagged length statewide, mostly on grade 4 and 5.
 - **Why these numbers.** Kunos's own loose surfaces are run-off, built to slow a car down: friction 0.7-0.8 with dirt 1 (Laguna Seca's and Zandvoort's `GRAVEL`, Black Cat County's `OFF`, as copied in third-party server repositories). People building gravel road stages settle on friction 0.87-0.90, damping 0-0.02 and dirt 0.8-1 (assettocorsamods.net threads "new CSP +Gravel" and "How to use surfaces in surfaces.ini", 2019-2024). This is a road to drive at pace, so its damping and dirt sit in the second range. Its friction no longer does:
   - **Friction 0.80**, the maintainer's choice (5 Nov 2026), not yet tried by hand. It started at 0.88, in the community range, but in game (5 Nov) AC's AI read that as only 10% less grip than the seal's 0.98: wheel slip as on a seal, about 106 km/h on average over Hartz Road's two-lane gravel (up to 140), and a median of 93-96 km/h on Lower Swamp Road's one lane (up to 156).
   - 0.80 is the top of the range of Kunos's own loose surfaces. Like 0.88, it's under the 0.89 above which one modder found gravel made the tyres squeal, and under 0.9, below which CSP 0.2.5's ParticlesFX makes "dusty tracks". Dirt on the tyres takes off about another 20% (one community skidpad test).
@@ -158,15 +163,47 @@ _EXT_PERLIN_PERSISTENCE=0.5
 - **No `WAV_PITCH=extended-0`.** That switches on CSP's extended track physics, on which vanilla AC crashes by design, and none of it is needed here.
 - **All of it is to confirm in game** (`docs/known-issues.md`).
 
+`DIRT`'s, on a track with gravel and footpaths (its section number follows whatever comes before it):
+
+```ini
+[SURFACE_4]
+KEY=DIRT
+FRICTION=0.72
+DAMPING=0.03
+WAV=gravel.wav
+WAV_PITCH=0
+FF_EFFECT=NULL
+DIRT_ADDITIVE=1.0
+IS_VALID_TRACK=1
+BLACK_FLAG_TIME=0
+SIN_HEIGHT=0.02
+SIN_LENGTH=0.5
+IS_PITLANE=0
+VIBRATION_GAIN=0.1
+VIBRATION_LENGTH=0.35
+_EXT_SURFACE_TYPE=GRAVEL
+_EXT_SURFACE_TYPE_MODIFIER=LOOSE
+_EXT_PERLIN_NOISE=1
+_EXT_PERLIN_OCTAVES=3
+_EXT_PERLIN_PERSISTENCE=0.5
+```
+
+- The same fields as `GRAVEL`'s. Starting values from the gravel research's tables, **none of them tried by hand** (the forestry research's in-game test 4 drives a soft track built both ways):
+  - **Friction 0.72**, inside Kunos's own loose surfaces (0.7-0.8) and under GRAVEL's 0.80, so the two can be tuned against each other by a person at the wheel.
+  - **Damping 0.03 and dirt additive 1.0**, as Kunos's loose surfaces have them: the tyres clog more than on gravel.
+  - **`_EXT_SURFACE_TYPE_MODIFIER=LOOSE`**: CSP's surface-tweaks page gives the modifier as "adjusts SurfacesFX behavior for sand, grass and gravel. Default value is `REGULAR`", with the values `LOOSE`, `REGULAR` and `FIRM` (read 11 Dec 2026). The type stays `GRAVEL`, one of the page's six (`EXTRATURF`, `GRASS`, `GRAVEL`, `KERB`, `OLD`, `SAND`).
+  - A 2 cm ripple (`SIN_HEIGHT=0.02`) at GRAVEL's 2 m wavelength: rougher than the gravel's 1 cm.
+  - `gravel.wav`, as GRAVEL (never `grass.wav`), and a valid track surface: it's the road.
+
 ## Custom Shaders Patch (`extension/`)
 
 Vanilla AC ignores this folder. `ext_config.ini` holds:
 
 - **Grass FX and Rain FX:** grass grows on the grass and terrain materials, and the road gets puddles. With ground classes (Tasmania, and the mainland where the NVIS mirror is configured), Grass FX grows each class's own grass from our own atlas (see "Grass FX" below), and every ground material, grass or not (forest, canopy, bare ground and cut batters too), is rough for Rain FX.
   - The seal (`road`, `road_plain`) occludes grass, gets puddles and soaks.
-  - Gravel gets puddles too and is rough (no reflections, only darker when wet). One-lane gravel (`gravel_narrow`) is also a grass material, so Grass FX grows blades on its grass strip (CSP's default colour mask grows grass only on green, mid-dark pixels); two-lane gravel occludes grass instead.
+  - Gravel gets puddles too and is rough (no reflections, only darker when wet). One-lane gravel (`gravel_narrow`) is also a grass material, so Grass FX grows blades on its grass strip (CSP's default colour mask grows grass only on green, mid-dark pixels); two-lane gravel occludes grass instead. Dirt is listed as gravel is: `dirt` and `dirt_narrow` in the same places as `gravel` and `gravel_narrow`.
   - No tiling fix (`ksPerPixel_tilingfix`) on the gravel: it shifts the texture at random and would break the wheel paths.
-- **`[TYRES_FX]`**, only on a track with gravel: the colours of dust and of dirt on the tyres, as three pairs (`DIRT_COLOR_A/B` from the gravel texture, `GRASS_COLOR_A/B` from the grass, `SOIL_COLOR_A/B` from the terrain's bare earth). A is the texture's mean colour and B 0.55 of it. A track's own section switches CSP's generic one (`config/tracks/generic/generic.ini`) off entirely (CSP 0.2.4), so ours carries all three pairs and the generic's four gains (`DIRT_GAIN`, `DIRT_FADE_GAIN`, `GRASS_GAIN`, `GRASS_FADE_GAIN`) at 1.0.
+- **`[TYRES_FX]`**, only on a track with gravel or dirt: the colours of dust and of dirt on the tyres, as three pairs (`DIRT_COLOR_A/B` from the gravel texture, or the dirt texture on a track with dirt and no gravel, `GRASS_COLOR_A/B` from the grass, `SOIL_COLOR_A/B` from the terrain's bare earth). A is the texture's mean colour and B 0.55 of it. A track's own section switches CSP's generic one (`config/tracks/generic/generic.ini`) off entirely (CSP 0.2.4), so ours carries all three pairs and the generic's four gains (`DIRT_GAIN`, `DIRT_FADE_GAIN`, `GRASS_GAIN`, `GRASS_FADE_GAIN`) at 1.0.
 - **Regulatory signs:** their faces' material (`sign_retro`) is one of the retroreflective ones, ksDiffuse 2.0 at night under `NIGHT_SMOOTH` as the speed signs' faces ("Regulatory signs and zebra crossings" below).
 - **Traffic signals:** on a track with any, a `[CONDITION_...]` named `SIGNALS_FLASHING` (`INPUT=ONE`, flashing at 1 Hz, synced) and a `[MATERIAL_ADJUSTMENT_n]` after the retroreflective ones that sets the amber lenses' (`signal_amber`) `ksEmissive` under it, so they flash ("Traffic signals and street-name blades" below). A job with `"signals": "cycling"` has neither: instead a `[SCRIPT_...]` section, last, with `SCRIPT=signals.lua`, the track Lua script beside it that cycles the lights ("Cycling lights" below).
 - **Water:** `[INCLUDE: common/materials_track.ini]` and `[Material_Water]` give the `water` material CSP's water shader, as `LAKE` or `SEA`. Vanilla AC shows a flat, glossy blue-green surface.
@@ -312,6 +349,7 @@ The atlas, `extension/grass_fx/mapcreator.dds` (`core/grassfx.py`): 8 x 4 cells 
   - Kunos's own point-to-point track, `ks_drag`, sidesteps the problem: one straight AI line runs 2,469 m, past every layout's finish (`AC_OPEN_FINISH_L/R`, 204 m to 2,004 m along it), so even the 2,000 m layout leaves 465 m of line after its finish.
 - **Hints on gravel:** one `[HINT_n]` of pace **0.8** (`layout.AI_GRAVEL_PACE`) over each unsealed run before the finish, by the maintainer's decision of 5 Nov 2026. With no hint, and GRAVEL at friction 0.88, AC's AI overdrove the gravel in game (5 Nov), at about tarmac pace (Surfaces above). On Lower Swamp Road in reverse, all 5 cars jumped the crest the validator warns about, about 1.8 km in (a 175 m vertical radius), and took about 70 damage each.
   - The runs are the stretches the `1GRAVEL_###` meshes cover (the section stage's `unsealed`, cut where the surface changes), in each layout's own driving order. The hints are in the same fractions of the line's own length as the run-off's.
+  - **On dirt** (the `1DIRT_###` stretches) the hint is **0.7** (`layout.AI_DIRT_PACE`, forestry phase 2): a little under the gravel's, as DIRT's grip is lower. A run that changes from gravel to dirt gets two hints, end to end. **Untested in game**, and like the gravel's it scales corner speed only, so on a straight DIRT's own friction is the lever.
   - Each is cut at the finish gate: from there the run-off ramp sets the pace, so the two never overlap, and a run wholly after the finish gets none. Unsealed stretches under 50 m have already joined their neighbours (`section.settle`), so there's no separate minimum.
   - A sealed track's `ai_hints.ini` is exactly as before: the run-off ramp alone.
   - **It may not slow the AI on a straight.** A hint scales the speed AC allows for the line's curvature (above): on the straight reverse run-off, 0.2 and 0.05 did nothing, and only 0 stopped a car. So 0.8 should slow the AI into gravel bends, but may do little on a straight, or over a straight crest like Lower Swamp Road's. GRAVEL's lower friction is the other lever. To check in game (`docs/known-issues.md`).
@@ -694,8 +732,8 @@ Coordinates are in the region's metric CRS (`crs`), as `route.npz`'s are, rounde
   - `way_id`: its first way; `way_ids`: every way it was followed along;
   - `highway`, `name`, `closure` (`major`, `minor` or `limited`) and `access` (the most specific access tag, or null);
   - `tags`: those of `highway`, `name`, `ref`, `surface`, `lanes`, `width`, `narrow`, `lane_markings`, `oneway`, `maxspeed`, `access`, `motor_vehicle`, `vehicle` and `junction` its first way has;
-  - `surface_class`: `sealed`, `unsealed`, or null where its `surface` gives neither;
-  - `width_m` and `width_source`: its carriageway from `section.width_from_tags`, as mapped (before the job's width option); `unsealed` widths where `surface_class` is unsealed;
+  - `surface_class`: `sealed`, `unsealed`, `dirt` (`dirt`, `earth`, `ground`, `mud`, `sand`), or null where its `surface` gives none;
+  - `width_m` and `width_source`: its carriageway from `section.width_from_tags`, as mapped (before the job's width option); `unsealed` widths where `surface_class` is unsealed or dirt;
   - `length_m`: how far it was followed; `ends`: why it stopped: `length` (100 m), `dead_end`, `branches` (no way on within 60°), `joins` (only ways already followed go on), `meets_route` or `roundabout` (a ring the route doesn't drive);
   - `line`: its centreline from the junction node outwards, `length_m` long;
   - `fork`, only on a side road under 25° (what a gore stub needs, "Shallow forks" below): `length_m`, `ends`, `way_ids` and `line`, as above but followed out to 150 m; `along` (`ahead`: it runs beside the road ahead of its node, or `behind`); `kind` (`diverge` or `merge`: one-way, running out of the node or into it with the traffic beside its gore; `split`: one-way against it, a divided road's other carriageway where it splits off; `two_way`); `flow`, which way the traffic beside its gore on the road runs (`out` of the node or `in`); `opposing`, whether its gore splits opposing traffic; and `main`, the route's own way beside it (`way_id`, `highway`, `maxspeed`, `oneway`, `lane_markings`), as `ramps.json` has it.

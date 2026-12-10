@@ -188,7 +188,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # Where the two halves form one tilted plane, with no crown left.
         "plane_share": round(float(np.mean(slope_l + slope_r < 1e-6)), 3),
         "surface_m": {sec.SEALED: round(float(ds[~unsealed[:-1]].sum()), 1),
-                      sec.UNSEALED: round(float(ds[unsealed[:-1]].sum()), 1)},
+                      sec.UNSEALED: round(float(ds[unsealed[:-1]].sum()), 1)}
+        | ({sec.DIRT: round(float(ds[sec.is_dirt(style[:-1])].sum()), 1)} if sec.is_dirt(style).any() else {}),
         # Runs whose own `surface` gave no class (no tag, or a value outside both lists), by that value.
         "surface_inherited_m": inherited,
         "surface_changes": int(np.count_nonzero(np.diff(unsealed.astype(np.int8)))),

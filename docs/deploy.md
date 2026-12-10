@@ -75,7 +75,8 @@ Each step below is a decision or an account for the operator to set up. They are
    - Turnstile keys: `MAPCREATOR_TURNSTILE_SECRET` and `MAPCREATOR_TURNSTILE_SITE_KEY`.
    - Keep these in a secrets manager and inject them at deploy time. Never commit them.
 3. **Router.**
-   - Import a GraphHopper car graph from the same extract and serve it to the web app only.
+   - Make the routing copy of the same extract (osmium-tool), import a GraphHopper car graph from it and serve it to the web app only (`deploy/graphhopper/README.md`).
+   - **Re-import after any change to `deploy/graphhopper/`.** GraphHopper refuses a graph imported with another model or other encoded values. The forestry tracks' phase 2 changed all three: the custom model (tracks of every grade, public service roads), the encoded values (`surface`, for the soft track note) and the extract it imports (driveways, car park aisles and `4wd_only=yes` ways left out). Until the router is re-imported, its previews refuse grade 4 and 5 tracks and public service roads that the build takes (`docs/known-issues.md`).
    - Set `MAPCREATOR_ROUTER=graphhopper` and `MAPCREATOR_GRAPHHOPPER_URL`.
 4. **Web app.**
    - Deploy `deploy/examples/compose.web.yaml`, behind TLS on a public hostname (`MAPCREATOR_PUBLIC_URL`).

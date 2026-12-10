@@ -32,7 +32,7 @@ from scipy.spatial import Delaunay, cKDTree
 from mapcreator import cpus
 from mapcreator.core import classmap, textures
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
-from mapcreator.core.section import STYLES, is_unsealed
+from mapcreator.core.section import STYLES, is_unsealed, mesh_key
 from mapcreator.core.textures import GRAVEL_TILE_M, ROAD_TILE_M
 
 VERGE_M = 2.0
@@ -264,9 +264,11 @@ def _mesh(name, material, pos, tri, uv, normals=None) -> Mesh:
                 tri.astype(np.int64))
 
 
+# The road meshes' names start with one of these: sealed, gravel and dirt (`section.mesh_key`).
+ROAD_PREFIXES = ("1ROAD", "1GRAVEL", "1DIRT")
 # The texture of each road material (`section.STYLES`).
 ROAD_TEXTURE = {"road": "road_marked", "road_plain": "road_plain", "gravel": "gravel_road",
-                "gravel_narrow": "gravel_road_narrow"}
+                "gravel_narrow": "gravel_road_narrow", "dirt": "dirt_road", "dirt_narrow": "dirt_road_narrow"}
 
 
 def road_chunks(style: np.ndarray, per: int) -> list[tuple[int, int]]:
@@ -299,7 +301,8 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
                   grass_uv_m: float = 6.0, skirt: bool = True, cut: dict[str, np.ndarray] | None = None,
                   edge_break: dict[str, np.ndarray] | None = None, name_prefix: str = "",
                   kerb: dict[str, np.ndarray] | None = None) -> list[Mesh]:
-    """Road chunks named 1ROAD_### (sealed) or 1GRAVEL_### (unsealed), verge/skirt chunks named 1GRASS_V###.
+    """Road chunks named 1ROAD_### (sealed), 1GRAVEL_### or 1DIRT_### (unsealed), verge/skirt chunks named
+    1GRASS_V###.
 
     `style` is the section's style code per station (`section.STYLES`); without it the road is all sealed and
     marked. The chunk number ### runs on across both surfaces, so every name is unique.
@@ -336,7 +339,7 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
                     grid[edge_break["L"][sl], 0] = inside
                     grid[edge_break["R"][sl], nc - 1] = 1.0 - inside
                 v = np.repeat(s[sl] / (gravel_uv_m if gravel else road_uv_m), nc)
-                name = f"{'1GRAVEL' if gravel else '1ROAD'}_{name_prefix}{k:03d}"
+                name = f"{mesh_key(style[r0])}_{name_prefix}{k:03d}"
                 out.append(_mesh(name, material, pos, tri, np.column_stack([u, v])))
             else:
                 if nc < 2:

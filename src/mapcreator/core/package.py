@@ -51,13 +51,29 @@ GRAVEL_SURFACE = {
     "_EXT_SURFACE_TYPE": "GRAVEL", "_EXT_SURFACE_TYPE_MODIFIER": "REGULAR", "_EXT_PERLIN_NOISE": "1",
     "_EXT_PERLIN_OCTAVES": "3", "_EXT_PERLIN_PERSISTENCE": "0.5",
 }
+# The looser unsealed road (1DIRT_### meshes): `dirt`, `earth`, `ground`, `mud` and `sand`, and tracks graded 4 or 5
+# with no `surface` (`core.section`), written only for a track that has some. The forestry tracks research's phase 2
+# (Q6, accepted 29 Nov 2026), its starting values from the gravel research's tables, none of them tried by hand:
+# - FRICTION 0.72, inside Kunos's own loose surfaces (0.7-0.8) and under GRAVEL's 0.80, so the two can be tuned
+#   against each other by a person at the wheel (in-game test 4).
+# - DAMPING 0.03 and DIRT_ADDITIVE 1.0, as Kunos's loose surfaces have it: the tyres clog more than on gravel.
+# - WAV gravel.wav, as GRAVEL (never grass.wav: CSP would draw its dirt as grass).
+# - _EXT_SURFACE_TYPE GRAVEL with the LOOSE modifier, which "adjusts SurfacesFX behavior for sand, grass and gravel"
+#   (values LOOSE, REGULAR and FIRM; cup.acstuff.club/docs/csp/tracks/surface-tweaks): GRAVEL itself is REGULAR.
+# - A 2 cm ripple at GRAVEL's 2 m wavelength, as CSP's Perlin noise: rougher than GRAVEL's 1 cm.
+# - Valid track: it's the road, not run-off.
+# DIRT contains no other KEY and is contained in none (a mesh name must match exactly one).
+DIRT_SURFACE = {
+    **GRAVEL_SURFACE, "KEY": "DIRT", "FRICTION": "0.72", "DAMPING": "0.03", "DIRT_ADDITIVE": "1.0",
+    "SIN_HEIGHT": "0.02", "_EXT_SURFACE_TYPE_MODIFIER": "LOOSE",
+}
 # A kerbed town road's footpaths (1FOOTWAY_### meshes, `core.kerbs`), written only for a track that has some: ROAD's
 # grip, but not valid track (Q4), so running on the footpath counts as off the track, as grass does. No sound or
 # vibration (AC's built-in KERB, a race track's rumble strip, isn't a concrete footpath).
 FOOTWAY_SURFACE = {**SURFACES[0], "KEY": "FOOTWAY", "IS_VALID_TRACK": "0"}
 # Every KEY a track of ours can define. A physics mesh name must contain exactly one of these (or WALL).
-SURFACE_KEYS = tuple(s["KEY"] for s in SURFACES) + (GRAVEL_SURFACE["KEY"], FOOTWAY_SURFACE["KEY"])
-ROAD_KEYS = ("ROAD", "GRAVEL")  # the drivable road: spawns, the AI line and colliders are checked against both
+SURFACE_KEYS = tuple(s["KEY"] for s in SURFACES) + (GRAVEL_SURFACE["KEY"], FOOTWAY_SURFACE["KEY"], DIRT_SURFACE["KEY"])
+ROAD_KEYS = ("ROAD", "GRAVEL", "DIRT")  # the drivable road: spawns, the AI line and colliders are checked against these
 
 
 def ini(sections: list[tuple[str, dict]]) -> str:
@@ -69,10 +85,12 @@ def ini(sections: list[tuple[str, dict]]) -> str:
     return CRLF.join(lines)
 
 
-def surfaces_ini(gravel: bool = False, footway: bool = False) -> str:
-    """`data/surfaces.ini`: ROAD and GRASS, plus GRAVEL for a track with unsealed road and FOOTWAY for one with kerbed
-    town roads' footpaths, numbered on in that order."""
-    extra = ([GRAVEL_SURFACE] if gravel else []) + ([FOOTWAY_SURFACE] if footway else [])
+def surfaces_ini(gravel: bool = False, footway: bool = False, dirt: bool = False) -> str:
+    """`data/surfaces.ini`: ROAD and GRASS, plus GRAVEL for a track with gravel road, FOOTWAY for one with kerbed
+    town roads' footpaths and DIRT for one with dirt road, numbered on in that order. DIRT comes last, so a track
+    without it is written as before it existed."""
+    extra = ([GRAVEL_SURFACE] if gravel else []) + ([FOOTWAY_SURFACE] if footway else []) + (
+        [DIRT_SURFACE] if dirt else [])
     return ini([(f"SURFACE_{i}", s) for i, s in enumerate(SURFACES + extra)])
 
 

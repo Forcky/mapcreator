@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import io
 import struct
+from dataclasses import dataclass
 from functools import partial
 
 import numpy as np
@@ -312,6 +313,13 @@ GRAVEL_GREY = np.array([149.0, 135.0, 111.0])
 GRAVEL_BROWN = np.array([144.0, 127.0, 98.0])
 STONE_LIGHT = np.array([190.0, 177.0, 156.0])
 STONE_DARK = np.array([98.0, 80.0, 50.0])
+# Dirt (`dirt_road`): the gravel's palette made darker and browner, towards forest soil (a rally mod's dark forest
+# soil is #362E20, CSP's generic dirt #998865; GRAVEL_ROADS research §3.4), with fewer, darker stones. Derived, not
+# measured: to check in game beside the gravel.
+DIRT_GREY = np.array([118.0, 103.0, 82.0])
+DIRT_BROWN = np.array([110.0, 90.0, 64.0])
+DIRT_STONE_LIGHT = np.array([160.0, 146.0, 124.0])
+DIRT_STONE_DARK = np.array([70.0, 56.0, 36.0])
 WHEEL_PATH_FROM_LANE_CENTRE_M = 0.8
 WHEEL_PATH_HALF_M = 0.25  # each wheel path about 0.5 m wide
 GRASS_STRIP_HALF_M = 0.15  # a single-lane road's centre strip, about 0.3 m wide
@@ -331,6 +339,31 @@ def _uniform(a: np.ndarray) -> np.ndarray:
     return out.reshape(a.shape)
 
 
+@dataclass(frozen=True)
+class LooseLook:
+    """What tells one loose road texture from another (`_loose_road`): its palette, how patchy its brightness is, how
+    much darker its wheel paths are and lighter its ridges, how many stones it has (shares of the pixels, light and
+    dark), and how much of it is potholed and how dark."""
+    grey: np.ndarray
+    brown: np.ndarray
+    stone_light: np.ndarray
+    stone_dark: np.ndarray
+    patchy: float = 0.35
+    path_dark: float = 0.06
+    ridge_light: float = 0.04
+    light_share: float = 0.055
+    dark_share: float = 0.035
+    hole_quantile: float = 0.993
+    hole_dark: float = 0.18
+
+
+GRAVEL_LOOK = LooseLook(GRAVEL_GREY, GRAVEL_BROWN, STONE_LIGHT, STONE_DARK)
+# Looser than the gravel: blotchier, deeper-rutted wheel paths, fewer stones (fines and soil, not a laid pavement) and
+# more potholes.
+DIRT_LOOK = LooseLook(DIRT_GREY, DIRT_BROWN, DIRT_STONE_LIGHT, DIRT_STONE_DARK, patchy=0.5, path_dark=0.11,
+                      ridge_light=0.06, light_share=0.025, dark_share=0.03, hole_quantile=0.985, hole_dark=0.25)
+
+
 def gravel_road(lanes: int = 2, size: tuple[int, int] = GRAVEL_SIZE, seed: int = 41) -> Image.Image:
     """A gravel road seen from above: u = 0..1 across the carriageway (as `road_marked`), repeating every
     GRAVEL_TILE_M along it. Every layer is periodic along the road, so the texture tiles without a seam.
@@ -346,6 +379,23 @@ def gravel_road(lanes: int = 2, size: tuple[int, int] = GRAVEL_SIZE, seed: int =
       coloured as the `grass` texture. CSP's Grass FX grows blades on green, so with the material in
       `GRASS_MATERIALS` they grow there and nowhere else on the road.
     """
+    return _loose_road(GRAVEL_LOOK, lanes, size, seed)
+
+
+def dirt_road(lanes: int = 2, size: tuple[int, int] = GRAVEL_SIZE, seed: int = 43) -> Image.Image:
+    """A dirt road or soft track seen from above (the DIRT surface, `core.package`): the gravel's generator
+    (`gravel_road`) with `DIRT_LOOK`, darker and looser. The same wheel paths, ridges and (one lane) grass strip, in
+    the same places, so a stub's throat takes the same band of it (`stubs.THROAT_U`)."""
+    return _loose_road(DIRT_LOOK, lanes, size, seed)
+
+
+def dirt_road_narrow() -> Image.Image:
+    """`dirt_road` for a single-lane road or track: one pair of wheel paths, and the grass strip."""
+    return dirt_road(lanes=1)
+
+
+def _loose_road(look: LooseLook, lanes: int, size: tuple[int, int], seed: int) -> Image.Image:
+    """`gravel_road`'s drawing, in a `LooseLook`."""
     rows, cols = size
     width = GRAVEL_WIDTH_M[lanes]
     x = ((np.arange(cols) + 0.5) / cols - 0.5) * width  # metres from the centreline, + = right in the image
@@ -363,21 +413,21 @@ def gravel_road(lanes: int = 2, size: tuple[int, int] = GRAVEL_SIZE, seed: int =
 
     hue = tileable_noise(size, 1.6, seed)[..., None]
     bright = 0.6 * tileable_noise(size, 1.6, seed + 1) + 0.4 * tileable_noise(size, 0.3, seed + 2)
-    rgb = GRAVEL_GREY * (1 - hue) + GRAVEL_BROWN * hue
-    rgb = rgb * (1 + (bright[..., None] - 0.5) * 0.35)
-    rgb = rgb * (1 - 0.06 * path + 0.04 * ridge)[None, :, None]
+    rgb = look.grey * (1 - hue) + look.brown * hue
+    rgb = rgb * (1 + (bright[..., None] - 0.5) * look.patchy)
+    rgb = rgb * (1 - look.path_dark * path + look.ridge_light * ridge)[None, :, None]
 
     density = (1.0 - 0.7 * path + 0.8 * ridge)[None, :]
     rank = _uniform(tileable_noise(size, 0.6, seed + 3))
     grain = tileable_noise(size, 0.2, seed + 4)[..., None]
-    light = rank > 1 - 0.055 * density
-    dark = rank < 0.035 * density
-    rgb = np.where(light[..., None], 0.75 * STONE_LIGHT * (0.92 + 0.16 * grain) + 0.25 * rgb, rgb)
-    rgb = np.where(dark[..., None], 0.75 * STONE_DARK * (0.9 + 0.2 * grain) + 0.25 * rgb, rgb)
+    light = rank > 1 - look.light_share * density
+    dark = rank < look.dark_share * density
+    rgb = np.where(light[..., None], 0.75 * look.stone_light * (0.92 + 0.16 * grain) + 0.25 * rgb, rgb)
+    rgb = np.where(dark[..., None], 0.75 * look.stone_dark * (0.9 + 0.2 * grain) + 0.25 * rgb, rgb)
 
     pot = tileable_noise(size, 2.0, seed + 5)
-    holes = np.clip((pot - np.quantile(pot, 0.993)) / 0.02, 0, 1) * (1 - edge)[None, :]
-    rgb = rgb * (1 - 0.18 * holes[..., None])
+    holes = np.clip((pot - np.quantile(pot, look.hole_quantile)) / 0.02, 0, 1) * (1 - edge)[None, :]
+    rgb = rgb * (1 - look.hole_dark * holes[..., None])
 
     if lanes == 1:
         # Ragged edges (a few centimetres either way) and gaps every metre or two: grass, not a painted line.
@@ -409,13 +459,13 @@ def hex_colour(rgb, scale: float = 1.0) -> str:
 DIRT_SHADE = 0.55
 
 
-def tyre_dirt_colours() -> dict[str, str]:
+def tyre_dirt_colours(road: str = "gravel_road") -> dict[str, str]:
     """`[TYRES_FX]` colour pairs for CSP from our own textures, so dust and dirty tyres match the ground they came
-    from: dirt from the gravel road, grass from the grass, soil from the terrain's bare earth (its vegetation
-    left out). A is the mean colour, B a darker shade of it, as in CSP's generic pairs
-    (`config/tracks/generic/generic.ini`)."""
+    from: dirt from the loose road (`road`: the gravel, or the dirt on a track with no gravel), grass from the grass,
+    soil from the terrain's bare earth (its vegetation left out). A is the mean colour, B a darker shade of it, as in
+    CSP's generic pairs (`config/tracks/generic/generic.ini`)."""
     soil = _ground_layers(512, 3)[0]
-    means = (("DIRT", mean_colour(gravel_road())), ("GRASS", mean_colour(grass())),
+    means = (("DIRT", mean_colour(LIBRARY[road]())), ("GRASS", mean_colour(grass())),
              ("SOIL", soil.reshape(-1, 3).mean(axis=0)))
     out = {}
     for key, mean in means:
@@ -477,7 +527,8 @@ def tgsi(size: int = 256, seed: int = 91) -> Image.Image:
 
 
 LIBRARY = {"asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_plain": road_plain, "gravel_road": gravel_road,
-           "gravel_road_narrow": gravel_road_narrow, "grass": grass, "ground": ground, "steel": steel, "water": water,
+           "gravel_road_narrow": gravel_road_narrow, "dirt_road": dirt_road, "dirt_road_narrow": dirt_road_narrow,
+           "grass": grass, "ground": ground, "steel": steel, "water": water,
            "kerb": kerb, "ballast": ballast, "ground_cut": ground_cut,
            "ground_cut_red": partial(ground_cut, seed=271, colours=CUT_RED),
            **{name: partial(ground_cover, name) for name in GROUND_COVERS}}

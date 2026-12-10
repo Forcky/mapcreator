@@ -1,7 +1,8 @@
 """Road cross-section: surface, carriageway width and the slope of each half.
 
-**Surface.** Each OSM run is sealed or unsealed by its `surface` tag (`surface_class`). Runs with no tag, or a
-value outside both lists, take the class of the longer stretch beside them. Then any stretch shorter than
+**Surface.** Each OSM run is sealed, unsealed (gravel) or dirt by its `surface` tag (`surface_class`); an untagged
+track is unsealed, or dirt when it's graded 4 or 5 (`track_surface`). Runs with no tag, or a value outside the
+lists, take the class of the longer stretch beside them. Then any stretch shorter than
 `MIN_SURFACE_RUN_M` takes its longer neighbour's class (`settle`), so a 10 m concrete culvert on a gravel road
 stays gravel. Bridges get no exception. Tasmania tags surfaces well: 98-100% of drivable ways in the Derwent
 Valley and the Huon carry one.
@@ -55,11 +56,18 @@ LANE_WIDTH = {
     "unclassified": 2.9, "residential": 2.9, "road": 2.9, "living_street": 2.6,
 }
 
-SEALED, UNSEALED = "sealed", "unsealed"
+SEALED, UNSEALED, DIRT = "sealed", "unsealed", "dirt"
+# Both loose classes: unsealed road, drawn and driven as gravel (1GRAVEL_###) or as dirt (1DIRT_###).
+LOOSE = frozenset({UNSEALED, DIRT})
 # OSM `surface` values by class. Anything else (`wood` on a bridge, say) counts as untagged and inherits.
 SEALED_SURFACES = frozenset({"asphalt", "paved", "concrete", "chipseal", "sealed", "paving_stones", "sett", "metal"})
-UNSEALED_SURFACES = frozenset({"unpaved", "gravel", "fine_gravel", "compacted", "pebblestone", "dirt", "earth",
-                               "ground", "mud", "sand", "rock", "grass", "woodchips"})
+UNSEALED_SURFACES = frozenset({"unpaved", "gravel", "fine_gravel", "compacted", "pebblestone", "rock", "grass",
+                               "woodchips"})
+# The looser of the two unsealed surfaces, DIRT (the forestry tracks research's phase 2, Q6, 29 Nov 2026).
+DIRT_SURFACES = frozenset({"dirt", "earth", "ground", "mud", "sand"})
+# Tracks this soft are dirt when their `surface` doesn't say otherwise (OSM's wiki: grade4 "Mostly soft", grade5
+# "Soft. An unimproved track lacking hard materials").
+SOFT_GRADES = frozenset({"grade4", "grade5"})
 MIN_SURFACE_RUN_M = 50.0
 
 # Unsealed carriageway (the running surface, not the formation) by class, with no `width` or `lanes` tag.
@@ -70,9 +78,9 @@ UNSEALED_WIDTH = {"motorway": 6.5, "trunk": 6.5, "primary": 6.5, "secondary": 6.
 UNSEALED_DEFAULT_M = 5.0
 # A track (`highway=track`) with no `width`, `lanes` or `narrow`, sealed or not: 4.0 m, the top of the Forest Practices
 # Code 2020's spur pavements (Table 1: 3.7-4.0 m), and 3.7 m for grade3, the Code's narrower spur (the forestry tracks
-# research's Q5, 29 Nov 2026). Always one lane, with the grass strip (`single_lane`). Grade4 and grade5 aren't routed
-# yet (phase 2: 3.2 m), so a side track graded so keeps the class default for its mouth.
-TRACK_WIDTH = {"grade3": 3.7}
+# research's Q5, 29 Nov 2026). Always one lane, with the grass strip (`single_lane`). Grade4 and grade5, the soft
+# tracks, are 3.2 m (phase 2), inside the Code's access-track pavements (3.0-3.7 m): 0.7 m a side for a car.
+TRACK_WIDTH = {"grade3": 3.7, "grade4": 3.2, "grade5": 3.2}
 TRACK_DEFAULT_M = 4.0
 UNSEALED_LANE_M = 3.0  # per tagged lane on gravel: lanes=2 makes 6.0 m
 # `narrow=yes` with no width. OSM's lanes page gives as its example "a narrow two-way road without marked lanes
@@ -83,17 +91,55 @@ MIN_LANES_WIDTH_M = 4.0  # a single lane, even a one-way slip, is still wider th
 SINGLE_LANE_BELOW_M = 5.5
 
 # The road's look, by section style code: the material its mesh uses (`mesh.ROAD_TEXTURE` gives the texture).
-# Codes 2 and 3 are unsealed: their meshes are 1GRAVEL_### rather than 1ROAD_###.
-STYLES = ("road", "road_plain", "gravel", "gravel_narrow")
+# Codes 2 to 5 are unsealed: 2 and 3 gravel, whose meshes are 1GRAVEL_###, and 4 and 5 dirt, 1DIRT_###. The sealed
+# codes' meshes are 1ROAD_###.
+STYLES = ("road", "road_plain", "gravel", "gravel_narrow", "dirt", "dirt_narrow")
 
 
-def style_code(unsealed: bool, single_lane: bool) -> int:
-    return 2 * int(unsealed) + int(single_lane)
+def style_code(unsealed: bool, single_lane: bool, dirt: bool = False) -> int:
+    """The style code of a road: sealed, gravel or (with `dirt`, which is unsealed too) dirt; one lane or not."""
+    return (4 if dirt else 2 * int(unsealed)) + int(single_lane)
 
 
 def is_unsealed(code):
-    """Whether a style code (or an array of them) is unsealed."""
+    """Whether a style code (or an array of them) is unsealed: gravel or dirt."""
     return np.asarray(code) >= 2
+
+
+def is_dirt(code):
+    """Whether a style code (or an array of them) is dirt."""
+    return np.asarray(code) >= 4
+
+
+def loose(surface: str | None) -> bool:
+    """Whether a surface class is unsealed, gravel or dirt: its width, crown and lanes follow the unsealed rules."""
+    return surface in LOOSE
+
+
+def surface_of_style(code) -> str:
+    """The surface class a style code is drawn as."""
+    return DIRT if is_dirt(code) else UNSEALED if is_unsealed(code) else SEALED
+
+
+def style_for(surface: str | None, single_lane: bool) -> int:
+    """The style code of a road of this surface class, one lane or not."""
+    return style_code(loose(surface), single_lane, surface == DIRT)
+
+
+def mesh_key(code) -> str:
+    """What a road mesh of this style code is named for (`1ROAD_###`, `1GRAVEL_###` or `1DIRT_###`): its surface's KEY
+    in `surfaces.ini` (`core.package`), after AC's "1"."""
+    return "1DIRT" if is_dirt(code) else "1GRAVEL" if is_unsealed(code) else "1ROAD"
+
+
+def surface_key(surface: str | None) -> str:
+    """`mesh_key` for a surface class."""
+    return "1DIRT" if surface == DIRT else "1GRAVEL" if surface == UNSEALED else "1ROAD"
+
+
+def tile_m(surface: str | None, road_tile_m: float, loose_tile_m: float) -> float:
+    """One texture repeat along a road of this surface class: the seal's, or the gravel's and dirt's."""
+    return loose_tile_m if loose(surface) else road_tile_m
 
 
 def _parse_metres(value: str | None) -> float | None:
@@ -133,13 +179,21 @@ def width_from_tags(tags: dict, unsealed: bool = False) -> tuple[float, str]:
 
 
 def surface_class(tags: dict) -> str | None:
-    """SEALED or UNSEALED from OSM's `surface`, or None when it's missing or a value outside both lists."""
+    """SEALED, UNSEALED or DIRT from OSM's `surface`, or None when it's missing or a value outside the lists."""
     v = str(tags.get("surface") or "").strip().lower()
     if v in SEALED_SURFACES or v.startswith("concrete:"):
         return SEALED
     if v in UNSEALED_SURFACES:
         return UNSEALED
+    if v in DIRT_SURFACES:
+        return DIRT
     return None
+
+
+def track_surface(tags: dict) -> str:
+    """The surface class of an untagged track (`highway=track`): DIRT when it's graded 4 or 5 (`SOFT_GRADES`), else
+    UNSEALED."""
+    return DIRT if str(tags.get("tracktype") or "").strip().lower() in SOFT_GRADES else UNSEALED
 
 
 def _stretches(labels: list, lengths: list[float]) -> list[list]:
@@ -200,7 +254,7 @@ def single_lane(tags: dict, width_m: float, unsealed: bool) -> bool:
 
 @dataclass(frozen=True)
 class RunSection:
-    surface: str  # SEALED or UNSEALED, settled
+    surface: str  # SEALED, UNSEALED or DIRT, settled
     tagged: bool  # whether the run's own `surface` tag gave it a class (before settling)
     width_m: float  # as mapped, before the job's width option
     width_source: str
@@ -210,7 +264,8 @@ class RunSection:
 def run_sections(tags: list[dict], lengths: list[float]) -> list[RunSection]:
     """Surface, width and look for each OSM run, given the metres of road each one covers.
 
-    Untagged runs with nothing tagged anywhere are unsealed on `highway=track` and sealed otherwise. Whether a
+    Untagged runs with nothing tagged anywhere are unsealed on `highway=track` (dirt on a soft track,
+    `track_surface`) and sealed otherwise. Whether a
     run looks like one lane is settled the same way as the surface (stretches under MIN_SURFACE_RUN_M join their
     neighbours), but only within a stretch of one surface, so it never changes a run's surface.
     """
@@ -219,15 +274,15 @@ def run_sections(tags: list[dict], lengths: list[float]) -> list[RunSection]:
     # An untagged track is unsealed in its own right, not whatever the road beside it is: a forest spur off a sealed
     # road is gravel. It still counts as untagged (`RunSection.tagged`). With nothing tagged at all, the fallback below
     # decides every run, as before.
-    labels = ([UNSEALED if o is None and t.get("highway") == "track" else o for o, t in zip(own, tags)]
+    labels = ([track_surface(t) if o is None and t.get("highway") == "track" else o for o, t in zip(own, tags)]
               if any(o is not None for o in own) else own)
-    fallback = [UNSEALED if t.get("highway") == "track" else SEALED for t in tags]
+    fallback = [track_surface(t) if t.get("highway") == "track" else SEALED for t in tags]
     surface = settle(labels, lengths, fallback)
-    widths = [width_from_tags(t, s == UNSEALED) for t, s in zip(tags, surface)]
-    single = [single_lane(t, w, s == UNSEALED) for t, (w, _), s in zip(tags, widths, surface)]
+    widths = [width_from_tags(t, loose(s)) for t, s in zip(tags, surface)]
+    single = [single_lane(t, w, loose(s)) for t, (w, _), s in zip(tags, widths, surface)]
     for _, a, b, _ in _stretches(surface, lengths):
         single[a:b] = settle(single[a:b], lengths[a:b], single[a:b])
-    return [RunSection(s, o is not None, w, src, style_code(s == UNSEALED, one))
+    return [RunSection(s, o is not None, w, src, style_for(s, one))
             for s, o, (w, src), one in zip(surface, own, widths, single)]
 
 

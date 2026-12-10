@@ -1,14 +1,19 @@
 # GraphHopper 11 for mapcreator's route previews: one car profile over an OSM extract.
 graphhopper:
-  datareader.file: /data/osm/australia-latest.osm.pbf
+  # The routing copy of the extract (README.md, "Prepare the extract"): no service road with a `service=*` subtype
+  # (driveways, car park aisles, alleys) and no `4wd_only=yes` way, which the build never routes and no encoded value
+  # can tell apart.
+  datareader.file: /data/osm/australia-routing.osm.pbf
   graph.location: /data/graph-car
   # Not drivable: leaving them out keeps the graph small.
   import.osm.ignored_highways: footway,cycleway,path,pedestrian,steps,bridleway,corridor
-  # track_type: a track's grade, so mapcreator_car.json can refuse grade4 and grade5 tracks as the build does.
-  graph.encoded_values: car_access, car_average_speed, road_access, road_class, max_speed, track_type
+  # track_type and surface: a track's grade and a road's surface, for the preview's note on soft tracks, which the
+  # build draws as dirt (mapcreator.service.routing).
+  graph.encoded_values: car_access, car_average_speed, road_access, road_class, max_speed, track_type, surface
   profiles:
     - name: car
-      # The whole model, in place of GraphHopper's car.json: it lets forestry and farm roads and tracks through.
+      # The whole model, in place of GraphHopper's car.json: it lets forestry and farm roads, tracks of every grade and
+      # public service roads through.
       custom_model_files: [mapcreator_car.json]
   profiles_ch:
     - profile: car
