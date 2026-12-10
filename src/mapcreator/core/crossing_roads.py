@@ -864,11 +864,13 @@ def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
 
 
 def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, *, skirt: bool,
-          others_xy: np.ndarray | None = None) -> Built:
+          others_xy: np.ndarray | None = None, hold=None) -> Built:
     """The crossing roads' ribbons and meshes, from the plan (`doc`), keeping off `taken` (the ground the route, its
     stubs and roundabouts take, `mesh.terrain_region`) and off each other, major roads first. `others_xy`: other
     roads' centreline points their skirts stop short of, as a stub's do (`stubs.side_caps`). With `skirt` False
-    (ground classes) the verge meshes are the 2 m verge alone, and the skirts go with the terrain."""
+    (ground classes) the verge meshes are the 2 m verge alone, and the skirts go with the terrain. `hold`: called with
+    each ribbon before its meshes and outline are taken, to lower its ground in place where it reaches under the route's
+    open decks (`bridges.Decks.hold`)."""
     from mapcreator.core import stubs
 
     roads = sorted(doc["roads"], key=lambda r: (r["rank"], -r["length_m"], r["id"]))
@@ -927,6 +929,8 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
             hw = np.full(b - a, half)
             rb = mesh.build_ribbon(xy[sel], z[sel], hd[sel], k[sel], hw, hw, crown, crown, ground_sample,
                                    skirt_cap_l=cap_l, skirt_cap_r=cap_r)
+            if hold is not None:
+                hold(rb)
             outline, _ = mesh._outline(rb)
             poly = shapely.Polygon(outline).buffer(0)
             if not poly.is_valid or poly.is_empty or poly.intersection(obstacles).area > 0.05:
