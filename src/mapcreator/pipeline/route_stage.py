@@ -19,6 +19,7 @@ from mapcreator.core import bridge_records
 from mapcreator.core import centreline
 from mapcreator.core import crossings as crossings_core
 from mapcreator.core import junctions as junctions_core
+from mapcreator.core import layout as layout_core
 from mapcreator.core import pram_ramps
 from mapcreator.core import rail_and_paths
 from mapcreator.core import ramps as ramps_core
@@ -69,12 +70,26 @@ class RouteTooLong(osm_graph.RouteError):
     """A user-facing error: the route between the waypoints is longer than the job allows."""
 
 
+class RouteTooShort(osm_graph.RouteError):
+    """A user-facing error: the route between the waypoints is too short for a layout's start and finish gates."""
+
+
 class RouteTurnsBack(osm_graph.RouteError):
     """A user-facing error: the route goes back over road it has already driven, usually because a point landed on
     a side road or past a junction. A track can't use the same road twice, and its AI line can't turn on the spot."""
 
 
 RETRACE_LIMIT_M = 1.0  # every route built before this check measured 0 m
+# The shortest route the build takes: room for the start and finish gates (`core.layout.MIN_LENGTH_M`), and a little
+# more, as smoothing the centreline takes a few metres off a route's corners. (10 Dec 2026: a 28 m route got as far as
+# the layouts, and failed there with an internal error.)
+MIN_LENGTH_M = layout_core.MIN_LENGTH_M + 10.0
+
+
+def too_short_message(length_m: float) -> str:
+    """What to tell the person about a route shorter than `MIN_LENGTH_M`, in the build's words and the preview's."""
+    return (f"The route is {_distance(length_m)} long; a track needs at least {_distance(MIN_LENGTH_M)} of road "
+            "for its start and finish gates. Move the points further apart.")
 
 
 def turn_back(xy: np.ndarray) -> tuple[int, float] | None:
@@ -523,6 +538,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     length = float(cumulative(route.xy)[-1])
     if length > job.max_length_km * 1000:
         raise RouteTooLong(f"The route is {length / 1000:.1f} km; the limit is {job.max_length_km:g} km.")
+    if length < MIN_LENGTH_M:
+        raise RouteTooShort(too_short_message(length))
     back = turn_back(route.xy)
     if back is not None:
         place = turn_back_place(route.xy, back[0], back[1], np.column_stack([wx, wy]), segment_names(route))

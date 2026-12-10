@@ -79,6 +79,10 @@ class TurnBack(TypedDict):
     message: str  # the build's own words (`route_stage.RouteTurnsBack`)
 
 
+class TooShort(TypedDict):
+    message: str  # the build's own words (`route_stage.RouteTooShort`)
+
+
 class RoundaboutNote(TypedDict):
     lon: float  # the roundabout, midway round the route's arc of it
     lat: float
@@ -108,6 +112,7 @@ class TrackNote(TypedDict):
 class RoutePreview(TypedDict):
     coordinates: list[list[float]]  # [[lon, lat], ...]
     length_m: float
+    too_short: NotRequired[TooShort]  # only when the route is too short for a track, which no build accepts
     turns_back: NotRequired[TurnBack]  # only when the route drives road twice, which no build accepts
     roundabouts: NotRequired[list[RoundaboutNote]]  # only for a small roundabout, or one the build may find too tight
     tunnels: NotRequired[list[TunnelNote]]  # only where the route goes through a tunnel
@@ -167,6 +172,10 @@ def _preview(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np
                           for a, b in _merged(tunnels)]
     if access or fords:
         out["tracks"] = track_notes(lon, lat, xy, access, fords)
+    # Too short for the start and finish gates: refused before anything else, as the build's route stage does.
+    if length_m < route_stage.MIN_LENGTH_M:
+        out["too_short"] = {"message": route_stage.too_short_message(float(length_m))}
+        return out
     found = route_stage.turn_back(xy)
     if found is not None:
         back, retraced_m = found

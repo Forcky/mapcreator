@@ -436,7 +436,11 @@
       if (seq !== state.previewSeq) return;
       state.route = preview.coordinates;
       const limitM = state.config.max_length_km * 1000;
-      if (preview.turns_back) {
+      const refused = preview.too_short || preview.turns_back;
+      if (preview.too_short) {
+        // Too short for the start and finish gates: no build accepts it, so say so in the build's own words.
+        el.routeInfo.textContent = preview.too_short.message;
+      } else if (preview.turns_back) {
         // No build accepts a route that drives road twice: say where, in the build's own words.
         el.routeInfo.textContent = preview.turns_back.message;
         showTurnBack(preview.turns_back);
@@ -448,16 +452,16 @@
           "The build checks the route again against the latest road data.";
         state.routeUsable = true;
       }
-      if (!preview.turns_back && preview.roundabouts && preview.roundabouts.length) {
+      if (!refused && preview.roundabouts && preview.roundabouts.length) {
         // A small roundabout: the route's path round it may bend tighter than a build accepts. Say so before the
         // person builds; the build still decides, and offers to generate it anyway.
         el.routeInfo.textContent += " " + preview.roundabouts.map((r) => r.message).join(" ");
       }
-      if (!preview.turns_back && preview.tunnels && preview.tunnels.length) {
+      if (!refused && preview.tunnels && preview.tunnels.length) {
         // A tunnel isn't covered yet: say so, so nobody expects a roof. It doesn't stop the build.
         el.routeInfo.textContent += " " + preview.tunnels.map((t) => t.message).join(" ");
       }
-      if (!preview.turns_back && preview.tracks && preview.tracks.length) {
+      if (!refused && preview.tracks && preview.tracks.length) {
         // On a track or a forestry, permit or farm road: say so, stretch by stretch, and that gates and fords
         // aren't drawn. It doesn't stop the build.
         el.routeInfo.textContent += " " + preview.tracks.map((t) => t.message).join(" ");
