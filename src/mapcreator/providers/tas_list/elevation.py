@@ -1,17 +1,19 @@
 """Tasmania's most accurate elevation at each place: newer LiDAR project DEMs where they cover, the statewide DEM
 elsewhere.
 
-`TasElevation` wraps the statewide 2 m DEM (`dem.TasDem`, released 14 Aug 2021) with the project DEMs in a local
-folder (`lidar_projects`, the `tas_lidar_projects` setting). It is modelled on `ga.dem_5m.NationalElevation`, with two
-differences: it chooses per place rather than per road, and it ranks by accuracy rather than by date.
+`TasElevation` wraps the statewide 2 m DEM (`dem.TasDem`, of the release its source is: `dem.release`) with the
+project DEMs in a local folder (`lidar_projects`, the `tas_lidar_projects` setting). It is modelled on
+`ga.dem_5m.NationalElevation`, with two differences: it chooses per place rather than per road, and it ranks by
+accuracy rather than by date.
 
 **Ranking.** Each source is ranked by what its survey states, best first: vertical accuracy at 95% confidence (a 68%
 figure is scaled by 1.96; compared to the nearest 5 cm, `ACCURACY_STEP_M`), then point density, then grid cell size,
 and only then the completion date, newer first.
 The project DEMs' figures come from theLIST's LiDAR index (layer 97: PPM and VER_ACC, `lidar_index.survey_quality`),
 or from a project's `source.json`. The statewide DEM at a place is as good as the best survey it holds there (one
-finished before its release); where it holds none it's the coarse model and every project outranks it. So a project
-is used only where it beats the statewide DEM, and where two projects overlap the better one is on top.
+finished before its release, `dem_date`: the 2026-08-07 release holds Kingborough 2022, the 2021 one doesn't); where
+it holds none it's the coarse model and every project outranks it. So a project is used only where it beats the
+statewide DEM, and where two projects overlap the better one is on top.
 
 **Per place, with feathered seams.** Every point takes the best source with data there. Each project's say fades in
 over `FEATHER_M` (40 m) inside the edge of its usable area (its data, less any place the statewide DEM outranks it):
@@ -21,10 +23,10 @@ metre apart becomes a grade change of about 1% over 40 m. The weight at a point 
 40 m of it (each block's weights are worked out from its neighbours' data too), so every stage, whatever corridor it
 loads, samples the same heights there.
 
-**Decisions.** The ranking is decided once per road and kept in the cache, keyed by the centreline and the project
-folders' contents, like `NationalElevation`'s: if the index is unreachable for a later stage, or a folder changed, that
-stage fails rather than build on another model. A project the index doesn't list, and with no `source.json` saying
-what it is, can't be ranked and isn't used (the decision says so).
+**Decisions.** The ranking is decided once per road and kept in the cache, keyed by the centreline, the statewide
+DEM's release and the project folders' contents, like `NationalElevation`'s: if the index is unreachable for a later
+stage, or a folder changed, that stage fails rather than build on another model. A project the index doesn't list,
+and with no `source.json` saying what it is, can't be ranked and isn't used (the decision says so).
 
 **What it tells the other stages.** `lidar_mask`: a point fully on a project DEM is LiDAR (fine), as is one where the
 statewide DEM is. `surveys`: theLIST's surveys over each point, `in_dem` meaning the elevation used there holds it: on a
@@ -33,7 +35,8 @@ its data where the newer survey covers it); a newer project on hand but outranke
 `attributions`: the statewide DEM, and each project within `CREDIT_M` of the road. `along`: which source each stretch
 of a road takes, and its seams (the profile stage writes it to `dem_sources.json`).
 
-OFF IN PRODUCTION: the project DEMs' licence isn't confirmed (`lidar_projects`), so the setting stays empty there.
+OFF IN PRODUCTION for now: NRE Tas has confirmed the project DEMs' licence (CC BY 4.0, Dec 2026; `lidar_projects`),
+but the setting stays empty there until it's switched on deliberately.
 """
 
 from __future__ import annotations
@@ -60,7 +63,7 @@ EDGE_CELLS = 1.5  # ... starting this many cells in, so a point next to a hole i
 FULL = 0.999  # a point this much on project DEMs is on them alone
 CREDIT_M = 2000.0  # projects this near the road are credited (past the terrain and the preview's hillshade)
 INDEX_MARGIN_M = 100.0
-DECISION_VERSION = 1
+DECISION_VERSION = 2  # 2: the statewide DEM's release in the decision and its key
 UNSTATED_M = 99.0  # the accuracy of a source that doesn't state one: below any that does
 # Stated accuracies are compared to the nearest 5 cm. The index states ceilings ("≤ 0.30m (95%)"), and the ICSM
 # specification's two forms of one class differ by less: "≤ 0.15m (68%)" is 0.29 m at 95%. Compared to the
@@ -86,6 +89,11 @@ def _label(feature: dict) -> str:
     a = feature.get("attributes") or {}
     name, area = str(a.get("PROJ_NAME") or "").strip(), str(a.get("AREA_NAME") or "").strip()
     return f"{name} ({area})" if area and area != name else name
+
+
+def statewide_name(dem_date: dt.date) -> str:
+    """How `along` names the statewide DEM: "Tasmania 2 m DEM (2026-08-07 release)"."""
+    return f"Tasmania 2 m DEM ({dem_date.isoformat()} release)"
 
 
 def _smoothstep(t: np.ndarray) -> np.ndarray:
@@ -180,7 +188,7 @@ class TasElevation:
 
     def __init__(self, base, root: str | Path, cache_dir: Path, *, user_agent: str = "mapcreator",
                  projects: list[lp.Project] | None = None):
-        from mapcreator.providers.tas_list.dem import ATTRIBUTION as TAS_DEM
+        from mapcreator.providers.tas_list.dem import attribution
 
         self.base = base
         self.root = Path(root)
@@ -193,7 +201,8 @@ class TasElevation:
         self.decision: dict | None = None
         self._key: str | None = None
         self._credited: set[str] = set()
-        self._tas_dem = TAS_DEM
+        # The statewide DEM's credit, naming its release (`dem.TasDem.attributions`).
+        self._tas_dem = tuple(getattr(base, "attributions", None) or (attribution(self.dem_date),))
 
     # -- deciding ----------------------------------------------------------------------------------------------------
 
@@ -248,7 +257,8 @@ class TasElevation:
                                          else ""),
                             "index": features is not None, "below_dem": sorted(set(below))})
         entries.sort(key=lambda e: rank_key(e, e["resolution_m"]))
-        return {"version": DECISION_VERSION, "sources": entries, "skipped": skipped}
+        return {"version": DECISION_VERSION, "dem_release": self.dem_date.isoformat(), "sources": entries,
+                "skipped": skipped}
 
     def _apply(self, decided: dict) -> None:
         by_folder = {p.folder.name: p for p in self.projects}
@@ -268,13 +278,16 @@ class TasElevation:
         self.decision = decided
 
     def _decide(self, line_xy: np.ndarray, near) -> None:
-        sig = "|".join(p.signature() for p in self.projects).encode()
+        # The statewide DEM's release is in the key: which of its surveys outrank a project (`below_dem`) depends on it,
+        # so a decision made over one release is never applied over another.
+        sig = "|".join([self.dem_date.isoformat()] + [p.signature() for p in self.projects]).encode()
         key = hashlib.sha256(np.round(line_xy, 2).tobytes() + b"|" + sig).hexdigest()[:24]
         if key == self._key:
             return
         path = self.decisions / f"{key}.json"
         decided = cache.read_json(path)
-        if decided is None or decided.get("version") != DECISION_VERSION:
+        if (decided is None or decided.get("version") != DECISION_VERSION
+                or decided.get("dem_release") != self.dem_date.isoformat()):
             decided = self.rank(near)
             cache.write_json(path, decided)
         self._apply(decided)
@@ -301,7 +314,7 @@ class TasElevation:
 
     @property
     def attributions(self) -> tuple:
-        return (self._tas_dem, *(lp.attribution(s.name) for s in self.sources if s.name in self._credited))
+        return (*self._tas_dem, *(lp.attribution(s.name) for s in self.sources if s.name in self._credited))
 
     def _layers(self, x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, list[np.ndarray], list[np.ndarray]]:
         base = np.asarray(self.base.sample(x, y), dtype=float)
@@ -385,7 +398,7 @@ class TasElevation:
         """Which source each stretch of a line takes (its largest share), and the seams between them: where each
         blend starts and ends, and the most a height there moves off the statewide DEM's."""
         line_xy = np.asarray(line_xy, dtype=float).reshape(-1, 2)
-        names = [s.name for s in self.sources] + ["Tasmania 2 m DEM (2021)"]
+        names = [s.name for s in self.sources] + [statewide_name(self.dem_date)]
         if not len(line_xy):
             return {"stretches": [], "seams": [], "share_m": {}, "feather_m": FEATHER_M}
         s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(line_xy, axis=0).T))]

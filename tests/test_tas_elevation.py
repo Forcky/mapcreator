@@ -279,7 +279,7 @@ def test_a_project_s_edge_is_feathered_with_no_step(tmp_path, index):
     assert np.abs(np.diff(d)).max() < 1.6 / el.FEATHER_M  # smoothstep's steepest is 1.5 / width
     assert np.all(np.diff(d[x > 500900]) <= 1e-5)  # and it only falls
     seams = dem.along(xy)
-    assert [st["source"] for st in seams["stretches"]] == ["Kingborough 2022", "Tasmania 2 m DEM (2021)"]
+    assert [st["source"] for st in seams["stretches"]] == ["Kingborough 2022", "Tasmania 2 m DEM (2021-08-14 release)"]
     (seam,) = seams["seams"]
     assert seam["from"] == "Kingborough 2022" and 500955 - 500200 <= seam["at_m"] <= 501000 - 500200
     assert seam["blend_to_m"] - seam["blend_from_m"] == pytest.approx(el.FEATHER_M, abs=3)
@@ -389,9 +389,11 @@ def test_each_project_near_the_road_is_credited_and_one_far_off_isn_t(tmp_path, 
     dem = wrapper(tmp_path, root)
     dem.load_corridor(road(), 800.0)
     lines = [a.line() for a in dem.attributions]
-    assert lines[0].startswith('"Tasmania 2 metre DEM" from theLIST')
-    assert lines[1:] == ["Kingborough 2022 LiDAR from theLIST: © State of Tasmania, CC BY 3.0 AU "
-                         "(https://creativecommons.org/licenses/by/3.0/au/). Smoothed and modified."]
+    assert lines[0].startswith("Tasmania 2 m DEM (2021-08-14 release): © State of Tasmania, CC BY 4.0 ")
+    assert lines[0].endswith("Tracks derived from LiDAR data from the Department of Natural Resources and Environment "
+                             "Tasmania, © State of Tasmania.")
+    assert lines[1:] == ["Kingborough 2022 LiDAR DEM: © State of Tasmania, CC BY 4.0 "
+                         "(https://creativecommons.org/licenses/by/4.0/)"]
 
 
 def test_with_no_project_near_the_road_the_wrapper_is_the_statewide_dem(tmp_path, index):

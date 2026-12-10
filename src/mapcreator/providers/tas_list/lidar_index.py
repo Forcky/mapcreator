@@ -1,11 +1,12 @@
 """Where Tasmania's statewide 2 m DEM is LiDAR: theLIST's LiDAR Coverage Index - All Projects (CC BY 3.0 AU).
 
-The statewide DEM (released August 2021) is about 65% LiDAR. The rest is interpolated from photogrammetric
+The statewide DEM's 2021 release (14 Aug 2021) is about 65% LiDAR. The rest is interpolated from photogrammetric
 contours, spot heights and the coastline at about 10 m, then resampled onto the same 2 m grid, so the grid
 alone doesn't say which is which. The index has each LiDAR project's footprint and completion date; a
-project finished after the DEM was made isn't in it. On the Lyell Highway (Nov 2026) the index put LiDAR
-in the DEM at 57.8-63.0 km only (Forestry Tasmania 2014), and that is exactly where a hillshade shows the
-road's cuttings. The 2021 and 2023-24 projects there came too late for the DEM.
+project finished after a release was made isn't in it (`coverage(features, before=<the release>)`; the release comes
+from the DEM's source, `dem.release`). On the Lyell Highway (Nov 2026) the index put LiDAR in the 2021 release at
+57.8-63.0 km only (Forestry Tasmania 2014), and that is exactly where a hillshade shows the road's cuttings. The 2021
+and 2023-24 projects there came too late for it; the 2026-08-07 release holds them.
 
 Used only to decide how to treat the DEM; nothing from the index ships in a track.
 

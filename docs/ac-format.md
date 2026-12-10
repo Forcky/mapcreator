@@ -924,7 +924,7 @@ Written only by a build that reads bridge records (`structures` in the settings)
 
 ## Bridges the elevation data doesn't hold (`core/dem_age.py`)
 
-A bare-earth DEM made before a bridge was built shows the ground from before it. Summerleas Road under the Huon Highway is the case in point: the LiDAR there is from 2011, and the interchange from 2016-2018, so the DEM shows the old crossroads and the build runs both roads at one level. Newer surveys exist but can't be used in production yet (`docs/data-sources.md`, "Newer LiDAR surveys"). So the profile stage finds such bridges and the build warns. Nothing is drawn differently. Where a build reads a newer project's DEM (`tas_lidar_projects`, off in production), the bridge is judged on that DEM, and its survey counts as held.
+A bare-earth DEM made before a bridge was built shows the ground from before it. Summerleas Road under the Huon Highway is the case in point: the LiDAR there is from 2011, and the interchange from 2016-2018, so the 2021 release of the State DEM shows the old crossroads and the build runs both roads at one level. A release holds only the surveys finished before it: the 2026-08-07 release holds Kingborough 2022 there, and a build reads which release it has from its source (`docs/data-sources.md`, "A newer release of the State DEM"). So the profile stage finds the bridges its release doesn't hold and the build warns. Nothing is drawn differently. Where a build reads a newer project's DEM (`tas_lidar_projects`, off in production), the bridge is judged on that DEM, and its survey counts as held.
 
 - **Which bridges:** every crossing in `crossings.json` whose upper road is a tagged bridge: another road's bridge over the route, or the route's own bridge over another road. Ways crossing at several points (a highway's carriageways, a loop under two decks) are one bridge, judged at the worst point.
 - **The test:**
@@ -935,7 +935,7 @@ A bare-earth DEM made before a bridge was built shows the ground from before it.
   - The reason is "the elevation data predates this bridge" on fine ground (LiDAR in Tasmania), else "the elevation data here is too coarse to show this bridge".
   - Not judged: a bridge whose ends lie outside the crossing's 150 m clip (over 300 m long), and one with no DEM at its ends.
 - **The warning**, one line a bridge (the same road's decks share one), up to 5 then a count, in the profile stage's summary (`dem_warnings`) and the validate report's `warnings`:
-  - "Huon Highway (trunk, A6) over the route at 0.41 km (2 decks): the elevation data predates this bridge (it puts the two roads 2.7 m apart, where a bridge needs 4.6 m; its newest LiDAR there is Mount Wellington 2011, finished January 2011; Kingborough 2022 is newer, but builds can't use it yet)."
+  - On the 2021 release: "Huon Highway (trunk, A6) over the route at 0.41 km (2 decks): the elevation data predates this bridge (it puts the two roads 2.7 m apart, where a bridge needs 4.6 m; its newest LiDAR there is Mount Wellington 2011, finished January 2011; Kingborough 2022 is newer, but builds can't use it yet)."
   - The survey names come from theLIST's LiDAR index, in Tasmania only.
   - **One wording for every stage:** `dem_age.warning(label, coarse=, then=, detail=)`, with `dem_age.label(crossing)`. A stage that leaves something out for the same reason passes `then` ("its deck is left out").
 - **The summary** adds `bridges_checked` (bridges judged), `bridges_dem_predates`, `bridges_dem_coarse` and `dem_warnings`.
@@ -945,6 +945,7 @@ A bare-earth DEM made before a bridge was built shows the ground from before it.
 A new field may be added at any time; a change to an existing field's meaning raises `version`.
 
 - `version`: 1. `rule`: `min_clearance_m` (4.6), `near_m` (40) and how the upper and lower levels are read.
+- `dem_release`: the release of the elevation data judged (an ISO date: Tasmania's State DEM, read from its source by `providers/tas_list/dem.py`), or null where the provider states none. A survey finished before it counts as in the DEM.
 - `bridges`, in order along the route, each:
   - `crossings`: the crossing ids it covers; `relation`: `over` or `under`, as in `crossings.json`; `way_id` and `route_way_id`;
   - `along_m`: the worst point's distance along the smoothed centreline; `label`: as warnings name it;

@@ -19,7 +19,7 @@ Mirrors make builds fast. Without them the worker reads elevation over HTTPS at 
 
 | Data | Size | Get it |
 |---|---|---|
-| Tasmania 2 m DEM | ~95 GB | `python scripts/mirror.py tas-dem <dir>`, or `curl -L -C - -o <dir>/Tasmania_Statewide_2m_DEM_14-08-2021.tif https://data.source.coop/alexgleith/tasmania-dem-2m/Tasmania_Statewide_2m_DEM_14-08-2021.tif` |
+| Tasmania 2 m DEM | ~95 GB | The 2021 release: `python scripts/mirror.py tas-dem <dir>`, or `curl -L -C - -o <dir>/Tasmania_Statewide_2m_DEM_14-08-2021.tif https://data.source.coop/alexgleith/tasmania-dem-2m/Tasmania_Statewide_2m_DEM_14-08-2021.tif`. A newer release (`Tas_DEM_2m_2026-08-07.tif`, from ELVIS) is mirrored the same way: keep the date in its file name, or put `{"release": "YYYY-MM-DD"}` in a `<file>.json` beside it, and point `MAPCREATOR_TAS_DEM` at it (`docs/data-sources.md`, "A newer release of the State DEM") |
 | Tasmania canopy height (2 m) | 26 GB zip → ~10 GB TIFF | `python scripts/mirror.py tas-chm <dir>` (downloads, then extracts `CHM_2m/TAS_CHM_2m.tif`) |
 | OpenStreetMap, Australia | ~0.9 GB `.osm.pbf` | `https://download.geofabrik.de/australia-oceania/australia-latest.osm.pbf` |
 | OSM index | SQLite, built from the extract | `python -m mapcreator.providers.osm.index build australia-latest.osm.pbf australia.sqlite` (needs the `osm` extra: pyosmium) |
