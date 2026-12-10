@@ -143,6 +143,26 @@ def test_per_ip_daily_limit(make):
     assert submit(c("203.0.113.99"), job(147.32)).status_code == 201
 
 
+def test_a_refused_route_doesnt_count_towards_the_daily_limit(make):
+    from mapcreator.pipeline import route_stage
+    from mapcreator.service.worker import INTERNAL_ERROR, public_error
+
+    c = make(jobs_per_ip_per_day=1)
+    # The preview was down, so a route too short for the gates was built, and the route stage refused it.
+    assert submit(c(), job(147.30)).status_code == 201
+    lease = claim(c())
+    refused = public_error(route_stage.RouteTooShort(route_stage.too_short_message(28.0)))
+    assert c().post(f"/api/worker/jobs/{lease['id']}/fail", headers=AUTH,
+                    json={"worker_id": lease["worker_id"], "error": refused}).status_code == 200
+    assert submit(c(), job(147.31)).status_code == 201
+    # A build that fails on its own still counts.
+    lease = claim(c())
+    c().post(f"/api/worker/jobs/{lease['id']}/fail", headers=AUTH,
+             json={"worker_id": lease["worker_id"], "error": INTERNAL_ERROR})
+    r = submit(c(), job(147.32))
+    assert r.status_code == 429 and "1 tracks a day" in r.json()["detail"]
+
+
 def test_same_road_returns_the_same_job(client):
     first = submit(client, job(track_id="mine"))
     again = submit(client, job(track_id="someone_elses_name"))
