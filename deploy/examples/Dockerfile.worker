@@ -2,7 +2,7 @@
 # the [service] extra (FastAPI, uvicorn) is for the web side.
 # Build from the repository root:
 #   docker build -f deploy/examples/Dockerfile.worker -t mapcreator-worker:local .
-# Pinned (Debian 13.7): a base-image change can't silently drop a library. Update on purpose.
+# Pinned by digest (Debian 13, trixie): a base-image change can't silently drop a library. Dependabot proposes updates; check the point release (/etc/debian_version) when one lands.
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
