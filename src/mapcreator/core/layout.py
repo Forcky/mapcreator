@@ -37,6 +37,7 @@ from mapcreator.core import kerbs
 from mapcreator.core.scene import Dummy, LocalFrame
 
 GATE_FROM_END_M = 50.0  # the start gate, from the layout's start; also the shortest run-off
+MIN_LENGTH_M = 2 * GATE_FROM_END_M + 20  # the shortest layout with room for its start and finish gates
 RUNOFF_M = 250.0  # road left after the finish gate, to brake and stop on
 RUNOFF_SHARE = 0.15  # at most this share of a short route
 AI_END_SHORT_M = 40.0  # the AI line stops this far before the road's end, short of the end wall
@@ -218,7 +219,7 @@ def logic_dummies(road: RoadModel, frame: LocalFrame, avoid: list[tuple[float, f
     the timing gates move clear of (`gate_distances`). The grid, the hot-lap spawn, the AI line and its hints keep to
     the gates' usual places. `wider`: stretches where drivable ground runs on past the road's edge on both sides (a
     bridge's kerb strip, `core.bridges`), as (from, to, metres): a gate there reaches that much further out."""
-    if road.length < 2 * GATE_FROM_END_M + 20:
+    if road.length < MIN_LENGTH_M:  # the route stage refuses a route this short first (`route_stage.RouteTooShort`)
         raise ValueError(f"route of {road.length:.0f} m is too short for start and finish gates")
     out: list[Dummy] = []
 
