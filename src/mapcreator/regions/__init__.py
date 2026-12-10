@@ -360,26 +360,61 @@ def _svtm_corridor(source: str, epsg: int, centre_xy, reach_m: float, halo_m: fl
     return corridor_memo.shared(key, load).subset(centre_xy, reach_m, halo_m)
 
 
+def _qld_re_corridor(source: str, epsg: int, centre_xy, reach_m: float, halo_m: float = 0.0):
+    """Queensland's REs for the corridor (`RegionalEcosystems.load_corridor(centre_xy, reach_m, halo_m)`), cut from one
+    read a build: out to the ground classes' reach (`reach.GROUND_M`) with the trees' halo (`species.QLD_RE_NEAREST_M`),
+    shared by the stages (`providers.corridor_memo`)."""
+    from mapcreator.core import reach, species
+    from mapcreator.providers import corridor_memo
+    from mapcreator.providers.qld import regional_ecosystems as qre
+
+    load_m, load_halo = max(reach_m, reach.GROUND_M), max(halo_m, species.QLD_RE_NEAREST_M)
+
+    def load():
+        reader = qre.RegionalEcosystems(source, epsg)
+        reader.load_corridor(centre_xy, load_m, halo_m=load_halo)
+        return reader
+
+    key = ("qld_re", source, epsg, corridor_memo.corridor_key(centre_xy), load_m, load_halo)
+    return corridor_memo.shared(key, load).subset(centre_xy, reach_m, halo_m)
+
+
 def _mainland_vegetation(epsg: int) -> Callable:
-    """Tree families from the local mirrors: NSW's SVTM where the corridor is in NSW (`svtm_source`), NVIS's
-    subgroups elsewhere (`nvis_source`); none without either."""
+    """Tree families from the local mirrors, each handing over to the next where the corridor leaves its state: NSW's
+    SVTM in NSW (`svtm_source`), Queensland's REs in Queensland (`qld_re_source`), NVIS's subgroups elsewhere
+    (`nvis_source`); none without any. A map whose state the corridor doesn't enter isn't used. If the REs can't be
+    read, NVIS types the trees in Queensland, with a warning."""
 
     def vegetation(centre_xy, reach_m: float, settings: Settings):
         from mapcreator.core import species
 
-        nvis_map = None
+        vmap = None
         if settings.nvis_source:
             from mapcreator.providers.dcceew import nvis
 
             source = _nvis_corridor(settings.nvis_source, epsg, centre_xy, reach_m)
-            nvis_map = species.NvisMap(source, attributions=(nvis.ATTRIBUTION,))
+            vmap = species.NvisMap(source, attributions=(nvis.ATTRIBUTION,))
+        qld_source = getattr(settings, "qld_re_source", "")
+        if qld_source:
+            import logging
+
+            from mapcreator.providers.qld import regional_ecosystems as qre
+
+            try:
+                source = _qld_re_corridor(qld_source, epsg, centre_xy, reach_m, halo_m=species.QLD_RE_NEAREST_M)
+            except Exception as e:  # noqa: BLE001 - the REs refine the trees' kinds; NVIS still gives them
+                logging.getLogger(__name__).warning("Queensland RE unavailable for the trees (%s: %s); NVIS types them",
+                                                    type(e).__name__, e)
+            else:
+                if any((b != qre.NO_DATA).any() for b in source.blocks.values()):  # some of it is in Queensland
+                    vmap = species.QldReMap(source, vmap, attributions=(qre.ATTRIBUTION,))
         if settings.svtm_source:
             from mapcreator.providers.nsw import svtm
 
             source = _svtm_corridor(settings.svtm_source, epsg, centre_xy, reach_m, halo_m=species.SVTM_NEAREST_M)
             if any((b != svtm.NO_DATA).any() for b in source.blocks.values()):  # some of it is in NSW
-                return species.SvtmMap(source, nvis_map, attributions=(svtm.ATTRIBUTION,))
-        return nvis_map
+                return species.SvtmMap(source, vmap, attributions=(svtm.ATTRIBUTION,))
+        return vmap
 
     return vegetation
 
@@ -517,8 +552,7 @@ def _qld_re_ground(source: str, centre_xy, reach_m: float, epsg: int):
     from mapcreator.core import landcover
     from mapcreator.providers.qld import regional_ecosystems as qre
 
-    res = qre.RegionalEcosystems(source, epsg)
-    res.load_corridor(centre_xy, reach_m)
+    res = _qld_re_corridor(source, epsg, centre_xy, reach_m)
     if not any((b != qre.NO_DATA).any() for b in res.blocks.values()):
         return None, None  # none of it is in Queensland
     classes = {n: landcover.qld_re_class(r.re1, r.bvg, r.description, r.structure, r.wetland)

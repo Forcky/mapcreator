@@ -1,5 +1,6 @@
 """Which kind of tree stands where: a model family for every tree, from a vegetation map: TASVEG in Tasmania
-(`VegetationMap`), NSW's State Vegetation Type Map in NSW (`SvtmMap`), NVIS elsewhere (`NvisMap`).
+(`VegetationMap`), NSW's State Vegetation Type Map in NSW (`SvtmMap`), Queensland's Regional Ecosystems in Queensland
+(`QldReMap`), NVIS elsewhere (`NvisMap`).
 
 In Tasmania a tree's family comes from the vegetation community it stands in (`Community.code`, TASVEG's VEGCODE):
 - **Woody communities** name their family directly: dry eucalypt (smooth or rough bark), wet eucalypt,
@@ -27,7 +28,17 @@ dominant trees: "Narrow-leaved Ironbark - White Cypress Pine - Buloke tall open 
 Scribbly Gum Woodland". A tree there is drawn from the families of the trees its PCT names, in equal shares
 (`svtm_families`); a PCT that names none we know takes its vegetation class's family, else its formation's.
 Cleared land and treeless PCTs take the nearest typed PCT within `SVTM_NEAREST_M`, as NVIS's cleared cells do.
-It only types trees too, so far, and outside NSW the NVIS map takes over.
+It only types trees too, so far, and outside NSW the next map takes over.
+
+In Queensland each polygon's dominant Regional Ecosystem (RE) has a description in the Herbarium's REDD that names its
+canopy botanically: "Eucalyptus crebra +/- E. tereticornis, Corymbia tessellaris woodland", "Acacia harpophylla open
+forest", "Semi-evergreen vine thicket". A tree is drawn from the families of the species it names, in equal shares
+(`qld_re_families`): by genus where that settles it (Melaleuca tea-tree, Acacia wattle, Callitris cypress, Casuarina
+she-oak), and for the eucalypts by species, as their bark is rough or smooth (`QLD_EUCALYPTS`). An RE that names no
+tree we know takes its broad vegetation group's family (`QLD_BVG_FAMILY`); non-remnant land, plantations, water and
+treeless REs take the nearest typed RE within `QLD_RE_NEAREST_M`. The REs are mapped to 100 m, so they only type
+trees: where trees stand and how many is left as it was. Along a road the maps hand over in turn: SVTM in NSW,
+then the REs in Queensland, then NVIS.
 
 A made-up tree's height is invented too, so once typed it's drawn again from its family's range (`HEIGHT_M`):
 a tea-tree a few metres tall, a wet-forest eucalypt tens of metres. Before, every made-up tree had a dry
@@ -198,7 +209,159 @@ _TREELESS = re.compile(r"\b(?:grassland|herbfield|sedgeland|forbland|fen|bog|sal
                        re.IGNORECASE)
 SVTM_NEAREST_M = 200.0  # as NVIS_NEAREST_M
 SVTM_OUTSIDE = 65535  # the SVTM's no data, outside NSW
-_NVIS_CODE = 100_000  # `SvtmMap.at` gives an NVIS subgroup outside NSW as this plus its number
+# A map's `at` gives a point it hands to the next map (outside its state) as this plus the next map's own number, so
+# SVTM -> Queensland REs -> NVIS nest: an NVIS subgroup under both is 2 x _HANDED_OVER plus its number.
+_HANDED_OVER = 100_000
+
+# Queensland's Regional Ecosystems (REs). Each RE's description in the REDD names its canopy botanically, dominant
+# species first: "Eucalyptus crebra +/- E. tereticornis, Corymbia tessellaris woodland on sedimentary rocks",
+# "Acacia harpophylla open forest", "Semi-evergreen vine thicket with Brachychiton rupestris". A tree there is drawn
+# from the families of the trees named, in equal shares (`qld_re_families`), as in NSW. The species named ahead of
+# the formation ("woodland", "open forest") are its dominants; a description that leads with its formation ("Open
+# forest with Eucalyptus acmenoides", "Low open woodland of Corymbia capricornia") names them after it, up to any
+# understorey. Only the first sentence is read: later ones are the shrub and ground layers.
+#
+# By genus, where the genus settles it. A genus not here (Erythrophleum, Atalaya, Grevillea, Terminalia...) adds no
+# share; a description naming none we know takes its broad vegetation group's family (QLD_BVG_FAMILY).
+QLD_GENERA = {
+    TEA_TREE: "Melaleuca Leptospermum Callistemon Kunzea Asteromyrtus Neofabricia "
+              # Mangroves: low, dense crowns, as the SVTM's mangroves.
+              "Avicennia Rhizophora Ceriops Bruguiera Aegiceras Excoecaria Sonneratia Lumnitzera Xylocarpus Osbornia",
+    WATTLE: "Acacia Vachellia",  # brigalow, mulga, gidgee, lancewood, boree; Vachellia: prickly acacia
+    CONIFER: "Callitris",  # cypress pine
+    SHE_OAK: "Casuarina Allocasuarina",  # belah, river oak, coastal she-oak, black she-oak
+    BANKSIA: "Banksia",
+    RAINFOREST: "Araucaria Agathis",  # hoop and bunya pine, kauri: emergents of vine forest (as the SVTM's hoop pine)
+    DRY_ROUGH: "Syncarpia",  # turpentine (as the SVTM's)
+}
+_QLD_GENUS = {g: family for family, names in QLD_GENERA.items() for g in names.split()}
+# The eucalypts and their kin go by species (QLD_EUCALYPTS), else by genus: brush box is wet tall open forest (BVG
+# 8a); an Angophora is a smooth apple or rusty gum; a Corymbia a bloodwood, with tessellated rough bark. The Herbarium
+# now puts the ghost gums, yellowjackets and carbeen in Blakella (Queensland's species profiles, since 2024), though
+# REDD 13.1 still writes Corymbia: a Blakella is read the same way, a smooth ghost gum unless named otherwise. A
+# Eucalyptus we don't know takes its group's eucalypt family (in `qld_re_families`).
+_QLD_EUCALYPT_GENERA = {"Lophostemon": WET, "Angophora": DRY_SMOOTH, "Corymbia": DRY_ROUGH, "Blakella": DRY_SMOOTH,
+                        "Eucalyptus": None}
+# Eucalypts (Eucalyptus, Corymbia, Blakella, Angophora, and the swamp boxes) by species epithet, where the bark or the
+# forest decides: the REDD's 3,900 RE and vegetation-community descriptions (version 13.1) name 189 eucalypts, and
+# these are 96% of the mentions, with a few from the BVGs' own descriptions; the rest (E. reducta, E. provecta, C.
+# lamprophylla...) take their group's or genus's family, as one whose bark we couldn't confirm. Bark from EUCLID
+# (CSIRO's eucalypt key, 4th edition) and the Herbarium's common names: ironbarks, boxes, stringybarks, mahoganies,
+# peppermints, bloodwoods, yapunyahs and the woollybutts are rough; gums, ghost gums and spotted gums smooth. A box or
+# woollybutt whose upper trunk is smooth is still rough at eye level, which is what is seen from the road.
+QLD_EUCALYPTS = {
+    DRY_ROUGH: (
+        # Ironbarks
+        "crebra drepanophylla melanophloia sideroxylon fibrosa siderophloia cullenii whitei granitica shirleyi "
+        "exilipes decorticans dura melanoleuca staigeriana quadricostata xanthoclada "
+        # Queensland yellowjacket: rough, tessellated
+        "similis "
+        # Boxes, coolibahs and black box (EUCLID: Cloncurry box has "a rough stocking of box bark")
+        "moluccana populnea microcarpa albens melliodora conica quadrangulata pruinosa leucophylla microneura "
+        "leptophleba brownii persistens normantonensis tectifica chlorophylla orgadophila coolabah microtheca "
+        "largiflorens thozetiana ochrophloia woollsiana tardecidens "
+        # Stringybarks, mahoganies, peppermints, messmates and tallowwoods
+        "tetrodonta acmenoides portuensis carnea latisinensis helidonica mediocris eugenioides youmanii caliginosa "
+        "laevopinea baileyana tindaliae resinifera pellita robusta cloeziana microcorys planchoniana exserta "
+        "nova-anglica megasepala "
+        # Woollybutts and Dawson gum: fibrous rough bark on the trunk
+        "miniata chartaboma cambageana "
+        # Bloodwoods (Corymbia, as any Corymbia not named here)
+        "intermedia terminalis clarksoniana polycarpa pocillum erythrophloia setosa trachyphloia stockeri nesophila "
+        "capricornia plena hylandii gummifera novoguinensis brachycarpa curtipes ferruginea xanthope "
+        # Yellowjackets, and cabbage gum's tessellated stocking (Florabase: "bark rough, tessellated over lower part")
+        "peltata leichhardtii confertiflora "
+        # The rough-barked apples (Angophora)
+        "floribunda subvelutina woodsiana melanoxylon"),
+    DRY_SMOOTH: (
+        # Gums, red gums and white gums
+        "tereticornis camaldulensis platyphylla leucophloia propinqua major biturbinata punctata racemosa dealbata "
+        "brassiana seeana blakelyi nobilis scoparia bancroftii amplifolia "
+        # Spotted gums, ghost gums and the cabbage ghost gum (EUCLID: no rough bark on the trunk)
+        "citriodora maculata henryi papuana aparrerinja bella dallachiana grandifolia blakei "
+        # Moreton Bay ash (carbeen): a short tessellated stocking under a tall white trunk
+        "tessellaris "
+        # Angophora's smooth ones
+        "leiocarpa costata"),
+    # Tall wet-forest trees wherever they stand: flooded gum, blackbutt, Sydney blue gum, Dunn's white gum, New England
+    # blackbutt, messmate, cadaghi.
+    WET: "grandis pilularis saligna dunnii campanulata obliqua torelliana",
+    # The swamp boxes (Lophostemon suaveolens, L. grandiflorus): trees of 5-15 m with flaky bark on wet ground, as the
+    # SVTM's swamp turpentine.
+    TEA_TREE: "suaveolens grandiflorus",
+}
+_QLD_EPITHET = {e: family for family, names in QLD_EUCALYPTS.items() for e in names.split()}
+# Words that name a family without a genus: vine forest and thicket are rainforest; mallee is the multi-stemmed
+# eucalypt (its eucalypts named with it are mallee too); mangroves are tea-tree.
+_QLD_WORDS = (
+    (RAINFOREST, r"vine[- ](?:forest|thicket|scrub|fern|forest/thicket)s?|rainforests?|vinelands?|"
+                 r"fern (?:forest|thicket)s?"),
+    (MALLEE, r"mallee"),
+    (TEA_TREE, r"mangroves?"),
+)
+# A name: a genus ("Eucalyptus"), or its initial after the genus is named ("E.", or "C" in "Corymbia tessellaris, C
+# intermedia"), then an epithet or "spp.".
+_QLD_NAME = re.compile(r"\b(?P<genus>[A-Z][a-z]+|[A-Z]\.|[A-Z](?= [a-z]))\s+(?P<epithet>[a-z][a-z-]+|spp?\.?)")
+_QLD_WORD = re.compile("|".join(rf"(?P<{family}>\b(?:{p})\b)" for family, p in _QLD_WORDS), re.IGNORECASE)
+# Where the formation is named: the species before it are the dominants.
+_QLD_FORMATION = re.compile(
+    r"\b(?:woodlands?|forests?|thickets?|shrublands?|scrub|heaths?|heathlands?|open-heath|closed-heath|grasslands?|"
+    r"sedgelands?|herblands?|forblands?|fernlands?|rushlands?|vinelands?|rainforests?|mallee|mangroves?|"
+    r"dominates?|dominated)\b", re.IGNORECASE)
+# Open country: a description that names no tree is treeless (as in the SVTM) if this comes before any formation.
+_QLD_OPEN = re.compile(r"\b(?:grasslands?|sedgelands?|herblands?|forblands?|fernlands?|rushlands?|swamps?|lakes?|"
+                       r"lagoons?|billabongs?|waterholes?|claypans?|saltpans?|mud ?flats?|bare|rock pavements?|"
+                       r"sand blows?|springs?)\b", re.IGNORECASE)
+# "+/-" just after the formation: the canopy's occasional species follow it.
+_QLD_AND_MAYBE = re.compile(r"[^,.;]{0,40}?(?:\+/-|±)")
+# The understorey, after which a name isn't the canopy's.
+_QLD_UNDER = re.compile(r"\b(?:understor(?:e)?y|shrubs?|shrub layer|ground (?:layer|cover)|lower (?:tree )?layer|"
+                        r"sub-?canopy|emergents?)\b", re.IGNORECASE)
+# The end of the first sentence: a full stop and a capital, but not after a genus's initial ("E. crebra"), "spp.",
+# "subsp.", "var.", "e.g." or "Mt.".
+_QLD_SENTENCE = re.compile(r"(?<![A-Z])(?<!spp)(?<!subsp)(?<!\bsp)(?<!var)(?<!e\.g)(?<!Mt)\.\s+(?=[A-Z\[(])")
+# "This vegetation community is now mapped as 2.5.19d. Mixed woodland ...": the trees come after it.
+_QLD_NOW_MAPPED = re.compile(r"^\s*This (?:vegetation community|regional ecosystem|community|RE) (?:is now|has moved)\b"
+                             r".*?\.(?=\s|$)\s*", re.IGNORECASE)
+# The broad vegetation group (BVG, 1:1M) of a description that names no tree we know, by its number or by the group
+# itself: from the groups' own descriptions in the State's lookup table (MapServer table 34). Groups not here
+# (16d river beds, 24b Senna shrubland, 28d sand cays, 30-34 grassland and wetland, 35b saltpans) are untyped.
+QLD_BVG_FAMILY = {
+    **{n: RAINFOREST for n in range(1, 8)},  # vine forest and thicket
+    "5d": WATTLE,  # Acacia celsa, A. mangium and A. polystachya forest over rainforest species
+    8: WET,  # wet tall open forest: flooded gum, brush box, blackbutt
+    9: DRY_ROUGH,  # stringybarks, mahoganies and bloodwoods on the coast and ranges
+    "9b": DRY_SMOOTH,  # poplar gum
+    10: DRY_SMOOTH,  # spotted gum
+    11: DRY_ROUGH,  # mountain coolibah, ironbarks and boxes on basalt
+    12: DRY_ROUGH,  # ironbarks and bloodwoods
+    13: DRY_ROUGH,
+    14: DRY_ROUGH,  # Darwin stringybark and bloodwoods
+    15: DRY_ROUGH,  # stringybarks and boxes on the traprock and New England
+    16: DRY_ROUGH,  # coolabah and black box on floodplains
+    "16a": DRY_SMOOTH,  # river red gum and blue gum fringing streams
+    17: DRY_ROUGH,  # poplar box and silver-leaved ironbark
+    18: DRY_ROUGH,
+    19: DRY_ROUGH,  # low boxes and bloodwoods over spinifex
+    "19a": DRY_SMOOTH,  # snappy gum
+    20: CONIFER,  # cypress pine
+    21: TEA_TREE,  # paperbark
+    22: TEA_TREE,
+    23: WATTLE,  # mulga
+    24: WATTLE,  # lancewood and bendee
+    25: WATTLE,  # brigalow
+    26: WATTLE,  # gidgee and blackwood
+    27: WATTLE,  # boree, whitewood and beefwood: small, rounded crowns
+    "28a": SHE_OAK,  # dune complexes, with coastal she-oak
+    "28b": WATTLE,
+    "28c": TEA_TREE,  # Asteromyrtus, Neofabricia, Melaleuca and woolly oak on sandplains
+    "28e": TEA_TREE,  # swamp box and turpentine on rocky slopes
+    29: TEA_TREE,  # heath, as the SVTM's heathlands
+    "35a": TEA_TREE,  # mangroves
+}
+_QLD_UNTYPED_BVG = frozenset({"16d", "24b", "28d", "35b"})
+QLD_RE_NEAREST_M = 200.0  # as NVIS_NEAREST_M
+QLD_RE_OUTSIDE = 0  # the RE grid's no data, outside Queensland
 
 ROUGH_EUCALYPTS = ("obliqua", "amygdalina", "ovata", "delegatensis", "sieberi", "nitida", "radiata", "dalrympleana")
 WEEDS = {"PI": PINE, "CY": PINE, "WW": WILLOW}
@@ -371,85 +534,201 @@ def svtm_families(pct) -> tuple[str, ...]:
     return (base,) if base else ()
 
 
+def qld_bvg_family(bvg: str) -> str | None:
+    """The family of a broad vegetation group ("29b"), or None for an untyped or unknown one."""
+    bvg = bvg.strip()
+    number = "".join(ch for ch in bvg if ch.isdigit())
+    if bvg in _QLD_UNTYPED_BVG or not number:
+        return None
+    return QLD_BVG_FAMILY.get(bvg, QLD_BVG_FAMILY.get(int(number)))
+
+
+def _canopy_text(description: str) -> str:
+    """The first sentence of a description, after any "This vegetation community is now mapped as ..."."""
+    text = _QLD_NOW_MAPPED.sub("", description.strip())
+    text = re.sub(r"\b([A-Z][a-z]+)-(?=[A-Z][a-z])", r"\1 spp. and ", text)  # "Corymbia-Melaleuca woodland"
+    return _QLD_SENTENCE.split(text, maxsplit=1)[0]
+
+
+def _named(text: str) -> list[tuple[int, str | None, str]]:
+    """The trees `text` names, in order: (where, family, genus), with family None for a Eucalyptus of unknown bark
+    and genus "" for a word ("vine forest"). Genera we don't know are left out, but still resolve their initials."""
+    out, last = [], {}
+    for m in _QLD_NAME.finditer(text):
+        genus, epithet = m["genus"].rstrip("."), m["epithet"]
+        if len(genus) == 1:
+            genus = last.get(genus)
+            if genus is None:
+                continue
+        else:
+            last[genus[0]] = genus
+        if genus in _QLD_GENUS:
+            out.append((m.start(), _QLD_GENUS[genus], genus))
+        elif genus in _QLD_EUCALYPT_GENERA:
+            out.append((m.start(), _QLD_EPITHET.get(epithet, _QLD_EUCALYPT_GENERA[genus]), genus))
+    out += [(m.start(), m.lastgroup, "") for m in _QLD_WORD.finditer(text)]
+    return sorted(out, key=lambda t: t[0])
+
+
+def qld_re_families(r) -> tuple[str, ...]:
+    """The families an RE's trees are drawn from, in equal shares (a family named twice gets two), or () for a
+    treeless RE, non-remnant land, a plantation or water. `r` is a `providers.qld.regional_ecosystems
+    .RegionalEcosystem`: its dominant RE (`re1`), broad vegetation group (`bvg`) and description."""
+    if not r.re1[:1].isdigit():
+        return ()  # non-remnant, plantation, water, ocean, estuary, sand: the nearest RE's, or a paddock gum
+    group = qld_bvg_family(r.bvg)
+    text = _canopy_text(r.description)
+    names = _named(text)
+    form = _QLD_FORMATION.search(text)
+    lead = [n for n in names if form is None or n[0] <= form.start()]
+    if form is not None and (not lead or _QLD_AND_MAYBE.match(text, form.end())):
+        # "Open forest with Eucalyptus acmenoides ...", or "Eucalyptus moluccana open forest +/- E. tereticornis": the
+        # names after the formation count too, up to the understorey.
+        under = _QLD_UNDER.search(text, form.end())
+        lead += [n for n in names if n[0] > form.start() and (under is None or n[0] < under.start())]
+    if not lead:
+        open_ = _QLD_OPEN.search(text)
+        treeless = open_ is not None and (form is None or open_.start() <= form.start())
+        return () if treeless or group is None else (group,)
+    mallee = any(family == MALLEE for _, family, _ in lead)
+    # In wet tall open forest (BVG 8a-8d) a named eucalypt is wet forest, as in the SVTM's wet sclerophyll forest.
+    wet = "".join(ch for ch in r.bvg if ch.isdigit()) == "8"
+    eucalypt = group if group in (DRY_SMOOTH, DRY_ROUGH, WET) else DRY_SMOOTH
+    out = []
+    for _, family, genus in lead:
+        if genus in _QLD_EUCALYPT_GENERA and genus != "Lophostemon":
+            family = MALLEE if mallee else WET if wet else family or eucalypt
+        out.append(family)
+    return tuple(out)
+
+
 def _unit_hash(xy: np.ndarray) -> np.ndarray:
     """A number in [0, 1) for each point, fixed by where it is: picks a tree's share without a generator."""
     return np.modf(np.abs(np.sin(xy[:, 0] * 12.9898 + xy[:, 1] * 78.233)) * 43758.5453)[0]
 
 
-class SvtmMap:
-    """SVTM PCTs around one corridor (`providers.nsw.svtm.Svtm`, loaded with an `SVTM_NEAREST_M` halo), with
-    `nvis_map` (an `NvisMap`, or None) for any of it outside NSW. Like NVIS it never removes a tree, and caps no
-    heights."""
+class _StateMap:
+    """A state's vegetation map around one corridor, as numbered cells read in blocks with a halo (`Svtm`,
+    `RegionalEcosystems`), each number drawing its trees from `shares[number]` (equal shares of a few families),
+    with `next_map` (another map, or None) for any of the corridor outside the state. A cell whose number names no
+    family (cleared land, treeless country) takes the number of the nearest typed cell within `nearest_m`; the
+    blocks' halo lets that search see past their edges. Like NVIS it never removes a tree, and caps no heights."""
 
-    def __init__(self, svtm, nvis_map: NvisMap | None = None, attributions: tuple = ()):
-        self._svtm, self._nvis = svtm, nvis_map
-        self._shares = {n: svtm_families(p) for n, p in svtm.table.items()}
-        typed = np.zeros(SVTM_OUTSIDE + 1, dtype=bool)
-        typed[[n for n, fams in self._shares.items() if fams]] = True
-        # Each block's cells, where untyped ones inside NSW take the PCT of the nearest typed cell within
-        # SVTM_NEAREST_M; the block's halo lets that search see past its edge.
+    _SIZE = 65536  # the grids are UInt16
+
+    def __init__(self, reader, shares: dict, outside: int, counted: np.ndarray, nearest_m: float, next_map,
+                 attributions: tuple):
+        self._reader, self._next, self._shares, self._outside = reader, next_map, shares, outside
+        typed = np.zeros(self._SIZE, dtype=bool)
+        typed[[n for n, fams in shares.items() if fams]] = True
         self._typed = {}
-        counts = np.zeros(SVTM_OUTSIDE + 1, dtype=np.int64)
-        for key, cells in svtm.blocks.items():
-            counts += np.bincount(cells.ravel(), minlength=SVTM_OUTSIDE + 1)
+        counts = np.zeros(self._SIZE, dtype=np.int64)
+        for key, cells in reader.blocks.items():
+            counts += np.bincount(cells.ravel(), minlength=self._SIZE)
             woody, out = typed[cells], cells.copy()
             if woody.any() and not woody.all():
                 dist, (ir, ic) = distance_transform_edt(~woody, return_indices=True)
-                near = ~woody & (cells != SVTM_OUTSIDE) & (dist * svtm.cell_m <= SVTM_NEAREST_M)
+                near = ~woody & (cells != outside) & (dist * reader.cell_m <= nearest_m)
                 out[near] = cells[ir[near], ic[near]]
             self._typed[key] = out
-        self._pcts = int((counts[1:SVTM_OUTSIDE] > 0).sum())
-        self._leaves_nsw = bool(counts[SVTM_OUTSIDE]) and nvis_map is not None  # the sea counts
-        self._own, self._nvis_typed = attributions, False
+        self._count = int((counts[counted] > 0).sum())
+        self._leaves = bool(counts[outside]) and next_map is not None  # the sea counts
+        self._own, self._next_typed = attributions, False
 
     @property
     def attributions(self) -> tuple:
-        """The SVTM's, and NVIS's once `families` has typed a tree by it."""
-        return self._own + (self._nvis.attributions if self._nvis_typed else ())
+        """This map's, and the next map's once `families` has typed a tree by it."""
+        return self._own + (self._next.attributions if self._next_typed else ())
 
     def __len__(self) -> int:
-        """How many PCTs the corridor's cells hold (not counting cleared land), and NVIS subgroups if it leaves
-        NSW."""
-        return self._pcts + (len(self._nvis) if self._leaves_nsw else 0)
+        """How many communities the corridor's cells hold (not counting cleared land), and the next map's if the
+        corridor leaves the state."""
+        return self._count + (len(self._next) if self._leaves else 0)
 
     def at(self, xy: np.ndarray) -> np.ndarray:
-        """The PCT at each point; outside NSW, _NVIS_CODE plus the NVIS subgroup (or SVTM_OUTSIDE without NVIS)."""
+        """The number at each point; outside the state, _HANDED_OVER plus the next map's (or the outside value
+        without one)."""
         xy = np.asarray(xy, dtype=float).reshape(-1, 2)
-        where = self._svtm.pcts(xy[:, 0], xy[:, 1]) if len(xy) else np.zeros(0, dtype=np.int64)
-        outside = where == SVTM_OUTSIDE
-        if self._nvis is not None and outside.any():
-            where[outside] = _NVIS_CODE + self._nvis.at(xy[outside])
+        if not len(xy):
+            return np.zeros(0, dtype=np.int64)
+        where = self._reader.sample(self._reader.blocks, xy[:, 0], xy[:, 1])
+        outside = where == self._outside
+        if self._next is not None and outside.any():
+            where[outside] = _HANDED_OVER + np.asarray(self._next.at(xy[outside]), dtype=np.int64)
         return where
 
+    def _code(self, n: int) -> str:
+        raise NotImplementedError
+
     def codes(self, where: np.ndarray) -> np.ndarray:
-        return np.array([f"MVS{int(n) - _NVIS_CODE:02d}" if n >= _NVIS_CODE else "" if n == SVTM_OUTSIDE
-                         else f"PCT{int(n)}" for n in where], dtype=object)
+        """Each point's community code, or the next map's code where `at` handed it over ("" outside, without one)."""
+        where = np.asarray(where, dtype=np.int64)
+        out = np.array(["" if n == self._outside or n >= _HANDED_OVER else self._code(int(n)) for n in where],
+                       dtype=object)
+        handed = where >= _HANDED_OVER
+        if self._next is not None and handed.any():
+            out[handed] = self._next.codes(where[handed] - _HANDED_OVER)
+        return out
 
     def families(self, xy: np.ndarray, height: np.ndarray, where: np.ndarray | None = None) -> np.ndarray:
-        """By the PCT of each tree's cell (or for an untyped cell its nearest typed neighbour's), drawing among
-        the families it names; outside NSW, NVIS's."""
+        """By the number of each tree's cell (or for an untyped cell its nearest typed neighbour's), drawing among the
+        families it names by a hash of the tree's position; outside the state, the next map's; a paddock gum where
+        nothing is typed."""
         xy, height = np.asarray(xy, dtype=float).reshape(-1, 2), np.asarray(height, dtype=float)
         out = np.full(len(xy), DRY_SMOOTH, dtype=object)
         if not len(xy):
             return out
-        pct = self._svtm.sample(self._typed, xy[:, 0], xy[:, 1])
-        outside = pct == SVTM_OUTSIDE
-        if self._nvis is not None and outside.any():
-            out[outside] = self._nvis.families(xy[outside], height[outside])
-            self._nvis_typed = True
+        n = self._reader.sample(self._typed, xy[:, 0], xy[:, 1])
+        outside = n == self._outside
+        if self._next is not None and outside.any():
+            out[outside] = self._next.families(xy[outside], height[outside])
+            self._next_typed = True
         u = _unit_hash(xy)
-        for n in np.unique(pct[~outside]):
-            fams = self._shares.get(int(n), ())
+        for k in np.unique(n[~outside]):
+            fams = self._shares.get(int(k), ())
             if fams:
-                mine = np.flatnonzero(pct == n)
+                mine = np.flatnonzero(n == k)
                 out[mine] = np.array(fams, dtype=object)[np.minimum((u[mine] * len(fams)).astype(int), len(fams) - 1)]
         return out
 
     def keep_made_up(self, xy: np.ndarray, corridor, rng, *, mask_agreed: bool) -> np.ndarray:
+        """Every made-up tree stays: the maps type trees, they don't place them."""
         return np.ones(len(xy), dtype=bool)
 
     def height_caps(self, where: np.ndarray) -> np.ndarray:
         return np.full(len(where), FOREST_HEIGHT_M)
+
+
+class SvtmMap(_StateMap):
+    """SVTM PCTs around one corridor (`providers.nsw.svtm.Svtm`, loaded with an `SVTM_NEAREST_M` halo), with
+    `next_map` (Queensland's REs or NVIS, or None) for any of it outside NSW."""
+
+    def __init__(self, svtm, next_map=None, attributions: tuple = ()):
+        counted = np.ones(self._SIZE, dtype=bool)
+        counted[[0, SVTM_OUTSIDE]] = False  # "Not classified", and outside NSW
+        super().__init__(svtm, {n: svtm_families(p) for n, p in svtm.table.items()}, SVTM_OUTSIDE, counted,
+                         SVTM_NEAREST_M, next_map, attributions)
+
+    def _code(self, n: int) -> str:
+        return f"PCT{n}"
+
+
+class QldReMap(_StateMap):
+    """Queensland's Regional Ecosystems around one corridor (`providers.qld.regional_ecosystems.RegionalEcosystems`,
+    loaded with a `QLD_RE_NEAREST_M` halo): each polygon's dominant RE gives its trees' families
+    (`qld_re_families`), with `next_map` (NVIS, or None) for any of it outside Queensland. The REs are mapped to
+    100 m, so they only type trees: where trees stand, and how many, is left as it was."""
+
+    def __init__(self, res, next_map=None, attributions: tuple = ()):
+        self._table = res.table
+        counted = np.zeros(self._SIZE, dtype=bool)
+        counted[[n for n, r in res.table.items() if r.re1[:1].isdigit()]] = True  # not non-remnant land or water
+        super().__init__(res, {n: qld_re_families(r) for n, r in res.table.items()}, QLD_RE_OUTSIDE, counted,
+                         QLD_RE_NEAREST_M, next_map, attributions)
+
+    def _code(self, n: int) -> str:
+        r = self._table.get(n)
+        return "" if r is None else f"RE{r.re1}" if r.re1[:1].isdigit() else r.re1
 
 
 # A street tree's family from its species name (`street_family`): by genus, the first word of a botanical name, or by
