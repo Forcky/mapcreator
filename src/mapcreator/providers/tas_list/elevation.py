@@ -1,5 +1,6 @@
-"""Tasmania's most accurate elevation at each place: newer LiDAR project DEMs where they cover, the statewide DEM
-elsewhere.
+"""Tasmania's most accurate elevation at each place: LiDAR project DEMs where they beat the statewide DEM, the
+statewide DEM elsewhere. The 2026-08-07 release already holds the projects finished before it, on its 2 m grid; their
+own 1 m DEMs add detail there, and a project finished after the release adds its survey.
 
 `TasElevation` wraps the statewide 2 m DEM (`dem.TasDem`, of the release its source is: `dem.release`) with the
 project DEMs in a local folder (`lidar_projects`, the `tas_lidar_projects` setting). It is modelled on
@@ -12,8 +13,9 @@ and only then the completion date, newer first.
 The project DEMs' figures come from theLIST's LiDAR index (layer 97: PPM and VER_ACC, `lidar_index.survey_quality`),
 or from a project's `source.json`. The statewide DEM at a place is as good as the best survey it holds there (one
 finished before its release, `dem_date`: the 2026-08-07 release holds Kingborough 2022, the 2021 one doesn't); where
-it holds none it's the coarse model and every project outranks it. So a project is used only where it beats the
-statewide DEM, and where two projects overlap the better one is on top.
+it holds none it's the coarse model and every project outranks it. A project's own areas never outrank it: the
+statewide DEM holds them on its 2 m grid, the project on its finer one (`TasElevation._outranks`). So a project is used
+only where it beats the statewide DEM, and where two projects overlap the better one is on top.
 
 **Per place, with feathered seams.** Every point takes the best source with data there. Each project's say fades in
 over `FEATHER_M` (40 m) inside the edge of its usable area (its data, less any place the statewide DEM outranks it):
@@ -35,8 +37,8 @@ its data where the newer survey covers it); a newer project on hand but outranke
 `attributions`: the statewide DEM, and each project within `CREDIT_M` of the road. `along`: which source each stretch
 of a road takes, and its seams (the profile stage writes it to `dem_sources.json`).
 
-OFF IN PRODUCTION for now: NRE Tas has confirmed the project DEMs' licence (CC BY 4.0, Dec 2026; `lidar_projects`),
-but the setting stays empty there until it's switched on deliberately.
+OFF IN PRODUCTION until the 1 m mirror is in place: NRE Tas has confirmed the project DEMs' licence (CC BY 4.0, Dec
+2026; `lidar_projects`), and the setting stays empty there until the tiles are.
 """
 
 from __future__ import annotations
@@ -63,7 +65,7 @@ EDGE_CELLS = 1.5  # ... starting this many cells in, so a point next to a hole i
 FULL = 0.999  # a point this much on project DEMs is on them alone
 CREDIT_M = 2000.0  # projects this near the road are credited (past the terrain and the preview's hillshade)
 INDEX_MARGIN_M = 100.0
-DECISION_VERSION = 2  # 2: the statewide DEM's release in the decision and its key
+DECISION_VERSION = 3  # 2: the statewide DEM's release in the decision and its key; 3: never a project's own areas
 UNSTATED_M = 99.0  # the accuracy of a source that doesn't state one: below any that does
 # Stated accuracies are compared to the nearest 5 cm. The index states ceilings ("≤ 0.30m (95%)"), and the ICSM
 # specification's two forms of one class differ by less: "≤ 0.15m (68%)" is 0.29 m at 95%. Compared to the
@@ -181,7 +183,7 @@ class _Source:
 
 
 class TasElevation:
-    """The statewide DEM with newer project DEMs over it where they're more accurate (the module docstring)."""
+    """The statewide DEM with project DEMs over it where they're more accurate (the module docstring)."""
 
     resolution_m = 2.0  # the statewide grid's; the projects' finer grids only sharpen it
     mixed_detail = True  # partly the statewide DEM's coarse model: `lidar_mask` says where
@@ -214,7 +216,7 @@ class TasElevation:
         `{"version", "sources": [entry, best first], "skipped": {folder: why}}`. An entry has the project's `name` (the
         index's), `folder`, its quality (`completed`, `points_per_m2`, `vertical_95_m`), `resolution_m`, where that
         came from (`metadata`), whether the index was read for it (`index`), and the statewide DEM's surveys that beat
-        it (`below_dem`, "project (area)": it isn't used in their footprints)."""
+        it (`below_dem`, "project (area)": it isn't used in their footprints; never its own areas, `_outranks`)."""
         entries, skipped = [], {}
         for p in self.projects:
             if near is not None and not p.mosaic.footprint().intersects(near):
@@ -237,17 +239,7 @@ class TasElevation:
                 continue
             res = p.mosaic.resolution_m
             key = rank_key(quality, res)
-            below = []
-            if features is not None:
-                for f in features:
-                    done = lidar_index.completed(f)
-                    if done is None or done >= self.dem_date:
-                        continue  # the statewide DEM can't hold it
-                    a = f.get("attributes") or {}
-                    theirs = {"completed": done.isoformat(), "points_per_m2": lidar_index.density(a.get("PPM")),
-                              "vertical_95_m": lidar_index.vertical_95(a.get("VER_ACC"))}
-                    if rank_key(theirs, self.base.resolution_m) < key:
-                        below.append(_label(f))
+            below = [_label(f) for f in features or () if self._outranks(f, key, p.name)]
             entries.append({"name": (listed or {}).get("name") or p.name, "folder": p.folder.name,
                             "completed": str(quality["completed"]),
                             "points_per_m2": quality.get("points_per_m2"),
@@ -260,6 +252,22 @@ class TasElevation:
         return {"version": DECISION_VERSION, "dem_release": self.dem_date.isoformat(), "sources": entries,
                 "skipped": skipped}
 
+    def _outranks(self, feature: dict, key: tuple, project: str) -> bool:
+        """Whether this area of the index is in the statewide DEM (finished before its release) and beats a project
+        ranked `key` there. Never the project's own areas (by PROJ_NAME, as `lidar_index.survey_quality` matches
+        them): the statewide DEM holds the same survey on its 2 m grid, the project's DEM on its finer one. The project
+        is ranked by the worst of its areas, so its denser areas would otherwise outrank it, and the release would take
+        their place with a coarser copy of the same points."""
+        a = feature.get("attributes") or {}
+        if lidar_index.normalise(a.get("PROJ_NAME")) == lidar_index.normalise(project):
+            return False
+        done = lidar_index.completed(feature)
+        if done is None or done >= self.dem_date:
+            return False  # the statewide DEM can't hold it
+        theirs = {"completed": done.isoformat(), "points_per_m2": lidar_index.density(a.get("PPM")),
+                  "vertical_95_m": lidar_index.vertical_95(a.get("VER_ACC"))}
+        return rank_key(theirs, self.base.resolution_m) < key
+
     def _apply(self, decided: dict) -> None:
         by_folder = {p.folder.name: p for p in self.projects}
         sources = []
@@ -269,8 +277,10 @@ class TasElevation:
                 raise RuntimeError(f"LiDAR project {e['folder']!r} was used earlier in this build and is now missing")
             below = None
             if e.get("below_dem"):
-                names = set(e["below_dem"])
-                shapes = [lidar_index._shape(f) for f in self._features(p) if _label(f) in names]
+                # Only the listed areas that beat it themselves: a project's areas without an AREA_NAME share one label.
+                names, key = set(e["below_dem"]), rank_key(e, e["resolution_m"])
+                shapes = [lidar_index._shape(f) for f in self._features(p)
+                          if _label(f) in names and self._outranks(f, key, p.name)]
                 shapes = [g for g in shapes if g is not None and not g.is_empty]
                 below = shapely.union_all(shapes) if shapes else None
             sources.append(_Source(p, e, below))

@@ -102,9 +102,9 @@ class Region:
 
 
 def _tas_dem(settings: Settings):
-    """The statewide 2 m DEM; with `tas_lidar_projects` set, under the newer LiDAR project DEMs in that folder where
-    they're more accurate (`providers.tas_list.elevation`; off in production for now). The DEM's release is read from
-its source (`providers.tas_list.dem.release`)."""
+    """The statewide 2 m DEM; with `tas_lidar_projects` set, under the LiDAR project DEMs in that folder where
+    they're more accurate (`providers.tas_list.elevation`; off in production until the 1 m mirror is in place). The
+    DEM's release is read from its source (`providers.tas_list.dem.release`)."""
     from mapcreator.providers.tas_list.dem import TasDem
 
     dem = TasDem(settings.tas_dem_source, settings.cache_dir, user_agent=settings.user_agent)

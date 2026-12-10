@@ -100,7 +100,7 @@ def test_a_wgs84_raster_is_reached_with_the_same_datum_shift(tmp_path):
 
 
 def test_tasmania_s_elevation_is_the_statewide_dem_unless_a_lidar_projects_folder_is_set(tmp_path):
-    """`tas_lidar_projects` empty (the default, and production's until the licence is confirmed): the statewide DEM,
+    """`tas_lidar_projects` empty (the default, and production's until the 1 m mirror is in place): the statewide DEM,
     as before. Set: the most accurate source per place over it (`providers.tas_list.elevation`)."""
     from dataclasses import replace
 
