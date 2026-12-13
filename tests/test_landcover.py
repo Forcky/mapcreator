@@ -325,6 +325,20 @@ def test_tasmanias_layout_is_todays():
     assert grass.TASMANIA.configurations == grass.CONFIGURATIONS and not grass.TASMANIA.configs
 
 
+def test_a_tasmanian_track_with_more_heath_than_moorland_takes_tasmanias_heath_look():
+    assert grass.tasmania_look({"terrain_heath": 0.2, "terrain_moor": 0.1}) is grass.TASMANIA_HEATH
+    assert grass.tasmania_look({"terrain_heath": 0.1, "terrain_moor": 0.2}) is grass.TASMANIA
+    assert grass.tasmania_look({"terrain_forest": 0.9}) is grass.TASMANIA  # no heath: as before
+    heath = grass.TASMANIA_HEATH
+    # Group 1 and C are the temperate look's heath; the rest Tasmania's, bracken in D included.
+    assert heath.groups[1] == grass.TEMPERATE.groups[1]
+    assert heath.configurations["C"] == grass.TEMPERATE.configurations["C"]
+    assert [heath.groups[g] for g in (0, 2, 3)] == [grass.GROUPS[g] for g in (0, 2, 3)]
+    assert {k: v for k, v in heath.configurations.items() if k != "C"} == {
+        k: v for k, v in grass.CONFIGURATIONS.items() if k != "C"}
+    assert not heath.configs and not heath.textures
+
+
 @pytest.fixture(scope="module")
 def atlases():
     return {look: np.asarray(grassfx.atlas(look=look)).astype(int) for look in grassfx.LAYOUTS}
@@ -337,7 +351,7 @@ def _cells(a, p):
 
 def test_the_mainland_atlases_share_tasmanias_kept_pieces_exactly(atlases):
     tas = atlases["tasmania"]
-    for look in ("temperate", "arid"):
+    for look in ("temperate", "arid", "tasmania_heath"):
         for p in grassfx.LAYOUTS[look].keeps:
             assert np.array_equal(_cells(atlases[look], p), _cells(tas, p)), (look, p.name)
         for p in grassfx.LAYOUTS[look].adds:
@@ -367,6 +381,15 @@ def test_the_temperate_atlas_draws_saltbush_where_bracken_was_and_keeps_its_heat
     # Three cells stay spare: the part-browned bracken's two and the last of row 3.
     owner = grassfx._cell_owner(layout.pieces)
     assert sorted(map(tuple, np.argwhere(owner == -1).tolist())) == [(2, 6), (2, 7), (3, 7)]
+
+
+def test_tasmanias_heath_atlas_is_tasmanias_with_the_temperate_heath_in_buttongrass_cells(atlases):
+    layout = grassfx.LAYOUTS["tasmania_heath"]
+    assert layout.adds == (grassfx.HEATH, grassfx.HEATH_2, grassfx.HEATH_FLOWERING)
+    assert set(layout.keeps) == set(grassfx.PIECES) - {grassfx.BUTTONGRASS, grassfx.BUTTONGRASS_2,
+                                                       grassfx.BUTTONGRASS_FLOWERING}
+    for p in layout.adds:  # the same shrubs as the mainland's
+        assert np.array_equal(_cells(atlases["tasmania_heath"], p), _cells(atlases["temperate"], p)), p.name
 
 
 def test_the_arid_atlas_leaves_out_what_no_group_uses(atlases):
@@ -514,6 +537,7 @@ def test_the_track_stage_takes_its_look_from_the_mesh_stage(tmp_path):
     assert track_stage._grass_look(work) is grass.TASMANIA  # no grass.json: Tasmania's, as before
     (tmp_path / mesh_stage.STAGE).mkdir()
     for written, look in (({"source": "TASVEG"}, grass.TASMANIA), ({"look": "arid"}, grass.ARID),
-                          ({"look": "temperate"}, grass.TEMPERATE)):
+                          ({"look": "temperate"}, grass.TEMPERATE),
+                          ({"look": "tasmania_heath"}, grass.TASMANIA_HEATH)):
         (tmp_path / mesh_stage.STAGE / "grass.json").write_text(json.dumps(written), encoding="utf-8")
         assert track_stage._grass_look(work) is look

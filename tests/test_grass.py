@@ -25,15 +25,17 @@ def box(x0, y0, x1, y1):
 
 @pytest.mark.parametrize("codes,key", [
     ("FAL FAC FUM FUR", grass.PASTURE),  # towns too: they give way, as pasture does
-    ("AUS ASS ASP HCM", grass.SHORT),
+    ("AUS ASS ASP HCM SRH", grass.SHORT),
     ("GPL GPH GTL GCL GSL GHC GRP FMG MGH", grass.TUSSOCK),
     ("MBE MBP MBS MBU MBW MBR MDS MRR MSW HSE HSW HHE HHW HCH HUE", grass.MOOR),
     ("ASF ARS AWU FSM AHF AHL AHS", grass.WET),
     ("FPF", grass.BRACKEN),
     ("FRG FWU FPE", grass.ROUGH),
     ("DVG DMW DGW", grass.WOODLAND),
-    # Dry and wet eucalypt forest, rainforest, non-eucalypt forest, scrub and plantations.
-    ("DOB DGL DRI WNL WRE WOU RMT RML RKP NLA NAV NBS SWW SLS SCH FPS FPH FPU", grass.FOREST),
+    # Dry and wet eucalypt forest, rainforest and its scrub, non-eucalypt forest and plantations.
+    ("DOB DGL DRI WNL WRE WOU RMT RML RKP NLA NAV NBS SRF FPS FPH FPU", grass.FOREST),
+    # Scrub, heathland and coastal complexes (Q12): the TASVEG 5 legend's S codes but SRH and SRF.
+    ("SAL SBM SBR SCA SCH SCL SED SHS SHW SKA SLG SLL SLS SMM SMP SMR SRE SSC SSK SSW SSZ SWR SWW", grass.HEATH),
     ("OSM ORO AAP OAQ", grass.BARE),
 ])
 def test_tasveg_codes_take_the_classes_of_the_design(codes, key):
@@ -43,14 +45,17 @@ def test_tasveg_codes_take_the_classes_of_the_design(codes, key):
 def test_unlisted_codes_go_by_their_group_and_unknown_codes_by_nothing():
     # A code the table doesn't name takes its group's class (TASVEG's first letter is its group).
     assert grass.tasveg_class("DZZ") == grass.FOREST and grass.tasveg_class("GZZ") == grass.TUSSOCK
+    assert grass.tasveg_class("SZZ") == grass.HEATH
     assert grass.tasveg_class("HZZ") == grass.MOOR and grass.tasveg_class("AZZ") == grass.WET
     assert grass.tasveg_class("fal ") == grass.PASTURE  # as the provider reads it, case and spaces aside
     assert {grass.tasveg_class(c) for c in ("", "X", "ZZZ", "FALX")} == {grass.UNKNOWN}
 
 
 def test_no_grass_in_forest_and_sparse_tussock_in_grassy_woodland():
-    # Q5: wet forest, rainforest, plantations and scrub grow no Grass FX; grassy dry woodland grows B at half.
-    for code in ("WRE", "RMT", "FPS", "SLS", "DOB"):
+    # Q5: wet forest, rainforest, plantations and rainforest scrub grow no Grass FX; grassy dry woodland grows B at
+    # half. Heath and scrub (Q12) grow C.
+    assert grass.BY_KEY[grass.tasveg_class("SLS")].config == "C"
+    for code in ("WRE", "RMT", "FPS", "SRF", "DOB"):
         assert grass.BY_KEY[grass.tasveg_class(code)].config is None
     woodland = grass.BY_KEY[grass.tasveg_class("DVG")]
     assert (woodland.config, woodland.weight) == ("B", 0.5)
