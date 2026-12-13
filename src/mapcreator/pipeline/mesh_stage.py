@@ -1010,7 +1010,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     ground_summary = {"source": " + ".join(a.dataset for a in gmap.attributions) if gmap is not None else ground_note}
     if gmap is not None:
         ground_summary |= {"areas": len(gmap), **_ground_shares(meshes, frame, c["xy"])}
-        if look is not grass.TASMANIA:  # the mainland's (`core.landcover`): which look, and why
+        if look is grass.TASMANIA:  # Tasmania's heath where heath outweighs moorland near the road
+            look = grass.tasmania_look(ground_summary["within_250m"])
+            if look is not grass.TASMANIA:
+                ground_summary["look"] = look.key
+        else:  # the mainland's (`core.landcover`): which look, and why
             ground_summary |= {"look": look.key, "arid_share": round(float(getattr(gmap, "arid_share", 0.0)), 3),
                                "cut_batters": bool(gmap.cuts), "cut_m2": _cut_area(meshes),
                                **({"missing": list(gmap.notes)} if gmap.notes else {})}
