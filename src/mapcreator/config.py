@@ -73,7 +73,7 @@ class Settings:
     # A local folder of Tasmania's newer LiDAR project DEMs, one sub-folder per project as ELVIS delivers its tiles
     # (`providers/tas_list/lidar_projects.py`). Where one is more accurate than the statewide 2 m DEM, the elevation
     # comes from it (`providers/tas_list/elevation.py`). Empty (the default) uses the statewide DEM alone. Their licence
-    # isn't confirmed: keep it empty on a worker until it is.
+    # is CC BY 4.0, as for all of Tasmania's LiDAR on ELVIS (Land Tasmania, Dec 2026).
     tas_lidar_projects: str = ""
 
 
