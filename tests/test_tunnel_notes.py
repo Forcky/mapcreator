@@ -1,4 +1,4 @@
-"""The preview says when a route goes through a tunnel: tunnels aren't covered yet, but built as an open cutting."""
+"""The preview says when a route goes through a tunnel, and how it's built (`core.tunnels`)."""
 
 from dataclasses import replace
 
@@ -44,8 +44,9 @@ def test_tunnel_spans_are_the_stretches_on_tunnel_ways():
 
 def test_the_message_says_where_and_how_long():
     assert routing.tunnel_message(2340.0, 180.0) == (
-        "The route goes through a tunnel 2.3 km along (180 m long). Tunnels aren't covered yet: it's built as an "
-        "open cutting with grassy banks and no roof.")
+        "The route goes through a tunnel 2.3 km along (180 m long). It's built as a covered concrete tunnel with "
+        "lights, unless it's under 6 m long, within 30 m of either end of the route or within 20 m of a junction: "
+        "then it's an open cutting with no roof.")
 
 
 def test_dev_router_notes_a_tunnel_drawn_as_two_ways_as_one():

@@ -41,6 +41,7 @@ import numpy as np
 from mapcreator import config
 from mapcreator.core import junctions as junctions_core
 from mapcreator.core import roundabouts
+from mapcreator.core import tunnels
 from mapcreator.core.centreline import cumulative
 from mapcreator.job import MAX_SNAP_M, Waypoint
 from mapcreator.pipeline import route_stage
@@ -210,7 +211,9 @@ def _preview(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np
 def tunnel_message(along_m: float, length_m: float) -> str:
     """The preview's note about a tunnel on the route."""
     return (f"The route goes through a tunnel {route_stage._distance(along_m)} along ({route_stage._distance(length_m)} "
-            "long). Tunnels aren't covered yet: it's built as an open cutting with grassy banks and no roof.")
+            f"long). It's built as a covered concrete tunnel with lights, unless it's under {tunnels.MIN_LENGTH_M:g} m "
+            f"long, within {tunnels.END_CLEAR_M:g} m of either end of the route or within {tunnels.MOUTH_CLEAR_M:g} m "
+            "of a junction: then it's an open cutting with no roof.")
 
 
 def track_notes(lon: Sequence[float], lat: Sequence[float], xy: np.ndarray, access: Sequence[dict],

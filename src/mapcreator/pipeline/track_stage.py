@@ -18,6 +18,7 @@ from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
+from mapcreator.core import tunnels
 from mapcreator.core import (ai_line, closures, furniture, grass, grassfx, junctions, kn5, package, signals, stubs,
                              textures, treefx, validate)
 from mapcreator.core.layout import (AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout, RoadModel,
@@ -241,6 +242,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Nor beside a pram ramp on the route's kerb, its wings included: its foot is drivable road reaching past where a
     # kerbed road's gate ends (`core.pram_ramps`).
     prams = mesh_stage.built_pram_ramps(work, job)
+    # Nor in a tunnel: its walls stand where a gate's ends would.
+    boxes = tunnels.boxes(mesh_stage.built_tunnels(work))
     kerbs = kerbs_core.Kerbs.from_section(sec)
     for lay in layouts:
         road = RoadModel.from_arrays(c["s"], c["xy"], c["z"], c["heading"], c["curvature"], c["grade"],
@@ -253,7 +256,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             avoid = sorted(avoid + ramps_core.layout_intervals(ramps, c["s"], lay.reverse))
         if prams:
             avoid = sorted(avoid + pram_core.layout_intervals(prams, c["s"], lay.reverse))
+        if boxes:  # nor in a tunnel's box (`core.tunnels`)
+            avoid = sorted(avoid + tunnels.layout_intervals(boxes, c["s"], lay.reverse))
         wider = [(a, b, bridges_core.KERB_M) for a, b in bridges_core.layout_intervals(decks, c["s"], lay.reverse)]
+        wider += [(a, b, tunnels.KERB_M) for a, b in tunnels.layout_intervals(boxes, c["s"], lay.reverse)]
         if kerbs is not None:  # a gate on a kerbed town stretch stands GATE_BEHIND_M behind its kerb face
             wider += [(a, b, kerbs_core.CHANNEL_M + kerbs_core.GATE_BEHIND_M - GATE_OUTSIDE_EDGE_M)
                       for a, b in kerbs.intervals(c["s"], lay.reverse)]
@@ -378,7 +384,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # The traffic signals' amber, flashing (`core.signals`, Q1 of the traffic lights research).
         flashing=([signals.AMBER_MATERIAL], signals.flash_condition(), signals.FLASH_EMISSIVE)
         if signals.AMBER_MATERIAL in mat_index else None,
-        script=signals.SCRIPT_FILE if cycle is not None else None),
+        script=signals.SCRIPT_FILE if cycle is not None else None,
+        # The route's tunnels' lights (`core.tunnels`).
+        tunnel_lights=tunnels.LIGHT_MATERIAL in mat_index),
         encoding="ascii")
     _write_centreline(track_dir, job, c, sec, region, lonlat, attributions, plan, rings, ramps)
 

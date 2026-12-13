@@ -31,6 +31,7 @@ import shapely
 from mapcreator import cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
+from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import furniture, grass, junctions, mesh, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import parking as parking_core
@@ -68,6 +69,7 @@ RAIL_AND_PATHS = "rail_and_paths.json"
 # The route's own bridges as built (`core.bridges`; the format is in docs/ac-format.md). The track and validate stages
 # read this one.
 BRIDGES = "bridges.json"
+TUNNELS = "tunnels.json"
 # The slip ramps and the shallow forks' gore stubs (`core.forks`) as built: the section stage's plan less any left out
 # here (`ramps_core.settle`).
 RAMPS = "ramps.json"
@@ -201,6 +203,24 @@ def built_bridges(work: WorkDir) -> list[dict]:
     return work.read_json(STAGE, BRIDGES)["bridges"] if path.exists() else []
 
 
+def built_tunnels(work: WorkDir) -> list[dict]:
+    """The route's own tunnels as the mesh stage built them (`TUNNELS`, `core.tunnels`), boxes and open cuttings: none
+    where it found none, or ran before tunnels."""
+    path = work.root / STAGE / TUNNELS
+    return work.read_json(STAGE, TUNNELS)["tunnels"] if path.exists() else []
+
+
+def mouths_as_planned(work: WorkDir, job: Job, c, sec) -> dict[str, np.ndarray] | None:
+    """The side roads', roundabouts' and slip ramps' mouths as the section stage planned them, per side: the route's
+    own bridges and tunnels keep clear of them (`core.bridges`, `core.tunnels`)."""
+    out = _mouths(route_stage.junctions(work, job), section_stage.stubs(work, job),
+                  section_stage.roundabouts(work, job), c, sec)
+    ramp_plan = section_stage.ramps(work, job)
+    if ramp_plan:  # and of the slip ramps' tapers, gores and nose islands (`core.ramps`)
+        out = ramps_core.with_masks(out, ramp_plan, c["s"])
+    return out
+
+
 def built_ramps(work: WorkDir, job: Job) -> list[dict]:
     """The slip ramps as the mesh stage built them (`RAMPS`): the section stage's plan, less any it left out. The
     section stage's plan where the mesh stage hasn't run."""
@@ -284,13 +304,13 @@ def _kerbed(work: WorkDir, job: Job, found, plan, ramp_plan, rings, c, sec) -> _
 
 
 def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(), crossing=None, crossed=None,
-                     decks=None, ramps=(), ramp_out=None, kerb=None):
+                     decks=None, ramps=(), ramp_out=None, kerb=None, tunnels=None):
     """The road's ribbon, the stubs (`stubs.build`) and roundabouts (`rb_core.build`), water, and the road, verge, stub,
     ring and terrain meshes for `plan` and `rings`. `crossing`: the roads crossing the route to draw
     (`core.crossing_roads`), kept off the ground the rest takes; what was drawn goes in `crossed["built"]`. `decks`
     (`bridges.Decks`): the route's own bridges. `ramps`: the slip ramps (`ramps_core.build`), built before the
     crossing roads, which keep off them too; what was built goes in `ramp_out["built"]`. `kerb`: the kerbs on town
-    stretches (`_Kerbed`), or None."""
+    stretches (`_Kerbed`), or None. `tunnels` (`tunnels.Tunnels`): the route's own tunnels' boxes, or None."""
     ring_pts = rb_core.centres(rings) if rings else None
     # The road's skirt is held short of the roads crossing it as well (`core.crossing_roads`), as of a stub's, and of
     # the slip ramps (`core.ramps`).
@@ -302,10 +322,13 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         caps = stubs.mainline_caps(plan, c["xy"], c["heading"], extra=ramps_core.with_centres(cross_pts, ramps))
     else:
         caps = stubs.mainline_caps(plan, c["xy"], c["heading"]) if plan else (None, None)
-    # Bridges: the kerb strip in place of the verge, and 1:2 batters on fills for the skirt.
+    # Bridges and tunnels: the kerb strip in place of the verge; 1:2 batters on fills for the skirt, and the ground
+    # raised over a tunnel's box (`core.tunnels`).
+    sample = tunnels.covered(dem.sample) if tunnels else dem.sample
+    verges = tunnels_core.merged_verges(decks.verges() if decks else {}, tunnels.verges() if tunnels else {})
     rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
-                           sec["slope_left"], sec["slope_right"], decks.embanked(dem.sample) if decks else dem.sample,
-                           skirt_cap_l=caps[0], skirt_cap_r=caps[1], **(decks.verges() if decks else {}),
+                           sec["slope_left"], sec["slope_right"], decks.embanked(sample) if decks else sample,
+                           skirt_cap_l=caps[0], skirt_cap_r=caps[1], **verges,
                            **(kerb.kerbs.ribbon() if kerb is not None else {}))
     main_xy = np.vstack([c["xy"], ring_pts]) if rings else c["xy"]
     main_xy = ramps_core.with_centres(main_xy, ramps)
@@ -350,6 +373,8 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     water = _water(c, rb, dem, settings, region, extra)
     # Inside water the terrain sits just under the surface, so the land never shows through it.
     ground = water_core.lowered(dem.sample, water) if water else dem.sample
+    if tunnels:  # over a tunnel's box, at least its crest (`core.tunnels`)
+        ground = tunnels.covered(ground)
     if decks:  # batters on fills, the ground kept under open decks, and points under them for the terrain
         ground = decks.ground(ground)
         extra = decks.footprint_points(extra, ground)
@@ -358,6 +383,8 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     # A section stage from before surfaces has no styles: all sealed and marked, as it was built then.
     style = sec["style"] if "style" in sec else np.zeros(len(c["s"]), dtype=np.int8)
     deck_kw = {"kerb": decks.kerb()} if decks else {}
+    if tunnels:  # a tunnel's kerb strips, as a bridge's
+        deck_kw = {"kerb": {k: tunnels.kerb()[k] | (deck_kw["kerb"][k] if deck_kw else False) for k in "LR"}}
     # With ground classes the skirt goes with the terrain beside it, so only the 2 m verge is mown grass.
     if ring_built is None:
         cut, edge_break = (built.cut, built.edge_break) if built is not None else (None, None)
@@ -391,6 +418,9 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     if decks:
         deck_meshes, decks.stats = decks.meshes(rb, frame, ground, cut=cut)
         meshes += deck_meshes
+    if tunnels:
+        box_meshes, _ = tunnels.meshes(rb, frame)
+        meshes += box_meshes
     if rings:
         return rb, (built, ring_built), water, meshes
     return rb, built, water, meshes
@@ -626,6 +656,14 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                     under=under)
     decks = bridges_core.Decks(bridge_plan, c, sec, planned_mouths)
     decks = decks if decks else None  # nothing to build: no bridge, and no fill to batter
+    # The route's own tunnels (`core.tunnels`): a covered box each, clear of the same mouths; one left an open cutting
+    # says why.
+    tunnel_plan = tunnels_core.plan(c, mouths=planned_mouths, names=[r["tags"].get("name") for r in runs])
+    for t in tunnel_plan:
+        if t["left_out"]:
+            log.warning(tunnels_core.warning(t))
+    tun = tunnels_core.Tunnels(tunnel_plan, c, sec)
+    tun = tun if tun else None
     lonlat = region.to_lonlat().transform(c["xy"][::50, 0], c["xy"][::50, 1])
     jurisdiction = police_car.jurisdiction_for(region, list(zip(*lonlat)))
     reverses = tuple(lay.reverse for lay in layouts_for(job.layouts.value))
@@ -643,7 +681,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         ramps_now = ramp_state["ramps"]
         rb, built, water, ground_meshes = _road_and_ground(stubs_now, c, sec, frame, ground_dem, gmap, settings, region,
                                                            crossing=crossing, crossed=crossed, decks=decks,
-                                                           ramps=ramps_now, ramp_out=ramp_state, kerb=kerb)
+                                                           ramps=ramps_now, ramp_out=ramp_state, kerb=kerb,
+                                                           tunnels=tun)
         closed = None
         if stubs_now or ramps_now:
             # Each stub closed off the stage, and police cars at some of the major closures (`core.stub_closures`),
@@ -674,7 +713,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             rb, pair, water, ground_meshes = _road_and_ground(stubs_now, c, sec, frame, ground_dem, gmap, settings,
                                                               region, rings=rings_now, crossing=crossing,
                                                               crossed=crossed, decks=decks, ramps=ramps_now,
-                                                              ramp_out=ramp_state, kerb=kerb)
+                                                              ramp_out=ramp_state, kerb=kerb, tunnels=tun)
             closed = None
             every = stubs_now + rb_core.exit_stubs(rings_now) + ramps_now
             if every:
@@ -717,6 +756,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if decks and decks.bridges:
         work.write_json(STAGE, BRIDGES, {"version": bridges_core.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}",
                                          "bridges": decks.records(rb)})
+    (out / TUNNELS).unlink(missing_ok=True)
+    if tunnel_plan:
+        work.write_json(STAGE, TUNNELS, {"version": tunnels_core.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}",
+                                         "tunnels": tun.records() if tun else tunnel_plan})
     (out / STUBS).unlink(missing_ok=True)
     if planned:
         doc = work.read_json(section_stage.STAGE, section_stage.STUBS)
@@ -774,6 +817,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         masks = {side: mask | on_bridge for side, mask in masks.items()}
     if decks and decks.bridges:  # on the bridge itself the parapet takes over, sharing the rail's end station
         masks = {side: mask & ~bridges_core.interior(decks.parapet[side]) for side, mask in masks.items()}
+    if tun:  # and in a tunnel its wall
+        masks = {side: mask & ~tun.walls[side] for side, mask in masks.items()}
     driveway_stats = {"found": len(drive)} if drive else None
     if fine.any() or on_bridge.any():
         if mouths is not None:
@@ -800,7 +845,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Nothing stands on a bridge but its parapets and their reflectors: no guide post, curve marker or sign, as in a
     # side road's mouth (a post due there goes up just past it, a sign moves off it).
     # Nor in a driveway's mouth.
-    furn_mouths = furniture_mouths(mouths, drive_masks, decks.parapet if decks and decks.bridges else None)
+    # Nor in a tunnel's box, between its walls.
+    furn_mouths = furniture_mouths(mouths, drive_masks, decks.parapet if decks and decks.bridges else None,
+                                   tun.walls if tun else None)
     furn, furn_stats, atlas = furniture.furniture(
         c["s"], c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
         sec["slope_left"], sec["slope_right"], sec["superelevation"], limits, frame, masks["L"], masks["R"],
@@ -821,7 +868,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # "mouth" is its whole length, doesn't keep a junction's corner post away (`signals.ALONGSIDE_MOUTH_M`).
     short_drive = [m for m in drive if m.s1 - m.s0 <= signals.ALONGSIDE_MOUTH_M]
     post_mouths = furniture_mouths(mouths, junctions.masks(short_drive, c["s"]) if short_drive else None,
-                                   decks.parapet if decks and decks.bridges else None)
+                                   decks.parapet if decks and decks.bridges else None, tun.walls if tun else None)
     # Nor on a pram ramp or its wings (`core.pram_ramps`): the ramps keep clear of the signals' corners already.
     on_ramps = pram_core.station_masks(kerb.pram if kerb is not None else None, c["s"])
     if on_ramps is not None:
@@ -925,6 +972,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             # with its look's texture (the arid look's cut batters are red, `grass.ARID`).
             **{c.material: Material(c.material, texture=look.texture(c)) for c in grass.CLASSES if c.material in used},
             "rail": Material("rail", texture="steel"),
+            # A tunnel's light fittings (`core.tunnels`), lit by CSP (`package.ext_config_ini(tunnel_lights=)`).
+            **({tunnels_core.LIGHT_MATERIAL: Material(tunnels_core.LIGHT_MATERIAL, texture=tunnels_core.LIGHT_TEXTURE,
+                                                      properties=tunnels_core.LIGHT_PROPERTIES)}
+               if tunnels_core.LIGHT_MATERIAL in used else {}),
             # The footbridges' and rail bridges' ballast and the paths' surfaces (`core.rail_and_paths`); their
             # concrete is the crossing roads' bridges' (above), and their steel the guard rails'.
             **{name: Material(name, texture=rail_and_paths.TEXTURES[name])
@@ -993,7 +1044,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"driveways": driveway_stats} if driveway_stats is not None else {}) | (
         {"crossing_roads": cross_stats} if cross_stats is not None else {}) | (
         {"rail_and_paths": lines_built.stats} if lines_built.records else {}) | (
-        {"bridges": decks.stats} if decks else {}) | ({"kerbs": kerb_stats} if kerb_stats is not None else {}) | (
+        {"bridges": decks.stats} if decks else {}) | ({"tunnels": tun.stats} if tun else {}) | ({"kerbs": kerb_stats} if kerb_stats is not None else {}) | (
         {"parking": park.stats} if park.stats else {}) | (
         {"speed_limits": {k: v for k, v in speed_summary.items() if k != "disagree"}
          | ({"disagree_stretches": len(speed_summary["disagree"])} if "disagree" in speed_summary else {})}
