@@ -23,8 +23,9 @@ The mirror (`FORMAT_VERSION`): table `sources` (name, url, licence, fetched, mod
 source, kind: `kerb` or `edge`, its line as WKB in EPSG:28355) and an R*Tree `lines_rtree` on their boxes. The same file
 holds the City of Hobart's street trees (`street_trees`: tables `trees` and `trees_rtree`, their own format version),
 from the same ArcGIS organisation, and its Road Kerb Use (`kerb_use`: tables `kerb_use` and `kerb_use_rtree`, their own
-format version). A refresh writes a new file and moves it into place, so no build reads a
-half-written one.
+format version), and Brisbane City Council's parking lines (`parking_lines`: tables `parking_lines` and
+`parking_lines_rtree`, their own format version, in EPSG:28356). A refresh writes a new file and moves it into
+place, so no build reads a half-written one.
 """
 
 from __future__ import annotations
@@ -197,11 +198,12 @@ def _gpkg_wkb(blob: bytes) -> bytes:
 
 
 def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dict],
-                 trees: dict[str, list] | None = None, kerb_use: dict[str, list] | None = None) -> None:
+                 trees: dict[str, list] | None = None, kerb_use: dict[str, list] | None = None,
+                 parking_lines: dict[str, list] | None = None) -> None:
     """Write the mirror at `path` (a new file, moved into place when complete): `sources` is each source's
     (kind, line) list, `meta` its url, licence and dates; `trees`, if given, each street-tree source's rows, and
-    `kerb_use` each kerb restriction source's, into the same file (`street_trees.write_tables`,
-    `kerb_use.write_tables`)."""
+    `kerb_use` each kerb restriction source's, and `parking_lines` each parking line source's (in its own CRS), into
+    the same file (`street_trees.write_tables`, `kerb_use.write_tables`, `parking_lines.write_tables`)."""
     path = Path(path)
     tmp = path.with_suffix(path.suffix + ".part")
     tmp.unlink(missing_ok=True)
@@ -237,6 +239,10 @@ def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dic
             from mapcreator.providers.councils import kerb_use as ku
 
             ku.write_tables(con, kerb_use, meta)
+        if parking_lines is not None:
+            from mapcreator.providers.councils import parking_lines as pl
+
+            pl.write_tables(con, parking_lines, meta)
         con.commit()
     finally:
         con.close()

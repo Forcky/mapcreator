@@ -1,6 +1,7 @@
 """Parking restrictions along a kerbed town road: phase 3b of the kerbs and footpaths research (answered 2 Dec 2026,
 Q1-Q7 and Q10): the bay marks, the yellow no-stopping lines and the parking signs, from a council's kerb restrictions
-(the City of Hobart's Road Kerb Use, `providers.councils.kerb_use`), and the bay marks OSM's `parking:*` gives.
+(the City of Hobart's Road Kerb Use, `providers.councils.kerb_use`; Brisbane City Council's parking lines,
+`providers.councils.parking_lines`), and the bay marks OSM's `parking:*` gives.
 
 **Paint, not parked cars** (Q1): a closed road's kerbs are cleared, so nothing here stands in the road. The marks are
 drawn only, lifted PAINT_LIFT_M over the road and the kerb's channel, which they follow; the drivable road and the
@@ -14,6 +15,9 @@ stations is that restriction's, on that side. The layer's geometry is often sket
 the kerb as built by station, never where its line lies. Where two overlap, the more restrictive (`PRIORITY`) wins.
 Runs of one restriction are zones; a zone under MIN_ZONE_M is dropped. The council's "Prohibition" lines (footpath
 rules for skateboards and bicycles) aren't kerb restrictions and are left out.
+A source that says what is painted (Brisbane's lines are the paint itself) sets a restriction's `yellow`, `lined`,
+`signed` and `angle` (`kerb_use.Restriction`); where it leaves them None they follow from the type and the notes, as
+Hobart's do. Its `parking` type is parking with no restriction known (no sign to draw).
 Where OSM's `parking:<side>` (or `parking:lane:<side>`) gives parked cars an orientation on a kerbed stretch with no
 council zone (`osm_zones`), it's a bay zone of its own, kept OSM_JUNCTION_CLEAR_M (OSM_SIGNALS_CLEAR_M at signals)
 from every side road's mouth: the road rules' no-stopping distances (ARR r 170).
@@ -61,8 +65,9 @@ FORMAT_VERSION = 1
 DRIVEWAY, NO_STOPPING, BUS_STOP, PROHIBITION = "roadrive", "roanostd", "roabus", "roaprohib"
 # The more restrictive first: where two overlap, the first wins.
 PRIORITY = ("roadrive", "roanostd", "roaclwy", "roabus", "roabuszon", "roataxi", "roaldzn", "roadis", "roanoprk",
-            "roameter", "roaptl", "roamptl", "roamp", "roaresp", "roaothp")
-BAY_TYPES = frozenset({"roameter", "roaptl", "roadis", "roaldzn", "roamp", "roamptl"})
+            "roameter", "roaptl", "roamptl", "roamp", "roaresp", "roaothp", "parking")
+PARKING = "parking"  # parking, its restriction unknown (a source of paint alone: `providers.councils.parking_lines`)
+BAY_TYPES = frozenset({"roameter", "roaptl", "roadis", "roaldzn", "roamp", "roamptl", "parking"})
 RESTRICTIVE = frozenset({"roanostd", "roanoprk", "roaldzn", "roabuszon", "roabus", "roataxi", "roaclwy"})
 OSM_TYPES = {"parallel": "osm_parallel", "diagonal": "osm_diagonal", "perpendicular": "osm_perpendicular"}
 
@@ -124,16 +129,24 @@ PAINT_WHITE, PAINT_YELLOW = (232, 232, 226), (236, 182, 20)
 # Zones: the section stage
 # =====================================================================================================================
 
-def _flags(kind: str, notes: str | None) -> dict:
+def _flags(kind: str, notes: str | None, r=None) -> dict:
+    """A zone's `yellow`, `lined` and `signed`: from its type and notes, unless its restriction `r` sets them."""
     notes = notes or ""
     yellow = kind == NO_STOPPING and bool(YELLOW.search(notes))
-    return {"yellow": yellow, "lined": kind in BAY_TYPES and not NOT_LINED.search(notes),
-            "signed": kind not in (DRIVEWAY, PROHIBITION) and (not yellow or bool(SIGNED.search(notes)))}
+    out = {"yellow": yellow, "lined": kind in BAY_TYPES and not NOT_LINED.search(notes),
+           "signed": kind not in (DRIVEWAY, PROHIBITION, PARKING) and (not yellow or bool(SIGNED.search(notes)))}
+    for k in out:
+        v = getattr(r, k, None)
+        if v is not None:
+            out[k] = bool(v)
+    angle = getattr(r, "angle", None)
+    return out | ({"angle": float(angle)} if angle is not None else {})
 
 
 def _key(r) -> tuple:
     """What makes two restrictions one zone where they meet."""
-    return (r.type, r.park_time, r.day_from, r.day_to, r.time_from, r.time_to, r.notes)
+    return (r.type, r.park_time, r.day_from, r.day_to, r.time_from, r.time_to, r.notes, getattr(r, "yellow", None),
+            getattr(r, "lined", None), getattr(r, "signed", None), getattr(r, "angle", None))
 
 
 def project(s, xy, heading, half_l, half_r, kerb: dict, restrictions: Sequence) -> list[dict]:
@@ -205,7 +218,7 @@ def project(s, xy, heading, half_l, half_r, kerb: dict, restrictions: Sequence) 
                 zones.append({"side": side, "from_m": round(from_m, 2), "to_m": round(to_m, 2), "type": r.type,
                               "park_time": r.park_time, "spaces": spaces, "day_from": r.day_from, "day_to": r.day_to,
                               "time_from": r.time_from, "time_to": r.time_to, "notes": r.notes,
-                              **_flags(r.type, r.notes), "ids": sorted(ids)})
+                              **_flags(r.type, r.notes, r), "ids": sorted(ids)})
             i = j
     return zones
 
@@ -582,11 +595,11 @@ def paint(b: signals._Builder, zones: list[dict], rb, s: np.ndarray, k: dict, bl
         kind = z["type"]
         if not z.get("lined") or not (kind in BAY_TYPES or kind in OSM_TYPES.values()):
             continue
+        angle = z.get("angle") or {"osm_diagonal": 45.0, "osm_perpendicular": 90.0}.get(kind)
         drew = False
         for t0, t1 in runs:
             length = t1 - t0
-            if kind in ("osm_diagonal", "osm_perpendicular"):
-                angle = 45.0 if kind == "osm_diagonal" else 90.0
+            if angle:
                 count = int(length // ANGLE_BAY_M)
                 if count < 1:
                     continue
