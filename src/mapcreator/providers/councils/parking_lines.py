@@ -22,8 +22,9 @@ median 1.0 m inside the rule's face: no-stopping lines 0.6 m (they're in the cha
 
 **What becomes what** (`MARKINGS`): a yellow no-stopping line is a yellow-lined no-stopping zone; parallel bays
 (corner marks or broken lines) are lined `parking` zones, as are the accessible and motorcycle bays (`roadis`,
-`roamp`); angle bays are angle `parking` (45 degrees, an estimate), and the angled accessible and motorcycle bays 90
-degrees (an estimate); loading zones, bus bays, taxi ranks, mail zones and special purpose zones are zones that keep
+`roamp`); angle bays are angle `parking` (45 degrees, an estimate), and the angled accessible bays 90 degrees (an
+estimate); the angled motorcycle bays get parallel marks, as their parallel ones do (drawn 5 m deep at 90 degrees
+they reached across the parking lane into the traffic lane on Given Terrace, in game 13 Dec 2026); loading zones, bus bays, taxi ranks, mail zones and special purpose zones are zones that keep
 OSM's bays off their kerb but aren't drawn (their yellow marks' layout isn't known here). Edge and continuity lines
 (road edges, not parking), unspecified zones and centre-of-road parking aren't kerb restrictions and aren't mirrored.
 
@@ -70,7 +71,7 @@ IN_SERVICE = "In Service"
 AREA = (480700.0, 6940200.0, 519300.0, 6982000.0)
 MIRROR_SIMPLIFY_M = 0.02  # as the kerb lines' (`kerb_lines.MIRROR_SIMPLIFY_M`)
 ANGLE_DEG = 45.0  # angle bays' lines, degrees from the kerb (an estimate: the dataset doesn't say)
-SQUARE_DEG = 90.0  # the angled accessible and motorcycle bays (an estimate)
+SQUARE_DEG = 90.0  # the angled accessible bays (an estimate)
 
 # The portal's `pavementmarkingsubtype` (13 Dec 2026) -> (`core.parking` type, yellow, lined, angle). Not listed: not a
 # kerb restriction (Continuous Edge Line, Continuity Line, Unspecified Zone, Centre Parking Bays - *), not mirrored.
@@ -82,7 +83,7 @@ MARKINGS = {
     "Accessible Parking Bays - Parallel": ("roadis", False, True, None),
     "Accessible Parking Bays - Angled": ("roadis", False, True, SQUARE_DEG),
     "Motorcycle Parking Bays - Parallel": ("roamp", False, True, None),
-    "Motorcycle Parking Bays - Angled": ("roamp", False, True, SQUARE_DEG),
+    "Motorcycle Parking Bays - Angled": ("roamp", False, True, None),  # parallel marks: car-deep lines reach the lane
     "Loading Zone": ("roaldzn", False, False, None),
     "Bus Bay - Edge Line": ("roabuszon", False, False, None),
     "Bus Bay - No Edge Line": ("roabuszon", False, False, None),

@@ -83,6 +83,8 @@ def test_every_marking_maps_to_a_type_core_parking_knows():
         assert kind in parking.PRIORITY, marking
     assert b("No Stopping Line", 0, 10).yellow and not b("No Stopping Line", 0, 10, colour="White").yellow
     assert b("Continuous Edge Line", 0, 10) is None and b("Unspecified Zone", 0, 10) is None
+    # Angled motorcycle bays drawn car-deep reached into the traffic lane: parallel marks instead.
+    assert b("Motorcycle Parking Bays - Angled", 0, 10, colour="White").angle is None
 
 
 def test_only_mga_zone_56_reads_brisbane_and_outside_its_area_nothing(tmp_path):
