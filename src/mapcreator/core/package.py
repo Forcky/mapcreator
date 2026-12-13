@@ -229,7 +229,7 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
                    tree_list: str | None = None, tree_surfaces: list[str] | None = None,
                    retro_materials: dict[str, tuple[float, float]] | None = None,
                    flashing: tuple[list[str], dict[str, str], str] | None = None,
-                   script: str | None = None) -> str:
+                   script: str | None = None, tunnel_lights: bool = False) -> str:
     """Custom Shaders Patch track config (`extension/ext_config.ini`). Vanilla AC ignores it.
 
     - Grass FX grows procedural grass on our grass materials. CSP's default colour mask means it follows the
@@ -277,6 +277,12 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
       (acc-extension-config wiki, "Misc - Server extra options", Online scripts: `SCRIPT = path`). It only changes
       materials, so it needs none of `[_SCRIPTING_PHYSICS]`'s permissions (`ALLOW_TRACK_SCRIPTS` is for "access [to]
       physics API", wiki "Tracks - General extended physics options").
+    - `tunnel_lights` lights the route's tunnels (`core.tunnels`): a `[CONDITION_...]` of INPUT=ONE ("always returns 1",
+      wiki "Tracks - Conditions"), so they're on by day as well as at night (a light's default CONDITION is
+      NightLights); a `[LIGHT_SERIES_...]` that makes one light of each fitting from its material (wiki "Tracks -
+      Lights": "To generate lights from meshes, list either their names or materials. All meshes will be split into
+      groups, and a light will be created for each of those groups"); and a `[MATERIAL_ADJUSTMENT_n]` of ksEmissive
+      under the same condition, so the fittings glow, as the signals' amber does.
     """
     water = [("INCLUDE: common/materials_track.ini", {}),
              ("Material_Water", {"Materials": ", ".join(water_materials), "Type": water_type})] if water_materials else []
@@ -296,6 +302,14 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
             "ACTIVE": "1", "DESCRIPTION": "traffic signals out of normal service: amber flashing",
             "MATERIALS": ", ".join(materials), "KEY_0": "ksEmissive", "VALUE_0": emissive, "VALUE_0_OFF": "0, 0, 0",
             "CONDITION": condition["NAME"]})]
+    if tunnel_lights:
+        from mapcreator.core import tunnels
+
+        count = len(retro_materials or {}) + (1 if flashing and flashing[0] else 0)
+        retro += [("CONDITION_...", tunnels.light_condition()), (f"MATERIAL_ADJUSTMENT_{count}", {
+            "ACTIVE": "1", "DESCRIPTION": "tunnel light fittings: lit", "MATERIALS": tunnels.LIGHT_MATERIAL,
+            "KEY_0": "ksEmissive", "VALUE_0": tunnels.LIGHT_EMISSIVE, "VALUE_0_OFF": "0, 0, 0",
+            "CONDITION": tunnels.LIGHT_CONDITION}), ("LIGHT_SERIES_...", tunnels.light_series())]
     text = ini(retro + water + [
         ("ABOUT", {"AUTHOR": "mapcreator", "VERSION": version}),
         ("GRASS_FX", {"GRASS_MATERIALS": ", ".join(list(grass_materials) + list(grassy_gravel)),

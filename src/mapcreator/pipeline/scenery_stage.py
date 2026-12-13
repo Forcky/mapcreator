@@ -40,6 +40,7 @@ from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
+from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core.scene import Material, Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import mesh_stage, profile_stage, route_stage, section_stage
@@ -192,6 +193,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # only ever shorten an open span.
     on_ground = bridges_core.carved(dem.sample, c, sec, bridges_core.plan(
         c, under=bridges_core.under_stations(c, route_stage.crossings(work) + route_stage.crossing_lines(work))))
+    # Over a tunnel's box the mesh stage raises the ground to cover it (`tunnels.covered`): the trees there stand on
+    # that. Its plan keeps clear of the same mouths, so it's the mesh stage's.
+    tunnel_plan = tunnels_core.plan(c, mouths=mesh_stage.mouths_as_planned(work, job, c, sec))
+    on_ground = tunnels_core.covered(on_ground, c, sec, tunnel_plan)
     ground = on_ground(trees.xy[:, 0], trees.xy[:, 1]) if len(trees) else np.zeros(0)
     ok = np.isfinite(ground)
     trees, ground = trees.subset(ok), ground[ok]

@@ -12,7 +12,7 @@ import shapely
 from scipy.spatial import cKDTree
 
 from mapcreator.config import Settings
-from mapcreator.core import ai_line, bridges, dem_age, junctions, rail_and_paths, scenery, stubs, validate
+from mapcreator.core import ai_line, bridges, dem_age, junctions, rail_and_paths, scenery, stubs, tunnels, validate
 from mapcreator.core import crossing_roads as crossing_core
 from mapcreator.core import mesh as base_mesh
 from mapcreator.core import ramps as ramps_core
@@ -269,6 +269,11 @@ def rail_and_paths_notes(work: WorkDir) -> list[str]:
     return out
 
 
+def tunnel_notes(work: WorkDir) -> list[str]:
+    """The build's warnings for the route's tunnels left an open cutting, and why (`core.tunnels`)."""
+    return [tunnels.warning(t) for t in mesh_stage.built_tunnels(work) if t.get("left_out")]
+
+
 def driveway_notes(work: WorkDir) -> list[str]:
     """The build's warning when driveways, service roads and tracks weren't looked for (`junctions.find_driveways`):
     an OSM index built before they were kept, or Overpass not answering. Their mouths then aren't kept clear."""
@@ -351,6 +356,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         plan, work.read_json(mesh_stage.STAGE, mesh_stage.CROSSING_ROADS) if plan and built_path.exists() else None)
     rep.warnings += rail_and_paths_notes(work)
     rep.warnings += driveway_notes(work)
+    rep.warnings += tunnel_notes(work)
     rep.warnings += signal_notes(work)
     work.write_json(STAGE, "report.json", {"ok": rep.ok, "passed": rep.passed, "failed": rep.failed,
                                            "route_failed": rep.route_failed, "warnings": rep.warnings})

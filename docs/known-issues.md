@@ -695,4 +695,8 @@ The roads crossing under the route's bridges and the bridges over it, with their
 
 ## Tunnels
 
-- **Tunnels are open cuttings.** A route through a tunnel gets an open slot with grassy banks and no roof, walls, portals or lights. The preview says so where the route goes through one. A covered box is planned as its own change.
+- **Tunnels are covered concrete boxes (since 13 Dec 2026), untested in game.** A route through a tunnel gets a kerb strip, concrete walls with colliders, a flat roof 5 m over the road, a headwall at each portal and a light every 10 m (`core/tunnels.py`, "The route's own tunnels" in `ac-format.md`). Checked on built meshes and in renders only. **To confirm in game:** the lights' strength, colour and reach by day and night, how much sunlight CSP lets into the box, how the portals look, the frame rate with a long tunnel's lights, and that the walls' colliders hold a car.
+- **Some tunnels are still open cuttings.** A tunnel under 6 m long, within 30 m of either end of the route, or within 20 m of a side road's, roundabout's or slip ramp's mouth is built as before, an open slot with grassy banks. The preview and the validate report say which and why.
+- **A mound over cut-and-cover tunnels.** A bare-earth DEM often shows no hill over a shallow tunnel (an underpass dug and covered), so the ground is raised to 0.5 m over the roof, 13 m beyond each road edge, falling at 1:2 beyond that and past each portal. Where the real ground over it is a street or a building's yard, the mound is grass.
+- **Nothing on top is drawn.** Roads, railways and buildings over the tunnel aren't drawn on its mound (the crossing roads skip a route that's in a tunnel), and trees stand on the mound where the vegetation map has them.
+- The box's width is the route's own road and kerb strips, not the real tunnel's, and its headroom (5 m) is a guess, not from the data.
