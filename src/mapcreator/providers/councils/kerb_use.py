@@ -61,7 +61,10 @@ MIRROR_SIMPLIFY_M = 0.02
 
 @dataclass
 class Restriction:
-    """One line of the layer: its type (a `TYPES` code), what its fields say (None where empty) and its line (EPSG:28355)."""
+    """One line of the layer: its type (a `TYPES` code), what its fields say (None where empty) and its line (EPSG:28355).
+    Another source's restrictions (`parking_lines`) are these too, in that region's CRS, and may say what is painted:
+    `yellow`, `lined`, `signed` and `angle` (degrees from the kerb, for angle bays) override what `core.parking` would
+    take from the type and notes; None leaves it to them."""
     id: int
     type: str
     park_time: str | None
@@ -72,6 +75,10 @@ class Restriction:
     time_to: str | None
     notes: str | None
     line: shapely.LineString
+    yellow: bool | None = None
+    lined: bool | None = None
+    signed: bool | None = None
+    angle: float | None = None
 
 
 @dataclass
@@ -84,7 +91,10 @@ class KerbUse:
         return len(self.restrictions)
 
     def attributions(self) -> list[Attribution]:
-        return [ATTRIBUTIONS[s] for s in sorted(self.sources) if s in ATTRIBUTIONS]
+        from mapcreator.providers.councils import parking_lines
+
+        known = ATTRIBUTIONS | parking_lines.ATTRIBUTIONS
+        return [known[s] for s in sorted(self.sources) if s in known]
 
 
 def _text(v) -> str | None:

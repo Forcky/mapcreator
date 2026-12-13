@@ -201,6 +201,31 @@ def _tas_kerb_use(boxes, settings: Settings):
     return out
 
 
+def _brisbane_kerb_use(boxes, settings: Settings):
+    """Brisbane City Council's parking lines in the boxes (MGA56), as kerb restrictions, from the kerb lines' mirror
+    (`kerb_lines`; or, in development, `live` from the council's portal); None where it's not set, or the mirror has
+    none. Boxes outside Brisbane read nothing. A line in two boxes is one."""
+    if not settings.kerb_lines:
+        return None
+    from mapcreator.providers.councils import kerb_use as ku
+    from mapcreator.providers.councils import parking_lines as pl
+
+    out, seen = ku.KerbUse(), set()
+    for box in boxes:
+        if not pl.in_area(box):
+            continue
+        got = (pl.live(box, settings.cache_dir, settings.user_agent) if settings.kerb_lines == "live"
+               else pl.read(settings.kerb_lines, box))
+        if got is None:
+            return None
+        for r in got.restrictions:
+            if r.id not in seen:
+                seen.add(r.id)
+                out.restrictions.append(r)
+        out.sources |= got.sources
+    return out
+
+
 def _tas_speed_limits(boxes, settings: Settings):
     """The State roads' speed zones in the boxes, from the mirror `speed_limits` names (or, in development, `live`
     from the layer's host); None where it's not set. A zone in two boxes is one."""
@@ -607,7 +632,9 @@ def australia(zone: int) -> Region:
                   attributions=(OSM, DEM_S), buildings=_osm_buildings(epsg), buildings_attribution=OSM_BUILDINGS,
                   power=_osm_power(epsg), power_attribution=OSM_POWER,
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
-                  grass=_mainland_grass(epsg), height_datum="AHD (approximately; SRTM-derived)")
+                  grass=_mainland_grass(epsg), height_datum="AHD (approximately; SRTM-derived)",
+                  # Brisbane City Council's parking lines (`providers.councils.parking_lines`), in MGA zone 56.
+                  kerb_use=_brisbane_kerb_use if zone == 56 else None)
 
 
 # What users are told is supported (names and extents for the map page): Tasmania with
