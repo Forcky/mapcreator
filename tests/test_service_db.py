@@ -327,7 +327,9 @@ def _refusals() -> list[str]:
             ({"highway": "track", "motor_vehicle": "no"}, "private"),
             ({"highway": "track", "tracktype": "grade5", "name": "Ridge Track"}, "grade"),
             ({"highway": "track", "4wd_only": "yes"}, "4wd"),
-            ({"highway": "track"}, "tracks off")]
+            ({"highway": "track"}, "tracks off"),
+            ({"highway": "service", "service": "driveway", "name": "Long Drive"}, "service"),
+            ({"highway": "service", "service": "emergency_access"}, "service")]
     raised += [RouteError(osm_graph.refusal_message(2, t, reason)) for t, reason in tags]
     return [_clean_error(public_error(e)) for e in raised]
 
