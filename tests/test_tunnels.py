@@ -57,7 +57,7 @@ def built(dem=None, rows=(170, 230), skirt=True, angle=0.0, mouths=None):
     rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
                            sec["slope_left"], sec["slope_right"], tun.covered(dem), **tun.verges())
     ground = tun.covered(dem)
-    meshes = mesh.ribbon_meshes(rb, c["s"], FRAME, skirt=skirt, kerb=tun.kerb())
+    meshes = mesh.ribbon_meshes(rb, c["s"], FRAME, skirt=skirt, kerb=tun.kerb(), shade=tun.shade())
     meshes += mesh.terrain_meshes(rb, 120.0, ground, FRAME, fold_skirt=not skirt)
     box, stats = tun.meshes(rb, FRAME)
     return c, sec, plan, tun, rb, meshes, box, stats
@@ -237,7 +237,7 @@ def test_the_walls_stand_on_the_kerbs_edges_up_to_the_roof_with_colliders_their_
 
 def test_each_portal_s_headwall_shares_the_ribbon_s_vertices_on_its_row_and_faces_out():
     c, sec, plan, tun, rb, meshes, box, stats = built()
-    concrete = [m for m in box if m.name == "TUNNEL_0"]
+    concrete = [m for m in box if m.name == "TUNNEL_0_PORTALS"]
     pts = {tuple(v) for m in concrete for v in m.positions.astype(np.float32).tolist()}
     kl, kr = rb.road_cols.start - 1, rb.road_cols.stop
     for row in (170, 230):
@@ -264,8 +264,8 @@ def test_each_portal_s_headwall_shares_the_ribbon_s_vertices_on_its_row_and_face
 def test_lights_every_10_m_on_the_roof_and_the_meshes_names_and_materials():
     c, sec, plan, tun, rb, meshes, box, stats = built()
     names = {m.name for m in box}
-    assert {"TUNNEL_0", "TUNNEL_0_U", "TUNNEL_0_LIGHTS", "1GRASS_TUNNEL_0", "1WALL_TUNNEL_0L", "1WALL_TUNNEL_0R",
-            "1ROAD_TK0L", "1ROAD_TK0R"} == names
+    assert {"TUNNEL_0", "TUNNEL_0_U", "TUNNEL_0_PORTALS", "TUNNEL_0_LIGHTS", "1GRASS_TUNNEL_0", "1WALL_TUNNEL_0L",
+            "1WALL_TUNNEL_0R", "1ROAD_TK0L", "1ROAD_TK0R"} == names
     assert {m.material for m in box} == {"bridge_concrete", "bridge_soffit", "tunnel_light", "grass", "kerb", "rail"}
     for m in box:
         m.validate()
@@ -310,6 +310,40 @@ def test_the_lights_are_a_csp_light_series_on_at_all_times_and_the_fittings_glow
         next(n for n in names if n.startswith("LIGHT_SERIES_")))
     without = package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="0")
     assert "LIGHT_SERIES" not in without and tunnels.LIGHT_CONDITION not in without
+
+
+def test_the_road_under_the_roof_is_its_own_chunks_and_csp_turns_the_sky_light_down_inside():
+    c, sec, plan, tun, rb, meshes, box, stats = built()
+    road = [m for m in meshes if m.name.startswith("1ROAD_")]
+    inside = [m for m in road if m.name.startswith(f"1ROAD_{mesh.SHADED_PREFIX}")]
+    assert inside
+    for m in road:  # every chunk is all under the roof (rows 170 to 230, x = row) or all outside it
+        x = m.positions[:, 0].astype(float)
+        if m in inside:
+            assert x.min() >= 170.0 - 1e-3 and x.max() <= 230.0 + 1e-3
+        else:
+            assert x.max() <= 170.0 + 1e-3 or x.min() >= 230.0 - 1e-3
+    # The inside chunks together cover the box end to end.
+    xs = np.concatenate([m.positions[:, 0] for m in inside]).astype(float)
+    assert abs(xs.min() - 170.0) < 1e-3 and abs(xs.max() - 230.0) < 1e-3
+    names = [m.name for m in meshes + box]
+    picked = tunnels.inside_meshes(names)
+    assert set(picked) == {m.name for m in inside} | {"TUNNEL_0", "TUNNEL_0_U", "1ROAD_TK0L", "1ROAD_TK0R"}
+    text = package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="0",
+                                  tunnel_lights=True, tunnel_inside=picked)
+    (rep,) = [v for n, v in validate.ini_sections(text) if n.startswith("SHADER_REPLACEMENT_")]
+    assert [n.strip() for n in rep["MESHES"].split(",")] == picked
+    assert rep["PROP_0"] == f"ksAmbient, {tunnels.INSIDE_AMBIENT:g}"
+    without = package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="0")
+    assert "SHADER_REPLACEMENT" not in without
+
+
+def test_a_road_without_a_tunnel_is_chunked_as_before():
+    style = np.zeros(701, dtype=np.int8)
+    assert mesh.road_chunks(style, 200, np.zeros(700, bool)) == mesh.road_chunks(style, 200)
+    shade = np.zeros(700, bool)
+    shade[250:300] = True
+    assert mesh.road_chunks(style, 200, shade) == [(0, 200), (200, 250), (250, 300), (300, 500), (500, 700)]
 
 
 # -- the mesh stage ----------------------------------------------------------------------------------------------------
@@ -378,7 +412,8 @@ def test_the_mesh_stage_builds_the_box_with_no_hole_and_records_it(tmp_path, mon
     assert t["look"] == "box" and t["name"] == "Test Road" and t["lights"] == 6
     scene = Scene.load(work.root / mesh_stage.STAGE)
     names = {m.name for m in scene.meshes}
-    assert {"TUNNEL_0", "TUNNEL_0_U", "TUNNEL_0_LIGHTS", "1GRASS_TUNNEL_0", "1WALL_TUNNEL_0L"} <= names
+    assert {"TUNNEL_0", "TUNNEL_0_U", "TUNNEL_0_PORTALS", "TUNNEL_0_LIGHTS", "1GRASS_TUNNEL_0", "1WALL_TUNNEL_0L"} <= names
+    assert any(n.startswith(f"1ROAD_{mesh.SHADED_PREFIX}") for n in names)  # the road under the roof, on its own
     assert scene.materials[tunnels.LIGHT_MATERIAL].texture == tunnels.LIGHT_TEXTURE
     holes, looked = validate.ground_holes(validate.mesh_nodes(scene.meshes))
     assert looked > 0 and len(holes) == 0

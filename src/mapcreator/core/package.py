@@ -229,7 +229,7 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
                    tree_list: str | None = None, tree_surfaces: list[str] | None = None,
                    retro_materials: dict[str, tuple[float, float]] | None = None,
                    flashing: tuple[list[str], dict[str, str], str] | None = None,
-                   script: str | None = None, tunnel_lights: bool = False) -> str:
+                   script: str | None = None, tunnel_lights: bool = False, tunnel_inside: list[str] | tuple[str, ...] = ()) -> str:
     """Custom Shaders Patch track config (`extension/ext_config.ini`). Vanilla AC ignores it.
 
     - Grass FX grows procedural grass on our grass materials. CSP's default colour mask means it follows the
@@ -283,6 +283,9 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
       Lights": "To generate lights from meshes, list either their names or materials. All meshes will be split into
       groups, and a light will be created for each of those groups"); and a `[MATERIAL_ADJUSTMENT_n]` of ksEmissive
       under the same condition, so the fittings glow, as the signals' amber does.
+    - `tunnel_inside` names the meshes inside the tunnels' boxes: a `[SHADER_REPLACEMENT_...]` on them turns their
+      ksAmbient down, so the sky lights the inside less (`tunnels.inside_shading`). It's static, applied once on
+      loading (wiki "General - Shader replacements"), so it costs nothing a frame.
     """
     water = [("INCLUDE: common/materials_track.ini", {}),
              ("Material_Water", {"Materials": ", ".join(water_materials), "Type": water_type})] if water_materials else []
@@ -310,6 +313,10 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
             "ACTIVE": "1", "DESCRIPTION": "tunnel light fittings: lit", "MATERIALS": tunnels.LIGHT_MATERIAL,
             "KEY_0": "ksEmissive", "VALUE_0": tunnels.LIGHT_EMISSIVE, "VALUE_0_OFF": "0, 0, 0",
             "CONDITION": tunnels.LIGHT_CONDITION}), ("LIGHT_SERIES_...", tunnels.light_series())]
+    if tunnel_inside:
+        from mapcreator.core import tunnels
+
+        retro += [("SHADER_REPLACEMENT_...", tunnels.inside_shading(list(tunnel_inside)))]
     text = ini(retro + water + [
         ("ABOUT", {"AUTHOR": "mapcreator", "VERSION": version}),
         ("GRASS_FX", {"GRASS_MATERIALS": ", ".join(list(grass_materials) + list(grassy_gravel)),

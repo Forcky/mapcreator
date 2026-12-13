@@ -17,13 +17,16 @@ ramp's mouth (`mouth`): the ground over its portals is raised, and a side road's
   centreline (`TUNNEL_<k>`, the bridges' concrete), with an invisible collider on its face over its whole height
   (`1WALL_TUNNEL_<k>L/R`);
 - the roof's underside flat across between the walls' tops (`TUNNEL_<k>_U`, the bridges' darker soffit);
-- at each portal a headwall (`TUNNEL_<k>`): the face round the opening, from the roof's edge up to the lid's edge,
+- at each portal a headwall (`TUNNEL_<k>_PORTALS`): the face round the opening, from the roof's edge up to the lid's edge,
   and down each side along the skirt's first quad, sharing the ribbon's vertices on that row;
 - the ground over the box (`1GRASS_TUNNEL_<k>`): the ribbon's footprint is open above the road, so a lid from the
   skirt's first column past the kerb on one side to the other's, row by row, sharing their vertices;
 - lights: a small fitting on the roof's underside every LIGHT_SPACING_M (`TUNNEL_<k>_LIGHTS`, material LIGHT_MATERIAL),
   which CSP lights at all times of day (`package.ext_config_ini(tunnel_lights=)`: a `[LIGHT_SERIES_...]` with one
-  light per fitting, and a material adjustment that makes the fittings glow).
+  light per fitting, and a material adjustment that makes the fittings glow);
+- inside, less of the sky's light: the road under the roof is chunked on its own (`1ROAD_TN<n>`, `mesh.ribbon_meshes(
+  shade=)`), and CSP turns ksAmbient down on it, the kerbs, the walls and the roof (`inside_shading`), so the box is
+  darker than outside by day and the fittings' pools show.
 
 **The ground** (`Tunnels.covered`, for the ribbon's skirt, the terrain and the scenery's trees): over the box and
 PLATEAU_M beyond each road edge, the ground is at least the roof's top plus COVER_M (`crest`), falling at
@@ -36,6 +39,7 @@ whose two edges are on that column, stays over the roof everywhere.
 from __future__ import annotations
 
 import math
+import re
 
 import numpy as np
 import shapely
@@ -85,6 +89,15 @@ LIGHT_COLOUR = "1, 0.92, 0.8, 6"
 LIGHT_RANGE_M = 14.0
 LIGHT_FADE_AT_M = 300.0
 COLLIDER_PREFIX = "1WALL_TUNNEL_"
+# Inside the box by day: the 13 Dec 2026 in-game test (Heysen Tunnels, CSP 0.2.11) found the sky's ambient light
+# lights the walls, roof and road inside as brightly as shade outside, so the fittings' pools don't show. CSP's
+# `[SHADER_REPLACEMENT_...]` (acc-extension-config wiki, "General - Shader replacements": targets `MESHES`, with
+# `PROP_n = ksAmbient, value`, static, "applied once ... during loading") turns ksAmbient down on the inside
+# surfaces only. The road and kerbs outside are 0.35, the concrete 0.4: a guess at about a quarter, to tune in game.
+INSIDE_AMBIENT = 0.1
+# The meshes inside the box: the road chunks under the roof (`mesh.ribbon_meshes(shade=)`), the kerb strips, the
+# walls and the roof. Not the portals' headwalls, the lights or the lid, which face the outside or glow.
+INSIDE_MESHES = re.compile(rf"^(1ROAD|1GRAVEL)_{mesh.SHADED_PREFIX}\d+$|^1ROAD_TK\d+[LR]$|^TUNNEL_\d+(_U)?(_\d+)?$")
 REASONS = {"short": f"it's shorter than {MIN_LENGTH_M:g} m",
            "ends": f"it's within {END_CLEAR_M:g} m of an end of the route, where the gates stand",
            "mouth": f"a side road, roundabout or slip ramp meets the route within {MOUTH_CLEAR_M:g} m of it"}
@@ -278,6 +291,14 @@ class Tunnels:
     def covered(self, sample):
         return covered(sample, self.c, self.sec, self.tunnels)
 
+    def shade(self) -> np.ndarray:
+        """`mesh.ribbon_meshes(shade=)`: True for each quad under a box's roof (between its portals' rows)."""
+        out = np.zeros(max(self.n - 1, 0), bool)
+        for t in boxes(self.tunnels):
+            i0, i1 = t["rows"]
+            out[i0:i1] = True
+        return out
+
     def kerb(self) -> dict[str, np.ndarray]:
         """`mesh.ribbon_meshes(kerb=)`: the quads whose verge is the kerb strip, per side."""
         return {side: m[:-1] & m[1:] for side, m in self.walls.items()}
@@ -295,7 +316,7 @@ class Tunnels:
             k = t["id"]
             i0, i1 = t["rows"]
             rows = np.arange(i0, i1 + 1)
-            concrete, roof, lights = [], [], []
+            concrete, portals, roof, lights = [], [], [], []
             for side in "LR":
                 out.append(bridges._kerb_mesh(f"1ROAD_TK{k}{side}", rb, side, i0, i1, frame))
                 wall, line, base = self._wall(rb, side, rows)
@@ -306,11 +327,12 @@ class Tunnels:
             for row in (i0, i1):
                 face = self._headwall(rb, row, outward=-1.0 if row == i0 else 1.0)
                 if face is not None:
-                    concrete.append(face)
+                    portals.append(face)
             fittings = self._lights(rows)
             lights += fittings
             out += decks.meshes(f"TUNNEL_{k}", WALL_MATERIAL, concrete, frame)
             out += decks.meshes(f"TUNNEL_{k}_U", ROOF_MATERIAL, roof, frame)
+            out += decks.meshes(f"TUNNEL_{k}_PORTALS", WALL_MATERIAL, portals, frame)
             if lights:
                 out += decks.meshes(f"TUNNEL_{k}_LIGHTS", LIGHT_MATERIAL, lights, frame)
             out.append(self._lid(f"1GRASS_TUNNEL_{k}", rb, i0, i1, frame))
@@ -436,6 +458,17 @@ def _collider(name: str, line: np.ndarray, bottom: np.ndarray, top: np.ndarray, 
 def light_condition() -> dict[str, str]:
     """The lights' condition for `package.ext_config_ini`: always on."""
     return {"NAME": LIGHT_CONDITION, "INPUT": "ONE"}
+
+
+def inside_meshes(names) -> list[str]:
+    """The meshes inside the tunnels' boxes, of `names` (a track's mesh names), in order."""
+    return [n for n in names if INSIDE_MESHES.match(n)]
+
+
+def inside_shading(names: list[str]) -> dict[str, str]:
+    """The `[SHADER_REPLACEMENT_...]` keys that turn the sky's ambient light down inside the boxes."""
+    return {"ACTIVE": "1", "DESCRIPTION": "tunnels: less sky light inside, so the lights show by day",
+            "MESHES": ", ".join(names), "PROP_0": f"ksAmbient, {INSIDE_AMBIENT:g}"}
 
 
 def light_series() -> dict[str, str]:
