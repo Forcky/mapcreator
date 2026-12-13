@@ -386,7 +386,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if signals.AMBER_MATERIAL in mat_index else None,
         script=signals.SCRIPT_FILE if cycle is not None else None,
         # The route's tunnels' lights (`core.tunnels`).
-        tunnel_lights=tunnels.LIGHT_MATERIAL in mat_index),
+        tunnel_lights=tunnels.LIGHT_MATERIAL in mat_index,
+        tunnel_inside=tunnels.inside_meshes(m.name for m in scene.meshes)),
         encoding="ascii")
     _write_centreline(track_dir, job, c, sec, region, lonlat, attributions, plan, rings, ramps)
 
