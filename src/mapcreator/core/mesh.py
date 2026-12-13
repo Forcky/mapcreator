@@ -271,15 +271,23 @@ ROAD_TEXTURE = {"road": "road_marked", "road_plain": "road_plain", "gravel": "gr
                 "gravel_narrow": "gravel_road_narrow", "dirt": "dirt_road", "dirt_narrow": "dirt_road_narrow"}
 
 
-def road_chunks(style: np.ndarray, per: int) -> list[tuple[int, int]]:
+SHADED_PREFIX = "TN"  # a road chunk under a tunnel's roof (`ribbon_meshes(shade=)`)
+
+
+def road_chunks(style: np.ndarray, per: int, shade: np.ndarray | None = None) -> list[tuple[int, int]]:
     """(first row, last row) of each road chunk: a new chunk wherever the style changes, and every `per` rows
     within one style. Neighbouring chunks share their boundary row, so the road has no gap and no step there.
 
     The quad between rows i-1 and i belongs to the chunk ending at row i, so a change of style at row i (style[i]
     differs from style[i-1]) starts a chunk at row i. A road of one style gets the same chunks as before styles.
+    `shade` (True per quad, rows - 1) starts a chunk wherever it changes too, so a chunk is all shaded or all not.
     """
     rows = len(style)
-    cuts = [0] + [i for i in range(1, rows - 1) if style[i] != style[i - 1]] + [rows - 1]
+    cuts = {i for i in range(1, rows - 1) if style[i] != style[i - 1]}
+    if shade is not None:
+        q = np.asarray(shade, bool)
+        cuts |= {i for i in range(1, rows - 1) if q[i] != q[i - 1]}
+    cuts = [0] + sorted(cuts) + [rows - 1]
     out = []
     for a, b in zip(cuts, cuts[1:]):
         out += [(r0, min(r0 + per, b)) for r0 in range(a, b, per)]
@@ -300,7 +308,7 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
                   road_uv_m: float = ROAD_TILE_M, gravel_uv_m: float = GRAVEL_TILE_M,
                   grass_uv_m: float = 6.0, skirt: bool = True, cut: dict[str, np.ndarray] | None = None,
                   edge_break: dict[str, np.ndarray] | None = None, name_prefix: str = "",
-                  kerb: dict[str, np.ndarray] | None = None) -> list[Mesh]:
+                  kerb: dict[str, np.ndarray] | None = None, shade: np.ndarray | None = None) -> list[Mesh]:
     """Road chunks named 1ROAD_### (sealed), 1GRAVEL_### or 1DIRT_### (unsealed), verge/skirt chunks named
     1GRASS_V###.
 
@@ -315,6 +323,8 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
     with no verge (a ring's island side) gets no verge mesh.
     `kerb`, per side, is True for each quad between rows i and i+1 whose verge (road edge to verge edge) isn't grass:
     a bridge's kerb strip, which `core.bridges` draws. The skirt beyond it stays.
+    `shade` is True for each quad under a roof (a tunnel's box, `core.tunnels`): the road there is chunked on its own
+    and named with SHADED_PREFIX after the KEY (`1ROAD_TN000`), so CSP can light it as an inside surface.
     """
     rows = len(s)
     step = s[1] - s[0] if rows > 1 else 1.0
@@ -322,8 +332,9 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
     style = np.zeros(rows, dtype=np.int8) if style is None else np.asarray(style)
     left, right = (rb.left_cols, rb.right_cols) if skirt else _verge_strips(rb)
     out: list[Mesh] = []
-    for k, (r0, last) in enumerate(road_chunks(style, per)):
+    for k, (r0, last) in enumerate(road_chunks(style, per, shade)):
         sl = slice(r0, last + 1)  # include the shared boundary row
+        shaded = shade is not None and bool(np.asarray(shade, bool)[r0:last].all())
         material = STYLES[int(style[r0])]
         gravel = bool(is_unsealed(style[r0]))
         for kind, cols in (("road", rb.road_cols), ("verge_l", left), ("verge_r", right)):
@@ -339,7 +350,7 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
                     grid[edge_break["L"][sl], 0] = inside
                     grid[edge_break["R"][sl], nc - 1] = 1.0 - inside
                 v = np.repeat(s[sl] / (gravel_uv_m if gravel else road_uv_m), nc)
-                name = f"{mesh_key(style[r0])}_{name_prefix}{k:03d}"
+                name = f"{mesh_key(style[r0])}_{name_prefix}{SHADED_PREFIX if shaded else ''}{k:03d}"
                 out.append(_mesh(name, material, pos, tri, np.column_stack([u, v])))
             else:
                 if nc < 2:

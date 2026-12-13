@@ -480,6 +480,15 @@ def steel(size: int = 256, seed: int = 21) -> Image.Image:
     return Image.fromarray(_mix(np.array([168.0, 172.0, 174.0]), v, np.array([0.25, 0.25, 0.25])))
 
 
+def tunnel_light(size: int = 64) -> Image.Image:
+    """A tunnel's light fitting (`core.tunnels`): a warm white diffuser in a grey frame. CSP's emissive lights it."""
+    rgb = np.empty((size, size, 3))
+    rgb[:] = [120.0, 122.0, 124.0]
+    m = size // 8
+    rgb[m:-m, m:-m] = [250.0, 242.0, 228.0]
+    return Image.fromarray(rgb.astype(np.uint8), "RGB")
+
+
 def water(size: int = 512, seed: int = 31) -> Image.Image:
     """Deep blue-green with soft ripples: what vanilla AC shows (CSP draws its own water shader instead)."""
     ripple = tileable_noise(size, beta=2.4, seed=seed)
@@ -529,6 +538,6 @@ def tgsi(size: int = 256, seed: int = 91) -> Image.Image:
 LIBRARY = {"asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_plain": road_plain, "gravel_road": gravel_road,
            "gravel_road_narrow": gravel_road_narrow, "dirt_road": dirt_road, "dirt_road_narrow": dirt_road_narrow,
            "grass": grass, "ground": ground, "steel": steel, "water": water,
-           "kerb": kerb, "ballast": ballast, "ground_cut": ground_cut,
+           "kerb": kerb, "ballast": ballast, "ground_cut": ground_cut, "tunnel_light": tunnel_light,
            "ground_cut_red": partial(ground_cut, seed=271, colours=CUT_RED),
            **{name: partial(ground_cover, name) for name in GROUND_COVERS}}

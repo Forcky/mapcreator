@@ -1,5 +1,6 @@
-"""Mirror the councils' kerb lines, and the City of Hobart's street trees and kerb use, into one local file for the build
-worker (`providers/councils/kerb_lines.py`, `providers/councils/street_trees.py`, `providers/councils/kerb_use.py`).
+"""Mirror the councils' kerb lines, the City of Hobart's street trees and kerb use, and Brisbane's parking lines, into one
+local file for the build worker (`providers/councils/kerb_lines.py`, `street_trees.py`, `kerb_use.py`,
+`parking_lines.py`).
 
     python scripts/mirror_kerb_lines.py D:/mirror/kerb_lines.sqlite
 
@@ -19,6 +20,10 @@ It reads:
   https://services1.arcgis.com/NHqdsnvwfSTg42I8/arcgis/rest/services/Road_Kerb_Use/FeatureServer, its typed lines that
   aren't marked removed (about 11,300), 1,000 a page, in EPSG:28355 (CC BY 4.0): the same host and organisation, for
   the parking restrictions along the kerb (`core.parking`);
+- Brisbane City Council's "Parking — Line locations", the portal's GeoJSON export of its in-service lines
+  (https://data.brisbane.qld.gov.au/api/explore/v2.1/catalog/datasets/parking-line-locations/exports/geojson, about
+  50,000 lines in one request, WGS84, projected to EPSG:28356; CC BY 4.0), the kerb markings only
+  (`providers/councils/parking_lines.py`). Another host: the mirror job needs it allowed;
 - Glenorchy City Council's kerbs, https://maps.gcc.tas.gov.au/OpenData/gpkg/kerbs.zip (about 2.7 MB; 3,456 lines,
   EPSG:28355, CC BY 3.0 AU).
 
@@ -35,6 +40,7 @@ from pathlib import Path
 
 from mapcreator.providers.councils import kerb_lines as kl
 from mapcreator.providers.councils import kerb_use as ku
+from mapcreator.providers.councils import parking_lines as pl
 from mapcreator.providers.councils import street_trees as st
 
 
@@ -49,6 +55,8 @@ def main(argv=None) -> int:
     print(f"Hobart: {len(trees)} street trees (last edited {trees_modified})", flush=True)
     kerb_use, kerb_use_modified = ku.hobart_kerb_use()
     print(f"Hobart: {len(kerb_use)} kerb use lines (last edited {kerb_use_modified})", flush=True)
+    brisbane, brisbane_modified = pl.brisbane_lines()
+    print(f"Brisbane: {len(brisbane)} parking lines (last changed {brisbane_modified})", flush=True)
     glenorchy = kl.glenorchy_lines()
     print(f"Glenorchy: {len(glenorchy)} lines", flush=True)
     kl.write_mirror(args.out, {kl.HOBART: hobart, kl.GLENORCHY: glenorchy}, {
@@ -58,7 +66,10 @@ def main(argv=None) -> int:
                           "modified": trees_modified},
         ku.HOBART_KERB_USE: {"url": ku.HOBART_KERB_USE_LAYER, "licence": "CC BY 4.0", "fetched": now,
                              "modified": kerb_use_modified},
-    }, trees={st.HOBART_TREES: trees}, kerb_use={ku.HOBART_KERB_USE: kerb_use})
+        pl.BRISBANE_PARKING_LINES: {"url": pl.EXPORT, "licence": "CC BY 4.0", "fetched": now,
+                                    "modified": brisbane_modified},
+    }, trees={st.HOBART_TREES: trees}, kerb_use={ku.HOBART_KERB_USE: kerb_use},
+        parking_lines={pl.BRISBANE_PARKING_LINES: brisbane})
     print(f"wrote {args.out} ({args.out.stat().st_size / 1e6:.1f} MB)")
     return 0
 

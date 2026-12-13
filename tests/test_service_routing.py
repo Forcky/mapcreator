@@ -1,5 +1,6 @@
 import json
 import math
+import re
 from dataclasses import replace
 
 import httpx
@@ -191,3 +192,40 @@ def test_a_point_out_of_area_is_not_a_router_failure(caplog):
     with caplog.at_level("WARNING", logger="mapcreator.service.routing"), pytest.raises(OutOfArea):
         _router(lambda req: httpx.Response(200)).preview([HOBART[0], AUCKLAND])
     assert _preview_warnings(caplog) == []
+
+
+# -- the service's log of routes the preview refuses -------------------------------------------------------------
+
+def _preview_info(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records
+            if r.name == "mapcreator.service.routing" and r.levelname == "INFO"]
+
+
+def _answer(coords, distance):
+    return lambda req: httpx.Response(200, json={"paths": [{"distance": distance, "points": {
+        "type": "LineString", "coordinates": coords}}]})
+
+
+@pytest.mark.parametrize("coords, distance, kind, line", [
+    ([[147.301, -42.8], [147.3012, -42.8]], 16.3, "too_short",
+     "route preview refused: too_short; 2 points, 0.02 km route"),
+    ([[147.301, -42.8], [147.31, -42.8], [147.319, -42.8], [147.31, -42.8], [147.305, -42.8]], 2500.0, "turns_back",
+     "route preview refused: turns_back; 2 points, 2.50 km route"),
+], ids=["too short", "turns back"])
+def test_a_refused_preview_is_logged_at_info_without_the_points(caplog, coords, distance, kind, line):
+    with caplog.at_level("DEBUG", logger="mapcreator.service.routing"):
+        preview = _router(_answer(coords, distance)).preview(HOBART)
+    assert kind in preview
+    assert _preview_info(caplog) == [line]
+    assert _preview_warnings(caplog) == []
+
+
+def test_a_point_out_of_area_is_logged_at_info_without_the_points(caplog):
+    with caplog.at_level("DEBUG", logger="mapcreator.service.routing"), pytest.raises(OutOfArea):
+        _router(lambda req: httpx.Response(200)).preview([HOBART[0], AUCKLAND])
+    [line] = _preview_info(caplog)
+    assert re.fullmatch(r"route preview refused: out_of_area; 2 points, \d+\.\d km point to point", line)
+    assert not any(c in line for c in ("147.", "42.", "174.", "36."))
+    with caplog.at_level("DEBUG", logger="mapcreator.service.routing"), pytest.raises(OutOfArea):
+        DevRouter(settings=OVERPASS, fetch=lambda q, s: straight_road()).preview([MELBOURNE, HOBART[0]])
+    assert _preview_info(caplog)[-1].startswith("route preview refused: out_of_area; 2 points, ")

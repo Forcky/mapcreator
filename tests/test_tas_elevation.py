@@ -1,4 +1,4 @@
-"""Tasmania's newer LiDAR project DEMs (`providers.tas_list.lidar_projects`) and the most accurate source per place
+"""Tasmania's LiDAR project DEMs (`providers.tas_list.lidar_projects`) and the most accurate source per place
 over the statewide DEM (`providers.tas_list.elevation.TasElevation`): the tile folders, the ranking, the seams, the
 decisions kept in the cache, and what the wrapper tells the profile stage (fine stretches, surveys, credits)."""
 

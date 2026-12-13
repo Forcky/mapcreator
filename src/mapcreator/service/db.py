@@ -13,12 +13,17 @@ so the page can say whether jobs are being built at all.
 Each claim gets a fresh random `worker_id`. A worker must present it to
 heartbeat, complete or fail the job, so a worker that went quiet and had its
 job handed to someone else can't overwrite the new attempt's result.
+
+A job the build refused because of the route as it was drawn (`is_route_refusal`)
+doesn't count towards the per-client daily limit: the page lets people build
+when its preview can't check the route, and promises that.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import secrets
 import sqlite3
 import time
@@ -33,6 +38,35 @@ STATUSES = ("queued", "running", "done", "failed")
 # A job is tried this many times before a silent worker gets it marked failed.
 MAX_ATTEMPTS = 2
 STALE_ERROR = "The build stopped responding and was abandoned."
+# Refused routes don't count towards the per-client daily limit, but each still takes a worker through the route
+# stage. So that a script can't send them without end, a client with this many times the limit in jobs in the last
+# day, refused ones included, is held to the limit too.
+REFUSALS_BACKSTOP = 2
+
+# The route stage's refusals of the route as it was drawn: every `osm_graph.RouteError` the build raises
+# (`route_stage.RouteTooShort`, `RouteTurnsBack`, `RouteTooLong`, and the OSM graph's own), as `worker.public_error`
+# words them. The store keeps only a failed job's message, so the message is what tells a refusal apart; the web app
+# doesn't import the pipeline, so they're matched by their fixed words, which tests check against the real messages.
+# A refusal whose words change, or a new one not listed here, simply counts again, as every failure did before.
+# Internal errors, a build that stopped responding, an invalid job and anything else count as they always have.
+_ROUTE_REFUSALS = re.compile("|".join([
+    r"The route is \S+ \S+ long; a track needs at least ",  # route_stage.too_short_message
+    r"The route is \S+ km; the limit is \S+ km\.$",  # route_stage.RouteTooLong
+    r"The route turns back on itself ",  # route_stage.turns_back_message
+    r"Point \d+ is in a side road or track\b",  # route_stage.turns_back_message, side_street
+    r"The route makes a U-turn ",  # route_stage.u_turn_message
+    r"The route comes back alongside itself ",  # route_stage.alongside_message
+    r"Point \d+ is on a (private road|private track|soft track|four-wheel-drive track|track)\b",  # refusal_message
+    r"Waypoint \d+ is \d+ m from the nearest drivable road\.$",
+    r"No drivable connection from waypoint \d+ to \d+\.$",
+    r"No drivable roads in the area\.$",
+]))
+
+
+def is_route_refusal(error: str | None) -> bool:
+    """Whether a failed job's message is the build refusing the route as drawn (`_ROUTE_REFUSALS`)."""
+    return bool(error) and _ROUTE_REFUSALS.match(error) is not None
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -68,6 +102,14 @@ def _built_by(row: sqlite3.Row, build: str) -> bool:
     except ValueError:
         return False
     return isinstance(result, dict) and (result.get("summary") or {}).get("build") == build
+
+
+def _recent_for_ip(con: sqlite3.Connection, ip_hash: str, since: float) -> tuple[int, int]:
+    """(jobs that count towards the daily limit, all jobs) this client has submitted since `since`."""
+    rows = con.execute("SELECT status, error FROM jobs WHERE ip_hash = ? AND created_at >= ?",
+                       (ip_hash, since)).fetchall()
+    refused = sum(1 for r in rows if r["status"] == "failed" and is_route_refusal(r["error"]))
+    return len(rows) - refused, len(rows)
 
 
 def new_job_id() -> str:
@@ -208,7 +250,9 @@ class JobStore:
         """Admit a public job, atomically, so simultaneous submissions can't slip past the limits.
 
         Returns ("existing", the job already done or under way for the same road), ("queue_full", None),
-        ("ip_limit", None) or ("created", the new job), checked in that order.
+        ("ip_limit", None) or ("created", the new job), checked in that order. A job the build refused because of
+        the route as drawn doesn't count towards `per_ip_per_day` (`is_route_refusal`), up to `REFUSALS_BACKSTOP`
+        times that many jobs in all.
 
         With `build` (the web app's `buildinfo.version()`), a finished job counts as existing only if that same
         code built it. One built by older code is left alone and the road is built again as a new job, so a fix
@@ -229,9 +273,8 @@ class JobStore:
             if con.execute("SELECT COUNT(*) FROM jobs WHERE status = 'queued'").fetchone()[0] >= max_queued:
                 return "queue_full", None
             now = self.clock()
-            recent = con.execute("SELECT COUNT(*) FROM jobs WHERE ip_hash = ? AND created_at >= ?",
-                                 (ip_hash, now - 86400.0)).fetchone()[0]
-            if recent >= per_ip_per_day:
+            counted, total = _recent_for_ip(con, ip_hash, now - 86400.0)
+            if counted >= per_ip_per_day or total >= REFUSALS_BACKSTOP * per_ip_per_day:
                 return "ip_limit", None
             job_id = new_job_id()
             con.execute("INSERT INTO jobs (id, status, job_json, route_hash, ip_hash, created_at) "
@@ -410,11 +453,9 @@ class JobStore:
         return ahead + 1
 
     def count_recent_for_ip(self, ip_hash: str, *, window_s: float = 86400.0) -> int:
+        """The client's jobs in the window that count towards the daily limit: refused routes don't."""
         with self._connect() as con:
-            return con.execute(
-                "SELECT COUNT(*) FROM jobs WHERE ip_hash = ? AND created_at >= ?",
-                (ip_hash, self.clock() - window_s),
-            ).fetchone()[0]
+            return _recent_for_ip(con, ip_hash, self.clock() - window_s)[0]
 
     def find_done_by_route_hash(self, route_hash: str) -> JobRecord | None:
         return self._one(

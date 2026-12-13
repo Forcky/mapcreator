@@ -1,10 +1,11 @@
 """One read of each vegetation map's corridor per build, shared by the stages that ask for it.
 
 The mesh and scenery stages run side by side in two threads of one process (`pipeline.runner`), and both read
-NVIS, NSW's SVTM and TASVEG along the same centreline: the trees out to 610 m (`core.reach.SCENERY_M` and 10 m),
-the ground classes out to 710 m (`core.reach.GROUND_M`). `shared` loads each once, at the larger reach, and each
-stage takes its own part of it (`Nvis.subset`, `Svtm.subset`, `tasveg.communities(query_m=...)`), which is exactly
-what its own read used to give it. A stage run on its own loads the same way, by itself.
+NVIS, NSW's SVTM, Queensland's REs and TASVEG along the same centreline: the trees out to 610 m
+(`core.reach.SCENERY_M` and 10 m), the ground classes out to 710 m (`core.reach.GROUND_M`). `shared` loads each once,
+at the larger reach, and each stage takes its own part of it (`Nvis.subset`, `Svtm.subset`,
+`RegionalEcosystems.subset`, `tasveg.communities(query_m=...)`), which is exactly what its own read used to give it. A
+stage run on its own loads the same way, by itself.
 
 One lock per key: the second caller waits for the first caller's load instead of reading the same file (or asking
 theLIST) again, and never sees a half-loaded reader, since `load_corridor` fills the reader in place. What `shared`
@@ -27,7 +28,8 @@ import numpy as np
 
 T = TypeVar("T")
 
-# A build keeps NVIS, SVTM and a few TASVEG pieces (one per 15 km of road); a 100 km road needs 7 TASVEG pieces.
+# A build keeps NVIS, SVTM, Queensland's REs and a few TASVEG pieces (one per 15 km of road); a 100 km road needs 7
+# TASVEG pieces.
 MAX_ENTRIES = 16
 
 

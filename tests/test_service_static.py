@@ -81,6 +81,16 @@ def test_script_never_parses_api_text_as_html():
         assert risky not in js, risky
 
 
+def test_when_the_preview_is_down_the_page_still_lets_people_build_and_says_what_that_means():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    start = js.index("if (err.status === 0 || err.status === 503) {")
+    branch = js[start:js.index("} else {", start)]
+    assert "state.routeUsable = true;" in branch
+    # It says the route wasn't checked, and that a refusal won't count (`db.is_route_refusal`).
+    for words in ("this route hasn't been checked", "if it's refused, it won't count towards your daily limit"):
+        assert words in branch, words
+
+
 def test_static_files_are_served_with_the_security_headers(tmp_path):
     settings = ServiceSettings(db_path=tmp_path / "jobs.sqlite3", storage_dir=tmp_path / "downloads", ip_salt="s")
     client = TestClient(create_app(settings, router=object()))

@@ -23,7 +23,9 @@ gates and fords aren't drawn (`tracks`; the forestry tracks research, phase 1);
 and so does one on a soft track, built as loose dirt (phase 2).
 A point the router had to move further than a build would (`MAX_SNAP_M`) is
 refused, as the build would refuse it. Every exception here carries a message
-that is safe to show the person using the map.
+that is safe to show the person using the map. A preview that fails is logged
+as a WARNING, and one that refuses the route (`too_short`, `turns_back`, out
+of the area) at INFO: how many points over how far, never the points.
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ import numpy as np
 from mapcreator import config
 from mapcreator.core import junctions as junctions_core
 from mapcreator.core import roundabouts
+from mapcreator.core import tunnels
 from mapcreator.core.centreline import cumulative
 from mapcreator.job import MAX_SNAP_M, Waypoint
 from mapcreator.pipeline import route_stage
@@ -210,7 +213,9 @@ def _preview(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np
 def tunnel_message(along_m: float, length_m: float) -> str:
     """The preview's note about a tunnel on the route."""
     return (f"The route goes through a tunnel {route_stage._distance(along_m)} along ({route_stage._distance(length_m)} "
-            "long). Tunnels aren't covered yet: it's built as an open cutting with grassy banks and no roof.")
+            f"long). It's built as a covered concrete tunnel with lights, unless it's under {tunnels.MIN_LENGTH_M:g} m "
+            f"long, within {tunnels.END_CLEAR_M:g} m of either end of the route or within {tunnels.MOUTH_CLEAR_M:g} m "
+            "of a junction: then it's an open cutting with no roof.")
 
 
 def track_notes(lon: Sequence[float], lat: Sequence[float], xy: np.ndarray, access: Sequence[dict],
@@ -266,7 +271,7 @@ class DevRouter:
         self._fetch = fetch  # used only when roads come from Overpass
 
     def preview(self, waypoints: Sequence[Waypoint]) -> RoutePreview:
-        region = check_region(waypoints)
+        region = _region_logged(waypoints)
         return _logged(waypoints, lambda: self._route(waypoints, region))
 
     def _route(self, waypoints: Sequence[Waypoint], region: Region) -> RoutePreview:
@@ -341,7 +346,7 @@ class GraphHopperRouter:
                          self.ACCESS_DETAIL, self.TRACK_TYPE_DETAIL, self.SURFACE_DETAIL]
 
     def preview(self, waypoints: Sequence[Waypoint]) -> RoutePreview:
-        region = check_region(waypoints)
+        region = _region_logged(waypoints)
         return _logged(waypoints, lambda: self._route(waypoints, region))
 
     def _route(self, waypoints: Sequence[Waypoint], region: Region) -> RoutePreview:
@@ -562,15 +567,33 @@ class GraphHopperRouter:
 
 def _logged(waypoints: Sequence[Waypoint], route: Callable[[], RoutePreview]) -> RoutePreview:
     """`route()`, with a WARNING in the service's log when it fails: what went wrong, how long it took, and how
-    many points over how far. Never the points themselves, which can place a person; a preview that works isn't
-    logged at all."""
+    many points over how far. A route the preview refuses (`too_short`, `turns_back`) is logged at INFO, with how
+    many points and how long the route is. Never the points themselves, which can place a person; a preview that
+    works isn't logged at all."""
     started = time.monotonic()
     try:
-        return route()
+        preview = route()
     except (RoutingError, OutOfArea) as e:  # OutOfArea here is the router's: the region check came first
         log.warning("route preview failed: %s (%s) after %.1f s; %d points, %.1f km point to point",
                     type(e).__name__, getattr(e, "reason", None) or "no reason given",
                     time.monotonic() - started, len(waypoints), _point_to_point_m(waypoints) / 1000)
+        raise
+    for kind in ("too_short", "turns_back"):
+        if kind in preview:
+            log.info("route preview refused: %s; %d points, %.2f km route", kind, len(waypoints),
+                     preview["length_m"] / 1000)
+            break
+    return preview
+
+
+def _region_logged(waypoints: Sequence[Waypoint]) -> Region:
+    """`check_region`, with an INFO line in the service's log when it refuses the points: how many, and how far
+    apart. Never the points themselves."""
+    try:
+        return check_region(waypoints)
+    except OutOfArea:
+        log.info("route preview refused: out_of_area; %d points, %.1f km point to point", len(waypoints),
+                 _point_to_point_m(waypoints) / 1000)
         raise
 
 

@@ -69,6 +69,9 @@ class _Nvis:
     def at(self, xy):
         return np.full(len(xy), 58)
 
+    def codes(self, where):
+        return np.array([f"MVS{int(n):02d}" for n in where], dtype=object)
+
     def families(self, xy, height, where=None):
         return np.full(len(xy), species.WATTLE, dtype=object)
 

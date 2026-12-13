@@ -145,7 +145,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     }
     summary |= _dem_age(work, line, route["xy"], z_raw, prof.z, fine & ~strip.coarse if strip is not None else fine,
                         dem)
-    # Sources that pick their data per place (Tasmania's newer LiDAR over the statewide DEM) say which each stretch
+    # Sources that pick their data per place (Tasmania's LiDAR projects over the statewide DEM) say which each stretch
     # took, and where the seams between them are.
     if hasattr(dem, "along"):
         along = dem.along(line.xy)

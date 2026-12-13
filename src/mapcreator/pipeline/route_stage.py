@@ -163,7 +163,7 @@ def ring_spans(route: osm_graph.Route) -> list[tuple[float, float]]:
 
 def tunnel_spans(route: osm_graph.Route) -> list[tuple[float, float]]:
     """The stretches of a routed line through a tunnel (any `tunnel` tag but `no`), in metres along it, for the
-    preview's note: a tunnel isn't covered yet, but built as an open cutting."""
+    preview's note (`core.tunnels` builds each as a covered box, or says why it's left an open cutting)."""
     return _spans(cumulative(route.xy), [route.ways[w]["tags"].get("tunnel") not in (None, "no")
                                          for w in route.seg_way])
 

@@ -14,7 +14,8 @@ drawn: Grass FX takes each blade's colour from the ground under it.
 | Grassy dry woodland | `terrain_woodland` | B at half weight: sparse tussock |
 | Buttongrass moorland, sedgeland; wetland | `terrain_moor`; `terrain_wet` | C (wetland on its own darker ground) |
 | Bracken fernland; regrowth, weeds and easements | `terrain_bracken`; `terrain_rough` | D; D at 0.6 |
-| Forest, plantation, scrub | `terrain_forest` | none |
+| Forest, plantation, rainforest scrub | `terrain_forest` | none |
+| Heath and scrub (TASVEG's other `S**`), as the mainland's heath below | `terrain_heath` | C |
 | Forest seen from afar | `terrain_canopy` | none |
 | Sand, mud, rock, water | `terrain_bare` | none |
 | A cut batter above the road (not from the map) | `terrain_cut` | none |
@@ -50,14 +51,15 @@ mainland's come from NVIS, ABARES' land use and WorldCover (`core.landcover`), a
 | Red sand, rock, claypan; salt pans | `terrain_bare_red`; `terrain_salt` | none |
 | Cleared grazing land in the arid look | `terrain_pasture_dry` | base `[GRASS_FX]`, as pasture |
 | Cropping (stubble) | `terrain_crop` | none |
-| Heath | `terrain_heath` | C (temperate) |
+| Heath (also Tasmania's, above) | `terrain_heath` | C (temperate, Tasmania's heath) |
 | Alpine herbfield, snow grass and heath, at or above 1,300 m | `terrain_alpine` | B at 0.6 (temperate) |
 
-A track has one of three looks (`LOOKS`), each with its own atlas (`grassfx.LAYOUTS`) and configurations, since CSP
-allows only four of each a track: Tasmania's, unchanged; the temperate mainland's, with heath shrubs in place of
-buttongrass and saltbush in D in place of bracken, where regrowth takes sparse tussock (B at 0.6); and the arid look,
-with spinifex in C and saltbush in D, where wetland and regrowth take the base configuration and a cut batter is
-red rock (`ground_cut_red`).
+A track has one of four looks (`LOOKS`), each with its own atlas (`grassfx.LAYOUTS`) and configurations, since CSP
+allows only four of each a track: Tasmania's, its heath growing buttongrass; Tasmania's heath, where heath outweighs
+moorland near a Tasmanian road, with the temperate look's heath shrubs in place of buttongrass; the temperate
+mainland's, with heath shrubs in place of buttongrass and saltbush in D in place of bracken, where regrowth takes
+sparse tussock (B at 0.6); and the arid look, with spinifex in C and saltbush in D, where wetland and regrowth take
+the base configuration and a cut batter is red rock (`ground_cut_red`).
 
 Grass FX keys (`grass_fx`) are only those CSP documents (cup.acstuff.club/docs/csp/tracks/grass-fx) or names in
 its changelogs, each as used in CSP's own shipped track configs (acc-extension-config, commit 433c553, 3 Nov
@@ -164,7 +166,8 @@ EDGE_DITHER_M = 6.0
 _TASVEG = {
     # Agricultural land, pasture with native canopy, extra-urban miscellaneous, urban areas: today's ground.
     PASTURE: "FAL FAC FUM FUR",
-    SHORT: "AUS ASS ASP HCM",  # saltmarsh, succulent saline herbland, sphagnum peatland, cushion moorland
+    # Saltmarsh, succulent saline herbland, sphagnum peatland, cushion moorland, rookery halophytic herbland.
+    SHORT: "AUS ASS ASP HCM SRH",
     # Poa, Themeda and lowland grassland, grassy sedgeland, coastal grass and herbfield, rockplate grassland,
     # marram grass, highland grassy sedgeland.
     TUSSOCK: "GPL GPH GTL GCL GSL GHC GRP FMG MGH",
@@ -175,13 +178,20 @@ _TASVEG = {
     BRACKEN: "FPF",  # Pteridium esculentum fernland
     ROUGH: "FRG FWU FPE",  # regenerating cleared land, weed infestation, permanent easements
     WOODLAND: "DVG DMW DGW",  # E. viminalis grassy forest and woodland, Midlands woodland, E. gunnii woodland
-    FOREST: "FPS FPH FPU",  # plantations
+    # Plantations, and Leptospermum with rainforest scrub: closed tall scrub, as the rainforest group's own.
+    FOREST: "FPS FPH FPU SRF",
     BARE: "OSM ORO AAP OAQ",  # sand and mud, lichen lithosere, alkaline pans; water (the water mesh covers it)
 }
+# The rest of TASVEG's scrub, heathland and coastal complexes (S group, 25 codes in the TASVEG 5 legend) are heath,
+# as the mainland's heath and shrublands are (NVIS 30, 49, 21: `core.landcover`): coastal, wet, calcareous and
+# subalpine heathland, the Leptospermum, Melaleuca, Kunzea, Banksia and Acacia scrubs, and the coastal complexes.
+# Their tea-tree, wattle and banksia crowns stand on it as before (`core.species`). The research's Q12, built
+# before the in-game look at the mainland heath. The H group's alpine heaths stay moorland.
 TASVEG = {code: key for key, codes in _TASVEG.items() for code in codes.split()}
-# The rest of each group: dry and wet eucalypt forest, rainforest, non-eucalypt forest and scrub are forest (no
-# Grass FX there); then grassland, moorland, highland treeless, wetland, natural bare ground, and modified land.
-_GROUPS = {"D": FOREST, "W": FOREST, "R": FOREST, "N": FOREST, "S": FOREST, "G": TUSSOCK, "M": MOOR, "H": MOOR,
+# The rest of each group: dry and wet eucalypt forest, rainforest and non-eucalypt forest are forest (no Grass FX
+# there); then scrub and heathland, grassland, moorland, highland treeless, wetland, natural bare ground, and
+# modified land.
+_GROUPS = {"D": FOREST, "W": FOREST, "R": FOREST, "N": FOREST, "S": HEATH, "G": TUSSOCK, "M": MOOR, "H": MOOR,
            "A": WET, "O": BARE, "F": PASTURE}
 
 
@@ -412,7 +422,22 @@ ARID = Look("arid", ARID_GROUPS, {
     "D": _saltbush(2),
 }, {WET: ("", 1.0), ROUGH: ("", 1.0)}, {CUT: "ground_cut_red"})
 
-LOOKS = {look.key: look for look in (TASMANIA, TEMPERATE, ARID)}
+# Tasmania's heath: a Tasmanian track with more heath than moorland within 250 m of its road (`tasmania_look`), the
+# east and north coasts' heathland and scrub, takes the temperate look's heath shrubs in group 1 in place of
+# buttongrass, and its C, with every other group and configuration Tasmania's (bracken stays). Moorland on its own
+# ground then grows the shrubs, as buttongrass moorland's emergent shrubs do (TASVEG's MBS). A track with more
+# moorland keeps Tasmania's look, its heath growing buttongrass on heath's ground, as wet heath does.
+TASMANIA_HEATH = Look("tasmania_heath", (GROUPS[0], TEMPERATE_GROUPS[1], GROUPS[2], GROUPS[3]), {
+    **CONFIGURATIONS, "C": TEMPERATE.configurations["C"]}, {}, {})
+
+LOOKS = {look.key: look for look in (TASMANIA, TEMPERATE, ARID, TASMANIA_HEATH)}
+
+
+def tasmania_look(shares: dict[str, float]) -> Look:
+    """A Tasmanian track's look from its ground's shares by material within 250 m of the road
+    (`mesh_stage._ground_shares`): Tasmania's heath where heath outweighs moorland, else Tasmania's."""
+    heath, moor = shares.get(BY_KEY[HEATH].material, 0.0), shares.get(BY_KEY[MOOR].material, 0.0)
+    return TASMANIA_HEATH if heath > moor else TASMANIA
 
 
 def grows(material: str, look: Look = TASMANIA) -> bool:

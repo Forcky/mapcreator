@@ -102,9 +102,9 @@ class Region:
 
 
 def _tas_dem(settings: Settings):
-    """The statewide 2 m DEM; with `tas_lidar_projects` set, under the newer LiDAR project DEMs in that folder where
-    they're more accurate (`providers.tas_list.elevation`; off in production for now). The DEM's release is read from
-its source (`providers.tas_list.dem.release`)."""
+    """The statewide 2 m DEM; with `tas_lidar_projects` set, under the LiDAR project DEMs in that folder where
+    they're more accurate (`providers.tas_list.elevation`; off in production until the 1 m mirror is in place). The
+    DEM's release is read from its source (`providers.tas_list.dem.release`)."""
     from mapcreator.providers.tas_list.dem import TasDem
 
     dem = TasDem(settings.tas_dem_source, settings.cache_dir, user_agent=settings.user_agent)
@@ -191,6 +191,31 @@ def _tas_kerb_use(boxes, settings: Settings):
     for box in boxes:
         got = (ku.live(box, settings.cache_dir, settings.user_agent) if settings.kerb_lines == "live"
                else ku.read(settings.kerb_lines, box))
+        if got is None:
+            return None
+        for r in got.restrictions:
+            if r.id not in seen:
+                seen.add(r.id)
+                out.restrictions.append(r)
+        out.sources |= got.sources
+    return out
+
+
+def _brisbane_kerb_use(boxes, settings: Settings):
+    """Brisbane City Council's parking lines in the boxes (MGA56), as kerb restrictions, from the kerb lines' mirror
+    (`kerb_lines`; or, in development, `live` from the council's portal); None where it's not set, or the mirror has
+    none. Boxes outside Brisbane read nothing. A line in two boxes is one."""
+    if not settings.kerb_lines:
+        return None
+    from mapcreator.providers.councils import kerb_use as ku
+    from mapcreator.providers.councils import parking_lines as pl
+
+    out, seen = ku.KerbUse(), set()
+    for box in boxes:
+        if not pl.in_area(box):
+            continue
+        got = (pl.live(box, settings.cache_dir, settings.user_agent) if settings.kerb_lines == "live"
+               else pl.read(settings.kerb_lines, box))
         if got is None:
             return None
         for r in got.restrictions:
@@ -360,26 +385,61 @@ def _svtm_corridor(source: str, epsg: int, centre_xy, reach_m: float, halo_m: fl
     return corridor_memo.shared(key, load).subset(centre_xy, reach_m, halo_m)
 
 
+def _qld_re_corridor(source: str, epsg: int, centre_xy, reach_m: float, halo_m: float = 0.0):
+    """Queensland's REs for the corridor (`RegionalEcosystems.load_corridor(centre_xy, reach_m, halo_m)`), cut from one
+    read a build: out to the ground classes' reach (`reach.GROUND_M`) with the trees' halo (`species.QLD_RE_NEAREST_M`),
+    shared by the stages (`providers.corridor_memo`)."""
+    from mapcreator.core import reach, species
+    from mapcreator.providers import corridor_memo
+    from mapcreator.providers.qld import regional_ecosystems as qre
+
+    load_m, load_halo = max(reach_m, reach.GROUND_M), max(halo_m, species.QLD_RE_NEAREST_M)
+
+    def load():
+        reader = qre.RegionalEcosystems(source, epsg)
+        reader.load_corridor(centre_xy, load_m, halo_m=load_halo)
+        return reader
+
+    key = ("qld_re", source, epsg, corridor_memo.corridor_key(centre_xy), load_m, load_halo)
+    return corridor_memo.shared(key, load).subset(centre_xy, reach_m, halo_m)
+
+
 def _mainland_vegetation(epsg: int) -> Callable:
-    """Tree families from the local mirrors: NSW's SVTM where the corridor is in NSW (`svtm_source`), NVIS's
-    subgroups elsewhere (`nvis_source`); none without either."""
+    """Tree families from the local mirrors, each handing over to the next where the corridor leaves its state: NSW's
+    SVTM in NSW (`svtm_source`), Queensland's REs in Queensland (`qld_re_source`), NVIS's subgroups elsewhere
+    (`nvis_source`); none without any. A map whose state the corridor doesn't enter isn't used. If the REs can't be
+    read, NVIS types the trees in Queensland, with a warning."""
 
     def vegetation(centre_xy, reach_m: float, settings: Settings):
         from mapcreator.core import species
 
-        nvis_map = None
+        vmap = None
         if settings.nvis_source:
             from mapcreator.providers.dcceew import nvis
 
             source = _nvis_corridor(settings.nvis_source, epsg, centre_xy, reach_m)
-            nvis_map = species.NvisMap(source, attributions=(nvis.ATTRIBUTION,))
+            vmap = species.NvisMap(source, attributions=(nvis.ATTRIBUTION,))
+        qld_source = getattr(settings, "qld_re_source", "")
+        if qld_source:
+            import logging
+
+            from mapcreator.providers.qld import regional_ecosystems as qre
+
+            try:
+                source = _qld_re_corridor(qld_source, epsg, centre_xy, reach_m, halo_m=species.QLD_RE_NEAREST_M)
+            except Exception as e:  # noqa: BLE001 - the REs refine the trees' kinds; NVIS still gives them
+                logging.getLogger(__name__).warning("Queensland RE unavailable for the trees (%s: %s); NVIS types them",
+                                                    type(e).__name__, e)
+            else:
+                if any((b != qre.NO_DATA).any() for b in source.blocks.values()):  # some of it is in Queensland
+                    vmap = species.QldReMap(source, vmap, attributions=(qre.ATTRIBUTION,))
         if settings.svtm_source:
             from mapcreator.providers.nsw import svtm
 
             source = _svtm_corridor(settings.svtm_source, epsg, centre_xy, reach_m, halo_m=species.SVTM_NEAREST_M)
             if any((b != svtm.NO_DATA).any() for b in source.blocks.values()):  # some of it is in NSW
-                return species.SvtmMap(source, nvis_map, attributions=(svtm.ATTRIBUTION,))
-        return nvis_map
+                return species.SvtmMap(source, vmap, attributions=(svtm.ATTRIBUTION,))
+        return vmap
 
     return vegetation
 
@@ -517,8 +577,7 @@ def _qld_re_ground(source: str, centre_xy, reach_m: float, epsg: int):
     from mapcreator.core import landcover
     from mapcreator.providers.qld import regional_ecosystems as qre
 
-    res = qre.RegionalEcosystems(source, epsg)
-    res.load_corridor(centre_xy, reach_m)
+    res = _qld_re_corridor(source, epsg, centre_xy, reach_m)
     if not any((b != qre.NO_DATA).any() for b in res.blocks.values()):
         return None, None  # none of it is in Queensland
     classes = {n: landcover.qld_re_class(r.re1, r.bvg, r.description, r.structure, r.wetland)
@@ -573,7 +632,9 @@ def australia(zone: int) -> Region:
                   attributions=(OSM, DEM_S), buildings=_osm_buildings(epsg), buildings_attribution=OSM_BUILDINGS,
                   power=_osm_power(epsg), power_attribution=OSM_POWER,
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
-                  grass=_mainland_grass(epsg), height_datum="AHD (approximately; SRTM-derived)")
+                  grass=_mainland_grass(epsg), height_datum="AHD (approximately; SRTM-derived)",
+                  # Brisbane City Council's parking lines (`providers.councils.parking_lines`), in MGA zone 56.
+                  kerb_use=_brisbane_kerb_use if zone == 56 else None)
 
 
 # What users are told is supported (names and extents for the map page): Tasmania with

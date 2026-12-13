@@ -11,7 +11,7 @@ and 2023-24 projects there came too late for it; the 2026-08-07 release holds th
 Used only to decide how to treat the DEM; nothing from the index ships in a track.
 
 `projects(..., detail=True)` also asks for each project's point density (PPM, "4 pls/m²") and stated vertical
-accuracy (VER_ACC, "≤ 0.30m (95%)"), which `tas_list.elevation` ranks the newer project DEMs by. Those answers are
+accuracy (VER_ACC, "≤ 0.30m (95%)"), which `tas_list.elevation` ranks the project DEMs by. Those answers are
 cached apart from the plain ones, so a cache written before the fields were asked for is never read as having none.
 """
 

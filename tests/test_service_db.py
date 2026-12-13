@@ -294,3 +294,99 @@ def test_typical_build_time_is_the_median_of_recent_builds(store, clock):
         clock.t += minutes * 60
         store.complete(claimed.id, claimed.worker_id, {"key": f"{claimed.id}/x.zip"})
     assert store.typical_build_s() == 180.0
+
+
+# -- refused routes and the daily limit ---------------------------------------------------------------------------
+
+def _refusals() -> list[str]:
+    """Every refusal of the route as drawn that a build raises, in the words the store keeps: `worker.public_error`'s,
+    then the web app's `_clean_error`."""
+    from mapcreator.pipeline import route_stage
+    from mapcreator.providers.osm import graph as osm_graph
+    from mapcreator.service.api import _clean_error
+    from mapcreator.service.worker import public_error
+
+    RouteError = osm_graph.RouteError
+    raised = [
+        route_stage.RouteTooShort(route_stage.too_short_message(27.6)),
+        route_stage.RouteTooShort(route_stage.too_short_message(129.4)),
+        route_stage.RouteTooLong("The route is 71.3 km; the limit is 64 km."),
+        route_stage.RouteTurnsBack(route_stage.turns_back_message(4721.4, 5677.1)),
+        route_stage.RouteTurnsBack(route_stage.turns_back_message(0.0, 80.0)),
+        route_stage.RouteTurnsBack(route_stage.turns_back_message(64.7, 3298.6, point=4, road="Side Street",
+                                                                  side_street=True)),
+        route_stage.RouteTurnsBack(route_stage.turns_back_message(5.0, 3298.6, point=4, side_street=True)),
+        route_stage.RouteTurnsBack(route_stage.turns_back_message(812.0, 1200.0, point=1, road="Main Road")),
+        route_stage.RouteTurnsBack(route_stage.u_turn_message(950.0)),
+        route_stage.RouteTurnsBack(route_stage.alongside_message(1400.0, 900.0)),
+        RouteError("no drivable roads in the area"),
+        RouteError("waypoint 2 is 210 m from the nearest drivable road"),
+        RouteError("no drivable connection from waypoint 1 to 2"),
+    ]
+    tags = [({"highway": "service", "access": "private", "name": "Long Drive"}, "private"),
+            ({"highway": "track", "motor_vehicle": "no"}, "private"),
+            ({"highway": "track", "tracktype": "grade5", "name": "Ridge Track"}, "grade"),
+            ({"highway": "track", "4wd_only": "yes"}, "4wd"),
+            ({"highway": "track"}, "tracks off")]
+    raised += [RouteError(osm_graph.refusal_message(2, t, reason)) for t, reason in tags]
+    return [_clean_error(public_error(e)) for e in raised]
+
+
+def test_every_route_refusal_is_told_apart_from_other_failures():
+    from mapcreator.service.db import is_route_refusal
+    from mapcreator.service.worker import INTERNAL_ERROR
+
+    for message in _refusals():
+        assert is_route_refusal(message), message
+    for message in (INTERNAL_ERROR, STALE_ERROR, "The job was not valid.", None, "", "boom",
+                    "There's no elevation data along this road, so it can't be built.",
+                    "(147.3000, -42.8000) is outside the supported area: Australia.",
+                    "All waypoints must be in the same region.",
+                    "Point 2 is outside the supported area. Supported regions: Tasmania, Australia.",
+                    "Worker crashed while the route is 3 km; the limit is 64 km.",
+                    "Cancelled by the operator: the route turns back on itself."):
+        assert not is_route_refusal(message), message
+
+
+def _submit(store, n: int, per_ip: int = 2) -> str:
+    return store.submit(job(f"t{n}", lon=147.30 + n * 0.001), ip_hash="ip", max_queued=50, per_ip_per_day=per_ip)[0]
+
+
+def _fail_next(store, error: str) -> None:
+    rec = store.claim_next()
+    assert store.fail(rec.id, rec.worker_id, error)
+
+
+def test_a_refused_route_doesnt_count_towards_the_daily_limit_but_a_failed_build_does(store):
+    from mapcreator.service.worker import INTERNAL_ERROR
+
+    refusal = _refusals()[0]
+    assert _submit(store, 1) == "created"
+    _fail_next(store, refusal)
+    assert store.count_recent_for_ip("ip") == 0
+    assert _submit(store, 2) == "created"
+    _fail_next(store, INTERNAL_ERROR)  # the build's own failure still counts
+    assert _submit(store, 3) == "created"
+    assert store.count_recent_for_ip("ip") == 2
+    assert _submit(store, 4) == "ip_limit"
+
+
+def test_a_build_that_stopped_responding_still_counts(store, clock):
+    assert _submit(store, 1, per_ip=1) == "created"
+    for _ in range(2):
+        store.claim_next()
+        clock.t += 3600
+        store.requeue_stale(60)
+    assert store.list_jobs()[0].error == STALE_ERROR
+    assert _submit(store, 2, per_ip=1) == "ip_limit"
+
+
+def test_refusals_alone_are_held_to_the_backstop(store):
+    from mapcreator.service.db import REFUSALS_BACKSTOP
+
+    refusal = _refusals()[3]
+    for n in range(REFUSALS_BACKSTOP * 2):
+        assert _submit(store, n) == "created"
+        _fail_next(store, refusal)
+    assert store.count_recent_for_ip("ip") == 0
+    assert _submit(store, 99) == "ip_limit"

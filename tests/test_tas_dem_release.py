@@ -1,6 +1,6 @@
 """The State DEM's release follows its source (`providers.tas_list.dem.release`): from the file's name, a sidecar, or
 the 2021 release assumed; and that date carries through to the surveys it holds, where it's LiDAR, the bridges it
-holds (`core.dem_age`), the newer project DEMs ranked over it (`tas_list.elevation`) and the credit."""
+holds (`core.dem_age`), the project DEMs ranked over it (`tas_list.elevation`) and the credit."""
 
 import datetime as dt
 import json
@@ -33,9 +33,11 @@ def square(x0, y0, x1, y1):  # clockwise, as Esri writes outer rings
     return [[x0, y0], [x0, y1], [x1, y1], [x1, y0], [x0, y0]]
 
 
-def feature(name, done, box, ppm="4 pls/m²", acc="≤ 0.30m (95%)"):
-    return {"attributes": {"PROJ_NAME": name, "COMPLETED": ms(*done), "PPM": ppm, "VER_ACC": acc},
-            "geometry": {"rings": [square(*box)]}}
+def feature(name, done, box, ppm="4 pls/m²", acc="≤ 0.30m (95%)", area=None):
+    attributes = {"PROJ_NAME": name, "COMPLETED": ms(*done), "PPM": ppm, "VER_ACC": acc}
+    if area is not None:
+        attributes["AREA_NAME"] = area
+    return {"attributes": attributes, "geometry": {"rings": [square(*box)]}}
 
 
 # Over Kingston: the 2011 survey both releases hold, and Kingborough 2022, which only the 2026 release holds.
@@ -235,7 +237,7 @@ def test_the_profile_stage_records_the_release_it_judged(tmp_path, monkeypatch):
     assert work.read_json(profile_stage.STAGE, dem_age.FILE)["dem_release"] == "2026-08-07"
 
 
-# -- the newer project DEMs over it (`tas_list.elevation`) -------------------------------------------------------------
+# -- the project DEMs over it (`tas_list.elevation`) -------------------------------------------------------------------
 
 class FakeBase:
     """The statewide DEM of a given release: a flat plane, LiDAR nowhere."""
@@ -298,6 +300,60 @@ def test_projects_rank_against_the_survey_the_newer_release_holds(tmp_path, monk
     names = [st["source"] for st in new.along(xy)["stretches"]]
     assert names == ["Kingborough 2022", "Tasmania 2 m DEM (2026-08-07 release)"]
     assert new.attributions[0] == dem.attribution(RELEASE_2026)
+
+
+
+def _over_2026(tmp_path, monkeypatch, features, x1=502000.0):
+    """A road along a project folder ("King Island 2023", from x 500000 to `x1`, 1 m above the release) over the 2026
+    release, with the index answering `features`: the wrapper, the road and the project's lift along it."""
+    root = tmp_path / "lidar"
+    _project(root, "King Island 2023", 500000.0, x1)
+    monkeypatch.setattr(el.lidar_index, "projects", lambda *a, **k: features)
+    x = np.arange(500100.0, x1 - 99.0, 1.0)
+    xy = np.column_stack([x, np.full(len(x), 5250750.0)])
+    new = el.TasElevation(FakeBase(RELEASE_2026), root, tmp_path / "cache", user_agent="t")
+    new.load_corridor(xy, 50.0)
+    return new, xy, new.sample(xy[:, 0], xy[:, 1]) - 100.0
+
+
+def test_a_project_s_own_denser_area_doesn_t_outrank_it_over_the_newer_release(tmp_path, monkeypatch):
+    """King Island 2023 is ranked by its sparser area (8 points a square metre), and the 2026 release holds both its
+    areas at 2 m. Its own denser area (10 points) isn't a survey that beats it: its 1 m DEM is used in both. A
+    different, denser survey the release holds still beats it, and a sparser one doesn't."""
+    features = [feature("King Island 2023", (2023, 2, 20), (501500, 5250000, 503000, 5251000), ppm="10 pls/m²",
+                        area="East"),
+                feature("King Island 2023", (2025, 3, 27), (500000, 5250000, 501500, 5251000), ppm="8 pls/m²",
+                        area="West"),
+                feature("Climate Futures 2008", (2008, 3, 8), (502200, 5250000, 503000, 5251000), ppm="12 pls/m²"),
+                feature("Rural 2019", (2019, 5, 1), (500000, 5250000, 503000, 5251000), ppm="2 pls/m²")]
+    new, xy, d = _over_2026(tmp_path, monkeypatch, features, x1=503000.0)
+    entry = new.ranking()[0]
+    assert (entry["name"], entry["points_per_m2"]) == ("King Island 2023", 8.0)
+    assert entry["below_dem"] == ["Climate Futures 2008"]
+    x = xy[:, 0]
+    assert d[x < 502150] == pytest.approx(1.0, abs=1e-3)  # the project's 1 m DEM in both its areas
+    assert d[x > 502200] == pytest.approx(0.0, abs=1e-3)  # the release, holding the denser survey
+    names = [st["source"] for st in new.along(xy)["stretches"]]
+    assert names == ["King Island 2023", "Tasmania 2 m DEM (2026-08-07 release)"]
+
+
+def test_a_project_s_areas_without_an_area_name_don_t_mask_all_of_it(tmp_path, monkeypatch):
+    """Areas the index doesn't name share their project's name as a label. The project's own unnamed denser area
+    doesn't mask the whole project, and of another project's unnamed areas only the one that beats it does."""
+    features = [feature("King Island 2023", (2023, 2, 20), (501000, 5250000, 502000, 5251000), ppm="10 pls/m²"),
+                feature("King Island 2023", (2025, 3, 27), (500000, 5250000, 502000, 5251000), ppm="8 pls/m²")]
+    new, xy, d = _over_2026(tmp_path, monkeypatch, features)
+    assert new.ranking()[0]["below_dem"] == []
+    assert d == pytest.approx(1.0, abs=1e-3)  # the project all along
+
+    features = [feature("King Island 2023", (2025, 3, 27), (500000, 5250000, 502000, 5251000), ppm="8 pls/m²"),
+                feature("Climate Futures 2008", (2008, 3, 8), (501200, 5250000, 502000, 5251000), ppm="12 pls/m²"),
+                feature("Climate Futures 2008", (2008, 3, 8), (500000, 5250000, 501200, 5251000), ppm="2 pls/m²")]
+    new, xy, d = _over_2026(tmp_path / "other", monkeypatch, features)
+    assert new.ranking()[0]["below_dem"] == ["Climate Futures 2008"]
+    x = xy[:, 0]
+    assert d[x < 501150] == pytest.approx(1.0, abs=1e-3)  # the project, over the sparser area
+    assert d[x > 501200] == pytest.approx(0.0, abs=1e-3)  # the release, over the denser one
 
 
 # -- the credit --------------------------------------------------------------------------------------------------------

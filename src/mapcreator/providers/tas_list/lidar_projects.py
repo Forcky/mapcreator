@@ -1,9 +1,11 @@
-"""Tasmania's newer LiDAR project DEMs, read from a local folder of tiles (`tas_lidar_projects`).
+"""Tasmania's LiDAR project DEMs, read from a local folder of tiles (`tas_lidar_projects`).
 
-Land Tasmania has flown about 50 LiDAR projects since the statewide 2 m DEM was released (August 2021): Kingborough
-2022, Hobart City 2023/24, the Launceston 2024 projects, Deloraine, Westbury and Great Lake 2026 among them. They're
-delivered only as ICSM ELVIS orders (elevation.fsdf.org.au), by email, as zipped tiles. A build can't place an order,
-so a copy is ordered by hand, unzipped into one folder per project, and read from there:
+Land Tasmania has flown about 50 LiDAR projects since the statewide 2 m DEM's 2021 release: Kingborough 2022, Hobart
+City 2023/24, the Launceston 2024 projects, Deloraine, Westbury and Great Lake 2026 among them. The 2026-08-07 release
+holds those finished before it on its 2 m grid; a project's own DEM is 1 m, so it adds detail there, and a project
+finished after the release adds its survey. They're delivered only as ICSM ELVIS orders (elevation.fsdf.org.au), by
+email, as zipped tiles. A build can't place an order, so a copy is ordered by hand, unzipped into one folder per
+project, and read from there:
 
     <tas_lidar_projects>/
         Kingborough 2022/           named as theLIST's LiDAR index names the project (PROJ_NAME), in any case or
