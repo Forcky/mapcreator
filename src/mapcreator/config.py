@@ -46,8 +46,9 @@ class Settings:
     # among them. Empty means NVIS gives them there, with a warning.
     evc_source: str = ""
     # Local COG of Queensland's Regional Ecosystems (remnant 2021, v13.1), with its table beside it
-    # (providers/qld/regional_ecosystems.py; written by scripts/mirror_qld_re.py). In Queensland it gives the ground
-    # classes ahead of NVIS, heath, spinifex and wetland among them. Empty means NVIS gives them there, with a warning.
+    # (providers/qld/regional_ecosystems.py; written by scripts/mirror_qld_re.py). In Queensland it types the made-up
+    # trees and gives the ground classes ahead of NVIS, heath, spinifex and wetland among them. Empty means NVIS does
+    # both there, with a warning.
     qld_re_source: str = ""
     # Local copy of ABARES' Catchment Scale Land Use of Australia, Dec 2023 v2 (providers/abares/clum.py; written by
     # scripts/mirror_clum.py). With NVIS it tells cropping, pasture and towns apart in the mainland's ground classes.
