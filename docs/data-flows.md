@@ -136,7 +136,7 @@ Pipeline settings (`config.py`), from the environment or `config.local.toml`:
 | `MAPCREATOR_TAS_CHM` | the Tasmanian canopy height model; without it, trees come from WorldCover |
 | `MAPCREATOR_NVIS`, `MAPCREATOR_SVTM` | NVIS 7.0's and NSW's vegetation mirrors: outside Tasmania they type the made-up trees and give the ground classes for the grass (the SVTM in NSW, NVIS elsewhere); without NVIS the terrain is one material |
 | `MAPCREATOR_EVC` | Victoria's EVC mirror (`scripts/mirror_evc.py`): with NVIS, the ground classes in Victoria, alpine and heath among them; without it NVIS gives them there, with a warning |
-| `MAPCREATOR_QLD_RE` | Queensland's Regional Ecosystem mirror (`scripts/mirror_qld_re.py`): with NVIS, the ground classes in Queensland, heath, spinifex and wetland among them; without it NVIS gives them there, with a warning |
+| `MAPCREATOR_QLD_RE` | Queensland's Regional Ecosystem mirror (`scripts/mirror_qld_re.py`): with NVIS, the made-up trees' types and the ground classes in Queensland, heath, spinifex and wetland among them; without it NVIS gives both there, with a warning |
 | `MAPCREATOR_CLUM` | ABARES' land use mirror (`scripts/mirror_clum.py`): with NVIS, cropping, pasture and towns in the mainland's ground classes; without it they come from NVIS and WorldCover alone, with a warning |
 | `MAPCREATOR_META_CANOPY` | `0` turns off the Meta/WRI canopy mask on WorldCover trees (on by default) |
 | `MAPCREATOR_CACHE_DIR`, `MAPCREATOR_WORK_DIR` | tile cache, and where the CLI writes work folders (the worker uses a temporary folder per job) |
