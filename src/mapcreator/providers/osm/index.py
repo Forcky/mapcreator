@@ -60,7 +60,7 @@ import shapely
 from pyproj import Transformer
 
 from mapcreator.providers.base import LONLAT_CRS
-from mapcreator.providers.osm.overpass import DRIVABLE, PATHS, RAILWAYS, SERVICE
+from mapcreator.providers.osm.overpass import DRIVABLE, PATHS, RAILWAYS, SERVICE, route_way
 
 # Bump when the table layout changes; queries refuse an index built for another layout. An older layout still
 # answers what it holds, so a worker keeps building tracks until its index is rebuilt: layout 1 has no power lines,
@@ -577,7 +577,8 @@ def service_ways(index_path: str | os.PathLike, bbox: tuple[float, float, float,
     """The service roads and tracks crossing `bbox` (`overpass.SERVICE`: driveways among them) as Overpass JSON, like
     `query` gives the roads: each way whole, with its node ids (a driveway meets the road it leaves at a shared node)
     and `SERVICE_TAGS` of its tags (`DRIVEWAY_TAGS` in a layout 4 index). Here only to keep their mouths clear: never
-    given a stub, never a crossing. The route is found on the roads and the tracks alone (`tracks`), never on these.
+    given a stub, never a crossing. The route is found on the roads, the tracks and the public service roads
+    (`tracks`), never on the rest.
 
     An index built before they were kept (layouts 1 to 3) raises `IndexUnavailable`, and the caller goes on without
     them until the index is rebuilt.
@@ -592,9 +593,11 @@ def service_ways(index_path: str | os.PathLike, bbox: tuple[float, float, float,
 
 
 def tracks(index_path: str | os.PathLike, bbox: tuple[float, float, float, float]) -> tuple[dict, bool]:
-    """The tracks (`highway=track`) crossing `bbox` as Overpass JSON, like `service_ways` gives them, and whether they
-    can be routed on: a layout 5 index keeps the tags a route on a track needs (`TRACK_TAGS`: its grade above all), and
-    a layout 4 one doesn't, so its tracks come back with False, for the router to name and refuse.
+    """The tracks (`highway=track`) and public service roads (`overpass.public_service`) crossing `bbox` as Overpass
+    JSON, like `service_ways` gives them: the ways a route may be found on besides the roads (`overpass.route_way`).
+    And whether the tracks can be routed on: a layout 5 index keeps the tags a route on a track needs (`TRACK_TAGS`:
+    its grade above all), and a layout 4 one doesn't, so its tracks come back with False, for the router to name and
+    refuse. A service road's `service` and access tags are in both layouts (`DRIVEWAY_TAGS`).
 
     An index built before service roads and tracks were kept (layouts 1 to 3) raises `IndexUnavailable`.
     """
@@ -604,7 +607,7 @@ def tracks(index_path: str | os.PathLike, bbox: tuple[float, float, float, float
         if schema in ("1", "2", "3"):
             raise IndexUnavailable(f"{Path(index_path).name} was built before driveways, service roads and tracks "
                                    "were indexed; rebuild it")
-        rows = [r for r in _candidates(con, "service", area) if json.loads(r[1]).get("highway") == "track"]
+        rows = [r for r in _candidates(con, "service", area) if route_way(json.loads(r[1]))]
     return _overpass_json(rows, area), schema not in ("1", "2", "3", "4")
 
 

@@ -56,7 +56,8 @@ _ROUTE_REFUSALS = re.compile("|".join([
     r"Point \d+ is in a side road or track\b",  # route_stage.turns_back_message, side_street
     r"The route makes a U-turn ",  # route_stage.u_turn_message
     r"The route comes back alongside itself ",  # route_stage.alongside_message
-    r"Point \d+ is on a (private road|private track|soft track|four-wheel-drive track|track)\b",  # refusal_message
+    r"Point \d+ is on a (private road|private track|private service road|soft track|four-wheel-drive track|track)\b",
+    r"Point \d+ is on an? [^,]*, tagged service=",  # refusal_message, a driveway, car park aisle, lane or the like
     r"Waypoint \d+ is \d+ m from the nearest drivable road\.$",
     r"No drivable connection from waypoint \d+ to \d+\.$",
     r"No drivable roads in the area\.$",

@@ -332,12 +332,12 @@ def _candidate(r: dict, m: stubs._Mainline, dem_sample, width_factor: float) -> 
     row_at = int(round(m.row(at)))
     surface = sec.surface_class(tags)
     if surface is None:
-        surface = sec.UNSEALED if sec.is_unsealed(m.style[row_at]) else sec.SEALED
-    unsealed = surface == sec.UNSEALED
+        surface = sec.surface_of_style(m.style[row_at])
+    unsealed = sec.loose(surface)
     mapped, source = sec.width_from_tags(tags, unsealed=unsealed)
     width = mapped * width_factor
     w = width / 2
-    style = sec.style_code(unsealed, sec.single_lane(tags, mapped, unsealed))
+    style = sec.style_for(surface, sec.single_lane(tags, mapped, unsealed))
     crown = sec.CROWN_UNSEALED if unsealed else sec.CROWN
 
     # How far each of its edges is beyond the road's edge, along it.
@@ -1084,7 +1084,7 @@ def _build_one(r: dict, rb: mesh.Ribbon, frame: LocalFrame, dem_sample, skirt: b
 
     dirn = 1 if nose_row > taper_row else -1
     material = r["style"]
-    tile = textures.GRAVEL_TILE_M if r["surface"] == sec.UNSEALED else textures.ROAD_TILE_M
+    tile = sec.tile_m(r["surface"], textures.ROAD_TILE_M, textures.GRAVEL_TILE_M)
 
     # The throat: the road's edge, across the nose, the ribbon's first row, back along the outer edge.
     main_rows = np.arange(taper_row, nose_row + dirn, dirn)
@@ -1148,7 +1148,7 @@ def _build_one(r: dict, rb: mesh.Ribbon, frame: LocalFrame, dem_sample, skirt: b
         pts = np.vstack([ring, inner_pts])
         hts = np.concatenate([ring_h, np.asarray(inner_h, float)])
         road_pieces.append((np.column_stack([pts, hts]), uv_of(pts), tri))
-    key = "1GRAVEL" if r["surface"] == sec.UNSEALED else "1ROAD"
+    key = sec.surface_key(r["surface"])
     meshes += mesh.soup_meshes(f"{key}_{tag}G", material, road_pieces, frame)
     patches = [ring]
     edges = []
@@ -1203,7 +1203,8 @@ def _build_one(r: dict, rb: mesh.Ribbon, frame: LocalFrame, dem_sample, skirt: b
 
 
 def mesh_tag(r: dict) -> str:
-    """What follows `1ROAD_`, `1GRASS_` or `1GRAVEL_` in a ramp's meshes' names: `JS<k>_`, k its id less RAMP_ID_BASE;
+    """What follows `1ROAD_`, `1GRASS_`, `1GRAVEL_` or `1DIRT_` in a ramp's meshes' names: `JS<k>_`, k its id less
+    RAMP_ID_BASE;
     a shallow fork's gore stub (`core.forks`) `JF<k>_`, k its junction's id."""
     if r.get("fork"):
         return f"JF{int(r['junction'])}_"

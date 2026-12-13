@@ -96,9 +96,9 @@ Taken from reading CM's source and CSP's docs (Nov 2026). What has since been co
 - **`extension/ext_config.ini`:**
   - CSP's Grass FX grows grass on our grass and terrain materials, with the road occluding it. On a one-lane gravel road it also grows on the grass strip. In Tasmania the terrain is in ground classes from TASVEG, each with its own Grass FX configuration, and the grass comes from our atlas, `extension/grass_fx/mapcreator.dds` (`docs/ac-format.md`, "Grass FX").
   - Rain FX puddles and soaks the road.
-  - On a track with gravel, `[TYRES_FX]` sets the dust and tyre-dirt colours from our textures.
+  - On a track with gravel or dirt, `[TYRES_FX]` sets the dust and tyre-dirt colours from our textures.
   - Vanilla AC ignores it.
-- **`surfaces.ini`:** GRASS carries `_EXT_SURFACE_TYPE=GRASS` for CSP. A track with unsealed road adds GRAVEL (`1GRAVEL_###` meshes) with `_EXT_SURFACE_TYPE=GRAVEL`; see `docs/ac-format.md`.
+- **`surfaces.ini`:** GRASS carries `_EXT_SURFACE_TYPE=GRASS` for CSP. A track with gravel road adds GRAVEL (`1GRAVEL_###` meshes) with `_EXT_SURFACE_TYPE=GRAVEL`, and one with dirt road or soft tracks adds the looser DIRT (`1DIRT_###`, `_EXT_SURFACE_TYPE_MODIFIER=LOOSE`); see `docs/ac-format.md`.
 - **Public install link:** `acmanager://install?url=<encoded zip URL>`. CM always asks the user to confirm.
 - **Download endpoint:**
   - `application/zip`

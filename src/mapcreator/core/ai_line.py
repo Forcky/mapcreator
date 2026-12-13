@@ -130,16 +130,17 @@ def gravel_hints(unsealed, length: float, finish: float, *, end_short_m: float =
                  pace: float = AI_GRAVEL_PACE, line: AiLine | None = None) -> list[tuple[float, float, float]]:
     """The AI's pace over unsealed road, as one (start, end, pace) section per run, in the run-off hints'
     fractions (`spline_fraction`). `unsealed` is the runs as (from, to) metres along the layout, apart from each
-    other. Each is cut to the AI line's start and to the finish: from the finish on, the run-off ramp sets the
+    other, at `pace`; or (from, to, its own pace), as a dirt run is (`layout.AI_DIRT_PACE`). Each is cut to the AI
+    line's start and to the finish: from the finish on, the run-off ramp sets the
     pace (`runoff_hints`), so the two never overlap, and a run that's all after the finish gets none. A run under
     `section.MIN_SURFACE_RUN_M` was already merged into its neighbours (`section.settle`); only the cut at the
     finish can leave one shorter."""
     frac = spline_fraction(length, end_short_m=end_short_m, line=line)
     out = []
-    for a, b in sorted(unsealed):
-        a, b = max(a, END_INSET_M), min(b, finish)
+    for run in sorted(unsealed):
+        a, b = max(run[0], END_INSET_M), min(run[1], finish)
         if b > a:
-            out.append((frac(a), frac(b), pace))
+            out.append((frac(a), frac(b), run[2] if len(run) > 2 else pace))
     return out
 
 

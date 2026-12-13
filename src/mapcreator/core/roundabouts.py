@@ -138,10 +138,10 @@ def _ring_widths(ring: dict, width_factor: float) -> tuple[np.ndarray, list[dict
     for w in ways:
         tags = {**(w.get("tags") or {}), "highway": (w.get("tags") or {}).get("highway", ring.get("highway"))}
         surface = sec.surface_class(tags) or sec.SEALED
-        unsealed = surface == sec.UNSEALED
+        unsealed = sec.loose(surface)
         width, source = sec.width_from_tags(tags, unsealed=unsealed)
         looks.append({"surface": surface, "width_m": width * width_factor, "mapped_m": width, "source": source,
-                      "style": sec.style_code(unsealed, sec.single_lane(tags, width, unsealed))})
+                      "style": sec.style_for(surface, sec.single_lane(tags, width, unsealed))})
     n = len(ring["ring"]) - (1 if ring.get("closed") else 0)
     seg_way = ring.get("segment_way") or [0] * n
     return np.array([looks[k]["width_m"] for k in seg_way], float), looks
@@ -992,8 +992,8 @@ def build(rings: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
                 patches.append(vpatch)
                 edges.append((vout, vout_h))
         for material in sorted({mat for mat, _ in roads}):
-            key = "1GRAVEL" if sec.is_unsealed(sec.STYLES.index(material)) else "1ROAD"
-            letter = "N" if material in ("road_plain", "gravel_narrow") else ""
+            key = sec.mesh_key(sec.STYLES.index(material))
+            letter = "N" if material in ("road_plain", "gravel_narrow", "dirt_narrow") else ""
             meshes += mesh.soup_meshes(f"{key}_RB{r['id']}_T{letter}", material,
                                        [p for mat, p in roads if mat == material], frame)
         grass = [(p, frame.to_ac(p[:, 0], p[:, 1], p[:, 2])[:, [0, 2]] / 6.0, t) for p, _, t in grass]

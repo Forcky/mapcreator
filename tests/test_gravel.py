@@ -12,15 +12,17 @@ from mapcreator.core.layout import RoadModel, grid
 from mapcreator.core.scene import LocalFrame
 from mapcreator.pipeline import track_stage
 
-S, U = sec.SEALED, sec.UNSEALED
+S, U, D = sec.SEALED, sec.UNSEALED, sec.DIRT
 
 
 # --- Surface classes -------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("value,expected", [
     ("asphalt", S), ("chipseal", S), ("concrete:plates", S), ("paved", S), ("sett", S),
-    ("unpaved", U), ("gravel", U), ("fine_gravel", U), ("compacted", U), ("dirt", U), ("earth", U), ("ground", U),
-    ("mud", U), ("sand", U), ("pebblestone", U), ("rock", U), ("grass", U), ("Gravel ", U),
+    ("unpaved", U), ("gravel", U), ("fine_gravel", U), ("compacted", U), ("pebblestone", U), ("rock", U), ("grass", U),
+    ("Gravel ", U),
+    # The looser DIRT surface (the forestry tracks research's phase 2).
+    ("dirt", D), ("earth", D), ("ground", D), ("mud", D), ("sand", D), ("Dirt", D),
     (None, None), ("", None), ("wood", None), ("asphalt;gravel", None),
 ])
 def test_surface_class(value, expected):

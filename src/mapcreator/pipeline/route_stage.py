@@ -22,6 +22,7 @@ from mapcreator.core import junctions as junctions_core
 from mapcreator.core import layout as layout_core
 from mapcreator.core import pram_ramps
 from mapcreator.core import rail_and_paths
+from mapcreator.core import section as section_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import signals as signals_core
 from mapcreator.core import signs as signs_core
@@ -270,6 +271,29 @@ def access_message(kind: str, from_m: float, length_m: float, name: str | None =
             "a closed road; the real one may not be open to the public.")
 
 
+def soft_kind(tags: dict) -> str | None:
+    """The grade of a soft track the build draws as dirt (`section.track_surface`): "grade4" or "grade5" for a track so
+    graded whose `surface` doesn't say gravel or a seal; None for anything else. The preview notes it (phase 2)."""
+    grade = str(tags.get("tracktype") or "").strip().lower()
+    if tags.get("highway") != "track" or grade not in section_core.SOFT_GRADES:
+        return None
+    return grade if (section_core.surface_class(tags) or section_core.DIRT) == section_core.DIRT else None
+
+
+def route_soft_spans(route: osm_graph.Route) -> list[dict]:
+    """The stretches of a routed line on a soft track drawn as dirt (`soft_kind`), as `access_spans` gives them."""
+    return access_spans(cumulative(route.xy), [soft_kind(route.ways[w]["tags"]) for w in route.seg_way],
+                        segment_names(route))
+
+
+def soft_message(grade: str, from_m: float, length_m: float, name: str | None = None) -> str:
+    """The preview's note about a stretch of the route on a soft track (`soft_kind`), as the forestry tracks research
+    words it: "From 2.0 km, 0.8 km is a soft track (grade 4). In the game it's loose dirt."."""
+    of = f"{_distance(length_m)}{f' ({name})' if name else ''}"
+    where = f"The first {of}" if from_m < 1.0 else f"From {_distance(from_m)}, {of}"
+    return f"{where} is a soft track (grade {grade.removeprefix('grade')}). In the game it's loose dirt."
+
+
 def gates_message(fords: int = 0) -> str:
     """The preview's note that gates and fords aren't drawn (Q7), counting the fords where the router knows them."""
     counted = f"The route goes through {fords} ford{'s' if fords != 1 else ''}. " if fords else ""
@@ -283,8 +307,9 @@ def uses_restricted_roads(runs: list[dict]) -> bool:
 
 
 def tracks_for(bbox: tuple[float, float, float, float], settings: Settings, *, fetch=None) -> tuple[dict, bool]:
-    """The tracks a route may be found on in `bbox` (`osm_roads.tracks_for_bbox`) and whether they carry their grades.
-    None to be had (an index from before layout 4, or Overpass not answering): none, and the route keeps to roads."""
+    """The tracks and public service roads a route may be found on in `bbox` (`osm_roads.tracks_for_bbox`) and whether
+    the tracks carry their grades. None to be had (an index from before layout 4, or Overpass not answering): none, and
+    the route keeps to roads."""
     try:
         return osm_roads.tracks_for_bbox(bbox, settings, **({"fetch": fetch} if fetch is not None else {}))
     except osm_roads.INDEX_ERRORS:
@@ -309,13 +334,15 @@ def with_ways(data: dict, extra: dict, ids: set[int] | None = None) -> dict:
 
 def find_route(data: dict, tracks: dict, routable: bool, to_xy, waypoints_xy: np.ndarray, *,
                max_snap_m: float | None = None) -> tuple[osm_graph.Route, osm_graph.RoadGraph, dict]:
-    """Route through the waypoints on the roads in `data` and the `tracks` (refused by name unless `routable`), then
-    read it against the roads and only the tracks it uses: the route, that graph and that data. The rest of the build
-    works on those, so a track leaving the route is a driveway's mouth (`find_driveways`), never a junction."""
+    """Route through the waypoints on the roads in `data` and the `tracks` (with the public service roads; tracks
+    refused by name unless `routable`), then read it against the roads and only the tracks and service roads it uses:
+    the route, that graph and that data. The rest of the build works on those, so a track or service road leaving the
+    route is a driveway's mouth (`find_driveways`), never a junction."""
     full = osm_graph.build(with_ways(data, tracks), to_xy, tracks=routable)
     kw = {"max_snap_m": max_snap_m} if max_snap_m is not None else {}
     route = osm_graph.route(full, waypoints_xy, **kw)
-    used = {route.ways[int(w)]["id"] for w in route.seg_way if route.ways[int(w)]["tags"].get("highway") == "track"}
+    used = {route.ways[int(w)]["id"] for w in route.seg_way
+            if route.ways[int(w)]["tags"].get("highway") in ("track", "service")}
     data = with_ways(data, tracks, used) if used else data
     g = osm_graph.build(data, to_xy)
     return route.on(g), g, data
@@ -578,6 +605,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if spans:  # on tracks or forestry, permit or farm roads: what the preview noted, for the build's log
         summary["access"] = [{**sp, "from_m": round(sp["from_m"], 1), "to_m": round(sp["to_m"], 1)} for sp in spans]
         summary["track_m"] = round(track_metres(route), 1)
+    soft = route_soft_spans(route)
+    if soft:  # on soft tracks, built as dirt: what the preview noted
+        summary["soft"] = [{**sp, "from_m": round(sp["from_m"], 1), "to_m": round(sp["to_m"], 1)} for sp in soft]
         if summary["track_m"] > 0 and not settings.osm_index:  # from Overpass: ATTRIBUTION.txt names the tracks' filter
             work.write_json(STAGE, OSM_SELECTION, {**work.read_json(STAGE, OSM_SELECTION),
                                                    "overpass_service_filter": osm_roads.SERVICE_SELECTION})

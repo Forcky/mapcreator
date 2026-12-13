@@ -332,7 +332,7 @@ class _Route:
 def _leg_record(net: _Network, leg: _Leg, way: int) -> dict:
     tags = net.tags(way)
     surface = sec.surface_class(tags)
-    width, source = sec.width_from_tags(tags, unsealed=surface == sec.UNSEALED)
+    width, source = sec.width_from_tags(tags, unsealed=sec.loose(surface))
     return {
         "way_id": net.ways[way]["id"],
         "way_ids": [net.ways[w]["id"] for w in leg.ways],
@@ -413,13 +413,13 @@ def _parallel(nw: _Network, rt: _Route, i: int, leg: _Leg, way: int) -> bool:
     """Whether a shallow side road never parts from the route by NOSE_W_M within its leg: the gap between the two
     roads' edges, their widths as mapped (`section.width_from_tags`), stays under it."""
     tags = nw.tags(way)
-    side_half = sec.width_from_tags(tags, unsealed=sec.surface_class(tags) == sec.UNSEALED)[0] / 2
+    side_half = sec.width_from_tags(tags, unsealed=sec.loose(sec.surface_class(tags)))[0] / 2
     main_half = 0.0
     for along in ("ahead", "behind"):
         w, _ = _route_way(nw, rt, i, along)
         if w is not None:
             t = nw.tags(w)
-            main_half = max(main_half, sec.width_from_tags(t, unsealed=sec.surface_class(t) == sec.UNSEALED)[0] / 2)
+            main_half = max(main_half, sec.width_from_tags(t, unsealed=sec.loose(sec.surface_class(t)))[0] / 2)
     at = float(rt.s[i])
     reach = float(cumulative(leg.line)[-1]) + 2 * ANGLE_AT_M
     piece = rt.piece(at - reach, at + reach)
@@ -580,7 +580,7 @@ def driveway_width(tags: dict) -> tuple[float, str]:
     for a driveway; a service road, track or private road its class default (`section.width_from_tags`), a track
     unsealed unless its surface is tagged sealed."""
     surface = sec.surface_class(tags)
-    unsealed = surface != sec.SEALED if tags.get("highway") == "track" else surface == sec.UNSEALED
+    unsealed = surface != sec.SEALED if tags.get("highway") == "track" else sec.loose(surface)
     width, source = sec.width_from_tags(tags, unsealed=unsealed)
     if source not in ("width", "width_clamped") and driveway_kind(tags) == "driveway":
         return DRIVEWAY_WIDTH_M, "driveway"
@@ -743,7 +743,7 @@ def _ring_record(nw: _Network, rt: _Route, ring: dict, k: int, leg_m: float, els
             far = leg.ways[-1]
             far_tags = nw.tags(far)
             surface = sec.surface_class(far_tags)
-            width, _ = sec.width_from_tags(far_tags, unsealed=surface == sec.UNSEALED)
+            width, _ = sec.width_from_tags(far_tags, unsealed=sec.loose(surface))
             exits.append({"node": int(nw.osm_node[n]), "xy": np.round(nw.xy[n], 2).tolist(),
                           "ring_index": index[n], "on_route": n in rt.nodes, **_leg_record(nw, leg, w),
                           "far_way": {"way_id": nw.ways[far]["id"], "highway": far_tags.get("highway"),

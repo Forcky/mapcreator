@@ -97,7 +97,7 @@ COLLIDER_PREFIX = "1WALL_TUNNEL_"
 INSIDE_AMBIENT = 0.1
 # The meshes inside the box: the road chunks under the roof (`mesh.ribbon_meshes(shade=)`), the kerb strips, the
 # walls and the roof. Not the portals' headwalls, the lights or the lid, which face the outside or glow.
-INSIDE_MESHES = re.compile(rf"^(1ROAD|1GRAVEL)_{mesh.SHADED_PREFIX}\d+$|^1ROAD_TK\d+[LR]$|^TUNNEL_\d+(_U)?(_\d+)?$")
+INSIDE_MESHES = re.compile(rf"^(1ROAD|1GRAVEL|1DIRT)_{mesh.SHADED_PREFIX}\d+$|^1ROAD_TK\d+[LR]$|^TUNNEL_\d+(_U)?(_\d+)?$")
 REASONS = {"short": f"it's shorter than {MIN_LENGTH_M:g} m",
            "ends": f"it's within {END_CLEAR_M:g} m of an end of the route, where the gates stand",
            "mouth": f"a side road, roundabout or slip ramp meets the route within {MOUTH_CLEAR_M:g} m of it"}

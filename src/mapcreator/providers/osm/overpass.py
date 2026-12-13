@@ -17,8 +17,9 @@ import httpx
 from mapcreator.config import Settings
 from mapcreator.providers import cache as cache_io
 
-# Classes a car may be routed along. `service` and `track` are left out so a route
-# between sparse waypoints doesn't wander through car parks or forestry tracks.
+# Classes a car may be routed along. `service` and `track` are left out so a route between sparse waypoints doesn't
+# wander through car parks or forestry tracks: the tracks and public service roads a route may use come from the
+# service query (`route_way`), and cost five times as much (`graph.TRACK_FACTOR`).
 DRIVABLE = (
     "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|road|"
     "motorway_link|trunk_link|primary_link|secondary_link|tertiary_link"
@@ -31,10 +32,24 @@ RAILWAYS = "rail|light_rail|narrow_gauge|disused|abandoned"
 PATHS = "footway|cycleway|path|pedestrian|steps|bridleway"
 RAILWAYS_FILTER = f'way["railway"~"^({RAILWAYS})$"]'
 PATHS_FILTER = f'way["highway"~"^({PATHS})$"]'
-# Service roads (driveways among them) and tracks: never routed on, never given a stub or taken for a crossing. They
-# are kept only so roadside furniture, guard rails and trees stay out of their mouths where they meet the route.
+# Service roads (driveways among them) and tracks: never given a stub or taken for a crossing. They're kept so
+# roadside furniture, guard rails and trees stay out of their mouths where they meet the route, and a route may use
+# the tracks and the public service roads among them (`route_way`).
 SERVICE = "service|track"
 SERVICE_FILTER = f'way["highway"~"^({SERVICE})$"]'
+
+
+def public_service(tags: dict) -> bool:
+    """A public service road: `highway=service` with no `service=*` subtype, so not a driveway, a car park's aisle, an
+    alley, a drive-through or an emergency access. A route may use one (the maintainer's decision of 11 Dec 2026),
+    under the same access rules as a track (`graph.refusal`)."""
+    return tags.get("highway") == "service" and not str(tags.get("service") or "").strip()
+
+
+def route_way(tags: dict) -> bool:
+    """Whether a service query's way is one a route may be found on, as well as the roads: a track, or a public service
+    road (`public_service`). Its access and grade still decide whether a route may use it (`graph.refusal`)."""
+    return tags.get("highway") == "track" or public_service(tags)
 
 
 def _box(south: float, west: float, north: float, east: float) -> str:
