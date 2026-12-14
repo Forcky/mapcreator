@@ -50,6 +50,16 @@ into it, so it keeps off the roads at the route's level (the stubs, rings, ramps
 route's bridges): its face moves out along the bridge, and a road there passes under its open span. A deck can't
 end on one, so if the face would have to reach the bridge's end, it's left out (`no_room`). Its walls keep off the
 other bridges' approaches, which run at its own level beside it: its wing walls stop short of the bridge's end.
+Its piers keep off the other roads its way passes over too (14 Dec 2026), which the route's build doesn't draw (the
+route's other carriageway, a ramp beside it: `roads_under`, from the route stage, `_roads_under`).
+
+**A ramp merging beside a road under the route's bridge** (14 Dec 2026; before, only the major road was drawn, the two
+running too close for both): a link road under the bridge that runs within a verge of a road of higher class there,
+and whose line runs onto that road's further along, is planned as a slip ramp on it (`_merges`, with `core.ramps`'
+plan and meshes): the road widened over the taper as one surface, the gore painted, the nose of mown grass, the ramp's
+own ribbon from the nose out to where it would have been drawn alone. The major road is drawn on over the ramp's mouth
+with rows a metre apart, its verge and skirt cut across the mouth and its edge line broken over the taper. Where that
+can't be built (the major road not drawn whole, as beside an embankment), the ramp is drawn as before: left out.
 """
 
 from __future__ import annotations
