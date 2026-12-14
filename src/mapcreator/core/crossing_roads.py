@@ -1211,10 +1211,18 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
                 m_meshes, sb, sb_cut, m_patches, m_edges, (side, lo, hi, br0, br1), m_interior, _ = got
                 if hold is not None:
                     hold(sb)
-                taken_by = shapely.union_all([shapely.Polygon(q).buffer(0) for q in m_patches]
-                                             + [shapely.Polygon(mesh._outline(sb)[0]).buffer(0)])
+                parts = [("throat", m_patches[0]), ("taper's verge", m_patches[1]), ("nose island", m_patches[2])] \
+                    + [("ramp's ribbon", mesh._outline(sb)[0])]
+                taken_by = shapely.union_all([shapely.Polygon(q).buffer(0) for _, q in parts])
                 if taken_by.intersection(obstacles).area > 0.05:
-                    unmerge([m], "its mouth would overlap the ground the route or another road takes")
+                    where = []
+                    for what, q in parts:
+                        hit = shapely.Polygon(q).buffer(0).intersection(obstacles)
+                        if hit.area > 0.05:
+                            x, y = hit.centroid.coords[0]
+                            where.append(f"its {what} by {hit.area:.1f} m² about ({x:.1f}, {y:.1f})")
+                    unmerge([m], "its mouth would overlap the ground the route or another road takes: "
+                            + "; ".join(where))
                     continue
                 built_merges.append((m, m_meshes, sb, sb_cut, m_patches, m_edges, m_interior, taken_by))
                 own_cut[side][lo:hi] = True
