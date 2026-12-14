@@ -1,16 +1,21 @@
-"""Mirror Tasmania's speed limits on State roads into one local file for the build worker
-(`providers/tas_list/speed_limits.py`).
+"""Mirror a state's speed zones into one local file for the build worker: Tasmania's on State roads
+(`providers/tas_list/speed_limits.py`) or Victoria's on every road (`providers/vic/speed_zones.py`).
 
     python scripts/mirror_speed_limits.py D:/mirror/speed_limits.sqlite
+    python scripts/mirror_speed_limits.py --state vic D:/mirror/vic_speed_zones.sqlite
 
-Then point the worker at it (`speed_limits` in config.local.toml, or `MAPCREATOR_SPEED_LIMITS`). Run it from a host
-that may reach data.stategrowth.tas.gov.au, not from the worker: the worker reads the file and needs no egress for it.
-Monthly is plenty (the layer's latest LAST_UPDATED was 7 Jul 2026 when this was written).
+Then point the worker at it (`speed_limits` or `vic_speed_limits` in config.local.toml, or
+`MAPCREATOR_SPEED_LIMITS` / `MAPCREATOR_VIC_SPEED_LIMITS`). Run it from a host that may reach the source, not from
+the worker: the worker reads the file and needs no egress for it. Monthly is plenty.
 
-It reads layer 1 of https://data.stategrowth.tas.gov.au/ags/rest/services/PUBLIC/SPEEDLIMITS/FeatureServer, every
-zone (about 1,800 polylines, 4,000 km of carriageway), 2,000 a page, in EPSG:28355: "Speed Limits (on State Highways
-and Subsidiary Roads)", © State of Tasmania (Building Tasmania, formerly the Department of State Growth), licensed
-CC BY 3.0 AU per theLIST's metadata record for it. The file is about 3 MB.
+- **tas** (the default) reads layer 1 of https://data.stategrowth.tas.gov.au/ags/rest/services/PUBLIC/SPEEDLIMITS/
+  FeatureServer, every zone (about 1,800 polylines, 4,000 km of carriageway), 2,000 a page, in EPSG:28355: "Speed
+  Limits (on State Highways and Subsidiary Roads)", © State of Tasmania (Building Tasmania, formerly the Department
+  of State Growth), licensed CC BY 3.0 AU per theLIST's metadata record for it. The file is about 3 MB.
+- **vic** reads the Department of Transport and Planning's `speed_zones_v2` FeatureServer on services-ap1.arcgis.com
+  (the same zones as its monthly "Speed Zones" GeoJSON on opendata.transport.vic.gov.au), every feature (about
+  472,000), 2,000 a page, in longitude and latitude, keeping the normal-operation zones and joining each road's two
+  directions: © State of Victoria, licensed CC BY 4.0 per the portal's record. About 240 requests.
 
 The file is written beside the target as `.part` and moved into place when complete, so a build never reads half of
 one. A fetch that fails leaves the old file as it was.
@@ -23,21 +28,32 @@ import datetime as dt
 import sys
 from pathlib import Path
 
-from mapcreator.providers.tas_list import speed_limits as sl
-
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("out", type=Path, help="the mirror file to write (SQLite)")
+    ap.add_argument("--state", choices=("tas", "vic"), default="tas", help="whose speed zones (default tas)")
     args = ap.parse_args(argv)
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-    zones, modified = sl.fetch()
+    if args.state == "vic":
+        from mapcreator.providers.vic import speed_zones as vsz
+
+        zones = vsz.fetch(progress=lambda n: print(f"  {n} features read", flush=True) if n % 50000 < vsz.PAGE
+                          else None)
+        modified = vsz.modified()
+        write = vsz.write_mirror
+        what = "Victoria's speed zones"
+    else:
+        from mapcreator.providers.tas_list import speed_limits as sl
+
+        zones, modified = sl.fetch()
+        write = sl.write_mirror
+        what = "State roads' speed limits"
     if not zones:
         print("no zones returned; the old file is left as it was", file=sys.stderr)
         return 1
-    km = sum(z.line.length for z in zones) / 1000
-    print(f"State roads' speed limits: {len(zones)} zones, {km:.0f} km (last updated {modified})", flush=True)
-    sl.write_mirror(args.out, zones, {"url": sl.LAYER, "licence": sl.LICENCE, "fetched": now, "modified": modified})
+    print(f"{what}: {len(zones)} zones" + (f" (last updated {modified})" if modified else ""), flush=True)
+    write(args.out, zones, {"fetched": now, "modified": modified})
     print(f"wrote {args.out} ({args.out.stat().st_size / 1e6:.1f} MB)")
     return 0
 

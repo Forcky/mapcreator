@@ -11,7 +11,8 @@ Regions are checked in order, best data first:
   ESA WorldCover trees typed by NSW's State Vegetation Type Map in NSW and NVIS 7.0's
   vegetation subgroups elsewhere when their mirrors are configured, ground classes for the grass
   from NVIS, ABARES' land use and WorldCover when the NVIS mirror is (`core.landcover`), with
-  NSW's SVTM and Victoria's EVCs ahead of NVIS in their states when those are mirrored, and OSM
+  NSW's SVTM and Victoria's EVCs ahead of NVIS in their states when those are mirrored, Victoria's
+  speed zones for the speed signs where mirrored (`providers.vic.speed_zones`), and OSM
   building footprints and power lines when a local OSM index is configured (none without one), and
   Victoria's and Queensland's land parcels for the footpaths' back edges (`providers.parcels`).
   That region works in the MGA zone of the
@@ -69,7 +70,7 @@ class Region:
     # bays, yellow lines and parking signs along its kerbs, and its driveways (`core.parking`). The callable returns
     # None without a mirror, or with one that has none.
     kerb_use: Callable[[list, Settings], object] | None = None
-    # A government's speed zones for a list of bboxes (`providers.tas_list.speed_limits.SpeedZones`), or None: on the
+    # A government's speed zones for a list of bboxes (`providers.speed_zones.SpeedZones`), or None: on the
     # roads they cover they set the speed signs and the CAMs' limit (`core.speed_zones`), never the road. The callable
     # returns None without a mirror; `speed_limits_attribution` is credited where a zone was used.
     speed_limits: Callable[[list, Settings], object] | None = None
@@ -277,6 +278,37 @@ def _tas_speed_limits(boxes, settings: Settings):
                else sl.read(settings.speed_limits, box))
         out = out.merged(got)
     return out
+
+
+def _vic_speed_limits(epsg: int) -> Callable[[list, Settings], object]:
+    """Victoria's speed zones in the boxes (in `epsg`), from the mirror `vic_speed_limits` names (or, in development,
+    `live` from DTP's layer). Outside Victoria they're empty; in it, None where the mirror isn't set."""
+
+    def zones(boxes, settings: Settings):
+        from mapcreator.providers.speed_zones import SpeedZones
+
+        centres = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for b in boxes]
+        if not boxes or not _may_be_in(centres, epsg, "VICTORIA"):
+            return SpeedZones()
+        source = getattr(settings, "vic_speed_limits", "")
+        if not source:
+            return None
+        from mapcreator.providers.vic import speed_zones as vsz
+
+        out = SpeedZones()
+        for box in boxes:
+            got = (vsz.live(box, epsg, settings.cache_dir, settings.user_agent) if source == "live"
+                   else vsz.read(source, box, epsg))
+            out = out.merged(got)
+        return out
+
+    return zones
+
+
+def _vic_speed_limits_attribution() -> Attribution:
+    from mapcreator.providers.vic.speed_zones import ATTRIBUTION
+
+    return ATTRIBUTION
 
 
 def _tas_structures(boxes, settings: Settings):
@@ -695,6 +727,9 @@ def australia(zone: int) -> Region:
                   # Brisbane City Council's parking lines (`providers.councils.parking_lines`), in MGA zone 56, and
                   # the City of Melbourne's parking bays (`providers.councils.melbourne_bays`), in zone 55.
                   kerb_use={56: _brisbane_kerb_use, 55: _melbourne_kerb_use}.get(zone),
+                  # Victoria's speed zones (`providers.vic.speed_zones`); Victoria lies in MGA zones 54 and 55.
+                  speed_limits=_vic_speed_limits(epsg) if zone in (54, 55) else None,
+                  speed_limits_attribution=_vic_speed_limits_attribution() if zone in (54, 55) else None,
                   # The City of Melbourne's street trees (`providers.councils.street_trees`), in MGA zone 55.
                   street_trees=_council_street_trees(epsg) if zone == 55 else None)
 

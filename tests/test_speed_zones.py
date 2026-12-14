@@ -233,7 +233,7 @@ RUNS = [{"tags": {"highway": "secondary", "ref": "C324", "maxspeed": "100"}}]
 
 
 def test_a_region_without_speed_zones_keeps_osm_and_writes_no_summary(tmp_path):
-    fwd, back, summary, credit = mesh_stage.speed_limits(australia(55), settings(tmp_path), centreline(), RUNS)
+    fwd, back, summary, credit = mesh_stage.speed_limits(australia(56), settings(tmp_path), centreline(), RUNS)
     assert (fwd == 100).all() and (back == 100).all() and summary is None and credit is None
 
 
@@ -287,3 +287,17 @@ def test_a_longer_gap_between_like_zones_closes_only_where_the_road_stays_near_t
     detour[400:700, 1] = 200.0  # a detour off the State road and back: its own road, not the zone's
     away = speed_zones.project(s, detour, h, zones)
     assert not away.covered[450:650].any() and away.covered[:390].all()
+
+
+def test_a_sliver_of_another_limit_inside_a_covered_stretch_takes_its_neighbours():
+    # 60 along the road 2 m off it, with a side street's 50 nearer for 9 m at 500 m, and 50 from 700 m whose two directions' ends
+    # are 2 m apart: no 9 m zone, and the change at 700 m is one change, not two signs a couple of metres apart.
+    s, xy, h = straight()
+    zones = [zone(0, 702, y=2.0, i=1), zone(495, 504, forward=50, backward=50, i=2),
+             zone(700, 1000, forward=50, backward=None, i=4), zone(1000, 702, forward=50, backward=None, i=5, y=0.5)]
+    p = speed_zones.project(s, xy, h, zones)
+    assert (p.forward[1:700] == 60).all() and (p.backward[1:701] == 60).all()
+    assert (p.forward[702:999] == 50).all() and (p.backward[703:999] == 50).all()
+    f_changes = np.flatnonzero(np.diff(p.forward[10:990])) + 10
+    b_changes = np.flatnonzero(np.diff(p.backward[10:990])) + 10
+    assert len(f_changes) == 1 and len(b_changes) == 1 and abs(int(f_changes[0]) - int(b_changes[0])) <= 2

@@ -10,10 +10,13 @@ and the limit a bend's curve alignment markers are judged against (`core.furnitu
 BEARING_DEG of the route's, either way along it, and that the station isn't past either end of: a road crossing the
 route, or one meeting it at a junction, never matches. A zone that gives a limit each way (`forward` along the way
 its line is drawn, `backward` against it) gives the route's forward traffic the one for the way it travels along the
-line, and its reverse traffic the other; a zone giving only one (a carriageway of a divided road) gives that one both
-ways. Matched stretches shorter than
-MIN_STRETCH_M are dropped (a few metres of a State road alongside a junction), and gaps up to GAP_M between two matched
-stretches are closed, each half from its own side (a zone line broken at an intersection); between two with the same
+line, and its reverse traffic the other. A zone giving only one (a carriageway of a divided road, or one direction of
+a road published as a zone per direction, as Victoria's are) gives that one; the other direction takes the nearest
+one-way zone that gives it (the road's other direction, drawn as a line of its own), or failing that the same one. Matched stretches shorter than
+MIN_STRETCH_M are dropped (a few metres of a State road alongside a junction), and so is a run of one pair of limits
+that short inside a matched stretch (a side street's zone caught at a junction, or two directions' zone ends a metre
+apart): it takes its neighbours' limits, so no pair of signs stands back to back. Gaps up to GAP_M between two
+matched stretches are closed, each half from its own side (a zone line broken at an intersection); between two with the same
 limits, gaps up to GAP_SAME_M that keep within DRIFT_M of those zones' lines (where the zone's line, drawn more
 coarsely, strays from OSM's in a run of tight bends, or a realignment moved the road: eight such on the Lyell Highway,
 40-350 m). The zones' own positions
@@ -106,17 +109,26 @@ def project(s, xy, heading, zones) -> Projected:
         inside = (at > END_M) & (at < ln - END_M)
         ok = (np.abs(cos) >= np.cos(np.radians(BEARING_DEG))) & (norm > 0) & inside
         order = np.lexsort((dist, pi))  # by station, nearest first
-        best = {}
+        best: dict[int, list] = {}  # station: [nearest zone, its limit forward, backward; the other way's one-way zone]
         for k in order:
-            if ok[k] and pi[k] not in best:
-                best[pi[k]] = k
-        for i, k in best.items():
+            if not ok[k]:
+                continue
             z = zones[zi[k]]
             along = cos[k] > 0  # the route's forward traffic travels the way the zone's line is drawn
-            one = z.forward if z.forward is not None else z.backward
-            other = z.backward if z.backward is not None else z.forward
-            f, r = (one, other) if along else (other, one)
-            fwd[i], back[i], which[i] = float(f), float(r), zi[k]
+            f, r = (z.forward, z.backward) if along else (z.backward, z.forward)
+            got = best.get(pi[k])
+            if got is None:
+                best[pi[k]] = [zi[k], f, r]
+            elif z.forward is None or z.backward is None:
+                # A one-way zone for the direction the nearest one-way zone left open: the road's other direction.
+                if got[1] is None and f is not None:
+                    got[1] = f
+                elif got[2] is None and r is not None:
+                    got[2] = r
+        for i, (zk, f, r) in best.items():
+            f = f if f is not None else r
+            r = r if r is not None else f
+            fwd[i], back[i], which[i] = float(f), float(r), zk
     _clean(s, xy, lines, fwd, back, which)
     return Projected(fwd, back, which)
 
@@ -142,6 +154,37 @@ def _clean(s, xy, lines, fwd, back, which) -> None:
         for i in range(i0, i1 + 1):
             j = i0 - 1 if s[i] <= mid else i1 + 1
             fwd[i], back[i], which[i] = fwd[j], back[j], which[j]
+    _slivers(s, fwd, back, which)
+
+
+def _slivers(s, fwd, back, which) -> None:
+    """Inside a covered stretch, a run of one pair of limits shorter than MIN_STRETCH_M takes its neighbours' limits:
+    their own where they agree (or it has only one), else each half its own side's. These are a side street's zone
+    or a junction's caught for a few metres, or two directions' zone ends a metre or two apart, and would each stand
+    a pair of signs back to back. Shortest first, until none is left. In place."""
+    for c0, c1 in _runs(which >= 0):
+        while True:
+            key = np.stack([fwd[c0:c1 + 1], back[c0:c1 + 1]], axis=1)
+            cuts = np.flatnonzero((key[1:] != key[:-1]).any(axis=1)) + 1
+            if not len(cuts):
+                break
+            starts = np.concatenate([[0], cuts]) + c0
+            ends = np.concatenate([cuts, [c1 - c0 + 1]]) + c0 - 1
+            lengths = s[ends] - s[starts]
+            k = int(np.argmin(lengths))
+            if lengths[k] >= MIN_STRETCH_M:
+                break
+            i0, i1 = starts[k], ends[k]
+            a = i0 - 1 if k > 0 else None
+            b = i1 + 1 if k < len(starts) - 1 else None
+            if a is None or b is None or (fwd[a] == fwd[b] and back[a] == back[b]):
+                j = a if b is None else b
+                fwd[i0:i1 + 1], back[i0:i1 + 1], which[i0:i1 + 1] = fwd[j], back[j], which[j]
+                continue
+            mid = (s[a] + s[b]) / 2
+            for i in range(i0, i1 + 1):
+                j = a if s[i] <= mid else b
+                fwd[i], back[i], which[i] = fwd[j], back[j], which[j]
 
 
 def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
