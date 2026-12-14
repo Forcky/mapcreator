@@ -745,7 +745,7 @@ Coordinates are in the region's metric CRS (`crs`), as `route.npz`'s are, rounde
 
 ### Driveways' mouths (`core/junctions.py`, `find_driveways`)
 
-Driveways, other service roads, tracks and private roads get no stub and no closure (the maintainer's answer to the junctions research's Q5, 10 Nov 2026), but their mouths are kept clear, so a guard rail ends either side of a real driveway and no guide post stands in one. They're found by the route stage and written to `01_route/driveways.json` (below), apart from `junctions.json`: nothing that reads junctions (stubs, closures, timing gates, validation's junction checks) ever sees one. A job with `"junctions": "none"` doesn't look for them either.
+Driveways, other service roads, tracks and private roads get no stub (the maintainer's answer to the junctions research's Q5, 10 Nov 2026), and only tracks get a closure (below), but their mouths are kept clear, so a guard rail ends either side of a real driveway and no guide post stands in one. They're found by the route stage and written to `01_route/driveways.json` (below), apart from `junctions.json`: nothing that reads junctions (stubs, closures, timing gates, validation's junction checks) ever sees one. A job with `"junctions": "none"` doesn't look for them either.
 
 - **Where they come from:** the OSM index keeps service roads and tracks as a kind of their own since layout 4 (`index.service_ways`; Overpass's `overpass.SERVICE_FILTER` in development, narrowed to what the index keeps). They're never routed on: the route is found on the roads alone, as before, and the driveways on a network of their own (the route's ways, the private roads touching them, and the service roads and tracks).
 - **Which ways count**, at each of the route's nodes but its first and last (`driveway_kind`): `highway=service` with `service=driveway` (`driveway`), any other `highway=service` (`service`: lay-bys, car park entrances, yards), `highway=track` (`track`, private or not), and a way of a class the router uses that's private (`private_road`: the most specific of `motor_vehicle`, `vehicle` and `access` is `private` or `no`; `junctions.json` lists it as `skipped`, `private`). Not one drawn as an area (`area=yes`). One with a `bridge`, `tunnel` or `layer` other than 0 in its first 30 m, or that meets another part of the route within 15 m, is skipped, as a side road is.
@@ -756,6 +756,15 @@ Driveways, other service roads, tracks and private roads get no stub and no clos
 - **What doesn't change:** the road, its edge lines, the ground, the timing gates, the AI line, the grid and the run-off. A driveway mouth is no reason to move a gate: nothing stands in the way of one.
 - **Validation** doesn't check them, as it checks junctions: it warns when they weren't looked for (an index built before layout 4, or Overpass not answering), and the build goes on without them.
 - **Summaries:** the route stage's `driveways` counts them by kind; the mesh stage's `driveways` has `found`, `rail_m_removed` per side and `rail_gaps` (how many a rail used to run across); the scenery stage's `driveways` has `found` and `trees` taken out. Posts moved out of their mouths are counted with the side roads' in the furniture's `side_road_mouths`.
+
+### Tape across side tracks (`stub_closures.place_tracks`)
+
+A stage closes the forestry and farm tracks leaving it, not only its side roads (the forestry tracks research's phase 3, Q10: tape across side-track mouths first). Each track in `driveways.json` (`kind` `track`, any access) gets the closure kit's **limited** level ("Closures on the stubs" above): course tape across its mouth and a ROAD CLOSED sign behind it, standing on the ground as built.
+
+- **Where:** across the track's mapped line, measured from the road's edge as on a stub: the tape 4 m in, the sign at 12 m (or as far in as the track's mapped 30 m leg allows). On a skewed track the whole closure moves in until the tape keeps 3.5 m from the road's edge, as a side road's does. Each line spans the track's width (`width_m`) and a metre either side.
+- **Not on** driveways, other service roads or private roads (houses and yards stay open ground, Q5), a track off the route's own bridges or tunnels, or a track too short for its tape (`left_out`: `too_short`).
+- **Collision:** none. The tape and the sign are passable, as on a side road.
+- Meshes `TRACKTAPE_<k>` (not `CLOSURE_`, which the validator checks stand on a stub), on the closures' materials and atlas. `04_mesh/track_closures.json` lists each: `driveway` (its id in `driveways.json`), `name`, `at_m`, `side`, `level`, `origin_m` and `elements` (`d_m`, `width_m`, `cut_by_road`), or `left_out`.
 
 ### `01_route/driveways.json`
 

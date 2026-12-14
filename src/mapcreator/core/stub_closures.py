@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -527,3 +528,96 @@ def areas(stubs: list[dict], margin: float = 10.0) -> list[tuple[float, float, f
         out.append((float(xy[:, 0].min() - margin), float(xy[:, 1].min() - margin),
                     float(xy[:, 0].max() + margin), float(xy[:, 1].max() + margin)))
     return out
+
+
+# -- side tracks (forestry tracks phase 3) -----------------------------------------------------------------------
+
+TRACK_KINDS = ("track",)  # driveways.json kinds closed with tape and a sign; never a house's driveway or yard
+TRACK_PREFIX = "TRACKTAPE"  # not CLOSURE_: the validator checks those stand on a stub
+
+
+def _line_pose(line: np.ndarray, top: TopSurface, fallback_h: float):
+    """`stubs.pose` for a way that has no stub: its mapped line from the route (easting, northing, the built ground's
+    height there, heading along it) at any distance along it, held straight past its ends."""
+    seg = np.diff(line, axis=0)
+    lens = np.hypot(seg[:, 0], seg[:, 1])
+    keep = lens > 1e-6
+    seg, lens = seg[keep], lens[keep]
+    pts = np.vstack([line[:1], line[1:][keep]])
+    cum = np.concatenate([[0.0], np.cumsum(lens)])
+
+    def pose(d: float):
+        k = int(np.clip(np.searchsorted(cum, d, side="right") - 1, 0, len(seg) - 1))
+        u = seg[k] / lens[k]
+        p = pts[k] + u * (d - cum[k])
+        h = float(top(p[0], p[1]))
+        return float(p[0]), float(p[1]), h if np.isfinite(h) else fallback_h, math.atan2(u[1], u[0])
+
+    return pose, float(cum[-1])
+
+
+def place_tracks(driveways: list[dict], c, section, frame: LocalFrame, top: TopSurface, *,
+                 skip: Callable[[dict], bool] | None = None) -> Placement:
+    """Tape and a ROAD CLOSED sign across each side track's mouth (driveways.json, kind `track`): the closure kit's
+    limited level, as a stage closes the forestry tracks off it (the forestry tracks research's phase 3, Q10). A track
+    has no stub, so the kit stands across its mapped line and width on the ground as built, its tape TAPE_CLEAR_M
+    from the road's edge as a side road's is. `skip(record)` leaves one out (a track off a bridge, say)."""
+    tree = cKDTree(np.asarray(c["xy"], float))
+    z = np.asarray(c["z"], float)
+    closure_meshes, records = [], []
+    for k, rec in enumerate(sorted(driveways, key=lambda r: (r["at_m"], r["id"]))):
+        if rec.get("kind") not in TRACK_KINDS or (skip is not None and skip(rec)):
+            continue
+        line = np.asarray(rec["line"], float)
+        if len(line) < 2:
+            continue
+        half = float(rec.get("width_m") or 3.5) / 2
+        along, length = _line_pose(line, top, float(z[int(tree.query(line[0])[1])]))
+        outline = shapely.LineString(line).buffer(half, cap_style="flat")
+        road = _road_near(c, section, line[0], tree)
+        # Distances run from the road's edge, as on a stub: the line starts on the route's centreline.
+        on_road = shapely.LineString(line).intersection(road)
+        edge = max((float(g.length) for g in shapely.get_parts(on_road)
+                    if g.distance(shapely.Point(line[0])) < 0.05), default=0.0)
+        length -= edge
+
+        def pose(d, along=along, edge=edge):
+            return along(edge + d)
+
+        st = _Stub({"length_m": length}, outline, road, pose, half)
+        origin = st.origin()
+        lines = closures.layout("limited", length=length - origin)
+        if "tape" not in lines:
+            records.append({"driveway": rec["id"], "name": rec.get("name"), "at_m": rec["at_m"],
+                            "side": rec.get("side"), "left_out": "too_short"})
+            continue
+        spans = {name: st.span(origin + zz) for name, zz in lines.items()}
+
+        def centre_of(zz, st=st, spans=spans, lines=lines, origin=origin):
+            name = min(lines, key=lambda nm: abs(lines[nm] - zz))
+            lo, hi, _ = spans[name]
+            p, nl, hd = st.frame_at(origin + zz)
+            q = p + nl * (lo + hi) / 2
+            h = float(top(q[0], q[1]))
+            return float(q[0]), float(q[1]), h if np.isfinite(h) else float(st.pose(origin + zz)[2]), hd
+
+        def width(zz, spans=spans, lines=lines):
+            name = min(lines, key=lambda nm: abs(lines[nm] - zz))
+            lo, hi, _ = spans[name]
+            return hi - lo
+
+        kit = closures.closure("limited", width, length=length - origin, ground=_ground_fn(lines, centre_of, top),
+                               seed=seed_for(rec))
+        placed = closures.place(kit, centre_of, frame, index=k)
+        closure_meshes += placed.meshes + placed.colliders
+        records.append({"driveway": rec["id"], "name": rec.get("name"), "at_m": rec["at_m"], "side": rec.get("side"),
+                        "level": "limited", "origin_m": round(origin, 1),
+                        "elements": {name: {"d_m": round(origin + zz, 1),
+                                            "width_m": round(spans[name][1] - spans[name][0], 2),
+                                            "cut_by_road": not spans[name][2]} for name, zz in lines.items()}})
+    meshes = closures.merge(closure_meshes, prefix=TRACK_PREFIX) if closure_meshes else []
+    placed_n = sum("left_out" not in r for r in records)
+    stats = {"tracks": placed_n, "left_out": len(records) - placed_n,
+             "vertices": int(sum(len(m.positions) for m in meshes if m.renderable))}
+    return Placement(meshes, dict(closures.materials()) if meshes else {},
+                     {closures.TEXTURE: closures.atlas().image} if meshes else {}, records, stats)

@@ -55,6 +55,7 @@ STAGE = "04_mesh"
 TERRAIN_CORRIDOR_M = reach.TERRAIN_M
 # The closures on the side roads' stubs, one record each (`core.stub_closures`; the format is in docs/ac-format.md).
 CLOSURES = "closures.json"
+TRACK_CLOSURES = "track_closures.json"
 # The stubs as built: the section stage's plan less any left out here for failing the checks on the built meshes
 # (`stubs.faults`), which join its `skipped` (`built_stubs`). The track and validate stages read this one.
 STUBS = "stubs.json"
@@ -919,6 +920,24 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             image.save(textures[name])
         work.write_json(STAGE, CLOSURES, {"version": 1, "closures": closed.records})
         junction_stats["closures"] = closed.stats
+    # Tape and a sign across each side track's mouth (`stub_closures.place_tracks`): a stage closes them off too.
+    (out / TRACK_CLOSURES).unlink(missing_ok=True)
+    side_tracks = [d for d in route_stage.driveways(work, job) if d.get("kind") in stub_closures.TRACK_KINDS]
+    taped = None
+    if side_tracks:
+        top = stub_closures.TopSurface(meshes, frame, stub_closures.areas([{"outline": d["line"]} for d in side_tracks],
+                                                                           margin=15.0))
+        on_bridge = np.zeros(len(c["s"]), bool)
+        for key in ("bridge", "tunnel"):  # nothing meets the road at its level there
+            on_bridge |= np.asarray(c[key], bool) if key in c else False
+        taped = stub_closures.place_tracks(side_tracks, c, sec, frame, top,
+                                           skip=lambda d: bool(on_bridge[int(np.argmin(np.abs(c["s"] - d["at_m"])))]))
+        meshes += taped.meshes
+        for name, image in taped.textures.items():
+            textures[name] = str(out / f"{name}.png")
+            image.save(textures[name])
+        work.write_json(STAGE, TRACK_CLOSURES, {"version": 1, "tracks": taped.records})
+        junction_stats = (junction_stats or {}) | {"track_closures": taped.stats}
 
     # The bridges over the route (`core.crossing_roads`), and the roads crossing it as drawn.
     deck_meshes, deck_stats = crossing_roads.decks(crossing, frame, ground_dem.sample)
@@ -1002,6 +1021,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                for name in sorted({m.material for m in park.meshes if m.renderable})},
             # The closures' (closure, closure_retro) and the police cars' (with their own KN5 and night values).
             **(closed.materials if closed is not None else {}),
+            **(taped.materials if taped is not None else {}),
         },
         textures=textures,
     )
