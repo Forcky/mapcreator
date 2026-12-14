@@ -50,6 +50,28 @@ def test_no_stretch_for_a_late_apex_uphill_slowly_or_for_a_moment():
     assert ai_line.exit_stretches(*profile(offsets=brief)) == []
 
 
+def test_an_early_apex_in_a_bend_with_a_shallow_least_radius_is_found():
+    # Like Lyell Highway forward at 38.48 km: a long bend of 72 m dipping to 64 m for a short way, so its tight part (within 10% of
+    # 64 m) is under EXIT_HOLD_M long. The line crosses to the outside half 3 m into it and holds there through the
+    # rest of the bend: early all the same.
+    n = 400
+    s = np.arange(float(n))
+    r = np.interp(s, [0, 100, 160, 180, 200, 300, 360, n], [1000, 150, 64, 64, 72, 72, 1000, 1000])
+    tight = s[r <= ai_line.EXIT_TIGHT * 64.0]
+    assert tight[-1] - tight[0] < ai_line.EXIT_HOLD_M
+    a = np.interp(s, [0, 120, tight[0], tight[0] + 6, 300, 400], [0.0, 1.2, 0.6, -1.4, -1.4, 0.0])
+    assert a[int(tight[0])] > 0 and a[int(tight[0]) + 3] < 0  # inside where the tight part starts, out 3 m on
+    found = ai_line.exit_stretches(s, r, np.ones(n), np.full(n, -0.069), 3.5 - a, 3.5 + a)
+    assert len(found) == 1
+    x = found[0]
+    assert x.left and x.start == tight[0] and x.radius_m == pytest.approx(64.0, abs=0.5)
+    assert x.room == pytest.approx(2.1, abs=0.01) and x.room < NEED
+    # Back inside 20 m after crossing: neither the tight part nor the unbroken hold reaches EXIT_HOLD_M.
+    back = np.interp(s, [0, 120, tight[0], tight[0] + 6, tight[0] + 20, tight[0] + 30, 400],
+                     [0.0, 1.2, 0.6, -1.4, -1.4, 0.8, 0.0])
+    assert ai_line.exit_stretches(s, r, np.ones(n), np.full(n, -0.069), 3.5 - back, 3.5 + back) == []
+
+
 def closing_profile(offsets, n=420):
     """As `profile`, but the bend closes more slowly, from 200 m at 100 m to 70 m at 180 m (its closing part, within
     1.5 x its least radius, from 158 m; its tight part from 176 m), held to 280 m and open by 340 m."""

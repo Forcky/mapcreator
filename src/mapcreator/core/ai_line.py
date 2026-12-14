@@ -408,7 +408,9 @@ def exit_stretches(s: np.ndarray, radius: np.ndarray, turn: np.ndarray, grade: n
     The line apexes early, the road descending over the tight part on average and the AI's corner speed at the least
     radius over racing_line.MARGIN_SLOW_KMH (slower, it keeps close to the line), in either of two ways:
     - it starts the tight part on the inside half, and from where it first reaches the outside half, the tight part
-      runs on for EXIT_HOLD_M or more (Lyell Highway reverse at 27.25 km);
+      runs on for EXIT_HOLD_M or more (Lyell Highway reverse at 27.25 km), or the line holds the outside half
+      unbroken for EXIT_HOLD_M or more before the stretch ends (Lyell Highway forward at 38.48 km: a 34 m tight part in a long
+      63-76 m bend, outside from 3 m into it, and every car ran wide there in game on 15 Dec);
     - it comes off the inside half in the closing part, before the tight part starts, and holds the outside half
       unbroken for EXIT_HOLD_M or more before the stretch ends (61.9 km: inside at 61.89-61.90 km, out from 61.915
       to 61.966 km, with the tight part from 61.93 km).
@@ -437,7 +439,14 @@ def exit_stretches(s: np.ndarray, radius: np.ndarray, turn: np.ndarray, grade: n
         first = t0
         if outward[t0] < 0:  # inside where the tight part starts
             later = np.flatnonzero(outward[t0:t1 + 1] > 0)
-            if not len(later) or s[t1] - s[t0 + later[0]] < EXIT_HOLD_M:
+            if not len(later):
+                continue
+            out_at = t0 + int(later[0])
+            # Held outside unbroken from there to the stretch's end: a bend whose least radius is a shallow dip
+            # has a short tight part, but the slide out of it comes all the same (forward at 38.48 km).
+            back = np.flatnonzero(outward[out_at:end + 1] <= 0)
+            held = out_at + int(back[0]) - 1 if len(back) else end
+            if s[t1] - s[out_at] < EXIT_HOLD_M and s[held] - s[out_at] < EXIT_HOLD_M:
                 continue
         else:  # already outside: off the inside half in the closing part, and held outside since
             closing = np.flatnonzero(r[i0:t0] <= EXIT_OPEN * least) + i0

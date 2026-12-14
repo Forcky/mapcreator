@@ -68,6 +68,12 @@ GRID_ROW_M = 8.0  # between rows, along the road
 GRID_SIDE_M = 2.0  # a pair stands this far either side of the centreline
 GRID_CAR_HALF_M = 1.0  # half a car's width, with a margin: a pair needs GRID_SIDE_M + this on both sides
 GRID_CLEAR_OF_START_M = 8.0  # the last row stays this far from the road's start (its end wall is 1 m in)
+# Every spawn stands this far off the road mesh's vertices, along and across: the mesh has a row every metre along
+# and a vertex on the crown, so a spot on the centreline at a whole metre sat exactly on one. On Lyell Highway
+# forward the pole, so placed on the bridge at 40 m, fell through the deck in 4 starts of 4 (15 Dec 2026), with the
+# collider whole under it; moved 12 cm off the vertex, it held in 2 of 2.
+SPAWN_NUDGE_ALONG_M = 0.13
+SPAWN_NUDGE_ACROSS_M = 0.07
 # A timing gate that would stand in a side road's mouth moves along the road to the nearest place clear of it, this
 # much past the mouth's end (the mouth already has its margin), by at most GATE_SHIFT_MAX_M. A start gate moved back
 # stays this far ahead of the grid's front spot, so the front car starts behind the line.
@@ -257,11 +263,16 @@ def logic_dummies(road: RoadModel, frame: LocalFrame, avoid: list[tuple[float, f
 
 def spawn_spots(road: RoadModel) -> list[tuple[str, float, float]]:
     """Every spawn's (dummy name, distance along the layout, offset from the centreline, + = left): the grid's pit
-    and start spots, then the hot-lap spawn. They keep their usual places whatever the gates do."""
+    and start spots, then the hot-lap spawn, each nudged off the road mesh's vertices (SPAWN_NUDGE_ALONG_M). They keep
+    their usual places whatever the gates do."""
+    spots = [*grid(road), (GATE_FROM_END_M - HOTLAP_BEFORE_GATE_M, 0.0)]
+    # Off the road mesh's vertices (SPAWN_NUDGE_ALONG_M): a centreline spot moves to the left, a pair's spot outward.
+    spots = [(d + SPAWN_NUDGE_ALONG_M, offset + (SPAWN_NUDGE_ACROSS_M if offset >= 0 else -SPAWN_NUDGE_ACROSS_M))
+             for d, offset in spots]
     out = []
-    for k, (d, offset) in enumerate(grid(road)):
+    for k, (d, offset) in enumerate(spots[:-1]):
         out += [(f"AC_PIT_{k}", d, offset), (f"AC_START_{k}", d, offset)]
-    return out + [("AC_HOTLAP_START_0", GATE_FROM_END_M - HOTLAP_BEFORE_GATE_M, 0.0)]
+    return out + [("AC_HOTLAP_START_0", *spots[-1])]
 
 
 def spawn_xy(road: RoadModel) -> np.ndarray:

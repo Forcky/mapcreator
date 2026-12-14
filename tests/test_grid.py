@@ -41,9 +41,18 @@ def test_each_spot_gets_a_pit_and_a_start_at_the_crowned_road_height():
     for k in range(n):
         assert dummies[f"AC_PIT_{k}"].position == dummies[f"AC_START_{k}"].position
     centre, side = dummies["AC_START_0"].position, dummies["AC_START_1"].position
-    assert centre[1] == pytest.approx(100.0 + layout.SPAWN_HEIGHT_M)
-    assert side[1] == pytest.approx(100.0 - 0.03 * 2.0 + layout.SPAWN_HEIGHT_M)  # 2 m down the crown
-    assert side[2] == pytest.approx(-2.0)  # left of an eastbound road is north, which is -z in AC
+    nudge = layout.SPAWN_NUDGE_ACROSS_M
+    assert centre[1] == pytest.approx(100.0 - 0.03 * nudge + layout.SPAWN_HEIGHT_M)  # just off the crown
+    assert side[1] == pytest.approx(100.0 - 0.03 * (2.0 + nudge) + layout.SPAWN_HEIGHT_M)  # 2 m down the crown
+    assert side[2] == pytest.approx(-2.0 - nudge)  # left of an eastbound road is north, which is -z in AC
+
+
+def test_no_spawn_stands_on_a_road_mesh_vertex():
+    # The mesh has a row every metre along and a vertex on the crown: Lyell Highway forward's pole, on that vertex
+    # on a bridge, fell through the deck at every start (15 Dec 2026).
+    for _, d, offset in layout.spawn_spots(straight(3.2)) + layout.spawn_spots(straight(2.5)):
+        assert abs(d - round(d)) >= 0.1
+        assert abs(offset) >= 0.05
 
 
 def test_pitboxes_matches_the_spots():
