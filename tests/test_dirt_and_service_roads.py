@@ -497,7 +497,8 @@ def test_the_router_imports_a_routing_copy_without_driveways_or_4wd_tracks():
     for line in ("osmium tags-filter -R australia-latest.osm.pbf w/highway=service -o svc.osm.pbf",
                  "osmium tags-filter -R svc.osm.pbf w/service -o drop-svc.osm.pbf",
                  "osmium tags-filter -R australia-latest.osm.pbf w/4wd_only=yes -o drop-4wd.osm.pbf",
-                 "osmium removeid australia-latest.osm.pbf -I drop.osm.pbf -o australia-routing.osm.pbf"):
+                 "osmium removeid australia-latest.osm.pbf -I drop.osm.pbf -o routing-gated.osm.pbf",
+                 "osmium apply-changes routing-gated.osm.pbf open-gates.osc -o australia-routing.osm.pbf"):
         assert line in readme
     model = json.loads((GH / "mapcreator_car.json").read_text(encoding="utf-8"))
     assert all("4wd" not in r["if"] for r in model["priority"])  # no encoded value reads it: the extract drops them
