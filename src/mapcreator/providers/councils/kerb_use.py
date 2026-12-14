@@ -91,9 +91,9 @@ class KerbUse:
         return len(self.restrictions)
 
     def attributions(self) -> list[Attribution]:
-        from mapcreator.providers.councils import parking_lines
+        from mapcreator.providers.councils import melbourne_bays, parking_lines
 
-        known = ATTRIBUTIONS | parking_lines.ATTRIBUTIONS
+        known = ATTRIBUTIONS | parking_lines.ATTRIBUTIONS | melbourne_bays.ATTRIBUTIONS
         return [known[s] for s in sorted(self.sources) if s in known]
 
 

@@ -1,6 +1,6 @@
-"""Mirror the councils' kerb lines, Hobart's and Melbourne's street trees, Hobart's kerb use and Brisbane's parking
-lines into one local file for the build worker (`providers/councils/kerb_lines.py`, `street_trees.py`, `kerb_use.py`,
-`parking_lines.py`).
+"""Mirror the councils' kerb lines, Hobart's and Melbourne's street trees, Hobart's kerb use, Brisbane's parking lines
+and Melbourne's parking bays into one local file for the build worker (`providers/councils/kerb_lines.py`,
+`street_trees.py`, `kerb_use.py`, `parking_lines.py`, `melbourne_bays.py`).
 
     python scripts/mirror_kerb_lines.py D:/mirror/kerb_lines.sqlite
 
@@ -29,6 +29,11 @@ It reads:
   (https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets/trees-with-species-and-dimensions-urban-forest/exports/geojson,
   about 34,000 points in one request, WGS84, projected to EPSG:28355; CC BY 4.0) (`providers/councils/street_trees.py`).
   Another host: the mirror job needs it allowed;
+- the City of Melbourne's "On-street Parking Bays", "On-street Parking Bay Sensors" and "Sign plates located in each
+  Parking zone", the portal's JSON exports (https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets/...,
+  about 29,000 bays, 6,300 sensors and 1,800 plates, three requests, WGS84, projected to EPSG:28355; CC BY 4.0), the
+  bays chained into kerb runs and joined to their zones' plates (`providers/councils/melbourne_bays.py`). Another
+  host: the mirror job needs it allowed;
 - Glenorchy City Council's kerbs, https://maps.gcc.tas.gov.au/OpenData/gpkg/kerbs.zip (about 2.7 MB; 3,456 lines,
   EPSG:28355, CC BY 3.0 AU).
 
@@ -45,6 +50,7 @@ from pathlib import Path
 
 from mapcreator.providers.councils import kerb_lines as kl
 from mapcreator.providers.councils import kerb_use as ku
+from mapcreator.providers.councils import melbourne_bays as mb
 from mapcreator.providers.councils import parking_lines as pl
 from mapcreator.providers.councils import street_trees as st
 
@@ -64,6 +70,9 @@ def main(argv=None) -> int:
     print(f"Hobart: {len(kerb_use)} kerb use lines (last edited {kerb_use_modified})", flush=True)
     brisbane, brisbane_modified = pl.brisbane_lines()
     print(f"Brisbane: {len(brisbane)} parking lines (last changed {brisbane_modified})", flush=True)
+    melbourne, melbourne_modified = mb.melbourne()
+    print(f"Melbourne: {sum(n for _, n, _, _ in melbourne[0])} parking bays in {len(melbourne[0])} runs, "
+          f"{len(melbourne[1])} sign plates (last changed {melbourne_modified})", flush=True)
     glenorchy = kl.glenorchy_lines()
     print(f"Glenorchy: {len(glenorchy)} lines", flush=True)
     kl.write_mirror(args.out, {kl.HOBART: hobart, kl.GLENORCHY: glenorchy}, {
@@ -77,8 +86,9 @@ def main(argv=None) -> int:
                              "modified": kerb_use_modified},
         pl.BRISBANE_PARKING_LINES: {"url": pl.EXPORT, "licence": "CC BY 4.0", "fetched": now,
                                     "modified": brisbane_modified},
+        mb.MELBOURNE_BAYS: {"url": mb.BAYS, "licence": "CC BY 4.0", "fetched": now, "modified": melbourne_modified},
     }, trees={st.HOBART_TREES: trees, st.MELBOURNE_TREES: melbourne_trees}, kerb_use={ku.HOBART_KERB_USE: kerb_use},
-        parking_lines={pl.BRISBANE_PARKING_LINES: brisbane})
+        parking_lines={pl.BRISBANE_PARKING_LINES: brisbane}, melbourne_bays={mb.MELBOURNE_BAYS: melbourne})
     print(f"wrote {args.out} ({args.out.stat().st_size / 1e6:.1f} MB)")
     return 0
 

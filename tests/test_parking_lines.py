@@ -94,7 +94,7 @@ def test_only_mga_zone_56_reads_brisbane_and_outside_its_area_nothing(tmp_path):
     base = replace(config.load(), cache_dir=tmp_path, work_dir=tmp_path)
     region = region_for(153.025, -27.47)
     assert region is australia(56) and region.epsg == pl.EPSG
-    assert australia(55).kerb_use is None
+    assert australia(55).kerb_use is not region.kerb_use and australia(54).kerb_use is None  # 55: Melbourne's
     got = region.kerb_use([BOX, BOX], replace(base, kerb_lines=str(path)))
     assert len(got) == 1 and got.sources == {pl.BRISBANE_PARKING_LINES}
     assert not len(region.kerb_use([(300000.0, 6900000.0, 300100.0, 6900100.0)], replace(base, kerb_lines=str(path))))
