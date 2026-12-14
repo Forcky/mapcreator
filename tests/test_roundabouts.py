@@ -436,3 +436,142 @@ def test_a_graphhopper_that_won_t_say_which_detail_it_lacks_is_asked_without_any
     router.preview(pts)
     assert seen == [["roundabout", "street_name", "road_environment", "road_class", "road_access", "track_type",
                      "surface"], None, None]
+
+
+# -- kerbs round a town roundabout ----------------------------------------------------------------------------------
+
+def town_kerbs(c, rings, margin=10.0):
+    """The route's kerbs as the kerb plan leaves them round a ring (`kerbs.plan`): full height both sides, 1.5 m
+    asphalt footpaths, none on the ring's arc and `margin` either side, tapering over KERB_TAPER_M."""
+    from mapcreator.core import kerbs
+
+    s = c["s"]
+    n = len(s)
+    a, b = rings[0]["mouth"]["rows"]
+    arc = (s >= s[a] + 8.0) & (s <= s[b] - 8.0)  # the route's arc: inside the mouth, the flares outside it
+    free = ~kerbs._dilate(arc, s, margin)
+    k = kerbs.ramp_in(free, s, kerbs.KERB_TAPER_M)
+    full = np.full(n, kerbs.PATH_DEFAULT_M)
+    return kerbs.Kerbs({"L": k, "R": k.copy()}, {"L": full, "R": full.copy()}, {"L": full.copy(), "R": full.copy()},
+                       {"L": np.zeros(n, bool), "R": np.zeros(n, bool)})
+
+
+def built_town(radius=30.0):
+    """`built`, with the route kerbed up to the ring (`kerbs`, `roundabouts.kerb_fill`): its kerb pieces, the stubs'
+    and the ring's, and the terrain."""
+    from mapcreator.core import kerbs, pram_ramps
+
+    found, c, sec, p = planned(radius)
+    rings = p["roundabouts"]
+    planned_k = town_kerbs(c, rings)
+    filled = roundabouts.kerb_fill(rings, planned_k, c["s"])
+    plan = stubs.plan(found["junctions"], c, sec, flat, avoid=roundabouts.avoid(rings))["stubs"]
+    kb = pram_ramps.built_kerbs(filled, c["s"], [], rings)
+    for st in plan:
+        a, b = st["mouth"]["rows"]
+        side = "L" if st["side"] == "left" else "R"
+        if min(kb.k[side][a], kb.k[side][b]) >= 0.99:
+            st["kerb"] = True
+    caps = stubs.mainline_caps(plan, c["xy"], c["heading"], extra=roundabouts.centres(rings))
+    rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
+                           sec["slope_left"], sec["slope_right"], flat, skirt_cap_l=caps[0], skirt_cap_r=caps[1],
+                           **kb.ribbon())
+    sb = stubs.build(plan, rb, c["s"], FRAME, flat, skirt=True, main_xy=np.vstack([c["xy"], roundabouts.centres(rings)]),
+                     kerbs=kb) if plan else None
+    ring = roundabouts.build(rings, rb, c["s"], FRAME, flat, skirt=True,
+                             others=np.vstack([c["xy"]] + [stubs._centre(s) for s in plan]), kerbs=kb)
+    cut = {k: ring.cut[k] | (sb.cut[k] if sb else False) for k in "LR"}
+    edge_break = {k: ring.edge_break[k] | (sb.edge_break[k] if sb else False) for k in "LR"}
+    pieces = kerbs.Pieces.empty()
+    s = c["s"]
+    for side in "LR":
+        q = kb.quads(side) & ~cut[side]
+        cols = kerbs.ribbon_columns(rb, side, kb.k[side], np.zeros(len(s)), kb.paved[side])
+        kerbs.add_strip(pieces, cols, q, s, kerbs.windows(s), np.zeros(len(s) - 1, bool))
+    meshes = mesh.ribbon_meshes(rb, s, FRAME, cut=cut, edge_break=edge_break, kerb={k: kb.quads(k) for k in "LR"})
+    meshes += kerbs.meshes(pieces, FRAME) + ring.meshes + (sb.meshes if sb else [])
+    meshes += mesh.terrain_meshes(rb, 300.0, flat, FRAME, extra=roundabouts.footprint(sb, ring, cut))
+    checks = roundabouts.checks(rings, c, sec, FRAME)
+    checks += [(st["junction"], validate.stub_check(st, c["s"], c["xy"], c["heading"], sec["half_left"],
+                                                    sec["half_right"], FRAME)) for st in plan]
+    return found, c, sec, rings, plan, planned_k, filled, kb, ring, meshes, checks
+
+
+def test_a_town_ring_is_kerbed_and_the_route_s_kerb_carried_to_its_mouths_and_along_its_arc():
+    from mapcreator.core import kerbs
+
+    found, c, sec, rings, plan, before, filled, kb, ring, meshes, checks = built_town()
+    (r,) = rings
+    assert r["kerb"] == {"path_m": kerbs.PATH_DEFAULT_M, "paved_m": kerbs.PATH_DEFAULT_M, "concrete": False}
+    assert all(st["kerb"] for st in r["exits"])
+    a, b = r["mouth"]["rows"]
+    # The outer side (left: the island is on the right) is kerbed right along the arc; the island side up to the
+    # mouth's first and last rows, and none inside it as built.
+    assert (filled.k["L"][a - 20:b + 21] == 1.0).all() and (before.k["L"][a:b] == 0).any()
+    assert filled.k["R"][a] == 1.0 and filled.k["R"][b] == 1.0
+    assert (kb.k["R"][a + 1:b] == 0).all() and kb.k["R"][a] == 1.0 and kb.k["R"][b] == 1.0
+    # The road's widths are the plan's: nothing here moves its edge.
+    assert ring.stats["kerbed"] == 1 and ring.stats["kerb_returns"] == 2
+
+
+def test_an_untown_ring_is_left_as_it_was():
+    from mapcreator.core import kerbs
+
+    found, c, sec, p = planned()
+    rings = p["roundabouts"]
+    n = len(c["s"])
+    bare = kerbs.Kerbs({"L": np.zeros(n), "R": np.zeros(n)}, {"L": np.zeros(n), "R": np.zeros(n)},
+                       {"L": np.zeros(n), "R": np.zeros(n)}, {"L": np.zeros(n, bool), "R": np.zeros(n, bool)})
+    assert roundabouts.kerb_fill(rings, bare, c["s"]) is bare and "kerb" not in rings[0]
+    assert roundabouts.kerb_fill(rings, None, c["s"]) is None
+
+
+def test_a_town_ring_s_kerb_footpath_returns_and_exit_are_drawn_joined_with_no_hole():
+    from scipy.spatial import cKDTree
+
+    from mapcreator.core import kerbs
+
+    found, c, sec, rings, plan, before, filled, kb, ring, meshes, checks = built_town()
+    names = {m.name for m in meshes}
+    assert {"KERB_RB0_000", "1ROAD_RB0_KB000", "1FOOTWAY_RB0_000A", "1ROAD_RB0_KP000", "TGSI_RB0_000",
+            "1ROAD_JR0_KB000"} <= names
+    # Every hidden ramp's vertex is another ground mesh's: the ring's kerb meets its road, its footpath and the returns,
+    # and the returns meet the route's kerb.
+    ramps = [m for m in meshes if kerbs.is_ramp(m.name)]
+    others = np.vstack([m.positions for m in meshes if validate.is_ground_mesh(m.name) and not kerbs.is_ramp(m.name)])
+    gap = cKDTree(others).query(np.vstack([m.positions for m in ramps]))[0]
+    assert gap.max() < 1e-3
+    faults = validate.stub_failures(validate.mesh_nodes(meshes), checks)
+    assert faults and all(v == [] for v in faults.values()), faults
+    holes = validate.ground_holes(validate.mesh_nodes(meshes), near_m=40.0)[0]
+    assert not holes.size, holes[:5]
+    # No painted edge line along the ring's kerbed outer edge.
+    road = [m for m in meshes if m.name.startswith("1ROAD_RB0_0")]
+    u = np.concatenate([m.uvs[:, 0] for m in road])
+    assert not np.isclose(u, 0.0, atol=1e-6).any()
+
+
+def test_a_town_ring_s_crossings_get_a_ramp_on_the_route_s_kerb_opposite_each_return():
+    from mapcreator.core import pram_ramps
+
+    found, c, sec, rings, plan, before, filled, kb, ring, meshes, checks = built_town()
+    s = c["s"]
+    st = roundabouts.crossing_stations(rings, s, c["xy"])
+    assert len(st) == 2 and all(side == "L" for side, _ in st)
+    a, b = rings[0]["mouth"]["rows"]
+    assert s[a] - 1.0 <= st[0][1] <= s[a] + 10.0 and s[b] - 10.0 <= st[1][1] <= s[b] + 1.0
+    x = {k: np.zeros(len(s)) for k in "LR"}
+    doc = pram_ramps.plan(s, c["xy"], c["heading"], sec["half_left"], sec["half_right"], kb, x, found=found["junctions"],
+                          stub_plan=plan, rings=rings)
+    got = [r for r in doc["route"] if r["source"] == "roundabout"]
+    assert len(got) == 2 and all(r["side"] == "L" for r in got)
+
+
+def test_trees_keep_off_a_town_ring_s_footpath():
+    found, c, sec, rings, *_ = built_town()
+    r = rings[0]
+    from mapcreator.core import kerbs
+
+    plain = shapely.Polygon(r["outline"]).buffer(1.0)
+    zone = roundabouts.zone(rings, 1.0)
+    assert zone.contains(plain.buffer(kerbs.CHANNEL_M + r["kerb"]["path_m"] - 0.05))

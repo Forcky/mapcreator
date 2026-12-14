@@ -74,7 +74,9 @@ def find(route_xy: np.ndarray, nodes, *, to_lonlat=None) -> dict:
 
 def built_kerbs(kerbs: kc.Kerbs, s: np.ndarray, ramp_plan: list, rings: list) -> kc.Kerbs:
     """The section's kerbs less any along a slip ramp's or a fork's taper, gore and nose, or a roundabout's arc, whose
-    own pieces take the road's edge there (as the mesh stage builds them)."""
+    own pieces take the road's edge there (as the mesh stage builds them). A kerbed ring (`roundabouts.kerb_fill`)
+    takes only its island side's, strictly inside its mouth: its kerb returns round the outer flares from the mouth's
+    first and last rows, and the road's outer side keeps its kerb along the arc."""
     from mapcreator.core import ramps as ramps_core
     from mapcreator.core import roundabouts as rb_core
 
@@ -83,10 +85,19 @@ def built_kerbs(kerbs: kc.Kerbs, s: np.ndarray, ramp_plan: list, rings: list) ->
     if ramp_plan:
         rm = ramps_core.masks(ramp_plan, s)
         blocked = {k: blocked[k] | rm[k] for k in "LR"}
-    if rings:
-        arc = rb_core.cam_mask(rings, s)
+    plain = [r for r in rings or () if not rb_core.kerbed(r)]
+    if plain:
+        arc = rb_core.cam_mask(plain, s)
         blocked = {k: blocked[k] | arc for k in "LR"}
-    return kerbs.without(blocked, s)
+    out = kerbs.without(blocked, s)
+    town = [r for r in rings or () if rb_core.kerbed(r)]
+    if town:
+        k = {side: np.asarray(out.k[side], float).copy() for side in "LR"}
+        for r in town:
+            a, b = (int(v) for v in r["mouth"]["rows"])
+            k["L" if r["island_side"] == "left" else "R"][a + 1:b] = 0.0
+        out = kc.Kerbs(k, out.path, out.paved, out.concrete, out.placed)
+    return out
 
 
 def driveway_crossings(kerbs: kc.Kerbs, found: list, stub_plan: list, driveways: list, s, xy, heading, half_l,
@@ -151,13 +162,14 @@ class _Side:
 
 
 def plan(s, xy, heading, half_l, half_r, kerbs: kc.Kerbs, x: dict, *, found=(), stub_plan=(), sites=(),
-         crossings=()) -> dict:
+         crossings=(), rings=()) -> dict:
     """Where the pram ramps go (module notes): `kerbs` and the crossovers' weights `x` as the mesh stage builds them
     (`built_kerbs`, `driveway_crossings`), `found` the side roads (junctions.json), `stub_plan` their stubs, `sites` the
     signal sites (signals.json) and `crossings` the crossing nodes on the route (`find`). Returns {"version", "route":
     each ramp on the route's kerb by side, centre row and station and the stretch its wings reach, "returns": each kerb
     return's ramp by its junction and flare, its centre's distance along the flare, "skipped": each wanted and left
-    out, and why}."""
+    out, and why}. `rings`: the roundabouts (roundabouts.json's): a kerbed one's crossing of each of the route's legs
+    gets a ramp on the road's outer side, opposite its outer kerb return's (`roundabouts.crossing_stations`)."""
     s, xy, heading = np.asarray(s, float), np.asarray(xy, float), np.asarray(heading, float)
     out = {"version": FORMAT_VERSION, "route": [], "returns": [], "served_by_returns": [], "skipped": []}
     from mapcreator.core import stubs
@@ -230,6 +242,12 @@ def plan(s, xy, heading, half_l, half_r, kerbs: kc.Kerbs, x: dict, *, found=(), 
                 # Between the corner post and the junction; where the mouth leaves no room, beyond the post.
                 add(side, [(corner + toward * half_span, (toward, -toward)),
                            (corner - toward * half_span, (-toward, toward))], "signals", site["id"])
+    # The kerbed roundabouts' crossings of the route's own legs, opposite their kerb returns' ramps.
+    from mapcreator.core import roundabouts as rb_core
+
+    for side, at in rb_core.crossing_stations(list(rings), s, xy):
+        if not sides[side].near(at - 1.0, at + 1.0):
+            add(side, [(at, (1, -1))], "roundabout", None)
     out["route"].sort(key=lambda r: (r["station_m"], r["side"]))
     # A ramp on each kerbed return.
     for st in stub_plan:
