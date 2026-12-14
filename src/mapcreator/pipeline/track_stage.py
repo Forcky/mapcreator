@@ -19,6 +19,7 @@ from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec_core
+from mapcreator.core import gates as gates_core
 from mapcreator.core import tunnels
 from mapcreator.core import (ai_line, closures, furniture, grass, grassfx, junctions, kn5, package, signals, stubs,
                              textures, treefx, validate)
@@ -384,7 +385,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         grass_fx=grass.grass_fx(mat_index, look) if pack else None,
         dirt_colours=(textures.tyre_dirt_colours() if has_gravel
                       else textures.tyre_dirt_colours("dirt_road") if has_dirt else None),
-        water_materials=["water"] if "water" in mat_index else [], water_type=water_type or "LAKE",
+        # The lakes' and the fords' water (`core.gates`) take CSP's water shader.
+        water_materials=[n for n in ("water", gates_core.WATER_MATERIAL) if n in mat_index],
+        water_type=water_type or "LAKE",
         tree_list=tree_list[0] if tree_list else None,
         tree_surfaces=[*ground, "grass"] if "grass" in mat_index else ground,
         retro_materials=retro_materials(scenes, mats),

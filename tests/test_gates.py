@@ -1,0 +1,266 @@
+"""Gates, cattle grids and fords on the route (`core.gates`): kept in the OSM index (layout 6), found on the route,
+drawn open beside the road, and a ford dipped with water in it."""
+
+import json
+import sqlite3
+import xml.etree.ElementTree as ET
+from contextlib import closing
+from dataclasses import replace
+
+import numpy as np
+import pytest
+import shapely
+
+from mapcreator import config
+from mapcreator.core import gates
+from mapcreator.job import Job, Waypoint
+from mapcreator.pipeline import route_stage
+from mapcreator.pipeline.workdir import WorkDir
+from mapcreator.providers.osm import index, overpass, roads
+from tests.test_stub_closures import FRAME, GROUND, HALF, flat_top, road, xy_of
+
+# Near Hobart. Main Road runs east along -42.800 and Forest Track runs on from its east end. On the track: a gate, a
+# cattle grid, a ford and a stop sign; on the road a cattle grid; on a driveway off the road a gate. Node 9 is a gate
+# on no way.
+FIXTURE = """<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="hand-written test fixture">
+  <node id="1" lat="-42.8000000" lon="147.3000000"/>
+  <node id="2" lat="-42.8000000" lon="147.3050000"><tag k="barrier" v="cattle_grid"/></node>
+  <node id="3" lat="-42.8000000" lon="147.3100000"/>
+  <node id="4" lat="-42.8000000" lon="147.3150000"><tag k="barrier" v="gate"/><tag k="access" v="private"/>
+    <tag k="source" v="survey"/></node>
+  <node id="5" lat="-42.8000000" lon="147.3200000"><tag k="ford" v="yes"/></node>
+  <node id="6" lat="-42.8000000" lon="147.3250000"><tag k="highway" v="stop"/></node>
+  <node id="7" lat="-42.8000000" lon="147.3300000"><tag k="barrier" v="cattle_grid"/></node>
+  <node id="8" lat="-42.8000000" lon="147.3400000"/>
+  <node id="9" lat="-42.7900000" lon="147.3100000"><tag k="barrier" v="gate"/></node>
+  <node id="10" lat="-42.7990000" lon="147.3050000"><tag k="barrier" v="gate"/></node>
+  <node id="11" lat="-42.7980000" lon="147.3050000"/>
+  <way id="100">
+    <nd ref="1"/><nd ref="2"/><nd ref="3"/><tag k="highway" v="unclassified"/><tag k="name" v="Main Road"/>
+  </way>
+  <way id="101">
+    <nd ref="3"/><nd ref="4"/><nd ref="5"/><nd ref="6"/><nd ref="7"/><nd ref="8"/><tag k="highway" v="track"/>
+    <tag k="tracktype" v="grade2"/><tag k="name" v="Forest Track"/>
+  </way>
+  <way id="102">
+    <nd ref="2"/><nd ref="10"/><nd ref="11"/><tag k="highway" v="service"/><tag k="service" v="driveway"/>
+  </way>
+</osm>
+"""
+BOX = (147.29, -42.81, 147.35, -42.78)
+
+
+@pytest.fixture(scope="module")
+def gated_index(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("gates")
+    (folder / "gates.osm").write_text(FIXTURE, encoding="utf-8")
+    index.build_index(folder / "gates.osm", folder / "gates.sqlite", reader="xml")
+    return folder / "gates.sqlite"
+
+
+def _settings(tmp_path, osm_index="") -> config.Settings:
+    return replace(config.load(), osm_index=str(osm_index), cache_dir=tmp_path / "cache", work_dir=tmp_path / "out")
+
+
+def _no_overpass(query, settings):
+    raise AssertionError("Overpass must not be asked when an index is configured")
+
+
+def test_kinds():
+    assert gates.kind_of({"barrier": "gate"}) == "gate"
+    assert gates.kind_of({"barrier": "swing_gate"}) == "gate"
+    assert gates.kind_of({"barrier": "cattle_grid"}) == "cattle_grid"
+    assert gates.kind_of({"ford": "stepping_stones"}) == "ford"
+    assert gates.kind_of({"ford": "no"}) is None and gates.kind_of({"barrier": "bollard"}) is None
+    assert gates.kind_of({"barrier": "gate", "ford": "yes"}) == "gate"
+
+
+def test_layout_6_keeps_the_gates_grids_and_fords_on_roads_and_tracks_but_not_a_tracks_signs(gated_index):
+    found = index.road_nodes(gated_index, BOX)
+    nodes = {e["id"]: e["tags"] for e in found["elements"]}
+    # The road's grid, the track's gate (with its access, not its source), ford and grid. Not the track's stop sign, the
+    # driveway's gate or the gate on no way.
+    assert nodes == {2: {"barrier": "cattle_grid"}, 4: {"barrier": "gate", "access": "private"}, 5: {"ford": "yes"},
+                     7: {"barrier": "cattle_grid"}}
+    meta = index.metadata(gated_index)
+    assert meta["schema"] == "6" and meta["road_node_barriers"] == "cattle_grid|gate|lift_gate|swing_gate"
+
+
+def test_a_layout_5_index_has_only_the_roads_nodes(gated_index, tmp_path):
+    old = tmp_path / "layout5.sqlite"
+    old.write_bytes(gated_index.read_bytes())
+    with closing(sqlite3.connect(old)) as con:
+        con.execute("UPDATE meta SET value = '5' WHERE key = 'schema'")
+        con.commit()
+    assert [e["id"] for e in index.road_nodes(old, BOX)["elements"]] == [2]
+
+
+def _overpass_answer(keep) -> dict:
+    root = ET.fromstring(FIXTURE)
+    nodes = {int(n.get("id")): n for n in root.iter("node")}
+    elements, used = [], set()
+    for w in root.iter("way"):
+        tags = {t.get("k"): t.get("v") for t in w.iter("tag")}
+        if keep(tags):
+            refs = [int(nd.get("ref")) for nd in w.iter("nd")]
+            used.update(refs)
+            elements.append({"type": "way", "id": int(w.get("id")), "nodes": refs, "tags": tags})
+    for i in sorted(used):
+        n = nodes[i]
+        e = {"type": "node", "id": i, "lat": float(n.get("lat")), "lon": float(n.get("lon"))}
+        tags = {t.get("k"): t.get("v") for t in n.iter("tag")}
+        if tags:
+            e["tags"] = tags
+        elements.insert(0, e)
+    return {"version": 0.6, "elements": elements}
+
+
+def test_overpass_gives_the_same_nodes_as_the_index(gated_index, tmp_path):
+    def fake(query, settings):
+        if "service|track" in query:
+            return _overpass_answer(lambda t: t.get("highway") in ("service", "track"))
+        return _overpass_answer(lambda t: t.get("highway") in overpass.DRIVABLE.split("|"))
+
+    assert roads.road_nodes_for_bbox(BOX, _settings(tmp_path), fetch=fake)["elements"] == index.road_nodes(
+        gated_index, BOX)["elements"]
+
+
+def test_find_on_a_routed_line():
+    xy = np.column_stack([np.arange(0.0, 1001.0, 50.0), np.zeros(21)])
+    nodes = [{"id": 1, "xy": (300.0, 0.0), "tags": {"barrier": "gate"}},
+             {"id": 2, "xy": (500.0, 0.2), "tags": {"barrier": "cattle_grid"}},
+             {"id": 3, "xy": (510.0, 3.0), "tags": {"barrier": "gate"}},  # beside the route, not on it
+             {"id": 4, "xy": (700.0, 0.0), "tags": {"ford": "yes"}},
+             {"id": 5, "xy": (750.0, 0.0), "tags": {"highway": "stop"}}]
+    seg = [{"highway": "track", "id": 7}] * 20
+    seg[2:4] = [{"highway": "track", "ford": "yes", "id": 8}] * 2
+    found = gates.find(xy, seg, nodes)
+    assert [(g["node"], g["kind"], g["at_m"]) for g in found["gates"]] == [(1, "gate", 300.0), (2, "cattle_grid", 500.0)]
+    assert [(f.get("node"), f.get("way"), f["from_m"], f["to_m"]) for f in found["fords"]] == [
+        (None, 8, 100.0, 200.0), (4, None, 700.0, 700.0)]
+    assert found["length_m"] == 1000.0
+
+
+def test_the_route_stage_writes_the_gates_on_the_route(gated_index, tmp_path, monkeypatch):
+    monkeypatch.setattr(overpass, "fetch", _no_overpass)
+    work = WorkDir(tmp_path / "work")
+    job = Job(track_id="forest_track", waypoints=[Waypoint(lon=147.3005, lat=-42.8), Waypoint(lon=147.3395, lat=-42.8)])
+    result = route_stage.run(job, _settings(tmp_path, gated_index), work)
+    found = route_stage.gates(work)
+    assert [(g["node"], g["kind"]) for g in found["gates"]] == [(2, "cattle_grid"), (4, "gate"), (7, "cattle_grid")]
+    assert [f["node"] for f in found["fords"]] == [5]
+    assert result["gates"] == {"gates": 1, "cattle_grids": 2, "fords": 1}
+    at = [g["at_m"] for g in found["gates"]]
+    assert at == sorted(at) and 350 < at[0] < 380  # 0.0045 degrees of longitude east of the start
+
+
+# -- drawing ------------------------------------------------------------------------------------------------------
+
+def _found(*items):
+    return {"length_m": 1200.0, "gates": [{"node": n, "kind": k, "at_m": x, "xy": [x, 0.0]} for n, k, x in items]}
+
+
+def test_a_gate_stands_open_beside_the_road_with_solid_posts_clear_of_it():
+    c, sec = road()
+    p = gates.place(_found((1, "gate", 300.0)), c, sec, FRAME, flat_top)
+    assert p.stats["gates"] == 1 and p.stats["left_out"] == 0
+    road_poly = shapely.box(0.0, -HALF, 1200.0, HALF)
+    solid = [m for m in p.meshes if not m.renderable]
+    assert solid and all(m.name.startswith("1WALL_GATE_") for m in solid)
+    assert float(shapely.distance(road_poly, shapely.points(xy_of(solid))).min()) >= gates.POST_OUT_M - gates.POST_W
+    # Nothing visual crosses the road: the leaf lies along the verge.
+    vis = xy_of([m for m in p.meshes if m.renderable])
+    assert not shapely.contains_xy(shapely.box(0.0, -HALF + 0.05, 1200.0, HALF - 0.05), vis[:, 0], vis[:, 1]).any()
+    # The fence runs off each post away from the road.
+    assert np.abs(vis[:, 1]).max() == pytest.approx(HALF + gates.POST_OUT_M + gates.FENCE_M + gates.FENCE_POST_W / 2,
+                                                    abs=0.05)
+    heights = np.concatenate([m.positions[:, 1] for m in p.meshes if m.renderable])
+    assert heights.max() == pytest.approx(GROUND + gates.POST_TOP_M, abs=0.01)  # the posts' tops, on flat ground
+    assert gates.TEXTURE in p.textures and gates.MATERIAL in p.materials
+
+
+def test_a_cattle_grid_lies_on_the_road_and_only_its_posts_are_solid():
+    c, sec = road()
+    p = gates.place(_found((2, "cattle_grid", 600.0)), c, sec, FRAME, flat_top)
+    assert p.stats["cattle_grids"] == 1
+    vis = np.concatenate([m.positions for m in p.meshes if m.renderable]).astype(float)
+    on_road = np.abs(FRAME.from_ac(vis)[1]) < HALF - 0.01
+    assert on_road.any()
+    h = vis[on_road, 1] - GROUND
+    assert h.min() >= 0.0 and h.max() <= gates.GRID_PROUD_M + 1e-4
+
+
+def test_gates_near_an_end_in_a_mouth_or_mapped_twice_are_left_out():
+    c, sec = road()
+    blocked = np.zeros(len(c["s"]), bool)
+    blocked[700:710] = True
+    p = gates.place(_found((1, "gate", 50.0), (2, "gate", 1150.0), (3, "gate", 400.0), (4, "gate", 403.0),
+                           (5, "gate", 705.0)), c, sec, FRAME, flat_top, blocked=blocked)
+    assert {r["node"]: r.get("left_out") for r in p.records} == {
+        1: "near_an_end", 2: "near_an_end", 3: None, 4: "mapped_twice", 5: "on_a_bridge_in_a_tunnel_or_a_mouth"}
+
+
+def test_a_ford_dips_gently_and_the_water_lies_in_its_bottom():
+    c, sec = road()
+    s, z = c["s"], c["z"].copy()
+    d = gates.dip(s, z, [(500.0, 500.0), (800.0, 820.0)])
+    assert [r["added_m"] for r in d.records] == [gates.FORD_DIP_M, gates.FORD_DIP_M]
+    assert (z + d.dz).min() == pytest.approx(GROUND - gates.FORD_DIP_M)
+    assert np.all(d.dz[(s < 485) | ((s > 515) & (s < 785)) | (s > 835)] == 0.0)
+    # Gentle: at most 0.33 g extra at 80 km/h, and the slope and curvature are the dip's own.
+    assert np.abs(d.dvc).max() * (80 / 3.6) ** 2 / 9.81 < 0.34
+    assert np.allclose(np.gradient(d.dz, s)[1:-1], d.dgrade[1:-1], atol=2e-3)
+    c2 = dict(c, z=z + d.dz)
+    water = gates.water_meshes(d.records, c2, sec, FRAME)
+    assert len(water) == 2 and {m.material for m in water} == {gates.WATER_MATERIAL}
+    pos = water[0].positions.astype(float)
+    assert np.allclose(pos[:, 1], GROUND - gates.FORD_DIP_M + gates.WATER_DEPTH_M, atol=1e-4)
+    e, n, _ = FRAME.from_ac(pos)
+    assert 490 < e.min() < 500 < e.max() < 510
+    assert np.abs(n).max() == pytest.approx(HALF + gates.WATER_OUT_M, abs=0.01)
+
+
+def test_a_ford_the_ground_already_dips_is_left_and_one_on_a_bridge_or_at_an_end_is_skipped():
+    c, _ = road()
+    s = c["s"]
+    z = GROUND - 0.5 * np.exp(-((s - 500.0) / 4.0) ** 2)
+    skip = np.zeros(len(s), bool)
+    skip[795:805] = True
+    d = gates.dip(s, z, [(500.0, 500.0), (800.0, 800.0), (5.0, 5.0)], skip=skip)
+    assert d.records[0]["added_m"] == 0.0 and d.records[0]["ground_dip_m"] == pytest.approx(0.5, abs=0.01)
+    assert d.records[1]["left_out"] == "on_a_bridge_or_in_a_tunnel" and d.records[2]["left_out"] == "at_an_end"
+    assert not d.dz.any()
+
+
+def test_the_preview_note_says_how_they_are_drawn():
+    assert "drawn open" in route_stage.gates_message() and "water" in route_stage.gates_message(1)
+    assert json.dumps(route_stage.gates_message(3)).isascii()
+
+
+def test_the_mesh_stage_draws_the_gates_and_the_fords_water(tmp_path, monkeypatch):
+    from mapcreator.core.scene import Scene
+    from mapcreator.pipeline import mesh_stage, profile_stage
+    from tests.test_tunnels import _stage_work, flat
+
+    work, region = _stage_work(tmp_path, flat, rows=None)
+    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
+    x0, y0 = (float(v) for v in c["xy"][0])
+    work.write_json(route_stage.STAGE, gates.FILE, {
+        "version": 1, "length_m": 400.0,
+        "gates": [{"node": 1, "kind": "gate", "at_m": 160.0, "xy": [x0 + 160.0, y0]},
+                  {"node": 2, "kind": "cattle_grid", "at_m": 240.0, "xy": [x0 + 240.0, y0]}],
+        "fords": [{"node": 3, "kind": "ford", "at_m": 300.0, "from_m": 300.0, "to_m": 300.0, "xy": [x0 + 300.0, y0]}]})
+    work.write_json(profile_stage.STAGE, gates.FORDS_FILE, {"version": 1, "fords": [
+        {"node": 3, "from_s": 300.0, "to_s": 300.0, "added_m": 0.3, "level": float(c["z"][300]) + 0.05}]})
+    monkeypatch.setattr(mesh_stage, "job_region", lambda waypoints: region)
+    job = Job(track_id="t", waypoints=[Waypoint(lon=147.30, lat=-42.80), Waypoint(lon=147.31, lat=-42.80)])
+    out = mesh_stage.run(job, config.load(), work)
+    assert out["gates"]["gates"] == 1 and out["gates"]["cattle_grids"] == 1 and out["ford_water"] == 1
+    drawn = work.read_json(mesh_stage.STAGE, mesh_stage.GATES)["drawn"]
+    assert [d["kind"] for d in drawn] == ["gate", "cattle_grid"]
+    scene = Scene.load(work.root / mesh_stage.STAGE)
+    names = {m.name for m in scene.meshes}
+    assert {"GATE_0", "1WALL_GATE_1", "FORD_0"} <= names
+    assert scene.materials[gates.MATERIAL].texture == gates.TEXTURE
+    assert scene.materials[gates.WATER_MATERIAL].texture == gates.WATER_TEXTURE
