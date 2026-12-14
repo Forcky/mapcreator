@@ -30,7 +30,7 @@ from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.spatial import cKDTree
 
 from mapcreator import cpus
-from mapcreator.core import ai_line, kerbs, kn5, racing_line
+from mapcreator.core import ai_line, kerbs, kn5, racing_line, stage_boards
 from mapcreator.core.crossing_roads import ABUTMENT_MESH, CLEARANCE_M, DECK_DEPTH_M, DECK_MESH, PIER_MESH
 from mapcreator.core.package import ROAD_KEYS, SURFACE_KEYS, surface_keys
 from mapcreator.core.power import POWER_COLLIDER
@@ -143,6 +143,10 @@ CLOSURE_COLLIDERS = (("closure", "1WALL_CLOSURE_"), ("police car", "1WALL_POLICE
 SOLID_ROAD_CLEARANCE_M = 5.0  # no solid closure or car nearer the road's edge than this (the research's Q9)
 SOLID_SPAWN_CLEARANCE_M = 3.0  # nor nearer a spawn than this
 CLOSURE_ON_STUB_M = 3.5  # every closure or car vertex within this of a stub's paved outline (stakes, a car's verge)
+# The rally stage boards at the gates (`core.stage_boards`): their meshes, and how far from a gate's middle a board
+# standing for it may be (moved off a mouth by up to SHIFT_MAX_M, and beside a wide road).
+STAGE_BOARD_MESHES = stage_boards.MESH_PREFIX + "_"
+STAGE_BOARD_GATE_REACH_M = stage_boards.SHIFT_MAX_M + 10.0
 
 
 @dataclass(frozen=True)
@@ -1261,6 +1265,48 @@ def closure_checks(rep: Report, label: str, data: dict, dummies: dict, junctions
               + (f" ({'; '.join(hit[:5])})" if hit else ""))
 
 
+def stage_board_checks(rep: Report, label: str, data: dict, *, line: ai_line.AiLine | None = None,
+                       expected: int | None = None) -> None:
+    """The rally stage boards at this layout's gates (`core.stage_boards`): failures unless they're passable (no
+    collider) and none stands over the road as built; with `expected` (how many the track stage placed for this
+    layout, from its `stage_boards.json`), unless this layout's KN5 holds exactly that many; and with its AI `line`,
+    unless most of them face its oncoming traffic (against the line's direction beside each): its own set, not
+    another layout's. A face that doesn't, among others that do, is a warning (the line beside a hairpin's other leg)."""
+    nodes = [n for n in data["nodes"] if n["class"] == 2]
+    boards = [n for n in nodes if n["name"].startswith(STAGE_BOARD_MESHES)]
+    walls = [n for n in nodes if n["name"].startswith("1WALL_" + stage_boards.MESH_PREFIX)]
+    if not boards and not walls and not expected:
+        return
+    rep.check(not walls and all(n["renderable"] for n in boards),
+              f"{label}: stage boards passable, no collider ({len(walls)} collider meshes)")
+    retro = [n for n in boards if data["materials"][n["material"]]["name"] == stage_boards.RETRO_MATERIAL]
+    count = sum(len(n["indices"]) // 6 for n in retro)
+    if expected is not None:
+        rep.check(count == expected, f"{label}: its KN5 holds its own {expected} stage boards ({count})")
+    if not boards:
+        return
+    road = RoadSurface(data["nodes"])
+    xz = np.unique(_xz(boards).round(2), axis=0)
+    over = int(road.covers(xz).sum())
+    rep.check(over == 0, f"{label}: stage boards stand off the road ({over} vertices over it)")
+    if not retro or line is None or len(line.pos) < 2:
+        return
+    # Each face is one quad of 4 vertices: its middle and its normal against the line's direction nearest it.
+    pos = np.concatenate([n["vertices"]["pos"] for n in retro]).astype(float).reshape(-1, 4, 3)
+    nrm = np.concatenate([n["vertices"]["normal"] for n in retro]).astype(float).reshape(-1, 4, 3)[:, 0]
+    mid = pos.mean(axis=1)
+    _, i = cKDTree(line.pos[:, [0, 2]]).query(mid[:, [0, 2]])
+    k = max(int(round(2.0 / _spacing(line))), 1)
+    lo, hi = np.clip(i - k, 0, len(line.pos) - 1), np.clip(i + k, 0, len(line.pos) - 1)
+    way = line.pos[hi] - line.pos[lo]
+    way /= np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-9)
+    wrong = int(((nrm * way).sum(axis=1) > -0.5).sum())
+    rep.check(wrong <= len(mid) / 2, f"{label}: its stage boards face its own traffic ({wrong} of {len(mid)} don't)")
+    if wrong <= len(mid) / 2:
+        _dressing(rep, wrong == 0, f"{label}: every stage board faces its own traffic"
+                  + (f" ({wrong} of {len(mid)} don't)" if wrong else ""))
+
+
 def _dressing(rep: Report, ok: bool, what: str) -> None:
     """A check on a side road's dressing (its stub or closure): passed, or a warning, never a failure."""
     (rep.passed if ok else rep.warnings).append(what if ok else f"{what}: not so; the build goes on")
@@ -1270,14 +1316,16 @@ def track_folder(track_dir: Path, *, allow_tight_bends: bool = False,
                  road_radius: dict[str, tuple[np.ndarray, np.ndarray]] | None = None,
                  junctions: list[JunctionCheck] | None = None,
                  roundabouts: list[RoundaboutCheck] | None = None, crossing: CrossingCheck | None = None,
-                 bridges: list[BridgeCheck] | None = None, signed_decks: dict[str, float] | None = None) -> Report:
+                 bridges: list[BridgeCheck] | None = None, signed_decks: dict[str, float] | None = None,
+                 board_counts: dict[str, int] | None = None) -> Report:
     """`road_radius`: by layout label ("main", "forward", "reverse"), the centreline's radius every metre over the
     layout's AI line, as (AC x/z points, radii). The validate stage passes it from the profile, so a bend is judged
     as main's 1 m centreline line judged it. `junctions`: the side roads' junctions, for `junction_checks`, a
     roundabout's exits among them; `roundabouts`: the rings drawn whole, for `roundabout_checks`; `crossing`: the
     roads crossing the route drawn, and the bridges over it, for `crossing_checks`; `bridges`: the route's own
     bridges, for `bridge_checks`; `signed_decks`: the decks drawn at the height their road is signed for, under 4.6 m,
-    by mesh-name prefix (`deck_clearance`)."""
+    by mesh-name prefix (`deck_clearance`); `board_counts`: by layout label, how many stage boards the track stage
+    placed for it (`stage_board_checks`)."""
     rep = Report()
     tid = track_dir.name
     kn5_materials: set[str] = set()
@@ -1329,7 +1377,13 @@ def track_folder(track_dir: Path, *, allow_tight_bends: bool = False,
             _layout_checks(rep, label, merged, all_dummies, base / "ai" / "fast_lane.ai",
                            allow_tight_bends=allow_tight_bends, road_radius=(road_radius or {}).get(label),
                            signed_decks=signed_decks)
-            # Every layout's KN5 holds the same meshes; only the gates differ.
+            # Every layout's KN5 holds the same meshes but for its own stage boards; and the gates differ.
+            ai_path = base / "ai" / "fast_lane.ai"
+            try:
+                board_line = ai_line.read(ai_path)
+            except (ValueError, OSError, struct.error):
+                board_line = None  # `_layout_checks` fails the layout for it
+            stage_board_checks(rep, label, merged, line=board_line, expected=(board_counts or {}).get(label))
             junction_checks(rep, label, merged, all_dummies, junctions or [], meshes=lay == layouts[0])
             closure_checks(rep, label, merged, all_dummies, junctions or [], meshes=lay == layouts[0])
             if lay == layouts[0]:

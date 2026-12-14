@@ -336,13 +336,23 @@ def ramp_checks(job: Job, work: WorkDir) -> list[validate.JunctionCheck]:
     return out
 
 
+def board_counts(work: WorkDir) -> dict[str, int] | None:
+    """How many stage boards the track stage placed for each layout, by its label (`core.stage_boards`), so the
+    validator checks each layout's KN5 holds its own set; None from a track stage run before the boards."""
+    path = work.root / track_stage.STAGE / track_stage.STAGE_BOARDS
+    if not path.exists():
+        return None
+    return {label: int(rec["count"]) for label, rec in work.read_json(track_stage.STAGE, track_stage.STAGE_BOARDS)
+            ["layouts"].items()}
+
+
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     ring_checks, ring_exits = roundabout_checks(job, work)
     rep = validate.track_folder(work.root / track_stage.STAGE / job.track_id, allow_tight_bends=job.allow_tight_bends,
                                 road_radius=road_radius(job, work),
                                 junctions=junction_checks(job, work) + ring_exits + ramp_checks(job, work),
                                 roundabouts=ring_checks, crossing=crossing_check(work), bridges=bridge_checks(work),
-                                signed_decks=signed_decks(work))
+                                signed_decks=signed_decks(work), board_counts=board_counts(work))
     rings = _roundabouts(job, work)
     if rings:
         rep.warnings.append(f"The route passes {len(rings)} roundabout{'s' if len(rings) != 1 else ''} "

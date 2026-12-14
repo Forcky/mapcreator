@@ -77,18 +77,20 @@ GROUND_PREFIXES = ("1ROAD", "1GRAVEL", "1DIRT", "1GRASS")  # the meshes props st
 
 class TopSurface:
     """Heights of the built ground (road, stub, verge and terrain meshes) under region points: the highest triangle
-    over each, NaN where none is. Only triangles inside `areas` ((minx, miny, maxx, maxy), region metres) are kept."""
+    over each, NaN where none is. Only triangles inside `areas` ((minx, miny, maxx, maxy), region metres) are kept, of
+    the meshes whose names start with `prefixes` (a town road's footpaths too, for the stage boards)."""
 
     CELL_M = 2.0
 
-    def __init__(self, meshes: list[Mesh], frame: LocalFrame, areas: list[tuple[float, float, float, float]]):
+    def __init__(self, meshes: list[Mesh], frame: LocalFrame, areas: list[tuple[float, float, float, float]],
+                 prefixes: tuple[str, ...] = GROUND_PREFIXES):
         self.frame = frame
         boxes = np.array([(x0 - frame.e0, Z_SIGN * (y1 - frame.n0), x1 - frame.e0, Z_SIGN * (y0 - frame.n0))
                           for x0, y0, x1, y1 in areas]).reshape(-1, 4)
         boxes[:, [1, 3]] = np.sort(boxes[:, [1, 3]], axis=1)
         tris = []
         for m in meshes:
-            if not m.name.startswith(GROUND_PREFIXES) or not len(boxes):
+            if not m.name.startswith(prefixes) or not len(boxes):
                 continue
             t = m.positions.astype(float)[np.asarray(m.triangles)]
             lo, hi = t[:, :, [0, 2]].min(axis=1), t[:, :, [0, 2]].max(axis=1)
