@@ -7,7 +7,10 @@ no species, height or canopy width. So:
 **Where they apply** (`covered`): on a kerbed side (`core.kerbs`) whose kerb is the same council's own line, found
 within COVER_REACH_M along the road. The council's tree layer covers its own roads, and its kerb lines tell where its
 roads are; a kerb from another council's lines or from the rule (Glenorchy, Clarence, a Hobart road the council has
-no kerb line for) gets nothing here, and its trees stay as they were.
+no kerb line for) gets nothing here, and its trees stay as they were. A council that publishes trees but no kerb lines
+(the City of Melbourne, Brisbane City Council: their kerbs are the rule's) covers a kerbed side where one of its trees
+stands within AREA_REACH_M of the station (`covered_near`): its tree layer is the proof that the road is its own, and
+a street of a neighbouring council more than that from any of its trees keeps its trees as they were.
 
 **What they replace** (`zone`): on those sides, the canopy-model crowns and WorldCover trees from the road out to the
 kerb face plus REPLACE_M or the footpath's back edge, whichever is further (the research: "Hobart's street trees replace
@@ -43,6 +46,7 @@ REPLACE_M = 3.0  # generic trees replaced from the road to this far behind the k
 MATCH_M = 3.0  # a generic tree within this of a council tree is that tree
 COVER_REACH_M = 15.0  # a side is covered where the council's own kerb line is found within this along the road
 COVER_SAMPLE_M = 2.0
+AREA_REACH_M = 60.0  # no kerb lines of its own: a kerbed side is the council's within this of its trees (estimate)
 ALONG_M = 2.0  # a council tree further than this along the road from its nearest station is past the route's end
 ON_ROAD_M = 1.0  # a council tree up to this inside our kerb face is the reserve's (a build-out the kerb smooths over)
 MAX_MOVE_M = 1.5  # moved further than this to where a tree may stand, it's left out (estimate)
@@ -102,6 +106,18 @@ def covered(s, xy, heading, kerbs: kc.Kerbs, council_kerbs: list) -> dict:
         out[side] = maximum_filter1d(hit.astype(np.uint8), 2 * reach + 1, mode="constant").astype(bool) & (
             kerbs.k[side] > 0.5)
     return out
+
+
+def covered_near(xy, kerbs: kc.Kerbs, trees_xy, reach_m: float = AREA_REACH_M) -> dict:
+    """Per side ("L", "R"), the kerbed stations within `reach_m` of one of a council's trees (`trees_xy`): where a
+    council without kerb lines of its own has its trees (module notes); all False without any."""
+    xy, trees_xy = np.asarray(xy, float), np.asarray(trees_xy, float).reshape(-1, 2)
+    n = len(xy)
+    if not len(trees_xy) or n < 2:
+        return {side: np.zeros(n, bool) for side in "LR"}
+    d, _ = cKDTree(trees_xy).query(xy, distance_upper_bound=reach_m)
+    near = np.isfinite(d)
+    return {side: near & (kerbs.k[side] > 0.5) for side in "LR"}
 
 
 def _outer(half: np.ndarray, kerbs: kc.Kerbs, side: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

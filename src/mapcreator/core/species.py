@@ -746,7 +746,9 @@ STREET_GENERA = {
     WILLOW: "salix",
     BROADLEAF: ("platanus pyrus prunus malus ulmus quercus acer fraxinus liquidambar tilia betula celtis zelkova "
                 "gleditsia lophostemon tristaniopsis olea ginkgo magnolia lagerstroemia robinia jacaranda cercis "
-                "sorbus crataegus populus pistacia koelreuteria carpinus fagus aesculus liriodendron"),
+                "sorbus crataegus populus pistacia koelreuteria carpinus fagus aesculus liriodendron ficus "
+                "brachychiton schinus syzygium waterhousea elaeocarpus cupaniopsis harpullia hymenosporum "
+                "buckinghamia xanthostemon pittosporum"),
 }
 STREET_COMMON = {
     DRY_SMOOTH: "gum eucalypt eucalyptus ironbark peppermint stringybark",
