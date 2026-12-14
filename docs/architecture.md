@@ -35,7 +35,8 @@ mesh      04_mesh      road chunks (≤ 65,535 vertices each), verges, the side 
                        piers and abutments (crossing_roads.json), footbridges and rail bridges over the route and paths
                        and railways under its bridges (rail_and_paths.json), AC dummies
 scenery   04b_scenery  trees (canopy model, else ESA WorldCover masked by Meta/WRI canopy), typed by TASVEG in Tasmania, trunk colliders, buildings from footprints (none on a side road's first 100 m or its stub, on a roundabout's ring or small island, on a road crossing the route or under a bridge over it)
-track     05_track     numpy KN5 writer (timing gates clear of side roads' mouths, past a bridge's kerb strip), DDS textures, fast_lane.ai per layout, ini files, ui, ATTRIBUTION.txt,
+track     05_track     numpy KN5 writer (timing gates clear of side roads' mouths, past a bridge's kerb strip; each layout's rally
+                       stage boards at its own gates, in its KN5 alone: stage_boards.json), DDS textures, fast_lane.ai per layout, ini files, ui, ATTRIBUTION.txt,
                        centreline.geojson (ODbL), the zip
 validate  06_validate  static checks (report.json); the in-game harness is for development only
 ```
@@ -65,8 +66,8 @@ Geofabrik extract (.osm.pbf) ──build once (pyosmium)──▶ index (SQLite)
 ```
 src/mapcreator/
   core/        centreline, profile, section, mesh, scene, scenery, sprites, textures, roadside, kn5, ai_line,
-               layout, package, validate, grass, grassfx, junctions, stubs, roundabouts, closures, police_car and
-               stub_closures
+               layout, package, validate, grass, grassfx, junctions, stubs, roundabouts, closures, police_car,
+               stub_closures and stage_boards
                (data-agnostic: arrays and geometry in, meshes and files out)
   providers/   one package per source; each declares its licence and attribution
                base, raster (windowed reads and tile cache)
