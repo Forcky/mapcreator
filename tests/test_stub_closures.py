@@ -336,6 +336,24 @@ def test_the_validator_passes_placed_closures_and_cars():
     assert rep.failed == [] and len(rep.passed) == 7, rep.failed
 
 
+def test_two_one_way_arms_drawn_as_one_stub_are_closed_once_across_it_and_pass_the_checks():
+    """Two one-way arms of one road 16 m apart, joining 40 m out (`stubs._pair`): one closure, on the stub down the
+    middle, across its whole throat; nothing on the arm left out beyond that stub; the validator's checks pass."""
+    js = []
+    for jid, x0, dx in ((0, 292.0, 2.0), (1, 308.0, -2.0)):
+        j = junction(x0, 90.0, jid=jid, closure="major", highway="tertiary")
+        j.update(name="Sherbrooke Road", tags={"highway": "tertiary", "oneway": "yes"},
+                 line=[[x0, 0.0], [x0 + dx, 15.0], [300.0, 40.0], [300.0, 70.0], [300.0, 100.0]])
+        js.append(j)
+    c, sec = road()
+    plan, p = placed(js, c=c, sec=sec)
+    assert [st.get("paired_with") for st in plan] == [1] and [r["junction"] for r in p.records] == [0]
+    tape = p.records[0]["elements"]["tape"]
+    assert tape["in_throat"] and tape["width_m"] > plan[0]["width_m"] + 2 * stub_closures.VERGE_SPAN_M
+    rep = checks(js, plan, p, c, sec)
+    assert rep.failed == [] and not [w for w in rep.warnings if "closure" in w.lower()], rep.warnings
+
+
 def test_the_validator_fails_solid_props_near_the_road_or_a_spawn_and_warns_of_closures_off_their_stubs():
     js = [junction(300.0, 90.0, closure="major", highway="tertiary")]
     c, sec = road()
