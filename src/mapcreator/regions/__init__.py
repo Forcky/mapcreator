@@ -12,7 +12,8 @@ Regions are checked in order, best data first:
   vegetation subgroups elsewhere when their mirrors are configured, ground classes for the grass
   from NVIS, ABARES' land use and WorldCover when the NVIS mirror is (`core.landcover`), with
   NSW's SVTM and Victoria's EVCs ahead of NVIS in their states when those are mirrored, and OSM
-  building footprints and power lines when a local OSM index is configured (none without one).
+  building footprints and power lines when a local OSM index is configured (none without one), and
+  Victoria's and Queensland's land parcels for the footpaths' back edges (`providers.parcels`).
   That region works in the MGA zone of the
   route's mean longitude, so a route may cross a zone boundary (the Great
   Ocean Road crosses 144°E); over a route of tens of kilometres the extra
@@ -612,6 +613,27 @@ def _osm_power(epsg: int) -> Callable[[tuple, Settings], list]:
     return lines
 
 
+def _mainland_cadastres() -> tuple:
+    """The states' parcels for the footpaths (`providers.parcels`): Victoria's and Queensland's. NSW's is written and
+    off (`providers.nsw.cadastre`)."""
+    from mapcreator.providers.qld.cadastre import CADASTRE as QLD
+    from mapcreator.providers.vic.cadastre import CADASTRE as VIC
+
+    return (VIC, QLD)
+
+
+def _mainland_parcels(epsg: int) -> Callable[[tuple, Settings], object]:
+    """The land parcels beside the road reserve in a box, from the state it's in (`providers.parcels.lots`); None in
+    a state without a cadastre, where the footpaths take the standard widths."""
+
+    def parcels(bbox: tuple, settings: Settings):
+        from mapcreator.providers import parcels as par
+
+        return par.lots(bbox, epsg, settings, _mainland_cadastres())
+
+    return parcels
+
+
 def mga_zone(lon: float) -> int:
     """UTM/MGA zone number for a longitude (Australia spans zones 49 to 56)."""
     return int(math.floor((lon + 180) / 6)) + 1
@@ -630,7 +652,7 @@ def australia(zone: int) -> Region:
 
     return Region(key=f"au{zone}", name="Australia", epsg=epsg, bbox=AUSTRALIA_BBOX, elevation=elevation,
                   attributions=(OSM, DEM_S), buildings=_osm_buildings(epsg), buildings_attribution=OSM_BUILDINGS,
-                  power=_osm_power(epsg), power_attribution=OSM_POWER,
+                  power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
                   grass=_mainland_grass(epsg), height_datum="AHD (approximately; SRTM-derived)",
                   # Brisbane City Council's parking lines (`providers.councils.parking_lines`), in MGA zone 56.
