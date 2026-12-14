@@ -16,7 +16,9 @@ research found that rule right 94% of the time and finding 85% of the kerbed roa
 routes kerbing only towns (Risdon Vale's edge, Richmond, Dover). Gaps under MAX_GAP_M are closed, then stretches under
 MIN_STRETCH_M dropped. Never kerbed: unsealed road, motorways, trunk roads signed 80 km/h or more, the route's bridges,
 tunnels and the humps under crossing roads (they keep their own kerb strip or none), roundabouts and slip ramps, each
-with BLOCK_MARGIN_M either side. Both sides of a kerbed stretch get a kerb. The job's `kerbs: none` draws none.
+with BLOCK_MARGIN_M either side (a town roundabout's gap is filled once the ring is planned, its kerb carried
+round the ring: `core.roundabouts.kerb_fill`). Both sides of a kerbed stretch get a kerb. The job's `kerbs: none`
+draws none.
 
 **Width** (Q5): kerb face to kerb face, where the run has no `width` tag, its class's median as measured against the
 councils' kerb lines (25 Nov 2026, Hobart's and Glenorchy's town roads): 8.0 m on local roads, 10.0 m tertiary,
