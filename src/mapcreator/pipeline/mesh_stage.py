@@ -487,9 +487,9 @@ def furniture_mouths(*masks: dict[str, np.ndarray] | None) -> dict[str, np.ndarr
 def speed_limits(region, settings: Settings, c, runs: list[dict]):
     """The limits the furniture uses, forward and backward (`core.speed_zones`): the region's speed zones where they
     cover the route, OSM's `maxspeed` elsewhere. Returns (forward, backward, summary, credit): the summary None where
-    the region has no speed zones (as on the mainland), the credit None unless a zone was used. Without the zones (not
-    configured, or the mirror can't be read) every limit is OSM's, with a warning where the route looks to be on a
-    State road; the summary's `state` says which (`not_configured`, `unavailable` or `ok`)."""
+    the region has no speed zones (the MGA zones Victoria isn't in), the credit None unless a zone was used. Without
+    the zones (not configured, or the mirror can't be read) every limit is OSM's, with a warning where the route
+    looks to be on a State road; the summary's `state` says which (`not_configured`, `unavailable` or `ok`)."""
     from mapcreator.core import speed_zones
 
     osm = furniture.speed_limits(c["run"], runs)
@@ -513,7 +513,7 @@ def speed_limits(region, settings: Settings, c, runs: list[dict]):
     projected = speed_zones.project(c["s"], c["xy"], c["heading"], zones)
     forward, backward = speed_zones.merge(osm, projected)
     summary = {"state": "ok", **speed_zones.compare(c["s"], osm, projected,
-                                                    names=[f"{z.name} ({z.road_no})" for z in zones])}
+                                                    names=[z.label for z in zones])}
     used = bool(projected.covered.any())
     return forward, backward, summary, region.speed_limits_attribution if used else None
 

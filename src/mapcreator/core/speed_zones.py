@@ -10,8 +10,9 @@ and the limit a bend's curve alignment markers are judged against (`core.furnitu
 BEARING_DEG of the route's, either way along it, and that the station isn't past either end of: a road crossing the
 route, or one meeting it at a junction, never matches. A zone that gives a limit each way (`forward` along the way
 its line is drawn, `backward` against it) gives the route's forward traffic the one for the way it travels along the
-line, and its reverse traffic the other; a zone giving only one (a carriageway of a divided road) gives that one both
-ways. Matched stretches shorter than
+line, and its reverse traffic the other. A zone giving only one (a carriageway of a divided road, or one direction of
+a road published as a zone per direction, as Victoria's are) gives that one; the other direction takes the nearest
+one-way zone that gives it (the road's other direction, drawn as a line of its own), or failing that the same one. Matched stretches shorter than
 MIN_STRETCH_M are dropped (a few metres of a State road alongside a junction), and gaps up to GAP_M between two matched
 stretches are closed, each half from its own side (a zone line broken at an intersection); between two with the same
 limits, gaps up to GAP_SAME_M that keep within DRIFT_M of those zones' lines (where the zone's line, drawn more
@@ -106,17 +107,26 @@ def project(s, xy, heading, zones) -> Projected:
         inside = (at > END_M) & (at < ln - END_M)
         ok = (np.abs(cos) >= np.cos(np.radians(BEARING_DEG))) & (norm > 0) & inside
         order = np.lexsort((dist, pi))  # by station, nearest first
-        best = {}
+        best: dict[int, list] = {}  # station: [nearest zone, its limit forward, backward; the other way's one-way zone]
         for k in order:
-            if ok[k] and pi[k] not in best:
-                best[pi[k]] = k
-        for i, k in best.items():
+            if not ok[k]:
+                continue
             z = zones[zi[k]]
             along = cos[k] > 0  # the route's forward traffic travels the way the zone's line is drawn
-            one = z.forward if z.forward is not None else z.backward
-            other = z.backward if z.backward is not None else z.forward
-            f, r = (one, other) if along else (other, one)
-            fwd[i], back[i], which[i] = float(f), float(r), zi[k]
+            f, r = (z.forward, z.backward) if along else (z.backward, z.forward)
+            got = best.get(pi[k])
+            if got is None:
+                best[pi[k]] = [zi[k], f, r]
+            elif z.forward is None or z.backward is None:
+                # A one-way zone for the direction the nearest one-way zone left open: the road's other direction.
+                if got[1] is None and f is not None:
+                    got[1] = f
+                elif got[2] is None and r is not None:
+                    got[2] = r
+        for i, (zk, f, r) in best.items():
+            f = f if f is not None else r
+            r = r if r is not None else f
+            fwd[i], back[i], which[i] = float(f), float(r), zk
     _clean(s, xy, lines, fwd, back, which)
     return Projected(fwd, back, which)
 
