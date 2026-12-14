@@ -1156,13 +1156,18 @@ def _build_one(r: dict, rb: mesh.Ribbon, frame: LocalFrame, dem_sample, skirt: b
 
     # The taper's verge: along the outer edge from the road's verge vertex at the taper's start to the ramp's outer
     # verge vertex at its first row.
+    # Without it (`taper_verge` false: a merge beside a road under the route's bridge whose verge there would run into
+    # the route's own ground, `core.crossing_roads`), the terrain meets the throat's outer edge itself.
     grass = []
-    ms, msh = rbp(taper_row, verge_col)
-    ov, ovh = sbp(0, out_verge)
-    piece, patch, vout, vout_h = _verge_along(oxy, oh, ms, msh, ov, ovh)
-    grass.append(piece)
-    patches.append(patch)
-    edges.append((vout, vout_h))
+    if r.get("taper_verge", True):
+        ms, msh = rbp(taper_row, verge_col)
+        ov, ovh = sbp(0, out_verge)
+        piece, patch, vout, vout_h = _verge_along(oxy, oh, ms, msh, ov, ovh)
+        grass.append(piece)
+        patches.append(patch)
+        edges.append((vout, vout_h))
+    else:
+        edges.append((oxy, oh))
 
     # The nose island: the road's verge along it and the ramp's, falling from the roads' level at the nose, and the
     # ground between them down to the far end, where both skirts come back.

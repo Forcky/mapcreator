@@ -180,3 +180,33 @@ def test_a_ramp_s_kind_follows_its_oneway_and_which_end_joins_the_road():
     assert m["kind"] == "diverge" and m["gore"]["paint"] == "chevrons"
 
 
+
+
+def test_a_taper_s_verge_running_into_the_route_s_ground_is_left_out_the_terrain_meeting_the_throat():
+    """Beside the route's bridge's abutment the taper's verge can reach the route's own ground (Summerleas Road, 14 Dec
+    2026: 1.9 m² of it): the merge is built without that verge, rather than not at all."""
+    p, c, sec = plan()
+    rb, taken = ground(c, sec)
+    (m,) = p["merges"]
+    outer = np.asarray(m["outer"], float)[:, :2]
+    mid = outer[len(outer) // 2]
+    # A patch of the route's ground 1 m beyond the throat's outer edge there, inside the taper's verge.
+    main = np.asarray(next(r for r in p["roads"] if r.get("merges"))["rows"]["xy"], float)
+    away = mid - main[np.argmin(np.hypot(*(main - mid).T))]
+    away /= np.hypot(*away)
+    blob = shapely.Point(mid + away * 1.5).buffer(0.6)
+    assert not blob.intersects(shapely.Polygon(m["outline"]))
+    b = cr.build(p, taken.union(blob), FRAME, flat, skirt=True, others_xy=c["xy"])
+    assert b.merged == [cr.MERGE_ID_BASE], b.unmerged
+    assert b.stats["taper_verge_left_out"] == [cr.MERGE_ID_BASE]
+    fp = cr.footprint(None, b, len(c["s"]))
+    assert len(fp.patches) == 2  # the throat and the nose island
+    meshes = mesh.ribbon_meshes(rb, c["s"], FRAME) + b.meshes + mesh.terrain_meshes(rb, 150.0, flat, FRAME, extra=fp)
+    tris = [np.asarray(x.positions, float)[x.triangles] for x in meshes
+            if x.name[:1].isdigit() and any(k in x.name for k in ("ROAD", "GRASS"))]
+    cover = validate._Cover(np.concatenate(tris))
+    g = np.arange(-20.0, 20.01, 0.5)
+    gx, gy = np.meshgrid(mid[0] + g, mid[1] + g)
+    pts = FRAME.to_ac(gx.ravel(), gy.ravel(), np.zeros(gx.size))[:, [0, 2]]
+    inside = shapely.contains_xy(blob, gx.ravel(), gy.ravel())
+    assert int(np.isnan(cover.top(pts[~inside])).sum()) == 0

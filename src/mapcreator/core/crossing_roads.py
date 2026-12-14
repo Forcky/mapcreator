@@ -1202,28 +1202,39 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
                 rest = [v for key, v in centres.items() if key not in (r["id"], ("merge", m["id"]))]
                 rest_pts = np.vstack(rest + ([np.asarray(others_xy, float)] if others_xy is not None else [])) \
                     if rest or others_xy is not None else np.zeros((0, 2))
-                try:
-                    got = ramps_core._build_one(m, rb, frame, ground_sample, skirt, rest_pts,
-                                                f"XM{int(m['id']) - MERGE_ID_BASE}_")
-                except (ValueError, KeyError, IndexError, shapely.errors.GEOSException) as e:
-                    unmerge([m], f"{type(e).__name__}: {e}")
-                    continue
-                m_meshes, sb, sb_cut, m_patches, m_edges, (side, lo, hi, br0, br1), m_interior, _ = got
-                if hold is not None:
-                    hold(sb)
-                parts = [("throat", m_patches[0]), ("taper's verge", m_patches[1]), ("nose island", m_patches[2])] \
-                    + [("ramp's ribbon", mesh._outline(sb)[0])]
-                taken_by = shapely.union_all([shapely.Polygon(q).buffer(0) for _, q in parts])
-                if taken_by.intersection(obstacles).area > 0.05:
+                # Built with the taper's verge; where only that would run into other ground (the route's own beside
+                # its bridge's abutment), again without it, the terrain meeting the throat's edge.
+                why = None
+                for verge in (True, False):
+                    try:
+                        got = ramps_core._build_one(m | {"taper_verge": verge}, rb, frame, ground_sample, skirt,
+                                                    rest_pts, f"XM{int(m['id']) - MERGE_ID_BASE}_")
+                    except (ValueError, KeyError, IndexError, shapely.errors.GEOSException) as e:
+                        why = f"{type(e).__name__}: {e}"
+                        break
+                    m_meshes, sb, sb_cut, m_patches, m_edges, (side, lo, hi, br0, br1), m_interior, _ = got
+                    names = ["throat"] + (["taper's verge"] if verge else []) + ["nose island"]
+                    parts = list(zip(names, m_patches)) + [("ramp's ribbon", mesh._outline(sb)[0])]
                     where = []
                     for what, q in parts:
                         hit = shapely.Polygon(q).buffer(0).intersection(obstacles)
                         if hit.area > 0.05:
                             x, y = hit.centroid.coords[0]
-                            where.append(f"its {what} by {hit.area:.1f} m² about ({x:.1f}, {y:.1f})")
-                    unmerge([m], "its mouth would overlap the ground the route or another road takes: "
-                            + "; ".join(where))
+                            where.append((what, f"its {what} by {hit.area:.1f} m² about ({x:.1f}, {y:.1f})"))
+                    if not where:
+                        break
+                    if not verge or [w for w, _ in where] != ["taper's verge"]:
+                        why = ("its mouth would overlap the ground the route or another road takes: "
+                               + "; ".join(text for _, text in where))
+                        break
+                if why is not None:
+                    unmerge([m], why)
                     continue
+                if hold is not None:
+                    hold(sb)
+                taken_by = shapely.union_all([shapely.Polygon(q).buffer(0) for _, q in parts])
+                if not verge:
+                    out.stats.setdefault("taper_verge_left_out", []).append(m["id"])
                 built_merges.append((m, m_meshes, sb, sb_cut, m_patches, m_edges, m_interior, taken_by))
                 own_cut[side][lo:hi] = True
                 edge_break[side][br0:br1 + 1] = True
@@ -1282,6 +1293,8 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
              "length_m": round(sum(p["length_m"] for p in pieces), 1)}
     if doc.get("merges"):
         stats |= {"merges": len(out.merged), "merges_unbuilt": len(out.unmerged)}
+        if out.stats.get("taper_verge_left_out"):
+            stats["taper_verge_left_out"] = out.stats["taper_verge_left_out"]
     out.meshes, out.stats = meshes, stats
     return out
 
