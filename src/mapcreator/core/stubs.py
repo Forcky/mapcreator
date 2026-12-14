@@ -471,6 +471,8 @@ def _candidate(j: dict, m: _Mainline, dem_sample, width_factor: float, scale: di
                  "half_m": [round(w, 3)] * n_rows},
         "outline": r2(np.asarray(outline.exterior.coords)[:-1]),
     }
+    if j.get("paired_junction") is not None:  # two arms of one road drawn as one, down the middle (`_pair`)
+        record["paired_with"] = j["paired_junction"]
     priority = (0 if j.get("closure") == "major" else 1, -(n_rows - 1), j["id"])
     return _Candidate(record, priority, throat.buffer(0), rows_xy[first:], rows_n[first:], w, first,
                       junction=j, scale=dict(scale), centre=rows_xy,
@@ -725,6 +727,99 @@ def _joins(j: dict, kept: list[_Candidate]) -> bool:
                for k in other)
 
 
+PAIR_MOUTHS_M = 60.0  # two arms that join are drawn as one stub (`_pair`) only if they leave this close along the road
+PAIR_JOIN_M = 100.0  # and become one road within this far along each
+
+
+def _one_way(j: dict) -> bool:
+    return str((j.get("tags") or {}).get("oneway") or "").strip().lower() in ("yes", "true", "1", "-1")
+
+
+def _join_point(a: np.ndarray, b: np.ndarray) -> tuple[float, float] | None:
+    """Where line `b` first comes within JOINS_WITHIN_M of line `a` past its first JOINS_FROM_M, as (metres along `a`,
+    metres along `b`); None if it doesn't."""
+    sb = cl.cumulative(b)
+    n = max(int(math.ceil(sb[-1])), 1)
+    ss = np.linspace(0.0, sb[-1], n + 1)
+    pts = np.column_stack([np.interp(ss, sb, b[:, 0]), np.interp(ss, sb, b[:, 1])])
+    la = shapely.LineString(a)
+    d = shapely.distance(la, shapely.points(pts))
+    hit = np.flatnonzero((ss > JOINS_FROM_M) & (d < JOINS_WITHIN_M))
+    if not len(hit):
+        return None
+    k = int(hit[0])
+    return float(shapely.line_locate_point(la, shapely.Point(pts[k]))), float(ss[k])
+
+
+def _middle(a: np.ndarray, b: np.ndarray, ta: float, tb: float) -> np.ndarray:
+    """The line down the middle of two arms that join (`a` to `ta` along it, `b` to `tb`), a point every metre or so,
+    each the mean of the two arms' points at the same share of the way to the join; then `a` on from the join."""
+    n = max(int(math.ceil(max(ta, tb))), 2)
+    f = np.linspace(0.0, 1.0, n + 1)
+    sa, sb = cl.cumulative(a), cl.cumulative(b)
+    pa = np.column_stack([np.interp(f * ta, sa, a[:, 0]), np.interp(f * ta, sa, a[:, 1])])
+    pb = np.column_stack([np.interp(f * tb, sb, b[:, 0]), np.interp(f * tb, sb, b[:, 1])])
+    beyond = a[sa > ta + 0.5]
+    return np.vstack([(pa + pb) / 2, beyond])
+
+
+def _pair(j: dict, k: _Candidate, m: _Mainline) -> dict | None:
+    """A side road `j` that joins kept stub `k`'s road, as one junction with it when they're the two arms of one road
+    (both one-way, or both the same name; `k` kept first, so its closure level stands): its line down the middle of the two arms to where they join, then on along
+    the joined road; its start between theirs; its width the joined road's, the class default for a two-way road of
+    `k`'s class (one-way arms are mapped by their own lanes and width). As a roundabout's paired exits are
+    (`core.roundabouts`). None where they aren't a pair: a link into another road, mouths more than PAIR_MOUTHS_M
+    apart, or a join further than PAIR_JOIN_M along either."""
+    kj = k.junction
+    if kj is None or k.cluster is not None or k.keep is not None or kj.get("paired_junction") is not None \
+            or kj.get("paired_with") is not None:
+        return None
+    same_name = bool(j.get("name")) and j.get("name") == kj.get("name")
+    if not ((_one_way(j) and _one_way(kj)) or same_name):
+        return None
+    if abs(float(j["at_m"]) - float(kj["at_m"])) > PAIR_MOUTHS_M:
+        return None
+    a, b = np.asarray(kj["line"], float), np.asarray(j["line"], float)
+    if len(a) < 2 or len(b) < 2:
+        return None
+    met = _join_point(a, b)
+    if met is None or max(met) > PAIR_JOIN_M:
+        return None
+    line = _middle(a, b, *met)
+    at = (float(j["at_m"]) + float(kj["at_m"])) / 2
+    tags = {t: v for t, v in (kj.get("tags") or {}).items() if t not in ("oneway", "lanes", "width")}
+    return {**kj, "line": np.round(line, 2).tolist(), "at_m": round(at, 1), "xy": np.round(m.at(at), 2).tolist(),
+            "tags": tags, "length_m": round(float(cl.cumulative(line)[-1]), 1),
+            "paired_junction": j["id"]}
+
+
+def _draw_pair(j: dict, m: _Mainline, kept: list[_Candidate], dem_sample, width_factor: float,
+               avoid: shapely.Geometry | None) -> tuple[_Candidate, _Candidate] | None:
+    """A side road that joins a kept stub's road drawn with it as one stub down the middle (`_pair`), fitted against
+    the other kept stubs as `_fit` fits one: (the new stub, the kept stub it replaces), or None."""
+    line = np.asarray(j["line"], float)
+    far = line[cl.cumulative(line) > JOINS_FROM_M]
+    for k in kept:
+        if k.record["side"] != j["side"] or len(k.centre) < 2 or not len(far) or \
+                float(shapely.distance(shapely.LineString(k.centre), shapely.points(far)).min()) >= JOINS_WITHIN_M:
+            continue
+        pj = _pair(j, k, m)
+        if pj is None:
+            continue
+        rest = [o for o in kept if o is not k]
+        for scale in (None, {"upstream": SHRINK, "downstream": SHRINK}):
+            cand, _ = _drawn(pj, m, dem_sample, width_factor, scale)
+            if cand is not None and avoid is not None:
+                cand = next(iter(_keep_off([(cand, pj)], avoid, [])[0]), (None, pj))[0]
+            if cand is None:
+                continue
+            fitted, _ = _fit(cand, m, rest)
+            if fitted is not None:
+                fitted.body = _body_poly(fitted)
+                return fitted, k
+    return None
+
+
 def plan(junctions: list[dict], c, section, dem_sample, *, width_factor: float = 1.0,
          layouts: tuple[bool, ...] = (False,), flare_scale: float = 1.0, avoid: shapely.Geometry | None = None,
          clusters: bool = True) -> dict:
@@ -785,6 +880,13 @@ def plan(junctions: list[dict], c, section, dem_sample, *, width_factor: float =
                 continue
             if _joins(j, kept):
                 reason = "joins"
+                paired = _draw_pair(j, m, kept, dem_sample, width_factor, avoid)
+                if paired is not None:
+                    fitted, k = paired
+                    kept = [o for o in kept if o is not k] + [fitted]
+                    skipped.append({"junction": j["id"], "name": j.get("name"), "reason": "paired",
+                                    "with": k.record["junction"]})
+                    continue
         if fitted is None:
             skipped.append({"junction": j["id"], "name": j.get("name"), "reason": reason})
             continue

@@ -165,6 +165,65 @@ def test_a_stub_overlapping_another_on_the_same_side_tries_smaller_flares_then_a
     assert p["skipped"] == [{"junction": 1, "name": "Side Road 1", "reason": "joins"}]
 
 
+def arms(gap=16.0, *, oneway=True, names=("Sherbrooke Road", "Sherbrooke Road"), join=(300.0, 40.0)):
+    """Two arms of one road leaving the road `gap` m apart and becoming one road at `join`, on to 100 m."""
+    tags = {"oneway": "yes"} if oneway else {}
+    x0, x1 = 300.0 - gap / 2, 300.0 + gap / 2
+    tail = [list(join), [join[0], 70.0], [join[0], 100.0]]
+    a = {**junction(x0, 90.0, jid=0, tags=tags), "name": names[0],
+         "line": [[x0, 0.0], [x0 + 2.0, 15.0], *tail]}
+    b = {**junction(x1, 90.0, jid=1, tags=tags), "name": names[1],
+         "line": [[x1, 0.0], [x1 - 2.0, 15.0], *tail]}
+    return [a, b]
+
+
+def test_two_one_way_arms_that_become_one_road_are_one_stub_down_the_middle_at_that_road_s_width():
+    c, sec = road()
+    p = stubs.plan(arms(), c, sec, flat())
+    assert p["skipped"] == [{"junction": 1, "name": "Sherbrooke Road", "reason": "paired", "with": 0}]
+    (st,) = p["stubs"]
+    assert st["junction"] == 0 and st["paired_with"] == 1
+    # Between the two arms, its mouth reaching over both of their starts.
+    assert st["station_m"] == pytest.approx(300.0, abs=0.1)
+    assert st["mouth"]["from_m"] < 292.0 and st["mouth"]["to_m"] > 308.0
+    xy = np.asarray(st["rows"]["xy"], float)
+    assert np.abs(xy[:, 0] - 300.0).max() < 0.5  # down the middle, then on along the joined road
+    # The joined road's width: a two-way road of its class, whatever the arms' own lanes or width.
+    assert st["width_m"] == pytest.approx(section.width_from_tags({"highway": "residential"})[0])
+    narrow = arms()
+    for a in narrow:
+        a["tags"] = {**a["tags"], "lanes": "1", "width": "3.5"}
+    k, _ = stubs._drawn(narrow[0], stubs._Mainline(c, sec), flat(), 1.0)
+    assert stubs._pair(narrow[1], k, stubs._Mainline(c, sec))["tags"] == {"highway": "residential"}
+    # Its outline holds both arms' starts.
+    outline = shapely.Polygon(st["outline"]).buffer(0.05)
+    assert outline.contains(shapely.MultiPoint([[292.0, 3.3], [308.0, 3.3]]))
+
+
+@pytest.mark.parametrize("skirt", [True, False])
+def test_the_pair_s_stub_is_built_with_the_terrain_whole_round_it_and_passes_the_checks(skirt):
+    c, sec, plan, rb, b = built(arms(), dem_h=GROUND - 0.4, skirt=skirt)
+    assert [st.get("paired_with") for st in plan] == [1]
+    meshes = (mesh.ribbon_meshes(rb, c["s"], FRAME, skirt=skirt, cut=b.cut, edge_break=b.edge_break) + b.meshes
+              + mesh.terrain_meshes(rb, 150.0, flat(GROUND - 0.4), FRAME, fold_skirt=not skirt, extra=b.footprint))
+    paved = paved_area(plan)
+    around = validate._grid_in(paved.buffer(3.0), 0.43) + [0.0131, 0.0173]
+    assert (coverage(triangles(meshes), ac_xz(around)) >= 1).all()
+    on_stub = validate._grid_in(paved.buffer(-0.1), 0.61) + [0.0131, 0.0173]
+    assert (coverage(triangles(meshes, "1GRASS"), ac_xz(on_stub)) == 0).all()
+    assert stubs.faults(plan, meshes, [], c, sec, FRAME) == {}
+
+
+@pytest.mark.parametrize("kw", [{"oneway": False, "names": ("Side Road 0", "Link Road")}, {"gap": 90.0}])
+def test_arms_that_aren_t_a_pair_are_left_out_as_joining_as_before(kw):
+    """A two-way link into another road, or arms whose mouths are too far apart, aren't one road's arms."""
+    c, sec = road()
+    js = arms(**kw)
+    p = stubs.plan(js, c, sec, flat())
+    assert all("paired_with" not in s for s in p["stubs"])
+    assert all(sk["reason"] != "paired" for sk in p["skipped"])
+
+
 # -- clusters -----------------------------------------------------------------------------------------------------------
 
 def body(st):
