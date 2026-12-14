@@ -11,7 +11,7 @@ The map page's route previews come from this. Builds don't use it: the worker ro
 - **Weights:** tracks and service roads at a fifth of the priority (the build's class factor of 5), residential streets 0.8 and living streets 0.5, so a route between sparse points keeps to the main road and takes a track or service road only where a point is on it.
 - **Details for the notes:** `track_type` and `surface` are encoded so the preview can say where a route runs on a soft track, which the build draws as loose dirt.
 
-What it can't match: `permit`, which GraphHopper reads as `private` (`RoadAccess.find`), so the preview refuses a permit road the build would take; a one-way track, which the preview drives either way while the build keeps to its direction, because on a track the model no longer reads `car_access` (which carries the direction); and a forestry road closed to other motor vehicles (`access=forestry` with `motor_vehicle=no`), which the build routes: `road_access` takes the first key, `no`, and no other encoded value keeps `forestry` (`foot_road_access` and `bike_road_access` read it as `yes`), so only a custom tag parser, or an extract with the `no` dropped on those ways, would let the preview through. A gate tagged `access=private` on a track's node stopped the preview while tracks read `car_access`; whether GraphHopper's barrier edge still stops it, now that a track reads `road_access`, is to check on the import. The build, which has no node tags for tracks, drives through it.
+What it can't match: `permit`, which GraphHopper reads as `private` (`RoadAccess.find`), so the preview refuses a permit road the build would take; a one-way track, which the preview drives either way while the build keeps to its direction, because on a track the model no longer reads `car_access` (which carries the direction); and a forestry road closed to other motor vehicles (`access=forestry` with `motor_vehicle=no`), which the build routes: `road_access` takes the first key, `no`, and no other encoded value keeps `forestry` (`foot_road_access` and `bike_road_access` read it as `yes`), so only a custom tag parser, or an extract with the `no` dropped on those ways, would let the preview through. A gate tagged `access=no` on a road or track still stops the preview (its barrier edge is closed and its `road_access` is `no`), while the build, which reads no node tags, drives through it; private gates are opened in the extract (above) so both drive through them.
 
 ## Build the image
 
@@ -28,9 +28,14 @@ osmium tags-filter -R australia-latest.osm.pbf w/highway=service -o svc.osm.pbf
 osmium tags-filter -R svc.osm.pbf w/service -o drop-svc.osm.pbf
 osmium tags-filter -R australia-latest.osm.pbf w/4wd_only=yes -o drop-4wd.osm.pbf
 osmium merge drop-svc.osm.pbf drop-4wd.osm.pbf -o drop.osm.pbf
-osmium removeid australia-latest.osm.pbf -I drop.osm.pbf -o australia-routing.osm.pbf
-rm svc.osm.pbf drop-svc.osm.pbf drop-4wd.osm.pbf drop.osm.pbf
+osmium removeid australia-latest.osm.pbf -I drop.osm.pbf -o routing-gated.osm.pbf
+osmium tags-filter -R routing-gated.osm.pbf n/barrier -o barriers.osm.pbf
+python3 open_private_gates.py barriers.osm.pbf open-gates.osc
+osmium apply-changes routing-gated.osm.pbf open-gates.osc -o australia-routing.osm.pbf
+rm svc.osm.pbf drop-svc.osm.pbf drop-4wd.osm.pbf drop.osm.pbf routing-gated.osm.pbf barriers.osm.pbf open-gates.osc
 ```
+
+`open_private_gates.py` (beside this file; it needs pyosmium, `apt install python3-pyosmium`) opens the private gates (the maintainer's decision of 14 Dec 2026: a private gate shouldn't block a route). GraphHopper makes each barrier node an edge of its own, closed to cars where the node's first access value is `private` or `permit` or it's `locked=yes`, and that edge's `road_access` is the node's, which the model refuses. The script writes a change taking the access keys and `locked` off each such gate, and osmium applies it. Gates tagged `access=no`, and physical barriers such as bollards, still block.
 
 `tags-filter` matches any one of its expressions, so the two service filters are chained to match ways with both tags; `-R` keeps their nodes out of the drop list, so only the ways go. A route then can't snap to a driveway or car park: a point on one snaps to the nearest road, as before. Importing the unfiltered extract would let previews run up driveways at a fifth of the priority.
 
