@@ -546,6 +546,9 @@ MOUTH_ROW_M = 0.5
 MOUTH_COLS = 7
 MOUTH_STEP_M = 0.25  # how finely each line's start is looked for along the track
 MOUTH_BACK_M = 6.0  # how far back towards the road a line's start may move, on a skewed track's obtuse side
+MOUTH_MAX_GRADE = 0.3  # it stops where its line climbs or falls more steeply than this
+MOUTH_GRADE_OVER_M = 2.0  # measured over this far along it
+MOUTH_MIN_M = 4.0  # shorter than this, there's no strip
 MOUTH_EDGE_SAMPLES = 5  # the ground is looked at this many times along each edge of the strip's triangles
 
 
@@ -600,6 +603,19 @@ def mouth_mesh(name: str, along, edge: float, length: float, half: float, road: 
     `_line_pose`'s, `edge` where the line leaves the road; None where there's no room."""
     far = min(length, MOUTH_M)
     if far < 2 * MOUTH_ROW_M:
+        return None
+    # It stops at the foot of ground too steep to drive up (a cutting's batter, which has no ramp cut for the track):
+    # draped up the batter it would stand as a wall of dirt beside the road.
+    ds = np.arange(0.0, far + 1e-9, MOUTH_ROW_M)
+    centre = np.array([along(edge + d)[:2] for d in ds])
+    hc = np.asarray(top(centre[:, 0], centre[:, 1]), float)
+    span = max(int(round(MOUTH_GRADE_OVER_M / MOUTH_ROW_M)), 1)
+    for i in range(len(ds) - span):
+        if np.isfinite(hc[i]) and np.isfinite(hc[i + span]) and \
+                abs(hc[i + span] - hc[i]) > MOUTH_MAX_GRADE * (ds[i + span] - ds[i]):
+            far = float(ds[i])
+            break
+    if far < MOUTH_MIN_M:
         return None
     lat = np.linspace(-half, half, MOUTH_COLS)
     prepared = shapely.prepared.prep(road) if not road.is_empty else None

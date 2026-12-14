@@ -127,9 +127,27 @@ def test_the_strip_clears_a_ridge_between_its_rows_and_lies_on_an_even_slope():
     away = np.abs(xy[:, 1] - peak) > 1.5
     assert np.allclose(h[away], GROUND + stub_closures.MOUTH_LIFT_M, atol=0.01)
 
-    def sloped(e, n):  # a cutting's slope, 1 in 1, straight up the track
-        return np.asarray(flat_top(e, n), float) + np.clip(np.asarray(n, float) - HALF, 0.0, None)
+    def sloped(e, n):  # a steady climb, 1 in 5, straight up the track
+        return np.asarray(flat_top(e, n), float) + 0.2 * np.clip(np.asarray(n, float) - HALF, 0.0, None)
 
     (m,) = mouth_of(stub_closures.place_tracks([side(300.0, 90.0)], c, sec, FRAME, sloped))
     xy, h = xy_of([m]), np.asarray(m.positions)[:, 1]
     assert np.allclose(h - sloped(xy[:, 0], xy[:, 1]), stub_closures.MOUTH_LIFT_M, atol=0.01)  # on it, not over it
+
+
+def test_the_strip_stops_at_the_foot_of_a_cutting_s_batter():
+    c, sec = road()
+    foot = HALF + 6.0
+
+    def cutting(e, n):  # flat to 6 m from the edge, then a 1 in 1 batter up the track
+        return np.asarray(flat_top(e, n), float) + np.clip(np.asarray(n, float) - foot, 0.0, None)
+
+    (m,) = mouth_of(stub_closures.place_tracks([side(300.0, 90.0)], c, sec, FRAME, cutting))
+    xy = xy_of([m])
+    assert xy[:, 1].max() <= foot + 0.05 and xy[:, 1].max() >= foot - stub_closures.MOUTH_GRADE_OVER_M - 0.05
+
+    def wall(e, n):  # the batter starts at the road's edge: no strip at all
+        return np.asarray(flat_top(e, n), float) + np.clip(np.asarray(n, float) - HALF, 0.0, None)
+
+    p = stub_closures.place_tracks([side(300.0, 90.0)], c, sec, FRAME, wall)
+    assert mouth_of(p) == [] and tape_of(p)
