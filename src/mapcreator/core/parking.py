@@ -35,8 +35,8 @@ kerb face, in the channel. No mark crosses a driveway's crossing, a pram ramp or
 **Parking signs** (Q4-Q7; `signs`): every zone but a driveway, a yellow-lined no-stopping zone (unless its notes say
 signs too) and an OSM zone gets a post at each end, POST_IN_M inside it, shared where two zones meet within
 SHARE_M, and repeaters at most REPEAT_M apart along it; a bus stop gets one post, at the end traffic reaches first.
-Posts stand `kerbs.POST_BEHIND_M` behind the kerb face, as the other posts do, kept off side roads' mouths, driveways'
-crossings and pram ramps (moved into the zone by MAX_SHIFT_M, or up to half a long zone to MAX_END_SHIFT_M, or left
+Posts stand `kerbs.POST_BEHIND_M` behind the kerb face, as the other posts do, none within END_CLEAR_M of the route's
+ends (the grid and pits: the regulatory signs' rule), kept off side roads' mouths, driveways' crossings and pram ramps (moved into the zone by MAX_SHIFT_M, or up to half a long zone to MAX_END_SHIFT_M, or left
 out), and are solid (Q7). Each zone's panel
 faces traffic coming along that kerb, square to it, its lower edge PANEL_BOTTOM_M over the footpath; panels for zones
 meeting at a post stack. **The faces are our own** (Q6; `atlas`): drawn in Overpass from the layer's fields, green on
@@ -112,6 +112,8 @@ MAX_PANELS = 3
 POST_D = 0.06
 PLATE_M = 0.008
 POST_CLEAR_M = 0.8  # no parking post this near another post
+END_CLEAR_M = signals.END_CLEAR_M  # nor this near the route's ends, where the grid, pits and hot-lap start stand, as
+#                                   the regulatory signs keep clear (a Lonsdale Street post stood 2.7 m from a spawn)
 MATERIAL = "parking"
 RETRO_MATERIAL = "parking_retro"
 PAINT_MATERIAL = "parking_paint"
@@ -700,6 +702,10 @@ def signs(b: signals._Builder, plan: list[_PostPlan], road: signals._Road, flow:
     standing = [tuple(p) for p in others]
     s = road.s
     for p in plan:
+        if p.station - s[0] < END_CLEAR_M or s[-1] - p.station < END_CLEAR_M:
+            out.left_out += 1
+            out.records.append({"side": p.side, "station_m": round(p.station, 1), "left_out": "route_end"})
+            continue
         zone = p.panels[0][0]
         mid = (zone["from_m"] + zone["to_m"]) / 2
         toward = 1 if mid >= p.station else -1
@@ -707,7 +713,9 @@ def signs(b: signals._Builder, plan: list[_PostPlan], road: signals._Road, flow:
         place = None
         reach = max(MAX_SHIFT_M, min(MAX_END_SHIFT_M, (zone["to_m"] - zone["from_m"]) / 2))
         while abs(s[i] - p.station) <= reach and 0 <= i < len(s):
-            if not blocked[p.side][i] and road.kerbs is not None and road.kerbs.k[p.side][i] > 0.5:
+            near_end = s[i] - s[0] < END_CLEAR_M or s[-1] - s[i] < END_CLEAR_M
+            if (not blocked[p.side][i] and not near_end and road.kerbs is not None
+                    and road.kerbs.k[p.side][i] > 0.5):
                 e, n, h = road.place(i, p.side, kc.POST_BEHIND_M)
                 if all(math.hypot(e - x, n - y) >= POST_CLEAR_M for x, y in standing):
                     place = (i, e, n, h)
