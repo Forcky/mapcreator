@@ -366,7 +366,11 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
     boxes = kerbs_core.stretch_boxes(xy, on)
     epsg = getattr(region, "epsg", stp.EPSG)
     councils = {k for b in boxes for k in stp.areas_for(b, epsg)}
-    if not boxes or not councils:
+    if not boxes:
+        # No kerbed town road (on the mainland, none without building footprints: no OSM index), so no council trees.
+        log.info("street trees: none placed (no kerbed town road on the route); trees as before")
+        return trees, None, None, None
+    if not councils:
         return trees, None, None, None  # outside every council's area: nothing to say
     own = {stp.OWN_KERBS[k] for k in councils if k in stp.OWN_KERBS}
     try:
