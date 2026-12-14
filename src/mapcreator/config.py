@@ -67,6 +67,11 @@ class Settings:
     # its zones instead of OSM's `maxspeed` (`core/speed_zones.py`). Empty means they follow OSM alone. `live` reads
     # the layer's own host instead: for development only, never on a worker.
     speed_limits: str = ""
+    # Victoria's speed zones on every road (`providers/vic/speed_zones.py`): the local mirror
+    # `scripts/mirror_speed_limits.py --state vic` writes. On the roads it covers in Victoria, the speed signs and curve
+    # markers follow its zones instead of OSM's `maxspeed`. Empty means they follow OSM alone. `live` reads DTP's layer
+    # instead: for development only, never on a worker.
+    vic_speed_limits: str = ""
     # The State's bridge records (`providers/tas_list/structures.py`): the local mirror `scripts/mirror_structures.py`
     # writes. Their licences are unconfirmed, so this stays empty on a worker until they are. Empty means clearances
     # come from OSM's `maxheight` alone. `live` reads the State Growth services instead: for development only.
@@ -117,6 +122,7 @@ def load() -> Settings:
         source_url=get("MAPCREATOR_SOURCE_URL", "source_url", "").strip(),
         kerb_lines=get("MAPCREATOR_KERB_LINES", "kerb_lines", "").strip(),
         speed_limits=get("MAPCREATOR_SPEED_LIMITS", "speed_limits", "").strip(),
+        vic_speed_limits=get("MAPCREATOR_VIC_SPEED_LIMITS", "vic_speed_limits", "").strip(),
         structures=get("MAPCREATOR_STRUCTURES", "structures", "").strip(),
         tas_lidar_projects=get("MAPCREATOR_TAS_LIDAR", "tas_lidar_projects", "").strip(),
     )
