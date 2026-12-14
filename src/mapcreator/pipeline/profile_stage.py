@@ -11,6 +11,7 @@ from mapcreator.config import Settings
 from mapcreator.core import centreline as cl
 from mapcreator.core import crossings as crossings_core
 from mapcreator.core import dem_age
+from mapcreator.core import gates as gates_core
 from mapcreator.core import profile as pf
 from mapcreator.core import reach
 from mapcreator.core import section as sec
@@ -112,6 +113,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         capped = pf.cap_grade(line.s, first.z)
         prof = pf.smooth_profile(line.s, capped, np.zeros(len(line.s), bool), cutoff_m=pf.DEFAULT_CUTOFF_M)
         prof.z_raw, prof.filled = z_raw, first.filled
+    on_bridge = _tagged(run_idx, runs, crossings_core.is_bridge)
+    in_tunnel = _tagged(run_idx, runs, crossings_core.is_tunnel)
+    fords = _fords(work, line, prof, on_bridge | in_tunnel)
     st = pf.stats(line.s, prof)
 
     np.savez_compressed(
@@ -123,8 +127,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # Where the profile isn't the ground's: the route's own bridges and tunnels (by their tags), and the humps
         # bridged under a road crossing over (`under`). The section stage gives them crown only, and the mesh stage
         # puts rails along the bridges.
-        bridge=_tagged(run_idx, runs, crossings_core.is_bridge),
-        tunnel=_tagged(run_idx, runs, crossings_core.is_tunnel),
+        bridge=on_bridge,
+        tunnel=in_tunnel,
         under=under,
     )
     summary = st.as_dict() | {
@@ -143,6 +147,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         "off_road_coarse_m": round(float(strip.coarse.sum() * (line.s[1] - line.s[0])), 1) if strip is not None else 0.0,
         "humps_under_crossings_m": round(float(under.sum() * (line.s[1] - line.s[0])), 1),
     }
+    if fords:
+        summary["fords"] = {"dipped": sum(f.get("added_m", 0) > 0 for f in fords),
+                            "left_out": sum("left_out" in f for f in fords)}
     summary |= _dem_age(work, line, route["xy"], z_raw, prof.z, fine & ~strip.coarse if strip is not None else fine,
                         dem)
     # Sources that pick their data per place (Tasmania's LiDAR projects over the statewide DEM) say which each stretch
@@ -156,6 +163,35 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     work.write_json(STAGE, "stats.json", summary)
     _plot(work, line, prof, summary)
     return summary
+
+
+def _fords(work: WorkDir, line: cl.Centreline, prof: pf.Profile, skip: np.ndarray) -> list[dict]:
+    """Each ford on the route (gates.json's `fords`, `core.gates`) made the bottom of a shallow dip in the profile
+    (`gates.dip`), in place; written to fords.json with the water's level in each, for the mesh stage. None on a
+    bridge or in a tunnel. A route stage from before gates were found has none."""
+    found = route_stage.gates(work)
+    (work.stage(STAGE) / gates_core.FORDS_FILE).unlink(missing_ok=True)
+    if not found or not found.get("fords"):
+        return []
+    records = found["fords"]
+    length = found.get("length_m") or float(line.s[-1])
+    scale = float(line.s[-1]) / max(float(length), 1e-9)
+    mid = gates_core.stations(records, line.s, line.xy, length)
+    spans = []
+    for r, m in zip(records, mid):
+        half = (r["to_m"] - r["from_m"]) * scale / 2
+        spans.append((m - half, m + half) if np.isfinite(m) else (np.nan, np.nan))
+    ok = [k for k, (a, _) in enumerate(spans) if np.isfinite(a)]
+    d = gates_core.dip(line.s, prof.z, [spans[k] for k in ok], skip=skip)
+    prof.z = prof.z + d.dz
+    prof.grade = prof.grade + d.dgrade
+    prof.vertical_curvature = prof.vertical_curvature + d.dvc
+    out = []
+    for k, r in enumerate(records):
+        base = {key: r[key] for key in ("node", "way", "at_m", "from_m", "to_m") if key in r and r[key] is not None}
+        out.append(base | (d.records[ok.index(k)] if k in ok else {"left_out": "off_the_centreline"}))
+    work.write_json(STAGE, gates_core.FORDS_FILE, {"version": gates_core.FORMAT_VERSION, "fords": out})
+    return out
 
 
 def _dem_age(work: WorkDir, line: cl.Centreline, route_xy: np.ndarray, z_raw: np.ndarray, z: np.ndarray,

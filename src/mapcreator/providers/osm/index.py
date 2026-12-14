@@ -13,7 +13,9 @@ power lines (`power=line` and `power=minor_line`), with their node coordinates
 resolved, in a SQLite file with an R*Tree per kind on the ways' lon/lat boxes.
 The nodes of the drivable roads that carry a tag a build places something by
 (`ROAD_NODE_HIGHWAY`, `crossing=*`, `traffic_sign=*`) are kept in a table of their
-own with `ROAD_NODE_TAGS` of their tags; a road way's node ids say where each is.
+own with `ROAD_NODE_TAGS` of their tags; a road way's node ids say where each is. From layout 6 they include the
+gates, cattle grids and fords mapped on a node (`ROAD_NODE_BARRIERS`, `ROAD_NODE_FORD`), and those of the tracks and
+public service roads a route may use as well as the roads'.
 A query then takes milliseconds and returns the same JSON shape as Overpass, so
 `graph.build` works unchanged.
 
@@ -70,8 +72,12 @@ from mapcreator.providers.osm.overpass import DRIVABLE, PATHS, RAILWAYS, SERVICE
 # the service ways.
 # Layout 5 keeps the tags a track is routed by (`TRACK_TAGS`) as well. A layout 4 index still answers everything, and
 # its tracks come back without them: a route can't use one (`tracks`), and says so.
-SCHEMA_VERSION = "5"
-READABLE_SCHEMAS = ("1", "2", "3", "4", "5")
+# Layout 6 keeps the gates, cattle grids and fords mapped on a node (`ROAD_NODE_BARRIERS`, `ROAD_NODE_FORD`) among the
+# tagged road nodes, and keeps the tagged nodes of the tracks and public service roads a route may use
+# (`overpass.route_way`) as well as the roads'. A layout 5 index still answers everything: a build on it draws no
+# gates or cattle grids and dips only the fords mapped as a way.
+SCHEMA_VERSION = "6"
+READABLE_SCHEMAS = ("1", "2", "3", "4", "5", "6")
 POWER_LINES = frozenset({"line", "minor_line"})
 RAILWAY_CLASSES = frozenset(RAILWAYS.split("|"))
 PATH_CLASSES = frozenset(PATHS.split("|"))
@@ -105,9 +111,14 @@ ROAD_CLASSES = frozenset(DRIVABLE.split("|"))
 # `traffic_signals:direction`), stop and give-way signs, and mapped signs, for the signals and signs a track draws.
 ROAD_NODE_HIGHWAY = frozenset({"traffic_signals", "stop", "give_way", "crossing"})
 ROAD_NODE_KEYS = ("crossing", "traffic_sign")
+# And from layout 6, on the roads and on the tracks a route may use: the gates and cattle grids a road passes through
+# (`barrier` with one of these), and the fords mapped on a node (`ford` with anything but `no`), which a build draws
+# (`core.gates`).
+ROAD_NODE_BARRIERS = frozenset({"gate", "swing_gate", "lift_gate", "cattle_grid"})
+ROAD_NODE_FORD = "ford"
 # What a kept node keeps of its tags: these keys, and any key starting with one of the prefixes.
 ROAD_NODE_TAGS = ("highway", "crossing", "crossing_ref", "traffic_signals", "traffic_sign", "button_operated",
-                  "direction", "stop", "give_way")
+                  "direction", "stop", "give_way", "barrier", "ford", "access", "width", "maxwidth")
 ROAD_NODE_PREFIXES = ("crossing:", "traffic_signals:", "traffic_sign:")
 # pyosmium's node location store. flex_mem keeps every node location in memory, a few GB for a
 # national extract; `sparse_file_array,<file>` keeps them in a file instead, for small machines.
@@ -163,8 +174,16 @@ class _Way:
 
 
 def is_road_node(tags) -> bool:
-    """Whether a node with these tags is one the index keeps, if it's on a drivable road."""
-    return tags.get("highway") in ROAD_NODE_HIGHWAY or any(k in tags for k in ROAD_NODE_KEYS)
+    """Whether a node with these tags is one the index keeps, if it's on a drivable road (or, from layout 6, a track
+    a route may use)."""
+    return tags.get("highway") in ROAD_NODE_HIGHWAY or any(k in tags for k in ROAD_NODE_KEYS) or is_track_node(tags)
+
+
+def is_track_node(tags) -> bool:
+    """Whether a node with these tags is one the index keeps on a track or public service road a route may use (layout
+    6): a gate, a cattle grid or a ford. A track's signs and crossings aren't kept, as a driveway's aren't."""
+    return (tags.get("barrier") in ROAD_NODE_BARRIERS
+            or str(tags.get(ROAD_NODE_FORD) or "no").strip().lower() not in ("no", ""))
 
 
 def road_node_tags(tags) -> dict[str, str]:
@@ -237,6 +256,8 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
                 kind = row[1]
                 if kind == "road":
                     on_roads.update(tagged.keys() & way.refs)
+                elif kind == "service" and route_way(way.tags):  # a track's gates and fords (layout 6)
+                    on_roads.update(i for i in tagged.keys() & way.refs if is_track_node(tagged[i][2]))
                 batch[kind].append(row)
                 counts[_COUNT[kind]] += 1
                 if len(batch[kind]) >= _BATCH:
@@ -265,6 +286,8 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
                 "service_tags": "|".join(SERVICE_TAGS),
                 "road_node_highway": "|".join(sorted(ROAD_NODE_HIGHWAY)),
                 "road_node_keys": "|".join(ROAD_NODE_KEYS),
+                "road_node_barriers": "|".join(sorted(ROAD_NODE_BARRIERS)),
+                "road_node_ford": ROAD_NODE_FORD,
                 **{k: str(v) for k, v in counts.items()},
             }
             con.executemany("INSERT INTO meta (key, value) VALUES (?, ?)", meta.items())
@@ -388,7 +411,7 @@ def _read_osmium(src: Path, locations: str) -> tuple[Iterator[_Way | None], dict
     # before the ways, which keep those on a drivable road. Their locations are on libosmium's 1e-7 degree grid.
     tagged = {n.id: (n.location.lon, n.location.lat, {t.k: t.v for t in n.tags})
               for n in osmium.FileProcessor(str(src), osmium.osm.NODE)
-              .with_filter(osmium.filter.KeyFilter("highway", *ROAD_NODE_KEYS))
+              .with_filter(osmium.filter.KeyFilter("highway", "barrier", ROAD_NODE_FORD, *ROAD_NODE_KEYS))
               if n.location.valid() and is_road_node(n.tags)}
     header = {"reader": f"pyosmium {osmium.version.pyosmium_release}", "osm_timestamp": timestamp,
               "road_nodes": tagged}
@@ -635,33 +658,43 @@ def road_nodes(index_path: str | os.PathLike, bbox: tuple[float, float, float, f
             raise IndexUnavailable(f"{Path(index_path).name} was built before the tagged road nodes (traffic signals, "
                                    "crossings, stop and give-way signs) were indexed; rebuild it")
         roads = _overpass_json(_candidates(con, "road", area), area)
-        ids = sorted({n for e in roads["elements"] if e["type"] == "way" for n in e["nodes"]})
+        on_roads = {n for e in roads["elements"] if e["type"] == "way" for n in e["nodes"]}
+        on_tracks: set[int] = set()
+        if _schema(con) not in ("1", "2", "3", "4", "5"):  # layout 6 keeps the tracks' gates and fords too
+            tracks = _overpass_json([r for r in _candidates(con, "service", area) if route_way(json.loads(r[1]))], area)
+            on_tracks = {n for e in tracks["elements"] if e["type"] == "way" for n in e["nodes"]} - on_roads
+        ids = sorted(on_roads | on_tracks)
         found = []
         for k in range(0, len(ids), _IN_BATCH):
             part = ids[k:k + _IN_BATCH]
             found += con.execute(f"SELECT id, lon, lat, tags_json FROM road_nodes WHERE id IN "
                                  f"({','.join('?' * len(part))})", part).fetchall()
+        found = [r for r in found if r[0] in on_roads or is_track_node(json.loads(r[3]))]
     return {"version": 0.6, "generator": "mapcreator osm index",
             "elements": [{"type": "node", "id": i, "lat": lat, "lon": lon, "tags": json.loads(t)}
                          for i, lon, lat, t in sorted(found)]}
 
 
 def as_indexed_nodes(data: dict) -> dict:
-    """An Overpass answer for the roads narrowed to the tagged road nodes the index keeps (`road_nodes`): the nodes of
-    its road ways that `is_road_node` keeps, in node id order, with `road_node_tags` of their tags. So the development
-    fallback, whose roads answer carries every node's tags, gives what the index gives."""
+    """An Overpass answer for the roads (or the service roads and tracks) narrowed to the tagged road nodes the index
+    keeps (`road_nodes`): the nodes of its road ways, and of its tracks and public service roads a route may use, that
+    `is_road_node` keeps, in node id order, with `road_node_tags` of their tags. So the development fallback, whose
+    answers carry every node's tags, gives what the index gives."""
     elements = data.get("elements", [])
-    on_roads = set()
+    on_roads, on_tracks = set(), set()
     for e in elements:
         if e.get("type") == "way":
             tags, refs = e.get("tags") or {}, e.get("nodes") or []
             closed = len(refs) > 1 and refs[0] == refs[-1]
-            if _kind(tags.get("highway"), tags.get("building"), closed, tags.get("power"),
-                     tags.get("railway")) == "road":
+            kind = _kind(tags.get("highway"), tags.get("building"), closed, tags.get("power"), tags.get("railway"))
+            if kind == "road":
                 on_roads.update(refs)
+            elif kind == "service" and route_way(tags):
+                on_tracks.update(refs)
     nodes = [{"type": "node", "id": e["id"], "lat": e["lat"], "lon": e["lon"], "tags": road_node_tags(e["tags"])}
-             for e in elements if e.get("type") == "node" and e["id"] in on_roads and "lon" in e
-             and is_road_node(e.get("tags") or {})]
+             for e in elements if e.get("type") == "node" and "lon" in e
+             and ((e["id"] in on_roads and is_road_node(e.get("tags") or {}))
+                  or (e["id"] in on_tracks and is_track_node(e.get("tags") or {})))]
     out = {"version": data.get("version", 0.6), "generator": data.get("generator", ""),
            "elements": sorted(nodes, key=lambda n: n["id"])}
     if data.get("remark"):

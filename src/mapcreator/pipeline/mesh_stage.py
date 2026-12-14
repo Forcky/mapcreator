@@ -32,6 +32,7 @@ from mapcreator import cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
 from mapcreator.core import tunnels as tunnels_core
+from mapcreator.core import gates as gates_core
 from mapcreator.core import furniture, grass, junctions, mesh, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import parking as parking_core
@@ -82,6 +83,8 @@ KERBS = "kerbs.json"
 # The regulatory signs and zebra crossings as drawn (`core.signs`): each sign's post, or why it isn't drawn, and each
 # zebra's stripes.
 SIGNS = "signs.json"
+# The gates and cattle grids as drawn (`core.gates`), and those left out and why.
+GATES = "gates.json"
 # The parking bays, yellow lines and parking signs as drawn (`core.parking`): each post, or why it isn't drawn.
 PARKING = "parking.json"
 # The speed limits the furniture used (`core.speed_zones`): where a government's speed zones covered the route, and
@@ -939,6 +942,31 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, TRACK_CLOSURES, {"version": 1, "tracks": taped.records})
         junction_stats = (junction_stats or {}) | {"track_closures": taped.stats}
 
+    # Gates and cattle grids on the route, open, and water in the fords' dips (`core.gates`).
+    (out / GATES).unlink(missing_ok=True)
+    gated, ford_water = None, []
+    found_gates = route_stage.gates(work)
+    if found_gates and found_gates.get("gates"):
+        blocked = np.zeros(len(c["s"]), bool)
+        for key in ("bridge", "tunnel"):
+            blocked |= np.asarray(c[key], bool) if key in c else False
+        if furn_mouths is not None:
+            blocked |= furn_mouths["L"] | furn_mouths["R"]
+        boxes = [(float(g["xy"][0]) - 30.0, float(g["xy"][1]) - 30.0, float(g["xy"][0]) + 30.0,
+                  float(g["xy"][1]) + 30.0) for g in found_gates["gates"]]
+        gated = gates_core.place(found_gates, c, sec, frame, stub_closures.TopSurface(meshes, frame, boxes),
+                                 blocked=blocked)
+        meshes += gated.meshes
+        for name, image in gated.textures.items():
+            textures[name] = str(out / f"{name}.png")
+            image.save(textures[name])
+        work.write_json(STAGE, GATES, {"version": gates_core.FORMAT_VERSION, **gated.stats, "drawn": gated.records})
+    fords_file = work.root / profile_stage.STAGE / gates_core.FORDS_FILE
+    if fords_file.exists():
+        ford_water = gates_core.water_meshes(work.read_json(profile_stage.STAGE, gates_core.FORDS_FILE)["fords"],
+                                             c, sec, frame)
+        meshes += ford_water
+
     # The bridges over the route (`core.crossing_roads`), and the roads crossing it as drawn.
     deck_meshes, deck_stats = crossing_roads.decks(crossing, frame, ground_dem.sample)
     meshes += deck_meshes
@@ -1022,6 +1050,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             # The closures' (closure, closure_retro) and the police cars' (with their own KN5 and night values).
             **(closed.materials if closed is not None else {}),
             **(taped.materials if taped is not None else {}),
+            # The gates' and cattle grids' (`core.gates`), and the fords' water.
+            **(gated.materials if gated is not None else {}),
+            **(gates_core.water_materials() if ford_water else {}),
         },
         textures=textures,
     )
@@ -1071,7 +1102,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"driveways": driveway_stats} if driveway_stats is not None else {}) | (
         {"crossing_roads": cross_stats} if cross_stats is not None else {}) | (
         {"rail_and_paths": lines_built.stats} if lines_built.records else {}) | (
-        {"bridges": decks.stats} if decks else {}) | ({"tunnels": tun.stats} if tun else {}) | ({"kerbs": kerb_stats} if kerb_stats is not None else {}) | (
+        {"bridges": decks.stats} if decks else {}) | ({"gates": gated.stats} if gated is not None else {}) | (
+        {"ford_water": len(ford_water)} if ford_water else {}) | ({"tunnels": tun.stats} if tun else {}) | ({"kerbs": kerb_stats} if kerb_stats is not None else {}) | (
         {"parking": park.stats} if park.stats else {}) | (
         {"speed_limits": {k: v for k, v in speed_summary.items() if k != "disagree"}
          | ({"disagree_stretches": len(speed_summary["disagree"])} if "disagree" in speed_summary else {})}

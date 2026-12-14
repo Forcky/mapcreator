@@ -19,9 +19,10 @@ from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec_core
+from mapcreator.core import gates as gates_core
 from mapcreator.core import tunnels
-from mapcreator.core import (ai_line, closures, furniture, grass, grassfx, junctions, kn5, package, signals, stubs,
-                             textures, treefx, validate)
+from mapcreator.core import (ai_line, closures, furniture, grass, grassfx, junctions, kn5, package, signals,
+                             stage_boards, stub_closures, stubs, textures, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
                                     RoadModel, finish_distance, gate_distances, layouts_for, logic_dummies)
 from mapcreator.core.scene import Scene
@@ -34,6 +35,8 @@ from mapcreator.regions import job_region
 log = logging.getLogger(__name__)
 
 STAGE = "05_track"
+STAGE_BOARDS = "stage_boards.json"  # each layout's stage boards (`core.stage_boards`): where each stands, or why not
+STAGE_BOARDS_PNG = "stage_boards.png"  # their atlas, read back into the KN5s' textures
 # Material values for the base surfaces follow a generator whose tracks pass an in-game load test.
 MATERIAL_PROPS = {
     "road": {"ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.06, "ksSpecularEXP": 28.0},
@@ -195,13 +198,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # The safety net: a tree's or a post's collider that stands on the road is dropped, with its tree, and logged, so a
     # build never fails validation on one (the scenery and mesh stages keep them off it; this catches a miss).
     dropped = _drop_colliders_on_road(scenes)
-    tex, mats, mat_index = _materials_and_textures(work, scenes)
-    # Tangents once, shared by every layout's KN5 (the meshes are the same; only the dummies differ).
-    meshes = [kn5.Kn5Mesh(m.name, mat_index[m.material], m.positions, m.normals, m.uvs, m.triangles,
-                          tangents=kn5.tangents(m.positions.astype(float), m.normals.astype(float),
-                                                m.uvs.astype(float), np.asarray(m.triangles, dtype=np.int64)),
-                          cast_shadows=m.renderable, renderable=m.renderable)
-              for s in scenes for m in s.meshes]
     attributions = _attributions(region, work)
 
     # Preview background: a hillshade of the DEM around the road, fading out with distance.
@@ -250,6 +246,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Nor in a tunnel: its walls stand where a gate's ends would.
     boxes = tunnels.boxes(mesh_stage.built_tunnels(work))
     kerbs = kerbs_core.Kerbs.from_section(sec)
+    # Nor, for the stage boards alone, a driveway's, service road's or track's mouth (`junctions.find_driveways`).
+    drive = junctions.mouths(route_stage.driveways(work, job), c["s"], c["xy"], c["heading"], sec["half_left"],
+                             sec["half_right"])
+    logic = []
     for lay in layouts:
         road = RoadModel.from_arrays(c["s"], c["xy"], c["z"], c["heading"], c["curvature"], c["grade"],
                                      sec["half_left"], sec["half_right"], sec["slope_left"], sec["slope_right"],
@@ -268,6 +268,25 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if kerbs is not None:  # a gate on a kerbed town stretch stands GATE_BEHIND_M behind its kerb face
             wider += [(a, b, kerbs_core.CHANNEL_M + kerbs_core.GATE_BEHIND_M - GATE_OUTSIDE_EDGE_M)
                       for a, b in kerbs.intervals(c["s"], lay.reverse)]
+        board_avoid = (stage_boards.padded(junctions.layout_intervals(mouths, c["s"], lay.reverse), "side_road")
+                       + stage_boards.padded(junctions.layout_intervals(drive, c["s"], lay.reverse), "driveway")
+                       + stage_boards.padded(rb_core.layout_intervals(rings, c["s"], lay.reverse) if rings else [],
+                                             "roundabout")
+                       + stage_boards.padded(ramps_core.layout_intervals(ramps, c["s"], lay.reverse) if ramps else [],
+                                             "slip_ramp")
+                       + stage_boards.padded(pram_core.layout_intervals(prams, c["s"], lay.reverse) if prams else [],
+                                             "pram_ramp")
+                       + stage_boards.padded(tunnels.layout_intervals(boxes, c["s"], lay.reverse), "tunnel")
+                       + stage_boards.padded(bridges_core.layout_intervals(decks, c["s"], lay.reverse), "bridge"))
+        logic.append((lay, road, avoid, wider, sorted(board_avoid)))
+    # The rally stage boards at each layout's own gates (`core.stage_boards`): in that layout's KN5 alone.
+    boards = _stage_boards(logic, scene, work)
+    board_scene = _board_scene(boards, scene.frame, out_root)
+    mat_scenes = scenes + ([board_scene] if board_scene is not None else [])
+    tex, mats, mat_index = _materials_and_textures(work, mat_scenes)
+    # Tangents once, shared by every layout's KN5 (the meshes are the same, but for the stage boards and the dummies).
+    meshes = [_kn5_mesh(m, mat_index) for s in scenes for m in s.meshes]
+    for lay, road, avoid, wider, _ in logic:
         dummies = logic_dummies(road, scene.frame, avoid, wider)
         gates = dict(zip(("start", "finish"), gate_distances(road, avoid)))
         moved = {k: round(d - usual, 1) for (k, d), usual in zip(gates.items(), (GATE_FROM_END_M,
@@ -276,7 +295,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         pits = sum(1 for d in dummies if d.name.startswith("AC_PIT_"))
         kdummies = [kn5.Kn5Dummy(d.name, kn5.dummy_matrix(d.position, d.forward, d.up)) for d in dummies]
         kn5_name = f"{job.track_id}_{lay.key}.kn5" if multi else f"{job.track_id}.kn5"
-        kn5.write(track_dir / kn5_name, root=job.track_id, textures=tex, materials=mats, meshes=meshes,
+        own = [_kn5_mesh(m, mat_index) for m in boards[lay.key].meshes]
+        kn5.write(track_dir / kn5_name, root=job.track_id, textures=tex, materials=mats, meshes=meshes + own,
                   dummies=kdummies)
 
         layout_dir = track_dir / lay.key if multi else track_dir
@@ -351,6 +371,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             # Each early apex the line keeps room from the outside edge for: metres along the AI line, and whether
             # the road was too narrow for it (then it's hinted above).
             "exit_clearance": [[round(a), round(b), short] for a, b, _, short in line.exits or []],
+            "stage_boards": boards[lay.key].stats["boards"],
         } | ({"gates_moved_m": moved} if moved else {})
 
     power_geo = work.root / scenery_stage.STAGE / "power.geojson"
@@ -384,10 +405,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         grass_fx=grass.grass_fx(mat_index, look) if pack else None,
         dirt_colours=(textures.tyre_dirt_colours() if has_gravel
                       else textures.tyre_dirt_colours("dirt_road") if has_dirt else None),
-        water_materials=["water"] if "water" in mat_index else [], water_type=water_type or "LAKE",
+        # The lakes' and the fords' water (`core.gates`) take CSP's water shader.
+        water_materials=[n for n in ("water", gates_core.WATER_MATERIAL) if n in mat_index],
+        water_type=water_type or "LAKE",
         tree_list=tree_list[0] if tree_list else None,
         tree_surfaces=[*ground, "grass"] if "grass" in mat_index else ground,
-        retro_materials=retro_materials(scenes, mats),
+        retro_materials=retro_materials(mat_scenes, mats),
         # The traffic signals' amber, flashing (`core.signals`, Q1 of the traffic lights research).
         flashing=([signals.AMBER_MATERIAL], signals.flash_condition(), signals.FLASH_EMISSIVE)
         if signals.AMBER_MATERIAL in mat_index else None,
@@ -408,6 +431,57 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     summary["zip_mb"] = round(zip_path.stat().st_size / 1e6, 1)
     summary["kn5_mb"] = round(sum(p.stat().st_size for p in track_dir.glob("*.kn5")) / 1e6, 1)
     return summary
+
+
+def _kn5_mesh(m, mat_index: dict[str, int]) -> kn5.Kn5Mesh:
+    return kn5.Kn5Mesh(m.name, mat_index[m.material], m.positions, m.normals, m.uvs, m.triangles,
+                       tangents=kn5.tangents(m.positions.astype(float), m.normals.astype(float), m.uvs.astype(float),
+                                             np.asarray(m.triangles, dtype=np.int64)),
+                       cast_shadows=m.renderable, renderable=m.renderable)
+
+
+def _stage_boards(logic: list, scene: Scene, work: WorkDir) -> dict[str, stage_boards.Built]:
+    """Each layout's stage boards (`core.stage_boards`), by layout key, from its own gates as `logic_dummies` places
+    them: planned clear of its mouths and the like (`board_avoid`), standing on the mesh stage's ground, and none left
+    standing on its road as built (the safety net). Their records go to `STAGE_BOARDS`."""
+    plans = {}
+    areas = []
+    for lay, road, avoid, _wider, board_avoid in logic:
+        start, finish = gate_distances(road, avoid)
+        spots = stage_boards.plan(road.length, start, finish, board_avoid)
+        plans[lay.key] = (spots, start, finish)
+        for sp in spots:
+            if sp.d_m is not None:
+                p = road.at(sp.d_m)
+                r = max(p["half_left"], p["half_right"]) + 12.0
+                areas.append((p["e"] - r, p["n"] - r, p["e"] + r, p["n"] + r))
+    top = stub_closures.TopSurface(scene.meshes, scene.frame, areas,
+                                   prefixes=stub_closures.GROUND_PREFIXES + (kerbs_core.FOOTWAY,))
+    road_meshes = [m for m in scene.meshes if validate.is_road_mesh(m.name)]
+    on_road = validate.RoadSurface(validate.mesh_nodes(road_meshes)["nodes"]).covers if road_meshes else None
+    out, doc = {}, {"version": stage_boards.FORMAT_VERSION, "layouts": {}}
+    for lay, road, _avoid, wider, _ in logic:
+        spots, start, finish = plans[lay.key]
+        built = stage_boards.build(spots, road, scene.frame, wider=wider, ground=top, on_road=on_road)
+        out[lay.key] = built
+        dropped = [f"{sp.kind} {side}" for sp in spots for side, why in sp.dropped.items()]
+        if dropped:
+            log.warning("stage boards dropped, standing on the road (%s): %s", lay.key or "main", ", ".join(dropped))
+        doc["layouts"][lay.key or "main"] = {"reverse": lay.reverse, "length_m": round(road.length, 1),
+                                             "gates_m": {"start": round(start, 1), "finish": round(finish, 1)},
+                                             "boards": built.records(), "count": built.stats["boards"]}
+    work.write_json(STAGE, STAGE_BOARDS, doc)
+    return out
+
+
+def _board_scene(boards: dict[str, stage_boards.Built], frame, out_root) -> Scene | None:
+    """The stage boards' materials and atlas as a scene with no meshes of its own (each layout's go in its KN5 alone),
+    for the KN5s' materials and textures and ext_config.ini's night values; None with no boards at all."""
+    if not any(b.meshes for b in boards.values()):
+        return None
+    path = out_root / STAGE_BOARDS_PNG
+    stage_boards.atlas().save(path)
+    return Scene(frame, materials=stage_boards.materials(), textures={stage_boards.TEXTURE: str(path)})
 
 
 def _unsealed(sec) -> np.ndarray:

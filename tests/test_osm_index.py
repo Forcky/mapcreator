@@ -250,7 +250,7 @@ def test_build_keeps_drivable_roads_and_closed_buildings(extract, tmp_path):
     assert json.loads(rows[30][2]) == {"building": "house", "building:levels": "2"}
     assert rows[30][4] is None
     meta = index.metadata(tmp_path / "out.sqlite")
-    assert meta["source"] == "fixture.osm" and meta["roads"] == "6" and meta["schema"] == index.SCHEMA_VERSION == "5"
+    assert meta["source"] == "fixture.osm" and meta["roads"] == "6" and meta["schema"] == index.SCHEMA_VERSION == "6"
     assert meta["railways"] == "2" and meta["paths"] == "3" and meta["railway_classes"] == overpass.RAILWAYS
     assert meta["service_ways"] == "3" and meta["service_classes"] == overpass.SERVICE
     assert not (tmp_path / "out.sqlite.partial").exists()
@@ -404,11 +404,13 @@ def test_route_stage_asks_overpass_without_an_index(osm_index, tmp_path, monkeyp
     result = route_stage.run(job, _settings(tmp_path), WorkDir(tmp_path / "work"))
     assert result["ways"] == 1
     # Overpass takes south, west, north, east. Then the tracks in the same box (routed on), the railways and paths round
-    # the route (stage 2c), and the service roads and tracks (driveways' mouths).
-    assert len(queries) == 4 and "(-42.820000,147.280500,-42.780000,147.329500)" in queries[0]
+    # the route (stage 2c), the tracks' query again for their gates and fords (the cache answers it in a real build),
+    # and the service roads and tracks (driveways' mouths).
+    assert len(queries) == 5 and "(-42.820000,147.280500,-42.780000,147.329500)" in queries[0]
     assert overpass.SERVICE_FILTER in queries[1] and "(-42.820000,147.280500,-42.780000,147.329500)" in queries[1]
     assert overpass.RAILWAYS_FILTER in queries[2] and overpass.PATHS_FILTER in queries[2]
-    assert overpass.SERVICE_FILTER in queries[3]
+    assert queries[3] == queries[1]
+    assert overpass.SERVICE_FILTER in queries[4]
     work = WorkDir(tmp_path / "work")
     assert route_stage.osm_selection(work, _settings(tmp_path)) == {"overpass_filter": overpass.ROADS_FILTER,
                                                                      "overpass_lines_filter": roads.LINES_SELECTION,
@@ -686,8 +688,10 @@ def test_overpass_gives_the_same_tagged_road_nodes_as_the_index(osm_index, tmp_p
     from_overpass = roads.road_nodes_for_bbox(box, _settings(tmp_path), fetch=fake_overpass)
     assert from_overpass["elements"] == from_index["elements"]
     assert [e["id"] for e in from_index["elements"]] == [2, 4, 6, 40]
-    # The roads query itself, so a build that has fetched its roads asks Overpass nothing new (the cache answers).
-    assert queries == [overpass.query_for_bbox(box[1], box[0], box[3], box[2])]
+    # The roads query itself and the service query (for the tracks' gates and fords), so a build that has fetched its
+    # roads and tracks asks Overpass nothing new (the cache answers).
+    assert queries == [overpass.query_for_bbox(box[1], box[0], box[3], box[2]),
+                       overpass.service_query_for_bbox(box[1], box[0], box[3], box[2])]
     assert roads.road_nodes_for_bbox(box, _settings(tmp_path, osm_index), fetch=_no_overpass) == from_index
 
 
