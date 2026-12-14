@@ -15,9 +15,31 @@ the worker) writes the trees into the same SQLite file as the councils' kerb lin
 and no worker egress. A mirror written before the trees were added has no `trees` table: it reads as no street trees,
 and the build goes on as before (`read` returns None).
 
+**The City of Melbourne's trees** (Q12's mainland follow-up). "Trees, with species and dimensions (Urban Forest)"
+(`data.melbourne.vic.gov.au`, dataset `trees-with-species-and-dimensions-urban-forest`, explore API v2.1; licence "CC
+BY", https://creativecommons.org/licenses/by/4.0/legalcode, the portal's own metadata read 14 Dec 2026, which names no
+attribution wording, so it is credited as "© City of Melbourne"; last modified 22 Sep 2025): 82,064 points in WGS84,
+each with `scientific_name`, `genus` (never empty), `common_name`, `diameter_breast_height` (cm), `age_description`,
+`useful_life_expectency` (sic) and `located_in`: Street (33,802) or Park (48,262). Only the street trees are mirrored.
+The layer has no height or crown width, so a Melbourne tree's height is its family's (`species.HEIGHT_M`); its species
+is the layer's `scientific_name`, else its `genus` (`core.species.street_family`). Its points are in EPSG:28355 (MGA
+zone 55, the Australia region's CRS there), from the portal's WGS84 taken as GDA2020 as OSM's is. The City of
+Melbourne publishes no kerb lines: its kerbs are the rule's, and its trees apply where they are
+(`core.street_trees.covered_near`).
+
+**Brisbane.** Brisbane City Council publishes no per-tree inventory (its portal, searched 14 Dec 2026: only the street
+tree landscape character precincts, a table of recommended species per precinct, the City Plan's significant landscape
+tree overlay and one arboretum's 1,181 trees). Planting trees by rule from the precincts would be trees from rules, not
+data, so Brisbane gets none here; its roads keep their generic trees.
+
+**Which trees a region reads** (`AREAS`, `areas_for`): each source's extent in its own CRS. A box outside every one
+reads nothing, and the mirror is read for the sources whose area the box reaches (`read`'s `sources`), so a box in one
+CRS never meets another source's points.
+
 The mirror's tables (TREES_FORMAT_VERSION, in `meta` as `trees_format_version`): `trees` (id, source, asset: the
-council's Asset_ID, x and y in EPSG:28355, species, height_m and crown_m, NULL where the layer has none) and an R*Tree
-`trees_rtree` on their points; a row in `sources` (`hobart_trees`) with the layer's url, licence and dates.
+council's id, x and y in the source's CRS (`AREAS`), species, height_m and crown_m, NULL where the layer has none) and
+an R*Tree `trees_rtree` on their points; a row in `sources` per source (`hobart_trees`, `melbourne_trees`) with its
+url, licence and dates. A mirror written before Melbourne's trees were added reads as none there.
 """
 
 from __future__ import annotations
@@ -31,11 +53,12 @@ from pathlib import Path
 
 import numpy as np
 
-from mapcreator.providers.base import Attribution
+from mapcreator.providers.base import LONLAT_CRS, Attribution
 
 TREES_FORMAT_VERSION = 1
 EPSG = 28355
 HOBART_TREES = "hobart_trees"
+MELBOURNE_TREES = "melbourne_trees"
 ATTRIBUTIONS = {
     HOBART_TREES: Attribution(
         dataset='"TreesWithAssetID" (road trees) from the City of Hobart',
@@ -43,7 +66,26 @@ ATTRIBUTIONS = {
         licence="CC BY 4.0",
         licence_url="https://creativecommons.org/licenses/by/4.0/",
     ),
+    MELBOURNE_TREES: Attribution(
+        dataset='"Trees, with species and dimensions (Urban Forest)" (street trees) from the City of Melbourne',
+        holder="© City of Melbourne",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
+    ),
 }
+# Each source's extent, (EPSG, box) in that CRS: Hobart's is its kerb lines' area (`kerb_lines.AREAS`), Melbourne's
+# the portal's bbox (14 Dec 2026) and 200 m more.
+AREAS = {
+    HOBART_TREES: (28355, (517800.0, 5245600.0, 529700.0, 5256500.0)),
+    MELBOURNE_TREES: (28355, (314800.0, 5808400.0, 323500.0, 5817400.0)),
+}
+# Sources whose trees stand beside the council's own kerb lines (`kerb_lines` source); the others' kerbs are the rule's.
+OWN_KERBS = {HOBART_TREES: "hobart"}
+MELBOURNE_PORTAL = ("https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets/"
+                    "trees-with-species-and-dimensions-urban-forest")
+MELBOURNE_EXPORT = f"{MELBOURNE_PORTAL}/exports/geojson"
+MELBOURNE_FIELDS = ("com_id", "scientific_name", "genus", "located_in")
+MELBOURNE_STREET = "Street"
 HOBART_TREES_LAYER = "https://services1.arcgis.com/NHqdsnvwfSTg42I8/arcgis/rest/services/TreesWithAssetID/FeatureServer/0"
 ROAD_TREE = "roatree"
 PAGE = 1000  # the layer's maxRecordCount
@@ -96,11 +138,18 @@ class StreetTrees:
                 for i, p, s, h, c in zip(self.ids, self.xy, self.species, self.height, self.crown)]
 
 
+def areas_for(bbox: tuple[float, float, float, float], epsg: int = EPSG) -> list[str]:
+    """The sources whose area a box (in `epsg`) reaches into."""
+    x0, y0, x1, y1 = bbox
+    return [k for k, (e, (a, b, c, d)) in AREAS.items() if e == epsg and x0 <= c and x1 >= a and y0 <= d and y1 >= b]
+
+
 # -- reading the mirror ------------------------------------------------------------------------------------------------
 
-def read(path: str | Path, bbox: tuple[float, float, float, float]) -> StreetTrees | None:
-    """The mirror's street trees in `bbox` (MGA55), or None where the mirror has no trees (written before they were
-    added). The file is opened read-only and immutable."""
+def read(path: str | Path, bbox: tuple[float, float, float, float],
+         sources: list[str] | None = None) -> StreetTrees | None:
+    """The mirror's street trees in `bbox` (in their sources' CRS), from `sources` only where given, or None where the
+    mirror has no trees (written before they were added). The file is opened read-only and immutable."""
     uri = f"file:{Path(path).as_posix()}?mode=ro&immutable=1"
     con = sqlite3.connect(uri, uri=True)
     try:
@@ -109,10 +158,11 @@ def read(path: str | Path, bbox: tuple[float, float, float, float]) -> StreetTre
             return None
         if int(version[0]) != TREES_FORMAT_VERSION:
             raise ValueError(f"street trees in {path}: format {version[0]} isn't {TREES_FORMAT_VERSION}; mirror again")
+        only = "" if sources is None else f" AND t.source IN ({','.join('?' * len(sources))})"
         rows = con.execute(
             "SELECT t.id, t.x, t.y, t.species, t.height_m, t.crown_m, t.source FROM trees_rtree r "
-            "JOIN trees t ON t.id = r.id WHERE r.maxx >= ? AND r.minx <= ? AND r.maxy >= ? AND r.miny <= ?",
-            (bbox[0], bbox[2], bbox[1], bbox[3])).fetchall()
+            "JOIN trees t ON t.id = r.id WHERE r.maxx >= ? AND r.minx <= ? AND r.maxy >= ? AND r.miny <= ?" + only,
+            (bbox[0], bbox[2], bbox[1], bbox[3], *(sources or ()))).fetchall()
     finally:
         con.close()
     return StreetTrees.of([r[:6] for r in rows], {r[6] for r in rows})
@@ -186,6 +236,53 @@ def hobart_trees(bbox: tuple[float, float, float, float] | None = None, user_age
     return out, modified
 
 
+def melbourne_rows_from_geojson(collection: dict) -> list[tuple]:
+    """The Melbourne portal's GeoJSON export as rows (asset, x, y, species, height, crown) in MGA55: its street trees
+    only, each with its `scientific_name`, else its `genus`; no height or crown (the layer has none)."""
+    from pyproj import Transformer
+
+    to = Transformer.from_crs(LONLAT_CRS, 28355, always_xy=True)
+    keep = []
+    for f in collection.get("features") or []:
+        p, g = f.get("properties") or {}, f.get("geometry") or {}
+        if (p.get("located_in") or "").strip() != MELBOURNE_STREET or g.get("type") != "Point":
+            continue
+        c = g.get("coordinates") or ()
+        if len(c) < 2 or c[0] is None or c[1] is None:
+            continue
+        keep.append((p.get("com_id"), float(c[0]), float(c[1]),
+                     _text(p.get("scientific_name")) or _text(p.get("genus"))))
+    if not keep:
+        return []
+    x, y = to.transform([k[1] for k in keep], [k[2] for k in keep])
+    return [(None if a is None else str(a), float(xx), float(yy), sp, None, None)
+            for (a, _, _, sp), xx, yy in zip(keep, x, y)]
+
+
+def _melbourne_where(bbox: tuple[float, float, float, float] | None) -> str:
+    where = f"located_in = '{MELBOURNE_STREET}'"
+    if bbox is None:
+        return where
+    from pyproj import Transformer
+
+    back = Transformer.from_crs(28355, LONLAT_CRS, always_xy=True)
+    lon, lat = back.transform([bbox[0], bbox[2], bbox[0], bbox[2]], [bbox[1], bbox[1], bbox[3], bbox[3]])
+    return f"{where} AND in_bbox(geolocation, {min(lat):.6f}, {min(lon):.6f}, {max(lat):.6f}, {max(lon):.6f})"
+
+
+def melbourne_trees(bbox: tuple[float, float, float, float] | None = None, user_agent: str = "mapcreator mirror"):
+    """The City of Melbourne's street trees, all of them or those in `bbox` (MGA55): (rows, modified), each row
+    (asset, x, y, species, height, crown), and the dataset's last change (ISO date) or None. The portal's GeoJSON
+    export in one request (about 34,000 points)."""
+    from mapcreator.providers.councils.kerb_lines import _get
+
+    info = _get(MELBOURNE_PORTAL, user_agent=user_agent).json()
+    modified = (((info.get("metas") or {}).get("default") or {}).get("modified") or "")[:10] or None
+    got = _get(MELBOURNE_EXPORT, {"select": ",".join(MELBOURNE_FIELDS), "where": _melbourne_where(bbox)},
+               timeout=600.0, user_agent=user_agent).json()
+    return melbourne_rows_from_geojson(got), modified
+
+
 def _text(v) -> str | None:
     v = str(v).strip() if v is not None else ""
     return v or None
@@ -199,23 +296,31 @@ def _number(v) -> float | None:
     return x if np.isfinite(x) and x > 0 else None
 
 
-def live(bbox: tuple[float, float, float, float], cache_dir: Path, user_agent: str) -> StreetTrees:
-    """Development only (`MAPCREATOR_KERB_LINES=live`): Hobart's road trees in a box straight from ArcGIS Online, cached
-    per box. A worker reads the mirror."""
-    from mapcreator.providers.councils.kerb_lines import AREAS, HOBART, areas_for
+def live(bbox: tuple[float, float, float, float], cache_dir: Path, user_agent: str,
+         epsg: int = EPSG) -> StreetTrees:
+    """Development only (`MAPCREATOR_KERB_LINES=live`): the street trees of every source whose area the box (in
+    `epsg`) reaches, straight from the councils' servers, cached per source and box. A worker reads the mirror."""
+    from mapcreator.providers.councils.kerb_lines import AREAS as KERB_AREAS
+    from mapcreator.providers.councils.kerb_lines import HOBART, areas_for as kerb_areas_for
 
-    if HOBART not in areas_for(bbox) or not AREAS:
-        return StreetTrees()
+    fetch = {HOBART_TREES: hobart_trees, MELBOURNE_TREES: melbourne_trees}
     folder = Path(cache_dir) / "kerb_lines"
-    folder.mkdir(parents=True, exist_ok=True)
-    key = hashlib.sha256(json.dumps([round(v) for v in bbox]).encode()).hexdigest()[:16]
-    f = folder / f"hobart_trees_{key}.json"
-    if f.exists():
-        rows = json.loads(f.read_text())
-    else:
-        rows, _ = hobart_trees(bbox, user_agent)
-        f.write_text(json.dumps(rows))
-    # Ids for the box only: a hash of the point, so the same tree from two boxes is one tree.
-    out = [(int(hashlib.sha256(f"{x:.2f},{y:.2f}".encode()).hexdigest()[:12], 16), x, y, sp, h, cr)
-           for _, x, y, sp, h, cr in rows]
-    return StreetTrees.of(out, {HOBART_TREES} if out else set())
+    out, sources = [], set()
+    for name in areas_for(bbox, epsg):
+        if name == HOBART_TREES and (HOBART not in kerb_areas_for(bbox) or not KERB_AREAS):
+            continue
+        folder.mkdir(parents=True, exist_ok=True)
+        key = hashlib.sha256(json.dumps([round(v) for v in bbox]).encode()).hexdigest()[:16]
+        f = folder / f"{name.split('_')[0]}_trees_{key}.json"
+        if f.exists():
+            rows = json.loads(f.read_text())
+        else:
+            rows, _ = fetch[name](bbox, user_agent)
+            f.write_text(json.dumps(rows))
+        # Ids for the box only: a hash of the point, so the same tree from two boxes is one tree.
+        got = [(int(hashlib.sha256(f"{x:.2f},{y:.2f}".encode()).hexdigest()[:12], 16), x, y, sp, h, cr)
+               for _, x, y, sp, h, cr in rows]
+        out += got
+        if got:
+            sources.add(name)
+    return StreetTrees.of(out, sources)

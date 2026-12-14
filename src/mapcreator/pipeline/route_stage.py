@@ -18,6 +18,7 @@ from mapcreator.config import Settings
 from mapcreator.core import bridge_records
 from mapcreator.core import centreline
 from mapcreator.core import crossings as crossings_core
+from mapcreator.core import gates as gates_core
 from mapcreator.core import junctions as junctions_core
 from mapcreator.core import layout as layout_core
 from mapcreator.core import pram_ramps
@@ -295,9 +296,11 @@ def soft_message(grade: str, from_m: float, length_m: float, name: str | None = 
 
 
 def gates_message(fords: int = 0) -> str:
-    """The preview's note that gates and fords aren't drawn (Q7), counting the fords where the router knows them."""
+    """The preview's note about the gates and fords on a track (Q7), counting the fords where the router knows them:
+    the build draws gates open and fords as a shallow wet dip (`core.gates`)."""
     counted = f"The route goes through {fords} ford{'s' if fords != 1 else ''}. " if fords else ""
-    return f"{counted}Gates and fords aren't drawn: the road runs straight through them."
+    return (f"{counted}Gates and cattle grids mapped on the route are drawn open, and fords as a shallow dip with water "
+            "in it.")
 
 
 def uses_restricted_roads(runs: list[dict]) -> bool:
@@ -618,6 +621,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     summary |= _write_crossing_lines(data, g, route, region, settings, work, records)
     if records_state is not None:
         summary |= _write_bridge_records(records, records_state, route, route_runs, region, work)
+    # The tagged nodes on the roads and tracks: the gates, cattle grids and fords on the route (`core.gates`), and with
+    # the junctions the signals, signs and crossings.
+    road_nodes = _road_nodes(data, region, settings, _bbox(job, 0.02))
+    summary |= _write_gates(road_nodes, route, region, work)
     if job.junctions == Junctions.CLOSED:
         found = junctions_core.find(g, route.xy, to_lonlat=region.to_lonlat())
         work.write_json(STAGE, JUNCTIONS, {"version": found.pop("version"), "crs": f"EPSG:{region.epsg}", **found})
@@ -627,7 +634,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                        **found_ramps})
         summary |= {"ramps": len(found_ramps["ramps"])}
         summary |= _write_driveways(data, route, region, settings, work)
-        road_nodes = _road_nodes(data, region, settings, _bbox(job, 0.02))
         summary |= _write_signals(road_nodes, g, route, region, work)
         summary |= _write_signs(road_nodes, g, route, region, work, found["junctions"])
         summary |= _write_pedestrian_crossings(road_nodes, route, region, work)
@@ -648,8 +654,11 @@ def _road_nodes(data: dict, region, settings: Settings,
     "tags"}` in the region's CRS; or None and why not (an OSM index built before they were kept, or Overpass not
     answering)."""
     try:
-        found_nodes = (osm_roads.road_nodes_for_bbox(bbox, settings) if settings.osm_index
-                       else osm_index.as_indexed_nodes(data))
+        if settings.osm_index:
+            found_nodes = osm_roads.road_nodes_for_bbox(bbox, settings)
+        else:  # the roads answer in hand, and the tracks' gates and fords from the service query (cached)
+            found_nodes = osm_roads.merge_nodes(osm_index.as_indexed_nodes(data),
+                                                osm_roads.track_nodes_for_bbox(bbox, settings))
     except osm_roads.INDEX_ERRORS:
         return None, "the OSM index was built before traffic signals and other tagged road nodes were kept: rebuild it"
     except httpx.HTTPError:
@@ -659,6 +668,28 @@ def _road_nodes(data: dict, region, settings: Settings,
     x, y = to_xy.transform([e["lon"] for e in elements], [e["lat"] for e in elements]) if elements else ([], [])
     return [{"id": e["id"], "xy": (float(a), float(b)), "tags": e.get("tags") or {}}
             for e, a, b in zip(elements, x, y)], None
+
+
+def _write_gates(road_nodes: tuple[list | None, str | None], route: osm_graph.Route, region, work: WorkDir) -> dict:
+    """Write gates.json (`core.gates.find`): the gates, cattle grids and fords on the route, from the tagged road nodes
+    (`_road_nodes`) and the ways tagged as fords. Without the nodes (an OSM index from before layout 6 keeps none on
+    the tracks, and one from before layout 4 none at all) only the fords mapped as a way are found, and the file says
+    why."""
+    nodes, why = road_nodes
+    seg_tags = [{**route.ways[int(w)]["tags"], "id": route.ways[int(w)]["id"]} for w in route.seg_way]
+    found = gates_core.find(route.xy, seg_tags, nodes or [], to_lonlat=region.to_lonlat())
+    found = {"version": found.pop("version"), "crs": f"EPSG:{region.epsg}",
+             **({"unavailable": why} if why is not None else {}), **found}
+    work.write_json(STAGE, gates_core.FILE, found)
+    kinds = [r["kind"] for r in found["gates"]]
+    return {"gates": {"gates": kinds.count("gate"), "cattle_grids": kinds.count("cattle_grid"),
+                      "fords": len(found["fords"])}}
+
+
+def gates(work: WorkDir) -> dict | None:
+    """gates.json as the route stage wrote it, or None for a build from before gates were found."""
+    path = work.stage(STAGE) / gates_core.FILE
+    return work.read_json(STAGE, gates_core.FILE) if path.exists() else None
 
 
 def _write_signals(road_nodes: tuple[list | None, str | None], g: osm_graph.RoadGraph, route: osm_graph.Route, region,

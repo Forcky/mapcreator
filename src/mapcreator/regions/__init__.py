@@ -163,21 +163,33 @@ def _tas_kerb_lines(boxes, settings: Settings):
     return out
 
 
-def _tas_street_trees(boxes, settings: Settings):
-    """The City of Hobart's street trees in the boxes, from the kerb lines' mirror (`kerb_lines`; or, in development,
-    `live` from ArcGIS Online); None where it's not set, or the mirror has no trees."""
-    if not settings.kerb_lines:
-        return None
-    from mapcreator.providers.councils import street_trees as st
+def _council_street_trees(epsg: int) -> Callable[[list, Settings], object]:
+    """The councils' street trees in the boxes (in `epsg`), from the kerb lines' mirror (`kerb_lines`; or, in
+    development, `live` from the councils' servers): the City of Hobart's in Tasmania, the City of Melbourne's in MGA
+    zone 55 (`providers.councils.street_trees.AREAS`). None where it's not set, or the mirror has no trees; boxes
+    outside every council's area read nothing."""
 
-    out = None
-    for box in boxes:
-        got = (st.live(box, settings.cache_dir, settings.user_agent) if settings.kerb_lines == "live"
-               else st.read(settings.kerb_lines, box))
-        if got is None:
+    def trees(boxes, settings: Settings):
+        if not settings.kerb_lines:
             return None
-        out = got if out is None else out.merged(got)
-    return out
+        from mapcreator.providers.councils import street_trees as st
+
+        out = None
+        for box in boxes:
+            sources = st.areas_for(box, epsg)
+            if not sources:
+                continue
+            got = (st.live(box, settings.cache_dir, settings.user_agent, epsg) if settings.kerb_lines == "live"
+                   else st.read(settings.kerb_lines, box, sources))
+            if got is None:
+                return None
+            out = got if out is None else out.merged(got)
+        return st.StreetTrees() if out is None else out
+
+    return trees
+
+
+_tas_street_trees = _council_street_trees(28355)
 
 
 def _tas_kerb_use(boxes, settings: Settings):
@@ -660,7 +672,9 @@ def australia(zone: int) -> Region:
                   grass=_mainland_grass(epsg), height_datum="AHD (approximately; SRTM-derived)",
                   # Brisbane City Council's parking lines (`providers.councils.parking_lines`), in MGA zone 56, and
                   # the City of Melbourne's parking bays (`providers.councils.melbourne_bays`), in zone 55.
-                  kerb_use={56: _brisbane_kerb_use, 55: _melbourne_kerb_use}.get(zone))
+                  kerb_use={56: _brisbane_kerb_use, 55: _melbourne_kerb_use}.get(zone),
+                  # The City of Melbourne's street trees (`providers.councils.street_trees`), in MGA zone 55.
+                  street_trees=_council_street_trees(epsg) if zone == 55 else None)
 
 
 # What users are told is supported (names and extents for the map page): Tasmania with

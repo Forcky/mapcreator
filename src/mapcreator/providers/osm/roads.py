@@ -105,8 +105,25 @@ def road_nodes_for_bbox(bbox: tuple[float, float, float, float], settings: Setti
     if settings.osm_index:
         return index.road_nodes(settings.osm_index, bbox)
     west, south, east, north = bbox
-    return index.as_indexed_nodes((fetch or overpass.fetch)(overpass.query_for_bbox(south, west, north, east),
+    found = index.as_indexed_nodes((fetch or overpass.fetch)(overpass.query_for_bbox(south, west, north, east),
+                                                             settings))
+    return merge_nodes(found, track_nodes_for_bbox(bbox, settings, fetch=fetch))
+
+
+def track_nodes_for_bbox(bbox: tuple[float, float, float, float], settings: Settings, *,
+                         fetch: Callable[[str, Settings], dict] | None = None) -> dict:
+    """From Overpass, the tagged nodes on the tracks and public service roads a route may use (`overpass.route_way`):
+    their gates, cattle grids and fords (`index.is_road_node`), out of the service query `tracks_for_bbox` asks (so
+    from the cache), as the index's layout 6 keeps them among its road nodes."""
+    west, south, east, north = bbox
+    return index.as_indexed_nodes((fetch or overpass.fetch)(overpass.service_query_for_bbox(south, west, north, east),
                                                             settings))
+
+
+def merge_nodes(*answers: dict) -> dict:
+    """Overpass-style node answers joined, each node once, in node id order."""
+    nodes = {e["id"]: e for a in answers for e in a["elements"]}
+    return {**answers[0], "elements": [nodes[i] for i in sorted(nodes)]}
 
 
 LINES_SELECTION = f"{overpass.RAILWAYS_FILTER} and {overpass.PATHS_FILTER}"
