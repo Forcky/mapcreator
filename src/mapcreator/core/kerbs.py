@@ -43,7 +43,8 @@ of the kerb. The footpath (`1FOOTWAY_*`) has ROAD's grip but its own surface KEY
 and the ribbon's outer column exactly, as the bridges' kerb strip does, so there's no seam.
 
 **The footpath** (Q7): from the kerb face to the land parcels' boundary (the road reserve's edge), where that's
-PATH_MIN_M to PATH_MAX_M behind the face, pulled in to a building standing over the boundary; else PATH_CBD_M where
+PATH_MIN_M to PATH_MAX_M behind the face, pulled in to a building standing over the boundary (unless that leaves less
+than PATH_MIN_M: an awning mapped as a building, or a footprint off its place); else PATH_CBD_M where
 it's CBD-dense and PATH_DEFAULT_M elsewhere. Wider than WIDE_VERGE_M outside the CBD, it's a PATH_DEFAULT_M path at the
 kerb and mown grass behind (LGAT TSD-R06's first arrangement). It starts level with the kerb's top and rises
 PATH_FALL away from the road (TSD-R11). Concrete where CBD-dense, asphalt elsewhere (Hobart's commonest), or as OSM's
@@ -579,8 +580,12 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
         bound, wall = rays[side]
         verge = np.full(len(idx), np.nan)
         if parcels is not None and len(idx):
-            # The reserve's edge, or a building standing over it, nearer.
-            verge = np.where(np.isfinite(bound), np.fmin(bound, wall), np.nan) - face[idx]
+            # The reserve's edge, or a building standing over it, nearer; but not one that leaves less than
+            # PATH_MIN_M of footpath where the edge leaves enough: that's an awning mapped as a building, or a
+            # footprint off its place (Paddington's shopfronts in OSM, 4-5 m inside the DCDB's reserve).
+            edge = np.where(np.isfinite(bound), bound, np.nan) - face[idx]
+            walled = np.where(np.isfinite(bound), np.fmin(bound, wall), np.nan) - face[idx]
+            verge = np.where(walled >= PATH_MIN_M, walled, edge)
         found = np.isfinite(verge) & (verge >= PATH_MIN_M) & (verge <= PATH_MAX_M)
         settled, ok = _settled(verge, found)
         default = np.where(cbd[idx], PATH_CBD_M, PATH_DEFAULT_M)
