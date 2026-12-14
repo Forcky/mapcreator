@@ -19,7 +19,7 @@ route's path round a ring of 10.3 m radius or less may bend tighter than the
 5 m a build accepts. GraphHopper names the stretches on a roundabout as a path
 detail; the ring's radius is fitted to the route's points round it. A preview on
 a track or a forestry, permit or farm road says so, stretch by stretch, and that
-gates and fords aren't drawn (`tracks`; the forestry tracks research, phase 1);
+how gates and fords are drawn (`tracks`; the forestry tracks research, phase 1);
 and so does one on a soft track, built as loose dirt (phase 2).
 A point the router had to move further than a build would (`MAX_SNAP_M`) is
 refused, as the build would refuse it. Every exception here carries a message
@@ -110,7 +110,7 @@ class TrackNote(TypedDict):
     along_m: float
     length_m: float
     kind: str  # "forestry", "permit", "agricultural", "track"; "soft" (a soft track, built as dirt); or "gates": the
-    # note that gates and fords aren't drawn
+    # note on how gates and fords are drawn
     message: str
 
 
@@ -221,8 +221,8 @@ def tunnel_message(along_m: float, length_m: float) -> str:
 def track_notes(lon: Sequence[float], lat: Sequence[float], xy: np.ndarray, access: Sequence[dict],
                 fords: int = 0, soft: Sequence[dict] = ()) -> list[TrackNote]:
     """The preview's notes about the route's stretches on tracks and forestry, permit and farm roads, one each
-    (`route_stage.access_message`), then on soft tracks built as dirt (`route_stage.soft_message`), then that gates and
-    fords aren't drawn (`route_stage.gates_message`)."""
+    (`route_stage.access_message`), then on soft tracks built as dirt (`route_stage.soft_message`), then how gates and
+    fords are drawn (`route_stage.gates_message`)."""
     s = cumulative(xy)
 
     def at(m: float) -> tuple[float, float]:

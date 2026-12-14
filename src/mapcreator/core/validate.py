@@ -46,7 +46,8 @@ SCENERY_COLLIDERS = (("tree", TRUNK_MESH), ("power", POWER_COLLIDER),  # invisib
                      ("pier", PIER_MESH), ("abutment", ABUTMENT_MESH),  # and a bridge over the route's (mesh stage)
                      ("signal and blade post", "1WALL_SIGNAL_"),  # and the traffic signals' (`core.signals`)
                      ("regulatory sign post", "1WALL_SIGN_"),  # and the regulatory signs' (`core.signs`)
-                     ("parking sign post", "1WALL_PARKING_"))  # and the parking signs' (`core.parking`)
+                     ("parking sign post", "1WALL_PARKING_"),  # and the parking signs' (`core.parking`)
+                     ("gate post", "1WALL_GATE_"))  # and the gates' and cattle grids' posts (`core.gates`)
 # Structures over the route, visual only (`core.rail_and_paths`): their decks clear the road under them by this.
 OVERHEAD_DECKS = ("FOOTBRIDGE_", "RAILBRIDGE_")
 OVERHEAD_CLEARANCE_M = 4.6

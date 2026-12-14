@@ -462,8 +462,8 @@
         el.routeInfo.textContent += " " + preview.tunnels.map((t) => t.message).join(" ");
       }
       if (!refused && preview.tracks && preview.tracks.length) {
-        // On a track or a forestry, permit or farm road: say so, stretch by stretch, and that gates and fords
-        // aren't drawn. It doesn't stop the build.
+        // On a track or a forestry, permit or farm road: say so, stretch by stretch, and how gates and fords
+        // are drawn. It doesn't stop the build.
         el.routeInfo.textContent += " " + preview.tracks.map((t) => t.message).join(" ");
       }
       clearError();

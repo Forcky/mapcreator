@@ -230,8 +230,9 @@ def test_access_kinds_and_the_preview_notes():
         "From 3.4 km, 1.1 km of this route is a track. Tracks like this are often on forestry or private land, with "
         "gates. In the game it's a closed road; the real one may not be open to the public.")
     assert route_stage.access_message("track", 0, 800).startswith("The first 800 m of this route is a track.")
-    assert route_stage.gates_message() == "Gates and fords aren't drawn: the road runs straight through them."
-    assert route_stage.gates_message(2).startswith("The route goes through 2 fords. Gates and fords")
+    assert route_stage.gates_message() == ("Gates and cattle grids mapped on the route are drawn open, and fords as a "
+                                           "shallow dip with water in it.")
+    assert route_stage.gates_message(2).startswith("The route goes through 2 fords. Gates and cattle grids")
 
 
 def test_access_spans_group_by_kind_and_take_the_longest_name():
@@ -333,7 +334,7 @@ def test_layout_5_keeps_a_tracks_grade_and_access_and_layout_4_did_not(tracks_in
     old, routable_4 = index.tracks(layout_4, QUERY)
     assert not routable_4 and [e["id"] for e in old["elements"] if e["type"] == "way"] == [20, 21]
     assert "tracktype" not in old["elements"][-2]["tags"]
-    assert index.metadata(tracks_index)["schema"] == "5"
+    assert index.metadata(tracks_index)["schema"] == "6"
 
 
 def test_overpass_gives_the_same_tracks_as_the_index(tracks_index, tmp_path):
