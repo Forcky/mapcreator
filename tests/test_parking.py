@@ -245,6 +245,21 @@ def test_signs_stand_on_the_footpath_solid_and_off_blocked_stations():
     assert again.records[0]["station_m"] != first["station_m"]
 
 
+def test_no_post_stands_near_the_route_s_ends_where_the_grid_and_pits_are():
+    s, xy, heading, kb, rb = kerbed_road()
+    zones = [zone("roameter", 25.0, 40.0), zone("roameter", 100.0, 115.0), zone("roaptl", 330.0, 379.0)]
+    flow = {"L": lambda st: 1, "R": lambda st: -1}
+    plan = parking.post_plan(zones, flow)
+    road = signals._Road(s, xy, np.full(len(s), GROUND), heading, np.full(len(s), HALF), np.full(len(s), HALF),
+                         np.zeros(len(s)), np.zeros(len(s)), kb)
+    blocked = {k: np.zeros(len(s), bool) for k in "LR"}
+    got = parking.signs(parking.builder(parking.panel_keys(plan)), plan, road, flow, blocked)
+    kept = [r["station_m"] for r in got.records if "left_out" not in r]
+    assert kept and all(parking.END_CLEAR_M <= st <= s[-1] - parking.END_CLEAR_M for st in kept)
+    assert [r["left_out"] for r in got.records if "left_out" in r] == ["route_end"] * got.left_out
+    assert got.left_out == 5  # both ends of the first zone; the last zone's ends and repeater
+
+
 def test_the_council_s_driveways_become_crossings():
     s, xy, heading, kb, rb = kerbed_road()
     ds = parking.driveways([zone("roadrive", 150.0, 155.0), zone("roameter", 100.0, 140.0)])
