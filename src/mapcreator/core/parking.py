@@ -16,7 +16,7 @@ stations is that restriction's, on that side. The layer's geometry is often sket
 the kerb as built by station, never where its line lies. Where two overlap, the more restrictive (`PRIORITY`) wins.
 Runs of one restriction are zones (two of one restriction within MERGE_GAP_M, nothing between, are one); a zone
 under MIN_ZONE_M is dropped. Angle bays whose depth would leave less than MIN_LANE_M of the carriageway as built, beside
-the other kerb's bays, get parallel marks instead (`_fit_angles`). The council's "Prohibition" lines (footpath
+the other kerb's bays, or reach within half of it of the road's middle, get parallel marks instead (`_fit_angles`). The council's "Prohibition" lines (footpath
 rules for skateboards and bicycles) aren't kerb restrictions and are left out.
 A source that says what is painted (Brisbane's lines are the paint itself) sets a restriction's `yellow`, `lined`,
 `signed` and `angle` (`kerb_use.Restriction`); where it leaves them None they follow from the type and the notes, as
@@ -242,7 +242,8 @@ def project(s, xy, heading, half_l, half_r, kerb: dict, restrictions: Sequence) 
 def _fit_angles(zones: list[dict], s: np.ndarray, half_l, half_r) -> None:
     """Angle bays where the carriageway as built can't hold them: its kerb faces' distance apart, less the angle bays'
     ANGLE_BAY_DEPTH_M and whatever the other kerb's zones take (their depth, or BAY_WIDTH_M for parallel bays), must
-    leave MIN_LANE_M, or the bays get parallel marks (`angle_dropped`: the angle they had). A street the rule builds
+    leave MIN_LANE_M, and the bays must end at least half of MIN_LANE_M short of the road's middle, where the racing
+    and AI lines run; or the bays get parallel marks (`angle_dropped`: the angle they had). A street the rule builds
     narrower than it is (Melbourne's CBD) would otherwise have its angle bays painted across the traffic lane."""
     width = np.asarray(half_l, float) + np.asarray(half_r, float) + 2 * kc.CHANNEL_M
     taken = {side: np.zeros(len(s)) for side in "LR"}
@@ -257,7 +258,9 @@ def _fit_angles(zones: list[dict], s: np.ndarray, half_l, half_r) -> None:
             continue
         on = (s >= z["from_m"]) & (s <= z["to_m"])
         other = "R" if z["side"] == "L" else "L"
-        if on.any() and float((width[on] - ANGLE_BAY_DEPTH_M - taken[other][on]).min()) < MIN_LANE_M:
+        own = (np.asarray(half_l if z["side"] == "L" else half_r, float) + kc.CHANNEL_M)[on]
+        if on.any() and (float((width[on] - ANGLE_BAY_DEPTH_M - taken[other][on]).min()) < MIN_LANE_M
+                         or float((own - ANGLE_BAY_DEPTH_M).min()) < MIN_LANE_M / 2):
             z["angle_dropped"] = z.pop("angle")
 
 

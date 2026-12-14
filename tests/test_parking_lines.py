@@ -16,6 +16,8 @@ from mapcreator.regions import australia, region_for
 
 HALF = 4.0
 FACE = HALF + kerbs.CHANNEL_M
+WIDE = 7.0  # a carriageway wide enough for angle bays (`parking._fit_angles`)
+WIDE_FACE = WIDE + kerbs.CHANNEL_M
 # A box in Brisbane's CBD (MGA56) and a line in it.
 X, Y = 502400.0, 6961200.0
 BOX = (X - 10.0, Y - 10.0, X + 40.0, Y + 10.0)
@@ -34,11 +36,11 @@ def b(kind_or_marking, x0, x1, off=FACE, rid=1, colour="Yellow"):
     return pl.restriction(rid, kind_or_marking, colour, shapely.LineString([(x0, off), (x1, off)]))
 
 
-def project(rs, n=401):
+def project(rs, n=401, half=HALF):
     s = np.arange(n, dtype=float)
     k = np.zeros(n)
     k[20:n - 20] = 1.0
-    return parking.project(s, np.column_stack([s, np.zeros(n)]), np.zeros(n), np.full(n, HALF), np.full(n, HALF),
+    return parking.project(s, np.column_stack([s, np.zeros(n)]), np.zeros(n), np.full(n, half), np.full(n, half),
                            {"L": k, "R": k.copy()}, rs)
 
 
@@ -107,10 +109,11 @@ def test_only_mga_zone_56_reads_brisbane_and_outside_its_area_nothing(tmp_path):
 # -- through core.parking ----------------------------------------------------------------------------------------------
 
 def test_brisbane_zones_are_paint_only_yellow_and_bays_never_signed():
-    zones = project([b("No Stopping Line", 100.0, 120.0, rid=1),
-                     b("Parallel Parking Bays - Corner Marking", 120.0, 150.0, off=FACE - 1.6, rid=2, colour="White"),
-                     b("Loading Zone", 160.0, 180.0, rid=3),
-                     b("Angle Parking Bays", 200.0, 220.0, rid=4, colour="White")])
+    zones = project([b("No Stopping Line", 100.0, 120.0, off=WIDE_FACE, rid=1),
+                     b("Parallel Parking Bays - Corner Marking", 120.0, 150.0, off=WIDE_FACE - 1.6, rid=2,
+                       colour="White"),
+                     b("Loading Zone", 160.0, 180.0, off=WIDE_FACE, rid=3),
+                     b("Angle Parking Bays", 200.0, 220.0, off=WIDE_FACE, rid=4, colour="White")], half=WIDE)
     got = [(z["type"], round(z["from_m"]), round(z["to_m"]), z["yellow"], z["lined"], z["signed"]) for z in zones]
     assert got == [("roanostd", 100, 120, True, False, False), ("parking", 120, 150, False, True, False),
                    ("roaldzn", 160, 180, False, False, False), ("parking", 200, 220, False, True, False)]
@@ -119,9 +122,11 @@ def test_brisbane_zones_are_paint_only_yellow_and_bays_never_signed():
 
 
 def test_parallel_and_angle_bays_of_one_type_stay_apart():
-    zones = project([b("Parallel Parking Bays - Corner Marking", 100.0, 130.0, rid=1, colour="White"),
-                     b("Angle Parking Bays", 130.0, 160.0, rid=2, colour="White")])
+    zones = project([b("Parallel Parking Bays - Corner Marking", 100.0, 130.0, off=WIDE_FACE, rid=1, colour="White"),
+                     b("Angle Parking Bays", 130.0, 160.0, off=WIDE_FACE, rid=2, colour="White")], half=WIDE)
     assert [z.get("angle") for z in zones] == [None, pl.ANGLE_DEG]
+    narrow = project([b("Angle Parking Bays", 130.0, 160.0, rid=2, colour="White")])  # 8.9 m: past the middle
+    assert "angle" not in narrow[0] and narrow[0]["angle_dropped"] == pl.ANGLE_DEG
 
 
 def test_angle_bays_from_a_zone_s_angle_are_drawn_as_angle_lines():
