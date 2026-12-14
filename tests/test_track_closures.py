@@ -101,10 +101,30 @@ def test_a_skewed_track_s_strip_meets_the_road_edge_and_never_lies_on_the_road()
     pts = shapely.points(xy_of([m]))
     inside = shapely.contains(road_poly.buffer(-0.3), pts)
     assert not inside.any()
-    assert float(shapely.distance(road_poly, pts).min()) < 0.3  # it starts at the edge, all along it
+    near = np.asarray(m.uvs)[:, 1] == 0.0  # its near end, from one side of the track to the other
+    gap = shapely.distance(road_poly, pts[near])
+    assert float(gap.max()) <= stub_closures.MOUTH_STEP_M + 0.05  # it meets the edge all along, no wedge of ground
 
 
 def test_a_track_too_short_or_skipped_gets_no_strip_either():
     c, sec = road()
     p = stub_closures.place_tracks([side(500.0, 90.0, length=7.0)], c, sec, FRAME, flat_top)
     assert mouth_of(p) == [] and "mouths" not in p.stats and stub_closures.MOUTH_MATERIAL not in p.materials
+
+
+def test_the_strip_stays_over_ground_that_rises_between_its_points():
+    c, sec = road()
+
+    step = HALF + 3.0 + stub_closures.MOUTH_ROW_M / 2  # a 0.2 m step up between two of its rows, not under one
+
+    def stepped(e, n):
+        return np.asarray(flat_top(e, n), float) + np.where(np.asarray(n, float) > step, 0.2, 0.0)
+
+    p = stub_closures.place_tracks([side(300.0, 90.0)], c, sec, FRAME, stepped)
+    (m,) = mouth_of(p)
+    xy, h = xy_of([m]), np.asarray(m.positions)[:, 1]
+    below = xy[:, 1] < step
+    # The row just short of the step stands over its top, so the step doesn't come through between the rows.
+    last = below & (xy[:, 1] > step - stub_closures.MOUTH_ROW_M)
+    assert np.allclose(h[last], GROUND + 0.2 + stub_closures.MOUTH_LIFT_M, atol=0.01)
+    assert float(h[~below].min()) >= GROUND + 0.2

@@ -540,8 +540,11 @@ MOUTH_MATERIAL = "dirt_track"  # takes the dirt's KN5 values (`track_stage.MATER
 MOUTH_TEXTURE = "track_mouth"  # `textures.track_mouth`
 MOUTH_M = 25.0  # how far up the track from the road's edge it's drawn, at most
 MOUTH_LIFT_M = 0.03  # above the built ground's highest triangle under it
-MOUTH_ROW_M = 1.0
+MOUTH_ROW_M = 0.5
 MOUTH_COLS = 7
+MOUTH_STEP_M = 0.25  # how finely each line's start is looked for along the track
+MOUTH_BACK_M = 6.0  # how far back towards the road a line's start may move, on a skewed track's obtuse side
+MOUTH_REACH_M = 0.5  # each point stands MOUTH_LIFT_M over the highest ground within this of it
 
 
 def _line_pose(line: np.ndarray, top: TopSurface, fallback_h: float):
@@ -582,11 +585,19 @@ def mouth_mesh(name: str, along, edge: float, length: float, half: float, road: 
         e, n, _, hd = along(edge + d)
         return e - math.sin(hd) * w, n + math.cos(hd) * w
 
+    def on_road(d, w):
+        return prepared is not None and prepared.contains(shapely.Point(point(d, w)))
+
     starts = []
-    for w in lat:  # where each line leaves the carriageway
-        d = 0.0
-        while prepared is not None and d < far - 2 * MOUTH_ROW_M and prepared.contains(shapely.Point(point(d, w))):
-            d += 0.25
+    for w in lat:  # where each line leaves the carriageway: further in on a skewed track's acute side, back out on
+        d = 0.0     # its obtuse side, so no wedge of ground is left between the strip and the road's edge
+        while d < far - 2 * MOUTH_ROW_M and on_road(d, w):
+            d += MOUTH_STEP_M
+        if d == 0.0 and prepared is not None:
+            while d > -MOUTH_BACK_M and not on_road(d - MOUTH_STEP_M, w):
+                d -= MOUTH_STEP_M
+            if d <= -MOUTH_BACK_M:  # no road behind it within reach (the road bends away): as mapped
+                d = 0.0
         starts.append(d)
     rows = max(int(math.ceil(far / MOUTH_ROW_M)) + 1, 3)
     t = np.linspace(0.0, 1.0, rows)
@@ -595,7 +606,12 @@ def mouth_mesh(name: str, along, edge: float, length: float, half: float, road: 
     for j, (w, d0) in enumerate(zip(lat, starts)):
         for i, ti in enumerate(t):
             e[i, j], n[i, j] = point(d0 + ti * (far - d0), w)
-    h = np.asarray(top(e, n), float)
+    # The highest ground within MOUTH_REACH_M of each point, so the ground between them (a verge meeting a cutting's
+    # slope) stays under the strip, not just the ground at its vertices.
+    ring = [(0.0, 0.0)] + [(MOUTH_REACH_M * math.cos(a), MOUTH_REACH_M * math.sin(a))
+                           for a in np.linspace(0.0, 2 * math.pi, 8, endpoint=False)]
+    h = np.stack([np.asarray(top(e + de, n + dn), float) for de, dn in ring])
+    h = np.where(np.isnan(h).all(axis=0), np.nan, np.nanmax(np.where(np.isnan(h), -np.inf, h), axis=0))
     if np.isnan(h).all():
         h = np.full_like(e, fallback_h)
     else:  # a gap in the ground (none expected): the strip's mean height
