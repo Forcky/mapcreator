@@ -49,6 +49,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import shapely
+import shapely.prepared
 from scipy.spatial import cKDTree
 
 from mapcreator.core import closures, police_car
@@ -534,6 +535,13 @@ def areas(stubs: list[dict], margin: float = 10.0) -> list[tuple[float, float, f
 
 TRACK_KINDS = ("track",)  # driveways.json kinds closed with tape and a sign; never a house's driveway or yard
 TRACK_PREFIX = "TRACKTAPE"  # not CLOSURE_: the validator checks those stand on a stub
+MOUTH_PREFIX = "TRACKMOUTH"  # a taped track's first metres, drawn over the ground (`mouth_mesh`); no physics
+MOUTH_MATERIAL = "dirt_track"  # takes the dirt's KN5 values (`track_stage.MATERIAL_PROPS`, the name before the _)
+MOUTH_TEXTURE = "track_mouth"  # `textures.track_mouth`
+MOUTH_M = 25.0  # how far up the track from the road's edge it's drawn, at most
+MOUTH_LIFT_M = 0.03  # above the built ground's highest triangle under it
+MOUTH_ROW_M = 1.0
+MOUTH_COLS = 7
 
 
 def _line_pose(line: np.ndarray, top: TopSurface, fallback_h: float):
@@ -556,15 +564,58 @@ def _line_pose(line: np.ndarray, top: TopSurface, fallback_h: float):
     return pose, float(cum[-1])
 
 
+def mouth_mesh(name: str, along, edge: float, length: float, half: float, road: shapely.Geometry, top: TopSurface,
+               frame: LocalFrame, fallback_h: float) -> Mesh | None:
+    """A side track's first metres, from the road's edge up to MOUTH_M along its mapped line, `half` either side of
+    it: a strip MOUTH_LIFT_M over the built ground (`top`), with `textures.track_mouth` stretched over it once, so the
+    tape stands across a track rather than plain ground. Each of its MOUTH_COLS lines along the track starts where
+    that line leaves the road's carriageway (`road`), so on a skewed track the strip meets the road's edge along it
+    and never lies on the road. Visual only: no surface, so the ground under it is what a car drives on. `along(d)` is
+    `_line_pose`'s, `edge` where the line leaves the road; None where there's no room."""
+    far = min(length, MOUTH_M)
+    if far < 2 * MOUTH_ROW_M:
+        return None
+    lat = np.linspace(-half, half, MOUTH_COLS)
+    prepared = shapely.prepared.prep(road) if not road.is_empty else None
+
+    def point(d, w):
+        e, n, _, hd = along(edge + d)
+        return e - math.sin(hd) * w, n + math.cos(hd) * w
+
+    starts = []
+    for w in lat:  # where each line leaves the carriageway
+        d = 0.0
+        while prepared is not None and d < far - 2 * MOUTH_ROW_M and prepared.contains(shapely.Point(point(d, w))):
+            d += 0.25
+        starts.append(d)
+    rows = max(int(math.ceil(far / MOUTH_ROW_M)) + 1, 3)
+    t = np.linspace(0.0, 1.0, rows)
+    e = np.empty((rows, MOUTH_COLS))
+    n = np.empty((rows, MOUTH_COLS))
+    for j, (w, d0) in enumerate(zip(lat, starts)):
+        for i, ti in enumerate(t):
+            e[i, j], n[i, j] = point(d0 + ti * (far - d0), w)
+    h = np.asarray(top(e, n), float)
+    if np.isnan(h).all():
+        h = np.full_like(e, fallback_h)
+    else:  # a gap in the ground (none expected): the strip's mean height
+        h = np.where(np.isnan(h), np.nanmean(h), h)
+    pos = frame.to_ac(e, n, h + MOUTH_LIFT_M).reshape(-1, 3)
+    uv = np.column_stack([np.tile(np.linspace(0.0, 1.0, MOUTH_COLS), rows), np.repeat(t, MOUTH_COLS)])
+    return mesh_core._mesh(name, MOUTH_MATERIAL, pos, mesh_core._grid_triangles(rows, MOUTH_COLS), uv)
+
+
 def place_tracks(driveways: list[dict], c, section, frame: LocalFrame, top: TopSurface, *,
                  skip: Callable[[dict], bool] | None = None) -> Placement:
     """Tape and a ROAD CLOSED sign across each side track's mouth (driveways.json, kind `track`): the closure kit's
     limited level, as a stage closes the forestry tracks off it (the forestry tracks research's phase 3, Q10). A track
     has no stub, so the kit stands across its mapped line and width on the ground as built, its tape TAPE_CLEAR_M
-    from the road's edge as a side road's is. `skip(record)` leaves one out (a track off a bridge, say)."""
+    from the road's edge as a side road's is. Each taped track's first metres are drawn as a dirt strip over the
+    ground (`mouth_mesh`), so the tape stands across a track. `skip(record)` leaves one out (a track off a bridge,
+    say)."""
     tree = cKDTree(np.asarray(c["xy"], float))
     z = np.asarray(c["z"], float)
-    closure_meshes, records = [], []
+    closure_meshes, records, mouths = [], [], []
     for k, rec in enumerate(sorted(driveways, key=lambda r: (r["at_m"], r["id"]))):
         if rec.get("kind") not in TRACK_KINDS or (skip is not None and skip(rec)):
             continue
@@ -610,6 +661,10 @@ def place_tracks(driveways: list[dict], c, section, frame: LocalFrame, top: TopS
                                seed=seed_for(rec))
         placed = closures.place(kit, centre_of, frame, index=k)
         closure_meshes += placed.meshes + placed.colliders
+        mouth = mouth_mesh(f"{MOUTH_PREFIX}_{len(mouths):03d}", along, edge, length, half, road, top, frame,
+                           float(z[int(tree.query(line[0])[1])]))
+        if mouth is not None:
+            mouths.append(mouth)
         records.append({"driveway": rec["id"], "name": rec.get("name"), "at_m": rec["at_m"], "side": rec.get("side"),
                         "level": "limited", "origin_m": round(origin, 1),
                         "elements": {name: {"d_m": round(origin + zz, 1),
@@ -619,5 +674,10 @@ def place_tracks(driveways: list[dict], c, section, frame: LocalFrame, top: TopS
     placed_n = sum("left_out" not in r for r in records)
     stats = {"tracks": placed_n, "left_out": len(records) - placed_n,
              "vertices": int(sum(len(m.positions) for m in meshes if m.renderable))}
-    return Placement(meshes, dict(closures.materials()) if meshes else {},
+    if mouths:
+        stats["mouths"] = len(mouths)
+    materials = dict(closures.materials()) if meshes else {}
+    if mouths:
+        materials[MOUTH_MATERIAL] = Material(MOUTH_MATERIAL, texture=MOUTH_TEXTURE, kind="alpha_test")
+    return Placement(meshes + mouths, materials,
                      {closures.TEXTURE: closures.atlas().image} if meshes else {}, records, stats)

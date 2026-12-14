@@ -21,7 +21,7 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec_core
 from mapcreator.core import tunnels
 from mapcreator.core import (ai_line, closures, furniture, grass, grassfx, junctions, kn5, package, signals, stubs,
-                             textures, treefx, validate)
+                             stub_closures, textures, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
                                     RoadModel, finish_distance, gate_distances, layouts_for, logic_dummies)
 from mapcreator.core.scene import Scene
@@ -378,7 +378,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     _write_text(ext / "ext_config.ini", package.ext_config_ini(
         grass_materials=[n for n in ["grass", *ground] if n in mat_index and grass.grows(n, look)],
         road_materials=[n for n in ("road", "road_plain", "kerb") if n in mat_index], version=__version__,
-        gravel_materials=[n for n in ("gravel", "gravel_narrow", "dirt", "dirt_narrow") if n in mat_index],
+        # A taped side track's mouth (`stub_closures.mouth_mesh`) hides the grass under it as the loose road does.
+        gravel_materials=[n for n in ("gravel", "gravel_narrow", "dirt", "dirt_narrow", stub_closures.MOUTH_MATERIAL)
+                          if n in mat_index],
         grassy_gravel=[n for n in ("gravel_narrow", "dirt_narrow") if n in mat_index],
         bare_ground=[n for n in ground if not grass.grows(n, look)],
         grass_fx=grass.grass_fx(mat_index, look) if pack else None,
