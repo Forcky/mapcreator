@@ -342,7 +342,8 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     if rings:
         stub_pts = [stubs._centre(st) for st in plan]
         ring_built = rb_core.build(rings, rb, c["s"], frame, dem.sample, skirt=gmap is None,
-                                   others=np.vstack([c["xy"]] + stub_pts))
+                                   others=np.vstack([c["xy"]] + stub_pts),
+                                   kerbs=kerb.kerbs if kerb is not None else None)
         cut = {k: ring_built.cut[k] | (built.cut[k] if built is not None else False) for k in "LR"}
         edge_break = {k: ring_built.edge_break[k] | (built.edge_break[k] if built is not None else False)
                       for k in "LR"}

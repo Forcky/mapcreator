@@ -50,6 +50,17 @@ like any other, so `core.stubs` closes it. The rest are this module's.
   to stand is left out whole, with the reason (`skipped`); the route's arc is then built as before. Each exit's stub
   is kept or left out on its own, as a side road's is.
 
+**Kerbs** (`kerb_fill`, run by the section stage after the plan; `core.kerbs`): a town roundabout, one with the
+route's full-height kerb within KERB_NEAR_M of either end's mouth, gets a KC kerb and footpath along the ring's outer
+edge in place of its verge, the island side's footpath carried round (`kerb` in its record). The kerb plan leaves a
+gap round every ring (`kerbs.BLOCK_MARGIN_M`); for a town ring the route's kerb is carried on through it, at the
+road's width as drawn: on the road's outer side along the arc, on its island side to the mouth's first and last rows.
+Each outer flare is a kerb return from the route's kerb to the ring's, with a pram ramp on it (the crossing of the
+route's leg) and one on the road's outer kerb opposite (`crossing_stations`, planned with the route's ramps). The
+exits are kerbed as side roads leaving a kerbed stretch are, with a ramp on each return. The hidden ramp lies under
+every kerb, as on a straight road. The island's apron and kerb are as before. Splitter islands aren't drawn: an
+approach's other carriageway isn't (below), so there's no island to kerb.
+
 **The meshes** (`build`, run by the mesh stage), from the plan alone: the ring's own ribbon (`1ROAD_RB<k>_###`,
 verge `1GRASS_RB<k>_V###L/R` on its outer side), the throats (`1ROAD_RB<k>_J`), the outer flares' verges, the
 island (`1GRASS_RB<k>_I`) and its kerb (`1ROAD_RB<k>_K`, material `kerb`), and the exits' stubs (`stubs.build` on the
@@ -68,6 +79,7 @@ from scipy.spatial import cKDTree
 
 from mapcreator.core import centreline as cl
 from mapcreator.core import junctions as jn
+from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import mesh
 from mapcreator.core import section as sec
 from mapcreator.core import stubs
@@ -108,6 +120,8 @@ EXIT_ID_BASE = 100000  # the ring's exits are side roads too; their ids are this
 KERB_MATERIAL = "kerb"
 KERB_TEXTURE = "kerb"
 KERB_TILE_M = 2.0
+# A town roundabout (`kerb_fill`): the route's full-height kerb within this of either end's mouth kerbs the ring.
+KERB_NEAR_M = 40.0
 
 
 # -- the ring's line and rows -----------------------------------------------------------------------------------------
@@ -654,7 +668,9 @@ def zone(rings: list[dict], beyond_m: float) -> shapely.Geometry | None:
     from the kerb."""
     if not rings:
         return None
-    parts = [shapely.Polygon(r["outline"]).buffer(beyond_m) for r in rings]
+    # A kerbed ring's footpath is behind its kerb (`kerb_fill`): the clearance is from the footpath's back edge.
+    parts = [shapely.Polygon(r["outline"]).buffer(beyond_m + (kerbs_core.CHANNEL_M + r["kerb"]["path_m"]
+                                                              if r.get("kerb") else 0.0)) for r in rings]
     parts += [shapely.Polygon(st["outline"]).buffer(beyond_m) for st in exit_stubs(rings)]
     for r in rings:
         island = shapely.Polygon(r["island"]["outline"]).buffer(0)
@@ -691,6 +707,151 @@ def layout_intervals(rings: list[dict], s: np.ndarray, reverse: bool,
     if reverse:
         spans = [(total - b, total - a) for a, b in spans]
     return sorted(spans)
+
+
+# -- kerbs round a town roundabout (`core.kerbs`) ---------------------------------------------------------------------
+
+def kerb_fill(rings: list[dict], kerbs: "kerbs_core.Kerbs | None", s: np.ndarray) -> "kerbs_core.Kerbs | None":
+    """Town roundabouts kerbed (module notes, "Kerbs"): each ring with the route's full-height kerb within KERB_NEAR_M
+    of either end's mouth, on either side, gets `kerb` in its record (its outer edge's footpath: `path_m`, `paved_m`,
+    `concrete`) and its exits are kerbed (`kerb`, as a side road's stub on a kerbed stretch). Returns the route's kerbs
+    with the gap the kerb plan leaves round each such ring (`kerbs.BLOCK_MARGIN_M`) filled: on the road's outer side
+    from the approach's kerb, along the route's arc, to the far approach's; on its island side from each approach's
+    kerb to the mouth's first and last rows, where the kerb returns round the outer flares. Each side's footpath there
+    is its nearest kerbed station's; where a side has none within reach the kerb starts at the mouth, rising over
+    KERB_TAPER_M. The road's width isn't changed: the kerb stands at its edge as drawn. `kerbs` None, or no ring
+    kerbed: `kerbs` as it was. Changes the rings' records in place."""
+    if kerbs is None or not rings:
+        return kerbs
+    s = np.asarray(s, float)
+    n = len(s)
+    step = float(s[1] - s[0]) if n > 1 else 1.0
+    near = max(int(round(KERB_NEAR_M / step)), 1)
+    taper = max(int(math.ceil(kerbs_core.KERB_TAPER_M / step)), 1)
+    k = {x: np.asarray(kerbs.k[x], float).copy() for x in "LR"}
+    path = {x: np.asarray(kerbs.path[x], float).copy() for x in "LR"}
+    paved = {x: np.asarray(kerbs.paved[x], float).copy() for x in "LR"}
+    concrete = {x: np.asarray(kerbs.concrete[x], bool).copy() for x in "LR"}
+    filled = False
+    for r in rings:
+        a, b = (int(v) for v in r["mouth"]["rows"])
+        island = "L" if r["island_side"] == "left" else "R"
+
+        def full(x, rows):
+            return [i for i in rows if 0 <= i < n and kerbs.k[x][i] >= 0.99]
+
+        up = {x: (full(x, range(a - near, a + 1)) or [None])[-1] for x in "LR"}
+        down = {x: (full(x, range(b, b + near + 1)) or [None])[0] for x in "LR"}
+        if all(v is None for v in list(up.values()) + list(down.values())):
+            continue  # not a town roundabout: built as before
+        filled = True
+        for x in "LR":
+            src = [i for i in (up[x], down[x]) if i is not None]
+            lo = up[x] if up[x] is not None else a
+            hi = down[x] if down[x] is not None else b
+            spans = [(lo, a), (b, hi)] if x == island else [(lo, hi)]
+            for p, q in spans:
+                for i in range(p, q + 1):
+                    j = min(src, key=lambda m: abs(m - i)) if src else None
+                    k[x][i] = 1.0
+                    path[x][i], paved[x][i], concrete[x][i] = ((kerbs.path[x][j], kerbs.paved[x][j],
+                                                                kerbs.concrete[x][j]) if j is not None else
+                                                               (kerbs_core.PATH_DEFAULT_M, kerbs_core.PATH_DEFAULT_M,
+                                                                False))
+            # Rising from nothing over KERB_TAPER_M where a side's kerb starts at the mouth.
+            for start, toward in ((lo, -1), (hi, 1)):
+                if (toward < 0 and up[x] is not None) or (toward > 0 and down[x] is not None):
+                    continue
+                for t in range(1, taper + 1):
+                    i = start + toward * t
+                    if not 0 <= i < n:
+                        break
+                    w = 1.0 - float(_smoothstep(abs(s[i] - s[start]) / kerbs_core.KERB_TAPER_M))
+                    if w > k[x][i]:
+                        if kerbs.k[x][i] <= 0:
+                            path[x][i], paved[x][i], concrete[x][i] = path[x][start], paved[x][start], \
+                                concrete[x][start]
+                        k[x][i] = w
+        # The ring's outer edge carries on the island side's footpath round the ring (its widest end's).
+        ends = [i for i in (up[island], down[island]) if i is not None]
+        if ends:
+            pv = max(float(kerbs.paved[island][i]) for i in ends)
+            pth = max(float(kerbs.path[island][i]) for i in ends)
+            conc = any(bool(kerbs.concrete[island][i]) for i in ends)
+        else:
+            pv = pth = kerbs_core.PATH_DEFAULT_M
+            conc = False
+        pth = max(pv, min(pth, kerbs_core.WIDE_VERGE_M))
+        r["kerb"] = {"path_m": round(pth, 2), "paved_m": round(pv, 2), "concrete": conc}
+        for st in r.get("exits") or []:
+            st["kerb"] = True
+    if not filled:
+        return kerbs
+    return kerbs_core.Kerbs(k, path, paved, concrete)
+
+
+def kerbed(r: dict) -> bool:
+    """Whether a ring is kerbed (`kerb_fill`)."""
+    return bool(r.get("kerb"))
+
+
+def ring_kerbs(r: dict, n_rows: int) -> "kerbs_core.Kerbs | None":
+    """A kerbed ring's kerb along its own ribbon, row by row (`kerbs.Kerbs`): full height on its outer side, its
+    footpath the record's; none on its island side. None for a ring not kerbed."""
+    kb = r.get("kerb")
+    if not kb:
+        return None
+    island = "L" if r["island_side"] == "left" else "R"
+    outer = "R" if island == "L" else "L"
+    zero, one = np.zeros(n_rows), np.ones(n_rows)
+    k = {outer: one, island: zero}
+    path = {outer: np.full(n_rows, float(kb["path_m"])), island: zero}
+    paved = {outer: np.full(n_rows, float(kb["paved_m"])), island: zero}
+    concrete = {outer: np.full(n_rows, bool(kb["concrete"])), island: np.zeros(n_rows, bool)}
+    return kerbs_core.Kerbs(k, path, paved, concrete)
+
+
+def exit_ramps(r: dict) -> dict:
+    """A pram ramp on each kerb return of a kerbed ring's exits (`core.pram_ramps`, as a kerbed side road's), by
+    (junction, flare): its centre's distance along the flare's planned points. None for a ring not kerbed."""
+    from mapcreator.core import pram_ramps
+
+    if not r.get("kerb"):
+        return {}
+    out = {}
+    for st in r.get("exits") or []:
+        for name in ("upstream", "downstream"):
+            c = pram_ramps.return_centre(np.asarray(st["flares"][name]["points"], float)[:, :2])
+            if c is not None:
+                out[(st["junction"], name)] = c
+    return out
+
+
+def crossing_stations(rings: list[dict], s: np.ndarray, xy: np.ndarray) -> list[tuple[str, float]]:
+    """Where a kerbed ring's crossings of the route's own legs meet the route's kerb opposite the ring: for each end's
+    outer flare (the kerb return from the approach to the ring), its pram ramp's station along the road (`return_row`
+    on its planned points), on the road's outer side. The return's own ramp is drawn with the ring (`build`); this one
+    is planned with the route's (`pram_ramps.plan(rings=)`)."""
+    from mapcreator.core import pram_ramps
+
+    s, xy = np.asarray(s, float), np.asarray(xy, float)
+    tree = cKDTree(xy)
+    out = []
+    for r in rings:
+        if not r.get("kerb"):
+            continue
+        outer = "L" if r["island_side"] == "right" else "R"
+        for end in r["ends"]:
+            for f in end["flares"].values():
+                if f["island"]:
+                    continue
+                pts = np.asarray(f["points"], float)[:, :2]
+                d = pram_ramps.along(pts)
+                c = pram_ramps.return_row(d)
+                if c is None:
+                    continue
+                out.append((outer, float(s[int(tree.query(pts[c])[1])])))
+    return sorted(out, key=lambda v: v[1])
 
 
 # -- the meshes -------------------------------------------------------------------------------------------------------
@@ -889,9 +1050,15 @@ def _throat(end: dict, rb: mesh.Ribbon, side: str, rr: mesh.Ribbon, row: int, co
     return (np.column_stack([pts, hts]), uv, tri), ring, (up, down)
 
 
-def _flare_verge(rb: mesh.Ribbon, side: str, rr: mesh.Ribbon, row: int, verge_col: int, flare):
+def _flare_verge(rb: mesh.Ribbon, side: str, rr: mesh.Ribbon, row: int, verge_col: int, flare,
+                 kerb: tuple[float, float, float] | None = None):
     """A mown verge along an outer flare, from the road's verge vertex at its tangent row to the ring's (`verge_col`)
-    at its row, as a side road's (`stubs.build`). Returns (piece, patch ring, outer edge points, their heights)."""
+    at its row, as a side road's (`stubs.build`). Returns (piece, patch ring, outer edge points, their heights, None,
+    None). On a kerbed ring (`kerb`: the road's kerb weight and paved footpath at the flare's road row, and the ring's
+    paved footpath) the flare is a kerb return, as a kerbed side road's is (`stubs._flare_verge`): the piece is None,
+    the fifth item the kerb's columns (`kerbs.columns`) round it from the road's kerb to the ring's, the footpath
+    carried round between them, and the last item its pram ramp's weight per point (`pram_ramps.return_row`, the
+    crossing of the road's leg), or None where the return is too short for one."""
     _, mrow, fxy, fh, _ = flare
     edge_col = rb.road_cols.start if side == "L" else rb.road_cols.stop - 1
     main_verge = edge_col - 1 if side == "L" else edge_col + 1
@@ -908,21 +1075,47 @@ def _flare_verge(rb: mesh.Ribbon, side: str, rr: mesh.Ribbon, row: int, verge_co
     frac /= max(frac[-1], 1e-9)
     outer = fxy + perp * (w0 + (w1 - w0) * frac)[:, None]
     outer_h = fh - mesh.VERGE_M * mesh.VERGE_FALL
+    if kerb is not None:
+        k_main, paved_main, paved_ring = kerb
+        k = k_main + (1.0 - k_main) * frac
+        k[0], k[-1] = k_main, 1.0  # exactly the road's and the ring's own, so their vertices are shared
+        w = w0 + (w1 - w0) * frac
+        behind = kerbs_core.RAMP_RISE_M + kerbs_core.PATH_FALL * np.maximum(w - kerbs_core.KC_WIDTH_M, 0.0)
+        outer_h = fh + k * behind - (1 - k) * w * mesh.VERGE_FALL
     outer[0], outer_h[0] = outer_main, rb.h[mrow, main_verge]
     outer[-1], outer_h[-1] = outer_ring, rr.h[row, verge_col]
+    if kerb is not None:
+        from mapcreator.core import pram_ramps
+
+        paved = paved_main + (paved_ring - paved_main) * frac
+        room = np.hypot(*(outer - fxy).T) - kerbs_core.CHANNEL_M
+        # Paved to within a few centimetres of the outer edge is paved to it: no sliver of grass between.
+        paved = np.where(paved > room - 0.05, np.maximum(room, paved), paved)
+        paved[0], paved[-1] = paved_main, paved_ring
+        p = None
+        if k_main >= 0.99:
+            c = pram_ramps.return_row(pram_ramps.along(fxy))
+            if c is not None:
+                p = kerbs_core.pram_weights(pram_ramps.along(fxy), [c])
+        cols = kerbs_core.columns(np.column_stack([fxy, fh]), np.column_stack([outer, outer_h]), k,
+                                  np.zeros(len(fxy)), paved, p)
+        return None, np.vstack([fxy, outer[::-1]]), outer, outer_h, cols, p
     strip_xy = np.stack([fxy, outer], axis=1)
     strip_h = np.stack([fh, outer_h], axis=1)
     piece = (np.column_stack([strip_xy.reshape(-1, 2), strip_h.ravel()]), None, mesh._grid_triangles(len(fxy), 2))
-    return piece, np.vstack([fxy, outer[::-1]]), outer, outer_h
+    return piece, np.vstack([fxy, outer[::-1]]), outer, outer_h, None, None
 
 
 def build(rings: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, dem_sample, *, skirt: bool,
-          others: np.ndarray) -> Built:
+          others: np.ndarray, kerbs: "kerbs_core.Kerbs | None" = None) -> Built:
     """The rings' meshes from the plan (`plan`): each ring's ribbon, throats, outer flares' verges, island and kerb, and
     its exits' stubs; the road's cut and edge break; and the pieces the terrain leaves room for. `rb` is the road's
     ribbon, `s` its stations, `others` every other centreline point the rings' skirts stop short of (the road's and
     its stubs'). With `skirt` False (ground classes) the ring's verge mesh is the 2 m verge alone, and its skirt goes
-    with the terrain, as the road's does."""
+    with the terrain, as the road's does. A kerbed ring (`kerb_fill`) has a kerb and footpath along its outer edge in
+    place of the verge (`kerbs.add_strip`, meshes tagged `RB<k>_`), kerb returns with pram ramps round its outer flares,
+    joined to the road's kerb (`kerbs`, the route's as the mesh stage builds them), and its exits kerbed as side
+    roads are, with ramps on their returns."""
     rows = len(s)
     cut = {"L": np.zeros(rows - 1, bool), "R": np.zeros(rows - 1, bool)}
     edge_break = {"L": np.zeros(rows, bool), "R": np.zeros(rows, bool)}
@@ -930,6 +1123,7 @@ def build(rings: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
     ribbons, ribbon_cuts, open_last, patches, edges = [], [], [], [], []
     interior: set = set()
     others = np.asarray(others, float).reshape(-1, 2)
+    kerb_returns = kerb_ramps = 0
     for r in rings:
         side = "L" if r["island_side"] == "left" else "R"
         outer = "R" if side == "L" else "L"
@@ -943,13 +1137,16 @@ def build(rings: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
         exit_pts = np.vstack([stubs._centre(st) for st in ex]) if ex else np.zeros((0, 2))
         cap_l, cap_r = stubs.side_caps(xy, cl.normals(hd), np.vstack([others, rest, exit_pts]), stubs.REACH_M)
         half = sec_ring["half_left"]
+        kb = ring_kerbs(r, len(xy))  # a town roundabout's kerb and footpath on its outer edge (`kerb_fill`)
         full = mesh.build_ribbon(xy, c_ring["z"], hd, c_ring["curvature"], half, half, sec_ring["slope_left"],
-                                 sec_ring["slope_right"], dem_sample, skirt_cap_l=cap_l, skirt_cap_r=cap_r)
+                                 sec_ring["slope_right"], dem_sample, skirt_cap_l=cap_l, skirt_cap_r=cap_r,
+                                 **(kb.ribbon() if kb is not None else {}))
         rr = _strip(full, side)
         n_rows = rr.e.shape[0]
         # Its exits, leaving the ring as side roads leave the road.
         ex_built = (stubs.build(ex, rr, c_ring["s"], frame, dem_sample, skirt=skirt,
-                                main_xy=np.vstack([xy, others, rest]), name_tag=f"R{r['id']}_") if ex else None)
+                                main_xy=np.vstack([xy, others, rest]), name_tag=f"R{r['id']}_", kerbs=kb,
+                                pram=exit_ramps(r) or None) if ex else None)
         ring_cut = ex_built.cut if ex_built is not None else {"L": np.zeros(n_rows - 1, bool),
                                                               "R": np.zeros(n_rows - 1, bool)}
         eb = {"L": np.zeros(n_rows, bool), "R": np.zeros(n_rows, bool)}
@@ -957,8 +1154,17 @@ def build(rings: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
             eb[outer] |= ex_built.edge_break[outer]
         eb[side][:] = True  # no edge line on the island's side
         style = sec_ring["style"]
+        kerb_pieces = kerbs_core.Pieces.empty()
+        kerb_q = None
+        if kb is not None:  # nor where a kerb runs (a town street's channel is its edge)
+            eb[outer][:] = True
+            kerb_q = {outer: ~np.asarray(ring_cut[outer], bool), side: np.zeros(n_rows - 1, bool)}
+            zero = np.zeros(n_rows)
+            cols_k = kerbs_core.ribbon_columns(rr, outer, kb.k[outer], zero, kb.paved[outer])
+            kerbs_core.add_strip(kerb_pieces, cols_k, kerb_q[outer], np.asarray(c_ring["s"], float),
+                                 np.zeros(n_rows - 1, int), np.full(n_rows - 1, bool(kb.concrete[outer][0])))
         meshes += mesh.ribbon_meshes(rr, c_ring["s"], frame, style=style, skirt=skirt, cut=ring_cut, edge_break=eb,
-                                     name_prefix=f"RB{r['id']}_")
+                                     name_prefix=f"RB{r['id']}_", kerb=kerb_q)
         ribbons.append(rr)
         ribbon_cuts.append(ring_cut)
         open_last.append(True)
@@ -987,8 +1193,22 @@ def build(rings: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
                 if fl[4]:
                     island_flares.append(fl)
                     continue
-                vpiece, vpatch, vout, vout_h = _flare_verge(rb, side, rr, row, outer_verge, fl)
-                grass.append(vpiece)
+                ret = None
+                if kb is not None:  # a kerb return, from the road's kerb to the ring's
+                    mrow = fl[1]
+                    ret = ((float(kerbs.k[side][mrow]), float(kerbs.paved[side][mrow])) if kerbs is not None
+                           else (1.0, float(kb.paved[outer][0]))) + (float(kb.paved[outer][0]),)
+                vpiece, vpatch, vout, vout_h, cols_f, p_f = _flare_verge(rb, side, rr, row, outer_verge, fl, ret)
+                if cols_f is None:
+                    grass.append(vpiece)
+                else:
+                    fxy = cols_f.lip[:, :2]
+                    along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(fxy, axis=0).T))])
+                    q = np.ones(len(fxy) - 1, bool)
+                    kerbs_core.add_strip(kerb_pieces, cols_f, q, along, np.zeros(len(q), int),
+                                         np.full(len(q), bool(kb.concrete[outer][0])), p_f)
+                    kerb_returns += 1
+                    kerb_ramps += int(p_f is not None)
                 patches.append(vpatch)
                 edges.append((vout, vout_h))
         for material in sorted({mat for mat, _ in roads}):
@@ -1015,11 +1235,17 @@ def build(rings: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
         if concrete is None:
             raise ValueError(f"roundabout {r['id']}: no room for its island inside the kerb")
         meshes += mesh.soup_meshes(f"1ROAD_RB{r['id']}_K", KERB_MATERIAL, concrete, frame)
+        if kb is not None:
+            meshes += kerbs_core.meshes(kerb_pieces, frame, tag=f"RB{r['id']}_")
         meshes += mesh.soup_meshes(f"1GRASS_RB{r['id']}_I", "grass", island_grass + grass, frame)
         patches.append(bxy)
     stats = {"rings": len(rings), "exits": len(exit_stubs(rings)), "meshes": len(meshes),
              "vertices": int(sum(len(m.positions) for m in meshes)),
              "triangles": int(sum(len(m.triangles) for m in meshes))}
+    if any(kerbed(r) for r in rings):
+        stats["kerbed"] = sum(kerbed(r) for r in rings)
+        stats["kerb_returns"] = kerb_returns
+        stats["pram_ramps_on_returns"] = kerb_ramps
     return Built(meshes, cut, edge_break, ribbons, ribbon_cuts, open_last, patches, edges, interior, stats)
 
 

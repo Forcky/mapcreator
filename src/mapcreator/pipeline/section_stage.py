@@ -108,6 +108,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     ring_summary, avoid = None, None
     if rings:
         ring_plan = rb_core.plan(rings, c, section, dem.sample, width_factor=job.width.factor, layouts=layouts)
+        # A town roundabout's kerb and footpath round its outer edge, joined to the route's kerb (`kerb_fill`): the
+        # route's kerb carried on to its mouths, and along the arc on the road's outer side.
+        filled = rb_core.kerb_fill(ring_plan["roundabouts"], kerbed, c["s"])
+        if filled is not kerbed:
+            kerbed = filled
+            _save_kerbs(work, kerbed)
+            kerb_plan.summary["roundabouts_kerbed"] = sum(rb_core.kerbed(r) for r in ring_plan["roundabouts"])
         work.write_json(STAGE, ROUNDABOUTS, {"version": ring_plan.pop("version"), "crs": f"EPSG:{region.epsg}",
                                              **ring_plan})
         avoid = rb_core.avoid(ring_plan["roundabouts"])
@@ -203,6 +210,20 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"parking": parking_summary} if parking_summary is not None else {})
 
 
+def _save_kerbs(work: WorkDir, kerbed: kerbs_core.Kerbs) -> None:
+    """section.npz again, with its kerb arrays (`kerbs.KEYS`) from `kerbed`: the kerb plan's with the gaps round the
+    kerbed roundabouts filled (`roundabouts.kerb_fill`). The road's widths don't change."""
+    path = work.stage(STAGE) / "section.npz"
+    with np.load(path) as f:
+        arrays = {k: f[k] for k in f.files}
+    for side, name in (("L", "left"), ("R", "right")):
+        arrays[f"kerb_{name}"] = kerbed.k[side]
+        arrays[f"path_{name}"] = kerbed.path[side]
+        arrays[f"paved_{name}"] = kerbed.paved[side]
+        arrays[f"concrete_{name}"] = kerbed.concrete[side]
+    np.savez_compressed(path, **arrays)
+
+
 def _kerb_use(work: WorkDir, job: Job, settings: Settings, region, c, runs: list[dict], half_l, half_r, kerbed,
               found: list) -> tuple[list[dict], dict | None]:
     """The parking restrictions along the kerbed stretches (`core.parking`): a council's, from its kerb restrictions
@@ -280,7 +301,8 @@ def _pram_ramps(work: WorkDir, job: Job, region, c, half_l, half_r, kerbed, foun
     x, _ = pram_core.driveway_crossings(built, found, stub_plan, route_stage.driveways(work, job), s, c["xy"],
                                        c["heading"], half_l, half_r, council_driveways)
     doc = pram_core.plan(s, c["xy"], c["heading"], half_l, half_r, built, x, found=found, stub_plan=stub_plan,
-                         sites=route_stage.signals(work, job), crossings=route_stage.pedestrian_crossings(work, job))
+                         sites=route_stage.signals(work, job), crossings=route_stage.pedestrian_crossings(work, job),
+                         rings=rings)
     work.write_json(STAGE, PRAM_RAMPS, {"version": doc.pop("version"), "crs": f"EPSG:{region.epsg}", **doc})
     return pram_core.summary(doc)
 
