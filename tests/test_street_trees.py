@@ -325,3 +325,83 @@ def test_the_generic_trees_keep_their_models_angles_and_widths_with_street_trees
         assert (a["names"][a["model"]] == b["names"][b["model"]][:n]).all()
         assert np.array_equal(a["angle"], b["angle"][:n]) and np.array_equal(a["width"], b["width"][:n])
         assert b["names"][b["model"]][n:].tolist()[0] == "wattle"  # a young street tree
+
+
+# -- the City of Melbourne's trees: no kerb lines of its own -------------------------------------------------------------
+
+MELBOURNE = (319000.0, 5813000.0)  # the CBD, MGA55
+
+
+def test_melbourne_s_export_keeps_its_street_trees_with_their_species_in_mga55():
+    feats = [{"type": "Feature", "geometry": {"type": "Point", "coordinates": [144.9631, -37.8136]},
+              "properties": {"com_id": 1049512, "scientific_name": "Platanus x acerifolia", "genus": "Platanus",
+                             "located_in": "Street"}},
+             {"type": "Feature", "geometry": {"type": "Point", "coordinates": [144.9632, -37.8137]},
+              "properties": {"com_id": 2, "scientific_name": None, "genus": "Ulmus", "located_in": "Street"}},
+             {"type": "Feature", "geometry": {"type": "Point", "coordinates": [144.97, -37.82]},
+              "properties": {"com_id": 3, "scientific_name": "Eucalyptus camaldulensis", "genus": "Eucalyptus",
+                             "located_in": "Park"}},
+             {"type": "Feature", "geometry": None, "properties": {"located_in": "Street"}}]
+    rows = stp.melbourne_rows_from_geojson({"features": feats})
+    assert [(r[0], r[3]) for r in rows] == [("1049512", "Platanus x acerifolia"), ("2", "Ulmus")]
+    x, y = rows[0][1], rows[0][2]
+    assert 320000 < x < 321000 and 5812000 < y < 5813500  # Swanston and Collins, MGA55
+    assert rows[0][4:] == (None, None)
+    assert stp.areas_for((x - 50, y - 50, x + 50, y + 50), 28355) == [stp.MELBOURNE_TREES]
+    assert stp.areas_for((x - 50, y - 50, x + 50, y + 50), 28356) == []  # Brisbane's zone: none
+    assert [species.street_family(r[3]) for r in rows] == [species.BROADLEAF, species.BROADLEAF]
+
+
+def test_the_mirror_reads_each_region_s_own_sources(tmp_path):
+    path = tmp_path / "kerb_lines.sqlite"
+    kl.write_mirror(path, {kl.HOBART: [(kl.KERB, shapely.LineString([(0, 0), (10, 0)]))]}, {},
+                    trees={stp.HOBART_TREES: [(1, 1.0, 2.0, None, None, None)],
+                           stp.MELBOURNE_TREES: [("9", 3.0, 4.0, "Ulmus procera", None, None)]})
+    assert len(stp.read(path, (0, 0, 10, 10))) == 2
+    got = stp.read(path, (0, 0, 10, 10), [stp.MELBOURNE_TREES])
+    assert len(got) == 1 and got.sources == {stp.MELBOURNE_TREES} and got.species.tolist() == ["Ulmus procera"]
+    assert [a.holder for a in got.attributions()] == ["© City of Melbourne"]
+
+
+def test_without_kerb_lines_a_kerbed_side_is_the_council_s_near_its_trees():
+    p, s, xy, heading, kb = kerbed_road()
+    near = st.covered_near(xy, kb, np.array([[300.0, FACE + 1.0]]))
+    reach = int(st.AREA_REACH_M)
+    assert near["L"][300 - reach + 5:300 + reach - 5].all() and near["R"][300 - reach + 5:300 + reach - 5].all()
+    assert not near["L"][:300 - reach - 5].any() and not near["L"][300 + reach + 5:].any()
+    none = st.covered_near(xy, kb, np.zeros((0, 2)))
+    assert not none["L"].any() and not none["R"].any()
+
+
+def test_melbourne_s_trees_replace_the_generic_ones_beside_the_rule_s_kerbs():
+    from mapcreator import config
+    from mapcreator.pipeline import scenery_stage
+
+    x0, y0 = MELBOURNE
+    rng, c, sec, kb, clear, generic = _stage_inputs(x0, y0)
+    data = stp.StreetTrees.of([(1, x0 + 301.0, y0 + FACE + 1.2, "Ulmus procera", None, None),
+                               (2, x0 + 320.0, y0 - FACE - 0.9, "Platanus x acerifolia", None, None)],
+                              {stp.MELBOURNE_TREES})
+
+    class _Melbourne:
+        epsg = 28355
+        street_trees = staticmethod(lambda boxes, settings: data)
+
+        @staticmethod
+        def kerb_lines(boxes, settings):
+            raise AssertionError("Melbourne has no kerb lines to read")
+
+    attributions = []
+    got, fam, gone, summary = scenery_stage._street_trees(_Melbourne(), config.load(), generic, c, sec, kb, clear,
+                                                          [], False, attributions, rng)
+    assert summary["placed"] == 2 and summary["replaced"] == 1 and gone.tolist() == [True, False, False, False]
+    assert fam[2:].tolist() == [species.BROADLEAF, species.BROADLEAF]
+    assert summary["height_from"] == {"layer": 0, "canopy model": 0, "species default": 2}
+    assert [a.holder for a in attributions] == ["© City of Melbourne"]
+
+
+def test_the_regions_read_their_own_council_s_trees():
+    from mapcreator import regions
+
+    assert regions.australia(55).street_trees is not None and regions.australia(56).street_trees is None
+    assert regions.TASMANIA.street_trees is not None
