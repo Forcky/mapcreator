@@ -1,7 +1,8 @@
 """Parking restrictions along a kerbed town road: phase 3b of the kerbs and footpaths research (answered 2 Dec 2026,
 Q1-Q7 and Q10): the bay marks, the yellow no-stopping lines and the parking signs, from a council's kerb restrictions
 (the City of Hobart's Road Kerb Use, `providers.councils.kerb_use`; Brisbane City Council's parking lines,
-`providers.councils.parking_lines`), and the bay marks OSM's `parking:*` gives.
+`providers.councils.parking_lines`; the City of Melbourne's parking bays, `providers.councils.melbourne_bays`), and the
+bay marks OSM's `parking:*` gives.
 
 **Paint, not parked cars** (Q1): a closed road's kerbs are cleared, so nothing here stands in the road. The marks are
 drawn only, lifted PAINT_LIFT_M over the road and the kerb's channel, which they follow; the drivable road and the
@@ -26,7 +27,8 @@ from every side road's mouth: the road rules' no-stopping distances (ARR r 170).
 the zone isn't lined, and OSM's parallel zones: BAY_M parallel bays (the zone's length over `Number_Spaces` where that's
 BAY_MIN_M to BAY_MAX_M), each division a TICK_M tick square to the kerb with a bar along the bays' outer edge,
 BAY_WIDTH_M from the kerb face: a T between two bays, an L at a zone's end (AS 2890.5:2020's sizes as quoted; the
-marks' own figures are estimates). OSM's diagonal and perpendicular zones get lines at their angle, ANGLE_BAY_M apart.
+marks' own figures are estimates). Angle zones (OSM's diagonal and perpendicular, a council's with an `angle`) get
+lines at their angle, ANGLE_BAY_M apart, or the zone's length over its bays where it counts them.
 80 mm white lines. **Yellow lines:** along a no-stopping zone whose notes say "yellow line", YELLOW_OUT_M out from the
 kerb face, in the channel. No mark crosses a driveway's crossing, a pram ramp or a side road's mouth.
 
@@ -88,7 +90,8 @@ TICK_M = 0.6  # each division's tick, square to the kerb, in from the outer edge
 T_BAR_M = 1.0  # a T's bar along the outer edge, centred on the tick (estimate)
 L_BAR_M = 0.5  # an L's, into the zone (estimate)
 LINE_W_M = 0.08  # 80 mm lines
-ANGLE_BAY_M = 2.6  # angle bays' spacing along the kerb (estimate)
+ANGLE_BAY_M = 2.6  # angle bays' spacing along the kerb (estimate), unless the zone counts its bays:
+ANGLE_BAY_MIN_M, ANGLE_BAY_MAX_M = 2.3, 4.5  # then its length over the count, where it's this
 ANGLE_BAY_DEPTH_M = 5.0  # and their lines' reach out from the kerb (estimate)
 YELLOW_OUT_M = 0.3  # the yellow line's middle, out from the kerb face: in the 450 mm channel
 PAINT_LIFT_M = 0.015
@@ -600,12 +603,17 @@ def paint(b: signals._Builder, zones: list[dict], rb, s: np.ndarray, k: dict, bl
         for t0, t1 in runs:
             length = t1 - t0
             if angle:
-                count = int(length // ANGLE_BAY_M)
+                step = ANGLE_BAY_M
+                if z.get("spaces"):
+                    per = (z["to_m"] - z["from_m"]) / z["spaces"]
+                    if ANGLE_BAY_MIN_M <= per <= ANGLE_BAY_MAX_M:
+                        step = per
+                count = int(length // step)
                 if count < 1:
                     continue
-                start = t0 + (length - count * ANGLE_BAY_M) / 2
+                start = t0 + (length - count * step) / 2
                 for j in range(count + 1):
-                    across(side, start + j * ANGLE_BAY_M, 0.0, ANGLE_BAY_DEPTH_M, white, angle)
+                    across(side, start + j * step, 0.0, ANGLE_BAY_DEPTH_M, white, angle)
                 out.bays += count
                 drew = True
                 continue

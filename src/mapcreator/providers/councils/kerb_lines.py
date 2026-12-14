@@ -199,11 +199,12 @@ def _gpkg_wkb(blob: bytes) -> bytes:
 
 def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dict],
                  trees: dict[str, list] | None = None, kerb_use: dict[str, list] | None = None,
-                 parking_lines: dict[str, list] | None = None) -> None:
+                 parking_lines: dict[str, list] | None = None, melbourne_bays: dict[str, tuple] | None = None) -> None:
     """Write the mirror at `path` (a new file, moved into place when complete): `sources` is each source's
     (kind, line) list, `meta` its url, licence and dates; `trees`, if given, each street-tree source's rows, and
-    `kerb_use` each kerb restriction source's, and `parking_lines` each parking line source's (in its own CRS), into
-    the same file (`street_trees.write_tables`, `kerb_use.write_tables`, `parking_lines.write_tables`)."""
+    `kerb_use` each kerb restriction source's, `parking_lines` each parking line source's (in its own CRS), and
+    `melbourne_bays` each bay source's (runs, plates), into the same file (`street_trees.write_tables`,
+    `kerb_use.write_tables`, `parking_lines.write_tables`, `melbourne_bays.write_tables`)."""
     path = Path(path)
     tmp = path.with_suffix(path.suffix + ".part")
     tmp.unlink(missing_ok=True)
@@ -243,6 +244,10 @@ def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dic
             from mapcreator.providers.councils import parking_lines as pl
 
             pl.write_tables(con, parking_lines, meta)
+        if melbourne_bays is not None:
+            from mapcreator.providers.councils import melbourne_bays as mb
+
+            mb.write_tables(con, melbourne_bays, meta)
         con.commit()
     finally:
         con.close()
