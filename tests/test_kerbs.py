@@ -306,6 +306,22 @@ def test_the_footpath_reaches_the_parcels_boundary_and_a_wide_suburban_verge_is_
     assert p.path["L"][500] == pytest.approx(kerbs.PATH_DEFAULT_M)
 
 
+def test_a_building_over_the_boundary_pulls_the_footpath_in_unless_it_would_leave_too_little():
+    back = kerbs.CBD_KERB_TO_KERB_M / 2 + 3.5  # walls on the edge make it CBD-dense: a 12.5 m road
+
+    def over(depth):  # a continuous wall along each side, standing `depth` over the reserve's edge
+        return [shapely.box(250, back - depth, 760, back + 15), shapely.box(250, -back - 15, 760, -back + depth)]
+
+    def path(depth):
+        p = plan_of(parcels=parcels_beside(back), buildings=over(depth), centroids=town(300, 700))
+        assert p.cbd[500]
+        return p.path["L"][500]
+
+    assert path(1.0) == pytest.approx(2.5, abs=0.05)
+    # An awning mapped as a building, 3 m over the edge, would leave 0.5 m: the reserve's edge stands instead.
+    assert path(3.0) == pytest.approx(3.5, abs=0.05)
+
+
 def test_with_no_parcels_footpaths_take_the_standard_width():
     """The graceful fallback: no cadastre (the mainland, or theLIST unreachable) is the rule's standard widths."""
     for parcels in (None, lambda boxes: None):

@@ -413,14 +413,25 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     def parcels(boxes):
         if parcel_source is None:
             return None
+        out, got_any, sources = [], False, []
         try:
-            out = [p for box in boxes for p in parcel_source(box, settings)]
+            for box in boxes:
+                got = parcel_source(box, settings)
+                if got is None:  # a box outside any cadastre (`providers.parcels`)
+                    continue
+                got_any = True
+                out.extend(got)
+                sources += [a for a in getattr(got, "attributions", ()) if a not in sources]
         except Exception as e:  # noqa: BLE001 - the footpaths take the standard widths
             log.warning("land parcels unavailable (%s: %s); footpaths at the standard widths", type(e).__name__, e)
             state["parcels"] = "unavailable"
             return None
+        if not got_any:
+            return None
         state["parcels"] = "ok"
-        if getattr(region, "parcels_attribution", None) is not None:
+        if sources:  # the states that gave parcels (the mainland's `providers.parcels.Parcels`)
+            credits.extend(a for a in sources if a not in credits)
+        elif getattr(region, "parcels_attribution", None) is not None:
             credits.append(region.parcels_attribution)
         return out
 
