@@ -144,6 +144,12 @@ COARSE_BANK = 1 / 1.5  # a spill-through abutment's 1:1.5 bank
 ABUT_GAP_M = DECK_DEPTH_M + CLEAR_M
 COARSE_SHARE = 0.5  # a bridge is on coarse ground where more than this share of its stations aren't fine
 UNDER_MATCH_M = 20.0  # a crossing under the route is on the bridge whose station is within this of its point
+# A pier keeps this far off the edge of a road, railway or path crossing under the deck: stage 2b's PIER_CLEAR_M and the
+# widest column's radius (`_pier`), so a column never stands on what runs under the route, drawn or not.
+UNDER_PIER_CLEAR_M = crossing_roads.PIER_CLEAR_M + 1.0
+UNDER_REACH_M = 60.0  # what crosses under is looked for this far along the route either side of its crossing
+RAIL_HALF_M = 2.1  # a railway's ballast bed, half its base (`decks.BALLAST`)
+PATH_HALF_M = 1.0  # a path's, where its class gives none (`rail_and_paths.PATH_WIDTH_M`)
 
 KERB_MATERIAL = "kerb"  # the roundabout island's concrete kerb (`core.roundabouts`)
 # One generic style (Q3): the bridges over the route's concrete, and its darker underside (`core.crossing_roads`, which
@@ -201,12 +207,67 @@ def under_stations(c, crossings: list[dict]) -> np.ndarray:
     return out
 
 
+def _under_half(r: dict) -> float:
+    """Half the width of a road, railway or path crossing under the route (a `crossings.json` or
+    `crossing_lines.json` record): a road's by the route's rules (`section.width_from_tags`)."""
+    from mapcreator.core import rail_and_paths
+    from mapcreator.core import section as sec
+
+    tags = {**(r.get("tags") or {}), "highway": r.get("highway") or (r.get("tags") or {}).get("highway")}
+    if r.get("kind") == "railway":
+        return RAIL_HALF_M
+    if r.get("kind") == "path":
+        return rail_and_paths.PATH_WIDTH_M.get(str(tags.get("highway")), 2 * PATH_HALF_M) / 2
+    return sec.width_from_tags(tags)[0] / 2
+
+
+def pier_keep_out(c, crossings: list[dict], half: float | np.ndarray = 10.0) -> list[tuple[float, float]]:
+    """The stretches of the route (stations, from-to) where no pier of its own bridges may stand: wherever a road,
+    railway or path crossing under it (`crossings.json` and `crossing_lines.json`'s records with `relation` "under",
+    drawn or not: the other carriageway, a ramp beside it) runs within UNDER_PIER_CLEAR_M of a pier's columns. Each is
+    its paved width and that clearance round its line, where it passes under the route's deck (`half` either side of
+    the centreline, per station or one value), as stations along the route."""
+    s = np.asarray(c["s"], float)
+    xy = np.asarray(c["xy"], float)
+    if len(s) < 2:
+        return []
+    half = np.broadcast_to(np.asarray(half, float), s.shape)
+    hd = np.asarray(c["heading"], float)
+    tree = cKDTree(xy)
+    out = []
+    for r in crossings:
+        if r.get("relation") != "under" or r.get("xy") is None:
+            continue
+        line = (r.get("road") or {}).get("line") or r.get("line")
+        if not line or len(line) < 2:
+            continue
+        _, i = tree.query(np.asarray(r["xy"], float))
+        near = np.flatnonzero(np.abs(s - s[int(i)]) <= UNDER_REACH_M)
+        if len(near) < 2:
+            continue
+        lo, hi = int(near[0]), int(near[-1])
+        nrm = np.column_stack([-np.sin(hd[lo:hi + 1]), np.cos(hd[lo:hi + 1])])
+        width = (half[lo:hi + 1] + 1.0)[:, None]
+        deck = shapely.Polygon(np.vstack([xy[lo:hi + 1] + nrm * width, (xy[lo:hi + 1] - nrm * width)[::-1]])).buffer(0)
+        band = shapely.LineString(np.asarray(line, float)).buffer(_under_half(r) + UNDER_PIER_CLEAR_M)
+        hit = shapely.intersection(deck, band)
+        if hit.is_empty:
+            continue
+        pts = shapely.get_coordinates(shapely.segmentize(hit, 0.5))
+        _, k = cKDTree(xy[lo:hi + 1]).query(pts)
+        k = k + lo
+        st = s[k] + ((pts - xy[k]) * np.column_stack([np.cos(hd[k]), np.sin(hd[k])])).sum(axis=1)
+        out.append((round(float(st.min()), 2), round(float(st.max()), 2)))
+    return sorted(out)
+
+
 def plan(c, *, mouths: dict[str, np.ndarray] | None = None, names: list[str] | None = None,
-         under: np.ndarray | None = None) -> list[dict]:
+         under: np.ndarray | None = None, keep_out: list[tuple[float, float]] | None = None) -> list[dict]:
     """The route's bridges, as bridges.json lists them (without the geometry `Decks.records` adds). `c` is the
     centreline (`centreline.npz`: s, bridge, z, z_raw, run, fine), `mouths` the side roads' mouths per side
     (`junctions.masks`), `names` each run's way name (or None), `under` the stations where something crosses under
-    the route (`under_stations`). On coarse ground the gap is at least the assumed one (`assumed_gap`)."""
+    the route (`under_stations`). On coarse ground the gap is at least the assumed one (`assumed_gap`). `keep_out`:
+    the stretches where no pier stands (`pier_keep_out`: over a road, railway or path crossing under the deck)."""
     s = np.asarray(c["s"], float)
     n = len(s)
     if "bridge" not in c or not np.asarray(c["bridge"]).any():
@@ -244,21 +305,35 @@ def plan(c, *, mouths: dict[str, np.ndarray] | None = None, names: list[str] | N
                 a, b = a + p, a + q
                 if s[b] - s[a] >= MIN_OPEN_M:
                     rec["look"], rec["open_rows"] = "open", [int(a), int(b)]
-                    rec["piers_m"] = _piers(s, gap, a, b)
+                    rec["piers_m"] = _piers(s, gap, a, b, keep_out or [])
         out.append(rec)
     return out
 
 
-def _piers(s: np.ndarray, gap: np.ndarray, a: int, b: int) -> list[float]:
+def _piers(s: np.ndarray, gap: np.ndarray, a: int, b: int, keep_out: list[tuple[float, float]] = ()) -> list[float]:
+    """The piers' stations in the open span from row a to b: about every PIER_SPAN_M where the gap is over PIER_GAP_M.
+    A pier that would stand in a `keep_out` stretch (over a road, railway or path crossing under the deck) moves to
+    the nearest station clear of them within half a span's length, keeping PIER_END_M from the abutments and from
+    its neighbours; with none, it isn't built and the span stays long."""
     length = float(s[b] - s[a])
     if length <= PIER_SPAN_M or np.nanmax(gap[a:b + 1]) <= PIER_GAP_M:
         return []
     parts = max(int(round(length / PIER_SPAN_M)), 2)
+    blocked = np.zeros(len(s), bool)
+    for lo, hi in keep_out:
+        blocked |= (s >= lo) & (s <= hi)
     out = []
     for k in range(1, parts):
         at = float(s[a]) + length * k / parts
         i = int(np.clip(np.searchsorted(s, at), a, b))
-        if gap[i] > PIER_GAP_M and s[i] - s[a] >= PIER_END_M and s[b] - s[i] >= PIER_END_M:
+        if blocked[i]:
+            reach = length / parts / 2
+            free = [j for j in range(a, b + 1) if not blocked[j] and abs(s[j] - at) <= reach]
+            if not free:
+                continue
+            i = min(free, key=lambda j: (abs(s[j] - at), j))
+        if gap[i] > PIER_GAP_M and s[i] - s[a] >= PIER_END_M and s[b] - s[i] >= PIER_END_M \
+                and all(abs(s[i] - p) >= PIER_END_M for p in out):
             out.append(round(float(s[i]), 1))
     return out
 

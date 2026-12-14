@@ -1,0 +1,10 @@
+{
+  "track_id": "kingston_bypass_northbound",
+  "waypoints": [
+    {"lon": 147.2889558, "lat": -42.9862314},
+    {"lon": 147.2995972, "lat": -42.9767999},
+    {"lon": 147.3071587, "lat": -42.9722804}
+  ],
+  "width": "as_mapped",
+  "layouts": "forward"
+}
