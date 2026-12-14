@@ -268,6 +268,19 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         kerb_ramps_cleared = int(near.sum())
         if kerb_ramps_cleared:
             keep_trees = ~near if keep_trees is None else keep_trees & ~near
+    # No trunk's collider within SPAWN_CLEAR_M of a spawn of any layout (the validator's TRUNK_SPAWN_CLEARANCE_M, with
+    # slack): a street tree at the kerb, or a footpath's tree moved nearer the road, could stand that close to a grid
+    # spot on a narrow road. Bounded by the drawn trunk's radius (`street_trees.TRUNK_PER_M` x its height).
+    spawns_cleared = 0
+    if len(trees):
+        from mapcreator.core import street_trees as st
+
+        near = ~_clear_of_spawns(trees.xy, st.TRUNK_PER_M * trees.height, job, c, sec)
+        if keep_trees is not None:
+            near &= keep_trees
+        spawns_cleared = int(near.sum())
+        if spawns_cleared:
+            keep_trees = ~near if keep_trees is None else keep_trees & ~near
     if vmap is not None:
         credits = vmap.attributions or (region.vegetation_attribution,)  # SVTM's map names NVIS too, if it used it
         vegetation = {"source": " + ".join(a.dataset for a in credits)}
@@ -323,6 +336,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         "vegetation": vegetation,
         **({"street_trees": street_summary} if street_summary is not None else {}),
         **({"kerb_ramps_cleared_of_trees": kerb_ramps_cleared} if kerb_ramps_cleared else {}),
+        **({"spawns_cleared_of_trees": spawns_cleared} if spawns_cleared else {}),
         **({"pram_ramps_cleared_of_trees": pram_cleared} if pram_cleared else {}),
         "trunk_colliders": sum(len(m.positions) for m in colliders) // (2 * scenery.TRUNK_SIDES),
         "trunk_collider_meshes": len(colliders),
@@ -334,6 +348,30 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         "triangles": int(sum(len(m.triangles) for m in meshes)),
     } | ({"junctions": {"found": len(found), "side_roads_cleared_of": cleared}} if cleared is not None else {}) | (
         {"driveways": driveways_cleared} if driveways_cleared is not None else {})
+
+
+SPAWN_CLEAR_M = 3.3  # a trunk's edge at least this from every spawn: the validator's 3 m, and slack
+
+
+def _clear_of_spawns(xy: np.ndarray, radius: np.ndarray, job: Job, c, sec) -> np.ndarray:
+    """Whether each trunk (centre `xy`, radius `radius`) stands SPAWN_CLEAR_M or more from every spawn of every
+    layout (`layout.spawn_xy`), as the validator measures it: the collider's corners to the spawns' positions."""
+    from scipy.spatial import cKDTree
+
+    from mapcreator.core.layout import RoadModel, layouts_for, spawn_xy
+
+    n = len(c["s"])
+    zero = np.zeros(n)
+    spots = []
+    for lay in layouts_for(job.layouts.value):
+        road = RoadModel.from_arrays(c["s"], c["xy"], zero, c["heading"], zero, zero, sec["half_left"],
+                                     sec["half_right"], zero, zero, lay.reverse)
+        spots.append(spawn_xy(road))
+    spots = np.vstack(spots)
+    if not len(xy) or not len(spots):
+        return np.ones(len(xy), bool)
+    gap, _ = cKDTree(spots).query(np.asarray(xy, float))
+    return gap - np.asarray(radius, float) >= SPAWN_CLEAR_M
 
 
 def _with(zone, extra):
