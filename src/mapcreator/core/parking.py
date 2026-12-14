@@ -14,7 +14,9 @@ COUNCIL_NEAR_M to COUNCIL_REACH_M out on a kerbed side, within SNAP_M of the ker
 45 degrees of the road (the kerb lines' own rule, `kerbs.COUNCIL_*`); the stretch between a line's first and last kept
 stations is that restriction's, on that side. The layer's geometry is often sketched, so a restriction is drawn on
 the kerb as built by station, never where its line lies. Where two overlap, the more restrictive (`PRIORITY`) wins.
-Runs of one restriction are zones; a zone under MIN_ZONE_M is dropped. The council's "Prohibition" lines (footpath
+Runs of one restriction are zones (two of one restriction within MERGE_GAP_M, nothing between, are one); a zone
+under MIN_ZONE_M is dropped. Angle bays whose depth would leave less than MIN_LANE_M of the carriageway as built, beside
+the other kerb's bays, get parallel marks instead (`_fit_angles`). The council's "Prohibition" lines (footpath
 rules for skateboards and bicycles) aren't kerb restrictions and are left out.
 A source that says what is painted (Brisbane's lines are the paint itself) sets a restriction's `yellow`, `lined`,
 `signed` and `angle` (`kerb_use.Restriction`); where it leaves them None they follow from the type and the notes, as
@@ -79,6 +81,8 @@ SNAP_M = 3.0  # a line further than this from the kerb face as built isn't that 
 #               3 m of the council's Top of Kerb in the CBD, the research measured)
 FILL_GAP = 3  # stations: a line's kept stations this close are one stretch
 MIN_ZONE_M = 3.0
+MERGE_GAP_M = 3.0  # two lengths of one restriction this near, with nothing between, are one zone
+MIN_LANE_M = 3.0  # angle bays leave at least this much of the carriageway clear, or are drawn parallel (`_fit_angles`)
 OSM_JUNCTION_CLEAR_M = 10.0  # ARR r 170: no stopping within 10 m of an intersecting road
 OSM_SIGNALS_CLEAR_M = 20.0  # 20 m at traffic lights
 
@@ -205,27 +209,56 @@ def project(s, xy, heading, half_l, half_r, kerb: dict, restrictions: Sequence) 
     for side in "LR":
         w = which[side]
         keys = [(_key(restrictions[j]) if j >= 0 else None) for j in w]
+        pieces = []  # (key, from_m, to_m, restriction indices)
         i = 0
         while i < n:
             if keys[i] is None:
                 i += 1
                 continue
             j = i
-            ids = set()
             while j < n and keys[j] == keys[i]:
-                ids.add(int(restrictions[w[j]].id))
                 j += 1
             from_m, to_m = float(s[i]) - step / 2, float(s[j - 1]) + step / 2
-            if to_m - from_m >= MIN_ZONE_M:
-                r = restrictions[w[i]]
-                spaces = sum(int(x.spaces or 0) for x in {restrictions[m].id: restrictions[m]
-                                                           for m in set(w[i:j].tolist())}.values()) or None
-                zones.append({"side": side, "from_m": round(from_m, 2), "to_m": round(to_m, 2), "type": r.type,
-                              "park_time": r.park_time, "spaces": spaces, "day_from": r.day_from, "day_to": r.day_to,
-                              "time_from": r.time_from, "time_to": r.time_to, "notes": r.notes,
-                              **_flags(r.type, r.notes, r), "ids": sorted(ids)})
+            got = set(w[i:j].tolist())
+            if pieces and pieces[-1][0] == keys[i] and from_m - pieces[-1][2] <= MERGE_GAP_M:
+                pieces[-1] = (keys[i], pieces[-1][1], to_m, pieces[-1][3] | got)  # one zone with a gap in its line
+            else:
+                pieces.append((keys[i], from_m, to_m, got))
             i = j
+        for _, from_m, to_m, got in pieces:
+            if to_m - from_m < MIN_ZONE_M:
+                continue
+            r = restrictions[min(got)]
+            used = {restrictions[m].id: restrictions[m] for m in got}
+            spaces = sum(int(x.spaces or 0) for x in used.values()) or None
+            zones.append({"side": side, "from_m": round(from_m, 2), "to_m": round(to_m, 2), "type": r.type,
+                          "park_time": r.park_time, "spaces": spaces, "day_from": r.day_from, "day_to": r.day_to,
+                          "time_from": r.time_from, "time_to": r.time_to, "notes": r.notes,
+                          **_flags(r.type, r.notes, r), "ids": sorted(int(x) for x in used)})
+    _fit_angles(zones, s, half_l, half_r)
     return zones
+
+
+def _fit_angles(zones: list[dict], s: np.ndarray, half_l, half_r) -> None:
+    """Angle bays where the carriageway as built can't hold them: its kerb faces' distance apart, less the angle bays'
+    ANGLE_BAY_DEPTH_M and whatever the other kerb's zones take (their depth, or BAY_WIDTH_M for parallel bays), must
+    leave MIN_LANE_M, or the bays get parallel marks (`angle_dropped`: the angle they had). A street the rule builds
+    narrower than it is (Melbourne's CBD) would otherwise have its angle bays painted across the traffic lane."""
+    width = np.asarray(half_l, float) + np.asarray(half_r, float) + 2 * kc.CHANNEL_M
+    taken = {side: np.zeros(len(s)) for side in "LR"}
+    for z in zones:
+        if not z.get("lined") or not (z["type"] in BAY_TYPES):
+            continue
+        on = (s >= z["from_m"]) & (s <= z["to_m"])
+        depth = ANGLE_BAY_DEPTH_M if z.get("angle") else BAY_WIDTH_M
+        taken[z["side"]][on] = np.maximum(taken[z["side"]][on], depth)
+    for z in zones:
+        if not z.get("angle"):
+            continue
+        on = (s >= z["from_m"]) & (s <= z["to_m"])
+        other = "R" if z["side"] == "L" else "L"
+        if on.any() and float((width[on] - ANGLE_BAY_DEPTH_M - taken[other][on]).min()) < MIN_LANE_M:
+            z["angle_dropped"] = z.pop("angle")
 
 
 def _osm_orientation(tags: dict, side: str) -> str | None:

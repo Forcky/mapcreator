@@ -181,3 +181,24 @@ def test_angle_bays_that_count_themselves_are_spaced_by_their_count():
     assert parking.paint(parking.builder([]), [z], rb, s, kb.k, blocked).bays == 10
     z["spaces"] = 30  # 1 m bays: not believed, the usual spacing instead
     assert parking.paint(parking.builder([]), [z], rb, s, kb.k, blocked).bays == int(30.0 // parking.ANGLE_BAY_M)
+
+
+def test_one_zone_split_by_a_short_gap_is_one_zone_with_one_set_of_posts():
+    plates = {7572: [("Mon-Fri", "07:00:00", "16:00:00", "LZ30")]}
+    line_a = shapely.LineString([(100.0, FACE - 1.05), (112.0, FACE - 1.05)])
+    line_b = shapely.LineString([(114.0, FACE - 1.05), (126.0, FACE - 1.05)])
+    zones = project([mb.restriction(1, 7572, 2, None, line_a, plates), mb.restriction(2, 7572, 2, None, line_b, plates)])
+    assert [(z["type"], round(z["from_m"]), round(z["to_m"]), z["spaces"]) for z in zones] == [("roaldzn", 100, 126, 4)]
+    far = shapely.LineString([(120.0, FACE - 1.05), (132.0, FACE - 1.05)])
+    apart = project([mb.restriction(1, 7572, 2, None, line_a, plates), mb.restriction(2, 7572, 2, None, far, plates)])
+    assert len(apart) == 2  # an 8 m gap: two zones
+
+
+def test_angle_bays_the_carriageway_can_t_hold_are_drawn_parallel():
+    angle = mb.restriction(1, None, 10, 90.0, shapely.LineString([(100.0, FACE + 1.5), (126.0, FACE + 1.5)]), {})
+    parallel = mb.restriction(2, None, 4, None, shapely.LineString([(100.0, -FACE + 1.05), (124.0, -FACE + 1.05)]), {})
+    wide = project([angle])  # 8.9 m face to face: 5 m of bays leave 3.9 m
+    assert wide[0]["angle"] == 90.0 and "angle_dropped" not in wide[0]
+    narrow = project([angle, parallel])  # and parallel bays across the road: 1.8 m left, too little
+    bays = next(z for z in narrow if z["side"] == "L")
+    assert "angle" not in bays and bays["angle_dropped"] == 90.0
