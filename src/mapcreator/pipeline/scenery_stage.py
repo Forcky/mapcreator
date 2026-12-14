@@ -356,6 +356,7 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
     line and no warning. `rng` is the street trees' own."""
     from mapcreator.core import street_trees as st
     from mapcreator.providers.councils import kerb_lines as kl
+    from mapcreator.providers.councils import street_trees as stp
 
     source = getattr(region, "street_trees", None)
     if source is None or kerbed is None:
@@ -363,20 +364,28 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
     xy, heading = c["xy"], c["heading"]
     on = (kerbed.k["L"] > 0.5) | (kerbed.k["R"] > 0.5)
     boxes = kerbs_core.stretch_boxes(xy, on)
-    if not boxes or not any(kl.HOBART in kl.areas_for(b) for b in boxes):
-        return trees, None, None, None  # outside the council's area: nothing to say
+    epsg = getattr(region, "epsg", stp.EPSG)
+    councils = {k for b in boxes for k in stp.areas_for(b, epsg)}
+    if not boxes or not councils:
+        return trees, None, None, None  # outside every council's area: nothing to say
+    own = {stp.OWN_KERBS[k] for k in councils if k in stp.OWN_KERBS}
     try:
         data = source(boxes, settings)
-        lines = region.kerb_lines(boxes, settings) if data is not None and region.kerb_lines is not None else None
+        lines = (region.kerb_lines(boxes, settings)
+                 if data is not None and own and getattr(region, "kerb_lines", None) is not None else None)
     except Exception as e:  # noqa: BLE001 - any source failure costs the street trees, not the track
         log.info("street trees unavailable (%s: %s); trees as before", type(e).__name__, e)
         return trees, None, None, {"source": "unavailable"}
     if data is None:
         log.info("street trees: none (no kerb lines mirror configured, or it holds no trees); trees as before")
         return trees, None, None, {"source": "not_configured"}
+    # Beside the council's own kerb lines where it publishes them (Hobart), else where its trees are (`covered_near`).
     council_kerbs = [ln for src, kind, ln in (lines.lines if lines is not None else ())
-                     if src == kl.HOBART and kind == kl.KERB]
+                     if src in own and kind == kl.KERB]
     sides = st.covered(c["s"], xy, heading, kerbed, council_kerbs)
+    if any(k not in stp.OWN_KERBS for k in data.sources):
+        near = st.covered_near(xy, kerbed, data.xy)
+        sides = {side: sides[side] | near[side] for side in "LR"}
     step = float(c["s"][1] - c["s"][0]) if len(c["s"]) > 1 else 1.0
     summary = {"source": " + ".join(a.dataset for a in data.attributions()) or "none here",
                "in_boxes": len(data),
