@@ -219,6 +219,26 @@ def test_a_ford_dips_gently_and_the_water_lies_in_its_bottom():
     e, n, _ = FRAME.from_ac(pos)
     assert 490 < e.min() < 500 < e.max() < 510
     assert np.abs(n).max() == pytest.approx(HALF + gates.WATER_OUT_M, abs=0.01)
+    # Every triangle faces up, as the lakes' and the road's do, or AC culls it from above (in game, 14 Dec).
+    for m in water:
+        p = m.positions.astype(float)[m.triangles]
+        assert (np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])[:, 1] > 0).all()
+
+
+def test_the_water_reaches_past_the_road_only_while_the_ground_is_under_it():
+    c, sec = road()
+    s, z = c["s"], c["z"].copy()
+    d = gates.dip(s, z, [(500.0, 500.0)])
+    c2 = dict(c, z=z + d.dz)
+
+    def ground(e, n):  # a bank on the left 1 m past the edge; open water to the right
+        e, n = np.broadcast_arrays(np.asarray(e, float), np.asarray(n, float))
+        return np.where(n > HALF + 1.0, GROUND + 1.0, GROUND - 1.0)
+
+    (w,) = gates.water_meshes(d.records, c2, sec, FRAME, ground=ground)
+    _, n, _ = FRAME.from_ac(w.positions.astype(float))
+    assert n.max() == pytest.approx(HALF + 1.0, abs=0.01) and n.min() == pytest.approx(-HALF - gates.WATER_OUT_M,
+                                                                                      abs=0.01)
 
 
 def test_a_ford_the_ground_already_dips_is_left_and_one_on_a_bridge_or_at_an_end_is_skipped():
@@ -264,3 +284,31 @@ def test_the_mesh_stage_draws_the_gates_and_the_fords_water(tmp_path, monkeypatc
     assert {"GATE_0", "1WALL_GATE_1", "FORD_0"} <= names
     assert scene.materials[gates.MATERIAL].texture == gates.TEXTURE
     assert scene.materials[gates.WATER_MATERIAL].texture == gates.WATER_TEXTURE
+
+
+def test_the_gates_faces_point_out_and_the_grid_s_pit_and_rails_face_up():
+    c, sec = road()
+    p = gates.place(_found((2, "cattle_grid", 600.0)), c, sec, FRAME, flat_top)
+    (vis,) = [m for m in p.meshes if m.renderable]
+    t = vis.positions.astype(float)[vis.triangles]
+    geo = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    flat = np.abs(geo[:, 1]) > 0.9 * np.linalg.norm(geo, axis=1)
+    on_road = np.abs(FRAME.from_ac(t.mean(axis=1))[1]) < HALF - 0.01
+    assert (flat & on_road).any() and (geo[flat & on_road, 1] > 0).all()
+
+
+def test_the_fence_wire_follows_the_ground_over_a_bank():
+    c, sec = road()
+
+    def bank(e, n):  # the ground rises 2 m between 2 and 4 m past the right-hand post
+        e, n = np.broadcast_arrays(np.asarray(e, float), np.asarray(n, float))
+        d = np.abs(n) - (HALF + gates.POST_OUT_M)
+        return GROUND + np.clip((d - 2.0), 0.0, 2.0) * (n < 0)
+
+    p = gates.place(_found((1, "gate", 300.0)), c, sec, FRAME, bank)
+    pos = np.concatenate([m.positions for m in p.meshes if m.renderable]).astype(float)
+    e, n, h = FRAME.from_ac(pos)
+    # Where the bank has levelled off (5-8 m out), the top wire is 1.05 m above it, not cutting under it.
+    out = -(n + HALF + gates.POST_OUT_M)
+    top = (out > 4.5) & (out < 7.5) & (h > GROUND + 2.5)  # between the pickets at 4 and 8 m
+    assert top.any() and h[top].max() == pytest.approx(GROUND + 2.0 + gates.FENCE_WIRES[-1], abs=0.05)

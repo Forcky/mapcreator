@@ -963,8 +963,17 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, GATES, {"version": gates_core.FORMAT_VERSION, **gated.stats, "drawn": gated.records})
     fords_file = work.root / profile_stage.STAGE / gates_core.FORDS_FILE
     if fords_file.exists():
-        ford_water = gates_core.water_meshes(work.read_json(profile_stage.STAGE, gates_core.FORDS_FILE)["fords"],
-                                             c, sec, frame)
+        fords = work.read_json(profile_stage.STAGE, gates_core.FORDS_FILE)["fords"]
+        wet = [f for f in fords if "level" in f and "left_out" not in f]
+        if wet:
+            boxes = []
+            for f in wet:  # the ground round each ford, out past the water's reach
+                near = (c["s"] >= f["from_s"] - 30.0) & (c["s"] <= f["to_s"] + 30.0)
+                pts = np.asarray(c["xy"])[near]
+                boxes.append((float(pts[:, 0].min()) - 20.0, float(pts[:, 1].min()) - 20.0,
+                              float(pts[:, 0].max()) + 20.0, float(pts[:, 1].max()) + 20.0))
+            ford_water = gates_core.water_meshes(wet, c, sec, frame,
+                                                 ground=stub_closures.TopSurface(meshes, frame, boxes))
         meshes += ford_water
 
     # The bridges over the route (`core.crossing_roads`), and the roads crossing it as drawn.
