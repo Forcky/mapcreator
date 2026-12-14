@@ -399,7 +399,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     _write_text(ext / "ext_config.ini", package.ext_config_ini(
         grass_materials=[n for n in ["grass", *ground] if n in mat_index and grass.grows(n, look)],
         road_materials=[n for n in ("road", "road_plain", "kerb") if n in mat_index], version=__version__,
-        gravel_materials=[n for n in ("gravel", "gravel_narrow", "dirt", "dirt_narrow") if n in mat_index],
+        # A taped side track's mouth (`stub_closures.mouth_mesh`) hides the grass under it as the loose road does.
+        gravel_materials=[n for n in ("gravel", "gravel_narrow", "dirt", "dirt_narrow", stub_closures.MOUTH_MATERIAL)
+                          if n in mat_index],
         grassy_gravel=[n for n in ("gravel_narrow", "dirt_narrow") if n in mat_index],
         bare_ground=[n for n in ground if not grass.grows(n, look)],
         grass_fx=grass.grass_fx(mat_index, look) if pack else None,

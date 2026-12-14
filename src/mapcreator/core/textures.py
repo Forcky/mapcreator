@@ -394,6 +394,28 @@ def dirt_road_narrow() -> Image.Image:
     return dirt_road(lanes=1)
 
 
+TRACK_MOUTH_SIZE = (1024, 256)  # (rows along the track's first metres, columns across it): one image, end to end
+TRACK_MOUTH_FADE = 0.35  # the far share of its length over which it gives way to the ground
+
+
+def track_mouth(size: tuple[int, int] = TRACK_MOUTH_SIZE, seed: int = 47) -> Image.Image:
+    """A side track's first metres off the road (`stub_closures.mouth_mesh`), drawn once from the road's edge (v = 0)
+    to where the track goes on as ground (v = 1): `dirt_road_narrow`'s wheel paths and grass strip, with an alpha
+    that's ragged along both edges (a few centimetres to a decimetre) and breaks up over the last TRACK_MOUTH_FADE of
+    its length, so it fades into the ground under the trees rather than ending square. Alpha-tested (RGBA)."""
+    rgb = np.asarray(dirt_road(lanes=1, size=size, seed=seed), float)
+    rows, cols = size
+    u = (np.arange(cols) + 0.5) / cols
+    v = (np.arange(rows) + 0.5) / rows
+    edge = np.minimum(u, 1 - u)[None, :]  # 0 at either edge, 0.5 down the middle
+    ragged = tileable_noise(size, 1.4, seed + 11)
+    keep = edge > 0.01 + 0.05 * ragged
+    fade = np.clip((v - (1 - TRACK_MOUTH_FADE)) / TRACK_MOUTH_FADE, 0, 1)[:, None]
+    keep &= _uniform(tileable_noise(size, 1.0, seed + 12)) >= fade
+    alpha = np.where(keep, 255, 0).astype(np.uint8)
+    return Image.fromarray(np.dstack([np.clip(rgb, 0, 255).astype(np.uint8), alpha]), "RGBA")
+
+
 def _loose_road(look: LooseLook, lanes: int, size: tuple[int, int], seed: int) -> Image.Image:
     """`gravel_road`'s drawing, in a `LooseLook`."""
     rows, cols = size
@@ -537,7 +559,7 @@ def tgsi(size: int = 256, seed: int = 91) -> Image.Image:
 
 LIBRARY = {"asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_plain": road_plain, "gravel_road": gravel_road,
            "gravel_road_narrow": gravel_road_narrow, "dirt_road": dirt_road, "dirt_road_narrow": dirt_road_narrow,
-           "grass": grass, "ground": ground, "steel": steel, "water": water,
+           "track_mouth": track_mouth, "grass": grass, "ground": ground, "steel": steel, "water": water,
            "kerb": kerb, "ballast": ballast, "ground_cut": ground_cut, "tunnel_light": tunnel_light,
            "ground_cut_red": partial(ground_cut, seed=271, colours=CUT_RED),
            **{name: partial(ground_cover, name) for name in GROUND_COVERS}}
