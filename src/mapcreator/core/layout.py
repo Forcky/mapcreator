@@ -250,8 +250,24 @@ def logic_dummies(road: RoadModel, frame: LocalFrame, avoid: list[tuple[float, f
     start, finish = gate_distances(road, avoid)
     gate("AC_AB_START", start)
     gate("AC_AB_FINISH", finish)
-    for k, (d, offset) in enumerate(grid(road)):
-        spawn(f"AC_PIT_{k}", d, offset)
-        spawn(f"AC_START_{k}", d, offset)
-    spawn("AC_HOTLAP_START_0", GATE_FROM_END_M - HOTLAP_BEFORE_GATE_M)
+    for name, d, offset in spawn_spots(road):
+        spawn(name, d, offset)
     return out
+
+
+def spawn_spots(road: RoadModel) -> list[tuple[str, float, float]]:
+    """Every spawn's (dummy name, distance along the layout, offset from the centreline, + = left): the grid's pit
+    and start spots, then the hot-lap spawn. They keep their usual places whatever the gates do."""
+    out = []
+    for k, (d, offset) in enumerate(grid(road)):
+        out += [(f"AC_PIT_{k}", d, offset), (f"AC_START_{k}", d, offset)]
+    return out + [("AC_HOTLAP_START_0", GATE_FROM_END_M - HOTLAP_BEFORE_GATE_M, 0.0)]
+
+
+def spawn_xy(road: RoadModel) -> np.ndarray:
+    """Where the spawns stand, as (east, north) in the road's CRS (`spawn_spots`)."""
+    out = []
+    for _, d, offset in spawn_spots(road):
+        p = road.at(d)
+        out.append((p["e"] - np.sin(p["heading"]) * offset, p["n"] + np.cos(p["heading"]) * offset))
+    return np.array(out, float).reshape(-1, 2)

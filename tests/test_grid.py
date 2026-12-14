@@ -51,3 +51,32 @@ def test_pitboxes_matches_the_spots():
                                  city="Tasmania", length_m=1000.0, width_m=(6.4, 6.4), run="point-to-point",
                                  version="t", year=2026, pitboxes=8)
     assert json.loads(text)["pitboxes"] == "8"
+
+
+def test_spawn_xy_is_where_every_spawn_dummy_stands():
+    road = straight(3.2)
+    spawns = {d.name: d.position for d in logic_dummies(road, LocalFrame(0.0, 0.0, 0.0))
+              if d.name.startswith(("AC_PIT_", "AC_START_", "AC_HOTLAP_"))}
+    names = [n for n, _, _ in layout.spawn_spots(road)]
+    assert sorted(names) == sorted(spawns)
+    xy = layout.spawn_xy(road)
+    for name, (e, n) in zip(names, xy):
+        x, _, z = spawns[name]
+        assert (x, -z) == pytest.approx((e, n))  # AC's x is east and z is -north
+
+
+def test_trees_too_near_a_spawn_of_either_layout_are_left_out():
+    from types import SimpleNamespace
+
+    from mapcreator.pipeline import scenery_stage
+
+    s = np.arange(0.0, 400.0)
+    flat = np.zeros(s.size)
+    c = {"s": s, "xy": np.column_stack([s, flat]), "heading": flat}
+    sec = {"half_left": np.full(s.size, 3.2), "half_right": np.full(s.size, 3.2)}
+    job = SimpleNamespace(layouts=SimpleNamespace(value="both"))
+    front = layout.GATE_FROM_END_M - layout.SPAWN_BEFORE_GATE_M - layout.GRID_ROW_M  # a pair's row, 2 m off centre
+    trees = np.array([[front, 5.0], [front, 5.6], [400 - 1 - front, -5.0], [200.0, 4.0]])
+    keep = scenery_stage._clear_of_spawns(trees, np.full(4, 0.2), job, c, sec)
+    # 3 m from the left spot: out; 3.6 - 0.2 m: in; the reverse layout's spot near the far end: out; mid-route: in.
+    assert keep.tolist() == [False, True, False, True]
