@@ -112,6 +112,12 @@ MAX_EASE_GRADE = 0.25  # nor made to ease back to them more steeply than this
 PIER_OFF_ROADS_M = 0.5  # a pier's columns stand at least this far off a side road's stub or a roundabout's ring
 OFF_ROADS_M = 0.25  # and an abutment this far off any other road: off it, as the validator asks, with a margin for
 # the built road's few centimetres from its plan (today's abutments stand 0.3 m and more from the roads beside them)
+UNDER_ROAD_M = 40.0  # another road under a bridge over the route, which its piers keep off: this far either side of it
+MERGE_JOIN_M = 0.5  # a ramp beside a road under the route's bridge joins it where its line comes this near the road's
+MERGE_PAD_ROWS = 5  # and that road is drawn on this many metres past the ramp's mouth either end
+MERGE_STUB_MIN_M = 20.0  # the ramp's own ribbon past its nose: at least this, or out to where it was drawn on its own
+MERGE_UNDER_DECK_M = 60.0  # within this of the route's bridge, the ramp's stub isn't held off the route's centreline
+MERGE_ID_BASE = 300000  # merges' ids, apart from the ramps' (200000 up)
 CLEAR_M = 0.5  # between a crossing road's ground and the route's, a stub's, or another crossing road's, as a stub's
 WINDOW_M = 400.0  # crossing roads' meshes are packed by material per this much of the route, as the stubs' are
 MATCH_M = 50.0  # a crossing is found on the smoothed centreline within this of where its route distance falls
@@ -632,8 +638,12 @@ def plan(crossings: list[dict], c, section, dem_sample, *, width_factor: float =
             (under.append(road) if road is not None else under_skipped.append(skip))
         elif cr.get("relation") == "over" and not (cr.get("route") or {}).get("tunnel"):
             groups.setdefault(cr.get("way_id"), []).append((cr, at))
+    # A ramp running beside a major road under the route's bridge, merging into it or leaving it: the two drawn as one
+    # surface with the ramp's gore (`_merges`), where they would otherwise keep only the major one (`build`).
+    merges, under = _merges(under, {cr.get("id"): cr for cr in crossings}, route, dem_sample, width_factor)
     beside = [np.asarray(o, float) for o in keep_off or [] if len(o) >= 3]
     beside += [np.asarray(r["outline"], float) for r in under]
+    beside += [np.asarray(m["outline"], float) for m in merges]
     at_level = _grown(beside, OFF_ROADS_M)
     # The decks planned once without the other bridges' approaches, then again keeping off those of the decks drawn,
     # until the decks drawn are the same (an approach's place doesn't depend on its deck's abutments). A deck keeps
@@ -645,9 +655,10 @@ def plan(crossings: list[dict], c, section, dem_sample, *, width_factor: float =
         for key, group in groups.items():
             rank = _rank(group[0][0].get("highway"))
             others = [o for k, (r, outlines) in drawn.items() if k != key and r <= rank for o in outlines]
+            hidden = [o for g in group for o in _roads_under(g[0], width_factor)]
             deck, approaches, skip = _over([g[0] for g in group], route, [g[1] for g in group], dem_sample,
                                            width_factor, len(decks), len(roads), verdicts,
-                                           keep_off=_grown(beside + others, PIER_R + PIER_OFF_ROADS_M),
+                                           keep_off=_grown(beside + others + hidden, PIER_R + PIER_OFF_ROADS_M),
                                            beside=at_level, level=_grown(others, OFF_ROADS_M))
             if deck is None:
                 skipped.append(skip)
@@ -664,7 +675,195 @@ def plan(crossings: list[dict], c, section, dem_sample, *, width_factor: float =
                      "clearance_m": CLEARANCE_M, "deck_depth_m": DECK_DEPTH_M, "kerb_m": KERB_M,
                      "parapet_m": [PARAPET_W, PARAPET_H], "rail_top_m": RAIL_TOP, "pier_span_m": PIER_SPAN_M,
                      "pier_clear_m": PIER_CLEAR_M, "abutment_gap_m": ABUT_GAP_M, "width_factor": width_factor},
-            "roads": roads, "decks": decks, "skipped": sorted(skipped, key=lambda k: (k["station_m"], k["crossing"]))}
+            "roads": roads, "decks": decks, "merges": merges,
+            "skipped": sorted(skipped, key=lambda k: (k["station_m"], k["crossing"]))}
+
+
+def _roads_under(crossing: dict, width_factor: float = 1.0) -> list[np.ndarray]:
+    """The other roads under a bridge over the route (`roads_under`, from the route stage: the route's other
+    carriageway, a ramp beside it), which aren't drawn on the route's build: each a straight piece UNDER_ROAD_M either
+    side of where the bridge's way crosses it, its paved half width and PIER_CLEAR_M either side (less what `plan`
+    grows the piers' keep-off ground by), as the route's own road keeps a pier PIER_CLEAR_M off its edge."""
+    out = []
+    for r in crossing.get("roads_under") or []:
+        if r.get("xy") is None or r.get("dir") is None:
+            continue
+        p, d = np.asarray(r["xy"], float), np.asarray(r["dir"], float)
+        half = sec.width_from_tags(r.get("tags") or {})[0] * width_factor / 2
+        geom = shapely.LineString([p - d * UNDER_ROAD_M, p + d * UNDER_ROAD_M]).buffer(
+            half + PIER_CLEAR_M - PIER_OFF_ROADS_M, cap_style="flat")
+        out.append(np.asarray(geom.exterior.coords)[:-1])
+    return out
+
+
+# -- ramps merging beside a road under the route's bridge ---------------------------------------------------------------
+
+def _join(link: np.ndarray, link_at: float, main: np.ndarray) -> tuple[float, int] | None:
+    """Where a ramp's line (`link`, its crossing `link_at` metres along it) first runs onto the major road's (`main`)
+    looking outwards from the crossing: (metres along the ramp's line, direction it was found in, +1 or -1), the nearer
+    of the two; None if it never does within its line."""
+    s = cl.cumulative(link)
+    near = shapely.distance(shapely.LineString(main), shapely.points(link)) <= MERGE_JOIN_M
+    best = None
+    for d in (1, -1):
+        idx = np.flatnonzero(near & ((s - link_at) * d > 0))
+        if not len(idx):
+            continue
+        i = int(idx[0] if d > 0 else idx[-1])
+        if best is None or abs(s[i] - link_at) < abs(best[0] - link_at):
+            best = (float(s[i]), d)
+    return best
+
+
+def _main_arrays(line: _Line, z: np.ndarray, look: dict, i0: int, i1: int) -> tuple[dict, dict]:
+    """The major road's rows i0 to i1 as `stubs._Mainline` takes a route's centreline and cross-section: a station
+    every metre, its crown both sides."""
+    sl = slice(i0, i1 + 1)
+    n = i1 - i0 + 1
+    w = look["width_m"] / 2
+    c = {"s": line.s[sl], "xy": line.xy[sl], "heading": line.heading[sl], "z": z[sl], "curvature": line.curvature[sl]}
+    section = {"half_left": np.full(n, w), "half_right": np.full(n, w), "slope_left": np.full(n, look["crown"]),
+               "slope_right": np.full(n, look["crown"]),
+               "style": np.full(n, sec.STYLES.index(look["style"]), np.int8)}
+    return c, section
+
+
+def _ramp_kind(link: dict, toward_join: int) -> str:
+    """How traffic uses a ramp beside a road, as `ramps.find` says it: `merge` where a one-way ramp runs into the
+    join, `diverge` where it runs out of it, else `two_way`. The crossing road's line runs its way's way (`road_through`
+    follows on from the way's own nodes), so a one-way ramp runs along it, or against it on `oneway=-1`."""
+    oneway = str((link.get("tags") or {}).get("oneway", "")).lower()
+    if oneway in ("yes", "true", "1"):
+        return "merge" if toward_join > 0 else "diverge"
+    if oneway == "-1":
+        return "diverge" if toward_join > 0 else "merge"
+    return "two_way"
+
+
+def _merge(link_rec: dict, main_rec: dict, link: dict, main: dict, route: _Route, dem_sample, width_factor: float,
+           mid: int) -> tuple[dict, dict] | None:
+    """A ramp (`link_rec`, under the route's bridge, crossing `link`) running beside a major road under it
+    (`main_rec`, crossing `main`) that it merges into or leaves, planned as a slip ramp on that road (`core.ramps`): the
+    road widened over the taper, the gore painted, its nose of mown grass and the ramp's own ribbon from there out to
+    where the ramp would have been drawn. Returns the merge's record and the major road's record carried on over the
+    whole mouth with rows a metre apart, or None where it can't be drawn that way."""
+    from mapcreator.core import ramps as ramps_core
+    from mapcreator.core import stubs
+
+    road_l, road_m = _road_line(link), _road_line(main)
+    if road_l is None or road_m is None:
+        return None
+    raw_l = np.asarray(road_l["line"], float)
+    found = _join(raw_l, float(road_l["at_m"]), np.asarray(road_m["line"], float))
+    line = _smoothed(road_m)
+    if found is None or line is None:
+        return None
+    j_at, toward = found
+    rs = cl.cumulative(raw_l)
+    j_xy = np.array([np.interp(j_at, rs, raw_l[:, 0]), np.interp(j_at, rs, raw_l[:, 1])])
+    # The ramp's line from the join outwards, past its crossing, to the end of its line.
+    out = raw_l[rs < j_at][::-1] if toward > 0 else raw_l[rs > j_at]
+    ramp_line = np.vstack([j_xy[None], out])
+    d_line = cl.cumulative(ramp_line)
+    hz = _heights(line, dem_sample, humps_at=line.at)
+    if hz is None or d_line[-1] < 3 * ramps_core.MIN_RIBBON_M:
+        return None
+    z_s, _ = hz
+    look = _look(main, width_factor)
+    at = jn._station(line.xy, line.s, j_xy, float(shapely.LineString(np.asarray(road_m["line"], float)).project(
+        shapely.Point(j_xy))) - float(road_m["at_m"]) + line.at)
+    # Which side of the road the ramp runs on: its crossing's, square to the road there.
+    k = int(np.argmin(np.hypot(*(line.xy - np.asarray(link["xy"], float)).T)))
+    rel = np.asarray(link["xy"], float) - line.xy[k]
+    side = "left" if -rel[0] * math.sin(line.heading[k]) + rel[1] * math.cos(line.heading[k]) > 0 else "right"
+    m_tags = main.get("tags") or {}
+    # Where the ramp would have been drawn on its own, as metres along its line from the join: its stub runs out to
+    # there from the nose, MERGE_STUB_MIN_M at least.
+    along = shapely.LineString(ramp_line)
+    d_end = max(float(along.project(shapely.Point(p))) for p in np.asarray(link_rec["rows"]["xy"], float)[[0, -1]])
+    r = {"id": mid, "xy": j_xy.tolist(), "at_m": float(at), "line": ramp_line.tolist(), "side": side,
+         "kind": _ramp_kind(link, toward), "highway": link.get("highway"), "name": link.get("name"),
+         "tags": link.get("tags") or {}, "closure": None, "way_id": link.get("way_id"),
+         "main": {"way_id": main.get("way_id"), "highway": main.get("highway"), "maxspeed": m_tags.get("maxspeed"),
+                  "oneway": m_tags.get("oneway"), "lane_markings": m_tags.get("lane_markings")}}
+
+    def candidate(i0: int, i1: int, stub_m: float):
+        c, section = _main_arrays(line, z_s, look, i0, i1)
+        try:
+            return ramps_core._candidate(r | {"stub_m": stub_m}, stubs._Mainline(c, section), dem_sample,
+                                         width_factor)
+        except (ValueError, IndexError, shapely.errors.GEOSException):
+            return None, "geometry"
+
+    cand, _ = candidate(0, len(line.s) - 1, ramps_core.STUB_M)
+    if cand is None:
+        return None
+    nose_d = cand.record["rows_from_m"] + cand.record["ribbon_from_m"]
+    stub_m = max(d_end - nose_d, MERGE_STUB_MIN_M)
+    # Clear of the route's own ground: the stub stops short of it, as the ramp under the bridge did (`build`).
+    p = np.asarray(ramp_line, float)
+    ok = d_line >= nose_d
+    st, off, inside = route.project(float(main_rec["station_m"]), p[ok])
+    gap = np.abs(off) - route.half_at(st, off) - (mesh.VERGE_M + mesh.SKIRT_STEPS_M[-1]) - (
+        look["width_m"] / 2 + mesh.VERGE_M + CLEAR_M)
+    hit = np.flatnonzero(inside & (gap < 0) & (np.abs(st - main_rec["station_m"]) > MERGE_UNDER_DECK_M))
+    if len(hit):
+        stub_m = min(stub_m, float(d_line[ok][hit[0]]) - nose_d - ROW_M)
+    if stub_m < ramps_core.MIN_RIBBON_M:
+        return None
+    # The major road's rows: as planned, and on over the whole mouth.
+    lo, hi = cand.record["mouth"]["rows"]
+    a0, b0 = (float(x) for x in np.asarray(main_rec["rows"]["s"], float)[[0, -1]])
+    i0 = int(max(min(int(round(a0)), lo - MERGE_PAD_ROWS), 0))
+    i1 = int(min(max(int(round(b0)), hi + MERGE_PAD_ROWS), len(line.s) - 1))
+    cand, _ = candidate(i0, i1, stub_m)
+    if cand is None:
+        return None
+    rec = cand.record
+    ss = line.s[i0:i1 + 1]
+    rows = _rows_record(line, ss, z_s)
+    rows["xy"], rows["z"] = _r3(line.xy[i0:i1 + 1]), _r3(z_s[i0:i1 + 1])  # exactly the mainline's the ramp is on
+    w = look["width_m"] / 2
+    main_new = {**main_rec, "rows": rows, "length_m": round(float(ss[-1] - ss[0]), 1),
+                "outline": _r2(np.asarray(_paved(rows, w).exterior.coords)[:-1]), "row_m": 1.0}
+    merge = {**rec, "id": mid, "road": main_rec["id"], "crossing": link.get("id"), "station_m": link_rec["station_m"],
+             "label": link_rec.get("label"), "rank": link_rec["rank"], "replaces": link_rec,
+             "island_outline": rec["island"]["outline"]}
+    return merge, main_new
+
+
+def _merges(roads: list[dict], by_id: dict, route: _Route, dem_sample, width_factor: float) -> tuple[list, list]:
+    """The ramps under the route's bridges that run beside a major road there and merge into it or leave it, drawn
+    with it as one surface (`_merge`), and the roads as they are to be drawn: each such ramp's own record out (its
+    merge holds it, `replaces`, to draw as before should the merge fail to build), its major road's carried on over the
+    mouth."""
+    merges = []
+    out = list(roads)
+    for link_rec in sorted(roads, key=lambda r: (-r["rank"], r["id"])):
+        if not str(link_rec.get("highway") or "").endswith("_link"):
+            continue
+        link = by_id.get(link_rec["crossings"][0])
+        mine = shapely.Polygon(link_rec["outline"]).buffer(mesh.VERGE_M + CLEAR_M)
+        for main_rec in sorted((r for r in out if r is not link_rec and r["rank"] < link_rec["rank"]
+                                and r["kind"] == "under" and not r.get("merges")),
+                               key=lambda r: (r["rank"], r["id"])):
+            if not mine.intersects(shapely.Polygon(main_rec["outline"])):
+                continue
+            got = _merge(link_rec, main_rec, link, by_id.get(main_rec["crossings"][0]), route, dem_sample,
+                         width_factor, MERGE_ID_BASE + len(merges))
+            if got is None:
+                continue
+            merge, main_new = got
+            # Clear of every other road drawn under the route's bridges.
+            others = [shapely.Polygon(r["outline"]) for r in out if r is not link_rec and r is not main_rec]
+            body = shapely.unary_union([shapely.Polygon(merge["outline"]).buffer(mesh.VERGE_M),
+                                        shapely.Polygon(merge["island_outline"]).buffer(0)])
+            if any(body.intersects(o.buffer(mesh.VERGE_M + CLEAR_M)) for o in others):
+                continue
+            merges.append(merge)
+            out = [main_new | {"merges": [merge["id"]]} if r is main_rec else r for r in out if r is not link_rec]
+            break
+    return merges, out
 
 
 def _grown(outlines: list[np.ndarray], by: float) -> shapely.Geometry | None:
@@ -680,6 +879,8 @@ def summary(doc: dict) -> dict:
     """What a plan, or the meshes as built, holds, for the stage's summary."""
     out = {"roads": {kind: sum(r["kind"] == kind for r in doc["roads"]) for kind in ("under", "approach")},
            "decks": len(doc["decks"])}
+    if doc.get("merges"):
+        out["merges"] = len(doc["merges"])
     signed = [f"{describe(d)}, {d['signed_m']:g} m" for d in doc["decks"] if d.get("height_from") == "signed"]
     if signed:
         out["drawn_at_signed_height"] = signed
@@ -717,6 +918,12 @@ def warnings(doc: dict | None, built: dict | None = None) -> list[str]:
     if under:
         out.append(f"{len(under)} road{'s' if len(under) != 1 else ''} drawn under the route's bridges, out of reach: "
                    + "; ".join(describe(r) for r in under))
+    if shown.get("merges"):
+        n = len(shown["merges"])
+        out.append(f"{n} ramp{'s' if n != 1 else ''} under the route's bridges drawn merging with the road beside "
+                   "it, as one surface with its taper and gore: "
+                   + "; ".join(f"{describe(m)} ({m['kind']}, its nose {m['taper']['nose_m']:.0f} m along "
+                               f"the road)" for m in shown["merges"]))
     if shown["decks"]:
         out.append(f"{len(shown['decks'])} bridge{'s' if len(shown['decks']) != 1 else ''} drawn over the route, "
                    "visual only, with colliders on their piers and abutments: "
@@ -772,6 +979,8 @@ def zone(doc: dict | None, beyond_m: float) -> shapely.Geometry | None:
                                                                           cap_style="flat")
              for r in doc["roads"] if len(r["rows"]["xy"]) > 1]
     parts += [shapely.Polygon(d["outline"]).buffer(beyond_m) for d in doc["decks"]]
+    for m in doc.get("merges") or []:  # a merging ramp's mouth, its nose island whole
+        parts += [shapely.Polygon(m["outline"]).buffer(beyond_m), shapely.Polygon(m["island_outline"]).buffer(0)]
     return shapely.unary_union(parts) if parts else None
 
 
@@ -780,7 +989,8 @@ def centres(doc: dict | None) -> np.ndarray | None:
     it is of a stub's: None without any."""
     if not doc or not doc["roads"]:
         return None
-    return np.vstack([np.asarray(r["rows"]["xy"], float) for r in doc["roads"]])
+    return np.vstack([np.asarray(r["rows"]["xy"], float) for r in doc["roads"]]
+                     + [np.asarray(m["rows"]["xy"], float) for m in doc.get("merges") or []])
 
 
 # -- the ground under the decks ---------------------------------------------------------------------------------------
@@ -844,6 +1054,15 @@ class Built:
     pieces: list[dict]  # what was drawn: road id, the plan's rows (first and last) and its ribbon's outline
     left_out: list[dict]  # roads with no piece drawn, and why
     stats: dict = field(default_factory=dict)
+    # The ramps merging beside a road drawn with it (`_merges`): each ribbon's own verge-and-skirt cut (None but for a
+    # road with a ramp's mouth and the ramps' own ribbons, `mesh.Footprint.ribbon_cuts`), the throats', verges' and
+    # islands' outlines and outer edges, the nose's points that face no terrain, the merges drawn and those that
+    # couldn't be, by id, with why (their ramps then drawn on their own, as before).
+    cuts: list = field(default_factory=list)
+    patches: list = field(default_factory=list)
+    interior: set = field(default_factory=set)
+    merged: list = field(default_factory=list)
+    unmerged: dict = field(default_factory=dict)
 
 
 def _rays_to(obstacles, xy: np.ndarray, nrm: np.ndarray, start: np.ndarray, length: float) -> np.ndarray:
@@ -873,17 +1092,39 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
     open decks (`bridges.Decks.hold`)."""
     from mapcreator.core import stubs
 
-    roads = sorted(doc["roads"], key=lambda r: (r["rank"], -r["length_m"], r["id"]))
+    from mapcreator.core import ramps as ramps_core
+
+    order = lambda r: (r["rank"], -r["length_m"], r["id"])  # noqa: E731
+    roads = sorted(doc["roads"], key=order)
+    merges: dict[int, list[dict]] = {}
+    for m in doc.get("merges") or []:
+        merges.setdefault(m["road"], []).append(m)
     centres = {r["id"]: np.asarray(r["rows"]["xy"], float) for r in roads}
+    for m in doc.get("merges") or []:  # the ramps' own ribbons, from their noses
+        centres[("merge", m["id"])] = np.asarray(m["rows"]["xy"], float)[int(m["ribbon_from_m"]):]
     standing = {d["id"]: structure(d) for d in doc.get("decks") or []}
     taken = taken if taken is not None and not taken.is_empty else shapely.Polygon()
     shapely.prepare(taken)
     obstacles = taken
     full = mesh.VERGE_M + mesh.SKIRT_STEPS_M[-1]
     pieces, left_out, ribbons, edges = [], [], [], []
+    out = Built([], ribbons, edges, pieces, left_out)
+    extra_meshes: list[Mesh] = []
     grass: dict[int, list] = {}
     road_parts: dict[tuple[str, int], list] = {}
-    for r in roads:
+
+    def unmerge(mine: list[dict], why: str) -> None:
+        """Merges that can't be built: each ramp drawn on its own instead, as it was before them."""
+        for m in mine:
+            out.unmerged[m["id"]] = why
+            centres.pop(("merge", m["id"]), None)
+            centres[m["replaces"]["id"]] = np.asarray(m["replaces"]["rows"]["xy"], float)
+            roads.append(m["replaces"])
+        roads.sort(key=order)
+
+    while roads:
+        r = roads.pop(0)
+        mine = merges.pop(r["id"], [])
         rows = r["rows"]
         xy = np.asarray(rows["xy"], float)
         z = np.asarray(rows["z"], float)
@@ -915,7 +1156,11 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
                else "it would run into another bridge's abutment or pier" if walled.any()
                else "there's no room for it beside the route's own ground")
         drawn = False
-        for a, b in _runs(~(blocked | walled)):
+        runs = _runs(~(blocked | walled))
+        if mine and runs != [(0, len(xy))]:  # a ramp's mouth needs the road whole, every row as planned
+            unmerge(mine, "the road it runs beside isn't drawn whole")
+            mine = []
+        for a, b in runs:
             if b - a < MIN_ROWS:
                 continue
             sel = slice(a, b)
@@ -935,10 +1180,48 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
             poly = shapely.Polygon(outline).buffer(0)
             if not poly.is_valid or poly.is_empty or poly.intersection(obstacles).area > 0.05:
                 why = "it would overlap the ground the route or another road takes"
+                unmerge(mine, "the road it runs beside isn't drawn")
+                mine = []
                 continue
+            # The ramps beside it (`ramps._build_one`, as the route's slip ramps): its own verge and skirt cut across
+            # each one's mouth, its edge line broken over its taper.
+            own_cut = {"L": np.zeros(b - a - 1, bool), "R": np.zeros(b - a - 1, bool)}
+            edge_break = {"L": np.zeros(b - a, bool), "R": np.zeros(b - a, bool)}
+            built_merges = []
+            for m in mine:
+                rest = [v for key, v in centres.items() if key not in (r["id"], ("merge", m["id"]))]
+                rest_pts = np.vstack(rest + ([np.asarray(others_xy, float)] if others_xy is not None else [])) \
+                    if rest or others_xy is not None else np.zeros((0, 2))
+                try:
+                    got = ramps_core._build_one(m, rb, frame, ground_sample, skirt, rest_pts,
+                                                f"XM{int(m['id']) - MERGE_ID_BASE}_")
+                except (ValueError, KeyError, IndexError, shapely.errors.GEOSException) as e:
+                    unmerge([m], f"{type(e).__name__}: {e}")
+                    continue
+                m_meshes, sb, sb_cut, m_patches, m_edges, (side, lo, hi, br0, br1), m_interior, _ = got
+                if hold is not None:
+                    hold(sb)
+                taken_by = shapely.union_all([shapely.Polygon(q).buffer(0) for q in m_patches]
+                                             + [shapely.Polygon(mesh._outline(sb)[0]).buffer(0)])
+                if taken_by.intersection(obstacles).area > 0.05:
+                    unmerge([m], "its mouth would overlap the ground the route or another road takes")
+                    continue
+                built_merges.append((m, m_meshes, sb, sb_cut, m_patches, m_edges, m_interior, taken_by))
+                own_cut[side][lo:hi] = True
+                edge_break[side][br0:br1 + 1] = True
             drawn = True
             obstacles = shapely.union(obstacles, poly)
             ribbons.append(rb)
+            out.cuts.append(own_cut if built_merges else None)
+            for m, m_meshes, sb, sb_cut, m_patches, m_edges, m_interior, taken_by in built_merges:
+                obstacles = shapely.union(obstacles, taken_by)
+                extra_meshes.extend(m_meshes)
+                ribbons.append(sb)
+                out.cuts.append(sb_cut)
+                out.patches += m_patches
+                edges.extend(m_edges)
+                out.interior |= m_interior
+                out.merged.append(m["id"])
             rc = rb.road_cols
             edges.append((np.column_stack([rb.e[0, rc], rb.n[0, rc]]), rb.h[0, rc].copy()))
             pieces.append({**_piece(r, a, b), "outline": _r2(outline)})
@@ -946,15 +1229,24 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
             tile = sec.tile_m(r["surface"], textures.ROAD_TILE_M, textures.GRAVEL_TILE_M)
             e, n, h = rb.e[:, rc], rb.n[:, rc], rb.h[:, rc]
             nr, nc = e.shape
-            uv = np.column_stack([np.tile(np.linspace(0, 1, nc), nr), np.repeat(ss[sel] / tile, nc)])
+            u = np.tile(np.linspace(0, 1, nc), nr)
+            if built_merges and not sec.is_unsealed(sec.STYLES.index(r["style"])):
+                inside = textures.edge_line_u(mesh.ROAD_TEXTURE[r["style"]]) + mesh.EDGE_BREAK_MARGIN_U
+                grid = u.reshape(nr, nc)
+                grid[edge_break["L"], 0] = inside
+                grid[edge_break["R"], nc - 1] = 1.0 - inside
+            uv = np.column_stack([u, np.repeat(ss[sel] / tile, nc)])
             road_parts.setdefault((r["style"], window), []).append(
                 (np.column_stack([e.ravel(), n.ravel(), h.ravel()]), uv, mesh._grid_triangles(nr, nc)))
             left, right = (rb.left_cols, rb.right_cols) if skirt else mesh._verge_strips(rb)
-            for cols in (left, right):
+            for side, cols in (("L", left), ("R", right)):
                 e, n, h = rb.e[:, cols], rb.n[:, cols], rb.h[:, cols]
                 nr, nc = e.shape
-                grass.setdefault(window, []).append((np.column_stack([e.ravel(), n.ravel(), h.ravel()]), None,
-                                                     mesh._grid_triangles(nr, nc)))
+                tri = mesh._grid_triangles(nr, nc)
+                if own_cut[side].any():  # its verge and skirt cut across a ramp's mouth
+                    keep = np.repeat(~own_cut[side], nc - 1)
+                    tri = tri[np.concatenate([keep, keep])]
+                grass.setdefault(window, []).append((np.column_stack([e.ravel(), n.ravel(), h.ravel()]), None, tri))
         if not drawn:
             left_out.append({"road": r["id"], "kind": r["kind"], "name": r.get("name"), "highway": r.get("highway"),
                              "station_m": r["station_m"], "label": r.get("label"), "why": why})
@@ -966,10 +1258,14 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
     for window, parts in sorted(grass.items()):
         parts = [(p, frame.to_ac(p[:, 0], p[:, 1], p[:, 2])[:, [0, 2]] / 6.0, t) for p, _, t in parts]
         meshes += mesh.soup_meshes(f"1GRASS_X{window:03d}", "grass", parts, frame)
+    meshes += extra_meshes
     stats = {"pieces": len(pieces), "left_out": len(left_out), "meshes": len(meshes),
              "vertices": int(sum(len(m.positions) for m in meshes)),
              "length_m": round(sum(p["length_m"] for p in pieces), 1)}
-    return Built(meshes, ribbons, edges, pieces, left_out, stats)
+    if doc.get("merges"):
+        stats |= {"merges": len(out.merged), "merges_unbuilt": len(out.unmerged)}
+    out.meshes, out.stats = meshes, stats
+    return out
 
 
 def structure(d: dict) -> shapely.Geometry | None:
@@ -999,11 +1295,14 @@ def footprint(extra: mesh.Footprint | None, built: Built, rows: int) -> mesh.Foo
     if extra is None:
         extra = mesh.Footprint({"L": np.zeros(rows - 1, bool), "R": np.zeros(rows - 1, bool)}, [], [], [])
     k = len(built.ribbons)
+    cuts = list(built.cuts) if len(built.cuts) == k else [None] * k
+    had = list(extra.ribbon_cuts) if extra.ribbon_cuts is not None else [None] * len(extra.ribbons)
     return mesh.Footprint(
-        extra.cut, list(extra.ribbons) + built.ribbons, list(extra.patches), list(extra.edges) + built.edges,
-        ribbon_cuts=list(extra.ribbon_cuts) + [None] * k if extra.ribbon_cuts is not None else None,
+        extra.cut, list(extra.ribbons) + built.ribbons, list(extra.patches) + list(built.patches),
+        list(extra.edges) + built.edges,
+        ribbon_cuts=had + cuts if extra.ribbon_cuts is not None or any(x is not None for x in cuts) else None,
         open_last=list(extra.open_last) + [False] * k if extra.open_last is not None else None,
-        interior=extra.interior, spans=extra.spans)
+        interior=(extra.interior or set()) | built.interior if built.interior else extra.interior, spans=extra.spans)
 
 
 def as_built(doc: dict, built: Built) -> dict:
@@ -1011,8 +1310,14 @@ def as_built(doc: dict, built: Built) -> dict:
     drawn = {}
     for p in built.pieces:
         drawn.setdefault(p["road"], []).append({"rows": p["rows"], "outline": p["outline"]})
-    roads = [{**r, "pieces": drawn[r["id"]]} for r in doc["roads"] if r["id"] in drawn]
-    return {**doc, "roads": roads, "left_out": built.left_out}
+    every = list(doc["roads"]) + [m["replaces"] for m in doc.get("merges") or [] if m["id"] in built.unmerged]
+    roads = [{**r, "pieces": drawn[r["id"]]} for r in every if r["id"] in drawn]
+    out = {**doc, "roads": roads, "left_out": built.left_out}
+    if doc.get("merges"):
+        out["merges"] = [m for m in doc["merges"] if m["id"] in built.merged]
+        out["merges_unbuilt"] = [{"merge": k, "label": m.get("label"), "why": built.unmerged[k]}
+                                 for m in doc["merges"] for k in [m["id"]] if k in built.unmerged]
+    return out
 
 
 # -- the decks' meshes ------------------------------------------------------------------------------------------------

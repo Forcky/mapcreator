@@ -276,7 +276,8 @@ def structure(ways: dict[int, LineWay], way_id: int, at) -> dict:
 
 def roads_crossed(line: np.ndarray, net, *, route_ways=()) -> list[dict]:
     """Where a line crosses the ways of a road network (`graph.RoadGraph`), along it: `line_at_m`, `way_id`,
-    `angle_deg`, `route` (one of the route's own ways), and the road's `highway`, `lanes`, `width`, `oneway` and
+    `angle_deg`, `xy` (where), `dir` (the road's direction there, a unit vector), `route` (one of the route's own
+    ways), and the road's `highway`, `lanes`, `width`, `oneway` and
     `narrow` tags (what `section.width_from_tags` needs), for keeping piers and abutments off them, and `maxheight`
     (a signed clearance under the same bridge)."""
     line = np.asarray(line, float)
@@ -308,6 +309,8 @@ def roads_crossed(line: np.ndarray, net, *, route_ways=()) -> list[dict]:
             tags = net.ways[wi].get("tags") or {}
             out.append({"line_at_m": round(at, 2), "way_id": net.ways[wi]["id"],
                         "angle_deg": round(math.degrees(math.acos(min(cos, 1.0))), 1),
+                        "xy": np.round(p, 2).tolist(),
+                        "dir": np.round(v / max(float(np.hypot(*v)), 1e-12), 4).tolist(),
                         "route": net.ways[wi]["id"] in route_ways,
                         "tags": {t: tags[t] for t in ("highway", "lanes", "width", "oneway", "narrow", "maxheight")
                                  if t in tags}})

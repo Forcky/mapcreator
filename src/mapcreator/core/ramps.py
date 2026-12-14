@@ -56,10 +56,11 @@ out any that fail (`settle`).
 flare, is drawn the same way, as a ramps.json record with `fork: true` and its junction's id. Three fields of the
 record it's planned from change how: `end_d_m` ends its stub that far in from the road's edge line (not STUB_M past
 the nose), `opposing` says whether the gore splits opposing traffic (diagonals) and `flow` which way traffic runs
-beside it (the chevrons' points). `plan(planned=)` keeps the forks off the slip ramps already planned. With
-`full_closure`, a stub too short for its closure's full kit (the second tape and sign 25 m past the obstacle) runs on
-along its line until it has room, standing where `stub_closures.place` puts it (`_closure_short_m`), where its line
-holds it; otherwise it's as it was.
+beside it (the chevrons' points). A ramp merging beside a road under the route's bridge (`core.crossing_roads`) is
+planned on that road as the mainline, its stub `stub_m` long instead of STUB_M. `plan(planned=)` keeps the forks off
+the slip ramps already planned. With `full_closure`, a stub too short for its closure's full kit (the second tape and
+sign 25 m past the obstacle) runs on along its line until it has room, standing where `stub_closures.place` puts it
+(`_closure_short_m`), where its line holds it; otherwise it's as it was.
 """
 
 from __future__ import annotations
@@ -357,7 +358,7 @@ def _candidate(r: dict, m: stubs._Mainline, dem_sample, width_factor: float) -> 
         edge = _first(g_mid >= 0.0)
         last = int(min((edge if edge is not None else 0) + float(r["end_d_m"]), len(sm.s) - 1))
     else:
-        last = int(min(k + STUB_M, len(sm.s) - 1))
+        last = int(min(k + float(r.get("stub_m") or STUB_M), len(sm.s) - 1))
     if last - k < MIN_RIBBON_M:
         return None, "short"
     kc = _first(g_in >= ISLAND_END_W_M, k)

@@ -654,9 +654,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if ramp_plan:  # and of the slip ramps' tapers, gores and nose islands (`core.ramps`)
         planned_mouths = ramps_core.with_masks(planned_mouths, ramp_plan, c["s"])
     # On coarse ground a bridge's gap is assumed (`bridges.assumed_gap`), unless a road, railway or path crosses under it.
-    under = bridges_core.under_stations(c, route_stage.crossings(work) + route_stage.crossing_lines(work))
+    crossed_under = route_stage.crossings(work) + route_stage.crossing_lines(work)
+    under = bridges_core.under_stations(c, crossed_under)
+    # Its piers keep off every road, railway and path crossing under it, drawn or not (`bridges.pier_keep_out`).
+    deck_half = np.maximum(sec["half_left"], sec["half_right"]) + bridges_core.KERB_M + bridges_core.PARAPET_W
     bridge_plan = bridges_core.plan(c, mouths=planned_mouths, names=[r["tags"].get("name") for r in runs],
-                                    under=under)
+                                    under=under, keep_out=bridges_core.pier_keep_out(c, crossed_under, deck_half))
     decks = bridges_core.Decks(bridge_plan, c, sec, planned_mouths)
     decks = decks if decks else None  # nothing to build: no bridge, and no fill to batter
     # The route's own tunnels (`core.tunnels`): a covered box each, clear of the same mouths; one left an open cutting

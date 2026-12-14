@@ -749,3 +749,27 @@ def test_the_terrain_s_footprint_leaves_the_open_span_out_for_what_runs_under_th
     beside = shapely.points([[100.0, 0.0], [300.0, 3.0], [166.0, 0.0]])  # the road on the ground, a closed end
     assert shapely.contains(before, under).all()  # today's embankment
     assert not shapely.contains(after, under).any() and shapely.contains(after, beside).all()
+
+
+# -- piers keep off what runs under the deck (14 Dec 2026) -------------------------------------------------------------
+
+def test_the_route_s_own_piers_keep_off_every_road_under_its_deck_drawn_or_not():
+    s = np.arange(0.0, 121.0)
+    gap = np.full(len(s), 6.0)
+    before = bridges._piers(s, gap, 10, 110)
+    assert before  # a 100 m open span: piers about every 25 m
+    c = {"s": s, "xy": np.column_stack([s, np.zeros(len(s))]), "heading": np.zeros(len(s))}
+    # A ramp crossing under the deck square to it right where the first pier would stand, 7 m wide by its tags.
+    x = before[0]
+    ramp = {"relation": "under", "xy": [x, 0.0], "highway": "trunk_link", "tags": {"highway": "trunk_link"},
+            "road": {"line": [[x, -60.0], [x, 60.0]]}}
+    keep = bridges.pier_keep_out(c, [ramp], half=8.0)
+    half = bridges._under_half(ramp)
+    ((lo, hi),) = keep
+    assert lo == pytest.approx(x - half - bridges.UNDER_PIER_CLEAR_M, abs=0.3)
+    assert hi == pytest.approx(x + half + bridges.UNDER_PIER_CLEAR_M, abs=0.3)
+    after = bridges._piers(s, gap, 10, 110, keep)
+    assert len(after) == len(before) and after[1:] == before[1:]
+    assert not (lo <= after[0] <= hi)
+    # Nothing under it: the same piers as before.
+    assert bridges._piers(s, gap, 10, 110, []) == before
