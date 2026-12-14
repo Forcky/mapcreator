@@ -784,3 +784,36 @@ def test_the_section_stage_keeps_a_deck_s_piers_and_abutments_off_the_slip_ramps
     assert not shapely.intersects_xy(clear, *np.asarray(moved["columns"]).T).any()
     assert d["abutments"][0] == before["abutments"][0] and d["abutments"][1] != before["abutments"][1]
     assert not end_of(d, d["abutments"][1]).intersects(shapely.Polygon(ramp["island"]["outline"]))
+
+
+# -- piers and the roads under a deck that aren't drawn (14 Dec 2026) --------------------------------------------------
+
+def test_a_pier_keeps_off_another_road_under_the_bridge_the_route_s_build_doesn_t_draw():
+    (pier,) = over_plan()["decks"][0]["piers"]
+    cols = np.asarray(pier["columns"])
+    # The route's other carriageway (or a ramp beside it) running under the bridge where the pier would stand: the
+    # route stage lists it on the crossing (`roads_under`), and the pier moves along the deck off it.
+    y = float(cols[:, 1].mean())
+    under = {"line_at_m": 150.0 + y, "way_id": 99, "angle_deg": 90.0, "route": False, "xy": [500.0, y],
+             "dir": [1.0, 0.0], "tags": {"highway": "trunk_link"}}
+    c, sec = road(z=0.0)
+    ways = [(0.0, 125.0, False), (125.0, 175.0, True), (175.0, 300.0, False)]
+    p = cr.plan([crossing("over", bridge=True, road_ways=ways) | {"roads_under": [under]}], c, sec,
+                embankment(7.0, 0.0))
+    (d,) = p["decks"]
+    half = section.width_from_tags(under["tags"])[0] / 2
+    for moved in d["piers"]:
+        assert (np.abs(np.asarray(moved["columns"])[:, 1] - y) >= half + cr.PIER_CLEAR_M + cr.PIER_R - 1e-6).all()
+    (moved,) = d["piers"]
+    assert moved["row"] != pier["row"]
+
+
+def test_the_route_stage_lists_the_other_roads_under_a_bridge_over_the_route():
+    from mapcreator.core import rail_and_paths
+
+    nodes = {1: (0.0, 0.0), 2: (100.0, 0.0), 3: (0.0, 6.0), 4: (100.0, 6.0), 5: (50.0, -30.0), 6: (50.0, 30.0)}
+    net = osm(nodes, [(10, [1, 2], {"highway": "trunk"}), (11, [3, 4], {"highway": "trunk_link"}),
+                      (12, [5, 6], {"highway": "secondary", "bridge": "yes", "layer": "1"})])
+    found = rail_and_paths.roads_crossed(np.array([[50.0, -30.0], [50.0, 30.0]]), net, route_ways={10})
+    assert [(r["way_id"], r["route"]) for r in found] == [(10, True), (11, False)]
+    assert found[1]["xy"] == pytest.approx([50.0, 6.0]) and np.abs(found[1]["dir"]) == pytest.approx([1.0, 0.0])

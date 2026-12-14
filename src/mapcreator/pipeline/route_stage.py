@@ -846,7 +846,7 @@ def _write_crossings(g: osm_graph.RoadGraph, route: osm_graph.Route, region, wor
 def _signed_heights(found: list[dict], g: osm_graph.RoadGraph, route: osm_graph.Route) -> None:
     """Add to each crossing the clearances signed under it (`crossings.signed_under`): the route's own `maxheight`
     there (`route.maxheight`), and for another road's bridge over it, those of the other roads under that bridge
-    (`maxheight_beside`: the other carriageway's, usually)."""
+    (`maxheight_beside`: the other carriageway's, usually), with those roads themselves (`roads_under`)."""
     tags = {w["id"]: w.get("tags") or {} for w in g.ways}
     route_ids = {route.ways[int(w)]["id"] for w in route.seg_way}
     for c in found:
@@ -854,11 +854,13 @@ def _signed_heights(found: list[dict], g: osm_graph.RoadGraph, route: osm_graph.
         if mh is not None:
             c["route"]["maxheight"] = mh
         if c["relation"] == "over" and c.get("bridge"):
-            beside = [r["tags"]["maxheight"]
-                      for r in rail_and_paths.roads_crossed(np.asarray(c["line"], float), g, route_ways=route_ids)
-                      if not r["route"] and r["way_id"] != c["way_id"] and "maxheight" in r["tags"]]
+            others = [r for r in rail_and_paths.roads_crossed(np.asarray(c["line"], float), g, route_ways=route_ids)
+                      if not r["route"] and r["way_id"] != c["way_id"]]
+            beside = [r["tags"]["maxheight"] for r in others if "maxheight" in r["tags"]]
             if beside:
                 c["maxheight_beside"] = beside
+            if others:  # the other roads under the same bridge, which its piers keep off (`crossing_roads.plan`)
+                c["roads_under"] = others
 
 
 LINES_MARGIN_DEG = 0.003  # railways and paths are fetched in the route's box with this much more round it
