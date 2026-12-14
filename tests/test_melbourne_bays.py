@@ -25,11 +25,11 @@ def bays(n, step, x0=0.0, y=0.0, seg=1, kids=None):
     return [(seg, (kids or [None] * n)[k], x0 + k * step, y) for k in range(n)]
 
 
-def project(rs, n=401):
+def project(rs, n=401, half=HALF):
     s = np.arange(n, dtype=float)
     k = np.zeros(n)
     k[20:n - 20] = 1.0
-    return parking.project(s, np.column_stack([s, np.zeros(n)]), np.zeros(n), np.full(n, HALF), np.full(n, HALF),
+    return parking.project(s, np.column_stack([s, np.zeros(n)]), np.zeros(n), np.full(n, half), np.full(n, half),
                            {"L": k, "R": k.copy()}, rs)
 
 
@@ -164,9 +164,10 @@ def test_mga_zone_55_reads_melbourne_and_outside_its_area_nothing(tmp_path):
 
 def test_runs_become_zones_that_keep_their_bay_count_and_sign():
     plates = {7001: [("Mon-Fri", "07:00:00", "19:00:00", "MP2P")]}
-    runs = mb.runs(bays(5, 6.0, x0=103.0, y=FACE - 1.05, kids=["1", None, None, None, None])
-                   + bays(10, 2.6, x0=201.3, y=FACE + 1.5, seg=2), {"1": 7001})
-    zones = project([mb.restriction(k, z, n, a, ln, plates) for k, (z, n, a, ln) in enumerate(runs)])
+    face = 7.0 + kerbs.CHANNEL_M  # a carriageway wide enough for angle bays
+    runs = mb.runs(bays(5, 6.0, x0=103.0, y=face - 1.05, kids=["1", None, None, None, None])
+                   + bays(10, 2.6, x0=201.3, y=face + 1.5, seg=2), {"1": 7001})
+    zones = project([mb.restriction(k, z, n, a, ln, plates) for k, (z, n, a, ln) in enumerate(runs)], half=7.0)
     got = [(z["type"], round(z["from_m"]), round(z["to_m"]), z["spaces"], z["signed"], z.get("angle")) for z in zones]
     assert got == [("roameter", 100, 130, 5, True, None), ("parking", 200, 226, 10, False, 90.0)]
 
@@ -181,3 +182,26 @@ def test_angle_bays_that_count_themselves_are_spaced_by_their_count():
     assert parking.paint(parking.builder([]), [z], rb, s, kb.k, blocked).bays == 10
     z["spaces"] = 30  # 1 m bays: not believed, the usual spacing instead
     assert parking.paint(parking.builder([]), [z], rb, s, kb.k, blocked).bays == int(30.0 // parking.ANGLE_BAY_M)
+
+
+def test_one_zone_split_by_a_short_gap_is_one_zone_with_one_set_of_posts():
+    plates = {7572: [("Mon-Fri", "07:00:00", "16:00:00", "LZ30")]}
+    line_a = shapely.LineString([(100.0, FACE - 1.05), (112.0, FACE - 1.05)])
+    line_b = shapely.LineString([(114.0, FACE - 1.05), (126.0, FACE - 1.05)])
+    zones = project([mb.restriction(1, 7572, 2, None, line_a, plates), mb.restriction(2, 7572, 2, None, line_b, plates)])
+    assert [(z["type"], round(z["from_m"]), round(z["to_m"]), z["spaces"]) for z in zones] == [("roaldzn", 100, 126, 4)]
+    far = shapely.LineString([(120.0, FACE - 1.05), (132.0, FACE - 1.05)])
+    apart = project([mb.restriction(1, 7572, 2, None, line_a, plates), mb.restriction(2, 7572, 2, None, far, plates)])
+    assert len(apart) == 2  # an 8 m gap: two zones
+
+
+def test_angle_bays_the_carriageway_can_t_hold_are_drawn_parallel():
+    angle = mb.restriction(1, None, 10, 90.0, shapely.LineString([(100.0, FACE + 1.5), (126.0, FACE + 1.5)]), {})
+    parallel = mb.restriction(2, None, 4, None, shapely.LineString([(100.0, -FACE + 1.05), (124.0, -FACE + 1.05)]), {})
+    wide = project([angle], half=7.0)  # 14.9 m face to face; the bays end 2.45 m short of the middle
+    assert wide[0]["angle"] == 90.0 and "angle_dropped" not in wide[0]
+    narrow = project([angle, parallel], half=6.0)  # 4.9 m from the middle, but parallel bays across: 3.0 - 0.1 left
+    bays = next(z for z in narrow if z["side"] == "L")
+    assert "angle" not in bays and bays["angle_dropped"] == 90.0
+    middle = project([angle])  # 8.9 m: 3.9 m clear, but the bays reach past the middle (Lonsdale Street's)
+    assert "angle" not in middle[0] and middle[0]["angle_dropped"] == 90.0
