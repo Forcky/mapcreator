@@ -112,19 +112,24 @@ def test_a_track_too_short_or_skipped_gets_no_strip_either():
     assert mouth_of(p) == [] and "mouths" not in p.stats and stub_closures.MOUTH_MATERIAL not in p.materials
 
 
-def test_the_strip_stays_over_ground_that_rises_between_its_points():
+def test_the_strip_clears_a_ridge_between_its_rows_and_lies_on_an_even_slope():
     c, sec = road()
+    peak = HALF + 3.0 + stub_closures.MOUTH_ROW_M / 2  # a 0.2 m ridge between two of its rows, not under one
 
-    step = HALF + 3.0 + stub_closures.MOUTH_ROW_M / 2  # a 0.2 m step up between two of its rows, not under one
+    def ridged(e, n):
+        n = np.asarray(n, float)
+        return np.asarray(flat_top(e, n), float) + np.clip(0.2 - 0.8 * np.abs(n - peak), 0.0, None)
 
-    def stepped(e, n):
-        return np.asarray(flat_top(e, n), float) + np.where(np.asarray(n, float) > step, 0.2, 0.0)
-
-    p = stub_closures.place_tracks([side(300.0, 90.0)], c, sec, FRAME, stepped)
-    (m,) = mouth_of(p)
+    (m,) = mouth_of(stub_closures.place_tracks([side(300.0, 90.0)], c, sec, FRAME, ridged))
     xy, h = xy_of([m]), np.asarray(m.positions)[:, 1]
-    below = xy[:, 1] < step
-    # The row just short of the step stands over its top, so the step doesn't come through between the rows.
-    last = below & (xy[:, 1] > step - stub_closures.MOUTH_ROW_M)
-    assert np.allclose(h[last], GROUND + 0.2 + stub_closures.MOUTH_LIFT_M, atol=0.01)
-    assert float(h[~below].min()) >= GROUND + 0.2
+    either_side = np.abs(xy[:, 1] - peak) < stub_closures.MOUTH_ROW_M * 0.6
+    assert float(h[either_side].min()) >= GROUND + 0.2  # so the ridge doesn't come through between them
+    away = np.abs(xy[:, 1] - peak) > 1.5
+    assert np.allclose(h[away], GROUND + stub_closures.MOUTH_LIFT_M, atol=0.01)
+
+    def sloped(e, n):  # a cutting's slope, 1 in 1, straight up the track
+        return np.asarray(flat_top(e, n), float) + np.clip(np.asarray(n, float) - HALF, 0.0, None)
+
+    (m,) = mouth_of(stub_closures.place_tracks([side(300.0, 90.0)], c, sec, FRAME, sloped))
+    xy, h = xy_of([m]), np.asarray(m.positions)[:, 1]
+    assert np.allclose(h - sloped(xy[:, 0], xy[:, 1]), stub_closures.MOUTH_LIFT_M, atol=0.01)  # on it, not over it

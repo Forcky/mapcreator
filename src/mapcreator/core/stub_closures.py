@@ -544,7 +544,7 @@ MOUTH_ROW_M = 0.5
 MOUTH_COLS = 7
 MOUTH_STEP_M = 0.25  # how finely each line's start is looked for along the track
 MOUTH_BACK_M = 6.0  # how far back towards the road a line's start may move, on a skewed track's obtuse side
-MOUTH_REACH_M = 0.5  # each point stands MOUTH_LIFT_M over the highest ground within this of it
+MOUTH_EDGE_SAMPLES = 5  # the ground is looked at this many times along each edge of the strip's triangles
 
 
 def _line_pose(line: np.ndarray, top: TopSurface, fallback_h: float):
@@ -565,6 +565,27 @@ def _line_pose(line: np.ndarray, top: TopSurface, fallback_h: float):
         return float(p[0]), float(p[1]), h if np.isfinite(h) else fallback_h, math.atan2(u[1], u[0])
 
     return pose, float(cum[-1])
+
+
+def _crease_lift(e: np.ndarray, n: np.ndarray, h: np.ndarray, top: TopSurface) -> np.ndarray:
+    """How much each point of a (rows, cols) grid over the ground must rise so the ground between it and its
+    neighbours stays under the triangles: along every edge of `mesh._grid_triangles`' triangles (rows, columns and
+    the diagonals), the most the ground at MOUTH_EDGE_SAMPLES points rises over the straight line between its ends,
+    taken by both ends. Nothing on flat or evenly sloping ground, so the strip lies on a cutting's slope; at a crease
+    (a verge meeting the slope) the points either side rise just enough to clear it."""
+    lift = np.zeros_like(h)
+    edges = (((slice(None), slice(None, -1)), (slice(None), slice(1, None))),  # across
+             ((slice(None, -1), slice(None)), (slice(1, None), slice(None))),  # along
+             ((slice(None, -1), slice(1, None)), (slice(1, None), slice(None, -1))))  # the diagonals
+    for a, b in edges:
+        worst = np.zeros_like(h[a])
+        for f in np.linspace(0.0, 1.0, MOUTH_EDGE_SAMPLES + 2)[1:-1]:
+            g = np.asarray(top(e[a] + f * (e[b] - e[a]), n[a] + f * (n[b] - n[a])), float)
+            rise = g - (h[a] + f * (h[b] - h[a]))
+            worst = np.maximum(worst, np.where(np.isnan(rise), 0.0, rise))
+        lift[a] = np.maximum(lift[a], worst)
+        lift[b] = np.maximum(lift[b], worst)
+    return lift
 
 
 def mouth_mesh(name: str, along, edge: float, length: float, half: float, road: shapely.Geometry, top: TopSurface,
@@ -606,16 +627,12 @@ def mouth_mesh(name: str, along, edge: float, length: float, half: float, road: 
     for j, (w, d0) in enumerate(zip(lat, starts)):
         for i, ti in enumerate(t):
             e[i, j], n[i, j] = point(d0 + ti * (far - d0), w)
-    # The highest ground within MOUTH_REACH_M of each point, so the ground between them (a verge meeting a cutting's
-    # slope) stays under the strip, not just the ground at its vertices.
-    ring = [(0.0, 0.0)] + [(MOUTH_REACH_M * math.cos(a), MOUTH_REACH_M * math.sin(a))
-                           for a in np.linspace(0.0, 2 * math.pi, 8, endpoint=False)]
-    h = np.stack([np.asarray(top(e + de, n + dn), float) for de, dn in ring])
-    h = np.where(np.isnan(h).all(axis=0), np.nan, np.nanmax(np.where(np.isnan(h), -np.inf, h), axis=0))
+    h = np.asarray(top(e, n), float)
     if np.isnan(h).all():
         h = np.full_like(e, fallback_h)
     else:  # a gap in the ground (none expected): the strip's mean height
         h = np.where(np.isnan(h), np.nanmean(h), h)
+    h = h + _crease_lift(e, n, h, top)
     pos = frame.to_ac(e, n, h + MOUTH_LIFT_M).reshape(-1, 3)
     uv = np.column_stack([np.tile(np.linspace(0.0, 1.0, MOUTH_COLS), rows), np.repeat(t, MOUTH_COLS)])
     return mesh_core._mesh(name, MOUTH_MATERIAL, pos, mesh_core._grid_triangles(rows, MOUTH_COLS), uv)
