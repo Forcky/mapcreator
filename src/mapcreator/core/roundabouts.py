@@ -709,6 +709,20 @@ def layout_intervals(rings: list[dict], s: np.ndarray, reverse: bool,
     return sorted(spans)
 
 
+
+def layout_islands(rings: list[dict], s: np.ndarray, reverse: bool) -> list[tuple[float, float, str]]:
+    """Each ring's arc of the road as (from, to, side) metres from a layout's start, side the island's, "left" or
+    "right" in the layout's driving direction: the AI's line keeps its room from the island there
+    (`ai_line.ring_clearance`)."""
+    s0, total = float(s[0]), float(s[-1] - s[0])
+    out = []
+    for r in rings:
+        a, b, side = r["mouth"]["from_m"] - s0, r["mouth"]["to_m"] - s0, r["island_side"]
+        if reverse:
+            a, b, side = total - b, total - a, ("right" if side == "left" else "left")
+        out.append((a, b, side))
+    return sorted(out)
+
 # -- kerbs round a town roundabout (`core.kerbs`) ---------------------------------------------------------------------
 
 def kerb_fill(rings: list[dict], kerbs: "kerbs_core.Kerbs | None", s: np.ndarray) -> "kerbs_core.Kerbs | None":
