@@ -198,3 +198,22 @@ def test_the_ai_line_stops_short_of_the_end_wall():
     line = ai_line.build(road, LocalFrame(0.0, 0.0, 0.0), end_short_m=layout.AI_END_SHORT_M)
     assert line.pos[0][0] == pytest.approx(ai_line.END_INSET_M)
     assert line.pos[-1][0] <= 999.0 - layout.AI_END_SHORT_M + 1.0
+
+
+def test_the_ai_stops_past_the_finish_gate():
+    # New Town reverse (16 Dec): 672 m, the finish gate moved 5.3 m on to 576.5 m. The stop started at 572 m (60 m
+    # before the line's end), the AI braked for it, and no car reached the gate.
+    from mapcreator.core import layout
+
+    length = 672.0
+    last = length - layout.AI_END_SHORT_M
+    for finish in (layout.finish_distance(length), layout.finish_distance(length) + 5.3):
+        sections = ai_line.runoff_hints(length, finish)
+        stop = next(a for a, _, p in sections if p == 0)
+        stop_m = ai_line.END_INSET_M + stop * (last - ai_line.END_INSET_M)
+        assert stop_m == pytest.approx(finish + layout.AI_STOP_AFTER_FINISH_M)
+        assert sections[0][0] == pytest.approx((finish - ai_line.END_INSET_M) / (last - ai_line.END_INSET_M))
+    # A long run-off's stop is 60 m before the line's end, as before.
+    long = ai_line.runoff_hints(12_800.0, layout.finish_distance(12_800.0))
+    stop = next(a for a, _, p in long if p == 0)
+    assert ai_line.END_INSET_M + stop * (12_760.0 - ai_line.END_INSET_M) == pytest.approx(12_760.0 - 60.0)

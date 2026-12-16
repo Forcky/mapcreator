@@ -35,7 +35,8 @@ from scipy.ndimage import gaussian_filter1d, uniform_filter1d
 
 from mapcreator.core import racing_line
 from mapcreator.core.furniture import CAM_SIDE_FRICTION
-from mapcreator.core.layout import AI_END_SHORT_M, AI_GRAVEL_PACE, AI_RUNOFF_RAMP, RoadModel, finish_distance
+from mapcreator.core.layout import (AI_END_SHORT_M, AI_GRAVEL_PACE, AI_RUNOFF_RAMP, AI_STOP_AFTER_FINISH_M, RoadModel,
+                                   finish_distance)
 from mapcreator.core.scene import LocalFrame
 
 LIFT_M = 0.4
@@ -182,14 +183,18 @@ def runoff_hints(length: float, finish: float, *, end_short_m: float = AI_END_SH
     """The AI's pace after the finish, as (start, end, pace) sections in fractions of its spline (0 at the start
     of the line, 1 at its end) for a layout of `length` metres with the finish at `finish`. Contiguous, from the
     finish to the end of the line, the pace falling section by section. A run-off too short for a section skips
-    it.
+    it. The stop (pace 0) starts no sooner than AI_STOP_AFTER_FINISH_M past the finish, so the AI crosses the gate.
 
     Given the `line`, the fractions are of its own length (`spline_fraction`)."""
     frac = spline_fraction(length, end_short_m=end_short_m, line=line)
     last = length - end_short_m
+    # The stop never starts before this, but always leaves it a stretch of line (the shortest run-off, 50 m, leaves 10).
+    stop = min(finish + AI_STOP_AFTER_FINISH_M, last - AI_POINT_SPACING_M)
     out, start = [], finish
-    for before_end, pace in ramp:
+    for i, (before_end, pace) in enumerate(ramp):
         end = max(start, last - before_end)
+        if i + 1 < len(ramp) and ramp[i + 1][1] == 0:
+            end = max(end, stop)
         if end > start:
             out.append((frac(start), frac(end), pace))
             start = end

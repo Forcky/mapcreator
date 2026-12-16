@@ -336,7 +336,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # and the road is too narrow for the room the AI's slide out of the bend needs, the bend gets a hint too.
         bends = ai_line.bend_hints(ai_line.read(layout_dir / "ai" / "fast_lane.ai"), ai_line.road_banking(road, line))
         bends += ai_line.exit_hints(line)
-        hints = ai_line.pace_hints(road.length, finish_distance(road.length), line=line, bends=bends,
+        # The run-off ramp starts at the finish gate where it stands: moved out of a side road's mouth, it can be past
+        # where the ramp would otherwise stop the AI (New Town reverse: gate 5.3 m on, every car stopped short of it).
+        hints = ai_line.pace_hints(road.length, gates["finish"], line=line, bends=bends,
                                    unsealed=unsealed_runs(c["s"], unsealed, reverse=lay.reverse, dirt=dirt))
         _write_text(data / "ai_hints.ini", package.ai_hints_ini(hints), encoding="ascii")
 
