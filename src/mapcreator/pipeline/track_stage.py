@@ -334,7 +334,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # and the road is too narrow for the room the AI's slide out of the bend needs, the bend gets a hint too.
         bends = ai_line.bend_hints(ai_line.read(layout_dir / "ai" / "fast_lane.ai"), ai_line.road_banking(road, line))
         bends += ai_line.exit_hints(line)
-        hints = ai_line.pace_hints(road.length, finish_distance(road.length), line=line, bends=bends,
+        # Through a roundabout's arc the AI comes in no faster than it keeps to its line (`ai_line.ring_hints`).
+        ring_bends = ai_line.ring_hints(line, rb_core.layout_intervals(rings, c["s"], lay.reverse, margin_m=0.0)
+                                        if rings else [])
+        hints = ai_line.pace_hints(road.length, finish_distance(road.length), line=line, bends=bends + ring_bends,
                                    unsealed=unsealed_runs(c["s"], unsealed, reverse=lay.reverse, dirt=dirt))
         _write_text(data / "ai_hints.ini", package.ai_hints_ini(hints), encoding="ascii")
 
@@ -368,6 +371,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             "road_tightest_radius_m": round(float(bend_r.min()), 1),
             # Each risky bend's hint: metres along the AI line where its full pace holds, and the pace.
             "bend_hints": [[round(b.start), round(b.end), b.pace] for b in bends],
+            # Each roundabout's arc: metres along the AI line where its pace holds, and the pace.
+            "ring_hints": [[round(b.start), round(b.end), b.pace] for b in ring_bends],
             # Each early apex the line keeps room from the outside edge for: metres along the AI line, and whether
             # the road was too narrow for it (then it's hinted above).
             "exit_clearance": [[round(a), round(b), short] for a, b, _, short in line.exits or []],

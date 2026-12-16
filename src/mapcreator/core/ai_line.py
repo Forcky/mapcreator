@@ -358,6 +358,44 @@ def exit_hints(line: AiLine) -> list[BendHint]:
             for a, b, r, short in (line.exits or []) if short]
 
 
+# Roundabouts. The route's arc of a ring is a tight S: a deflection one way into it, round the island the other way,
+# and out again, with a kerbed island on one side and, in town, a kerb and footpath on the other. In game (14 Dec,
+# New Town's 11 m ring on Pedder Street) AC's AI planned about 50 km/h round the line's 21.6 m arc, came in at 50-58
+# km/h, up to 17% over as at Lyell Highway's bends (EXIT_OVERSPEED), and in a 4-car race put a wheel up to 1 m onto
+# the island's apron and twice onto the outer kerb and footpath, though the line keeps 1.5-1.6 m from both. Where it
+# arrives slowly it keeps to its line: Lyell Highway's 15.8 m and 13.9 m hairpins at 40-45 km/h (within 1.0 m of the
+# line, no tyre off) and Brinktop Road's 6.1 m hairpin at 29-42 km/h. So through a ring the hint holds the AI to a
+# corner speed that, with its overspeed, brings it in no faster than RING_KMH.
+RING_KMH = 45.0
+
+
+def ring_hints(line: AiLine, spans) -> list[BendHint]:
+    """A hint over each roundabout's arc the route drives, `spans` as (from, to) metres from the layout's start along
+    the road (the rings' mouths, `core.roundabouts.layout_intervals`). The pace brings the AI's corner speed at the
+    line's tightest radius there, sqrt(BEND_GRIP g R), down to RING_KMH over EXIT_OVERSPEED, rounded down to 0.01,
+    never below the bend's advisory speed (as `bend_paces`); none where the AI would already be that slow. Distances
+    are metres along the line, as `bend_hints`'."""
+    s, station = np.asarray(line.length, dtype=float), np.asarray(line.station, dtype=float)
+    target = RING_KMH / 3.6 / EXIT_OVERSPEED
+    floor = math.sqrt(BEND_ADVISORY_FRICTION / BEND_GRIP)
+    out = []
+    for a, b in spans:
+        inside = (station >= a) & (station <= b)
+        if not inside.any():
+            continue
+        i = int(np.flatnonzero(inside)[np.argmin(line.extra[inside, 4])])
+        radius = float(line.extra[i, 4])
+        corner = math.sqrt(BEND_GRIP * G * radius)
+        if corner <= target:
+            continue
+        pace = max(math.floor(target / corner * 100 + 1e-9) / 100, math.ceil(floor * 100) / 100)
+        out.append(BendHint(start=float(np.interp(a, station, s)), end=float(np.interp(b, station, s)), pace=pace,
+                            at=float(s[i]), radius_m=radius, crest_radius_m=math.inf,
+                            descent=max(-float(line.extra[i, 17]), 0.0), banking=0.0, ai_kmh=corner * 3.6,
+                            road_kmh=target * 3.6))
+    return out
+
+
 def road_banking(road: RoadModel, line: AiLine) -> np.ndarray:
     """The road's banking beside each point of the line, as its rise to the left per metre (- to the right): the
     superelevation, half the difference of its two falls, so the crown doesn't count. The crown falls into a bend
