@@ -47,6 +47,10 @@ AI_END_SHORT_M = 40.0  # the AI line stops this far before the road's end, short
 # pace of 0.05 the AI held about 100 km/h down Grasstree Hill's straight reverse run-off and left the road past
 # the end of its line; with 0 it stopped on the road in both layouts (in game, 4 Nov).
 AI_RUNOFF_RAMP = ((150.0, 0.5), (60.0, 0.2), (0.0, 0.0))
+# The stop (pace 0) starts at least this far past the finish gate. The AI brakes for it and stops at its start, so on
+# a short run-off with the finish gate moved out of a side road's mouth it stopped short of the gate: New Town
+# reverse (Pedder Street, 672 m, in game on 16 Dec), gate 5.3 m on to 576.5 m, the stop from 572 m, no car finished.
+AI_STOP_AFTER_FINISH_M = 10.0
 # The AI's pace over unsealed road up to the finish, one hint per unsealed run (`ai_line.gravel_hints`), by the
 # maintainer's decision. With no hint and GRAVEL at friction 0.88, the AI drove the gravel at near-tarmac pace (in
 # game, 5 Nov): about 106 km/h on average on Hartz Road's two-lane gravel, up to 156 km/h on Lower Swamp Road's

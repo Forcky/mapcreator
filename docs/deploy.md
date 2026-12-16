@@ -79,7 +79,7 @@ Each step below is a decision or an account for the operator to set up. They are
    - **Re-import after any change to `deploy/graphhopper/`.** GraphHopper refuses a graph imported with another model or other encoded values. The forestry tracks' phase 2 changed all three: the custom model (tracks of every grade, public service roads), the encoded values (`surface`, for the soft track note) and the extract it imports (driveways, car park aisles and `4wd_only=yes` ways left out). Until the router is re-imported, its previews refuse grade 4 and 5 tracks and public service roads that the build takes (`docs/known-issues.md`).
    - Set `MAPCREATOR_ROUTER=graphhopper` and `MAPCREATOR_GRAPHHOPPER_URL`.
 4. **Web app.**
-   - Deploy `deploy/examples/compose.web.yaml`, behind TLS on a public hostname (`MAPCREATOR_PUBLIC_URL`).
+   - Deploy `deploy/examples/compose.web.yaml`, behind TLS on a public hostname (`MAPCREATOR_PUBLIC_URL`). The app serves `/robots.txt` and `/sitemap.xml`, and gives its pages a canonical link, at that address; without it the sitemap uses the address each request came in on and the pages carry no canonical link.
    - If a proxy sets the client address, configure `MAPCREATOR_TRUSTED_PROXIES` and `MAPCREATOR_CLIENT_IP_HEADER`.
 5. **Worker.**
    - Deploy `deploy/examples/compose.worker.yaml` with `MAPCREATOR_API_BASE` set to the web app's public URL.
