@@ -473,6 +473,7 @@ def _candidate(j: dict, m: _Mainline, dem_sample, width_factor: float, scale: di
     }
     if j.get("paired_junction") is not None:  # two arms of one road drawn as one, down the middle (`_pair`)
         record["paired_with"] = j["paired_junction"]
+        record["paired_share"] = j.get("paired_share", 0.5)
     priority = (0 if j.get("closure") == "major" else 1, -(n_rows - 1), j["id"])
     return _Candidate(record, priority, throat.buffer(0), rows_xy[first:], rows_n[first:], w, first,
                       junction=j, scale=dict(scale), centre=rows_xy,
@@ -729,6 +730,16 @@ def _joins(j: dict, kept: list[_Candidate]) -> bool:
 
 PAIR_MOUTHS_M = 60.0  # two arms that join are drawn as one stub (`_pair`) only if they leave this close along the road
 PAIR_JOIN_M = 100.0  # and become one road within this far along each
+# A pair's stub down the middle, flares full size, is kept where its mouth runs no further along the road than a square
+# stub of its width would (its width and a flare's radius either side) and PAIR_MOUTH_SLACK_M. Arms that leave the
+# road far apart and converge make a line down the middle that leaves the road more skewed than either arm, its mouth
+# and throat long: a paved slab over the island between them (Ridge Road: a 32 m mouth for arms 26 m apart). Then the
+# stub is drawn at each share of the way between the arms (`PAIR_SHARES`, from the kept arm's line at 0 to the
+# other's at 1), flares full size then smaller (SHRINK), and the one whose mouth is within that length and which
+# paves least within PAIR_PAVED_M of the road is kept; where none's mouth is, the shortest mouth.
+PAIR_SHARES = (0.5, 0.25, 0.75, 0.0, 1.0)
+PAIR_MOUTH_SLACK_M = 2.0
+PAIR_PAVED_M = 30.0
 
 
 def _one_way(j: dict) -> bool:
@@ -751,25 +762,27 @@ def _join_point(a: np.ndarray, b: np.ndarray) -> tuple[float, float] | None:
     return float(shapely.line_locate_point(la, shapely.Point(pts[k]))), float(ss[k])
 
 
-def _middle(a: np.ndarray, b: np.ndarray, ta: float, tb: float) -> np.ndarray:
-    """The line down the middle of two arms that join (`a` to `ta` along it, `b` to `tb`), a point every metre or so,
-    each the mean of the two arms' points at the same share of the way to the join; then `a` on from the join."""
+def _middle(a: np.ndarray, b: np.ndarray, ta: float, tb: float, share: float = 0.5) -> np.ndarray:
+    """The line between two arms that join (`a` to `ta` along it, `b` to `tb`), a point every metre or so, each
+    `share` of the way from `a`'s point to `b`'s at the same share of the way to the join (the middle at 0.5); then
+    `a` on from the join."""
     n = max(int(math.ceil(max(ta, tb))), 2)
     f = np.linspace(0.0, 1.0, n + 1)
     sa, sb = cl.cumulative(a), cl.cumulative(b)
     pa = np.column_stack([np.interp(f * ta, sa, a[:, 0]), np.interp(f * ta, sa, a[:, 1])])
     pb = np.column_stack([np.interp(f * tb, sb, b[:, 0]), np.interp(f * tb, sb, b[:, 1])])
     beyond = a[sa > ta + 0.5]
-    return np.vstack([(pa + pb) / 2, beyond])
+    return np.vstack([(1.0 - share) * pa + share * pb, beyond])
 
 
-def _pair(j: dict, k: _Candidate, m: _Mainline) -> dict | None:
+def _pair(j: dict, k: _Candidate, m: _Mainline, share: float = 0.5) -> dict | None:
     """A side road `j` that joins kept stub `k`'s road, as one junction with it when they're the two arms of one road
     (both one-way, or both the same name; `k` kept first, so its closure level stands): its line down the middle of the two arms to where they join, then on along
     the joined road; its start between theirs; its width the joined road's, the class default for a two-way road of
     `k`'s class (one-way arms are mapped by their own lanes and width). As a roundabout's paired exits are
     (`core.roundabouts`). None where they aren't a pair: a link into another road, mouths more than PAIR_MOUTHS_M
-    apart, or a join further than PAIR_JOIN_M along either."""
+    apart, or a join further than PAIR_JOIN_M along either. `share` places the line and its start between the arms,
+    from `k`'s (0) to `j`'s (1), the middle at 0.5 (`PAIR_SHARES`)."""
     kj = k.junction
     if kj is None or k.cluster is not None or k.keep is not None or kj.get("paired_junction") is not None \
             or kj.get("paired_with") is not None:
@@ -785,38 +798,63 @@ def _pair(j: dict, k: _Candidate, m: _Mainline) -> dict | None:
     met = _join_point(a, b)
     if met is None or max(met) > PAIR_JOIN_M:
         return None
-    line = _middle(a, b, *met)
-    at = (float(j["at_m"]) + float(kj["at_m"])) / 2
+    line = _middle(a, b, *met, share)
+    at = (1.0 - share) * float(kj["at_m"]) + share * float(j["at_m"])
     tags = {t: v for t, v in (kj.get("tags") or {}).items() if t not in ("oneway", "lanes", "width")}
     return {**kj, "line": np.round(line, 2).tolist(), "at_m": round(at, 1), "xy": np.round(m.at(at), 2).tolist(),
             "tags": tags, "length_m": round(float(cl.cumulative(line)[-1]), 1),
-            "paired_junction": j["id"]}
+            "paired_junction": j["id"], "paired_share": share}
 
 
 def _draw_pair(j: dict, m: _Mainline, kept: list[_Candidate], dem_sample, width_factor: float,
                avoid: shapely.Geometry | None) -> tuple[_Candidate, _Candidate] | None:
-    """A side road that joins a kept stub's road drawn with it as one stub down the middle (`_pair`), fitted against
-    the other kept stubs as `_fit` fits one: (the new stub, the kept stub it replaces), or None."""
+    """A side road that joins a kept stub's road drawn with it as one stub between the two (`_pair`), fitted against
+    the other kept stubs as `_fit` fits one: (the new stub, the kept stub it replaces), or None. Down the middle with
+    full-size flares where its mouth isn't too long for its width, else the share of the way between the arms and the
+    flares' size that pave least near the road (`PAIR_SHARES`)."""
     line = np.asarray(j["line"], float)
     far = line[cl.cumulative(line) > JOINS_FROM_M]
     for k in kept:
         if k.record["side"] != j["side"] or len(k.centre) < 2 or not len(far) or \
                 float(shapely.distance(shapely.LineString(k.centre), shapely.points(far)).min()) >= JOINS_WITHIN_M:
             continue
-        pj = _pair(j, k, m)
-        if pj is None:
+        if _pair(j, k, m) is None:
             continue
         rest = [o for o in kept if o is not k]
-        for scale in (None, {"upstream": SHRINK, "downstream": SHRINK}):
+
+        def fitted_at(share: float, scale: dict | None, k=k, rest=rest) -> _Candidate | None:
+            pj = _pair(j, k, m, share)
             cand, _ = _drawn(pj, m, dem_sample, width_factor, scale)
             if cand is not None and avoid is not None:
                 cand = next(iter(_keep_off([(cand, pj)], avoid, [])[0]), (None, pj))[0]
-            if cand is None:
+            return _fit(cand, m, rest)[0] if cand is not None else None
+
+        def mouth(cand: _Candidate) -> float:
+            a, b = cand.record["mouth"]["rows"]
+            return float(m.s[b] - m.s[a])
+
+        shrunk = {"upstream": SHRINK, "downstream": SHRINK}
+        middle = fitted_at(0.5, None)
+        longest = (middle.half * 2 + 2 * FLARE_RADIUS_M + PAIR_MOUTH_SLACK_M) if middle is not None else None
+        if middle is None or mouth(middle) > longest:
+            drawn = [d for d in (fitted_at(share, scale) for share in PAIR_SHARES for scale in (None, shrunk))
+                     if d is not None]
+            if not drawn:
                 continue
-            fitted, _ = _fit(cand, m, rest)
-            if fitted is not None:
-                fitted.body = _body_poly(fitted)
-                return fitted, k
+            if longest is None:
+                longest = drawn[0].half * 2 + 2 * FLARE_RADIUS_M + PAIR_MOUTH_SLACK_M
+            ats = (float(j["at_m"]), float(k.junction["at_m"]))
+            lo, hi = min(ats), max(ats)
+            rows = slice(max(int(m.row(lo - PAIR_MOUTHS_M)), 0), int(m.row(hi + PAIR_MOUTHS_M)) + 2)
+            near = shapely.LineString(m.xy[rows]).buffer(PAIR_PAVED_M)
+            short = [d for d in drawn if mouth(d) <= longest]
+            if short:  # the first of the least paved, so the middle and full-size flares where it's a tie
+                paved = [shapely.Polygon(d.record["outline"]).buffer(0).intersection(near).area for d in short]
+                middle = short[int(np.argmin(np.round(paved, 0)))]
+            else:
+                middle = min(drawn, key=mouth)
+        middle.body = _body_poly(middle)
+        return middle, k
     return None
 
 
