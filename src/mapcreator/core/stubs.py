@@ -1282,8 +1282,9 @@ def _leg(st: dict, rb: mesh.Ribbon, dem_sample, skirt: bool, others: np.ndarray)
                 ring_h, np.array(inner).reshape(-1, 2), np.asarray(inner_h, float), float(heading[first]), kerb)
 
 
-def _throat_uv(pts: np.ndarray, leg: _Leg) -> np.ndarray:
-    """Plain surface: (d, lateral) from the stub's ribbon's first row, the lateral mirrored inside an unmarked band."""
+def _throat_frame(pts: np.ndarray, leg: _Leg) -> tuple[np.ndarray, np.ndarray, float]:
+    """Each point's (along, lateral) in the throat's texture frame, from the stub's ribbon's first row, and the
+    width of the unmarked band its lateral is mirrored inside (`_throat_uv`)."""
     u0, u1 = THROAT_U[leg.material]
     band = (u1 - u0) * TEXTURE_WIDTH_M[leg.material]
     rc = leg.sb.road_cols
@@ -1291,7 +1292,64 @@ def _throat_uv(pts: np.ndarray, leg: _Leg) -> np.ndarray:
     hd = leg.heading
     along = (pts - o) @ np.array([math.cos(hd), math.sin(hd)]) + int(leg.st["ribbon_from_m"])
     lateral = (pts - o) @ np.array([-math.sin(hd), math.cos(hd)])
+    return along, lateral, band
+
+
+def _throat_uv(pts: np.ndarray, leg: _Leg) -> np.ndarray:
+    """Plain surface: (d, lateral) from the stub's ribbon's first row, the lateral mirrored inside an unmarked band."""
+    u0, u1 = THROAT_U[leg.material]
+    along, lateral, band = _throat_frame(pts, leg)
     return np.column_stack([u0 + (u1 - u0) * _tri_wave(lateral / band), along / leg.tile])
+
+
+FOLD_STEP_M = 1.0  # points along each fold of the throat's texture this far apart (`_fold_points`)
+
+
+def _fold_points(ring: np.ndarray, pts: np.ndarray, hts: np.ndarray, tri: np.ndarray,
+                 leg: _Leg) -> tuple[np.ndarray, np.ndarray]:
+    """Points inside a throat on the lines where its texture's lateral folds back (`_throat_uv`: every band's width
+    across the stub's frame), a FOLD_STEP_M apart and STEINER_CLEAR_M clear of its edge and its other points, each at
+    the height of the throat's surface as triangulated (`pts`, `hts`, `tri`): (points, heights). A triangle across a
+    fold maps its texture as if it ran straight on, squashing and mirroring it: 40-60% of a throat's area streaked
+    so before these. Triangulated with them, few triangles cross a fold."""
+    along, lateral, band = _throat_frame(ring, leg)
+    hd = leg.heading
+    u, v = np.array([math.cos(hd), math.sin(hd)]), np.array([-math.sin(hd), math.cos(hd)])
+    o = ring[0] - along[0] * u - lateral[0] * v  # the frame's origin, `along` counted from it
+    folds = np.arange(math.ceil(lateral.min() / band), math.floor(lateral.max() / band) + 1) * band
+    steps = np.arange(math.floor(along.min()), math.ceil(along.max()) + FOLD_STEP_M, FOLD_STEP_M)
+    if not len(folds) or not len(steps):
+        return np.zeros((0, 2)), np.zeros(0)
+    aa, ll = np.meshgrid(steps, folds)
+    cand = o + aa.ravel()[:, None] * u + ll.ravel()[:, None] * v
+    poly = shapely.Polygon(ring)
+    inside = shapely.contains_xy(poly, cand[:, 0], cand[:, 1])
+    cand = cand[inside]
+    if not len(cand):
+        return np.zeros((0, 2)), np.zeros(0)
+    cand = cand[shapely.distance(poly.exterior, shapely.points(cand)) >= STEINER_CLEAR_M]
+    if len(pts) > len(ring) and len(cand):
+        near, _ = cKDTree(pts[len(ring):]).query(cand)
+        cand = cand[near >= STEINER_CLEAR_M]
+    if not len(cand):
+        return np.zeros((0, 2)), np.zeros(0)
+    # Heights on the surface as it was: each point's triangle, by barycentric weights.
+    q = pts[tri]
+    found = np.full(len(cand), -1)
+    w = np.zeros((len(cand), 3))
+    for k, p in enumerate(cand):
+        d1, d2, dp = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0], p - q[:, 0]
+        den = d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]
+        ok = np.abs(den) > 1e-12
+        b1 = np.where(ok, (dp[:, 0] * d2[:, 1] - dp[:, 1] * d2[:, 0]) / np.where(ok, den, 1.0), -1.0)
+        b2 = np.where(ok, (d1[:, 0] * dp[:, 1] - d1[:, 1] * dp[:, 0]) / np.where(ok, den, 1.0), -1.0)
+        hit = np.flatnonzero((b1 >= -1e-9) & (b2 >= -1e-9) & (b1 + b2 <= 1 + 1e-9))
+        if len(hit):
+            found[k] = hit[0]
+            w[k] = (1.0 - b1[hit[0]] - b2[hit[0]], b1[hit[0]], b2[hit[0]])
+    keep = found >= 0
+    h = (w[keep] * hts[tri[found[keep]]]).sum(axis=1)
+    return cand[keep], h
 
 
 def _flare_verge(leg: _Leg, rb: mesh.Ribbon, name: str, main_kerb: tuple[float, float] | None = None,
@@ -1479,6 +1537,11 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
         tri = _triangulate(ring, inner)
         pts = np.vstack([ring, inner]) if len(inner) else ring
         hts = np.concatenate([ring_h, inner_h])
+        fold, fold_h = _fold_points(ring, pts, hts, tri, lead)  # so few triangles cross a fold of its texture
+        if len(fold):
+            more = _triangulate(ring, np.vstack([inner, fold]) if len(inner) else fold)
+            if len(more) and more.max() >= len(pts):  # not the fallback without inner points
+                tri, pts, hts = more, np.vstack([pts, fold]), np.concatenate([hts, fold_h])
         roads.setdefault((lead.material, lead.window), []).append(
             (np.column_stack([pts, hts]), _throat_uv(pts, lead), tri))
         patches.append(ring)

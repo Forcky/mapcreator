@@ -975,3 +975,72 @@ def test_without_junctions_the_section_stage_writes_no_plan_and_removes_a_stale_
     section_stage.run(job, config.load(), work)
     assert not (work.root / section_stage.STAGE / section_stage.STUBS).exists()
     assert section_stage.stubs(work, job) == [] and stubs.plan([], *road(), flat())["stubs"] == []
+
+
+# -- the throat's texture and the road's normals ------------------------------------------------------------------------
+
+def _throat_uv_error(js, monkeypatch):
+    """The share of a stub's throat's area whose texture is mapped more than a quarter of its band off, and the
+    largest error, in bands: where a triangle crosses a fold of the mirrored texture (`stubs._throat_uv`)."""
+    rec = {}
+    tri_of, uv_of = stubs._triangulate, stubs._throat_uv
+
+    def tri_(b, i):
+        rec["tri"] = tri_of(b, i)
+        return rec["tri"]
+
+    def uv_(pts, leg):
+        rec["pts"], rec["leg"] = pts, leg
+        return uv_of(pts, leg)
+
+    monkeypatch.setattr(stubs, "_triangulate", tri_)
+    monkeypatch.setattr(stubs, "_throat_uv", uv_)
+    built(js, dem_h=GROUND + 1.0)
+    pts, tri, leg = rec["pts"], rec["tri"], rec["leg"]
+    uv = uv_of(pts, leg)
+    w = np.array([[a, b, 1 - a - b] for a in np.linspace(0, 1, 7) for b in np.linspace(0, 1, 7) if a + b <= 1])
+    p = np.einsum("sk,tkd->tsd", w, pts[tri])
+    u = np.einsum("sk,tk->ts", w, uv[tri][:, :, 0])
+    true = uv_of(p.reshape(-1, 2), leg)[:, 0].reshape(u.shape)
+    u0, u1 = stubs.THROAT_U[leg.material]
+    err = np.abs(u - true).max(axis=1) / (u1 - u0)
+    q = pts[tri]
+    d1, d2 = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]
+    area = 0.5 * np.abs(d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0])
+    return float(area[err > 0.3].sum() / area.sum()), float(err.max())
+
+
+@pytest.mark.parametrize("js", [[junction(300.0, 90.0)], [junction(300.0, 45.0)], converging_arms()],
+                         ids=["square", "skewed", "pair"])
+def test_the_throat_s_texture_isn_t_squashed_across_its_folds(js, monkeypatch):
+    """Triangles across a fold of the throat's mirrored texture squash and mirror it: 40-60% of a throat's area was
+    streaked so before points were put along the folds (`stubs._fold_points`)."""
+    share, worst = _throat_uv_error(js, monkeypatch)
+    assert share < 0.05 and worst < 0.4
+
+
+@pytest.mark.parametrize("js", [[junction(300.0, 45.0)], converging_arms()], ids=["skewed", "pair"])
+def test_the_throat_and_the_road_share_their_normals_across_the_mouth(js):
+    """Each mesh's normals come from its own triangles; on a slope they differed by up to 6 degrees across the
+    mouth, a line of another tone in the sun (`mesh.share_road_normals`)."""
+    c, sec, plan, rb, b = built(js, dem_h=GROUND + 2.0)
+    main = mesh.ribbon_meshes(rb, c["s"], FRAME, skirt=True, cut=b.cut, edge_break=b.edge_break)
+
+    def worst():
+        roads = [m for m in main if m.name.startswith("1ROAD")]
+        pos, nrm = np.vstack([m.positions for m in roads]), np.vstack([m.normals for m in roads])
+        tree = __import__("scipy.spatial", fromlist=["cKDTree"]).cKDTree(pos)
+        out = []
+        for m in b.meshes:
+            if m.name.startswith("1ROAD"):
+                d, i = tree.query(m.positions)
+                hit = d < 1e-3
+                out += np.degrees(np.arccos(np.clip((m.normals[hit] * nrm[i[hit]]).sum(1), -1, 1))).tolist()
+        assert len(out) > 10
+        return max(out)
+
+    assert worst() > 1.0
+    assert mesh.share_road_normals(main + b.meshes) > 0
+    assert worst() < 0.1
+    every = np.vstack([m.normals for m in main + b.meshes])
+    assert np.allclose(np.linalg.norm(every, axis=1), 1.0, atol=1e-4)
