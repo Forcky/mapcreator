@@ -536,11 +536,8 @@ class _Traced:
             # Exactly on the centreline wherever it's held there, even between a station with room and the next
             # one without; elsewhere the spline through the stations.
             off = self.off
-            inside = (d > off.hold_until) & (d < off.hold_from)
-            free = inside & (np.interp(d, off.s, off.hi - off.lo) > 0)
-            # Where the room kept from both edges leaves no play (`racing_line.bounds`' `clearance` on a road too
-            # narrow for it), the line is where the bounds meet, which needn't be the centreline.
-            a = np.where(free, self.lateral(d), np.where(inside, np.interp(d, off.s, off.lo), 0.0))
+            free = (d > off.hold_until) & (d < off.hold_from) & (np.interp(d, off.s, off.hi - off.lo) > 0)
+            a = np.where(free, self.lateral(d), 0.0)
         return p + np.column_stack([-t[:, 1], t[:, 0]]) * a[:, None], a
 
     def surface(self, d: np.ndarray, a: np.ndarray) -> np.ndarray:
@@ -557,26 +554,17 @@ class _Traced:
 # car's half width, the most it cut (0.9 m), and 0.3 m to spare. (Two cars side by side were 2-3 m off the line,
 # the inner one onto the apron and the outer over the outer kerb: that's the pack, as on Lyell Highway's lap 1.)
 RING_ISLAND_M = CAR_HALF_WIDTH_M + 0.9 + 0.3
-# With that room the forward line ran 1.82 m from the ring's outer edge, and coming off the island at 65-73 km/h cars
-# on their own slid up to 1.8 m outside it, onto the outer kerb and footpath (6 of 17 passes, in game on 16 Dec). So
-# the line keeps RING_OUTER_M from the outer edge too: half the car, that slide and 0.3 m to spare. Where the road is
-# too narrow for both, the island's room holds and the line keeps as far from the outer edge as that leaves.
-RING_OUTER_M = CAR_HALF_WIDTH_M + 1.8 + 0.3
 
 
 def ring_clearance(road: RoadModel, islands) -> tuple[np.ndarray, np.ndarray]:
     """The room to keep from the road's left and right edge at each of its stations (0 for none), for
-    `racing_line.bounds`' `clearance`: RING_ISLAND_M on the island's side over each roundabout's arc and RING_OUTER_M
-    on the other, `islands` as
+    `racing_line.bounds`' `clearance`: RING_ISLAND_M on the island's side over each roundabout's arc, `islands` as
     (from, to, side) in metres from the layout's start along the road, side "left" or "right" in its driving
     direction."""
     clear_left, clear_right = np.zeros(len(road.d)), np.zeros(len(road.d))
     for a, b, side in islands:
         span = (road.d >= a) & (road.d <= b)
-        island, outer = (clear_left, clear_right) if side == "left" else (clear_right, clear_left)
-        island[span] = RING_ISLAND_M
-        width = (np.asarray(road.line_left, dtype=float) + np.asarray(road.line_right, dtype=float))[span]
-        outer[span] = np.maximum(np.minimum(RING_OUTER_M, width - RING_ISLAND_M), 0.0)  # the island's room first
+        (clear_left if side == "left" else clear_right)[span] = RING_ISLAND_M
     return clear_left, clear_right
 
 

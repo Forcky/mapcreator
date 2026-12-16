@@ -18,14 +18,13 @@ def _build(islands=()):
     return ai_line.build(_road(RING, 0.0), FRAME, end_short_m=layout.AI_END_SHORT_M, islands=islands)
 
 
-def test_the_room_is_kept_from_the_island_and_the_outer_edge():
+def test_the_room_is_kept_from_the_island_side_only():
     road = _road(RING, 0.0)
     left, right = ai_line.ring_clearance(road, [(*ARC, "right")])
     on = (road.d >= ARC[0]) & (road.d <= ARC[1])
-    assert np.all(right[on] == ai_line.RING_ISLAND_M) and np.all(left[on] == ai_line.RING_OUTER_M)
-    assert np.all(right[~on] == 0) and np.all(left[~on] == 0)
+    assert np.all(right[on] == ai_line.RING_ISLAND_M) and np.all(right[~on] == 0) and np.all(left == 0)
     left, right = ai_line.ring_clearance(road, [(*ARC, "left")])
-    assert np.all(left[on] == ai_line.RING_ISLAND_M) and np.all(right[on] == ai_line.RING_OUTER_M)
+    assert np.all(left[on] == ai_line.RING_ISLAND_M) and np.all(right == 0)
 
 
 def test_the_line_keeps_the_room_round_the_island():
@@ -35,19 +34,10 @@ def test_the_line_keeps_the_room_round_the_island():
     free_on = (free.station >= ARC[0]) & (free.station <= ARC[1])
     assert free.extra[free_on, 6].min() < ai_line.RING_ISLAND_M - 0.5  # the racing line hugged the island
     assert line.extra[on, 6].min() >= ai_line.RING_ISLAND_M - 0.05
-    # And from the outer edge: the 7 m road has room for both.
-    assert line.extra[on, 5].min() >= ai_line.RING_OUTER_M - 0.05
+    assert line.extra[on, 5].min() >= 1.0  # and still keeps its margin from the outside
     # Well before the ring the line is where it was.
     before = free.station < ARC[0] - 100
     assert np.allclose(free.offset[before], np.interp(free.station[before], line.station, line.offset), atol=0.02)
-
-
-def test_too_narrow_for_both_the_island_room_holds():
-    road = _road(RING, 0.0, half=2.4)  # 4.8 m: short of 2.05 + 2.95 m
-    line = ai_line.build(road, FRAME, end_short_m=layout.AI_END_SHORT_M, islands=[(*ARC, "right")])
-    on = (line.station >= ARC[0] + 25) & (line.station <= ARC[1] - 25)  # clear of the bounds' 20 m smoothing
-    assert line.extra[on, 6].min() >= ai_line.RING_ISLAND_M - 0.05
-    assert line.extra[on, 5].min() >= 4.8 - ai_line.RING_ISLAND_M - 0.3
 
 
 def test_no_ring_no_change():
