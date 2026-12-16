@@ -3,9 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>mapcreator: drive a real road in Assetto Corsa</title>
-  <meta name="description" content="Pick a stretch of real road on the map and get an Assetto Corsa track built from open data.">
-  <link rel="icon" href="data:,">
+  <title>Build an Assetto Corsa track from a real road: mapcreator app</title>
+  <meta name="description" content="Click a start and a finish on a map of Australia and get a drivable Assetto Corsa track of that road, built from open data. Free, with no account.">
+  <meta property="og:title" content="Build an Assetto Corsa track from a real road">
+  <meta property="og:description" content="Click a start and a finish on a map of Australia and get a drivable Assetto Corsa track of that road, built from open data.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="vendor/maplibre-gl/maplibre-gl.css">
   <link rel="stylesheet" href="style.css">
   <script src="vendor/maplibre-gl/maplibre-gl.js" defer></script>
@@ -16,14 +19,16 @@
 
   <header class="site-header">
     <h1>mapcreator</h1>
-    <p>Pick a real road and get an Assetto Corsa track built from open data. The tracks need <a href="https://acstuff.club/patch/" rel="noopener">Custom Shaders Patch</a>.</p>
+    <p>Pick a real road in Australia and get a drivable Assetto Corsa track of it, built from open data. The tracks need <a href="https://acstuff.club/patch/" rel="noopener">Custom Shaders Patch</a>.</p>
   </header>
 
   <main class="layout">
     <section class="map-wrap" aria-label="Map">
       <div id="map" class="map"></div>
       <p id="map-error" class="map-error" role="alert" hidden></p>
-      <noscript><p class="map-error">The map needs JavaScript.</p></noscript>
+      <noscript>
+        <p class="map-error">The map needs JavaScript. mapcreator turns a stretch of real Australian road into a track for Assetto Corsa on PC: click a start and a finish on the map, and it builds the road on real elevation with its verges, trees, buildings, timing gates and an AI line, ready to install with Content Manager. <a href="about.html">How it works, the data it uses and privacy</a>.</p>
+      </noscript>
     </section>
 
     <section id="panel" class="panel" aria-labelledby="panel-title" tabindex="-1">

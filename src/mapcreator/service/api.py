@@ -27,13 +27,14 @@ import time
 from collections import deque
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
+from html import escape
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.datastructures import Headers, MutableHeaders
@@ -353,6 +354,30 @@ def versioned_page(html: str, versions: dict[str, str]) -> str:
         return m.group("attr") + m.group("path") + (f"?v={v}" if v else "")
 
     return ASSET_REF.sub(tag, html)
+
+
+def canonical_page(html: str, public_url: str | None, name: str) -> str:
+    """The page with a canonical link to its public address, when the service knows it (MAPCREATOR_PUBLIC_URL).
+
+    Search engines then index one address per page, whatever host or path (/ or /index.html) they found it by."""
+    if not public_url:
+        return html
+    url = public_url.rstrip("/") + "/" + ("" if name == "index.html" else name)
+    return html.replace("</head>", f'  <link rel="canonical" href="{escape(url, quote=True)}">\n</head>', 1)
+
+
+def robots_txt(root: str) -> str:
+    """Crawlers may read everything. The API isn't blocked: a crawler that renders the map page needs /api/config."""
+    return ("User-agent: *\n"
+            "Allow: /\n"
+            "\n"
+            f"Sitemap: {root}sitemap.xml\n")
+
+
+def sitemap_xml(root: str) -> str:
+    urls = "".join(f"  <url><loc>{escape(root + path)}</loc></url>\n" for path in ("", "about.html"))
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + urls + "</urlset>\n")
 
 
 class CacheHeaders:
@@ -702,7 +727,20 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             return FileResponse(path, media_type=headers.pop("Content-Type"), headers=headers)
 
     versions = asset_versions(STATIC_DIR)
-    pages = {name: versioned_page((STATIC_DIR / name).read_text(encoding="utf-8"), versions) for name in PAGES}
+    pages = {name: canonical_page(versioned_page((STATIC_DIR / name).read_text(encoding="utf-8"), versions),
+                                  settings.public_url, name) for name in PAGES}
+
+    def site_root(request: Request) -> str:
+        return (settings.public_url or str(request.base_url)).rstrip("/") + "/"
+
+    @app.api_route("/robots.txt", methods=["GET", "HEAD"], include_in_schema=False)
+    def robots(request: Request) -> PlainTextResponse:
+        return PlainTextResponse(robots_txt(site_root(request)), headers={"Cache-Control": "no-cache"})
+
+    @app.api_route("/sitemap.xml", methods=["GET", "HEAD"], include_in_schema=False)
+    def sitemap(request: Request) -> Response:
+        return Response(sitemap_xml(site_root(request)), media_type="application/xml",
+                        headers={"Cache-Control": "no-cache"})
 
     def page(name: str):
         def serve() -> HTMLResponse:

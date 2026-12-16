@@ -157,3 +157,43 @@ def test_pages_are_never_cached_and_name_assets_by_their_contents(tmp_path):
     assert client.get("/app.js").headers["cache-control"] == "no-cache"  # unversioned: always revalidated
     assert client.get("/app.js?v=0000000000").headers["cache-control"] == "no-cache"  # an old name
     assert client.get("/api/health").headers["cache-control"] == "no-store"
+
+
+def test_pages_name_their_public_address_as_canonical_when_it_is_known(tmp_path):
+    settings = ServiceSettings(db_path=tmp_path / "jobs.sqlite3", storage_dir=tmp_path / "downloads", ip_salt="s",
+                               public_url="https://app.example.org")
+    client = TestClient(create_app(settings, router=object()))
+    for path in ("/", "/index.html"):
+        assert '<link rel="canonical" href="https://app.example.org/">' in client.get(path).text, path
+    assert '<link rel="canonical" href="https://app.example.org/about.html">' in client.get("/about.html").text
+    # Without a public address the pages carry none, rather than a guess.
+    bare = TestClient(create_app(ServiceSettings(db_path=tmp_path / "b.sqlite3", storage_dir=tmp_path / "d2",
+                                                 ip_salt="s"), router=object()))
+    assert 'rel="canonical"' not in bare.get("/").text
+
+
+def test_robots_and_sitemap_list_the_pages_at_the_public_address(tmp_path):
+    settings = ServiceSettings(db_path=tmp_path / "jobs.sqlite3", storage_dir=tmp_path / "downloads", ip_salt="s",
+                               public_url="https://app.example.org/")
+    client = TestClient(create_app(settings, router=object()))
+    robots = client.get("/robots.txt")
+    assert robots.status_code == 200 and robots.headers["content-type"].startswith("text/plain")
+    assert "Disallow" not in robots.text and "Sitemap: https://app.example.org/sitemap.xml" in robots.text
+    sitemap = client.get("/sitemap.xml")
+    assert sitemap.status_code == 200 and sitemap.headers["content-type"].startswith("application/xml")
+    import xml.etree.ElementTree as ET
+    ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+    locs = [e.text for e in ET.fromstring(sitemap.content).findall("s:url/s:loc", ns)]
+    assert locs == ["https://app.example.org/", "https://app.example.org/about.html"]
+    # Every page in the sitemap is one the app serves.
+    for loc in locs:
+        assert client.get(loc.removeprefix("https://app.example.org")).status_code == 200
+
+
+def test_pages_have_a_title_description_and_icon_for_search_results():
+    for page in (INDEX, ABOUT):
+        html = page.read_text(encoding="utf-8")
+        title = re.search(r"<title>(.*?)</title>", html).group(1)
+        desc = re.search(r'<meta name="description" content="([^"]+)">', html).group(1)
+        assert "Assetto Corsa" in title and 50 <= len(desc) <= 160, page.name
+        assert 'href="favicon.svg"' in html and (STATIC / "favicon.svg").is_file()
