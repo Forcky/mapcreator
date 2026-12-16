@@ -358,44 +358,6 @@ def exit_hints(line: AiLine) -> list[BendHint]:
             for a, b, r, short in (line.exits or []) if short]
 
 
-# Roundabouts. The route's arc of a ring is a tight S: a deflection one way into it, round the island the other way,
-# and out again, with a kerbed island on one side and, in town, a kerb and footpath on the other. In game (14 Dec,
-# New Town's 11 m ring on Pedder Street) AC's AI planned about 50 km/h round the line's 21.6 m arc, came in at 50-58
-# km/h, up to 17% over as at Lyell Highway's bends (EXIT_OVERSPEED), and in a 4-car race put a wheel up to 1 m onto
-# the island's apron and twice onto the outer kerb and footpath, though the line keeps 1.5-1.6 m from both. Where it
-# arrives slowly it keeps to its line: Lyell Highway's 15.8 m and 13.9 m hairpins at 40-45 km/h (within 1.0 m of the
-# line, no tyre off) and Brinktop Road's 6.1 m hairpin at 29-42 km/h. So through a ring the hint holds the AI to a
-# corner speed that, with its overspeed, brings it in no faster than RING_KMH.
-RING_KMH = 45.0
-
-
-def ring_hints(line: AiLine, spans) -> list[BendHint]:
-    """A hint over each roundabout's arc the route drives, `spans` as (from, to) metres from the layout's start along
-    the road (the rings' mouths, `core.roundabouts.layout_intervals`). The pace brings the AI's corner speed at the
-    line's tightest radius there, sqrt(BEND_GRIP g R), down to RING_KMH over EXIT_OVERSPEED, rounded down to 0.01,
-    never below the bend's advisory speed (as `bend_paces`); none where the AI would already be that slow. Distances
-    are metres along the line, as `bend_hints`'."""
-    s, station = np.asarray(line.length, dtype=float), np.asarray(line.station, dtype=float)
-    target = RING_KMH / 3.6 / EXIT_OVERSPEED
-    floor = math.sqrt(BEND_ADVISORY_FRICTION / BEND_GRIP)
-    out = []
-    for a, b in spans:
-        inside = (station >= a) & (station <= b)
-        if not inside.any():
-            continue
-        i = int(np.flatnonzero(inside)[np.argmin(line.extra[inside, 4])])
-        radius = float(line.extra[i, 4])
-        corner = math.sqrt(BEND_GRIP * G * radius)
-        if corner <= target:
-            continue
-        pace = max(math.floor(target / corner * 100 + 1e-9) / 100, math.ceil(floor * 100) / 100)
-        out.append(BendHint(start=float(np.interp(a, station, s)), end=float(np.interp(b, station, s)), pace=pace,
-                            at=float(s[i]), radius_m=radius, crest_radius_m=math.inf,
-                            descent=max(-float(line.extra[i, 17]), 0.0), banking=0.0, ai_kmh=corner * 3.6,
-                            road_kmh=target * 3.6))
-    return out
-
-
 def road_banking(road: RoadModel, line: AiLine) -> np.ndarray:
     """The road's banking beside each point of the line, as its rise to the left per metre (- to the right): the
     superelevation, half the difference of its two falls, so the crown doesn't count. The crown falls into a bend
@@ -580,6 +542,27 @@ class _Traced:
                                                          -np.interp(d, road.d, road.slope_right) * a))
 
 
+# Roundabouts. AC's AI cuts inside its line round a ring's island: in game on 16 Dec, on New Town's 11 m ring (Pedder
+# Street), every car that came through on its own ran 0.7-0.9 m inside the line, 6 races of 6 cars, with the hint
+# that held it to 45 km/h or without. The line kept 1.5-1.6 m from the island's edge, so those wheels came within
+# 0.1 m of the island's flush apron or 0.1 m onto it. So round the island the line keeps RING_ISLAND_M from it: the
+# car's half width, the most it cut (0.9 m), and 0.3 m to spare. (Two cars side by side were 2-3 m off the line,
+# the inner one onto the apron and the outer over the outer kerb: that's the pack, as on Lyell Highway's lap 1.)
+RING_ISLAND_M = CAR_HALF_WIDTH_M + 0.9 + 0.3
+
+
+def ring_clearance(road: RoadModel, islands) -> tuple[np.ndarray, np.ndarray]:
+    """The room to keep from the road's left and right edge at each of its stations (0 for none), for
+    `racing_line.bounds`' `clearance`: RING_ISLAND_M on the island's side over each roundabout's arc, `islands` as
+    (from, to, side) in metres from the layout's start along the road, side "left" or "right" in its driving
+    direction."""
+    clear_left, clear_right = np.zeros(len(road.d)), np.zeros(len(road.d))
+    for a, b, side in islands:
+        span = (road.d >= a) & (road.d <= b)
+        (clear_left if side == "left" else clear_right)[span] = RING_ISLAND_M
+    return clear_left, clear_right
+
+
 # The racing line keeps a margin from the edges for its speed (racing_line.edge_margin), and the speed depends
 # on the line. So the margins are first set from the centreline's speeds, the line solved, its own speeds
 # worked out and the margins set again from them, and the line solved again from where it was: up to MARGIN_ROUNDS
@@ -590,12 +573,18 @@ MARGIN_ROUNDS = 2
 MARGIN_TOL_M = 0.05
 
 
-def _racing(road: RoadModel, centre: CubicSpline, first: float, last: float) -> _Traced:
+def _racing(road: RoadModel, centre: CubicSpline, first: float, last: float, islands=()) -> _Traced:
     """The racing line, traced, with each edge margin suited to the line's own planned speed, and room from the
     outside edge where it would apex early (`exit_stretches`): solved once more with that room kept. Each such
     stretch is kept on the traced line (`exits`), marked short where the road was too narrow to give the room, for
-    a hint there (`exit_hints`)."""
+    a hint there (`exit_hints`). Round each roundabout's island (`islands`) the line keeps RING_ISLAND_M from it
+    throughout (`ring_clearance`)."""
+    rings = ring_clearance(road, islands) if islands else None
+
     def solve(margin, start=None, clearance=None):
+        if rings is not None:
+            clearance = rings if clearance is None else (np.maximum(clearance[0], rings[0]),
+                                                         np.maximum(clearance[1], rings[1]))
         return racing_line.offsets(road.d, road.e, road.n, road.heading, road.curvature, road.line_left,
                                    road.line_right, hold_until=racing_line.HOLD_START_M,
                                    hold_from=finish_distance(road.length) - racing_line.HOLD_BEFORE_FINISH_M,
@@ -635,13 +624,14 @@ def _racing(road: RoadModel, centre: CubicSpline, first: float, last: float) -> 
 
 
 def build(road: RoadModel, frame: LocalFrame, step: float = AI_POINT_SPACING_M, *,
-          end_short_m: float = END_INSET_M, racing: bool = True) -> AiLine:
+          end_short_m: float = END_INSET_M, racing: bool = True, islands=()) -> AiLine:
     """The AI line, from END_INSET_M after the layout's start to `end_short_m` before its end, with points about
-    `step` metres apart: the racing line, or with `racing=False` the centreline."""
+    `step` metres apart: the racing line, or with `racing=False` the centreline. `islands`: each roundabout's arc
+    as (from, to, side of its island), for `ring_clearance`."""
     first, last = END_INSET_M, road.length - end_short_m
     e0, n0 = float(road.e[0]), float(road.n[0])
     centre = CubicSpline(road.d, np.column_stack([road.e - e0, road.n - n0]))
-    line = _racing(road, centre, first, last) if racing else _Traced(road, centre, None, first, last)
+    line = _racing(road, centre, first, last, islands) if racing else _Traced(road, centre, None, first, last)
     arc_fine, d_fine, heading_fine, total = line.arc_fine, line.d_fine, line.heading_fine, line.total
 
     # Gas, brake and radius every PROFILE_M along the line, from its speeds...
