@@ -760,6 +760,12 @@ def buildings(index_path: str | os.PathLike, bbox: tuple[float, float, float, fl
     repaired with a zero buffer and split into their parts. Buildings mapped as multipolygon
     relations (courtyards, complexes) aren't in the index.
     """
+    return [poly for poly, _ in building_records(index_path, bbox, epsg)]
+
+
+def building_records(index_path: str | os.PathLike, bbox: tuple[float, float, float, float],
+                     epsg: int) -> list[tuple[shapely.Polygon, dict]]:
+    """As `buildings`, each footprint with its tags (`building`, `building:*`, `roof:*`, `height`, `min_height`)."""
     minx, miny, maxx, maxy = _check_bbox(bbox)
     lonlat = Transformer.from_crs(epsg, LONLAT_CRS, always_xy=True).transform_bounds(minx, miny, maxx, maxy,
                                                                                  densify_pts=21)
@@ -771,14 +777,15 @@ def buildings(index_path: str | os.PathLike, bbox: tuple[float, float, float, fl
     x, y = Transformer.from_crs(LONLAT_CRS, epsg, always_xy=True).transform(*np.concatenate(rings).T)
     xy = np.column_stack([x, y])
     area = shapely.box(minx, miny, maxx, maxy)
-    out: list[shapely.Polygon] = []
-    for ring in np.split(xy, np.cumsum([len(r) for r in rings])[:-1]):
+    out: list[tuple[shapely.Polygon, dict]] = []
+    for row, ring in zip(rows, np.split(xy, np.cumsum([len(r) for r in rings])[:-1])):
+        tags = json.loads(row[1]) if row[1] else {}
         poly = shapely.Polygon(ring)
         if not poly.is_valid:
             poly = poly.buffer(0)
         for part in (poly.geoms if poly.geom_type == "MultiPolygon" else [poly]):
             if not part.is_empty and part.intersects(area):
-                out.append(part)
+                out.append((part, tags))
     return out
 
 

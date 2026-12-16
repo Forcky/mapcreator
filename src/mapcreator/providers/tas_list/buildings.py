@@ -1,8 +1,9 @@
 """LIST 2D Building Polygons (theLIST, CC BY 3.0 AU), queried by bounding box and cached.
 
 The REST layer returns at most 2,000 features per request, so results are
-paged. Footprints only: the MEAN_HGT field is empty around C324, so heights
-are left to the scenery stage.
+paged. Footprints and their building type only: the MEAN_HGT field is empty
+statewide (checked Dec 2026 in Hobart's CBD, Sandy Bay, Launceston and
+Devonport), so heights are left to the scenery stage (`core.buildings`).
 """
 
 from __future__ import annotations
@@ -60,6 +61,12 @@ class ServiceError(RuntimeError):
 
 def footprints(bbox: tuple[float, float, float, float], settings: Settings) -> list[shapely.Polygon]:
     """Building polygons (MGA55) intersecting the box, from cache when available."""
+    return [poly for poly, _ in records(bbox, settings)]
+
+
+def records(bbox: tuple[float, float, float, float], settings: Settings) -> list[tuple[shapely.Polygon, str]]:
+    """Each building polygon (MGA55) intersecting the box with its building type (BUILD_TY, e.g. "Residential
+    Building", "Shed", "Commercial Facility"; "" where it has none), from cache when available."""
     key = hashlib.sha256(json.dumps([round(v) for v in bbox]).encode()).hexdigest()[:16]
     cache = settings.cache_dir / "tas_buildings" / f"{key}.json"
     features = cache_io.read_json(cache)
@@ -81,5 +88,6 @@ def footprints(bbox: tuple[float, float, float, float], settings: Settings) -> l
         poly = shapely.Polygon(rings[0], rings[1:]).buffer(0)
         if poly.is_empty:
             continue
-        polys.extend(poly.geoms if poly.geom_type == "MultiPolygon" else [poly])
+        kind = str((f.get("attributes") or {}).get("BUILD_TY") or "").strip()
+        polys.extend((part, kind) for part in (poly.geoms if poly.geom_type == "MultiPolygon" else [poly]))
     return polys

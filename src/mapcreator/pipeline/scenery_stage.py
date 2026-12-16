@@ -18,7 +18,8 @@ Trees are 3D models in a Custom Shaders Patch Tree FX list (`treefx/`), which
 only CSP reads; the KN5 has no trees of its own. The track stage packs the list
 and models into the track's extension folder. Tree FX has no physics, so the
 trunks a car can reach get invisible colliders here (`scenery.trunk_colliders`).
-Building walls are solid too; roofs are visual only.
+Buildings (`core.buildings`) stand on their footprints with the kind, storeys and roof their source gives or the
+block suggests; an invisible collider round each one's street storey stops cars, and the rest is visual only.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from mapcreator.config import Settings
 from mapcreator.core import mesh as base_mesh
 from mapcreator.core import junctions, power, reach, scenery, species, sprites, stubs, treefx
 from mapcreator.core import bridges as bridges_core
+from mapcreator.core import buildings as buildings_core
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
@@ -47,6 +49,7 @@ from mapcreator.pipeline import mesh_stage, profile_stage, route_stage, section_
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.esa import worldcover
 from mapcreator.providers.meta import canopy as meta_canopy
+from mapcreator.providers.base import OSM_BUILDING_HEIGHTS, OSM_BUILDINGS
 from mapcreator.regions import job_region
 
 log = logging.getLogger(__name__)
@@ -109,18 +112,24 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     # Buildings first: trees must not grow through roofs.
     footprints: list = []
+    records: list = []  # the footprints as `core.buildings.Building`s: kind, levels, height, roof shape
     buildings_note = None
     if region.buildings is not None:
         bbox = centre.buffer(scenery.BUILDING_REACH_M).bounds
         try:
-            footprints = region.buildings(bbox, settings)
+            if region.building_records is not None:
+                records = region.building_records(bbox, settings)
+            else:
+                records = [buildings_core.Building(p) for p in region.buildings(bbox, settings)]
         except Exception as e:  # noqa: BLE001 - any source failure costs the buildings, not the track
             log.warning("building footprints unavailable (%s: %s); building without them", type(e).__name__, e)
-            footprints, buildings_note = [], "unavailable"
-        footprints = scenery.select_buildings(footprints, xy, building_clear,
-                                              scenery.BUILDING_REACH_M)
+            records, buildings_note = [], "unavailable"
+        records = scenery.select_buildings(records, xy, building_clear, scenery.BUILDING_REACH_M)
+        footprints = [b.poly for b in records]
         if footprints:
             attributions.append(region.buildings_attribution)
+            if any(b.osm for b in records) and region.buildings_attribution is not OSM_BUILDINGS:
+                attributions.append(OSM_BUILDING_HEIGHTS)
     # Trees stay out of every footprint chosen, even one a side road takes out, so the trees elsewhere don't change.
     built = shapely.unary_union([b.buffer(3.0) for b in footprints]) if footprints else None
     keep_buildings = None
@@ -230,7 +239,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         keep_trees = ~on_ramp if keep_trees is None else keep_trees & ~on_ramp
         pram_cleared = before - int(keep_trees.sum())
 
-    meshes = scenery.building_meshes(footprints, dem.sample, frame, rng, keep=keep_buildings)
+    building_summary: dict = {}
+    meshes = scenery.building_meshes(records, dem.sample, frame, rng, keep=keep_buildings, summary=building_summary)
 
     out = work.stage(STAGE)
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,
@@ -316,10 +326,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     textures = {"walls": out / "walls.png"}
     sprites.weatherboard().save(textures["walls"])
     materials = {"walls": Material("walls", "walls")}
-    for colour, rgb in sprites.ROOF_COLOURS.items():
-        textures[f"roof_{colour}"] = out / f"roof_{colour}.png"
-        sprites.corrugated(rgb).save(textures[f"roof_{colour}"])
-        materials[f"roof_{colour}"] = Material(f"roof_{colour}", f"roof_{colour}")
+    for name in buildings_core.materials_used(meshes):
+        textures[name] = out / f"{name}.png"
+        buildings_core.texture(name).save(textures[name])
+        materials[name] = Material(name, name, properties=buildings_core.MATERIAL_PROPS.get(name))
     for name in sorted({m.material for m in power_meshes}):
         textures[name] = out / f"{name}.png"
         sprites.plain(sprites.POWER_COLOURS[name]).save(textures[name])
@@ -342,6 +352,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         "trunk_collider_meshes": len(colliders),
         "buildings": len(footprints) if keep_buildings is None else int(keep_buildings.sum()),
         "buildings_source": buildings_note or "ok",
+        **({"building_models": building_summary} if building_summary else {}),
         "power": power_summary,
         "meshes": len(meshes),
         "vertices": int(sum(len(m.positions) for m in meshes)),
