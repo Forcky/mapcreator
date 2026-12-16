@@ -415,6 +415,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     if cross_built is not None:
         meshes += cross_built.meshes
     meshes += ramp_built.meshes if ramp_built is not None else []
+    mesh.share_road_normals(meshes)  # no line of another tone where two road meshes meet
     if gmap is None:
         meshes += mesh.terrain_meshes(rb, TERRAIN_CORRIDOR_M, ground, frame, extra=extra)
     else:

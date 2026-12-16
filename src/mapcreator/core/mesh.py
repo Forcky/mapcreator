@@ -22,6 +22,7 @@ vertices as it shares the ribbon's.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -269,6 +270,42 @@ ROAD_PREFIXES = ("1ROAD", "1GRAVEL", "1DIRT")
 # The texture of each road material (`section.STYLES`).
 ROAD_TEXTURE = {"road": "road_marked", "road_plain": "road_plain", "gravel": "gravel_road",
                 "gravel_narrow": "gravel_road_narrow", "dirt": "dirt_road", "dirt_narrow": "dirt_road_narrow"}
+
+
+def share_road_normals(meshes: list[Mesh], within_deg: float = 30.0) -> int:
+    """The road meshes' (`ROAD_PREFIXES`) normals made one where their vertices meet, in place: the mean of each
+    vertex's normals at the same point (to the millimetre) across the meshes, where they're within `within_deg` of
+    each other (a crease kept). Each mesh's normals come from its own triangles, so where two meet (a side road's
+    throat on the road's edge across its mouth, a throat on its stub's ribbon, one chunk of the road on the next)
+    their normals differ by a few degrees on a slope, which the sun shows as a line of a different tone. The number
+    of vertices changed."""
+    roads = [m for m in meshes if m.name.startswith(ROAD_PREFIXES) and len(m.positions)]
+    if len(roads) < 2:
+        return 0
+    pos = np.vstack([m.positions for m in roads]).astype(np.float64)
+    nrm = np.vstack([m.normals for m in roads]).astype(np.float64)
+    key = np.round(pos * 1000.0).astype(np.int64)
+    _, inv, count = np.unique(key, axis=0, return_inverse=True, return_counts=True)
+    inv = inv.ravel()
+    shared = count[inv] > 1
+    if not shared.any():
+        return 0
+    total = np.zeros((len(count), 3))
+    np.add.at(total, inv[shared], nrm[shared])
+    mean = total[inv]
+    length = np.linalg.norm(mean, axis=1, keepdims=True)
+    mean = mean / np.maximum(length, 1e-12)
+    close = (nrm * mean).sum(axis=1) >= math.cos(math.radians(within_deg / 2))
+    # Every normal at a point is changed or none is, so the meshes still agree there.
+    ok = np.ones(len(count), bool)
+    np.logical_and.at(ok, inv, close | ~shared)
+    change = shared & ok[inv] & (length[:, 0] > 1e-9)
+    nrm[change] = mean[change]
+    starts = np.cumsum([0] + [len(m.positions) for m in roads])
+    for m, a, b in zip(roads, starts[:-1], starts[1:]):
+        if change[a:b].any():
+            m.normals = nrm[a:b].astype(np.float32)
+    return int(change.sum())
 
 
 SHADED_PREFIX = "TN"  # a road chunk under a tunnel's roof (`ribbon_meshes(shade=)`)
