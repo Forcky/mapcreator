@@ -307,8 +307,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             _write_text(track_dir / f"models_{lay.key}.ini", package.models_ini([kn5_name]), encoding="ascii")
 
         # Round a roundabout's island the line keeps its room from it (`ai_line.ring_clearance`).
-        line = ai_line.build(road, scene.frame, end_short_m=AI_END_SHORT_M,
-                             islands=rb_core.layout_islands(rings, c["s"], lay.reverse) if rings else ())
+        islands = rb_core.layout_islands(rings, c["s"], lay.reverse) if rings else []
+        line = ai_line.build(road, scene.frame, end_short_m=AI_END_SHORT_M, islands=islands)
         ai_line.write(layout_dir / "ai" / "fast_lane.ai", line)
         tight = ""
         bend_d, bend_r = ai_line.road_radius(road, end_short_m=AI_END_SHORT_M)  # the road's bends, as validated
@@ -336,6 +336,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # and the road is too narrow for the room the AI's slide out of the bend needs, the bend gets a hint too.
         bends = ai_line.bend_hints(ai_line.read(layout_dir / "ai" / "fast_lane.ai"), ai_line.road_banking(road, line))
         bends += ai_line.exit_hints(line)
+        bends += ai_line.ring_hints(line, islands)  # down a roundabout's arc, slower (`ai_line.ring_hints`)
         # The run-off ramp starts at the finish gate where it stands: moved out of a side road's mouth, it can be past
         # where the ramp would otherwise stop the AI (New Town reverse: gate 5.3 m on, every car stopped short of it).
         hints = ai_line.pace_hints(road.length, gates["finish"], line=line, bends=bends,
