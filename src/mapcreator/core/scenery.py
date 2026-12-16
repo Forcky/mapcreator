@@ -10,12 +10,9 @@ Trees:
 - Tree FX has no physics. So each trunk a car can reach gets an invisible collider in the KN5
   (`trunk_colliders`): an eight-sided prism the size of the drawn trunk, in `1WALL_TRUNK_*` meshes.
 
-Building walls are a physics `1WALL_*` mesh, so cars stop at houses.
-
-Buildings:
-- Near-rectangular footprints get a gable roof along their long axis;
-  everything else gets a flat roof.
-- Walls start below the lowest ground point, so no building floats on a slope.
+Buildings are drawn by `core.buildings` (kinds, heights, hipped, gabled and flat roofs, facades); an invisible
+physics `1WALL_BUILDINGS` mesh round each one's street storey stops cars at houses. Walls start below the lowest
+ground point, so no building floats on a slope.
 """
 
 from __future__ import annotations
@@ -27,9 +24,8 @@ import shapely
 from scipy.spatial import cKDTree
 
 from mapcreator import cpus
-from mapcreator.core import reach
+from mapcreator.core import buildings, reach
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
-from mapcreator.core.sprites import ROOF_COLOURS
 
 # Trees and buildings stand within the scenery reach of the centreline (`core.reach`, 600 m).
 # Made-up trees only (tree cover with no crowns, e.g. WorldCover): distance bands from the centreline,
@@ -42,8 +38,7 @@ COVER_SPACING_M = 7.0  # candidate spacing where only tree *cover* is known
 CLEAR_OF_VERGE_M = 2.0
 BUILDING_REACH_M = reach.SCENERY_M
 BUILDING_CLEAR_M = 2.0  # a building reaching within this of the road's edge is left out
-STOREY_M = 3.0
-SINK_M = 0.4
+SINK_M = buildings.SINK_M
 # Made-up trees within NEAR_M only: keeps their dense forest near the road, where the frame-rate cost is
 # (docs/known-issues.md), within a budget (`keep_trees`). Beyond NEAR_M the far band's share is its own bound: at
 # most 0.12 x 2 x 350 m x 1,000 m / (7 m x 7 m), about 1,700 trees per km, in unbroken forest both sides.
@@ -210,164 +205,23 @@ def _prisms(name: str, xy: np.ndarray, ground: np.ndarray, radius: np.ndarray, f
 
 
 # -- buildings ---------------------------------------------------------------
+# Drawn by `core.buildings`; these keep the scenery's own names for them.
 
-def select_buildings(polys: list[shapely.Polygon], centre_xy: np.ndarray, road_clear: shapely.Geometry,
-                     reach: float = BUILDING_REACH_M) -> list[shapely.Polygon]:
-    line = shapely.LineString(centre_xy)
-    shapely.prepare(road_clear)
-    out = []
-    for p in polys:
-        if p.area < 6 or p.area > 5000:
-            continue
-        if line.distance(p) > reach or road_clear.intersects(p):
-            continue
-        out.append(shapely.orient_polygons(p.simplify(0.3), exterior_cw=False))
-    return out
+def select_buildings(polys: list, centre_xy: np.ndarray, road_clear: shapely.Geometry,
+                     reach: float = BUILDING_REACH_M) -> list:
+    """The footprints to draw (`buildings.select`): polygons in, polygons out; `buildings.Building`s in, `Building`s
+    out, each with its block's coverage."""
+    records = [p if isinstance(p, buildings.Building) else buildings.Building(p) for p in polys]
+    kept = buildings.select(records, centre_xy, road_clear, reach)
+    if polys and not isinstance(polys[0], buildings.Building):
+        return [b.poly for b in kept]
+    return kept
 
 
-@dataclass
-class _Builder:
-    pos: list
-    nrm: list
-    uv: list
-    tri: list
-    count: int = 0
-
-    def quad(self, a, b, c, d, normal, uvs) -> None:
-        self.pos.extend([a, b, c, d])
-        self.nrm.extend([normal] * 4)
-        self.uv.extend(uvs)
-        i = self.count
-        self.tri.extend([[i, i + 1, i + 2], [i, i + 2, i + 3]])
-        self.count += 4
-
-    def triangle(self, a, b, c, normal, uvs) -> None:
-        self.pos.extend([a, b, c])
-        self.nrm.extend([normal] * 3)
-        self.uv.extend(uvs)
-        i = self.count
-        self.tri.append([i, i + 1, i + 2])
-        self.count += 3
-
-    def mesh(self, name: str, material: str) -> Mesh:
-        pos = np.array(self.pos, dtype=float)
-        nrm = np.array(self.nrm, dtype=float)
-        nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
-        tri = np.array(self.tri, dtype=np.int64)
-        p0, p1, p2 = pos[tri[:, 0]], pos[tri[:, 1]], pos[tri[:, 2]]
-        flip = (np.cross(p1 - p0, p2 - p0) * nrm[tri].mean(axis=1)).sum(axis=1) < 0
-        tri[flip] = tri[flip][:, [0, 2, 1]]
-        return Mesh(name, material, pos.astype(np.float32), nrm.astype(np.float32),
-                    np.array(self.uv, dtype=np.float32), tri)
-
-
-def building_meshes(polys: list[shapely.Polygon], dem_sample, frame: LocalFrame,
-                    rng: np.random.Generator, keep: np.ndarray | None = None) -> list[Mesh]:
-    """Walls and roofs for the footprints. Those `keep` marks False aren't built, but take their random draws all the
-    same, so every other building (and everything drawn from `rng` after them) is exactly as it would be."""
-    walls = _Builder([], [], [], [])
-    roofs = {c: _Builder([], [], [], []) for c in ROOF_COLOURS}
-    colours = list(ROOF_COLOURS)
-    built_walls, built_roofs = walls, roofs
-    left_out = _Builder([], [], [], [])
-
-    def ac(e, n, h):
-        return frame.to_ac(e, n, h)
-
-    def ac_dir(de, dn, dh):
-        return np.array([de, dh, -dn], dtype=float)
-
-    for k, p in enumerate(polys):
-        walls = built_walls if keep is None or keep[k] else left_out
-        roofs = built_roofs if keep is None or keep[k] else {c: left_out for c in ROOF_COLOURS}
-        ring = np.asarray(p.exterior.coords)[:-1]
-        ground = dem_sample(ring[:, 0], ring[:, 1])
-        if not np.isfinite(ground).any():
-            continue
-        base = float(np.nanmin(ground)) - SINK_M
-        storeys = 2 if p.area > 400 and rng.random() < 0.3 else 1
-        eave = float(np.nanmax(ground)) + STOREY_M * storeys
-        # Walls, outward-facing (exterior ring is counter-clockwise).
-        run = 0.0
-        for (e0, n0), (e1, n1) in zip(ring, np.roll(ring, -1, axis=0)):
-            length = float(np.hypot(e1 - e0, n1 - n0))
-            if length < 0.05:
-                continue
-            out_n = ac_dir((n1 - n0) / length, -(e1 - e0) / length, 0.0)
-            hu = (eave - base) / 3.0
-            walls.quad(ac(e0, n0, base), ac(e1, n1, base), ac(e1, n1, eave), ac(e0, n0, eave), out_n,
-                       [(run / 3.0, hu), ((run + length) / 3.0, hu), ((run + length) / 3.0, 0), (run / 3.0, 0)])
-            run += length
-        roof = roofs[colours[int(rng.integers(len(colours)))]]
-        rect = shapely.minimum_rotated_rectangle(p)
-        rc = np.asarray(rect.exterior.coords)[:4]
-        sides = np.hypot(*np.diff(np.vstack([rc, rc[:1]]), axis=0).T)
-        if p.area / max(rect.area, 1e-6) > 0.88 and min(sides) <= 14.0:
-            _gable(roof, walls, rc, sides, eave, ac, ac_dir)
-        else:
-            _flat(roof, p, eave + 0.15, ac)
-    out = []
-    if built_walls.count:
-        out.append(built_walls.mesh("1WALL_BUILDINGS", "walls"))  # solid: cars stop at houses
-    for colour, b in built_roofs.items():
-        if b.count:
-            out.append(b.mesh(f"BUILDING_ROOF_{colour.upper()}", f"roof_{colour}"))
-    return [m for m in _split(out)]
-
-
-def _gable(roof: _Builder, walls: _Builder, rc: np.ndarray, sides: np.ndarray, eave: float, ac, ac_dir) -> None:
-    # Ridge runs along the long axis; long edges are 0-1 and 2-3 after rotation.
-    if sides[0] < sides[1]:
-        rc = np.roll(rc, -1, axis=0)
-        sides = np.roll(sides, -1)
-    span = float(sides[1])
-    rise = 0.2 * span
-    a, b, c, d = rc
-    m_bc, m_da = (b + c) / 2, (d + a) / 2
-    ridge = eave + rise
-    for (p0, p1, q1, q0) in ((a, b, m_bc, m_da), (c, d, m_da, m_bc)):
-        edge = p1 - p0
-        inward = q0 - p0
-        normal_en = -inward / np.linalg.norm(inward)
-        slope = rise / max(np.linalg.norm(inward), 1e-6)
-        n = ac_dir(normal_en[0] * slope, normal_en[1] * slope, 1.0)
-        length = float(np.linalg.norm(edge))
-        depth = float(np.hypot(np.linalg.norm(inward), rise))
-        roof.quad(ac(*p0, eave), ac(*p1, eave), ac(*q1, ridge), ac(*q0, ridge), n,
-                  [(0, depth / 4), (length / 4, depth / 4), (length / 4, 0), (0, 0)])
-    centre = rc.mean(axis=0)
-    for (p0, p1, m) in ((b, c, m_bc), (d, a, m_da)):
-        edge = p1 - p0
-        out = np.array([edge[1], -edge[0]]) / max(np.linalg.norm(edge), 1e-6)
-        if np.dot(out, (p0 + p1) / 2 - centre) < 0:  # away from the building, whichever way the ring winds
-            out = -out
-        w = float(np.linalg.norm(edge)) / 3.0
-        walls.triangle(ac(*p0, eave), ac(*p1, eave), ac(*m, ridge), ac_dir(out[0], out[1], 0.0),
-                       [(0, rise / 3.0), (w, rise / 3.0), (w / 2, 0)])
-
-
-def _flat(roof: _Builder, poly: shapely.Polygon, height: float, ac) -> None:
-    # UVs from the building's own corner: map coordinates (millions of metres) lose their fraction in float32.
-    e0, n0 = np.floor(poly.bounds[:2])
-    for t in shapely.constrained_delaunay_triangles(poly).geoms:
-        c = np.asarray(t.exterior.coords)[:3]
-        roof.triangle(*(ac(e, n, height) for e, n in c), np.array([0.0, 1.0, 0.0]),
-                      [((e - e0) / 4.0, (n - n0) / 4.0) for e, n in c])
-
-
-def _split(meshes: list[Mesh]) -> list[Mesh]:
-    """Keep every mesh under the vertex limit (buildings use unshared vertices per face)."""
-    out = []
-    for m in meshes:
-        if len(m.positions) <= MAX_VERTICES:
-            out.append(m)
-            continue
-        per = (MAX_VERTICES // 3) * 3
-        tri_per = per // 3
-        for i, start in enumerate(range(0, len(m.triangles), tri_per)):
-            t = m.triangles[start:start + tri_per]
-            used = np.unique(t)
-            remap = np.full(len(m.positions), -1, dtype=np.int64)
-            remap[used] = np.arange(len(used))
-            out.append(Mesh(f"{m.name}_{i}", m.material, m.positions[used], m.normals[used], m.uvs[used], remap[t]))
-    return out
+def building_meshes(polys: list, dem_sample, frame: LocalFrame, rng: np.random.Generator,
+                    keep: np.ndarray | None = None, summary: dict | None = None) -> list[Mesh]:
+    """Walls, roofs and colliders for the footprints (`buildings.building_meshes`). Those `keep` marks False aren't
+    built, but take their random draws all the same, so every other building (and everything drawn from `rng` after
+    them) is exactly as it would be."""
+    records = [p if isinstance(p, buildings.Building) else buildings.Building(p) for p in polys]
+    return buildings.building_meshes(records, dem_sample, frame, rng, keep=keep, summary=summary)
