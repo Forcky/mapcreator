@@ -50,3 +50,26 @@ def test_layout_islands_follow_the_driving_direction():
     assert rb.layout_islands(rings, s, False) == [(330.0, 374.0, "right")]
     [(a, b, side)] = rb.layout_islands(rings, s, True)
     assert (a, b, side) == (pytest.approx(298.0), pytest.approx(342.0), "left")
+
+
+# --- A hint down a ring (`ai_line.ring_hints`) ------------------------------------------------------------------
+
+def test_a_ring_down_a_grade_gets_the_advisory_hint():
+    from test_exit_clearance import _road as road_on
+
+    down = ai_line.build(road_on(RING, -0.05), FRAME, end_short_m=layout.AI_END_SHORT_M, islands=[(*ARC, "right")])
+    [h] = ai_line.ring_hints(down, [(*ARC, "right")])
+    assert h.pace == 0.62 and h.descent == pytest.approx(0.05, abs=0.005)
+    assert h.start == pytest.approx(np.interp(ARC[0], down.station, down.length))
+    assert h.end == pytest.approx(np.interp(ARC[1], down.station, down.length))
+    # Written over the ring, eased in before it.
+    total = float(down.length[-1])
+    hints = ai_line.pace_hints(total + 41.5, total - 100.0, line=down, bends=[h])
+    assert any(p == 0.62 for *_, p in hints)
+
+
+@pytest.mark.parametrize("grade", [0.05, 0.0, -0.02])
+def test_a_ring_level_uphill_or_gently_down_gets_none(grade):
+    line = ai_line.build(_road(RING, grade), FRAME, end_short_m=layout.AI_END_SHORT_M, islands=[(*ARC, "right")])
+    assert ai_line.ring_hints(line, [(*ARC, "right")]) == []
+    assert ai_line.ring_hints(line, []) == []

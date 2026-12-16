@@ -556,6 +556,36 @@ class _Traced:
 RING_ISLAND_M = CAR_HALF_WIDTH_M + 0.9 + 0.3
 
 
+# Down a ring the AI slides off its exit. With the island's room (16 Dec, New Town), reverse, up a 5% grade over the
+# arc, was clean in 16 of 16 single-file passes; forward, down 5%, 6 of 17 came off the island at 65-73 km/h and
+# slid 0.2-0.85 m onto the outer kerb. Hints of 0.78-0.80 over the ring didn't slow the AI at all; 0.62 did (reverse,
+# on a test line: ring speeds 25-58 km/h where they'd been 55-72). So a ring whose arc runs down RING_DESCENT or more
+# on average gets a hint at the bend's advisory speed, the least a bend hint goes to (`bend_paces`): 0.62.
+RING_DESCENT = 0.03
+
+
+def ring_hints(line: AiLine, islands) -> list[BendHint]:
+    """A hint over each roundabout's arc that runs downhill, RING_DESCENT or more on average along the line:
+    `islands` as for `ring_clearance`, (from, to, side) in metres along the road from the layout's start. The pace
+    is the advisory speed's share of the AI's own corner speed on an unbanked bend, rounded down. Distances are
+    metres along the line, as `bend_hints`'."""
+    s, station = np.asarray(line.length, dtype=float), np.asarray(line.station, dtype=float)
+    pace = math.floor(math.sqrt(BEND_ADVISORY_FRICTION / BEND_GRIP) * 100) / 100
+    out = []
+    for a, b, _ in islands:
+        on = (station >= a) & (station <= b)
+        if not on.any() or -float(np.mean(line.extra[on, 17])) < RING_DESCENT:
+            continue
+        i = int(np.flatnonzero(on)[np.argmin(line.extra[on, 4])])
+        r = float(line.extra[i, 4])
+        corner = math.sqrt(BEND_GRIP * G * r)
+        out.append(BendHint(start=float(np.interp(a, station, s)), end=float(np.interp(b, station, s)), pace=pace,
+                            at=float(s[i]), radius_m=r, crest_radius_m=math.inf,
+                            descent=-float(np.mean(line.extra[on, 17])), banking=0.0, ai_kmh=corner * 3.6,
+                            road_kmh=corner * pace * 3.6))
+    return out
+
+
 def ring_clearance(road: RoadModel, islands) -> tuple[np.ndarray, np.ndarray]:
     """The room to keep from the road's left and right edge at each of its stations (0 for none), for
     `racing_line.bounds`' `clearance`: RING_ISLAND_M on the island's side over each roundabout's arc, `islands` as
