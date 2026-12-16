@@ -200,10 +200,51 @@ def test_two_one_way_arms_that_become_one_road_are_one_stub_down_the_middle_at_t
     assert outline.contains(shapely.MultiPoint([[292.0, 3.3], [308.0, 3.3]]))
 
 
+def converging_arms(gap=26.0):
+    """Two one-way arms leaving the road `gap` m apart, as Ridge Road's off Mount Dandenong Tourist Road: one
+    straight back along the road to where they join, the other curving back round to it, so a line down the middle
+    leaves the road far more skewed than either."""
+    x0, x1 = 300.0 - gap / 2, 300.0 + gap / 2
+    tail = [[268.0, 22.0], [255.0, 30.0], [230.0, 45.0], [210.0, 57.0]]
+    tags = {"oneway": "yes"}
+    a = {**junction(x0, 120.0, jid=0, tags=tags, highway="tertiary", closure="major"), "name": "Ridge Road",
+         "line": [[x0, 0.0], *tail]}
+    b = {**junction(x1, 150.0, jid=1, tags=tags, highway="tertiary", closure="major"), "name": "Ridge Road",
+         "line": [[x1, 0.0], [305.0, 6.0], [295.0, 10.0], [285.0, 13.0], [276.0, 17.0], *tail]}
+    return [a, b]
+
+
+def test_converging_arms_far_apart_are_drawn_along_the_arm_that_paves_least_not_as_a_slab_down_the_middle(
+        monkeypatch):
+    c, sec = road()
+    (st,) = stubs.plan(converging_arms(), c, sec, flat())["stubs"]
+    assert st["paired_with"] is not None
+    longest = st["width_m"] + 2 * stubs.FLARE_RADIUS_M + stubs.PAIR_MOUTH_SLACK_M
+    mouth = st["mouth"]["to_m"] - st["mouth"]["from_m"]
+    assert mouth <= longest
+    # Down the middle, as before, its mouth was twice as long and its line leaves the road at 34 degrees.
+    monkeypatch.setattr(stubs, "PAIR_SHARES", (0.5,))
+    monkeypatch.setattr(stubs, "PAIR_MOUTH_SLACK_M", 1e9)
+    (middle,) = stubs.plan(converging_arms(), c, sec, flat())["stubs"]
+    assert middle["paired_share"] == 0.5
+    assert middle["mouth"]["to_m"] - middle["mouth"]["from_m"] > max(longest, 1.8 * mouth)
+    assert abs(middle["angle_deg"]) > abs(st["angle_deg"]) + 10
+    paved = (shapely.Polygon(s["outline"]).intersection(shapely.box(0, 0, 1000, 30)).area for s in (st, middle))
+    assert next(paved) < 0.8 * next(paved)
+
+
+def test_a_pair_whose_middle_mouth_is_short_enough_stays_down_the_middle_with_full_flares():
+    c, sec = road()
+    (st,) = stubs.plan(arms(), c, sec, flat())["stubs"]
+    assert st["paired_share"] == 0.5
+    assert min(f["radius_m"] for f in st["flares"].values()) > stubs.FLARE_RADIUS_M - 0.5
+
+
 @pytest.mark.parametrize("skirt", [True, False])
-def test_the_pair_s_stub_is_built_with_the_terrain_whole_round_it_and_passes_the_checks(skirt):
-    c, sec, plan, rb, b = built(arms(), dem_h=GROUND - 0.4, skirt=skirt)
-    assert [st.get("paired_with") for st in plan] == [1]
+@pytest.mark.parametrize("pair", [arms, converging_arms])
+def test_the_pair_s_stub_is_built_with_the_terrain_whole_round_it_and_passes_the_checks(skirt, pair):
+    c, sec, plan, rb, b = built(pair(), dem_h=GROUND - 0.4, skirt=skirt)
+    assert len(plan) == 1 and plan[0].get("paired_with") is not None
     meshes = (mesh.ribbon_meshes(rb, c["s"], FRAME, skirt=skirt, cut=b.cut, edge_break=b.edge_break) + b.meshes
               + mesh.terrain_meshes(rb, 150.0, flat(GROUND - 0.4), FRAME, fold_skirt=not skirt, extra=b.footprint))
     paved = paved_area(plan)
