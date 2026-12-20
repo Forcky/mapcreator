@@ -52,6 +52,9 @@ class Region:
     canopy: Callable[[Settings], object] | None = None
     buildings: Callable[[tuple, Settings], list] | None = None
     buildings_attribution: Attribution | None = None
+    # The same footprints as `core.buildings.Building`s, with what the source says of each (kind, levels, height,
+    # roof shape), for the scenery's models; or None, where the scenery takes `buildings` as they are.
+    building_records: Callable[[tuple, Settings], list] | None = None
     # Overhead power lines (`core.power.Line`s) by bbox in the region's CRS, or None; one source per region.
     power: Callable[[tuple, Settings], list] | None = None
     power_attribution: Attribution | None = None
@@ -129,6 +132,28 @@ def _tas_buildings(bbox, settings: Settings):
     from mapcreator.providers.tas_list.buildings import footprints
 
     return footprints(bbox, settings)
+
+
+def _tas_building_records(bbox, settings: Settings):
+    """theLIST's footprints with their building types; with a local OSM index, each takes the levels, height and roof
+    shape of the OSM building over it (`core.buildings.join_osm`), never OSM's outline."""
+    from mapcreator.core import buildings as bc
+    from mapcreator.providers.tas_list.buildings import records
+
+    out = [bc.Building(poly, bc.LIST_KINDS.get(kind, "unknown")) for poly, kind in records(bbox, settings)]
+    if settings.osm_index and out:
+        from mapcreator.providers.osm import index
+
+        try:
+            bc.join_osm(out, index.building_records(settings.osm_index, bbox, TASMANIA_EPSG))
+        except Exception as e:  # noqa: BLE001 - OSM's heights are a refinement, never a reason to lose the buildings
+            import logging
+
+            logging.getLogger(__name__).warning("OSM building heights unavailable (%s: %s)", type(e).__name__, e)
+    return out
+
+
+TASMANIA_EPSG = 28355
 
 
 def _tas_power(bbox, settings: Settings):
@@ -384,6 +409,7 @@ TASMANIA = Region(
     canopy=_tas_canopy,
     buildings=_tas_buildings,
     buildings_attribution=_tas_buildings_attribution(),
+    building_records=_tas_building_records,
     power=_tas_power,
     power_attribution=_tas_power_attribution(),
     parcels=_tas_parcels,
@@ -416,6 +442,21 @@ def _osm_buildings(epsg: int) -> Callable[[tuple, Settings], list]:
         return index.buildings(settings.osm_index, bbox, epsg)
 
     return buildings
+
+
+def _osm_building_records(epsg: int) -> Callable[[tuple, Settings], list]:
+    """`_osm_buildings`' footprints as `core.buildings.Building`s, with their `building=*`, levels, height and roof
+    shape."""
+
+    def records(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.core import buildings as bc
+        from mapcreator.providers.osm import index
+
+        return [bc.from_osm_tags(poly, tags) for poly, tags in index.building_records(settings.osm_index, bbox, epsg)]
+
+    return records
 
 
 def _nvis_corridor(source: str, epsg: int, centre_xy, reach_m: float):
@@ -721,6 +762,7 @@ def australia(zone: int) -> Region:
 
     return Region(key=f"au{zone}", name="Australia", epsg=epsg, bbox=AUSTRALIA_BBOX, elevation=elevation,
                   attributions=(OSM, DEM_S), buildings=_osm_buildings(epsg), buildings_attribution=OSM_BUILDINGS,
+                  building_records=_osm_building_records(epsg),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
                   grass=_mainland_grass(epsg), height_datum="AHD (approximately; SRTM-derived)",

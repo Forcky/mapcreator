@@ -1,0 +1,224 @@
+import numpy as np
+import pytest
+import shapely
+
+from mapcreator.core import buildings as B
+from mapcreator.core import facades
+from mapcreator.core.scene import LocalFrame
+
+E0, N0 = 500_000.0, 5_250_000.0
+FRAME = LocalFrame(E0, N0, 0.0)
+FLAT = staticmethod(lambda e, n: np.full(np.shape(e), 10.0))
+
+
+def _ground(e, n):
+    return np.full(np.shape(e), 10.0)
+
+
+def _poly(coords, de=50.0, dn=50.0):
+    return shapely.orient_polygons(shapely.Polygon([(E0 + de + x, N0 + dn + y) for x, y in coords]),
+                                   exterior_cw=False)
+
+
+L_SHAPE = [(0, 0), (16, 0), (16, 8), (7, 8), (7, 15), (0, 15)]
+U_SHAPE = [(0, 0), (18, 0), (18, 12), (13, 12), (13, 5), (5, 5), (5, 12), (0, 12)]
+PENTAGON = [(0, 0), (12, -2), (15, 7), (9, 12), (2, 10)]
+
+
+def _plan_area(faces):
+    a = np.array([f[:, :2] for f in faces])
+    u, v = a[:, 1] - a[:, 0], a[:, 2] - a[:, 0]
+    return float(np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]).sum() / 2)
+
+
+@pytest.mark.parametrize("shape", [[(0, 0), (14, 0), (14, 9), (0, 9)], L_SHAPE, U_SHAPE, PENTAGON])
+def test_a_hipped_roof_covers_its_footprint_exactly_once(shape):
+    poly = _poly(shape, 0, 0)
+    faces = B.hipped_faces(poly, np.radians(25), max_rise=99)
+    assert _plan_area(faces) == pytest.approx(poly.area, rel=1e-6)
+    assert min(f[:, 2].min() for f in faces) == pytest.approx(0.0)
+
+
+def test_a_convex_hipped_roof_is_the_straight_skeletons():
+    """Over a convex footprint the roof's height is the pitch times the distance to the nearest wall's line."""
+    poly = _poly(PENTAGON, 0, 0)
+    slope = np.tan(np.radians(25))
+    faces = B.hipped_faces(poly, np.radians(25), max_rise=99)
+    ring = np.asarray(poly.exterior.coords)
+    rng = np.random.default_rng(0)
+    x0, y0, x1, y1 = poly.bounds
+    checked = 0
+    for x, y in zip(rng.uniform(x0, x1, 300), rng.uniform(y0, y1, 300)):
+        if not poly.contains(shapely.Point(x, y)):
+            continue
+        for f in faces:
+            a, b, c = f[:, :2]
+            lam = np.linalg.solve(np.array([b - a, c - a]).T, np.array([x, y]) - a)
+            if lam.min() >= -1e-9 and lam.sum() <= 1 + 1e-9:
+                h = f[0, 2] + lam[0] * (f[1, 2] - f[0, 2]) + lam[1] * (f[2, 2] - f[0, 2])
+                d = min(abs((r1 - r0)[0] * (y - r0[1]) - (r1 - r0)[1] * (x - r0[0])) / np.linalg.norm(r1 - r0)
+                        for r0, r1 in zip(ring[:-1], ring[1:]))
+                assert h == pytest.approx(d * slope, abs=1e-6)
+                checked += 1
+                break
+    assert checked > 100
+
+
+def test_a_wide_roof_is_capped():
+    faces = B.hipped_faces(_poly([(0, 0), (40, 0), (40, 30), (0, 30)], 0, 0), np.radians(25), max_rise=4.5)
+    assert max(f[:, 2].max() for f in faces) == pytest.approx(4.5)
+
+
+def test_an_l_shaped_house_gets_a_pitched_roof_not_a_lid():
+    """The bug: every footprint that wasn't a near-rectangle had a flat roof at the walls' top, unseen from the road."""
+    house = B.Building(_poly(L_SHAPE), "house")
+    for seed in range(10):
+        p = B.plan(house, np.random.default_rng(seed))
+        assert p.roof == "hip" and p.overhang > 0
+    meshes = B.building_meshes([house], _ground, FRAME, np.random.default_rng(1))
+    roof = [m for m in meshes if m.name.startswith("BUILDING_ROOF")]
+    assert roof
+    top = max(float(m.positions[:, 1].max()) for m in roof)
+    walls = [m for m in meshes if m.name.startswith("BUILDING_WALL")]
+    eave = max(float(m.positions[:, 1].max()) for m in walls)
+    assert top > eave + 1.0  # a ridge well above the eaves, seen from the street
+
+
+def test_every_building_kind_draws_and_validates():
+    shapes = [L_SHAPE, U_SHAPE, PENTAGON, [(0, 0), (12, 0), (12, 9), (0, 9)], [(0, 0), (60, 0), (60, 35), (0, 35)]]
+    bs = [B.Building(_poly(s, 30 * i, 0), kind) for i, (s, kind) in
+          enumerate((s, k) for k in B.KINDS for s in shapes)]
+    for b in bs:
+        b.coverage = 0.6
+    summary = {}
+    meshes = B.building_meshes(bs, _ground, FRAME, np.random.default_rng(2), summary=summary)
+    for m in meshes:
+        m.validate()
+        assert np.allclose(np.linalg.norm(m.normals, axis=1), 1, atol=1e-5)
+    assert sum(summary["roof"].values()) == len(bs)
+    for name in B.materials_used(meshes):
+        assert B.texture(name).size == (facades.SIZE, facades.SIZE)
+    collider = next(m for m in meshes if m.name == "1WALL_BUILDINGS")
+    assert not collider.renderable and collider.positions[:, 1].min() == pytest.approx(10.0 - B.SINK_M)
+
+
+def test_walls_and_gable_ends_face_out_of_the_house():
+    for seed in range(6):  # gables and hips both
+        house = B.Building(_poly([(0, 0), (12, 0), (12, 8), (0, 8)]), "house")
+        meshes = B.building_meshes([house], _ground, FRAME, np.random.default_rng(seed))
+        for m in (m for m in meshes if m.name.startswith(("BUILDING_WALL", "1WALL"))):
+            p, t = m.positions.astype(float), m.triangles
+            centre = np.array([56.0, 0, -54.0])
+            outward = p[t].mean(axis=1) - centre
+            outward[:, 1] = 0
+            winding = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
+            assert ((winding * outward).sum(axis=1) > 0).all(), m.name
+
+
+def test_roofs_face_up_and_soffits_down():
+    house = B.Building(_poly(L_SHAPE), "house")
+    meshes = B.building_meshes([house], _ground, FRAME, np.random.default_rng(1))
+    for m in meshes:
+        p, t = m.positions.astype(float), m.triangles
+        winding = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
+        if m.name.startswith("BUILDING_ROOF"):
+            assert (winding[:, 1] > 0).all()
+        if m.name.startswith("BUILDING_SOFFIT"):
+            assert (winding[:, 1] < 0).all()
+
+
+def test_storeys_follow_the_source_then_the_block():
+    office = B.Building(_poly([(0, 0), (30, 0), (30, 25), (0, 25)]), "commercial", levels=12)
+    p = B.plan(office, np.random.default_rng(0))
+    assert p.storeys == 12 and p.roof == "flat" and p.parapet > 0
+    assert p.eave_m == pytest.approx(B.STOREY_M["commercial"] * 12 + B.GROUND_EXTRA_M)
+    tall = B.Building(office.poly, "commercial", height=40.0)
+    assert B.plan(tall, np.random.default_rng(0)).eave_m == pytest.approx(40.0)
+    cbd = [B.plan(B.Building(office.poly, "commercial", coverage=0.6), np.random.default_rng(s)).storeys
+           for s in range(200)]
+    town = [B.plan(B.Building(office.poly, "commercial", coverage=0.1), np.random.default_rng(s)).storeys
+            for s in range(200)]
+    assert min(cbd) >= 2 and np.mean(cbd) > 2.3 and max(cbd) >= 5 and max(town) <= 2
+
+
+def test_plan_takes_the_same_draws_whatever_it_draws():
+    for kind in B.KINDS:
+        a, b = np.random.default_rng(9), np.random.default_rng(9)
+        B.plan(B.Building(_poly(U_SHAPE), kind), a)
+        b.random(B.DRAWS)
+        assert a.random() == b.random()
+
+
+def test_osm_levels_join_the_footprint_they_cover():
+    a = B.Building(_poly([(0, 0), (20, 0), (20, 20), (0, 20)]), "commercial")
+    c = B.Building(_poly([(0, 0), (20, 0), (20, 20), (0, 20)], 100, 0), "house")
+    over_a = (_poly([(0.5, 0.3), (20.4, 0.3), (20.4, 19.8), (0.5, 19.8)]), {"building": "office",
+                                                                           "building:levels": "7"})
+    beside_c = (_poly([(18, 0), (30, 0), (30, 20), (18, 20)], 100, 0), {"building": "yes", "building:levels": "5"})
+    assert B.join_osm([a, c], [over_a, beside_c]) == 1
+    assert a.levels == 7 and a.osm and a.kind == "commercial"
+    assert c.levels is None and not c.osm  # a neighbour's levels don't move across
+
+
+@pytest.mark.parametrize("tags,kind,levels,height,roof", [
+    ({"building": "house"}, "house", None, None, None),
+    ({"building": "retail", "building:levels": "3;4"}, "commercial", 3.0, None, None),
+    ({"building": "yes", "height": "42 m", "roof:shape": "hipped"}, "unknown", None, 42.0, "hip"),
+    ({"building": "warehouse", "height": "30 ft"}, "industrial", None, None, None),
+])
+def test_osm_tags(tags, kind, levels, height, roof):
+    b = B.from_osm_tags(_poly(L_SHAPE), tags)
+    assert (b.kind, b.levels, b.height, b.roof) == (kind, levels, height, roof)
+
+
+def test_select_counts_how_built_up_each_block_is():
+    centre = np.array([[E0, N0], [E0 + 1000, N0]])
+    clear = shapely.LineString(centre).buffer(5)
+    dense = [B.Building(_poly([(0, 0), (9, 0), (9, 9), (0, 9)], 300 + 10 * i, 20 + 10 * j))
+             for i in range(12) for j in range(12)]
+    sparse = [B.Building(_poly([(0, 0), (9, 0), (9, 9), (0, 9)], 700 + 40 * i, 20)) for i in range(4)]
+    kept = B.select(dense + sparse, centre, clear, 600)
+    assert len(kept) == len(dense) + len(sparse)
+    assert np.median([b.coverage for b in kept[:144]]) > B.CBD_COVERAGE
+    assert max(b.coverage for b in kept[144:]) < 0.1
+
+
+def test_meshes_are_grouped_by_cell():
+    far = [B.Building(_poly([(0, 0), (12, 0), (12, 9), (0, 9)], de, 0), "house") for de in (50, 1300)]
+    names = {m.name for m in B.building_meshes(far, _ground, FRAME, np.random.default_rng(1))}
+    cells = {n.rsplit("_", 1)[1] for n in names if n.startswith("BUILDING_WALL")}
+    assert cells == {"E0N0", "E2N0"}
+
+
+def test_a_gable_roof_covers_its_footprint():
+    """A bug found in game: the gable's slopes were joined to the ridge end for end, so each was a bow-tie and a
+    quarter of the roof was missing."""
+    for seed in range(20):
+        house = B.Building(_poly([(0, 0), (12, 0), (12, 8), (0, 8)]), "shed")  # a rectangular shed is always gabled
+        p = B.plan(house, np.random.default_rng(seed))
+        assert p.roof == "gable"
+        roof = [m for m in B.building_meshes([house], _ground, FRAME, np.random.default_rng(seed))
+                if m.name.startswith("BUILDING_ROOF")]
+        tri = np.concatenate([m.positions[m.triangles] for m in roof]).astype(float)[:, :, [0, 2]]
+        plan_area = shapely.union_all([shapely.Polygon(t) for t in tri]).area  # overlaps count once
+        assert plan_area == pytest.approx((12 + 2 * p.overhang) * 8, rel=1e-3) or plan_area == pytest.approx(
+            12 * (8 + 2 * p.overhang), rel=1e-3)
+
+
+def test_a_big_building_alone_is_not_a_cbd():
+    """A school alone among houses covers most of its own disc; its coverage counts only its neighbours."""
+    centre = np.array([[E0, N0], [E0 + 1000, N0]])
+    school = B.Building(_poly([(0, 0), (70, 0), (70, 50), (0, 50)], 300, 30), "civic")
+    houses = [B.Building(_poly([(0, 0), (12, 0), (12, 9), (0, 9)], 250 + 30 * i, 120), "house") for i in range(6)]
+    kept = B.select([school, *houses], centre, shapely.LineString(centre).buffer(5), 600)
+    assert kept[0].coverage < 0.15
+
+
+def test_only_buildings_near_the_road_get_colliders():
+    near = B.Building(_poly([(0, 0), (12, 0), (12, 9), (0, 9)], 0, 20), "house")
+    far = B.Building(_poly([(0, 0), (12, 0), (12, 9), (0, 9)], 0, 200), "house")
+    centre = np.array([[E0 - 100, N0], [E0 + 100, N0]])
+    meshes = B.building_meshes([near, far], _ground, FRAME, np.random.default_rng(1), centre_xy=centre)
+    collider = next(m for m in meshes if m.name == "1WALL_BUILDINGS")
+    north = FRAME.from_ac(collider.positions)[1]
+    assert north.max() < N0 + 40

@@ -43,6 +43,15 @@ OSM_BUILDINGS = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Levels, heights and roof shapes from the local OSM index, put on another source's footprints (theLIST's): their
+# attributes only, never their outlines (`core.buildings.join_osm`). A Produced Work, so attribution is enough.
+OSM_BUILDING_HEIGHTS = Attribution(
+    dataset="Building levels, heights and roof shapes",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 # Power lines from the local OSM index, built into towers, poles and wires. The lines used ship as power.geojson.
 OSM_POWER = Attribution(
     dataset="Power lines",
