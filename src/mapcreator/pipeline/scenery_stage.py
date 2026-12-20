@@ -240,7 +240,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         pram_cleared = before - int(keep_trees.sum())
 
     building_summary: dict = {}
-    meshes = scenery.building_meshes(records, dem.sample, frame, rng, keep=keep_buildings, summary=building_summary)
+    meshes = scenery.building_meshes(records, dem.sample, frame, rng, keep=keep_buildings, summary=building_summary,
+                                     centre_xy=xy)
 
     out = work.stage(STAGE)
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,

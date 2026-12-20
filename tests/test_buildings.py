@@ -188,3 +188,37 @@ def test_meshes_are_grouped_by_cell():
     names = {m.name for m in B.building_meshes(far, _ground, FRAME, np.random.default_rng(1))}
     cells = {n.rsplit("_", 1)[1] for n in names if n.startswith("BUILDING_WALL")}
     assert cells == {"E0N0", "E2N0"}
+
+
+def test_a_gable_roof_covers_its_footprint():
+    """A bug found in game: the gable's slopes were joined to the ridge end for end, so each was a bow-tie and a
+    quarter of the roof was missing."""
+    for seed in range(20):
+        house = B.Building(_poly([(0, 0), (12, 0), (12, 8), (0, 8)]), "shed")  # a rectangular shed is always gabled
+        p = B.plan(house, np.random.default_rng(seed))
+        assert p.roof == "gable"
+        roof = [m for m in B.building_meshes([house], _ground, FRAME, np.random.default_rng(seed))
+                if m.name.startswith("BUILDING_ROOF")]
+        tri = np.concatenate([m.positions[m.triangles] for m in roof]).astype(float)[:, :, [0, 2]]
+        plan_area = shapely.union_all([shapely.Polygon(t) for t in tri]).area  # overlaps count once
+        assert plan_area == pytest.approx((12 + 2 * p.overhang) * 8, rel=1e-3) or plan_area == pytest.approx(
+            12 * (8 + 2 * p.overhang), rel=1e-3)
+
+
+def test_a_big_building_alone_is_not_a_cbd():
+    """A school alone among houses covers most of its own disc; its coverage counts only its neighbours."""
+    centre = np.array([[E0, N0], [E0 + 1000, N0]])
+    school = B.Building(_poly([(0, 0), (70, 0), (70, 50), (0, 50)], 300, 30), "civic")
+    houses = [B.Building(_poly([(0, 0), (12, 0), (12, 9), (0, 9)], 250 + 30 * i, 120), "house") for i in range(6)]
+    kept = B.select([school, *houses], centre, shapely.LineString(centre).buffer(5), 600)
+    assert kept[0].coverage < 0.15
+
+
+def test_only_buildings_near_the_road_get_colliders():
+    near = B.Building(_poly([(0, 0), (12, 0), (12, 9), (0, 9)], 0, 20), "house")
+    far = B.Building(_poly([(0, 0), (12, 0), (12, 9), (0, 9)], 0, 200), "house")
+    centre = np.array([[E0 - 100, N0], [E0 + 100, N0]])
+    meshes = B.building_meshes([near, far], _ground, FRAME, np.random.default_rng(1), centre_xy=centre)
+    collider = next(m for m in meshes if m.name == "1WALL_BUILDINGS")
+    north = FRAME.from_ac(collider.positions)[1]
+    assert north.max() < N0 + 40

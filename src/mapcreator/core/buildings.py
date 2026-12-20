@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import shapely
+from scipy.spatial import cKDTree
 from shapely import STRtree
 
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
@@ -153,8 +154,8 @@ def select(buildings: list[Building], centre_xy: np.ndarray, road_clear: shapely
     its block's `coverage`, counted over every footprint given (those beyond the reach too)."""
     line = shapely.LineString(centre_xy)
     shapely.prepare(road_clear)
-    out = []
-    for b in buildings:
+    out, kept_from = [], []
+    for k, b in enumerate(buildings):
         p = b.poly
         if p.area < MIN_AREA_M2 or p.area > MAX_AREA_M2:
             continue
@@ -164,16 +165,20 @@ def select(buildings: list[Building], centre_xy: np.ndarray, road_clear: shapely
         if simple.is_empty or simple.geom_type != "Polygon":
             continue
         out.append(Building(simple, b.kind, b.levels, b.height, b.roof, osm=b.osm))
+        kept_from.append(k)
     if out:
         everything = [b.poly for b in buildings]
         tree = STRtree(everything)
         area = np.array([p.area for p in everything])
-        disc_area = np.pi * COVERAGE_M ** 2
-        for b in out:
+        disc_area = shapely.Point(0, 0).buffer(COVERAGE_M, quad_segs=8).area
+        for b, own in zip(out, kept_from):
+            # The building's own footprint is left out of both sides: a school or hospital alone in a suburb would
+            # otherwise cover its own disc and count as CBD.
             disc = b.poly.centroid.buffer(COVERAGE_M, quad_segs=8)
-            idx = tree.query(disc, predicate="intersects")
+            idx = [i for i in tree.query(disc, predicate="intersects") if i != own]
             inside = [area[i] if disc.contains(everything[i]) else disc.intersection(everything[i]).area for i in idx]
-            b.coverage = float(min(sum(inside) / disc_area, 1.0))
+            ground = disc_area - disc.intersection(everything[own]).area
+            b.coverage = float(min(sum(inside) / max(ground, 1.0), 1.0))
     return out
 
 
@@ -193,7 +198,7 @@ HOUSE_PITCH_DEG = (20.0, 27.0)
 SHED_PITCH_DEG = (8.0, 14.0)
 FACTORY_PITCH_DEG = 6.0
 HOUSE_WIDTH_M = 16.0  # a footprint whose inscribed width is past this isn't a house's roof
-MAX_STOREYS_GUESSED = 9
+MAX_STOREYS_GUESSED = 8
 
 # Wall looks: (material, the kinds they suit). Ground storeys of shops and offices take SHOPFRONT.
 HOUSE_WALLS = ("weatherboard", "brick_red", "brick_cream", "render")
@@ -380,6 +385,10 @@ def texture(material: str):
 
 CHUNK_M = 500.0
 COLLIDER_M = 4.0  # the collider reaches this far above the highest ground under the walls
+# Only buildings this close to the centreline get a collider: a car leaving the road reaches no further (trees' trunk
+# colliders stop 20 m past the edge), and a collider round every building out to 600 m was most of the physics mesh.
+COLLIDER_REACH_M = 60.0
+GROUND_STEP_M = 2.0
 BAY_M = {"weatherboard": 4.5, "brick_red": 4.5, "brick_cream": 4.5, "render": 4.5, "shed_zincalume": 4.0,
          "shed_green": 4.0, "shed_cream": 4.0, "tiltpanel": 6.0, "office_glass": 3.0, "office_render": 3.6,
          "office_brick": 3.6, "office_sandstone": 3.6, "shopfront": 5.0}
@@ -420,8 +429,13 @@ class _Builder:
         p0, p1, p2 = pos[tri[:, 0]], pos[tri[:, 1]], pos[tri[:, 2]]
         flip = (np.cross(p1 - p0, p2 - p0) * nrm[tri].mean(axis=1)).sum(axis=1) < 0
         tri[flip] = tri[flip][:, [0, 2, 1]]
-        return Mesh(name, material, pos.astype(np.float32), nrm.astype(np.float32),
-                    np.array(self.uv, dtype=np.float32), tri, renderable=renderable)
+        uv = np.array(self.uv, dtype=float)
+        # One vertex where faces in one plane meet (a roof face's triangles share position, normal and UV).
+        rows = np.round(np.column_stack([pos * 1000, nrm * 1000, uv * 1000])).astype(np.int64)
+        _, first, inverse = np.unique(rows, axis=0, return_index=True, return_inverse=True)
+        tri = inverse.ravel()[tri]
+        return Mesh(name, material, pos[first].astype(np.float32), nrm[first].astype(np.float32),
+                    uv[first].astype(np.float32), tri, renderable=renderable)
 
 
 class _Sink:
@@ -438,9 +452,15 @@ class _Sink:
 
 
 def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rng: np.random.Generator,
-                    keep: np.ndarray | None = None, summary: dict | None = None) -> list[Mesh]:
+                    keep: np.ndarray | None = None, summary: dict | None = None,
+                    centre_xy: np.ndarray | None = None) -> list[Mesh]:
     """Walls, roofs and colliders for the buildings. Those `keep` marks False aren't built, but take their random
-    draws all the same, so every other building (and everything drawn from `rng` after them) is as it would be."""
+    draws all the same, so every other building (and everything drawn from `rng` after them) is as it would be. Given
+    the centreline (`centre_xy`), only buildings within COLLIDER_REACH_M of it get a collider; else all do."""
+    near = None
+    if centre_xy is not None and len(buildings):
+        line = shapely.LineString(np.asarray(centre_xy)[:, :2])
+        near = shapely.distance(line, [b.poly for b in buildings]) <= COLLIDER_REACH_M
     groups: dict[tuple, _Builder] = {}
     collider = _Builder()
     sink = _Sink()
@@ -458,7 +478,10 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
         if keep is not None and not keep[k]:
             continue
         ring = np.asarray(b.poly.exterior.coords)[:-1]
-        ground = dem_sample(ring[:, 0], ring[:, 1])
+        # The ground along the walls, not only at the corners: a long wall over a hump or a dip would otherwise sink
+        # into it or stand off it.
+        along = shapely.get_coordinates(shapely.segmentize(b.poly.exterior, GROUND_STEP_M))
+        ground = dem_sample(along[:, 0], along[:, 1])
         if not np.isfinite(ground).any():
             continue
         c = b.poly.centroid
@@ -478,7 +501,8 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
         floor = float(np.nanmax(ground))
         eave = floor + p.eave_m
         _walls(ring, base, floor, eave, p, group, ac, ac_dir)
-        _collider(ring, base, min(eave, floor + COLLIDER_M), collider, ac, ac_dir)
+        if near is None or near[k]:
+            _collider(ring, base, min(eave, floor + COLLIDER_M), collider, ac, ac_dir)
         roof = group("roof", p.roof_material)
         if p.roof == "flat":
             _flat(roof, b.poly, eave, ac)
@@ -621,7 +645,7 @@ def _gable(roof, walls, soffit, poly: shapely.Polygon, eave: float, p: Plan, ac,
     oa, ob = a - across * p.overhang, b - across * p.overhang
     od, oc = d + across * p.overhang, c + across * p.overhang
     for e0, e1 in ((oa, ob), (oc, od)):
-        q0, q1 = (m_ad, m_bc) if e0 is oa else (m_bc, m_ad)
+        q0, q1 = (m_bc, m_ad) if e0 is oa else (m_ad, m_bc)  # each slope runs eave to ridge, end for end
         pts = np.array([[*e0, lo], [*e1, lo], [*q0, ridge_h], [*q1, ridge_h]])
         _roof_face(roof, pts[[0, 1, 2]], origin, ac)
         _roof_face(roof, pts[[0, 2, 3]], origin, ac)
@@ -640,7 +664,7 @@ def _gable(roof, walls, soffit, poly: shapely.Polygon, eave: float, p: Plan, ac,
         _soffit(soffit, outer, poly, lo, ac)
 
 
-RING_STEP_M = 0.2
+RING_STEP_M = 0.3
 
 
 def hipped_faces(poly: shapely.Polygon, pitch: float, max_rise: float = MAX_RISE_M) -> list[np.ndarray]:
@@ -677,7 +701,51 @@ def hipped_faces(poly: shapely.Polygon, pitch: float, max_rise: float = MAX_RISE
     faces += _band_quads(last, last_d, prev, prev_d, slope)
     faces += _cap(prev, prev_d * slope)
     del capped
-    return [f for f in faces if f is not None]
+    return _merge_planes([f for f in faces if f is not None])
+
+
+def _merge_planes(faces: list[np.ndarray]) -> list[np.ndarray]:
+    """The roof's triangles joined face by face and triangulated again: the offsets leave each face in a strip of
+    bands, four to ten times the triangles it needs. Triangles in one plane (to a centimetre) are unioned in plan and
+    the outline triangulated; each corner keeps the height it had, so neighbouring faces still meet exactly."""
+    if len(faces) < 3:
+        return faces
+    tri = np.array(faces)
+    u, v = tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]
+    n = np.cross(u, v)
+    area2 = np.linalg.norm(n, axis=1)
+    keep = area2 > 1e-9
+    tri, n, area2 = tri[keep], n[keep], area2[keep]
+    n = n / area2[:, None] * np.sign(n[:, 2:3] + 1e-12)
+    off = (n * tri[:, 0]).sum(axis=1)
+    key = np.column_stack([np.round(n * 200), np.round(off * 50)]).astype(np.int64)
+    corners = tri.reshape(-1, 3)
+    lookup = cKDTree(corners[:, :2])
+    out: list[np.ndarray] = []
+    _, group = np.unique(key, axis=0, return_inverse=True)
+    plan_polys = shapely.polygons(np.concatenate([tri[:, :, :2], tri[:, :1, :2]], axis=1))
+    for g in np.unique(group):
+        members = tri[group.ravel() == g]
+        if len(members) <= 2:
+            out.extend(members)
+            continue
+        merged = shapely.union_all(plan_polys[group.ravel() == g])
+        parts = [q for q in (merged.geoms if hasattr(merged, "geoms") else [merged]) if q.area > 1e-6]
+        new = []
+        ok = True
+        for part in parts:
+            part = part.simplify(0.002)  # the bands' corners along a hip or ridge: the line runs straight on
+            for t in shapely.constrained_delaunay_triangles(part).geoms:
+                c = np.asarray(t.exterior.coords)[:3]
+                dist, idx = lookup.query(c)
+                if dist.max() > 1e-3:
+                    ok = False
+                    break
+                new.append(np.column_stack([corners[idx, :2], corners[idx, 2]]))
+            if not ok:
+                break
+        out.extend(new if ok and len(new) < len(members) else members)
+    return out
 
 
 def _clean(g):
@@ -693,10 +761,27 @@ def _rings(g) -> list[np.ndarray]:
     out = []
     for part in (g.geoms if hasattr(g, "geoms") else [g]):
         for r in [part.exterior, *part.interiors]:
-            xy = np.asarray(r.coords)[:-1]
+            xy = _drop_straight(np.asarray(r.coords)[:-1])
             if len(xy) >= 3:
                 out.append(xy)
     return out
+
+
+def _drop_straight(xy: np.ndarray, min_edge: float = 0.01, min_turn: float = 1e-3) -> np.ndarray:
+    """The ring without repeated points and points where it runs straight on, which an offset adds and drops at
+    will: they'd read as the outline changing shape."""
+    for _ in range(3):
+        if len(xy) < 4:
+            return xy
+        prev = xy - np.roll(xy, 1, axis=0)
+        nxt = np.roll(xy, -1, axis=0) - xy
+        lp, ln = np.linalg.norm(prev, axis=1), np.linalg.norm(nxt, axis=1)
+        cross = np.abs(prev[:, 0] * nxt[:, 1] - prev[:, 1] * nxt[:, 0]) / np.maximum(lp * ln, 1e-12)
+        keep = (lp > min_edge) & (cross > min_turn)
+        if keep.all():
+            return xy
+        xy = xy[keep]
+    return xy
 
 
 def _mitres(ring: np.ndarray) -> np.ndarray:
