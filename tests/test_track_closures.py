@@ -150,4 +150,80 @@ def test_the_strip_stops_at_the_foot_of_a_cutting_s_batter():
         return np.asarray(flat_top(e, n), float) + np.clip(np.asarray(n, float) - HALF, 0.0, None)
 
     p = stub_closures.place_tracks([side(300.0, 90.0)], c, sec, FRAME, wall)
-    assert mouth_of(p) == [] and tape_of(p)
+    assert mouth_of(p) == [] and tape_of(p) == []  # nor tape: it would stand up the batter, out of sight
+    (rec,) = p.records
+    assert rec["left_out"] == "batter"
+
+
+def batter_at(foot, rise=1.0):
+    def ground(e, n):  # flat to `foot` from the edge, then 1 in 1 up the track (down, with a negative rise)
+        return np.asarray(flat_top(e, n), float) + rise * np.clip(np.asarray(n, float) - (HALF + foot), 0.0, None)
+    return ground
+
+
+def test_a_batter_beyond_the_sign_changes_nothing_but_is_recorded():
+    c, sec = road()
+    (rec,) = stub_closures.place_tracks([side(300.0, 90.0)], c, sec, FRAME, batter_at(16.0)).records
+    assert rec["batter_m"] == pytest.approx(15.0, abs=0.6)  # found a little early
+    assert (rec["elements"]["tape"]["d_m"], rec["elements"]["sign"]["d_m"]) == (closures.TAPE_M, closures.OBSTACLE_M)
+    (rec,) = stub_closures.place_tracks([side(300.0, 90.0)], c, sec, FRAME, flat_top).records
+    assert "batter_m" not in rec
+
+
+@pytest.mark.parametrize("rise", [1.0, -1.0])  # a cutting's batter, and a fill falling away from the road
+def test_the_kit_stays_at_the_foot_of_a_batter_where_it_can_be_seen(rise):
+    c, sec = road()
+    for foot in (10.0, 6.0):  # the sign pulled in to fit; then no room for it, so the tape alone
+        p = stub_closures.place_tracks([side(300.0, 90.0)], c, sec, FRAME, batter_at(foot, rise))
+        (rec,) = p.records
+        assert rec["elements"]["tape"]["d_m"] == closures.TAPE_M
+        xy = xy_of(tape_of(p))
+        assert xy[:, 1].max() <= HALF + foot + 0.05  # nothing up (or down) the batter
+        lo = min(float(np.asarray(m.positions)[:, 1].min()) for m in tape_of(p))
+        assert lo == pytest.approx(GROUND, abs=0.5)
+        if foot == 6.0:
+            assert set(rec["elements"]) == {"tape"}
+        else:
+            assert rec["elements"]["sign"]["d_m"] < closures.OBSTACLE_M
+
+
+def test_a_batter_close_to_the_road_brings_the_tape_in_but_never_within_line_clear_of_it():
+    c, sec = road()
+    p = stub_closures.place_tracks([side(300.0, 90.0)], c, sec, FRAME, batter_at(4.0))
+    (rec,) = p.records
+    assert set(rec["elements"]) == {"tape"} and rec["elements"]["tape"]["d_m"] == pytest.approx(2.0, abs=0.3)
+    xy = xy_of(tape_of(p))
+    assert xy[:, 1].min() >= HALF + stub_closures.LINE_CLEAR_M - 0.05 and xy[:, 1].max() <= HALF + 4.05
+    p = stub_closures.place_tracks([side(300.0, 90.0)], c, sec, FRAME, batter_at(3.0))
+    assert tape_of(p) == [] and p.records[0]["left_out"] == "batter"
+
+
+def test_trees_between_a_car_on_its_way_and_the_tape_are_cleared_from_either_direction():
+    c, sec = road()
+    zone = stub_closures.sight_lines([side(300.0, 90.0), side(600.0, 90.0, kind="driveway", did=1)], c, sec)
+    # A tree at the verge 10 m before the mouth, on the track's side, hides the tape from 20-50 m back; so does one
+    # 10 m past it, coming the other way.
+    assert zone.contains(shapely.Point(290.0, HALF + 2.0)) and zone.contains(shapely.Point(310.0, HALF + 2.0))
+    # Well off the road on the far side, or 60 m away, it hides nothing.
+    assert not zone.contains(shapely.Point(300.0, -HALF - 10.0)) and not zone.contains(shapely.Point(240.0, 6.0))
+    # A house's driveway has no tape to see.
+    assert not zone.intersects(shapely.box(580.0, -50.0, 620.0, 50.0))
+    assert stub_closures.sight_lines([side(600.0, 90.0, kind="driveway")], c, sec) is None
+
+
+def test_on_a_bend_the_inside_is_cleared_towards_the_tape():
+    # A left-hand bend of radius 60 m, the track off its inside: a tree inside the arc, between a car 40 m back and the
+    # track's mouth, hides the tape on a real road.
+    r, n = 60.0, 200
+    a = np.linspace(-np.pi / 2, np.pi / 2, n)
+    xy = np.column_stack([r * np.cos(a), r * np.sin(a)])
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+    c = {"s": s, "xy": xy, "heading": a + np.pi / 2, "z": np.full(n, GROUND)}
+    sec = {"half_left": np.full(n, HALF), "half_right": np.full(n, HALF)}
+    mid = float(s[n // 2])
+    track = {"id": 0, "kind": "track", "side": "left", "at_m": mid, "line": [[r, 0.0], [r - 30.0, 0.0]]}
+    zone = stub_closures.sight_lines([track], c, sec)
+    eye = np.array([r * np.cos(-0.67), r * np.sin(-0.67)])  # 40 m back along the arc
+    tape = np.array([r - HALF - closures.TAPE_M, 0.0])
+    assert zone.contains(shapely.Point(*(0.5 * (eye + tape))))
+    assert not zone.contains(shapely.Point(r + 15.0, 0.0))  # the bend's outside stays as it was
