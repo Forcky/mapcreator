@@ -222,3 +222,37 @@ def test_only_buildings_near_the_road_get_colliders():
     collider = next(m for m in meshes if m.name == "1WALL_BUILDINGS")
     north = FRAME.from_ac(collider.positions)[1]
     assert north.max() < N0 + 40
+
+
+# A footprint GEOS can't build a hipped roof on: repeated corners make the skeleton's offsets self-touch
+# ("TopologyException: side location conflict"; on 21 Dec 2026 a live build died the same way on "Unable to find a
+# convex corner").
+DEGENERATE = [(0, 2), (0, 2), (-3, 5), (-4, 1), (-1, -1), (-3, -4), (0, -6), (2, -4), (2, -4)]
+
+
+def test_a_footprint_geos_cannot_skeletonise_raises_in_hipped_faces():
+    from shapely.errors import GEOSException
+    poly = shapely.orient_polygons(shapely.Polygon(DEGENERATE), exterior_cw=False)
+    with pytest.raises(GEOSException):
+        B.hipped_faces(poly, np.radians(30), B.MAX_RISE_M)
+
+
+def test_a_hipped_roof_geos_cannot_build_falls_back_to_flat(monkeypatch):
+    from shapely.errors import GEOSException
+
+    def boom(*a, **k):
+        raise GEOSException("IllegalStateException: Unable to find a convex corner")
+
+    monkeypatch.setattr(B, "hipped_faces", boom)
+    house = B.Building(_poly(L_SHAPE), "house")
+    summary = {}
+    meshes = B.building_meshes([house], _ground, FRAME, np.random.default_rng(1), summary=summary)
+    assert summary["roof_fallback"] == 1 and summary["roof_skipped"] == 0
+    roof = [m for m in meshes if m.name.startswith("BUILDING_ROOF")]
+    assert roof
+    for m in meshes:
+        m.validate()
+    walls = [m for m in meshes if m.name.startswith("BUILDING_WALL")]
+    eave = max(float(m.positions[:, 1].max()) for m in walls)
+    assert max(float(m.positions[:, 1].max()) for m in roof) == pytest.approx(eave, abs=1e-3)  # a flat lid
+
