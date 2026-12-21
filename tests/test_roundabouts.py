@@ -575,3 +575,131 @@ def test_trees_keep_off_a_town_ring_s_footpath():
     plain = shapely.Polygon(r["outline"]).buffer(1.0)
     zone = roundabouts.zone(rings, 1.0)
     assert zone.contains(plain.buffer(kerbs.CHANNEL_M + r["kerb"]["path_m"] - 0.05))
+
+
+# -- splitter islands: a divided approach's other carriageway ---------------------------------------------------------
+
+def divided_network(radius=30.0, step_deg=15.0, gap=12.0, merge=60.0):
+    """A secondary road from the west into a ring of `radius` round (450 + radius, 0), driven clockwise, and on east
+    from its eastern node, as `ring_network`, with both of its approaches divided over their last `merge` metres: the
+    route's carriageway straight on along y = 0, the other one-way, swinging out to `gap` metres south of it and into
+    the ring 30 degrees round from the route's node (the side the island is on); a tertiary road north from the
+    ring's top node."""
+    cx = 450.0 + radius
+    wx, ex = cx - radius, cx + radius
+    nodes, ways = {}, []
+    angles = np.radians(np.arange(180.0, -180.0, -step_deg))  # clockwise, from the west node
+    ring_ids = [100 + k for k in range(len(angles))]
+    nodes |= {i: (cx + radius * np.cos(t), radius * np.sin(t)) for i, t in zip(ring_ids, angles)}
+    at = {deg: ring_ids[int(round((180.0 - deg) / step_deg)) % len(ring_ids)] for deg in (0, 90, 180, -30, 210)}
+    west = [(x, 0.0) for x in np.arange(0.0, wx - merge - 1e-6, 50.0)]
+    nodes |= {k: p for k, p in enumerate(west)}
+    east = [(ex + merge + d, 0.0) for d in np.arange(50.0, 1000.0 - ex - merge + 1e-6, 50.0)]
+    nodes |= {300 + k: p for k, p in enumerate(east)}
+    nodes[400], nodes[401] = (ex + merge, 0.0), (wx - merge, 0.0)
+    u = np.linspace(0.0, 1.0, 7)[1:-1]
+    swing = -gap * np.sin(np.pi / 2 * u)
+    nodes |= {450 + k: (ex + merge * (1 - v), y) for k, (v, y) in enumerate(zip(u, swing))}
+    nodes |= {470 + k: (wx - merge * (1 - v), y) for k, (v, y) in enumerate(zip(u, swing))}
+    one_way = {"highway": "secondary", "oneway": "yes"}
+    ways.append((1, list(range(len(west))) + [401], {"highway": "secondary"}))
+    ways.append((11, [401, at[180]], one_way))
+    ways.append((12, [at[210]] + [470 + k for k in range(len(u))][::-1] + [401], one_way))
+    ways.append((2, ring_ids + [ring_ids[0]], {"highway": "secondary", "junction": "roundabout", "oneway": "yes"}))
+    ways.append((3, [at[0], 400], one_way))
+    ways.append((31, [400] + [300 + k for k in range(len(east))], {"highway": "secondary"}))
+    ways.append((32, [400] + [450 + k for k in range(len(u))] + [at[-30]], one_way))
+    for k, y in enumerate((60.0, 120.0, 180.0)):
+        nodes[500 + k] = (cx, radius + y)
+    ways.append((4, [at[90], 500, 501, 502], {"highway": "tertiary", "name": "North Road"}))
+    els = [{"type": "node", "id": i, "lon": x, "lat": y} for i, (x, y) in nodes.items()]
+    els += [{"type": "way", "id": w, "nodes": refs, "tags": tags} for w, refs, tags in ways]
+    return graph.build({"elements": els}, IDENT)
+
+
+def divided(**kw):
+    g = divided_network(**kw)
+    xy = route_xy(g)
+    found = junctions.find(g, xy)
+    c, sec = arrays(xy)
+    return found, c, sec, roundabouts.plan(found["roundabouts"], c, sec, flat)
+
+
+def test_a_divided_approach_s_other_carriageway_is_planned_with_a_splitter_island_at_each_end():
+    found, c, sec, p = divided()
+    (r,) = p["roundabouts"]
+    assert [sk["reason"] for sk in r["exits_skipped"]] == ["splitter", "splitter"]
+    sps = {sp["end"]: sp for sp in r["splitters"]}
+    assert set(sps) == {"leaving", "joining"}
+    a, b = r["mouth"]["rows"]
+    n = len(r["rows"]["xy"])
+    for which, sp in sps.items():
+        rf, (rn, rm), (ji, jo) = sp["flare_row"], sp["road_rows"], sp["ring_rows"]
+        assert sp["width_m"] == 4.0  # one-way and untagged: one lane, not a two-way road's two
+        if which == "leaving":  # out along the road from the mouth: the flare, the nose, where it merges
+            assert rf == b and rf < rn < rm and 0 < ji < jo < n
+        else:
+            assert rf == a and rf > rn > rm and n - 1 > ji > jo > 0
+        island, paved = shapely.Polygon(sp["island"]), shapely.Polygon(sp["paved"])
+        assert island.is_valid and paved.is_valid and island.area > 50.0 and paved.area > 100.0
+        assert island.intersection(paved).area < 1e-6
+        assert island.intersection(shapely.Polygon(r["outline"])).area < 1e-6
+    assert roundabouts.island_rows(r) == (sps["joining"]["road_rows"][1], sps["leaving"]["road_rows"][1])
+    # Side roads' stubs, trees and posts keep off them.
+    assert roundabouts.avoid(p["roundabouts"]).contains(shapely.Polygon(sps["leaving"]["island"]).buffer(-0.01))
+    m = roundabouts.masks(p["roundabouts"], c["s"])
+    assert m["R"][sps["leaving"]["road_rows"][1]] and m["R"][sps["joining"]["road_rows"][1]]
+
+
+def test_carriageways_too_close_for_an_island_are_left_as_before():
+    found, c, sec, p = divided(gap=5.0)
+    (r,) = p["roundabouts"]
+    assert r["splitters"] == []
+    assert {sk["reason"] for sk in r["exits_skipped"]} == {"route_carriageway"}
+    assert all(sk["why"] in ("no_room", "ring_corner") for sk in r["exits_skipped"])
+
+
+def divided_built(town=False):
+    """`built` (or `built_town`) on the divided approaches."""
+    import test_roundabouts as here
+
+    real = here.planned
+    here.planned = lambda radius=30.0, **kw: divided()
+    try:
+        return built_town() if town else built()
+    finally:
+        here.planned = real
+
+
+def test_a_splitter_and_its_carriageway_are_built_joined_to_the_road_and_ring_with_no_hole():
+    found, c, sec, rings, plan, ring, meshes, checks = divided_built()
+    names = {m.name for m in meshes}
+    assert {"1ROAD_RB0_S", "1ROAD_RB0_SK", "1GRASS_RB0_I"} <= names
+    faults = validate.stub_failures(validate.mesh_nodes(meshes), checks)
+    assert ("ring", 0, "splitter_leaving_paved") in faults and all(v == [] for v in faults.values()), faults
+    holes = validate.ground_holes(validate.mesh_nodes(meshes), near_m=40.0)[0]
+    assert not holes.size, holes[:5]
+    # The road's verge comes out on the island side out to where each carriageway merges, and no further.
+    r = rings[0]
+    lo, hi = roundabouts.island_rows(r)
+    assert ring.cut["R"][lo:hi].all() and not ring.cut["R"][hi + 1:hi + 5].any() and not ring.cut["R"][lo - 5:lo - 1].any()
+    # The island's kerb rises 150 mm from the road's edge beside it, with no apron.
+    kerb = next(m for m in meshes if m.name == "1ROAD_RB0_SK")
+    road_edge = GROUND - section.CROWN * HALF
+    assert np.isclose(kerb.positions[:, 1].max() - road_edge, roundabouts.ISLAND_KERB_H, atol=0.02)
+
+
+def test_a_town_ring_s_kerb_runs_on_round_its_splitters_carriageways_with_no_return_or_crossing_at_them():
+    from scipy.spatial import cKDTree
+
+    from mapcreator.core import kerbs
+
+    found, c, sec, rings, plan, before, filled, kb, ring, meshes, checks = divided_built(town=True)
+    r = rings[0]
+    lo, hi = roundabouts.island_rows(r)
+    assert kb.k["R"][lo] == 1.0 and kb.k["R"][hi] == 1.0 and (kb.k["R"][lo + 1:hi] == 0).all()
+    assert ring.stats["kerb_returns"] == 0 and roundabouts.crossing_stations(rings, c["s"], c["xy"]) == []
+    ramps = [m for m in meshes if kerbs.is_ramp(m.name)]
+    others = np.vstack([m.positions for m in meshes if validate.is_ground_mesh(m.name) and not kerbs.is_ramp(m.name)])
+    assert cKDTree(others).query(np.vstack([m.positions for m in ramps]))[0].max() < 1e-3
+    assert not validate.ground_holes(validate.mesh_nodes(meshes), near_m=40.0)[0].size

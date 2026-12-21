@@ -43,7 +43,7 @@ like any other, so `core.stubs` closes it. The rest are this module's.
   entry and exit, where the road is the route's.
 - **Closed exits:** each exit off the rest of the ring is a stub leaving the ring (`stubs.plan` with the ring as the
   road), closed as a side road is (`core.stub_closures`), its level by its class. An exit that meets the route again
-  within its first 100 m is the other carriageway of a road the route arrives or leaves by: it isn't drawn. Two
+  within its first 100 m is the other carriageway of a road the route arrives or leaves by: a splitter (below). Two
   exits that become one road within 100 m (the two one-way arms of a road with a splitter island) are one stub, down
   the middle, at that road's width.
 - A ring whose ends can't be joined, whose island isn't one piece, or whose mouth would leave a timing gate nowhere
@@ -58,13 +58,27 @@ road's width as drawn: on the road's outer side along the arc, on its island sid
 Each outer flare is a kerb return from the route's kerb to the ring's, with a pram ramp on it (the crossing of the
 route's leg) and one on the road's outer kerb opposite (`crossing_stations`, planned with the route's ramps). The
 exits are kerbed as side roads leaving a kerbed stretch are, with a ramp on each return. The hidden ramp lies under
-every kerb, as on a straight road. The island's apron and kerb are as before. Splitter islands aren't drawn: an
-approach's other carriageway isn't (below), so there's no island to kerb.
+every kerb, as on a straight road. The island's apron and kerb are as before. A splitter's carriageway has the kerb
+and footpath along its outer edge, from the route's kerb to the ring's, with no pram ramp, and the route's kerb on
+the island side stops where it merges; the end's outer flare is the island's nose, so it has no kerb return.
+
+**Splitter islands** (`_splitter`): where an approach is divided (an exit off the rest of the ring meets the route
+again within 100 m: the road's other one-way carriageway, ending beyond that end's mouth), that carriageway is drawn
+from the ring's outer edge to where its outer edge meets the road's island-side edge, at its width by the road's rules
+(one lane, untagged and one-way), level across with the road's edge and blended into the ring's over SPLIT_BLEND_M.
+Its outer edge leaves the ring round a corner from SPLIT_FLARE_ROWS along the ring, with a mown verge (or a town
+ring's kerb and footpath) along it. Between it, the road and the ring is the splitter island: a raised island as the
+ring's, kerbed (ISLAND_KERB_H) but with no apron, grass inside, its nose where it narrows to SPLIT_NOSE_M. The road's
+verge on the island side comes out, and its edge line breaks, from the mouth to where the carriageway merges; the
+ring's outer verge from the end to the carriageway. One whose island would never be SPLIT_MIN_W_M wide, that crosses
+the ring or the road in the wrong order, or overlaps anything else, isn't drawn (`exits_skipped`: `route_carriageway`,
+with `why`), and the ground there is as before.
 
 **The meshes** (`build`, run by the mesh stage), from the plan alone: the ring's own ribbon (`1ROAD_RB<k>_###`,
 verge `1GRASS_RB<k>_V###L/R` on its outer side), the throats (`1ROAD_RB<k>_J`), the outer flares' verges, the
-island (`1GRASS_RB<k>_I`) and its kerb (`1ROAD_RB<k>_K`, material `kerb`), and the exits' stubs (`stubs.build` on the
-ring's ribbon). The terrain leaves room for them all, sharing their outlines.
+island (`1GRASS_RB<k>_I`) and its kerb (`1ROAD_RB<k>_K`, material `kerb`), the splitters' carriageways
+(`1ROAD_RB<k>_S`), their islands' kerbs (`1ROAD_RB<k>_SK`) and grass (in `1GRASS_RB<k>_I`), and the exits' stubs
+(`stubs.build` on the ring's ribbon). The terrain leaves room for them all, sharing their outlines.
 """
 
 from __future__ import annotations
@@ -492,16 +506,40 @@ def _plan_ring(ring: dict, m: stubs._Mainline, c, section, dem_sample, width_fac
     ring_c, ring_sec = ribbon_arrays(rec)
     exits, exit_skipped = _exit_junctions(ring, rec, ring_c)
     rec["exits"] = []
+    # The other carriageway of a road the route arrives or leaves by, and the splitter island beside it.
+    ks = np.arange(int(near.idx.min()), int(near.idx.max()) + 1)
+    left = np.array([m.edge(k, "L") for k in ks])
+    right = np.array([m.edge(k, "R") for k in ks])
+    road = shapely.union_all(shapely.make_valid(shapely.polygons(
+        np.stack([left[:-1], left[1:], right[1:], right[:-1]], axis=1))))
+    rec["splitters"] = []
+    taken = shapely.union(paved, island)
+    for sk in exit_skipped:
+        if sk["reason"] != "route_carriageway":
+            continue
+        e = ring["exits"][sk["junction"] - EXIT_ID_BASE - 100 * int(ring["id"])]
+        s_far = float(near.project(np.asarray(e["line"], float)[-1][None])[0][0])
+        which = "leaving" if s_far >= m.s[b1] else "joining" if s_far <= m.s[a2] else None
+        if which is None or any(sp["end"] == which for sp in rec["splitters"]):
+            sk["why"] = "mouth" if which is None else "taken"
+            continue
+        end = end1 if which == "leaving" else end2
+        sp, why = _splitter(e, sk["junction"], which, m, near, rows, k0, k1, end, side, island_es,
+                            (zl if island_es < 0 else zr)[k0:k1 + 1], road, taken, width_factor)
+        if sp is None:
+            sk["why"] = why
+            continue
+        sk["reason"] = "splitter"
+        rec["splitters"].append(sp)
+        taken = shapely.union_all([taken, shapely.Polygon(sp["island"]), shapely.Polygon(sp["paved"])])
     rec["exits_skipped"] = exit_skipped
     if exits:
         # They keep off the road the route drives, its verge and a little more, as a stub keeps off another part of
-        # the route (`stubs.CLEAR_M`).
-        ks = np.arange(int(near.idx.min()), int(near.idx.max()) + 1)
-        left = np.array([m.edge(k, "L") for k in ks])
-        right = np.array([m.edge(k, "R") for k in ks])
-        road = shapely.union_all(shapely.make_valid(shapely.polygons(
-            np.stack([left[:-1], left[1:], right[1:], right[:-1]], axis=1))))
+        # the route (`stubs.CLEAR_M`), and off the splitters.
         keep_off = road.buffer(mesh.VERGE_M + stubs.CLEAR_M)
+        for sp in rec["splitters"]:
+            keep_off = shapely.union_all([keep_off, shapely.Polygon(sp["island"]).buffer(stubs.CLEAR_M),
+                                          shapely.Polygon(sp["paved"]).buffer(mesh.VERGE_M + stubs.CLEAR_M)])
         planned = None
         for scale in EXIT_FLARE_SCALES:
             attempt = stubs.plan(exits, ring_c, ring_sec, dem_sample, width_factor=width_factor, layouts=(),
@@ -622,6 +660,183 @@ def _exit_junctions(ring: dict, rec: dict, ring_c: dict) -> tuple[list[dict], li
     return out, skipped
 
 
+# -- splitter islands: an approach's other carriageway ----------------------------------------------------------------
+
+SPLIT_STEP_M = 1.0  # the other carriageway's line is resampled this finely
+SPLIT_NOSE_M = 0.6  # the splitter island ends in its nose where it's narrower than this between the two carriageways
+SPLIT_MIN_W_M = 1.2  # one never wider than this isn't drawn: the two carriageways are as good as one road there
+SPLIT_MIN_AREA_M2 = 3.0
+SPLIT_FLARE_ROWS = 4  # the carriageway's outer edge leaves the ring's this many of its rows along, rounded
+SPLIT_CORNER_ROWS = 1  # and the island's corner on the ring is cut back this many rows towards the end
+SPLIT_EDGE_CLEAR_M = 0.3  # a carriageway edge's own points keep this far from the road's and the ring's edges
+SPLIT_INNER_CLEAR_M = 0.6  # its centreline's points inside it keep this far from its outline
+SPLIT_BLEND_M = 10.0  # its surface is the ring's outer edge's height at the ring, the road's edge's this far out
+
+
+def _carriageway_half(e: dict, width_factor: float) -> float:
+    """Half the other carriageway's width: as mapped, by the road's rules; one untagged and one-way is one lane (its
+    class's lane, at least `section.MIN_LANES_WIDTH_M`), as a one-way link is, not a two-way road's two."""
+    tags = {**(e.get("tags") or {}), "highway": e.get("highway")}
+    width = float(e.get("width_m") or 0.0)
+    if e.get("width_source", "class") == "class" and tags.get("oneway") in ("yes", "true", "1", "-1") \
+            and not sec.loose(e.get("surface_class")):
+        base = str(tags.get("highway") or "").removesuffix("_link")
+        width = max(sec.LANE_WIDTH.get(base, 3.0), sec.MIN_LANES_WIDTH_M)
+    return 0.5 * width * width_factor
+
+
+def _first(mask: np.ndarray, start: int) -> int | None:
+    hit = np.flatnonzero(mask[start:])
+    return int(hit[0]) + start if len(hit) else None
+
+
+def _splitter(e: dict, jid: int, which: str, m: stubs._Mainline, near: stubs._Near, rows: _Rows, k0: int, k1: int,
+              end: dict, side: str, island_es: float, ring_h: np.ndarray, road: shapely.Geometry,
+              taken: shapely.Geometry, width_factor: float) -> tuple[dict | None, str | None]:
+    """The other carriageway of the road the route leaves by (`which` "leaving") or arrives by ("joining"), drawn
+    from the ring's outer edge to where it meets the road's island-side edge, and the splitter island between it, the
+    road and the ring (module notes, "Splitter islands"). Ring rows are the record's (0 at the leaving end); road rows
+    the road's. Its surface is level across with the road's edge beside it, blended into the ring's outer edge over
+    SPLIT_BLEND_M from the ring (`ring_h`, its heights row by row). Returns its record, or why it isn't drawn."""
+    n = k1 - k0 + 1
+    away = 1 if which == "leaving" else -1  # along the road's rows, away from the ring
+    to_end = -away  # along the ring's rows, from the carriageway towards this end
+    f_out = next(f for f in end["flares"].values() if not f["island"])
+    rf = int(f_out["row"])
+    line = np.asarray(e["line"], float)
+    if len(line) < 2 or cl.cumulative(line)[-1] < 10.0:
+        return None, "short"
+    # Carried a little back into the ring, so both its edges cross the ring's outer edge.
+    d0 = line[1] - line[0]
+    d0 /= max(float(np.hypot(*d0)), 1e-9)
+    pts, _, _ = cl.resample(np.vstack([line[0] - 8.0 * d0, line]), SPLIT_STEP_M)
+    if len(pts) > 6:
+        sm = uniform_filter1d(pts, 5, axis=0, mode="nearest")
+        sm[0], sm[-1] = pts[0], pts[-1]
+        pts = sm
+    hd = np.arctan2(*np.gradient(pts, axis=0)[:, ::-1].T)
+    nrm = cl.normals(hd)
+    half = _carriageway_half(e, width_factor)
+    edges = [pts + nrm * half, pts - nrm * half]
+    g = [near.beyond(x, side) for x in edges]
+    mid = len(pts) // 2
+    inner_k = 0 if g[0][mid] < g[1][mid] else 1
+    inner, outer = edges[inner_k], edges[1 - inner_k]
+    g_in, g_out = g[inner_k], g[1 - inner_k]
+    ring_edge = rows.edge(np.arange(k0, k1 + 1), -island_es)
+    ring_line = shapely.LineString(ring_edge)
+
+    def crossing(edge):
+        """Where an edge first crosses out over the ring's outer edge: (its index along the edge, the ring row)."""
+        for i in range(len(edge) - 1):
+            hit = shapely.LineString(edge[i:i + 2]).intersection(ring_line)
+            if hit.is_empty:
+                continue
+            p = np.asarray(shapely.get_coordinates(hit))[0]
+            j = int(np.argmin(np.hypot(*(ring_edge - p).T)))
+            return i + 1, j, p
+        return None
+
+    got_in, got_out = crossing(inner), crossing(outer)
+    if got_in is None or got_out is None:
+        return None, "ring_corner"
+    i_in, j_in, _ = got_in
+    i_out, j_out, p_out = got_out
+    ji = j_in + to_end * SPLIT_CORNER_ROWS
+    jo = j_out - to_end * SPLIT_FLARE_ROWS
+    ring_end = 0 if which == "leaving" else n - 1
+    if not (0 <= ji < n and 0 <= jo < n) or (ji - ring_end) * away < 1 or (jo - ji) * away < 2 \
+            or min(jo, n - 1 - jo) < 2:
+        return None, "ring_room"
+    # The island's nose: where it narrows to SPLIT_NOSE_M; the carriageway meets the road where its outer edge does.
+    clear = shapely.Polygon(ring_edge).buffer(0)
+    out_of_ring = ~shapely.contains_xy(clear, inner[:, 0], inner[:, 1])
+    if not (g_in[i_in:] > SPLIT_MIN_W_M).any():
+        return None, "no_room"
+    i_wide = _first(g_in > SPLIT_MIN_W_M, i_in)
+    i_nose = _first(g_in < SPLIT_NOSE_M, i_wide)
+    i_merge = _first(g_out <= 0.0, max(i_out, i_wide))
+    if i_nose is None or i_merge is None or i_merge <= i_nose:
+        return None, "no_merge"
+    rn = int(round(m.row(float(near.project(inner[i_nose][None])[0][0]))))
+    rm = int(round(m.row(float(near.project(outer[i_merge][None])[0][0]))))
+    if (rn - rf) * away < 2 or (rm - rn) * away < 2 or min(rm, len(m.s) - 1 - rm) < 2:
+        return None, "road_room"
+    # The edges as drawn: exact ring and road vertices at their ends, their own points between, clear of both.
+    road_v = lambda r: m.edge(r, side)  # noqa: E731
+    ring_v = lambda j: rows.edge(k0 + j, -island_es)  # noqa: E731
+
+    def own(edge, a, b):
+        p = edge[a:b]
+        ok = (near.beyond(p, side) > SPLIT_EDGE_CLEAR_M) & (shapely.distance(ring_line, shapely.points(p))
+                                                             > SPLIT_EDGE_CLEAR_M)
+        ok &= out_of_ring[a:b] if edge is inner else ~shapely.contains_xy(clear, p[:, 0], p[:, 1])
+        return p[ok]
+
+    inner_c = np.vstack([ring_v(ji)[None], own(inner, i_in + 1, i_nose), road_v(rn)[None]])
+    # The outer edge leaves the ring round a corner from SPLIT_FLARE_ROWS along it (`stubs._fillet`).
+    i_t = min(i_out + 6, i_merge - 1)
+    arc = None
+    if i_t > i_out:
+        t1, q = ring_v(jo), outer[i_t]
+        hr = float(rows.heading[k0 + jo])
+        along_r = np.array([math.cos(hr), math.sin(hr)])
+        if along_r @ (p_out - t1) < 0:
+            along_r = -along_r
+        u = q - outer[i_out]
+        u /= max(float(np.hypot(*u)), 1e-9)
+        det = along_r[0] * -u[1] + u[0] * along_r[1]
+        if abs(det) > 1e-3:
+            # Where the ring's tangent at its row meets the carriageway's outer edge: the corner to round.
+            ab = np.linalg.solve(np.column_stack([along_r, -u]), q - t1)
+            corner = t1 + along_r * ab[0]
+            if ab[0] > 0.5 and ab[1] < 0 and ab[0] < float(np.hypot(*(q - corner))):
+                arc, _ = stubs._fillet(t1, corner, q)
+    if arc is None or not shapely.LineString(arc).is_simple:
+        arc = np.vstack([ring_v(jo)[None], outer[i_out:i_t + 1]])
+    outer_c = np.vstack([arc, own(outer, i_t + 1, i_merge), road_v(rm)[None]])
+    outer_c[0] = ring_v(jo)
+
+    def rng(a, b):
+        return range(a, b + 1) if b >= a else range(a, b - 1, -1)
+
+    f_pts = np.asarray(f_out["points"], float)[:, :2]  # from the road's edge (row rf) to the ring's (row ring_end)
+    island = np.vstack([np.array([road_v(r) for r in rng(rf, rn)]), inner_c[::-1][1:-1],
+                        np.array([ring_v(j) for j in rng(ji, ring_end)]), f_pts[::-1][1:-1]])
+    paved = np.vstack([np.array([road_v(r) for r in rng(rn, rm)]), outer_c[::-1][1:-1],
+                       np.array([ring_v(j) for j in rng(jo, ji)]), inner_c[1:-1]])
+    isl, pav = shapely.Polygon(island), shapely.Polygon(paved)
+    if not (isl.is_valid and pav.is_valid) or isl.area < SPLIT_MIN_AREA_M2 or pav.area < SPLIT_MIN_AREA_M2:
+        return None, "outline"
+    both = shapely.union(isl, pav)
+    if both.buffer(-0.05).intersects(road) or (taken is not None and both.buffer(-0.05).intersects(taken)):
+        return None, "overlaps"
+    shapely.prepare(pav)
+    inside = pts[shapely.contains_xy(pav, pts[:, 0], pts[:, 1])]
+    inside = inside[shapely.distance(pav.exterior, shapely.points(inside)) >= SPLIT_INNER_CLEAR_M] \
+        if len(inside) else inside
+
+    edge_h = m.z - m.slope[side] * m.half[side]  # the road's edge, as `stubs._Mainline.edge_h`
+    ring_tree = cKDTree(ring_edge)
+
+    def height(p):
+        dist, j = ring_tree.query(p)
+        sp = near.project(p)[0]
+        h_road = np.interp(sp, m.s, edge_h)
+        w = _smoothstep(dist / SPLIT_BLEND_M)
+        return ring_h[j] + w * (h_road - ring_h[j])
+
+    def with_h(p):
+        p = np.asarray(p, float).reshape(-1, 2)
+        return np.round(np.column_stack([p, height(p) if len(p) else np.zeros(0)]), 3).tolist()
+
+    return {"junction": jid, "way_id": e.get("way_id"), "name": e.get("name"), "end": which,
+            "width_m": round(2 * half, 2), "flare_row": rf, "road_rows": [rn, rm], "ring_rows": [ji, jo],
+            "inner": with_h(inner_c), "outer": with_h(outer_c), "centre": with_h(inside),
+            "island": np.round(island, 2).tolist(), "paved": np.round(paved, 2).tolist(),
+            "island_m2": round(float(isl.area), 1), "length_m": round(abs(float(m.s[rm] - m.s[rf])), 1)}, None
+
+
 # -- reading the plan -------------------------------------------------------------------------------------------------
 
 def exit_stubs(rings: list[dict]) -> list[dict]:
@@ -639,16 +854,44 @@ def parents(rings: list[dict]) -> dict[str, tuple[dict, dict]]:
     return {f"ring:{r['id']}": ribbon_arrays(r) for r in rings}
 
 
+def splitters(rings: list[dict]) -> list[dict]:
+    """Every ring's splitters (`_splitter`)."""
+    return [sp for r in rings for sp in r.get("splitters") or []]
+
+
+def island_rows(r: dict) -> tuple[int, int]:
+    """The road's rows on a ring's island side that aren't its own edge and verge: the mouth, and on past each
+    splitter to where its carriageway meets the road."""
+    a, b = (int(v) for v in r["mouth"]["rows"])
+    for sp in r.get("splitters") or []:
+        if sp["end"] == "leaving":
+            b = max(b, int(sp["road_rows"][1]))
+        else:
+            a = min(a, int(sp["road_rows"][1]))
+    return a, b
+
+
+def _island_span_m(r: dict, s: np.ndarray) -> tuple[float, float]:
+    a, b = island_rows(r)
+    return min(float(r["mouth"]["from_m"]), float(s[a])), max(float(r["mouth"]["to_m"]), float(s[b]))
+
+
 def centres(rings: list[dict]) -> np.ndarray:
-    """Every ring's and its exits' centreline points: other roads' skirts stop short of them (`stubs.side_caps`)."""
+    """Every ring's, its exits' and its splitters' carriageways' centreline points: other roads' skirts stop short of
+    them (`stubs.side_caps`)."""
     pts = [np.asarray(r["rows"]["xy"], float) for r in rings]
     pts += [stubs._centre(st) for st in exit_stubs(rings)]
+    pts += [np.asarray(sp["outer"], float)[:, :2] for sp in splitters(rings)]
     return np.vstack(pts) if pts else np.zeros((0, 2))
 
 
 def paved(rings: list[dict]) -> shapely.Geometry:
-    """The rings' paved outlines (their ribbons and the throats where they meet the road), as one geometry."""
-    return shapely.unary_union([shapely.Polygon(r["outline"]).buffer(0) for r in rings]) if rings else shapely.Polygon()
+    """The rings' paved outlines (their ribbons and the throats where they meet the road, and their splitters' other
+    carriageways), as one geometry."""
+    if not rings:
+        return shapely.Polygon()
+    return shapely.unary_union([shapely.Polygon(r["outline"]).buffer(0) for r in rings]
+                               + [shapely.Polygon(sp["paved"]).buffer(0) for sp in splitters(rings)])
 
 
 def avoid(rings: list[dict]) -> shapely.Geometry | None:
@@ -659,6 +902,8 @@ def avoid(rings: list[dict]) -> shapely.Geometry | None:
     parts = [shapely.Polygon(r["outline"]).buffer(0) for r in rings]
     parts += [shapely.Polygon(r["island"]["outline"]).buffer(0) for r in rings]
     parts += [shapely.Polygon(st["outline"]).buffer(mesh.VERGE_M) for st in exit_stubs(rings)]
+    parts += [shapely.Polygon(sp["island"]).buffer(0) for sp in splitters(rings)]
+    parts += [shapely.Polygon(sp["paved"]).buffer(mesh.VERGE_M) for sp in splitters(rings)]
     return shapely.unary_union(parts)
 
 
@@ -672,6 +917,8 @@ def zone(rings: list[dict], beyond_m: float) -> shapely.Geometry | None:
     parts = [shapely.Polygon(r["outline"]).buffer(beyond_m + (kerbs_core.CHANNEL_M + r["kerb"]["path_m"]
                                                               if r.get("kerb") else 0.0)) for r in rings]
     parts += [shapely.Polygon(st["outline"]).buffer(beyond_m) for st in exit_stubs(rings)]
+    parts += [shapely.Polygon(sp["paved"]).buffer(beyond_m) for sp in splitters(rings)]
+    parts += [shapely.Polygon(sp["island"]).buffer(0) for sp in splitters(rings)]
     for r in rings:
         island = shapely.Polygon(r["island"]["outline"]).buffer(0)
         parts.append(island.difference(island.buffer(-beyond_m)) if r["island"]["trees"] else island)
@@ -679,13 +926,14 @@ def zone(rings: list[dict], beyond_m: float) -> shapely.Geometry | None:
 
 
 def masks(rings: list[dict], s: np.ndarray, margin_m: float = jn.MOUTH_MARGIN_M) -> dict[str, np.ndarray]:
-    """Which centreline stations a ring takes on the road's island side, from one end's mouth to the other's, and
-    `margin_m` either side: no guard rail, guide post, curve marker or sign stands there."""
+    """Which centreline stations a ring takes on the road's island side, from one end's mouth to the other's (on past
+    its splitters), and `margin_m` either side: no guard rail, guide post, curve marker or sign stands there."""
     s = np.asarray(s, float)
     out = {"L": np.zeros(len(s), bool), "R": np.zeros(len(s), bool)}
     for r in rings:
         side = "L" if r["island_side"] == "left" else "R"
-        out[side] |= (s >= r["mouth"]["from_m"] - margin_m) & (s <= r["mouth"]["to_m"] + margin_m)
+        lo, hi = _island_span_m(r, s)
+        out[side] |= (s >= lo - margin_m) & (s <= hi + margin_m)
     return out
 
 
@@ -701,9 +949,11 @@ def cam_mask(rings: list[dict], s: np.ndarray) -> np.ndarray:
 
 def layout_intervals(rings: list[dict], s: np.ndarray, reverse: bool,
                      margin_m: float = jn.MOUTH_MARGIN_M) -> list[tuple[float, float]]:
-    """The rings' stretches of the road as (from, to) metres from a layout's start: no timing gate stands in one."""
+    """The rings' stretches of the road, their splitters' included, as (from, to) metres from a layout's start: no
+    timing gate stands in one."""
+    s = np.asarray(s, float)
     s0, total = float(s[0]), float(s[-1] - s[0])
-    spans = [(r["mouth"]["from_m"] - margin_m - s0, r["mouth"]["to_m"] + margin_m - s0) for r in rings]
+    spans = [(lo - margin_m - s0, hi + margin_m - s0) for lo, hi in (_island_span_m(r, s) for r in rings)]
     if reverse:
         spans = [(total - b, total - a) for a, b in spans]
     return sorted(spans)
@@ -749,6 +999,7 @@ def kerb_fill(rings: list[dict], kerbs: "kerbs_core.Kerbs | None", s: np.ndarray
     filled = False
     for r in rings:
         a, b = (int(v) for v in r["mouth"]["rows"])
+        ia, ib = island_rows(r)  # the island side's kerb stops where a splitter's carriageway meets the road
         island = "L" if r["island_side"] == "left" else "R"
 
         def full(x, rows):
@@ -761,9 +1012,14 @@ def kerb_fill(rings: list[dict], kerbs: "kerbs_core.Kerbs | None", s: np.ndarray
         filled = True
         for x in "LR":
             src = [i for i in (up[x], down[x]) if i is not None]
-            lo = up[x] if up[x] is not None else a
-            hi = down[x] if down[x] is not None else b
-            spans = [(lo, a), (b, hi)] if x == island else [(lo, hi)]
+            if x == island:
+                lo = min(up[x], ia) if up[x] is not None else ia
+                hi = max(down[x], ib) if down[x] is not None else ib
+                spans = [(lo, ia), (ib, hi)]
+            else:
+                lo = up[x] if up[x] is not None else a
+                hi = down[x] if down[x] is not None else b
+                spans = [(lo, hi)]
             for p, q in spans:
                 for i in range(p, q + 1):
                     j = min(src, key=lambda m: abs(m - i)) if src else None
@@ -855,7 +1111,10 @@ def crossing_stations(rings: list[dict], s: np.ndarray, xy: np.ndarray) -> list[
         if not r.get("kerb"):
             continue
         outer = "L" if r["island_side"] == "right" else "R"
+        split_ends = {sp["end"] for sp in r.get("splitters") or []}
         for end in r["ends"]:
+            if end["end"] in split_ends:  # its outer flare is a splitter island's nose, not a kerb return
+                continue
             for f in end["flares"].values():
                 if f["island"]:
                     continue
@@ -952,14 +1211,14 @@ def _band(outer: np.ndarray, outer_h: np.ndarray, parts: list[shapely.Polygon], 
     return (np.column_stack([xy, h]), uv, tri), rings, hs
 
 
-def _island(boundary: np.ndarray, heights: np.ndarray, frame: LocalFrame):
+def _island(boundary: np.ndarray, heights: np.ndarray, frame: LocalFrame, apron_m: float = ISLAND_APRON_M):
     """The island's apron (a concrete band ISLAND_APRON_M wide, flush with the road's edge and falling
     ISLAND_APRON_FALL inwards), its kerb (a band ISLAND_KERB_W wide rising ISLAND_KERB_H) and its grass inside, domed
     gently: (concrete pieces, grass pieces), each (positions, uv, triangles) in region axes, each sharing the next's
     edge exactly. The apron narrows, to none, on an island too small for it. (None, None) if there's no room inside
     the kerb."""
     poly = shapely.Polygon(boundary)
-    apron = ISLAND_APRON_M
+    apron = apron_m
     while apron > 0.1 and not _inset(poly, apron + ISLAND_KERB_W + ISLAND_POINT_CLEAR_M):
         apron /= 2
     concrete = []
@@ -1003,6 +1262,64 @@ def _island(boundary: np.ndarray, heights: np.ndarray, frame: LocalFrame):
         h = np.concatenate([top, h_lat])
         grass.append((np.column_stack([xy, h]), frame.to_ac(xy[:, 0], xy[:, 1], h)[:, [0, 2]] / 6.0, t))
     return concrete, grass
+
+
+def _rng(a: int, b: int) -> range:
+    """Rows a to b inclusive, either way."""
+    return range(a, b + 1) if b >= a else range(a, b - 1, -1)
+
+
+def _splitter_pieces(sp: dict, flare, rb: mesh.Ribbon, edge_col: int, rr: mesh.Ribbon, ring_col: int,
+                     frame: LocalFrame, material: str):
+    """A splitter's meshes from its plan (`_splitter`): its island, a kerbed, raised island as the ring's is but with
+    no apron (`_island`), and the other carriageway, plain surface triangulated over its outline and its centreline,
+    every vertex where they meet the road, the ring and the end's outer flare (`flare`, as `_throat` gives it) shared
+    exactly. Returns (kerb pieces, grass pieces, carriageway piece, its material, both outlines, (its outer edge
+    facing the terrain, heights)), or None if a piece can't be triangulated."""
+    rf, (rn, rm), (ji, jo) = int(sp["flare_row"]), sp["road_rows"], sp["ring_rows"]
+    ring_end = 0 if sp["end"] == "leaving" else rr.e.shape[0] - 1
+
+    def road(a, b):
+        k = list(_rng(int(a), int(b)))
+        return np.column_stack([rb.e[k, edge_col], rb.n[k, edge_col]]), rb.h[k, edge_col]
+
+    def ring(a, b):
+        k = list(_rng(int(a), int(b)))
+        return np.column_stack([rr.e[k, ring_col], rr.n[k, ring_col]]), rr.h[k, ring_col]
+
+    inner = np.asarray(sp["inner"], float)
+    outer = np.asarray(sp["outer"], float)
+    _, _, fxy, fh, _ = flare  # from the road's edge to the ring's
+    parts = [road(rf, rn), (inner[::-1][1:-1, :2], inner[::-1][1:-1, 2]), ring(ji, ring_end),
+             (fxy[::-1][1:-1], fh[::-1][1:-1])]
+    ixy, ih = stubs._dedupe(np.vstack([p for p, _ in parts]), np.concatenate([h for _, h in parts]))
+    parts = [road(rn, rm), (outer[::-1][1:-1, :2], outer[::-1][1:-1, 2]), ring(jo, ji),
+             (inner[1:-1, :2], inner[1:-1, 2])]
+    pxy, ph = stubs._dedupe(np.vstack([p for p, _ in parts]), np.concatenate([h for _, h in parts]))
+    for xy in (ixy, pxy):
+        if not shapely.Polygon(xy).is_valid:
+            return None
+    concrete, grass = _island(ixy, ih, frame, apron_m=0.0)
+    if concrete is None:
+        return None
+    centre = np.asarray(sp["centre"], float).reshape(-1, 3)
+    tri = stubs._triangulate(pxy, centre[:, :2])
+    if not len(tri):
+        return None
+    pts = np.vstack([pxy, centre[:, :2]]) if len(centre) else pxy
+    hts = np.concatenate([ph, centre[:, 2]])[:len(pts)]
+    u0, u1 = stubs.THROAT_U[material]
+    band = (u1 - u0) * stubs.TEXTURE_WIDTH_M[material]
+    tile = textures.GRAVEL_TILE_M if sec.is_unsealed(sec.STYLES.index(material)) else textures.ROAD_TILE_M
+    o = outer[0, :2]
+    d = outer[-1, :2] - o
+    d /= max(float(np.hypot(*d)), 1e-9)
+    along, lateral = (pts - o) @ d, (pts - o) @ np.array([-d[1], d[0]])
+    uv = np.column_stack([u0 + (u1 - u0) * stubs._tri_wave(lateral / band), along / tile])
+    face = (outer[:, :2].copy(), outer[:, 2].copy())
+    face[0][0], face[1][0] = ring(jo, jo)[0][0], ring(jo, jo)[1][0]
+    face[0][-1], face[1][-1] = road(rm, rm)[0][0], road(rm, rm)[1][0]
+    return concrete, grass, (np.column_stack([pts, hts]), uv, tri), material, [ixy, pxy], face
 
 
 def _throat(end: dict, rb: mesh.Ribbon, side: str, rr: mesh.Ribbon, row: int, cols: list[int], material: str):
@@ -1065,14 +1382,14 @@ def _throat(end: dict, rb: mesh.Ribbon, side: str, rr: mesh.Ribbon, row: int, co
 
 
 def _flare_verge(rb: mesh.Ribbon, side: str, rr: mesh.Ribbon, row: int, verge_col: int, flare,
-                 kerb: tuple[float, float, float] | None = None):
+                 kerb: tuple[float, float, float] | None = None, ramp: bool = True):
     """A mown verge along an outer flare, from the road's verge vertex at its tangent row to the ring's (`verge_col`)
     at its row, as a side road's (`stubs.build`). Returns (piece, patch ring, outer edge points, their heights, None,
     None). On a kerbed ring (`kerb`: the road's kerb weight and paved footpath at the flare's road row, and the ring's
     paved footpath) the flare is a kerb return, as a kerbed side road's is (`stubs._flare_verge`): the piece is None,
     the fifth item the kerb's columns (`kerbs.columns`) round it from the road's kerb to the ring's, the footpath
     carried round between them, and the last item its pram ramp's weight per point (`pram_ramps.return_row`, the
-    crossing of the road's leg), or None where the return is too short for one."""
+    crossing of the road's leg), or None where the return is too short for one or `ramp` is False."""
     _, mrow, fxy, fh, _ = flare
     edge_col = rb.road_cols.start if side == "L" else rb.road_cols.stop - 1
     main_verge = edge_col - 1 if side == "L" else edge_col + 1
@@ -1107,7 +1424,7 @@ def _flare_verge(rb: mesh.Ribbon, side: str, rr: mesh.Ribbon, row: int, verge_co
         paved = np.where(paved > room - 0.05, np.maximum(room, paved), paved)
         paved[0], paved[-1] = paved_main, paved_ring
         p = None
-        if k_main >= 0.99:
+        if k_main >= 0.99 and ramp:
             c = pram_ramps.return_row(pram_ramps.along(fxy))
             if c is not None:
                 p = kerbs_core.pram_weights(pram_ramps.along(fxy), [c])
@@ -1144,6 +1461,11 @@ def build(rings: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
         a, b = r["mouth"]["rows"]
         cut[side][a:b] = True
         edge_break[side][a + 1:b] = True
+        splitters = {sp["end"]: sp for sp in r.get("splitters") or []}
+        for sp in splitters.values():  # the road's verge comes out, and its edge line breaks, to where each merges
+            lo, hi = sorted((int(sp["flare_row"]), int(sp["road_rows"][1])))
+            cut[side][lo:hi] = True
+            edge_break[side][lo:hi + 1] = True
         c_ring, sec_ring = ribbon_arrays(r)
         xy, hd = c_ring["xy"], c_ring["heading"]
         rest = centres([q for q in rings if q is not r])
@@ -1163,9 +1485,18 @@ def build(rings: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
                                 pram=exit_ramps(r) or None) if ex else None)
         ring_cut = ex_built.cut if ex_built is not None else {"L": np.zeros(n_rows - 1, bool),
                                                               "R": np.zeros(n_rows - 1, bool)}
+        ring_cut = {k: np.asarray(v, bool).copy() for k, v in ring_cut.items()}
         eb = {"L": np.zeros(n_rows, bool), "R": np.zeros(n_rows, bool)}
         if ex_built is not None:
             eb[outer] |= ex_built.edge_break[outer]
+        for sp in splitters.values():  # the ring's outer verge comes out from its end to the carriageway's far edge
+            jo = int(sp["ring_rows"][1])
+            if sp["end"] == "leaving":
+                ring_cut[outer][:jo] = True
+                eb[outer][:jo + 1] = True
+            else:
+                ring_cut[outer][jo:] = True
+                eb[outer][jo:] = True
         eb[side][:] = True  # no edge line on the island's side
         style = sec_ring["style"]
         kerb_pieces = kerbs_core.Pieces.empty()
@@ -1193,7 +1524,7 @@ def build(rings: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
             patches += ex_built.footprint.patches
             edges += ex_built.footprint.edges
         # The two throats, and the verges along the outer flares.
-        roads, grass, island_flares = [], [], []
+        roads, grass, island_flares, split_flares = [], [], [], {}
         cols = list(range(rr.road_cols.start, rr.road_cols.stop))
         for end, row, looking in ((r["ends"][0], 0, cols), (r["ends"][1], n_rows - 1, cols[::-1])):
             material = sec.STYLES[int(style[row])]
@@ -1206,6 +1537,9 @@ def build(rings: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
             for fl in flares:
                 if fl[4]:
                     island_flares.append(fl)
+                    continue
+                if end["end"] in splitters:  # the splitter island's nose: no verge, no kerb return
+                    split_flares[end["end"]] = fl
                     continue
                 ret = None
                 if kb is not None:  # a kerb return, from the road's kerb to the ring's
@@ -1249,6 +1583,46 @@ def build(rings: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
         if concrete is None:
             raise ValueError(f"roundabout {r['id']}: no room for its island inside the kerb")
         meshes += mesh.soup_meshes(f"1ROAD_RB{r['id']}_K", KERB_MATERIAL, concrete, frame)
+        # The splitter islands and the carriageways beside them (`_splitter`).
+        ring_oc = rr.road_cols.start if side == "R" else rr.road_cols.stop - 1
+        split_kerb, split_roads = [], []
+        for which, sp in splitters.items():
+            got = _splitter_pieces(sp, split_flares[which], rb, edge_col, rr, ring_oc, frame,
+                                   sec.STYLES[int(style[0 if which == "leaving" else n_rows - 1])])
+            if got is None:
+                raise ValueError(f"roundabout {r['id']}: its {which} splitter isn't simple")
+            concrete_s, grass_s, paved_piece, material, outlines, face = got
+            split_kerb += concrete_s
+            island_grass += grass_s
+            split_roads.append((material, paved_piece))
+            patches += outlines
+            # Along its outer edge, from the road to the ring, a mown verge as along a flare, or on a kerbed ring a
+            # kerb and footpath joining the road's to the ring's (no pram ramp).
+            rm, jo = int(sp["road_rows"][1]), int(sp["ring_rows"][1])
+            along = (None, rm, face[0][::-1], face[1][::-1], False)
+            ret = None
+            if kb is not None:
+                ret = ((float(kerbs.k[side][rm]), float(kerbs.paved[side][rm])) if kerbs is not None
+                       else (1.0, float(kb.paved[outer][0]))) + (float(kb.paved[outer][0]),)
+            vpiece, vpatch, vout, vout_h, cols_f, p_f = _flare_verge(rb, side, rr, jo, outer_verge, along, ret,
+                                                                     ramp=False)
+            if cols_f is None:
+                grass.append((vpiece[0], frame.to_ac(*vpiece[0].T)[:, [0, 2]] / 6.0, vpiece[2]))
+            else:
+                fxy = cols_f.lip[:, :2]
+                dd = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(fxy, axis=0).T))])
+                q = np.ones(len(fxy) - 1, bool)
+                kerbs_core.add_strip(kerb_pieces, cols_f, q, dd, np.zeros(len(q), int),
+                                     np.full(len(q), bool(kb.concrete[outer][0])), None)
+            patches.append(vpatch)
+            edges.append((vout, vout_h))
+        for material in sorted({mat for mat, _ in split_roads}):
+            key = sec.mesh_key(sec.STYLES.index(material))
+            letter = "N" if material in ("road_plain", "gravel_narrow", "dirt_narrow") else ""
+            meshes += mesh.soup_meshes(f"{key}_RB{r['id']}_S{letter}", material,
+                                       [p for mat, p in split_roads if mat == material], frame)
+        if split_kerb:
+            meshes += mesh.soup_meshes(f"1ROAD_RB{r['id']}_SK", KERB_MATERIAL, split_kerb, frame)
         if kb is not None:
             meshes += kerbs_core.meshes(kerb_pieces, frame, tag=f"RB{r['id']}_")
         meshes += mesh.soup_meshes(f"1GRASS_RB{r['id']}_I", "grass", island_grass + grass, frame)
@@ -1299,6 +1673,12 @@ def checks(rings: list[dict], c, section, frame: LocalFrame) -> list:
         out.append((("ring", r["id"], "island"),
                     validate.StubCheck(shapely.Polygon(ac(r["island"]["outline"])).buffer(0), np.zeros((0, 2)),
                                        no_seams)))
+        for sp in r.get("splitters") or []:
+            for part in ("island", "paved"):
+                out.append((("ring", r["id"], f"splitter_{sp['end']}_{part}"),
+                            validate.StubCheck(shapely.Polygon(ac(sp[part])).buffer(0),
+                                               ac(np.asarray(sp["centre"], float)[:, :2]) if part == "paved"
+                                               else np.zeros((0, 2)), no_seams)))
         c_ring, sec_ring = ribbon_arrays(r)
         for st in r.get("exits") or []:
             out.append((st["junction"], validate.stub_check(st, c_ring["s"], c_ring["xy"], c_ring["heading"],
