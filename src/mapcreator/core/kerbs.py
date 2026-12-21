@@ -45,7 +45,8 @@ of the kerb. The footpath (`1FOOTWAY_*`) has ROAD's grip but its own surface KEY
 and the ribbon's outer column exactly, as the bridges' kerb strip does, so there's no seam.
 
 **The footpath** (Q7): from the kerb face to the land parcels' boundary (the road reserve's edge), where that's
-PATH_MIN_M to PATH_MAX_M behind the face, pulled in to a building standing over the boundary (unless that leaves less
+PATH_MIN_M to PATH_MAX_M behind the face (PATH_CBD_MAX_M where CBD-dense: there the buildings stand at the boundary, so
+a wider reserve is footpath, not grass, as on Melbourne's Collins Street with OSM's narrow carriageways), pulled in to a building standing over the boundary (unless that leaves less
 than PATH_MIN_M: an awning mapped as a building, or a footprint off its place); else PATH_CBD_M where
 it's CBD-dense and PATH_DEFAULT_M elsewhere. Wider than WIDE_VERGE_M outside the CBD, it's a PATH_DEFAULT_M path at the
 kerb and mown grass behind (LGAT TSD-R06's first arrangement). It starts level with the kerb's top and rises
@@ -106,6 +107,7 @@ KERB_TAPER_M = 2.0  # a kerb rises from nothing to full height over this at each
 PATH_FALL = 0.02  # rising away from the road (TSD-R11 note 3, [B] p. 27)
 PATH_MIN_M = 1.2  # TSD-R11 note 2: "Min width 1.2m"
 PATH_MAX_M = 6.0  # a reserve edge further than this behind the kerb isn't the footpath's
+PATH_CBD_MAX_M = 10.0  # where CBD-dense: Collins Street east's reserve is 5.5-7.5 m behind the kerb (in game, 21 Dec 2026)
 PATH_DEFAULT_M = 1.5  # TSD-R11: "Generally 'W' = 1.5m when footpath is adjacent to kerb"
 PATH_CBD_M = 2.4  # commercial footpaths, preferably ([B] 3.6)
 WIDE_VERGE_M = 3.0  # wider than this outside the CBD: a PATH_DEFAULT_M path and grass behind
@@ -588,10 +590,11 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
             edge = np.where(np.isfinite(bound), bound, np.nan) - face[idx]
             walled = np.where(np.isfinite(bound), np.fmin(bound, wall), np.nan) - face[idx]
             verge = np.where(walled >= PATH_MIN_M, walled, edge)
-        found = np.isfinite(verge) & (verge >= PATH_MIN_M) & (verge <= PATH_MAX_M)
+        cap = np.where(cbd[idx], PATH_CBD_MAX_M, PATH_MAX_M)
+        found = np.isfinite(verge) & (verge >= PATH_MIN_M) & (verge <= cap)
         settled, ok = _settled(verge, found)
         default = np.where(cbd[idx], PATH_CBD_M, PATH_DEFAULT_M)
-        sample = np.where(ok, np.clip(settled, PATH_MIN_M, PATH_MAX_M), default)
+        sample = np.where(ok, np.clip(settled, PATH_MIN_M, cap), default)
         sources["parcels"] += float(ok.sum()) * every * step
         sources["standard"] += float((~ok).sum()) * every * step
         width = np.full(n, PATH_DEFAULT_M)
