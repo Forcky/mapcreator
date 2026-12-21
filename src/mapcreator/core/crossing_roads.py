@@ -124,7 +124,9 @@ OFF_ROADS_M = 0.25  # and an abutment this far off any other road: off it, as th
 # the built road's few centimetres from its plan (today's abutments stand 0.3 m and more from the roads beside them)
 UNDER_ROAD_M = 40.0  # another road under a bridge over the route, which its piers keep off: this far either side of it
 MERGE_JOIN_M = 0.5  # a ramp beside a road under the route's bridge joins it where its line comes this near the road's
-MERGE_PAD_ROWS = 5  # and that road is drawn on this many metres past the ramp's mouth either end
+MERGE_CARRY_M = REACH_M  # and that road is drawn on this far past the ramp's mouth either end (its nose island and
+# its join), as any road under the bridge is drawn past the deck, where its line runs that far, so it doesn't end in
+# plain view a few metres past the nose
 MERGE_STUB_MIN_M = 20.0  # the ramp's own ribbon past its nose: at least this, or out to where it was drawn on its own
 MERGE_UNDER_DECK_M = 60.0  # within this of the route's bridge, the ramp's stub isn't held off the route's centreline
 MERGE_ID_BASE = 300000  # merges' ids, apart from the ramps' (200000 up)
@@ -439,7 +441,10 @@ def _over(group: list[dict], route: _Route, ats: list[float], dem_sample, width_
     if span is None or line is None:
         return None, [], _skip(crossing, at, "short")
     raw_len = float(cl.cumulative(np.asarray(road["line"], float))[-1])
-    if span[0] <= 0.5 or span[1] >= raw_len - 0.5:
+    # A bridge running on CLIP_M or more either side of the crossing is long, as when the road was followed no further.
+    clip = crossings_core.CLIP_M
+    lo_m, hi_m = max(float(road["at_m"]) - clip, 0.0), min(float(road["at_m"]) + clip, raw_len)
+    if span[0] <= lo_m + 0.5 or span[1] >= hi_m - 0.5:
         return None, [], _skip(crossing, at, "long_bridge")
     b0, b1 = sorted((line.to_s(span[0]), line.to_s(span[1])))
     if b1 - b0 < 2 * ROW_M:
@@ -824,8 +829,9 @@ def _merge(link_rec: dict, main_rec: dict, link: dict, main: dict, route: _Route
     # The major road's rows: as planned, and on over the whole mouth.
     lo, hi = cand.record["mouth"]["rows"]
     a0, b0 = (float(x) for x in np.asarray(main_rec["rows"]["s"], float)[[0, -1]])
-    i0 = int(max(min(int(round(a0)), lo - MERGE_PAD_ROWS), 0))
-    i1 = int(min(max(int(round(b0)), hi + MERGE_PAD_ROWS), len(line.s) - 1))
+    carry = int(round(MERGE_CARRY_M))
+    i0 = int(max(min(int(round(a0)), lo - carry), 0))
+    i1 = int(min(max(int(round(b0)), hi + carry), len(line.s) - 1))
     cand, _ = candidate(i0, i1, stub_m)
     if cand is None:
         return None

@@ -97,8 +97,10 @@ def test_a_bridge_over_the_route_is_followed_into_its_approaches_and_straight_on
     assert [w["bridge"] for w in rd["ways"]] == [False, True, False]
     bridge = rd["ways"][1]
     assert bridge["to_m"] - bridge["from_m"] == pytest.approx(50.0, abs=0.01)
-    assert rd["at_m"] == pytest.approx(150.0, abs=0.01) and rd["ends"] == ["length", "length"]
-    assert crossings.cumulative(np.asarray(rd["line"]))[-1] == pytest.approx(300.0, abs=0.01)
+    # Followed ROAD_REACH_M either side (300 m), past CLIP_M (the way's own line's), so a road a ramp merges beside
+    # can be drawn on past the ramp's mouth.
+    assert rd["at_m"] == pytest.approx(crossings.ROAD_REACH_M, abs=0.01) and rd["ends"] == ["length", "length"]
+    assert crossings.cumulative(np.asarray(rd["line"]))[-1] == pytest.approx(2 * crossings.ROAD_REACH_M, abs=0.01)
     assert c["line"] == [[450.0, -25.0], [450.0, 25.0]]  # the way's own line, as before
 
 
@@ -119,9 +121,10 @@ def test_a_crossing_road_stops_at_a_dead_end_and_at_the_route_and_goes_round_a_l
     assert crossings.cumulative(np.asarray(short["line"]))[-1] == pytest.approx(80.0, abs=0.01)
     looped = [c for c in found if c["way_id"] == 20]
     assert len(looped) == 2  # the loop crosses the route twice
-    for c in looped:  # round the loop (186 m) both ways from each crossing, 150 m each way
-        assert crossings.cumulative(np.asarray(c["road"]["line"]))[-1] == pytest.approx(300.0, abs=0.01)
-        assert c["road"]["ends"] == ["length", "length"] and {w["way_id"] for w in c["road"]["ways"]} == {20}
+    for c in looped:  # round the loop (186 m) both ways from each crossing, until it comes back on itself
+        length = crossings.cumulative(np.asarray(c["road"]["line"]))[-1]
+        assert 2 * 186.0 < length < 2 * crossings.ROAD_REACH_M
+        assert {w["way_id"] for w in c["road"]["ways"]} == {20}
 
 
 # -- the plan -----------------------------------------------------------------------------------------------------------

@@ -43,6 +43,9 @@ FORMAT_VERSION = 1
 
 CLIP_M = 150.0  # each crossing way's line is kept this far either side of the crossing, along the way
 SAME_POINT_M = 0.05  # a crossing this close to a node the two ways share is that node: a junction, not a crossing
+ROAD_REACH_M = 300.0  # the crossing road's line (`road_through`) is followed this far either side of the crossing: a
+# road under the route's bridge with a ramp merging beside it is drawn on past the ramp's mouth, which can end 150 m
+# and more from the crossing (`crossing_roads._merge`)
 # The crossing road followed past its way's ends (`road_through`): into the way that turns least, if under this.
 ROAD_TURN_MAX_DEG = 60.0
 # The crossing way's tags kept in crossings.json.
@@ -222,14 +225,15 @@ def find(net, route_xy: np.ndarray, route_seg_way: np.ndarray, *, to_lonlat=None
             if record["relation"]:
                 if at_node is None:
                     at_node = _node_ways(lines)
-                record["road"] = road_through(net, lines, at_node, wi, j, p, route_ways)
+                record["road"] = road_through(net, lines, at_node, wi, j, p, route_ways, ROAD_REACH_M)
             (found if record["relation"] else unresolved).append(record)
     found.sort(key=lambda c: (c["at_m"], c["way_id"]))
     unresolved.sort(key=lambda c: (c["at_m"], c["way_id"]))
     for c in unresolved:
         del c["relation"]
     return {"version": FORMAT_VERSION,
-            "rule": {"levels": "layer, else 1 on a bridge and -1 in a tunnel, else 0", "clip_m": CLIP_M},
+            "rule": {"levels": "layer, else 1 on a bridge and -1 in a tunnel, else 0", "clip_m": CLIP_M,
+                     "road_reach_m": ROAD_REACH_M},
             "crossings": [{"id": n, **c} for n, c in enumerate(found)],
             "unresolved": unresolved}
 

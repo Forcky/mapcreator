@@ -105,7 +105,7 @@ def test_a_ramp_beside_a_road_under_the_bridge_is_planned_as_a_slip_ramp_merging
     ss = np.asarray(main["rows"]["s"])
     assert np.diff(ss) == pytest.approx(1.0)
     lo, hi = m["mouth"]["rows"]
-    assert lo >= cr.MERGE_PAD_ROWS - 1 and hi <= len(ss) - cr.MERGE_PAD_ROWS
+    assert lo >= cr.MERGE_CARRY_M - 1 and hi <= len(ss) - 1  # its line ends 9 m past the join here
     assert main["length_m"] > 200.0
     assert cr.summary(p)["merges"] == 1
 
@@ -143,6 +143,32 @@ def test_a_merge_is_built_as_one_surface_with_its_gore_and_nose_and_no_hole_roun
     assert len(built["merges"]) == 1 and built["merges_unbuilt"] == []
     assert any("drawn merging with the road beside it" in w for w in cr.warnings(p, built))
     assert cr.zone(p, 1.0).contains(shapely.Point(-80.0, -50.0))  # trees keep off its nose
+
+
+def _carried_on(line, by=80.0):
+    """`line` run on straight `by` past either end."""
+    a = (line[0] - line[1]) / np.hypot(*(line[0] - line[1]))
+    b = (line[-1] - line[-2]) / np.hypot(*(line[-1] - line[-2]))
+    return np.vstack([line[0] + a * by, line, line[-1] + b * by])
+
+
+def test_the_road_a_ramp_merges_beside_is_drawn_on_past_its_mouth_both_ends_where_its_line_runs_on():
+    """Not ending in plain view a few metres past the nose island or the join (in game, Dec 2026: the Southern
+    Outlet ended square in the grass 10-15 m past the nose, seen from Summerleas Road's bridge)."""
+    found = crossings()
+    found[1] = under(3, _carried_on(MAIN), "trunk", ONE_LANE, 30, "Southern Outlet")
+    c, sec = route()
+    p = cr.plan(found, c, sec, flat)
+    (m,) = p["merges"]
+    main = next(r for r in p["roads"] if r.get("merges"))
+    ss = np.asarray(main["rows"]["s"])
+    lo, hi = m["mouth"]["rows"]
+    assert lo >= cr.MERGE_CARRY_M - 1 and len(ss) - 1 - hi >= cr.MERGE_CARRY_M - 1
+    rb, taken = ground(c, sec)
+    b = cr.build(p, taken, FRAME, flat, skirt=True, others_xy=c["xy"])
+    assert b.merged == [cr.MERGE_ID_BASE] and b.unmerged == {}
+    (piece,) = [x for x in b.pieces if x["road"] == main["id"]]
+    assert piece["length_m"] == pytest.approx(main["length_m"], abs=1.0)  # drawn whole, past both ends
 
 
 def test_a_merge_the_road_beside_it_isn_t_drawn_whole_for_is_drawn_as_before():
