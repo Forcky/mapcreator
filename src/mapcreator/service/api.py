@@ -47,6 +47,7 @@ from mapcreator.regions import REGIONS
 from mapcreator.service.db import JobStore, route_hash
 from mapcreator.service.routing import (DevRouter, GraphHopperRouter, OutOfArea, RoutePreview, Router,
                                         RouterUnavailable, RoutingError, check_region)
+from mapcreator.service.routing import guide as routing_guide
 from mapcreator.service.settings import ServiceSettings
 from mapcreator.service.storage import LocalStorage, Storage, check_key, download_headers, storage_for
 from mapcreator.service.turnstile import MAX_TOKEN_LENGTH, CloudflareTurnstile, Verifier
@@ -564,6 +565,19 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             "turnstile_site_key": settings.turnstile_site_key if turnstile is not None else None,
         }
 
+    def guide_for(job: Job) -> list | None:
+        """The preview's path for `job` (`routing.guide`), refusing as the page does a route no build accepts. Without
+        an answer from the router, none: the build routes through the points alone, as it always has."""
+        try:
+            preview = router.preview(job.waypoints)
+        except (RoutingError, OutOfArea) as e:
+            log.info("job not guided: the router gave no route (%s)", type(e).__name__)
+            return None
+        for kind in ("too_short", "turns_back"):
+            if kind in preview:
+                raise HTTPException(422, preview[kind]["message"])
+        return routing_guide(preview, job.waypoints)
+
     @app.post("/api/jobs", status_code=201)
     def submit_job(body: JobRequest, request: Request, response: Response) -> dict:
         maybe_prune()
@@ -576,9 +590,11 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
         except OutOfArea as e:
             raise HTTPException(422, str(e)) from None
 
+        # The road the preview showed, for the build to follow (`routing.guide`); only ever ours, never the page's.
+        job = body.job.model_copy(update={"guide": guide_for(body.job) if settings.route_guide else None})
         # One transaction: the same road with the same options is the same track (hand back the existing
         # job), then the queue cap, then the per-client daily limit.
-        job = body.job.model_copy(update={"track_id": public_track_id(body.job.track_id, route_hash(body.job))})
+        job = job.model_copy(update={"track_id": public_track_id(job.track_id, route_hash(job))})
         outcome, record = store.submit(job, ip_hash=identity.key(request), max_queued=settings.max_queued_jobs,
                                        per_ip_per_day=settings.jobs_per_ip_per_day, build=buildinfo.version())
         if outcome == "queue_full":

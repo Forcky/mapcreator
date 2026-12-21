@@ -44,7 +44,7 @@ from mapcreator.core import junctions as junctions_core
 from mapcreator.core import roundabouts
 from mapcreator.core import tunnels
 from mapcreator.core.centreline import cumulative
-from mapcreator.job import MAX_SNAP_M, Waypoint
+from mapcreator.job import MAX_GUIDE_POINTS, MAX_SNAP_M, Waypoint
 from mapcreator.pipeline import route_stage
 from mapcreator.providers.osm import graph as osm_graph
 from mapcreator.providers.osm import overpass
@@ -54,7 +54,12 @@ from mapcreator.regions import REGIONS, OutOfArea, Region, job_region, region_fo
 log = logging.getLogger(__name__)
 
 __all__ = ["DevRouter", "GraphHopperRouter", "NoRoute", "OutOfArea", "RoutePreview", "Router", "RouterUnavailable",
-           "RoutingError", "check_region", "supported_regions"]
+           "RoutingError", "check_region", "guide", "supported_regions"]
+
+# A job's guide (`guide`, `Job.guide`): a point along the preview's path every GUIDE_STEP_M (further apart on a long
+# road, to keep within MAX_GUIDE_POINTS), none within GUIDE_END_M of a leg's ends, where the person's own points are.
+GUIDE_STEP_M = 100.0
+GUIDE_END_M = 25.0
 
 
 class RoutingError(Exception):
@@ -563,6 +568,42 @@ class GraphHopperRouter:
                     return error
         return NoRoute("The router couldn't find a route between these points.",
                        reason=f"router answered HTTP {r.status_code}")
+
+
+def guide(preview: RoutePreview, waypoints: Sequence[Waypoint]) -> list[list[Waypoint]] | None:
+    """The preview's path as a job's guide (`Job.guide`): per leg, from each of the person's points to the next, points
+    along it every GUIDE_STEP_M, for the build to route through so it drives the road the preview showed. Each point
+    is placed on the path in order, nearest where it lies (the router moved it onto a road); None where one lies
+    further than MAX_SNAP_M from the path after the last, which no preview the page accepted does."""
+    coords = preview.get("coordinates") or []
+    if len(coords) < 2 or len(waypoints) < 2:
+        return None
+    region = job_region(list(waypoints))
+    to_xy = region.to_xy()
+    lon = np.array([c[0] for c in coords], dtype=float)
+    lat = np.array([c[1] for c in coords], dtype=float)
+    xy = np.column_stack(to_xy.transform(lon, lat))
+    s = cumulative(xy)
+    a, d = xy[:-1], np.diff(xy, axis=0)
+    len2 = np.maximum((d * d).sum(axis=1), 1e-12)
+    along, after = [], 0.0
+    for w in waypoints:
+        p = np.array(to_xy.transform(w.lon, w.lat), dtype=float)
+        t = np.clip(((p - a) * d).sum(axis=1) / len2, 0.0, 1.0)
+        at = s[:-1] + t * np.sqrt(len2)
+        dist = np.where(at >= after - 1e-6, np.hypot(*(a + d * t[:, None] - p).T), np.inf)
+        k = int(np.argmin(dist))
+        if not np.isfinite(dist[k]) or dist[k] > MAX_SNAP_M:
+            return None
+        after = float(at[k])
+        along.append(after)
+    step = max(GUIDE_STEP_M, float(s[-1]) / MAX_GUIDE_POINTS * 1.05)
+    legs = []
+    for a0, a1 in zip(along, along[1:]):
+        at = np.arange(a0 + GUIDE_END_M, a1 - GUIDE_END_M, step)
+        legs.append([Waypoint(lon=round(float(x), 7), lat=round(float(y), 7))
+                     for x, y in zip(np.interp(at, s, lon), np.interp(at, s, lat))])
+    return legs
 
 
 def _logged(waypoints: Sequence[Waypoint], route: Callable[[], RoutePreview]) -> RoutePreview:

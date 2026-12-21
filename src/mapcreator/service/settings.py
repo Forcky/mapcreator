@@ -36,6 +36,9 @@ class ServiceSettings:
     # Route previews: "dev" asks Overpass through the build's own OSM graph; "graphhopper" a self-hosted server.
     router: str = "dev"
     graphhopper_url: str | None = None
+    # Hand each job the preview's path to follow (`Job.guide`, `routing.guide`), so the build drives the road the
+    # person saw. Off until every worker understands a guide: an older one refuses such a job as not valid.
+    route_guide: bool = False
     # Where finished tracks are stored, and the public URL prefix they're downloaded from. A prefix
     # starting with "/" makes the web app serve `storage_dir` itself, which only suits local runs.
     storage_dir: Path = Path("out/service/downloads")
@@ -128,6 +131,7 @@ class ServiceSettings:
             ("turnstile_site_key", "TURNSTILE_SITE_KEY", str),
             ("router", "ROUTER", str.lower),
             ("graphhopper_url", "GRAPHHOPPER_URL", str),
+            ("route_guide", "ROUTE_GUIDE", _flag),
             ("storage_dir", "STORAGE_DIR", Path),
             ("download_base", "DOWNLOAD_BASE", str),
             ("public_url", "PUBLIC_URL", str),
@@ -159,6 +163,15 @@ class ServiceSettings:
     def serves_downloads(self) -> bool:
         """True when downloads are a path on this web app rather than an object store's URL."""
         return self.download_base.startswith("/")
+
+
+def _flag(raw: str) -> bool:
+    value = raw.strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"expected true or false, not {raw!r}")
 
 
 def _csv(raw: str) -> tuple[str, ...]:

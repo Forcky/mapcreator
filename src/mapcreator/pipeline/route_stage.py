@@ -335,20 +335,107 @@ def with_ways(data: dict, extra: dict, ids: set[int] | None = None) -> dict:
     return {**data, "elements": old_nodes + nodes + old_ways + ways}
 
 
+# A guide point (`Job.guide`) is followed only where it lies this close to a road the build may use, and that road is
+# clearly the one under it: every other way at least GUIDE_MARGIN_M further off. Elsewhere (a junction's middle, a
+# road the build's data lacks or refuses, a divided road's other side close by) it's left out, and the route finds
+# its own way past.
+GUIDE_SNAP_M = 5.0
+GUIDE_MARGIN_M = 1.5
+
+
+def guide_points(g: osm_graph.RoadGraph, points_xy: np.ndarray) -> np.ndarray:
+    """The guide points (`Job.guide`, one leg's, in the region's metres) the build follows on `g`: those plainly on one
+    road a route may use (GUIDE_SNAP_M, GUIDE_MARGIN_M), in order."""
+    pts = np.asarray(points_xy, dtype=float).reshape(-1, 2)
+    if not len(pts) or not len(g.seg_a):
+        return pts[:0]
+    ok = osm_graph.usable(g)
+    a, b = g.xy[g.seg_a], g.xy[g.seg_b]
+    d = b - a
+    len2 = np.maximum((d * d).sum(axis=1), 1e-12)
+    keep = []
+    for p in pts:
+        t = np.clip(((p - a) * d).sum(axis=1) / len2, 0.0, 1.0)
+        dist = np.hypot(*(a + d * t[:, None] - p).T)
+        best = np.where(ok, dist, np.inf)
+        k = int(np.argmin(best))
+        if best[k] > GUIDE_SNAP_M:
+            continue
+        other = dist[g.seg_way != g.seg_way[k]]
+        if len(other) and float(other.min()) < best[k] + GUIDE_MARGIN_M:
+            continue
+        keep.append(p)
+    return np.array(keep).reshape(-1, 2)
+
+
 def find_route(data: dict, tracks: dict, routable: bool, to_xy, waypoints_xy: np.ndarray, *,
-               max_snap_m: float | None = None) -> tuple[osm_graph.Route, osm_graph.RoadGraph, dict]:
+               max_snap_m: float | None = None,
+               guide: list[np.ndarray] | None = None) -> tuple[osm_graph.Route, osm_graph.RoadGraph, dict]:
     """Route through the waypoints on the roads in `data` and the `tracks` (with the public service roads; tracks
     refused by name unless `routable`), then read it against the roads and only the tracks and service roads it uses:
     the route, that graph and that data. The rest of the build works on those, so a track or service road leaving the
-    route is a driveway's mouth (`find_driveways`), never a junction."""
+    route is a driveway's mouth (`find_driveways`), never a junction. `guide`: per leg, the points along the preview's
+    path (`Job.guide`, in the region's metres) to route through too, where they're plainly on a road (`guide_points`)."""
     full = osm_graph.build(with_ways(data, tracks), to_xy, tracks=routable)
     kw = {"max_snap_m": max_snap_m} if max_snap_m is not None else {}
-    route = osm_graph.route(full, waypoints_xy, **kw)
+    points = np.asarray(waypoints_xy, dtype=float)
+    if guide is not None:
+        legs = [guide_points(full, leg) for leg in guide]
+        points = np.vstack([points[:1]] + [np.vstack([leg, points[i + 1:i + 2]]) for i, leg in enumerate(legs)])
+    route = osm_graph.route(full, points, **kw)
     used = {route.ways[int(w)]["id"] for w in route.seg_way
             if route.ways[int(w)]["tags"].get("highway") in ("track", "service")}
     data = with_ways(data, tracks, used) if used else data
     g = osm_graph.build(data, to_xy)
     return route.on(g), g, data
+
+
+def refusal(route: osm_graph.Route, points_xy: np.ndarray, max_length_km: float) -> osm_graph.RouteError | None:
+    """Why the build refuses a route as drawn, in the words it tells the person, or None where it doesn't: too long,
+    too short, turning back on itself (`points_xy`, the person's points, name the place), a U-turn or back alongside
+    itself."""
+    s = cumulative(route.xy)
+    length = float(s[-1])
+    if length > max_length_km * 1000:
+        return RouteTooLong(f"The route is {length / 1000:.1f} km; the limit is {max_length_km:g} km.")
+    if length < MIN_LENGTH_M:
+        return RouteTooShort(too_short_message(length))
+    back = turn_back(route.xy)
+    if back is not None:
+        place = turn_back_place(route.xy, back[0], back[1], points_xy, segment_names(route))
+        return RouteTurnsBack(turns_back_message(back[1], float(s[back[0]]), **place))
+    u = u_turn(route.xy, ring_spans(route), segment_names(route))
+    if u is not None:
+        return RouteTurnsBack(u_turn_message(float(s[u])))
+    beside = alongside(route.xy)
+    if beside is not None:
+        return RouteTurnsBack(alongside_message(float(s[beside[0]]), beside[1]))
+    return None
+
+
+def find_guided_route(data: dict, tracks: dict, routable: bool, to_xy, points_xy: np.ndarray,
+                      guide: list[np.ndarray] | None,
+                      max_length_km: float) -> tuple[osm_graph.Route, osm_graph.RoadGraph, dict]:
+    """The route the build drives: along the preview's path (`guide`) where that gives one the build accepts, so the
+    road built is the road the person saw; else, or without a guide, through the person's points alone, as before,
+    raising why that's refused (`refusal`). On 21 Dec 2026 a Canberra road the preview passed was refused five times
+    over: routed through the points alone, the build's own roads took point 2 into a side street and back out."""
+    if guide:
+        try:
+            found = find_route(data, tracks, routable, to_xy, points_xy, guide=guide)
+        except osm_graph.RouteError as e:
+            log.info("route: the preview's path couldn't be followed (%s); routing through the points alone", e)
+        else:
+            why = refusal(found[0], points_xy, max_length_km)
+            if why is None:
+                log.info("route: following the preview's path (%d guide points)", sum(len(leg) for leg in guide))
+                return found
+            log.info("route: the preview's path would be refused (%s); routing through the points alone", why)
+    found = find_route(data, tracks, routable, to_xy, points_xy)
+    why = refusal(found[0], points_xy, max_length_km)
+    if why is not None:
+        raise why
+    return found
 
 
 # Another part of the route this close (centreline to centreline) is a road over the route's own: two 3.2 m half
@@ -562,24 +649,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     tracks, routable = tracks_for(_bbox(job, 0.02), settings)
     to_xy = region.to_xy()
     wx, wy = to_xy.transform([w.lon for w in job.waypoints], [w.lat for w in job.waypoints])
-    # On the roads and the tracks; then the roads and the tracks it uses are what the rest of the build sees.
-    route, g, data = find_route(data, tracks, routable, to_xy, np.column_stack([wx, wy]))
-
+    # On the roads and the tracks, along the preview's path where it has one; then the roads and the tracks it uses
+    # are what the rest of the build sees.
+    guide = None
+    if job.guide:
+        guide = [np.column_stack(to_xy.transform([w.lon for w in leg], [w.lat for w in leg])) if leg
+                 else np.zeros((0, 2)) for leg in job.guide]
+    route, g, data = find_guided_route(data, tracks, routable, to_xy, np.column_stack([wx, wy]), guide,
+                                       job.max_length_km)
     length = float(cumulative(route.xy)[-1])
-    if length > job.max_length_km * 1000:
-        raise RouteTooLong(f"The route is {length / 1000:.1f} km; the limit is {job.max_length_km:g} km.")
-    if length < MIN_LENGTH_M:
-        raise RouteTooShort(too_short_message(length))
-    back = turn_back(route.xy)
-    if back is not None:
-        place = turn_back_place(route.xy, back[0], back[1], np.column_stack([wx, wy]), segment_names(route))
-        raise RouteTurnsBack(turns_back_message(back[1], float(cumulative(route.xy)[back[0]]), **place))
-    u = u_turn(route.xy, ring_spans(route), segment_names(route))
-    if u is not None:
-        raise RouteTurnsBack(u_turn_message(float(cumulative(route.xy)[u])))
-    beside = alongside(route.xy)
-    if beside is not None:
-        raise RouteTurnsBack(alongside_message(float(cumulative(route.xy)[beside[0]]), beside[1]))
 
     sharp = sharp_turns(route.xy)
     lon, lat = region.to_lonlat().transform(route.xy[:, 0], route.xy[:, 1])
