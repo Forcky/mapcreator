@@ -572,6 +572,24 @@ def _line_pose(line: np.ndarray, top: TopSurface, fallback_h: float):
     return pose, float(cum[-1])
 
 
+def batter_foot(along, edge: float, far: float, top: TopSurface) -> float | None:
+    """How far from the road's edge a track's mapped line first meets ground too steep to drive up or down (a
+    cutting's batter, or an embankment's fill, with no ramp cut for the track): the first point, MOUTH_ROW_M apart,
+    where the built ground (`top`) climbs or falls more than MOUTH_MAX_GRADE over the next MOUTH_GRADE_OVER_M. None
+    where it's never that steep within `far`. `along` and `edge` are `mouth_mesh`'s."""
+    if far < MOUTH_GRADE_OVER_M:
+        return None
+    ds = np.arange(0.0, far + 1e-9, MOUTH_ROW_M)
+    centre = np.array([along(edge + d)[:2] for d in ds])
+    hc = np.asarray(top(centre[:, 0], centre[:, 1]), float)
+    span = max(int(round(MOUTH_GRADE_OVER_M / MOUTH_ROW_M)), 1)
+    for i in range(len(ds) - span):
+        if np.isfinite(hc[i]) and np.isfinite(hc[i + span]) and \
+                abs(hc[i + span] - hc[i]) > MOUTH_MAX_GRADE * (ds[i + span] - ds[i]):
+            return float(ds[i])
+    return None
+
+
 def _crease_lift(e: np.ndarray, n: np.ndarray, h: np.ndarray, top: TopSurface) -> np.ndarray:
     """How much each point of a (rows, cols) grid over the ground must rise so the ground between it and its
     neighbours stays under the triangles: along every edge of `mesh._grid_triangles`' triangles (rows, columns and
@@ -606,15 +624,8 @@ def mouth_mesh(name: str, along, edge: float, length: float, half: float, road: 
         return None
     # It stops at the foot of ground too steep to drive up (a cutting's batter, which has no ramp cut for the track):
     # draped up the batter it would stand as a wall of dirt beside the road.
-    ds = np.arange(0.0, far + 1e-9, MOUTH_ROW_M)
-    centre = np.array([along(edge + d)[:2] for d in ds])
-    hc = np.asarray(top(centre[:, 0], centre[:, 1]), float)
-    span = max(int(round(MOUTH_GRADE_OVER_M / MOUTH_ROW_M)), 1)
-    for i in range(len(ds) - span):
-        if np.isfinite(hc[i]) and np.isfinite(hc[i + span]) and \
-                abs(hc[i + span] - hc[i]) > MOUTH_MAX_GRADE * (ds[i + span] - ds[i]):
-            far = float(ds[i])
-            break
+    foot = batter_foot(along, edge, far, top)
+    far = far if foot is None else foot
     if far < MOUTH_MIN_M:
         return None
     lat = np.linspace(-half, half, MOUTH_COLS)
@@ -656,6 +667,91 @@ def mouth_mesh(name: str, along, edge: float, length: float, half: float, road: 
     return mesh_core._mesh(name, MOUTH_MATERIAL, pos, mesh_core._grid_triangles(rows, MOUTH_COLS), uv)
 
 
+SIGHT_BACK_M = (10.0, 20.0, 30.0, 40.0, 50.0)  # a driver on the route this far before a taped track, either way
+SIGHT_ACROSS = (-0.5, 0.0, 0.5)  # their eye across the road, as shares of its half-width: either lane and the middle
+SIGHT_CLEAR_M = 2.5  # trees within this of a line from there to the tape or the sign are left out (the scenery stage)
+SIGHT_CROWN_PER_M = 0.15  # and their crowns' reach, this much of their height
+SIGHT_CROWN_MAX_M = 3.0  # at most
+
+
+def sight_targets(rec: dict, half: float, ground: Callable | None = None) -> list[np.ndarray]:
+    """Where a side track's tape and sign stand, near enough to aim a driver's sight at, before the mesh stage has
+    placed them: on its mapped line TAPE_M and OBSTACLE_M past the road's edge (`half` from the centreline, square
+    on), moved in before a batter's foot as `place_tracks` moves them. `ground(e, n)` is the ground's height (the
+    scenery stage's, near enough the built ground's); without it, no batter is looked for. None at all where
+    `place_tracks` leaves the track out for its batter."""
+    line = np.asarray(rec.get("line") or [], float)
+    if len(line) < 2:
+        return []
+    way = shapely.LineString(line)
+    room = way.length - half
+    if ground is not None:
+        def along(d):
+            p = way.interpolate(d)
+            q = way.interpolate(min(d + 0.1, way.length))
+            return p.x, p.y, 0.0, math.atan2(q.y - p.y, q.x - p.x)
+
+        def top(e, n):
+            return np.asarray(ground(np.asarray(e, float), np.asarray(n, float)), float)
+
+        foot = batter_foot(along, half, min(room, closures.OBSTACLE_M + closures.OBSTACLE_SPARE_M
+                                            + MOUTH_GRADE_OVER_M), top)
+        room = room if foot is None else min(room, foot)
+    origin = 0.0
+    if room < closures.TAPE_M + 1.0:
+        origin = room - closures.TAPE_M - 1.0
+        if origin + closures.TAPE_M < LINE_CLEAR_M:
+            return []
+    lines = closures.layout("limited", length=room - origin)
+    return [np.array(way.interpolate(half + origin + d).coords[0]) for d in lines.values()]
+
+
+def sight_lines(driveways: list[dict], c, section, ground: Callable | None = None) -> shapely.Geometry | None:
+    """The lines a taped track's tape and sign are seen along on the way to it, from either direction: from a
+    driver's eye on the route SIGHT_BACK_M before the track's mouth (each way), in either lane or the middle, to where
+    they stand (`sight_targets`). The scenery stage keeps trees off them, by SIGHT_CLEAR_M and the tree's crown. It
+    only matters on a bend's inside or past a tree at the verge: on a straight the lines run along the verge, which is
+    clear already. None with no tracks."""
+    s = np.asarray(c["s"], float)
+    xy = np.asarray(c["xy"], float)
+    hd = np.asarray(c["heading"], float)
+    hl, hr = np.asarray(section["half_left"], float), np.asarray(section["half_right"], float)
+    lines = []
+    for rec in driveways:
+        if rec.get("kind") not in TRACK_KINDS:
+            continue
+        at = float(rec["at_m"])
+        k = int(np.clip(np.searchsorted(s, at), 0, len(s) - 1))
+        half = float((hl if rec.get("side") == "left" else hr)[k])
+        targets = sight_targets(rec, half, ground)
+        for back in SIGHT_BACK_M:
+            for at_eye in (at - back, at + back):
+                if at_eye < s[0] or at_eye > s[-1]:
+                    continue
+                j = int(np.clip(np.searchsorted(s, at_eye), 0, len(s) - 1))
+                mid = np.array([np.interp(at_eye, s, xy[:, 0]), np.interp(at_eye, s, xy[:, 1])])
+                nl = np.array([-math.sin(hd[j]), math.cos(hd[j])])
+                for f in SIGHT_ACROSS:
+                    eye = mid + nl * f * (hl[j] if f > 0 else hr[j])
+                    lines += [shapely.LineString([eye, t]) for t in targets]
+    return shapely.MultiLineString(lines) if lines else None
+
+
+def sight_blocked(lines: shapely.Geometry, xy: np.ndarray, height: np.ndarray) -> np.ndarray:
+    """Which trees (trunk `xy`, `height`) stand in the way of `sight_lines`: within SIGHT_CLEAR_M of one, and the
+    crown's reach (SIGHT_CROWN_PER_M of its height, SIGHT_CROWN_MAX_M at most)."""
+    if not len(xy):
+        return np.zeros(0, bool)
+    reach = SIGHT_CLEAR_M + np.minimum(SIGHT_CROWN_PER_M * np.asarray(height, float), SIGHT_CROWN_MAX_M)
+    zone = lines.buffer(SIGHT_CLEAR_M + SIGHT_CROWN_MAX_M, quad_segs=2)
+    shapely.prepare(zone)
+    out = shapely.contains_xy(zone, xy[:, 0], xy[:, 1])
+    idx = np.flatnonzero(out)
+    if len(idx):
+        out[idx] = shapely.distance(lines, shapely.points(xy[idx])) < reach[idx]
+    return out
+
+
 def place_tracks(driveways: list[dict], c, section, frame: LocalFrame, top: TopSurface, *,
                  skip: Callable[[dict], bool] | None = None) -> Placement:
     """Tape and a ROAD CLOSED sign across each side track's mouth (driveways.json, kind `track`): the closure kit's
@@ -688,10 +784,24 @@ def place_tracks(driveways: list[dict], c, section, frame: LocalFrame, top: TopS
 
         st = _Stub({"length_m": length}, outline, road, pose, half)
         origin = st.origin()
-        lines = closures.layout("limited", length=length - origin)
+        # The kit stays on the ground at the batter's foot, where a car on the road sees it: up a cutting's batter (or
+        # down a fill's) it would stand out of sight. Short of room there, the tape comes nearer the road, as long as it
+        # keeps LINE_CLEAR_M off it, and the sign stays out; shorter still, the track gets nothing.
+        foot = batter_foot(along, edge, min(length, origin + closures.OBSTACLE_M + closures.OBSTACLE_SPARE_M
+                                                    + MOUTH_GRADE_OVER_M), top)
+        room = length if foot is None else min(length, foot)
+        if foot is not None and room - origin < closures.TAPE_M + 1.0:
+            nearer = room - closures.TAPE_M - 1.0
+            stake = closures.STAKE_OUT_M + closures.STAKE_W
+            d = nearer + closures.TAPE_M
+            lo, hi = st.cross(d) if d > 0.0 else (-half, half)
+            if d > 0.0 and st.clearance(d, lo - VERGE_SPAN_M - stake, hi + VERGE_SPAN_M + stake) >= LINE_CLEAR_M:
+                origin = nearer
+        lines = closures.layout("limited", length=room - origin)
         if "tape" not in lines:
             records.append({"driveway": rec["id"], "name": rec.get("name"), "at_m": rec["at_m"],
-                            "side": rec.get("side"), "left_out": "too_short"})
+                            "side": rec.get("side"), "left_out": "too_short" if foot is None else "batter",
+                            **({"batter_m": round(foot, 1)} if foot is not None else {})})
             continue
         spans = {name: st.span(origin + zz) for name, zz in lines.items()}
 
@@ -708,7 +818,7 @@ def place_tracks(driveways: list[dict], c, section, frame: LocalFrame, top: TopS
             lo, hi, _ = spans[name]
             return hi - lo
 
-        kit = closures.closure("limited", width, length=length - origin, ground=_ground_fn(lines, centre_of, top),
+        kit = closures.closure("limited", width, length=room - origin, ground=_ground_fn(lines, centre_of, top),
                                seed=seed_for(rec))
         placed = closures.place(kit, centre_of, frame, index=k)
         closure_meshes += placed.meshes + placed.colliders
@@ -718,6 +828,7 @@ def place_tracks(driveways: list[dict], c, section, frame: LocalFrame, top: TopS
             mouths.append(mouth)
         records.append({"driveway": rec["id"], "name": rec.get("name"), "at_m": rec["at_m"], "side": rec.get("side"),
                         "level": "limited", "origin_m": round(origin, 1),
+                        **({"batter_m": round(foot, 1)} if foot is not None else {}),
                         "elements": {name: {"d_m": round(origin + zz, 1),
                                             "width_m": round(spans[name][1] - spans[name][0], 2),
                                             "cut_by_road": not spans[name][2]} for name, zz in lines.items()}})

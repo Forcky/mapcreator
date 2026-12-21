@@ -34,7 +34,7 @@ import shapely
 
 from mapcreator.config import Settings
 from mapcreator.core import mesh as base_mesh
-from mapcreator.core import junctions, power, reach, scenery, species, sprites, stubs, treefx
+from mapcreator.core import junctions, power, reach, scenery, species, sprites, stub_closures, stubs, treefx
 from mapcreator.core import bridges as bridges_core
 from mapcreator.core import buildings as buildings_core
 from mapcreator.core import crossing_roads
@@ -97,8 +97,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     ramps = section_stage.ramps(work, job)
     # Driveways, service roads, tracks and private roads (`junctions.find_driveways`): trees only, off each one's first
     # 30 m and CLEAR_OF_VERGE_M beyond its edge. A house or a power pole beside a driveway stays where it is.
-    drive = junctions.mouths(route_stage.driveways(work, job), c["s"], xy, c["heading"], sec["half_left"],
-                             sec["half_right"])
+    ways = route_stage.driveways(work, job)
+    drive = junctions.mouths(ways, c["s"], xy, c["heading"], sec["half_left"], sec["half_right"])
     cleared: dict | None = {} if mouths or rings or crossing or ramps else None
 
     def side_roads_zone(beyond_m: float):
@@ -226,6 +226,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~on_lane if keep_trees is None else keep_trees & ~on_lane
         driveways_cleared = {"found": len(drive), "trees": before - int(keep_trees.sum())}
+    # The tape and sign across each side track's mouth (`stub_closures.place_tracks`, the mesh stage's): no tree
+    # between them and a car on its way to them (`stub_closures.sight_lines`), on the ground as found here.
+    sight = stub_closures.sight_lines(ways, c, sec, on_ground)
+    sight_cleared = None
+    if sight is not None:
+        in_view = stub_closures.sight_blocked(sight, trees.xy, trees.height)
+        before = len(trees) if keep_trees is None else int(keep_trees.sum())
+        keep_trees = ~in_view if keep_trees is None else keep_trees & ~in_view
+        sight_cleared = before - int(keep_trees.sum())
     if replaced is not None:
         keep_trees = ~replaced if keep_trees is None else keep_trees & ~replaced
     # Pram ramps (`core.pram_ramps`, the section stage's plan): no tree on a ramp or its wings, which are road.
@@ -359,7 +368,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         "vertices": int(sum(len(m.positions) for m in meshes)),
         "triangles": int(sum(len(m.triangles) for m in meshes)),
     } | ({"junctions": {"found": len(found), "side_roads_cleared_of": cleared}} if cleared is not None else {}) | (
-        {"driveways": driveways_cleared} if driveways_cleared is not None else {})
+        {"driveways": driveways_cleared} if driveways_cleared is not None else {}) | (
+        {"track_sight_lines_cleared_of_trees": sight_cleared} if sight_cleared else {})
 
 
 SPAWN_CLEAR_M = 3.3  # a trunk's edge at least this from every spawn: the validator's 3 m, and slack
