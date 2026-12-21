@@ -43,7 +43,7 @@ STALE_ERROR = "The build stopped responding and was abandoned."
 # a person who'd had five of ours was turned away), but each still takes a worker. So that a script can't send them
 # without end, a client with this many times the limit in jobs in the last day, failed ones included, is held to the
 # limit too.
-REFUSALS_BACKSTOP = 2
+REFUSALS_BACKSTOP = 5  # 50 jobs a day at the default limit of 10 (raised from 2 on 21 Dec 2026)
 
 # The route stage's refusals of the route as it was drawn: every `osm_graph.RouteError` the build raises
 # (`route_stage.RouteTooShort`, `RouteTurnsBack`, `RouteTooLong`, and the OSM graph's own), as `worker.public_error`
