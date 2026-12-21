@@ -409,6 +409,23 @@ def kerbed_road(n=401, half=3.0):
     return s, rb, kb
 
 
+def test_the_ground_behind_a_footpath_eases_to_its_back_edge_with_no_ramp_to_lift_a_car():
+    """The footpath stands 0.4 m over the DEM here: the skirt takes that difference out evenly to its outer edge (still
+    on the DEM) rather than in its first fifth, which made a 1 in 4 ramp against the footpath (New Town, Dec 2026)."""
+    s, rb, kb = kerbed_road()
+    i = 200  # full-height kerb
+    for cols in (list(range(rb.road_cols.start, -1, -1)), list(range(rb.road_cols.stop - 1, rb.e.shape[1]))):
+        back, rest = cols[1], cols[1:]
+        d = np.hypot(np.diff(rb.e[i, rest]), np.diff(rb.n[i, rest]))
+        grade = np.diff(rb.h[i, rest]) / d
+        assert rb.h[i, back] - (GROUND - 0.3) > 0.3  # the back edge well above the ground
+        assert np.abs(grade).max() < 0.06
+        assert np.ptp(grade) < 0.01  # one even fall: no crease within the skirt
+        assert rb.h[i, cols[-1]] == pytest.approx(GROUND - 0.3)  # the skirt's edge meets the terrain on the DEM
+    j = 20  # not kerbed: the skirt as it always was, on the DEM
+    assert np.allclose(rb.h[j, :rb.road_cols.start - 1], GROUND - 0.3)
+
+
 def test_the_ramp_is_hidden_road_sharing_the_road_s_edge_and_the_footpath_s_vertices():
     s, rb, kb = kerbed_road()
     pieces = kerbs.Pieces.empty()

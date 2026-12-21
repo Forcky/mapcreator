@@ -834,7 +834,8 @@ class Kerbs:
     def ribbon(self) -> dict:
         """`mesh.build_ribbon`'s `path_l`/`path_r`: where kerbed, the ribbon's outer verge column stands at the
         footpath's back edge (from the lip: the channel and the footpath) and that much above the lip; NaN elsewhere.
-        Between a kerb's ends and full height it's blended with the plain verge's 2 m at its fall."""
+        Between a kerb's ends and full height it's blended with the plain verge's 2 m at its fall. The kerb's weight
+        goes with them, for how far the skirt behind is eased to the back edge (`mesh._ease_to_path`)."""
         from mapcreator.core import mesh
 
         out = {}
@@ -845,7 +846,8 @@ class Kerbs:
             width = k * full_w + (1 - k) * mesh.VERGE_M
             rise = k * full_h - (1 - k) * mesh.VERGE_M * mesh.VERGE_FALL
             use = k > 0
-            out[f"path_{side.lower()}"] = (np.where(use, width, np.nan), np.where(use, rise, np.nan))
+            out[f"path_{side.lower()}"] = (np.where(use, width, np.nan), np.where(use, rise, np.nan),
+                                           np.where(use, k, 0.0))
         return out
 
     def rail_offsets(self) -> dict:
@@ -1200,9 +1202,10 @@ def stub_weights(d: np.ndarray, kerbed: bool) -> np.ndarray:
     return 1.0 - _smoothstep((d - STUB_KERB_M) / KERB_TAPER_M)
 
 
-def stub_ribbon(k: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def stub_ribbon(k: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """`mesh.build_ribbon`'s path override for a kerbed stub's rows: the verge column 2 m out (the kerb, and grass at
-    the kerb's height behind it), blended with the plain verge where the kerb tapers off; NaN where it's not kerbed."""
+    the kerb's height behind it), blended with the plain verge where the kerb tapers off; NaN where it's not kerbed.
+    And the kerb's weight, for how far the skirt behind is eased to it."""
     from mapcreator.core import mesh
 
     k = np.asarray(k, float)
@@ -1210,7 +1213,7 @@ def stub_ribbon(k: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     width = np.full(len(k), mesh.VERGE_M)
     rise = k * full_h - (1 - k) * mesh.VERGE_M * mesh.VERGE_FALL
     use = k > 0
-    return np.where(use, width, np.nan), np.where(use, rise, np.nan)
+    return np.where(use, width, np.nan), np.where(use, rise, np.nan), np.where(use, k, 0.0)
 
 
 
