@@ -618,6 +618,20 @@ def _kn5_checks(rep: Report, path: Path) -> tuple[dict, dict] | None:
     return data, dummies
 
 
+def gate_problems(road: RoadSurface, left: np.ndarray, right: np.ndarray) -> list[str]:
+    """Why a timing gate with these ends (AC positions) doesn't span the road, or nothing where it does: at least
+    MIN_GATE_M long, its middle on the road and each end off it, at its own level (a road drawn under the route's
+    bridge, far below, doesn't count). Where it fails, it says which part: an end on the road (a pram ramp's foot or a
+    driveway's crossover, say) or the middle off it. The track stage places the gates by the same rule
+    (`layout.gate_distances`' `fits`)."""
+    left, right = np.asarray(left, float), np.asarray(right, float)
+    on = {where: road.height(p[0], p[2], below=p[1] + 1.0, within=2.0) is not None
+          for where, p in (("middle", (left + right) / 2), ("left end", left), ("right end", right))}
+    return (([] if float(np.linalg.norm(left - right)) >= MIN_GATE_M else ["too short"])
+            + ([] if on["middle"] else ["middle off the road"])
+            + [f"{where} on the road" for where in ("left end", "right end") if on[where]])
+
+
 def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: Path, *,
                    allow_tight_bends: bool = False, road_radius: tuple[np.ndarray, np.ndarray] | None = None,
                    signed_decks: dict[str, float] | None = None) -> None:
@@ -655,15 +669,8 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
             continue
         pl, pr = left["matrix"][3, :3], right["matrix"][3, :3]
         span = float(np.linalg.norm(pl - pr))
-        mid = (pl + pr) / 2
-        # Each end off the road at its own level: a road drawn under the route's bridge, far below, doesn't count.
-        on = {where: road.height(p[0], p[2], below=p[1] + 1.0, within=2.0) is not None
-              for where, p in (("middle", mid), ("left end", pl), ("right end", pr))}
-        spans = span >= MIN_GATE_M and on["middle"] and not on["left end"] and not on["right end"]
-        # Where it fails, say which part: an end on the road (a pram ramp's foot, say) or the middle off it.
-        why = ([] if span >= MIN_GATE_M else ["too short"]) + ([] if on["middle"] else ["middle off the road"]) + [
-            f"{where} on the road" for where in ("left end", "right end") if on[where]]
-        rep.check(spans, f"{label}: {gate} gate spans the road ({span:.1f} m, ends beyond both edges)"
+        why = gate_problems(road, pl, pr)
+        rep.check(not why, f"{label}: {gate} gate spans the road ({span:.1f} m, ends beyond both edges)"
                   + (f": {', '.join(why)}" if why else ""))
 
     try:
