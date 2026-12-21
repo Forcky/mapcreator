@@ -42,6 +42,11 @@ STALE_ERROR = "The build stopped responding and was abandoned."
 # stage. So that a script can't send them without end, a client with this many times the limit in jobs in the last
 # day, refused ones included, is held to the limit too.
 REFUSALS_BACKSTOP = 2
+# The same road sent again this soon after the build refused it as drawn (`is_route_refusal`) gets that refusal back
+# at once, as the existing job, instead of a new build that would refuse it again: on 21 Dec 2026 one road was sent
+# five times in three minutes, each refused with the same words. After this long it's built again, so a change to the
+# road data or the code can be tried.
+REFUSAL_REUSE_S = 3600.0
 
 # The route stage's refusals of the route as it was drawn: every `osm_graph.RouteError` the build raises
 # (`route_stage.RouteTooShort`, `RouteTurnsBack`, `RouteTooLong`, and the OSM graph's own), as `worker.public_error`
@@ -250,8 +255,9 @@ class JobStore:
                build: str | None = None) -> tuple[str, JobRecord | None]:
         """Admit a public job, atomically, so simultaneous submissions can't slip past the limits.
 
-        Returns ("existing", the job already done or under way for the same road), ("queue_full", None),
-        ("ip_limit", None) or ("created", the new job), checked in that order. A job the build refused because of
+        Returns ("existing", the job already done or under way for the same road, or one the build refused as drawn
+        in the last `REFUSAL_REUSE_S`), ("queue_full", None), ("ip_limit", None) or ("created", the new job), checked
+        in that order. A job the build refused because of
         the route as drawn doesn't count towards `per_ip_per_day` (`is_route_refusal`), up to `REFUSALS_BACKSTOP`
         times that many jobs in all.
 
@@ -269,11 +275,18 @@ class JobStore:
                     break
             row = row or con.execute("SELECT * FROM jobs WHERE route_hash = ? AND status IN ('queued', 'running') "
                                      "ORDER BY created_at LIMIT 1", (same,)).fetchone()
+            now = self.clock()
+            if row is None:
+                for failed in con.execute("SELECT * FROM jobs WHERE route_hash = ? AND status = 'failed' "
+                                          "AND finished_at >= ? ORDER BY finished_at DESC",
+                                          (same, now - REFUSAL_REUSE_S)):
+                    if is_route_refusal(failed["error"]):
+                        row = failed
+                    break  # only the latest: a later failure of another kind means the refusal no longer stands
             if row is not None:
                 return "existing", JobRecord._from_row(row)
             if con.execute("SELECT COUNT(*) FROM jobs WHERE status = 'queued'").fetchone()[0] >= max_queued:
                 return "queue_full", None
-            now = self.clock()
             counted, total = _recent_for_ip(con, ip_hash, now - 86400.0)
             if counted >= per_ip_per_day or total >= REFUSALS_BACKSTOP * per_ip_per_day:
                 return "ip_limit", None
