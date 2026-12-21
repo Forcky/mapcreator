@@ -579,19 +579,20 @@ def test_trees_keep_off_a_town_ring_s_footpath():
 
 # -- splitter islands: a divided approach's other carriageway ---------------------------------------------------------
 
-def divided_network(radius=30.0, step_deg=15.0, gap=12.0, merge=60.0):
+def divided_network(radius=30.0, step_deg=15.0, gap=12.0, merge=60.0, into_deg=-30.0, glancing=False):
     """A secondary road from the west into a ring of `radius` round (450 + radius, 0), driven clockwise, and on east
     from its eastern node, as `ring_network`, with both of its approaches divided over their last `merge` metres: the
     route's carriageway straight on along y = 0, the other one-way, swinging out to `gap` metres south of it and into
-    the ring 30 degrees round from the route's node (the side the island is on); a tertiary road north from the
-    ring's top node."""
+    the ring 30 degrees round from the route's node (the side the island is on; the leaving end's `into_deg`); a
+    tertiary road north from the ring's top node. `glancing`: the leaving end's other carriageway runs its last 12 m
+    into the ring nearly along it."""
     cx = 450.0 + radius
     wx, ex = cx - radius, cx + radius
     nodes, ways = {}, []
     angles = np.radians(np.arange(180.0, -180.0, -step_deg))  # clockwise, from the west node
     ring_ids = [100 + k for k in range(len(angles))]
     nodes |= {i: (cx + radius * np.cos(t), radius * np.sin(t)) for i, t in zip(ring_ids, angles)}
-    at = {deg: ring_ids[int(round((180.0 - deg) / step_deg)) % len(ring_ids)] for deg in (0, 90, 180, -30, 210)}
+    at = {deg: ring_ids[int(round((180.0 - deg) / step_deg)) % len(ring_ids)] for deg in (0, 90, 180, into_deg, 210)}
     west = [(x, 0.0) for x in np.arange(0.0, wx - merge - 1e-6, 50.0)]
     nodes |= {k: p for k, p in enumerate(west)}
     east = [(ex + merge + d, 0.0) for d in np.arange(50.0, 1000.0 - ex - merge + 1e-6, 50.0)]
@@ -608,7 +609,14 @@ def divided_network(radius=30.0, step_deg=15.0, gap=12.0, merge=60.0):
     ways.append((2, ring_ids + [ring_ids[0]], {"highway": "secondary", "junction": "roundabout", "oneway": "yes"}))
     ways.append((3, [at[0], 400], one_way))
     ways.append((31, [400] + [300 + k for k in range(len(east))], {"highway": "secondary"}))
-    ways.append((32, [400] + [450 + k for k in range(len(u))] + [at[-30]], one_way))
+    last = []
+    if glancing:
+        th = np.radians(into_deg)
+        tangent = np.array([np.sin(th), -np.cos(th)])  # the way the ring's driven there (clockwise)
+        out = np.array([np.cos(th), np.sin(th)])
+        nodes[460] = tuple(np.array(nodes[at[into_deg]]) - 12.0 * tangent + 1.5 * out)
+        last = [460]
+    ways.append((32, [400] + [450 + k for k in range(len(u))] + last + [at[into_deg]], one_way))
     for k, y in enumerate((60.0, 120.0, 180.0)):
         nodes[500 + k] = (cx, radius + y)
     ways.append((4, [at[90], 500, 501, 502], {"highway": "tertiary", "name": "North Road"}))
@@ -617,10 +625,16 @@ def divided_network(radius=30.0, step_deg=15.0, gap=12.0, merge=60.0):
     return graph.build({"elements": els}, IDENT)
 
 
-def divided(**kw):
+def divided(short_of=None, **kw):
+    """`planned` on `divided_network`. `short_of`: the leaving end's other carriageway mapped as ending that far from
+    the route's centreline, short of it."""
     g = divided_network(**kw)
     xy = route_xy(g)
     found = junctions.find(g, xy)
+    if short_of is not None:
+        e = next(e for e in found["roundabouts"][0]["exits"] if e["way_id"] == 32)
+        line, _, _ = cl.resample(np.asarray(e["line"], float), 0.25)
+        e["line"] = line[np.abs(line[:, 1]) >= short_of].tolist()
     c, sec = arrays(xy)
     return found, c, sec, roundabouts.plan(found["roundabouts"], c, sec, flat)
 
@@ -703,3 +717,21 @@ def test_a_town_ring_s_kerb_runs_on_round_its_splitters_carriageways_with_no_ret
     others = np.vstack([m.positions for m in meshes if validate.is_ground_mesh(m.name) and not kerbs.is_ramp(m.name)])
     assert cKDTree(others).query(np.vstack([m.positions for m in ramps]))[0].max() < 1e-3
     assert not validate.ground_holes(validate.mesh_nodes(meshes), near_m=40.0)[0].size
+
+
+@pytest.mark.parametrize("kw", [{"glancing": True, "into_deg": -60.0, "gap": 22.0},
+                                {"glancing": True, "into_deg": -45.0, "gap": 16.0}, {"short_of": 2.0}])
+def test_a_carriageway_glancing_into_the_ring_or_mapped_just_short_of_the_road_still_gets_its_splitter(kw):
+    """A carriageway running into the ring nearly along it (Kingston's Algona Road) leaves it with a smaller corner, or
+    none; one whose outer edge ends just short of the road's edge (its Channel Highway, 0.37 m) merges where it's
+    nearest."""
+    found, c, sec, p = divided(**kw)
+    (r,) = p["roundabouts"]
+    assert {sp["end"] for sp in r["splitters"]} == {"leaving", "joining"}, r["exits_skipped"]
+
+
+def test_a_carriageway_ending_well_short_of_the_road_is_left_as_before():
+    found, c, sec, p = divided(short_of=3.0)
+    (r,) = p["roundabouts"]
+    assert {sp["end"] for sp in r["splitters"]} == {"joining"}
+    assert any(sk.get("why") == "no_merge" for sk in r["exits_skipped"])

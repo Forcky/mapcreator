@@ -666,7 +666,9 @@ SPLIT_STEP_M = 1.0  # the other carriageway's line is resampled this finely
 SPLIT_NOSE_M = 0.6  # the splitter island ends in its nose where it's narrower than this between the two carriageways
 SPLIT_MIN_W_M = 1.2  # one never wider than this isn't drawn: the two carriageways are as good as one road there
 SPLIT_MIN_AREA_M2 = 3.0
-SPLIT_FLARE_ROWS = 4  # the carriageway's outer edge leaves the ring's this many of its rows along, rounded
+SPLIT_FLARE_ROWS = (4, 2, 0)  # the carriageway's outer edge leaves the ring's this many of its rows along, rounded
+# (the first of these whose outline is simple: a carriageway meeting the ring at a shallow angle may need less)
+SPLIT_MERGE_TOL_M = 1.0  # an outer edge that never quite reaches the road's edge merges where it's nearest, within this
 SPLIT_CORNER_ROWS = 1  # and the island's corner on the ring is cut back this many rows towards the end
 SPLIT_EDGE_CLEAR_M = 0.3  # a carriageway edge's own points keep this far from the road's and the ring's edges
 SPLIT_INNER_CLEAR_M = 0.6  # its centreline's points inside it keep this far from its outline
@@ -743,10 +745,8 @@ def _splitter(e: dict, jid: int, which: str, m: stubs._Mainline, near: stubs._Ne
     i_in, j_in, _ = got_in
     i_out, j_out, p_out = got_out
     ji = j_in + to_end * SPLIT_CORNER_ROWS
-    jo = j_out - to_end * SPLIT_FLARE_ROWS
     ring_end = 0 if which == "leaving" else n - 1
-    if not (0 <= ji < n and 0 <= jo < n) or (ji - ring_end) * away < 1 or (jo - ji) * away < 2 \
-            or min(jo, n - 1 - jo) < 2:
+    if not 0 <= ji < n or (ji - ring_end) * away < 1:
         return None, "ring_room"
     # The island's nose: where it narrows to SPLIT_NOSE_M; the carriageway meets the road where its outer edge does.
     clear = shapely.Polygon(ring_edge).buffer(0)
@@ -756,6 +756,9 @@ def _splitter(e: dict, jid: int, which: str, m: stubs._Mainline, near: stubs._Ne
     i_wide = _first(g_in > SPLIT_MIN_W_M, i_in)
     i_nose = _first(g_in < SPLIT_NOSE_M, i_wide)
     i_merge = _first(g_out <= 0.0, max(i_out, i_wide))
+    if i_merge is None and i_nose is not None:  # it ends just short of the road's edge (the road's line smoothed)
+        k = max(i_out, i_wide) + int(np.argmin(g_out[max(i_out, i_wide):]))
+        i_merge = k if g_out[k] <= SPLIT_MERGE_TOL_M else None
     if i_nose is None or i_merge is None or i_merge <= i_nose:
         return None, "no_merge"
     rn = int(round(m.row(float(near.project(inner[i_nose][None])[0][0]))))
@@ -774,28 +777,6 @@ def _splitter(e: dict, jid: int, which: str, m: stubs._Mainline, near: stubs._Ne
         return p[ok]
 
     inner_c = np.vstack([ring_v(ji)[None], own(inner, i_in + 1, i_nose), road_v(rn)[None]])
-    # The outer edge leaves the ring round a corner from SPLIT_FLARE_ROWS along it (`stubs._fillet`).
-    i_t = min(i_out + 6, i_merge - 1)
-    arc = None
-    if i_t > i_out:
-        t1, q = ring_v(jo), outer[i_t]
-        hr = float(rows.heading[k0 + jo])
-        along_r = np.array([math.cos(hr), math.sin(hr)])
-        if along_r @ (p_out - t1) < 0:
-            along_r = -along_r
-        u = q - outer[i_out]
-        u /= max(float(np.hypot(*u)), 1e-9)
-        det = along_r[0] * -u[1] + u[0] * along_r[1]
-        if abs(det) > 1e-3:
-            # Where the ring's tangent at its row meets the carriageway's outer edge: the corner to round.
-            ab = np.linalg.solve(np.column_stack([along_r, -u]), q - t1)
-            corner = t1 + along_r * ab[0]
-            if ab[0] > 0.5 and ab[1] < 0 and ab[0] < float(np.hypot(*(q - corner))):
-                arc, _ = stubs._fillet(t1, corner, q)
-    if arc is None or not shapely.LineString(arc).is_simple:
-        arc = np.vstack([ring_v(jo)[None], outer[i_out:i_t + 1]])
-    outer_c = np.vstack([arc, own(outer, i_t + 1, i_merge), road_v(rm)[None]])
-    outer_c[0] = ring_v(jo)
 
     def rng(a, b):
         return range(a, b + 1) if b >= a else range(a, b - 1, -1)
@@ -803,11 +784,47 @@ def _splitter(e: dict, jid: int, which: str, m: stubs._Mainline, near: stubs._Ne
     f_pts = np.asarray(f_out["points"], float)[:, :2]  # from the road's edge (row rf) to the ring's (row ring_end)
     island = np.vstack([np.array([road_v(r) for r in rng(rf, rn)]), inner_c[::-1][1:-1],
                         np.array([ring_v(j) for j in rng(ji, ring_end)]), f_pts[::-1][1:-1]])
-    paved = np.vstack([np.array([road_v(r) for r in rng(rn, rm)]), outer_c[::-1][1:-1],
-                       np.array([ring_v(j) for j in rng(jo, ji)]), inner_c[1:-1]])
-    isl, pav = shapely.Polygon(island), shapely.Polygon(paved)
-    if not (isl.is_valid and pav.is_valid) or isl.area < SPLIT_MIN_AREA_M2 or pav.area < SPLIT_MIN_AREA_M2:
+    isl = shapely.Polygon(island)
+    if not isl.is_valid or isl.area < SPLIT_MIN_AREA_M2:
         return None, "outline"
+    i_t = min(i_out + 6, i_merge - 1)
+
+    def outer_edge(flare_rows):
+        """The outer edge from the ring's row `flare_rows` past where it crosses, round a corner from there
+        (`stubs._fillet`), to the road, and the carriageway's outline; None if there's no room or it isn't simple."""
+        jo = j_out - to_end * flare_rows
+        if not 0 <= jo < n or (jo - ji) * away < 2 or min(jo, n - 1 - jo) < 2:
+            return None
+        arc = None
+        if i_t > i_out and flare_rows:
+            t1, q = ring_v(jo), outer[i_t]
+            hr = float(rows.heading[k0 + jo])
+            along_r = np.array([math.cos(hr), math.sin(hr)])
+            if along_r @ (p_out - t1) < 0:
+                along_r = -along_r
+            u = q - outer[i_out]
+            u /= max(float(np.hypot(*u)), 1e-9)
+            if abs(along_r[0] * -u[1] + u[0] * along_r[1]) > 1e-3:
+                # Where the ring's tangent at its row meets the carriageway's outer edge: the corner to round.
+                ab = np.linalg.solve(np.column_stack([along_r, -u]), q - t1)
+                corner = t1 + along_r * ab[0]
+                if ab[0] > 0.5 and ab[1] < 0 and ab[0] < float(np.hypot(*(q - corner))):
+                    arc, _ = stubs._fillet(t1, corner, q)
+        if arc is None or not shapely.LineString(arc).is_simple:
+            arc = np.vstack([ring_v(jo)[None], own(outer, i_out, i_t + 1)])
+        oc = np.vstack([arc, own(outer, i_t + 1, i_merge), road_v(rm)[None]])
+        oc[0] = ring_v(jo)
+        pv = np.vstack([np.array([road_v(r) for r in rng(rn, rm)]), oc[::-1][1:-1],
+                        np.array([ring_v(j) for j in rng(jo, ji)]), inner_c[1:-1]])
+        poly = shapely.Polygon(pv)
+        if not poly.is_valid or poly.area < SPLIT_MIN_AREA_M2:
+            return None
+        return jo, oc, pv, poly
+
+    got = next((g for g in map(outer_edge, SPLIT_FLARE_ROWS) if g is not None), None)
+    if got is None:
+        return None, "outline"
+    jo, outer_c, paved, pav = got
     both = shapely.union(isl, pav)
     if both.buffer(-0.05).intersects(road) or (taken is not None and both.buffer(-0.05).intersects(taken)):
         return None, "overlaps"
