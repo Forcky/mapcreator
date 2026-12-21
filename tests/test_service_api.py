@@ -143,11 +143,11 @@ def test_per_ip_daily_limit(make):
     assert submit(c("203.0.113.99"), job(147.32)).status_code == 201
 
 
-def test_a_refused_route_doesnt_count_towards_the_daily_limit(make):
+def test_a_failed_build_doesnt_count_towards_the_daily_limit(make):
     from mapcreator.pipeline import route_stage
     from mapcreator.service.worker import INTERNAL_ERROR, public_error
 
-    c = make(jobs_per_ip_per_day=1)
+    c = make(jobs_per_ip_per_day=2)
     # The preview was down, so a route too short for the gates was built, and the route stage refused it.
     assert submit(c(), job(147.30)).status_code == 201
     lease = claim(c())
@@ -155,12 +155,14 @@ def test_a_refused_route_doesnt_count_towards_the_daily_limit(make):
     assert c().post(f"/api/worker/jobs/{lease['id']}/fail", headers=AUTH,
                     json={"worker_id": lease["worker_id"], "error": refused}).status_code == 200
     assert submit(c(), job(147.31)).status_code == 201
-    # A build that fails on its own still counts.
+    # Nor does a build that fails on our side (it used to, until 21 Dec 2026).
     lease = claim(c())
     c().post(f"/api/worker/jobs/{lease['id']}/fail", headers=AUTH,
              json={"worker_id": lease["worker_id"], "error": INTERNAL_ERROR})
-    r = submit(c(), job(147.32))
-    assert r.status_code == 429 and "1 tracks a day" in r.json()["detail"]
+    assert submit(c(), job(147.32)).status_code == 201
+    assert submit(c(), job(147.33)).status_code == 201  # two queued: the limit
+    r = submit(c(), job(147.34))
+    assert r.status_code == 429 and "2 tracks a day" in r.json()["detail"]
 
 
 def test_same_road_returns_the_same_job(client):

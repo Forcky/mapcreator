@@ -472,7 +472,7 @@
       state.route = null;
       if (err.status === 0 || err.status === 503) {
         // The preview service is down, not the road: let people build anyway. The build checks the route itself,
-        // and a route it refuses doesn't count towards the daily limit (`db.is_route_refusal`).
+        // and a route it refuses, like any failed build, doesn't count towards the daily limit (`db.submit`).
         el.routeInfo.textContent = "The route preview isn't available right now, so this route hasn't been checked. " +
           "You can still build it; if it's refused, it won't count towards your daily limit.";
         state.routeUsable = true;

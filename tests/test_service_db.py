@@ -365,37 +365,36 @@ def _fail_next(store, error: str) -> None:
     assert store.fail(rec.id, rec.worker_id, error)
 
 
-def test_a_refused_route_doesnt_count_towards_the_daily_limit_but_a_failed_build_does(store):
+def test_no_failed_job_counts_towards_the_daily_limit(store):
     from mapcreator.service.worker import INTERNAL_ERROR
 
-    refusal = _refusals()[0]
     assert _submit(store, 1) == "created"
-    _fail_next(store, refusal)
-    assert store.count_recent_for_ip("ip") == 0
+    _fail_next(store, _refusals()[0])  # the road as drawn
     assert _submit(store, 2) == "created"
-    _fail_next(store, INTERNAL_ERROR)  # the build's own failure still counts
-    assert _submit(store, 3) == "created"
+    _fail_next(store, INTERNAL_ERROR)  # our own failure (21 Dec 2026: these used to count)
+    assert store.count_recent_for_ip("ip") == 0
+    assert _submit(store, 3) == "created" and _submit(store, 4) == "created"  # queued: these count
     assert store.count_recent_for_ip("ip") == 2
-    assert _submit(store, 4) == "ip_limit"
+    assert _submit(store, 5) == "ip_limit"
 
 
-def test_a_build_that_stopped_responding_still_counts(store, clock):
+def test_a_build_that_stopped_responding_doesnt_count_either(store, clock):
     assert _submit(store, 1, per_ip=1) == "created"
     for _ in range(2):
         store.claim_next()
         clock.t += 3600
         store.requeue_stale(60)
     assert store.list_jobs()[0].error == STALE_ERROR
-    assert _submit(store, 2, per_ip=1) == "ip_limit"
+    assert _submit(store, 2, per_ip=1) == "created"
 
 
-def test_refusals_alone_are_held_to_the_backstop(store):
+def test_failures_alone_are_held_to_the_backstop(store):
     from mapcreator.service.db import REFUSALS_BACKSTOP
+    from mapcreator.service.worker import INTERNAL_ERROR
 
-    refusal = _refusals()[3]
     for n in range(REFUSALS_BACKSTOP * 2):
         assert _submit(store, n) == "created"
-        _fail_next(store, refusal)
+        _fail_next(store, _refusals()[3] if n % 2 else INTERNAL_ERROR)
     assert store.count_recent_for_ip("ip") == 0
     assert _submit(store, 99) == "ip_limit"
 
