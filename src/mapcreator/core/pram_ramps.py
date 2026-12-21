@@ -94,7 +94,7 @@ def built_kerbs(kerbs: kc.Kerbs, s: np.ndarray, ramp_plan: list, rings: list) ->
     if town:
         k = {side: np.asarray(out.k[side], float).copy() for side in "LR"}
         for r in town:
-            a, b = (int(v) for v in r["mouth"]["rows"])
+            a, b = rb_core.island_rows(r)
             k["L" if r["island_side"] == "left" else "R"][a + 1:b] = 0.0
         out = kc.Kerbs(k, out.path, out.paved, out.concrete, out.placed)
     return out
