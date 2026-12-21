@@ -413,6 +413,34 @@ input[type="radio"] {
   pointer-events: none; /* drags reach the point underneath */
 }
 
+/* The point a build refused the route at: ringed, so it's the one the person drags. */
+.marker-problem {
+  box-shadow: 0 0 0 4px var(--danger), 0 0 0 8px rgba(0, 0, 0, 0.2);
+}
+
+/* Why a build failed: what, how to fix it, and (folded) the builder's own words. */
+.problem {
+  margin: 0.75rem 0;
+  padding: 0.6rem 0.8rem;
+  border-left: 4px solid var(--danger);
+  background: var(--danger-bg);
+}
+
+.problem-title {
+  margin: 0 0 0.35rem;
+  font-weight: 700;
+  color: var(--danger);
+}
+
+.problem-fix {
+  margin: 0 0 0.35rem;
+}
+
+.problem-details summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
 /* ----- the job ----- */
 
 .job {

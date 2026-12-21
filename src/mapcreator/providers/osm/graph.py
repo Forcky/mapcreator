@@ -62,7 +62,17 @@ SERVICE_LABELS = {"driveway": "driveway", "parking_aisle": "car park aisle", "al
 
 
 class RouteError(ValueError):
-    pass
+    """A route that can't be built as drawn. The message is written for the person who drew it. `kind` names the
+    refusal for the web page (`service.refusals`), `point` is the waypoint it's about (0-based), and `xy` the spot in
+    the region's metres where there's one better than a point; the route stage adds `lon`/`lat` from either."""
+
+    def __init__(self, message: str, *, kind: str | None = None, point: int | None = None,
+                 xy: tuple[float, float] | None = None, along_m: float | None = None):
+        super().__init__(message)
+        self.kind, self.point, self.along_m = kind, point, along_m
+        self.xy = None if xy is None else (float(xy[0]), float(xy[1]))
+        self.lon: float | None = None
+        self.lat: float | None = None
 
 
 @dataclass
@@ -156,6 +166,10 @@ def refusal(tags: dict, *, tracks: bool = True) -> str | None:
     return None
 
 
+# `refusal`'s reasons as `RouteError.kind`s; anything else (an index without track grades) is "track_unroutable".
+REFUSAL_KINDS = {"private": "private_road", "service": "service_road", "grade": "rough_track", "4wd": "four_wd_track"}
+
+
 def refusal_message(point: int, tags: dict, reason: str) -> str:
     """What to tell the person when point `point` (0-based) is on a way a route can't use (`refusal`) and nothing a
     route may use is in reach."""
@@ -194,7 +208,7 @@ def build(osm: dict, to_xy: Transformer, *, tracks: bool = True) -> RoadGraph:
     nodes = {e["id"]: (e["lon"], e["lat"]) for e in osm["elements"] if e["type"] == "node"}
     ways = [e for e in osm["elements"] if e["type"] == "way"]
     if not ways:
-        raise RouteError("no drivable roads in the area")
+        raise RouteError("no drivable roads in the area", kind="no_roads")
 
     ids = np.fromiter(nodes.keys(), dtype=np.int64)
     lonlat = np.array(list(nodes.values()), dtype=float)
@@ -294,10 +308,12 @@ def route(g: RoadGraph, waypoints_xy: np.ndarray, *, max_snap_m: float = MAX_SNA
             kr, _, _, dist_r = _nearest_segment(g, p, ~ok)
             if dist_r <= max_snap_m:
                 wr = int(g.seg_way[kr])
-                raise RouteError(refusal_message(j, g.ways[wr]["tags"], g.refused[wr]))
+                raise RouteError(refusal_message(j, g.ways[wr]["tags"], g.refused[wr]),
+                                 kind=REFUSAL_KINDS.get(g.refused[wr], "track_unroutable"), point=j)
             if not np.isfinite(dist):
-                raise RouteError("no drivable roads in the area")
-            raise RouteError(f"waypoint {j + 1} is {dist:.0f} m from the nearest drivable road")
+                raise RouteError("no drivable roads in the area", kind="no_roads")
+            raise RouteError(f"waypoint {j + 1} is {dist:.0f} m from the nearest drivable road",
+                             kind="far_from_road", point=j)
         vi = n + j
         virtual.append(vi)
         on_segment.setdefault(k, []).append((t, vi))
@@ -344,7 +360,8 @@ def route(g: RoadGraph, waypoints_xy: np.ndarray, *, max_snap_m: float = MAX_SNA
     for leg, (s, t) in enumerate(zip(virtual, virtual[1:])):
         dist, pred = dijkstra(mat, directed=True, indices=s, return_predecessors=True)
         if not np.isfinite(dist[t]):
-            raise RouteError(f"no drivable connection from waypoint {leg + 1} to {leg + 2}")
+            raise RouteError(f"no drivable connection from waypoint {leg + 1} to {leg + 2}", kind="no_connection",
+                             point=leg + 1)
         leg_nodes = [t]
         while leg_nodes[-1] != s:
             leg_nodes.append(int(pred[leg_nodes[-1]]))

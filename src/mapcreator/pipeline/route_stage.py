@@ -397,20 +397,34 @@ def refusal(route: osm_graph.Route, points_xy: np.ndarray, max_length_km: float)
     s = cumulative(route.xy)
     length = float(s[-1])
     if length > max_length_km * 1000:
-        return RouteTooLong(f"The route is {length / 1000:.1f} km; the limit is {max_length_km:g} km.")
+        return RouteTooLong(f"The route is {length / 1000:.1f} km; the limit is {max_length_km:g} km.", kind="too_long")
     if length < MIN_LENGTH_M:
-        return RouteTooShort(too_short_message(length))
+        return RouteTooShort(too_short_message(length), kind="too_short")
     back = turn_back(route.xy)
     if back is not None:
         place = turn_back_place(route.xy, back[0], back[1], points_xy, segment_names(route))
-        return RouteTurnsBack(turns_back_message(back[1], float(s[back[0]]), **place))
+        return RouteTurnsBack(turns_back_message(back[1], float(s[back[0]]), **place),
+                              kind="side_road" if place.get("side_street") else "turns_back",
+                              point=place.get("point"), xy=route.xy[back[0]], along_m=float(s[back[0]]))
     u = u_turn(route.xy, ring_spans(route), segment_names(route))
     if u is not None:
-        return RouteTurnsBack(u_turn_message(float(s[u])))
+        return RouteTurnsBack(u_turn_message(float(s[u])), kind="u_turn", xy=route.xy[u], along_m=float(s[u]))
     beside = alongside(route.xy)
     if beside is not None:
-        return RouteTurnsBack(alongside_message(float(s[beside[0]]), beside[1]))
+        return RouteTurnsBack(alongside_message(float(s[beside[0]]), beside[1]), kind="alongside",
+                              xy=route.xy[beside[0]], along_m=float(s[beside[0]]))
     return None
+
+
+def locate(error: osm_graph.RouteError, to_lonlat, waypoints: Sequence) -> osm_graph.RouteError:
+    """`error` with `lon`/`lat` set for the web page to mark: its spot (`xy`, the region's metres, through
+    `to_lonlat`), or else the waypoint it names (`point`, 0-based, into the job's `waypoints`)."""
+    if error.xy is not None:
+        lon, lat = to_lonlat.transform(error.xy[0], error.xy[1])
+        error.lon, error.lat = float(lon), float(lat)
+    elif error.point is not None and 0 <= error.point < len(waypoints):
+        error.lon, error.lat = float(waypoints[error.point].lon), float(waypoints[error.point].lat)
+    return error
 
 
 def find_guided_route(data: dict, tracks: dict, routable: bool, to_xy, points_xy: np.ndarray,
@@ -655,8 +669,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if job.guide:
         guide = [np.column_stack(to_xy.transform([w.lon for w in leg], [w.lat for w in leg])) if leg
                  else np.zeros((0, 2)) for leg in job.guide]
-    route, g, data = find_guided_route(data, tracks, routable, to_xy, np.column_stack([wx, wy]), guide,
-                                       job.max_length_km)
+    try:
+        route, g, data = find_guided_route(data, tracks, routable, to_xy, np.column_stack([wx, wy]), guide,
+                                           job.max_length_km)
+    except osm_graph.RouteError as e:
+        raise locate(e, region.to_lonlat(), job.waypoints)  # so the page can mark where
     length = float(cumulative(route.xy)[-1])
 
     sharp = sharp_turns(route.xy)

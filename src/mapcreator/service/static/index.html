@@ -87,9 +87,18 @@
       <div id="job" class="job" hidden>
         <h3 class="subhead">Your track</h3>
         <p id="job-status" role="status" aria-live="polite"></p>
+        <div id="problem" class="problem" hidden>
+          <p id="problem-title" class="problem-title"></p>
+          <p id="problem-fix" class="problem-fix"></p>
+          <p id="problem-where" class="hint" hidden></p>
+          <details class="problem-details">
+            <summary>What the builder found</summary>
+            <p id="problem-message"></p>
+          </details>
+        </div>
         <div id="override" class="downloads" hidden>
           <button type="button" id="override-button" class="button">Generate anyway</button>
-          <p class="hint">Builds this road as it is, tight bend and all (it's marked on the map). It counts as a new track towards the daily limit.</p>
+          <p class="hint">Builds this road as it is, tight bend and all (it's marked on the map). If it's built, it counts as a new track towards the daily limit.</p>
         </div>
         <p id="bend-note" class="notice" hidden></p>
         <dl id="job-summary" class="summary" hidden></dl>

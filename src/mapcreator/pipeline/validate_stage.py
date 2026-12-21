@@ -2,10 +2,14 @@
 
 A build failure raises `ValidationFailed`, which the hosted service shows as an internal error. A bend
 tighter than any real road raises `TightBend` instead: a message for the person who drew the route, saying
-where the bend is, and whether they can ask for the road to be built anyway.
+where the bend is, and whether they can ask for the road to be built anyway. Where such a bend also leaves a
+timing gate reaching across the road's other leg, `GateBlocked` says which end of the route to move, as building
+it anyway wouldn't help.
 """
 
 from __future__ import annotations
+
+import re
 
 import numpy as np
 import shapely
@@ -49,6 +53,52 @@ class TightBend(ValidationFailed):
     def detail(self) -> dict:
         return {"radius_m": round(self.radius_m, 1), "along_m": round(self.along_m, 1),
                 "lon": round(self.lon, 6), "lat": round(self.lat, 6), "overridable": self.overridable}
+
+
+class GateBlocked(ValidationFailed):
+    """A timing gate can't stand clear of the road because the route doubles back on itself, in a bend tighter than
+    any real road, right beside it: the gate would reach across the road a second time. Generating it anyway
+    wouldn't help, so the message, for the person who drew it, says which end of the route to move (`end`: "start",
+    "finish" or "both"). (21 Dec 2026: a 3.9 m hairpin 0.1 km from the start failed four times as an internal error,
+    its start gate's end on the other leg.)"""
+
+    def __init__(self, end: str, radius_m: float, along_m: float, lon: float, lat: float):
+        self.end, self.radius_m, self.along_m, self.lon, self.lat = end, radius_m, along_m, lon, lat
+        hairpin = f"The route doubles back on itself in a {radius_m:.1f} m hairpin about {along_m / 1000:.1f} km from " \
+                  "the start"
+        if end == "both":
+            text = (f"{hairpin}, so close to both ends that the start and finish lines would reach across the road a "
+                    "second time. Make the route longer, so it starts and ends well clear of the hairpin.")
+        else:
+            point, verb = ("last", "ends") if end == "finish" else ("first", "starts")
+            text = (f"{hairpin}, so close to the {end} that the {end} line would reach across the road a second "
+                    f"time. Move the {point} point so the track {verb} on a straighter stretch, well clear of the "
+                    "hairpin.")
+        super().__init__(text)
+
+    def detail(self) -> dict:
+        return {"kind": "gate_blocked", "point_end": self.end, "along_m": round(self.along_m, 1),
+                "lon": round(self.lon, 6), "lat": round(self.lat, 6)}
+
+
+# A timing gate with an end on the road (`validate.gate_problems`), as the report words it.
+_GATE_END_ON_ROAD = re.compile(r"^(?P<layout>[^:]+): (?P<gate>AC_AB_START|AC_AB_FINISH) gate spans the road "
+                               r"\([^)]*\): (left end|right end) on the road(, (left end|right end) on the road)?$")
+
+
+def gate_blocked_by_bend(failed: list[str], bends: list) -> str | None:
+    """Where every build failure is a timing gate with an end on the road, on a route with a bend tighter than any
+    real road (the hairpin's other leg, beside the gate), which end of the route as drawn that is: "start",
+    "finish" or "both". None where it's anything else."""
+    if not failed or not bends:
+        return None
+    ends = set()
+    for f in failed:
+        m = _GATE_END_ON_ROAD.match(f)
+        if m is None:
+            return None
+        ends.add("finish" if ("reverse" in m["layout"]) != (m["gate"] == "AC_AB_FINISH") else "start")
+    return ends.pop() if len(ends) == 1 else "both"
 
 
 def _where(job: Job, work: WorkDir, bend: validate.TightBend) -> tuple[float, float, float]:
@@ -370,6 +420,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     rep.warnings += signal_notes(work)
     work.write_json(STAGE, "report.json", {"ok": rep.ok, "passed": rep.passed, "failed": rep.failed,
                                            "route_failed": rep.route_failed, "warnings": rep.warnings})
+    end = gate_blocked_by_bend(rep.failed, rep.bends)
+    if end is not None:
+        bend = min(rep.bends, key=lambda b: b.radius_m)
+        along, lon, lat = _where(job, work, bend)
+        raise GateBlocked(end, bend.radius_m, along, lon, lat)
     if rep.failed:
         raise ValidationFailed("; ".join(rep.failed + rep.route_failed))
     out: dict = {"ok": True, "checks": len(rep.passed)}

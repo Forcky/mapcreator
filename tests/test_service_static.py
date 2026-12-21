@@ -91,6 +91,23 @@ def test_when_the_preview_is_down_the_page_still_lets_people_build_and_says_what
         assert words in branch, words
 
 
+def test_every_element_the_script_looks_up_is_on_the_page():
+    html = INDEX.read_text(encoding="utf-8")
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    ids = set(re.findall(r'\$\("([a-z0-9-]+)"\)', script))
+    assert {"problem", "problem-title", "problem-fix", "problem-message"} <= ids
+    assert [i for i in sorted(ids) if f'id="{i}"' not in html] == []
+
+
+def test_a_refused_road_isnt_sent_again_unchanged():
+    """A road the build refused as drawn holds the build button until a point moves (21 Dec 2026: one road was sent
+    five times in three minutes), and the page shows the server's title, fix and spot for the failure."""
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "state.refusedPoints = state.sentPoints" in script
+    assert "state.refusedPoints === pointsKey()" in script
+    assert "job.problem" in script and "problem.fix" in script and "marker-problem" in script
+
+
 def test_static_files_are_served_with_the_security_headers(tmp_path):
     settings = ServiceSettings(db_path=tmp_path / "jobs.sqlite3", storage_dir=tmp_path / "downloads", ip_salt="s")
     client = TestClient(create_app(settings, router=object()))

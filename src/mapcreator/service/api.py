@@ -36,7 +36,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -44,6 +44,7 @@ from mapcreator import __version__, buildinfo
 from mapcreator.job import MAX_SNAP_M, MAX_WAYPOINTS, Job, Waypoint, public_track_id, straight_line_m
 from mapcreator.pipeline import STAGE_NAMES
 from mapcreator.regions import REGIONS
+from mapcreator.service import refusals
 from mapcreator.service.db import JobStore, route_hash
 from mapcreator.service.routing import (DevRouter, GraphHopperRouter, OutOfArea, RoutePreview, Router,
                                         RouterUnavailable, RoutingError, check_region)
@@ -129,11 +130,37 @@ class TightBendDetail(BaseModel):
     overridable: bool
 
 
+class RouteRefusalDetail(BaseModel):
+    """Which refusal of the route as drawn (`refusals.TEXT`), the job's waypoint it's about, and where."""
+    model_config = ConfigDict(extra="forbid")
+
+    kind: str = Field(max_length=40)
+    point: int | None = Field(default=None, ge=0, le=MAX_WAYPOINTS)
+    point_end: Literal["start", "finish", "both"] | None = None
+    along_m: float | None = Field(default=None, ge=0, le=100_000)
+    lon: float | None = Field(default=None, ge=-180, le=180)
+    lat: float | None = Field(default=None, ge=-90, le=90)
+
+    @field_validator("kind")
+    @classmethod
+    def _known(cls, kind: str) -> str:
+        if kind not in refusals.DETAIL_KINDS:
+            raise ValueError("unknown refusal")
+        return kind
+
+
 class FailRequest(WorkerLease):
     error: str = Field(max_length=20_000)
-    # A failure the page can act on: a bend too tight to drive, and where it is.
-    code: Literal["tight_bend"] | None = None
-    detail: TightBendDetail | None = None
+    # A failure the page can act on: a bend too tight to drive, or the route refused as drawn, and where.
+    code: Literal["tight_bend", "route"] | None = None
+    detail: TightBendDetail | RouteRefusalDetail | None = None
+
+    @model_validator(mode="after")
+    def _detail_fits_code(self) -> FailRequest:
+        want = {"tight_bend": TightBendDetail, "route": RouteRefusalDetail}.get(self.code or "")
+        if self.detail is not None and not isinstance(self.detail, want or ()):
+            raise ValueError("the detail doesn't go with the code")
+        return self
 
 
 # ----- helpers -----
@@ -658,6 +685,7 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             "failure": None,
             "can_override": False,
             "retry_job": None,
+            "problem": None,
         }
         if record.status == "running" and record.stage in STAGE_NAMES:
             out["stage"] = {"name": record.stage, "number": STAGE_NAMES.index(record.stage) + 1,
@@ -677,6 +705,8 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
         elif record.status == "failed":
             out["error"] = record.error or "The build failed."
             failure = record.failure or {}
+            # What went wrong in words for the person, how to fix it, and where (`refusals.explain`).
+            out["problem"] = refusals.explain(out["error"], failure, record.job, internal_error=refusals.INTERNAL_ERROR)
             if failure.get("code") == "tight_bend":
                 out["failure"] = {"code": "tight_bend", "radius_m": failure["radius_m"],
                                   "km": round(failure["along_m"] / 1000, 1), "lon": failure["lon"],

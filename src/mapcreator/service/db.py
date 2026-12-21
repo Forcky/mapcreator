@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import secrets
 import sqlite3
 import time
@@ -34,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mapcreator.job import Job
+from mapcreator.service import refusals
 
 STATUSES = ("queued", "running", "done", "failed")
 # A job is tried this many times before a silent worker gets it marked failed.
@@ -50,30 +50,16 @@ REFUSALS_BACKSTOP = 5  # 50 jobs a day at the default limit of 10 (raised from 2
 # road data or the code can be tried.
 REFUSAL_REUSE_S = 3600.0
 
-# The route stage's refusals of the route as it was drawn: every `osm_graph.RouteError` the build raises
-# (`route_stage.RouteTooShort`, `RouteTurnsBack`, `RouteTooLong`, and the OSM graph's own), as `worker.public_error`
-# words them. The store keeps only a failed job's message, so the message is what tells a refusal apart; the web app
-# doesn't import the pipeline, so they're matched by their fixed words, which tests check against the real messages.
-# They decide which failed job is handed back to the same road sent again (REFUSAL_REUSE_S); no failed job counts
-# towards the daily limit. A refusal whose words change, or a new one not listed here, is simply built again.
-_ROUTE_REFUSALS = re.compile("|".join([
-    r"The route is \S+ \S+ long; a track needs at least ",  # route_stage.too_short_message
-    r"The route is \S+ km; the limit is \S+ km\.$",  # route_stage.RouteTooLong
-    r"The route turns back on itself ",  # route_stage.turns_back_message
-    r"Point \d+ is in a side road or track\b",  # route_stage.turns_back_message, side_street
-    r"The route makes a U-turn ",  # route_stage.u_turn_message
-    r"The route comes back alongside itself ",  # route_stage.alongside_message
-    r"Point \d+ is on a (private road|private track|private service road|soft track|four-wheel-drive track|track)\b",
-    r"Point \d+ is on an? [^,]*, tagged service=",  # refusal_message, a driveway, car park aisle, lane or the like
-    r"Waypoint \d+ is \d+ m from the nearest drivable road\.$",
-    r"No drivable connection from waypoint \d+ to \d+\.$",
-    r"No drivable roads in the area\.$",
-]))
+# The route stage's refusals of the route as it was drawn are told apart by their fixed words (`refusals.kind_of`):
+# the store keeps only a failed job's message, and the web app doesn't import the pipeline, so tests check the
+# patterns against the real messages. They decide which failed job is handed back to the same road sent again
+# (REFUSAL_REUSE_S); no failed job counts towards the daily limit. A refusal whose words change, or a new one not
+# listed there, is simply built again.
 
 
 def is_route_refusal(error: str | None) -> bool:
     """Whether a failed job's message is the build refusing the route as drawn (`_ROUTE_REFUSALS`)."""
-    return bool(error) and _ROUTE_REFUSALS.match(error) is not None
+    return refusals.kind_of(error) in refusals.ROUTE_KINDS
 
 
 SCHEMA = """
