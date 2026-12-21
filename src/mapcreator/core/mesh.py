@@ -147,7 +147,8 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
     `path_l`/`path_r`: (width, rise) per station, where the width is finite: a kerbed town road's kerb and footpath
     (`core.kerbs`) in place of the verge, its outer edge that far beyond the road's edge (wider than a verge, but always
     0.5 m short of how far the skirt may reach) and that much above it; the skirt's columns then run from there out to
-    where they'd reach anyway. Stations without one are built exactly as without it."""
+    where they'd reach anyway. Stations without one are built exactly as without it. A third array, if given, weights
+    (0..1) how far the skirt there is eased to the footpath (`_ease_to_path`); 1 where not given."""
     nrm = np.column_stack([-np.sin(heading), np.cos(heading)])  # left
     step = float(np.median(np.hypot(*np.diff(xy, axis=0).T))) if len(xy) > 1 else 1.0
     full = VERGE_M + SKIRT_STEPS_M[-1]
@@ -173,9 +174,12 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
             verge = np.where(use, np.minimum(np.where(use, width, 0.0), verge), verge)
             verge_h = np.where(use, edge_h + np.where(use, rise, 0.0), verge_h)
         wide = np.zeros(len(half), bool)
+        ease = np.zeros(len(half))
         if path is not None:
-            width, rise = (np.asarray(a, dtype=float) for a in path)
+            width, rise = (np.asarray(a, dtype=float) for a in path[:2])
             wide = np.isfinite(width)
+            ease = np.where(wide, np.clip(np.nan_to_num(np.asarray(path[2], dtype=float)), 0.0, 1.0)
+                            if len(path) > 2 else 1.0, 0.0)
             verge = np.where(wide, np.minimum(np.where(wide, width, 0.0), reach - 0.5), verge)
             verge_h = np.where(wide, edge_h + np.where(wide, rise, 0.0), verge_h)
         offs = [half + verge]
@@ -188,15 +192,15 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
                     plain = np.where(wide, half + verge + (reach - verge) * (d / SKIRT_STEPS_M[-1]), plain)
                 offs.append(plain)
                 hs.append(None)  # from the DEM
-            return offs, hs
+            return offs, hs, ease
         skirt = np.minimum(reach, np.maximum(np.asarray(skirt_cap, dtype=float) - half, verge + 0.5)) - verge
         for d in SKIRT_STEPS_M:
             offs.append(half + verge + skirt * (d / SKIRT_STEPS_M[-1]))
             hs.append(None)
-        return offs, hs
+        return offs, hs, ease
 
-    lo, lh = side(half_l, slope_l, lim_l, skirt_cap_l, verge_l, path_l)
-    ro, rh = side(half_r, slope_r, lim_r, skirt_cap_r, verge_r, path_r)
+    lo, lh, ease_l = side(half_l, slope_l, lim_l, skirt_cap_l, verge_l, path_l)
+    ro, rh, ease_r = side(half_r, slope_r, lim_r, skirt_cap_r, verge_r, path_r)
 
     # Columns left (outermost) -> right (outermost). Offsets positive to the left.
     cols_off = [o for o in reversed(lo)] + [half_l, half_l / 2, np.zeros_like(half_l), -half_r / 2, -half_r] + \
@@ -217,8 +221,32 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
         else:
             h[:, j] = hj
     nl = len(lo)
+    _ease_to_path(e, n, h, off, list(range(nl - 1, -1, -1)), ease_l, dem_sample)
+    _ease_to_path(e, n, h, off, list(range(nl + 5, off.shape[1])), ease_r, dem_sample)
     return Ribbon(e=e, n=n, h=h, road_cols=slice(nl, nl + 5), left_cols=slice(0, nl + 1),
                   right_cols=slice(nl + 4, off.shape[1]))
+
+
+def _ease_to_path(e: np.ndarray, n: np.ndarray, h: np.ndarray, off: np.ndarray, cols: list[int], ease: np.ndarray,
+                  dem_sample) -> None:
+    """Behind a kerbed footpath (`build_ribbon(path_l=, path_r=)`), the skirt eased to the footpath's back edge, in place.
+    The footpath is set from the road (its kerb's rise and its own crossfall), the skirt's columns from the DEM, so the
+    back edge stands some way above or below the ground there: 0.2 to 0.4 m in town, where the road is laid on the
+    DEM. Left to the skirt's first column, a fifth of the way out, that difference made a ramp of 1 in 4 or steeper
+    against the 2 % footpath, which lifted a car coming off the grass onto it (in game, New Town roundabout, Dec 2026).
+    So the ground keeps its own shape but takes the difference along, fading it out evenly to nothing at the skirt's
+    outer edge, which still meets the terrain on the DEM. `cols`: the side's columns, the back edge first, outwards;
+    `ease`: each row's weight (0 leaves the row as it was)."""
+    rows = np.flatnonzero(ease > 0)
+    if not len(rows) or len(cols) < 3:
+        return
+    back, outer = cols[0], cols[-1]
+    ground = np.asarray(dem_sample(e[rows, back], n[rows, back]), dtype=float)
+    lift = np.where(np.isfinite(ground), h[rows, back] - ground, 0.0) * ease[rows]
+    span = np.abs(off[rows, outer] - off[rows, back])
+    for j in cols[1:-1]:
+        frac = np.abs(off[rows, j] - off[rows, back]) / np.maximum(span, 1e-9)
+        h[rows, j] += lift * (1.0 - np.clip(frac, 0.0, 1.0))
 
 
 def _grid_triangles(rows: int, cols: int) -> np.ndarray:
