@@ -217,3 +217,31 @@ def test_the_ai_stops_past_the_finish_gate():
     long = ai_line.runoff_hints(12_800.0, layout.finish_distance(12_800.0))
     stop = next(a for a, _, p in long if p == 0)
     assert ai_line.END_INSET_M + stop * (12_760.0 - ai_line.END_INSET_M) == pytest.approx(12_760.0 - 60.0)
+
+
+def test_the_ai_stops_at_the_stop_board():
+    # Blackfish Road (15 Dec): the STOP board 125 m past the finish, the stop 150 m past it, and every car stopped
+    # about 20 m past the board. The stop now starts just before the board, and the ramp before it ends there.
+    from mapcreator.core import layout, stage_boards
+
+    length = 12_800.0
+    last = length - layout.AI_END_SHORT_M
+    finish = layout.finish_distance(length)
+    board = next(sp for sp in stage_boards.plan(length, layout.GATE_FROM_END_M, finish) if sp.kind == "stop").d_m
+    sections = ai_line.runoff_hints(length, finish, stop_board=board)
+
+    def metres(f):
+        return ai_line.END_INSET_M + f * (last - ai_line.END_INSET_M)
+
+    assert [p for *_, p in sections] == [0.5, 0.2, 0.0]
+    assert all(a[1] == b[0] for a, b in zip(sections, sections[1:])) and sections[-1][1] == 1.0
+    assert metres(sections[0][0]) == pytest.approx(finish)
+    assert metres(sections[2][0]) == pytest.approx(board - layout.AI_STOP_BEFORE_BOARD_M)
+    # A board close to the finish: the ramp's first section reaches the stop, and the AI still crosses the gate.
+    near = ai_line.runoff_hints(length, finish, stop_board=finish + 12.0)
+    assert [p for *_, p in near] == [0.5, 0.0]
+    assert metres(near[1][0]) == pytest.approx(finish + layout.AI_STOP_AFTER_FINISH_M)
+    # On a short run-off the board's stop is still before the line's end, and with none the ramp is as before.
+    short = layout.finish_distance(300.0)
+    assert ai_line.runoff_hints(300.0, short, stop_board=300.0 - 15.0)[-1] == ai_line.runoff_hints(300.0, short)[-1]
+    assert ai_line.runoff_hints(length, finish, stop_board=None) == ai_line.runoff_hints(length, finish)

@@ -139,14 +139,30 @@ def test_the_atlas_draws_each_board_in_its_colours():
 
 def test_the_materials_take_the_closure_signs_values_by_day_and_at_night():
     mats = stage_boards.materials()
-    assert set(mats) == {stage_boards.MATERIAL, stage_boards.RETRO_MATERIAL}
+    assert set(mats) == {stage_boards.MATERIAL, stage_boards.RETRO_MATERIAL, stage_boards.RED_RETRO_MATERIAL}
     assert all(m.texture == stage_boards.TEXTURE for m in mats.values())
-    assert mats[stage_boards.RETRO_MATERIAL].properties["ksSpecular"] == 0.0
+    assert all(m.properties["ksSpecular"] == 0.0 for m in mats.values())
     assert mats[stage_boards.RETRO_MATERIAL].night_diffuse == 0.9 and mats[stage_boards.MATERIAL].night_diffuse == 0.35
+    # The red faces come down at night as the plain material does: at 0.9 they read pale pink (15 Dec).
+    assert mats[stage_boards.RED_RETRO_MATERIAL].night_diffuse == 0.35
     scene = Scene(None, materials=mats)
     rows = [type("M", (), {"name": n, "properties": dict(m.properties)})() for n, m in mats.items()]
     assert track_stage.retro_materials([scene], rows) == {stage_boards.MATERIAL: (0.35, 0.6),
-                                                          stage_boards.RETRO_MATERIAL: (0.9, 0.6)}
+                                                          stage_boards.RETRO_MATERIAL: (0.9, 0.6),
+                                                          stage_boards.RED_RETRO_MATERIAL: (0.35, 0.6)}
+
+
+def test_the_red_faces_are_on_their_own_material(road_scene):
+    line, prof, half, sl, sr, frame, _ = road_scene
+    road = road_model(line, prof, half, sl, sr, False)
+    start, finish = gate_distances(road)
+    built = stage_boards.build(stage_boards.plan(road.length, start, finish), road, frame, ground=flat)
+    quads = {mat: sum(len(m.triangles) // 2 for m in built.meshes if m.material == mat)
+             for mat in stage_boards.FACE_MATERIALS}
+    red = sum(len(s.sides) for s in built.spots if s.kind in stage_boards.RED_KINDS)
+    assert red and quads[stage_boards.RED_RETRO_MATERIAL] == red
+    assert quads[stage_boards.RETRO_MATERIAL] == built.stats["boards"] - red
+    assert stage_boards.faces(built.meshes) == built.stats["boards"]
 
 
 # -- the meshes, and each layout's KN5 ---------------------------------------------------------------------------------
@@ -195,7 +211,7 @@ def test_each_board_stands_beyond_both_edges_on_the_ground_facing_oncoming_traff
     # Posts reach into the ground; faces from 1 m up.
     y = np.concatenate([m.positions for m in built.meshes])[:, 1].astype(float) + frame.h0
     assert y.min() == pytest.approx(100.0 - stage_boards.POST_SINK_M, abs=0.05)
-    face = next(m for m in built.meshes if m.material == stage_boards.RETRO_MATERIAL)
+    face = next(m for m in built.meshes if m.material == stage_boards.RED_RETRO_MATERIAL)  # the start's
     fy = face.positions[:, 1].astype(float) + frame.h0
     assert fy.min() == pytest.approx(100.0 + stage_boards.BOTTOM_M, abs=0.05)
     # Faces point back down the road: against the direction of travel at the start gate.
@@ -215,7 +231,7 @@ def test_a_wider_stretch_moves_the_boards_out_and_the_safety_net_drops_one_on_th
     start, finish = gate_distances(road)
 
     def lateral(built):
-        face = next(m for m in built.meshes if m.material == stage_boards.RETRO_MATERIAL)
+        face = next(m for m in built.meshes if m.material == stage_boards.RED_RETRO_MATERIAL)  # the start's
         p = road.at(start)
         c = frame.to_ac(p["e"], p["n"], 0.0)[[0, 2]]
         d = np.linalg.norm(face.positions[:, [0, 2]] - c, axis=1)
@@ -295,10 +311,10 @@ def test_a_board_over_the_road_fails_validation(road_scene, tmp_path):
     start, finish = gate_distances(road)
     built = stage_boards.build(stage_boards.plan(road.length, start, finish), road, frame, ground=flat)
     p = road.at(start)
-    names = sorted({m.material for m in meshes} | {stage_boards.MATERIAL, stage_boards.RETRO_MATERIAL})
+    names = sorted({m.material for m in meshes} | {stage_boards.MATERIAL, *stage_boards.FACE_MATERIALS})
     index = {n: i for i, n in enumerate(names)}
     # One board straight onto the road's centreline.
-    face = next(m for m in built.meshes if m.material == stage_boards.RETRO_MATERIAL)
+    face = next(m for m in built.meshes if m.material == stage_boards.RED_RETRO_MATERIAL)  # the start's
     pos = face.positions.astype(float).copy()
     pos[:4, [0, 2]] = frame.to_ac(p["e"], p["n"], 0.0)[[0, 2]] + np.array([[0.4, 0], [-0.4, 0], [-0.4, 0], [0.4, 0]])
     bad = type(face)(face.name, face.material, pos.astype(np.float32), face.normals, face.uvs, face.triangles)

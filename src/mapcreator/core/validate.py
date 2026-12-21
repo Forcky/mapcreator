@@ -1287,7 +1287,7 @@ def stage_board_checks(rep: Report, label: str, data: dict, *, line: ai_line.AiL
         return
     rep.check(not walls and all(n["renderable"] for n in boards),
               f"{label}: stage boards passable, no collider ({len(walls)} collider meshes)")
-    retro = [n for n in boards if data["materials"][n["material"]]["name"] == stage_boards.RETRO_MATERIAL]
+    retro = [n for n in boards if data["materials"][n["material"]]["name"] in stage_boards.FACE_MATERIALS]
     count = sum(len(n["indices"]) // 6 for n in retro)
     if expected is not None:
         rep.check(count == expected, f"{label}: its KN5 holds its own {expected} stage boards ({count})")

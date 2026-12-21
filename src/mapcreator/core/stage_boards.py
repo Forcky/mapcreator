@@ -16,8 +16,9 @@ FIA Regional Rally Sporting Regulations, Art. 2, for the control zone's beige bo
   would stand within `WARNING_MIN_AFTER_START_M` of the start gate (or before it).
 - **Flying Finish** at the finish gate: a chequered flag on red (5.2(b), (c)).
 - **STOP** in the run-off, `STOP_AFTER_M` past the finish or half the run-off if that's less (5.2(h): visible from
-  the flying finish; 5.2(m): the Stop Control, where cars must stop). So it stands before the AI is stopped for good,
-  60 m before the end of its line (`layout.AI_RUNOFF_RAMP`), on a full 250 m run-off.
+  the flying finish; 5.2(m): the Stop Control, where cars must stop). It stands no later than where the run-off ramp
+  would stop the AI, 60 m before the end of its line (`layout.AI_RUNOFF_RAMP`), and the AI stops at it
+  (`ai_line.runoff_hints`'s `stop_board`: the stop starts `layout.AI_STOP_BEFORE_BOARD_M` before the board).
 
 The artwork is drawn here from those written descriptions; MA's Attachment B draws the signs, but we couldn't view
 it, so every face is **to confirm against Attachment B**. Sizes and heights are estimates (below).
@@ -34,7 +35,9 @@ why. A board that would still stand on the road as built is dropped (`build`'s `
 
 **Night:** the faces are retroreflective (`RETRO_MATERIAL`), the posts and backs plain (`MATERIAL`), with the closure
 props' values by day and at night (`closures.KN5_PROPERTIES`, `closures.NIGHT_DIFFUSE`): big flat faces square to the
-beam, which burnt out at the furniture's 2.0.
+beam, which burnt out at the furniture's 2.0. The red faces (start, flying finish, STOP) are on a material of their own
+(`RED_RETRO_MATERIAL`) that comes down at night as the plain one does: at the closure faces' 0.9 their red clipped
+in the beam and read pale pink (Blackfish Road, in game on 15 Dec).
 """
 
 from __future__ import annotations
@@ -86,10 +89,16 @@ VERGE_FALL = 0.06  # where there's no built ground under a post: the verge falls
 MESH_PREFIX = "STAGEBOARD"  # STAGEBOARD_k; not CLOSURE_ (checked to stand on a stub) nor SIGN_ (the signs' posts)
 MATERIAL = "stageboard"
 RETRO_MATERIAL = "stageboard_retro"
+RED_RETRO_MATERIAL = "stageboard_retro_red"  # the faces on a red ground (`RED_KINDS`): their own night value
+FACE_MATERIALS = (RETRO_MATERIAL, RED_RETRO_MATERIAL)  # one quad a board, on one or the other
+RED_KINDS = ("start", "finish", "stop")
 TEXTURE = "stageboard"
 KN5_PROPERTIES = closures.KN5_PROPERTIES
+# The red faces at night as the plain material: CSP's night exposure lifts a face square to the beam until its red
+# clips and its green and blue follow it up, so at 0.9 a red face read pale pink.
 NIGHT_DIFFUSE = {MATERIAL: closures.NIGHT_DIFFUSE[closures.MATERIAL],
-                 RETRO_MATERIAL: closures.NIGHT_DIFFUSE[closures.RETRO_MATERIAL]}
+                 RETRO_MATERIAL: closures.NIGHT_DIFFUSE[closures.RETRO_MATERIAL],
+                 RED_RETRO_MATERIAL: closures.NIGHT_DIFFUSE[closures.MATERIAL]}
 
 
 # =====================================================================================================================
@@ -268,9 +277,9 @@ def atlas() -> Image.Image:
 
 
 def materials() -> dict[str, Material]:
-    """The scene materials, both on the one atlas (saved under `TEXTURE`), with their KN5 values and night values."""
+    """The scene materials, all on the one atlas (saved under `TEXTURE`), with their KN5 values and night values."""
     return {name: Material(name, TEXTURE, properties=dict(KN5_PROPERTIES), night_diffuse=NIGHT_DIFFUSE[name])
-            for name in (MATERIAL, RETRO_MATERIAL)}
+            for name in (MATERIAL, *FACE_MATERIALS)}
 
 
 def _cell_uv(name: str, margin_px: float = 1.0) -> list[tuple[float, float]]:
@@ -305,7 +314,7 @@ class Built:
 class _Parts:
     def __init__(self, frame: LocalFrame):
         self.frame = frame
-        self.parts: dict[str, list[Mesh]] = {MATERIAL: [], RETRO_MATERIAL: []}
+        self.parts: dict[str, list[Mesh]] = {MATERIAL: [], RETRO_MATERIAL: [], RED_RETRO_MATERIAL: []}
 
     def quad(self, corners_enh, normal_en_y, uvs, material: str) -> None:
         """Four corners (easting, northing, height), bottom left first round the face seen from its front; its normal
@@ -376,7 +385,7 @@ def build(spots: list[Spot], road: RoadModel, frame: LocalFrame, *,
             bl, br = centre + left * BOARD_W / 2, centre - left * BOARD_W / 2  # seen from the front, facing -fwd
             back = fwd * PLATE_M
             parts.quad([(*bl, bottom), (*br, bottom), (*br, top), (*bl, top)], (-fwd[0], -fwd[1], 0.0),
-                       _cell_uv(spot.kind), RETRO_MATERIAL)
+                       _cell_uv(spot.kind), RED_RETRO_MATERIAL if spot.kind in RED_KINDS else RETRO_MATERIAL)
             grey = _solid_uv("back")
             parts.quad([(*(br + back), bottom), (*(bl + back), bottom), (*(bl + back), top), (*(br + back), top)],
                        (fwd[0], fwd[1], 0.0), grey, MATERIAL)
@@ -392,7 +401,7 @@ def build(spots: list[Spot], road: RoadModel, frame: LocalFrame, *,
             parts.box(post, fwd, left, h - POST_SINK_M, top - 0.05, POST_W / 2, POST_W / 2, _solid_uv("post"),
                       MATERIAL)
             spot.sides.append(side)
-    pieces = parts.parts[MATERIAL] + parts.parts[RETRO_MATERIAL]
+    pieces = [m for name in (MATERIAL, *FACE_MATERIALS) for m in parts.parts[name]]
     meshes = closures.merge(pieces, prefix=MESH_PREFIX) if pieces else []
     boards = sum(len(s.sides) for s in spots)
     stats = {"boards": boards, "kinds": [s.kind for s in spots if s.sides],
@@ -402,5 +411,6 @@ def build(spots: list[Spot], road: RoadModel, frame: LocalFrame, *,
 
 
 def faces(meshes: Sequence[Mesh]) -> int:
-    """How many boards `meshes` hold: one face quad each on `RETRO_MATERIAL`."""
-    return sum(len(m.triangles) // 2 for m in meshes if m.name.startswith(MESH_PREFIX) and m.material == RETRO_MATERIAL)
+    """How many boards `meshes` hold: one face quad each on a face material (`FACE_MATERIALS`)."""
+    return sum(len(m.triangles) // 2 for m in meshes
+               if m.name.startswith(MESH_PREFIX) and m.material in FACE_MATERIALS)
