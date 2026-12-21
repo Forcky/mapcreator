@@ -171,6 +171,26 @@ def test_the_road_a_ramp_merges_beside_is_drawn_on_past_its_mouth_both_ends_wher
     assert piece["length_m"] == pytest.approx(main["length_m"], abs=1.0)  # drawn whole, past both ends
 
 
+def test_the_road_carried_on_past_a_mouth_stops_short_of_another_road_s_ground():
+    found = crossings()
+    found[1] = under(3, _carried_on(MAIN), "trunk", ONE_LANE, 30, "Southern Outlet")
+    c, sec = route()
+    free = cr.plan(found, c, sec, flat)
+    main = next(r for r in free["roads"] if r.get("merges"))
+    end = np.asarray(main["rows"]["xy"])[-1]  # 40 m past the join: put a side road's stub across it, 20 m back
+    d = np.asarray(main["rows"]["xy"])[-1] - np.asarray(main["rows"]["xy"])[-2]
+    d /= np.hypot(*d)
+    stub = shapely.Point(end - d * 20.0).buffer(6.0)
+    p = cr.plan(found, c, sec, flat, keep_off=[np.asarray(stub.exterior.coords)[:-1]])
+    (m,) = p["merges"]
+    held = next(r for r in p["roads"] if r.get("merges"))
+    _, hi = m["mouth"]["rows"]
+    tail = len(held["rows"]["s"]) - 1 - hi
+    assert cr.MERGE_PAD_ROWS <= tail < cr.MERGE_CARRY_M - 15
+    # Its last row's section, road, verge and skirt, stops short of the stub's ground, as the mesh stage asks.
+    assert shapely.Point(held["rows"]["xy"][-1]).distance(stub) >= cr.ROW_M / 2 + cr.CLEAR_M
+
+
 def test_a_merge_the_road_beside_it_isn_t_drawn_whole_for_is_drawn_as_before():
     """Under an embankment the major road stops short of it either side: no room for the mouth, so the ramp is left
     out beside it, as it was before merges."""
