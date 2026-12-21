@@ -99,9 +99,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # 30 m and CLEAR_OF_VERGE_M beyond its edge. A house or a power pole beside a driveway stays where it is.
     ways = route_stage.driveways(work, job)
     drive = junctions.mouths(ways, c["s"], xy, c["heading"], sec["half_left"], sec["half_right"])
-    # The tape and sign across each side track's mouth (`stub_closures.place_tracks`, the mesh stage's): no tree
-    # between them and a car on its way to them (`stub_closures.sight_lines`).
-    sight = stub_closures.sight_lines(ways, c, sec)
     cleared: dict | None = {} if mouths or rings or crossing or ramps else None
 
     def side_roads_zone(beyond_m: float):
@@ -229,10 +226,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~on_lane if keep_trees is None else keep_trees & ~on_lane
         driveways_cleared = {"found": len(drive), "trees": before - int(keep_trees.sum())}
+    # The tape and sign across each side track's mouth (`stub_closures.place_tracks`, the mesh stage's): no tree
+    # between them and a car on its way to them (`stub_closures.sight_lines`), on the ground as found here.
+    sight = stub_closures.sight_lines(ways, c, sec, on_ground)
     sight_cleared = None
     if sight is not None:
-        shapely.prepare(sight)
-        in_view = shapely.contains_xy(sight, trees.xy[:, 0], trees.xy[:, 1]) if len(trees) else np.zeros(0, bool)
+        in_view = stub_closures.sight_blocked(sight, trees.xy, trees.height)
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~in_view if keep_trees is None else keep_trees & ~in_view
         sight_cleared = before - int(keep_trees.sum())

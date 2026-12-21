@@ -668,37 +668,88 @@ def mouth_mesh(name: str, along, edge: float, length: float, half: float, road: 
 
 
 SIGHT_BACK_M = (10.0, 20.0, 30.0, 40.0, 50.0)  # a driver on the route this far before a taped track, either way
+SIGHT_ACROSS = (-0.5, 0.0, 0.5)  # their eye across the road, as shares of its half-width: either lane and the middle
 SIGHT_CLEAR_M = 2.5  # trees within this of a line from there to the tape or the sign are left out (the scenery stage)
+SIGHT_CROWN_PER_M = 0.15  # and their crowns' reach, this much of their height
+SIGHT_CROWN_MAX_M = 3.0  # at most
 
 
-def sight_lines(driveways: list[dict], c, section) -> shapely.Geometry | None:
-    """The ground to keep clear of trees so a taped track's tape and sign are seen on the way to it, from either
-    direction: lines from the route's centreline SIGHT_BACK_M before the track's mouth (each way) to where its tape
-    (TAPE_M past the road's edge) and its sign (OBSTACLE_M) stand when nothing moves them, widened by SIGHT_CLEAR_M.
-    It only matters on a bend's inside or past a tree at the verge: on a straight the lines run along the verge,
-    which is clear already. The mesh stage places the kit beside this, so the places are the usual ones, not the
-    ones a batter or a skew moves them to. None with no tracks."""
+def sight_targets(rec: dict, half: float, ground: Callable | None = None) -> list[np.ndarray]:
+    """Where a side track's tape and sign stand, near enough to aim a driver's sight at, before the mesh stage has
+    placed them: on its mapped line TAPE_M and OBSTACLE_M past the road's edge (`half` from the centreline, square
+    on), moved in before a batter's foot as `place_tracks` moves them. `ground(e, n)` is the ground's height (the
+    scenery stage's, near enough the built ground's); without it, no batter is looked for. None at all where
+    `place_tracks` leaves the track out for its batter."""
+    line = np.asarray(rec.get("line") or [], float)
+    if len(line) < 2:
+        return []
+    way = shapely.LineString(line)
+    room = way.length - half
+    if ground is not None:
+        def along(d):
+            p = way.interpolate(d)
+            q = way.interpolate(min(d + 0.1, way.length))
+            return p.x, p.y, 0.0, math.atan2(q.y - p.y, q.x - p.x)
+
+        def top(e, n):
+            return np.asarray(ground(np.asarray(e, float), np.asarray(n, float)), float)
+
+        foot = batter_foot(along, half, min(room, closures.OBSTACLE_M + closures.OBSTACLE_SPARE_M
+                                            + MOUTH_GRADE_OVER_M), top)
+        room = room if foot is None else min(room, foot)
+    origin = 0.0
+    if room < closures.TAPE_M + 1.0:
+        origin = room - closures.TAPE_M - 1.0
+        if origin + closures.TAPE_M < LINE_CLEAR_M:
+            return []
+    lines = closures.layout("limited", length=room - origin)
+    return [np.array(way.interpolate(half + origin + d).coords[0]) for d in lines.values()]
+
+
+def sight_lines(driveways: list[dict], c, section, ground: Callable | None = None) -> shapely.Geometry | None:
+    """The lines a taped track's tape and sign are seen along on the way to it, from either direction: from a
+    driver's eye on the route SIGHT_BACK_M before the track's mouth (each way), in either lane or the middle, to where
+    they stand (`sight_targets`). The scenery stage keeps trees off them, by SIGHT_CLEAR_M and the tree's crown. It
+    only matters on a bend's inside or past a tree at the verge: on a straight the lines run along the verge, which is
+    clear already. None with no tracks."""
     s = np.asarray(c["s"], float)
     xy = np.asarray(c["xy"], float)
+    hd = np.asarray(c["heading"], float)
+    hl, hr = np.asarray(section["half_left"], float), np.asarray(section["half_right"], float)
     lines = []
     for rec in driveways:
-        line = np.asarray(rec.get("line") or [], float)
-        if rec.get("kind") not in TRACK_KINDS or len(line) < 2:
+        if rec.get("kind") not in TRACK_KINDS:
             continue
         at = float(rec["at_m"])
         k = int(np.clip(np.searchsorted(s, at), 0, len(s) - 1))
-        half = float(np.asarray(section["half_left" if rec.get("side") == "left" else "half_right"], float)[k])
-        way = shapely.LineString(line)
-        targets = [way.interpolate(min(half + d, way.length)) for d in (closures.TAPE_M, closures.OBSTACLE_M)]
+        half = float((hl if rec.get("side") == "left" else hr)[k])
+        targets = sight_targets(rec, half, ground)
         for back in SIGHT_BACK_M:
             for at_eye in (at - back, at + back):
                 if at_eye < s[0] or at_eye > s[-1]:
                     continue
-                eye = (float(np.interp(at_eye, s, xy[:, 0])), float(np.interp(at_eye, s, xy[:, 1])))
-                lines += [shapely.LineString([eye, (t.x, t.y)]) for t in targets]
-    if not lines:
-        return None
-    return shapely.union_all(shapely.buffer(lines, SIGHT_CLEAR_M, quad_segs=2))
+                j = int(np.clip(np.searchsorted(s, at_eye), 0, len(s) - 1))
+                mid = np.array([np.interp(at_eye, s, xy[:, 0]), np.interp(at_eye, s, xy[:, 1])])
+                nl = np.array([-math.sin(hd[j]), math.cos(hd[j])])
+                for f in SIGHT_ACROSS:
+                    eye = mid + nl * f * (hl[j] if f > 0 else hr[j])
+                    lines += [shapely.LineString([eye, t]) for t in targets]
+    return shapely.MultiLineString(lines) if lines else None
+
+
+def sight_blocked(lines: shapely.Geometry, xy: np.ndarray, height: np.ndarray) -> np.ndarray:
+    """Which trees (trunk `xy`, `height`) stand in the way of `sight_lines`: within SIGHT_CLEAR_M of one, and the
+    crown's reach (SIGHT_CROWN_PER_M of its height, SIGHT_CROWN_MAX_M at most)."""
+    if not len(xy):
+        return np.zeros(0, bool)
+    reach = SIGHT_CLEAR_M + np.minimum(SIGHT_CROWN_PER_M * np.asarray(height, float), SIGHT_CROWN_MAX_M)
+    zone = lines.buffer(SIGHT_CLEAR_M + SIGHT_CROWN_MAX_M, quad_segs=2)
+    shapely.prepare(zone)
+    out = shapely.contains_xy(zone, xy[:, 0], xy[:, 1])
+    idx = np.flatnonzero(out)
+    if len(idx):
+        out[idx] = shapely.distance(lines, shapely.points(xy[idx])) < reach[idx]
+    return out
 
 
 def place_tracks(driveways: list[dict], c, section, frame: LocalFrame, top: TopSurface, *,
