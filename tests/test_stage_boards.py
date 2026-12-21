@@ -239,7 +239,7 @@ def test_the_track_stage_gives_each_layout_its_own_boards_and_the_validator_chec
     logic = []
     for lay in layouts_for("both"):
         road = road_model(line, prof, half, sl, sr, lay.reverse)
-        logic.append((lay, road, [], [], []))
+        logic.append((lay, road, [], [], [], gate_distances(road)))
     work = WorkDir(tmp_path)
     boards = track_stage._stage_boards(logic, scene, work)
     doc = json.loads((tmp_path / track_stage.STAGE / track_stage.STAGE_BOARDS).read_text())

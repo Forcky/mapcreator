@@ -44,13 +44,18 @@ STALE_ERROR = "The build stopped responding and was abandoned."
 # without end, a client with this many times the limit in jobs in the last day, failed ones included, is held to the
 # limit too.
 REFUSALS_BACKSTOP = 5  # 50 jobs a day at the default limit of 10 (raised from 2 on 21 Dec 2026)
+# The same road sent again this soon after the build refused it as drawn (`is_route_refusal`) gets that refusal back
+# at once, as the existing job, instead of a new build that would refuse it again: on 21 Dec 2026 one road was sent
+# five times in three minutes, each refused with the same words. After this long it's built again, so a change to the
+# road data or the code can be tried.
+REFUSAL_REUSE_S = 3600.0
 
 # The route stage's refusals of the route as it was drawn: every `osm_graph.RouteError` the build raises
 # (`route_stage.RouteTooShort`, `RouteTurnsBack`, `RouteTooLong`, and the OSM graph's own), as `worker.public_error`
 # words them. The store keeps only a failed job's message, so the message is what tells a refusal apart; the web app
 # doesn't import the pipeline, so they're matched by their fixed words, which tests check against the real messages.
-# A refusal whose words change, or a new one not listed here, simply counts again, as every failure did before.
-# Internal errors, a build that stopped responding, an invalid job and anything else count as they always have.
+# They decide which failed job is handed back to the same road sent again (REFUSAL_REUSE_S); no failed job counts
+# towards the daily limit. A refusal whose words change, or a new one not listed here, is simply built again.
 _ROUTE_REFUSALS = re.compile("|".join([
     r"The route is \S+ \S+ long; a track needs at least ",  # route_stage.too_short_message
     r"The route is \S+ km; the limit is \S+ km\.$",  # route_stage.RouteTooLong
@@ -127,7 +132,8 @@ def new_job_id() -> str:
 # Job fields added later, left out of hashes and stored jobs while they hold their default. Hashes of
 # earlier jobs then stay the same (a rebuild keeps its track id), and a worker that predates a field
 # (its Job forbids unknown fields) can still build every job that doesn't use it.
-LATER_FIELDS = {"allow_tight_bends": False, "junctions": "closed", "kerbs": "auto", "signals": "flashing"}
+LATER_FIELDS = {"allow_tight_bends": False, "junctions": "closed", "kerbs": "auto", "signals": "flashing",
+                "guide": None}
 # A job's length limit decides whether the road builds, not what it builds, so it isn't part of the road's
 # identity. Hashes carry the 30 km every job had before the limit was raised, so earlier ids stay the same.
 HASHED_MAX_LENGTH_KM = 30.0
@@ -154,6 +160,8 @@ def route_hash(job: Job) -> str:
     """
     d = job_dict(job)
     d.pop("track_id", None)
+    # The preview's path the build follows (`Job.guide`) is how the road is found, not which road was asked for.
+    d.pop("guide", None)
     d["max_length_km"] = HASHED_MAX_LENGTH_KM
     canonical = json.dumps(d, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
@@ -252,9 +260,10 @@ class JobStore:
                build: str | None = None) -> tuple[str, JobRecord | None]:
         """Admit a public job, atomically, so simultaneous submissions can't slip past the limits.
 
-        Returns ("existing", the job already done or under way for the same road), ("queue_full", None),
-        ("ip_limit", None) or ("created", the new job), checked in that order. A job that failed, for any reason,
-        doesn't count towards `per_ip_per_day`, up to `REFUSALS_BACKSTOP` times that many jobs in all.
+        Returns ("existing", the job already done or under way for the same road, or one the build refused as drawn
+        in the last `REFUSAL_REUSE_S`), ("queue_full", None), ("ip_limit", None) or ("created", the new job), checked
+        in that order. A job that failed, for any reason, doesn't count towards `per_ip_per_day`, up to
+        `REFUSALS_BACKSTOP` times that many jobs in all.
 
         With `build` (the web app's `buildinfo.version()`), a finished job counts as existing only if that same
         code built it. One built by older code is left alone and the road is built again as a new job, so a fix
@@ -270,11 +279,18 @@ class JobStore:
                     break
             row = row or con.execute("SELECT * FROM jobs WHERE route_hash = ? AND status IN ('queued', 'running') "
                                      "ORDER BY created_at LIMIT 1", (same,)).fetchone()
+            now = self.clock()
+            if row is None:
+                for failed in con.execute("SELECT * FROM jobs WHERE route_hash = ? AND status = 'failed' "
+                                          "AND finished_at >= ? ORDER BY finished_at DESC",
+                                          (same, now - REFUSAL_REUSE_S)):
+                    if is_route_refusal(failed["error"]):
+                        row = failed
+                    break  # only the latest: a later failure of another kind means the refusal no longer stands
             if row is not None:
                 return "existing", JobRecord._from_row(row)
             if con.execute("SELECT COUNT(*) FROM jobs WHERE status = 'queued'").fetchone()[0] >= max_queued:
                 return "queue_full", None
-            now = self.clock()
             counted, total = _recent_for_ip(con, ip_hash, now - 86400.0)
             if counted >= per_ip_per_day or total >= REFUSALS_BACKSTOP * per_ip_per_day:
                 return "ip_limit", None

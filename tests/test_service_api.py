@@ -488,6 +488,44 @@ def test_the_rate_limiter_stays_bounded_under_a_flood():
     assert not limiter.allow(f"k{3 * RateLimiter.MAX_KEYS - 1}")  # recent clients are still counted
 
 
+# -- the preview's path as the job's guide (`Job.guide`) ---------------------------------------------------------------
+
+def test_with_route_guide_on_a_job_carries_the_preview_s_path_for_the_build_to_follow(make):
+    router = FakeRouter()
+    c = make(router=router, route_guide=True)()
+    # Whatever guide the page sends is never ours: it's replaced by the router's.
+    sent = job(guide=[[{"lon": 147.0, "lat": -42.0}]])
+    assert submit(c, sent).status_code == 201
+    stored = claim(c)["job"]
+    assert router.calls == 1 and len(stored["guide"]) == 1
+    assert stored["guide"][0] and all(147.33 < p["lon"] < 147.42 for p in stored["guide"][0])
+
+
+def test_without_route_guide_no_job_carries_one(make):
+    router = FakeRouter()
+    c = make(router=router)()
+    assert submit(c, job(guide=[[{"lon": 147.0, "lat": -42.0}]])).status_code == 201
+    assert "guide" not in claim(c)["job"] and router.calls == 0  # an older worker can still read it
+
+
+def test_with_route_guide_a_road_the_preview_refuses_is_refused_at_once(make):
+    class TurnsBack(FakeRouter):
+        def preview(self, waypoints):
+            return {**super().preview(waypoints), "turns_back": {"message": "Point 2 is in a side road or track."}}
+
+    c = make(router=TurnsBack(), route_guide=True)()
+    r = submit(c, job())
+    assert r.status_code == 422 and r.json()["detail"] == "Point 2 is in a side road or track."
+
+
+def test_with_route_guide_and_no_router_the_job_is_built_unguided(make):
+    from mapcreator.service.routing import RouterUnavailable
+
+    c = make(router=FakeRouter(RouterUnavailable("down")), route_guide=True)()
+    assert submit(c, job()).status_code == 201
+    assert "guide" not in claim(c)["job"]
+
+
 def test_metrics_count_the_queue(make):
     c = make()
     client = c()

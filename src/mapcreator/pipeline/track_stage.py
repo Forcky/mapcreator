@@ -24,7 +24,7 @@ from mapcreator.core import tunnels
 from mapcreator.core import (ai_line, closures, furniture, grass, grassfx, junctions, kn5, package, signals,
                              stage_boards, stub_closures, stubs, textures, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
-                                    RoadModel, finish_distance, gate_distances, layouts_for, logic_dummies)
+                                    RoadModel, finish_distance, gate_distances, gate_ends, layouts_for, logic_dummies)
 from mapcreator.core.scene import Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import mesh_stage, profile_stage, route_stage, scenery_stage, section_stage
@@ -249,6 +249,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Nor, for the stage boards alone, a driveway's, service road's or track's mouth (`junctions.find_driveways`).
     drive = junctions.mouths(route_stage.driveways(work, job), c["s"], c["xy"], c["heading"], sec["half_left"],
                              sec["half_right"])
+    # The road as the mesh stage built it, every drivable surface past the kerb included: no gate's end stands on it
+    # (`validate.gate_problems`, the rule validation checks), wherever the mouths above leave one.
+    built_road = validate.RoadSurface([_physics_node(m) for m in scenes[0].meshes if validate.is_road_mesh(m.name)])
     logic = []
     for lay in layouts:
         road = RoadModel.from_arrays(c["s"], c["xy"], c["z"], c["heading"], c["curvature"], c["grade"],
@@ -278,7 +281,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                              "pram_ramp")
                        + stage_boards.padded(tunnels.layout_intervals(boxes, c["s"], lay.reverse), "tunnel")
                        + stage_boards.padded(bridges_core.layout_intervals(decks, c["s"], lay.reverse), "bridge"))
-        logic.append((lay, road, avoid, wider, sorted(board_avoid)))
+        def fits(d: float, road=road, wider=wider) -> bool:
+            (_, left), (_, right) = gate_ends(road, scene.frame, d, wider)
+            return not validate.gate_problems(built_road, left, right)
+
+        gates = gate_distances(road, avoid, fits)
+        logic.append((lay, road, avoid, wider, sorted(board_avoid), gates))
     # The rally stage boards at each layout's own gates (`core.stage_boards`): in that layout's KN5 alone.
     boards = _stage_boards(logic, scene, work)
     board_scene = _board_scene(boards, scene.frame, out_root)
@@ -286,9 +294,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     tex, mats, mat_index = _materials_and_textures(work, mat_scenes)
     # Tangents once, shared by every layout's KN5 (the meshes are the same, but for the stage boards and the dummies).
     meshes = [_kn5_mesh(m, mat_index) for s in scenes for m in s.meshes]
-    for lay, road, avoid, wider, _ in logic:
-        dummies = logic_dummies(road, scene.frame, avoid, wider)
-        gates = dict(zip(("start", "finish"), gate_distances(road, avoid)))
+    for lay, road, avoid, wider, _, placed in logic:
+        dummies = logic_dummies(road, scene.frame, avoid, wider, placed)
+        gates = dict(zip(("start", "finish"), placed))
         moved = {k: round(d - usual, 1) for (k, d), usual in zip(gates.items(), (GATE_FROM_END_M,
                                                                                  finish_distance(road.length)))
                  if abs(d - usual) > 1e-6}
@@ -453,8 +461,7 @@ def _stage_boards(logic: list, scene: Scene, work: WorkDir) -> dict[str, stage_b
     standing on its road as built (the safety net). Their records go to `STAGE_BOARDS`."""
     plans = {}
     areas = []
-    for lay, road, avoid, _wider, board_avoid in logic:
-        start, finish = gate_distances(road, avoid)
+    for lay, road, _avoid, _wider, board_avoid, (start, finish) in logic:
         spots = stage_boards.plan(road.length, start, finish, board_avoid)
         plans[lay.key] = (spots, start, finish)
         for sp in spots:
@@ -467,7 +474,7 @@ def _stage_boards(logic: list, scene: Scene, work: WorkDir) -> dict[str, stage_b
     road_meshes = [m for m in scene.meshes if validate.is_road_mesh(m.name)]
     on_road = validate.RoadSurface(validate.mesh_nodes(road_meshes)["nodes"]).covers if road_meshes else None
     out, doc = {}, {"version": stage_boards.FORMAT_VERSION, "layouts": {}}
-    for lay, road, _avoid, wider, _ in logic:
+    for lay, road, _avoid, wider, _, _ in logic:
         spots, start, finish = plans[lay.key]
         built = stage_boards.build(spots, road, scene.frame, wider=wider, ground=top, on_road=on_road)
         out[lay.key] = built
@@ -584,6 +591,12 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = ()) 
 
 
 DROPPED_TREE_M = 0.5  # a tree this near a trunk collider dropped off the road is that trunk's tree
+
+
+def _physics_node(m) -> dict:
+    """A scene mesh as `validate.RoadSurface` reads a KN5's node."""
+    return {"class": 2, "name": m.name, "vertices": {"pos": np.asarray(m.positions)},
+            "indices": np.asarray(m.triangles).reshape(-1)}
 
 
 def _drop_colliders_on_road(scenes: list[Scene]) -> list[dict]:

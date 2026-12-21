@@ -29,6 +29,7 @@ end of its line, in both layouts (in game, 4 Nov).
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -84,6 +85,10 @@ SPAWN_NUDGE_ACROSS_M = 0.07
 GATE_CLEAR_M = 0.5
 GATE_SHIFT_MAX_M = 40.0
 GATE_AHEAD_OF_GRID_M = 4.0
+# A gate with an end on the road as built (`gate_distances`' `fits`: a driveway's crossover, a car park's mouth, any
+# drivable surface past the kerb the mouths don't cover) moves too, to the nearest place, looked for this often along
+# the road, where both ends stand off it. Two Canberra builds failed validation that way on 21 Dec 2026.
+GATE_STEP_M = 0.5
 
 
 @dataclass(frozen=True)
@@ -200,53 +205,75 @@ def _forward_ac(heading: float) -> list[float]:
 
 
 def clear_gate(d: float, avoid: list[tuple[float, float]], lo: float, hi: float,
-               max_shift_m: float = GATE_SHIFT_MAX_M) -> float:
+               max_shift_m: float = GATE_SHIFT_MAX_M, fits: Callable[[float], bool] | None = None) -> float:
     """Where a timing gate due at `d` goes: `d` itself, or, where that falls in one of the `avoid` stretches (side
-    roads' mouths, as metres from the layout's start), the nearest place within `max_shift_m` that's clear of all of
-    them and between `lo` and `hi`. With nowhere clear, it stays at `d`."""
+    roads' mouths, as metres from the layout's start) or `fits` says a gate there wouldn't stand clear, the nearest
+    place within `max_shift_m` that's clear of all of them, fits, and lies between `lo` and `hi`. With nowhere clear,
+    it stays at `d`."""
     def blocked(x: float) -> bool:
-        return any(a <= x <= b for a, b in avoid)
+        return any(a <= x <= b for a, b in avoid) or (fits is not None and not fits(x))
 
     if not blocked(d):
         return d
-    # Every stretch's ends are where the gate could stand; the nearest one that's clear of all of them wins.
-    options = sorted({x for a, b in avoid for x in (a - GATE_CLEAR_M, b + GATE_CLEAR_M)}, key=lambda x: (abs(x - d), x))
-    for x in options:
+    # Every stretch's ends are where the gate could stand, and with `fits` every GATE_STEP_M along the road too; the
+    # nearest one that's clear of all of them wins.
+    options = {x for a, b in avoid for x in (a - GATE_CLEAR_M, b + GATE_CLEAR_M)}
+    if fits is not None:
+        steps = int(max_shift_m / GATE_STEP_M)
+        options |= {d + k * GATE_STEP_M for k in range(-steps, steps + 1) if k}
+    for x in sorted(options, key=lambda x: (abs(x - d), x)):
         if abs(x - d) <= max_shift_m and lo <= x <= hi and not blocked(x):
             return float(x)
     return d
 
 
-def gate_distances(road: RoadModel, avoid: list[tuple[float, float]] = ()) -> tuple[float, float]:
+def gate_distances(road: RoadModel, avoid: list[tuple[float, float]] = (),
+                   fits: Callable[[float], bool] | None = None) -> tuple[float, float]:
     """The start and finish gates, as metres from the layout's start: GATE_FROM_END_M and `finish_distance`, each
-    moved a few metres where it would stand in a side road's mouth (`avoid`). The start gate stays ahead of the
-    grid's front spot and the finish leaves at least GATE_FROM_END_M of run-off."""
+    moved a few metres where it would stand in a side road's mouth (`avoid`), or where `fits` (a gate's distance) says
+    an end would stand on the road as built. The start gate stays ahead of the grid's front spot and the finish leaves
+    at least GATE_FROM_END_M of run-off."""
     start = clear_gate(GATE_FROM_END_M, list(avoid), GATE_FROM_END_M - SPAWN_BEFORE_GATE_M + GATE_AHEAD_OF_GRID_M,
-                       road.length / 2)
-    finish = clear_gate(finish_distance(road.length), list(avoid), road.length / 2, road.length - GATE_FROM_END_M)
+                       road.length / 2, fits=fits)
+    finish = clear_gate(finish_distance(road.length), list(avoid), road.length / 2, road.length - GATE_FROM_END_M,
+                        fits=fits)
     return start, finish
 
 
+def gate_ends(road: RoadModel, frame: LocalFrame, d: float,
+              wider: list[tuple[float, float, float]] = ()) -> list[tuple[str, np.ndarray]]:
+    """A timing gate's two ends at `d` metres along, ("L" or "R", AC position), as `logic_dummies` places them:
+    GATE_OUTSIDE_EDGE_M past the road's edge at the edge's height, and `wider`'s metres further where it applies."""
+    p = road.at(d)
+    left = np.array([-np.sin(p["heading"]), np.cos(p["heading"])])
+    extra = max([m for a, b, m in wider if a <= d <= b], default=0.0)
+    out = []
+    for side, half, slope, sign in (("L", p["half_left"], p["slope_left"], 1.0),
+                                    ("R", p["half_right"], p["slope_right"], -1.0)):
+        off = half + GATE_OUTSIDE_EDGE_M + extra
+        e, n = np.array([p["e"], p["n"]]) + sign * left * off
+        h = p["z"] - slope * half
+        out.append((side, frame.to_ac(e, n, h)))
+    return out
+
+
 def logic_dummies(road: RoadModel, frame: LocalFrame, avoid: list[tuple[float, float]] = (),
-                  wider: list[tuple[float, float, float]] = ()) -> list[Dummy]:
+                  wider: list[tuple[float, float, float]] = (),
+                  gates: tuple[float, float] | None = None) -> list[Dummy]:
     """The layout's AC_* dummies. `avoid`: side roads' mouths, as (from, to) metres from the layout's start, which
     the timing gates move clear of (`gate_distances`). The grid, the hot-lap spawn, the AI line and its hints keep to
     the gates' usual places. `wider`: stretches where drivable ground runs on past the road's edge on both sides (a
-    bridge's kerb strip, `core.bridges`), as (from, to, metres): a gate there reaches that much further out."""
+    bridge's kerb strip, `core.bridges`), as (from, to, metres): a gate there reaches that much further out. `gates`:
+    the start and finish gates' distances, where the caller has placed them already (`gate_distances` with `fits`);
+    else `gate_distances` places them clear of `avoid`."""
     if road.length < MIN_LENGTH_M:  # the route stage refuses a route this short first (`route_stage.RouteTooShort`)
         raise ValueError(f"route of {road.length:.0f} m is too short for start and finish gates")
     out: list[Dummy] = []
 
     def gate(prefix: str, d: float) -> None:
-        p = road.at(d)
-        left = np.array([-np.sin(p["heading"]), np.cos(p["heading"])])
-        extra = max([m for a, b, m in wider if a <= d <= b], default=0.0)
-        for side, half, slope, sign in (("L", p["half_left"], p["slope_left"], 1.0),
-                                        ("R", p["half_right"], p["slope_right"], -1.0)):
-            off = half + GATE_OUTSIDE_EDGE_M + extra
-            e, n = np.array([p["e"], p["n"]]) + sign * left * off
-            h = p["z"] - slope * half
-            out.append(Dummy(f"{prefix}_{side}", frame.to_ac(e, n, h).tolist(), _forward_ac(p["heading"])))
+        forward = _forward_ac(road.at(d)["heading"])
+        for side, pos in gate_ends(road, frame, d, wider):
+            out.append(Dummy(f"{prefix}_{side}", pos.tolist(), forward))
 
     def spawn(name: str, d: float, offset: float = 0.0) -> None:
         p = road.at(d)
@@ -257,7 +284,7 @@ def logic_dummies(road: RoadModel, frame: LocalFrame, avoid: list[tuple[float, f
         h = p["z"] - fall * abs(offset) + SPAWN_HEIGHT_M
         out.append(Dummy(name, frame.to_ac(e, n, h).tolist(), _forward_ac(p["heading"])))
 
-    start, finish = gate_distances(road, avoid)
+    start, finish = gates if gates is not None else gate_distances(road, avoid)
     gate("AC_AB_START", start)
     gate("AC_AB_FINISH", finish)
     for name, d, offset in spawn_spots(road):
