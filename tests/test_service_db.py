@@ -40,7 +40,9 @@ def test_settings_from_env_parses_and_validates(tmp_path):
         "MAPCREATOR_TRUSTED_PROXIES": "203.0.113.1, 2001:db8::/64",
         "MAPCREATOR_CLIENT_IP_HEADER": "X-Forwarded-For",
         "MAPCREATOR_WORKER_TOKEN": "",  # empty means unset
+        "MAPCREATOR_ROUTE_GUIDE": "True",
     })
+    assert s.route_guide is True
     assert s.router == "graphhopper"
     assert s.jobs_per_ip_per_day == 3
     assert s.trusted_proxies == ("203.0.113.1", "2001:db8::/64")
@@ -80,13 +82,17 @@ def test_hashes_and_stored_jobs_are_unchanged_by_later_fields(store):
     import json
 
     j = job("a")
-    # The formula every hash was made with before allow_tight_bends, junctions, kerbs, signals and the 64 km limit.
+    # The formula every hash was made with before allow_tight_bends, junctions, kerbs, signals, the guide and the
+    # 64 km limit.
     old = json.dumps({**j.model_dump(mode="json", exclude={"track_id", "allow_tight_bends", "junctions", "kerbs",
-                                                           "signals"}),
+                                                           "signals", "guide"}),
                       "max_length_km": 30.0}, sort_keys=True, separators=(",", ":"))
     assert route_hash(j) == hashlib.sha256(old.encode()).hexdigest()
     longer = Job.model_validate({**j.model_dump(), "max_length_km": 75})
     assert route_hash(longer) == route_hash(j)  # a limit, not part of the road
+    guided = Job.model_validate({**j.model_dump(), "guide": [[{"lon": 147.331, "lat": -42.81}]]})
+    assert route_hash(guided) == route_hash(j)  # how the road is found, not which road
+    assert "guide" not in store.create(j, ip_hash="ip").job  # nor stored for a worker that predates it
     anyway = Job.model_validate({**j.model_dump(), "allow_tight_bends": True})
     assert route_hash(anyway) != route_hash(j)
     # A worker that predates the flag (its Job forbids unknown fields) still gets jobs it can read.
@@ -392,3 +398,25 @@ def test_refusals_alone_are_held_to_the_backstop(store):
         _fail_next(store, refusal)
     assert store.count_recent_for_ip("ip") == 0
     assert _submit(store, 99) == "ip_limit"
+
+
+def test_the_same_road_sent_again_soon_after_a_refusal_gets_that_refusal_back(store, clock):
+    from mapcreator.service.db import REFUSAL_REUSE_S
+
+    refusal = _refusals()[3]
+    assert _submit(store, 1) == "created"
+    _fail_next(store, refusal)
+    first = store.list_jobs()[0]
+    outcome, again = store.submit(job("t1", lon=147.30 + 0.001), ip_hash="other", max_queued=50, per_ip_per_day=2)
+    assert outcome == "existing" and again.id == first.id and again.error == refusal
+    assert store.claim_next() is None  # no new build for the worker
+    clock.t += REFUSAL_REUSE_S + 1  # long enough for new road data or a fix: built again
+    assert _submit(store, 1) == "created"
+
+
+def test_a_failed_build_of_the_same_road_is_built_again(store):
+    from mapcreator.service.worker import INTERNAL_ERROR
+
+    assert _submit(store, 1) == "created"
+    _fail_next(store, INTERNAL_ERROR)  # our failure, not the road's: try again
+    assert _submit(store, 1) == "created"

@@ -504,3 +504,30 @@ def test_junctions_default_to_closed_and_stay_out_of_the_track_id():
     assert job_dict(none)["junctions"] == "none" and route_hash(none) != route_hash(job)
     with pytest.raises(ValueError):
         Job(track_id="a", waypoints=HOBART, junctions="open")
+
+
+def _quad(name: str, x0: float, x1: float, z0: float, z1: float, y: float = 100.0) -> dict:
+    """A flat physics rectangle as `validate.RoadSurface` reads a KN5 node, in AC x/z."""
+    pos = np.array([[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]], dtype=np.float32)
+    return {"class": 2, "name": name, "vertices": {"pos": pos}, "indices": np.array([0, 1, 2, 0, 2, 3])}
+
+
+def test_a_gate_with_an_end_on_the_road_as_built_moves_along_to_where_both_ends_stand_off_it():
+    road = road_model()
+    # The road itself, and beside its left edge from 46 to 53 m a driveway's crossover drawn as road out past where a
+    # gate's end stands (the Canberra failures of 21 Dec 2026).
+    (_, left), _ = layout.gate_ends(road, FRAME, 50.0, [])
+    side = np.sign(left[2])
+    built = validate.RoadSurface([_quad("1ROAD_000", 0.0, 1000.0, -HALF, HALF),
+                                  _quad("1ROAD_KB001", 46.0, 53.0, *sorted((side * HALF, left[2] + side * 0.5)))])
+
+    def fits(d: float) -> bool:
+        (_, left), (_, right) = layout.gate_ends(road, FRAME, d, [])
+        return not validate.gate_problems(built, left, right)
+
+    assert not fits(50.0) and fits(55.0)
+    start, finish = layout.gate_distances(road, [], fits)
+    assert start == 53.5 and finish == 850.0  # the nearest clear place, half-metre steps; the finish never moved
+    ends = {d.name: np.asarray(d.position) for d in logic_dummies(road, FRAME, gates=(start, finish))}
+    assert not validate.gate_problems(built, ends["AC_AB_START_L"], ends["AC_AB_START_R"])
+    assert validate.gate_problems(built, *(p for _, p in layout.gate_ends(road, FRAME, 50.0))) == ["left end on the road"]

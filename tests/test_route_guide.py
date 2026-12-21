@@ -1,0 +1,95 @@
+"""The build follows the route preview's path (`Job.guide`), so it drives the road the person saw.
+
+On 21 Dec 2026 a Canberra road the preview passed was refused five times over: routed through the points alone, the
+build's own roads took point 2 into a side street and straight back out, where the preview had driven on round it."""
+
+import json
+
+import numpy as np
+import pytest
+
+from mapcreator import config
+from mapcreator.job import MAX_GUIDE_POINTS, Job, Waypoint
+from mapcreator.pipeline import route_stage
+from mapcreator.pipeline.workdir import WorkDir
+from mapcreator.providers.osm import overpass
+from mapcreator.service import routing
+
+
+@pytest.fixture(autouse=True)
+def _no_other_osm(monkeypatch):
+    """The route stage's other OSM asks find nothing: no test asks the public Overpass server."""
+    monkeypatch.setattr(overpass, "fetch", lambda query, settings, **kw: {"elements": []})
+
+
+def road_with_a_loop() -> dict:
+    """A secondary road east along latitude -42.80 (nodes every 0.002 degrees), and a residential loop leaving it at
+    node 4 (147.306), running about 55 m north, east along -42.7995 and back down to node 9 (147.316)."""
+    nodes = [{"type": "node", "id": i + 1, "lon": 147.300 + i * 0.002, "lat": -42.80} for i in range(11)]
+    main = {"type": "way", "id": 100, "nodes": [n["id"] for n in nodes], "tags": {"highway": "secondary"}}
+    corners = [{"type": "node", "id": 60, "lon": 147.306, "lat": -42.7995},
+               {"type": "node", "id": 61, "lon": 147.316, "lat": -42.7995}]
+    loop = {"type": "way", "id": 102, "nodes": [4, 60, 61, 9],
+            "tags": {"highway": "residential", "name": "Loop Circuit"}}
+    return {"elements": [*nodes, *corners, main, loop]}
+
+
+# Point 2 just inside the loop's west end: round the loop is shorter, but residential costs more, so the build's own
+# routing goes in and straight back out.
+POINTS = [Waypoint(lon=147.301, lat=-42.80), Waypoint(lon=147.30615, lat=-42.7995), Waypoint(lon=147.319, lat=-42.80)]
+# The preview's path: on round the loop.
+PREVIEW = {"coordinates": [[147.301, -42.80], [147.306, -42.80], [147.306, -42.7995], [147.30615, -42.7995],
+                           [147.316, -42.7995], [147.316, -42.80], [147.319, -42.80]], "length_m": 1900.0}
+
+
+def test_the_guide_is_points_along_the_preview_s_path_leg_by_leg():
+    legs = routing.guide(PREVIEW, POINTS)
+    assert len(legs) == 2
+    # Leg 1: about 470 m from point 1 to point 2, a point every 100 m, none within 25 m of either end.
+    assert 3 <= len(legs[0]) <= 5
+    # Leg 2 runs round the loop: its points lie along -42.7995 and down the far side.
+    assert any(abs(p.lat + 42.7995) < 1e-6 and 147.307 < p.lon < 147.316 for p in legs[1])
+    assert all(isinstance(p, Waypoint) for leg in legs for p in leg)
+
+
+def test_a_long_road_s_guide_keeps_within_the_limit():
+    lons = np.linspace(147.0, 147.8, 400)  # about 65 km
+    preview = {"coordinates": [[float(x), -42.8] for x in lons], "length_m": 65000.0}
+    legs = routing.guide(preview, [Waypoint(lon=147.0, lat=-42.8), Waypoint(lon=147.8, lat=-42.8)])
+    assert 0 < sum(len(leg) for leg in legs) <= MAX_GUIDE_POINTS
+
+
+def test_no_guide_where_a_point_is_nowhere_near_the_path():
+    far = [POINTS[0], Waypoint(lon=147.306, lat=-42.79), POINTS[2]]
+    assert routing.guide(PREVIEW, far) is None
+
+
+def test_the_build_refuses_the_road_routed_through_the_points_alone(tmp_path, monkeypatch):
+    monkeypatch.setattr(route_stage.osm_roads, "for_bbox", lambda bbox, settings: road_with_a_loop())
+    with pytest.raises(route_stage.RouteTurnsBack):
+        route_stage.run(Job(track_id="loop", waypoints=POINTS), config.load(), WorkDir(tmp_path / "w"))
+
+
+def test_the_build_follows_the_preview_s_path_and_builds_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(route_stage.osm_roads, "for_bbox", lambda bbox, settings: road_with_a_loop())
+    job = Job(track_id="loop", waypoints=POINTS, guide=routing.guide(PREVIEW, POINTS))
+    work = WorkDir(tmp_path / "w")
+    summary = route_stage.run(job, config.load(), work)
+    line = json.loads((work.stage(route_stage.STAGE) / "route.geojson").read_text())["features"][0]
+    lon = np.array([c[0] for c in line["geometry"]["coordinates"]])
+    assert lon.max() > 147.318 and summary["retraced_m"] == 0.0
+    # Round the loop's far end, as the preview went.
+    assert any(abs(c[0] - 147.316) < 1e-5 and abs(c[1] + 42.7995) < 1e-5 for c in line["geometry"]["coordinates"])
+
+
+def test_a_guide_the_build_can_t_follow_falls_back_to_the_points(tmp_path, monkeypatch):
+    monkeypatch.setattr(route_stage.osm_roads, "for_bbox", lambda bbox, settings: road_with_a_loop())
+    # Guide points nowhere near the build's roads are left out: the route is the points' own, refused as before.
+    lost = [[Waypoint(lon=147.303, lat=-42.79)], [Waypoint(lon=147.312, lat=-42.79)]]
+    with pytest.raises(route_stage.RouteTurnsBack):
+        route_stage.run(Job(track_id="loop", waypoints=POINTS, guide=lost), config.load(), WorkDir(tmp_path / "w"))
+
+
+def test_a_job_s_guide_has_one_list_per_leg():
+    with pytest.raises(ValueError, match="one list of points per leg"):
+        Job(track_id="loop", waypoints=POINTS, guide=[[]])

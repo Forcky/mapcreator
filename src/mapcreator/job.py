@@ -18,6 +18,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 MAX_WAYPOINTS = 25
 # A waypoint further than this from any drivable road is refused when the route is built.
 MAX_SNAP_M = 150.0
+# A job's guide (`Job.guide`): at most this many points in all.
+MAX_GUIDE_POINTS = 600
 EARTH_RADIUS_M = 6_371_008.8
 
 
@@ -93,6 +95,11 @@ class Job(BaseModel):
     kerbs: Kerbs = Kerbs.AUTO
     # Traffic signals (`core.signals`): flashing amber (a closed road), or "cycling" through green, amber and red.
     signals: Signals = Signals.FLASHING
+    # The route preview's path between each point and the next (one list per leg, each in order), as points along it
+    # (`service.routing.guide`): the build routes through them where its own roads allow, so it drives the road the
+    # person saw rather than finding its own way (`route_stage.find_guided_route`). Only the web app sets it; a job
+    # without one is routed through its waypoints alone, as before.
+    guide: list[list[Waypoint]] | None = None
 
     @field_validator("waypoints")
     @classmethod
@@ -101,6 +108,15 @@ class Job(BaseModel):
             if (a.lon, a.lat) == (b.lon, b.lat):
                 raise ValueError("consecutive waypoints must differ")
         return wps
+
+    @model_validator(mode="after")
+    def _guide_fits(self) -> Job:
+        if self.guide is not None:
+            if len(self.guide) != len(self.waypoints) - 1:
+                raise ValueError("a guide has one list of points per leg")
+            if sum(len(leg) for leg in self.guide) > MAX_GUIDE_POINTS:
+                raise ValueError(f"a guide has at most {MAX_GUIDE_POINTS} points")
+        return self
 
     @model_validator(mode="after")
     def _within_reach(self) -> Job:
