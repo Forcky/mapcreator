@@ -107,3 +107,5 @@ docker exec <web container> mapcreator-admin delete <job id>          # the down
 ```
 
 `GET /api/status` says whether a worker has been heard from in the last two minutes; the map page warns visitors when it hasn't.
+
+`GET /api/metrics` gives the same in Prometheus text format, plus the builds under way: `mapcreator_jobs_queued`, `mapcreator_jobs_running` and `mapcreator_builder_online`. Point a scrape job at it to graph how many builds are waiting. It's public like `/api/status` and carries no job ids, roads or client data. Finished and failed totals aren't there, because retention deletes old jobs; count those from the worker's log.

@@ -555,6 +555,28 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
         return {"builder_online": builder_online(), "queued": store.count_queued(),
                 "typical_build_minutes": typical_minutes()}
 
+    @app.get("/api/metrics", response_class=PlainTextResponse)
+    def metrics() -> PlainTextResponse:
+        """The queue as Prometheus gauges, for a dashboard to graph builds waiting over time.
+
+        Only what `/api/status` already tells anyone, plus the number being built: no job ids, roads or
+        client data. Finished and failed jobs aren't counted here, because retention deletes them, so their
+        totals would fall for no reason; the worker's log counts those."""
+        counts = store.counts()
+        lines = [
+            "# HELP mapcreator_jobs_queued Jobs waiting for a worker.",
+            "# TYPE mapcreator_jobs_queued gauge",
+            f"mapcreator_jobs_queued {counts['queued']}",
+            "# HELP mapcreator_jobs_running Jobs a worker is building now.",
+            "# TYPE mapcreator_jobs_running gauge",
+            f"mapcreator_jobs_running {counts['running']}",
+            "# HELP mapcreator_builder_online 1 if a worker was heard from in the last two minutes.",
+            "# TYPE mapcreator_builder_online gauge",
+            f"mapcreator_builder_online {int(builder_online())}",
+        ]
+        return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4",
+                                 headers={"Cache-Control": "no-store"})
+
     @app.get("/api/config")
     def client_config() -> dict:
         """What the map page needs to know before it starts."""

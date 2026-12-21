@@ -522,3 +522,17 @@ def test_with_route_guide_and_no_router_the_job_is_built_unguided(make):
     c = make(router=FakeRouter(RouterUnavailable("down")), route_guide=True)()
     assert submit(c, job()).status_code == 201
     assert "guide" not in claim(c)["job"]
+
+
+def test_metrics_count_the_queue(make):
+    c = make()
+    client = c()
+    body = client.get("/api/metrics")
+    assert body.status_code == 200 and body.headers["content-type"].startswith("text/plain")
+    assert "mapcreator_jobs_queued 0\n" in body.text and "mapcreator_builder_online 0\n" in body.text
+    assert submit(c("198.51.100.1"), job()).status_code == 201
+    assert submit(c("198.51.100.2"), job(lon=147.34)).status_code == 201
+    claim(client)
+    text = client.get("/api/metrics").text
+    assert "mapcreator_jobs_queued 1\n" in text and "mapcreator_jobs_running 1\n" in text
+    assert "mapcreator_builder_online 1\n" in text
