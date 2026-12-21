@@ -484,3 +484,17 @@ def test_the_rate_limiter_stays_bounded_under_a_flood():
         limiter.allow(f"k{i}")
     assert len(limiter._hits) <= RateLimiter.MAX_KEYS + 1
     assert not limiter.allow(f"k{3 * RateLimiter.MAX_KEYS - 1}")  # recent clients are still counted
+
+
+def test_metrics_count_the_queue(make):
+    c = make()
+    client = c()
+    body = client.get("/api/metrics")
+    assert body.status_code == 200 and body.headers["content-type"].startswith("text/plain")
+    assert "mapcreator_jobs_queued 0\n" in body.text and "mapcreator_builder_online 0\n" in body.text
+    assert submit(c("198.51.100.1"), job()).status_code == 201
+    assert submit(c("198.51.100.2"), job(lon=147.34)).status_code == 201
+    claim(client)
+    text = client.get("/api/metrics").text
+    assert "mapcreator_jobs_queued 1\n" in text and "mapcreator_jobs_running 1\n" in text
+    assert "mapcreator_builder_online 1\n" in text
