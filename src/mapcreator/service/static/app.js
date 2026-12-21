@@ -28,6 +28,11 @@
     validate: "checking the track",
   };
 
+  // A drawn point this close to where a build found the problem is the one to move: it gets a ring.
+  const PROBLEM_POINT_M = 30;
+  // Failures that say nothing about the road (ours, or unknown): the same road can be sent again.
+  const RETRYABLE = new Set(["internal", null, undefined]);
+
   const $ = (id) => document.getElementById(id);
   const el = {
     map: $("map"),
@@ -53,6 +58,11 @@
     override: $("override"),
     overrideButton: $("override-button"),
     bendNote: $("bend-note"),
+    problem: $("problem"),
+    problemTitle: $("problem-title"),
+    problemFix: $("problem-fix"),
+    problemWhere: $("problem-where"),
+    problemMessage: $("problem-message"),
     error: $("error"),
   };
 
@@ -72,7 +82,9 @@
     jobId: null,
     pollTimer: null,
     retryJob: null, // the job that builds a failed road anyway, when the build offers it
-    bendMarker: null,
+    bendMarker: null, // where a failed build's problem is (a bend, a point, a turn)
+    sentPoints: null, // the drawn points of the road last sent, as pointsKey() gave them
+    refusedPoints: null, // the drawn points of a road the build refused as drawn: sending them again is pointless
     turnMarker: null, // where the previewed route goes back over its own road
     fallbackId: "track_" + randomSuffix(6),
   };
@@ -415,6 +427,8 @@
     state.previewSeq += 1;
     state.routeUsable = false;
     showTurnBack(null);
+    // A point has moved: the ring round the one a build refused no longer marks the spot.
+    state.points.forEach((p) => p.node && p.node.classList.remove("marker-problem"));
     if (state.points.length < 2) {
       state.route = null;
       drawRoute();
@@ -487,10 +501,17 @@
 
   // ----- submitting and tracking a job -----
 
+  // The drawn points, as a string to compare: a road refused as drawn isn't sent again unchanged.
+  function pointsKey() {
+    return JSON.stringify(state.points.map((p) => [p.lng, p.lat]));
+  }
+
   function updateSubmit() {
     const needsChallenge = Boolean(state.config.turnstile_site_key);
-    el.submit.disabled = state.submitting || state.points.length < 2 || !state.routeUsable ||
+    const unchanged = state.refusedPoints !== null && state.refusedPoints === pointsKey();
+    el.submit.disabled = state.submitting || state.points.length < 2 || !state.routeUsable || unchanged ||
       (needsChallenge && !state.turnstileToken);
+    if (!state.submitting) el.submit.textContent = unchanged ? "Move the marked point to try again" : "Build my track";
     el.overrideButton.disabled = state.submitting || !state.retryJob || (needsChallenge && !state.turnstileToken);
   }
 
@@ -501,6 +522,7 @@
   async function submitJob(event) {
     event.preventDefault();
     if (el.submit.disabled) return;
+    state.sentPoints = pointsKey();
     await send({
       track_id: trackId(),
       waypoints: jobWaypoints(),
@@ -550,7 +572,7 @@
     state.retryJob = null;
     el.override.hidden = true;
     el.bendNote.hidden = true;
-    showBend(null);
+    showProblem(null);
     el.jobStatus.textContent = "Checking on your track…";
     // The job section sits below the form: bring it into view, or a new or resumed job looks like nothing.
     el.job.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -594,9 +616,16 @@
       done: "Your track is ready.",
       failed: `The build failed. ${job.error || ""}`.trim(),
     };
-    el.jobStatus.textContent = messages[job.status] || "Unknown status.";
+    const problem = job.status === "failed" && job.problem && job.problem.title ? job.problem : null;
+    el.jobStatus.textContent = problem
+      ? "The build couldn't make this road into a track."
+      : messages[job.status] || "Unknown status.";
+    showProblem(problem);
+    // The same road, unchanged, would be refused the same way: hold the build button until a point moves.
+    if (job.status === "failed" && problem && !RETRYABLE.has(problem.kind) && state.sentPoints !== null) {
+      state.refusedPoints = state.sentPoints;
+    }
     const failure = job.status === "failed" && job.failure && job.failure.code === "tight_bend" ? job.failure : null;
-    showBend(failure);
     state.retryJob = failure && job.can_override && job.retry_job ? job.retry_job : null;
     el.override.hidden = !state.retryJob;
     updateSubmit();
@@ -617,22 +646,51 @@
     }
   }
 
-  // Mark the bend a build found too tight, and bring it into view; or clear the mark.
-  function showBend(failure) {
+  // Say why a build failed, how to fix it, and mark where on the map; or clear all that. The words are the
+  // server's (`refusals.explain`), set as text.
+  function showProblem(problem) {
     if (state.bendMarker) {
       state.bendMarker.remove();
       state.bendMarker = null;
     }
-    const ok = failure && Number.isFinite(failure.lon) && Number.isFinite(failure.lat);
-    if (!ok || !state.map || typeof maplibregl === "undefined") return;
+    state.points.forEach((p) => p.node && p.node.classList.remove("marker-problem"));
+    el.problem.hidden = !problem;
+    if (!problem) return;
+    el.problemTitle.textContent = problem.title;
+    el.problemFix.textContent = problem.fix || "";
+    el.problemMessage.textContent = problem.message || "";
+    const at = Number.isFinite(problem.lon) && Number.isFinite(problem.lat) ? [problem.lon, problem.lat] : null;
+    // The drawn point nearest the spot, if it's close: that's the one to drag.
+    let near = null;
+    if (at) {
+      state.points.forEach((p, i) => {
+        const d = metresBetween([p.lng, p.lat], at);
+        if (d <= PROBLEM_POINT_M && (!near || d < near.d)) near = { d, i, p };
+      });
+    }
+    const where = [];
+    if (near) {
+      const role = pointRole(near.i, state.points.length);
+      const name = role === "via" ? `point ${near.i + 1}` : `the ${role} point`;
+      where.push(`It's at ${name}, ringed in red on the map.`);
+    }
+    else if (at) where.push("The spot is marked with ! on the map.");
+    if (typeof problem.km === "number") where.push(`About ${problem.km} km along the route.`);
+    el.problemWhere.textContent = where.join(" ");
+    el.problemWhere.hidden = where.length === 0;
+    if (!at || !state.map || typeof maplibregl === "undefined") return;
+    if (near && near.p.node) near.p.node.classList.add("marker-problem");
     const node = document.createElement("span");
-    node.className = "marker-bend";
+    node.className = "marker-bend marker-turn";
     node.textContent = "!";
-    node.title = `Bend too tight: ${failure.radius_m} m radius`;
-    state.bendMarker = new maplibregl.Marker({ element: node, anchor: "center" })
-      .setLngLat([failure.lon, failure.lat])
+    node.title = problem.title;
+    // Beside the spot, not on it, when a point is there: the point has to stay visible and draggable.
+    state.bendMarker = new maplibregl.Marker(near
+      ? { element: node, anchor: "bottom-left", offset: [6, -6] }
+      : { element: node, anchor: "center" })
+      .setLngLat(at)
       .addTo(state.map);
-    state.map.flyTo({ center: [failure.lon, failure.lat], zoom: Math.max(state.map.getZoom(), 15) });
+    state.map.flyTo({ center: at, zoom: Math.max(state.map.getZoom(), 15) });
   }
 
   // Mark where the previewed route turns back on itself; or clear the mark.

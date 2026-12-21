@@ -24,7 +24,9 @@ describe the user's road (no road near a point, no connection, a bend too
 tight to drive) are passed on, and anything else becomes a generic line, with
 the traceback kept in the worker's own log. Paths and internals never leave
 the machine. A too-tight bend also goes back as a code and its place, so the
-page can mark it on the map and offer to build the road anyway. A build
+page can mark it on the map and offer to build the road anyway, and so does
+a route refused as drawn (which refusal, and where), so the page can say how
+to fix it and mark the spot. A build
 process that dies without a result (it crashed, or the kernel killed it for
 memory) is an internal failure, and the worker carries on with the next job.
 
@@ -68,12 +70,12 @@ from pydantic import ValidationError
 
 from mapcreator import buildinfo, cpus
 from mapcreator.job import Job
+from mapcreator.service.refusals import INTERNAL_ERROR
 from mapcreator.service.settings import ServiceSettings
 from mapcreator.service.storage import Storage, storage_for
 
 log = logging.getLogger(__name__)
 
-INTERNAL_ERROR = "The build failed with an internal error. It has been logged for the maintainers."
 # Longest a build may run. A 30 km road takes minutes on a slow server; an hour means something hung.
 BUILD_TIMEOUT_S = 3600.0
 STUCK_EXIT_CODE = 70
@@ -95,11 +97,11 @@ def user_facing() -> tuple[type[Exception], ...]:
     Imported when first asked for: the build process needs them, and the worker process, which only hands
     jobs out, stays free of the pipeline's libraries."""
     from mapcreator.core.profile import NoElevation
-    from mapcreator.pipeline.validate_stage import TightBend
+    from mapcreator.pipeline.validate_stage import GateBlocked, TightBend
     from mapcreator.providers.osm.graph import RouteError
     from mapcreator.regions import OutOfArea
 
-    return RouteError, OutOfArea, NoElevation, TightBend
+    return RouteError, OutOfArea, NoElevation, TightBend, GateBlocked
 
 
 @dataclass(frozen=True)
@@ -156,11 +158,31 @@ def public_error(exc: BaseException) -> str:
 
 
 def failure_detail(exc: BaseException) -> tuple[str | None, dict | None]:
-    """A machine-readable code and detail for failures the page can do more with than show a message."""
-    from mapcreator.pipeline.validate_stage import TightBend
+    """A machine-readable code and detail for failures the page can do more with than show a message: a bend too
+    tight to drive ("tight_bend"), and the route refused as drawn ("route": which refusal, `kind`, and where, so the
+    page can say how to fix it and mark the spot)."""
+    from mapcreator.core.profile import NoElevation
+    from mapcreator.pipeline.validate_stage import GateBlocked, TightBend
+    from mapcreator.providers.osm.graph import RouteError
+    from mapcreator.regions import OutOfArea
 
     if isinstance(exc, TightBend):
         return "tight_bend", exc.detail()
+    if isinstance(exc, GateBlocked):
+        return "route", exc.detail()
+    if isinstance(exc, RouteError) and exc.kind:
+        detail: dict = {"kind": exc.kind}
+        if exc.point is not None:
+            detail["point"] = int(exc.point)
+        if exc.lon is not None and exc.lat is not None:
+            detail["lon"], detail["lat"] = round(exc.lon, 6), round(exc.lat, 6)
+        if exc.along_m is not None:
+            detail["along_m"] = round(float(exc.along_m), 1)
+        return "route", detail
+    if isinstance(exc, OutOfArea):
+        return "route", {"kind": "out_of_area"}
+    if isinstance(exc, NoElevation):
+        return "route", {"kind": "no_elevation"}
     return None, None
 
 
@@ -176,7 +198,7 @@ class WorkerApi:
         self._base = api_base.rstrip("/")
         self._headers = {"Authorization": f"Bearer {token}"}
         self._send_stage = True  # off if the web app predates stage reporting
-        self._send_failure_detail = True  # off if the web app predates failure codes
+        self._refused_codes: set[str] = set()  # failure codes the web app doesn't take (it predates them)
 
     def _post(self, path: str, body: dict | None = None) -> httpx.Response:
         try:
@@ -213,13 +235,13 @@ class WorkerApi:
              detail: dict | None = None) -> bool:
         path = f"/jobs/{job_id}/fail"
         body = {"worker_id": worker_id, "error": error}
-        if code is not None and self._send_failure_detail:
+        if code is not None and code not in self._refused_codes:
             r = self._post(path, {**body, "code": code, "detail": detail})
             if r.status_code != 422:
                 return self._expect(r, 200, 409) == 200
-            # An older web app refuses the unknown fields. Report the failure without them.
-            log.warning("the web app doesn't take failure codes; failures will carry the message only")
-            self._send_failure_detail = False
+            # An older web app refuses the unknown fields, or this code. Report the failure without them.
+            log.warning("the web app doesn't take failure code %s; those failures will carry the message only", code)
+            self._refused_codes.add(code)
         return self._expect(self._post(path, body), 200, 409) == 200
 
 
