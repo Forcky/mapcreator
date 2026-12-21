@@ -35,8 +35,8 @@ from scipy.ndimage import gaussian_filter1d, uniform_filter1d
 
 from mapcreator.core import racing_line
 from mapcreator.core.furniture import CAM_SIDE_FRICTION
-from mapcreator.core.layout import (AI_END_SHORT_M, AI_GRAVEL_PACE, AI_RUNOFF_RAMP, AI_STOP_AFTER_FINISH_M, RoadModel,
-                                   finish_distance)
+from mapcreator.core.layout import (AI_END_SHORT_M, AI_GRAVEL_PACE, AI_RUNOFF_RAMP, AI_STOP_AFTER_FINISH_M,
+                                   AI_STOP_BEFORE_BOARD_M, RoadModel, finish_distance)
 from mapcreator.core.scene import LocalFrame
 
 LIFT_M = 0.4
@@ -146,19 +146,20 @@ def gravel_hints(unsealed, length: float, finish: float, *, end_short_m: float =
 
 
 def pace_hints(length: float, finish: float, *, unsealed=(), bends=(), end_short_m: float = AI_END_SHORT_M,
-               line: AiLine | None = None) -> list[tuple[float, float, float]]:
+               line: AiLine | None = None, stop_board: float | None = None) -> list[tuple[float, float, float]]:
     """Every hint for a layout, in order along its spline: AI_GRAVEL_PACE over its unsealed runs up to the finish
     (`gravel_hints`) and the risky bends' hints (`bend_hints`, which need the `line`), then the ramp over the
     run-off (`runoff_hints`). Where a bend's hint and the gravel's overlap, the lower pace holds there: the two are
     never applied on top of each other. Up to the finish only, as the gravel's. With no unsealed road and no risky
-    bend, the run-off ramp alone, exactly as before gravel had hints."""
+    bend, the run-off ramp alone, exactly as before gravel had hints. `stop_board`: where the layout's STOP board
+    stands, metres from its start, for the ramp to stop the AI at (`runoff_hints`)."""
     before = gravel_hints(unsealed, length, finish, end_short_m=end_short_m, line=line)
     if bends and line is not None:
         total = max(float(line.length[-1]), 1.0)
         cut = spline_fraction(length, end_short_m=end_short_m, line=line)(finish)
         steps = [(a / total, min(b / total, cut), p) for bend in bends for a, b, p in bend.sections(total)]
         before = _lowest(before + [(a, b, p) for a, b, p in steps if b > a])
-    return before + runoff_hints(length, finish, end_short_m=end_short_m, line=line)
+    return before + runoff_hints(length, finish, end_short_m=end_short_m, line=line, stop_board=stop_board)
 
 
 def _lowest(sections) -> list[tuple[float, float, float]]:
@@ -179,22 +180,31 @@ def _lowest(sections) -> list[tuple[float, float, float]]:
 
 
 def runoff_hints(length: float, finish: float, *, end_short_m: float = AI_END_SHORT_M,
-                 ramp=AI_RUNOFF_RAMP, line: AiLine | None = None) -> list[tuple[float, float, float]]:
+                 ramp=AI_RUNOFF_RAMP, line: AiLine | None = None,
+                 stop_board: float | None = None) -> list[tuple[float, float, float]]:
     """The AI's pace after the finish, as (start, end, pace) sections in fractions of its spline (0 at the start
     of the line, 1 at its end) for a layout of `length` metres with the finish at `finish`. Contiguous, from the
     finish to the end of the line, the pace falling section by section. A run-off too short for a section skips
     it. The stop (pace 0) starts no sooner than AI_STOP_AFTER_FINISH_M past the finish, so the AI crosses the gate.
+
+    With a `stop_board` (where the layout's STOP board stands, metres from its start), the stop starts
+    AI_STOP_BEFORE_BOARD_M before it instead, within those same bounds, and the sections before it end there: the AI
+    brakes for the stop and halts at its start, so it halts at the board.
 
     Given the `line`, the fractions are of its own length (`spline_fraction`)."""
     frac = spline_fraction(length, end_short_m=end_short_m, line=line)
     last = length - end_short_m
     # The stop never starts before this, but always leaves it a stretch of line (the shortest run-off, 50 m, leaves 10).
     stop = min(finish + AI_STOP_AFTER_FINISH_M, last - AI_POINT_SPACING_M)
+    if stop_board is not None:
+        stop = min(max(stop_board - AI_STOP_BEFORE_BOARD_M, stop), last - AI_POINT_SPACING_M)
     out, start = [], finish
     for i, (before_end, pace) in enumerate(ramp):
         end = max(start, last - before_end)
+        if stop_board is not None and pace != 0:
+            end = max(start, min(end, stop))
         if i + 1 < len(ramp) and ramp[i + 1][1] == 0:
-            end = max(end, stop)
+            end = stop if stop_board is not None else max(end, stop)
         if end > start:
             out.append((frac(start), frac(end), pace))
             start = end

@@ -347,7 +347,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         bends += ai_line.ring_hints(line, islands)  # down a roundabout's arc, slower (`ai_line.ring_hints`)
         # The run-off ramp starts at the finish gate where it stands: moved out of a side road's mouth, it can be past
         # where the ramp would otherwise stop the AI (New Town reverse: gate 5.3 m on, every car stopped short of it).
-        hints = ai_line.pace_hints(road.length, gates["finish"], line=line, bends=bends,
+        # With a STOP board standing in the run-off, the AI stops at it (`ai_line.runoff_hints`).
+        stop_board = next((sp.d_m for sp in boards[lay.key].spots if sp.kind == "stop" and sp.sides), None)
+        hints = ai_line.pace_hints(road.length, gates["finish"], line=line, bends=bends, stop_board=stop_board,
                                    unsealed=unsealed_runs(c["s"], unsealed, reverse=lay.reverse, dirt=dirt))
         _write_text(data / "ai_hints.ini", package.ai_hints_ini(hints), encoding="ascii")
 
