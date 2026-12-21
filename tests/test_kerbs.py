@@ -322,6 +322,25 @@ def test_a_building_over_the_boundary_pulls_the_footpath_in_unless_it_would_leav
     assert path(3.0) == pytest.approx(3.5, abs=0.05)
 
 
+def test_a_cbd_footpath_runs_to_the_building_line_past_the_suburban_limit():
+    """Collins Street east (21 Dec 2026): the reserve 5.5-7.5 m behind the kerb with the shopfronts on it. The footpath
+    reaches them there, where a suburb's verge that wide would be too far to be the footpath's."""
+    face = kerbs.CBD_KERB_TO_KERB_M / 2
+    back = face + 7.5
+    walls = [shapely.box(x, back, x + 20, back + 15) for x in np.arange(250, 760, 22)]
+    walls += [shapely.box(x, -back - 15, x + 20, -back) for x in np.arange(250, 760, 22)]
+    p = plan_of(parcels=parcels_beside(back), buildings=walls, centroids=town(300, 700))
+    assert p.cbd[500]
+    assert p.path["L"][500] == pytest.approx(7.5, abs=0.05)
+    assert p.paved["L"][500] == pytest.approx(7.5, abs=0.05)
+    far = face + kerbs.PATH_CBD_MAX_M + 2.0  # still a limit: further than this isn't the footpath's
+    walls = [shapely.box(x, far, x + 20, far + 15) for x in np.arange(250, 760, 22)]
+    walls += [shapely.box(x, -far - 15, x + 20, -far) for x in np.arange(250, 760, 22)]
+    p = plan_of(parcels=parcels_beside(far), buildings=walls, centroids=town(300, 700))
+    if p.cbd[500]:
+        assert p.path["L"][500] == pytest.approx(kerbs.PATH_CBD_M)
+
+
 def test_with_no_parcels_footpaths_take_the_standard_width():
     """The graceful fallback: no cadastre (the mainland, or theLIST unreachable) is the rule's standard widths."""
     for parcels in (None, lambda boxes: None):
