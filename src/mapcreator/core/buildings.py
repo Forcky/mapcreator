@@ -38,6 +38,7 @@ import numpy as np
 import shapely
 from scipy.spatial import cKDTree
 from shapely import STRtree
+from shapely.errors import GEOSException
 
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
 
@@ -464,8 +465,8 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     groups: dict[tuple, _Builder] = {}
     collider = _Builder()
     sink = _Sink()
-    counts = {"roof": {"hip": 0, "gable": 0, "flat": 0}, "storeys_from_source": 0, "storeys_guessed": 0,
-              "max_storeys": 0, "kinds": {}}
+    counts = {"roof": {"hip": 0, "gable": 0, "flat": 0}, "roof_fallback": 0, "roof_skipped": 0,
+              "storeys_from_source": 0, "storeys_guessed": 0, "max_storeys": 0, "kinds": {}}
 
     def ac(e, n, h):
         return frame.to_ac(e, n, h)
@@ -505,13 +506,14 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
             _collider(ring, base, min(eave, floor + COLLIDER_M), collider, ac, ac_dir)
         roof = group("roof", p.roof_material)
         if p.roof == "flat":
-            _flat(roof, b.poly, eave, ac)
+            _flat_or_none(roof, b.poly, eave, ac, counts)
             if p.parapet > 0:
                 _parapet(ring, eave, eave + p.parapet, p, group, ac, ac_dir)
         elif p.roof == "gable":
             _gable(roof, group("wall", p.wall), group("soffit", "soffit"), b.poly, eave, p, ac, ac_dir)
-        else:
-            _hipped(roof, group("soffit", "soffit"), b.poly, eave, p, ac)
+        elif not _hipped(roof, group("soffit", "soffit"), b.poly, eave, p, ac):
+            counts["roof_fallback"] += 1  # a footprint GEOS can't skeletonise gets a flat roof, not a failed build
+            _flat_or_none(roof, b.poly, eave, ac, counts)
     out = []
     if collider.count:
         out.append(collider.mesh("1WALL_BUILDINGS", "walls", renderable=False))  # solid: cars stop at buildings
@@ -584,21 +586,35 @@ def _collider(ring, base, top, b: _Builder, ac, ac_dir) -> None:
                [(0, 1), (1, 1), (1, 0), (0, 0)])
 
 
-def _flat(roof, poly: shapely.Polygon, height: float, ac) -> None:
+def _flat_or_none(roof, poly: shapely.Polygon, height: float, ac, counts: dict) -> None:
+    """A flat roof; a footprint GEOS can't even triangulate is left without one (counted), not a failed build."""
+    try:
+        tris = shapely.constrained_delaunay_triangles(poly)
+    except GEOSException:
+        counts["roof_skipped"] += 1
+        return
+    _flat(roof, poly, height, ac, tris)
+
+
+def _flat(roof, poly: shapely.Polygon, height: float, ac, tris=None) -> None:
     # UVs from the building's own corner: map coordinates (millions of metres) lose their fraction in float32.
     e0, n0 = np.floor(poly.bounds[:2])
-    for t in shapely.constrained_delaunay_triangles(poly).geoms:
+    for t in (tris if tris is not None else shapely.constrained_delaunay_triangles(poly)).geoms:
         c = np.asarray(t.exterior.coords)[:3]
         roof.triangle(*(ac(e, n, height) for e, n in c), np.array([0.0, 1.0, 0.0]),
                       [((e - e0) / ROOF_TILE_M, (n - n0) / ROOF_TILE_M) for e, n in c])
 
 
 def _soffit(soffit, outer: shapely.Geometry, inner: shapely.Polygon, height: float, ac) -> None:
-    band = outer.difference(inner)
-    if band.is_empty or band.area < 0.05:
+    try:
+        band = outer.difference(inner)
+        if band.is_empty or band.area < 0.05:
+            return
+        tris = shapely.constrained_delaunay_triangles(band)
+    except GEOSException:  # the eaves' underside is a detail: leave it out rather than fail the build
         return
     e0, n0 = np.floor(inner.bounds[:2])
-    for t in shapely.constrained_delaunay_triangles(band).geoms:
+    for t in tris.geoms:
         c = np.asarray(t.exterior.coords)[:3]
         soffit.triangle(*(ac(e, n, height) for e, n in c), np.array([0.0, -1.0, 0.0]),
                         [((e - e0) / 4, (n - n0) / 4) for e, n in c])
@@ -893,18 +909,26 @@ def _cap(rings: list[np.ndarray], h: float) -> list[np.ndarray]:
             for t in shapely.constrained_delaunay_triangles(g).geoms]
 
 
-def _hipped(roof, soffit, poly: shapely.Polygon, eave: float, p: Plan, ac) -> None:
-    outer = poly.buffer(p.overhang, join_style="mitre", mitre_limit=3.0) if p.overhang > 0 else poly
-    outer = shapely.orient_polygons(outer, exterior_cw=False)
+def _hipped(roof, soffit, poly: shapely.Polygon, eave: float, p: Plan, ac) -> bool:
+    """Draws the hipped roof and returns True; draws nothing and returns False where GEOS can't build it (a
+    degenerate or self-touching footprint: "Unable to find a convex corner", 21 Dec 2026), for the caller to fall
+    back on a flat roof."""
     slope = np.tan(p.pitch)
+    try:
+        outer = poly.buffer(p.overhang, join_style="mitre", mitre_limit=3.0) if p.overhang > 0 else poly
+        outer = shapely.orient_polygons(outer, exterior_cw=False)
+        faces = hipped_faces(outer, p.pitch, MAX_RISE_M + p.overhang * slope)
+    except GEOSException:
+        return False
     lo = eave - p.overhang * slope
     origin = np.floor(np.asarray(poly.bounds[:2]))
-    for f in hipped_faces(outer, p.pitch, MAX_RISE_M + p.overhang * slope):
+    for f in faces:
         f = f.copy()
         f[:, 2] += lo
         _roof_face(roof, f, origin, ac)
     if p.overhang > 0:
         _soffit(soffit, outer, poly, lo, ac)
+    return True
 
 
 def split(meshes: list[Mesh]) -> list[Mesh]:
