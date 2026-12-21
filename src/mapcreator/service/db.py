@@ -14,9 +14,10 @@ Each claim gets a fresh random `worker_id`. A worker must present it to
 heartbeat, complete or fail the job, so a worker that went quiet and had its
 job handed to someone else can't overwrite the new attempt's result.
 
-A job the build refused because of the route as it was drawn (`is_route_refusal`)
-doesn't count towards the per-client daily limit: the page lets people build
-when its preview can't check the route, and promises that.
+A job that failed doesn't count towards the per-client daily limit, whether
+the build refused the route as it was drawn (`is_route_refusal`; the page lets
+people build when its preview can't check the route, and promises that) or the
+build failed on our side: only tracks built, or being built, count.
 """
 
 from __future__ import annotations
@@ -38,9 +39,10 @@ STATUSES = ("queued", "running", "done", "failed")
 # A job is tried this many times before a silent worker gets it marked failed.
 MAX_ATTEMPTS = 2
 STALE_ERROR = "The build stopped responding and was abandoned."
-# Refused routes don't count towards the per-client daily limit, but each still takes a worker through the route
-# stage. So that a script can't send them without end, a client with this many times the limit in jobs in the last
-# day, refused ones included, is held to the limit too.
+# Failed jobs don't count towards the per-client daily limit (21 Dec 2026: before, the build's own failures did, and
+# a person who'd had five of ours was turned away), but each still takes a worker. So that a script can't send them
+# without end, a client with this many times the limit in jobs in the last day, failed ones included, is held to the
+# limit too.
 REFUSALS_BACKSTOP = 2
 
 # The route stage's refusals of the route as it was drawn: every `osm_graph.RouteError` the build raises
@@ -106,11 +108,11 @@ def _built_by(row: sqlite3.Row, build: str) -> bool:
 
 
 def _recent_for_ip(con: sqlite3.Connection, ip_hash: str, since: float) -> tuple[int, int]:
-    """(jobs that count towards the daily limit, all jobs) this client has submitted since `since`."""
-    rows = con.execute("SELECT status, error FROM jobs WHERE ip_hash = ? AND created_at >= ?",
-                       (ip_hash, since)).fetchall()
-    refused = sum(1 for r in rows if r["status"] == "failed" and is_route_refusal(r["error"]))
-    return len(rows) - refused, len(rows)
+    """(jobs that count towards the daily limit, all jobs) this client has submitted since `since`: every job but a
+    failed one counts."""
+    rows = con.execute("SELECT status FROM jobs WHERE ip_hash = ? AND created_at >= ?", (ip_hash, since)).fetchall()
+    failed = sum(1 for r in rows if r["status"] == "failed")
+    return len(rows) - failed, len(rows)
 
 
 def new_job_id() -> str:
@@ -251,9 +253,8 @@ class JobStore:
         """Admit a public job, atomically, so simultaneous submissions can't slip past the limits.
 
         Returns ("existing", the job already done or under way for the same road), ("queue_full", None),
-        ("ip_limit", None) or ("created", the new job), checked in that order. A job the build refused because of
-        the route as drawn doesn't count towards `per_ip_per_day` (`is_route_refusal`), up to `REFUSALS_BACKSTOP`
-        times that many jobs in all.
+        ("ip_limit", None) or ("created", the new job), checked in that order. A job that failed, for any reason,
+        doesn't count towards `per_ip_per_day`, up to `REFUSALS_BACKSTOP` times that many jobs in all.
 
         With `build` (the web app's `buildinfo.version()`), a finished job counts as existing only if that same
         code built it. One built by older code is left alone and the road is built again as a new job, so a fix
@@ -454,7 +455,7 @@ class JobStore:
         return ahead + 1
 
     def count_recent_for_ip(self, ip_hash: str, *, window_s: float = 86400.0) -> int:
-        """The client's jobs in the window that count towards the daily limit: refused routes don't."""
+        """The client's jobs in the window that count towards the daily limit: failed ones don't."""
         with self._connect() as con:
             return _recent_for_ip(con, ip_hash, self.clock() - window_s)[0]
 
