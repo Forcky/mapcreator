@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import math
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -70,6 +70,11 @@ class AiLine:
     # along the line; short where the road couldn't give EXIT_CLEARANCE_M, which then gets a hint (`exit_hints`).
     exits: list[tuple[float, float, float, bool]] | None = None
 
+    @property
+    def lap(self) -> float:
+        """A circuit's whole lap along the line: to its last point, and on to its first again."""
+        return float(self.length[-1] + self.extra[-1, 12])
+
 
 def radius_of(curvature: np.ndarray, step: float = PROFILE_M) -> np.ndarray:
     """The radius AC is given (extra field 4) from curvature sampled `step` metres apart: |curvature| smoothed over
@@ -81,7 +86,10 @@ def road_radius(road: RoadModel, *, end_short_m: float = END_INSET_M) -> tuple[n
     """The centreline's radius every PROFILE_M over the AI line's stretch (END_INSET_M from the layout's start to
     `end_short_m` before its end), as distances along the road and radii. This is the road's bend, which the route
     check judges (`validate.bend_checks`), not the racing line's; it's the radius main's centreline AI line carried
-    at the same stations."""
+    at the same stations. On a circuit, the whole lap from the layout's start."""
+    if road.closed:
+        d = np.arange(0.0, road.length, PROFILE_M)
+        return d, radius_of(np.interp(d, road.d, road.curvature))
     d = np.arange(END_INSET_M, road.length - end_short_m, PROFILE_M)
     return d, radius_of(np.interp(d, road.d, road.curvature))
 
@@ -377,7 +385,51 @@ def road_banking(road: RoadModel, line: AiLine) -> np.ndarray:
     """The road's banking beside each point of the line, as its rise to the left per metre (- to the right): the
     superelevation, half the difference of its two falls, so the crown doesn't count. The crown falls into a bend
     on its inside half and away from it on its outside half, and the AI and a car beside it use both."""
-    return (np.interp(line.station, road.d, road.slope_right) - np.interp(line.station, road.d, road.slope_left)) / 2
+    at = line.station % road.length if road.closed else line.station
+    return (np.interp(at, road.d, road.slope_right) - np.interp(at, road.d, road.slope_left)) / 2
+
+
+# Circuits. AC's AI goes from the line's last point on to its first, so a hint near the start line may belong to a bend
+# across it, and a bend just after the line is met at speed. The bends are found on three laps, and the middle one kept.
+
+def lap_bend_hints(line: AiLine, banking: np.ndarray | None = None) -> list[BendHint]:
+    """`bend_hints` round a circuit, each named by where its worst is (`at`) in the lap: its start can fall before
+    0 and its end past the lap's length (`AiLine.lap`), for `lap_hints` to carry round."""
+    lap, n = line.lap, len(line.pos)
+    thrice = AiLine(pos=np.tile(line.pos, (3, 1)), extra=np.tile(line.extra, (3, 1)),
+                    length=np.concatenate([line.length + k * lap for k in range(3)]))
+    found = bend_hints(thrice, None if banking is None else np.tile(np.asarray(banking)[:n], 3))
+    return [replace(b, start=b.start - lap, end=b.end - lap, at=b.at - lap) for b in found if lap <= b.at < 2 * lap]
+
+
+def lap_islands(line: AiLine, islands, lap: float) -> list:
+    """A circuit's roundabout arcs where the line's stations pass them, for `ring_hints`."""
+    start = float(line.station[0])
+    return [(a + shift, b + shift, side) for a, b, side in islands
+            for shift in (0.0, lap) if a + shift >= start and b + shift <= start + lap]
+
+
+def lap_hints(line: AiLine, road: RoadModel, *, unsealed=(), bends=()) -> list[tuple[float, float, float]]:
+    """Every hint for a circuit, as fractions of its lap from the start line: `pace_hints` with no finish to stop
+    after. `unsealed`: runs as `gravel_hints` takes them, metres from the layout's start; `bends`: hints in metres along
+    the line."""
+    lap, start = line.lap, float(line.station[0])
+    at = np.append(line.station, start + road.length)
+    along = np.append(line.length, lap)
+    out = []
+    for run in unsealed:
+        for shift in (-road.length, 0.0, road.length):
+            a, b = max(run[0] + shift, start), min(run[1] + shift, start + road.length)
+            if b > a:
+                out.append((*np.interp([a, b], at, along).tolist(), run[2] if len(run) > 2 else AI_GRAVEL_PACE))
+    for bend in bends:
+        # Its steps in may start before 0: carried a lap on, so `sections` doesn't cut them.
+        for a, b, pace in replace(bend, start=bend.start + lap, end=bend.end + lap).sections():
+            for shift in (-lap, 0.0, -2 * lap):
+                lo, hi = max(a + shift, 0.0), min(b + shift, lap)
+                if hi > lo:
+                    out.append((lo, hi, pace))
+    return _lowest([(a / lap, b / lap, p) for a, b, p in out])
 
 
 # Exit clearance. In game (10 Nov) AC's AI came into three of Lyell Highway reverse's bends, at 18.5, 24.4 and
@@ -618,12 +670,16 @@ MARGIN_ROUNDS = 2
 MARGIN_TOL_M = 0.05
 
 
-def _racing(road: RoadModel, centre: CubicSpline, first: float, last: float, islands=()) -> _Traced:
+def _racing(road: RoadModel, centre: CubicSpline, first: float, last: float, islands=(),
+            hold_from: float | None = None) -> _Traced:
     """The racing line, traced, with each edge margin suited to the line's own planned speed, and room from the
     outside edge where it would apex early (`exit_stretches`): solved once more with that room kept. Each such
     stretch is kept on the traced line (`exits`), marked short where the road was too narrow to give the room, for
     a hint there (`exit_hints`). Round each roundabout's island (`islands`) the line keeps RING_ISLAND_M from it
-    throughout (`ring_clearance`)."""
+    throughout (`ring_clearance`). `hold_from`: from here on the line stays on the centreline (by default from
+    HOLD_BEFORE_FINISH_M before the finish gate)."""
+    if hold_from is None:
+        hold_from = finish_distance(road.length) - racing_line.HOLD_BEFORE_FINISH_M
     rings = ring_clearance(road, islands) if islands else None
 
     def solve(margin, start=None, clearance=None):
@@ -632,7 +688,7 @@ def _racing(road: RoadModel, centre: CubicSpline, first: float, last: float, isl
                                                          np.maximum(clearance[1], rings[1]))
         return racing_line.offsets(road.d, road.e, road.n, road.heading, road.curvature, road.line_left,
                                    road.line_right, hold_until=racing_line.HOLD_START_M,
-                                   hold_from=finish_distance(road.length) - racing_line.HOLD_BEFORE_FINISH_M,
+                                   hold_from=hold_from,
                                    margin=margin, start=start, clearance=clearance)
 
     def margins(traced: _Traced) -> np.ndarray:
@@ -668,15 +724,32 @@ def _racing(road: RoadModel, centre: CubicSpline, first: float, last: float, isl
     return traced
 
 
+# A circuit's line is solved on a line of road that starts this far before the start line and runs on as far past it
+# after a lap (`RoadModel.unrolled`), and the lap in the middle is kept. So the line and its speeds come round to the
+# start line as they left it: 600 m is several bends, and further than any car takes to brake.
+LAP_LEAD_M = 600.0
+
+
 def build(road: RoadModel, frame: LocalFrame, step: float = AI_POINT_SPACING_M, *,
-          end_short_m: float = END_INSET_M, racing: bool = True, islands=()) -> AiLine:
+          end_short_m: float = END_INSET_M, racing: bool = True, islands=(), start: float | None = None) -> AiLine:
     """The AI line, from END_INSET_M after the layout's start to `end_short_m` before its end, with points about
     `step` metres apart: the racing line, or with `racing=False` the centreline. `islands`: each roundabout's arc
-    as (from, to, side of its island), for `ring_clearance`."""
-    first, last = END_INSET_M, road.length - end_short_m
+    as (from, to, side of its island), for `ring_clearance`.
+
+    On a circuit, one lap from the start/finish line `start` metres along the layout: the last point is about `step`
+    short of the first, where the line goes on (`AiLine.lap`), and `station` runs on past the layout's end."""
+    lead = None
+    if road.closed:
+        lap_m = road.length
+        road, lead = road.unrolled(float(start or 0.0), LAP_LEAD_M, LAP_LEAD_M)
+        islands = [(a + shift, b + shift, side) for a, b, side in islands
+                   for shift in _laps(a, b, lap_m, lead - float(start or 0.0), road.length)]
+        first, last, hold_from = 0.0, road.length, road.length - racing_line.HOLD_START_M
+    else:
+        first, last, hold_from = END_INSET_M, road.length - end_short_m, None
     e0, n0 = float(road.e[0]), float(road.n[0])
     centre = CubicSpline(road.d, np.column_stack([road.e - e0, road.n - n0]))
-    line = _racing(road, centre, first, last, islands) if racing else _Traced(road, centre, None, first, last)
+    line = _racing(road, centre, first, last, islands, hold_from) if racing else _Traced(road, centre, None, first, last)
     arc_fine, d_fine, heading_fine, total = line.arc_fine, line.d_fine, line.heading_fine, line.total
 
     # Gas, brake and radius every PROFILE_M along the line, from its speeds...
@@ -687,8 +760,11 @@ def build(road: RoadModel, frame: LocalFrame, step: float = AI_POINT_SPACING_M, 
     radius_p = radius_of(curv_p)
 
     # ...and read at the points written, evenly spaced from the line's first station to its last.
-    count = max(int(np.ceil(total / step - 1e-9)), 1)
-    arc = np.linspace(0.0, total, count + 1)
+    arc0, arc1 = (0.0, total) if lead is None else np.interp([lead, lead + lap_m], d_fine, arc_fine)
+    count = max(int(np.ceil((arc1 - arc0) / step - 1e-9)), 1)
+    arc = np.linspace(arc0, arc1, count + 1)
+    if lead is not None:
+        arc = arc[:-1]  # the lap's end is its start
     d = np.interp(arc, arc_fine, d_fine)
     r, a = line.at(d)
     heading = np.interp(arc, arc_fine, heading_fine)
@@ -704,6 +780,8 @@ def build(road: RoadModel, frame: LocalFrame, step: float = AI_POINT_SPACING_M, 
 
     seg = np.linalg.norm(np.diff(pos, axis=0), axis=1)
     length_to_next = np.append(seg, seg[-1] if len(seg) else step)
+    if lead is not None:
+        length_to_next[-1] = np.linalg.norm(pos[0] - pos[-1])
     cumulative = np.concatenate([[0.0], np.cumsum(seg)])
 
     extra = np.zeros((len(d), EXTRA_FIELDS))
@@ -722,9 +800,16 @@ def build(road: RoadModel, frame: LocalFrame, step: float = AI_POINT_SPACING_M, 
     road_step = float(np.median(np.diff(road.d))) if len(road.d) > 1 else 1.0
     # The early apexes kept room for, from metres along the traced line to metres along the points written.
     exits = [(float(np.interp(a0, arc, cumulative)), float(np.interp(a1, arc, cumulative)), r, short)
-             for a0, a1, r, short in getattr(line, "exits", [])]
-    return AiLine(pos=pos, length=cumulative, extra=extra, station=d, offset=a,
-                  centre_radius=tightest_near(d, road.d, radius_of(road.curvature, road_step)), exits=exits)
+             for a0, a1, r, short in getattr(line, "exits", []) if lead is None or arc0 <= a0 < arc1]
+    return AiLine(pos=pos, length=cumulative, extra=extra, station=d if lead is None else d - lead + float(start or 0.0),
+                  offset=a, centre_radius=tightest_near(d, road.d, radius_of(road.curvature, road_step)), exits=exits)
+
+
+def _laps(a: float, b: float, lap: float, offset: float, length: float) -> list[float]:
+    """How far to move a circuit's stretch (`a` to `b`, metres from its layout's start) to each place it comes on a
+    line of `length` metres going round it, the layout's start `offset` metres along that."""
+    n = int(math.ceil(max(length, abs(offset)) / lap)) + 1
+    return [offset + k * lap for k in range(-n, n + 1) if b + offset + k * lap >= 0 and a + offset + k * lap <= length]
 
 
 def tightest_near(points: np.ndarray, grid: np.ndarray, values: np.ndarray) -> np.ndarray:

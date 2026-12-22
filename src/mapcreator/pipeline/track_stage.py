@@ -21,10 +21,11 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import tunnels
-from mapcreator.core import (ai_line, closures, furniture, grass, grassfx, junctions, kn5, package, signals,
-                             stage_boards, stub_closures, stubs, textures, treefx, validate)
-from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
-                                    RoadModel, finish_distance, gate_distances, gate_ends, layouts_for, logic_dummies)
+from mapcreator.core import (ai_line, closures, furniture, grass, grassfx, junctions, kn5, package, pit_boxes,
+                             signals, stage_boards, start_line, stub_closures, stubs, textures, treefx, validate)
+from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, GRID_MAX,
+                                    Layout, RoadModel, finish_distance, gate_distances, gate_ends, layouts_for,
+                                    logic_dummies)
 from mapcreator.core.scene import Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import mesh_stage, profile_stage, route_stage, scenery_stage, section_stage
@@ -36,6 +37,7 @@ log = logging.getLogger(__name__)
 
 STAGE = "05_track"
 STAGE_BOARDS = "stage_boards.json"  # each layout's stage boards (`core.stage_boards`): where each stands, or why not
+START_LINE_PNG = "start_line.png"  # a circuit's painted line (`core.start_line`), read back the same way
 STAGE_BOARDS_PNG = "stage_boards.png"  # their atlas, read back into the KN5s' textures
 # Material values for the base surfaces follow a generator whose tracks pass an in-game load test.
 MATERIAL_PROPS = {
@@ -239,7 +241,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         unsealed_note += " " + route_stage.ACCESS_LINE
     layouts = layouts_for(job.layouts.value)
     multi = len(layouts) > 1
-    summary = {"title": title, "unsealed_m": round(unsealed_m, 1), "layouts": {}}
+    summary = {"title": title, **({"circuit": True} if job.circuit else {}), "unsealed_m": round(unsealed_m, 1), "layouts": {}}
     if dropped:  # off the road by the safety net (`_drop_colliders_on_road`)
         summary["colliders_dropped"] = dropped
     # Side roads' mouths, their stubs' flares included: no timing gate stands in one (`layout.gate_distances`).
@@ -299,18 +301,36 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
         gates = gate_distances(road, avoid, fits)
         logic.append((lay, road, avoid, wider, sorted(board_avoid), gates))
-    # The rally stage boards at each layout's own gates (`core.stage_boards`): in that layout's KN5 alone.
-    boards = _stage_boards(logic, scene, work)
-    board_scene = _board_scene(boards, scene.frame, out_root)
+    # The rally stage boards at each layout's own gates (`core.stage_boards`), or a circuit's painted start/finish line
+    # (`core.start_line`): in that layout's KN5 alone.
+    if job.circuit:
+        (out_root / STAGE_BOARDS).unlink(missing_ok=True)
+        boards = {lay.key: stage_boards.Built([start_line.mesh(road, scene.frame, placed[0])], [], {"boards": 0})
+                  for lay, road, _, _, _, placed in logic}
+        path = out_root / START_LINE_PNG
+        start_line.texture().save(path)
+        board_scene = Scene(scene.frame, materials=start_line.materials(), textures={start_line.TEXTURE: str(path)})
+    else:
+        boards = _stage_boards(logic, scene, work)
+        board_scene = _board_scene(boards, scene.frame, out_root)
     mat_scenes = scenes + ([board_scene] if board_scene is not None else [])
     tex, mats, mat_index = _materials_and_textures(work, mat_scenes)
     # Tangents once, shared by every layout's KN5 (the meshes are the same, but for the stage boards and the dummies).
     meshes = [_kn5_mesh(m, mat_index) for s in scenes for m in s.meshes]
     for lay, road, avoid, wider, _, placed in logic:
         dummies = logic_dummies(road, scene.frame, avoid, wider, placed)
-        gates = dict(zip(("start", "finish"), placed))
-        moved = {k: round(d - usual, 1) for (k, d), usual in zip(gates.items(), (GATE_FROM_END_M,
-                                                                                 finish_distance(road.length)))
+        if job.circuit:  # its pit boxes stand off the road: the game leaves stuck cars there (`core.pit_boxes`)
+            boxes = pit_boxes.place(road, scene.frame, [m for s in scenes for m in s.meshes], placed[0], GRID_MAX)
+            if len(boxes) < 2:
+                log.warning("%s: no room beside the road for pit boxes; they stay on the grid", lay.key)
+            dummies = pit_boxes.instead_of_grid(dummies, boxes)
+        if job.circuit:
+            gates = dict(zip(("start", "sector_2", "sector_3"), placed))
+            usual_places = (GATE_FROM_END_M, *(placed[0] + k * road.length / len(placed) for k in (1, 2)))
+        else:
+            gates = dict(zip(("start", "finish"), placed))
+            usual_places = (GATE_FROM_END_M, finish_distance(road.length))
+        moved = {k: round(d - usual, 1) for (k, d), usual in zip(gates.items(), usual_places)
                  if abs(d - usual) > 1e-6}
         pits = sum(1 for d in dummies if d.name.startswith("AC_PIT_"))
         kdummies = [kn5.Kn5Dummy(d.name, kn5.dummy_matrix(d.position, d.forward, d.up)) for d in dummies]
@@ -328,7 +348,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
         # Round a roundabout's island the line keeps its room from it (`ai_line.ring_clearance`).
         islands = rb_core.layout_islands(rings, c["s"], lay.reverse) if rings else []
-        line = ai_line.build(road, scene.frame, end_short_m=AI_END_SHORT_M, islands=islands)
+        line = ai_line.build(road, scene.frame, end_short_m=AI_END_SHORT_M, islands=islands,
+                             start=gates["start"] if job.circuit else None)
         ai_line.write(layout_dir / "ai" / "fast_lane.ai", line)
         tight = ""
         bend_d, bend_r = ai_line.road_radius(road, end_short_m=AI_END_SHORT_M)  # the road's bends, as validated
@@ -354,33 +375,46 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # alone, as before.
         # The bends are found from the line as written, as the validator reads it back. Where the line apexes early
         # and the road is too narrow for the room the AI's slide out of the bend needs, the bend gets a hint too.
-        bends = ai_line.bend_hints(ai_line.read(layout_dir / "ai" / "fast_lane.ai"), ai_line.road_banking(road, line))
+        # A circuit's are found round the start line too (`ai_line.lap_bend_hints`).
+        find_bends = ai_line.lap_bend_hints if job.circuit else ai_line.bend_hints
+        bends = find_bends(ai_line.read(layout_dir / "ai" / "fast_lane.ai"), ai_line.road_banking(road, line))
         bends += ai_line.exit_hints(line)
+        if job.circuit:
+            islands = ai_line.lap_islands(line, islands, road.length)
         bends += ai_line.ring_hints(line, islands)  # down a roundabout's arc, slower (`ai_line.ring_hints`)
         # The run-off ramp starts at the finish gate where it stands: moved out of a side road's mouth, it can be past
         # where the ramp would otherwise stop the AI (New Town reverse: gate 5.3 m on, every car stopped short of it).
         # With a STOP board standing in the run-off, the AI stops at it (`ai_line.runoff_hints`).
-        stop_board = next((sp.d_m for sp in boards[lay.key].spots if sp.kind == "stop" and sp.sides), None)
-        hints = ai_line.pace_hints(road.length, gates["finish"], line=line, bends=bends, stop_board=stop_board,
-                                   unsealed=unsealed_runs(c["s"], unsealed, reverse=lay.reverse, dirt=dirt))
+        loose = unsealed_runs(c["s"], unsealed, reverse=lay.reverse, dirt=dirt)
+        if job.circuit:  # no finish to stop after
+            hints = ai_line.lap_hints(line, road, unsealed=loose, bends=bends)
+        else:
+            stop_board = next((sp.d_m for sp in boards[lay.key].spots if sp.kind == "stop" and sp.sides), None)
+            hints = ai_line.pace_hints(road.length, gates["finish"], line=line, bends=bends, stop_board=stop_board,
+                                       unsealed=loose)
         _write_text(data / "ai_hints.ini", package.ai_hints_ini(hints), encoding="ascii")
 
-        direction = package.compass(float(np.arctan2(road.n[-1] - road.n[0], road.e[-1] - road.e[0])))
+        if job.circuit:
+            direction = package.turning(road.e, road.n)
+            what, run_as = f"{title} circuit, {direction}, a {road.length / 1000:.1f} km lap", direction
+        else:
+            direction = package.compass(float(np.arctan2(road.n[-1] - road.n[0], road.e[-1] - road.e[0])))
+            what, run_as = f"{title}, {direction}bound", "point-to-point"
         name = f"{title} ({direction})" if multi else title
         mid = len(road.e) // 2
         lon, lat = lonlat.transform(road.e[mid], road.n[mid])
         country, city = region.country, region.state
         description = (
-            f"{title}, {direction}bound, generated from open data by mapcreator.{unsealed_note}{tight} "
+            f"{what}, generated from open data by mapcreator.{unsealed_note}{tight} "
             + " ".join(a.line().rstrip(".") + "." for a in attributions)
             + " Requires Custom Shaders Patch (CSP)."
             + " Not affiliated with or endorsed by Kunos Simulazioni."
         )
         _write_text(ui_dir / "ui_track.json", package.ui_track_json(
             name=name, description=description,
-            tags=["point to point", "real road", country.lower(), region.name.lower()] + surface_tags,
+            tags=["circuit" if job.circuit else "point to point", "real road", country.lower(), region.name.lower()] + surface_tags,
             lat=float(lat), lon=float(lon), country=country, city=city, length_m=road.length,
-            width_m=(float(width.min()), float(width.max())), run="point-to-point", version=__version__,
+            width_m=(float(width.min()), float(width.max())), run=run_as, version=__version__,
             year=dt.date.today().year, priority=(1 if multi and not lay.reverse else None), pitboxes=pits),
             encoding="ascii")
         package.outline_png(xz).save(ui_dir / "outline.png")
@@ -399,7 +433,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             # the road was too narrow for it (then it's hinted above).
             "exit_clearance": [[round(a), round(b), short] for a, b, _, short in line.exits or []],
             "stage_boards": boards[lay.key].stats["boards"],
-        } | ({"gates_moved_m": moved} if moved else {})
+        } | ({"gates_m": {k: round(d, 1) for k, d in gates.items()},
+              "pits_off_road": len(boxes) if len(boxes) >= 2 else 0} if job.circuit else {}) | ({"gates_moved_m": moved} if moved else {})
 
     power_geo = work.root / scenery_stage.STAGE / "power.geojson"
     if power_geo.exists():
@@ -690,6 +725,8 @@ def _write_centreline(track_dir, job: Job, c, sec, region, lonlat, attributions,
     their own: OSM-derived geometry the track is built from, as `power.geojson` ships the power lines."""
     step = 5
     idx = np.arange(0, len(c["s"]), step)
+    if job.circuit and idx[-1] != len(c["s"]) - 1:  # the line closes
+        idx = np.append(idx, len(c["s"]) - 1)
     lon, lat = lonlat.transform(c["xy"][idx, 0], c["xy"][idx, 1])
     width = (sec["half_left"] + sec["half_right"])[idx]
     feature = {

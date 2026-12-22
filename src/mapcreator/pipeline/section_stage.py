@@ -12,6 +12,7 @@ from __future__ import annotations
 import numpy as np
 
 from mapcreator.config import Settings
+from mapcreator.core import circuit as circuit_core
 from mapcreator.core import centreline as cl
 from mapcreator.core import crossing_roads as crossing_roads_core
 from mapcreator.core import dem_age
@@ -54,14 +55,16 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     runs = work.read_json(route_stage.STAGE, "runs.json")
 
+    # A circuit's widths, crown and camber are eased round past the join (`core.circuit`).
+    wrap = circuit_core.Wrap(c["s"], job.circuit)
     lengths = sec.run_lengths(c["s"], c["run"], len(runs))
     per_run = sec.run_sections([r["tags"] for r in runs], lengths.tolist())
     raw_width = np.array([r.width_m for r in per_run])[c["run"]] * job.width.factor
-    width = sec.eased(c["s"], raw_width)
+    width = wrap.back(sec.eased(wrap.s, wrap.out(raw_width)))
     half = width / 2
     style = np.array([r.style for r in per_run], dtype=np.int8)[c["run"]]
     unsealed = sec.is_unsealed(style)
-    crown = sec.eased(c["s"], np.where(unsealed, sec.CROWN_UNSEALED, sec.CROWN))
+    crown = wrap.back(sec.eased(wrap.s, wrap.out(np.where(unsealed, sec.CROWN_UNSEALED, sec.CROWN))))
     # Kerbs and footpaths on town roads (`core.kerbs`): the road kerb to kerb there. Elsewhere nothing changes.
     kerb_plan = _kerbs(job, settings, region, work, c, runs, half, unsealed)
     half_l, half_r = kerb_plan.half["L"], kerb_plan.half["R"]
@@ -75,18 +78,18 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     probe = np.maximum(half - 0.5, 1.0)
     zl = dem.sample(*(c["xy"] + n * probe[:, None]).T)
     zr = dem.sample(*(c["xy"] - n * probe[:, None]).T)
-    e = pf.cross_slope(c["s"], zl, zr, probe, clamp=sec.MAX_SUPERELEVATION)
+    e = wrap.back(pf.cross_slope(wrap.s, wrap.out(zl), wrap.out(zr), wrap.out(probe), clamp=sec.MAX_SUPERELEVATION))
     # A coarse DEM (or a coarse stretch of a fine one) can't see a road's camber: crown only there, eased.
     fine = c["fine"] if "fine" in c else np.full(len(c["s"]), getattr(dem, "resolution_m", 2.0) <= FINE_DEM_M)
     if not fine.all():
-        e = e * sec.eased(c["s"], fine.astype(float))
+        e = e * wrap.back(sec.eased(wrap.s, wrap.out(fine.astype(float))))
     # On the route's own bridges and tunnels, and the humps the profile stage bridged under a crossing road, the DEM
     # beside the road is the ground under the deck, the hill over the tunnel or the embankment: crown only there.
     off_ground = np.zeros(len(c["s"]), dtype=bool)
     for key in ("bridge", "tunnel", "under"):
         if key in c:  # a profile stage from before these were saved: as it was built then
             off_ground |= c[key]
-    e = e * sec.off_ground_factor(c["s"], off_ground)
+    e = e * wrap.back(sec.off_ground_factor(wrap.s, wrap.out(off_ground)))
     # Less camber on a narrow road, and always a little crown (core/section.py).
     limit = sec.camber_limit(width)
     e = np.clip(e, -limit, limit)
@@ -494,10 +497,15 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
         state["council"] = "ok" if got.lines else "none_here"
         return got
 
-    p = kerbs_core.plan(c["s"], c["xy"], c["heading"], c["run"], [r["tags"] for r in runs], half, half,
-                        unsealed=unsealed, blocked=blocked, centroids=centroids, buildings=footprints,
+    # A town stretch runs on past a circuit's join, so its kerbs are planned on the line wrapped past both ends.
+    wrap = circuit_core.Wrap(c["s"], job.circuit)
+    p = kerbs_core.plan(wrap.s, wrap.out(c["xy"]), wrap.out(c["heading"]), wrap.out(c["run"]),
+                        [r["tags"] for r in runs], wrap.out(half), wrap.out(half),
+                        unsealed=wrap.out(unsealed), blocked=wrap.out(blocked), centroids=centroids, buildings=footprints,
                         parcels=parcels, reversed_runs=[bool(r.get("reversed")) for r in runs], council=council,
                         divided_runs=[bool(r.get("divided")) for r in runs])
+    if job.circuit:
+        p = kerbs_core.unwrapped(p, wrap)
     p.summary["parcels"] = state["parcels"]
     p.summary["council_lines"] = state.get("council", "none")
     if p.council:
