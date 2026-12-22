@@ -2,11 +2,13 @@
 
 import copy
 import dataclasses
+import json
 import re
 
 import httpx
 import numpy as np
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from mapcreator import config, regions
@@ -19,8 +21,8 @@ from mapcreator.pipeline import (mesh_stage, profile_stage, route_stage, scenery
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import graph as osm_graph
 from mapcreator.providers.osm import roads as osm_roads
-from mapcreator.service import db, refusals, routing
-from mapcreator.service.api import ShownRoutes
+from mapcreator.service import db, refusals, routing, worker
+from mapcreator.service.api import ServiceSettings, ShownRoutes, create_app
 
 STAGES = (route_stage, profile_stage, section_stage, mesh_stage, scenery_stage, track_stage, validate_stage)
 EMPTY = {"elements": []}
@@ -304,6 +306,36 @@ def test_a_loop_is_followed_without_a_guide_point_that_spoils_it(caplog):
                                                 [xy(leg) for leg in legs], 64.0, circuit=True)
     assert "path can't be followed" in caplog.text and "following the preview's path" in caplog.text
     assert circuit.is_closed(route.xy) and cl.cumulative(route.xy)[-1] == pytest.approx(1440, abs=2)
+
+
+def test_the_page_offers_circuits_once_a_worker_that_builds_them_asks_for_work(tmp_path):
+    settings = ServiceSettings(db_path=tmp_path / "jobs.sqlite3", storage_dir=tmp_path / "downloads", ip_salt="salt",
+                               worker_token="w" * 40)
+    router = graphhopper(block())
+    client = TestClient(create_app(settings, router=router, turnstile=None, storage=None),
+                        client=("203.0.113.7", 50000))
+
+    def ask(body):
+        return client.post("/api/worker/claim", headers={"Authorization": f"Bearer {'w' * 40}"}, json=body)
+
+    def offered():
+        return client.get("/api/config").json()["circuits"]
+
+    loop = {"job": {"track_id": "loop", "waypoints": ROUND_THE_BLOCK, "circuit": True}}
+    road = {"job": {"track_id": "road", "waypoints": ROUND_THE_BLOCK[:3]}}
+    assert not offered() and client.post("/api/jobs", json=loop).status_code == 503
+    assert ask({}).status_code == 204 and not offered()  # a worker from before circuits
+    sent = []
+    http = httpx.Client(transport=httpx.MockTransport(
+        lambda r: (sent.append(json.loads(r.content)), httpx.Response(204))[1]))
+    assert worker.WorkerApi(http, "http://web", "w" * 40).claim() is None
+    assert ask(sent[0]).status_code == 204 and offered()  # as this one asks
+    assert client.post("/api/jobs", json=loop).status_code == 201
+    assert client.post("/api/jobs", json=road).status_code == 201
+    # Put back to the old worker, the circuit waits for one that can build it, and the road behind it doesn't.
+    assert ask({}).json()["job"]["track_id"].startswith("mc_road")
+    assert ask({}).status_code == 204 and not offered()
+    assert ask({"builds": ["circuit", "something newer"]}).json()["job"]["circuit"] is True
 
 
 # -- the whole build ---------------------------------------------------------------------------------------------------
