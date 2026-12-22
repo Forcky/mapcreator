@@ -568,7 +568,13 @@ JOINS_WITHIN_M = 1.5  # this far along it joins that road (`joins`): two one-way
 
 
 def _body_poly(cand: _Candidate) -> shapely.Geometry:
-    return shapely.unary_union(_body(cand)).buffer(0)
+    quads = _body(cand)
+    try:
+        return shapely.unary_union(quads).buffer(0)
+    except shapely.errors.GEOSException:
+        # On a tight bend a quad's sides can cross, which GEOS may refuse to union (21 Dec 2026, in production): make
+        # each valid and union on a millimetre grid, which can't fail that way.
+        return shapely.union_all(shapely.make_valid(quads), grid_size=0.001).buffer(0)
 
 
 def _overlapping(quads: np.ndarray, geom: shapely.Geometry) -> np.ndarray:
@@ -928,7 +934,7 @@ def plan(junctions: list[dict], c, section, dem_sample, *, width_factor: float =
         if fitted is None:
             skipped.append({"junction": j["id"], "name": j.get("name"), "reason": reason})
             continue
-        fitted.body = shapely.unary_union(_body(fitted)).buffer(0)
+        fitted.body = _body_poly(fitted)
         kept.append(fitted)
     kept = _clear_gates(kept, junctions, c, section, layouts, skipped)
     # The outline as written (to the centimetre) must hold the stub's whole centreline, as the closures and the checks
