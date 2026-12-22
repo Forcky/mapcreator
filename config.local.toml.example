@@ -43,6 +43,9 @@
 # Victoria's speed zones on every road (DTP, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_speed_limits.py --state vic <file>. "live" reads DTP's layer directly: development only.
 # vic_speed_limits = "D:/mirror/vic_speed_zones.sqlite"                    # MAPCREATOR_VIC_SPEED_LIMITS
+# New South Wales' posted speed zones (Transport for NSW, CC BY 4.0), mirrored into one file by
+# python scripts/mirror_speed_limits.py --state nsw <file>. "live" downloads the whole file: development only.
+# nsw_speed_limits = "D:/mirror/nsw_speed_zones.sqlite"                    # MAPCREATOR_NSW_SPEED_LIMITS
 # Tasmania's bridge records (State Growth's structures and low bridge clearances), mirrored into one file by
 # python scripts/mirror_structures.py <file>. Their licences are unconfirmed: leave this empty for any build you
 # publish. Without it, clearances come from OSM's maxheight alone. "live" reads the services directly: development only.
