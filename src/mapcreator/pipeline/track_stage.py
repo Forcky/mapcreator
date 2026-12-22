@@ -21,10 +21,11 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import tunnels
-from mapcreator.core import (ai_line, closures, furniture, grass, grassfx, junctions, kn5, package, signals,
-                             stage_boards, start_line, stub_closures, stubs, textures, treefx, validate)
-from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
-                                    RoadModel, finish_distance, gate_distances, gate_ends, layouts_for, logic_dummies)
+from mapcreator.core import (ai_line, closures, furniture, grass, grassfx, junctions, kn5, package, pit_boxes,
+                             signals, stage_boards, start_line, stub_closures, stubs, textures, treefx, validate)
+from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, GRID_MAX,
+                                    Layout, RoadModel, finish_distance, gate_distances, gate_ends, layouts_for,
+                                    logic_dummies)
 from mapcreator.core.scene import Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import mesh_stage, profile_stage, route_stage, scenery_stage, section_stage
@@ -318,6 +319,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     meshes = [_kn5_mesh(m, mat_index) for s in scenes for m in s.meshes]
     for lay, road, avoid, wider, _, placed in logic:
         dummies = logic_dummies(road, scene.frame, avoid, wider, placed)
+        if job.circuit:  # its pit boxes stand off the road: the game leaves stuck cars there (`core.pit_boxes`)
+            boxes = pit_boxes.place(road, scene.frame, [m for s in scenes for m in s.meshes], placed[0], GRID_MAX)
+            if len(boxes) < 2:
+                log.warning("%s: no room beside the road for pit boxes; they stay on the grid", lay.key)
+            dummies = pit_boxes.instead_of_grid(dummies, boxes)
         if job.circuit:
             gates = dict(zip(("start", "sector_2", "sector_3"), placed))
             usual_places = (GATE_FROM_END_M, *(placed[0] + k * road.length / len(placed) for k in (1, 2)))
@@ -427,7 +433,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             # the road was too narrow for it (then it's hinted above).
             "exit_clearance": [[round(a), round(b), short] for a, b, _, short in line.exits or []],
             "stage_boards": boards[lay.key].stats["boards"],
-        } | ({"gates_m": {k: round(d, 1) for k, d in gates.items()}} if job.circuit else {}) | ({"gates_moved_m": moved} if moved else {})
+        } | ({"gates_m": {k: round(d, 1) for k, d in gates.items()},
+              "pits_off_road": len(boxes) if len(boxes) >= 2 else 0} if job.circuit else {}) | ({"gates_moved_m": moved} if moved else {})
 
     power_geo = work.root / scenery_stage.STAGE / "power.geojson"
     if power_geo.exists():

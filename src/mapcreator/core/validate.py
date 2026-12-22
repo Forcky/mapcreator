@@ -334,7 +334,9 @@ def kerb_checks(rep: Report, label: str, data: dict, dummies: dict, line: ai_lin
             if shapely.contains_xy(plan, xz[:, 0], xz[:, 1]).any():
                 on.append(prefix.rstrip("_"))
     rep.check(not on, f"{label}: no tree, post or sign collider stands on a kerb's ramp" + (f" ({on})" if on else ""))
-    spawns = np.array([d["matrix"][3, [0, 2]] for n, d in dummies.items() if SPAWN.match(n)]).reshape(-1, 2)
+    # A circuit's pit boxes stand off the road (`core.pit_boxes`, `pit_checks`).
+    spawns = np.array([d["matrix"][3, [0, 2]] for n, d in dummies.items() if SPAWN.match(n)
+                       and not (is_circuit(dummies) and n.startswith("AC_PIT_"))]).reshape(-1, 2)
     if len(spawns):
         near = float(shapely.distance(plan, shapely.points(spawns)).min())
         rep.check(near >= SPAWN_KERB_MIN_M, f"{label}: every spawn on the road between the kerbs, at least "
@@ -672,13 +674,47 @@ def lap_checks(rep: Report, label: str, line: ai_line.AiLine, dummies: dict) -> 
         rep.check(off <= width / 2 + 1.0, f"{label}: AI line starts at the start/finish line ({off:.1f} m from its middle)")
 
 
+PIT_OFF_ROAD_M = 1.5  # from a circuit's road's edge to the middle of a pit box, at least
+
+
+def pit_checks(rep: Report, label: str, dummies: dict, road: RoadSurface, line: ai_line.AiLine) -> None:
+    """A circuit's pit boxes stand off the road, where the game can leave a stuck car (`core.pit_boxes`): a warning
+    where they don't, since a road with no room beside it keeps them on the grid."""
+    pits = np.array([d["matrix"][3, :3] for n, d in dummies.items() if n.startswith("AC_PIT_")])
+    pos = np.asarray(line.pos, float)
+    _, i = cKDTree(pos[:, [0, 2]]).query(pits[:, [0, 2]])
+    right = np.asarray(line.extra[:, 6], float)[i]  # to each edge of the road
+    left = np.asarray(line.extra[:, 5], float)[i]
+    ahead = pos[(i + 1) % len(pos)] - pos[i - 1]
+    ahead /= np.maximum(np.hypot(ahead[:, 0], ahead[:, 2]), 1e-9)[:, None]
+    away = pits - pos[i]
+    off = away[:, 2] * ahead[:, 0] - away[:, 0] * ahead[:, 2]  # + is right of the way along: x east, z south
+    clear = float(np.where(off > 0, off - right, -off - left).min())
+    if clear >= PIT_OFF_ROAD_M:
+        rep.passed.append(f"{label}: {len(pits)} pit boxes off the road ({clear:.1f} m clear at the least)")
+    else:
+        rep.warnings.append(f"{label}: pit boxes on the road, where the game leaves stuck cars in the way of the next "
+                            "lap: there's no room beside the road")
+
+
 def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: Path, *,
                    allow_tight_bends: bool = False, road_radius: tuple[np.ndarray, np.ndarray] | None = None,
                    signed_decks: dict[str, float] | None = None) -> None:
     """`road_radius`: the centreline's radius every metre, as (AC x/z points, radii), for the route check. Without
     it (a folder checked on its own) the road's middle is found from the AI file."""
     road = RoadSurface(data["nodes"])
-    for name in sorted(n for n in dummies if SPAWN.match(n)):
+    pits = [n for n in dummies if n.startswith("AC_PIT_")] if is_circuit(dummies) else []
+    if pits:  # off the road, on whatever ground is there (`pit_checks`)
+        at = np.array([dummies[n]["matrix"][3, :3] for n in pits])
+        tri = np.concatenate([nd["vertices"]["pos"].astype(float)[nd["indices"].reshape(-1, 3)] for nd in data["nodes"]
+                              if nd["class"] == 2 and is_ground_mesh(nd["name"])])
+        xz = tri[:, :, [0, 2]]
+        tri = tri[((xz.min(axis=1) <= at[:, [0, 2]].max(axis=0)) & (xz.max(axis=1) >= at[:, [0, 2]].min(axis=0)))
+                  .all(axis=1)]
+        over = at[:, 1] - _Cover(tri).top(at[:, [0, 2]])
+        rep.check(bool(((over >= SPAWN_HEIGHT[0]) & (over <= SPAWN_HEIGHT[1])).all()),
+                  f"{label}: {len(pits)} pit boxes sit just above the ground ({over.min():.2f} to {over.max():.2f} m)")
+    for name in sorted(n for n in dummies if SPAWN.match(n) and n not in pits):
         x, y, z = dummies[name]["matrix"][3, :3]
         h = road.height(x, z, below=y + 1.0)  # the road under it, not one under the route's bridge
         ok = h is not None and SPAWN_HEIGHT[0] <= y - h <= SPAWN_HEIGHT[1]
@@ -729,6 +765,7 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
     circuit = is_circuit(dummies)
     if circuit:
         lap_checks(rep, label, line, dummies)
+        pit_checks(rep, label, dummies, road, line)
     _middle, middle_radius = road_middle(line)
     if road_radius is None:
         bend_checks(rep, label, line, allow_tight_bends=allow_tight_bends, radius=middle_radius)

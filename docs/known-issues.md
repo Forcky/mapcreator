@@ -64,7 +64,7 @@ Answered at M4 (AI opponents; Grasstree Hill, both layouts, and Brinktop Road; 8
 
 - **A lap can't use a place twice.** A loop that crosses its own road, on the level or by a bridge, is refused. Allowing it needs the ground, the gates and the AI line to tell two roads at one place apart.
 - **What's kept off the ends of a road is kept off the seam.** Signals, signs and parking within 70 m, gates and fords within 120 m, and a tunnel's box within 30 m of the seam are left out, as they are at the ends of any road. The seam is chosen away from side roads, so it costs little.
-- **No pit lane.** The game starts practice and pit stops from the grid spots.
+- **No pit lane.** The pit boxes are spots beside the road near the start line, with nothing drawn to mark them.
 
 ## Gravel and narrow roads
 

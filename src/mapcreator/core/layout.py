@@ -217,14 +217,15 @@ def grid(road: RoadModel) -> list[tuple[float, float]]:
 
     Spot 0 is on the centreline, SPAWN_BEFORE_GATE_M before the start gate, where M3 checked the spawn. Behind
     it come pairs, GRID_ROW_M apart, or single file where the road is too narrow for two cars side by side, as
-    many as fit before the road's start, up to GRID_MAX.
+    many as fit before the road's start, up to GRID_MAX. A circuit has the lap's own road behind it, so always
+    GRID_MAX, the last of them at distances below 0 where it's single file.
     """
     front = GATE_FROM_END_M - SPAWN_BEFORE_GATE_M
     spots = [(front, 0.0)]
     d = front
     while len(spots) < GRID_MAX:
         d -= GRID_ROW_M
-        if d < GRID_CLEAR_OF_START_M:
+        if d < GRID_CLEAR_OF_START_M and not road.closed:  # a circuit's road runs on behind its start
             break
         p = road.at(d)
         if min(p["half_left"], p["half_right"]) >= GRID_SIDE_M + GRID_CAR_HALF_M:

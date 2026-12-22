@@ -10,8 +10,9 @@ import pytest
 from pydantic import ValidationError
 
 from mapcreator import config, regions
-from mapcreator.core import ai_line, circuit, kn5, start_line, validate
+from mapcreator.core import ai_line, circuit, kn5, pit_boxes, start_line, validate
 from mapcreator.core import centreline as cl
+from mapcreator.core.scene import Dummy
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import (mesh_stage, profile_stage, route_stage, scenery_stage, section_stage, track_stage,
                                  validate_stage)
@@ -357,6 +358,34 @@ def test_a_circuit_has_lap_gates_a_painted_line_and_an_ai_line_that_goes_round(b
     paint = next(n for n in model["nodes"] if n["name"] == start_line.MESH)
     assert np.hypot(*(paint["vertices"]["pos"].mean(axis=0) - gate)[[0, 2]]) < 1.0
     assert not start_line.MESH[0].isdigit()  # drawn only: never a surface
+
+
+@pytest.mark.parametrize("layout", ["forward", "reverse"])
+def test_a_circuit_s_pit_boxes_stand_off_the_road_and_its_grid_is_whole(built, layout):
+    """The game leaves a stuck car in its box: on the grid, it stopped every lap after (in game, 23 Dec 2026)."""
+    work, _ = built
+    model = kn5.read(work.root / track_stage.STAGE / "block" / f"block_{layout}.kn5")
+    at = {n["name"]: n["matrix"][3, :3] for n in model["nodes"] if n["class"] == 1 and "matrix" in n}
+    pits = np.array([p for n, p in at.items() if n.startswith("AC_PIT_")])
+    grid = [p for n, p in at.items() if n.startswith("AC_START_")]
+    assert len(pits) == len(grid) == 8
+    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
+    sec = np.load(work.root / section_stage.STAGE / "section.npz")
+    road = mesh_stage.frame_for(c["xy"], c["z"]).to_ac(c["xy"][:, 0], c["xy"][:, 1], c["z"])[:, [0, 2]]
+    away = np.hypot(*(pits[:, None, [0, 2]] - road[None]).transpose(2, 0, 1))
+    assert (away - np.maximum(sec["half_left"], sec["half_right"])[None]).min() >= 1.7
+    apart = np.hypot(*(pits[:, None, [0, 2]] - pits[None, :, [0, 2]]).transpose(2, 0, 1))
+    assert apart[~np.eye(len(pits), dtype=bool)].min() >= pit_boxes.APART_M
+    trunks = np.concatenate([n["vertices"]["pos"] for n in model["nodes"] if n["name"].startswith("1WALL")])
+    assert np.hypot(*(pits[:, None, [0, 2]] - trunks[None, :, [0, 2]]).transpose(2, 0, 1)).min() >= 3.0
+
+
+def test_with_no_room_beside_the_road_the_grid_spots_stay_the_pit_boxes():
+    dummies = [Dummy(f"AC_{k}_{i}", [0, 0, 0], [1, 0, 0]) for i in range(5) for k in ("PIT", "START")]
+    assert pit_boxes.instead_of_grid(dummies, dummies[:1]) == dummies
+    boxes = [Dummy(f"AC_PIT_{i}", [9, 0, 0], [1, 0, 0]) for i in range(3)]
+    names = sorted(d.name for d in pit_boxes.instead_of_grid(dummies, boxes))
+    assert names == [f"AC_{k}_{i}" for k in ("PIT", "START") for i in range(3)]
 
 
 def test_the_road_and_the_ground_meet_at_the_join_without_a_step_or_a_hole(built):
