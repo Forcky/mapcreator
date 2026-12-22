@@ -695,7 +695,7 @@ Phase 1 of the kerbs and footpaths research (24 Nov 2026; the maintainer's answe
 
 ## Street lights (`core/street_lights.py`)
 
-Columns along town roads, lit at night. **Their places are an estimate:** a spacing rule, not where the real lights are, because no open dataset the build reads has them.
+Columns along town roads, lit at night. **Their places are an estimate:** a spacing rule, not where the real lights are, because no open dataset the build reads has them. A track with any says so in its `ATTRIBUTION.txt`.
 
 - **Which roads:** OpenStreetMap's `lit` where the way has it (`no` or `disused`: dark; anything else: lit on both sides, kerbs or not), else beside our kerbs, and through an unkerbed break of up to 250 m between two lit stretches (a roundabout). A country road without the tag stays dark.
 - **Two classes:** main roads (`tertiary` and above, or 12.5 m or more between the edges) have 10.5 m columns with 3 m arms every 40 m on alternate sides; other streets 6.5 m columns with 1.5 m arms every 50 m on one side. The heights and arms are among those in the ACT's MIS 14 (Public Lighting); the spacings and the 12.5 m are ours.
