@@ -22,7 +22,8 @@ from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import tunnels
 from mapcreator.core import (ai_line, closures, ferns, furniture, grass, grassfx, junctions, kn5, package,
-                             pit_boxes, signals, stage_boards, start_line, stub_closures, stubs, textures, treefx, validate)
+                             pit_boxes, signals, stage_boards, start_line, stub_closures, stubs, textures, treefx,
+                             validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, GRID_MAX,
                                     Layout, RoadModel, finish_distance, gate_distances, gate_ends, layouts_for,
                                     logic_dummies)
