@@ -397,7 +397,8 @@
   }
 
   function jobWaypoints() {
-    const user = waypoints();
+    // A point the preview moved or passed by (`eased`) is built as previewed, not as clicked.
+    const user = state.easedPoints || waypoints();
     const line = state.routeUsable ? state.route : null;
     if (!line || line.length < 2 || user.length < 2) return user;
     const cum = [0];
@@ -426,6 +427,7 @@
     if (state.previewAbort) state.previewAbort.abort();
     state.previewSeq += 1;
     state.routeUsable = false;
+    state.easedPoints = null;
     showTurnBack(null);
     // A point has moved: the ring round the one a build refused no longer marks the spot.
     state.points.forEach((p) => p.node && p.node.classList.remove("marker-problem"));
@@ -449,6 +451,7 @@
       const preview = await api("/api/route-preview", { body: { waypoints: waypoints() }, signal: abort.signal });
       if (seq !== state.previewSeq) return;
       state.route = preview.coordinates;
+      state.easedPoints = preview.waypoints || null;
       const limitM = state.config.max_length_km * 1000;
       const refused = preview.too_short || preview.turns_back;
       if (preview.too_short) {
@@ -465,6 +468,10 @@
         el.routeInfo.textContent = `Route length: ${formatKm(preview.length_m)}. ` +
           "The build checks the route again against the latest road data.";
         state.routeUsable = true;
+      }
+      if (!refused && preview.eased) {
+        // The route doesn't touch every point exactly: say which, and why.
+        el.routeInfo.textContent += " " + preview.eased.join(" ");
       }
       if (!refused && preview.roundabouts && preview.roundabouts.length) {
         // A small roundabout: the route's path round it may bend tighter than a build accepts. Say so before the

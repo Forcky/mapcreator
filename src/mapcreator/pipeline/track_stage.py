@@ -78,6 +78,18 @@ def _write_text(path, text: str, encoding: str = "ascii") -> None:
     path.write_text(text, encoding=encoding, newline="")
 
 
+def _load_preview_ground(dem, xy: np.ndarray) -> None:
+    """The ground the preview's hillshade shows, PREVIEW_REACH_M either side of the road: further out than the track's
+    own, so it can need elevation no earlier stage fetched. Where the source won't give it, the hillshade ends where
+    the track's ground does, which is cached: a picture's background never costs a track its build (21 Dec 2026: one
+    HTTP 400 for a tile beside a Cairns road, at this last step, failed it)."""
+    try:
+        dem.load_corridor(xy, PREVIEW_REACH_M)
+    except Exception as e:  # noqa: BLE001 - whatever the source's client raises
+        log.warning("elevation beyond the track unavailable (%s); the preview shows less ground", type(e).__name__)
+        dem.load_corridor(xy, profile_stage.CORRIDOR_M)
+
+
 def _preview_raster(dem, frame, pframe, road_xy) -> tuple[np.ndarray, np.ndarray]:
     """Hillshade and fade mask over the preview window (north at the top)."""
     from scipy.spatial import cKDTree
@@ -202,7 +214,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     # Preview background: a hillshade of the DEM around the road, fading out with distance.
     dem = region.elevation(settings)
-    dem.load_corridor(c["xy"], PREVIEW_REACH_M)
+    _load_preview_ground(dem, c["xy"])
     xz_all = scene.frame.to_ac(c["xy"][:, 0], c["xy"][:, 1], c["z"])[:, [0, 2]]
     pframe = package.preview_frame(xz_all)
     shade, alpha = _preview_raster(dem, scene.frame, pframe, c["xy"])

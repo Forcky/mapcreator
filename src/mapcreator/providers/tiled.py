@@ -12,7 +12,9 @@ Samples are cell centres by default; `corner=True` is for sources whose samples 
 
 from __future__ import annotations
 
+import logging
 import math
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
@@ -26,7 +28,13 @@ from shapely.geometry import LineString
 from mapcreator.providers import cache
 from mapcreator.providers.base import Attribution
 
+log = logging.getLogger(__name__)
+
 FETCH_WORKERS = 4
+# A tile is asked for this many times in all, this long apart (seconds), before the source counts as failing: the
+# public services answer the odd request with an error and the same one a moment later with the tile.
+FETCH_TRIES = 3
+RETRY_WAIT_S = 2.0
 
 # (west, south, east, north) in the source CRS, and the tile's size in cells -> float32 rows north to south,
 # NaN where the source has no data.
@@ -64,7 +72,15 @@ class TiledDem:
             except (OSError, ValueError, EOFError):
                 pass
         w, s = key[0] * self.tile, key[1] * self.tile
-        arr = self.fetch((w, s, w + self.tile, s + self.tile), self.tile_px).astype(np.float32)
+        for attempt in range(1, FETCH_TRIES + 1):
+            try:
+                arr = self.fetch((w, s, w + self.tile, s + self.tile), self.tile_px).astype(np.float32)
+                break
+            except Exception as e:  # noqa: BLE001 - whatever the service's client raises
+                if attempt == FETCH_TRIES:
+                    raise
+                log.info("%s tile %s: %s; asking again", self.name, key, type(e).__name__)
+                time.sleep(RETRY_WAIT_S * attempt)
         if arr.shape != (self.tile_px, self.tile_px):
             raise RuntimeError(f"{self.name} tile {key} came back {arr.shape}, not {self.tile_px} square")
         cache.save_npy(path, arr)
@@ -78,8 +94,9 @@ class TiledDem:
 
     def load_corridor(self, line_xy, buffer_m: float) -> int:
         poly = LineString(line_xy).buffer(buffer_m, quad_segs=4)
-        x, y = self.to_src.transform(*np.asarray(poly.exterior.coords).T)
-        footprint = shapely.Polygon(np.column_stack([x, y]))
+        # Every part, its holes filled: a corridor can come back as several polygons (21 Dec 2026, in production).
+        filled = shapely.union_all([shapely.Polygon(part.exterior) for part in shapely.get_parts(poly)])
+        footprint = shapely.transform(filled, lambda p: np.column_stack(self.to_src.transform(p[:, 0], p[:, 1])))
         x0, y0, x1, y1 = footprint.bounds
         shapely.prepare(footprint)
         t = self.tile
@@ -89,8 +106,12 @@ class TiledDem:
         # A few at a time: some services take tens of seconds a tile, and one at a time a long road would
         # spend most of its build waiting. More would be unkind to free public services.
         with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
-            for key, (arr, fetched) in zip(wanted, pool.map(self._tile, wanted)):
-                self.tiles[key], self.extracted[key] = arr, fetched
+            try:
+                for key, (arr, fetched) in zip(wanted, pool.map(self._tile, wanted)):
+                    self.tiles[key], self.extracted[key] = arr, fetched
+            except Exception:
+                pool.shutdown(wait=False, cancel_futures=True)  # a service that's down isn't asked for the rest
+                raise
         return len(self.tiles)
 
     def sample(self, x, y) -> np.ndarray:
