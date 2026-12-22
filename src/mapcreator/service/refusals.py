@@ -27,6 +27,9 @@ from typing import Any
 # message is what tells them apart when there's no code (`db.is_route_refusal`).
 ROUTE_PATTERNS: list[tuple[str, re.Pattern]] = [(kind, re.compile(p)) for kind, p in [
     ("too_short", r"The route is \S+ \S+ long; a track needs at least "),  # route_stage.too_short_message
+    ("circuit_too_short", r"The circuit is \S+ \S+ round; a lap needs at least "),  # the same, for a circuit
+    ("crosses_itself", r"The circuit meets or crosses its own road\."),  # route_stage.meets_itself_message
+    ("no_start_straight", r"There's nowhere on this circuit for a start line"),  # route_stage.NO_SEAM_MESSAGE
     ("too_long", r"The route is \S+ km; the limit is \S+ km\.$"),  # route_stage.RouteTooLong
     ("turns_back", r"The route turns back on itself "),  # route_stage.turns_back_message
     ("side_road", r"Point \d+ is in a side road or track\b"),  # route_stage.turns_back_message, side_street
@@ -58,6 +61,14 @@ INTERNAL_ERROR = "The build failed with an internal error. It has been logged fo
 TEXT: dict[str, tuple[str, str]] = {
     "too_short": ("The route is too short",
                   "Move the start and finish further apart: a track needs room for its start and finish lines."),
+    "circuit_too_short": ("The circuit is too short",
+                          "Make the loop bigger: a lap needs room for both starting grids and three timing lines."),
+    "crosses_itself": ("The circuit crosses its own road",
+                       "A lap can only use each place once, with no crossover. Move the points near the mark so the "
+                       "loop goes round without meeting itself."),
+    "no_start_straight": ("There's no straight for the start line",
+                          "The start line needs about 50 m of straight road with no side road, corner or bridge. Make "
+                          "the loop bigger, or take it along a straighter road."),
     "too_long": ("The route is longer than the limit",
                  "Move the points closer together, or build the road as two shorter tracks."),
     "turns_back": ("The route goes back the way it came",

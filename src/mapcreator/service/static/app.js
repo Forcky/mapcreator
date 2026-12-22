@@ -39,6 +39,10 @@
     mapError: $("map-error"),
     addCentre: $("add-centre"),
     topo: $("topo-toggle"),
+    circuit: $("circuit-toggle"),
+    circuitHint: $("circuit-hint"),
+    forwardLabel: $("forward-label"),
+    reverseLabel: $("reverse-label"),
     points: $("points"),
     pointsEmpty: $("points-empty"),
     clear: $("clear-points"),
@@ -285,19 +289,30 @@
 
   function pointRole(i, n) {
     if (i === 0) return "start";
+    if (el.circuit.checked) return "via"; // a loop has no finish of its own
     return i === n - 1 ? "finish" : "via";
   }
 
   function pointLabel(i, n) {
     const role = pointRole(i, n);
-    if (role === "start") return "Start";
+    if (role === "start") return el.circuit.checked ? "Start/finish" : "Start";
     if (role === "finish") return "Finish";
     return `Point ${i + 1}`;
   }
 
+  // How many points the person may draw: a circuit's first is sent again as its last.
+  function maxPoints() {
+    return state.config.max_waypoints - (el.circuit.checked ? 1 : 0);
+  }
+
+  // The fewest points that make a road: two ends, or three round a loop.
+  function minPoints() {
+    return el.circuit.checked ? 3 : 2;
+  }
+
   function addPoint(lngLat) {
-    if (state.points.length >= state.config.max_waypoints) {
-      showError(`A route can have at most ${state.config.max_waypoints} points.`);
+    if (state.points.length >= maxPoints()) {
+      showError(`A ${el.circuit.checked ? "circuit" : "route"} can have at most ${maxPoints()} points.`);
       return;
     }
     clearError();
@@ -381,14 +396,34 @@
     el.clear.disabled = n === 0;
   }
 
+  // The points as sent: a circuit's go round the loop and end at the first again.
   function waypoints() {
-    return state.points.map((p) => ({ lon: p.lng, lat: p.lat }));
+    const out = state.points.map((p) => ({ lon: p.lng, lat: p.lat }));
+    if (el.circuit.checked && out.length) out.push({ ...out[0] });
+    return out;
+  }
+
+  // Switch between a road with two ends and a circuit.
+  function toggleCircuit() {
+    if (state.points.length > maxPoints()) {
+      el.circuit.checked = false;
+      showError(`A circuit can have at most ${maxPoints() - 1} points. Remove one first.`);
+      return;
+    }
+    const circuit = el.circuit.checked;
+    el.circuitHint.hidden = !circuit;
+    el.forwardLabel.textContent = circuit ? "In the order of the points only" : "Start to finish only";
+    el.reverseLabel.textContent = circuit ? "The other way round only" : "Finish to start only";
+    clearError();
+    renderPoints();
+    schedulePreview();
   }
 
   // The build routes on its own copy of OpenStreetMap, which can choose a different road from the
   // preview's router. Points sampled along the previewed line, sent as extra waypoints, make the
   // build follow the line the person saw. Only a preview of the current points is used.
   const SHAPE_SPACING_M = 1000;
+  const LOOP_SPACING_M = 250; // round a loop there's always a shorter way back: keep the points closer
 
   function metresBetween(a, b) {
     const k = Math.PI / 180;
@@ -403,8 +438,10 @@
     const cum = [0];
     for (let i = 1; i < line.length; i++) cum.push(cum[i - 1] + metresBetween(line[i - 1], line[i]));
     const total = cum[cum.length - 1];
-    const count = Math.min(state.config.max_waypoints - 2, Math.floor(total / SHAPE_SPACING_M));
-    if (count < 1) return user;
+    const spacing = el.circuit.checked ? LOOP_SPACING_M : SHAPE_SPACING_M;
+    const count = Math.min(state.config.max_waypoints - 2, Math.floor(total / spacing));
+    // A circuit needs two points besides its first, or it wouldn't be a loop.
+    if (count < (el.circuit.checked ? 2 : 1)) return user;
     const out = [user[0]];
     let j = 1;
     for (let k = 1; k <= count; k++) {
@@ -429,10 +466,13 @@
     showTurnBack(null);
     // A point has moved: the ring round the one a build refused no longer marks the spot.
     state.points.forEach((p) => p.node && p.node.classList.remove("marker-problem"));
-    if (state.points.length < 2) {
+    if (state.points.length < minPoints()) {
       state.route = null;
       drawRoute();
-      el.routeInfo.textContent = state.points.length === 1 ? "Now add a finish point." : "";
+      const n = state.points.length;
+      el.routeInfo.textContent = n === 0 ? ""
+        : !el.circuit.checked ? "Now add a finish point."
+          : n === 1 ? "Now add two more points round the loop." : "Now add another point round the loop.";
       updateSubmit();
       return;
     }
@@ -446,7 +486,9 @@
     const abort = new AbortController();
     state.previewAbort = abort;
     try {
-      const preview = await api("/api/route-preview", { body: { waypoints: waypoints() }, signal: abort.signal });
+      const body = { waypoints: waypoints() };
+      if (el.circuit.checked) body.circuit = true;
+      const preview = await api("/api/route-preview", { body, signal: abort.signal });
       if (seq !== state.previewSeq) return;
       state.route = preview.coordinates;
       const limitM = state.config.max_length_km * 1000;
@@ -462,7 +504,7 @@
         el.routeInfo.textContent = `The route is ${formatKm(preview.length_m)}, longer than the ` +
           `${state.config.max_length_km} km limit. Move the points closer together.`;
       } else {
-        el.routeInfo.textContent = `Route length: ${formatKm(preview.length_m)}. ` +
+        el.routeInfo.textContent = `${el.circuit.checked ? "Lap" : "Route"} length: ${formatKm(preview.length_m)}. ` +
           "The build checks the route again against the latest road data.";
         state.routeUsable = true;
       }
@@ -503,13 +545,13 @@
 
   // The drawn points, as a string to compare: a road refused as drawn isn't sent again unchanged.
   function pointsKey() {
-    return JSON.stringify(state.points.map((p) => [p.lng, p.lat]));
+    return JSON.stringify([el.circuit.checked, ...state.points.map((p) => [p.lng, p.lat])]);
   }
 
   function updateSubmit() {
     const needsChallenge = Boolean(state.config.turnstile_site_key);
     const unchanged = state.refusedPoints !== null && state.refusedPoints === pointsKey();
-    el.submit.disabled = state.submitting || state.points.length < 2 || !state.routeUsable || unchanged ||
+    el.submit.disabled = state.submitting || state.points.length < minPoints() || !state.routeUsable || unchanged ||
       (needsChallenge && !state.turnstileToken);
     if (!state.submitting) el.submit.textContent = unchanged ? "Move the marked point to try again" : "Build my track";
     el.overrideButton.disabled = state.submitting || !state.retryJob || (needsChallenge && !state.turnstileToken);
@@ -523,13 +565,15 @@
     event.preventDefault();
     if (el.submit.disabled) return;
     state.sentPoints = pointsKey();
-    await send({
+    const job = {
       track_id: trackId(),
       waypoints: jobWaypoints(),
       width: checkedValue("width"),
       layouts: checkedValue("layouts"),
       signals: checkedValue("signals"),
-    }, el.submit, "Build my track");
+    };
+    if (el.circuit.checked) job.circuit = true;
+    await send(job, el.submit, "Build my track");
   }
 
   // The same road again, built with its tight bend: a new job, so a fresh anti-robot token and the usual limits.
@@ -792,11 +836,13 @@
       }
     });
     el.clear.addEventListener("click", clearPoints);
+    el.circuit.addEventListener("change", toggleCircuit);
     el.trackName.addEventListener("input", updateTrackId);
     el.form.addEventListener("submit", submitJob);
     el.overrideButton.addEventListener("click", buildAnyway);
 
     updateTrackId();
+    if (el.circuit.checked) toggleCircuit(); // a reload can keep the box ticked
     renderPoints();
     updateSubmit();
     state.map = initMap();

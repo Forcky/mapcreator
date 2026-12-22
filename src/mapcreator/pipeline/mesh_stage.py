@@ -33,7 +33,7 @@ from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import gates as gates_core
-from mapcreator.core import furniture, grass, junctions, mesh, police_car, reach, roadside, signals, stub_closures, stubs
+from mapcreator.core import circuit, furniture, grass, junctions, mesh, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import parking as parking_core
 from mapcreator.core import pram_ramps as pram_core
@@ -332,7 +332,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     verges = tunnels_core.merged_verges(decks.verges() if decks else {}, tunnels.verges() if tunnels else {})
     rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
                            sec["slope_left"], sec["slope_right"], decks.embanked(sample) if decks else sample,
-                           skirt_cap_l=caps[0], skirt_cap_r=caps[1], **verges,
+                           skirt_cap_l=caps[0], skirt_cap_r=caps[1], closed=circuit.is_closed(c["xy"]), **verges,
                            **(kerb.kerbs.ribbon() if kerb is not None else {}))
     main_xy = np.vstack([c["xy"], ring_pts]) if rings else c["xy"]
     main_xy = ramps_core.with_centres(main_xy, ramps)
@@ -914,7 +914,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, PARKING, {"version": parking_core.FORMAT_VERSION, **park.stats, "drawn": park.records})
         textures[parking_core.TEXTURE] = str(out / f"{parking_core.TEXTURE}.png")
         park.atlas.image.save(textures[parking_core.TEXTURE])
-    meshes += roadside.end_walls(c["s"], c["xy"], c["z"], c["heading"], dem.sample, frame)
+    if not job.circuit:  # a circuit's road has no ends to wall off
+        meshes += roadside.end_walls(c["s"], c["xy"], c["z"], c["heading"], dem.sample, frame)
     # Railways and paths crossing the route (`core.rail_and_paths`), on the ground and road built above.
     lines_built = _rail_and_paths(work, c, sec, frame, dem, meshes, rb, built, crossed.get("built"),
                                   extra=crossed.get("footprint"), ramps=ramps_now)

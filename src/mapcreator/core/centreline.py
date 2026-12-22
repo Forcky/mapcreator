@@ -179,14 +179,19 @@ def fillet(xy: np.ndarray, radius: float = CORNER_RADIUS_M, *, min_deg: float = 
 
 
 def smooth(polyline: np.ndarray, *, step: float = 1.0, sigma_m: float = 0.3, dense_m: float = 2.0,
-           corner_radius_m: float = CORNER_RADIUS_M) -> Centreline:
+           corner_radius_m: float = CORNER_RADIUS_M, closed: bool = False) -> Centreline:
+    """The polyline as a smooth line with a station every `step` metres. `closed`: a circuit (`core.circuit`), whose
+    last point is its first, on a straight: the spline is periodic, so the road runs through the join as it does
+    anywhere, and the whole loop is scaled about its middle by the part of a step its length is out (under 0.1 m
+    anywhere, for a step of 1 m), so its last station is its first and every step is a whole one."""
     polyline = np.asarray(polyline, dtype=float)
     rounded, rounded_src = fillet(polyline, corner_radius_m)
     dense, u, src = resample(rounded, dense_m)
     src = rounded_src[np.clip(src, 0, len(rounded_src) - 1)]
     if len(dense) < 8:
         raise ValueError("route too short to build a track")
-    tck, _ = splprep([dense[:, 0], dense[:, 1]], u=u, s=len(dense) * sigma_m**2, k=5)
+    tck, _ = splprep([dense[:, 0], dense[:, 1]], u=u, s=len(dense) * sigma_m**2, k=5,
+                     per=1 if closed else 0)
 
     # The spline's parameter is the input's arc length, not the smoothed curve's.
     # Tabulate true arc length on a fine grid, then invert it for exact 1 m steps.
@@ -194,6 +199,12 @@ def smooth(polyline: np.ndarray, *, step: float = 1.0, sigma_m: float = 0.3, den
     fx, fy = splev(fine, tck)
     arc = cumulative(np.column_stack([fx, fy]))
     s = np.arange(0.0, arc[-1], step)
+    scale = 1.0
+    if closed:
+        n = max(int(round(arc[-1] / step)), 1)
+        scale = n * step / arc[-1]
+        s = np.arange(n + 1) * step
+        arc = arc * scale
     uu = np.interp(s, arc, fine)
 
     x, y = splev(uu, tck)
@@ -202,6 +213,13 @@ def smooth(polyline: np.ndarray, *, step: float = 1.0, sigma_m: float = 0.3, den
     xy = np.column_stack([x, y])
     heading = np.unwrap(np.arctan2(dy, dx))
     curvature = (dx * ddy - dy * ddx) / np.maximum((dx * dx + dy * dy) ** 1.5, 1e-12)
+    if closed:
+        middle = xy[:-1].mean(axis=0)
+        xy = middle + (xy - middle) * scale
+        curvature = curvature / scale
+        # The last station is the first, to the last bit, whole turns of heading apart.
+        xy[-1], curvature[-1] = xy[0], curvature[0]
+        heading[-1] = heading[0] + 2 * np.pi * np.round((heading[-1] - heading[0]) / (2 * np.pi))
     source = src[np.clip(np.searchsorted(u, uu, side="right") - 1, 0, len(src) - 1)]
     dev = float(distance_to_polyline(xy, polyline).max())
     return Centreline(s=s, xy=xy, heading=heading, curvature=curvature, source_index=source, max_deviation_m=dev)

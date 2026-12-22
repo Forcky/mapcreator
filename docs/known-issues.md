@@ -60,6 +60,12 @@ Answered at M4 (AI opponents; Grasstree Hill, both layouts, and Brinktop Road; 8
   - In practice the AI leave their pit boxes at random times. The pit boxes are our grid spots on the road, so in one of the two practice runs (forward) cars bumped the ones still standing ahead. The damage was light, but two of the bumped cars went back to their boxes and stayed there for the rest of the session.
 - **Frame rate:** 7 AI opponents cost about 1% on the GTX 1660 Ti at 1440p. On the reverse layout, the median was 63 fps with 8 cars against 64 alone (slowest 10%: 48 against 49), and each kilometre's median stayed within 7%. The worst single samples dipped further: 26 fps against 41.
 
+## Closed circuits
+
+- **A lap can't use a place twice.** A loop that crosses its own road, on the level or by a bridge, is refused. Allowing it needs the ground, the gates and the AI line to tell two roads at one place apart.
+- **What's kept off the ends of a road is kept off the seam.** Signals, signs and parking within 70 m, gates and fords within 120 m, and a tunnel's box within 30 m of the seam are left out, as they are at the ends of any road. The seam is chosen away from side roads, so it costs little.
+- **No pit lane.** The game starts practice and pit stops from the grid spots.
+
 ## Gravel and narrow roads
 
 Lower Swamp Road and Hartz Road have been raced by the AI in game (5 Nov), but nobody has driven them by hand yet. The `GRAVEL` surface's numbers (`docs/ac-format.md`) started from community gravel stages and are to be tuned by feel.

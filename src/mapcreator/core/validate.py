@@ -36,8 +36,9 @@ from mapcreator.core.package import ROAD_KEYS, SURFACE_KEYS, surface_keys
 from mapcreator.core.power import POWER_COLLIDER
 from mapcreator.core.scenery import TRUNK_MESH
 
-REQUIRED_DUMMIES = {"AC_PIT_0", "AC_START_0", "AC_HOTLAP_START_0", "AC_AB_START_L", "AC_AB_START_R",
-                    "AC_AB_FINISH_L", "AC_AB_FINISH_R"}
+REQUIRED_DUMMIES = {"AC_PIT_0", "AC_START_0", "AC_HOTLAP_START_0"}
+AB_GATES = ("AC_AB_START", "AC_AB_FINISH")
+LAP_GATES = ("AC_TIME_0", "AC_TIME_1", "AC_TIME_2")  # a circuit's: the start/finish line and two sector gates
 KNOWN_DUMMY = re.compile(r"^AC_(PIT_\d+|START_\d+|HOTLAP_START_\d+|AB_(START|FINISH)_[LR]|TIME_\d+_[LR])$")
 SPAWN = re.compile(r"^AC_(PIT|START|HOTLAP_START)_\d+$")
 GRID_CLEARANCE_M = 3.5  # grid spots closer than this would put two cars in one place (a pair stands 4 m apart)
@@ -370,7 +371,8 @@ def vertical_checks(rep: Report, label: str, line: ai_line.AiLine) -> None:
             f"{1 / abs(k[i]):.0f} m vertical radius: {extra[i]:.2f} g extra at the AI's planned {v[i] * 3.6:.0f} km/h")
 
 
-def bend_hint_checks(rep: Report, label: str, line: ai_line.AiLine, road: RoadSurface, hints_ini: Path) -> None:
+def bend_hint_checks(rep: Report, label: str, line: ai_line.AiLine, road: RoadSurface, hints_ini: Path, *,
+                     circuit: bool = False) -> None:
     """A warning, never a failure, at each bend AC's AI would take faster than the road allows: over a crest, down
     a steep grade, with no banking, or braking for it over a crest (`ai_line.bend_hints`, #63). It says where the
     bend is, the speeds, and what hint `data/ai_hints.ini` holds there. The bends are found from the AI file, as the
@@ -381,15 +383,16 @@ def bend_hint_checks(rep: Report, label: str, line: ai_line.AiLine, road: RoadSu
     short = np.interp(np.asarray(line.length, dtype=float), level["s"], level["pace"]) < 1.0
     short[1:] |= short[:-1].copy()
     short[:-1] |= short[1:].copy()
-    bends = ai_line.bend_hints(line, _banking(line, road, short))
+    bends = (ai_line.lap_bend_hints if circuit else ai_line.bend_hints)(line, _banking(line, road, short))
     if not bends:
         rep.passed.append(f"{label}: no bend the AI would take faster than the road allows")
         return
     written = _hint_ranges(hints_ini)
     s = np.asarray(line.length, dtype=float)
-    total = max(float(s[-1]), 1.0)
+    total = max(line.lap if circuit else float(s[-1]), 1.0)
+    turns = (-total, 0.0, total) if circuit else (0.0,)  # a bend across the start line has its hint in two pieces
     for b in bends:
-        over = [v for s0, s1, v in written if s0 * total < b.end and s1 * total > b.start]
+        over = [v for s0, s1, v in written for t in turns if s0 * total + t < b.end and s1 * total + t > b.start]
         if over and min(over) <= b.pace + 1e-6:
             hint = f"a hint of {min(over):g} is written there"
         else:
@@ -607,7 +610,10 @@ def _kn5_checks(rep: Report, path: Path) -> tuple[dict, dict] | None:
                       f"{path.name}: {len(found)} {what} collider meshes, all invisible")
     nrm = np.concatenate([m["vertices"]["normal"] for m in meshes]).astype(float)
     rep.check(np.allclose(np.linalg.norm(nrm, axis=1), 1, atol=1e-3), f"{path.name}: unit normals")
-    missing = REQUIRED_DUMMIES - set(dummies)
+    missing = (REQUIRED_DUMMIES | {f"{g}_{side}" for g in timing_gates(dummies) for side in "LR"}) - set(dummies)
+    if is_circuit(dummies):  # never both kinds: AC would time the track as a run from one end to the other
+        both = sorted(n for n in dummies if n.startswith("AC_AB_"))
+        rep.check(not both, f"{path.name}: a circuit's timing gates only" + (f" ({both})" if both else ""))
     rep.check(not missing, f"{path.name}: required AC_ dummies present" + (f" (missing {sorted(missing)})" if missing else ""))
     unknown = [n for n in dummies if n.startswith("AC_") and not KNOWN_DUMMY.match(n)]
     rep.check(not unknown, f"{path.name}: no unknown AC_ names" + (f" ({unknown})" if unknown else ""))
@@ -616,6 +622,15 @@ def _kn5_checks(rep: Report, path: Path) -> tuple[dict, dict] | None:
         if not (np.allclose(m @ m.T, np.eye(3), atol=1e-4) and abs(np.linalg.det(m) - 1) < 1e-4):
             rep.check(False, f"{path.name}: {name} matrix is not a proper rotation")
     return data, dummies
+
+
+def is_circuit(dummies) -> bool:
+    """Whether a layout counts laps (`core.circuit`): it has a start/finish line of its own, not a start and a finish."""
+    return any(n.startswith("AC_TIME_") for n in dummies)
+
+
+def timing_gates(dummies) -> tuple[str, ...]:
+    return LAP_GATES if is_circuit(dummies) else AB_GATES
 
 
 def gate_problems(road: RoadSurface, left: np.ndarray, right: np.ndarray) -> list[str]:
@@ -630,6 +645,31 @@ def gate_problems(road: RoadSurface, left: np.ndarray, right: np.ndarray) -> lis
     return (([] if float(np.linalg.norm(left - right)) >= MIN_GATE_M else ["too short"])
             + ([] if on["middle"] else ["middle off the road"])
             + [f"{where} on the road" for where in ("left end", "right end") if on[where]])
+
+
+LAP_GAP_M = 2 * ai_line.AI_POINT_SPACING_M  # the AI line's last point is this close to its first, at most
+LAP_TURN_DEG = 15.0  # and it runs on across the start line without a kink
+LAP_STEP_M = 0.1  # or a step up or down off the grade
+
+
+def lap_checks(rep: Report, label: str, line: ai_line.AiLine, dummies: dict) -> None:
+    """A circuit's AI line comes round to where it started, across the start/finish line, with no gap, kink or step."""
+    pos = np.asarray(line.pos, dtype=float)
+    gap = float(np.linalg.norm(pos[0] - pos[-1]))
+    rep.check(0.1 < gap <= LAP_GAP_M, f"{label}: AI line closes on itself ({gap:.1f} m from its last point to its first)")
+    before, across, after = pos[-1] - pos[-2], pos[0] - pos[-1], pos[1] - pos[0]
+    turn = [abs(np.degrees(np.angle(complex(b[0], b[2]) / complex(a[0], a[2])))) for a, b in
+            ((before, across), (across, after))]
+    grade = [float(v[1] / max(np.hypot(v[0], v[2]), 1e-9)) for v in (before, across, after)]
+    step = abs(grade[1] - (grade[0] + grade[2]) / 2) * gap
+    rep.check(max(turn) <= LAP_TURN_DEG and step <= LAP_STEP_M,
+              f"{label}: AI line runs straight on across the join ({max(turn):.1f} degrees, {step:.2f} m)")
+    ends = [dummies.get(f"{LAP_GATES[0]}_{side}") for side in "LR"]
+    if all(ends):
+        middle = (ends[0]["matrix"][3, :3] + ends[1]["matrix"][3, :3]) / 2
+        width = float(np.linalg.norm(ends[0]["matrix"][3, :3] - ends[1]["matrix"][3, :3]))
+        off = float(np.hypot(*(pos[0] - middle)[[0, 2]]))
+        rep.check(off <= width / 2 + 1.0, f"{label}: AI line starts at the start/finish line ({off:.1f} m from its middle)")
 
 
 def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: Path, *,
@@ -663,7 +703,7 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
             rep.check(gap >= TRUNK_SPAWN_CLEARANCE_M,
                       f"{label}: {what} colliders at least {TRUNK_SPAWN_CLEARANCE_M:.0f} m from every spawn ({gap:.1f} m)")
     overhead_checks(rep, label, data, road, signed_decks)
-    for gate in ("AC_AB_START", "AC_AB_FINISH"):
+    for gate in timing_gates(dummies):
         left, right = dummies.get(f"{gate}_L"), dummies.get(f"{gate}_R")
         if left is None or right is None:
             continue
@@ -686,6 +726,9 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
     lift = [p[1] - h for p in sample if (h := road.height(p[0], p[2], below=p[1] + 1.0)) is not None]
     rep.check(len(lift) > 0.9 * len(sample) and AI_HEIGHT[0] <= min(lift) and max(lift) <= AI_HEIGHT[1],
               f"{label}: AI line {min(lift):.2f}-{max(lift):.2f} m above the road" if lift else f"{label}: AI line off the road")
+    circuit = is_circuit(dummies)
+    if circuit:
+        lap_checks(rep, label, line, dummies)
     _middle, middle_radius = road_middle(line)
     if road_radius is None:
         bend_checks(rep, label, line, allow_tight_bends=allow_tight_bends, radius=middle_radius)
@@ -694,7 +737,7 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
     racing_line_checks(rep, label, line, road, middle_radius)
     kerb_checks(rep, label, data, dummies, line)
     vertical_checks(rep, label, line)
-    bend_hint_checks(rep, label, line, road, ai_path.parents[1] / "data" / "ai_hints.ini")
+    bend_hint_checks(rep, label, line, road, ai_path.parents[1] / "data" / "ai_hints.ini", circuit=circuit)
     exit_clearance_checks(rep, label, line, ai_path.parents[1] / "data" / "ai_hints.ini")
     for name in sorted(n for n in dummies if re.fullmatch(r"AC_START_\d+", n)):
         # The AI line's own direction where the car stands: a chord from the line's start would cut across
@@ -704,6 +747,8 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
         i = int(np.argmin(np.linalg.norm((line.pos - spawn)[:, [0, 2]], axis=1)))
         k = max(int(round(2.0 / _spacing(line))), 1)  # about 2 m either side: 2 points 1 m apart, 1 point 5 m apart
         lo, hi = max(i - k, 0), min(i + k, len(line.pos) - 1)
+        if circuit:  # the grid stands behind the start line, where the lap ends
+            lo, hi = i - k, (i + k) % len(line.pos)
         ai_dir = line.pos[hi] - line.pos[lo]
         ai_dir /= max(float(np.linalg.norm(ai_dir)), 1e-9)
         rep.check(float(fwd @ ai_dir) > 0.8, f"{label}: {name} faces the AI line's direction")
@@ -1142,7 +1187,7 @@ def junction_checks(rep: Report, label: str, data: dict, dummies: dict, junction
             rep.check(not standing, f"{label}: no {what} {where}" + (f" ({'; '.join(standing[:5])})" if standing else ""))
         stub_checks(rep, label, data, junctions)
     stuck = []
-    for gate in ("AC_AB_START", "AC_AB_FINISH"):
+    for gate in timing_gates(dummies):
         for side in "LR":
             d = dummies.get(f"{gate}_{side}")
             if d is None:

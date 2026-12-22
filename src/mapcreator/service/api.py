@@ -41,7 +41,8 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mapcreator import __version__, buildinfo
-from mapcreator.job import MAX_SNAP_M, MAX_WAYPOINTS, Job, Waypoint, public_track_id, straight_line_m
+from mapcreator.job import (MAX_SNAP_M, MAX_WAYPOINTS, Job, Waypoint, check_circuit, public_track_id,
+                            straight_line_m)
 from mapcreator.pipeline import STAGE_NAMES
 from mapcreator.regions import REGIONS
 from mapcreator.service import refusals
@@ -85,6 +86,13 @@ class PreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     waypoints: list[Waypoint] = Field(min_length=2, max_length=MAX_WAYPOINTS)
+    circuit: bool = False  # the points go round a loop, the last the first again (`Job.circuit`)
+
+    @model_validator(mode="after")
+    def _circuit_closes(self) -> PreviewRequest:
+        if self.circuit:
+            check_circuit(self.waypoints)
+        return self
 
 
 class WorkerLease(BaseModel):
@@ -614,11 +622,14 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             "turnstile_site_key": settings.turnstile_site_key if turnstile is not None else None,
         }
 
+    def preview_of(waypoints: list[Waypoint], circuit: bool) -> RoutePreview:
+        return router.preview(waypoints, circuit=True) if circuit else router.preview(waypoints)
+
     def guide_for(job: Job) -> list | None:
         """The preview's path for `job` (`routing.guide`), refusing as the page does a route no build accepts. Without
         an answer from the router, none: the build routes through the points alone, as it always has."""
         try:
-            preview = router.preview(job.waypoints)
+            preview = preview_of(job.waypoints, job.circuit)
         except (RoutingError, OutOfArea) as e:
             log.info("job not guided: the router gave no route (%s)", type(e).__name__)
             return None
@@ -727,7 +738,7 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             raise HTTPException(422, f"The points are too far apart for a road of at most {max_length_km:g} km. "
                                      "Move them closer together.")
         try:
-            return router.preview(body.waypoints)
+            return preview_of(body.waypoints, body.circuit)
         except OutOfArea as e:
             raise HTTPException(422, str(e)) from None
         except RouterUnavailable as e:

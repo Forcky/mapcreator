@@ -8,6 +8,10 @@ A point-to-point track needs:
   AI opponents as there are pit boxes less one, so a single spot meant none.
 - AC_HOTLAP_START_0: the hot-lap spawn, further back so the car is moving at the gate.
 
+A circuit (`core.circuit`, `RoadModel.closed`) has laps: AC_TIME_0_L/R is the start/finish line, where a point-to-point
+track has its start gate, and AC_TIME_1 and AC_TIME_2 split the lap into three sectors. It has no AC_AB_* gates, no
+run-off and no end walls.
+
 Spawn dummies point +Z along the driving direction with +Y up, and sit 0.3 m
 above the road. That's inside the 0.15-0.35 m window one open-source generator
 validated in game; others use 0.5 m. Confirmed at M3: the car lands on all four
@@ -34,7 +38,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from mapcreator.core import kerbs
+from mapcreator.core import circuit, kerbs
 from mapcreator.core.scene import Dummy, LocalFrame
 
 GATE_FROM_END_M = 50.0  # the start gate, from the layout's start; also the shortest run-off
@@ -93,6 +97,11 @@ GATE_AHEAD_OF_GRID_M = 4.0
 # drivable surface past the kerb the mouths don't cover) moves too, to the nearest place, looked for this often along
 # the road, where both ends stand off it. Two Canberra builds failed validation that way on 21 Dec 2026.
 GATE_STEP_M = 0.5
+# A circuit's lap is split into three sectors, as AC's own circuits are: apps that show split times expect three. A
+# sector gate that would stand in a side road's mouth may move further than a start gate, as nothing stands on it: up
+# to this share of a sector.
+SECTORS = 3
+SECTOR_REACH = 0.4
 
 
 @dataclass(frozen=True)
@@ -128,17 +137,36 @@ class RoadModel:
     # A kerb's weight (0..1) each side, on a kerbed town stretch (`core.kerbs`); None for none.
     kerb_left: np.ndarray | None = None
     kerb_right: np.ndarray | None = None
+    closed: bool = False  # a circuit: the last station is the first again (`core.circuit`)
 
     @classmethod
     def from_arrays(cls, s, xy, z, heading, curvature, grade, half_l, half_r, slope_l, slope_r,
                     reverse: bool, kerb_l=None, kerb_r=None) -> "RoadModel":
+        closed = circuit.is_closed(xy)
         if not reverse:
             return cls(s - s[0], xy[:, 0], xy[:, 1], z, heading, half_l, half_r, slope_l, slope_r, curvature, grade,
-                       kerb_l, kerb_r)
+                       kerb_l, kerb_r, closed)
         r = slice(None, None, -1)
         return cls(s[-1] - s[r], xy[r, 0], xy[r, 1], z[r], heading[r] + np.pi, half_r[r], half_l[r],
                    slope_r[r], slope_l[r], -curvature[r], -grade[r],
-                   kerb_r[r] if kerb_r is not None else None, kerb_l[r] if kerb_l is not None else None)
+                   kerb_r[r] if kerb_r is not None else None, kerb_l[r] if kerb_l is not None else None, closed)
+
+    def unrolled(self, start: float, before_m: float, after_m: float) -> tuple["RoadModel", float]:
+        """A circuit's road as a line with two ends: from `before_m` or more before `start` to `after_m` or more past a
+        whole lap on from it, going round again as often as that takes; and how far along it `start` is."""
+        step = float(self.d[1] - self.d[0])
+        lap = len(self.d) - 1  # stations; the last is the first
+        first = int(np.floor((start - before_m) / step))
+        last = int(np.ceil((start + self.length + after_m) / step))
+        k = np.arange(first, last + 1) % lap
+
+        def of(a):
+            return None if a is None else np.asarray(a)[k]
+
+        road = RoadModel(np.arange(len(k)) * step, of(self.e), of(self.n), of(self.z), np.unwrap(of(self.heading)),
+                         of(self.half_left), of(self.half_right), of(self.slope_left), of(self.slope_right),
+                         of(self.curvature), of(self.grade), of(self.kerb_left), of(self.kerb_right))
+        return road, start - first * step
 
     def _kerb(self, side: str) -> np.ndarray:
         k = self.kerb_left if side == "L" else self.kerb_right
@@ -167,6 +195,9 @@ class RoadModel:
         return float(self.d[-1])
 
     def at(self, d: float) -> dict:
+        if self.closed:
+            d = d % self.length
+
         def f(a):
             return float(np.interp(d, self.d, a))
 
@@ -232,16 +263,27 @@ def clear_gate(d: float, avoid: list[tuple[float, float]], lo: float, hi: float,
 
 
 def gate_distances(road: RoadModel, avoid: list[tuple[float, float]] = (),
-                   fits: Callable[[float], bool] | None = None) -> tuple[float, float]:
+                   fits: Callable[[float], bool] | None = None) -> tuple[float, ...]:
     """The start and finish gates, as metres from the layout's start: GATE_FROM_END_M and `finish_distance`, each
     moved a few metres where it would stand in a side road's mouth (`avoid`), or where `fits` (a gate's distance) says
     an end would stand on the road as built. The start gate stays ahead of the grid's front spot and the finish leaves
-    at least GATE_FROM_END_M of run-off."""
+    at least GATE_FROM_END_M of run-off. A circuit's: its start/finish line, placed as a start gate is, and its two
+    sector gates, a third and two thirds of a lap on from it (`SECTOR_REACH`)."""
     start = clear_gate(GATE_FROM_END_M, list(avoid), GATE_FROM_END_M - SPAWN_BEFORE_GATE_M + GATE_AHEAD_OF_GRID_M,
                        road.length / 2, fits=fits)
+    if road.closed:
+        third = road.length / SECTORS
+        return start, *(clear_gate(start + k * third, list(avoid), start + (k - SECTOR_REACH) * third,
+                                   min(start + (k + SECTOR_REACH) * third, road.length), third * SECTOR_REACH, fits)
+                        for k in range(1, SECTORS))
     finish = clear_gate(finish_distance(road.length), list(avoid), road.length / 2, road.length - GATE_FROM_END_M,
                         fits=fits)
     return start, finish
+
+
+def gate_names(road: RoadModel) -> tuple[str, ...]:
+    """The timing gates' dummies, less their _L and _R, in `gate_distances`' order."""
+    return tuple(f"AC_TIME_{k}" for k in range(SECTORS)) if road.closed else ("AC_AB_START", "AC_AB_FINISH")
 
 
 def gate_ends(road: RoadModel, frame: LocalFrame, d: float,
@@ -263,7 +305,7 @@ def gate_ends(road: RoadModel, frame: LocalFrame, d: float,
 
 def logic_dummies(road: RoadModel, frame: LocalFrame, avoid: list[tuple[float, float]] = (),
                   wider: list[tuple[float, float, float]] = (),
-                  gates: tuple[float, float] | None = None) -> list[Dummy]:
+                  gates: tuple[float, ...] | None = None) -> list[Dummy]:
     """The layout's AC_* dummies. `avoid`: side roads' mouths, as (from, to) metres from the layout's start, which
     the timing gates move clear of (`gate_distances`). The grid, the hot-lap spawn, the AI line and its hints keep to
     the gates' usual places. `wider`: stretches where drivable ground runs on past the road's edge on both sides (a
@@ -288,9 +330,9 @@ def logic_dummies(road: RoadModel, frame: LocalFrame, avoid: list[tuple[float, f
         h = p["z"] - fall * abs(offset) + SPAWN_HEIGHT_M
         out.append(Dummy(name, frame.to_ac(e, n, h).tolist(), _forward_ac(p["heading"])))
 
-    start, finish = gates if gates is not None else gate_distances(road, avoid)
-    gate("AC_AB_START", start)
-    gate("AC_AB_FINISH", finish)
+    names = gate_names(road)
+    for prefix, d in zip(names, gates if gates is not None else gate_distances(road, avoid), strict=True):
+        gate(prefix, d)
     for name, d, offset in spawn_spots(road):
         spawn(name, d, offset)
     return out
