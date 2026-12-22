@@ -674,7 +674,9 @@ def lap_checks(rep: Report, label: str, line: ai_line.AiLine, dummies: dict) -> 
         rep.check(off <= width / 2 + 1.0, f"{label}: AI line starts at the start/finish line ({off:.1f} m from its middle)")
 
 
-PIT_OFF_ROAD_M = 1.5  # from a circuit's road's edge to the middle of a pit box, at least
+# From a circuit's road's edge to the middle of a pit box, at least: half a car. They're placed 1.8 m out or more, but
+# the AI file's edges and heading are read back from points metres apart (1.4 m read, in game, 23 Dec 2026).
+PIT_OFF_ROAD_M = 1.0
 
 
 def pit_checks(rep: Report, label: str, dummies: dict, road: RoadSurface, line: ai_line.AiLine) -> None:

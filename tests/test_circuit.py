@@ -380,6 +380,20 @@ def test_a_circuit_s_pit_boxes_stand_off_the_road_and_its_grid_is_whole(built, l
     assert np.hypot(*(pits[:, None, [0, 2]] - trunks[None, :, [0, 2]]).transpose(2, 0, 1)).min() >= 3.0
 
 
+@pytest.mark.parametrize("layout", ["forward", "reverse"])
+def test_a_car_left_in_a_pit_box_does_not_roll_out_of_it(built, layout):
+    """With no brake on, a car rolled out of a box on 9% and over the road (in game, 23 Dec 2026)."""
+    work, _ = built
+    model = kn5.read(work.root / track_stage.STAGE / "block" / f"block_{layout}.kn5")
+    ground = validate._Cover(np.concatenate([
+        n["vertices"]["pos"].astype(float)[n["indices"].reshape(-1, 3)] for n in model["nodes"]
+        if n["class"] == 2 and validate.is_ground_mesh(n["name"])]))
+    boxes = [n["matrix"] for n in model["nodes"] if n["class"] == 1 and n["name"].startswith("AC_PIT_")]
+    at, ahead = (np.array([m[k, [0, 2]] for m in boxes]) for k in (3, 2))
+    rise = ground.top(at + 2.0 * ahead) - ground.top(at - 2.0 * ahead)
+    assert np.abs(rise / 4.0).max() <= 0.03
+
+
 def test_with_no_room_beside_the_road_the_grid_spots_stay_the_pit_boxes():
     dummies = [Dummy(f"AC_{k}_{i}", [0, 0, 0], [1, 0, 0]) for i in range(5) for k in ("PIT", "START")]
     assert pit_boxes.instead_of_grid(dummies, dummies[:1]) == dummies
