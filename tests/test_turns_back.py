@@ -15,6 +15,7 @@ from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import route_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import graph
+from mapcreator.regions import REGIONS
 from mapcreator.service import worker
 from mapcreator.service.routing import DevRouter, GraphHopperRouter
 from mapcreator.providers.osm import overpass
@@ -72,7 +73,8 @@ def test_the_message_says_where_and_how_much():
     assert route_stage.turns_back_message(4721.4, 5677.1) == (
         "The route turns back on itself 5.7 km along and drives 4.7 km of road twice. A track can't go back the "
         "way it came: move the point near there onto the road you mean, or finish the track before it turns.")
-    assert route_stage.turns_back_message(0.0, 80.0).startswith("The route turns back on itself 80 m along. ")
+    assert route_stage.turns_back_message(0.0, 80.0).startswith(
+        "The route turns back on itself 80 m along, at a corner too sharp for a car. ")
 
 
 def test_a_routed_out_and_back_is_a_user_facing_error():
@@ -154,7 +156,7 @@ def test_turn_back_place_finds_the_point_in_a_side_street():
     back, retraced_m = route_stage.turn_back(r.xy)
     names = route_stage.segment_names(r)
     assert route_stage.turn_back_place(r.xy, back, retraced_m, points, names) == {
-        "point": 1, "road": "Side Street", "side_street": True}
+        "point": 1, "road": "Side Street", "side_street": True, "spur_m": pytest.approx(55.0)}
     # Without the roads' names it still names the point, but can't say it's a side street.
     assert route_stage.turn_back_place(r.xy, back, retraced_m, points) == {"point": 1}
     # Nor when the route doesn't come back onto the road it left.
@@ -319,7 +321,8 @@ def test_the_build_refuses_a_u_turn_through_the_median_as_the_person_s_to_fix(tm
 
 
 def test_dev_router_preview_marks_a_u_turn_through_the_median():
-    turn = DevRouter(settings=OVERPASS, fetch=lambda q, s: divided_road()).preview(ACROSS_THE_MEDIAN)["turns_back"]
+    router = DevRouter(settings=OVERPASS, fetch=lambda q, s: divided_road())
+    turn = router._route(ACROSS_THE_MEDIAN, REGIONS[0])["turns_back"]  # before `easing` puts it right (test_easing.py)
     assert [turn["lon"], turn["lat"]] == pytest.approx([147.306, -42.80], abs=1e-5)
     assert turn["retraced_m"] == 0.0 and turn["message"].startswith("The route makes a U-turn ")
 
