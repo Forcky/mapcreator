@@ -455,7 +455,8 @@ def _kn5_mesh(m, mat_index: dict[str, int]) -> kn5.Kn5Mesh:
     return kn5.Kn5Mesh(m.name, mat_index[m.material], m.positions, m.normals, m.uvs, m.triangles,
                        tangents=kn5.tangents(m.positions.astype(float), m.normals.astype(float), m.uvs.astype(float),
                                              np.asarray(m.triangles, dtype=np.int64)),
-                       cast_shadows=m.renderable, renderable=m.renderable)
+                       cast_shadows=m.renderable and m.cast_shadows, renderable=m.renderable,
+                       lod_out_m=m.lod_out_m)
 
 
 def _stage_boards(logic: list, scene: Scene, work: WorkDir) -> dict[str, stage_boards.Built]:
