@@ -299,7 +299,7 @@ def test_a_loop_is_followed_without_a_guide_point_that_spoils_it(caplog):
     def xy(ps):
         return np.column_stack(to_xy.transform([p["lon"] for p in ps], [p["lat"] for p in ps]))
 
-    legs = [[at(160, 0), at(210, -60), at(300, 0)], [at(420, 250)], [at(100, 300)], [at(0, 60)]]  # one up Side Road
+    legs = [[at(160, 0), at(210, -40), at(300, 0)], [at(420, 250)], [at(100, 300)], [at(0, 60)]]  # one up Side Road
     route, _, _ = route_stage.find_guided_route(town(), EMPTY, False, to_xy, xy(ROUND_THE_BLOCK),
                                                 [xy(leg) for leg in legs], 64.0, circuit=True)
     assert "path can't be followed" in caplog.text and "following the preview's path" in caplog.text
