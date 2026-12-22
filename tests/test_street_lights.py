@@ -56,6 +56,26 @@ def test_a_way_tagged_lit_is_lit_without_kerbs_on_the_verge(value):
     assert {abs(q.n) for q in lights} == {4.0 + sl.VERGE_OFFSET_M}
 
 
+def test_a_short_break_in_the_kerbs_is_lit_on_the_verge_and_a_long_one_or_an_unlit_way_is_dark():
+    k = weights()
+    for side in "LR":
+        k[side][100:300] = 0.0
+    p = planned(kerb=k)
+    assert p.lit.all()
+    inside = [q for q in sl.place(p, road(k))[0] if 100 <= q.i < 300]
+    assert len(inside) == 4 and all(abs(q.n) == 4.0 + sl.VERGE_OFFSET_M for q in inside)
+    for side in "LR":
+        k[side][60:340] = 0.0
+    assert not planned(kerb=k).lit[60:340].any()
+    k = weights()
+    run = np.zeros(N, int)
+    run[100:200] = 1
+    for side in "LR":
+        k[side][100:200] = 0.0
+    unlit = sl.plan(S, run, [RESIDENTIAL, {**RESIDENTIAL, "lit": "no"}], HALF, HALF, k)
+    assert not unlit.lit[100:200].any() and unlit.lit[:100].all()
+
+
 def test_a_street_kerbed_on_one_side_has_its_lights_there():
     p = planned({"highway": "secondary"}, kerb=weights(0.0, 1.0))
     lights, missed = sl.place(p, road(weights(0.0, 1.0)))

@@ -5,8 +5,10 @@ put up by a spacing rule, not where the real ones are. What OpenStreetMap does s
 - a way tagged `lit=no` (or `disused`) is dark, whatever stands beside it;
 - a way tagged `lit` with anything else (`yes`, `24/7`, `automatic`, `limited`, ...) is lit on both sides, with or
   without kerbs: a lit highway or bypass has its columns on the verge;
-- a way without the tag is lit only beside a kerb of ours (`core.kerbs`: the town-road rule). So a country road stays
-  dark unless the data says otherwise, and a job with `kerbs: none` has only the lights OSM's tags give.
+- a way without the tag is lit only beside a kerb of ours (`core.kerbs`: the town-road rule), and through a break in
+  the kerbs of up to GAP_M between two lit stretches (a roundabout, a short stretch without kerbs), which would be a
+  dark hole in a lit street. So a country road stays dark unless the data says otherwise, and a job with
+  `kerbs: none` has only the lights OSM's tags give.
 
 **The rule** (`place`), in two classes (`main_road`), a column's height and arm from the sizes the ACT's MIS 14 lists
 for public lighting (columns of 6.5, 9, 10.5 and 12 m; outreach arms of 1.5, 3 and 4.5 m; local roads "typically"
@@ -27,8 +29,8 @@ the other side, and is left out if neither has room. So a real street tree never
 
 **Light.** The lanterns' lenses are materials of their own, one per class (`LENS`), and Custom Shaders Patch makes one
 downward light of each (`light_series`) under NIGHT_SMOOTH, the condition CSP's own configs switch street lights by: on
-from about sunset, off by day. They have no shadows (CSP has few shadow slots, and shadows cost the most), a range that
-barely passes the ground, and fade out FADE_AT_M away; CSP's wiki says the cost is how many pixels each light's box
+from about sunset, off by day. They have no shadows (CSP has few shadow slots, and shadows cost the most), and fade
+out FADE_AT_M away; CSP's wiki says the cost is how many pixels each light's box
 covers, so small boxes are what keeps the frame rate. Without CSP the columns stand unlit.
 """
 
@@ -64,13 +66,14 @@ class Kind:
     alternate: bool  # on alternate sides
     lantern: tuple[float, float, float]  # along the arm, across it, deep (estimate)
     range_m: float
-    colour: str  # CSP's COLOR: red, green, blue, strength (estimate, to tune in game)
+    colour: str  # CSP's COLOR: red, green, blue, strength (tuned in game, below)
 
 
-MAIN = Kind("main", 10.5, 3.0, 0.18, 40.0, True, (0.70, 0.32, 0.10), 20.0, "1, 0.94, 0.84, 14")
-LOCAL = Kind("local", 6.5, 1.5, 0.114, 50.0, False, (0.50, 0.24, 0.08), 15.0, "1, 0.94, 0.84, 7")
+MAIN = Kind("main", 10.5, 3.0, 0.18, 40.0, True, (0.70, 0.32, 0.10), 36.0, "1, 0.94, 0.84, 4")
+LOCAL = Kind("local", 6.5, 1.5, 0.114, 50.0, False, (0.50, 0.24, 0.08), 24.0, "1, 0.94, 0.84, 4")
 KINDS = {k.key: k for k in (MAIN, LOCAL)}
 
+GAP_M = 250.0  # an unkerbed break this long or shorter in a lit street is lit too (estimate)
 VERGE_OFFSET_M = 1.5  # beyond the road's edge without a kerb: behind the guide posts, on the 2 m verge
 BLOCK_MARGIN_M = 1.0
 MAX_SHIFT_M = 12.0
@@ -98,7 +101,9 @@ PAINT = ("parking_paint", "sign_paint")
 # -- CSP ("Tracks - Lights", acc-extension-config wiki) ----------------------------------------------------------------
 CONDITION = "NIGHT_SMOOTH"  # CSP's common/conditions.ini: on with the sun 88 degrees from the zenith or lower
 EMISSIVE = "255, 240, 214, 0.04"
-SPOT_DEG = 140
+# Tuned in game at 10 PM (CSP on, headlights off, 2560x1440): at strength 14 and a 20 m range the road under a main
+# road's light was burnt out (247 of 255) and near black (17 or less) 20 m along; as now it's about 160 and 25-29.
+SPOT_DEG = 160
 FADE_AT_M = 250.0
 FADE_SMOOTH_M = 50.0
 CLUSTER_M = 2.0  # CSP's grouping distance: a lens's vertices are one light, and no two lenses are this close
@@ -137,13 +142,20 @@ class Plan:
                    {"L": a["kerb_left"], "R": a["kerb_right"]}, a["lit"])
 
 
-def lit_sides(run, run_tags: Sequence[dict], kerbed: dict) -> dict:
-    """Per side, the lit stations (module notes): the way's `lit` tag where it has one, else beside a kerb."""
+def lit_sides(s, run, run_tags: Sequence[dict], kerbed: dict) -> dict:
+    """Per side, the lit stations (module notes): the way's `lit` tag where it has one, else beside a kerb, or on both
+    sides through a break of up to GAP_M between two lit stretches."""
     says = [lit_tag(t) for t in run_tags]
     run = np.asarray(run, int)
     yes = np.array([v is True for v in says], bool)[run]
     no = np.array([v is False for v in says], bool)[run]
-    return {side: ~no & (yes | np.asarray(kerbed[side], bool)) for side in "LR"}
+    out = {side: ~no & (yes | np.asarray(kerbed[side], bool)) for side in "LR"}
+    on = np.flatnonzero(out["L"] | out["R"])
+    for a, b in zip(on, on[1:]):
+        if b - a > 1 and s[b] - s[a] <= GAP_M:
+            for side in "LR":
+                out[side][a + 1:b] = ~no[a + 1:b]
+    return out
 
 
 def plan(s, run, run_tags: Sequence[dict], half_l, half_r, kerb: dict | None, *, blocked: dict | None = None,
@@ -154,7 +166,7 @@ def plan(s, run, run_tags: Sequence[dict], half_l, half_r, kerb: dict | None, *,
     n = len(s)
     kerb = kerb if kerb is not None else {side: np.zeros(n) for side in "LR"}
     kerbed = {side: np.asarray(kerb[side], float) > 0.5 for side in "LR"}
-    sides = lit_sides(run, run_tags, kerbed)
+    sides = lit_sides(s, run, run_tags, kerbed)
     if not (sides["L"].any() or sides["R"].any()):
         return None
     step = float(s[1] - s[0]) if n > 1 else 1.0
@@ -321,6 +333,6 @@ def light_series(kind: Kind) -> dict[str, str]:
     """The `[LIGHT_SERIES_...]` keys for one class: a downward spot per lens, at night only, without shadows."""
     return {"ACTIVE": "1", "DESCRIPTION": f"street lights, {kind.key} roads", "MATERIALS": LENS[kind.key],
             "CLUSTER_THRESHOLD": f"{CLUSTER_M:g}", "OFFSET": "0, -0.1, 0", "DIRECTION": "0, -1, 0",
-            "SPOT": f"{SPOT_DEG}", "SPOT_SHARPNESS": "0.2", "RANGE": f"{kind.range_m:g}",
-            "RANGE_GRADIENT_OFFSET": "0.2", "COLOR": kind.colour, "CONDITION": CONDITION,
+            "SPOT": f"{SPOT_DEG}", "SPOT_SHARPNESS": "0.1", "RANGE": f"{kind.range_m:g}",
+            "RANGE_GRADIENT_OFFSET": "0.1", "COLOR": kind.colour, "CONDITION": CONDITION,
             "FADE_AT": f"{FADE_AT_M:g}", "FADE_SMOOTH": f"{FADE_SMOOTH_M:g}", "SHADOWS": "0"}
