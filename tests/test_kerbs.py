@@ -455,6 +455,7 @@ def test_a_footpath_s_and_its_grass_s_texture_lies_on_the_ground_at_any_easting_
     cols = kerbs.ribbon_columns(rb, "L", np.ones(n), np.zeros(n), np.full(n, 1.0))  # 1 m paved, then grass
     kerbs.add_strip(pieces, cols, np.ones(n - 1, bool), s, kerbs.windows(s), np.zeros(n - 1, bool))
     out = {m.name: m for m in kerbs.meshes(pieces, LocalFrame(e0, n0, 0.0))}
+    assert out["1GRASS_K000"].material == "terrain"  # the ground behind it, not the mown verge
     for name, tile in (("1FOOTWAY_000A", kerbs.PATH_TILE_M), ("1GRASS_K000", kerbs.GRASS_TILE_M)):
         m = out[name]
         assert np.abs(m.uvs * tile - m.positions[:, [0, 2]]).max() < 1e-3

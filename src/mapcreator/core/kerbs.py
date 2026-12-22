@@ -191,7 +191,11 @@ RAIL_BEHIND_M = 0.3  # a guard rail stands this far behind the footpath
 WINDOW_M = 400.0  # packed by material per this much of the road, as the stubs' meshes are
 KERB_TILE_M = 1.0
 PATH_TILE_M = 3.0
-GRASS_TILE_M = 6.0  # as the verges', so they meet without a seam
+# The grass behind a kerb is the ground behind it, not the mown verge: a town's ground (`core.grass`'s pasture and urban
+# class, and the one material of a track without a vegetation map), its texture laid as the terrain's is, so the two run
+# into each other. As mown verge it was a lime band with a hard edge at the reserve's edge (in game, New Town, Dec 2026).
+GRASS_MATERIAL = "terrain"
+GRASS_TILE_M = 8.0
 KERB_MATERIAL = "kerb"  # the roundabout island's concrete (`core.roundabouts`)
 PATH_MATERIALS = {False: "footpath_asphalt", True: "footpath_concrete"}
 PATH_TEXTURES = {"footpath_asphalt": "asphalt", "footpath_concrete": "kerb"}
@@ -1161,7 +1165,7 @@ def meshes(pieces: Pieces, frame, tag: str = "") -> list:
     at pram ramps `1ROAD_<tag>KP###` (drawn and physical) and `TGSI_<tag>###` (drawn only). The hidden ramp's texture
     coordinates and material are the kerb's, though it's never drawn.
 
-    The footpaths and the grass take their texture coordinates from AC's x and z, as the verges do, never from eastings
+    The footpaths and the grass take their texture coordinates from AC's x and z, as the ground does, never from eastings
     and northings: a northing over a 6 m tile is about 880,000, where a 32-bit float (the KN5's) steps by 1/16 of the
     texture, so a strip showed a few texels smeared into flat bands (until Dec 2026)."""
     from mapcreator.core import mesh
@@ -1184,7 +1188,7 @@ def meshes(pieces: Pieces, frame, tag: str = "") -> list:
         out += mesh.soup_meshes(f"{FOOTWAY}{tag}{w:03d}{'C' if material.endswith('concrete') else 'A'}", material,
                                 laid(ps, PATH_TILE_M), frame)
     for w, ps in sorted(pieces.grass.items()):
-        out += mesh.soup_meshes(f"1GRASS_{tag}K{w:03d}", "grass", laid(ps, GRASS_TILE_M), frame)
+        out += mesh.soup_meshes(f"1GRASS_{tag}K{w:03d}", GRASS_MATERIAL, laid(ps, GRASS_TILE_M), frame)
     return out
 
 
