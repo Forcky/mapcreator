@@ -164,6 +164,14 @@ def test_the_road_a_ramp_merges_beside_is_drawn_on_past_its_mouth_both_ends_wher
     ss = np.asarray(main["rows"]["s"])
     lo, hi = m["mouth"]["rows"]
     assert lo >= cr.MERGE_CARRY_M - 1 and len(ss) - 1 - hi >= cr.MERGE_CARRY_M - 1
+    # And on to VIEW_REACH_M from the crossing, or its line's end.
+    ends = np.asarray(main["rows"]["xy"])[[0, -1]]
+    whole = _carried_on(MAIN)[[0, -1]]
+    for p_end, line_end in zip(ends, whole):
+        assert np.hypot(*(p_end - line_end)) < 2.0 or np.hypot(*p_end) > cr.VIEW_REACH_M - 5.0
+    # The other carriageway beside it too, both drawn.
+    other = next(r for r in p["roads"] if r["way_id"] == 40)
+    assert other["length_m"] > 200.0
     rb, taken = ground(c, sec)
     b = cr.build(p, taken, FRAME, flat, skirt=True, others_xy=c["xy"])
     assert b.merged == [cr.MERGE_ID_BASE] and b.unmerged == {}
@@ -177,7 +185,8 @@ def test_the_road_carried_on_past_a_mouth_stops_short_of_another_road_s_ground()
     c, sec = route()
     free = cr.plan(found, c, sec, flat)
     main = next(r for r in free["roads"] if r.get("merges"))
-    end = np.asarray(main["rows"]["xy"])[-1]  # 40 m past the join: put a side road's stub across it, 20 m back
+    full = len(main["rows"]["s"]) - 1 - free["merges"][0]["mouth"]["rows"][1]
+    end = np.asarray(main["rows"]["xy"])[-1]  # well past the join: put a side road's stub across it, 20 m back
     d = np.asarray(main["rows"]["xy"])[-1] - np.asarray(main["rows"]["xy"])[-2]
     d /= np.hypot(*d)
     stub = shapely.Point(end - d * 20.0).buffer(6.0)
@@ -186,7 +195,7 @@ def test_the_road_carried_on_past_a_mouth_stops_short_of_another_road_s_ground()
     held = next(r for r in p["roads"] if r.get("merges"))
     _, hi = m["mouth"]["rows"]
     tail = len(held["rows"]["s"]) - 1 - hi
-    assert cr.MERGE_PAD_ROWS <= tail < cr.MERGE_CARRY_M - 15
+    assert cr.MERGE_PAD_ROWS <= tail < full - 15
     # Its last row's section, road, verge and skirt, stops short of the stub's ground, as the mesh stage asks.
     assert shapely.Point(held["rows"]["xy"][-1]).distance(stub) >= cr.ROW_M / 2 + cr.CLEAR_M
 
