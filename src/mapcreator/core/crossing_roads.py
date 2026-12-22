@@ -136,6 +136,8 @@ MERGE_UNDER_DECK_M = 60.0  # within this of the route's bridge, the ramp's stub 
 MERGE_ID_BASE = 300000  # merges' ids, apart from the ramps' (200000 up)
 OVER_HALF_M = 10.0  # a road carried on keeps this far off the line of a road over the route, whose bridge comes first
 CLEAR_M = 0.5  # between a crossing road's ground and the route's, a stub's, or another crossing road's, as a stub's
+MIN_VERGE_M = 0.3  # where only its verge would reach that ground, the verge narrows to this at the least...
+VERGE_TAPER = 0.25  # ...by this much a metre either side of there
 WINDOW_M = 400.0  # crossing roads' meshes are packed by material per this much of the route, as the stubs' are
 FADE_RUN_M = 150.0  # the last metres (`textures.ROAD_FADE_M` at most) of a stretch at least this long fade into the
 # ground: its end is well away from the route's bridge
@@ -1191,6 +1193,47 @@ def _rays_to(obstacles, xy: np.ndarray, nrm: np.ndarray, start: np.ndarray, leng
     return np.where(np.isfinite(d) & ~shapely.is_empty(hit), d, np.inf)
 
 
+def _verges(sections: np.ndarray, obstacles, xy: np.ndarray, nrm: np.ndarray, half: float,
+            blocked: np.ndarray) -> tuple[dict[str, np.ndarray], np.ndarray]:
+    """Each row's verge on either side, narrowed where only it would reach `obstacles`, and the rows still `blocked`:
+    those with no room for even MIN_VERGE_M of it and the least of a skirt (CLEAR_M). `sections`: each row's ground,
+    as wide as its full verges need. Without this a road passing 1.2 m off the route's own ground at its bridge was
+    broken for 10 m, with grass across it (Southern Outlet under Summerleas Road, Dec 2026)."""
+    verge = {side: np.full(len(xy), mesh.VERGE_M) for side in "LR"}
+    still = blocked.copy()
+    for i in np.flatnonzero(blocked):
+        still[i] = False
+        for part in shapely.get_parts(shapely.intersection(sections[i], obstacles)):
+            off = (shapely.get_coordinates(part) - xy[i]) @ nrm[i]
+            if off.min() < 0 < off.max():
+                still[i] = True
+                break
+            side = "L" if off.max() > 0 else "R"
+            verge[side][i] = min(verge[side][i], float(np.abs(off).min()) - half - CLEAR_M)
+        still[i] |= min(verge["L"][i], verge["R"][i]) < MIN_VERGE_M
+    verge = {side: np.where(still, mesh.VERGE_M, v) for side, v in verge.items()}
+    along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+    for side, v in verge.items():
+        for i in np.flatnonzero(v < mesh.VERGE_M):
+            v[:] = np.minimum(v, v[i] + VERGE_TAPER * np.abs(along - along[i]))
+    return verge, still
+
+
+def _skirts_beside(obstacles, xy: np.ndarray, nrm: np.ndarray, half: float, verge: np.ndarray) -> np.ndarray:
+    """How far out each row's skirt may reach (inf where nothing says) on the side `nrm` points to, near where its
+    `verge` is narrowed: short of any of `obstacles` as far as the next row either way, since a corner between two rows
+    meets neither row's own line (`_rays_to`)."""
+    out = np.full(len(xy), np.inf)
+    rows = np.flatnonzero(verge < mesh.VERGE_M)
+    reach = half + mesh.VERGE_M + mesh.SKIRT_STEPS_M[-1]
+    strips = shapely.buffer(shapely.linestrings(np.stack([xy[rows] + nrm[rows] * half, xy[rows] + nrm[rows] * reach],
+                                                         axis=1)), ROW_M, cap_style="flat")
+    for i, hit in zip(rows, shapely.intersection(strips, obstacles)):
+        if not hit.is_empty:
+            out[i] = float(((shapely.get_coordinates(hit) - xy[i]) @ nrm[i]).min()) - CLEAR_M
+    return out
+
+
 def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
     m = np.concatenate([[False], np.asarray(mask, bool), [False]]).astype(np.int8)
     d = np.diff(m)
@@ -1309,7 +1352,7 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
         segs = shapely.linestrings(np.stack([xy - nrm * reach, xy + nrm * reach], axis=1))
         shapely.prepare(obstacles)
         sections = shapely.buffer(segs, ROW_M / 2 + CLEAR_M, cap_style="flat")
-        blocked = shapely.intersects(sections, obstacles)
+        verge, blocked = _verges(sections, obstacles, xy, nrm, half, shapely.intersects(sections, obstacles))
         # An approach keeps its road off the other bridges' piers and abutments: a deck keeps off only the approaches
         # of the roads drawn before or with its own (`plan`).
         walled = np.zeros(len(xy), bool)
@@ -1338,15 +1381,18 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
         for a, b in list(runs):
             sel = slice(a, b)
             cap_l, cap_r = stubs.side_caps(xy[sel], nrm[sel], others_pts, stubs.REACH_M)
-            start = np.full(b - a, half + mesh.VERGE_M)
-            ray_l = _rays_to(obstacles, xy[sel], nrm[sel], start, full)
-            ray_r = _rays_to(obstacles, xy[sel], -nrm[sel], start, full)
-            cap_l = np.minimum(cap_l, ray_l - CLEAR_M)
-            cap_r = np.minimum(cap_r, ray_r - CLEAR_M)
+            ray_l = _rays_to(obstacles, xy[sel], nrm[sel], half + verge["L"][sel], full)
+            ray_r = _rays_to(obstacles, xy[sel], -nrm[sel], half + verge["R"][sel], full)
+            cap_l = np.minimum.reduce([cap_l, ray_l - CLEAR_M,
+                                       _skirts_beside(obstacles, xy[sel], nrm[sel], half, verge["L"][sel])])
+            cap_r = np.minimum.reduce([cap_r, ray_r - CLEAR_M,
+                                       _skirts_beside(obstacles, xy[sel], -nrm[sel], half, verge["R"][sel])])
             crown = np.full(b - a, float(r["crown"]))
             hw = np.full(b - a, half)
+            narrow = {f"verge_{side.lower()}": (np.where(v[sel] < mesh.VERGE_M, v[sel], np.nan), -v[sel] * mesh.VERGE_FALL)
+                      for side, v in verge.items() if (v[sel] < mesh.VERGE_M).any()}
             rb = mesh.build_ribbon(xy[sel], z[sel], hd[sel], k[sel], hw, hw, crown, crown, ground_sample,
-                                   skirt_cap_l=cap_l, skirt_cap_r=cap_r)
+                                   skirt_cap_l=cap_l, skirt_cap_r=cap_r, **narrow)
             if hold is not None:
                 hold(rb)
             outline, _ = mesh._outline(rb)

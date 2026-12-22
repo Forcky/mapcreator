@@ -913,3 +913,32 @@ def test_the_route_stage_lists_the_other_roads_under_a_bridge_over_the_route():
     found = rail_and_paths.roads_crossed(np.array([[50.0, -30.0], [50.0, 30.0]]), net, route_ways={10})
     assert [(r["way_id"], r["route"]) for r in found] == [(10, True), (11, False)]
     assert found[1]["xy"] == pytest.approx([50.0, 6.0]) and np.abs(found[1]["dir"]) == pytest.approx([1.0, 0.0])
+
+
+def test_a_road_passing_close_beside_the_route_s_ground_narrows_its_verge_rather_than_breaking():
+    """In game (Dec 2026) the Southern Outlet's other carriageway was broken for 10 m beside Summerleas Road's bridge,
+    where the route's own ground came 1.2 m from its edge."""
+    c, sec = gap_under()
+    dem = flat(4.0)
+    p = cr.plan([crossing("under")], c, sec, dem)
+    (r,) = p["roads"]
+    xy = np.asarray(r["rows"]["xy"], float)
+    half, mid = r["width_m"] / 2, len(xy) // 2
+    edge = xy[mid, 0] + half
+
+    def built(room):
+        corner = shapely.box(edge + room, xy[mid, 1] - 3.0, edge + room + 5.0, xy[mid, 1] + 3.0)
+        return corner, cr.build(p, corner, FRAME, dem, skirt=True)
+
+    corner, b = built(1.2)
+    assert len(b.pieces) == 1 and not b.left_out  # drawn whole
+    (rb,) = b.ribbons
+    outline = shapely.Polygon(mesh._outline(rb)[0]).buffer(0)
+    assert outline.intersection(corner).area < 0.05
+    cols = [rb.left_cols.stop - 2, rb.right_cols.start + 1]
+    verge = [np.hypot(rb.e[:, v] - rb.e[:, q], rb.n[:, v] - rb.n[:, q])
+             for v, q in zip(cols, (rb.road_cols.start, rb.road_cols.stop - 1))]
+    low, high = sorted(verge, key=np.min)
+    assert np.min(low) == pytest.approx(0.7, abs=0.05) and np.allclose(high, mesh.VERGE_M)  # on that side alone
+    assert np.abs(np.diff(low)).max() <= cr.VERGE_TAPER * cr.ROW_M + 1e-6 and low[0] == pytest.approx(mesh.VERGE_M)
+    assert len(built(0.6)[1].pieces) == 2  # no room for even a narrow one: broken there, as before

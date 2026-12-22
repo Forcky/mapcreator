@@ -332,7 +332,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     verges = tunnels_core.merged_verges(decks.verges() if decks else {}, tunnels.verges() if tunnels else {})
     rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
                            sec["slope_left"], sec["slope_right"], decks.embanked(sample) if decks else sample,
-                           skirt_cap_l=caps[0], skirt_cap_r=caps[1], **verges,
+                           skirt_cap_l=caps[0], skirt_cap_r=caps[1], run_out=True, **verges,
                            **(kerb.kerbs.ribbon() if kerb is not None else {}))
     main_xy = np.vstack([c["xy"], ring_pts]) if rings else c["xy"]
     main_xy = ramps_core.with_centres(main_xy, ramps)
@@ -383,6 +383,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     if decks:  # batters on fills, the ground kept under open decks, and points under them for the terrain
         ground = decks.ground(ground)
         extra = decks.footprint_points(extra, ground)
+    ground = rb.run_out(ground)  # the banks behind footpaths, past the skirt
     if crossed is not None:
         crossed["footprint"] = extra  # for the railways and paths under the route's bridges (`_rail_and_paths`)
     # A section stage from before surfaces has no styles: all sealed and marked, as it was built then.
