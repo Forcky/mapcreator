@@ -200,7 +200,8 @@ def test_a_job_is_built_from_the_eased_points(tmp_path, route_guide):
     r = client.post("/api/jobs", json={"job": {"track_id": "eased", "waypoints": points}})
     assert r.status_code == 201
     job = client.post("/api/worker/claim", headers={"Authorization": f"Bearer {'w' * 40}"}).json()["job"]
-    assert job["waypoints"] == (shown["waypoints"] if route_guide else points)  # without a guide, as sent
+    line = [dict(zip(("lon", "lat"), c)) for c in (shown["coordinates"][0], shown["coordinates"][-1])]
+    assert job["waypoints"] == (line if route_guide else points)  # without a guide, as sent
     assert bool(job.get("guide")) is route_guide
 
 
@@ -236,6 +237,21 @@ def test_a_job_is_guided_along_the_preview_the_person_saw(tmp_path):
         other = {"track_id": "other", "waypoints": [ends[0], *(p.model_dump() for p in middle), ends[1]]}
         before = router.asked
         assert client.post("/api/jobs", json={"job": other}).status_code == 422 and router.asked == before + 1
+
+
+def test_a_job_starts_on_the_road_the_preview_did(tmp_path, monkeypatch):
+    # The start was clicked 8 m from the corner, nearer Side Street: the router began on Main Road, and the build, on
+    # the points alone, begins up Side Street.
+    points = [at(1006, 8), at(1900, 0)]
+    line = [at(1006, 0), at(1900, 0)]
+    preview = {"coordinates": [[p.lon, p.lat] for p in line], "length_m": 894.0}
+    assert routing.line_ends(preview, points) == line
+    middle = at(1500, 0)
+    assert routing.line_ends(preview, [points[0], middle, points[1]]) == [line[0], middle, line[1]]
+    monkeypatch.setattr(route_stage.osm_roads, "for_bbox", lambda bbox, settings: side_street(60))
+    lengths = [route_stage.run(Job(track_id="corner", waypoints=w), config.load(), WorkDir(tmp_path / n))["length_m"]
+               for n, w in (("clicked", points), ("line", routing.line_ends(preview, points)))]
+    assert lengths[0] > lengths[1] + 10 and lengths[1] == pytest.approx(894, abs=5)
 
 
 def test_a_shown_route_is_forgotten_after_an_hour():

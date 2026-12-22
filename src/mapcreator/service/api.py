@@ -49,7 +49,7 @@ from mapcreator.service.db import JobStore, route_hash
 from mapcreator.service.routing import (DevRouter, GraphHopperRouter, OutOfArea, RoutePreview, Router,
                                         RouterUnavailable, RoutingError, check_region)
 from mapcreator.service.routing import guide as routing_guide
-from mapcreator.service.routing import on_preview
+from mapcreator.service.routing import line_ends, on_preview
 from mapcreator.service.settings import ServiceSettings
 from mapcreator.service.storage import LocalStorage, Storage, check_key, download_headers, storage_for
 from mapcreator.service.turnstile import MAX_TOKEN_LENGTH, CloudflareTurnstile, Verifier
@@ -661,8 +661,9 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
 
     def guided(job: Job) -> Job:
         """`job` with the preview's path to follow (`routing.guide`), refusing as the page does a route no build
-        accepts. The path runs through the points as the preview eased them, if it did, so the job takes those. Without
-        an answer from the router, no guide: the build routes through the points alone, as it always has."""
+        accepts. The job takes the points as the preview eased them, if it did, and starts and finishes where the path
+        does (`routing.line_ends`). Without an answer from the router, no guide: the build routes through the points
+        alone, as it always has."""
         try:
             preview = shown.find(job.waypoints) or router.preview(job.waypoints)
         except (RoutingError, OutOfArea) as e:
@@ -672,6 +673,7 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             if kind in preview:
                 raise HTTPException(422, preview[kind]["message"])
         points = [Waypoint(**w) for w in preview["waypoints"]] if "waypoints" in preview else job.waypoints
+        points = line_ends(preview, points)
         return job.model_copy(update={"waypoints": points, "guide": routing_guide(preview, points)})
 
     @app.post("/api/jobs", status_code=201)

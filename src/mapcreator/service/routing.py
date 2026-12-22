@@ -56,7 +56,7 @@ from mapcreator.service import easing
 log = logging.getLogger(__name__)
 
 __all__ = ["DevRouter", "GraphHopperRouter", "NoRoute", "OutOfArea", "RoutePreview", "Router", "RouterUnavailable",
-           "RoutingError", "check_region", "guide", "on_preview", "supported_regions"]
+           "RoutingError", "check_region", "guide", "line_ends", "on_preview", "supported_regions"]
 
 # A job's guide (`guide`, `Job.guide`): a point along the preview's path every GUIDE_STEP_M (further apart on a long
 # road, to keep within MAX_GUIDE_POINTS), none within GUIDE_END_M of a leg's ends, where the person's own points are.
@@ -370,6 +370,9 @@ class GraphHopperRouter:
             "points_encoded": False,
             "instructions": False,
             "calc_points": True,
+            # Every point of the road's line, as the build has it: by default points under half a metre off it are
+            # dropped, which can turn a corner too sharp to build into one that passes here.
+            "way_point_max_distance": 0,
             **(self._keep_off(avoid) if avoid else {}),
         }
         try:
@@ -627,6 +630,15 @@ def guide(preview: RoutePreview, waypoints: Sequence[Waypoint]) -> list[list[Way
         legs.append([Waypoint(lon=round(float(x), 7), lat=round(float(y), 7))
                      for x, y in zip(np.interp(at, s, lon), np.interp(at, s, lat))])
     return legs
+
+
+def line_ends(preview: RoutePreview, waypoints: Sequence[Waypoint]) -> list[Waypoint]:
+    """A job's points with the start and finish where the preview's line has them. The person's own can be nearer
+    another road: beside a junction, across a divided road, or where the router had to keep off the nearest
+    (`GraphHopperRouter._keep_off`). The build, which takes the nearest, would then begin or end on that one and turn
+    round to join the line."""
+    ends = [Waypoint(lon=float(c[0]), lat=float(c[1])) for c in (preview["coordinates"][0], preview["coordinates"][-1])]
+    return [ends[0], *waypoints[1:-1], ends[1]]
 
 
 def on_preview(preview: RoutePreview, waypoints: Sequence[Waypoint], within_m: float = 2.0) -> bool:

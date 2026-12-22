@@ -216,6 +216,7 @@ def prepare(rec: dict, router) -> tuple[dict | None, dict]:
         if again is None:
             return None, {**info, **info2, "outcome": "submit_refused"}
         points = through(again, points)
+    points = [[w.lon, w.lat] for w in routing.line_ends(again, wps(points))]
     try:
         job = Job(track_id=re.sub(r"[^a-z0-9_]", "_", f"survey_{rec['id']}")[:32], waypoints=wps(points),
                   guide=routing.guide(again, wps(points)))
