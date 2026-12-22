@@ -6,8 +6,8 @@ and ATTRIBUTION.txt says so (`NOTE`). What is known is which forests hold them, 
 - **Tasmania:** trunked ferns per hectare by TASVEG community, from the Tasmanian Tree Fern Management Plan 2022
   (Forest Practices Authority), Table C. A community the table leaves out gets none.
 - **Victoria:** the tree-fern cover of each Ecological Vegetation Class in the State's EVC benchmarks (Highlands -
-  Southern Fall; Shrubby Wet Forest from the Otway Ranges). A cover becomes a count by the crown's area (`CROWN_M`): Wet Forest's 20% is 144 a hectare, against
-  the Tasmanian plan's 150 for the same kind of forest.
+  Southern Fall; Shrubby Wet Forest from the Otway Ranges). A cover becomes a count by the crown's area (`CROWN_M`):
+  Wet Forest's 20% is 144 a hectare, against the Tasmanian plan's 150 for the same kind of forest.
 - **NSW, Queensland and NVIS:** no counts are published, so a community that says it's cool temperate rainforest or has
   a tree-fern understorey takes the southern figure for it, and one that's only damp takes Damp Forest's. Dry rainforest
   and vine thicket, tropical rainforest and every dry forest get none.
@@ -16,8 +16,8 @@ Those are averages over a whole community. Tree ferns crowd into gullies and thi
 by how far the ground sits below what's around it (`gully`), and they stop at `HIGHEST_M`. They grow in shade, so each
 stands near a tree the scene already has (`SHADE_M`).
 
-They're placed within `REACH_M` of the road (beyond that the trunks hide them), and at most `MAX_PER_KM`: like every tree,
-they cost frame rate most near the road.
+They're placed within `REACH_M` of the road (beyond that the trunks hide them), and at most `MAX_PER_KM`: like every
+tree, they cost frame rate most near the road.
 """
 
 from __future__ import annotations
@@ -50,8 +50,8 @@ _TASVEG = {180.0: "RMT RCO RMU", 170.0: "NAF NAR", 150.0: "WRE WGL WVI", 105.0: 
            90.0: "WDU WDB WDL WDR WDA",
            360.0: "RFE"}  # rainforest fernland, where ferns are the canopy: twice rainforest's (estimate)
 TASVEG_PER_HA = {code: n for n, codes in _TASVEG.items() for code in codes.split()}
-EVC_COVER = {"Cool Temperate Rainforest": 0.25, "Wet Forest": 0.20, "Damp Forest": 0.10, "Riparian Forest": 0.10, "Shrubby Wet Forest": 0.10,
-             "Montane Wet Forest": 0.05}
+EVC_COVER = {"Cool Temperate Rainforest": 0.25, "Wet Forest": 0.20, "Damp Forest": 0.10, "Riparian Forest": 0.10,
+             "Shrubby Wet Forest": 0.10, "Montane Wet Forest": 0.05}
 # 1 cool temperate rainforest; 3 "Eucalyptus (+/- tall) open forest with a dense broad-leaved and/or tree-fern
 # understorey (wet sclerophyll)"; 6 warm temperate rainforest; 60 tall open forest "with ferns, herbs, sedges...".
 NVIS_PER_HA = {1: _COOL, 3: _WET, 6: _DAMP, 60: _DAMP}

@@ -513,7 +513,7 @@ class NvisMap:
         return np.array([f"MVS{int(n):02d}" for n in where], dtype=object)
 
     def ferns_per_ha(self, xy: np.ndarray) -> np.ndarray:
-        """Tree ferns a hectare in each point's own cell (`core.ferns`); a cleared cell takes none from its neighbours."""
+        """Tree ferns a hectare in each point's own cell (`core.ferns`): a cleared cell takes none from others."""
         return ferns.by_number(self.at(xy), ferns.NVIS_PER_HA)
 
     def families(self, xy: np.ndarray, height: np.ndarray, where: np.ndarray | None = None) -> np.ndarray:

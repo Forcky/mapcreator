@@ -6,9 +6,10 @@ file under the track's `extension/` folder. These are a track's only trees: the 
 
 The models are generated here (dry and wet-forest eucalypts, wattle, tea-tree, myrtle, and pines grown and young), so
 there's no licensing question. They share one bark atlas and one leaf atlas (`sprites`), so every model's
-textures are the same bytes. CSP ships no tree models of its own. Which model draws a tree comes from its height, and where there's
-a vegetation map from its family too (`FAMILY_BANDS`, `core.species`). A model only a handful of a track's trees
-would draw costs as much as any other, so it folds into a similar one (`fold_rare`).
+textures are the same bytes; the tree fern (`fern_model`) adds a frond texture that only it carries. CSP ships no
+tree models of its own. Which model draws a tree comes from its height, and where there's a vegetation map from
+its family too (`FAMILY_BANDS`, `core.species`). A model only a handful of a track's trees would draw costs as much as
+any other, so it folds into a similar one (`fold_rare`).
 
 Model format, re-implemented from the description of Content Manager's tree converter (the reference
 writer, MS-PL); no code copied:
