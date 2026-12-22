@@ -36,7 +36,7 @@ counter-clockwise seen from the side their normal points to, as the KN5's do; in
 the cross product of the edges point against the normal.
 
 **Textures:** all drawn here, into one atlas (`atlas`, 1024 x 512): the tape's red diagonal stripes on white
-(MA's Tape A, 75 mm, Q10) with an A4 warning tag, the boards' yellow and black diagonal stripes (mirrored left and
+(MA's Tape A, 75 mm, Q10; two strands with loose tails) with an A4 warning tag, the boards' yellow and black diagonal stripes (mirrored left and
 right, on both faces), the sign's black ROAD CLOSED on white (AS 1742.3's T2-4, 1800 x 300 mm, double-sided, Q11)
 in Pillow's built-in Aileron font (CC0) as the furniture's speed signs are, and the straw, a bale to a face. The tape
 and stripes are bands the atlas's full width, so their texture coordinates run on past 1 and wrap.
@@ -84,17 +84,30 @@ SIGN_BEHIND_TAPE_M = 0.6  # the second sign stands just behind the second tape
 MIN_WIDTH_M = 2.0
 
 # -- course tape (MA SSR 11.10(d), Tape A) ----------------------------------------------------------------------
-TAPE_W_M = 0.075
-TAPE_TIE_M = 1.0  # tied this high on its stakes (guess: MA gives no number, "visible to the crew")
-TAPE_SAG = 0.012  # sag as a share of the span, up to TAPE_SAG_MAX_M: so it hangs 0.85-1.0 m up (guess 0.8-1.0)
+TAPE_W_M = 0.075  # MA's; at 50 m that's about 2 pixels on a 1440p screen, so it's strands and stripes that show it
+# Two strands, tied this high on their stakes (guess: MA gives neither a number nor a height, only "visible to the
+# crew"). One at 1.0 m was faint or lost from 50 m in game (Dec 2026). These two frame the ROAD CLOSED sign behind them
+# (0.85-1.15 m) as a driver sees it, and the upper one shows over a verge's grass and a slight crest.
+TAPE_TIES_M = (1.35, 0.75)
+TAPE_SAG = 0.012  # sag as a share of the span, up to TAPE_SAG_MAX_M (guess)
 TAPE_SAG_MAX_M = 0.15
 TAPE_SEGMENTS = 8
-TAPE_PERIOD_M = 0.15  # one red and one white diagonal stripe along the tape (guess: "square or diagonal")
-TAPE_TILE_M = 2.4  # the tape's band in the atlas: 16 periods
+# One red and one white diagonal stripe along the tape (guess: MA says "square or diagonal", not how long). At the
+# first version's 0.15 m the two ran together into pale pink from about 30 m; 0.2 m of each still shows at 50 m.
+TAPE_PERIOD_M = 0.4
+TAPE_TILE_M = 4.8  # the tape's band in the atlas: 12 periods
+TAPE_PAD_ROWS = 8  # its stripes run on this far past the tape's own rows, so far mips don't mix in its neighbours
+# Loose ends of tape tied along both strands (guess: course crews tie them on so the wind shows the tape). The line
+# across a side road runs along the road it leaves, so a driver 50 m off sees it nearly end on: 6 m of tape is under a
+# metre wide from there and its stripes blur together, while the tails hang 0.4 m tall and are turned to the road.
+TAIL_M = 0.4  # one red and one white stripe
+TAIL_EVERY_M = 0.9  # at most
+TAIL_TURN_DEG = (35.0, 75.0)  # each turned this far out of the tape's line, one way or the other
+TAIL_CLEAR_M = 1.1  # none on the upper strand this near its middle, in front of the sign (0.9 m either side)
 STAKE_OUT_M = 0.3  # each stake stands this far beyond the width it closes
 STAKE_W = 0.035  # a star picket, drawn as a square post with a yellow safety cap
-STAKE_TOP_M = 1.05
-STAKE_SINK_M = 0.3
+STAKE_TOP_M = 1.4  # a 1800 mm star picket, driven in STAKE_SINK_M
+STAKE_SINK_M = 0.4
 TAG = (0.21, 0.297)  # MA SSR 11.10(e): an A4 warning tag on the tape
 TAG_FROM_CENTRE_M = 0.4
 
@@ -184,11 +197,12 @@ NIGHT_DIFFUSE = {MATERIAL: 0.35, RETRO_MATERIAL: 0.9}
 # The most each element and each level may take, as (vertices, triangles) of its visual meshes, at any width up to
 # BUDGET_WIDTH_M and any stub length; and of its colliders. The research's estimates were about 250 vertices for a
 # minor closure and 700 for a major one's props (its vehicle apart). At 8 m (a 6 m road and 1 m verges) a major
-# closure takes 536 vertices, a minor one 588 with boards or 324 with bales, and a limited one 168. The trestles'
-# tubes have a triangle for each corner, so triangles run closer to vertices than on boxes.
+# closure takes 888 vertices, a minor one 940 with boards or 676 with bales, and a limited one 340 (each line of tape
+# is 248: its second strand and the tails are 172 of them). The trestles' tubes have a triangle for each corner, so
+# triangles run closer to vertices than on boxes.
 BUDGET_WIDTH_M = 14.0
-BUDGET = {"tape": (80, 56), "obstacle_boards": (620, 560), "obstacle_bales": (220, 150), "warning": (170, 140),
-          "sign": (96, 86), "major": (860, 750), "minor": (770, 670), "limited": (170, 140)}
+BUDGET = {"tape": (360, 210), "obstacle_boards": (620, 560), "obstacle_bales": (220, 150), "warning": (450, 295),
+          "sign": (96, 86), "major": (1410, 1060), "minor": (1320, 980), "limited": (450, 295)}
 COLLIDER_BUDGET = {"major": (0, 0), "minor": (140, 70), "limited": (0, 0)}  # with SOLID: the bales alone
 
 ATLAS_SIZE = (1024, 512)
@@ -324,7 +338,8 @@ def atlas() -> Atlas:
     grain = 1 + 0.03 * (noise - 0.5)
 
     row, rows, tile = BANDS["tape"]
-    tape = _blend(WHITE, TAPE_RED, _diagonal(rows, tile, TAPE_W_M, TAPE_PERIOD_M / 2)) * grain[row:row + rows, :, None]
+    across = TAPE_W_M * rows / (rows - 2 * TAPE_PAD_ROWS)
+    tape = _blend(WHITE, TAPE_RED, _diagonal(rows, tile, across, TAPE_PERIOD_M / 2)) * grain[row:row + rows, :, None]
     img.paste(Image.fromarray(np.clip(tape, 0, 255).astype(np.uint8)), (0, row))
     row, rows, tile = BANDS["stripes"]
     stripes = _blend(RETRO_YELLOW, BLACK, _diagonal(rows, tile, BOARD_H, STRIPE_W_M)) * grain[row:row + rows, :, None]
@@ -509,8 +524,8 @@ def _g(ground: Ground, x, z) -> np.ndarray:
 # -- the props ---------------------------------------------------------------------------------------------------
 
 def _tape(b: _Builder, z: float, width: float, ground: Ground, tag_x: float) -> None:
-    """Tape across `width` between two stakes just beyond it, tied at TAPE_TIE_M and sagging, with an A4 tag.
-    Both faces; visual only."""
+    """Tape across `width` between two stakes just beyond it: a strand tied at each of TAPE_TIES_M, sagging, with an A4
+    tag on the lowest. Both faces; visual only."""
     xl, xr = -(width / 2 + STAKE_OUT_M), width / 2 + STAKE_OUT_M
     gl, gr = _g(ground, [xl, xr], [z, z])
     for x, g in ((xl, gl), (xr, gr)):
@@ -522,21 +537,43 @@ def _tape(b: _Builder, z: float, width: float, ground: Ground, tag_x: float) -> 
     sag = min(TAPE_SAG * span, TAPE_SAG_MAX_M)
     t = np.linspace(0.0, 1.0, TAPE_SEGMENTS + 1)
     x = xl + t * span
-    top = gl + TAPE_TIE_M + (gr - gl) * t - 4 * sag * t * (1 - t)
+    hung = gl + (gr - gl) * t - 4 * sag * t * (1 - t)
     zt = z - STAKE_W / 2 - 0.002  # on the mainline's side of the stakes
-    _, _, tile = BANDS["tape"]
-    v_top, v_bottom = _band_v("tape")
+    row, rows, tile = BANDS["tape"]
+    v_top, v_bottom = (row + TAPE_PAD_ROWS) / ATLAS_SIZE[1], (row + rows - TAPE_PAD_ROWS) / ATLAS_SIZE[1]
     i = np.arange(TAPE_SEGMENTS)
     n = TAPE_SEGMENTS + 1
     grid = np.concatenate([np.column_stack([i, i + 1, n + i + 1]), np.column_stack([i, n + i + 1, n + i])])
-    for facing in (-1.0, 1.0):  # the face towards the mainline, then the one away from it
-        pos = np.concatenate([np.column_stack([x, top - TAPE_W_M, np.full(n, zt)]),
-                              np.column_stack([x, top, np.full(n, zt)])])
-        u = facing * -x / tile  # increasing to the right as seen from each side
-        uv = np.concatenate([np.column_stack([u, np.full(n, v_bottom)]), np.column_stack([u, np.full(n, v_top)])])
-        b.add(RETRO_MATERIAL, pos, [(0.0, 0.0, facing)] * len(pos), uv, grid)
+    for tie in TAPE_TIES_M:
+        top = hung + tie
+        for facing in (-1.0, 1.0):  # the face towards the mainline, then the one away from it
+            pos = np.concatenate([np.column_stack([x, top - TAPE_W_M, np.full(n, zt)]),
+                                  np.column_stack([x, top, np.full(n, zt)])])
+            u = facing * -x / tile  # increasing to the right as seen from each side
+            uv = np.concatenate([np.column_stack([u, np.full(n, v_bottom)]), np.column_stack([u, np.full(n, v_top)])])
+            b.add(RETRO_MATERIAL, pos, [(0.0, 0.0, facing)] * len(pos), uv, grid)
+    turn = math.radians(TAIL_TURN_DEG[0]), math.radians(TAIL_TURN_DEG[1])
+    tails = max(math.ceil(span / TAIL_EVERY_M), 2)
+    for k, tie in enumerate(TAPE_TIES_M):
+        for j in range(tails):
+            xc = xl + span * (j + (0.35, 0.65)[k % 2]) / tails  # the strands' tails don't line up
+            if (k == 0 and abs(xc) < TAIL_CLEAR_M) or (tie == min(TAPE_TIES_M) and abs(xc - tag_x) < 0.3):
+                continue
+            # A fixed scatter, so every build has the same.
+            a = (turn[0] + (turn[1] - turn[0]) * (j * 0.618 + k * 0.37) % 1.0) * (-1 if (j + k) % 2 else 1)
+            c, s = math.cos(a), math.sin(a)
+            y1 = float(np.interp(xc, x, hung)) + tie - TAPE_W_M / 2
+            y0 = y1 - TAIL_M
+            zc = zt - 0.01 - abs(s) * TAPE_W_M / 2  # clear of the strand, on the mainline's side
+            u0 = j * TAPE_PERIOD_M / 4 / tile
+            u1 = u0 + TAIL_M / tile
+            for facing in (-1.0, 1.0):
+                w = -facing * TAPE_W_M / 2
+                xa, za, xb, zb = xc - w * c, zc - w * s, xc + w * c, zc + w * s
+                b.quad([(xa, y0, za), (xb, y0, zb), (xb, y1, zb), (xa, y1, za)], (s * -facing, 0.0, c * facing),
+                       [(u1, v_top), (u1, v_bottom), (u0, v_bottom), (u0, v_top)], RETRO_MATERIAL)
     # The tag hangs from the tape's lower edge, on the mainline's side.
-    hang = float(np.interp(tag_x, x, top)) - TAPE_W_M
+    hang = float(np.interp(tag_x, x, hung)) + min(TAPE_TIES_M) - TAPE_W_M
     tw, th = TAG
     zg = zt - 0.003
     for facing, cell in ((-1.0, "tag_front"), (1.0, "tag_back")):
