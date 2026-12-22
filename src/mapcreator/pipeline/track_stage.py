@@ -21,7 +21,7 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import tunnels
-from mapcreator.core import (ai_line, closures, furniture, grass, grassfx, junctions, kn5, package, pit_boxes,
+from mapcreator.core import (ai_line, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5, package, pit_boxes,
                              signals, stage_boards, start_line, stub_closures, stubs, textures, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, GRID_MAX,
                                     Layout, RoadModel, finish_distance, gate_distances, gate_ends, layouts_for,
@@ -476,7 +476,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # The lakes' and the fords' water (`core.gates`) take CSP's water shader.
         water_materials=[n for n in ("water", gates_core.WATER_MATERIAL) if n in mat_index],
         water_type=water_type or "LAKE",
-        grass_free_water=[n for n in (gates_core.WATER_MATERIAL,) if n in mat_index],
+        # No grass through a ford's water, nor through a crossing road's fading end, which lies on the terrain.
+        grass_free=[n for n in mat_index if n == gates_core.WATER_MATERIAL or n.endswith(crossing_roads.FADE_SUFFIX)],
         tree_list=tree_list[0] if tree_list else None,
         tree_surfaces=[*ground, "grass"] if "grass" in mat_index else ground,
         retro_materials=retro_materials(mat_scenes, mats),

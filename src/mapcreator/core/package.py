@@ -250,7 +250,7 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
                    grass_fx: tuple[dict[str, str], list[tuple[str, dict[str, str]]]] | None = None,
                    dirt_colours: dict[str, str] | None = None,
                    water_materials: list[str] | None = None, water_type: str = "LAKE",
-                   grass_free_water: list[str] | tuple[str, ...] = (),
+                   grass_free: list[str] | tuple[str, ...] = (),
                    tree_list: str | None = None, tree_surfaces: list[str] | None = None,
                    retro_materials: dict[str, tuple[float, float]] | None = None,
                    flashing: tuple[list[str], dict[str, str], str] | None = None,
@@ -262,8 +262,8 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
       - Gravel with a grass strip (`grassy_gravel`, single-lane) is a grass material too, so blades grow on the
         strip; gravel tracks in CSP's own configs list their road materials there the same way (karelia). Other
         gravel occludes, as the seal does.
-      - `grass_free_water` are water materials lying over grass (a ford's): they occlude too, or the blades on the
-        verge under them stand up through the water.
+      - `grass_free` are materials lying over grass (a ford's water, a crossing road's fading end): they
+        occlude too, or the blades on the ground under them stand up through them.
       - `grass_fx`, for a track with ground classes (`core.grass.grass_fx`), is the grass pack: keys [GRASS_FX]
         gains (our atlas, the base configuration's shape) and the sections after it (texture groups,
         configurations A-D, and the adjustments that give each class's materials theirs).
@@ -320,7 +320,7 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
              ] if tree_list else []
     tyres = [("TYRES_FX", {**{k: f"'{v}'" for k, v in dirt_colours.items()}, **TYRES_FX_GAINS})] if dirt_colours else []
     occluding = list(road_materials) + [m for m in gravel_materials if m not in grassy_gravel] + list(
-        grass_free_water)
+        grass_free)
     pack_keys, pack_sections = grass_fx or ({}, [])
     retro = [("INCLUDE: common/conditions.ini", {})] + [
         (f"MATERIAL_ADJUSTMENT_{i}", {

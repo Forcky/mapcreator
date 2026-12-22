@@ -277,7 +277,7 @@ def test_a_hollow_beside_the_ford_that_isnt_joined_to_it_stays_dry():
 def test_grass_fx_keeps_off_the_fords_water():
     text = package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="t",
                                   water_materials=["water", gates.WATER_MATERIAL],
-                                  grass_free_water=[gates.WATER_MATERIAL])
+                                  grass_free=[gates.WATER_MATERIAL])
     assert f"OCCLUDING_MATERIALS=road, {gates.WATER_MATERIAL}\r\n" in text
 
 
