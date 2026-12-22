@@ -415,7 +415,7 @@ def refusal(route: osm_graph.Route, points_xy: np.ndarray, max_length_km: float,
         # A circuit's last point is its first again: name it as the first.
         place = turn_back_place(route.xy, back[0], back[1], points_xy[:-1] if closed else points_xy,
                                 segment_names(route))
-        return RouteTurnsBack(turns_back_message(back[1], float(s[back[0]]), **place),
+        return RouteTurnsBack(turns_back_message(back[1], float(s[back[0]]), **place, closed=closed),
                               kind="side_road" if place.get("side_street") else "turns_back",
                               point=place.get("point"), xy=route.xy[back[0]], along_m=float(s[back[0]]))
     u = u_turn(route.xy, ring_spans(route), segment_names(route))
@@ -582,11 +582,16 @@ def u_turn_message(along_m: float) -> str:
 
 
 def turns_back_message(retraced_m: float, along_m: float, *, point: int | None = None, road: str | None = None,
-                       side_street: bool = False, spur_m: float | None = None) -> str:
+                       side_street: bool = False, spur_m: float | None = None, closed: bool = False) -> str:
     """What to tell the person, in the build's words and the preview's. `point`, `road`, `side_street` and `spur_m` are
     `turn_back_place`'s: with a point, the message names it (1-based, as the map numbers them), so the person
-    knows which one to move."""
+    knows which one to move. `closed`: a circuit, whose points may all be on the road meant and still too far apart: the
+    shortest way between two can be a cut through the middle and back."""
     twice = f" and drives {_distance(retraced_m)} of road twice" if retraced_m > RETRACE_LIMIT_M else ""
+    if closed and not side_street:
+        at = f"at point {point + 1}{f' ({road})' if road else ''}" if point is not None else f"{_distance(along_m)} along"
+        return (f"The circuit turns back on itself {at}{twice}. A track can't go back the way it came: add a point on "
+                "each road of the loop, so it can't take a short cut, or move the point near there.")
     if point is None and not twice:
         return (f"The route turns back on itself {_distance(along_m)} along, at a corner too sharp for a car. Move the "
                 "point near there so the route goes another way, or finish the track before the corner.")

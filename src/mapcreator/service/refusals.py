@@ -31,7 +31,7 @@ ROUTE_PATTERNS: list[tuple[str, re.Pattern]] = [(kind, re.compile(p)) for kind, 
     ("crosses_itself", r"The circuit meets or crosses its own road\."),  # route_stage.meets_itself_message
     ("no_start_straight", r"There's nowhere on this circuit for a start line"),  # route_stage.NO_SEAM_MESSAGE
     ("too_long", r"The route is \S+ km; the limit is \S+ km\.$"),  # route_stage.RouteTooLong
-    ("turns_back", r"The route turns back on itself "),  # route_stage.turns_back_message
+    ("turns_back", r"The (route|circuit) turns back on itself "),  # route_stage.turns_back_message
     ("side_road", r"Point \d+ is in a side road or track\b"),  # route_stage.turns_back_message, side_street
     ("u_turn", r"The route makes a U-turn "),  # route_stage.u_turn_message
     ("alongside", r"The route comes back alongside itself "),  # route_stage.alongside_message
@@ -118,6 +118,8 @@ TEXT: dict[str, tuple[str, str]] = {
 }
 # The kinds a worker may send as a "route" failure's detail (`api.RouteRefusalDetail`).
 DETAIL_KINDS = frozenset(TEXT) - {"tight_bend", "tight_bend_floor", "internal"}
+CIRCUIT_TURNS_BACK_FIX = ("Between two points the loop may be taking a short cut and coming back. Add a point on each road of "
+                          "the loop, or drag the point near the mark onto the road you mean.")
 GATE_BLOCKED_FIX = {
     "start": "The start line would reach across the road's other leg. Drag the start point so the track starts on "
              "a straighter stretch, well clear of the hairpin.",
@@ -181,6 +183,8 @@ def explain(error: str, failure: dict | None, job: dict, *, internal_error: str 
                  else f"A hairpin is too close to the {failure['point_end']}")
     if kind == "tight_bend" and job.get("allow_tight_bends"):
         fix = "It was already generated anyway once and still failed. Drag the point near the mark onto the road."
+    if kind == "turns_back" and job.get("circuit"):
+        fix = CIRCUIT_TURNS_BACK_FIX
     out.update(title=title, fix=fix)
     lon, lat = failure.get("lon"), failure.get("lat")
     point = failure.get("point") if code == "route" else None

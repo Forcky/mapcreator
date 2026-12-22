@@ -266,7 +266,8 @@ def _refuse_circuit(out: RoutePreview, lon: Sequence[float], lat: Sequence[float
         back, retraced_m = found
         along_m = back_at(ls[back])
         refuse(along_m, route_stage.turns_back_message(
-            retraced_m, along_m, **route_stage.turn_back_place(line, back, retraced_m, points_xy, names)), retraced_m)
+            retraced_m, along_m, **route_stage.turn_back_place(line, back, retraced_m, points_xy, names), closed=True),
+            retraced_m)
         return
     spans = []
     for a, b in rings:

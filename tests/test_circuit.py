@@ -204,8 +204,15 @@ def test_a_loop_that_crosses_its_own_road_is_refused_in_words_the_page_explains(
     assert np.hypot(*(np.asarray(e.value.xy) - [E0, N0])) < 1.0
 
 
+def test_a_circuit_that_turns_back_is_told_to_add_points():
+    message = route_stage.turns_back_message(122.0, 0.0, point=0, road="Main Road", closed=True)
+    assert "at point 1 (Main Road) and drives 122 m of road twice" in message and "add a point" in message
+    assert "Add a point" in refusals.explain(message, None, {"circuit": True, "waypoints": []})["fix"]
+
+
 def test_every_refusal_of_a_circuit_has_its_words():
     said = {"circuit_too_short": route_stage.too_short_message(250.0, closed=True),
+            "turns_back": route_stage.turns_back_message(122.0, 0.0, point=0, road="Main Road", closed=True),
             "crosses_itself": route_stage.meets_itself_message(), "no_start_straight": route_stage.NO_SEAM_MESSAGE}
     for kind, message in said.items():
         assert refusals.kind_of(message) == kind and kind in refusals.TEXT and kind in refusals.ROUTE_KINDS
