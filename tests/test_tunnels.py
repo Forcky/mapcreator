@@ -365,7 +365,7 @@ class _Region:
     epsg = 28355
     grass = None
     speed_limits = None
-    speed_limits_attribution = None
+    speed_limits_attributions = {}
 
     def __init__(self, dem):
         self.dem = dem
