@@ -8,7 +8,7 @@ no species, height or canopy width. So:
 within COVER_REACH_M along the road. The council's tree layer covers its own roads, and its kerb lines tell where its
 roads are; a kerb from another council's lines or from the rule (Glenorchy, Clarence, a Hobart road the council has
 no kerb line for) gets nothing here, and its trees stay as they were. A council that publishes trees but no kerb lines
-(the City of Melbourne, Brisbane City Council: their kerbs are the rule's) covers a kerbed side where one of its trees
+(the Cities of Melbourne and Sydney: their kerbs are the rule's) covers a kerbed side where one of its trees
 stands within AREA_REACH_M of the station (`covered_near`): its tree layer is the proof that the road is its own, and
 a street of a neighbouring council more than that from any of its trees keeps its trees as they were.
 

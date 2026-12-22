@@ -403,5 +403,54 @@ def test_melbourne_s_trees_replace_the_generic_ones_beside_the_rule_s_kerbs():
 def test_the_regions_read_their_own_council_s_trees():
     from mapcreator import regions
 
-    assert regions.australia(55).street_trees is not None and regions.australia(56).street_trees is None
+    assert regions.australia(55).street_trees is not None and regions.australia(56).street_trees is not None
+    assert regions.australia(50).street_trees is None
     assert regions.TASMANIA.street_trees is not None
+
+
+# -- the City of Sydney's trees: heights of their own ------------------------------------------------------------------
+
+def sydney_tree(x=334000.0, y=6250000.0, **attrs):
+    return {"attributes": {"asset_id": "TS1", "TreeType": "Street Tree", "SpeciesName": "Platanus acerifolia",
+                           "CommonName": "London Plane", "TreeHeight": 12, "TreeCanopyNS": 8} | attrs,
+            "geometry": {"x": x, "y": y}}
+
+
+def test_sydney_s_street_trees_keep_their_height_and_move_to_the_region_s_datum():
+    feats = [sydney_tree(), sydney_tree(TreeType="Park Tree"), sydney_tree(SpeciesName=None, TreeHeight=0),
+             sydney_tree(TreeHeight=812), {"attributes": {"TreeType": "Street Tree"}, "geometry": None}]
+    rows = stp.sydney_rows(feats)
+    assert [(r[0], r[3], r[4], r[5]) for r in rows] == [
+        ("TS1", "Platanus acerifolia", 12.0, 8.0), ("TS1", "London Plane", None, 8.0),
+        ("TS1", "Platanus acerifolia", None, 8.0)]
+    dx, dy = rows[0][1] - 334000.0, rows[0][2] - 6250000.0
+    assert 1.3 < np.hypot(dx, dy) < 1.7 and dx < 0 and dy < 0  # GDA2020 to GDA94: about 1.5 m south-west
+    x, y = rows[0][1], rows[0][2]
+    assert stp.areas_for((x - 50, y - 50, x + 50, y + 50), 28356) == [stp.SYDNEY_TREES]
+    assert stp.areas_for((500000, 6960000, 500100, 6960100), 28356) == []  # Brisbane, in the same zone
+    assert stp.sydney_rows([]) == []
+
+
+def test_sydney_s_layer_is_read_page_by_page(monkeypatch):
+    from types import SimpleNamespace
+
+    asked = []
+
+    def get(url, params=None, **kw):
+        if not url.endswith("/query"):
+            return SimpleNamespace(json=lambda: {"editingInfo": {"dataLastEditDate": 1797955945898}})
+        asked.append(params["resultOffset"])
+        page = {"features": [sydney_tree()] * 2, "exceededTransferLimit": len(asked) < 3}
+        return SimpleNamespace(json=lambda: page)
+
+    monkeypatch.setattr(kl, "_get", get)
+    rows, modified = stp.sydney_trees()
+    assert asked == [0, 2, 4] and len(rows) == 6 and modified == "2026-12-22"
+
+
+@pytest.mark.parametrize("name,family", [
+    ("Lophostemon confertus", species.BROADLEAF), ("Corymbia maculata", species.DRY_SMOOTH),
+    ("Melaleuca quinquenervia", species.TEA_TREE), ("Sapium sebiferum", species.BROADLEAF),
+    ("Agathis robusta", species.CONIFER), ("Livistona australis", species.STREET)])
+def test_sydney_s_common_street_trees_have_a_family(name, family):
+    assert species.street_family(name) == family
