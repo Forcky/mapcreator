@@ -6,9 +6,10 @@ file under the track's `extension/` folder. These are a track's only trees: the 
 
 The models are generated here (dry and wet-forest eucalypts, wattle, tea-tree, myrtle, and pines grown and young), so
 there's no licensing question. They share one bark atlas and one leaf atlas (`sprites`), so every model's
-textures are the same bytes. CSP ships no tree models of its own. Which model draws a tree comes from its height, and where there's
-a vegetation map from its family too (`FAMILY_BANDS`, `core.species`). A model only a handful of a track's trees
-would draw costs as much as any other, so it folds into a similar one (`fold_rare`).
+textures are the same bytes; the tree fern (`fern_model`) adds a frond texture that only it carries. CSP ships no
+tree models of its own. Which model draws a tree comes from its height, and where there's a vegetation map from
+its family too (`FAMILY_BANDS`, `core.species`). A model only a handful of a track's trees would draw costs as much as
+any other, so it folds into a similar one (`fold_rare`).
 
 Model format, re-implemented from the description of Content Manager's tree converter (the reference
 writer, MS-PL); no code copied:
@@ -62,7 +63,8 @@ VERTEX = np.dtype([("pos", "<f4", 3), ("normal", "<f4", 3), ("uv", "<f4", 2), ("
                    ("uv2", "<f2", 2), ("extra", "u1", 4)])
 assert VERTEX.itemsize == 44
 
-MATERIALS = {"bark": ("bark.dds", "bark_nm.dds"), "leaves": ("leaves.dds", "leaves_nm.dds")}
+MATERIALS = {"bark": ("bark.dds", "bark_nm.dds"), "leaves": ("leaves.dds", "leaves_nm.dds"),
+             "fronds": ("fronds.dds", "leaves_nm.dds")}  # tree ferns only
 
 # Per LOD: polygon sides for trunk, limbs and twigs (0 = left out), share of the leaf cards kept,
 # and how much bigger the kept cards get so the crown keeps its fullness.
@@ -420,6 +422,64 @@ def leaf_cards(clusters, kind: Kind, lod: int, rng: np.random.Generator, parts: 
                       np.array([[0, 1, 2], [0, 2, 3]]))
 
 
+# A tree fern (soft tree fern, Dicksonia antarctica; the rough tree fern, Cyathea australis, stands in the same model):
+# a thick fibrous trunk and one crown of long arching fronds. It isn't a `Kind`: it has no limbs or leaf cards, and it's
+# placed by its own rules (`core.ferns`), never by a family's height band.
+TREE_FERN = "tree_fern"
+FERN_TRUNK_M, FERN_RADIUS_M = 2.0, 0.15  # the model's trunk: with its matted roots, about 0.3 m through
+FROND_M, FROND_WIDTH_M = 2.5, 0.75
+# Per LOD: trunk sides, fronds, segments along a frond, and how much wider the fewer fronds are drawn. The nearest LOD
+# folds each frond down either side of its midrib, so one seen edge-on at eye level still shows.
+FERN_LODS = ((8, 24, 4, 1.0), (6, 15, 3, 1.25), (4, 9, 2, 1.6))
+FERN_REACH_M = 75.0  # its last LOD ends here (ten heights would be 37 m, so close that the change to billboards shows)
+
+
+def _frond(crown: np.ndarray, azimuth: float, rise: float, length: float, width: float, segments: int, fold: bool,
+           parts: _Parts) -> None:
+    """A frond as a strip along an arch: it leaves the crown at `rise` radians above level and bends over to droop."""
+    t = np.linspace(0, 1, segments + 1)
+    fine = np.linspace(0, 1, 25)
+    pitch = rise - 1.75 * fine  # radians: from rising to drooping, evenly along it
+    step = length / 24
+    r = np.r_[0, np.cumsum(np.cos(pitch[:-1]) * step)]
+    y = np.r_[0, np.cumsum(np.sin(pitch[:-1]) * step)]
+    out, side = np.array([np.cos(azimuth), 0, np.sin(azimuth)]), np.array([-np.sin(azimuth), 0, np.cos(azimuth)])
+    mid = crown + np.interp(t, fine, r)[:, None] * out + np.interp(t, fine, y)[:, None] * UP
+    p = np.interp(t, fine, pitch)[:, None]
+    nrm = np.cos(p) * UP - np.sin(p) * out
+    lanes = ((-1, 0.0), (0, 0.5), (1, 1.0)) if fold else ((-1, 0.0), (1, 1.0))
+    pos, normals, uv = [], [], []
+    for k, u in lanes:
+        pos.append(mid + k * side * width / 2 - (abs(k) * 0.16 * width * nrm if fold else 0))
+        normals.append(nrm + 0.35 * k * side)
+        uv.append(np.column_stack([np.full(len(t), 0.01 + 0.98 * u), 0.004 + 0.992 * t]))
+    n, tri = len(t), []
+    for lane in range(len(lanes) - 1):
+        for i in range(segments):
+            a, b = lane * n + i, (lane + 1) * n + i
+            tri += [[a, b, b + 1], [a, b + 1, a + 1]]
+    parts.add(np.vstack(pos), np.vstack(normals), np.vstack(uv), np.array(tri))
+
+
+def fern_model(seed: int = 5) -> TreeModel:
+    """The tree fern's model, every LOD with the same trunk and the same outline of crown."""
+    ys = np.array([-0.4, 0.0, 0.35, 0.5 * FERN_TRUNK_M, FERN_TRUNK_M])
+    trunk = np.column_stack([0.05 * (ys / FERN_TRUNK_M) ** 2, ys, np.zeros(len(ys))])
+    radii = FERN_RADIUS_M * np.array([1.3, 1.25, 1.0, 0.9, 1.0])
+    lods = []
+    for sides, fronds, segments, wider in FERN_LODS:
+        rng = np.random.default_rng(seed)
+        bark, leaves = _Parts(), _Parts()
+        tube(trunk, radii, sides, bark, sprites.ROUGH_BARK)
+        for i in range(fronds):
+            old = i / max(fronds - 1, 1)  # 0 the youngest, upright in the middle; 1 the oldest, lowest
+            _frond(trunk[-1], i * 2.39996 + rng.normal(0, 0.12), np.radians(76 - 62 * old + rng.normal(0, 4)),
+                   FROND_M * (0.8 + 0.2 * old) * rng.uniform(0.92, 1.08), FROND_WIDTH_M * wider, segments,
+                   segments == FERN_LODS[0][2], leaves)
+        lods.append({"bark": bark.geometry(), "fronds": leaves.geometry()})
+    return TreeModel(TREE_FERN, lods)
+
+
 @dataclass
 class TreeModel:
     name: str
@@ -455,6 +515,8 @@ def build_model(name: str, seed: int, kind: Kind | None = None) -> TreeModel:
 
 def model(name: str, seed: int = 5) -> TreeModel:
     """One model by name: a kind is seeded by its place in KINDS, and a texture variant by its base's."""
+    if name == TREE_FERN:
+        return fern_model(seed)
     if name in VARIANTS:
         base, bark = VARIANTS[name]
         return build_model(name, seed + list(KINDS).index(base), replace(KINDS[base], bark=bark))
@@ -466,8 +528,13 @@ def library(seed: int = 5, names=MODEL_NAMES) -> dict[str, TreeModel]:
     return {name: model(name, seed) for name in names}
 
 
+def fern_textures() -> dict[str, bytes]:
+    """The tree fern's own texture, over the shared ones."""
+    return {"fronds.dds": textures.to_dds(sprites.frond(), "DXT5")}
+
+
 def texture_files() -> dict[str, bytes]:
-    """The shared atlases: every model carries the same four files, byte for byte."""
+    """The shared atlases: every tree carries the same four files, byte for byte."""
     bark, bark_nm = sprites.bark_atlas()
     return {
         "bark.dds": textures.to_dds(bark, "DXT1"),
@@ -539,7 +606,8 @@ SHADING = {"SPECULAR": "0.2", "SUBSCATTERING": "0.3", "REFLECTIVITY": "0.2", "BR
 # pale, fine crowns stand 3-10 m from the road, right in the beam, and fill it. At 0.4 it fell to 0.88% and still
 # read right by day. euc_wet's grey bark (lighter by day than the stringybark brown) glared at 0.6: 0.22% to 0.79%
 # on the Huon, 1.76% to 3.13% on Lady Wakehurst (mapcreator#62, the gaming PC's test).
-MODEL_SHADING = {"tea_tree": {"BRIGHTNESS": "0.4"}, "euc_wet": {"BRIGHTNESS": "0.4"}}
+MODEL_SHADING = {"tea_tree": {"BRIGHTNESS": "0.4"}, "euc_wet": {"BRIGHTNESS": "0.4"},
+                 TREE_FERN: {"BRIGHTNESS": "0.4"}}  # low and near the road, as tea-tree
 
 
 def tree_ini(height: float, half_w: float, mesh_names: list[str], model: str = "") -> str:
@@ -556,7 +624,7 @@ def tree_ini(height: float, half_w: float, mesh_names: list[str], model: str = "
         ("LEAVES", {"MULT": "20.0", "OFFSET": "0.0"}),
         ("FAKE_SHADOW", {"SIZE": "1.0", "OPACITY": "1.0"}),
     ]
-    last = min(height * 10, LOD_REACH_M)
+    last = FERN_REACH_M if model == TREE_FERN else min(height * 10, LOD_REACH_M)
     for i, name in enumerate(mesh_names):
         sections.append((f"LOD_{i}", {"MODEL": name, "DISTANCE": f"{last * (i + 1) / len(mesh_names):.1f}"}))
     return package.ini(sections)
@@ -569,9 +637,10 @@ def _texture_hash(data: bytes) -> int:
 
 
 def model_bin(model: TreeModel, tex: dict[str, bytes]) -> bytes:
-    """The model as a Tree FX `.bin`: tree.ini, one .mesh per LOD, and the textures."""
+    """The model as a Tree FX `.bin`: tree.ini, one .mesh per LOD, and those of the textures its materials use."""
     height, half_w = model.box
-    names = sorted(tex)
+    used = {f for lod in model.lods for material in lod for f in MATERIALS[material]}
+    names = sorted(used & set(tex))
     hashes = [_texture_hash(tex[n]) for n in names]
     meshes = [f"lod{i}.mesh" for i in range(len(model.lods))]
     buf = io.BytesIO()

@@ -16,7 +16,8 @@ can reach.
 
 Trees are 3D models in a Custom Shaders Patch Tree FX list (`treefx/`), which
 only CSP reads; the KN5 has no trees of its own. The track stage packs the list
-and models into the track's extension folder. Tree FX has no physics, so the
+and models into the track's extension folder. Tree ferns are added to that list under wet
+forest and rainforest, at estimated positions (`core.ferns`). Tree FX has no physics, so the
 trunks a car can reach get invisible colliders here (`scenery.trunk_colliders`).
 Buildings (`core.buildings`) stand on their footprints with the kind, storeys and roof their source gives or the
 block suggests; an invisible collider round each one's street storey stops cars, and the rest is visual only.
@@ -34,6 +35,7 @@ import shapely
 
 from mapcreator.config import Settings
 from mapcreator.core import mesh as base_mesh
+from mapcreator.core import ferns as ferns_core
 from mapcreator.core import junctions, power, reach, scenery, species, sprites, stub_closures, stubs, treefx
 from mapcreator.core import bridges as bridges_core
 from mapcreator.core import buildings as buildings_core
@@ -333,6 +335,16 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     edge, station = scenery.edge_distance(trees.xy, xy, c["heading"], sec["half_left"], sec["half_right"])
     colliders = scenery.trunk_colliders(trees.xy, ground, trunk_r, edge, c["s"][station], frame)
     meshes += colliders
+    # Tree ferns under wet forest and rainforest (`core.ferns`), after everything else and from their own generator, so
+    # every other tree is exactly as it would be without them. They keep clear of all that the trees do.
+    beyond = scenery.CLEAR_OF_VERGE_M + ferns_core.ROAD_EXTRA_M
+    fern_summary, fern_colliders = _tree_ferns(
+        region, settings, vmap, job, c, sec, trees.xy, on_ground, frame, out, attributions, kerbed, sight,
+        blocked=[g for g in (road_clear.buffer(ferns_core.ROAD_EXTRA_M), side_roads_zone(base_mesh.VERGE_M + beyond),
+                             junctions.zone(drive, c["s"], xy, beyond) if drive else None, ramps_zone, built)
+                 if g is not None])
+    meshes += fern_colliders
+    colliders = colliders + fern_colliders
     textures = {"walls": out / "walls.png"}
     sprites.weatherboard().save(textures["walls"])
     materials = {"walls": Material("walls", "walls")}
@@ -354,6 +366,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         "tree_fx_models": fx,
         "tree_fx_folded": folded,
         "vegetation": vegetation,
+        **({"tree_ferns": fern_summary} if fern_summary else {}),
         **({"street_trees": street_summary} if street_summary is not None else {}),
         **({"kerb_ramps_cleared_of_trees": kerb_ramps_cleared} if kerb_ramps_cleared else {}),
         **({"spawns_cleared_of_trees": spawns_cleared} if spawns_cleared else {}),
@@ -599,6 +612,74 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
              model=model, size=size, angle=angle, width=width, names=np.array(names))
     trunk = np.array([treefx.trunk_radius(models[name]) for name in names])
     return names, trunk[model] * size * width, folded
+
+
+FERN_SEED = 0xFE27  # the tree ferns' own generator: `_seed(job)` xor this
+
+
+def _tree_ferns(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.ndarray, ground, frame, out,
+                attributions: list, kerbed, sight, blocked: list) -> tuple[dict, list]:
+    """Tree ferns added to the Tree FX list already written, with a collider for each trunk a car can reach: a summary
+    ({} where none stand) and the colliders. `trees_xy`: the trees in the scene, for shade."""
+    from mapcreator.core import street_trees as st
+
+    ferns_file = out / FERNS
+    ferns_file.unlink(missing_ok=True)
+    xy = c["xy"]
+    source = None
+    if getattr(region, "understorey", None) is not None:
+        try:
+            source = region.understorey(xy, ferns_core.REACH_M + 10, settings)
+        except Exception as e:  # noqa: BLE001 - it refines the trees' own map, which still says where ferns grow
+            log.warning("tree ferns: the understorey map is unavailable (%s: %s); placed by the trees' map",
+                        type(e).__name__, e)
+    refined, source = source is not None, source if source is not None else vmap
+    if source is None:
+        return {}, []
+    where = shapely.LineString(xy).buffer(ferns_core.REACH_M).difference(shapely.unary_union(blocked))
+    rng = np.random.default_rng(_seed(job) ^ FERN_SEED)
+    placed = ferns_core.place(where, source.ferns_per_ha, ground, trees_xy, xy, c["s"], rng)
+    model = treefx.fern_model()
+    own, own_r = model.box[0], treefx.trunk_radius(model)
+    height = placed.trunk + own - treefx.FERN_TRUNK_M
+    size = height / own
+    # Tree FX scales the crown with the trunk; a tall fern's crown is no wider than a short one's, so `width` undoes it.
+    width = placed.crown / size ** 0.8
+    radius = own_r * size * width
+    ok = _clear_of_spawns(placed.xy, radius, job, c, sec)
+    if kerbed is not None:
+        ok &= st.clear_of_ramps(placed.xy, np.maximum(height, radius / st.TRUNK_PER_M), xy, c["heading"],
+                                sec["half_left"], sec["half_right"], kerbed)
+    if sight is not None and len(placed):
+        # A height whose crown reaches as far as a fern's: they're far wider for their height than a tree.
+        reach_as = np.full(len(placed), ferns_core.CROWN_M * 1.25 / stub_closures.SIGHT_CROWN_PER_M)
+        ok &= ~stub_closures.sight_blocked(sight, placed.xy, reach_as)
+    placed, size, width, radius = placed.subset(ok), size[ok], width[ok], radius[ok]
+    n = len(placed)
+    if not n:
+        return {}, []
+    if refined:
+        attributions.extend(a for a in source.attributions if a not in attributions)
+    fx = out / "treefx"
+    (fx / f"{treefx.TREE_FERN}.bin").write_bytes(
+        treefx.model_bin(model, treefx.texture_files() | treefx.fern_textures()))
+    p = dict(np.load(fx / "placement.npz"))
+    add = {"pos": frame.to_ac(placed.xy[:, 0], placed.xy[:, 1], placed.z), "model": np.full(n, len(p["names"])),
+           "size": size, "angle": rng.uniform(0, 360, n), "width": width, "names": np.array([treefx.TREE_FERN])}
+    np.savez(fx / "placement.npz", **{k: np.concatenate([p[k], add[k]]) for k in add})
+    edge, station = scenery.edge_distance(placed.xy, xy, c["heading"], sec["half_left"], sec["half_right"])
+    colliders = scenery.trunk_colliders(placed.xy, placed.z, radius, edge, c["s"][station], frame, mesh=FERN_MESH)
+    summary = {"placed": n, "per_km": round(n / max(float(c["s"][-1]) / 1000, 1e-6)),
+               "source": source.attributions[0].dataset if source.attributions else "vegetation map",
+               "colliders": sum(len(m.positions) for m in colliders) // (2 * scenery.TRUNK_SIDES)}
+    work_note = {"note": list(ferns_core.NOTE), **summary}
+    ferns_file.write_text(json.dumps(work_note, indent=1), encoding="utf-8")
+    log.info("tree ferns: %s", json.dumps(summary))
+    return summary, colliders
+
+
+FERNS = "ferns.json"  # written where the track has any: its note goes in ATTRIBUTION.txt
+FERN_MESH = f"{scenery.TRUNK_MESH}_F"
 
 
 def _attr(module: str):

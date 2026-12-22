@@ -154,6 +154,37 @@ def leaf_sprays(seed: int = 21) -> Image.Image:
     return _bleed(atlas)
 
 
+FROND_SIZE = (128, 512)  # a tree fern's frond, stalk at the top (v = 0) and tip at the bottom
+FROND_GREEN = (64.0, 88.0, 42.0)
+
+
+def frond(seed: int = 29) -> Image.Image:
+    """One tree-fern frond, on its own texture so tracks without ferns keep the shared atlas as it is: a brown midrib
+    and close-set, toothed pinnae either side, longest about the middle and shrinking to the stalk and tip."""
+    rng = np.random.default_rng(seed)
+    ss = SUPERSAMPLE
+    w, h = FROND_SIZE[0] * ss, FROND_SIZE[1] * ss
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    pairs = 30
+    for f in np.linspace(0.07, 0.975, pairs):
+        reach = 0.49 * w * np.sin(np.pi * f ** 0.8) ** 0.75
+        for side in (-1, 1):
+            angle = np.pi / 2 - side * np.radians(rng.uniform(62, 72))  # swept a little towards the tip
+            c = np.array(FROND_GREEN) * rng.uniform(0.78, 1.2) * rng.uniform(0.96, 1.04, 3)
+            c[1] = max(c[1], c[0] + MIN_LEAF_GREEN + 4)
+            colour = tuple(int(v) for v in np.clip(c, 0, 255)) + (255,)
+            length = reach * rng.uniform(0.9, 1.05)
+            x, y = w / 2, f * h
+            _leaf(d, x, y, angle, length, h / pairs * 0.4, colour, curve=0.08 * side)
+            for t in np.arange(0.12, 0.9, 0.09):  # the pinna's own leaflets, as teeth along it
+                for k in (-1, 1):
+                    _leaf(d, x + np.cos(angle) * t * length, y + np.sin(angle) * t * length, angle + k * 0.95,
+                          h / pairs * 0.72 * (1 - 0.6 * t), h / pairs * 0.22, colour, curve=0.0)
+    d.line([(w / 2, 0), (w / 2, h * 0.97)], fill=(104, 84, 58, 255), width=3 * ss)
+    return _bleed(_downsample(img, FROND_SIZE))
+
+
 def leaf_uv_cell(cell: int) -> tuple[float, float, float, float]:
     c, r = cell % LEAF_GRID, cell // LEAF_GRID
     inset = 1.0 / (LEAF_CELL * LEAF_GRID)
