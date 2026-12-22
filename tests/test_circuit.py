@@ -20,6 +20,7 @@ from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import graph as osm_graph
 from mapcreator.providers.osm import roads as osm_roads
 from mapcreator.service import db, refusals, routing
+from mapcreator.service.api import ShownRoutes
 
 STAGES = (route_stage, profile_stage, section_stage, mesh_stage, scenery_stage, track_stage, validate_stage)
 EMPTY = {"elements": []}
@@ -275,6 +276,34 @@ def test_the_router_s_path_is_checked_as_a_loop():
     assert small["too_short"]["message"].startswith("The circuit is 200 m round")
     unclosed = graphhopper(block()[:-3]).preview(pts, circuit=True)
     assert unclosed["turns_back"]["message"] == route_stage.NOT_CLOSED_MESSAGE
+
+
+def test_a_job_s_circuit_follows_the_preview_shown_and_stays_closed():
+    pts = points(ROUND_THE_BLOCK)  # the first is a metre off its road
+    preview = graphhopper(np.roll(block()[:-1], -10, axis=0)[list(range(len(block()) - 1)) + [0]]).preview(
+        pts, circuit=True)
+    ends = routing.line_ends(preview, pts)
+    assert ends[0] == ends[-1] and [ends[0].lon, ends[0].lat] == preview["coordinates"][0]
+    assert ends[1:-1] == pts[1:-1]
+    # The same two ends as a road, not a loop, are never given the loop's preview.
+    shown = ShownRoutes()
+    shown.add(pts, preview, circuit=True)
+    assert shown.find(pts, circuit=True) == preview and shown.find(pts) is None
+
+
+def test_a_loop_is_followed_without_a_guide_point_that_spoils_it(caplog):
+    caplog.set_level("INFO")
+    region = regions.job_region(points(ROUND_THE_BLOCK))
+    to_xy = region.to_xy()
+
+    def xy(ps):
+        return np.column_stack(to_xy.transform([p["lon"] for p in ps], [p["lat"] for p in ps]))
+
+    legs = [[at(160, 0), at(210, -60), at(300, 0)], [at(420, 250)], [at(100, 300)], [at(0, 60)]]  # one up Side Road
+    route, _, _ = route_stage.find_guided_route(town(), EMPTY, False, to_xy, xy(ROUND_THE_BLOCK),
+                                                [xy(leg) for leg in legs], 64.0, circuit=True)
+    assert "path can't be followed" in caplog.text and "following the preview's path" in caplog.text
+    assert circuit.is_closed(route.xy) and cl.cumulative(route.xy)[-1] == pytest.approx(1440, abs=2)
 
 
 # -- the whole build ---------------------------------------------------------------------------------------------------

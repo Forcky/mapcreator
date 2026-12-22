@@ -69,6 +69,17 @@ def test_turn_back_finds_road_driven_twice_and_a_reversal_on_the_spot():
     assert route_stage.turn_back(on_the_spot) == (1, 0.0)
 
 
+def test_the_preview_is_a_little_stricter_about_a_corner_than_the_build():
+    def corner(deg):
+        a = np.radians(deg)
+        return np.array([[0.0, 0.0], [500.0, 0.0], [500.0 + 500.0 * np.cos(a), 500.0 * np.sin(a)]]) + TO_MGA.transform(
+            147.301, -42.80)
+
+    assert route_stage.turn_back(corner(149.7)) is None
+    assert "turns_back" in _graphhopper(corner(149.7)).preview(HOBART)
+    assert "turns_back" not in _graphhopper(corner(148.0)).preview(HOBART)
+
+
 def test_the_message_says_where_and_how_much():
     assert route_stage.turns_back_message(4721.4, 5677.1) == (
         "The route turns back on itself 5.7 km along and drives 4.7 km of road twice. A track can't go back the "

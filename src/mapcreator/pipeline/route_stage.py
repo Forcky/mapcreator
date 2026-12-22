@@ -103,11 +103,17 @@ def too_short_message(length_m: float, *, closed: bool = False) -> str:
             "for its start and finish gates. Move the points further apart.")
 
 
-def turn_back(xy: np.ndarray) -> tuple[int, float] | None:
+# The preview refuses a corner this much short of the build's limit: its line is rounded on the way from the router, and
+# a corner it measured at 149.7 degrees was over 150 in the build (Alpine Crescent into Dalmonte Grove, Dec 2026).
+PREVIEW_MARGIN_DEG = 1.5
+
+
+def turn_back(xy: np.ndarray, margin_deg: float = 0.0) -> tuple[int, float] | None:
     """Where the route first goes back the way it came: the index of the point, and how much road it drives twice
     (metres). Either a segment runs over road already driven (`centreline.retraced`), or a single node turns harder
     than `centreline.REVERSAL_DEG`, as where two points on one stretch of road send it out and back. No route built
-    before this check had either: its sharpest single-node turn was a junction in Richmond, 108 degrees."""
+    before this check had either: its sharpest single-node turn was a junction in Richmond, 108 degrees.
+    `margin_deg`: refuse a single node this much sooner (the preview's, `PREVIEW_MARGIN_DEG`)."""
     xy = np.asarray(xy, dtype=float)
     retraced_m, first = centreline.retraced(xy)
     found = [first] if first is not None and retraced_m > RETRACE_LIMIT_M else []
@@ -116,7 +122,7 @@ def turn_back(xy: np.ndarray) -> tuple[int, float] | None:
     if len(keep) >= 2:
         h = np.arctan2(seg[keep, 1], seg[keep, 0])
         turn = np.degrees(np.abs(np.angle(np.exp(1j * np.diff(h)))))
-        found += [int(i) for i in keep[1:][turn > centreline.REVERSAL_DEG]]  # the node the turn is at
+        found += [int(i) for i in keep[1:][turn > centreline.REVERSAL_DEG - margin_deg]]  # the node the turn is at
     return (min(found), retraced_m) if found else None
 
 
@@ -391,12 +397,43 @@ def find_route(data: dict, tracks: dict, routable: bool, to_xy, waypoints_xy: np
     if guide is not None:
         legs = [guide_points(full, leg) for leg in guide]
         points = np.vstack([points[:1]] + [np.vstack([leg, points[i + 1:i + 2]]) for i, leg in enumerate(legs)])
-    route = osm_graph.route(full, points, **kw)
+    try:
+        route = osm_graph.route(full, points, **kw)
+    except osm_graph.RouteError as e:
+        if guide is not None and e.point is not None:  # an index into `points`, guide points and all
+            e.xy = points[e.point]
+        raise
     used = {route.ways[int(w)]["id"] for w in route.seg_way
             if route.ways[int(w)]["tags"].get("highway") in ("track", "service")}
     data = with_ways(data, tracks, used) if used else data
     g = osm_graph.build(data, to_xy)
     return route.on(g), g, data
+
+
+# A guided route the build refuses is tried again without the guide's points this near the spot, further out each time:
+# a point on the wrong side of a divided road turns the route round at the next gap in the median, a few hundred metres
+# away (`find_guided_route`). What's found then has to pass this near every guide point, and be at most this much
+# longer than the path (`_strays`).
+GUIDE_DROP_M = (60.0, 150.0, 300.0, 600.0)
+GUIDE_NEAR_M = 50.0
+GUIDE_LONGER, GUIDE_LONGER_M = 1.1, 200.0
+
+
+def _guide_path(points_xy: np.ndarray, guide: list[np.ndarray]) -> np.ndarray:
+    """The preview's path as the job gives it: the person's points with each leg's guide points between them."""
+    return np.vstack([points_xy[:1]] + [np.vstack([np.reshape(leg, (-1, 2)), points_xy[i + 1:i + 2]])
+                                        for i, leg in enumerate(guide)])
+
+
+def _strays(xy: np.ndarray, points_xy: np.ndarray, guide: list[np.ndarray]) -> bool:
+    """Whether a route isn't the preview's path (GUIDE_NEAR_M, GUIDE_LONGER; a point as the person placed it may be as
+    far off it as any build takes, `MAX_SNAP_M`)."""
+    leg_points = np.vstack([np.reshape(leg, (-1, 2)) for leg in guide])
+    for pts, near_m in ((leg_points, GUIDE_NEAR_M), (points_xy, osm_graph.MAX_SNAP_M)):
+        if len(pts) and np.hypot(*(_nearest_on_line(pts, xy) - pts).T).max() > near_m:
+            return True
+    seen = cumulative(_guide_path(points_xy, guide))[-1]
+    return bool(cumulative(xy)[-1] > seen * GUIDE_LONGER + GUIDE_LONGER_M)
 
 
 def refusal(route: osm_graph.Route, points_xy: np.ndarray, max_length_km: float, *,
@@ -452,18 +489,36 @@ def find_guided_route(data: dict, tracks: dict, routable: bool, to_xy, points_xy
     raising why that's refused (`refusal`). On 21 Dec 2026 a Canberra road the preview passed was refused five times
     over: routed through the points alone, the build's own roads took point 2 into a side street and back out.
 
-    `circuit`: the points go round a loop, and the route comes back started and finished at its seam (`at_seam`)."""
-    if guide:
+    `circuit`: the points go round a loop, and the route comes back started and finished at its seam (`at_seam`).
+
+    One point on the preview's path can spoil it: beside a junction or on a divided road, the build's roads can put it
+    on the wrong one, so the route turns back there. The path is then followed again without the points near that
+    spot, further out each time (`GUIDE_DROP_M`), the person's middle points among them, which lie on the path or beside
+    it; the start and finish stay. The route found must still be the path (`_strays`)."""
+    points_xy = np.asarray(points_xy, dtype=float)
+    legs = guide
+    for drop_m in GUIDE_DROP_M if guide else ():
+        ends = points_xy if legs is guide else points_xy[[0, -1]]
         try:
-            found = find_route(data, tracks, routable, to_xy, points_xy, guide=guide)
-        except osm_graph.RouteError as e:
-            log.info("route: the preview's path couldn't be followed (%s); routing through the points alone", e)
-        else:
+            found = find_route(data, tracks, routable, to_xy, ends, guide=legs)
             found, why = _judged(found, points_xy, max_length_km, circuit)
-            if why is None:
-                log.info("route: following the preview's path (%d guide points)", sum(len(leg) for leg in guide))
-                return found
-            log.info("route: the preview's path would be refused (%s); routing through the points alone", why)
+        except osm_graph.RouteError as e:
+            why = e
+        path = _guide_path(points_xy, guide)
+        if why is None and legs is not guide and _strays(found[0].xy, points_xy, guide):
+            log.info("route: without the points near a turn, the preview's path is lost")
+            break
+        if why is None:
+            log.info("route: following the preview's path (%d guide points)", sum(len(leg) for leg in legs))
+            return found
+        log.info("route: the preview's path can't be followed (%s)", why)
+        soft = path[1:-1] if legs is guide else legs[0]
+        if why.xy is None or not len(soft):
+            break
+        keep = np.hypot(*(soft - why.xy).T) > drop_m
+        legs = [soft[keep]]
+    if guide:
+        log.info("route: routing through the points alone")
     found, why = _judged(find_route(data, tracks, routable, to_xy, points_xy), points_xy, max_length_km, circuit)
     if why is not None:
         raise why
