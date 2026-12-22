@@ -1,0 +1,204 @@
+"""Street lights (`core.street_lights`): which roads are lit, where the columns stand and what they keep clear of, their
+meshes, and the lights CSP makes of them at night."""
+
+import json
+
+import numpy as np
+import pytest
+
+from mapcreator.core import kerbs, package, signals, street_lights as sl, validate
+from mapcreator.core.layout import RoadModel
+from mapcreator.core.scene import LocalFrame, Mesh, Scene
+from mapcreator.pipeline import mesh_stage, scenery_stage, track_stage
+from mapcreator.pipeline.workdir import WorkDir
+
+N = 401
+S = np.arange(N, dtype=float)
+HALF = np.full(N, 4.0)
+RESIDENTIAL = {"highway": "residential"}
+FRAME = LocalFrame(0.0, 0.0, 0.0)
+
+
+def weights(left=1.0, right=1.0):
+    return {"L": np.full(N, left), "R": np.full(N, right)}
+
+
+def planned(tags=RESIDENTIAL, kerb=None, half=HALF, **kw):
+    return sl.plan(S, np.zeros(N, int), [tags], half, half, weights() if kerb is None else kerb, **kw)
+
+
+def road(kerb=None):
+    k = weights() if kerb is None else kerb
+    wide = {side: np.full(N, 2.0) for side in "LR"}
+    ks = kerbs.Kerbs(k, wide, wide, {side: np.zeros(N, bool) for side in "LR"})
+    zero = np.zeros(N)
+    return signals._Road(S, np.column_stack([S, zero]), zero + 10.0, zero, HALF, HALF, zero, zero, ks)
+
+
+# -- which roads -------------------------------------------------------------------------------------------------------
+
+def test_a_kerbed_street_is_lit_and_a_country_road_is_dark():
+    assert planned().lit.all()
+    assert planned(kerb=weights(0.0, 0.0)) is None
+
+
+@pytest.mark.parametrize("value", ["no", "disused", "No"])
+def test_a_way_tagged_unlit_is_dark_even_with_kerbs(value):
+    assert planned({**RESIDENTIAL, "lit": value}) is None
+
+
+@pytest.mark.parametrize("value", ["yes", "24/7", "automatic", "limited"])
+def test_a_way_tagged_lit_is_lit_without_kerbs_on_the_verge(value):
+    bare = weights(0.0, 0.0)
+    p = planned({"highway": "trunk", "lit": value}, kerb=bare)
+    assert p.free["L"].all() and p.free["R"].all()
+    lights, _ = sl.place(p, road(bare))
+    assert {abs(q.n) for q in lights} == {4.0 + sl.VERGE_OFFSET_M}
+
+
+def test_a_street_kerbed_on_one_side_has_its_lights_there():
+    p = planned({"highway": "secondary"}, kerb=weights(0.0, 1.0))
+    lights, missed = sl.place(p, road(weights(0.0, 1.0)))
+    assert lights and not missed and {q.side for q in lights} == {"R"}
+
+
+# -- the rule ----------------------------------------------------------------------------------------------------------
+
+def test_local_streets_have_low_lights_on_one_side_and_main_roads_tall_ones_on_alternate_sides():
+    local, _ = sl.place(planned(), road())
+    assert {q.kind for q in local} == {sl.LOCAL} and {q.side for q in local} == {"L"}
+    assert [q.i for q in local] == list(range(25, 401, 50))
+    main, _ = sl.place(planned({"highway": "secondary"}), road())
+    assert {q.kind for q in main} == {sl.MAIN}
+    assert [q.i for q in main] == list(range(20, 401, 40))
+    assert "".join(q.side for q in main) == "LRLRLRLRLR"
+    assert planned(half=np.full(N, 6.5)).main.all()  # a wide street is lit as a main road
+
+
+def test_a_column_stands_behind_the_kerb_face_on_the_footpath():
+    (first, *_), _ = sl.place(planned(), road())
+    assert first.n == pytest.approx(4.0 + kerbs.CHANNEL_M + kerbs.POST_BEHIND_M)
+    assert first.h == pytest.approx(10.0 + kerbs.RAMP_RISE_M + kerbs.PATH_FALL * (
+        kerbs.CHANNEL_M + kerbs.POST_BEHIND_M - kerbs.KC_WIDTH_M))
+    assert first.inward[1] == pytest.approx(-1.0)
+
+
+def test_a_column_due_in_a_mouth_moves_clear_of_it_with_a_margin():
+    mouth = {side: np.zeros(N, bool) for side in "LR"}
+    mouth["L"][20:31] = True
+    (first, *_), _ = sl.place(planned(blocked=mouth), road())
+    assert first.side == "L" and first.i in (18, 32) and abs(first.shift_m) == 7.0
+
+
+def test_a_long_mouth_puts_it_on_the_other_side_and_both_sides_leave_it_out():
+    mouth = {side: np.zeros(N, bool) for side in "LR"}
+    mouth["L"][5:50] = True
+    (first, *_), missed = sl.place(planned(blocked=mouth), road())
+    assert (first.side, first.i, missed) == ("R", 25, 0)
+    mouth["R"][5:50] = True
+    (first, *_), missed = sl.place(planned(blocked=mouth), road())
+    assert (first.i, missed) == (75, 1)
+
+
+def test_guard_rails_keep_columns_off_a_verge_but_not_off_a_footpath():
+    rails = {side: np.ones(N, bool) for side in "LR"}
+    assert planned(rails=rails).free["L"].all()
+    p = planned({"highway": "trunk", "lit": "yes"}, kerb=weights(0.0, 0.0), rails=rails)
+    assert p.lit.all() and not p.free["L"].any()
+
+
+def test_columns_keep_clear_of_posts_trees_spawns_and_bridges_over_the_road():
+    y = 4.0 + kerbs.CHANNEL_M + kerbs.POST_BEHIND_M
+    at = np.array([[25.0, y]])
+    for what, gap in (("standing", sl.CLEAR_M), ("trunks", sl.TREE_CLEAR_M), ("spawns", sl.SPAWN_CLEAR_M)):
+        (first, *_), _ = sl.place(planned(), road(), **{what: at})
+        assert gap <= abs(first.e - 25.0) <= gap + 1.0, what
+    (first, *_), _ = sl.place(planned(), road(), under=lambda e, n: 20.0 < e < 30.0 and n < y - 1.0)
+    assert first.i in (20, 30)  # the lantern over the road counts, not the column alone
+
+
+# -- meshes ------------------------------------------------------------------------------------------------------------
+
+def built(tags):
+    lights, missed = sl.place(planned(tags), road())
+    return lights, sl.build(lights, missed, FRAME)
+
+
+@pytest.mark.parametrize("tags,kind", [(RESIDENTIAL, sl.LOCAL), ({"highway": "primary"}, sl.MAIN)])
+def test_each_light_is_one_lens_cluster_over_the_road_and_its_column_is_solid(tags, kind):
+    lights, out = built(tags)
+    for m in out.meshes:
+        m.validate()
+    (lens,) = [m for m in out.meshes if m.material == sl.LENS[kind.key]]
+    pts = lens.positions.astype(float).reshape(len(lights), -1, 3)
+    assert np.linalg.norm(pts - pts[:, :1], axis=2).max() < sl.CLUSTER_M  # CSP makes one light of each
+    offset = np.abs(pts[:, :, 2].mean(axis=1))
+    column = 4.0 + kerbs.CHANNEL_M + kerbs.POST_BEHIND_M
+    assert np.allclose(offset, column - kind.arm_m - kind.lantern[0] / 2, atol=1e-3) and (offset < 4.0).all()
+    assert pts[:, :, 1].min() > 10.0 + validate.OVERHEAD_CLEARANCE_M
+    (wall,) = [m for m in out.meshes if not m.renderable]
+    assert wall.name.startswith("1WALL_STREETLIGHT_")
+    assert len(wall.positions) == 20 * len(lights)
+    assert np.abs(wall.positions[:, 2]).min() > 4.0 + kerbs.KC_WIDTH_M  # behind the kerb's hidden ramp
+    assert out.stats["lights"] == len(lights) == len(out.records(S))
+
+
+def test_the_validator_knows_the_columns_as_scenery_colliders():
+    for group in (validate.SCENERY_COLLIDERS, [(w, p[0]) for w, p, _ in validate.JUNCTION_CLEAR]):
+        assert any(prefix == "1WALL_STREETLIGHT_" for _, prefix in group)
+    assert "1WALL_STREETLIGHT_" in validate.KERB_COLLIDERS
+
+
+# -- CSP ---------------------------------------------------------------------------------------------------------------
+
+def config(**kw):
+    text = package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="0", **kw)
+    return text, validate.ini_sections(text)
+
+
+@pytest.mark.parametrize("more", [{}, {"retro_materials": {"a": (2.0, 0.6), "b": (2.0, 0.6)}, "tunnel_lights": True}])
+def test_lights_are_on_at_night_only_without_shadows_and_the_lenses_glow(more):
+    text, sections = config(street_lights=[sl.MAIN, sl.LOCAL], **more)
+    series = [v for n, v in sections if n.startswith("LIGHT_SERIES_") and v["MATERIALS"].startswith("street_light")]
+    assert [v["MATERIALS"] for v in series] == ["street_light_main", "street_light_local"]
+    assert all(v["CONDITION"] == "NIGHT_SMOOTH" and v["SHADOWS"] == "0" for v in series)
+    (glow,) = [v for n, v in sections if n.startswith("MATERIAL_ADJUSTMENT_") and "street_light_main" in v["MATERIALS"]]
+    assert glow["CONDITION"] == "NIGHT_SMOOTH" and glow["VALUE_0_OFF"] == "0, 0, 0"
+    assert text.count("INCLUDE: common/conditions.ini") == 1
+    names = [n for n, _ in sections if n.startswith("MATERIAL_ADJUSTMENT_")]
+    assert len(set(names)) == len(names)
+
+
+def test_a_road_without_street_lights_has_no_series():
+    text, _ = config()
+    assert "LIGHT_SERIES" not in text and "conditions.ini" not in text
+
+
+# -- the track stage ---------------------------------------------------------------------------------------------------
+
+def test_the_track_stage_places_them_clear_of_trees_and_signs_and_writes_where(tmp_path):
+    work = WorkDir(tmp_path)
+    y = 4.0 + kerbs.CHANNEL_M + kerbs.POST_BEHIND_M
+    np.savez(work.stage(mesh_stage.STAGE) / mesh_stage.STREET_LIGHTS, **planned().arrays())
+    fx = work.stage(scenery_stage.STAGE) / "treefx"
+    fx.mkdir()
+    np.savez(fx / "placement.npz", pos=FRAME.to_ac(np.array([25.0]), np.array([y]), np.array([10.0])))
+    r = road()
+    c = {"s": S, "xy": r.xy, "z": r.z, "heading": r.heading}
+    sec = {"half_left": HALF, "half_right": HALF, "slope_left": np.zeros(N), "slope_right": np.zeros(N)}
+    sign = FRAME.to_ac(np.array([75.0, 75.1, 75.0]), np.full(3, y), np.array([10.0, 10.0, 12.0])).astype(np.float32)
+    post = Mesh("SIGN_0", "sign", sign, np.tile(np.float32([0, 0, 1]), (3, 1)), np.zeros((3, 2), np.float32),
+                np.array([[0, 1, 2]]))
+    zero = np.zeros(N)
+    model = RoadModel.from_arrays(S, r.xy, r.z, zero, zero, zero, HALF, HALF, zero, zero, False)
+    out = tmp_path / track_stage.STAGE
+    out.mkdir(exist_ok=True)
+    scene = track_stage._street_lights(work, c, sec, r.kerbs, [Scene(FRAME, [post])], {}, [model], out)
+    doc = json.loads((out / track_stage.STREET_LIGHTS).read_text())
+    assert [d["station_m"] for d in doc["drawn"]][2:] == [125.0, 175.0, 225.0, 275.0, 325.0, 375.0]
+    assert abs(doc["drawn"][0]["e"] - 25.0) >= sl.TREE_CLEAR_M and abs(doc["drawn"][1]["e"] - 75.0) >= sl.CLEAR_M
+    assert set(scene.materials) >= {"street_light", "street_light_local"}
+    assert (out / "street_light.png").exists()
+    (work.root / mesh_stage.STAGE / mesh_stage.STREET_LIGHTS).unlink()
+    assert track_stage._street_lights(work, c, sec, r.kerbs, [Scene(FRAME, [post])], {}, [model], out) is None
+    assert not (out / track_stage.STREET_LIGHTS).exists()  # a stale one from an earlier run goes
