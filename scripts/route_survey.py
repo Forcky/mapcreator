@@ -89,8 +89,9 @@ MAIN = {"motorway", "trunk", "primary", "secondary", "tertiary"}
 MINOR = {"unclassified", "residential"}
 CLASSES = {"motorway": {"motorway", "trunk", "primary"}, "city": MAIN | MINOR, "suburb": MAIN | MINOR,
            "town": MAIN | MINOR, "forestry": MAIN | MINOR | {"track"}}
-STYLES = (("one_road", 0.5), ("a_to_b", 0.3), ("points", 0.2))
+STYLES = (("one_road", 0.45), ("a_to_b", 0.25), ("points", 0.2), ("loop", 0.1))
 MIN_APART_M, MAX_APART_M = 400.0, 25_000.0
+LOOP_CLOSE_M = 80.0  # a loop's finish is this near its start
 CLICK_M = 6.0  # how far a click lands from the road's line, one standard deviation
 SHAPE_SPACING_M = 1000.0  # app.js SHAPE_SPACING_M
 MAX_WAYPOINTS = 25
@@ -108,7 +109,7 @@ def _click(rng: random.Random, p) -> list[float]:
     return [round(p[0] + dx, 6), round(p[1] + dy, 6)]
 
 
-def sample_area(area, data: dict, count: int, rng: random.Random) -> list[dict]:
+def sample_area(area, data: dict, count: int, rng: random.Random, only: str | None = None) -> list[dict]:
     """`count` routes in one area, from its roads (Overpass-style JSON)."""
     name, state, setting, w, s, e, n = area
     nodes = {x["id"]: (x["lon"], x["lat"]) for x in data["elements"] if x["type"] == "node"}
@@ -129,7 +130,7 @@ def sample_area(area, data: dict, count: int, rng: random.Random) -> list[dict]:
     tries = 0
     while ways and len(out) < count and tries < count * 200:
         tries += 1
-        style = rng.choices([k for k, _ in STYLES], [v for _, v in STYLES])[0]
+        style = only or rng.choices([k for k, _ in STYLES], [v for _, v in STYLES])[0]
         if style == "one_road":
             if not names:
                 continue
@@ -137,10 +138,18 @@ def sample_area(area, data: dict, count: int, rng: random.Random) -> list[dict]:
             points = [rng.choice(pts), rng.choice(pts)]
         else:
             points = [rng.choice(rng.choice(ways)) for _ in range(2 if style == "a_to_b" else rng.randint(3, 5))]
+            if style == "loop":  # round their middle, then back to a point on the start's road or one near it
+                mid = [sum(p[k] for p in points) / len(points) for k in (0, 1)]
+                points.sort(key=lambda p: math.atan2(p[1] - mid[1], p[0] - mid[0]))
+                near = [p for way in ways for p in way if 0 < metres(p, points[0]) < LOOP_CLOSE_M]
+                if not near:
+                    continue
+                points.append(rng.choice(near))
             if style == "points":  # in the order a person would click them: outwards from the first
                 points = points[:1] + sorted(points[1:], key=lambda p: metres(points[0], p))
         legs = [metres(a, b) for a, b in zip(points, points[1:])]
-        if min(legs) < MIN_APART_M / len(legs) or not MIN_APART_M <= sum(legs) <= MAX_APART_M:
+        shortest = min(legs[:-1] if style == "loop" else legs)  # a loop's last point is beside its first on purpose
+        if shortest < MIN_APART_M / len(legs) or not MIN_APART_M <= sum(legs) <= MAX_APART_M:
             continue
         out.append({"id": f"{name.lower().replace(' ', '_')[:20]}_{len(out):02d}".replace("'", ""), "area": name,
                     "state": state, "setting": setting, "style": style, "points": [_click(rng, p) for p in points]})
@@ -317,6 +326,7 @@ def main() -> None:
     p.add_argument("out", type=Path)
     p.add_argument("--per-area", type=int, default=6)
     p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--style", choices=[k for k, _ in STYLES], help="only routes of this style")
     p = sub.add_parser("run")
     p.add_argument("sample", type=Path)
     p.add_argument("results", type=Path)
@@ -348,7 +358,7 @@ def main() -> None:
                 if area[2] == "forestry":
                     data = {"elements": data["elements"] + index.tracks(source, area[3:])[0]["elements"]}
                 # Its own seed, so adding an area leaves the others' routes as they were.
-                rows = sample_area(area, data, args.per_area, random.Random(f"{args.seed}:{area[0]}"))
+                rows = sample_area(area, data, args.per_area, random.Random(f"{args.seed}:{area[0]}"), args.style)
                 f.writelines(json.dumps(r) + "\n" for r in rows)
                 print(f"{area[0]}: {len(rows)}")
     elif args.cmd == "run":
