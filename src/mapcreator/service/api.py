@@ -41,7 +41,8 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mapcreator import __version__, buildinfo
-from mapcreator.job import MAX_SNAP_M, MAX_WAYPOINTS, Job, Waypoint, public_track_id, straight_line_m
+from mapcreator.job import (MAX_SNAP_M, MAX_WAYPOINTS, Job, Waypoint, check_circuit, public_track_id,
+                            straight_line_m)
 from mapcreator.pipeline import STAGE_NAMES
 from mapcreator.regions import REGIONS
 from mapcreator.service import refusals
@@ -86,6 +87,13 @@ class PreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     waypoints: list[Waypoint] = Field(min_length=2, max_length=MAX_WAYPOINTS)
+    circuit: bool = False  # the points go round a loop, the last the first again (`Job.circuit`)
+
+    @model_validator(mode="after")
+    def _circuit_closes(self) -> PreviewRequest:
+        if self.circuit:
+            check_circuit(self.waypoints)
+        return self
 
 
 class WorkerLease(BaseModel):
@@ -214,26 +222,26 @@ class ShownRoutes:
         self._lock = threading.Lock()
 
     @staticmethod
-    def _key(points: Sequence[Waypoint]) -> tuple:
-        return tuple((round(p.lon, 6), round(p.lat, 6)) for p in (points[0], points[-1]))
+    def _key(points: Sequence[Waypoint], circuit: bool) -> tuple:
+        return circuit, *((round(p.lon, 6), round(p.lat, 6)) for p in (points[0], points[-1]))
 
-    def add(self, asked: Sequence[Waypoint], preview: RoutePreview) -> None:
+    def add(self, asked: Sequence[Waypoint], preview: RoutePreview, *, circuit: bool = False) -> None:
         if "too_short" in preview or "turns_back" in preview:
             return
         points = [Waypoint(**w) for w in preview["waypoints"]] if "waypoints" in preview else list(asked)
         now = self._clock()
         with self._lock:
-            self._shown.pop(self._key(points), None)
-            self._shown[self._key(points)] = (now, points, preview)
+            self._shown.pop(self._key(points, circuit), None)
+            self._shown[self._key(points, circuit)] = (now, points, preview)
             for key in [k for k, (t, _, _) in self._shown.items() if now - t > self.KEEP_S]:
                 del self._shown[key]
             while len(self._shown) > self.MAX_ROUTES:
                 del self._shown[next(iter(self._shown))]
 
-    def find(self, waypoints: Sequence[Waypoint]) -> RoutePreview | None:
+    def find(self, waypoints: Sequence[Waypoint], *, circuit: bool = False) -> RoutePreview | None:
         """The preview a job's points were taken from: the same ends, and the rest its own points or on its line."""
         with self._lock:
-            found = self._shown.get(self._key(waypoints))
+            found = self._shown.get(self._key(waypoints, circuit))
         if found is None or self._clock() - found[0] > self.KEEP_S:
             return None
         _, points, preview = found
@@ -659,13 +667,16 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             "turnstile_site_key": settings.turnstile_site_key if turnstile is not None else None,
         }
 
+    def preview_of(waypoints: list[Waypoint], circuit: bool) -> RoutePreview:
+        return router.preview(waypoints, circuit=True) if circuit else router.preview(waypoints)
+
     def guided(job: Job) -> Job:
         """`job` with the preview's path to follow (`routing.guide`), refusing as the page does a route no build
         accepts. The job takes the points as the preview eased them, if it did, and starts and finishes where the path
         does (`routing.line_ends`). Without an answer from the router, no guide: the build routes through the points
         alone, as it always has."""
         try:
-            preview = shown.find(job.waypoints) or router.preview(job.waypoints)
+            preview = shown.find(job.waypoints, circuit=job.circuit) or preview_of(job.waypoints, job.circuit)
         except (RoutingError, OutOfArea) as e:
             log.info("job not guided: the router gave no route (%s)", type(e).__name__)
             return job
@@ -778,8 +789,8 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             raise HTTPException(422, f"The points are too far apart for a road of at most {max_length_km:g} km. "
                                      "Move them closer together.")
         try:
-            preview = router.preview(body.waypoints)
-            shown.add(body.waypoints, preview)
+            preview = preview_of(body.waypoints, body.circuit)
+            shown.add(body.waypoints, preview, circuit=body.circuit)
             return preview
         except OutOfArea as e:
             raise HTTPException(422, str(e)) from None
