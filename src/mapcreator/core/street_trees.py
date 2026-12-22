@@ -24,6 +24,11 @@ into the footpath unless past its back edge (by PAST_BACK_M). A taller tree stan
 (`min_behind`), so its trunk's collider (`core.scenery.trunk_colliders`) never reaches the kerb's hidden ramp: a
 trunk is drawn up to TRUNK_PER_M wide for each metre of height. A council tree further than MAX_MOVE_M from such a
 place is left out, as is one outside the reserve (`ON_ROAD_M` inside the face to the zone's outer edge).
+Where neither the kerb nor the footpath's back edge was measured (`assumed`: the rule's kerb and a standard-width path,
+as in Sydney, with no kerb lines or land parcels to read), a tree 2 m behind our kerb face says that the kerb is
+misplaced, not that the tree stands on grass behind the footpath. There every tree in the reserve goes into the band at
+the kerb, however far that is within it, and none past the back edge (on two Sydney roads 104 of 223 stood on grass
+otherwise, 23 Dec 2026).
 
 **Its kind and size** (the scenery stage): a species from the layer if it ever names one (`core.species.
 street_family`), else `species.STREET`; its height from the layer, else from the canopy-model crown it replaces
@@ -151,12 +156,15 @@ class Placed:
     left_out: dict = field(default_factory=dict)
 
 
-def place(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: dict) -> Placed:
-    """Each council tree beside a covered kerb, in its reserve, where it may stand (module notes). Points elsewhere
-    (another street, beyond the reserve, past the route's ends) aren't counted as left out: they aren't this road's."""
+def place(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: dict,
+          assumed: dict | None = None) -> Placed:
+    """Each council tree beside a covered kerb, in its reserve, where it may stand (module notes). `assumed`: per side,
+    the stations whose kerb and footpath are both the rule's. Points elsewhere (another street, beyond the reserve,
+    past the route's ends) aren't counted as left out: they aren't this road's. One further inside the kerb face than
+    ON_ROAD_M is, as `on_the_road` (a tree in a build-out or a median, or a road narrower than drawn)."""
     points, height = np.asarray(points, float).reshape(-1, 2), np.asarray(height, float)
     xy, heading = np.asarray(xy, float), np.asarray(heading, float)
-    out = Placed(left_out={"too_far_to_move": 0})
+    out = Placed(left_out={"too_far_to_move": 0, "on_the_road": 0})
     if not len(points) or len(xy) < 2:
         return out
     _, i = cKDTree(xy).query(points)
@@ -180,7 +188,8 @@ def place(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: d
     back = np.where(left, geo["L"][1], geo["R"][1])
     outer = np.where(left, geo["L"][2], geo["R"][2])
     cover = np.where(left, sides["L"][i], sides["R"][i])
-    mine = cover & (np.abs(along) <= ALONG_M) & (off >= face - ON_ROAD_M) & (off <= outer)
+    beside = cover & (np.abs(along) <= ALONG_M) & (off <= outer)
+    mine = beside & (off >= face - ON_ROAD_M)
     behind = off - face
     path = back - face
     top = kc.TREE_INTO_PATH_M - EDGE_M
@@ -188,8 +197,10 @@ def place(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: d
     in_band = np.clip(behind, lo, top)
     past = np.maximum(behind, path + PAST_BACK_M)
     target = np.where(np.abs(in_band - behind) <= np.abs(past - behind), in_band, past)
+    rule = np.zeros(len(points), bool) if assumed is None else np.where(left, assumed["L"][i], assumed["R"][i])
+    target = np.where(rule, in_band, target)
     moved = np.abs(target - behind)
-    far = mine & (moved > MAX_MOVE_M)
+    far = mine & ~rule & (moved > MAX_MOVE_M)
     keep = mine & ~far
     sign = np.where(left, 1.0, -1.0)
     new = xy[i] + t * along[:, None] + nrm * (sign * (face + target))[:, None]
@@ -197,6 +208,7 @@ def place(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: d
     out.index, out.xy, out.behind_m, out.moved_m = k, new[k], target[k], moved[k]
     out.side = np.where(left[k], "L", "R")
     out.left_out["too_far_to_move"] = int(far.sum())
+    out.left_out["on_the_road"] = int((beside & ~mine).sum())
     return out
 
 

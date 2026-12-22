@@ -113,9 +113,26 @@ def test_a_tree_stands_where_it_is_or_moves_square_to_the_road_into_its_band():
     assert got.behind_m == pytest.approx([0.9, 0.8 + e, 1.0 - e, path + 0.7, 0.8 + e, 0.9], abs=0.02)
     assert got.xy[:, 0] == pytest.approx(pts[got.index, 0], abs=1e-6)  # moved square to the road only
     assert got.xy[-1, 1] == pytest.approx(-(FACE + 0.9), abs=0.02)
-    assert got.left_out == {"too_far_to_move": 1}
+    assert got.left_out == {"too_far_to_move": 1, "on_the_road": 1}
     trees, _ = kerbs.clear_zones(xy, heading, p.half["L"], p.half["R"], kb, 4.0, 2.0)
     assert not shapely.contains_xy(trees, got.xy[:, 0], got.xy[:, 1]).any()  # every one outside the #45 clear zones
+
+
+def test_beside_a_rule_s_kerb_and_a_standard_footpath_every_tree_stands_at_the_kerb():
+    p, s, xy, heading, kb = kerbed_road()
+    kb.path["L"][:] = kerbs.PATH_DEFAULT_M
+    sides = {side: kb.k[side] > 0.5 for side in "LR"}
+    pts = np.array([[500, FACE + 1.4], [510, FACE + 2.0], [520, FACE + 2.9], [530, FACE - 0.9], [540, FACE - 1.5],
+                    [550, FACE + 3.5]])
+    h = np.full(len(pts), 8.0)
+    halves = p.half["L"], p.half["R"]
+    before = st.place(pts, h, xy, heading, *halves, kb, sides)
+    assert (before.behind_m > kerbs.PATH_DEFAULT_M).sum() == 3  # on the grass behind the footpath
+    got = st.place(pts, h, xy, heading, *halves, kb, sides, sides)
+    assert got.index.tolist() == [0, 1, 2, 3] and (got.behind_m <= kerbs.TREE_INTO_PATH_M).all()
+    assert got.left_out == {"too_far_to_move": 0, "on_the_road": 1}
+    trees, _ = kerbs.clear_zones(xy, heading, *halves, kb, 4.0, 2.0)
+    assert not shapely.contains_xy(trees, got.xy[:, 0], got.xy[:, 1]).any()
 
 
 def test_a_tall_tree_stands_far_enough_back_that_its_trunk_clears_the_kerb_s_ramp():
@@ -398,6 +415,11 @@ def test_melbourne_s_trees_replace_the_generic_ones_beside_the_rule_s_kerbs():
     assert fam[2:].tolist() == [species.BROADLEAF, species.BROADLEAF]
     assert summary["height_from"] == {"layer": 0, "canopy model": 0, "species default": 2}
     assert [a.holder for a in attributions] == ["© City of Melbourne"]
+    # Without a parcel to measure the footpath by, tree 1 stands at the kerb however wide the reserve is.
+    data.xy[0, 1] = y0 + FACE + 2.8
+    got, *_ = scenery_stage._street_trees(_Melbourne(), config.load(), generic, c, sec, kb, clear, [], False, [], rng,
+                                          standard_paths=True)
+    assert got.xy[2, 1] - y0 - FACE <= kerbs.TREE_INTO_PATH_M
 
 
 def test_the_regions_read_their_own_council_s_trees():
