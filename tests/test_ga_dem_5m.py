@@ -4,10 +4,18 @@ import numpy as np
 import pytest
 from pyproj import Transformer
 
+from mapcreator.providers import tiled
 from mapcreator.providers.ga import dem_5m
 from mapcreator.providers.ga.dem_5m import Ga5mDem, NationalElevation
 
 EPSG = 28355
+
+
+@pytest.fixture(autouse=True)
+def no_waiting(monkeypatch):
+    monkeypatch.setattr(tiled, "RETRY_WAIT_S", 0.0)
+
+
 TO_LL = Transformer.from_crs(EPSG, dem_5m.CRS, always_xy=True)
 TO_XY = Transformer.from_crs(dem_5m.CRS, EPSG, always_xy=True)
 
@@ -181,3 +189,53 @@ def test_adding_a_source_makes_a_road_decide_again(tmp_path):
                                     state_1m(tmp_path, metric_service())])
     more.load_corridor(xy, 300.0)
     assert more.chosen.name == "state_1m"  # ...but not for a list with a new source in it
+
+
+# -- services that fail, and awkward roads (21 Dec 2026, in production) -----------------
+
+def test_a_tile_the_service_refuses_once_is_asked_for_again(tmp_path):
+    good, asked = fake_service(), []
+
+    def flaky(bbox, size):
+        asked.append(bbox)
+        if len(asked) == 1:
+            raise OSError("400")
+        return good(bbox, size)
+
+    dem = Ga5mDem(tmp_path, EPSG, fetch=flaky)
+    xy = road(147.015, -42.815, 147.035, -42.805)
+    assert dem.load_corridor(xy, 300.0) == len(asked) - 1
+    assert np.isfinite(dem.sample(xy[:, 0], xy[:, 1])).all()
+
+
+def test_a_corridor_in_several_parts_loads_every_part(tmp_path, monkeypatch):
+    import shapely
+
+    a, b = road(147.015, -42.815, 147.017, -42.815), road(147.075, -42.815, 147.077, -42.815)
+
+    class Line:
+        def __init__(self, xy):
+            pass
+
+        def buffer(self, r, **kw):
+            return shapely.MultiPolygon([shapely.LineString(a).buffer(r), shapely.LineString(b).buffer(r)])
+
+    monkeypatch.setattr(tiled, "LineString", Line)
+    dem = Ga5mDem(tmp_path, EPSG, fetch=fake_service())
+    dem.load_corridor(a, 100.0)
+    for part in (a, b):
+        assert np.isfinite(dem.sample(part[:, 0], part[:, 1])).all()
+
+
+def test_the_previews_wider_ground_never_costs_a_track_its_build(tmp_path):
+    from mapcreator.pipeline import profile_stage, track_stage
+
+    xy = road(147.015, -42.815, 147.035, -42.805)
+    national(tmp_path, fake_service()).load_corridor(xy, profile_stage.CORRIDOR_M)
+
+    def down(*a):
+        raise OSError("400")
+
+    dem = national(tmp_path, down)
+    track_stage._load_preview_ground(dem, xy)
+    assert dem.use_fine and np.isfinite(dem.sample(xy[:, 0], xy[:, 1])).all()

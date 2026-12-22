@@ -614,18 +614,20 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             "turnstile_site_key": settings.turnstile_site_key if turnstile is not None else None,
         }
 
-    def guide_for(job: Job) -> list | None:
-        """The preview's path for `job` (`routing.guide`), refusing as the page does a route no build accepts. Without
-        an answer from the router, none: the build routes through the points alone, as it always has."""
+    def guided(job: Job) -> Job:
+        """`job` with the preview's path to follow (`routing.guide`), refusing as the page does a route no build
+        accepts. The path runs through the points as the preview eased them, if it did, so the job takes those. Without
+        an answer from the router, no guide: the build routes through the points alone, as it always has."""
         try:
             preview = router.preview(job.waypoints)
         except (RoutingError, OutOfArea) as e:
             log.info("job not guided: the router gave no route (%s)", type(e).__name__)
-            return None
+            return job
         for kind in ("too_short", "turns_back"):
             if kind in preview:
                 raise HTTPException(422, preview[kind]["message"])
-        return routing_guide(preview, job.waypoints)
+        points = [Waypoint(**w) for w in preview["waypoints"]] if "waypoints" in preview else job.waypoints
+        return job.model_copy(update={"waypoints": points, "guide": routing_guide(preview, points)})
 
     @app.post("/api/jobs", status_code=201)
     def submit_job(body: JobRequest, request: Request, response: Response) -> dict:
@@ -640,7 +642,9 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             raise HTTPException(422, str(e)) from None
 
         # The road the preview showed, for the build to follow (`routing.guide`); only ever ours, never the page's.
-        job = body.job.model_copy(update={"guide": guide_for(body.job) if settings.route_guide else None})
+        job = body.job.model_copy(update={"guide": None})
+        if settings.route_guide:
+            job = guided(job)
         # One transaction: the same road with the same options is the same track (hand back the existing
         # job), then the queue cap, then the per-client daily limit.
         job = job.model_copy(update={"track_id": public_track_id(job.track_id, route_hash(job))})
