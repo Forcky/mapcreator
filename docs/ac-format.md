@@ -1227,7 +1227,7 @@ The objects that close a side road off the stage, after Motorsport Australia's s
   - **One setting:** `closures.SOLID` (or `closure`'s `solid`) names the solid props by kind (`boards`, `bales`, `signs`) and element (`obstacle`, `warning`, `sign`); a prop is solid when both are named, naming none of either meaning all. Today it's `("bales",)`. Made solid, a board's or sign's collider runs from its trestles' front feet to their back feet.
   - Colliders are `1WALL_CLOSURE_*`: invisible, solid by the name, four sides and a top per box, wound outwards.
 - **Sizes and colours** (the code marks the guesses):
-  - Tape: 75 mm, red diagonal stripes on white (MA's Tape A), tied 1.0 m up on star pickets 0.3 m beyond the width and sagging up to 0.15 m, with an A4 warning tag.
+  - Tape: 75 mm, red diagonal stripes on white (MA's Tape A), in two strands tied 1.35 m and 0.75 m up on star pickets 0.3 m beyond the width (1.4 m out of the ground) and sagging up to 0.15 m, with an A4 warning tag. Seen by a driver, the strands pass above and below the sign behind. Loose ends of tape 0.4 m long hang from both every 0.9 m or less, turned 35-75 degrees out of the line, none in front of the sign. The stripes are 0.2 m each. Until Dec 2026 it was one strand 1.0 m up with 75 mm stripes, faint from 50 m on Blackfish Road: the line across a side road runs along the main road, so a driver sees it nearly end on, 6 m of tape under a metre wide, its stripes blurred to pale pink. The tails keep their width from there. MA gives the tape's width and colours, and says it must be visible to crews, but gives no height, number of strands or stripe length, so those and the tails are guesses. In the atlas the stripes run 8 rows past the tape's own 16 either side, so far mips don't mix in the band beside it.
   - Barrier boards: up to 2.5 m long, cut equal to fill the width; 0.2 m deep, centred 1.0 m up; yellow and black stripes at 45 degrees on both faces, 0.1 m wide, mirrored either side of the middle and falling towards it. AS 1742.3's rule for the direction is paywalled; the US MUTCD (2009, section 6F.68) asks for stripes falling towards the middle "where no turns are intended" (`STRIPES_FALL_TO_MIDDLE`).
   - Trestles: yellow (the NSW roads authority's G10 specification), open A-frames: on each side of the board two slim legs (tubes about 40 mm across, 0.48 m apart at the feet and 0.34 m under the board) and a crossbar about 0.3 m up, the feet 0.3 m either side of the board. Along a row the legs stand at most about 1.4 m apart. The first version's solid 0.45 m leg panels read as blocks in game.
   - ROAD CLOSED: AS 1742.3's T2-4, 1800 x 300 mm, black on white, double-sided so it reads from the stage.
@@ -1251,12 +1251,12 @@ The objects that close a side road off the stage, after Motorsport Australia's s
 
   | Closure, 8 m wide (14 m) | Vertices | Triangles | Collider vertices |
   |---|---|---|---|
-  | major | 536 (848) | 440 (740) | 0 |
-  | minor, boards | 588 (756) | 502 (658) | 0 |
-  | minor, bales | 324 (364) | 226 (246) | 80 (120) |
-  | limited | 168 | 134 | 0 |
+  | major | 888 (1400) | 644 (1044) | 0 |
+  | minor, boards | 940 (1308) | 706 (962) | 0 |
+  | minor, bales | 676 (916) | 430 (550) | 80 (120) |
+  | limited | 340 (444) | 234 (286) | 0 |
 
-  Per element: the tape 76 vertices, the second tape and its sign 168, a lone sign 92. In game the first version cost no measurable frame rate (164 fps facing a major closure against 160 facing open grass).
+  Per element at 8 m: the tape 248 vertices, the second tape and its sign 340, a lone sign 92. In game the first version cost no measurable frame rate (164 fps facing a major closure against 160 facing open grass).
 - **Names when placed:** visual meshes `CLOSURE_*`, colliders `1WALL_CLOSURE_*` (validation: "Closures on the stubs" below).
 - **To look at them:** `python scripts/closure_preview.py OUT_DIR` renders each case from the mainline (its colliders drawn in red) and writes a small test track, `mapcreator_closures`, to install with the harness; `--solid` builds it with other props solid. Confirmed in game (10 Nov): the bales' and trestles' looks, passing through the boards and stopping at the bales, and no frame-rate cost. **To confirm in game:** the night at 8-12 m and from 25 m.
 
