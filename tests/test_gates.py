@@ -12,7 +12,7 @@ import pytest
 import shapely
 
 from mapcreator import config
-from mapcreator.core import gates
+from mapcreator.core import gates, package
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import route_stage
 from mapcreator.pipeline.workdir import WorkDir
@@ -212,33 +212,73 @@ def test_a_ford_dips_gently_and_the_water_lies_in_its_bottom():
     assert np.abs(d.dvc).max() * (80 / 3.6) ** 2 / 9.81 < 0.34
     assert np.allclose(np.gradient(d.dz, s)[1:-1], d.dgrade[1:-1], atol=2e-3)
     c2 = dict(c, z=z + d.dz)
-    water = gates.water_meshes(d.records, c2, sec, FRAME)
+    water = gates.water_meshes(d.records, c2, sec, FRAME, ground=_ground(c2))
     assert len(water) == 2 and {m.material for m in water} == {gates.WATER_MATERIAL}
-    pos = water[0].positions.astype(float)
-    assert np.allclose(pos[:, 1], GROUND - gates.FORD_DIP_M + gates.WATER_DEPTH_M, atol=1e-4)
-    e, n, _ = FRAME.from_ac(pos)
-    assert 490 < e.min() < 500 < e.max() < 510
-    assert np.abs(n).max() == pytest.approx(HALF + gates.WATER_OUT_M, abs=0.01)
+    level = GROUND - gates.FORD_DIP_M + gates.WATER_DEPTH_M
+    e, n, h = FRAME.from_ac(water[0].positions.astype(float))
+    on_road = np.abs(n) <= HALF
+    assert on_road.any() and np.allclose(h[on_road], level, atol=1e-4) and h.max() <= level + 1e-4
+    road_e = e[on_road & (h > _ground(c2)(e, n))]
+    assert 490 < road_e.min() < 500 < road_e.max() < 510
     # Every triangle faces up, as the lakes' and the road's do, or AC culls it from above (in game, 14 Dec).
     for m in water:
         p = m.positions.astype(float)[m.triangles]
         assert (np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])[:, 1] > 0).all()
+        assert (m.normals[:, 1] > 0).all() and np.allclose(np.linalg.norm(m.normals, axis=1), 1.0, atol=1e-5)
 
 
-def test_the_water_reaches_past_the_road_only_while_the_ground_is_under_it():
-    c, sec = road()
-    s, z = c["s"], c["z"].copy()
-    d = gates.dip(s, z, [(500.0, 500.0)])
-    c2 = dict(c, z=z + d.dz)
-
-    def ground(e, n):  # a bank on the left 1 m past the edge; open water to the right
+def _ground(c, beside=lambda e, n, road: road):
+    """The built ground: the road's height across the road, and `beside` (e, n, the road's height there) off it."""
+    def ground(e, n):
         e, n = np.broadcast_arrays(np.asarray(e, float), np.asarray(n, float))
-        return np.where(n > HALF + 1.0, GROUND + 1.0, GROUND - 1.0)
+        road_z = np.interp(e, c["s"], c["z"])
+        return np.where(np.abs(n) <= HALF + 1e-3, road_z, beside(e, n, road_z))  # a float32 vertex on the edge
+    return ground
 
+
+def _edges_over_ground(m, ground):
+    """How far above the ground the mesh's open edges stand, at each of their ends."""
+    e = np.sort(np.concatenate([m.triangles[:, [0, 1]], m.triangles[:, [1, 2]], m.triangles[:, [2, 0]]]), axis=1)
+    pairs, count = np.unique(e, axis=0, return_counts=True)
+    rim = np.unique(pairs[count == 1])
+    x, y, h = FRAME.from_ac(m.positions.astype(float)[rim])
+    return h - ground(x, y)
+
+
+@pytest.mark.parametrize("beside", [
+    lambda e, n, road: np.full(e.shape, GROUND + 1.0),  # a bank at the road's edge
+    lambda e, n, road: np.where(np.abs(n) > HALF + 5.0, GROUND + 1.0, GROUND - 1.0),  # a bank 5 m out
+    lambda e, n, road: np.full(e.shape, GROUND - 1.0),  # no bank: a metre under the road all round
+    lambda e, n, road: road - 0.45 * (np.abs(n) - HALF),  # a gully falling away on both sides
+    lambda e, n, road: road - 0.3 * n,  # a creek across: a bank on one side, falling away on the other
+])
+def test_the_water_never_ends_in_a_cut_edge_above_the_ground(beside):
+    """In game (21 Dec) the water ended in a straight cut where the bank was more than 3 m out."""
+    c, sec = road()
+    d = gates.dip(c["s"], c["z"], [(500.0, 500.0)])
+    c2 = dict(c, z=c["z"] + d.dz)
+    ground = _ground(c2, beside)
     (w,) = gates.water_meshes(d.records, c2, sec, FRAME, ground=ground)
-    _, n, _ = FRAME.from_ac(w.positions.astype(float))
-    assert n.max() == pytest.approx(HALF + 1.0, abs=0.01) and n.min() == pytest.approx(-HALF - gates.WATER_OUT_M,
-                                                                                      abs=0.01)
+    assert _edges_over_ground(w, ground).max() <= 1e-3
+    _, n, h = FRAME.from_ac(w.positions.astype(float))
+    assert h.max() <= d.records[0]["level"] + 1e-4
+    assert np.abs(n).max() <= HALF + gates.WATER_OUT_M + gates.WATER_GRID_M + 0.01
+
+
+def test_a_hollow_beside_the_ford_that_isnt_joined_to_it_stays_dry():
+    c, sec = road()
+    d = gates.dip(c["s"], c["z"], [(500.0, 500.0)])
+    c2 = dict(c, z=c["z"] + d.dz)
+    ground = _ground(c2, lambda e, n, road: np.where(np.abs(n) > HALF + 3.0, GROUND - 1.0, GROUND + 1.0))
+    (w,) = gates.water_meshes(d.records, c2, sec, FRAME, ground=ground)
+    assert np.abs(FRAME.from_ac(w.positions.astype(float))[1]).max() <= HALF + gates.WATER_GRID_M + 0.01
+
+
+def test_grass_fx_keeps_off_the_fords_water():
+    text = package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="t",
+                                  water_materials=["water", gates.WATER_MATERIAL],
+                                  grass_free_water=[gates.WATER_MATERIAL])
+    assert f"OCCLUDING_MATERIALS=road, {gates.WATER_MATERIAL}\r\n" in text
 
 
 def test_a_ford_the_ground_already_dips_is_left_and_one_on_a_bridge_or_at_an_end_is_skipped():

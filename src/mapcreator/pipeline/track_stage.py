@@ -425,6 +425,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # The lakes' and the fords' water (`core.gates`) take CSP's water shader.
         water_materials=[n for n in ("water", gates_core.WATER_MATERIAL) if n in mat_index],
         water_type=water_type or "LAKE",
+        grass_free_water=[n for n in (gates_core.WATER_MATERIAL,) if n in mat_index],
         tree_list=tree_list[0] if tree_list else None,
         tree_surfaces=[*ground, "grass"] if "grass" in mat_index else ground,
         retro_materials=retro_materials(mat_scenes, mats),
