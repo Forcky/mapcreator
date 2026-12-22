@@ -562,7 +562,7 @@ def _tape(b: _Builder, z: float, width: float, ground: Ground, tag_x: float) -> 
             # A fixed scatter, so every build has the same.
             a = (turn[0] + (turn[1] - turn[0]) * (j * 0.618 + k * 0.37) % 1.0) * (-1 if (j + k) % 2 else 1)
             c, s = math.cos(a), math.sin(a)
-            y1 = float(np.interp(xc, x, hung)) + tie - TAPE_W_M / 2
+            y1 = float(np.interp(xc, x, hung)) + tie  # from the strand's top edge, as if looped over it
             y0 = y1 - TAIL_M
             zc = zt - 0.01 - abs(s) * TAPE_W_M / 2  # clear of the strand, on the mainline's side
             u0 = j * TAPE_PERIOD_M / 4 / tile
