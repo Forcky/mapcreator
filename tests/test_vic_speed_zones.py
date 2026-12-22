@@ -138,13 +138,13 @@ RUNS = [{"tags": {"highway": "secondary", "maxspeed": "70"}}]
 
 def test_victoria_s_regions_read_the_mirror_and_credit_dtp(tmp_path):
     region = australia(55)
-    assert australia(54).speed_limits is not None and australia(56).speed_limits is None
+    assert australia(54).speed_limits is not None and australia(50).speed_limits is None
     path = tmp_path / "vic.sqlite"
     vsz.write_mirror(path, [vsz.Zone(1, "", "", "", 60, 50, shapely.LineString([(145.35, -37.881), (145.35, -37.87)]))],
                      {})
     fwd, back, summary, credit = mesh_stage.speed_limits(region, settings(tmp_path, str(path)), dandenong(), RUNS)
     assert (fwd[50:350] == 60).all() and (back[50:350] == 50).all()
-    assert credit is vsz.ATTRIBUTION and "Transport and Planning" in credit.line()
+    assert credit == [vsz.ATTRIBUTION] and "Transport and Planning" in credit[0].line()
     assert summary["state"] == "ok" and summary["covered_m"] > 350
 
 
@@ -153,13 +153,13 @@ def test_without_the_mirror_victoria_warns_and_elsewhere_stays_quiet(tmp_path, c
 
     caplog.set_level(logging.WARNING)
     fwd, _, summary, credit = mesh_stage.speed_limits(australia(55), settings(tmp_path), dandenong(), RUNS)
-    assert (fwd == 70).all() and summary == {"state": "not_configured"} and credit is None
+    assert (fwd == 70).all() and summary == {"state": "not_configured"} and credit == []
     assert "speed limits configured" in caplog.text
     caplog.clear()
     elsewhere = dandenong()
-    elsewhere["xy"] = elsewhere["xy"] + [0, 400_000]  # about 3.6 degrees north: New South Wales
+    elsewhere["xy"] = elsewhere["xy"] + [0, 1_300_000]  # about 11.7 degrees north: Queensland
     fwd, _, summary, credit = mesh_stage.speed_limits(australia(55), settings(tmp_path), elsewhere, RUNS)
-    assert (fwd == 70).all() and summary["state"] == "ok" and summary["covered_m"] == 0 and credit is None
+    assert (fwd == 70).all() and summary["state"] == "ok" and summary["covered_m"] == 0 and credit == []
     assert not caplog.text
 
 

@@ -29,7 +29,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -100,6 +100,13 @@ class WorkerLease(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     worker_id: str = Field(pattern=r"^[A-Za-z0-9_-]{16,64}$")
+
+
+class ClaimRequest(BaseModel):
+    """What the worker asking for a job can build beyond a road with two ends (`worker.BUILDS`). A worker from before
+    circuits says nothing, and one newer than the web app may name things it doesn't know."""
+
+    builds: list[Annotated[str, Field(max_length=32)]] = Field(default_factory=list, max_length=32)
 
 
 class HeartbeatRequest(WorkerLease):
@@ -664,6 +671,8 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             "regions": [{"key": r.key, "name": r.name, "bbox": list(r.bbox)} for r in REGIONS],
             "max_waypoints": MAX_WAYPOINTS,
             "max_length_km": max_length_km,
+            # Off until a worker that builds them asks for work: the web app can be updated before the worker.
+            "circuits": store.circuits(),
             "turnstile_site_key": settings.turnstile_site_key if turnstile is not None else None,
         }
 
@@ -692,6 +701,8 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
         maybe_prune()
         if body.job.max_length_km > max_length_km:
             raise HTTPException(422, f"Roads are limited to {max_length_km:g} km.")
+        if body.job.circuit and not store.circuits():
+            raise HTTPException(503, "Circuits can't be built right now. Please try again later.")
         if turnstile is not None and not turnstile.verify(body.turnstile_token or ""):
             raise HTTPException(403, "The anti-robot check didn't pass. Reload the page and try again.")
         try:
@@ -802,11 +813,13 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
     # ----- workers (RequestGuard has already checked the token) -----
 
     @app.post(WORKER_PREFIX + "/claim", include_in_schema=False, response_model=None)
-    def worker_claim() -> Response | dict:
+    def worker_claim(body: ClaimRequest | None = None) -> Response | dict:
+        circuits = body is not None and "circuit" in body.builds
         store.worker_seen()
+        store.set_circuits(circuits)
         maybe_prune()
         store.requeue_stale(settings.stale_after_minutes * 60)
-        record = store.claim_next()
+        record = store.claim_next(circuits=circuits)
         if record is None:
             return Response(status_code=204)
         log.info("job %s claimed (attempt %d)", record.id, record.attempts)
