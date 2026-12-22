@@ -94,11 +94,17 @@ def too_short_message(length_m: float) -> str:
             "for its start and finish gates. Move the points further apart.")
 
 
-def turn_back(xy: np.ndarray) -> tuple[int, float] | None:
+# The preview refuses a corner this much short of the build's limit: its line is rounded on the way from the router, and
+# a corner it measured at 149.7 degrees was over 150 in the build (Alpine Crescent into Dalmonte Grove, Dec 2026).
+PREVIEW_MARGIN_DEG = 1.5
+
+
+def turn_back(xy: np.ndarray, margin_deg: float = 0.0) -> tuple[int, float] | None:
     """Where the route first goes back the way it came: the index of the point, and how much road it drives twice
     (metres). Either a segment runs over road already driven (`centreline.retraced`), or a single node turns harder
     than `centreline.REVERSAL_DEG`, as where two points on one stretch of road send it out and back. No route built
-    before this check had either: its sharpest single-node turn was a junction in Richmond, 108 degrees."""
+    before this check had either: its sharpest single-node turn was a junction in Richmond, 108 degrees.
+    `margin_deg`: refuse a single node this much sooner (the preview's, `PREVIEW_MARGIN_DEG`)."""
     xy = np.asarray(xy, dtype=float)
     retraced_m, first = centreline.retraced(xy)
     found = [first] if first is not None and retraced_m > RETRACE_LIMIT_M else []
@@ -107,7 +113,7 @@ def turn_back(xy: np.ndarray) -> tuple[int, float] | None:
     if len(keep) >= 2:
         h = np.arctan2(seg[keep, 1], seg[keep, 0])
         turn = np.degrees(np.abs(np.angle(np.exp(1j * np.diff(h)))))
-        found += [int(i) for i in keep[1:][turn > centreline.REVERSAL_DEG]]  # the node the turn is at
+        found += [int(i) for i in keep[1:][turn > centreline.REVERSAL_DEG - margin_deg]]  # the node the turn is at
     return (min(found), retraced_m) if found else None
 
 

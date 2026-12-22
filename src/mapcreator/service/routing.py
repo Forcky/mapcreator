@@ -191,7 +191,7 @@ def _preview(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np
     if length_m < route_stage.MIN_LENGTH_M:
         out["too_short"] = {"message": route_stage.too_short_message(float(length_m))}
         return out
-    found = route_stage.turn_back(xy)
+    found = route_stage.turn_back(xy, route_stage.PREVIEW_MARGIN_DEG)
     if found is not None:
         back, retraced_m = found
         along_m = float(cumulative(xy)[back])
