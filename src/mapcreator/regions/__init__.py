@@ -87,6 +87,9 @@ class Region:
     # (`attributions`); the region's is credited for one that doesn't.
     vegetation: Callable[..., object] | None = None
     vegetation_attribution: Attribution | None = None
+    # A map that says better than `vegetation` where tree ferns grow (`core.ferns`), by centreline, reach and settings:
+    # Victoria's EVCs. None here, or from the callable (no mirror, or outside its state), leaves it to `vegetation`.
+    understorey: Callable[..., object] | None = None
     # The ground's classes for the grass (`core.grass.GroundMap`), by centreline, reach and settings, with the DEM's
     # sampler as `elevation` (the mainland's alpine rule); the callable may return None (no mirror configured), and
     # None here leaves the terrain one material with CSP's default grass.
@@ -555,6 +558,25 @@ def _mainland_vegetation(epsg: int) -> Callable:
     return vegetation
 
 
+def _vic_understorey(epsg: int) -> Callable:
+    """Tree ferns by Victoria's EVCs (`evc_source`); None without the mirror, or where the corridor has no EVC."""
+
+    def understorey(centre_xy, reach_m: float, settings: Settings):
+        source = getattr(settings, "evc_source", "")
+        if not source or not _may_be_in(centre_xy, epsg, "VICTORIA"):
+            return None
+        from mapcreator.core import ferns
+        from mapcreator.providers.vic import evc
+
+        evcs = evc.Evcs(source, epsg)
+        evcs.load_corridor(centre_xy, reach_m)
+        if not any((b != evc.NO_DATA).any() for b in evcs.blocks.values()):
+            return None
+        return ferns.EvcFerns(evcs, attributions=(evc.ATTRIBUTION,))
+
+    return understorey
+
+
 def _mainland_grass(epsg: int) -> Callable:
     """The ground's classes (`core.landcover.RasterGroundMap`) from NVIS's subgroups (`nvis_source`), ABARES' land use
     (`clum_source`), WorldCover and the DEM's heights (`elevation`, a sampler); None without the NVIS mirror, so the
@@ -765,6 +787,7 @@ def australia(zone: int) -> Region:
                   building_records=_osm_building_records(epsg),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
+                  understorey=_vic_understorey(epsg),
                   grass=_mainland_grass(epsg), height_datum="AHD (approximately; SRTM-derived)",
                   # Brisbane City Council's parking lines (`providers.councils.parking_lines`), in MGA zone 56, and
                   # the City of Melbourne's parking bays (`providers.councils.melbourne_bays`), in zone 55.
