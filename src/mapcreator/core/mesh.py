@@ -300,14 +300,14 @@ ROAD_TEXTURE = {"road": "road_marked", "road_plain": "road_plain", "gravel": "gr
                 "gravel_narrow": "gravel_road_narrow", "dirt": "dirt_road", "dirt_narrow": "dirt_road_narrow"}
 
 
-def share_road_normals(meshes: list[Mesh], within_deg: float = 30.0) -> int:
+def share_road_normals(meshes: list[Mesh], within_deg: float = 30.0, prefixes: tuple[str, ...] = ROAD_PREFIXES) -> int:
     """The road meshes' (`ROAD_PREFIXES`) normals made one where their vertices meet, in place: the mean of each
     vertex's normals at the same point (to the millimetre) across the meshes, where they're within `within_deg` of
     each other (a crease kept). Each mesh's normals come from its own triangles, so where two meet (a side road's
     throat on the road's edge across its mouth, a throat on its stub's ribbon, one chunk of the road on the next)
     their normals differ by a few degrees on a slope, which the sun shows as a line of a different tone. The number
-    of vertices changed."""
-    roads = [m for m in meshes if m.name.startswith(ROAD_PREFIXES) and len(m.positions)]
+    of vertices changed. `prefixes`: the meshes it's done for (`share_ground_normals`)."""
+    roads = [m for m in meshes if m.name.startswith(prefixes) and len(m.positions)]
     if len(roads) < 2:
         return 0
     pos = np.vstack([m.positions for m in roads]).astype(np.float64)
@@ -334,6 +334,17 @@ def share_road_normals(meshes: list[Mesh], within_deg: float = 30.0) -> int:
         if change[a:b].any():
             m.normals = nrm[a:b].astype(np.float32)
     return int(change.sum())
+
+
+GROUND_SHARE_DEG = 100.0  # the ground's normals are shared across all but a sheer edge
+
+
+def share_ground_normals(meshes: list[Mesh]) -> int:
+    """`share_road_normals` for the ground: the verges, the strips behind kerbs and the terrain. Where the flat strip
+    behind a footpath met a steep bank, each mesh kept its own normals up to the line between them, so a low sun drew a
+    hard light and dark edge along it (in game, New Town, Dec 2026). Ground has no such crease: the shading turns over
+    the triangles either side."""
+    return share_road_normals(meshes, GROUND_SHARE_DEG, ("1GRASS",))
 
 
 SHADED_PREFIX = "TN"  # a road chunk under a tunnel's roof (`ribbon_meshes(shade=)`)

@@ -82,7 +82,7 @@ from mapcreator.core import mesh
 from mapcreator.core import profile as pf
 from mapcreator.core import section as sec
 from mapcreator.core import textures
-from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
+from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Material, Mesh
 
 FORMAT_VERSION = 1
 
@@ -137,6 +137,12 @@ MERGE_ID_BASE = 300000  # merges' ids, apart from the ramps' (200000 up)
 OVER_HALF_M = 10.0  # a road carried on keeps this far off the line of a road over the route, whose bridge comes first
 CLEAR_M = 0.5  # between a crossing road's ground and the route's, a stub's, or another crossing road's, as a stub's
 WINDOW_M = 400.0  # crossing roads' meshes are packed by material per this much of the route, as the stubs' are
+FADE_RUN_M = 150.0  # the last metres (`textures.ROAD_FADE_M` at most) of a stretch at least this long fade into the
+# ground: its end is well away from the route's bridge
+FADE_CLEAR_ROWS = 3  # it starts at least this many rows past a ramp's mouth
+FADE_LIFT_M = 0.04  # the fading strip lies this far over the ground
+FADE_MESH = "ROADFADE_"  # its meshes: visual only
+FADE_SUFFIX = "_fade"  # their materials and textures, after the road's own (`textures.road_fade`)
 MATCH_M = 50.0  # a crossing is found on the smoothed centreline within this of where its route distance falls
 CLASS_RANK = {"motorway": 0, "trunk": 1, "primary": 2, "secondary": 3, "tertiary": 4, "unclassified": 5,
               "residential": 6, "living_street": 7, "road": 8}
@@ -1171,6 +1177,7 @@ class Built:
     interior: set = field(default_factory=set)
     merged: list = field(default_factory=list)
     unmerged: dict = field(default_factory=dict)
+    fades: list = field(default_factory=list)  # the far ends that fade into the ground (`_fade`, drawn by `fade_meshes`)
 
 
 def _rays_to(obstacles, xy: np.ndarray, nrm: np.ndarray, start: np.ndarray, length: float) -> np.ndarray:
@@ -1188,6 +1195,62 @@ def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
     m = np.concatenate([[False], np.asarray(mask, bool), [False]]).astype(np.int8)
     d = np.diff(m)
     return list(zip(np.flatnonzero(d == 1).tolist(), np.flatnonzero(d == -1).tolist()))
+
+
+def _fade(ss: np.ndarray, a: int, b: int, style: str, surface: str, last: bool, busy: np.ndarray) -> dict | None:
+    """Where the far end of a road drawn on its rows a to b (exclusive; stations `ss`) starts to fade into the ground:
+    `last` for the end at row b, else the one at row a. The road itself stops there, and `fade_meshes` lays a strip
+    over the ground from there on. `busy`: rows a ramp's mouth takes. None where there's no room for it.
+
+    The strip's texture (`textures.road_fade`) starts on a whole repeat of the road's own, so its centre line's dashes
+    run on in step: `from_s` is that station, just before the row the strip starts at."""
+    tile = sec.tile_m(surface, textures.ROAD_TILE_M, textures.GRAVEL_TILE_M)
+    if ss[b - 1] - ss[a] < FADE_RUN_M:
+        return None
+    if last:
+        start = math.ceil((ss[b - 1] - textures.ROAD_FADE_M) / tile) * tile
+        row = int(np.searchsorted(ss, start - 1e-6))
+        clear = not busy[max(row - FADE_CLEAR_ROWS, a):b].any() and row > a + MIN_ROWS
+    else:
+        # Outwards from here the stations run down, so the dash (the first DASH_M of a repeat) is met far end first.
+        phase = textures.DASH_M if style == "road" else 0.0
+        start = math.floor((ss[a] + textures.ROAD_FADE_M - phase) / tile) * tile + phase
+        row = int(np.searchsorted(ss, start + 1e-6)) - 1
+        clear = not busy[a:row + FADE_CLEAR_ROWS + 1].any() and row < b - 1 - MIN_ROWS
+    return {"row": row, "from_s": float(start), "last": last, "style": style} if clear else None
+
+
+def _trimmed(rb: mesh.Ribbon, lo: int, hi: int) -> mesh.Ribbon:
+    return mesh.Ribbon(rb.e[lo:hi], rb.n[lo:hi], rb.h[lo:hi], rb.road_cols, rb.left_cols, rb.right_cols)
+
+
+def fade_meshes(built: Built | None, ground_meshes: list[Mesh], frame: LocalFrame) -> tuple[list[Mesh], dict]:
+    """The far ends of the roads carried on out of view (`Built.fades`), each a strip of road over the built ground that
+    fades out along its length (`textures.road_fade`, blended), and their materials. A road that stops in a paddock
+    250 m off is seen from the route's bridge by its square end, asphalt against grass; its last metres fading out
+    leave no edge to see (Dec 2026). Visual only: the ground under it is the terrain's."""
+    from mapcreator.core import stub_closures
+
+    if built is None or not built.fades:
+        return [], {}
+    boxes = [(float(f["e"].min()) - 5.0, float(f["n"].min()) - 5.0, float(f["e"].max()) + 5.0,
+              float(f["n"].max()) + 5.0) for f in built.fades]
+    top = stub_closures.TopSurface(ground_meshes, frame, boxes, prefixes=("1GRASS",))
+    meshes, materials = [], {}
+    for k, f in enumerate(built.fades):
+        e, n = f["e"], f["n"]
+        h = np.asarray(top(e, n), float)
+        h = np.where(np.isfinite(h), h, f["h"])  # a gap in the ground (none expected): the road's own height
+        h = h + stub_closures._crease_lift(e, n, h, top)
+        h[0] = np.maximum(h[0], f["h"][0])
+        pos = frame.to_ac(e, n, h + FADE_LIFT_M).reshape(-1, 3)
+        rows, cols = e.shape
+        uv = np.column_stack([np.tile(np.linspace(0.0, 1.0, cols), rows),
+                              np.repeat(np.abs(f["s"] - f["from_s"]) / textures.ROAD_FADE_M, cols)])
+        name = f["style"] + FADE_SUFFIX
+        materials[name] = Material(name, texture=mesh.ROAD_TEXTURE[f["style"]] + FADE_SUFFIX, kind="alpha_blend")
+        meshes.append(mesh._mesh(f"{FADE_MESH}{k:03d}", name, pos, mesh._grid_triangles(rows, cols), uv))
+    return meshes, materials
 
 
 def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, *, skirt: bool,
@@ -1271,9 +1334,8 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
         if mine and runs != [(0, len(xy))]:  # a ramp's mouth needs the road whole, every row as planned
             unmerge(mine, "the road it runs beside isn't drawn whole")
             mine = []
-        for a, b in runs:
-            if b - a < MIN_ROWS:
-                continue
+        runs = [(a, b) for a, b in runs if b - a >= MIN_ROWS]
+        for a, b in list(runs):
             sel = slice(a, b)
             cap_l, cap_r = stubs.side_caps(xy[sel], nrm[sel], others_pts, stubs.REACH_M)
             start = np.full(b - a, half + mesh.VERGE_M)
@@ -1340,6 +1402,30 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
                 own_cut[side][lo:hi] = True
                 edge_break[side][br0:br1 + 1] = True
             drawn = True
+            # Its far ends, out of the way of the ramps' mouths, fade into the ground (`_fade`): the ribbon stops where
+            # each starts, and the terrain runs on under the strip drawn there (`fade_meshes`).
+            if r["kind"] == "under":
+                busy = np.zeros(len(xy), bool)
+                for side in "LR":
+                    busy[a:b] |= edge_break[side]
+                    busy[a:b - 1] |= own_cut[side]
+                a0, b0 = a, b
+                for at_end, last in (((a, b) == runs[0], False), ((a, b) == runs[-1], True)):
+                    fade = _fade(ss, a0, b0, r["style"], r["surface"], last, busy) if at_end else None
+                    if fade is None:
+                        continue
+                    q = np.arange(fade["row"], b0) if last else np.arange(fade["row"], a0 - 1, -1)
+                    rc = rb.road_cols
+                    out.fades.append({**fade, "road": r["id"], "s": ss[q], "e": rb.e[q - a0, rc], "n": rb.n[q - a0, rc],
+                                      "h": rb.h[q - a0, rc]})
+                    a, b = (a, fade["row"] + 1) if last else (fade["row"], b)
+                if (a, b) != (a0, b0):
+                    rb = _trimmed(rb, a - a0, b - a0)
+                    own_cut = {side: v[a - a0:b - a0 - 1] for side, v in own_cut.items()}
+                    edge_break = {side: v[a - a0:b - a0] for side, v in edge_break.items()}
+                    sel = slice(a, b)
+                    outline, _ = mesh._outline(rb)
+                    poly = shapely.Polygon(outline).buffer(0)
             obstacles = shapely.union(obstacles, poly)
             ribbons.append(rb)
             out.cuts.append(own_cut if built_merges else None)
@@ -1392,6 +1478,8 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
     stats = {"pieces": len(pieces), "left_out": len(left_out), "meshes": len(meshes),
              "vertices": int(sum(len(m.positions) for m in meshes)),
              "length_m": round(sum(p["length_m"] for p in pieces), 1)}
+    if out.fades:
+        stats["faded_ends"] = len(out.fades)
     if doc.get("merges"):
         stats |= {"merges": len(out.merged), "merges_unbuilt": len(out.unmerged)}
         if out.stats.get("taper_verge_left_out"):

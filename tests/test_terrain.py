@@ -187,3 +187,21 @@ def test_should_geos_fail_the_terrain_is_left_as_delaunay_made_it(monkeypatch):
     corridor = shapely.box(-20.0, -20.0, 30.0, 24.0)
     pts, plain, (pts2, _, tri) = _triangulate(ring, others, shapely.Polygon(ring), corridor)
     assert len(pts2) == len(pts) and np.array_equal(tri, plain)
+
+
+def test_the_ground_s_normals_are_shared_where_a_flat_strip_meets_a_steep_bank():
+    """In game (New Town, Dec 2026) a low sun drew a hard edge where the strip behind a footpath met a bank."""
+    from mapcreator.core.scene import Mesh
+
+    def quad(name, pts):
+        pos = np.array(pts, np.float32)
+        return mesh._mesh(name, "terrain", pos, np.array([[0, 1, 2], [1, 3, 2]]), pos[:, [0, 2]])
+
+    strip = quad("1GRASS_K000", [(0, 0, 0), (0, 0, 9), (2, 0, 0), (2, 0, 9)])
+    bank = quad("1GRASS_T000", [(2, 0, 0), (2, 0, 9), (5, -3, 0), (5, -3, 9)])
+    road = quad("1ROAD_000", [(-3, 0, 0), (-3, 0, 9), (0, 0, 0), (0, 0, 9)])
+    before = road.normals.copy()
+    assert isinstance(strip, Mesh) and mesh.share_ground_normals([strip, bank, road]) == 4
+    assert np.allclose(strip.normals[2:], bank.normals[:2])
+    assert np.allclose(strip.normals[2:, 1], np.cos(np.radians(22.5)), atol=1e-4)
+    assert np.allclose(road.normals, before)

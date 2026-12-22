@@ -13,7 +13,7 @@ import shapely
 
 from mapcreator import config
 from mapcreator.core import crossing_roads as cr
-from mapcreator.core import crossings, mesh, section, validate
+from mapcreator.core import crossings, mesh, section, textures, validate
 from mapcreator.core.scene import LocalFrame
 from mapcreator.job import Job
 from mapcreator.pipeline import route_stage, section_stage
@@ -183,8 +183,57 @@ def test_the_rows_a_road_is_carried_on_over_are_drawn_only_in_one_piece_with_the
     # Ground the plan didn't know of, across it 100 m north.
     b = cr.build(p, shapely.box(480.0, 100.0, 520.0, 110.0), FRAME, flat(4.0), skirt=True)
     (piece,) = b.pieces
-    y = np.asarray(p["roads"][0]["rows"]["xy"])[piece["rows"], 1]
-    assert y[0] < -270.0 and 80.0 < y[1] < 100.0
+    y = np.asarray(p["roads"][0]["rows"]["xy"])[:, 1]
+    assert -240.0 < y[piece["rows"][0]] < -200.0 and y[piece["rows"][1]] < 80.0
+    # Its last metres either way fade out over the ground, to where it would have ended.
+    ends = sorted(float(f["n"][-1].mean()) for f in b.fades)
+    assert ends[0] < -270.0 and 80.0 < ends[1] < 100.0
+
+
+def test_a_road_carried_on_out_of_view_fades_into_the_ground_at_its_far_ends():
+    """In game (Dec 2026) the square end of the Southern Outlet, asphalt against grass 250 m off, could be picked out
+    from Summerleas Road's bridge."""
+    c, sec = gap_under()
+    dem = lambda e, n: 4.0 + 0.02 * np.asarray(n, float)  # noqa: E731
+    p = cr.plan([crossing("under", length=300.0)], c, sec, dem)
+    _, ground = route_ground(c, sec, dem)
+    open_ground = ground.difference(shapely.box(470.0, -50.0, 530.0, 50.0))
+    b = cr.build(p, open_ground, FRAME, dem, skirt=True)
+    assert len(b.fades) == 2 and b.stats["faded_ends"] == 2
+    fp = cr.footprint(None, b, len(c["s"]))
+    rb, _ = route_ground(c, sec, dem)
+    meshes = mesh.ribbon_meshes(rb, c["s"], FRAME) + b.meshes + mesh.terrain_meshes(rb, 320.0, dem, FRAME, extra=fp)
+    fades, materials = cr.fade_meshes(b, meshes, FRAME)
+    assert {m.material for m in fades} == set(materials) and all(m.kind == "alpha_blend" for m in materials.values())
+    ss = np.asarray(p["roads"][0]["rows"]["s"])
+    (piece,) = b.pieces
+    top = validate._Cover(np.concatenate([np.asarray(m.positions, float)[m.triangles] for m in meshes
+                                          if m.name.startswith("1")]))
+    for f, m in zip(b.fades, fades):
+        assert not m.name[0].isdigit()  # no physics
+        end = piece["rows"][1 if f["last"] else 0]
+        assert f["s"][0] == ss[end] and f["s"][-1] == ss[-1 if f["last"] else 0]  # from the road's end to the plan's
+        v = m.uvs[:, 1]
+        assert 0.0 <= v.min() < 0.05 and v.max() <= 1.0
+        # The centre line's dashes run on in step with the road's: a dash is the first DASH_M of each repeat.
+        dash = (f["s"] % textures.ROAD_TILE_M) < textures.DASH_M - 1e-6
+        t = np.abs(f["s"] - f["from_s"]) % textures.ROAD_TILE_M
+        edge = np.minimum(np.abs(f["s"] % textures.ROAD_TILE_M), np.abs(f["s"] % textures.ROAD_TILE_M - 3.0)) < 0.01
+        assert ((t < textures.DASH_M) == dash)[~edge].all()
+        # It lies just over the ground, everywhere.
+        over = m.positions[:, 1] - top.top(m.positions[:, [0, 2]].astype(float))
+        assert np.nanmin(over) > 0.0 and np.nanmax(over) < 0.3
+
+
+def test_a_short_road_under_the_bridge_and_one_over_it_don_t_fade():
+    ss = np.arange(0.0, 81.0, 2.0)
+    assert cr._fade(ss, 0, len(ss), "road", "sealed", True, np.zeros(len(ss), bool)) is None
+    # Nor where a ramp's mouth is in the way.
+    ss = np.arange(0.0, 401.0, 2.0)
+    busy = np.zeros(len(ss), bool)
+    assert cr._fade(ss, 0, len(ss), "road", "sealed", True, busy) is not None
+    busy[-20] = True
+    assert cr._fade(ss, 0, len(ss), "road", "sealed", True, busy) is None
 
 
 def test_a_road_under_a_bridge_the_dem_shows_no_gap_under_is_left_out_as_predating_it():
@@ -411,7 +460,8 @@ def test_with_the_route_s_ground_open_under_its_deck_the_road_under_it_is_drawn_
     open_ground = ground.difference(shapely.box(470.0, -50.0, 530.0, 50.0))
     b = cr.build(p, open_ground, FRAME, dem, skirt=True)
     (piece,) = b.pieces
-    assert piece["length_m"] == pytest.approx(p["roads"][0]["length_m"], abs=0.5)
+    faded = sum(abs(float(f["s"][-1] - f["s"][0])) for f in b.fades)
+    assert piece["length_m"] + faded == pytest.approx(p["roads"][0]["length_m"], abs=0.5)
 
 
 def test_crossing_roads_running_side_by_side_keep_the_major_one_and_say_why_the_other_isn_t_drawn():
