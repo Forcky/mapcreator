@@ -191,7 +191,11 @@ RAIL_BEHIND_M = 0.3  # a guard rail stands this far behind the footpath
 WINDOW_M = 400.0  # packed by material per this much of the road, as the stubs' meshes are
 KERB_TILE_M = 1.0
 PATH_TILE_M = 3.0
-GRASS_TILE_M = 6.0  # as the verges', so they meet without a seam
+# The grass behind a kerb is the ground behind it, not the mown verge: a town's ground (`core.grass`'s pasture and urban
+# class, and the one material of a track without a vegetation map), its texture laid as the terrain's is, so the two run
+# into each other. As mown verge it was a lime band with a hard edge at the reserve's edge (in game, New Town, Dec 2026).
+GRASS_MATERIAL = "terrain"
+GRASS_TILE_M = 8.0
 KERB_MATERIAL = "kerb"  # the roundabout island's concrete (`core.roundabouts`)
 PATH_MATERIALS = {False: "footpath_asphalt", True: "footpath_concrete"}
 PATH_TEXTURES = {"footpath_asphalt": "asphalt", "footpath_concrete": "kerb"}
@@ -1039,8 +1043,9 @@ def columns(lip: np.ndarray, out: np.ndarray, k: np.ndarray, x: np.ndarray, pave
 
 
 def _strip(a: np.ndarray, b: np.ndarray, quads: np.ndarray, along: np.ndarray, tile: float,
-           planar: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
-    """Quads between two columns (rows, 3) for the rows' quads selected: (positions, uvs, triangles), or None."""
+           planar: bool = False) -> tuple[np.ndarray, np.ndarray | None, np.ndarray] | None:
+    """Quads between two columns (rows, 3) for the rows' quads selected: (positions, uvs, triangles), or None. A
+    `planar` strip's uvs are None: `meshes` lays them out on the ground, where the frame's origin is known."""
     from mapcreator.core import mesh
 
     rows = len(a)
@@ -1050,10 +1055,8 @@ def _strip(a: np.ndarray, b: np.ndarray, quads: np.ndarray, along: np.ndarray, t
     tri = mesh._grid_triangles(rows, 2)
     keep = np.asarray(quads, bool)
     tri = tri[np.concatenate([keep, keep])]
-    if planar:
-        uv = pos[:, :2] / tile
-        uv[:, 1] = -uv[:, 1]
-    else:
+    uv = None
+    if not planar:
         across = np.hypot(np.hypot(b[:, 0] - a[:, 0], b[:, 1] - a[:, 1]), b[:, 2] - a[:, 2])
         uv = np.column_stack([np.stack([np.zeros(rows), across], axis=1).ravel(), np.repeat(along, 2)]) / tile
     return pos, uv, tri
@@ -1160,8 +1163,15 @@ def meshes(pieces: Pieces, frame, tag: str = "") -> list:
     """The kerb pieces as meshes, packed by kind and material per window: `KERB_<tag>###` (drawn, not physical),
     `1ROAD_<tag>KB###` (the hidden ramp), `1FOOTWAY_<tag>###A` or `C` (asphalt or concrete), `1GRASS_<tag>K###`, and
     at pram ramps `1ROAD_<tag>KP###` (drawn and physical) and `TGSI_<tag>###` (drawn only). The hidden ramp's texture
-    coordinates and material are the kerb's, though it's never drawn."""
+    coordinates and material are the kerb's, though it's never drawn.
+
+    The footpaths and the grass take their texture coordinates from AC's x and z, as the ground does, never from eastings
+    and northings: a northing over a 6 m tile is about 880,000, where a 32-bit float (the KN5's) steps by 1/16 of the
+    texture, so a strip showed a few texels smeared into flat bands (until Dec 2026)."""
     from mapcreator.core import mesh
+
+    def laid(ps, tile):
+        return [(p, frame.to_ac(p[:, 0], p[:, 1], p[:, 2])[:, [0, 2]] / tile, t) for p, _, t in ps]
 
     out = []
     for w, ps in sorted(pieces.visual.items()):
@@ -1175,10 +1185,10 @@ def meshes(pieces: Pieces, frame, tag: str = "") -> list:
     for w, ps in sorted(pieces.tgsi.items()):
         out += mesh.soup_meshes(f"{TGSI}{tag}{w:03d}", TGSI_MATERIAL, ps, frame)
     for (material, w), ps in sorted(pieces.paths.items(), key=lambda kv: (kv[0][1], kv[0][0])):
-        out += mesh.soup_meshes(f"{FOOTWAY}{tag}{w:03d}{'C' if material.endswith('concrete') else 'A'}", material, ps,
-                                frame)
+        out += mesh.soup_meshes(f"{FOOTWAY}{tag}{w:03d}{'C' if material.endswith('concrete') else 'A'}", material,
+                                laid(ps, PATH_TILE_M), frame)
     for w, ps in sorted(pieces.grass.items()):
-        out += mesh.soup_meshes(f"1GRASS_{tag}K{w:03d}", "grass", ps, frame)
+        out += mesh.soup_meshes(f"1GRASS_{tag}K{w:03d}", GRASS_MATERIAL, laid(ps, GRASS_TILE_M), frame)
     return out
 
 

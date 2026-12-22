@@ -20,8 +20,8 @@ the road under them is what a car drives on), with a solid post either side and 
 (`dip`) by as much as it takes to make the dip FORD_DIP_M deep, unless the ground already dips that much: a raised
 cosine over FORD_SHOULDER_M either side of the ford's stretch, so its vertical curves stay gentle (0.3 m over 15 m pulls
 0.33 g at 80 km/h, under the validator's 0.5 g warning). The mesh stage lays a level water surface WATER_DEPTH_M above
-the dip's lowest point, facing up, across the road and beyond each edge as far as the ground stays under the water, up
-to WATER_OUT_M (`water_meshes`); it isn't physical.
+the dip's lowest point, facing up, over the road and out to its banks, easing down under the ground where there's no
+bank near (`water_meshes`); it isn't physical. Grass FX's blades are kept off it (`package.ext_config_ini`).
 
 Nothing is drawn on a bridge or in a tunnel, in a side road's mouth, or within END_CLEAR_M of either end of the route
 (the grid and the pits stand there, in both layouts); such a gate is listed as left out, with why.
@@ -35,7 +35,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
+import shapely
 from PIL import Image
+from scipy import ndimage
 
 from mapcreator.core import closures
 from mapcreator.core import mesh as mesh_core
@@ -84,9 +86,11 @@ FORD_DIP_M = 0.3
 FORD_SHOULDER_M = 15.0
 FORD_MIN_ADD_M = 0.02  # a dip the ground already has, to within this, is left as it is
 WATER_DEPTH_M = 0.1
-WATER_OUT_M = 3.0
-WATER_STEP_M = 0.25  # beyond the road's edge, the water reaches out in steps this long while the ground is under it
-WATER_TUCK_M = 0.5  # the water reaches this far past where the road comes out of it, under the road
+WATER_GRID_M = 0.5  # the water's mesh is squares this size
+WATER_FLAT_M = 1.0  # the water is level this far beyond the road that's under it
+WATER_OUT_M = 10.0  # and where no bank has stopped it, it has eased down under the ground by this far
+WATER_SINK_M = 0.15  # how far under the ground it ends
+WATER_TILE_M = 8.0  # the water texture's repeat
 
 PREFIX = "GATE"  # GATE_k visual, 1WALL_GATE_k colliders (`closures.merge`)
 FORD_PREFIX = "FORD"
@@ -460,50 +464,64 @@ def place(found: dict, c: dict, sec: dict, frame: LocalFrame, top, *,
 
 
 def water_meshes(fords: Sequence[dict], c: dict, sec: dict, frame: LocalFrame,
-                 ground: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None) -> list[Mesh]:
-    """A level water surface in each ford's dip (fords.json's records with a `level`), facing up: across the road, and
-    beyond each edge as far as the ground (`ground`, region easting and northing to height, NaN where unknown) stays
-    below the water, up to WATER_OUT_M; from WATER_TUCK_M before the road goes under it to as far past where it comes
-    out. Without `ground` it reaches WATER_OUT_M beyond each edge all along."""
+                 ground: Callable[[np.ndarray, np.ndarray], np.ndarray]) -> list[Mesh]:
+    """The water in each ford's dip (fords.json's records with a `level`), facing up, over the ground as built
+    (`ground`, region easting and northing to height, NaN where unknown). It's level over the road under it and for
+    WATER_FLAT_M round that, out to where the ground comes up through it. Where no bank stops it by then, it eases down
+    over the ground until it's under it, by WATER_OUT_M, so it never ends in a cut edge. Only water joined to the
+    road's is drawn: another hollow nearby stays dry. A ford whose road isn't under its level has none."""
     s, xy, z, hd = (np.asarray(c[k], float) for k in ("s", "xy", "z", "heading"))
+    step = WATER_GRID_M
     out = []
-    steps = np.arange(WATER_STEP_M, WATER_OUT_M + 1e-6, WATER_STEP_M)
     for k, f in enumerate(fords):
         if "level" not in f or "left_out" in f:
             continue
         level = float(f["level"])
-        span = (s >= f["from_s"] - FORD_SHOULDER_M) & (s <= f["to_s"] + FORD_SHOULDER_M) & (z < level)
-        idx = np.flatnonzero(span)
+        idx = np.flatnonzero((s >= f["from_s"] - FORD_SHOULDER_M) & (s <= f["to_s"] + FORD_SHOULDER_M) & (z < level))
         if len(idx) < 2:
             continue
-        lo, hi = max(int(idx[0]) - 1, 0), min(int(idx[-1]) + 1, len(s) - 1)
-        ss = np.arange(s[lo] - WATER_TUCK_M, s[hi] + WATER_TUCK_M + 1e-6, 0.5)
-        px, py = np.interp(ss, s, xy[:, 0]), np.interp(ss, s, xy[:, 1])
-        hh = np.interp(ss, s, np.unwrap(hd))
-        rx, ry = np.sin(hh), -np.cos(hh)
-        half = {"L": np.interp(ss, s, sec["half_left"]), "R": np.interp(ss, s, sec["half_right"])}
-        reach = {}
-        for side, sign in (("L", -1.0), ("R", 1.0)):
-            if ground is None:
-                reach[side] = half[side] + WATER_OUT_M
-                continue
-            d = half[side][:, None] + steps[None, :]
-            g = np.asarray(ground(px[:, None] + sign * rx[:, None] * d, py[:, None] + sign * ry[:, None] * d), float)
-            wet = np.isfinite(g) & (g < level)
-            run = np.cumprod(wet, axis=1)  # wet from the road's edge out, stopping at the first dry step
-            reach[side] = half[side] + WATER_STEP_M * run.sum(axis=1)
-        left = np.column_stack([px - rx * reach["L"], py - ry * reach["L"]])
-        right = np.column_stack([px + rx * reach["R"], py + ry * reach["R"]])
-        m = len(ss)
-        pts = np.empty((2 * m, 2))
-        pts[0::2], pts[1::2] = left, right
-        pos = frame.to_ac(pts[:, 0], pts[:, 1], np.full(2 * m, level))
-        width = float((reach["L"] + reach["R"]).mean())
-        uv = np.column_stack([np.tile([0.0, 1.0], m) * width / 8.0, np.repeat(ss - ss[0], 2) / 8.0])
-        q = np.arange(m - 1) * 2
-        tri = mesh_core.orient_up(pos, np.concatenate([np.column_stack([q, q + 1, q + 3]),
-                                                       np.column_stack([q, q + 3, q + 2])]))
-        nrm = np.tile([0.0, 1.0, 0.0], (2 * m, 1))
+        # The road that's under water, as a polygon: distances are measured from it.
+        rows = np.arange(idx[0], idx[-1] + 1)
+        right = np.column_stack([np.sin(hd[rows]), -np.cos(hd[rows])])
+        road = shapely.union_all([shapely.MultiPoint(np.vstack([
+            xy[rows[i:i + 2]] - right[i:i + 2] * np.asarray(sec["half_left"], float)[rows[i:i + 2], None],
+            xy[rows[i:i + 2]] + right[i:i + 2] * np.asarray(sec["half_right"], float)[rows[i:i + 2], None],
+        ])).convex_hull for i in range(len(rows) - 1)])
+        x0, y0, x1, y1 = road.bounds
+        nx, ny = (int(math.ceil((hi - lo) / step + 2 * WATER_OUT_M / step)) + 3 for lo, hi in ((x0, x1), (y0, y1)))
+        gx = x0 - WATER_OUT_M - step + step * np.arange(nx)
+        gy = y0 - WATER_OUT_M - step + step * np.arange(ny)
+        ee, nn = np.meshgrid(gx, gy)
+        d = shapely.distance(road, shapely.points(ee, nn))
+        near = d <= WATER_OUT_M + 2 * step
+        g = np.full(ee.shape, np.nan)
+        g[near] = np.asarray(ground(ee[near], nn[near]), float)
+        known = np.isfinite(g)
+        t = np.clip((d - WATER_FLAT_M) / (WATER_OUT_M - WATER_FLAT_M), 0.0, 1.0)
+        w = t * t * (3 - 2 * t)
+        # Under a bank higher than the level the water runs on level, hidden; elsewhere it eases down to the ground.
+        h = np.where(known, np.minimum(level, level * (1 - w) + (g - WATER_SINK_M) * w), level)
+        wet = known & (h > g)
+        labels, _ = ndimage.label(wet)
+        joined = np.unique(labels[wet & (d <= 0)])
+        wet &= np.isin(labels, joined[joined > 0])
+        # Each grid square with a wet corner, so its dry corners lie under the bank and the ground draws the shore.
+        sq = (wet[:-1, :-1] | wet[:-1, 1:] | wet[1:, :-1] | wet[1:, 1:]) & (
+            known[:-1, :-1] & known[:-1, 1:] & known[1:, :-1] & known[1:, 1:])
+        if not sq.any():
+            continue
+        j, i = np.nonzero(sq)
+        a = j * nx + i
+        quads = np.column_stack([a, a + 1, a + nx + 1, a + nx])
+        used, inv = np.unique(quads, return_inverse=True)
+        quads = inv.reshape(quads.shape)
+        pos = frame.to_ac(ee.ravel()[used], nn.ravel()[used], h.ravel()[used])
+        tri = mesh_core.orient_up(pos, np.concatenate([quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]]))
+        dn, de = np.gradient(h, step)
+        up = np.column_stack([-de.ravel()[used], -dn.ravel()[used], np.ones(len(used))])
+        up /= np.linalg.norm(up, axis=1, keepdims=True)
+        nrm = frame.to_ac(up[:, 0] + frame.e0, up[:, 1] + frame.n0, up[:, 2] + frame.h0)
+        uv = np.column_stack([ee.ravel()[used] - x0, nn.ravel()[used] - y0]) / WATER_TILE_M
         out.append(Mesh(f"{FORD_PREFIX}_{k}", WATER_MATERIAL, pos.astype(np.float32), nrm.astype(np.float32),
                         uv.astype(np.float32), tri.astype(np.int64)))
     return out

@@ -64,7 +64,7 @@ A job with `"layouts": "both"` produces:
 | `1ROAD_KP###`, `1ROAD_JKP###` (a pram ramp's level foot, on the route's kerb or a return: drawn, and its own physics) | ROAD | `kerb`: `kerb` |
 | `TGSI_###`, `TGSI_J###` (the warning TGSIs across a pram ramp) | visual only | `tgsi`: `tgsi` (our own, yellow) |
 | `1FOOTWAY_###A`, `1FOOTWAY_###C` (its footpaths, asphalt or concrete; `_J###` at a return's start) | FOOTWAY | `footpath_asphalt`: `asphalt`; `footpath_concrete`: `kerb` |
-| `1GRASS_K###`, `1GRASS_JK###` (grass behind a kerb: a nature strip, a side without a footpath, round a return) | GRASS | `grass` |
+| `1GRASS_K###`, `1GRASS_JK###` (grass behind a kerb: a nature strip, a side without a footpath, round a return) | GRASS | `terrain`, laid as the terrain's (8 m), so it runs into the ground behind |
 | `1ROAD_JS<k>_###` (a slip ramp's stub), `1ROAD_JS<k>_G` (its taper and gore, the gore's paint cut in), `1GRAVEL_JS<k>_…` unsealed | ROAD (GRAVEL) | as stubs |
 | `1GRASS_JS<k>_V###L/R` (a slip ramp's verges), `1GRASS_JS<k>_I` (its taper's verge and its nose island) | GRASS | `grass` |
 | `1ROAD_JF<k>_###`, `1ROAD_JF<k>_G`, `1GRAVEL_JF<k>_…`, `1GRASS_JF<k>_V###L/R`, `1GRASS_JF<k>_I` (a shallow fork's gore stub, drawn as a slip ramp is; `<k>` its junction's id) | as a slip ramp's | as a slip ramp's |
@@ -835,7 +835,7 @@ Forestry and farm tracks pass through gates and cattle grids and ford creeks; OS
 - **A cattle grid** is rails across the road (60 mm wide every 150 mm over 2.4 m along it, their tops 25 mm above the road as built) over a dark pit face, visual only: the road under them is what a car drives on. The same posts and fence stand either side.
 - **Left out** (`04_mesh/gates.json`, `drawn`: each `node`, `kind`, `at_m`, `s`, `e`, `n`, or `left_out`): within 120 m of either end of the route (the grid and the pits, in both layouts: `near_an_end`), within 6 m of a bridge, a tunnel or a side road's or driveway's mouth (`on_a_bridge_in_a_tunnel_or_a_mouth`), within 6 m of another (`mapped_twice`), or with no centreline station near it (`off_the_centreline`).
 - **A ford** (profile stage, `02_profile/fords.json`): the profile is lowered over the ford's stretch (a node's is a point) to make it the bottom of a dip 0.3 m deep: flat over the stretch, a raised cosine over 15 m either side, by only as much as the ground's own dip (measured from a straight line between the dip's ends) falls short. Its vertical curve is at most 0.0066 /m, 0.33 g at 80 km/h, under the validator's 0.5 g warning. Each record: `from_s`, `to_s` (centreline stations), `ground_dip_m`, `added_m`, `level` (the water's height: the dip's lowest point plus 0.1 m), or `left_out` (`at_an_end`: within 15 m of an end; `on_a_bridge_or_in_a_tunnel`).
-- **The water** (mesh stage): a level surface at `level`, facing up, across the road and beyond each edge as far as the ground as built stays under it (in 0.25 m steps, up to 3 m), from half a metre before the road goes under it to half a metre after it comes out. Meshes `FORD_<k>`, material `ford_water` on the `water` texture, in CSP's water shader with any lake's (`Material_Water`); not physical.
+- **The water** (mesh stage): a surface facing up, on a 0.5 m grid over the ground as built. It's level, at `level`, over the road that's under it and for 1 m round that, out to where a bank comes up through it. Where no bank has stopped it by then (a creek's low ground runs on downstream), it eases down over the ground until it's 15 cm under it, by 10 m, so it never ends in a cut edge. Only water joined to the road's is drawn; a hollow nearby stays dry. Meshes `FORD_<k>`, material `ford_water` on the `water` texture, in CSP's water shader with any lake's (`Material_Water`); not physical. `ford_water` is one of `[GRASS_FX]`'s `OCCLUDING_MATERIALS`, so the verge's blades under it don't stand up through the water.
 - Meshes `GATE_<k>` on the `gate` material and its own atlas (`gate.png`: timber, galvanised steel, wire and the pit).
 
 ### `01_route/driveways.json`
@@ -1228,7 +1228,7 @@ The objects that close a side road off the stage, after Motorsport Australia's s
   - **One setting:** `closures.SOLID` (or `closure`'s `solid`) names the solid props by kind (`boards`, `bales`, `signs`) and element (`obstacle`, `warning`, `sign`); a prop is solid when both are named, naming none of either meaning all. Today it's `("bales",)`. Made solid, a board's or sign's collider runs from its trestles' front feet to their back feet.
   - Colliders are `1WALL_CLOSURE_*`: invisible, solid by the name, four sides and a top per box, wound outwards.
 - **Sizes and colours** (the code marks the guesses):
-  - Tape: 75 mm, red diagonal stripes on white (MA's Tape A), tied 1.0 m up on star pickets 0.3 m beyond the width and sagging up to 0.15 m, with an A4 warning tag.
+  - Tape: 75 mm, red diagonal stripes on white (MA's Tape A), in two strands tied 1.35 m and 0.75 m up on star pickets 0.3 m beyond the width (1.4 m out of the ground) and sagging up to 0.15 m, with an A4 warning tag. Seen by a driver, the strands pass above and below the sign behind. Loose ends of tape 0.4 m long hang from both every 0.9 m or less, turned 35-75 degrees out of the line, none in front of the sign. The stripes are 0.2 m each. Until Dec 2026 it was one strand 1.0 m up with 75 mm stripes, faint from 50 m on Blackfish Road: the line across a side road runs along the main road, so a driver sees it nearly end on, 6 m of tape under a metre wide, its stripes blurred to pale pink. The tails keep their width from there. MA gives the tape's width and colours, and says it must be visible to crews, but gives no height, number of strands or stripe length, so those and the tails are guesses. In the atlas the stripes run 8 rows past the tape's own 16 either side, so far mips don't mix in the band beside it.
   - Barrier boards: up to 2.5 m long, cut equal to fill the width; 0.2 m deep, centred 1.0 m up; yellow and black stripes at 45 degrees on both faces, 0.1 m wide, mirrored either side of the middle and falling towards it. AS 1742.3's rule for the direction is paywalled; the US MUTCD (2009, section 6F.68) asks for stripes falling towards the middle "where no turns are intended" (`STRIPES_FALL_TO_MIDDLE`).
   - Trestles: yellow (the NSW roads authority's G10 specification), open A-frames: on each side of the board two slim legs (tubes about 40 mm across, 0.48 m apart at the feet and 0.34 m under the board) and a crossbar about 0.3 m up, the feet 0.3 m either side of the board. Along a row the legs stand at most about 1.4 m apart. The first version's solid 0.45 m leg panels read as blocks in game.
   - ROAD CLOSED: AS 1742.3's T2-4, 1800 x 300 mm, black on white, double-sided so it reads from the stage.
@@ -1252,12 +1252,12 @@ The objects that close a side road off the stage, after Motorsport Australia's s
 
   | Closure, 8 m wide (14 m) | Vertices | Triangles | Collider vertices |
   |---|---|---|---|
-  | major | 536 (848) | 440 (740) | 0 |
-  | minor, boards | 588 (756) | 502 (658) | 0 |
-  | minor, bales | 324 (364) | 226 (246) | 80 (120) |
-  | limited | 168 | 134 | 0 |
+  | major | 888 (1400) | 644 (1044) | 0 |
+  | minor, boards | 940 (1308) | 706 (962) | 0 |
+  | minor, bales | 676 (916) | 430 (550) | 80 (120) |
+  | limited | 340 (444) | 234 (286) | 0 |
 
-  Per element: the tape 76 vertices, the second tape and its sign 168, a lone sign 92. In game the first version cost no measurable frame rate (164 fps facing a major closure against 160 facing open grass).
+  Per element at 8 m: the tape 248 vertices, the second tape and its sign 340, a lone sign 92. In game the first version cost no measurable frame rate (164 fps facing a major closure against 160 facing open grass).
 - **Names when placed:** visual meshes `CLOSURE_*`, colliders `1WALL_CLOSURE_*` (validation: "Closures on the stubs" below).
 - **To look at them:** `python scripts/closure_preview.py OUT_DIR` renders each case from the mainline (its colliders drawn in red) and writes a small test track, `mapcreator_closures`, to install with the harness; `--solid` builds it with other props solid. Confirmed in game (10 Nov): the bales' and trestles' looks, passing through the boards and stopping at the bales, and no frame-rate cost. **To confirm in game:** the night at 8-12 m and from 25 m.
 

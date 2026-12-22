@@ -445,6 +445,23 @@ def test_the_ground_behind_a_footpath_eases_to_its_back_edge_with_no_ramp_to_lif
     assert np.allclose(rb.h[j, :rb.road_cols.start - 1], GROUND - 0.3)
 
 
+def test_a_footpath_s_and_its_grass_s_texture_lies_on_the_ground_at_any_easting_and_northing():
+    """Laid from AC's x and z as the verges' are: from the region's northings (millions of metres) a 32-bit float keeps
+    a texture coordinate only to 1/16 of the texture, and the strips showed as flat bands (New Town, Dec 2026)."""
+    n, e0, n0 = 401, 525_000.0, 5_255_000.0
+    s, rb, _ = kerbed_road(n)
+    rb.e, rb.n = rb.e + e0, rb.n + n0
+    pieces = kerbs.Pieces.empty()
+    cols = kerbs.ribbon_columns(rb, "L", np.ones(n), np.zeros(n), np.full(n, 1.0))  # 1 m paved, then grass
+    kerbs.add_strip(pieces, cols, np.ones(n - 1, bool), s, kerbs.windows(s), np.zeros(n - 1, bool))
+    out = {m.name: m for m in kerbs.meshes(pieces, LocalFrame(e0, n0, 0.0))}
+    assert out["1GRASS_K000"].material == "terrain"  # the ground behind it, not the mown verge
+    for name, tile in (("1FOOTWAY_000A", kerbs.PATH_TILE_M), ("1GRASS_K000", kerbs.GRASS_TILE_M)):
+        m = out[name]
+        assert np.abs(m.uvs * tile - m.positions[:, [0, 2]]).max() < 1e-3
+        assert np.spacing(np.abs(m.uvs).max()) < 1e-4
+
+
 def test_the_ramp_is_hidden_road_sharing_the_road_s_edge_and_the_footpath_s_vertices():
     s, rb, kb = kerbed_road()
     pieces = kerbs.Pieces.empty()
