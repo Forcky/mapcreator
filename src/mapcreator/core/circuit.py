@@ -19,6 +19,8 @@ from mapcreator.core.centreline import CORNER_MIN_DEG, cumulative
 # A road that meets itself this short a way along is a point's own splice into the line, not a crossing.
 MEETS_GAP_M = 5.0
 
+DRIVEN_TWICE_M = 1.0
+
 SEAM_STEP_M = 2.0
 SEAM_CORNER_M = 20.0  # no corner this near the seam: its arc has to end before the line does
 SEAM_STRAIGHT_M = 15.0  # and the road turns no more than SEAM_TURN_DEG in all this far either side
@@ -70,11 +72,31 @@ def roll(xy: np.ndarray, seg_way: np.ndarray, at_m: float) -> tuple[np.ndarray, 
     return out, ways
 
 
+def driven_twice(xy: np.ndarray, at_m: np.ndarray) -> np.ndarray:
+    """Whether a closed line has another part of itself within DRIVEN_TWICE_M of each place `at_m` along it, as up a
+    side road and back. Started there, the line would begin half way round its own turn back, and hide it."""
+    import shapely
+
+    xy, at_m = np.asarray(xy, dtype=float), np.asarray(at_m, dtype=float)
+    s = cumulative(xy)
+    length = float(s[-1])
+    places = shapely.points(np.interp(at_m, s, xy[:, 0]), np.interp(at_m, s, xy[:, 1]))
+    segments = shapely.linestrings(np.stack([xy[:-1], xy[1:]], axis=1))
+    i, k = shapely.STRtree(segments).query(places, predicate="dwithin", distance=DRIVEN_TWICE_M)
+    before, after = (s[k] - at_m[i]) % length, (at_m[i] - s[k + 1]) % length  # to the segment, either way round
+    on_it = (at_m[i] >= s[k]) & (at_m[i] <= s[k + 1])
+    out = np.zeros(len(at_m), dtype=bool)
+    out[i[~on_it & (np.minimum(before, after) > MEETS_GAP_M)]] = True
+    return out
+
+
 def longest_segment_middle(xy: np.ndarray) -> float:
-    """The middle of the line's longest segment, in metres along: a place to start a loop where nothing happens."""
+    """The middle of the line's longest segment on road it drives once, in metres along: a place to start a loop where
+    nothing happens."""
     s = cumulative(np.asarray(xy, dtype=float))
-    k = int(np.argmax(np.diff(s)))
-    return float(s[k] + s[k + 1]) / 2
+    middles, lengths = (s[:-1] + s[1:]) / 2, np.diff(s)
+    once = ~driven_twice(xy, middles)
+    return float(middles[np.argmax(np.where(once, lengths, 0.0) if once.any() else lengths)])
 
 
 def meets_itself(xy: np.ndarray) -> tuple[float, float] | None:
@@ -107,7 +129,7 @@ def seam(xy: np.ndarray, start_m: float, avoid: list[tuple[float, float]], busy:
     person's first point) with a plain piece of road, or None where there is none.
 
     Never within an `avoid` stretch (from, to; a junction's middle, a bridge, a tunnel, a roundabout, each with its
-    clearance), near a corner or on a bend. Of the rest, straighter road for the grids is worth going further for, and
+    clearance), near a corner, on a bend or on road driven twice. Of the rest, straighter road for the grids is worth going further for, and
     so is road without a side road, signal or crossing (`busy`, metres along)."""
     xy = np.asarray(xy, dtype=float)
     s = cumulative(xy)
@@ -128,6 +150,8 @@ def seam(xy: np.ndarray, start_m: float, avoid: list[tuple[float, float]], busy:
     for a, b in avoid:
         for shift in (-length, 0.0, length):
             ok &= ~((c >= a + shift) & (c <= b + shift))
+    if ok.any():
+        ok[ok] = ~driven_twice(xy, c[ok])
     if not ok.any():
         return None
     d = np.abs(c - start_m % length)

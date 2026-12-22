@@ -13,7 +13,8 @@ runs later on the worker and is the one that counts. Two implementations:
 Region checks happen before either router is asked anything, so a point in
 an unsupported state costs nothing. A preview that drives road twice says
 where it turns back (`turns_back`), in the words the build would refuse it
-with, so the page can stop it before anyone submits. A preview through a small
+with, so the page can stop it before anyone submits; but first `easing` tries to put it right within the person's
+points, and says what it changed (`eased`, `waypoints`). A preview through a small
 roundabout says so (`roundabouts`, `core.roundabouts.preview_notes`): the
 route's path round a ring of 10.3 m radius or less may bend tighter than the
 5 m a build accepts. GraphHopper names the stretches on a roundabout as a path
@@ -51,6 +52,7 @@ from mapcreator.providers.osm import graph as osm_graph
 from mapcreator.providers.osm import overpass
 from mapcreator.providers.osm import roads as osm_roads
 from mapcreator.regions import REGIONS, OutOfArea, Region, job_region, region_for
+from mapcreator.service import easing
 
 log = logging.getLogger(__name__)
 
@@ -130,6 +132,9 @@ class RoutePreview(TypedDict):
     roundabouts: NotRequired[list[RoundaboutNote]]  # only for a small roundabout, or one the build may find too tight
     tunnels: NotRequired[list[TunnelNote]]  # only where the route goes through a tunnel
     tracks: NotRequired[list[TrackNote]]  # only where it uses a track or a forestry, permit or farm road
+    # Only where the points as placed gave a route that turns back, and a small change to them didn't (`easing`):
+    eased: NotRequired[list[str]]  # what changed, for the person
+    waypoints: NotRequired[list[dict]]  # the points the route goes through, to build from in place of theirs
 
 
 class Router(Protocol):
@@ -237,6 +242,7 @@ def _refuse_circuit(out: RoutePreview, lon: Sequence[float], lat: Sequence[float
         return
     s = cumulative(xy)
     total = float(s[-1])
+    points_xy = points_xy[:-1] if points_xy is not None else None  # the last is the first again
 
     def refuse(along_m: float, message: str, retraced_m: float = 0.0) -> None:
         out["turns_back"] = {"lon": round(float(np.interp(along_m, s, lon)), 6),
@@ -346,9 +352,14 @@ class DevRouter:
 
     def preview(self, waypoints: Sequence[Waypoint], *, circuit: bool = False) -> RoutePreview:
         region = _region_logged(waypoints)
-        return _logged(waypoints, lambda: self._route(waypoints, region, circuit))
+        if circuit:  # never eased: a moved end or a dropped point would break the lap
+            return _logged(waypoints, lambda: self._route(waypoints, region, circuit=True))
+        return _logged(waypoints, lambda: _eased(waypoints, region, self._route))
 
-    def _route(self, waypoints: Sequence[Waypoint], region: Region, circuit: bool = False) -> RoutePreview:
+    def _route(self, waypoints: Sequence[Waypoint], region: Region,
+               avoid: Sequence[tuple[float, float]] = (), *, circuit: bool = False) -> RoutePreview:
+        if avoid:
+            raise NoRoute("No other way round.", reason="the dev router can't keep off a road")
         lons = [w.lon for w in waypoints]
         lats = [w.lat for w in waypoints]
         if max(lons) - min(lons) > self.MAX_SPAN_DEG or max(lats) - min(lats) > self.MAX_SPAN_DEG:
@@ -421,15 +432,19 @@ class GraphHopperRouter:
 
     def preview(self, waypoints: Sequence[Waypoint], *, circuit: bool = False) -> RoutePreview:
         region = _region_logged(waypoints)
-        return _logged(waypoints, lambda: self._route(waypoints, region, circuit))
+        if circuit:  # never eased: a moved end or a dropped point would break the lap
+            return _logged(waypoints, lambda: self._route(waypoints, region, circuit=True))
+        return _logged(waypoints, lambda: _eased(waypoints, region, self._route))
 
-    def _route(self, waypoints: Sequence[Waypoint], region: Region, circuit: bool = False) -> RoutePreview:
+    def _route(self, waypoints: Sequence[Waypoint], region: Region,
+               avoid: Sequence[tuple[float, float]] = (), *, circuit: bool = False) -> RoutePreview:
         body = {
             "points": [[w.lon, w.lat] for w in waypoints],  # GraphHopper's POST body takes [lon, lat]
             "profile": self._profile,
             "points_encoded": False,
             "instructions": False,
             "calc_points": True,
+            **(self._keep_off(avoid) if avoid else {}),
         }
         try:
             r = self._client.post(self._url, json={**body, "details": self._details} if self._details else body)
@@ -446,6 +461,19 @@ class GraphHopperRouter:
             raise self._error(r)
         raise RouterUnavailable("The route preview service is having trouble. Try again in a minute.",
                                 reason=f"router answered HTTP {r.status_code}")
+
+    @staticmethod
+    def _keep_off(spots: Sequence[tuple[float, float]]) -> dict:
+        """The request's extra fields for a route that uses none of the roads at `spots` (lon, lat). GraphHopper shuts
+        every edge that touches an area, so a square a metre or so across shuts one road from junction to junction. It
+        needs the slower search without contraction hierarchies."""
+        d = 1e-5
+        areas = [{"type": "Feature", "id": f"off{i}", "properties": {}, "geometry": {
+            "type": "Polygon", "coordinates": [[[x - d, y - d], [x + d, y - d], [x + d, y + d], [x - d, y + d],
+                                                [x - d, y - d]]]}} for i, (x, y) in enumerate(spots)]
+        return {"ch.disable": True, "custom_model": {
+            "priority": [{"if": f"in_off{i}", "multiply_by": "0"} for i in range(len(spots))],
+            "areas": {"type": "FeatureCollection", "features": areas}}}
 
     @staticmethod
     def _lacks_detail(r: httpx.Response) -> bool:
@@ -682,6 +710,12 @@ def guide(preview: RoutePreview, waypoints: Sequence[Waypoint]) -> list[list[Way
         legs.append([Waypoint(lon=round(float(x), 7), lat=round(float(y), 7))
                      for x, y in zip(np.interp(at, s, lon), np.interp(at, s, lat))])
     return legs
+
+
+def _eased(waypoints: Sequence[Waypoint], region: Region, route: Callable[..., RoutePreview]) -> RoutePreview:
+    """A router's preview, with a route that turns back put right where the points allow it (`easing`)."""
+    return easing.ease(lambda points, avoid: route(points, region, avoid), waypoints, region.to_xy(),
+                       (RoutingError, OutOfArea))
 
 
 def _logged(waypoints: Sequence[Waypoint], route: Callable[[], RoutePreview]) -> RoutePreview:

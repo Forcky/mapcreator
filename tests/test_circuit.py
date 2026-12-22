@@ -78,6 +78,16 @@ def test_the_seam_is_the_nearest_plain_straight_clear_of_what_it_must_avoid():
     assert circuit.seam(xy, 0.0, [(0.0, 1440.0)], np.zeros(0)) is None
 
 
+def test_a_loop_never_starts_on_road_it_drives_twice():
+    # From the end of a side road 200 m long, round the block and back up it: the side road is its longest segment.
+    xy = np.vstack([[[210, -200]], [[210, 0]], block()[8:], block()[1:8], [[210, 0]], [[210, -200]]])
+    side = 200.0
+    length = cl.cumulative(xy)[-1]
+    assert circuit.driven_twice(xy, np.array([100.0, length - 100.0, 700.0])).tolist() == [True, True, False]
+    for at_m in (circuit.longest_segment_middle(xy), circuit.seam(xy, 0.0, [], np.zeros(0))):
+        assert side <= at_m <= length - side
+
+
 def test_smoothing_a_loop_closes_it_without_a_kink_and_leaves_an_open_line_alone():
     line = cl.smooth(ring(), closed=True)
     assert np.array_equal(line.xy[0], line.xy[-1]) and line.curvature[0] == line.curvature[-1]
@@ -175,6 +185,8 @@ def test_a_loop_that_drives_road_twice_is_refused(points, kind):
     with pytest.raises(osm_graph.RouteError) as e:
         find(town(), points)
     assert e.value.kind == kind
+    if kind == "side_road":
+        assert str(e.value).startswith("Point 1 is in a side road")  # not point 5, the first sent again
 
 
 def eight():
@@ -217,7 +229,7 @@ def test_the_development_preview_passes_a_loop_and_its_guide_goes_round_it(town_
     town_roads(town())
     pts = points(ROUND_THE_BLOCK)
     preview = routing.DevRouter(config.load()).preview(pts, circuit=True)
-    assert "turns_back" not in preview and "too_short" not in preview
+    assert "turns_back" not in preview and "too_short" not in preview and "waypoints" not in preview
     assert preview["length_m"] == pytest.approx(1440, abs=2)
     guide = routing.guide(preview, pts)
     assert len(guide) == 4 and all(guide)
@@ -225,7 +237,7 @@ def test_the_development_preview_passes_a_loop_and_its_guide_goes_round_it(town_
 
 
 @pytest.mark.parametrize("data, pts, words", [
-    (town, [at(210, -100), at(419, 150), at(200, 299), at(1, 150), at(210, -100)], "side road|turns back"),
+    (town, [at(210, -100), at(419, 150), at(200, 299), at(1, 150), at(210, -100)], "^Point 1 is in a side road"),
     (eight, [at(-300, 0), at(-75, -50), at(75, 50), at(300, 0), at(75, -50), at(-75, 50), at(-300, 0)],
      "crosses its own road"),
 ])

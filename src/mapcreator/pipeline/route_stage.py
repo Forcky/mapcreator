@@ -412,7 +412,9 @@ def refusal(route: osm_graph.Route, points_xy: np.ndarray, max_length_km: float,
         return RouteTooShort(too_short_message(length, closed=closed), kind="circuit_too_short" if closed else "too_short")
     back = turn_back(route.xy)
     if back is not None:
-        place = turn_back_place(route.xy, back[0], back[1], points_xy, segment_names(route))
+        # A circuit's last point is its first again: name it as the first.
+        place = turn_back_place(route.xy, back[0], back[1], points_xy[:-1] if closed else points_xy,
+                                segment_names(route))
         return RouteTurnsBack(turns_back_message(back[1], float(s[back[0]]), **place),
                               kind="side_road" if place.get("side_street") else "turns_back",
                               point=place.get("point"), xy=route.xy[back[0]], along_m=float(s[back[0]]))
@@ -580,18 +582,21 @@ def u_turn_message(along_m: float) -> str:
 
 
 def turns_back_message(retraced_m: float, along_m: float, *, point: int | None = None, road: str | None = None,
-                       side_street: bool = False) -> str:
-    """What to tell the person, in the build's words and the preview's. `point`, `road` and `side_street` are
+                       side_street: bool = False, spur_m: float | None = None) -> str:
+    """What to tell the person, in the build's words and the preview's. `point`, `road`, `side_street` and `spur_m` are
     `turn_back_place`'s: with a point, the message names it (1-based, as the map numbers them), so the person
     knows which one to move."""
     twice = f" and drives {_distance(retraced_m)} of road twice" if retraced_m > RETRACE_LIMIT_M else ""
+    if point is None and not twice:
+        return (f"The route turns back on itself {_distance(along_m)} along, at a corner too sharp for a car. Move the "
+                "point near there so the route goes another way, or finish the track before the corner.")
     if point is None:
         return (f"The route turns back on itself {_distance(along_m)} along{twice}. A track can't go back the way it "
                 "came: move the point near there onto the road you mean, or finish the track before it turns.")
     n = point + 1
     if side_street:
         street = f" ({road})" if road else ""
-        amount = f" {_distance(retraced_m)}" if retraced_m > RETRACE_LIMIT_M else ""
+        amount = f" {_distance(retraced_m if spur_m is None else spur_m)}" if retraced_m > RETRACE_LIMIT_M else ""
         return (f"Point {n} is in a side road or track{street}, so the route drives{amount} in and back out. Move it "
                 "onto the road you mean, or remove it.")
     on = f" ({road})" if road else ""
@@ -610,7 +615,8 @@ def turn_back_place(xy: np.ndarray, back: int, retraced_m: float, points_xy: np.
                     names: Sequence[str | None] | None = None) -> dict:
     """Which of the person's points the route turns back at (`turn_back`'s index `back`), for
     `turns_back_message`: `point` (0-based), the `road` it's on, and whether that's a `side_street`, the route
-    leaving a road for it and coming straight back onto the same road. Empty when no point is near the turn.
+    leaving a road for it and coming straight back onto the same road (then `spur_m`, how far in it goes). Empty when no
+    point is near the turn.
 
     `points_xy`: the points as the person placed them, in `xy`'s metres. Each is where the router put it, the
     nearest place on the route, so the nearest place to a point is where the route passes through it.
@@ -642,6 +648,8 @@ def turn_back_place(xy: np.ndarray, back: int, retraced_m: float, points_xy: np.
     came_on = j0 >= 0 and s[back] - s[j0 + 1] <= window
     went_off = j1 < len(names) and s[j1] - s[back] <= window
     out["side_street"] = bool(came_on and went_off and names[j0] == names[j1])
+    if out["side_street"]:
+        out["spur_m"] = float(min(s[back] - s[j0 + 1], s[j1] - s[back]))  # this spur, not all the road driven twice
     return out
 
 
