@@ -65,6 +65,7 @@ Answered at M4 (AI opponents; Grasstree Hill, both layouts, and Brinktop Road; 8
 - **A lap can't use a place twice.** A loop that crosses its own road, on the level or by a bridge, is refused. Allowing it needs the ground, the gates and the AI line to tell two roads at one place apart.
 - **What's kept off the ends of a road is kept off the seam.** Signals, signs and parking within 70 m, gates and fords within 120 m, and a tunnel's box within 30 m of the seam are left out, as they are at the ends of any road. The seam is chosen away from side roads, so it costs little.
 - **No pit lane.** The pit boxes are spots beside the road near the start line, with nothing drawn to mark them.
+- **In practice some AI cars never leave their boxes** (23 Dec, Lutana block, 8 cars, 570 s): 2 of 7 left clockwise. The others turned the wheel towards the road between 36 and 81 s in, then held the brake to the end. On a stock circuit (Magione) none of the 7 left either in the same time, but they never tried. The cause isn't known; slope, distance from the road and a car in front are ruled out. Races aren't affected: the cars start from the grid.
 
 ## Gravel and narrow roads
 
