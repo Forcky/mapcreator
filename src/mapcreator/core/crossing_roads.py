@@ -7,7 +7,9 @@ The maintainer's answers to the flyovers research (17 Nov 2026):
   the route's deck, as its own ribbon with the terrain cut round it, like a side road's stub (`core.stubs`) but with
   no flares, no closure and no police car: it's out of reach, and the route's parapets keep cars off it. It's drawn
   only where the route's deck stands MIN_GAP_M or more above the ground the DEM shows under it (the rails' rule,
-  `roadside.BRIDGE_GAP_M`); with less, the elevation data predates the bridge and there's no room under it.
+  `roadside.BRIDGE_GAP_M`); with less, the elevation data predates the bridge and there's no room under it. Past
+  REACH_M it's carried on to VIEW_REACH_M from the crossing while its ground keeps clear of everything else's
+  (`_carried`), so its end isn't in plain view from the bridge (22 Dec 2026).
 - **A road over the route on its own bridge** (Q8, "yes"): the deck, visual only, in the generic style chosen for the
   route's own bridges (Q3: a concrete beam deck with a concrete barrier and one steel rail), with piers and
   abutments that have colliders where the eye sees them. The deck's top runs straight between the road's heights at
@@ -85,6 +87,8 @@ from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
 FORMAT_VERSION = 1
 
 REACH_M = 40.0  # each crossing road is drawn this far past the route's deck (under) or past its bridge's ends (over)
+VIEW_REACH_M = 280.0  # a road under the route's bridge is carried on to this far from the crossing where it's clear, so
+# it isn't seen ending square in the grass from the bridge (at 130 m it was, in game): within `crossings.ROAD_REACH_M`
 DECK_EDGE_M = 1.5  # the route's deck reaches this far past its road's edge: the kerb, footway and parapet (stage 1)
 ROW_M = 2.0  # a crossing road's rows, and a deck's, this far apart
 DEM_SMOOTH_M = 15.0  # a crossing road's heights: the DEM along it, smoothed over this, as a stub's own profile
@@ -125,12 +129,12 @@ OFF_ROADS_M = 0.25  # and an abutment this far off any other road: off it, as th
 UNDER_ROAD_M = 40.0  # another road under a bridge over the route, which its piers keep off: this far either side of it
 MERGE_JOIN_M = 0.5  # a ramp beside a road under the route's bridge joins it where its line comes this near the road's
 MERGE_PAD_ROWS = 5  # and that road is drawn on this many metres past the ramp's mouth either end at least...
-MERGE_CARRY_M = REACH_M  # ...and on to this far past it (its nose island and its join), as any road under the bridge
-# is drawn past the deck, where its line runs that far and its ground keeps clear of the others', so it doesn't end in
-# plain view a few metres past the nose
+MERGE_CARRY_M = REACH_M  # ...and on to this far past it (its nose island and its join), or to VIEW_REACH_M from the
+# crossing where that's further, where its line runs that far and its ground keeps clear of the others'
 MERGE_STUB_MIN_M = 20.0  # the ramp's own ribbon past its nose: at least this, or out to where it was drawn on its own
 MERGE_UNDER_DECK_M = 60.0  # within this of the route's bridge, the ramp's stub isn't held off the route's centreline
 MERGE_ID_BASE = 300000  # merges' ids, apart from the ramps' (200000 up)
+OVER_HALF_M = 10.0  # a road carried on keeps this far off the line of a road over the route, whose bridge comes first
 CLEAR_M = 0.5  # between a crossing road's ground and the route's, a stub's, or another crossing road's, as a stub's
 WINDOW_M = 400.0  # crossing roads' meshes are packed by material per this much of the route, as the stubs' are
 MATCH_M = 50.0  # a crossing is found on the smoothed centreline within this of where its route distance falls
@@ -657,7 +661,13 @@ def plan(crossings: list[dict], c, section, dem_sample, *, width_factor: float =
     # A ramp running beside a major road under the route's bridge, merging into it or leaving it: the two drawn as one
     # surface with the ramp's gore (`_merges`), where they would otherwise keep only the major one (`build`).
     beside = [np.asarray(o, float) for o in keep_off or [] if len(o) >= 3]
-    merges, under = _merges(under, {cr.get("id"): cr for cr in crossings}, route, dem_sample, width_factor, beside)
+    by_id = {cr.get("id"): cr for cr in crossings}
+    # What a road under the route's bridge isn't carried on into: the roads at the route's level, and those over it.
+    held = beside + [np.asarray(shapely.LineString(ln["line"]).buffer(OVER_HALF_M).exterior.coords)[:-1]
+                     for ln in (_road_line(cr) for cr in crossings if cr.get("relation") == "over")
+                     if ln is not None and len(ln["line"]) > 1]
+    merges, under = _merges(under, by_id, route, dem_sample, width_factor, held)
+    under = _carry_on(under, merges, by_id, route, dem_sample, held)
     beside += [np.asarray(r["outline"], float) for r in under]
     beside += [np.asarray(m["outline"], float) for m in merges]
     at_level = _grown(beside, OFF_ROADS_M)
@@ -687,7 +697,8 @@ def plan(crossings: list[dict], c, section, dem_sample, *, width_factor: float =
             break
         drawn = now
     return {"version": FORMAT_VERSION,
-            "rule": {"reach_m": REACH_M, "deck_edge_m": DECK_EDGE_M, "row_m": ROW_M, "min_gap_m": MIN_GAP_M,
+            "rule": {"reach_m": REACH_M, "view_reach_m": VIEW_REACH_M, "deck_edge_m": DECK_EDGE_M,
+                     "row_m": ROW_M, "min_gap_m": MIN_GAP_M,
                      "clearance_m": CLEARANCE_M, "deck_depth_m": DECK_DEPTH_M, "kerb_m": KERB_M,
                      "parapet_m": [PARAPET_W, PARAPET_H], "rail_top_m": RAIL_TOP, "pier_span_m": PIER_SPAN_M,
                      "pier_clear_m": PIER_CLEAR_M, "abutment_gap_m": ABUT_GAP_M, "width_factor": width_factor},
@@ -757,13 +768,14 @@ def _ramp_kind(link: dict, toward_join: int) -> str:
 
 
 def _merge(link_rec: dict, main_rec: dict, link: dict, main: dict, route: _Route, dem_sample, width_factor: float,
-           mid: int, blocking: shapely.Geometry | None = None) -> tuple[dict, dict] | None:
+           mid: int, blocking: shapely.Geometry | None = None,
+           roads: shapely.Geometry | None = None) -> tuple[dict, dict] | None:
     """A ramp (`link_rec`, under the route's bridge, crossing `link`) running beside a major road under it
     (`main_rec`, crossing `main`) that it merges into or leaves, planned as a slip ramp on that road (`core.ramps`): the
     road widened over the taper, the gore painted, its nose of mown grass and the ramp's own ribbon from there out to
     where the ramp would have been drawn. Returns the merge's record and the major road's record carried on over the
-    whole mouth and past it (`blocking`: the other roads' ground it stops short of), with rows a metre apart, or None
-    where it can't be drawn that way."""
+    whole mouth and past it (`blocking` and `roads`: the ground it stops short of, `_carry_clear`), with rows a metre
+    apart, or None where it can't be drawn that way."""
     from mapcreator.core import ramps as ramps_core
     from mapcreator.core import stubs
 
@@ -835,11 +847,10 @@ def _merge(link_rec: dict, main_rec: dict, link: dict, main: dict, route: _Route
     last = len(line.s) - 1
     i0 = int(max(min(int(round(a0)), lo - MERGE_PAD_ROWS), 0))
     i1 = int(min(max(int(round(b0)), hi + MERGE_PAD_ROWS), last))
-    clear = _carry_clear(line, look, route, float(main_rec["station_m"]), blocking)
-    while i0 > max(lo - int(round(MERGE_CARRY_M)), 0) and clear[i0 - 1]:
-        i0 -= 1
-    while i1 < min(hi + int(round(MERGE_CARRY_M)), last) and clear[i1 + 1]:
-        i1 += 1
+    clear = _carry_clear(line, road_m, look["width_m"] / 2, route, float(main_rec["station_m"]), blocking, roads)
+    carry = int(round(MERGE_CARRY_M))
+    i0, i1 = _carried(clear, i0, i1, min(lo - carry, int(line.at - VIEW_REACH_M)),
+                      max(hi + carry, int(line.at + VIEW_REACH_M)))
     cand, _ = candidate(i0, i1, stub_m)
     if cand is None:
         return None
@@ -856,20 +867,73 @@ def _merge(link_rec: dict, main_rec: dict, link: dict, main: dict, route: _Route
     return merge, main_new
 
 
-def _carry_clear(line: _Line, look: dict, route: _Route, at: float, blocking: shapely.Geometry | None) -> np.ndarray:
-    """Whether each of the major road's rows (`line`'s stations) has room for its road and verge clear of the route's
-    ground (past MERGE_UNDER_DECK_M from its crossing at `at`, as a ramp's stub keeps, `_merge`) and of `blocking`:
-    how far it's carried on past a ramp's mouth."""
-    w = look["width_m"] / 2
-    st, off, inside = route.project(at, line.xy)
-    gap = np.abs(off) - route.half_at(st, off) - (mesh.VERGE_M + mesh.SKIRT_STEPS_M[-1]) - (w + mesh.VERGE_M + CLEAR_M)
+def _carry_clear(line: _Line, road: dict, half: float, route: _Route, at: float, blocking: shapely.Geometry | None,
+                 roads: shapely.Geometry | None) -> np.ndarray:
+    """Whether a road under the route's bridge can be carried on over each of its rows (`line`'s stations, `half` its
+    half width): clear of the route's ground (past MERGE_UNDER_DECK_M from its crossing at `at`, as a ramp's stub
+    keeps, `_merge`) and of `blocking`, its road, verge and skirt; its road and verge clear of `roads`' paved ground
+    and their verges (two roads' skirts share the ground between them); and not on another bridge or in a tunnel along
+    it (`road`, its line's `ways`), where the DEM's ground isn't the road's."""
+    st, off, inside = route.project(at, line.xy, reach=3 * VIEW_REACH_M)
+    gap = np.abs(off) - route.half_at(st, off) - (mesh.VERGE_M + mesh.SKIRT_STEPS_M[-1]) - (
+        half + mesh.VERGE_M + CLEAR_M)
     clear = ~(inside & (gap < 0) & (np.abs(st - at) > MERGE_UNDER_DECK_M))
-    if blocking is not None and not blocking.is_empty:
-        nrm = cl.normals(line.heading)
-        reach = w + mesh.VERGE_M + mesh.SKIRT_STEPS_M[-1] + CLEAR_M
+    nrm = cl.normals(line.heading)
+    for ground, reach in ((blocking, half + mesh.VERGE_M + mesh.SKIRT_STEPS_M[-1] + CLEAR_M),
+                          (roads, half + 2 * mesh.VERGE_M + CLEAR_M)):
+        if ground is None or ground.is_empty:
+            continue
         segs = shapely.linestrings(np.stack([line.xy - nrm * reach, line.xy + nrm * reach], axis=1))
-        clear &= ~shapely.intersects(shapely.buffer(segs, ROW_M / 2 + CLEAR_M, cap_style="flat"), blocking)  # as `build`
+        clear &= ~shapely.intersects(shapely.buffer(segs, ROW_M / 2 + CLEAR_M, cap_style="flat"), ground)  # as `build`
+    for w in road["ways"]:
+        if w.get("bridge") or w.get("tunnel"):
+            a, b = sorted((line.to_s(w["from_m"]), line.to_s(w["to_m"])))
+            clear &= (line.s < a - FILL_PAD_M) | (line.s > b + FILL_PAD_M)
     return clear
+
+
+def _carried(clear: np.ndarray, i0: int, i1: int, lo: int, hi: int) -> tuple[int, int]:
+    """Rows i0 to i1 carried on either way while the next row is `clear`, to rows `lo` and `hi` at most."""
+    while i0 > max(lo, 0) and clear[i0 - 1]:
+        i0 -= 1
+    while i1 < min(hi, len(clear) - 1) and clear[i1 + 1]:
+        i1 += 1
+    return i0, i1
+
+
+def _carry_on(roads: list[dict], merges: list[dict], by_id: dict, route: _Route, dem_sample,
+              keep_off: list[np.ndarray]) -> list[dict]:
+    """The roads under the route's bridges carried on past REACH_M to VIEW_REACH_M from their crossings, where they're
+    clear (`_carry_clear`), major roads first: rows ROW_M apart added at either end, those planned kept as they are,
+    `core` their first and last. A road a ramp merges beside is carried on already (`_merge`), and a ramp's own road is
+    left at REACH_M (it soon meets another). The mesh stage draws none of the rows added on their own (`build`)."""
+    blocking = shapely.union_all([shapely.Polygon(o).buffer(0) for o in keep_off if len(o) >= 3])
+    ramps = [shapely.Polygon(m[k]).buffer(0) for m in merges for k in ("outline", "island_outline")]
+    out = {r["id"]: r for r in roads}
+    for r in sorted(roads, key=lambda r: (r["rank"], r["id"])):
+        if r.get("merges") or str(r.get("highway") or "").endswith("_link"):
+            continue
+        crossing = by_id[r["crossings"][0]]
+        road = _road_line(crossing)
+        line = _smoothed(road)
+        z_s, _ = _heights(line, dem_sample, humps_at=line.at)
+        others = shapely.union_all([shapely.Polygon(o["outline"]).buffer(0) for o in out.values() if o["id"] != r["id"]]
+                                   + ramps)
+        half = r["width_m"] / 2
+        clear = _carry_clear(line, road, half, route, r["station_m"], blocking, others)
+        ss = np.asarray(r["rows"]["s"], float)
+        i0, i1 = _carried(clear, int(math.floor(ss[0])), min(int(math.ceil(ss[-1])), len(clear) - 1),
+                          int(line.at - VIEW_REACH_M), int(line.at + VIEW_REACH_M))
+        before = ss[0] - ROW_M * np.arange(int((ss[0] - line.s[i0]) / ROW_M), 0, -1)
+        after = ss[-1] + ROW_M * np.arange(1, int((line.s[i1] - ss[-1]) / ROW_M) + 1)
+        if not len(before) and not len(after):
+            continue
+        more = [_rows_record(line, x, z_s) for x in (before, after)]
+        rows = {k: more[0][k] + r["rows"][k] + more[1][k] for k in r["rows"]}
+        out[r["id"]] = {**r, "rows": rows, "core": [len(before), len(before) + len(ss) - 1],
+                        "length_m": round(rows["s"][-1] - rows["s"][0], 1),
+                        "outline": _r2(np.asarray(_paved(rows, half).exterior.coords)[:-1])}
+    return [out[r["id"]] for r in roads]
 
 
 def _merges(roads: list[dict], by_id: dict, route: _Route, dem_sample, width_factor: float,
@@ -891,10 +955,10 @@ def _merges(roads: list[dict], by_id: dict, route: _Route, dem_sample, width_fac
             if not mine.intersects(shapely.Polygon(main_rec["outline"])):
                 continue
             others = [np.asarray(r["outline"], float) for r in out if r is not link_rec and r is not main_rec]
-            blocking = shapely.union_all([shapely.Polygon(o).buffer(0) for o in list(keep_off or []) + others
-                                          if len(o) >= 3])
+            blocking, beside = (shapely.union_all([shapely.Polygon(o).buffer(0) for o in ground if len(o) >= 3])
+                                for ground in (list(keep_off or []), others))
             got = _merge(link_rec, main_rec, link, by_id.get(main_rec["crossings"][0]), route, dem_sample,
-                         width_factor, MERGE_ID_BASE + len(merges), blocking)
+                         width_factor, MERGE_ID_BASE + len(merges), blocking, beside)
             if got is None:
                 continue
             merge, main_new = got
@@ -1138,7 +1202,8 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
 
     from mapcreator.core import ramps as ramps_core
 
-    order = lambda r: (r["rank"], -r["length_m"], r["id"])  # noqa: E731
+    # Major roads first; a road a ramp merges beside before the others of its class, since it must be drawn whole.
+    order = lambda r: (r["rank"], not r.get("merges"), -r["length_m"], r["id"])  # noqa: E731
     roads = sorted(doc["roads"], key=order)
     merges: dict[int, list[dict]] = {}
     for m in doc.get("merges") or []:
@@ -1201,6 +1266,8 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
                else "there's no room for it beside the route's own ground")
         drawn = False
         runs = _runs(~(blocked | walled))
+        if r.get("core"):  # the rows it's carried on over (`_carry_on`) only where they run on from the rest of it
+            runs = [(a, b) for a, b in runs if a <= r["core"][1] and b > r["core"][0]]
         if mine and runs != [(0, len(xy))]:  # a ramp's mouth needs the road whole, every row as planned
             unmerge(mine, "the road it runs beside isn't drawn whole")
             mine = []

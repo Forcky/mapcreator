@@ -129,19 +129,62 @@ def test_a_crossing_road_stops_at_a_dead_end_and_at_the_route_and_goes_round_a_l
 
 # -- the plan -----------------------------------------------------------------------------------------------------------
 
-def test_a_road_under_the_route_s_bridge_is_planned_40_m_past_the_deck_either_side_from_the_dem():
+def test_a_road_under_the_route_s_bridge_is_planned_past_the_deck_either_side_from_the_dem():
     c, sec = road(z=10.0, z_raw=np.where(np.abs(np.arange(1001) - 500) < 30, 4.0, 10.0))  # a 6 m gap under the deck
-    p = cr.plan([crossing("under")], c, sec, flat(4.0))
+    p = cr.plan([crossing("under", length=300.0)], c, sec, flat(4.0))
     (r,) = p["roads"]
     assert (r["kind"], r["deck"], r["highway"], r["style"], r["width_m"]) == ("under", None, "secondary", "road", 6.4)
     assert r["gap_m"] == pytest.approx(6.0)
-    # From 40 m past the deck's edge (the road's edge and 1.5 m) on one side to the same on the other.
-    assert r["length_m"] == pytest.approx(2 * (HALF + cr.DECK_EDGE_M + cr.REACH_M), abs=2.5)
+    # Its core from 40 m past the deck's edge (the road's edge and 1.5 m) on one side to the same on the other, and on
+    # to VIEW_REACH_M from the crossing, its end out of plain view from the bridge.
+    ss = r["rows"]["s"]
+    assert ss[r["core"][1]] - ss[r["core"][0]] == pytest.approx(2 * (HALF + cr.DECK_EDGE_M + cr.REACH_M), abs=2.5)
+    assert r["length_m"] == pytest.approx(2 * cr.VIEW_REACH_M, abs=2 * cr.ROW_M)
     xy = np.asarray(r["rows"]["xy"])
     assert np.diff(r["rows"]["s"]) == pytest.approx(cr.ROW_M, abs=0.05)
     assert np.abs(xy[:, 0] - 500.0).max() < 0.05 and xy[0, 1] < -40 and xy[-1, 1] > 40
     assert np.asarray(r["rows"]["z"]) == pytest.approx(4.0, abs=0.01)
     assert p["decks"] == [] and p["skipped"] == []
+
+
+def gap_under():
+    return road(z=10.0, z_raw=np.where(np.abs(np.arange(1001) - 500) < 30, 4.0, 10.0))
+
+
+def test_a_road_under_the_route_s_bridge_is_carried_on_only_to_other_ground_or_a_bridge_or_a_tunnel():
+    c, sec = gap_under()
+    stub = np.array([[480.0, 150.0], [520.0, 150.0], [520.0, 156.0], [480.0, 156.0]])  # a side road's, across it
+    # A creek's bridge from 100 to 120 m south of the crossing (200 to 180 m along its line).
+    ways = [(0.0, 180.0, False), (180.0, 200.0, True), (200.0, 600.0, False)]
+    p = cr.plan([crossing("under", length=300.0, road_ways=ways)], c, sec, flat(4.0), keep_off=[stub])
+    y = np.asarray(p["roads"][0]["rows"]["xy"])[:, 1]
+    assert -100.0 + cr.FILL_PAD_M - 0.1 <= y[0] < -90.0
+    assert 120.0 < y[-1] < 150.0 - cr.CLEAR_M
+
+
+def test_a_road_carried_on_stops_at_a_road_over_the_route_and_beside_another_under_it():
+    c, sec = gap_under()
+    under = crossing("under", length=300.0)
+    over = crossing("over", x=700.0, deg=45.0, length=400.0, cid=1, way_id=9, bridge=True)  # meets its line at y = -200
+    p = cr.plan([under, over], c, sec, flat(4.0))
+    (r,) = [r for r in p["roads"] if r["kind"] == "under"]
+    y = np.asarray(r["rows"]["xy"])[:, 1]
+    assert -200.0 + cr.OVER_HALF_M < y[0] < -150.0 and y[-1] == pytest.approx(cr.VIEW_REACH_M, abs=2 * cr.ROW_M)
+    # Another road under the bridge that runs into it further on: the minor one stops short of it.
+    minor = crossing("under", x=520.0, deg=95.71, length=300.0, cid=2, way_id=11, highway="tertiary")
+    roads = {r["way_id"]: r for r in cr.plan([under, minor], c, sec, flat(4.0))["roads"]}
+    a, b = (np.asarray(roads[w]["rows"]["xy"]) for w in (7, 11))
+    assert a[-1, 1] > 270.0 and 60.0 < b[-1, 1] < 110.0  # they would meet at 200 m
+
+
+def test_the_rows_a_road_is_carried_on_over_are_drawn_only_in_one_piece_with_the_rest():
+    c, sec = gap_under()
+    p = cr.plan([crossing("under", length=300.0)], c, sec, flat(4.0))
+    # Ground the plan didn't know of, across it 100 m north.
+    b = cr.build(p, shapely.box(480.0, 100.0, 520.0, 110.0), FRAME, flat(4.0), skirt=True)
+    (piece,) = b.pieces
+    y = np.asarray(p["roads"][0]["rows"]["xy"])[piece["rows"], 1]
+    assert y[0] < -270.0 and 80.0 < y[1] < 100.0
 
 
 def test_a_road_under_a_bridge_the_dem_shows_no_gap_under_is_left_out_as_predating_it():
@@ -306,9 +349,9 @@ def built_scene(p, c, sec, dem, *, taken=None, skirt=True):
     fp = cr.footprint(None, b, len(c["s"]))
     meshes = mesh.ribbon_meshes(rb, c["s"], FRAME, skirt=skirt) + b.meshes
     if skirt:
-        meshes += mesh.terrain_meshes(rb, 150.0, dem, FRAME, extra=fp)
+        meshes += mesh.terrain_meshes(rb, 200.0, dem, FRAME, extra=fp)
     else:
-        meshes += mesh.terrain_meshes(rb, 150.0, dem, FRAME, extra=fp, fold_skirt=True)
+        meshes += mesh.terrain_meshes(rb, 200.0, dem, FRAME, extra=fp, fold_skirt=True)
     return rb, b, meshes
 
 
