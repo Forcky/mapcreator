@@ -144,6 +144,12 @@ def _drawable(px: np.ndarray, tolerance: float = 0.5) -> list[tuple[float, float
     return [tuple(p) for p in (np.asarray(line.coords) if line is not None and not line.is_empty else px)]
 
 
+def turning(e: np.ndarray, n: np.ndarray) -> str:
+    """Which way round a closed line of eastings and northings goes: "clockwise" or "anticlockwise" on the map."""
+    e, n = np.asarray(e, float) - float(e[0]), np.asarray(n, float) - float(n[0])
+    return "anticlockwise" if float(np.sum(e[:-1] * n[1:] - e[1:] * n[:-1])) > 0 else "clockwise"
+
+
 def map_files(xz: np.ndarray) -> tuple[Image.Image, str]:
     """map.png and map.ini from the centreline in AC X/Z (north up, as the game draws it)."""
     lo, hi = xz.min(axis=0), xz.max(axis=0)

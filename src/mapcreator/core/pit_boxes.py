@@ -1,0 +1,167 @@
+"""A circuit's pit boxes: places for a parked car beside the road, clear of it.
+
+The game puts a car in its pit box when it has stood stuck in a race for half a minute or so, and leaves it there
+(seen in game, 23 Dec 2026). On a road with two ends the boxes are the grid spots, and nobody comes past those again.
+On a circuit the whole field does: one stuck car stopped a race for good, each lap adding the cars that met it. So a
+circuit's boxes stand off the road, wherever the built ground has room: level enough, joined to the road without a
+step, and with nothing standing on it.
+
+It reads the built meshes, so whatever is there (a footpath, a paved side street behind its closure, a paddock's
+verge) is judged as a car would find it.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import shapely
+from scipy.spatial import cKDTree
+
+from mapcreator.core.layout import SPAWN_HEIGHT_M, Dummy, RoadModel
+from mapcreator.core.scene import LocalFrame, Mesh
+
+HALF_LENGTH_M, HALF_WIDTH_M = 2.4, 1.0  # a car's
+# From the road's edge to the box's middle, in the order tried: a car's width clear first, nearer where that's all
+# there is. The nearest leaves 0.8 m between the edge and the car.
+OFFSETS_M = (3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0, 2.4, 1.8)
+STEP_M = 2.0  # between the places tried along the road
+AHEAD_M = 10.0  # the first place tried is this far behind the start line
+REACH_M = 1500.0  # and the last this far from it, each way
+APART_M = 7.0  # between two boxes' middles
+SLOPE_MAX = 0.12  # of the ground under the car, along and across
+# Along the car, the flattest places are taken first, however far off: on 9% a car with no brake on rolled out of its
+# box and over the road (in game, 23 Dec 2026). Tyres hold about 1.5% by themselves. Across, they hold it anyway.
+ROLLS = (0.015, 0.03, 0.05, 0.08, SLOPE_MAX)
+ROUGH_MAX_M = 0.08  # the ground's distance from level under the car, slope aside
+RISE_MAX_M = 0.2  # between points PATH_STEP_M apart on the way to the road: a kerb is 0.15 m
+PATH_STEP_M = 0.25
+BEND_RADIUS_M = 60.0  # no box beside a bend tighter than this: cars run wide there
+BEND_NEAR_M = 25.0
+SOLID_CLEAR_M = 3.2  # from the box's middle to a collider (validation asks 3 m)
+SEEN_CLEAR_M = 0.3  # from the car's sides to anything drawn that stands on the ground
+NOSE_CLEAR_M = 3.0  # and from its nose, to drive out
+STANDS_M = (0.12, 2.2)  # what stands on the ground: reaching over the first height, starting under the second
+
+
+def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], start_m: float, want: int) -> list[Dummy]:
+    """Up to `want` boxes for a layout whose start line is `start_m` along, as AC_PIT_<k> dummies: those nearest the
+    line of the flattest ones (`ROLLS`), behind it before ahead of it, facing the layout's direction. `meshes`: every mesh of the built track."""
+    from mapcreator.core.validate import _Cover, is_ground_mesh  # validate reads this package's meshes back
+
+    def plan(en: np.ndarray) -> np.ndarray:
+        """Eastings and northings as AC's x and z."""
+        return frame.to_ac(en[..., 0], en[..., 1], np.zeros(en.shape[:-1]))[..., [0, 2]]
+
+    reach = min(REACH_M, road.length / 2)
+    back = np.arange(AHEAD_M, reach, STEP_M)
+    places = np.column_stack([-back, back]).ravel()  # behind, ahead, further behind...
+    around = np.array([[road.at(start_m + d)[k] for k in ("e", "n")] for d in np.arange(-reach, reach + 20.0, 20.0)])
+    near = cKDTree(plan(around))
+
+    def close(m: Mesh) -> np.ndarray:
+        """The mesh's triangles within reach of the stretch searched."""
+        t = m.positions[m.triangles].astype(float)
+        if not len(t):
+            return t
+        middle = t[:, :, [0, 2]].mean(axis=1)
+        size = np.hypot(*(t[:, :, [0, 2]] - middle[:, None]).transpose(2, 0, 1)).max(axis=1)
+        return t[near.query(middle)[0] <= size + 40.0]
+
+    ground = np.concatenate([close(m) for m in meshes if is_ground_mesh(m.name)] or [np.zeros((0, 3, 3))])
+    if not len(ground):
+        return []
+    cover = _Cover(ground)
+    others = [(close(m), "WALL" in m.name) for m in meshes if not is_ground_mesh(m.name)]
+    others = [(t, solid) for t, solid in others if len(t)]
+    stands = np.concatenate([t for t, _ in others]) if others else np.zeros((0, 3, 3))
+    solid = np.concatenate([np.full(len(t), w) for t, w in others]) if others else np.zeros(0, dtype=bool)
+    # In plan an upright face is a line, so each triangle is taken as its outline.
+    shapes = shapely.linestrings(stands[:, [0, 1, 2, 0]][:, :, [0, 2]]) if len(stands) else np.zeros(0, dtype=object)
+    index = shapely.STRtree(shapes)
+    low, high = (stands[:, :, 1].min(axis=1), stands[:, :, 1].max(axis=1)) if len(stands) else (np.zeros(0),) * 2
+    middle_xy = np.column_stack([road.e, road.n])
+    centre, half = cKDTree(middle_xy), np.maximum(road.half_left, road.half_right)
+    step = float(road.d[1] - road.d[0])
+    n = len(road.d) - 1
+    bend = np.abs(road.curvature[:-1]) > 1.0 / BEND_RADIUS_M
+    k = int(BEND_NEAR_M / step)
+    bend = np.convolve(np.concatenate([bend[-k:], bend, bend[:k]]), np.ones(2 * k + 1), mode="valid") > 0
+    along, across = (a.ravel() for a in np.meshgrid(np.linspace(-HALF_LENGTH_M, HALF_LENGTH_M, 5),
+                                                    np.linspace(-HALF_WIDTH_M, HALF_WIDTH_M, 4), indexing="ij"))
+    level = np.column_stack([along, across, np.ones(len(along))])
+
+    def fits(d: float, side: float, off: float) -> tuple[int, np.ndarray, float, dict] | None:
+        """How flat the box is (its place in `ROLLS`), its middle and its ground's height, where a car can stand `off` metres past the road's edge."""
+        p = road.at(d)
+        way = np.array([np.cos(p["heading"]), np.sin(p["heading"])])
+        out = side * np.array([-way[1], way[0]])
+        edge = p["half_left"] if side > 0 else p["half_right"]
+        xy = np.array([p["e"], p["n"]]) + out * (edge + off)
+        # Clear of the road everywhere, not only beside this place: the inside of a corner reaches its other leg.
+        i = centre.query_ball_point(xy, float(half.max()) + min(OFFSETS_M))
+        if len(i) and (np.hypot(*(middle_xy[i] - xy).T) < half[i] + min(OFFSETS_M) - 0.05).any():
+            return None
+        feet = xy + along[:, None] * way + across[:, None] * out
+        path = xy - np.arange(0.0, off + 0.5, PATH_STEP_M)[:, None] * out
+        both = np.vstack([feet, path])
+        h = cover.top(plan(both))
+        if not np.isfinite(h).all():
+            return None
+        h, way_out = h[:len(feet)], h[len(feet):]
+        fit = np.linalg.lstsq(level, h, rcond=None)[0]
+        if np.abs(fit[:2]).max() > SLOPE_MAX or np.abs(level @ fit - h).max() > ROUGH_MAX_M \
+                or np.abs(np.diff(way_out)).max() > RISE_MAX_M:
+            return None
+        at = plan(xy)
+        if len(stands):
+            corners = xy + np.array([[-HALF_LENGTH_M, -HALF_WIDTH_M], [HALF_LENGTH_M + NOSE_CLEAR_M, -HALF_WIDTH_M],
+                                     [HALF_LENGTH_M + NOSE_CLEAR_M, HALF_WIDTH_M],
+                                     [-HALF_LENGTH_M, HALF_WIDTH_M]]) @ np.array([way, out])
+            car = shapely.Polygon(plan(corners))
+            beside = index.query(car, predicate="dwithin", distance=SEEN_CLEAR_M)
+            round_it = index.query(shapely.Point(at), predicate="dwithin", distance=SOLID_CLEAR_M)
+            hit = np.concatenate([beside, round_it[solid[round_it]]])
+            y = float(fit[2])
+            if ((high[hit] > y + STANDS_M[0]) & (low[hit] < y + STANDS_M[1])).any():
+                return None
+        return int(np.searchsorted(ROLLS, abs(fit[0]))), at, float(fit[2]), p
+
+    def spread(boxes: list[tuple]) -> list[tuple]:
+        """The first `want` of the boxes, flattest first, that keep apart."""
+        out: list[tuple] = []
+        for box in sorted(boxes, key=lambda b: b[0]):  # a stable sort: the nearest first among equals
+            if len(out) < want and all(np.hypot(*(box[1] - b[1])) >= APART_M for b in out):
+                out.append(box)
+        return out
+
+    boxes: list[tuple] = []
+    for d in start_m + places:
+        if bend[int(round((d % road.length) / step)) % n]:
+            continue
+        for side in (1.0, -1.0):  # the left first: the side a car in trouble pulls over to here
+            best = None
+            for off in OFFSETS_M:
+                box = fits(float(d), side, off)
+                if box is not None and (best is None or box[0] < best[0]):
+                    best = box
+                if best is not None and best[0] == 0:
+                    break
+            if best is not None:
+                boxes.append(best)
+        if len(spread([b for b in boxes if b[0] == 0])) >= want:
+            break
+    found = []
+    for k, (_, at, y, p) in enumerate(spread(boxes)):
+        forward = [float(np.cos(p["heading"])), 0.0, float(-np.sin(p["heading"]))]
+        found.append(Dummy(f"AC_PIT_{k}", [float(at[0]), y + SPAWN_HEIGHT_M, float(at[1])], forward))
+    return found
+
+
+def instead_of_grid(dummies: list[Dummy], boxes: list[Dummy]) -> list[Dummy]:
+    """The layout's dummies with `boxes` for pit boxes. The game takes as many cars as there are boxes, so where fewer
+    were found than the grid has spots, the grid is cut to match; with under two there'd be nobody to race, and the
+    grid spots stay the boxes."""
+    if len(boxes) < 2:
+        return dummies
+    spots = {f"AC_START_{k}" for k in range(len(boxes))}
+    return [d for d in dummies if not d.name.startswith("AC_PIT_")
+            and (not d.name.startswith("AC_START_") or d.name in spots)] + boxes

@@ -20,6 +20,8 @@ MAX_WAYPOINTS = 25
 MAX_SNAP_M = 150.0
 # A job's guide (`Job.guide`): at most this many points in all.
 MAX_GUIDE_POINTS = 600
+# With fewer points than this the way back from the last to the first is the way out again.
+MIN_CIRCUIT_POINTS = 3
 EARTH_RADIUS_M = 6_371_008.8
 
 
@@ -76,6 +78,14 @@ def straight_line_m(waypoints: list[Waypoint]) -> float:
     return total
 
 
+def check_circuit(waypoints: list[Waypoint]) -> None:
+    """Raise ValueError unless a circuit's waypoints go round a loop and end where they began."""
+    if waypoints[0] != waypoints[-1]:
+        raise ValueError("a circuit's last waypoint is its first again")
+    if len({(w.lon, w.lat) for w in waypoints}) < MIN_CIRCUIT_POINTS:
+        raise ValueError(f"a circuit needs at least {MIN_CIRCUIT_POINTS} different points round the loop")
+
+
 class Job(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -95,6 +105,9 @@ class Job(BaseModel):
     kerbs: Kerbs = Kerbs.AUTO
     # Traffic signals (`core.signals`): flashing amber (a closed road), or "cycling" through green, amber and red.
     signals: Signals = Signals.FLASHING
+    # A closed circuit (`core.circuit`): the waypoints go round a loop and end where they began (the last is the first
+    # again), and the track has counted laps instead of a start and a finish.
+    circuit: bool = False
     # The route preview's path between each point and the next (one list per leg, each in order), as points along it
     # (`service.routing.guide`): the build routes through them where its own roads allow, so it drives the road the
     # person saw rather than finding its own way (`route_stage.find_guided_route`). Only the web app sets it; a job
@@ -108,6 +121,12 @@ class Job(BaseModel):
             if (a.lon, a.lat) == (b.lon, b.lat):
                 raise ValueError("consecutive waypoints must differ")
         return wps
+
+    @model_validator(mode="after")
+    def _circuit_closes(self) -> Job:
+        if self.circuit:
+            check_circuit(self.waypoints)
+        return self
 
     @model_validator(mode="after")
     def _guide_fits(self) -> Job:

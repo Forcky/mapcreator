@@ -17,6 +17,7 @@ from scipy.spatial import cKDTree
 from mapcreator.config import Settings
 from mapcreator.core import bridge_records
 from mapcreator.core import centreline
+from mapcreator.core import circuit as circuit_core
 from mapcreator.core import crossings as crossings_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import junctions as junctions_core
@@ -88,17 +89,31 @@ RETRACE_LIMIT_M = 1.0  # every route built before this check measured 0 m
 MIN_LENGTH_M = layout_core.MIN_LENGTH_M + 10.0
 
 
-def too_short_message(length_m: float) -> str:
-    """What to tell the person about a route shorter than `MIN_LENGTH_M`, in the build's words and the preview's."""
+# And the shortest circuit: both directions' grids and three timing gates, each on its own piece of road.
+MIN_CIRCUIT_M = 300.0
+
+
+def too_short_message(length_m: float, *, closed: bool = False) -> str:
+    """What to tell the person about a route shorter than `MIN_LENGTH_M` (or a circuit than `MIN_CIRCUIT_M`), in the
+    build's words and the preview's."""
+    if closed:
+        return (f"The circuit is {_distance(length_m)} round; a lap needs at least {_distance(MIN_CIRCUIT_M)} of road. "
+                "Move the points further apart.")
     return (f"The route is {_distance(length_m)} long; a track needs at least {_distance(MIN_LENGTH_M)} of road "
             "for its start and finish gates. Move the points further apart.")
 
 
-def turn_back(xy: np.ndarray) -> tuple[int, float] | None:
+# The preview refuses a corner this much short of the build's limit: its line is rounded on the way from the router, and
+# a corner it measured at 149.7 degrees was over 150 in the build (Alpine Crescent into Dalmonte Grove, Dec 2026).
+PREVIEW_MARGIN_DEG = 1.5
+
+
+def turn_back(xy: np.ndarray, margin_deg: float = 0.0) -> tuple[int, float] | None:
     """Where the route first goes back the way it came: the index of the point, and how much road it drives twice
     (metres). Either a segment runs over road already driven (`centreline.retraced`), or a single node turns harder
     than `centreline.REVERSAL_DEG`, as where two points on one stretch of road send it out and back. No route built
-    before this check had either: its sharpest single-node turn was a junction in Richmond, 108 degrees."""
+    before this check had either: its sharpest single-node turn was a junction in Richmond, 108 degrees.
+    `margin_deg`: refuse a single node this much sooner (the preview's, `PREVIEW_MARGIN_DEG`)."""
     xy = np.asarray(xy, dtype=float)
     retraced_m, first = centreline.retraced(xy)
     found = [first] if first is not None and retraced_m > RETRACE_LIMIT_M else []
@@ -107,7 +122,7 @@ def turn_back(xy: np.ndarray) -> tuple[int, float] | None:
     if len(keep) >= 2:
         h = np.arctan2(seg[keep, 1], seg[keep, 0])
         turn = np.degrees(np.abs(np.angle(np.exp(1j * np.diff(h)))))
-        found += [int(i) for i in keep[1:][turn > centreline.REVERSAL_DEG]]  # the node the turn is at
+        found += [int(i) for i in keep[1:][turn > centreline.REVERSAL_DEG - margin_deg]]  # the node the turn is at
     return (min(found), retraced_m) if found else None
 
 
@@ -382,7 +397,12 @@ def find_route(data: dict, tracks: dict, routable: bool, to_xy, waypoints_xy: np
     if guide is not None:
         legs = [guide_points(full, leg) for leg in guide]
         points = np.vstack([points[:1]] + [np.vstack([leg, points[i + 1:i + 2]]) for i, leg in enumerate(legs)])
-    route = osm_graph.route(full, points, **kw)
+    try:
+        route = osm_graph.route(full, points, **kw)
+    except osm_graph.RouteError as e:
+        if guide is not None and e.point is not None:  # an index into `points`, guide points and all
+            e.xy = points[e.point]
+        raise
     used = {route.ways[int(w)]["id"] for w in route.seg_way
             if route.ways[int(w)]["tags"].get("highway") in ("track", "service")}
     data = with_ways(data, tracks, used) if used else data
@@ -390,26 +410,60 @@ def find_route(data: dict, tracks: dict, routable: bool, to_xy, waypoints_xy: np
     return route.on(g), g, data
 
 
-def refusal(route: osm_graph.Route, points_xy: np.ndarray, max_length_km: float) -> osm_graph.RouteError | None:
+# A guided route the build refuses is tried again without the guide's points this near the spot, further out each time:
+# a point on the wrong side of a divided road turns the route round at the next gap in the median, a few hundred metres
+# away (`find_guided_route`). What's found then has to pass this near every guide point, and be at most this much
+# longer than the path (`_strays`).
+GUIDE_DROP_M = (60.0, 150.0, 300.0, 600.0)
+GUIDE_NEAR_M = 50.0
+GUIDE_LONGER, GUIDE_LONGER_M = 1.1, 200.0
+
+
+def _guide_path(points_xy: np.ndarray, guide: list[np.ndarray]) -> np.ndarray:
+    """The preview's path as the job gives it: the person's points with each leg's guide points between them."""
+    return np.vstack([points_xy[:1]] + [np.vstack([np.reshape(leg, (-1, 2)), points_xy[i + 1:i + 2]])
+                                        for i, leg in enumerate(guide)])
+
+
+def _strays(xy: np.ndarray, points_xy: np.ndarray, guide: list[np.ndarray]) -> bool:
+    """Whether a route isn't the preview's path (GUIDE_NEAR_M, GUIDE_LONGER; a point as the person placed it may be as
+    far off it as any build takes, `MAX_SNAP_M`)."""
+    leg_points = np.vstack([np.reshape(leg, (-1, 2)) for leg in guide])
+    for pts, near_m in ((leg_points, GUIDE_NEAR_M), (points_xy, osm_graph.MAX_SNAP_M)):
+        if len(pts) and np.hypot(*(_nearest_on_line(pts, xy) - pts).T).max() > near_m:
+            return True
+    seen = cumulative(_guide_path(points_xy, guide))[-1]
+    return bool(cumulative(xy)[-1] > seen * GUIDE_LONGER + GUIDE_LONGER_M)
+
+
+def refusal(route: osm_graph.Route, points_xy: np.ndarray, max_length_km: float, *,
+            closed: bool = False) -> osm_graph.RouteError | None:
     """Why the build refuses a route as drawn, in the words it tells the person, or None where it doesn't: too long,
     too short, turning back on itself (`points_xy`, the person's points, name the place), a U-turn or back alongside
-    itself."""
+    itself. `closed`: a circuit, which can't meet or cross itself either."""
     s = cumulative(route.xy)
     length = float(s[-1])
     if length > max_length_km * 1000:
         return RouteTooLong(f"The route is {length / 1000:.1f} km; the limit is {max_length_km:g} km.", kind="too_long")
-    if length < MIN_LENGTH_M:
-        return RouteTooShort(too_short_message(length), kind="too_short")
+    if length < (MIN_CIRCUIT_M if closed else MIN_LENGTH_M):
+        return RouteTooShort(too_short_message(length, closed=closed), kind="circuit_too_short" if closed else "too_short")
     back = turn_back(route.xy)
     if back is not None:
-        place = turn_back_place(route.xy, back[0], back[1], points_xy, segment_names(route))
-        return RouteTurnsBack(turns_back_message(back[1], float(s[back[0]]), **place),
+        # A circuit's last point is its first again: name it as the first.
+        place = turn_back_place(route.xy, back[0], back[1], points_xy[:-1] if closed else points_xy,
+                                segment_names(route))
+        return RouteTurnsBack(turns_back_message(back[1], float(s[back[0]]), **place, closed=closed),
                               kind="side_road" if place.get("side_street") else "turns_back",
                               point=place.get("point"), xy=route.xy[back[0]], along_m=float(s[back[0]]))
     u = u_turn(route.xy, ring_spans(route), segment_names(route))
     if u is not None:
         return RouteTurnsBack(u_turn_message(float(s[u])), kind="u_turn", xy=route.xy[u], along_m=float(s[u]))
-    beside = alongside(route.xy)
+    if closed:
+        met = circuit_core.meets_itself(route.xy)
+        if met is not None:
+            at = [float(np.interp(met[0], s, route.xy[:, k])) for k in (0, 1)]
+            return RouteTurnsBack(meets_itself_message(), kind="crosses_itself", xy=(at[0], at[1]), along_m=met[0])
+    beside = alongside(route.xy, closed=closed)
     if beside is not None:
         return RouteTurnsBack(alongside_message(float(s[beside[0]]), beside[1]), kind="alongside",
                               xy=route.xy[beside[0]], along_m=float(s[beside[0]]))
@@ -428,28 +482,103 @@ def locate(error: osm_graph.RouteError, to_lonlat, waypoints: Sequence) -> osm_g
 
 
 def find_guided_route(data: dict, tracks: dict, routable: bool, to_xy, points_xy: np.ndarray,
-                      guide: list[np.ndarray] | None,
-                      max_length_km: float) -> tuple[osm_graph.Route, osm_graph.RoadGraph, dict]:
+                      guide: list[np.ndarray] | None, max_length_km: float, *,
+                      circuit: bool = False) -> tuple[osm_graph.Route, osm_graph.RoadGraph, dict]:
     """The route the build drives: along the preview's path (`guide`) where that gives one the build accepts, so the
     road built is the road the person saw; else, or without a guide, through the person's points alone, as before,
     raising why that's refused (`refusal`). On 21 Dec 2026 a Canberra road the preview passed was refused five times
-    over: routed through the points alone, the build's own roads took point 2 into a side street and back out."""
-    if guide:
+    over: routed through the points alone, the build's own roads took point 2 into a side street and back out.
+
+    `circuit`: the points go round a loop, and the route comes back started and finished at its seam (`at_seam`).
+
+    One point on the preview's path can spoil it: beside a junction or on a divided road, the build's roads can put it
+    on the wrong one, so the route turns back there. The path is then followed again without the points near that
+    spot, further out each time (`GUIDE_DROP_M`), the person's middle points among them, which lie on the path or beside
+    it; the start and finish stay. The route found must still be the path (`_strays`)."""
+    points_xy = np.asarray(points_xy, dtype=float)
+    legs = guide
+    for drop_m in GUIDE_DROP_M if guide else ():
+        ends = points_xy if legs is guide else points_xy[[0, -1]]
         try:
-            found = find_route(data, tracks, routable, to_xy, points_xy, guide=guide)
+            found = find_route(data, tracks, routable, to_xy, ends, guide=legs)
+            found, why = _judged(found, points_xy, max_length_km, circuit)
         except osm_graph.RouteError as e:
-            log.info("route: the preview's path couldn't be followed (%s); routing through the points alone", e)
-        else:
-            why = refusal(found[0], points_xy, max_length_km)
-            if why is None:
-                log.info("route: following the preview's path (%d guide points)", sum(len(leg) for leg in guide))
-                return found
-            log.info("route: the preview's path would be refused (%s); routing through the points alone", why)
-    found = find_route(data, tracks, routable, to_xy, points_xy)
-    why = refusal(found[0], points_xy, max_length_km)
+            why = e
+        path = _guide_path(points_xy, guide)
+        if why is None and legs is not guide and _strays(found[0].xy, points_xy, guide):
+            log.info("route: without the points near a turn, the preview's path is lost")
+            break
+        if why is None:
+            log.info("route: following the preview's path (%d guide points)", sum(len(leg) for leg in legs))
+            return found
+        log.info("route: the preview's path can't be followed (%s)", why)
+        soft = path[1:-1] if legs is guide else legs[0]
+        if why.xy is None or not len(soft):
+            break
+        keep = np.hypot(*(soft - why.xy).T) > drop_m
+        legs = [soft[keep]]
+    if guide:
+        log.info("route: routing through the points alone")
+    found, why = _judged(find_route(data, tracks, routable, to_xy, points_xy), points_xy, max_length_km, circuit)
     if why is not None:
         raise why
     return found
+
+
+def _judged(found: tuple[osm_graph.Route, osm_graph.RoadGraph, dict], points_xy: np.ndarray, max_length_km: float,
+            circuit: bool) -> tuple[tuple[osm_graph.Route, osm_graph.RoadGraph, dict], osm_graph.RouteError | None]:
+    """What `find_route` found and why the build refuses it, if it does (`refusal`). A circuit's route comes back
+    started at its seam, or with a reason of its own where it has nowhere for one."""
+    route, g, data = found
+    if not circuit:
+        return found, refusal(route, points_xy, max_length_km)
+    route, has_seam = at_seam(route, g)
+    why = refusal(route, points_xy, max_length_km, closed=True)
+    if why is None and not has_seam:
+        why = osm_graph.RouteError(NO_SEAM_MESSAGE, kind="no_start_straight", point=0)
+    return (route, g, data), why
+
+
+# Clearances round what a circuit's seam keeps off (`at_seam`), in metres each side. A side road's stub, its flares and
+# the ground round them reach about 20 m from the middle of its mouth.
+SEAM_JUNCTION_M = 30.0
+SEAM_STRUCTURE_M = 40.0  # a bridge or a tunnel of the route's own, a roundabout, or a road crossing over or under
+
+NO_SEAM_MESSAGE = ("There's nowhere on this circuit for a start line: it needs about 50 m of straight road with no side "
+                   "road, corner or bridge. Make the loop bigger, or take it along a straighter road.")
+
+
+NOT_CLOSED_MESSAGE = ("The circuit doesn't come back to where it starts: no road leads from its last point to its first "
+                      "on the same side. Move the first point.")
+
+
+def meets_itself_message() -> str:
+    """What to tell the person about a circuit that meets or crosses itself, in the build's words and the preview's."""
+    return ("The circuit meets or crosses its own road. A lap can only use each place once, and can't pass over or "
+            "under itself: move the points so the loop doesn't cross.")
+
+
+def at_seam(route: osm_graph.Route, g: osm_graph.RoadGraph) -> tuple[osm_graph.Route, bool]:
+    """A closed route started again at its seam (`circuit.seam`): the plain straight nearest the person's first point,
+    where the route starts now. Where it has none, it starts in the middle of its longest segment, where the route's
+    checks read it whole, and the second value is False."""
+    s = cumulative(route.xy)
+    length = float(s[-1])
+    if length <= 0 or not circuit_core.is_closed(route.xy, 0.01):
+        return route, False
+    ends = np.bincount(np.concatenate([g.seg_a, g.seg_b]), minlength=len(g.xy))
+    d, node = cKDTree(g.xy).query(route.xy[:-1])
+    mouths = s[:-1][(d < 0.01) & (ends[node] >= 3)]
+    ways = [route.ways[int(w)]["tags"] for w in route.seg_way]
+    structures = _spans(s, [crossings_core.is_bridge(t) or crossings_core.is_tunnel(t)
+                            or t.get("junction") in junctions_core.RING for t in ways])
+    crossed = [float(c["at_m"]) for c in crossings_core.find(g, route.xy, route.seg_way)["crossings"]]
+    avoid = [(m - SEAM_JUNCTION_M, m + SEAM_JUNCTION_M) for m in mouths]
+    avoid += [(a - SEAM_STRUCTURE_M, b + SEAM_STRUCTURE_M) for a, b in structures + [(m, m) for m in crossed]]
+    at = circuit_core.seam(route.xy, 0.0, avoid, mouths)
+    xy, seg_way = circuit_core.roll(route.xy, route.seg_way,
+                                    at if at is not None else circuit_core.longest_segment_middle(route.xy))
+    return osm_graph.Route(xy=xy, seg_way=seg_way, ways=route.ways, retraced_m=route.retraced_m), at is not None
 
 
 # Another part of the route this close (centreline to centreline) is a road over the route's own: two 3.2 m half
@@ -464,13 +593,13 @@ ALONGSIDE_GAP_M = 30.0
 ALONGSIDE_RUN_M = 10.0
 
 
-def alongside(xy: np.ndarray) -> tuple[int, float] | None:
+def alongside(xy: np.ndarray, *, closed: bool = False) -> tuple[int, float] | None:
     """Where the route first comes back alongside itself: another part of it within `ALONGSIDE_M`, as when it goes
     round a roundabout and back up the other carriageway of a divided road beside the way it came (Nov 2026: a
     test route down a one-way split, round the roundabout and back up the other side, 2 m from itself, failed
     validation as an internal error). No road is driven twice and every turn is round the ring, so `turn_back` and
     `u_turn` don't see it. Returns the index of the point (the later of the two parts) and the distance along the
-    route of the earlier part, or None."""
+    route of the earlier part, or None. `closed`: a circuit, whose last metres run on into its first."""
     xy = np.asarray(xy, dtype=float)
     s = cumulative(xy)
     if len(xy) < 2 or s[-1] <= 0:
@@ -481,7 +610,7 @@ def alongside(xy: np.ndarray) -> tuple[int, float] | None:
     if not len(pairs):
         return None
     d = np.hypot(*(dense[pairs[:, 0]] - dense[pairs[:, 1]]).T)
-    gap = np.abs(dense_s[pairs[:, 1]] - dense_s[pairs[:, 0]])
+    gap = circuit_core.gap(dense_s[pairs[:, 1]], dense_s[pairs[:, 0]], float(s[-1]), closed)
     far = pairs[(gap > junctions_core.OTHER_PART_RATIO * d + junctions_core.OTHER_PART_SLACK_M)
                 & (gap >= ALONGSIDE_GAP_M)]
     later = np.unique(far.max(axis=1))
@@ -508,18 +637,26 @@ def u_turn_message(along_m: float) -> str:
 
 
 def turns_back_message(retraced_m: float, along_m: float, *, point: int | None = None, road: str | None = None,
-                       side_street: bool = False) -> str:
-    """What to tell the person, in the build's words and the preview's. `point`, `road` and `side_street` are
+                       side_street: bool = False, spur_m: float | None = None, closed: bool = False) -> str:
+    """What to tell the person, in the build's words and the preview's. `point`, `road`, `side_street` and `spur_m` are
     `turn_back_place`'s: with a point, the message names it (1-based, as the map numbers them), so the person
-    knows which one to move."""
+    knows which one to move. `closed`: a circuit, whose points may all be on the road meant and still too far apart: the
+    shortest way between two can be a cut through the middle and back."""
     twice = f" and drives {_distance(retraced_m)} of road twice" if retraced_m > RETRACE_LIMIT_M else ""
+    if closed and not side_street:
+        at = f"at point {point + 1}{f' ({road})' if road else ''}" if point is not None else f"{_distance(along_m)} along"
+        return (f"The circuit turns back on itself {at}{twice}. A track can't go back the way it came: add a point on "
+                "each road of the loop, so it can't take a short cut, or move the point near there.")
+    if point is None and not twice:
+        return (f"The route turns back on itself {_distance(along_m)} along, at a corner too sharp for a car. Move the "
+                "point near there so the route goes another way, or finish the track before the corner.")
     if point is None:
         return (f"The route turns back on itself {_distance(along_m)} along{twice}. A track can't go back the way it "
                 "came: move the point near there onto the road you mean, or finish the track before it turns.")
     n = point + 1
     if side_street:
         street = f" ({road})" if road else ""
-        amount = f" {_distance(retraced_m)}" if retraced_m > RETRACE_LIMIT_M else ""
+        amount = f" {_distance(retraced_m if spur_m is None else spur_m)}" if retraced_m > RETRACE_LIMIT_M else ""
         return (f"Point {n} is in a side road or track{street}, so the route drives{amount} in and back out. Move it "
                 "onto the road you mean, or remove it.")
     on = f" ({road})" if road else ""
@@ -538,7 +675,8 @@ def turn_back_place(xy: np.ndarray, back: int, retraced_m: float, points_xy: np.
                     names: Sequence[str | None] | None = None) -> dict:
     """Which of the person's points the route turns back at (`turn_back`'s index `back`), for
     `turns_back_message`: `point` (0-based), the `road` it's on, and whether that's a `side_street`, the route
-    leaving a road for it and coming straight back onto the same road. Empty when no point is near the turn.
+    leaving a road for it and coming straight back onto the same road (then `spur_m`, how far in it goes). Empty when no
+    point is near the turn.
 
     `points_xy`: the points as the person placed them, in `xy`'s metres. Each is where the router put it, the
     nearest place on the route, so the nearest place to a point is where the route passes through it.
@@ -570,6 +708,8 @@ def turn_back_place(xy: np.ndarray, back: int, retraced_m: float, points_xy: np.
     came_on = j0 >= 0 and s[back] - s[j0 + 1] <= window
     went_off = j1 < len(names) and s[j1] - s[back] <= window
     out["side_street"] = bool(came_on and went_off and names[j0] == names[j1])
+    if out["side_street"]:
+        out["spur_m"] = float(min(s[back] - s[j0 + 1], s[j1] - s[back]))  # this spur, not all the road driven twice
     return out
 
 
@@ -671,7 +811,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                  else np.zeros((0, 2)) for leg in job.guide]
     try:
         route, g, data = find_guided_route(data, tracks, routable, to_xy, np.column_stack([wx, wy]), guide,
-                                           job.max_length_km)
+                                           job.max_length_km, circuit=job.circuit)
     except osm_graph.RouteError as e:
         raise locate(e, region.to_lonlat(), job.waypoints)  # so the page can mark where
     length = float(cumulative(route.xy)[-1])
@@ -698,7 +838,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     work.write_json(STAGE, "runs.json", route_runs)
     work.write_json(STAGE, OSM_SELECTION, osm_roads.selection(settings))
     summary = {"length_m": round(length, 1), "retraced_m": round(route.retraced_m, 1), "ways": len(route_runs),
-               "region": region.key, "sharp_turns": sharp}
+               "region": region.key, "sharp_turns": sharp} | ({"circuit": True} if job.circuit else {})
     spans = route_access_spans(route)
     if spans:  # on tracks or forestry, permit or farm roads: what the preview noted, for the build's log
         summary["access"] = [{**sp, "from_m": round(sp["from_m"], 1), "to_m": round(sp["to_m"], 1)} for sp in spans]

@@ -93,3 +93,49 @@ def test_a_guide_the_build_can_t_follow_falls_back_to_the_points(tmp_path, monke
 def test_a_job_s_guide_has_one_list_per_leg():
     with pytest.raises(ValueError, match="one list of points per leg"):
         Job(track_id="loop", waypoints=POINTS, guide=[[]])
+
+
+def divided_road() -> dict:
+    """Main Road's two one-way sides 9 m apart, east along -42.80 and west along -42.79992, joined every
+    0.004 degrees."""
+    east = [{"type": "node", "id": i + 1, "lon": round(147.300 + i * 0.002, 6), "lat": -42.80} for i in range(11)]
+    west = [{"type": "node", "id": i + 21, "lon": round(147.300 + i * 0.002, 6), "lat": -42.79992} for i in range(11)]
+    main = {"highway": "secondary", "oneway": "yes", "name": "Main Road"}
+    gaps = [{"type": "way", "id": 110 + i, "nodes": [i, i + 20], "tags": {"highway": "residential"}}
+            for i in range(1, 12, 2)]
+    return {"elements": [
+        *east, *west, *gaps, {"type": "way", "id": 100, "nodes": [n["id"] for n in east], "tags": main},
+        {"type": "way", "id": 101, "nodes": [n["id"] for n in west][::-1], "tags": main}]}
+
+
+def test_a_point_on_the_wrong_side_of_the_road_doesn_t_spoil_the_preview_s_path(tmp_path, monkeypatch):
+    # The middle point lies on the preview's line as the router has it, but on the other side as the build has it.
+    monkeypatch.setattr(route_stage.osm_roads, "for_bbox", lambda bbox, settings: divided_road())
+    points = [Waypoint(lon=x, lat=y) for x, y in ((147.301, -42.80), (147.309, -42.79993), (147.319, -42.80))]
+    guide = [[Waypoint(lon=x, lat=-42.80) for x in xs]
+             for xs in ((147.3025, 147.305, 147.307), (147.311, 147.313, 147.317))]
+    with pytest.raises(route_stage.RouteTurnsBack):
+        route_stage.run(Job(track_id="side", waypoints=points), config.load(), WorkDir(tmp_path / "alone"))
+    job = Job(track_id="side", waypoints=points, guide=guide)
+    summary = route_stage.run(job, config.load(), WorkDir(tmp_path / "w"))
+    assert summary["retraced_m"] == 0.0 and summary["length_m"] == pytest.approx(0.018 * 81_700, rel=0.02)
+
+
+def test_a_path_lost_without_its_points_isn_t_replaced_by_a_longer_way(monkeypatch):
+    # The second try finds a drivable route three times as long: it isn't the road the person saw.
+    xy = np.array([[0.0, 0.0], [1000.0, 0.0]])
+    far = np.array([[0.0, 0.0], [0.0, 1000.0], [1000.0, 1000.0], [1000.0, 0.0]])
+    calls = []
+
+    def find(data, tracks, routable, to_xy, points, *, guide=None, max_snap_m=None):
+        calls.append(guide)
+        if len(calls) == 2:
+            return (type("R", (), {"xy": far})(), None, {})
+        raise route_stage.RouteTurnsBack("turned back", kind="turns_back", xy=(500.0, 0.0))
+
+    monkeypatch.setattr(route_stage, "find_route", find)
+    monkeypatch.setattr(route_stage, "refusal", lambda *a: None)
+    with pytest.raises(route_stage.RouteTurnsBack):
+        route_stage.find_guided_route({}, {}, True, None, xy, [np.array([[400.0, 0.0], [500.0, 0.0]])], 64.0)
+    assert len(calls) == 3 and calls[-1] is None  # guided, guided without the point, then the points alone
+    assert calls[1][0].tolist() == [[400.0, 0.0]]

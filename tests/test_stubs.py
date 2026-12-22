@@ -1044,3 +1044,19 @@ def test_the_throat_and_the_road_share_their_normals_across_the_mouth(js):
     assert worst() < 0.1
     every = np.vstack([m.normals for m in main + b.meshes])
     assert np.allclose(np.linalg.norm(every, axis=1), 1.0, atol=1e-4)
+
+
+def test_a_ribbon_geos_cannot_union_still_has_a_body(monkeypatch):
+    """21 Dec 2026, in production: `TopologyException: side location conflict` from one stub failed the build."""
+    from types import SimpleNamespace
+
+    s = np.linspace(0.0, 1.5 * math.pi, 30)
+    xy = 2.0 * np.column_stack([np.cos(s), np.sin(s)])  # tighter than the ribbon is wide: its quads cross themselves
+    cand = SimpleNamespace(half=3.0, rows_xy=xy, rows_n=np.column_stack([np.cos(s), np.sin(s)]))
+
+    def refuse(*a, **k):
+        raise shapely.errors.GEOSException("TopologyException: side location conflict")
+
+    monkeypatch.setattr(shapely, "unary_union", refuse)
+    body = stubs._body_poly(cand)
+    assert body.is_valid and body.contains(shapely.MultiPoint(xy))
