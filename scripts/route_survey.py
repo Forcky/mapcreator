@@ -28,6 +28,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -207,13 +208,16 @@ def prepare(rec: dict, router) -> tuple[dict | None, dict]:
     if preview is None:
         return None, info
     points = job_waypoints(through(preview, rec["points"]), preview["coordinates"])
-    # The web app previews the job's own waypoints again, for the guide, and refuses it there if that turns back.
-    again, info2 = ask(points)
-    if again is None:
-        return None, {**info, **info2, "outcome": "submit_refused"}
-    points = through(again, points)
+    # The web app guides the build along the preview it showed (`api.ShownRoutes`), or previews the job's own waypoints
+    # again where they aren't on it, and refuses the job there if that turns back.
+    again = preview
+    if points != through(preview, rec["points"]) and not routing.on_preview(preview, wps(points)):
+        again, info2 = ask(points)
+        if again is None:
+            return None, {**info, **info2, "outcome": "submit_refused"}
+        points = through(again, points)
     try:
-        job = Job(track_id=f"survey_{rec['id']}"[:32], waypoints=wps(points),
+        job = Job(track_id=re.sub(r"[^a-z0-9_]", "_", f"survey_{rec['id']}")[:32], waypoints=wps(points),
                   guide=routing.guide(again, wps(points)))
     except ValidationError as e:
         return None, {**info, "outcome": "submit_refused", "kind": "invalid_job", "message": str(e.errors()[0]["msg"])}

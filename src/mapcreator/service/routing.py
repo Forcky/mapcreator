@@ -56,7 +56,7 @@ from mapcreator.service import easing
 log = logging.getLogger(__name__)
 
 __all__ = ["DevRouter", "GraphHopperRouter", "NoRoute", "OutOfArea", "RoutePreview", "Router", "RouterUnavailable",
-           "RoutingError", "check_region", "guide", "supported_regions"]
+           "RoutingError", "check_region", "guide", "on_preview", "supported_regions"]
 
 # A job's guide (`guide`, `Job.guide`): a point along the preview's path every GUIDE_STEP_M (further apart on a long
 # road, to keep within MAX_GUIDE_POINTS), none within GUIDE_END_M of a leg's ends, where the person's own points are.
@@ -627,6 +627,27 @@ def guide(preview: RoutePreview, waypoints: Sequence[Waypoint]) -> list[list[Way
         legs.append([Waypoint(lon=round(float(x), 7), lat=round(float(y), 7))
                      for x, y in zip(np.interp(at, s, lon), np.interp(at, s, lat))])
     return legs
+
+
+def on_preview(preview: RoutePreview, waypoints: Sequence[Waypoint], within_m: float = 2.0) -> bool:
+    """Whether the points after the start and before the finish all lie on the preview's line, in order: a job the
+    page made from that preview (`jobWaypoints` in app.js), rather than another road between the same two ends."""
+    to_xy = job_region(list(waypoints)).to_xy()
+    c = np.array(preview["coordinates"], dtype=float)
+    xy = np.column_stack(to_xy.transform(c[:, 0], c[:, 1]))
+    s = cumulative(xy)
+    a, d = xy[:-1], np.diff(xy, axis=0)
+    len2 = np.maximum((d * d).sum(axis=1), 1e-12)
+    after = 0.0
+    for w in waypoints[1:-1]:
+        p = np.array(to_xy.transform(w.lon, w.lat), dtype=float)
+        t = np.clip(((p - a) * d).sum(axis=1) / len2, 0.0, 1.0)
+        at = s[:-1] + t * np.sqrt(len2)
+        near = np.flatnonzero((np.hypot(*(a + d * t[:, None] - p).T) <= within_m) & (at >= after - within_m))
+        if not len(near):
+            return False
+        after = float(at[near[0]])
+    return True
 
 
 def _eased(waypoints: Sequence[Waypoint], region: Region, route: Callable[..., RoutePreview]) -> RoutePreview:

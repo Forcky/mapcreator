@@ -14,7 +14,7 @@ from mapcreator.pipeline import route_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import overpass
 from mapcreator.service import easing, routing
-from mapcreator.service.api import ServiceSettings, create_app
+from mapcreator.service.api import ServiceSettings, ShownRoutes, create_app
 from mapcreator.service.routing import DevRouter, GraphHopperRouter
 
 LAT0, LON0 = -42.8, 147.3
@@ -202,3 +202,50 @@ def test_a_job_is_built_from_the_eased_points(tmp_path, route_guide):
     job = client.post("/api/worker/claim", headers={"Authorization": f"Bearer {'w' * 40}"}).json()["job"]
     assert job["waypoints"] == (shown["waypoints"] if route_guide else points)  # without a guide, as sent
     assert bool(job.get("guide")) is route_guide
+
+
+class _Once:
+    """A router that gives the preview once; asked again, it takes another road that turns back."""
+
+    def __init__(self, line):
+        self.line, self.asked = line, 0
+
+    def preview(self, waypoints):
+        self.asked += 1
+        out = {"coordinates": [[p.lon, p.lat] for p in self.line], "length_m": 3000.0}
+        if self.asked > 1:
+            out["turns_back"] = {"message": "The route turns back on itself."}
+        return out
+
+
+def test_a_job_is_guided_along_the_preview_the_person_saw(tmp_path):
+    settings = ServiceSettings(db_path=tmp_path / "jobs.sqlite3", storage_dir=tmp_path / "downloads", ip_salt="salt",
+                               worker_token="w" * 40, route_guide=True)
+    router = _Once([at(0, 0), at(1000, 0), at(1000, 1000), at(2000, 1000)])
+    app = create_app(settings, router=router, turnstile=None, storage=None)
+    client = TestClient(app, client=("203.0.113.7", 50000))
+    ends = [at(0, 0).model_dump(), at(2000, 1000).model_dump()]
+    client.post("/api/route-preview", json={"waypoints": ends})
+    # The page's points, sampled along the line: no second ask.
+    job = {"track_id": "seen", "waypoints": [ends[0], at(1000, 0).model_dump(), at(1000, 900).model_dump(), ends[1]]}
+    assert client.post("/api/jobs", json={"job": job}).status_code == 201 and router.asked == 1
+    claimed = client.post("/api/worker/claim", headers={"Authorization": f"Bearer {'w' * 40}"}).json()["job"]
+    assert claimed["waypoints"] == job["waypoints"] and len(claimed["guide"]) == 3 and claimed["guide"][0]
+    # Points off the line, or on it in another order, are another road: the router is asked.
+    for middle in ([at(1000, 1200)], [at(1000, 900), at(900, 0)]):
+        other = {"track_id": "other", "waypoints": [ends[0], *(p.model_dump() for p in middle), ends[1]]}
+        before = router.asked
+        assert client.post("/api/jobs", json={"job": other}).status_code == 422 and router.asked == before + 1
+
+
+def test_a_shown_route_is_forgotten_after_an_hour():
+    now = [0.0]
+    shown = ShownRoutes(clock=lambda: now[0])
+    points = [at(0, 0), at(1000, 0)]
+    preview = {"coordinates": [[p.lon, p.lat] for p in points], "length_m": 1000.0}
+    shown.add(points, {**preview, "turns_back": {"message": "no"}})
+    assert shown.find(points) is None  # a refused preview is never kept
+    shown.add(points, preview)
+    assert shown.find(points) == preview
+    now[0] = 3601.0
+    assert shown.find(points) is None
