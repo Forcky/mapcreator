@@ -243,3 +243,19 @@ def test_a_footpath_s_bank_runs_out_past_the_skirt_and_keeps_the_ground_s_own_sh
     assert held.h[i, edge] == pytest.approx(float(dem(0.0, held.n[i, edge])))
     # Ground above the footpath (a cutting) isn't touched past the skirt.
     assert _beside_a_footpath(lambda e, n: np.full(np.shape(e), 11.0), run_out=True).banks == []
+
+
+def test_a_circuit_s_bank_runs_out_the_same_either_side_of_its_join():
+    a = np.linspace(0.0, 2 * np.pi, 629)
+    xy = 100.0 * np.column_stack([np.cos(a), np.sin(a)])
+    half, flat = np.full(len(a), 3.5), np.zeros(len(a))
+    path = (np.full(len(a), 4.0), np.full(len(a), 0.2))
+    # Room beside it to run out everywhere but near one station just past the join.
+    cap = np.full(len(a), np.inf)
+    cap[3] = 9.0
+    rb = mesh.build_ribbon(xy, np.full(len(a), 10.0), a + np.pi / 2, np.full(len(a), 0.01), half, half, flat, flat,
+                           lambda e, n: np.full(np.shape(e), 9.4), path_r=path, skirt_cap_r=cap, run_out=True,
+                           closed=True)
+    (_, lift, far), = rb.banks
+    assert far[0] == far[-1] and lift[0] == pytest.approx(lift[-1])
+    assert far.max() > 1.0 and np.abs(np.diff(far)).max() <= mesh.BANK_TAPER * 1.2  # held short on both sides of it

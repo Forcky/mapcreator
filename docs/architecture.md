@@ -65,7 +65,7 @@ Geofabrik extract (.osm.pbf) ──build once (pyosmium)──▶ index (SQLite)
 
 ```
 src/mapcreator/
-  core/        centreline, profile, section, mesh, scene, scenery, sprites, textures, roadside, kn5, ai_line,
+  core/        centreline, circuit, start_line, profile, section, mesh, scene, scenery, sprites, textures, roadside, kn5, ai_line,
                layout, package, validate, grass, grassfx, junctions, stubs, roundabouts, closures, police_car,
                stub_closures and stage_boards
                (data-agnostic: arrays and geometry in, meshes and files out)

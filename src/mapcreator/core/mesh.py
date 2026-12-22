@@ -31,7 +31,7 @@ from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.spatial import Delaunay, cKDTree
 
 from mapcreator import cpus
-from mapcreator.core import classmap, textures
+from mapcreator.core import circuit, classmap, textures
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
 from mapcreator.core.section import STYLES, is_unsealed, mesh_key
 from mapcreator.core.textures import GRAVEL_TILE_M, ROAD_TILE_M
@@ -110,15 +110,19 @@ class Ribbon:
             return h + add.reshape(h.shape)
 
         return ground
+    # A circuit's road (`core.circuit`): its last row is its first, so it has no ends, and the ground lies inside it
+    # and outside it.
+    closed: bool = False
 
 
-def _neighbour_limits(xy: np.ndarray, nrm: np.ndarray, reach_m: float) -> tuple[np.ndarray, np.ndarray]:
+def _neighbour_limits(xy: np.ndarray, nrm: np.ndarray, reach_m: float,
+                      closed: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """Half the distance, on each side, to another part of the route (a parallel leg of a switchback).
 
     Another part means a centreline point much further away along the road than in a straight line: on the
     same stretch the two are about equal, while across a hairpin the road distance is at least about 1.5
     times the gap. Two legs then share the ground between them instead of each skirt reaching over the
-    other carriageway.
+    other carriageway. On a circuit (`closed`) the road distance is the shorter way round.
     """
     n = len(xy)
     left, right = np.full(n, np.inf), np.full(n, np.inf)
@@ -132,7 +136,7 @@ def _neighbour_limits(xy: np.ndarray, nrm: np.ndarray, reach_m: float) -> tuple[
         near = np.asarray(near)
         d_vec = xy[near] - xy[i]
         d = np.hypot(d_vec[:, 0], d_vec[:, 1])
-        other = (d > 1e-6) & (np.abs(s[near] - s[i]) > OTHER_PART_RATIO * d)
+        other = (d > 1e-6) & (circuit.gap(s[near], s[i], s[-1], closed) > OTHER_PART_RATIO * d)
         if not other.any():
             continue
         side = d_vec[other] @ nrm[i]
@@ -145,7 +149,7 @@ def _neighbour_limits(xy: np.ndarray, nrm: np.ndarray, reach_m: float) -> tuple[
 
 
 def _side_limits(curvature: np.ndarray, full_m: float, step: float, cap_left=None,
-                 cap_right=None) -> tuple[np.ndarray, np.ndarray]:
+                 cap_right=None, closed: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """Max lateral reach on each side so offsets never cross the bend's centre of curvature, nor (with the
     caps from `_neighbour_limits`) reach another part of the route."""
     k = curvature
@@ -157,6 +161,13 @@ def _side_limits(curvature: np.ndarray, full_m: float, step: float, cap_left=Non
     if cap_right is not None:
         lim_right = np.minimum(lim_right, cap_right)
     win = max(int(round(40.0 / step)), 1)  # neighbouring stations' normals converge too
+    if closed:  # round past the join; the last station is the first
+        def wrapped(lim):
+            lim = minimum_filter1d(np.minimum(lim[:-1], full_m), win, mode="wrap")
+            lim = uniform_filter1d(lim, win, mode="wrap")
+            return np.append(lim, lim[0])
+
+        return wrapped(lim_left), wrapped(lim_right)
     lim_left = minimum_filter1d(np.minimum(lim_left, full_m), win)
     lim_right = minimum_filter1d(np.minimum(lim_right, full_m), win)
     return uniform_filter1d(lim_left, win), uniform_filter1d(lim_right, win)
@@ -164,7 +175,7 @@ def _side_limits(curvature: np.ndarray, full_m: float, step: float, cap_left=Non
 
 def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, dem_sample, *,
                  skirt_cap_l=None, skirt_cap_r=None, verge_l=None, verge_r=None, path_l=None, path_r=None,
-                 run_out: bool = False) -> Ribbon:
+                 run_out: bool = False, closed: bool = False) -> Ribbon:
     """`skirt_cap_l`/`skirt_cap_r`, per station: how far from the centreline the skirt may reach on that side, where
     it shares the ground with something beside the road (a side road's stub, `core.stubs`). The skirt then stops
     there, but always reaches 0.5 m past the verge, and the verge keeps its width. Without them the ribbon is built
@@ -179,7 +190,8 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
     (0..1) how far the skirt there is eased to the footpath (`_ease_to_path`); 1 where not given.
     `run_out`: a footpath standing above the ground eases down to it over BANK_RUN times its height above it, up to
     BANK_MAX_M, past the skirt's edge where there's room (`Ribbon.run_out`, for the terrain); not where the skirt is
-    held short by a bend or by something beside the road."""
+    held short by a bend or by something beside the road.
+    `closed`: a circuit's road, whose last station is its first (`core.circuit`)."""
     nrm = np.column_stack([-np.sin(heading), np.cos(heading)])  # left
     step = float(np.median(np.hypot(*np.diff(xy, axis=0).T))) if len(xy) > 1 else 1.0
     full = VERGE_M + SKIRT_STEPS_M[-1]
@@ -191,15 +203,16 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
             plain &= ~np.isfinite(np.asarray(path[0], dtype=float))
     widest_l = half_l[plain].max() if plain.any() else half_l.max()
     widest = max(widest_l, half_r[plain].max() if plain.any() else half_r.max())
-    cap_l, cap_r = _neighbour_limits(np.asarray(xy, dtype=float), nrm, widest + full)
-    lim_l, lim_r = _side_limits(curvature, widest_l + full, step, cap_l, cap_r)
+    cap_l, cap_r = _neighbour_limits(np.asarray(xy, dtype=float), nrm, widest + full, closed)
+    lim_l, lim_r = _side_limits(curvature, widest_l + full, step, cap_l, cap_r, closed)
 
     # How far from the centreline the ground is this road's to shape (`run_out`): further than the skirt's own limits
     # look, but no nearer a bend's centre, another leg of the route or something beside the road.
     far_l = far_r = np.zeros(len(half_l))
     if run_out:
         wide = max(float(half_l.max()), float(half_r.max())) + full + BANK_MAX_M
-        far_l, far_r = _side_limits(curvature, wide, step, *_neighbour_limits(np.asarray(xy, dtype=float), nrm, wide))
+        caps = _neighbour_limits(np.asarray(xy, dtype=float), nrm, wide, closed)
+        far_l, far_r = _side_limits(curvature, wide, step, *caps, closed)
         far_l = far_l if skirt_cap_l is None else np.minimum(far_l, skirt_cap_l)
         far_r = far_r if skirt_cap_r is None else np.minimum(far_r, skirt_cap_r)
 
@@ -261,15 +274,20 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
         else:
             h[:, j] = hj
     nl = len(lo)
-    banks = [_ease_to_path(e, n, h, off, cols, ease, dem_sample, far - np.abs(off[:, cols[0]]))
+    banks = [_ease_to_path(e, n, h, off, cols, ease, dem_sample, far - np.abs(off[:, cols[0]]), closed)
              for cols, ease, far in ((list(range(nl - 1, -1, -1)), ease_l, far_l),
                                      (list(range(nl + 5, off.shape[1])), ease_r, far_r))]
+    if closed:  # the same points to the last bit, so every mesh made of them meets itself
+        for a in (e, n, h):
+            a[-1] = a[0]
     return Ribbon(e=e, n=n, h=h, road_cols=slice(nl, nl + 5), left_cols=slice(0, nl + 1),
-                  right_cols=slice(nl + 4, off.shape[1]), banks=[b for b in banks if b is not None])
+                  right_cols=slice(nl + 4, off.shape[1]), closed=closed,
+                  banks=[b for b in banks if b is not None])
 
 
 def _ease_to_path(e: np.ndarray, n: np.ndarray, h: np.ndarray, off: np.ndarray, cols: list[int], ease: np.ndarray,
-                  dem_sample, room: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+                  dem_sample, room: np.ndarray,
+                  closed: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
     """Behind a kerbed footpath (`build_ribbon(path_l=, path_r=)`), the skirt eased to the footpath's back edge, in place.
     The footpath is set from the road (its kerb's rise and its own crossfall), the skirt's columns from the DEM, so the
     back edge stands some way above or below the ground there: 0.2 to 0.4 m in town, where the road is laid on the
@@ -294,10 +312,13 @@ def _ease_to_path(e: np.ndarray, n: np.ndarray, h: np.ndarray, off: np.ndarray, 
     past[rows] = np.maximum(np.minimum(np.minimum(BANK_RUN * lift, BANK_MAX_M), room[rows]) - span, 0.0)
     if past.any():
         gap = BANK_TAPER * np.hypot(np.diff(e[:, back]), np.diff(n[:, back]))
-        for i in range(1, len(past)):
-            past[i] = min(past[i], past[i - 1] + gap[i - 1])
-        for i in range(len(past) - 2, -1, -1):
-            past[i] = min(past[i], past[i + 1] + gap[i])
+        for _ in range(2 if closed else 1):  # a circuit's twice round, across its join
+            if closed:
+                past[0] = past[-1] = min(past[0], past[-1])
+            for i in range(1, len(past)):
+                past[i] = min(past[i], past[i - 1] + gap[i - 1])
+            for i in range(len(past) - 2, -1, -1):
+                past[i] = min(past[i], past[i + 1] + gap[i])
     whole = span + past[rows]
     for j in cols[1:]:
         frac = np.abs(off[rows, j] - off[rows, back]) / np.maximum(whole, 1e-9)
@@ -465,6 +486,10 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
     rows = len(s)
     step = s[1] - s[0] if rows > 1 else 1.0
     per = max(int(round(CHUNK_M / step)), 2)
+    if rb.closed:  # a whole number of repeats round the lap, so the painted dashes and the grain meet at the join
+        lap = float(s[-1] - s[0])
+        road_uv_m = lap / max(round(lap / road_uv_m), 1)
+        gravel_uv_m = lap / max(round(lap / gravel_uv_m), 1)
     style = np.zeros(rows, dtype=np.int8) if style is None else np.asarray(style)
     left, right = (rb.left_cols, rb.right_cols) if skirt else _verge_strips(rb)
     out: list[Mesh] = []
@@ -587,6 +612,9 @@ def _lattice(region, ring_xy: np.ndarray, centre_xy: np.ndarray, reach_m: float 
 def _outline_index(rb: Ribbon) -> tuple[np.ndarray, np.ndarray]:
     """The (row, column) of each ribbon vertex on the footprint's outline, in `_outline`'s order."""
     rows, cols = rb.e.shape
+    if rb.closed:  # its two edges, each a ring of its own; the last row is the first
+        r = np.arange(rows - 1)
+        return np.concatenate([r, r]), np.concatenate([np.zeros_like(r), np.full_like(r, cols - 1)])
     idx = ([(r, 0) for r in range(rows)] + [(rows - 1, c) for c in range(1, cols)]
            + [(r, cols - 1) for r in range(rows - 2, -1, -1)] + [(0, c) for c in range(cols - 2, 0, -1)])
     ri, ci = np.array(idx).T
@@ -596,9 +624,21 @@ def _outline_index(rb: Ribbon) -> tuple[np.ndarray, np.ndarray]:
 def _outline(rb: Ribbon) -> tuple[np.ndarray, np.ndarray]:
     """Footprint outline, every ribbon vertex on it: down the left edge, across the last row, back up the
     right edge, across the first row. Including the end rows in full means the terrain meets the road's
-    ends without a crack. Returns the ring (easting, northing) and its heights."""
+    ends without a crack. A circuit's has no end rows: its left edge, then its right. Returns the points (easting,
+    northing) and their heights."""
     ri, ci = _outline_index(rb)
     return np.column_stack([rb.e[ri, ci], rb.n[ri, ci]]), rb.h[ri, ci]
+
+
+def _covered(rb: Ribbon) -> shapely.Geometry:
+    """The ground a ribbon covers. A circuit's is a ring, made of two halves so each is a plain outline."""
+    if not rb.closed:
+        ri, ci = _outline_index(rb)
+        return shapely.Polygon(np.column_stack([rb.e[ri, ci], rb.n[ri, ci]])).buffer(0)
+    last = rb.e.shape[0] - 1
+    halves = [np.array(_span_ring(rb, a, b)) for a, b in ((0, last // 2), (last // 2, last))]
+    return shapely.unary_union([shapely.Polygon(np.column_stack([rb.e[tuple(k.T)], rb.n[tuple(k.T)]])).buffer(0)
+                                for k in halves])
 
 
 @dataclass
@@ -745,7 +785,7 @@ def _footprint(rb: Ribbon, fp: Footprint) -> tuple[dict, np.ndarray, np.ndarray,
         for (x, y), h in zip(np.asarray(points, float).tolist(), np.asarray(heights, float).tolist()):
             add(x, y, h)
     polygons += [shapely.Polygon(ring).buffer(0) for ring in fp.patches]
-    road = shapely.Polygon(np.column_stack([rb.e[ri, ci], rb.n[ri, ci]])).buffer(0)
+    road = _covered(rb)
     if cut_rings:
         road = road.difference(shapely.unary_union(cut_rings))
     return index, np.array(xy), np.array(hs), shapely.unary_union([road, *polygons])
@@ -755,8 +795,7 @@ def terrain_region(rb: Ribbon, corridor_m: float, extra: Footprint | None = None
     """(corridor, footprint): the terrain covers the corridor around the road minus the ribbon's footprint, and with
     `extra` the stubs' too."""
     if extra is None:
-        ring, _ = _outline(rb)
-        footprint = shapely.Polygon(ring).buffer(0)
+        footprint = _covered(rb)
     else:
         footprint = _footprint(rb, extra)[3]
     centre_cols = rb.road_cols.start + 2
@@ -772,12 +811,16 @@ def _skirt_triangles(rb: Ribbon, first: int) -> tuple[np.ndarray, np.ndarray, np
     ri, ci = _outline_index(rb)
     index = np.full((rows, cols), -1, dtype=np.int64)
     index[ri, ci] = np.arange(len(ri))
+    if rb.closed:
+        index = index[:-1]  # the last row is the first: numbered once
     tris, new = [], []
     for cs in _skirts(rb):
         block = index[:, cs]
         fresh = block < 0
         block[fresh] = first + sum(len(n) for n in new) + np.arange(int(fresh.sum()))  # a view: numbers `index`
         new.append(np.argwhere(fresh) + [0, cs.start])
+        if rb.closed:
+            block = np.vstack([block, block[:1]])
         tris.append(block.ravel()[_grid_triangles(rows, block.shape[1])])
     rc = np.vstack(new)
     return (np.column_stack([rb.e[rc[:, 0], rc[:, 1]], rb.n[rc[:, 0], rc[:, 1]]]), rb.h[rc[:, 0], rc[:, 1]],
@@ -1088,6 +1131,12 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
         return out
     road = classmap.Road.from_ribbon(rb)
     material = classmap.tidy(material, tri, pts, hts, road, cut=cut)
+    if rb.closed and cut is not None:
+        # A cut's texture runs along the road, from 0 to the whole lap: a face across the join would have all of it.
+        at = s[cKDTree(cxy[:-1]).query(pts, workers=cpus.count())[1]][tri]
+        across = (material == cut) & (np.ptp(at, axis=1) > s[-1] / 2)
+        if across.any():
+            material = np.where(across, next(m for m in classes if m != cut), material)
     # One set of normals over the whole terrain: each mesh takes its points' own.
     normals = _vertex_normals(frame.to_ac(pts[:, 0], pts[:, 1], hts), tri)
     # Meshes of each material in `classes` order, each of a few chunks; then sorted along the road.

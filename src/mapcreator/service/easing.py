@@ -110,10 +110,11 @@ def ease(route: Route, waypoints: Sequence[Waypoint], to_xy, errors: tuple[type[
     started = time.monotonic()
     points = [(i, w) for i, w in enumerate(waypoints)]  # with the number the person knows each by
     preview, notes, avoid, asks = first, [], [], 0
+    needed = set()  # points no route without them passes: not worth asking about at the next turn
     while "turns_back" in preview:
         turn = preview["turns_back"]
         found = None
-        for new_points, new_avoid, note in _changes(preview, points, avoid, to_xy):
+        for new_points, new_avoid, note in _changes(preview, points, avoid, needed, to_xy):
             if asks >= MAX_ASKS or time.monotonic() - started > BUDGET_S:
                 return first
             asks += 1
@@ -121,7 +122,10 @@ def ease(route: Route, waypoints: Sequence[Waypoint], to_xy, errors: tuple[type[
                 got = route([w for _, w in new_points], new_avoid)
             except errors:
                 continue
-            if "too_short" in got or not _follows(got, new_points, waypoints, to_xy):
+            if "too_short" in got:
+                continue
+            if not _follows(got, new_points, waypoints, to_xy):
+                needed |= {i for i, _ in points} - {i for i, _ in new_points}
                 continue
             if len(new_avoid) > len(avoid) and got["length_m"] > first["length_m"] * ROUND_SHARE + ROUND_M:
                 continue
@@ -141,7 +145,7 @@ def ease(route: Route, waypoints: Sequence[Waypoint], to_xy, errors: tuple[type[
     return {**preview, "eased": notes, "waypoints": [{"lon": w.lon, "lat": w.lat} for _, w in points]}
 
 
-def _changes(preview: dict, points: list, avoid: list, to_xy):
+def _changes(preview: dict, points: list, avoid: list, needed: set, to_xy):
     """The changes to try for a preview that turns back, likeliest first: (points, spots to avoid, the note)."""
     line = _Line(preview, to_xy)
     total = line.length
@@ -156,6 +160,8 @@ def _changes(preview: dict, points: list, avoid: list, to_xy):
     at.append(total)
     # A point the route turns at. If the route doesn't pass it anyway, `_follows` says so.
     for i in sorted(range(1, len(points) - 1), key=lambda i: abs(at[i] - turn))[:2]:
+        if points[i][0] in needed:
+            continue
         yield points[:i] + points[i + 1:], avoid, passed_message(points[i][0] + 1)
     m, d = line.nearest(xy[0], turn + CLEAR_M, min(skip, at[1]))
     if d <= PASS_M:
