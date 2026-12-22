@@ -64,7 +64,7 @@ A job with `"layouts": "both"` produces:
 | `1ROAD_KP###`, `1ROAD_JKP###` (a pram ramp's level foot, on the route's kerb or a return: drawn, and its own physics) | ROAD | `kerb`: `kerb` |
 | `TGSI_###`, `TGSI_J###` (the warning TGSIs across a pram ramp) | visual only | `tgsi`: `tgsi` (our own, yellow) |
 | `1FOOTWAY_###A`, `1FOOTWAY_###C` (its footpaths, asphalt or concrete; `_J###` at a return's start) | FOOTWAY | `footpath_asphalt`: `asphalt`; `footpath_concrete`: `kerb` |
-| `1GRASS_K###`, `1GRASS_JK###` (grass behind a kerb: a nature strip, a side without a footpath, round a return) | GRASS | `grass` |
+| `1GRASS_K###`, `1GRASS_JK###` (grass behind a kerb: a nature strip, a side without a footpath, round a return) | GRASS | `terrain`, laid as the terrain's (8 m), so it runs into the ground behind |
 | `1ROAD_JS<k>_###` (a slip ramp's stub), `1ROAD_JS<k>_G` (its taper and gore, the gore's paint cut in), `1GRAVEL_JS<k>_…` unsealed | ROAD (GRAVEL) | as stubs |
 | `1GRASS_JS<k>_V###L/R` (a slip ramp's verges), `1GRASS_JS<k>_I` (its taper's verge and its nose island) | GRASS | `grass` |
 | `1ROAD_JF<k>_###`, `1ROAD_JF<k>_G`, `1GRAVEL_JF<k>_…`, `1GRASS_JF<k>_V###L/R`, `1GRASS_JF<k>_I` (a shallow fork's gore stub, drawn as a slip ramp is; `<k>` its junction's id) | as a slip ramp's | as a slip ramp's |
