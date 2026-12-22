@@ -87,9 +87,9 @@ FORD_SHOULDER_M = 15.0
 FORD_MIN_ADD_M = 0.02  # a dip the ground already has, to within this, is left as it is
 WATER_DEPTH_M = 0.1
 WATER_GRID_M = 0.5  # the water's mesh is squares this size
-WATER_FLAT_M = 4.0  # the water is level this far beyond the road that's under it
+WATER_FLAT_M = 1.0  # the water is level this far beyond the road that's under it
 WATER_OUT_M = 10.0  # and where no bank has stopped it, it has eased down under the ground by this far
-WATER_SINK_M = 0.05  # how far under the ground it ends
+WATER_SINK_M = 0.15  # how far under the ground it ends
 WATER_TILE_M = 8.0  # the water texture's repeat
 
 PREFIX = "GATE"  # GATE_k visual, 1WALL_GATE_k colliders (`closures.merge`)
