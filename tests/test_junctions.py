@@ -270,6 +270,16 @@ def test_the_clearing_zone_follows_the_side_road_on_its_own_side_of_the_road():
 
 # -- keeping them clear ----------------------------------------------------------------------------------------------
 
+def test_the_clearing_zone_runs_past_the_side_road_s_cut_end():
+    """A trunk just past the end of a side road's kept length reached back onto it, which validation refuses."""
+    s, xy, heading, hl, hr = straight()
+    ms = junctions.mouths([junction(500.0, -90.0)], s, xy, heading, hl, hr)
+    road, zone = junctions.side_road(ms[0], s, xy), junctions.zone(ms, s, xy, 4.0)
+    far = road.bounds[1]  # the side road leaves to the south
+    assert zone.contains(shapely.Point(500.0, far - 3.9)) and not zone.contains(shapely.Point(500.0, far - 4.1))
+    assert far == pytest.approx(-100.0)  # the road itself, as validation reads it, still ends where it's cut
+
+
 def test_a_rail_stops_at_a_mouth_and_a_short_piece_beside_it_goes_too():
     s = np.arange(400.0)
     rail = {"L": (s >= 50) & (s <= 250), "R": (s >= 100) & (s <= 140)}

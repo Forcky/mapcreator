@@ -871,8 +871,13 @@ def side_band(m: Mouth, s: np.ndarray, xy: np.ndarray, width_m: float | None = N
 def side_road(m: Mouth, s: np.ndarray, xy: np.ndarray, beyond_m: float = 0.0) -> shapely.Geometry:
     """A side road's carriageway widened by `beyond_m` either side, kept to its own side of the mainline; and its
     stub's paved outline widened as much, whole: a stub is on its own side by construction, and on a bending road
-    the side band can miss the far end of one that bends too."""
-    road = shapely.LineString(m.line).buffer(m.half_m + beyond_m, cap_style="flat").intersection(side_band(m, s, xy))
+    the side band can miss the far end of one that bends too. The `beyond_m` runs past the side road's cut end as well:
+    a trunk just past it reached back onto the road, which validation refuses (21 Dec 2026, in production)."""
+    line = np.asarray(m.line, float)
+    step = np.hypot(*(line[-1] - line[-2]))
+    if beyond_m > 0 and step > 0:
+        line = np.vstack([line, line[-1] + (line[-1] - line[-2]) * (beyond_m / step)])
+    road = shapely.LineString(line).buffer(m.half_m + beyond_m, cap_style="flat").intersection(side_band(m, s, xy))
     if m.outline is None:
         return road
     return shapely.union(road, m.outline.buffer(beyond_m) if beyond_m > 0 else m.outline)
