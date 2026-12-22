@@ -186,6 +186,21 @@ def test_no_way_round_leaves_the_first_answer():
     assert len(asked) <= 1 + easing.MAX_ASKS
 
 
+def test_a_point_the_route_needs_is_only_left_out_once():
+    # Three sharp corners in turn, and a middle point no route without it goes near: one request to find that out.
+    def answer(body):
+        if len(body["points"]) == 2:
+            return [(0, 0), (-2000, 0), (-2000, 2000)]
+        n = len(body.get("custom_model", {}).get("priority", []))
+        return [SHARP, [(0, 0), (900, 0), (50, 220), (100, 2000)], [(0, 0), (800, 0), (30, 180), (100, 2000)],
+                ROUND][n] + [(-2000, 2000)]
+
+    router, asked = graphhopper(answer)
+    preview = router.preview([at(0, 0), at(100, 2000), at(-2000, 2000)])
+    assert preview["eased"] == [easing.OTHER_WAY] and "turns_back" not in preview
+    assert sum(len(body["points"]) == 2 for body in asked) == 1
+
+
 # -- the web app ----------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("route_guide", [True, False])
