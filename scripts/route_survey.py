@@ -195,16 +195,23 @@ def prepare(rec: dict, router) -> tuple[dict | None, dict]:
         for kind in ("too_short", "turns_back"):
             if kind in preview:
                 return None, {"outcome": "preview_refused", "kind": kind, "message": preview[kind]["message"]}
-        return preview, {"preview_m": preview["length_m"]}
+        info = {"preview_m": preview["length_m"]}
+        if "eased" in preview:
+            info["eased"] = preview["eased"]
+        return preview, info
+
+    def through(preview, points):
+        return [[w["lon"], w["lat"]] for w in preview["waypoints"]] if "waypoints" in preview else points
 
     preview, info = ask(rec["points"])
     if preview is None:
         return None, info
-    points = job_waypoints(rec["points"], preview["coordinates"])
+    points = job_waypoints(through(preview, rec["points"]), preview["coordinates"])
     # The web app previews the job's own waypoints again, for the guide, and refuses it there if that turns back.
     again, info2 = ask(points)
     if again is None:
         return None, {**info, **info2, "outcome": "submit_refused"}
+    points = through(again, points)
     try:
         job = Job(track_id=f"survey_{rec['id']}"[:32], waypoints=wps(points),
                   guide=routing.guide(again, wps(points)))
