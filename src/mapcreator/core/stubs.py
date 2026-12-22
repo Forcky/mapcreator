@@ -581,7 +581,11 @@ def _overlapping(quads: np.ndarray, geom: shapely.Geometry) -> np.ndarray:
     """Whether each of a ribbon's quads (`_body`) overlaps `geom` by more than OVERLAP_M2."""
     if geom is None or geom.is_empty:
         return np.zeros(len(quads), bool)
-    return shapely.area(shapely.intersection(quads, geom)) > OVERLAP_M2
+    try:
+        return shapely.area(shapely.intersection(quads, geom)) > OVERLAP_M2
+    except shapely.errors.GEOSException:  # crossed sides again (`_body_poly`)
+        valid = shapely.make_valid(quads)
+        return shapely.area(shapely.intersection(valid, shapely.make_valid(geom), grid_size=0.001)) > OVERLAP_M2
 
 
 def _rest(members: list[_Candidate], k: _Candidate) -> shapely.Geometry:

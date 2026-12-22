@@ -1060,3 +1060,18 @@ def test_a_ribbon_geos_cannot_union_still_has_a_body(monkeypatch):
     monkeypatch.setattr(shapely, "unary_union", refuse)
     body = stubs._body_poly(cand)
     assert body.is_valid and body.contains(shapely.MultiPoint(xy))
+
+
+def test_ribbons_geos_cannot_intersect_are_still_compared(monkeypatch):
+    """23 Dec 2026, a Melbourne route: the same exception from comparing two ribbons whose mouths share rows."""
+    bow = shapely.polygons([[(0, 0), (4, 4), (4, 0), (0, 4)], [(10, 0), (14, 0), (14, 4), (10, 4)]])  # one crossed
+    other = shapely.box(3, 0, 6, 4)
+    real = shapely.intersection
+
+    def refuse(a, b, grid_size=None, **k):
+        if grid_size is None:
+            raise shapely.errors.GEOSException("TopologyException: side location conflict")
+        return real(a, b, grid_size=grid_size, **k)
+
+    monkeypatch.setattr(shapely, "intersection", refuse)
+    assert stubs._overlapping(bow, other).tolist() == [True, False]

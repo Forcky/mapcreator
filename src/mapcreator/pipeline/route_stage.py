@@ -374,6 +374,39 @@ def guide_points(g: osm_graph.RoadGraph, points_xy: np.ndarray) -> np.ndarray:
     return np.array(keep).reshape(-1, 2)
 
 
+# A corner this near the route's start or finish, with too little road beyond it to round it to END_CORNER_M, ends the
+# route instead (`trim_ends`). Validation refuses a bend under 5 m; the margin is for smoothing.
+END_TRIM_M = 15.0
+END_CORNER_M = 6.0
+
+
+def trim_ends(route: osm_graph.Route) -> osm_graph.Route:
+    """The route without a stub of road at its start or finish that it turns off at once: a point placed a metre round
+    the corner from the road meant. The corner can't be rounded in the road there is before it (Dec 2026: a 90 degree
+    corner 1 m from the start came out as a 4.8 m bend, refused at the very end of the build), so the route starts at
+    it. Never so much that the route is too short."""
+    xy, seg_way = route.xy, route.seg_way
+    for _ in range(2):  # the start, then, turned round, the finish
+        while len(xy) > 2:
+            s = cumulative(xy)
+            d = np.diff(xy, axis=0)
+            h = np.arctan2(d[:, 1], d[:, 0])
+            turn = np.abs(np.angle(np.exp(1j * np.diff(h))))  # at xy[1:-1]
+            at = s[1:-1]
+            room = at * centreline.END_SHARE / np.maximum(np.tan(np.minimum(turn, np.radians(179.0)) / 2), 1e-9)
+            cut = np.flatnonzero((at <= END_TRIM_M) & (turn >= np.radians(centreline.CORNER_MIN_DEG))
+                                 & (room < END_CORNER_M))
+            if not len(cut) or s[-1] - at[cut[-1]] < MIN_LENGTH_M:
+                break
+            xy, seg_way = xy[cut[-1] + 1:], seg_way[cut[-1] + 1:]
+        xy, seg_way = xy[::-1], seg_way[::-1]
+    if len(xy) == len(route.xy):
+        return route
+    log.info("route: %.1f m cut off its ends, before a corner with no room to round it",
+             cumulative(route.xy)[-1] - cumulative(xy)[-1])
+    return osm_graph.Route(xy=xy, seg_way=seg_way, ways=route.ways, retraced_m=centreline.retraced(xy)[0])
+
+
 def find_route(data: dict, tracks: dict, routable: bool, to_xy, waypoints_xy: np.ndarray, *,
                max_snap_m: float | None = None,
                guide: list[np.ndarray] | None = None) -> tuple[osm_graph.Route, osm_graph.RoadGraph, dict]:
@@ -394,6 +427,7 @@ def find_route(data: dict, tracks: dict, routable: bool, to_xy, waypoints_xy: np
         if guide is not None and e.point is not None:  # an index into `points`, guide points and all
             e.xy = points[e.point]
         raise
+    route = trim_ends(route)
     used = {route.ways[int(w)]["id"] for w in route.seg_way
             if route.ways[int(w)]["tags"].get("highway") in ("track", "service")}
     data = with_ways(data, tracks, used) if used else data

@@ -31,6 +31,7 @@ import numpy as np
 from scipy.interpolate import splev, splprep
 
 CORNER_RADIUS_M = 8.0
+END_SHARE = 0.9  # of the road between a corner and the route's end, what its arc may use
 CORNER_MIN_DEG = 45.0  # a single node turning this much is a corner, not a node along a curve
 REVERSAL_DEG = 150.0
 # Corners closer together than this that add up to a reversal are one U-turn (route_stage.u_turn). They share the
@@ -133,8 +134,8 @@ def fillet(xy: np.ndarray, radius: float = CORNER_RADIUS_M, *, min_deg: float = 
         gap = s[b] - s[a]
         if want[a] + want[b] > gap:
             want[a], want[b] = min(want[a], gap / 2), min(want[b], gap / 2)
-    want[corners[0]] = min(want[corners[0]], s[corners[0]] * 0.9)
-    want[corners[-1]] = min(want[corners[-1]], (s[-1] - s[corners[-1]]) * 0.9)
+    want[corners[0]] = min(want[corners[0]], s[corners[0]] * END_SHARE)
+    want[corners[-1]] = min(want[corners[-1]], (s[-1] - s[corners[-1]]) * END_SHARE)
 
     def at(dist):
         k = int(np.clip(np.searchsorted(s, dist, side="right") - 1, 0, len(pts) - 2))
