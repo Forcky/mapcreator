@@ -96,7 +96,7 @@ def test_each_element_stands_across_the_stub_on_its_own_line(level, obstacle):
     for e in kit.elements:
         p = points(e.meshes)
         if e.name == "tape":
-            assert p[:, 2] == pytest.approx(np.full(len(p), 4.0), abs=0.03)
+            assert 4.0 - C.TAPE_W_M - 0.04 < p[:, 2].min() and p[:, 2].max() < 4.03  # its tails, turned to the road
         elif e.name == "obstacle":
             if obstacle == "bales" and level == "minor":  # each bale a little out of line
                 assert abs(p[:, 2].min() - (12.0 - C.BALE[2] / 2)) <= C.BALE_STAGGER_M + 1e-6
@@ -106,23 +106,49 @@ def test_each_element_stands_across_the_stub_on_its_own_line(level, obstacle):
                 assert p[:, 2].max() == pytest.approx(12.0 + C.TRESTLE_FOOT_M, abs=0.005)
         # Across the stub, centred on its centreline (+x right, looking in).
         assert p[:, 0].min() == pytest.approx(-p[:, 0].max(), abs=1e-4)
-        assert p[:, 1].min() < 0.0 < p[:, 1].max() < 1.4  # +y up: standing on the ground at y = 0
+        assert p[:, 1].min() < 0.0 < p[:, 1].max() < 1.41  # +y up: standing on the ground at y = 0
 
 
-def test_the_tape_spans_the_width_between_stakes_and_sags_between_0_8_and_1_0_m():
+def test_the_tape_spans_the_width_between_stakes_in_two_strands_that_frame_the_sign():
     kit = C.closure("limited", W)
     tape = retro(kit.element("tape"))
     p = tape.positions.astype(float)
     half = W / 2 + C.STAKE_OUT_M
     assert p[:, 0].min() == pytest.approx(-half) and p[:, 0].max() == pytest.approx(half)
     n = C.TAPE_SEGMENTS + 1
-    bottom, top = p[:n], p[n:2 * n]
-    assert top[:, 1] - bottom[:, 1] == pytest.approx(np.full(n, C.TAPE_W_M))  # 75 mm
-    assert 0.8 <= top[:, 1].min() < top[:, 1].max() <= 1.0
-    assert top[n // 2, 1] == top[:, 1].min()  # lowest in the middle
+    strands = []
+    for k, tie in enumerate(C.TAPE_TIES_M):
+        q = p[4 * n * k:]  # each strand: its two faces, each a lower and an upper edge
+        bottom, top = q[:n], q[n:2 * n]
+        assert top[:, 1] - bottom[:, 1] == pytest.approx(np.full(n, C.TAPE_W_M))  # 75 mm
+        assert top[:, 1].max() == pytest.approx(tie) and tie - top[:, 1].min() <= C.TAPE_SAG_MAX_M + 1e-6
+        assert top[n // 2, 1] == top[:, 1].min()  # lowest in the middle
+        strands.append((bottom[:, 1].min(), top[:, 1].max()))
+    # From a driver's eye (1.1 m up, 10 m and more back) neither strand crosses the sign 8 m behind.
+    (upper, _), (_, lower) = strands
+    for back in (10.0, 50.0):
+        for edge, over in ((C.SIGN_CENTRE_M + C.SIGN[1] / 2, True), (C.SIGN_CENTRE_M - C.SIGN[1] / 2, False)):
+            seen = 1.1 + (edge - 1.1) * back / (back + 8.0)
+            assert upper > seen if over else lower < seen
     stakes = [m for m in kit.element("tape").meshes if m.material == C.MATERIAL][0].positions.astype(float)
     assert np.abs(stakes[:, 0]).max() == pytest.approx(half + C.STAKE_W / 2, abs=1e-4)
     assert kit.element("tape").colliders == []  # cars break through tape and its stakes
+
+
+def test_tape_tails_show_to_a_car_coming_along_the_road_and_keep_off_the_sign():
+    for width in (3.7, W, 13.0):
+        tape = retro(C.closure("limited", width).element("tape"))
+        n = C.TAPE_SEGMENTS + 1
+        p = tape.positions.astype(float)[4 * n * len(C.TAPE_TIES_M):].reshape(-1, 4, 3)
+        normals = tape.normals[4 * n * len(C.TAPE_TIES_M)::4].astype(float)
+        assert len(p) >= 2 * width / C.TAIL_EVERY_M  # two faces each, on two strands
+        # The mainline runs along x: end on, the strands have no width, but each tail shows a good part of its own.
+        assert (np.abs(normals[:, 0]) >= math.sin(math.radians(C.TAIL_TURN_DEG[0])) - 1e-6).all()
+        assert np.ptp(p[:, :, 1], axis=1) == pytest.approx(np.full(len(p), C.TAIL_M))
+        assert p[:, :, 1].min() > 0.1  # clear of the ground
+        assert p[:, :, 2].max() < C.TAPE_M + 1e-6  # on the mainline's side of the strands and stakes
+        middle = np.abs(p[:, :, 0]).min(axis=1) < C.SIGN[0] / 2
+        assert (p[middle][:, :, 1] < C.SIGN_CENTRE_M - C.SIGN[1] / 2).all()
 
 
 def test_the_tape_has_an_a4_tag_with_both_faces():
