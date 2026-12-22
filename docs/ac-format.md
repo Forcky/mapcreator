@@ -849,6 +849,7 @@ Post-and-wire fences between a country road and the paddocks beside it, built by
 - **Nothing is solid.** Wire gives way to a car, and a row of thin posts makes for harsh, unreliable contacts. The wings beside the gates are passable too. Trees behind a fence keep their colliders.
 - Meshes `FENCE_POSTS_<k>_<n>` and `FENCE_WIRES_<k>_<n>`, one of each per 250 m of road, on the `fence` material and its own atlas (`fence.png`: timber, picket, wire). They're the only meshes with a KN5 `lodOut`: posts stop being drawn at 500 m and wires at 250 m. Wires cast no shadow.
 - **`04_mesh/fences.json`** (version 1): `crs`; `fence_m` and `runs` planned; `left_out_m`, the metres of boundary left out and why (`behind_another_parcel`, `too_near`, `small_parcel`, `not_farmland`, `kept_clear`, `short`); `built_m`, `broken_m`, `posts`, `vertices`; and `fences`, each with its `side`, `from_s`, `to_s`, `length_m`, `posts` and `line` (its timber posts). `off` says why there are none at all: `no_ground_classes`, `no_farmland`, `no_parcels` or `parcels_unavailable` (which also logs a warning; the build goes on).
+- **An estimate, and labelled as one:** a track with fences says so in its `ATTRIBUTION.txt`.
 - OSM's `barrier=fence` isn't used: few farm fences are mapped, the OSM index doesn't hold them, and mixing two sources for one feature would put ODbL terms on the parcels' lines.
 
 ### `01_route/driveways.json`
