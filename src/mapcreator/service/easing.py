@@ -51,10 +51,10 @@ CORNER_M = 15.0
 MAX_ASKS = 10
 BUDGET_S = 4.0
 
-START_MOVED = ("The start has moved along the road a little, because the route would have had to turn round to pass "
-               "through it.")
-FINISH_MOVED = ("The finish has moved back along the road a little, because the route would have had to turn round to "
-                "reach it.")
+START_MOVED = ("The start has moved to the nearest place the route passes it going your way, because the route would "
+               "have had to turn round to begin at the point.")
+FINISH_MOVED = ("The track ends where it first passes the finish, because the route would have had to turn round to "
+                "reach the point.")
 OTHER_WAY = "The route goes a slightly longer way, because the shortest has a corner too sharp for a car."
 
 # (waypoints, spots a route may not turn at) -> the preview. Raises where there's no route.
