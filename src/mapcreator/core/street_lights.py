@@ -23,8 +23,9 @@ face, or VERGE_OFFSET_M beyond the edge of a road without kerbs.
 and slip ramps' mouths, driveways and their crossings, pram ramps, bridges and tunnels, and BLOCK_MARGIN_M either side
 of each (Geelong's Engineering Design Note 14 keeps a pole 1 m from a driveway), and off guard rails where there's no
 kerb. The track stage then places them, last, when everything else beside the road is known: CLEAR_M from every sign,
-signal, blade, parking, stage-board and power post, TREE_CLEAR_M from every trunk, SPAWN_CLEAR_M from every spawn, and
-never under a bridge over the road. A column due somewhere taken moves along the road by up to MAX_SHIFT_M, then tries
+signal, blade, parking, stage-board and power post, TREE_CLEAR_M from every trunk, SPAWN_CLEAR_M from every spawn,
+never under a bridge over the road, and never on the road as built, kerbs' ramps included (at a sharp bend or a
+junction, the footpath beside one stretch can be the road of another). A column due somewhere taken moves along the road by up to MAX_SHIFT_M, then tries
 the other side, and is left out if neither has room. So a real street tree never gives way to an estimated column.
 
 **Light.** The lanterns' lenses are materials of their own, one per class (`LENS`), and Custom Shaders Patch makes one
@@ -85,6 +86,7 @@ ARM_RISE_M = 0.3  # the arm climbs this much from the column's top to the lanter
 LENS_DEPTH_M = 0.05  # the lens stands proud of the lantern, so it's seen glowing from along the road
 LENS_INSET_M = 0.04
 COLLIDER_OVER_M = 0.04
+ROAD_CLEAR_M = 0.05  # between a column's collider and the road or a kerb's ramp
 
 MATERIAL = "street_light"
 TEXTURE = "street_light"
@@ -239,9 +241,11 @@ def obstacles(meshes: Sequence[Mesh], frame: LocalFrame) -> np.ndarray:
     return np.column_stack([e, n])
 
 
-def place(p: Plan, road: signals._Road, *, standing=(), trunks=(), spawns=(), under=None) -> tuple[list[Light], int]:
+def place(p: Plan, road: signals._Road, *, standing=(), trunks=(), spawns=(), under=None,
+          on_road=None) -> tuple[list[Light], int]:
     """The lights (module notes), and how many had no clear place. `standing`, `trunks` and `spawns`: places (e, n) to
-    keep CLEAR_M, TREE_CLEAR_M and SPAWN_CLEAR_M from; `under(e, n)`: whether a bridge stands over a place."""
+    keep CLEAR_M, TREE_CLEAR_M and SPAWN_CLEAR_M from; `under(e, n)`: whether a bridge stands over a place;
+    `on_road(en)`: whether each of those places is on the road as built, any level of it."""
     s = road.s
     step = float(s[1] - s[0]) if len(s) > 1 else 1.0
     keep = [(cKDTree(np.asarray(pts, float).reshape(-1, 2)), gap)
@@ -256,6 +260,10 @@ def place(p: Plan, road: signals._Road, *, standing=(), trunks=(), spawns=(), un
             return None
         e, n, h = road.place(i, side, VERGE_OFFSET_M)
         if any(tree.query((e, n))[0] < gap for tree, gap in keep):
+            return None
+        r = (kind.column_d + COLLIDER_OVER_M) / 2 + ROAD_CLEAR_M
+        if on_road is not None and np.any(on_road(np.array([[e + a * r, n + b * r] for a in (-1, 0, 1)
+                                                            for b in (-1, 0, 1)]))):
             return None
         inward = road.left(i) * (-1.0 if side == "L" else 1.0)
         reach_m = kind.arm_m + kind.lantern[0]
