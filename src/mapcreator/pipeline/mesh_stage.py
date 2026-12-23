@@ -331,6 +331,9 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     # The road's skirt is held short of the roads crossing it as well (`core.crossing_roads`), as of a stub's, and of
     # the slip ramps (`core.ramps`).
     cross_pts = crossing_roads.centres(crossing)
+    beside = ramps_core.with_centres(None, ramps)  # every other road's centreline, for the banks beside side roads
+    for pts in (ring_pts, cross_pts):
+        beside = pts if beside is None else beside if pts is None else np.vstack([beside, pts])
     if rings:
         caps = stubs.mainline_caps(plan, c["xy"], c["heading"], extra=ramps_core.with_centres(
             ring_pts if cross_pts is None else np.vstack([ring_pts, cross_pts]), ramps))
@@ -351,7 +354,8 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     main_xy = ramps_core.with_centres(main_xy, ramps)
     built = (stubs.build(plan, rb, c["s"], frame, dem.sample, skirt=gmap is None, main_xy=main_xy,
                          kerbs=kerb.kerbs if kerb is not None else None,
-                         pram=kerb.returns() if kerb is not None else None)
+                         pram=kerb.returns() if kerb is not None else None,
+                         corners=np.zeros((0, 2)) if beside is None else beside)
              if plan else None)
     extra = built.footprint if built is not None else None
     ring_built = None
