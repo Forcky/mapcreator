@@ -255,7 +255,8 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
                    retro_materials: dict[str, tuple[float, float]] | None = None,
                    flashing: tuple[list[str], dict[str, str], str] | None = None,
                    script: str | None = None, tunnel_lights: bool = False, tunnel_inside: list[str] | tuple[str, ...] = (),
-                   street_lights: list | tuple = ()) -> str:
+                   street_lights: list | tuple = (),
+                   tree_seasons: tuple[list[tuple[str, dict[str, str]]], dict[str, str]] = ((), {})) -> str:
     """Custom Shaders Patch track config (`extension/ext_config.ini`). Vanilla AC ignores it.
 
     - Grass FX grows procedural grass on our grass materials. CSP's default colour mask means it follows the
@@ -281,7 +282,8 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
     - Water surfaces get CSP's water shader (waves, reflections), as LAKE or SEA. The shader's template
       comes from CSP's own common/materials_track.ini.
     - Tree FX draws the 3D trees in `tree_list` (relative to the extension folder), standing them on
-      `tree_surfaces`. They are the track's only trees.
+      `tree_surfaces`. They are the track's only trees. `tree_seasons` (`treefx.seasons`) colours the deciduous
+      ones in autumn: the conditions it needs, and the keys [TREES] gains.
     - No `[WIND] DYNAMIC_CABLES` for the power line wires: CSP 0.2.11 redraws them as tubes about 8 times thicker
       than the mesh (in game, 4 Nov), and they look right without it.
     - `retro_materials` (name -> its ksDiffuse at night, and the KN5's own by day) are the furniture's
@@ -320,8 +322,9 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
     """
     water = [("INCLUDE: common/materials_track.ini", {}),
              ("Material_Water", {"Materials": ", ".join(water_materials), "Type": water_type})] if water_materials else []
-    trees = [("TREES", {"LIST_0": tree_list, **({"SURFACE_MATERIALS": ", ".join(tree_surfaces)} if tree_surfaces else {})})
-             ] if tree_list else []
+    trees = [*tree_seasons[0],
+             ("TREES", {"LIST_0": tree_list, **({"SURFACE_MATERIALS": ", ".join(tree_surfaces)} if tree_surfaces else {}),
+                        **tree_seasons[1]})] if tree_list else []
     tyres = [("TYRES_FX", {**{k: f"'{v}'" for k, v in dirt_colours.items()}, **TYRES_FX_GAINS})] if dirt_colours else []
     occluding = list(road_materials) + [m for m in gravel_materials if m not in grassy_gravel] + list(
         grass_free)

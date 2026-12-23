@@ -311,6 +311,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         spawns_cleared = int(near.sum())
         if spawns_cleared:
             keep_trees = ~near if keep_trees is None else keep_trees & ~near
+    # Some of a Tasmanian town's garden trees are deciduous (`species.garden_trees`, an estimate). They're chosen by a
+    # generator of their own, and `families` stays as it was for the other trees' draws, so no other tree changes.
+    gardens, garden_rng = None, np.random.default_rng(_seed(job) ^ GARDEN_SEED)
+    shown = families
+    if isinstance(vmap, species.VegetationMap):
+        gardens = generic & species.garden_trees(vmap.gardens(where), families, trees.height, garden_rng)
+        shown = np.where(gardens, species.DECIDUOUS, families)
     if vmap is not None:
         credits = vmap.attributions or (region.vegetation_attribution,)  # SVTM's map names NVIS too, if it used it
         vegetation = {"source": " + ".join(a.dataset for a in credits)}
@@ -325,11 +332,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             codes = codes[keep_trees]
         vegetation |= {"communities": len(vmap), "made_up_dropped": dropped,
                        f"capped_at_{species.OTHER_HEIGHT_M:.0f}m": capped,
-                       "families": species.counts(families if keep_trees is None else families[keep_trees])}
+                       "families": species.counts(shown if keep_trees is None else shown[keep_trees])}
         # Every tree's community code: the count by code is how to spot crowns the map calls treeless.
         work.write_json(STAGE, "vegetation.json", {**vegetation, "by_code": species.counts(codes)})
     fx, trunk_r, folded = _tree_fx(trees, ground, frame, rng, out, families, keep=keep_trees,
-                                   street_families=street_fam, street_rng=street_rng)
+                                   street_families=street_fam, street_rng=street_rng, gardens=gardens,
+                                   garden_rng=garden_rng)
     if street is not None:
         kept = street if keep_trees is None else street[keep_trees]
         street_summary["placed"] = int(kept.sum())
@@ -414,6 +422,7 @@ def _with(zone, extra):
     return shapely.union(zone, extra)
 
 
+GARDEN_SEED = 0x6A4DE  # the deciduous garden trees' own generator: `_seed(job)` xor this
 STREET_SEED = 0x57EE7  # the street trees' own generator: `_seed(job)` xor this
 STREET_BUILDING_CLEAR_M = 0.5  # a street tree is left out within this of a building chosen (generic trees keep 3 m)
 
@@ -558,7 +567,8 @@ def _power(region, settings: Settings, xy: np.ndarray, half: float, dem, frame, 
 def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Generator, out,
              families: np.ndarray | None = None, keep: np.ndarray | None = None,
              street_families: np.ndarray | None = None,
-             street_rng: np.random.Generator | None = None) -> tuple[list[str], np.ndarray, dict[str, str]]:
+             street_rng: np.random.Generator | None = None, gardens: np.ndarray | None = None,
+             garden_rng: np.random.Generator | None = None) -> tuple[list[str], np.ndarray, dict[str, str]]:
     """3D models for Tree FX and a placement for every tree: a model that suits its family (when the region
     has a vegetation map) and its height, scaled to it. A model few trees would draw folds into a similar one
     (`treefx.fold_rare`), and only the models some tree uses are written. Returns their names, each tree's
@@ -569,7 +579,7 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
 
     `street_families`: each street tree's family (None for the others). The street trees' models, angles and widths
     come from their own generator (`street_rng`), after the others', so the others' draws are as they'd be without
-    them."""
+    them. `gardens`: the deciduous garden trees, whose models alone are drawn again, from `garden_rng`."""
     fx = out / "treefx"
     if fx.exists():
         for old in fx.iterdir():
@@ -584,6 +594,9 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
         model[generic] = treefx.assign_families(trees.height[generic], families[generic], every, rng)
     else:
         model[generic] = treefx.assign(trees.height[generic], every, rng)
+    if gardens is not None and gardens.any():
+        model[gardens] = treefx.assign_families(trees.height[gardens], np.full(int(gardens.sum()), species.DECIDUOUS,
+                                                                                dtype=object), every, garden_rng)
     if street.any():
         model[street] = treefx.assign_families(trees.height[street], street_families[street], every, street_rng)
     model, folded = treefx.fold_rare(model, trees.height, every)

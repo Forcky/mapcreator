@@ -64,8 +64,11 @@ REGROWTH, PINE, PLANTATION, WILLOW, MALLEE = "regrowth", "pine", "plantation_euc
 # Street trees (`core.street_trees`), never from a vegetation map: a planted broadleaf (plane, pear, elm, oak, maple),
 # and a street tree of unknown species, the default.
 BROADLEAF, STREET = "broadleaf", "street"
+# A planted broadleaf that turns in autumn (plane, elm, oak, maple, pear), whose models take the season's colour
+# (`treefx.DECIDUOUS`). BROADLEAF is then the evergreen ones (brush box, fig, lilly pilly).
+DECIDUOUS = "deciduous"
 FAMILIES = (DRY_SMOOTH, DRY_ROUGH, SNOW_GUM, WET, RAINFOREST, CONIFER, TEA_TREE, WATTLE, BLACKWOOD, SHE_OAK,
-            BANKSIA, REGROWTH, PINE, PLANTATION, WILLOW, MALLEE, BROADLEAF, STREET)
+            BANKSIA, REGROWTH, PINE, PLANTATION, WILLOW, MALLEE, BROADLEAF, STREET, DECIDUOUS)
 # A made-up tree's height by family: (mean, spread, lowest, highest) in metres. Canopy-model crowns keep their
 # measured heights.
 HEIGHT_M = {
@@ -77,12 +80,17 @@ HEIGHT_M = {
     PINE: (22.0, 6.0, 8.0, 40.0), PLANTATION: (25.0, 7.0, 10.0, 45.0), WILLOW: (12.0, 3.0, 6.0, 20.0),
     MALLEE: (6.0, 2.0, 4.0, 10.0),  # from 4 m: euc_young, which draws it, can't go below 3.6 m (the 0.3 clip)
     # Street trees with no height of their own (no canopy-model crown at them): kept small and pruned (estimate).
-    BROADLEAF: (10.0, 3.0, 4.0, 20.0), STREET: (9.0, 3.0, 4.0, 18.0),
+    BROADLEAF: (10.0, 3.0, 4.0, 20.0), STREET: (9.0, 3.0, 4.0, 18.0), DECIDUOUS: (10.0, 3.0, 4.0, 20.0),
 }
 
 MIXED_SPLIT = 0.6  # share of the local tallest crown above which a crown in mixed wet forest is the eucalypt
 MIXED_REACH_M = 50.0
 PADDOCK_REACH_M = 50.0
+# Garden trees in Tasmania's towns (`garden_trees`): no source gives a private garden's species, so a share of the crowns
+# in TASVEG's urban areas is drawn as deciduous broadleaves. Both numbers are estimates.
+URBAN_CODE = "FUR"
+GARDEN_DECIDUOUS_SHARE = 0.35
+GARDEN_MAX_M = 18.0  # a taller crown in a town is more likely a gum that was there first
 EDGE_M = 20.0
 EMERGENT_SHRUB_M = 8.0  # a crown in treeless country lower than this is tea-tree
 # TASVEG's scattered trees are "< 5% crown cover": 0.05 x 10,000 m2 / (pi x 5 m x 5 m) is 6.4 trees a
@@ -477,6 +485,12 @@ class VegetationMap:
     def height_caps(self, where: np.ndarray) -> np.ndarray:
         return height_caps(self.codes(where))
 
+    def gardens(self, where: np.ndarray) -> np.ndarray:
+        """Which trees stand in an urban area the map names no tree species for (`garden_trees`). Only TASVEG's map
+        has this: the mainland's don't tell a town from a paddock."""
+        urban = np.array([c.code == URBAN_CODE and n is None for c, n in zip(self.communities, self.named)], dtype=bool)
+        return np.append(urban, False)[where]  # -1, not mapped, is the False at the end
+
 
 class NvisMap:
     """NVIS subgroups around one corridor (`providers.dcceew.nvis.Nvis`, loaded): each tree's family from the
@@ -773,12 +787,45 @@ def street_family(name: str | None) -> str:
     words = re.findall(r"[a-z][a-z\-]*", str(name or "").lower())
     if not words:
         return STREET
+    family = _GENUS.get(words[0])
+    if family is None:  # "London plane", "Manchurian pear": the last word names the tree
+        family = next((_COMMON[w] for w in reversed(words) if w in _COMMON), STREET)
+    return DECIDUOUS if family == BROADLEAF and turns(name) else family
+
+
+# Of the planted broadleaves, those that lose their leaves in winter after turning. Left out: jacaranda, which drops
+# its leaves in spring without turning, and the deciduous conifers (swamp cypress, dawn redwood), drawn as conifers.
+DECIDUOUS_GENERA = frozenset(
+    "platanus pyrus prunus malus ulmus quercus acer fraxinus liquidambar tilia betula celtis zelkova gleditsia ginkgo "
+    "lagerstroemia robinia cercis sorbus crataegus populus pistacia koelreuteria koelreutaria carpinus fagus aesculus "
+    "liriodendron sapium triadica melia toona nyssa".split())
+DECIDUOUS_COMMON = frozenset(
+    "plane pear cherry plum apple elm oak maple ash liquidambar sweetgum linden lime birch hackberry ginkgo crepe "
+    "crabapple rowan hawthorn poplar pistachio hornbeam beech chestnut".split())
+# Evergreen (or, for the Chinese elm, mostly so here) species of those genera, and common names that only look like one
+# of theirs (the silky oak is a grevillea).
+EVERGREEN_NAMES = ("quercus ilex", "quercus suber", "quercus virginiana", "fraxinus griffithii", "ulmus parvifolia",
+                   "prunus laurocerasus", "prunus lusitanica", "holm oak", "holly oak", "cork oak", "live oak",
+                   "silky oak", "evergreen ash", "chinese elm")
+
+
+def turns(name: str | None) -> bool:
+    """Whether a street tree of this name, botanical or common, turns in autumn."""
+    words = re.findall(r"[a-z][a-z\-]*", str(name or "").lower())
+    if not words or any(n in " ".join(words) for n in EVERGREEN_NAMES):
+        return False
     if words[0] in _GENUS:
-        return _GENUS[words[0]]
-    for w in reversed(words):  # "London plane", "Manchurian pear": the last word names the tree
-        if w in _COMMON:
-            return _COMMON[w]
-    return STREET
+        return words[0] in DECIDUOUS_GENERA
+    return next((w in DECIDUOUS_COMMON for w in reversed(words) if w in _COMMON), False)
+
+
+def garden_trees(urban: np.ndarray, families: np.ndarray, height: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Which trees are drawn as deciduous garden trees: GARDEN_DECIDUOUS_SHARE of those up to GARDEN_MAX_M in a town
+    (`urban`, from `VegetationMap.gardens`) that would otherwise be a eucalypt. One draw a tree, whatever it is, so the
+    choice at one tree never depends on the others."""
+    chosen = rng.random(len(urban)) < GARDEN_DECIDUOUS_SHARE
+    return chosen & np.asarray(urban, bool) & np.isin(np.asarray(families, dtype=str), (DRY_SMOOTH, DRY_ROUGH, WET)) & (
+        np.asarray(height, dtype=float) <= GARDEN_MAX_M)
 
 
 def made_up_heights(families: np.ndarray, rng: np.random.Generator) -> np.ndarray:
