@@ -14,6 +14,8 @@ keeps the embankment beside a narrow underpass, or the DEM predates the cutting,
 and the route reads a hump (9 m on the Kingston Bypass under Summerleas Road,
 from LiDAR flown while the cutting was dug). `humps_under` finds humps near
 where a road crosses over the route, and those are bridged the same way.
+Anywhere else, `mend` rebuilds the places no road could follow at its posted
+speed: walls of earth from half-built or older ground.
 
 Coarse stretches of a fine grid. Tasmania's statewide 2 m DEM is about 65%
 LiDAR; the rest is a coarser model resampled onto the same 2 m grid. There a
@@ -33,8 +35,10 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.interpolate import make_smoothing_spline
-from scipy.ndimage import distance_transform_edt, grey_closing
+from scipy import sparse
+from scipy.interpolate import CubicSpline, make_smoothing_spline
+from scipy.ndimage import distance_transform_edt, grey_closing, uniform_filter1d
+from scipy.optimize import linprog
 
 
 @dataclass
@@ -186,6 +190,173 @@ def smooth_profile(s: np.ndarray, z_raw: np.ndarray, fill_mask: np.ndarray, *,
     grade = spline.derivative(1)(s)
     vc = spline.derivative(2)(s)
     return Profile(z_raw=z_raw, z=z, grade=grade, vertical_curvature=vc, filled=filled)
+
+
+# The slope below a bridge's end (`abutments`). OSM's bridge often stops short of the ground the deck really lands on,
+# so the profile's straight grade across it would start part-way down the batter in front of the abutment: a sag of
+# over 2 g at 130 km/h on University Way. Batters stand at 1:2 or steeper; no road falls to its bridge at 1 in 4.
+ABUTMENT_REACH_M = 25.0
+ABUTMENT_FALL = 0.25
+ABUTMENT_SPAN_M = 4.0  # the fall is measured over this, two cells of a 2 m DEM
+
+
+def abutments(s: np.ndarray, z: np.ndarray, bridge: np.ndarray, fine: np.ndarray | None = None) -> np.ndarray:
+    """Stations beyond each end of the route's own bridges (`bridge`) where the ground still falls towards the deck
+    more steeply than ABUTMENT_FALL, out to the last such station within ABUTMENT_REACH_M: the batter under the deck's
+    end, not road, so it's bridged too. Only on `fine` ground: a coarse DEM shows hillsides that steep."""
+    n = len(s)
+    out = np.zeros(n, dtype=bool)
+    if n < 3 or not np.any(bridge):
+        return out
+    step = float(s[1] - s[0])
+    k = max(int(round(ABUTMENT_SPAN_M / step)), 1)
+    reach = int(round(ABUTMENT_REACH_M / step))
+    ok = np.ones(n, dtype=bool) if fine is None else np.asarray(fine, dtype=bool)
+    for a, b in _runs(np.asarray(bridge, dtype=bool)):
+        for end, way in ((b - 1, 1), (a, -1)):
+            for d in range(reach, 0, -1):  # from the far end in: the outermost steep fall
+                near, far = end + way * (d - k), end + way * d
+                if not (0 <= near < n and 0 <= far < n) or not ok[far]:
+                    continue
+                if z[far] - z[near] > ABUTMENT_FALL * k * step:
+                    out[min(end, far):max(end, far) + 1] = True
+                    break
+    return out & ~np.asarray(bridge, dtype=bool)
+
+
+# Ground no road could follow (`mend`): earthworks caught half-built, ground older than the road, the end of an
+# embankment. What tells them from a real crest or dip is the road's own speed. Austroads designs sags for about
+# 0.05 g of vertical acceleration and crests flatter still, for sight distance; old hill roads do worse, but over
+# MEND_G at the posted speed is a road that throws cars. Measured on 920 km of Tasmanian roads on LiDAR (Dec 2026):
+# 20 places on 420 km of highways and arterials at 100 km/h, all but one or two of them walls of earth 2-16 m high in
+# the DEM or a bridge's batter, and one on 498 km of lesser roads at 60 km/h.
+MEND_G = 0.5
+MEND_TO_G = 0.2  # what the mended stretch may pull, at the same speed
+MEND_GRADE = 0.10  # and how steep it may be, unless the road either side is steeper
+MEND_REACH_M = 200.0  # how far either side of the bad place the road may change
+MEND_KEEP_M = 40.0  # further from it than this, a crest or dip may stay as sharp as it was
+MEND_STEP_M = 2.0
+MEND_ROUNDS = 4  # the fit is repeated, trusting less the ground the last one left behind...
+MEND_NEAR_M = 0.3  # ...by more than about this
+MEND_FADE_M = 20.0  # a mended stretch eases into the rest over this
+MEND_MIN_M = 0.3  # stations moved by more than this no longer follow the ground (`under` in centreline.npz)
+GRAVITY = 9.81
+# The posted speed is trusted up to these: on lesser roads it's often the state's default limit, not one the road
+# suits. Where none is mapped, the second.
+MEND_KMH = {"motorway": (110.0, 100.0), "trunk": (110.0, 100.0), "primary": (110.0, 100.0),
+            "secondary": (80.0, 60.0), "tertiary": (80.0, 60.0)}
+MEND_KMH_OTHER = (60.0, 50.0)
+
+
+def mend_speed(highway: str | None, posted_kmh: float | None) -> float:
+    """The speed (m/s) a road of this class and posted limit is surely fit for (MEND_KMH)."""
+    highway = str(highway or "")
+    most, untagged = MEND_KMH.get(highway.removesuffix("_link"), MEND_KMH_OTHER)
+    if highway.endswith("_link"):  # a ramp isn't built for its road's speed
+        untagged = 60.0
+    return min(posted_kmh if posted_kmh else untagged, most) / 3.6
+
+
+def vertical_g(s: np.ndarray, z: np.ndarray, speed: np.ndarray) -> np.ndarray:
+    """Vertical acceleration (g; + in a sag, - over a crest) at `speed` (m/s), over 10 m, as the validator does."""
+    step = float(s[1] - s[0])
+    k = max(int(round(10.0 / step)), 1)
+    h = uniform_filter1d(np.asarray(z, dtype=float), k, mode="nearest")
+    curve = uniform_filter1d(np.gradient(np.gradient(h, step), step), k, mode="nearest")
+    g = np.asarray(speed, dtype=float) ** 2 * curve / GRAVITY
+    edge = min(2 * k, len(g))
+    g[:edge] = g[len(g) - edge:] = 0.0  # the derivatives aren't reliable at the road's ends
+    return g
+
+
+def mend(s: np.ndarray, prof: Profile, ground: np.ndarray, speed: np.ndarray,
+         where: np.ndarray) -> tuple[Profile, np.ndarray]:
+    """The profile with the places no road could follow rebuilt, and how far each station moved. Everywhere else it
+    is `prof` exactly.
+
+    A place is one where it pulls more than MEND_G at `speed` (m/s, per station), within `where`. Round each, the
+    road becomes the profile nearest the ground (`ground`, but not where `prof` was bridged) of all those that pull
+    no more than MEND_TO_G and climb no more than MEND_GRADE. Nearest is least total |height difference|,
+    fitted again a few times with less weight on the ground the last fit left behind, so a hump or a hole narrower
+    than the good ground round it all but goes (4 m comes down to under 1 m, over 60 m), and a step becomes a ramp between its two levels. It meets `prof` at the same height and grade MEND_REACH_M away. More than MEND_KEEP_M from the place the
+    limits give way to what `prof` already does, so a real crest nearby needn't change."""
+    n = len(s)
+    move = np.zeros(n)
+    if n < 5:
+        return prof, move
+    step = float(s[1] - s[0])
+    bad = (np.abs(vertical_g(s, prof.z, speed)) > MEND_G) & where
+    if not bad.any():
+        return prof, move
+    near = distance_transform_edt(~bad) * step
+    for a, b in _runs(near <= MEND_REACH_M):
+        move[a:b] = _mended(s[a:b], ground[a:b], ~prof.filled[a:b], prof.z[a:b], speed[a:b],
+                            near[a:b] <= MEND_KEEP_M, pin_start=a > 0, pin_end=b < n)
+    grade = np.gradient(move, step)
+    return Profile(z_raw=prof.z_raw, z=prof.z + move, grade=prof.grade + grade,
+                   vertical_curvature=prof.vertical_curvature + np.gradient(grade, step), filled=prof.filled), move
+
+
+def _mended(s, ground, known, z, speed, close, *, pin_start: bool, pin_end: bool) -> np.ndarray:
+    """How far one stretch of `mend` moves at each station: a linear programme over stations about MEND_STEP_M apart.
+    Its limits on curvature and grade are soft, at a price no height difference is worth, so it always has an answer.
+    `close`: stations within MEND_KEEP_M of the bad place. A pinned end keeps its height and grade."""
+    m = max(int(round((s[-1] - s[0]) / MEND_STEP_M)) + 1, 5)
+    x = np.linspace(s[0], s[-1], m)
+    h = x[1] - x[0]
+    z0 = np.interp(x, s, z)
+    good = known & np.isfinite(ground)
+    weight = np.interp(x, s, good.astype(float)) > 0.99
+    target = np.interp(x, s[good], ground[good]) if good.any() else z0
+    v = np.interp(x, s, speed)
+    near = np.interp(x, s, close.astype(float)) > 0
+    bend0, grade0 = np.abs(np.diff(z0, 2)) / h ** 2, np.abs(np.diff(z0)) / h
+    bend = MEND_TO_G * GRAVITY / np.maximum(v[1:-1], 1.0) ** 2
+    bend = np.where(near[1:-1], bend, np.maximum(bend, bend0 * 1.001))
+    k = min(25, m - 1)  # the road's own grade at either end, over 50 m
+    ends = [abs(z0[k] - z0[0]) / (k * h), abs(z0[-1] - z0[-1 - k]) / (k * h)]
+    steep = np.full(m - 1, max(MEND_GRADE, *ends))
+    steep = np.where(near[1:], steep, np.maximum(steep, grade0 * 1.001))
+    eye = sparse.identity(m, format="csr")
+    d1 = sparse.diags([-1.0, 1.0], [0, 1], shape=(m - 1, m)) / h
+    d2 = sparse.diags([1.0, -2.0, 1.0], [0, 1, 2], shape=(m - 2, m)) / h ** 2
+    # Unknowns: heights less z0's mean, |height - ground| per station, one slack per curvature and per grade.
+    base = float(z0.mean())
+    nb, ng = m - 2, m - 1
+    a = sparse.bmat([
+        [eye, -eye, None, None], [-eye, -eye, None, None],
+        [d2, None, -sparse.identity(nb), None], [-d2, None, -sparse.identity(nb), None],
+        [d1, None, None, -sparse.identity(ng)], [-d1, None, None, -sparse.identity(ng)]], format="csr")
+    rhs = np.concatenate([target - base, base - target, bend, bend, steep, steep])
+    lo = np.concatenate([np.full(m, -np.inf), np.zeros(m + nb + ng)])
+    hi = np.full(len(lo), np.inf)
+    for pin, at in ((pin_start, (0, 1)), (pin_end, (m - 2, m - 1))):
+        for i in at if pin else ():
+            lo[i] = hi[i] = z0[i] - base
+    trust = np.where(weight, 1.0, 1e-3)
+    answer = None
+    for _ in range(MEND_ROUNDS):
+        cost = np.concatenate([np.zeros(m), trust, np.full(nb, 1e6), np.full(ng, 1e5)])
+        found = linprog(cost, A_ub=a, b_ub=rhs, bounds=np.column_stack([lo, hi]), method="highs")
+        if found.x is None:
+            break
+        answer = found.x[:m] + base
+        trust = np.where(weight, MEND_NEAR_M / (MEND_NEAR_M + np.abs(answer - target)), 1e-3)
+    if answer is None:
+        return np.zeros(len(s))
+    move = CubicSpline(x, answer - z0)(s)
+    # The programme goes from one limit straight to the other: round it as the profile itself is, where it moved.
+    rounded = make_smoothing_spline(s, z + move, lam=lam_for_cutoff(DEFAULT_CUTOFF_M))(s) - z
+    moved = np.abs(move) > 0.01
+    if not moved.any():
+        return np.zeros(len(s))
+    step = float(s[1] - s[0])
+    share = np.clip(1.0 - distance_transform_edt(~moved) * step / MEND_FADE_M, 0.0, 1.0)
+    if pin_start:
+        share = np.minimum(share, np.minimum((s - s[0]) / MEND_FADE_M, 1.0))
+    if pin_end:
+        share = np.minimum(share, np.minimum((s[-1] - s) / MEND_FADE_M, 1.0))
+    return share * rounded
 
 
 COARSE_MAX_GRADE = 0.15

@@ -217,3 +217,87 @@ def test_cross_slope_sign_and_clamp():
     assert cs.mean() == pytest.approx(0.05, abs=1e-3)  # left edge 0.3 m higher over 6 m
     steep = pf.cross_slope(s, np.full(s.size, 12.0), np.full(s.size, 10.0), np.full(s.size, 3.0))
     assert steep.max() == pytest.approx(0.08)
+
+
+# -- ground no road could follow, and the batters at a bridge's ends ------------------------------------------------
+
+def _mend(z, kmh=100.0, bridge=None):
+    s = np.arange(len(z), dtype=float)
+    prof = pf.smooth_profile(s, z, np.zeros(len(z), bool) if bridge is None else bridge)
+    speed = np.full(len(z), kmh / 3.6)
+    out, moved = pf.mend(s, prof, z, speed, np.ones(len(z), bool))
+    return s, prof, out, moved, np.abs(pf.vertical_g(s, out.z, speed)).max()
+
+
+def _bump(s, at, height, width):
+    x = np.clip((s - at) / (width / 2), -1, 1)
+    return height * 0.5 * (1 + np.cos(np.pi * x))
+
+
+def test_a_step_in_the_ground_becomes_a_ramp_between_its_two_levels():
+    s = np.arange(0, 1000.0)
+    z = 60.0 + 4.5 * np.clip((s - 500) / 20, 0, 1)  # the Kingston Bypass past Spring Farm Road
+    _, before, out, moved, g = _mend(z)
+    assert np.abs(pf.vertical_g(s, before.z, np.full(1000, 100 / 3.6))).max() > 0.8
+    assert g < 0.3 and np.abs(out.grade).max() < 0.12
+    assert np.allclose(out.z[:400], 60.0, atol=0.02) and np.allclose(out.z[620:], 64.5, atol=0.02)
+    assert not moved[:300].any() and not moved[720:].any()
+
+
+def test_a_hump_with_no_crossing_near_is_left_out_whichever_way_the_road_climbs():
+    s = np.arange(0, 1000.0)
+    for grade in (-0.06, 0.0, 0.06):
+        road = 80.0 + grade * s
+        _, _, out, _, g = _mend(road + _bump(s, 500, 4.0, 50.0))
+        assert np.abs(out.z - road).max() < 1.0 and g < 0.3
+        _, _, out, _, g = _mend(road - _bump(s, 500, 4.0, 50.0))  # and a hole
+        assert np.abs(out.z - road).max() < 1.0 and g < 0.3
+
+
+@pytest.mark.parametrize("kmh, radius", [(100.0, 250.0), (60.0, 90.0)])
+def test_real_crests_and_dips_stay_to_the_bit(kmh, radius):
+    s = np.arange(0, 1000.0)
+    wave = 200.0
+    amp = (wave / (2 * np.pi)) ** 2 / radius  # crests and sags of this vertical radius: 0.3 g at 100 km/h
+    _, before, out, moved, _ = _mend(50.0 + amp * np.sin(2 * np.pi * s / wave), kmh)
+    assert out is before and not moved.any()
+
+
+def test_a_real_crest_beside_a_mended_step_keeps_its_height():
+    s = np.arange(0, 1200.0)
+    crest = _bump(s, 650, 4.0, 150.0)  # up to 0.28 g at 100 km/h, its top 160 m past the step
+    z = 60.0 + crest + 4.5 * np.clip((s - 480) / 20, 0, 1)
+    _, before, out, moved, _ = _mend(z)
+    assert np.abs(moved).max() > 0.5
+    assert np.allclose(out.z[620:], before.z[620:], atol=0.05)
+
+
+def test_the_same_step_stays_where_the_ground_is_coarse_and_on_a_slow_street():
+    s = np.arange(0, 1000.0)
+    z = 60.0 + 2.0 * np.clip((s - 500) / 40, 0, 1)
+    prof = pf.smooth_profile(s, z, np.zeros(1000, bool))
+    fast, slow = np.full(1000, 110 / 3.6), np.full(1000, 40 / 3.6)
+    assert pf.mend(s, prof, z, fast, np.zeros(1000, bool))[0] is prof
+    assert pf.mend(s, prof, z, slow, np.ones(1000, bool))[0] is prof
+
+
+def test_mend_speed_trusts_a_highway_s_limit_and_not_a_back_road_s():
+    kmh = {k: round(pf.mend_speed(*k) * 3.6) for k in [
+        ("trunk", 100.0), ("secondary", 100.0), ("residential", 100.0), ("trunk", 60.0), ("motorway_link", None),
+        ("motorway", None), ("track", None), (None, None)]}
+    assert list(kmh.values()) == [100, 80, 60, 60, 60, 100, 50, 50]
+
+
+def test_a_bridge_mapped_short_is_bridged_from_the_top_of_its_batters():
+    s = np.arange(0, 600.0)
+    road = 40.0 - 0.05 * s
+    gully = 6.0 * np.clip(np.minimum((s - 280) / 12, (330 - s) / 12), 0, 1)  # 1 in 2 batters, 280-292 and 318-330
+    z = road - gully
+    bridge = (s >= 290) & (s <= 320)
+    ends = pf.abutments(s, z, bridge)
+    assert ends[282:290].all() and ends[321:328].all() and not ends[bridge].any()
+    assert not ends[:276].any() and not ends[334:].any()
+    assert np.abs(pf.smooth_profile(s, z, bridge | ends).z - road).max() < 0.1
+    assert np.abs(pf.smooth_profile(s, z, bridge).z - road).max() > 2.0
+    assert not pf.abutments(s, z, bridge, np.zeros(600, bool)).any()  # not on a coarse DEM
+    assert not pf.abutments(s, 40.0 + 0.18 * np.abs(s - 305), bridge).any()  # a steep road down to its bridge

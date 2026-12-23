@@ -74,10 +74,12 @@ import shapely
 from scipy.ndimage import uniform_filter1d
 from scipy.spatial import cKDTree
 
+from mapcreator.core import ai_line
 from mapcreator.core import centreline as cl
 from mapcreator.core import crossings as crossings_core
 from mapcreator.core import dem_age
 from mapcreator.core import junctions as jn
+from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import mesh
 from mapcreator.core import profile as pf
 from mapcreator.core import section as sec
@@ -278,11 +280,13 @@ def _smoothed(road: dict | None) -> _Line | None:
     return _Line(sm.s, sm.xy, sm.heading, sm.curvature, at, raw, at_raw)
 
 
-def _heights(line: _Line, dem_sample, mask: np.ndarray | None = None, humps_at: float | None = None):
+def _heights(line: _Line, dem_sample, mask: np.ndarray | None = None, humps_at: float | None = None,
+             road: dict | None = None):
     """The road's surface along `line`'s stations: the DEM smoothed over DEM_SMOOTH_M, with the stations in `mask` (a
     bridge) run straight between the road's heights FILL_PAD_M past their ends, and with `humps_at` (where it
-    passes under the route) a hump the DEM shows there bridged, as on the route (`profile.humps_under`). Returns the
-    heights and the raw DEM, or None with no elevation at all."""
+    passes under the route) a hump the DEM shows there bridged, as on the route (`profile.humps_under`). With
+    `road` (the crossing's or road's record, for its class and posted limit), ground no road could follow is rebuilt,
+    as on the route (`profile.mend`). Returns the heights and the raw DEM, or None with no elevation at all."""
     raw = dem_sample(line.xy[:, 0], line.xy[:, 1])
     ok = np.isfinite(raw)
     if ok.sum() < 2:
@@ -295,7 +299,23 @@ def _heights(line: _Line, dem_sample, mask: np.ndarray | None = None, humps_at: 
         z, _ = pf.fill_runs(line.s, raw, fill, pad_m=FILL_PAD_M if fill.any() else 0.0)
     except pf.NoElevation:
         return None
-    return uniform_filter1d(z, max(int(round(DEM_SMOOTH_M)), 1), mode="nearest"), raw
+    smooth = uniform_filter1d(z, max(int(round(DEM_SMOOTH_M)), 1), mode="nearest")
+    return smooth if road is None else _mended(line, z, smooth, fill, road), raw
+
+
+def _mended(line: _Line, z: np.ndarray, smooth: np.ndarray, fill: np.ndarray, road: dict) -> np.ndarray:
+    """The road's heights (`smooth`) with the places no road could follow taken from the profile `profile.mend` makes
+    of `z`, judged and smoothed as the route's is, eased in over DEM_SMOOTH_M."""
+    if len(line.s) < 50:
+        return smooth
+    tags = {**(road.get("tags") or {}), **{k: road[k] for k in ("highway", "maxspeed") if road.get(k)}}
+    prof = pf.smooth_profile(line.s, z, fill)
+    fit = pf.mend_speed(tags.get("highway"), kerbs_core.maxspeed_kmh(tags))
+    speed = ai_line.speed_profile(line.s, line.curvature, prof.grade, fit)
+    mended, moved = pf.mend(line.s, prof, z, speed, np.ones(len(line.s), bool))
+    size = max(int(round(DEM_SMOOTH_M)), 1)
+    share = uniform_filter1d((np.abs(moved) > 0.02).astype(float), size, mode="nearest")
+    return smooth + share * (mended.z - smooth)
 
 
 def _look(crossing: dict, width_factor: float) -> dict:
@@ -384,7 +404,7 @@ def _under(crossing: dict, route: _Route, at: float, dem_sample, width_factor: f
         while i1 < len(band) - 1 and band[i1 + 1]:
             i1 += 1
     a, b = max(float(line.s[i0]) - REACH_M, 0.0), min(float(line.s[i1]) + REACH_M, float(line.s[-1]))
-    hz = _heights(line, dem_sample, humps_at=line.at)
+    hz = _heights(line, dem_sample, humps_at=line.at, road=crossing)
     if hz is None:
         return None, _skip(crossing, at, "no_elevation")
     z_s, _ = hz
@@ -794,7 +814,7 @@ def _merge(link_rec: dict, main_rec: dict, link: dict, main: dict, route: _Route
     out = raw_l[rs < j_at][::-1] if toward > 0 else raw_l[rs > j_at]
     ramp_line = np.vstack([j_xy[None], out])
     d_line = cl.cumulative(ramp_line)
-    hz = _heights(line, dem_sample, humps_at=line.at)
+    hz = _heights(line, dem_sample, humps_at=line.at, road=main)
     if hz is None or d_line[-1] < 3 * ramps_core.MIN_RIBBON_M:
         return None
     z_s, _ = hz
@@ -916,7 +936,7 @@ def _carry_on(roads: list[dict], merges: list[dict], by_id: dict, route: _Route,
         crossing = by_id[r["crossings"][0]]
         road = _road_line(crossing)
         line = _smoothed(road)
-        z_s, _ = _heights(line, dem_sample, humps_at=line.at)
+        z_s, _ = _heights(line, dem_sample, humps_at=line.at, road=crossing)
         others = shapely.union_all([shapely.Polygon(o["outline"]).buffer(0) for o in out.values() if o["id"] != r["id"]]
                                    + ramps)
         half = r["width_m"] / 2
