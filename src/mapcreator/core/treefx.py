@@ -540,6 +540,17 @@ def model(name: str, seed: int = 5) -> TreeModel:
     return build_model(name, seed + list(KINDS).index(name))
 
 
+def reach_below(m: TreeModel, size: np.ndarray, below_m: float) -> np.ndarray:
+    """How far from the trunk's middle anything of model `m` comes under `below_m` above its base, in metres, for each
+    `size` it's drawn at (less its own `width`)."""
+    pos = np.vstack([g.pos for g in m.lods[0].values()])
+    order = np.argsort(pos[:, 1])
+    far = np.maximum.accumulate(np.hypot(pos[order, 0], pos[order, 2]))
+    size = np.asarray(size, float)
+    k = np.searchsorted(pos[order, 1], below_m / np.maximum(size, 1e-6), side="right") - 1
+    return np.where(k >= 0, far[np.maximum(k, 0)], 0.0) * size
+
+
 def library(seed: int = 5, names=MODEL_NAMES) -> dict[str, TreeModel]:
     """Models by name: every one, or just those in `names`."""
     return {name: model(name, seed) for name in names}
