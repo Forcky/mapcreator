@@ -280,6 +280,20 @@ def test_the_clearing_zone_runs_past_the_side_road_s_cut_end():
     assert far == pytest.approx(-100.0)  # the road itself, as validation reads it, still ends where it's cut
 
 
+@pytest.mark.parametrize("x,deg", [(960, 45), (40, 135)])
+def test_the_clearing_zone_runs_past_the_route_s_ends(x, deg):
+    """A side road leaving at an angle near the finish (or the start) is cut across where the route ends, and a trunk
+    just past that cut reached back onto it (the survey's Adelaide route, Dec 2026)."""
+    s, xy, heading, hl, hr = straight()
+    ms = junctions.mouths([junction(x, deg)], s, xy, heading, hl, hr)
+    road, zone = junctions.side_road(ms[0], s, xy), junctions.zone(ms, s, xy, 4.0)
+    assert zone.buffer(1e-6).contains(road)
+    rng = np.random.default_rng(0)
+    trees = np.column_stack([rng.uniform(x - 100, x + 100, 4000), rng.uniform(5, 90, 4000)])
+    near = shapely.distance(road, shapely.points(trees)) < 0.8  # a big trunk's radius
+    assert near.any() and shapely.contains_xy(zone, trees[near, 0], trees[near, 1]).all()
+
+
 def test_a_rail_stops_at_a_mouth_and_a_short_piece_beside_it_goes_too():
     s = np.arange(400.0)
     rail = {"L": (s >= 50) & (s <= 250), "R": (s >= 100) & (s <= 140)}
