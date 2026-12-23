@@ -136,6 +136,11 @@ GROUND_COVERS = {
     "ground_heath": ((104, 112, 84), (((196, 186, 160), 0.2, 1.0), ((64, 72, 52), 0.2, 1.0))),
     # Alpine herbfield and snow grass: pale yellow-green, herb green, and bright grey rock outside the mask.
     "ground_alpine": ((150, 156, 104), (((110, 130, 70), 0.25, 1.0), ((178, 178, 174), 0.08, 0.8))),
+    # The tropical savanna in the dry season (`grass.SAVANNA_LOOK`): cured straw grass, leaf litter and red-brown earth.
+    "ground_savanna": ((182, 156, 104), (((150, 104, 72), 0.22, 1.0), ((122, 98, 70), 0.15, 0.9),
+                                          ((142, 138, 88), 0.08, 1.0))),
+    # Its mown verge: straw with a little green left, and earth showing.
+    "verge_savanna": ((176, 156, 106), (((132, 134, 80), 0.2, 1.1), ((150, 108, 76), 0.12, 0.9))),
 }
 PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked across it
 # The ground classes' textures are 1024 px: at their 16 m repeat that's 1.6 cm a texel, as dense as pasture's 8 m

@@ -64,8 +64,11 @@ REGROWTH, PINE, PLANTATION, WILLOW, MALLEE = "regrowth", "pine", "plantation_euc
 # Street trees (`core.street_trees`), never from a vegetation map: a planted broadleaf (plane, pear, elm, oak, maple),
 # and a street tree of unknown species, the default.
 BROADLEAF, STREET = "broadleaf", "street"
+# The tropical savanna's (`core.savanna`): its open canopy, rough or smooth at eye level, and the small trees below it.
+SAVANNA_ROUGH, SAVANNA_SMOOTH, SAVANNA_LOW = "savanna_rough", "savanna_smooth", "savanna_low"
 FAMILIES = (DRY_SMOOTH, DRY_ROUGH, SNOW_GUM, WET, RAINFOREST, CONIFER, TEA_TREE, WATTLE, BLACKWOOD, SHE_OAK,
-            BANKSIA, REGROWTH, PINE, PLANTATION, WILLOW, MALLEE, BROADLEAF, STREET)
+            BANKSIA, REGROWTH, PINE, PLANTATION, WILLOW, MALLEE, BROADLEAF, STREET, SAVANNA_ROUGH, SAVANNA_SMOOTH,
+            SAVANNA_LOW)
 # A made-up tree's height by family: (mean, spread, lowest, highest) in metres. Canopy-model crowns keep their
 # measured heights.
 HEIGHT_M = {
@@ -78,6 +81,9 @@ HEIGHT_M = {
     MALLEE: (6.0, 2.0, 4.0, 10.0),  # from 4 m: euc_young, which draws it, can't go below 3.6 m (the 0.3 clip)
     # Street trees with no height of their own (no canopy-model crown at them): kept small and pruned (estimate).
     BROADLEAF: (10.0, 3.0, 4.0, 20.0), STREET: (9.0, 3.0, 4.0, 18.0),
+    # The canopy's mean is that of four sites down the Northern Territory's rainfall gradient, its tallest Litchfield's
+    # 25 m (the sources are in `core.savanna`); the spreads and the lower layer's mean are estimates.
+    SAVANNA_ROUGH: (15.0, 3.0, 10.0, 25.0), SAVANNA_SMOOTH: (15.0, 3.0, 10.0, 25.0), SAVANNA_LOW: (6.5, 1.8, 4.0, 10.0),
 }
 
 MIXED_SPLIT = 0.6  # share of the local tallest crown above which a crown in mixed wet forest is the eucalypt

@@ -40,7 +40,7 @@ drawn: Grass FX takes each blade's colour from the ground under it.
   the terrain is one `terrain` material and Grass FX keeps today's defaults.
 
 Tasmania's classes come from TASVEG 5.0 community codes (`TASVEG`), as tree families do (`core.species`). The
-mainland's come from NVIS, ABARES' land use and WorldCover (`core.landcover`), and add twelve classes of their own:
+mainland's come from NVIS, ABARES' land use and WorldCover (`core.landcover`), and add thirteen classes of their own:
 
 | Class | Material | Grass FX (its look) |
 |---|---|---|
@@ -53,13 +53,15 @@ mainland's come from NVIS, ABARES' land use and WorldCover (`core.landcover`), a
 | Cropping (stubble) | `terrain_crop` | none |
 | Heath (also Tasmania's, above) | `terrain_heath` | C (temperate, Tasmania's heath) |
 | Alpine herbfield, snow grass and heath, at or above 1,300 m | `terrain_alpine` | B at 0.6 (temperate) |
+| Tropical savanna: eucalypts over tall cured grass | `terrain_savanna` | B (savanna) |
 
-A track has one of four looks (`LOOKS`), each with its own atlas (`grassfx.LAYOUTS`) and configurations, since CSP
+A track has one of five looks (`LOOKS`), each with its own atlas (`grassfx.LAYOUTS`) and configurations, since CSP
 allows only four of each a track: Tasmania's, its heath growing buttongrass; Tasmania's heath, where heath outweighs
 moorland near a Tasmanian road, with the temperate look's heath shrubs in place of buttongrass; the temperate
 mainland's, with heath shrubs in place of buttongrass and saltbush in D in place of bracken, where regrowth takes
 sparse tussock (B at 0.6); and the arid look, with spinifex in C and saltbush in D, where wetland and regrowth take
-the base configuration and a cut batter is red rock (`ground_cut_red`).
+the base configuration and a cut batter is red rock (`ground_cut_red`); and the tropical savanna's, in the dry season,
+with tall straw grass in B, spinifex in C, wetland in D and a straw verge (`core.savanna`).
 
 Grass FX keys (`grass_fx`) are only those CSP documents (cup.acstuff.club/docs/csp/tracks/grass-fx) or names in
 its changelogs, each as used in CSP's own shipped track configs (acc-extension-config, commit 433c553, 3 Nov
@@ -84,6 +86,7 @@ CUT = "cut"  # a cut batter beside the road: bare earth, whatever the map says (
 HUMMOCK, HUMMOCK_W, CHENOPOD, CHENOPOD_W = "hummock", "hummock_wooded", "chenopod", "chenopod_wooded"
 SCRUB_RED, MULGA, BARE_RED, SALT = "scrub_red", "mulga", "bare_red", "salt"
 PASTURE_DRY, CROP, HEATH, ALPINE = "pasture_dry", "crop", "heath", "alpine"
+SAVANNA = "savanna"  # eucalypts over tall grass in the tropical north (`core.savanna`)
 
 
 @dataclass(frozen=True)
@@ -142,6 +145,7 @@ CLASSES = (
     GroundClass(CROP, "terrain_crop", "ground_crop", "N", None),
     GroundClass(HEATH, "terrain_heath", "ground_heath", "O", "C"),
     GroundClass(ALPINE, "terrain_alpine", "ground_alpine", "Z", "B", 0.6),
+    GroundClass(SAVANNA, "terrain_savanna", "ground_savanna", "Y", "B"),
 )
 # A point no area of the map holds (a gap between polygons) is drawn as pasture: today's ground.
 BY_KEY = {**{c.key: c for c in CLASSES}, UNKNOWN: CLASSES[0]}
@@ -352,6 +356,7 @@ class Look:
     configs: dict
     # Classes whose ground texture differs in this look: key -> `textures.LIBRARY` name.
     textures: dict
+    verge: str = "grass"  # the mown verge's texture
 
     def config(self, c: GroundClass) -> tuple[str | None, float]:
         return self.configs.get(c.key, (c.config, c.weight))
@@ -430,7 +435,28 @@ ARID = Look("arid", ARID_GROUPS, {
 TASMANIA_HEATH = Look("tasmania_heath", (GROUPS[0], TEMPERATE_GROUPS[1], GROUPS[2], GROUPS[3]), {
     **CONFIGURATIONS, "C": TEMPERATE.configurations["C"]}, {}, {})
 
-LOOKS = {look.key: look for look in (TASMANIA, TEMPERATE, ARID, TASMANIA_HEATH)}
+# Tropical savanna, always in the dry season (`core.savanna`): tall annual grass in group 0 and B, spinifex in group 1
+# and C (the sandstone country's), rushes and sedges in D for wetland. The grass is cured, so the ground is straw and
+# every mask that grows grass takes straw in: brighter than Tasmania's tussock, hence the higher MASK_MAX_LUMINANCE. The
+# red-brown earth between fails it. Saltbush, rare up there, takes the base configuration.
+_STRAW = {"MASK_MAIN_THRESHOLD": "0.15", "MASK_RED_THRESHOLD": "0.25", "MASK_MAX_LUMINANCE": "0.75"}
+SAVANNA_LOOK = Look("savanna", (
+    ((grassfx.SPEARGRASS, None, None), (grassfx.SPEARGRASS_2, None, None), (grassfx.THEMEDA, 0.3, None),
+     (grassfx.POA, 0.3, None), (grassfx.RANK, 0.3, None)),
+    ARID_GROUPS[1],
+    GROUPS[2],
+    (),
+), {
+    "A": {**CONFIGURATIONS["A"], **_STRAW},
+    # B: grass a metre and more tall, thinner than Tasmania's tussock ("Higher size value lowers density").
+    "B": {"SHAPE_SIZE": "4.5", "SHAPE_TIDY": "0", **_STRAW, "TEXTURE_BASE_CHANCE": "0.6", **NO_PIECES,
+          "TEXTURE_GROUP_0_CHANCE": "1"},
+    "C": ARID.configurations["C"],
+    "D": {**CONFIGURATIONS["C"], "TEXTURE_GROUP_1_CHANCE": "0", "TEXTURE_GROUP_2_CHANCE": "1"},
+}, {WET: ("D", 1.0), ROUGH: ("B", 0.6), HEATH: ("C", 0.5), CHENOPOD: ("", 1.0), CHENOPOD_W: ("", 1.0)},
+    {CUT: "ground_cut_red"}, verge="verge_savanna")
+
+LOOKS = {look.key: look for look in (TASMANIA, TEMPERATE, ARID, TASMANIA_HEATH, SAVANNA_LOOK)}
 
 
 def tasmania_look(shares: dict[str, float]) -> Look:

@@ -281,6 +281,11 @@ FAMILY_BANDS = {
     # gums (an estimate of Hobart's mix: its layer names no species).
     "broadleaf": ((9.0, {"wattle": 1.0}), (np.inf, {"myrtle": 1.0})),
     "street": ((9.0, {"wattle": 1.0}), (np.inf, {"myrtle": 0.7, "euc_spread": 0.3})),
+    # The tropical savanna (`core.savanna`): mostly spreading crowns, and small trees below them.
+    "savanna_rough": ((15.0, {"euc_spread_rough": 0.8, "euc_young": 0.2}),
+                      (np.inf, {"euc_spread_rough": 0.6, "euc_tall_rough": 0.4})),
+    "savanna_smooth": ((15.0, {"euc_spread": 0.8, "euc_young": 0.2}), (np.inf, {"euc_spread": 0.6, "euc_tall": 0.4})),
+    "savanna_low": ((np.inf, {"euc_young": 0.6, "wattle": 0.4}),),
 }
 SIZE_CLIP = (0.3, 3.0)  # a tree's scale against its model's own height (trees.txt `size`)
 # Every model a track ships costs draw calls and memory, about 0.3% of frame rate each (the gaming PC's 4 against
