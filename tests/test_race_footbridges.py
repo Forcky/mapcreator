@@ -55,6 +55,8 @@ def test_the_deck_is_level_and_clears_the_highest_tarmac():
     assert rec["top"] == pytest.approx(0.8 + footbridges.CLEARANCE_M + footbridges.DEPTH_M)
     built = footbridges.build([rec], ctx)
     assert heights(built, "_DECK").min() >= 0.8 + validate.OVERHEAD_CLEARANCE_M - 1e-3
+    deck, = [m for m in built.meshes if "_DECK" in m.name]
+    assert (np.abs(deck.positions[:, 2]) < HALF).sum() >= 8  # the validator measures a deck at its vertices
     assert heights(built, "_BOARD").min() >= 0.8 + validate.OVERHEAD_CLEARANCE_M - 1e-3
     for m in built.meshes:
         m.validate()
@@ -172,3 +174,20 @@ def test_the_board_hangs_over_the_track_and_faces_both_ways():
     board, = [m for m in footbridges.build([rec], ctx).meshes if "_BOARD" in m.name]
     assert np.abs(board.positions[:, 2]).max() == pytest.approx(3.0)
     assert sorted(set(board.normals[:, 0].round(3).tolist())) == [-1.0, 1.0]
+
+
+def test_baskervilles_stairs_are_known():
+    from pyproj import Transformer
+
+    from mapcreator.providers import venues
+
+    known, = venues.load(139014945, Transformer.from_crs(4326, 28355, always_xy=True))["footbridges"]
+    assert known["way"] == 1030896559 and known["colour"] in footbridges.COLOURS and known["source"]
+    assert [s["end"] for s in known["stairs"]] == ["start", "end"]
+    assert all(np.shape(s["xy"]) == (2, 2) for s in known["stairs"])
+
+
+def test_flights_are_even():
+    assert footbridges._flights(18) == [18]
+    assert footbridges._flights(19) == [10, 9]
+    assert footbridges._flights(37) == [13, 12, 12]

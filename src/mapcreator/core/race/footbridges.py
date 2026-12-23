@@ -158,10 +158,16 @@ def _extended(end: np.ndarray, out: np.ndarray, width: float, tarmac, barriers) 
     return second
 
 
+def _flights(risers: int) -> list[int]:
+    """The risers of each flight, as even as they come: no more than FLIGHT, and never a flight of one step."""
+    n = max(math.ceil(risers / FLIGHT), 1)
+    return [risers // n + (i < risers % n) for i in range(n)]
+
+
 def _run(climb: float) -> tuple[int, int, float]:
     """(risers, landings, length in plan) of stairs climbing `climb` metres."""
     risers = max(int(math.ceil(climb / RISER_M - 1e-9)), 1)
-    landings = (risers - 1) // FLIGHT
+    landings = len(_flights(risers)) - 1
     return risers, landings, risers * TREAD_M + landings * LANDING_M
 
 
@@ -343,8 +349,7 @@ def _stair_pieces(ctx: Context, st: dict, top: float, width: float) -> tuple[lis
     # Its profile: (distance, height) at each flight's and landing's ends, down the steps' nosings.
     at, z = 0.0, top
     profile, left = [(at, z)], n
-    while left:
-        flight = min(left, FLIGHT)
+    for flight in _flights(n):
         for k in range(flight - (left == flight)):  # the last riser comes down to the ground itself
             mid = a + d * (at + (k + 0.5) * TREAD_M)
             h = z - (k + 1) * rise
@@ -426,6 +431,8 @@ def build(records: list[dict], ctx: Context) -> Built:
         # The deck runs on over the landing at each end.
         ends = [paths._end_dir(line, True), paths._end_dir(line, False)]
         run = np.vstack([line[0] + ends[0] * width / 2, line[1:-1], line[-1] + ends[1] * width / 2])
+        # Points all along it: the validator measures a deck's clearance at its vertices.
+        run = decks.stations(run, paths.STEP_M)
         deck = [decks.deck(run, np.full(len(run), top), width, rec["depth_m"])]
         steel, walls, feet = [], [], []
         for sign in (1.0, -1.0):
