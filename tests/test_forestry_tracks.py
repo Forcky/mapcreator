@@ -334,7 +334,7 @@ def test_layout_5_keeps_a_tracks_grade_and_access_and_layout_4_did_not(tracks_in
     old, routable_4 = index.tracks(layout_4, QUERY)
     assert not routable_4 and [e["id"] for e in old["elements"] if e["type"] == "way"] == [20, 21]
     assert "tracktype" not in old["elements"][-2]["tags"]
-    assert index.metadata(tracks_index)["schema"] == "6"
+    assert index.metadata(tracks_index)["schema"] == "7"
 
 
 def test_overpass_gives_the_same_tracks_as_the_index(tracks_index, tmp_path):
