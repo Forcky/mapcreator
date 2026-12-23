@@ -11,7 +11,9 @@ build does, so keep the sample modest.
     python scripts/route_survey.py report results.jsonl
 
 A sampled route is what a person clicks: points on roads in one of `AREAS`, each a few metres off the road's line, in
-three styles: both ends on one named road, from one road to another, and with points in between. It's drawn at random
+five styles: both ends on one named road, from one road to another, with points in between, round a loop to a finish
+near the start, and a circuit (`Job.circuit`). Points that shape a route stand on through roads, as a person puts them
+there to say which way to go: one in a dead-end street only asks for a way back out of it. It's drawn at random
 from a seed and never looked at first, so the sample can't be chosen to suit the builder. `run` then does what the page
 and the web app do: preview it, refuse what the preview refuses (that person never gets to press Build), send the
 previewed line's points as waypoints (`job_waypoints`, the page's `jobWaypoints`) with the preview's path as the guide,
@@ -90,11 +92,12 @@ MAIN = {"motorway", "trunk", "primary", "secondary", "tertiary"}
 MINOR = {"unclassified", "residential"}
 CLASSES = {"motorway": {"motorway", "trunk", "primary"}, "city": MAIN | MINOR, "suburb": MAIN | MINOR,
            "town": MAIN | MINOR, "forestry": MAIN | MINOR | {"track"}}
-STYLES = (("one_road", 0.45), ("a_to_b", 0.25), ("points", 0.2), ("loop", 0.1))
+STYLES = (("one_road", 0.4), ("a_to_b", 0.25), ("points", 0.15), ("loop", 0.1), ("circuit", 0.1))
 MIN_APART_M, MAX_APART_M = 400.0, 25_000.0
 LOOP_CLOSE_M = 80.0  # a loop's finish is this near its start
 CLICK_M = 6.0  # how far a click lands from the road's line, one standard deviation
 SHAPE_SPACING_M = 1000.0  # app.js SHAPE_SPACING_M
+LOOP_SPACING_M = 250.0  # app.js LOOP_SPACING_M
 MAX_WAYPOINTS = 25
 LOCK_STALE_S = 90 * 60
 
@@ -115,7 +118,7 @@ def sample_area(area, data: dict, count: int, rng: random.Random, only: str | No
     name, state, setting, w, s, e, n = area
     nodes = {x["id"]: (x["lon"], x["lat"]) for x in data["elements"] if x["type"] == "node"}
     wanted = CLASSES.get(setting, MAIN | MINOR)
-    ways, by_name = [], defaultdict(list)
+    ways, through, by_name = [], [], defaultdict(list)  # `through`: those a point in between stands on
     for x in data["elements"]:
         tags = x.get("tags") or {}
         if x["type"] != "way" or tags.get("highway") not in wanted or tags.get("access") in ("no", "private"):
@@ -124,6 +127,8 @@ def sample_area(area, data: dict, count: int, rng: random.Random, only: str | No
         if len(pts) < 2:
             continue
         ways.append(pts)
+        if tags["highway"] in MAIN:
+            through.append(pts)
         if tags.get("name"):
             by_name[tags["name"]].extend(pts)
     names = sorted(k for k, pts in by_name.items() if len(pts) >= 4)
@@ -138,32 +143,46 @@ def sample_area(area, data: dict, count: int, rng: random.Random, only: str | No
             pts = by_name[rng.choice(names)]
             points = [rng.choice(pts), rng.choice(pts)]
         else:
-            points = [rng.choice(rng.choice(ways)) for _ in range(2 if style == "a_to_b" else rng.randint(3, 5))]
-            if style == "loop":  # round their middle, then back to a point on the start's road or one near it
+            if style == "a_to_b":
+                points = [rng.choice(rng.choice(ways)) for _ in range(2)]
+            elif not through:
+                continue
+            elif style == "points":  # its ends anywhere, and between them in the order a person clicks: outwards
+                first, last = (rng.choice(rng.choice(ways)) for _ in range(2))
+                between = [rng.choice(rng.choice(through)) for _ in range(rng.randint(1, 3))]
+                points = [first, *sorted(between, key=lambda p: metres(first, p)), last]
+            else:
+                points = [rng.choice(rng.choice(through)) for _ in range(rng.randint(3, 5))]
+            if style in ("loop", "circuit"):  # round their middle
                 mid = [sum(p[k] for p in points) / len(points) for k in (0, 1)]
                 points.sort(key=lambda p: math.atan2(p[1] - mid[1], p[0] - mid[0]))
+            if style == "circuit":
+                points.append(points[0])
+            if style == "loop":  # back to a point on the start's road or one near it
                 near = [p for way in ways for p in way if 0 < metres(p, points[0]) < LOOP_CLOSE_M]
                 if not near:
                     continue
                 points.append(rng.choice(near))
-            if style == "points":  # in the order a person would click them: outwards from the first
-                points = points[:1] + sorted(points[1:], key=lambda p: metres(points[0], p))
         legs = [metres(a, b) for a, b in zip(points, points[1:])]
-        shortest = min(legs[:-1] if style == "loop" else legs)  # a loop's last point is beside its first on purpose
+        # A loop's last point is beside its first on purpose.
+        shortest = min(legs[:-1] if style == "loop" else legs)
         if shortest < MIN_APART_M / len(legs) or not MIN_APART_M <= sum(legs) <= MAX_APART_M:
             continue
+        clicks = [_click(rng, p) for p in points]
+        if style == "circuit":
+            clicks[-1] = clicks[0]  # the page sends its first point again
         out.append({"id": f"{name.lower().replace(' ', '_')[:20]}_{len(out):02d}".replace("'", ""), "area": name,
-                    "state": state, "setting": setting, "style": style, "points": [_click(rng, p) for p in points]})
+                    "state": state, "setting": setting, "style": style, "points": clicks})
     return out
 
 
-def job_waypoints(points: list, line: list) -> list:
+def job_waypoints(points: list, line: list, circuit: bool = False) -> list:
     """The page's `jobWaypoints` (service/static/app.js): the ends, and points along the previewed line."""
     cum = [0.0]
     for a, b in zip(line, line[1:]):
         cum.append(cum[-1] + metres(a, b))
-    count = min(MAX_WAYPOINTS - 2, int(cum[-1] // SHAPE_SPACING_M))
-    if count < 1 or len(line) < 2:
+    count = min(MAX_WAYPOINTS - 2, int(cum[-1] // (LOOP_SPACING_M if circuit else SHAPE_SPACING_M)))
+    if count < (2 if circuit else 1) or len(line) < 2:
         return points
     out, j = [points[0]], 1
     for k in range(1, count + 1):
@@ -186,9 +205,11 @@ def prepare(rec: dict, router) -> tuple[dict | None, dict]:
     def wps(points):
         return [Waypoint(lon=p[0], lat=p[1]) for p in points]
 
+    circuit = rec["style"] == "circuit"
+
     def ask(points):
         try:
-            preview = router.preview(wps(points))
+            preview = router.preview(wps(points), circuit=circuit)
         except routing.RouterUnavailable:
             raise
         except (routing.RoutingError, routing.OutOfArea) as e:
@@ -207,7 +228,7 @@ def prepare(rec: dict, router) -> tuple[dict | None, dict]:
     preview, info = ask(rec["points"])
     if preview is None:
         return None, info
-    points = job_waypoints(through(preview, rec["points"]), preview["coordinates"])
+    points = job_waypoints(through(preview, rec["points"]), preview["coordinates"], circuit)
     # The web app guides the build along the preview it showed (`api.ShownRoutes`), or previews the job's own waypoints
     # again where they aren't on it, and refuses the job there if that turns back.
     again = preview
@@ -219,7 +240,7 @@ def prepare(rec: dict, router) -> tuple[dict | None, dict]:
     points = [[w.lon, w.lat] for w in routing.line_ends(again, wps(points))]
     try:
         job = Job(track_id=re.sub(r"[^a-z0-9_]", "_", f"survey_{rec['id']}")[:32], waypoints=wps(points),
-                  guide=routing.guide(again, wps(points)))
+                  guide=routing.guide(again, wps(points)), circuit=circuit)
     except ValidationError as e:
         return None, {**info, "outcome": "submit_refused", "kind": "invalid_job", "message": str(e.errors()[0]["msg"])}
     return json.loads(job.model_dump_json()), info
