@@ -73,3 +73,55 @@ Add `providers/venues/w<id>.py`, named for the circuit's OpenStreetMap way, with
 - **The link's road** is cut into the ground (`patches`). It leaves and joins the loop at the loop's own height and slopes, going level across over the next 16 m, and takes no notice of the dip of the verge there: in game, a car went light where the bus stop's first version climbed out of it onto the loop. It has its own surface, `LINK`: the road's values, but not valid track in a layout that doesn't drive it. So taking the bus stop in the car circuit counts as cutting. The piece of loop it replaces is `BYPASS`, which isn't valid track in the layout with the link, so driving straight on counts too. On a track with several links, taking the wrong one isn't caught in a layout that drives any of them, and the bypassed pieces stay `ROAD`: only the cones mark them.
 - **In the game** each layout has its own folder, KN5, AI line, map and lap (`race_track.drives`). "Both directions" adds each layout the other way round (`_rev`). A track with one layout keeps `forward` and `reverse`.
 - **On the map page:** a circuit's preview that's a race track names it and lists its layouts (`race_track.layouts_on`, the build's own rule), and the page then picks "The way it's raced only" in place of "Both directions", so the other way round is only built when somebody asks for it. A choice the person has made stays. A job sent straight to the API without `layouts` still gets both. Only the build's own router knows raceways, so with GraphHopper this needs the raceway index (`docs/deploy.md`).
+
+## Ripple strips
+
+`core/race/ripple_strips.py`: the painted concrete kerbs along the edges of a corner.
+
+**Where they are.** From the venue's facts (`ripple_strips`) where they've been traced. Otherwise from a rule, with each record marked `estimated`:
+
+| | Inside of the corner | Outside, on the way out |
+|---|---|---|
+| Length | 22 m about the tightest place; 65% of a corner turning 150° or more | 70 m, from 15 m past the tightest place |
+| Width | 1.0 m | 1.1 m |
+| Painted blocks | 2.5 m | 0.95 m |
+| Rise at the back | 50 mm | 25 mm |
+| Ends | rise over 2 m | rise over 8 m |
+| Colours | red and white | red and white |
+
+A strip on the way out stops 5 m short of the next one on its side. None is put on the way in. A strip is cut where a pit lane or link road meets the road, and one placed by the rule also stops where a barrier mapped in OpenStreetMap stands within 0.5 m of its back.
+
+**What that rests on.**
+
+- Baskerville Raceway's 13 strips were traced from theLIST's AerialPhoto2024 (CC BY 3.0 AU, © State of Tasmania). They're sky blue and white, 0.8-1.2 m wide as far as the photo shows. Along the road's centreline, inside strips are 14-34 m long, and 82 m at one long corner; those on the way out are 61-86 m. The rule's lengths, positions, widths and blocks come from these, so they're one track's habits, not a standard.
+- The FIA's circuit drawing format (2024) names the kerb types: 50 or 100 mm up at the back for the inside, 25 or 50 mm down at the back for exits. A photo can't show height, so **every height here is an estimate**. Exit strips rise instead of sinking, because the verge lies under them.
+- Red and white is the usual pair, not a finding about any one track.
+
+**How they drive.** `1KERB_###` is drawn and driven as one mesh with the `KERB` surface, so AC gives its kerb sound and vibration. It starts level at the road's edge, tucked 5 mm under it, and its back, bare concrete, slopes down to the verge at 1 in 5. No face is a step: a street kerb's 150 mm rise at 1 in 4 threw cars, and an inside strip here rises at 1 in 20. At Symmons Plains' hairpin the ground itself falls away within 2 m of the inside edge, and the back there is up to 1 in 1.8. The painted blocks aren't ridges in the mesh. The AI line stays inside the road's edge, so AI cars don't aim for the strips.
+
+**In game** (23 Dec 2026, one car at Baskerville). Crossing an inside strip gave -0.18 to +0.25 g at 60 km/h, inside the plain road's own range, and -0.45 to +0.41 g at 100 km/h, with no wheel off the ground. The wheels on it read `KERB` and none counted as off the track. **Still open:** coming back from the grass over a strip's back is a hard knock (0.58 g at 60 km/h, 1.5 g at about 72 km/h). The back has no step in the mesh, so part of it may be `GRASS`'s own 3 cm ripple (`SIN_HEIGHT`) ending where the strip starts. That isn't tested.
+
+**Tracing another track.** The photo needs pixels of about 30 cm or finer. At Baskerville, colour alternating along the edge found all 13 strips in both the 2024 photo (about 11 cm) and the 2022 one (about 22 cm). It also gave false runs (5 and 2), and its threshold was set on the same track, so check each run by eye.
+
+## Gravel traps
+
+`core/race/run_off.py`: gravel traps and sealed run-off.
+
+- **Where.** OSM areas tagged `natural=sand` or `shingle`, or with a sand or gravel `surface`, within 30 m of the route's centreline (an estimate; Symmons Plains' furthest is 21 m), and the venue's own `gravel_traps` facts. **A track with neither gets no traps**: Baskerville has one trap among all its bends, so a guess at every corner would mostly be wrong.
+- **Symmons Plains:** eight OSM areas. All eight were checked by eye against theLIST's reference photo, which is NC-ND, so nothing was traced from it.
+- **Baskerville:** one trap, outside the bend 745 m along OSM's line, 88 m by 26 m. OSM doesn't have it. Its outline is traced from theLIST's AerialPhoto2024 (CC BY 3.0 AU).
+- **Trimmed:** 1 m of verge stays beside the tarmac (the FIA's Appendix O, 2025, 7.6: usually 1 to 5 m), traps stop 1 m short of a mapped barrier, and the part of an outline behind a barrier goes. Corners are rounded to 2 m; maps draw them square.
+- **Sealed run-off:** the `sealed_run_off` facts. `to_area` fills the ground between the road and an OSM trap, always as an estimate. Symmons Plains' hairpin has one, because no open source gives its shape. It runs straight across from the road's edge to the trap, at the road's own height where they meet. Laid on the ground as built it dipped into a valley, where the road's verge falls away and climbs back.
+- **Height.** The FIM's circuit standard (2024) has gravel 25 cm deep and its top 1 to 2 cm below the track's edge. The drawn top is 2 cm below the ground around it. Wheels in Assetto Corsa never sink into a surface, so the car drives on an unseen one 8 cm lower, reached over 3 m (estimates). Both start level with the ground at the edge, so there's no step.
+- **Surfaces:** `SAND` for traps, off the track, and `RUNOFF` for sealed run-off, with the road's grip but off the track. `SAND`'s other values are estimates. The aim is about 0.5 g: UK tests of cars in rounded gravel measured 0.45 to 0.6 g, hardly depending on speed (cited in Arizona DOT report AZ280).
+- **Checked:** both circuits build from real data with their traps and pass validation.
+- **In game** (23 Dec 2026, one car at Symmons Plains, in neutral, averages down to 5 km/h with the road's own 0.06 g left in):
+
+  | From | `DAMPING=0.10` | `DAMPING=0.15` |
+  |---|---|---|
+  | 97 km/h | 0.42 g, 90 m | 0.61 g, 62 m |
+  | 58 km/h | 0.26 g, 54 m | 0.38 g, 37 m |
+  | 29 km/h | 0.15 g, 26 m | 0.22 g, 17 m |
+
+  The slowing grows with speed, where real gravel's hardly does, so no one value gives 0.5 g at every speed. **0.15 is used:** right from high speed, and 0.10 was weak from lower ones. Full throttle in first gear still drives out (29 km/h after 10 s). At both tracks no grass shows through, and wheels look neither on top of the gravel nor sunk in it.
+- **Not yet tried in game:** the hairpin's run-off as it is now, and what AI cars do after going into a trap.
