@@ -319,7 +319,7 @@ def _kerbed(work: WorkDir, job: Job, found, plan, ramp_plan, rings, c, sec) -> _
 
 
 def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(), crossing=None, crossed=None,
-                     decks=None, ramps=(), ramp_out=None, kerb=None, tunnels=None, unpainted=None, race_verges=False):
+                     decks=None, ramps=(), ramp_out=None, kerb=None, tunnels=None, unpainted=None, verge_climb=None):
     """The road's ribbon, the stubs (`stubs.build`) and roundabouts (`rb_core.build`), water, and the road, verge, stub,
     ring and terrain meshes for `plan` and `rings`. `crossing`: the roads crossing the route to draw
     (`core.crossing_roads`), kept off the ground the rest takes; what was drawn goes in `crossed["built"]`. `decks`
@@ -327,7 +327,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     crossing roads, which keep off them too; what was built goes in `ramp_out["built"]`. `kerb`: the kerbs on town
     stretches (`_Kerbed`), or None. `tunnels` (`tunnels.Tunnels`): the route's own tunnels' boxes, or None.
     `unpainted`: per side, the stations whose edge line stops (`race_track.edge_gaps`), or None.
-    `race_verges`: verges that climb to a bank (`race_track.verges`)."""
+    `verge_climb`: how steeply a verge may climb to a bank beside the road (`mesh.build_ribbon`), or None."""
     ring_pts = rb_core.centres(rings) if rings else None
     # The road's skirt is held short of the roads crossing it as well (`core.crossing_roads`), as of a stub's, and of
     # the slip ramps (`core.ramps`).
@@ -346,11 +346,10 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     # raised over a tunnel's box (`core.tunnels`).
     sample = tunnels.covered(dem.sample) if tunnels else dem.sample
     verges = tunnels_core.merged_verges(decks.verges() if decks else {}, tunnels.verges() if tunnels else {})
-    if race_verges and not verges:
-        verges = race_track.verges(c, sec, sample)
     rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
                            sec["slope_left"], sec["slope_right"], decks.embanked(sample) if decks else sample,
                            skirt_cap_l=caps[0], skirt_cap_r=caps[1], closed=circuit.is_closed(c["xy"]), run_out=True,
+                           verge_climb=verge_climb,
                            **verges,
                            **(kerb.kerbs.ribbon() if kerb is not None else {}))
     main_xy = np.vstack([c["xy"], ring_pts]) if rings else c["xy"]
@@ -822,7 +821,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                                            crossing=crossing, crossed=crossed, decks=decks,
                                                            ramps=ramps_now, ramp_out=ramp_state, kerb=kerb,
                                                            tunnels=tun, unpainted=unpainted,
-                                                           race_verges=place is not None)
+                                                           verge_climb=race_track.VERGE_RISE if place is not None else None)
         closed = None
         if stubs_now or ramps_now:
             # Each stub closed off the stage, and police cars at some of the major closures (`core.stub_closures`),

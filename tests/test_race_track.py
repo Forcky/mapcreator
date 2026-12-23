@@ -503,16 +503,19 @@ def test_symmons_plains_layouts_go_by_their_own_names():
 
 def test_a_verge_climbs_to_a_bank_beside_the_road_and_no_steeper_than_run_off_may():
     n = 200
-    c = {"s": np.arange(n, dtype=float), "xy": np.column_stack([np.arange(n, dtype=float), np.zeros(n)]),
-         "z": np.full(n, 10.0), "heading": np.zeros(n)}
-    sec = {"half_left": np.full(n, 5.0), "half_right": np.full(n, 5.0), "slope_left": np.zeros(n),
-           "slope_right": np.zeros(n)}
-    # Left: a bank 1 m up. Right: 0.2 m up at first, then a fill, then a hole in the data.
-    def ground(e, k):
+    flat, half = np.zeros(n), np.full(n, 5.0)
+    xy = np.column_stack([np.arange(n, dtype=float), flat])
+
+    def ground(e, k):  # left: a bank 1 m up; right: 0.2 m up at first, then a fill, then a hole in the data
         return np.where(k > 0, 11.0, np.where(e < 80, 10.2, np.where(e < 150, 8.0, np.nan)))
-    out = race_track.verges(c, sec, ground)
-    assert (out["verge_l"][0] == mesh.VERGE_M).all()
-    assert out["verge_l"][1] == pytest.approx(np.full(n, mesh.VERGE_M * race_track.VERGE_RISE))
+
+    def verges(**kw):
+        rb = mesh.build_ribbon(xy, np.full(n, 10.0), flat, flat, half, half, flat, flat, ground, **kw)
+        return rb.h[:, rb.left_cols.stop - 2] - 10.0, rb.h[:, rb.right_cols.start + 1] - 10.0
+
+    left, right = verges(verge_climb=race_track.VERGE_RISE)
     fall = -mesh.VERGE_M * mesh.VERGE_FALL
-    assert out["verge_r"][1][[20, 120, 180]] == pytest.approx([0.2, fall, fall]), "elsewhere it falls as any verge does"
-    assert np.abs(np.diff(out["verge_r"][1])).max() < 0.05, "eased along the road"
+    assert left == pytest.approx(np.full(n, mesh.VERGE_M * race_track.VERGE_RISE))
+    assert right[[20, 120, 180]] == pytest.approx([0.2, fall, fall]), "elsewhere it falls as any verge does"
+    assert np.abs(np.diff(right)).max() < 0.05, "eased along the road"
+    assert np.concatenate(verges()) == pytest.approx(np.full(2 * n, fall)), "and on any other road everywhere"
