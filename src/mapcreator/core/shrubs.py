@@ -31,7 +31,6 @@ import shapely
 from scipy.spatial import cKDTree
 
 from mapcreator.core import grass
-from mapcreator.core.ferns import kilometre_budgets
 
 NOTE = ("Heath, scrub and gorse bushes are modelled: the vegetation data above says where they grow, not where each one",
         "stands, so their positions and sizes are estimates.")
@@ -41,6 +40,7 @@ FAR_SHARE = 0.15
 MAX_PER_KM = 1000.0
 SPACING_M = 2.2  # candidates' spacing
 TRUNK_CLEAR_M = 1.2  # from a tree's trunk
+ROAD_EXTRA_M = 0.5  # clear of the road by the trees' own margin and this
 HEATH, GORSE = 0, 1  # which model draws it
 CLUMP_M = (1.2, 1.35)  # a clump's radius, by model
 MAX_HEIGHT_M, MIN_HEIGHT_M = 3.2, 0.5
@@ -131,6 +131,18 @@ class Shrubs:
 def _weight(d: np.ndarray) -> np.ndarray:
     """The share of its cover drawn at each distance from the centreline."""
     return np.clip(1 - (1 - FAR_SHARE) * (d - FULL_M) / (REACH_M - FULL_M), FAR_SHARE, 1.0)
+
+
+def kilometre_budgets(xy: np.ndarray, centre_xy: np.ndarray, s: np.ndarray, per_km: float):
+    """Each kilometre of road with any of the points `xy` nearest it: their indices, and how many may stand there (a
+    share of `per_km` in the last, part kilometre)."""
+    if not len(xy):
+        return
+    _, i = cKDTree(centre_xy).query(xy)
+    s = np.asarray(s, float)
+    km = np.minimum((s[i] // 1000).astype(int), max(int(np.ceil(s[-1] / 1000)) - 1, 0))
+    for k in np.unique(km):
+        yield np.flatnonzero(km == k), int(per_km * min(1.0, s[-1] / 1000 - k))
 
 
 def place(region: shapely.Geometry, cover: Callable[[np.ndarray], Cover], ground: Callable, trees_xy: np.ndarray,
