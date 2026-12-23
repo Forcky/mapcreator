@@ -252,8 +252,9 @@ def _road_nodes_table(path) -> list[tuple]:
 
 
 FAR_AND_NEAR = (147.28, -42.82, 147.42, -42.78)
-COUNTS = {"roads": 6, "buildings": 3, "power_lines": 3, "railways": 2, "paths": 3, "service_ways": 3, "skipped": 4,
-          "road_nodes": 4, "bus_stops": 2, "turn_bans": 2}
+COUNTS = {"roads": 6, "buildings": 3, "power_lines": 3, "railways": 2, "paths": 3, "service_ways": 3,
+          "raceways": 0, "venue_ways": 0, "skipped": 4, "road_nodes": 4,
+          "bus_stops": 2, "turn_bans": 2}
 
 
 def test_build_keeps_drivable_roads_and_closed_buildings(extract, tmp_path):

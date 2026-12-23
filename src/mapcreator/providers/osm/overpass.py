@@ -36,7 +36,16 @@ PATHS_FILTER = f'way["highway"~"^({PATHS})$"]'
 # roadside furniture, guard rails and trees stay out of their mouths where they meet the route, and a route may use
 # the tracks and the public service roads among them (`route_way`).
 SERVICE = "service|track"
-SERVICE_FILTER = f'way["highway"~"^({SERVICE})$"]'
+# Purpose-built circuits (`highway=raceway`). Asked for with the service roads, as a route may use them the same way:
+# only where a point is on one (`route_way`).
+RACEWAY = "raceway"
+SERVICE_FILTER = f'way["highway"~"^({SERVICE}|{RACEWAY})$"]'
+# What stands beside a raceway, asked for only round one the route drives (`roads.venue_for_bbox`): its barriers, its
+# sand and gravel, and its buildings.
+VENUE_BARRIERS = "wall|fence|guard_rail|jersey_barrier|tyres|retaining_wall|block"
+VENUE_NATURAL = "sand|shingle|gravel"
+VENUE_FILTERS = (f'way["barrier"~"^({VENUE_BARRIERS})$"]', f'way["natural"~"^({VENUE_NATURAL})$"]',
+                 'way["building"]', 'way["building:part"]')
 
 # The bus stops, and the relations that ban a turn: left, right or a U-turn.
 BUS_STOPS_FILTER = 'node["highway"="bus_stop"]'
@@ -53,8 +62,8 @@ def public_service(tags: dict) -> bool:
 
 def route_way(tags: dict) -> bool:
     """Whether a service query's way is one a route may be found on, as well as the roads: a track, or a public service
-    road (`public_service`). Its access and grade still decide whether a route may use it (`graph.refusal`)."""
-    return tags.get("highway") == "track" or public_service(tags)
+    road (`public_service`), or a raceway. Its tags still decide whether a route may use it (`graph.refusal`)."""
+    return tags.get("highway") in ("track", RACEWAY) or public_service(tags)
 
 
 def _box(south: float, west: float, north: float, east: float) -> str:
@@ -80,7 +89,8 @@ def railways_and_paths_query_for_bbox(south: float, west: float, north: float, e
 
 
 def service_query_for_bbox(south: float, west: float, north: float, east: float) -> str:
-    """The service roads and tracks in a box, with their nodes: the ways the local index keeps of them (`index.py`)."""
+    """The service roads, tracks and raceways in a box, with their nodes: the ways the local index keeps of them
+    (`index.py`)."""
     return (
         "[out:json][timeout:180];\n"
         f"{SERVICE_FILTER}{_box(south, west, north, east)};\n"
@@ -92,6 +102,14 @@ def street_details_query_for_bbox(south: float, west: float, north: float, east:
     """The bus stops and turn bans in a box: what the local index keeps of them (`index.street_details`)."""
     box = _box(south, west, north, east)
     return f"[out:json][timeout:180];\n({BUS_STOPS_FILTER}{box};{TURN_BANS_FILTER}{box};);\nout body;\n"
+
+
+def venue_query_for_bbox(south: float, west: float, north: float, east: float) -> str:
+    """What stands beside a raceway in a box, with its nodes (`VENUE_FILTERS`)."""
+    box = _box(south, west, north, east)
+    return ("[out:json][timeout:180];\n"
+            f"({''.join(f'{f}{box};' for f in VENUE_FILTERS)});\n"
+            "(._;>;);\nout body;\n")
 
 
 def fetch(query: str, settings: Settings, *, refresh: bool = False) -> dict:

@@ -23,16 +23,17 @@ from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
-from mapcreator.core import tunnels
+from mapcreator.core import race, tunnels
+from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5,
                              lane_marks, package, pit_boxes, signals, stage_boards, start_line, street_lights,
                              stub_closures, stubs, textures, treefx, validate)
-from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, GRID_MAX,
-                                    Layout, RoadModel, finish_distance, gate_distances, gate_ends, layouts_for,
+from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
+                                    RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
                                     logic_dummies, spawn_xy)
 from mapcreator.core.scene import Scene
 from mapcreator.job import Job
-from mapcreator.pipeline import mesh_stage, profile_stage, route_stage, scenery_stage, section_stage
+from mapcreator.pipeline import mesh_stage, profile_stage, race_track, route_stage, scenery_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
 from mapcreator.regions import job_region
@@ -240,6 +241,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     dirt = _dirt(sec)
     has_gravel = any(m.name.startswith("1GRAVEL") for m in scene.meshes)
     has_dirt = any(m.name.startswith("1DIRT") for m in scene.meshes)
+    race_keys = {k for k in package.RACE_SURFACES for m in scene.meshes if m.name[:1].isdigit() and k in m.name}
     has_footway = any(m.name.startswith(kerbs_core.FOOTWAY) for m in scene.meshes)
     unsealed_m = _unsealed_m(c["s"], sec)
     surface_tags = package.surface_tags(unsealed_m, float(c["s"][-1] - c["s"][0]))
@@ -277,10 +279,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # (`validate.gate_problems`, the rule validation checks), wherever the mouths above leave one.
     built_road = validate.RoadSurface([_physics_node(m) for m in scenes[0].meshes if validate.is_road_mesh(m.name)])
     logic = []
+    place = race_track.venue(work)
+    line_at = race_track.start_m(place, c["xy"]) if place is not None else None
     for lay in layouts:
         road = RoadModel.from_arrays(c["s"], c["xy"], c["z"], c["heading"], c["curvature"], c["grade"],
                                      sec["half_left"], sec["half_right"], sec["slope_left"], sec["slope_right"],
                                      lay.reverse, **_kerb_arrays(sec))
+        if place is not None and job.circuit:  # its real start line, whichever way it's driven, and its grid
+            road.start_m = road.length - line_at if lay.reverse else line_at
+            road.race_grid = RaceGrid.from_fact(place.facts.get("car_grid"))
         avoid = junctions.layout_intervals(mouths, c["s"], lay.reverse)
         if rings:
             avoid = sorted(avoid + rb_core.layout_intervals(rings, c["s"], lay.reverse))
@@ -315,7 +322,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # (`core.start_line`): in that layout's KN5 alone.
     if job.circuit:
         (out_root / STAGE_BOARDS).unlink(missing_ok=True)
-        boards = {lay.key: stage_boards.Built([start_line.mesh(road, scene.frame, placed[0])], [], {"boards": 0})
+        # A race track's start line is painted by its markings (`core.race`), once there are some.
+        plain = place is not None and any(name == "markings" for name, _ in race.items())
+        boards = {lay.key: stage_boards.Built([] if plain else [start_line.mesh(road, scene.frame, placed[0])], [],
+                                              {"boards": 0})
                   for lay, road, _, _, _, placed in logic}
         path = out_root / START_LINE_PNG
         start_line.texture().save(path)
@@ -329,34 +339,46 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if lamp_scene is not None:
         scenes.append(lamp_scene)
     mat_scenes = scenes + ([board_scene] if board_scene is not None else [])
+    # Round a roundabout's island the line keeps its room from it (`ai_line.ring_clearance`).
+    ring_islands = {lay.key: rb_core.layout_islands(rings, c["s"], lay.reverse) if rings else [] for lay in layouts}
+    lines = {lay.key: ai_line.build(road, scene.frame, end_short_m=AI_END_SHORT_M, islands=ring_islands[lay.key],
+                                    start=placed[0] if job.circuit else None)
+             for lay, road, _, _, _, placed in logic}
+    race_built = {}
+    if place is not None:  # what a race track's items give each layout (`core.race`)
+        ctx = race_track.restore(race_track.context(place, c, sec, scene.frame, scene.meshes), work, mesh_stage.STAGE)
+        for lay, road, *_ in logic:
+            race_built[lay.key] = race_track.layout(
+                dataclasses.replace(ctx, grid=grid(road), line=lines[lay.key]), lay)
+        mat_scenes.append(_race_scene(race_built, scene.frame, out_root))
     tex, mats, mat_index = _materials_and_textures(work, mat_scenes)
     # Tangents once, shared by every layout's KN5 (the meshes are the same, but for the stage boards and the dummies).
     blended = {name for s in scenes for name, m in s.materials.items() if m.kind == "alpha_blend"}
     meshes = [_kn5_mesh(m, mat_index, m.material in blended) for s in scenes for m in s.meshes]
     for lay, road, avoid, wider, _, placed in logic:
         dummies = logic_dummies(road, scene.frame, avoid, wider, placed)
-        # Round a roundabout's island the line keeps its room from it (`ai_line.ring_clearance`).
-        islands = rb_core.layout_islands(rings, c["s"], lay.reverse) if rings else []
-        line = ai_line.build(road, scene.frame, end_short_m=AI_END_SHORT_M, islands=islands,
-                             start=placed[0] if job.circuit else None)
+        islands, line = ring_islands[lay.key], lines[lay.key]
         if job.circuit:  # its pit boxes stand off the road: the game leaves stuck cars there (`core.pit_boxes`)
             boxes = pit_boxes.place(road, scene.frame, [m for s in scenes for m in s.meshes], line, placed[0],
-                                    GRID_MAX)
+                                    len(grid(road)))
             if len(boxes) < 2:
                 log.warning("%s: no room beside the road for pit boxes; they stay on the grid", lay.key)
             dummies = pit_boxes.instead_of_grid(dummies, boxes)
         if job.circuit:
             gates = dict(zip(("start", "sector_2", "sector_3"), placed))
-            usual_places = (GATE_FROM_END_M, *(placed[0] + k * road.length / len(placed) for k in (1, 2)))
+            usual_places = (road.start_m, *((placed[0] + k * road.length / len(placed)) % road.length for k in (1, 2)))
         else:
             gates = dict(zip(("start", "finish"), placed))
             usual_places = (GATE_FROM_END_M, finish_distance(road.length))
+        extra = race_built.get(lay.key)
+        if extra is not None:
+            dummies = race_track.with_dummies(dummies, extra.dummies)
         moved = {k: round(d - usual, 1) for (k, d), usual in zip(gates.items(), usual_places)
                  if abs(d - usual) > 1e-6}
         pits = sum(1 for d in dummies if d.name.startswith("AC_PIT_"))
         kdummies = [kn5.Kn5Dummy(d.name, kn5.dummy_matrix(d.position, d.forward, d.up)) for d in dummies]
         kn5_name = f"{job.track_id}_{lay.key}.kn5" if multi else f"{job.track_id}.kn5"
-        own = [_kn5_mesh(m, mat_index) for m in boards[lay.key].meshes]
+        own = [_kn5_mesh(m, mat_index) for m in boards[lay.key].meshes + (extra.meshes if extra is not None else [])]
         kn5.write(track_dir / kn5_name, root=job.track_id, textures=tex, materials=mats, meshes=meshes + own,
                   dummies=kdummies)
 
@@ -368,6 +390,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             _write_text(track_dir / f"models_{lay.key}.ini", package.models_ini([kn5_name]), encoding="ascii")
 
         ai_line.write(layout_dir / "ai" / "fast_lane.ai", line)
+        for name, other in (extra.ai_lines if extra is not None else {}).items():
+            ai_line.write(layout_dir / "ai" / name, other)
         tight = ""
         bend_d, bend_r = ai_line.road_radius(road, end_short_m=AI_END_SHORT_M)  # the road's bends, as validated
         if job.allow_tight_bends and bend_r.min() < validate.MIN_RADIUS_M:
@@ -381,7 +405,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         data = layout_dir / "data"
         _write_text(data / "map.ini", map_ini, encoding="ascii")
         _write_text(data / "surfaces.ini", package.surfaces_ini(gravel=has_gravel, footway=has_footway,
-                                                                dirt=has_dirt), encoding="ascii")
+                                                                dirt=has_dirt, race=race_keys), encoding="ascii")
         _write_text(data / "lighting.ini", package.lighting_ini(), encoding="ascii")
         _write_text(data / "groove.ini", package.groove_ini(), encoding="ascii")
         _write_text(data / "crew.ini", package.crew_ini(), encoding="ascii")
@@ -479,7 +503,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         summary["signals"] = "cycling"
     _write_text(ext / "ext_config.ini", package.ext_config_ini(
         grass_materials=[n for n in ["grass", *ground] if n in mat_index and grass.grows(n, look)],
-        road_materials=[n for n in ("road", "road_plain", "kerb") if n in mat_index], version=__version__,
+        road_materials=[n for n in ("road", "road_plain", RACE_ROAD, "kerb") if n in mat_index], version=__version__,
         # A taped side track's mouth (`stub_closures.mouth_mesh`) hides the grass under it as the loose road does.
         gravel_materials=[n for n in ("gravel", "gravel_narrow", "dirt", "dirt_narrow", stub_closures.MOUTH_MATERIAL)
                           if n in mat_index],
@@ -568,6 +592,18 @@ def _board_scene(boards: dict[str, stage_boards.Built], frame, out_root) -> Scen
     path = out_root / STAGE_BOARDS_PNG
     stage_boards.atlas().save(path)
     return Scene(frame, materials=stage_boards.materials(), textures={stage_boards.TEXTURE: str(path)})
+
+
+def _race_scene(built: dict, frame, out_root) -> Scene:
+    """The materials and textures of what a race track's items give its layouts, as a scene with no meshes of its own:
+    each layout's go in its KN5 alone."""
+    materials, paths = {}, {}
+    for b in built.values():
+        materials |= b.materials
+        for name, image in b.textures.items():
+            paths[name] = str(out_root / f"{name}.png")
+            image.save(paths[name])
+    return Scene(frame, materials=materials, textures=paths)
 
 
 def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: dict, roads: list[RoadModel],
