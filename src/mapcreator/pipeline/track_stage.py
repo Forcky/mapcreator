@@ -26,8 +26,8 @@ from mapcreator.core import gates as gates_core
 from mapcreator.core import race, tunnels
 from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core import (ai_line, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5, package,
-                             pit_boxes, signals, spectators, stage_boards, start_line, street_lights, stub_closures,
-                             stubs, textures, treefx, validate)
+                             pit_boxes, signals, spectators, stage_boards, start_line, street_lights, street_trees,
+                             stub_closures, stubs, textures, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
                                     RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
                                     logic_dummies, spawn_xy)
@@ -224,6 +224,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # The safety net: a tree's or a post's collider that stands on the road is dropped, with its tree, and logged, so a
     # build never fails validation on one (the scenery and mesh stages keep them off it; this catches a miss).
     dropped = _drop_colliders_on_road(scenes)
+    crowding = _trees_crowding_signs(work, scenes)
     attributions = _attributions(region, work)
 
     # Preview background: a hillshade of the DEM around the road, fading out with distance.
@@ -235,7 +236,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     ext = track_dir / "extension"
     ext.mkdir()
-    tree_list = _write_tree_fx(work, ext, without=[(d["x"], d["z"]) for d in dropped if d["what"] == "tree"])
+    tree_list = _write_tree_fx(work, ext, without=[(d["x"], d["z"]) for d in dropped if d["what"] == "tree"] + crowding)
 
     width = sec["half_left"] + sec["half_right"]
     unsealed = _unsealed(sec)
@@ -255,6 +256,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     layouts = layouts_for(job.layouts.value)
     multi = len(layouts) > 1
     summary = {"title": title, **({"circuit": True} if job.circuit else {}), "unsealed_m": round(unsealed_m, 1), "layouts": {}}
+    if crowding:
+        summary["street_trees_off_signs"] = len(crowding)
     if dropped:  # off the road by the safety net (`_drop_colliders_on_road`)
         summary["colliders_dropped"] = dropped
     # Side roads' mouths, their stubs' flares included: no timing gate stands in one (`layout.gate_distances`).
@@ -424,6 +427,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         _write_text(data / "lighting.ini", package.lighting_ini(), encoding="ascii")
         _write_text(data / "groove.ini", package.groove_ini(), encoding="ascii")
         _write_text(data / "crew.ini", package.crew_ini(), encoding="ascii")
+        for name, text in (extra.data if extra is not None else {}).items():
+            _write_text(data / name, text)
         # The AI at AI_GRAVEL_PACE over gravel and AI_DIRT_PACE over dirt up to the finish, slower into bends it would
         # take faster than the road allows (a crest, a steep descent, no banking: #63), then ramped down over the
         # run-off after the finish, to all but stopped where its line ends. The hints are fractions of the racing
@@ -808,7 +813,7 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = ()) 
 
         gap = cKDTree(np.asarray(without, float)).query(p["pos"][:, [0, 2]])[0]
         keep = gap > DROPPED_TREE_M
-        for key in ("pos", "model", "angle", "size", "width"):
+        for key in ("pos", "model", "angle", "size", "width"):  # `street` isn't written
             p[key] = p[key][keep]
     if not len(p["model"]):
         return None
@@ -848,6 +853,40 @@ def _drop_colliders_on_road(scenes: list[Scene]) -> list[dict]:
         for d in out:
             kinds[d["what"]] = kinds.get(d["what"], 0) + 1
         log.info("colliders dropped: %d (%s)", len(out), ", ".join(f"{k} {v}" for k, v in sorted(kinds.items())))
+    return out
+
+
+SIGN_MESHES = ("FURNITURE_", "SIGNAL_", "SIGN_", "PARKING_")
+
+
+def _trees_crowding_signs(work: WorkDir, scenes: list[Scene]) -> list[tuple[float, float]]:
+    """The council street trees too close to a sign or signal, or hiding a speed sign (`street_trees.crowding`): AC x/z
+    of each, their trunks' colliders taken out of `scenes`. The scenery and mesh stages run beside each other, so only
+    here are both the trees and the signs known."""
+    placement = work.root / scenery_stage.STAGE / "treefx" / "placement.npz"
+    if not placement.exists():
+        return []
+    with np.load(placement) as p:
+        if "street" not in p or not p["street"].any():
+            return []
+        trees = np.asarray(p["pos"], float)[p["street"]][:, [0, 2]]
+    parts, faces, normals = [], [], []
+    for m in (m for s in scenes for m in s.meshes if m.renderable and m.name.startswith(SIGN_MESHES)):
+        if m.material in street_lights.PAINT or not len(m.triangles):
+            continue
+        parts.append(np.asarray(m.positions, float)[:, [0, 2]])
+        if m.material == furniture.RETRO_MATERIAL:
+            for idx in validate.pieces(m):
+                n = np.asarray(m.normals, float)[idx].mean(axis=0)[[0, 2]]
+                if np.hypot(*n) > 0.5:
+                    faces.append(np.asarray(m.positions, float)[idx].mean(axis=0)[[0, 2]])
+                    normals.append(n / np.hypot(*n))
+    bad = street_trees.crowding(trees, np.concatenate(parts) if parts else np.zeros((0, 2)), faces, normals)
+    out = [(float(x), float(z)) for x, z in trees[bad]]
+    if out:
+        for s in scenes:
+            s.meshes = validate.drop_trunks(s.meshes, np.array(out), DROPPED_TREE_M)
+        log.info("street trees: %d left out beside signs and signals", len(out))
     return out
 
 
