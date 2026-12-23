@@ -15,7 +15,7 @@ Guard rail, concrete walls, tyre walls, debris fences and spectator fences.
 - **Baskerville Raceway:** 22 lines traced by eye from theLIST's AerialPhoto2024 (CC BY 3.0 AU). Positions and rows are read off the photo; heights aren't visible and are the model's.
 - **Symmons Plains Raceway:** positions from OpenStreetMap. What each wall is made of comes from news reports matched to the mapped walls, so all of it is `estimated`, as is the length of the debris fence at Turn 2. Nothing is mapped outside the hairpin, so the rule fills that in.
 - **Sizes:** rail 1.05 m (three 0.31 m beams, 4 cm gaps), concrete 1.0 m (estimated), tyres five high at 1.05 m, debris fence 3.5 m (FIA standard 3502-2018), spectator fence 1.8 m (estimated).
-- **Openings:** a barrier is cut wherever tarmac passes, a pit lane or another layout included. One that an earlier item builds itself (its record names it as `barrier`) is left to that item.
+- **Openings:** a barrier is cut wherever tarmac passes, a pit lane or another layout included. A line mapped up to 3 m over the tarmac's edge is moved off it instead. One that an earlier item builds itself (its record names it as `barrier`) is left to that item.
 - **Collision:** one unseen wall round each barrier, `1WALL_BARRIER_*`, smooth along its face and as high as what's drawn. Tyres are as hard as concrete, because soft walls need CSP's extended track physics, which stops the original game from loading the track.
-- **Cost:** Baskerville's barriers come to about 87,000 drawn vertices in 29 meshes, 59,000 of them tyres. Each stack of tyres is one ten-sided drum.
+- **Cost:** Baskerville's barriers come to about 89,000 drawn vertices in 29 meshes, 60,000 of them tyres (counted on flat ground). Each stack of tyres is one ten-sided drum.
 - **Not yet seen in game:** the look, sliding along a wall, wire mesh at a distance, and the frame rate.

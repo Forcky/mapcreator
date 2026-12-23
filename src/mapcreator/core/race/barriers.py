@@ -63,10 +63,12 @@ RAY_EVERY_M = 5.0
 RAY_WINDOW_M = 25.0  # the angles are taken together over this much of the barrier
 RAY_MIN = 3
 TYRE_MIN_M = 10.0
+TYRE_GAP_M = 25.0
 
 MIN_PIECE_M = 3.0
 MIN_RULE_PIECE_M = 24.0
 TARMAC_GAP_M = 0.5  # between a barrier's face and the tarmac
+NUDGE_M = 3.0  # a line drawn no further than this over the tarmac's edge is moved off it; further in, it's cut
 SAMPLE_M = 4.0
 SHARP_DEG = 40.0  # a traced line turning more than this at a point has a real corner there
 
@@ -178,9 +180,11 @@ def _smooth(xy, every_m: float = SAMPLE_M) -> np.ndarray:
 
 
 def _clear(b: dict, ctx: Context) -> list[shapely.LineString]:
-    """The pieces of a barrier's line that stand clear of all tarmac, on ground."""
-    line = shapely.LineString(b["xy"])
-    keep = shapely.difference(line, shapely.buffer(ctx.tarmac, depth(b) / 2 + TARMAC_GAP_M))
+    """The pieces of a barrier's line that stand clear of all tarmac and the pit lane's ground, on ground."""
+    taken = [ctx.tarmac] + [z for k, z in ctx.zones.items() if k == "pit_lane" and z is not None]
+    road = shapely.buffer(shapely.union_all(taken), depth(b) / 2 + TARMAC_GAP_M)
+    line = shapely.LineString(_nudged(np.asarray(b["xy"], float), road))
+    keep = shapely.difference(line, shapely.buffer(road, -0.1))
     out = []
     for piece in shapely.get_parts(keep):
         xy = decks.stations(shapely.get_coordinates(piece), SAMPLE_M)
@@ -191,6 +195,21 @@ def _clear(b: dict, ctx: Context) -> list[shapely.LineString]:
                 if got.length >= MIN_PIECE_M:
                     out.append(got)
     return out
+
+
+def _nudged(xy: np.ndarray, road) -> np.ndarray:
+    """The line with each stretch that strays a little over the road's edge moved back to it. A wall mapped beside
+    the tarmac is often drawn a metre or two out; one that goes right across is left for `_clear` to open."""
+    if not shapely.intersects(shapely.LineString(xy), road):
+        return xy
+    xy = decks.stations(xy, 2.0)
+    p = shapely.points(xy)
+    inside = shapely.contains(road, p)
+    edge = shapely.boundary(road)
+    for i, j in _runs(inside):
+        if shapely.distance(p[i:j + 1], edge).max() <= NUDGE_M:
+            xy[i:j + 1] = [shapely.get_coordinates(shapely.shortest_line(q, edge))[1] for q in p[i:j + 1]]
+    return xy[np.r_[True, np.hypot(*np.diff(xy, axis=0).T) > 0.05]]
 
 
 def _split(lines: list[shapely.LineString], fences: list) -> list[tuple[shapely.LineString, bool]]:
@@ -243,7 +262,9 @@ def _by_rule(ctx: Context, known: list) -> list[dict]:
             want = np.maximum(want, _blur(deep, BLEND_M / step, closed))
         ok = ~inside
         if have is not None:
-            reach = shapely.linestrings(np.stack([edge, edge + left * sign * RULE_REACH_M], axis=1))
+            # From a little inside the edge: a wall may be mapped just over it.
+            reach = shapely.linestrings(np.stack([edge - left * sign * NUDGE_M, edge + left * sign * RULE_REACH_M],
+                                                 axis=1))
             ok &= ~shapely.intersects(reach, have)
         turn = int(np.argmin(ok)) if closed and not ok.all() else 0  # so no run goes over the array's ends
         order = (np.arange(n) + turn) % n
@@ -306,6 +327,9 @@ def _tyre_runs(ctx: Context, lines: list[np.ndarray]) -> list[tuple[np.ndarray, 
             for i, d in enumerate(at):
                 near = h[np.abs(h[:, 0] - d) <= RAY_WINDOW_M / 2, 1]
                 tyres[i] = len(near) >= RAY_MIN and np.median(near) >= TYRE_ANGLE_DEG
+            for i, j in _runs(~tyres):  # a short gap between two lengths of tyres is filled
+                if 0 < i and j < len(at) - 1 and at[j] - at[i] < TYRE_GAP_M:
+                    tyres[i:j + 1] = True
             for i, j in _runs(tyres):
                 if at[j] - at[i] < TYRE_MIN_M:
                     tyres[i:j + 1] = False

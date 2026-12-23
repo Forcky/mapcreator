@@ -83,6 +83,12 @@ def test_the_rule_leaves_alone_a_side_with_its_own_barrier_and_a_surveyed_track(
     assert [r["id"] for r in barriers.plan(venue([wall], **DONE), oval())] == ["w7"]
 
 
+def test_the_rule_sees_a_wall_mapped_over_the_tarmacs_edge():
+    wall = {"id": 7, "tags": {"barrier": "wall"}, "xy": [[-140.0, -54.0], [140.0, -54.0]]}
+    ruled = lines([r for r in barriers.plan(venue([wall]), oval()) if r["source"] == "rule"])
+    assert ruled.intersection(shapely.box(-130, -90, 130, -50)).is_empty
+
+
 def test_a_mapped_wall_of_unknown_make_is_an_estimate_until_the_facts_name_it():
     wall = {"id": 7, "tags": {"barrier": "wall"}, "xy": [[-100.0, -65.0], [100.0, -65.0]]}
     fence = {"id": 8, "tags": {"barrier": "fence"}, "xy": [[-100.0, -90.0], [100.0, -90.0]]}
@@ -107,8 +113,21 @@ def test_a_barrier_opens_where_tarmac_passes_and_where_there_is_no_ground():
     ctx.tarmac = ctx.tarmac.union(shapely.box(-5, -80, 5, -50))
     recs, _, _ = planned(fact("a", "rail", [[-100, -65], [100, -65]]), ctx=ctx)
     assert [r["id"] for r in recs] == ["a", "a_1"]
-    assert lines(recs).distance(shapely.box(-5, -80, 5, -50)) == pytest.approx(0.65, abs=0.02)
+    assert lines(recs).distance(shapely.box(-5, -80, 5, -50)) == pytest.approx(0.65, abs=0.11)
     assert 80 < lines(recs).bounds[2] <= 90
+
+
+def test_a_barrier_keeps_off_the_pit_lanes_ground():
+    ctx = oval(zones={"pit_lane": shapely.box(-20, -80, 20, -56)})
+    recs, _, _ = planned(fact("a", "rail", [[-100, -65], [100, -65]]), ctx=ctx)
+    assert len(recs) == 2 and lines(recs).distance(ctx.zones["pit_lane"]) > 0.5
+
+
+def test_a_wall_mapped_a_little_over_the_tarmac_is_moved_off_it():
+    ctx = oval()
+    recs, _, _ = planned(fact("a", "concrete", [[-100, -54], [100, -54.5]]), ctx=ctx)  # the edge is at -55
+    assert len(recs) == 1 and recs[0]["length_m"] == pytest.approx(200, abs=2)
+    assert lines(recs).distance(ctx.tarmac) == pytest.approx(0.65, abs=0.11)
 
 
 def planned(*facts_, ctx=None, **more):
