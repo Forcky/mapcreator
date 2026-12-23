@@ -245,6 +245,32 @@ def test_signs_stand_on_the_footpath_solid_and_off_blocked_stations():
     assert again.records[0]["station_m"] != first["station_m"]
 
 
+def test_a_post_stands_clear_of_the_view_of_a_no_turn_sign_where_its_zone_has_room():
+    s, xy, heading, kb, rb = kerbed_road()
+    flow = {"L": lambda st: 1, "R": lambda st: -1}
+    road = signals._Road(s, xy, np.full(len(s), GROUND), heading, np.full(len(s), HALF), np.full(len(s), HALF),
+                         np.zeros(len(s)), np.zeros(len(s)), kb)
+    blocked = {k: np.zeros(len(s), bool) for k in "LR"}
+
+    def stations(zones, signs):
+        plan = parking.post_plan(zones, flow)
+        got = parking.signs(parking.builder(parking.panel_keys(plan)), plan, road, flow, blocked, read_past=signs)
+        assert not got.left_out
+        return [r["station_m"] for r in got.records]
+
+    e, n, _ = road.place(road.index(142.0), "L", kerbs.POST_BEHIND_M)
+    long = [zone("roanostd", 120.0, 140.0)]
+    plain, moved = stations(long, []), stations(long, [(e, n)])
+    assert plain[-1] == pytest.approx(139.7, abs=0.6) and moved[-1] <= 142.0 - parking.SIGHT_M
+    assert moved[:-1] == plain[:-1]
+    # A post past the sign, on the other side of the road, or with no room to move stays where it was.
+    assert stations([zone("roanostd", 143.0, 160.0)], [(e, n)]) == stations([zone("roanostd", 143.0, 160.0)], [])
+    right = [zone("roanostd", 120.0, 140.0, side="R")]
+    assert stations(right, [(e, n)]) == stations(right, [])
+    short = [zone("roabus", 138.0, 141.0)]
+    assert stations(short, [(e, n)]) == stations(short, [])
+
+
 def test_no_post_stands_near_the_route_s_ends_where_the_grid_and_pits_are():
     s, xy, heading, kb, rb = kerbed_road()
     zones = [zone("roameter", 25.0, 40.0), zone("roameter", 100.0, 115.0), zone("roaptl", 330.0, 379.0)]

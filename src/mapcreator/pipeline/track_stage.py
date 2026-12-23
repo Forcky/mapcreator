@@ -516,7 +516,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         water_materials=[n for n in ("water", gates_core.WATER_MATERIAL) if n in mat_index],
         water_type=water_type or "LAKE",
         # No grass through a ford's water, nor through a crossing road's fading end, which lies on the terrain.
-        grass_free=[n for n in mat_index if n == gates_core.WATER_MATERIAL or n.endswith(crossing_roads.FADE_SUFFIX)],
+        grass_free=[n for n in mat_index if n in (gates_core.WATER_MATERIAL, bus_stops.MATERIAL)
+                    or n.endswith(crossing_roads.FADE_SUFFIX)],
         tree_list=tree_list[0] if tree_list else None,
         tree_surfaces=[*ground, "grass"] if "grass" in mat_index else ground,
         retro_materials=retro_materials(mat_scenes, mats),

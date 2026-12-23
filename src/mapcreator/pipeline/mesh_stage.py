@@ -629,11 +629,11 @@ def _area(meshes) -> float:
 
 
 def _parking(work: WorkDir, c, sec, frame: LocalFrame, rb, runs: list[dict], kerb: _Kerbed | None, found, plan,
-             post_mouths: dict | None, posts: list) -> parking_core.Built:
+             post_mouths: dict | None, posts: list, turn_signs: list) -> parking_core.Built:
     """The parking bays, yellow lines and parking signs along the kerbs (`core.parking`), from the section stage's zones:
     the paint on the road and channel of the ribbon as built, clear of driveways' crossings, pram ramps and side
     roads' mouths; the posts on the footpath, clear of those and of `post_mouths` (where the signals' posts keep out),
-    and of `posts` already standing ((e, n) each)."""
+    and of `posts` already standing ((e, n) each), and out of the line of sight to the no-turn signs, `turn_signs`."""
     zones = section_stage.kerb_use(work)
     if kerb is None or not zones:
         return parking_core.Built([], None, {})
@@ -659,7 +659,7 @@ def _parking(work: WorkDir, c, sec, frame: LocalFrame, rb, runs: list[dict], ker
     painted = parking_core.paint(b, zones, rb, s, kerb.kerbs.k, paint_blocked)
     road = signals._Road(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"], sec["half_right"],
                          sec["slope_left"], sec["slope_right"], kerb.kerbs)
-    signed = parking_core.signs(b, post_plan, road, flow, post_blocked, posts)
+    signed = parking_core.signs(b, post_plan, road, flow, post_blocked, posts, turn_signs)
     stats = {"zones": len(zones), "bays": painted.bays, "bay_zones": painted.bay_zones,
              "yellow_m": round(painted.yellow_m, 1), "bay_lines_m": round(painted.lines_m, 1), "posts": signed.posts,
              "panels": signed.panels, "posts_left_out": signed.left_out}
@@ -1022,7 +1022,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Parking bays, yellow lines and parking signs (`core.parking`), on the road as built and on the footpaths, clear of
     # every post standing.
     standing = [(e, n) for e, n, _ in sig.posts] + [(r["e"], r["n"]) for r in sgn.records if "e" in r]
-    park = _parking(work, c, sec, frame, rb, runs, kerb, found, plan, post_mouths, standing)
+    park = _parking(work, c, sec, frame, rb, runs, kerb, found, plan, post_mouths, standing,
+                    [(r["e"], r["n"]) for r in sgn.records if "e" in r and r["kind"] in signs_core.BAN_KINDS])
     meshes += park.meshes
     (out / PARKING).unlink(missing_ok=True)
     if park.meshes:
