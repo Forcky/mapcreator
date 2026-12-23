@@ -1039,14 +1039,44 @@ def drop_colliders_on_road(meshes: list, road_meshes: list) -> tuple[list, list[
             centre = pos[label == k].mean(axis=0)
             dropped.append({"what": what, "mesh": m.name, "x": round(float(centre[0]), 2),
                             "y": round(float(centre[1]), 2), "z": round(float(centre[2]), 2)})
-        keep_tri = ~np.isin(label[np.asarray(m.triangles)[:, 0]], bad)
-        if not keep_tri.any():
-            continue
-        tri = np.asarray(m.triangles)[keep_tri]
-        used, local = np.unique(tri, return_inverse=True)
-        out.append(type(m)(m.name, m.material, m.positions[used], m.normals[used], m.uvs[used],
-                           local.reshape(tri.shape), m.renderable))
+        out += _less(m, label, bad)
     return out, dropped
+
+
+def _less(m, label: np.ndarray, bad) -> list:
+    """The mesh less its pieces `bad` (of `label`, each vertex's piece), in a list: empty with nothing left."""
+    keep_tri = ~np.isin(label[np.asarray(m.triangles)[:, 0]], bad)
+    if not keep_tri.any():
+        return []
+    tri = np.asarray(m.triangles)[keep_tri]
+    used, local = np.unique(tri, return_inverse=True)
+    return [type(m)(m.name, m.material, m.positions[used], m.normals[used], m.uvs[used], local.reshape(tri.shape),
+                    m.renderable)]
+
+
+def drop_trunks(meshes: list, xz: np.ndarray, reach_m: float) -> list:
+    """`meshes` less the trunk colliders centred within `reach_m` of any of `xz` (AC x, z): those of trees left out."""
+    from scipy.spatial import cKDTree
+
+    if not len(xz):
+        return list(meshes)
+    tree, prefix = cKDTree(np.asarray(xz, float)), dict(NET_COLLIDERS)["tree"]
+    out = []
+    for m in meshes:
+        if not m.name.startswith(prefix) or not len(m.triangles):
+            out.append(m)
+            continue
+        pos = np.asarray(m.positions, float)
+        label = _components(m.triangles, len(pos))
+        bad = [k for k in np.unique(label) if tree.query(pos[label == k][:, [0, 2]].mean(axis=0))[0] <= reach_m]
+        out += _less(m, label, bad) if bad else [m]
+    return out
+
+
+def pieces(m) -> list[np.ndarray]:
+    """The vertices (indices) of each separate piece of a mesh: one sign's face, say."""
+    label = _components(m.triangles, len(m.positions))
+    return [np.flatnonzero(label == k) for k in np.unique(label)]
 
 
 def mesh_nodes(meshes) -> dict:
