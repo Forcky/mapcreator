@@ -31,7 +31,6 @@ import shapely
 from PIL import Image
 from scipy.interpolate import CubicSpline
 from scipy.ndimage import gaussian_filter1d
-from scipy.spatial import cKDTree
 
 from mapcreator.core import race, textures
 from mapcreator.core.centreline import cumulative
@@ -407,8 +406,10 @@ def patches(venue: Venue, ctx: Context) -> list[Patch]:
         outline = shapely.make_valid(shapely.Polygon(np.vstack([xy + side * left[:, None],
                                                                 (xy - side * right[:, None])[::-1]])))
 
-        def height(e, n, tree=cKDTree(xy), z=z):
-            return z[tree.query(np.column_stack([np.ravel(e), np.ravel(n)]))[1]].reshape(np.shape(e))
+        def height(e, n, along=shapely.LineString(xy), d=cumulative(xy), z=z):
+            # Read between the stations: the nearest one's height would make steps of the grade.
+            return np.interp(shapely.line_locate_point(along, shapely.points(np.ravel(e), np.ravel(n))), d,
+                             z).reshape(np.shape(e))
 
         for k, part in enumerate(p for p in shapely.get_parts(outline) if p.geom_type == "Polygon" and p.area > 1.0):
             out.append(Patch(f"link_{walk.key}" + (f"_{k}" if k else ""), part, height, LINK_KEY, SEAL))
