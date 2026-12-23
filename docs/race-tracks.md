@@ -31,6 +31,19 @@ Drawn 15 mm over the road, with no surface of its own. The road's edge lines are
 Baskerville's are measured from theLIST's AerialPhoto2024 (CC BY 3.0 AU). The numbers on its two brake boards are our reading: the photo shows the boards but not their faces. Symmons Plains isn't in theLIST's CC BY photos, so all of its paint and boards are by these rules. Seen in game in still pictures (23 Dec 2026), not yet from a moving car.
 
 
+## Start lights (`core/race/start_lights.py`)
+Red start lights that the game lights before a race and puts out at the start.
+- Baskerville's stand on a mast on the pit wall, 29 m past the start line, with an arm out over the track. That is measured from theLIST's 2024 aerial photo. Their height is an estimate.
+- Anywhere else, and in the reverse direction, they hang from a gantry 20 to 30 m past the line, at least 4.5 m up (Motorsport Australia, *Track Control and Flag Signalling* 2025, 5.1). This is a rule, so it's marked `estimated`. Its posts stand clear of all tarmac and of other items. With room on one side only it's a mast, and with no room there are none.
+- The game finds them by name: meshes `KS_START_LIGHT_0` to `KS_START_LIGHT_4`, and `data/startinglights.ini` for the colour. This comes from modders' accounts. In game (23 Dec 2026), the lamps came on before the start and were out within a second of it, on both tracks and in Baskerville's reverse direction. In a replay they stay dark, and why isn't known. Night hasn't been checked.
+
+## Replay cameras (`core/race/cameras.py`)
+Each layout gets `data/cameras.ini`, a set of trackside cameras for replays. All of their places are estimates.
+- One stands by each corner (corners under 90 m apart share one), with more between them so that they're no more than 260 m apart.
+- Of the places it could stand, each takes the one that sees most of its stretch past the ground and the venue's buildings. Trees aren't looked at.
+- Their stretches are fractions of the AI line, end to end from 0 to 1. The camera over the start line is written twice, first and last.
+- The file follows modders' guides. In game (23 Dec 2026), the game found one set for each layout and switched cameras where the file says.
+
 ### Adding an item
 
 Add `core/race/<name>.py`, with its name in `race.ORDER`, and any of `patches`, `plan`, `build` and `layout`; the pipeline finds it. The package's notes say what each is given and returns. Records go to `04_mesh/race.json`. `patches` isn't called yet. `layout` can also give data files (`Built.data`), written to that layout's `data/` folder.
