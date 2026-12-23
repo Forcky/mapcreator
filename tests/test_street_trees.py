@@ -476,3 +476,45 @@ def test_sydney_s_layer_is_read_page_by_page(monkeypatch):
     ("Agathis robusta", species.CONIFER), ("Livistona australis", species.STREET)])
 def test_sydney_s_common_street_trees_have_a_family(name, family):
     assert species.street_family(name) == family
+
+
+# -- clear of signs -----------------------------------------------------------------------------------------------------
+
+def test_a_street_tree_crowding_a_sign_or_hiding_a_speed_sign_is_left_out_with_its_trunk(tmp_path):
+    from mapcreator.core import furniture, scenery
+    from mapcreator.core.scene import LocalFrame, Mesh, Scene
+    from mapcreator.pipeline import scenery_stage, track_stage
+    from mapcreator.pipeline.workdir import WorkDir
+
+    frame = LocalFrame(0.0, 0.0, 0.0)
+
+    def board(name, material, x, y, facing):  # a face 0.6 m wide at (x, y), seen by traffic coming from `facing`
+        ac = frame.to_ac(np.full(4, x), y + np.array([-0.3, 0.3, 0.3, -0.3]), np.array([2.0, 2.0, 2.8, 2.8]))
+        return Mesh(name, material, ac.astype(np.float32), np.tile([facing, 0.0, 0.0], (4, 1)).astype(np.float32),
+                    np.zeros((4, 2), np.float32), np.array([[0, 1, 2], [0, 2, 3]]))
+
+    signs = [board("FURNITURE_0", furniture.RETRO_MATERIAL, 100.0, 5.0, -1.0),  # seen from the west
+             board("SIGNAL_0", "signal_metal", 200.0, 5.0, 1.0)]
+    xy = np.array([[92.0, 5.5],  # 8 m before the speed sign: its leaves hide it
+                   [108.0, 5.5],  # 8 m past it: stays
+                   [92.0, 8.0],  # off to its side: stays
+                   [80.0, 5.5],  # 20 m before it: stays
+                   [200.6, 5.0],  # at the name blade
+                   [192.0, 5.5],  # 8 m from it: stays, as only a speed sign needs the view
+                   [100.5, 5.0]])  # at the speed sign, but no council tree
+    street = np.array([True] * 6 + [False])
+    trunks = scenery.trunk_colliders(xy, np.zeros(7), np.full(7, 0.2), np.zeros(7), np.zeros(7), frame)
+    work = WorkDir(tmp_path)
+    fx = work.stage(scenery_stage.STAGE) / "treefx"
+    fx.mkdir(parents=True)
+    pos = frame.to_ac(xy[:, 0], xy[:, 1], np.zeros(7))
+    np.savez(fx / "placement.npz", pos=pos, street=street)
+    scenes = [Scene(frame=frame, meshes=signs), Scene(frame=frame, meshes=trunks)]
+    got = track_stage._trees_crowding_signs(work, scenes)
+    assert np.array(sorted(got)) == pytest.approx(np.array([[92.0, -5.5], [200.6, -5.0]]), abs=1e-3)
+    assert len(scenes[0].meshes) == 2
+    prisms = np.concatenate([m.positions for m in scenes[1].meshes]).reshape(-1, 2 * scenery.TRUNK_SIDES, 3)
+    left = sorted(np.round(prisms.mean(axis=1)[:, 0], 1).tolist())
+    assert left == pytest.approx([80.0, 92.0, 100.5, 108.0, 192.0])
+    np.savez(fx / "placement.npz", pos=pos)  # a placement written before this
+    assert track_stage._trees_crowding_signs(work, scenes) == []

@@ -609,6 +609,7 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
         width[street] = street_rng.uniform(0.85, 1.15, int(street.sum()))
     if keep is not None:
         trees, ground, model, angle, width = trees.subset(keep), ground[keep], model[keep], angle[keep], width[keep]
+        street = street[keep]
         n = len(trees)
     used = sorted(set(model.tolist()))
     names = [every[i] for i in used]
@@ -621,7 +622,8 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
     size = np.clip(trees.height / own_height[model], *treefx.SIZE_CLIP) if n else np.zeros(0)
     np.savez(fx / "placement.npz",
              pos=frame.to_ac(trees.xy[:, 0], trees.xy[:, 1], ground) if n else np.zeros((0, 3)),
-             model=model, size=size, angle=angle, width=width, names=np.array(names))
+             model=model, size=size, angle=angle, width=width, names=np.array(names),
+             street=street)
     trunk = np.array([treefx.trunk_radius(models[name]) for name in names])
     return names, trunk[model] * size * width, folded
 

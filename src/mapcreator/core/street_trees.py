@@ -34,6 +34,13 @@ otherwise, 23 Dec 2026).
 street_family`), else `species.STREET`; its height from the layer, else from the canopy-model crown it replaces
 (within MATCH_M), else drawn from its family's range; never above MAX_HEIGHT_M, the tallest whose trunk still clears
 the ramp from TREE_INTO_PATH_M back.
+
+**Signs** (`crowding`, the track stage, once the signs and the trees both stand): a sign's, signal's or name blade's
+place is a rule's, and theirs at the kerb is the trees' own band, so some land in a tree. A council tree within
+SIGN_CLEAR_M of one is left out, as is one hiding a speed sign or curve marker from the traffic it faces: within
+SIGN_SIGHT_M in front of the face and SIGN_SIDE_M to either side. The kerb is kept clear there in reality too, and a
+sign that can't be read is worse than a tree missing from a row (in game on Glebe Point Road, 23 Dec 2026: a 40 sign
+hidden by leaves, two name blades through trunks).
 """
 
 from __future__ import annotations
@@ -62,6 +69,9 @@ TRUNK_PER_M = 0.026  # a trunk's drawn radius per metre of height: the street mo
 TRUNK_SLACK_M = 0.1
 MAX_HEIGHT_M = 27.0  # (TREE_INTO_PATH_M - EDGE_M - KERB_BACK_M - TRUNK_SLACK_M) / TRUNK_PER_M is 27.7
 MIN_HEIGHT_M = 3.0
+SIGN_CLEAR_M = 1.2  # between a trunk's middle and the nearest part of a sign, signal, name blade or their posts
+SIGN_SIGHT_M = 12.0  # in front of a speed sign's face (estimate: further back, the driver sees it from the lane)
+SIGN_SIDE_M = 1.5
 
 
 def min_behind(height) -> np.ndarray:
@@ -209,6 +219,20 @@ def place(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: d
     out.side = np.where(left[k], "L", "R")
     out.left_out["too_far_to_move"] = int(far.sum())
     out.left_out["on_the_road"] = int((beside & ~mine).sum())
+    return out
+
+
+def crowding(trees, standing, faces, normals) -> np.ndarray:
+    """Which trees (plan places) crowd a sign (module notes): `standing` the plan places of the signs', signals' and
+    posts' parts, `faces` and `normals` each speed sign's face, its middle and the way it faces."""
+    trees = np.asarray(trees, float).reshape(-1, 2)
+    out = np.zeros(len(trees), bool)
+    if len(trees) and len(standing):
+        out |= cKDTree(np.asarray(standing, float)).query(trees)[0] < SIGN_CLEAR_M
+    for p, n in zip(np.asarray(faces, float).reshape(-1, 2), np.asarray(normals, float).reshape(-1, 2)):
+        rel = trees - p
+        ahead, side = rel @ n, np.abs(rel @ np.array([-n[1], n[0]]))
+        out |= (ahead > 0) & (ahead < SIGN_SIGHT_M) & (side < SIGN_SIDE_M)
     return out
 
 
