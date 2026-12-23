@@ -78,6 +78,7 @@ FOOTWAY_SURFACE = {**SURFACES[0], "KEY": "FOOTWAY", "IS_VALID_TRACK": "0"}
 #   grip, felt through the wheel and heard. It counts as track, as the rules have it: a car is off once all four wheels
 #   are past the edge line, and AC asks for four too.
 # - SAND: a gravel trap. AC has no digging in, so DAMPING does the slowing; real cars lose about half a g in one.
+#   Rolling in at 97 km/h it averaged 0.61 g in game at 0.15, and 0.42 g at 0.10 (docs/race-tracks.md).
 # - RUNOFF: sealed run-off, the road's grip but not track.
 # - PITLANE: the working part of a pit lane, where the game holds its speed limit.
 # - LINK: the road only some layouts drive (Symmons Plains' bus stop): the road's, but not track in the others.
@@ -85,7 +86,7 @@ FOOTWAY_SURFACE = {**SURFACES[0], "KEY": "FOOTWAY", "IS_VALID_TRACK": "0"}
 RACE_SURFACES = {s["KEY"]: s for s in (
     {**SURFACES[0], "KEY": "KERB", "FRICTION": "0.92", "WAV": "kerb.wav", "WAV_PITCH": "1.3", "FF_EFFECT": "1",
      "VIBRATION_GAIN": "1.0", "VIBRATION_LENGTH": "1.5"},
-    {**SURFACES[1], "KEY": "SAND", "FRICTION": "0.70", "DAMPING": "0.10", "WAV": "gravel.wav",
+    {**SURFACES[1], "KEY": "SAND", "FRICTION": "0.70", "DAMPING": "0.15", "WAV": "gravel.wav",
      "VIBRATION_LENGTH": "0.5", "_EXT_SURFACE_TYPE": "GRAVEL", "_EXT_SURFACE_TYPE_MODIFIER": "LOOSE"},
     {**SURFACES[0], "KEY": "RUNOFF", "IS_VALID_TRACK": "0"},
     {**SURFACES[0], "KEY": "PITLANE", "IS_PITLANE": "1"},

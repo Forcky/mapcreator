@@ -42,7 +42,7 @@ from mapcreator.core import parking as parking_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import signs as signs_core
 from mapcreator.core import street_lights as lights_core
-from mapcreator.core import crossing_roads, rail_and_paths
+from mapcreator.core import crossing_roads, rail_and_paths, stone_arches
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import water as water_core
@@ -51,6 +51,7 @@ from mapcreator.core.scene import LocalFrame, Material, Scene
 from mapcreator.job import Job, Signals
 from mapcreator.pipeline import profile_stage, race_track, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
+from mapcreator.providers import masonry_bridges
 from mapcreator.providers.base import OSM_LINES
 from mapcreator.regions import FINE_DEM_M, job_region
 
@@ -211,6 +212,15 @@ def built_roundabouts(work: WorkDir, job: Job) -> list[dict]:
     return work.read_json(STAGE, ROUNDABOUTS)["roundabouts"]
 
 
+def masonry(c, runs: list[dict], region) -> dict[int, dict]:
+    """Which of the route's own bridges are old masonry arch ones (`stone_arches.styles`): by the published list
+    (`providers.masonry_bridges`) or their OSM tags (`runs`, the route stage's runs.json)."""
+    rows = bridges_core.rows(c)
+    if not rows:
+        return {}
+    return stone_arches.styles(c, runs, rows, masonry_bridges.near(region.to_xy(), np.asarray(c["xy"], float)))
+
+
 def built_bridges(work: WorkDir) -> list[dict]:
     """The route's own bridges as the mesh stage built them (`BRIDGES`, `core.bridges`): none where it built none, or
     ran before bridges."""
@@ -331,6 +341,9 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     # The road's skirt is held short of the roads crossing it as well (`core.crossing_roads`), as of a stub's, and of
     # the slip ramps (`core.ramps`).
     cross_pts = crossing_roads.centres(crossing)
+    beside = ramps_core.with_centres(None, ramps)  # every other road's centreline, for the banks beside side roads
+    for pts in (ring_pts, cross_pts):
+        beside = pts if beside is None else beside if pts is None else np.vstack([beside, pts])
     if rings:
         caps = stubs.mainline_caps(plan, c["xy"], c["heading"], extra=ramps_core.with_centres(
             ring_pts if cross_pts is None else np.vstack([ring_pts, cross_pts]), ramps))
@@ -351,7 +364,8 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     main_xy = ramps_core.with_centres(main_xy, ramps)
     built = (stubs.build(plan, rb, c["s"], frame, dem.sample, skirt=gmap is None, main_xy=main_xy,
                          kerbs=kerb.kerbs if kerb is not None else None,
-                         pram=kerb.returns() if kerb is not None else None)
+                         pram=kerb.returns() if kerb is not None else None,
+                         corners=np.zeros((0, 2)) if beside is None else beside)
              if plan else None)
     extra = built.footprint if built is not None else None
     ring_built = None
@@ -504,6 +518,18 @@ def furniture_mouths(*masks: dict[str, np.ndarray] | None) -> dict[str, np.ndarr
     if not given:
         return None
     return {k: np.logical_or.reduce([np.asarray(m[k], bool) for m in given]) for k in "LR"}
+
+
+def up_to_mouths_on_arcs(blocked: dict[str, np.ndarray], found, plan, rings, c, sec, *others) -> dict[str, np.ndarray]:
+    """`blocked`, where no street light stands, but on a roundabout's arc only the side roads' mouths as paved, without
+    their margin (`junctions.MOUTH_MARGIN_M`), the ring's own and `others` (the other masks in `blocked`). With the
+    margin a town ring's arc had no room for a light between its mouths and its pram ramps (New Town, Hobart)."""
+    s = c["s"]
+    paved = junctions.masks(junctions.mouths(found, s, c["xy"], c["heading"], sec["half_left"], sec["half_right"],
+                                             margin_m=0.0, stubs=stubs.by_junction(plan)), s) if found else None
+    close = furniture_mouths(paved, rb_core.masks(rings, s), *others)
+    arc = rb_core.cam_mask(rings, s)
+    return {k: np.where(arc, close[k], blocked[k]) for k in "LR"}
 
 
 def speed_limits(region, settings: Settings, c, runs: list[dict]):
@@ -770,7 +796,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Its piers keep off every road, railway and path crossing under it, drawn or not (`bridges.pier_keep_out`).
     deck_half = np.maximum(sec["half_left"], sec["half_right"]) + bridges_core.KERB_M + bridges_core.PARAPET_W
     bridge_plan = bridges_core.plan(c, mouths=planned_mouths, names=[r["tags"].get("name") for r in runs],
-                                    under=under, keep_out=bridges_core.pier_keep_out(c, crossed_under, deck_half))
+                                    under=under, keep_out=bridges_core.pier_keep_out(c, crossed_under, deck_half),
+                                    masonry=masonry(c, runs, region))
     decks = bridges_core.Decks(bridge_plan, c, sec, planned_mouths)
     decks = decks if decks else None  # nothing to build: no bridge, and no fill to batter
     # The route's own tunnels (`core.tunnels`): a covered box each, clear of the same mouths; one left an open cutting
@@ -990,7 +1017,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # the furniture keeps out of; but a lay-by, a bus lane or another service way running beside the route, whose
     # "mouth" is its whole length, doesn't keep a junction's corner post away (`signals.ALONGSIDE_MOUTH_M`).
     short_drive = [m for m in drive if m.s1 - m.s0 <= signals.ALONGSIDE_MOUTH_M]
-    post_mouths = furniture_mouths(mouths, junctions.masks(short_drive, c["s"]) if short_drive else None,
+    short_drive_masks = junctions.masks(short_drive, c["s"]) if short_drive else None
+    post_mouths = furniture_mouths(mouths, short_drive_masks,
                                    decks.parapet if decks and decks.bridges else None, tun.walls if tun else None)
     # Nor on a pram ramp or its wings (`core.pram_ramps`): the ramps keep clear of the signals' corners already.
     on_ramps = pram_core.station_masks(kerb.pram if kerb is not None else None, c["s"])
@@ -1057,9 +1085,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # and everything else beside the road are known.
     (out / STREET_LIGHTS).unlink(missing_ok=True)
     crossed_kerb = {side: kerb.x[side] > 0 for side in "LR"} if kerb is not None else None
+    light_mouths = furniture_mouths(post_mouths, crossed_kerb)
+    if rings:
+        light_mouths = up_to_mouths_on_arcs(
+            light_mouths, found, plan, rings, c, sec, ramps_core.masks(ramps_now, c["s"]) if ramps_now else None,
+            short_drive_masks, decks.parapet if decks and decks.bridges else None, tun.walls if tun else None, on_ramps,
+            crossed_kerb)
     light_plan = lights_core.plan(c["s"], c["run"], [r["tags"] for r in runs], sec["half_left"], sec["half_right"],
                                   kerb.kerbs.k if kerb is not None else None, rails=masks,
-                                  blocked=furniture_mouths(post_mouths, crossed_kerb)) if place is None else None
+                                  blocked=light_mouths) if place is None else None
     if light_plan is not None:
         np.savez_compressed(out / STREET_LIGHTS, **light_plan.arrays())
     if not job.circuit:  # a circuit's road has no ends to wall off
@@ -1151,7 +1185,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         junctions.zone(side_mouths, c["s"], c["xy"], fences_core.ROAD_CLEAR_M),
         junctions.zone(drive, c["s"], c["xy"], fences_core.DRIVE_CLEAR_M),
         rb_core.zone(rings, fences_core.ROAD_CLEAR_M), ramps_core.zone(ramps_now, fences_core.ROAD_CLEAR_M),
-        crossing_roads.zone(crossing_now, fences_core.ROAD_CLEAR_M)])
+        crossing_roads.zone(crossing_now, fences_core.ROAD_CLEAR_M),
+        bus_core.drawn_zone(bus.records, section_stage.verge_road(c, sec, kerb.kerbs if kerb is not None else None),
+                            fences_core.SHELTER_CLEAR_M)])
     meshes += fenced.meshes
     for name, image in fenced.textures.items():
         textures[name] = str(out / f"{name}.png")
@@ -1228,6 +1264,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             # The bridges over the route: their concrete and its darker underside (`core.crossing_roads`).
             **{name: Material(name, texture=crossing_roads.CONCRETE_TEXTURE, properties=props)
                for name, props in crossing_roads.KN5_PROPERTIES.items() if name in used},
+            # The old masonry bridges' stone (`core.stone_arches`).
+            **{name: Material(name, texture=texture, properties=props)
+               for name, (texture, props) in stone_arches.MATERIAL_TABLE.items() if name in used},
             # The terrain's materials: `terrain` alone, or with a vegetation map those of its ground classes, each
             # with its look's texture (the arid look's cut batters are red, `grass.ARID`).
             **{c.material: Material(c.material, texture=look.texture(c)) for c in grass.CLASSES if c.material in used},
@@ -1291,6 +1330,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     credits = list(gmap.attributions if gmap is not None else ())
     if any(r["drawn"] for r in lines_built.records):
         credits.append(OSM_LINES)  # footbridges, rail bridges and the lines under the route's bridges
+    published = [b["masonry"]["name"] for b in (decks.bridges if decks else ())
+                 if b.get("masonry", {}).get("by") == "published"]
+    if published:  # the old bridges' arch spans
+        credits.append(masonry_bridges.attribution(published))
     credits += fence_credits
     credits += speed_credits  # the speed zones, where the signs used one
     work.write_json(STAGE, "attributions.json", [asdict(a) for a in credits])
