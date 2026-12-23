@@ -263,6 +263,12 @@ def test_a_post_stands_clear_of_the_view_of_a_no_turn_sign_where_its_zone_has_ro
     plain, moved = stations(long, []), stations(long, [(e, n)])
     assert plain[-1] == pytest.approx(139.7, abs=0.6) and moved[-1] <= 142.0 - parking.SIGHT_M
     assert moved[:-1] == plain[:-1]
+    # A shorter zone's end post moves past the zone's middle for it.
+    tight = [zone("roanostd", 123.5, 139.5)]
+    e2, n2, _ = road.place(road.index(136.0), "L", kerbs.POST_BEHIND_M)
+    blocked["L"][136:142] = True  # a driveway's crossing, as beside Davey Street's no-right-turn sign
+    assert stations(tight, [(e2, n2)])[-1] == pytest.approx(131.0, abs=1.1)
+    blocked["L"][:] = False
     # A post past the sign, on the other side of the road, or with no room to move stays where it was.
     assert stations([zone("roanostd", 143.0, 160.0)], [(e, n)]) == stations([zone("roanostd", 143.0, 160.0)], [])
     right = [zone("roanostd", 120.0, 140.0, side="R")]

@@ -761,8 +761,10 @@ def signs(b: signals._Builder, plan: list[_PostPlan], road: signals._Road, flow:
         toward = 1 if mid >= p.station else -1
         i = road.index(p.station)
         place = hiding = None
-        reach = max(MAX_SHIFT_M, min(MAX_END_SHIFT_M, (zone["to_m"] - zone["from_m"]) / 2))
-        while abs(s[i] - p.station) <= reach and 0 <= i < len(s):
+        length = zone["to_m"] - zone["from_m"]
+        reach = max(MAX_SHIFT_M, min(MAX_END_SHIFT_M, length / 2))
+        further = min(reach + SIGHT_M, length - SHARE_M)  # out of a no-turn sign's view, short of the zone's other end
+        while 0 <= i < len(s) and abs(s[i] - p.station) <= (max(reach, further) if hiding else reach):
             near_end = s[i] - s[0] < END_CLEAR_M or s[-1] - s[i] < END_CLEAR_M
             if (not blocked[p.side][i] and not near_end and road.kerbs is not None
                     and road.kerbs.k[p.side][i] > 0.5):
