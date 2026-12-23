@@ -25,3 +25,23 @@ Add `core/race/<name>.py`, with its name in `race.ORDER`, and any of `patches`, 
 ### Adding a venue's facts
 
 Add `providers/venues/w<id>.py`, named for the circuit's OpenStreetMap way, with a `FACTS` dict. Use only sources whose licence allows it: never another person's game track, and never imagery under a NoDerivatives licence.
+
+## Pit lane
+
+`core/race/pit_lane.py`. **The pit lane's ground isn't built yet** (`patches` isn't called), and nothing here has been tried in game.
+
+- **Where it is:** the venue's `pit_lane` ways, in the facts' order where they give one, else OpenStreetMap's. Beside a mapped `pit_wall` the drive line keeps close to the wall, where Motorsport Australia's circuit race regulations put the fast lane. Nothing is built where the ways don't run from the track back to the track.
+- **Working lane:** paved areas OpenStreetMap maps as part of the pit lane (Symmons Plains' concrete apron), or the ground between the facts' `pit_wall` and `pit_lane_outer_edge` (Baskerville, measured from theLIST's AerialPhoto2024). With neither, enough to make the whole lane 12 m wide (an estimate).
+- **Speed limit:** the ground between the two limit lines is `PITLANE`, and the entry and exit are `ROAD`. The lines stand 10 m past the working lane's ends (an estimate), or at the facts' `pit_limits`. The boards say 40 km/h, Motorsport Australia's limit; the game's own limiter works at 80 km/h.
+- **Pit boxes:** one `AC_PIT_<k>` per parked car, at least 7 m apart, up to 26, none where the lane bends tighter than 60 m. Symmons Plains takes 26 and Baskerville 15. Neither track's own boxes are known.
+- **AI line:** `ai/pit_lane.ai` follows the racing line to 25 m before the entry, then the drive line at 40 km/h, and is back on the racing line 70 m past the exit.
+- **Wall:** a slab 1 m high along `pit_wall`. Its real height isn't known.
+- **Direction:** the real one only. A reversed layout gets no pit boxes or AI line from here.
+
+## Pit buildings
+
+`core/race/pit_buildings.py`.
+
+- **Which:** buildings the facts' `pit_buildings` name as `garages` or `tower`, or whose name in OpenStreetMap says so, within 60 m of the pit lane.
+- **Garages:** a roller door every 6 m or so on the walls facing the lane (an estimate: no source gives the number of garages at Symmons Plains).
+- **Tower:** glazed all round its top storey. Two storeys where no source says (Baskerville's is such an estimate).

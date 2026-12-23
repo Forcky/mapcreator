@@ -159,7 +159,7 @@ def _chain(ways: list[np.ndarray], ctx: Context) -> np.ndarray | None:
 def _paved(venue: Venue, line: shapely.LineString) -> shapely.Geometry:
     """OSM's sealed areas that are part of the pit lane: named for it, and touching it."""
     out = []
-    for w in [*venue.areas, *venue.ways]:
+    for w in venue.ways:
         xy, tags = np.asarray(w["xy"], dtype=float), w["tags"]
         if tags.get("area") == "yes" and len(xy) > 3 and "pit" in tags.get("name", "").lower():
             poly = shapely.make_valid(shapely.Polygon(xy))
@@ -206,7 +206,7 @@ def lane(venue: Venue, ctx: Context) -> Lane | None:
     tarmac = ctx.tarmac if ctx.tarmac is not None else shapely.Polygon()
     near = shapely.unary_union(parts)
     closed = shapely.union(near, tarmac.intersection(near.buffer(20.0))).buffer(JOIN_M).buffer(-JOIN_M)
-    built = [shapely.Polygon(b["xy"]).buffer(0) for b in getattr(venue, "buildings", []) if len(b["xy"]) > 3]
+    built = [shapely.Polygon(b["xy"]).buffer(0) for b in venue.buildings if len(b["xy"]) > 3]
     outline = shapely.union(near, closed.intersection(near.buffer(2 * JOIN_M))).difference(tarmac)
 
     # The working lane: where the paved ground beside the fast lane is wide enough for a parked car.
@@ -334,7 +334,7 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
     found = lane(venue, ctx)
     if found is None:
         return []
-    built = [shapely.Polygon(b["xy"]).buffer(0) for b in getattr(venue, "buildings", []) if len(b["xy"]) > 3]
+    built = [shapely.Polygon(b["xy"]).buffer(0) for b in venue.buildings if len(b["xy"]) > 3]
     free = found.outline.difference(shapely.unary_union(built))
     drive, side = found.drive, found.side
 
@@ -421,7 +421,7 @@ def _wall(xy: np.ndarray, ctx: Context) -> list:
     for i, sgn in ((0, -1.0), (len(line.t) - 1, 1.0)):
         parts.quad(at(i, half, -WALL_SINK_M), at(i, -half, -WALL_SINK_M), at(i, -half, WALL_M), at(i, half, WALL_M),
                    ac_dir(line.way[i] * sgn), [(0, 0.3), (0.06, 0.3), (0.06, 0), (0, 0)])
-    return [parts.mesh("PIT_WALL", WALLS), parts.mesh("1WALL_PITLANE", WALLS, renderable=False)]
+    return [parts.mesh("PIT_WALL", WALLS), parts.mesh("1WALL_PITWALL", WALLS, renderable=False)]
 
 
 def _boards(record: dict, ctx: Context):

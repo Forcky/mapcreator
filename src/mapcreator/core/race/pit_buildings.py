@@ -62,7 +62,7 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
         return []
     drive = shapely.LineString(lane["xy"])
     facts = {f["way"]: f for f in venue.facts.get("pit_buildings") or []}
-    footprints = [b for b in getattr(venue, "buildings", []) if len(b["xy"]) > 3]
+    footprints = [b for b in venue.buildings if len(b["xy"]) > 3]
     records = []
     for b in footprints:
         kind = _kind(b, facts)

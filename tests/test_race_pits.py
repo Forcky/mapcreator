@@ -6,6 +6,7 @@ import shapely
 
 from mapcreator.core import ai_line, race
 from mapcreator.core.layout import Layout, RoadModel
+from mapcreator.core.package import SURFACE_KEYS
 from mapcreator.core.race import pit_buildings, pit_lane
 from mapcreator.core.scene import LocalFrame
 
@@ -49,7 +50,7 @@ def way(id, xy, role="pit_lane", **tags):
 
 # South of the straight, so on the right of an anticlockwise track.
 LANE = way(1, [(40, 0), (80, -20), (320, -20), (360, 0)], highway="raceway", name="Pit lane")
-APRON = way(2, [(100, -24), (300, -24), (300, -32), (100, -32), (100, -24)], None, area="yes", name="Pit lane")
+APRON = way(2, [(100, -24), (300, -24), (300, -32), (100, -32), (100, -24)], "pit_lane", area="yes", name="Pit lane")
 GARAGES = way(3, [(100, -32), (300, -32), (300, -42), (100, -42), (100, -32)], None, building="yes",
               name="Pit Garages", **{"building:levels": "1"})
 UPPER = way(4, [(200, -32), (260, -32), (260, -42), (200, -42), (200, -32)], None,
@@ -57,9 +58,7 @@ UPPER = way(4, [(200, -32), (260, -32), (260, -42), (200, -42), (200, -32)], Non
 
 
 def venue(ways=(LANE,), areas=(), buildings=(), facts=None):
-    v = race.Venue(9, "Made up", list(ways), [], list(areas), facts or {})
-    object.__setattr__(v, "buildings", list(buildings))
-    return v
+    return race.Venue(9, "Made up", [*ways, *areas], buildings=list(buildings), facts=facts or {})
 
 
 def of(records, item):
@@ -133,11 +132,12 @@ def test_the_drive_line_keeps_by_a_mapped_wall():
     assert np.allclose(middle[:, 1], -14 - pit_lane.WALL_GAP_M - pit_lane.FAST_M / 2, atol=0.05)
     assert all(-25 < b["n"] < middle[0, 1] for b in of(records, "box"))
     built = pit_lane.build(records, ctx)
-    assert {"PIT_WALL", "1WALL_PITLANE", "PIT_BOARDS"} == {m.name for m in built.meshes}
+    assert {"PIT_WALL", "1WALL_PITWALL", "PIT_BOARDS"} == {m.name for m in built.meshes}
     for m in built.meshes:
         m.validate()
         assert m.material in built.materials and built.materials[m.material].texture in built.textures
-    assert not next(m for m in built.meshes if m.name == "1WALL_PITLANE").renderable
+    assert not next(m for m in built.meshes if m.name == "1WALL_PITWALL").renderable
+    assert not any(key in m.name for m in built.meshes for key in SURFACE_KEYS)  # a wall is a wall and nothing else
 
 
 def test_heights_meet_the_track_and_follow_the_ground():
