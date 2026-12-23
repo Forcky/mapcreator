@@ -15,7 +15,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from mapcreator.config import Settings
-from mapcreator.core import bridge_records
+from mapcreator.core import bridge_records, stone_arches
 from mapcreator.core import centreline
 from mapcreator.core import circuit as circuit_core
 from mapcreator.core import crossings as crossings_core
@@ -730,6 +730,8 @@ def _distance(m: float) -> str:
 
 KEEP_TAGS = ("highway", "ref", "name", "lanes", "width", "surface", "oneway", "maxspeed", "bridge", "tunnel", "layer",
              "narrow", "lane_markings",
+             # Whether a bridge is an old masonry arch one (`core.stone_arches`).
+             "bridge:structure", *stone_arches.MATERIAL_TAGS,
              # A track's grade (its width, `core.section`) and who may drive a road or track, for the access notes
              # (`access_kind`) and the track's description (`uses_restricted_roads`).
              "tracktype", "smoothness", "4wd_only", "ford", "motorcar", "motor_vehicle", "vehicle", "access",

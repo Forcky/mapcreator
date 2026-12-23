@@ -119,6 +119,20 @@ They would fix the ground at a structure built after the DEM's survey, such as S
 | Textures | Poly Haven, ambientCG | CC0 | |
 | Map display | OpenFreeMap | OSM / OpenMapTiles attribution | Free, no keys |
 
+## Old masonry bridges' arches
+
+`providers/masonry_bridges.py` lists five old arch bridges that still carry a road, with facts typed in from published sources (checked 23 Dec 2026). No dataset, drawing or photo is copied. A track that crosses one names the source in `ATTRIBUTION.txt`.
+
+| Bridge | Used | Source |
+|---|---|---|
+| Richmond, Tas | Six semicircular sandstone arches: 4.3, 8.1, 8.3, 8.5, 8.3 and 4.1 m | [Richmond Bridge Conservation Management Plan 2017](https://www.transport.tas.gov.au/__data/assets/pdf_file/0006/165138/Richmond_Bridge_Conservation_Management_Plan_2017web.pdf) (State Growth), which says six spans but lists five; the second 8.3 m is from [Wikipedia](https://en.wikipedia.org/wiki/Richmond_Bridge,_Tasmania). Its 41 m length is less than the arches and piers need, so it isn't used |
+| Ross, Tas | Three sandstone arches of 8.8 m | [Engineering Heritage Australia](https://heritage.engineersaustralia.org.au/wiki/Place:Ross_Bridge) |
+| Red Bridge, Campbell Town, Tas | Three brick arches of 7.6 m | [Wikipedia](https://en.wikipedia.org/wiki/Red_Bridge_(Tasmania)) |
+| Lansdowne, NSW (northbound) | One sandstone arch of 33.5 m | [Wikipedia](https://en.wikipedia.org/wiki/Lansdowne_Bridge) |
+| Lennox, Glenbrook, NSW | One stone arch of 6 m | [Wikipedia](https://en.wikipedia.org/wiki/Lennox_Bridge,_Glenbrook) |
+
+The piers' proportion is from Transport for NSW's [Bridge types in NSW: masonry](https://www.transport.nsw.gov.au/system/files/media/documents/2023/bridge-types-historical-overviews-2006_masonry.pdf) (2006).
+
 ## OpenStreetMap: the production source
 
 | | |
