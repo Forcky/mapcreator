@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import json
 import logging
@@ -14,6 +15,7 @@ import numpy as np
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
+from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
@@ -21,11 +23,12 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import tunnels
-from mapcreator.core import (ai_line, closures, furniture, grass, grassfx, junctions, kn5, package, pit_boxes,
-                             signals, stage_boards, start_line, stub_closures, stubs, textures, treefx, validate)
+from mapcreator.core import (ai_line, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5, package,
+                             pit_boxes, signals, stage_boards, start_line, street_lights, stub_closures, stubs,
+                             textures, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, GRID_MAX,
                                     Layout, RoadModel, finish_distance, gate_distances, gate_ends, layouts_for,
-                                    logic_dummies)
+                                    logic_dummies, spawn_xy)
 from mapcreator.core.scene import Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import mesh_stage, profile_stage, route_stage, scenery_stage, section_stage
@@ -37,6 +40,9 @@ log = logging.getLogger(__name__)
 
 STAGE = "05_track"
 STAGE_BOARDS = "stage_boards.json"  # each layout's stage boards (`core.stage_boards`): where each stands, or why not
+STREET_LIGHTS = "street_lights.json"  # the street lights as placed (`core.street_lights`)
+# The bridges over the route, by mesh name: no street light stands under one.
+OVER_THE_ROAD = (*validate.OVERHEAD_DECKS, crossing_roads.DECK_MESH)
 START_LINE_PNG = "start_line.png"  # a circuit's painted line (`core.start_line`), read back the same way
 STAGE_BOARDS_PNG = "stage_boards.png"  # their atlas, read back into the KN5s' textures
 # Material values for the base surfaces follow a generator whose tracks pass an in-game load test.
@@ -125,8 +131,8 @@ def _materials_and_textures(work: WorkDir, scenes: list[Scene]):
         for name, mat in scene.materials.items():
             if name in index:
                 continue
-            alpha = mat.kind == "alpha_test"
-            fmt = "DXT5" if alpha else "DXT1"
+            alpha, blend = mat.kind == "alpha_test", mat.kind == "alpha_blend"
+            fmt = "DXT5" if alpha or blend else "DXT1"
             tex_name = f"{mat.texture}.dds"
             if tex_name not in tex:
                 cached = cache / tex_name
@@ -143,9 +149,12 @@ def _materials_and_textures(work: WorkDir, scenes: list[Scene]):
             props = dict(mat.properties or MATERIAL_PROPS.get(name, MATERIAL_PROPS.get(name.split("_")[0],
                                                                                        MATERIAL_PROPS["walls"])))
             props |= {"ksEmissive": (0.0, 0.0, 0.0), "ksAlphaRef": ALPHA_REF if alpha else 0.0}
+            if blend:
+                props["alpha"] = 1.0  # ksPerPixelAlpha's own: scales the texture's alpha
             index[name] = len(mats)
-            mats.append(kn5.Kn5Material(name=name, shader="ksPerPixelAT" if alpha else "ksPerPixel",
-                                        properties=props, textures={"txDiffuse": tex_name}, alpha_tested=alpha))
+            shader = "ksPerPixelAT" if alpha else "ksPerPixelAlpha" if blend else "ksPerPixel"
+            mats.append(kn5.Kn5Material(name=name, shader=shader, properties=props, textures={"txDiffuse": tex_name},
+                                        alpha_tested=alpha, blend=1 if blend else 0))
     return tex, mats, index
 
 
@@ -313,14 +322,25 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     else:
         boards = _stage_boards(logic, scene, work)
         board_scene = _board_scene(boards, scene.frame, out_root)
+    # The street lights (`core.street_lights`), last: clear of all that stands beside the road, the boards included.
+    # A circuit's pit boxes are placed after them, clear of them.
+    lamp_scene = _street_lights(work, c, sec, kerbs, scenes, boards, [road for _, road, *_ in logic], out_root)
+    if lamp_scene is not None:
+        scenes.append(lamp_scene)
     mat_scenes = scenes + ([board_scene] if board_scene is not None else [])
     tex, mats, mat_index = _materials_and_textures(work, mat_scenes)
     # Tangents once, shared by every layout's KN5 (the meshes are the same, but for the stage boards and the dummies).
-    meshes = [_kn5_mesh(m, mat_index) for s in scenes for m in s.meshes]
+    blended = {name for s in scenes for name, m in s.materials.items() if m.kind == "alpha_blend"}
+    meshes = [_kn5_mesh(m, mat_index, m.material in blended) for s in scenes for m in s.meshes]
     for lay, road, avoid, wider, _, placed in logic:
         dummies = logic_dummies(road, scene.frame, avoid, wider, placed)
+        # Round a roundabout's island the line keeps its room from it (`ai_line.ring_clearance`).
+        islands = rb_core.layout_islands(rings, c["s"], lay.reverse) if rings else []
+        line = ai_line.build(road, scene.frame, end_short_m=AI_END_SHORT_M, islands=islands,
+                             start=placed[0] if job.circuit else None)
         if job.circuit:  # its pit boxes stand off the road: the game leaves stuck cars there (`core.pit_boxes`)
-            boxes = pit_boxes.place(road, scene.frame, [m for s in scenes for m in s.meshes], placed[0], GRID_MAX)
+            boxes = pit_boxes.place(road, scene.frame, [m for s in scenes for m in s.meshes], line, placed[0],
+                                    GRID_MAX)
             if len(boxes) < 2:
                 log.warning("%s: no room beside the road for pit boxes; they stay on the grid", lay.key)
             dummies = pit_boxes.instead_of_grid(dummies, boxes)
@@ -346,10 +366,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if multi:
             _write_text(track_dir / f"models_{lay.key}.ini", package.models_ini([kn5_name]), encoding="ascii")
 
-        # Round a roundabout's island the line keeps its room from it (`ai_line.ring_clearance`).
-        islands = rb_core.layout_islands(rings, c["s"], lay.reverse) if rings else []
-        line = ai_line.build(road, scene.frame, end_short_m=AI_END_SHORT_M, islands=islands,
-                             start=gates["start"] if job.circuit else None)
         ai_line.write(layout_dir / "ai" / "fast_lane.ai", line)
         tight = ""
         bend_d, bend_r = ai_line.road_radius(road, end_short_m=AI_END_SHORT_M)  # the road's bends, as validated
@@ -442,7 +458,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     osm_note = osm_roads.selection_note(route_stage.osm_selection(work, settings), build=buildinfo.version(),
                                         source_url=settings.source_url)
     _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), osm_note=osm_note,
-                       side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note)
+                       side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note,
+                       fences=_fenced(work), street_lights=lamp_scene is not None)
     water_file = work.root / mesh_stage.STAGE / "water.json"
     water_type = json.loads(water_file.read_text(encoding="utf-8")).get("type") if water_file.exists() else None
     summary["tree_fx_trees"] = tree_list[1] if tree_list else 0
@@ -472,7 +489,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # The lakes' and the fords' water (`core.gates`) take CSP's water shader.
         water_materials=[n for n in ("water", gates_core.WATER_MATERIAL) if n in mat_index],
         water_type=water_type or "LAKE",
-        grass_free_water=[n for n in (gates_core.WATER_MATERIAL,) if n in mat_index],
+        # No grass through a ford's water, nor through a crossing road's fading end, which lies on the terrain.
+        grass_free=[n for n in mat_index if n == gates_core.WATER_MATERIAL or n.endswith(crossing_roads.FADE_SUFFIX)],
         tree_list=tree_list[0] if tree_list else None,
         tree_surfaces=[*ground, "grass"] if "grass" in mat_index else ground,
         retro_materials=retro_materials(mat_scenes, mats),
@@ -482,7 +500,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         script=signals.SCRIPT_FILE if cycle is not None else None,
         # The route's tunnels' lights (`core.tunnels`).
         tunnel_lights=tunnels.LIGHT_MATERIAL in mat_index,
-        tunnel_inside=tunnels.inside_meshes(m.name for m in scene.meshes)),
+        tunnel_inside=tunnels.inside_meshes(m.name for m in scene.meshes),
+        street_lights=street_lights.kinds_lit(mat_index)),
         encoding="ascii")
     _write_centreline(track_dir, job, c, sec, region, lonlat, attributions, plan, rings, ramps)
 
@@ -498,11 +517,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     return summary
 
 
-def _kn5_mesh(m, mat_index: dict[str, int]) -> kn5.Kn5Mesh:
+def _kn5_mesh(m, mat_index: dict[str, int], blended: bool = False) -> kn5.Kn5Mesh:
     return kn5.Kn5Mesh(m.name, mat_index[m.material], m.positions, m.normals, m.uvs, m.triangles,
                        tangents=kn5.tangents(m.positions.astype(float), m.normals.astype(float), m.uvs.astype(float),
                                              np.asarray(m.triangles, dtype=np.int64)),
-                       cast_shadows=m.renderable, renderable=m.renderable)
+                       cast_shadows=m.renderable and m.cast_shadows and not blended, renderable=m.renderable,
+                       transparent=blended, lod_out_m=m.lod_out_m)
 
 
 def _stage_boards(logic: list, scene: Scene, work: WorkDir) -> dict[str, stage_boards.Built]:
@@ -546,6 +566,56 @@ def _board_scene(boards: dict[str, stage_boards.Built], frame, out_root) -> Scen
     path = out_root / STAGE_BOARDS_PNG
     stage_boards.atlas().save(path)
     return Scene(frame, materials=stage_boards.materials(), textures={stage_boards.TEXTURE: str(path)})
+
+
+def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: dict, roads: list[RoadModel],
+                   out_root) -> Scene | None:
+    """The street lights (`core.street_lights`) as a scene, from the mesh stage's plan of where a column may stand; None
+    without one. Kept clear of what stands beside the road in `scenes` and `boards`, of the trees' trunks, of every
+    layout's spawns, off the road as built (every side road, kerb ramp and pram ramp of it), and out from under the
+    bridges over the route. Their records go to `STREET_LIGHTS`."""
+    (out_root / STREET_LIGHTS).unlink(missing_ok=True)
+    path = work.root / mesh_stage.STAGE / mesh_stage.STREET_LIGHTS
+    if not path.exists():
+        return None
+    with np.load(path) as a:
+        plan = street_lights.Plan.from_arrays(dict(a))
+    frame = scenes[0].frame
+    meshes = [m for s in scenes for m in s.meshes]
+    trunks = np.zeros((0, 2))
+    placement = work.root / scenery_stage.STAGE / "treefx" / "placement.npz"
+    if placement.exists():
+        with np.load(placement) as t:
+            e, n, _ = frame.from_ac(np.asarray(t["pos"], float).reshape(-1, 3))
+        trunks = np.column_stack([e, n])
+    # The kerbs as the mesh stage built them: none on a roundabout's arc or along a slip ramp.
+    built_kerbs = dataclasses.replace(kerbs, k=plan.kerb) if kerbs is not None else None
+    road = signals._Road(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"], sec["half_right"],
+                         sec["slope_left"], sec["slope_right"], built_kerbs)
+    lo, hi = np.min(c["xy"], axis=0) - 20.0, np.max(c["xy"], axis=0) + 20.0
+    over = stub_closures.TopSurface(meshes, frame, [(*lo, *hi)], prefixes=OVER_THE_ROAD)
+    built_road = validate.RoadSurface([_physics_node(m) for m in meshes if validate.is_road_mesh(m.name)])
+
+    def on_road(en):
+        x, _, z = np.asarray(frame.to_ac(en[:, 0], en[:, 1], np.zeros(len(en)))).T
+        return built_road.covers(np.column_stack([x, z]))
+
+    lights, missed = street_lights.place(
+        plan, road, trunks=trunks, spawns=np.vstack([spawn_xy(r) for r in roads]),
+        standing=street_lights.obstacles(meshes + [m for b in boards.values() for m in b.meshes], frame),
+        under=(lambda e, n: bool(np.isfinite(over(e, n)))) if len(over.tri) else None, on_road=on_road)
+    built = street_lights.build(lights, missed, frame)
+    work.write_json(STAGE, STREET_LIGHTS, {"version": street_lights.FORMAT_VERSION, **built.stats,
+                                           "drawn": built.records(c["s"])})
+    log.info("street lights: %d (%d main, %d local), %d with no clear place", built.stats["lights"],
+             built.stats["main"], built.stats["local"], missed)
+    if not built.meshes:
+        return None
+    png = out_root / f"{street_lights.TEXTURE}.png"
+    street_lights.atlas().image.save(png)
+    used = {m.material for m in built.meshes}
+    return Scene(frame, built.meshes, {k: v for k, v in street_lights.materials().items() if k in used},
+                 textures={street_lights.TEXTURE: str(png)})
 
 
 def _unsealed(sec) -> np.ndarray:
@@ -670,13 +740,25 @@ def _drop_colliders_on_road(scenes: list[Scene]) -> list[dict]:
     return out
 
 
+def _fenced(work: WorkDir) -> bool:
+    """Whether the mesh stage built any paddock fences (none in a build from before them)."""
+    path = work.root / mesh_stage.STAGE / mesh_stage.FENCES
+    return path.exists() and bool(json.loads(path.read_text(encoding="utf-8"))["fences"])
+
+
+# What ATTRIBUTION.txt says of a track with street lights.
+STREET_LIGHTS_LINE = ("The street lights' positions are estimated: they're spaced by a rule along town roads, "
+                      "not where the real lights are.")
+
+
 def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bool = False,
                        osm_note: str = "", side_roads: bool = False, rings: bool = False,
-                       access_note: bool = False) -> None:
+                       access_note: bool = False, fences: bool = False, street_lights: bool = False) -> None:
     """`osm_note` says how the OpenStreetMap data was selected (`osm_roads.selection_note`, ODbL 4.6). `side_roads`:
     the track has side roads' stubs, whose centrelines centreline.geojson holds too; `rings`: and roundabouts' rings
     (`core.roundabouts`). `access_note`: its route uses a track or a forestry, permit or farm road, so it says the real
-    roads may be closed (`route_stage.ACCESS_LINE`)."""
+    roads may be closed (`route_stage.ACCESS_LINE`). `fences`: it has paddock fences (`core.fences`), so it says they're
+    an estimate. `street_lights`: it has street lights, whose places are a rule's (`core.street_lights`), not data."""
     held = ("." if not (side_roads or rings) else ", and those of the side roads' first metres." if not rings
             else ", and those of the roundabouts' rings and the side roads' first metres.")
     lines = [
@@ -696,6 +778,9 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
             "also under the ODbL 1.0."] if power_geojson else []),
         *([osm_note] if osm_note else []),
         *(["", route_stage.ACCESS_LINE] if access_note else []),
+        *(["", "The farm fences are an estimate: they follow the property boundaries beside farmland, and no survey says",
+           "where the real ones stand."] if fences else []),
+        *(["", STREET_LIGHTS_LINE] if street_lights else []),
         "",
         "Textures, 3D tree models and building materials are procedurally generated by mapcreator.",
         "This track requires Custom Shaders Patch (CSP), which draws its trees and water. It isn't built to work without it.",

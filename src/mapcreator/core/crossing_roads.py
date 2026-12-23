@@ -74,15 +74,18 @@ import shapely
 from scipy.ndimage import uniform_filter1d
 from scipy.spatial import cKDTree
 
+from mapcreator.core import ai_line
 from mapcreator.core import centreline as cl
 from mapcreator.core import crossings as crossings_core
 from mapcreator.core import dem_age
 from mapcreator.core import junctions as jn
+from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import mesh
 from mapcreator.core import profile as pf
 from mapcreator.core import section as sec
 from mapcreator.core import textures
-from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
+from mapcreator.core.kerbs import GRASS_MATERIAL, GRASS_TILE_M
+from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Material, Mesh
 
 FORMAT_VERSION = 1
 
@@ -136,7 +139,16 @@ MERGE_UNDER_DECK_M = 60.0  # within this of the route's bridge, the ramp's stub 
 MERGE_ID_BASE = 300000  # merges' ids, apart from the ramps' (200000 up)
 OVER_HALF_M = 10.0  # a road carried on keeps this far off the line of a road over the route, whose bridge comes first
 CLEAR_M = 0.5  # between a crossing road's ground and the route's, a stub's, or another crossing road's, as a stub's
+MIN_VERGE_M = 0.3  # where only its verge would reach that ground, the verge narrows to this at the least...
+VERGE_TAPER = 0.25  # ...by this much a metre either side of there
 WINDOW_M = 400.0  # crossing roads' meshes are packed by material per this much of the route, as the stubs' are
+FADE_RUN_M = 150.0  # the last metres (`textures.ROAD_FADE_M` at most) of a stretch at least this long fade into the
+# ground: its end is well away from the route's bridge
+FADE_CLEAR_ROWS = 3  # it starts at least this many rows past a ramp's mouth
+FADE_EASE_M = 36.0  # over its last metres, all but clear by then, the road's own ground eases back into the land's
+FADE_SINK_M = 0.04  # the ground under the fading strip lies this far below it
+FADE_MESH = "ROADFADE_"  # its meshes: visual only
+FADE_SUFFIX = "_fade"  # their materials and textures, after the road's own (`textures.road_fade`)
 MATCH_M = 50.0  # a crossing is found on the smoothed centreline within this of where its route distance falls
 CLASS_RANK = {"motorway": 0, "trunk": 1, "primary": 2, "secondary": 3, "tertiary": 4, "unclassified": 5,
               "residential": 6, "living_street": 7, "road": 8}
@@ -278,11 +290,13 @@ def _smoothed(road: dict | None) -> _Line | None:
     return _Line(sm.s, sm.xy, sm.heading, sm.curvature, at, raw, at_raw)
 
 
-def _heights(line: _Line, dem_sample, mask: np.ndarray | None = None, humps_at: float | None = None):
+def _heights(line: _Line, dem_sample, mask: np.ndarray | None = None, humps_at: float | None = None,
+             road: dict | None = None):
     """The road's surface along `line`'s stations: the DEM smoothed over DEM_SMOOTH_M, with the stations in `mask` (a
     bridge) run straight between the road's heights FILL_PAD_M past their ends, and with `humps_at` (where it
-    passes under the route) a hump the DEM shows there bridged, as on the route (`profile.humps_under`). Returns the
-    heights and the raw DEM, or None with no elevation at all."""
+    passes under the route) a hump the DEM shows there bridged, as on the route (`profile.humps_under`). With
+    `road` (the crossing's or road's record, for its class and posted limit), ground no road could follow is rebuilt,
+    as on the route (`profile.mend`). Returns the heights and the raw DEM, or None with no elevation at all."""
     raw = dem_sample(line.xy[:, 0], line.xy[:, 1])
     ok = np.isfinite(raw)
     if ok.sum() < 2:
@@ -295,7 +309,23 @@ def _heights(line: _Line, dem_sample, mask: np.ndarray | None = None, humps_at: 
         z, _ = pf.fill_runs(line.s, raw, fill, pad_m=FILL_PAD_M if fill.any() else 0.0)
     except pf.NoElevation:
         return None
-    return uniform_filter1d(z, max(int(round(DEM_SMOOTH_M)), 1), mode="nearest"), raw
+    smooth = uniform_filter1d(z, max(int(round(DEM_SMOOTH_M)), 1), mode="nearest")
+    return smooth if road is None else _mended(line, z, smooth, fill, road), raw
+
+
+def _mended(line: _Line, z: np.ndarray, smooth: np.ndarray, fill: np.ndarray, road: dict) -> np.ndarray:
+    """The road's heights (`smooth`) with the places no road could follow taken from the profile `profile.mend` makes
+    of `z`, judged and smoothed as the route's is, eased in over DEM_SMOOTH_M."""
+    if len(line.s) < 50:
+        return smooth
+    tags = {**(road.get("tags") or {}), **{k: road[k] for k in ("highway", "maxspeed") if road.get(k)}}
+    prof = pf.smooth_profile(line.s, z, fill)
+    fit = pf.mend_speed(tags.get("highway"), kerbs_core.maxspeed_kmh(tags))
+    speed = ai_line.speed_profile(line.s, line.curvature, prof.grade, fit)
+    mended, moved = pf.mend(line.s, prof, z, speed, np.ones(len(line.s), bool))
+    size = max(int(round(DEM_SMOOTH_M)), 1)
+    share = uniform_filter1d((np.abs(moved) > 0.02).astype(float), size, mode="nearest")
+    return smooth + share * (mended.z - smooth)
 
 
 def _look(crossing: dict, width_factor: float) -> dict:
@@ -384,7 +414,7 @@ def _under(crossing: dict, route: _Route, at: float, dem_sample, width_factor: f
         while i1 < len(band) - 1 and band[i1 + 1]:
             i1 += 1
     a, b = max(float(line.s[i0]) - REACH_M, 0.0), min(float(line.s[i1]) + REACH_M, float(line.s[-1]))
-    hz = _heights(line, dem_sample, humps_at=line.at)
+    hz = _heights(line, dem_sample, humps_at=line.at, road=crossing)
     if hz is None:
         return None, _skip(crossing, at, "no_elevation")
     z_s, _ = hz
@@ -794,7 +824,7 @@ def _merge(link_rec: dict, main_rec: dict, link: dict, main: dict, route: _Route
     out = raw_l[rs < j_at][::-1] if toward > 0 else raw_l[rs > j_at]
     ramp_line = np.vstack([j_xy[None], out])
     d_line = cl.cumulative(ramp_line)
-    hz = _heights(line, dem_sample, humps_at=line.at)
+    hz = _heights(line, dem_sample, humps_at=line.at, road=main)
     if hz is None or d_line[-1] < 3 * ramps_core.MIN_RIBBON_M:
         return None
     z_s, _ = hz
@@ -916,7 +946,7 @@ def _carry_on(roads: list[dict], merges: list[dict], by_id: dict, route: _Route,
         crossing = by_id[r["crossings"][0]]
         road = _road_line(crossing)
         line = _smoothed(road)
-        z_s, _ = _heights(line, dem_sample, humps_at=line.at)
+        z_s, _ = _heights(line, dem_sample, humps_at=line.at, road=crossing)
         others = shapely.union_all([shapely.Polygon(o["outline"]).buffer(0) for o in out.values() if o["id"] != r["id"]]
                                    + ramps)
         half = r["width_m"] / 2
@@ -1171,6 +1201,7 @@ class Built:
     interior: set = field(default_factory=set)
     merged: list = field(default_factory=list)
     unmerged: dict = field(default_factory=dict)
+    fades: list = field(default_factory=list)  # the far ends that fade into the ground (`_fade`, drawn by `fade_meshes`)
 
 
 def _rays_to(obstacles, xy: np.ndarray, nrm: np.ndarray, start: np.ndarray, length: float) -> np.ndarray:
@@ -1184,10 +1215,126 @@ def _rays_to(obstacles, xy: np.ndarray, nrm: np.ndarray, start: np.ndarray, leng
     return np.where(np.isfinite(d) & ~shapely.is_empty(hit), d, np.inf)
 
 
+def _verges(sections: np.ndarray, obstacles, xy: np.ndarray, nrm: np.ndarray, half: float,
+            blocked: np.ndarray) -> tuple[dict[str, np.ndarray], np.ndarray]:
+    """Each row's verge on either side, narrowed where only it would reach `obstacles`, and the rows still `blocked`:
+    those with no room for even MIN_VERGE_M of it and the least of a skirt (CLEAR_M). `sections`: each row's ground,
+    as wide as its full verges need. Without this a road passing 1.2 m off the route's own ground at its bridge was
+    broken for 10 m, with grass across it (Southern Outlet under Summerleas Road, Dec 2026)."""
+    verge = {side: np.full(len(xy), mesh.VERGE_M) for side in "LR"}
+    still = blocked.copy()
+    for i in np.flatnonzero(blocked):
+        still[i] = False
+        for part in shapely.get_parts(shapely.intersection(sections[i], obstacles)):
+            off = (shapely.get_coordinates(part) - xy[i]) @ nrm[i]
+            if off.min() < 0 < off.max():
+                still[i] = True
+                break
+            side = "L" if off.max() > 0 else "R"
+            verge[side][i] = min(verge[side][i], float(np.abs(off).min()) - half - CLEAR_M)
+        still[i] |= min(verge["L"][i], verge["R"][i]) < MIN_VERGE_M
+    verge = {side: np.where(still, mesh.VERGE_M, v) for side, v in verge.items()}
+    along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+    for side, v in verge.items():
+        for i in np.flatnonzero(v < mesh.VERGE_M):
+            v[:] = np.minimum(v, v[i] + VERGE_TAPER * np.abs(along - along[i]))
+    return verge, still
+
+
+def _skirts_beside(obstacles, xy: np.ndarray, nrm: np.ndarray, half: float, verge: np.ndarray) -> np.ndarray:
+    """How far out each row's skirt may reach (inf where nothing says) on the side `nrm` points to, near where its
+    `verge` is narrowed: short of any of `obstacles` as far as the next row either way, since a corner between two rows
+    meets neither row's own line (`_rays_to`)."""
+    out = np.full(len(xy), np.inf)
+    rows = np.flatnonzero(verge < mesh.VERGE_M)
+    reach = half + mesh.VERGE_M + mesh.SKIRT_STEPS_M[-1]
+    strips = shapely.buffer(shapely.linestrings(np.stack([xy[rows] + nrm[rows] * half, xy[rows] + nrm[rows] * reach],
+                                                         axis=1)), ROW_M, cap_style="flat")
+    for i, hit in zip(rows, shapely.intersection(strips, obstacles)):
+        if not hit.is_empty:
+            out[i] = float(((shapely.get_coordinates(hit) - xy[i]) @ nrm[i]).min()) - CLEAR_M
+    return out
+
+
 def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
     m = np.concatenate([[False], np.asarray(mask, bool), [False]]).astype(np.int8)
     d = np.diff(m)
     return list(zip(np.flatnonzero(d == 1).tolist(), np.flatnonzero(d == -1).tolist()))
+
+
+def _fade(ss: np.ndarray, a: int, b: int, style: str, surface: str, last: bool, busy: np.ndarray) -> dict | None:
+    """Where the far end of a road drawn on its rows a to b (exclusive; stations `ss`) starts to fade into the ground:
+    `last` for the end at row b, else the one at row a. The road itself stops there, its ground runs on in grass, and
+    `fade_meshes` lays a strip over that. `busy`: rows a ramp's mouth takes. None where there's no room for it.
+
+    The strip's texture (`textures.road_fade`) starts on a whole repeat of the road's own, so its centre line's dashes
+    run on in step: `from_s` is that station, just before the row the strip starts at."""
+    tile = sec.tile_m(surface, textures.ROAD_TILE_M, textures.GRAVEL_TILE_M)
+    if ss[b - 1] - ss[a] < FADE_RUN_M:
+        return None
+    if last:
+        start = math.ceil((ss[b - 1] - textures.ROAD_FADE_M) / tile) * tile
+        row = int(np.searchsorted(ss, start - 1e-6))
+        clear = not busy[max(row - FADE_CLEAR_ROWS, a):b].any() and row > a + MIN_ROWS
+    else:
+        # Outwards from here the stations run down, so the dash (the first DASH_M of a repeat) is met far end first.
+        phase = textures.DASH_M if style == "road" else 0.0
+        start = math.floor((ss[a] + textures.ROAD_FADE_M - phase) / tile) * tile + phase
+        row = int(np.searchsorted(ss, start + 1e-6)) - 1
+        clear = not busy[a:row + FADE_CLEAR_ROWS + 1].any() and row < b - 1 - MIN_ROWS
+    return {"row": row, "from_s": float(start), "last": last, "style": style} if clear else None
+
+
+def _ease_out(rb: mesh.Ribbon, s: np.ndarray, end_s: float, ground_sample) -> None:
+    """The ribbon `rb` (rows at stations `s`) eased into the land over the last FADE_EASE_M before `end_s`, where its
+    road has all but faded: a cutting that ends with its road leaves a notch in the bank."""
+    w = np.clip(1.0 - np.abs(end_s - s) / FADE_EASE_M, 0.0, 1.0)
+    rows = np.flatnonzero(w > 0)
+    w = (w * w * (3 - 2 * w))[rows, None]
+    rb.h[rows] += w * (np.asarray(ground_sample(rb.e[rows], rb.n[rows]), float) - rb.h[rows])
+
+
+def _split_across(pos: np.ndarray, share: np.ndarray, keep: np.ndarray | None) -> list:
+    """A strip beside a road (`pos`: rows, columns from the road out, 3; `keep`: the quads between rows to draw, all
+    with None) in two along a line `share` of the way out at each row: [inside, outside], each (vertices, triangles)
+    or None if there's nothing of it."""
+    nr, nc = pos.shape[:2]
+    out = np.zeros((nr, nc))
+    out[:, 1:] = np.cumsum(np.hypot(*np.moveaxis(np.diff(pos[..., :2], axis=1), -1, 0)), axis=1)
+    line = share[:, None] * out[:, -1:]
+    parts = []
+    for at in (np.minimum(out, line), np.maximum(out, line)):
+        p = np.stack([[np.interp(at[i], out[i], pos[i, :, c]) for i in range(nr)] for c in range(3)], axis=-1)
+        p = np.where((at == out)[..., None], pos, p).reshape(-1, 3)
+        tri = mesh._grid_triangles(nr, nc)
+        if keep is not None:
+            tri = tri[np.tile(np.repeat(keep, nc - 1), 2)]
+        a, b, c = (p[tri[:, i], :2] for i in range(3))
+        tri = tri[np.abs((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]) > 1e-6]
+        used, idx = np.unique(tri, return_inverse=True)
+        parts.append((p[used], idx.reshape(-1, 3)) if len(tri) else None)
+    return parts
+
+
+def fade_meshes(built: Built | None, frame: LocalFrame) -> tuple[list[Mesh], dict]:
+    """The far ends of the roads carried on out of view (`Built.fades`), each a strip of road that fades out along its
+    length (`textures.road_fade`, blended), and their materials. A road that stops in a paddock 250 m off is seen from
+    the route's bridge by its square end, asphalt against grass; its last metres fading out leave no edge to see (Dec
+    2026). The strip is the road's own surface carried on, and visual only: the ground it was built on is there under
+    it, in grass (`build`). Draped on the terrain instead, with no road cut into it, a strip climbed the bank by up to
+    1.9 m in a cutting (in game, Southern Outlet)."""
+    if built is None or not built.fades:
+        return [], {}
+    meshes, materials = [], {}
+    for k, f in enumerate(built.fades):
+        rows, cols = f["e"].shape
+        pos = frame.to_ac(f["e"], f["n"], f["h"]).reshape(-1, 3)
+        uv = np.column_stack([np.tile(np.linspace(0.0, 1.0, cols), rows),
+                              np.repeat(np.abs(f["s"] - f["from_s"]) / textures.ROAD_FADE_M, cols)])
+        name = f["style"] + FADE_SUFFIX
+        materials[name] = Material(name, texture=mesh.ROAD_TEXTURE[f["style"]] + FADE_SUFFIX, kind="alpha_blend")
+        meshes.append(mesh._mesh(f"{FADE_MESH}{k:03d}", name, pos, mesh._grid_triangles(rows, cols), uv))
+    return meshes, materials
 
 
 def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, *, skirt: bool,
@@ -1220,6 +1367,7 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
     out = Built([], ribbons, edges, pieces, left_out)
     extra_meshes: list[Mesh] = []
     grass: dict[int, list] = {}
+    under: dict[int, list] = {}
     road_parts: dict[tuple[str, int], list] = {}
 
     def unmerge(mine: list[dict], why: str) -> None:
@@ -1246,7 +1394,7 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
         segs = shapely.linestrings(np.stack([xy - nrm * reach, xy + nrm * reach], axis=1))
         shapely.prepare(obstacles)
         sections = shapely.buffer(segs, ROW_M / 2 + CLEAR_M, cap_style="flat")
-        blocked = shapely.intersects(sections, obstacles)
+        verge, blocked = _verges(sections, obstacles, xy, nrm, half, shapely.intersects(sections, obstacles))
         # An approach keeps its road off the other bridges' piers and abutments: a deck keeps off only the approaches
         # of the roads drawn before or with its own (`plan`).
         walled = np.zeros(len(xy), bool)
@@ -1271,20 +1419,22 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
         if mine and runs != [(0, len(xy))]:  # a ramp's mouth needs the road whole, every row as planned
             unmerge(mine, "the road it runs beside isn't drawn whole")
             mine = []
-        for a, b in runs:
-            if b - a < MIN_ROWS:
-                continue
+        runs = [(a, b) for a, b in runs if b - a >= MIN_ROWS]
+        for a, b in list(runs):
             sel = slice(a, b)
             cap_l, cap_r = stubs.side_caps(xy[sel], nrm[sel], others_pts, stubs.REACH_M)
-            start = np.full(b - a, half + mesh.VERGE_M)
-            ray_l = _rays_to(obstacles, xy[sel], nrm[sel], start, full)
-            ray_r = _rays_to(obstacles, xy[sel], -nrm[sel], start, full)
-            cap_l = np.minimum(cap_l, ray_l - CLEAR_M)
-            cap_r = np.minimum(cap_r, ray_r - CLEAR_M)
+            ray_l = _rays_to(obstacles, xy[sel], nrm[sel], half + verge["L"][sel], full)
+            ray_r = _rays_to(obstacles, xy[sel], -nrm[sel], half + verge["R"][sel], full)
+            cap_l = np.minimum.reduce([cap_l, ray_l - CLEAR_M,
+                                       _skirts_beside(obstacles, xy[sel], nrm[sel], half, verge["L"][sel])])
+            cap_r = np.minimum.reduce([cap_r, ray_r - CLEAR_M,
+                                       _skirts_beside(obstacles, xy[sel], -nrm[sel], half, verge["R"][sel])])
             crown = np.full(b - a, float(r["crown"]))
             hw = np.full(b - a, half)
+            narrow = {f"verge_{side.lower()}": (np.where(v[sel] < mesh.VERGE_M, v[sel], np.nan), -v[sel] * mesh.VERGE_FALL)
+                      for side, v in verge.items() if (v[sel] < mesh.VERGE_M).any()}
             rb = mesh.build_ribbon(xy[sel], z[sel], hd[sel], k[sel], hw, hw, crown, crown, ground_sample,
-                                   skirt_cap_l=cap_l, skirt_cap_r=cap_r)
+                                   skirt_cap_l=cap_l, skirt_cap_r=cap_r, **narrow)
             if hold is not None:
                 hold(rb)
             outline, _ = mesh._outline(rb)
@@ -1340,6 +1490,29 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
                 own_cut[side][lo:hi] = True
                 edge_break[side][br0:br1 + 1] = True
             drawn = True
+            # Its far ends, out of the way of the ramps' mouths, fade into the ground (`_fade`): from where each starts
+            # the ribbon is grass, a little lower, under the strip of road drawn there (`fade_meshes`).
+            r0, r1 = 0, b - a  # the ribbon's rows drawn as road,
+            mown = np.ones(b - a)  # and how much of its verge is mown: tapering to none half way along a fading end
+            if r["kind"] == "under":
+                busy = np.zeros(len(xy), bool)
+                for side in "LR":
+                    busy[a:b] |= edge_break[side]
+                    busy[a:b - 1] |= own_cut[side]
+                for at_end, last in (((a, b) == runs[0], False), ((a, b) == runs[-1], True)):
+                    fade = _fade(ss, a, b, r["style"], r["surface"], last, busy) if at_end else None
+                    if fade is None:
+                        continue
+                    k0, rc = fade["row"] - a, rb.road_cols
+                    q = np.arange(k0, b - a) if last else np.arange(k0, -1, -1)
+                    end_s = float(ss[q[-1] + a])
+                    _ease_out(rb, ss[sel], end_s, ground_sample)
+                    out.fades.append({**fade, "road": r["id"], "s": ss[q + a], "e": rb.e[q, rc], "n": rb.n[q, rc],
+                                      "h": rb.h[q, rc].copy()})
+                    rb.h[q[1:], rc] -= FADE_SINK_M
+                    along = np.abs(ss[q + a] - ss[k0 + a])
+                    mown[q] = np.clip(1.0 - along / (along[-1] / 2.0), 0.0, 1.0)
+                    r0, r1 = (r0, k0 + 1) if last else (k0, r1)
             obstacles = shapely.union(obstacles, poly)
             ribbons.append(rb)
             out.cuts.append(own_cut if built_merges else None)
@@ -1354,29 +1527,34 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
                 out.merged.append(m["id"])
             rc = rb.road_cols
             edges.append((np.column_stack([rb.e[0, rc], rb.n[0, rc]]), rb.h[0, rc].copy()))
-            pieces.append({**_piece(r, a, b), "outline": _r2(outline)})
+            pieces.append({**_piece(r, a + r0, a + r1), "outline": _r2(outline)})
             window = int(float(r["station_m"]) // WINDOW_M)
             tile = sec.tile_m(r["surface"], textures.ROAD_TILE_M, textures.GRAVEL_TILE_M)
-            e, n, h = rb.e[:, rc], rb.n[:, rc], rb.h[:, rc]
+            e, n, h = rb.e[r0:r1, rc], rb.n[r0:r1, rc], rb.h[r0:r1, rc]
             nr, nc = e.shape
             u = np.tile(np.linspace(0, 1, nc), nr)
             if built_merges and not sec.is_unsealed(sec.STYLES.index(r["style"])):
                 inside = textures.edge_line_u(mesh.ROAD_TEXTURE[r["style"]]) + mesh.EDGE_BREAK_MARGIN_U
                 grid = u.reshape(nr, nc)
-                grid[edge_break["L"], 0] = inside
-                grid[edge_break["R"], nc - 1] = 1.0 - inside
-            uv = np.column_stack([u, np.repeat(ss[sel] / tile, nc)])
+                grid[edge_break["L"][r0:r1], 0] = inside
+                grid[edge_break["R"][r0:r1], nc - 1] = 1.0 - inside
+            uv = np.column_stack([u, np.repeat(ss[sel][r0:r1] / tile, nc)])
             road_parts.setdefault((r["style"], window), []).append(
                 (np.column_stack([e.ravel(), n.ravel(), h.ravel()]), uv, mesh._grid_triangles(nr, nc)))
+            for k0, k1 in ((0, r0 + 1), (r1 - 1, b - a)):  # the ground under its fading ends
+                if k1 - k0 > 1:
+                    p = np.column_stack([v[k0:k1, rc].ravel() for v in (rb.e, rb.n, rb.h)])
+                    under.setdefault(window, []).append((p, None, mesh._grid_triangles(k1 - k0, nc)))
             left, right = (rb.left_cols, rb.right_cols) if skirt else mesh._verge_strips(rb)
             for side, cols in (("L", left), ("R", right)):
-                e, n, h = rb.e[:, cols], rb.n[:, cols], rb.h[:, cols]
-                nr, nc = e.shape
-                tri = mesh._grid_triangles(nr, nc)
-                if own_cut[side].any():  # its verge and skirt cut across a ramp's mouth
-                    keep = np.repeat(~own_cut[side], nc - 1)
-                    tri = tri[np.concatenate([keep, keep])]
-                grass.setdefault(window, []).append((np.column_stack([e.ravel(), n.ravel(), h.ravel()]), None, tri))
+                pos = np.stack([rb.e[:, cols], rb.n[:, cols], rb.h[:, cols]], axis=-1)
+                if side == "L":  # its columns run in to the road
+                    pos = pos[:, ::-1]
+                # Its verge and skirt are cut across a ramp's mouth.
+                for parts, got in zip((grass, under), _split_across(pos, mown, ~own_cut[side])):
+                    if got is not None:
+                        tri = got[1][:, ::-1] if side == "L" else got[1]
+                        parts.setdefault(window, []).append((got[0], None, tri))
         if not drawn:
             left_out.append({"road": r["id"], "kind": r["kind"], "name": r.get("name"), "highway": r.get("highway"),
                              "station_m": r["station_m"], "label": r.get("label"), "why": why})
@@ -1385,13 +1563,16 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
     for (material, window), parts in sorted(road_parts.items(), key=lambda kv: (kv[0][1], kv[0][0])):
         key = sec.mesh_key(sec.STYLES.index(material))
         meshes += mesh.soup_meshes(f"{key}_X{window:03d}{letter[material]}", material, parts, frame)
-    for window, parts in sorted(grass.items()):
-        parts = [(p, frame.to_ac(p[:, 0], p[:, 1], p[:, 2])[:, [0, 2]] / 6.0, t) for p, _, t in parts]
-        meshes += mesh.soup_meshes(f"1GRASS_X{window:03d}", "grass", parts, frame)
+    for name, material, tile, by_window in (("", "grass", 6.0, grass), ("F", GRASS_MATERIAL, GRASS_TILE_M, under)):
+        for window, parts in sorted(by_window.items()):
+            parts = [(p, frame.to_ac(p[:, 0], p[:, 1], p[:, 2])[:, [0, 2]] / tile, t) for p, _, t in parts]
+            meshes += mesh.soup_meshes(f"1GRASS_X{window:03d}{name}", material, parts, frame)
     meshes += extra_meshes
     stats = {"pieces": len(pieces), "left_out": len(left_out), "meshes": len(meshes),
              "vertices": int(sum(len(m.positions) for m in meshes)),
              "length_m": round(sum(p["length_m"] for p in pieces), 1)}
+    if out.fades:
+        stats["faded_ends"] = len(out.fades)
     if doc.get("merges"):
         stats |= {"merges": len(out.merged), "merges_unbuilt": len(out.unmerged)}
         if out.stats.get("taper_verge_left_out"):

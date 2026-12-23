@@ -30,7 +30,7 @@ from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.spatial import cKDTree
 
 from mapcreator import cpus
-from mapcreator.core import ai_line, kerbs, kn5, racing_line, stage_boards
+from mapcreator.core import ai_line, kerbs, kn5, pit_boxes, racing_line, stage_boards
 from mapcreator.core.crossing_roads import ABUTMENT_MESH, CLEARANCE_M, DECK_DEPTH_M, DECK_MESH, PIER_MESH
 from mapcreator.core.package import ROAD_KEYS, SURFACE_KEYS, surface_keys
 from mapcreator.core.power import POWER_COLLIDER
@@ -48,6 +48,7 @@ SCENERY_COLLIDERS = (("tree", TRUNK_MESH), ("power", POWER_COLLIDER),  # invisib
                      ("signal and blade post", "1WALL_SIGNAL_"),  # and the traffic signals' (`core.signals`)
                      ("regulatory sign post", "1WALL_SIGN_"),  # and the regulatory signs' (`core.signs`)
                      ("parking sign post", "1WALL_PARKING_"),  # and the parking signs' (`core.parking`)
+                     ("street light column", "1WALL_STREETLIGHT_"),  # and the street lights' (`core.street_lights`)
                      ("gate post", "1WALL_GATE_"))  # and the gates' and cattle grids' posts (`core.gates`)
 # Structures over the route, visual only (`core.rail_and_paths`): their decks clear the road under them by this.
 OVERHEAD_DECKS = ("FOOTBRIDGE_", "RAILBRIDGE_")
@@ -136,7 +137,10 @@ JUNCTION_CLEAR = (("guard rails", ("RAIL_", "1WALL_RAIL_"), "mouth"),
                   # carriageway and stub (`core.signs`).
                   ("regulatory sign post colliders", ("1WALL_SIGN_",), "mouth"),
                   # The parking signs' posts: on the footpath, kept off the same mouths (`core.parking`).
-                  ("parking sign post colliders", ("1WALL_PARKING_",), "mouth"))
+                  ("parking sign post colliders", ("1WALL_PARKING_",), "mouth"),
+                  # The street lights' columns, kept off the same mouths (`core.street_lights`); their arms reach over
+                  # the road.
+                  ("street light column colliders", ("1WALL_STREETLIGHT_",), "mouth"))
 
 
 # The closures on the stubs (`core.stub_closures`): their visual meshes, and their colliders, which are solid (WALL).
@@ -302,7 +306,7 @@ KERB_JOIN_M = 0.002  # every ramp vertex is another ground mesh's vertex, within
 AI_KERB_MIN_M = racing_line.EDGE_MARGIN_M + kerbs.AI_EXTRA_M - kerbs.CHANNEL_M - 0.2
 SPAWN_KERB_MIN_M = 0.5  # every spawn at least this clear of a kerb's ramp, between the kerbs
 # What stands on a footpath and must keep off the ramp: tree trunks', signal and blade posts' and signs' colliders.
-KERB_COLLIDERS = (TRUNK_MESH, "1WALL_SIGNAL_", "1WALL_SIGN_", "1WALL_PARKING_")
+KERB_COLLIDERS = (TRUNK_MESH, "1WALL_SIGNAL_", "1WALL_SIGN_", "1WALL_PARKING_", "1WALL_STREETLIGHT_")
 
 
 def kerb_checks(rep: Report, label: str, data: dict, dummies: dict, line: ai_line.AiLine) -> None:
@@ -683,16 +687,11 @@ def pit_checks(rep: Report, label: str, dummies: dict, road: RoadSurface, line: 
     """A circuit's pit boxes stand off the road, where the game can leave a stuck car (`core.pit_boxes`): a warning
     where they don't, since a road with no room beside it keeps them on the grid."""
     pits = np.array([d["matrix"][3, :3] for n, d in dummies.items() if n.startswith("AC_PIT_")])
-    pos = np.asarray(line.pos, float)
-    _, i = cKDTree(pos[:, [0, 2]]).query(pits[:, [0, 2]])
-    right = np.asarray(line.extra[:, 6], float)[i]  # to each edge of the road
-    left = np.asarray(line.extra[:, 5], float)[i]
-    ahead = pos[(i + 1) % len(pos)] - pos[i - 1]
-    ahead /= np.maximum(np.hypot(ahead[:, 0], ahead[:, 2]), 1e-9)[:, None]
-    away = pits - pos[i]
-    off = away[:, 2] * ahead[:, 0] - away[:, 0] * ahead[:, 2]  # + is right of the way along: x east, z south
-    clear = float(np.where(off > 0, off - right, -off - left).min())
+    i, left = pit_boxes.beside(line, pits[:, [0, 2]])
+    clear = float(np.where(left > 0, left - line.extra[i, 5], -left - line.extra[i, 6]).min())  # past the road's edge
     if clear >= PIT_OFF_ROAD_M:
+        rep.check(bool((np.sign(pit_boxes.bends(line)[i]) == np.sign(left)).all()),
+                  f"{label}: the AI line bends towards each pit box beside it, so the AI leaves it in practice")
         rep.passed.append(f"{label}: {len(pits)} pit boxes off the road ({clear:.1f} m clear at the least)")
     else:
         rep.warnings.append(f"{label}: pit boxes on the road, where the game leaves stuck cars in the way of the next "

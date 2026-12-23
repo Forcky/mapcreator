@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mapcreator.pipeline import route_stage
-from mapcreator.pipeline.validate_stage import GateBlocked, TightBend, gate_blocked_by_bend
+from mapcreator.pipeline.validate_stage import GateBlocked, TightBend, bend_by_end, gate_blocked_by_bend
 from mapcreator.providers.osm import graph as osm_graph
 from mapcreator.service import refusals
 from mapcreator.service.api import _clean_error, create_app
@@ -227,3 +227,9 @@ def test_a_refusal_reaches_the_page_with_its_fix_and_spot(client):
 ])
 def test_a_route_failure_must_be_one_we_know(client, body):
     assert _failed(client, error="x", **body)["fail"].status_code == 422
+
+
+def test_a_blocked_gate_is_put_down_to_a_bend_only_at_its_own_end():
+    assert bend_by_end("start", 100.0, 7800.0) and bend_by_end("finish", 7700.0, 7800.0)
+    assert not bend_by_end("start", 7771.0, 7800.0) and not bend_by_end("finish", 100.0, 7800.0)
+    assert bend_by_end("both", 7771.0, 7800.0) and not bend_by_end("both", 4000.0, 7800.0)
