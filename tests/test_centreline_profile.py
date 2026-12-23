@@ -220,7 +220,8 @@ def test_cross_slope_sign_and_clamp():
 
 
 def _polyline(cm: list[int]) -> np.ndarray:
-    return np.cumsum(np.array(cm, dtype=float).reshape(-1, 2), axis=0) / 100
+    # At a region's real coordinates: the easing's solver once gave up early on numbers this large (Dec 2026).
+    return np.cumsum(np.array(cm, dtype=float).reshape(-1, 2), axis=0) / 100 + [336205.0, 6249762.0]
 
 
 def _tightest(line: cl.Centreline) -> float:

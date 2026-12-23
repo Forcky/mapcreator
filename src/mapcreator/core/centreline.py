@@ -47,7 +47,7 @@ ARC_STEP_M = 1.0
 # Easing (`ease_tight`): a stretch tighter than EASE_RADIUS_M, a little over what validation refuses
 # (validate.MIN_RADIUS_M), is redrawn with room for EASE_REACH_M either side, moving no more than EASE_SHIFT_M.
 EASE_RADIUS_M = 6.0
-EASE_LEAST_M = 5.4  # what a stretch is widened to where EASE_RADIUS_M would move it too far
+EASE_LESS_M = (5.6, 5.25)  # what a stretch is widened to where EASE_RADIUS_M would move it too far
 EASE_REACH_M = 25.0
 EASE_SHIFT_M = 2.0  # about how far a road drawn from imagery can be out
 # How closely the final spline follows the eased line. Its allowance is the whole route's too, and it goes where the
@@ -270,7 +270,7 @@ def ease_tight(xy: np.ndarray, curvature: np.ndarray, step: float = 1.0, *,
 
     The spline spends its allowance over the whole route, so a curve the map draws at 8 m can come out at 4 m, mostly
     at the route's very ends or where a corner has another bend right beside it. Each such stretch is redrawn as the
-    nearest line that is wide enough, or nearly (EASE_LEAST_M). Where even that would move the road more than
+    nearest line that is wide enough, or nearly (EASE_LESS_M). Where even that would move the road more than
     EASE_SHIFT_M, the bend really is that tight: it's left alone, for validation to judge. `closed`: a circuit, whose
     join keeps its place."""
     at = np.flatnonzero(np.abs(curvature) > 1.0 / EASE_RADIUS_M)
@@ -280,7 +280,7 @@ def ease_tight(xy: np.ndarray, curvature: np.ndarray, step: float = 1.0, *,
     reach = int(np.ceil(EASE_REACH_M / step))
     for group in np.split(at, np.flatnonzero(np.diff(at) > 2 * reach) + 1):
         lo, hi = max(int(group[0]) - reach, 0), min(int(group[-1]) + reach + 1, len(xy))
-        for radius in (EASE_RADIUS_M, EASE_LEAST_M):
+        for radius in (EASE_RADIUS_M, *EASE_LESS_M):
             line = _widen(out[lo:hi], step, radius, fixed_start=closed or lo > 0, fixed_end=closed or hi < len(xy))
             if line is not None:
                 out[lo:hi], changed = line, True
@@ -290,7 +290,12 @@ def ease_tight(xy: np.ndarray, curvature: np.ndarray, step: float = 1.0, *,
 
 def _widen(was: np.ndarray, step: float, radius: float, *, fixed_start: bool, fixed_end: bool) -> np.ndarray | None:
     """The line nearest `was` (points `step` apart) that turns no harder than `radius`, and changes its turning
-    gradually; None if it would lie more than EASE_SHIFT_M off. A fixed end keeps its place and direction."""
+    gradually; None if it would lie more than EASE_SHIFT_M off, or can't be made that wide. A fixed end keeps its place
+    and direction."""
+    # About its own start: the solver stops at steps small against the coordinates, and at the region's northings (5 to
+    # 9 million metres) that was half a metre, with the bend still tight (Dec 2026).
+    origin = was[0].copy()
+    was = was - origin
     keep = 3  # points held at a fixed end: its place, direction and curvature
     free = np.ones(len(was), dtype=bool)
     if fixed_start:
@@ -302,19 +307,23 @@ def _widen(was: np.ndarray, step: float, radius: float, *, fixed_start: bool, fi
     line = was.copy()
     limit = 1.0 / (radius * 1.03)
 
-    def off(p: np.ndarray) -> np.ndarray:
-        line[free] = p.reshape(-1, 2)
+    def turning() -> tuple[np.ndarray, np.ndarray]:
         d = np.diff(line, axis=0)
         length = np.maximum(np.hypot(*d.T), 1e-6)
         cross, dot = d[:-1, 0] * d[1:, 1] - d[:-1, 1] * d[1:, 0], (d[:-1] * d[1:]).sum(axis=1)
-        k = np.arctan2(cross, dot) / ((length[1:] + length[:-1]) / 2)
+        return np.arctan2(cross, dot) / ((length[1:] + length[:-1]) / 2), length
+
+    def off(p: np.ndarray) -> np.ndarray:
+        line[free] = p.reshape(-1, 2)
+        k, length = turning()
         return np.concatenate([0.1 * (line - was)[free].ravel(),        # stay near
                                60.0 * np.maximum(np.abs(k) - limit, 0),  # wide enough
                                3.0 * np.diff(k),                         # no jerk of the wheel
                                1.0 * np.diff(length)])                   # points evenly spaced
 
     line[free] = least_squares(off, was[free].ravel(), method="trf", max_nfev=100).x.reshape(-1, 2)
-    return line if distance_to_polyline(line, was).max() <= EASE_SHIFT_M else None
+    wide = np.abs(turning()[0]).max() <= 1.0 / (radius * 0.98)
+    return line + origin if wide and distance_to_polyline(line, was).max() <= EASE_SHIFT_M else None
 
 
 def normals(heading: np.ndarray) -> np.ndarray:
