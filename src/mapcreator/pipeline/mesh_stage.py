@@ -42,7 +42,7 @@ from mapcreator.core import parking as parking_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import signs as signs_core
 from mapcreator.core import street_lights as lights_core
-from mapcreator.core import crossing_roads, rail_and_paths
+from mapcreator.core import crossing_roads, rail_and_paths, stone_arches
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import water as water_core
@@ -51,6 +51,7 @@ from mapcreator.core.scene import LocalFrame, Material, Scene
 from mapcreator.job import Job, Signals
 from mapcreator.pipeline import profile_stage, race_track, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
+from mapcreator.providers import masonry_bridges
 from mapcreator.providers.base import OSM_LINES
 from mapcreator.regions import FINE_DEM_M, job_region
 
@@ -209,6 +210,15 @@ def built_roundabouts(work: WorkDir, job: Job) -> list[dict]:
     if not plan or not path.exists():
         return plan
     return work.read_json(STAGE, ROUNDABOUTS)["roundabouts"]
+
+
+def masonry(c, runs: list[dict], region) -> dict[int, dict]:
+    """Which of the route's own bridges are old masonry arch ones (`stone_arches.styles`): by the published list
+    (`providers.masonry_bridges`) or their OSM tags (`runs`, the route stage's runs.json)."""
+    rows = bridges_core.rows(c)
+    if not rows:
+        return {}
+    return stone_arches.styles(c, runs, rows, masonry_bridges.near(region.to_xy(), np.asarray(c["xy"], float)))
 
 
 def built_bridges(work: WorkDir) -> list[dict]:
@@ -786,7 +796,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Its piers keep off every road, railway and path crossing under it, drawn or not (`bridges.pier_keep_out`).
     deck_half = np.maximum(sec["half_left"], sec["half_right"]) + bridges_core.KERB_M + bridges_core.PARAPET_W
     bridge_plan = bridges_core.plan(c, mouths=planned_mouths, names=[r["tags"].get("name") for r in runs],
-                                    under=under, keep_out=bridges_core.pier_keep_out(c, crossed_under, deck_half))
+                                    under=under, keep_out=bridges_core.pier_keep_out(c, crossed_under, deck_half),
+                                    masonry=masonry(c, runs, region))
     decks = bridges_core.Decks(bridge_plan, c, sec, planned_mouths)
     decks = decks if decks else None  # nothing to build: no bridge, and no fill to batter
     # The route's own tunnels (`core.tunnels`): a covered box each, clear of the same mouths; one left an open cutting
@@ -1251,6 +1262,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             # The bridges over the route: their concrete and its darker underside (`core.crossing_roads`).
             **{name: Material(name, texture=crossing_roads.CONCRETE_TEXTURE, properties=props)
                for name, props in crossing_roads.KN5_PROPERTIES.items() if name in used},
+            # The old masonry bridges' stone (`core.stone_arches`).
+            **{name: Material(name, texture=texture, properties=props)
+               for name, (texture, props) in stone_arches.MATERIAL_TABLE.items() if name in used},
             # The terrain's materials: `terrain` alone, or with a vegetation map those of its ground classes, each
             # with its look's texture (the arid look's cut batters are red, `grass.ARID`).
             **{c.material: Material(c.material, texture=look.texture(c)) for c in grass.CLASSES if c.material in used},
@@ -1314,6 +1328,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     credits = list(gmap.attributions if gmap is not None else ())
     if any(r["drawn"] for r in lines_built.records):
         credits.append(OSM_LINES)  # footbridges, rail bridges and the lines under the route's bridges
+    published = [b["masonry"]["name"] for b in (decks.bridges if decks else ())
+                 if b.get("masonry", {}).get("by") == "published"]
+    if published:  # the old bridges' arch spans
+        credits.append(masonry_bridges.attribution(published))
     credits += fence_credits
     credits += speed_credits  # the speed zones, where the signs used one
     work.write_json(STAGE, "attributions.json", [asdict(a) for a in credits])
