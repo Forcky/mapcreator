@@ -114,3 +114,16 @@ def test_the_gravel_tiles():
     inside = np.abs(np.diff(a, axis=1)).mean()
     assert np.abs(a[:, 0] - a[:, -1]).mean() < 1.5 * inside
     assert np.abs(a[0] - a[-1]).mean() < 1.5 * np.abs(np.diff(a, axis=0)).mean()
+
+
+def test_the_venues_own_facts_say_where_they_come_from():
+    from pathlib import Path
+
+    import mapcreator
+
+    folder = Path(mapcreator.__file__).parent / "providers" / "venues" / "data"
+    baskerville = json.loads((folder / "w139014945.json").read_text(encoding="utf-8"))["gravel_traps"]
+    symmons = json.loads((folder / "w141008363.json").read_text(encoding="utf-8"))["sealed_run_off"]
+    assert all(f["source"] and f["licence"] and "estimated" in f for f in baskerville + symmons)
+    trap = shapely.Polygon(baskerville[0]["lonlat"])
+    assert trap.is_valid and shapely.box(147.29, -42.75, 147.31, -42.74).contains(trap)
