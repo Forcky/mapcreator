@@ -38,13 +38,13 @@ TRAP_REACH_M = 30.0  # from the route's centreline (estimate: Symmons Plains' fu
 TRAP_MIN_M2 = 50.0  # smaller is a bunker, a heap or a sliver left by the trimming
 VERGE_M = 1.0  # FIA Appendix O (2025), 7.6: verges are usually 1 m to 5 m wide
 BARRIER_GAP_M = 1.0
-LINK_HALF_M = 4.0  # half the width of a pit lane or link road with no `width` (estimate)
+LINK_HALF_M = 4.0  # half the width of a pit lane or link road that neither OSM nor the venue gives one (estimate)
 SEALED_REACH_M = 6.0  # how much further than a trap's nearest point its sealed run-off meets it (estimate)
 
 TOP_DROP_M, TOP_RAMP_M = 0.02, 0.5
 SINK_M, SINK_RAMP_M = 0.08, 3.0  # estimates, to be judged in game
 
-TRAP_TILE_M, SEALED_TILE_M = 8.0, 4.0  # metres to one repeat of the texture, laid flat
+TRAP_TILE_M = 8.0  # metres to one repeat of its texture
 SEALED_PROPERTIES = {"ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.06, "ksSpecularEXP": 28.0}  # the road's
 
 
@@ -109,7 +109,8 @@ def outlines(venue: race.Venue, ctx: race.Context) -> list[dict]:
     route = shapely.LineString(ctx.xy)
     traps = _sources(venue, route)
     walls = shapely.union_all(_lines(venue.barriers) + _lines(_listed(venue.facts.get("barriers"))))
-    lanes = [shapely.LineString(w["xy"]).buffer(_half_width(w["tags"]) + VERGE_M, cap_style="flat")
+    widths = {f["way"]: f["width_m"] for f in _listed(venue.facts.get("layouts")) if "width_m" in f}
+    lanes = [shapely.LineString(w["xy"]).buffer(_half_width(w, widths) + VERGE_M, cap_style="flat")
              for w in venue.ways if w["role"] in ("pit_lane", "link") and len(w["xy"]) >= 2]
 
     sealed = []
@@ -142,9 +143,11 @@ def _named(source: dict, kind: str, pieces: list[shapely.Polygon]) -> list[dict]
             for i, p in enumerate(pieces, 1)]
 
 
-def _half_width(tags: dict) -> float:
+def _half_width(way: dict, widths: dict[int, float]) -> float:
+    if way["id"] in widths:
+        return widths[way["id"]] / 2
     try:
-        return max(float(tags["width"]) / 2, 1.0)
+        return max(float(way["tags"]["width"]) / 2, 1.0)
     except (KeyError, ValueError):
         return LINK_HALF_M
 
@@ -171,7 +174,8 @@ def patches(venue: race.Venue, ctx: race.Context) -> list[race.Patch]:
         if o["kind"] == "gravel_trap":
             top = (TOP_DROP_M, TOP_RAMP_M)
             found.append(race.Patch(o["id"], p, sunk(ctx.ground, p, top), TRAP_KEY, TRAP_MATERIAL,
-                                    drive_height=sunk(ctx.ground, p, top, (SINK_M, SINK_RAMP_M))))
+                                    drive_height=sunk(ctx.ground, p, top, (SINK_M, SINK_RAMP_M)),
+                                    repeat_m=TRAP_TILE_M))
         else:
             found.append(race.Patch(o["id"], p, ctx.ground, SEALED_KEY, SEALED_MATERIAL))
     return found
@@ -211,11 +215,10 @@ def build(records: list[dict], ctx: race.Context) -> race.Built:
                        zones=shapely.union_all([shapely.Polygon(r["xy"], r["holes"]) for r in records]))
     kinds = {r["kind"] for r in records}
     if "gravel_trap" in kinds:
-        built.materials[TRAP_MATERIAL] = Material(TRAP_MATERIAL, TRAP_MATERIAL, uv_scale=TRAP_TILE_M)
+        built.materials[TRAP_MATERIAL] = Material(TRAP_MATERIAL, TRAP_MATERIAL)
         built.textures[TRAP_MATERIAL] = gravel_trap()
     if "sealed_run_off" in kinds:
-        built.materials[SEALED_MATERIAL] = Material(SEALED_MATERIAL, SEALED_MATERIAL, uv_scale=SEALED_TILE_M,
-                                                    properties=SEALED_PROPERTIES)
+        built.materials[SEALED_MATERIAL] = Material(SEALED_MATERIAL, SEALED_MATERIAL, properties=SEALED_PROPERTIES)
         built.textures[SEALED_MATERIAL] = asphalt()
     return built
 

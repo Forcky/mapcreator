@@ -16,15 +16,37 @@ What a purpose-built circuit has that a public road doesn't. The first section c
 - **Left out:** kerbs and footpaths, speed signs, guide posts, guard rails found from the ground's slope, street lights, side roads' mouths and their closures, driveways and paddock fences.
 - **Surfaces:** `KERB`, `SAND`, `RUNOFF` and `PITLANE` (`docs/ac-format.md`), each only where the track has some.
 
-Checked so far: Baskerville Raceway (1,979 m) and Symmons Plains Raceway (2,383 m) build from real data and pass validation. **Not yet driven in game.**
+Checked so far: Baskerville Raceway (1,979 m) and Symmons Plains Raceway (2,383 m) build from real data and pass validation. In game (CSP 0.2.11, 23 Dec 2026, before the parts below), 8 AI cars raced 4 laps of each: every lap was counted, none got stuck, and there's no jolt where the lap joins. The reverse layouts, a full grid and the parts below haven't been driven yet.
 
 ### Adding an item
 
-Add `core/race/<name>.py`, with its name in `race.ORDER`, and any of `patches`, `plan`, `build` and `layout`; the pipeline finds it. The package's notes say what each is given and returns. Records go to `04_mesh/race.json`. `patches` isn't called yet.
+Add `core/race/<name>.py`, with its name in `race.ORDER`, and any of `patches`, `plan`, `build` and `layout`; the pipeline finds it. The package's notes say what each is given and returns. Records go to `04_mesh/race.json`. Mark a record `estimated` where no source gives it: `ATTRIBUTION.txt` then says the track has estimates.
+
+What the pipeline does with each:
+
+- **`patches`** are cut into the ground first (`core/ground_patches.py`), so a pit lane or a gravel trap is part of the ground, not laid over it. The pieces share every corner with the ground round them, so there's no gap to fall through. The ground eases to a patch's height over 6 m, and the road and its edge never move. A `drive_height` gives a trap whose stones are seen at one height and driven on a little lower. The later of two patches has the ground they share. A patch's texture repeats every `repeat_m`.
+- **`Context.tarmac`** then includes the sealed patches (`RUNOFF`, `PITLANE`, `ROAD`), and **`Context.ground`** gives a patch's height. **`Context.road`** is always the road alone.
+- **`zones`** and patches keep the ordinary scenery off: a building over one by more than 1 m² is left out, and so are trees and power poles on them. The scenery stage waits for the mesh stage on a race track for this.
+- **`AC_PIT_*` dummies** from `layout` replace the boxes beside the road, and the grid is cut to match if there are fewer. On `PITLANE` ground, validation asks for a `pit_lane.ai` that passes within 15 m of every box.
+- **Colliders** named `1WALL_BARRIER_*` and `1WALL_MARSHAL_*` are checked to be unseen, clear of the road and 3 m from every spawn. A footbridge's `maxheight_m` is the clearance its deck is checked against.
 
 ### Adding a venue's facts
 
 Add `providers/venues/w<id>.py`, named for the circuit's OpenStreetMap way, with a `FACTS` dict. Use only sources whose licence allows it: never another person's game track, and never imagery under a NoDerivatives licence.
+
+## Layouts
+
+`core/race/layouts.py`. A race track can be driven more than one way: Symmons Plains' motorcycles take the bus stop, 122 m that replaces 100 m of the car circuit just after Turn 2. Each way is a layout of the one installed track, picked in the game.
+
+- **Which there are:** the route is the main loop. A raceway in OpenStreetMap with both ends on the loop (role `link`) makes one more layout, with the link driven instead of the piece between its ends; one link is swapped in at a time. A link that can't be driven in the loop's direction, or that would leave out the start line, makes none.
+- **Direction:** as the track is raced. The other way round is added only for a job that asks for both directions.
+- **Names, ids and a link's width** come from the venue's facts (`layouts`: `way`, `key`, `name`, `width_m`). An id is at most 11 characters, so that with `_rev` it stays within the 15 that validation allows.
+- **The line:** away from its link a layout's stations are the loop's own to the last bit, so its gates and grid stand where the loop's do. Within 25 m of the link it's smoothed from one onto the other. As mapped, Symmons Plains comes out at 2,383 m, and 2,403 m with the bus stop, whose tightest bend is 19 m in radius.
+- **The piece not used** (`pieces`): from where its tarmac parts from the layout's to where they meet again. Between there and the link's ends the two share their tarmac.
+- **Mouths** (`mouths`): the stretches of the loop's edge that lie on the link's tarmac, where its painted edge line has to stop.
+- **Cones (an estimate):** nothing we may read records what closes the unused piece, so a row of 0.7 m cones, 1.5 m apart, stands across each end of it. They have no collider and are in that layout's KN5 alone. **To confirm in game.**
+- **The link's road** is cut into the ground (`patches`) with its own surface, `LINK`: the road's values, but not valid track in a layout that doesn't drive it. So taking the bus stop in the car circuit counts as cutting. The piece of loop it replaces is `BYPASS`, which isn't valid track in the layout with the link, so driving straight on counts too. On a track with several links the bypassed pieces stay `ROAD`, and only the cones mark them.
+- **In the game** each layout has its own folder, KN5, AI line, map and lap (`race_track.drives`). "Both directions" adds each layout the other way round (`_rev`). A track with one layout keeps `forward` and `reverse`.
 
 ## Gravel traps
 
@@ -37,4 +59,4 @@ Add `providers/venues/w<id>.py`, named for the circuit's OpenStreetMap way, with
 - **Sealed run-off:** the `sealed_run_off` facts. `to_area` fills the ground between the road and an OSM trap, always as an estimate. Symmons Plains' hairpin has one, because no open source gives its shape.
 - **Height.** The FIM's circuit standard (2024) has gravel 25 cm deep and its top 1 to 2 cm below the track's edge. The drawn top is 2 cm below the ground around it. Wheels in Assetto Corsa never sink into a surface, so the car drives on an unseen one 8 cm lower, reached over 3 m (estimates). Both start level with the ground at the edge, so there's no step.
 - **Surfaces:** `SAND` for traps, off the track, and `RUNOFF` for sealed run-off, with the road's grip but off the track. `SAND`'s values are **estimates to tune in game**. The aim is about 0.5 g: UK tests of cars in rounded gravel measured 0.45 to 0.6 g, hardly depending on speed (cited in Arizona DOT report AZ280).
-- **Not done yet:** nothing here has been driven in game.
+- **Checked:** both circuits build from real data with their traps and pass validation. **Not yet driven in game.**

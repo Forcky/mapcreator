@@ -75,7 +75,7 @@ def test_a_trap_mapped_in_both_places_is_built_once():
 def test_the_surfaces_start_level_and_the_driven_one_sinks():
     ctx = context(slope=0.05)
     p, = run_off.patches(venue(areas=[area(1, box(100, 10, 150, 30))]), ctx)
-    assert (p.key, p.material) == ("SAND", "gravel_trap")
+    assert (p.key, p.material, p.repeat_m) == ("SAND", "gravel_trap", run_off.TRAP_TILE_M)
     e, n = np.array([125.0, 125.0, 125.0, 125.0]), np.array([10.0, 10.5, 13.0, 20.0])
     top, drive, ground = p.height(e, n), p.drive_height(e, n), ctx.ground(e, n)
     assert ground - top == pytest.approx([0, 0.02, 0.02, 0.02])
@@ -101,6 +101,14 @@ def test_a_sealed_run_off_fills_the_ground_to_its_trap():
     built = run_off.build(json.loads(json.dumps(records)), ctx)
     assert built.zones.area == pytest.approx(trap.outline.area + sealed.outline.area, abs=0.1)
     assert set(built.materials) == set(built.textures) == {"gravel_trap", "run_off"}
+
+
+def test_a_link_roads_width_comes_from_the_venue():
+    lane = {"id": 9, "tags": {}, "role": "link", "xy": [[0, 25], [400, 25]], "meets": []}
+    v = venue(areas=[area(1, box(100, 10, 150, 22))], ways=[lane],
+              facts={"layouts": [{"way": 9, "key": "b", "name": "B", "width_m": 10.0}]})
+    p, = run_off.patches(v, context())
+    assert p.outline.bounds[3] == pytest.approx(25 - 5 - run_off.VERGE_M)
 
 
 def test_a_trap_split_in_two_keeps_its_record():
