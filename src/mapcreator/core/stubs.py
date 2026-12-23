@@ -1165,9 +1165,14 @@ def _triangulate(boundary: np.ndarray, inner: np.ndarray) -> np.ndarray:
     tri = tri[shapely.contains_xy(poly, cen[:, 0], cen[:, 1])]
     if ok(tri):
         return tri
-    index = {(float(x), float(y)): i for i, (x, y) in enumerate(boundary.tolist())}
+    near = boundary - boundary.mean(axis=0)  # the same for GEOS
+    index = {(float(x), float(y)): i for i, (x, y) in enumerate(near.tolist())}
     out = []
-    for g in shapely.get_parts(shapely.constrained_delaunay_triangles(poly)):
+    try:
+        parts = shapely.get_parts(shapely.constrained_delaunay_triangles(shapely.Polygon(near)))
+    except shapely.errors.GEOSException as e:  # an outline that crosses itself
+        raise ValueError("throat could not be triangulated") from e
+    for g in parts:
         corners = np.asarray(g.exterior.coords)[:3]
         out.append([index[(float(x), float(y))] for x, y in corners.tolist()])
     tri = np.array(out, dtype=np.int64)
@@ -1549,7 +1554,10 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
         hts = np.concatenate([ring_h, inner_h])
         fold, fold_h = _fold_points(ring, pts, hts, tri, lead)  # so few triangles cross a fold of its texture
         if len(fold):
-            more = _triangulate(ring, np.vstack([inner, fold]) if len(inner) else fold)
+            try:
+                more = _triangulate(ring, np.vstack([inner, fold]) if len(inner) else fold)
+            except ValueError:
+                more = tri
             if len(more) and more.max() >= len(pts):  # not the fallback without inner points
                 tri, pts, hts = more, np.vstack([pts, fold]), np.concatenate([hts, fold_h])
         roads.setdefault((lead.material, lead.window), []).append(
@@ -1594,6 +1602,10 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
                 merged += 1
                 continue
         (leg,) = group
+        try:
+            _triangulate(leg.ring, leg.inner)
+        except ValueError:  # not drawn, so the checks leave it out (`settle`): a side road never fails a build
+            continue
         drawn(leg)
         throat(leg, leg.ring, leg.ring_h, leg.inner, leg.inner_h)
         for name in ("upstream", "downstream"):

@@ -47,6 +47,7 @@ ARC_STEP_M = 1.0
 # Easing (`ease_tight`): a stretch tighter than EASE_RADIUS_M, a little over what validation refuses
 # (validate.MIN_RADIUS_M), is redrawn with room for EASE_REACH_M either side, moving no more than EASE_SHIFT_M.
 EASE_RADIUS_M = 6.0
+EASE_LEAST_M = 5.4  # what a stretch is widened to where EASE_RADIUS_M would move it too far
 EASE_REACH_M = 25.0
 EASE_SHIFT_M = 2.0  # about how far a road drawn from imagery can be out
 # How closely the final spline follows the eased line. Its allowance is the whole route's too, and it goes where the
@@ -269,8 +270,9 @@ def ease_tight(xy: np.ndarray, curvature: np.ndarray, step: float = 1.0, *,
 
     The spline spends its allowance over the whole route, so a curve the map draws at 8 m can come out at 4 m, mostly
     at the route's very ends or where a corner has another bend right beside it. Each such stretch is redrawn as the
-    nearest line that is wide enough. Where that would move the road more than EASE_SHIFT_M, the bend really is that
-    tight: it's left alone, for validation to judge. `closed`: a circuit, whose join keeps its place."""
+    nearest line that is wide enough, or nearly (EASE_LEAST_M). Where even that would move the road more than
+    EASE_SHIFT_M, the bend really is that tight: it's left alone, for validation to judge. `closed`: a circuit, whose
+    join keeps its place."""
     at = np.flatnonzero(np.abs(curvature) > 1.0 / EASE_RADIUS_M)
     if not len(at):
         return None
@@ -278,14 +280,16 @@ def ease_tight(xy: np.ndarray, curvature: np.ndarray, step: float = 1.0, *,
     reach = int(np.ceil(EASE_REACH_M / step))
     for group in np.split(at, np.flatnonzero(np.diff(at) > 2 * reach) + 1):
         lo, hi = max(int(group[0]) - reach, 0), min(int(group[-1]) + reach + 1, len(xy))
-        line = _widen(out[lo:hi], step, fixed_start=closed or lo > 0, fixed_end=closed or hi < len(xy))
-        if line is not None:
-            out[lo:hi], changed = line, True
+        for radius in (EASE_RADIUS_M, EASE_LEAST_M):
+            line = _widen(out[lo:hi], step, radius, fixed_start=closed or lo > 0, fixed_end=closed or hi < len(xy))
+            if line is not None:
+                out[lo:hi], changed = line, True
+                break
     return out if changed else None
 
 
-def _widen(was: np.ndarray, step: float, *, fixed_start: bool, fixed_end: bool) -> np.ndarray | None:
-    """The line nearest `was` (points `step` apart) that turns no harder than EASE_RADIUS_M, and changes its turning
+def _widen(was: np.ndarray, step: float, radius: float, *, fixed_start: bool, fixed_end: bool) -> np.ndarray | None:
+    """The line nearest `was` (points `step` apart) that turns no harder than `radius`, and changes its turning
     gradually; None if it would lie more than EASE_SHIFT_M off. A fixed end keeps its place and direction."""
     keep = 3  # points held at a fixed end: its place, direction and curvature
     free = np.ones(len(was), dtype=bool)
@@ -296,7 +300,7 @@ def _widen(was: np.ndarray, step: float, *, fixed_start: bool, fixed_end: bool) 
     if free.sum() < 2 * keep:
         return None
     line = was.copy()
-    limit = 1.0 / (EASE_RADIUS_M * 1.03)
+    limit = 1.0 / (radius * 1.03)
 
     def off(p: np.ndarray) -> np.ndarray:
         line[free] = p.reshape(-1, 2)

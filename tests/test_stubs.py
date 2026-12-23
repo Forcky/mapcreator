@@ -687,6 +687,32 @@ def test_a_cluster_that_won_t_make_one_patch_is_drawn_as_its_lead_and_the_checks
     assert stubs.faults(plan[:1], ground, [], c, sec, FRAME) == {}
 
 
+def test_a_stub_whose_throat_can_t_be_triangulated_is_left_out_not_the_build(monkeypatch):
+    # Dec 2026, in Sydney: GEOS found no convex corner on one side road's outline, and the build crashed.
+    c, sec, plan, rb, _ = built([junction(300.0, 90.0, jid=0), junction(600.0, 90.0, jid=1)], dem_h=GROUND - 0.4)
+    real, bad = stubs._triangulate, []
+
+    def refuse(boundary, inner):
+        if boundary[:, 0].mean() < boundary_split:
+            bad.append(1)
+            raise ValueError("throat could not be triangulated")
+        return real(boundary, inner)
+
+    boundary_split = float(c["xy"][450, 0])
+    monkeypatch.setattr(stubs, "_triangulate", refuse)
+    b = stubs.build(plan, rb, c["s"], FRAME, flat(GROUND - 0.4), skirt=True, main_xy=c["xy"])
+    ground = (mesh.ribbon_meshes(rb, c["s"], FRAME, cut=b.cut, edge_break=b.edge_break) + b.meshes
+              + mesh.terrain_meshes(rb, 150.0, flat(GROUND - 0.4), FRAME, extra=b.footprint))
+    found = stubs.faults(plan, ground, [], c, sec, FRAME)
+    assert bad and list(found) == [0] and "not_drawn" in found[0]
+
+
+def test_an_outline_that_crosses_itself_is_refused_by_name():
+    bow = np.array([[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 10.0]]) + [340000.0, 6250000.0]
+    with pytest.raises(ValueError, match="triangulated"):
+        stubs._triangulate(bow, np.zeros((0, 2)))
+
+
 def test_side_caps_keep_each_skirt_nearer_its_own_centreline():
     xy = np.column_stack([np.arange(10.0), np.zeros(10)])
     nrm = np.tile([0.0, 1.0], (10, 1))

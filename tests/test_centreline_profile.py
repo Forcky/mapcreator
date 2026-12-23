@@ -265,6 +265,15 @@ def test_an_eased_bend_stays_eased_on_a_long_route():
     assert _tightest(cl.smooth(np.vstack([xy, road]), ease=True)) > 5.8
 
 
+def test_a_sharp_corner_is_eased_as_far_as_it_can_be():
+    # The Northern Highway, Dec 2026: a 134 degree corner at one node. 6 m would move it over 2 m; 5.4 m doesn't.
+    xy = _polyline([0, 0, 1365, -6945, 529, -2874, 874, -4754, 1280, -3585, 241, -1337, 1768, -9842, 85, -475, 322, -1872,
+                    506, -2758, -127, -1622, -215, -394, -162, 521, -446, 2284, -1830, 9696, -1091, 5775])
+    plain, eased = cl.smooth(xy), cl.smooth(xy, ease=True)
+    assert _tightest(plain) < 3.0 and 5.2 < _tightest(eased) < 6.0
+    assert cl.distance_to_polyline(eased.xy, plain.xy).max() < cl.EASE_SHIFT_M + 0.1
+
+
 def test_a_bend_that_really_is_too_tight_stays_for_validation_to_judge():
     # A 2.5 m hairpin: widening it to a drivable one would move the road further than the map can be wrong.
     arc = [[2.5 * np.sin(a), 2.5 * np.cos(a)] for a in np.radians(np.arange(0, 181, 30))]
