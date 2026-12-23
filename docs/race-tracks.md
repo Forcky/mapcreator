@@ -18,7 +18,7 @@ What a purpose-built circuit has that a public road doesn't. The first section c
 
 Checked so far: Baskerville Raceway (1,979 m) and Symmons Plains Raceway (2,383 m) build from real data and pass validation. In game (CSP 0.2.11, 23 Dec 2026), 8 AI cars raced 4 laps of each: every lap was counted, none got stuck, and there's no jolt where the lap joins. 26 cars have raced at Symmons Plains. Baskerville's reverse layout has been raced; Symmons Plains' two haven't.
 
-**Banking.** Public roads get at most 7% camber. A race track gets what the elevation data shows, up to 18% (`section.RACE_SUPERELEVATION`): the 2 m LiDAR reads up to 15% in Baskerville's corners and 17% at Symmons Plains' hairpin, always leaning into the bend.
+**Banking.** Public roads get at most 7% camber. A race track gets what the elevation data shows, up to 18% (`section.RACE_SUPERELEVATION`): the 2 m LiDAR reads up to 15% in Baskerville's corners and 17% at Symmons Plains' hairpin, always leaning into the bend. Driven on 24 Dec 2026: 8 AI cars finished 2 laps of each track without a crash or a spin, and there was no jolt where the banking starts or ends.
 
 **Verges** climb to a bank beside the road, by at most 25% (the most FIA's Appendix O gives for run-off), and fall away from the road everywhere else (`verge_climb` in `core/mesh.py`). A country road's verge always falls, which leaves a bank beside it as a step.
 
@@ -196,7 +196,7 @@ A strip on the way out stops 5 m short of the next one on its side. None is put 
   | 29 km/h | 0.15 g, 26 m | 0.22 g, 17 m |
 
   The slowing grows with speed, where real gravel's hardly does, so no one value gives 0.5 g at every speed. **0.15 is used:** right from high speed, and 0.10 was weak from lower ones. Full throttle in first gear still drives out (29 km/h after 10 s). At both tracks no grass shows through, and wheels look neither on top of the gravel nor sunk in it.
-- **Not yet tried in game:** the hairpin's run-off as it is now (the first two versions were wrong), and what AI cars do after going into a trap.
+- **The hairpin's run-off** was driven on 24 Dec 2026. At about 50 km/h cars stay on the ground all the way through. At 84 to 89 km/h they lift briefly: 6 cm at the gravel's edge, and 27 cm at the crest before the rail. The tyres and the rail held at every speed tried. **Not yet tried in game:** what AI cars do after going into a trap.
 
 ## Barriers (`core/race/barriers.py`)
 
