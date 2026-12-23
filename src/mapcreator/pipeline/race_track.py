@@ -132,7 +132,7 @@ def write_venue(way: int, tracks: dict, route: osm_graph.Route, region, settings
     for r in beside:
         xy = _metres(r["lonlat"], to_xy)
         if line.distance(shapely.LineString(xy)) <= REACH_M:
-            kind = "buildings" if "building" in r["tags"] else "barriers" if "barrier" in r["tags"] else "areas"
+            kind = "buildings" if {"building", "building:part"} & r["tags"].keys() else "barriers" if "barrier" in r["tags"] else "areas"
             near[kind].append({"id": r["id"], "tags": r["tags"], "xy": xy.tolist()})
     name = (facts.get("name") or {}).get("value") or next(
         (w["tags"].get("name") for w in route.ways if w["id"] == way and w["tags"].get("name")), None)
