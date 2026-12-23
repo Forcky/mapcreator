@@ -18,7 +18,6 @@ dist/
 # Data and build outputs (large, derived, or licence-bound)
 data/
 !tests/data/
-!src/mapcreator/providers/venues/data/
 out/
 cache/
 *.tif

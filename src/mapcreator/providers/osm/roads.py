@@ -70,10 +70,10 @@ def service_ways_for_bbox(bbox: tuple[float, float, float, float], settings: Set
 
 def tracks_for_bbox(bbox: tuple[float, float, float, float], settings: Settings, *,
                     fetch: Callable[[str, Settings], dict] | None = None) -> tuple[dict, bool]:
-    """Overpass-style JSON for the tracks (`highway=track`) and public service roads (`overpass.public_service`)
-    crossing `bbox` (west, south, east, north, WGS84), from the same source as `for_bbox`: the ways a route may be found
-    on besides the roads (`overpass.route_way`); and whether the tracks carry the tags a route on them needs
-    (`index.TRACK_TAGS`).
+    """Overpass-style JSON for the tracks (`highway=track`), public service roads (`overpass.public_service`) and
+    raceways (`highway=raceway`; none from an index built before they were kept) crossing `bbox` (west, south, east,
+    north, WGS84), from the same source as `for_bbox`: the ways a route may be found on besides the roads
+    (`overpass.route_way`); and whether the tracks carry the tags a route on them needs (`index.TRACK_TAGS`).
 
     From Overpass, they're the service query's, narrowed to what the index keeps (`index.as_indexed`), so a
     build routes on the same tracks from either source: True. A layout 4 index keeps its tracks without their grades:
@@ -84,11 +84,22 @@ def tracks_for_bbox(bbox: tuple[float, float, float, float], settings: Settings,
         return index.tracks(settings.osm_index, bbox)
     west, south, east, north = bbox
     data = index.as_indexed((fetch or overpass.fetch)(overpass.service_query_for_bbox(south, west, north, east),
-                                                      settings), ("service",))
+                                                      settings), ("service", "raceway"))
     ways = [e for e in data["elements"] if e["type"] == "way" and overpass.route_way(e["tags"])]
     used = {n for w in ways for n in w["nodes"]}
     nodes = [e for e in data["elements"] if e["type"] == "node" and e["id"] in used]
     return {**data, "elements": nodes + ways}, True
+
+
+def venue_for_bbox(bbox: tuple[float, float, float, float], settings: Settings, *,
+                   fetch: Callable[[str, Settings], dict] | None = None) -> list[dict]:
+    """What stands beside a raceway in `bbox` (west, south, east, north, WGS84), from the same source as `for_bbox`:
+    its barriers, sand and gravel, and its buildings, each `{"id", "tags", "lonlat"}` (`index.venue`). An index built
+    before they were kept raises `index.IndexUnavailable` (one of `INDEX_ERRORS`)."""
+    if settings.osm_index:
+        return index.venue(settings.osm_index, bbox)
+    west, south, east, north = bbox
+    return index.as_venue((fetch or overpass.fetch)(overpass.venue_query_for_bbox(south, west, north, east), settings))
 
 
 def road_nodes_for_bbox(bbox: tuple[float, float, float, float], settings: Settings, *,
