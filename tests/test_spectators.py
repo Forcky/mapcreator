@@ -158,6 +158,21 @@ def test_a_group_hidden_by_trees_or_a_bank_is_not_placed():
     assert groups_on(r, ground=ridge) == []
 
 
+def test_they_keep_out_of_bushes_and_are_seen_over_low_ones():
+    r = road(np.zeros(2400))
+    x = np.arange(0, 2400, 0.8)
+
+    def hedge(height):  # along the left side, 6 m past the edge
+        b = np.column_stack([x, np.full(len(x), 9.0), np.full(len(x), 1.2), np.full(len(x), height)])
+        return groups_on(r, spectators.Surroundings(mouths=[(1100, 1110)], bushes=b))
+
+    low, tall = hedge(0.8), hedge(2.0)
+    assert any(g.side == "L" for g in low)
+    assert tall and all(g.side == "R" for g in tall)
+    people = np.vstack([g.people for g in low])
+    assert (np.abs(people[:, 1] - 9.0) >= 1.2 + spectators.BUSH_CLEAR_M - 0.02).all()
+
+
 def test_they_keep_clear_of_what_is_built_and_of_the_boards_sight_lines():
     r = road(np.zeros(2400))
     house = shapely.box(0, 5, 2400, 40)

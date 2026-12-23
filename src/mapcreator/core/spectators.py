@@ -64,6 +64,8 @@ BELOW_M = 0.5
 SURFACE_CLEAR_M = 4.5  # from any other drivable surface: a side road's stub, a crossing road
 MOUTH_CLEAR_M = 15.0
 TRUNK_CLEAR_M = 1.0
+BUSH_CLEAR_M = 0.3  # from a bush's spread (`core.shrubs`)
+BUSH_HIDES_M = 1.2  # a bush this tall hides who's behind it; a lower one doesn't
 STANDING_CLEAR_M = 1.5  # from anything else built
 SIGHT_CLEAR_M = 1.5
 SLOPE_MAX = 0.35
@@ -132,6 +134,7 @@ class Surroundings:
     sight: Sequence[shapely.Geometry] = ()  # lines to keep open
     trunks: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
     tree_height: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    bushes: np.ndarray = field(default_factory=lambda: np.zeros((0, 4)))  # each one's place, spread and height
 
 
 # =====================================================================================================================
@@ -247,8 +250,11 @@ class _Clear:
         self.zone = run_off([r for r, _, _ in roads])
         self.tree = cKDTree(np.column_stack([first.e, first.n]))
         self.trunks = cKDTree(near.trunks) if len(near.trunks) else None
+        tall = near.bushes[near.bushes[:, 3] >= BUSH_HIDES_M]
+        bushes, tall = (list(shapely.buffer(shapely.points(b[:, :2]), b[:, 2])) for b in (near.bushes, tall))
+        self.tall = shapely.STRtree(tall) if tall else None
         self.shapes = [(shapely.STRtree(g), gap) for g, gap in (
-            (near.standing, STANDING_CLEAR_M), (near.drivable, SURFACE_CLEAR_M), (near.water, WATER_CLEAR_M),
+            (near.standing, STANDING_CLEAR_M), (near.drivable, SURFACE_CLEAR_M), (near.water, WATER_CLEAR_M), (bushes, BUSH_CLEAR_M),
             ([g for g in near.sight if g is not None], SIGHT_CLEAR_M)) if len(g)]
 
     def edge(self, xy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -271,9 +277,10 @@ class _Clear:
         return ok
 
 
-def _views(roads, at: float, xy: np.ndarray, near: Surroundings, trunks: cKDTree | None, height=None) -> int:
+def _views(roads, at: float, xy: np.ndarray, near: Surroundings, trunks: cKDTree | None, height=None,
+           tall: shapely.STRtree | None = None) -> int:
     """From how many of a driver's places before it (`VIEW_BACK_M`, each layout) a group at `xy`, `at` along the first
-    layout, is seen past the trees and over the ground in front of it. With two layouts, the better of the two counts."""
+    layout, is seen past the trees and bushes (`tall`) and over the ground in front of it. With two layouts, the better of the two counts."""
     best = 0
     own = float(height(*xy)) + CHEST_M if height is not None else 0.0
     for road, _, _ in roads:
@@ -290,6 +297,8 @@ def _views(roads, at: float, xy: np.ndarray, near: Surroundings, trunks: cKDTree
                 h = np.asarray(height(q[:, 0], q[:, 1]), float)
                 if (h > own + t * (z + EYE_M - own)).any():  # False where there's no ground known
                     continue
+            if tall is not None and len(tall.query(shapely.LineString([eye, xy]), predicate="intersects")):
+                continue
             if trunks is None:
                 seen += 1
                 continue
@@ -376,7 +385,7 @@ def _best(kind: str, spots: list, roads, near: Surroundings, clear: _Clear, heig
     order = sorted(np.flatnonzero(ok), key=lambda i: (rise[i] < BANK_M, offset[i], spots[i][0], spots[i][1]))
     partly = []
     for i in order:  # one seen from everywhere is taken at once, so few places need looking at
-        seen = _views(roads, spots[i][0], xy[i], near, clear.trunks, height)
+        seen = _views(roads, spots[i][0], xy[i], near, clear.trunks, height, clear.tall)
         if seen == len(VIEW_BACK_M):
             got = _group(kind, spots[i], seen, roads, clear, height)
             if got is not None:
