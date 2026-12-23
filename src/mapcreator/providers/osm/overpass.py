@@ -45,7 +45,7 @@ SERVICE_FILTER = f'way["highway"~"^({SERVICE}|{RACEWAY})$"]'
 VENUE_BARRIERS = "wall|fence|guard_rail|jersey_barrier|tyres|retaining_wall|block"
 VENUE_NATURAL = "sand|shingle|gravel"
 VENUE_FILTERS = (f'way["barrier"~"^({VENUE_BARRIERS})$"]', f'way["natural"~"^({VENUE_NATURAL})$"]',
-                 'way["building"]')
+                 'way["building"]', 'way["building:part"]')
 
 
 def public_service(tags: dict) -> bool:
