@@ -15,10 +15,12 @@ from collections.abc import Sequence
 import httpx
 import numpy as np
 import shapely
+from scipy.ndimage import uniform_filter1d
 
 from mapcreator.config import Settings
-from mapcreator.core import centreline, ground_patches, package, race, stub_closures
+from mapcreator.core import centreline, ground_patches, mesh, package, race, stub_closures
 from mapcreator.core.centreline import cumulative
+from mapcreator.core.circuit import Wrap, is_closed
 from mapcreator.core.layout import GATE_FROM_END_M, Layout, RaceGrid, RoadModel
 from mapcreator.core.scene import Z_SIGN
 from mapcreator.pipeline.workdir import WorkDir
@@ -38,6 +40,8 @@ MEETS_M = 0.5  # a node this near the route's line is on it
 # What a race track's things stand on: the ground of any road, and the patches cut into it, a gravel trap's by its top.
 # Not the ripple strips, which are laid on it.
 GROUND_PREFIXES = (*stub_closures.GROUND_PREFIXES, *(f"1{k}" for k in package.RACE_SURFACES if k != "KERB"), "PATCH_")
+VERGE_RISE = 0.25  # a verge climbs this steeply at most to a bank beside it (the most FIA's Appendix O lets run-off)
+VERGE_EASE_M = 10.0  # along the road, so that the verge's edge runs smoothly
 LINE_REACH_M = 15.0  # a start line whose middle is further from the route than this is another circuit's
 
 
@@ -213,6 +217,23 @@ GROUND_REACH_M = 170.0  # spectator fences stand up to about 160 m from the trac
 GROUND_EVERY_M = 50.0
 
 
+def verges(c, sec, ground) -> dict:
+    """The verges as `mesh.build_ribbon` takes them: a race track's climb to a bank beside the road, where a country
+    road's fall from it all the same and leave the bank as a step that a car running wide drives into."""
+    left = np.column_stack([-np.sin(c["heading"]), np.cos(c["heading"])])
+    step = float(np.median(np.diff(c["s"])))
+    wrap = Wrap(np.asarray(c["s"], dtype=float), is_closed(c["xy"]))
+    out = {}
+    for key, sign, half, slope in (("verge_l", 1, sec["half_left"], sec["slope_left"]),
+                                   ("verge_r", -1, sec["half_right"], sec["slope_right"])):
+        at = c["xy"] + sign * left * (half + mesh.VERGE_M)[:, None]
+        rise = np.nan_to_num(np.asarray(ground(*at.T), dtype=float) - (c["z"] - slope * half), nan=-np.inf)
+        rise = np.clip(rise, -mesh.VERGE_M * mesh.VERGE_FALL, mesh.VERGE_M * VERGE_RISE)
+        rise = wrap.back(uniform_filter1d(wrap.out(rise), max(round(VERGE_EASE_M / step), 1), mode="nearest"))
+        out[key] = (np.full(len(rise), mesh.VERGE_M), rise)
+    return out
+
+
 def unpainted(place: race.Venue, c, sec, frame) -> dict[str, np.ndarray] | None:
     """The stations whose edge line isn't painted, per side: the venue's own gaps (`edge_gaps`), and where another
     layout's link opens off the road."""
@@ -254,7 +275,6 @@ def tarmac(xy: np.ndarray, heading: np.ndarray, half_left: np.ndarray, half_righ
 
 def context(place: race.Venue, c, sec, frame, meshes: list) -> race.Context:
     """The road and ground as built, for the items (`core.race.Context`)."""
-    from mapcreator.core.circuit import is_closed
     from mapcreator.core.stub_closures import TopSurface
 
     s, xy = np.asarray(c["s"], dtype=float), np.asarray(c["xy"], dtype=float)

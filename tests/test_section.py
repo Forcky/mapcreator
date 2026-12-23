@@ -77,3 +77,12 @@ def test_a_wide_road_still_becomes_one_plane_in_a_banked_bend():
     left, right = sec.half_slopes(np.array([0.06]), sec.CROWN, keep=sec.crown_kept(6.4))
     assert (left[0], right[0]) == pytest.approx((-0.06, 0.06))
     assert float(sec.camber_limit(6.4)) == pytest.approx(sec.MAX_SUPERELEVATION)
+
+
+def test_a_race_track_may_bank_as_steeply_as_the_ground_shows():
+    e = np.array([0.15, -0.15, 0.3])
+    limit = sec.camber_limit(np.full(3, 10.0), sec.RACE_SUPERELEVATION)
+    left, right = sec.half_slopes(np.clip(e, -limit, limit), most=sec.RACE_SUPERELEVATION)
+    assert left == pytest.approx([-0.15, 0.15, -0.18]) and right == pytest.approx([0.15, -0.15, 0.18])
+    assert sec.half_slopes(e)[1] == pytest.approx([0.07, -0.07, 0.07]), "any other road's stays as it was"
+    assert float(sec.camber_limit(4.0, sec.RACE_SUPERELEVATION)) == pytest.approx(sec.NARROW_CAMBER)
