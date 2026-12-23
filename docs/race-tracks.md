@@ -72,3 +72,32 @@ Add `providers/venues/w<id>.py`, named for the circuit's OpenStreetMap way, with
 - **Cones (an estimate):** nothing we may read records what closes the unused piece, so a row of 0.7 m cones, 1.5 m apart, stands across each end of it. They have no collider and are in that layout's KN5 alone. In game, a car drives through them without slowing.
 - **The link's road** is cut into the ground (`patches`). It leaves and joins the loop at the loop's own height and slopes, going level across over the next 16 m, and takes no notice of the dip of the verge there: in game, a car went light where the bus stop's first version climbed out of it onto the loop. It has its own surface, `LINK`: the road's values, but not valid track in a layout that doesn't drive it. So taking the bus stop in the car circuit counts as cutting. The piece of loop it replaces is `BYPASS`, which isn't valid track in the layout with the link, so driving straight on counts too. On a track with several links, taking the wrong one isn't caught in a layout that drives any of them, and the bypassed pieces stay `ROAD`: only the cones mark them.
 - **In the game** each layout has its own folder, KN5, AI line, map and lap (`race_track.drives`). "Both directions" adds each layout the other way round (`_rev`). A track with one layout keeps `forward` and `reverse`.
+
+## Ripple strips
+
+`core/race/ripple_strips.py`: the painted concrete kerbs along the edges of a corner.
+
+**Where they are.** From the venue's facts (`ripple_strips`) where they've been traced. Otherwise from a rule, with each record marked `estimated`:
+
+| | Inside of the corner | Outside, on the way out |
+|---|---|---|
+| Length | 22 m about the tightest place; 65% of a corner turning 150° or more | 70 m, from 15 m past the tightest place |
+| Width | 1.0 m | 1.1 m |
+| Painted blocks | 2.5 m | 0.95 m |
+| Rise at the back | 50 mm | 25 mm |
+| Ends | rise over 2 m | rise over 8 m |
+| Colours | red and white | red and white |
+
+A strip on the way out stops 5 m short of the next one on its side. None is put on the way in. A strip is cut where a pit lane or link road meets the road, and one placed by the rule also stops where a barrier mapped in OpenStreetMap stands within 0.5 m of its back.
+
+**What that rests on.**
+
+- Baskerville Raceway's 13 strips were traced from theLIST's AerialPhoto2024 (CC BY 3.0 AU, © State of Tasmania). They're sky blue and white, 0.8-1.2 m wide as far as the photo shows. Along the road's centreline, inside strips are 14-34 m long, and 82 m at one long corner; those on the way out are 61-86 m. The rule's lengths, positions, widths and blocks come from these, so they're one track's habits, not a standard.
+- The FIA's circuit drawing format (2024) names the kerb types: 50 or 100 mm up at the back for the inside, 25 or 50 mm down at the back for exits. A photo can't show height, so **every height here is an estimate**. Exit strips rise instead of sinking, because the verge lies under them.
+- Red and white is the usual pair, not a finding about any one track.
+
+**How they drive.** `1KERB_###` is drawn and driven as one mesh with the `KERB` surface, so AC gives its kerb sound and vibration. It starts level at the road's edge, tucked 5 mm under it, and its back, bare concrete, slopes down to the verge at 1 in 5. No face is a step: a street kerb's 150 mm rise at 1 in 4 threw cars, and an inside strip here rises at 1 in 20. At Symmons Plains' hairpin the ground itself falls away within 2 m of the inside edge, and the back there is up to 1 in 1.8. The painted blocks aren't ridges in the mesh. The AI line stays inside the road's edge, so AI cars don't aim for the strips.
+
+**In game** (23 Dec 2026, one car at Baskerville). Crossing an inside strip gave -0.18 to +0.25 g at 60 km/h, inside the plain road's own range, and -0.45 to +0.41 g at 100 km/h, with no wheel off the ground. The wheels on it read `KERB` and none counted as off the track. **Still open:** coming back from the grass over a strip's back is a hard knock (0.58 g at 60 km/h, 1.5 g at about 72 km/h). The back has no step in the mesh, so part of it may be `GRASS`'s own 3 cm ripple (`SIN_HEIGHT`) ending where the strip starts. That isn't tested.
+
+**Tracing another track.** The photo needs pixels of about 30 cm or finer. At Baskerville, colour alternating along the edge found all 13 strips in both the 2024 photo (about 11 cm) and the 2022 one (about 22 cm). It also gave false runs (5 and 2), and its threshold was set on the same track, so check each run by eye.
