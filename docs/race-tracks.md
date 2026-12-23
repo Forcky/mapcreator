@@ -175,6 +175,12 @@ A strip on the way out stops 5 m short of the next one on its side. None is put 
 
 **Tracing another track.** The photo needs pixels of about 30 cm or finer. At Baskerville, colour alternating along the edge found all 13 strips in both the 2024 photo (about 11 cm) and the 2022 one (about 22 cm). It also gave false runs (5 and 2), and its threshold was set on the same track, so check each run by eye.
 
+## Lips (`core/race/lips.py`)
+
+A lip is the steep edge up to the grass on the inside of a corner, which stops cars cutting it. There's no rule for one: only a venue's `inside_lips` facts make it, each with a place on the corner (`at`) and how far it runs before and after there. Symmons Plains' hairpin has one.
+
+The seal turns up 0.18 m over 0.4 m beside the road's edge. The grass behind it climbs another 0.25 m over 1.6 m, then eases down to the ground. These are estimates: 2 m elevation data can't show an edge this narrow. The seal is run-off, which isn't valid track, and the bank is grass.
+
 ## Gravel traps
 
 `core/race/run_off.py`: gravel traps and sealed run-off.
