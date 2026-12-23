@@ -457,6 +457,25 @@ def bluebush(piece: Piece, rng: np.random.Generator) -> Image.Image:
     return im
 
 
+def speargrass(piece: Piece, rng: np.random.Generator) -> Image.Image:
+    """Tall annual savanna grass (Sorghum, Heteropogon), cured: straight thin culms close together, a few bent over, with
+    narrow drooping seed heads, and little leaf at the foot. All synced: the ground's straw colours it."""
+    im, d, box = _canvas(piece)
+    w, h = box
+    _leaves(d, rng, box, int(rng.integers(12, 19)), spread=0.12, length=(0.15, 0.4), lean=0.35, curl=(0.2, 0.9),
+            width=(2.6, 4.0))
+    for i in range(int(rng.integers(16, 25))):
+        x = w / 2 + np.clip(rng.normal(0, 0.16 * w), -0.4 * w, 0.4 * w)
+        a, c = rng.normal(0, 0.1 if i % 5 else 0.35), rng.normal(0, 0.18)
+        pts = _fitted(np.array([x, h - 1.0]), h * rng.uniform(0.6, 0.97), a, c, box, 8 * SUPERSAMPLE)
+        _blade(d, pts, 1.7 * SUPERSAMPLE, _shade(rng.uniform(0.3, 1.0), rng), taper=0.3)
+        for _ in range(int(rng.integers(3, 7))):  # the seed head: fine awned spikelets hanging off the top
+            p = pts[int(len(pts) * rng.uniform(0.82, 1.0)) - 1]
+            br = _stem(p, h * rng.uniform(0.03, 0.06), a + rng.normal(0, 0.6), rng.normal(0, 0.5), steps=4)
+            _blade(d, br, 1.5 * SUPERSAMPLE, lambda t: _green(TIP_G * 0.95), taper=0.3)
+    return im
+
+
 # The atlas's layout. The groups and configurations that use these pieces are in `core.grass`.
 BASE = tuple(Piece(f"base_{i}", i + 1, 0) for i in range(COLUMNS))
 POA, POA_2 = Piece("poa", 1, 1, 2, 1), Piece("poa_2", 3, 1, 2, 1)
@@ -483,10 +502,14 @@ PIECES = BASE + (POA, POA_2, THEMEDA, RANK, BRACKEN, BUTTONGRASS, BUTTONGRASS_2,
 #   spare cell. The rushes and bracken (no group uses them there) are left out, their cells spare.
 # - Tasmania's heath (`core.grass.TASMANIA_HEATH`): the temperate look's heath shrubs in buttongrass's cells; the rest
 #   Tasmania's.
+# - Tropical savanna: the arid look's spinifex in buttongrass's cells, tall annual grass in the browned bracken's cells
+#   and the spare ones below. The green bracken's cells are spare.
 HEATH, HEATH_2 = Piece("heath", 1, 2, 2, 1), Piece("heath_2", 3, 2, 2, 1)
 HEATH_FLOWERING = Piece("heath_flowering", 5, 2, 1, 2, colours=MIXED)
 SPINIFEX, SPINIFEX_2 = Piece("spinifex", 1, 2, 2, 1), Piece("spinifex_2", 3, 2, 2, 1)
 SPINIFEX_SEEDING = Piece("spinifex_seeding", 5, 2, 1, 2, colours=MIXED)
+# The tropical savanna's own: tall annual grass, in the browned bracken's cells and the bluebush's.
+SPEARGRASS, SPEARGRASS_2 = Piece("speargrass", 7, 2, 1, 2), Piece("speargrass_2", 8, 2, 1, 2)
 SALTBUSH, SALTBUSH_2 = Piece("saltbush", 1, 3, 2, 1), Piece("saltbush_2", 3, 3, 2, 1)
 BLUEBUSH = Piece("bluebush", 7, 3)
 # The temperate look's first saltbush mound: the sedge holds the arid one's cells there.
@@ -494,7 +517,7 @@ SALTBUSH_TEMPERATE = Piece("saltbush_temperate", 7, 1, 2, 1)
 DRAW |= {HEATH.name: heath_shrub, HEATH_2.name: heath_shrub, HEATH_FLOWERING.name: heath_flowering,
          SPINIFEX.name: spinifex, SPINIFEX_2.name: spinifex, SPINIFEX_SEEDING.name: spinifex_seeding,
          SALTBUSH.name: saltbush, SALTBUSH_2.name: saltbush, BLUEBUSH.name: bluebush,
-         SALTBUSH_TEMPERATE.name: saltbush}
+         SALTBUSH_TEMPERATE.name: saltbush, SPEARGRASS.name: speargrass, SPEARGRASS_2.name: speargrass}
 
 
 @dataclass(frozen=True)
@@ -524,6 +547,9 @@ LAYOUTS = {
                              (HEATH, HEATH_2, HEATH_FLOWERING), 101),
     "arid": Layout("arid", tuple(p for p in PIECES if p not in _BUTTONGRASS + (RUSHES, SEDGE, BRACKEN, BRACKEN_BROWN)),
                    (SPINIFEX, SPINIFEX_2, SPINIFEX_SEEDING, SALTBUSH, SALTBUSH_2, BLUEBUSH), 202),
+    # The savanna's spinifex is the arid look's, drawn first from the same generator so it's the same hummocks.
+    "savanna": Layout("savanna", tuple(p for p in PIECES if p not in _BUTTONGRASS + (BRACKEN, BRACKEN_BROWN)),
+                      (SPINIFEX, SPINIFEX_2, SPINIFEX_SEEDING, SPEARGRASS, SPEARGRASS_2), 202),
 }
 
 
