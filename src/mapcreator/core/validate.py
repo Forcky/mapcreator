@@ -50,7 +50,8 @@ SCENERY_COLLIDERS = (("tree", TRUNK_MESH), ("power", POWER_COLLIDER),  # invisib
                      ("parking sign post", "1WALL_PARKING_"),  # and the parking signs' (`core.parking`)
                      ("bus stop post and shelter", "1WALL_BUSSTOP_"),  # and the bus stops' (`core.bus_stops`)
                      ("street light column", "1WALL_STREETLIGHT_"),  # and the street lights' (`core.street_lights`)
-                     ("gate post", "1WALL_GATE_"))  # and the gates' and cattle grids' posts (`core.gates`)
+                     ("gate post", "1WALL_GATE_"),  # and the gates' and cattle grids' posts (`core.gates`)
+                     ("barrier", "1WALL_BARRIER_"), ("marshal hut", "1WALL_MARSHAL_"))  # a race track's (`core.race`)
 # Structures over the route, visual only (`core.rail_and_paths`): their decks clear the road under them by this.
 OVERHEAD_DECKS = ("FOOTBRIDGE_", "RAILBRIDGE_")
 OVERHEAD_CLEARANCE_M = 4.6
@@ -686,15 +687,37 @@ def lap_checks(rep: Report, label: str, line: ai_line.AiLine, dummies: dict) -> 
 PIT_OFF_ROAD_M = 1.0
 
 
-def pit_checks(rep: Report, label: str, dummies: dict, road: RoadSurface, line: ai_line.AiLine) -> None:
+def _in_pit_lane(data: dict, dummies: dict) -> bool:
+    """Whether every pit box stands on a race track's pit lane (1PITLANE meshes)."""
+    tris = [nd["vertices"]["pos"].astype(float)[nd["indices"].reshape(-1, 3)] for nd in data["nodes"]
+            if nd["class"] == 2 and nd["name"].startswith("1PITLANE")]
+    if not tris:
+        return False
+    at = np.array([d["matrix"][3, [0, 2]] for n, d in dummies.items() if n.startswith("AC_PIT_")])
+    return bool(np.isfinite(_Cover(np.concatenate(tris)).top(at)).all())
+
+
+PIT_LINE_REACH_M = 15.0  # a pit lane's box is at most this from the AI's line through the lane
+
+
+def pit_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine, *, in_lane: bool = False,
+               lane_line: ai_line.AiLine | None = None) -> None:
     """A circuit's pit boxes stand off the road, where the game can leave a stuck car (`core.pit_boxes`): a warning
-    where they don't, since a road with no room beside it keeps them on the grid."""
+    where they don't, since a road with no room beside it keeps them on the grid. `in_lane`: they stand in a race track's
+    pit lane, which has its own AI line (`lane_line`): that has to pass them, and the racing line's bends don't matter."""
     pits = np.array([d["matrix"][3, :3] for n, d in dummies.items() if n.startswith("AC_PIT_")])
+    if in_lane:
+        rep.check(lane_line is not None, f"{label}: the pit lane has an AI line of its own")
+        if lane_line is not None:
+            far = float(cKDTree(lane_line.pos[:, [0, 2]]).query(pits[:, [0, 2]])[0].max())
+            rep.check(far <= PIT_LINE_REACH_M,
+                      f"{label}: the pit lane's AI line passes each pit box ({far:.1f} m at the most)")
     i, left = pit_boxes.beside(line, pits[:, [0, 2]])
     clear = float(np.where(left > 0, left - line.extra[i, 5], -left - line.extra[i, 6]).min())  # past the road's edge
     if clear >= PIT_OFF_ROAD_M:
-        rep.check(bool((np.sign(pit_boxes.bends(line)[i]) == np.sign(left)).all()),
-                  f"{label}: the AI line bends towards each pit box beside it, so the AI leaves it in practice")
+        if not in_lane:
+            rep.check(bool((np.sign(pit_boxes.bends(line)[i]) == np.sign(left)).all()),
+                      f"{label}: the AI line bends towards each pit box beside it, so the AI leaves it in practice")
         rep.passed.append(f"{label}: {len(pits)} pit boxes off the road ({clear:.1f} m clear at the least)")
     else:
         rep.warnings.append(f"{label}: pit boxes on the road, where the game leaves stuck cars in the way of the next "
@@ -769,7 +792,9 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
     circuit = is_circuit(dummies)
     if circuit:
         lap_checks(rep, label, line, dummies)
-        pit_checks(rep, label, dummies, road, line)
+        lane_path = ai_path.with_name("pit_lane.ai")
+        pit_checks(rep, label, dummies, line, in_lane=_in_pit_lane(data, dummies),
+                   lane_line=ai_line.read(lane_path) if lane_path.exists() else None)
     _middle, middle_radius = road_middle(line)
     if road_radius is None:
         bend_checks(rep, label, line, allow_tight_bends=allow_tight_bends, radius=middle_radius)
