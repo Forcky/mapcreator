@@ -120,7 +120,7 @@ def test_nothing_on_a_strip_is_a_step():
         assert (h[:, 0] < g[:, 0]).all() and (h[:, 3] < g[:, 3]).all()  # both rims are under what's beside them
         assert (h[:, 2] > g[:, 2]).all()  # its top is clear of the verge
         assert (h[:, 2] - h[:, 1]).max() == pytest.approx(r["rise_m"], abs=1e-3)
-        for a, b, steepest in ((1, 2, 0.051), (2, 3, 0.35)):
+        for a, b, steepest in ((1, 2, 0.051), (2, 3, 0.22)):
             run = np.hypot(*(rows[:, b, [0, 2]] - rows[:, a, [0, 2]]).T)
             assert (np.abs(rows[:, b, 1] - rows[:, a, 1]) / run).max() < steepest
         # Along it, the back rises from the ends no faster than 1 in 40 over the hill's own 2%.
@@ -135,6 +135,7 @@ def test_its_blocks_are_whole_and_painted():
     assert built.meshes[0].uvs[:, 0].max() * 2 == pytest.approx(40 / rs.SHAPES["inside"]["block_m"], abs=1)
     assert set(built.materials) == set(built.textures) == {"ripple_blue_white"}
     px = np.asarray(built.textures["ripple_blue_white"], dtype=float)
+    px = px[:180]  # the painted top
     assert px[:, :120, 2].mean() - px[:, :120, 0].mean() > 60 and abs(px[:, 136:, 2].mean() - px[:, 136:, 0].mean()) < 20
     assert built.zones.area == pytest.approx(40 * 1.6, rel=0.25)
 
@@ -144,3 +145,17 @@ def test_a_track_with_no_corners_has_none():
     ctx.corners = []
     built = rs.build(rs.plan(venue(), ctx), ctx)
     assert not built.meshes and built.zones is None
+
+
+def test_baskervilles_strips_are_all_there():
+    from pyproj import Transformer
+
+    from mapcreator.providers import venues
+
+    facts = venues.load(139014945, Transformer.from_crs(4326, 28355, always_xy=True))
+    strips = facts["ripple_strips"]
+    assert [s["place"] for s in strips].count("inside") == 7 and len(strips) == 13
+    for s in strips:
+        assert s["licence"] == "CC BY 3.0 AU" and set(s["colours"]) <= set(rs.COLOURS)
+        assert 9 < shapely.LineString(s["xy"]).length < 95
+    assert venues.attributions({"ripple_strips": strips})

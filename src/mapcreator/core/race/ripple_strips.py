@@ -51,6 +51,10 @@ TUCK_M, TUCK_SINK_M = 0.03, 0.005  # the front reaches this far in under the roa
 
 COLOURS = {"white": (222, 220, 212), "red": (172, 44, 38), "blue": (104, 158, 204)}
 DEFAULT_COLOURS = ("red", "white")
+PAINTED = 0.75  # this much of the texture is the painted top; the rest, the back slope, is bare concrete
+CONCRETE = (140, 134, 126)
+# As a town road's concrete kerb's (`track_stage.MATERIAL_PROPS`): paint on concrete, a little sheen.
+PAINT = {"ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.04, "ksSpecularEXP": 20.0}
 
 
 def plan(venue: Venue, ctx: Context) -> list[dict]:
@@ -163,9 +167,11 @@ def _strip(r: dict, name: str, ctx: Context):
         g = np.asarray(ctx.ground(e + out[:, 0] * off, n + out[:, 1] * off), dtype=float)
         return np.where(np.isfinite(g), g, h)
 
-    # The back slope runs out further where the ground is further down.
-    back = np.clip(BACK_RUN * (top - ground(width + BACK_MIN_M)), BACK_MIN_M, None)
-    foot = np.maximum(np.minimum(width + back, BACK_REACH_M), width + BACK_MIN_M)
+    # The back slope runs out until it's as gentle as BACK_RUN over the ground there, which is falling too.
+    back = np.full(len(d), BACK_MIN_M)
+    for _ in range(6):
+        back = np.clip(BACK_RUN * (top + SINK_M - ground(width + back)), BACK_MIN_M, BACK_REACH_M - width)
+    foot = width + back
     offs = np.column_stack([np.full(len(d), -TUCK_M), np.zeros(len(d)), width, foot])
     hs = np.column_stack([h - TUCK_SINK_M, h, top, np.minimum(ground(foot), top) - SINK_M])
     es, ns = e[:, None] + out[:, :1] * offs, n[:, None] + out[:, 1:] * offs
@@ -173,7 +179,7 @@ def _strip(r: dict, name: str, ctx: Context):
     pair = 2 * r["block_m"]
     pairs = max(1.0, round(2 * along[-1] / pair) / 2)  # whole blocks from end to end
     u = np.repeat(along / along[-1] * pairs, 4)
-    v = np.clip(offs / foot[:, None], 0.0, 1.0).ravel()
+    v = np.tile([0.0, 0.0, PAINTED, 1.0], len(d))
     mesh = _mesh(name, _look(r), ctx.frame.to_ac(es, ns, hs).reshape(-1, 3), _grid_triangles(len(d), 4),
                  np.column_stack([u, v]))
     ring = np.concatenate([np.column_stack([es[:, 1], ns[:, 1]]), np.column_stack([es[:, 3], ns[:, 3]])[::-1]])
@@ -185,12 +191,13 @@ def _look(r: dict) -> str:
 
 
 def texture(colours: list[str], size: int = 256, seed: int = 131) -> Image.Image:
-    """Two painted blocks side by side, worn and dusty: one pair of the strip's colours."""
+    """Two painted blocks side by side, worn and dusty: one pair of the strip's colours, above the bare back."""
     a = np.zeros((size, size, 3))
     a[:, :size // 2], a[:, size // 2:] = COLOURS[colours[0]], COLOURS[colours[1]]
     grain = tileable_noise(size, 0.4, seed)[..., None]
     worn = np.clip((tileable_noise(size, 1.2, seed + 1)[..., None] - 0.6) * 2.0, 0.0, 0.5)
-    a = a * (0.88 + 0.16 * grain) * (1 - worn) + np.array([140.0, 134.0, 126.0]) * worn
+    a[round(PAINTED * size):] = CONCRETE
+    a = a * (0.88 + 0.16 * grain) * (1 - worn) + np.array(CONCRETE) * worn
     return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
 
 
@@ -203,7 +210,7 @@ def build(records: list[dict], ctx: Context) -> Built:
         zones.append(zone)
         look = _look(r)
         if look not in built.materials:
-            built.materials[look] = Material(look, texture=look)
+            built.materials[look] = Material(look, texture=look, properties=PAINT)
             built.textures[look] = texture(r["colours"])
     built.zones = shapely.union_all(zones) if zones else None
     return built
