@@ -25,6 +25,7 @@ Drawn 15 mm over the road, with no surface of its own. The road's edge lines are
 - **Start line:** one plain white line across the road, 0.3 m wide, at each layout's timing gate.
 - **Grid:** a box for each of `car_grid`'s spots: a line 2.7 m wide across the front with short returns and a tick in the middle, as at Baskerville. No numbers: none can be seen there. `motorcycle_grid`, where the venue has one, adds the small brackets.
 - **Pit entry and exit:** dashes 2 m long and 1 m apart wherever `edge_gaps` stops the edge line.
+- **Pit lane:** the two speed limit lines, across all of the lane where the game's pit surface starts and stops, and the lines along it: the venue's `pit_lines`, else one between the fast lane and the working lane. All 0.1 m wide. Baskerville's are the two in the middle of the lane, 0.9 m apart, and the edge on the garages' side; its limit lines are by rule, as none can be seen in the photo.
 - **Brake boards:** white with a black number, 0.6 m square on a post, drawn only, so a car passes through. From `brake_boards`; else, as an estimate, 150, 100 and 50 m before each corner tighter than 80 m radius that follows at least 250 m without a corner, on the outside. We found no published standard for where they stand or their size.
 - **Direction:** the boxes and boards are only in the layout driven the way the track is raced, from the `start_line` fact (its ends are the driver's left, then right) or the way's `oneway`. The other layout has the start line and the dashes.
 
@@ -59,6 +60,32 @@ What the pipeline does with each:
 
 Add `providers/venues/w<id>.py`, named for the circuit's OpenStreetMap way, with a `FACTS` dict. Use only sources whose licence allows it: never another person's game track, and never imagery under a NoDerivatives licence.
 
+## Pit lane
+
+`core/race/pit_lane.py`. The lane is cut into the ground as patches. Its painted lines are drawn with the rest of the paint (above).
+
+- **Where it is:** the venue's `pit_lane` ways, in the facts' order where they give one, else OpenStreetMap's. Beside a mapped `pit_wall` the drive line keeps close to the wall, where Motorsport Australia's circuit race regulations put the fast lane. Nothing is built where the ways don't run from the track back to the track.
+- **Working lane:** paved areas OpenStreetMap maps as part of the pit lane (Symmons Plains' concrete apron), or the ground between the facts' `pit_wall` and `pit_lane_outer_edge` (Baskerville, measured from theLIST's AerialPhoto2024). With neither, enough to make the whole lane 12 m wide (an estimate).
+- **Speed limit:** the ground between the two limit lines is `PITLANE`, and the entry and exit are `ROAD`. The lines stand 10 m past the working lane's ends (an estimate), or at the facts' `pit_limits`. The boards say 40 km/h, Motorsport Australia's limit; the game's own limiter works at 80 km/h.
+- **Pit boxes:** one `AC_PIT_<k>` per parked car, at least 7 m apart, up to 26, the first 12 m before the working lane ends so that a car can pull out, none where the lane bends tighter than 60 m. Symmons Plains takes 26 and Baskerville 14. Neither track's own boxes are known.
+- **AI line:** `ai/pit_lane.ai` follows the racing line to 25 m before the entry, then the drive line at 40 km/h, and is back on the racing line 70 m past the exit.
+- **Wall:** a slab 1 m high along `pit_wall`. Its real height isn't known.
+- **Direction:** the real one only. A reversed layout gets no pit boxes or AI line from here.
+- **Seen in game** (December 2026):
+  - Symmons Plains, a race with 26 cars low on fuel: all came in on the same lap, stopped 3 to 11 cm from the middle of their own box, stood 5 to 25 s and raced on. None hit the wall or the garages, or used the lane as a short cut.
+  - One car driven in and out at both tracks: no bump at the entry or the exit, and the pit status starts and ends within 5 m of the limit lines.
+  - When nearly all leave at once, cars pass through each other in the lane and part of the way down the exit road. The game seems to switch car collisions off there.
+  - At Baskerville no AI car left its box in 3 minutes of practice. Nor did any at one of the game's own tracks in the same test, so it isn't this track.
+  - **Not seen yet:** the 12 m to pull out from the first box, and limit lines right across the lane.
+
+## Pit buildings
+
+`core/race/pit_buildings.py`.
+
+- **Which:** buildings the facts' `pit_buildings` name as `garages` or `tower`, or whose name in OpenStreetMap says so, within 60 m of the pit lane.
+- **Garages:** a roller door every 6 m or so on the walls facing the lane (an estimate: no source gives the number of garages at Symmons Plains). Each door goes down to its own ground, as a long row stands on a slope.
+- **Tower:** glazed all round its top storey. Two storeys where no source says (Baskerville's is such an estimate).
+
 ## Layouts
 
 `core/race/layouts.py`. A race track can be driven more than one way: Symmons Plains' motorcycles take the bus stop, 122 m that replaces 100 m of the car circuit just after Turn 2. Each way is a layout of the one installed track, picked in the game.
@@ -73,6 +100,46 @@ Add `providers/venues/w<id>.py`, named for the circuit's OpenStreetMap way, with
 - **The link's road** is cut into the ground (`patches`). It leaves and joins the loop at the loop's own height and slopes, going level across over the next 16 m, and takes no notice of the dip of the verge there: in game, a car went light where the bus stop's first version climbed out of it onto the loop. It has its own surface, `LINK`: the road's values, but not valid track in a layout that doesn't drive it. So taking the bus stop in the car circuit counts as cutting. The piece of loop it replaces is `BYPASS`, which isn't valid track in the layout with the link, so driving straight on counts too. On a track with several links, taking the wrong one isn't caught in a layout that drives any of them, and the bypassed pieces stay `ROAD`: only the cones mark them.
 - **In the game** each layout has its own folder, KN5, AI line, map and lap (`race_track.drives`). "Both directions" adds each layout the other way round (`_rev`). A track with one layout keeps `forward` and `reverse`.
 - **On the map page:** a circuit's preview that's a race track names it and lists its layouts (`race_track.layouts_on`, the build's own rule), and the page then picks "The way it's raced only" in place of "Both directions", so the other way round is only built when somebody asks for it. A choice the person has made stays. A job sent straight to the API without `layouts` still gets both. Only the build's own router knows raceways, so with GraphHopper this needs the raceway index (`docs/deploy.md`).
+
+## Footbridges
+
+`core/race/footbridges.py` draws a footbridge over a race track: a level steel deck with framed sides, stairs from a landing at each end, posts, and a board on each side. (A public road's footbridge is `core/rail_and_paths.py`'s: concrete, with ramps.)
+
+- **Where:** OpenStreetMap's bridge ways (`highway=footway`, `path` and so on, `bridge=yes`) crossing over the route. Where the way bends by more than 40° the deck ends, and the legs beyond are its stairs. Baskerville's is way 1030896559 (24 m, its stairs not mapped) and Symmons Plains' is 347401144 (stairs, a 30 m deck and stairs).
+- **Height:** no published height was found for either, and the bare-earth elevation data doesn't show a deck. The underside clears the highest tarmac under it, pit lane included, by the venue's own figure, else a signed one, else **4.6 m (estimate)**. The FIA's Appendix O asks for at least 4.5 m under structures over a track, and the validator holds every deck to 4.6 m.
+- **Ends:** landings and posts stand 1.5 m or more off any tarmac and 1 m behind a barrier. An end mapped short of that is carried on by up to 6 m, or the bridge is left out with its reason. Posts stand between the ends only where the deck is over 35 m, and never on tarmac.
+- **Stairs (estimates):** 175 mm risers, 280 mm treads and a landing every 18 risers, within the National Construction Code's range for public stairs. They follow the venue's facts, else the mapped leg, else the mapped path, else straight on, and turn if that would meet tarmac or a barrier. Stairs whose place is mapped or measured stay there as long as they're 0.5 m off the tarmac.
+- **Boards** carry this project's name, never a real sponsor's.
+- **In game:** the deck, sides, stairs and boards are visual only (`FOOTBRIDGE_<n>_DECK`, `_STEEL`, `_BOARD`). The posts (`1WALL_PIER_FB<n>`) and the feet of the stairs (`1WALL_ABUT_FB<n>`) are solid.
+
+A venue's facts may hold `footbridges`, one entry per bridge: `way` (OSM id), and any of `clearance_m`, `width_m`, `colour` (`galvanised`, `dark` or `pale`), `board` (false for none) and `stairs` (`end`, "start" or "end" of the way, and a line `lonlat` from the deck to the foot).
+
+## Flag marshal posts (`core/race/marshal_posts.py`)
+
+A small white hut at each flag marshal post, with its number on the side approaching cars see and two fire extinguishers. The huts are solid (`1WALL_MARSHAL_k`). There are no marshals or flags yet.
+
+Where they stand comes from the first of these that knows:
+
+1. **The venue's facts** (`marshal_posts`): real places are kept, moved only off the tarmac or by up to 1.5 m out of a barrier as drawn. A fact with `on_road` gives just the corner a post belongs to, so its place is an estimate.
+2. **OpenStreetMap's buildings** named "Marshal Point 5.2", "Flag Point" and the like.
+3. **A rule**, always an estimate: one inside each corner, then more until none is over 500 m from the next and each sees the next.
+
+| Rule | Value | From |
+| --- | --- | --- |
+| Spacing | 500 m at most, each in sight of the next | FIA Appendix H (2024), 2.4.2 |
+| Behind the first barrier | the hut stands past it | Motorsport Australia 8.25 (2025), 3.1 |
+| Sign | 400 x 300 mm, black on white, facing the approach | Motorsport Australia 8.25, 3.3 |
+| Number | 0.0 at the start line, 2.0 at turn 2, 2.5 half way to turn 3 | Motorsport Australia 8.25, 3.3 |
+| Which side, and 35 m before the corner's tightest place | inside | ours, fitted to Baskerville's huts on theLIST's 2024 aerial photo. Mount Panorama's posts in OpenStreetMap mostly stand outside |
+| The hut's height, openings and extinguishers | | guesses; its 2.4 m square plan is from the same photo |
+
+The two standards were read as summaries, so check their wording before quoting them.
+
+An estimated post also keeps off the pit lane, service roads and buildings OpenStreetMap has, whether or not they're built.
+
+Seen in game at both tracks (23 Dec 2026): the numbers read the right way round, no hut stands on the road or has anything through it, and Baskerville's post 5 stopped a car at 39 km/h. Whether a number can be read in headlights isn't known. Baskerville's seven huts stand where they were measured, but for three that move 0.7 to 1.5 m out of the tyre walls where those are built too. All are clear of the road, and each sees the next over the ground. Symmons Plains' seven are estimates: from 3 to 4 is 614 m and from 4 to 5 is 689 m, over the FIA's 500 m, and 3 doesn't see 4. They're left so because the club that races there numbers only seven points.
+
+`plan`'s records say where each post's place came from (`from`), whether it is `estimated`, how far it is to the next and whether it sees it.
 
 ## Ripple strips
 
@@ -125,3 +192,21 @@ A strip on the way out stops 5 m short of the next one on its side. None is put 
 
   The slowing grows with speed, where real gravel's hardly does, so no one value gives 0.5 g at every speed. **0.15 is used:** right from high speed, and 0.10 was weak from lower ones. Full throttle in first gear still drives out (29 km/h after 10 s). At both tracks no grass shows through, and wheels look neither on top of the gravel nor sunk in it.
 - **Not yet tried in game:** the hairpin's run-off as it is now, and what AI cars do after going into a trap.
+
+## Barriers (`core/race/barriers.py`)
+
+Guard rail, concrete walls, tyre walls, debris fences and spectator fences.
+
+- **Where they come from**, in order:
+  1. The venue's facts: `barriers` (id, `line`, `kind`, `rows`, `backing`), `barrier_kinds` (what an OSM wall is made of, by way id) and `debris_fences` (lines along a barrier that carries one).
+  2. OpenStreetMap's `barrier` ways: `wall`, `guard_rail`, `jersey_barrier`, `fence`. A wall nobody describes is drawn as guard rail and marked `estimated`.
+  3. A rule, wherever neither has a barrier within 60 m of the tarmac on that side. `barriers_complete` in the facts turns it off.
+- **The rule is an estimate:** rail 8 m beyond the tarmac on straights, 25 m outside corners, or about 3 m behind a run-off area (the path the FIM's 2024 circuit standard asks for). Nothing inside corners. Tyres three rows deep stand in front of the rail where cars leaving the road would meet it at 45 degrees or more, taken as the median over 25 m of barrier.
+- **Why 45 degrees:** FIA Safety Bulletin 41 asks for tyres above 20, but at Baskerville the bare outside rails are mostly met at about 28 degrees and the tyre walls at 52 to 77. It's fitted to that one circuit.
+- **Baskerville Raceway:** 22 lines traced by eye from theLIST's AerialPhoto2024 (CC BY 3.0 AU). Positions and rows are read off the photo; heights aren't visible and are the model's.
+- **Symmons Plains Raceway:** positions from OpenStreetMap. What each wall is made of comes from news reports matched to the mapped walls, so all of it is `estimated`, as is the length of the debris fence at Turn 2. Nothing is mapped outside the hairpin, so the rule fills that in.
+- **Sizes:** rail 1.05 m (three 0.31 m beams, 4 cm gaps), concrete 1.0 m (estimated), tyres five high at 1.05 m, debris fence 3.5 m (FIA standard 3502-2018), spectator fence 1.8 m (estimated).
+- **Openings:** a barrier is cut wherever tarmac passes, a pit lane or another layout included. A line mapped up to 3 m over the tarmac's edge is moved off it instead. One that an earlier item builds itself (its record names it as `barrier`) is left to that item.
+- **Collision:** one unseen wall round each barrier, `1WALL_BARRIER_*`, smooth along its face and as high as what's drawn. Tyres are as hard as concrete, because soft walls need CSP's extended track physics, which stops the original game from loading the track.
+- **Cost:** Baskerville's barriers come to about 95,000 drawn vertices in 30 meshes, most of them tyres; Symmons Plains' to 100,000 in 77. Each stack of tyres is one ten-sided drum.
+- **In game** (December 2026): a car slides along rail (met at 93 km/h and 25 degrees, 15% of its speed lost in the first 0.1 s) and along concrete (97 km/h and 12 degrees, 9%), and tyres stop one head-on at 55 km/h on its wheels, with a bounce back. Wire mesh reads as a fine haze from the road. Whole tracks ran at a median of about 120 frames a second; the barriers' own share wasn't measured. Tyres are very dark on their shaded side.
