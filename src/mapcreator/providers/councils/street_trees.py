@@ -1,4 +1,4 @@
-"""The City of Hobart's street trees (the kerbs and footpaths research's phase 2, Q12), read from the kerb lines' mirror.
+"""Councils' street trees, the City of Hobart's first (the kerbs and footpaths research's phase 2, Q12), read from the kerb lines' mirror.
 
 **What the layer holds.** `TreesWithAssetID` (ArcGIS Online, CC BY 4.0, the item's `licenseInfo`): layer 0 of
 `services1.arcgis.com/NHqdsnvwfSTg42I8/arcgis/rest/services/TreesWithAssetID/FeatureServer`, points in EPSG:28355
@@ -27,6 +27,16 @@ zone 55, the Australia region's CRS there), from the portal's WGS84 taken as GDA
 Melbourne publishes no kerb lines: its kerbs are the rule's, and its trees apply where they are
 (`core.street_trees.covered_near`).
 
+**The City of Sydney's trees.** "Trees" (`data.cityofsydney.nsw.gov.au`; layer 0
+of `services1.arcgis.com/cNVyNtjGVZybOQWZ/arcgis/rest/services/Trees/FeatureServer`; CC BY 4.0, the item's `licenseInfo`,
+its credit line "City of Sydney", read 22 Dec 2026; Data.NSW's copy of the record gives no licence): 49,600 points in
+EPSG:7856 (GDA2020), each a `TreeType` of Street Tree (35,411, all mirrored) or Park Tree, with `SpeciesName`,
+`TreeHeight` and `TreeCanopyNS` (the crown's width, north to south), whole metres mostly. So a Sydney tree has its own
+height; one over SYDNEY_TALLEST_M is a slip of the pen (114 and 812 m) and its family's height is drawn instead. Its
+points are moved to EPSG:28356 (GDA94, 1.5 m away), the Australia region's CRS there. The city publishes no kerb lines,
+so its trees apply as Melbourne's do. Its palms (about 700 street trees) have no family of their own yet and are drawn as
+STREET, as an unknown species is.
+
 **Brisbane.** Brisbane City Council publishes no per-tree inventory (its portal, searched 14 Dec 2026: only the street
 tree landscape character precincts, a table of recommended species per precinct, the City Plan's significant landscape
 tree overlay and one arboretum's 1,181 trees). Planting trees by rule from the precincts would be trees from rules, not
@@ -38,8 +48,8 @@ CRS never meets another source's points.
 
 The mirror's tables (TREES_FORMAT_VERSION, in `meta` as `trees_format_version`): `trees` (id, source, asset: the
 council's id, x and y in the source's CRS (`AREAS`), species, height_m and crown_m, NULL where the layer has none) and
-an R*Tree `trees_rtree` on their points; a row in `sources` per source (`hobart_trees`, `melbourne_trees`) with its
-url, licence and dates. A mirror written before Melbourne's trees were added reads as none there.
+an R*Tree `trees_rtree` on their points; a row in `sources` per source (`hobart_trees`, `melbourne_trees`,
+`sydney_trees`) with its url, licence and dates. A mirror written before a source was added reads as none there.
 """
 
 from __future__ import annotations
@@ -59,6 +69,7 @@ TREES_FORMAT_VERSION = 1
 EPSG = 28355
 HOBART_TREES = "hobart_trees"
 MELBOURNE_TREES = "melbourne_trees"
+SYDNEY_TREES = "sydney_trees"
 ATTRIBUTIONS = {
     HOBART_TREES: Attribution(
         dataset='"TreesWithAssetID" (road trees) from the City of Hobart',
@@ -72,12 +83,19 @@ ATTRIBUTIONS = {
         licence="CC BY 4.0",
         licence_url="https://creativecommons.org/licenses/by/4.0/",
     ),
+    SYDNEY_TREES: Attribution(
+        dataset='"Trees" (street trees) from the City of Sydney',
+        holder="© City of Sydney",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
+    ),
 }
 # Each source's extent, (EPSG, box) in that CRS: Hobart's is its kerb lines' area (`kerb_lines.AREAS`), Melbourne's
-# the portal's bbox (14 Dec 2026) and 200 m more.
+# the portal's bbox (14 Dec 2026) and Sydney's its street trees' (22 Dec 2026), each and 200 m more.
 AREAS = {
     HOBART_TREES: (28355, (517800.0, 5245600.0, 529700.0, 5256500.0)),
     MELBOURNE_TREES: (28355, (314800.0, 5808400.0, 323500.0, 5817400.0)),
+    SYDNEY_TREES: (28356, (331000.0, 6244600.0, 336800.0, 6252900.0)),
 }
 # Sources whose trees stand beside the council's own kerb lines (`kerb_lines` source); the others' kerbs are the rule's.
 OWN_KERBS = {HOBART_TREES: "hobart"}
@@ -86,6 +104,11 @@ MELBOURNE_PORTAL = ("https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/
 MELBOURNE_EXPORT = f"{MELBOURNE_PORTAL}/exports/geojson"
 MELBOURNE_FIELDS = ("com_id", "scientific_name", "genus", "located_in")
 MELBOURNE_STREET = "Street"
+SYDNEY_LAYER = "https://services1.arcgis.com/cNVyNtjGVZybOQWZ/arcgis/rest/services/Trees/FeatureServer/0"
+SYDNEY_EPSG = 7856  # the layer's own: GDA2020 / MGA zone 56
+SYDNEY_STREET = "Street Tree"
+SYDNEY_PAGE = 2000  # its maxRecordCount
+SYDNEY_TALLEST_M = 40.0  # a street tree listed taller is a slip (22 Dec 2026: 32 m, then 70, 114 and 812 m)
 HOBART_TREES_LAYER = "https://services1.arcgis.com/NHqdsnvwfSTg42I8/arcgis/rest/services/TreesWithAssetID/FeatureServer/0"
 ROAD_TREE = "roatree"
 PAGE = 1000  # the layer's maxRecordCount
@@ -283,6 +306,52 @@ def melbourne_trees(bbox: tuple[float, float, float, float] | None = None, user_
     return melbourne_rows_from_geojson(got), modified
 
 
+def sydney_trees(bbox: tuple[float, float, float, float] | None = None, user_agent: str = "mapcreator mirror"):
+    """The City of Sydney's street trees, all of them or those in `bbox` (MGA56, GDA94): (rows, modified), each row
+    (asset, x, y, species, height, crown), and the layer's last edit (ISO date) or None. Its FeatureServer's query, paged
+    by SYDNEY_PAGE, as Esri JSON in the layer's own CRS."""
+    from mapcreator.providers.councils.kerb_lines import _get
+
+    info = _get(SYDNEY_LAYER, {"f": "json"}, user_agent=user_agent).json()
+    stamp = (info.get("editingInfo") or {}).get("dataLastEditDate")
+    feats, more = [], True
+    while more:
+        params = {"where": f"TreeType = '{SYDNEY_STREET}'", "returnGeometry": "true", "outSR": SYDNEY_EPSG, "f": "json",
+                  "outFields": "asset_id,TreeType,SpeciesName,CommonName,TreeHeight,TreeCanopyNS",
+                  "resultOffset": len(feats), "resultRecordCount": SYDNEY_PAGE, "orderByFields": "OBJECTID"}
+        if bbox is not None:
+            params |= {"geometry": ",".join(str(v) for v in bbox), "geometryType": "esriGeometryEnvelope",
+                       "inSR": 28356, "spatialRel": "esriSpatialRelIntersects"}
+        page = _get(f"{SYDNEY_LAYER}/query", params, user_agent=user_agent).json()
+        if "error" in page or "features" not in page:
+            raise RuntimeError(f"Sydney's street trees query failed: {str(page.get('error'))[:200]}")
+        feats += page["features"]
+        more = bool(page.get("exceededTransferLimit") and page["features"])
+    modified = dt.datetime.fromtimestamp(stamp / 1000, dt.timezone.utc).date().isoformat() if stamp else None
+    return sydney_rows(feats), modified
+
+
+def sydney_rows(features: list[dict]) -> list[tuple]:
+    """The layer's features (Esri JSON in SYDNEY_EPSG) as rows (asset, x, y, species, height, crown) in EPSG:28356: its
+    street trees only, each with its `SpeciesName`, else its `CommonName`."""
+    from pyproj import Transformer
+
+    keep = [(f.get("attributes") or {}, f["geometry"]) for f in features
+            if (f.get("attributes") or {}).get("TreeType") == SYDNEY_STREET
+            and (f.get("geometry") or {}).get("x") is not None and f["geometry"].get("y") is not None]
+    if not keep:
+        return []
+    x, y = Transformer.from_crs(SYDNEY_EPSG, 28356, always_xy=True).transform(
+        [float(g["x"]) for _, g in keep], [float(g["y"]) for _, g in keep])
+
+    def height(a):
+        h = _number(a.get("TreeHeight"))
+        return h if h is not None and h <= SYDNEY_TALLEST_M else None
+
+    return [(_text(a.get("asset_id")), float(xx), float(yy), _text(a.get("SpeciesName")) or _text(a.get("CommonName")),
+             height(a), _number(a.get("TreeCanopyNS"))) for (a, _), xx, yy in zip(keep, x, y)]
+
+
 def _text(v) -> str | None:
     v = str(v).strip() if v is not None else ""
     return v or None
@@ -303,7 +372,7 @@ def live(bbox: tuple[float, float, float, float], cache_dir: Path, user_agent: s
     from mapcreator.providers.councils.kerb_lines import AREAS as KERB_AREAS
     from mapcreator.providers.councils.kerb_lines import HOBART, areas_for as kerb_areas_for
 
-    fetch = {HOBART_TREES: hobart_trees, MELBOURNE_TREES: melbourne_trees}
+    fetch = {HOBART_TREES: hobart_trees, MELBOURNE_TREES: melbourne_trees, SYDNEY_TREES: sydney_trees}
     folder = Path(cache_dir) / "kerb_lines"
     out, sources = [], set()
     for name in areas_for(bbox, epsg):

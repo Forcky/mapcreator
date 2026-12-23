@@ -1,0 +1,18 @@
+{
+  "track_id": "lower_marshes_road",
+  "waypoints": [
+    {
+      "lon": 147.155249,
+      "lat": -42.385045
+    },
+    {
+      "lon": 147.187,
+      "lat": -42.3594
+    },
+    {
+      "lon": 147.243112,
+      "lat": -42.36723
+    }
+  ],
+  "layouts": "forward"
+}

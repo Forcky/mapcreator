@@ -137,10 +137,10 @@ GROUND_COVERS = {
     # Alpine herbfield and snow grass: pale yellow-green, herb green, and bright grey rock outside the mask.
     "ground_alpine": ((150, 156, 104), (((110, 130, 70), 0.25, 1.0), ((178, 178, 174), 0.08, 0.8))),
     # The tropical savanna in the dry season (`grass.SAVANNA_LOOK`): cured straw grass, leaf litter and red-brown earth.
-    "ground_savanna": ((182, 156, 104), (((150, 104, 72), 0.22, 1.0), ((122, 98, 70), 0.15, 0.9),
-                                          ((142, 138, 88), 0.08, 1.0))),
+    "ground_savanna": ((184, 166, 126), (((152, 109, 78), 0.28, 1.3), ((122, 98, 70), 0.15, 0.9),
+                                          ((156, 148, 102), 0.08, 1.0))),
     # Its mown verge: straw with a little green left, and earth showing.
-    "verge_savanna": ((176, 156, 106), (((132, 134, 80), 0.2, 1.1), ((150, 108, 76), 0.12, 0.9))),
+    "verge_savanna": ((178, 161, 118), (((160, 149, 104), 0.12, 1.1), ((158, 126, 92), 0.12, 0.9))),
 }
 PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked across it
 # The ground classes' textures are 1024 px: at their 16 m repeat that's 1.6 cm a texel, as dense as pasture's 8 m
@@ -262,6 +262,7 @@ ROAD_TILE_M = 12.0  # one texture repeat along the road: a 3 m dash and a 9 m ga
 LINE_W_M = 0.10
 EDGE_INSET_M = 0.15
 DASH_M = 3.0
+CENTRE_CLEAR_U = 0.02  # past the dashed centre line's edge, with room for the texture's smaller mips
 # The carriageway each sealed texture is drawn for: u = 0..1 stretches it to the road's real width.
 ROAD_MARKED_WIDTH_M = 6.4
 ROAD_PLAIN_WIDTH_M = 4.0
@@ -600,6 +601,67 @@ def tgsi(size: int = 256, seed: int = 91) -> Image.Image:
     return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
 
 
+# The stone of old masonry bridges (`core.stone_arches`): block colours, their joints', how much one block differs from
+# the next, the courses' heights and the blocks' lengths in metres, and how much dark weathering runs over them.
+MASONRY = {
+    "sandstone": {"colour": (164.0, 138.0, 102.0), "joint": (122.0, 106.0, 82.0), "vary": 0.12,
+                  "course_m": (0.2, 0.36), "block_m": (0.3, 0.85), "joint_m": 0.014, "stain": 0.45},
+    "bluestone": {"colour": (98.0, 100.0, 102.0), "joint": (130.0, 127.0, 120.0), "vary": 0.12,
+                  "course_m": (0.22, 0.36), "block_m": (0.35, 0.8), "joint_m": 0.014, "stain": 0.25},
+    "brick": {"colour": (142.0, 84.0, 64.0), "joint": (156.0, 146.0, 130.0), "vary": 0.16,
+              "course_m": (0.086, 0.086), "block_m": (0.24, 0.24), "joint_m": 0.01, "stain": 0.3},
+}
+MASONRY_TILE_M = 4.0  # `stone_arches.TILE_M`
+DRESSED_BLOCKS = 4  # in the dressed stone's tile
+
+
+def masonry(stone: str, size: int = 1024, seed: int = 401) -> Image.Image:
+    """A masonry wall, MASONRY_TILE_M square: courses of blocks of random height and length in `MASONRY`'s ranges,
+    each its own tone, with recessed joints. It wraps both ways. (Rows are the wall's height, columns its length.)"""
+    m = MASONRY[stone]
+    rng = np.random.default_rng(seed)
+    px = size / MASONRY_TILE_M
+    count = max(int(round(2 * MASONRY_TILE_M / sum(m["course_m"]))), 1)
+    heights = rng.uniform(*m["course_m"], count)
+    rows = np.round(np.concatenate([[0.0], np.cumsum(heights)]) / heights.sum() * size).astype(int)
+    tone, joint = np.zeros((size, size)), np.zeros((size, size), bool)
+    warm = np.zeros((size, size))
+    width = max(int(round(m["joint_m"] * px)), 1)
+    n = max(int(round(2 * MASONRY_TILE_M / sum(m["block_m"]))), 1)
+    for k, (r0, r1) in enumerate(zip(rows, rows[1:])):
+        lengths = rng.uniform(*m["block_m"], n)
+        cols = np.round(np.concatenate([[0.0], np.cumsum(lengths)]) / lengths.sum() * size).astype(int)
+        shift = int(rng.integers(size)) if m["block_m"][0] != m["block_m"][1] else (k % 2) * size // (2 * n)
+        for c0, c1 in zip(cols, cols[1:]):
+            at = (np.arange(c0, c1) + shift) % size
+            tone[r0:r1, at] = rng.uniform(-1, 1)
+            warm[r0:r1, at] = rng.uniform(-1, 1)
+            joint[r0:r1, at[:width]] = True
+        joint[r0:r0 + width] = True
+    grain = tileable_noise(size, 0.5, seed + 1) - 0.5
+    stain = np.clip((tileable_noise(size, 1.7, seed + 2) - 0.55) * 3.0, 0.0, 1.0) * m["stain"]
+    base = np.array(m["colour"])[None, None] * (1 + m["vary"] * tone + 0.35 * grain)[..., None]
+    base = base * (1 + 0.05 * warm[..., None] * np.array([1.0, 0.0, -1.0]))
+    out = np.where(joint[..., None], np.array(m["joint"])[None, None] * (1 + 0.3 * grain[..., None]), base)
+    return Image.fromarray(np.clip(out * (1 - 0.5 * stain[..., None]), 0, 255).astype(np.uint8))
+
+
+def dressed_stone(stone: str, size: int = 256, seed: int = 431) -> Image.Image:
+    """Dressed blocks side by side, DRESSED_BLOCKS across, for arch rings, copings and string courses: smoother and a
+    little darker than the wall, with a joint between each. Brick bridges' are brick on edge."""
+    m = MASONRY[stone]
+    rng = np.random.default_rng(seed)
+    blocks = DRESSED_BLOCKS * (4 if stone == "brick" else 1)
+    k = np.arange(size) * blocks // size
+    tone = rng.uniform(-1, 1, blocks)[k]
+    first = np.flatnonzero(np.diff(np.concatenate([[-1], k])))
+    joint = np.isin(np.arange(size), np.concatenate([first, first + 1] if stone != "brick" else [first]))
+    grain = tileable_noise(size, 0.8, seed + 1) - 0.5
+    base = 0.88 * np.array(m["colour"])[None, None] * (1 + 0.6 * m["vary"] * tone[None, :] + 0.3 * grain)[..., None]
+    out = np.where(joint[None, :, None], 0.85 * np.array(m["joint"])[None, None], base)
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
+
+
 LIBRARY = {"asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_plain": road_plain,
            "road_race": road_race, "gravel_road": gravel_road,
            "gravel_road_narrow": gravel_road_narrow, "dirt_road": dirt_road, "dirt_road_narrow": dirt_road_narrow,
@@ -607,5 +669,7 @@ LIBRARY = {"asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_p
            "kerb": kerb, "ballast": ballast, "ground_cut": ground_cut, "tunnel_light": tunnel_light,
            "ground_cut_red": partial(ground_cut, seed=271, colours=CUT_RED),
            **{name: partial(ground_cover, name) for name in GROUND_COVERS}}
+LIBRARY |= {f"{name}_wall": partial(masonry, name) for name in MASONRY}
+LIBRARY |= {f"{name}_dressed": partial(dressed_stone, name) for name in MASONRY}
 LIBRARY |= {f"{name}_fade": partial(road_fade, name) for name in
             ("road_marked", "road_plain", "gravel_road", "gravel_road_narrow", "dirt_road", "dirt_road_narrow")}

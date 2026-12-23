@@ -441,15 +441,17 @@ TASMANIA_HEATH = Look("tasmania_heath", (GROUPS[0], TEMPERATE_GROUPS[1], GROUPS[
 # red-brown earth between fails it. Saltbush, rare up there, takes the base configuration.
 _STRAW = {"MASK_MAIN_THRESHOLD": "0.15", "MASK_RED_THRESHOLD": "0.25", "MASK_MAX_LUMINANCE": "0.75"}
 SAVANNA_LOOK = Look("savanna", (
-    ((grassfx.SPEARGRASS, None, None), (grassfx.SPEARGRASS_2, None, None), (grassfx.THEMEDA, 0.3, None),
-     (grassfx.POA, 0.3, None), (grassfx.RANK, 0.3, None)),
+    # No kangaroo grass: in game its dark seed heads hung in the straw as loose dots.
+    ((grassfx.SPEARGRASS, None, None), (grassfx.SPEARGRASS_2, None, None), (grassfx.POA, 0.3, None),
+     (grassfx.RANK, 0.3, None)),
     ARID_GROUPS[1],
     GROUPS[2],
     (),
 ), {
     "A": {**CONFIGURATIONS["A"], **_STRAW},
-    # B: grass a metre and more tall, thinner than Tasmania's tussock ("Higher size value lowers density").
-    "B": {"SHAPE_SIZE": "4.5", "SHAPE_TIDY": "0", **_STRAW, "TEXTURE_BASE_CHANCE": "0.6", **NO_PIECES,
+    # B: grass about a metre tall (4.5 stood 1.1-1.4 m in game), thinner than Tasmania's tussock ("Higher size value
+    # lowers density").
+    "B": {"SHAPE_SIZE": "4.0", "SHAPE_TIDY": "0", **_STRAW, "TEXTURE_BASE_CHANCE": "0.6", **NO_PIECES,
           "TEXTURE_GROUP_0_CHANCE": "1"},
     "C": ARID.configurations["C"],
     "D": {**CONFIGURATIONS["C"], "TEXTURE_GROUP_1_CHANCE": "0", "TEXTURE_GROUP_2_CHANCE": "1"},

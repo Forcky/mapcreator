@@ -15,7 +15,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from mapcreator.config import Settings
-from mapcreator.core import bridge_records
+from mapcreator.core import bridge_records, stone_arches
 from mapcreator.core import centreline
 from mapcreator.core import circuit as circuit_core
 from mapcreator.core import crossings as crossings_core
@@ -27,6 +27,8 @@ from mapcreator.core import rail_and_paths
 from mapcreator.core import section as section_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import signals as signals_core
+from mapcreator.core import lane_marks
+from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import signs as signs_core
 from mapcreator.core.centreline import cumulative
 from mapcreator.job import Job, Junctions
@@ -61,6 +63,8 @@ SIGNALS = "signals.json"
 # The regulatory signs (GIVE WAY and STOP where OSM tags them, ONE WAY and NO ENTRY from `oneway`, pedestrian crossing
 # signs) and zebra crossings along the route (`core.signs`; the format is in docs/ac-format.md).
 SIGNS = "signs.json"
+# The mapped bus stops beside the route (`core.bus_stops`).
+BUS_STOPS = "bus_stops.json"
 # The pedestrian crossings mapped on the route, where pram ramps go (`core.pram_ramps`; the format is in
 # docs/ac-format.md).
 PEDESTRIAN_CROSSINGS = "pedestrian_crossings.json"
@@ -570,22 +574,26 @@ def _judged(found: tuple[osm_graph.Route, osm_graph.RoadGraph, dict], points_xy:
             circuit: bool, to_xy=None,
             ) -> tuple[tuple[osm_graph.Route, osm_graph.RoadGraph, dict], osm_graph.RouteError | None]:
     """What `find_route` found and why the build refuses it, if it does (`refusal`). A circuit's route comes back
-    started at its seam, or with a reason of its own where it has nowhere for one. A race track whose start line is
-    known (`race_track.start_line_at`) starts where that puts it, whatever is beside it."""
+    started at its seam (`started`), or with a reason of its own where it has nowhere for one."""
     route, g, data = found
     if not circuit:
         return found, refusal(route, points_xy, max_length_km)
-    line_at = race_track.start_line_at(route, to_xy) if circuit_core.is_closed(route.xy, 0.01) else None
-    if line_at is not None:
-        length = float(cumulative(route.xy)[-1])
-        xy, seg_way = circuit_core.roll(route.xy, route.seg_way, race_track.seam_for(line_at, length))
-        route, has_seam = osm_graph.Route(xy=xy, seg_way=seg_way, ways=route.ways, retraced_m=route.retraced_m), True
-    else:
-        route, has_seam = at_seam(route, g)
+    route, has_seam = started(route, g, to_xy)
     why = refusal(route, points_xy, max_length_km, closed=True)
     if why is None and not has_seam:
         why = osm_graph.RouteError(NO_SEAM_MESSAGE, kind="no_start_straight", point=0)
     return (route, g, data), why
+
+
+def started(route: osm_graph.Route, g: osm_graph.RoadGraph, to_xy) -> tuple[osm_graph.Route, bool]:
+    """A circuit's route started where the build starts it, and whether it has somewhere to: at its seam (`at_seam`), or
+    for a race track whose start line is known (`race_track.start_line_at`) where that puts it, whatever is beside it."""
+    line_at = race_track.start_line_at(route, to_xy) if circuit_core.is_closed(route.xy, 0.01) else None
+    if line_at is None:
+        return at_seam(route, g)
+    length = float(cumulative(route.xy)[-1])
+    xy, seg_way = circuit_core.roll(route.xy, route.seg_way, race_track.seam_for(line_at, length))
+    return osm_graph.Route(xy=xy, seg_way=seg_way, ways=route.ways, retraced_m=route.retraced_m), True
 
 
 # Clearances round what a circuit's seam keeps off (`at_seam`), in metres each side. A side road's stub, its flares and
@@ -779,12 +787,16 @@ def _distance(m: float) -> str:
 
 KEEP_TAGS = ("highway", "ref", "name", "lanes", "width", "surface", "oneway", "maxspeed", "bridge", "tunnel", "layer",
              "narrow", "lane_markings",
+             # Whether a bridge is an old masonry arch one (`core.stone_arches`).
+             "bridge:structure", *stone_arches.MATERIAL_TAGS,
              # A track's grade (its width, `core.section`) and who may drive a road or track, for the access notes
              # (`access_kind`) and the track's description (`uses_restricted_roads`).
              "tracktype", "smoothness", "4wd_only", "ford", "motorcar", "motor_vehicle", "vehicle", "access",
              # Where the footpaths are on a kerbed town road, and what they're made of (`core.kerbs`).
              "sidewalk", "sidewalk:both", "sidewalk:left", "sidewalk:right", "sidewalk:surface",
-             "sidewalk:both:surface", "sidewalk:left:surface", "sidewalk:right:surface")
+             "sidewalk:both:surface", "sidewalk:left:surface", "sidewalk:right:surface",
+             # The lanes mapped one by one, for the painted arrows (`core.lane_marks`).
+             *lane_marks.TAGS)
 
 
 def _bbox(job: Job, margin_deg: float) -> tuple[float, float, float, float]:
@@ -796,7 +808,8 @@ def _bbox(job: Job, margin_deg: float) -> tuple[float, float, float, float]:
 
 def runs(route: osm_graph.Route, g: osm_graph.RoadGraph | None = None) -> list[dict]:
     """Consecutive stretches of the route on the same OSM way, with distances and kept tags. With the graph `g`, a run
-    whose tags say which side of the way something is on (`sidewalk=left`, `sidewalk:right=...`) also says whether
+    whose tags say which side of the way something is on (`sidewalk=left`, `sidewalk:right=...`), or which of its lanes
+    run which way (`turn:lanes`, `lanes:forward`), also says whether
     the route drives the way against its drawn direction (`reversed`), so the side can be turned round; and a run on
     one carriageway of a divided road says so (`divided`, `core.signs.divided_carriageway`), for its kerbs' width."""
     s = cumulative(route.xy)
@@ -821,9 +834,9 @@ def runs(route: osm_graph.Route, g: osm_graph.RoadGraph | None = None) -> list[d
 
 
 def _sided(tags: dict) -> bool:
-    """Whether a way's tags name a side of it (left or right of its drawn direction)."""
+    """Whether a way's tags name a side of it (left or right of its drawn direction), or a direction along it."""
     return (str(tags.get("sidewalk") or "") in ("left", "right")
-            or any(k.startswith(("sidewalk:left", "sidewalk:right")) for k in tags))
+            or any(k.startswith(("sidewalk:left", "sidewalk:right")) or k in lane_marks.TAGS for k in tags))
 
 
 def _way_order(g: osm_graph.RoadGraph) -> dict:
@@ -834,7 +847,8 @@ def _way_order(g: osm_graph.RoadGraph) -> dict:
 
 def _reversed(route: osm_graph.Route, order: dict, i0: int, i1: int) -> bool:
     """Whether the route's segments i0..i1-1 run against their way's drawn direction: a vote over the segments found
-    in the graph, in the way's order or the other."""
+    in the graph, in the way's order or the other. A run with none (the first or last, cut short at a waypoint) goes by
+    the graph segment its middle lies on."""
     xy = np.round(route.xy, 3)
     vote = 0
     for k in range(i0, i1):
@@ -842,6 +856,16 @@ def _reversed(route: osm_graph.Route, order: dict, i0: int, i1: int) -> bool:
         p, q = tuple(map(float, xy[k])), tuple(map(float, xy[k + 1]))
         vote += (w, *p, *q) in order
         vote -= (w, *q, *p) in order
+    if vote == 0:
+        k = (i0 + i1 - 1) // 2
+        w, p, q = int(route.seg_way[k]), route.xy[k], route.xy[k + 1]
+        segs = np.array([key[1:] for key in order if key[0] == w]).reshape(-1, 4)
+        if len(segs):
+            a, d = segs[:, :2], segs[:, 2:] - segs[:, :2]
+            m = (p + q) / 2 - a
+            t = np.clip((m * d).sum(axis=1) / np.maximum((d * d).sum(axis=1), 1e-9), 0.0, 1.0)
+            near = int(np.argmin(np.hypot(*(m - d * t[:, None]).T)))
+            vote = float(np.dot(q - p, d[near]))
     return vote < 0
 
 
@@ -931,7 +955,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         summary |= {"ramps": len(found_ramps["ramps"])}
         summary |= _write_driveways(data, route, region, settings, work)
         summary |= _write_signals(road_nodes, g, route, region, work)
-        summary |= _write_signs(road_nodes, g, route, region, work, found["junctions"])
+        details = _street_details(region, settings, _bbox(job, 0.02))
+        if details[0] is not None and not settings.osm_index:  # from Overpass: ATTRIBUTION.txt names their filters
+            work.write_json(STAGE, OSM_SELECTION, {**work.read_json(STAGE, OSM_SELECTION),
+                                                   "overpass_details_filter": osm_roads.DETAILS_SELECTION})
+        summary |= _write_signs(road_nodes, g, route, region, work, found["junctions"], details)
+        summary |= _write_bus_stops(g, route, region, work, details)
         summary |= _write_pedestrian_crossings(road_nodes, route, region, work)
     else:
         (work.stage(STAGE) / JUNCTIONS).unlink(missing_ok=True)  # built without them, as before they were found
@@ -939,6 +968,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         (work.stage(STAGE) / DRIVEWAYS).unlink(missing_ok=True)
         (work.stage(STAGE) / SIGNALS).unlink(missing_ok=True)
         (work.stage(STAGE) / SIGNS).unlink(missing_ok=True)
+        (work.stage(STAGE) / BUS_STOPS).unlink(missing_ok=True)
         (work.stage(STAGE) / PEDESTRIAN_CROSSINGS).unlink(missing_ok=True)
     return summary
 
@@ -983,6 +1013,29 @@ def _road_nodes(data: dict, region, settings: Settings,
             for e, a, b in zip(elements, x, y)], None
 
 
+def _street_details(region, settings: Settings,
+                    bbox: tuple[float, float, float, float]) -> tuple[dict | None, str | None]:
+    """The bus stops beside the roads and the turn bans at their junctions, in the same box and from the same source:
+    `{"stops": [{"id", "xy", "tags"}], "bans": [{"id", "via", "from", "to", "tags"}]}`, positions in the region's CRS;
+    or None and why not (an OSM index built before they were kept, or Overpass not answering)."""
+    try:
+        elements = osm_roads.street_details_for_bbox(bbox, settings)["elements"]
+    except osm_roads.INDEX_ERRORS:
+        return None, "the OSM index was built before bus stops and turn bans were kept: rebuild it"
+    except httpx.HTTPError:
+        return None, "the Overpass server didn't answer"
+    to_xy = region.to_xy()
+    stops, bans = [], []
+    for e in elements:
+        if e["type"] == "node":
+            stops.append({"id": e["id"], "xy": tuple(map(float, to_xy.transform(e["lon"], e["lat"]))),
+                          "tags": e["tags"]})
+        else:
+            ref = {m["role"]: m["ref"] for m in e["members"]}
+            bans.append({"id": e["id"], "via": ref["via"], "from": ref["from"], "to": ref["to"], "tags": e["tags"]})
+    return {"stops": stops, "bans": bans}, None
+
+
 def _write_gates(road_nodes: tuple[list | None, str | None], route: osm_graph.Route, region, work: WorkDir) -> dict:
     """Write gates.json (`core.gates.find`): the gates, cattle grids and fords on the route, from the tagged road nodes
     (`_road_nodes`) and the ways tagged as fords. Without the nodes (an OSM index from before layout 6 keeps none on
@@ -1023,17 +1076,36 @@ def _write_signals(road_nodes: tuple[list | None, str | None], g: osm_graph.Road
 
 
 def _write_signs(road_nodes: tuple[list | None, str | None], g: osm_graph.RoadGraph, route: osm_graph.Route, region,
-                 work: WorkDir, junctions: list[dict]) -> dict:
+                 work: WorkDir, junctions: list[dict], details: tuple[dict | None, str | None]) -> dict:
     """Write signs.json (`core.signs.find`): the regulatory signs and zebra crossings along the route. ONE WAY and NO
     ENTRY come from the roads' `oneway`, so they're found without the tagged road nodes too; GIVE WAY, STOP and the
-    crossings need them, and without them the file says why."""
+    crossings need them, and the turn-ban signs need the mapped bans (`details`, from `_street_details`), and without
+    either the file says why."""
     nodes, why = road_nodes
-    found = signs_core.find(g, route.xy, nodes or [], junctions, to_lonlat=region.to_lonlat())
+    mapped, why_no_bans = details
+    found = signs_core.find(g, route.xy, nodes or [], junctions, bans=mapped["bans"] if mapped else (),
+                            to_lonlat=region.to_lonlat())
     head = {"version": found.pop("version"), "crs": f"EPSG:{region.epsg}"}
-    work.write_json(STAGE, SIGNS, {**head, **({"unavailable": why} if why is not None else {}), **found})
+    work.write_json(STAGE, SIGNS, {**head, **({"unavailable": why} if why is not None else {}),
+                                   **({"turn_bans_unavailable": why_no_bans} if why_no_bans else {}), **found})
     kinds = [s["kind"] for s in found["signs"]]
     return {"signs": {k: kinds.count(k) for k in sorted(set(kinds))} | {"zebras": len(found["zebras"]),
                                                                        "skipped": len(found["skipped"])}}
+
+
+def _write_bus_stops(g: osm_graph.RoadGraph, route: osm_graph.Route, region, work: WorkDir,
+                     details: tuple[dict | None, str | None]) -> dict:
+    """Write bus_stops.json (`core.bus_stops.find`): the mapped bus stops beside the route, from `_street_details`.
+    Without them the file lists none and says why."""
+    mapped, why = details
+    found = bus_core.find(g, route.xy, mapped["stops"] if mapped else (), to_lonlat=region.to_lonlat())
+    head = {"version": found.pop("version"), "crs": f"EPSG:{region.epsg}"}
+    work.write_json(STAGE, BUS_STOPS, {**head, **({"unavailable": why} if why is not None else {}), **found})
+    if why is not None:
+        log.warning("no bus stops or turn-ban signs: %s", why)
+        return {"bus_stops": {"unavailable": why}}
+    return {"bus_stops": {"stops": len(found["stops"]), "shelters": sum(r["shelter"] for r in found["stops"]),
+                          "skipped": len(found["skipped"])}}
 
 
 def _write_pedestrian_crossings(road_nodes: tuple[list | None, str | None], route: osm_graph.Route, region,
@@ -1299,6 +1371,15 @@ def signs(work: WorkDir, job: Job) -> dict:
     if job.junctions != Junctions.CLOSED or not path.exists():
         return {"signs": [], "zebras": []}
     return work.read_json(STAGE, SIGNS)
+
+
+def bus_stops(work: WorkDir, job: Job) -> dict:
+    """The bus stops beside the route (`core.bus_stops.find`), as bus_stops.json has them: none for a job built without
+    junctions, or a route stage run before they were found."""
+    path = work.root / STAGE / BUS_STOPS
+    if job.junctions != Junctions.CLOSED or not path.exists():
+        return {"stops": []}
+    return work.read_json(STAGE, BUS_STOPS)
 
 
 def ramps(work: WorkDir, job: Job) -> list[dict]:

@@ -76,6 +76,52 @@ UV_WARP_WAVES_M = (71.0, 113.0, 83.0, 127.0)
 EDGE_BREAK_MARGIN_U = 0.012
 
 
+class CornerBanks:
+    """The ground's height over the DEM in the corners between a road and its side roads, where their footpaths and
+    kerb returns stand above it. Beside a side road's mouth the road's skirt and the side road's are each held to
+    0.5 m or so, and a kerb return has none, so a fade along any one of them (`_ease_to_path`) has no room: the whole
+    difference went in a step of up to 1 in 1 (West Hobart and New Town, Dec 2026). Here the back edges round the
+    corner share the ground between them: it stands over the DEM by their heights, each weighted by one over its
+    distance squared, so it meets every one at its own height, and that fades out evenly with the distance to the
+    nearest, as a bank on the open road does: over BANK_RUN times the height, BANK_MAX_M at most.
+
+    `xy`, `lift`: the back edges' points and their heights over the DEM. `room`: how far each may reach."""
+
+    def __init__(self, xy: np.ndarray, lift: np.ndarray, room: np.ndarray):
+        self.xy, self.lift = np.asarray(xy, float), np.nan_to_num(np.asarray(lift, float))
+        self.room = np.minimum(np.asarray(room, float), BANK_MAX_M)
+        self.tree = cKDTree(self.xy)
+
+    def __call__(self, points: np.ndarray) -> np.ndarray:
+        """How far over the DEM the ground stands at `points` (n, 2): 0 where the back edges stand below it."""
+        points = np.asarray(points, float)
+        nearest = self.tree.query(points, distance_upper_bound=BANK_MAX_M)[0]
+        near = np.flatnonzero(np.isfinite(nearest))
+        out = np.zeros(len(points))
+        if not len(near):
+            return out
+        pairs = self.tree.sparse_distance_matrix(cKDTree(points[near]), BANK_MAX_M, output_type="ndarray")
+        i, j = pairs["i"], pairs["j"]
+        weight = 1.0 / np.maximum(pairs["v"], 1e-3) ** 2
+        total = np.bincount(j, weight, len(near))
+        lift = np.maximum(np.bincount(j, weight * self.lift[i], len(near)) / total, 0.0)
+        far = np.minimum(BANK_RUN * lift, np.bincount(j, weight * self.room[i], len(near)) / total)
+        out[near] = lift * np.clip(1.0 - nearest[near] / np.maximum(far, 1e-9), 0.0, 1.0)
+        return out
+
+    def raise_skirt(self, rb: Ribbon, dem_sample) -> None:
+        """The ribbon's skirts, past their verges' outer edges, raised to these banks where they lie lower."""
+        for cols in (slice(0, rb.road_cols.start - 1), slice(rb.road_cols.stop + 1, rb.e.shape[1])):
+            e, n = rb.e[:, cols], rb.n[:, cols]
+            add = self(np.column_stack([e.ravel(), n.ravel()]))
+            on = np.flatnonzero(add > 0)
+            if len(on):
+                ground = np.asarray(dem_sample(e.ravel()[on], n.ravel()[on]), dtype=float) + add[on]
+                r, c = np.unravel_index(on, e.shape)
+                h = rb.h[:, cols]  # a view
+                h[r, c] = np.fmax(h[r, c], ground)
+
+
 @dataclass
 class Ribbon:
     """A grid of points: rows are stations, columns run left to right across the corridor."""
@@ -89,12 +135,14 @@ class Ribbon:
     # Where a footpath's bank runs out past the skirt (`build_ribbon(run_out=True)`), per side: each row's outer skirt
     # vertex, how high the ground there stands over the DEM, and how far past it that fades to nothing (`run_out`).
     banks: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = field(default_factory=list)
+    # The banks in the corners between the road and its kerbed side roads (`core.stubs`), or None.
+    corners: CornerBanks | None = None
 
     def run_out(self, sample):
-        """`sample` (the DEM) raised past the skirt's edge where a footpath's bank runs out over it (`banks`): the
-        ground for the terrain, which meets the skirt's outer edge."""
+        """`sample` (the DEM) raised past the skirt's edge where a footpath's bank runs out over it (`banks`,
+        `corners`): the ground for the terrain, which meets the skirt's outer edge."""
         banks = [(xy, lift, far, cKDTree(xy)) for xy, lift, far in self.banks if (far > 0).any()]
-        if not banks:
+        if not banks and self.corners is None:
             return sample
 
         def ground(e, n):
@@ -107,6 +155,8 @@ class Ribbon:
                 d, i = d[near], i[near]
                 on = far[i] > d
                 add[near[on]] = np.maximum(add[near[on]], lift[i[on]] * (1.0 - d[on] / far[i[on]]))
+            if self.corners is not None:
+                add = np.maximum(add, self.corners(p))
             return h + add.reshape(h.shape)
 
         return ground
@@ -440,18 +490,22 @@ def share_ground_normals(meshes: list[Mesh]) -> int:
 SHADED_PREFIX = "TN"  # a road chunk under a tunnel's roof (`ribbon_meshes(shade=)`)
 
 
-def road_chunks(style: np.ndarray, per: int, shade: np.ndarray | None = None) -> list[tuple[int, int]]:
+def road_chunks(style: np.ndarray, per: int, shade: np.ndarray | None = None,
+                *more: np.ndarray | None) -> list[tuple[int, int]]:
     """(first row, last row) of each road chunk: a new chunk wherever the style changes, and every `per` rows
     within one style. Neighbouring chunks share their boundary row, so the road has no gap and no step there.
 
     The quad between rows i-1 and i belongs to the chunk ending at row i, so a change of style at row i (style[i]
     differs from style[i-1]) starts a chunk at row i. A road of one style gets the same chunks as before styles.
-    `shade` (True per quad, rows - 1) starts a chunk wherever it changes too, so a chunk is all shaded or all not.
+    `shade` (True per quad, rows - 1) starts a chunk wherever it changes too, so a chunk is all shaded or all not;
+    each of `more` likewise.
     """
     rows = len(style)
     cuts = {i for i in range(1, rows - 1) if style[i] != style[i - 1]}
-    if shade is not None:
-        q = np.asarray(shade, bool)
+    for quads in (shade, *more):
+        if quads is None:
+            continue
+        q = np.asarray(quads, bool)
         cuts |= {i for i in range(1, rows - 1) if q[i] != q[i - 1]}
     cuts = [0] + sorted(cuts) + [rows - 1]
     out = []
@@ -474,7 +528,9 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
                   road_uv_m: float = ROAD_TILE_M, gravel_uv_m: float = GRAVEL_TILE_M,
                   grass_uv_m: float = 6.0, skirt: bool = True, cut: dict[str, np.ndarray] | None = None,
                   edge_break: dict[str, np.ndarray] | None = None, name_prefix: str = "",
-                  kerb: dict[str, np.ndarray] | None = None, shade: np.ndarray | None = None) -> list[Mesh]:
+                  kerb: dict[str, np.ndarray] | None = None, shade: np.ndarray | None = None,
+                  lanes: np.ndarray | None = None,
+                  unpainted: dict[str, np.ndarray] | None = None) -> list[Mesh]:
     """Road chunks named 1ROAD_### (sealed), 1GRAVEL_### or 1DIRT_### (unsealed), verge/skirt chunks named
     1GRASS_V###.
 
@@ -491,6 +547,11 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
     a bridge's kerb strip, which `core.bridges` draws. The skirt beyond it stays.
     `shade` is True for each quad under a roof (a tunnel's box, `core.tunnels`): the road there is chunked on its own
     and named with SHADED_PREFIX after the KEY (`1ROAD_TN000`), so CSP can light it as an inside surface.
+    `lanes` is True for each row whose lanes are painted on their own (`core.lane_marks`): the sealed road between two
+    of them has no centre line. It's chunked on its own, its right half textured with the left half's mirror image, both
+    short of the line down the texture's middle.
+    `unpainted`, per side, is True for each row of a stretch with no painted edge line: unlike at `edge_break`, whose line
+    runs out over a quad, the line ends square at the stretch's first and last rows, on chunks of their own.
     """
     rows = len(s)
     step = s[1] - s[0] if rows > 1 else 1.0
@@ -502,7 +563,10 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
     style = np.zeros(rows, dtype=np.int8) if style is None else np.asarray(style)
     left, right = (rb.left_cols, rb.right_cols) if skirt else _verge_strips(rb)
     out: list[Mesh] = []
-    for k, (r0, last) in enumerate(road_chunks(style, per, shade)):
+    if lanes is not None:
+        lanes = np.asarray(lanes, bool)[:-1] & np.asarray(lanes, bool)[1:]
+    bare = {side: np.asarray(on, bool)[:-1] & np.asarray(on, bool)[1:] for side, on in (unpainted or {}).items()}
+    for k, (r0, last) in enumerate(road_chunks(style, per, shade, lanes, *bare.values())):
         sl = slice(r0, last + 1)  # include the shared boundary row
         shaded = shade is not None and bool(np.asarray(shade, bool)[r0:last].all())
         material = STYLES[int(style[r0])]
@@ -519,6 +583,13 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
                     grid = u.reshape(nr, nc)
                     grid[edge_break["L"][sl], 0] = inside
                     grid[edge_break["R"][sl], nc - 1] = 1.0 - inside
+                if not gravel:
+                    inside = textures.edge_line_u(ROAD_TEXTURE[material]) + EDGE_BREAK_MARGIN_U
+                    for side, on in bare.items():
+                        if on[r0]:
+                            u.reshape(nr, nc)[:, 0 if side == "L" else nc - 1] = inside if side == "L" else 1.0 - inside
+                if lanes is not None and not gravel and lanes[r0:last].all():
+                    u = np.minimum(np.minimum(u, 1.0 - u), 0.5 - textures.CENTRE_CLEAR_U)
                 v = np.repeat(s[sl] / (gravel_uv_m if gravel else road_uv_m), nc)
                 name = f"{mesh_key(style[r0])}_{name_prefix}{SHADED_PREFIX if shaded else ''}{k:03d}"
                 out.append(_mesh(name, material, pos, tri, np.column_stack([u, v])))

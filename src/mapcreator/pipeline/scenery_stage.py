@@ -16,7 +16,8 @@ can reach.
 
 Trees are 3D models in a Custom Shaders Patch Tree FX list (`treefx/`), which
 only CSP reads; the KN5 has no trees of its own. The track stage packs the list
-and models into the track's extension folder. Tree FX has no physics, so the
+and models into the track's extension folder. Heath, scrub and gorse bushes
+are added to that list where the maps have them, at estimated positions (`core.shrubs`). Tree FX has no physics, so the
 trunks a car can reach get invisible colliders here (`scenery.trunk_colliders`).
 Buildings (`core.buildings`) stand on their footprints with the kind, storeys and roof their source gives or the
 block suggests; an invisible collider round each one's street storey stops cars, and the rest is visual only.
@@ -35,7 +36,9 @@ import shapely
 from mapcreator.config import Settings
 from mapcreator.core import mesh as base_mesh
 from mapcreator.core import junctions, power, reach, scenery, species, sprites, stub_closures, stubs, treefx
+from mapcreator.core import shrubs as shrubs_core
 from mapcreator.core import bridges as bridges_core
+from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import buildings as buildings_core
 from mapcreator.core import crossing_roads
 from mapcreator.core import gates as gates_core
@@ -46,7 +49,7 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core.scene import Material, Scene
 from mapcreator.job import Job
-from mapcreator.pipeline import mesh_stage, profile_stage, route_stage, section_stage
+from mapcreator.pipeline import mesh_stage, profile_stage, race_track, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.esa import worldcover
 from mapcreator.providers.meta import canopy as meta_canopy
@@ -139,6 +142,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         keep_buildings = ~shapely.intersects(side_roads, footprints)
         cleared["buildings"] = int((~keep_buildings).sum())
 
+    # A race track's own buildings, pit lane and traps (`core.race`), which the mesh stage has built by now
+    # (`runner.run_stages`): no ordinary building over them, nor tree or power pole on them.
+    race_area = race_track.built_over(work, mesh_stage.STAGE)
+    race_cleared = {}
+    if race_area is not None and footprints:
+        over = shapely.area(shapely.intersection(race_area, footprints)) > RACE_OVERLAP_M2
+        race_cleared["buildings"] = int((over if keep_buildings is None else over & keep_buildings).sum())
+        keep_buildings = ~over if keep_buildings is None else keep_buildings & ~over
+
     vmap, vegetation_note = None, None
     if region.vegetation is not None:
         try:
@@ -197,12 +209,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     street_rng = np.random.default_rng(_seed(job) ^ STREET_SEED)
     trees, street_fam, replaced, street_summary = _street_trees(region, settings, trees, c, sec, kerbed, road_clear,
                                                                 footprints, canopy is not None, attributions,
-                                                                street_rng)
+                                                                street_rng, _standard_paths(work, kerbed))
     # On coarse ground the mesh stage carves the gully under a bridge's open span (`bridges.carved`): the trees there
     # stand on it. It runs beside this stage, so its plan is worked out here again, without side roads' mouths, which
     # only ever shorten an open span.
     on_ground = bridges_core.carved(dem.sample, c, sec, bridges_core.plan(
-        c, under=bridges_core.under_stations(c, route_stage.crossings(work) + route_stage.crossing_lines(work))))
+        c, under=bridges_core.under_stations(c, route_stage.crossings(work) + route_stage.crossing_lines(work)),
+        masonry=mesh_stage.masonry(c, work.read_json(route_stage.STAGE, "runs.json"), region)))
     # Over a tunnel's box the mesh stage raises the ground to cover it (`tunnels.covered`): the trees there stand on
     # that. Its plan keeps clear of the same mouths, so it's the mesh stage's.
     tunnel_plan = tunnels_core.plan(c, mouths=mesh_stage.mouths_as_planned(work, job, c, sec))
@@ -238,13 +251,20 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         sight_cleared = before - int(keep_trees.sum())
     # Nor in a ford's water (`core.gates`).
     fords_file = work.root / profile_stage.STAGE / gates_core.FORDS_FILE
+    fords = work.read_json(profile_stage.STAGE, gates_core.FORDS_FILE)["fords"] if fords_file.exists() else []
     ford_cleared = 0
-    if fords_file.exists() and len(trees):
-        fords = work.read_json(profile_stage.STAGE, gates_core.FORDS_FILE)["fords"]
+    if fords and len(trees):
         wet = gates_core.in_water(fords, c, sec, trees.xy, ground)
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~wet if keep_trees is None else keep_trees & ~wet
         ford_cleared = before - int(keep_trees.sum())
+    if race_area is not None and len(trees):
+        off = race_area.buffer(scenery.CLEAR_OF_VERGE_M)
+        shapely.prepare(off)
+        on_race = shapely.contains_xy(off, trees.xy[:, 0], trees.xy[:, 1])
+        before = len(trees) if keep_trees is None else int(keep_trees.sum())
+        keep_trees = ~on_race if keep_trees is None else keep_trees & ~on_race
+        race_cleared["trees"] = before - int(keep_trees.sum())
     if replaced is not None:
         keep_trees = ~replaced if keep_trees is None else keep_trees & ~replaced
     # Pram ramps (`core.pram_ramps`, the section stage's plan): no tree on a ramp or its wings, which are road.
@@ -257,6 +277,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~on_ramp if keep_trees is None else keep_trees & ~on_ramp
         pram_cleared = before - int(keep_trees.sum())
+    # Bus stops (`core.bus_stops`, the section stage's plan): no tree through a shelter or a stop's post.
+    stops_zone = bus_core.zone(section_stage.bus_stops(work, job), section_stage.verge_road(c, sec))
+    stops_cleared = 0
+    if stops_zone is not None and len(trees):
+        shapely.prepare(stops_zone)
+        at_stop = shapely.contains_xy(stops_zone, trees.xy[:, 0], trees.xy[:, 1])
+        before = len(trees) if keep_trees is None else int(keep_trees.sum())
+        keep_trees = ~at_stop if keep_trees is None else keep_trees & ~at_stop
+        stops_cleared = before - int(keep_trees.sum())
 
     building_summary: dict = {}
     meshes = scenery.building_meshes(records, dem.sample, frame, rng, keep=keep_buildings, summary=building_summary,
@@ -264,7 +293,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     out = work.stage(STAGE)
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,
-                                         blocked=_with(side_roads_zone(power.ON_ROAD_MARGIN_M), ramps_zone))
+                                         blocked=_with(_with(_with(side_roads_zone(power.ON_ROAD_MARGIN_M), ramps_zone),
+                                                             stops_zone), race_area))
     meshes += power_meshes
     where = vmap.at(trees.xy) if vmap is not None else None
     capped = 0
@@ -343,6 +373,16 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     edge, station = scenery.edge_distance(trees.xy, xy, c["heading"], sec["half_left"], sec["half_right"])
     colliders = scenery.trunk_colliders(trees.xy, ground, trunk_r, edge, c["s"][station], frame)
     meshes += colliders
+    # Heath, scrub and gorse bushes (`core.shrubs`), after everything else and from their own generator, so every tree is
+    # exactly as it would be without them. They keep clear of all that the trees do.
+    beyond = scenery.CLEAR_OF_VERGE_M + shrubs_core.ROAD_EXTRA_M
+    blocked = [g for g in (road_clear.buffer(shrubs_core.ROAD_EXTRA_M), side_roads_zone(base_mesh.VERGE_M + beyond),
+                           junctions.zone(drive, c["s"], xy, beyond) if drive else None, ramps_zone, built,
+                           race_area.buffer(beyond) if race_area is not None else None,
+                           stops_zone.buffer(max(shrubs_core.CLUMP_M)) if stops_zone is not None else None)
+               if g is not None]
+    shrub_summary = _shrubs(region, settings, vmap, job, c, sec, trees.xy, on_ground, dem, frame, out, kerbed, sight,
+                            blocked, fords=fords)
     textures = {"walls": out / "walls.png"}
     sprites.weatherboard().save(textures["walls"])
     materials = {"walls": Material("walls", "walls")}
@@ -364,10 +404,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         "tree_fx_models": fx,
         "tree_fx_folded": folded,
         "vegetation": vegetation,
+        **({"shrubs": shrub_summary} if shrub_summary else {}),
         **({"street_trees": street_summary} if street_summary is not None else {}),
         **({"kerb_ramps_cleared_of_trees": kerb_ramps_cleared} if kerb_ramps_cleared else {}),
         **({"spawns_cleared_of_trees": spawns_cleared} if spawns_cleared else {}),
         **({"pram_ramps_cleared_of_trees": pram_cleared} if pram_cleared else {}),
+        **({"bus_stops_cleared_of_trees": stops_cleared} if stops_cleared else {}),
         "trunk_colliders": sum(len(m.positions) for m in colliders) // (2 * scenery.TRUNK_SIDES),
         "trunk_collider_meshes": len(colliders),
         "buildings": len(footprints) if keep_buildings is None else int(keep_buildings.sum()),
@@ -380,9 +422,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     } | ({"junctions": {"found": len(found), "side_roads_cleared_of": cleared}} if cleared is not None else {}) | (
         {"driveways": driveways_cleared} if driveways_cleared is not None else {}) | (
         {"track_sight_lines_cleared_of_trees": sight_cleared} if sight_cleared else {}) | (
-        {"ford_trees_left_out": ford_cleared} if ford_cleared else {})
+        {"ford_trees_left_out": ford_cleared} if ford_cleared else {}) | (
+        {"race_track_cleared_of": race_cleared} if race_cleared else {})
 
 
+RACE_OVERLAP_M2 = 1.0  # an ordinary building over a race track's own things by more than this is left out
 SPAWN_CLEAR_M = 3.3  # a trunk's edge at least this from every spawn: the validator's 3 m, and slack
 
 
@@ -418,13 +462,23 @@ STREET_SEED = 0x57EE7  # the street trees' own generator: `_seed(job)` xor this
 STREET_BUILDING_CLEAR_M = 0.5  # a street tree is left out within this of a building chosen (generic trees keep 3 m)
 
 
+def _standard_paths(work: WorkDir, kerbed) -> bool:
+    """Whether every footpath on the road has a standard width: the section stage found no land parcel's edge."""
+    if kerbed is None or not (work.root / section_stage.STAGE / section_stage.KERBS).exists():
+        return False
+    found = work.read_json(section_stage.STAGE, section_stage.KERBS).get("footpath_source_m")
+    return found is not None and not found["parcels"]
+
+
 def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerbed, road_clear, footprints: list,
-                  real_crowns: bool, attributions: list, rng: np.random.Generator):
+                  real_crowns: bool, attributions: list, rng: np.random.Generator, standard_paths: bool = False):
     """The council's street trees beside its own kerbs (`core.street_trees`): `trees` with the council's added at the
     end; each tree's street family (None for the generic ones), or None where no council tree is placed; which trees the
     council's replace (the generic ones in the reserve), or None; and a summary, or None for a road outside the
     council's area or without kerbs. Without the data (no mirror, or one without trees) nothing changes, with a log
-    line and no warning. `rng` is the street trees' own."""
+    line and no warning. `rng` is the street trees' own. `standard_paths`: no land parcel gave a footpath its back edge
+    on this road, so beside a kerb that isn't the council's own line either, a tree's place is the kerb's
+    (`street_trees.place`'s `assumed`)."""
     from mapcreator.core import street_trees as st
     from mapcreator.providers.councils import kerb_lines as kl
     from mapcreator.providers.councils import street_trees as stp
@@ -458,8 +512,11 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
     council_kerbs = [ln for src, kind, ln in (lines.lines if lines is not None else ())
                      if src in own and kind == kl.KERB]
     sides = st.covered(c["s"], xy, heading, kerbed, council_kerbs)
+    assumed = None
     if any(k not in stp.OWN_KERBS for k in data.sources):
         near = st.covered_near(xy, kerbed, data.xy)
+        if standard_paths:
+            assumed = {side: near[side] & ~sides[side] for side in "LR"}
         sides = {side: sides[side] | near[side] for side in "LR"}
     step = float(c["s"][1] - c["s"][0]) if len(c["s"]) > 1 else 1.0
     summary = {"source": " + ".join(a.dataset for a in data.attributions()) or "none here",
@@ -480,7 +537,8 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
     if drawn.any():
         height[drawn] = species.made_up_heights(fam[drawn], rng)
     height = np.clip(height, st.MIN_HEIGHT_M, st.MAX_HEIGHT_M)
-    placed = st.place(data.xy, height, xy, heading, sec["half_left"], sec["half_right"], kerbed, sides)
+    placed = st.place(data.xy, height, xy, heading, sec["half_left"], sec["half_right"], kerbed, sides,
+                      assumed)
     ok = np.ones(len(placed.index), bool)
     if len(ok):
         shapely.prepare(road_clear)
@@ -595,6 +653,7 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
         width[street] = street_rng.uniform(0.85, 1.15, int(street.sum()))
     if keep is not None:
         trees, ground, model, angle, width = trees.subset(keep), ground[keep], model[keep], angle[keep], width[keep]
+        street = street[keep]
         n = len(trees)
     used = sorted(set(model.tolist()))
     names = [every[i] for i in used]
@@ -607,9 +666,85 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
     size = np.clip(trees.height / own_height[model], *treefx.SIZE_CLIP) if n else np.zeros(0)
     np.savez(fx / "placement.npz",
              pos=frame.to_ac(trees.xy[:, 0], trees.xy[:, 1], ground) if n else np.zeros((0, 3)),
-             model=model, size=size, angle=angle, width=width, names=np.array(names))
+             model=model, size=size, angle=angle, width=width, names=np.array(names),
+             street=street)
     trunk = np.array([treefx.trunk_radius(models[name]) for name in names])
     return names, trunk[model] * size * width, folded
+
+
+def _add_to_list(out, model: treefx.TreeModel, own_textures: dict[str, bytes], pos: np.ndarray, size: np.ndarray,
+                 angle: np.ndarray, width: np.ndarray) -> None:
+    """One more model, with textures of its own if it has any, and its plants at the end of the Tree FX list already
+    written: the trees before them stay as they are."""
+    fx = out / "treefx"
+    (fx / f"{model.name}.bin").write_bytes(treefx.model_bin(model, treefx.texture_files() | own_textures))
+    p = dict(np.load(fx / "placement.npz"))
+    add = {"pos": pos, "model": np.full(len(size), len(p["names"])), "size": size, "angle": angle, "width": width,
+           "names": np.array([model.name]), "street": np.zeros(len(size), bool)}
+    np.savez(fx / "placement.npz", **{k: np.concatenate([p[k], add[k]]) for k in add})
+
+
+SHRUB_SEED = 0x5C2B  # the bushes' own generator: `_seed(job)` xor this
+SHRUBS = "shrubs.json"  # written where the track has any: its note goes in ATTRIBUTION.txt
+
+
+def _shrub_cover(region, settings: Settings, vmap, xy: np.ndarray, dem):
+    """How bushes cover the ground at points (`core.shrubs`): by TASVEG's communities, or on the mainland by the ground
+    classes; None without either map."""
+    if isinstance(vmap, species.VegetationMap):
+        return shrubs_core.from_communities(vmap)
+    if region.grass is None:
+        return None
+    try:
+        gmap = region.grass(xy, shrubs_core.REACH_M + 10, settings, elevation=dem.sample)
+    except Exception as e:  # noqa: BLE001 - scenery, not the road
+        log.warning("bushes: the ground classes are unavailable (%s: %s); none placed", type(e).__name__, e)
+        return None
+    return shrubs_core.from_ground(gmap) if gmap is not None and len(gmap) else None
+
+
+def _shrubs(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.ndarray, ground, dem, frame, out, kerbed,
+            sight, blocked: list, fords=()) -> dict:
+    """Heath, scrub and gorse bushes added to the Tree FX list already written: a summary, {} where none stand. They
+    have no colliders. The track stage stands them on the ground as built and drops those that touch a paddock fence:
+    the mesh stage builds both while this stage runs."""
+    note = out / SHRUBS
+    note.unlink(missing_ok=True)
+    xy = c["xy"]
+    cover = _shrub_cover(region, settings, vmap, xy, dem)
+    if cover is None:
+        return {}
+    where = shapely.LineString(xy).buffer(shrubs_core.REACH_M).difference(shapely.unary_union(blocked))
+    rng = np.random.default_rng(_seed(job) ^ SHRUB_SEED)
+    placed = shrubs_core.place(where, cover, ground, trees_xy, xy, c["s"], rng)
+    ok = _clear_of_spawns(placed.xy, placed.radius, job, c, sec)
+    ok &= ~gates_core.in_water(fords, c, sec, placed.xy, placed.z)
+    if kerbed is not None and len(placed):  # a kerbed town street has gardens and footpaths, whatever the map says
+        _, station = scenery.edge_distance(placed.xy, xy, c["heading"], sec["half_left"], sec["half_right"])
+        ok &= ~((kerbed.k["L"] > 0.5) | (kerbed.k["R"] > 0.5))[station]
+    if sight is not None and len(placed):
+        ok &= ~stub_closures.sight_blocked(sight, placed.xy, placed.radius / stub_closures.SIGHT_CROWN_PER_M)
+    placed = placed.subset(ok)
+    if not len(placed):
+        return {}
+    angle = rng.uniform(0, 360, len(placed))
+    pos = frame.to_ac(placed.xy[:, 0], placed.xy[:, 1], placed.z)
+    counts = {}
+    own = treefx.shrub_textures()
+    for k, name in ((shrubs_core.HEATH, treefx.HEATH_SHRUB), (shrubs_core.GORSE, treefx.GORSE_SHRUB)):
+        mine = placed.model == k
+        if not mine.any():
+            continue
+        model = treefx.shrub_model(name)
+        height, half_w = model.box
+        size = placed.height[mine] / height
+        # Tree FX scales a bush's spread with its height; `width` undoes it.
+        _add_to_list(out, model, own, pos[mine], size, angle[mine], placed.radius[mine] / (half_w * size))
+        counts[name] = int(mine.sum())
+    summary = {"placed": len(placed), "per_km": round(len(placed) / max(float(c["s"][-1]) / 1000, 1e-6)), **counts}
+    note.write_text(json.dumps({"note": list(shrubs_core.NOTE), **summary}, indent=1), encoding="utf-8")
+    log.info("bushes: %s", json.dumps(summary))
+    return summary
 
 
 def _attr(module: str):
