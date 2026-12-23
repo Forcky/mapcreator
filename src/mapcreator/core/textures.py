@@ -257,6 +257,7 @@ ROAD_TILE_M = 12.0  # one texture repeat along the road: a 3 m dash and a 9 m ga
 LINE_W_M = 0.10
 EDGE_INSET_M = 0.15
 DASH_M = 3.0
+CENTRE_CLEAR_U = 0.02  # past the dashed centre line's edge, with room for the texture's smaller mips
 # The carriageway each sealed texture is drawn for: u = 0..1 stretches it to the road's real width.
 ROAD_MARKED_WIDTH_M = 6.4
 ROAD_PLAIN_WIDTH_M = 4.0
