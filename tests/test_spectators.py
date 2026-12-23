@@ -323,5 +323,5 @@ def test_the_track_stage_places_them_and_the_validator_checks_them(tmp_path, mon
 
 def test_the_attribution_file_says_they_are_made_up(tmp_path):
     for crowd in (True, False):
-        track_stage._write_attribution(tmp_path, [], "A road", crowd=crowd)
+        track_stage._write_attribution(tmp_path, [], "A road", notes=[track_stage.SPECTATORS_LINE] * crowd)
         assert (track_stage.SPECTATORS_LINE in (tmp_path / "ATTRIBUTION.txt").read_text()) == crowd
