@@ -41,6 +41,7 @@ import httpx
 import numpy as np
 
 from mapcreator import config
+from mapcreator.core import circuit as circuit_core
 from mapcreator.core import junctions as junctions_core
 from mapcreator.core import roundabouts
 from mapcreator.core import tunnels
@@ -62,6 +63,8 @@ __all__ = ["DevRouter", "GraphHopperRouter", "NoRoute", "OutOfArea", "RoutePrevi
 # road, to keep within MAX_GUIDE_POINTS), none within GUIDE_END_M of a leg's ends, where the person's own points are.
 GUIDE_STEP_M = 100.0
 GUIDE_END_M = 25.0
+# A circuit's path ends where it began: the router put the same point on the same road twice.
+CLOSES_WITHIN_M = 1.0
 
 
 class RoutingError(Exception):
@@ -135,7 +138,9 @@ class RoutePreview(TypedDict):
 
 
 class Router(Protocol):
-    def preview(self, waypoints: Sequence[Waypoint]) -> RoutePreview: ...
+    """`circuit`: the waypoints go round a loop, the last being the first again (`Job.circuit`)."""
+
+    def preview(self, waypoints: Sequence[Waypoint], *, circuit: bool = False) -> RoutePreview: ...
 
 
 def supported_regions() -> str:
@@ -161,14 +166,16 @@ def check_region(waypoints: Sequence[Waypoint]) -> Region:
 def _preview(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np.ndarray,
              rings: Sequence[dict] = (), names: Sequence[str | None] | None = None,
              tunnels: Sequence[tuple[float, float]] = (), points_xy: np.ndarray | None = None,
-             access: Sequence[dict] = (), fords: int = 0, soft: Sequence[dict] = ()) -> RoutePreview:
+             access: Sequence[dict] = (), fords: int = 0, soft: Sequence[dict] = (), *,
+             circuit: bool = False) -> RoutePreview:
     """The preview for the page; `xy` is the same line in the region's metres, to measure any road driven twice.
     `rings`: the roundabouts it drives, as `roundabouts.preview_notes` takes them (`from_m`, `to_m` along `xy`,
     `radius_m`). `names`: the road each segment of `xy` is on, where the router says (`route_stage.u_turn`).
     `tunnels`: the stretches through a tunnel (from, to, in metres along `xy`). `points_xy`: the person's points in
     the same metres, so a turn back at one of them names it (`route_stage.turn_back_place`). `access`: the stretches
     on a track or a forestry, permit or farm road (`route_stage.access_spans`); `fords`: how many fords it goes
-    through, where the router knows; `soft`: the stretches on a soft track built as dirt (`route_stage.soft_kind`)."""
+    through, where the router knows; `soft`: the stretches on a soft track built as dirt (`route_stage.soft_kind`).
+    `circuit`: the route goes round a loop, refused as the build refuses one (`_refuse_circuit`)."""
     out: RoutePreview = {"coordinates": [[round(float(a), 6), round(float(b), 6)] for a, b in zip(lon, lat)],
                          "length_m": round(float(length_m), 1)}
     if rings:
@@ -187,6 +194,9 @@ def _preview(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np
                           for a, b in _merged(tunnels)]
     if access or fords or soft:
         out["tracks"] = track_notes(lon, lat, xy, access, fords, soft)
+    if circuit:
+        _refuse_circuit(out, lon, lat, length_m, xy, [(r["from_m"], r["to_m"]) for r in rings], names, points_xy)
+        return out
     # Too short for the start and finish gates: refused before anything else, as the build's route stage does.
     if length_m < route_stage.MIN_LENGTH_M:
         out["too_short"] = {"message": route_stage.too_short_message(float(length_m))}
@@ -218,6 +228,67 @@ def _preview(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np
                              "along_m": round(along_m, 1), "retraced_m": 0.0,
                              "message": route_stage.alongside_message(along_m, earlier_m)}
     return out
+
+
+def _refuse_circuit(out: RoutePreview, lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np.ndarray,
+                    rings: Sequence[tuple[float, float]], names: Sequence[str | None] | None,
+                    points_xy: np.ndarray | None) -> None:
+    """Add to a circuit's preview why no build accepts it, if none does: the route stage's checks of a loop, in its
+    order (`route_stage.refusal`). They read the loop started in the middle of its longest segment, so that a turn back
+    at the person's first point, where the line starts and ends, is seen like any other; distances are still given from
+    that point."""
+    if length_m < route_stage.MIN_CIRCUIT_M:
+        out["too_short"] = {"message": route_stage.too_short_message(float(length_m), closed=True)}
+        return
+    s = cumulative(xy)
+    total = float(s[-1])
+    points_xy = points_xy[:-1] if points_xy is not None else None  # the last is the first again
+
+    def refuse(along_m: float, message: str, retraced_m: float = 0.0) -> None:
+        out["turns_back"] = {"lon": round(float(np.interp(along_m, s, lon)), 6),
+                             "lat": round(float(np.interp(along_m, s, lat)), 6),
+                             "along_m": round(along_m, 1), "retraced_m": round(retraced_m, 1), "message": message}
+
+    if not circuit_core.is_closed(xy, CLOSES_WITHIN_M):
+        refuse(0.0, route_stage.NOT_CLOSED_MESSAGE)
+        return
+    closed = np.vstack([xy[:-1], xy[:1]])
+    at = circuit_core.longest_segment_middle(closed)
+    line, segment = circuit_core.roll(closed, np.arange(len(closed) - 1), at)
+    ls = cumulative(line)
+    names = [names[int(k)] for k in segment] if names is not None else None
+
+    def back_at(m: float) -> float:
+        return (float(m) + at) % total
+
+    found = route_stage.turn_back(line, route_stage.PREVIEW_MARGIN_DEG)
+    if found is not None:
+        back, retraced_m = found
+        along_m = back_at(ls[back])
+        refuse(along_m, route_stage.turns_back_message(
+            retraced_m, along_m, **route_stage.turn_back_place(line, back, retraced_m, points_xy, names), closed=True),
+            retraced_m)
+        return
+    spans = []
+    for a, b in rings:
+        a, b = (a - at) % total, (b - at) % total
+        spans += [(a, b)] if a <= b else [(a, total), (0.0, b)]
+    u = route_stage.u_turn(line, spans, names)
+    if u is not None:
+        refuse(back_at(ls[u]), route_stage.u_turn_message(back_at(ls[u])))
+        return
+    met = circuit_core.meets_itself(line)
+    if met is not None:
+        refuse(back_at(met[0]), route_stage.meets_itself_message())
+        return
+    beside = route_stage.alongside(line, closed=True)
+    if beside is not None:
+        along_m = back_at(ls[beside[0]])
+        refuse(along_m, route_stage.alongside_message(along_m, back_at(beside[1])))
+        return
+    # The build also keeps the start line off side roads, which only its own road data has.
+    if circuit_core.seam(line, 0.0, [], np.zeros(0)) is None:
+        refuse(0.0, route_stage.NO_SEAM_MESSAGE)
 
 
 def tunnel_message(along_m: float, length_m: float) -> str:
@@ -280,12 +351,14 @@ class DevRouter:
         self._settings = settings
         self._fetch = fetch  # used only when roads come from Overpass
 
-    def preview(self, waypoints: Sequence[Waypoint]) -> RoutePreview:
+    def preview(self, waypoints: Sequence[Waypoint], *, circuit: bool = False) -> RoutePreview:
         region = _region_logged(waypoints)
+        if circuit:  # never eased: a moved end or a dropped point would break the lap
+            return _logged(waypoints, lambda: self._route(waypoints, region, circuit=True))
         return _logged(waypoints, lambda: _eased(waypoints, region, self._route))
 
     def _route(self, waypoints: Sequence[Waypoint], region: Region,
-               avoid: Sequence[tuple[float, float]] = ()) -> RoutePreview:
+               avoid: Sequence[tuple[float, float]] = (), *, circuit: bool = False) -> RoutePreview:
         if avoid:
             raise NoRoute("No other way round.", reason="the dev router can't keep off a road")
         lons = [w.lon for w in waypoints]
@@ -317,7 +390,7 @@ class DevRouter:
         return _preview(lon, lat, cumulative(route.xy)[-1], route.xy, rings, route_stage.segment_names(route),
                         route_stage.tunnel_spans(route), np.column_stack([wx, wy]),
                         route_stage.route_access_spans(route), route_stage.ford_count(route),
-                        route_stage.route_soft_spans(route))
+                        route_stage.route_soft_spans(route), circuit=circuit)
 
 
 # GraphHopper names the reason for a 400 in hints[].details (Java exception class names).
@@ -358,12 +431,14 @@ class GraphHopperRouter:
         self._details = [self.ROUNDABOUT_DETAIL, self.STREET_DETAIL, self.ENVIRONMENT_DETAIL, self.CLASS_DETAIL,
                          self.ACCESS_DETAIL, self.TRACK_TYPE_DETAIL, self.SURFACE_DETAIL]
 
-    def preview(self, waypoints: Sequence[Waypoint]) -> RoutePreview:
+    def preview(self, waypoints: Sequence[Waypoint], *, circuit: bool = False) -> RoutePreview:
         region = _region_logged(waypoints)
+        if circuit:  # never eased: a moved end or a dropped point would break the lap
+            return _logged(waypoints, lambda: self._route(waypoints, region, circuit=True))
         return _logged(waypoints, lambda: _eased(waypoints, region, self._route))
 
     def _route(self, waypoints: Sequence[Waypoint], region: Region,
-               avoid: Sequence[tuple[float, float]] = ()) -> RoutePreview:
+               avoid: Sequence[tuple[float, float]] = (), *, circuit: bool = False) -> RoutePreview:
         body = {
             "points": [[w.lon, w.lat] for w in waypoints],  # GraphHopper's POST body takes [lon, lat]
             "profile": self._profile,
@@ -385,7 +460,7 @@ class GraphHopperRouter:
             raise RouterUnavailable("The route preview service didn't answer. Try again in a minute.",
                                     reason=f"router: {_failure(e)}") from e
         if r.status_code == 200:
-            return self._parse(r, region, waypoints)
+            return self._parse(r, region, waypoints, circuit)
         if 400 <= r.status_code < 500:
             raise self._error(r)
         raise RouterUnavailable("The route preview service is having trouble. Try again in a minute.",
@@ -419,7 +494,8 @@ class GraphHopperRouter:
         return {d.strip() for d in m.group(1).split(",") if d.strip()} if m else set()
 
     @staticmethod
-    def _parse(r: httpx.Response, region: Region, waypoints: Sequence[Waypoint] = ()) -> RoutePreview:
+    def _parse(r: httpx.Response, region: Region, waypoints: Sequence[Waypoint] = (),
+               circuit: bool = False) -> RoutePreview:
         try:
             path = r.json()["paths"][0]
             coords = path["points"]["coordinates"]
@@ -442,7 +518,7 @@ class GraphHopperRouter:
         return _preview(lon, lat, length, xy, GraphHopperRouter._rings(path, xy), names,
                         GraphHopperRouter._tunnels(path, xy), points_xy,
                         GraphHopperRouter._access(path, xy, names), GraphHopperRouter._fords(path, xy),
-                        GraphHopperRouter._soft(path, xy, names))
+                        GraphHopperRouter._soft(path, xy, names), circuit=circuit)
 
     @staticmethod
     def _check_snaps(path: dict, points_xy: np.ndarray, to_xy) -> None:
@@ -613,10 +689,18 @@ def guide(preview: RoutePreview, waypoints: Sequence[Waypoint]) -> list[list[Way
     a, d = xy[:-1], np.diff(xy, axis=0)
     len2 = np.maximum((d * d).sum(axis=1), 1e-12)
     along, after = [], 0.0
-    for w in waypoints:
+    loop = len(waypoints) > 2 and waypoints[0] == waypoints[-1]  # a circuit: its one first point is at both ends
+    for i, w in enumerate(waypoints):
         p = np.array(to_xy.transform(w.lon, w.lat), dtype=float)
         t = np.clip(((p - a) * d).sum(axis=1) / len2, 0.0, 1.0)
         at = s[:-1] + t * np.sqrt(len2)
+        if loop and i in (0, len(waypoints) - 1):
+            end = 0 if i == 0 else -1
+            if np.hypot(*(xy[end] - p)) > MAX_SNAP_M:
+                return None
+            after = float(s[end])
+            along.append(after)
+            continue
         dist = np.where(at >= after - 1e-6, np.hypot(*(a + d * t[:, None] - p).T), np.inf)
         k = int(np.argmin(dist))
         if not np.isfinite(dist[k]) or dist[k] > MAX_SNAP_M:
@@ -636,8 +720,10 @@ def line_ends(preview: RoutePreview, waypoints: Sequence[Waypoint]) -> list[Wayp
     """A job's points with the start and finish where the preview's line has them. The person's own can be nearer
     another road: beside a junction, across a divided road, or where the router had to keep off the nearest
     (`GraphHopperRouter._keep_off`). The build, which takes the nearest, would then begin or end on that one and turn
-    round to join the line."""
+    round to join the line. A circuit's one first point stays the same at both ends."""
     ends = [Waypoint(lon=float(c[0]), lat=float(c[1])) for c in (preview["coordinates"][0], preview["coordinates"][-1])]
+    if waypoints[0] == waypoints[-1]:
+        ends[1] = ends[0]
     return [ends[0], *waypoints[1:-1], ends[1]]
 
 

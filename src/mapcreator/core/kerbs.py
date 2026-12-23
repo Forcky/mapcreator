@@ -786,6 +786,34 @@ KEYS = ("kerb_left", "kerb_right", "path_left", "path_right", "paved_left", "pav
         "concrete_right")
 
 
+# The summary's lengths of road (its other values are widths).
+SUMMARY_LENGTHS = ("rule_m", "footpath_source_m", "no_footpath_m", "concrete_m", "divided_m", "council_m",
+                   "council_bare_m")
+
+
+def unwrapped(p: Plan, wrap) -> Plan:
+    """A plan made on a circuit's line wrapped past both ends (`circuit.Wrap`), cut back to the circuit. The summary's
+    kerbed lengths are the circuit's own; the other lengths are shared out by them."""
+    def back(sides: dict) -> dict:
+        return {side: wrap.back(np.asarray(v)) for side, v in sides.items()}
+
+    out = Plan(back(p.kerb), back(p.path), back(p.paved), back(p.concrete), back(p.half), wrap.back(np.asarray(p.cbd)),
+               dict(p.summary), p.council)
+    on = (out.kerb["L"][:-1] > 0) | (out.kerb["R"][:-1] > 0)  # the last station is the first again
+    kerbed_m = round(float(on.sum() * wrap.step), 1)
+    share = kerbed_m / max(float(p.summary.get("kerbed_m", 0.0)), 1e-9)
+    for key in SUMMARY_LENGTHS:
+        if key in out.summary:
+            v = out.summary[key]
+            out.summary[key] = ({k: round(x * share, 1) for k, x in v.items()} if isinstance(v, dict)
+                                else round(v * share, 1))
+    out.summary["kerbed_m"] = kerbed_m
+    if "cbd_m" in out.summary:
+        out.summary["cbd_m"] = round(float(out.cbd[:-1].sum() * wrap.step), 1)
+        out.summary["stretches"] = [[round(a * wrap.step, 1), round((b - 1) * wrap.step, 1)] for a, b in _runs(on)]
+    return out
+
+
 def arrays(p: Plan) -> dict[str, np.ndarray]:
     """The plan's arrays as section.npz keeps them."""
     return {"kerb_left": p.kerb["L"], "kerb_right": p.kerb["R"], "path_left": p.path["L"], "path_right": p.path["R"],

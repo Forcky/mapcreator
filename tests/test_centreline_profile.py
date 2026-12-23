@@ -228,7 +228,8 @@ def _tightest(line: cl.Centreline) -> float:
 
 
 # Real roads from the survey of Dec 2026, as centimetre steps between OSM nodes: each was refused at the end of its
-# build for a bend our own smoothing made. The first two begin partway round a turning circle, the third crosses a roundabout.
+# build for a bend our own smoothing made. The first two are partway round a turning circle, the third crosses a
+# roundabout.
 TIGHTENED = {
     "adelaide": [0, 0, 110, 202, 219, 207, 294, 135, 324, 31, 316, -78, 267, -175, 196, -253, 101, -301, 3, -282, -80,
                  -271, -154, -235, -217, -181, 733, -7969, 78, -925, 503, -5972, -14, -320, -381, -770, 287, -2811, 275,
@@ -264,3 +265,12 @@ def test_a_bend_that_really_is_too_tight_stays_for_validation_to_judge():
 def test_a_line_with_no_tight_bend_is_the_same_with_easing():
     xy = _arc(60.0, 120.0, 12.0)
     assert np.array_equal(cl.smooth(xy).xy, cl.smooth(xy, ease=True).xy)
+
+
+def test_a_circuits_tight_bend_is_eased_and_its_ends_still_meet():
+    # A block with one corner cut into two bends close together, started on a straight.
+    xy = np.array([[100.0, 0.0], [200.0, 0.0], [200.0, 150.0], [40.0, 150.0], [34.0, 141.0], [40.0, 134.0],
+                   [0.0, 134.0], [0.0, 0.0], [100.0, 0.0]])
+    plain, eased = cl.smooth(xy, closed=True), cl.smooth(xy, closed=True, ease=True)
+    assert _tightest(eased) > _tightest(plain)
+    assert np.array_equal(eased.xy[0], eased.xy[-1]) and eased.s[-1] == len(eased.s) - 1

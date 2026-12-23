@@ -33,7 +33,7 @@
 
     <section id="panel" class="panel" aria-labelledby="panel-title" tabindex="-1">
       <h2 id="panel-title">Your road</h2>
-      <p class="hint">Click the map to add a start, then a finish. Each further click adds a point and becomes the new finish. Drag points to move them.</p>
+      <p class="hint">Click the map to add a start, then a finish. Each further click adds a point and becomes the new finish. Drag points to move them. <span id="circuit-invite" hidden>For a circuit with laps, tick Circuit and put at least three points round a loop.</span></p>
       <p class="hint">With a keyboard: select the map, move it with the arrow keys and zoom with + and −, then use Add point at map centre.</p>
 
       <div class="map-tools">
@@ -45,6 +45,11 @@
       </div>
 
       <h3 class="subhead">Points</h3>
+      <label class="check circuit-check" id="circuit-choice" hidden>
+        <input type="checkbox" id="circuit-toggle" aria-describedby="circuit-hint">
+        <span>Circuit: join the last point back to the start</span>
+      </label>
+      <p id="circuit-hint" class="hint" hidden>The track has a start/finish line and counts laps. The loop can't cross or reuse its own road, and there's no pit lane.</p>
       <p id="points-empty" class="hint">No points yet.</p>
       <ol id="points" class="points"></ol>
       <div class="row">
@@ -63,8 +68,8 @@
         <fieldset>
           <legend>Layouts</legend>
           <label class="radio"><input type="radio" name="layouts" value="both" checked> Both directions</label>
-          <label class="radio"><input type="radio" name="layouts" value="forward"> Start to finish only</label>
-          <label class="radio"><input type="radio" name="layouts" value="reverse"> Finish to start only</label>
+          <label class="radio"><input type="radio" name="layouts" value="forward"> <span id="forward-label">Start to finish only</span></label>
+          <label class="radio"><input type="radio" name="layouts" value="reverse"> <span id="reverse-label">Finish to start only</span></label>
         </fieldset>
 
         <fieldset>

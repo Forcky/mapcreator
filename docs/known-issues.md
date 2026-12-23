@@ -60,6 +60,13 @@ Answered at M4 (AI opponents; Grasstree Hill, both layouts, and Brinktop Road; 8
   - In practice the AI leave their pit boxes at random times. The pit boxes are our grid spots on the road, so in one of the two practice runs (forward) cars bumped the ones still standing ahead. The damage was light, but two of the bumped cars went back to their boxes and stayed there for the rest of the session.
 - **Frame rate:** 7 AI opponents cost about 1% on the GTX 1660 Ti at 1440p. On the reverse layout, the median was 63 fps with 8 cars against 64 alone (slowest 10%: 48 against 49), and each kilometre's median stayed within 7%. The worst single samples dipped further: 26 fps against 41.
 
+## Closed circuits
+
+- **A lap can't use a place twice.** A loop that crosses its own road, on the level or by a bridge, is refused. Allowing it needs the ground, the gates and the AI line to tell two roads at one place apart.
+- **What's kept off the ends of a road is kept off the seam.** Signals, signs and parking within 70 m, gates and fords within 120 m, and a tunnel's box within 30 m of the seam are left out, as they are at the ends of any road. The seam is chosen away from side roads, so it costs little.
+- **No pit lane.** The pit boxes are spots beside the road near the start line, with nothing drawn to mark them.
+- **In practice some AI cars never leave their boxes** (23 Dec, Lutana block, 8 cars, 570 s): 2 of 7 left clockwise. The others turned the wheel towards the road between 36 and 81 s in, then held the brake to the end. On a stock circuit (Magione) none of the 7 left either in the same time, but they never tried. The cause isn't known; slope, distance from the road and a car in front are ruled out. Races aren't affected: the cars start from the grid.
+
 ## Gravel and narrow roads
 
 Lower Swamp Road and Hartz Road have been raced by the AI in game (5 Nov), but nobody has driven them by hand yet. The `GRAVEL` surface's numbers (`docs/ac-format.md`) started from community gravel stages and are to be tuned by feel.
@@ -596,6 +603,11 @@ Hobart's parking bays, yellow no-stopping lines and parking signs from the counc
   - **Queensland and NSW stay on OSM.** TMR's speed limits dataset has needed a login since late 2025 (it was CC BY 4.0); TfNSW's is open but its licence reads "Creative Commons Attribution" with no version (`docs/data-sources.md`).
   - **To check in game:** Mount Dandenong Tourist Road with a mirror (or `live`): where the zones' 50 and 60 stretches put the signs against OSM's 50/60/70, and that no 40 stands at the schools (about 6.1-6.4, 7.2-7.6 and 13.2-13.4 km from Ferntree Gully).
 
+- **Speed limits in New South Wales: Transport for NSW's posted zones where mirrored, OSM elsewhere** (22 Dec 2026; `nsw_speed_limits`, `providers/nsw/speed_zones.py`, CC BY 4.0). The same rule as Tasmania's and Victoria's: the zones set only the speed signs and the CAMs' limit; the road stays OSM's.
+  - **Only limits signed at all hours.** The State's default limits (50 km/h in built-up areas, 100 km/h elsewhere) are in the file as zones on 140,000 km of road, but they apply because no sign says otherwise, so they're left to OSM's tag. So are school, variable and wet weather zones; the ordinary zone under a school zone is a feature of its own, so its usual limit still shows.
+  - **Checked against the City of Sydney's road lines** (22 Dec, 356 km of its streets over 150 m long, with the build's own matching): a zone covers 82% of their length, 40 km/h on three quarters of that, and nine roads in ten have one limit throughout. George Street reads 40, 20 through the pedestrian blocks, then 40. Not yet compared with OSM's tags along a route, or driven in game.
+  - **A one-way zone gives its limit both ways**, as the file doesn't say which way its line is drawn (207 features).
+  - **Near a border** (0.3 degrees) both states' mirrors are read, as the states' outlines are that coarse; each zone used is credited to its own state.
 ## Elevation
 
 - **The grade cap drifted the road off a coarse DEM** (the Great Alpine Road on Vicmap's 10 m DEM, found 30 Nov 2026 while building mainland grass).

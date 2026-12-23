@@ -192,61 +192,83 @@ def fillet(xy: np.ndarray, radius: float = CORNER_RADIUS_M, *, min_deg: float = 
 
 
 def smooth(polyline: np.ndarray, *, step: float = 1.0, sigma_m: float = 0.3, dense_m: float = 2.0,
-           corner_radius_m: float = CORNER_RADIUS_M, ease: bool = False) -> Centreline:
-    """`ease`: also relax what comes out too tight to drive (`ease_tight`). A line with nothing that tight is the same
-    either way."""
+           corner_radius_m: float = CORNER_RADIUS_M, closed: bool = False, ease: bool = False) -> Centreline:
+    """The polyline as a smooth line with a station every `step` metres. `closed`: a circuit (`core.circuit`), whose
+    last point is its first, on a straight: the spline is periodic, so the road runs through the join as it does
+    anywhere, and the whole loop is scaled about its middle by the part of a step its length is out (under 0.1 m
+    anywhere, for a step of 1 m), so its last station is its first and every step is a whole one. `ease`: also widen
+    what comes out too tight to drive (`ease_tight`); a line with nothing that tight is the same either way."""
     polyline = np.asarray(polyline, dtype=float)
     rounded, rounded_src = fillet(polyline, corner_radius_m)
     dense, u, src = resample(rounded, dense_m)
     src = rounded_src[np.clip(src, 0, len(rounded_src) - 1)]
     if len(dense) < 8:
         raise ValueError("route too short to build a track")
-    tck, _ = splprep([dense[:, 0], dense[:, 1]], u=u, s=len(dense) * sigma_m**2, k=5)
+    tck, _ = splprep([dense[:, 0], dense[:, 1]], u=u, s=len(dense) * sigma_m**2, k=5,
+                     per=1 if closed else 0)
 
-    s, uu, xy, heading, curvature = _evaluate(tck, 0.0, u[-1], step)
-    if ease:
-        eased = ease_tight(xy, curvature, step)
-        if eased is not None:
-            lead = np.arange(1, EASE_LEAD_M + 1)[:, None]
-            before = eased[0] - lead[::-1] * _unit(eased[1] - eased[0])
-            after = eased[-1] + lead * _unit(eased[-1] - eased[-2])
-            line = np.vstack([before, eased, after])
-            along = cumulative(line)
-            tck, _ = splprep(line.T, u=along, s=len(line) * EASE_SIGMA_M**2, k=5)
-            s, at, xy, heading, curvature = _evaluate(tck, along[EASE_LEAD_M], along[-1 - EASE_LEAD_M], step)
-            uu = np.interp(at, along[EASE_LEAD_M:-EASE_LEAD_M], uu)
+    s, uu, xy, heading, curvature = _evaluate(tck, 0.0, u[-1], step, closed)
+    eased = ease_tight(xy, curvature, step, closed=closed) if ease else None
+    if eased is not None:
+        lead = 0 if closed else EASE_LEAD_M
+        out = np.arange(1, lead + 1)[:, None]
+        line = np.vstack([eased[0] - out[::-1] * _unit(eased[1] - eased[0]), eased,
+                          eased[-1] + out * _unit(eased[-1] - eased[-2])])
+        along = cumulative(line)
+        tck, _ = splprep(line.T, u=along, s=len(line) * EASE_SIGMA_M**2, k=5, per=1 if closed else 0)
+        own = along[lead:len(line) - lead]  # without the leads
+        s, at, xy, heading, curvature = _evaluate(tck, own[0], own[-1], step, closed)
+        uu = np.interp(at, own, uu)
     source = src[np.clip(np.searchsorted(u, uu, side="right") - 1, 0, len(src) - 1)]
     dev = float(distance_to_polyline(xy, polyline).max())
     return Centreline(s=s, xy=xy, heading=heading, curvature=curvature, source_index=source, max_deviation_m=dev)
 
 
-def _evaluate(tck, start: float, end: float, step: float) -> tuple[np.ndarray, ...]:
-    """A fitted spline at true `step` arc-length steps: the distances, the spline's parameter, the points, the heading
-    and the curvature. The parameter is the input's arc length, not the smoothed curve's, so true arc length is
-    tabulated on a fine grid, then inverted."""
+def _evaluate(tck, start: float, end: float, step: float, closed: bool) -> tuple[np.ndarray, ...]:
+    """A fitted spline between two values of its parameter at true `step` arc-length steps (`smooth`'s `closed`): the
+    distances, the parameter, the points, the heading and the curvature."""
+    # The spline's parameter is the input's arc length, not the smoothed curve's.
+    # Tabulate true arc length on a fine grid, then invert it for exact 1 m steps.
     fine = np.linspace(start, end, int((end - start) / 0.25) + 2)
-    arc = cumulative(np.column_stack(splev(fine, tck)))
+    fx, fy = splev(fine, tck)
+    arc = cumulative(np.column_stack([fx, fy]))
     s = np.arange(0.0, arc[-1], step)
+    scale = 1.0
+    if closed:
+        n = max(int(round(arc[-1] / step)), 1)
+        scale = n * step / arc[-1]
+        s = np.arange(n + 1) * step
+        arc = arc * scale
     uu = np.interp(s, arc, fine)
+
     x, y = splev(uu, tck)
     dx, dy = splev(uu, tck, der=1)
     ddx, ddy = splev(uu, tck, der=2)
+    xy = np.column_stack([x, y])
     heading = np.unwrap(np.arctan2(dy, dx))
     curvature = (dx * ddy - dy * ddx) / np.maximum((dx * dx + dy * dy) ** 1.5, 1e-12)
-    return s, uu, np.column_stack([x, y]), heading, curvature
+    if closed:
+        middle = xy[:-1].mean(axis=0)
+        xy = middle + (xy - middle) * scale
+        curvature = curvature / scale
+        # The last station is the first, to the last bit, whole turns of heading apart.
+        xy[-1], curvature[-1] = xy[0], curvature[0]
+        heading[-1] = heading[0] + 2 * np.pi * np.round((heading[-1] - heading[0]) / (2 * np.pi))
+    return s, uu, xy, heading, curvature
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
     return v / max(float(np.hypot(*v)), 1e-9)
 
 
-def ease_tight(xy: np.ndarray, curvature: np.ndarray, step: float = 1.0) -> np.ndarray | None:
+def ease_tight(xy: np.ndarray, curvature: np.ndarray, step: float = 1.0, *,
+               closed: bool = False) -> np.ndarray | None:
     """The line with its stretches tighter than EASE_RADIUS_M eased to that, or None where none is or can be.
 
     The spline spends its allowance over the whole route, so a curve the map draws at 8 m can come out at 4 m, mostly
     at the route's very ends or where a corner has another bend right beside it. Each such stretch is redrawn as the
     nearest line that is wide enough. Where that would move the road more than EASE_SHIFT_M, the bend really is that
-    tight: it's left alone, for validation to judge."""
+    tight: it's left alone, for validation to judge. `closed`: a circuit, whose join keeps its place."""
     at = np.flatnonzero(np.abs(curvature) > 1.0 / EASE_RADIUS_M)
     if not len(at):
         return None
@@ -254,7 +276,7 @@ def ease_tight(xy: np.ndarray, curvature: np.ndarray, step: float = 1.0) -> np.n
     reach = int(np.ceil(EASE_REACH_M / step))
     for group in np.split(at, np.flatnonzero(np.diff(at) > 2 * reach) + 1):
         lo, hi = max(int(group[0]) - reach, 0), min(int(group[-1]) + reach + 1, len(xy))
-        line = _widen(out[lo:hi], step, fixed_start=lo > 0, fixed_end=hi < len(xy))
+        line = _widen(out[lo:hi], step, fixed_start=closed or lo > 0, fixed_end=closed or hi < len(xy))
         if line is not None:
             out[lo:hi], changed = line, True
     return out if changed else None

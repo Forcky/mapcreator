@@ -1,0 +1,491 @@
+"""Closed circuits (`core.circuit`): a loop of road built whole, with counted laps, and never one that meets itself."""
+
+import copy
+import dataclasses
+import json
+import re
+
+import httpx
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from mapcreator import config, regions
+from mapcreator.core import ai_line, circuit, kn5, pit_boxes, start_line, validate
+from mapcreator.core import centreline as cl
+from mapcreator.core.scene import Dummy
+from mapcreator.job import Job, Waypoint
+from mapcreator.pipeline import (mesh_stage, profile_stage, route_stage, scenery_stage, section_stage, track_stage,
+                                 validate_stage)
+from mapcreator.pipeline.workdir import WorkDir
+from mapcreator.providers.osm import graph as osm_graph
+from mapcreator.providers.osm import roads as osm_roads
+from mapcreator.service import db, refusals, routing, worker
+from mapcreator.service.api import ServiceSettings, ShownRoutes, create_app
+
+STAGES = (route_stage, profile_stage, section_stage, mesh_stage, scenery_stage, track_stage, validate_stage)
+EMPTY = {"elements": []}
+
+
+def ring(n=60, a=600.0, b=420.0):
+    """A closed oval, `n` segments."""
+    t = np.linspace(0, 2 * np.pi, n + 1)
+    xy = np.column_stack([a * np.cos(t), b * np.sin(t)])
+    xy[-1] = xy[0]
+    return xy
+
+
+def block(w=420.0, h=300.0, step=30.0):
+    """A town block's four straights, a node every `step` metres, from its south-west corner."""
+    corners = np.array([[0, 0], [w, 0], [w, h], [0, h], [0, 0]], float)
+    out = [corners[:1]]
+    for p, q in zip(corners[:-1], corners[1:]):
+        k = round(np.hypot(*(q - p)) / step)
+        out.append(p + (q - p) * (np.arange(1, k + 1) / k)[:, None])
+    return np.vstack(out)
+
+
+# -- the line ----------------------------------------------------------------------------------------------------------
+
+def test_a_loop_rolled_starts_elsewhere_and_stays_the_same_loop():
+    xy, way = block(), np.arange(len(block()) - 1)
+    length = cl.cumulative(xy)[-1]
+    for at in (0.0, 45.0, 60.0, length - 1.0, length):
+        out, ways = circuit.roll(xy, way, at)
+        assert circuit.is_closed(out) and len(ways) == len(out) - 1
+        assert cl.cumulative(out)[-1] == pytest.approx(length)
+        want = [np.interp(at % length, cl.cumulative(xy), xy[:, k]) for k in (0, 1)]
+        assert np.allclose(out[0], want)
+        middle = (out[:-1] + out[1:]) / 2  # each segment keeps its own way
+        for m, w in zip(middle, ways):
+            a, b = xy[w], xy[w + 1]
+            assert abs(np.hypot(*(m - a)) + np.hypot(*(b - m)) - np.hypot(*(b - a))) < 1e-6
+
+
+def test_a_loop_meets_itself_at_a_shared_place_or_a_crossing_and_an_oval_never():
+    assert circuit.meets_itself(ring()) is None and circuit.meets_itself(block()) is None
+    eight = np.array([[0, 0], [100, 100], [200, 0], [200, 100], [100, 0], [0, 100], [0, 0]], float)
+    along, earlier = circuit.meets_itself(eight)
+    assert along > earlier
+    shared = np.array([[0, 0], [100, 0], [200, 50], [200, -50], [100, 0], [50, -80], [0, 0]], float)
+    along, earlier = circuit.meets_itself(shared)
+    assert earlier == pytest.approx(100.0) and along > 200
+
+
+def test_the_seam_is_the_nearest_plain_straight_clear_of_what_it_must_avoid():
+    xy = block()
+    at = circuit.seam(xy, 0.0, [], np.zeros(0))
+    assert min(abs(at - c) for c in (0, 420, 720, 1140, 1440)) >= circuit.SEAM_CORNER_M
+    moved = circuit.seam(xy, 0.0, [(at - 100, at + 100)], np.zeros(0))
+    assert abs(moved - at) > 100
+    assert circuit.seam(xy, 0.0, [(0.0, 1440.0)], np.zeros(0)) is None
+
+
+def test_a_loop_never_starts_on_road_it_drives_twice():
+    # From the end of a side road 200 m long, round the block and back up it: the side road is its longest segment.
+    xy = np.vstack([[[210, -200]], [[210, 0]], block()[8:], block()[1:8], [[210, 0]], [[210, -200]]])
+    side = 200.0
+    length = cl.cumulative(xy)[-1]
+    assert circuit.driven_twice(xy, np.array([100.0, length - 100.0, 700.0])).tolist() == [True, True, False]
+    for at_m in (circuit.longest_segment_middle(xy), circuit.seam(xy, 0.0, [], np.zeros(0))):
+        assert side <= at_m <= length - side
+
+
+def test_smoothing_a_loop_closes_it_without_a_kink_and_leaves_an_open_line_alone():
+    line = cl.smooth(ring(), closed=True)
+    assert np.array_equal(line.xy[0], line.xy[-1]) and line.curvature[0] == line.curvature[-1]
+    assert abs(line.heading[-1] - line.heading[0]) == pytest.approx(2 * np.pi)
+    assert np.allclose(np.hypot(*np.diff(line.xy, axis=0).T), line.s[1] - line.s[0], rtol=2e-3)
+    steps = np.diff(np.concatenate([line.heading, line.heading[1:4] + line.heading[-1] - line.heading[0]]))
+    assert np.abs(steps[-6:]).max() < 0.02
+    open_line = ring()[:40]
+    a, b = cl.smooth(open_line), cl.smooth(open_line, closed=False)
+    assert np.array_equal(a.xy, b.xy)
+
+
+# -- the job -----------------------------------------------------------------------------------------------------------
+
+LOOP = [{"lon": 147.30, "lat": -42.80}, {"lon": 147.31, "lat": -42.80}, {"lon": 147.31, "lat": -42.81},
+        {"lon": 147.30, "lat": -42.80}]
+
+
+def test_a_circuit_s_points_go_round_a_loop():
+    assert Job(track_id="loop", waypoints=LOOP, circuit=True).circuit
+    with pytest.raises(ValidationError, match="first again"):
+        Job(track_id="loop", waypoints=LOOP[:3], circuit=True)
+    with pytest.raises(ValidationError, match="at least 3 different"):
+        Job(track_id="loop", waypoints=[LOOP[0], LOOP[1], LOOP[0]], circuit=True)
+
+
+def test_only_a_circuit_s_stored_job_and_hash_know_of_circuits():
+    plain, loop = (Job(track_id="loop", waypoints=LOOP, circuit=c) for c in (False, True))
+    assert "circuit" not in db.job_dict(plain) and db.job_dict(loop)["circuit"] is True
+    assert db.route_hash(plain) != db.route_hash(loop)
+
+
+# -- made-up roads, in Tasmania's metres -------------------------------------------------------------------------------
+
+E0, N0 = 520000.0, 5260000.0
+TASMANIA = regions.region_for(147.25, -42.81)
+TO_LONLAT = TASMANIA.to_lonlat()
+
+
+def osm(*roads):
+    """OSM data for lines of (x, y, tags), nodes at the same place shared."""
+    ids, nodes, ways = {}, [], []
+    for w, (xy, tags) in enumerate(roads, start=1):
+        refs = []
+        for x, y in np.asarray(xy, float):
+            key = (round(x, 3), round(y, 3))
+            if key not in ids:
+                ids[key] = len(ids) + 1
+                lon, lat = TO_LONLAT.transform(E0 + x, N0 + y)
+                nodes.append({"type": "node", "id": ids[key], "lon": lon, "lat": lat})
+            refs.append(ids[key])
+        ways.append({"type": "way", "id": w, "nodes": refs, "tags": tags})
+    return {"elements": nodes + ways}
+
+
+def at(x, y):
+    lon, lat = TO_LONLAT.transform(E0 + x, N0 + y)
+    return {"lon": round(lon, 7), "lat": round(lat, 7)}
+
+
+STREET = {"highway": "residential", "name": "Block Street", "maxspeed": "50", "surface": "asphalt"}
+SIDE = {"highway": "unclassified", "name": "Side Road"}
+
+
+def town():
+    """The block, drawn as two ways, with a side road off its south side."""
+    xy = block()
+    return osm((xy[:25], STREET), (xy[24:], STREET), ([(210, 0), (210, -60), (210, -150)], SIDE))
+
+
+ROUND_THE_BLOCK = [at(100, 1), at(419, 150), at(200, 299), at(1, 150), at(100, 1)]
+
+
+def find(data, points, circuit_=True):
+    region = regions.job_region([Waypoint(**p) for p in points])
+    xy = np.column_stack(region.to_xy().transform([p["lon"] for p in points], [p["lat"] for p in points]))
+    return route_stage.find_guided_route(data, EMPTY, False, region.to_xy(), xy, None, 64.0, circuit=circuit_)
+
+
+def test_the_route_goes_round_and_starts_at_a_plain_straight_near_the_first_point():
+    route, _, _ = find(town(), ROUND_THE_BLOCK)
+    assert circuit.is_closed(route.xy) and cl.cumulative(route.xy)[-1] == pytest.approx(1440, abs=2)
+    x, y = route.xy[0] - [E0, N0]
+    assert abs(y) < 1 and 20 <= x <= 400 and abs(x - 210) >= route_stage.SEAM_JUNCTION_M
+    # The same points as a road with two ends keep their own start.
+    road, _, _ = find(town(), ROUND_THE_BLOCK[:4], circuit_=False)
+    assert np.hypot(*(road.xy[0] - [E0 + 100, N0])) < 1.5
+
+
+@pytest.mark.parametrize("points, kind", [
+    ([at(100, 0), at(200, 0), at(210, -100), at(100, 0)], "turns_back"),
+    ([at(210, -100), at(419, 150), at(200, 299), at(1, 150), at(210, -100)], "side_road"),  # starts in the side road
+])
+def test_a_loop_that_drives_road_twice_is_refused(points, kind):
+    with pytest.raises(osm_graph.RouteError) as e:
+        find(town(), points)
+    assert e.value.kind == kind
+    if kind == "side_road":
+        assert str(e.value).startswith("Point 1 is in a side road")  # not point 5, the first sent again
+
+
+def eight():
+    """Two loops joined by one crossroads."""
+    left = [(0, 0), (-150, 100), (-300, 100), (-300, -100), (-150, -100), (0, 0)]
+    right = [(0, 0), (150, 100), (300, 100), (300, -100), (150, -100), (0, 0)]
+    return osm((left, STREET), (right, STREET))
+
+
+def test_a_loop_that_crosses_its_own_road_is_refused_in_words_the_page_explains():
+    points = [at(-300, 0), at(-75, -50), at(75, 50), at(300, 0), at(75, -50), at(-75, 50), at(-300, 0)]
+    with pytest.raises(osm_graph.RouteError) as e:
+        find(eight(), points)
+    assert e.value.kind == "crosses_itself" and refusals.kind_of(str(e.value)) == "crosses_itself"
+    assert np.hypot(*(np.asarray(e.value.xy) - [E0, N0])) < 1.0
+
+
+def test_a_circuit_that_turns_back_is_told_to_add_points():
+    message = route_stage.turns_back_message(122.0, 0.0, point=0, road="Main Road", closed=True)
+    assert "at point 1 (Main Road) and drives 122 m of road twice" in message and "add a point" in message
+    assert "Add a point" in refusals.explain(message, None, {"circuit": True, "waypoints": []})["fix"]
+
+
+def test_every_refusal_of_a_circuit_has_its_words():
+    said = {"circuit_too_short": route_stage.too_short_message(250.0, closed=True),
+            "turns_back": route_stage.turns_back_message(122.0, 0.0, point=0, road="Main Road", closed=True),
+            "crosses_itself": route_stage.meets_itself_message(), "no_start_straight": route_stage.NO_SEAM_MESSAGE}
+    for kind, message in said.items():
+        assert refusals.kind_of(message) == kind and kind in refusals.TEXT and kind in refusals.ROUTE_KINDS
+
+
+# -- the preview -------------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def town_roads(monkeypatch):
+    def use(data):
+        monkeypatch.setattr(osm_roads, "for_bbox", lambda bbox, settings, **kw: copy.deepcopy(data))
+        monkeypatch.setattr(route_stage, "tracks_for", lambda bbox, settings, **kw: (EMPTY, False))
+    return use
+
+
+def points(ps):
+    return [Waypoint(**p) for p in ps]
+
+
+def test_the_development_preview_passes_a_loop_and_its_guide_goes_round_it(town_roads):
+    town_roads(town())
+    pts = points(ROUND_THE_BLOCK)
+    preview = routing.DevRouter(config.load()).preview(pts, circuit=True)
+    assert "turns_back" not in preview and "too_short" not in preview and "waypoints" not in preview
+    assert preview["length_m"] == pytest.approx(1440, abs=2)
+    guide = routing.guide(preview, pts)
+    assert len(guide) == 4 and all(guide)
+    Job(track_id="loop", waypoints=pts, circuit=True, guide=guide)
+
+
+@pytest.mark.parametrize("data, pts, words", [
+    (town, [at(210, -100), at(419, 150), at(200, 299), at(1, 150), at(210, -100)], "^Point 1 is in a side road"),
+    (eight, [at(-300, 0), at(-75, -50), at(75, 50), at(300, 0), at(75, -50), at(-75, 50), at(-300, 0)],
+     "crosses its own road"),
+])
+def test_the_preview_refuses_the_loops_the_build_does_and_marks_the_place(town_roads, data, pts, words):
+    town_roads(data())
+    preview = routing.DevRouter(config.load()).preview(points(pts), circuit=True)
+    back = preview["turns_back"]
+    assert re.search(words, back["message"])
+    x, y = TASMANIA.to_xy().transform(back["lon"], back["lat"])
+    assert np.hypot(x - E0, y - N0) < 260
+
+
+def graphhopper(xy):
+    """A GraphHopper whose one path is `xy`."""
+    lon, lat = TO_LONLAT.transform(E0 + xy[:, 0], N0 + xy[:, 1])
+    path = {"distance": float(cl.cumulative(xy)[-1]),
+            "points": {"coordinates": [[round(a, 6), round(b, 6)] for a, b in zip(lon, lat)]}}
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"paths": [path]}))
+    return routing.GraphHopperRouter("http://router", client=httpx.Client(transport=transport))
+
+
+def test_the_router_s_path_is_checked_as_a_loop():
+    pts = points(ROUND_THE_BLOCK)
+    ok = graphhopper(block()).preview(pts, circuit=True)
+    assert "turns_back" not in ok and "too_short" not in ok
+    small = graphhopper(block(60, 40, 10)).preview(pts, circuit=True)
+    assert small["too_short"]["message"].startswith("The circuit is 200 m round")
+    unclosed = graphhopper(block()[:-3]).preview(pts, circuit=True)
+    assert unclosed["turns_back"]["message"] == route_stage.NOT_CLOSED_MESSAGE
+
+
+def test_a_job_s_circuit_follows_the_preview_shown_and_stays_closed():
+    pts = points(ROUND_THE_BLOCK)  # the first is a metre off its road
+    preview = graphhopper(np.roll(block()[:-1], -10, axis=0)[list(range(len(block()) - 1)) + [0]]).preview(
+        pts, circuit=True)
+    ends = routing.line_ends(preview, pts)
+    assert ends[0] == ends[-1] and [ends[0].lon, ends[0].lat] == preview["coordinates"][0]
+    assert ends[1:-1] == pts[1:-1]
+    # The same two ends as a road, not a loop, are never given the loop's preview.
+    shown = ShownRoutes()
+    shown.add(pts, preview, circuit=True)
+    assert shown.find(pts, circuit=True) == preview and shown.find(pts) is None
+
+
+def test_a_loop_is_followed_without_a_guide_point_that_spoils_it(caplog):
+    caplog.set_level("INFO")
+    region = regions.job_region(points(ROUND_THE_BLOCK))
+    to_xy = region.to_xy()
+
+    def xy(ps):
+        return np.column_stack(to_xy.transform([p["lon"] for p in ps], [p["lat"] for p in ps]))
+
+    legs = [[at(160, 0), at(210, -40), at(300, 0)], [at(420, 250)], [at(100, 300)], [at(0, 60)]]  # one up Side Road
+    route, _, _ = route_stage.find_guided_route(town(), EMPTY, False, to_xy, xy(ROUND_THE_BLOCK),
+                                                [xy(leg) for leg in legs], 64.0, circuit=True)
+    assert "path can't be followed" in caplog.text and "following the preview's path" in caplog.text
+    assert circuit.is_closed(route.xy) and cl.cumulative(route.xy)[-1] == pytest.approx(1440, abs=2)
+
+
+def test_the_page_offers_circuits_once_a_worker_that_builds_them_asks_for_work(tmp_path):
+    settings = ServiceSettings(db_path=tmp_path / "jobs.sqlite3", storage_dir=tmp_path / "downloads", ip_salt="salt",
+                               worker_token="w" * 40)
+    router = graphhopper(block())
+    client = TestClient(create_app(settings, router=router, turnstile=None, storage=None),
+                        client=("203.0.113.7", 50000))
+
+    def ask(body):
+        return client.post("/api/worker/claim", headers={"Authorization": f"Bearer {'w' * 40}"}, json=body)
+
+    def offered():
+        return client.get("/api/config").json()["circuits"]
+
+    loop = {"job": {"track_id": "loop", "waypoints": ROUND_THE_BLOCK, "circuit": True}}
+    road = {"job": {"track_id": "road", "waypoints": ROUND_THE_BLOCK[:3]}}
+    assert not offered() and client.post("/api/jobs", json=loop).status_code == 503
+    assert ask({}).status_code == 204 and not offered()  # a worker from before circuits
+    sent = []
+    http = httpx.Client(transport=httpx.MockTransport(
+        lambda r: (sent.append(json.loads(r.content)), httpx.Response(204))[1]))
+    assert worker.WorkerApi(http, "http://web", "w" * 40).claim() is None
+    assert ask(sent[0]).status_code == 204 and offered()  # as this one asks
+    assert client.post("/api/jobs", json=loop).status_code == 201
+    assert client.post("/api/jobs", json=road).status_code == 201
+    # Put back to the old worker, the circuit waits for one that can build it, and the road behind it doesn't.
+    assert ask({}).json()["job"]["track_id"].startswith("mc_road")
+    assert ask({}).status_code == 204 and not offered()
+    assert ask({"builds": ["circuit", "something newer"]}).json()["job"]["circuit"] is True
+
+
+# -- the whole build ---------------------------------------------------------------------------------------------------
+
+def height(x, y):
+    x, y = np.asarray(x, float) - E0, np.asarray(y, float) - N0
+    return 80 + 6 * np.sin(x / 170) + 5 * np.cos(y / 140) + 0.02 * x
+
+
+class Ground:
+    def load_corridor(self, *a, **k):
+        pass
+
+    def sample(self, x, y):
+        return height(x, y)
+
+
+class Crowns:
+    def load_corridor(self, xy, reach):
+        self.xy = np.asarray(xy)
+
+    def crowns(self):
+        rng = np.random.default_rng(1)
+        lo, hi = self.xy.min(axis=0) - 100, self.xy.max(axis=0) + 100
+        return lo + rng.random((1500, 2)) * (hi - lo), 6 + 10 * rng.random(1500)
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    """The block, built from its points to its checked track, on made-up hills."""
+    real = regions.job_region
+    off = {f: None for f in ("buildings", "building_records", "power", "parcels", "kerb_lines", "street_trees",
+                             "kerb_use", "speed_limits", "structures", "vegetation")}
+
+    def region(waypoints):
+        return dataclasses.replace(real(waypoints), elevation=lambda s: Ground(), canopy=lambda s: Crowns(), **off)
+
+    with pytest.MonkeyPatch.context() as m:
+        for stage in STAGES:
+            if hasattr(stage, "job_region"):
+                m.setattr(stage, "job_region", region)
+        m.setattr(osm_roads, "for_bbox", lambda *a, **k: town())
+        for name in ("railways_and_paths_for_bbox", "service_ways_for_bbox", "road_nodes_for_bbox",
+                     "track_nodes_for_bbox"):
+            m.setattr(osm_roads, name, lambda *a, **k: EMPTY)
+        m.setattr(osm_roads, "tracks_for_bbox", lambda *a, **k: (EMPTY, False))
+        m.setattr(mesh_stage, "_water_bodies", lambda *a, **k: [], raising=False)
+        work = WorkDir(tmp_path_factory.mktemp("circuit"))
+        job = Job(track_id="block", waypoints=ROUND_THE_BLOCK, circuit=True)
+        settings = dataclasses.replace(config.load(), meta_canopy=False)
+        results = {stage.__name__.rpartition(".")[2]: stage.run(job, settings, work) for stage in STAGES}
+    return work, results
+
+
+def test_a_circuit_builds_and_passes_the_track_s_own_checks(built):
+    work, results = built
+    assert results["validate_stage"]["ok"]
+    layouts = results["track_stage"]["layouts"]
+    assert {v["name"] for v in layouts.values()} == {"Block Street (clockwise)", "Block Street (anticlockwise)"}
+    assert all(v["stage_boards"] == 0 for v in layouts.values())
+    ui = work.read_json(track_stage.STAGE, "block/ui/forward/ui_track.json")
+    assert "circuit" in ui["tags"] and "point to point" not in ui["tags"]
+    ring_ = work.read_json(track_stage.STAGE, "block/centreline.geojson")
+    line = ring_["features"][0]["geometry"]["coordinates"]
+    assert line[0] == line[-1]
+
+
+@pytest.mark.parametrize("layout", ["forward", "reverse"])
+def test_a_circuit_has_lap_gates_a_painted_line_and_an_ai_line_that_goes_round(built, layout):
+    work, _ = built
+    track = work.root / track_stage.STAGE / "block"
+    model = kn5.read(track / f"block_{layout}.kn5")
+    names = {n["name"] for n in model["nodes"]}
+    assert {f"AC_TIME_{k}_{side}" for k in range(3) for side in "LR"} <= names
+    assert not any(n.startswith("AC_AB_") for n in names) and start_line.MESH in names
+    line = ai_line.read(track / layout / "ai" / "fast_lane.ai")
+    assert 0.1 < np.hypot(*(line.pos[0] - line.pos[-1])[[0, 2]]) <= validate.LAP_GAP_M
+    dummies = {n["name"]: n["matrix"][3, :3] for n in model["nodes"] if n["class"] == 1 and "matrix" in n}
+    gate = (dummies["AC_TIME_0_L"] + dummies["AC_TIME_0_R"]) / 2
+    assert np.hypot(*(line.pos[0] - gate)[[0, 2]]) < 5
+    paint = next(n for n in model["nodes"] if n["name"] == start_line.MESH)
+    assert np.hypot(*(paint["vertices"]["pos"].mean(axis=0) - gate)[[0, 2]]) < 1.0
+    assert not start_line.MESH[0].isdigit()  # drawn only: never a surface
+
+
+@pytest.mark.parametrize("layout", ["forward", "reverse"])
+def test_a_circuit_s_pit_boxes_stand_off_the_road_and_its_grid_is_whole(built, layout):
+    """The game leaves a stuck car in its box: on the grid, it stopped every lap after (in game, 23 Dec 2026)."""
+    work, _ = built
+    model = kn5.read(work.root / track_stage.STAGE / "block" / f"block_{layout}.kn5")
+    at = {n["name"]: n["matrix"][3, :3] for n in model["nodes"] if n["class"] == 1 and "matrix" in n}
+    pits = np.array([p for n, p in at.items() if n.startswith("AC_PIT_")])
+    grid = [p for n, p in at.items() if n.startswith("AC_START_")]
+    assert len(pits) == len(grid) == 8
+    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
+    sec = np.load(work.root / section_stage.STAGE / "section.npz")
+    road = mesh_stage.frame_for(c["xy"], c["z"]).to_ac(c["xy"][:, 0], c["xy"][:, 1], c["z"])[:, [0, 2]]
+    away = np.hypot(*(pits[:, None, [0, 2]] - road[None]).transpose(2, 0, 1))
+    assert (away - np.maximum(sec["half_left"], sec["half_right"])[None]).min() >= 1.7
+    apart = np.hypot(*(pits[:, None, [0, 2]] - pits[None, :, [0, 2]]).transpose(2, 0, 1))
+    assert apart[~np.eye(len(pits), dtype=bool)].min() >= pit_boxes.APART_M
+    trunks = np.concatenate([n["vertices"]["pos"] for n in model["nodes"] if n["name"].startswith("1WALL")])
+    assert np.hypot(*(pits[:, None, [0, 2]] - trunks[None, :, [0, 2]]).transpose(2, 0, 1)).min() >= 3.0
+
+
+@pytest.mark.parametrize("layout", ["forward", "reverse"])
+def test_a_car_left_in_a_pit_box_does_not_roll_out_of_it(built, layout):
+    """With no brake on, a car rolled out of a box on 9% and over the road (in game, 23 Dec 2026)."""
+    work, _ = built
+    model = kn5.read(work.root / track_stage.STAGE / "block" / f"block_{layout}.kn5")
+    ground = validate._Cover(np.concatenate([
+        n["vertices"]["pos"].astype(float)[n["indices"].reshape(-1, 3)] for n in model["nodes"]
+        if n["class"] == 2 and validate.is_ground_mesh(n["name"])]))
+    boxes = [n["matrix"] for n in model["nodes"] if n["class"] == 1 and n["name"].startswith("AC_PIT_")]
+    at, ahead = (np.array([m[k, [0, 2]] for m in boxes]) for k in (3, 2))
+    rise = ground.top(at + 2.0 * ahead) - ground.top(at - 2.0 * ahead)
+    assert np.abs(rise / 4.0).max() <= 0.03
+
+
+def test_with_no_room_beside_the_road_the_grid_spots_stay_the_pit_boxes():
+    dummies = [Dummy(f"AC_{k}_{i}", [0, 0, 0], [1, 0, 0]) for i in range(5) for k in ("PIT", "START")]
+    assert pit_boxes.instead_of_grid(dummies, dummies[:1]) == dummies
+    boxes = [Dummy(f"AC_PIT_{i}", [9, 0, 0], [1, 0, 0]) for i in range(3)]
+    names = sorted(d.name for d in pit_boxes.instead_of_grid(dummies, boxes))
+    assert names == [f"AC_{k}_{i}" for k in ("PIT", "START") for i in range(3)]
+
+
+def test_the_road_and_the_ground_meet_at_the_join_without_a_step_or_a_hole(built):
+    work, _ = built
+    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
+    sec = np.load(work.root / section_stage.STAGE / "section.npz")
+    for name in ("xy", "z", "grade", "curvature"):
+        assert np.array_equal(c[name][0], c[name][-1]), name
+    for name in ("half_left", "half_right", "slope_left", "slope_right"):
+        assert np.array_equal(sec[name][0], sec[name][-1]), name
+    grade = np.diff(c["z"])
+    assert abs(grade[0] - grade[-1]) < 0.002
+    model = kn5.read(work.root / track_stage.STAGE / "block" / "block_forward.kn5")
+    tri = np.concatenate([n["vertices"]["pos"].astype(float)[np.asarray(n["indices"]).reshape(-1, 3)]
+                          for n in model["nodes"] if n["class"] == 2 and n["name"][:1].isdigit()
+                          and "WALL" not in n["name"]])
+    frame = mesh_stage.frame_for(c["xy"], c["z"])
+    middle = frame.to_ac(*c["xy"][0], 0.0)[[0, 2]]
+    q = middle + np.stack(np.meshgrid(np.arange(-20, 20, 0.37), np.arange(-20, 20, 0.37)), axis=-1).reshape(-1, 2)
+    flat = tri[:, :, [0, 2]]
+    near = ((flat.min(axis=1) < middle + 21) & (flat.max(axis=1) > middle - 21)).all(axis=1)
+    covered = np.zeros(len(q), bool)
+    for a, b, d in flat[near]:
+        m = np.column_stack([b - a, d - a])
+        if abs(np.linalg.det(m)) > 1e-9:
+            u, v = np.linalg.solve(m, (q - a).T)
+            covered |= (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6)
+    assert covered.all()

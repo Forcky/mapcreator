@@ -9,6 +9,7 @@ import numpy as np
 
 from mapcreator.config import Settings
 from mapcreator.core import centreline as cl
+from mapcreator.core import circuit as circuit_core
 from mapcreator.core import crossings as crossings_core
 from mapcreator.core import dem_age
 from mapcreator.core import gates as gates_core
@@ -64,7 +65,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     route = np.load(work.root / route_stage.STAGE / "route.npz")
     runs = work.read_json(route_stage.STAGE, "runs.json")
 
-    line = cl.smooth(route["xy"], ease=True)
+    line = cl.smooth(route["xy"], closed=job.circuit, ease=True)
+    # A circuit's filters run on past the join, so the road meets itself there as it does anywhere (`core.circuit`).
+    wrap = circuit_core.Wrap(line.s, job.circuit)
     run_idx = route["seg_run"][np.clip(line.source_index, 0, len(route["seg_run"]) - 1)]
 
     dem = region.elevation(settings)
@@ -95,24 +98,28 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Where the mapped line runs up a cutting beside the road, profile the road's own strip instead: a strip as
     # wide as the road is mapped (its width tags, or the class default for its surface; core/section.py).
     width = sec.mapped_width([r["tags"] for r in runs], line.s, run_idx)
-    strip = pf.road_strip_heights(line.s, line.xy, line.heading, dem.sample, z_raw, fine,
-                                  width=width) if not coarse else None
+    strip = pf.road_strip_heights(wrap.s, wrap.out(line.xy), wrap.out(line.heading), dem.sample, wrap.out(z_raw),
+                                  wrap.out(fine), width=wrap.out(width)) if not coarse else None
     # Where a road, a railway or a path crosses over the route, a hump the DEM shows there is bridged like the route's
     # own bridges.
     over = crossings_core.over(route_stage.crossings(work) + route_stage.crossing_lines(work))
     over_at = crossing_stations(line, route["xy"], over)
-    under = pf.humps_under(line.s, z_raw if coarse else strip.z, over_at)
-    fill = _fill_mask(run_idx, runs) | under
+    under = pf.humps_under(wrap.s, wrap.out(z_raw) if coarse else strip.z, wrap.at(over_at))
+    fill = wrap.out(_fill_mask(run_idx, runs)) | under
     if coarse:
-        prof = pf.smooth_profile(line.s, z_raw, fill, cutoff_m=cutoff)
+        prof = pf.smooth_profile(wrap.s, wrap.out(z_raw), fill, cutoff_m=cutoff)
     else:
-        prof = pf.mixed_profile(line.s, strip.z, fill, fine & ~strip.coarse)
-        prof.z_raw = z_raw
+        prof = pf.mixed_profile(wrap.s, strip.z, fill, wrap.out(fine) & ~strip.coarse)
     if coarse:
         first = prof
-        capped = pf.cap_grade(line.s, first.z)
-        prof = pf.smooth_profile(line.s, capped, np.zeros(len(line.s), bool), cutoff_m=pf.DEFAULT_CUTOFF_M)
-        prof.z_raw, prof.filled = z_raw, first.filled
+        capped = pf.cap_grade(wrap.s, first.z)
+        prof = pf.smooth_profile(wrap.s, capped, np.zeros(len(wrap.s), bool), cutoff_m=pf.DEFAULT_CUTOFF_M)
+        prof.filled = first.filled
+    under = wrap.back(under)
+    prof = pf.Profile(z_raw=z_raw, z=wrap.back(prof.z), grade=wrap.back(prof.grade),
+                      vertical_curvature=wrap.back(prof.vertical_curvature), filled=wrap.back(prof.filled))
+    if strip is not None:
+        strip = pf.RoadStrip(*(wrap.back(a) for a in (strip.z, strip.off_road, strip.coarse, strip.strip_offset)))
     on_bridge = _tagged(run_idx, runs, crossings_core.is_bridge)
     in_tunnel = _tagged(run_idx, runs, crossings_core.is_tunnel)
     fords = _fords(work, line, prof, on_bridge | in_tunnel)

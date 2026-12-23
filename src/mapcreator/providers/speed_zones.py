@@ -1,13 +1,14 @@
 """A government's speed zones, whichever state publishes them: the zones themselves (`Zone`, `SpeedZones`) and the
 local mirror a worker reads them from (`write_mirror`, `read`). The providers fetch them (Tasmania's
-`providers.tas_list.speed_limits`, Victoria's `providers.vic.speed_zones`); `core.speed_zones` matches them to the
-route. A zone is a feature of its own: it sets the speed signs and the curve markers' limit, never the road.
+`providers.tas_list.speed_limits`, Victoria's `providers.vic.speed_zones`, New South Wales'
+`providers.nsw.speed_zones`); `core.speed_zones` matches them to the route. A zone is a feature of its own: it sets the
+speed signs and the curve markers' limit, never the road.
 
 The mirror (`FORMAT_VERSION`): table `meta` (format version, the CRS its lines are in), table `sources` (name, url,
 licence, fetched, modified, features), table `zones` (id, road number, carriageway, name, the limits each way, the
 line as WKB) and an R*Tree `zones_rtree` on their boxes. `read` takes a box in the route's CRS and gives the zones in
-it, reprojected where the mirror is in another CRS (Victoria's spans two MGA zones, so it's kept in longitude and
-latitude). A refresh writes a new file and moves it into place, so no build reads a half-written one.
+it, reprojected where the mirror is in another CRS (Victoria's and New South Wales' span several MGA zones, so they're
+kept in longitude and latitude). A refresh writes a new file and moves it into place, so no build reads a half-written one.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ class Zone:
     forward: int | None
     backward: int | None
     line: shapely.LineString
+    source: str = ""  # the state it came from, where a region has more than one (`regions`): ids are a source's own
 
     @property
     def one_way(self) -> bool:
@@ -52,8 +54,20 @@ class SpeedZones:
     zones: list[Zone] = field(default_factory=list)
 
     def merged(self, other: "SpeedZones") -> "SpeedZones":
-        seen = {z.id for z in self.zones}
-        return SpeedZones(self.zones + [z for z in other.zones if z.id not in seen])
+        seen = {(z.source, z.id) for z in self.zones}
+        return SpeedZones(self.zones + [z for z in other.zones if (z.source, z.id) not in seen])
+
+
+def chains(paths: list) -> list[shapely.LineString]:
+    """A feature's paths as lines. Victoria's layer cuts one zone's line into pieces at its vertices (up to 51), and NSW's
+    file draws a whole area's streets as one feature: the pieces are joined end to end where two meet, and a feature
+    whose pieces don't all join gives a line per chain."""
+    lines = [shapely.LineString([p[:2] for p in path]) for path in paths if len(path) >= 2]
+    lines = [ln for ln in lines if ln.length > 0]
+    if len(lines) <= 1:
+        return lines
+    merged = shapely.line_merge(shapely.MultiLineString(lines))
+    return list(getattr(merged, "geoms", [merged]))
 
 
 def write_mirror(path: str | Path, zones: list[Zone], meta: dict, *, epsg: int, source: str) -> None:
