@@ -104,6 +104,21 @@ def test_boxes_are_in_the_working_lane_nose_first_and_clear_of_each_other():
     assert records[0]["side"] == "R" and "working_lane" not in records[0]["estimated"]
 
 
+def test_the_first_box_has_room_to_pull_out_and_the_limit_lines_cross_all_the_ground():
+    apron = way(2, [(60, -8), (300, -8), (300, -32), (60, -32), (60, -8)], "pit_lane", area="yes", name="Pit lane")
+    records = pit_lane.plan(venue(areas=[apron]), track())
+    (head,) = of(records, "lane")
+    assert head["work_m"][1] - max(b["at_m"] for b in of(records, "box")) >= pit_lane.BOX_AHEAD_M - 0.1
+    ground = shapely.Polygon(head["outline"])
+    for r in records:
+        if r["item"] == "line" and r["kind"].startswith("limit"):
+            line = shapely.LineString(r["xy"])
+            a, b = np.array(r["xy"])
+            past = shapely.LineString([a - (b - a) * 3, b + (b - a) * 3]).intersection(ground)
+            here = next(g for g in shapely.get_parts(past) if g.intersects(line))
+            assert line.length == pytest.approx(here.length, abs=0.3)
+
+
 def test_a_long_apron_takes_a_full_field():
     ctx = track()
     assert len(of(pit_lane.plan(venue(areas=[APRON]), ctx), "box")) == pit_lane.BOX_MAX
