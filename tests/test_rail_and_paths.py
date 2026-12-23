@@ -568,3 +568,19 @@ def test_an_abutment_keeps_off_a_road_beside_the_deck(edge, narrowed):
     assert corners_over(before)[0] > 0
     over, left = corners_over(after)
     assert over == 0 and left == corners_over(before)[1] * (1.0 if narrowed else 0.5)
+
+
+def test_a_path_under_the_routes_bridge_stops_where_the_bank_is_too_steep_across_it_and_never_hangs_clear():
+    """Richmond Bridge's west bank: the path's ground there falls metres across its 2 m."""
+    line = np.array([[0.0, 0.0], [0.0, 40.0]])
+
+    def ground(x, y):  # level, then a bank rising to the west past y = 20
+        return 5.0 - np.asarray(x) * np.interp(y, [0.0, 10.0, 20.0, 22.0, 40.0], [0.0, 0.35, 0.35, 1.5, 1.5])
+
+    strips = {}
+    got = rail_and_paths._strip("path", {"highway": "path"}, line, ground, None, strips,
+                                crossfall=rail_and_paths.PATH_CROSSFALL)
+    (piece,), = strips.values()
+    assert 18.0 < got < 21.0 and piece.pos[:, 1].max() < 21.0
+    under = piece.pos[np.isclose(piece.nrm[:, 2], -1.0, atol=0.05)]
+    assert len(under) and (under[:, 2] < ground(under[:, 0], under[:, 1]) - 0.1).all()
