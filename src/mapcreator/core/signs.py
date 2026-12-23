@@ -28,7 +28,13 @@ signs we can stand behind".
   road's `oneway`, which the router never does (it follows `oneway`), so that one is a safety net.
 - Side roads leaving under `MIN_ANGLE_DEG` (a divided road's other carriageway, a lane beside it) and links give no
   ONE WAY or NO ENTRY, as they give no blade (`signals.BLADE_MIN_ANGLE_DEG`).
-- Not here: Hobart's parking signs along the kerb (Q9: not yet), turn bans, cycling (phase 3).
+- **NO LEFT TURN, NO RIGHT TURN (R2-6) and NO U-TURN (R2-5) only where OSM maps the ban** (`turn_bans`): a
+  `type=restriction` relation at one of the route's junctions, for the traffic that arrives there on its `from` road,
+  the route or a side road. One sign for each approach, on the left of its traffic at the corner. Left out: a ban a
+  sign wouldn't say plainly (`implicit=yes`, only at some hours, cars excepted), a U-turn ban at traffic signals
+  (some states ban those with no sign at all), and one whose `from` road runs through the junction both ways, which
+  doesn't say which approach is meant.
+- Not here: Hobart's parking signs along the kerb (Q9: not yet), cycling (phase 3).
 
 **Where they stand** (`build`, the mesh stage): real signs where they really stand, on a closed road too. A sign
 on a side road (its GIVE WAY or STOP, its NO ENTRY, a crossing on it) faces the side road's traffic as in reality,
@@ -88,6 +94,9 @@ ONE_WAY_REPEAT_M = 200.0  # a one-way block longer than this gets repeaters, abo
 DIVIDED_M = 40.0  # the same name, one-way the other way, this near: one carriageway of a divided road
 STOP_SIGNS = frozenset({"AU:R1-1", "stop"})
 GIVE_WAY_SIGNS = frozenset({"AU:R1-2", "give_way"})
+BAN_KINDS = ("no_left_turn", "no_right_turn", "no_u_turn")  # OSM's `restriction` values, and the signs' kinds
+CARS = frozenset({"motorcar", "motor_vehicle", "vehicle"})  # a ban with one of these in `except` isn't for a car
+BAN_SIGNAL_M = 30.0  # signals this near a junction's node are its own, for a U-turn ban there
 
 # -- drawing (mesh stage) ---------------------------------------------------------------------------------------------
 SIGN_OFFSET_M = 1.0  # beyond the route's edge, as the blades' own posts (`signals.BLADE_OFFSET_M`)
@@ -118,6 +127,9 @@ FACES = {
     "one_way": ("one_way_R", 0.9, 0.3, "rect"),
     "no_entry": ("no_entry", 0.6, 0.9, "rect"),
     "pedestrian_crossing": ("pedestrian_crossing", 0.6, 0.6, "rect"),
+    "no_left_turn": ("no_left_turn", 0.45, 0.6, "rect"),
+    "no_right_turn": ("no_right_turn", 0.45, 0.6, "rect"),
+    "no_u_turn": ("no_u_turn", 0.45, 0.6, "rect"),
 }
 
 MATERIAL = "sign"
@@ -281,6 +293,20 @@ class _Net:
         b = self.route_xy[min(k + 1, len(self.route_xy) - 1)]
         return _unit(b - a)
 
+    def route_neighbour(self, k: int, step: int) -> int | None:
+        """The graph node the route comes from (step -1) or goes on to (+1) at its vertex k, a node: the next one along
+        it, or past a waypoint spliced in before that node, the neighbour the route heads for."""
+        i = k + step
+        if not 0 <= i < len(self.route_xy):
+            return None
+        if self.on_node[i]:
+            return int(self.gi[i])
+        v = int(self.gi[k])
+        out = _unit(self.route_xy[i] - self.route_xy[k])
+        nbs = self.neighbours(v)
+        cos = [float(_unit(self.xy[nb] - self.xy[v]) @ out) for nb in nbs]
+        return nbs[int(np.argmax(cos))] if cos and max(cos) > 0.999 else None
+
     def route_allowed(self, k: int, step: int) -> bool:
         """May traffic drive along the route from vertex k to k + step?"""
         i = k + step
@@ -289,10 +315,12 @@ class _Net:
         return self.allowed(int(self.gi[k]), int(self.gi[i]))
 
 
-def find(g, route_xy: np.ndarray, nodes: Sequence[dict], junctions: Sequence[dict], *, to_lonlat=None) -> dict:
+def find(g, route_xy: np.ndarray, nodes: Sequence[dict], junctions: Sequence[dict], *,
+         bans: Sequence[dict] = (), to_lonlat=None) -> dict:
     """The regulatory signs and zebra crossings along the route (module docstring), from the graph it was routed on
-    (`osm_graph.RoadGraph`), its polyline, the tagged road nodes (each `{"id", "xy", "tags"}`, xy in the graph's CRS)
-    and the side roads `core.junctions.find` found. Returns `{"version", "rule", "signs", "zebras", "skipped"}` for
+    (`osm_graph.RoadGraph`), its polyline, the tagged road nodes (each `{"id", "xy", "tags"}`, xy in the graph's CRS),
+    the side roads `core.junctions.find` found, and the mapped turn bans (each `{"id", "via", "from", "to", "tags"}`:
+    OSM ids of the relation, its node and its ways). Returns `{"version", "rule", "signs", "zebras", "skipped"}` for
     `signs.json` (docs/ac-format.md)."""
     route_xy = np.asarray(route_xy, float)
     rule = {"reach_m": REACH_M, "end_clear_m": END_CLEAR_M, "min_angle_deg": MIN_ANGLE_DEG,
@@ -312,6 +340,7 @@ def find(g, route_xy: np.ndarray, nodes: Sequence[dict], junctions: Sequence[dic
         if plan is not None:
             _crossing(net, n, plan, length, out)
     _one_way_and_no_entry(net, junctions, length, out)
+    _turn_bans(net, bans, nodes, length, out)
     _repeaters(net, length, out)
     _against_flow(net, length, out)
     for rec in out["signs"] + out["zebras"]:
@@ -600,6 +629,62 @@ def divided_carriageway(g, xy, tags: dict) -> bool:
     return 2 * votes >= len(at)
 
 
+def _turn_bans(net: _Net, bans: Sequence[dict], nodes: Sequence[dict], length: float, out: dict) -> None:
+    """The turn-ban signs at the route's junctions (module docstring)."""
+    lights = np.array([n["xy"] for n in nodes if signals.is_signal(n.get("tags") or {})], float).reshape(-1, 2)
+    seen = set()
+    for ban in sorted(bans, key=lambda b: int(b["id"])):
+        tags = ban.get("tags") or {}
+        kind = tags.get("restriction")
+        v = net.idx.get(int(ban["via"]))
+        if kind not in BAN_KINDS or v is None or v not in net.route_k:
+            continue  # another road's junction
+
+        def skip(reason):
+            out["skipped"].append({"relation": int(ban["id"]), "node": int(ban["via"]), "kind": kind,
+                                   "reason": reason})
+
+        k = net.route_k[v]
+        at = float(net.s[k])
+        if net.degree.get(v, 0) < 3:
+            skip("no_junction_there")
+        elif v in net.ring:
+            skip("roundabout")
+        elif at < END_CLEAR_M or length - at < END_CLEAR_M:
+            skip("route_end")
+        elif tags.get("implicit") == "yes":
+            skip("implicit")
+        elif any(tags.get(key) for key in ("day_on", "day_off", "hour_on", "hour_off")):
+            skip("part_time")
+        elif CARS & {e.strip() for e in str(tags.get("except") or "").split(";")}:
+            skip("cars_excepted")
+        elif kind == "no_u_turn" and len(lights) and np.hypot(*(lights - net.xy[v]).T).min() <= BAN_SIGNAL_M:
+            skip("u_turn_at_signals")
+        else:
+            arms = [nb for nb, j in net.adj[v]
+                    if int(net.g.ways[int(net.g.seg_way[j])]["id"]) == int(ban["from"]) and net.allowed(nb, v)]
+            if len(set(arms)) != 1:
+                skip("approach_unclear" if arms else "nobody_arrives_that_way")
+                continue
+            nb = arms[0]
+            if (v, nb, kind) in seen:  # two bans on one turn, into each carriageway of a divided road
+                continue
+            seen.add((v, nb, kind))
+            rec = {"kind": kind, "node": int(ban["via"]), "relation": int(ban["id"]), "at_m": round(at, 2),
+                   "xy": net.xy[v].tolist(), "travel": _heading(net.xy[v] - net.xy[nb]), "from": "restriction"}
+            if net.route_neighbour(k, -1) == nb:
+                rec |= {"on": "route", "travel": _heading(net.route_xy[k] - net.route_xy[k - 1]), "ways": "ahead"}
+            elif net.route_neighbour(k, 1) == nb:
+                rec |= {"on": "route", "travel": _heading(net.route_xy[k] - net.route_xy[k + 1]), "ways": "back"}
+            else:
+                j = net.leg_of.get((v, nb))
+                if j is None:
+                    skip("side_road_not_drawn")
+                    continue
+                rec |= {"on": "side_road", "junction": int(j["id"]), "d_m": 0.0}
+            out["signs"].append(rec)
+
+
 def _repeaters(net: _Net, length: float, out: dict) -> None:
     """ONE WAY repeaters along one-way blocks longer than ONE_WAY_REPEAT_M (module docstring)."""
     ks = [k for k in range(len(net.route_xy)) if net.route_junction(k)]
@@ -657,6 +742,7 @@ CELLS = {  # (x, y, w, h) in atlas pixels; each face cell holds its shape's boun
     "galv": (0, 0, 64, 64), "back": (64, 0, 64, 64), "paint": (128, 0, 64, 64), "black": (192, 0, 64, 64),
     "stop": (0, 64, 128, 128), "give_way": (128, 64, 128, 111), "pedestrian_crossing": (256, 64, 128, 128),
     "no_entry": (384, 64, 128, 192), "one_way_R": (0, 192, 384, 128), "one_way_L": (0, 320, 384, 128),
+    "no_left_turn": (384, 256, 72, 96), "no_right_turn": (384, 352, 72, 96), "no_u_turn": (0, 448, 48, 64),
 }
 
 
@@ -686,6 +772,40 @@ def _text(d: ImageDraw.ImageDraw, box, text: str, colour) -> None:
     f = lettering.fit(d, text, x1 - x0, y1 - y0)
     bx0, by0, bx1, by1 = d.textbbox((0, 0), text, font=f)
     d.text(((x0 + x1) / 2 - (bx0 + bx1) / 2, (y0 + y1) / 2 - (by0 + by1) / 2), text, fill=colour, font=f)
+
+
+def _ban_face(d: ImageDraw.ImageDraw, cell, kind: str) -> None:
+    """A turn-ban sign's face: the arrow the driver would turn along, in a red ring with a bar across it."""
+    x0, y0, x1, y1 = cell
+    w, h = x1 - x0, y1 - y0
+    d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=BLACK)
+    m = 0.03 * w
+    d.rectangle([x0 + m, y0 + m, x1 - 1 - m, y1 - 1 - m], fill=WHITE)
+    cx, cy, r = (x0 + x1) / 2, (y0 + y1) / 2, 0.44 * w
+    turn = -1.0 if kind == "no_left_turn" else 1.0
+
+    def at(x, y):  # in ring radii from its middle, y up, x towards the turn
+        return cx + turn * x * r, cy - y * r
+
+    t = 0.11  # half the arrow's shaft
+    if kind == "no_u_turn":  # up on the right, over, and down on the left
+        turn = 1.0
+        outer, inner = 0.30 + t, 0.30 - t
+        over = [(math.cos(a), math.sin(a)) for a in np.linspace(0.0, math.pi, 13)]
+        d.polygon([at(0.30 + t, -0.55), *(at(outer * c, 0.10 + outer * s) for c, s in over), at(-outer, -0.10),
+                   at(-inner, -0.10), *(at(inner * c, 0.10 + inner * s) for c, s in reversed(over)),
+                   at(0.30 - t, -0.55)], fill=BLACK)
+        d.polygon([at(-0.58, -0.10), at(-0.02, -0.10), at(-0.30, -0.52)], fill=BLACK)
+    else:  # up from the bottom, then across to the side it bans
+        d.polygon([at(-0.30 - t, -0.55), at(-0.30 - t, 0.15 + t), at(0.20, 0.15 + t), at(0.20, 0.15 - t),
+                   at(-0.30 + t, 0.15 - t), at(-0.30 + t, -0.55)], fill=BLACK)
+        d.polygon([at(0.18, 0.43), at(0.18, -0.13), at(0.62, 0.15)], fill=BLACK)
+    # The bar runs from the top left to the bottom right, as on every ban.
+    q = math.sqrt(0.5)
+    band = 0.075
+    d.polygon([(cx + (a * q + b * q) * r, cy + (a * q - b * q) * r)
+               for a, b in ((-0.9, band), (0.9, band), (0.9, -band), (-0.9, -band))], fill=RED)
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=RED, width=max(int(0.17 * r), 1))
 
 
 def atlas() -> signals.Atlas:
@@ -767,6 +887,9 @@ def atlas() -> signals.Atlas:
         d.polygon(head, fill=WHITE)
         inner = (shaft[0] + 0.03 * w, shaft[1] + 0.06 * h, shaft[2] - 0.03 * w, shaft[3] - 0.06 * h)
         _text(d, inner, "ONE WAY", BLACK)
+    # NO LEFT TURN, NO RIGHT TURN, NO U-TURN: white with a black border, a black arrow in a red ring, struck through.
+    for name in BAN_KINDS:
+        _ban_face(d, box(name), name)
     img = big.resize((ATLAS_PX, ATLAS_PX), Image.Resampling.LANCZOS)
     return signals.Atlas(img, cells, {})
 
@@ -948,6 +1071,12 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
                 for side in sides:
                     end = "before" if with_route else "after"
                     put(rec, kind, verge_spot(st, side, end, kind, [facing]), [facing])
+            elif kind in BAN_KINDS:  # on the left of the traffic it's for, at the corner before the junction
+                with_route = rec["ways"] == "ahead"
+                side, end = ("L", "before") if with_route else ("R", "after")
+                facing = -tangent if with_route else tangent
+                corner = signals.corner_stations(st, spans.get(int(rec["node"]), {}), signals.JUNCTION_HALF_M)
+                put(rec, kind, verge_spot(corner[(side, end)], side, end, kind, [facing]), [facing])
             elif kind == "pedestrian_crossing":
                 ways = rec.get("ways", "both")
                 facings = ([-tangent] if ways in ("both", "ahead") else []) + ([tangent] if ways in ("both", "back")
@@ -979,7 +1108,7 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
             left_out(rec, "side_road_without_stub")
             continue
         line = np.asarray(m.line, float)
-        if kind in ("give_way", "stop"):
+        if kind in ("give_way", "stop", *BAN_KINDS):
             places = [(-1.0, [1.0])]  # left of inward traffic: right of the outward line; faces outwards
         elif kind == "no_entry":
             places = [(1.0, [-1.0]), (-1.0, [-1.0])]  # either side, facing the route
@@ -1043,7 +1172,7 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
 
 def _ref(rec: dict, kind: str | None = None) -> dict:
     out = {"kind": kind or rec["kind"], "on": rec["on"]}
-    for key in ("node", "junction", "at_m", "repeater"):
+    for key in ("node", "junction", "relation", "at_m", "repeater"):
         if rec.get(key) is not None:
             out[key] = rec[key]
     return out

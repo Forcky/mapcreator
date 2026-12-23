@@ -48,6 +48,7 @@ SCENERY_COLLIDERS = (("tree", TRUNK_MESH), ("power", POWER_COLLIDER),  # invisib
                      ("signal and blade post", "1WALL_SIGNAL_"),  # and the traffic signals' (`core.signals`)
                      ("regulatory sign post", "1WALL_SIGN_"),  # and the regulatory signs' (`core.signs`)
                      ("parking sign post", "1WALL_PARKING_"),  # and the parking signs' (`core.parking`)
+                     ("bus stop post and shelter", "1WALL_BUSSTOP_"),  # and the bus stops' (`core.bus_stops`)
                      ("street light column", "1WALL_STREETLIGHT_"),  # and the street lights' (`core.street_lights`)
                      ("gate post", "1WALL_GATE_"),  # and the gates' and cattle grids' posts (`core.gates`)
                      ("barrier", "1WALL_BARRIER_"), ("marshal hut", "1WALL_MARSHAL_"))  # a race track's (`core.race`)
@@ -139,6 +140,7 @@ JUNCTION_CLEAR = (("guard rails", ("RAIL_", "1WALL_RAIL_"), "mouth"),
                   ("regulatory sign post colliders", ("1WALL_SIGN_",), "mouth"),
                   # The parking signs' posts: on the footpath, kept off the same mouths (`core.parking`).
                   ("parking sign post colliders", ("1WALL_PARKING_",), "mouth"),
+                  ("bus stop colliders", ("1WALL_BUSSTOP_",), "mouth"),
                   # The street lights' columns, kept off the same mouths (`core.street_lights`); their arms reach over
                   # the road.
                   ("street light column colliders", ("1WALL_STREETLIGHT_",), "mouth"))
@@ -307,7 +309,8 @@ KERB_JOIN_M = 0.002  # every ramp vertex is another ground mesh's vertex, within
 AI_KERB_MIN_M = racing_line.EDGE_MARGIN_M + kerbs.AI_EXTRA_M - kerbs.CHANNEL_M - 0.2
 SPAWN_KERB_MIN_M = 0.5  # every spawn at least this clear of a kerb's ramp, between the kerbs
 # What stands on a footpath and must keep off the ramp: tree trunks', signal and blade posts' and signs' colliders.
-KERB_COLLIDERS = (TRUNK_MESH, "1WALL_SIGNAL_", "1WALL_SIGN_", "1WALL_PARKING_", "1WALL_STREETLIGHT_")
+KERB_COLLIDERS = (TRUNK_MESH, "1WALL_SIGNAL_", "1WALL_SIGN_", "1WALL_PARKING_", "1WALL_BUSSTOP_",
+                  "1WALL_STREETLIGHT_")
 
 
 def kerb_checks(rep: Report, label: str, data: dict, dummies: dict, line: ai_line.AiLine) -> None:
@@ -1019,7 +1022,8 @@ def stub_check(st: dict, s, xy, heading, half_l, half_r, frame) -> StubCheck:
 # the road, as the validator names them. A bridge's piers and abutments aren't among them: their places are planned
 # round the road, and one on it is a fault to fix, not to hide.
 NET_COLLIDERS = (("tree", TRUNK_MESH), ("power", POWER_COLLIDER), ("signal and blade post", "1WALL_SIGNAL_"),
-                 ("regulatory sign post", "1WALL_SIGN_"), ("parking sign post", "1WALL_PARKING_"))
+                 ("regulatory sign post", "1WALL_SIGN_"), ("parking sign post", "1WALL_PARKING_"),
+                 ("bus stop post and shelter", "1WALL_BUSSTOP_"))
 
 
 def _components(tri: np.ndarray, n: int) -> np.ndarray:
