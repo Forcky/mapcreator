@@ -101,6 +101,19 @@ def gate_blocked_by_bend(failed: list[str], bends: list) -> str | None:
     return ends.pop() if len(ends) == 1 else "both"
 
 
+# A gate stands about 50 m from its end of the route and may move 150 m (`core.layout`): a bend further from that end
+# than this isn't what blocks it.
+GATE_BEND_M = 250.0
+
+
+def bend_by_end(end: str, along_m: float, length_m: float) -> bool:
+    """Whether a bend `along_m` along the route as drawn is near the `end` ("start", "finish" or "both") whose gate is
+    blocked. (Dec 2026: a start gate blocked for another reason was put down to a hairpin at the finish, and the
+    person told to move the wrong point.)"""
+    gaps = {"start": along_m, "finish": length_m - along_m}
+    return min(gaps.values() if end == "both" else [gaps[end]]) <= GATE_BEND_M
+
+
 def _where(job: Job, work: WorkDir, bend: validate.TightBend) -> tuple[float, float, float]:
     """Distance along the route as drawn (whichever layout the bend was found in), longitude, latitude."""
     frame = Scene.load(work.root / mesh_stage.STAGE).frame
@@ -422,9 +435,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                            "route_failed": rep.route_failed, "warnings": rep.warnings})
     end = gate_blocked_by_bend(rep.failed, rep.bends)
     if end is not None:
-        bend = min(rep.bends, key=lambda b: b.radius_m)
-        along, lon, lat = _where(job, work, bend)
-        raise GateBlocked(end, bend.radius_m, along, lon, lat)
+        length = float(np.load(work.root / profile_stage.STAGE / "centreline.npz")["s"][-1])
+        near = [(b.radius_m, *where) for b in rep.bends if bend_by_end(end, (where := _where(job, work, b))[0], length)]
+        if near:
+            raise GateBlocked(end, *min(near))
     if rep.failed:
         raise ValidationFailed("; ".join(rep.failed + rep.route_failed))
     out: dict = {"ok": True, "checks": len(rep.passed)}
