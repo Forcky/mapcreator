@@ -20,6 +20,7 @@ one only where a point is on it, as the preview's router weights them (a fifth o
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -28,7 +29,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import dijkstra
 
 from mapcreator.job import MAX_SNAP_M
-from mapcreator.providers.osm.overpass import public_service
+from mapcreator.providers.osm.overpass import RACEWAY, public_service
 
 # A snapped waypoint this close to a node is on it.
 ON_NODE_M = 1.0
@@ -46,6 +47,14 @@ LINK_FACTOR = 1.1
 TRACK_FACTOR = 5.0
 CLASS_FACTOR["track"] = TRACK_FACTOR
 CLASS_FACTOR["service"] = TRACK_FACTOR
+# A raceway likewise: a road route never cuts through a circuit. A pit lane costs more again, or a lap whose points are
+# all on the circuit would take the short way past the pits.
+CLASS_FACTOR[RACEWAY] = TRACK_FACTOR
+PIT_LANE_FACTOR = 4 * TRACK_FACTOR
+# `sport` values of a raceway no car races on.
+NOT_CARS = frozenset({"horse_racing", "harness_racing", "horse", "equestrian", "greyhound_racing", "dog_racing",
+                      "camel_racing", "cycling", "bmx", "running", "athletics", "rc_car", "model_car", "slot_car",
+                      "skating", "ice_skating"})
 
 # Who may drive a way: the first of these keys that's tagged decides, as GraphHopper's car profile reads them
 # (`OSMRoadAccessParser.toOSMRestrictions(CAR)`).
@@ -117,6 +126,11 @@ def _direction(tags: dict) -> tuple[bool, bool]:
     return True, True
 
 
+def one_way(tags: dict) -> bool:
+    """Whether a way may be driven in one direction only."""
+    return not all(_direction(tags))
+
+
 def access_value(tags: dict) -> tuple[str, str] | None:
     """The first of `ACCESS_KEYS` that's tagged, and its value (lower case), or None."""
     for key in ACCESS_KEYS:
@@ -137,6 +151,14 @@ def forestry_closed(tags: dict) -> bool:
     return any("forestry" in (v.strip() for v in str(tags.get(k) or "").lower().split(";")) for k in ACCESS_KEYS)
 
 
+def is_pit_lane(tags: dict) -> bool:
+    """Whether a way is a circuit's pit lane, by its name or tags: OpenStreetMap has no settled tag for one."""
+    if tags.get("highway") not in (RACEWAY, "service"):
+        return False
+    return (re.search(r"\bpit(s|lane)?\b", str(tags.get("name") or ""), re.IGNORECASE) is not None
+            or str(tags.get("raceway") or tags.get("service") or "").lower() in ("pit_lane", "pitlane", "pit"))
+
+
 def refusal(tags: dict, *, tracks: bool = True) -> str | None:
     """Why a route can't use a way with these tags, or None if it can (module notes):
 
@@ -146,8 +168,12 @@ def refusal(tags: dict, *, tracks: bool = True) -> str | None:
     - "4wd": a track tagged `4wd_only=yes`;
     - "no_grades": a track, when the data doesn't say how firm it is (`tracks` False: an index from before layout 5).
 
-    A forestry road closed to other motor vehicles (`forestry_closed`) isn't refused.
+    A forestry road closed to other motor vehicles (`forestry_closed`) isn't refused. Nor is a raceway, whoever may
+    enter it: a circuit is private ground by nature, and is built as a circuit. Only one no car races on is, "not_cars".
     """
+    if tags.get("highway") == RACEWAY:
+        sports = {v.strip().lower() for v in str(tags.get("sport") or "").split(";")} - {""}
+        return "not_cars" if (sports and sports <= NOT_CARS) or tags.get("area") == "yes" else None
     found = access_value(tags)
     if (found is not None and all(v.strip() in REFUSED_ACCESS for v in found[1].split(";"))
             and not forestry_closed(tags)):
@@ -191,6 +217,9 @@ def refusal_message(point: int, tags: dict, reason: str) -> str:
     if reason == "4wd":
         return (f"Point {n} is on a four-wheel-drive track{name}, tagged 4wd_only=yes. These can't be built yet: move "
                 "the point onto a road or another track.")
+    if reason == "not_cars":
+        return (f"Point {n} is on a course{name} that isn't for cars (sport={tags.get('sport') or 'unknown'}): move "
+                "the point onto a road or a motor racing circuit.")
     return (f"Point {n} is on a track{name}, and this server's map data can't route tracks yet (its OpenStreetMap "
             "index needs rebuilding): move the point onto a road.")
 
@@ -199,6 +228,8 @@ def _factor(tags: dict) -> float:
     hw = tags.get("highway", "")
     if hw.endswith("_link"):
         return LINK_FACTOR
+    if is_pit_lane(tags):
+        return PIT_LANE_FACTOR
     return CLASS_FACTOR.get(hw, 1.5)
 
 

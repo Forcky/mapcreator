@@ -204,3 +204,13 @@ def test_on_a_slope_every_leg_and_pole_reaches_below_the_ground_at_its_own_foot(
     # The downhill legs reach further down than the tower's own footing: its base is 9 m wide on a 30% slope.
     assert feet[:, 2].min() < pose.ground - power.LEG_SINK_M - 1.0
     assert power._sunk(power.TEMPLATES["pole"], pose, slope)[0, 1] <= -power.LEG_SINK_M
+
+
+def test_two_nodes_that_make_one_support_have_no_wire_between_them():
+    """Dec 2026, the Blue Mountains: two nodes of a line 0.8 m apart became one pole, and the wire from it to itself had
+    no direction, so its mesh wasn't finite and the build failed."""
+    line = power.Line(np.array([[99.6, 40.0], [100.4, 40.0], [170.0, 40.0]]), power.TRANSMISSION)
+    p = power.plan([line], ROAD, HALF)
+    assert len(p.supports) == 2 and [(s.a, s.b) for s in p.spans] == [(0, 1)]
+    for m in power.meshes(p, flat(), FRAME, edges(p))[0]:
+        assert np.isfinite(m.positions).all() and np.isfinite(m.normals).all()

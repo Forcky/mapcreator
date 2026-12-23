@@ -1,6 +1,7 @@
-"""Mirror the councils' kerb lines, Hobart's and Melbourne's street trees, Hobart's kerb use, Brisbane's parking lines
-and Melbourne's parking bays into one local file for the build worker (`providers/councils/kerb_lines.py`,
-`street_trees.py`, `kerb_use.py`, `parking_lines.py`, `melbourne_bays.py`).
+"""Mirror the councils' kerb lines, Hobart's, Melbourne's and Sydney's street trees, Hobart's kerb use, Brisbane's
+parking lines, Melbourne's parking bays and Sydney's accessible bays into one local file for the build worker
+(`providers/councils/kerb_lines.py`, `street_trees.py`, `kerb_use.py`, `parking_lines.py`, `melbourne_bays.py`,
+`sydney_bays.py`).
 
     python scripts/mirror_kerb_lines.py D:/mirror/kerb_lines.sqlite
 
@@ -34,6 +35,11 @@ It reads:
   about 29,000 bays, 6,300 sensors and 1,800 plates, three requests, WGS84, projected to EPSG:28355; CC BY 4.0), the
   bays chained into kerb runs and joined to their zones' plates (`providers/councils/melbourne_bays.py`). Another
   host: the mirror job needs it allowed;
+- the City of Sydney's street trees, layer 0 of
+  https://services1.arcgis.com/cNVyNtjGVZybOQWZ/arcgis/rest/services/Trees/FeatureServer, its `Street Tree` points (about
+  35,000), 2,000 a page, in EPSG:7856, moved to EPSG:28356 (CC BY 4.0) (`providers/councils/street_trees.py`), and its
+  accessible parking bays, `Mobility_parking` and `Road_names` in the same organisation (365 points and 1,841 streets),
+  as lengths of kerb (CC BY 4.0) (`providers/councils/sydney_bays.py`): the same host as Hobart's;
 - Glenorchy City Council's kerbs, https://maps.gcc.tas.gov.au/OpenData/gpkg/kerbs.zip (about 2.7 MB; 3,456 lines,
   EPSG:28355, CC BY 3.0 AU).
 
@@ -53,6 +59,7 @@ from mapcreator.providers.councils import kerb_use as ku
 from mapcreator.providers.councils import melbourne_bays as mb
 from mapcreator.providers.councils import parking_lines as pl
 from mapcreator.providers.councils import street_trees as st
+from mapcreator.providers.councils import sydney_bays as sb
 
 
 def main(argv=None) -> int:
@@ -66,6 +73,10 @@ def main(argv=None) -> int:
     print(f"Hobart: {len(trees)} street trees (last edited {trees_modified})", flush=True)
     melbourne_trees, melbourne_trees_modified = st.melbourne_trees()
     print(f"Melbourne: {len(melbourne_trees)} street trees (last changed {melbourne_trees_modified})", flush=True)
+    sydney_trees, sydney_trees_modified = st.sydney_trees()
+    print(f"Sydney: {len(sydney_trees)} street trees (last changed {sydney_trees_modified})", flush=True)
+    sydney, sydney_modified = sb.sydney()
+    print(f"Sydney: {len(sydney)} places with accessible bays (last changed {sydney_modified})", flush=True)
     kerb_use, kerb_use_modified = ku.hobart_kerb_use()
     print(f"Hobart: {len(kerb_use)} kerb use lines (last edited {kerb_use_modified})", flush=True)
     brisbane, brisbane_modified = pl.brisbane_lines()
@@ -82,12 +93,16 @@ def main(argv=None) -> int:
                           "modified": trees_modified},
         st.MELBOURNE_TREES: {"url": st.MELBOURNE_EXPORT, "licence": "CC BY 4.0", "fetched": now,
                              "modified": melbourne_trees_modified},
+        st.SYDNEY_TREES: {"url": st.SYDNEY_LAYER, "licence": "CC BY 4.0", "fetched": now,
+                          "modified": sydney_trees_modified},
+        sb.SYDNEY_BAYS: {"url": sb.BAYS, "licence": "CC BY 4.0", "fetched": now, "modified": sydney_modified},
         ku.HOBART_KERB_USE: {"url": ku.HOBART_KERB_USE_LAYER, "licence": "CC BY 4.0", "fetched": now,
                              "modified": kerb_use_modified},
         pl.BRISBANE_PARKING_LINES: {"url": pl.EXPORT, "licence": "CC BY 4.0", "fetched": now,
                                     "modified": brisbane_modified},
         mb.MELBOURNE_BAYS: {"url": mb.BAYS, "licence": "CC BY 4.0", "fetched": now, "modified": melbourne_modified},
-    }, trees={st.HOBART_TREES: trees, st.MELBOURNE_TREES: melbourne_trees}, kerb_use={ku.HOBART_KERB_USE: kerb_use},
+    }, trees={st.HOBART_TREES: trees, st.MELBOURNE_TREES: melbourne_trees, st.SYDNEY_TREES: sydney_trees},
+        kerb_use={ku.HOBART_KERB_USE: kerb_use}, sydney_bays={sb.SYDNEY_BAYS: sydney},
         parking_lines={pl.BRISBANE_PARKING_LINES: brisbane}, melbourne_bays={mb.MELBOURNE_BAYS: melbourne})
     print(f"wrote {args.out} ({args.out.stat().st_size / 1e6:.1f} MB)")
     return 0

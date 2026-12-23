@@ -6,7 +6,7 @@ import json
 import numpy as np
 import pytest
 
-from mapcreator.core import kerbs, package, signals, street_lights as sl, validate
+from mapcreator.core import kerbs, package, signals, street_lights as sl, stub_closures, validate
 from mapcreator.core.layout import RoadModel
 from mapcreator.core.scene import LocalFrame, Mesh, Scene
 from mapcreator.pipeline import mesh_stage, scenery_stage, track_stage
@@ -137,6 +137,20 @@ def test_columns_keep_clear_of_posts_trees_spawns_and_bridges_over_the_road():
     assert first.i in (20, 30)  # the lantern over the road counts, not the column alone
 
 
+def test_no_column_stands_on_the_road_as_built():
+    y = 4.0 + kerbs.CHANNEL_M + kerbs.POST_BEHIND_M
+
+    def paved(en):  # another stretch of road over the left footpath from 20 to 30 m, and over both from 60 to 100 m
+        e, n = en[:, 0], en[:, 1]
+        return ((e > 20.0) & (e < 30.0) & (n > y - 1.0)) | ((e > 60.0) & (e < 100.0) & (np.abs(n) > y - 1.0))
+
+    before, _ = sl.place(planned(), road())
+    lights, missed = sl.place(planned(), road(), on_road=paved)
+    assert missed == 1 and len(lights) == len(before) - 1  # the one due at 75 m has nowhere to go
+    assert lights[0].side == "L" and lights[0].i in (19, 31)
+    assert not paved(np.array([[p.e, p.n] for p in lights])).any()
+
+
 # -- meshes ------------------------------------------------------------------------------------------------------------
 
 def built(tags):
@@ -213,12 +227,111 @@ def test_the_track_stage_places_them_clear_of_trees_and_signs_and_writes_where(t
     model = RoadModel.from_arrays(S, r.xy, r.z, zero, zero, zero, HALF, HALF, zero, zero, False)
     out = tmp_path / track_stage.STAGE
     out.mkdir(exist_ok=True)
-    scene = track_stage._street_lights(work, c, sec, r.kerbs, [Scene(FRAME, [post])], {}, [model], out)
+    corner = FRAME.to_ac(np.array([170.0, 180.0, 170.0, 180.0]), np.array([4.0, 4.0, 9.0, 9.0]), np.full(4, 10.0))
+    side_road = Mesh("1ROAD_900", "road", corner.astype(np.float32), np.tile(np.float32([0, 1, 0]), (4, 1)),
+                     np.zeros((4, 2), np.float32), np.array([[0, 1, 2], [1, 3, 2]]))
+    scene = track_stage._street_lights(work, c, sec, r.kerbs, [Scene(FRAME, [post, side_road])], {}, [model], out)
     doc = json.loads((out / track_stage.STREET_LIGHTS).read_text())
-    assert [d["station_m"] for d in doc["drawn"]][2:] == [125.0, 175.0, 225.0, 275.0, 325.0, 375.0]
+    assert [d["station_m"] for d in doc["drawn"]][2:] == [125.0, 169.0, 225.0, 275.0, 325.0, 375.0]
     assert abs(doc["drawn"][0]["e"] - 25.0) >= sl.TREE_CLEAR_M and abs(doc["drawn"][1]["e"] - 75.0) >= sl.CLEAR_M
     assert set(scene.materials) >= {"street_light", "street_light_local"}
     assert (out / "street_light.png").exists()
     (work.root / mesh_stage.STAGE / mesh_stage.STREET_LIGHTS).unlink()
     assert track_stage._street_lights(work, c, sec, r.kerbs, [Scene(FRAME, [post])], {}, [model], out) is None
     assert not (out / track_stage.STREET_LIGHTS).exists()  # a stale one from an earlier run goes
+
+
+# -- roundabouts -------------------------------------------------------------------------------------------------------
+
+def on_a_ring(split=False, tags=RESIDENTIAL, kerbed=True, blocked=None):
+    """The lights of a town roundabout (`test_roundabouts.built_town`), its plan's rings, and its ground as built."""
+    import test_roundabouts as tr
+
+    _, c, sec, rings, _, _, _, kb, _, meshes, _ = tr.divided_built(town=True) if split else tr.built_town()
+    n = len(c["s"])
+    k = kb.k if kerbed else {side: np.zeros(n) for side in "LR"}
+    if not kerbed:
+        rings = [{key: v for key, v in r.items() if key != "kerb"} for r in rings]
+    p = sl.plan(c["s"], np.zeros(n, int), [tags], sec["half_left"], sec["half_right"], k, blocked=blocked)
+    if p is None:
+        return None, [], rings, meshes, c, tr.FRAME
+    r = signals._Road(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"], sec["half_right"], sec["slope_left"],
+                      sec["slope_right"], kb if kerbed else None)
+    lit = sl.rings_for(rings, p)
+    return sl.place(p, r, rings=lit), lit, rings, meshes, c, tr.FRAME
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_a_town_roundabout_is_lit_along_the_route_s_arc_and_round_the_rest_of_the_ring(split):
+    (lights, _), lit, (ring,), meshes, c, frame = on_a_ring(split)
+    a, b = lit[0].arc
+    arc = [p for p in lights if p.ring is None and a <= p.i <= b]
+    rest = [p for p in lights if p.ring is not None]
+    assert arc and rest and {p.side for p in arc + rest} == {lit[0].side}
+    assert max(np.diff([a, *(p.i for p in arc), b])) <= 1.5 * sl.RING_SPACING_M  # the car's own way round has no dark hole
+    # All outside the ring, clear of each other, each standing on the footpath as built and off every road.
+    middle = np.array(ring["centre"])
+    for p in rest:
+        assert np.hypot(p.e - middle[0], p.n - middle[1]) > ring["radius_m"]
+        assert all(np.hypot(p.e - q.e, p.n - q.n) >= sl.RING_LIGHTS_M for q in lights if q is not p)
+        assert np.dot(p.inward, middle - (p.e, p.n)) > 0
+    xy = np.array([(p.e, p.n) for p in arc + rest])
+    top = stub_closures.TopSurface(meshes, frame, [(*(xy.min(axis=0) - 5), *(xy.max(axis=0) + 5))],
+                                   prefixes=stub_closures.GROUND_PREFIXES + (kerbs.FOOTWAY,))
+    for p in arc + rest:
+        assert float(top(p.e, p.n)) == pytest.approx(p.h, abs=0.05)
+    built_lights = sl.build(lights, 0, frame)
+    roads = [m for m in meshes if validate.is_road_mesh(m.name)]
+    assert validate.drop_colliders_on_road(built_lights.meshes, roads)[1] == []
+    assert built_lights.stats["on_rings"] == len(rest)
+    rec = built_lights.records(c["s"])
+    assert [("ring" in d, "station_m" in d) for d in rec] == [(p.ring is not None, p.ring is None) for p in lights]
+
+
+def test_a_street_s_own_lights_keep_their_distance_from_the_arc_s():
+    ring = sl.Ring(0, "R", (180, 224), sl.LOCAL, road(), np.ones(N, bool))
+    got = [(d, only) for d, _, only in sl.due(S, planned(), [ring])]
+    # The one due at 225 m is gone, too near the arc's last, and the street's spacing starts again from that.
+    assert got == [(25.0, None), (75.0, None), (125.0, None), (175.0, None), (191.0, "R"), (213.0, "R"), (263.0, None),
+                   (313.0, None), (363.0, None)]
+    ring.arc = (170, 214)  # now the arc's first is 6 m past the street's at 175, which goes too
+    assert [d for d, _, _ in sl.due(S, planned(), [ring])][:5] == [25.0, 75.0, 125.0, 181.0, 203.0]
+
+
+def test_a_roundabout_tagged_unlit_or_out_in_the_country_has_no_lights():
+    assert on_a_ring(tags={"highway": "residential", "lit": "no"})[0] is None
+    assert on_a_ring(kerbed=False)[0] is None
+
+
+def test_an_unkerbed_roundabout_tagged_lit_has_its_lights_on_the_verge():
+    (lights, _), lit, *_ = on_a_ring(kerbed=False, tags={"highway": "secondary", "lit": "yes"})
+    assert any(p.ring is not None for p in lights)
+    road = lit[0].road
+    p = next(p for p in lights if p.ring is not None)
+    assert np.hypot(*(road.xy[p.i] - (p.e, p.n))) == pytest.approx(road.half[p.side][p.i] + sl.VERGE_OFFSET_M, abs=0.01)
+
+
+def test_on_the_arc_a_light_may_stand_right_up_to_a_side_road_s_mouth(monkeypatch):
+    import test_roundabouts as tr
+
+    from mapcreator.core import junctions, roundabouts
+
+    _, c, sec, (ring,), plan, *_ = tr.built_town()
+    s = c["s"]
+    a, b = ring["mouth"]["rows"]
+    side = "R" if ring["island_side"] == "left" else "L"
+    # A side road on the arc's outer side, as wide as they come, and the same one out on the street.
+    def mouth(at, margin):
+        return {k: (np.abs(s - at) <= 6.0 + margin) & (k == side) for k in "LR"}
+
+    middle, street = float(s[(a + b) // 2]), float(s[a] - 80.0)
+    wide = {k: mouth(middle, 5.0)[k] | mouth(street, 5.0)[k] for k in "LR"}
+    own = junctions.Mouth({"id": -1}, side, middle, middle - 6.0, middle + 6.0, np.zeros((2, 2)), 3.0, None)
+    ramp = {k: (np.abs(s - middle - 12.0) <= 2.0) & (k == side) for k in "LR"}
+    monkeypatch.setattr(junctions, "mouths", lambda *args, margin_m, **kw: [own] if margin_m == 0.0 else [])
+    got = mesh_stage.up_to_mouths_on_arcs({k: wide[k] | ramp[k] for k in "LR"}, [own.junction], plan, [ring], c, sec,
+                                          ramp)
+    arc = roundabouts.cam_mask([ring], s)
+    assert (got[side][arc] == (mouth(middle, 0.0)[side] | ramp[side])[arc]).all()
+    assert (got[side][~arc] == wide[side][~arc]).all() and got[side][~arc].any()
+    assert got["L" if side == "R" else "R"][arc].all()  # the island's side

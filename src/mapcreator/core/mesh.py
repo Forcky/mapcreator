@@ -379,6 +379,15 @@ ROAD_PREFIXES = ("1ROAD", "1GRAVEL", "1DIRT")
 # The texture of each road material (`section.STYLES`).
 ROAD_TEXTURE = {"road": "road_marked", "road_plain": "road_plain", "gravel": "gravel_road",
                 "gravel_narrow": "gravel_road_narrow", "dirt": "dirt_road", "dirt_narrow": "dirt_road_narrow"}
+# A sealed race track's material and texture, in place of `road_plain`'s (`race_road`).
+RACE_ROAD = "road_race"
+
+
+def race_road(meshes: list[Mesh]) -> None:
+    """Give a race track's sealed road its own look, in place."""
+    for m in meshes:
+        if m.material in ("road", "road_plain"):
+            m.material = RACE_ROAD
 
 
 def share_road_normals(meshes: list[Mesh], within_deg: float = 30.0, prefixes: tuple[str, ...] = ROAD_PREFIXES) -> int:
@@ -431,18 +440,22 @@ def share_ground_normals(meshes: list[Mesh]) -> int:
 SHADED_PREFIX = "TN"  # a road chunk under a tunnel's roof (`ribbon_meshes(shade=)`)
 
 
-def road_chunks(style: np.ndarray, per: int, shade: np.ndarray | None = None) -> list[tuple[int, int]]:
+def road_chunks(style: np.ndarray, per: int, shade: np.ndarray | None = None,
+                *more: np.ndarray | None) -> list[tuple[int, int]]:
     """(first row, last row) of each road chunk: a new chunk wherever the style changes, and every `per` rows
     within one style. Neighbouring chunks share their boundary row, so the road has no gap and no step there.
 
     The quad between rows i-1 and i belongs to the chunk ending at row i, so a change of style at row i (style[i]
     differs from style[i-1]) starts a chunk at row i. A road of one style gets the same chunks as before styles.
-    `shade` (True per quad, rows - 1) starts a chunk wherever it changes too, so a chunk is all shaded or all not.
+    `shade` (True per quad, rows - 1) starts a chunk wherever it changes too, so a chunk is all shaded or all not;
+    each of `more` likewise.
     """
     rows = len(style)
     cuts = {i for i in range(1, rows - 1) if style[i] != style[i - 1]}
-    if shade is not None:
-        q = np.asarray(shade, bool)
+    for quads in (shade, *more):
+        if quads is None:
+            continue
+        q = np.asarray(quads, bool)
         cuts |= {i for i in range(1, rows - 1) if q[i] != q[i - 1]}
     cuts = [0] + sorted(cuts) + [rows - 1]
     out = []
@@ -465,7 +478,9 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
                   road_uv_m: float = ROAD_TILE_M, gravel_uv_m: float = GRAVEL_TILE_M,
                   grass_uv_m: float = 6.0, skirt: bool = True, cut: dict[str, np.ndarray] | None = None,
                   edge_break: dict[str, np.ndarray] | None = None, name_prefix: str = "",
-                  kerb: dict[str, np.ndarray] | None = None, shade: np.ndarray | None = None) -> list[Mesh]:
+                  kerb: dict[str, np.ndarray] | None = None, shade: np.ndarray | None = None,
+                  lanes: np.ndarray | None = None,
+                  unpainted: dict[str, np.ndarray] | None = None) -> list[Mesh]:
     """Road chunks named 1ROAD_### (sealed), 1GRAVEL_### or 1DIRT_### (unsealed), verge/skirt chunks named
     1GRASS_V###.
 
@@ -482,6 +497,11 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
     a bridge's kerb strip, which `core.bridges` draws. The skirt beyond it stays.
     `shade` is True for each quad under a roof (a tunnel's box, `core.tunnels`): the road there is chunked on its own
     and named with SHADED_PREFIX after the KEY (`1ROAD_TN000`), so CSP can light it as an inside surface.
+    `lanes` is True for each row whose lanes are painted on their own (`core.lane_marks`): the sealed road between two
+    of them has no centre line. It's chunked on its own, its right half textured with the left half's mirror image, both
+    short of the line down the texture's middle.
+    `unpainted`, per side, is True for each row of a stretch with no painted edge line: unlike at `edge_break`, whose line
+    runs out over a quad, the line ends square at the stretch's first and last rows, on chunks of their own.
     """
     rows = len(s)
     step = s[1] - s[0] if rows > 1 else 1.0
@@ -493,7 +513,10 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
     style = np.zeros(rows, dtype=np.int8) if style is None else np.asarray(style)
     left, right = (rb.left_cols, rb.right_cols) if skirt else _verge_strips(rb)
     out: list[Mesh] = []
-    for k, (r0, last) in enumerate(road_chunks(style, per, shade)):
+    if lanes is not None:
+        lanes = np.asarray(lanes, bool)[:-1] & np.asarray(lanes, bool)[1:]
+    bare = {side: np.asarray(on, bool)[:-1] & np.asarray(on, bool)[1:] for side, on in (unpainted or {}).items()}
+    for k, (r0, last) in enumerate(road_chunks(style, per, shade, lanes, *bare.values())):
         sl = slice(r0, last + 1)  # include the shared boundary row
         shaded = shade is not None and bool(np.asarray(shade, bool)[r0:last].all())
         material = STYLES[int(style[r0])]
@@ -510,6 +533,13 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
                     grid = u.reshape(nr, nc)
                     grid[edge_break["L"][sl], 0] = inside
                     grid[edge_break["R"][sl], nc - 1] = 1.0 - inside
+                if not gravel:
+                    inside = textures.edge_line_u(ROAD_TEXTURE[material]) + EDGE_BREAK_MARGIN_U
+                    for side, on in bare.items():
+                        if on[r0]:
+                            u.reshape(nr, nc)[:, 0 if side == "L" else nc - 1] = inside if side == "L" else 1.0 - inside
+                if lanes is not None and not gravel and lanes[r0:last].all():
+                    u = np.minimum(np.minimum(u, 1.0 - u), 0.5 - textures.CENTRE_CLEAR_U)
                 v = np.repeat(s[sl] / (gravel_uv_m if gravel else road_uv_m), nc)
                 name = f"{mesh_key(style[r0])}_{name_prefix}{SHADED_PREFIX if shaded else ''}{k:03d}"
                 out.append(_mesh(name, material, pos, tri, np.column_stack([u, v])))

@@ -24,7 +24,7 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core.layout import AI_END_SHORT_M, RoadModel, layouts_for
 from mapcreator.core.scene import Scene
 from mapcreator.job import Job, Junctions
-from mapcreator.pipeline import mesh_stage, profile_stage, route_stage, section_stage, track_stage
+from mapcreator.pipeline import mesh_stage, profile_stage, race_track, route_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.regions import job_region
 
@@ -101,6 +101,19 @@ def gate_blocked_by_bend(failed: list[str], bends: list) -> str | None:
     return ends.pop() if len(ends) == 1 else "both"
 
 
+# A gate stands about 50 m from its end of the route and may move 150 m (`core.layout`): a bend further from that end
+# than this isn't what blocks it.
+GATE_BEND_M = 250.0
+
+
+def bend_by_end(end: str, along_m: float, length_m: float) -> bool:
+    """Whether a bend `along_m` along the route as drawn is near the `end` ("start", "finish" or "both") whose gate is
+    blocked. (Dec 2026: a start gate blocked for another reason was put down to a hairpin at the finish, and the
+    person told to move the wrong point.)"""
+    gaps = {"start": along_m, "finish": length_m - along_m}
+    return min(gaps.values() if end == "both" else [gaps[end]]) <= GATE_BEND_M
+
+
 def _where(job: Job, work: WorkDir, bend: validate.TightBend) -> tuple[float, float, float]:
     """Distance along the route as drawn (whichever layout the bend was found in), longitude, latitude."""
     frame = Scene.load(work.root / mesh_stage.STAGE).frame
@@ -119,10 +132,17 @@ def road_radius(job: Job, work: WorkDir) -> dict[str, tuple[np.ndarray, np.ndarr
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     sec = np.load(work.root / section_stage.STAGE / "section.npz")
     out = {}
-    for lay in layouts_for(job.layouts.value):
-        road = RoadModel.from_arrays(c["s"], c["xy"], c["z"], c["heading"], c["curvature"], c["grade"],
-                                     sec["half_left"], sec["half_right"], sec["slope_left"], sec["slope_right"],
-                                     lay.reverse, **track_stage._kerb_arrays(sec))
+    place = race_track.venue(work) if job.circuit else None
+    drives = None
+    if place is not None:  # a race track's several layouts (`core.race.layouts`)
+        meshes = Scene.load(work.root / mesh_stage.STAGE).meshes
+        drives = race_track.drives(place, race_track.context(place, c, sec, frame, meshes), job.layouts.value)
+    roads = [(lay, road) for lay, road, _ in drives] if drives is not None else [
+        (lay, RoadModel.from_arrays(c["s"], c["xy"], c["z"], c["heading"], c["curvature"], c["grade"],
+                                    sec["half_left"], sec["half_right"], sec["slope_left"], sec["slope_right"],
+                                    lay.reverse, **track_stage._kerb_arrays(sec)))
+        for lay in layouts_for(job.layouts.value)]
+    for lay, road in roads:
         d, r = ai_line.road_radius(road, end_short_m=AI_END_SHORT_M)
         xz = frame.to_ac(np.interp(d, road.d, road.e), np.interp(d, road.d, road.n), np.interp(d, road.d, road.z))
         out[lay.key or "main"] = (xz[:, [0, 2]], r)
@@ -284,6 +304,9 @@ def signed_decks(work: WorkDir) -> dict[str, float]:
             if r["drawn"] and need is not None and need < rail_and_paths.CLEARANCE_M:
                 prefix = "RAILBRIDGE" if r["structure"] == "railbridge" else "FOOTBRIDGE"
                 out[f"{prefix}_{r['crossing']}_"] = float(need)
+    for r in race_track.records(work, mesh_stage.STAGE, "footbridges"):
+        if r.get("drawn") and r.get("maxheight_m") is not None:
+            out[f"FOOTBRIDGE_{r['id']}_"] = float(r["maxheight_m"])
     return out
 
 
@@ -422,9 +445,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                            "route_failed": rep.route_failed, "warnings": rep.warnings})
     end = gate_blocked_by_bend(rep.failed, rep.bends)
     if end is not None:
-        bend = min(rep.bends, key=lambda b: b.radius_m)
-        along, lon, lat = _where(job, work, bend)
-        raise GateBlocked(end, bend.radius_m, along, lon, lat)
+        length = float(np.load(work.root / profile_stage.STAGE / "centreline.npz")["s"][-1])
+        near = [(b.radius_m, *where) for b in rep.bends if bend_by_end(end, (where := _where(job, work, b))[0], length)]
+        if near:
+            raise GateBlocked(end, *min(near))
     if rep.failed:
         raise ValidationFailed("; ".join(rep.failed + rep.route_failed))
     out: dict = {"ok": True, "checks": len(rep.passed)}

@@ -177,7 +177,8 @@ def test_the_route_stage_lists_a_footbridge_with_its_whole_bridge_approaches_and
     # From Overpass, ATTRIBUTION.txt names the railways' and paths' filters too (ODbL 4.6).
     sel = route_stage.osm_selection(work, config.load())
     assert sel == {"overpass_filter": overpass.ROADS_FILTER, "overpass_lines_filter": roads.LINES_SELECTION,
-                   "overpass_service_filter": roads.SERVICE_SELECTION}  # and the driveways' (`core.junctions`)
+                   "overpass_service_filter": roads.SERVICE_SELECTION,
+                   "overpass_details_filter": roads.DETAILS_SELECTION}  # and the driveways' (`core.junctions`)
     note = roads.selection_note(sel, build="test")
     assert overpass.RAILWAYS_FILTER in note and overpass.PATHS_FILTER in note and "index.py" in note
     assert overpass.SERVICE_FILTER in note
@@ -538,3 +539,32 @@ def test_a_low_deck_is_never_the_road_spawns_gates_and_the_ai_line_are_measured_
         assert not validate.is_road_mesh(name)
     surface = validate.RoadSurface([road, deck])
     assert surface.height(0.5, 0.2) == pytest.approx(0.0)  # a spawn or an AI point under the deck: the road's height
+
+
+@pytest.mark.parametrize("edge, narrowed", [(1.1, True), (-2.0, False)])
+def test_an_abutment_keeps_off_a_road_beside_the_deck(edge, narrowed):
+    """Dec 2026, Wollongong: a footpath's bridge beside a road's own. The road isn't among those the deck crosses, and
+    the abutment's corner stood 0.5 m inside its edge, which failed validation."""
+    x = 200.0
+    c, sec = route_arrays()
+    dem = embankment(3.0)  # not up to the deck: its abutments stand at its ends, with walls to hit
+
+    def road(e, n):  # the route, and a road beside the deck past its north end, `edge` m from the deck's line
+        e, n = np.broadcast_arrays(np.asarray(e, float), np.asarray(n, float))
+        return np.where((n > 24.0) & (e > x + edge) & (e < x + edge + 6.0), ROAD_Z + 5.0, built_road(e, n))
+
+    def build(on):
+        return rail_and_paths.build([over_crossing(maxheight=5.5)], c, sec, FRAME, dem, built_ground(dem), on, None)
+
+    def corners_over(built):
+        walls = [m.positions.astype(float) for m in built.meshes if m.name.startswith("1WALL_ABUT")]
+        if not walls:
+            return 0, 0
+        v = np.concatenate(walls)
+        return int(np.isfinite(road(v[:, 0] + FRAME.e0, -v[:, 2] + FRAME.n0)).sum()), len(v)
+
+    before, after = build(built_road), build(road)
+    assert before.records[0]["drawn"] and after.records[0]["drawn"]
+    assert corners_over(before)[0] > 0
+    over, left = corners_over(after)
+    assert over == 0 and left == corners_over(before)[1] * (1.0 if narrowed else 0.5)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Iterable
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -71,9 +72,32 @@ DIRT_SURFACE = {
 # grip, but not valid track (Q4), so running on the footpath counts as off the track, as grass does. No sound or
 # vibration (AC's built-in KERB, a race track's rumble strip, isn't a concrete footpath).
 FOOTWAY_SURFACE = {**SURFACES[0], "KEY": "FOOTWAY", "IS_VALID_TRACK": "0"}
+# A race track's own ground (`core.race`), each written only for a track that has some. All but KERB are starting values:
+# none has been compared with the game's own files or tried by hand yet.
+# - KERB: a ripple strip, with the values the game's own system/data/surfaces.ini gives KERB: a little under the road's
+#   grip, felt through the wheel and heard. It counts as track, as the rules have it: a car is off once all four wheels
+#   are past the edge line, and AC asks for four too.
+# - SAND: a gravel trap. AC has no digging in, so DAMPING does the slowing; real cars lose about half a g in one.
+#   Rolling in at 97 km/h it averaged 0.61 g in game at 0.15, and 0.42 g at 0.10 (docs/race-tracks.md).
+# - RUNOFF: sealed run-off, the road's grip but not track.
+# - PITLANE: the working part of a pit lane, where the game holds its speed limit.
+# - LINK: the road only some layouts drive (Symmons Plains' bus stop): the road's, but not track in the others.
+# - BYPASS: the piece of the main loop such a layout leaves out: the road's, but not track in that layout.
+RACE_SURFACES = {s["KEY"]: s for s in (
+    {**SURFACES[0], "KEY": "KERB", "FRICTION": "0.92", "WAV": "kerb.wav", "WAV_PITCH": "1.3", "FF_EFFECT": "1",
+     "VIBRATION_GAIN": "1.0", "VIBRATION_LENGTH": "1.5"},
+    {**SURFACES[1], "KEY": "SAND", "FRICTION": "0.70", "DAMPING": "0.15", "WAV": "gravel.wav",
+     "VIBRATION_LENGTH": "0.5", "_EXT_SURFACE_TYPE": "GRAVEL", "_EXT_SURFACE_TYPE_MODIFIER": "LOOSE"},
+    {**SURFACES[0], "KEY": "RUNOFF", "IS_VALID_TRACK": "0"},
+    {**SURFACES[0], "KEY": "PITLANE", "IS_PITLANE": "1"},
+    {**SURFACES[0], "KEY": "LINK"},
+    {**SURFACES[0], "KEY": "BYPASS"},
+)}
 # Every KEY a track of ours can define. A physics mesh name must contain exactly one of these (or WALL).
-SURFACE_KEYS = tuple(s["KEY"] for s in SURFACES) + (GRAVEL_SURFACE["KEY"], FOOTWAY_SURFACE["KEY"], DIRT_SURFACE["KEY"])
-ROAD_KEYS = ("ROAD", "GRAVEL", "DIRT")  # the drivable road: spawns, the AI line and colliders are checked against these
+SURFACE_KEYS = tuple(s["KEY"] for s in SURFACES) + (GRAVEL_SURFACE["KEY"], FOOTWAY_SURFACE["KEY"], DIRT_SURFACE["KEY"],
+                                                    *RACE_SURFACES)
+SEALED_KEYS = ("ROAD", "RUNOFF", "PITLANE", "LINK", "BYPASS")  # a race track's patches of these are tarmac (`core.race.Context`)
+ROAD_KEYS = ("ROAD", "GRAVEL", "DIRT", "LINK", "BYPASS")  # the drivable road: spawns, the AI line and colliders are checked against these
 
 
 def ini(sections: list[tuple[str, dict]]) -> str:
@@ -85,12 +109,15 @@ def ini(sections: list[tuple[str, dict]]) -> str:
     return CRLF.join(lines)
 
 
-def surfaces_ini(gravel: bool = False, footway: bool = False, dirt: bool = False) -> str:
+def surfaces_ini(gravel: bool = False, footway: bool = False, dirt: bool = False, race: Iterable[str] = (),
+                 closed: Iterable[str] = ()) -> str:
     """`data/surfaces.ini`: ROAD and GRASS, plus GRAVEL for a track with gravel road, FOOTWAY for one with kerbed
     town roads' footpaths and DIRT for one with dirt road, numbered on in that order. DIRT comes last, so a track
-    without it is written as before it existed."""
+    without it is written as before it existed; then a race track's own, those named in `race`.
+    `closed`: those of them that aren't track in this layout."""
     extra = ([GRAVEL_SURFACE] if gravel else []) + ([FOOTWAY_SURFACE] if footway else []) + (
-        [DIRT_SURFACE] if dirt else [])
+        [DIRT_SURFACE] if dirt else []) + [{**s, "IS_VALID_TRACK": "0"} if k in closed else s
+                                           for k, s in RACE_SURFACES.items() if k in race]
     return ini([(f"SURFACE_{i}", s) for i, s in enumerate(SURFACES + extra)])
 
 
@@ -263,7 +290,7 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
       - Gravel with a grass strip (`grassy_gravel`, single-lane) is a grass material too, so blades grow on the
         strip; gravel tracks in CSP's own configs list their road materials there the same way (karelia). Other
         gravel occludes, as the seal does.
-      - `grass_free` are materials lying over grass (a ford's water, a crossing road's fading end): they
+      - `grass_free` are materials lying over grass (a ford's water, a crossing road's fading end, a bus shelter's slab): they
         occlude too, or the blades on the ground under them stand up through them.
       - `grass_fx`, for a track with ground classes (`core.grass.grass_fx`), is the grass pack: keys [GRASS_FX]
         gains (our atlas, the base configuration's shape) and the sections after it (texture groups,
