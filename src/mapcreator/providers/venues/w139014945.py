@@ -15,9 +15,19 @@ FACTS = {
                  "source": "Measured on theLIST AerialPhoto2024; pole from the supplementary regulations of the 2026 "
                            "Tasmanian Circuit Racing Championship, round 1",
                  "licence": "CC BY 3.0 AU", "estimated": False},
+    # Small brackets for motorcycles, painted over the cars' boxes: nine rows of three, + = left of the road's middle.
+    "motorcycle_grid": {"behind_line_m": [0.8, 10.0, 16.8, 26.0, 32.8, 42.0, 48.8, 58.0, 64.8],
+                        "offsets_m": [[3.7, 0.8, -2.2], [2.3, -0.6, -3.5]], "step_back_m": 2.15, **PHOTO},
+    # Two small upright objects with shadows, 49 m apart on the right before the last corner. The photos don't show what
+    # they say: the numbers are our reading.
+    "brake_boards": [{"at": [147.2929878, -42.746013], "text": "100", **PHOTO, "estimated": True},
+                     {"at": [147.2924941, -42.7462562], "text": "50", **PHOTO, "estimated": True}],
     # Where the painted edge line stops for the pit entry and exit.
     "edge_gaps": [{"lonlat": [[147.2926695, -42.7471696], [147.292823, -42.7472003]], "note": "pit entry", **PHOTO},
                   {"lonlat": [[147.2955393, -42.7455077], [147.2957682, -42.7452979]], "note": "pit exit", **PHOTO}],
+    # A mast on the pit wall 29 m past the line, with a head on it and one on an arm out over the track. Its shadow shows
+    # both in the 2022 and 2024 photos. How high they are can't be measured there: `core.race.start_lights` has a rule.
+    "start_lights": {"at": [147.2948755, -42.7462245], "arm_m": 1.7, **PHOTO},
     # The ways OSM maps as driveways: the pit entry, off the inside of the last corner, then the pit lane.
     "pit_lane": {"ways": [1030896542, 1030896556], **PHOTO},
     # The bridge over the track and the pit lane, whose stairs OSM doesn't map: at the pit side they turn to run beside
