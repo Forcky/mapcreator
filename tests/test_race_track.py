@@ -406,6 +406,18 @@ def test_the_edge_line_ends_square_at_a_gap():
     assert any(m.positions[:, 0].min() == 40 for m in road)
 
 
+def test_no_grass_grows_through_the_strips_and_patches():
+    from mapcreator.core.scene import Mesh
+
+    def one(name, material, seen=True):
+        return Mesh(name, material, np.zeros((3, 3)), np.zeros((3, 3)), np.zeros((3, 2)), np.array([[0, 1, 2]]),
+                    renderable=seen)
+
+    meshes = [one("1KERB_001", "ripple_red_white"), one("PATCH_00", "gravel_trap"), one("1SAND_P00", "unseen", False),
+              one("1PITLANE_P01", "pit_concrete"), one("1GRASS_V000L", "grass"), one("1ROAD_000", "road_race")]
+    assert race_track.ground_materials(meshes) == {"ripple_red_white", "gravel_trap", "pit_concrete"}
+
+
 # -- the map page's preview --------------------------------------------------------------------------------------------
 
 def preview(monkeypatch, raceways, points, circuit=True, roads=EMPTY, scale=1.0):
