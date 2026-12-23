@@ -14,7 +14,9 @@ out to, which fills the ground between that trap and the road and is always an e
 **Height.** The drawn gravel lies TOP_DROP_M below the ground around it (FIM's 2024 circuit standard: 1-2 cm below the
 edge). Assetto Corsa's wheels stand on a surface and never sink into it, so the driven surface is a second, unseen one,
 SINK_M deeper: the wheels look sunk in. Both start level with the ground at the outline, so there's no step to hit, and
-ramp down over TOP_RAMP_M and SINK_RAMP_M.
+ramp down over TOP_RAMP_M and SINK_RAMP_M. A sealed run-off runs straight across
+from the road's edge to its trap (`from_road`), not over the ground as built between them: that falls away as a verge and
+climbs back, a valley half a metre deep at Symmons Plains' hairpin.
 
 The surfaces, SAND and RUNOFF, are in `core.package`.
 """
@@ -39,6 +41,8 @@ TRAP_MIN_M2 = 50.0  # smaller is a bunker, a heap or a sliver left by the trimmi
 VERGE_M = 1.0  # FIA Appendix O (2025), 7.6: verges are usually 1 m to 5 m wide
 BARRIER_GAP_M = 1.0
 LINK_HALF_M = 4.0  # half the width of a pit lane or link road that neither OSM nor the venue gives one (estimate)
+ROUND_M = 2.0  # a mapped outline's corners are rounded to this radius: a digger leaves no sharp ones (estimate)
+SEALED_JOIN_M = 10.0  # how far a sealed run-off with no trap behind it takes to come to the ground's height (estimate)
 SEALED_REACH_M = 6.0  # how much further than a trap's nearest point its sealed run-off meets it (estimate)
 
 TOP_DROP_M, TOP_RAMP_M = 0.02, 0.5
@@ -67,6 +71,12 @@ def _polygon(xy) -> shapely.Polygon | None:
     return max(_polygons(shapely.make_valid(shapely.Polygon(xy))), key=lambda p: p.area, default=None)
 
 
+def _rounded(p: shapely.Polygon | None) -> shapely.Polygon | None:
+    if p is None:
+        return None
+    return max(_polygons(p.buffer(-ROUND_M).buffer(ROUND_M)), key=lambda q: q.area, default=None)
+
+
 def _lines(items: list[dict]) -> list[shapely.LineString]:
     return [shapely.LineString(b["xy"]) for b in items if len(b.get("xy", ())) >= 2]
 
@@ -85,12 +95,12 @@ def _sources(venue: race.Venue, route: shapely.LineString) -> list[dict]:
     """The traps as mapped: {"id", "outline", "osm" or None, "source", "licence", "estimated"}."""
     found = []
     for a in venue.areas:
-        p = _polygon(a["xy"]) if is_trap(a["tags"]) else None
+        p = _rounded(_polygon(a["xy"])) if is_trap(a["tags"]) else None
         if p is not None and p.distance(route) <= TRAP_REACH_M:
             found.append({"id": f"trap_w{a['id']}", "outline": p, "osm": a["id"], "source": "OpenStreetMap",
                           "licence": "ODbL", "estimated": False})
     for i, f in enumerate(_listed(venue.facts.get("gravel_traps")), 1):
-        p = _polygon(f["xy"])
+        p = _rounded(_polygon(f["xy"]))
         if p is not None:
             found.append({"id": f"trap_{i}", "outline": p, "osm": None, "source": f["source"],
                           "licence": f["licence"], "estimated": bool(f.get("estimated"))})
@@ -167,9 +177,42 @@ def sunk(ground: Callable, outline: shapely.Polygon, *drops: tuple[float, float]
     return height
 
 
+def from_road(ctx: race.Context, traps: list[shapely.Polygon]) -> Callable:
+    """A sealed run-off's height: straight across from the road's edge, at the edge's own height, to the ground at the
+    nearest place on its trap (or SEALED_JOIN_M out, and the ground's own beyond)."""
+    route = shapely.LineString(ctx.xy)
+    trap = shapely.union_all(traps)
+    shapely.prepare(trap)
+
+    def height(e, n):
+        e, n = np.broadcast_arrays(np.asarray(e, dtype=float), np.asarray(n, dtype=float))
+        points = shapely.points(e, n)
+        d = shapely.line_locate_point(route, points)
+
+        def at(a):
+            return np.interp(d, ctx.s, a)
+
+        x, y, heading = at(ctx.xy[:, 0]), at(ctx.xy[:, 1]), at(np.unwrap(ctx.heading))
+        left = -np.sin(heading) * (e - x) + np.cos(heading) * (n - y)
+        half = np.where(left > 0, at(ctx.half_left), at(ctx.half_right))
+        edge = at(ctx.z) - half * np.where(left > 0, at(ctx.slope_left), at(ctx.slope_right))
+        out = np.maximum(shapely.distance(route, points) - half, 0.0)
+        if traps:
+            to = shapely.get_point(shapely.shortest_line(points, trap), 1)
+            to_e, to_n, far = shapely.get_x(to), shapely.get_y(to), shapely.distance(points, trap)
+        else:
+            far = np.maximum(SEALED_JOIN_M - out, 0.0)
+            side = np.where(left > 0, far, -far)
+            to_e, to_n = e - np.sin(heading) * side, n + np.cos(heading) * side
+        share = out / np.maximum(out + far, 1e-6)
+        return edge * (1 - share) + ctx.ground(to_e, to_n) * share
+
+    return height
+
+
 def patches(venue: race.Venue, ctx: race.Context) -> list[race.Patch]:
-    found = []
-    for o in outlines(venue, ctx):
+    found, built = [], outlines(venue, ctx)
+    for o in built:
         p = o["polygon"]
         if o["kind"] == "gravel_trap":
             top = (TOP_DROP_M, TOP_RAMP_M)
@@ -177,7 +220,9 @@ def patches(venue: race.Venue, ctx: race.Context) -> list[race.Patch]:
                                     drive_height=sunk(ctx.ground, p, top, (SINK_M, SINK_RAMP_M)),
                                     repeat_m=TRAP_TILE_M))
         else:
-            found.append(race.Patch(o["id"], p, ctx.ground, SEALED_KEY, SEALED_MATERIAL))
+            found.append(race.Patch(o["id"], p, from_road(ctx, [t["polygon"] for t in built if t["kind"] == "gravel_trap"
+                                                            and t["osm"] is not None and t["osm"] == o["osm"]]),
+                                    SEALED_KEY, SEALED_MATERIAL))
     return found
 
 

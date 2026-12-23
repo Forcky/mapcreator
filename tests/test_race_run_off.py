@@ -103,6 +103,25 @@ def test_a_sealed_run_off_fills_the_ground_to_its_trap():
     assert set(built.materials) == set(built.textures) == {"gravel_trap", "run_off"}
 
 
+@pytest.mark.parametrize("behind", ["trap", "nothing"])
+def test_a_sealed_run_off_has_no_dip_beside_the_road(behind):
+    """The ground as built falls into a verge at the road's edge and climbs back out to 1 m above the road."""
+    ctx = context()
+    ctx.z = ctx.z + 10.0
+    ctx.ground = lambda e, n: np.interp(np.asarray(n, dtype=float), [5, 7, 9, 40], [10.0, 9.5, 11.0, 11.0])
+    fact = {"source": "news", "licence": "-"} | ({"to_area": 1} if behind == "trap" else {"xy": box(100, 5, 150, 15)})
+    v = venue(areas=[area(1, box(100, 15, 150, 30))] if behind == "trap" else [], facts={"sealed_run_off": [fact]})
+    p = run_off.patches(v, ctx)[-1]
+    n = np.linspace(5, 15, 11)
+    assert p.height(np.full(11, 125.0), n) == pytest.approx(np.linspace(10.0, 11.0, 11))
+
+
+def test_mapped_corners_are_rounded_and_edges_stay():
+    p, = run_off.patches(venue(areas=[area(1, box(100, 10, 150, 30))]), context())
+    assert p.outline.bounds == pytest.approx((100, 10, 150, 30), abs=0.01)
+    assert not p.outline.covers(shapely.Point(100.2, 10.2)) and p.outline.covers(shapely.Point(101, 11))
+
+
 def test_a_link_roads_width_comes_from_the_venue():
     lane = {"id": 9, "tags": {}, "role": "link", "xy": [[0, 25], [400, 25]], "meets": []}
     v = venue(areas=[area(1, box(100, 10, 150, 22))], ways=[lane],
