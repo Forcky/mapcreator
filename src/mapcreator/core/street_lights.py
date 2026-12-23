@@ -69,8 +69,8 @@ class Kind:
     colour: str  # CSP's COLOR: red, green, blue, strength (tuned in game, below)
 
 
-MAIN = Kind("main", 10.5, 3.0, 0.18, 40.0, True, (0.70, 0.32, 0.10), 36.0, "1, 0.94, 0.84, 4")
-LOCAL = Kind("local", 6.5, 1.5, 0.114, 50.0, False, (0.50, 0.24, 0.08), 24.0, "1, 0.94, 0.84, 4")
+MAIN = Kind("main", 10.5, 3.0, 0.18, 40.0, True, (0.70, 0.32, 0.10), 28.0, "1, 0.94, 0.84, 5")
+LOCAL = Kind("local", 6.5, 1.5, 0.114, 50.0, False, (0.50, 0.24, 0.08), 20.0, "1, 0.94, 0.84, 4")
 KINDS = {k.key: k for k in (MAIN, LOCAL)}
 
 GAP_M = 250.0  # an unkerbed break this long or shorter in a lit street is lit too (estimate)
@@ -102,8 +102,10 @@ PAINT = ("parking_paint", "sign_paint")
 CONDITION = "NIGHT_SMOOTH"  # CSP's common/conditions.ini: on with the sun 88 degrees from the zenith or lower
 EMISSIVE = "255, 240, 214, 0.04"
 # Tuned in game at 10 PM (CSP on, headlights off, 2560x1440): at strength 14 and a 20 m range the road under a main
-# road's light was burnt out (247 of 255) and near black (17 or less) 20 m along; as now it's about 160 and 25-29.
-SPOT_DEG = 160
+# road's light was burnt out (247 of 255) and near black (17 or less) 20 m along. As now it's
+# about 175 and 13-20. Reaching 36 m (24 m on other streets) over 160 degrees gave 160 and 25-29, for 12% of the frame
+# rate on a CBD drive against 8%.
+SPOT_DEG = 150
 FADE_AT_M = 250.0
 FADE_SMOOTH_M = 50.0
 CLUSTER_M = 2.0  # CSP's grouping distance: a lens's vertices are one light, and no two lenses are this close
