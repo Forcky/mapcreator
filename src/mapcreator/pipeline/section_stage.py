@@ -86,7 +86,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # On the route's own bridges and tunnels, and the humps the profile stage bridged under a crossing road, the DEM
     # beside the road is the ground under the deck, the hill over the tunnel or the embankment: crown only there.
     off_ground = np.zeros(len(c["s"]), dtype=bool)
-    for key in ("bridge", "tunnel", "under"):
+    for key in ("bridge", "tunnel", "under", "mended"):
         if key in c:  # a profile stage from before these were saved: as it was built then
             off_ground |= c[key]
     e = e * wrap.back(sec.off_ground_factor(wrap.s, wrap.out(off_ground)))
@@ -396,6 +396,29 @@ def _kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: list[di
     return p
 
 
+def read_parcels(region, settings: Settings, boxes) -> tuple[list | None, list]:
+    """The region's land parcels in some boxes, and the sources to credit: for the footpaths' back edges here, and the
+    mesh stage's fences (`core.fences`). None where the region has no parcels, or no box is in a state with a cadastre.
+    Raises what the source raises."""
+    source = getattr(region, "parcels", None)
+    if source is None:
+        return None, []
+    out, got_any, sources = [], False, []
+    for box in boxes:
+        got = source(box, settings)
+        if got is None:  # a box outside any cadastre (`providers.parcels`)
+            continue
+        got_any = True
+        out.extend(got)
+        sources += [a for a in getattr(got, "attributions", ()) if a not in sources]
+    if not got_any:
+        return None, []
+    # The states that gave parcels (the mainland's `providers.parcels.Parcels`), else the region's one source.
+    if not sources and getattr(region, "parcels_attribution", None) is not None:
+        sources = [region.parcels_attribution]
+    return out, sources
+
+
 def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: list[dict], half: np.ndarray,
                 unsealed: np.ndarray) -> kerbs_core.Plan:
     """The town stretches' kerbs and footpaths (`core.kerbs.plan`), from the region's building footprints and land
@@ -410,7 +433,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     (work.stage(STAGE) / KERBS).unlink(missing_ok=True)
     if job.kerbs == Kerbs.NONE:
         return kerbs_core.none_plan(half, half, {"kerbed_m": 0.0, "off": "job"})
-    buildings, parcel_source = getattr(region, "buildings", None), getattr(region, "parcels", None)
+    buildings = getattr(region, "buildings", None)
     if buildings is None:
         return kerbs_core.none_plan(half, half, {"kerbed_m": 0.0, "off": "no_buildings"})
     import shapely
@@ -436,28 +459,16 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     state = {"parcels": "none"}
 
     def parcels(boxes):
-        if parcel_source is None:
-            return None
-        out, got_any, sources = [], False, []
         try:
-            for box in boxes:
-                got = parcel_source(box, settings)
-                if got is None:  # a box outside any cadastre (`providers.parcels`)
-                    continue
-                got_any = True
-                out.extend(got)
-                sources += [a for a in getattr(got, "attributions", ()) if a not in sources]
+            out, sources = read_parcels(region, settings, boxes)
         except Exception as e:  # noqa: BLE001 - the footpaths take the standard widths
             log.warning("land parcels unavailable (%s: %s); footpaths at the standard widths", type(e).__name__, e)
             state["parcels"] = "unavailable"
             return None
-        if not got_any:
+        if out is None:
             return None
         state["parcels"] = "ok"
-        if sources:  # the states that gave parcels (the mainland's `providers.parcels.Parcels`)
-            credits.extend(a for a in sources if a not in credits)
-        elif getattr(region, "parcels_attribution", None) is not None:
-            credits.append(region.parcels_attribution)
+        credits.extend(a for a in sources if a not in credits)
         return out
 
     council_source = getattr(region, "kerb_lines", None)

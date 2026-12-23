@@ -359,7 +359,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     meshes += fern_colliders
     # Heath, scrub and gorse bushes (`core.shrubs`) after those, in the same way: again no tree or fern moves.
     shrub_summary = _shrubs(region, settings, vmap, job, c, sec, trees.xy, on_ground, dem, frame, out, kerbed, sight,
-                            blocked, fords=fords)
+                            blocked, fords=fords, fences=_fence_lines(work))
     colliders = colliders + fern_colliders
     textures = {"walls": out / "walls.png"}
     sprites.weatherboard().save(textures["walls"])
@@ -723,10 +723,16 @@ def _shrub_cover(region, settings: Settings, vmap, xy: np.ndarray, dem):
     return shrubs_core.from_ground(gmap) if gmap is not None and len(gmap) else None
 
 
+def _fence_lines(work: WorkDir) -> list:
+    """The paddock fences the mesh stage built, each a line of points (none in a build from before them)."""
+    path = work.root / mesh_stage.STAGE / mesh_stage.FENCES
+    return [f["line"] for f in json.loads(path.read_text(encoding="utf-8"))["fences"]] if path.exists() else []
+
+
 def _shrubs(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.ndarray, ground, dem, frame, out, kerbed,
-            sight, blocked: list, fords=()) -> dict:
+            sight, blocked: list, fords=(), fences=()) -> dict:
     """Heath, scrub and gorse bushes added to the Tree FX list already written: a summary, {} where none stand. They
-    have no colliders."""
+    have no colliders. None touches `fences`, the lines of the paddock fences as built."""
     note = out / SHRUBS
     note.unlink(missing_ok=True)
     xy = c["xy"]
@@ -743,6 +749,8 @@ def _shrubs(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.nda
         ok &= ~((kerbed.k["L"] > 0.5) | (kerbed.k["R"] > 0.5))[station]
     if sight is not None and len(placed):
         ok &= ~stub_closures.sight_blocked(sight, placed.xy, placed.radius / stub_closures.SIGHT_CROWN_PER_M)
+    if len(fences) and len(placed):
+        ok &= shapely.distance(shapely.points(placed.xy), shapely.MultiLineString(list(fences))) > placed.radius
     placed = placed.subset(ok)
     if not len(placed):
         return {}

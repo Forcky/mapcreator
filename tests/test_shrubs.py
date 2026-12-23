@@ -12,7 +12,7 @@ import shapely
 from mapcreator.core import grass, shrubs, species, sprites, treefx
 from mapcreator.core import scenery
 from mapcreator.core.scene import LocalFrame
-from mapcreator.pipeline import scenery_stage, track_stage
+from mapcreator.pipeline import mesh_stage, scenery_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 
 S = np.arange(0.0, 2001.0, 2.0)
@@ -106,7 +106,8 @@ def test_heath_leaves_pass_tree_fxs_leaf_test():
     assert ((px[..., 1] - px[..., 0])[solid] >= sprites.MIN_LEAF_GREEN - 2).mean() > 0.9
 
 
-def _stage(tmp_path, codes=(("SCH", ""), ("FWU", "GO")), vmap=True, ground_map=None, kerbed=None, sight=None, fords=()):
+def _stage(tmp_path, codes=(("SCH", ""), ("FWU", "GO")), vmap=True, ground_map=None, kerbed=None, sight=None, fords=(),
+           fences=()):
     n = len(S)
     c = {"s": S, "xy": ROAD, "z": np.zeros(n), "heading": np.zeros(n)}
     sec = {"half_left": np.full(n, 3.0), "half_right": np.full(n, 3.0)}
@@ -121,7 +122,7 @@ def _stage(tmp_path, codes=(("SCH", ""), ("FWU", "GO")), vmap=True, ground_map=N
     before = dict(np.load(out / "treefx" / "placement.npz"))
     job = SimpleNamespace(track_id="t", layouts=SimpleNamespace(value="both"))
     summary = scenery_stage._shrubs(region, None, vmap, job, c, sec, trees.xy, FLAT, SimpleNamespace(sample=FLAT),
-                                    frame, out, kerbed, sight, [VERGE], fords=fords)
+                                    frame, out, kerbed, sight, [VERGE], fords=fords, fences=fences)
     return before, dict(np.load(out / "treefx" / "placement.npz")), summary
 
 
@@ -174,6 +175,28 @@ def test_none_stands_in_a_fords_water(tmp_path):
     dry, wet = (_stage(tmp_path / str(i), codes=heath, fords=f)[1] for i, f in enumerate(
         ([], [{"from_s": 900.0, "to_s": 1100.0, "level": 0.3}])))
     assert by_the_ford(dry) > 0 and by_the_ford(wet) == 0
+
+
+def test_none_touches_a_paddock_fence_as_built(tmp_path):
+    heath = (("SCH", ""),)
+    work = WorkDir(tmp_path / "work")
+    assert scenery_stage._fence_lines(work) == []  # a build from before the fences
+    line = [[400.0, 12.0], [420.0, 12.0], [800.0, 14.0]]
+    work.write_json(mesh_stage.STAGE, mesh_stage.FENCES, {"fences": [{"line": line}]})
+    without, fenced = (_stage(tmp_path / str(i), codes=heath, fences=f)[1] for i, f in enumerate(
+        ([], scenery_stage._fence_lines(work))))
+    half_w = treefx.shrub_model(treefx.HEATH_SHRUB).box[1]
+
+    def room(after):
+        """How far each bush's edge is from the fence."""
+        pos = after["pos"][2:]
+        gap = shapely.distance(shapely.points(pos[:, 0], -pos[:, 2]), shapely.LineString(line))
+        return gap - after["size"][2:] * after["width"][2:] * half_w
+
+    assert room(without).min() < 0 < room(fenced).min() + 1e-3
+    # The rest stand where they did, on both sides of it.
+    stay = without["pos"][2:][room(without) > 1e-3]
+    assert len(stay) > 100 and {*map(tuple, stay)} <= {*map(tuple, fenced["pos"][2:])}
 
 
 def test_the_mainland_reads_its_ground_classes_and_a_failure_costs_nothing(tmp_path):
