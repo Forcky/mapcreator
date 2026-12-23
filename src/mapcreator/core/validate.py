@@ -30,7 +30,7 @@ from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.spatial import cKDTree
 
 from mapcreator import cpus
-from mapcreator.core import ai_line, kerbs, kn5, racing_line, stage_boards
+from mapcreator.core import ai_line, kerbs, kn5, racing_line, spectators, stage_boards
 from mapcreator.core.crossing_roads import ABUTMENT_MESH, CLEARANCE_M, DECK_DEPTH_M, DECK_MESH, PIER_MESH
 from mapcreator.core.package import ROAD_KEYS, SURFACE_KEYS, surface_keys
 from mapcreator.core.power import POWER_COLLIDER
@@ -153,6 +153,7 @@ CLOSURE_ON_STUB_M = 3.5  # every closure or car vertex within this of a stub's p
 # standing for it may be (moved off a mouth by up to SHIFT_MAX_M, and beside a wide road).
 STAGE_BOARD_MESHES = stage_boards.MESH_PREFIX + "_"
 STAGE_BOARD_GATE_REACH_M = stage_boards.SHIFT_MAX_M + 10.0
+SPECTATOR_CLEAR_M = 4.0  # `spectators` keeps SURFACE_CLEAR_M; a stake's and a hand's width of slack
 
 
 @dataclass(frozen=True)
@@ -1403,6 +1404,23 @@ def stage_board_checks(rep: Report, label: str, data: dict, *, line: ai_line.AiL
                   + (f" ({wrong} of {len(mid)} don't)" if wrong else ""))
 
 
+def spectator_checks(rep: Report, label: str, data: dict) -> None:
+    """The spectators (`core.spectators`): failures unless they're passable (no collider) and every one, their tape too,
+    stands `SPECTATOR_CLEAR_M` or more from the road as built."""
+    nodes = [n for n in data["nodes"] if n["class"] == 2]
+    crowd = [n for n in nodes if n["name"].startswith(spectators.MESH_PREFIX)]
+    walls = [n for n in nodes if n["name"].startswith("1WALL_" + spectators.MESH_PREFIX)]
+    if not crowd and not walls:
+        return
+    rep.check(not walls and all(n["renderable"] for n in crowd),
+              f"{label}: spectators passable, no collider ({len(walls)} collider meshes)")
+    if not crowd:
+        return
+    road = np.concatenate([_xz([n]) for n in nodes if is_road_mesh(n["name"])])
+    gap = float(cKDTree(road).query(_xz(crowd))[0].min())
+    rep.check(gap >= SPECTATOR_CLEAR_M, f"{label}: spectators stand back from the road (nearest {gap:.1f} m)")
+
+
 def _dressing(rep: Report, ok: bool, what: str) -> None:
     """A check on a side road's dressing (its stub or closure): passed, or a warning, never a failure."""
     (rep.passed if ok else rep.warnings).append(what if ok else f"{what}: not so; the build goes on")
@@ -1480,6 +1498,8 @@ def track_folder(track_dir: Path, *, allow_tight_bends: bool = False,
             except (ValueError, OSError, struct.error):
                 board_line = None  # `_layout_checks` fails the layout for it
             stage_board_checks(rep, label, merged, line=board_line, expected=(board_counts or {}).get(label))
+            if lay == layouts[0]:  # the same in every layout
+                spectator_checks(rep, label, merged)
             junction_checks(rep, label, merged, all_dummies, junctions or [], meshes=lay == layouts[0])
             closure_checks(rep, label, merged, all_dummies, junctions or [], meshes=lay == layouts[0])
             if lay == layouts[0]:

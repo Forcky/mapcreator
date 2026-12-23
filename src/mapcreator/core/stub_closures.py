@@ -96,7 +96,8 @@ class TopSurface:
             t = m.positions.astype(float)[np.asarray(m.triangles)]
             lo, hi = t[:, :, [0, 2]].min(axis=1), t[:, :, [0, 2]].max(axis=1)
             near = np.zeros(len(t), bool)
-            for b in boxes:
+            a, z = lo.min(axis=0, initial=np.inf), hi.max(axis=0, initial=-np.inf)  # the mesh's own box, to skip most
+            for b in boxes[(boxes[:, 0] <= z[0]) & (boxes[:, 2] >= a[0]) & (boxes[:, 1] <= z[1]) & (boxes[:, 3] >= a[1])]:
                 near |= (lo[:, 0] <= b[2]) & (hi[:, 0] >= b[0]) & (lo[:, 1] <= b[3]) & (hi[:, 1] >= b[1])
             tris.append(t[near])
         self.tri = np.concatenate(tris) if tris else np.zeros((0, 3, 3))

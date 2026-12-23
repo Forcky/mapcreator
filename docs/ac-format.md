@@ -166,6 +166,28 @@ A stage is signed as a real one is (the forestry tracks research's phase 3, "sta
 - **Validation** (`validate.stage_board_checks`), per layout, on its own KN5: failures unless the boards have no collider, none stands over the road (its road meshes, as the spawns' checks read them), the KN5 holds as many as `stage_boards.json` records for that layout, and most of its boards face against its AI line's direction beside them (another layout's set would face the other way). A single board facing wrongly among others is a warning (the AI line beside a hairpin's other leg).
 - **Not yet:** marshal's signs, the time control and stop control's own boards beyond the STOP board, and open gates at mapped gates (`docs/known-issues.md`).
 
+## Spectators beside a stage (`core/spectators.py`)
+
+Small groups of made-up people beside a point-to-point track (a circuit has none), standing where rally safety guidance would let them. No data says where anyone stands, so ATTRIBUTION.txt says they're made up. The job's `spectators: none` builds without them.
+
+| Rule | Value | From |
+| --- | --- | --- |
+| Never outside a bend, nor straight on at a junction | the ground along a car's line of travel from every place on the road, for 100 m, to 3 m past the road's half-width | FIA Rally Safety Guidelines 2021: "The outside of a bend is always considered as a prohibited area for spectators"; STPR's Spectating Guidelines (https://www.stpr.org/spectators/): 100 m straight on at a T-junction. The 3 m is ours |
+| None after a crest | 100 m past a crest that takes half a car's weight at 130 km/h, or at the speed the bend there allows | STPR: 100 m after a jump. The threshold is ours |
+| None from the finish to the stop | from 30 m before the finish gate to the road's end, and before 10 m past the start gate | FIA Rally Safety Delegates' guidelines: "The area from the Flying Finish to the Stop Line needs to be protected and free from spectators". The margins are ours |
+| Clear of side roads | 15 m from a mouth's end | STPR: a 15 m sterile section at a side road |
+| Back from the road | 10 m from its edge, or 6 m on ground 1.5 m or more above it; never on ground more than 0.5 m below it | ours: the guidance gives no one figure |
+| Behind tape | a green strand on stakes, 1 m in front | Motorsport Australia 7.24 (2025), 6(e): the viewing area is "clearly defined with bunting or tape". The colour is ours: the closures' striped tape means a closed road |
+
+- **Every layout at once.** The same groups are in each layout's KN5, so each rule holds for both directions. With both built, each end of the road is one layout's run-off, so nobody stands near either.
+- **Where they gather**, in this order: 30-300 m before a finish, 10-250 m after a start, within 90 m of a side road's mouth, and inside a bend under 150 m radius within 600 m of a side road or track, where people could walk in. At least 250 m apart, at most 60 groups. Groups have 2-9 people. All of these are our choices.
+- **Kept clear** too of bridges, tunnels, roundabouts, slip ramps, kerbed streets, driveways and tracks, buildings, posts and signs (1.5 m), water (3 m), trunks (1 m), slopes over 35%, and the lines drivers see the stage boards and the tape across tracks along.
+- **In view.** A group must be seen from at least 2 of 3 places on the way to it (25, 45 and 70 m before), past the trees and over the ground in front of it, in at least one direction.
+- **The figures** are lofted from simple shapes, about 390 vertices each, in five poses, with varied height, build and clothes. No faces, lettering or badges: they depict nobody real. One 512 px atlas of plain cloth, skin and hair colours, drawn by us.
+- **Meshes:** `SPECTATORS_<k>`, one a group with its tape, on one material (`spectators`, no specular, ksDiffuse 0.35 at night). Not drawn beyond 400 m (KN5 `lodOut`). **No collider:** cars pass through, as with the stage boards.
+- **`05_track/spectators.json`** lists each group: its kind, distance along the first layout, side, offset, people and in how many of the three places it's seen.
+- **Validation** (`validate.spectator_checks`): failures unless they have no collider and stand 4 m or more from the road's meshes.
+
 ## Surfaces (`data/surfaces.ini`)
 
 `ROAD` (friction 0.98) and `GRASS` (0.75, `grass.wav`, dirt 1, not a valid track, `_EXT_SURFACE_TYPE=GRASS`) on every track, `GRAVEL` as `[SURFACE_2]` only on a track with gravel road, `FOOTWAY` after them only on a track with kerbed town roads' footpaths, and `DIRT` last, only on a track with dirt road (so a track without it is written as before): ROAD's values but `IS_VALID_TRACK=0`, so running on a footpath counts as off the track, as grass does (the kerbs research's Q4). Not AC's own `KERB`, a race track's rumble strip with its sound and vibration. GRAVEL's:
