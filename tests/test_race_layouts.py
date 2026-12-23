@@ -223,6 +223,18 @@ def test_the_link_is_cut_as_a_level_road_from_the_loop_to_the_loop():
     assert layouts.patches(venue(), ctx) == []
 
 
+def test_the_link_s_road_has_no_steps_along_it():
+    ctx = context()
+    v = venue(way(7, BUMP))
+    (patch,) = layouts.patches(v, ctx)
+    at = layouts.line(layouts.walks(v, ctx)[1], ctx)
+    link = shapely.LineString(at.xy[at.link])
+    p = shapely.get_coordinates(link.interpolate(np.arange(5.0, link.length - 5.0, 0.1)))
+    # The ground is a plane that falls at most 2.3% whichever way the road runs.
+    grade = np.diff(patch.height(p[:, 0], p[:, 1])) / 0.1
+    assert np.abs(grade).max() < 0.03 and np.abs(np.diff(grade)).max() < 0.005
+
+
 def test_the_pipeline_drives_each_layout_and_closes_the_link_to_the_others():
     from mapcreator.core import package
     from mapcreator.pipeline import race_track

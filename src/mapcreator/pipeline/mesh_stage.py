@@ -410,17 +410,14 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         kerb_meshes, kerb.stats = kerb.meshes(rb, c["s"], frame, cut)
         on = {k: kerb.kerbs.k[k] > 0 for k in "LR"}
         edge_break = on if edge_break is None else {k: np.asarray(edge_break[k], bool) | on[k] for k in "LR"}
-    if unpainted is not None:
-        edge_break = unpainted if edge_break is None else {
-            k: np.asarray(edge_break[k], bool) | unpainted[k] for k in "LR"}
     if tunnels:  # the road under a box's roof in chunks of its own, which CSP lights as inside (`core.tunnels`)
         deck_kw = deck_kw | {"shade": tunnels.shade()}
     if decks:
         meshes = mesh.ribbon_meshes(rb, c["s"], frame, style=style, skirt=gmap is None, cut=decks.cut(cut),
-                                    edge_break=edge_break, **deck_kw)
+                                    edge_break=edge_break, unpainted=unpainted, **deck_kw)
     else:
         meshes = mesh.ribbon_meshes(rb, c["s"], frame, style=style, skirt=gmap is None, cut=cut,
-                                    edge_break=edge_break, **deck_kw)
+                                    edge_break=edge_break, unpainted=unpainted, **deck_kw)
     meshes += kerb_meshes
     meshes += (built.meshes if built is not None else []) + (ring_built.meshes if ring_built is not None else [])
     if cross_built is not None:

@@ -305,6 +305,15 @@ def test_an_item_sees_the_track_and_goes_into_it(built):
         assert {"RACETEST_0", "RACELAYOUT_0"} <= names
 
 
+def test_an_item_s_data_files_are_added_once_each():
+    files = {}
+    race_track.add_data(files, {"cameras.ini": "a"}, "cameras")
+    assert files == {"cameras.ini": "a"}
+    for name in ("cameras.ini", "surfaces.ini", "../cameras_1.ini", "a/b.ini", "cameras.txt"):
+        with pytest.raises(ValueError):
+            race_track.add_data(files, {name: "b"}, "other")
+
+
 def test_with_too_few_boxes_the_grid_is_cut_to_match():
     def dummy(name):
         return types.SimpleNamespace(name=name)
@@ -371,3 +380,26 @@ def test_pit_boxes_in_a_pit_lane_need_its_own_ai_line_past_them():
     assert len(failed(None)) == 1
     assert len(failed(line(60.0))) == 1
     assert any("bends towards" in f for f in failed(None, in_lane=False))  # beside the road, as before
+
+
+def test_the_edge_line_ends_square_at_a_gap():
+    from mapcreator.core import mesh, textures
+    from mapcreator.core.scene import LocalFrame
+
+    s = np.arange(0.0, 201.0)
+    n = len(s)
+    zero, half = np.zeros(n), np.full(n, 5.0)
+    rb = mesh.build_ribbon(np.column_stack([s, zero]), zero, zero, zero, half, half, zero, zero,
+                           lambda e, m: np.zeros(np.shape(e)))
+    gap = {"L": (s >= 40) & (s <= 70), "R": np.zeros(n, bool)}
+    road = [m for m in mesh.ribbon_meshes(rb, s, LocalFrame(0.0, 0.0, 0.0), style=np.ones(n, np.int8), unpainted=gap)
+            if m.name.startswith("1ROAD")]
+    line = textures.edge_line_u("road_race")
+    for m in road:
+        x, side = m.positions[:, 0], m.positions[:, 2]
+        inside = 40 <= x.min() and x.max() <= 70
+        assert inside or x.max() <= 40 or x.min() >= 70  # a chunk is all in the gap, or all out of it
+        left = m.uvs[np.isclose(side, side.min()), 0]  # AC's z is south, so the left of a road going east
+        assert np.all(left > line) if inside else np.allclose(left, 0.0)
+        assert np.allclose(m.uvs[np.isclose(side, side.max()), 0], 1.0)
+    assert any(m.positions[:, 0].min() == 40 for m in road)

@@ -76,6 +76,7 @@ FOOTWAY_SURFACE = {**SURFACES[0], "KEY": "FOOTWAY", "IS_VALID_TRACK": "0"}
 # been compared with the game's own files or tried by hand yet.
 # - KERB: a ripple strip. A little under the road's grip (painted concrete), felt through the wheel and heard. It counts
 #   as track, as the rules have it: a car is off once all four wheels are past the edge line, and AC asks for four too.
+# - KERB: a ripple strip, with the values the game's own system/data/surfaces.ini gives KERB.
 # - SAND: a gravel trap. AC has no digging in, so DAMPING does the slowing; real cars lose about half a g in one.
 # - RUNOFF: sealed run-off, the road's grip but not track.
 # - PITLANE: the working part of a pit lane, where the game holds its speed limit.
@@ -83,7 +84,7 @@ FOOTWAY_SURFACE = {**SURFACES[0], "KEY": "FOOTWAY", "IS_VALID_TRACK": "0"}
 # - BYPASS: the piece of the main loop such a layout leaves out: the road's, but not track in that layout.
 RACE_SURFACES = {s["KEY"]: s for s in (
     {**SURFACES[0], "KEY": "KERB", "FRICTION": "0.92", "WAV": "kerb.wav", "WAV_PITCH": "1.3", "FF_EFFECT": "1",
-     "VIBRATION_GAIN": "0.1", "VIBRATION_LENGTH": "1.5"},
+     "VIBRATION_GAIN": "1.0", "VIBRATION_LENGTH": "1.5"},
     {**SURFACES[1], "KEY": "SAND", "FRICTION": "0.70", "DAMPING": "0.10", "WAV": "gravel.wav",
      "VIBRATION_LENGTH": "0.5", "_EXT_SURFACE_TYPE": "GRAVEL", "_EXT_SURFACE_TYPE_MODIFIER": "LOOSE"},
     {**SURFACES[0], "KEY": "RUNOFF", "IS_VALID_TRACK": "0"},
