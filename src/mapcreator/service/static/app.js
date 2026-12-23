@@ -93,6 +93,8 @@
     bendMarker: null, // where a failed build's problem is (a bend, a point, a turn)
     sentPoints: null, // the drawn points of the road last sent, as pointsKey() gave them
     refusedPoints: null, // the drawn points of a road the build refused as drawn: sending them again is pointless
+    raceTrack: null, // the latest preview's note on a race track, null on any other road
+    layoutsPicked: false, // the person has chosen which directions to build
     turnMarker: null, // where the previewed route goes back over its own road
     fallbackId: "track_" + randomSuffix(6),
   };
@@ -412,6 +414,24 @@
     el.spectatorsChoice.hidden = !state.config.spectators || el.circuit.checked;
   }
 
+  function labelLayouts() {
+    const circuit = el.circuit.checked;
+    const raced = circuit && state.raceTrack && state.raceTrack.one_way;
+    el.forwardLabel.textContent = raced ? "The way it's raced only"
+      : circuit ? "In the order of the points only" : "Start to finish only";
+    el.reverseLabel.textContent = circuit ? "The other way round only" : "Finish to start only";
+  }
+
+  // A race track is raced one way, so it's built the other way round only when asked for: until the person has picked a
+  // direction themselves, a race track is one way and any other road both. `raceTrack` is the preview's note, or null.
+  function setRaceTrack(raceTrack) {
+    if (Boolean(raceTrack) !== Boolean(state.raceTrack) && !state.layoutsPicked) {
+      document.querySelector(`input[name="layouts"][value="${raceTrack ? "forward" : "both"}"]`).checked = true;
+    }
+    state.raceTrack = raceTrack;
+    labelLayouts();
+  }
+
   // Switch between a road with two ends and a circuit.
   function toggleCircuit() {
     if (state.points.length > maxPoints()) {
@@ -422,8 +442,7 @@
     const circuit = el.circuit.checked;
     el.circuitHint.hidden = !circuit;
     showSpectatorsChoice();
-    el.forwardLabel.textContent = circuit ? "In the order of the points only" : "Start to finish only";
-    el.reverseLabel.textContent = circuit ? "The other way round only" : "Finish to start only";
+    labelLayouts();
     clearError();
     renderPoints();
     schedulePreview();
@@ -480,6 +499,7 @@
     state.points.forEach((p) => p.node && p.node.classList.remove("marker-problem"));
     if (state.points.length < minPoints()) {
       state.route = null;
+      setRaceTrack(null);
       drawRoute();
       const n = state.points.length;
       el.routeInfo.textContent = n === 0 ? ""
@@ -504,6 +524,7 @@
       if (seq !== state.previewSeq) return;
       state.route = preview.coordinates;
       state.easedPoints = preview.waypoints || null;
+      setRaceTrack(preview.race_track || null);
       const limitM = state.config.max_length_km * 1000;
       const refused = preview.too_short || preview.turns_back;
       if (preview.too_short) {
@@ -520,6 +541,10 @@
         el.routeInfo.textContent = `${el.circuit.checked ? "Lap" : "Route"} length: ${formatKm(preview.length_m)}. ` +
           "The build checks the route again against the latest road data.";
         state.routeUsable = true;
+      }
+      if (!refused && preview.race_track) {
+        // The layouts of it that are built, so nobody looks for them on this page.
+        el.routeInfo.textContent += " " + preview.race_track.message;
       }
       if (!refused && preview.eased) {
         // The route doesn't touch every point exactly: say which, and why.
@@ -543,6 +568,7 @@
     } catch (err) {
       if (err.name === "AbortError" || seq !== state.previewSeq) return;
       state.route = null;
+      setRaceTrack(null);
       if (err.status === 0 || err.status === 503) {
         // The preview service is down, not the road: let people build anyway. The build checks the route itself,
         // and a route it refuses, like any failed build, doesn't count towards the daily limit (`db.submit`).
@@ -855,6 +881,9 @@
     });
     el.clear.addEventListener("click", clearPoints);
     el.circuit.addEventListener("change", toggleCircuit);
+    for (const radio of document.querySelectorAll('input[name="layouts"]')) {
+      radio.addEventListener("change", () => { state.layoutsPicked = true; });
+    }
     el.trackName.addEventListener("input", updateTrackId);
     el.form.addEventListener("submit", submitJob);
     el.overrideButton.addEventListener("click", buildAnyway);
