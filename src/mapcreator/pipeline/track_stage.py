@@ -22,7 +22,7 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import tunnels
-from mapcreator.core import (ai_line, closures, furniture, grass, grassfx, junctions, kn5, lane_marks, package, pit_boxes,
+from mapcreator.core import (ai_line, bus_stops, closures, furniture, grass, grassfx, junctions, kn5, lane_marks, package, pit_boxes,
                              signals, stage_boards, start_line, stub_closures, stubs, textures, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, GRID_MAX,
                                     Layout, RoadModel, finish_distance, gate_distances, gate_ends, layouts_for,
@@ -444,7 +444,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                         source_url=settings.source_url)
     _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), osm_note=osm_note,
                        side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note,
-                       notes=[lane_marks.ATTRIBUTION_NOTE] if lane_marks.MATERIAL in mat_index else [])
+                       notes=[m.ATTRIBUTION_NOTE for m in (lane_marks, bus_stops) if m.MATERIAL in mat_index])
     water_file = work.root / mesh_stage.STAGE / "water.json"
     water_type = json.loads(water_file.read_text(encoding="utf-8")).get("type") if water_file.exists() else None
     summary["tree_fx_trees"] = tree_list[1] if tree_list else 0

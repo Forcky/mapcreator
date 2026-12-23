@@ -379,7 +379,7 @@ def built(tmp_path_factory):
                 m.setattr(stage, "job_region", region)
         m.setattr(osm_roads, "for_bbox", lambda *a, **k: town())
         for name in ("railways_and_paths_for_bbox", "service_ways_for_bbox", "road_nodes_for_bbox",
-                     "track_nodes_for_bbox"):
+                     "track_nodes_for_bbox", "street_details_for_bbox"):
             m.setattr(osm_roads, name, lambda *a, **k: EMPTY)
         m.setattr(osm_roads, "tracks_for_bbox", lambda *a, **k: (EMPTY, False))
         m.setattr(mesh_stage, "_water_bodies", lambda *a, **k: [], raising=False)

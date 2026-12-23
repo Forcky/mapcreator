@@ -36,6 +36,7 @@ from mapcreator.config import Settings
 from mapcreator.core import mesh as base_mesh
 from mapcreator.core import junctions, power, reach, scenery, species, sprites, stub_closures, stubs, treefx
 from mapcreator.core import bridges as bridges_core
+from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import buildings as buildings_core
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
@@ -247,6 +248,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~on_ramp if keep_trees is None else keep_trees & ~on_ramp
         pram_cleared = before - int(keep_trees.sum())
+    # Bus stops (`core.bus_stops`, the section stage's plan): no tree through a shelter or a stop's post.
+    stops_zone = bus_core.zone(section_stage.bus_stops(work, job), section_stage.verge_road(c, sec))
+    stops_cleared = 0
+    if stops_zone is not None and len(trees):
+        shapely.prepare(stops_zone)
+        at_stop = shapely.contains_xy(stops_zone, trees.xy[:, 0], trees.xy[:, 1])
+        before = len(trees) if keep_trees is None else int(keep_trees.sum())
+        keep_trees = ~at_stop if keep_trees is None else keep_trees & ~at_stop
+        stops_cleared = before - int(keep_trees.sum())
 
     building_summary: dict = {}
     meshes = scenery.building_meshes(records, dem.sample, frame, rng, keep=keep_buildings, summary=building_summary,
@@ -254,7 +264,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     out = work.stage(STAGE)
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,
-                                         blocked=_with(side_roads_zone(power.ON_ROAD_MARGIN_M), ramps_zone))
+                                         blocked=_with(_with(side_roads_zone(power.ON_ROAD_MARGIN_M), ramps_zone),
+                                                       stops_zone))
     meshes += power_meshes
     where = vmap.at(trees.xy) if vmap is not None else None
     capped = 0
@@ -358,6 +369,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         **({"kerb_ramps_cleared_of_trees": kerb_ramps_cleared} if kerb_ramps_cleared else {}),
         **({"spawns_cleared_of_trees": spawns_cleared} if spawns_cleared else {}),
         **({"pram_ramps_cleared_of_trees": pram_cleared} if pram_cleared else {}),
+        **({"bus_stops_cleared_of_trees": stops_cleared} if stops_cleared else {}),
         "trunk_colliders": sum(len(m.positions) for m in colliders) // (2 * scenery.TRUNK_SIDES),
         "trunk_collider_meshes": len(colliders),
         "buildings": len(footprints) if keep_buildings is None else int(keep_buildings.sum()),

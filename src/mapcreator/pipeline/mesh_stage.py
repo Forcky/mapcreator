@@ -35,6 +35,7 @@ from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import circuit, furniture, grass, junctions, mesh, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
+from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import lane_marks
 from mapcreator.core import parking as parking_core
 from mapcreator.core import pram_ramps as pram_core
@@ -90,6 +91,8 @@ GATES = "gates.json"
 PARKING = "parking.json"
 # The lane lines and arrows as painted (`core.lane_marks`): each stretch, or why it isn't painted.
 LANES = "lanes.json"
+# The bus stops as drawn (`core.bus_stops`): each with its shelter or bench, or why not.
+BUS_STOPS = "bus_stops.json"
 # The speed limits the furniture used (`core.speed_zones`): where a government's speed zones covered the route, and
 # where they and OSM's `maxspeed` agree or disagree, with the disagreeing stretches.
 SPEED_LIMITS = "speed_limits.json"
@@ -583,6 +586,26 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
                             posts=sig.posts, height=height, road_height=road_top, station_of=station)
 
 
+def _bus_stops(work: WorkDir, job: Job, c, sec, frame: LocalFrame, meshes: list, dem, blocked: dict | None,
+               rails: dict, kerb: _Kerbed | None, posts: list) -> bus_core.Built:
+    """The bus stops (`core.bus_stops`) as the section stage planned them, clear of `blocked` (the mouths the signals'
+    posts keep out of), the guard rails and `posts` already standing, on the ground built."""
+    planned = section_stage.bus_stops(work, job)
+    if not planned or not planned["stops"]:
+        return bus_core.Built([], None, {})
+    road = section_stage.verge_road(c, sec, kerb.kerbs if kerb is not None else None)
+    at = [road.xy[road.index(sp["station_m"])] for r in planned["stops"] for sp in r.get("spots") or []]
+    reach = float(max(sec["half_left"].max(), sec["half_right"].max())) + 20.0
+    ground = stub_closures.TopSurface(meshes, frame, [(x - reach, y - reach, x + reach, y + reach) for x, y in at],
+                                      prefixes=stub_closures.GROUND_PREFIXES + (kerbs_core.FOOTWAY,))
+
+    def height(e, n):
+        h = ground(e, n)
+        return np.where(np.isfinite(h), h, dem.sample(e, n))
+
+    return bus_core.build(planned, road, frame, blocked=blocked, no_shelter=rails, posts=posts, height=height)
+
+
 def _area(meshes) -> float:
     """The plan area (square metres) of meshes' triangles, in AC axes (x, z)."""
     total = 0.0
@@ -919,6 +942,16 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, PARKING, {"version": parking_core.FORMAT_VERSION, **park.stats, "drawn": park.records})
         textures[parking_core.TEXTURE] = str(out / f"{parking_core.TEXTURE}.png")
         park.atlas.image.save(textures[parking_core.TEXTURE])
+    # Bus stops, their shelters and benches (`core.bus_stops`), clear of the same mouths and every post standing.
+    standing += [(r["e"], r["n"]) for r in park.records if "e" in r]
+    bus = _bus_stops(work, job, c, sec, frame, meshes, dem, post_mouths, masks, kerb, standing)
+    meshes += bus.meshes
+    (out / BUS_STOPS).unlink(missing_ok=True)
+    if bus.records:
+        work.write_json(STAGE, BUS_STOPS, {"version": bus_core.FORMAT_VERSION, **bus.stats, "drawn": bus.records})
+    if bus.atlas is not None:
+        textures[bus_core.TEXTURE] = str(out / f"{bus_core.TEXTURE}.png")
+        bus.atlas.image.save(textures[bus_core.TEXTURE])
     # Lane arrows and lines (`core.lane_marks`) where OSM maps the lanes one by one, between the junctions' mouths.
     (out / LANES).unlink(missing_ok=True)
     in_mouth = mouths["L"] | mouths["R"] if mouths is not None else np.zeros(len(c["s"]), bool)
@@ -1085,6 +1118,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                for name in sorted({m.material for m in park.meshes if m.renderable})},
             **({lane_marks.MATERIAL: Material(lane_marks.MATERIAL, lane_marks.TEXTURE,
                                               properties=lane_marks.KN5_PROPERTIES)} if lane_paint.meshes else {}),
+            # The bus stops' (`core.bus_stops`): the signs' faces brighter at night, no specular.
+            **{name: m for name, m in bus_core.materials().items() if any(x.material == name for x in bus.meshes)},
             # The closures' (closure, closure_retro) and the police cars' (with their own KN5 and night values).
             **(closed.materials if closed is not None else {}),
             **(taped.materials if taped is not None else {}),
@@ -1143,6 +1178,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"ford_water": len(ford_water)} if ford_water else {}) | ({"tunnels": tun.stats} if tun else {}) | ({"kerbs": kerb_stats} if kerb_stats is not None else {}) | (
         {"parking": park.stats} if park.stats else {}) | (
         {"lane_marks": lane_paint.stats} if lane_paint.records else {}) | (
+        {"bus_stops": bus.stats} if bus.records else {}) | (
         {"speed_limits": {k: v for k, v in speed_summary.items() if k != "disagree"}
          | ({"disagree_stretches": len(speed_summary["disagree"])} if "disagree" in speed_summary else {})}
         if speed_summary is not None else {})

@@ -120,6 +120,19 @@ def track_nodes_for_bbox(bbox: tuple[float, float, float, float], settings: Sett
                                                             settings))
 
 
+def street_details_for_bbox(bbox: tuple[float, float, float, float], settings: Settings, *,
+                            fetch: Callable[[str, Settings], dict] | None = None) -> dict:
+    """Overpass-style JSON for the bus stops in `bbox` (west, south, east, north, WGS84) and the turn bans at its
+    roads' nodes, from the same source as `for_bbox`, narrowed to what the index keeps (`index.as_indexed_details`).
+    An index built before they were kept raises `index.IndexUnavailable` (one of `INDEX_ERRORS`), and the caller goes
+    on without them."""
+    if settings.osm_index:
+        return index.street_details(settings.osm_index, bbox)
+    west, south, east, north = bbox
+    return index.as_indexed_details((fetch or overpass.fetch)(
+        overpass.street_details_query_for_bbox(south, west, north, east), settings))
+
+
 def merge_nodes(*answers: dict) -> dict:
     """Overpass-style node answers joined, each node once, in node id order."""
     nodes = {e["id"]: e for a in answers for e in a["elements"]}
@@ -128,6 +141,7 @@ def merge_nodes(*answers: dict) -> dict:
 
 LINES_SELECTION = f"{overpass.RAILWAYS_FILTER} and {overpass.PATHS_FILTER}"
 SERVICE_SELECTION = overpass.SERVICE_FILTER
+DETAILS_SELECTION = f"{overpass.BUS_STOPS_FILTER} and {overpass.TURN_BANS_FILTER}"
 
 
 def selection(settings: Settings) -> dict[str, str]:
@@ -155,6 +169,8 @@ def selection_note(sel: dict[str, str], *, build: str, source_url: str = "") -> 
     service = (f" Service roads and tracks (any track the route drives, and the mouths kept clear) were selected with "
                f"the filter {sel['overpass_service_filter']}, narrowed the same way."
                if sel.get("overpass_service_filter") else "")
+    details = (f" Bus stops and turn bans were selected with the filters {sel['overpass_details_filter']}, narrowed "
+               "the same way." if sel.get("overpass_details_filter") else "")
     return (f"The OpenStreetMap data was selected from an Overpass API server with the filter "
             f"{sel['overpass_filter']} around the route (src/mapcreator/providers/osm/overpass.py{at}, "
-            f"build {build}).{lines}{service}")
+            f"build {build}).{lines}{service}{details}")

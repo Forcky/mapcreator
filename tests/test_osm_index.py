@@ -35,6 +35,9 @@ EPSG = 28355  # MGA zone 55, the fixture is near Hobart
 # give-way sign where a driveway leaves Back Street (node 4), a zebra crossing on Back Street (node 6), a stop sign at
 # the far end of a service road (node 9, not on a road), a crossing at the end of a footway (node 8, not on a road),
 # traffic signals on the far road (node 40) and a stop sign on no way at all (node 95).
+# Bus stops and turn bans (layout 7): a stop with a shelter beside Main Road (node 96) and one far away (node 97); no
+# right turn from Back Street into Main Road (relation 101), no U-turn on the far road (102), a U-turn banned through a
+# way (103) and a ban with no end (104), neither kept.
 FIXTURE = """<?xml version="1.0" encoding="UTF-8"?>
 <osm version="0.6" generator="hand-written test fixture">
   <node id="1" lat="-42.8000000" lon="147.3000000"/>
@@ -90,6 +93,9 @@ FIXTURE = """<?xml version="1.0" encoding="UTF-8"?>
   <node id="90" lat="-42.7975000" lon="147.3000000"/>
   <node id="91" lat="-42.7975000" lon="147.3100000"/>
   <node id="95" lat="-42.7960000" lon="147.3050000"><tag k="highway" v="stop"/></node>
+  <node id="96" lat="-42.8000900" lon="147.3060000"><tag k="highway" v="bus_stop"/><tag k="name" v="Main Road"/>
+    <tag k="shelter" v="yes"/><tag k="operator" v="Someone"/></node>
+  <node id="97" lat="-42.8000900" lon="147.4050000"><tag k="highway" v="bus_stop"/></node>
   <way id="10">
     <nd ref="3"/><nd ref="2"/><nd ref="1"/>
     <tag k="highway" v="secondary"/><tag k="oneway" v="yes"/><tag k="name" v="Main Road"/>
@@ -194,6 +200,26 @@ FIXTURE = """<?xml version="1.0" encoding="UTF-8"?>
     <member type="way" ref="10" role=""/><member type="way" ref="11" role=""/>
     <tag k="type" v="route"/><tag k="route" v="road"/>
   </relation>
+  <relation id="101">
+    <member type="way" ref="11" role="from"/><member type="node" ref="3" role="via"/>
+    <member type="way" ref="10" role="to"/>
+    <tag k="type" v="restriction"/><tag k="restriction" v="no_right_turn"/><tag k="except" v="bus"/>
+    <tag k="source" v="survey"/>
+  </relation>
+  <relation id="102">
+    <member type="way" ref="14" role="from"/><member type="node" ref="40" role="via"/>
+    <member type="way" ref="14" role="to"/>
+    <tag k="type" v="restriction"/><tag k="restriction" v="no_u_turn"/>
+  </relation>
+  <relation id="103">
+    <member type="way" ref="10" role="from"/><member type="way" ref="12" role="via"/>
+    <member type="way" ref="10" role="to"/>
+    <tag k="type" v="restriction"/><tag k="restriction" v="no_u_turn"/>
+  </relation>
+  <relation id="104">
+    <member type="way" ref="10" role="from"/><member type="node" ref="3" role="via"/>
+    <tag k="type" v="restriction"/><tag k="restriction" v="no_left_turn"/>
+  </relation>
 </osm>
 """
 # West, south, east, north: around the block, clear of the far road and inside the L-shaped one.
@@ -225,8 +251,9 @@ def _road_nodes_table(path) -> list[tuple]:
         return con.execute("SELECT id, lon, lat, tags_json FROM road_nodes ORDER BY id").fetchall()
 
 
+FAR_AND_NEAR = (147.28, -42.82, 147.42, -42.78)
 COUNTS = {"roads": 6, "buildings": 3, "power_lines": 3, "railways": 2, "paths": 3, "service_ways": 3, "skipped": 4,
-          "road_nodes": 4}
+          "road_nodes": 4, "bus_stops": 2, "turn_bans": 2}
 
 
 def test_build_keeps_drivable_roads_and_closed_buildings(extract, tmp_path):
@@ -250,7 +277,7 @@ def test_build_keeps_drivable_roads_and_closed_buildings(extract, tmp_path):
     assert json.loads(rows[30][2]) == {"building": "house", "building:levels": "2"}
     assert rows[30][4] is None
     meta = index.metadata(tmp_path / "out.sqlite")
-    assert meta["source"] == "fixture.osm" and meta["roads"] == "6" and meta["schema"] == index.SCHEMA_VERSION == "6"
+    assert meta["source"] == "fixture.osm" and meta["roads"] == "6" and meta["schema"] == index.SCHEMA_VERSION == "7"
     assert meta["railways"] == "2" and meta["paths"] == "3" and meta["railway_classes"] == overpass.RAILWAYS
     assert meta["service_ways"] == "3" and meta["service_classes"] == overpass.SERVICE
     assert not (tmp_path / "out.sqlite.partial").exists()
@@ -344,6 +371,7 @@ def test_pyosmium_builds_the_same_index_from_xml_and_pbf(extract, osm_index, tmp
         assert index.build_index(source, out, reader="osmium") == COUNTS
         assert _ways_table(out) == expected
         assert _road_nodes_table(out) == _road_nodes_table(osm_index)
+        assert index.street_details(out, FAR_AND_NEAR) == index.street_details(osm_index, FAR_AND_NEAR)
         assert index.metadata(out)["reader"].startswith("pyosmium ")
     assert index.metadata(tmp_path / "fixture.osm.pbf.sqlite")["osm_timestamp"] == "2026-11-01T20:21:02Z"
 
@@ -352,15 +380,61 @@ def test_command_line_builds_and_queries(extract, tmp_path, capsys):
     out = tmp_path / "cli.sqlite"
     assert index.main(["build", str(extract), str(out), "--reader", "xml"]) == 0
     assert ("indexed 6 roads, 2 railways, 3 paths, 3 service roads and tracks, 3 buildings and 3 power lines, "
-            "and 4 tagged nodes on the roads" in capsys.readouterr().out)
+            "and 4 tagged nodes on the roads, 2 bus stops and 2 turn bans" in capsys.readouterr().out)
     assert index.main(["query", str(out), *map(str, QUERY)]) == 0
     text = capsys.readouterr().out
     assert "roads: 3 ways, 7 nodes" in text and "buildings: 1 in EPSG:28355" in text
     assert "railways and paths: 2 railways, 3 paths" in text
     assert "service roads and tracks: 1 driveways, 1 other service roads, 1 tracks" in text
     assert "tagged road nodes: 1 traffic signals, 1 crossings, 1 stop and give-way signs, 3 in all" in text
+    assert "bus stops and turn bans: 1 bus stops, 1 turn bans" in text
     assert index.main(["query", str(out), *map(str, QUERY), "--json"]) == 0
     assert len(json.loads(capsys.readouterr().out)["elements"]) == 10
+
+
+# ----- bus stops and turn bans (layout 7) -----
+
+STOP_96 = {"type": "node", "id": 96, "lat": -42.80009, "lon": 147.306,
+           "tags": {"highway": "bus_stop", "name": "Main Road", "shelter": "yes"}}
+BAN_101 = {"type": "relation", "id": 101, "tags": {"restriction": "no_right_turn", "except": "bus"},
+           "members": [{"type": "way", "ref": 11, "role": "from"}, {"type": "node", "ref": 3, "role": "via"},
+                       {"type": "way", "ref": 10, "role": "to"}]}
+
+
+def test_bus_stops_and_turn_bans_in_a_box(osm_index):
+    assert index.street_details(osm_index, QUERY)["elements"] == [STOP_96, BAN_101]
+    # Just clear of the stop: a stop is where it's mapped, not where the R*Tree's 32-bit box reaches.
+    assert index.street_details(osm_index, (147.3060001, -42.805, 147.3065, -42.8))["elements"] == [BAN_101]
+    found = index.street_details(osm_index, FAR_AND_NEAR)["elements"]
+    assert [e["id"] for e in found] == [96, 97, 101, 102]
+
+
+def test_an_older_index_has_no_bus_stops_or_turn_bans_and_answers_the_rest(osm_index, tmp_path):
+    old = tmp_path / "layout6.sqlite"
+    shutil.copy(osm_index, old)
+    with closing(sqlite3.connect(old)) as con:
+        con.executescript("DROP TABLE bus_stops; DROP TABLE bus_stop_rtree; DROP TABLE turn_bans;"
+                          "UPDATE meta SET value = '6' WHERE key = 'schema';")
+    with pytest.raises(index.IndexUnavailable, match="bus stops"):
+        index.street_details(old, QUERY)
+    assert index.query(old, QUERY) == index.query(osm_index, QUERY)
+    assert index.road_nodes(old, QUERY) == index.road_nodes(osm_index, QUERY)
+
+
+def test_overpass_gives_the_same_bus_stops_and_turn_bans(osm_index, tmp_path):
+    asked = []
+
+    def fetch(query, settings):
+        asked.append(query)
+        whole = {"type": "relation", "id": 103, "tags": {"type": "restriction", "restriction": "no_u_turn"},
+                 "members": [{"type": "way", "ref": 10, "role": "from"}, {"type": "way", "ref": 12, "role": "via"},
+                             {"type": "way", "ref": 10, "role": "to"}]}
+        return {"elements": [{**STOP_96, "tags": {**STOP_96["tags"], "operator": "Someone"}},
+                             {**BAN_101, "tags": {"type": "restriction", "source": "survey", **BAN_101["tags"]}}, whole]}
+
+    found = roads.street_details_for_bbox(QUERY, _settings(tmp_path), fetch=fetch)
+    assert found["elements"] == index.street_details(osm_index, QUERY)["elements"]
+    assert overpass.BUS_STOPS_FILTER in asked[0] and overpass.TURN_BANS_FILTER in asked[0]
 
 
 # ----- choosing the source: the index when configured, else Overpass -----
@@ -405,16 +479,18 @@ def test_route_stage_asks_overpass_without_an_index(osm_index, tmp_path, monkeyp
     assert result["ways"] == 1
     # Overpass takes south, west, north, east. Then the tracks in the same box (routed on), the railways and paths round
     # the route (stage 2c), the tracks' query again for their gates and fords (the cache answers it in a real build),
-    # and the service roads and tracks (driveways' mouths).
-    assert len(queries) == 5 and "(-42.820000,147.280500,-42.780000,147.329500)" in queries[0]
+    # and the service roads and tracks (driveways' mouths); last, the bus stops and turn bans.
+    assert len(queries) == 6 and "(-42.820000,147.280500,-42.780000,147.329500)" in queries[0]
     assert overpass.SERVICE_FILTER in queries[1] and "(-42.820000,147.280500,-42.780000,147.329500)" in queries[1]
     assert overpass.RAILWAYS_FILTER in queries[2] and overpass.PATHS_FILTER in queries[2]
     assert queries[3] == queries[1]
     assert overpass.SERVICE_FILTER in queries[4]
+    assert overpass.BUS_STOPS_FILTER in queries[5] and "(-42.820000,147.280500,-42.780000,147.329500)" in queries[5]
     work = WorkDir(tmp_path / "work")
     assert route_stage.osm_selection(work, _settings(tmp_path)) == {"overpass_filter": overpass.ROADS_FILTER,
                                                                      "overpass_lines_filter": roads.LINES_SELECTION,
-                                                                     "overpass_service_filter": roads.SERVICE_SELECTION}
+                                                                     "overpass_service_filter": roads.SERVICE_SELECTION,
+                                                                     "overpass_details_filter": roads.DETAILS_SELECTION}
     # A work folder routed before the selection was recorded gets the current settings' answer.
     (tmp_path / "work" / route_stage.STAGE / route_stage.OSM_SELECTION).unlink()
     assert route_stage.osm_selection(work, _settings(tmp_path, osm_index))["index"] == "fixture.osm"

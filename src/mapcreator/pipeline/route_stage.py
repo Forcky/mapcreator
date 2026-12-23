@@ -28,6 +28,7 @@ from mapcreator.core import section as section_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import signals as signals_core
 from mapcreator.core import lane_marks
+from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import signs as signs_core
 from mapcreator.core.centreline import cumulative
 from mapcreator.job import Job, Junctions
@@ -59,6 +60,8 @@ SIGNALS = "signals.json"
 # The regulatory signs (GIVE WAY and STOP where OSM tags them, ONE WAY and NO ENTRY from `oneway`, pedestrian crossing
 # signs) and zebra crossings along the route (`core.signs`; the format is in docs/ac-format.md).
 SIGNS = "signs.json"
+# The mapped bus stops beside the route (`core.bus_stops`).
+BUS_STOPS = "bus_stops.json"
 # The pedestrian crossings mapped on the route, where pram ramps go (`core.pram_ramps`; the format is in
 # docs/ac-format.md).
 PEDESTRIAN_CROSSINGS = "pedestrian_crossings.json"
@@ -885,7 +888,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         summary |= {"ramps": len(found_ramps["ramps"])}
         summary |= _write_driveways(data, route, region, settings, work)
         summary |= _write_signals(road_nodes, g, route, region, work)
-        summary |= _write_signs(road_nodes, g, route, region, work, found["junctions"])
+        details = _street_details(region, settings, _bbox(job, 0.02))
+        if details[0] is not None and not settings.osm_index:  # from Overpass: ATTRIBUTION.txt names their filters
+            work.write_json(STAGE, OSM_SELECTION, {**work.read_json(STAGE, OSM_SELECTION),
+                                                   "overpass_details_filter": osm_roads.DETAILS_SELECTION})
+        summary |= _write_signs(road_nodes, g, route, region, work, found["junctions"], details)
+        summary |= _write_bus_stops(g, route, region, work, details)
         summary |= _write_pedestrian_crossings(road_nodes, route, region, work)
     else:
         (work.stage(STAGE) / JUNCTIONS).unlink(missing_ok=True)  # built without them, as before they were found
@@ -893,6 +901,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         (work.stage(STAGE) / DRIVEWAYS).unlink(missing_ok=True)
         (work.stage(STAGE) / SIGNALS).unlink(missing_ok=True)
         (work.stage(STAGE) / SIGNS).unlink(missing_ok=True)
+        (work.stage(STAGE) / BUS_STOPS).unlink(missing_ok=True)
         (work.stage(STAGE) / PEDESTRIAN_CROSSINGS).unlink(missing_ok=True)
     return summary
 
@@ -918,6 +927,29 @@ def _road_nodes(data: dict, region, settings: Settings,
     x, y = to_xy.transform([e["lon"] for e in elements], [e["lat"] for e in elements]) if elements else ([], [])
     return [{"id": e["id"], "xy": (float(a), float(b)), "tags": e.get("tags") or {}}
             for e, a, b in zip(elements, x, y)], None
+
+
+def _street_details(region, settings: Settings,
+                    bbox: tuple[float, float, float, float]) -> tuple[dict | None, str | None]:
+    """The bus stops beside the roads and the turn bans at their junctions, in the same box and from the same source:
+    `{"stops": [{"id", "xy", "tags"}], "bans": [{"id", "via", "from", "to", "tags"}]}`, positions in the region's CRS;
+    or None and why not (an OSM index built before they were kept, or Overpass not answering)."""
+    try:
+        elements = osm_roads.street_details_for_bbox(bbox, settings)["elements"]
+    except osm_roads.INDEX_ERRORS:
+        return None, "the OSM index was built before bus stops and turn bans were kept: rebuild it"
+    except httpx.HTTPError:
+        return None, "the Overpass server didn't answer"
+    to_xy = region.to_xy()
+    stops, bans = [], []
+    for e in elements:
+        if e["type"] == "node":
+            stops.append({"id": e["id"], "xy": tuple(map(float, to_xy.transform(e["lon"], e["lat"]))),
+                          "tags": e["tags"]})
+        else:
+            ref = {m["role"]: m["ref"] for m in e["members"]}
+            bans.append({"id": e["id"], "via": ref["via"], "from": ref["from"], "to": ref["to"], "tags": e["tags"]})
+    return {"stops": stops, "bans": bans}, None
 
 
 def _write_gates(road_nodes: tuple[list | None, str | None], route: osm_graph.Route, region, work: WorkDir) -> dict:
@@ -960,17 +992,36 @@ def _write_signals(road_nodes: tuple[list | None, str | None], g: osm_graph.Road
 
 
 def _write_signs(road_nodes: tuple[list | None, str | None], g: osm_graph.RoadGraph, route: osm_graph.Route, region,
-                 work: WorkDir, junctions: list[dict]) -> dict:
+                 work: WorkDir, junctions: list[dict], details: tuple[dict | None, str | None]) -> dict:
     """Write signs.json (`core.signs.find`): the regulatory signs and zebra crossings along the route. ONE WAY and NO
     ENTRY come from the roads' `oneway`, so they're found without the tagged road nodes too; GIVE WAY, STOP and the
-    crossings need them, and without them the file says why."""
+    crossings need them, and the turn-ban signs need the mapped bans (`details`, from `_street_details`), and without
+    either the file says why."""
     nodes, why = road_nodes
-    found = signs_core.find(g, route.xy, nodes or [], junctions, to_lonlat=region.to_lonlat())
+    mapped, why_no_bans = details
+    found = signs_core.find(g, route.xy, nodes or [], junctions, bans=mapped["bans"] if mapped else (),
+                            to_lonlat=region.to_lonlat())
     head = {"version": found.pop("version"), "crs": f"EPSG:{region.epsg}"}
-    work.write_json(STAGE, SIGNS, {**head, **({"unavailable": why} if why is not None else {}), **found})
+    work.write_json(STAGE, SIGNS, {**head, **({"unavailable": why} if why is not None else {}),
+                                   **({"turn_bans_unavailable": why_no_bans} if why_no_bans else {}), **found})
     kinds = [s["kind"] for s in found["signs"]]
     return {"signs": {k: kinds.count(k) for k in sorted(set(kinds))} | {"zebras": len(found["zebras"]),
                                                                        "skipped": len(found["skipped"])}}
+
+
+def _write_bus_stops(g: osm_graph.RoadGraph, route: osm_graph.Route, region, work: WorkDir,
+                     details: tuple[dict | None, str | None]) -> dict:
+    """Write bus_stops.json (`core.bus_stops.find`): the mapped bus stops beside the route, from `_street_details`.
+    Without them the file lists none and says why."""
+    mapped, why = details
+    found = bus_core.find(g, route.xy, mapped["stops"] if mapped else (), to_lonlat=region.to_lonlat())
+    head = {"version": found.pop("version"), "crs": f"EPSG:{region.epsg}"}
+    work.write_json(STAGE, BUS_STOPS, {**head, **({"unavailable": why} if why is not None else {}), **found})
+    if why is not None:
+        log.warning("no bus stops or turn-ban signs: %s", why)
+        return {"bus_stops": {"unavailable": why}}
+    return {"bus_stops": {"stops": len(found["stops"]), "shelters": sum(r["shelter"] for r in found["stops"]),
+                          "skipped": len(found["skipped"])}}
 
 
 def _write_pedestrian_crossings(road_nodes: tuple[list | None, str | None], route: osm_graph.Route, region,
@@ -1236,6 +1287,15 @@ def signs(work: WorkDir, job: Job) -> dict:
     if job.junctions != Junctions.CLOSED or not path.exists():
         return {"signs": [], "zebras": []}
     return work.read_json(STAGE, SIGNS)
+
+
+def bus_stops(work: WorkDir, job: Job) -> dict:
+    """The bus stops beside the route (`core.bus_stops.find`), as bus_stops.json has them: none for a job built without
+    junctions, or a route stage run before they were found."""
+    path = work.root / STAGE / BUS_STOPS
+    if job.junctions != Junctions.CLOSED or not path.exists():
+        return {"stops": []}
+    return work.read_json(STAGE, BUS_STOPS)
 
 
 def ramps(work: WorkDir, job: Job) -> list[dict]:

@@ -38,6 +38,11 @@ PATHS_FILTER = f'way["highway"~"^({PATHS})$"]'
 SERVICE = "service|track"
 SERVICE_FILTER = f'way["highway"~"^({SERVICE})$"]'
 
+# The bus stops, and the relations that ban a turn: left, right or a U-turn.
+BUS_STOPS_FILTER = 'node["highway"="bus_stop"]'
+TURN_BANS = "no_left_turn|no_right_turn|no_u_turn"
+TURN_BANS_FILTER = f'relation["type"="restriction"]["restriction"~"^({TURN_BANS})$"]'
+
 
 def public_service(tags: dict) -> bool:
     """A public service road: `highway=service` with no `service=*` subtype, so not a driveway, a car park's aisle, an
@@ -81,6 +86,12 @@ def service_query_for_bbox(south: float, west: float, north: float, east: float)
         f"{SERVICE_FILTER}{_box(south, west, north, east)};\n"
         "(._;>;);\nout body;\n"
     )
+
+
+def street_details_query_for_bbox(south: float, west: float, north: float, east: float) -> str:
+    """The bus stops and turn bans in a box: what the local index keeps of them (`index.street_details`)."""
+    box = _box(south, west, north, east)
+    return f"[out:json][timeout:180];\n({BUS_STOPS_FILTER}{box};{TURN_BANS_FILTER}{box};);\nout body;\n"
 
 
 def fetch(query: str, settings: Settings, *, refresh: bool = False) -> dict:
