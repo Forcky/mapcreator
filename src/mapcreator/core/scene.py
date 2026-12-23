@@ -70,7 +70,7 @@ class Material:
     name: str
     texture: str  # key into Scene.textures
     uv_scale: float = 1.0
-    kind: str = "opaque"  # opaque | alpha_test
+    kind: str = "opaque"  # opaque | alpha_test | alpha_blend
     # The KN5 values by day (ksAmbient, ksDiffuse, ksSpecular, ksSpecularEXP), where the material brings its own; the
     # track stage otherwise looks them up by name (`track_stage.MATERIAL_PROPS`).
     properties: dict[str, float] | None = None

@@ -340,7 +340,8 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     verges = tunnels_core.merged_verges(decks.verges() if decks else {}, tunnels.verges() if tunnels else {})
     rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
                            sec["slope_left"], sec["slope_right"], decks.embanked(sample) if decks else sample,
-                           skirt_cap_l=caps[0], skirt_cap_r=caps[1], closed=circuit.is_closed(c["xy"]), **verges,
+                           skirt_cap_l=caps[0], skirt_cap_r=caps[1], closed=circuit.is_closed(c["xy"]), run_out=True,
+                           **verges,
                            **(kerb.kerbs.ribbon() if kerb is not None else {}))
     main_xy = np.vstack([c["xy"], ring_pts]) if rings else c["xy"]
     main_xy = ramps_core.with_centres(main_xy, ramps)
@@ -391,6 +392,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     if decks:  # batters on fills, the ground kept under open decks, and points under them for the terrain
         ground = decks.ground(ground)
         extra = decks.footprint_points(extra, ground)
+    ground = rb.run_out(ground)  # the banks behind footpaths, past the skirt
     if crossed is not None:
         crossed["footprint"] = extra  # for the railways and paths under the route's bridges (`_rail_and_paths`)
     # A section stage from before surfaces has no styles: all sealed and marked, as it was built then.
@@ -432,6 +434,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         meshes += mesh.terrain_meshes(rb, TERRAIN_CORRIDOR_M, ground, frame, ground=gmap.materials,
                                       classes=grass.MESHES, fold_skirt=True, extra=extra,
                                       cut=grass.CUT_MATERIAL if getattr(gmap, "cuts", True) else None)
+    mesh.share_ground_normals(meshes)  # nor where the strip behind a footpath meets a bank
     meshes += water_core.meshes(water, frame)
     if decks:
         deck_meshes, decks.stats = decks.meshes(rb, frame, ground, cut=cut)
@@ -1047,6 +1050,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                                  ground=stub_closures.TopSurface(meshes, frame, boxes))
         meshes += ford_water
 
+    # The far ends of the roads under the route's bridges fade into the ground (`crossing_roads.fade_meshes`).
+    fades, fade_materials = crossing_roads.fade_meshes(crossed.get("built"), frame)
+    meshes += fades
     # The bridges over the route (`core.crossing_roads`), and the roads crossing it as drawn.
     deck_meshes, deck_stats = crossing_roads.decks(crossing, frame, ground_dem.sample)
     meshes += deck_meshes
@@ -1137,6 +1143,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             # The gates' and cattle grids' (`core.gates`), and the fords' water.
             **(gated.materials if gated is not None else {}),
             **(gates_core.water_materials() if ford_water else {}),
+            **fade_materials,
         },
         textures=textures,
     )

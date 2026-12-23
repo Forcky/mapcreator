@@ -23,7 +23,7 @@ vertices as it shares the ribbon's.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import shapely
@@ -37,6 +37,9 @@ from mapcreator.core.section import STYLES, is_unsealed, mesh_key
 from mapcreator.core.textures import GRAVEL_TILE_M, ROAD_TILE_M
 
 VERGE_M = 2.0
+BANK_RUN = 12.0  # a footpath standing above the ground behind it eases down to it over this many times its height...
+BANK_MAX_M = 10.0  # ...and this far at most, on top of the ground's own fall (`_ease_to_path`)
+BANK_TAPER = 0.5  # how fast that run may change along the road
 VERGE_FALL = 0.06
 SKIRT_STEPS_M = (2.0, 5.0, 10.0)  # beyond the verge
 CHUNK_M = 200.0
@@ -83,6 +86,30 @@ class Ribbon:
     road_cols: slice  # columns that are carriageway
     left_cols: slice  # verge + skirt on the left, ordered outside -> road edge
     right_cols: slice  # road edge -> outside
+    # Where a footpath's bank runs out past the skirt (`build_ribbon(run_out=True)`), per side: each row's outer skirt
+    # vertex, how high the ground there stands over the DEM, and how far past it that fades to nothing (`run_out`).
+    banks: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = field(default_factory=list)
+
+    def run_out(self, sample):
+        """`sample` (the DEM) raised past the skirt's edge where a footpath's bank runs out over it (`banks`): the
+        ground for the terrain, which meets the skirt's outer edge."""
+        banks = [(xy, lift, far, cKDTree(xy)) for xy, lift, far in self.banks if (far > 0).any()]
+        if not banks:
+            return sample
+
+        def ground(e, n):
+            h = np.array(sample(e, n), dtype=float)
+            p = np.column_stack([np.ravel(e), np.ravel(n)])
+            add = np.zeros(len(p))
+            for _, lift, far, tree in banks:
+                d, i = tree.query(p, distance_upper_bound=float(far.max()))
+                near = np.flatnonzero(np.isfinite(d))
+                d, i = d[near], i[near]
+                on = far[i] > d
+                add[near[on]] = np.maximum(add[near[on]], lift[i[on]] * (1.0 - d[on] / far[i[on]]))
+            return h + add.reshape(h.shape)
+
+        return ground
     # A circuit's road (`core.circuit`): its last row is its first, so it has no ends, and the ground lies inside it
     # and outside it.
     closed: bool = False
@@ -148,7 +175,7 @@ def _side_limits(curvature: np.ndarray, full_m: float, step: float, cap_left=Non
 
 def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, dem_sample, *,
                  skirt_cap_l=None, skirt_cap_r=None, verge_l=None, verge_r=None, path_l=None, path_r=None,
-                 closed: bool = False) -> Ribbon:
+                 run_out: bool = False, closed: bool = False) -> Ribbon:
     """`skirt_cap_l`/`skirt_cap_r`, per station: how far from the centreline the skirt may reach on that side, where
     it shares the ground with something beside the road (a side road's stub, `core.stubs`). The skirt then stops
     there, but always reaches 0.5 m past the verge, and the verge keeps its width. Without them the ribbon is built
@@ -161,6 +188,9 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
     0.5 m short of how far the skirt may reach) and that much above it; the skirt's columns then run from there out to
     where they'd reach anyway. Stations without one are built exactly as without it. A third array, if given, weights
     (0..1) how far the skirt there is eased to the footpath (`_ease_to_path`); 1 where not given.
+    `run_out`: a footpath standing above the ground eases down to it over BANK_RUN times its height above it, up to
+    BANK_MAX_M, past the skirt's edge where there's room (`Ribbon.run_out`, for the terrain); not where the skirt is
+    held short by a bend or by something beside the road.
     `closed`: a circuit's road, whose last station is its first (`core.circuit`)."""
     nrm = np.column_stack([-np.sin(heading), np.cos(heading)])  # left
     step = float(np.median(np.hypot(*np.diff(xy, axis=0).T))) if len(xy) > 1 else 1.0
@@ -175,6 +205,16 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
     widest = max(widest_l, half_r[plain].max() if plain.any() else half_r.max())
     cap_l, cap_r = _neighbour_limits(np.asarray(xy, dtype=float), nrm, widest + full, closed)
     lim_l, lim_r = _side_limits(curvature, widest_l + full, step, cap_l, cap_r, closed)
+
+    # How far from the centreline the ground is this road's to shape (`run_out`): further than the skirt's own limits
+    # look, but no nearer a bend's centre, another leg of the route or something beside the road.
+    far_l = far_r = np.zeros(len(half_l))
+    if run_out:
+        wide = max(float(half_l.max()), float(half_r.max())) + full + BANK_MAX_M
+        caps = _neighbour_limits(np.asarray(xy, dtype=float), nrm, wide, closed)
+        far_l, far_r = _side_limits(curvature, wide, step, *caps, closed)
+        far_l = far_l if skirt_cap_l is None else np.minimum(far_l, skirt_cap_l)
+        far_r = far_r if skirt_cap_r is None else np.minimum(far_r, skirt_cap_r)
 
     def side(half, slope, lim, skirt_cap, override, path):
         edge_h = z - slope * half
@@ -234,17 +274,20 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
         else:
             h[:, j] = hj
     nl = len(lo)
-    _ease_to_path(e, n, h, off, list(range(nl - 1, -1, -1)), ease_l, dem_sample)
-    _ease_to_path(e, n, h, off, list(range(nl + 5, off.shape[1])), ease_r, dem_sample)
+    banks = [_ease_to_path(e, n, h, off, cols, ease, dem_sample, far - np.abs(off[:, cols[0]]), closed)
+             for cols, ease, far in ((list(range(nl - 1, -1, -1)), ease_l, far_l),
+                                     (list(range(nl + 5, off.shape[1])), ease_r, far_r))]
     if closed:  # the same points to the last bit, so every mesh made of them meets itself
         for a in (e, n, h):
             a[-1] = a[0]
     return Ribbon(e=e, n=n, h=h, road_cols=slice(nl, nl + 5), left_cols=slice(0, nl + 1),
-                  right_cols=slice(nl + 4, off.shape[1]), closed=closed)
+                  right_cols=slice(nl + 4, off.shape[1]), closed=closed,
+                  banks=[b for b in banks if b is not None])
 
 
 def _ease_to_path(e: np.ndarray, n: np.ndarray, h: np.ndarray, off: np.ndarray, cols: list[int], ease: np.ndarray,
-                  dem_sample) -> None:
+                  dem_sample, room: np.ndarray,
+                  closed: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
     """Behind a kerbed footpath (`build_ribbon(path_l=, path_r=)`), the skirt eased to the footpath's back edge, in place.
     The footpath is set from the road (its kerb's rise and its own crossfall), the skirt's columns from the DEM, so the
     back edge stands some way above or below the ground there: 0.2 to 0.4 m in town, where the road is laid on the
@@ -252,17 +295,39 @@ def _ease_to_path(e: np.ndarray, n: np.ndarray, h: np.ndarray, off: np.ndarray, 
     against the 2 % footpath, which lifted a car coming off the grass onto it (in game, New Town roundabout, Dec 2026).
     So the ground keeps its own shape but takes the difference along, fading it out evenly to nothing at the skirt's
     outer edge, which still meets the terrain on the DEM. `cols`: the side's columns, the back edge first, outwards;
-    `ease`: each row's weight (0 leaves the row as it was)."""
+    `ease`: each row's weight (0 leaves the row as it was).
+    A skirt behind a footpath is only 4 m wide or so, and most of the steep ground there was this difference, not the
+    DEM's own (New Town and Summerleas Road, Dec 2026). So where the footpath stands above the ground, the fade runs on
+    past the skirt, up to `room` metres from the back edge: BANK_RUN times the difference, BANK_MAX_M at most. A real
+    bank keeps its shape under it. Returns the bank past the skirt (`Ribbon.banks`), None without one."""
     rows = np.flatnonzero(ease > 0)
     if not len(rows) or len(cols) < 3:
-        return
+        return None
     back, outer = cols[0], cols[-1]
     ground = np.asarray(dem_sample(e[rows, back], n[rows, back]), dtype=float)
     lift = np.where(np.isfinite(ground), h[rows, back] - ground, 0.0) * ease[rows]
     span = np.abs(off[rows, outer] - off[rows, back])
-    for j in cols[1:-1]:
-        frac = np.abs(off[rows, j] - off[rows, back]) / np.maximum(span, 1e-9)
+    # How far past the skirt it runs, changing by no more than BANK_TAPER a metre along the road.
+    past = np.zeros(len(e))
+    past[rows] = np.maximum(np.minimum(np.minimum(BANK_RUN * lift, BANK_MAX_M), room[rows]) - span, 0.0)
+    if past.any():
+        gap = BANK_TAPER * np.hypot(np.diff(e[:, back]), np.diff(n[:, back]))
+        for _ in range(2 if closed else 1):  # a circuit's twice round, across its join
+            if closed:
+                past[0] = past[-1] = min(past[0], past[-1])
+            for i in range(1, len(past)):
+                past[i] = min(past[i], past[i - 1] + gap[i - 1])
+            for i in range(len(past) - 2, -1, -1):
+                past[i] = min(past[i], past[i + 1] + gap[i])
+    whole = span + past[rows]
+    for j in cols[1:]:
+        frac = np.abs(off[rows, j] - off[rows, back]) / np.maximum(whole, 1e-9)
         h[rows, j] += lift * (1.0 - np.clip(frac, 0.0, 1.0))
+    if not past.any():
+        return None
+    edge = np.zeros(len(e))
+    edge[rows] = lift * past[rows] / np.maximum(whole, 1e-9)
+    return np.column_stack([e[:, outer], n[:, outer]]), edge, past
 
 
 def _grid_triangles(rows: int, cols: int) -> np.ndarray:
@@ -316,14 +381,14 @@ ROAD_TEXTURE = {"road": "road_marked", "road_plain": "road_plain", "gravel": "gr
                 "gravel_narrow": "gravel_road_narrow", "dirt": "dirt_road", "dirt_narrow": "dirt_road_narrow"}
 
 
-def share_road_normals(meshes: list[Mesh], within_deg: float = 30.0) -> int:
+def share_road_normals(meshes: list[Mesh], within_deg: float = 30.0, prefixes: tuple[str, ...] = ROAD_PREFIXES) -> int:
     """The road meshes' (`ROAD_PREFIXES`) normals made one where their vertices meet, in place: the mean of each
     vertex's normals at the same point (to the millimetre) across the meshes, where they're within `within_deg` of
     each other (a crease kept). Each mesh's normals come from its own triangles, so where two meet (a side road's
     throat on the road's edge across its mouth, a throat on its stub's ribbon, one chunk of the road on the next)
     their normals differ by a few degrees on a slope, which the sun shows as a line of a different tone. The number
-    of vertices changed."""
-    roads = [m for m in meshes if m.name.startswith(ROAD_PREFIXES) and len(m.positions)]
+    of vertices changed. `prefixes`: the meshes it's done for (`share_ground_normals`)."""
+    roads = [m for m in meshes if m.name.startswith(prefixes) and len(m.positions)]
     if len(roads) < 2:
         return 0
     pos = np.vstack([m.positions for m in roads]).astype(np.float64)
@@ -350,6 +415,17 @@ def share_road_normals(meshes: list[Mesh], within_deg: float = 30.0) -> int:
         if change[a:b].any():
             m.normals = nrm[a:b].astype(np.float32)
     return int(change.sum())
+
+
+GROUND_SHARE_DEG = 100.0  # the ground's normals are shared across all but a sheer edge
+
+
+def share_ground_normals(meshes: list[Mesh]) -> int:
+    """`share_road_normals` for the ground: the verges, the strips behind kerbs and the terrain. Where the flat strip
+    behind a footpath met a steep bank, each mesh kept its own normals up to the line between them, so a low sun drew a
+    hard light and dark edge along it (in game, New Town, Dec 2026). Ground has no such crease: the shading turns over
+    the triangles either side."""
+    return share_road_normals(meshes, GROUND_SHARE_DEG, ("1GRASS",))
 
 
 SHADED_PREFIX = "TN"  # a road chunk under a tunnel's roof (`ribbon_meshes(shade=)`)

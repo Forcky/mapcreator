@@ -643,7 +643,9 @@ def test_a_road_drawn_under_the_open_deck_runs_on_under_it_with_no_hole_round_it
     taken = mesh.terrain_region(rb, 120.0, extra)[1]
     b = cr.build(p, taken, FRAME, dem, skirt=True)
     (piece,) = b.pieces
-    assert piece["length_m"] == pytest.approx(p["roads"][0]["length_m"], abs=0.5)  # whole, under the deck too
+    faded = sum(abs(float(f["s"][-1] - f["s"][0])) for f in b.fades)  # its far ends fade into the ground
+    # Whole, under the deck too.
+    assert piece["length_m"] + faded == pytest.approx(p["roads"][0]["length_m"], abs=0.5)
     extra = cr.footprint(extra, b, len(c["s"]))
     assert extra.spans  # the deck's span stays out of the footprint
     ground = decks.ground(dem)

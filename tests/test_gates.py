@@ -277,7 +277,7 @@ def test_a_hollow_beside_the_ford_that_isnt_joined_to_it_stays_dry():
 def test_grass_fx_keeps_off_the_fords_water():
     text = package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="t",
                                   water_materials=["water", gates.WATER_MATERIAL],
-                                  grass_free_water=[gates.WATER_MATERIAL])
+                                  grass_free=[gates.WATER_MATERIAL])
     assert f"OCCLUDING_MATERIALS=road, {gates.WATER_MATERIAL}\r\n" in text
 
 
@@ -352,3 +352,24 @@ def test_the_fence_wire_follows_the_ground_over_a_bank():
     out = -(n + HALF + gates.POST_OUT_M)
     top = (out > 4.5) & (out < 7.5) & (h > GROUND + 2.5)  # between the pickets at 4 and 8 m
     assert top.any() and h[top].max() == pytest.approx(GROUND + 2.0 + gates.FENCE_WIRES[-1], abs=0.05)
+
+
+def test_a_tree_in_the_ford_s_water_is_found_and_one_on_its_bank_isn_t():
+    """In game (22 Dec) two trees stood in a ford's water."""
+    c, sec = road()
+    d = gates.dip(c["s"], c["z"], [(500.0, 500.0)])
+    c2 = dict(c, z=c["z"] + d.dz)
+    ground = _ground(c2, lambda e, n, road: np.where(n > 0, GROUND + 1.0, GROUND - 1.0))  # a bank on one side
+    (w,) = gates.water_meshes(d.records, c2, sec, FRAME, ground=ground)
+    e, n = np.meshgrid(np.arange(470.0, 530.0, 1.3), np.arange(-20.0, 20.0, 1.3))
+    pts = np.column_stack([e.ravel(), n.ravel()])
+    pts = pts[np.abs(pts[:, 1]) > HALF + 1.0]
+    wet = gates.in_water(d.records, c2, sec, pts, ground(pts[:, 0], pts[:, 1]))
+    assert wet.any() and not wet[pts[:, 1] > 0].any()
+    # As drawn: the water's mesh lies over the ground at each, and nowhere else.
+    from mapcreator.core import validate
+    top = validate._Cover(w.positions.astype(float)[w.triangles]).top(FRAME.to_ac(pts[:, 0], pts[:, 1],
+                                                                                0 * pts[:, 0])[:, [0, 2]])
+    drawn = np.nan_to_num(top + FRAME.h0, nan=-1e9) > ground(pts[:, 0], pts[:, 1])
+    assert (drawn == wet).mean() > 0.97
+    assert not gates.in_water([{"from_s": 1.0, "to_s": 2.0, "left_out": "at_an_end"}], c2, sec, pts, pts[:, 0]).any()
