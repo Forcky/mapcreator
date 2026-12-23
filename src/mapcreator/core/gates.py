@@ -463,6 +463,43 @@ def place(found: dict, c: dict, sec: dict, frame: LocalFrame, top, *,
     return Placement(merged, records, stats)
 
 
+def _wet_road(f: dict, s, xy, z, hd, sec) -> shapely.Geometry | None:
+    """The stretch of road under a ford's water, as a polygon; None where it isn't under its level."""
+    idx = np.flatnonzero((s >= f["from_s"] - FORD_SHOULDER_M) & (s <= f["to_s"] + FORD_SHOULDER_M)
+                         & (z < float(f["level"])))
+    if len(idx) < 2:
+        return None
+    rows = np.arange(idx[0], idx[-1] + 1)
+    right = np.column_stack([np.sin(hd[rows]), -np.cos(hd[rows])])
+    return shapely.union_all([shapely.MultiPoint(np.vstack([
+        xy[rows[i:i + 2]] - right[i:i + 2] * np.asarray(sec["half_left"], float)[rows[i:i + 2], None],
+        xy[rows[i:i + 2]] + right[i:i + 2] * np.asarray(sec["half_right"], float)[rows[i:i + 2], None],
+    ])).convex_hull for i in range(len(rows) - 1)])
+
+
+def _water_height(d: np.ndarray, g: np.ndarray, level: float) -> np.ndarray:
+    """The water's height `d` metres from the wet road over ground `g`: level, or under a bank higher than it; where
+    no bank stops it, easing down to under the ground by WATER_OUT_M."""
+    t = np.clip((d - WATER_FLAT_M) / (WATER_OUT_M - WATER_FLAT_M), 0.0, 1.0)
+    w = t * t * (3 - 2 * t)
+    return np.minimum(level, level * (1 - w) + (g - WATER_SINK_M) * w)
+
+
+def in_water(fords: Sequence[dict], c: dict, sec: dict, pts: np.ndarray, ground: np.ndarray) -> np.ndarray:
+    """Which points (region easting and northing, on ground at heights `ground`) stand in a ford's water as
+    `water_meshes` draws it: the scenery stage plants no tree there."""
+    s, xy, z, hd = (np.asarray(c[k], float) for k in ("s", "xy", "z", "heading"))
+    pts, ground = np.asarray(pts, float).reshape(-1, 2), np.asarray(ground, float)
+    out = np.zeros(len(pts), bool)
+    for f in fords:
+        road = _wet_road(f, s, xy, z, hd, sec) if "level" in f and "left_out" not in f else None
+        if road is None or not len(pts):
+            continue
+        d = shapely.distance(road, shapely.points(pts))
+        out |= (d < WATER_OUT_M) & (_water_height(d, ground, float(f["level"])) > ground)
+    return out
+
+
 def water_meshes(fords: Sequence[dict], c: dict, sec: dict, frame: LocalFrame,
                  ground: Callable[[np.ndarray, np.ndarray], np.ndarray]) -> list[Mesh]:
     """The water in each ford's dip (fords.json's records with a `level`), facing up, over the ground as built
@@ -477,16 +514,9 @@ def water_meshes(fords: Sequence[dict], c: dict, sec: dict, frame: LocalFrame,
         if "level" not in f or "left_out" in f:
             continue
         level = float(f["level"])
-        idx = np.flatnonzero((s >= f["from_s"] - FORD_SHOULDER_M) & (s <= f["to_s"] + FORD_SHOULDER_M) & (z < level))
-        if len(idx) < 2:
+        road = _wet_road(f, s, xy, z, hd, sec)  # distances are measured from it
+        if road is None:
             continue
-        # The road that's under water, as a polygon: distances are measured from it.
-        rows = np.arange(idx[0], idx[-1] + 1)
-        right = np.column_stack([np.sin(hd[rows]), -np.cos(hd[rows])])
-        road = shapely.union_all([shapely.MultiPoint(np.vstack([
-            xy[rows[i:i + 2]] - right[i:i + 2] * np.asarray(sec["half_left"], float)[rows[i:i + 2], None],
-            xy[rows[i:i + 2]] + right[i:i + 2] * np.asarray(sec["half_right"], float)[rows[i:i + 2], None],
-        ])).convex_hull for i in range(len(rows) - 1)])
         x0, y0, x1, y1 = road.bounds
         nx, ny = (int(math.ceil((hi - lo) / step + 2 * WATER_OUT_M / step)) + 3 for lo, hi in ((x0, x1), (y0, y1)))
         gx = x0 - WATER_OUT_M - step + step * np.arange(nx)
@@ -497,10 +527,8 @@ def water_meshes(fords: Sequence[dict], c: dict, sec: dict, frame: LocalFrame,
         g = np.full(ee.shape, np.nan)
         g[near] = np.asarray(ground(ee[near], nn[near]), float)
         known = np.isfinite(g)
-        t = np.clip((d - WATER_FLAT_M) / (WATER_OUT_M - WATER_FLAT_M), 0.0, 1.0)
-        w = t * t * (3 - 2 * t)
         # Under a bank higher than the level the water runs on level, hidden; elsewhere it eases down to the ground.
-        h = np.where(known, np.minimum(level, level * (1 - w) + (g - WATER_SINK_M) * w), level)
+        h = np.where(known, _water_height(d, g, level), level)
         wet = known & (h > g)
         labels, _ = ndimage.label(wet)
         joined = np.unique(labels[wet & (d <= 0)])

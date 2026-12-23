@@ -176,7 +176,9 @@ def test_the_road_a_ramp_merges_beside_is_drawn_on_past_its_mouth_both_ends_wher
     b = cr.build(p, taken, FRAME, flat, skirt=True, others_xy=c["xy"])
     assert b.merged == [cr.MERGE_ID_BASE] and b.unmerged == {}
     (piece,) = [x for x in b.pieces if x["road"] == main["id"]]
-    assert piece["length_m"] == pytest.approx(main["length_m"], abs=1.0)  # drawn whole, past both ends
+    faded = sum(abs(float(f["s"][-1] - f["s"][0])) for f in b.fades if f["road"] == main["id"])
+    assert faded > 100.0  # both ends fade into the ground, clear of the mouth
+    assert piece["length_m"] + faded == pytest.approx(main["length_m"], abs=1.0)  # drawn whole, past both ends
 
 
 def test_the_road_carried_on_past_a_mouth_stops_short_of_another_road_s_ground():

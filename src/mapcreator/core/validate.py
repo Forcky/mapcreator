@@ -48,6 +48,7 @@ SCENERY_COLLIDERS = (("tree", TRUNK_MESH), ("power", POWER_COLLIDER),  # invisib
                      ("signal and blade post", "1WALL_SIGNAL_"),  # and the traffic signals' (`core.signals`)
                      ("regulatory sign post", "1WALL_SIGN_"),  # and the regulatory signs' (`core.signs`)
                      ("parking sign post", "1WALL_PARKING_"),  # and the parking signs' (`core.parking`)
+                     ("street light column", "1WALL_STREETLIGHT_"),  # and the street lights' (`core.street_lights`)
                      ("gate post", "1WALL_GATE_"))  # and the gates' and cattle grids' posts (`core.gates`)
 # Structures over the route, visual only (`core.rail_and_paths`): their decks clear the road under them by this.
 OVERHEAD_DECKS = ("FOOTBRIDGE_", "RAILBRIDGE_")
@@ -136,7 +137,10 @@ JUNCTION_CLEAR = (("guard rails", ("RAIL_", "1WALL_RAIL_"), "mouth"),
                   # carriageway and stub (`core.signs`).
                   ("regulatory sign post colliders", ("1WALL_SIGN_",), "mouth"),
                   # The parking signs' posts: on the footpath, kept off the same mouths (`core.parking`).
-                  ("parking sign post colliders", ("1WALL_PARKING_",), "mouth"))
+                  ("parking sign post colliders", ("1WALL_PARKING_",), "mouth"),
+                  # The street lights' columns, kept off the same mouths (`core.street_lights`); their arms reach over
+                  # the road.
+                  ("street light column colliders", ("1WALL_STREETLIGHT_",), "mouth"))
 
 
 # The closures on the stubs (`core.stub_closures`): their visual meshes, and their colliders, which are solid (WALL).
@@ -302,7 +306,7 @@ KERB_JOIN_M = 0.002  # every ramp vertex is another ground mesh's vertex, within
 AI_KERB_MIN_M = racing_line.EDGE_MARGIN_M + kerbs.AI_EXTRA_M - kerbs.CHANNEL_M - 0.2
 SPAWN_KERB_MIN_M = 0.5  # every spawn at least this clear of a kerb's ramp, between the kerbs
 # What stands on a footpath and must keep off the ramp: tree trunks', signal and blade posts' and signs' colliders.
-KERB_COLLIDERS = (TRUNK_MESH, "1WALL_SIGNAL_", "1WALL_SIGN_", "1WALL_PARKING_")
+KERB_COLLIDERS = (TRUNK_MESH, "1WALL_SIGNAL_", "1WALL_SIGN_", "1WALL_PARKING_", "1WALL_STREETLIGHT_")
 
 
 def kerb_checks(rep: Report, label: str, data: dict, dummies: dict, line: ai_line.AiLine) -> None:
