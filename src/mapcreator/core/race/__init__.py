@@ -8,7 +8,7 @@ module and nothing else.
     patches(venue, ctx) -> list[Patch]        ground other than the road: a pit lane, a link road, a gravel trap
     plan(venue, ctx) -> list[dict]            what is built and where, as JSON records in the region's metres
     build(records, ctx) -> Built              the meshes of those records, on the ground as built
-    layout(ctx, lay) -> Built                 what one layout has to itself: its paint, dummies and AI lines
+    layout(ctx, lay) -> Built                 what one layout has to itself: its paint, dummies, AI lines and data files
 
 `plan` and `build` run in the mesh stage, in `ORDER`: each sees the ground the ones before it took (`Context.zones`).
 `layout` runs in the track stage, once for each layout. What a module knows of the place comes from `Venue`
@@ -36,7 +36,7 @@ FORMAT_VERSION = 1
 
 # Every item, in the order it's planned and built. A name with no module yet is passed over.
 ORDER = ("run_off", "pit_lane", "layouts", "ripple_strips", "markings", "barriers", "pit_buildings", "footbridges",
-         "marshal_posts", "extras")
+         "marshal_posts", "start_lights", "cameras", "extras")
 
 # A corner: the road turns this much one way, at least this tightly somewhere.
 CORNER_MIN_DEG = 25.0
@@ -110,6 +110,7 @@ class Built:
     zones: shapely.Geometry | None = None
     dummies: list[Dummy] = field(default_factory=list)  # `layout` only
     ai_lines: dict = field(default_factory=dict)  # `layout` only: file name in ai/ -> `ai_line.AiLine`
+    data: dict[str, str] = field(default_factory=dict)  # `layout` only: file name in data/ -> its ASCII text
 
 
 @dataclass
