@@ -29,7 +29,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 import shapely
 from PIL import Image
-from scipy.interpolate import CubicSpline
+from scipy.interpolate import CubicSpline, make_smoothing_spline
 from scipy.ndimage import gaussian_filter1d
 
 from mapcreator.core import race, textures
@@ -60,8 +60,10 @@ MIN_PIECE = 3  # stations a piece has to itself, or it's all shared tarmac and n
 LINK_KEY = "LINK"  # the surface of what only some layouts drive (`core.package`)
 SEAL = "race_link"  # its material: the road's seal with no lines on it
 LAP_OVER = 5  # stations of the loop the link's outline takes in at each end, to leave no gap at its corners
-LEVEL_SMOOTH_M = 6.0  # the sigma its heights are smoothed with along it
-LEVEL_EASE_M = 15.0  # coming in from nothing at each end
+LEVEL_SMOOTH_M = 10.0  # its heights along it leave out the ground's bumps up to a few times this long
+VERGE_M = 6.0  # the ground this near the loop falls away from its edge, so the link's heights don't follow it...
+VERGE_EASE_M = 6.0  # ...and do in full from this much further
+LOOP_EASE_M = 16.0  # out from the loop's edge the link goes from the loop's own slopes to level across over this
 MOUTH_IN_M = 0.15  # the loop's edge is in a link's mouth where it's this far inside the link's tarmac
 
 CONE_HEIGHT_M = 0.7
@@ -386,9 +388,12 @@ def _cones(piece: dict) -> list[list[float]]:
 
 
 def patches(venue: Venue, ctx: Context) -> list[Patch]:
-    """Each link's road, for the ground to be cut to: its width as `line` has it, level across, on the ground's own
-    heights smoothed along it, which meet the loop's at its ends."""
+    """Each link's road, for the ground to be cut to: its width as `line` has it, on the ground's own heights smoothed
+    along it, and level across. Where it meets the loop it carries on at the loop's own slopes, along and across, so a
+    wheel feels no change of grade at the edge."""
     out = []
+    road = ctx.road if ctx.road is not None else ctx.tarmac
+    shapely.prepare(road)
     for walk in walks(venue, ctx):
         if walk.swap is None:
             continue
@@ -397,23 +402,46 @@ def patches(venue: Venue, ctx: Context) -> list[Patch]:
         n = len(at.s) - 1
         on = (np.arange(on[0] - LAP_OVER, on[0] + len(on) + LAP_OVER)) % n  # over the loop's own tarmac at each end
         xy, left, right = at.xy[on], at.half_left[on], at.half_right[on]
-        z = np.asarray(ctx.ground(xy[:, 0], xy[:, 1]), dtype=float)
-        step = float(at.s[1] - at.s[0])
-        fade = np.clip(np.minimum(np.arange(len(z)), np.arange(len(z))[::-1]) * step / LEVEL_EASE_M, 0.0, 1.0)
-        z = z + fade * (gaussian_filter1d(z, LEVEL_SMOOTH_M / step, mode="nearest") - z)
-        d = np.gradient(xy, axis=0)
-        side = np.column_stack([-d[:, 1], d[:, 0]]) / np.maximum(np.hypot(*d.T), 1e-9)[:, None]
+        d = cumulative(xy)
+        z = _level(d, np.asarray(ctx.ground(xy[:, 0], xy[:, 1]), dtype=float), shapely.distance(road, shapely.points(xy)))
+        way = np.gradient(xy, axis=0)
+        side = np.column_stack([-way[:, 1], way[:, 0]]) / np.maximum(np.hypot(*way.T), 1e-9)[:, None]
         outline = shapely.make_valid(shapely.Polygon(np.vstack([xy + side * left[:, None],
                                                                 (xy - side * right[:, None])[::-1]])))
 
-        def height(e, n, along=shapely.LineString(xy), d=cumulative(xy), z=z):
+        def height(e, n, along=shapely.LineString(xy), d=d, z=z):
+            at = shapely.points(np.ravel(e), np.ravel(n))
             # Read between the stations: the nearest one's height would make steps of the grade.
-            return np.interp(shapely.line_locate_point(along, shapely.points(np.ravel(e), np.ravel(n))), d,
-                             z).reshape(np.shape(e))
+            level = np.interp(shapely.line_locate_point(along, at), d, z)
+            x = np.clip(shapely.distance(road, at) / LOOP_EASE_M, 0.0, 1.0)
+            return (level + (1 - x * x * (3 - 2 * x)) * (_carried_on(ctx, at) - level)).reshape(np.shape(e))
 
         for k, part in enumerate(p for p in shapely.get_parts(outline) if p.geom_type == "Polygon" and p.area > 1.0):
             out.append(Patch(f"link_{walk.key}" + (f"_{k}" if k else ""), part, height, LINK_KEY, SEAL))
     return out
+
+
+def _level(d: np.ndarray, ground: np.ndarray, off: np.ndarray) -> np.ndarray:
+    """A link's heights along it, from the ground's: a smooth curve through the loop's tarmac at each end, which takes no
+    notice of the verge between them and the open ground. `off`: how far each station is from the loop's tarmac."""
+    known = np.isfinite(ground)
+    x = np.clip((off - VERGE_M) / VERGE_EASE_M, 0.0, 1.0)
+    weight = np.where(off <= 0, 1e3, np.maximum(x, 1e-6))
+    # In a smoothing spline, a penalty of L**4 for each metre of evenly weighted points takes out what's shorter than L.
+    curve = make_smoothing_spline(d[known], ground[known], weight[known], lam=LEVEL_SMOOTH_M**4 / float(np.mean(np.diff(d))))
+    return curve(d)
+
+
+def _carried_on(ctx: Context, at: np.ndarray) -> np.ndarray:
+    """The loop's own height at points on it or beside it, its crossfall carried on past its edge."""
+    line = shapely.LineString(ctx.xy)
+    s = np.interp(shapely.line_locate_point(line, at), cumulative(ctx.xy), ctx.s)
+    e, n = shapely.get_coordinates(at).T
+    heading = np.interp(s, ctx.s, np.unwrap(ctx.heading))
+    left = (-np.sin(heading) * (e - np.interp(s, ctx.s, ctx.xy[:, 0]))
+            + np.cos(heading) * (n - np.interp(s, ctx.s, ctx.xy[:, 1])))
+    fall = np.where(left > 0, np.interp(s, ctx.s, ctx.slope_left), np.interp(s, ctx.s, ctx.slope_right))
+    return np.interp(s, ctx.s, ctx.z) - fall * np.abs(left)
 
 
 def _stretch(on: np.ndarray) -> np.ndarray:
