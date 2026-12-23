@@ -91,15 +91,14 @@ def test_a_corner_gets_a_camera():
     assert min(abs(d - 500.0) for d in found) <= max(cameras.ALONG_M) + 1
 
 
-def test_a_bank_inside_the_track_puts_the_cameras_outside():
-    def bank(e, n):
-        r = np.hypot(e, n)
-        return np.where((r > R - 25) & (r < R - 6), 8.0, 0.0)
-
-    ctx = context(ground=bank)
-    records = cameras.plan(venue(), ctx)
-    # From up on the bank it's all in sight too; what's never picked is a place with the bank in the way.
-    assert min(r["seen"] for r in records) > 0.9
+def test_a_bank_in_the_way_hides_the_cars():
+    ctx = context(ground=lambda e, n: np.where((e > 10) & (e < 20), 8.0, 0.0))
+    cars = np.array([[40.0, 0.0, 0.8], [5.0, 0.0, 0.8]])
+    assert cameras._seen(ctx, np.array([0.0, 0.0, 3.0]), cars, None) == 0.5
+    assert cameras._seen(ctx, np.array([0.0, 0.0, 30.0]), cars, None) == 1.0
+    # Ground that isn't known hides nothing.
+    ctx = context(ground=lambda e, n: np.full(np.shape(e), np.nan))
+    assert cameras._seen(ctx, np.array([0.0, 0.0, 3.0]), cars, None) == 1.0
 
 
 def test_no_camera_stands_in_a_building_or_behind_one():
