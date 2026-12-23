@@ -181,4 +181,10 @@ FACTS = {
          "line": [
              [147.299272, -42.7458602], [147.2993874, -42.7458826]]},
     ],
+    # The bridge over the track and the pit lane, whose stairs OSM doesn't map: at the pit side they turn to run beside
+    # the pit lane. Its height isn't known.
+    "footbridges": [{"way": 1030896559, "colour": "dark",
+                     "stairs": [{"end": "start", "lonlat": [[147.2956348, -42.7456337], [147.2956913, -42.7456779]]},
+                                {"end": "end", "lonlat": [[147.2953859, -42.7455064], [147.2953069, -42.7455803]]}],
+                     **PHOTO}],
 }
