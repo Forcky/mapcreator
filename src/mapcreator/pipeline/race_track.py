@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import re
 from collections.abc import Sequence
 
 import httpx
@@ -404,7 +405,7 @@ def restore(ctx: race.Context, work: WorkDir, stage: str) -> race.Context:
 def layout(ctx: race.Context, lay) -> race.Built:
     """What every item gives one layout, together."""
     out = race.Built()
-    for _, item in race.items():
+    for name, item in race.items():
         if not hasattr(item, "layout"):
             continue
         b = item.layout(ctx, lay)
@@ -413,7 +414,22 @@ def layout(ctx: race.Context, lay) -> race.Built:
         out.textures |= b.textures
         out.dummies += b.dummies
         out.ai_lines |= b.ai_lines
+        add_data(out.data, b.data, name)
     return out
+
+
+# What the track stage writes to a layout's data/ itself.
+OWN_DATA = frozenset({"surfaces.ini", "map.ini", "lighting.ini", "groove.ini", "crew.ini", "ai_hints.ini"})
+
+
+def add_data(files: dict[str, str], own: dict[str, str], item: str) -> None:
+    """Put an item's `own` data files with the layout's `files`: plain names only, none written twice."""
+    for name, text in own.items():
+        if not re.fullmatch(r"[a-z0-9_]+\.ini", name):
+            raise ValueError(f"{item}: {name!r} is no name for a data file")
+        if name in OWN_DATA or name in files:
+            raise ValueError(f"{item}: data/{name} is written already")
+        files[name] = text
 
 
 def with_dummies(dummies: list, own: list) -> list:
