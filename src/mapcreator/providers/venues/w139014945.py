@@ -25,6 +25,9 @@ FACTS = {
     # Where the painted edge line stops for the pit entry and exit.
     "edge_gaps": [{"lonlat": [[147.2926695, -42.7471696], [147.292823, -42.7472003]], "note": "pit entry", **PHOTO},
                   {"lonlat": [[147.2955393, -42.7455077], [147.2957682, -42.7452979]], "note": "pit exit", **PHOTO}],
+    # A mast on the pit wall 29 m past the line, with a head on it and one on an arm out over the track. Its shadow shows
+    # both in the 2022 and 2024 photos. How high they are can't be measured there: `core.race.start_lights` has a rule.
+    "start_lights": {"at": [147.2948755, -42.7462245], "arm_m": 1.7, **PHOTO},
     # The ways OSM maps as driveways: the pit entry, off the inside of the last corner, then the pit lane.
     "pit_lane": {"ways": [1030896542, 1030896556], **PHOTO},
 }
