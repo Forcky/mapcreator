@@ -78,6 +78,12 @@
           <label class="radio"><input type="radio" name="signals" value="cycling"> Cycling: green, amber, red (AI cars don't stop)</label>
         </fieldset>
 
+        <fieldset id="spectators-choice" hidden>
+          <legend>Rally spectators</legend>
+          <label class="check"><input type="checkbox" id="spectators-toggle" aria-describedby="spectators-hint"> <span>Add spectators beside the road</span></label>
+          <p id="spectators-hint" class="hint">Small groups of made-up people, standing back from the road behind tape. Cars pass through them.</p>
+        </fieldset>
+
         <label for="track-name" class="field-label">Track name <span class="optional">(optional)</span></label>
         <input type="text" id="track-name" class="text-input" maxlength="60" autocomplete="off" spellcheck="false" aria-describedby="track-id-hint">
         <p id="track-id-hint" class="hint">Folder name in Assetto Corsa: <code id="track-id"></code></p>

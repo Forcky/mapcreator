@@ -43,6 +43,8 @@
     circuitHint: $("circuit-hint"),
     circuitChoice: $("circuit-choice"),
     circuitInvite: $("circuit-invite"),
+    spectators: $("spectators-toggle"),
+    spectatorsChoice: $("spectators-choice"),
     forwardLabel: $("forward-label"),
     reverseLabel: $("reverse-label"),
     points: $("points"),
@@ -405,6 +407,11 @@
     return out;
   }
 
+  // Spectators are offered for a road with two ends, once the builder can add them.
+  function showSpectatorsChoice() {
+    el.spectatorsChoice.hidden = !state.config.spectators || el.circuit.checked;
+  }
+
   // Switch between a road with two ends and a circuit.
   function toggleCircuit() {
     if (state.points.length > maxPoints()) {
@@ -414,6 +421,7 @@
     }
     const circuit = el.circuit.checked;
     el.circuitHint.hidden = !circuit;
+    showSpectatorsChoice();
     el.forwardLabel.textContent = circuit ? "In the order of the points only" : "Start to finish only";
     el.reverseLabel.textContent = circuit ? "The other way round only" : "Finish to start only";
     clearError();
@@ -582,6 +590,7 @@
       signals: checkedValue("signals"),
     };
     if (el.circuit.checked) job.circuit = true;
+    if (el.spectators.checked && !el.spectatorsChoice.hidden) job.spectators = true;
     await send(job, el.submit, "Build my track");
   }
 
@@ -852,6 +861,7 @@
 
     updateTrackId();
     el.circuit.checked = false; // a reload can keep the box ticked, before the page knows circuits can be built
+    el.spectators.checked = false;
     renderPoints();
     updateSubmit();
     state.map = initMap();
@@ -862,6 +872,7 @@
       showError(err.message);
     }
     el.circuitChoice.hidden = el.circuitInvite.hidden = !state.config.circuits;
+    showSpectatorsChoice();
     if (state.config.turnstile_site_key) loadTurnstile(state.config.turnstile_site_key);
     updateSubmit();
     checkBuilder();

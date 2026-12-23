@@ -59,12 +59,6 @@ class Signals(StrEnum):
     CYCLING = "cycling"  # in service: each junction's two phase groups take turns (a track script); AI cars run reds
 
 
-class Spectators(StrEnum):
-    """Made-up spectators beside a stage (`core.spectators`)."""
-    AUTO = "auto"  # small groups where rally safety guidance would let them stand; none on a circuit
-    NONE = "none"  # none, for a comparison build
-
-
 class Waypoint(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -111,8 +105,8 @@ class Job(BaseModel):
     kerbs: Kerbs = Kerbs.AUTO
     # Traffic signals (`core.signals`): flashing amber (a closed road), or "cycling" through green, amber and red.
     signals: Signals = Signals.FLASHING
-    # Spectators beside the stage (`core.spectators`): "none" builds it without them.
-    spectators: Spectators = Spectators.AUTO
+    # Made-up spectators beside a rally stage (`core.spectators`): only where asked for, and never on a circuit.
+    spectators: bool = False
     # A closed circuit (`core.circuit`): the waypoints go round a loop and end where they began (the last is the first
     # again), and the track has counted laps instead of a start and a finish.
     circuit: bool = False
@@ -134,6 +128,8 @@ class Job(BaseModel):
     def _circuit_closes(self) -> Job:
         if self.circuit:
             check_circuit(self.waypoints)
+            if self.spectators:
+                raise ValueError("a circuit can't have spectators: they're for a road with two ends")
         return self
 
     @model_validator(mode="after")

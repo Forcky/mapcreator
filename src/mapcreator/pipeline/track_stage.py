@@ -31,7 +31,7 @@ from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_
                                     Layout, RoadModel, finish_distance, gate_distances, gate_ends, layouts_for,
                                     logic_dummies, spawn_xy)
 from mapcreator.core.scene import Scene
-from mapcreator.job import Job, Spectators
+from mapcreator.job import Job
 from mapcreator.pipeline import mesh_stage, profile_stage, route_stage, scenery_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
@@ -586,12 +586,12 @@ def _board_scene(boards: dict[str, stage_boards.Built], frame, out_root) -> Scen
 
 def _spectators(job: Job, work: WorkDir, c, sec, logic: list, scenes: list[Scene], boards: dict, mouths: list,
                 ways: list, keep_off: list, out_root) -> tuple[Scene | None, dict | None]:
-    """The spectators (`core.spectators`) as a scene, and their numbers; (None, None) on a circuit, with the job's
-    `spectators: none`, or where no group has a safe place. The same groups in every layout, clear of all of them, of
+    """The spectators (`core.spectators`) as a scene, and their numbers; (None, None) unless the job asks for
+    them (`Job.spectators`), or where no group has a safe place. The same groups in every layout, clear of all of them, of
     what stands in `scenes` and `boards`, and of the trees. `mouths`, `ways` (driveways and tracks) and `keep_off`:
     stretches along the first layout. Their records go to `SPECTATORS`."""
     (out_root / SPECTATORS).unlink(missing_ok=True)
-    if job.circuit or job.spectators is Spectators.NONE:
+    if not job.spectators:
         return None, None
     frame, first = scenes[0].frame, logic[0][1]
     meshes = [m for s in scenes for m in s.meshes if m.renderable] + [m for b in boards.values() for m in b.meshes]

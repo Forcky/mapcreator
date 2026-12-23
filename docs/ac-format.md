@@ -168,7 +168,7 @@ A stage is signed as a real one is (the forestry tracks research's phase 3, "sta
 
 ## Spectators beside a stage (`core/spectators.py`)
 
-Small groups of made-up people beside a point-to-point track (a circuit has none), standing where rally safety guidance would let them. No data says where anyone stands, so ATTRIBUTION.txt says they're made up. The job's `spectators: none` builds without them.
+Small groups of made-up people beside a point-to-point track, only where the job asks for them (`"spectators": true`, a tick box on the build page, off by default) and never on a circuit. They stand where rally safety guidance would let them. No data says where anyone stands, so ATTRIBUTION.txt says they're made up. A job without them builds as before.
 
 | Rule | Value | From |
 | --- | --- | --- |

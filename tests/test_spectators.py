@@ -8,14 +8,22 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import shapely
+from fastapi.testclient import TestClient
 
 from mapcreator.core import kn5, spectators, validate
 from mapcreator.core.layout import RoadModel, finish_distance
 from mapcreator.core.scene import LocalFrame, Mesh, Scene
-from mapcreator.job import Job, Spectators
+from mapcreator.job import Job
 from mapcreator.pipeline import track_stage
 from mapcreator.pipeline.workdir import WorkDir
-from mapcreator.service import db
+from mapcreator.service import db, worker
+from mapcreator.service.api import ServiceSettings, create_app
+from mapcreator.service.routing import RouterUnavailable
+
+class NoRouter:
+    def preview(self, *a, **k):
+        raise RouterUnavailable("no router in this test")
+
 
 FRAME = LocalFrame(0.0, 0.0, 0.0)
 
@@ -207,9 +215,40 @@ def job(**kw):
     return Job(track_id="t", waypoints=[{"lon": 147.0, "lat": -42.0}, {"lon": 147.01, "lat": -42.0}], **kw)
 
 
-def test_the_job_s_switch_leaves_earlier_jobs_hashes_alone():
-    assert job().spectators is Spectators.AUTO and "spectators" not in db.job_dict(job())
-    assert db.route_hash(job(spectators="none")) != db.route_hash(job())
+def test_they_are_off_unless_asked_for_and_never_on_a_circuit():
+    assert job().spectators is False and "spectators" not in db.job_dict(job())  # earlier jobs keep their hashes
+    assert db.route_hash(job(spectators=True)) != db.route_hash(job())
+    loop = [{"lon": 147.0, "lat": -42.0}, {"lon": 147.01, "lat": -42.0}, {"lon": 147.01, "lat": -42.01},
+            {"lon": 147.0, "lat": -42.0}]
+    with pytest.raises(ValueError, match="circuit can't have spectators"):
+        Job(track_id="t", waypoints=loop, circuit=True, spectators=True)
+
+
+def test_the_page_offers_them_once_a_worker_that_builds_them_asks_for_work(tmp_path):
+    settings = ServiceSettings(db_path=tmp_path / "jobs.sqlite3", storage_dir=tmp_path / "downloads", ip_salt="salt",
+                               worker_token="w" * 40)
+    client = TestClient(create_app(settings, router=NoRouter(), turnstile=None, storage=None),
+                        client=("203.0.113.7", 50000))
+
+    def ask(*builds):
+        return client.post("/api/worker/claim", headers={"Authorization": f"Bearer {'w' * 40}"},
+                           json={"builds": list(builds)})
+
+    def offered():
+        return client.get("/api/config").json()["spectators"]
+
+    points = [{"lon": 147.33, "lat": -42.81}, {"lon": 147.34, "lat": -42.80}]
+    crowd = {"job": {"track_id": "crowd", "waypoints": points, "spectators": True}}
+    road = {"job": {"track_id": "road", "waypoints": points}}
+    assert not offered() and client.post("/api/jobs", json=crowd).status_code == 503
+    assert ask("circuit").status_code == 204 and not offered()  # a worker from before them
+    assert ask(*worker.BUILDS).status_code == 204 and offered()
+    assert client.post("/api/jobs", json=crowd).status_code == 201
+    assert client.post("/api/jobs", json=road).status_code == 201
+    # Put back to the old worker, the job with spectators waits, and the one behind it doesn't.
+    assert ask("circuit").json()["job"]["track_id"].startswith("mc_road")
+    assert ask("circuit").status_code == 204 and not offered()
+    assert ask(*worker.BUILDS).json()["job"]["spectators"] is True
 
 
 def ground_mesh(name, y0, y1, length=2400, step=20):
@@ -236,11 +275,11 @@ def test_the_track_stage_places_them_and_the_validator_checks_them(tmp_path, mon
     def run(j):
         return track_stage._spectators(j, work, c, sec, logic, [scene], boards, [(1100, 1110)], [], [], out_root)
 
-    crowd, stats = run(job())
+    crowd, stats = run(job(spectators=True))
     doc = json.loads((out_root / track_stage.SPECTATORS).read_text())
     assert stats["groups"] == len(crowd.meshes) == len(doc["drawn"]) >= 3
     assert stats["people"] == sum(g["people"] for g in doc["drawn"])
-    assert run(job(spectators="none")) == (None, None) and not (out_root / track_stage.SPECTATORS).exists()
+    assert run(job()) == (None, None) and not (out_root / track_stage.SPECTATORS).exists()
 
     def checked(meshes):
         rep = validate.Report()
