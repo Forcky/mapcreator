@@ -79,8 +79,10 @@ SIGN_W, SIGN_H = 0.4, 0.3  # Motorsport Australia 8.25, 3.3
 SIGN_M = 0.01
 EXTINGUISHER_R, EXTINGUISHER_H = 0.09, 0.55
 COLLIDER_BELOW_M = 0.5
-PEOPLE = ((-0.55, 0.6, -1.0), (0.55, 0.5, 1.0))  # each marshal: along the road, towards it, and which way they look
+PEOPLE = ((-0.55, 0.65, -1.0), (0.55, 0.5, 1.0))  # each marshal: along the road, towards it, and which way they look
 POSES = ("relaxed", "pockets", "folded")
+FACE_BACK_M = 60.0  # the flags turn to face a driver this far before the post
+FACE_TURN_MAX = math.radians(25)  # and no further: the pole passes through the front opening
 
 MESH_PREFIX = "MARSHAL"
 PEOPLE_PREFIX = "MARSHALS"
@@ -418,9 +420,19 @@ def _hut(sign: int, height: int, slab_m: float, mirrored: bool) -> _Hut:
     return h
 
 
-def _marshals(at, along, road, post: int, seed: int, frame: LocalFrame) -> tuple[list[Mesh], list[Mesh]]:
+def _facing(ctx: Context, r: dict) -> float:
+    """How far (radians, anticlockwise) to turn a post's flags from square across the road there, so they face the
+    drivers coming to it round a bend."""
+    d = r["d_m"] - FACE_BACK_M
+    p = ctx.at(_wrap(ctx, d))
+    turn = math.atan2(r["n"] - p["n"], r["e"] - p["e"]) - ctx.at(r["d_m"])["heading"]
+    turn = (turn + math.pi) % (2 * math.pi) - math.pi
+    return min(max(turn, -FACE_TURN_MAX), FACE_TURN_MAX)
+
+
+def _marshals(at, along, road, post: int, seed: int, frame: LocalFrame, turn: float = 0.0) -> tuple[list[Mesh], list[Mesh]]:
     """The people in a hut whose floor's middle is `at`: those who only stand there, and the meshes the flags' script
-    swaps: the one who waves the flags, at rest and waving, and the flags."""
+    swaps: the one who waves the flags, at rest and waving, and the flags, turned by `turn` (`_facing`)."""
     def person(f, x, y, look) -> Mesh:
         e, n = np.array(at[:2]) + x * along + y * road
         pos, nrm, tri = spectators._to_ac(np.concatenate(f.pos), np.concatenate(f.nrm), np.concatenate(f.tri),
@@ -440,11 +452,11 @@ def _marshals(at, along, road, post: int, seed: int, frame: LocalFrame) -> tuple
             continue
         idle.name = f"{marshal_flags.IDLE}{post}"
         f = spectators.figure(np.random.default_rng(dressed), "flag", overalls=True)
-        waver = person(f, x, y, road)
+        heading = math.atan2(road[1], road[0]) + turn
+        waver = person(f, x, y, (math.cos(heading), math.sin(heading)))
         waver.name, waver.visible = f"{marshal_flags.WAVER}{post}", False
         e, n = np.array(at[:2]) + x * along + y * road
-        swapped += [idle, waver, *marshal_flags.meshes(post, (e, n, at[2]), math.atan2(road[1], road[0]), f.scale,
-                                                       frame)]
+        swapped += [idle, waver, *marshal_flags.meshes(post, (e, n, at[2]), heading, f.scale, frame)]
     return standing, swapped
 
 
@@ -472,7 +484,8 @@ def build(records: list[dict], ctx: Context) -> Built:
         # on the right of the road.
         hut = _hut(numbers.index(r["number"]), image.height, floor - low + SINK_M, mirrored=r["side"] == "L")
         parts.append(hut.mesh(at, along, road, ctx.frame))
-        standing, swapped = _marshals(at, along, road, len(out), int(round(r["d_m"] * 10)), ctx.frame)
+        standing, swapped = _marshals(at, along, road, len(out), int(round(r["d_m"] * 10)), ctx.frame,
+                                      _facing(ctx, r))
         people += standing
         flags += swapped
         box = _Hut(image.height)

@@ -14,13 +14,15 @@ from mapcreator.pipeline.track_stage import _kn5_mesh
 LAP = 1000.0
 
 
-def post(k=0, road=(0.0, 1.0)):
-    return mp._marshals((0.0, 0.0, 0.0), np.array([1.0, 0.0]), np.array(road), k, 3 + k, LocalFrame(0, 0, 0))[1]
+def post(k=0, road=(0.0, 1.0), turn=0.0):
+    return mp._marshals((0.0, 0.0, 0.0), np.array([1.0, 0.0]), np.array(road), k, 3 + k, LocalFrame(0, 0, 0),
+                        turn)[1]
 
 
+@pytest.mark.parametrize("turn", [-mp.FACE_TURN_MAX, 0.0, mp.FACE_TURN_MAX])
 @pytest.mark.parametrize("road", [(0.0, 1.0), (0.0, -1.0)])
-def test_the_flags_wave_clear_of_the_hut_and_wait_hidden(road):
-    meshes = post(road=road)
+def test_the_flags_wave_clear_of_the_hut_and_wait_hidden(road, turn):
+    meshes = post(road=road, turn=turn)
     flags = [m for m in meshes if m.name.startswith(mf.FLAG)]
     assert len(flags) == len(mf.COLOURS) * len(mf.FRAMES)
     assert [m.name for m in meshes if m.visible] == [mf.IDLE + "0"]

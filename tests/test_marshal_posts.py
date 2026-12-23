@@ -202,6 +202,22 @@ def test_marshals_stand_inside_their_hut_looking_at_the_track():
         assert toe[0] * way > 0.01 and toe[1] > 0.01
 
 
+def test_the_flags_face_a_driver_coming_round_the_bend():
+    ctx = oval()
+    records = mp.plan(venue(), ctx)
+    built = mp.build(records, ctx)
+    for k, r in enumerate(built.records):
+        m = next(m for m in built.meshes if m.name == marshal_flags.flag_name(k, "BLUE", 2))
+        cloth = m.uvs[:, 0] < 0.75
+        e, n, _ = ctx.frame.from_ac(m.positions[cloth])
+        across = np.linalg.svd(np.column_stack([e - e.mean(), n - n.mean()]))[2][0]  # the cloth's line in plan
+        for back in (100.0, 60.0, 40.0):
+            p = ctx.at((r["d_m"] - back) % ctx.length)
+            to = np.array([r["e"] - p["e"], r["n"] - p["n"]])
+            seen = abs(across[0] * to[1] - across[1] * to[0]) / np.hypot(*to)  # 1 face on, 0 edge on
+            assert seen > 0.85
+
+
 def test_overalls_are_one_colour_that_no_flag_has():
     f = spectators.figure(np.random.default_rng(2), "folded", overalls=True)
     i, j = spectators._cells()["overalls"][0]

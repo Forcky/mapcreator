@@ -149,7 +149,7 @@ Seen in game at both tracks (23 Dec 2026): the numbers read the right way round,
 | Green | with a yellow | the post after the car |
 | Blue | in a race, a car a lap up is within 80 m behind | the post the slower car is coming to, within 200 m |
 
-Which flag goes where follows FIA Appendix H, 2.5, again read as a summary. The numbers are ours. A post shows one flag at a time, yellow before green before blue, and keeps yellow and green out for 5 s after the reason has gone. It's for show: the game's own flags, penalties and AI don't change. Every flag is in the KN5 as six frames of a wave, hidden (`Mesh.visible`), so without the patch there are marshals but no flags. The tests run the script against a stand-in for CSP. **Not yet run in game:** above all, whether CSP shows a mesh the KN5 hides.
+Which flag goes where follows FIA Appendix H, 2.5, again read as a summary. The numbers are ours. A post shows one flag at a time, yellow before green before blue, and keeps yellow and green out for 5 s after the reason has gone. It's for show: the game's own flags, penalties and AI don't change. The flags are turned by up to 25° to face a driver 60 m before the post. Every flag is in the KN5 as six frames of a wave, hidden (`Mesh.visible`), so without the patch there are marshals but no flags. The tests run the script against a stand-in for CSP. **In game** (24 Dec 2026, Baskerville): the script loads without an error, all three colours come out where they should, and none shows at rest or at a race start. The turn towards the driver was added after that. Not checked: the flags at night.
 
 `plan`'s records say where each post's place came from (`from`), whether it is `estimated`, how far it is to the next and whether it sees it.
 
