@@ -231,10 +231,10 @@ def due(s, p: Plan) -> list[tuple[float, Kind]]:
     return out
 
 
-def obstacles(meshes: Sequence[Mesh], frame: LocalFrame) -> np.ndarray:
-    """The plan places (e, n) of everything standing beside the road (`STANDING`): its meshes' vertices."""
+def obstacles(meshes: Sequence[Mesh], frame: LocalFrame, prefixes: tuple = STANDING) -> np.ndarray:
+    """The plan places (e, n) of everything standing beside the road (`prefixes`): its meshes' vertices."""
     pts = [np.asarray(m.positions, float) for m in meshes
-           if m.renderable and m.name.startswith(STANDING) and m.material not in PAINT]
+           if m.renderable and m.name.startswith(prefixes) and m.material not in PAINT]
     if not pts:
         return np.zeros((0, 2))
     e, n, _ = frame.from_ac(np.concatenate(pts))

@@ -132,6 +132,8 @@ def test_bushes_join_the_tree_list_and_change_no_tree(tmp_path):
     n = len(before["model"])
     for key in ("pos", "model", "size", "angle", "width"):
         assert np.array_equal(after[key][:n], before[key])
+    # No bush is a council street tree, and those stay marked: the track stage takes out any that hide a sign.
+    assert np.array_equal(after["street"], np.r_[before["street"], np.zeros(summary["placed"], bool)])
     assert list(after["names"]) == [*before["names"], treefx.HEATH_SHRUB, treefx.GORSE_SHRUB]
     assert summary["heath_shrub"] > 100 and summary["gorse_shrub"] > 100
     assert len(after["model"]) - n == summary["placed"] == summary["heath_shrub"] + summary["gorse_shrub"]
