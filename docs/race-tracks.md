@@ -22,14 +22,14 @@ Checked so far: Baskerville Raceway (1,979 m) and Symmons Plains Raceway (2,383 
 Red start lights that the game lights before a race and puts out at the start.
 - Baskerville's stand on a mast on the pit wall, 29 m past the start line, with an arm out over the track. That is measured from theLIST's 2024 aerial photo. Their height is an estimate.
 - Anywhere else, and in the reverse direction, they hang from a gantry 20 to 30 m past the line, at least 4.5 m up (Motorsport Australia, *Track Control and Flag Signalling* 2025, 5.1). This is a rule, so it's marked `estimated`. Its posts stand clear of all tarmac and of other items. With room on one side only it's a mast, and with no room there are none.
-- The game finds them by name: meshes `KS_START_LIGHT_0` to `KS_START_LIGHT_4`, and `data/startinglights.ini` for the colour. This comes from modders' accounts, and hasn't been tried in game yet.
+- The game finds them by name: meshes `KS_START_LIGHT_0` to `KS_START_LIGHT_4`, and `data/startinglights.ini` for the colour. This comes from modders' accounts. In game (23 Dec 2026), the lamps came on before the start and were out within a second of it, on both tracks and in Baskerville's reverse direction. In a replay they stay dark, and why isn't known. Night hasn't been checked.
 
 ### Replay cameras (`core/race/cameras.py`)
 Each layout gets `data/cameras.ini`, a set of trackside cameras for replays. All of their places are estimates.
 - One stands by each corner (corners under 90 m apart share one), with more between them so that they're no more than 260 m apart.
 - Of the places it could stand, each takes the one that sees most of its stretch past the ground and the venue's buildings. Trees aren't looked at.
 - Their stretches are fractions of the AI line, end to end from 0 to 1. The camera over the start line is written twice, first and last.
-- The file follows modders' guides, and hasn't been tried in game yet.
+- The file follows modders' guides. In game (23 Dec 2026), the game found one set for each layout and switched cameras where the file says.
 
 ### Adding an item
 

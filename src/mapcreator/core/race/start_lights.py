@@ -8,10 +8,10 @@ lane's included, and of what the items before this one built. With room on one s
 
 **How they work.** The game looks for meshes called `KS_START_LIGHT_0` to `_4` and a `data/startinglights.ini`, lights
 them one after another before a race, and puts them all out at the start. That comes from modders' accounts, not from a
-published format (overtake.gg, "How can i add working start lights to my track mod?"), and **hasn't been tried in game
-by us**. All five are always there, as every account has them. A gantry has five lamps in a row. A mast has one red
-lamp, as a real signal does: it's the third light, and the other four are out of sight inside the head. Each lamp has a
-material of its own, so that one can't light another.
+published format (overtake.gg, "How can i add working start lights to my track mod?"), and it worked in game on 23 Dec
+2026, by day. In a replay the lamps stay dark. All five are always there, as every account has them. A gantry has five
+lamps in a row. A mast has one red lamp, as a real signal does: it's the third light, and the other four are out of
+sight inside the head. Each lamp has a material of its own, so that one can't light another.
 """
 
 from __future__ import annotations

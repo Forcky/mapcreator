@@ -5,11 +5,12 @@ road to itself. Each shows the cars coming and a little of them going, then hand
 within reach (`_spots`) it takes the one that sees most of its stretch over the ground as built and past the venue's
 buildings, passing neither too close nor too far away. Trees aren't looked at.
 
-**The file.** `[HEADER]` with VERSION 3, the number of cameras and the set's name, then a `[CAMERA_n]` each from 0. IN_POINT
-and OUT_POINT are fractions of the AI line, end to end from 0 to 1. A camera on both sides of the start line is written
-twice, first and last, since a stretch that runs over the line can leave the game without a camera for a replay started
-there. The keys are those of modders' guides (site.hagn.io, "cameras.ini"; assettocorsamods.net, "How can I make Track
-cams"; overtake.gg, "Track Cameras - a tutorial"). **Not tried in game yet**, the fields of view and exposure least of all.
+**The file.** `[HEADER]` with VERSION 3, the number of cameras and the set's name, then a `[CAMERA_n]` each from 0.
+IN_POINT and OUT_POINT are fractions of the AI line, end to end from 0 to 1. A camera on both sides of the start line is
+written twice, first and last, since a stretch that runs over the line can leave the game without a camera for a replay
+started there. The keys are those of modders' guides (site.hagn.io, "cameras.ini"; assettocorsamods.net, "How can I make
+Track cams"; overtake.gg, "Track Cameras - a tutorial"). In game on 23 Dec 2026 they switched where the file says, with
+the cars in view.
 """
 
 from __future__ import annotations
