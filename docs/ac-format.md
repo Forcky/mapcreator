@@ -133,7 +133,7 @@ A job with `circuit: true` goes round a loop: its last waypoint is its first aga
 - **Refused:** a loop that meets or crosses itself, over a bridge included (`crosses_itself`); one under 300 m; and everything a road with two ends is refused for.
 - **Smoothing** wraps: the centreline's spline is periodic, and the profile and cross-section are filtered with 1 km of the lap's own road put on beyond each end and cut off after (`circuit.Wrap`). The road's texture repeats a whole number of times round the lap.
 - **The ground** is one surface inside and outside the loop. The middle of a loop more than 1.4 km across has none past 700 m from the road, as anywhere.
-- **Gates:** `AC_TIME_0_L/R` is the start/finish line, 50 m past the seam in each layout's own direction, and `AC_TIME_1` and `AC_TIME_2` split the lap into three sectors, each moved out of a side road's mouth as other gates are. There are no `AC_AB_*` gates. The grid stands behind the line, on the lap's last metres, and always has 8 spots.
+- **Gates:** `AC_TIME_0_L/R` is the start/finish line, 50 m past the seam in each layout's own direction, and `AC_TIME_1` and `AC_TIME_2` split the lap into three sectors, each moved out of a side road's mouth as other gates are. There are no `AC_AB_*` gates. The grid stands behind the line, on the lap's last metres, and always has 8 spots (a race track's is its own: `docs/race-tracks.md`).
 - **The painted line** (`core/start_line.py`) is a chequered band, two rows of 0.5 m squares, at each layout's own gate: drawn only (`STARTLINE_0`), 15 mm over the road, in that layout's KN5. A circuit has no rally stage boards and no end walls.
 - **The AI line** starts at the start/finish line and ends one spacing (5 m) short of it. It's traced over the lap with 600 m more at each end, so it runs on across the line, and its hints (bends, exits, roundabouts, gravel) are found round the line too. There's no stop at the end.
 - **Names:** "Hill Street (clockwise)" and "(anticlockwise)"; `ui_track.json` has the tag `circuit` and `run` says which way round.
@@ -170,7 +170,7 @@ A stage is signed as a real one is (the forestry tracks research's phase 3, "sta
 
 ## Spectators beside a stage (`core/spectators.py`)
 
-Small groups of made-up people beside a point-to-point track, only where the job asks for them (`"spectators": true`, a tick box on the build page, off by default) and never on a circuit. They stand where rally safety guidance would let them. No data says where anyone stands, so ATTRIBUTION.txt says they're made up. A job without them builds as before.
+Small groups of made-up people beside a point-to-point track, only where the job asks for them (`"spectators": true`, a tick box on the build page, off by default) and never on a circuit or a race track. They stand where rally safety guidance would let them. No data says where anyone stands, so ATTRIBUTION.txt says they're made up. A job without them builds as before.
 
 | Rule | Value | From |
 | --- | --- | --- |
@@ -192,7 +192,9 @@ Small groups of made-up people beside a point-to-point track, only where the job
 
 ## Surfaces (`data/surfaces.ini`)
 
-`ROAD` (friction 0.98) and `GRASS` (0.75, `grass.wav`, dirt 1, not a valid track, `_EXT_SURFACE_TYPE=GRASS`) on every track, `GRAVEL` as `[SURFACE_2]` only on a track with gravel road, `FOOTWAY` after them only on a track with kerbed town roads' footpaths, and `DIRT` last, only on a track with dirt road (so a track without it is written as before): ROAD's values but `IS_VALID_TRACK=0`, so running on a footpath counts as off the track, as grass does (the kerbs research's Q4). Not AC's own `KERB`, a race track's rumble strip with its sound and vibration. GRAVEL's:
+A race track (`docs/race-tracks.md`) adds, after all of the below and only those it has: `KERB` (ripple strips: friction 0.92, `kerb.wav`, `FF_EFFECT=1`, vibration, valid track), `SAND` (gravel traps: friction 0.70, `DAMPING=0.10`, not valid track), `RUNOFF` (sealed run-off: ROAD's values, not valid track) and `PITLANE` (ROAD's values, `IS_PITLANE=1`). All are starting values. **To tune in game.**
+
+`ROAD` (friction 0.98) and `GRASS` (0.75, `grass.wav`, dirt 1, not a valid track, `_EXT_SURFACE_TYPE=GRASS`) on every track, `GRAVEL` as `[SURFACE_2]` only on a track with gravel road, `FOOTWAY` after them only on a track with kerbed town roads' footpaths, and `DIRT` last, only on a track with dirt road (so a track without it is written as before): ROAD's values but `IS_VALID_TRACK=0`, so running on a footpath counts as off the track, as grass does (the kerbs research's Q4). Not `KERB`, a race track's ripple strip with its sound and vibration. GRAVEL's:
 
 ```ini
 [SURFACE_2]
@@ -1252,6 +1254,10 @@ Stage 2c of the flyovers work (the maintainer's Q7, 17 Nov 2026): footbridges an
 **Under the route's bridge** (a railway or path at a lower level, the route's way there tagged as a bridge): the path or railway on the built ground, as the approaches are, for 40 m either side of the route's verge (Q6), less the route's ribbon (its road, verges and skirts, and its stubs'). While the route's bridge is an embankment (stage 1 draws its open deck), the line runs in under it. It's left out where the route stands less than 2.4 m (path) or 4.0 m (railway) above the line's ground just beyond its ribbon (8-18 m beyond its verge, along the line: a DEM often bridges the ground under a narrow deck), or where the route isn't on a bridge there (a pedestrian underpass under an embankment). Visual only, and out of reach.
 
 A path's surface comes from `surface` (sealed: asphalt; concrete or pavers: concrete; unsealed: bare ground), else its class (footways and steps concrete, cycleways asphalt, other paths bare ground). The materials are stage 2b's where they overlap: `bridge_concrete` and the darker `bridge_soffit` under the deck (the roundabouts' weathered `kerb` texture, with stage 2b's KN5 values), and the guard rails' `rail` (`steel`). The textures are our own (`core/textures.py`): `ballast` is new, and the paths take `asphalt` and `ground`.
+
+### `01_route/venue.json` and `04_mesh/race.json`
+
+Only for a race track. `venue.json` (`core.race.Venue`): `raceway` (the circuit's OSM way), `name`, `ways` (with `role` and where they meet the route), `barriers`, `areas`, `buildings` and `facts`, all in the region's metres (`xy`); `unavailable` says what couldn't be read, and why. `race.json`: `start_m` along the route, the numbered `corners`, and each item's `records` and the ground it took (`zones`).
 
 ### `01_route/crossing_lines.json`
 

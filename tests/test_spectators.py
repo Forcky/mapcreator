@@ -280,6 +280,9 @@ def test_the_track_stage_places_them_and_the_validator_checks_them(tmp_path, mon
     assert stats["groups"] == len(crowd.meshes) == len(doc["drawn"]) >= 3
     assert stats["people"] == sum(g["people"] for g in doc["drawn"])
     assert run(job()) == (None, None) and not (out_root / track_stage.SPECTATORS).exists()
+    with monkeypatch.context() as m:  # an open route on a race track isn't a rally stage
+        m.setattr(track_stage.race_track, "venue", lambda work: object())
+        assert run(job(spectators=True)) == (None, None)
 
     def checked(meshes):
         rep = validate.Report()
