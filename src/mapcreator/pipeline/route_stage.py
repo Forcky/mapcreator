@@ -27,6 +27,7 @@ from mapcreator.core import rail_and_paths
 from mapcreator.core import section as section_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import signals as signals_core
+from mapcreator.core import lane_marks
 from mapcreator.core import signs as signs_core
 from mapcreator.core.centreline import cumulative
 from mapcreator.job import Job, Junctions
@@ -735,7 +736,9 @@ KEEP_TAGS = ("highway", "ref", "name", "lanes", "width", "surface", "oneway", "m
              "tracktype", "smoothness", "4wd_only", "ford", "motorcar", "motor_vehicle", "vehicle", "access",
              # Where the footpaths are on a kerbed town road, and what they're made of (`core.kerbs`).
              "sidewalk", "sidewalk:both", "sidewalk:left", "sidewalk:right", "sidewalk:surface",
-             "sidewalk:both:surface", "sidewalk:left:surface", "sidewalk:right:surface")
+             "sidewalk:both:surface", "sidewalk:left:surface", "sidewalk:right:surface",
+             # The lanes mapped one by one, for the painted arrows (`core.lane_marks`).
+             *lane_marks.TAGS)
 
 
 def _bbox(job: Job, margin_deg: float) -> tuple[float, float, float, float]:
@@ -747,7 +750,8 @@ def _bbox(job: Job, margin_deg: float) -> tuple[float, float, float, float]:
 
 def runs(route: osm_graph.Route, g: osm_graph.RoadGraph | None = None) -> list[dict]:
     """Consecutive stretches of the route on the same OSM way, with distances and kept tags. With the graph `g`, a run
-    whose tags say which side of the way something is on (`sidewalk=left`, `sidewalk:right=...`) also says whether
+    whose tags say which side of the way something is on (`sidewalk=left`, `sidewalk:right=...`), or which of its lanes
+    run which way (`turn:lanes`, `lanes:forward`), also says whether
     the route drives the way against its drawn direction (`reversed`), so the side can be turned round; and a run on
     one carriageway of a divided road says so (`divided`, `core.signs.divided_carriageway`), for its kerbs' width."""
     s = cumulative(route.xy)
@@ -772,9 +776,9 @@ def runs(route: osm_graph.Route, g: osm_graph.RoadGraph | None = None) -> list[d
 
 
 def _sided(tags: dict) -> bool:
-    """Whether a way's tags name a side of it (left or right of its drawn direction)."""
+    """Whether a way's tags name a side of it (left or right of its drawn direction), or a direction along it."""
     return (str(tags.get("sidewalk") or "") in ("left", "right")
-            or any(k.startswith(("sidewalk:left", "sidewalk:right")) for k in tags))
+            or any(k.startswith(("sidewalk:left", "sidewalk:right")) or k in lane_marks.TAGS for k in tags))
 
 
 def _way_order(g: osm_graph.RoadGraph) -> dict:
@@ -785,7 +789,8 @@ def _way_order(g: osm_graph.RoadGraph) -> dict:
 
 def _reversed(route: osm_graph.Route, order: dict, i0: int, i1: int) -> bool:
     """Whether the route's segments i0..i1-1 run against their way's drawn direction: a vote over the segments found
-    in the graph, in the way's order or the other."""
+    in the graph, in the way's order or the other. A run with none (the first or last, cut short at a waypoint) goes by
+    the graph segment its middle lies on."""
     xy = np.round(route.xy, 3)
     vote = 0
     for k in range(i0, i1):
@@ -793,6 +798,16 @@ def _reversed(route: osm_graph.Route, order: dict, i0: int, i1: int) -> bool:
         p, q = tuple(map(float, xy[k])), tuple(map(float, xy[k + 1]))
         vote += (w, *p, *q) in order
         vote -= (w, *q, *p) in order
+    if vote == 0:
+        k = (i0 + i1 - 1) // 2
+        w, p, q = int(route.seg_way[k]), route.xy[k], route.xy[k + 1]
+        segs = np.array([key[1:] for key in order if key[0] == w]).reshape(-1, 4)
+        if len(segs):
+            a, d = segs[:, :2], segs[:, 2:] - segs[:, :2]
+            m = (p + q) / 2 - a
+            t = np.clip((m * d).sum(axis=1) / np.maximum((d * d).sum(axis=1), 1e-9), 0.0, 1.0)
+            near = int(np.argmin(np.hypot(*(m - d * t[:, None]).T)))
+            vote = float(np.dot(q - p, d[near]))
     return vote < 0
 
 

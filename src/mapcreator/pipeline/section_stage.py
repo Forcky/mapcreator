@@ -19,6 +19,7 @@ from mapcreator.core import dem_age
 from mapcreator.core import forks as forks_core
 from mapcreator.core import junctions as jn
 from mapcreator.core import kerbs as kerbs_core
+from mapcreator.core import lane_marks
 from mapcreator.core import parking as parking_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import profile as pf
@@ -27,7 +28,7 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec
 from mapcreator.core import stubs as stubs_core
 from mapcreator.core.layout import layouts_for
-from mapcreator.job import Job, Kerbs
+from mapcreator.job import Job, Junctions, Kerbs
 from mapcreator.pipeline import profile_stage, route_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.regions import FINE_DEM_M, job_region
@@ -48,6 +49,8 @@ PRAM_RAMPS = "pram_ramps.json"
 # The parking restrictions along the kerbed stretches: a council's (Road Kerb Use) and OSM's parking bays
 # (`core.parking`; the format is in docs/ac-format.md).
 KERB_USE = "kerb_use.json"
+# The stretches whose lanes are mapped one by one, for the painted lane arrows (`core.lane_marks`).
+LANES = "lanes.json"
 
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
@@ -95,9 +98,18 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     e = np.clip(e, -limit, limit)
     slope_l, slope_r = sec.half_slopes(e, crown, keep=sec.crown_kept(width))
 
+    (work.stage(STAGE) / LANES).unlink(missing_ok=True)
+    marked = (lane_marks.plan(c["s"], c["run"], runs, half_l, half_r, unsealed,
+                              [jn._station(c["xy"], c["s"], np.asarray(j["xy"], float), float(j["at_m"]))
+                               for j in route_stage.junctions(work, job)])
+              if job.junctions == Junctions.CLOSED else {"stretches": [], "skipped": []})
+    if marked["stretches"] or marked["skipped"]:
+        work.write_json(STAGE, LANES, marked)
+
     np.savez_compressed(work.stage(STAGE) / "section.npz", s=c["s"], half_left=half_l, half_right=half_r,
                         slope_left=slope_l, slope_right=slope_r, superelevation=e, crown=crown, style=style,
                         unsealed=unsealed, camber_limit=limit,
+                        **({"lane_marked": lane_marks.rows(marked, c["s"])} if marked["stretches"] else {}),
                         **(kerbs_core.arrays(kerb_plan) if kerb_plan.any() else {}))
     found = route_stage.junctions(work, job)
     rings = route_stage.roundabouts(work, job)
@@ -289,6 +301,13 @@ def kerb_use(work: WorkDir) -> list[dict]:
     stage run before them, or with nothing kerbed."""
     path = work.root / STAGE / KERB_USE
     return work.read_json(STAGE, KERB_USE)["zones"] if path.exists() else []
+
+
+def lanes(work: WorkDir) -> dict:
+    """The stretches with lanes to paint (`core.lane_marks.plan`), as lanes.json has them: none for a section stage
+    run before them, or with none mapped."""
+    path = work.root / STAGE / LANES
+    return work.read_json(STAGE, LANES) if path.exists() else {"stretches": [], "skipped": []}
 
 
 def _pram_ramps(work: WorkDir, job: Job, region, c, half_l, half_r, kerbed, found: list, stub_plan: list,

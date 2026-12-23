@@ -478,6 +478,14 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Zebra stripes on a side road** are drawn only where its stub is (none on the examples yet). A zebra across a road with a centre line has the line showing between the stripes; real ones break it.
 - **Rural roads:** Brinktop Road and Grasstree Hill get nothing new. Their bboxes hold tagged give-ways, but none within 30 m of a junction on the route: Grasstree Hill's one on the route itself is within 70 m of the route's end (the end wall), the rest are at side roads' far ends.
 
+## Lane arrows (`core/lane_marks.py`)
+
+- **Not seen in the game yet.** To check: the arrows read right from the driver's seat, the paint doesn't flicker at a distance (15 mm over the road), and the road's texture shows no seam where its centre line stops.
+- **Only where `turn:lanes` is mapped.** A road with three or more lanes and no turn tags keeps its single dashed centre line, so lane lines can start and stop along a street.
+- **Only on the route.** A side road's own approach lanes aren't painted.
+- **No stop line** is painted at the end of an approach.
+- **An approach that lies wholly in another road's mouth** (one leaving at a shallow angle beside it) has neither the lines nor the road's own centre line.
+
 ## Kerbs and footpaths (town roads)
 
 Phase 1 of the kerbs and footpaths research (`docs/ac-format.md`, "Kerbs and footpaths on town roads"): from rules, OSM's `sidewalk` tags and theLIST's cadastral parcels. The councils' own kerb lines (phase 2) are in, and so are phase 3's pram ramps and Hobart's parking bays, yellow lines and parking signs ("Pram ramps" and "Parking restrictions" below).
