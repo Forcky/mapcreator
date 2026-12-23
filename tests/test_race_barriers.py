@@ -1,8 +1,5 @@
 """Guard rail, walls, tyres and debris fences on race tracks (`core.race.barriers`)."""
 
-import json
-from importlib import resources
-
 import numpy as np
 import pytest
 import shapely
@@ -10,6 +7,7 @@ import shapely
 from mapcreator.core import race
 from mapcreator.core.race import barriers
 from mapcreator.core.scene import LocalFrame
+from mapcreator.providers import venues
 
 
 def oval(straight=300.0, radius=50.0, half=5.0, ground=lambda e, n: 0.0 * e + 10.0, **more):
@@ -211,7 +209,7 @@ def test_nothing_to_build():
 
 @pytest.mark.parametrize("way", [139014945, 141008363])
 def test_the_venues_facts_are_whole(way):
-    doc = json.loads((resources.files("mapcreator.providers") / "venues" / "data" / f"w{way}.json").read_text("utf-8"))
+    doc = venues.load(way)
     for f in doc.get("barriers", []) + doc.get("barrier_kinds", []):
         assert f["kind"] in barriers.KINDS
     for f in doc.get("barriers", []) + doc.get("barrier_kinds", []) + doc.get("debris_fences", []):

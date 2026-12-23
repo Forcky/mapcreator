@@ -379,6 +379,15 @@ ROAD_PREFIXES = ("1ROAD", "1GRAVEL", "1DIRT")
 # The texture of each road material (`section.STYLES`).
 ROAD_TEXTURE = {"road": "road_marked", "road_plain": "road_plain", "gravel": "gravel_road",
                 "gravel_narrow": "gravel_road_narrow", "dirt": "dirt_road", "dirt_narrow": "dirt_road_narrow"}
+# A sealed race track's material and texture, in place of `road_plain`'s (`race_road`).
+RACE_ROAD = "road_race"
+
+
+def race_road(meshes: list[Mesh]) -> None:
+    """Give a race track's sealed road its own look, in place."""
+    for m in meshes:
+        if m.material in ("road", "road_plain"):
+            m.material = RACE_ROAD
 
 
 def share_road_normals(meshes: list[Mesh], within_deg: float = 30.0, prefixes: tuple[str, ...] = ROAD_PREFIXES) -> int:

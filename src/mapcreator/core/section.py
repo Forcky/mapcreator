@@ -86,6 +86,10 @@ UNSEALED_LANE_M = 3.0  # per tagged lane on gravel: lanes=2 makes 6.0 m
 # `narrow=yes` with no width. OSM's lanes page gives as its example "a narrow two-way road without marked lanes
 # and with an estimated width of four metres".
 NARROW_M = 4.5
+# A circuit (`highway=raceway`) with no `width`: an estimate, as neither OSM nor the circuits' owners often say. It lies
+# between Baskerville's 10 m, measured, and the 12 m the FIA asks of a new circuit. A kart track is 8 m, inside the
+# 7-8 m or more karting's rules ask for.
+RACEWAY_M, KART_TRACK_M = 10.0, 8.0
 MIN_LANES_WIDTH_M = 4.0  # a single lane, even a one-way slip, is still wider than a painted lane
 # Gravel narrower than this, as mapped, with no `lanes` tag, is one lane: a pair of wheel paths and a grass strip.
 SINGLE_LANE_BELOW_M = 5.5
@@ -161,6 +165,8 @@ def width_from_tags(tags: dict, unsealed: bool = False) -> tuple[float, str]:
         return (w, "width") if w >= MIN_WIDTH else (MIN_WIDTH, "width_clamped")
     hw = tags.get("highway", "")
     base = hw.removesuffix("_link")
+    if base == "raceway":  # its lanes, if any are tagged, aren't a road's
+        return (KART_TRACK_M if "kart" in str(tags.get("sport") or "").lower() else RACEWAY_M), "class"
     lane_w = UNSEALED_LANE_M if unsealed else LANE_WIDTH.get(base, 3.0)
     lanes = tags.get("lanes")
     if lanes and lanes.isdigit() and 1 <= int(lanes) <= 6:
@@ -245,6 +251,8 @@ def single_lane(tags: dict, width_m: float, unsealed: bool) -> bool:
     lanes = str(tags.get("lanes") or "")
     if tags.get("highway") == "track" and not lanes.isdigit():
         return True  # a track is one lane, sealed or not (the forestry tracks research's Q5)
+    if tags.get("highway") == "raceway":
+        return not unsealed  # no centre line on a sealed one; on dirt no pair of wheel paths either
     if not unsealed:
         return lanes == "1" or tags.get("lane_markings") == "no"
     if lanes.isdigit():
