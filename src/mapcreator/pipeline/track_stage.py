@@ -410,6 +410,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         _write_text(data / "lighting.ini", package.lighting_ini(), encoding="ascii")
         _write_text(data / "groove.ini", package.groove_ini(), encoding="ascii")
         _write_text(data / "crew.ini", package.crew_ini(), encoding="ascii")
+        for name, text in (extra.data if extra is not None else {}).items():
+            _write_text(data / name, text)
         # The AI at AI_GRAVEL_PACE over gravel and AI_DIRT_PACE over dirt up to the finish, slower into bends it would
         # take faster than the road allows (a crest, a steep descent, no banking: #63), then ramped down over the
         # run-off after the finish, to all but stopped where its line ends. The hints are fractions of the racing
