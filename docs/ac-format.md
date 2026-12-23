@@ -36,7 +36,7 @@ A job with `"layouts": "both"` produces:
   - At most 65,535 vertices each, because indices are u16.
   - Each vertex is 44 bytes: position, normal, uv, tangent.
   - Triangles wind counter-clockwise when seen from above, so face normals point up.
-  - lodIn and lodOut are both 0, meaning always drawn.
+  - lodIn and lodOut are both 0, meaning always drawn, but for the paddock fences' lodOut ("Paddock fences").
 - **Axes:** AC x = east, y = up, z = −north, in metres around a local origin. That's a rotation, not a mirror, so winding is preserved.
 - **Dummy matrices:** rows are the X, Y and Z axes, then the translation. Forward is +Z, up is +Y, and X = Y × Z.
 
@@ -889,6 +889,20 @@ Forestry and farm tracks pass through gates and cattle grids and ford creeks; OS
 - **A ford** (profile stage, `02_profile/fords.json`): the profile is lowered over the ford's stretch (a node's is a point) to make it the bottom of a dip 0.3 m deep: flat over the stretch, a raised cosine over 15 m either side, by only as much as the ground's own dip (measured from a straight line between the dip's ends) falls short. Its vertical curve is at most 0.0066 /m, 0.33 g at 80 km/h, under the validator's 0.5 g warning. Each record: `from_s`, `to_s` (centreline stations), `ground_dip_m`, `added_m`, `level` (the water's height: the dip's lowest point plus 0.1 m), or `left_out` (`at_an_end`: within 15 m of an end; `on_a_bridge_or_in_a_tunnel`).
 - **The water** (mesh stage): a surface facing up, on a 0.5 m grid over the ground as built. It's level, at `level`, over the road that's under it and for 1 m round that, out to where a bank comes up through it. Where no bank has stopped it by then (a creek's low ground runs on downstream), it eases down over the ground until it's 15 cm under it, by 10 m, so it never ends in a cut edge. Only water joined to the road's is drawn; a hollow nearby stays dry. Meshes `FORD_<k>`, material `ford_water` on the `water` texture, in CSP's water shader with any lake's (`Material_Water`); not physical. `ford_water` is one of `[GRASS_FX]`'s `OCCLUDING_MATERIALS`, so the verge's blades under it don't stand up through the water.
 - Meshes `GATE_<k>` on the `gate` material and its own atlas (`gate.png`: timber, galvanised steel, wire and the pit).
+
+### Paddock fences (`core.fences`)
+
+Post-and-wire fences between a country road and the paddocks beside it, built by the mesh stage. **They're an estimate:** no open dataset says where farm fences are. The land parcels give the boundary between each property and the road reserve, which is where a paddock's roadside fence nearly always stands, and the ground classes say whether there's a paddock. A boundary isn't proof of a fence.
+
+- **Where:** along the parcels' boundary facing the road (never between two paddocks), 3 to 35 m beyond the road's edge, with no other parcel between, where the parcel is at least 1 ha and at least two of three points 5, 15 and 30 m behind the boundary are pasture, dry pasture or crop. Forest, heath, moorland, native grassland, wetland and gaps in the ground map get none. A gap of up to 30 m in the farmland alone is fenced across; a piece under 30 m is dropped.
+- **Closer than 3 m** the parcels and the road as mapped disagree, and a fence would stand on the verge, so there's none. Past 35 m it isn't this road's fence. A road running through a parcel, with no reserve of its own, has none.
+- **Breaks:** 2.5 m either side of a side road, its stub, a roundabout, a slip ramp or a road crossing the route; 1 m either side of a driveway, service road or track (its gateway); at water and buildings (1 m); beside bridges, tunnels, fords and kerbed town stretches; past either end of the route; and wherever a road was built, there's no ground, or the ground along the fence is steeper than 80%.
+- **The fence:** a timber strainer (1.25 m tall) at each end and corner, with a stay at the ends, then posts at most 5 m apart, every fifth timber and the rest steel pickets (1.2 m), and four wires at 0.3, 0.57, 0.84 and 1.1 m. Wires run straight from post to post; where the ground midway is more than 0.2 m off that line there's another post.
+- **Nothing is solid.** Wire gives way to a car, and a row of thin posts makes for harsh, unreliable contacts. The wings beside the gates are passable too. Trees behind a fence keep their colliders.
+- Meshes `FENCE_POSTS_<k>_<n>` and `FENCE_WIRES_<k>_<n>`, one of each per 250 m of road, on the `fence` material and its own atlas (`fence.png`: timber, picket, wire). They're the only meshes with a KN5 `lodOut`: 500 m for posts and 250 m for wires. **It has had no visible effect in game** (free camera, CSP, Dec 2026): both were still drawn at about 900 m. The driver's view isn't checked, and nothing depends on it. Wires cast no shadow.
+- **`04_mesh/fences.json`** (version 1): `crs`; `fence_m` and `runs` planned; `left_out_m`, the metres of boundary left out and why (`behind_another_parcel`, `too_near`, `small_parcel`, `not_farmland`, `kept_clear`, `short`); `built_m`, `broken_m`, `posts`, `vertices`; and `fences`, each with its `side`, `from_s`, `to_s`, `length_m`, `posts` and `line` (its timber posts). `off` says why there are none at all: `no_ground_classes`, `no_farmland`, `no_parcels` or `parcels_unavailable` (which also logs a warning; the build goes on).
+- **An estimate, and labelled as one:** a track with fences says so in its `ATTRIBUTION.txt`.
+- OSM's `barrier=fence` isn't used: few farm fences are mapped, the OSM index doesn't hold them, and mixing two sources for one feature would put ODbL terms on the parcels' lines.
 
 ### `01_route/driveways.json`
 
