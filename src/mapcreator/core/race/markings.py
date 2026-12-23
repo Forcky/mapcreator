@@ -57,6 +57,8 @@ BIKE_RETURN_M = 0.5
 BIKE_LINE_M = 0.15
 DASH_M, GAP_M = 2.0, 1.0
 PIT_LINE_W_M = 0.1  # as FIM's Standards for Circuits have it
+LIMIT_REACH_M = 6.0  # how far past its planned ends a limit line may run to reach the edges of the lane's ground
+WALL_HALF_M = 0.2
 CLEAR_M = 0.1  # paint keeps this far inside the road's edge
 
 # A corner has brake boards by rule when it's tighter than this, with at least this much road since the last one.
@@ -160,10 +162,34 @@ def _pit_lines(given: list[dict] | None, ctx: Context) -> list[dict]:
     planned = [r for r in ctx.records.get("pit_lane", []) if r.get("item") == "line"]
     if not planned:
         return []
-    out = [{"kind": "pit_line", "line": r["kind"], "xy": r["xy"], "width_m": r["width_m"], "estimated": True}
+    ground = _pit_ground(ctx.records["pit_lane"])
+    out = [{"kind": "pit_line", "line": r["kind"], "width_m": r["width_m"], "estimated": True,
+            "xy": r["xy"] if r["kind"] == "fast_lane" else _across(r["xy"], ground)}
            for r in planned if given is None or r["kind"] != "fast_lane"]
     return out + [{"kind": "pit_line", "line": "painted", "xy": r["xy"], "width_m": r.get("width_m", PIT_LINE_W_M)}
                   | _said(r) for r in given or []]
+
+
+def _pit_ground(records: list[dict]) -> shapely.Geometry:
+    """The pit lane's own ground, less its wall."""
+    walls = [shapely.LineString(r["xy"]).buffer(WALL_HALF_M) for r in records if r.get("item") == "wall"]
+    lanes = [shapely.Polygon(r["outline"]).buffer(0) for r in records if r.get("item") == "lane" and r.get("outline")]
+    return shapely.difference(shapely.unary_union(lanes), shapely.unary_union(walls))
+
+
+def _across(xy, ground: shapely.Geometry) -> list[list[float]]:
+    """A line across the lane, carried on at both ends to the edges of the ground it's on. It's planned from the fast
+    lane's edge, and the seal can go on past that."""
+    a, b = np.asarray(xy, dtype=float)
+    length = float(np.hypot(*(b - a)))
+    way = (b - a) / length
+    ray = shapely.LineString([a - way * LIMIT_REACH_M, b + way * LIMIT_REACH_M]).intersection(ground)
+    lo, hi = 0.0, length
+    for part in shapely.get_parts(ray):
+        t = (shapely.get_coordinates(part) - a) @ way
+        if t.min() < length and t.max() > 0:
+            lo, hi = min(lo, t.min() + CLEAR_M), max(hi, t.max() - CLEAR_M)
+    return np.round([a + way * lo, a + way * hi], 3).tolist()
 
 
 def _boards_given(boards: list[dict], ctx: Context) -> list[dict]:

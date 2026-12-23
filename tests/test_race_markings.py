@@ -222,3 +222,15 @@ def test_a_venues_own_pit_lines_replace_the_rules():
     lines = of(planned(ctx, venue(pit_lines=given)), "pit_line")
     assert [r["line"] for r in lines] == ["limit_start", "limit_end", "painted"]
     assert not lines[-1]["estimated"] and lines[-1]["width_m"] == 0.12
+
+
+def test_a_limit_line_reaches_the_edges_of_the_lanes_ground():
+    ctx = oval()
+    pits(ctx)
+    lane = ctx.records["pit_lane"][0]
+    lane["outline"] = [[-100, 7.4], [0, 7.4], [0, 8.5], [100, 8.5], [100, 18], [-100, 18]]
+    ctx.records["pit_lane"].append({"item": "wall", "xy": [[20, 9.0], [100, 9.0]]})
+    start, end, fast = (r["xy"] for r in of(planned(ctx, venue()), "pit_line"))
+    assert start == [[-80, pytest.approx(7.5)], [-80, 18]]
+    assert end == [[80, pytest.approx(9.3)], [80, 18]]  # up to the wall, not past it
+    assert fast == [[-70, 14.25], [70, 14.25]]
