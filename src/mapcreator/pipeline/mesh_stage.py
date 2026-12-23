@@ -38,6 +38,7 @@ from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import parking as parking_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import signs as signs_core
+from mapcreator.core import street_lights as lights_core
 from mapcreator.core import crossing_roads, rail_and_paths
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
@@ -87,6 +88,7 @@ SIGNS = "signs.json"
 GATES = "gates.json"
 # The parking bays, yellow lines and parking signs as drawn (`core.parking`): each post, or why it isn't drawn.
 PARKING = "parking.json"
+STREET_LIGHTS = "street_lights.npz"  # where a street light may stand (`core.street_lights.Plan`), for the track stage
 # The speed limits the furniture used (`core.speed_zones`): where a government's speed zones covered the route, and
 # where they and OSM's `maxspeed` agree or disagree, with the disagreeing stretches.
 SPEED_LIMITS = "speed_limits.json"
@@ -332,7 +334,8 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     verges = tunnels_core.merged_verges(decks.verges() if decks else {}, tunnels.verges() if tunnels else {})
     rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
                            sec["slope_left"], sec["slope_right"], decks.embanked(sample) if decks else sample,
-                           skirt_cap_l=caps[0], skirt_cap_r=caps[1], closed=circuit.is_closed(c["xy"]), **verges,
+                           skirt_cap_l=caps[0], skirt_cap_r=caps[1], closed=circuit.is_closed(c["xy"]), run_out=True,
+                           **verges,
                            **(kerb.kerbs.ribbon() if kerb is not None else {}))
     main_xy = np.vstack([c["xy"], ring_pts]) if rings else c["xy"]
     main_xy = ramps_core.with_centres(main_xy, ramps)
@@ -383,6 +386,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     if decks:  # batters on fills, the ground kept under open decks, and points under them for the terrain
         ground = decks.ground(ground)
         extra = decks.footprint_points(extra, ground)
+    ground = rb.run_out(ground)  # the banks behind footpaths, past the skirt
     if crossed is not None:
         crossed["footprint"] = extra  # for the railways and paths under the route's bridges (`_rail_and_paths`)
     # A section stage from before surfaces has no styles: all sealed and marked, as it was built then.
@@ -422,6 +426,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         meshes += mesh.terrain_meshes(rb, TERRAIN_CORRIDOR_M, ground, frame, ground=gmap.materials,
                                       classes=grass.MESHES, fold_skirt=True, extra=extra,
                                       cut=grass.CUT_MATERIAL if getattr(gmap, "cuts", True) else None)
+    mesh.share_ground_normals(meshes)  # nor where the strip behind a footpath meets a bank
     meshes += water_core.meshes(water, frame)
     if decks:
         deck_meshes, decks.stats = decks.meshes(rb, frame, ground, cut=cut)
@@ -491,8 +496,8 @@ def furniture_mouths(*masks: dict[str, np.ndarray] | None) -> dict[str, np.ndarr
 
 def speed_limits(region, settings: Settings, c, runs: list[dict]):
     """The limits the furniture uses, forward and backward (`core.speed_zones`): the region's speed zones where they
-    cover the route, OSM's `maxspeed` elsewhere. Returns (forward, backward, summary, credit): the summary None where
-    the region has no speed zones (the MGA zones Victoria isn't in), the credit None unless a zone was used. Without
+    cover the route, OSM's `maxspeed` elsewhere. Returns (forward, backward, summary, credits): the summary None where
+    the region has no speed zones (the MGA zones Victoria and NSW aren't in), the credits those of the zones used. Without
     the zones (not configured, or the mirror can't be read) every limit is OSM's, with a warning where the route
     looks to be on a State road; the summary's `state` says which (`not_configured`, `unavailable` or `ok`)."""
     from mapcreator.core import speed_zones
@@ -500,7 +505,7 @@ def speed_limits(region, settings: Settings, c, runs: list[dict]):
     osm = furniture.speed_limits(c["run"], runs)
     source = getattr(region, "speed_limits", None)
     if source is None:
-        return osm, osm, None, None
+        return osm, osm, None, []
     state_road = any((r.get("tags") or {}).get("highway") in STATE_ROAD_CLASSES or (r.get("tags") or {}).get("ref")
                      for r in runs)
     try:
@@ -508,19 +513,19 @@ def speed_limits(region, settings: Settings, c, runs: list[dict]):
     except Exception as e:  # noqa: BLE001 - the signs follow OSM instead
         log.warning("State roads' speed limits unavailable (%s: %s); speed signs and curve markers from OSM's "
                     "maxspeed", type(e).__name__, e)
-        return osm, osm, {"state": "unavailable"}, None
+        return osm, osm, {"state": "unavailable"}, []
     if got is None:
         if state_road:
             log.warning("no State roads' speed limits configured (speed_limits), though the route looks to be on a "
                         "State road; speed signs and curve markers from OSM's maxspeed")
-        return osm, osm, {"state": "not_configured"}, None
+        return osm, osm, {"state": "not_configured"}, []
     zones = list(got.zones)
     projected = speed_zones.project(c["s"], c["xy"], c["heading"], zones)
     forward, backward = speed_zones.merge(osm, projected)
     summary = {"state": "ok", **speed_zones.compare(c["s"], osm, projected,
                                                     names=[z.label for z in zones])}
-    used = bool(projected.covered.any())
-    return forward, backward, summary, region.speed_limits_attribution if used else None
+    used = {zones[k].source for k in np.unique(projected.zone[projected.covered])}
+    return forward, backward, summary, [region.speed_limits_attributions[k] for k in sorted(used)]
 
 
 def _signals(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, runs,
@@ -849,7 +854,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             rail_stats["on_bridges_m"] = round(float(on_bridge.sum() * (c["s"][1] - c["s"][0])), 1)
     meshes += rails
     # The speed signs and the CAMs' limit: a State road's own speed zones where they cover, else OSM's `maxspeed`.
-    limits, limits_back, speed_summary, speed_credit = speed_limits(region, settings, c, runs)
+    limits, limits_back, speed_summary, speed_credits = speed_limits(region, settings, c, runs)
     (out / SPEED_LIMITS).unlink(missing_ok=True)
     if speed_summary is not None:
         work.write_json(STAGE, SPEED_LIMITS, speed_summary)
@@ -914,6 +919,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, PARKING, {"version": parking_core.FORMAT_VERSION, **park.stats, "drawn": park.records})
         textures[parking_core.TEXTURE] = str(out / f"{parking_core.TEXTURE}.png")
         park.atlas.image.save(textures[parking_core.TEXTURE])
+    # Where a street light's column may stand (`core.street_lights`): the track stage puts them up, last, once the trees
+    # and everything else beside the road are known.
+    (out / STREET_LIGHTS).unlink(missing_ok=True)
+    crossed_kerb = {side: kerb.x[side] > 0 for side in "LR"} if kerb is not None else None
+    light_plan = lights_core.plan(c["s"], c["run"], [r["tags"] for r in runs], sec["half_left"], sec["half_right"],
+                                  kerb.kerbs.k if kerb is not None else None, rails=masks,
+                                  blocked=furniture_mouths(post_mouths, crossed_kerb))
+    if light_plan is not None:
+        np.savez_compressed(out / STREET_LIGHTS, **light_plan.arrays())
     if not job.circuit:  # a circuit's road has no ends to wall off
         meshes += roadside.end_walls(c["s"], c["xy"], c["z"], c["heading"], dem.sample, frame)
     # Railways and paths crossing the route (`core.rail_and_paths`), on the ground and road built above.
@@ -982,6 +996,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                                  ground=stub_closures.TopSurface(meshes, frame, boxes))
         meshes += ford_water
 
+    # The far ends of the roads under the route's bridges fade into the ground (`crossing_roads.fade_meshes`).
+    fades, fade_materials = crossing_roads.fade_meshes(crossed.get("built"), frame)
+    meshes += fades
     # The bridges over the route (`core.crossing_roads`), and the roads crossing it as drawn.
     deck_meshes, deck_stats = crossing_roads.decks(crossing, frame, ground_dem.sample)
     meshes += deck_meshes
@@ -1068,6 +1085,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             # The gates' and cattle grids' (`core.gates`), and the fords' water.
             **(gated.materials if gated is not None else {}),
             **(gates_core.water_materials() if ford_water else {}),
+            **fade_materials,
         },
         textures=textures,
     )
@@ -1089,8 +1107,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     credits = list(gmap.attributions if gmap is not None else ())
     if any(r["drawn"] for r in lines_built.records):
         credits.append(OSM_LINES)  # footbridges, rail bridges and the lines under the route's bridges
-    if speed_credit is not None:
-        credits.append(speed_credit)  # the State roads' speed zones, where the signs used one
+    credits += speed_credits  # the speed zones, where the signs used one
     work.write_json(STAGE, "attributions.json", [asdict(a) for a in credits])
     if settings.preview_obj:
         scene.write_obj(out / "preview.obj")
