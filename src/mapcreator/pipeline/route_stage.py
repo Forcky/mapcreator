@@ -30,10 +30,13 @@ from mapcreator.core import signals as signals_core
 from mapcreator.core import signs as signs_core
 from mapcreator.core.centreline import cumulative
 from mapcreator.job import Job, Junctions
+from mapcreator.pipeline import race_track
 from mapcreator.pipeline.workdir import WorkDir
+from mapcreator.providers import venues
 from mapcreator.providers.osm import graph as osm_graph
 from mapcreator.providers.osm import index as osm_index
 from mapcreator.providers.osm import roads as osm_roads
+from mapcreator.providers.osm.overpass import RACEWAY
 from mapcreator.regions import job_region
 
 log = logging.getLogger(__name__)
@@ -441,7 +444,7 @@ def find_route(data: dict, tracks: dict, routable: bool, to_xy, waypoints_xy: np
         raise
     route = trim_ends(route)
     used = {route.ways[int(w)]["id"] for w in route.seg_way
-            if route.ways[int(w)]["tags"].get("highway") in ("track", "service")}
+            if route.ways[int(w)]["tags"].get("highway") in ("track", "service", RACEWAY)}
     data = with_ways(data, tracks, used) if used else data
     g = osm_graph.build(data, to_xy)
     return route.on(g), g, data
@@ -538,7 +541,7 @@ def find_guided_route(data: dict, tracks: dict, routable: bool, to_xy, points_xy
         ends = points_xy if legs is guide else points_xy[[0, -1]]
         try:
             found = find_route(data, tracks, routable, to_xy, ends, guide=legs)
-            found, why = _judged(found, points_xy, max_length_km, circuit)
+            found, why = _judged(found, points_xy, max_length_km, circuit, to_xy)
         except osm_graph.RouteError as e:
             why = e
         path = _guide_path(points_xy, guide)
@@ -556,20 +559,29 @@ def find_guided_route(data: dict, tracks: dict, routable: bool, to_xy, points_xy
         legs = [soft[keep]]
     if guide:
         log.info("route: routing through the points alone")
-    found, why = _judged(find_route(data, tracks, routable, to_xy, points_xy), points_xy, max_length_km, circuit)
+    found, why = _judged(find_route(data, tracks, routable, to_xy, points_xy), points_xy, max_length_km, circuit,
+                         to_xy)
     if why is not None:
         raise why
     return found
 
 
 def _judged(found: tuple[osm_graph.Route, osm_graph.RoadGraph, dict], points_xy: np.ndarray, max_length_km: float,
-            circuit: bool) -> tuple[tuple[osm_graph.Route, osm_graph.RoadGraph, dict], osm_graph.RouteError | None]:
+            circuit: bool, to_xy=None,
+            ) -> tuple[tuple[osm_graph.Route, osm_graph.RoadGraph, dict], osm_graph.RouteError | None]:
     """What `find_route` found and why the build refuses it, if it does (`refusal`). A circuit's route comes back
-    started at its seam, or with a reason of its own where it has nowhere for one."""
+    started at its seam, or with a reason of its own where it has nowhere for one. A race track whose start line is
+    known (`race_track.start_line_at`) starts where that puts it, whatever is beside it."""
     route, g, data = found
     if not circuit:
         return found, refusal(route, points_xy, max_length_km)
-    route, has_seam = at_seam(route, g)
+    line_at = race_track.start_line_at(route, to_xy) if circuit_core.is_closed(route.xy, 0.01) else None
+    if line_at is not None:
+        length = float(cumulative(route.xy)[-1])
+        xy, seg_way = circuit_core.roll(route.xy, route.seg_way, race_track.seam_for(line_at, length))
+        route, has_seam = osm_graph.Route(xy=xy, seg_way=seg_way, ways=route.ways, retraced_m=route.retraced_m), True
+    else:
+        route, has_seam = at_seam(route, g)
     why = refusal(route, points_xy, max_length_km, closed=True)
     if why is None and not has_seam:
         why = osm_graph.RouteError(NO_SEAM_MESSAGE, kind="no_start_straight", point=0)
@@ -856,6 +868,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     sharp = sharp_turns(route.xy)
     lon, lat = region.to_lonlat().transform(route.xy[:, 0], route.xy[:, 1])
     route_runs = runs(route, g)
+    raceway = race_track.circuit_way(route)
+    facts = venues.load(raceway) if raceway is not None else {}
+    route_runs = race_track.tagged(route_runs, facts)
     geojson = {
         "type": "FeatureCollection",
         "features": [{
@@ -891,13 +906,22 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     records, records_state = _bridge_records(route, region, settings)
     summary |= _write_crossings(g, route, region, work, records)
     summary |= _write_crossing_lines(data, g, route, region, settings, work, records)
+    (work.stage(STAGE) / race_track.VENUE).unlink(missing_ok=True)
+    if raceway is not None:
+        # A race track (`core.race`): its footbridges, pit lane, other layouts and access roads are its own items', so
+        # none of what a public road has where another meets it is found.
+        summary |= race_track.write_venue(raceway, tracks, route, region, settings, work, _take_paths_over(work))
+        _credit(work, venues.attributions(facts))
     if records_state is not None:
         summary |= _write_bridge_records(records, records_state, route, route_runs, region, work)
     # The tagged nodes on the roads and tracks: the gates, cattle grids and fords on the route (`core.gates`), and with
     # the junctions the signals, signs and crossings.
-    road_nodes = _road_nodes(data, region, settings, _bbox(job, 0.02))
-    summary |= _write_gates(road_nodes, route, region, work)
-    if job.junctions == Junctions.CLOSED:
+    if raceway is None:
+        road_nodes = _road_nodes(data, region, settings, _bbox(job, 0.02))
+        summary |= _write_gates(road_nodes, route, region, work)
+    else:
+        (work.stage(STAGE) / gates_core.FILE).unlink(missing_ok=True)
+    if job.junctions == Junctions.CLOSED and raceway is None:
         found = junctions_core.find(g, route.xy, to_lonlat=region.to_lonlat())
         work.write_json(STAGE, JUNCTIONS, {"version": found.pop("version"), "crs": f"EPSG:{region.epsg}", **found})
         summary |= {"junctions": len(found["junctions"]), "roundabouts": len(found["roundabouts"])}
@@ -917,6 +941,23 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         (work.stage(STAGE) / SIGNS).unlink(missing_ok=True)
         (work.stage(STAGE) / PEDESTRIAN_CROSSINGS).unlink(missing_ok=True)
     return summary
+
+
+def _take_paths_over(work: WorkDir) -> list[dict]:
+    """The paths over the route, taken out of crossing_lines.json: a race track's footbridges (`core.race`)."""
+    doc = work.read_json(STAGE, CROSSING_LINES)
+    over = [c for c in doc["crossings"] if c["relation"] == "over" and c["tags"].get("highway")]
+    if over:
+        ids = {id(c) for c in over}
+        work.write_json(STAGE, CROSSING_LINES, {**doc, "crossings": [c for c in doc["crossings"] if id(c) not in ids]})
+    return over
+
+
+def _credit(work: WorkDir, credits: list) -> None:
+    """Add sources to this stage's attributions."""
+    if credits:
+        have = work.read_json(STAGE, ATTRIBUTIONS) if (work.stage(STAGE) / ATTRIBUTIONS).exists() else []
+        work.write_json(STAGE, ATTRIBUTIONS, have + [asdict(a) for a in credits])
 
 
 def _road_nodes(data: dict, region, settings: Settings,

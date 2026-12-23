@@ -78,6 +78,21 @@ def test_a_post_stands_behind_the_first_barrier():
     assert posts and all(ring.distance(shapely.Point(p["e"], p["n"])) > 9.0 + mp.HUT_M / 2 for p in posts)
 
 
+def test_an_estimated_post_keeps_off_osms_ways_and_behind_its_walls():
+    ctx = oval()
+    ring = shapely.LineString(ctx.xy)
+    lane = np.asarray(ring.parallel_offset(14.0, "left").coords).tolist()
+    wall = np.asarray(ring.parallel_offset(7.0, "left").coords).tolist()
+    ways = [{"id": 1, "role": "circuit", "tags": {}, "xy": ctx.xy.tolist()},
+            {"id": 2, "role": "pit_lane", "tags": {}, "xy": lane}]
+    posts = mp.plan(venue(ways=ways, barriers=[{"id": 3, "tags": {"barrier": "wall"}, "xy": wall}]), ctx)
+    assert posts
+    for p in posts:
+        hut = mp._footprint(ctx, p["e"], p["n"], p["d_m"])
+        assert hut.distance(shapely.LineString(lane)) > mp.WAY_HALF_M
+        assert ring.distance(hut) > 7.0  # past the wall on the inside, or outside where there's none
+
+
 def test_a_real_place_is_kept_and_only_moved_off_the_tarmac():
     facts = {"marshal_posts": [{"number": "2", "xy": [100.0, -36.0], "source": "photo"},
                                {"number": "1", "xy": [20.0, -45.5], "source": "photo"},
@@ -103,8 +118,8 @@ def test_osm_marshal_buildings_are_used_with_their_numbers():
         return {"id": 7, "tags": {"building": "shed", "name": name},
                 "xy": [[e, n], [e + 2, n], [e + 2, n + 2], [e, n + 2], [e, n]]}
 
-    areas = [shed(0, -40, "Marshal Point 5.2"), shed(50, 38, "Flag Point"), shed(100, 0, "Clubhouse")]
-    posts = mp.plan(venue(areas=areas), oval())
+    buildings = [shed(0, -40, "Marshal Point 5.2"), shed(50, 38, "Flag Point"), shed(100, 0, "Clubhouse")]
+    posts = mp.plan(venue(buildings=buildings), oval())
     assert [p["from"] for p in posts] == ["osm", "osm"] and posts[0]["number"] == "5.2"
     assert posts[1]["number"].startswith("1.")  # unnumbered: by its place between turns
 

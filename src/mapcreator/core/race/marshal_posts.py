@@ -53,6 +53,8 @@ STEP_M = 0.5
 SHIFTS_M = (0.0, -10.0, 10.0, -20.0, 20.0, -30.0, 30.0)  # along the road, looking for a clear place
 ROAD_CLEAR_M = 1.0  # between a hut and any tarmac
 OTHER_CLEAR_M = 0.3  # and anything else built
+WAY_HALF_M = 6.0  # a pit lane or service road OSM maps as a line: half its width, about
+BARRIER_HALF_M = 0.3
 MOVE_MAX_M = 4.0  # a real post is moved off the tarmac by at most this
 EYE_M = 1.7  # a standing marshal's
 OPAQUE = ("pit_buildings",)  # items a marshal can't see through; the ground is checked too
@@ -109,13 +111,39 @@ def _past_start(ctx: Context, d: float) -> float:
     return (d - ctx.start_m) % ctx.length if is_closed(ctx.xy) else d - ctx.start_m
 
 
-def _on_side(ctx: Context, d: float, side: str, taken: shapely.Geometry) -> _Spot | None:
+def _shapes(items: list[dict], half_m: float) -> list[shapely.Geometry]:
+    """OSM's ways as ground: a closed area or building as it is, anything else `half_m` either side of its line."""
+    out = []
+    for w in items:
+        xy = np.asarray(w["xy"], float).reshape(-1, 2)
+        closed = len(xy) > 3 and np.allclose(xy[0], xy[-1])
+        solid = closed and ("building" in w.get("tags", {}) or w.get("tags", {}).get("area") == "yes")
+        if solid:
+            out.append(shapely.make_valid(shapely.Polygon(xy)))
+        elif len(xy) > 1:
+            out.append(shapely.LineString(xy).buffer(half_m))
+    return out
+
+
+def _barriers(venue: Venue, ctx: Context) -> shapely.Geometry:
+    """The barriers as built, or OSM's where none are."""
+    built = ctx.zones.get("barriers")
+    return built if built is not None else shapely.union_all(_shapes(venue.barriers, BARRIER_HALF_M))
+
+
+def _taken(venue: Venue, ctx: Context, barriers: shapely.Geometry) -> shapely.Geometry:
+    """What an estimated post keeps off: everything built so far, and the ways and buildings OSM has, built or not."""
+    ways = [w for w in venue.ways if w["role"] != "circuit"]
+    return shapely.union_all([*(g for g in ctx.zones.values() if g is not None), barriers,
+                              *_shapes(ways, WAY_HALF_M), *_shapes(venue.buildings, 0.0)])
+
+
+def _on_side(ctx: Context, d: float, side: str, taken: shapely.Geometry, barriers: shapely.Geometry) -> _Spot | None:
     """The nearest clear place to the road on one side at `d`, behind the first barrier there."""
     p, sign = ctx.at(d), 1.0 if side == "L" else -1.0
     half = p["half_left"] if side == "L" else p["half_right"]
     first = BESIDE_M
-    barriers = ctx.zones.get("barriers")
-    if barriers is not None:
+    if not barriers.is_empty:
         ray = shapely.LineString([ctx.beside(d, sign * half), ctx.beside(d, sign * (half + BESIDE_MAX_M))])
         met = shapely.intersection(ray, barriers)
         if not met.is_empty:
@@ -131,11 +159,11 @@ def _on_side(ctx: Context, d: float, side: str, taken: shapely.Geometry) -> _Spo
     return None
 
 
-def _spot(ctx: Context, d: float, side: str, taken: shapely.Geometry) -> _Spot | None:
+def _spot(ctx: Context, d: float, side: str, taken: shapely.Geometry, barriers: shapely.Geometry) -> _Spot | None:
     """A clear place near `d`, on `side` if there is one within reach and else on the other."""
     for s in (side, "R" if side == "L" else "L"):
         for shift in SHIFTS_M:
-            found = _on_side(ctx, _wrap(ctx, d + shift), s, taken)
+            found = _on_side(ctx, _wrap(ctx, d + shift), s, taken, barriers)
             if found is not None:
                 return found
     return None
@@ -189,12 +217,12 @@ def number(ctx: Context, d: float) -> str:
     return f"{i}.{min(max(tenths, 0), 9)}"
 
 
-def _by_rule(ctx: Context, taken: shapely.Geometry) -> list[_Spot]:
+def _by_rule(ctx: Context, taken: shapely.Geometry, barriers: shapely.Geometry) -> list[_Spot]:
     closed = is_closed(ctx.xy)
     spots: list[_Spot] = []
 
     def add(d: float, side: str) -> _Spot | None:
-        spot = _spot(ctx, _wrap(ctx, d), side, taken)
+        spot = _spot(ctx, _wrap(ctx, d), side, taken, barriers)
         if spot is not None:
             spots.append(spot)
             spots.sort(key=lambda s: _past_start(ctx, s.d_m))
@@ -225,15 +253,16 @@ def _by_rule(ctx: Context, taken: shapely.Geometry) -> list[_Spot]:
 
 
 def plan(venue: Venue, ctx: Context) -> list[dict]:
-    taken = shapely.union_all([g for g in ctx.zones.values() if g is not None])
+    barriers = _barriers(venue, ctx)
+    taken = _taken(venue, ctx, barriers)
     found: list[tuple[_Spot, dict]] = []
     facts = venue.facts.get("marshal_posts") or []
-    named = [(a, m) for a in venue.areas if (m := OSM_NAME.search(a.get("tags", {}).get("name", "")))]
+    named = [(a, m) for a in venue.buildings if (m := OSM_NAME.search(a.get("tags", {}).get("name", "")))]
     for f in facts:
         e, n = f["xy"]
         if f.get("on_road"):
             d = ctx.station(e, n)[0]
-            spot = _spot(ctx, _wrap(ctx, d - ENTRY_M), _inside(ctx, d), taken)
+            spot = _spot(ctx, _wrap(ctx, d - ENTRY_M), _inside(ctx, d), taken, barriers)
         else:
             spot = _real(ctx, e, n)
         if spot is not None:
@@ -247,7 +276,8 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
                 found.append((spot, {"number": m.group(1).strip() or number(ctx, spot.d_m), "from": "osm",
                                      "osm": area["id"], "estimated": False}))
     if not facts and not named:
-        found = [(s, {"number": number(ctx, s.d_m), "from": "rule", "estimated": True}) for s in _by_rule(ctx, taken)]
+        found = [(s, {"number": number(ctx, s.d_m), "from": "rule", "estimated": True})
+                 for s in _by_rule(ctx, taken, barriers)]
     found.sort(key=lambda x: _past_start(ctx, x[0].d_m))
     closed = is_closed(ctx.xy)
     out = []
