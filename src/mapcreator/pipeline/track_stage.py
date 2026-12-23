@@ -234,7 +234,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     ext = track_dir / "extension"
     ext.mkdir()
     tree_list = _write_tree_fx(work, ext, without=[(d["x"], d["z"]) for d in dropped if d["what"] == "tree"],
-                               frame=scene.frame)
+                               scene=scene)
 
     width = sec["half_left"] + sec["half_right"]
     unsealed = _unsealed(sec)
@@ -679,10 +679,11 @@ def _write_grass_atlas(work: WorkDir, ext, look: grass.Look = grass.TASMANIA) ->
     return round(out.stat().st_size / 1e6, 2)
 
 
-def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (), frame=None) -> tuple[str, int] | None:
+def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (),
+                   scene: Scene | None = None) -> tuple[str, int] | None:
     """Copy the 3D tree models into extension/trees and write their list. Returns (list path, trees). `without`: AC x/z
     of trunks whose colliders were dropped off the road (`_drop_colliders_on_road`): their trees go too. With the
-    track's `frame`, so do the bushes that touch a paddock fence (`_on_fences`)."""
+    mesh stage's `scene`, the bushes are stood on its ground (`_stand_bushes`)."""
     fx = work.root / scenery_stage.STAGE / "treefx"
     placement = fx / "placement.npz"
     if not placement.exists():
@@ -695,10 +696,8 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (), 
         keep = gap > DROPPED_TREE_M
         for key in ("pos", "model", "angle", "size", "width"):
             p[key] = p[key][keep]
-    if frame is not None and (touching := _on_fences(work, p, frame)).any():
-        log.info("bushes: %d left out, against a paddock fence", int(touching.sum()))
-        for key in ("pos", "model", "angle", "size", "width"):
-            p[key] = p[key][~touching]
+    if scene is not None:
+        p = _stand_bushes(work, p, scene)
     if not len(p["model"]):
         return None
     names = [str(n) for n in p["names"]]
@@ -710,23 +709,33 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (), 
     return "trees/trees.txt", int(len(p["model"]))
 
 
-def _on_fences(work: WorkDir, p: dict, frame) -> np.ndarray:
-    """Which plants of a Tree FX list are bushes (`core.shrubs`) whose spread reaches a paddock fence as built. Done here
-    because the scenery stage, which places them, runs beside the mesh stage, which builds the fences."""
-    out = np.zeros(len(p["model"]), bool)
+def _stand_bushes(work: WorkDir, p: dict, scene: Scene) -> dict:
+    """A Tree FX list with its bushes (`core.shrubs`) stood on the ground as built, and without those whose spread
+    reaches a paddock fence. Done here because the scenery stage, which places them, runs beside the mesh stage, which
+    builds the ground and the fences. Every tree stays as it is."""
+    names = [str(n) for n in p["names"]]
+    size = {k: treefx.shrub_model(n).box for k, n in enumerate(names) if n in treefx.SHRUBS}
+    mine = np.flatnonzero(np.isin(p["model"], list(size)))
+    if not len(mine):
+        return p
+    height, spread = np.array([size[int(k)] for k in p["model"][mine]]).T * p["size"][mine]
+    spread = spread * p["width"][mine]
+    pos = np.array(p["pos"], float)
+    e, n, _ = scene.frame.from_ac(pos[mine])
+    ground = mesh_stage._TopNear(scene.meshes, scene.frame, stub_closures.GROUND_PREFIXES)
+    z, stays = shrubs.settle(np.column_stack([e, n]), height, spread, ground)
+    steep = int((~stays).sum())
     path = work.root / mesh_stage.STAGE / mesh_stage.FENCES
     fences = json.loads(path.read_text(encoding="utf-8"))["fences"] if path.exists() else []
-    if not fences:
-        return out
-    lines = shapely.MultiLineString([f["line"] for f in fences])
-    for k, name in enumerate(p["names"]):
-        if str(name) not in treefx.SHRUBS:
-            continue
-        mine = np.flatnonzero(p["model"] == k)
-        e, n, _ = frame.from_ac(p["pos"][mine])
-        spread = p["size"][mine] * p["width"][mine] * treefx.shrub_model(str(name)).box[1]
-        out[mine] = shapely.distance(shapely.points(e, n), lines) <= spread
-    return out
+    if fences:
+        lines = shapely.MultiLineString([f["line"] for f in fences])
+        stays &= shapely.distance(shapely.points(e, n), lines) > spread
+    log.info("bushes: %d stand; %d left out on ground too steep, %d against a paddock fence", int(stays.sum()), steep,
+             len(mine) - steep - int(stays.sum()))
+    pos[mine[stays], 1] = z[stays] - scene.frame.h0
+    keep = np.ones(len(pos), bool)
+    keep[mine[~stays]] = False
+    return p | {"pos": pos[keep]} | {key: p[key][keep] for key in ("model", "angle", "size", "width")}
 
 
 DROPPED_TREE_M = 0.5  # a tree this near a trunk collider dropped off the road is that trunk's tree

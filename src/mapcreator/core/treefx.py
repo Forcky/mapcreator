@@ -664,8 +664,10 @@ SHADING = {"SPECULAR": "0.2", "SUBSCATTERING": "0.3", "REFLECTIVITY": "0.2", "BR
 # on the Huon, 1.76% to 3.13% on Lady Wakehurst (mapcreator#62, the gaming PC's test).
 MODEL_SHADING = {"tea_tree": {"BRIGHTNESS": "0.4"}, "euc_wet": {"BRIGHTNESS": "0.4"},
                  # Low and near the road, as tea-tree.
-                 TREE_FERN: {"BRIGHTNESS": "0.4"}, HEATH_SHRUB: {"BRIGHTNESS": "0.4"},
-                 GORSE_SHRUB: {"BRIGHTNESS": "0.4"}}
+                 TREE_FERN: {"BRIGHTNESS": "0.4"},
+                 # Low too, but at 0.4 heath was near black by day in shade, and in headlights both were lost in the
+                 # dark (the gaming PC's test, Dec 2026).
+                 HEATH_SHRUB: {"BRIGHTNESS": "0.6"}, GORSE_SHRUB: {"BRIGHTNESS": "0.5"}}
 # Where these models' last LOD ends: ten heights would be so close that the change to billboards shows.
 MODEL_REACH_M = {TREE_FERN: FERN_REACH_M, HEATH_SHRUB: SHRUB_REACH_M, GORSE_SHRUB: SHRUB_REACH_M}
 

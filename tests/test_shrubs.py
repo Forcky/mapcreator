@@ -12,7 +12,7 @@ import shapely
 
 from mapcreator.core import grass, shrubs, species, sprites, treefx
 from mapcreator.core import scenery
-from mapcreator.core.scene import LocalFrame
+from mapcreator.core.scene import LocalFrame, Mesh, Scene
 from mapcreator.pipeline import mesh_stage, scenery_stage, track_stage
 from mapcreator.pipeline.runner import run_stages
 from mapcreator.pipeline.workdir import WorkDir
@@ -178,6 +178,33 @@ def test_none_stands_in_a_fords_water(tmp_path):
     assert by_the_ford(dry) > 0 and by_the_ford(wet) == 0
 
 
+def _ground(height):
+    """A mesh stage's scene of bare ground, its height a function of the distance across the road (y)."""
+    x, y = np.meshgrid([-50.0, 2050.0], np.arange(-62.0, 63.0, 2.0), indexing="ij")
+    pos = np.column_stack([x.ravel(), height(y.ravel()), -y.ravel()])
+    n = y.shape[1]
+    i = np.arange(n - 1)
+    tri = np.vstack([np.column_stack([i, i + n, i + 1]), np.column_stack([i + 1, i + n, i + n + 1])])
+    mesh = Mesh("1GRASS_T000", "grass", pos, np.tile([0.0, 1.0, 0.0], (len(pos), 1)), np.zeros((len(pos), 2)), tri)
+    return Scene(LocalFrame(0.0, 0.0, 0.0), [mesh])
+
+
+def test_bushes_stand_on_the_ground_as_built_and_no_tree_moves(tmp_path):
+    p = _stage(tmp_path, codes=(("SCH", ""),))[1]
+    box = np.array(treefx.shrub_model(treefx.HEATH_SHRUB).box)
+    # The scenery stage had it flat. As built it's a 30% bank on one side, and a cutting's near-sheer face on the other.
+    slope = np.r_[0.3, 3.0]
+    q = track_stage._stand_bushes(WorkDir(tmp_path), p, _ground(lambda y: np.where(y > 0, slope[0] * y, -slope[1] * y)))
+    assert np.array_equal(q["pos"][:2], p["pos"][:2]) and (q["model"][:2] == p["model"][:2]).all()
+    y, h, spread = -q["pos"][2:, 2], q["pos"][2:, 1], (q["size"] * q["width"])[2:] * box[1]
+    assert (y > 0).all()  # none on the face; all on the bank but a few of the lowest, which it would half bury
+    assert 0.97 < len(y) / (-p["pos"][2:, 2] > 0).sum() <= 1
+    under = slope[0] * y - h
+    assert np.allclose(under, slope[0] * shrubs.FOOT * spread, atol=1e-3)  # sunk to its downhill foot
+    # No ground at all: none stands.
+    assert len(track_stage._stand_bushes(WorkDir(tmp_path), p, Scene(LocalFrame(0.0, 0.0, 0.0)))["model"]) == 2
+
+
 def test_none_touches_a_paddock_fence_though_the_fences_are_built_last(tmp_path):
     """The mesh stage builds them beside the scenery stage, and can finish after it."""
     work, line, listed = WorkDir(tmp_path), [[400.0, 12.0], [420.0, 12.0], [800.0, 14.0]], {}
@@ -196,7 +223,7 @@ def test_none_touches_a_paddock_fence_though_the_fences_are_built_last(tmp_path)
     def track(*_):
         ext = tmp_path / "ext"
         ext.mkdir()
-        listed["written"] = track_stage._write_tree_fx(work, ext, frame=LocalFrame(0.0, 0.0, 0.0))[1]
+        listed["written"] = track_stage._write_tree_fx(work, ext, scene=_ground(lambda x: 0.0 * x))[1]
         return {}
 
     run_stages({"mesh": mesh, "scenery": bushes, "track": track}, ["mesh", "scenery", "track"], None, None, work)
@@ -205,7 +232,6 @@ def test_none_touches_a_paddock_fence_though_the_fences_are_built_last(tmp_path)
     spread = p["size"] * p["width"] * treefx.shrub_model(treefx.HEATH_SHRUB).box[1]
     touching = (np.arange(len(gap)) >= 2) & (gap <= spread)  # the first two are trees
     assert touching.sum() > 10 and listed["written"] == len(gap) - touching.sum()
-    assert np.array_equal(track_stage._on_fences(work, p, LocalFrame(0.0, 0.0, 0.0)), touching)
 
 
 def test_the_mainland_reads_its_ground_classes_and_a_failure_costs_nothing(tmp_path):
