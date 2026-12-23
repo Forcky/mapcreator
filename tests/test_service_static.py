@@ -214,3 +214,13 @@ def test_pages_have_a_title_description_and_icon_for_search_results():
         desc = re.search(r'<meta name="description" content="([^"]+)">', html).group(1)
         assert "Assetto Corsa" in title and 50 <= len(desc) <= 160, page.name
         assert 'href="favicon.svg"' in html and (STATIC / "favicon.svg").is_file()
+
+
+def test_a_race_track_is_built_the_other_way_round_only_when_asked_for():
+    """The page's own default is both directions; a preview with a race track ticks the raced one alone, unless the
+    person has picked for themselves."""
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    start = script.index("function setRaceTrack(")
+    body = script[start:script.index("\n  }\n", start)]
+    assert "!state.layoutsPicked" in body and 'raceTrack ? "forward" : "both"' in body
+    assert "setRaceTrack(preview.race_track || null)" in script and "state.layoutsPicked = true" in script
