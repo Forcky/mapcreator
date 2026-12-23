@@ -32,6 +32,15 @@ FACTS = {
                             [147.2954001, -42.7456395], [147.2954609, -42.7455756]], **PHOTO},
     "pit_lane_outer_edge": {"lonlat": [[147.2945890, -42.7463621], [147.2947207, -42.7462191], [147.2948726, -42.7460536],
                             [147.2950347, -42.7458731], [147.2951765, -42.7457302], [147.2952981, -42.7456023]], **PHOTO},
+    # The pit lane's painted lines: its edge on the garages' side, then the pair that part the fast lane from the working
+    # lane, about 0.9 m apart, each broken where the seal has been patched. The two white lines nearer the track have
+    # posts and are rails, not paint.
+    "pit_lines": [{"lonlat": xy, "width_m": 0.1, **PHOTO} for xy in (
+        [[147.2945903, -42.7463641], [147.2947807, -42.7461604], [147.295006, -42.7459199], [147.295299, -42.7456066]],
+        [[147.2947152, -42.7463012], [147.2948536, -42.746153], [147.2949468, -42.7460529], [147.2950547, -42.7459384]],
+        [[147.2950771, -42.7459137], [147.2952227, -42.7457561], [147.2953453, -42.7456245]],
+        [[147.2947243, -42.7463057], [147.2948617, -42.746157], [147.294956, -42.7460574], [147.29507, -42.7459361]],
+        [[147.2950917, -42.7459122], [147.2952318, -42.7457606], [147.295375, -42.7456072]])],
     # The control tower by the start line, which OSM maps as a plain building. How many storeys it has isn't known.
     "pit_buildings": [{"way": 1030896548, "kind": "tower", **PHOTO}],
 }
