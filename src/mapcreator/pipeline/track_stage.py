@@ -9,6 +9,7 @@ import logging
 import shutil
 import zipfile
 from collections import Counter
+from collections.abc import Sequence
 
 import numpy as np
 import shapely
@@ -25,9 +26,9 @@ from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import ferns, race, tunnels
 from mapcreator.core.mesh import RACE_ROAD
-from mapcreator.core import (ai_line, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5, package,
-                             pit_boxes, shrubs, signals, stage_boards, start_line, street_lights, street_trees,
-                             stub_closures, stubs, textures, treefx, validate)
+from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5,
+                             lane_marks, package, pit_boxes, shrubs, signals, stage_boards, start_line,
+                             street_lights, street_trees, stub_closures, stubs, textures, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
                                     RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
                                     logic_dummies, spawn_xy)
@@ -490,6 +491,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                         source_url=settings.source_url)
     _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), osm_note=osm_note,
                        side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note,
+                       notes=[m.ATTRIBUTION_NOTE for m in (lane_marks, bus_stops) if m.MATERIAL in mat_index],
                        fences=_fenced(work), street_lights=lamp_scene is not None, fern_note=_fern_note(work),
                        shrub_note=_shrub_note(work))
     water_file = work.root / mesh_stage.STAGE / "water.json"
@@ -522,7 +524,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         water_materials=[n for n in ("water", gates_core.WATER_MATERIAL) if n in mat_index],
         water_type=water_type or "LAKE",
         # No grass through a ford's water, nor through a crossing road's fading end, which lies on the terrain.
-        grass_free=[n for n in mat_index if n == gates_core.WATER_MATERIAL or n.endswith(crossing_roads.FADE_SUFFIX)],
+        grass_free=[n for n in mat_index if n in (gates_core.WATER_MATERIAL, bus_stops.MATERIAL)
+                    or n.endswith(crossing_roads.FADE_SUFFIX)],
         tree_list=tree_list[0] if tree_list else None,
         tree_surfaces=[*ground, "grass"] if "grass" in mat_index else ground,
         retro_materials=retro_materials(mat_scenes, mats),
@@ -875,13 +878,14 @@ def _shrub_note(work: WorkDir) -> tuple:
 def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bool = False,
                        osm_note: str = "", side_roads: bool = False, rings: bool = False,
                        access_note: bool = False, fences: bool = False, street_lights: bool = False,
-                       fern_note: tuple = (), shrub_note: tuple = ()) -> None:
+                       fern_note: tuple = (), shrub_note: tuple = (), notes: Sequence[str] = ()) -> None:
     """`osm_note` says how the OpenStreetMap data was selected (`osm_roads.selection_note`, ODbL 4.6). `side_roads`:
     the track has side roads' stubs, whose centrelines centreline.geojson holds too; `rings`: and roundabouts' rings
     (`core.roundabouts`). `access_note`: its route uses a track or a forestry, permit or farm road, so it says the real
     roads may be closed (`route_stage.ACCESS_LINE`). `fences`: it has paddock fences (`core.fences`), so it says they're
     an estimate. `street_lights`: it has street lights, whose places are a rule's (`core.street_lights`), not data.
-    `fern_note` and `shrub_note`: the lines that say its tree ferns and its bushes are modelled."""
+    `fern_note` and `shrub_note`: the lines that say its tree ferns and its bushes are modelled.
+    `notes`: a line for each thing on the track whose place is partly an estimate."""
     held = ("." if not (side_roads or rings) else ", and those of the side roads' first metres." if not rings
             else ", and those of the roundabouts' rings and the side roads' first metres.")
     lines = [
@@ -901,6 +905,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
             "also under the ODbL 1.0."] if power_geojson else []),
         *([osm_note] if osm_note else []),
         *(["", route_stage.ACCESS_LINE] if access_note else []),
+        *(["", *notes] if notes else []),
         *(["", "The farm fences are an estimate: they follow the property boundaries beside farmland, and no survey says",
            "where the real ones stand."] if fences else []),
         *(["", STREET_LIGHTS_LINE] if street_lights else []),
