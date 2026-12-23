@@ -106,9 +106,9 @@ def test_heath_leaves_pass_tree_fxs_leaf_test():
     assert ((px[..., 1] - px[..., 0])[solid] >= sprites.MIN_LEAF_GREEN - 2).mean() > 0.9
 
 
-def _stage(tmp_path, codes=(("SCH", ""), ("FWU", "GO")), vmap=True, ground_map=None, kerbed=None, sight=None):
+def _stage(tmp_path, codes=(("SCH", ""), ("FWU", "GO")), vmap=True, ground_map=None, kerbed=None, sight=None, fords=()):
     n = len(S)
-    c = {"s": S, "xy": ROAD, "heading": np.zeros(n)}
+    c = {"s": S, "xy": ROAD, "z": np.zeros(n), "heading": np.zeros(n)}
     sec = {"half_left": np.full(n, 3.0), "half_right": np.full(n, 3.0)}
     step = 2000 / len(codes)
     vmap = species.VegetationMap([species.Community(shapely.box(i * step, -60, (i + 1) * step, 60), code, weed=weed)
@@ -121,7 +121,7 @@ def _stage(tmp_path, codes=(("SCH", ""), ("FWU", "GO")), vmap=True, ground_map=N
     before = dict(np.load(out / "treefx" / "placement.npz"))
     job = SimpleNamespace(track_id="t", layouts=SimpleNamespace(value="both"))
     summary = scenery_stage._shrubs(region, None, vmap, job, c, sec, trees.xy, FLAT, SimpleNamespace(sample=FLAT),
-                                    frame, out, kerbed, sight, [VERGE])
+                                    frame, out, kerbed, sight, [VERGE], fords=fords)
     return before, dict(np.load(out / "treefx" / "placement.npz")), summary
 
 
@@ -163,6 +163,17 @@ def test_bushes_keep_off_spawns_sight_lines_and_kerbed_streets(tmp_path):
     kerbed = SimpleNamespace(k={"L": side, "R": np.zeros(len(S))})
     _, after, _ = _stage(tmp_path, codes=(("SCH", ""),), kerbed=kerbed)
     assert after["pos"][2:, 0].max() < 1001
+
+
+def test_none_stands_in_a_fords_water(tmp_path):
+    def by_the_ford(after):
+        x, side = after["pos"][2:, 0], np.abs(after["pos"][2:, 2])
+        return int(((x > 910) & (x < 1090) & (side < 8.5)).sum())
+
+    heath = (("SCH", ""),)
+    dry, wet = (_stage(tmp_path / str(i), codes=heath, fords=f)[1] for i, f in enumerate(
+        ([], [{"from_s": 900.0, "to_s": 1100.0, "level": 0.3}])))
+    assert by_the_ford(dry) > 0 and by_the_ford(wet) == 0
 
 
 def test_the_mainland_reads_its_ground_classes_and_a_failure_costs_nothing(tmp_path):

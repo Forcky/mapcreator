@@ -42,6 +42,7 @@ from mapcreator.core import shrubs as shrubs_core
 from mapcreator.core import bridges as bridges_core
 from mapcreator.core import buildings as buildings_core
 from mapcreator.core import crossing_roads
+from mapcreator.core import gates as gates_core
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
@@ -239,6 +240,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~in_view if keep_trees is None else keep_trees & ~in_view
         sight_cleared = before - int(keep_trees.sum())
+    # Nor in a ford's water (`core.gates`).
+    fords_file = work.root / profile_stage.STAGE / gates_core.FORDS_FILE
+    fords = work.read_json(profile_stage.STAGE, gates_core.FORDS_FILE)["fords"] if fords_file.exists() else []
+    ford_cleared = 0
+    if fords and len(trees):
+        wet = gates_core.in_water(fords, c, sec, trees.xy, ground)
+        before = len(trees) if keep_trees is None else int(keep_trees.sum())
+        keep_trees = ~wet if keep_trees is None else keep_trees & ~wet
+        ford_cleared = before - int(keep_trees.sum())
     if replaced is not None:
         keep_trees = ~replaced if keep_trees is None else keep_trees & ~replaced
     # Pram ramps (`core.pram_ramps`, the section stage's plan): no tree on a ramp or its wings, which are road.
@@ -344,11 +354,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                            junctions.zone(drive, c["s"], xy, beyond) if drive else None, ramps_zone, built)
                if g is not None]
     fern_summary, fern_colliders = _tree_ferns(
-        region, settings, vmap, job, c, sec, trees.xy, on_ground, frame, out, attributions, kerbed, sight, blocked)
+        region, settings, vmap, job, c, sec, trees.xy, on_ground, frame, out, attributions, kerbed, sight, blocked,
+        fords=fords)
     meshes += fern_colliders
     # Heath, scrub and gorse bushes (`core.shrubs`) after those, in the same way: again no tree or fern moves.
     shrub_summary = _shrubs(region, settings, vmap, job, c, sec, trees.xy, on_ground, dem, frame, out, kerbed, sight,
-                            blocked)
+                            blocked, fords=fords)
     colliders = colliders + fern_colliders
     textures = {"walls": out / "walls.png"}
     sprites.weatherboard().save(textures["walls"])
@@ -388,7 +399,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         "triangles": int(sum(len(m.triangles) for m in meshes)),
     } | ({"junctions": {"found": len(found), "side_roads_cleared_of": cleared}} if cleared is not None else {}) | (
         {"driveways": driveways_cleared} if driveways_cleared is not None else {}) | (
-        {"track_sight_lines_cleared_of_trees": sight_cleared} if sight_cleared else {})
+        {"track_sight_lines_cleared_of_trees": sight_cleared} if sight_cleared else {}) | (
+        {"ford_trees_left_out": ford_cleared} if ford_cleared else {})
 
 
 SPAWN_CLEAR_M = 3.3  # a trunk's edge at least this from every spawn: the validator's 3 m, and slack
@@ -624,7 +636,7 @@ FERN_SEED = 0xFE27  # the tree ferns' own generator: `_seed(job)` xor this
 
 
 def _tree_ferns(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.ndarray, ground, frame, out,
-                attributions: list, kerbed, sight, blocked: list) -> tuple[dict, list]:
+                attributions: list, kerbed, sight, blocked: list, fords=()) -> tuple[dict, list]:
     """Tree ferns added to the Tree FX list already written, with a collider for each trunk a car can reach: a summary
     ({} where none stand) and the colliders. `trees_xy`: the trees in the scene, for shade."""
     from mapcreator.core import street_trees as st
@@ -660,6 +672,7 @@ def _tree_ferns(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np
         # A height whose crown reaches as far as a fern's: they're far wider for their height than a tree.
         reach_as = np.full(len(placed), ferns_core.CROWN_M * 1.25 / stub_closures.SIGHT_CROWN_PER_M)
         ok &= ~stub_closures.sight_blocked(sight, placed.xy, reach_as)
+    ok &= ~gates_core.in_water(fords, c, sec, placed.xy, placed.z)
     placed, size, width, radius = placed.subset(ok), size[ok], width[ok], radius[ok]
     n = len(placed)
     if not n:
@@ -711,7 +724,7 @@ def _shrub_cover(region, settings: Settings, vmap, xy: np.ndarray, dem):
 
 
 def _shrubs(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.ndarray, ground, dem, frame, out, kerbed,
-            sight, blocked: list) -> dict:
+            sight, blocked: list, fords=()) -> dict:
     """Heath, scrub and gorse bushes added to the Tree FX list already written: a summary, {} where none stand. They
     have no colliders."""
     note = out / SHRUBS
@@ -724,6 +737,7 @@ def _shrubs(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.nda
     rng = np.random.default_rng(_seed(job) ^ SHRUB_SEED)
     placed = shrubs_core.place(where, cover, ground, trees_xy, xy, c["s"], rng)
     ok = _clear_of_spawns(placed.xy, placed.radius, job, c, sec)
+    ok &= ~gates_core.in_water(fords, c, sec, placed.xy, placed.z)
     if kerbed is not None and len(placed):  # a kerbed town street has gardens and footpaths, whatever the map says
         _, station = scenery.edge_distance(placed.xy, xy, c["heading"], sec["half_left"], sec["half_right"])
         ok &= ~((kerbed.k["L"] > 0.5) | (kerbed.k["R"] > 0.5))[station]

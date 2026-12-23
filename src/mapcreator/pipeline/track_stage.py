@@ -23,9 +23,9 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import tunnels
-from mapcreator.core import (ai_line, closures, ferns, furniture, grass, grassfx, junctions, kn5, package,
-                             pit_boxes, shrubs, signals, stage_boards, start_line, street_lights, stub_closures, stubs,
-                             textures, treefx, validate)
+from mapcreator.core import (ai_line, closures, crossing_roads, ferns, furniture, grass, grassfx, junctions, kn5,
+                             package, pit_boxes, shrubs, signals, stage_boards, start_line, street_lights,
+                             stub_closures, stubs, textures, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, GRID_MAX,
                                     Layout, RoadModel, finish_distance, gate_distances, gate_ends, layouts_for,
                                     logic_dummies, spawn_xy)
@@ -131,8 +131,8 @@ def _materials_and_textures(work: WorkDir, scenes: list[Scene]):
         for name, mat in scene.materials.items():
             if name in index:
                 continue
-            alpha = mat.kind == "alpha_test"
-            fmt = "DXT5" if alpha else "DXT1"
+            alpha, blend = mat.kind == "alpha_test", mat.kind == "alpha_blend"
+            fmt = "DXT5" if alpha or blend else "DXT1"
             tex_name = f"{mat.texture}.dds"
             if tex_name not in tex:
                 cached = cache / tex_name
@@ -149,9 +149,12 @@ def _materials_and_textures(work: WorkDir, scenes: list[Scene]):
             props = dict(mat.properties or MATERIAL_PROPS.get(name, MATERIAL_PROPS.get(name.split("_")[0],
                                                                                        MATERIAL_PROPS["walls"])))
             props |= {"ksEmissive": (0.0, 0.0, 0.0), "ksAlphaRef": ALPHA_REF if alpha else 0.0}
+            if blend:
+                props["alpha"] = 1.0  # ksPerPixelAlpha's own: scales the texture's alpha
             index[name] = len(mats)
-            mats.append(kn5.Kn5Material(name=name, shader="ksPerPixelAT" if alpha else "ksPerPixel",
-                                        properties=props, textures={"txDiffuse": tex_name}, alpha_tested=alpha))
+            shader = "ksPerPixelAT" if alpha else "ksPerPixelAlpha" if blend else "ksPerPixel"
+            mats.append(kn5.Kn5Material(name=name, shader=shader, properties=props, textures={"txDiffuse": tex_name},
+                                        alpha_tested=alpha, blend=1 if blend else 0))
     return tex, mats, index
 
 
@@ -327,7 +330,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     mat_scenes = scenes + ([board_scene] if board_scene is not None else [])
     tex, mats, mat_index = _materials_and_textures(work, mat_scenes)
     # Tangents once, shared by every layout's KN5 (the meshes are the same, but for the stage boards and the dummies).
-    meshes = [_kn5_mesh(m, mat_index) for s in scenes for m in s.meshes]
+    blended = {name for s in scenes for name, m in s.materials.items() if m.kind == "alpha_blend"}
+    meshes = [_kn5_mesh(m, mat_index, m.material in blended) for s in scenes for m in s.meshes]
     for lay, road, avoid, wider, _, placed in logic:
         dummies = logic_dummies(road, scene.frame, avoid, wider, placed)
         if job.circuit:  # its pit boxes stand off the road: the game leaves stuck cars there (`core.pit_boxes`)
@@ -485,7 +489,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # The lakes' and the fords' water (`core.gates`) take CSP's water shader.
         water_materials=[n for n in ("water", gates_core.WATER_MATERIAL) if n in mat_index],
         water_type=water_type or "LAKE",
-        grass_free_water=[n for n in (gates_core.WATER_MATERIAL,) if n in mat_index],
+        # No grass through a ford's water, nor through a crossing road's fading end, which lies on the terrain.
+        grass_free=[n for n in mat_index if n == gates_core.WATER_MATERIAL or n.endswith(crossing_roads.FADE_SUFFIX)],
         tree_list=tree_list[0] if tree_list else None,
         tree_surfaces=[*ground, "grass"] if "grass" in mat_index else ground,
         retro_materials=retro_materials(mat_scenes, mats),
@@ -512,11 +517,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     return summary
 
 
-def _kn5_mesh(m, mat_index: dict[str, int]) -> kn5.Kn5Mesh:
+def _kn5_mesh(m, mat_index: dict[str, int], blended: bool = False) -> kn5.Kn5Mesh:
     return kn5.Kn5Mesh(m.name, mat_index[m.material], m.positions, m.normals, m.uvs, m.triangles,
                        tangents=kn5.tangents(m.positions.astype(float), m.normals.astype(float), m.uvs.astype(float),
                                              np.asarray(m.triangles, dtype=np.int64)),
-                       cast_shadows=m.renderable, renderable=m.renderable)
+                       cast_shadows=m.renderable and not blended, renderable=m.renderable, transparent=blended)
 
 
 def _stage_boards(logic: list, scene: Scene, work: WorkDir) -> dict[str, stage_boards.Built]:

@@ -57,6 +57,7 @@ class Kn5Mesh:
     tangents: np.ndarray | None = None
     cast_shadows: bool = True
     renderable: bool = True
+    transparent: bool = False  # drawn after the opaque meshes, for a blended material
 
 
 @dataclass
@@ -224,7 +225,7 @@ def write(path: Path, *, root: str, textures: dict[str, bytes], materials: list[
         w.u8(1)
         w.u8(1 if m.cast_shadows else 0)
         w.u8(1)  # visible
-        w.u8(0)  # transparent
+        w.u8(1 if m.transparent else 0)
         w.u32(n)
         w.raw(verts.tobytes())
         idx = tri.astype("<u2").ravel()
