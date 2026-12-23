@@ -12,15 +12,40 @@ What a purpose-built circuit has that a public road doesn't. The first section c
 - **Start line.** The real one where a fact gives it (Baskerville's is measured from theLIST's AerialPhoto2024, CC BY 3.0 AU). The gate stands on it in both directions, even near a bridge or a pit lane. Otherwise the plainest straight near the first point, as on any circuit. Symmons Plains' current line isn't in any source we may use, so its place is a guess for now.
 - **Grid.** Two abreast, from the venue's `car_grid`, pole on the side it says. The default is Baskerville's, as painted: 13 rows 15.93 m apart, columns 5.1 m apart, pole on the right. The game takes no more cars than there are pit boxes, so with fewer boxes than spots the grid is cut to match.
 - **Width.** OpenStreetMap's `width`, else the venue's, else 10 m (an estimate, between Baskerville's measured 10 m and the 12 m the FIA asks of a new circuit); 8 m for a kart track.
-- **Paint.** A white line 0.15 m wide along each edge and none down the middle. It stops where the venue's `edge_gaps` say, for the pit lane's joins.
+- **Paint.** A white line 0.15 m wide along each edge and none down the middle. It stops where the venue's `edge_gaps` say, for the pit lane's joins, and where another layout's road opens off it, and ends square there.
 - **Left out:** kerbs and footpaths, speed signs, guide posts, guard rails found from the ground's slope, street lights, side roads' mouths and their closures, driveways and paddock fences.
 - **Surfaces:** `KERB`, `SAND`, `RUNOFF` and `PITLANE` (`docs/ac-format.md`), each only where the track has some.
 
-Checked so far: Baskerville Raceway (1,979 m) and Symmons Plains Raceway (2,383 m) build from real data and pass validation. In game (CSP 0.2.11, 23 Dec 2026, before the parts below), 8 AI cars raced 4 laps of each: every lap was counted, none got stuck, and there's no jolt where the lap joins. The reverse layouts, a full grid and the parts below haven't been driven yet.
+Checked so far: Baskerville Raceway (1,979 m) and Symmons Plains Raceway (2,383 m) build from real data and pass validation. In game (CSP 0.2.11, 23 Dec 2026), 8 AI cars raced 4 laps of each: every lap was counted, none got stuck, and there's no jolt where the lap joins. 26 cars have raced at Symmons Plains. Baskerville's reverse layout has been raced; Symmons Plains' two haven't.
+
+## Paint and brake boards (`core/race/markings.py`)
+
+Drawn 15 mm over the road, with no surface of its own. The road's edge lines are in its texture (above).
+
+- **Start line:** one plain white line across the road, 0.3 m wide, at each layout's timing gate.
+- **Grid:** a box for each of `car_grid`'s spots: a line 2.7 m wide across the front with short returns and a tick in the middle, as at Baskerville. No numbers: none can be seen there. `motorcycle_grid`, where the venue has one, adds the small brackets.
+- **Pit entry and exit:** dashes 2 m long and 1 m apart wherever `edge_gaps` stops the edge line.
+- **Brake boards:** white with a black number, 0.6 m square on a post, drawn only, so a car passes through. From `brake_boards`; else, as an estimate, 150, 100 and 50 m before each corner tighter than 80 m radius that follows at least 250 m without a corner, on the outside. We found no published standard for where they stand or their size.
+- **Direction:** the boxes and boards are only in the layout driven the way the track is raced, from the `start_line` fact (its ends are the driver's left, then right) or the way's `oneway`. The other layout has the start line and the dashes.
+
+Baskerville's are measured from theLIST's AerialPhoto2024 (CC BY 3.0 AU). The numbers on its two brake boards are our reading: the photo shows the boards but not their faces. Symmons Plains isn't in theLIST's CC BY photos, so all of its paint and boards are by these rules. Seen in game in still pictures (23 Dec 2026), not yet from a moving car.
+
+## Start lights (`core/race/start_lights.py`)
+Red start lights that the game lights before a race and puts out at the start.
+- Baskerville's stand on a mast on the pit wall, 29 m past the start line, with an arm out over the track. That is measured from theLIST's 2024 aerial photo. Their height is an estimate.
+- Anywhere else, and in the reverse direction, they hang from a gantry 20 to 30 m past the line, at least 4.5 m up (Motorsport Australia, *Track Control and Flag Signalling* 2025, 5.1). This is a rule, so it's marked `estimated`. Its posts stand clear of all tarmac and of other items. With room on one side only it's a mast, and with no room there are none.
+- The game finds them by name: meshes `KS_START_LIGHT_0` to `KS_START_LIGHT_4`, and `data/startinglights.ini` for the colour. This comes from modders' accounts. In game (23 Dec 2026), the lamps came on before the start and were out within a second of it, on both tracks and in Baskerville's reverse direction. In a replay they stay dark, and why isn't known. Night hasn't been checked.
+
+## Replay cameras (`core/race/cameras.py`)
+Each layout gets `data/cameras.ini`, a set of trackside cameras for replays. All of their places are estimates.
+- One stands by each corner (corners under 90 m apart share one), with more between them so that they're no more than 260 m apart.
+- Of the places it could stand, each takes the one that sees most of its stretch past the ground and the venue's buildings. Trees aren't looked at.
+- Their stretches are fractions of the AI line, end to end from 0 to 1. The camera over the start line is written twice, first and last.
+- The file follows modders' guides. In game (23 Dec 2026), the game found one set for each layout and switched cameras where the file says.
 
 ### Adding an item
 
-Add `core/race/<name>.py`, with its name in `race.ORDER`, and any of `patches`, `plan`, `build` and `layout`; the pipeline finds it. The package's notes say what each is given and returns. Records go to `04_mesh/race.json`. Mark a record `estimated` where no source gives it: `ATTRIBUTION.txt` then says the track has estimates.
+Add `core/race/<name>.py`, with its name in `race.ORDER`, and any of `patches`, `plan`, `build` and `layout`; the pipeline finds it. The package's notes say what each is given and returns. Records go to `04_mesh/race.json`. Mark a record `estimated` where no source gives it: `ATTRIBUTION.txt` then says the track has estimates. `layout` can also give data files (`Built.data`), written to that layout's `data/` folder.
 
 What the pipeline does with each:
 
@@ -44,8 +69,8 @@ Add `providers/venues/w<id>.py`, named for the circuit's OpenStreetMap way, with
 - **The line:** away from its link a layout's stations are the loop's own to the last bit, so its gates and grid stand where the loop's do. Within 25 m of the link it's smoothed from one onto the other. As mapped, Symmons Plains comes out at 2,383 m, and 2,403 m with the bus stop, whose tightest bend is 19 m in radius.
 - **The piece not used** (`pieces`): from where its tarmac parts from the layout's to where they meet again. Between there and the link's ends the two share their tarmac.
 - **Mouths** (`mouths`): the stretches of the loop's edge that lie on the link's tarmac, where its painted edge line has to stop.
-- **Cones (an estimate):** nothing we may read records what closes the unused piece, so a row of 0.7 m cones, 1.5 m apart, stands across each end of it. They have no collider and are in that layout's KN5 alone. **To confirm in game.**
-- **The link's road** is cut into the ground (`patches`) with its own surface, `LINK`: the road's values, but not valid track in a layout that doesn't drive it. So taking the bus stop in the car circuit counts as cutting. The piece of loop it replaces is `BYPASS`, which isn't valid track in the layout with the link, so driving straight on counts too. On a track with several links the bypassed pieces stay `ROAD`, and only the cones mark them.
+- **Cones (an estimate):** nothing we may read records what closes the unused piece, so a row of 0.7 m cones, 1.5 m apart, stands across each end of it. They have no collider and are in that layout's KN5 alone. In game, a car drives through them without slowing.
+- **The link's road** is cut into the ground (`patches`). It leaves and joins the loop at the loop's own height and slopes, going level across over the next 16 m, and takes no notice of the dip of the verge there: in game, a car went light where the bus stop's first version climbed out of it onto the loop. It has its own surface, `LINK`: the road's values, but not valid track in a layout that doesn't drive it. So taking the bus stop in the car circuit counts as cutting. The piece of loop it replaces is `BYPASS`, which isn't valid track in the layout with the link, so driving straight on counts too. On a track with several links, taking the wrong one isn't caught in a layout that drives any of them, and the bypassed pieces stay `ROAD`: only the cones mark them.
 - **In the game** each layout has its own folder, KN5, AI line, map and lap (`race_track.drives`). "Both directions" adds each layout the other way round (`_rev`). A track with one layout keeps `forward` and `reverse`.
 
 ## Flag marshal posts (`core/race/marshal_posts.py`)
@@ -71,6 +96,35 @@ The two standards were read as summaries, so check their wording before quoting 
 
 An estimated post also keeps off the pit lane, service roads and buildings OpenStreetMap has, whether or not they're built.
 
-Checked in builds of both tracks, which pass validation, but **not in game**. Baskerville's seven huts stand where they were measured, but for three that move 0.7 to 1.5 m out of the tyre walls where those are built too. All are clear of the road, and each sees the next over the ground. Symmons Plains' seven are estimates: from 3 to 4 is 614 m and from 4 to 5 is 689 m, over the FIA's 500 m, and 3 doesn't see 4. They're left so because the club that races there numbers only seven points.
+Seen in game at both tracks (23 Dec 2026): the numbers read the right way round, no hut stands on the road or has anything through it, and Baskerville's post 5 stopped a car at 39 km/h. Whether a number can be read in headlights isn't known. Baskerville's seven huts stand where they were measured, but for three that move 0.7 to 1.5 m out of the tyre walls where those are built too. All are clear of the road, and each sees the next over the ground. Symmons Plains' seven are estimates: from 3 to 4 is 614 m and from 4 to 5 is 689 m, over the FIA's 500 m, and 3 doesn't see 4. They're left so because the club that races there numbers only seven points.
 
 `plan`'s records say where each post's place came from (`from`), whether it is `estimated`, how far it is to the next and whether it sees it.
+
+## Ripple strips
+
+`core/race/ripple_strips.py`: the painted concrete kerbs along the edges of a corner.
+
+**Where they are.** From the venue's facts (`ripple_strips`) where they've been traced. Otherwise from a rule, with each record marked `estimated`:
+
+| | Inside of the corner | Outside, on the way out |
+|---|---|---|
+| Length | 22 m about the tightest place; 65% of a corner turning 150° or more | 70 m, from 15 m past the tightest place |
+| Width | 1.0 m | 1.1 m |
+| Painted blocks | 2.5 m | 0.95 m |
+| Rise at the back | 50 mm | 25 mm |
+| Ends | rise over 2 m | rise over 8 m |
+| Colours | red and white | red and white |
+
+A strip on the way out stops 5 m short of the next one on its side. None is put on the way in. A strip is cut where a pit lane or link road meets the road, and one placed by the rule also stops where a barrier mapped in OpenStreetMap stands within 0.5 m of its back.
+
+**What that rests on.**
+
+- Baskerville Raceway's 13 strips were traced from theLIST's AerialPhoto2024 (CC BY 3.0 AU, © State of Tasmania). They're sky blue and white, 0.8-1.2 m wide as far as the photo shows. Along the road's centreline, inside strips are 14-34 m long, and 82 m at one long corner; those on the way out are 61-86 m. The rule's lengths, positions, widths and blocks come from these, so they're one track's habits, not a standard.
+- The FIA's circuit drawing format (2024) names the kerb types: 50 or 100 mm up at the back for the inside, 25 or 50 mm down at the back for exits. A photo can't show height, so **every height here is an estimate**. Exit strips rise instead of sinking, because the verge lies under them.
+- Red and white is the usual pair, not a finding about any one track.
+
+**How they drive.** `1KERB_###` is drawn and driven as one mesh with the `KERB` surface, so AC gives its kerb sound and vibration. It starts level at the road's edge, tucked 5 mm under it, and its back, bare concrete, slopes down to the verge at 1 in 5. No face is a step: a street kerb's 150 mm rise at 1 in 4 threw cars, and an inside strip here rises at 1 in 20. At Symmons Plains' hairpin the ground itself falls away within 2 m of the inside edge, and the back there is up to 1 in 1.8. The painted blocks aren't ridges in the mesh. The AI line stays inside the road's edge, so AI cars don't aim for the strips.
+
+**In game** (23 Dec 2026, one car at Baskerville). Crossing an inside strip gave -0.18 to +0.25 g at 60 km/h, inside the plain road's own range, and -0.45 to +0.41 g at 100 km/h, with no wheel off the ground. The wheels on it read `KERB` and none counted as off the track. **Still open:** coming back from the grass over a strip's back is a hard knock (0.58 g at 60 km/h, 1.5 g at about 72 km/h). The back has no step in the mesh, so part of it may be `GRASS`'s own 3 cm ripple (`SIN_HEIGHT`) ending where the strip starts. That isn't tested.
+
+**Tracing another track.** The photo needs pixels of about 30 cm or finer. At Baskerville, colour alternating along the edge found all 13 strips in both the 2024 photo (about 11 cm) and the 2022 one (about 22 cm). It also gave false runs (5 and 2), and its threshold was set on the same track, so check each run by eye.

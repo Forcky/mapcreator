@@ -16,12 +16,14 @@ from mapcreator import config, regions
 from mapcreator.core import ai_line, kn5, layout, package, race, racing_line
 from mapcreator.core import section as section_core
 from mapcreator.core.scene import Material, Mesh
-from mapcreator.job import Job
+from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import mesh_stage, profile_stage, race_track, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import venues
 from mapcreator.providers.osm import graph, index, overpass
 from mapcreator.providers.osm import roads as osm_roads
+from mapcreator.service import api, routing
+from mapcreator.service.settings import ServiceSettings
 
 RACEWAY = {"highway": "raceway", "name": "Test Raceway", "oneway": "yes", "access": "private", "surface": "asphalt"}
 PIT = {"highway": "raceway", "name": "Pit Lane"}
@@ -305,6 +307,15 @@ def test_an_item_sees_the_track_and_goes_into_it(built):
         assert {"RACETEST_0", "RACELAYOUT_0"} <= names
 
 
+def test_an_item_s_data_files_are_added_once_each():
+    files = {}
+    race_track.add_data(files, {"cameras.ini": "a"}, "cameras")
+    assert files == {"cameras.ini": "a"}
+    for name in ("cameras.ini", "surfaces.ini", "../cameras_1.ini", "a/b.ini", "cameras.txt"):
+        with pytest.raises(ValueError):
+            race_track.add_data(files, {name: "b"}, "other")
+
+
 def test_with_too_few_boxes_the_grid_is_cut_to_match():
     def dummy(name):
         return types.SimpleNamespace(name=name)
@@ -371,3 +382,83 @@ def test_pit_boxes_in_a_pit_lane_need_its_own_ai_line_past_them():
     assert len(failed(None)) == 1
     assert len(failed(line(60.0))) == 1
     assert any("bends towards" in f for f in failed(None, in_lane=False))  # beside the road, as before
+
+
+def test_the_edge_line_ends_square_at_a_gap():
+    from mapcreator.core import mesh, textures
+    from mapcreator.core.scene import LocalFrame
+
+    s = np.arange(0.0, 201.0)
+    n = len(s)
+    zero, half = np.zeros(n), np.full(n, 5.0)
+    rb = mesh.build_ribbon(np.column_stack([s, zero]), zero, zero, zero, half, half, zero, zero,
+                           lambda e, m: np.zeros(np.shape(e)))
+    gap = {"L": (s >= 40) & (s <= 70), "R": np.zeros(n, bool)}
+    road = [m for m in mesh.ribbon_meshes(rb, s, LocalFrame(0.0, 0.0, 0.0), style=np.ones(n, np.int8), unpainted=gap)
+            if m.name.startswith("1ROAD")]
+    line = textures.edge_line_u("road_race")
+    for m in road:
+        x, side = m.positions[:, 0], m.positions[:, 2]
+        inside = 40 <= x.min() and x.max() <= 70
+        assert inside or x.max() <= 40 or x.min() >= 70  # a chunk is all in the gap, or all out of it
+        left = m.uvs[np.isclose(side, side.min()), 0]  # AC's z is south, so the left of a road going east
+        assert np.all(left > line) if inside else np.allclose(left, 0.0)
+        assert np.allclose(m.uvs[np.isclose(side, side.max()), 0], 1.0)
+    assert any(m.positions[:, 0].min() == 40 for m in road)
+
+
+def test_no_grass_grows_through_the_strips_and_patches():
+    from mapcreator.core.scene import Mesh
+
+    def one(name, material, seen=True):
+        return Mesh(name, material, np.zeros((3, 3)), np.zeros((3, 3)), np.zeros((3, 2)), np.array([[0, 1, 2]]),
+                    renderable=seen)
+
+    meshes = [one("1KERB_001", "ripple_red_white"), one("PATCH_00", "gravel_trap"), one("1SAND_P00", "unseen", False),
+              one("1PITLANE_P01", "pit_concrete"), one("1GRASS_V000L", "grass"), one("1ROAD_000", "road_race")]
+    assert race_track.ground_materials(meshes) == {"ripple_red_white", "gravel_trap", "pit_concrete"}
+
+
+# -- the map page's preview --------------------------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def raceways_alone(tmp_path_factory):
+    """An index of the circuit and nothing else, as the web app has."""
+    data = tracks()["elements"]
+    text = '<osm version="0.6">' + "".join(f'<node id="{e["id"]}" lat="{e["lat"]}" lon="{e["lon"]}"/>' for e in data
+                                          if e["type"] == "node")
+    text += "".join(way_xml(e["id"], e["nodes"], e["tags"]) for e in data if e["type"] == "way"
+                    and e["tags"]["highway"] == "raceway") + "</osm>"
+    src = tmp_path_factory.mktemp("raceways") / "raceways.osm"
+    src.write_text(text, encoding="utf-8")
+    index.build_index(src, src.with_suffix(".sqlite"), reader="xml")
+    return src.with_suffix(".sqlite")
+
+
+class Roads:
+    def preview(self, waypoints, *, circuit=False):
+        return "by road"
+
+
+def waypoints(*places):
+    return [Waypoint(**at(*p)) for p in places]
+
+
+def test_a_circuit_is_previewed_all_round_by_the_build_s_own_router(raceways_alone):
+    router = routing.CircuitRouter(Roads(), raceways_alone)
+    lap = router.preview(waypoints(*(LOOP[i] for i in (0, 15, 30, 45, 0))), circuit=True)
+    assert lap["length_m"] == pytest.approx(np.hypot(*np.diff(LOOP, axis=0).T).sum(), rel=0.01)
+    assert lap["coordinates"][0] == lap["coordinates"][-1]
+
+
+def test_other_previews_go_by_road_and_so_do_all_without_the_index(raceways_alone, tmp_path):
+    lap = waypoints(*(LOOP[i] for i in (0, 15, 30, 45, 0)))
+    off = waypoints(LOOP[0], LOOP[15] * 1.1)  # one point 42 m off the circuit
+    assert routing.CircuitRouter(Roads(), raceways_alone).preview(off) == "by road"
+    assert routing.CircuitRouter(Roads(), tmp_path / "none.sqlite").preview(lap, circuit=True) == "by road"
+
+
+def test_the_web_app_uses_the_raceway_index_it_is_given(raceways_alone):
+    settings = ServiceSettings.from_env({"MAPCREATOR_RACEWAY_INDEX": str(raceways_alone)})
+    assert isinstance(api._default_router(settings), routing.CircuitRouter)
+    assert isinstance(api._default_router(ServiceSettings()), routing.DevRouter)
