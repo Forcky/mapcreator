@@ -1,0 +1,421 @@
+"""Painted lane arrows, and the lane lines they stand between, on the approaches OpenStreetMap maps lane by lane.
+
+**From the map, never from a rule** (`plan`, the section stage): a run whose way carries `turn:lanes` (one-way), or
+`turn:lanes:forward` or `turn:lanes:backward` (two-way), on a sealed road with marked lanes. The tag lists each lane's
+turns from the driver's left to right, so how many lanes there are, which way each runs and what its arrow shows are
+all mapped. A run is left out, with the reason, where the tags don't add up (the lists and `lanes`, `lanes:forward`,
+`lanes:backward` and `lanes:both_ways` disagree, or a side's count isn't known), where a `turn:lanes` with no direction
+is on a two-way road, where every lane is blank, or where the road as built leaves a lane under MIN_LANE_M.
+
+**Where the lanes lie:** side by side, equally wide, at most MAX_LANE_M each, as a block in the middle of the
+carriageway as built, less marked parking bays where the lanes still fit beside them. Traffic keeps left: the lanes
+running with the route are on its left. Neighbouring runs with the same lanes, meeting where no side road leaves, are one
+stretch.
+
+**The lines:** the road's own texture has one dashed line down its middle, wrong for three lanes, so along a stretch
+the road is drawn without it (`mesh.ribbon_meshes(lanes=)`) and its lines are painted here: DASH_M dashes every
+ROAD_TILE_M between lanes running the same way, unbroken over the last SOLID_M of the approach, and an unbroken line
+between opposing lanes. They stop at the mouths of the junctions the stretch starts and ends at.
+
+**The arrows:** one in each lane with a turn or `through` mapped, its tip HOLD_M short of the end of the approach, and
+again every REPEAT_M back along it, at most MAX_SETS in all. Where along the lane an arrow lies isn't mapped, so those
+distances are estimates. A `merge_to_left` or `merge_to_right` lane, and a blank one, has none. Straight and combined
+arrows are THROUGH_M long and turn arrows TURN_M (the least lengths Brisbane City Council's BSD-3157 gives); their
+other sizes are estimates, drawn here from plain shapes, copying no standard's artwork.
+
+**Paint only:** a visual mesh of its own LIFT_M over the road, whose surface it follows exactly (every piece is cut at
+the road mesh's rows and columns). The physics and the AI line are unchanged.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+import numpy as np
+import shapely
+from PIL import Image
+
+from mapcreator.core.scene import LocalFrame, Mesh
+from mapcreator.core.textures import ROAD_TILE_M
+
+FORMAT_VERSION = 1
+
+# The lane tags of a way the route stage keeps for this (`route_stage.KEEP_TAGS`), beside `lanes`.
+TAGS = ("turn:lanes", "turn:lanes:forward", "turn:lanes:backward", "lanes:forward", "lanes:backward",
+        "lanes:both_ways")
+SAME_NODE_M = 5.0  # a side road this near where two runs meet leaves at that node (the smoothed centreline's slack)
+MIN_LANE_M = 2.5
+MAX_LANE_M = 3.6
+BAY_M = 1.65  # a marked parallel bay's reach in from the road's edge (2.1 m off the kerb face, less the 0.45 m channel)
+LINE_W_M = 0.10
+DASH_M = 3.0  # as the road texture's own dashes, every ROAD_TILE_M
+SOLID_M = 30.0  # the lane lines are unbroken over this last part of an approach (estimate)
+HOLD_M = 8.0  # the last arrow's tip, short of the approach's end: behind where the stop line would be (estimate)
+REPEAT_M = 30.0  # (estimate)
+MAX_SETS = 3
+THROUGH_M = 6.0
+TURN_M = 4.0
+SHAFT_W_M = 0.2  # the arrows' own shape: estimates
+LIFT_M = 0.015
+CROSSING_CLEAR_M = 2.5  # an arrow keeps this far from a pedestrian crossing's middle, either way
+
+LEFT = frozenset({"left", "slight_left", "sharp_left"})
+RIGHT = frozenset({"right", "slight_right", "sharp_right"})
+ARROWS = LEFT | RIGHT | {"through", "reverse"}
+BLANK = frozenset({"", "none", "merge_to_left", "merge_to_right"})
+
+MATERIAL = "lane_paint"
+TEXTURE = "lane_paint"
+MESH_PREFIX = "LANES_"
+# The road's own values less its sheen, as the zebras' paint (`signs.KN5_PROPERTIES`).
+KN5_PROPERTIES = {"ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.0, "ksSpecularEXP": 28.0}
+PAINT_WHITE = (212, 212, 205)
+# What ATTRIBUTION.txt says of a track with them.
+ATTRIBUTION_NOTE = ("The painted lane arrows follow OpenStreetMap's lane tags. Where along each lane an arrow is painted is "
+                    "estimated.")
+
+
+# =====================================================================================================================
+# Reading the tags: the section stage
+# =====================================================================================================================
+
+def turns(value: str | None) -> list[tuple[str, ...]] | None:
+    """`turn:lanes`' lanes, the driver's left to right, each its arrows sorted (none for a blank lane); None with no
+    tag, or with a value that isn't a turn."""
+    if value is None or not str(value).strip():
+        return None
+    out = []
+    for lane in str(value).split("|"):
+        parts = {p.strip() for p in lane.split(";")}
+        if not parts <= ARROWS | BLANK:
+            return None
+        out.append(tuple(sorted(parts & ARROWS)))
+    return out
+
+
+def _count(tags: dict, key: str) -> int | None:
+    v = str(tags.get(key) or "").strip()
+    return int(v) if v.isdigit() else None
+
+
+def lanes_of(tags: dict, reversed_: bool) -> tuple[list[tuple[int, tuple[str, ...]]] | None, str | None]:
+    """A run's lanes from the route's left to its right, each (direction, arrows): direction +1 runs with the route, -1
+    against it, 0 is a centre lane for both. Or None and why not (None too where no lane is mapped)."""
+    if not any(tags.get(k) for k in TAGS if k.startswith("turn")):
+        return None, None
+    oneway = str(tags.get("oneway") or "")
+    if oneway == "-1":
+        return None, "oneway_against_its_way"
+    total = _count(tags, "lanes")
+    if oneway in ("yes", "true", "1") or tags.get("junction") in ("roundabout", "circular"):
+        own = turns(tags.get("turn:lanes") or tags.get("turn:lanes:forward"))
+        if own is None:
+            return None, "unreadable"
+        if total is not None and total != len(own):
+            return None, "lane_counts_disagree"
+        lanes = [(1, t) for t in own]
+    else:
+        if not (tags.get("turn:lanes:forward") or tags.get("turn:lanes:backward")):
+            return None, "no_direction"
+        both = _count(tags, "lanes:both_ways") or 0
+        sides = {}
+        for way in ("forward", "backward"):
+            value = tags.get(f"turn:lanes:{way}")
+            listed = turns(value)
+            if value and listed is None:
+                return None, "unreadable"
+            n = _count(tags, f"lanes:{way}")
+            if listed is not None and n is not None and n != len(listed):
+                return None, "lane_counts_disagree"
+            sides[way] = listed if listed is not None else [()] * n if n is not None else None
+        for way, other in (("forward", "backward"), ("backward", "forward")):
+            if sides[way] is None:
+                n = total - both - len(sides[other]) if total is not None else 0
+                if n < 1:
+                    return None, "lane_count_unknown"
+                sides[way] = [()] * n
+        if total is not None and total != both + len(sides["forward"]) + len(sides["backward"]):
+            return None, "lane_counts_disagree"
+        # Along the way: forward lanes on its left, each side's from the centre line out being its driver's right to left.
+        lanes = ([(1, t) for t in sides["forward"]] + [(0, ())] * both
+                 + [(-1, t) for t in reversed(sides["backward"])])
+    if not any(t for _, t in lanes):
+        return None, "all_blank"
+    if reversed_:
+        lanes = [(-d, t) for d, t in reversed(lanes)]
+    return lanes, None
+
+
+def plan(s, run, runs: Sequence[dict], half_l, half_r, unsealed, junctions: Sequence[float] = ()) -> dict:
+    """The stretches with lanes to mark, for `03_section/lanes.json`: `{"version", "stretches", "skipped"}`. `run` is
+    each station's run in `runs` (`runs.json`). `junctions`: the side roads' stations; two runs with the same lanes
+    that meet at one are two approaches, each with its own arrows."""
+    s, run = np.asarray(s, float), np.asarray(run, int)
+    width = np.asarray(half_l, float) + np.asarray(half_r, float)
+    unsealed = np.asarray(unsealed, bool)
+    out = {"version": FORMAT_VERSION, "stretches": [], "skipped": []}
+    cuts = np.flatnonzero(np.diff(run)) + 1
+    for a, b in zip([0, *cuts.tolist()], [*cuts.tolist(), len(s)]):
+        r = runs[run[a]]
+        tags = r.get("tags") or {}
+        lanes, why = lanes_of(tags, bool(r.get("reversed")))
+        last = min(b, len(s) - 1)  # up to the next run's first station
+        if lanes is not None:
+            if unsealed[a:b].any() or tags.get("lane_markings") == "no":
+                lanes, why = None, "unmarked_road"
+            elif float(width[a:b].min()) < len(lanes) * MIN_LANE_M:
+                lanes, why = None, "too_narrow"
+        if lanes is None:
+            if why is not None:
+                out["skipped"].append({"way_id": r.get("way_id"), "from_m": round(float(s[a]), 2),
+                                       "to_m": round(float(s[last]), 2), "reason": why})
+            continue
+        rows = [[d, list(t)] for d, t in lanes]
+        prev = out["stretches"][-1] if out["stretches"] else None
+        if (prev is not None and prev["lanes"] == rows and abs(prev["to_m"] - s[a]) < 0.02
+                and not any(abs(j - s[a]) <= SAME_NODE_M for j in junctions)):
+            prev["to_m"] = round(float(s[last]), 2)
+            prev["way_ids"].append(r.get("way_id"))
+        else:
+            out["stretches"].append({"from_m": round(float(s[a]), 2), "to_m": round(float(s[last]), 2),
+                                     "way_ids": [r.get("way_id")], "lanes": rows})
+    return out
+
+
+def rows(found: dict, s) -> np.ndarray:
+    """The stations a stretch covers: the road's own centre line isn't drawn between two of one stretch."""
+    s = np.asarray(s, float)
+    out = np.zeros(len(s), bool)
+    for st in found.get("stretches") or []:
+        out |= (s >= st["from_m"] - 0.02) & (s <= st["to_m"] + 0.02)
+    return out
+
+
+# =====================================================================================================================
+# The arrows' shapes
+# =====================================================================================================================
+
+def _branch(at: float, side: float) -> shapely.Geometry:
+    """A turn's arm and head leaving the shaft: `at` is the head's middle along the lane, `side` +1 left, -1 right. The
+    head is long along the lane, as arrows read from a driver's low eye are."""
+    arm = shapely.Polygon([(at - 1.2, 0.0), (at - 1.0, 0.1 * side), (at - 0.25, 0.5 * side), (at + 0.25, 0.5 * side),
+                           (at, 0.1 * side), (at, 0.0)])
+    head = shapely.Polygon([(at - 0.9, 0.45 * side), (at + 0.9, 0.45 * side), (at + 0.1, 1.0 * side)])
+    return shapely.union(arm, head)
+
+
+def shape(arrows: Sequence[str]) -> tuple[shapely.Geometry, float]:
+    """An arrow's outline (x along the lane from its tail, y to the driver's left) and its length."""
+    kinds = set(arrows)
+    through = "through" in kinds
+    length = THROUGH_M if through else TURN_M
+    half = SHAFT_W_M / 2
+    at = 3.3 if through else length - 0.9
+    parts = [shapely.box(0.0, -half, length - 1.6 if through else at, half)]
+    if through:
+        parts.append(shapely.Polygon([(length - 1.6, -0.45), (length, 0.0), (length - 1.6, 0.45)]))
+    if kinds & LEFT:
+        parts.append(_branch(at, 1.0))
+    if kinds & RIGHT:
+        parts.append(_branch(at, -1.0))
+    elif "reverse" in kinds:  # a U-turn, to the right where traffic keeps left: over and back down
+        parts.append(shapely.box(at - 0.2, -0.75, at + 0.0, half))
+        parts.append(shapely.box(at - 1.0, -0.75, at, -0.75 + SHAFT_W_M))
+        parts.append(shapely.Polygon([(at - 1.0, -0.25), (at - 1.0, -1.05), (at - 2.4, -0.65)]))
+    return shapely.unary_union(parts), length
+
+
+# =====================================================================================================================
+# Painting: the mesh stage
+# =====================================================================================================================
+
+@dataclass
+class Built:
+    meshes: list[Mesh]
+    stats: dict
+    records: list = field(default_factory=list)
+
+
+class _Surface:
+    """The road's surface as the ribbon has it, by station and offset (metres left of the centreline)."""
+
+    def __init__(self, rb, s):
+        c = rb.road_cols
+        self.s = np.asarray(s, float)
+        self.p = np.stack([rb.e[:, c], rb.n[:, c], rb.h[:, c]], axis=2)[:, ::-1]  # right edge to left edge
+        mid = self.p.shape[1] // 2
+        d = np.hypot(*np.moveaxis(self.p[:, :, :2] - self.p[:, mid:mid + 1, :2], 2, 0))
+        self.off = d * np.sign(np.arange(self.p.shape[1]) - mid)
+
+    def at(self, st, off) -> np.ndarray:
+        """Points (e, n, h) at stations and offsets, on the road mesh's own cells."""
+        st, off = np.broadcast_arrays(np.atleast_1d(np.asarray(st, float)), np.asarray(off, float))
+        i = np.clip(np.searchsorted(self.s, st, side="right") - 1, 0, len(self.s) - 2)
+        t = (st - self.s[i]) / (self.s[i + 1] - self.s[i])
+        ends = []
+        for r in (i, i + 1):
+            x = self.off[r]
+            j = np.clip((off[:, None] >= x).sum(axis=1) - 1, 0, x.shape[1] - 2)
+            k = np.arange(len(j))
+            f = (off - x[k, j]) / np.maximum(x[k, j + 1] - x[k, j], 1e-9)
+            ends.append(self.p[r, j] * (1 - f)[:, None] + self.p[r, j + 1] * f[:, None])
+        return ends[0] * (1 - t)[:, None] + ends[1] * t[:, None]
+
+
+def _free(s: np.ndarray, a: float, b: float, blocked) -> tuple[float, float] | None:
+    """The stretch a..b with the mouths it starts and ends in taken off its ends (one along its middle stays)."""
+    inside = np.flatnonzero((s >= a - 0.02) & (s <= b + 0.02))
+    if blocked is not None:
+        clear = inside[~np.asarray(blocked, bool)[inside]]
+    else:
+        clear = inside
+    return (float(s[clear[0]]), float(s[clear[-1]])) if len(clear) > 1 else None
+
+
+def _margins(st: dict, zones: Sequence[dict], width: float) -> tuple[float, float]:
+    """What marked parking bays take off the left and the right of a stretch's carriageway; nothing where the lanes
+    wouldn't fit beside them (a clearway's lanes run over its bays)."""
+    out = {"L": 0.0, "R": 0.0}
+    for z in zones:
+        if z.get("lined") and not z.get("yellow") and z["from_m"] < st["to_m"] and z["to_m"] > st["from_m"]:
+            out[z["side"]] = BAY_M
+    if width - out["L"] - out["R"] < len(st["lanes"]) * MIN_LANE_M:
+        return 0.0, 0.0
+    return out["L"], out["R"]
+
+
+def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, zones: Sequence[dict] = (),
+          crossings: Sequence[float] = ()) -> Built:
+    """The lines and arrows of `found` (`plan`) on the ribbon `rb`, whose rows are at stations `s`. `blocked`: the
+    stations in a side road's, ramp's or roundabout's mouth on either side; `zones`: the parking zones
+    (`core.parking`); `crossings`: the stations of the pedestrian crossings, which an arrow keeps clear of."""
+    s = np.asarray(s, float)
+    stats = {"stretches": 0, "arrows": 0, "lines_m": 0.0, "left_out": 0}
+    records: list = []
+    stretches = found.get("stretches") or []
+    if not stretches:
+        return Built([], stats, records)
+    surf = _Surface(rb, s)
+    left, right = surf.off[:, -1], -surf.off[:, 0]
+    pos: list[np.ndarray] = []
+    tri: list[np.ndarray] = []
+    count = 0
+
+    def put(points: np.ndarray, faces: np.ndarray):
+        nonlocal count
+        pos.append(points)
+        tri.append(np.asarray(faces, np.int64) + count)
+        count += len(points)
+
+    def line(t0: float, t1: float, offset):
+        ts = np.unique(np.concatenate([[t0, t1], s[(s > t0) & (s < t1)]]))
+        o = offset(ts)
+        k = np.arange(len(ts) - 1) * 2
+        put(np.stack([surf.at(ts, o + LINE_W_M / 2), surf.at(ts, o - LINE_W_M / 2)], axis=1).reshape(-1, 3),
+            np.concatenate([np.column_stack([k, k + 1, k + 3]), np.column_stack([k, k + 3, k + 2])]))
+        stats["lines_m"] += t1 - t0
+
+    for st in stretches:
+        record = {"from_m": st["from_m"], "to_m": st["to_m"], "way_ids": st["way_ids"], "lanes": len(st["lanes"])}
+        free = _free(s, st["from_m"], st["to_m"], blocked)
+        if free is None:
+            stats["left_out"] += 1
+            records.append({**record, "left_out": "in_a_mouth"})
+            continue
+        a, b = free
+        lanes = st["lanes"]
+        n = len(lanes)
+        inside = (s >= a - 0.02) & (s <= b + 0.02)
+        m_l, m_r = _margins(st, zones, float((left + right)[inside].min()))
+        lane_w = np.minimum((left + right - m_l - m_r) / n, MAX_LANE_M)
+        middle = (left - m_l - right + m_r) / 2
+
+        def across(k: float, lane_w=lane_w, middle=middle, n=n):
+            """The offset of the line `k` lanes from the block's left edge, as a function of the station."""
+            return lambda ts: np.interp(ts, s, middle + (n / 2 - k) * lane_w)
+
+        for k in range(1, n):
+            d0, d1 = lanes[k - 1][0], lanes[k][0]
+            if d0 != d1:
+                line(a, b, across(k))
+                continue
+            solid = (max(a, b - SOLID_M), b) if d0 > 0 else (a, min(b, a + SOLID_M)) if d0 < 0 else (a, b)
+            line(*solid, across(k))
+            for j in range(int(a // ROAD_TILE_M), int(b // ROAD_TILE_M) + 1):
+                t0, t1 = max(j * ROAD_TILE_M, a), min(j * ROAD_TILE_M + DASH_M, b)
+                if d0 > 0:
+                    t1 = min(t1, solid[0])
+                else:
+                    t0 = max(t0, solid[1])
+                if t1 - t0 > 0.5:
+                    line(t0, t1, across(k))
+        drawn = 0
+        for k, (d, arrows) in enumerate(lanes):
+            if not arrows or not d:
+                continue
+            outline, length = shape(arrows)
+            tip = HOLD_M
+            for _ in range(MAX_SETS):
+                near = [abs((b - x if d > 0 else x - a) - tip - length / 2) for x in crossings]
+                if near and min(near) < length / 2 + CROSSING_CLEAR_M:
+                    tip += length + 2 * CROSSING_CLEAR_M
+                if tip + length > b - a:
+                    break
+                tail = b - tip - length if d > 0 else a + tip + length
+                _arrow(surf, outline, tail, d, across(k + 0.5), put)
+                drawn += 1
+                tip += REPEAT_M
+        stats["stretches"] += 1
+        stats["arrows"] += drawn
+        records.append({**record, "arrows": drawn, "lane_m": round(float(lane_w[inside].mean()), 2)})
+    stats["lines_m"] = round(stats["lines_m"], 1)
+    return Built(_meshes(pos, tri, frame), stats, records)
+
+
+def _arrow(surf: _Surface, outline, tail: float, d: int, centre, put) -> None:
+    """One arrow, its tail at station `tail`, cut at the road's rows and at its columns' lines, so every piece is flat
+    on the road's own faces."""
+    # To (station, offset from the lane's middle): forwards as drawn; against the route, turned half round.
+    placed = shapely.transform(outline, lambda p: np.column_stack([tail + d * p[:, 0], d * p[:, 1]]))
+    lo, _, hi, _ = placed.bounds
+    s = surf.s
+    ts = np.unique(np.concatenate([[lo, hi], s[(s > lo) & (s < hi)]]))
+    for t0, t1 in zip(ts, ts[1:]):
+        mid = (t0 + t1) / 2
+        c = float(centre(np.array([mid]))[0])
+        row = int(np.clip(np.searchsorted(s, mid) - 1, 0, len(s) - 2))
+        cols = (surf.off[row] + surf.off[row + 1]) / 2 - c
+        edges = [-9.0, *cols[1:-1].tolist(), 9.0]
+        for y0, y1 in zip(edges, edges[1:]):
+            piece = shapely.intersection(placed, shapely.box(t0, y0, t1, y1))
+            for poly in shapely.get_parts(piece):
+                if poly.geom_type != "Polygon" or poly.area < 1e-5:
+                    continue
+                for face in shapely.get_parts(shapely.constrained_delaunay_triangles(poly)):
+                    p = np.asarray(face.exterior.coords)[:3]
+                    put(surf.at(p[:, 0], centre(p[:, 0]) + p[:, 1]), np.array([[0, 1, 2]]))
+
+
+def _meshes(pos: list, tri: list, frame: LocalFrame) -> list[Mesh]:
+    from mapcreator.core.mesh import soup_meshes
+
+    if not pos:
+        return []
+    p = np.vstack(pos)
+    p[:, 2] += LIFT_M
+    # One piece per few thousand triangles, so a long road's paint splits under the vertex limit.
+    faces = np.vstack(tri)
+    # The texture tiles every metre of ground: only its faint wear shows.
+    uv = (p[:, :2] - p[:, :2].min(axis=0)) / 2.0
+    pieces = [(p, uv, faces[k:k + 5000]) for k in range(0, len(faces), 5000)]
+    return soup_meshes(f"{MESH_PREFIX}0", MATERIAL, pieces, frame)
+
+
+def texture(size: int = 64) -> Image.Image:
+    """White road paint, a little worn, as the road texture's own lines are."""
+    from mapcreator.core.textures import tileable_noise
+
+    wear = tileable_noise(size, 0.8, 31)[..., None]
+    return Image.fromarray(np.clip(np.array(PAINT_WHITE) * (0.92 + 0.08 * wear), 0, 255).astype(np.uint8))
