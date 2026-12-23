@@ -36,7 +36,7 @@ Add `providers/venues/w<id>.py`, named for the circuit's OpenStreetMap way, with
 
 ## Pit lane
 
-`core/race/pit_lane.py`. The lane is cut into the ground as patches. **Nothing here has been tried in game yet**, nor have the lane's painted lines been drawn.
+`core/race/pit_lane.py`. The lane is cut into the ground as patches. The lane's painted lines aren't drawn yet.
 
 - **Where it is:** the venue's `pit_lane` ways, in the facts' order where they give one, else OpenStreetMap's. Beside a mapped `pit_wall` the drive line keeps close to the wall, where Motorsport Australia's circuit race regulations put the fast lane. Nothing is built where the ways don't run from the track back to the track.
 - **Working lane:** paved areas OpenStreetMap maps as part of the pit lane (Symmons Plains' concrete apron), or the ground between the facts' `pit_wall` and `pit_lane_outer_edge` (Baskerville, measured from theLIST's AerialPhoto2024). With neither, enough to make the whole lane 12 m wide (an estimate).
@@ -45,6 +45,12 @@ Add `providers/venues/w<id>.py`, named for the circuit's OpenStreetMap way, with
 - **AI line:** `ai/pit_lane.ai` follows the racing line to 25 m before the entry, then the drive line at 40 km/h, and is back on the racing line 70 m past the exit.
 - **Wall:** a slab 1 m high along `pit_wall`. Its real height isn't known.
 - **Direction:** the real one only. A reversed layout gets no pit boxes or AI line from here.
+- **Seen in game** (December 2026):
+  - Symmons Plains, a race with 26 cars low on fuel: all came in on the same lap, stopped 3 to 11 cm from the middle of their own box, stood 5 to 25 s and raced on. None hit the wall or the garages, or used the lane as a short cut.
+  - One car driven in and out at both tracks: no bump at the entry or the exit, and the pit status starts and ends within 5 m of the limit lines.
+  - When nearly all leave at once, cars pass through each other in the lane and part of the way down the exit road. The game seems to switch car collisions off there.
+  - At Baskerville no AI car left its box in 3 minutes of practice. Whether that's this track or how the game's practice works isn't known.
+  - **Not seen yet:** the 12 m to pull out from the first box, and limit lines right across the lane.
 
 ## Pit buildings
 
