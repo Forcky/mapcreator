@@ -541,6 +541,74 @@ def test_a_kerbed_junction_s_stub_flares_at_its_return_and_its_kerb_runs_round_i
     assert not kerbs.stub_weights(d, False).any()
 
 
+def _kerbed_junction(drop, **kw):
+    """A kerbed road with one kerbed side road, on flat ground `drop` below it: (stations, ribbon, `stubs.build`'s)."""
+    from tests.test_stubs import FRAME as SFRAME, GROUND as ROAD_H, flat, junction, road
+
+    c, sec = road()
+    st = stubs.plan([{**junction(300.0, 90.0), "flare_radius_m": kerbs.RETURN_M}], c, sec, flat())["stubs"][0]
+    st["kerb"] = True
+    n = len(c["s"])
+    k = np.ones(n)
+    kb = kerbs.Kerbs({"L": k, "R": k}, {"L": np.full(n, 2.5), "R": np.full(n, 2.5)},
+                     {"L": np.full(n, 2.5), "R": np.full(n, 2.5)}, {"L": np.zeros(n, bool), "R": np.zeros(n, bool)})
+    caps = stubs.mainline_caps([st], c["xy"], c["heading"])
+    ground = flat(ROAD_H - drop)
+    rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
+                           sec["slope_left"], sec["slope_right"], ground, skirt_cap_l=caps[0], skirt_cap_r=caps[1],
+                           run_out=True, **kb.ribbon())
+    b = stubs.build([st], rb, c["s"], SFRAME, ground, skirt=True, main_xy=c["xy"], kerbs=kb, **kw)
+    return st, rb, b, ground
+
+
+def test_the_ground_in_a_side_road_s_corner_eases_down_from_its_footpaths_and_returns():
+    """Beside the mouth each road's skirt is held to about 0.5 m and a kerb return has none, so the footpath's whole
+    height over the ground went in a step of up to 1 in 1 (West Hobart and New Town, Dec 2026)."""
+    _, before, b0, dem = _kerbed_junction(0.5)
+    assert before.corners is None
+    st, rb, b, _ = _kerbed_junction(0.5, corners=np.zeros((0, 2)))
+    left = st["side"] == "left"
+    back, outer = (rb.road_cols.start - 1, 0) if left else (rb.road_cols.stop, rb.e.shape[1] - 1)
+    row = st["mouth"]["rows"][0]
+    span = np.hypot(rb.e[row, outer] - rb.e[row, back], rb.n[row, outer] - rb.n[row, back])
+    assert span < 2.5  # held short by the side road
+    assert (before.h[row, back] - before.h[row, outer]) / span > 0.25
+    assert 0 < (rb.h[row, back] - rb.h[row, outer]) / span < 0.12
+    assert np.allclose(rb.h[:, back], before.h[:, back])  # the footpath stays where it was
+    # A return's edge meets the ground at its own height, which falls away gently in every direction off the pieces.
+    ground = rb.run_out(dem)
+    for xy, h in b.footprint.edges:
+        assert np.allclose(ground(xy[:, 0], xy[:, 1]), h, atol=0.02)
+        for a in np.linspace(0, 2 * np.pi, 8, endpoint=False):
+            far = xy + 1.0 * np.array([np.cos(a), np.sin(a)])
+            assert np.abs(ground(far[:, 0], far[:, 1]) - h).max() < 0.15
+    # The DEM's own from BANK_MAX_M out, and nothing raised above the footpaths.
+    pts = np.vstack([xy for xy, _ in b.footprint.edges])
+    assert ground(pts[:, 0] + 300.0, pts[:, 1]) == pytest.approx(dem(pts[:, 0], pts[:, 1]))
+    assert max(np.max(r.h) for r in [rb, *b.footprint.ribbons]) <= max(
+        np.max(r.h) for r in [before, *b0.footprint.ribbons]) + 1e-9
+    # The stub's grass is drawn at its raised ribbon's heights.
+    grass = np.concatenate([m.positions[:, 1] for m in b.meshes if m.name.startswith("1GRASS_J")])
+    grass0 = np.concatenate([m.positions[:, 1] for m in b0.meshes if m.name.startswith("1GRASS_J")])
+    assert len(grass) == len(grass0) and (grass >= grass0 - 1e-5).all() and (grass > grass0 + 0.1).any()
+
+
+def test_a_corner_s_ground_is_left_alone_above_the_footpaths_and_short_of_another_road():
+    _, rb, b, dem = _kerbed_junction(-0.6, corners=np.zeros((0, 2)))  # a cutting: the ground stands above them
+    assert rb.corners is None and rb.run_out(dem) is dem
+    _, plain, b0, _ = _kerbed_junction(-0.6)
+    assert np.array_equal(rb.h, plain.h)
+    # Another road's centreline 5 m out from a return, away from the junction: no bank reaches past half way to it.
+    st, wide, b, dem = _kerbed_junction(0.5, corners=np.zeros((0, 2)))
+    xy = b.footprint.edges[0][0]
+    p, mid = xy[len(xy) // 2], sum(st["mouth"]["rows"]) // 2
+    out = p - np.array([wide.e[mid, wide.road_cols.start + 2], wide.n[mid, wide.road_cols.start + 2]])
+    out /= np.hypot(*out)
+    _, rb, _, _ = _kerbed_junction(0.5, corners=(p + 5.0 * out)[None])
+    q = (p + 4.0 * out)[None]
+    assert wide.corners(q)[0] > 0.1 and rb.corners(q)[0] == 0.0
+
+
 # -- what stands beside a kerbed road ---------------------------------------------------------------------------------
 
 def test_posts_stand_on_the_footpath_behind_the_kerb_face():
