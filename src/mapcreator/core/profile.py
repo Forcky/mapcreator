@@ -244,7 +244,7 @@ GRAVITY = 9.81
 # The posted speed is trusted up to these: on lesser roads it's often the state's default limit, not one the road
 # suits. Where none is mapped, the second.
 MEND_KMH = {"motorway": (110.0, 100.0), "trunk": (110.0, 100.0), "primary": (110.0, 100.0),
-            "secondary": (80.0, 60.0), "tertiary": (80.0, 60.0)}
+            "secondary": (80.0, 60.0), "tertiary": (80.0, 60.0), "raceway": (100.0, 100.0)}
 MEND_KMH_OTHER = (60.0, 50.0)
 # A highway posted over a town's 60 km/h is built for more than its sign: it's tested at 100 whatever it says, as the
 # roads measured above were. (The Kingston Bypass and the Southern Outlet are signed 80 where their false humps are.)

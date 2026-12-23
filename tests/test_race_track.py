@@ -1,0 +1,330 @@
+"""Race tracks through the pipeline: found, routed on, started at their real line, and built as no country road is."""
+
+import dataclasses
+import json
+import sqlite3
+import types
+from contextlib import closing
+
+import numpy as np
+import pytest
+import shapely
+from PIL import Image
+from test_circuit import E0, EMPTY, N0, STAGES, Crowns, Ground, at, osm, ring
+
+from mapcreator import config, regions
+from mapcreator.core import ai_line, kn5, layout, package, race, racing_line
+from mapcreator.core import section as section_core
+from mapcreator.core.scene import Material, Mesh
+from mapcreator.job import Job
+from mapcreator.pipeline import mesh_stage, profile_stage, race_track, section_stage, track_stage
+from mapcreator.pipeline.workdir import WorkDir
+from mapcreator.providers import venues
+from mapcreator.providers.osm import graph, index, overpass
+from mapcreator.providers.osm import roads as osm_roads
+
+RACEWAY = {"highway": "raceway", "name": "Test Raceway", "oneway": "yes", "access": "private", "surface": "asphalt"}
+PIT = {"highway": "raceway", "name": "Pit Lane"}
+LOOP = ring()  # 600 x 420 m half axes, anticlockwise from its east end
+
+
+def tracks():
+    """The circuit (way 1), its pit lane (2), a link across it (3) and a paddock road (4)."""
+    inside = [LOOP[2], LOOP[2] * 0.93, LOOP[5] * 0.93, LOOP[5]]
+    return osm((LOOP, RACEWAY), (inside, PIT), ([LOOP[20], LOOP[22] * 0.9, LOOP[24]], {"highway": "raceway"}),
+               ([LOOP[2] * 0.93, LOOP[2] * 0.8], {"highway": "service"}))
+
+
+# -- the map data ------------------------------------------------------------------------------------------------------
+
+def test_a_raceway_is_routed_on_whoever_may_enter_it_but_not_a_horse_track():
+    assert graph.refusal(RACEWAY) is None and overpass.route_way(RACEWAY)
+    assert graph.refusal(RACEWAY | {"sport": "motor;karting"}) is None
+    assert graph.refusal(RACEWAY | {"sport": "horse_racing"}) == "not_cars"
+    assert "horse_racing" in graph.refusal_message(0, RACEWAY | {"sport": "horse_racing"}, "not_cars")
+
+
+@pytest.mark.parametrize("tags, pit", [
+    (PIT, True), ({"highway": "service", "name": "Pits"}, True), ({"highway": "raceway", "raceway": "pit_lane"}, True),
+    (RACEWAY, False), ({"highway": "raceway", "name": "Pitt Park"}, False),
+    ({"highway": "residential", "name": "Pit Lane"}, False)])
+def test_a_pit_lane_is_known_by_its_name_or_tags(tags, pit):
+    assert graph.is_pit_lane(tags) is pit
+    assert (graph._factor(tags) == graph.PIT_LANE_FACTOR) is pit
+
+
+def way_xml(i, nodes, tags):
+    return (f'<way id="{i}">' + "".join(f'<nd ref="{n}"/>' for n in nodes)
+            + "".join(f'<tag k="{k}" v="{v}"/>' for k, v in tags.items()) + "</way>")
+
+
+BOX = (147.29, -42.81, 147.32, -42.79)
+
+
+@pytest.fixture(scope="module")
+def raceway_index(tmp_path_factory):
+    """A raceway with a tyre wall, a gravel trap and a shed beside it, and the same wall 5 km away."""
+    places = {1: (147.300, -42.800), 2: (147.302, -42.800), 3: (147.302, -42.799), 4: (147.301, -42.7985),
+              5: (147.3015, -42.7985), 6: (147.3015, -42.7983), 7: (147.360, -42.800), 8: (147.361, -42.800)}
+    text = '<?xml version="1.0"?><osm version="0.6">' + "".join(
+        f'<node id="{i}" lat="{y}" lon="{x}"/>' for i, (x, y) in places.items())
+    text += way_xml(10, [1, 2, 3, 1], RACEWAY) + way_xml(11, [4, 5], {"barrier": "tyres", "operator": "x"})
+    text += way_xml(12, [4, 5, 6, 4], {"natural": "sand"}) + way_xml(13, [4, 5, 6, 4], {"building": "shed"})
+    text += way_xml(14, [7, 8], {"barrier": "tyres"}) + way_xml(15, [4, 5], {"natural": "tree_row"}) + "</osm>"
+    src = tmp_path_factory.mktemp("raceway") / "x.osm"
+    src.write_text(text, encoding="utf-8")
+    counts = index.build_index(src, src.with_suffix(".sqlite"), reader="xml")
+    assert (counts["raceways"], counts["venue_ways"], counts["buildings"], counts["skipped"]) == (1, 2, 1, 0)
+    return src
+
+
+def test_the_index_keeps_raceways_and_only_what_stands_beside_one(raceway_index):
+    path = raceway_index.with_suffix(".sqlite")
+    found, _ = index.tracks(path, BOX)
+    assert [(e["id"], e["tags"]) for e in found["elements"] if e["type"] == "way"] == [(10, RACEWAY)]
+    beside = index.venue(path, BOX)
+    assert [r["id"] for r in beside] == [11, 12, 13]
+    assert beside[0]["tags"] == {"barrier": "tyres"} and beside[0]["lonlat"][0] == [147.301, -42.7985]
+
+
+def test_the_index_read_with_osmium_is_the_same(raceway_index):
+    pytest.importorskip("osmium")
+    out = raceway_index.with_name("osmium.sqlite")
+    index.build_index(raceway_index, out, reader="osmium")
+
+    def rows(p):
+        with closing(sqlite3.connect(p)) as con:
+            return con.execute("SELECT id, kind, tags_json, coords, node_ids FROM ways ORDER BY id").fetchall()
+
+    assert rows(out) == rows(raceway_index.with_suffix(".sqlite"))
+
+
+def test_an_index_from_before_raceways_still_serves_its_tracks(raceway_index, tmp_path):
+    old = tmp_path / "old.sqlite"
+    old.write_bytes(raceway_index.with_suffix(".sqlite").read_bytes())
+    with closing(sqlite3.connect(old)) as con:
+        con.executescript("DELETE FROM ways WHERE kind IN ('raceway', 'venue'); DROP TABLE raceway_rtree; "
+                          "DROP TABLE venue_rtree;")
+    assert index.tracks(old, BOX)[0]["elements"] == []
+    with pytest.raises(index.IndexUnavailable, match="rebuild"):
+        index.venue(old, BOX)
+
+
+def test_overpass_gives_what_the_index_does(raceway_index):
+    data = {"elements": [{"type": "node", "id": i, "lon": x, "lat": y} for i, x, y in
+                         [(4, 147.301, -42.7985), (5, 147.3015, -42.7985), (6, 147.3015, -42.7983)]]
+            + [{"type": "way", "id": 13, "nodes": [4, 5, 6, 4], "tags": {"building": "shed"}},
+               {"type": "way", "id": 12, "nodes": [4, 5, 6, 4], "tags": {"natural": "sand"}},
+               {"type": "way", "id": 11, "nodes": [4, 5], "tags": {"barrier": "tyres", "operator": "x"}}]}
+    assert index.as_venue(data) == index.venue(raceway_index.with_suffix(".sqlite"), BOX)
+    query = overpass.venue_query_for_bbox(-42.81, 147.29, -42.79, 147.32)
+    assert "tyres" in query and '["building"](-42.81' in query
+
+
+# -- the facts ---------------------------------------------------------------------------------------------------------
+
+def test_every_fact_says_where_it_came_from():
+    import importlib
+    import pkgutil
+
+    found = [m.name for m in pkgutil.iter_modules(venues.__path__)]
+    assert {"w139014945", "w141008363"} <= set(found)
+    for name in found:
+        for key, fact in importlib.import_module(f"{venues.__name__}.{name}").FACTS.items():
+            for f in fact if isinstance(fact, list) else [fact]:
+                assert {"source", "licence", "estimated"} <= set(f), f"{name} {key}"
+
+
+def test_facts_come_in_metres_and_are_credited():
+    to_xy = regions.region_for(147.29, -42.74).to_xy()
+    facts = venues.load(139014945, to_xy)
+    a, b = np.array(facts["start_line"]["xy"])
+    assert np.hypot(*(a - b)) == pytest.approx(10.1, abs=0.3)
+    assert venues.attributions(facts) == [venues.THELIST_PHOTOS]
+    assert venues.load(1, to_xy) == {} and venues.attributions({}) == []
+
+
+# -- the road's own rules ----------------------------------------------------------------------------------------------
+
+def test_a_race_track_s_surfaces_are_written_only_where_it_has_them():
+    assert "KERB" not in package.surfaces_ini() and package.surfaces_ini(race=()) == package.surfaces_ini()
+    text = package.surfaces_ini(race={"PITLANE", "KERB"})
+    assert text.index("KEY=KERB") < text.index("KEY=PITLANE") and "KEY=SAND" not in text
+    assert text.count("IS_PITLANE=1") == 1
+
+
+def test_a_line_that_kinks_at_new_bounds_is_solved_again_from_the_centreline(monkeypatch):
+    """Baskerville's forward line had a 2.5 m radius where the room for a slide out of a bend stopped."""
+    d = np.arange(0.0, 601.0)
+    k = np.where((d > 200) & (d < 260), 1 / 30, 0) - np.where((d > 300) & (d < 360), 1 / 30, 0)
+    h = np.cumsum(k)
+    e, n = np.cumsum(np.cos(h)), np.cumsum(np.sin(h))
+    half = np.full(len(d), 5.0)
+
+    def solve(**kw):
+        return racing_line.offsets(d, e, n, h, k, half, half, hold_until=60.0, hold_from=540.0, **kw)
+
+    cold = solve()
+    bad = dataclasses.replace(cold, n=np.where(np.arange(len(cold.n)) == 140, 3.0, -3.0))
+    real = racing_line._newton
+    monkeypatch.setattr(racing_line, "_newton", lambda p, lo, hi, x, far=False: (
+        (x, 1) if np.abs(np.diff(x)).max() > 2 else real(p, lo, hi, x, far)))  # stuck in the kink it's given
+    assert solve(start=bad).n == pytest.approx(cold.n)
+
+
+# -- the whole build ---------------------------------------------------------------------------------------------------
+
+FACT = {"source": "made up", "licence": "none", "estimated": False}
+START_AT = 15  # the loop's node the start line is painted at
+
+
+def facts(way, to_xy=None):
+    a, b = LOOP[START_AT] * 1.01, LOOP[START_AT] * 0.99
+    return {"width": {"value_m": 11.0, **FACT},
+            "start_line": {"xy": [[E0 + a[0], N0 + a[1]], [E0 + b[0], N0 + b[1]]], **FACT},
+            "car_grid": {"rows": 5, "row_pitch_m": 12.0, "column_gap_m": 5.0, "front_behind_line_m": 1.0,
+                         "pole": "left", **FACT}}
+
+
+SEEN = {}
+
+
+def _plan(venue, ctx):
+    SEEN["plan"] = (venue, ctx)
+    return [{"at_m": round(ctx.start_m, 2)}]
+
+
+def _slab(name, ctx, d):
+    e, n = np.array([ctx.beside(d + a, b) for a, b in ((0, 0), (2, 0), (2, 1), (0, 1))]).T
+    pos = ctx.frame.to_ac(e, n, ctx.ground(e, n) + 0.02)
+    return Mesh(name, "race_test", pos.astype("f4"), np.tile([0, 1, 0], (4, 1)).astype("f4"), np.zeros((4, 2), "f4"),
+                np.array([[0, 1, 2], [0, 2, 3]], "u2"))
+
+
+def _build(records, ctx):
+    return race.Built([_slab("RACETEST_0", ctx, records[0]["at_m"])], {"race_test": Material("race_test", "race_test")},
+                      {"race_test": Image.new("RGB", (64, 64), (200, 30, 30))},
+                      zones=shapely.Point(ctx.beside(records[0]["at_m"], 0)).buffer(2))
+
+
+def _layout(ctx, lay):
+    SEEN[lay.key] = ctx
+    return race.Built([_slab("RACELAYOUT_0", ctx, 100.0)])
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    """The loop as a race track, built from its points to its checked track, with one made-up item."""
+    real = regions.job_region
+    off = {f: None for f in ("buildings", "building_records", "power", "parcels", "kerb_lines", "street_trees",
+                             "kerb_use", "speed_limits", "structures", "vegetation")}
+
+    def region(waypoints):
+        return dataclasses.replace(real(waypoints), elevation=lambda s: Ground(), canopy=lambda s: Crowns(), **off)
+
+    item = types.SimpleNamespace(plan=_plan, build=_build, layout=_layout)
+    lon, lat = regions.region_for(147.25, -42.81).to_lonlat().transform(E0 + LOOP[30, 0] - 20, N0 + LOOP[30, 1])
+    wall = {"id": 90, "tags": {"barrier": "tyres"}, "lonlat": [[lon, lat], [lon, lat + 0.0005]]}
+    with pytest.MonkeyPatch.context() as m:
+        for stage in STAGES:
+            if hasattr(stage, "job_region"):
+                m.setattr(stage, "job_region", region)
+        for name in ("for_bbox", "railways_and_paths_for_bbox", "road_nodes_for_bbox", "track_nodes_for_bbox"):
+            m.setattr(osm_roads, name, lambda *a, **k: EMPTY)
+        m.setattr(osm_roads, "service_ways_for_bbox", lambda *a, **k: tracks())
+        m.setattr(osm_roads, "tracks_for_bbox", lambda *a, **k: (tracks(), True))
+        m.setattr(osm_roads, "venue_for_bbox", lambda *a, **k: [wall])
+        m.setattr(mesh_stage, "_water_bodies", lambda *a, **k: [], raising=False)
+        m.setattr(venues, "load", facts)
+        m.setattr(race, "items", lambda: iter([("extras", item)]))
+        work = WorkDir(tmp_path_factory.mktemp("race"))
+        points = [at(*(LOOP[i] * 1.001)) for i in (0, 15, 30, 45, 0)]
+        job = Job(track_id="loop", waypoints=points, circuit=True)
+        settings = dataclasses.replace(config.load(), meta_canopy=False)
+        results = {stage.__name__.rpartition(".")[2]: stage.run(job, settings, work) for stage in STAGES}
+    return work, results
+
+
+def test_a_raceway_builds_and_passes_the_track_s_own_checks(built):
+    _, results = built
+    assert results["validate_stage"]["ok"], results["validate_stage"]
+    assert results["mesh_stage"]["furniture"] == results["mesh_stage"]["guard_rails"] == {"skipped": "race track"}
+
+
+def test_the_route_stage_writes_what_stands_round_the_track(built):
+    work, _ = built
+    place = race_track.venue(work)
+    assert place.raceway == 1 and place.name == "Test Raceway"
+    assert {w["id"]: w["role"] for w in place.ways} == {1: "circuit", 2: "pit_lane", 3: "link", 4: "service"}
+    assert len(place.role("link")[0]["meets"]) == 2 and place.role("service")[0]["meets"] == []
+    assert [b["id"] for b in place.barriers] == [90] and place.facts["paths_over"] == []
+
+
+def test_the_track_starts_at_its_painted_line_both_ways(built):
+    work, _ = built
+    line = np.array(facts(1)["start_line"]["xy"]).mean(axis=0)
+    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
+    want = mesh_stage.frame_for(c["xy"], c["z"]).to_ac(line[:1], line[1:], np.zeros(1))[0, [0, 2]]
+    for key in ("forward", "reverse"):
+        model = kn5.read(work.root / track_stage.STAGE / "loop" / f"loop_{key}.kn5")
+        dummies = {n["name"]: n["matrix"][3, [0, 2]] for n in model["nodes"] if n["class"] == 1 and "matrix" in n}
+        gate = (dummies["AC_TIME_0_L"] + dummies["AC_TIME_0_R"]) / 2
+        assert np.hypot(*(gate - want)) < 3.0
+        starts = np.array([dummies[f"AC_START_{i}"] for i in range(10)])
+        assert "AC_START_10" not in dummies
+        away = np.hypot(*(starts - gate).T)
+        assert away[0] < away[2] < away[8] and away[2] - away[0] == pytest.approx(12.0, abs=0.6)
+
+
+def test_the_road_has_the_venue_s_width(built):
+    work, _ = built
+    sec = np.load(work.root / section_stage.STAGE / "section.npz")
+    assert np.allclose(sec["half_left"] + sec["half_right"], 11.0)
+
+
+def test_an_item_sees_the_track_and_goes_into_it(built):
+    work, _ = built
+    venue, ctx = SEEN["plan"]
+    assert venue.raceway == 1 and ctx.start_m == pytest.approx(layout.GATE_FROM_END_M, abs=1.5)
+    assert ctx.tarmac.area == pytest.approx(11.0 * ctx.length, rel=0.01)
+    doc = json.loads((work.root / mesh_stage.STAGE / race_track.RECORDS).read_text())
+    assert doc["records"]["extras"] == [{"at_m": round(ctx.start_m, 2)}] and "extras" in doc["zones"]
+    for key in ("forward", "reverse"):
+        lay = SEEN[key]
+        assert len(lay.grid) == 10 and isinstance(lay.line, ai_line.AiLine) and lay.zones["extras"].area > 10
+        names = {n["name"] for n in kn5.read(work.root / track_stage.STAGE / "loop" / f"loop_{key}.kn5")["nodes"]}
+        assert {"RACETEST_0", "RACELAYOUT_0"} <= names
+
+
+def test_with_too_few_boxes_the_grid_is_cut_to_match():
+    def dummy(name):
+        return types.SimpleNamespace(name=name)
+
+    whole = [dummy(f"AC_{k}_{i}") for k in ("START", "PIT") for i in range(4)] + [dummy("AC_TIME_0_L")]
+    out = [d.name for d in race_track.with_dummies(whole, [dummy("AC_PIT_0"), dummy("AC_PIT_1")])]
+    assert out == ["AC_START_0", "AC_START_1", "AC_TIME_0_L", "AC_PIT_0", "AC_PIT_1"]
+    assert race_track.with_dummies(whole, []) is whole
+
+
+def test_the_edge_line_stops_where_the_facts_say():
+    s = np.arange(0.0, 101.0)
+    xy = np.column_stack([s, 0 * s])
+    place = race.Venue(1, None, facts={"edge_gaps": [{"xy": [[30, 5], [20, 5]]}, {"xy": [[60, -5], [70, -5]]}]})
+    gaps = race_track.edge_gaps(place, s, xy, 0 * s)
+    assert np.flatnonzero(gaps["L"]).tolist() == list(range(20, 31))
+    assert np.flatnonzero(gaps["R"]).tolist() == list(range(60, 71))
+    assert race_track.edge_gaps(race.Venue(1, None), s, xy, 0 * s) is None
+
+
+def test_a_road_that_only_touches_a_raceway_is_no_race_track():
+    ways = [{"id": 1, "tags": {"highway": "residential"}}, {"id": 2, "tags": RACEWAY}]
+    xy = np.array([[0.0, 0], [100, 0], [140, 0]])
+    route = types.SimpleNamespace(xy=xy, seg_way=np.array([0, 1]), ways=ways)
+    assert race_track.circuit_way(route) is None
+    route.seg_way = np.array([1, 0])
+    assert race_track.circuit_way(route) == 2
+
+
+def test_a_raceway_s_width_is_a_circuit_s():
+    assert section_core.width_from_tags(RACEWAY) == (section_core.RACEWAY_M, "class")
+    assert section_core.width_from_tags(RACEWAY | {"sport": "karting", "lanes": "2"})[0] == section_core.KART_TRACK_M
