@@ -16,12 +16,14 @@ from mapcreator import config, regions
 from mapcreator.core import ai_line, kn5, layout, package, race, racing_line
 from mapcreator.core import section as section_core
 from mapcreator.core.scene import Material, Mesh
-from mapcreator.job import Job
+from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import mesh_stage, profile_stage, race_track, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import venues
 from mapcreator.providers.osm import graph, index, overpass
 from mapcreator.providers.osm import roads as osm_roads
+from mapcreator.service import api, routing
+from mapcreator.service.settings import ServiceSettings
 
 RACEWAY = {"highway": "raceway", "name": "Test Raceway", "oneway": "yes", "access": "private", "surface": "asphalt"}
 PIT = {"highway": "raceway", "name": "Pit Lane"}
@@ -415,3 +417,48 @@ def test_no_grass_grows_through_the_strips_and_patches():
     meshes = [one("1KERB_001", "ripple_red_white"), one("PATCH_00", "gravel_trap"), one("1SAND_P00", "unseen", False),
               one("1PITLANE_P01", "pit_concrete"), one("1GRASS_V000L", "grass"), one("1ROAD_000", "road_race")]
     assert race_track.ground_materials(meshes) == {"ripple_red_white", "gravel_trap", "pit_concrete"}
+
+
+# -- the map page's preview --------------------------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def raceways_alone(tmp_path_factory):
+    """An index of the circuit and nothing else, as the web app has."""
+    data = tracks()["elements"]
+    text = '<osm version="0.6">' + "".join(f'<node id="{e["id"]}" lat="{e["lat"]}" lon="{e["lon"]}"/>' for e in data
+                                          if e["type"] == "node")
+    text += "".join(way_xml(e["id"], e["nodes"], e["tags"]) for e in data if e["type"] == "way"
+                    and e["tags"]["highway"] == "raceway") + "</osm>"
+    src = tmp_path_factory.mktemp("raceways") / "raceways.osm"
+    src.write_text(text, encoding="utf-8")
+    index.build_index(src, src.with_suffix(".sqlite"), reader="xml")
+    return src.with_suffix(".sqlite")
+
+
+class Roads:
+    def preview(self, waypoints, *, circuit=False):
+        return "by road"
+
+
+def waypoints(*places):
+    return [Waypoint(**at(*p)) for p in places]
+
+
+def test_a_circuit_is_previewed_all_round_by_the_build_s_own_router(raceways_alone):
+    router = routing.CircuitRouter(Roads(), raceways_alone)
+    lap = router.preview(waypoints(*(LOOP[i] for i in (0, 15, 30, 45, 0))), circuit=True)
+    assert lap["length_m"] == pytest.approx(np.hypot(*np.diff(LOOP, axis=0).T).sum(), rel=0.01)
+    assert lap["coordinates"][0] == lap["coordinates"][-1]
+
+
+def test_other_previews_go_by_road_and_so_do_all_without_the_index(raceways_alone, tmp_path):
+    lap = waypoints(*(LOOP[i] for i in (0, 15, 30, 45, 0)))
+    off = waypoints(LOOP[0], LOOP[15] * 1.1)  # one point 42 m off the circuit
+    assert routing.CircuitRouter(Roads(), raceways_alone).preview(off) == "by road"
+    assert routing.CircuitRouter(Roads(), tmp_path / "none.sqlite").preview(lap, circuit=True) == "by road"
+
+
+def test_the_web_app_uses_the_raceway_index_it_is_given(raceways_alone):
+    settings = ServiceSettings.from_env({"MAPCREATOR_RACEWAY_INDEX": str(raceways_alone)})
+    assert isinstance(api._default_router(settings), routing.CircuitRouter)
+    assert isinstance(api._default_router(ServiceSettings()), routing.DevRouter)
