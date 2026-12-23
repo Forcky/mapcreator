@@ -550,6 +550,14 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
         ok = np.isfinite(h)
         under_at.append(xs[ok])
         under_h.append(h[ok])
+    # And at the deck's own corners as it's drawn, which validation reads: a kerb's narrow ramp falls between samples.
+    drawn = decks.stations(deck_line, STEP_M)
+    for off in (-width / 2, width / 2):
+        q = decks.offset(drawn, off)
+        h = np.asarray(road(q[:, 0], q[:, 1]), float)
+        ok = np.isfinite(h)
+        under_at.append(cumulative(drawn)[ok])
+        under_h.append(h[ok])
     under_at, under_h = np.concatenate(under_at), np.concatenate(under_h)
     if not len(under_h):
         return _left_out(rec, "it doesn't pass over the built road")

@@ -613,3 +613,29 @@ def test_a_pier_s_headstock_never_hangs_low_over_a_road_wider_than_mapped():
     after = build(wider)
     assert after.records[0]["drawn"] and low(after, wider) >= 4.0 - 0.01
     assert after.records[0]["piers"] == before.records[0]["piers"]  # moved along, not left out
+
+
+def test_a_low_deck_clears_a_kerb_s_ramp_too_narrow_for_the_samples_along_it():
+    """Dec 2026, by Central in Sydney: a low bridge 4 cm under its signed height, over the ramp of a kerb."""
+    c, sec = route_arrays()
+    dem = embankment(4.6)
+    cr = over_crossing("railway", maxheight="4.4", half_len=20.15)
+
+    def corners(built):  # its own, AC north and height
+        v = _deck_vertices(built, "RAILBRIDGE_0_DECK")
+        return v, -v[:, 2]
+
+    _, n0 = corners(rail_and_paths.build([cr], c, sec, FRAME, dem, built_ground(dem), built_road, None))
+    row = n0[(n0 > 0.5) & (n0 < HALF - 0.3)][0]  # a row of corners over the road, between the samples every 0.5 m
+    assert 0.03 < (row + 20.15) % 0.5 < 0.47
+
+    def road(e, n):  # as built, with a ramp 0.15 m up under one row of the deck's corners
+        e, n = np.broadcast_arrays(np.asarray(e, float), np.asarray(n, float))
+        return built_road(e, n) + np.where(np.abs(n - row) < 0.02, 0.15, 0.0)
+
+    built = rail_and_paths.build([cr], c, sec, FRAME, dem, built_ground(dem), road, None)
+    assert built.records[0]["drawn"]
+    v, n = corners(built)
+    h = np.asarray(road(v[:, 0] + FRAME.e0, n + FRAME.n0), float)
+    over = np.isfinite(h) & (np.abs(n - row) < 0.02)
+    assert over.any() and (v[over, 1] - h[over]).min() >= 4.4 - 0.01
