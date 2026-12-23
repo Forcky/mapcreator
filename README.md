@@ -26,7 +26,7 @@ mapcreator build examples/grasstree_hill.json
 
 This builds Grasstree Hill Road in Tasmania (12.8 km, both directions). The first build downloads the road from the public Overpass server and the elevation and scenery data around it; later builds reuse the downloads in `cache/`. The track is written to `out/grasstree_hill/05_track/`: a `grasstree_hill/` folder and `grasstree_hill.zip`. Install it by unzipping it into `assettocorsa/content/tracks`, or by dragging the zip onto Content Manager.
 
-To build another road, copy a job from `examples/` and change its `track_id` and `waypoints` (longitude and latitude, in driving order). For a circuit with counted laps, put the waypoints round a loop, end with the first one again and add `"circuit": true`. `mapcreator <stage> job.json` reruns one stage (`route`, `profile`, `section`, `mesh`, `scenery`, `track`, `validate`). For more than light use, read OSM from a local index rather than public Overpass (below).
+To build another road, copy a job from `examples/` and change its `track_id` and `waypoints` (longitude and latitude, in driving order). For a circuit with counted laps, put the waypoints round a loop, end with the first one again and add `"circuit": true`. For made-up spectators beside a road with two ends, add `"spectators": true`. `mapcreator <stage> job.json` reruns one stage (`route`, `profile`, `section`, `mesh`, `scenery`, `track`, `validate`). For more than light use, read OSM from a local index rather than public Overpass (below).
 
 ## How it works
 
