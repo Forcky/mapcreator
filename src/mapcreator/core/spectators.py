@@ -25,8 +25,8 @@ since the groups are the same in each:
 roads (which is how people walk in), and inside bends within `ACCESS_M` of a side road. Each group needs a clear view:
 a driver must be able to see it past the trees and banks from `VIEW_MIN` places or more on the way to it.
 
-**No collision:** cars pass through them, as they do the stage boards. **Drawing:** one mesh a group, not drawn beyond
-`LOD_OUT_M`. A driver is seldom near more than one or two groups.
+**No collision:** cars pass through them, as they do the stage boards. **Drawing:** one mesh a group, with a `lodOut` of
+`LOD_OUT_M` that the game didn't act on. A driver is seldom near more than one or two groups.
 """
 
 from __future__ import annotations
