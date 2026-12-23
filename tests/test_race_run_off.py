@@ -103,23 +103,55 @@ def test_a_sealed_run_off_fills_the_ground_to_its_trap():
     assert set(built.materials) == set(built.textures) == {"gravel_trap", "run_off"}
 
 
-@pytest.mark.parametrize("behind", ["trap", "nothing"])
-def test_a_sealed_run_off_has_no_dip_beside_the_road(behind):
+def raised_ground():
     """The ground as built falls into a verge at the road's edge and climbs back out to 1 m above the road."""
     ctx = context()
     ctx.z = ctx.z + 10.0
     ctx.ground = lambda e, n: np.interp(np.asarray(n, dtype=float), [5, 7, 9, 40], [10.0, 9.5, 11.0, 11.0])
-    fact = {"source": "news", "licence": "-"} | ({"to_area": 1} if behind == "trap" else {"xy": box(100, 5, 150, 15)})
-    v = venue(areas=[area(1, box(100, 15, 150, 30))] if behind == "trap" else [], facts={"sealed_run_off": [fact]})
-    p = run_off.patches(v, ctx)[-1]
-    n = np.linspace(5, 15, 11)
-    assert p.height(np.full(11, 125.0), n) == pytest.approx(np.linspace(10.0, 11.0, 11))
+    return ctx
+
+
+def test_a_sealed_run_off_climbs_gently_to_the_ground():
+    fact = {"source": "news", "licence": "-", "xy": box(100, 5, 150, 15)}
+    p, = run_off.patches(venue(facts={"sealed_run_off": [fact]}), raised_ground())
+    h = p.height(np.full(41, 125.0), np.linspace(5, 15, 41))
+    assert h[0] == pytest.approx(10.0) and h[-1] == pytest.approx(11.0)
+    assert (np.diff(h) > 0).all()
+
+
+def test_a_sealed_run_off_and_its_trap_have_no_ramp():
+    """The way a car runs off: no steeper than the climb allowed, and no crest or step where the gravel starts."""
+    fact = {"source": "news", "licence": "-", "to_area": 1}
+    v = venue(areas=[area(1, box(100, 15, 150, 60))], facts={"sealed_run_off": [fact]})
+    trap, sealed = run_off.patches(v, raised_ground())
+    n = np.arange(5, 55, 0.5)
+    e = np.full(len(n), 125.0)
+    for top in (trap.height, trap.drive_height):
+        h = np.where(n < 15, sealed.height(e, n), top(e, n))
+        slope = np.diff(h) / 0.5
+        assert h[0] == pytest.approx(10.0) and h[-1] == pytest.approx(11.0 - (0.02 if top is trap.height else 0.10))
+        assert slope.max() <= run_off.CLIMB + 0.01
+        assert np.abs(np.diff(slope)).max() < 0.09  # most of it the gravel's own drop at its edge
+
+
+def test_only_a_trap_with_a_sealed_run_off_is_graded():
+    p, = run_off.patches(venue(areas=[area(1, box(100, 10, 150, 40))]), raised_ground())
+    assert p.height(125.0, 12.0) == pytest.approx(11.0 - run_off.TOP_DROP_M)
+
+
+def test_every_corner_of_an_outline_is_curved():
+    """An L-shaped trap has an inward corner too."""
+    xy = [[100, 10], [150, 10], [150, 25], [120, 25], [120, 40], [100, 40]]
+    p, = run_off.patches(venue(areas=[area(1, xy)]), context())
+    at = np.array(p.outline.exterior.coords)
+    way = np.unwrap(np.arctan2(*np.diff(np.vstack([at, at[1:2]]), axis=0).T[::-1]))
+    assert np.degrees(np.abs(np.diff(way))).max() < 25
 
 
 def test_mapped_corners_are_rounded_and_edges_stay():
     p, = run_off.patches(venue(areas=[area(1, box(100, 10, 150, 30))]), context())
     assert p.outline.bounds == pytest.approx((100, 10, 150, 30), abs=0.01)
-    assert not p.outline.covers(shapely.Point(100.2, 10.2)) and p.outline.covers(shapely.Point(101, 11))
+    assert not p.outline.covers(shapely.Point(100.2, 10.2)) and p.outline.covers(shapely.Point(102, 12))
 
 
 def test_a_link_roads_width_comes_from_the_venue():
