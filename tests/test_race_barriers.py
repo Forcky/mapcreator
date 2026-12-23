@@ -268,6 +268,27 @@ def test_a_rail_beside_the_pit_lane_faces_the_road():
     assert np.median(y) > -58
 
 
+def test_a_painted_rail_stands_close_round_a_corner_and_the_rule_goes_on_behind_the_trap():
+    ctx = oval()
+    ctx.patches.append(race.Patch("trap_0", shapely.box(206, -45, 250, -10), lambda e, n: 0 * e, "SAND", "gravel"))
+    near = {"id": "exit", "xy": [200, 0], "before_m": 0.0, "after_m": 60.0, "from_edge_m": 1.5, "kind": "rail",
+            "paint": "white", "source": "test", "licence": "CC0", "estimated": True}
+    place = race.Venue(1, "Test", facts={"roadside_barriers": [near]})
+    recs = barriers.plan(place, ctx)
+    rail = next(r for r in recs if r["id"] == "exit")
+    line = shapely.LineString(rail["line"])
+    assert line.distance(ctx.tarmac) == pytest.approx(1.5 + barriers.RAIL_D / 2, abs=0.1)
+    assert line.length == pytest.approx(60 * (50 + 5 + 1.65) / 50, rel=0.05)
+    # Nothing behind the rail but where the rule laps its end, and still something behind the trap.
+    rule = lines([r for r in recs if r["source"] == "rule"])
+    assert not rule.intersects(shapely.LineString([(190, 30), (230, 90)]))
+    assert rule.intersects(shapely.LineString([(230, -28), (290, -28)]))
+    assert rule.intersects(shapely.LineString([(206, 2), (290, 5)]))
+    got = barriers.build(recs, ctx)
+    assert {m.material for m in got.meshes if m.renderable and "_RAIL_WHITE" in m.name} == {barriers.WHITE}
+    assert barriers.WHITE in got.materials and barriers.WHITE in got.textures
+
+
 def test_nothing_to_build():
     built = barriers.build([], oval())
     assert built.meshes == [] and built.materials == {} and built.textures == {} and built.zones is None

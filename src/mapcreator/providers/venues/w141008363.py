@@ -7,6 +7,8 @@ NEWS = {"licence": "none needed: a fact", "estimated": True}
 # Which of the mapped walls these are is inferred from their length, 988 m.
 CONCRETE = {"kind": "concrete", "source": "speedcafe.com, 29 Mar 2016: about 1 km of concrete inside the circuit, from "
                                           "part way down the back straight round to Turn 2", **NEWS}
+# Photos of the hairpin, looked at but not measured and no part of the track.
+PHOTOS = {"source": "photos shown by someone who knows the track", "licence": "none needed: a fact", "estimated": True}
 
 FACTS = {
     "name": {"value": "Symmons Plains Raceway", "source": "OpenStreetMap", "licence": "ODbL 1.0", "estimated": False},
@@ -51,12 +53,18 @@ FACTS = {
     "inside_lips": [{"at": [147.2568917, -41.6634278], "before_m": 24.0, "after_m": 36.0,
                      "source": "someone who knows the track, and photos they showed", "licence": "none needed: a fact",
                      "estimated": True}],
+    # White rail stands close round the outside of the hairpin's way out. How far from the edge line, and where it ends,
+    # are judged by eye from photos.
+    "roadside_barriers": [{"id": "hairpin_exit", "at": [147.2568917, -41.6634278], "before_m": 0.0, "after_m": 72.0,
+                           "from_edge_m": 1.5, "kind": "rail", "paint": "white", **PHOTOS}],
     # What the walls OpenStreetMap maps are made of, by way.
     "barrier_kinds": [
         {"way": 347401504, **CONCRETE},
         {"way": 386421382, **CONCRETE},
         {"way": 347401525, **CONCRETE},
         {"way": 347401524, **CONCRETE},
+        # Between the two straights, up to the hairpin.
+        {"way": 386421357, "kind": "rail", "paint": "white", **PHOTOS},
         # Outside Turn 2; the rest of this wall is assumed the same.
         {"way": 347401505, "kind": "rail", "source": "supercars.com, 22 May 2026; speedcafe.com, 10 Nov 2011", **NEWS},
     ],
