@@ -1,0 +1,203 @@
+"""Guard rail, walls, tyres and debris fences on race tracks (`core.race.barriers`)."""
+
+import json
+from importlib import resources
+
+import numpy as np
+import pytest
+import shapely
+
+from mapcreator.core import race
+from mapcreator.core.race import barriers
+from mapcreator.core.scene import LocalFrame
+
+
+def oval(straight=300.0, radius=50.0, half=5.0, ground=lambda e, n: 0.0 * e + 10.0, **more):
+    """An oval driven anticlockwise from half way down its south straight, on level ground 10 m up."""
+    lap = int(round(2 * (straight + np.pi * radius)))
+    s = np.arange(lap + 1, dtype=float) * (2 * (straight + np.pi * radius) / lap)
+    at = (s + straight / 2) % (straight + np.pi * radius)
+    k = np.where(at >= straight, 1 / radius, 0.0)
+    half_lap = (s + straight / 2) // (straight + np.pi * radius) % 2
+    turn = np.clip(at - straight, 0, None) / radius
+    heading = half_lap * np.pi + turn
+    x = np.where(at < straight, at - straight / 2, straight / 2 + radius * np.sin(turn))
+    y = np.where(at < straight, -radius, -radius * np.cos(turn))
+    sign = np.where(half_lap == 0, 1, -1)
+    xy = np.column_stack([x * sign, y * sign])
+    xy[-1] = xy[0]
+    n = len(s)
+    wide = np.full(n, half)
+    return race.Context(s, xy, np.full(n, 10.0), heading, k, wide, wide, np.zeros(n), np.zeros(n),
+                        LocalFrame(0, 0, 0), ground, 0.0, shapely.LineString(xy).buffer(half),
+                        corners=race.corners(s, k), **more)
+
+
+def venue(barriers=(), **facts):
+    return race.Venue(1, "Test", barriers=list(barriers), facts=facts)
+
+
+def fact(id_, kind, xy, **more):
+    return {"id": id_, "kind": kind, "xy": xy, "source": "test", "licence": "CC0", "estimated": False, **more}
+
+
+DONE = {"barriers_complete": {"value": True}}
+
+
+def lines(records):
+    return shapely.union_all([shapely.LineString(r["line"]) for r in records])
+
+
+def extent(mesh, frame):
+    return shapely.MultiPoint(np.column_stack(frame.from_ac(mesh.positions)[:2])), mesh.positions[:, 1]
+
+
+def test_an_unmapped_track_gets_rail_and_tyres_where_cars_hit_head_on():
+    ctx = oval()
+    recs = barriers.plan(venue(), ctx)
+    assert recs and all(r["estimated"] and r["source"] == "rule" for r in recs)
+    assert {r["kind"] for r in recs} == {"rail", "tyre"}
+    assert lines(recs).distance(ctx.tarmac) >= barriers.RULE_CLEAR_M - 0.1
+    # Nothing on the infield of a corner; tyres stand only outside the corners.
+    bend = shapely.box(160, -60, 230, 60)
+    assert lines(recs).intersection(bend).length > 0
+    tyres = lines([r for r in recs if r["kind"] == "tyre"])
+    assert tyres.distance(shapely.Point(0, -50)) > 100
+    assert all(r["rows"] == barriers.TYRE_ROWS and r["backing"] == "rail" for r in recs if r["kind"] == "tyre")
+
+
+def test_the_rule_stands_behind_a_trap():
+    trap = shapely.box(210, -30, 250, 30)
+    ctx = oval()
+    ctx.patches.append(race.Patch("trap_0", trap, lambda e, n: 0 * e, "SAND", "gravel"))
+    recs = barriers.plan(venue(), ctx)
+    assert lines(recs).distance(trap) >= 1.0
+    assert lines(recs).intersects(shapely.LineString([(200, 0), (260, 0)]))
+
+
+def test_the_rule_leaves_alone_a_side_with_its_own_barrier_and_a_surveyed_track():
+    wall = {"id": 7, "tags": {"barrier": "wall"}, "xy": [[-140.0, -65.0], [140.0, -65.0]]}
+    recs = barriers.plan(venue([wall]), oval())
+    ruled = lines([r for r in recs if r["source"] == "rule"])
+    assert ruled.intersection(shapely.box(-130, -90, 130, -50)).is_empty
+    assert [r["id"] for r in barriers.plan(venue([wall], **DONE), oval())] == ["w7"]
+
+
+def test_a_mapped_wall_of_unknown_make_is_an_estimate_until_the_facts_name_it():
+    wall = {"id": 7, "tags": {"barrier": "wall"}, "xy": [[-100.0, -65.0], [100.0, -65.0]]}
+    fence = {"id": 8, "tags": {"barrier": "fence"}, "xy": [[-100.0, -90.0], [100.0, -90.0]]}
+    hedge = {"id": 9, "tags": {"barrier": "hedge"}, "xy": [[-100.0, -95.0], [100.0, -95.0]]}
+    a, b = barriers.plan(venue([wall, fence, hedge], **DONE), oval())
+    assert (a["kind"], a["estimated"], a["licence"]) == ("rail", True, "ODbL 1.0")
+    assert (b["kind"], b["estimated"]) == ("fence", False)
+    said = {"way": 7, "kind": "concrete", "source": "a report", "licence": None, "estimated": False}
+    [c] = barriers.plan(venue([wall], barrier_kinds=[said], **DONE), oval())
+    assert (c["kind"], c["estimated"]) == ("concrete", False) and "a report" in c["source"]
+
+
+def test_a_barrier_an_earlier_item_builds_is_left_to_it():
+    wall = {"id": 7, "tags": {"barrier": "wall"}, "xy": [[-100.0, -65.0], [100.0, -65.0]]}
+    ctx = oval()
+    ctx.records["pit_lane"] = [{"id": "pit_wall", "barrier": 7}]
+    assert barriers.plan(venue([wall], **DONE), ctx) == []
+
+
+def test_a_barrier_opens_where_tarmac_passes_and_where_there_is_no_ground():
+    ctx = oval(ground=lambda e, n: np.where(e > 90, np.nan, 10.0))
+    ctx.tarmac = ctx.tarmac.union(shapely.box(-5, -80, 5, -50))
+    recs, _, _ = planned(fact("a", "rail", [[-100, -65], [100, -65]]), ctx=ctx)
+    assert [r["id"] for r in recs] == ["a", "a_1"]
+    assert lines(recs).distance(shapely.box(-5, -80, 5, -50)) == pytest.approx(0.65, abs=0.02)
+    assert 80 < lines(recs).bounds[2] <= 90
+
+
+def planned(*facts_, ctx=None, **more):
+    ctx = ctx or oval()
+    recs = barriers.plan(race.Venue(1, None, facts={"barriers": list(facts_), **DONE, **more}), ctx)
+    return recs, barriers.build(recs, ctx), ctx
+
+
+@pytest.mark.parametrize("way", [1, -1])
+def test_tyres_face_the_track_with_rail_behind_and_one_smooth_collider(way):
+    line = [[-60, -65], [60, -65]][::way]
+    recs, built, ctx = planned(fact("t", "tyre", line, rows=3, backing="rail"))
+    solid = [m for m in built.meshes if not m.renderable]
+    assert [m.name for m in solid] == ["1WALL_BARRIER_000"]
+    deep = barriers.depth(recs[0])
+    drawn = {}
+    for m in built.meshes:
+        m.validate()
+        if m.renderable:
+            drawn.setdefault(m.material, []).append(extent(m, ctx.frame)[0])
+    tyres, rail = (shapely.union_all(drawn[k]) for k in (barriers.TYRE, barriers.RAIL))
+    assert tyres.bounds[3] == pytest.approx(-65 + deep / 2, abs=0.05)  # the track is to the north
+    assert rail.bounds[3] < tyres.bounds[1] + 0.05
+    where, h = extent(solid[0], ctx.frame)
+    assert where.bounds[3] == pytest.approx(-65 + deep / 2, abs=0.01)
+    assert h.max() == pytest.approx(10 + barriers.TYRE_H, abs=0.01) and h.min() < 10
+    # Every upright of the collider lies on the box round the barrier: nothing for a car to catch on.
+    assert np.allclose(np.abs(np.array([p.y for p in where.geoms]) + 65), deep / 2, atol=0.01)
+
+
+def test_a_debris_fence_raises_its_stretch_of_wall():
+    recs, built, ctx = planned(fact("c", "concrete", [[-100, -65], [100, -65]]),
+                               debris_fences=[{"xy": [[-20, -65], [30, -65]]}])
+    tall = [r for r in recs if r["fence_m"]]
+    assert len(recs) == 3 and [r["length_m"] for r in tall] == [50.0]
+    mesh = [m for m in built.meshes if m.material == barriers.MESH]
+    assert mesh and max(m.positions[:, 1].max() for m in mesh) == pytest.approx(13.5, abs=0.01)
+    assert built.materials[barriers.MESH].kind == "alpha_test" and not mesh[0].cast_shadows
+    tops = sorted(round(float(m.positions[:, 1].max()), 2) for m in built.meshes if not m.renderable)
+    assert tops == [11.0, 11.0, 13.5]
+
+
+@pytest.mark.parametrize("kind", barriers.KINDS)
+def test_every_kind_is_wound_outwards_and_has_its_texture(kind):
+    _, built, _ = planned(fact("x", kind, [[-60, -65], [0, -68], [60, -65]], rows=2))
+    assert {m.material for m in built.meshes} <= set(built.materials) == set(built.textures)
+    for m in built.meshes:
+        m.validate()
+        if m.renderable and m.material != barriers.MESH:
+            p = m.positions[m.triangles]
+            face = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+            assert ((face * m.normals[m.triangles].mean(axis=1)).sum(axis=1) > -1e-6).all(), m.name
+
+
+def test_the_rail_shows_the_track_its_whole_face():
+    _, built, _ = planned(fact("r", "rail", [[-60, -65], [60, -65]]))
+    p = np.concatenate([m.positions[m.triangles] for m in built.meshes if m.renderable and len(m.positions) > 100])
+    face = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]) / 2
+    to_track = np.clip(-face[:, 2], 0, None).sum()  # the track is north, -z
+    assert to_track > 0.95 * 120 * 3 * barriers.BEAM_H
+
+
+def test_tyres_stay_cheap():
+    _, built, _ = planned(fact("t", "tyre", [[-150, -65], [150, -65]], rows=4))
+    tyres = sum(len(m.positions) for m in built.meshes if m.material == barriers.TYRE)
+    assert tyres / 300 < 160  # vertices a metre, four rows deep
+
+
+def test_a_traced_bend_is_smooth_and_a_sharp_corner_stays():
+    bend = barriers._smooth([[0, 0], [25, 0], [48, 10]])
+    turns = np.degrees(np.abs(np.diff(np.arctan2(*np.diff(bend, axis=0).T[::-1]))))
+    assert turns.max() < 12 and shapely.LineString(bend).distance(shapely.Point(25, 0)) < 1e-9
+    square = barriers._smooth([[0, 0], [20, 0], [20, 20]])
+    assert shapely.LineString(square).length == pytest.approx(40)
+
+
+def test_nothing_to_build():
+    built = barriers.build([], oval())
+    assert built.meshes == [] and built.materials == {} and built.textures == {} and built.zones is None
+
+
+@pytest.mark.parametrize("way", [139014945, 141008363])
+def test_the_venues_facts_are_whole(way):
+    doc = json.loads((resources.files("mapcreator.providers") / "venues" / "data" / f"w{way}.json").read_text("utf-8"))
+    for f in doc.get("barriers", []) + doc.get("barrier_kinds", []):
+        assert f["kind"] in barriers.KINDS
+    for f in doc.get("barriers", []) + doc.get("barrier_kinds", []) + doc.get("debris_fences", []):
+        assert f["source"] and "licence" in f and isinstance(f["estimated"], bool)
+        for lon, lat in f.get("line", []):
+            assert 147.2 < lon < 147.4 and -42.8 < lat < -41.6
+    ids = [f["id"] for f in doc.get("barriers", [])]
+    assert len(ids) == len(set(ids))
