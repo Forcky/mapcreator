@@ -85,9 +85,9 @@ KILL_WAIT_S = 30.0
 EXIT_WAIT_S = 30.0
 # How often the worker looks up from its build process to check the time limit.
 POLL_S = 0.5
-# What this worker builds beyond a road with two ends, told to the web app with each claim: it offers a circuit, and
-# hands one out, only to a worker that names it. A web app from before this ignores it.
-BUILDS = ("circuit",)
+# What this worker builds beyond a plain road with two ends, told to the web app with each claim: it offers a circuit
+# or spectators, and hands such a job out, only to a worker that names it. A web app from before this ignores it.
+BUILDS = ("circuit", "spectators")
 # A build process whose worker process has gone ends itself with this code.
 ORPHANED_EXIT_CODE = 71
 

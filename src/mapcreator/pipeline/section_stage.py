@@ -31,7 +31,7 @@ from mapcreator.core import signals
 from mapcreator.core import stubs as stubs_core
 from mapcreator.core.layout import layouts_for
 from mapcreator.job import Job, Junctions, Kerbs
-from mapcreator.pipeline import profile_stage, route_stage
+from mapcreator.pipeline import profile_stage, race_track, route_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.regions import FINE_DEM_M, job_region
 
@@ -85,7 +85,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     probe = np.maximum(half - 0.5, 1.0)
     zl = dem.sample(*(c["xy"] + n * probe[:, None]).T)
     zr = dem.sample(*(c["xy"] - n * probe[:, None]).T)
-    e = wrap.back(pf.cross_slope(wrap.s, wrap.out(zl), wrap.out(zr), wrap.out(probe), clamp=sec.MAX_SUPERELEVATION))
+    most = sec.MAX_SUPERELEVATION if race_track.venue(work) is None else sec.RACE_SUPERELEVATION
+    e = wrap.back(pf.cross_slope(wrap.s, wrap.out(zl), wrap.out(zr), wrap.out(probe), clamp=most))
     # A coarse DEM (or a coarse stretch of a fine one) can't see a road's camber: crown only there, eased.
     fine = c["fine"] if "fine" in c else np.full(len(c["s"]), getattr(dem, "resolution_m", 2.0) <= FINE_DEM_M)
     if not fine.all():
@@ -98,9 +99,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             off_ground |= c[key]
     e = e * wrap.back(sec.off_ground_factor(wrap.s, wrap.out(off_ground)))
     # Less camber on a narrow road, and always a little crown (core/section.py).
-    limit = sec.camber_limit(width)
+    limit = sec.camber_limit(width, most)
     e = np.clip(e, -limit, limit)
-    slope_l, slope_r = sec.half_slopes(e, crown, keep=sec.crown_kept(width))
+    slope_l, slope_r = sec.half_slopes(e, crown, keep=sec.crown_kept(width), most=most)
 
     (work.stage(STAGE) / LANES).unlink(missing_ok=True)
     marked = (lane_marks.plan(c["s"], c["run"], runs, half_l, half_r, unsealed,

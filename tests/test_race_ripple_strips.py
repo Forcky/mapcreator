@@ -68,6 +68,15 @@ def test_the_rule_puts_one_inside_and_one_on_the_way_out():
     assert c.from_m <= inside["from_m"] and inside["to_m"] <= c.to_m
 
 
+def test_a_corner_known_to_have_none_gets_none():
+    ctx = oval()
+    first, second = ctx.corners
+    for bare, other in ((first, second), (second, first)):
+        records = rs.plan(venue(no_ripple_strips=[{"xy": ctx.beside(bare.apex_m + 5, 4)}]), ctx)
+        assert sorted(r["place"] for r in records) == ["inside", "outside"]
+        assert all(abs((r["from_m"] + r["to_m"]) / 2 - other.apex_m) < 80 for r in records)
+
+
 def test_a_way_out_stops_short_of_the_next_strip_on_its_side():
     ctx = oval()
     ctx.corners = [race.Corner(1, 100, 120, 140, "R", 40, 60), race.Corner(2, 150, 180, 200, "L", 40, 60),
