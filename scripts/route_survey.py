@@ -99,6 +99,7 @@ CLICK_M = 6.0  # how far a click lands from the road's line, one standard deviat
 SHAPE_SPACING_M = 1000.0  # app.js SHAPE_SPACING_M
 LOOP_SPACING_M = 250.0  # app.js LOOP_SPACING_M
 MAX_WAYPOINTS = 25
+MAX_LENGTH_M = 64_000.0  # `Job.max_length_km`, the page's limit
 LOCK_STALE_S = 90 * 60
 
 
@@ -218,6 +219,8 @@ def prepare(rec: dict, router) -> tuple[dict | None, dict]:
             if kind in preview:
                 return None, {"outcome": "preview_refused", "kind": kind, "message": preview[kind]["message"]}
         info = {"preview_m": preview["length_m"]}
+        if preview["length_m"] > MAX_LENGTH_M:  # the page says so and holds Build
+            return None, {"outcome": "preview_refused", "kind": "too_long", "message": f"{preview['length_m']:.0f} m"}
         if "eased" in preview:
             info["eased"] = preview["eased"]
         return preview, info
