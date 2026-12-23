@@ -86,7 +86,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # On the route's own bridges and tunnels, and the humps the profile stage bridged under a crossing road, the DEM
     # beside the road is the ground under the deck, the hill over the tunnel or the embankment: crown only there.
     off_ground = np.zeros(len(c["s"]), dtype=bool)
-    for key in ("bridge", "tunnel", "under"):
+    for key in ("bridge", "tunnel", "under", "mended"):
         if key in c:  # a profile stage from before these were saved: as it was built then
             off_ground |= c[key]
     e = e * wrap.back(sec.off_ground_factor(wrap.s, wrap.out(off_ground)))

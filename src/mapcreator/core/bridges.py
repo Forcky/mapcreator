@@ -390,7 +390,7 @@ def _normals(heading: np.ndarray) -> np.ndarray:
 
 def batter_rows(c, bridges: list[dict]) -> np.ndarray:
     """Stations whose ground beside the road takes a 1:2 batter: untagged fills (`filled`, less bridges, tunnels and
-    the humps under crossing roads) padded by BATTER_PAD_M, and bridges' closed stretches and approaches, padded by
+    the humps under crossing roads; and `mended`) padded by BATTER_PAD_M, and bridges' closed stretches and approaches, padded by
     BATTER_APPROACH_M; never inside an open span. Where the road isn't above the ground, a batter changes nothing."""
     s = np.asarray(c["s"], float)
     n = len(s)
@@ -405,6 +405,8 @@ def batter_rows(c, bridges: list[dict]) -> np.ndarray:
     for key in ("bridge", "tunnel", "under"):
         if key in c:
             fill &= ~np.asarray(c[key], bool)
+    if "mended" in c:  # the road was moved off ground it couldn't follow (`profile.mend`): often up, on a fill
+        fill |= np.asarray(c["mended"], bool)
     deck = np.zeros(n, bool)
     for b in bridges:
         i0, i1 = b["rows"]
