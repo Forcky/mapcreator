@@ -223,6 +223,13 @@ def zone(planned: dict | None, road: signals._Road):
     return shapely.unary_union(parts) if parts else None
 
 
+def drawn_zone(records: Sequence[dict], road: signals._Road, clear_m: float):
+    """The ground `clear_m` round each shelter and bench as drawn (`Built.records`), or None with none."""
+    spots = [(r["side"], r[k]) for r in records for k in ("shelter", "bench") if isinstance(r.get(k), dict)]
+    return shapely.unary_union([shapely.Polygon(rectangle(road, side, road.index(sp["station_m"]), sp["front_m"]))
+                                .buffer(clear_m) for side, sp in spots]) if spots else None
+
+
 def _post_xy(road: signals._Road, side: str, i: int) -> np.ndarray:
     """Where the stop's post stands at station i, as `signals._Road.place` puts it (which also records it as drawn)."""
     kerbed = road.kerbs.offset(side, i, kerbs_core.POST_BEHIND_M) if road.kerbs is not None else None

@@ -41,6 +41,7 @@ BANK_RUN = 12.0  # a footpath standing above the ground behind it eases down to 
 BANK_MAX_M = 10.0  # ...and this far at most, on top of the ground's own fall (`_ease_to_path`)
 BANK_TAPER = 0.5  # how fast that run may change along the road
 VERGE_FALL = 0.06
+VERGE_EASE_M = 10.0  # along the road, where a verge climbs to a bank (`build_ribbon`'s `verge_climb`)
 SKIRT_STEPS_M = (2.0, 5.0, 10.0)  # beyond the verge
 CHUNK_M = 200.0
 # Terrain lattice spacing by distance from the centreline: (up to metres, spacing).
@@ -225,7 +226,7 @@ def _side_limits(curvature: np.ndarray, full_m: float, step: float, cap_left=Non
 
 def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, dem_sample, *,
                  skirt_cap_l=None, skirt_cap_r=None, verge_l=None, verge_r=None, path_l=None, path_r=None,
-                 run_out: bool = False, closed: bool = False) -> Ribbon:
+                 run_out: bool = False, closed: bool = False, verge_climb: float | None = None) -> Ribbon:
     """`skirt_cap_l`/`skirt_cap_r`, per station: how far from the centreline the skirt may reach on that side, where
     it shares the ground with something beside the road (a side road's stub, `core.stubs`). The skirt then stops
     there, but always reaches 0.5 m past the verge, and the verge keeps its width. Without them the ribbon is built
@@ -241,7 +242,9 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
     `run_out`: a footpath standing above the ground eases down to it over BANK_RUN times its height above it, up to
     BANK_MAX_M, past the skirt's edge where there's room (`Ribbon.run_out`, for the terrain); not where the skirt is
     held short by a bend or by something beside the road.
-    `closed`: a circuit's road, whose last station is its first (`core.circuit`)."""
+    `closed`: a circuit's road, whose last station is its first (`core.circuit`).
+    `verge_climb`: a race track's verge meets the ground at its outer edge where that is higher than it would fall to,
+    climbing by at most this much a metre. Without it a verge always falls, and a bank beside the road is a step."""
     nrm = np.column_stack([-np.sin(heading), np.cos(heading)])  # left
     step = float(np.median(np.hypot(*np.diff(xy, axis=0).T))) if len(xy) > 1 else 1.0
     full = VERGE_M + SKIRT_STEPS_M[-1]
@@ -266,11 +269,18 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
         far_l = far_l if skirt_cap_l is None else np.minimum(far_l, skirt_cap_l)
         far_r = far_r if skirt_cap_r is None else np.minimum(far_r, skirt_cap_r)
 
-    def side(half, slope, lim, skirt_cap, override, path):
+    def side(half, slope, lim, skirt_cap, override, path, left):
         edge_h = z - slope * half
         verge_h = edge_h - VERGE_M * VERGE_FALL
         reach = np.clip(lim - half, VERGE_M + 0.5, full)  # how far past the road edge we may go
         verge = VERGE_M * np.minimum(1.0, reach / full)
+        if verge_climb is not None:
+            at = xy + left * nrm * (half + verge)[:, None]
+            climb = np.nan_to_num((np.asarray(dem_sample(*at.T), dtype=float) - edge_h) / verge, nan=-np.inf)
+            climb = np.clip(climb, (verge_h - edge_h) / verge, verge_climb)
+            wrap = circuit.Wrap(np.arange(len(half)) * step, closed)
+            climb = uniform_filter1d(wrap.out(climb), max(round(VERGE_EASE_M / step), 1), mode="nearest")
+            verge_h = edge_h + wrap.back(climb) * verge
         if override is not None:
             width, rise = (np.asarray(a, dtype=float) for a in override)
             use = np.isfinite(width)
@@ -302,8 +312,8 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
             hs.append(None)
         return offs, hs, ease
 
-    lo, lh, ease_l = side(half_l, slope_l, lim_l, skirt_cap_l, verge_l, path_l)
-    ro, rh, ease_r = side(half_r, slope_r, lim_r, skirt_cap_r, verge_r, path_r)
+    lo, lh, ease_l = side(half_l, slope_l, lim_l, skirt_cap_l, verge_l, path_l, 1)
+    ro, rh, ease_r = side(half_r, slope_r, lim_r, skirt_cap_r, verge_r, path_r, -1)
 
     # Columns left (outermost) -> right (outermost). Offsets positive to the left.
     cols_off = [o for o in reversed(lo)] + [half_l, half_l / 2, np.zeros_like(half_l), -half_r / 2, -half_r] + \

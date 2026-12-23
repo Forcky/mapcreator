@@ -437,9 +437,13 @@ def leaf_cards(clusters, kind: Kind, lod: int, rng: np.random.Generator, parts: 
 HEATH_SHRUB, GORSE_SHRUB = "heath_shrub", "gorse_shrub"
 SHRUBS = {HEATH_SHRUB: (sprites.HEATH_CELL, 1.4, 1.2), GORSE_SHRUB: (sprites.GORSE_CELL, 2.0, 1.35)}  # height, radius
 # Per LOD: leaf cards, how much bigger they're drawn, stems, segments of a stem's round. There are up to a thousand clumps
-# a kilometre near the road, so they're light, and billboards from SHRUB_REACH_M.
+# a kilometre near the road, so they're light.
 SHRUB_LODS = ((40, 1.0, 5, 3), (20, 1.35, 0, 0), (9, 1.9, 0, 0))
-SHRUB_REACH_M = 60.0
+# Where each LOD ends. Past the last, Tree FX draws a billboard, which leaves out all below the model's base: its skirt
+# too, so on a slope grass shows under it (seen in game, Dec 2026). Far enough out that's too small to notice, and
+# the last LOD is light enough to draw that far. In game (CSP 0.2.11) the change came about 1.65 times further out than
+# these say: 60 m at about 100 m, 150 m at about 250 m.
+SHRUB_LOD_ENDS_M = (20.0, 40.0, 150.0)
 # Tree FX stands a model's base on the ground under its middle, whatever height the list gives, so on a slope a clump
 # this wide would show daylight under its downhill side. A skirt of upright cards runs down past the base all round, by
 # this share of the clump's height, out of sight in the ground where that's level.
@@ -641,8 +645,8 @@ MODEL_SHADING = {"tea_tree": {"BRIGHTNESS": "0.4"}, "euc_wet": {"BRIGHTNESS": "0
 # How far Tree FX turns a model's normals to a sphere's. A bush's lower half would then face the ground, and it was near
 # black there; its own are a dome's, facing out and up (`shrub_model`).
 MODEL_SPHERE = {HEATH_SHRUB: "0.2", GORSE_SHRUB: "0.2"}
-# Where these models' last LOD ends: ten heights would be so close that the change to billboards shows.
-MODEL_REACH_M = {HEATH_SHRUB: SHRUB_REACH_M, GORSE_SHRUB: SHRUB_REACH_M}
+# Models whose LODs end at distances of their own, not at shares of ten heights.
+MODEL_LOD_ENDS_M = {HEATH_SHRUB: SHRUB_LOD_ENDS_M, GORSE_SHRUB: SHRUB_LOD_ENDS_M}
 
 
 def tree_ini(height: float, half_w: float, mesh_names: list[str], model: str = "") -> str:
@@ -659,9 +663,10 @@ def tree_ini(height: float, half_w: float, mesh_names: list[str], model: str = "
         ("LEAVES", {"MULT": "20.0", "OFFSET": "0.0"}),
         ("FAKE_SHADOW", {"SIZE": "1.0", "OPACITY": "1.0"}),
     ]
-    last = MODEL_REACH_M.get(model, min(height * 10, LOD_REACH_M))
-    for i, name in enumerate(mesh_names):
-        sections.append((f"LOD_{i}", {"MODEL": name, "DISTANCE": f"{last * (i + 1) / len(mesh_names):.1f}"}))
+    last = min(height * 10, LOD_REACH_M)
+    ends = MODEL_LOD_ENDS_M.get(model) or [last * (i + 1) / len(mesh_names) for i in range(len(mesh_names))]
+    for i, (name, end) in enumerate(zip(mesh_names, ends, strict=True)):
+        sections.append((f"LOD_{i}", {"MODEL": name, "DISTANCE": f"{end:.1f}"}))
     return package.ini(sections)
 
 

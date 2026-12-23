@@ -47,6 +47,7 @@ WORK_RADIUS_M = 60.0  # no boxes where the lane bends tighter than this: a parke
 WORK_REACH_M = 25.0  # as far out from the fast lane as a working lane is looked for
 RULE_FROM, RULE_TO = 0.3, 0.8  # the working lane's stretch of the whole lane, with nothing mapped (estimate)
 LIMIT_OUT_M = 10.0  # from the working lane's ends to the speed limit lines (estimate)
+LIMIT_LINE_M = 0.3  # the limit lines' width, an estimate: in game a line 0.1 m wide breaks up from 20 m away
 LIMIT_KMH = 40  # Motorsport Australia Circuit Race Standing Regulations 2025, 5.10.1
 PIECE_MIN_M2 = 3.0  # scraps of ground smaller than this are left to the terrain
 SMOOTH_M = 8.0  # the lane's heights are the ground's along it, smoothed this much
@@ -368,7 +369,7 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
     for kind, t in zip(("limit_start", "limit_end"), found.limits):
         i = int(np.abs(drive.t - t).argmin())
         p, out = drive.at([t])[0], drive.normal([t])[0] * side
-        records.append({"item": "line", "kind": kind, "width_m": 0.1,
+        records.append({"item": "line", "kind": kind, "width_m": LIMIT_LINE_M,
                         "xy": rounded([p - out * (FAST_M / 2 + inner[i]), p + out * (FAST_M / 2 + width[i])])})
     t = np.arange(found.work[0], found.work[1], 2.0)
     records.append({"item": "line", "kind": "fast_lane", "width_m": 0.1,
