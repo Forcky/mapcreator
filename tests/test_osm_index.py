@@ -225,8 +225,8 @@ def _road_nodes_table(path) -> list[tuple]:
         return con.execute("SELECT id, lon, lat, tags_json FROM road_nodes ORDER BY id").fetchall()
 
 
-COUNTS = {"roads": 6, "buildings": 3, "power_lines": 3, "railways": 2, "paths": 3, "service_ways": 3, "skipped": 4,
-          "road_nodes": 4}
+COUNTS = {"roads": 6, "buildings": 3, "power_lines": 3, "railways": 2, "paths": 3, "service_ways": 3,
+          "raceways": 0, "venue_ways": 0, "skipped": 4, "road_nodes": 4}
 
 
 def test_build_keeps_drivable_roads_and_closed_buildings(extract, tmp_path):
