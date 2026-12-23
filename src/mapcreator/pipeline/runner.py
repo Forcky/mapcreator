@@ -6,6 +6,9 @@ the centreline and the cross-section, and scenery works out the same local frame
 they run in two threads, and much of their numpy, shapely and scipy work runs in parallel outside the GIL
 (63 km: 70 s together instead of 85 s one after the other).
 
+A race track is the exception: its scenery keeps off the pit lane, traps and buildings the mesh stage builds
+(`race_track.built_over`), so there they run one after the other.
+
 They share one thing in memory: the vegetation maps both read along the same corridor (NVIS, NSW's SVTM and
 TASVEG) are read once, by whichever stage asks first, and the other takes its part of that read
 (`providers.corridor_memo`, which loads under a lock per map). It's cleared when the two finish, and again when
@@ -21,6 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from mapcreator.config import Settings
 from mapcreator.job import Job
+from mapcreator.pipeline import race_track
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import corridor_memo
 
@@ -40,7 +44,8 @@ def run_stages(stages: dict[str, Stage], names: list[str], job: Job, settings: S
         i = 0
         while i < len(names):
             name = names[i]
-            if names[i:i + 2] == list(TOGETHER):
+            # A race track's scenery keeps off what its mesh stage builds, so there the two run in turn.
+            if names[i:i + 2] == list(TOGETHER) and not (work is not None and race_track.venue(work)):
                 with ThreadPoolExecutor(len(TOGETHER), thread_name_prefix="stage") as ex:
                     started = {n: ex.submit(_timed, stages[n], job, settings, work) for n in TOGETHER}
                     for n in TOGETHER:
