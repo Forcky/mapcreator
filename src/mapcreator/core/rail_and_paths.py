@@ -653,6 +653,13 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
             sin = max(abs(float(h[0] * h_road[1] - h[1] * h_road[0])), _sin(MIN_ANGLE_DEG))
             h = np.array([-h_road[1], h_road[0]])  # the box's "along" is across the road
             along, across = ABUT_LENGTH_M, (width + ABUT_SPILL_M) / sin
+        if _on_road(road, p, h, along, across):
+            fits = [(q, w) for d in ABUT_SHIFTS_M for w in (across - ABUT_SPILL_M, 0.6 * across)
+                    if not _inside(x_in := x + d * (1.0 if x < deck_len / 2 else -1.0), abut_out)
+                    and not _on_road(road, q := _point_at(deck_line, x_in), h, along, w)]
+            if not fits:
+                continue  # the deck's end is over another road's edge: nothing stands on it
+            p, across = fits[0]
         g = _ground_under(ground, p, h, along, across)
         g = g if np.isfinite(g) else u - ABUT_REACH_M
         concrete.append(decks.box(p, h, along, across, min(g, u - ABUT_REACH_M) - style.WALL_EMBED_M, u))
@@ -671,6 +678,8 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
         concrete.append(decks.box(p, h, hs_along, width + 0.4, u - hs_depth, u))
         side = np.array([-h[1], h[0]])
         offsets = [0.0] if spec.columns == 1 else [-(width / 2 - 2 * r), width / 2 - 2 * r]
+        if any(_on_road(road, p + side * o, h, 2 * r, 2 * r) for o in offsets):
+            continue
         for o in offsets:
             q = p + side * o
             concrete.append(decks.prism(q, r, g - style.PIER_EMBED_M, u - hs_depth))
@@ -729,6 +738,21 @@ def _heading_at(line: np.ndarray, at: float) -> np.ndarray:
     j = int(np.clip(np.searchsorted(s, at) - 1, 0, len(line) - 2))
     d = line[j + 1] - line[j]
     return d / max(float(np.hypot(*d)), 1e-9)
+
+
+# An abutment planned over a road beside the deck, not one it crosses (a footpath's bridge beside a road's: Gipps Road,
+# Wollongong, Dec 2026), is made narrower, then moved this much (metres) towards the deck's middle, then left out.
+ABUT_SHIFTS_M = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0)
+
+
+def _on_road(road, p: np.ndarray, h: np.ndarray, length: float, width: float, margin: float = 0.1) -> bool:
+    """Whether any of a box's footprint, grown by `margin`, is over the built road (`road(e, n)`)."""
+    side = np.array([-h[1], h[0]])
+    a = np.linspace(-1, 1, max(int(math.ceil(length / 0.25)), 1) + 1) * (length / 2 + margin)
+    b = np.linspace(-1, 1, max(int(math.ceil(width / 0.25)), 1) + 1) * (width / 2 + margin)
+    aa, bb = np.meshgrid(a, b)
+    pts = p + aa.reshape(-1, 1) * h + bb.reshape(-1, 1) * side
+    return bool(np.isfinite(np.asarray(road(pts[:, 0], pts[:, 1]), float)).any())
 
 
 def _ground_under(ground, p: np.ndarray, h: np.ndarray, length: float, width: float) -> float:

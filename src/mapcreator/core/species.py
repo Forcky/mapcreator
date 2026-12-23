@@ -751,18 +751,21 @@ class QldReMap(_StateMap):
 STREET_GENERA = {
     DRY_SMOOTH: "eucalyptus corymbia angophora",
     WATTLE: "acacia",
-    TEA_TREE: "melaleuca callistemon leptospermum kunzea",
+    TEA_TREE: "melaleuca callistemon leptospermum kunzea agonis",
     SHE_OAK: "allocasuarina casuarina",
     BANKSIA: "banksia",
-    CONIFER: "cupressus araucaria sequoia sequoiadendron cedrus chamaecyparis podocarpus taxodium metasequoia",
+    CONIFER: ("cupressus araucaria agathis afrocarpus sequoia sequoiadendron cedrus chamaecyparis podocarpus taxodium "
+              "metasequoia"),
     PINE: "pinus",
     RAINFOREST: "nothofagus atherosperma",
     WILLOW: "salix",
     BROADLEAF: ("platanus pyrus prunus malus ulmus quercus acer fraxinus liquidambar tilia betula celtis zelkova "
                 "gleditsia lophostemon tristaniopsis olea ginkgo magnolia lagerstroemia robinia jacaranda cercis "
                 "sorbus crataegus populus pistacia koelreuteria carpinus fagus aesculus liriodendron ficus "
-                "brachychiton schinus syzygium waterhousea elaeocarpus cupaniopsis harpullia hymenosporum "
-                "buckinghamia xanthostemon pittosporum"),
+                "brachychiton schinus syzygium waterhousea elaeocarpus cupaniopsis harpullia harpulia hymenosporum "
+                "buckinghamia xanthostemon pittosporum sapium triadica flindersia glochidion backhousia "
+                "harpephyllum caesalpinia stenocarpus acmena koelreutaria cinnamomum "
+                "castanospermum hibiscus auranticarpa lagunaria melia murraya persea toona nyssa michelia"),
 }
 STREET_COMMON = {
     DRY_SMOOTH: "gum eucalypt eucalyptus ironbark peppermint stringybark",

@@ -8,7 +8,7 @@ no species, height or canopy width. So:
 within COVER_REACH_M along the road. The council's tree layer covers its own roads, and its kerb lines tell where its
 roads are; a kerb from another council's lines or from the rule (Glenorchy, Clarence, a Hobart road the council has
 no kerb line for) gets nothing here, and its trees stay as they were. A council that publishes trees but no kerb lines
-(the City of Melbourne, Brisbane City Council: their kerbs are the rule's) covers a kerbed side where one of its trees
+(the Cities of Melbourne and Sydney: their kerbs are the rule's) covers a kerbed side where one of its trees
 stands within AREA_REACH_M of the station (`covered_near`): its tree layer is the proof that the road is its own, and
 a street of a neighbouring council more than that from any of its trees keeps its trees as they were.
 
@@ -24,11 +24,23 @@ into the footpath unless past its back edge (by PAST_BACK_M). A taller tree stan
 (`min_behind`), so its trunk's collider (`core.scenery.trunk_colliders`) never reaches the kerb's hidden ramp: a
 trunk is drawn up to TRUNK_PER_M wide for each metre of height. A council tree further than MAX_MOVE_M from such a
 place is left out, as is one outside the reserve (`ON_ROAD_M` inside the face to the zone's outer edge).
+Where neither the kerb nor the footpath's back edge was measured (`assumed`: the rule's kerb and a standard-width path,
+as in Sydney, with no kerb lines or land parcels to read), a tree 2 m behind our kerb face says that the kerb is
+misplaced, not that the tree stands on grass behind the footpath. There every tree in the reserve goes into the band at
+the kerb, however far that is within it, and none past the back edge (on two Sydney roads 104 of 223 stood on grass
+otherwise, 23 Dec 2026).
 
 **Its kind and size** (the scenery stage): a species from the layer if it ever names one (`core.species.
 street_family`), else `species.STREET`; its height from the layer, else from the canopy-model crown it replaces
 (within MATCH_M), else drawn from its family's range; never above MAX_HEIGHT_M, the tallest whose trunk still clears
 the ramp from TREE_INTO_PATH_M back.
+
+**Signs** (`crowding`, the track stage, once the signs and the trees both stand): a sign's, signal's or name blade's
+place is a rule's, and theirs at the kerb is the trees' own band, so some land in a tree. A council tree within
+SIGN_CLEAR_M of one is left out, as is one hiding a speed sign or curve marker from the traffic it faces: within
+SIGN_SIGHT_M in front of the face and SIGN_SIDE_M to either side. The kerb is kept clear there in reality too, and a
+sign that can't be read is worse than a tree missing from a row (in game on Glebe Point Road, 23 Dec 2026: a 40 sign
+hidden by leaves, two name blades through trunks).
 """
 
 from __future__ import annotations
@@ -57,6 +69,9 @@ TRUNK_PER_M = 0.026  # a trunk's drawn radius per metre of height: the street mo
 TRUNK_SLACK_M = 0.1
 MAX_HEIGHT_M = 27.0  # (TREE_INTO_PATH_M - EDGE_M - KERB_BACK_M - TRUNK_SLACK_M) / TRUNK_PER_M is 27.7
 MIN_HEIGHT_M = 3.0
+SIGN_CLEAR_M = 1.2  # between a trunk's middle and the nearest part of a sign, signal, name blade or their posts
+SIGN_SIGHT_M = 12.0  # in front of a speed sign's face (estimate: further back, the driver sees it from the lane)
+SIGN_SIDE_M = 1.5
 
 
 def min_behind(height) -> np.ndarray:
@@ -151,12 +166,15 @@ class Placed:
     left_out: dict = field(default_factory=dict)
 
 
-def place(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: dict) -> Placed:
-    """Each council tree beside a covered kerb, in its reserve, where it may stand (module notes). Points elsewhere
-    (another street, beyond the reserve, past the route's ends) aren't counted as left out: they aren't this road's."""
+def place(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: dict,
+          assumed: dict | None = None) -> Placed:
+    """Each council tree beside a covered kerb, in its reserve, where it may stand (module notes). `assumed`: per side,
+    the stations whose kerb and footpath are both the rule's. Points elsewhere (another street, beyond the reserve,
+    past the route's ends) aren't counted as left out: they aren't this road's. One further inside the kerb face than
+    ON_ROAD_M is, as `on_the_road` (a tree in a build-out or a median, or a road narrower than drawn)."""
     points, height = np.asarray(points, float).reshape(-1, 2), np.asarray(height, float)
     xy, heading = np.asarray(xy, float), np.asarray(heading, float)
-    out = Placed(left_out={"too_far_to_move": 0})
+    out = Placed(left_out={"too_far_to_move": 0, "on_the_road": 0})
     if not len(points) or len(xy) < 2:
         return out
     _, i = cKDTree(xy).query(points)
@@ -180,7 +198,8 @@ def place(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: d
     back = np.where(left, geo["L"][1], geo["R"][1])
     outer = np.where(left, geo["L"][2], geo["R"][2])
     cover = np.where(left, sides["L"][i], sides["R"][i])
-    mine = cover & (np.abs(along) <= ALONG_M) & (off >= face - ON_ROAD_M) & (off <= outer)
+    beside = cover & (np.abs(along) <= ALONG_M) & (off <= outer)
+    mine = beside & (off >= face - ON_ROAD_M)
     behind = off - face
     path = back - face
     top = kc.TREE_INTO_PATH_M - EDGE_M
@@ -188,8 +207,10 @@ def place(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: d
     in_band = np.clip(behind, lo, top)
     past = np.maximum(behind, path + PAST_BACK_M)
     target = np.where(np.abs(in_band - behind) <= np.abs(past - behind), in_band, past)
+    rule = np.zeros(len(points), bool) if assumed is None else np.where(left, assumed["L"][i], assumed["R"][i])
+    target = np.where(rule, in_band, target)
     moved = np.abs(target - behind)
-    far = mine & (moved > MAX_MOVE_M)
+    far = mine & ~rule & (moved > MAX_MOVE_M)
     keep = mine & ~far
     sign = np.where(left, 1.0, -1.0)
     new = xy[i] + t * along[:, None] + nrm * (sign * (face + target))[:, None]
@@ -197,6 +218,21 @@ def place(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: d
     out.index, out.xy, out.behind_m, out.moved_m = k, new[k], target[k], moved[k]
     out.side = np.where(left[k], "L", "R")
     out.left_out["too_far_to_move"] = int(far.sum())
+    out.left_out["on_the_road"] = int((beside & ~mine).sum())
+    return out
+
+
+def crowding(trees, standing, faces, normals) -> np.ndarray:
+    """Which trees (plan places) crowd a sign (module notes): `standing` the plan places of the signs', signals' and
+    posts' parts, `faces` and `normals` each speed sign's face, its middle and the way it faces."""
+    trees = np.asarray(trees, float).reshape(-1, 2)
+    out = np.zeros(len(trees), bool)
+    if len(trees) and len(standing):
+        out |= cKDTree(np.asarray(standing, float)).query(trees)[0] < SIGN_CLEAR_M
+    for p, n in zip(np.asarray(faces, float).reshape(-1, 2), np.asarray(normals, float).reshape(-1, 2)):
+        rel = trees - p
+        ahead, side = rel @ n, np.abs(rel @ np.array([-n[1], n[0]]))
+        out |= (ahead > 0) & (ahead < SIGN_SIGHT_M) & (side < SIGN_SIDE_M)
     return out
 
 

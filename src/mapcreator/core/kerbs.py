@@ -133,7 +133,7 @@ MAX_GAP_M = 100.0  # estimate
 CBD_MIN_M = 50.0  # a CBD-dense stretch shorter than this is the town's, and gaps shorter than this are closed
 BLOCK_MARGIN_M = 10.0  # either side of a bridge, tunnel, roundabout or slip ramp, no kerb
 RAMP_BLOCK_M = 100.0  # either side of where a slip ramp leaves the route (its taper runs along it)
-NEVER_CLASSES = frozenset({"motorway", "motorway_link"})
+NEVER_CLASSES = frozenset({"motorway", "motorway_link", "raceway"})
 FAST_TRUNK_KMH = 80.0
 # -- width ----------------------------------------------------------------------------------------------------------
 # -- the councils' own kerb lines (`providers.councils.kerb_lines`) -----------------------------------------------
@@ -241,7 +241,8 @@ def _base_class(tags: dict) -> str:
 
 
 def never_kerbed(tags: dict) -> bool:
-    """A run no kerb is drawn on, whatever's beside it: a motorway, or a trunk road signed FAST_TRUNK_KMH or more."""
+    """A run no kerb is drawn on, whatever's beside it: a motorway, a race track, or a trunk road signed FAST_TRUNK_KMH
+    or more."""
     hw = str(tags.get("highway") or "")
     if hw in NEVER_CLASSES:
         return True
@@ -1060,9 +1061,10 @@ def columns(lip: np.ndarray, out: np.ndarray, k: np.ndarray, x: np.ndarray, pave
 
     back = at(back_off, RAMP_RISE_M)
     pe_off = np.clip(CHANNEL_M + paved, back_off, length)
-    # Over a pram ramp the footpath's start moves out to the ramp's back: a footpath left only millimetres wide there
-    # would be dropped as a sliver (`_area_ok`), leaving a gap to the grass behind it, so it starts at the back.
-    pe_off = np.where((p > 0) & (pe_off - back_off < 0.02), back_off, pe_off)
+    # A footpath only millimetres wide would be dropped as a sliver (`_area_ok`), leaving a gap between the ramp's back
+    # and the grass behind it, so there's none there: the grass starts at the back. Over a pram ramp, whose back moves
+    # out, and where a footpath narrows to nothing (Dec 2026: a 7 mm gap failed a build in Melbourne).
+    pe_off = np.where(pe_off - back_off < 0.02, back_off, pe_off)
     frac = (pe_off - back_off) / np.maximum(length - back_off, 1e-9)
     pe = np.column_stack([lip[:, 0] + ux * pe_off, lip[:, 1] + uy * pe_off,
                           back[:, 2] + (out[:, 2] - back[:, 2]) * frac])
