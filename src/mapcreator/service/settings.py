@@ -36,6 +36,8 @@ class ServiceSettings:
     # Route previews: "dev" asks Overpass through the build's own OSM graph; "graphhopper" a self-hosted server.
     router: str = "dev"
     graphhopper_url: str | None = None
+    # An OSM index of Australia's raceways alone, for previews on racing circuits (`routing.CircuitRouter`).
+    raceway_index: Path | None = None
     # Hand each job the preview's path to follow (`Job.guide`, `routing.guide`), so the build drives the road the
     # person saw. Off until every worker understands a guide: an older one refuses such a job as not valid.
     route_guide: bool = False
@@ -131,6 +133,7 @@ class ServiceSettings:
             ("turnstile_site_key", "TURNSTILE_SITE_KEY", str),
             ("router", "ROUTER", str.lower),
             ("graphhopper_url", "GRAPHHOPPER_URL", str),
+            ("raceway_index", "RACEWAY_INDEX", Path),
             ("route_guide", "ROUTE_GUIDE", _flag),
             ("storage_dir", "STORAGE_DIR", Path),
             ("download_base", "DOWNLOAD_BASE", str),
