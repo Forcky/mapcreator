@@ -73,7 +73,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     route = np.load(work.root / route_stage.STAGE / "route.npz")
     runs = work.read_json(route_stage.STAGE, "runs.json")
 
-    line = cl.smooth(route["xy"], closed=job.circuit)
+    line = cl.smooth(route["xy"], closed=job.circuit, ease=True)
     # A circuit's filters run on past the join, so the road meets itself there as it does anywhere (`core.circuit`).
     wrap = circuit_core.Wrap(line.s, job.circuit)
     run_idx = route["seg_run"][np.clip(line.source_index, 0, len(route["seg_run"]) - 1)]

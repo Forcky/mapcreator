@@ -26,6 +26,7 @@ import time
 from collections.abc import Callable, Sequence
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from mapcreator.core.centreline import cumulative
 from mapcreator.job import Waypoint
@@ -45,6 +46,9 @@ LOOP_SKIP_SHARE = 0.3
 ROUND_SHARE, ROUND_M = 1.25, 1000.0
 # A turn this close to the last one hasn't been put right.
 SAME_TURN_M = 5.0
+# A way round a turn that comes back beside itself, the other way, within BESIDE_M for BESIDE_RUN_M more of the route
+# than before has only turned round further on: at the next gap in a divided road's median, say (Darwin, Dec 2026).
+BESIDE_M, BESIDE_RUN_M, BESIDE_STEP_M = 30.0, 100.0, 10.0
 # How far past a corner the road it turns into is kept off (`_changes`).
 CORNER_M = 15.0
 # Router requests, the first aside, and how long to go on asking: someone is dragging a marker about.
@@ -129,6 +133,8 @@ def ease(route: Route, waypoints: Sequence[Waypoint], to_xy, errors: tuple[type[
                 continue
             if len(new_avoid) > len(avoid) and got["length_m"] > first["length_m"] * ROUND_SHARE + ROUND_M:
                 continue
+            if len(new_avoid) > len(avoid) and _beside_m(got, to_xy) > _beside_m(first, to_xy) + BESIDE_RUN_M:
+                continue
             again = got.get("turns_back")
             if again is not None and _apart(again, turn, to_xy) < SAME_TURN_M:
                 continue
@@ -196,6 +202,21 @@ def _follows(preview: dict, points: list, asked: Sequence[Waypoint], to_xy) -> b
         elif i not in kept:
             return False
     return True
+
+
+def _beside_m(preview: dict, to_xy) -> float:
+    """How much of a route runs back beside another part of itself (BESIDE_M), the opposite way."""
+    line = _Line(preview, to_xy)
+    s = np.arange(0.0, line.length, BESIDE_STEP_M)
+    xy = np.column_stack([np.interp(s, line.s, line.xy[:, k]) for k in (0, 1)])
+    if len(xy) < 3:
+        return 0.0
+    d = np.gradient(xy, axis=0)
+    d /= np.maximum(np.hypot(*d.T), 1e-9)[:, None]
+    pairs = cKDTree(xy).query_pairs(BESIDE_M, output_type="ndarray")
+    a, b = pairs[:, 0], pairs[:, 1]
+    back = (np.abs(s[a] - s[b]) > 2 * BESIDE_M) & ((d[a] * d[b]).sum(axis=1) < -0.9)
+    return float(len(np.unique(np.maximum(a, b)[back])) * BESIDE_STEP_M)
 
 
 def _xy(points: Sequence[Waypoint], to_xy) -> np.ndarray:

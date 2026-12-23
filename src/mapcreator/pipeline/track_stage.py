@@ -459,7 +459,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                         source_url=settings.source_url)
     _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), osm_note=osm_note,
                        side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note,
-                       street_lights=lamp_scene is not None)
+                       fences=_fenced(work), street_lights=lamp_scene is not None)
     water_file = work.root / mesh_stage.STAGE / "water.json"
     water_type = json.loads(water_file.read_text(encoding="utf-8")).get("type") if water_file.exists() else None
     summary["tree_fx_trees"] = tree_list[1] if tree_list else 0
@@ -521,7 +521,8 @@ def _kn5_mesh(m, mat_index: dict[str, int], blended: bool = False) -> kn5.Kn5Mes
     return kn5.Kn5Mesh(m.name, mat_index[m.material], m.positions, m.normals, m.uvs, m.triangles,
                        tangents=kn5.tangents(m.positions.astype(float), m.normals.astype(float), m.uvs.astype(float),
                                              np.asarray(m.triangles, dtype=np.int64)),
-                       cast_shadows=m.renderable and not blended, renderable=m.renderable, transparent=blended)
+                       cast_shadows=m.renderable and m.cast_shadows and not blended, renderable=m.renderable,
+                       transparent=blended, lod_out_m=m.lod_out_m)
 
 
 def _stage_boards(logic: list, scene: Scene, work: WorkDir) -> dict[str, stage_boards.Built]:
@@ -571,7 +572,8 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
                    out_root) -> Scene | None:
     """The street lights (`core.street_lights`) as a scene, from the mesh stage's plan of where a column may stand; None
     without one. Kept clear of what stands beside the road in `scenes` and `boards`, of the trees' trunks, of every
-    layout's spawns, and out from under the bridges over the route. Their records go to `STREET_LIGHTS`."""
+    layout's spawns, off the road as built (every side road, kerb ramp and pram ramp of it), and out from under the
+    bridges over the route. Their records go to `STREET_LIGHTS`."""
     (out_root / STREET_LIGHTS).unlink(missing_ok=True)
     path = work.root / mesh_stage.STAGE / mesh_stage.STREET_LIGHTS
     if not path.exists():
@@ -592,10 +594,16 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
                          sec["slope_left"], sec["slope_right"], built_kerbs)
     lo, hi = np.min(c["xy"], axis=0) - 20.0, np.max(c["xy"], axis=0) + 20.0
     over = stub_closures.TopSurface(meshes, frame, [(*lo, *hi)], prefixes=OVER_THE_ROAD)
+    built_road = validate.RoadSurface([_physics_node(m) for m in meshes if validate.is_road_mesh(m.name)])
+
+    def on_road(en):
+        x, _, z = np.asarray(frame.to_ac(en[:, 0], en[:, 1], np.zeros(len(en)))).T
+        return built_road.covers(np.column_stack([x, z]))
+
     lights, missed = street_lights.place(
         plan, road, trunks=trunks, spawns=np.vstack([spawn_xy(r) for r in roads]),
         standing=street_lights.obstacles(meshes + [m for b in boards.values() for m in b.meshes], frame),
-        under=(lambda e, n: bool(np.isfinite(over(e, n)))) if len(over.tri) else None)
+        under=(lambda e, n: bool(np.isfinite(over(e, n)))) if len(over.tri) else None, on_road=on_road)
     built = street_lights.build(lights, missed, frame)
     work.write_json(STAGE, STREET_LIGHTS, {"version": street_lights.FORMAT_VERSION, **built.stats,
                                            "drawn": built.records(c["s"])})
@@ -732,6 +740,12 @@ def _drop_colliders_on_road(scenes: list[Scene]) -> list[dict]:
     return out
 
 
+def _fenced(work: WorkDir) -> bool:
+    """Whether the mesh stage built any paddock fences (none in a build from before them)."""
+    path = work.root / mesh_stage.STAGE / mesh_stage.FENCES
+    return path.exists() and bool(json.loads(path.read_text(encoding="utf-8"))["fences"])
+
+
 # What ATTRIBUTION.txt says of a track with street lights.
 STREET_LIGHTS_LINE = ("The street lights' positions are estimated: they're spaced by a rule along town roads, "
                       "not where the real lights are.")
@@ -739,12 +753,12 @@ STREET_LIGHTS_LINE = ("The street lights' positions are estimated: they're space
 
 def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bool = False,
                        osm_note: str = "", side_roads: bool = False, rings: bool = False,
-                       access_note: bool = False, street_lights: bool = False) -> None:
+                       access_note: bool = False, fences: bool = False, street_lights: bool = False) -> None:
     """`osm_note` says how the OpenStreetMap data was selected (`osm_roads.selection_note`, ODbL 4.6). `side_roads`:
     the track has side roads' stubs, whose centrelines centreline.geojson holds too; `rings`: and roundabouts' rings
     (`core.roundabouts`). `access_note`: its route uses a track or a forestry, permit or farm road, so it says the real
-    roads may be closed (`route_stage.ACCESS_LINE`). `street_lights`: it has street lights, whose places are a rule's
-    (`core.street_lights`), not data."""
+    roads may be closed (`route_stage.ACCESS_LINE`). `fences`: it has paddock fences (`core.fences`), so it says they're
+    an estimate. `street_lights`: it has street lights, whose places are a rule's (`core.street_lights`), not data."""
     held = ("." if not (side_roads or rings) else ", and those of the side roads' first metres." if not rings
             else ", and those of the roundabouts' rings and the side roads' first metres.")
     lines = [
@@ -764,6 +778,8 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
             "also under the ODbL 1.0."] if power_geojson else []),
         *([osm_note] if osm_note else []),
         *(["", route_stage.ACCESS_LINE] if access_note else []),
+        *(["", "The farm fences are an estimate: they follow the property boundaries beside farmland, and no survey says",
+           "where the real ones stand."] if fences else []),
         *(["", STREET_LIGHTS_LINE] if street_lights else []),
         "",
         "Textures, 3D tree models and building materials are procedurally generated by mapcreator.",

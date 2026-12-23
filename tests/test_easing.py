@@ -180,6 +180,16 @@ def test_a_way_round_much_longer_than_the_route_isn_t_taken():
     assert "at a corner too sharp for a car" in preview["turns_back"]["message"]
 
 
+def test_turning_round_further_on_isn_t_a_way_round():
+    # Kept off one gap in the median, the router turns at the next, 600 m on, and comes back down the other side.
+    uturn = [(0, 0), (1000, 0), (1000, 10), (600, 10), (600, 2000)]
+    later = [(0, 0), (1600, 0), (1600, 16), (600, 16), (600, 2000)]
+    router, asked = graphhopper(lambda body: later if "custom_model" in body else uturn)
+    preview = router.preview([at(0, 0), at(600, 2000)])
+    assert "custom_model" in asked[-1] and "eased" not in preview
+    assert "U-turn" in preview["turns_back"]["message"]
+
+
 def test_no_way_round_leaves_the_first_answer():
     router, asked = graphhopper(lambda body: None if "custom_model" in body else SHARP)
     assert "turns_back" in router.preview([at(0, 0), at(100, 2000)])
