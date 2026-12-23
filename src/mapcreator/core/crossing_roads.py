@@ -550,16 +550,19 @@ def _over(group: list[dict], route: _Route, ats: list[float], dem_sample, width_
         return None, [], _skip(crossing, at, reason, crossings=ids, clearance_m=clearance, dem_gap_m=dem_gap,
                                **signed_rec)
     # The abutments: from the route outwards, where the ground under the deck rises to near its underside, clear of
-    # the route's verge.
+    # the route's verge: of each pass, where it goes under the bridge more than once (out on one carriageway of a
+    # divided road and back on the other).
     ground = np.interp(ss, line.s, raw)
-    st, off, inside = route.project(at, pts.reshape(-1, 2))
-    st, off, inside = (v.reshape(pts.shape[:2]) for v in (st, off, inside))
-    beyond = np.abs(off) - route.half_at(st, off) - mesh.VERGE_M
-    clear_row = (~inside | (beyond >= ABUT_CLEAR_M)).all(axis=1) & (
-        (off > 0).all(axis=1) | (off < 0).all(axis=1) | ~inside.any(axis=1))
-    k_at = int(np.argmin(np.hypot(*(xy - np.asarray(crossing["xy"], float)).T)))
+    passes = []
+    for a in ats:
+        st, off, inside = (v.reshape(pts.shape[:2]) for v in route.project(a, pts.reshape(-1, 2)))
+        one_side = (off > 0).all(axis=1) | (off < 0).all(axis=1) | ~inside.any(axis=1)
+        passes.append((st, np.abs(off) - route.half_at(st, off), inside, one_side))
+    clear_row = np.all([(~inside | (edge - mesh.VERGE_M >= ABUT_CLEAR_M)).all(axis=1) & one_side
+                        for _, edge, inside, one_side in passes], axis=0)
+    k_ats = [int(np.argmin(np.hypot(*(xy - np.asarray(c["xy"], float)).T))) for c in group]
     faces = []
-    for direction, end in ((-1, 0), (1, len(ss) - 1)):
+    for direction, end, k_at in ((-1, 0, min(k_ats)), (1, len(ss) - 1, max(k_ats))):
         face = end
         k = k_at
         while 0 <= k + direction < len(ss) and k != end:
@@ -579,16 +582,16 @@ def _over(group: list[dict], route: _Route, ats: list[float], dem_sample, width_
             return None, [], _skip(crossing, at, "no_room", crossings=ids)
         abutments.append({"end": end, "face_row": fit[0], "end_row": fit[1]})
     fa, fb = abutments[0]["face_row"], abutments[1]["face_row"]
-    # Piers: over PIER_SPAN_M between the faces, evenly, each moved along to clear the route's road.
+    # Piers: over PIER_SPAN_M between the faces, evenly, each moved along to clear the route's road on every pass.
     piers = []
     span_m = float(ss[fb] - ss[fa])
     if span_m > PIER_SPAN_M:
         n = int(math.ceil(span_m / PIER_SPAN_M))
-        limit = np.where((st < route.s[0] + GRID_ZONE_M) | (st > route.s[-1] - GRID_ZONE_M), PIER_GRID_CLEAR_M,
-                         PIER_CLEAR_M)
-        edge_beyond = np.abs(off) - route.half_at(st, off)
-        ok_row = (~inside | (edge_beyond >= limit + PIER_R)).all(axis=1) & (
-            (off > 0).all(axis=1) | (off < 0).all(axis=1) | ~inside.any(axis=1))
+        ok_row = np.ones(len(ss), bool)
+        for st, edge, inside, one_side in passes:
+            limit = np.where((st < route.s[0] + GRID_ZONE_M) | (st > route.s[-1] - GRID_ZONE_M), PIER_GRID_CLEAR_M,
+                             PIER_CLEAR_M)
+            ok_row &= (~inside | (edge >= limit + PIER_R)).all(axis=1) & one_side
         reach = max(int(round(span_m / n / 2 / ROW_M)), 1)
         offs = np.linspace(-(half - 1.2), half - 1.2, 2 if 2 * half < 10.0 else 3)
 

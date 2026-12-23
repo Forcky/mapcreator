@@ -934,6 +934,44 @@ def test_a_pier_keeps_off_another_road_under_the_bridge_the_route_s_build_doesn_
     assert moved["row"] != pier["row"]
 
 
+@pytest.mark.parametrize("median", [0.0, 6.5])
+def test_piers_and_abutments_keep_off_every_pass_of_a_route_that_comes_back_under_the_bridge(median):
+    """Dec 2026, the Hume Freeway: up one carriageway and back down the other under one bridge. Its pier stood clear of
+    the first pass, on the road of the second. `median`: the ground's height between the two."""
+    apart = 24.0
+    turn = np.linspace(-90, 90, 39)[1:-1]
+    r = apart / 2
+    xy = np.vstack([[[x, 0.0] for x in range(1001)],
+                    np.column_stack([1000 + r * np.cos(np.radians(turn)), r + r * np.sin(np.radians(turn))]),
+                    [[x, apart] for x in range(1000, -1, -1)]])
+    n = len(xy)
+    c, sec = road(n, z=0.0)
+    d = np.gradient(xy, axis=0)
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+    c |= {"xy": xy, "s": s, "heading": np.arctan2(d[:, 1], d[:, 0])}
+    ways = [(0.0, 125.0, False), (125.0, 200.0, True), (200.0, 300.0, False)]
+    first = crossing("over", bridge=True, road_ways=ways)
+    second = first | {"id": 1, "at_m": float(s[-1]) - 500.0, "xy": [500.0, apart], "line_at_m": 150.0 + apart,
+                      "road": first["road"] | {"at_m": 150.0 + apart}}
+
+    def dem(x, y):
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        bank = np.where(np.abs(x - 500.0) < 12.0, 7.0, 0.0)
+        return np.where((y <= -20.0) | (y >= apart + 20.0), bank, np.where(np.abs(y - r) < 2.0, median, 0.0))
+
+    p = cr.plan([first, second], c, sec, dem)
+    (deck,) = p["decks"]
+    assert deck["crossings"] == [0, 1]
+    rows = np.asarray(deck["rows"]["xy"])
+    a, b = sorted(rows[ab["face_row"], 1] for ab in deck["abutments"])
+    assert a <= -19.0 and b >= apart + 19.0  # beyond both, never between them
+    assert deck["piers"]
+    for pier in deck["piers"]:
+        y = np.asarray(pier["columns"])[:, 1]
+        for middle in (0.0, apart):
+            assert (np.abs(y - middle) - cr.PIER_R >= HALF + cr.PIER_CLEAR_M - 0.01).all()
+
+
 def test_the_route_stage_lists_the_other_roads_under_a_bridge_over_the_route():
     from mapcreator.core import rail_and_paths
 
