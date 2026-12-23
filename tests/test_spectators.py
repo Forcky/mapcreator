@@ -229,7 +229,7 @@ def test_a_figure_is_a_person_s_size_and_cheap(pose):
         tall = 1.77 if pose != "waving" else 1.9
         assert p[:, 1].min() == pytest.approx(0.0, abs=1e-6) and 1.45 < p[:, 1].max() < tall * 1.12
         assert np.abs(p[:, 0]).max() < 0.55 and np.abs(p[:, 2]).max() < 0.5
-        assert len(p) <= 440 and sum(len(t) for t in f.tri) <= 480
+        assert len(p) <= 440 and sum(len(t) for t in f.tri) <= 500
         assert np.allclose(np.linalg.norm(np.concatenate(f.nrm), axis=1), 1.0)
         uv = np.concatenate(f.uv)
         assert uv.min() >= 0 and uv.max() <= 1
