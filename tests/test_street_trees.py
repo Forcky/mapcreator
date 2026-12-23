@@ -148,13 +148,13 @@ def test_a_tall_tree_stands_far_enough_back_that_its_trunk_clears_the_kerb_s_ram
 
 
 def test_the_street_models_trunks_fit_the_allowance():
-    names = sorted({m for fam in (species.STREET, species.BROADLEAF) for _, shares in treefx.FAMILY_BANDS[fam]
+    names = sorted({m for fam in (species.STREET, species.BROADLEAF, species.DECIDUOUS) for _, shares in treefx.FAMILY_BANDS[fam]
                     for m in shares})
     lib = treefx.library(names=names)
     for name, model in lib.items():
         assert treefx.trunk_radius(model) / model.box[0] * 1.15 <= st.TRUNK_PER_M, name
     # Every height a street tree may have is drawn by its band's models within Tree FX's size clip.
-    for fam in (species.STREET, species.BROADLEAF):
+    for fam in (species.STREET, species.BROADLEAF, species.DECIDUOUS):
         lower = st.MIN_HEIGHT_M
         for upper, shares in treefx.FAMILY_BANDS[fam]:
             top = min(upper, st.MAX_HEIGHT_M)
@@ -214,13 +214,17 @@ def test_a_crown_at_a_council_tree_gives_it_its_height():
 # -- species -------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("name, family", [
-    ("Platanus x acerifolia", species.BROADLEAF), ("London plane", species.BROADLEAF),
-    ("Pyrus calleryana 'Chanticleer'", species.BROADLEAF), ("Manchurian pear", species.BROADLEAF),
+    ("Platanus x acerifolia", species.DECIDUOUS), ("London plane", species.DECIDUOUS),
+    ("Pyrus calleryana 'Chanticleer'", species.DECIDUOUS), ("Manchurian pear", species.DECIDUOUS),
     ("Ulmus parvifolia", species.BROADLEAF), ("Eucalyptus viminalis", species.DRY_SMOOTH),
     ("Spotted gum", species.DRY_SMOOTH), ("Acacia melanoxylon", species.WATTLE), ("Blackwood", species.BLACKWOOD),
     ("Callistemon viminalis", species.TEA_TREE), ("Allocasuarina verticillata", species.SHE_OAK),
     ("Pinus radiata", species.PINE), ("Weeping willow", species.WILLOW), (None, species.STREET), ("", species.STREET),
-    ("Xylomelum occidentale", species.STREET)])
+    ("Xylomelum occidentale", species.STREET),
+    # Evergreen species of deciduous genera, evergreen broadleaves, and names that only look like an oak or an ash.
+    ("Quercus ilex", species.BROADLEAF), ("Quercus robur", species.DECIDUOUS), ("Silky oak", species.BROADLEAF),
+    ("Lophostemon confertus", species.BROADLEAF), ("Jacaranda mimosifolia", species.BROADLEAF),
+    ("Fraxinus griffithii", species.BROADLEAF), ("Magnolia", species.BROADLEAF), ("English elm", species.DECIDUOUS)])
 def test_a_council_species_maps_to_a_family_and_an_unknown_one_to_the_street_default(name, family):
     assert species.street_family(name) == family
 
@@ -231,7 +235,7 @@ def test_street_trees_draw_broadleaf_crowns_and_young_ones_small():
     fam = np.array([species.STREET] * 300 + [species.BROADLEAF] * 300, dtype=object)
     height = np.r_[np.full(150, 6.0), np.full(150, 15.0), np.full(150, 6.0), np.full(150, 15.0)]
     model = np.array(names)[treefx.assign_families(height, fam, names, rng)]
-    assert set(model[:150]) == {"wattle"} and set(model[150:300]) == {"myrtle", "euc_spread"}
+    assert set(model[:150]) == {"deciduous_small", "wattle"} and set(model[150:300]) == {"deciduous", "euc_spread"}
     assert set(model[300:450]) == {"wattle"} and set(model[450:]) == {"myrtle"}
 
 
@@ -303,7 +307,7 @@ def test_the_council_s_trees_replace_the_generic_ones_beside_its_kerbs():
     assert summary["placed"] == 2 and summary["replaced"] == 1  # the generic tree in the reserve, near tree 1
     # The generic trees stay first, as they were, and the one replaced is marked to leave out after its draws.
     assert len(got) == 4 and np.array_equal(got.xy[:2], generic.xy) and gone.tolist() == [True, False, False, False]
-    assert fam[:2].tolist() == [None, None] and fam[2:].tolist() == [species.STREET, species.BROADLEAF]
+    assert fam[:2].tolist() == [None, None] and fam[2:].tolist() == [species.STREET, species.DECIDUOUS]
     assert got.height[2] == 14.0  # the crown it replaced (canopy model)
     assert got.height[3] == 16.0  # the layer's own
     assert summary["height_from"] == {"layer": 1, "canopy model": 1, "species default": 0}
@@ -341,7 +345,7 @@ def test_the_generic_trees_keep_their_models_angles_and_widths_with_street_trees
             b = dict(f)
         assert (a["names"][a["model"]] == b["names"][b["model"]][:n]).all()
         assert np.array_equal(a["angle"], b["angle"][:n]) and np.array_equal(a["width"], b["width"][:n])
-        assert b["names"][b["model"]][n:].tolist()[0] == "wattle"  # a young street tree
+        assert b["names"][b["model"]][n:].tolist()[0] in ("deciduous_small", "wattle")  # a young street tree
 
 
 # -- the City of Melbourne's trees: no kerb lines of its own -------------------------------------------------------------
@@ -366,7 +370,7 @@ def test_melbourne_s_export_keeps_its_street_trees_with_their_species_in_mga55()
     assert rows[0][4:] == (None, None)
     assert stp.areas_for((x - 50, y - 50, x + 50, y + 50), 28355) == [stp.MELBOURNE_TREES]
     assert stp.areas_for((x - 50, y - 50, x + 50, y + 50), 28356) == []  # Brisbane's zone: none
-    assert [species.street_family(r[3]) for r in rows] == [species.BROADLEAF, species.BROADLEAF]
+    assert [species.street_family(r[3]) for r in rows] == [species.DECIDUOUS, species.DECIDUOUS]
 
 
 def test_the_mirror_reads_each_region_s_own_sources(tmp_path):
@@ -412,7 +416,7 @@ def test_melbourne_s_trees_replace_the_generic_ones_beside_the_rule_s_kerbs():
     got, fam, gone, summary = scenery_stage._street_trees(_Melbourne(), config.load(), generic, c, sec, kb, clear,
                                                           [], False, attributions, rng)
     assert summary["placed"] == 2 and summary["replaced"] == 1 and gone.tolist() == [True, False, False, False]
-    assert fam[2:].tolist() == [species.BROADLEAF, species.BROADLEAF]
+    assert fam[2:].tolist() == [species.DECIDUOUS, species.DECIDUOUS]
     assert summary["height_from"] == {"layer": 0, "canopy model": 0, "species default": 2}
     assert [a.holder for a in attributions] == ["© City of Melbourne"]
     # Without a parcel to measure the footpath by, tree 1 stands at the kerb however wide the reserve is.
@@ -472,7 +476,7 @@ def test_sydney_s_layer_is_read_page_by_page(monkeypatch):
 
 @pytest.mark.parametrize("name,family", [
     ("Lophostemon confertus", species.BROADLEAF), ("Corymbia maculata", species.DRY_SMOOTH),
-    ("Melaleuca quinquenervia", species.TEA_TREE), ("Sapium sebiferum", species.BROADLEAF),
+    ("Melaleuca quinquenervia", species.TEA_TREE), ("Sapium sebiferum", species.DECIDUOUS),
     ("Agathis robusta", species.CONIFER), ("Livistona australis", species.STREET)])
 def test_sydney_s_common_street_trees_have_a_family(name, family):
     assert species.street_family(name) == family

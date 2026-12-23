@@ -234,7 +234,11 @@ KINDS = {
 }
 # Texture variants: another model's geometry (and seed) with other bark. Rough-barked dry eucalypts (stringybark,
 # peppermint) look like the smooth gums in outline, so they reuse them.
-VARIANTS = {"euc_tall_rough": ("euc_tall", sprites.ROUGH_BARK), "euc_spread_rough": ("euc_spread", sprites.ROUGH_BARK)}
+# The deciduous trees (planes, elms, oaks, willows) are the broadleaf crowns again under names of their own, because Tree
+# FX takes a season's colour per model file: native myrtles and wattles must stay green (`seasons`).
+VARIANTS = {"euc_tall_rough": ("euc_tall", sprites.ROUGH_BARK), "euc_spread_rough": ("euc_spread", sprites.ROUGH_BARK),
+            "deciduous": ("myrtle", sprites.GREY_BARK), "deciduous_small": ("wattle", sprites.GREY_BARK)}
+DECIDUOUS = ("deciduous", "deciduous_small")
 MODEL_NAMES = (*KINDS, *VARIANTS)
 # Which models suit trees of each height: (up to metres, {model: share}).
 HEIGHT_BANDS = (
@@ -259,6 +263,7 @@ _SHRUB = ((16.0, {"tea_tree": 1.0}), (np.inf, {"euc_tall_rough": 1.0}))
 # the 0.3 or 3x size clip of. The rainforest's understorey (under 10 m) is a small dense crown, and a crown over
 # 40 m in rainforest or blackwood is an emergent wet-forest eucalypt (myrtle reached 59 m on the Lyell).
 _MYRTLE = ((10.0, {"wattle": 1.0}), (40.0, {"myrtle": 1.0}), (np.inf, {"euc_wet": 1.0}))
+_DECIDUOUS = ((9.0, {"deciduous_small": 1.0}), (np.inf, {"deciduous": 1.0}))
 _PINE = ((12.0, {"pine_young": 1.0}), (np.inf, {"pine": 1.0}))
 FAMILY_BANDS = {
     "dry_smooth": _DRY,
@@ -277,14 +282,16 @@ FAMILY_BANDS = {
     "regrowth": ((9.0, {"wattle": 0.5, "euc_young": 0.5}), (np.inf, {"euc_young": 0.7, "euc_spread": 0.3})),
     "pine": _PINE,
     "plantation_euc": ((25.0, {"euc_young": 1.0}), (np.inf, {"euc_tall": 1.0})),
-    "willow": ((9.0, {"euc_young": 1.0}), (np.inf, {"euc_spread": 1.0})),
+    "willow": _DECIDUOUS,  # willows turn yellow and drop their leaves too
     "mallee": ((np.inf, {"euc_young": 1.0}),),  # a low eucalypt until mallee has its own multi-stemmed model
     # Street trees (`core.street_trees`) until a plane or a pear has a model of its own: a planted broadleaf draws as
     # the myrtle's dense domed crown from low down, and a young one (up to 9 m: the myrtle can't go lower at the 0.3
     # size clip) as the wattle's small rounded one. A street tree of unknown species is mostly broadleaf, with a share of
-    # gums (an estimate of Hobart's mix: its layer names no species).
+    # gums (an estimate of Hobart's mix: its layer names no species). Those broadleaves are drawn as deciduous: the
+    # council's Street Tree Strategy (2017) puts native trees at 12% and gives no deciduous share, so 70% is an estimate.
     "broadleaf": ((9.0, {"wattle": 1.0}), (np.inf, {"myrtle": 1.0})),
-    "street": ((9.0, {"wattle": 1.0}), (np.inf, {"myrtle": 0.7, "euc_spread": 0.3})),
+    "deciduous": _DECIDUOUS,
+    "street": ((9.0, {"deciduous_small": 0.7, "wattle": 0.3}), (np.inf, {"deciduous": 0.7, "euc_spread": 0.3})),
     # The tropical savanna (`core.savanna`): mostly spreading crowns, and small trees below them.
     "savanna_rough": ((15.0, {"euc_spread_rough": 0.8, "euc_young": 0.2}),
                       (np.inf, {"euc_spread_rough": 0.6, "euc_tall_rough": 0.4})),
@@ -295,7 +302,8 @@ SIZE_CLIP = (0.3, 3.0)  # a tree's scale against its model's own height (trees.t
 # Every model a track ships costs draw calls and memory, about 0.3% of frame rate each (the gaming PC's 4 against
 # 12 models), whether it draws thousands of trees or five. So a model drawn by fewer than FOLD_SHARE of a track's
 # trees (and fewer than FOLD_MIN on any track) draws them as the first of FOLD_INTO that stays: the family's
-# other outline first, then the same outline with the other bark. Nothing looks like a pine, so it never folds.
+# other outline first, then the same outline with the other bark. Nothing looks like a pine, so it never folds, and a
+# deciduous tree only folds into the other deciduous model, or it would stay green all year.
 FOLD_SHARE, FOLD_MIN = 0.002, 10
 FOLD_INTO = {
     "euc_tall": ("euc_spread", "euc_tall_rough", "euc_spread_rough", "euc_wet", "euc_young"),
@@ -307,6 +315,8 @@ FOLD_INTO = {
     "wattle": ("tea_tree", "euc_young", "myrtle"),
     "tea_tree": ("wattle", "euc_young"),
     "myrtle": ("euc_spread", "euc_spread_rough", "wattle"),
+    "deciduous": ("deciduous_small",),
+    "deciduous_small": ("deciduous",),
     "pine_young": ("pine",),  # only where the clip allows: a handful of 10-12 m pines among grown ones
 }
 
@@ -758,6 +768,34 @@ def model_bin(model: TreeModel, tex: dict[str, bytes]) -> bytes:
         for n in names:
             put(n, tex[n])
     return buf.getvalue()
+
+
+# -- seasons --------------------------------------------------------------------------
+
+# How much of the autumn colour the deciduous models wear through the year, by CSP's YEAR_PROGRESS (0 on 1 January, 1 on
+# 31 December), southern hemisphere: green to mid-March (0.2), turned by late April (0.3), kept through winter and green
+# again from late August (0.66) to the end of September (0.75). The dates are estimates, one set for the whole
+# country. 0.75 is the strength in CSP's own example, which keeps the colour through the northern winter too. -1 is in
+# that example as well, at no colour; we take it for a session without a date (to confirm in game).
+# There is no bare winter look: CSP's docs say "currently trees won't lose leaves in winter" and offer no way to hide a
+# tree by a condition. We don't give SEASON_WINTER, which whitens trees as snow does.
+AUTUMN = "MC_AUTUMN"
+AUTUMN_LUT = ((-1, 0), (0, 0), (0.2, 0), (0.3, 0.75), (0.66, 0.75), (0.75, 0), (1, 0))
+
+
+def seasons(names: list[str]) -> tuple[list[tuple[str, dict[str, str]]], dict[str, str]]:
+    """The autumn colour for a track with the models `names`: the config sections to put before [TREES] and the keys to
+    add to it, or nothing on a track without a deciduous model. In the form CSP documents (Tracks: Trees, "Seasonal
+    conditions"): the condition for every tree, then the models it leaves alone with 0. So every other model, whatever
+    it is, is listed, each under a key of its own: CSP's page lists several in one, but CSP 0.2.11 takes only the first
+    of them, and the other gums turned yellow (seen in game, Dec 2026)."""
+    if not set(names) & set(DECIDUOUS):
+        return [], {}
+    lut = "".join(f"|{x:g}={y:g}" for x, y in AUTUMN_LUT)
+    keys = {"SEASON_AUTUMN_0": AUTUMN}
+    evergreen = [n for n in names if n not in DECIDUOUS]
+    keys |= {f"SEASON_AUTUMN_{i}": f"{n}.bin, 0" for i, n in enumerate(evergreen, 1)}
+    return [("CONDITION_...", {"NAME": AUTUMN, "INPUT": "YEAR_PROGRESS", "LUT": f"({lut}|)"})], keys
 
 
 # -- placing --------------------------------------------------------------------------

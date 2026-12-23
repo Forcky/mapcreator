@@ -143,7 +143,7 @@ def test_far_trees_are_left_to_tree_fx_billboards(lib):
         assert distances[-1] < 0.5 * reach.SCENERY_M
         if height * 10 > treefx.LOD_REACH_M:
             capped.add(name)
-    assert capped == {"euc_wet", "myrtle", "pine"}
+    assert capped == {"euc_wet", "myrtle", "pine", "deciduous"}
 
 
 def test_leaves_are_greener_than_red_and_bark_is_not():
@@ -190,6 +190,8 @@ def test_every_model_carries_the_same_textures_and_uses_its_own_cells(lib, tex):
 
 def test_rough_bark_variants_keep_their_base_shape(lib):
     for name, (base, _) in treefx.VARIANTS.items():
+        if name in treefx.DECIDUOUS:
+            continue  # the myrtle's and wattle's shapes under another name, for the season's colour alone
         for mine, theirs in zip(lib[name].lods, lib[base].lods):
             assert np.array_equal(mine["bark"].pos, theirs["bark"].pos)
             assert np.array_equal(mine["leaves"].pos, theirs["leaves"].pos)
@@ -296,7 +298,8 @@ def test_short_and_tall_crowns_get_a_model_of_their_size():
     assert drawn("pine", 6.0) == {"pine_young"} and drawn("pine", 25.0) == {"pine"}
     assert drawn("rainforest", 5.0) == {"wattle"} and drawn("rainforest", 25.0) == {"myrtle"}
     assert drawn("rainforest", 55.0) == drawn("blackwood", 50.0) == {"euc_wet"}  # emergent eucalypts
-    assert drawn("snow_gum", 5.0) == drawn("willow", 5.0) == {"euc_young"}
+    assert drawn("snow_gum", 5.0) == {"euc_young"}
+    assert drawn("willow", 5.0) == {"deciduous_small"} and drawn("willow", 14.0) == {"deciduous"}
     assert drawn("wet", 13.0) == {"euc_tall_rough"}
 
 
