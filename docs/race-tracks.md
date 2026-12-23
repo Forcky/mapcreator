@@ -25,6 +25,7 @@ Drawn 15 mm over the road, with no surface of its own. The road's edge lines are
 - **Start line:** one plain white line across the road, 0.3 m wide, at each layout's timing gate.
 - **Grid:** a box for each of `car_grid`'s spots: a line 2.7 m wide across the front with short returns and a tick in the middle, as at Baskerville. No numbers: none can be seen there. `motorcycle_grid`, where the venue has one, adds the small brackets.
 - **Pit entry and exit:** dashes 2 m long and 1 m apart wherever `edge_gaps` stops the edge line.
+- **Pit lane:** the two speed limit lines, across all of the lane where the game's pit surface starts and stops, and the lines along it: the venue's `pit_lines`, else one between the fast lane and the working lane. All 0.1 m wide. Baskerville's are the two in the middle of the lane, 0.9 m apart, and the edge on the garages' side; its limit lines are by rule, as none can be seen in the photo.
 - **Brake boards:** white with a black number, 0.6 m square on a post, drawn only, so a car passes through. From `brake_boards`; else, as an estimate, 150, 100 and 50 m before each corner tighter than 80 m radius that follows at least 250 m without a corner, on the outside. We found no published standard for where they stand or their size.
 - **Direction:** the boxes and boards are only in the layout driven the way the track is raced, from the `start_line` fact (its ends are the driver's left, then right) or the way's `oneway`. The other layout has the start line and the dashes.
 
@@ -61,7 +62,7 @@ Add `providers/venues/w<id>.py`, named for the circuit's OpenStreetMap way, with
 
 ## Pit lane
 
-`core/race/pit_lane.py`. The lane is cut into the ground as patches. The lane's painted lines aren't drawn yet.
+`core/race/pit_lane.py`. The lane is cut into the ground as patches. Its painted lines are drawn with the rest of the paint (above).
 
 - **Where it is:** the venue's `pit_lane` ways, in the facts' order where they give one, else OpenStreetMap's. Beside a mapped `pit_wall` the drive line keeps close to the wall, where Motorsport Australia's circuit race regulations put the fast lane. Nothing is built where the ways don't run from the track back to the track.
 - **Working lane:** paved areas OpenStreetMap maps as part of the pit lane (Symmons Plains' concrete apron), or the ground between the facts' `pit_wall` and `pit_lane_outer_edge` (Baskerville, measured from theLIST's AerialPhoto2024). With neither, enough to make the whole lane 12 m wide (an estimate).

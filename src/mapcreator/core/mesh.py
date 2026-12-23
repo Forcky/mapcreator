@@ -76,6 +76,52 @@ UV_WARP_WAVES_M = (71.0, 113.0, 83.0, 127.0)
 EDGE_BREAK_MARGIN_U = 0.012
 
 
+class CornerBanks:
+    """The ground's height over the DEM in the corners between a road and its side roads, where their footpaths and
+    kerb returns stand above it. Beside a side road's mouth the road's skirt and the side road's are each held to
+    0.5 m or so, and a kerb return has none, so a fade along any one of them (`_ease_to_path`) has no room: the whole
+    difference went in a step of up to 1 in 1 (West Hobart and New Town, Dec 2026). Here the back edges round the
+    corner share the ground between them: it stands over the DEM by their heights, each weighted by one over its
+    distance squared, so it meets every one at its own height, and that fades out evenly with the distance to the
+    nearest, as a bank on the open road does: over BANK_RUN times the height, BANK_MAX_M at most.
+
+    `xy`, `lift`: the back edges' points and their heights over the DEM. `room`: how far each may reach."""
+
+    def __init__(self, xy: np.ndarray, lift: np.ndarray, room: np.ndarray):
+        self.xy, self.lift = np.asarray(xy, float), np.nan_to_num(np.asarray(lift, float))
+        self.room = np.minimum(np.asarray(room, float), BANK_MAX_M)
+        self.tree = cKDTree(self.xy)
+
+    def __call__(self, points: np.ndarray) -> np.ndarray:
+        """How far over the DEM the ground stands at `points` (n, 2): 0 where the back edges stand below it."""
+        points = np.asarray(points, float)
+        nearest = self.tree.query(points, distance_upper_bound=BANK_MAX_M)[0]
+        near = np.flatnonzero(np.isfinite(nearest))
+        out = np.zeros(len(points))
+        if not len(near):
+            return out
+        pairs = self.tree.sparse_distance_matrix(cKDTree(points[near]), BANK_MAX_M, output_type="ndarray")
+        i, j = pairs["i"], pairs["j"]
+        weight = 1.0 / np.maximum(pairs["v"], 1e-3) ** 2
+        total = np.bincount(j, weight, len(near))
+        lift = np.maximum(np.bincount(j, weight * self.lift[i], len(near)) / total, 0.0)
+        far = np.minimum(BANK_RUN * lift, np.bincount(j, weight * self.room[i], len(near)) / total)
+        out[near] = lift * np.clip(1.0 - nearest[near] / np.maximum(far, 1e-9), 0.0, 1.0)
+        return out
+
+    def raise_skirt(self, rb: Ribbon, dem_sample) -> None:
+        """The ribbon's skirts, past their verges' outer edges, raised to these banks where they lie lower."""
+        for cols in (slice(0, rb.road_cols.start - 1), slice(rb.road_cols.stop + 1, rb.e.shape[1])):
+            e, n = rb.e[:, cols], rb.n[:, cols]
+            add = self(np.column_stack([e.ravel(), n.ravel()]))
+            on = np.flatnonzero(add > 0)
+            if len(on):
+                ground = np.asarray(dem_sample(e.ravel()[on], n.ravel()[on]), dtype=float) + add[on]
+                r, c = np.unravel_index(on, e.shape)
+                h = rb.h[:, cols]  # a view
+                h[r, c] = np.fmax(h[r, c], ground)
+
+
 @dataclass
 class Ribbon:
     """A grid of points: rows are stations, columns run left to right across the corridor."""
@@ -89,12 +135,14 @@ class Ribbon:
     # Where a footpath's bank runs out past the skirt (`build_ribbon(run_out=True)`), per side: each row's outer skirt
     # vertex, how high the ground there stands over the DEM, and how far past it that fades to nothing (`run_out`).
     banks: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = field(default_factory=list)
+    # The banks in the corners between the road and its kerbed side roads (`core.stubs`), or None.
+    corners: CornerBanks | None = None
 
     def run_out(self, sample):
-        """`sample` (the DEM) raised past the skirt's edge where a footpath's bank runs out over it (`banks`): the
-        ground for the terrain, which meets the skirt's outer edge."""
+        """`sample` (the DEM) raised past the skirt's edge where a footpath's bank runs out over it (`banks`,
+        `corners`): the ground for the terrain, which meets the skirt's outer edge."""
         banks = [(xy, lift, far, cKDTree(xy)) for xy, lift, far in self.banks if (far > 0).any()]
-        if not banks:
+        if not banks and self.corners is None:
             return sample
 
         def ground(e, n):
@@ -107,6 +155,8 @@ class Ribbon:
                 d, i = d[near], i[near]
                 on = far[i] > d
                 add[near[on]] = np.maximum(add[near[on]], lift[i[on]] * (1.0 - d[on] / far[i[on]]))
+            if self.corners is not None:
+                add = np.maximum(add, self.corners(p))
             return h + add.reshape(h.shape)
 
         return ground
