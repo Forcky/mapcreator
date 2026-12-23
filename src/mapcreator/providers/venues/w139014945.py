@@ -82,6 +82,18 @@ FACTS = {
     "start_lights": {"at": [147.2948755, -42.7462245], "arm_m": 1.7, **PHOTO},
     # The ways OSM maps as driveways: the pit entry, off the inside of the last corner, then the pit lane.
     "pit_lane": {"ways": [1030896542, 1030896556], **PHOTO},
+    # Its seven white huts, a couple of metres square. No sign can be read: the numbers count them from the start line,
+    # which fits the Hobart Sporting Car Club's Regularity Enduro manual (v7.2, 2025 draft): point 4 is at Skyline and
+    # 5 at Calvins, the start of the main straight.
+    "marshal_posts": [{"number": n, "at": at, **PHOTO} for n, at in (
+        ("1", [147.295748, -42.745532]),
+        ("2", [147.297375, -42.745778]),
+        ("3", [147.296616, -42.746913]),
+        ("4", [147.299369, -42.745862]),
+        ("5", [147.298009, -42.743945]),
+        ("6", [147.295515, -42.744971]),
+        ("7", [147.292556, -42.746524]),
+    )],
     # The one trap, outside the bend 745 m along OSM's line: its edge found by colour, then checked by eye.
     "gravel_traps": [{"outline": [[147.299513, -42.745003], [147.299517, -42.745015], [147.299627, -42.7451],
                                   [147.299861, -42.745358], [147.299943, -42.745521], [147.299985, -42.745659],
