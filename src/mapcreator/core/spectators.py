@@ -96,7 +96,7 @@ ABREAST_M = 0.85
 ROW_M = 1.0
 TAPE_AHEAD_M = 1.0  # the tape stands this far in front of the front row
 
-LOD_OUT_M = 400.0
+LOD_OUT_M = 400.0  # CSP still draws them past it (seen at 420 m in game)
 MESH_PREFIX = "SPECTATORS"  # SPECTATORS_k, one a group
 MATERIAL = "spectators"
 TEXTURE = "spectators"

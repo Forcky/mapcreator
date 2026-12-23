@@ -36,7 +36,7 @@ A job with `"layouts": "both"` produces:
   - At most 65,535 vertices each, because indices are u16.
   - Each vertex is 44 bytes: position, normal, uv, tangent.
   - Triangles wind counter-clockwise when seen from above, so face normals point up.
-  - lodIn and lodOut are both 0, meaning always drawn, but for the paddock fences' lodOut ("Paddock fences").
+  - lodIn and lodOut are both 0, meaning always drawn, but for the lodOut of paddock fences and spectators, which showed no effect in game ("Paddock fences").
 - **Axes:** AC x = east, y = up, z = −north, in metres around a local origin. That's a rotation, not a mirror, so winding is preserved.
 - **Dummy matrices:** rows are the X, Y and Z axes, then the translation. Forward is +Z, up is +Y, and X = Y × Z.
 
@@ -186,7 +186,7 @@ Small groups of made-up people beside a point-to-point track, only where the job
 - **Kept clear** too of bridges, tunnels, roundabouts, slip ramps, kerbed streets, driveways and tracks, buildings, posts and signs (1.5 m), water (3 m), trunks (1 m), bushes (0.3 m from their spread), branches below head height (0.3 m), slopes over 35%, and the lines drivers see the stage boards and the tape across tracks along.
 - **In view.** A group must be seen from at least 2 of 3 places on the way to it (25, 45 and 70 m before), past the trees and over the ground in front of it, in at least one direction.
 - **The figures** are lofted from simple shapes, about 420 vertices each, in five poses, with varied height, build and clothes. No faces, lettering or badges: they depict nobody real. One 512 px atlas of plain cloth, skin and hair colours, drawn by us.
-- **Meshes:** `SPECTATORS_<k>`, one a group with its tape, on one material (`spectators`, no specular, ksDiffuse 0.35 at night). Not drawn beyond 400 m (KN5 `lodOut`). **No collider:** cars pass through, as with the stage boards.
+- **Meshes:** `SPECTATORS_<k>`, one a group with its tape, on one material (`spectators`, no specular, ksDiffuse 0.35 at night). Their KN5 `lodOut` is 400 m, but in game they were still drawn at 420 m (as the fences are past theirs), a few pixels tall. **No collider:** cars pass through, as with the stage boards.
 - **`05_track/spectators.json`** lists each group: its kind, distance along the first layout, side, offset, people and in how many of the three places it's seen.
 - **Validation** (`validate.spectator_checks`): failures unless they have no collider and stand 4 m or more from the road's meshes.
 
@@ -938,7 +938,7 @@ Post-and-wire fences between a country road and the paddocks beside it, built by
 - **Breaks:** 2.5 m either side of a side road, its stub, a roundabout, a slip ramp or a road crossing the route; 1 m either side of a driveway, service road or track (its gateway); at water and buildings (1 m); beside bridges, tunnels, fords and kerbed town stretches; past either end of the route; and wherever a road was built, there's no ground, or the ground along the fence is steeper than 80%.
 - **The fence:** a timber strainer (1.25 m tall) at each end and corner, with a stay at the ends, then posts at most 5 m apart, every fifth timber and the rest steel pickets (1.2 m), and four wires at 0.3, 0.57, 0.84 and 1.1 m. Wires run straight from post to post; where the ground midway is more than 0.2 m off that line there's another post.
 - **Nothing is solid.** Wire gives way to a car, and a row of thin posts makes for harsh, unreliable contacts. The wings beside the gates are passable too. Trees behind a fence keep their colliders.
-- Meshes `FENCE_POSTS_<k>_<n>` and `FENCE_WIRES_<k>_<n>`, one of each per 250 m of road, on the `fence` material and its own atlas (`fence.png`: timber, picket, wire). They're the only meshes with a KN5 `lodOut`: 500 m for posts and 250 m for wires. **It has had no visible effect in game** (free camera, CSP, Dec 2026): both were still drawn at about 900 m. The driver's view isn't checked, and nothing depends on it. Wires cast no shadow.
+- Meshes `FENCE_POSTS_<k>_<n>` and `FENCE_WIRES_<k>_<n>`, one of each per 250 m of road, on the `fence` material and its own atlas (`fence.png`: timber, picket, wire). With the spectators, they're the only meshes with a KN5 `lodOut`: 500 m for posts and 250 m for wires. **It has had no visible effect in game** (free camera, CSP, Dec 2026): both were still drawn at about 900 m. The driver's view isn't checked, and nothing depends on it. Wires cast no shadow.
 - **`04_mesh/fences.json`** (version 1): `crs`; `fence_m` and `runs` planned; `left_out_m`, the metres of boundary left out and why (`behind_another_parcel`, `too_near`, `small_parcel`, `not_farmland`, `kept_clear`, `short`); `built_m`, `broken_m`, `posts`, `vertices`; and `fences`, each with its `side`, `from_s`, `to_s`, `length_m`, `posts` and `line` (its timber posts). `off` says why there are none at all: `no_ground_classes`, `no_farmland`, `no_parcels` or `parcels_unavailable` (which also logs a warning; the build goes on).
 - **An estimate, and labelled as one:** a track with fences says so in its `ATTRIBUTION.txt`.
 - OSM's `barrier=fence` isn't used: few farm fences are mapped, the OSM index doesn't hold them, and mixing two sources for one feature would put ODbL terms on the parcels' lines.
