@@ -162,6 +162,16 @@ def test_the_pieces_only_one_layout_uses_are_clear_of_the_other():
     assert 110 < p["loop"]["route_m"][0] < p["loop"]["route_m"][-1] < 190
 
 
+@pytest.mark.parametrize("xy, start_m, ends", [(BUMP, 20.0, (100.0, 200.0)), (OVER_SEAM, 500.0, (1583.0, 100.0))])
+def test_a_link_opens_off_the_side_it_leaves_by_near_each_of_its_ends(xy, start_m, ends):
+    ctx = context(start_m)
+    found = layouts.mouths(layouts.walks(venue(way(7, xy)), ctx)[1], ctx)
+    assert [side for side, _, _ in found] == ["L", "L"]
+    for d in ends:  # each mouth lies between the link's end and 60 m into the piece it replaces
+        assert any(circuit.gap(m, d, ctx.length, True) < 60 for _, a, b in found for m in [(a + b) / 2])
+    assert all(5 < b - a < 60 for _, a, b in found)
+
+
 def test_a_link_that_never_leaves_the_loop_s_tarmac_closes_nothing_off():
     ctx = context()
     v = venue(way(7, np.array([[400, 0], [410, 2], [420, 2], [430, 0]], float) + [E0, N0]))

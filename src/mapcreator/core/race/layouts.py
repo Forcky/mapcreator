@@ -57,6 +57,8 @@ EDGE_IN_M = 0.3  # the ground at a road's edge is read this far in from it
 
 MIN_PIECE = 3  # stations a piece has to itself, or it's all shared tarmac and nothing is closed off
 
+MOUTH_IN_M = 0.15  # the loop's edge is in a link's mouth where it's this far inside the link's tarmac
+
 CONE_HEIGHT_M = 0.7
 CONE_BASE_M = 0.36
 CONE_SPACING_M = 1.5
@@ -337,6 +339,29 @@ def pieces(walk: Walk, ctx: Context) -> dict | None:
     return {"link": {"xy": link[p[0]:p[1] + 1], "half": link_half[p[0]:p[1] + 1]},
             "loop": {"xy": loop[q[0]:q[1] + 1], "half": loop_half[q[0]:q[1] + 1],
                      "route_m": ctx.s[out][q[0]:q[1] + 1]}}
+
+
+def mouths(walk: Walk, ctx: Context) -> list[tuple[str, float, float]]:
+    """Where a link opens off the loop's edge: (side, from, to), "L" or "R" of the route and metres along it, `to` past
+    the lap's length for a mouth over the route's own join. The loop's painted edge line stops there."""
+    at = line(walk, ctx)
+    on = np.flatnonzero(at.link[:-1])
+    tree = shapely.STRtree(shapely.points(at.xy[on]))
+    left = np.column_stack([-np.sin(ctx.heading), np.cos(ctx.heading)])
+    n, step = len(ctx.s) - 1, ctx.length / (len(ctx.s) - 1)
+    first = int(walk.swap.leave_m / step) - n // 4  # count from well before the link, so no mouth is cut in two
+    out = []
+    for side, sign, half in (("L", 1.0, ctx.half_left), ("R", -1.0, ctx.half_right)):
+        edge = (ctx.xy + left * (sign * half)[:, None])[:-1]
+        _, near = tree.query_nearest(shapely.points(edge), all_matches=False)
+        own = (at.half_left if sign > 0 else at.half_right)[on][near]
+        inside = np.hypot(*(edge - at.xy[on][near]).T) < own - MOUTH_IN_M
+        k = np.flatnonzero(np.roll(inside, -first))
+        for run in np.split(k, np.flatnonzero(np.diff(k) > 1) + 1):
+            if len(run):
+                a = (int(run[0]) + first) % n
+                out.append((side, a * step, (a + len(run) - 1) * step))
+    return sorted(out, key=lambda m: m[1])
 
 
 def _cones(piece: dict) -> list[list[float]]:
