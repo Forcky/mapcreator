@@ -14,11 +14,12 @@ A sampled route is what a person clicks: points on roads in one of `AREAS`, each
 five styles: both ends on one named road, from one road to another, with points in between, round a loop to a finish
 near the start, and a circuit (`Job.circuit`). Points that shape a route stand on through roads, as a person puts them
 there to say which way to go: one in a dead-end street only asks for a way back out of it. They go somewhere near the
-way from one end to the other, or round a rough circle for a loop. Which roads join them is never looked at.
-It's drawn at random from a seed and never looked at first, so the sample can't be chosen to suit the builder. `run` then does what the page
-and the web app do: preview it, refuse what the preview refuses (that person never gets to press Build), send the
-previewed line's points as waypoints (`job_waypoints`, the page's `jobWaypoints`) with the preview's path as the guide,
-and build in a process of its own. Each outcome is one line of JSON; a run carries on where the last one stopped.
+way from one end to the other, or round a rough circle for a loop. Which roads join them is never looked at. It's
+drawn at random from a seed and never looked at first, so the sample can't be chosen to suit the builder. `run` then
+does what the page and the web app do: preview it, refuse what the preview refuses (that person never gets to press
+Build), send the previewed line's points as waypoints (`job_waypoints`, the page's `jobWaypoints`) with the preview's
+path as the guide, and build in a process of its own. Each outcome is one line of JSON; a run carries on where the
+last one stopped.
 
 Outcomes: `built`, `preview_refused`, `refused` (the build's own words to the person: a route or tight-bend refusal),
 `failed` (an internal error), `timeout`. A refusal after a good preview, and any `failed`, is what this is looking for.
