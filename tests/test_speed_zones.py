@@ -102,7 +102,7 @@ def test_the_attribution_names_the_custodian_and_the_licence():
     a = sl.ATTRIBUTION
     assert a.licence == "CC BY 3.0 AU" and a.licence_url == "https://creativecommons.org/licenses/by/3.0/au/"
     assert a.holder == "© State of Tasmania" and "Building Tasmania" in a.dataset and a.redistributable
-    assert TASMANIA.speed_limits_attribution == a
+    assert TASMANIA.speed_limits_attributions == {"": a}
 
 
 # -- matching ----------------------------------------------------------------------------------------------------------
@@ -226,21 +226,21 @@ def centreline(n=1001):
 
 
 def region_with(source):
-    return SimpleNamespace(speed_limits=source, speed_limits_attribution=sl.ATTRIBUTION)
+    return SimpleNamespace(speed_limits=source, speed_limits_attributions={"": sl.ATTRIBUTION})
 
 
 RUNS = [{"tags": {"highway": "secondary", "ref": "C324", "maxspeed": "100"}}]
 
 
 def test_a_region_without_speed_zones_keeps_osm_and_writes_no_summary(tmp_path):
-    fwd, back, summary, credit = mesh_stage.speed_limits(australia(56), settings(tmp_path), centreline(), RUNS)
-    assert (fwd == 100).all() and (back == 100).all() and summary is None and credit is None
+    fwd, back, summary, credit = mesh_stage.speed_limits(australia(50), settings(tmp_path), centreline(), RUNS)
+    assert (fwd == 100).all() and (back == 100).all() and summary is None and credit == []
 
 
 def test_without_the_mirror_a_state_road_gets_a_warning_and_osm(tmp_path, caplog):
     caplog.set_level(logging.WARNING)
     fwd, _, summary, credit = mesh_stage.speed_limits(TASMANIA, settings(tmp_path), centreline(), RUNS)
-    assert (fwd == 100).all() and summary == {"state": "not_configured"} and credit is None
+    assert (fwd == 100).all() and summary == {"state": "not_configured"} and credit == []
     assert "no State roads' speed limits configured" in caplog.text
     caplog.clear()
     mesh_stage.speed_limits(TASMANIA, settings(tmp_path), centreline(), [{"tags": {"highway": "residential"}}])
@@ -251,7 +251,7 @@ def test_an_unreadable_mirror_falls_back_to_osm_with_a_warning(tmp_path, caplog)
     caplog.set_level(logging.WARNING)
     fwd, _, summary, credit = mesh_stage.speed_limits(TASMANIA, settings(tmp_path, str(tmp_path / "missing.sqlite")),
                                                       centreline(), RUNS)
-    assert (fwd == 100).all() and summary == {"state": "unavailable"} and credit is None
+    assert (fwd == 100).all() and summary == {"state": "unavailable"} and credit == []
     assert "speed limits unavailable" in caplog.text
 
 
@@ -259,13 +259,13 @@ def test_with_the_mirror_the_zones_set_the_limits_and_are_credited_only_when_use
     path = tmp_path / "speed_limits.sqlite"
     sl.write_mirror(path, [zone(-10, 1010, forward=80, backward=80, name="Grasstree Hill RD", road_no="C0324")], {})
     fwd, back, summary, credit = mesh_stage.speed_limits(TASMANIA, settings(tmp_path, str(path)), centreline(), RUNS)
-    assert (fwd == 80).all() and (back == 80).all() and credit == sl.ATTRIBUTION
+    assert (fwd == 80).all() and (back == 80).all() and credit == [sl.ATTRIBUTION]
     assert summary["state"] == "ok" and summary["disagree_m"] == pytest.approx(1001)
     assert summary["disagree"][0]["road"] == "Grasstree Hill RD (C0324)"
     elsewhere = centreline()
     elsewhere["xy"] = elsewhere["xy"] + [0.0, 5000.0]
     fwd, _, summary, credit = mesh_stage.speed_limits(TASMANIA, settings(tmp_path, str(path)), elsewhere, RUNS)
-    assert (fwd == 100).all() and credit is None and summary["covered_m"] == 0
+    assert (fwd == 100).all() and credit == [] and summary["covered_m"] == 0
 
 
 def test_osm_maxspeed_still_decides_the_road_s_own_attributes():

@@ -604,6 +604,11 @@ Hobart's parking bays, yellow no-stopping lines and parking signs from the counc
   - **Queensland and NSW stay on OSM.** TMR's speed limits dataset has needed a login since late 2025 (it was CC BY 4.0); TfNSW's is open but its licence reads "Creative Commons Attribution" with no version (`docs/data-sources.md`).
   - **To check in game:** Mount Dandenong Tourist Road with a mirror (or `live`): where the zones' 50 and 60 stretches put the signs against OSM's 50/60/70, and that no 40 stands at the schools (about 6.1-6.4, 7.2-7.6 and 13.2-13.4 km from Ferntree Gully).
 
+- **Speed limits in New South Wales: Transport for NSW's posted zones where mirrored, OSM elsewhere** (22 Dec 2026; `nsw_speed_limits`, `providers/nsw/speed_zones.py`, CC BY 4.0). The same rule as Tasmania's and Victoria's: the zones set only the speed signs and the CAMs' limit; the road stays OSM's.
+  - **Only limits signed at all hours.** The State's default limits (50 km/h in built-up areas, 100 km/h elsewhere) are in the file as zones on 140,000 km of road, but they apply because no sign says otherwise, so they're left to OSM's tag. So are school, variable and wet weather zones; the ordinary zone under a school zone is a feature of its own, so its usual limit still shows.
+  - **Checked against the City of Sydney's road lines** (22 Dec, 356 km of its streets over 150 m long, with the build's own matching): a zone covers 82% of their length, 40 km/h on three quarters of that, and nine roads in ten have one limit throughout. George Street reads 40, 20 through the pedestrian blocks, then 40. Not yet compared with OSM's tags along a route, or driven in game.
+  - **A one-way zone gives its limit both ways**, as the file doesn't say which way its line is drawn (207 features).
+  - **Near a border** (0.3 degrees) both states' mirrors are read, as the states' outlines are that coarse; each zone used is credited to its own state.
 ## Elevation
 
 - **The grade cap drifted the road off a coarse DEM** (the Great Alpine Road on Vicmap's 10 m DEM, found 30 Nov 2026 while building mainland grass).

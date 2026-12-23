@@ -41,6 +41,8 @@
     topo: $("topo-toggle"),
     circuit: $("circuit-toggle"),
     circuitHint: $("circuit-hint"),
+    circuitChoice: $("circuit-choice"),
+    circuitInvite: $("circuit-invite"),
     forwardLabel: $("forward-label"),
     reverseLabel: $("reverse-label"),
     points: $("points"),
@@ -849,7 +851,7 @@
     el.overrideButton.addEventListener("click", buildAnyway);
 
     updateTrackId();
-    if (el.circuit.checked) toggleCircuit(); // a reload can keep the box ticked
+    el.circuit.checked = false; // a reload can keep the box ticked, before the page knows circuits can be built
     renderPoints();
     updateSubmit();
     state.map = initMap();
@@ -859,6 +861,7 @@
     } catch (err) {
       showError(err.message);
     }
+    el.circuitChoice.hidden = el.circuitInvite.hidden = !state.config.circuits;
     if (state.config.turnstile_site_key) loadTurnstile(state.config.turnstile_site_key);
     updateSubmit();
     checkBuilder();

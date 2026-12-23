@@ -11,8 +11,9 @@ Regions are checked in order, best data first:
   ESA WorldCover trees typed by NSW's State Vegetation Type Map in NSW and NVIS 7.0's
   vegetation subgroups elsewhere when their mirrors are configured, ground classes for the grass
   from NVIS, ABARES' land use and WorldCover when the NVIS mirror is (`core.landcover`), with
-  NSW's SVTM and Victoria's EVCs ahead of NVIS in their states when those are mirrored, Victoria's
-  speed zones for the speed signs where mirrored (`providers.vic.speed_zones`), and OSM
+  NSW's SVTM and Victoria's EVCs ahead of NVIS in their states when those are mirrored, Victoria's and
+  NSW's speed zones for the speed signs where mirrored (`providers.vic.speed_zones`,
+  `providers.nsw.speed_zones`), and OSM
   building footprints and power lines when a local OSM index is configured (none without one), and
   Victoria's and Queensland's land parcels for the footpaths' back edges (`providers.parcels`).
   That region works in the MGA zone of the
@@ -26,7 +27,7 @@ Every stage asks `job_region(job.waypoints)`, so they all agree on the CRS.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Callable
 
@@ -75,9 +76,10 @@ class Region:
     kerb_use: Callable[[list, Settings], object] | None = None
     # A government's speed zones for a list of bboxes (`providers.speed_zones.SpeedZones`), or None: on the
     # roads they cover they set the speed signs and the CAMs' limit (`core.speed_zones`), never the road. The callable
-    # returns None without a mirror; `speed_limits_attribution` is credited where a zone was used.
+    # returns None without a mirror; `speed_limits_attributions` has each zone `source`'s, credited where
+    # one of its zones was used.
     speed_limits: Callable[[list, Settings], object] | None = None
-    speed_limits_attribution: Attribution | None = None
+    speed_limits_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
     # A road authority's bridge records for a list of bboxes (`providers.tas_list.structures.Records`), or None: the
     # structures and the clearances under them, matched to OSM's bridges by the route stage (`core.bridge_records`) and
     # kept beside OSM's tags. The callable returns None without a mirror (`structures` in the settings).
@@ -308,35 +310,48 @@ def _tas_speed_limits(boxes, settings: Settings):
     return out
 
 
-def _vic_speed_limits(epsg: int) -> Callable[[list, Settings], object]:
-    """Victoria's speed zones in the boxes (in `epsg`), from the mirror `vic_speed_limits` names (or, in development,
-    `live` from DTP's layer). Outside Victoria they're empty; in it, None where the mirror isn't set."""
+# The mainland states with speed zones: each one's outline (`regions.states`) and the setting that names its mirror.
+_SPEED_ZONES = {"VICTORIA": "vic_speed_limits", "NSW": "nsw_speed_limits"}
+
+
+def _speed_zone_provider(state: str):
+    if state == "VICTORIA":
+        from mapcreator.providers.vic import speed_zones
+    else:
+        from mapcreator.providers.nsw import speed_zones
+    return speed_zones
+
+
+def _mainland_speed_limits(epsg: int) -> Callable[[list, Settings], object]:
+    """The states' speed zones in the boxes (in `epsg`), from the mirrors their settings name (`_SPEED_ZONES`; or, in
+    development, `live` from their hosts). The outlines are coarse, so a road near a border reads both sides' mirrors.
+    Outside those states they're empty; None where the road is in one and neither it nor a neighbour has a mirror."""
 
     def zones(boxes, settings: Settings):
         from mapcreator.providers.speed_zones import SpeedZones
-
-        centres = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for b in boxes]
-        if not boxes or not _may_be_in(centres, epsg, "VICTORIA"):
-            return SpeedZones()
-        source = getattr(settings, "vic_speed_limits", "")
-        if not source:
-            return None
-        from mapcreator.providers.vic import speed_zones as vsz
+        from mapcreator.regions.states import COARSE_DEG
 
         out = SpeedZones()
-        for box in boxes:
-            got = (vsz.live(box, epsg, settings.cache_dir, settings.user_agent) if source == "live"
-                   else vsz.read(source, box, epsg))
-            out = out.merged(got)
+        if not boxes:
+            return out
+        centres = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for b in boxes]
+        mirrored = {state: source for state, setting in _SPEED_ZONES.items()
+                    if (source := getattr(settings, setting, "")) and _may_be_in(centres, epsg, state, COARSE_DEG)}
+        if not mirrored and any(_may_be_in(centres, epsg, state) for state in _SPEED_ZONES):
+            return None
+        for state, source in mirrored.items():
+            provider = _speed_zone_provider(state)
+            for box in boxes:
+                got = (provider.live(box, epsg, settings.cache_dir, settings.user_agent) if source == "live"
+                       else provider.read(source, box, epsg))
+                out = out.merged(SpeedZones([replace(z, source=state) for z in got.zones]))
         return out
 
     return zones
 
 
-def _vic_speed_limits_attribution() -> Attribution:
-    from mapcreator.providers.vic.speed_zones import ATTRIBUTION
-
-    return ATTRIBUTION
+def _mainland_speed_limits_attributions() -> dict[str, Attribution]:
+    return {state: _speed_zone_provider(state).ATTRIBUTION for state in _SPEED_ZONES}
 
 
 def _tas_structures(boxes, settings: Settings):
@@ -354,10 +369,10 @@ def _tas_structures(boxes, settings: Settings):
     return out
 
 
-def _tas_speed_limits_attribution() -> Attribution:
+def _tas_speed_limits_attributions() -> dict[str, Attribution]:
     from mapcreator.providers.tas_list.speed_limits import ATTRIBUTION
 
-    return ATTRIBUTION
+    return {"": ATTRIBUTION}
 
 
 def _tas_vegetation(centre_xy, reach_m: float, settings: Settings):
@@ -421,7 +436,7 @@ TASMANIA = Region(
     street_trees=_tas_street_trees,
     kerb_use=_tas_kerb_use,
     speed_limits=_tas_speed_limits,
-    speed_limits_attribution=_tas_speed_limits_attribution(),
+    speed_limits_attributions=_tas_speed_limits_attributions(),
     structures=_tas_structures,
     vegetation=_tas_vegetation,
     vegetation_attribution=_tas_vegetation_attribution(),
@@ -639,8 +654,9 @@ def _mainland_grass(epsg: int) -> Callable:
     return ground
 
 
-def _may_be_in(centre_xy, epsg: int, area: str) -> bool:
-    """Whether the centreline may be in a state (`regions.states`, a coarse outline by name)."""
+def _may_be_in(centre_xy, epsg: int, area: str, margin: float = 0.0) -> bool:
+    """Whether the centreline may be in a state (`regions.states`, a coarse outline by name), or within `margin` degrees
+    of its outline."""
     import numpy as np
     from pyproj import Transformer
 
@@ -649,7 +665,7 @@ def _may_be_in(centre_xy, epsg: int, area: str) -> bool:
 
     lon, lat = Transformer.from_crs(epsg, LONLAT_CRS, always_xy=True).transform(
         *np.asarray(centre_xy, float).reshape(-1, 2).T)
-    return states.may_be_in(getattr(states, area), lon, lat)
+    return states.may_be_in(getattr(states, area), lon, lat, margin)
 
 
 def _state_ground(name: str, setting: str, load: Callable, area: str) -> Callable:
@@ -792,9 +808,10 @@ def australia(zone: int) -> Region:
                   # Brisbane City Council's parking lines (`providers.councils.parking_lines`), in MGA zone 56, and
                   # the City of Melbourne's parking bays (`providers.councils.melbourne_bays`), in zone 55.
                   kerb_use={56: _brisbane_kerb_use, 55: _melbourne_kerb_use}.get(zone),
-                  # Victoria's speed zones (`providers.vic.speed_zones`); Victoria lies in MGA zones 54 and 55.
-                  speed_limits=_vic_speed_limits(epsg) if zone in (54, 55) else None,
-                  speed_limits_attribution=_vic_speed_limits_attribution() if zone in (54, 55) else None,
+                  # Victoria's and New South Wales' speed zones (`providers.vic.speed_zones`,
+                  # `providers.nsw.speed_zones`); the two states lie in MGA zones 54 to 56.
+                  speed_limits=_mainland_speed_limits(epsg) if zone in (54, 55, 56) else None,
+                  speed_limits_attributions=_mainland_speed_limits_attributions() if zone in (54, 55, 56) else {},
                   # The City of Melbourne's street trees (`providers.councils.street_trees`), in MGA zone 55.
                   street_trees=_council_street_trees(epsg) if zone == 55 else None)
 
