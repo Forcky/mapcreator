@@ -686,8 +686,8 @@ def pit_checks(rep: Report, label: str, dummies: dict, road: RoadSurface, line: 
     i, left = pit_boxes.beside(line, pits[:, [0, 2]])
     clear = float(np.where(left > 0, left - line.extra[i, 5], -left - line.extra[i, 6]).min())  # past the road's edge
     if clear >= PIT_OFF_ROAD_M:
-        rep.check(bool((np.sign(line.extra[i, 8]) == np.sign(left)).all()),
-                  f"{label}: the AI line is marked towards the pit boxes beside it, so the AI leaves them in practice")
+        rep.check(bool((np.sign(pit_boxes.bends(line)[i]) == np.sign(left)).all()),
+                  f"{label}: the AI line bends towards each pit box beside it, so the AI leaves it in practice")
         rep.passed.append(f"{label}: {len(pits)} pit boxes off the road ({clear:.1f} m clear at the least)")
     else:
         rep.warnings.append(f"{label}: pit boxes on the road, where the game leaves stuck cars in the way of the next "
