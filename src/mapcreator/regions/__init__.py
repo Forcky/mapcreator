@@ -198,8 +198,8 @@ def _tas_kerb_lines(boxes, settings: Settings):
 def _council_street_trees(epsg: int) -> Callable[[list, Settings], object]:
     """The councils' street trees in the boxes (in `epsg`), from the kerb lines' mirror (`kerb_lines`; or, in
     development, `live` from the councils' servers): the City of Hobart's in Tasmania, the City of Melbourne's in MGA
-    zone 55 (`providers.councils.street_trees.AREAS`). None where it's not set, or the mirror has no trees; boxes
-    outside every council's area read nothing."""
+    zone 55 and the City of Sydney's in zone 56 (`providers.councils.street_trees.AREAS`). None where it's not set, or
+    the mirror has no trees; boxes outside every council's area read nothing."""
 
     def trees(boxes, settings: Settings):
         if not settings.kerb_lines:
@@ -245,54 +245,37 @@ def _tas_kerb_use(boxes, settings: Settings):
     return out
 
 
-def _brisbane_kerb_use(boxes, settings: Settings):
-    """Brisbane City Council's parking lines in the boxes (MGA56), as kerb restrictions, from the kerb lines' mirror
-    (`kerb_lines`; or, in development, `live` from the council's portal); None where it's not set, or the mirror has
-    none. Boxes outside Brisbane read nothing. A line in two boxes is one."""
-    if not settings.kerb_lines:
-        return None
-    from mapcreator.providers.councils import kerb_use as ku
-    from mapcreator.providers.councils import parking_lines as pl
+def _council_kerb_use(*councils: str) -> Callable[[list, Settings], object]:
+    """The kerb restrictions of `councils` (modules of `providers.councils`, all in one MGA zone) in the boxes, from the
+    kerb lines' mirror (`kerb_lines`; or, in development, `live` from each council's portal); None where it's not set, or
+    the mirror has none of a council's whose area a box is in. Boxes outside every area read nothing. A restriction in
+    two boxes is one."""
 
-    out, seen = ku.KerbUse(), set()
-    for box in boxes:
-        if not pl.in_area(box):
-            continue
-        got = (pl.live(box, settings.cache_dir, settings.user_agent) if settings.kerb_lines == "live"
-               else pl.read(settings.kerb_lines, box))
-        if got is None:
+    def kerb_use(boxes, settings: Settings):
+        if not settings.kerb_lines:
             return None
-        for r in got.restrictions:
-            if r.id not in seen:
-                seen.add(r.id)
-                out.restrictions.append(r)
-        out.sources |= got.sources
-    return out
+        from importlib import import_module
 
+        from mapcreator.providers.councils import kerb_use as ku
 
-def _melbourne_kerb_use(boxes, settings: Settings):
-    """The City of Melbourne's parking bays in the boxes (MGA55), as kerb restrictions, from the kerb lines' mirror
-    (`kerb_lines`; or, in development, `live` from the city's portal); None where it's not set, or the mirror has
-    none. Boxes outside the city read nothing. A run in two boxes is one."""
-    if not settings.kerb_lines:
-        return None
-    from mapcreator.providers.councils import kerb_use as ku
-    from mapcreator.providers.councils import melbourne_bays as mb
+        out, seen = ku.KerbUse(), set()
+        for council in councils:
+            source = import_module(f"mapcreator.providers.councils.{council}")
+            for box in boxes:
+                if not source.in_area(box):
+                    continue
+                got = (source.live(box, settings.cache_dir, settings.user_agent) if settings.kerb_lines == "live"
+                       else source.read(settings.kerb_lines, box))
+                if got is None:
+                    return None
+                for r in got.restrictions:
+                    if (council, r.id) not in seen:
+                        seen.add((council, r.id))
+                        out.restrictions.append(r)
+                out.sources |= got.sources
+        return out
 
-    out, seen = ku.KerbUse(), set()
-    for box in boxes:
-        if not mb.in_area(box):
-            continue
-        got = (mb.live(box, settings.cache_dir, settings.user_agent) if settings.kerb_lines == "live"
-               else mb.read(settings.kerb_lines, box))
-        if got is None:
-            return None
-        for r in got.restrictions:
-            if r.id not in seen:
-                seen.add(r.id)
-                out.restrictions.append(r)
-        out.sources |= got.sources
-    return out
+    return kerb_use
 
 
 def _tas_speed_limits(boxes, settings: Settings):
@@ -805,15 +788,18 @@ def australia(zone: int) -> Region:
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
                   understorey=_vic_understorey(epsg),
                   grass=_mainland_grass(epsg), height_datum="AHD (approximately; SRTM-derived)",
-                  # Brisbane City Council's parking lines (`providers.councils.parking_lines`), in MGA zone 56, and
-                  # the City of Melbourne's parking bays (`providers.councils.melbourne_bays`), in zone 55.
-                  kerb_use={56: _brisbane_kerb_use, 55: _melbourne_kerb_use}.get(zone),
+                  # Brisbane City Council's parking lines (`providers.councils.parking_lines`) and the City of
+                  # Sydney's accessible parking (`providers.councils.sydney_bays`), in MGA zone 56, and the City of
+                  # Melbourne's parking bays (`providers.councils.melbourne_bays`), in zone 55.
+                  kerb_use={56: _council_kerb_use("parking_lines", "sydney_bays"),
+                            55: _council_kerb_use("melbourne_bays")}.get(zone),
                   # Victoria's and New South Wales' speed zones (`providers.vic.speed_zones`,
                   # `providers.nsw.speed_zones`); the two states lie in MGA zones 54 to 56.
                   speed_limits=_mainland_speed_limits(epsg) if zone in (54, 55, 56) else None,
                   speed_limits_attributions=_mainland_speed_limits_attributions() if zone in (54, 55, 56) else {},
-                  # The City of Melbourne's street trees (`providers.councils.street_trees`), in MGA zone 55.
-                  street_trees=_council_street_trees(epsg) if zone == 55 else None)
+                  # The Cities of Melbourne's and Sydney's street trees (`providers.councils.street_trees`), in MGA
+                  # zones 55 and 56.
+                  street_trees=_council_street_trees(epsg) if zone in (55, 56) else None)
 
 
 # What users are told is supported (names and extents for the map page): Tasmania with

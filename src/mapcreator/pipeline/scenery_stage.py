@@ -199,7 +199,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     street_rng = np.random.default_rng(_seed(job) ^ STREET_SEED)
     trees, street_fam, replaced, street_summary = _street_trees(region, settings, trees, c, sec, kerbed, road_clear,
                                                                 footprints, canopy is not None, attributions,
-                                                                street_rng)
+                                                                street_rng, _standard_paths(work, kerbed))
     # On coarse ground the mesh stage carves the gully under a bridge's open span (`bridges.carved`): the trees there
     # stand on it. It runs beside this stage, so its plan is worked out here again, without side roads' mouths, which
     # only ever shorten an open span.
@@ -431,13 +431,23 @@ STREET_SEED = 0x57EE7  # the street trees' own generator: `_seed(job)` xor this
 STREET_BUILDING_CLEAR_M = 0.5  # a street tree is left out within this of a building chosen (generic trees keep 3 m)
 
 
+def _standard_paths(work: WorkDir, kerbed) -> bool:
+    """Whether every footpath on the road has a standard width: the section stage found no land parcel's edge."""
+    if kerbed is None or not (work.root / section_stage.STAGE / section_stage.KERBS).exists():
+        return False
+    found = work.read_json(section_stage.STAGE, section_stage.KERBS).get("footpath_source_m")
+    return found is not None and not found["parcels"]
+
+
 def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerbed, road_clear, footprints: list,
-                  real_crowns: bool, attributions: list, rng: np.random.Generator):
+                  real_crowns: bool, attributions: list, rng: np.random.Generator, standard_paths: bool = False):
     """The council's street trees beside its own kerbs (`core.street_trees`): `trees` with the council's added at the
     end; each tree's street family (None for the generic ones), or None where no council tree is placed; which trees the
     council's replace (the generic ones in the reserve), or None; and a summary, or None for a road outside the
     council's area or without kerbs. Without the data (no mirror, or one without trees) nothing changes, with a log
-    line and no warning. `rng` is the street trees' own."""
+    line and no warning. `rng` is the street trees' own. `standard_paths`: no land parcel gave a footpath its back edge
+    on this road, so beside a kerb that isn't the council's own line either, a tree's place is the kerb's
+    (`street_trees.place`'s `assumed`)."""
     from mapcreator.core import street_trees as st
     from mapcreator.providers.councils import kerb_lines as kl
     from mapcreator.providers.councils import street_trees as stp
@@ -471,8 +481,11 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
     council_kerbs = [ln for src, kind, ln in (lines.lines if lines is not None else ())
                      if src in own and kind == kl.KERB]
     sides = st.covered(c["s"], xy, heading, kerbed, council_kerbs)
+    assumed = None
     if any(k not in stp.OWN_KERBS for k in data.sources):
         near = st.covered_near(xy, kerbed, data.xy)
+        if standard_paths:
+            assumed = {side: near[side] & ~sides[side] for side in "LR"}
         sides = {side: sides[side] | near[side] for side in "LR"}
     step = float(c["s"][1] - c["s"][0]) if len(c["s"]) > 1 else 1.0
     summary = {"source": " + ".join(a.dataset for a in data.attributions()) or "none here",
@@ -493,7 +506,8 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
     if drawn.any():
         height[drawn] = species.made_up_heights(fam[drawn], rng)
     height = np.clip(height, st.MIN_HEIGHT_M, st.MAX_HEIGHT_M)
-    placed = st.place(data.xy, height, xy, heading, sec["half_left"], sec["half_right"], kerbed, sides)
+    placed = st.place(data.xy, height, xy, heading, sec["half_left"], sec["half_right"], kerbed, sides,
+                      assumed)
     ok = np.ones(len(placed.index), bool)
     if len(ok):
         shapely.prepare(road_clear)
@@ -608,6 +622,7 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
         width[street] = street_rng.uniform(0.85, 1.15, int(street.sum()))
     if keep is not None:
         trees, ground, model, angle, width = trees.subset(keep), ground[keep], model[keep], angle[keep], width[keep]
+        street = street[keep]
         n = len(trees)
     used = sorted(set(model.tolist()))
     names = [every[i] for i in used]
@@ -620,7 +635,8 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
     size = np.clip(trees.height / own_height[model], *treefx.SIZE_CLIP) if n else np.zeros(0)
     np.savez(fx / "placement.npz",
              pos=frame.to_ac(trees.xy[:, 0], trees.xy[:, 1], ground) if n else np.zeros((0, 3)),
-             model=model, size=size, angle=angle, width=width, names=np.array(names))
+             model=model, size=size, angle=angle, width=width, names=np.array(names),
+             street=street)
     trunk = np.array([treefx.trunk_radius(models[name]) for name in names])
     return names, trunk[model] * size * width, folded
 
