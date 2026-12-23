@@ -18,6 +18,10 @@ What a purpose-built circuit has that a public road doesn't. The first section c
 
 Checked so far: Baskerville Raceway (1,979 m) and Symmons Plains Raceway (2,383 m) build from real data and pass validation. In game (CSP 0.2.11, 23 Dec 2026), 8 AI cars raced 4 laps of each: every lap was counted, none got stuck, and there's no jolt where the lap joins. 26 cars have raced at Symmons Plains. Baskerville's reverse layout has been raced; Symmons Plains' two haven't.
 
+**Banking.** Public roads get at most 7% camber. A race track gets what the elevation data shows, up to 18% (`section.RACE_SUPERELEVATION`): the 2 m LiDAR reads up to 15% in Baskerville's corners and 17% at Symmons Plains' hairpin, always leaning into the bend.
+
+**Verges** climb to a bank beside the road, by at most 25% (the most FIA's Appendix O gives for run-off), and fall away from the road everywhere else (`verge_climb` in `core/mesh.py`). A country road's verge always falls, which leaves a bank beside it as a step.
+
 ## Paint and brake boards (`core/race/markings.py`)
 
 Drawn 15 mm over the road, with no surface of its own. The road's edge lines are in its texture (above).
@@ -25,7 +29,7 @@ Drawn 15 mm over the road, with no surface of its own. The road's edge lines are
 - **Start line:** one plain white line across the road, 0.3 m wide, at each layout's timing gate.
 - **Grid:** a box for each of `car_grid`'s spots: a line 2.7 m wide across the front with short returns and a tick in the middle, as at Baskerville. No numbers: none can be seen there. `motorcycle_grid`, where the venue has one, adds the small brackets.
 - **Pit entry and exit:** dashes 2 m long and 1 m apart wherever `edge_gaps` stops the edge line.
-- **Pit lane:** the two speed limit lines, across all of the lane where the game's pit surface starts and stops, and the lines along it: the venue's `pit_lines`, else one between the fast lane and the working lane. All 0.1 m wide. Baskerville's are the two in the middle of the lane, 0.9 m apart, and the edge on the garages' side; its limit lines are by rule, as none can be seen in the photo.
+- **Pit lane:** the two speed limit lines, across all of the lane where the game's pit surface starts and stops, and the lines along it: the venue's `pit_lines`, else one between the fast lane and the working lane. Those along it are 0.1 m wide. Baskerville's own are the two in the middle of the lane, 0.9 m apart, and the edge on the garages' side; its limit lines are by rule, as none can be seen in the photo. The limit lines are 0.3 m, an estimate: in game 0.1 m broke up from about 20 m away, and 0.3 m shows whole from 23 m or more.
 - **Brake boards:** white with a black number, 0.6 m square on a post, drawn only, so a car passes through. From `brake_boards`; else, as an estimate, 150, 100 and 50 m before each corner tighter than 80 m radius that follows at least 250 m without a corner, on the outside. We found no published standard for where they stand or their size.
 - **Direction:** the boxes and boards are only in the layout driven the way the track is raced, from the `start_line` fact (its ends are the driver's left, then right) or the way's `oneway`. The other layout has the start line and the dashes.
 
@@ -117,7 +121,7 @@ A venue's facts may hold `footbridges`, one entry per bridge: `way` (OSM id), an
 
 ## Flag marshal posts (`core/race/marshal_posts.py`)
 
-A small white hut at each flag marshal post, with its number on the side approaching cars see and two fire extinguishers. The huts are solid (`1WALL_MARSHAL_k`). There are no marshals or flags yet.
+A small white hut at each flag marshal post, with its number on the side approaching cars see and two fire extinguishers. The huts are solid (`1WALL_MARSHAL_k`). Two made-up marshals stand in each (`MARSHALS_k`), one looking up the track and one down it.
 
 Where they stand comes from the first of these that knows:
 
@@ -132,13 +136,24 @@ Where they stand comes from the first of these that knows:
 | Sign | 400 x 300 mm, black on white, facing the approach | Motorsport Australia 8.25, 3.3 |
 | Number | 0.0 at the start line, 2.0 at turn 2, 2.5 half way to turn 3 | Motorsport Australia 8.25, 3.3 |
 | Which side, and 35 m before the corner's tightest place | inside | ours, fitted to Baskerville's huts on theLIST's 2024 aerial photo. Mount Panorama's posts in OpenStreetMap mostly stand outside |
+| Marshals' clothes | navy overalls: not a flag's colour | FIA Appendix H, 2.5; the navy is our choice, and so is two to a hut |
 | The hut's height, openings and extinguishers | | guesses; its 2.4 m square plan is from the same photo |
 
 The two standards were read as summaries, so check their wording before quoting them.
 
 An estimated post also keeps off the pit lane, service roads and buildings OpenStreetMap has, whether or not they're built.
 
-Seen in game at both tracks (23 Dec 2026): the numbers read the right way round, no hut stands on the road or has anything through it, and Baskerville's post 5 stopped a car at 39 km/h. Whether a number can be read in headlights isn't known. Baskerville's seven huts stand where they were measured, but for three that move 0.7 to 1.5 m out of the tyre walls where those are built too. All are clear of the road, and each sees the next over the ground. Symmons Plains' seven are estimates: from 3 to 4 is 614 m and from 4 to 5 is 689 m, over the FIA's 500 m, and 3 doesn't see 4. They're left so because the club that races there numbers only seven points.
+Seen in game at both tracks (23 Dec 2026): the numbers read the right way round, no hut stands on the road or has anything through it, and Baskerville's post 5 stopped a car at 39 km/h. Whether a number can be read in headlights isn't known, and the marshals were added after that test. Baskerville's seven huts stand where they were measured, but for three that move 0.7 to 1.5 m out of the tyre walls where those are built too. All are clear of the road, and each sees the next over the ground. Symmons Plains' seven are estimates: from 3 to 4 is 614 m and from 4 to 5 is 689 m, over the FIA's 500 m, and 3 doesn't see 4. They're left so because the club that races there numbers only seven points.
+
+**Flags** (`core/marshal_flags.py`). With Custom Shaders Patch, a track Lua script (`extension/marshals.lua`) has the marshal at a post wave:
+
+| Flag | When | Where |
+| --- | --- | --- |
+| Yellow | a car that has been racing drops under 15 km/h for 3 s, out of the pits | the last post before it |
+| Green | with a yellow | the post after the car |
+| Blue | in a race, a car a lap up is within 80 m behind | the post the slower car is coming to, within 200 m |
+
+Which flag goes where follows FIA Appendix H, 2.5, again read as a summary. The numbers are ours. A post shows one flag at a time, yellow before green before blue, and keeps yellow and green out for 5 s after the reason has gone. It's for show: the game's own flags, penalties and AI don't change. The flags are turned by up to 25° to face a driver 60 m before the post. Every flag is in the KN5 as six frames of a wave, hidden (`Mesh.visible`), so without the patch there are marshals but no flags. The tests run the script against a stand-in for CSP. **In game** (24 Dec 2026, Baskerville): the script loads without an error, all three colours come out where they should, and none shows at rest or at a race start. The turn towards the driver was added after that. Not checked: the flags at night.
 
 `plan`'s records say where each post's place came from (`from`), whether it is `estimated`, how far it is to the next and whether it sees it.
 

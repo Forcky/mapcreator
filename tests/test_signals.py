@@ -467,7 +467,7 @@ def test_the_track_script_lights_each_lens_set_by_name():
 
 def test_ext_config_loads_the_track_script_only_when_cycling():
     text = package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="t",
-                                  script=signals.SCRIPT_FILE)
+                                  scripts=[signals.SCRIPT_FILE])
     lines = text.split("\r\n")
     k = lines.index("[SCRIPT_...]")
     assert lines[k + 1] == "SCRIPT=signals.lua"

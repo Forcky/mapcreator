@@ -59,6 +59,7 @@ class Kn5Mesh:
     renderable: bool = True
     lod_out_m: float = 0.0  # not drawn beyond this distance; 0: always drawn
     transparent: bool = False  # drawn after the opaque meshes, for a blended material
+    visible: bool = True  # False: hidden until a track script shows it
 
 
 @dataclass
@@ -225,7 +226,7 @@ def write(path: Path, *, root: str, textures: dict[str, bytes], materials: list[
         w.i32(0)
         w.u8(1)
         w.u8(1 if m.cast_shadows else 0)
-        w.u8(1)  # visible
+        w.u8(1 if m.visible else 0)
         w.u8(1 if m.transparent else 0)
         w.u32(n)
         w.raw(verts.tobytes())
