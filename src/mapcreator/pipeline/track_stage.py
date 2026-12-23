@@ -893,8 +893,8 @@ RACE_ESTIMATES_LINE = ("Some of the race track's details are estimated: where no
 
 
 # And of a track with deciduous trees (`treefx.seasons`).
-SEASONS_LINE = ("The deciduous trees' autumn colour follows the date set in the game, on estimated dates. Where no source "
-                "names a tree's species, whether it's deciduous is estimated too.")
+SEASONS_LINE = ("The deciduous trees' autumn colour follows the date set in the game (with CSP's Weather FX on), on "
+                "estimated dates. Where no source names a tree's species, whether it's deciduous is estimated too.")
 
 
 def _shrub_note(work: WorkDir) -> tuple:
