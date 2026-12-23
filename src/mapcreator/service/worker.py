@@ -85,6 +85,9 @@ KILL_WAIT_S = 30.0
 EXIT_WAIT_S = 30.0
 # How often the worker looks up from its build process to check the time limit.
 POLL_S = 0.5
+# What this worker builds beyond a road with two ends, told to the web app with each claim: it offers a circuit, and
+# hands one out, only to a worker that names it. A web app from before this ignores it.
+BUILDS = ("circuit",)
 # A build process whose worker process has gone ends itself with this code.
 ORPHANED_EXIT_CODE = 71
 
@@ -212,7 +215,7 @@ class WorkerApi:
         return r.status_code
 
     def claim(self) -> dict | None:
-        r = self._post("/claim")
+        r = self._post("/claim", {"builds": list(BUILDS)})
         return None if self._expect(r, 200, 204) == 204 else r.json()
 
     def heartbeat(self, job_id: str, worker_id: str, stage: str | None = None) -> bool:

@@ -47,7 +47,7 @@ import shapely
 
 from mapcreator.providers import speed_zones as mirror
 from mapcreator.providers.base import Attribution
-from mapcreator.providers.speed_zones import SpeedZones, Zone
+from mapcreator.providers.speed_zones import SpeedZones, Zone, chains
 
 SOURCE = "vic_speed_zones"
 LAYER = "https://services-ap1.arcgis.com/sRWrfkKjSushj6ql/ArcGIS/rest/services/speed_zones_v2/FeatureServer/0"
@@ -160,17 +160,6 @@ def paired(zones: list[Zone], digits: int = 7) -> list[Zone]:
         name = next((z.name for z in group if z.name), "")
         out.append(Zone(first.id, "", "", name, min(fwd) if fwd else None, min(back) if back else None, first.line))
     return out
-
-
-def chains(paths: list) -> list[shapely.LineString]:
-    """A feature's paths as lines: the layer cuts one zone's line into pieces at its vertices (up to 51), so the
-    pieces are joined end to end where they meet, and a zone whose pieces don't all meet gives a line per chain."""
-    lines = [shapely.LineString([p[:2] for p in path]) for path in paths if len(path) >= 2]
-    lines = [ln for ln in lines if ln.length > 0]
-    if len(lines) <= 1:
-        return lines
-    merged = shapely.line_merge(shapely.MultiLineString(lines))
-    return list(getattr(merged, "geoms", [merged]))
 
 
 # -- reading the mirror ------------------------------------------------------------------------------------------------
