@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 import shapely
+import shapely.affinity
 
 from mapcreator.core import ai_line, race
 from mapcreator.core.layout import Layout, RoadModel
@@ -122,6 +123,21 @@ def test_the_first_box_has_room_to_pull_out_and_the_limit_lines_cross_all_the_gr
 def test_a_long_apron_takes_a_full_field():
     ctx = track()
     assert len(of(pit_lane.plan(venue(areas=[APRON]), ctx), "box")) == pit_lane.BOX_MAX
+
+
+def test_a_short_lane_takes_a_second_row_beside_the_gaps_in_the_first():
+    apron = way(2, [(120, -21), (230, -21), (230, -28), (120, -28), (120, -21)], "pit_lane", area="yes", name="Pit lane")
+    records = pit_lane.plan(venue(areas=[apron]), track())
+    (head,) = of(records, "lane")
+    found = of(records, "box")
+    assert len(found) > (head["work_m"][1] - head["work_m"][0]) / pit_lane.BOX_APART_M + 1  # more than one row holds
+    ground = shapely.Polygon(head["outline"])
+    fast = shapely.LineString(head["xy"]).buffer(pit_lane.FAST_M / 2 - 0.02)
+    cars = [shapely.affinity.rotate(shapely.box(b["e"] - 2.3, b["n"] - 0.95, b["e"] + 2.3, b["n"] + 0.95), b["heading"],
+                                    use_radians=True) for b in found]
+    for i, car in enumerate(cars):
+        assert ground.buffer(0.02).contains(car) and not fast.intersects(car)
+        assert all(car.distance(c) > 0.2 for c in cars[:i])
 
 
 def test_with_nothing_but_the_way_the_width_is_an_estimate():
