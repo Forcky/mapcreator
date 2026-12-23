@@ -77,6 +77,9 @@ LIMIT_NEAR_M = 20.0  # the line's curvature is limited to the centreline's tight
 # needs room to curve a little on a straight as it moves across for the next bend.
 LIMIT_FROM_RADIUS_M = 150.0
 ITERATIONS = 3  # linearisations: the second and third correct the first in tight bends
+# A line found from an earlier one that bends this many times tighter than its limit has a kink in it: the solve starts
+# again from the centreline (Baskerville Raceway: a 2.5 m radius where the road's is 23 m, and the AI at 18 km/h).
+KINK_FACTOR = 2.0
 AL_ROUNDS = 4  # multiplier updates for the curvature limits, per linearisation
 AL_PENALTY = 100.0  # the limits' penalty, against 1 for the curvature itself
 MAX_NEWTON_STEPS = 400  # per round; after the interior point phase, Great Alpine Road (50 km) takes about 15
@@ -439,4 +442,10 @@ def offsets(d: np.ndarray, e: np.ndarray, n: np.ndarray, heading: np.ndarray, cu
                 k, lam_hi, lam_lo = problem.parts(x)
                 if np.all(np.abs(k) <= limit * 1.001):
                     break
+    if start is not None and np.any(np.abs(_menger(p + nrm * x[:, None])) > KINK_FACTOR * limit):
+        # Cut to new bounds, the line it started from had a step in it, and the solve settled in a kink there.
+        cold = offsets(d, e, n, heading, curvature, half_left, half_right, hold_until=hold_until, hold_from=hold_from,
+                       step=step, margin=margin, clearance=clearance)
+        cold.steps += total
+        return cold
     return Offsets(s, x, lo, hi, limit, total, room, hold_until, hold_from, lam_hi, lam_lo)

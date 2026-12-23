@@ -55,6 +55,8 @@ EASE_M = 25.0  # ...and not at all from here
 WIDTH_EASE_M = 15.0  # a link's width comes in over this much of it
 EDGE_IN_M = 0.3  # the ground at a road's edge is read this far in from it
 
+MIN_PIECE = 3  # stations a piece has to itself, or it's all shared tarmac and nothing is closed off
+
 CONE_HEIGHT_M = 0.7
 CONE_BASE_M = 0.36
 CONE_SPACING_M = 1.5
@@ -308,7 +310,7 @@ def _parted(xy: np.ndarray, half: np.ndarray, other: np.ndarray, other_half: np.
     tree = shapely.STRtree(shapely.points(other))
     _, near = tree.query_nearest(shapely.points(xy), all_matches=False)
     clear = np.flatnonzero(np.hypot(*(xy - other[near]).T) > half + other_half[near])
-    return (int(clear[0]), int(clear[-1])) if len(clear) else None
+    return (int(clear[0]), int(clear[-1])) if len(clear) and clear[-1] - clear[0] >= MIN_PIECE else None
 
 
 def pieces(walk: Walk, ctx: Context) -> dict | None:

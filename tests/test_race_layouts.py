@@ -162,6 +162,13 @@ def test_the_pieces_only_one_layout_uses_are_clear_of_the_other():
     assert 110 < p["loop"]["route_m"][0] < p["loop"]["route_m"][-1] < 190
 
 
+def test_a_link_that_never_leaves_the_loop_s_tarmac_closes_nothing_off():
+    ctx = context()
+    v = venue(way(7, np.array([[400, 0], [410, 2], [420, 2], [430, 0]], float) + [E0, N0]))
+    assert layouts.pieces(layouts.walks(v, ctx)[1], ctx) is None
+    assert [r["cones"] for r in layouts.plan(v, ctx)] == [[], []]
+
+
 def test_cones_close_the_piece_a_layout_doesn_t_use_and_never_its_own_road():
     ctx = context()
     v = venue(way(7, BUMP), way(8, CUT))
@@ -183,3 +190,11 @@ def test_cones_close_the_piece_a_layout_doesn_t_use_and_never_its_own_road():
     # The same cones whichever way it's driven.
     a, b = (layouts.layout(ctx, w.layout).meshes[0].positions for w in (found[1], found[4]))
     assert np.array_equal(a, b)
+
+
+def test_symmons_plains_facts_name_its_two_layouts():
+    from mapcreator.providers import venues
+
+    v = race.Venue(141008363, "Symmons Plains", ways=[way(219074167, BUMP)], facts=venues.load(141008363))
+    cars, bus_stop = layouts.walks(v, context())
+    assert (cars.key, bus_stop.key, bus_stop.swap.width_m) == ("cars", "bus_stop", 10.0)
