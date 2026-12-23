@@ -185,6 +185,57 @@ def frond(seed: int = 29) -> Image.Image:
     return _bleed(_downsample(img, FROND_SIZE))
 
 
+SHRUB_CELL = 256
+HEATH_CELL, GORSE_CELL = 0, 1  # side by side
+HEATH_GREENS = ((74.0, 94.0, 58.0), (88.0, 104.0, 72.0), (60.0, 80.0, 46.0))  # olive, grey-green, dark
+GORSE_GREEN, GORSE_FLOWER = (58.0, 82.0, 40.0), (214, 174, 30)
+
+
+def _bush(rng: np.random.Generator, gorse: bool) -> Image.Image:
+    """Upright stems fanning from the bottom of a cell: gorse's spines all round each, with yellow pea flowers towards
+    some tips, or a mixed heath's small close-set leaves."""
+    size = SHRUB_CELL * SUPERSAMPLE
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    flowers = []
+    for _ in range(17 if gorse else 24):
+        x, y = size * rng.uniform(0.25, 0.75), size * rng.uniform(0.92, 1.0)
+        a, bend = -np.pi / 2 + (x / size - 0.5) * 2.4 + rng.normal(0, 0.2), rng.normal(0, 0.03)
+        steps = 26
+        length = size * rng.uniform(0.5, 0.9) / steps
+        base = np.array(GORSE_GREEN if gorse else HEATH_GREENS[int(rng.integers(len(HEATH_GREENS)))])
+        shade = rng.uniform(0.75, 1.2)
+        bloom = gorse and rng.random() < 0.4
+        for k in range(steps):
+            nx = float(np.clip(x + np.cos(a) * length, 0.05 * size, 0.95 * size))
+            ny = max(y + np.sin(a) * length, 0.04 * size)
+            c = base * shade * rng.uniform(0.88, 1.12)
+            c[1] = max(c[1], c[0] + MIN_LEAF_GREEN + 4)
+            colour = tuple(int(v) for v in np.clip(c, 0, 255)) + (255,)
+            d.line([(x, y), (nx, ny)], fill=colour, width=2 * SUPERSAMPLE)
+            for _ in range(6):
+                leaf = a + rng.choice([-1, 1]) * rng.uniform(0.4, 1.3)
+                _leaf(d, nx, ny, leaf, size * rng.uniform(0.03, 0.055), size * (0.009 if gorse else 0.014), colour,
+                      curve=0.0)
+            if bloom and k > steps * 0.5 and rng.random() < 0.4:
+                flowers.append((nx + rng.normal(0, 0.012) * size, ny + rng.normal(0, 0.012) * size))
+            x, y, a = nx, ny, a + bend
+    for x, y in flowers:
+        r = size * rng.uniform(0.009, 0.014)
+        colour = tuple(min(int(v * rng.uniform(0.85, 1.08)), 255) for v in GORSE_FLOWER) + (255,)
+        d.ellipse([x - r, y - r, x + r, y + r], fill=colour)
+    return _downsample(img, (SHRUB_CELL, SHRUB_CELL))
+
+
+def shrub_sprays(seed: int = 31) -> Image.Image:
+    """Heath and gorse, on a texture only the bushes' models carry, so tracks without them keep the trees' atlas."""
+    rng = np.random.default_rng(seed)
+    atlas = Image.new("RGBA", (2 * SHRUB_CELL, SHRUB_CELL), (0, 0, 0, 0))
+    for cell in (HEATH_CELL, GORSE_CELL):
+        atlas.paste(_bush(rng, cell == GORSE_CELL), (cell * SHRUB_CELL, 0))
+    return _bleed(atlas)
+
+
 def leaf_uv_cell(cell: int) -> tuple[float, float, float, float]:
     c, r = cell % LEAF_GRID, cell // LEAF_GRID
     inset = 1.0 / (LEAF_CELL * LEAF_GRID)

@@ -125,6 +125,18 @@ class Ferns:
         return Ferns(self.xy[keep], self.z[keep], self.trunk[keep], self.crown[keep])
 
 
+def kilometre_budgets(xy: np.ndarray, centre_xy: np.ndarray, s: np.ndarray, per_km: float):
+    """Each kilometre of road with any of the points `xy` nearest it: their indices, and how many may stand there (a
+    share of `per_km` in the last, part kilometre)."""
+    if not len(xy):
+        return
+    _, i = cKDTree(centre_xy).query(xy)
+    s = np.asarray(s, float)
+    km = np.minimum((s[i] // 1000).astype(int), max(int(np.ceil(s[-1] / 1000)) - 1, 0))
+    for k in np.unique(km):
+        yield np.flatnonzero(km == k), int(per_km * min(1.0, s[-1] / 1000 - k))
+
+
 def place(region: shapely.Geometry, per_ha: Callable, ground: Callable, trees_xy: np.ndarray, centre_xy: np.ndarray,
           s: np.ndarray, rng: np.random.Generator) -> Ferns:
     """Ferns in `region` (within REACH_M of the road and clear of everything they must be clear of): a jittered grid of
@@ -151,13 +163,8 @@ def place(region: shapely.Geometry, per_ha: Callable, ground: Callable, trees_xy
     out = Ferns(xy[keep], z[keep], np.clip(trunk[keep], *TRUNK_M[2:]), np.clip(crown[keep], 0.75, 1.25))
     if not len(out):
         return out
-    _, i = cKDTree(centre_xy).query(out.xy)
-    s = np.asarray(s, float)
-    km = np.minimum((s[i] // 1000).astype(int), max(int(np.ceil(s[-1] / 1000)) - 1, 0))
     stays = np.ones(len(out), bool)
-    for k in np.unique(km):
-        mine = np.flatnonzero(km == k)
-        budget = int(MAX_PER_KM * min(1.0, s[-1] / 1000 - k))
+    for mine, budget in kilometre_budgets(out.xy, centre_xy, s, MAX_PER_KM):
         if len(mine) > budget:
             stays[rng.choice(mine, len(mine) - budget, replace=False)] = False
     return out.subset(stays)

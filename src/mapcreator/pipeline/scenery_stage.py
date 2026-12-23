@@ -17,7 +17,8 @@ can reach.
 Trees are 3D models in a Custom Shaders Patch Tree FX list (`treefx/`), which
 only CSP reads; the KN5 has no trees of its own. The track stage packs the list
 and models into the track's extension folder. Tree ferns are added to that list under wet
-forest and rainforest, at estimated positions (`core.ferns`). Tree FX has no physics, so the
+forest and rainforest, and heath, scrub and gorse bushes where the maps have them, at estimated positions
+(`core.ferns`, `core.shrubs`). Tree FX has no physics, so the
 trunks a car can reach get invisible colliders here (`scenery.trunk_colliders`).
 Buildings (`core.buildings`) stand on their footprints with the kind, storeys and roof their source gives or the
 block suggests; an invisible collider round each one's street storey stops cars, and the rest is visual only.
@@ -37,6 +38,7 @@ from mapcreator.config import Settings
 from mapcreator.core import mesh as base_mesh
 from mapcreator.core import ferns as ferns_core
 from mapcreator.core import junctions, power, reach, scenery, species, sprites, stub_closures, stubs, treefx
+from mapcreator.core import shrubs as shrubs_core
 from mapcreator.core import bridges as bridges_core
 from mapcreator.core import buildings as buildings_core
 from mapcreator.core import crossing_roads
@@ -338,12 +340,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Tree ferns under wet forest and rainforest (`core.ferns`), after everything else and from their own generator, so
     # every other tree is exactly as it would be without them. They keep clear of all that the trees do.
     beyond = scenery.CLEAR_OF_VERGE_M + ferns_core.ROAD_EXTRA_M
+    blocked = [g for g in (road_clear.buffer(ferns_core.ROAD_EXTRA_M), side_roads_zone(base_mesh.VERGE_M + beyond),
+                           junctions.zone(drive, c["s"], xy, beyond) if drive else None, ramps_zone, built)
+               if g is not None]
     fern_summary, fern_colliders = _tree_ferns(
-        region, settings, vmap, job, c, sec, trees.xy, on_ground, frame, out, attributions, kerbed, sight,
-        blocked=[g for g in (road_clear.buffer(ferns_core.ROAD_EXTRA_M), side_roads_zone(base_mesh.VERGE_M + beyond),
-                             junctions.zone(drive, c["s"], xy, beyond) if drive else None, ramps_zone, built)
-                 if g is not None])
+        region, settings, vmap, job, c, sec, trees.xy, on_ground, frame, out, attributions, kerbed, sight, blocked)
     meshes += fern_colliders
+    # Heath, scrub and gorse bushes (`core.shrubs`) after those, in the same way: again no tree or fern moves.
+    shrub_summary = _shrubs(region, settings, vmap, job, c, sec, trees.xy, on_ground, dem, frame, out, kerbed, sight,
+                            blocked)
     colliders = colliders + fern_colliders
     textures = {"walls": out / "walls.png"}
     sprites.weatherboard().save(textures["walls"])
@@ -367,6 +372,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         "tree_fx_folded": folded,
         "vegetation": vegetation,
         **({"tree_ferns": fern_summary} if fern_summary else {}),
+        **({"shrubs": shrub_summary} if shrub_summary else {}),
         **({"street_trees": street_summary} if street_summary is not None else {}),
         **({"kerb_ramps_cleared_of_trees": kerb_ramps_cleared} if kerb_ramps_cleared else {}),
         **({"spawns_cleared_of_trees": spawns_cleared} if spawns_cleared else {}),
@@ -660,13 +666,8 @@ def _tree_ferns(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np
         return {}, []
     if refined:
         attributions.extend(a for a in source.attributions if a not in attributions)
-    fx = out / "treefx"
-    (fx / f"{treefx.TREE_FERN}.bin").write_bytes(
-        treefx.model_bin(model, treefx.texture_files() | treefx.fern_textures()))
-    p = dict(np.load(fx / "placement.npz"))
-    add = {"pos": frame.to_ac(placed.xy[:, 0], placed.xy[:, 1], placed.z), "model": np.full(n, len(p["names"])),
-           "size": size, "angle": rng.uniform(0, 360, n), "width": width, "names": np.array([treefx.TREE_FERN])}
-    np.savez(fx / "placement.npz", **{k: np.concatenate([p[k], add[k]]) for k in add})
+    _add_to_list(out, model, treefx.fern_textures(), frame.to_ac(placed.xy[:, 0], placed.xy[:, 1], placed.z), size,
+                 rng.uniform(0, 360, n), width)
     edge, station = scenery.edge_distance(placed.xy, xy, c["heading"], sec["half_left"], sec["half_right"])
     colliders = scenery.trunk_colliders(placed.xy, placed.z, radius, edge, c["s"][station], frame, mesh=FERN_MESH)
     summary = {"placed": n, "per_km": round(n / max(float(c["s"][-1]) / 1000, 1e-6)),
@@ -676,6 +677,79 @@ def _tree_ferns(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np
     ferns_file.write_text(json.dumps(work_note, indent=1), encoding="utf-8")
     log.info("tree ferns: %s", json.dumps(summary))
     return summary, colliders
+
+
+def _add_to_list(out, model: treefx.TreeModel, own_textures: dict[str, bytes], pos: np.ndarray, size: np.ndarray,
+                 angle: np.ndarray, width: np.ndarray) -> None:
+    """One more model, with textures of its own if it has any, and its plants at the end of the Tree FX list already
+    written: the trees before them stay as they are."""
+    fx = out / "treefx"
+    (fx / f"{model.name}.bin").write_bytes(treefx.model_bin(model, treefx.texture_files() | own_textures))
+    p = dict(np.load(fx / "placement.npz"))
+    add = {"pos": pos, "model": np.full(len(size), len(p["names"])), "size": size, "angle": angle, "width": width,
+           "names": np.array([model.name])}
+    np.savez(fx / "placement.npz", **{k: np.concatenate([p[k], add[k]]) for k in add})
+
+
+SHRUB_SEED = 0x5C2B  # the bushes' own generator: `_seed(job)` xor this
+SHRUBS = "shrubs.json"  # written where the track has any: its note goes in ATTRIBUTION.txt
+
+
+def _shrub_cover(region, settings: Settings, vmap, xy: np.ndarray, dem):
+    """How bushes cover the ground at points (`core.shrubs`): by TASVEG's communities, or on the mainland by the ground
+    classes; None without either map."""
+    if isinstance(vmap, species.VegetationMap):
+        return shrubs_core.from_communities(vmap)
+    if region.grass is None:
+        return None
+    try:
+        gmap = region.grass(xy, shrubs_core.REACH_M + 10, settings, elevation=dem.sample)
+    except Exception as e:  # noqa: BLE001 - scenery, not the road
+        log.warning("bushes: the ground classes are unavailable (%s: %s); none placed", type(e).__name__, e)
+        return None
+    return shrubs_core.from_ground(gmap) if gmap is not None and len(gmap) else None
+
+
+def _shrubs(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.ndarray, ground, dem, frame, out, kerbed,
+            sight, blocked: list) -> dict:
+    """Heath, scrub and gorse bushes added to the Tree FX list already written: a summary, {} where none stand. They
+    have no colliders."""
+    note = out / SHRUBS
+    note.unlink(missing_ok=True)
+    xy = c["xy"]
+    cover = _shrub_cover(region, settings, vmap, xy, dem)
+    if cover is None:
+        return {}
+    where = shapely.LineString(xy).buffer(shrubs_core.REACH_M).difference(shapely.unary_union(blocked))
+    rng = np.random.default_rng(_seed(job) ^ SHRUB_SEED)
+    placed = shrubs_core.place(where, cover, ground, trees_xy, xy, c["s"], rng)
+    ok = _clear_of_spawns(placed.xy, placed.radius, job, c, sec)
+    if kerbed is not None and len(placed):  # a kerbed town street has gardens and footpaths, whatever the map says
+        _, station = scenery.edge_distance(placed.xy, xy, c["heading"], sec["half_left"], sec["half_right"])
+        ok &= ~((kerbed.k["L"] > 0.5) | (kerbed.k["R"] > 0.5))[station]
+    if sight is not None and len(placed):
+        ok &= ~stub_closures.sight_blocked(sight, placed.xy, placed.radius / stub_closures.SIGHT_CROWN_PER_M)
+    placed = placed.subset(ok)
+    if not len(placed):
+        return {}
+    angle = rng.uniform(0, 360, len(placed))
+    pos = frame.to_ac(placed.xy[:, 0], placed.xy[:, 1], placed.z)
+    counts = {}
+    own = treefx.shrub_textures()
+    for k, name in ((shrubs_core.HEATH, treefx.HEATH_SHRUB), (shrubs_core.GORSE, treefx.GORSE_SHRUB)):
+        mine = placed.model == k
+        if not mine.any():
+            continue
+        model = treefx.shrub_model(name)
+        height, half_w = model.box
+        size = placed.height[mine] / height
+        # Tree FX scales a bush's spread with its height; `width` undoes it.
+        _add_to_list(out, model, own, pos[mine], size, angle[mine], placed.radius[mine] / (half_w * size))
+        counts[name] = int(mine.sum())
+    summary = {"placed": len(placed), "per_km": round(len(placed) / max(float(c["s"][-1]) / 1000, 1e-6)), **counts}
+    note.write_text(json.dumps({"note": list(shrubs_core.NOTE), **summary}, indent=1), encoding="utf-8")
+    log.info("bushes: %s", json.dumps(summary))
+    return summary
 
 
 FERNS = "ferns.json"  # written where the track has any: its note goes in ATTRIBUTION.txt
