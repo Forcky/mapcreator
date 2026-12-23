@@ -1,0 +1,235 @@
+"""A race track's pit lane and pit buildings (`core.race.pit_lane`, `core.race.pit_buildings`)."""
+
+import numpy as np
+import pytest
+import shapely
+
+from mapcreator.core import ai_line, race
+from mapcreator.core.layout import Layout, RoadModel
+from mapcreator.core.package import SURFACE_KEYS
+from mapcreator.core.race import pit_buildings, pit_lane
+from mapcreator.core.scene import LocalFrame
+
+STRAIGHT, RADIUS, HALF = 400.0, 60.0, 5.0
+FORWARD, REVERSE = Layout("forward", False, "forward"), Layout("reverse", True, "reverse")
+
+
+def track(slope=0.0):
+    """An oval driven anticlockwise, its start 100 m along the south straight (y = 0, driven east), rising north."""
+    lap = 2 * STRAIGHT + 2 * np.pi * RADIUS
+    s = np.linspace(0.0, lap, int(lap) + 1)
+    d = (s + 100.0) % lap
+    arc = np.pi * RADIUS
+    x, y, hd = np.zeros_like(d), np.zeros_like(d), np.zeros_like(d)
+    a = d < STRAIGHT
+    x[a] = d[a]
+    b = (d >= STRAIGHT) & (d < STRAIGHT + arc)
+    t = (d[b] - STRAIGHT) / RADIUS
+    x[b], y[b], hd[b] = STRAIGHT + RADIUS * np.sin(t), RADIUS - RADIUS * np.cos(t), t
+    c = (d >= STRAIGHT + arc) & (d < 2 * STRAIGHT + arc)
+    x[c], y[c], hd[c] = STRAIGHT - (d[c] - STRAIGHT - arc), 2 * RADIUS, np.pi
+    e = d >= 2 * STRAIGHT + arc
+    t = (d[e] - 2 * STRAIGHT - arc) / RADIUS
+    x[e], y[e], hd[e] = -RADIUS * np.sin(t), RADIUS + RADIUS * np.cos(t), np.pi + t
+    xy = np.column_stack([x, y])
+    xy[-1] = xy[0]
+    hd = np.unwrap(hd)
+    k = np.where(b | e, 1 / RADIUS, 0.0)
+    z, half, fall = slope * y, np.full(len(s), HALF), np.full(len(s), 0.02)
+    frame = LocalFrame(0.0, 0.0, 0.0)
+    ctx = race.Context(s, xy, z, hd, k, half, half, fall, fall, frame, lambda e, n: slope * np.asarray(n, float), 0.0,
+                       shapely.LineString(xy).buffer(HALF))
+    road = RoadModel.from_arrays(s, xy, z, hd, k, np.gradient(z, s), half, half, fall, fall, False)
+    ctx.line = ai_line.build(road, frame, start=0.0)
+    return ctx
+
+
+def way(id, xy, role="pit_lane", **tags):
+    return {"id": id, "role": role, "tags": tags, "xy": [list(map(float, p)) for p in xy]}
+
+
+# South of the straight, so on the right of an anticlockwise track.
+LANE = way(1, [(40, 0), (80, -20), (320, -20), (360, 0)], highway="raceway", name="Pit lane")
+APRON = way(2, [(100, -24), (300, -24), (300, -32), (100, -32), (100, -24)], "pit_lane", area="yes", name="Pit lane")
+GARAGES = way(3, [(100, -32), (300, -32), (300, -42), (100, -42), (100, -32)], None, building="yes",
+              name="Pit Garages", **{"building:levels": "1"})
+UPPER = way(4, [(200, -32), (260, -32), (260, -42), (200, -42), (200, -32)], None,
+            **{"building:part": "yes", "building:levels": "2"})
+
+
+def venue(ways=(LANE,), areas=(), buildings=(), facts=None):
+    return race.Venue(9, "Made up", [*ways, *areas], buildings=list(buildings), facts=facts or {})
+
+
+def of(records, item):
+    return [r for r in records if r["item"] == item]
+
+
+def test_no_pit_lane_mapped_builds_nothing():
+    ctx = track()
+    for v in (venue(ways=()), venue(ways=[LANE, way(5, [(900, 900), (950, 900)])])):  # none, and one in two pieces
+        assert pit_lane.patches(v, ctx) == [] and pit_lane.plan(v, ctx) == []
+    assert pit_lane.build([], ctx).meshes == []
+    assert pit_buildings.plan(venue(buildings=[GARAGES]), ctx) == []
+
+
+def test_the_limiter_is_on_between_the_limit_lines_only():
+    ctx = track()
+    v = venue(areas=[APRON])
+    found = pit_lane.patches(v, ctx)
+    keys = {p.id: p.key for p in found}
+    assert keys["pit_entry"] == keys["pit_exit"] == "ROAD"
+    assert keys["pit_lane"] == keys["pit_apron"] == "PITLANE"
+    a, b = pit_lane.plan(v, ctx)[0]["limits_m"]
+    drive = pit_lane.Line(LANE["xy"])
+    limited = shapely.unary_union([p.outline for p in found if p.key == "PITLANE"])
+    assert all(limited.contains(shapely.Point(drive.at([t])[0])) for t in (a + 1, b - 1))
+    assert not limited.contains(shapely.Point(drive.at([a - 1])[0]))
+    # None of it is on the track, no two pieces overlap, and there's no gap between them.
+    whole = shapely.unary_union([p.outline for p in found])
+    assert whole.intersection(ctx.tarmac).area < 0.01
+    assert sum(p.outline.area for p in found) == pytest.approx(whole.area, abs=0.1)
+    assert whole.geom_type == "Polygon"
+
+
+def test_boxes_are_in_the_working_lane_nose_first_and_clear_of_each_other():
+    ctx = track()
+    records = pit_lane.plan(venue(areas=[APRON], buildings=[GARAGES]), ctx)
+    boxes = of(records, "box")
+    assert 2 <= len(boxes) <= pit_lane.BOX_MAX
+    x, y = np.array([(b["e"], b["n"]) for b in boxes]).T
+    assert (y < -20 - pit_lane.FAST_M / 2 - pit_lane.CAR_HALF_M + 1e-6).all() and (y > -31).all()
+    assert (np.diff(x) <= -pit_lane.BOX_APART_M).all()  # the first is nearest the exit
+    assert np.allclose([b["heading"] for b in boxes], 0.0, atol=0.01)
+    assert records[0]["side"] == "R" and "working_lane" not in records[0]["estimated"]
+
+
+def test_a_long_apron_takes_a_full_field():
+    ctx = track()
+    assert len(of(pit_lane.plan(venue(areas=[APRON]), ctx), "box")) == pit_lane.BOX_MAX
+
+
+def test_with_nothing_but_the_way_the_width_is_an_estimate():
+    ctx = track()
+    records = pit_lane.plan(venue(), ctx)
+    assert "working_lane" in records[0]["estimated"] and len(of(records, "box")) >= 2
+
+
+def test_a_way_drawn_backwards_is_driven_the_right_way():
+    ctx = track()
+    lane = pit_lane.plan(venue(ways=[LANE | {"xy": LANE["xy"][::-1]}]), ctx)[0]
+    assert lane["xy"][0] == [40.0, 0.0] and lane["side"] == "R"
+
+
+def test_the_drive_line_keeps_by_a_mapped_wall():
+    ctx = track()
+    facts = {"pit_lane": {"ways": [1]}, "pit_wall": {"xy": [[100, -14], [300, -14]]},
+             "pit_lane_outer_edge": {"xy": [[300, -25], [100, -25]]}}  # drawn the other way round
+    v = venue(ways=[LANE | {"role": "service"}], facts=facts)
+    records = pit_lane.plan(v, ctx)
+    drive = np.array(records[0]["xy"])
+    middle = drive[(drive[:, 0] > 150) & (drive[:, 0] < 250)]
+    assert np.allclose(middle[:, 1], -14 - pit_lane.WALL_GAP_M - pit_lane.FAST_M / 2, atol=0.05)
+    assert all(-25 < b["n"] < middle[0, 1] for b in of(records, "box"))
+    built = pit_lane.build(records, ctx)
+    assert {"PIT_WALL", "1WALL_PITWALL", "PIT_BOARDS"} == {m.name for m in built.meshes}
+    for m in built.meshes:
+        m.validate()
+        assert m.material in built.materials and built.materials[m.material].texture in built.textures
+    assert not next(m for m in built.meshes if m.name == "1WALL_PITWALL").renderable
+    assert not any(key in m.name for m in built.meshes for key in SURFACE_KEYS)  # a wall is a wall and nothing else
+
+
+def test_heights_meet_the_track_and_follow_the_ground():
+    ctx = track(slope=0.05)
+    height = pit_lane.patches(venue(areas=[APRON]), ctx)[0].height
+    at_edge = height(np.array([200.0]), np.array([-HALF]))
+    assert at_edge[0] == pytest.approx(-0.02 * HALF, abs=0.01)
+    out = height(np.array([200.0, 200.0]), np.array([-20.0, -30.0]))
+    assert np.allclose(out, -1.0, atol=0.05)  # level across the lane, at the ground's height on its line
+
+
+def test_the_ai_line_leaves_and_rejoins_the_racing_line(tmp_path):
+    ctx = track()
+    v = venue(areas=[APRON])
+    ctx.records["pit_lane"] = pit_lane.plan(v, ctx)
+    built = pit_lane.layout(ctx, FORWARD)
+    line = built.ai_lines["pit_lane.ai"]
+    racing = shapely.LineString(np.vstack([ctx.line.pos, ctx.line.pos[:1]])[:, [0, 2]])
+    off = shapely.distance(racing, shapely.points(line.pos[:, [0, 2]]))
+    assert off[0] < 0.1 and off[-1] < 0.1 and off.max() > 10
+    e, n = line.pos[:, 0], -line.pos[:, 2]
+    middle = (e > 120) & (e < 280) & (n < 10)
+    assert np.allclose(n[middle], -20.0, atol=0.1)
+    assert np.allclose(line.extra[middle, 0] * 3.6, pit_lane.LIMIT_KMH, atol=0.5)
+    step = np.hypot(*np.diff(line.pos[:, [0, 2]], axis=0).T)
+    assert step.min() > 4 and step.max() < 6
+    assert np.allclose(np.linalg.norm(line.extra[:, 13:16], axis=1), 1.0)
+    assert (line.extra[:-1, 13] * np.diff(e) - line.extra[:-1, 15] * np.diff(n) > 0).all()  # it points along itself
+    assert (line.extra[:, 10] > 0.9).all()
+    ai_line.write(tmp_path / "pit_lane.ai", line)
+    assert np.allclose(ai_line.read(tmp_path / "pit_lane.ai").pos, line.pos, atol=1e-3)
+
+
+def test_each_box_is_a_pit_and_a_reversed_layout_has_none():
+    ctx = track()
+    ctx.records["pit_lane"] = records = pit_lane.plan(venue(areas=[APRON]), ctx)
+    dummies = pit_lane.layout(ctx, FORWARD).dummies
+    assert [d.name for d in dummies] == [f"AC_PIT_{k}" for k in range(len(of(records, "box")))]
+    assert dummies[0].forward == pytest.approx([1.0, 0.0, 0.0], abs=0.01) and dummies[0].position[1] > 0.2
+    back = pit_lane.layout(ctx, REVERSE)
+    assert back.dummies == [] and back.ai_lines == {}
+
+
+def test_garages_have_doors_on_the_lane_and_an_upper_storey():
+    ctx = track()
+    v = venue(areas=[APRON], buildings=[GARAGES, UPPER, way(6, [(150, 30), (160, 30), (160, 40), (150, 30)], None,
+                                                            building="house")])
+    ctx.records["pit_lane"] = pit_lane.plan(v, ctx)
+    records = pit_buildings.plan(v, ctx)
+    assert [(r["item"], r["storeys"]) for r in records] == [("garages", 1), ("upper", 2)]
+    built = pit_buildings.build(records, ctx)
+    for m in built.meshes:
+        m.validate()
+    by = {m.name: m for m in built.meshes}
+    doors = by["PITBUILDING_DOORS"]
+    assert np.allclose(-doors.positions[:, 2], -32.0) and np.allclose(doors.normals[:, 2], -1.0)  # facing north
+    assert len(doors.positions) == 4 * round(200 / pit_buildings.BAY_M)
+    top = by["PITBUILDING_GLASS"].positions[:, 1].max()
+    assert top == pytest.approx(2 * pit_buildings.STOREY_M["garages"], abs=0.01)
+    assert not by["1WALL_PITBUILDINGS"].renderable
+    assert built.zones.contains(shapely.Point(200, -37))
+
+
+def test_doors_go_down_to_a_sloping_ground():
+    ctx = track()
+    ctx.ground = lambda e, n: 0.01 * np.asarray(e, float)  # 2 m of fall along the garages
+    v = venue(areas=[APRON], buildings=[GARAGES])
+    ctx.records["pit_lane"] = pit_lane.plan(v, ctx)
+    by = {m.name: m for m in pit_buildings.build(pit_buildings.plan(v, ctx), ctx).meshes}
+    p = by["PITBUILDING_DOORS"].positions
+    above = p[:, 1] - 0.01 * p[:, 0]
+    storey = pit_buildings.STOREY_M["garages"]
+    assert np.allclose(np.minimum(np.abs(above), np.abs(above - storey)), 0.0, atol=0.03)
+    assert by["PITBUILDING_ROOF"].positions[:, 1].max() >= p[:, 1].max() - 0.05
+
+
+def test_a_speed_board_goes_to_the_other_side_where_this_one_is_sealed():
+    ctx = track()
+    records = pit_lane.plan(venue(areas=[APRON]), ctx)
+    here = pit_lane.build(records, ctx)
+    board = next(m for m in here.meshes if m.name == "PIT_BOARDS").positions
+    ctx.tarmac = ctx.tarmac.union(shapely.box(0, -80, 400, -24))  # everything south of the lane
+    there = next(m for m in pit_lane.build(records, ctx).meshes if m.name == "PIT_BOARDS").positions
+    assert len(there) == len(board)
+    assert (-there[:, 2]).min() > -24.0
+
+
+def test_a_tower_named_by_the_facts_has_estimated_storeys():
+    ctx = track()
+    tower = way(7, [(50, -35), (62, -35), (62, -47), (50, -47), (50, -35)], None, building="yes")
+    v = venue(buildings=[tower], facts={"pit_buildings": [{"way": 7, "kind": "tower"}]})
+    ctx.records["pit_lane"] = pit_lane.plan(v, ctx)
+    (record,) = pit_buildings.plan(v, ctx)
+    assert record["item"] == "tower" and record["estimated"] == ["storeys"]
+    assert {"PITBUILDING_GLASS", "PITBUILDING_ROOF"} <= {m.name for m in pit_buildings.build([record], ctx).meshes}

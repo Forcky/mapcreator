@@ -337,3 +337,37 @@ def test_a_road_that_only_touches_a_raceway_is_no_race_track():
 def test_a_raceway_s_width_is_a_circuit_s():
     assert section_core.width_from_tags(RACEWAY) == (section_core.RACEWAY_M, "class")
     assert section_core.width_from_tags(RACEWAY | {"sport": "karting", "lanes": "2"})[0] == section_core.KART_TRACK_M
+
+
+def test_pit_boxes_in_a_pit_lane_need_its_own_ai_line_past_them():
+    from mapcreator.core import ai_line, validate
+
+    def line(z):
+        x = np.arange(0.0, 100.0)
+        extra = np.zeros((100, 18))
+        extra[:, 5] = extra[:, 6] = 5.0
+        return ai_line.AiLine(np.column_stack([x, 0 * x, 0 * x + z]), x, extra)
+
+    def box(x, z):
+        m = np.eye(4)
+        m[3, :3] = x, 0.0, z
+        return {"matrix": m}
+
+    lane = np.array([[0, 0, 15], [100, 0, 15], [100, 0, 30], [0, 0, 30]], dtype=np.float32)
+    vertices = np.zeros(4, dtype=[("pos", np.float32, 3)])
+    vertices["pos"] = lane
+    data = {"nodes": [{"class": 2, "name": "1PITLANE_P00", "vertices": vertices,
+                       "indices": np.array([0, 1, 2, 0, 2, 3])}]}
+    boxes = {"AC_PIT_0": box(30, 20), "AC_PIT_1": box(40, 20)}
+    assert validate._in_pit_lane(data, boxes)
+    assert not validate._in_pit_lane(data, boxes | {"AC_PIT_2": box(50, 8)})  # one of them on the grass
+
+    def failed(lane_line, in_lane=True):
+        rep = validate.Report()
+        validate.pit_checks(rep, "t", boxes, line(0.0), in_lane=in_lane, lane_line=lane_line)
+        return rep.failed
+
+    assert failed(line(25.0)) == []
+    assert len(failed(None)) == 1
+    assert len(failed(line(60.0))) == 1
+    assert any("bends towards" in f for f in failed(None, in_lane=False))  # beside the road, as before
