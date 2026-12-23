@@ -24,7 +24,7 @@ from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
-from mapcreator.core import race, tunnels
+from mapcreator.core import marshal_flags, race, tunnels
 from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5,
                              lane_marks, package, pit_boxes, shrubs, signals, spectators, stage_boards, start_line,
@@ -545,6 +545,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if cycle is not None:
         _write_text(ext / signals.SCRIPT_FILE, cycle, encoding="ascii")
         summary["signals"] = "cycling"
+    # The flags at a race track's marshal posts, waved by a script of their own (`core.marshal_flags`).
+    flags = marshal_flags.script([m for s in scenes for m in s.meshes])
+    if flags is not None:
+        _write_text(ext / marshal_flags.SCRIPT_FILE, flags, encoding="ascii")
     _write_text(ext / "ext_config.ini", package.ext_config_ini(
         grass_materials=[n for n in ["grass", *ground] if n in mat_index and grass.grows(n, look)],
         road_materials=[n for n in ("road", "road_plain", RACE_ROAD, "kerb") if n in mat_index], version=__version__,
@@ -569,7 +573,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # The traffic signals' amber, flashing (`core.signals`, Q1 of the traffic lights research).
         flashing=([signals.AMBER_MATERIAL], signals.flash_condition(), signals.FLASH_EMISSIVE)
         if signals.AMBER_MATERIAL in mat_index else None,
-        script=signals.SCRIPT_FILE if cycle is not None else None,
+        scripts=[f for f, text in ((signals.SCRIPT_FILE, cycle), (marshal_flags.SCRIPT_FILE, flags))
+                 if text is not None],
         # The route's tunnels' lights (`core.tunnels`).
         tunnel_lights=tunnels.LIGHT_MATERIAL in mat_index,
         tunnel_inside=tunnels.inside_meshes(m.name for m in scene.meshes),
@@ -594,7 +599,7 @@ def _kn5_mesh(m, mat_index: dict[str, int], blended: bool = False) -> kn5.Kn5Mes
                        tangents=kn5.tangents(m.positions.astype(float), m.normals.astype(float), m.uvs.astype(float),
                                              np.asarray(m.triangles, dtype=np.int64)),
                        cast_shadows=m.renderable and m.cast_shadows and not blended, renderable=m.renderable,
-                       transparent=blended, lod_out_m=m.lod_out_m)
+                       transparent=blended, lod_out_m=m.lod_out_m, visible=m.visible)
 
 
 def _stage_boards(logic: list, scene: Scene, work: WorkDir) -> dict[str, stage_boards.Built]:

@@ -21,8 +21,9 @@ There a post within about 35 m of a corner has the turn's whole number, hence `A
 square, white) is from the Baskerville photo; its height, its openings and the extinguishers are guesses.
 
 **The marshals** are made up: `PEOPLE` figures from `core.spectators` stand in each hut, one looking up the track and
-one down it. Appendix H, 2.5 keeps marshals out of the flags' colours, above all yellow and red, so they wear navy overalls.
-How many a real post has varies, and two is our choice. They hold no flags.
+one down it. Appendix H, 2.5 keeps marshals out of the flags' colours, above all yellow and red, so they wear navy
+overalls. How many a real post has varies, and two is our choice. The one looking up the track
+waves the flags (`core.marshal_flags`).
 
 **Collision:** each hut is solid, a box in one mesh (`1WALL_MARSHAL_k`).
 """
@@ -38,7 +39,7 @@ import numpy as np
 import shapely
 from PIL import Image, ImageDraw
 
-from mapcreator.core import closures, lettering, spectators
+from mapcreator.core import closures, lettering, marshal_flags, spectators
 from mapcreator.core.circuit import is_closed
 from mapcreator.core.race import Built, Context, Venue
 from mapcreator.core.scene import Z_SIGN, LocalFrame, Material, Mesh
@@ -78,7 +79,7 @@ SIGN_W, SIGN_H = 0.4, 0.3  # Motorsport Australia 8.25, 3.3
 SIGN_M = 0.01
 EXTINGUISHER_R, EXTINGUISHER_H = 0.09, 0.55
 COLLIDER_BELOW_M = 0.5
-PEOPLE = ((-0.55, 0.5, -1.0), (0.55, 0.5, 1.0))  # each marshal: along the road, towards it, and which way they look
+PEOPLE = ((-0.55, 0.6, -1.0), (0.55, 0.5, 1.0))  # each marshal: along the road, towards it, and which way they look
 POSES = ("relaxed", "pockets", "folded")
 
 MESH_PREFIX = "MARSHAL"
@@ -417,19 +418,34 @@ def _hut(sign: int, height: int, slab_m: float, mirrored: bool) -> _Hut:
     return h
 
 
-def _marshals(at, along, road, seed: int, frame: LocalFrame) -> list[Mesh]:
-    """The people in a hut whose floor's middle is `at`."""
-    rng = np.random.default_rng(seed)
-    out = []
-    for x, y, way in PEOPLE:
-        f = spectators.figure(rng, str(rng.choice(POSES)), overalls=True)
-        look = road + way * rng.uniform(0.6, 1.4) * along
+def _marshals(at, along, road, post: int, seed: int, frame: LocalFrame) -> tuple[list[Mesh], list[Mesh]]:
+    """The people in a hut whose floor's middle is `at`: those who only stand there, and the meshes the flags' script
+    swaps: the one who waves the flags, at rest and waving, and the flags."""
+    def person(f, x, y, look) -> Mesh:
         e, n = np.array(at[:2]) + x * along + y * road
         pos, nrm, tri = spectators._to_ac(np.concatenate(f.pos), np.concatenate(f.nrm), np.concatenate(f.tri),
                                           (e, n, at[2]), math.atan2(look[1], look[0]), frame)
-        out.append(Mesh("part", spectators.MATERIAL, pos.astype(np.float32), nrm.astype(np.float32),
-                        np.concatenate(f.uv).astype(np.float32), tri.astype(np.int64)))
-    return out
+        return Mesh("part", spectators.MATERIAL, pos.astype(np.float32), nrm.astype(np.float32),
+                    np.concatenate(f.uv).astype(np.float32), tri.astype(np.int64))
+
+    standing, swapped = [], []
+    for i, (x, y, way) in enumerate(PEOPLE):
+        rng = np.random.default_rng([seed, i])
+        pose = str(rng.choice(POSES))
+        look = road + way * rng.uniform(0.6, 1.4) * along
+        dressed = int(rng.integers(2 ** 31))  # the same person at rest and waving
+        idle = person(spectators.figure(np.random.default_rng(dressed), pose, overalls=True), x, y, look)
+        if i:
+            standing.append(idle)
+            continue
+        idle.name = f"{marshal_flags.IDLE}{post}"
+        f = spectators.figure(np.random.default_rng(dressed), "flag", overalls=True)
+        waver = person(f, x, y, road)
+        waver.name, waver.visible = f"{marshal_flags.WAVER}{post}", False
+        e, n = np.array(at[:2]) + x * along + y * road
+        swapped += [idle, waver, *marshal_flags.meshes(post, (e, n, at[2]), math.atan2(road[1], road[0]), f.scale,
+                                                       frame)]
+    return standing, swapped
 
 
 def build(records: list[dict], ctx: Context) -> Built:
@@ -437,7 +453,7 @@ def build(records: list[dict], ctx: Context) -> Built:
         return Built()
     numbers = list(dict.fromkeys(r["number"] for r in records))
     image = atlas(numbers)
-    parts, people, zones, out = [], [], [], []
+    parts, people, flags, zones, out = [], [], [], [], []
     for r in records:
         p = ctx.at(r["d_m"])
         along = np.array([math.cos(p["heading"]), math.sin(p["heading"])])
@@ -456,7 +472,9 @@ def build(records: list[dict], ctx: Context) -> Built:
         # on the right of the road.
         hut = _hut(numbers.index(r["number"]), image.height, floor - low + SINK_M, mirrored=r["side"] == "L")
         parts.append(hut.mesh(at, along, road, ctx.frame))
-        people += _marshals(at, along, road, int(round(r["d_m"] * 10)), ctx.frame)
+        standing, swapped = _marshals(at, along, road, len(out), int(round(r["d_m"] * 10)), ctx.frame)
+        people += standing
+        flags += swapped
         box = _Hut(image.height)
         box.box(-HUT_M / 2, HUT_M / 2, -HUT_M / 2, HUT_M / 2, low - floor - COLLIDER_BELOW_M, TOP_M, "grey")
         solid = box.mesh(at, along, road, ctx.frame)
@@ -466,7 +484,8 @@ def build(records: list[dict], ctx: Context) -> Built:
         out.append({**r, "h": round(floor, 2), "people": len(PEOPLE)})
     material = Material(MATERIAL, TEXTURE, properties=dict(closures.KN5_PROPERTIES),
                         night_diffuse=closures.NIGHT_DIFFUSE[closures.MATERIAL])
-    meshes = closures.merge(parts, prefix=MESH_PREFIX) + closures.merge(people, prefix=PEOPLE_PREFIX) if parts else []
-    return Built(meshes=meshes, materials={MATERIAL: material, **spectators.materials()},
-                 textures={TEXTURE: image, spectators.TEXTURE: spectators.atlas()}, records=out,
+    meshes = closures.merge(parts, prefix=MESH_PREFIX) + closures.merge(people, prefix=PEOPLE_PREFIX) + flags
+    return Built(meshes=meshes, materials={MATERIAL: material, **spectators.materials(), **marshal_flags.materials()},
+                 textures={TEXTURE: image, spectators.TEXTURE: spectators.atlas(),
+                           marshal_flags.TEXTURE: marshal_flags.atlas()}, records=out,
                  zones=shapely.union_all(zones) if zones else None)

@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core import race, spectators
+from mapcreator.core import marshal_flags, race, spectators
 from mapcreator.core.race import marshal_posts as mp
 from mapcreator.core.scene import LocalFrame
 
@@ -180,12 +180,11 @@ def test_the_sign_reads_the_right_way_from_the_approach(side):
     assert np.corrcoef(v, m.positions[at, 1])[0, 1] < -0.99
 
 
-def test_marshals_stand_inside_their_hut_in_overalls_looking_at_the_track():
+def test_marshals_stand_inside_their_hut_looking_at_the_track():
     ctx = oval()
-    records = mp.plan(venue(), ctx)
-    built = mp.build(records, ctx)
-    crowd = [m for m in built.meshes if m.name.startswith(mp.PEOPLE_PREFIX)]
-    assert crowd and all(m.renderable for m in crowd)
+    built = mp.build(mp.plan(venue(), ctx), ctx)
+    crowd = [m for m in built.meshes if m.name.startswith((mp.PEOPLE_PREFIX, marshal_flags.IDLE))]
+    assert len(crowd) == 1 + len(built.records) and all(m.renderable and m.visible for m in crowd)
     e, n, z = ctx.frame.from_ac(np.concatenate([m.positions for m in crowd]))
     inside = np.zeros(len(e), bool)
     for r in built.records:
@@ -196,10 +195,10 @@ def test_marshals_stand_inside_their_hut_in_overalls_looking_at_the_track():
         inside |= here
     assert inside.all()
     # One looks up the track and one down it, both towards the road: a figure's shoes point the way it faces.
-    up, down = mp._marshals((0.0, 0.0, 0.0), np.array([1.0, 0.0]), np.array([0.0, 1.0]), 3, ctx.frame)
-    for m, x, way in ((up, -0.55, -1), (down, 0.55, 1)):
+    (down,), swapped = mp._marshals((0.0, 0.0, 0.0), np.array([1.0, 0.0]), np.array([0.0, 1.0]), 0, 3, ctx.frame)
+    for m, (x, y, way) in zip((swapped[0], down), mp.PEOPLE):
         e, n, z = ctx.frame.from_ac(m.positions)
-        toe = np.array([e[z < 0.05].mean() - x, n[z < 0.05].mean() - 0.5])
+        toe = np.array([e[z < 0.05].mean() - x, n[z < 0.05].mean() - y])
         assert toe[0] * way > 0.01 and toe[1] > 0.01
 
 

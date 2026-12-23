@@ -533,6 +533,7 @@ def materials() -> dict[str, Material]:
 class _Figure:
     def __init__(self):
         self.pos, self.nrm, self.uv, self.tri, self.n = [], [], [], [], 0
+        self.scale = 1.0
 
     def add(self, pos, nrm, uv, tri) -> None:
         self.pos.append(np.asarray(pos, float))
@@ -601,6 +602,7 @@ POSES = {
     "pockets": (((0.32, 1.12, -0.06), (0.19, 0.93, 0.10)), ((0.32, 1.12, -0.06), (0.19, 0.93, 0.10))),
     "folded": (((0.27, 1.14, 0.08), (-0.08, 1.20, 0.22)), ((0.27, 1.12, 0.08), (-0.08, 1.16, 0.25))),
     "filming": (((0.25, 1.24, 0.20), (0.06, 1.52, 0.34)), ((0.25, 1.24, 0.20), (0.06, 1.52, 0.34))),
+    "flag": (((0.24, 1.16, 0.16), (0.02, 1.22, 0.36)), ((0.24, 1.18, 0.22), (0.02, 1.29, 0.46))),
     "waving": (((0.27, 1.10, -0.02), (0.26, 0.86, 0.08)), ((0.34, 1.58, 0.04), (0.38, 1.88, 0.08))),
 }
 POSE_SHARE = {"relaxed": 0.3, "pockets": 0.22, "folded": 0.2, "filming": 0.18, "waving": 0.1}
@@ -659,7 +661,8 @@ def figure(rng: np.random.Generator, pose: str | None = None, *, overalls: bool 
     if pose == "filming":
         f.box((-0.08, 1.50, 0.355), (0.08, 1.585, 0.37), cells["dark"][0])
     scale = float(rng.normal(1.71, 0.075)) / DESIGN_HEIGHT_M
-    f.pos = [p * min(max(scale, 0.88), 1.1) for p in f.pos]
+    f.scale = min(max(scale, 0.88), 1.1)
+    f.pos = [p * f.scale for p in f.pos]
     return f
 
 
