@@ -28,6 +28,7 @@ import numpy as np
 import shapely
 from PIL import Image
 
+from mapcreator.core.ai_line import AiLine
 from mapcreator.core.circuit import is_closed
 from mapcreator.core.scene import Dummy, LocalFrame, Material, Mesh
 
@@ -48,22 +49,26 @@ CORNER_JOIN_M = 10.0  # two bends the same way with less than this between them 
 class Venue:
     """`01_route/venue.json`: the place, in the region's metres.
 
-    `ways`, `barriers`, `areas` and `paths` are OSM's: {"id", "tags", "xy"}, a way with its `role` ("circuit",
-    "pit_lane", "link", "raceway" or "service") and `meets`, [{"node", "at_m"}], where it shares a node with the route.
+    `ways`, `barriers`, `areas` (sand and gravel) and `buildings` are OSM's: {"id", "tags", "xy"}, a way with its `role`
+    ("circuit", "pit_lane", "link", "raceway" or "service"; a paved area mapped as one has `area=yes`) and `meets`,
+    [{"node", "at_m"}], where it shares a node with the route.
     `facts` are the venue's own (`providers.venues`), by name; each is a dict (or a list of them) with its `source`,
-    `licence` and `estimated`, and its lon/lat turned into metres (`xy`)."""
+    `licence` and `estimated`, and its lon/lat turned into metres (`xy`). Among them the
+    route stage puts `paths_over`, the paths over the route as `core.rail_and_paths` finds them: the footbridges."""
 
     raceway: int
     name: str | None
     ways: list[dict] = field(default_factory=list)
     barriers: list[dict] = field(default_factory=list)
     areas: list[dict] = field(default_factory=list)
+    buildings: list[dict] = field(default_factory=list)
     facts: dict = field(default_factory=dict)
 
     @classmethod
     def from_json(cls, doc: dict) -> Venue:
         return cls(raceway=doc["raceway"], name=doc.get("name"), ways=doc.get("ways", []),
-                   barriers=doc.get("barriers", []), areas=doc.get("areas", []), facts=doc.get("facts", {}))
+                   barriers=doc.get("barriers", []), areas=doc.get("areas", []),
+                   buildings=doc.get("buildings", []), facts=doc.get("facts", {}))
 
     def role(self, role: str) -> list[dict]:
         return [w for w in self.ways if w["role"] == role]
@@ -129,6 +134,7 @@ class Context:
     zones: dict[str, shapely.Geometry] = field(default_factory=dict)  # by item
     records: dict[str, list[dict]] = field(default_factory=dict)  # by item: what the ones before planned
     grid: list[tuple[float, float]] = field(default_factory=list)  # `layout` only: (metres along it, + = left)
+    line: AiLine | None = None  # `layout` only: the racing line, as fast_lane.ai has it
 
     @property
     def length(self) -> float:
