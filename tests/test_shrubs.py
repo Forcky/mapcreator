@@ -211,8 +211,7 @@ def test_a_bush_reaches_the_ground_below_it_on_a_slope(name):
         low = pos[pos[:, 1] < -0.95 * treefx.SHRUB_SKIRT * treefx.SHRUBS[name][1]]
         angles = np.sort(np.arctan2(low[:, 2], low[:, 0]))
         assert np.diff(np.r_[angles, angles[0] + 2 * np.pi]).max() < np.radians(80)
-        assert np.hypot(low[:, 0], low[:, 2]).min() >= 0.75 * radius
-    assert treefx.SKIRT_AT == shrubs.FOOT
+        assert np.hypot(low[:, 0], low[:, 2]).min() >= 0.68 * radius
 
 
 def test_none_touches_a_paddock_fence_though_the_fences_are_built_last(tmp_path):

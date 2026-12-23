@@ -494,8 +494,8 @@ SHRUB_REACH_M = 60.0
 # this wide would show daylight under its downhill side. A skirt of upright cards runs down past the base all round, by
 # this share of the clump's height, out of sight in the ground where that's level.
 SHRUB_SKIRT = 0.5
-SKIRT_AT = 0.8  # of the clump's radius, as `core.shrubs.FOOT`
-SKIRT_CARDS = (8, 6, 5)  # per LOD
+SKIRT_AT = 0.72  # of the clump's radius: inside its rim, or the cards' ends stand apart from it as sprigs
+SKIRT_CARDS = ((8, 0.6), (6, 0.75), (5, 0.9))  # per LOD, and the share of a card's width drawn: wider ones stick out
 
 
 def shrub_model(name: str, seed: int = 5) -> TreeModel:
@@ -503,7 +503,7 @@ def shrub_model(name: str, seed: int = 5) -> TreeModel:
     cell, height, radius = SHRUBS[name]
     u0, u1 = (cell + 0.01) / 2, (cell + 0.99) / 2
     lods = []
-    for (cards, wider, stems, sides), skirts in zip(SHRUB_LODS, SKIRT_CARDS):
+    for (cards, wider, stems, sides), (skirts, across) in zip(SHRUB_LODS, SKIRT_CARDS):
         rng = np.random.default_rng(seed)
         bark, leaves = _Parts(), _Parts()
         for i in range(stems):
@@ -535,12 +535,14 @@ def shrub_model(name: str, seed: int = 5) -> TreeModel:
             a = 2 * np.pi * (i + 0.5) / skirts
             out, right = np.array([np.cos(a), 0.0, np.sin(a)]), np.array([-np.sin(a), 0.0, np.cos(a)])
             low, high = -SHRUB_SKIRT * height, 0.3 * height
-            side = right * 0.5 * (high - low)
+            side = right * 0.5 * (high - low) * across
+            inset = (u1 - u0) * (1 - across) / 2
             foot = out * SKIRT_AT * radius
             pos = np.array([foot - side + high * UP, foot + side + high * UP, foot + side + low * UP,
                             foot - side + low * UP])
             leaves.add(pos, np.tile(_unit(out + 0.6 * UP), (4, 1)),
-                       np.array([[u0, 0.01], [u1, 0.01], [u1, 0.99], [u0, 0.99]]), np.array([[0, 1, 2], [0, 2, 3]]))
+                       np.array([[u0 + inset, 0.01], [u1 - inset, 0.01], [u1 - inset, 0.99], [u0 + inset, 0.99]]),
+                       np.array([[0, 1, 2], [0, 2, 3]]))
         lods.append(({"bark": bark.geometry()} if stems else {}) | {"shrubs": leaves.geometry()})
     return TreeModel(name, lods)
 
