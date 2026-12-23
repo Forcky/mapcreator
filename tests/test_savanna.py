@@ -34,6 +34,21 @@ def test_a_road_is_in_savanna_country_by_its_region_and_latitude(codes, lat, cov
     assert landcover.savanna_cover(codes, lat) == (None if cover is None else pytest.approx(cover))
 
 
+# The mix of NVIS cells within 25 km of seven places, as percentages, read off the published map.
+@pytest.mark.parametrize("cells, lat, is_savanna", [
+    ({4: 2, 5: 10, 7: 31, 8: 9, 9: 28, 11: 5, 15: 4, 48: 1, 98: 6}, -13.1, True),  # Litchfield
+    ({7: 39, 9: 4, 10: 34, 34: 13, 98: 10}, -15.77, True),  # Kununurra: spinifex ranges, savanna the larger part
+    ({7: 2, 8: 24, 21: 1, 41: 14, 42: 1, 98: 2, 99: 55}, -17.96, True),  # Broome, half of it sea
+    ({9: 7, 15: 2, 16: 12, 19: 75, 24: 1}, -18.29, True),  # Georgetown
+    ({8: 7, 9: 6, 11: 7, 18: 54, 19: 6, 48: 17}, -15.6, False),  # Victoria River: low gums over spinifex
+    ({2: 20, 5: 6, 6: 6, 7: 2, 9: 8, 15: 1, 16: 2, 46: 2, 98: 19, 99: 30}, -16.92, False),  # Cairns: rainforest
+    ({33: 57, 34: 3, 37: 39}, -18.22, False),  # Halls Creek: spinifex and Mitchell grass
+])
+def test_the_rule_on_real_places(cells, lat, is_savanna):
+    codes = np.repeat(list(cells), list(cells.values()))
+    assert (landcover.savanna_cover(codes, lat) is not None) == is_savanna
+
+
 def _classify(mvs, wc=landcover.WC_TREE, clum=None, state=None):
     return landcover.classify(np.array([mvs]), np.array([wc]), None, None if clum is None else np.array([clum]),
                               tropical=True, state=None if state is None else np.array([state], dtype=object))[0]
