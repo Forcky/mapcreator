@@ -1144,7 +1144,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     race_materials, race_stats = {}, None
     if place is not None:
         mesh.race_road(meshes)
-        for item in race_track.build(place, race_track.context(place, c, sec, frame, meshes), work, STAGE):
+        ctx, meshes = race_track.cut_patches(place, c, sec, frame, meshes)
+        for item in race_track.build(place, ctx, work, STAGE):
             meshes += item.meshes
             race_materials |= item.materials
             for name, image in item.textures.items():

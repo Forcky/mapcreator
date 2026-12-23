@@ -14,7 +14,7 @@ import numpy as np
 import shapely
 
 from mapcreator.config import Settings
-from mapcreator.core import race
+from mapcreator.core import ground_patches, package, race, stub_closures
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.layout import GATE_FROM_END_M
 from mapcreator.pipeline.workdir import WorkDir
@@ -31,6 +31,9 @@ SHARE = 0.5  # of the route on raceways, at least
 REACH_M = 300.0  # what's kept of the place: anything this near the route
 REACH_DEG = 0.004
 MEETS_M = 0.5  # a node this near the route's line is on it
+# What a race track's things stand on: the ground of any road, and the patches cut into it, a gravel trap's by its top.
+# Not the ripple strips, which are laid on it.
+GROUND_PREFIXES = (*stub_closures.GROUND_PREFIXES, *(f"1{k}" for k in package.RACE_SURFACES if k != "KERB"), "PATCH_")
 LINE_REACH_M = 15.0  # a start line whose middle is further from the route than this is another circuit's
 
 
@@ -206,6 +209,7 @@ def context(place: race.Venue, c, sec, frame, meshes: list) -> race.Context:
 
     s, xy = np.asarray(c["s"], dtype=float), np.asarray(c["xy"], dtype=float)
     start = start_m(place, xy)
+    road = tarmac(xy, c["heading"], sec["half_left"], sec["half_right"])
     rows = max(int(GROUND_EVERY_M / (s[1] - s[0])), 1)
     areas = []
     for i in range(0, len(s), rows):
@@ -215,9 +219,26 @@ def context(place: race.Venue, c, sec, frame, meshes: list) -> race.Context:
     return race.Context(
         s=s, xy=xy, z=c["z"], heading=c["heading"], curvature=c["curvature"], half_left=sec["half_left"],
         half_right=sec["half_right"], slope_left=sec["slope_left"], slope_right=sec["slope_right"], frame=frame,
-        ground=TopSurface(meshes, frame, areas), start_m=start,
-        tarmac=tarmac(xy, c["heading"], sec["half_left"], sec["half_right"]),
+        ground=TopSurface(meshes, frame, areas, prefixes=GROUND_PREFIXES), start_m=start,
+        tarmac=road, road=road,
         corners=race.corners(s, c["curvature"], start, is_closed(xy)))
+
+
+def cut_patches(place: race.Venue, c, sec, frame, meshes: list) -> tuple[race.Context, list]:
+    """Cut every item's ground (`patches`) into `meshes`: the context as built then, with the sealed patches among its
+    tarmac, and the meshes."""
+    ctx = context(place, c, sec, frame, meshes)
+    patches = [p for _, item in race.items() if hasattr(item, "patches") for p in item.patches(place, ctx)]
+    if not patches:
+        return ctx, meshes
+    kept, made = ground_patches.cut(meshes, patches, frame, ctx.ground, ctx.tarmac)
+    shapes = ground_patches.shapes(patches, ctx.tarmac)
+    log.info("race track: %d patches cut into the ground, %.0f m2", len(patches), sum(g.area for g in shapes))
+    meshes = kept + made
+    ctx = context(place, c, sec, frame, meshes)
+    ctx.patches = patches
+    ctx.tarmac = shapely.union_all([ctx.tarmac, *(g for p, g in zip(patches, shapes) if p.key in package.SEALED_KEYS)])
+    return ctx, meshes
 
 
 def build(place: race.Venue, ctx: race.Context, work: WorkDir, stage: str) -> list[race.Built]:
@@ -237,8 +258,28 @@ def build(place: race.Venue, ctx: race.Context, work: WorkDir, stage: str) -> li
     work.write_json(stage, RECORDS, {
         "version": race.FORMAT_VERSION, "start_m": round(ctx.start_m, 2),
         "corners": [vars(k) for k in ctx.corners], "records": ctx.records,
+        "patches": [{"id": p.id, "key": p.key, "material": p.material, "area": shapely.geometry.mapping(p.outline)}
+                    for p in ctx.patches],
         "zones": {k: shapely.geometry.mapping(z) for k, z in ctx.zones.items()}})
     return out
+
+
+def records(work: WorkDir, stage: str, item: str | None = None) -> list[dict]:
+    """What the mesh stage's `build` recorded of one item, or of all of them; nothing on any other road."""
+    if venue(work) is None or not (work.root / stage / RECORDS).exists():
+        return []
+    found = work.read_json(stage, RECORDS)["records"]
+    return [r for name, own in found.items() for r in own if item in (None, name)]
+
+
+def built_over(work: WorkDir, stage: str) -> shapely.Geometry | None:
+    """Where the race track's items stand and what they cut into the ground, as the mesh stage left it (region metres);
+    None on any other road."""
+    if venue(work) is None or not (work.root / stage / RECORDS).exists():
+        return None
+    doc = work.read_json(stage, RECORDS)
+    areas = [shapely.geometry.shape(z) for z in (*doc["zones"].values(), *(p["area"] for p in doc["patches"]))]
+    return shapely.union_all(shapely.make_valid(areas)) if areas else None
 
 
 def restore(ctx: race.Context, work: WorkDir, stage: str) -> race.Context:

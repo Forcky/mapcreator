@@ -90,6 +90,7 @@ RACE_SURFACES = {s["KEY"]: s for s in (
 # Every KEY a track of ours can define. A physics mesh name must contain exactly one of these (or WALL).
 SURFACE_KEYS = tuple(s["KEY"] for s in SURFACES) + (GRAVEL_SURFACE["KEY"], FOOTWAY_SURFACE["KEY"], DIRT_SURFACE["KEY"],
                                                     *RACE_SURFACES)
+SEALED_KEYS = ("ROAD", "RUNOFF", "PITLANE")  # a race track's patches of these are tarmac (`core.race.Context`)
 ROAD_KEYS = ("ROAD", "GRAVEL", "DIRT")  # the drivable road: spawns, the AI line and colliders are checked against these
 
 

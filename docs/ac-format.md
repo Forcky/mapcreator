@@ -1235,7 +1235,7 @@ A path's surface comes from `surface` (sealed: asphalt; concrete or pavers: conc
 
 ### `01_route/venue.json` and `04_mesh/race.json`
 
-Only for a race track. `venue.json` (`core.race.Venue`): `raceway` (the circuit's OSM way), `name`, `ways` (with `role` and where they meet the route), `barriers`, `areas`, `buildings` and `facts`, all in the region's metres (`xy`); `unavailable` says what couldn't be read, and why. `race.json`: `start_m` along the route, the numbered `corners`, and each item's `records` and the ground it took (`zones`).
+Only for a race track. `venue.json` (`core.race.Venue`): `raceway` (the circuit's OSM way), `name`, `ways` (with `role` and where they meet the route), `barriers`, `areas`, `buildings` and `facts`, all in the region's metres (`xy`); `unavailable` says what couldn't be read, and why. `race.json`: `start_m` along the route, the numbered `corners`, each item's `records` and the ground it took (`zones`), and the `patches` cut into the ground.
 
 ### `01_route/crossing_lines.json`
 

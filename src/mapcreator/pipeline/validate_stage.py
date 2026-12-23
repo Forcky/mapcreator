@@ -24,7 +24,7 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core.layout import AI_END_SHORT_M, RoadModel, layouts_for
 from mapcreator.core.scene import Scene
 from mapcreator.job import Job, Junctions
-from mapcreator.pipeline import mesh_stage, profile_stage, route_stage, section_stage, track_stage
+from mapcreator.pipeline import mesh_stage, profile_stage, race_track, route_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.regions import job_region
 
@@ -297,6 +297,9 @@ def signed_decks(work: WorkDir) -> dict[str, float]:
             if r["drawn"] and need is not None and need < rail_and_paths.CLEARANCE_M:
                 prefix = "RAILBRIDGE" if r["structure"] == "railbridge" else "FOOTBRIDGE"
                 out[f"{prefix}_{r['crossing']}_"] = float(need)
+    for r in race_track.records(work, mesh_stage.STAGE, "footbridges"):
+        if r.get("drawn") and r.get("maxheight_m") is not None:
+            out[f"FOOTBRIDGE_{r['id']}_"] = float(r["maxheight_m"])
     return out
 
 

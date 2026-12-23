@@ -20,7 +20,15 @@ Checked so far: Baskerville Raceway (1,979 m) and Symmons Plains Raceway (2,383 
 
 ### Adding an item
 
-Add `core/race/<name>.py`, with its name in `race.ORDER`, and any of `patches`, `plan`, `build` and `layout`; the pipeline finds it. The package's notes say what each is given and returns. Records go to `04_mesh/race.json`. `patches` isn't called yet.
+Add `core/race/<name>.py`, with its name in `race.ORDER`, and any of `patches`, `plan`, `build` and `layout`; the pipeline finds it. The package's notes say what each is given and returns. Records go to `04_mesh/race.json`. Mark a record `estimated` where no source gives it: `ATTRIBUTION.txt` then says the track has estimates.
+
+What the pipeline does with each:
+
+- **`patches`** are cut into the ground first (`core/ground_patches.py`), so a pit lane or a gravel trap is part of the ground, not laid over it. The pieces share every corner with the ground round them, so there's no gap to fall through. The ground eases to a patch's height over 6 m, and the road and its edge never move. A `drive_height` gives a trap whose stones are seen at one height and driven on a little lower. The later of two patches has the ground they share. A patch's texture repeats every `repeat_m`.
+- **`Context.tarmac`** then includes the sealed patches (`RUNOFF`, `PITLANE`, `ROAD`), and **`Context.ground`** gives a patch's height. **`Context.road`** is always the road alone.
+- **`zones`** and patches keep the ordinary scenery off: a building over one by more than 1 m² is left out, and so are trees and power poles on them. The scenery stage waits for the mesh stage on a race track for this.
+- **`AC_PIT_*` dummies** from `layout` replace the boxes beside the road, and the grid is cut to match if there are fewer. On `PITLANE` ground, validation asks for a `pit_lane.ai` that passes within 15 m of every box.
+- **Colliders** named `1WALL_BARRIER_*` and `1WALL_MARSHAL_*` are checked to be unseen, clear of the road and 3 m from every spawn. A footbridge's `maxheight_m` is the clearance its deck is checked against.
 
 ### Adding a venue's facts
 
