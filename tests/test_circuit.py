@@ -437,6 +437,14 @@ def test_a_circuit_s_pit_boxes_stand_off_the_road_and_its_grid_is_whole(built, l
     assert (away - np.maximum(sec["half_left"], sec["half_right"])[None]).min() >= 1.7
     apart = np.hypot(*(pits[:, None, [0, 2]] - pits[None, :, [0, 2]]).transpose(2, 0, 1))
     assert apart[~np.eye(len(pits), dtype=bool)].min() >= pit_boxes.APART_M
+    line = ai_line.read(work.root / track_stage.STAGE / "block" / layout / "ai" / "fast_lane.ai")
+    i, left = pit_boxes.beside(line, pits[:, [0, 2]])
+    assert (np.sign(left) * pit_boxes.bends(line)[i] >= 0.99 * pit_boxes.BENDS_MIN).all()  # or the AI stays in them
+    lap = line.lap  # and no box just ahead of another is nearer the road, in its way out
+    ahead = (line.length[i][None] - line.length[i][:, None] + lap / 2) % lap - lap / 2
+    out = np.abs(left)
+    same = np.sign(left)[None] == np.sign(left)[:, None]
+    assert not (same & (ahead > 0) & (ahead < 14) & (out[None] < out[:, None] - 1.5)).any()
     trunks = np.concatenate([n["vertices"]["pos"] for n in model["nodes"] if n["name"].startswith("1WALL")])
     assert np.hypot(*(pits[:, None, [0, 2]] - trunks[None, :, [0, 2]]).transpose(2, 0, 1)).min() >= 3.0
 
@@ -453,6 +461,15 @@ def test_a_car_left_in_a_pit_box_does_not_roll_out_of_it(built, layout):
     at, ahead = (np.array([m[k, [0, 2]] for m in boxes]) for k in (3, 2))
     rise = ground.top(at + 2.0 * ahead) - ground.top(at - 2.0 * ahead)
     assert np.abs(rise / 4.0).max() <= 0.03
+
+
+def test_a_line_s_bend_is_read_from_its_points():
+    a = -2 * np.pi * np.arange(100) / 100  # clockwise as AC's x and z have it: anticlockwise, seen from above
+    pos = np.column_stack([80 * np.cos(a), np.zeros(100), 80 * np.sin(a)])
+    line = ai_line.AiLine(pos=pos, length=np.arange(100.0), extra=np.zeros((100, ai_line.EXTRA_FIELDS)))
+    assert np.allclose(pit_boxes.bends(line), 2 * np.pi / 100, atol=1e-5)
+    line.pos = pos[::-1]
+    assert np.allclose(pit_boxes.bends(line), -2 * np.pi / 100, atol=1e-5)
 
 
 def test_with_no_room_beside_the_road_the_grid_spots_stay_the_pit_boxes():
