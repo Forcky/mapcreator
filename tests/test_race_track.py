@@ -449,6 +449,7 @@ def test_a_circuit_is_previewed_all_round_by_the_build_s_own_router(raceways_alo
     lap = router.preview(waypoints(*(LOOP[i] for i in (0, 15, 30, 45, 0))), circuit=True)
     assert lap["length_m"] == pytest.approx(np.hypot(*np.diff(LOOP, axis=0).T).sum(), rel=0.01)
     assert lap["coordinates"][0] == lap["coordinates"][-1]
+    assert lap["race_track"]["layouts"] == ["Main circuit", "Layout 2"]
 
 
 def test_other_previews_go_by_road_and_so_do_all_without_the_index(raceways_alone, tmp_path):
@@ -462,3 +463,39 @@ def test_the_web_app_uses_the_raceway_index_it_is_given(raceways_alone):
     settings = ServiceSettings.from_env({"MAPCREATOR_RACEWAY_INDEX": str(raceways_alone)})
     assert isinstance(api._default_router(settings), routing.CircuitRouter)
     assert isinstance(api._default_router(ServiceSettings()), routing.DevRouter)
+
+
+def preview(monkeypatch, raceways, points, circuit=True, roads=EMPTY, scale=1.0):
+    monkeypatch.setattr(osm_roads, "for_bbox", lambda *a, **k: roads)
+    monkeypatch.setattr(osm_roads, "tracks_for_bbox", lambda *a, **k: (raceways, True))
+    return routing.DevRouter(config.load()).preview([Waypoint(**at(*(LOOP[i] * scale))) for i in points], circuit=circuit)
+
+
+ROUND = (0, 15, 30, 45, 0)
+
+
+def test_the_preview_names_a_race_track_s_layouts_as_the_build_makes_them(monkeypatch):
+    found = preview(monkeypatch, tracks(), ROUND)
+    assert found["race_track"] == {
+        "layouts": ["Main circuit", "Layout 2"], "one_way": True,
+        "message": "Test Raceway is built as a race track with 2 layouts to pick from in the game: Main circuit and "
+                   "Layout 2."}
+
+
+def test_a_race_track_with_one_way_round_lists_no_layouts(monkeypatch):
+    found = preview(monkeypatch, osm((LOOP, {"highway": "raceway"})), ROUND)
+    assert found["race_track"] == {"layouts": [], "one_way": False, "message": "It's built as a race track."}
+
+
+def test_only_a_race_track_driven_all_round_is_previewed_as_one(monkeypatch):
+    assert "race_track" not in preview(monkeypatch, EMPTY, ROUND, roads=osm((LOOP, {"highway": "tertiary"})))
+    assert "race_track" not in preview(monkeypatch, tracks(), (0, 15), circuit=False)
+    refused = preview(monkeypatch, osm((LOOP * 0.05, RACEWAY)), ROUND, scale=0.05)  # under 300 m round
+    assert "too_short" in refused and "race_track" not in refused
+
+
+def test_symmons_plains_layouts_go_by_their_own_names():
+    names = [f["name"] for f in venues.load(141008363)["layouts"]]
+    assert routing.race_track_message("Symmons Plains Raceway", names) == (
+        "Symmons Plains Raceway is built as a race track with 2 layouts to pick from in the game: Car circuit and Bus "
+        "stop circuit.")
