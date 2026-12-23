@@ -217,3 +217,165 @@ def test_cross_slope_sign_and_clamp():
     assert cs.mean() == pytest.approx(0.05, abs=1e-3)  # left edge 0.3 m higher over 6 m
     steep = pf.cross_slope(s, np.full(s.size, 12.0), np.full(s.size, 10.0), np.full(s.size, 3.0))
     assert steep.max() == pytest.approx(0.08)
+
+
+def _polyline(cm: list[int]) -> np.ndarray:
+    # At a region's real coordinates: the easing's solver once gave up early on numbers this large (Dec 2026).
+    return np.cumsum(np.array(cm, dtype=float).reshape(-1, 2), axis=0) / 100 + [336205.0, 6249762.0]
+
+
+def _tightest(line: cl.Centreline) -> float:
+    return float(1 / np.abs(line.curvature).max())
+
+
+# Real roads from the survey of Dec 2026, as centimetre steps between OSM nodes: each was refused at the end of its
+# build for a bend our own smoothing made. The first two are partway round a turning circle, the third crosses a
+# roundabout.
+TIGHTENED = {
+    "adelaide": [0, 0, 110, 202, 219, 207, 294, 135, 324, 31, 316, -78, 267, -175, 196, -253, 101, -301, 3, -282, -80,
+                 -271, -154, -235, -217, -181, 733, -7969, 78, -925, 503, -5972, -14, -320, -381, -770, 287, -2811, 275,
+                 -2705, 494, -1944, 90, -1101, 108, -1334, 2827, 229, 3218, 261, 6753, 486, 4298, 309, 2050, -100, 3627,
+                 -289, 3954, -316, 2266, -197, 3750, -272, 7927, -575, 2042, -198, 7939, -769],
+    "melbourne": [0, 0, -1113, 2667, -412, 1404, -97, 2023, 496, 3589, 276, 1996, -143, 1600, -132, 106, -105, 132, -75,
+                  153, -44, 233, 29, 235, 99, 215, 120, 141, 151, 109, 172, 69, 196, 27, 197, -23, 184, -74, 163, -119,
+                  126, -158, 81, -185, 29, -204, -26, -204, -78, -189, -122, -159, -159, -122, -185, -77, -94, -296],
+    "margaret_river": [0, 0, 2534, -54, 6268, -690, 795, -79, 5410, -539, 2760, -71, 57, 298, 146, 266, 223, 206, 277,
+                       127, 302, 35, 294, -75, 87, -23, 310, -241, 186, -344, 34, -390, 1956, 45, 6778, 154, 9997, 228],
+}
+
+
+@pytest.mark.parametrize("name", sorted(TIGHTENED))
+def test_a_bend_our_smoothing_made_too_tight_is_eased(name):
+    xy = _polyline(TIGHTENED[name])
+    plain, eased = cl.smooth(xy), cl.smooth(xy, ease=True)
+    assert _tightest(plain) < 5.5 and _tightest(eased) > 5.5
+    assert cl.distance_to_polyline(eased.xy, plain.xy).max() < 0.6  # it hardly moves
+    assert np.allclose(np.hypot(*np.diff(eased.xy, axis=0).T), 1.0, atol=0.02)
+    assert len(eased.source_index) == len(eased.s) and (np.diff(eased.source_index) >= 0).all()
+    assert eased.source_index[0] <= 1 and eased.source_index[-1] >= len(xy) - 3
+
+
+def test_an_eased_bend_stays_eased_on_a_long_route():
+    # The final spline's allowance grows with the route, and all of it can go to the one tight place: Dec 2026, two
+    # eased bends came back at 4.4 and 4.5 m on routes of a few kilometres.
+    xy = _polyline([0, 0, -5973, 2868, -4592, 2204, -867, 430, -107, -180, -164, -129, -356, -63, -250, 97, -197, 234,
+                    -54, 227, 29, 196, 35, 65, 59, 110, 102, 102, 146, 83, 226, 38, 159, -34, 536, 1007, 68, 128, 1850,
+                    3470, 1389, 2701, 1206, 2459, 138, 257, 3090, 5768, 960, 1802, 654, 1254, 4622, 8868])
+    heading = np.arctan2(8868, 4622) + 0.3 * np.sin(np.arange(1, 600) * 0.05)
+    road = xy[-1] + 15.0 * np.cumsum(np.column_stack([np.cos(heading), np.sin(heading)]), axis=0)
+    assert _tightest(cl.smooth(np.vstack([xy, road]), ease=True)) > 5.8
+
+
+def test_a_sharp_corner_is_eased_as_far_as_it_can_be():
+    # The Northern Highway, Dec 2026: a 134 degree corner at one node. 6 m would move it over 2 m; 5.4 m doesn't.
+    xy = _polyline([0, 0, 1365, -6945, 529, -2874, 874, -4754, 1280, -3585, 241, -1337, 1768, -9842, 85, -475, 322, -1872,
+                    506, -2758, -127, -1622, -215, -394, -162, 521, -446, 2284, -1830, 9696, -1091, 5775])
+    plain, eased = cl.smooth(xy), cl.smooth(xy, ease=True)
+    assert _tightest(plain) < 3.0 and 5.2 < _tightest(eased) < 6.0
+    assert cl.distance_to_polyline(eased.xy, plain.xy).max() < cl.EASE_SHIFT_M + 0.1
+
+
+def test_a_bend_that_really_is_too_tight_stays_for_validation_to_judge():
+    # A 2.5 m hairpin: widening it to a drivable one would move the road further than the map can be wrong.
+    arc = [[2.5 * np.sin(a), 2.5 * np.cos(a)] for a in np.radians(np.arange(0, 181, 30))]
+    xy = np.array([[-80.0, 2.5], [-40.0, 2.5], *arc, [-40.0, -2.5], [-80.0, -2.5]])
+    plain, eased = cl.smooth(xy), cl.smooth(xy, ease=True)
+    assert _tightest(eased) == pytest.approx(_tightest(plain)) and _tightest(eased) < 5.0
+
+
+def test_a_line_with_no_tight_bend_is_the_same_with_easing():
+    xy = _arc(60.0, 120.0, 12.0)
+    assert np.array_equal(cl.smooth(xy).xy, cl.smooth(xy, ease=True).xy)
+
+
+def test_a_circuits_tight_bend_is_eased_and_its_ends_still_meet():
+    # A block with one corner cut into two bends close together, started on a straight.
+    xy = np.array([[100.0, 0.0], [200.0, 0.0], [200.0, 150.0], [40.0, 150.0], [34.0, 141.0], [40.0, 134.0],
+                   [0.0, 134.0], [0.0, 0.0], [100.0, 0.0]])
+    plain, eased = cl.smooth(xy, closed=True), cl.smooth(xy, closed=True, ease=True)
+    assert _tightest(eased) > _tightest(plain)
+    assert np.array_equal(eased.xy[0], eased.xy[-1]) and eased.s[-1] == len(eased.s) - 1
+
+
+# -- ground no road could follow, and the batters at a bridge's ends ------------------------------------------------
+
+def _mend(z, kmh=100.0, bridge=None):
+    s = np.arange(len(z), dtype=float)
+    prof = pf.smooth_profile(s, z, np.zeros(len(z), bool) if bridge is None else bridge)
+    speed = np.full(len(z), kmh / 3.6)
+    out, moved = pf.mend(s, prof, z, speed, np.ones(len(z), bool))
+    return s, prof, out, moved, np.abs(pf.vertical_g(s, out.z, speed)).max()
+
+
+def _bump(s, at, height, width):
+    x = np.clip((s - at) / (width / 2), -1, 1)
+    return height * 0.5 * (1 + np.cos(np.pi * x))
+
+
+def test_a_step_in_the_ground_becomes_a_ramp_between_its_two_levels():
+    s = np.arange(0, 1000.0)
+    z = 60.0 + 4.5 * np.clip((s - 500) / 20, 0, 1)  # the Kingston Bypass past Spring Farm Road
+    _, before, out, moved, g = _mend(z)
+    assert np.abs(pf.vertical_g(s, before.z, np.full(1000, 100 / 3.6))).max() > 0.8
+    assert g < 0.3 and np.abs(out.grade).max() < 0.12
+    assert np.allclose(out.z[:400], 60.0, atol=0.02) and np.allclose(out.z[620:], 64.5, atol=0.02)
+    assert not moved[:300].any() and not moved[720:].any()
+
+
+def test_a_hump_with_no_crossing_near_is_left_out_whichever_way_the_road_climbs():
+    s = np.arange(0, 1000.0)
+    for grade in (-0.06, 0.0, 0.06):
+        road = 80.0 + grade * s
+        _, _, out, _, g = _mend(road + _bump(s, 500, 4.0, 50.0))
+        assert np.abs(out.z - road).max() < 1.0 and g < 0.3
+        _, _, out, _, g = _mend(road - _bump(s, 500, 4.0, 50.0))  # and a hole
+        assert np.abs(out.z - road).max() < 1.0 and g < 0.3
+
+
+@pytest.mark.parametrize("kmh, radius", [(100.0, 250.0), (60.0, 90.0)])
+def test_real_crests_and_dips_stay_to_the_bit(kmh, radius):
+    s = np.arange(0, 1000.0)
+    wave = 200.0
+    amp = (wave / (2 * np.pi)) ** 2 / radius  # crests and sags of this vertical radius: 0.3 g at 100 km/h
+    _, before, out, moved, _ = _mend(50.0 + amp * np.sin(2 * np.pi * s / wave), kmh)
+    assert out is before and not moved.any()
+
+
+def test_a_real_crest_beside_a_mended_step_keeps_its_height():
+    s = np.arange(0, 1200.0)
+    crest = _bump(s, 650, 4.0, 150.0)  # up to 0.28 g at 100 km/h, its top 160 m past the step
+    z = 60.0 + crest + 4.5 * np.clip((s - 480) / 20, 0, 1)
+    _, before, out, moved, _ = _mend(z)
+    assert np.abs(moved).max() > 0.5
+    assert np.allclose(out.z[620:], before.z[620:], atol=0.05)
+
+
+def test_the_same_step_stays_where_the_ground_is_coarse_and_on_a_slow_street():
+    s = np.arange(0, 1000.0)
+    z = 60.0 + 2.0 * np.clip((s - 500) / 40, 0, 1)
+    prof = pf.smooth_profile(s, z, np.zeros(1000, bool))
+    fast, slow = np.full(1000, 110 / 3.6), np.full(1000, 40 / 3.6)
+    assert pf.mend(s, prof, z, fast, np.zeros(1000, bool))[0] is prof
+    assert pf.mend(s, prof, z, slow, np.ones(1000, bool))[0] is prof
+
+
+def test_mend_speed_trusts_a_highway_s_limit_and_not_a_back_road_s():
+    kmh = {k: round(pf.mend_speed(*k) * 3.6) for k in [
+        ("trunk", 100.0), ("secondary", 100.0), ("residential", 100.0), ("trunk", 60.0), ("trunk", 80.0), ("trunk_link", 80.0), ("motorway_link", None),
+        ("motorway", None), ("track", None), (None, None)]}
+    assert list(kmh.values()) == [100, 80, 60, 60, 100, 80, 60, 100, 50, 50]
+
+
+def test_a_bridge_mapped_short_is_bridged_from_the_top_of_its_batters():
+    s = np.arange(0, 600.0)
+    road = 40.0 - 0.05 * s
+    gully = 6.0 * np.clip(np.minimum((s - 280) / 12, (330 - s) / 12), 0, 1)  # 1 in 2 batters, 280-292 and 318-330
+    z = road - gully
+    bridge = (s >= 290) & (s <= 320)
+    ends = pf.abutments(s, z, bridge)
+    assert ends[282:290].all() and ends[321:328].all() and not ends[bridge].any()
+    assert not ends[:276].any() and not ends[334:].any()
+    assert np.abs(pf.smooth_profile(s, z, bridge | ends).z - road).max() < 0.1
+    assert np.abs(pf.smooth_profile(s, z, bridge).z - road).max() > 2.0
+    assert not pf.abutments(s, z, bridge, np.zeros(600, bool)).any()  # not on a coarse DEM
+    assert not pf.abutments(s, 40.0 + 0.18 * np.abs(s - 305), bridge).any()  # a steep road down to its bridge

@@ -57,6 +57,8 @@ class Kn5Mesh:
     tangents: np.ndarray | None = None
     cast_shadows: bool = True
     renderable: bool = True
+    lod_out_m: float = 0.0  # not drawn beyond this distance; 0: always drawn
+    transparent: bool = False  # drawn after the opaque meshes, for a blended material
 
 
 @dataclass
@@ -224,7 +226,7 @@ def write(path: Path, *, root: str, textures: dict[str, bytes], materials: list[
         w.u8(1)
         w.u8(1 if m.cast_shadows else 0)
         w.u8(1)  # visible
-        w.u8(0)  # transparent
+        w.u8(1 if m.transparent else 0)
         w.u32(n)
         w.raw(verts.tobytes())
         idx = tri.astype("<u2").ravel()
@@ -232,7 +234,7 @@ def write(path: Path, *, root: str, textures: dict[str, bytes], materials: list[
         w.raw(idx.tobytes())
         w.u32(m.material)
         w.u32(0)  # layer
-        w.f32(0.0, 0.0)  # lodIn, lodOut: 0/0 = always drawn
+        w.f32(0.0, m.lod_out_m)  # lodIn, lodOut: 0/0 = always drawn
         w.f32(*centre, radius)
         w.u8(1 if m.renderable else 0)
 

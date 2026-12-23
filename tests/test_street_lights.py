@@ -137,6 +137,20 @@ def test_columns_keep_clear_of_posts_trees_spawns_and_bridges_over_the_road():
     assert first.i in (20, 30)  # the lantern over the road counts, not the column alone
 
 
+def test_no_column_stands_on_the_road_as_built():
+    y = 4.0 + kerbs.CHANNEL_M + kerbs.POST_BEHIND_M
+
+    def paved(en):  # another stretch of road over the left footpath from 20 to 30 m, and over both from 60 to 100 m
+        e, n = en[:, 0], en[:, 1]
+        return ((e > 20.0) & (e < 30.0) & (n > y - 1.0)) | ((e > 60.0) & (e < 100.0) & (np.abs(n) > y - 1.0))
+
+    before, _ = sl.place(planned(), road())
+    lights, missed = sl.place(planned(), road(), on_road=paved)
+    assert missed == 1 and len(lights) == len(before) - 1  # the one due at 75 m has nowhere to go
+    assert lights[0].side == "L" and lights[0].i in (19, 31)
+    assert not paved(np.array([[p.e, p.n] for p in lights])).any()
+
+
 # -- meshes ------------------------------------------------------------------------------------------------------------
 
 def built(tags):
@@ -213,9 +227,12 @@ def test_the_track_stage_places_them_clear_of_trees_and_signs_and_writes_where(t
     model = RoadModel.from_arrays(S, r.xy, r.z, zero, zero, zero, HALF, HALF, zero, zero, False)
     out = tmp_path / track_stage.STAGE
     out.mkdir(exist_ok=True)
-    scene = track_stage._street_lights(work, c, sec, r.kerbs, [Scene(FRAME, [post])], {}, [model], out)
+    corner = FRAME.to_ac(np.array([170.0, 180.0, 170.0, 180.0]), np.array([4.0, 4.0, 9.0, 9.0]), np.full(4, 10.0))
+    side_road = Mesh("1ROAD_900", "road", corner.astype(np.float32), np.tile(np.float32([0, 1, 0]), (4, 1)),
+                     np.zeros((4, 2), np.float32), np.array([[0, 1, 2], [1, 3, 2]]))
+    scene = track_stage._street_lights(work, c, sec, r.kerbs, [Scene(FRAME, [post, side_road])], {}, [model], out)
     doc = json.loads((out / track_stage.STREET_LIGHTS).read_text())
-    assert [d["station_m"] for d in doc["drawn"]][2:] == [125.0, 175.0, 225.0, 275.0, 325.0, 375.0]
+    assert [d["station_m"] for d in doc["drawn"]][2:] == [125.0, 169.0, 225.0, 275.0, 325.0, 375.0]
     assert abs(doc["drawn"][0]["e"] - 25.0) >= sl.TREE_CLEAR_M and abs(doc["drawn"][1]["e"] - 75.0) >= sl.CLEAR_M
     assert set(scene.materials) >= {"street_light", "street_light_local"}
     assert (out / "street_light.png").exists()

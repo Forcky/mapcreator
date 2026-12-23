@@ -13,7 +13,7 @@ import shapely
 
 from mapcreator import config
 from mapcreator.core import crossing_roads as cr
-from mapcreator.core import crossings, mesh, section, validate
+from mapcreator.core import crossings, mesh, section, textures, validate
 from mapcreator.core.scene import LocalFrame
 from mapcreator.job import Job
 from mapcreator.pipeline import route_stage, section_stage
@@ -147,6 +147,20 @@ def test_a_road_under_the_route_s_bridge_is_planned_past_the_deck_either_side_fr
     assert p["decks"] == [] and p["skipped"] == []
 
 
+def test_a_hump_far_along_a_highway_under_the_route_s_bridge_is_taken_out_but_a_back_road_s_stays():
+    """The Southern Outlet 100 m past Summerleas Road's bridge: a 1.6 m hump about 40 m long, no crossing near it."""
+    c, sec = road(z=10.0, z_raw=np.where(np.abs(np.arange(1001) - 500) < 30, 4.0, 10.0))
+
+    def ground(x, y):
+        return 4.0 + 0.8 * (1 + np.cos(np.pi * np.clip((np.asarray(y, float) - 150.0) / 20.0, -1, 1)))
+
+    top = {}
+    for highway in ("trunk", "residential"):
+        (r,) = cr.plan([crossing("under", length=300.0, highway=highway, tags={"maxspeed": "80"})], c, sec, ground)["roads"]
+        top[highway] = max(r["rows"]["z"])
+    assert top["trunk"] < 4.6 and top["residential"] > 5.2
+
+
 def gap_under():
     return road(z=10.0, z_raw=np.where(np.abs(np.arange(1001) - 500) < 30, 4.0, 10.0))
 
@@ -183,8 +197,73 @@ def test_the_rows_a_road_is_carried_on_over_are_drawn_only_in_one_piece_with_the
     # Ground the plan didn't know of, across it 100 m north.
     b = cr.build(p, shapely.box(480.0, 100.0, 520.0, 110.0), FRAME, flat(4.0), skirt=True)
     (piece,) = b.pieces
-    y = np.asarray(p["roads"][0]["rows"]["xy"])[piece["rows"], 1]
-    assert y[0] < -270.0 and 80.0 < y[1] < 100.0
+    y = np.asarray(p["roads"][0]["rows"]["xy"])[:, 1]
+    assert -240.0 < y[piece["rows"][0]] < -200.0 and y[piece["rows"][1]] < 80.0
+    # Its last metres either way fade out over the ground, to where it would have ended.
+    ends = sorted(float(f["n"][-1].mean()) for f in b.fades)
+    assert ends[0] < -270.0 and 80.0 < ends[1] < 100.0
+
+
+def test_a_road_carried_on_out_of_view_fades_into_the_ground_at_its_far_ends():
+    """In game (Dec 2026) the square end of the Southern Outlet, asphalt against grass 250 m off, could be picked out
+    from Summerleas Road's bridge. The strip is the road's own surface, on ground cut for it: draped on the terrain, it
+    climbed the bank by up to 1.9 m."""
+    c, sec = gap_under()
+    dem = lambda e, n: 4.0 + 0.02 * np.asarray(n, float) + 0.15 * (np.asarray(e, float) - 500.0)  # noqa: E731
+    p = cr.plan([crossing("under", length=300.0)], c, sec, dem)
+    _, ground = route_ground(c, sec, dem)
+    open_ground = ground.difference(shapely.box(470.0, -50.0, 530.0, 50.0))
+    b = cr.build(p, open_ground, FRAME, dem, skirt=True)
+    assert len(b.fades) == 2 and b.stats["faded_ends"] == 2
+    fp = cr.footprint(None, b, len(c["s"]))
+    rb, _ = route_ground(c, sec, dem)
+    meshes = mesh.ribbon_meshes(rb, c["s"], FRAME) + b.meshes + mesh.terrain_meshes(rb, 420.0, dem, FRAME, extra=fp)
+    fades, materials = cr.fade_meshes(b, FRAME)
+    assert {m.material for m in fades} == set(materials) and all(m.kind == "alpha_blend" for m in materials.values())
+    ss = np.asarray(p["roads"][0]["rows"]["s"])
+    (piece,) = b.pieces
+    top = validate._Cover(np.concatenate([np.asarray(m.positions, float)[m.triangles] for m in meshes
+                                          if m.name.startswith("1")]))
+    for f, m in zip(b.fades, fades):
+        assert not m.name[0].isdigit()  # no physics
+        end = piece["rows"][1 if f["last"] else 0]
+        assert f["s"][0] == ss[end] and f["s"][-1] == ss[-1 if f["last"] else 0]  # from the road's end to the plan's
+        v = m.uvs[:, 1]
+        assert 0.0 <= v.min() < 0.05 and v.max() <= 1.0
+        # The centre line's dashes run on in step with the road's: a dash is the first DASH_M of each repeat.
+        dash = (f["s"] % textures.ROAD_TILE_M) < textures.DASH_M - 1e-6
+        t = np.abs(f["s"] - f["from_s"]) % textures.ROAD_TILE_M
+        edge = np.minimum(np.abs(f["s"] % textures.ROAD_TILE_M), np.abs(f["s"] % textures.ROAD_TILE_M - 3.0)) < 0.01
+        assert ((t < textures.DASH_M) == dash)[~edge].all()
+        # It lies just over the ground, everywhere.
+        over = m.positions[:, 1] - top.top(m.positions[:, [0, 2]].astype(float))
+        assert np.nanmin(over) > -1e-3 and np.nanmax(over) < cr.FADE_SINK_M + 1e-3
+        # Level across whatever the ground's own slope, until it has all but faded: then it eases into the land, so the
+        # cutting doesn't end in a notch.
+        seen = np.abs(f["s"] - f["s"][-1]) > cr.FADE_EASE_M
+        assert seen.any() and np.allclose(f["h"][seen, 0], f["h"][seen, -1], atol=0.01)
+        assert np.allclose(f["h"][-1], dem(f["e"][-1], f["n"][-1]), atol=1e-6)
+        assert np.nanmax(over[:f["e"].shape[1]]) < 1e-3  # and no step where it starts
+    assert holes(meshes, (500.0, 250.0), 60.0) == 0
+    # The mown verge tapers to nothing half way along each strip; the land's own grass takes over from it.
+    for sign in (1.0, -1.0):
+        far = {}
+        for m in b.meshes:
+            if m.name.startswith("1GRASS_X"):
+                q = np.asarray(m.positions)
+                far.setdefault(m.material, []).append(float((sign * -q[:, 2]).max()))
+        assert max(far["terrain"]) - max(far["grass"]) > 25.0
+
+
+def test_a_short_road_under_the_bridge_and_one_over_it_don_t_fade():
+    ss = np.arange(0.0, 81.0, 2.0)
+    assert cr._fade(ss, 0, len(ss), "road", "sealed", True, np.zeros(len(ss), bool)) is None
+    # Nor where a ramp's mouth is in the way.
+    ss = np.arange(0.0, 401.0, 2.0)
+    busy = np.zeros(len(ss), bool)
+    assert cr._fade(ss, 0, len(ss), "road", "sealed", True, busy) is not None
+    busy[-20] = True
+    assert cr._fade(ss, 0, len(ss), "road", "sealed", True, busy) is None
 
 
 def test_a_road_under_a_bridge_the_dem_shows_no_gap_under_is_left_out_as_predating_it():
@@ -411,7 +490,8 @@ def test_with_the_route_s_ground_open_under_its_deck_the_road_under_it_is_drawn_
     open_ground = ground.difference(shapely.box(470.0, -50.0, 530.0, 50.0))
     b = cr.build(p, open_ground, FRAME, dem, skirt=True)
     (piece,) = b.pieces
-    assert piece["length_m"] == pytest.approx(p["roads"][0]["length_m"], abs=0.5)
+    faded = sum(abs(float(f["s"][-1] - f["s"][0])) for f in b.fades)
+    assert piece["length_m"] + faded == pytest.approx(p["roads"][0]["length_m"], abs=0.5)
 
 
 def test_crossing_roads_running_side_by_side_keep_the_major_one_and_say_why_the_other_isn_t_drawn():
@@ -863,3 +943,32 @@ def test_the_route_stage_lists_the_other_roads_under_a_bridge_over_the_route():
     found = rail_and_paths.roads_crossed(np.array([[50.0, -30.0], [50.0, 30.0]]), net, route_ways={10})
     assert [(r["way_id"], r["route"]) for r in found] == [(10, True), (11, False)]
     assert found[1]["xy"] == pytest.approx([50.0, 6.0]) and np.abs(found[1]["dir"]) == pytest.approx([1.0, 0.0])
+
+
+def test_a_road_passing_close_beside_the_route_s_ground_narrows_its_verge_rather_than_breaking():
+    """In game (Dec 2026) the Southern Outlet's other carriageway was broken for 10 m beside Summerleas Road's bridge,
+    where the route's own ground came 1.2 m from its edge."""
+    c, sec = gap_under()
+    dem = flat(4.0)
+    p = cr.plan([crossing("under")], c, sec, dem)
+    (r,) = p["roads"]
+    xy = np.asarray(r["rows"]["xy"], float)
+    half, mid = r["width_m"] / 2, len(xy) // 2
+    edge = xy[mid, 0] + half
+
+    def built(room):
+        corner = shapely.box(edge + room, xy[mid, 1] - 3.0, edge + room + 5.0, xy[mid, 1] + 3.0)
+        return corner, cr.build(p, corner, FRAME, dem, skirt=True)
+
+    corner, b = built(1.2)
+    assert len(b.pieces) == 1 and not b.left_out  # drawn whole
+    (rb,) = b.ribbons
+    outline = shapely.Polygon(mesh._outline(rb)[0]).buffer(0)
+    assert outline.intersection(corner).area < 0.05
+    cols = [rb.left_cols.stop - 2, rb.right_cols.start + 1]
+    verge = [np.hypot(rb.e[:, v] - rb.e[:, q], rb.n[:, v] - rb.n[:, q])
+             for v, q in zip(cols, (rb.road_cols.start, rb.road_cols.stop - 1))]
+    low, high = sorted(verge, key=np.min)
+    assert np.min(low) == pytest.approx(0.7, abs=0.05) and np.allclose(high, mesh.VERGE_M)  # on that side alone
+    assert np.abs(np.diff(low)).max() <= cr.VERGE_TAPER * cr.ROW_M + 1e-6 and low[0] == pytest.approx(mesh.VERGE_M)
+    assert len(built(0.6)[1].pieces) == 2  # no room for even a narrow one: broken there, as before

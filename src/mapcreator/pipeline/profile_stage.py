@@ -8,11 +8,13 @@ from dataclasses import asdict
 import numpy as np
 
 from mapcreator.config import Settings
+from mapcreator.core import ai_line
 from mapcreator.core import centreline as cl
 from mapcreator.core import circuit as circuit_core
 from mapcreator.core import crossings as crossings_core
 from mapcreator.core import dem_age
 from mapcreator.core import gates as gates_core
+from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import profile as pf
 from mapcreator.core import reach
 from mapcreator.core import section as sec
@@ -44,6 +46,12 @@ def _tagged(run_idx: np.ndarray, runs: list[dict], test) -> np.ndarray:
     return np.array([test(r["tags"]) for r in runs], dtype=bool)[run_idx]
 
 
+def _fit_speeds(run_idx: np.ndarray, runs: list[dict]) -> np.ndarray:
+    """Per station: the speed (m/s) its road is surely fit for, from its class and posted limit (`profile.mend_speed`)."""
+    tags = [r["tags"] for r in runs]
+    return np.array([pf.mend_speed(t.get("highway"), kerbs_core.maxspeed_kmh(t)) for t in tags])[run_idx]
+
+
 def crossing_stations(line: cl.Centreline, route_xy: np.ndarray, found: list[dict]) -> np.ndarray:
     """Each crossing's station along the smoothed centreline: the nearest to its point among those within
     CROSSING_MATCH_M of its distance along the route, scaled to the centreline's length."""
@@ -65,7 +73,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     route = np.load(work.root / route_stage.STAGE / "route.npz")
     runs = work.read_json(route_stage.STAGE, "runs.json")
 
-    line = cl.smooth(route["xy"], closed=job.circuit)
+    line = cl.smooth(route["xy"], closed=job.circuit, ease=True)
     # A circuit's filters run on past the join, so the road meets itself there as it does anywhere (`core.circuit`).
     wrap = circuit_core.Wrap(line.s, job.circuit)
     run_idx = route["seg_run"][np.clip(line.source_index, 0, len(route["seg_run"]) - 1)]
@@ -106,21 +114,31 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     over_at = crossing_stations(line, route["xy"], over)
     under = pf.humps_under(wrap.s, wrap.out(z_raw) if coarse else strip.z, wrap.at(over_at))
     fill = wrap.out(_fill_mask(run_idx, runs)) | under
+    on_bridge = _tagged(run_idx, runs, crossings_core.is_bridge)
+    mended = np.zeros(len(wrap.s), dtype=bool)
+    if not coarse:  # the batter in front of a bridge's abutment isn't road either
+        ends = pf.abutments(wrap.s, strip.z, wrap.out(on_bridge), wrap.out(fine) & ~strip.coarse)
+        fill |= ends
     if coarse:
         prof = pf.smooth_profile(wrap.s, wrap.out(z_raw), fill, cutoff_m=cutoff)
     else:
-        prof = pf.mixed_profile(wrap.s, strip.z, fill, wrap.out(fine) & ~strip.coarse)
+        detail = wrap.out(fine) & ~strip.coarse
+        prof = pf.mixed_profile(wrap.s, strip.z, fill, detail)
+        # Ground no road could follow at its posted speed (half-built earthworks, ground older than the road), rebuilt.
+        # A coarse DEM's profile is smoothed and capped too hard to hold any.
+        speed = ai_line.speed_profile(wrap.s, wrap.out(line.curvature), prof.grade, wrap.out(_fit_speeds(run_idx, runs)))
+        prof, moved = pf.mend(wrap.s, prof, strip.z, speed, detail)
+        mended = np.abs(moved) > pf.MEND_MIN_M
     if coarse:
         first = prof
         capped = pf.cap_grade(wrap.s, first.z)
         prof = pf.smooth_profile(wrap.s, capped, np.zeros(len(wrap.s), bool), cutoff_m=pf.DEFAULT_CUTOFF_M)
         prof.filled = first.filled
-    under = wrap.back(under)
+    under, mended = wrap.back(under), wrap.back(mended)
     prof = pf.Profile(z_raw=z_raw, z=wrap.back(prof.z), grade=wrap.back(prof.grade),
                       vertical_curvature=wrap.back(prof.vertical_curvature), filled=wrap.back(prof.filled))
     if strip is not None:
         strip = pf.RoadStrip(*(wrap.back(a) for a in (strip.z, strip.off_road, strip.coarse, strip.strip_offset)))
-    on_bridge = _tagged(run_idx, runs, crossings_core.is_bridge)
     in_tunnel = _tagged(run_idx, runs, crossings_core.is_tunnel)
     fords = _fords(work, line, prof, on_bridge | in_tunnel)
     st = pf.stats(line.s, prof)
@@ -132,11 +150,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # Off-road stretches with no road strip are profiled as coarse, so camber and rails treat them so too.
         fine=fine & ~strip.coarse if strip is not None else fine,
         # Where the profile isn't the ground's: the route's own bridges and tunnels (by their tags), and the humps
-        # bridged under a road crossing over (`under`). The section stage gives them crown only, and the mesh stage
+        # bridged under a road crossing over (`under`), and ground no road could follow (`mended`). The section stage gives them crown only, and the mesh stage
         # puts rails along the bridges.
         bridge=on_bridge,
         tunnel=in_tunnel,
         under=under,
+        mended=mended,
     )
     summary = st.as_dict() | {
         "dem_tiles": tiles,
@@ -153,6 +172,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if strip is not None else 0.0,
         "off_road_coarse_m": round(float(strip.coarse.sum() * (line.s[1] - line.s[0])), 1) if strip is not None else 0.0,
         "humps_under_crossings_m": round(float(under.sum() * (line.s[1] - line.s[0])), 1),
+        "mended_m": round(float(mended.sum() * (line.s[1] - line.s[0])), 1),
     }
     if fords:
         summary["fords"] = {"dipped": sum(f.get("added_m", 0) > 0 for f in fords),

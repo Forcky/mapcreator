@@ -541,3 +541,14 @@ def test_a_gate_with_an_end_on_the_road_as_built_moves_along_to_where_both_ends_
     ends = {d.name: np.asarray(d.position) for d in logic_dummies(road, FRAME, gates=(start, finish))}
     assert not validate.gate_problems(built, ends["AC_AB_START_L"], ends["AC_AB_START_R"])
     assert validate.gate_problems(built, *(p for _, p in layout.gate_ends(road, FRAME, 50.0))) == ["left end on the road"]
+
+
+def test_a_gate_with_nowhere_clear_nearby_goes_further_along():
+    # Dec 2026: beside a wide junction no place within 40 m fitted, and the build failed on the gate.
+    def fits(d):
+        return d > 120.0
+
+    assert layout.clear_gate(50.0, [], 46.0, 500.0, fits=fits) == 120.5
+    # A mouth over every place that fits: in the mouth, then, since validation checks only what `fits` does.
+    assert layout.clear_gate(50.0, [(40.0, 300.0)], 46.0, 500.0, fits=fits) == 120.5
+    assert layout.clear_gate(50.0, [], 46.0, 500.0, fits=lambda d: False) == 50.0
