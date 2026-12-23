@@ -113,6 +113,33 @@ Add `providers/venues/w<id>.py`, named for the circuit's OpenStreetMap way, with
 
 A venue's facts may hold `footbridges`, one entry per bridge: `way` (OSM id), and any of `clearance_m`, `width_m`, `colour` (`galvanised`, `dark` or `pale`), `board` (false for none) and `stairs` (`end`, "start" or "end" of the way, and a line `lonlat` from the deck to the foot).
 
+## Flag marshal posts (`core/race/marshal_posts.py`)
+
+A small white hut at each flag marshal post, with its number on the side approaching cars see and two fire extinguishers. The huts are solid (`1WALL_MARSHAL_k`). There are no marshals or flags yet.
+
+Where they stand comes from the first of these that knows:
+
+1. **The venue's facts** (`marshal_posts`): real places are kept, moved only off the tarmac or by up to 1.5 m out of a barrier as drawn. A fact with `on_road` gives just the corner a post belongs to, so its place is an estimate.
+2. **OpenStreetMap's buildings** named "Marshal Point 5.2", "Flag Point" and the like.
+3. **A rule**, always an estimate: one inside each corner, then more until none is over 500 m from the next and each sees the next.
+
+| Rule | Value | From |
+| --- | --- | --- |
+| Spacing | 500 m at most, each in sight of the next | FIA Appendix H (2024), 2.4.2 |
+| Behind the first barrier | the hut stands past it | Motorsport Australia 8.25 (2025), 3.1 |
+| Sign | 400 x 300 mm, black on white, facing the approach | Motorsport Australia 8.25, 3.3 |
+| Number | 0.0 at the start line, 2.0 at turn 2, 2.5 half way to turn 3 | Motorsport Australia 8.25, 3.3 |
+| Which side, and 35 m before the corner's tightest place | inside | ours, fitted to Baskerville's huts on theLIST's 2024 aerial photo. Mount Panorama's posts in OpenStreetMap mostly stand outside |
+| The hut's height, openings and extinguishers | | guesses; its 2.4 m square plan is from the same photo |
+
+The two standards were read as summaries, so check their wording before quoting them.
+
+An estimated post also keeps off the pit lane, service roads and buildings OpenStreetMap has, whether or not they're built.
+
+Seen in game at both tracks (23 Dec 2026): the numbers read the right way round, no hut stands on the road or has anything through it, and Baskerville's post 5 stopped a car at 39 km/h. Whether a number can be read in headlights isn't known. Baskerville's seven huts stand where they were measured, but for three that move 0.7 to 1.5 m out of the tyre walls where those are built too. All are clear of the road, and each sees the next over the ground. Symmons Plains' seven are estimates: from 3 to 4 is 614 m and from 4 to 5 is 689 m, over the FIA's 500 m, and 3 doesn't see 4. They're left so because the club that races there numbers only seven points.
+
+`plan`'s records say where each post's place came from (`from`), whether it is `estimated`, how far it is to the next and whether it sees it.
+
 ## Ripple strips
 
 `core/race/ripple_strips.py`: the painted concrete kerbs along the edges of a corner.
