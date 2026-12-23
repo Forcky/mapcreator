@@ -49,7 +49,7 @@ CORNER_JOIN_M = 10.0  # two bends the same way with less than this between them 
 class Venue:
     """`01_route/venue.json`: the place, in the region's metres.
 
-    `ways`, `barriers`, `areas` (sand and gravel) and `buildings` are OSM's: {"id", "tags", "xy"}, a way with its `role`
+    `ways`, `barriers`, `areas` (sand and gravel) and `buildings` (with any `building:part`s) are OSM's: {"id", "tags", "xy"}, a way with its `role`
     ("circuit", "pit_lane", "link", "raceway" or "service"; a paved area mapped as one has `area=yes`) and `meets`,
     [{"node", "at_m"}], where it shares a node with the route.
     `facts` are the venue's own (`providers.venues`), by name; each is a dict (or a list of them) with its `source`,

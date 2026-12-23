@@ -65,16 +65,20 @@ BOX = (147.29, -42.81, 147.32, -42.79)
 def raceway_index(tmp_path_factory):
     """A raceway with a tyre wall, a gravel trap and a shed beside it, and the same wall 5 km away."""
     places = {1: (147.300, -42.800), 2: (147.302, -42.800), 3: (147.302, -42.799), 4: (147.301, -42.7985),
-              5: (147.3015, -42.7985), 6: (147.3015, -42.7983), 7: (147.360, -42.800), 8: (147.361, -42.800)}
+              5: (147.3015, -42.7985), 6: (147.3015, -42.7983), 7: (147.360, -42.800), 8: (147.361, -42.800),
+              9: (147.361, -42.799)}
     text = '<?xml version="1.0"?><osm version="0.6">' + "".join(
         f'<node id="{i}" lat="{y}" lon="{x}"/>' for i, (x, y) in places.items())
     text += way_xml(10, [1, 2, 3, 1], RACEWAY) + way_xml(11, [4, 5], {"barrier": "tyres", "operator": "x"})
-    text += way_xml(12, [4, 5, 6, 4], {"natural": "sand"}) + way_xml(13, [4, 5, 6, 4], {"building": "shed"})
+    text += way_xml(12, [4, 5, 6, 4], {"natural": "sand"})
+    text += way_xml(13, [4, 5, 6, 4], {"building": "shed", "name": "Flag Point 3", "addr:street": "x"})
+    text += way_xml(16, [4, 5, 6, 4], {"building:part": "yes", "building:levels": "2"})
+    text += way_xml(17, [7, 8, 9, 7], {"building": "yes", "name": "Far Away"})
     text += way_xml(14, [7, 8], {"barrier": "tyres"}) + way_xml(15, [4, 5], {"natural": "tree_row"}) + "</osm>"
     src = tmp_path_factory.mktemp("raceway") / "x.osm"
     src.write_text(text, encoding="utf-8")
     counts = index.build_index(src, src.with_suffix(".sqlite"), reader="xml")
-    assert (counts["raceways"], counts["venue_ways"], counts["buildings"], counts["skipped"]) == (1, 2, 1, 0)
+    assert (counts["raceways"], counts["venue_ways"], counts["buildings"], counts["skipped"]) == (1, 3, 2, 0)
     return src
 
 
@@ -83,7 +87,10 @@ def test_the_index_keeps_raceways_and_only_what_stands_beside_one(raceway_index)
     found, _ = index.tracks(path, BOX)
     assert [(e["id"], e["tags"]) for e in found["elements"] if e["type"] == "way"] == [(10, RACEWAY)]
     beside = index.venue(path, BOX)
-    assert [r["id"] for r in beside] == [11, 12, 13]
+    assert [r["id"] for r in beside] == [11, 12, 13, 16]
+    assert beside[2]["tags"] == {"building": "shed", "name": "Flag Point 3"}
+    assert "Far Away" not in str(index.buildings(path, (147.35, -42.81, 147.37, -42.79), 28355))
+    assert beside[3]["tags"] == {"building:part": "yes", "building:levels": "2"}
     assert beside[0]["tags"] == {"barrier": "tyres"} and beside[0]["lonlat"][0] == [147.301, -42.7985]
 
 
@@ -113,7 +120,9 @@ def test_an_index_from_before_raceways_still_serves_its_tracks(raceway_index, tm
 def test_overpass_gives_what_the_index_does(raceway_index):
     data = {"elements": [{"type": "node", "id": i, "lon": x, "lat": y} for i, x, y in
                          [(4, 147.301, -42.7985), (5, 147.3015, -42.7985), (6, 147.3015, -42.7983)]]
-            + [{"type": "way", "id": 13, "nodes": [4, 5, 6, 4], "tags": {"building": "shed"}},
+            + [{"type": "way", "id": 13, "nodes": [4, 5, 6, 4],
+                "tags": {"building": "shed", "name": "Flag Point 3", "addr:street": "x"}},
+               {"type": "way", "id": 16, "nodes": [4, 5, 6, 4], "tags": {"building:part": "yes", "building:levels": "2"}},
                {"type": "way", "id": 12, "nodes": [4, 5, 6, 4], "tags": {"natural": "sand"}},
                {"type": "way", "id": 11, "nodes": [4, 5], "tags": {"barrier": "tyres", "operator": "x"}}]}
     assert index.as_venue(data) == index.venue(raceway_index.with_suffix(".sqlite"), BOX)
