@@ -697,14 +697,14 @@ def seasons(names: list[str]) -> tuple[list[tuple[str, dict[str, str]]], dict[st
     """The autumn colour for a track with the models `names`: the config sections to put before [TREES] and the keys to
     add to it, or nothing on a track without a deciduous model. In the form CSP documents (Tracks: Trees, "Seasonal
     conditions"): the condition for every tree, then the models it leaves alone with 0. So every other model, whatever
-    it is, is listed."""
+    it is, is listed, each under a key of its own: CSP's page lists several in one, but CSP 0.2.11 takes only the first
+    of them, and the other gums turned yellow (seen in game, Dec 2026)."""
     if not set(names) & set(DECIDUOUS):
         return [], {}
     lut = "".join(f"|{x:g}={y:g}" for x, y in AUTUMN_LUT)
     keys = {"SEASON_AUTUMN_0": AUTUMN}
-    evergreen = [f"{n}.bin" for n in names if n not in DECIDUOUS]
-    if evergreen:
-        keys["SEASON_AUTUMN_1"] = ", ".join([*evergreen, "0"])
+    evergreen = [n for n in names if n not in DECIDUOUS]
+    keys |= {f"SEASON_AUTUMN_{i}": f"{n}.bin, 0" for i, n in enumerate(evergreen, 1)}
     return [("CONDITION_...", {"NAME": AUTUMN, "INPUT": "YEAR_PROGRESS", "LUT": f"({lut}|)"})], keys
 
 

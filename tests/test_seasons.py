@@ -30,7 +30,10 @@ def test_only_the_deciduous_models_take_the_colour():
     text = _config(names)
     trees = dict(validate.ini_sections(text))["TREES"]
     assert trees["SEASON_AUTUMN_0"] == treefx.AUTUMN
-    assert trees["SEASON_AUTUMN_1"] == "euc_tall.bin, myrtle.bin, wattle.bin, some_later_model.bin, 0"
+    # One evergreen a key: CSP 0.2.11 reads only the first model of a list.
+    assert [trees[f"SEASON_AUTUMN_{i}"] for i in range(1, 5)] == [
+        "euc_tall.bin, 0", "myrtle.bin, 0", "wattle.bin, 0", "some_later_model.bin, 0"]
+    assert "SEASON_AUTUMN_5" not in trees
     assert "SEASON_WINTER" not in text  # that's snow
     assert "INPUT=YEAR_PROGRESS" in text and "LUT=(|-1=0|0=0|0.2=0|0.3=0.75|0.66=0.75|0.75=0|1=0|)" in text
     assert text.index(f"NAME={treefx.AUTUMN}") < text.index("[TREES]")

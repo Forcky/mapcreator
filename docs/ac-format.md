@@ -279,7 +279,7 @@ Vanilla AC ignores this folder. `ext_config.ini` holds:
 `extension/trees/`:
 
 - **Autumn colour** (`treefx.seasons`), on a track with deciduous trees, in the form CSP documents (cup.acstuff.club/docs/csp/tracks/trees, "Seasonal conditions", read 23 Dec 2026):
-  - A `[CONDITION_...]` named `MC_AUTUMN` on `INPUT=YEAR_PROGRESS`, `SEASON_AUTUMN_0=MC_AUTUMN` in `[TREES]` for every tree, and `SEASON_AUTUMN_1=<every other model>.bin, ..., 0` to keep the evergreens green.
+  - A `[CONDITION_...]` named `MC_AUTUMN` on `INPUT=YEAR_PROGRESS`, `SEASON_AUTUMN_0=MC_AUTUMN` in `[TREES]` for every tree, and `SEASON_AUTUMN_1=<model>.bin, 0`, `SEASON_AUTUMN_2=...` and so on, a key for each other model, to keep the evergreens green. CSP's page lists several models in one key, but CSP 0.2.11 takes only the first (seen in game, Dec 2026).
   - So one track shows every season, by the date set in the game. It isn't a build option: that would need a build per season.
   - Tree FX takes the season by model file, so the deciduous trees have models of their own: `deciduous` and `deciduous_small`, the myrtle's and the wattle's shapes again. They only fold into each other.
   - The curve is southern: green to mid-March, turned by late April, green again by the end of September. The dates are estimates, one set for the whole country.
