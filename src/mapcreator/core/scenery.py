@@ -155,7 +155,7 @@ def edge_distance(xy: np.ndarray, centre_xy: np.ndarray, heading: np.ndarray, ha
 
 
 def trunk_colliders(xy: np.ndarray, ground: np.ndarray, radius: np.ndarray, edge_m: np.ndarray,
-                    station_m: np.ndarray, frame: LocalFrame) -> list[Mesh]:
+                    station_m: np.ndarray, frame: LocalFrame, mesh: str = TRUNK_MESH) -> list[Mesh]:
     """Invisible walls for the trunks a car can reach: within TRUNK_REACH_M of the road edge, MIN_TRUNK_M thick
     or more.
 
@@ -175,7 +175,7 @@ def trunk_colliders(xy: np.ndarray, ground: np.ndarray, radius: np.ndarray, edge
         starts = range(0, len(idx), per_mesh)
         for p, start in enumerate(starts):
             sel = idx[start:start + per_mesh]
-            name = f"{TRUNK_MESH}_{k:03d}" + (f"_{p}" if len(starts) > 1 else "")
+            name = f"{mesh}_{k:03d}" + (f"_{p}" if len(starts) > 1 else "")
             out.append(_prisms(name, xy[sel], ground[sel], radius[sel], frame))
     return out
 

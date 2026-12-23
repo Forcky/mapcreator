@@ -23,7 +23,7 @@ from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
-from mapcreator.core import race, tunnels
+from mapcreator.core import ferns, race, tunnels
 from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core import (ai_line, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5, package,
                              pit_boxes, shrubs, signals, stage_boards, start_line, street_lights, street_trees,
@@ -490,7 +490,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                         source_url=settings.source_url)
     _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), osm_note=osm_note,
                        side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note,
-                       fences=_fenced(work), street_lights=lamp_scene is not None,
+                       fences=_fenced(work), street_lights=lamp_scene is not None, fern_note=_fern_note(work),
                        shrub_note=_shrub_note(work))
     water_file = work.root / mesh_stage.STAGE / "water.json"
     water_type = json.loads(water_file.read_text(encoding="utf-8")).get("type") if water_file.exists() else None
@@ -760,8 +760,8 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (),
 
 def _stand_bushes(work: WorkDir, p: dict, scene: Scene) -> dict:
     """A Tree FX list with its bushes (`core.shrubs`) stood on the ground as built, and without those on ground too
-    steep for them (`shrubs.settle`) or whose spread reaches a paddock fence. Done here because the scenery stage,
-    which places them, runs beside the mesh stage, which builds the ground and the fences. Every tree stays as it is."""
+    steep for them (`shrubs.settle`) or whose spread reaches a paddock fence. Done here because the scenery stage, which places them, runs beside the mesh stage, which
+    builds the ground and the fences. Every tree stays as it is."""
     names = [str(n) for n in p["names"]]
     size = {k: treefx.shrub_model(n).box for k, n in enumerate(names) if n in treefx.SHRUBS}
     mine = np.flatnonzero(np.isin(p["model"], list(size)))
@@ -862,22 +862,26 @@ STREET_LIGHTS_LINE = ("The street lights' positions are estimated: they're space
                       "not where the real lights are.")
 
 
+def _fern_note(work: WorkDir) -> tuple:
+    """The lines ATTRIBUTION.txt says about the track's tree ferns (`core.ferns.NOTE`); none on a track without any."""
+    return ferns.NOTE if (work.root / scenery_stage.STAGE / scenery_stage.FERNS).exists() else ()
+
+
 def _shrub_note(work: WorkDir) -> tuple:
-    """The lines ATTRIBUTION.txt says about the track's heath, scrub and gorse bushes (`core.shrubs.NOTE`); none on a
-    track without any."""
+    """The same for its heath, scrub and gorse bushes (`core.shrubs.NOTE`)."""
     return shrubs.NOTE if (work.root / scenery_stage.STAGE / scenery_stage.SHRUBS).exists() else ()
 
 
 def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bool = False,
                        osm_note: str = "", side_roads: bool = False, rings: bool = False,
                        access_note: bool = False, fences: bool = False, street_lights: bool = False,
-                       shrub_note: tuple = ()) -> None:
+                       fern_note: tuple = (), shrub_note: tuple = ()) -> None:
     """`osm_note` says how the OpenStreetMap data was selected (`osm_roads.selection_note`, ODbL 4.6). `side_roads`:
     the track has side roads' stubs, whose centrelines centreline.geojson holds too; `rings`: and roundabouts' rings
     (`core.roundabouts`). `access_note`: its route uses a track or a forestry, permit or farm road, so it says the real
     roads may be closed (`route_stage.ACCESS_LINE`). `fences`: it has paddock fences (`core.fences`), so it says they're
     an estimate. `street_lights`: it has street lights, whose places are a rule's (`core.street_lights`), not data.
-    `shrub_note`: the lines that say its bushes are modelled."""
+    `fern_note` and `shrub_note`: the lines that say its tree ferns and its bushes are modelled."""
     held = ("." if not (side_roads or rings) else ", and those of the side roads' first metres." if not rings
             else ", and those of the roundabouts' rings and the side roads' first metres.")
     lines = [
@@ -900,6 +904,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         *(["", "The farm fences are an estimate: they follow the property boundaries beside farmland, and no survey says",
            "where the real ones stand."] if fences else []),
         *(["", STREET_LIGHTS_LINE] if street_lights else []),
+        *(["", *fern_note] if fern_note else []),
         *(["", *shrub_note] if shrub_note else []),
         "",
         "Textures, 3D tree models and building materials are procedurally generated by mapcreator.",
