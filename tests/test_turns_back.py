@@ -248,6 +248,14 @@ def test_a_u_turn_through_a_median_gap_is_found_where_turn_back_sees_nothing():
     assert route_stage.u_turn(xy, names=["Main Road", "Main Road", "Cross Street", "Main Road"]) == 2
 
 
+def test_a_u_turn_across_a_wider_median_is_found_by_the_roads_names():
+    # Dec 2026: 12.4 m between the corners in Bunbury, 14.6 m in Darwin. By shape alone it could be a hairpin.
+    xy = np.array([[-80.0, 0.0], [0.0, 0.0], [0.0, 14.0], [-80.0, 14.0]])
+    assert route_stage.u_turn(xy) is None
+    assert route_stage.u_turn(xy, names=["Main Road", "Cross Street", "Main Road"]) == 1
+    assert route_stage.u_turn(xy, names=["Main Road", "Cross Street", "Back Road"]) is None
+
+
 def test_a_hairpin_on_one_road_is_left_to_validation():
     # A 3 m hairpin, as some of Tasmania's mountain roads and court ends are drawn: a U-turn by its shape, but on one
     # road, so validation judges it, and a build can still have it on request.

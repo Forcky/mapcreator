@@ -92,6 +92,9 @@ SPAWN_NUDGE_ACROSS_M = 0.07
 # stays this far ahead of the grid's front spot, so the front car starts behind the line.
 GATE_CLEAR_M = 0.5
 GATE_SHIFT_MAX_M = 40.0
+# With nowhere clear that near, as beside a wide junction or another carriageway, a gate that must fit moves this far:
+# a stage timed from a little further along beats a build that fails.
+GATE_SHIFT_FAR_M = 150.0
 GATE_AHEAD_OF_GRID_M = 4.0
 # A gate with an end on the road as built (`gate_distances`' `fits`: a driveway's crossover, a car park's mouth, any
 # drivable surface past the kerb the mouths don't cover) moves too, to the nearest place, looked for this often along
@@ -244,8 +247,21 @@ def clear_gate(d: float, avoid: list[tuple[float, float]], lo: float, hi: float,
                max_shift_m: float = GATE_SHIFT_MAX_M, fits: Callable[[float], bool] | None = None) -> float:
     """Where a timing gate due at `d` goes: `d` itself, or, where that falls in one of the `avoid` stretches (side
     roads' mouths, as metres from the layout's start) or `fits` says a gate there wouldn't stand clear, the nearest
-    place within `max_shift_m` that's clear of all of them, fits, and lies between `lo` and `hi`. With nowhere clear,
-    it stays at `d`."""
+    place within `max_shift_m` that's clear of all of them, fits, and lies between `lo` and `hi`. With `fits` and
+    nowhere clear that near, the nearest within GATE_SHIFT_FAR_M, then the nearest that at least fits, in a mouth or not: `fits` is
+    what validation checks. With nowhere at all, it stays at `d`."""
+    if fits is not None:
+        for stretches, shift in ((avoid, max_shift_m), (avoid, GATE_SHIFT_FAR_M), ([], GATE_SHIFT_FAR_M)):
+            x = _nearest_clear(d, stretches, lo, hi, shift, fits)
+            if x is not None:
+                return x
+        return d
+    x = _nearest_clear(d, avoid, lo, hi, max_shift_m, None)
+    return d if x is None else x
+
+
+def _nearest_clear(d: float, avoid: list[tuple[float, float]], lo: float, hi: float, max_shift_m: float,
+                   fits: Callable[[float], bool] | None) -> float | None:
     def blocked(x: float) -> bool:
         return any(a <= x <= b for a, b in avoid) or (fits is not None and not fits(x))
 
@@ -260,7 +276,7 @@ def clear_gate(d: float, avoid: list[tuple[float, float]], lo: float, hi: float,
     for x in sorted(options, key=lambda x: (abs(x - d), x)):
         if abs(x - d) <= max_shift_m and lo <= x <= hi and not blocked(x):
             return float(x)
-    return d
+    return None
 
 
 def gate_distances(road: RoadModel, avoid: list[tuple[float, float]] = (),
