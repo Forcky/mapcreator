@@ -11,6 +11,7 @@ import zipfile
 from collections import Counter
 
 import numpy as np
+import shapely
 
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
@@ -232,7 +233,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     ext = track_dir / "extension"
     ext.mkdir()
-    tree_list = _write_tree_fx(work, ext, without=[(d["x"], d["z"]) for d in dropped if d["what"] == "tree"])
+    tree_list = _write_tree_fx(work, ext, without=[(d["x"], d["z"]) for d in dropped if d["what"] == "tree"],
+                               frame=scene.frame)
 
     width = sec["half_left"] + sec["half_right"]
     unsealed = _unsealed(sec)
@@ -677,9 +679,10 @@ def _write_grass_atlas(work: WorkDir, ext, look: grass.Look = grass.TASMANIA) ->
     return round(out.stat().st_size / 1e6, 2)
 
 
-def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = ()) -> tuple[str, int] | None:
+def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (), frame=None) -> tuple[str, int] | None:
     """Copy the 3D tree models into extension/trees and write their list. Returns (list path, trees). `without`: AC x/z
-    of trunks whose colliders were dropped off the road (`_drop_colliders_on_road`): their trees go too."""
+    of trunks whose colliders were dropped off the road (`_drop_colliders_on_road`): their trees go too. With the
+    track's `frame`, so do the bushes that touch a paddock fence (`_on_fences`)."""
     fx = work.root / scenery_stage.STAGE / "treefx"
     placement = fx / "placement.npz"
     if not placement.exists():
@@ -692,6 +695,10 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = ()) 
         keep = gap > DROPPED_TREE_M
         for key in ("pos", "model", "angle", "size", "width"):
             p[key] = p[key][keep]
+    if frame is not None and (touching := _on_fences(work, p, frame)).any():
+        log.info("bushes: %d left out, against a paddock fence", int(touching.sum()))
+        for key in ("pos", "model", "angle", "size", "width"):
+            p[key] = p[key][~touching]
     if not len(p["model"]):
         return None
     names = [str(n) for n in p["names"]]
@@ -701,6 +708,25 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = ()) 
         shutil.copyfile(fx / f"{name}.bin", out / f"{name}.bin")
     _write_text(out / "trees.txt", treefx.trees_txt(names, p["model"], p["pos"], p["angle"], p["size"], p["width"]))
     return "trees/trees.txt", int(len(p["model"]))
+
+
+def _on_fences(work: WorkDir, p: dict, frame) -> np.ndarray:
+    """Which plants of a Tree FX list are bushes (`core.shrubs`) whose spread reaches a paddock fence as built. Done here
+    because the scenery stage, which places them, runs beside the mesh stage, which builds the fences."""
+    out = np.zeros(len(p["model"]), bool)
+    path = work.root / mesh_stage.STAGE / mesh_stage.FENCES
+    fences = json.loads(path.read_text(encoding="utf-8"))["fences"] if path.exists() else []
+    if not fences:
+        return out
+    lines = shapely.MultiLineString([f["line"] for f in fences])
+    for k, name in enumerate(p["names"]):
+        if str(name) not in treefx.SHRUBS:
+            continue
+        mine = np.flatnonzero(p["model"] == k)
+        e, n, _ = frame.from_ac(p["pos"][mine])
+        spread = p["size"][mine] * p["width"][mine] * treefx.shrub_model(str(name)).box[1]
+        out[mine] = shapely.distance(shapely.points(e, n), lines) <= spread
+    return out
 
 
 DROPPED_TREE_M = 0.5  # a tree this near a trunk collider dropped off the road is that trunk's tree

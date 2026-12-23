@@ -2,6 +2,7 @@
 
 import io
 import json
+import threading
 import zipfile
 from types import SimpleNamespace
 
@@ -13,6 +14,7 @@ from mapcreator.core import grass, shrubs, species, sprites, treefx
 from mapcreator.core import scenery
 from mapcreator.core.scene import LocalFrame
 from mapcreator.pipeline import mesh_stage, scenery_stage, track_stage
+from mapcreator.pipeline.runner import run_stages
 from mapcreator.pipeline.workdir import WorkDir
 
 S = np.arange(0.0, 2001.0, 2.0)
@@ -106,8 +108,7 @@ def test_heath_leaves_pass_tree_fxs_leaf_test():
     assert ((px[..., 1] - px[..., 0])[solid] >= sprites.MIN_LEAF_GREEN - 2).mean() > 0.9
 
 
-def _stage(tmp_path, codes=(("SCH", ""), ("FWU", "GO")), vmap=True, ground_map=None, kerbed=None, sight=None, fords=(),
-           fences=()):
+def _stage(tmp_path, codes=(("SCH", ""), ("FWU", "GO")), vmap=True, ground_map=None, kerbed=None, sight=None, fords=()):
     n = len(S)
     c = {"s": S, "xy": ROAD, "z": np.zeros(n), "heading": np.zeros(n)}
     sec = {"half_left": np.full(n, 3.0), "half_right": np.full(n, 3.0)}
@@ -122,7 +123,7 @@ def _stage(tmp_path, codes=(("SCH", ""), ("FWU", "GO")), vmap=True, ground_map=N
     before = dict(np.load(out / "treefx" / "placement.npz"))
     job = SimpleNamespace(track_id="t", layouts=SimpleNamespace(value="both"))
     summary = scenery_stage._shrubs(region, None, vmap, job, c, sec, trees.xy, FLAT, SimpleNamespace(sample=FLAT),
-                                    frame, out, kerbed, sight, [VERGE], fords=fords, fences=fences)
+                                    frame, out, kerbed, sight, [VERGE], fords=fords)
     return before, dict(np.load(out / "treefx" / "placement.npz")), summary
 
 
@@ -177,26 +178,34 @@ def test_none_stands_in_a_fords_water(tmp_path):
     assert by_the_ford(dry) > 0 and by_the_ford(wet) == 0
 
 
-def test_none_touches_a_paddock_fence_as_built(tmp_path):
-    heath = (("SCH", ""),)
-    work = WorkDir(tmp_path / "work")
-    assert scenery_stage._fence_lines(work) == []  # a build from before the fences
-    line = [[400.0, 12.0], [420.0, 12.0], [800.0, 14.0]]
-    work.write_json(mesh_stage.STAGE, mesh_stage.FENCES, {"fences": [{"line": line}]})
-    without, fenced = (_stage(tmp_path / str(i), codes=heath, fences=f)[1] for i, f in enumerate(
-        ([], scenery_stage._fence_lines(work))))
-    half_w = treefx.shrub_model(treefx.HEATH_SHRUB).box[1]
+def test_none_touches_a_paddock_fence_though_the_fences_are_built_last(tmp_path):
+    """The mesh stage builds them beside the scenery stage, and can finish after it."""
+    work, line, listed = WorkDir(tmp_path), [[400.0, 12.0], [420.0, 12.0], [800.0, 14.0]], {}
+    scenery_done = threading.Event()
 
-    def room(after):
-        """How far each bush's edge is from the fence."""
-        pos = after["pos"][2:]
-        gap = shapely.distance(shapely.points(pos[:, 0], -pos[:, 2]), shapely.LineString(line))
-        return gap - after["size"][2:] * after["width"][2:] * half_w
+    def mesh(*_):
+        assert scenery_done.wait(60)
+        work.write_json(mesh_stage.STAGE, mesh_stage.FENCES, {"fences": [{"line": line}]})
+        return {}
 
-    assert room(without).min() < 0 < room(fenced).min() + 1e-3
-    # The rest stand where they did, on both sides of it.
-    stay = without["pos"][2:][room(without) > 1e-3]
-    assert len(stay) > 100 and {*map(tuple, stay)} <= {*map(tuple, fenced["pos"][2:])}
+    def bushes(*_):
+        listed["placed"] = _stage(tmp_path, codes=(("SCH", ""),))[1]
+        scenery_done.set()
+        return {}
+
+    def track(*_):
+        ext = tmp_path / "ext"
+        ext.mkdir()
+        listed["written"] = track_stage._write_tree_fx(work, ext, frame=LocalFrame(0.0, 0.0, 0.0))[1]
+        return {}
+
+    run_stages({"mesh": mesh, "scenery": bushes, "track": track}, ["mesh", "scenery", "track"], None, None, work)
+    p = listed["placed"]
+    gap = shapely.distance(shapely.points(p["pos"][:, 0], -p["pos"][:, 2]), shapely.LineString(line))
+    spread = p["size"] * p["width"] * treefx.shrub_model(treefx.HEATH_SHRUB).box[1]
+    touching = (np.arange(len(gap)) >= 2) & (gap <= spread)  # the first two are trees
+    assert touching.sum() > 10 and listed["written"] == len(gap) - touching.sum()
+    assert np.array_equal(track_stage._on_fences(work, p, LocalFrame(0.0, 0.0, 0.0)), touching)
 
 
 def test_the_mainland_reads_its_ground_classes_and_a_failure_costs_nothing(tmp_path):
