@@ -254,7 +254,8 @@ class _Clear:
         bushes, tall = (list(shapely.buffer(shapely.points(b[:, :2]), b[:, 2])) for b in (near.bushes, tall))
         self.tall = shapely.STRtree(tall) if tall else None
         self.shapes = [(shapely.STRtree(g), gap) for g, gap in (
-            (near.standing, STANDING_CLEAR_M), (near.drivable, SURFACE_CLEAR_M), (near.water, WATER_CLEAR_M), (bushes, BUSH_CLEAR_M),
+            (near.standing, STANDING_CLEAR_M), (near.drivable, SURFACE_CLEAR_M), (near.water, WATER_CLEAR_M),
+            (bushes, BUSH_CLEAR_M),
             ([g for g in near.sight if g is not None], SIGHT_CLEAR_M)) if len(g)]
 
     def edge(self, xy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -280,7 +281,8 @@ class _Clear:
 def _views(roads, at: float, xy: np.ndarray, near: Surroundings, trunks: cKDTree | None, height=None,
            tall: shapely.STRtree | None = None) -> int:
     """From how many of a driver's places before it (`VIEW_BACK_M`, each layout) a group at `xy`, `at` along the first
-    layout, is seen past the trees and bushes (`tall`) and over the ground in front of it. With two layouts, the better of the two counts."""
+    layout, is seen past the trees and bushes (`tall`) and over the ground in front of it. With two
+    layouts, the better of the two counts."""
     best = 0
     own = float(height(*xy)) + CHEST_M if height is not None else 0.0
     for road, _, _ in roads:
