@@ -20,7 +20,7 @@ Checked so far: Baskerville Raceway (1,979 m) and Symmons Plains Raceway (2,383 
 
 ### Adding an item
 
-Add `core/race/<name>.py`, with its name in `race.ORDER`, and any of `patches`, `plan`, `build` and `layout`; the pipeline finds it. The package's notes say what each is given and returns. Records go to `04_mesh/race.json`. `patches` isn't called yet.
+Add `core/race/<name>.py`, with its name in `race.ORDER`, and any of `patches`, `plan`, `build` and `layout`; the pipeline finds it. The package's notes say what each is given and returns. Records go to `04_mesh/race.json`. `patches` isn't called yet. `layout` can also give data files (`Built.data`), written to that layout's `data/` folder.
 
 ### Adding a venue's facts
 
