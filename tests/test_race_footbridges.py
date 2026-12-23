@@ -18,7 +18,7 @@ def context(ground=lambda e, n: 0.0 * e, tarmac=None, barriers=()):
     road = shapely.box(0, -HALF, 200, HALF)
     return race.Context(s, np.column_stack([s, z]), z, z, z, z + HALF, z + HALF, z, z, LocalFrame(0, 0, 0), ground,
                         0.0, road if tarmac is None else road.union(tarmac),
-                        records={"barriers": [{"xy": b} for b in barriers]})
+                        records={"barriers": [{"line": b} for b in barriers]})
 
 
 def crossing(deck, at_m, **more):
@@ -191,3 +191,15 @@ def test_flights_are_even():
     assert footbridges._flights(18) == [18]
     assert footbridges._flights(19) == [10, 9]
     assert footbridges._flights(37) == [13, 12, 12]
+
+
+def test_known_stairs_stay_beside_a_pit_lane():
+    ctx = context(tarmac=shapely.box(0, 6, 200, 10.3))  # stairs that turn beside it come within a metre of it
+    leg = [[100.0, 12.8], [90.0, 12.2]]
+    way = crossing([[100.0, -12.0], [100.0, 12.8]], 12.0)
+    known = [{"way": 7, "stairs": [{"end": "end", "xy": leg}]}]
+    rec, = footbridges.plan(venue(way, footbridges=known), ctx)
+    assert rec["stairs"][1]["direction"] == "facts" and rec["stairs"][1]["to"][0] < 95.0
+    way["structure"]["approaches"] = [[], leg]  # a path only suggests where they are
+    rec, = footbridges.plan(venue(way), ctx)
+    assert rec["stairs"][1]["direction"] == "rule"

@@ -10,7 +10,7 @@ no `maxheight`, and both of the first two tracks looked at came out a metre *und
 - `venue.facts["footbridges"]`, optional: what OSM lacks, one dict per bridge by its OSM `way`: `clearance_m`,
   `width_m`, `colour` (a key of COLOURS), `board` (False for none) and `stairs`, [{"end": "start" or "end" of the way,
   "xy": its line from the deck to its foot}].
-- `ctx.records["barriers"]`: the barrier lines (`xy`), which a deck's ends must stand behind.
+- `ctx.records["barriers"]`: the barrier lines (`line`), which a deck's ends must stand behind.
 
 **The deck.** OSM often maps the stairs as part of the bridge way, turned from the deck: the way is split where it
 bends by more than BEND_DEG, the leg over the track is the deck, and the legs beyond are its stairs. The deck is level,
@@ -57,6 +57,7 @@ CHORD_M = 0.12  # its top and bottom members, square
 BRACE_M = 0.07  # its uprights and diagonals
 MAX_SPAN_M = paths.FOOTBRIDGE.max_span_m
 TARMAC_CLEAR_M = 1.5  # posts and stairs stand at least this far off any tarmac
+KNOWN_CLEAR_M = 0.5  # but stairs whose place is mapped or measured only this far: that's where they are
 BARRIER_CLEAR_M = 1.0  # and this far behind a barrier (Appendix O: structures 1 m behind the first line)
 EXTEND_MAX_M = 6.0
 EXTEND_STEP_M = 0.25
@@ -135,8 +136,8 @@ def _highest(ctx: Context, area: shapely.Geometry) -> float:
 
 
 def _barriers(ctx: Context) -> shapely.Geometry:
-    lines = [shapely.LineString(np.asarray(r["xy"], float)) for r in ctx.records.get("barriers", [])
-             if len(r.get("xy") or []) >= 2]
+    lines = [shapely.LineString(np.asarray(r["line"], float)[:, :2]) for r in ctx.records.get("barriers", [])
+             if len(r.get("line") or []) >= 2]
     return shapely.union_all(lines) if lines else shapely.LineString()
 
 
@@ -173,7 +174,7 @@ def _run(climb: float) -> tuple[int, int, float]:
 
 
 def _stairs(ctx: Context, top: float, corner: np.ndarray, out: np.ndarray, wanted: list[tuple[np.ndarray, str]],
-            width: float, keep_off: shapely.Geometry) -> dict | None:
+            width: float, tarmac: shapely.Geometry, barriers: shapely.Geometry) -> dict | None:
     """The stairs down from the landing centred on `corner`, along the first of `wanted` that comes down clear;
     None if none does."""
     square = [(d, "rule") for d in (out, _left(out), -_left(out))]
@@ -191,7 +192,9 @@ def _stairs(ctx: Context, top: float, corner: np.ndarray, out: np.ndarray, wante
             return {"from": start.tolist(), "to": start.tolist(), "climb_m": 0.0, "risers": 0, "direction": source}
         risers, landings, length = _run(climb)
         foot = start + d * length
-        if _strip(start, foot + d * 0.5, width).intersects(keep_off):
+        strip = _strip(start, foot + d * 0.5, width)
+        off = KNOWN_CLEAR_M if source in ("facts", "osm") else TARMAC_CLEAR_M
+        if strip.distance(tarmac) < off or strip.intersects(barriers):
             continue
         return {"from": start.tolist(), "to": foot.tolist(), "climb_m": climb, "risers": risers,
                 "direction": source}
@@ -249,8 +252,6 @@ def _plan_one(venue: Venue, ctx: Context, cr: dict) -> dict:
     clearance, source = _clearance(cr, facts)
     top = road + clearance + MARGIN_M + DEPTH_M
 
-    # Stairs keep off the tarmac, and never go through a barrier.
-    keep_off = shapely.union_all([ctx.tarmac.buffer(TARMAC_CLEAR_M), barriers])
     approaches = st.get("approaches") or [[], []]
     stairs = []
     for i, (name, leg) in enumerate((("start", before), ("end", after))):
@@ -262,7 +263,7 @@ def _plan_one(venue: Venue, ctx: Context, cr: dict) -> dict:
                   if ln is not None and len(ln) >= 2]
         # A path may double back under the deck: stairs can't.
         wanted = [(d, src) for d, src in wanted if float(d @ outward) > -0.5]
-        got = _stairs(ctx, top, ends[i][0], outward, wanted, width, keep_off)
+        got = _stairs(ctx, top, ends[i][0], outward, wanted, width, ctx.tarmac, barriers)
         if got is None:
             return rec | {"reason": f"there's no clear ground for the stairs at the {name} of its deck"}
         stairs.append(got)
