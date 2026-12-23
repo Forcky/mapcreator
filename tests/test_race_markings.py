@@ -94,7 +94,7 @@ def test_boxes_stand_behind_the_line_the_way_the_track_is_raced():
         built = markings.layout(ctx, lay)
         lo, hi, south, north = spans(mesh(built, "RACEPAINT_GRID"))
         near, far = (-hi, -lo) if raced == 1 else (lo, hi)
-        assert near == pytest.approx(0.7, abs=0.01) and far == pytest.approx(0.7 + 12 * 16 + 0.4, abs=0.02)
+        assert near == pytest.approx(0.7, abs=0.01) and far == pytest.approx(0.7 + 12 * 15.93 + 0.4, abs=0.02)
         assert (south, north) == (pytest.approx(-3.9, abs=0.01), pytest.approx(3.9, abs=0.01))
         lo, hi, south, north = spans(mesh(built, "RACEPAINT_LINE"))
         assert hi - lo == pytest.approx(0.3, abs=0.01) and north == pytest.approx(5.9, abs=0.01)

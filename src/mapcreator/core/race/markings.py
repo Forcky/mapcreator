@@ -31,9 +31,10 @@ import shapely
 from PIL import Image, ImageDraw
 
 from mapcreator.core import lettering, start_line
+from mapcreator.core.layout import RaceGrid
 from mapcreator.core.race import Built, Context, Venue
 from mapcreator.core.scene import Material, Mesh
-from mapcreator.core.textures import EDGE_INSET_M
+from mapcreator.core.textures import EDGE_INSET_M, RACE_LINE_W_M
 
 log = logging.getLogger(__name__)
 
@@ -46,12 +47,10 @@ BOX_W_M = 2.7
 BOX_RETURN_M = 0.4
 BOX_TICK_M = 0.25
 BOX_LINE_M = 0.15
-CAR_GRID = {"rows": 13, "row_pitch_m": 16.0, "column_gap_m": 5.1, "front_behind_line_m": 0.7}
 BIKE_W_M = 1.0
 BIKE_RETURN_M = 0.5
 BIKE_LINE_M = 0.15
 DASH_M, GAP_M = 2.0, 1.0
-EDGE_LINE_W_M = 0.15
 CLEAR_M = 0.1  # paint keeps this far inside the road's edge
 
 # A corner has brake boards by rule when it's tighter than this, with at least this much road since the last one.
@@ -113,10 +112,10 @@ def _said(fact: dict | None) -> dict:
 
 
 def _car_boxes(fact: dict | None) -> list[dict]:
-    g = CAR_GRID | (fact or {})
-    return [{"kind": "car_box", "row": row + 1, "behind_line_m": g["front_behind_line_m"] + row * g["row_pitch_m"],
-             "offset_m": side * g["column_gap_m"] / 2} | _said(fact)
-            for row in range(int(g["rows"])) for side in (1, -1)]
+    g = RaceGrid.from_fact(fact)
+    return [{"kind": "car_box", "row": row + 1, "behind_line_m": g.front_m + row * g.row_m,
+             "offset_m": side * g.column_m / 2} | _said(fact)
+            for row in range(g.rows) for side in (1, -1)]
 
 
 def _bike_brackets(fact: dict | None) -> list[dict]:
@@ -250,7 +249,7 @@ def _edge_line(ctx: Context, d: float, side: str) -> tuple[float, float]:
     """The two sides of the road's edge line at `d`, left first."""
     p = ctx.at(d)
     middle = p["half_left"] - EDGE_INSET_M if side == "L" else -p["half_right"] + EDGE_INSET_M
-    return middle + EDGE_LINE_W_M / 2, middle - EDGE_LINE_W_M / 2
+    return middle + RACE_LINE_W_M / 2, middle - RACE_LINE_W_M / 2
 
 
 def _box(paint: _Paint, ctx: Context, front: float, middle: float, raced: int, width: float, back: float, line: float,
