@@ -350,6 +350,13 @@ def split_bypass(place: race.Venue, ctx: race.Context, meshes: list) -> list:
     return out
 
 
+def ground_materials(meshes: Sequence) -> set[str]:
+    """The materials of a race track's ripple strips and of the ground cut in for it, on any other road none: what no
+    grass may grow up through."""
+    named = ("1KERB", "PATCH_", *(f"1{k}" for k in package.RACE_SURFACES))
+    return {m.material for m in meshes if m.renderable and m.name.startswith(named)}
+
+
 def built_over(work: WorkDir, stage: str) -> shapely.Geometry | None:
     """Where the race track's items stand and what they cut into the ground, as the mesh stage left it (region metres);
     None on any other road."""

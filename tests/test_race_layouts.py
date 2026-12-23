@@ -235,6 +235,30 @@ def test_the_link_s_road_has_no_steps_along_it():
     assert np.abs(grade).max() < 0.03 and np.abs(np.diff(grade)).max() < 0.005
 
 
+def test_a_link_meets_the_loop_at_its_own_slope_whatever_the_verge_does():
+    """In the game a car went light where the bus stop rejoined: it climbed out of the verge onto the loop's edge."""
+    ctx = context()
+    line = shapely.LineString(ctx.xy)
+
+    def dipped(e, n):  # the plane, falling away beside the loop's tarmac to 0.25 m below it and back
+        off = shapely.distance(line, shapely.points(np.ravel(e), np.ravel(n))).reshape(np.shape(e)) - 5.0
+        return ground(e, n) - 0.25 * np.exp(-(((off - 4.0) / 2.0) ** 2)) * (off > 0)
+
+    ctx.ground = dipped
+    v = venue(way(7, BUMP))
+    (patch,) = layouts.patches(v, ctx)
+    at = layouts.line(layouts.walks(v, ctx)[1], ctx)
+    on = np.flatnonzero(at.link)
+    xy, heading = at.xy[on], np.unwrap(np.arctan2(*np.gradient(at.xy[on], axis=0).T[::-1]))
+    for wheel in (-0.8, 0.0, 0.8):
+        p = xy + wheel * np.column_stack([-np.sin(heading), np.cos(heading)])
+        p = shapely.get_coordinates(shapely.LineString(p).interpolate(np.arange(0.0, len(p) - 2, 0.25)))
+        # What's driven: the loop on its tarmac, and the link beside it.
+        z = np.where(shapely.contains_xy(ctx.tarmac, *p.T), ground(*p.T), patch.height(*p.T))
+        grade = (z[4:] - z[:-4]) / 1.0
+        assert np.abs(grade[4:] - grade[:-4]).max() < 0.012  # over a metre; 0.03 and more was the jolt
+
+
 def test_the_pipeline_drives_each_layout_and_closes_the_link_to_the_others():
     from mapcreator.core import package
     from mapcreator.pipeline import race_track
