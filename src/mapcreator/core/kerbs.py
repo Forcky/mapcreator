@@ -1060,9 +1060,10 @@ def columns(lip: np.ndarray, out: np.ndarray, k: np.ndarray, x: np.ndarray, pave
 
     back = at(back_off, RAMP_RISE_M)
     pe_off = np.clip(CHANNEL_M + paved, back_off, length)
-    # Over a pram ramp the footpath's start moves out to the ramp's back: a footpath left only millimetres wide there
-    # would be dropped as a sliver (`_area_ok`), leaving a gap to the grass behind it, so it starts at the back.
-    pe_off = np.where((p > 0) & (pe_off - back_off < 0.02), back_off, pe_off)
+    # A footpath only millimetres wide would be dropped as a sliver (`_area_ok`), leaving a gap between the ramp's back
+    # and the grass behind it, so there's none there: the grass starts at the back. Over a pram ramp, whose back moves
+    # out, and where a footpath narrows to nothing (Dec 2026: a 7 mm gap failed a build in Melbourne).
+    pe_off = np.where(pe_off - back_off < 0.02, back_off, pe_off)
     frac = (pe_off - back_off) / np.maximum(length - back_off, 1e-9)
     pe = np.column_stack([lip[:, 0] + ux * pe_off, lip[:, 1] + uy * pe_off,
                           back[:, 2] + (out[:, 2] - back[:, 2]) * frac])

@@ -247,6 +247,8 @@ def plan(lines: list[Line], centre_xy: np.ndarray, road_half_m: float, *,
                     s.template, s.design = templates[v], designs[v]
                 s.along += direction if float(s.along @ direction) >= 0 else -direction
                 ends.append(i)
+            if ends[0] == ends[1]:
+                continue  # two nodes merged into one support: no wire, and a wire of no length has no direction
             span_key = (min(ends), max(ends))
             circuits = max(1, min(int(line.circuits or 1), 2))
             span = Span(ends[0], ends[1], line.kind, 3 * circuits, line.ref)
