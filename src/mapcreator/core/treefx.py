@@ -6,9 +6,9 @@ file under the track's `extension/` folder. These are a track's only trees: the 
 
 The models are generated here (dry and wet-forest eucalypts, wattle, tea-tree, myrtle, and pines grown and young), so
 there's no licensing question. They share one bark atlas and one leaf atlas (`sprites`), so every model's
-textures are the same bytes; the tree fern (`fern_model`) adds a frond texture that only it carries. CSP ships no
-tree models of its own. Which model draws a tree comes from its height, and where there's a vegetation map from
-its family too (`FAMILY_BANDS`, `core.species`). A model only a handful of a track's trees would draw costs as much as
+textures are the same bytes; the bushes (`shrub_model`) add a texture that only they carry. CSP ships no tree
+models of its own. Which model draws a tree comes from its height, and where there's a vegetation map from its
+family too (`FAMILY_BANDS`, `core.species`). A model only a handful of a track's trees would draw costs as much as
 any other, so it folds into a similar one (`fold_rare`).
 
 Model format, re-implemented from the description of Content Manager's tree converter (the reference
@@ -64,7 +64,7 @@ VERTEX = np.dtype([("pos", "<f4", 3), ("normal", "<f4", 3), ("uv", "<f4", 2), ("
 assert VERTEX.itemsize == 44
 
 MATERIALS = {"bark": ("bark.dds", "bark_nm.dds"), "leaves": ("leaves.dds", "leaves_nm.dds"),
-             "fronds": ("fronds.dds", "leaves_nm.dds")}  # tree ferns only
+             "shrubs": ("shrubs.dds", "leaves_nm.dds")}  # heath and gorse only
 
 # Per LOD: polygon sides for trunk, limbs and twigs (0 = left out), share of the leaf cards kept,
 # and how much bigger the kept cards get so the crown keeps its fullness.
@@ -422,62 +422,69 @@ def leaf_cards(clusters, kind: Kind, lod: int, rng: np.random.Generator, parts: 
                       np.array([[0, 1, 2], [0, 2, 3]]))
 
 
-# A tree fern (soft tree fern, Dicksonia antarctica; the rough tree fern, Cyathea australis, stands in the same model):
-# a thick fibrous trunk and one crown of long arching fronds. It isn't a `Kind`: it has no limbs or leaf cards, and it's
-# placed by its own rules (`core.ferns`), never by a family's height band.
-TREE_FERN = "tree_fern"
-FERN_TRUNK_M, FERN_RADIUS_M = 2.0, 0.15  # the model's trunk: with its matted roots, about 0.3 m through
-FROND_M, FROND_WIDTH_M = 2.5, 0.75
-# Per LOD: trunk sides, fronds, segments along a frond, and how much wider the fewer fronds are drawn. The nearest LOD
-# folds each frond down either side of its midrib, so one seen edge-on at eye level still shows.
-FERN_LODS = ((8, 24, 4, 1.0), (6, 15, 3, 1.25), (4, 9, 2, 1.6))
-FERN_REACH_M = 75.0  # its last LOD ends here (ten heights would be 37 m, so close that the change to billboards shows)
+# Heath, scrub and gorse (`core.shrubs`): each model is a clump of several bushes, a low dome of upright leaf cards round
+# a few thin stems. They're no `Kind`: they're placed by their own rules, never by a height band.
+HEATH_SHRUB, GORSE_SHRUB = "heath_shrub", "gorse_shrub"
+SHRUBS = {HEATH_SHRUB: (sprites.HEATH_CELL, 1.4, 1.2), GORSE_SHRUB: (sprites.GORSE_CELL, 2.0, 1.35)}  # height, radius
+# Per LOD: leaf cards, how much bigger they're drawn, stems, segments of a stem's round. There are up to a thousand clumps
+# a kilometre near the road, so they're light, and billboards from SHRUB_REACH_M.
+SHRUB_LODS = ((40, 1.0, 5, 3), (20, 1.35, 0, 0), (9, 1.9, 0, 0))
+SHRUB_REACH_M = 60.0
+# Tree FX stands a model's base on the ground under its middle, whatever height the list gives, so on a slope a clump
+# this wide would show daylight under its downhill side. A skirt of upright cards runs down past the base all round, by
+# this share of the clump's height, out of sight in the ground where that's level.
+SHRUB_SKIRT = 0.5
+SKIRT_AT = 0.72  # of the clump's radius: inside its rim, or the cards' ends stand apart from it as sprigs
+SKIRT_CARDS = ((8, 0.6), (6, 0.75), (5, 0.9))  # per LOD, and the share of a card's width drawn: wider ones stick out
 
 
-def _frond(crown: np.ndarray, azimuth: float, rise: float, length: float, width: float, segments: int, fold: bool,
-           parts: _Parts) -> None:
-    """A frond as a strip along an arch: it leaves the crown at `rise` radians above level and bends over to droop."""
-    t = np.linspace(0, 1, segments + 1)
-    fine = np.linspace(0, 1, 25)
-    pitch = rise - 1.75 * fine  # radians: from rising to drooping, evenly along it
-    step = length / 24
-    r = np.r_[0, np.cumsum(np.cos(pitch[:-1]) * step)]
-    y = np.r_[0, np.cumsum(np.sin(pitch[:-1]) * step)]
-    out, side = np.array([np.cos(azimuth), 0, np.sin(azimuth)]), np.array([-np.sin(azimuth), 0, np.cos(azimuth)])
-    mid = crown + np.interp(t, fine, r)[:, None] * out + np.interp(t, fine, y)[:, None] * UP
-    p = np.interp(t, fine, pitch)[:, None]
-    nrm = np.cos(p) * UP - np.sin(p) * out
-    lanes = ((-1, 0.0), (0, 0.5), (1, 1.0)) if fold else ((-1, 0.0), (1, 1.0))
-    pos, normals, uv = [], [], []
-    for k, u in lanes:
-        pos.append(mid + k * side * width / 2 - (abs(k) * 0.16 * width * nrm if fold else 0))
-        normals.append(nrm + 0.35 * k * side)
-        uv.append(np.column_stack([np.full(len(t), 0.01 + 0.98 * u), 0.004 + 0.992 * t]))
-    n, tri = len(t), []
-    for lane in range(len(lanes) - 1):
-        for i in range(segments):
-            a, b = lane * n + i, (lane + 1) * n + i
-            tri += [[a, b, b + 1], [a, b + 1, a + 1]]
-    parts.add(np.vstack(pos), np.vstack(normals), np.vstack(uv), np.array(tri))
-
-
-def fern_model(seed: int = 5) -> TreeModel:
-    """The tree fern's model, every LOD with the same trunk and the same outline of crown."""
-    ys = np.array([-0.4, 0.0, 0.35, 0.5 * FERN_TRUNK_M, FERN_TRUNK_M])
-    trunk = np.column_stack([0.05 * (ys / FERN_TRUNK_M) ** 2, ys, np.zeros(len(ys))])
-    radii = FERN_RADIUS_M * np.array([1.3, 1.25, 1.0, 0.9, 1.0])
+def shrub_model(name: str, seed: int = 5) -> TreeModel:
+    """A heath or gorse clump, every LOD with the same outline."""
+    cell, height, radius = SHRUBS[name]
+    u0, u1 = (cell + 0.01) / 2, (cell + 0.99) / 2
     lods = []
-    for sides, fronds, segments, wider in FERN_LODS:
+    for (cards, wider, stems, sides), (skirts, across) in zip(SHRUB_LODS, SKIRT_CARDS):
         rng = np.random.default_rng(seed)
         bark, leaves = _Parts(), _Parts()
-        tube(trunk, radii, sides, bark, sprites.ROUGH_BARK)
-        for i in range(fronds):
-            old = i / max(fronds - 1, 1)  # 0 the youngest, upright in the middle; 1 the oldest, lowest
-            _frond(trunk[-1], i * 2.39996 + rng.normal(0, 0.12), np.radians(76 - 62 * old + rng.normal(0, 4)),
-                   FROND_M * (0.8 + 0.2 * old) * rng.uniform(0.92, 1.08), FROND_WIDTH_M * wider, segments,
-                   segments == FERN_LODS[0][2], leaves)
-        lods.append({"bark": bark.geometry(), "fronds": leaves.geometry()})
-    return TreeModel(TREE_FERN, lods)
+        for i in range(stems):
+            a = i * 2.39996 + rng.normal(0, 0.3)
+            tip = np.array([np.cos(a) * 0.55 * radius, 0.6 * height, np.sin(a) * 0.55 * radius])
+            foot = tip * [0.35, 0, 0.35] - 0.15 * UP
+            tube(np.array([foot, (foot + tip) / 2 + 0.05 * UP, tip]), np.array([0.025, 0.02, 0.01]), sides, bark,
+                 sprites.GREY_BARK)
+        for i in range(cards):
+            rise = ((i + 0.5) / cards) ** 1.1  # its top's height on the dome, from the rim to the middle
+            a = i * 2.39996 + rng.normal(0, 0.2)
+            level = np.sqrt(1 - rise ** 2)
+            size = 0.62 * height ** 0.5 * wider * rng.uniform(0.88, 1.12)
+            facing = a + rng.normal(0, 0.5)
+            normal = _unit([np.cos(facing), rng.uniform(0.0, 0.35), np.sin(facing)])
+            up = _unit(UP - normal * normal[1])
+            right = np.cross(up, normal)
+            top = height * (0.45 + 0.55 * rise) * rng.uniform(0.86, 1.0)
+            out = max(radius - size * 0.35, 0.3) * level * rng.uniform(0.75, 1.0)
+            centre = np.array([np.cos(a) * out, max(top - size / 2, size / 2 - 0.12), np.sin(a) * out])
+            hs = size / 2
+            pos = np.array([centre - right * hs + up * hs, centre + right * hs + up * hs,
+                            centre + right * hs - up * hs, centre - right * hs - up * hs])
+            # Lit as the dome is, not as its cards stand.
+            dome = _unit([np.cos(a) * level, 0.6 + rise, np.sin(a) * level])
+            leaves.add(pos, np.tile(dome, (4, 1)), np.array([[u0, 0.01], [u1, 0.01], [u1, 0.99], [u0, 0.99]]),
+                       np.array([[0, 1, 2], [0, 2, 3]]))
+        for i in range(skirts):
+            a = 2 * np.pi * (i + 0.5) / skirts
+            out, right = np.array([np.cos(a), 0.0, np.sin(a)]), np.array([-np.sin(a), 0.0, np.cos(a)])
+            low, high = -SHRUB_SKIRT * height, 0.3 * height
+            side = right * 0.5 * (high - low) * across
+            inset = (u1 - u0) * (1 - across) / 2
+            foot = out * SKIRT_AT * radius
+            pos = np.array([foot - side + high * UP, foot + side + high * UP, foot + side + low * UP,
+                            foot - side + low * UP])
+            leaves.add(pos, np.tile(_unit(out + 0.6 * UP), (4, 1)),
+                       np.array([[u0 + inset, 0.01], [u1 - inset, 0.01], [u1 - inset, 0.99], [u0 + inset, 0.99]]),
+                       np.array([[0, 1, 2], [0, 2, 3]]))
+        lods.append(({"bark": bark.geometry()} if stems else {}) | {"shrubs": leaves.geometry()})
+    return TreeModel(name, lods)
 
 
 @dataclass
@@ -515,8 +522,8 @@ def build_model(name: str, seed: int, kind: Kind | None = None) -> TreeModel:
 
 def model(name: str, seed: int = 5) -> TreeModel:
     """One model by name: a kind is seeded by its place in KINDS, and a texture variant by its base's."""
-    if name == TREE_FERN:
-        return fern_model(seed)
+    if name in SHRUBS:
+        return shrub_model(name, seed)
     if name in VARIANTS:
         base, bark = VARIANTS[name]
         return build_model(name, seed + list(KINDS).index(base), replace(KINDS[base], bark=bark))
@@ -528,9 +535,9 @@ def library(seed: int = 5, names=MODEL_NAMES) -> dict[str, TreeModel]:
     return {name: model(name, seed) for name in names}
 
 
-def fern_textures() -> dict[str, bytes]:
-    """The tree fern's own texture, over the shared ones."""
-    return {"fronds.dds": textures.to_dds(sprites.frond(), "DXT5")}
+def shrub_textures() -> dict[str, bytes]:
+    """The bushes' own texture, over the shared ones."""
+    return {"shrubs.dds": textures.to_dds(sprites.shrub_sprays(), "DXT5")}
 
 
 def texture_files() -> dict[str, bytes]:
@@ -607,7 +614,14 @@ SHADING = {"SPECULAR": "0.2", "SUBSCATTERING": "0.3", "REFLECTIVITY": "0.2", "BR
 # read right by day. euc_wet's grey bark (lighter by day than the stringybark brown) glared at 0.6: 0.22% to 0.79%
 # on the Huon, 1.76% to 3.13% on Lady Wakehurst (mapcreator#62, the gaming PC's test).
 MODEL_SHADING = {"tea_tree": {"BRIGHTNESS": "0.4"}, "euc_wet": {"BRIGHTNESS": "0.4"},
-                 TREE_FERN: {"BRIGHTNESS": "0.4"}}  # low and near the road, as tea-tree
+                 # Low and near the road, as tea-tree, but at 0.4 heath was near black by day in shade, and in
+                 # headlights both were lost in the dark (the gaming PC's test, Dec 2026).
+                 HEATH_SHRUB: {"BRIGHTNESS": "0.6"}, GORSE_SHRUB: {"BRIGHTNESS": "0.5"}}
+# How far Tree FX turns a model's normals to a sphere's. A bush's lower half would then face the ground, and it was near
+# black there; its own are a dome's, facing out and up (`shrub_model`).
+MODEL_SPHERE = {HEATH_SHRUB: "0.2", GORSE_SHRUB: "0.2"}
+# Where these models' last LOD ends: ten heights would be so close that the change to billboards shows.
+MODEL_REACH_M = {HEATH_SHRUB: SHRUB_REACH_M, GORSE_SHRUB: SHRUB_REACH_M}
 
 
 def tree_ini(height: float, half_w: float, mesh_names: list[str], model: str = "") -> str:
@@ -620,11 +634,11 @@ def tree_ini(height: float, half_w: float, mesh_names: list[str], model: str = "
         ("BASIC", {"HEIGHT": f"{height:.3f}", "WIDTH": f"{2 * half_w:.3f}", "CACHE_RESOLUTION": "256,512",
                    "VERTICAL_OFFSET": "0"}),
         ("SHADING", SHADING | MODEL_SHADING.get(model, {})),
-        ("NORMALS", {"BOOST": "0.9", "SPHERE": "1.0"}),
+        ("NORMALS", {"BOOST": "0.9", "SPHERE": MODEL_SPHERE.get(model, "1.0")}),
         ("LEAVES", {"MULT": "20.0", "OFFSET": "0.0"}),
         ("FAKE_SHADOW", {"SIZE": "1.0", "OPACITY": "1.0"}),
     ]
-    last = FERN_REACH_M if model == TREE_FERN else min(height * 10, LOD_REACH_M)
+    last = MODEL_REACH_M.get(model, min(height * 10, LOD_REACH_M))
     for i, name in enumerate(mesh_names):
         sections.append((f"LOD_{i}", {"MODEL": name, "DISTANCE": f"{last * (i + 1) / len(mesh_names):.1f}"}))
     return package.ini(sections)
