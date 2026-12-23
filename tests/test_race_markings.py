@@ -187,3 +187,38 @@ def test_a_car_outside_its_box_is_said(caplog):
         ctx.grid = [(START - 8.0, 0.0)]
         markings.layout(ctx, FORWARD)
     assert len(caplog.records) == 1
+
+
+def pits(ctx):
+    """A pit lane planned 12 m north of the straight, as `core.race.pit_lane` records one."""
+    ctx.records["pit_lane"] = [
+        {"item": "lane", "xy": [[-100, 12], [100, 12]]},
+        {"item": "line", "kind": "limit_start", "xy": [[-80, 10], [-80, 18]], "width_m": 0.1},
+        {"item": "line", "kind": "limit_end", "xy": [[80, 10], [80, 18]], "width_m": 0.1},
+        {"item": "line", "kind": "fast_lane", "xy": [[-70, 14.25], [70, 14.25]], "width_m": 0.1}]
+
+
+def test_a_pit_lanes_lines_are_painted_as_planned():
+    ctx = oval()
+    pits(ctx)
+    records = planned(ctx, venue())
+    assert [r["line"] for r in of(records, "pit_line")] == ["limit_start", "limit_end", "fast_lane"]
+    assert all(r["estimated"] for r in of(records, "pit_line"))
+    m = markings.build(records, ctx).meshes[0]
+    m.validate()
+    east, north = m.positions[:, 0], -m.positions[:, 2]
+    assert (east.min(), east.max()) == (pytest.approx(-80.05), pytest.approx(80.05))
+    assert (north.min(), north.max()) == (pytest.approx(10.0), pytest.approx(18.0))
+    assert m.positions[:, 1] == pytest.approx(0.01 * east + markings.LIFT_M, abs=1e-4)
+    a, b, c = (m.positions[m.triangles[:, k]] for k in range(3))
+    assert (np.cross(b - a, c - a)[:, 1] > 0).all()
+
+
+def test_a_venues_own_pit_lines_replace_the_rules():
+    ctx = oval()
+    given = [{"xy": [[-60, 15.0], [60, 15.0]], "width_m": 0.12, "source": "a photo", "estimated": False}]
+    assert not of(planned(ctx, venue(pit_lines=given)), "pit_line")  # no pit lane is built
+    pits(ctx)
+    lines = of(planned(ctx, venue(pit_lines=given)), "pit_line")
+    assert [r["line"] for r in lines] == ["limit_start", "limit_end", "painted"]
+    assert not lines[-1]["estimated"] and lines[-1]["width_m"] == 0.12
