@@ -147,6 +147,20 @@ def test_a_road_under_the_route_s_bridge_is_planned_past_the_deck_either_side_fr
     assert p["decks"] == [] and p["skipped"] == []
 
 
+def test_a_hump_far_along_a_highway_under_the_route_s_bridge_is_taken_out_but_a_back_road_s_stays():
+    """The Southern Outlet 100 m past Summerleas Road's bridge: a 1.6 m hump about 40 m long, no crossing near it."""
+    c, sec = road(z=10.0, z_raw=np.where(np.abs(np.arange(1001) - 500) < 30, 4.0, 10.0))
+
+    def ground(x, y):
+        return 4.0 + 0.8 * (1 + np.cos(np.pi * np.clip((np.asarray(y, float) - 150.0) / 20.0, -1, 1)))
+
+    top = {}
+    for highway in ("trunk", "residential"):
+        (r,) = cr.plan([crossing("under", length=300.0, highway=highway, tags={"maxspeed": "80"})], c, sec, ground)["roads"]
+        top[highway] = max(r["rows"]["z"])
+    assert top["trunk"] < 4.6 and top["residential"] > 5.2
+
+
 def gap_under():
     return road(z=10.0, z_raw=np.where(np.abs(np.arange(1001) - 500) < 30, 4.0, 10.0))
 

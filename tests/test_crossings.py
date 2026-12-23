@@ -239,11 +239,12 @@ def test_the_profile_stage_bridges_the_hump_under_a_crossing_and_keeps_it_withou
         assert not c["bridge"].any() and not c["tunnel"].any()
         if over_at is None:
             assert not c["under"].any() and out["humps_under_crossings_m"] == 0.0
+            assert c["mended"][440:470].all() and out["mended_m"] > 30  # no road could follow it (`profile.mend`)
         else:
             assert c["under"][440:470].all() and not c["under"][:400].any() and not c["under"][520:].any()
             assert out["humps_under_crossings_m"] == pytest.approx(c["under"].sum(), abs=1)
             assert np.abs(c["z"] - (30.0 + 0.05 * c["s"]))[300:700].max() < 0.2
-    assert grades["without"] > 0.3 and grades["with"] < 0.06
+    assert 0.06 < grades["without"] < 0.16 and grades["with"] < 0.06  # rebuilt, but not as well as with the crossing
 
 
 def test_the_section_stage_gives_the_route_s_bridge_and_the_bridged_hump_crown_only(tmp_path, monkeypatch):
