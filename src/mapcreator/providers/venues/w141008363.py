@@ -1,5 +1,9 @@
 """Symmons Plains Raceway, Tasmania (OSM way 141008363)."""
 
+# The finding of 2010 describes the track: only its facts are used.
+CORONER = {"source": "Coroner's Court of Tasmania, a finding of 2010, sections 13.5 to 13.12",
+           "licence": "none needed: a fact"}
+
 FACTS = {
     "name": {"value": "Symmons Plains Raceway", "source": "OpenStreetMap", "licence": "ODbL 1.0", "estimated": False},
     # Flag points 1 to 7 exist, 4 at the hairpin and 5 on the curve into the main straight (the Hobart Sporting Car
@@ -16,4 +20,9 @@ FACTS = {
             ("6", [147.2516562, -41.6553718]),
             ("7", [147.2501032, -41.6555964]),
         )],
+    # The bus stop, just after Turn 2, is the motorcycles' way round. It's 10 m wide between its two corners, and about
+    # 8 m at its narrowest just past the second, which isn't built.
+    "layouts": [{"way": 141008363, "key": "cars", "name": "Car circuit", "estimated": False, **CORONER},
+                {"way": 219074167, "key": "bus_stop", "name": "Bus stop circuit", "width_m": 10.0, "estimated": False,
+                 **CORONER}],
 }

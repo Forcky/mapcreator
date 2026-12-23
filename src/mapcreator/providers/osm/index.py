@@ -201,7 +201,8 @@ def road_node_tags(tags) -> dict[str, str]:
 
 
 def _kind(highway: str | None, building: str | None, closed: bool, power: str | None = None,
-          railway: str | None = None, barrier: str | None = None, natural: str | None = None) -> str | None:
+          railway: str | None = None, barrier: str | None = None, natural: str | None = None,
+          part: str | None = None) -> str | None:
     """Which kind of way this is, from the tags that decide it, or None to skip it unread.
 
     A way tagged as two kinds is the first of road, building, power line, path, railway, service way, raceway and what
@@ -223,7 +224,8 @@ def _kind(highway: str | None, building: str | None, closed: bool, power: str | 
         return "service"
     if highway == RACEWAY:
         return "raceway"
-    if highway is None and (barrier in VENUE_CLASSES["barrier"] or natural in VENUE_CLASSES["natural"]):
+    if highway is None and (barrier in VENUE_CLASSES["barrier"] or natural in VENUE_CLASSES["natural"]
+                            or (part not in (None, "no") and closed)):
         return "venue"
     return None
 
@@ -231,7 +233,7 @@ def _kind(highway: str | None, building: str | None, closed: bool, power: str | 
 def _kind_of(tags, closed: bool) -> str | None:
     """`_kind` from a way's tags."""
     return _kind(tags.get("highway"), tags.get("building"), closed, tags.get("power"), tags.get("railway"),
-                 tags.get("barrier"), tags.get("natural"))
+                 tags.get("barrier"), tags.get("natural"), tags.get("building:part"))
 
 
 def _counted(tags) -> bool:
@@ -276,6 +278,7 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
             # Ways that may stand beside a raceway wait on disk until every raceway is known.
             con.execute("CREATE TEMP TABLE beside (id INTEGER PRIMARY KEY, tags_json TEXT, coords BLOB, "
                         "minx REAL, maxx REAL, miny REAL, maxy REAL)")
+            con.execute("CREATE TEMP TABLE named (id INTEGER PRIMARY KEY, name TEXT)")  # buildings, likewise
             batch: dict[str, list] = {kind: [] for kind in _RTREE if kind != "venue"}
             for way in ways:
                 row = _row(way) if way is not None else None
@@ -288,6 +291,8 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
                     con.execute("INSERT OR REPLACE INTO beside VALUES (?, ?, ?, ?, ?, ?, ?)",
                                 (row[0], row[2], row[3], x0, x1, y0, y1))
                     continue
+                if kind == "building" and "name" in way.tags:
+                    con.execute("INSERT OR REPLACE INTO named VALUES (?, ?)", (way.id, way.tags["name"]))
                 if kind == "road":
                     on_roads.update(tagged.keys() & way.refs)
                 elif kind == "service" and route_way(way.tags):  # a track's gates and fords (layout 6)
@@ -336,9 +341,15 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
 
 
 def _keep_beside_raceways(con: sqlite3.Connection) -> int:
-    """Keep the waiting ways (`beside`) whose box is within VENUE_REACH_DEG of a raceway's; how many there were."""
-    near = ("SELECT DISTINCT b.id FROM raceway_rtree r JOIN beside b ON b.maxx >= r.minx - :m AND b.minx <= r.maxx + :m "
-            "AND b.maxy >= r.miny - :m AND b.miny <= r.maxy + :m")
+    """Keep the waiting ways (`beside`) whose box is within VENUE_REACH_DEG of a raceway's; how many there were. The
+    buildings that near keep their names ("Control Tower", "Flag Point 3"), which no other building does."""
+    by = ("b.maxx >= r.minx - :m AND b.minx <= r.maxx + :m AND b.maxy >= r.miny - :m AND b.miny <= r.maxy + :m")
+    near = f"SELECT DISTINCT b.id FROM raceway_rtree r JOIN beside b ON {by}"
+    named = con.execute("SELECT DISTINCT w.id, w.tags_json, n.name FROM raceway_rtree r "
+                        f"JOIN building_rtree b ON {by} JOIN named n ON n.id = b.id JOIN ways w ON w.id = b.id",
+                        {"m": VENUE_REACH_DEG}).fetchall()
+    con.executemany("UPDATE ways SET tags_json = ? WHERE id = ?",
+                    [(json.dumps(json.loads(t) | {"name": name}, ensure_ascii=False), i) for i, t, name in named])
     con.execute(f"DELETE FROM beside WHERE id NOT IN ({near})", {"m": VENUE_REACH_DEG})
     con.execute("INSERT OR REPLACE INTO ways (id, kind, tags_json, coords, node_ids) "
                 "SELECT id, 'venue', tags_json, coords, NULL FROM beside")
@@ -376,7 +387,7 @@ def _kept_tags(kind: str, tags: dict[str, str]) -> dict[str, str]:
     if kind == "building":
         return _building_tags(tags)
     if kind == "venue":
-        return {k: v for k, v in tags.items() if k in VENUE_TAGS}
+        return {k: v for k, v in tags.items() if k in VENUE_TAGS} | _building_tags(tags)
     if kind == "power":
         return _power_tags(tags)
     return tags
@@ -455,7 +466,8 @@ def _read_osmium(src: Path, locations: str) -> tuple[Iterator[_Way | None], dict
     fp = (osmium.FileProcessor(str(src))
           .with_locations(locations)
           .with_filter(osmium.filter.EntityFilter(osmium.osm.WAY))
-          .with_filter(osmium.filter.KeyFilter("highway", "railway", "building", "power", "barrier", "natural")))
+          .with_filter(osmium.filter.KeyFilter("highway", "railway", "building", "power", "barrier", "natural",
+                                               "building:part")))
     # The nodes a road may carry a signal, crossing or sign on (`is_road_node`): a pass over the nodes with those keys,
     # before the ways, which keep those on a drivable road. Their locations are on libosmium's 1e-7 degree grid.
     tagged = {n.id: (n.location.lon, n.location.lat, {t.k: t.v for t in n.tags})
@@ -559,7 +571,7 @@ def _read_xml(src: Path, tagged: dict | None = None) -> Iterator[_Way | None]:
                     tagged[int(el.get("id"))] = (*nodes[int(el.get("id"))], node_tags)
             elif el.tag == "way":
                 tags = {t.get("k"): t.get("v") for t in el.iter("tag")}
-                if _counted(tags) or "barrier" in tags or "natural" in tags:
+                if _counted(tags) or any(k in tags for k in ("barrier", "natural", "building:part")):
                     all_refs = [int(nd.get("ref")) for nd in el.iter("nd")]
                     closed = len(all_refs) > 1 and all_refs[0] == all_refs[-1]
                     kind = _kind_of(tags, closed)
@@ -713,7 +725,8 @@ def as_venue(data: dict) -> list[dict]:
         tags, refs = e.get("tags") or {}, [r for r in e.get("nodes") or [] if r in located]
         kind = _kind_of(tags, len(refs) > 1 and refs[0] == refs[-1])
         if kind in ("venue", "building") and len(refs) >= 2:
-            out.append({"id": e["id"], "tags": _kept_tags(kind, tags), "lonlat": [located[r] for r in refs]})
+            kept = _kept_tags(kind, tags) | ({"name": tags["name"]} if "name" in tags else {})
+            out.append({"id": e["id"], "tags": kept, "lonlat": [located[r] for r in refs]})
     return out
 
 
