@@ -7,8 +7,9 @@ a fence. Only the boundary facing the route is fenced, never the ones between pa
 **Where** (`plan`), sampled every SAMPLE_M along the parcels' boundary, a fence stands where all of these hold:
 - It's the first boundary out from the road: no other parcel lies between them. A road that runs through a parcel (no
   reserve of its own) has none.
-- It's MIN_EDGE_M to MAX_EDGE_M beyond the road's edge. Nearer than that the parcels and the road disagree about where
-  the road is, and the fence would stand on the verge; further out it isn't this road's fence.
+- It's at most MAX_EDGE_M beyond the road's edge: further out it isn't this road's fence. Nearer than MIN_EDGE_M, as on a
+  lane with a narrow reserve, the fence is set back to MIN_EDGE_M, off the verge. A boundary more than MAX_OVER_M inside
+  the road's edge has none: the parcels and the road disagree about where the road is.
 - The parcel behind it is at least MIN_LOT_M2: smaller ones are house blocks, with fences of every other kind.
 - Most of the ground behind it, at INSIDE_M, is pasture or crop (`FARMLAND`, of `core.grass`' classes). Forest, heath,
   moorland, native grassland and wetland get none, nor does a gap in the ground map.
@@ -47,6 +48,7 @@ FORMAT_VERSION = 1
 # -- where
 SAMPLE_M = 2.0
 MIN_EDGE_M = 3.0  # beyond the road's edge: clear of the 2 m verge
+MAX_OVER_M = 2.0  # a boundary this far onto the road is still taken as beside it: the parcels and the road are a metre or two out
 MAX_EDGE_M = 35.0
 MIN_LOT_M2 = 10_000.0
 FARMLAND = (grass.PASTURE, grass.PASTURE_DRY, grass.CROP)
@@ -54,6 +56,7 @@ INSIDE_M = (5.0, 15.0, 30.0)  # behind the boundary; most of these must be farml
 CLASS_GAP_M = 30.0
 MIN_RUN_M = 30.0
 SLIVER_M = 0.25  # neighbouring parcels digitised this far apart still meet
+SET_BACK_SLACK_M = 0.25  # a point set back may end this much closer to the road, on the inside of a bend
 NUDGE_M = 0.5  # how far off the boundary a point is tested for being inside a parcel
 ROAD_CLEAR_M = 2.5  # from a side road's edge
 DRIVE_CLEAR_M = 1.0  # from a driveway's or a track's: its gateway
@@ -91,7 +94,7 @@ Sampler = Callable[[np.ndarray, np.ndarray], np.ndarray]
 class Run:
     """One unbroken fence line, before it's stood on the ground."""
 
-    xy: np.ndarray  # (n, 2) region CRS, along the boundary
+    xy: np.ndarray  # (n, 2) region CRS, along the boundary, or MIN_EDGE_M from the road where that's closer
     side: str  # "L" or "R" of the centreline, at its middle
     s: np.ndarray  # (n,) each point's nearest station
 
@@ -142,6 +145,15 @@ def _boundary_lines(lots: np.ndarray, near: shapely.Geometry) -> list[np.ndarray
     return [shapely.get_coordinates(g) for g in shapely.get_parts(merged) if g.length >= MIN_RUN_M]
 
 
+def _set_back(pts: np.ndarray, c, sec, at: np.ndarray, edge: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Boundary points moved out to MIN_EDGE_M beyond the road's edge, square to the road at their nearest stations
+    `at`, and which of them were off the centreline, so on a side to be moved to."""
+    h = np.asarray(c["heading"], float)[at]
+    nrm = np.column_stack([-np.sin(h), np.cos(h)])
+    off = ((pts - np.asarray(c["xy"], float)[at]) * nrm).sum(axis=1)
+    return pts + nrm * (np.sign(off) * (MIN_EDGE_M - edge))[:, None], np.abs(off) > 0.1
+
+
 def plan(c, sec, lots: list, classes: Callable[[np.ndarray], np.ndarray], *,
          keep_out: shapely.Geometry | None = None, blocked: np.ndarray | None = None) -> Plan:
     """The fence lines along a route: `c` its centreline (s, xy, heading), `sec` its half widths, `lots` the land
@@ -150,7 +162,7 @@ def plan(c, sec, lots: list, classes: Callable[[np.ndarray], np.ndarray], *,
     s, xy = np.asarray(c["s"], float), np.asarray(c["xy"], float)
     left_out = {k: 0.0 for k in ("behind_another_parcel", "too_near", "small_parcel", "not_farmland", "kept_clear",
                                  "short")}
-    out = Plan(stats={"fence_m": 0.0, "runs": 0, "left_out_m": left_out})
+    out = Plan(stats={"fence_m": 0.0, "set_back_m": 0.0, "runs": 0, "left_out_m": left_out})
     lots = np.array([p for p in lots if p is not None and not p.is_empty], dtype=object)
     if not len(lots) or len(xy) < 2:
         return out
@@ -172,7 +184,14 @@ def plan(c, sec, lots: list, classes: Callable[[np.ndarray], np.ndarray], *,
         ahead = ((line - xy[at]) * along).sum(axis=1)
         beyond = ((at == 0) & (ahead < -1.0)) | ((at == len(xy) - 1) & (ahead > 1.0))
         near = (edge <= MAX_EDGE_M) & ~beyond
-        clear = near & (edge >= MIN_EDGE_M)
+        clear = near & (edge >= -MAX_OVER_M)
+        # Closer than MIN_EDGE_M it's set back, square to the road, unless that brings it near another part of the road.
+        back = np.flatnonzero(clear & (edge < MIN_EDGE_M))
+        fence = line.copy()
+        if len(back):
+            fence[back], on_side = _set_back(line[back], c, sec, at[back], edge[back])
+            again, _ = scenery.edge_distance(fence[back], xy, c["heading"], sec["half_left"], sec["half_right"])
+            clear[back[~on_side | (again < MIN_EDGE_M - SET_BACK_SLACK_M)]] = False
         left_out["too_near"] += float(seg[near & ~clear].sum())
         # Nothing between it and the road. The parcels are shrunk, so a point on its own parcel's edge passes.
         idx = np.flatnonzero(clear)
@@ -200,12 +219,17 @@ def plan(c, sec, lots: list, classes: Callable[[np.ndarray], np.ndarray], *,
                 inward[todo[pi]] *= -1.0
         found = idx[lot[idx] >= 0]
         big[found] = area[lot[found]] >= MIN_LOT_M2
+        # Set back it's still on its own parcel, not across the road from it or past a corner of it.
+        moved = np.intersect1d(found, back)
+        astray = moved[~shapely.intersects_xy(lots[lot[moved]], fence[moved, 0], fence[moved, 1])]
+        left_out["too_near"] += float(seg[astray].sum())
+        ok[astray] = False
         left_out["small_parcel"] += float(seg[ok & ~big].sum())
         ok &= big
         idx = np.flatnonzero(ok)
         if not len(idx):
             continue
-        votes = sum(np.isin(classes(line[idx] + d * inward[idx]), FARMLAND).astype(int) for d in INSIDE_M)
+        votes = sum(np.isin(classes(fence[idx] + d * inward[idx]), FARMLAND).astype(int) for d in INSIDE_M)
         farmed[idx] = votes * 2 > len(INSIDE_M)
         for a, b in _runs(~farmed):  # a clump of trees or a gap in the map, between two paddocks
             if a > 0 and b < n and ok[a:b].all() and seg[a - 1:b].sum() <= CLASS_GAP_M:
@@ -214,22 +238,25 @@ def plan(c, sec, lots: list, classes: Callable[[np.ndarray], np.ndarray], *,
         ok &= farmed
         stop = np.zeros(n, bool)
         if keep_out is not None:
-            stop |= shapely.intersects_xy(keep_out, line[:, 0], line[:, 1])
+            stop |= shapely.intersects_xy(keep_out, fence[:, 0], fence[:, 1])
         if blocked is not None:
             stop |= np.asarray(blocked, bool)[at]
         left_out["kept_clear"] += float(seg[ok & stop].sum())
         for a, b in _runs(ok & ~stop):
-            length = float(seg[a:b - 1].sum())
+            piece = fence[a:b]
+            length = float(np.hypot(*np.diff(piece, axis=0).T).sum())
             if length < MIN_RUN_M:
                 left_out["short"] += length
                 continue
             m = (a + b) // 2
             h = float(c["heading"][at[m]])
-            off = line[m] - xy[at[m]]
+            off = fence[m] - xy[at[m]]
             side = "L" if -np.sin(h) * off[0] + np.cos(h) * off[1] > 0 else "R"
-            out.runs.append(Run(line[a:b], side, s[at[a:b]]))
+            out.runs.append(Run(piece, side, s[at[a:b]]))
+            out.stats["set_back_m"] += float(seg[a:b][edge[a:b] < MIN_EDGE_M].sum())
     out.runs.sort(key=lambda r: (float(r.s.min()), r.side))
     out.stats["fence_m"] = round(sum(r.length_m for r in out.runs), 1)
+    out.stats["set_back_m"] = round(out.stats["set_back_m"], 1)
     out.stats["runs"] = len(out.runs)
     out.stats["left_out_m"] = {k: round(v, 1) for k, v in left_out.items()}
     return out
