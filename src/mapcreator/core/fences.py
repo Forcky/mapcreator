@@ -14,7 +14,7 @@ a fence. Only the boundary facing the route is fenced, never the ones between pa
 - Most of the ground behind it, at INSIDE_M, is pasture or crop (`FARMLAND`, of `core.grass`' classes). Forest, heath,
   moorland, native grassland and wetland get none, nor does a gap in the ground map.
 - It's beside the route, not past either end of it.
-- It's outside the ground kept clear (`keep_out`: side roads, driveways, tracks, water, buildings) and off the stations
+- It's outside the ground kept clear (`keep_out`: side roads, driveways, tracks, water, buildings, bus shelters) and off the stations
   marked `blocked` (bridges, tunnels, fords, towns).
 Gaps of up to CLASS_GAP_M in the farmland alone are fenced across, and a piece under MIN_RUN_M is dropped.
 
@@ -62,6 +62,7 @@ ROAD_CLEAR_M = 2.5  # from a side road's edge
 DRIVE_CLEAR_M = 1.0  # from a driveway's or a track's: its gateway
 WATER_CLEAR_M = 1.0
 BUILDING_CLEAR_M = 1.0
+SHELTER_CLEAR_M = 0.5  # from a bus shelter or bench
 
 # -- the fence
 POST_EVERY_M = 5.0

@@ -1170,7 +1170,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         junctions.zone(side_mouths, c["s"], c["xy"], fences_core.ROAD_CLEAR_M),
         junctions.zone(drive, c["s"], c["xy"], fences_core.DRIVE_CLEAR_M),
         rb_core.zone(rings, fences_core.ROAD_CLEAR_M), ramps_core.zone(ramps_now, fences_core.ROAD_CLEAR_M),
-        crossing_roads.zone(crossing_now, fences_core.ROAD_CLEAR_M)])
+        crossing_roads.zone(crossing_now, fences_core.ROAD_CLEAR_M),
+        bus_core.drawn_zone(bus.records, section_stage.verge_road(c, sec, kerb.kerbs if kerb is not None else None),
+                            fences_core.SHELTER_CLEAR_M)])
     meshes += fenced.meshes
     for name, image in fenced.textures.items():
         textures[name] = str(out / f"{name}.png")
