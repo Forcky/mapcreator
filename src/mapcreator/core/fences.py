@@ -25,8 +25,9 @@ where there's no ground, where a road was built after all, and where the ground 
 **Nothing here is solid.** Wire gives way to a car, a row of thin posts makes for harsh and unreliable contacts in the
 game's physics, and the wings beside the gates (`core.gates`) are passable too. The trees behind keep their colliders.
 
-**Cost:** posts and wires are separate meshes, each CHUNK_M of road, with a distance past which the game stops drawing
-them (`POSTS_LOD_M`, `WIRES_LOD_M`): a wire is far under a pixel wide by then. Wires cast no shadow.
+**Cost:** posts and wires are separate meshes, each CHUNK_M of road, with a distance past which the game needn't draw
+them (`POSTS_LOD_M`, `WIRES_LOD_M`): a wire is far under a pixel wide by then. It was seen to draw them past it all the
+same (free camera, 23 Dec 2026), at no measurable cost. Wires cast no shadow.
 """
 
 from __future__ import annotations
