@@ -10,7 +10,7 @@ import pytest
 import shapely
 from fastapi.testclient import TestClient
 
-from mapcreator.core import kn5, spectators, validate
+from mapcreator.core import kn5, spectators, treefx, validate
 from mapcreator.core.layout import RoadModel, finish_distance
 from mapcreator.core.scene import LocalFrame, Mesh, Scene
 from mapcreator.job import Job
@@ -173,6 +173,35 @@ def test_they_keep_out_of_bushes_and_are_seen_over_low_ones():
     assert (np.abs(people[:, 1] - 9.0) >= 1.2 + spectators.BUSH_CLEAR_M - 0.02).all()
 
 
+def test_they_stand_clear_of_low_branches():
+    r = road(np.zeros(2400))
+    x = np.arange(0, 2400, 6.0)
+    trees = np.column_stack([x, np.full(len(x), 13.0), np.full(len(x), 2.5)])
+    groups = groups_on(r, spectators.Surroundings(mouths=[(1100, 1110)], branches=trees))
+    people = np.vstack([g.people for g in groups])
+    gap = np.hypot(people[:, None, 0] - trees[None, :, 0], people[:, None, 1] - trees[None, :, 1]).min()
+    assert groups and gap >= 2.5 + spectators.BUSH_CLEAR_M - 0.05
+
+
+def test_a_young_pines_branches_reach_out_below_head_height_and_a_grown_ones_do_not():
+    young, grown = treefx.model("pine_young"), treefx.model("pine")
+    assert treefx.reach_below(young, [0.8], spectators.HEAD_M)[0] > 2.0
+    assert treefx.reach_below(grown, [1.0], spectators.HEAD_M)[0] < 0.7
+
+
+@pytest.mark.parametrize("pose", list(spectators.POSES))
+def test_no_trousers_show_through_the_jacket(pose):
+    for seed in range(40):
+        f = spectators.figure(np.random.default_rng(seed), pose)
+        jacket = shapely.Polygon(f.pos[14].reshape(6, 9, 3)[0][:-1][:, [0, 2]])  # its hem, the lowest ring
+        hem = f.pos[14][0, 1]
+        for leg in (f.pos[0], f.pos[7]):
+            low, high = leg.reshape(3, 7, 3)[1:]
+            t = (hem - low[0, 1]) / (high[0, 1] - low[0, 1])
+            assert jacket.buffer(0.004).contains(shapely.MultiPoint((low + t * (high - low))[:, [0, 2]]))
+            assert jacket.buffer(0.004).contains(shapely.MultiPoint(high[:, [0, 2]]))
+
+
 def test_they_keep_clear_of_what_is_built_and_of_the_boards_sight_lines():
     r = road(np.zeros(2400))
     house = shapely.box(0, 5, 2400, 40)
@@ -200,7 +229,7 @@ def test_a_figure_is_a_person_s_size_and_cheap(pose):
         tall = 1.77 if pose != "waving" else 1.9
         assert p[:, 1].min() == pytest.approx(0.0, abs=1e-6) and 1.45 < p[:, 1].max() < tall * 1.12
         assert np.abs(p[:, 0]).max() < 0.55 and np.abs(p[:, 2]).max() < 0.5
-        assert len(p) <= 420 and sum(len(t) for t in f.tri) <= 480
+        assert len(p) <= 440 and sum(len(t) for t in f.tri) <= 480
         assert np.allclose(np.linalg.norm(np.concatenate(f.nrm), axis=1), 1.0)
         uv = np.concatenate(f.uv)
         assert uv.min() >= 0 and uv.max() <= 1

@@ -64,7 +64,8 @@ BELOW_M = 0.5
 SURFACE_CLEAR_M = 4.5  # from any other drivable surface: a side road's stub, a crossing road
 MOUTH_CLEAR_M = 15.0
 TRUNK_CLEAR_M = 1.0
-BUSH_CLEAR_M = 0.3  # from a bush's spread (`core.shrubs`)
+BUSH_CLEAR_M = 0.3  # from a bush's spread (`core.shrubs`), and from a tree's branches below HEAD_M
+HEAD_M = 2.1
 BUSH_HIDES_M = 1.2  # a bush this tall hides who's behind it; a lower one doesn't
 STANDING_CLEAR_M = 1.5  # from anything else built
 SIGHT_CLEAR_M = 1.5
@@ -135,6 +136,8 @@ class Surroundings:
     trunks: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
     tree_height: np.ndarray = field(default_factory=lambda: np.zeros(0))
     bushes: np.ndarray = field(default_factory=lambda: np.zeros((0, 4)))  # each one's place, spread and height
+    branches: np.ndarray = field(default_factory=lambda: np.zeros((0, 3)))  # trees' places, and how far branches reach
+    #                                                                         from the trunk below HEAD_M
 
 
 # =====================================================================================================================
@@ -253,6 +256,7 @@ class _Clear:
         tall = near.bushes[near.bushes[:, 3] >= BUSH_HIDES_M]
         bushes, tall = (list(shapely.buffer(shapely.points(b[:, :2]), b[:, 2])) for b in (near.bushes, tall))
         self.tall = shapely.STRtree(tall) if tall else None
+        bushes += list(shapely.buffer(shapely.points(near.branches[:, :2]), near.branches[:, 2]))
         self.shapes = [(shapely.STRtree(g), gap) for g, gap in (
             (near.standing, STANDING_CLEAR_M), (near.drivable, SURFACE_CLEAR_M), (near.water, WATER_CLEAR_M),
             (bushes, BUSH_CLEAR_M),
@@ -512,7 +516,7 @@ def atlas() -> Image.Image:
             px = np.clip(np.asarray(colour) * (1 + grain + crease)[..., None], 0, 235).astype(np.uint8)
             img.paste(Image.fromarray(px), (x, y))
             if name == "top":  # a zip down the front
-                dark = tuple(int(c * 0.6) for c in colour)
+                dark = tuple(int(c * 0.72) for c in colour)
                 d.line([x + CELL_PX // 2, y, x + CELL_PX // 2, y + CELL_PX - 1], fill=dark, width=2)
     return img
 
@@ -536,9 +540,10 @@ class _Figure:
         self.tri.append(np.asarray(tri, int) + self.n)
         self.n += len(pos)
 
-    def tube(self, centres, radii, sides: int, cell: tuple[int, int], *, close: bool = False) -> None:
+    def tube(self, centres, radii, sides: int, cell: tuple[int, int], *, close: bool = False,
+             span: float = 1.0) -> None:
         """Rings of `sides` corners about `centres`, `radii` (across, front to back) each, joined up. `close` brings
-        each end to a point, for a head."""
+        each end to a point, for a head. `span`: how much of the cell it wears, for a sleeve with no zip."""
         c = np.asarray(centres, float)
         r = np.asarray(radii, float).reshape(len(c), -1)
         r = np.repeat(r, 2, axis=1) if r.shape[1] == 1 else r
@@ -559,7 +564,7 @@ class _Figure:
         if close:
             nrm[0], nrm[-1] = -axis[0], axis[-1]
         v = np.linspace(1.0, 0.0, len(c))[:, None]
-        u = np.linspace(0.0, 1.0, sides + 1)[None]
+        u = np.linspace(0.0, span, sides + 1)[None]
         uv = _uv(cell, np.broadcast_to(u, (len(c), sides + 1)), np.broadcast_to(v, (len(c), sides + 1)))
         i, j = np.meshgrid(np.arange(len(c) - 1), np.arange(sides), indexing="ij")
         p = (i * (sides + 1) + j).ravel()
@@ -616,11 +621,11 @@ def figure(rng: np.random.Generator, pose: str | None = None) -> _Figure:
     stance = float(rng.uniform(0.09, 0.14))
     for s in (-1.0, 1.0):
         x = s * stance
-        f.tube([(x * 1.1, 0.07, 0.0), (x * 1.05, 0.48, 0.015), (s * 0.085, 0.93, 0.0)],
-               [(0.055, 0.06), (0.065, 0.07), (0.088 * build, 0.095 * build)], 6, leg)
+        f.tube([(x * 1.1, 0.07, 0.0), (x * 1.05, 0.48, 0.015), (s * 0.07, 0.93, 0.0)],
+               [(0.055, 0.06), (0.065, 0.07), (0.07 * build, 0.08 * build)], 6, leg)  # inside the jacket's hem
         f.box((x * 1.1 - 0.045, 0.0, -0.08), (x * 1.1 + 0.045, 0.075, 0.165), shoe)
     f.tube([(0, 0.84, 0), (0, 0.98, 0), (0, 1.14, 0.005), (0, 1.32, 0.01), (0, 1.43, 0.0), (0, 1.50, -0.005)],
-           [(0.175 * build, 0.125 * build), (0.172 * build, 0.128 * build), (0.165 * build, 0.12 * build),
+           [(0.185 * build, 0.13 * build), (0.172 * build, 0.128 * build), (0.165 * build, 0.12 * build),
             (0.195 * build, 0.125 * build), (0.165 * build, 0.09), (0.062, 0.062)], 8, top)
     f.tube([(0, 1.47, 0.0), (0, 1.56, 0.01)], [(0.052, 0.055), (0.05, 0.055)], 6, skin)
     a = np.linspace(-1.0, 1.0, 6)
@@ -641,9 +646,11 @@ def figure(rng: np.random.Generator, pose: str | None = None) -> _Figure:
         side = np.array([s, 1.0, 1.0])
         shoulder = np.array([s * 0.15 * build, 1.415, 0.0])
         elbow, hand = np.array(elbow) * side, np.array(hand) * side
-        f.tube([shoulder, shoulder + 0.35 * (elbow - shoulder), elbow], [(0.045,), (0.062,), (0.048,)], 6, top)
+        arm = (elbow - shoulder) / np.linalg.norm(elbow - shoulder)
+        f.tube([shoulder - 0.03 * arm, shoulder, shoulder + 0.35 * (elbow - shoulder), elbow],
+               [(0.012,), (0.05,), (0.062,), (0.048,)], 6, top, span=0.4)
         wrist = elbow + 0.85 * (hand - elbow)
-        f.tube([elbow, wrist], [(0.045,), (0.034,)], 5, top if sleeves else skin)
+        f.tube([elbow - 0.05 * arm, elbow, wrist], [(0.03,), (0.045,), (0.034,)], 6, top if sleeves else skin, span=0.4)
         f.tube([wrist, wrist + 0.5 * (hand - wrist) + 1e-4, hand + 0.25 * (hand - wrist)],
                [(0.03,), (0.042,), (0.02,)], 5, skin)
     if pose == "filming":

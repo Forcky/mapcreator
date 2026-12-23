@@ -656,6 +656,7 @@ def _spectators(job: Job, work: WorkDir, c, sec, logic: list, scenes: list[Scene
     skip = {id(m) for m in drivable + water}
     standing = [m for m in meshes if id(m) not in skip and not m.name.startswith(("1GRASS", "POWER_WIRES"))]
     trunks, heights, bushes = np.zeros((0, 2)), np.zeros(0), np.zeros((0, 4))
+    branches = np.zeros((0, 3))
     placement = work.root / scenery_stage.STAGE / "treefx" / "placement.npz"
     if placement.exists():
         with np.load(placement) as t:
@@ -671,6 +672,12 @@ def _spectators(job: Job, work: WorkDir, c, sec, logic: list, scenes: list[Scene
                 tall, wide = np.array([box[int(k)] for k in t["model"][low]]).T * t["size"][low]
                 bushes = np.column_stack([trunks[low], wide * t["width"][low], tall])
                 trunks, heights = trunks[~low], heights[~low]
+            reach = np.zeros(int((~low).sum()))
+            for k in np.unique(t["model"][~low]):  # a young pine's branches start under head height
+                mine = t["model"][~low] == k
+                reach[mine] = treefx.reach_below(treefx.model(names[int(k)]), t["size"][~low][mine], spectators.HEAD_M)
+            reach *= t["width"][~low]
+            branches = np.column_stack([trunks, reach])[reach > spectators.TRUNK_CLEAR_M - spectators.BUSH_CLEAR_M]
     records = route_stage.driveways(work, job)
     lanes = [shapely.LineString(r["line"]).buffer(float(r.get("width_m") or 3.5) / 2 + 2.0)
              for r in records if len(r.get("line") or []) > 1]
@@ -687,7 +694,7 @@ def _spectators(job: Job, work: WorkDir, c, sec, logic: list, scenes: list[Scene
         drivable=spectators.footprints(drivable, frame, first), water=spectators.footprints(water, frame, first),
         sight=spectators.sight_lines([r for _, r, *_ in logic], targets)
         + (list(tapes.geoms) if tapes is not None else []),
-        trunks=trunks, tree_height=heights, bushes=bushes)
+        trunks=trunks, tree_height=heights, bushes=bushes, branches=branches)
     groups, wanted = spectators.place(
         [(road, *placed) for _, road, *_, placed in logic], near,
         lambda areas: stub_closures.TopSurface(scenes[0].meshes, frame, areas))
