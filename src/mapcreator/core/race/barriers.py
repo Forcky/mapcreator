@@ -349,7 +349,7 @@ def build(records: list[dict], ctx: Context) -> Built:
     meshes: list[Mesh] = []
     zones = []
     for k, r in enumerate(records):
-        line = _facing(np.asarray(r["line"], float), _road(ctx))
+        line = _facing(np.asarray(r["line"], float), ctx.tarmac if ctx.road is None else ctx.road)
         zones.append(shapely.buffer(shapely.LineString(line), depth(r) / 2 + 0.5))
         length = shapely.LineString(line).length
         n = max(int(round(length / CHUNK_M)), 1)
@@ -370,14 +370,8 @@ def build(records: list[dict], ctx: Context) -> Built:
                  records=records, zones=shapely.union_all(zones) if zones else None)
 
 
-def _road(ctx: Context):
-    """The race track's own tarmac, without a pit lane or a sealed run-off where the mesh stage tells them apart."""
-    road = getattr(ctx, "road", None)
-    return ctx.tarmac if road is None else road
-
-
 def _facing(line: np.ndarray, tarmac) -> np.ndarray:
-    """The line turned so that the tarmac is on its left."""
+    """The line turned so that the race track is on its left: `tarmac` is the road alone, without a pit lane."""
     mid = np.linspace(0, len(line) - 2, min(len(line) - 1, 9)).astype(int)
     p = (line[mid] + line[mid + 1]) / 2
     d = line[mid + 1] - line[mid]
