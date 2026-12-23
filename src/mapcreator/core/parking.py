@@ -1,8 +1,8 @@
 """Parking restrictions along a kerbed town road: phase 3b of the kerbs and footpaths research (answered 2 Dec 2026,
 Q1-Q7 and Q10): the bay marks, the yellow no-stopping lines and the parking signs, from a council's kerb restrictions
 (the City of Hobart's Road Kerb Use, `providers.councils.kerb_use`; Brisbane City Council's parking lines,
-`providers.councils.parking_lines`; the City of Melbourne's parking bays, `providers.councils.melbourne_bays`), and the
-bay marks OSM's `parking:*` gives.
+`providers.councils.parking_lines`; the City of Melbourne's parking bays, `providers.councils.melbourne_bays`; the City of
+Sydney's accessible bays, `providers.councils.sydney_bays`), and the bay marks OSM's `parking:*` gives.
 
 **Paint, not parked cars** (Q1): a closed road's kerbs are cleared, so nothing here stands in the road. The marks are
 drawn only, lifted PAINT_LIFT_M over the road and the kerb's channel, which they follow; the drivable road and the

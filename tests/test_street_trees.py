@@ -113,9 +113,26 @@ def test_a_tree_stands_where_it_is_or_moves_square_to_the_road_into_its_band():
     assert got.behind_m == pytest.approx([0.9, 0.8 + e, 1.0 - e, path + 0.7, 0.8 + e, 0.9], abs=0.02)
     assert got.xy[:, 0] == pytest.approx(pts[got.index, 0], abs=1e-6)  # moved square to the road only
     assert got.xy[-1, 1] == pytest.approx(-(FACE + 0.9), abs=0.02)
-    assert got.left_out == {"too_far_to_move": 1}
+    assert got.left_out == {"too_far_to_move": 1, "on_the_road": 1}
     trees, _ = kerbs.clear_zones(xy, heading, p.half["L"], p.half["R"], kb, 4.0, 2.0)
     assert not shapely.contains_xy(trees, got.xy[:, 0], got.xy[:, 1]).any()  # every one outside the #45 clear zones
+
+
+def test_beside_a_rule_s_kerb_and_a_standard_footpath_every_tree_stands_at_the_kerb():
+    p, s, xy, heading, kb = kerbed_road()
+    kb.path["L"][:] = kerbs.PATH_DEFAULT_M
+    sides = {side: kb.k[side] > 0.5 for side in "LR"}
+    pts = np.array([[500, FACE + 1.4], [510, FACE + 2.0], [520, FACE + 2.9], [530, FACE - 0.9], [540, FACE - 1.5],
+                    [550, FACE + 3.5]])
+    h = np.full(len(pts), 8.0)
+    halves = p.half["L"], p.half["R"]
+    before = st.place(pts, h, xy, heading, *halves, kb, sides)
+    assert (before.behind_m > kerbs.PATH_DEFAULT_M).sum() == 3  # on the grass behind the footpath
+    got = st.place(pts, h, xy, heading, *halves, kb, sides, sides)
+    assert got.index.tolist() == [0, 1, 2, 3] and (got.behind_m <= kerbs.TREE_INTO_PATH_M).all()
+    assert got.left_out == {"too_far_to_move": 0, "on_the_road": 1}
+    trees, _ = kerbs.clear_zones(xy, heading, *halves, kb, 4.0, 2.0)
+    assert not shapely.contains_xy(trees, got.xy[:, 0], got.xy[:, 1]).any()
 
 
 def test_a_tall_tree_stands_far_enough_back_that_its_trunk_clears_the_kerb_s_ramp():
@@ -398,10 +415,106 @@ def test_melbourne_s_trees_replace_the_generic_ones_beside_the_rule_s_kerbs():
     assert fam[2:].tolist() == [species.BROADLEAF, species.BROADLEAF]
     assert summary["height_from"] == {"layer": 0, "canopy model": 0, "species default": 2}
     assert [a.holder for a in attributions] == ["© City of Melbourne"]
+    # Without a parcel to measure the footpath by, tree 1 stands at the kerb however wide the reserve is.
+    data.xy[0, 1] = y0 + FACE + 2.8
+    got, *_ = scenery_stage._street_trees(_Melbourne(), config.load(), generic, c, sec, kb, clear, [], False, [], rng,
+                                          standard_paths=True)
+    assert got.xy[2, 1] - y0 - FACE <= kerbs.TREE_INTO_PATH_M
 
 
 def test_the_regions_read_their_own_council_s_trees():
     from mapcreator import regions
 
-    assert regions.australia(55).street_trees is not None and regions.australia(56).street_trees is None
+    assert regions.australia(55).street_trees is not None and regions.australia(56).street_trees is not None
+    assert regions.australia(50).street_trees is None
     assert regions.TASMANIA.street_trees is not None
+
+
+# -- the City of Sydney's trees: heights of their own ------------------------------------------------------------------
+
+def sydney_tree(x=334000.0, y=6250000.0, **attrs):
+    return {"attributes": {"asset_id": "TS1", "TreeType": "Street Tree", "SpeciesName": "Platanus acerifolia",
+                           "CommonName": "London Plane", "TreeHeight": 12, "TreeCanopyNS": 8} | attrs,
+            "geometry": {"x": x, "y": y}}
+
+
+def test_sydney_s_street_trees_keep_their_height_and_move_to_the_region_s_datum():
+    feats = [sydney_tree(), sydney_tree(TreeType="Park Tree"), sydney_tree(SpeciesName=None, TreeHeight=0),
+             sydney_tree(TreeHeight=812), {"attributes": {"TreeType": "Street Tree"}, "geometry": None}]
+    rows = stp.sydney_rows(feats)
+    assert [(r[0], r[3], r[4], r[5]) for r in rows] == [
+        ("TS1", "Platanus acerifolia", 12.0, 8.0), ("TS1", "London Plane", None, 8.0),
+        ("TS1", "Platanus acerifolia", None, 8.0)]
+    dx, dy = rows[0][1] - 334000.0, rows[0][2] - 6250000.0
+    assert 1.3 < np.hypot(dx, dy) < 1.7 and dx < 0 and dy < 0  # GDA2020 to GDA94: about 1.5 m south-west
+    x, y = rows[0][1], rows[0][2]
+    assert stp.areas_for((x - 50, y - 50, x + 50, y + 50), 28356) == [stp.SYDNEY_TREES]
+    assert stp.areas_for((500000, 6960000, 500100, 6960100), 28356) == []  # Brisbane, in the same zone
+    assert stp.sydney_rows([]) == []
+
+
+def test_sydney_s_layer_is_read_page_by_page(monkeypatch):
+    from types import SimpleNamespace
+
+    asked = []
+
+    def get(url, params=None, **kw):
+        if not url.endswith("/query"):
+            return SimpleNamespace(json=lambda: {"editingInfo": {"dataLastEditDate": 1797955945898}})
+        asked.append(params["resultOffset"])
+        page = {"features": [sydney_tree()] * 2, "exceededTransferLimit": len(asked) < 3}
+        return SimpleNamespace(json=lambda: page)
+
+    monkeypatch.setattr(kl, "_get", get)
+    rows, modified = stp.sydney_trees()
+    assert asked == [0, 2, 4] and len(rows) == 6 and modified == "2026-12-22"
+
+
+@pytest.mark.parametrize("name,family", [
+    ("Lophostemon confertus", species.BROADLEAF), ("Corymbia maculata", species.DRY_SMOOTH),
+    ("Melaleuca quinquenervia", species.TEA_TREE), ("Sapium sebiferum", species.BROADLEAF),
+    ("Agathis robusta", species.CONIFER), ("Livistona australis", species.STREET)])
+def test_sydney_s_common_street_trees_have_a_family(name, family):
+    assert species.street_family(name) == family
+
+
+# -- clear of signs -----------------------------------------------------------------------------------------------------
+
+def test_a_street_tree_crowding_a_sign_or_hiding_a_speed_sign_is_left_out_with_its_trunk(tmp_path):
+    from mapcreator.core import furniture, scenery
+    from mapcreator.core.scene import LocalFrame, Mesh, Scene
+    from mapcreator.pipeline import scenery_stage, track_stage
+    from mapcreator.pipeline.workdir import WorkDir
+
+    frame = LocalFrame(0.0, 0.0, 0.0)
+
+    def board(name, material, x, y, facing):  # a face 0.6 m wide at (x, y), seen by traffic coming from `facing`
+        ac = frame.to_ac(np.full(4, x), y + np.array([-0.3, 0.3, 0.3, -0.3]), np.array([2.0, 2.0, 2.8, 2.8]))
+        return Mesh(name, material, ac.astype(np.float32), np.tile([facing, 0.0, 0.0], (4, 1)).astype(np.float32),
+                    np.zeros((4, 2), np.float32), np.array([[0, 1, 2], [0, 2, 3]]))
+
+    signs = [board("FURNITURE_0", furniture.RETRO_MATERIAL, 100.0, 5.0, -1.0),  # seen from the west
+             board("SIGNAL_0", "signal_metal", 200.0, 5.0, 1.0)]
+    xy = np.array([[92.0, 5.5],  # 8 m before the speed sign: its leaves hide it
+                   [108.0, 5.5],  # 8 m past it: stays
+                   [92.0, 8.0],  # off to its side: stays
+                   [80.0, 5.5],  # 20 m before it: stays
+                   [200.6, 5.0],  # at the name blade
+                   [192.0, 5.5],  # 8 m from it: stays, as only a speed sign needs the view
+                   [100.5, 5.0]])  # at the speed sign, but no council tree
+    street = np.array([True] * 6 + [False])
+    trunks = scenery.trunk_colliders(xy, np.zeros(7), np.full(7, 0.2), np.zeros(7), np.zeros(7), frame)
+    work = WorkDir(tmp_path)
+    fx = work.stage(scenery_stage.STAGE) / "treefx"
+    fx.mkdir(parents=True)
+    pos = frame.to_ac(xy[:, 0], xy[:, 1], np.zeros(7))
+    np.savez(fx / "placement.npz", pos=pos, street=street)
+    scenes = [Scene(frame=frame, meshes=signs), Scene(frame=frame, meshes=trunks)]
+    got = track_stage._trees_crowding_signs(work, scenes)
+    assert np.array(sorted(got)) == pytest.approx(np.array([[92.0, -5.5], [200.6, -5.0]]), abs=1e-3)
+    assert len(scenes[0].meshes) == 2
+    prisms = np.concatenate([m.positions for m in scenes[1].meshes]).reshape(-1, 2 * scenery.TRUNK_SIDES, 3)
+    left = sorted(np.round(prisms.mean(axis=1)[:, 0], 1).tolist())
+    assert left == pytest.approx([80.0, 92.0, 100.5, 108.0, 192.0])
+    np.savez(fx / "placement.npz", pos=pos)  # a placement written before this
+    assert track_stage._trees_crowding_signs(work, scenes) == []
