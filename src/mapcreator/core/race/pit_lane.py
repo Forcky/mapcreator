@@ -12,8 +12,8 @@ makes the whole lane LANE_M, on the side away from the track, along the middle o
 **What the game needs.** The ground between the two speed limit lines is PITLANE (IS_PITLANE=1), which switches on the
 game's limiter; entry and exit are ROAD. `AC_PIT_<k>` are parked cars in the working lane, one per car that can race.
 `ai/pit_lane.ai` runs from the racing line before the entry, down the drive line and back on to the racing line past
-the exit, as people record it in the game (assettocorsamods.net, "how can i make AI path?"). None of it is tried in
-game yet.
+the exit, as people record it in the game (assettocorsamods.net, "how can i make AI path?"). In game a full field
+came in, stopped in its boxes and raced on (docs/race-tracks.md).
 
 The pits work in the real direction only: a reversed layout gets nothing from here.
 """

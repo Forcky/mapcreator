@@ -1,8 +1,8 @@
 """Parking restrictions along a kerbed town road: phase 3b of the kerbs and footpaths research (answered 2 Dec 2026,
 Q1-Q7 and Q10): the bay marks, the yellow no-stopping lines and the parking signs, from a council's kerb restrictions
 (the City of Hobart's Road Kerb Use, `providers.councils.kerb_use`; Brisbane City Council's parking lines,
-`providers.councils.parking_lines`; the City of Melbourne's parking bays, `providers.councils.melbourne_bays`), and the
-bay marks OSM's `parking:*` gives.
+`providers.councils.parking_lines`; the City of Melbourne's parking bays, `providers.councils.melbourne_bays`; the City of
+Sydney's accessible bays, `providers.councils.sydney_bays`), and the bay marks OSM's `parking:*` gives.
 
 **Paint, not parked cars** (Q1): a closed road's kerbs are cleared, so nothing here stands in the road. The marks are
 drawn only, lifted PAINT_LIFT_M over the road and the kerb's channel, which they follow; the drivable road and the
@@ -109,6 +109,8 @@ SHARE_M = 3.0  # two zones' end posts this near are one post
 REPEAT_M = 30.0  # repeaters at most this far apart (Q5)
 MAX_SHIFT_M = 3.0  # a post moves this far into its zone to stand clear, or half a long zone's length, to MAX_END_SHIFT_M
 MAX_END_SHIFT_M = 8.0
+SIGHT_M = 5.0  # no parking post this short of a no-turn sign, where it can move: from 40 m its panels would cover the sign
+SIGHT_ASIDE_M = 1.5  # a sign this far to either side of the post's line of sight along the road is behind it
 PANEL_W_M, PANEL_H_M = 0.4, 0.6  # estimates (AS 1742.11's sizes aren't public)
 PANEL_BOTTOM_M = 2.0  # AS 1428.1's 2,000 mm headroom over a path, as council drawings quote it
 PANEL_GAP_M = 0.05
@@ -729,11 +731,23 @@ class Signed:
     records: list = field(default_factory=list)
 
 
+def _hides(e: float, n: float, along: np.ndarray, read_past: Sequence[tuple[float, float]]) -> bool:
+    """Whether a post at (e, n) stands in front of one of the signs `read_past`, for traffic heading `along`."""
+    for x, y in read_past:
+        ahead = (x - e) * along[0] + (y - n) * along[1]
+        aside = (x - e) * along[1] - (y - n) * along[0]
+        if 0 < ahead < SIGHT_M and abs(aside) < SIGHT_ASIDE_M:
+            return True
+    return False
+
+
 def signs(b: signals._Builder, plan: list[_PostPlan], road: signals._Road, flow: dict, blocked: dict,
-          others: Sequence[tuple[float, float]] = ()) -> Signed:
+          others: Sequence[tuple[float, float]] = (), read_past: Sequence[tuple[float, float]] = ()) -> Signed:
     """The parking posts and panels (module notes) into builder `b`: each post of `plan` on the footpath behind the kerb
     face (`road.place`), moved toward its zone's middle off `blocked` stations (per side), or left out; panels facing
-    traffic coming along its kerb, stacked from PANEL_BOTTOM_M. `others`: posts already standing (e, n)."""
+    traffic coming along its kerb, stacked from PANEL_BOTTOM_M. `others`: posts already standing (e, n). `read_past`: the
+    signs traffic reads past the parking posts (e, n), which a post keeps SIGHT_M clear of on the near side where its
+    zone has room for that."""
     out = Signed()
     standing = [tuple(p) for p in others]
     s = road.s
@@ -746,19 +760,24 @@ def signs(b: signals._Builder, plan: list[_PostPlan], road: signals._Road, flow:
         mid = (zone["from_m"] + zone["to_m"]) / 2
         toward = 1 if mid >= p.station else -1
         i = road.index(p.station)
-        place = None
-        reach = max(MAX_SHIFT_M, min(MAX_END_SHIFT_M, (zone["to_m"] - zone["from_m"]) / 2))
-        while abs(s[i] - p.station) <= reach and 0 <= i < len(s):
+        place = hiding = None
+        length = zone["to_m"] - zone["from_m"]
+        reach = max(MAX_SHIFT_M, min(MAX_END_SHIFT_M, length / 2))
+        further = min(reach + SIGHT_M, length - SHARE_M)  # out of a no-turn sign's view, short of the zone's other end
+        while 0 <= i < len(s) and abs(s[i] - p.station) <= (max(reach, further) if hiding else reach):
             near_end = s[i] - s[0] < END_CLEAR_M or s[-1] - s[i] < END_CLEAR_M
             if (not blocked[p.side][i] and not near_end and road.kerbs is not None
                     and road.kerbs.k[p.side][i] > 0.5):
                 e, n, h = road.place(i, p.side, kc.POST_BEHIND_M)
                 if all(math.hypot(e - x, n - y) >= POST_CLEAR_M for x, y in standing):
-                    place = (i, e, n, h)
-                    break
+                    if not _hides(e, n, flow[p.side](float(s[i])) * road.tangent(i), read_past):
+                        place = (i, e, n, h)
+                        break
+                    hiding = hiding or (i, e, n, h)
             i += toward
             if not 0 <= i < len(s):
                 break
+        place = place or hiding  # the restriction's own sign matters too: better close to the other than missing
         if place is None:
             out.left_out += 1
             out.records.append({"side": p.side, "station_m": round(p.station, 1), "left_out": "no_clear_place"})

@@ -177,7 +177,8 @@ def test_the_route_stage_lists_a_footbridge_with_its_whole_bridge_approaches_and
     # From Overpass, ATTRIBUTION.txt names the railways' and paths' filters too (ODbL 4.6).
     sel = route_stage.osm_selection(work, config.load())
     assert sel == {"overpass_filter": overpass.ROADS_FILTER, "overpass_lines_filter": roads.LINES_SELECTION,
-                   "overpass_service_filter": roads.SERVICE_SELECTION}  # and the driveways' (`core.junctions`)
+                   "overpass_service_filter": roads.SERVICE_SELECTION,
+                   "overpass_details_filter": roads.DETAILS_SELECTION}  # and the driveways' (`core.junctions`)
     note = roads.selection_note(sel, build="test")
     assert overpass.RAILWAYS_FILTER in note and overpass.PATHS_FILTER in note and "index.py" in note
     assert overpass.SERVICE_FILTER in note
