@@ -11,6 +11,7 @@ import zipfile
 from collections import Counter
 
 import numpy as np
+import shapely
 
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
@@ -25,8 +26,8 @@ from mapcreator.core import gates as gates_core
 from mapcreator.core import race, tunnels
 from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core import (ai_line, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5, package,
-                             pit_boxes, signals, stage_boards, start_line, street_lights, street_trees, stub_closures,
-                             stubs, textures, treefx, validate)
+                             pit_boxes, shrubs, signals, stage_boards, start_line, street_lights, street_trees,
+                             stub_closures, stubs, textures, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
                                     RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
                                     logic_dummies, spawn_xy)
@@ -234,7 +235,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     ext = track_dir / "extension"
     ext.mkdir()
-    tree_list = _write_tree_fx(work, ext, without=[(d["x"], d["z"]) for d in dropped if d["what"] == "tree"] + crowding)
+    tree_list = _write_tree_fx(work, ext, without=[(d["x"], d["z"]) for d in dropped if d["what"] == "tree"] + crowding,
+                               scene=scene)
 
     width = sec["half_left"] + sec["half_right"]
     unsealed = _unsealed(sec)
@@ -488,7 +490,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                         source_url=settings.source_url)
     _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), osm_note=osm_note,
                        side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note,
-                       fences=_fenced(work), street_lights=lamp_scene is not None)
+                       fences=_fenced(work), street_lights=lamp_scene is not None,
+                       shrub_note=_shrub_note(work))
     water_file = work.root / mesh_stage.STAGE / "water.json"
     water_type = json.loads(water_file.read_text(encoding="utf-8")).get("type") if water_file.exists() else None
     summary["tree_fx_trees"] = tree_list[1] if tree_list else 0
@@ -725,9 +728,11 @@ def _write_grass_atlas(work: WorkDir, ext, look: grass.Look = grass.TASMANIA) ->
     return round(out.stat().st_size / 1e6, 2)
 
 
-def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = ()) -> tuple[str, int] | None:
+def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (),
+                   scene: Scene | None = None) -> tuple[str, int] | None:
     """Copy the 3D tree models into extension/trees and write their list. Returns (list path, trees). `without`: AC x/z
-    of trunks whose colliders were dropped off the road (`_drop_colliders_on_road`): their trees go too."""
+    of trunks whose colliders were dropped off the road (`_drop_colliders_on_road`): their trees go too. With the
+    mesh stage's `scene`, the bushes are stood on its ground (`_stand_bushes`)."""
     fx = work.root / scenery_stage.STAGE / "treefx"
     placement = fx / "placement.npz"
     if not placement.exists():
@@ -740,6 +745,8 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = ()) 
         keep = gap > DROPPED_TREE_M
         for key in ("pos", "model", "angle", "size", "width"):  # `street` isn't written
             p[key] = p[key][keep]
+    if scene is not None:
+        p = _stand_bushes(work, p, scene)
     if not len(p["model"]):
         return None
     names = [str(n) for n in p["names"]]
@@ -749,6 +756,35 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = ()) 
         shutil.copyfile(fx / f"{name}.bin", out / f"{name}.bin")
     _write_text(out / "trees.txt", treefx.trees_txt(names, p["model"], p["pos"], p["angle"], p["size"], p["width"]))
     return "trees/trees.txt", int(len(p["model"]))
+
+
+def _stand_bushes(work: WorkDir, p: dict, scene: Scene) -> dict:
+    """A Tree FX list with its bushes (`core.shrubs`) stood on the ground as built, and without those on ground too
+    steep for them (`shrubs.settle`) or whose spread reaches a paddock fence. Done here because the scenery stage,
+    which places them, runs beside the mesh stage, which builds the ground and the fences. Every tree stays as it is."""
+    names = [str(n) for n in p["names"]]
+    size = {k: treefx.shrub_model(n).box for k, n in enumerate(names) if n in treefx.SHRUBS}
+    mine = np.flatnonzero(np.isin(p["model"], list(size)))
+    if not len(mine):
+        return p
+    height, spread = np.array([size[int(k)] for k in p["model"][mine]]).T * p["size"][mine]
+    spread = spread * p["width"][mine]
+    pos = np.array(p["pos"], float)
+    e, n, _ = scene.frame.from_ac(pos[mine])
+    ground = mesh_stage._TopNear(scene.meshes, scene.frame, stub_closures.GROUND_PREFIXES)
+    z, stays = shrubs.settle(np.column_stack([e, n]), spread, treefx.SHRUB_SKIRT * height, ground)
+    steep = int((~stays).sum())
+    path = work.root / mesh_stage.STAGE / mesh_stage.FENCES
+    fences = json.loads(path.read_text(encoding="utf-8"))["fences"] if path.exists() else []
+    if fences:
+        lines = shapely.MultiLineString([f["line"] for f in fences])
+        stays &= shapely.distance(shapely.points(e, n), lines) > spread
+    log.info("bushes: %d stand; %d left out on ground too steep, %d against a paddock fence", int(stays.sum()), steep,
+             len(mine) - steep - int(stays.sum()))
+    pos[mine[stays], 1] = z[stays] - scene.frame.h0
+    keep = np.ones(len(pos), bool)
+    keep[mine[~stays]] = False
+    return p | {"pos": pos[keep]} | {key: p[key][keep] for key in ("model", "angle", "size", "width")}
 
 
 DROPPED_TREE_M = 0.5  # a tree this near a trunk collider dropped off the road is that trunk's tree
@@ -826,14 +862,22 @@ STREET_LIGHTS_LINE = ("The street lights' positions are estimated: they're space
                       "not where the real lights are.")
 
 
+def _shrub_note(work: WorkDir) -> tuple:
+    """The lines ATTRIBUTION.txt says about the track's heath, scrub and gorse bushes (`core.shrubs.NOTE`); none on a
+    track without any."""
+    return shrubs.NOTE if (work.root / scenery_stage.STAGE / scenery_stage.SHRUBS).exists() else ()
+
+
 def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bool = False,
                        osm_note: str = "", side_roads: bool = False, rings: bool = False,
-                       access_note: bool = False, fences: bool = False, street_lights: bool = False) -> None:
+                       access_note: bool = False, fences: bool = False, street_lights: bool = False,
+                       shrub_note: tuple = ()) -> None:
     """`osm_note` says how the OpenStreetMap data was selected (`osm_roads.selection_note`, ODbL 4.6). `side_roads`:
     the track has side roads' stubs, whose centrelines centreline.geojson holds too; `rings`: and roundabouts' rings
     (`core.roundabouts`). `access_note`: its route uses a track or a forestry, permit or farm road, so it says the real
     roads may be closed (`route_stage.ACCESS_LINE`). `fences`: it has paddock fences (`core.fences`), so it says they're
-    an estimate. `street_lights`: it has street lights, whose places are a rule's (`core.street_lights`), not data."""
+    an estimate. `street_lights`: it has street lights, whose places are a rule's (`core.street_lights`), not data.
+    `shrub_note`: the lines that say its bushes are modelled."""
     held = ("." if not (side_roads or rings) else ", and those of the side roads' first metres." if not rings
             else ", and those of the roundabouts' rings and the side roads' first metres.")
     lines = [
@@ -856,6 +900,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         *(["", "The farm fences are an estimate: they follow the property boundaries beside farmland, and no survey says",
            "where the real ones stand."] if fences else []),
         *(["", STREET_LIGHTS_LINE] if street_lights else []),
+        *(["", *shrub_note] if shrub_note else []),
         "",
         "Textures, 3D tree models and building materials are procedurally generated by mapcreator.",
         "This track requires Custom Shaders Patch (CSP), which draws its trees and water. It isn't built to work without it.",
