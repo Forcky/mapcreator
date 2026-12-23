@@ -418,17 +418,14 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         edge_break = on if edge_break is None else {k: np.asarray(edge_break[k], bool) | on[k] for k in "LR"}
     if "lane_marked" in sec:  # no centre line where the lanes are painted one by one (`core.lane_marks`)
         deck_kw = deck_kw | {"lanes": sec["lane_marked"]}
-    if unpainted is not None:
-        edge_break = unpainted if edge_break is None else {
-            k: np.asarray(edge_break[k], bool) | unpainted[k] for k in "LR"}
     if tunnels:  # the road under a box's roof in chunks of its own, which CSP lights as inside (`core.tunnels`)
         deck_kw = deck_kw | {"shade": tunnels.shade()}
     if decks:
         meshes = mesh.ribbon_meshes(rb, c["s"], frame, style=style, skirt=gmap is None, cut=decks.cut(cut),
-                                    edge_break=edge_break, **deck_kw)
+                                    edge_break=edge_break, unpainted=unpainted, **deck_kw)
     else:
         meshes = mesh.ribbon_meshes(rb, c["s"], frame, style=style, skirt=gmap is None, cut=cut,
-                                    edge_break=edge_break, **deck_kw)
+                                    edge_break=edge_break, unpainted=unpainted, **deck_kw)
     meshes += kerb_meshes
     meshes += (built.meshes if built is not None else []) + (ring_built.meshes if ring_built is not None else [])
     if cross_built is not None:
@@ -798,7 +795,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     kerb = _kerbed(work, job, found, plan, ramp_plan, section_stage.roundabouts(work, job), c, sec)
     # A race track (`core.race`) has none of a country road's furniture; what it has instead is built last.
     place = race_track.venue(work)
-    unpainted = race_track.edge_gaps(place, c["s"], c["xy"], c["heading"]) if place is not None else None
+    unpainted = race_track.unpainted(place, c, sec, frame) if place is not None else None
 
     def build(stubs_now):
         ramps_now = ramp_state["ramps"]
@@ -1199,7 +1196,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     race_materials, race_stats = {}, None
     if place is not None:
         mesh.race_road(meshes)
-        for item in race_track.build(place, race_track.context(place, c, sec, frame, meshes), work, STAGE):
+        ctx, meshes = race_track.cut_patches(place, c, sec, frame, meshes)
+        meshes = race_track.split_bypass(place, ctx, meshes)
+        for item in race_track.build(place, ctx, work, STAGE):
             meshes += item.meshes
             race_materials |= item.materials
             for name, image in item.textures.items():
