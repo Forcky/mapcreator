@@ -52,7 +52,7 @@ def test_the_deck_is_level_and_clears_the_highest_tarmac():
     ctx = context(lambda e, n: np.where(n > 5.5, 0.8, 0.0), pit)
     rec, = footbridges.plan(venue(crossing(STRAIGHT, 12.0)), ctx)
     assert rec["drawn"] and rec["estimated"] and rec["clearance_from"] == "estimated"
-    assert rec["top"] == pytest.approx(0.8 + footbridges.CLEARANCE_M + footbridges.DEPTH_M)
+    assert rec["top"] == pytest.approx(0.8 + footbridges.CLEARANCE_M + footbridges.MARGIN_M + footbridges.DEPTH_M)
     built = footbridges.build([rec], ctx)
     assert heights(built, "_DECK").min() >= 0.8 + validate.OVERHEAD_CLEARANCE_M - 1e-3
     deck, = [m for m in built.meshes if "_DECK" in m.name]

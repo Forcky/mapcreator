@@ -46,6 +46,7 @@ from mapcreator.core.race import Built, Context, Venue
 from mapcreator.core.scene import Material, Mesh
 
 CLEARANCE_M = paths.CLEARANCE_M
+MARGIN_M = 0.03  # over that, for the road's slope between the points its height is sampled at
 BEND_DEG = 40.0  # a turn in the way sharper than this is where its deck ends and its stairs start
 WIDTH_M = 1.8  # walkway and sides (estimate)
 WIDTH_RANGE_M = (1.2, 5.0)
@@ -246,7 +247,7 @@ def _plan_one(venue: Venue, ctx: Context, cr: dict) -> dict:
     if not math.isfinite(road):
         return rec | {"reason": "it doesn't pass over the track as built"}
     clearance, source = _clearance(cr, facts)
-    top = road + clearance + DEPTH_M
+    top = road + clearance + MARGIN_M + DEPTH_M
 
     # Stairs keep off the tarmac, and never go through a barrier.
     keep_off = shapely.union_all([ctx.tarmac.buffer(TARMAC_CLEAR_M), barriers])
