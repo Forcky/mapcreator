@@ -187,3 +187,75 @@ def test_should_geos_fail_the_terrain_is_left_as_delaunay_made_it(monkeypatch):
     corridor = shapely.box(-20.0, -20.0, 30.0, 24.0)
     pts, plain, (pts2, _, tri) = _triangulate(ring, others, shapely.Polygon(ring), corridor)
     assert len(pts2) == len(pts) and np.array_equal(tri, plain)
+
+
+def test_the_ground_s_normals_are_shared_where_a_flat_strip_meets_a_steep_bank():
+    """In game (New Town, Dec 2026) a low sun drew a hard edge where the strip behind a footpath met a bank."""
+    from mapcreator.core.scene import Mesh
+
+    def quad(name, pts):
+        pos = np.array(pts, np.float32)
+        return mesh._mesh(name, "terrain", pos, np.array([[0, 1, 2], [1, 3, 2]]), pos[:, [0, 2]])
+
+    strip = quad("1GRASS_K000", [(0, 0, 0), (0, 0, 9), (2, 0, 0), (2, 0, 9)])
+    bank = quad("1GRASS_T000", [(2, 0, 0), (2, 0, 9), (5, -3, 0), (5, -3, 9)])
+    road = quad("1ROAD_000", [(-3, 0, 0), (-3, 0, 9), (0, 0, 0), (0, 0, 9)])
+    before = road.normals.copy()
+    assert isinstance(strip, Mesh) and mesh.share_ground_normals([strip, bank, road]) == 4
+    assert np.allclose(strip.normals[2:], bank.normals[:2])
+    assert np.allclose(strip.normals[2:, 1], np.cos(np.radians(22.5)), atol=1e-4)
+    assert np.allclose(road.normals, before)
+
+
+def _beside_a_footpath(dem, **kw):
+    """A straight road east, 7 m wide at 10 m, with a kerbed footpath 4 m wide on its left."""
+    n = 201
+    xy = np.column_stack([np.arange(n, dtype=float), np.zeros(n)])
+    half, flat = np.full(n, 3.5), np.zeros(n)
+    path = (np.full(n, 4.0), np.full(n, 0.2))
+    return mesh.build_ribbon(xy, np.full(n, 10.0), flat, flat, half, half, flat, flat, dem, path_l=path, **kw)
+
+
+def test_a_footpath_s_bank_runs_out_past_the_skirt_and_keeps_the_ground_s_own_shape():
+    """The footpath's height over the ground faded out over the skirt's 4 m or so made two thirds of the steep ground
+    behind footpaths (New Town and Summerleas Road, Dec 2026)."""
+    def dem(e, n):  # 0.7 m under the footpath's back edge, falling 1 in 10 away from the road
+        return 9.5 - 0.1 * np.maximum(np.asarray(n, float) - 7.5, 0.0) + 0.0 * np.asarray(e, float)
+
+    short, rb = _beside_a_footpath(dem), _beside_a_footpath(dem, run_out=True)
+    assert short.banks == [] and short.run_out(dem) is dem
+    edge = rb.left_cols.start
+    i = 100
+    assert np.allclose(rb.e, short.e) and np.allclose(rb.n, short.n)
+    back = rb.left_cols.stop - 2
+    assert rb.h[i, back] == short.h[i, back] == pytest.approx(10.2)
+    ground = rb.run_out(dem)
+    far = 7.5 + mesh.BANK_RUN * 0.7
+    # One even fade from the back edge, over the skirt and on: the DEM's own fall and 1 in 12 more.
+    y = np.linspace(rb.n[i, edge], far, 20)
+    assert np.allclose(ground(np.full(20, 100.0), y), dem(0.0, y) + 0.7 * (1 - (y - 7.5) / (far - 7.5)), atol=1e-6)
+    assert rb.h[i, edge] == pytest.approx(float(ground(np.array([100.0]), rb.n[i:i + 1, edge])[0]))
+    assert np.allclose(ground(np.full(3, 100.0), np.array([far, far + 5, -30.0])),
+                       dem(0.0, np.array([far, far + 5, -30.0])))
+    # Held short by something beside the road, it fades within the skirt as before.
+    cap = np.full(len(rb.e), 9.0)
+    held = _beside_a_footpath(dem, run_out=True, skirt_cap_l=cap)
+    assert held.h[i, edge] == pytest.approx(float(dem(0.0, held.n[i, edge])))
+    # Ground above the footpath (a cutting) isn't touched past the skirt.
+    assert _beside_a_footpath(lambda e, n: np.full(np.shape(e), 11.0), run_out=True).banks == []
+
+
+def test_a_circuit_s_bank_runs_out_the_same_either_side_of_its_join():
+    a = np.linspace(0.0, 2 * np.pi, 629)
+    xy = 100.0 * np.column_stack([np.cos(a), np.sin(a)])
+    half, flat = np.full(len(a), 3.5), np.zeros(len(a))
+    path = (np.full(len(a), 4.0), np.full(len(a), 0.2))
+    # Room beside it to run out everywhere but near one station just past the join.
+    cap = np.full(len(a), np.inf)
+    cap[3] = 9.0
+    rb = mesh.build_ribbon(xy, np.full(len(a), 10.0), a + np.pi / 2, np.full(len(a), 0.01), half, half, flat, flat,
+                           lambda e, n: np.full(np.shape(e), 9.4), path_r=path, skirt_cap_r=cap, run_out=True,
+                           closed=True)
+    (_, lift, far), = rb.banks
+    assert far[0] == far[-1] and lift[0] == pytest.approx(lift[-1])
+    assert far.max() > 1.0 and np.abs(np.diff(far)).max() <= mesh.BANK_TAPER * 1.2  # held short on both sides of it

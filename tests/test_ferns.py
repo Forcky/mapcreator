@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core import ferns, scenery, species, sprites, treefx
+from mapcreator.core import ferns, gates, scenery, species, sprites, treefx
 from mapcreator.core.scene import LocalFrame
 from mapcreator.pipeline import scenery_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
@@ -120,9 +120,9 @@ def test_the_model_is_light_and_carries_only_its_own_textures():
     assert ((px[..., 1] - px[..., 0])[solid] >= sprites.MIN_LEAF_GREEN - 2).mean() > 0.85  # Tree FX's leaf test
 
 
-def _stage(tmp_path, per_ha=150.0, understorey=None):
+def _stage(tmp_path, per_ha=150.0, understorey=None, fords=()):
     n = len(S)
-    c = {"s": S, "xy": ROAD, "heading": np.zeros(n)}
+    c = {"s": S, "xy": ROAD, "z": np.zeros(n), "heading": np.zeros(n)}
     sec = {"half_left": np.full(n, 3.0), "half_right": np.full(n, 3.0)}
     vmap = SimpleNamespace(ferns_per_ha=lambda xy: np.full(len(xy), per_ha), attributions=())
     region = SimpleNamespace(understorey=understorey)
@@ -133,7 +133,7 @@ def _stage(tmp_path, per_ha=150.0, understorey=None):
     before = dict(np.load(out / "treefx" / "placement.npz"))
     job = SimpleNamespace(track_id="t", layouts=SimpleNamespace(value="both"))
     summary, colliders = scenery_stage._tree_ferns(region, None, vmap, job, c, sec, trees.xy, FLAT, frame, out, [],
-                                                   None, None, [shapely.LineString(ROAD).buffer(7.5)])
+                                                   None, None, [shapely.LineString(ROAD).buffer(7.5)], fords=fords)
     return before, dict(np.load(out / "treefx" / "placement.npz")), summary, colliders
 
 
@@ -149,6 +149,18 @@ def test_ferns_join_the_tree_list_and_change_no_other_tree(tmp_path):
     crown = after["size"][n:] * after["width"][n:] * treefx.fern_model().box[1]
     assert crown.min() > 1.3 and crown.max() < 3.2
     assert colliders and all(m.name.startswith("1WALL_TRUNK_F_") and not m.renderable for m in colliders)
+
+
+def test_none_stands_in_a_ford_s_water(tmp_path):
+    def by_the_ford(after):
+        x, side = after["pos"][:, 0], np.abs(after["pos"][:, 2])
+        return int(((after["model"] == len(after["names"]) - 1) & (x > 900) & (x < 1100) & (side < 8.5)).sum())
+
+    dry = _stage(tmp_path / "dry")[1]
+    ford = {"from_s": 900.0, "to_s": 1100.0, "level": 0.3}  # over the road and the flat ground beside it
+    wet = _stage(tmp_path / "wet", fords=[ford])[1]
+    assert by_the_ford(dry) > 0 and by_the_ford(wet) == 0
+    assert _stage(tmp_path / "out", fords=[dict(ford, left_out="at_an_end")])[2] == _stage(tmp_path / "dry")[2]
 
 
 def test_attribution_says_the_ferns_are_modelled(tmp_path):
