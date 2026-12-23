@@ -122,6 +122,29 @@ def layouts_for(choice: str) -> list[Layout]:
     return [Layout("forward", False, "forward"), Layout("reverse", True, "reverse")]
 
 
+@dataclass(frozen=True)
+class RaceGrid:
+    """A race track's grid: two abreast, the front row's boxes `front_m` behind the start line. The defaults are
+    Baskerville's, as painted, for a track whose own grid isn't known."""
+
+    rows: int = 13
+    row_m: float = 15.93
+    column_m: float = 5.1
+    front_m: float = 0.7
+    pole: str = "right"  # of the direction of travel
+
+    @classmethod
+    def from_fact(cls, fact: dict | None) -> RaceGrid:
+        f = fact or {}
+        d = cls()
+        return cls(int(f.get("rows", d.rows)), float(f.get("row_pitch_m", d.row_m)),
+                   float(f.get("column_gap_m", d.column_m)), float(f.get("front_behind_line_m", d.front_m)),
+                   str(f.get("pole", d.pole)))
+
+
+RACE_CAR_BACK_M = 3.3  # from a race grid box's front to the middle of the car in it
+
+
 @dataclass
 class RoadModel:
     """What the logic needs about the road, in driving order for one layout."""
@@ -141,6 +164,8 @@ class RoadModel:
     kerb_left: np.ndarray | None = None
     kerb_right: np.ndarray | None = None
     closed: bool = False  # a circuit: the last station is the first again (`core.circuit`)
+    start_m: float = GATE_FROM_END_M  # the start gate's place, before anything in its way moves it
+    race_grid: RaceGrid | None = None  # a race track's painted grid
 
     @classmethod
     def from_arrays(cls, s, xy, z, heading, curvature, grade, half_l, half_r, slope_l, slope_r,
@@ -222,8 +247,20 @@ def grid(road: RoadModel) -> list[tuple[float, float]]:
     it come pairs, GRID_ROW_M apart, or single file where the road is too narrow for two cars side by side, as
     many as fit before the road's start, up to GRID_MAX. A circuit has the lap's own road behind it, so always
     GRID_MAX, the last of them at distances below 0 where it's single file.
+
+    A race track's cars stand in its painted boxes (`RaceGrid`), pole first.
     """
-    front = GATE_FROM_END_M - SPAWN_BEFORE_GATE_M
+    if road.race_grid is not None:
+        g, spots = road.race_grid, []
+        for k in range(2 * g.rows):
+            d = road.start_m - g.front_m - RACE_CAR_BACK_M - (k // 2) * g.row_m
+            left = (k % 2 == 0) == (g.pole == "left")
+            p = road.at(d)
+            room = p["half_left" if left else "half_right"] - GRID_CAR_HALF_M
+            off = min(g.column_m / 2, max(room, 0.0))
+            spots.append((d, off if left else -off))
+        return spots
+    front = road.start_m - SPAWN_BEFORE_GATE_M
     spots = [(front, 0.0)]
     d = front
     while len(spots) < GRID_MAX:
@@ -286,13 +323,13 @@ def gate_distances(road: RoadModel, avoid: list[tuple[float, float]] = (),
     an end would stand on the road as built. The start gate stays ahead of the grid's front spot and the finish leaves
     at least GATE_FROM_END_M of run-off. A circuit's: its start/finish line, placed as a start gate is, and its two
     sector gates, a third and two thirds of a lap on from it (`SECTOR_REACH`)."""
-    start = clear_gate(GATE_FROM_END_M, list(avoid), GATE_FROM_END_M - SPAWN_BEFORE_GATE_M + GATE_AHEAD_OF_GRID_M,
-                       road.length / 2, fits=fits)
+    start = clear_gate(road.start_m, list(avoid), road.start_m - SPAWN_BEFORE_GATE_M + GATE_AHEAD_OF_GRID_M,
+                       road.start_m + road.length / 2 - GATE_FROM_END_M, fits=fits)
     if road.closed:
         third = road.length / SECTORS
-        return start, *(clear_gate(start + k * third, list(avoid), start + (k - SECTOR_REACH) * third,
-                                   min(start + (k + SECTOR_REACH) * third, road.length), third * SECTOR_REACH, fits)
-                        for k in range(1, SECTORS))
+        sectors = [(start + k * third) % road.length for k in range(1, SECTORS)]
+        return start, *(clear_gate(d, list(avoid), d - SECTOR_REACH * third, min(d + SECTOR_REACH * third, road.length),
+                                   third * SECTOR_REACH, fits) for d in sectors)
     finish = clear_gate(finish_distance(road.length), list(avoid), road.length / 2, road.length - GATE_FROM_END_M,
                         fits=fits)
     return start, finish
@@ -359,7 +396,7 @@ def spawn_spots(road: RoadModel) -> list[tuple[str, float, float]]:
     """Every spawn's (dummy name, distance along the layout, offset from the centreline, + = left): the grid's pit
     and start spots, then the hot-lap spawn, each nudged off the road mesh's vertices (SPAWN_NUDGE_ALONG_M). They keep
     their usual places whatever the gates do."""
-    spots = [*grid(road), (GATE_FROM_END_M - HOTLAP_BEFORE_GATE_M, 0.0)]
+    spots = [*grid(road), (road.start_m - HOTLAP_BEFORE_GATE_M, 0.0)]
     # Off the road mesh's vertices (SPAWN_NUDGE_ALONG_M): a centreline spot moves to the left, a pair's spot outward.
     spots = [(d + SPAWN_NUDGE_ALONG_M, offset + (SPAWN_NUDGE_ACROSS_M if offset >= 0 else -SPAWN_NUDGE_ACROSS_M))
              for d, offset in spots]
