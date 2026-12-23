@@ -38,6 +38,7 @@ from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import parking as parking_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import signs as signs_core
+from mapcreator.core import street_lights as lights_core
 from mapcreator.core import crossing_roads, rail_and_paths
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
@@ -87,6 +88,7 @@ SIGNS = "signs.json"
 GATES = "gates.json"
 # The parking bays, yellow lines and parking signs as drawn (`core.parking`): each post, or why it isn't drawn.
 PARKING = "parking.json"
+STREET_LIGHTS = "street_lights.npz"  # where a street light may stand (`core.street_lights.Plan`), for the track stage
 # The speed limits the furniture used (`core.speed_zones`): where a government's speed zones covered the route, and
 # where they and OSM's `maxspeed` agree or disagree, with the disagreeing stretches.
 SPEED_LIMITS = "speed_limits.json"
@@ -332,7 +334,8 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     verges = tunnels_core.merged_verges(decks.verges() if decks else {}, tunnels.verges() if tunnels else {})
     rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
                            sec["slope_left"], sec["slope_right"], decks.embanked(sample) if decks else sample,
-                           skirt_cap_l=caps[0], skirt_cap_r=caps[1], closed=circuit.is_closed(c["xy"]), **verges,
+                           skirt_cap_l=caps[0], skirt_cap_r=caps[1], closed=circuit.is_closed(c["xy"]), run_out=True,
+                           **verges,
                            **(kerb.kerbs.ribbon() if kerb is not None else {}))
     main_xy = np.vstack([c["xy"], ring_pts]) if rings else c["xy"]
     main_xy = ramps_core.with_centres(main_xy, ramps)
@@ -383,6 +386,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     if decks:  # batters on fills, the ground kept under open decks, and points under them for the terrain
         ground = decks.ground(ground)
         extra = decks.footprint_points(extra, ground)
+    ground = rb.run_out(ground)  # the banks behind footpaths, past the skirt
     if crossed is not None:
         crossed["footprint"] = extra  # for the railways and paths under the route's bridges (`_rail_and_paths`)
     # A section stage from before surfaces has no styles: all sealed and marked, as it was built then.
@@ -422,6 +426,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         meshes += mesh.terrain_meshes(rb, TERRAIN_CORRIDOR_M, ground, frame, ground=gmap.materials,
                                       classes=grass.MESHES, fold_skirt=True, extra=extra,
                                       cut=grass.CUT_MATERIAL if getattr(gmap, "cuts", True) else None)
+    mesh.share_ground_normals(meshes)  # nor where the strip behind a footpath meets a bank
     meshes += water_core.meshes(water, frame)
     if decks:
         deck_meshes, decks.stats = decks.meshes(rb, frame, ground, cut=cut)
@@ -914,6 +919,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, PARKING, {"version": parking_core.FORMAT_VERSION, **park.stats, "drawn": park.records})
         textures[parking_core.TEXTURE] = str(out / f"{parking_core.TEXTURE}.png")
         park.atlas.image.save(textures[parking_core.TEXTURE])
+    # Where a street light's column may stand (`core.street_lights`): the track stage puts them up, last, once the trees
+    # and everything else beside the road are known.
+    (out / STREET_LIGHTS).unlink(missing_ok=True)
+    crossed_kerb = {side: kerb.x[side] > 0 for side in "LR"} if kerb is not None else None
+    light_plan = lights_core.plan(c["s"], c["run"], [r["tags"] for r in runs], sec["half_left"], sec["half_right"],
+                                  kerb.kerbs.k if kerb is not None else None, rails=masks,
+                                  blocked=furniture_mouths(post_mouths, crossed_kerb))
+    if light_plan is not None:
+        np.savez_compressed(out / STREET_LIGHTS, **light_plan.arrays())
     if not job.circuit:  # a circuit's road has no ends to wall off
         meshes += roadside.end_walls(c["s"], c["xy"], c["z"], c["heading"], dem.sample, frame)
     # Railways and paths crossing the route (`core.rail_and_paths`), on the ground and road built above.
@@ -982,6 +996,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                                  ground=stub_closures.TopSurface(meshes, frame, boxes))
         meshes += ford_water
 
+    # The far ends of the roads under the route's bridges fade into the ground (`crossing_roads.fade_meshes`).
+    fades, fade_materials = crossing_roads.fade_meshes(crossed.get("built"), frame)
+    meshes += fades
     # The bridges over the route (`core.crossing_roads`), and the roads crossing it as drawn.
     deck_meshes, deck_stats = crossing_roads.decks(crossing, frame, ground_dem.sample)
     meshes += deck_meshes
@@ -1068,6 +1085,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             # The gates' and cattle grids' (`core.gates`), and the fords' water.
             **(gated.materials if gated is not None else {}),
             **(gates_core.water_materials() if ford_water else {}),
+            **fade_materials,
         },
         textures=textures,
     )
