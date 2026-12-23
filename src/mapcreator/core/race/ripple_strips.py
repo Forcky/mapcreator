@@ -8,7 +8,8 @@ records are marked `estimated`:
   more, LONG_SHARE of the corner's length;
 - one on the outside on the way out, from OUTSIDE_AFTER_M past the tightest place, OUTSIDE_M long. It stops
   BETWEEN_M short of the next strip on that side, and is left out if that makes it under SHORTEST_M;
-- none on the way in, where Baskerville has none.
+- none on the way in, where Baskerville has none;
+- neither at a corner the venue's facts say has none (`no_ripple_strips`).
 
 **Shape.** A strip starts level at the road's edge and rises evenly to its back, then slopes down to the verge. There's
 no step anywhere a tyre can reach: the ends rise from nothing, and the front is tucked under the road's edge. The FIA's
@@ -62,7 +63,7 @@ PAINT = {"ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.04, "ksSpecularEX
 
 def plan(venue: Venue, ctx: Context) -> list[dict]:
     facts = venue.facts.get("ripple_strips")
-    records = [_from_fact(f, ctx) for f in facts] if facts else _by_rule(ctx)
+    records = [_from_fact(f, ctx) for f in facts] if facts else _by_rule(venue, ctx)
     return [part for r in records for part in _clear(r, venue, ctx)]
 
 
@@ -87,10 +88,13 @@ def _from_fact(fact: dict, ctx: Context) -> dict:
                    **{k: fact.get(k) for k in ("width_m", "rise_m", "block_m", "colours")})
 
 
-def _by_rule(ctx: Context) -> list[dict]:
+def _by_rule(venue: Venue, ctx: Context) -> list[dict]:
     closed = is_closed(ctx.xy)
+    bare = {_nearest_corner(f["xy"], ctx) for f in venue.facts.get("no_ripple_strips", ())}
     inside, outside = [], []
-    for c in ctx.corners:
+    for i, c in enumerate(ctx.corners):
+        if i in bare:
+            continue
         if c.turn_deg >= LONG_TURN_DEG:
             half = max(INSIDE_M, LONG_SHARE * (c.to_m - c.from_m)) / 2
             mid = min(max(c.apex_m, c.from_m + half), max(c.to_m - half, c.from_m + half))
@@ -112,6 +116,17 @@ def _by_rule(ctx: Context) -> list[dict]:
         for r in found:
             r["from_m"], r["to_m"] = max(r["from_m"], float(ctx.s[0])), min(r["to_m"], float(ctx.s[-1]))
     return sorted((r for r in found if r["to_m"] - r["from_m"] >= SHORTEST_M), key=lambda r: r["from_m"])
+
+
+def _nearest_corner(xy, ctx: Context) -> int | None:
+    """Which of the corners has its tightest place nearest to `xy`, along the route."""
+    at, _ = ctx.station(*xy)
+
+    def away(c):
+        d = abs(c.apex_m - at)
+        return min(d, ctx.length - d) if is_closed(ctx.xy) else d
+
+    return min(range(len(ctx.corners)), key=lambda i: away(ctx.corners[i]), default=None)
 
 
 def _clear(r: dict, venue: Venue, ctx: Context) -> list[dict]:
