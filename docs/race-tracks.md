@@ -59,6 +59,32 @@ What the pipeline does with each:
 
 Add `providers/venues/w<id>.py`, named for the circuit's OpenStreetMap way, with a `FACTS` dict. Use only sources whose licence allows it: never another person's game track, and never imagery under a NoDerivatives licence.
 
+## Pit lane
+
+`core/race/pit_lane.py`. The lane is cut into the ground as patches. The lane's painted lines aren't drawn yet.
+
+- **Where it is:** the venue's `pit_lane` ways, in the facts' order where they give one, else OpenStreetMap's. Beside a mapped `pit_wall` the drive line keeps close to the wall, where Motorsport Australia's circuit race regulations put the fast lane. Nothing is built where the ways don't run from the track back to the track.
+- **Working lane:** paved areas OpenStreetMap maps as part of the pit lane (Symmons Plains' concrete apron), or the ground between the facts' `pit_wall` and `pit_lane_outer_edge` (Baskerville, measured from theLIST's AerialPhoto2024). With neither, enough to make the whole lane 12 m wide (an estimate).
+- **Speed limit:** the ground between the two limit lines is `PITLANE`, and the entry and exit are `ROAD`. The lines stand 10 m past the working lane's ends (an estimate), or at the facts' `pit_limits`. The boards say 40 km/h, Motorsport Australia's limit; the game's own limiter works at 80 km/h.
+- **Pit boxes:** one `AC_PIT_<k>` per parked car, at least 7 m apart, up to 26, the first 12 m before the working lane ends so that a car can pull out, none where the lane bends tighter than 60 m. Symmons Plains takes 26 and Baskerville 14. Neither track's own boxes are known.
+- **AI line:** `ai/pit_lane.ai` follows the racing line to 25 m before the entry, then the drive line at 40 km/h, and is back on the racing line 70 m past the exit.
+- **Wall:** a slab 1 m high along `pit_wall`. Its real height isn't known.
+- **Direction:** the real one only. A reversed layout gets no pit boxes or AI line from here.
+- **Seen in game** (December 2026):
+  - Symmons Plains, a race with 26 cars low on fuel: all came in on the same lap, stopped 3 to 11 cm from the middle of their own box, stood 5 to 25 s and raced on. None hit the wall or the garages, or used the lane as a short cut.
+  - One car driven in and out at both tracks: no bump at the entry or the exit, and the pit status starts and ends within 5 m of the limit lines.
+  - When nearly all leave at once, cars pass through each other in the lane and part of the way down the exit road. The game seems to switch car collisions off there.
+  - At Baskerville no AI car left its box in 3 minutes of practice. Nor did any at one of the game's own tracks in the same test, so it isn't this track.
+  - **Not seen yet:** the 12 m to pull out from the first box, and limit lines right across the lane.
+
+## Pit buildings
+
+`core/race/pit_buildings.py`.
+
+- **Which:** buildings the facts' `pit_buildings` name as `garages` or `tower`, or whose name in OpenStreetMap says so, within 60 m of the pit lane.
+- **Garages:** a roller door every 6 m or so on the walls facing the lane (an estimate: no source gives the number of garages at Symmons Plains). Each door goes down to its own ground, as a long row stands on a slope.
+- **Tower:** glazed all round its top storey. Two storeys where no source says (Baskerville's is such an estimate).
+
 ## Layouts
 
 `core/race/layouts.py`. A race track can be driven more than one way: Symmons Plains' motorcycles take the bus stop, 122 m that replaces 100 m of the car circuit just after Turn 2. Each way is a layout of the one installed track, picked in the game.

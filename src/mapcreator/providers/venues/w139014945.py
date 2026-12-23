@@ -82,6 +82,13 @@ FACTS = {
     "start_lights": {"at": [147.2948755, -42.7462245], "arm_m": 1.7, **PHOTO},
     # The ways OSM maps as driveways: the pit entry, off the inside of the last corner, then the pit lane.
     "pit_lane": {"ways": [1030896542, 1030896556], **PHOTO},
+    # The low wall between the straight and the pit lane, in driving order, and the lane's sealed edge on its other side.
+    "pit_wall": {"lonlat": [[147.2945544, -42.7465798], [147.2948228, -42.7462789], [147.2950963, -42.7459855],
+                            [147.2954001, -42.7456395], [147.2954609, -42.7455756]], **PHOTO},
+    "pit_lane_outer_edge": {"lonlat": [[147.2945890, -42.7463621], [147.2947207, -42.7462191], [147.2948726, -42.7460536],
+                            [147.2950347, -42.7458731], [147.2951765, -42.7457302], [147.2952981, -42.7456023]], **PHOTO},
+    # The control tower by the start line, which OSM maps as a plain building. How many storeys it has isn't known.
+    "pit_buildings": [{"way": 1030896548, "kind": "tower", **PHOTO}],
     # Its seven white huts, a couple of metres square. No sign can be read: the numbers count them from the start line,
     # which fits the Hobart Sporting Car Club's Regularity Enduro manual (v7.2, 2025 draft): point 4 is at Skyline and
     # 5 at Calvins, the start of the main straight.

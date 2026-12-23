@@ -10,6 +10,15 @@ CONCRETE = {"kind": "concrete", "source": "speedcafe.com, 29 Mar 2016: about 1 k
 
 FACTS = {
     "name": {"value": "Symmons Plains Raceway", "source": "OpenStreetMap", "licence": "ODbL 1.0", "estimated": False},
+    # Where the pit lane OSM maps (way 87207952), at its built width, opens off the outside of the road, 10 m wide: worked
+    # out from those, not measured.
+    "edge_gaps": [{"lonlat": [[147.2503533, -41.6554221], [147.2501193, -41.6555383]], "note": "pit entry",
+                   "source": "OpenStreetMap", "licence": "ODbL 1.0", "estimated": True},
+                  {"lonlat": [[147.2498544, -41.6590997], [147.2498884, -41.6592347]], "note": "pit exit",
+                   "source": "OpenStreetMap", "licence": "ODbL 1.0", "estimated": True}],
+    # OSM's way named "Pit Garages".
+    "pit_buildings": [{"way": 347401152, "kind": "garages", "source": "OpenStreetMap", "licence": "ODbL 1.0",
+                       "estimated": False}],
     # Flag points 1 to 7 exist, 4 at the hairpin and 5 on the curve into the main straight (the Hobart Sporting Car
     # Club's Regularity Enduro manual, v7.2, 2025 draft). No source we may use shows where they stand. Each is taken to
     # belong to the corner of its number, given here by the corner's tightest place on OpenStreetMap's circuit.
