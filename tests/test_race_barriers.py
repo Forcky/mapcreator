@@ -213,6 +213,19 @@ def test_a_traced_bend_is_smooth_and_a_sharp_corner_stays():
     assert shapely.LineString(square).length == pytest.approx(40)
 
 
+def test_a_rail_beside_the_pit_lane_faces_the_road():
+    line = [(-50, -58), (50, -58)]  # 3 m from the road's edge, 1 m from the pit lane's
+    ctx = oval()
+    ctx.road = ctx.tarmac
+    ctx.tarmac = shapely.union_all([ctx.road, shapely.box(-100, -70, 100, -59)])
+    got = barriers.build(barriers.plan(race.Venue(1, "Test", facts={"barriers": [fact("a", "rail", line)], **DONE}), ctx),
+                         ctx)
+    rail = next(m for m in got.meshes if m.material == barriers.RAIL and m.renderable)
+    y = np.column_stack(ctx.frame.from_ac(rail.positions)[:2])[:, 1]
+    # The posts stand behind the beams, which bulge towards the track: more of the rail's points are on its side.
+    assert np.median(y) > -58
+
+
 def test_nothing_to_build():
     built = barriers.build([], oval())
     assert built.meshes == [] and built.materials == {} and built.textures == {} and built.zones is None

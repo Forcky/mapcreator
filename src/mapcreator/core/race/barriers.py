@@ -349,7 +349,7 @@ def build(records: list[dict], ctx: Context) -> Built:
     meshes: list[Mesh] = []
     zones = []
     for k, r in enumerate(records):
-        line = _facing(np.asarray(r["line"], float), ctx.tarmac)
+        line = _facing(np.asarray(r["line"], float), _road(ctx))
         zones.append(shapely.buffer(shapely.LineString(line), depth(r) / 2 + 0.5))
         length = shapely.LineString(line).length
         n = max(int(round(length / CHUNK_M)), 1)
@@ -368,6 +368,12 @@ def build(records: list[dict], ctx: Context) -> Built:
                             for m in KN5 if m in used or (m == RAIL and meshes)},
                  textures={m: images[m]() for m in KN5 if m in used or (m == RAIL and meshes)},
                  records=records, zones=shapely.union_all(zones) if zones else None)
+
+
+def _road(ctx: Context):
+    """The race track's own tarmac, without a pit lane or a sealed run-off where the mesh stage tells them apart."""
+    road = getattr(ctx, "road", None)
+    return ctx.tarmac if road is None else road
 
 
 def _facing(line: np.ndarray, tarmac) -> np.ndarray:
