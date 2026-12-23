@@ -121,7 +121,7 @@ A venue's facts may hold `footbridges`, one entry per bridge: `way` (OSM id), an
 
 ## Flag marshal posts (`core/race/marshal_posts.py`)
 
-A small white hut at each flag marshal post, with its number on the side approaching cars see and two fire extinguishers. The huts are solid (`1WALL_MARSHAL_k`). There are no marshals or flags yet.
+A small white hut at each flag marshal post, with its number on the side approaching cars see and two fire extinguishers. The huts are solid (`1WALL_MARSHAL_k`). Two made-up marshals stand in each (`MARSHALS_k`), one looking up the track and one down it.
 
 Where they stand comes from the first of these that knows:
 
@@ -136,13 +136,24 @@ Where they stand comes from the first of these that knows:
 | Sign | 400 x 300 mm, black on white, facing the approach | Motorsport Australia 8.25, 3.3 |
 | Number | 0.0 at the start line, 2.0 at turn 2, 2.5 half way to turn 3 | Motorsport Australia 8.25, 3.3 |
 | Which side, and 35 m before the corner's tightest place | inside | ours, fitted to Baskerville's huts on theLIST's 2024 aerial photo. Mount Panorama's posts in OpenStreetMap mostly stand outside |
+| Marshals' clothes | navy overalls: not a flag's colour | FIA Appendix H, 2.5; the navy is our choice, and so is two to a hut |
 | The hut's height, openings and extinguishers | | guesses; its 2.4 m square plan is from the same photo |
 
 The two standards were read as summaries, so check their wording before quoting them.
 
 An estimated post also keeps off the pit lane, service roads and buildings OpenStreetMap has, whether or not they're built.
 
-Seen in game at both tracks (23 Dec 2026): the numbers read the right way round, no hut stands on the road or has anything through it, and Baskerville's post 5 stopped a car at 39 km/h. Whether a number can be read in headlights isn't known. Baskerville's seven huts stand where they were measured, but for three that move 0.7 to 1.5 m out of the tyre walls where those are built too. All are clear of the road, and each sees the next over the ground. Symmons Plains' seven are estimates: from 3 to 4 is 614 m and from 4 to 5 is 689 m, over the FIA's 500 m, and 3 doesn't see 4. They're left so because the club that races there numbers only seven points.
+Seen in game at both tracks (23 Dec 2026): the numbers read the right way round, no hut stands on the road or has anything through it, and Baskerville's post 5 stopped a car at 39 km/h. Whether a number can be read in headlights isn't known, and the marshals were added after that test. Baskerville's seven huts stand where they were measured, but for three that move 0.7 to 1.5 m out of the tyre walls where those are built too. All are clear of the road, and each sees the next over the ground. Symmons Plains' seven are estimates: from 3 to 4 is 614 m and from 4 to 5 is 689 m, over the FIA's 500 m, and 3 doesn't see 4. They're left so because the club that races there numbers only seven points.
+
+**Flags** (`core/marshal_flags.py`). With Custom Shaders Patch, a track Lua script (`extension/marshals.lua`) has the marshal at a post wave:
+
+| Flag | When | Where |
+| --- | --- | --- |
+| Yellow | a car that has been racing drops under 15 km/h for 3 s, out of the pits | the last post before it |
+| Green | with a yellow | the post after the car |
+| Blue | in a race, a car a lap up is within 80 m behind | the post the slower car is coming to, within 200 m |
+
+Which flag goes where follows FIA Appendix H, 2.5, again read as a summary. The numbers are ours. A post shows one flag at a time, yellow before green before blue, and keeps yellow and green out for 5 s after the reason has gone. It's for show: the game's own flags, penalties and AI don't change. The flags are turned by up to 25° to face a driver 60 m before the post. Every flag is in the KN5 as six frames of a wave, hidden (`Mesh.visible`), so without the patch there are marshals but no flags. The tests run the script against a stand-in for CSP. **In game** (24 Dec 2026, Baskerville): the script loads without an error, all three colours come out where they should, and none shows at rest or at a race start. The turn towards the driver was added after that. Not checked: the flags at night.
 
 `plan`'s records say where each post's place came from (`from`), whether it is `estimated`, how far it is to the next and whether it sees it.
 
