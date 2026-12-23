@@ -20,6 +20,8 @@ the usual way of removing adverse crown in a curve, and every shape along the wa
 
 **Narrow roads** get less camber: at most 4% under 5 m wide, rising to the full 7% at 6.4 m (`camber_limit`),
 and they always keep a little crown (`crown_kept`), so a single-lane road never becomes one tilted plane.
+
+**Race tracks** bank more than public roads: up to 18% (`RACE_SUPERELEVATION`).
 """
 
 from __future__ import annotations
@@ -34,6 +36,9 @@ CROWN = 0.025
 # NATSPEC AUS-SPEC 0052 (geometric rural road design, unsealed): "Minimum cross-fall: More than 4%".
 CROWN_UNSEALED = 0.045
 MAX_SUPERELEVATION = 0.07
+# A race track's own limit. The 2 m LiDAR reads up to 15% at Baskerville and 17% at Symmons Plains, always leaning into
+# the bend and within 1 cm of a plane across 7 m, so it's the road that is banked and not the ground beside it.
+RACE_SUPERELEVATION = 0.18
 # The camber limit by carriageway width: NARROW_CAMBER at or under NARROW_CAMBER_WIDTH_M, MAX_SUPERELEVATION at or
 # over FULL_CAMBER_WIDTH_M, straight between (`camber_limit`). On a 4 m road the DEM's two camber samples are 3 m
 # apart and catch the hillside and the cut and fill beside the road: over a third of Lower Swamp Road read 7% or
@@ -330,9 +335,9 @@ def narrowness(width) -> np.ndarray:
                    0.0, 1.0)
 
 
-def camber_limit(width) -> np.ndarray:
-    """The largest camber (superelevation) a road this wide gets: 4% under 5 m, rising to 7% at 6.4 m."""
-    return MAX_SUPERELEVATION - (MAX_SUPERELEVATION - NARROW_CAMBER) * narrowness(width)
+def camber_limit(width, most: float = MAX_SUPERELEVATION) -> np.ndarray:
+    """The largest camber (superelevation) a road this wide gets: 4% under 5 m, rising to `most` at 6.4 m."""
+    return most - (most - NARROW_CAMBER) * narrowness(width)
 
 
 def crown_kept(width) -> np.ndarray:
@@ -340,15 +345,15 @@ def crown_kept(width) -> np.ndarray:
     return NARROW_CROWN_KEPT * narrowness(width)
 
 
-def half_slopes(e: np.ndarray, crown=CROWN, keep=0.0) -> tuple[np.ndarray, np.ndarray]:
+def half_slopes(e: np.ndarray, crown=CROWN, keep=0.0, most: float = MAX_SUPERELEVATION) -> tuple[np.ndarray, np.ndarray]:
     """Fall from centre to the left and right edges, given superelevation e (+ = left edge higher). `crown` and
-    `keep` are one number or one per station.
+    `keep` are one number or one per station; `most` is the largest camber taken.
 
     The two halves meet at a break of 2 x crown on a straight. As |e| grows the high side turns, and the break
     shrinks to nothing at |e| = crown: one plane from there on. With `keep` the break never falls under
     2 x keep, so the road keeps a crown; the extra tilt then goes on both sides, about the centre.
     """
-    e = np.clip(e, -MAX_SUPERELEVATION, MAX_SUPERELEVATION)
+    e = np.clip(e, -most, most)
     a = np.abs(e)
     half_break = np.maximum(crown - a, keep)  # how far the two halves' falls sit above a plane tilted by |e|
     high = half_break - a

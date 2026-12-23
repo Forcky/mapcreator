@@ -13,7 +13,7 @@ from PIL import Image
 from test_circuit import E0, EMPTY, N0, STAGES, Crowns, Ground, at, osm, ring
 
 from mapcreator import config, regions
-from mapcreator.core import ai_line, kn5, layout, package, race, racing_line
+from mapcreator.core import ai_line, kn5, layout, mesh, package, race, racing_line
 from mapcreator.core import section as section_core
 from mapcreator.core.scene import Material, Mesh
 from mapcreator.job import Job, Waypoint
@@ -499,3 +499,23 @@ def test_symmons_plains_layouts_go_by_their_own_names():
     assert routing.race_track_message("Symmons Plains Raceway", names) == (
         "Symmons Plains Raceway is built as a race track with 2 layouts to pick from in the game: Car circuit and Bus "
         "stop circuit.")
+
+
+def test_a_verge_climbs_to_a_bank_beside_the_road_and_no_steeper_than_run_off_may():
+    n = 200
+    flat, half = np.zeros(n), np.full(n, 5.0)
+    xy = np.column_stack([np.arange(n, dtype=float), flat])
+
+    def ground(e, k):  # left: a bank 1 m up; right: 0.2 m up at first, then a fill, then a hole in the data
+        return np.where(k > 0, 11.0, np.where(e < 80, 10.2, np.where(e < 150, 8.0, np.nan)))
+
+    def verges(**kw):
+        rb = mesh.build_ribbon(xy, np.full(n, 10.0), flat, flat, half, half, flat, flat, ground, **kw)
+        return rb.h[:, rb.left_cols.stop - 2] - 10.0, rb.h[:, rb.right_cols.start + 1] - 10.0
+
+    left, right = verges(verge_climb=race_track.VERGE_RISE)
+    fall = -mesh.VERGE_M * mesh.VERGE_FALL
+    assert left == pytest.approx(np.full(n, mesh.VERGE_M * race_track.VERGE_RISE))
+    assert right[[20, 120, 180]] == pytest.approx([0.2, fall, fall]), "elsewhere it falls as any verge does"
+    assert np.abs(np.diff(right)).max() < 0.05, "eased along the road"
+    assert np.concatenate(verges()) == pytest.approx(np.full(2 * n, fall)), "and on any other road everywhere"

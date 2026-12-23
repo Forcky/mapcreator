@@ -18,6 +18,10 @@ What a purpose-built circuit has that a public road doesn't. The first section c
 
 Checked so far: Baskerville Raceway (1,979 m) and Symmons Plains Raceway (2,383 m) build from real data and pass validation. In game (CSP 0.2.11, 23 Dec 2026), 8 AI cars raced 4 laps of each: every lap was counted, none got stuck, and there's no jolt where the lap joins. 26 cars have raced at Symmons Plains. Baskerville's reverse layout has been raced; Symmons Plains' two haven't.
 
+**Banking.** Public roads get at most 7% camber. A race track gets what the elevation data shows, up to 18% (`section.RACE_SUPERELEVATION`): the 2 m LiDAR reads up to 15% in Baskerville's corners and 17% at Symmons Plains' hairpin, always leaning into the bend.
+
+**Verges** climb to a bank beside the road, by at most 25% (the most FIA's Appendix O gives for run-off), and fall away from the road everywhere else (`verge_climb` in `core/mesh.py`). A country road's verge always falls, which leaves a bank beside it as a step.
+
 ## Paint and brake boards (`core/race/markings.py`)
 
 Drawn 15 mm over the road, with no surface of its own. The road's edge lines are in its texture (above).
