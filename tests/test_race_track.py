@@ -305,6 +305,15 @@ def test_an_item_sees_the_track_and_goes_into_it(built):
         assert {"RACETEST_0", "RACELAYOUT_0"} <= names
 
 
+def test_an_item_s_data_files_are_added_once_each():
+    files = {}
+    race_track.add_data(files, {"cameras.ini": "a"}, "cameras")
+    assert files == {"cameras.ini": "a"}
+    for name in ("cameras.ini", "surfaces.ini", "../cameras_1.ini", "a/b.ini", "cameras.txt"):
+        with pytest.raises(ValueError):
+            race_track.add_data(files, {name: "b"}, "other")
+
+
 def test_with_too_few_boxes_the_grid_is_cut_to_match():
     def dummy(name):
         return types.SimpleNamespace(name=name)
