@@ -203,7 +203,7 @@ def lane(venue: Venue, ctx: Context) -> Lane | None:
         strip = drive.part(a, b).buffer(side * (LANE_M - FAST_M / 2), single_sided=True)
         parts.append(strip)
         estimated.append("working_lane")
-    tarmac = ctx.tarmac if ctx.tarmac is not None else shapely.Polygon()
+    tarmac = ctx.road if ctx.road is not None else ctx.tarmac
     near = shapely.unary_union(parts)
     closed = shapely.union(near, tarmac.intersection(near.buffer(20.0))).buffer(JOIN_M).buffer(-JOIN_M)
     built = [shapely.Polygon(b["xy"]).buffer(0) for b in venue.buildings if len(b["xy"]) > 3]
