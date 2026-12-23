@@ -15,6 +15,10 @@ FACTS = {
     "layouts": [{"way": 141008363, "key": "cars", "name": "Car circuit", "estimated": False, **CORONER},
                 {"way": 219074167, "key": "bus_stop", "name": "Bus stop circuit", "width_m": 10.0, "estimated": False,
                  **CORONER}],
+    # The hairpin's tarmac runs out to the trap behind it (OSM way 347401264). No open source gives its shape, so it's
+    # worked out from the two (`core.race.run_off`).
+    "sealed_run_off": [{"to_area": 347401264, "source": "supercars.com, 6 April 2017: the hairpin's tarmac run-off was "
+                                                        "extended", "licence": "none needed: a fact", "estimated": True}],
     # What the walls OpenStreetMap maps are made of, by way.
     "barrier_kinds": [
         {"way": 347401504, **CONCRETE},
