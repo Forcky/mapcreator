@@ -79,6 +79,14 @@ Each step below is a decision or an account for the operator to set up. They are
    - Make the routing copy of the same extract (osmium-tool), import a GraphHopper car graph from it and serve it to the web app only (`deploy/graphhopper/README.md`).
    - **Re-import after any change to `deploy/graphhopper/`.** GraphHopper refuses a graph imported with another model or other encoded values. The forestry tracks' phase 2 changed all three: the custom model (tracks of every grade, public service roads), the encoded values (`surface`, for the soft track note) and the extract it imports (driveways, car park aisles and `4wd_only=yes` ways left out). Until the router is re-imported, its previews refuse grade 4 and 5 tracks and public service roads that the build takes (`docs/known-issues.md`).
    - Set `MAPCREATOR_ROUTER=graphhopper` and `MAPCREATOR_GRAPHHOPPER_URL`.
+   - **Racing circuits.** GraphHopper can't preview one: its car knows no `highway=raceway`, and its import drops the small islands of road that circuits are. The web app answers for them itself from an index of Australia's raceways, with the build's own router. Make it from the same extract, with osmium-tool and pyosmium, then mount it read-only and set `MAPCREATOR_RACEWAY_INDEX` to its path:
+
+     ```sh
+     osmium tags-filter australia-latest.osm.pbf w/highway=raceway -o raceways.osm.pbf
+     python -m mapcreator.providers.osm.index build raceways.osm.pbf raceways.sqlite
+     ```
+
+     Without it, points on a circuit are refused or moved to a road nearby, as before.
    - Once every worker runs a build that knows a job's guide, set `MAPCREATOR_ROUTE_GUIDE=true` on the web app: each job then carries the preview's path and the build follows it, so a road the preview passed isn't refused because the build's own routing found another way (`docs/data-flows.md`).
 4. **Web app.**
    - Deploy `deploy/examples/compose.web.yaml`, behind TLS on a public hostname (`MAPCREATOR_PUBLIC_URL`). The app serves `/robots.txt` and `/sitemap.xml`, and gives its pages a canonical link, at that address; without it the sitemap uses the address each request came in on and the pages carry no canonical link.

@@ -11,7 +11,9 @@ build does, so keep the sample modest.
     python scripts/route_survey.py report results.jsonl
 
 A sampled route is what a person clicks: points on roads in one of `AREAS`, each a few metres off the road's line, in
-three styles: both ends on one named road, from one road to another, and with points in between. It's drawn at random
+five styles: both ends on one named road, from one road to another, with points in between, round a loop to a finish
+near the start, and a circuit (`Job.circuit`). Points that shape a route stand on through roads, as a person puts them
+there to say which way to go: one in a dead-end street only asks for a way back out of it. It's drawn at random
 from a seed and never looked at first, so the sample can't be chosen to suit the builder. `run` then does what the page
 and the web app do: preview it, refuse what the preview refuses (that person never gets to press Build), send the
 previewed line's points as waypoints (`job_waypoints`, the page's `jobWaypoints`) with the preview's path as the guide,
@@ -90,11 +92,12 @@ MAIN = {"motorway", "trunk", "primary", "secondary", "tertiary"}
 MINOR = {"unclassified", "residential"}
 CLASSES = {"motorway": {"motorway", "trunk", "primary"}, "city": MAIN | MINOR, "suburb": MAIN | MINOR,
            "town": MAIN | MINOR, "forestry": MAIN | MINOR | {"track"}}
-STYLES = (("one_road", 0.45), ("a_to_b", 0.25), ("points", 0.2), ("loop", 0.1))
+STYLES = (("one_road", 0.4), ("a_to_b", 0.25), ("points", 0.15), ("loop", 0.1), ("circuit", 0.1))
 MIN_APART_M, MAX_APART_M = 400.0, 25_000.0
 LOOP_CLOSE_M = 80.0  # a loop's finish is this near its start
 CLICK_M = 6.0  # how far a click lands from the road's line, one standard deviation
 SHAPE_SPACING_M = 1000.0  # app.js SHAPE_SPACING_M
+LOOP_SPACING_M = 250.0  # app.js LOOP_SPACING_M
 MAX_WAYPOINTS = 25
 LOCK_STALE_S = 90 * 60
 
@@ -115,7 +118,7 @@ def sample_area(area, data: dict, count: int, rng: random.Random, only: str | No
     name, state, setting, w, s, e, n = area
     nodes = {x["id"]: (x["lon"], x["lat"]) for x in data["elements"] if x["type"] == "node"}
     wanted = CLASSES.get(setting, MAIN | MINOR)
-    ways, by_name = [], defaultdict(list)
+    ways, through, by_name = [], [], defaultdict(list)  # `through`: those a point in between stands on
     for x in data["elements"]:
         tags = x.get("tags") or {}
         if x["type"] != "way" or tags.get("highway") not in wanted or tags.get("access") in ("no", "private"):
@@ -124,6 +127,8 @@ def sample_area(area, data: dict, count: int, rng: random.Random, only: str | No
         if len(pts) < 2:
             continue
         ways.append(pts)
+        if tags["highway"] in MAIN:
+            through.append(pts)
         if tags.get("name"):
             by_name[tags["name"]].extend(pts)
     names = sorted(k for k, pts in by_name.items() if len(pts) >= 4)
@@ -138,32 +143,46 @@ def sample_area(area, data: dict, count: int, rng: random.Random, only: str | No
             pts = by_name[rng.choice(names)]
             points = [rng.choice(pts), rng.choice(pts)]
         else:
-            points = [rng.choice(rng.choice(ways)) for _ in range(2 if style == "a_to_b" else rng.randint(3, 5))]
-            if style == "loop":  # round their middle, then back to a point on the start's road or one near it
+            if style == "a_to_b":
+                points = [rng.choice(rng.choice(ways)) for _ in range(2)]
+            elif not through:
+                continue
+            elif style == "points":  # its ends anywhere, and between them in the order a person clicks: outwards
+                first, last = (rng.choice(rng.choice(ways)) for _ in range(2))
+                between = [rng.choice(rng.choice(through)) for _ in range(rng.randint(1, 3))]
+                points = [first, *sorted(between, key=lambda p: metres(first, p)), last]
+            else:
+                points = [rng.choice(rng.choice(through)) for _ in range(rng.randint(3, 5))]
+            if style in ("loop", "circuit"):  # round their middle
                 mid = [sum(p[k] for p in points) / len(points) for k in (0, 1)]
                 points.sort(key=lambda p: math.atan2(p[1] - mid[1], p[0] - mid[0]))
+            if style == "circuit":
+                points.append(points[0])
+            if style == "loop":  # back to a point on the start's road or one near it
                 near = [p for way in ways for p in way if 0 < metres(p, points[0]) < LOOP_CLOSE_M]
                 if not near:
                     continue
                 points.append(rng.choice(near))
-            if style == "points":  # in the order a person would click them: outwards from the first
-                points = points[:1] + sorted(points[1:], key=lambda p: metres(points[0], p))
         legs = [metres(a, b) for a, b in zip(points, points[1:])]
-        shortest = min(legs[:-1] if style == "loop" else legs)  # a loop's last point is beside its first on purpose
+        # A loop's last point is beside its first on purpose.
+        shortest = min(legs[:-1] if style == "loop" else legs)
         if shortest < MIN_APART_M / len(legs) or not MIN_APART_M <= sum(legs) <= MAX_APART_M:
             continue
+        clicks = [_click(rng, p) for p in points]
+        if style == "circuit":
+            clicks[-1] = clicks[0]  # the page sends its first point again
         out.append({"id": f"{name.lower().replace(' ', '_')[:20]}_{len(out):02d}".replace("'", ""), "area": name,
-                    "state": state, "setting": setting, "style": style, "points": [_click(rng, p) for p in points]})
+                    "state": state, "setting": setting, "style": style, "points": clicks})
     return out
 
 
-def job_waypoints(points: list, line: list) -> list:
+def job_waypoints(points: list, line: list, circuit: bool = False) -> list:
     """The page's `jobWaypoints` (service/static/app.js): the ends, and points along the previewed line."""
     cum = [0.0]
     for a, b in zip(line, line[1:]):
         cum.append(cum[-1] + metres(a, b))
-    count = min(MAX_WAYPOINTS - 2, int(cum[-1] // SHAPE_SPACING_M))
-    if count < 1 or len(line) < 2:
+    count = min(MAX_WAYPOINTS - 2, int(cum[-1] // (LOOP_SPACING_M if circuit else SHAPE_SPACING_M)))
+    if count < (2 if circuit else 1) or len(line) < 2:
         return points
     out, j = [points[0]], 1
     for k in range(1, count + 1):
@@ -186,9 +205,11 @@ def prepare(rec: dict, router) -> tuple[dict | None, dict]:
     def wps(points):
         return [Waypoint(lon=p[0], lat=p[1]) for p in points]
 
+    circuit = rec["style"] == "circuit"
+
     def ask(points):
         try:
-            preview = router.preview(wps(points))
+            preview = router.preview(wps(points), circuit=circuit)
         except routing.RouterUnavailable:
             raise
         except (routing.RoutingError, routing.OutOfArea) as e:
@@ -207,7 +228,7 @@ def prepare(rec: dict, router) -> tuple[dict | None, dict]:
     preview, info = ask(rec["points"])
     if preview is None:
         return None, info
-    points = job_waypoints(through(preview, rec["points"]), preview["coordinates"])
+    points = job_waypoints(through(preview, rec["points"]), preview["coordinates"], circuit)
     # The web app guides the build along the preview it showed (`api.ShownRoutes`), or previews the job's own waypoints
     # again where they aren't on it, and refuses the job there if that turns back.
     again = preview
@@ -219,7 +240,7 @@ def prepare(rec: dict, router) -> tuple[dict | None, dict]:
     points = [[w.lon, w.lat] for w in routing.line_ends(again, wps(points))]
     try:
         job = Job(track_id=re.sub(r"[^a-z0-9_]", "_", f"survey_{rec['id']}")[:32], waypoints=wps(points),
-                  guide=routing.guide(again, wps(points)))
+                  guide=routing.guide(again, wps(points)), circuit=circuit)
     except ValidationError as e:
         return None, {**info, "outcome": "submit_refused", "kind": "invalid_job", "message": str(e.errors()[0]["msg"])}
     return json.loads(job.model_dump_json()), info
@@ -233,7 +254,12 @@ def build_one(job_file: Path, result_file: Path, route_only: bool) -> None:
     from mapcreator.service import worker
 
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
-    stage = ["start"]
+    stage, began = ["start"], []
+
+    def on_stage(name):
+        stage[0] = name
+        began.append((name, time.monotonic()))
+
     job = load_job(job_file)
     try:
         if route_only:
@@ -247,7 +273,7 @@ def build_one(job_file: Path, result_file: Path, route_only: bool) -> None:
             settings = replace(config.load(), work_dir=job_file.parent)
             length = route_stage.run(job, settings, WorkDir.for_job(job_file.parent, job))["length_m"]
         else:
-            out = worker.run_pipeline(job, job_file.parent, lambda name: stage.__setitem__(0, name))
+            out = worker.run_pipeline(job, job_file.parent, on_stage)
             length = out.summary["length_m"]
         result = {"outcome": "built", "length_m": length}
     except Exception as e:  # noqa: BLE001 - every failure is what this is here to count
@@ -256,6 +282,8 @@ def build_one(job_file: Path, result_file: Path, route_only: bool) -> None:
         result = {"outcome": "refused" if shown else "failed", "stage": stage[0],
                   "kind": (detail or {}).get("kind") or code or type(e).__name__, "message": str(e)[:2000],
                   "detail": detail, "traceback": None if shown else traceback.format_exc()[-3000:]}
+    began.append(("end", time.monotonic()))
+    result["stage_s"] = {n: round(b[1] - t, 1) for (n, t), b in zip(began, began[1:])}
     result_file.write_text(json.dumps(result), encoding="utf-8")
 
 
@@ -265,6 +293,49 @@ def _locked(path: Path | None) -> bool:
         return path is not None and time.time() - path.stat().st_mtime < LOCK_STALE_S
     except OSError:
         return False
+
+
+def _number(path: Path | None) -> float | None:
+    """The number in a file that may be changed during a run; None without one."""
+    try:
+        return None if path is None else float(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _wait(cmd: list[str], log, timeout_s: float, **how) -> tuple[int, float]:
+    """Run a build: (exit code, seconds it ran). Time spent suspended for someone else's work doesn't count."""
+    child, ran, last = subprocess.Popen(cmd, stdout=log, stderr=log, **how), 0.0, time.monotonic()
+    while True:
+        try:
+            code = child.wait(1.0)
+        except subprocess.TimeoutExpired:
+            code = None
+        now = time.monotonic()
+        ran += now - last if now - last < 10 else 0.0
+        last = now
+        if code is not None:
+            return code, ran
+        if ran > timeout_s:
+            child.kill()
+            child.wait()
+            raise subprocess.TimeoutExpired(cmd, timeout_s)
+
+
+def _keep(tmp: Path, rec: dict, keep: Path) -> None:
+    """Copy what a build found out about its road to `keep`/<route id>: the route, the profile, and every stage's own
+    reports (the gates' places and validation's figures are in those)."""
+    route = next(iter(tmp.glob("*/01_route")), None)
+    if route is None:
+        return
+    root, to = route.parent, keep / rec["id"]
+    for name in ("01_route", "02_profile"):
+        if (root / name).exists():
+            shutil.copytree(root / name, to / name, dirs_exist_ok=True)
+    for f in root.glob("0*_*/*.json"):
+        if f.stat().st_size < 5_000_000 and f.parent.name not in ("01_route", "02_profile"):
+            (to / f.parent.name).mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, to / f.parent.name / f.name)
 
 
 def _read(path: Path) -> list[dict]:
@@ -282,9 +353,29 @@ def run(args) -> None:
     write = threading.Lock()
     low = {"creationflags": subprocess.BELOW_NORMAL_PRIORITY_CLASS} if os.name == "nt" else {}
 
+    gate, running = threading.Lock(), [0]
+
+    def may_start() -> bool:
+        with gate:
+            stop, most = _number(args.stop_file), _number(args.jobs_file)
+            if _locked(args.pause_while) or (stop and time.time() > stop) or (most and running[0] >= most):
+                return False
+            running[0] += 1
+            return True
+
     def one(rec: dict) -> None:
-        while _locked(args.pause_while):
-            time.sleep(20)
+        while not may_start():
+            stop = _number(args.stop_file)
+            if stop and time.time() > stop:
+                return  # left for the next run
+            time.sleep(3)
+        try:
+            build(rec)
+        finally:
+            with gate:
+                running[0] -= 1
+
+    def build(rec: dict) -> None:
         t0 = time.monotonic()
         job, info = prepare(rec, router)
         if job is not None:
@@ -293,15 +384,23 @@ def run(args) -> None:
                 (tmp / "job.json").write_text(json.dumps(job), encoding="utf-8")
                 cmd = [sys.executable, __file__, "build-one", str(tmp / "job.json"), str(tmp / "result.json")]
                 with (tmp / "log.txt").open("w", encoding="utf-8") as log:
-                    code = subprocess.run(cmd + (["--route-only"] if args.route_only else []), stdout=log, stderr=log,
-                                          timeout=args.timeout, **low).returncode
+                    code, ran = _wait(cmd + (["--route-only"] if args.route_only else []), log, args.timeout, **low)
+                info["ran_s"] = round(ran, 1)
                 info |= (json.loads((tmp / "result.json").read_text(encoding="utf-8"))
                          if (tmp / "result.json").exists() else {"outcome": "failed", "kind": f"exit {code}"})
                 lines = (tmp / "log.txt").read_text(encoding="utf-8", errors="replace").splitlines()
                 info["warnings"] = [x[:400] for x in lines if x.startswith(("WARNING", "ERROR"))][:40]
+                info["route_log"] = [x[:600] for x in lines if "route:" in x][:20]
+                if info["outcome"] != "built":
+                    info["log_tail"] = [x[:600] for x in lines[-40:]]
             except subprocess.TimeoutExpired:
                 info["outcome"] = "timeout"
             finally:
+                if args.keep:
+                    try:
+                        _keep(tmp, rec, args.keep)
+                    except Exception as e:  # noqa: BLE001 - extra data: never lose a result to it
+                        print(f"{rec['id']}: profile not kept: {type(e).__name__} {e}", flush=True)
                 shutil.rmtree(tmp, ignore_errors=True)
         info["seconds"] = round(time.monotonic() - t0, 1)
         with write, args.results.open("a", encoding="utf-8") as f:
@@ -349,6 +448,9 @@ def main() -> None:
     p.add_argument("--only", nargs="*", help="just these route ids")
     p.add_argument("--scratch", type=Path, help="where builds work (they're removed after)")
     p.add_argument("--pause-while", type=Path, help="start no build while this file exists (and is under 90 min old)")
+    p.add_argument("--jobs-file", type=Path, help="a file with how many builds may run at once, read before each")
+    p.add_argument("--stop-file", type=Path, help="a file with a time (epoch seconds) after which no build starts")
+    p.add_argument("--keep", type=Path, help="copy each build's route, profile and reports to this folder")
     p = sub.add_parser("build-one")
     p.add_argument("job", type=Path)
     p.add_argument("result", type=Path)

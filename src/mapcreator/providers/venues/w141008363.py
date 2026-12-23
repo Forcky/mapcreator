@@ -3,12 +3,63 @@
 # The finding of 2010 describes the track: only its facts are used.
 CORONER = {"source": "Coroner's Court of Tasmania, a finding of 2010, sections 13.5 to 13.12",
            "licence": "none needed: a fact"}
+NEWS = {"licence": "none needed: a fact", "estimated": True}
+# Which of the mapped walls these are is inferred from their length, 988 m.
+CONCRETE = {"kind": "concrete", "source": "speedcafe.com, 29 Mar 2016: about 1 km of concrete inside the circuit, from "
+                                          "part way down the back straight round to Turn 2", **NEWS}
 
 FACTS = {
     "name": {"value": "Symmons Plains Raceway", "source": "OpenStreetMap", "licence": "ODbL 1.0", "estimated": False},
+    # Where the pit lane OSM maps (way 87207952), at its built width, opens off the outside of the road, 10 m wide: worked
+    # out from those, not measured.
+    "edge_gaps": [{"lonlat": [[147.2503533, -41.6554221], [147.2501193, -41.6555383]], "note": "pit entry",
+                   "source": "OpenStreetMap", "licence": "ODbL 1.0", "estimated": True},
+                  {"lonlat": [[147.2498544, -41.6590997], [147.2498884, -41.6592347]], "note": "pit exit",
+                   "source": "OpenStreetMap", "licence": "ODbL 1.0", "estimated": True}],
+    # OSM's way named "Pit Garages".
+    "pit_buildings": [{"way": 347401152, "kind": "garages", "source": "OpenStreetMap", "licence": "ODbL 1.0",
+                       "estimated": False}],
+    # Flag points 1 to 7 exist, 4 at the hairpin and 5 on the curve into the main straight (the Hobart Sporting Car
+    # Club's Regularity Enduro manual, v7.2, 2025 draft). No source we may use shows where they stand. Each is taken to
+    # belong to the corner of its number, given here by the corner's tightest place on OpenStreetMap's circuit.
+    "marshal_posts": [
+        {"number": n, "at": at, "on_road": True, "source": "OpenStreetMap; numbers from the Hobart Sporting Car Club",
+         "licence": "ODbL 1.0", "estimated": True} for n, at in (
+            ("1", [147.250159, -41.6585633]),
+            ("2", [147.2499121, -41.6591693]),
+            ("3", [147.2515623, -41.6596744]),
+            ("4", [147.2568917, -41.6634278]),
+            ("5", [147.2518103, -41.6587346]),
+            ("6", [147.2516562, -41.6553718]),
+            ("7", [147.2501032, -41.6555964]),
+        )],
     # The bus stop, just after Turn 2, is the motorcycles' way round. It's 10 m wide between its two corners, and about
     # 8 m at its narrowest just past the second, which isn't built.
     "layouts": [{"way": 141008363, "key": "cars", "name": "Car circuit", "estimated": False, **CORONER},
                 {"way": 219074167, "key": "bus_stop", "name": "Bus stop circuit", "width_m": 10.0, "estimated": False,
                  **CORONER}],
+    # The hairpin's tarmac runs out to the trap behind it (OSM way 347401264). No open source gives its shape, so it's
+    # worked out from the two (`core.race.run_off`).
+    "sealed_run_off": [{"to_area": 347401264, "source": "supercars.com, 6 April 2017: the hairpin's tarmac run-off was "
+                                                        "extended", "licence": "none needed: a fact", "estimated": True}],
+    # The hairpin, at its tightest place on OpenStreetMap's circuit: a wall or rail runs round the outside of the way out,
+    # and the inside is too steeply banked to cut. Remembered, not measured or seen in a photo.
+    "no_ripple_strips": [{"at": [147.2568917, -41.6634278], "source": "recollection of someone who knows the track",
+                          "licence": "none needed: a fact", "estimated": True}],
+    # What the walls OpenStreetMap maps are made of, by way.
+    "barrier_kinds": [
+        {"way": 347401504, **CONCRETE},
+        {"way": 386421382, **CONCRETE},
+        {"way": 347401525, **CONCRETE},
+        {"way": 347401524, **CONCRETE},
+        # Outside Turn 2; the rest of this wall is assumed the same.
+        {"way": 347401505, "kind": "rail", "source": "supercars.com, 22 May 2026; speedcafe.com, 10 Nov 2011", **NEWS},
+    ],
+    # At the exit of Turn 2. Its length isn't given, so it runs along the mapped wall as far as the footbridge.
+    "debris_fences": [
+        {"id": "turn2_exit", "source": "geobrugg.com (2016: at the exit of Turn 2); OpenStreetMap's wall",
+         "licence": "ODbL 1.0", "estimated": True,
+         "line": [
+             [147.2505403, -41.6598117], [147.2514119, -41.6597835], [147.2516813, -41.6599319]]},
+    ],
 }

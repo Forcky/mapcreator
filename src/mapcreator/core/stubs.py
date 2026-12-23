@@ -59,6 +59,7 @@ from scipy.ndimage import uniform_filter1d
 from scipy.spatial import Delaunay, cKDTree
 
 from mapcreator.core import centreline as cl
+from mapcreator.core import circuit
 from mapcreator.core import junctions as jn
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import mesh
@@ -1217,6 +1218,11 @@ class _NoCluster(Exception):
     """A cluster's throats can't be drawn as one patch."""
 
 
+def _verge_cols(sb: mesh.Ribbon, skirt: bool) -> tuple[slice, slice]:
+    """The columns of a stub's left and right grass: its verges, with their skirts if `skirt`."""
+    return (sb.left_cols, sb.right_cols) if skirt else mesh._verge_strips(sb)
+
+
 def _leg(st: dict, rb: mesh.Ribbon, dem_sample, skirt: bool, others: np.ndarray) -> _Leg:
     side = jn.SIDE_CODE[st["side"]]
     a, b = st["mouth"]["rows"]
@@ -1243,7 +1249,7 @@ def _leg(st: dict, rb: mesh.Ribbon, dem_sample, skirt: bool, others: np.ndarray)
     nr, nc = e.shape
     uv = np.column_stack([np.tile(np.linspace(0, 1, nc), nr), np.repeat(ribbon_rows / tile, nc)])
     pieces = [(np.column_stack([e.ravel(), n.ravel(), h.ravel()]), uv, mesh._grid_triangles(nr, nc))]
-    left, right = (sb.left_cols, sb.right_cols) if skirt else mesh._verge_strips(sb)
+    left, right = _verge_cols(sb, skirt)
     kerbed = None if kerb is None else (kerb[:-1] > 0) | (kerb[1:] > 0)
     for side_, cols in (("L", left), ("R", right)):
         e, n, h = sb.e[:, cols], sb.n[:, cols], sb.h[:, cols]
@@ -1495,9 +1501,55 @@ def _cluster_throat(legs: list[_Leg], rb: mesh.Ribbon):
     return ring, ring_h, np.array(inner).reshape(-1, 2), np.asarray(inner_h, float), outer, gore
 
 
+CORNER_M = mesh.BANK_MAX_M  # a corner's banks take in the road's back edge this far either side of the mouth
+
+
+def _corner_banks(legs: list[_Leg], returns: list, rb: mesh.Ribbon, s: np.ndarray, kerbs, cut: dict, dem_sample,
+                  others: np.ndarray) -> mesh.CornerBanks | None:
+    """The banks in the corners beside the side roads (`mesh.CornerBanks`), from every kerbed back edge round them:
+    the road's within CORNER_M of a mouth, the kerb returns' (`returns`: their outer edges' points and heights) and
+    the stubs' own. None reaches past half way to another road (`others`: centreline points) or another part of this
+    one. None where no back edge stands above the ground."""
+    xy, h, lift_w = [], [], []
+    centre = rb.road_cols.start + 2
+    line = np.column_stack([rb.e[:, centre], rb.n[:, centre]])
+    away = [np.asarray(others, float).reshape(-1, 2)]
+    for leg in legs:
+        if kerbs is not None:
+            k = np.asarray(kerbs.k[leg.side], float)
+            col = rb.road_cols.start - 1 if leg.side == "L" else rb.road_cols.stop
+            taken = np.concatenate([[False], cut[leg.side]]) & np.concatenate([cut[leg.side], [False]])
+            near = (s >= s[leg.a] - CORNER_M) & (s <= s[leg.b] + CORNER_M) & (k > 0) & ~taken
+            xy.append(np.column_stack([rb.e[near, col], rb.n[near, col]]))
+            h.append(rb.h[near, col])
+            lift_w.append(k[near])
+        if leg.kerb is not None:
+            on = leg.kerb > 0
+            for col in (leg.sb.road_cols.start - 1, leg.sb.road_cols.stop):
+                xy.append(np.column_stack([leg.sb.e[on, col], leg.sb.n[on, col]]))
+                h.append(leg.sb.h[on, col])
+                lift_w.append(leg.kerb[on])
+        mid = (leg.a + leg.b) // 2
+        apart = np.hypot(*(line - line[mid]).T)
+        away.append(line[circuit.gap(s, s[mid], s[-1], rb.closed) > mesh.OTHER_PART_RATIO * apart + CORNER_M])
+    for pts, heights in returns:
+        xy.append(pts)
+        h.append(heights)
+        lift_w.append(np.ones(len(pts)))
+    if not xy or not sum(len(p) for p in xy):
+        return None
+    xy, h = np.vstack(xy), np.concatenate(h)
+    lift = (h - np.asarray(dem_sample(xy[:, 0], xy[:, 1]), dtype=float)) * np.concatenate(lift_w)
+    if not (lift > 0).any():
+        return None
+    away = np.vstack(away)
+    room = cKDTree(away).query(xy)[0] / 2 if len(away) else np.full(len(xy), np.inf)
+    return mesh.CornerBanks(xy, lift, room)
+
+
 def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, dem_sample, *, skirt: bool,
           main_xy: np.ndarray, name_tag: str = "", kerbs: "kerbs_core.Kerbs | None" = None,
-          pram: dict | None = None) -> Built:
+          pram: dict | None = None, corners: np.ndarray | None = None) -> Built:
     """The stubs' meshes, the mainline's cut and edge break, and the terrain's footprint, from the plan's stubs.
 
     `rb` is the mainline's ribbon (built with `mainline_caps`), `s` its stations, `main_xy` its centreline points.
@@ -1509,7 +1561,11 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
     triangulation over the outline of their union, a mown verge along the cluster's two outer flares only, and the
     ground between two of its side roads left to the terrain, which shares the inner flares' points. A cluster whose
     throats don't make one patch here is drawn as its lead stub alone, the others left undrawn for the checks to find
-    (`faults`: `not_drawn`), so `settle` leaves them out and builds again."""
+    (`faults`: `not_drawn`), so `settle` leaves them out and builds again.
+
+    With `corners` (the centreline points of roads other than `rb`'s and the stubs, or an empty array), the ground in
+    the corners beside kerbed side roads eases down from their footpaths and returns (`_corner_banks`): `rb`'s skirts
+    and the stubs' are raised to it in place, and `rb.corners` has it for the terrain (`mesh.Ribbon.run_out`)."""
     rows = len(s)
     cut = {"L": np.zeros(rows - 1, bool), "R": np.zeros(rows - 1, bool)}
     edge_break = {"L": np.zeros(rows, bool), "R": np.zeros(rows, bool)}
@@ -1518,6 +1574,8 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
     ribbons, patches, edges = [], [], []
     kerb_pieces, returns = kerbs_core.Pieces.empty(), [0]  # the kerb returns and the stubs' own kerbs (`core.kerbs`)
     ramps_on_returns = [0]
+    legs_drawn: list[_Leg] = []
+    return_edges: list = []  # the kerb returns' outer edges
     centres = [_centre(st) for st in stubs]
     vertices, merged = 0, 0
     # A stub's skirt stops short of other stubs' ribbons, and of its cluster's other throats as well: their whole
@@ -1541,6 +1599,7 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
             for sd in "LR":
                 cols = kerbs_core.ribbon_columns(leg.sb, sd, leg.kerb, zero, zero)
                 kerbs_core.add_strip(kerb_pieces, cols, q, d, np.full(len(q), leg.window), np.zeros(len(q), bool))
+        legs_drawn.append(leg)
         cut[leg.side][leg.a:leg.b] = True
         edge_break[leg.side][leg.a + 1:leg.b] = True
         ribbons.append(leg.sb)
@@ -1578,6 +1637,7 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
             conc = np.full(len(q), bool(kerbs.concrete[leg.side][row]) if kerbs is not None else False)
             kerbs_core.add_strip(kerb_pieces, cols, q, along, np.full(len(q), leg.window), conc, p)
             returns[0] += 1
+            return_edges.append(edge)
             ramps_on_returns[0] += int(p is not None)
         patches.append(patch)
         edges.append(edge)
@@ -1610,6 +1670,15 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
         throat(leg, leg.ring, leg.ring_h, leg.inner, leg.inner_h)
         for name in ("upstream", "downstream"):
             verge(leg, name)
+
+    if corners is not None:
+        rb.corners = _corner_banks(legs_drawn, return_edges, rb, np.asarray(s, float), kerbs, cut, dem_sample, corners)
+        if rb.corners is not None:
+            rb.corners.raise_skirt(rb, dem_sample)
+            for leg in legs_drawn:
+                rb.corners.raise_skirt(leg.sb, dem_sample)
+                for (pos, _, _), cols in zip(leg.pieces[1:], _verge_cols(leg.sb, skirt)):
+                    pos[:, 2] = leg.sb.h[:, cols].ravel()
 
     meshes: list[Mesh] = kerbs_core.meshes(kerb_pieces, frame, tag=f"J{name_tag}")
     letter = {"road": "", "road_plain": "N", "gravel": "", "gravel_narrow": "N", "dirt": "", "dirt_narrow": "N"}

@@ -107,7 +107,7 @@ They would fix the ground at a structure built after the DEM's survey, such as S
 | Elevation, fallback | Copernicus DEM GLO-30 | Copernicus DEM licence | Surface model (includes trees and buildings); carry its attribution and notice |
 | Imagery as texture | NSW Imagery | CC BY | Best open high-resolution option outside Tasmania |
 | Imagery as texture | DEA GeoMAD (Landsat) | CC BY 4.0 | 30 m colour only |
-| Imagery | QLD public imagery | CC BY-SA | Share-alike carries into derived textures |
+| Imagery | QLD public imagery (`LatestStateProgram_AllUsers`) | CC BY-NC 4.0 | Not usable: NonCommercial, as both the data portal and the service itself say (read 23 Dec 2026). OSM's wiki records an earlier CC BY 4.0 |
 | Imagery | VIC Vicmap, WA Landgate | Paid / personal use | Not usable |
 | Vegetation | ESA WorldCover 10 m | CC BY 4.0 | WorldCover tree cover (class 10) is the tree fallback everywhere; read by window from its public COGs. It gives cover, not crowns, so its made-up trees are thinned with distance (`TREE_BANDS`) and capped per km (`MAX_TREES_PER_KM`). Outside Tasmania its other classes refine the ground classes at 10 m (`core/landcover.py`): a paddock in a forest cell, bare ground, herbaceous wetland, built-up land, water, and moss and lichen up high; credited then as "ESA WorldCover 10 m 2021 v200 (land cover)" |
 | Vegetation type | NVIS 7.0 Major Vegetation Subgroups (DCCEEW), extant | CC BY 4.0, "© Commonwealth of Australia (Department of Climate Change, Energy, the Environment and Water) 2024"; users "are required to acknowledge the Australian Government as the source of the data" | Outside Tasmania it types the made-up trees: each 100 m cell's one dominant subgroup (85 classes) gives the family (`species.NVIS_SUBGROUPS`). Published as a zipped file geodatabase (148 MB) that can't be range-read, and GDAL in the worker image has no OpenFileGDB driver, so it's converted once to a COG (GDAL's own image, `gdal_translate -of COG`, native GDA2020 Albers, EPSG:9473) and mirrored: set `nvis_source` (`providers/dcceew/nvis.py`). Too coarse to delete trees by, and the publisher says its non-native classes "should not be used for analyses", so it only types. Without the mirror, trees are typed by height alone. The same mirror gives the mainland's ground classes for the grass (`core/landcover.py`): each subgroup maps onto a class (spinifex, saltbush, mulga, heath and the rest), and a track takes the arid look when arid-only vegetation is a quarter or more of the native vegetation within 25 km. There it does decide what's on the ground, since nothing finer is national; WorldCover and CLUM do the fine work near the road. Without the mirror the terrain is one material, as before |
@@ -120,6 +120,20 @@ They would fix the ground at a structure built after the DEM's survey, such as S
 | Power lines | OSM `power=line` and `power=minor_line` | ODbL | Outside Tasmania, from the local OSM index; none without one. Mapped in patches (about 526,000 poles Australia-wide, Nov 2026), so many roads get none. Every vertex is a support, drawn as the tower or pole its node is tagged (`power=tower`, `power=pole`; the index keeps which vertices are which). A line drawn with vertices further apart than a span can be (250 m distribution, 650 m transmission) gets evenly spaced supports between vertices that aren't both mapped supports, counted as `inferred_supports`. The lines used ship as `power.geojson`. Not used: utility pole data from Queensland and Western Australia (non-commercial or internal use only); Geoscience Australia's Electricity Infrastructure (lines of 66 kV and up) is allowed but not wired in yet |
 | Textures | Poly Haven, ambientCG | CC0 | |
 | Map display | OpenFreeMap | OSM / OpenMapTiles attribution | Free, no keys |
+
+## Old masonry bridges' arches
+
+`providers/masonry_bridges.py` lists five old arch bridges that still carry a road, with facts typed in from published sources (checked 23 Dec 2026). No dataset, drawing or photo is copied. A track that crosses one names the source in `ATTRIBUTION.txt`.
+
+| Bridge | Used | Source |
+|---|---|---|
+| Richmond, Tas | Six semicircular sandstone arches: 4.3, 8.1, 8.3, 8.5, 8.3 and 4.1 m | [Richmond Bridge Conservation Management Plan 2017](https://www.transport.tas.gov.au/__data/assets/pdf_file/0006/165138/Richmond_Bridge_Conservation_Management_Plan_2017web.pdf) (State Growth), which says six spans but lists five; the second 8.3 m is from [Wikipedia](https://en.wikipedia.org/wiki/Richmond_Bridge,_Tasmania). Its 41 m length is less than the arches and piers need, so it isn't used |
+| Ross, Tas | Three sandstone arches of 8.8 m | [Engineering Heritage Australia](https://heritage.engineersaustralia.org.au/wiki/Place:Ross_Bridge) |
+| Red Bridge, Campbell Town, Tas | Three brick arches of 7.6 m | [Wikipedia](https://en.wikipedia.org/wiki/Red_Bridge_(Tasmania)) |
+| Lansdowne, NSW (northbound) | One sandstone arch of 33.5 m | [Wikipedia](https://en.wikipedia.org/wiki/Lansdowne_Bridge) |
+| Lennox, Glenbrook, NSW | One stone arch of 6 m | [Wikipedia](https://en.wikipedia.org/wiki/Lennox_Bridge,_Glenbrook) |
+
+The piers' proportion is from Transport for NSW's [Bridge types in NSW: masonry](https://www.transport.nsw.gov.au/system/files/media/documents/2023/bridge-types-historical-overviews-2006_masonry.pdf) (2006).
 
 ## OpenStreetMap: the production source
 

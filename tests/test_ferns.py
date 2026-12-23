@@ -111,7 +111,7 @@ def test_the_model_is_light_and_carries_only_its_own_textures():
     with zipfile.ZipFile(io.BytesIO(treefx.model_bin(model, tex))) as z:
         assert {n for n in z.namelist() if n.endswith(".dds")} == {"bark.dds", "bark_nm.dds", "fronds.dds",
                                                                    "leaves_nm.dds"}
-        assert f"DISTANCE={treefx.FERN_REACH_M:.1f}" in z.read("tree.ini").decode()
+        assert f"DISTANCE={treefx.FERN_LOD_ENDS_M[-1]:.1f}" in z.read("tree.ini").decode()
     # And the other models don't change for it.
     other = treefx.model("tea_tree")
     assert treefx.model_bin(other, tex) == treefx.model_bin(other, treefx.texture_files())

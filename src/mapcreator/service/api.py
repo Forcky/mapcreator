@@ -47,7 +47,7 @@ from mapcreator.pipeline import STAGE_NAMES
 from mapcreator.regions import REGIONS
 from mapcreator.service import refusals
 from mapcreator.service.db import JobStore, route_hash
-from mapcreator.service.routing import (DevRouter, GraphHopperRouter, OutOfArea, RoutePreview, Router,
+from mapcreator.service.routing import (CircuitRouter, DevRouter, GraphHopperRouter, OutOfArea, RoutePreview, Router,
                                         RouterUnavailable, RoutingError, check_region)
 from mapcreator.service.routing import guide as routing_guide
 from mapcreator.service.routing import line_ends, on_preview
@@ -103,7 +103,7 @@ class WorkerLease(BaseModel):
 
 
 class ClaimRequest(BaseModel):
-    """What the worker asking for a job can build beyond a road with two ends (`worker.BUILDS`). A worker from before
+    """What the worker asking for a job can build beyond a plain road with two ends (`worker.BUILDS`). A worker from before
     circuits says nothing, and one newer than the web app may name things it doesn't know."""
 
     builds: list[Annotated[str, Field(max_length=32)]] = Field(default_factory=list, max_length=32)
@@ -572,9 +572,8 @@ class RequestGuard:
 # ----- the app -----
 
 def _default_router(settings: ServiceSettings) -> Router:
-    if settings.router == "graphhopper":
-        return GraphHopperRouter(settings.graphhopper_url)
-    return DevRouter()
+    router = GraphHopperRouter(settings.graphhopper_url) if settings.router == "graphhopper" else DevRouter()
+    return CircuitRouter(router, settings.raceway_index) if settings.raceway_index else router
 
 
 PRUNE_EVERY_S = 3600.0
@@ -671,8 +670,9 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             "regions": [{"key": r.key, "name": r.name, "bbox": list(r.bbox)} for r in REGIONS],
             "max_waypoints": MAX_WAYPOINTS,
             "max_length_km": max_length_km,
-            # Off until a worker that builds them asks for work: the web app can be updated before the worker.
-            "circuits": store.circuits(),
+            # Each off until a worker that builds them asks for work: the web app can be updated before the worker.
+            "circuits": store.builds("circuit"),
+            "spectators": store.builds("spectators"),
             "turnstile_site_key": settings.turnstile_site_key if turnstile is not None else None,
         }
 
@@ -701,8 +701,10 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
         maybe_prune()
         if body.job.max_length_km > max_length_km:
             raise HTTPException(422, f"Roads are limited to {max_length_km:g} km.")
-        if body.job.circuit and not store.circuits():
+        if body.job.circuit and not store.builds("circuit"):
             raise HTTPException(503, "Circuits can't be built right now. Please try again later.")
+        if body.job.spectators and not store.builds("spectators"):
+            raise HTTPException(503, "Spectators can't be added right now. Untick them, or try again later.")
         if turnstile is not None and not turnstile.verify(body.turnstile_token or ""):
             raise HTTPException(403, "The anti-robot check didn't pass. Reload the page and try again.")
         try:
@@ -814,12 +816,12 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
 
     @app.post(WORKER_PREFIX + "/claim", include_in_schema=False, response_model=None)
     def worker_claim(body: ClaimRequest | None = None) -> Response | dict:
-        circuits = body is not None and "circuit" in body.builds
+        builds = body.builds if body is not None else ()
         store.worker_seen()
-        store.set_circuits(circuits)
+        store.set_builds(builds)
         maybe_prune()
         store.requeue_stale(settings.stale_after_minutes * 60)
-        record = store.claim_next(circuits=circuits)
+        record = store.claim_next(builds=builds)
         if record is None:
             return Response(status_code=204)
         log.info("job %s claimed (attempt %d)", record.id, record.attempts)

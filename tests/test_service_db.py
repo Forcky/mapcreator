@@ -82,10 +82,10 @@ def test_hashes_and_stored_jobs_are_unchanged_by_later_fields(store):
     import json
 
     j = job("a")
-    # The formula every hash was made with before allow_tight_bends, junctions, kerbs, signals, circuits, the guide
-    # and the 64 km limit.
+    # The formula every hash was made with before allow_tight_bends, junctions, kerbs, signals, spectators,
+    # circuits, the guide and the 64 km limit.
     old = json.dumps({**j.model_dump(mode="json", exclude={"track_id", "allow_tight_bends", "junctions", "kerbs",
-                                                           "signals", "circuit", "guide"}),
+                                                           "signals", "spectators", "circuit", "guide"}),
                       "max_length_km": 30.0}, sort_keys=True, separators=(",", ":"))
     assert route_hash(j) == hashlib.sha256(old.encode()).hexdigest()
     longer = Job.model_validate({**j.model_dump(), "max_length_km": 75})

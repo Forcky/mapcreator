@@ -27,7 +27,7 @@ import json
 import secrets
 import sqlite3
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -119,7 +119,10 @@ def new_job_id() -> str:
 # earlier jobs then stay the same (a rebuild keeps its track id), and a worker that predates a field
 # (its Job forbids unknown fields) can still build every job that doesn't use it.
 LATER_FIELDS = {"allow_tight_bends": False, "junctions": "closed", "kerbs": "auto", "signals": "flashing",
-                "circuit": False, "guide": None}
+                "spectators": False, "circuit": False, "guide": None}
+# Job fields only some workers build, by the name each worker gives them (`worker.BUILDS`): where the answer of the last
+# worker to ask is kept (the `meta` table).
+WORKER_BUILDS = {"circuit": "circuits", "spectators": "spectators"}
 # A job's length limit decides whether the road builds, not what it builds, so it isn't part of the road's
 # identity. Hashes carry the 30 km every job had before the limit was raised, so earlier ids stay the same.
 HASHED_MAX_LENGTH_KM = 30.0
@@ -289,10 +292,11 @@ class JobStore:
     def get(self, job_id: str) -> JobRecord | None:
         return self._one("SELECT * FROM jobs WHERE id = ?", (job_id,))
 
-    def claim_next(self, *, circuits: bool = True) -> JobRecord | None:
-        """Hand the oldest queued job to a worker, under a new `worker_id`. `circuits`: whether this worker builds
-        circuits; for one that doesn't, those stay in the queue."""
-        only = "" if circuits else "AND COALESCE(json_extract(job_json, '$.circuit'), 0) = 0 "
+    def claim_next(self, *, builds: Collection[str] = tuple(WORKER_BUILDS)) -> JobRecord | None:
+        """Hand the oldest queued job to a worker, under a new `worker_id`. `builds`: which of
+        `WORKER_BUILDS` this worker builds; jobs asking for the others stay in the queue."""
+        only = "".join(f"AND COALESCE(json_extract(job_json, '$.{name}'), 0) = 0 "
+                       for name in WORKER_BUILDS if name not in builds)
         with self._transaction() as con:
             row = con.execute(
                 f"SELECT id FROM jobs WHERE status = 'queued' {only}ORDER BY created_at, rowid LIMIT 1").fetchone()
@@ -430,15 +434,17 @@ class JobStore:
             con.execute("INSERT INTO meta (key, value) VALUES ('worker_seen', ?) "
                         "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (self.clock(),))
 
-    def set_circuits(self, built: bool) -> None:
-        """Record whether the worker that last asked for a job builds circuits."""
+    def set_builds(self, builds: Collection[str]) -> None:
+        """Record which of `WORKER_BUILDS` the worker that last asked for a job builds."""
         with self._connect() as con:
-            con.execute("INSERT INTO meta (key, value) VALUES ('circuits', ?) "
-                        "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (float(built),))
+            con.executemany("INSERT INTO meta (key, value) VALUES (?, ?) "
+                            "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                            [(key, float(name in builds)) for name, key in WORKER_BUILDS.items()])
 
-    def circuits(self) -> bool:
+    def builds(self, name: str) -> bool:
+        """Whether the worker that last asked for a job builds `name` (one of `WORKER_BUILDS`)."""
         with self._connect() as con:
-            row = con.execute("SELECT value FROM meta WHERE key = 'circuits'").fetchone()
+            row = con.execute("SELECT value FROM meta WHERE key = ?", (WORKER_BUILDS[name],)).fetchone()
         return bool(row and row["value"])
 
     def worker_last_seen(self) -> float | None:

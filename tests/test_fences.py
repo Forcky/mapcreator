@@ -63,8 +63,36 @@ def test_crops_are_fenced_and_a_clump_of_trees_between_paddocks_is_fenced_across
     assert all(r.xy[:, 0].max() == pytest.approx(700, abs=3) for r in p.runs)
 
 
-def test_a_boundary_on_the_verge_or_too_far_out_is_left_out():
-    near = plan(lots=[shapely.box(-50, HALF + 2, 1050, 400)])
+@pytest.mark.parametrize("edge", [2.0, 0.0, -1.5])
+def test_a_boundary_on_the_verge_has_its_fence_set_back_off_it(edge):
+    p = plan(lots=[shapely.box(-50, HALF + edge, 1050, 400)])
+    assert [r.side for r in p.runs] == ["L"]
+    assert offsets(p) == pytest.approx(HALF + fences.MIN_EDGE_M, abs=0.05)
+    assert p.stats["fence_m"] > 950 and p.stats["set_back_m"] == pytest.approx(p.stats["fence_m"], abs=5)
+
+
+def test_a_fence_joins_up_where_the_reserve_narrows():
+    lot = shapely.Polygon([(-50, 12), (400, 12), (600, 4), (1050, 4), (1050, 400), (-50, 400)])
+    p = plan(lots=[lot])
+    assert len(p.runs) == 1 and np.abs(np.diff(offsets(p))).max() < 0.2
+    assert offsets(p).min() > HALF + fences.MIN_EDGE_M - 0.05 and offsets(p).max() == pytest.approx(12)
+
+
+def test_a_fence_set_back_stays_off_the_road_on_the_inside_of_a_tight_bend():
+    a = np.linspace(0, np.pi, 400)
+    xy = np.vstack([[(x, 0.0) for x in np.arange(0, 200)], np.column_stack([200 + 8 * np.sin(a), 8 - 8 * np.cos(a)]),
+                    [(x, 16.0) for x in np.arange(199, 0, -1)]])
+    d = np.gradient(xy, axis=0)
+    c = {"s": np.r_[0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))], "xy": xy, "heading": np.arctan2(d[:, 1], d[:, 0])}
+    sec = {k: np.full(len(xy), HALF) for k in ("half_left", "half_right")}
+    p = fences.plan(c, sec, [shapely.box(-50, 4, 203, 12).union(shapely.box(-900, 4, -50, 200))], pasture)
+    assert p.runs
+    for r in p.runs:
+        assert shapely.LineString(r.xy).distance(shapely.LineString(xy)) > HALF + fences.MIN_EDGE_M - 0.5
+
+
+def test_a_boundary_well_onto_the_road_or_too_far_out_is_left_out():
+    near = plan(lots=[shapely.box(-50, HALF - 2.5, 1050, 400)])
     assert not near.runs and near.stats["left_out_m"]["too_near"] > 900
     assert not plan(lots=[shapely.box(-50, HALF + 40, 1050, 400)]).runs
 
