@@ -187,7 +187,7 @@ def frond(seed: int = 29) -> Image.Image:
 
 SHRUB_CELL = 256
 HEATH_CELL, GORSE_CELL = 0, 1  # side by side
-HEATH_GREENS = ((74.0, 94.0, 58.0), (88.0, 104.0, 72.0), (60.0, 80.0, 46.0))  # olive, grey-green, dark
+HEATH_GREENS = ((85.0, 108.0, 67.0), (101.0, 120.0, 83.0), (69.0, 92.0, 53.0))  # olive, grey-green, dark
 GORSE_GREEN, GORSE_FLOWER = (58.0, 82.0, 40.0), (214, 174, 30)
 
 

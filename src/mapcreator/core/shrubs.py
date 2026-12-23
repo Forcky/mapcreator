@@ -45,8 +45,8 @@ HEATH, GORSE = 0, 1  # which model draws it
 CLUMP_M = (1.2, 1.35)  # a clump's radius, by model
 MAX_HEIGHT_M, MIN_HEIGHT_M = 3.2, 0.5
 HEIGHT_SPREAD = 0.22  # of the mean
-FOOT = 0.7  # of a clump's radius: how far out its foot rests on the ground
-MAX_SINK = 0.5  # of its height: on ground too steep to stand it any shallower there's none
+FOOT = 0.8  # of a clump's radius: where its foot meets the ground
+FOOT_GAP_M = 0.1  # daylight under its downhill side that the grass hides
 
 # TASVEG code: (cover, height in metres). The benchmarks' covers; heights are the middle of the range they describe,
 # below the 4 m where a crown is a tree.
@@ -168,13 +168,13 @@ def place(region: shapely.Geometry, cover: Callable[[np.ndarray], Cover], ground
     return Shrubs(xy[idx], z, height[idx], (radius * np.clip(wide, 0.7, 1.3))[idx], c.model[idx]).subset(stays)
 
 
-def settle(xy: np.ndarray, height: np.ndarray, radius: np.ndarray, ground: Callable) -> tuple[np.ndarray, np.ndarray]:
-    """Bushes stood on the ground as built (`ground`: its height at points, NaN where there's none): each one's height
-    there, and whether it stays. A clump is far wider than a trunk, so on a slope it's sunk until its downhill side
-    meets the ground too; where that would bury more than MAX_SINK of it, or there's no ground, it goes."""
+def settle(xy: np.ndarray, radius: np.ndarray, reach: np.ndarray, ground: Callable) -> tuple[np.ndarray, np.ndarray]:
+    """Bushes on the ground as built (`ground`: its height at points, NaN where there's none): its height under each
+    one's middle, where the game stands it, and whether it stays. A clump is far wider than a trunk, so on a slope its
+    downhill side hangs over the ground; its model runs `reach` metres down past its base, and where the ground falls
+    away further than that, or there's none, it goes."""
     a = np.arange(8) * np.pi / 4
     ring = xy[:, None, :] + (FOOT * radius)[:, None, None] * np.column_stack([np.cos(a), np.sin(a)])[None]
-    under = np.column_stack([ground(xy[:, 0], xy[:, 1]), ground(ring[..., 0], ring[..., 1])])
-    found = np.isfinite(under)
-    z = np.where(found, under, np.inf).min(axis=1)
-    return z, found[:, 0] & (under[:, 0] - z <= MAX_SINK * height)
+    middle, round_it = ground(xy[:, 0], xy[:, 1]), ground(ring[..., 0], ring[..., 1])
+    lowest = np.where(np.isfinite(round_it), round_it, np.inf).min(axis=1)
+    return middle, np.isfinite(middle) & (middle - lowest <= reach + FOOT_GAP_M)

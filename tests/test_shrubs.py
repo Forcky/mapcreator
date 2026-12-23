@@ -91,7 +91,7 @@ def test_none_against_a_trunk_or_off_the_ground():
 def test_the_models_are_light_and_the_other_models_unchanged(name):
     model = treefx.model(name)
     tris = model.triangles
-    assert tris[0] <= 160 and tris == sorted(tris, reverse=True) and tris[-1] <= 20
+    assert tris[0] <= 160 and tris == sorted(tris, reverse=True) and tris[-1] <= 30
     tex = treefx.texture_files() | treefx.shrub_textures()
     with zipfile.ZipFile(io.BytesIO(treefx.model_bin(model, tex))) as z:
         assert {n for n in z.namelist() if n.endswith(".dds")} == {"bark.dds", "bark_nm.dds", "shrubs.dds",
@@ -191,18 +191,28 @@ def _ground(height):
 
 def test_bushes_stand_on_the_ground_as_built_and_no_tree_moves(tmp_path):
     p = _stage(tmp_path, codes=(("SCH", ""),))[1]
-    box = np.array(treefx.shrub_model(treefx.HEATH_SHRUB).box)
-    # The scenery stage had it flat. As built it's a 30% bank on one side, and a cutting's near-sheer face on the other.
-    slope = np.r_[0.3, 3.0]
-    q = track_stage._stand_bushes(WorkDir(tmp_path), p, _ground(lambda y: np.where(y > 0, slope[0] * y, -slope[1] * y)))
+    # The scenery stage had it flat. As built it's a 25% bank on one side, and a cutting's near-sheer face on the other.
+    q = track_stage._stand_bushes(WorkDir(tmp_path), p, _ground(lambda y: np.where(y > 0, 0.25 * y, -3.0 * y)))
     assert np.array_equal(q["pos"][:2], p["pos"][:2]) and (q["model"][:2] == p["model"][:2]).all()
-    y, h, spread = -q["pos"][2:, 2], q["pos"][2:, 1], (q["size"] * q["width"])[2:] * box[1]
-    assert (y > 0).all()  # none on the face; all on the bank but a few of the lowest, which it would half bury
-    assert 0.97 < len(y) / (-p["pos"][2:, 2] > 0).sum() <= 1
-    under = slope[0] * y - h
-    assert np.allclose(under, slope[0] * shrubs.FOOT * spread, atol=1e-3)  # sunk to its downhill foot
+    y = -q["pos"][2:, 2]
+    assert (y > 0).all() and len(y) == (-p["pos"][2:, 2] > 0).sum()  # none on the face, all on the bank
+    assert np.allclose(q["pos"][2:, 1], 0.25 * y, atol=1e-3)
     # No ground at all: none stands.
     assert len(track_stage._stand_bushes(WorkDir(tmp_path), p, Scene(LocalFrame(0.0, 0.0, 0.0)))["model"]) == 2
+
+
+@pytest.mark.parametrize("name", list(treefx.SHRUBS))
+def test_a_bush_reaches_the_ground_below_it_on_a_slope(name):
+    """The game stands its base on the ground under its middle, so its leaves go on down past it, all round."""
+    model = treefx.shrub_model(name)
+    height, radius = model.box
+    for lod in model.lods:
+        pos = lod["shrubs"].pos
+        low = pos[pos[:, 1] < -0.95 * treefx.SHRUB_SKIRT * treefx.SHRUBS[name][1]]
+        angles = np.sort(np.arctan2(low[:, 2], low[:, 0]))
+        assert np.diff(np.r_[angles, angles[0] + 2 * np.pi]).max() < np.radians(80)
+        assert np.hypot(low[:, 0], low[:, 2]).min() >= 0.75 * radius
+    assert treefx.SKIRT_AT == shrubs.FOOT
 
 
 def test_none_touches_a_paddock_fence_though_the_fences_are_built_last(tmp_path):

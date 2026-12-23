@@ -490,6 +490,12 @@ SHRUBS = {HEATH_SHRUB: (sprites.HEATH_CELL, 1.4, 1.2), GORSE_SHRUB: (sprites.GOR
 # a kilometre near the road, so they're light, and billboards from SHRUB_REACH_M.
 SHRUB_LODS = ((40, 1.0, 5, 3), (20, 1.35, 0, 0), (9, 1.9, 0, 0))
 SHRUB_REACH_M = 60.0
+# Tree FX stands a model's base on the ground under its middle, whatever height the list gives, so on a slope a clump
+# this wide would show daylight under its downhill side. A skirt of upright cards runs down past the base all round, by
+# this share of the clump's height, out of sight in the ground where that's level.
+SHRUB_SKIRT = 0.5
+SKIRT_AT = 0.8  # of the clump's radius, as `core.shrubs.FOOT`
+SKIRT_CARDS = (8, 6, 5)  # per LOD
 
 
 def shrub_model(name: str, seed: int = 5) -> TreeModel:
@@ -497,7 +503,7 @@ def shrub_model(name: str, seed: int = 5) -> TreeModel:
     cell, height, radius = SHRUBS[name]
     u0, u1 = (cell + 0.01) / 2, (cell + 0.99) / 2
     lods = []
-    for cards, wider, stems, sides in SHRUB_LODS:
+    for (cards, wider, stems, sides), skirts in zip(SHRUB_LODS, SKIRT_CARDS):
         rng = np.random.default_rng(seed)
         bark, leaves = _Parts(), _Parts()
         for i in range(stems):
@@ -522,9 +528,19 @@ def shrub_model(name: str, seed: int = 5) -> TreeModel:
             pos = np.array([centre - right * hs + up * hs, centre + right * hs + up * hs,
                             centre + right * hs - up * hs, centre - right * hs - up * hs])
             # Lit as the dome is, not as its cards stand.
-            dome = _unit([np.cos(a) * level, 0.35 + rise, np.sin(a) * level])
+            dome = _unit([np.cos(a) * level, 0.6 + rise, np.sin(a) * level])
             leaves.add(pos, np.tile(dome, (4, 1)), np.array([[u0, 0.01], [u1, 0.01], [u1, 0.99], [u0, 0.99]]),
                        np.array([[0, 1, 2], [0, 2, 3]]))
+        for i in range(skirts):
+            a = 2 * np.pi * (i + 0.5) / skirts
+            out, right = np.array([np.cos(a), 0.0, np.sin(a)]), np.array([-np.sin(a), 0.0, np.cos(a)])
+            low, high = -SHRUB_SKIRT * height, 0.3 * height
+            side = right * 0.5 * (high - low)
+            foot = out * SKIRT_AT * radius
+            pos = np.array([foot - side + high * UP, foot + side + high * UP, foot + side + low * UP,
+                            foot - side + low * UP])
+            leaves.add(pos, np.tile(_unit(out + 0.6 * UP), (4, 1)),
+                       np.array([[u0, 0.01], [u1, 0.01], [u1, 0.99], [u0, 0.99]]), np.array([[0, 1, 2], [0, 2, 3]]))
         lods.append(({"bark": bark.geometry()} if stems else {}) | {"shrubs": leaves.geometry()})
     return TreeModel(name, lods)
 
@@ -668,6 +684,9 @@ MODEL_SHADING = {"tea_tree": {"BRIGHTNESS": "0.4"}, "euc_wet": {"BRIGHTNESS": "0
                  # Low too, but at 0.4 heath was near black by day in shade, and in headlights both were lost in the
                  # dark (the gaming PC's test, Dec 2026).
                  HEATH_SHRUB: {"BRIGHTNESS": "0.6"}, GORSE_SHRUB: {"BRIGHTNESS": "0.5"}}
+# How far Tree FX turns a model's normals to a sphere's. A bush's lower half would then face the ground, and it was near
+# black there; its own are a dome's, facing out and up (`shrub_model`).
+MODEL_SPHERE = {HEATH_SHRUB: "0.2", GORSE_SHRUB: "0.2"}
 # Where these models' last LOD ends: ten heights would be so close that the change to billboards shows.
 MODEL_REACH_M = {TREE_FERN: FERN_REACH_M, HEATH_SHRUB: SHRUB_REACH_M, GORSE_SHRUB: SHRUB_REACH_M}
 
@@ -682,7 +701,7 @@ def tree_ini(height: float, half_w: float, mesh_names: list[str], model: str = "
         ("BASIC", {"HEIGHT": f"{height:.3f}", "WIDTH": f"{2 * half_w:.3f}", "CACHE_RESOLUTION": "256,512",
                    "VERTICAL_OFFSET": "0"}),
         ("SHADING", SHADING | MODEL_SHADING.get(model, {})),
-        ("NORMALS", {"BOOST": "0.9", "SPHERE": "1.0"}),
+        ("NORMALS", {"BOOST": "0.9", "SPHERE": MODEL_SPHERE.get(model, "1.0")}),
         ("LEAVES", {"MULT": "20.0", "OFFSET": "0.0"}),
         ("FAKE_SHADOW", {"SIZE": "1.0", "OPACITY": "1.0"}),
     ]

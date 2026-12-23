@@ -754,8 +754,8 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (),
 
 
 def _stand_bushes(work: WorkDir, p: dict, scene: Scene) -> dict:
-    """A Tree FX list with its bushes (`core.shrubs`) stood on the ground as built, and without those whose spread
-    reaches a paddock fence. Done here because the scenery stage, which places them, runs beside the mesh stage, which
+    """A Tree FX list with its bushes (`core.shrubs`) stood on the ground as built, and without those on ground too
+    steep for them (`shrubs.settle`) or whose spread reaches a paddock fence. Done here because the scenery stage, which places them, runs beside the mesh stage, which
     builds the ground and the fences. Every tree stays as it is."""
     names = [str(n) for n in p["names"]]
     size = {k: treefx.shrub_model(n).box for k, n in enumerate(names) if n in treefx.SHRUBS}
@@ -767,7 +767,7 @@ def _stand_bushes(work: WorkDir, p: dict, scene: Scene) -> dict:
     pos = np.array(p["pos"], float)
     e, n, _ = scene.frame.from_ac(pos[mine])
     ground = mesh_stage._TopNear(scene.meshes, scene.frame, stub_closures.GROUND_PREFIXES)
-    z, stays = shrubs.settle(np.column_stack([e, n]), height, spread, ground)
+    z, stays = shrubs.settle(np.column_stack([e, n]), spread, treefx.SHRUB_SKIRT * height, ground)
     steep = int((~stays).sum())
     path = work.root / mesh_stage.STAGE / mesh_stage.FENCES
     fences = json.loads(path.read_text(encoding="utf-8"))["fences"] if path.exists() else []
