@@ -1,4 +1,5 @@
-"""A race track's paint and brake boards: the start line, the grid's boxes, the broken lines at the pits' entry and exit.
+"""A race track's paint and brake boards: the start line, the grid's boxes, the broken lines at the pits' entry and exit,
+and the pit lane's own lines.
 
 The road's own texture has the white line down each edge; what's here is drawn over the road, with no surface of its
 own. What a venue's facts give is painted as they say. The names read, all optional (`Venue.facts`):
@@ -10,7 +11,11 @@ own. What a venue's facts give is painted as they say. The names read, all optio
   in turn, used round again), each bracket `step_back_m` behind the one to its left.
 - `edge_gaps`: where the road's edge line stops, a list of `xy` [from, to] in either order. Broken line is painted there
   instead: `dash_m` on, `gap_m` off.
+- `pit_lines`: the lines painted along the pit lane, a list of `xy` and `width_m`.
 - `brake_boards`: a list of `xy` [e, n] and `text`.
+
+The speed limit's two lines across the pit lane are where `core.race.pit_lane` puts them, as the game's own pit surface
+starts and stops there. With no `pit_lines`, its line between the fast lane and the working lane is painted too.
 
 **Where a venue's facts don't say** (records marked `estimated`), a plain start line and the grid measured at Baskerville
 Raceway: 8 m of road a car, where the FIA asks for at least 6 (Appendix O 2025, 7.7). A venue with no `motorcycle_grid`
@@ -51,6 +56,7 @@ BIKE_W_M = 1.0
 BIKE_RETURN_M = 0.5
 BIKE_LINE_M = 0.15
 DASH_M, GAP_M = 2.0, 1.0
+PIT_LINE_W_M = 0.1  # as FIM's Standards for Circuits have it
 CLEAR_M = 0.1  # paint keeps this far inside the road's edge
 
 # A corner has brake boards by rule when it's tighter than this, with at least this much road since the last one.
@@ -79,6 +85,7 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
     out += _car_boxes(venue.facts.get("car_grid"))
     out += _bike_brackets(venue.facts.get("motorcycle_grid"))
     out += _dashes(venue.facts.get("edge_gaps") or [], ctx)
+    out += _pit_lines(venue.facts.get("pit_lines"), ctx)
     boards = venue.facts.get("brake_boards")
     out += _boards_by_rule(ctx, raced) if boards is None else _boards_given(boards, ctx)
     return out
@@ -147,6 +154,18 @@ def _dashes(gaps: list[dict], ctx: Context) -> list[dict]:
     return out
 
 
+def _pit_lines(given: list[dict] | None, ctx: Context) -> list[dict]:
+    """The pit lane's lines: those `pit_lane` planned, the ones along it only where the venue's own aren't known. None
+    for a track whose pit lane isn't built."""
+    planned = [r for r in ctx.records.get("pit_lane", []) if r.get("item") == "line"]
+    if not planned:
+        return []
+    out = [{"kind": "pit_line", "line": r["kind"], "xy": r["xy"], "width_m": r["width_m"], "estimated": True}
+           for r in planned if given is None or r["kind"] != "fast_lane"]
+    return out + [{"kind": "pit_line", "line": "painted", "xy": r["xy"], "width_m": r.get("width_m", PIT_LINE_W_M)}
+                  | _said(r) for r in given or []]
+
+
 def _boards_given(boards: list[dict], ctx: Context) -> list[dict]:
     out = []
     for board in boards:
@@ -181,10 +200,12 @@ def _boards_by_rule(ctx: Context, raced: int) -> list[dict]:
 # -- building ----------------------------------------------------------------------------------------------------------
 
 def build(records: list[dict], ctx: Context) -> Built:
-    """The paint both directions share: the broken lines. The boards' ground is taken here too, so what's built later
-    keeps off it."""
+    """The paint both directions share: the broken lines and the pit lane's. The boards' ground is taken here too, so
+    what's built later keeps off it."""
     paint = _Paint(ctx)
     for r in records:
+        if r["kind"] == "pit_line":
+            paint.line(r["xy"], r["width_m"])
         if r["kind"] != "dash":
             continue
         cuts = _cuts(r["from_m"], r["to_m"])
@@ -235,10 +256,10 @@ def layout(ctx: Context, lay) -> Built:
     return Built(meshes, materials, textures, [line, *drawn, *boards])
 
 
-def _height(ctx: Context, e: float, n: float, d: float) -> float:
-    """The built ground at a point beside `d`, or the road's height there where there's none."""
+def _height(ctx: Context, e: float, n: float) -> float:
+    """The built ground at a point, or the height of the road beside it where there's none."""
     h = float(np.ravel(ctx.ground(np.array([e]), np.array([n])))[0])
-    return h if np.isfinite(h) else ctx.at(d)["z"]
+    return h if np.isfinite(h) else ctx.at(ctx.station(e, n)[0])["z"]
 
 
 def _cuts(a: float, b: float) -> np.ndarray:
@@ -312,16 +333,27 @@ class _Paint:
 
     def strip(self, along: Iterable[float], offsets: list[tuple[float, ...]]) -> None:
         """A strip along the route: at each of `along`, points at its `offsets` (left first)."""
-        first, across = len(self.pos), len(offsets[0])
-        rows = 0
-        for d, row in zip(along, offsets):
-            rows += 1
-            for off in row:
-                e, n = self.ctx.beside(d, off)
-                h = _height(self.ctx, e, n, d)
-                self.pos.append(self.ctx.frame.to_ac(e, n, h + LIFT_M))
+        self._rows([[(*self.ctx.beside(d, off), off, d) for off in row] for d, row in zip(along, offsets)])
+
+    def line(self, xy, width: float) -> None:
+        """A line `width` wide along `xy`, anywhere on the ground."""
+        line = shapely.LineString(xy)
+        if not line.length:
+            return
+        at = _cuts(0.0, line.length)
+        p = shapely.get_coordinates(shapely.line_interpolate_point(line, at))
+        way = np.gradient(p, axis=0)
+        left = np.column_stack([-way[:, 1], way[:, 0]]) / np.hypot(*way.T)[:, None]
+        self._rows([[(*(q + v * off), off, d) for off in (width / 2, -width / 2)] for q, v, d in zip(p, left, at)])
+
+    def _rows(self, rows: list[list[tuple[float, float, float, float]]]) -> None:
+        """Points as (east, north, across, along), row by row."""
+        first, across = len(self.pos), len(rows[0])
+        for row in rows:
+            for e, n, off, d in row:
+                self.pos.append(self.ctx.frame.to_ac(e, n, _height(self.ctx, e, n) + LIFT_M))
                 self.uv.append((off, d))
-        for r in range(rows - 1):
+        for r in range(len(rows) - 1):
             for c in range(across - 1):
                 a = first + r * across + c
                 self.tri += [(a, a + 1, a + across + 1), (a, a + across + 1, a + across)]
@@ -385,7 +417,7 @@ def _board_mesh(boards: list[dict], texts: list[str], ctx: Context, raced: int) 
 
     for r in boards:
         e, n = ctx.beside(r["at_m"], r["offset_m"])
-        foot = ctx.frame.to_ac(e, n, _height(ctx, e, n, r["at_m"]))
+        foot = ctx.frame.to_ac(e, n, _height(ctx, e, n))
         h = ctx.at(r["at_m"])["heading"] + (0.0 if raced == 1 else np.pi)
         ahead = np.array([np.cos(h), 0.0, -np.sin(h)])  # the way the cars go, in AC's axes
         right = np.array([np.sin(h), 0.0, np.cos(h)])  # and their right

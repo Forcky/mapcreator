@@ -286,7 +286,20 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     logic = []
     place = race_track.venue(work)
     line_at = race_track.start_m(place, c["xy"]) if place is not None else None
-    for lay in layouts:
+    race_ctx = drives = None
+    if place is not None:
+        race_ctx = race_track.restore(race_track.context(place, c, sec, scene.frame, scene.meshes), work, mesh_stage.STAGE)
+        drives = race_track.drives(place, race_ctx, job.layouts.value) if job.circuit else None
+    if drives is not None:  # a race track with several layouts: each its own road, with nothing of a street's on it
+        layouts = [lay for lay, *_ in drives]
+        multi = True
+        for lay, road, _ in drives:
+            def clear(d: float, road=road) -> bool:
+                (_, left), (_, right) = gate_ends(road, scene.frame, d, [])
+                return not validate.gate_problems(built_road, left, right)
+
+            logic.append((lay, road, [], [], [], gate_distances(road, [], clear)))
+    for lay in layouts if drives is None else []:
         road = RoadModel.from_arrays(c["s"], c["xy"], c["z"], c["heading"], c["curvature"], c["grade"],
                                      sec["half_left"], sec["half_right"], sec["slope_left"], sec["slope_right"],
                                      lay.reverse, **_kerb_arrays(sec))
@@ -340,7 +353,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         board_scene = _board_scene(boards, scene.frame, out_root)
     # The street lights (`core.street_lights`), last: clear of all that stands beside the road, the boards included.
     # A circuit's pit boxes are placed after them, clear of them.
-    lamp_scene = _street_lights(work, c, sec, kerbs, scenes, boards, [road for _, road, *_ in logic], out_root)
+    lamp_scene = _street_lights(work, c, sec, kerbs, scenes, boards, [road for _, road, *_ in logic], out_root,
+                                rings)
     if lamp_scene is not None:
         scenes.append(lamp_scene)
     mat_scenes = scenes + ([board_scene] if board_scene is not None else [])
@@ -351,10 +365,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
              for lay, road, _, _, _, placed in logic}
     race_built = {}
     if place is not None:  # what a race track's items give each layout (`core.race`)
-        ctx = race_track.restore(race_track.context(place, c, sec, scene.frame, scene.meshes), work, mesh_stage.STAGE)
+        own_ctx = {lay.key: own for lay, _, own in drives or []}
         for lay, road, *_ in logic:
             race_built[lay.key] = race_track.layout(
-                dataclasses.replace(ctx, grid=grid(road), line=lines[lay.key]), lay)
+                dataclasses.replace(own_ctx.get(lay.key, race_ctx), grid=grid(road), line=lines[lay.key]), lay)
         mat_scenes.append(_race_scene(race_built, scene.frame, out_root))
     tex, mats, mat_index = _materials_and_textures(work, mat_scenes)
     # Tangents once, shared by every layout's KN5 (the meshes are the same, but for the stage boards and the dummies).
@@ -410,7 +424,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         data = layout_dir / "data"
         _write_text(data / "map.ini", map_ini, encoding="ascii")
         _write_text(data / "surfaces.ini", package.surfaces_ini(gravel=has_gravel, footway=has_footway,
-                                                                dirt=has_dirt, race=race_keys), encoding="ascii")
+                                                                dirt=has_dirt, race=race_keys,
+                                                                closed=race_track.closed_keys(lay, race_ctx)
+                                                                if drives is not None else ()), encoding="ascii")
         _write_text(data / "lighting.ini", package.lighting_ini(), encoding="ascii")
         _write_text(data / "groove.ini", package.groove_ini(), encoding="ascii")
         _write_text(data / "crew.ini", package.crew_ini(), encoding="ascii")
@@ -449,6 +465,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             direction = package.compass(float(np.arctan2(road.n[-1] - road.n[0], road.e[-1] - road.e[0])))
             what, run_as = f"{title}, {direction}bound", "point-to-point"
         name = f"{title} ({direction})" if multi else title
+        if drives is not None:  # by the layout's own name, "(reverse)" included
+            name = f"{title}: {lay.label}"
         mid = len(road.e) // 2
         lon, lat = lonlat.transform(road.e[mid], road.n[mid])
         country, city = region.country, region.state
@@ -463,7 +481,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             tags=["circuit" if job.circuit else "point to point", "real road", country.lower(), region.name.lower()] + surface_tags,
             lat=float(lat), lon=float(lon), country=country, city=city, length_m=road.length,
             width_m=(float(width.min()), float(width.max())), run=run_as, version=__version__,
-            year=dt.date.today().year, priority=(1 if multi and not lay.reverse else None), pitboxes=pits),
+            year=dt.date.today().year, priority=(1 if multi and lay == layouts[0] and not lay.reverse else None), pitboxes=pits),
             encoding="ascii")
         package.outline_png(xz).save(ui_dir / "outline.png")
         package.preview_png(shade, alpha, pframe, xz).save(ui_dir / "preview.png")
@@ -494,6 +512,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        notes=[*(m.ATTRIBUTION_NOTE for m in (lane_marks, bus_stops) if m.MATERIAL in mat_index),
                               *([SEASONS_LINE] if tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS) else [])],
                        fences=_fenced(work), street_lights=lamp_scene is not None,
+                       race_estimates=any(r.get("estimated") for r in race_track.records(work, mesh_stage.STAGE)),
                        shrub_note=_shrub_note(work))
     water_file = work.root / mesh_stage.STAGE / "water.json"
     water_type = json.loads(water_file.read_text(encoding="utf-8")).get("type") if water_file.exists() else None
@@ -524,9 +543,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # The lakes' and the fords' water (`core.gates`) take CSP's water shader.
         water_materials=[n for n in ("water", gates_core.WATER_MATERIAL) if n in mat_index],
         water_type=water_type or "LAKE",
-        # No grass through a ford's water, nor through a crossing road's fading end, which lies on the terrain.
+        # No grass through a ford's water, nor through a crossing road's fading end, which lies on the terrain, nor
+        # through a race track's ripple strips, which lie on the verge, and its own tarmac and traps.
         grass_free=[n for n in mat_index if n in (gates_core.WATER_MATERIAL, bus_stops.MATERIAL)
-                    or n.endswith(crossing_roads.FADE_SUFFIX)],
+                    or n.endswith(crossing_roads.FADE_SUFFIX) or n in race_track.ground_materials(scene.meshes)],
         tree_list=tree_list[0] if tree_list else None,
         tree_seasons=treefx.seasons(tree_list[2]) if tree_list else ((), {}),
         tree_surfaces=[*ground, "grass"] if "grass" in mat_index else ground,
@@ -618,11 +638,12 @@ def _race_scene(built: dict, frame, out_root) -> Scene:
 
 
 def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: dict, roads: list[RoadModel],
-                   out_root) -> Scene | None:
+                   out_root, rings: list[dict] = ()) -> Scene | None:
     """The street lights (`core.street_lights`) as a scene, from the mesh stage's plan of where a column may stand; None
-    without one. Kept clear of what stands beside the road in `scenes` and `boards`, of the trees' trunks, of every
-    layout's spawns, off the road as built (every side road, kerb ramp and pram ramp of it), and out from under the
-    bridges over the route. Their records go to `STREET_LIGHTS`."""
+    without one. `rings`: the roundabouts as built, lit round their outer edge. Kept clear of what stands beside the
+    road in `scenes` and `boards`, of the trees' trunks, of every layout's spawns, off the road as built (every side
+    road, kerb ramp and pram ramp of it), and out from under the bridges over the route. Their records go to
+    `STREET_LIGHTS`."""
     (out_root / STREET_LIGHTS).unlink(missing_ok=True)
     path = work.root / mesh_stage.STAGE / mesh_stage.STREET_LIGHTS
     if not path.exists():
@@ -650,7 +671,8 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
         return built_road.covers(np.column_stack([x, z]))
 
     lights, missed = street_lights.place(
-        plan, road, trunks=trunks, spawns=np.vstack([spawn_xy(r) for r in roads]),
+        plan, road, rings=street_lights.rings_for(rings, plan), trunks=trunks,
+        spawns=np.vstack([spawn_xy(r) for r in roads]),
         standing=street_lights.obstacles(meshes + [m for b in boards.values() for m in b.meshes], frame),
         under=(lambda e, n: bool(np.isfinite(over(e, n)))) if len(over.tri) else None, on_road=on_road)
     built = street_lights.build(lights, missed, frame)
@@ -865,6 +887,9 @@ def _fenced(work: WorkDir) -> bool:
 # What ATTRIBUTION.txt says of a track with street lights.
 STREET_LIGHTS_LINE = ("The street lights' positions are estimated: they're spaced by a rule along town roads, "
                       "not where the real lights are.")
+# And of a race track, where any of its details is a rule's.
+RACE_ESTIMATES_LINE = ("Some of the race track's details are estimated: where no open data shows them, they follow "
+                       "published circuit standards, not the real place.")
 
 
 # And of a track with deciduous trees (`treefx.seasons`).
@@ -881,12 +906,14 @@ def _shrub_note(work: WorkDir) -> tuple:
 def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bool = False,
                        osm_note: str = "", side_roads: bool = False, rings: bool = False,
                        access_note: bool = False, fences: bool = False, street_lights: bool = False,
+                       race_estimates: bool = False,
                        shrub_note: tuple = (), notes: Sequence[str] = ()) -> None:
     """`osm_note` says how the OpenStreetMap data was selected (`osm_roads.selection_note`, ODbL 4.6). `side_roads`:
     the track has side roads' stubs, whose centrelines centreline.geojson holds too; `rings`: and roundabouts' rings
     (`core.roundabouts`). `access_note`: its route uses a track or a forestry, permit or farm road, so it says the real
     roads may be closed (`route_stage.ACCESS_LINE`). `fences`: it has paddock fences (`core.fences`), so it says they're
     an estimate. `street_lights`: it has street lights, whose places are a rule's (`core.street_lights`), not data.
+    `race_estimates`: a race track with things no source gives (`core.race`'s records marked `estimated`).
     `shrub_note`: the lines that say its bushes are modelled.
     `notes`: a line for each thing on the track whose place is partly an estimate."""
     held = ("." if not (side_roads or rings) else ", and those of the side roads' first metres." if not rings
@@ -912,6 +939,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         *(["", "The farm fences are an estimate: they follow the property boundaries beside farmland, and no survey says",
            "where the real ones stand."] if fences else []),
         *(["", STREET_LIGHTS_LINE] if street_lights else []),
+        *(["", RACE_ESTIMATES_LINE] if race_estimates else []),
         *(["", *shrub_note] if shrub_note else []),
         "",
         "Textures, 3D tree models and building materials are procedurally generated by mapcreator.",

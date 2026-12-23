@@ -49,7 +49,7 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core.scene import Material, Scene
 from mapcreator.job import Job
-from mapcreator.pipeline import mesh_stage, profile_stage, route_stage, section_stage
+from mapcreator.pipeline import mesh_stage, profile_stage, race_track, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.esa import worldcover
 from mapcreator.providers.meta import canopy as meta_canopy
@@ -141,6 +141,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         side_roads = side_roads_zone(scenery.BUILDING_CLEAR_M)
         keep_buildings = ~shapely.intersects(side_roads, footprints)
         cleared["buildings"] = int((~keep_buildings).sum())
+
+    # A race track's own buildings, pit lane and traps (`core.race`), which the mesh stage has built by now
+    # (`runner.run_stages`): no ordinary building over them, nor tree or power pole on them.
+    race_area = race_track.built_over(work, mesh_stage.STAGE)
+    race_cleared = {}
+    if race_area is not None and footprints:
+        over = shapely.area(shapely.intersection(race_area, footprints)) > RACE_OVERLAP_M2
+        race_cleared["buildings"] = int((over if keep_buildings is None else over & keep_buildings).sum())
+        keep_buildings = ~over if keep_buildings is None else keep_buildings & ~over
 
     vmap, vegetation_note = None, None
     if region.vegetation is not None:
@@ -248,6 +257,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~wet if keep_trees is None else keep_trees & ~wet
         ford_cleared = before - int(keep_trees.sum())
+    if race_area is not None and len(trees):
+        off = race_area.buffer(scenery.CLEAR_OF_VERGE_M)
+        shapely.prepare(off)
+        on_race = shapely.contains_xy(off, trees.xy[:, 0], trees.xy[:, 1])
+        before = len(trees) if keep_trees is None else int(keep_trees.sum())
+        keep_trees = ~on_race if keep_trees is None else keep_trees & ~on_race
+        race_cleared["trees"] = before - int(keep_trees.sum())
     if replaced is not None:
         keep_trees = ~replaced if keep_trees is None else keep_trees & ~replaced
     # Pram ramps (`core.pram_ramps`, the section stage's plan): no tree on a ramp or its wings, which are road.
@@ -276,8 +292,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     out = work.stage(STAGE)
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,
-                                         blocked=_with(_with(side_roads_zone(power.ON_ROAD_MARGIN_M), ramps_zone),
-                                                       stops_zone))
+                                         blocked=_with(_with(_with(side_roads_zone(power.ON_ROAD_MARGIN_M), ramps_zone),
+                                                             stops_zone), race_area))
     meshes += power_meshes
     where = vmap.at(trees.xy) if vmap is not None else None
     capped = 0
@@ -369,6 +385,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     beyond = scenery.CLEAR_OF_VERGE_M + shrubs_core.ROAD_EXTRA_M
     blocked = [g for g in (road_clear.buffer(shrubs_core.ROAD_EXTRA_M), side_roads_zone(base_mesh.VERGE_M + beyond),
                            junctions.zone(drive, c["s"], xy, beyond) if drive else None, ramps_zone, built,
+                           race_area.buffer(beyond) if race_area is not None else None,
                            stops_zone.buffer(max(shrubs_core.CLUMP_M)) if stops_zone is not None else None)
                if g is not None]
     shrub_summary = _shrubs(region, settings, vmap, job, c, sec, trees.xy, on_ground, dem, frame, out, kerbed, sight,
@@ -412,9 +429,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     } | ({"junctions": {"found": len(found), "side_roads_cleared_of": cleared}} if cleared is not None else {}) | (
         {"driveways": driveways_cleared} if driveways_cleared is not None else {}) | (
         {"track_sight_lines_cleared_of_trees": sight_cleared} if sight_cleared else {}) | (
-        {"ford_trees_left_out": ford_cleared} if ford_cleared else {})
+        {"ford_trees_left_out": ford_cleared} if ford_cleared else {}) | (
+        {"race_track_cleared_of": race_cleared} if race_cleared else {})
 
 
+RACE_OVERLAP_M2 = 1.0  # an ordinary building over a race track's own things by more than this is left out
 SPAWN_CLEAR_M = 3.3  # a trunk's edge at least this from every spawn: the validator's 3 m, and slack
 
 

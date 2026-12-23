@@ -49,9 +49,9 @@ CORNER_JOIN_M = 10.0  # two bends the same way with less than this between them 
 class Venue:
     """`01_route/venue.json`: the place, in the region's metres.
 
-    `ways`, `barriers`, `areas` (sand and gravel) and `buildings` (with any `building:part`s) are OSM's: {"id", "tags", "xy"}, a way with its `role`
-    ("circuit", "pit_lane", "link", "raceway" or "service"; a paved area mapped as one has `area=yes`) and `meets`,
-    [{"node", "at_m"}], where it shares a node with the route.
+    `ways`, `barriers`, `areas` (sand and gravel) and `buildings` (with any `building:part`s) are OSM's:
+    {"id", "tags", "xy"}, a way with its `role` ("circuit", "pit_lane", "link", "raceway" or "service"; a paved area
+    mapped as one has `area=yes`) and `meets`, [{"node", "at_m"}], where it shares a node with the route.
     `facts` are the venue's own (`providers.venues`), by name; each is a dict (or a list of them) with its `source`,
     `licence` and `estimated`, and its lon/lat turned into metres (`xy`). Among them the
     route stage puts `paths_over`, the paths over the route as `core.rail_and_paths` finds them: the footbridges."""
@@ -97,6 +97,7 @@ class Patch:
     drive_height: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None  # an unseen driven surface under it
     centreline: np.ndarray | None = None  # (n, 2), for a road: its texture runs along it, else it's laid flat
     half_width: float | np.ndarray | None = None
+    repeat_m: float = 4.0  # its texture's repeat: both ways laid flat, along the line on a road
 
 
 @dataclass
@@ -136,6 +137,7 @@ class Context:
     records: dict[str, list[dict]] = field(default_factory=dict)  # by item: what the ones before planned
     grid: list[tuple[float, float]] = field(default_factory=list)  # `layout` only: (metres along it, + = left)
     line: AiLine | None = None  # `layout` only: the racing line, as fast_lane.ai has it
+    road: shapely.Geometry | None = None  # the road alone, before and after the patches are cut
 
     @property
     def length(self) -> float:

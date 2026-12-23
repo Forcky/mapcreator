@@ -47,7 +47,7 @@ from mapcreator.pipeline import STAGE_NAMES
 from mapcreator.regions import REGIONS
 from mapcreator.service import refusals
 from mapcreator.service.db import JobStore, route_hash
-from mapcreator.service.routing import (DevRouter, GraphHopperRouter, OutOfArea, RoutePreview, Router,
+from mapcreator.service.routing import (CircuitRouter, DevRouter, GraphHopperRouter, OutOfArea, RoutePreview, Router,
                                         RouterUnavailable, RoutingError, check_region)
 from mapcreator.service.routing import guide as routing_guide
 from mapcreator.service.routing import line_ends, on_preview
@@ -572,9 +572,8 @@ class RequestGuard:
 # ----- the app -----
 
 def _default_router(settings: ServiceSettings) -> Router:
-    if settings.router == "graphhopper":
-        return GraphHopperRouter(settings.graphhopper_url)
-    return DevRouter()
+    router = GraphHopperRouter(settings.graphhopper_url) if settings.router == "graphhopper" else DevRouter()
+    return CircuitRouter(router, settings.raceway_index) if settings.raceway_index else router
 
 
 PRUNE_EVERY_S = 3600.0

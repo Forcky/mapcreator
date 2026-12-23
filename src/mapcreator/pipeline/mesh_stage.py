@@ -418,17 +418,14 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         edge_break = on if edge_break is None else {k: np.asarray(edge_break[k], bool) | on[k] for k in "LR"}
     if "lane_marked" in sec:  # no centre line where the lanes are painted one by one (`core.lane_marks`)
         deck_kw = deck_kw | {"lanes": sec["lane_marked"]}
-    if unpainted is not None:
-        edge_break = unpainted if edge_break is None else {
-            k: np.asarray(edge_break[k], bool) | unpainted[k] for k in "LR"}
     if tunnels:  # the road under a box's roof in chunks of its own, which CSP lights as inside (`core.tunnels`)
         deck_kw = deck_kw | {"shade": tunnels.shade()}
     if decks:
         meshes = mesh.ribbon_meshes(rb, c["s"], frame, style=style, skirt=gmap is None, cut=decks.cut(cut),
-                                    edge_break=edge_break, **deck_kw)
+                                    edge_break=edge_break, unpainted=unpainted, **deck_kw)
     else:
         meshes = mesh.ribbon_meshes(rb, c["s"], frame, style=style, skirt=gmap is None, cut=cut,
-                                    edge_break=edge_break, **deck_kw)
+                                    edge_break=edge_break, unpainted=unpainted, **deck_kw)
     meshes += kerb_meshes
     meshes += (built.meshes if built is not None else []) + (ring_built.meshes if ring_built is not None else [])
     if cross_built is not None:
@@ -507,6 +504,18 @@ def furniture_mouths(*masks: dict[str, np.ndarray] | None) -> dict[str, np.ndarr
     if not given:
         return None
     return {k: np.logical_or.reduce([np.asarray(m[k], bool) for m in given]) for k in "LR"}
+
+
+def up_to_mouths_on_arcs(blocked: dict[str, np.ndarray], found, plan, rings, c, sec, *others) -> dict[str, np.ndarray]:
+    """`blocked`, where no street light stands, but on a roundabout's arc only the side roads' mouths as paved, without
+    their margin (`junctions.MOUTH_MARGIN_M`), the ring's own and `others` (the other masks in `blocked`). With the
+    margin a town ring's arc had no room for a light between its mouths and its pram ramps (New Town, Hobart)."""
+    s = c["s"]
+    paved = junctions.masks(junctions.mouths(found, s, c["xy"], c["heading"], sec["half_left"], sec["half_right"],
+                                             margin_m=0.0, stubs=stubs.by_junction(plan)), s) if found else None
+    close = furniture_mouths(paved, rb_core.masks(rings, s), *others)
+    arc = rb_core.cam_mask(rings, s)
+    return {k: np.where(arc, close[k], blocked[k]) for k in "LR"}
 
 
 def speed_limits(region, settings: Settings, c, runs: list[dict]):
@@ -798,7 +807,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     kerb = _kerbed(work, job, found, plan, ramp_plan, section_stage.roundabouts(work, job), c, sec)
     # A race track (`core.race`) has none of a country road's furniture; what it has instead is built last.
     place = race_track.venue(work)
-    unpainted = race_track.edge_gaps(place, c["s"], c["xy"], c["heading"]) if place is not None else None
+    unpainted = race_track.unpainted(place, c, sec, frame) if place is not None else None
 
     def build(stubs_now):
         ramps_now = ramp_state["ramps"]
@@ -993,7 +1002,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # the furniture keeps out of; but a lay-by, a bus lane or another service way running beside the route, whose
     # "mouth" is its whole length, doesn't keep a junction's corner post away (`signals.ALONGSIDE_MOUTH_M`).
     short_drive = [m for m in drive if m.s1 - m.s0 <= signals.ALONGSIDE_MOUTH_M]
-    post_mouths = furniture_mouths(mouths, junctions.masks(short_drive, c["s"]) if short_drive else None,
+    short_drive_masks = junctions.masks(short_drive, c["s"]) if short_drive else None
+    post_mouths = furniture_mouths(mouths, short_drive_masks,
                                    decks.parapet if decks and decks.bridges else None, tun.walls if tun else None)
     # Nor on a pram ramp or its wings (`core.pram_ramps`): the ramps keep clear of the signals' corners already.
     on_ramps = pram_core.station_masks(kerb.pram if kerb is not None else None, c["s"])
@@ -1060,9 +1070,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # and everything else beside the road are known.
     (out / STREET_LIGHTS).unlink(missing_ok=True)
     crossed_kerb = {side: kerb.x[side] > 0 for side in "LR"} if kerb is not None else None
+    light_mouths = furniture_mouths(post_mouths, crossed_kerb)
+    if rings:
+        light_mouths = up_to_mouths_on_arcs(
+            light_mouths, found, plan, rings, c, sec, ramps_core.masks(ramps_now, c["s"]) if ramps_now else None,
+            short_drive_masks, decks.parapet if decks and decks.bridges else None, tun.walls if tun else None, on_ramps,
+            crossed_kerb)
     light_plan = lights_core.plan(c["s"], c["run"], [r["tags"] for r in runs], sec["half_left"], sec["half_right"],
                                   kerb.kerbs.k if kerb is not None else None, rails=masks,
-                                  blocked=furniture_mouths(post_mouths, crossed_kerb)) if place is None else None
+                                  blocked=light_mouths) if place is None else None
     if light_plan is not None:
         np.savez_compressed(out / STREET_LIGHTS, **light_plan.arrays())
     if not job.circuit:  # a circuit's road has no ends to wall off
@@ -1199,7 +1215,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     race_materials, race_stats = {}, None
     if place is not None:
         mesh.race_road(meshes)
-        for item in race_track.build(place, race_track.context(place, c, sec, frame, meshes), work, STAGE):
+        ctx, meshes = race_track.cut_patches(place, c, sec, frame, meshes)
+        meshes = race_track.split_bypass(place, ctx, meshes)
+        for item in race_track.build(place, ctx, work, STAGE):
             meshes += item.meshes
             race_materials |= item.materials
             for name, image in item.textures.items():

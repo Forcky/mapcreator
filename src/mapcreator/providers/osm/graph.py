@@ -126,6 +126,11 @@ def _direction(tags: dict) -> tuple[bool, bool]:
     return True, True
 
 
+def one_way(tags: dict) -> bool:
+    """Whether a way may be driven in one direction only."""
+    return not all(_direction(tags))
+
+
 def access_value(tags: dict) -> tuple[str, str] | None:
     """The first of `ACCESS_KEYS` that's tagged, and its value (lower case), or None."""
     for key in ACCESS_KEYS:
