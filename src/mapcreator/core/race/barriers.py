@@ -1,7 +1,9 @@
 """Race tracks: guard rail, concrete, tyre walls and debris fences beside the tarmac.
 
 **Where.** In this order:
-1. The venue's own facts (`barriers`): lines read off open imagery or taken from documents, each with its `kind`.
+1. The venue's own facts: `barriers`, lines read off open imagery or taken from documents, each with its `kind`; and
+   `roadside_barriers`, round the outside of the corner at `at`, known only by how far their face stands from the
+   road's edge (`from_edge_m`) and how far along the road they run before and after there.
 2. OpenStreetMap's `barrier` ways near the raceway. A mapped wall rarely says what it's made of, so the facts may
    (`barrier_kinds`, by way id); a wall nobody describes is drawn as guard rail and marked `estimated`.
 3. A rule, for the roadside where neither has anything within RULE_REACH_M, unless the facts say the venue's barriers
@@ -15,8 +17,8 @@ imagery, bare rails are hit at about 28 degrees and tyre walls at 52 to 77, so t
 A barrier is cut wherever tarmac passes (a pit lane, a link road, another layout), and where there's no ground.
 
 **What.** Lines run along the middle of the barrier; its face is the side nearest the tarmac.
-- `rail`: three W-beams on posts. Beams of 0.31 m with the 4 cm that FIA Appendix O (12.3) allows between them and
-  under the lowest come to 1.05 m.
+- `rail`: three W-beams on posts, bare or in `paint`. Beams of 0.31 m with the 4 cm that FIA Appendix O (12.3) allows
+  between them and under the lowest come to 1.05 m.
 - `concrete`: a plain vertical wall, 1 m high (estimated).
 - `tyre`: stacks five tyres high, `rows` deep, touching, every other row set half a tyre along. `backing` is the
   barrier behind them, if any. One stack is one drum with its tyres painted on: hundreds of metres of tyres are always
@@ -70,6 +72,7 @@ RAY_MIN = 3
 TYRE_MIN_M = 10.0
 TYRE_GAP_M = 25.0
 
+LAP_M = 4.0  # the rule's barrier runs on this far behind the end of one close to the road
 MIN_PIECE_M = 3.0
 MIN_RULE_PIECE_M = 24.0
 TARMAC_GAP_M = 0.5  # between a barrier's face and the tarmac
@@ -94,9 +97,12 @@ COLLIDER_SINK_M = 0.5
 CHUNK_M = 100.0  # drawn in pieces about this long, so the game leaves out those off screen
 
 RAIL, CONCRETE, TYRE, MESH = "barrier_rail", "barrier_concrete", "barrier_tyre", "barrier_mesh"
+WHITE = "barrier_rail_white"
+PAINTED = {"white": WHITE}  # what a painted rail looks like, by a record's `paint`
 KN5 = {RAIL: {"ksAmbient": 0.4, "ksDiffuse": 0.55, "ksSpecular": 0.35, "ksSpecularEXP": 30.0},
        CONCRETE: {"ksAmbient": 0.38, "ksDiffuse": 0.5, "ksSpecular": 0.03, "ksSpecularEXP": 12.0},
        TYRE: {"ksAmbient": 0.4, "ksDiffuse": 0.5, "ksSpecular": 0.05, "ksSpecularEXP": 12.0},
+       WHITE: {"ksAmbient": 0.4, "ksDiffuse": 0.5, "ksSpecular": 0.1, "ksSpecularEXP": 15.0},
        MESH: {"ksAmbient": 0.4, "ksDiffuse": 0.5, "ksSpecular": 0.1, "ksSpecularEXP": 20.0}}
 MESH_TILE_M = 0.8
 
@@ -105,9 +111,11 @@ MESH_TILE_M = 0.8
 
 def plan(venue: Venue, ctx: Context) -> list[dict]:
     """Every barrier, as records: id, kind, rows, backing, height_m, fence_m, source, licence, estimated, line."""
-    found = _known(venue, {str(r["barrier"]) for rs in ctx.records.values() for r in rs if "barrier" in r})
+    found = _known(venue, ctx, {str(r["barrier"]) for rs in ctx.records.values() for r in rs if "barrier" in r})
     if not (venue.facts.get("barriers_complete") or {}).get("value"):
-        found += _by_rule(ctx, [b["xy"] for b in found])
+        near = {str(f["id"]) for f in venue.facts.get("roadside_barriers", [])}
+        found += _by_rule(ctx, [b["xy"] for b in found if b["id"] not in near],
+                          [shapely.get_coordinates(g) for b in found if b["id"] in near for g in _clear(b, ctx)])
     fences = [f["xy"] for f in venue.facts.get("debris_fences", [])]
     out = []
     for b in found:
@@ -134,21 +142,29 @@ def _tyres_deep(rows: int) -> float:
     return TYRE_D * (1 + (rows - 1) * np.sqrt(3) / 2)
 
 
-def _record(id_, kind, xy, *, rows=1, backing=None, source, licence, estimated) -> dict:
+def _record(id_, kind, xy, *, rows=1, backing=None, paint=None, source, licence, estimated) -> dict:
     if kind not in KINDS:
         raise ValueError(f"barrier {id_}: unknown kind {kind!r}")
+    if paint not in (None, *PAINTED):
+        raise ValueError(f"barrier {id_}: unknown paint {paint!r}")
     tyre = kind == "tyre"
     return {"id": str(id_), "kind": kind, "rows": int(rows) if tyre else 0, "backing": backing if tyre else None,
+            "paint": paint,
             "source": source, "licence": licence, "estimated": bool(estimated), "xy": np.asarray(xy, float)}
 
 
-def _known(venue: Venue, taken: set[str]) -> list[dict]:
+def _known(venue: Venue, ctx: Context, taken: set[str]) -> list[dict]:
     """The facts' barriers and OSM's, but for those (`taken`) an earlier item builds itself, such as a pit wall."""
     out = []
     for f in venue.facts.get("barriers", []):
         if str(f["id"]) not in taken:
             out.append(_record(f["id"], f["kind"], _smooth(f["xy"]), rows=f.get("rows", 1), backing=f.get("backing"),
-                               source=f["source"], licence=f["licence"], estimated=f.get("estimated", False)))
+                               paint=f.get("paint"), source=f["source"], licence=f["licence"],
+                               estimated=f.get("estimated", False)))
+    for f in venue.facts.get("roadside_barriers", []):
+        b = _record(f["id"], f["kind"], [(0.0, 0.0)], rows=f.get("rows", 1), backing=f.get("backing"),
+                    paint=f.get("paint"), source=f["source"], licence=f["licence"], estimated=f["estimated"])
+        out.append({**b, "xy": _beside(f, depth(b), ctx)})
     kinds = {str(k["way"]): k for k in venue.facts.get("barrier_kinds", [])}
     for w in venue.barriers:
         tag = (w.get("tags") or {}).get("barrier")
@@ -157,9 +173,20 @@ def _known(venue: Venue, taken: set[str]) -> list[dict]:
         said = kinds.get(str(w["id"]))
         out.append(_record(f"w{w['id']}", said["kind"] if said else OSM_KINDS.get(tag, "rail"), w["xy"],
                            rows=(said or {}).get("rows", 1), backing=(said or {}).get("backing"),
+                           paint=(said or {}).get("paint"),
                            source="OpenStreetMap" + (f"; {said['source']}" if said else ""), licence="ODbL 1.0",
                            estimated=said.get("estimated", False) if said else tag not in OSM_KINDS))
     return out
+
+
+def _beside(f: dict, deep: float, ctx: Context) -> np.ndarray:
+    """The line of a barrier known by its distance from the road's edge, round the outside of the corner at `at`."""
+    i = int(np.argmin(np.hypot(*(ctx.xy - np.asarray(f["xy"], float).reshape(2)).T)))
+    side = "R" if ctx.curvature[i] > 0 else "L"
+    d = np.linspace(ctx.s[i] - f["before_m"], ctx.s[i] + f["after_m"], max(int(f["before_m"] + f["after_m"]) // 2, 2))
+    half = ctx.half_left if side == "L" else ctx.half_right
+    offs = np.interp(np.mod(d, ctx.length), ctx.s, half) + f["from_edge_m"] + deep / 2
+    return np.array([ctx.beside(x, o if side == "L" else -o) for x, o in zip(d, offs)], float)
 
 
 def _smooth(xy, every_m: float = SAMPLE_M) -> np.ndarray:
@@ -235,8 +262,9 @@ def _runs(mask) -> list[tuple[int, int]]:
     return list(zip(edges[::2].tolist(), (edges[1::2] - 1).tolist()))
 
 
-def _by_rule(ctx: Context, known: list) -> list[dict]:
-    """Rail, and tyres in front of it, along each side of the road that has no barrier of its own."""
+def _by_rule(ctx: Context, known: list, close: list = ()) -> list[dict]:
+    """Rail, and tyres in front of it, along each side of the road that has no barrier of its own. One that stands close
+    round a corner (`close`) guards only what's behind it: the rule goes on beside it, round a trap for one."""
     closed = bool(np.hypot(*(ctx.xy[0] - ctx.xy[-1])) < 1e-6)
     n = len(ctx.s) - 1 if closed else len(ctx.s)
     s, xy, head = ctx.s[:n], ctx.xy[:n], ctx.heading[:n]
@@ -248,6 +276,9 @@ def _by_rule(ctx: Context, known: list) -> list[dict]:
     road = shapely.union_all([shapely.buffer(ctx.tarmac, RULE_CLEAR_M), *(shapely.buffer(t, 1.0) for t in traps)])
     behind = BEHIND_TRAP_M + (_tyres_deep(TYRE_ROWS) + RAIL_D) / 2
     stations = cKDTree(xy)
+    # Less a little at each end, so that the rule's line laps behind it.
+    guarded = shapely.union_all([shapely.ops.substring(g, LAP_M, max(g.length - LAP_M, LAP_M))
+                                 for g in map(shapely.LineString, close)])
     for side, sign, half in (("L", 1.0, ctx.half_left[:n]), ("R", -1.0, ctx.half_right[:n])):
         want, inside = np.full(n, STRAIGHT_M), np.zeros(n, bool)
         for c in ctx.corners:
@@ -282,6 +313,8 @@ def _by_rule(ctx: Context, known: list) -> list[dict]:
                 gap, at = stations.query(p)
                 across = ((p - xy[at]) * left[at]).sum(axis=1) * sign
                 keep = ok[at] & (across > 0) & (gap > half[at] + RULE_CLEAR_M)
+                if len(close):
+                    keep &= ~shapely.intersects(shapely.linestrings(np.stack([xy[at], p], axis=1)), guarded)
                 if not closed:  # not across the road's ends
                     keep &= (at > 0) & (at < n - 1)
                 turn = 0 if keep.all() else int(np.argmin(keep))  # so no run goes over the ring's join
@@ -413,12 +446,14 @@ def build(records: list[dict], ctx: Context) -> Built:
             piece = shapely.get_coordinates(shapely.ops.substring(shapely.LineString(line), length * c / n,
                                                                   length * (c + 1) / n))
             for material, pieces in _drawn(r, piece, ctx).items():
+                material = PAINTED.get(r.get("paint"), material) if material == RAIL else material
                 for m in decks.meshes(f"{PREFIX}_{k:03d}_{c:02d}_{material[8:].upper()}", material, pieces, ctx.frame):
                     m.cast_shadows = material != MESH
                     meshes.append(m)
         meshes.append(_collider(f"{COLLIDER}_{k:03d}", r, line, ctx))
     used = {m.material for m in meshes if m.renderable}
-    images = {RAIL: textures.steel, CONCRETE: textures.kerb, TYRE: tyre_texture, MESH: mesh_texture}
+    images = {RAIL: textures.steel, WHITE: white_texture, CONCRETE: textures.kerb, TYRE: tyre_texture,
+              MESH: mesh_texture}
     return Built(meshes=meshes,
                  materials={m: Material(m, m, kind="alpha_test" if m == MESH else "opaque", properties=dict(KN5[m]))
                             for m in KN5 if m in used or (m == RAIL and meshes)},
@@ -609,6 +644,13 @@ def tyre_texture(size: int = 256) -> Image.Image:
     grey = rng.normal(0.0, 3.0, (size, 2 * size, 1))
     dust = textures.tileable_noise((size, 2 * size), 1.4, 72)[..., None] * np.array([16.0, 13.0, 9.0])
     return Image.fromarray(np.clip(img + grey + dust, 0, 255).astype(np.uint8), "RGB")
+
+
+def white_texture(size: int = 256) -> Image.Image:
+    """White paint on steel, a little grubby."""
+    v = 0.7 * textures.tileable_noise(size, 1.4, 74) + 0.3 * textures.tileable_noise(size, 0.4, 75)
+    return Image.fromarray(np.clip(np.array([226.0, 226.0, 222.0]) * (0.86 + 0.18 * v[..., None]), 0, 255)
+                           .astype(np.uint8), "RGB")
 
 
 def mesh_texture(size: int = 256) -> Image.Image:
