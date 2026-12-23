@@ -513,6 +513,18 @@ def _qld_re_corridor(source: str, epsg: int, centre_xy, reach_m: float, halo_m: 
     return corridor_memo.shared(key, load).subset(centre_xy, reach_m, halo_m)
 
 
+def _latitude(centre_xy, epsg: int) -> float:
+    """The latitude of the middle of a centreline's box."""
+    import numpy as np
+    from pyproj import Transformer
+
+    from mapcreator.providers.base import LONLAT_CRS
+
+    xy = np.asarray(centre_xy, dtype=float).reshape(-1, 2)
+    mid = (xy.min(axis=0) + xy.max(axis=0)) / 2
+    return float(Transformer.from_crs(epsg, LONLAT_CRS, always_xy=True).transform(*mid)[1])
+
+
 def _mainland_vegetation(epsg: int) -> Callable:
     """Tree families from the local mirrors, each handing over to the next where the corridor leaves its state: NSW's
     SVTM in NSW (`svtm_source`), Queensland's REs in Queensland (`qld_re_source`), NVIS's subgroups elsewhere
@@ -520,6 +532,19 @@ def _mainland_vegetation(epsg: int) -> Callable:
     read, NVIS types the trees in Queensland, with a warning."""
 
     def vegetation(centre_xy, reach_m: float, settings: Settings):
+        """`typed`'s map, with savanna trees at savanna spacing where the road is in savanna country (`core.savanna`,
+        judged on NVIS, as the ground's look is)."""
+        from mapcreator.core import landcover, savanna
+
+        vmap = typed(centre_xy, reach_m, settings)
+        if vmap is None or not settings.nvis_source or _latitude(centre_xy, epsg) <= savanna.SAVANNA_SOUTH_LAT:
+            return vmap
+        region = landcover.region_points(centre_xy)
+        source = _nvis_corridor(settings.nvis_source, epsg, centre_xy, landcover.REGION_M)
+        cover = landcover.savanna_cover(source.subgroups(region[:, 0], region[:, 1]), _latitude(centre_xy, epsg))
+        return vmap if cover is None else savanna.SavannaMap(vmap, centre_xy, cover)
+
+    def typed(centre_xy, reach_m: float, settings: Settings):
         from mapcreator.core import species
 
         vmap = None
@@ -573,7 +598,8 @@ def _mainland_grass(epsg: int) -> Callable:
         # The corridor, and the region the look is judged on.
         source = _nvis_corridor(settings.nvis_source, epsg, centre_xy, landcover.REGION_M)
         region = landcover.region_points(centre_xy)
-        share = landcover.arid_share(source.subgroups(region[:, 0], region[:, 1]))
+        around = source.subgroups(region[:, 0], region[:, 1])
+        share = landcover.arid_share(around)
         credits, notes = [nvis.ATTRIBUTION], []
         clum = None
         if settings.clum_source:
@@ -610,7 +636,7 @@ def _mainland_grass(epsg: int) -> Callable:
         return landcover.RasterGroundMap(
             source.subgroups, worldcover=cover.classes if cover is not None else None, elevation=elevation,
             clum=clum.codes if clum is not None else None, states=tuple(states), arid_share=share,
-            attributions=tuple(credits), notes=tuple(notes))
+            savanna_cover=landcover.savanna_cover(around, _latitude(centre_xy, epsg)), attributions=tuple(credits), notes=tuple(notes))
 
     return ground
 

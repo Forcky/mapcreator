@@ -9,7 +9,8 @@ class is worked out per point from what each raster says there, by these rules, 
 2. **The look.** A track is arid when the arid-only classes (`ARID_ONLY`) are at least ARID_SHARE of the native
    vegetation in NVIS cells within REGION_M of its road (`arid_share`); then forest, woodland, heath, bare ground
    and pasture take their red-ground forms (`ARID_FORMS`). The test is regional on purpose: a cleared, pastoral
-   corridor in the Flinders Ranges is still semi-arid country.
+   corridor in the Flinders Ranges is still semi-arid country. In the tropical north a savanna track (`savanna_cover`,
+   judged on the same region, ahead of the arid test) has its own forms (`SAVANNA_FORMS`).
 3. **Land use** (CLUM, ALUM v8 codes; `land_use`): plantations are forest (or red scrub in the arid look)
    wherever they are. On NVIS's cleared, regrowth or unknown cells, cropping is crop; pasture, horticulture, land in
    transition, farm infrastructure, rural residential and utilities are pasture; urban residential is pasture, or
@@ -49,9 +50,9 @@ from collections.abc import Callable
 
 import numpy as np
 
-from mapcreator.core import grass
+from mapcreator.core import grass, savanna
 from mapcreator.core.grass import (ALPINE, BARE, BARE_RED, CHENOPOD, CHENOPOD_W, CROP, FOREST, HEATH, HUMMOCK,
-                                   HUMMOCK_W, MULGA, PASTURE, PASTURE_DRY, ROUGH, SALT, SCRUB_RED, TUSSOCK, UNKNOWN,
+                                   HUMMOCK_W, MULGA, PASTURE, PASTURE_DRY, ROUGH, SALT, SAVANNA, SCRUB_RED, TUSSOCK, UNKNOWN,
                                    WET, WOODLAND)
 
 WATER = "water"  # NVIS 46 and WorldCover's water: drawn as bare ground under the water mesh
@@ -62,7 +63,7 @@ _NVIS = {
     # Melaleuca and Casuarina forest, low closed forest, mangroves, Leptospermum, tall open forest with ferns.
     FOREST: (1, 2, 3, 4, 6, 8, 11, 12, 13, 14, 15, 16, 26, 28, 40, 47, 53, 54, 58, 60, 62, 74, 75),
     # Open forest and woodland with a grassy or tussock understorey; 59: woodland with herbs, sedges or wet tussock
-    # (snow gum at Hotham); 7: tropical savanna (a savanna look is for later); 97: unclassified native.
+    # (snow gum at Hotham); 7: tropical savanna (`SAVANNA` in the savanna look); 97: unclassified native.
     WOODLAND: (5, 7, 9, 19, 48, 59, 70, 71, 79, 97),
     TUSSOCK: (34, 35, 36, 37, 64),  # Mitchell grass, blue grass, temperate and other tussock, other grasslands
     WET: (38, 41, 44, 57, 63),  # wet tussock, saline sedgeland, freshwater and aquatic, lignum, sedgelands
@@ -94,7 +95,11 @@ REGION_STEP_M = 500.0  # the region is sampled on a grid this fine
 ARID_FORMS = {FOREST: SCRUB_RED, WOODLAND: MULGA, HEATH: MULGA, BARE: BARE_RED, PASTURE: PASTURE_DRY}
 ALPINE_FROM_M = 1300.0
 ALPINE_FROM = (TUSSOCK, WET, HEATH, BARE)
-WOODY = (FOREST, WOODLAND, SCRUB_RED, MULGA)
+WOODY = (FOREST, WOODLAND, SCRUB_RED, MULGA, SAVANNA)
+# In the savanna look: grassy woodland is savanna, cleared land dry pasture; and NVIS's shrubby eucalypt, paperbark and
+# mixed tropical woodlands are savanna too, where no state map says otherwise. Vine thicket and mangrove stay forest.
+SAVANNA_FORMS = {WOODLAND: SAVANNA, PASTURE: PASTURE_DRY}
+SAVANNA_NVIS = (4, 8, 11, 15, 16)
 
 # ESA WorldCover 10 m v200 classes.
 WC_TREE, WC_SHRUB, WC_GRASS, WC_CROP, WC_BUILT, WC_BARE = 10, 20, 30, 40, 50, 60
@@ -365,12 +370,22 @@ def arid_share(codes: np.ndarray) -> float:
     return float(np.isin(k[native], list(ARID_ONLY)).mean()) if native.any() else 0.0
 
 
+def savanna_cover(codes: np.ndarray, lat: float) -> float | None:
+    """The crown cover of a savanna track (`core.savanna`), from the region's NVIS subgroup numbers and the road's
+    latitude; None where it isn't in savanna country."""
+    k = nvis_classes(codes)
+    native, arid_only = ~np.isin(k, [PASTURE, UNKNOWN, WATER]), np.isin(k, list(ARID_ONLY))
+    of_rest, of_native = savanna.shares(np.asarray(codes), arid_only, native)
+    return savanna.crown_cover(codes) if savanna.is_savanna(of_rest, of_native, arid_share(codes), lat) else None
+
+
 def is_arid(share: float) -> bool:
     return share >= ARID_SHARE
 
 
 def classify(nvis: np.ndarray, worldcover: np.ndarray, elevation: np.ndarray | None = None,
-             clum: np.ndarray | None = None, *, arid: bool = False, state: np.ndarray | None = None) -> np.ndarray:
+             clum: np.ndarray | None = None, *, arid: bool = False, state: np.ndarray | None = None,
+             tropical: bool = False) -> np.ndarray:
     """Each point's class key (`grass.BY_KEY`) from what each source says there (module docstring): NVIS subgroup
     numbers, WorldCover classes, heights (or None: no alpine), CLUM's ALUM codes (or None: no land use), and a state
     map's classes (or None): a class key, CLEARED, or "" where the state map says nothing and NVIS decides."""
@@ -383,10 +398,13 @@ def classify(nvis: np.ndarray, worldcover: np.ndarray, elevation: np.ndarray | N
         by_state = said & (s != CLEARED)
     wc = np.asarray(worldcover, dtype=np.int64)
     k = base.copy()
-    if arid:
-        for a, b in ARID_FORMS.items():
+    if arid or tropical:
+        for a, b in (ARID_FORMS if arid else SAVANNA_FORMS).items():
             k[k == a] = b
-    pasture, forest = (PASTURE_DRY, SCRUB_RED) if arid else (PASTURE, FOREST)
+    pasture, forest = (PASTURE_DRY, SCRUB_RED) if arid else (PASTURE_DRY, FOREST) if tropical else (PASTURE, FOREST)
+    if tropical:
+        k[~by_state & np.isin(np.asarray(nvis), SAVANNA_NVIS)] = SAVANNA
+    bush = SAVANNA if tropical else forest  # native trees on a cell NVIS calls cleared
     lu = land_use(clum) if clum is not None else np.full(len(k), "", dtype=object)
     if clum is not None:
         k[lu == USE_PLANTATION] = forest
@@ -394,8 +412,8 @@ def classify(nvis: np.ndarray, worldcover: np.ndarray, elevation: np.ndarray | N
         k[cleared & (lu == USE_CROP)] = CROP
         k[cleared & (lu == USE_PASTURE)] = pasture
         town = cleared & (lu == USE_TOWN)
-        k[town] = np.where(wc[town] == WC_TREE, MULGA if arid else WOODLAND, pasture)
-        k[(base == PASTURE) & (wc == WC_TREE) & (lu == USE_NATIVE)] = forest
+        k[town] = np.where(wc[town] == WC_TREE, MULGA if arid else SAVANNA if tropical else WOODLAND, pasture)
+        k[(base == PASTURE) & (wc == WC_TREE) & (lu == USE_NATIVE)] = bush
         paddock = np.isin(k, WOODY) & np.isin(wc, (WC_GRASS, WC_CROP)) & np.isin(lu, [USE_PASTURE, USE_CROP])
         k[paddock] = np.where(lu[paddock] == USE_CROP, CROP, pasture)
     k[(wc == WC_BARE) & (k != SALT)] = BARE_RED if arid else BARE
@@ -444,13 +462,15 @@ class RasterGroundMap(grass.GroundMap):
 
     def __init__(self, nvis: Sampler, *, worldcover: Sampler | None = None, elevation: Sampler | None = None,
                  clum: Sampler | None = None, states: tuple = (), arid_share: float = 0.0,
-                 attributions: tuple = (), notes: tuple[str, ...] = ()):
+                 savanna_cover: float | None = None, attributions: tuple = (), notes: tuple[str, ...] = ()):
         self.states = tuple(states)  # (sampler, credit) pairs
         self._used: set[int] = set()
         super().__init__([], attributions=attributions)
         self.nvis, self.worldcover, self.elevation, self.clum = nvis, worldcover, elevation, clum
         self.arid_share = arid_share
-        self.look = grass.ARID if is_arid(arid_share) else grass.TEMPERATE
+        self.savanna_cover = savanna_cover  # the crown cover of a track in savanna country, else None
+        self.look = (grass.SAVANNA_LOOK if savanna_cover is not None else
+                     grass.ARID if is_arid(arid_share) else grass.TEMPERATE)
         self.notes = tuple(notes)  # what was missing, for grass.json
 
     @property
@@ -488,7 +508,7 @@ class RasterGroundMap(grass.GroundMap):
         wc = self.worldcover(x, y) if self.worldcover is not None else np.zeros(len(xy), dtype=np.int64)
         return classify(self.nvis(x, y), wc, self.elevation(x, y) if self.elevation is not None else None,
                         self.clum(x, y) if self.clum is not None else None, arid=self.look is grass.ARID,
-                        state=self.state(x, y))
+                        tropical=self.look is grass.SAVANNA_LOOK, state=self.state(x, y))
 
 
 def region_points(centre_xy: np.ndarray, reach_m: float = REGION_M, step_m: float = REGION_STEP_M) -> np.ndarray:
