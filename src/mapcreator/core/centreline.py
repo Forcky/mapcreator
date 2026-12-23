@@ -48,8 +48,10 @@ ARC_STEP_M = 1.0
 # (validate.MIN_RADIUS_M), is redrawn with room for EASE_REACH_M either side, moving no more than EASE_SHIFT_M.
 EASE_RADIUS_M = 6.0
 EASE_REACH_M = 25.0
-EASE_SHIFT_M = 1.5  # OSM's own accuracy
-EASE_SIGMA_M = 0.02  # how closely the final spline follows the eased line
+EASE_SHIFT_M = 2.0  # about how far a road drawn from imagery can be out
+# How closely the final spline follows the eased line. Its allowance is the whole route's too, and it goes where the
+# line bends most: at 0.02 a long route's eased bends came back as tight as 4.4 m.
+EASE_SIGMA_M = 0.003
 EASE_LEAD_M = 6  # straight run added past each end for that spline, which bends most freely at its ends
 
 
@@ -307,7 +309,7 @@ def _widen(was: np.ndarray, step: float, *, fixed_start: bool, fixed_end: bool) 
                                3.0 * np.diff(k),                         # no jerk of the wheel
                                1.0 * np.diff(length)])                   # points evenly spaced
 
-    line[free] = least_squares(off, was[free].ravel(), method="trf", max_nfev=60).x.reshape(-1, 2)
+    line[free] = least_squares(off, was[free].ravel(), method="trf", max_nfev=100).x.reshape(-1, 2)
     return line if distance_to_polyline(line, was).max() <= EASE_SHIFT_M else None
 
 

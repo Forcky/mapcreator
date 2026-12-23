@@ -254,6 +254,17 @@ def test_a_bend_our_smoothing_made_too_tight_is_eased(name):
     assert eased.source_index[0] <= 1 and eased.source_index[-1] >= len(xy) - 3
 
 
+def test_an_eased_bend_stays_eased_on_a_long_route():
+    # The final spline's allowance grows with the route, and all of it can go to the one tight place: Dec 2026, two
+    # eased bends came back at 4.4 and 4.5 m on routes of a few kilometres.
+    xy = _polyline([0, 0, -5973, 2868, -4592, 2204, -867, 430, -107, -180, -164, -129, -356, -63, -250, 97, -197, 234,
+                    -54, 227, 29, 196, 35, 65, 59, 110, 102, 102, 146, 83, 226, 38, 159, -34, 536, 1007, 68, 128, 1850,
+                    3470, 1389, 2701, 1206, 2459, 138, 257, 3090, 5768, 960, 1802, 654, 1254, 4622, 8868])
+    heading = np.arctan2(8868, 4622) + 0.3 * np.sin(np.arange(1, 600) * 0.05)
+    road = xy[-1] + 15.0 * np.cumsum(np.column_stack([np.cos(heading), np.sin(heading)]), axis=0)
+    assert _tightest(cl.smooth(np.vstack([xy, road]), ease=True)) > 5.8
+
+
 def test_a_bend_that_really_is_too_tight_stays_for_validation_to_judge():
     # A 2.5 m hairpin: widening it to a drivable one would move the road further than the map can be wrong.
     arc = [[2.5 * np.sin(a), 2.5 * np.cos(a)] for a in np.radians(np.arange(0, 181, 30))]
