@@ -7,7 +7,9 @@ instead of a country road wherever that file is there (`venue`).
 
 from __future__ import annotations
 
+import dataclasses
 import logging
+from collections.abc import Sequence
 
 import httpx
 import numpy as np
@@ -16,7 +18,8 @@ import shapely
 from mapcreator.config import Settings
 from mapcreator.core import ground_patches, package, race, stub_closures
 from mapcreator.core.centreline import cumulative
-from mapcreator.core.layout import GATE_FROM_END_M
+from mapcreator.core.layout import GATE_FROM_END_M, Layout, RaceGrid, RoadModel
+from mapcreator.core.scene import Z_SIGN
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import venues
 from mapcreator.providers.osm import graph as osm_graph
@@ -171,14 +174,24 @@ def start_m(place: race.Venue, xy: np.ndarray) -> float:
 # ----- the items beside the road (`core.race`) -----
 
 RECORDS = "race.json"  # in the mesh stage's folder: every item's records and the ground it took
-GROUND_REACH_M = 60.0  # the built ground is read this far from the road
+GROUND_REACH_M = 170.0  # spectator fences stand up to about 160 m from the track
 GROUND_EVERY_M = 50.0
 
 
-def edge_gaps(place: race.Venue, s: np.ndarray, xy: np.ndarray, heading: np.ndarray) -> dict[str, np.ndarray] | None:
-    """The stations whose painted edge line stops, per side ("L", "R"), from the venue's `edge_gaps`; None with none."""
+def unpainted(place: race.Venue, c, sec, frame) -> dict[str, np.ndarray] | None:
+    """The stations whose edge line isn't painted, per side: the venue's own gaps (`edge_gaps`), and where another
+    layout's link opens off the road."""
+    ctx = context(place, c, sec, frame, [])
+    item, walks = _links(place, ctx)
+    return edge_gaps(place, ctx.s, ctx.xy, ctx.heading, [m for w in walks for m in item.mouths(w, ctx)])
+
+
+def edge_gaps(place: race.Venue, s: np.ndarray, xy: np.ndarray, heading: np.ndarray,
+              mouths: Sequence[tuple[str, float, float]] = ()) -> dict[str, np.ndarray] | None:
+    """The stations whose painted edge line stops, per side ("L", "R"): the venue's `edge_gaps` and `mouths`, (side,
+    from, to) along the route. None with none."""
     gaps = place.facts.get("edge_gaps") or []
-    if not gaps:
+    if not gaps and not mouths:
         return None
     out = {side: np.zeros(len(s), dtype=bool) for side in "LR"}
     route = shapely.LineString(xy)
@@ -191,6 +204,8 @@ def edge_gaps(place: race.Venue, s: np.ndarray, xy: np.ndarray, heading: np.ndar
         d = p.mean(axis=0) - xy[i]
         side = "L" if -np.sin(heading[i]) * d[0] + np.cos(heading[i]) * d[1] > 0 else "R"
         out[side] |= (np.asarray(s) - a) % lap <= (b - a) % lap
+    for side, a, b in mouths:
+        out[side] |= (np.asarray(s) - a) % lap <= b - a
     return out
 
 
@@ -270,6 +285,68 @@ def records(work: WorkDir, stage: str, item: str | None = None) -> list[dict]:
         return []
     found = work.read_json(stage, RECORDS)["records"]
     return [r for name, own in found.items() for r in own if item in (None, name)]
+
+
+def drives(place: race.Venue, ctx: race.Context, choice: str) -> list[tuple[Layout, RoadModel, race.Context]] | None:
+    """Each layout of a race track with more than one way round (`core.race.layouts`): its road, start line and grid set,
+    and the context along it. None for a track with one. `choice` as `core.layout.layouts_for`: "both" is each layout
+    the way it's raced and then the other way."""
+    item = dict(race.items()).get("layouts")
+    walks = item.walks(place, ctx, both=choice != "forward") if item is not None else []
+    if len({w.key for w in walks if not w.reverse}) < 2:
+        return None
+    out = []
+    for walk in walks:
+        if choice == "reverse" and not walk.reverse:
+            continue
+        own = item.road(walk, ctx)
+        model = item.model(own, walk.reverse)
+        model.start_m = model.length - own.start_m if walk.reverse else own.start_m
+        model.race_grid = RaceGrid.from_fact(place.facts.get("car_grid"))
+        out.append((walk.layout, model, own))
+    return out
+
+
+def closed_keys(lay: Layout, ctx: race.Context) -> set[str]:
+    """The surfaces that aren't track in this layout: the link's, in those that don't drive it, and in those that do,
+    the piece of the loop it replaces."""
+    used = any(r.get("way") and lay.key in (r["layout"], r["layout"] + "_rev") for r in ctx.records.get("layouts", []))
+    return {"BYPASS"} if used else {"LINK"}
+
+
+def _links(place: race.Venue, ctx: race.Context) -> tuple:
+    """`core.race.layouts` and the walks that drive a link; none on a track with one way round."""
+    item = dict(race.items()).get("layouts")
+    return item, [w for w in item.walks(place, ctx) if w.swap is not None] if item is not None else []
+
+
+def split_bypass(place: race.Venue, ctx: race.Context, meshes: list) -> list:
+    """`meshes` with the piece of the loop the track's link replaces as road of its own KEY, so that a layout with the
+    link can say it isn't track: driving straight on is a cut there. Not where there are several links, as one KEY can't
+    say which of them a layout leaves out."""
+    item, walks = _links(place, ctx)
+    parted = item.pieces(walks[0], ctx) if len(walks) == 1 else None
+    if parted is None:
+        return meshes
+    n = len(ctx.s) - 1
+    bypassed = np.zeros(n, dtype=bool)
+    bypassed[np.round(parted["loop"]["route_m"] / (ctx.length / n)).astype(int) % n] = True
+    tree = shapely.STRtree(shapely.points(ctx.xy[:-1]))
+    out = []
+    for m in meshes:
+        if not m.name.startswith("1ROAD"):
+            out.append(m)
+            continue
+        t = np.asarray(m.triangles)
+        mid = m.positions.astype(float)[t].mean(axis=1)
+        at = np.column_stack([mid[:, 0] + ctx.frame.e0, ctx.frame.n0 + Z_SIGN * mid[:, 2]])
+        hit = bypassed[tree.query_nearest(shapely.points(at), all_matches=False)[1]]
+        for own, name in ((~hit, m.name), (hit, m.name.replace("1ROAD", "1BYPASS", 1))):
+            if own.any():
+                used, tri = np.unique(t[own], return_inverse=True)
+                out.append(dataclasses.replace(m, name=name, positions=m.positions[used], normals=m.normals[used],
+                                               uvs=m.uvs[used], triangles=tri.reshape(-1, 3)))
+    return out
 
 
 def built_over(work: WorkDir, stage: str) -> shapely.Geometry | None:

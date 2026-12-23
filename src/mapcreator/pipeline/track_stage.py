@@ -280,7 +280,20 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     logic = []
     place = race_track.venue(work)
     line_at = race_track.start_m(place, c["xy"]) if place is not None else None
-    for lay in layouts:
+    race_ctx = drives = None
+    if place is not None:
+        race_ctx = race_track.restore(race_track.context(place, c, sec, scene.frame, scene.meshes), work, mesh_stage.STAGE)
+        drives = race_track.drives(place, race_ctx, job.layouts.value) if job.circuit else None
+    if drives is not None:  # a race track with several layouts: each its own road, with nothing of a street's on it
+        layouts = [lay for lay, *_ in drives]
+        multi = True
+        for lay, road, _ in drives:
+            def clear(d: float, road=road) -> bool:
+                (_, left), (_, right) = gate_ends(road, scene.frame, d, [])
+                return not validate.gate_problems(built_road, left, right)
+
+            logic.append((lay, road, [], [], [], gate_distances(road, [], clear)))
+    for lay in layouts if drives is None else []:
         road = RoadModel.from_arrays(c["s"], c["xy"], c["z"], c["heading"], c["curvature"], c["grade"],
                                      sec["half_left"], sec["half_right"], sec["slope_left"], sec["slope_right"],
                                      lay.reverse, **_kerb_arrays(sec))
@@ -345,10 +358,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
              for lay, road, _, _, _, placed in logic}
     race_built = {}
     if place is not None:  # what a race track's items give each layout (`core.race`)
-        ctx = race_track.restore(race_track.context(place, c, sec, scene.frame, scene.meshes), work, mesh_stage.STAGE)
+        own_ctx = {lay.key: own for lay, _, own in drives or []}
         for lay, road, *_ in logic:
             race_built[lay.key] = race_track.layout(
-                dataclasses.replace(ctx, grid=grid(road), line=lines[lay.key]), lay)
+                dataclasses.replace(own_ctx.get(lay.key, race_ctx), grid=grid(road), line=lines[lay.key]), lay)
         mat_scenes.append(_race_scene(race_built, scene.frame, out_root))
     tex, mats, mat_index = _materials_and_textures(work, mat_scenes)
     # Tangents once, shared by every layout's KN5 (the meshes are the same, but for the stage boards and the dummies).
@@ -404,7 +417,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         data = layout_dir / "data"
         _write_text(data / "map.ini", map_ini, encoding="ascii")
         _write_text(data / "surfaces.ini", package.surfaces_ini(gravel=has_gravel, footway=has_footway,
-                                                                dirt=has_dirt, race=race_keys), encoding="ascii")
+                                                                dirt=has_dirt, race=race_keys,
+                                                                closed=race_track.closed_keys(lay, race_ctx)
+                                                                if drives is not None else ()), encoding="ascii")
         _write_text(data / "lighting.ini", package.lighting_ini(), encoding="ascii")
         _write_text(data / "groove.ini", package.groove_ini(), encoding="ascii")
         _write_text(data / "crew.ini", package.crew_ini(), encoding="ascii")
@@ -441,6 +456,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             direction = package.compass(float(np.arctan2(road.n[-1] - road.n[0], road.e[-1] - road.e[0])))
             what, run_as = f"{title}, {direction}bound", "point-to-point"
         name = f"{title} ({direction})" if multi else title
+        if drives is not None:  # by the layout's own name, "(reverse)" included
+            name = f"{title}: {lay.label}"
         mid = len(road.e) // 2
         lon, lat = lonlat.transform(road.e[mid], road.n[mid])
         country, city = region.country, region.state
@@ -455,7 +472,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             tags=["circuit" if job.circuit else "point to point", "real road", country.lower(), region.name.lower()] + surface_tags,
             lat=float(lat), lon=float(lon), country=country, city=city, length_m=road.length,
             width_m=(float(width.min()), float(width.max())), run=run_as, version=__version__,
-            year=dt.date.today().year, priority=(1 if multi and not lay.reverse else None), pitboxes=pits),
+            year=dt.date.today().year, priority=(1 if multi and lay == layouts[0] and not lay.reverse else None), pitboxes=pits),
             encoding="ascii")
         package.outline_png(xz).save(ui_dir / "outline.png")
         package.preview_png(shade, alpha, pframe, xz).save(ui_dir / "preview.png")

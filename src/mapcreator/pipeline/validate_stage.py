@@ -132,10 +132,17 @@ def road_radius(job: Job, work: WorkDir) -> dict[str, tuple[np.ndarray, np.ndarr
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     sec = np.load(work.root / section_stage.STAGE / "section.npz")
     out = {}
-    for lay in layouts_for(job.layouts.value):
-        road = RoadModel.from_arrays(c["s"], c["xy"], c["z"], c["heading"], c["curvature"], c["grade"],
-                                     sec["half_left"], sec["half_right"], sec["slope_left"], sec["slope_right"],
-                                     lay.reverse, **track_stage._kerb_arrays(sec))
+    place = race_track.venue(work) if job.circuit else None
+    drives = None
+    if place is not None:  # a race track's several layouts (`core.race.layouts`)
+        meshes = Scene.load(work.root / mesh_stage.STAGE).meshes
+        drives = race_track.drives(place, race_track.context(place, c, sec, frame, meshes), job.layouts.value)
+    roads = [(lay, road) for lay, road, _ in drives] if drives is not None else [
+        (lay, RoadModel.from_arrays(c["s"], c["xy"], c["z"], c["heading"], c["curvature"], c["grade"],
+                                    sec["half_left"], sec["half_right"], sec["slope_left"], sec["slope_right"],
+                                    lay.reverse, **track_stage._kerb_arrays(sec)))
+        for lay in layouts_for(job.layouts.value)]
+    for lay, road in roads:
         d, r = ai_line.road_radius(road, end_short_m=AI_END_SHORT_M)
         xz = frame.to_ac(np.interp(d, road.d, road.e), np.interp(d, road.d, road.n), np.interp(d, road.d, road.z))
         out[lay.key or "main"] = (xz[:, [0, 2]], r)

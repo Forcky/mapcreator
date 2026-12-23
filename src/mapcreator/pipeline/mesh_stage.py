@@ -770,7 +770,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     kerb = _kerbed(work, job, found, plan, ramp_plan, section_stage.roundabouts(work, job), c, sec)
     # A race track (`core.race`) has none of a country road's furniture; what it has instead is built last.
     place = race_track.venue(work)
-    unpainted = race_track.edge_gaps(place, c["s"], c["xy"], c["heading"]) if place is not None else None
+    unpainted = race_track.unpainted(place, c, sec, frame) if place is not None else None
 
     def build(stubs_now):
         ramps_now = ramp_state["ramps"]
@@ -1145,6 +1145,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if place is not None:
         mesh.race_road(meshes)
         ctx, meshes = race_track.cut_patches(place, c, sec, frame, meshes)
+        meshes = race_track.split_bypass(place, ctx, meshes)
         for item in race_track.build(place, ctx, work, STAGE):
             meshes += item.meshes
             race_materials |= item.materials

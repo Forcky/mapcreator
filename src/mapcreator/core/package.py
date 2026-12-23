@@ -79,6 +79,8 @@ FOOTWAY_SURFACE = {**SURFACES[0], "KEY": "FOOTWAY", "IS_VALID_TRACK": "0"}
 # - SAND: a gravel trap. AC has no digging in, so DAMPING does the slowing; real cars lose about half a g in one.
 # - RUNOFF: sealed run-off, the road's grip but not track.
 # - PITLANE: the working part of a pit lane, where the game holds its speed limit.
+# - LINK: the road only some layouts drive (Symmons Plains' bus stop): the road's, but not track in the others.
+# - BYPASS: the piece of the main loop such a layout leaves out: the road's, but not track in that layout.
 RACE_SURFACES = {s["KEY"]: s for s in (
     {**SURFACES[0], "KEY": "KERB", "FRICTION": "0.92", "WAV": "kerb.wav", "WAV_PITCH": "1.3", "FF_EFFECT": "1",
      "VIBRATION_GAIN": "0.1", "VIBRATION_LENGTH": "1.5"},
@@ -86,12 +88,14 @@ RACE_SURFACES = {s["KEY"]: s for s in (
      "VIBRATION_LENGTH": "0.5", "_EXT_SURFACE_TYPE": "GRAVEL", "_EXT_SURFACE_TYPE_MODIFIER": "LOOSE"},
     {**SURFACES[0], "KEY": "RUNOFF", "IS_VALID_TRACK": "0"},
     {**SURFACES[0], "KEY": "PITLANE", "IS_PITLANE": "1"},
+    {**SURFACES[0], "KEY": "LINK"},
+    {**SURFACES[0], "KEY": "BYPASS"},
 )}
 # Every KEY a track of ours can define. A physics mesh name must contain exactly one of these (or WALL).
 SURFACE_KEYS = tuple(s["KEY"] for s in SURFACES) + (GRAVEL_SURFACE["KEY"], FOOTWAY_SURFACE["KEY"], DIRT_SURFACE["KEY"],
                                                     *RACE_SURFACES)
-SEALED_KEYS = ("ROAD", "RUNOFF", "PITLANE")  # a race track's patches of these are tarmac (`core.race.Context`)
-ROAD_KEYS = ("ROAD", "GRAVEL", "DIRT")  # the drivable road: spawns, the AI line and colliders are checked against these
+SEALED_KEYS = ("ROAD", "RUNOFF", "PITLANE", "LINK", "BYPASS")  # a race track's patches of these are tarmac (`core.race.Context`)
+ROAD_KEYS = ("ROAD", "GRAVEL", "DIRT", "LINK", "BYPASS")  # the drivable road: spawns, the AI line and colliders are checked against these
 
 
 def ini(sections: list[tuple[str, dict]]) -> str:
@@ -103,12 +107,15 @@ def ini(sections: list[tuple[str, dict]]) -> str:
     return CRLF.join(lines)
 
 
-def surfaces_ini(gravel: bool = False, footway: bool = False, dirt: bool = False, race: Iterable[str] = ()) -> str:
+def surfaces_ini(gravel: bool = False, footway: bool = False, dirt: bool = False, race: Iterable[str] = (),
+                 closed: Iterable[str] = ()) -> str:
     """`data/surfaces.ini`: ROAD and GRASS, plus GRAVEL for a track with gravel road, FOOTWAY for one with kerbed
     town roads' footpaths and DIRT for one with dirt road, numbered on in that order. DIRT comes last, so a track
-    without it is written as before it existed; then a race track's own, those named in `race`."""
+    without it is written as before it existed; then a race track's own, those named in `race`.
+    `closed`: those of them that aren't track in this layout."""
     extra = ([GRAVEL_SURFACE] if gravel else []) + ([FOOTWAY_SURFACE] if footway else []) + (
-        [DIRT_SURFACE] if dirt else []) + [s for k, s in RACE_SURFACES.items() if k in race]
+        [DIRT_SURFACE] if dirt else []) + [{**s, "IS_VALID_TRACK": "0"} if k in closed else s
+                                           for k, s in RACE_SURFACES.items() if k in race]
     return ini([(f"SURFACE_{i}", s) for i, s in enumerate(SURFACES + extra)])
 
 
