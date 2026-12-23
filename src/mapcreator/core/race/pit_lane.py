@@ -55,7 +55,8 @@ BLEND_M = 8.0  # and meet the track's edge height over this distance from it
 BOX_MAX = 26
 BOX_APART_M = 7.0  # between two boxes' middles, at least; further where there's room
 BOX_WIDE_M = 12.0  # as far apart as they're spread: a car pulls out past the one in front
-BOX_END_M = 4.0  # from the first and last box's middle to the working lane's ends
+BOX_END_M = 4.0  # from the last box's middle, nearest the entry, to the working lane's start
+BOX_AHEAD_M = 12.0  # from the first box's middle to the working lane's end: room to pull out on to the fast lane
 CAR_HALF_M = 1.0
 BOX_OUT_M = 0.6  # from the parked car's side to the working lane's outer edge, at least
 
@@ -307,7 +308,7 @@ def patches(venue: Venue, ctx: Context) -> list[Patch]:
 def boxes(found: Lane, ground: shapely.Geometry) -> list[dict]:
     """The pit boxes: parked cars nose first along the working lane, the first nearest the exit, as many as fit up to
     BOX_MAX and no further apart than BOX_WIDE_M."""
-    a, b = found.work[0] + BOX_END_M, found.work[1] - BOX_END_M
+    a, b = found.work[0] + BOX_END_M, found.work[1] - BOX_AHEAD_M
     if b < a:
         return []
     want = min(int((b - a) // BOX_APART_M) + 1, BOX_MAX)
@@ -350,12 +351,14 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
     records += boxes(found, free)
     if found.wall is not None:
         records.append({"item": "wall", "xy": rounded(found.wall), "height_m": WALL_M, "estimated": ["height_m"]})
-    width = _work_width(drive, side, free)
+    # The limit lines cross all of the lane's ground, up to the pit wall where there is one.
+    cross = free if found.wall is None else free.difference(shapely.LineString(found.wall).buffer(0.15))
+    width, inner = _work_width(drive, side, cross), _work_width(drive, -side, cross)
     for kind, t in zip(("limit_start", "limit_end"), found.limits):
         i = int(np.abs(drive.t - t).argmin())
         p, out = drive.at([t])[0], drive.normal([t])[0] * side
         records.append({"item": "line", "kind": kind, "width_m": 0.1,
-                        "xy": rounded([p - out * FAST_M / 2, p + out * (FAST_M / 2 + width[i])])})
+                        "xy": rounded([p - out * (FAST_M / 2 + inner[i]), p + out * (FAST_M / 2 + width[i])])})
     t = np.arange(found.work[0], found.work[1], 2.0)
     records.append({"item": "line", "kind": "fast_lane", "width_m": 0.1,
                     "xy": rounded(drive.at(t) + drive.normal(t) * side * FAST_M / 2)})
