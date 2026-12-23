@@ -430,8 +430,9 @@ SHRUBS = {HEATH_SHRUB: (sprites.HEATH_CELL, 1.4, 1.2), GORSE_SHRUB: (sprites.GOR
 # a kilometre near the road, so they're light.
 SHRUB_LODS = ((40, 1.0, 5, 3), (20, 1.35, 0, 0), (9, 1.9, 0, 0))
 # Where each LOD ends. Past the last, Tree FX draws a billboard, which leaves out all below the model's base: its skirt
-# too, so on a slope grass shows under it (seen in game, Dec 2026). By 150 m that's too small to notice, and the last
-# LOD is light enough to draw that far.
+# too, so on a slope grass shows under it (seen in game, Dec 2026). Far enough out that's too small to notice, and
+# the last LOD is light enough to draw that far. In game (CSP 0.2.11) the change came about 1.65 times further out than
+# these say: 60 m at about 100 m, 150 m at about 250 m.
 SHRUB_LOD_ENDS_M = (20.0, 40.0, 150.0)
 # Tree FX stands a model's base on the ground under its middle, whatever height the list gives, so on a slope a clump
 # this wide would show daylight under its downhill side. A skirt of upright cards runs down past the base all round, by
