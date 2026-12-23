@@ -1,0 +1,417 @@
+"""A race track's layouts: the ways of driving round it, each a layout of the one installed track.
+
+The route is the main loop. A `link` (OpenStreetMap's raceway with both ends on the loop, such as Symmons Plains' bus
+stop) makes another layout: the loop with the piece between the link's ends left out and the link driven instead. One
+link is swapped in at a time. A link that can't be driven in the loop's direction, or that would leave out the
+start/finish line, makes none.
+
+    walks(venue, ctx, both) -> [Walk]    the layouts there are, the main loop first
+    line(walk, ctx) -> Line              where one runs, before the link's ground is built
+    road(walk, ctx, height) -> Context   the same as every item and `core.layout` read a road, on the ground as built
+
+Away from its link a layout's stations are the loop's own, to the last bit, so its gates, grid and pits stand where the
+loop's do. Within EASE_M of the link it's smoothed from one onto the other.
+
+The names come from the venue's facts, `layouts`: a list of {"way", "key", "name", "width_m"}, `way` being the link's
+or the raceway's own. Without them the layouts are "Main circuit" and "Layout 2" on.
+
+What stands across the piece a layout doesn't use isn't recorded anywhere we may read, so it's a rule, and its records
+say `estimated`: a row of cones at each end, where its tarmac parts from the layout's. They have no collider.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+
+import numpy as np
+import shapely
+from PIL import Image
+from scipy.interpolate import CubicSpline
+from scipy.ndimage import gaussian_filter1d
+
+from mapcreator.core import race
+from mapcreator.core.centreline import cumulative
+from mapcreator.core.layout import Layout, RoadModel
+from mapcreator.core.race import Built, Context, Venue
+from mapcreator.core.scene import Material, Mesh
+
+log = logging.getLogger(__name__)
+
+KEY = re.compile(r"[a-z0-9_]{1,11}")  # with REVERSE, within the 15 characters validation allows a layout's id
+REVERSE = "_rev"
+MAIN_KEY, MAIN_NAME = "main", "Main circuit"
+
+MEETS_M = 5.0  # a link's end this near the loop is on it: smoothing moves the loop a metre or so off OSM's nodes
+MEETS_MIN_COS = -0.5  # a link leaving or joining at more than 120 degrees to the loop isn't driven that way
+HEADING_OVER_M = 10.0  # what a link's direction at its end is read over
+MIN_LAP_M = 300.0  # as `route_stage.MIN_CIRCUIT_M`
+
+SMOOTH_M = 5.0  # the sigma that rounds the corner between the loop and a link
+FULL_M = 15.0  # the loop is smoothed in full this far beyond the link's ends...
+EASE_M = 25.0  # ...and not at all from here
+WIDTH_EASE_M = 15.0  # a link's width comes in over this much of it
+EDGE_IN_M = 0.3  # the ground at a road's edge is read this far in from it
+
+CONE_HEIGHT_M = 0.7
+CONE_BASE_M = 0.36
+CONE_SPACING_M = 1.5
+CONE_EDGE_M = 0.4  # the outer cones stand this far in from the tarmac's edge
+CONE_BACK_M = 1.0  # the row stands this far past where the two roads part
+CONE_SIDES = 10
+MATERIAL = TEXTURE = "race_cone"
+ORANGE, WHITE = (226, 84, 28), (232, 232, 226)
+
+
+@dataclass(frozen=True)
+class Swap:
+    """A link in the loop's direction, and where on the loop it leaves and joins (metres along the route)."""
+
+    way: int
+    leave_m: float
+    join_m: float  # less than `leave_m` where what's left out runs over the route's own join
+    xy: np.ndarray  # from the loop to the loop
+    width_m: float | None  # None: as the loop's
+
+
+@dataclass(frozen=True)
+class Walk:
+    key: str
+    name: str
+    swap: Swap | None = None  # None for the main loop
+    reverse: bool = False
+
+    @property
+    def layout(self) -> Layout:
+        return Layout(self.key, self.reverse, self.name)
+
+
+@dataclass
+class Line:
+    """Where a layout runs, a station every step of the route's, closed (the last is the first)."""
+
+    s: np.ndarray
+    xy: np.ndarray
+    half_left: np.ndarray
+    half_right: np.ndarray
+    route_m: np.ndarray  # where the station is along the route; NaN on the link
+    new: np.ndarray  # 0 where the station is the route's own, 1 on the link and where it's smoothed in full
+
+    @property
+    def link(self) -> np.ndarray:
+        return np.isnan(self.route_m)
+
+    def station(self, xy) -> float | None:
+        """Where a place on the route is along this layout; None if the layout leaves it out."""
+        at, there = shapely.LineString(self.xy), shapely.Point(xy)
+        if at.distance(there) > MEETS_M / 2:
+            return None
+        return float(np.interp(at.project(there), cumulative(self.xy), self.s))
+
+
+def _unit(v: np.ndarray) -> np.ndarray:
+    return v / max(float(np.hypot(*v)), 1e-9)
+
+
+def _swap(way: dict, ctx: Context, width: float | None) -> Swap | None:
+    """The link as the loop's direction drives it, or None where that can't be."""
+    xy = np.asarray(way["xy"], dtype=float)
+    loop = shapely.LineString(ctx.xy)
+    if len(xy) < 2 or max(loop.distance(shapely.Point(p)) for p in (xy[0], xy[-1])) > MEETS_M:
+        return None
+    best = None
+    for pts in (xy, xy[::-1]):
+        a, b = ctx.station(*pts[0])[0], ctx.station(*pts[-1])[0]
+        own = shapely.LineString(pts)
+        reach = min(HEADING_OVER_M, own.length)
+        out = _unit(np.array(own.interpolate(reach).coords[0]) - pts[0])
+        back = _unit(pts[-1] - np.array(own.interpolate(own.length - reach).coords[0]))
+        cos = [float(v @ (np.cos(h), np.sin(h))) for v, h in ((out, ctx.at(a)["heading"]), (back, ctx.at(b)["heading"]))]
+        if min(cos) >= MEETS_MIN_COS and (best is None or sum(cos) > best[0]):
+            best = (sum(cos), Swap(way["id"], a, b, pts, width))
+    if best is None:
+        return None
+    swap = best[1]
+    left_out = (swap.join_m - swap.leave_m) % ctx.length
+    if left_out < 1.0 or (ctx.start_m - swap.leave_m) % ctx.length <= left_out:
+        return None
+    if ctx.length - left_out + _length(swap.xy) < MIN_LAP_M:
+        return None
+    return swap
+
+
+def _length(xy: np.ndarray) -> float:
+    return float(cumulative(np.asarray(xy, dtype=float))[-1])
+
+
+def _width(way: dict, fact: dict) -> float | None:
+    """A link's width: the venue's own fact, else OSM's `width`, else None."""
+    if fact.get("width_m"):
+        return float(fact["width_m"])
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*m?\s*", str((way.get("tags") or {}).get("width") or ""))
+    return float(m[1]) if m and 3.0 <= float(m[1]) <= 40.0 else None
+
+
+def walks(venue: Venue, ctx: Context, both: bool = False) -> list[Walk]:
+    """The track's layouts in the direction it's raced, the main loop first and then a link each in the order the loop
+    meets them; with `both`, each driven the other way after them."""
+    given = venue.facts.get("layouts") or []
+    facts = {f["way"]: f for f in (given if isinstance(given, list) else [given])}
+    swaps = []
+    for way in venue.role("link"):
+        swap = _swap(way, ctx, _width(way, facts.get(way["id"], {})))
+        if swap is None:
+            log.info("link %s makes no layout: it can't be driven from the loop to the loop", way["id"])
+        else:
+            swaps.append(swap)
+    swaps.sort(key=lambda w: ((w.leave_m - ctx.start_m) % ctx.length, w.way))
+    found, used = [], set()
+    for i, swap in enumerate([None, *swaps]):
+        fact = facts.get(swap.way if swap else venue.raceway, {})
+        key = str(fact.get("key") or (f"layout_{i + 1}" if swap else MAIN_KEY))
+        if not KEY.fullmatch(key) or key.endswith(REVERSE) or key in used:
+            raise ValueError(f"layout id {key!r} isn't usable, or is used twice")
+        used.add(key)
+        found.append(Walk(key, str(fact.get("name") or (f"Layout {i + 1}" if swap else MAIN_NAME)), swap))
+    if both:
+        found += [Walk(w.key + REVERSE, f"{w.name} (reverse)", w.swap, True) for w in found]
+    return found
+
+
+def line(walk: Walk, ctx: Context) -> Line:
+    """Where `walk` runs, in the route's direction whichever way it's driven (`model` turns it round)."""
+    n = len(ctx.s) - 1  # stations in a lap: the last is the first
+    if walk.swap is None:
+        return Line(ctx.s, ctx.xy, ctx.half_left, ctx.half_right, ctx.s, np.zeros(n + 1))
+    swap, step = walk.swap, ctx.length / n
+    # The link's ends brought onto the smoothed loop, each end's shift fading along it.
+    s = cumulative(swap.xy)
+    f = (s / s[-1])[:, None]
+    ends = [np.array(ctx.beside(d, 0.0)) for d in (swap.leave_m, swap.join_m)]
+    link = swap.xy + (1 - f) * (ends[0] - swap.xy[0]) + f * (ends[1] - swap.xy[-1])
+    # The loop's stations from past where the link joins, round to before it leaves; then the link.
+    first = int(np.ceil(swap.join_m / step - 1e-9))
+    last = int(np.floor(swap.leave_m / step + 1e-9))
+    kept = first + np.arange((last - first) % n + 1)
+    bridge = np.vstack([ctx.xy[last % n], link, ctx.xy[first % n]])
+    bridge = bridge[np.concatenate([[True], np.hypot(*np.diff(bridge, axis=0).T) > 1e-6])]
+    t = cumulative(bridge)
+    m = max(int(round(t[-1] / step)), 2)
+    at = np.linspace(0.0, t[-1], m + 1)[1:-1]
+    xy = np.vstack([ctx.xy[kept % n], np.column_stack([np.interp(at, t, bridge[:, k]) for k in (0, 1)])])
+    k_kept, k = len(kept), np.arange(len(xy))
+    # How far each kept station is from the link, and with it how much of the smoothed line it takes.
+    away = np.where(k < k_kept, np.minimum(k + 1, k_kept - k) * step, 0.0)
+    x = np.clip((EASE_M - away) / (EASE_M - FULL_M), 0.0, 1.0)
+    new = x * x * (3 - 2 * x)
+    smooth = np.column_stack([gaussian_filter1d(xy[:, c], SMOOTH_M / step, mode="wrap") for c in (0, 1)])
+    eased = xy + new[:, None] * (smooth - xy)
+
+    # Widths: the loop's, and over the link its own, coming in from the loop's at each end.
+    half = []
+    into = np.minimum(at, t[-1] - at)
+    for side in (ctx.half_left, ctx.half_right):
+        a, b = side[last % n], side[first % n]
+        loop_half = a + (b - a) * at / t[-1]
+        own = min(a, b) if swap.width_m is None else swap.width_m / 2
+        half.append(np.concatenate([side[kept % n],
+                                    loop_half + (own - loop_half) * np.clip(into / WIDTH_EASE_M, 0.0, 1.0)]))
+    route_m = np.concatenate([(kept % n) * step, np.full(m - 1, np.nan)])
+
+    # Smoothing closes the stations up where the line turns: from the last untouched one before the link to the first
+    # after it they're spaced evenly again.
+    order = np.roll(k, -k_kept // 2)  # the link's stretch in one piece, clear of the array's ends
+    changed = np.flatnonzero(new[order] > 0)
+    a, b = max(changed[0] - 1, 0), min(changed[-1] + 1, len(order) - 1)
+    part = eased[order[a:b + 1]]
+    d = cumulative(part)
+    even = np.linspace(0.0, d[-1], max(int(round(d[-1] / step)), 2) + 1)[1:-1]
+    is_link = np.isnan(route_m[order])
+
+    def onto(v, inner):
+        return np.concatenate([v[order[:a + 1]], inner, v[order[b:]]])
+
+    def between(v):
+        return onto(v, np.interp(even, d, v[order[a:b + 1]]))
+
+    nearest = np.clip(np.searchsorted(d, even), 0, len(d) - 1)
+    unrolled = np.unwrap(np.nan_to_num(route_m[order]) * 2 * np.pi / ctx.length) * ctx.length / (2 * np.pi)
+    route_new = np.where(is_link[a:b + 1][nearest], np.nan, np.interp(even, d, unrolled[a:b + 1]) % ctx.length)
+    cols = [np.vstack([eased[order[:a + 1]], CubicSpline(d, part)(even), eased[order[b:]]]), between(half[0]),
+            between(half[1]), onto(route_m, route_new), between(new)]
+    # Started where the route is, or, where the layout leaves that out, just past the link.
+    own = cols[4] == 0
+    zero = np.flatnonzero(own & (cols[3] == 0.0))
+    start = int(zero[0]) if len(zero) else int(np.flatnonzero(own & ~np.roll(own, 1))[0])
+    cols = [np.concatenate([np.roll(c, -start, axis=0), c[start:start + 1]]) for c in cols]
+    return Line(np.arange(len(cols[0])) * step, *cols)
+
+
+def road(walk: Walk, ctx: Context,
+         height: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None) -> Context:
+    """`ctx` along `walk`: its road, start line and corners. `height`: the tarmac's own (the link's patch and the loop
+    where they overlap); the ground as built otherwise. The rest of `ctx` is the place's and stays."""
+    if walk.swap is None:
+        return ctx
+    at, height = line(walk, ctx), height or ctx.ground
+    xy, new = at.xy, at.new
+    n = len(xy) - 1
+    d1 = (np.roll(xy[:-1], -1, axis=0) - np.roll(xy[:-1], 1, axis=0)) / 2
+    d2 = np.roll(xy[:-1], -1, axis=0) - 2 * xy[:-1] + np.roll(xy[:-1], 1, axis=0)
+    curvature = (d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]) / np.hypot(*d1.T) ** 3
+    curvature = np.append(curvature, curvature[0])
+    turned = np.unwrap(np.arctan2(d1[:, 1], d1[:, 0]))
+    lap = 2 * np.pi * np.round((turned[-1] - turned[0]) / (2 * np.pi))
+    heading = np.append(turned, turned[0] + lap)
+
+    # The route's own values where the station is the route's; the ground's where it isn't.
+    def route(v):
+        return np.interp(np.nan_to_num(at.route_m), ctx.s, v)
+
+    def mix(old, now):
+        return np.where(new == 0, old, np.where(at.link, now, (1 - new) * old + new * now))
+
+    z_now = np.asarray(height(xy[:, 0], xy[:, 1]), dtype=float)
+    left = np.column_stack([-np.sin(heading), np.cos(heading)])
+    slopes = []
+    for half, sign, own in ((at.half_left, 1.0, ctx.slope_left), (at.half_right, -1.0, ctx.slope_right)):
+        off = np.maximum(half - EDGE_IN_M, 0.5)
+        edge = xy + left * (sign * off)[:, None]
+        slopes.append(mix(route(own), (z_now - np.asarray(height(edge[:, 0], edge[:, 1]), dtype=float)) / off))
+    k_route = route(ctx.curvature)
+    h_route = np.interp(np.nan_to_num(at.route_m), ctx.s, np.unwrap(ctx.heading))
+    h_route = heading + np.angle(np.exp(1j * (h_route - heading)))
+    k = np.where(new == 0, k_route, curvature)
+    start = at.station(ctx.beside(ctx.start_m, 0.0))
+    if start is None:
+        raise ValueError(f"layout {walk.key} leaves out the start line")
+    return replace(ctx, s=at.s, xy=xy, z=mix(route(ctx.z), z_now), heading=np.where(new == 0, h_route, heading),
+                   curvature=k, half_left=at.half_left, half_right=at.half_right, slope_left=slopes[0],
+                   slope_right=slopes[1], start_m=start % (n * float(at.s[1])), corners=race.corners(at.s, k, start))
+
+
+def model(ctx: Context, reverse: bool = False) -> RoadModel:
+    """A layout's road (`road`) as the gates, the grid and the AI line read it."""
+    step = float(ctx.s[1] - ctx.s[0])
+    z = ctx.z[:-1]
+    grade = (np.roll(z, -1) - np.roll(z, 1)) / (2 * step)
+    return RoadModel.from_arrays(ctx.s, ctx.xy, ctx.z, ctx.heading, ctx.curvature, np.append(grade, grade[0]),
+                                 ctx.half_left, ctx.half_right, ctx.slope_left, ctx.slope_right, reverse)
+
+
+# -- the piece a layout doesn't use ------------------------------------------------------------------------------------
+
+def _parted(xy: np.ndarray, half: np.ndarray, other: np.ndarray, other_half: np.ndarray) -> tuple[int, int] | None:
+    """The first and last of a road's points whose whole width is clear of another road's tarmac."""
+    tree = shapely.STRtree(shapely.points(other))
+    _, near = tree.query_nearest(shapely.points(xy), all_matches=False)
+    clear = np.flatnonzero(np.hypot(*(xy - other[near]).T) > half + other_half[near])
+    return (int(clear[0]), int(clear[-1])) if len(clear) else None
+
+
+def pieces(walk: Walk, ctx: Context) -> dict | None:
+    """Where a link and the piece of loop it replaces are each their own tarmac, clear of the other: {"link", "loop"},
+    each with `xy`, `half` and, for the loop, `route_m`. Between these and the link's ends the two share their tarmac,
+    which every layout drives. None where they never part."""
+    at = line(walk, ctx)
+    # The link's stations from the loop to the loop, in one piece even where the line starts beside it.
+    n = len(at.s) - 1
+    on = np.flatnonzero(at.link[:-1])
+    if on[-1] - on[0] >= len(on):
+        gap = int(np.flatnonzero(np.diff(on) > 1)[0])
+        on = np.concatenate([on[gap + 1:], on[:gap + 1]])
+    link, link_half = at.xy[on % n], np.maximum(at.half_left, at.half_right)[on % n]
+    lap = len(ctx.s) - 1
+    step = ctx.length / lap
+    a = int(np.ceil(walk.swap.leave_m / step))
+    out = (a + np.arange(max(int((walk.swap.join_m - walk.swap.leave_m) % ctx.length / step), 1))) % lap
+    loop, loop_half = ctx.xy[out], np.maximum(ctx.half_left, ctx.half_right)[out]
+    whole = np.maximum(ctx.half_left, ctx.half_right)[:-1]
+    p, q = _parted(link, link_half, ctx.xy[:-1], whole), _parted(loop, loop_half, link, link_half)
+    if p is None or q is None:
+        return None
+    return {"link": {"xy": link[p[0]:p[1] + 1], "half": link_half[p[0]:p[1] + 1]},
+            "loop": {"xy": loop[q[0]:q[1] + 1], "half": loop_half[q[0]:q[1] + 1],
+                     "route_m": ctx.s[out][q[0]:q[1] + 1]}}
+
+
+def _cones(piece: dict) -> list[list[float]]:
+    """A row of cones across each end of a piece: (east, north) each."""
+    xy, half = piece["xy"], piece["half"]
+    s = cumulative(xy)
+    back = min(CONE_BACK_M, s[-1] / 2)
+    out = []
+    for d in (back, s[-1] - back):
+        p = np.array([np.interp(d, s, xy[:, 0]), np.interp(d, s, xy[:, 1])])
+        i = int(np.clip(np.searchsorted(s, d), 1, len(s) - 1))
+        along = _unit(xy[i] - xy[i - 1])
+        reach = max(float(np.interp(d, s, half)) - CONE_EDGE_M, 0.0)
+        for off in np.linspace(-reach, reach, max(int(np.ceil(2 * reach / CONE_SPACING_M)), 1) + 1):
+            out.append([round(float(v), 3) for v in p + off * np.array([-along[1], along[0]])])
+    return out
+
+
+def plan(venue: Venue, ctx: Context) -> list[dict]:
+    """A record for each layout, driven the way the track is raced: its key and name, its link, and the cones across
+    the pieces it doesn't use. Nothing for a track with one layout."""
+    found = walks(venue, ctx)
+    if len(found) < 2:
+        return []
+    parted = {w.key: pieces(w, ctx) for w in found if w.swap is not None}
+    records = []
+    for w in found:
+        cones = []
+        for key, p in parted.items():
+            if p is not None:  # its own link is driven and what that replaces isn't; every other link isn't
+                cones += _cones(p["loop" if key == w.key else "link"])
+        rec = {"layout": w.key, "name": w.name, "cones": cones, "estimated": bool(cones),
+               "length_m": round(float(line(w, ctx).s[-1]), 1)}
+        if w.swap is not None:
+            rec |= {"way": w.swap.way, "leave_m": round(w.swap.leave_m, 1), "join_m": round(w.swap.join_m, 1)}
+        records.append(rec)
+    return records
+
+
+def layout(ctx: Context, lay: Layout) -> Built:
+    """The cones of one layout, whichever way it's driven, in that layout's KN5 alone."""
+    key = lay.key.removesuffix(REVERSE)
+    record = next((r for r in ctx.records.get("layouts", []) if r["layout"] == key), None)
+    if record is None or not record["cones"]:
+        return Built()
+    at = np.array(record["cones"], dtype=float)
+    return Built(meshes=[_cone_mesh(at, np.asarray(ctx.ground(at[:, 0], at[:, 1]), dtype=float), ctx.frame)],
+                 materials={MATERIAL: Material(MATERIAL, TEXTURE, properties={
+                     "ksAmbient": 0.4, "ksDiffuse": 0.5, "ksSpecular": 0.05, "ksSpecularEXP": 20.0})},
+                 textures={TEXTURE: _texture()}, records=[record])
+
+
+def _texture() -> Image.Image:
+    """A cone from its tip (top) to its foot: orange with one white band."""
+    im = Image.new("RGB", (64, 64), ORANGE)
+    im.paste(WHITE, (0, 20, 64, 38))
+    return im
+
+
+def _cone_mesh(at: np.ndarray, z: np.ndarray, frame) -> Mesh:
+    a = np.linspace(0, 2 * np.pi, CONE_SIDES + 1)
+    ring = np.column_stack([np.cos(a), np.sin(a)])
+    top, foot = 0.12 * CONE_BASE_M, 0.38 * CONE_BASE_M  # radii
+    rise = (foot - top) / CONE_HEIGHT_M
+    base = CONE_BASE_M / 2 * np.array([[1, 1], [-1, 1], [-1, -1], [1, -1]], dtype=float)
+    plan_xy = np.vstack([ring * top, ring * foot, base])
+    up = np.concatenate([np.full(len(a), CONE_HEIGHT_M), np.full(len(a), 0.03), np.full(4, 0.03)])
+    v = np.concatenate([np.full(len(a), 0.02), np.full(len(a), 0.98), np.full(4, 0.98)])
+    side = np.column_stack([ring[:, 0], np.full(len(a), rise), -ring[:, 1]]) / np.hypot(1, rise)  # AC axes
+    normals = np.vstack([side, side, np.tile([0.0, 1.0, 0.0], (4, 1))])
+    k, m = np.arange(CONE_SIDES), len(a)
+    tri = np.vstack([np.column_stack([k, k + m, k + m + 1]), np.column_stack([k, k + m + 1, k + 1]),
+                     [[2 * m, 2 * m + 1, 2 * m + 2], [2 * m, 2 * m + 2, 2 * m + 3]]])
+    size = len(plan_xy)
+    pos = [frame.to_ac(e + plan_xy[:, 0], n + plan_xy[:, 1], h + up) for (e, n), h in zip(at, z)]
+    count = len(at)
+    return Mesh("RACECONES_0", MATERIAL, np.vstack(pos).astype(np.float32),
+                np.tile(normals, (count, 1)).astype(np.float32),
+                np.tile(np.column_stack([np.full(size, 0.5), v]), (count, 1)).astype(np.float32),
+                np.vstack([tri + i * size for i in range(count)]).astype(np.int64))
