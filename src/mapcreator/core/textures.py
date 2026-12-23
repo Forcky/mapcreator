@@ -303,8 +303,9 @@ ROAD_FADE_M = 72.0  # its length: a whole number of repeats of every road textur
 def road_fade(road: str, size: tuple[int, int] = ROAD_FADE_SIZE, seed: int = 53) -> Image.Image:
     """The last ROAD_FADE_M of a road seen from far off (`crossing_roads.fade_meshes`), once from where it starts to
     fade (v = 0) to its end (v = 1): the road texture `road` from LIBRARY, repeated as along the road, with an alpha
-    that falls from 1 to 0 a repeat short of the end (a road's own end falls up to a repeat short of it). The edges go first and unevenly, as grass grows in over a road, so
-    neither a square end nor two ruled sides are left. Blended (RGBA)."""
+    that falls from 1 to 0 a repeat short of the end (a road's own end falls up to a repeat short of it). The edges go
+    first and unevenly, as grass grows in over a road, so neither a square end nor two ruled sides are left. Blended
+    (RGBA)."""
     rows, cols = size
     tile_m = GRAVEL_TILE_M if road.startswith(("gravel", "dirt")) else ROAD_TILE_M
     repeats = int(round(ROAD_FADE_M / tile_m))

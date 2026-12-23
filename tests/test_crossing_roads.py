@@ -224,9 +224,21 @@ def test_a_road_carried_on_out_of_view_fades_into_the_ground_at_its_far_ends():
         # It lies just over the ground, everywhere.
         over = m.positions[:, 1] - top.top(m.positions[:, [0, 2]].astype(float))
         assert np.nanmin(over) > -1e-3 and np.nanmax(over) < cr.FADE_SINK_M + 1e-3
-        assert np.allclose(f["h"][:, 0], f["h"][:, -1], atol=0.01)  # level across, whatever the ground's own slope
+        # Level across whatever the ground's own slope, until it has all but faded: then it eases into the land, so the
+        # cutting doesn't end in a notch.
+        seen = np.abs(f["s"] - f["s"][-1]) > cr.FADE_EASE_M
+        assert seen.any() and np.allclose(f["h"][seen, 0], f["h"][seen, -1], atol=0.01)
+        assert np.allclose(f["h"][-1], dem(f["e"][-1], f["n"][-1]), atol=1e-6)
         assert np.nanmax(over[:f["e"].shape[1]]) < 1e-3  # and no step where it starts
     assert holes(meshes, (500.0, 250.0), 60.0) == 0
+    # The mown verge tapers to nothing half way along each strip; the land's own grass takes over from it.
+    for sign in (1.0, -1.0):
+        far = {}
+        for m in b.meshes:
+            if m.name.startswith("1GRASS_X"):
+                q = np.asarray(m.positions)
+                far.setdefault(m.material, []).append(float((sign * -q[:, 2]).max()))
+        assert max(far["terrain"]) - max(far["grass"]) > 25.0
 
 
 def test_a_short_road_under_the_bridge_and_one_over_it_don_t_fade():
