@@ -41,5 +41,5 @@ Guard rail, concrete walls, tyre walls, debris fences and spectator fences.
 - **Sizes:** rail 1.05 m (three 0.31 m beams, 4 cm gaps), concrete 1.0 m (estimated), tyres five high at 1.05 m, debris fence 3.5 m (FIA standard 3502-2018), spectator fence 1.8 m (estimated).
 - **Openings:** a barrier is cut wherever tarmac passes, a pit lane or another layout included. A line mapped up to 3 m over the tarmac's edge is moved off it instead. One that an earlier item builds itself (its record names it as `barrier`) is left to that item.
 - **Collision:** one unseen wall round each barrier, `1WALL_BARRIER_*`, smooth along its face and as high as what's drawn. Tyres are as hard as concrete, because soft walls need CSP's extended track physics, which stops the original game from loading the track.
-- **Cost:** Baskerville's barriers come to about 89,000 drawn vertices in 29 meshes, 60,000 of them tyres (counted on flat ground). Each stack of tyres is one ten-sided drum.
+- **Cost:** Baskerville's barriers come to about 95,000 drawn vertices in 30 meshes, most of them tyres; Symmons Plains' to 100,000 in 77. Each stack of tyres is one ten-sided drum.
 - **Not yet seen in game:** the look, sliding along a wall, wire mesh at a distance, and the frame rate.

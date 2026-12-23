@@ -2,8 +2,8 @@
 
 NEWS = {"licence": "none needed: a fact", "estimated": True}
 # Which of the mapped walls these are is inferred from their length, 988 m.
-CONCRETE = {"kind": "concrete", "source": "speedcafe.com, 29 Mar 2016: about 1 km of concrete inside the circuit, from part "
-                                          "way down the back straight round to Turn 2", **NEWS}
+CONCRETE = {"kind": "concrete", "source": "speedcafe.com, 29 Mar 2016: about 1 km of concrete inside the circuit, from "
+                                          "part way down the back straight round to Turn 2", **NEWS}
 
 FACTS = {
     "name": {"value": "Symmons Plains Raceway", "source": "OpenStreetMap", "licence": "ODbL 1.0", "estimated": False},
@@ -18,7 +18,7 @@ FACTS = {
     ],
     # At the exit of Turn 2. Its length isn't given, so it runs along the mapped wall as far as the footbridge.
     "debris_fences": [
-        {"id": "turn2_exit", "source": "geobrugg.com: a debris fence at the exit of Turn 2 (2016); OpenStreetMap's wall",
+        {"id": "turn2_exit", "source": "geobrugg.com (2016: at the exit of Turn 2); OpenStreetMap's wall",
          "licence": "ODbL 1.0", "estimated": True,
          "line": [
              [147.2505403, -41.6598117], [147.2514119, -41.6597835], [147.2516813, -41.6599319]]},

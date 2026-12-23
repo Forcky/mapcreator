@@ -209,7 +209,7 @@ def _nudged(xy: np.ndarray, road) -> np.ndarray:
     for i, j in _runs(inside):
         if shapely.distance(p[i:j + 1], edge).max() <= NUDGE_M:
             xy[i:j + 1] = [shapely.get_coordinates(shapely.shortest_line(q, edge))[1] for q in p[i:j + 1]]
-    return xy[np.r_[True, np.hypot(*np.diff(xy, axis=0).T) > 0.05]]
+    return shapely.get_coordinates(shapely.simplify(shapely.LineString(xy), 0.1))  # no jogs where it was moved
 
 
 def _split(lines: list[shapely.LineString], fences: list) -> list[tuple[shapely.LineString, bool]]:
@@ -375,7 +375,7 @@ def _facing(line: np.ndarray, tarmac) -> np.ndarray:
     mid = np.linspace(0, len(line) - 2, min(len(line) - 1, 9)).astype(int)
     p = (line[mid] + line[mid + 1]) / 2
     d = line[mid + 1] - line[mid]
-    nrm = np.column_stack([-d[:, 1], d[:, 0]]) / np.hypot(*d.T)[:, None]
+    nrm = np.column_stack([-d[:, 1], d[:, 0]]) / np.maximum(np.hypot(*d.T), 1e-9)[:, None]
     to_left = shapely.distance(shapely.points(p + nrm), tarmac) < shapely.distance(shapely.points(p - nrm), tarmac)
     return line if to_left.mean() >= 0.5 else line[::-1]
 
@@ -403,8 +403,8 @@ def _drawn(r: dict, line: np.ndarray, ctx: Context) -> dict[str, list[decks.Piec
     else:
         _add(out, _solid(r["kind"], decks.offset(line, face), ctx))
     if r["fence_m"]:
-        _add(out, _mesh_fence(decks.offset(line, face - RAIL_D / 2),
-                              height((r["backing"] or "tyre") if r["kind"] == "tyre" else r["kind"]), r["fence_m"], DEBRIS_TOP, ctx))
+        under = (r["backing"] or "tyre") if r["kind"] == "tyre" else r["kind"]
+        _add(out, _mesh_fence(decks.offset(line, face - RAIL_D / 2), height(under), r["fence_m"], DEBRIS_TOP, ctx))
     return out
 
 
@@ -524,8 +524,10 @@ def _collider(name: str, r: dict, line: np.ndarray, ctx: Context) -> Mesh:
     z = np.r_[z, z[::-1], z[:1]]
     top = max(r["height_m"], r["fence_m"])
     pos, uv, tri = _strip(ring, z - COLLIDER_SINK_M, z + top, ctx.frame, 4.0)
-    t, _ = decks.frames(ring)
-    nrm = np.repeat(np.column_stack([t[:, 1], np.zeros(len(t)), t[:, 0]]), 2, axis=0)
+    t, _ = decks.frames(line)  # not the ring's own, which turns back on itself inside a tight bend
+    out = np.vstack([np.column_stack([-t[:, 1], t[:, 0]]), np.column_stack([t[:, 1], -t[:, 0]])[::-1]])
+    out = np.vstack([out, out[:1]])
+    nrm = np.repeat(np.column_stack([out[:, 0], np.zeros(len(out)), -out[:, 1]]), 2, axis=0)
     return Mesh(name, RAIL, pos.astype(np.float32), nrm.astype(np.float32), uv.astype(np.float32), tri,
                 renderable=False)
 

@@ -22,8 +22,8 @@ FACTS = {
                   {"lonlat": [[147.2955393, -42.7455077], [147.2957682, -42.7452979]], "note": "pit exit", **PHOTO}],
     # The ways OSM maps as driveways: the pit entry, off the inside of the last corner, then the pit lane.
     "pit_lane": {"ways": [1030896542, 1030896556], **PHOTO},
-    # Every barrier on the photo, so the rule for unmapped tracks adds none. The ids aren't official turn numbers. The low
-    # wall between the straight and the pit lane isn't here: it's the pit lane's.
+    # Every barrier on the photo, so the rule for unmapped tracks adds none. The ids aren't official turn numbers. The
+    # low wall between the straight and the pit lane isn't here: it's the pit lane's.
     "barriers_complete": {"value": True, **TRACED},
     "barriers": [
         {"id": "t1_outer_a", "kind": "tyre", "rows": 3, "backing": "rail", **TRACED,

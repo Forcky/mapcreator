@@ -128,6 +128,16 @@ def test_a_wall_mapped_a_little_over_the_tarmac_is_moved_off_it():
     assert lines(recs).distance(ctx.tarmac) == pytest.approx(0.65, abs=0.11)
 
 
+def test_a_wall_moved_off_a_bend_keeps_whole_normals():
+    ctx = oval()
+    a = np.linspace(-1.5, 1.5, 9)  # a few points round the outside of the east bend, a little over its edge
+    line = np.column_stack([150 + 54 * np.cos(a), 54 * np.sin(a)]).tolist()
+    recs, built, _ = planned(fact("a", "rail", line), ctx=ctx)
+    assert len(recs) == 1
+    for m in built.meshes:
+        assert np.allclose(np.linalg.norm(m.normals, axis=1), 1, atol=1e-3), m.name
+
+
 def planned(*facts_, ctx=None, **more):
     ctx = ctx or oval()
     recs = barriers.plan(race.Venue(1, None, facts={"barriers": list(facts_), **DONE, **more}), ctx)
@@ -177,6 +187,7 @@ def test_every_kind_is_wound_outwards_and_has_its_texture(kind):
         if m.renderable and m.material != barriers.MESH:
             p = m.positions[m.triangles]
             face = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+            assert np.allclose(np.linalg.norm(m.normals, axis=1), 1, atol=1e-3)
             assert ((face * m.normals[m.triangles].mean(axis=1)).sum(axis=1) > -1e-6).all(), m.name
 
 
