@@ -43,3 +43,24 @@ def test_a_failure_in_either_stops_the_build():
 
     with pytest.raises(RuntimeError, match="scenery broke"):
         run_stages({"mesh": ok, "scenery": broken, "track": ok}, ["mesh", "scenery", "track"], None, None, None)
+
+
+def test_a_race_track_s_scenery_waits_for_its_mesh(tmp_path):
+    """Its scenery keeps off what the mesh stage builds (`race_track.built_over`)."""
+    from mapcreator.pipeline import race_track
+    from mapcreator.pipeline.workdir import WorkDir
+
+    work = WorkDir(tmp_path)
+    work.write_json(race_track.ROUTE_STAGE, race_track.VENUE, {"raceway": 1})
+    events = []
+
+    def stage(name):
+        def run(job, settings, work):
+            events.append(name)
+            time.sleep(0.05)
+            events.append(name)
+            return {}
+        return run
+
+    run_stages({n: stage(n) for n in ("mesh", "scenery")}, ["mesh", "scenery"], None, None, work)
+    assert events == ["mesh", "mesh", "scenery", "scenery"]

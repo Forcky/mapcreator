@@ -19,15 +19,18 @@ from mapcreator.core import dem_age
 from mapcreator.core import forks as forks_core
 from mapcreator.core import junctions as jn
 from mapcreator.core import kerbs as kerbs_core
+from mapcreator.core import bus_stops as bus_core
+from mapcreator.core import lane_marks
 from mapcreator.core import parking as parking_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import profile as pf
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec
+from mapcreator.core import signals
 from mapcreator.core import stubs as stubs_core
 from mapcreator.core.layout import layouts_for
-from mapcreator.job import Job, Kerbs
+from mapcreator.job import Job, Junctions, Kerbs
 from mapcreator.pipeline import profile_stage, route_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.regions import FINE_DEM_M, job_region
@@ -48,6 +51,10 @@ PRAM_RAMPS = "pram_ramps.json"
 # The parking restrictions along the kerbed stretches: a council's (Road Kerb Use) and OSM's parking bays
 # (`core.parking`; the format is in docs/ac-format.md).
 KERB_USE = "kerb_use.json"
+# The stretches whose lanes are mapped one by one, for the painted lane arrows (`core.lane_marks`).
+LANES = "lanes.json"
+# The mapped bus stops, and where each one's shelter or bench may stand (`core.bus_stops`).
+BUS_STOPS = "bus_stops.json"
 
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
@@ -95,9 +102,18 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     e = np.clip(e, -limit, limit)
     slope_l, slope_r = sec.half_slopes(e, crown, keep=sec.crown_kept(width))
 
+    (work.stage(STAGE) / LANES).unlink(missing_ok=True)
+    marked = (lane_marks.plan(c["s"], c["run"], runs, half_l, half_r, unsealed,
+                              [jn._station(c["xy"], c["s"], np.asarray(j["xy"], float), float(j["at_m"]))
+                               for j in route_stage.junctions(work, job)])
+              if job.junctions == Junctions.CLOSED else {"stretches": [], "skipped": []})
+    if marked["stretches"] or marked["skipped"]:
+        work.write_json(STAGE, LANES, marked)
+
     np.savez_compressed(work.stage(STAGE) / "section.npz", s=c["s"], half_left=half_l, half_right=half_r,
                         slope_left=slope_l, slope_right=slope_r, superelevation=e, crown=crown, style=style,
                         unsealed=unsealed, camber_limit=limit,
+                        **({"lane_marked": lane_marks.rows(marked, c["s"])} if marked["stretches"] else {}),
                         **(kerbs_core.arrays(kerb_plan) if kerb_plan.any() else {}))
     found = route_stage.junctions(work, job)
     rings = route_stage.roundabouts(work, job)
@@ -181,6 +197,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     pram_summary = _pram_ramps(work, job, region, c, half_l, half_r, kerbed, found,
                                plan["stubs"] if found else [], doc["ramps"] if doc is not None else [],
                                ring_plan["roundabouts"] if rings else [], parking_core.driveways(zones))
+    bus_summary = _bus_stops(work, job, settings, region, c)
     sources: dict[str, float] = {}
     inherited: dict[str, float] = {}
     for r, run, m in zip(per_run, runs, lengths):
@@ -210,7 +227,55 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"ramps": ramp_summary} if ramp_summary is not None else {}) | (
         {"forks": fork_summary} if fork_summary is not None else {}) | {"kerbs": kerb_plan.summary} | (
         {"pram_ramps": pram_summary} if pram_summary is not None else {}) | (
-        {"parking": parking_summary} if parking_summary is not None else {})
+        {"parking": parking_summary} if parking_summary is not None else {}) | (
+        {"bus_stops": bus_summary} if bus_summary is not None else {})
+
+
+def verge_road(c, section, kerbs: kerbs_core.Kerbs | None = None) -> signals._Road:
+    """The road as whatever stands beside it needs it (`signals._Road`), from the centreline and section.npz, with the
+    section's own kerbs or `kerbs`."""
+    return signals._Road(c["s"], c["xy"], c["z"], c["heading"], section["half_left"], section["half_right"],
+                         section["slope_left"], section["slope_right"],
+                         kerbs if kerbs is not None else kerbs_core.Kerbs.from_section(section))
+
+
+def _bus_stops(work: WorkDir, job: Job, settings: Settings, region, c) -> dict | None:
+    """Plan the mapped bus stops on the road as built (`core.bus_stops.plan`) and write bus_stops.json; None with none.
+    The buildings come from the region's footprints, read only where a stop has a shelter or bench. Without them it
+    has none: a shelter could stand in a wall."""
+    import logging
+
+    path = work.stage(STAGE) / BUS_STOPS
+    path.unlink(missing_ok=True)
+    found = route_stage.bus_stops(work, job)
+    if not found["stops"]:
+        return None
+    footprints, source = [], getattr(region, "buildings", None)
+    if any(r["shelter"] or r["bench"] for r in found["stops"]):
+        import shapely
+
+        from mapcreator.core import scenery
+
+        try:  # the scenery stage's own box, so its read of the same footprints is a cache hit
+            if source is not None:
+                footprints = source(shapely.LineString(c["xy"]).buffer(scenery.BUILDING_REACH_M).bounds, settings)
+        except Exception as e:  # noqa: BLE001 - any source failure costs the shelters, not the track
+            logging.getLogger(__name__).warning("no bus shelters: building footprints unavailable (%s: %s)",
+                                                type(e).__name__, e)
+            found = {**found, "stops": [{**r, "shelter": False, "bench": False} for r in found["stops"]]}
+    with np.load(work.stage(STAGE) / "section.npz") as section:
+        road = verge_road(c, section)
+    planned = bus_core.plan(found, road, footprints, station_of=lambda r: jn._station(
+        c["xy"], c["s"], np.asarray(r["xy"], float), float(r["at_m"])))
+    work.write_json(STAGE, BUS_STOPS, {**planned, "crs": f"EPSG:{region.epsg}"})
+    return {"stops": len(planned["stops"]), "with_shelter": sum(r["shelter"] for r in planned["stops"]),
+            "no_room_for_shelter": sum(bool("spots" in r and not r["spots"]) for r in planned["stops"])}
+
+
+def bus_stops(work: WorkDir, job: Job) -> dict | None:
+    """The bus stops as planned (`core.bus_stops.plan`), or None for a build without any."""
+    path = work.root / STAGE / BUS_STOPS
+    return work.read_json(STAGE, BUS_STOPS) if job.junctions == Junctions.CLOSED and path.exists() else None
 
 
 def _save_kerbs(work: WorkDir, kerbed: kerbs_core.Kerbs) -> None:
@@ -289,6 +354,13 @@ def kerb_use(work: WorkDir) -> list[dict]:
     stage run before them, or with nothing kerbed."""
     path = work.root / STAGE / KERB_USE
     return work.read_json(STAGE, KERB_USE)["zones"] if path.exists() else []
+
+
+def lanes(work: WorkDir) -> dict:
+    """The stretches with lanes to paint (`core.lane_marks.plan`), as lanes.json has them: none for a section stage
+    run before them, or with none mapped."""
+    path = work.root / STAGE / LANES
+    return work.read_json(STAGE, LANES) if path.exists() else {"stretches": [], "skipped": []}
 
 
 def _pram_ramps(work: WorkDir, job: Job, region, c, half_l, half_r, kerbed, found: list, stub_plan: list,
@@ -396,6 +468,29 @@ def _kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: list[di
     return p
 
 
+def read_parcels(region, settings: Settings, boxes) -> tuple[list | None, list]:
+    """The region's land parcels in some boxes, and the sources to credit: for the footpaths' back edges here, and the
+    mesh stage's fences (`core.fences`). None where the region has no parcels, or no box is in a state with a cadastre.
+    Raises what the source raises."""
+    source = getattr(region, "parcels", None)
+    if source is None:
+        return None, []
+    out, got_any, sources = [], False, []
+    for box in boxes:
+        got = source(box, settings)
+        if got is None:  # a box outside any cadastre (`providers.parcels`)
+            continue
+        got_any = True
+        out.extend(got)
+        sources += [a for a in getattr(got, "attributions", ()) if a not in sources]
+    if not got_any:
+        return None, []
+    # The states that gave parcels (the mainland's `providers.parcels.Parcels`), else the region's one source.
+    if not sources and getattr(region, "parcels_attribution", None) is not None:
+        sources = [region.parcels_attribution]
+    return out, sources
+
+
 def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: list[dict], half: np.ndarray,
                 unsealed: np.ndarray) -> kerbs_core.Plan:
     """The town stretches' kerbs and footpaths (`core.kerbs.plan`), from the region's building footprints and land
@@ -410,7 +505,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     (work.stage(STAGE) / KERBS).unlink(missing_ok=True)
     if job.kerbs == Kerbs.NONE:
         return kerbs_core.none_plan(half, half, {"kerbed_m": 0.0, "off": "job"})
-    buildings, parcel_source = getattr(region, "buildings", None), getattr(region, "parcels", None)
+    buildings = getattr(region, "buildings", None)
     if buildings is None:
         return kerbs_core.none_plan(half, half, {"kerbed_m": 0.0, "off": "no_buildings"})
     import shapely
@@ -436,28 +531,16 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     state = {"parcels": "none"}
 
     def parcels(boxes):
-        if parcel_source is None:
-            return None
-        out, got_any, sources = [], False, []
         try:
-            for box in boxes:
-                got = parcel_source(box, settings)
-                if got is None:  # a box outside any cadastre (`providers.parcels`)
-                    continue
-                got_any = True
-                out.extend(got)
-                sources += [a for a in getattr(got, "attributions", ()) if a not in sources]
+            out, sources = read_parcels(region, settings, boxes)
         except Exception as e:  # noqa: BLE001 - the footpaths take the standard widths
             log.warning("land parcels unavailable (%s: %s); footpaths at the standard widths", type(e).__name__, e)
             state["parcels"] = "unavailable"
             return None
-        if not got_any:
+        if out is None:
             return None
         state["parcels"] = "ok"
-        if sources:  # the states that gave parcels (the mainland's `providers.parcels.Parcels`)
-            credits.extend(a for a in sources if a not in credits)
-        elif getattr(region, "parcels_attribution", None) is not None:
-            credits.append(region.parcels_attribution)
+        credits.extend(a for a in sources if a not in credits)
         return out
 
     council_source = getattr(region, "kerb_lines", None)

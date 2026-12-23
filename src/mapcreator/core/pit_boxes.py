@@ -8,6 +8,10 @@ step, and with nothing standing on it.
 
 It reads the built meshes, so whatever is there (a footpath, a paved side street behind its closure, a paddock's
 verge) is judged as a car would find it.
+
+Each box is on the side the AI line bends towards beside it (`bends`), however slightly. In practice an AI car leaves its
+box only then; otherwise it turns to full lock and holds the brake for good. Moving a straight's line by 19 cm at most, so
+that it bent the other way, swapped which of 8 cars left and which stayed (in game, 23 Dec 2026).
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ import numpy as np
 import shapely
 from scipy.spatial import cKDTree
 
+from mapcreator.core.ai_line import AiLine
 from mapcreator.core.layout import SPAWN_HEIGHT_M, Dummy, RoadModel
 from mapcreator.core.scene import LocalFrame, Mesh
 
@@ -27,6 +32,10 @@ STEP_M = 2.0  # between the places tried along the road
 AHEAD_M = 10.0  # the first place tried is this far behind the start line
 REACH_M = 1500.0  # and the last this far from it, each way
 APART_M = 7.0  # between two boxes' middles
+# A car pulls out forwards and across. One 10.2 m from the AI line ran into the car parked 6 m on and 4 m nearer the road
+# (in game, 23 Dec 2026), so no box this close ahead, on the same side, is nearer the road by more than WAY_OUT_IN_M.
+WAY_OUT_M = 20.0
+WAY_OUT_IN_M = 0.5
 SLOPE_MAX = 0.12  # of the ground under the car, along and across
 # Along the car, the flattest places are taken first, however far off: on 9% a car with no brake on rolled out of its
 # box and over the road (in game, 23 Dec 2026). Tyres hold about 1.5% by themselves. Across, they hold it anyway.
@@ -36,15 +45,18 @@ RISE_MAX_M = 0.2  # between points PATH_STEP_M apart on the way to the road: a k
 PATH_STEP_M = 0.25
 BEND_RADIUS_M = 60.0  # no box beside a bend tighter than this: cars run wide there
 BEND_NEAR_M = 25.0
+BENDS_MIN = 5e-5  # the AI line's turn beside a box, at least, in radians from point to point: more than rounding
 SOLID_CLEAR_M = 3.2  # from the box's middle to a collider (validation asks 3 m)
 SEEN_CLEAR_M = 0.3  # from the car's sides to anything drawn that stands on the ground
 NOSE_CLEAR_M = 3.0  # and from its nose, to drive out
 STANDS_M = (0.12, 2.2)  # what stands on the ground: reaching over the first height, starting under the second
 
 
-def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], start_m: float, want: int) -> list[Dummy]:
+def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, start_m: float,
+          want: int) -> list[Dummy]:
     """Up to `want` boxes for a layout whose start line is `start_m` along, as AC_PIT_<k> dummies: those nearest the
-    line of the flattest ones (`ROLLS`), behind it before ahead of it, facing the layout's direction. `meshes`: every mesh of the built track."""
+    line of the flattest ones (`ROLLS`), behind it before ahead of it, on the side `line`, the layout's AI line, bends to,
+    facing the layout's direction. `meshes`: every mesh of the built track."""
     from mapcreator.core.validate import _Cover, is_ground_mesh  # validate reads this package's meshes back
 
     def plan(en: np.ndarray) -> np.ndarray:
@@ -85,12 +97,14 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], start_m: float
     bend = np.abs(road.curvature[:-1]) > 1.0 / BEND_RADIUS_M
     k = int(BEND_NEAR_M / step)
     bend = np.convolve(np.concatenate([bend[-k:], bend, bend[:k]]), np.ones(2 * k + 1), mode="valid") > 0
+    line_points, turns = cKDTree(line.pos[:, [0, 2]]), bends(line)
     along, across = (a.ravel() for a in np.meshgrid(np.linspace(-HALF_LENGTH_M, HALF_LENGTH_M, 5),
                                                     np.linspace(-HALF_WIDTH_M, HALF_WIDTH_M, 4), indexing="ij"))
     level = np.column_stack([along, across, np.ones(len(along))])
 
-    def fits(d: float, side: float, off: float) -> tuple[int, np.ndarray, float, dict] | None:
-        """How flat the box is (its place in `ROLLS`), its middle and its ground's height, where a car can stand `off` metres past the road's edge."""
+    def fits(d: float, side: float, off: float) -> tuple | None:
+        """How flat the box is (its place in `ROLLS`), its middle, its ground's height, the road there, how far along it
+        is and how far from the road's middle (+ left), where a car can stand `off` metres past the road's edge."""
         p = road.at(d)
         way = np.array([np.cos(p["heading"]), np.sin(p["heading"])])
         out = side * np.array([-way[1], way[0]])
@@ -112,6 +126,10 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], start_m: float
                 or np.abs(np.diff(way_out)).max() > RISE_MAX_M:
             return None
         at = plan(xy)
+        i = line_points.query(at)[1]
+        towards = side * turns[[i - 1, i, (i + 1) % len(turns)]]  # and either side, should the game take the next one
+        if towards[1] < BENDS_MIN or towards.min() <= 0:
+            return None
         if len(stands):
             corners = xy + np.array([[-HALF_LENGTH_M, -HALF_WIDTH_M], [HALF_LENGTH_M + NOSE_CLEAR_M, -HALF_WIDTH_M],
                                      [HALF_LENGTH_M + NOSE_CLEAR_M, HALF_WIDTH_M],
@@ -123,13 +141,21 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], start_m: float
             y = float(fit[2])
             if ((high[hit] > y + STANDS_M[0]) & (low[hit] < y + STANDS_M[1])).any():
                 return None
-        return int(np.searchsorted(ROLLS, abs(fit[0]))), at, float(fit[2]), p
+        return int(np.searchsorted(ROLLS, abs(fit[0]))), at, float(fit[2]), p, d, side * (edge + off)
 
     def spread(boxes: list[tuple]) -> list[tuple]:
-        """The first `want` of the boxes, flattest first, that keep apart."""
+        """The first `want` of the boxes, flattest first, that keep apart and out of each other's way out."""
+
+        def clash(a: tuple, b: tuple) -> bool:
+            if np.hypot(*(a[1] - b[1])) < APART_M:
+                return True
+            ahead = (a[4] - b[4] + road.length / 2) % road.length - road.length / 2
+            front, rear = (a, b) if ahead > 0 else (b, a)
+            return a[5] * b[5] > 0 and abs(ahead) < WAY_OUT_M and abs(front[5]) < abs(rear[5]) - WAY_OUT_IN_M
+
         out: list[tuple] = []
         for box in sorted(boxes, key=lambda b: b[0]):  # a stable sort: the nearest first among equals
-            if len(out) < want and all(np.hypot(*(box[1] - b[1])) >= APART_M for b in out):
+            if len(out) < want and not any(clash(box, b) for b in out):
                 out.append(box)
         return out
 
@@ -137,7 +163,7 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], start_m: float
     for d in start_m + places:
         if bend[int(round((d % road.length) / step)) % n]:
             continue
-        for side in (1.0, -1.0):  # the left first: the side a car in trouble pulls over to here
+        for side in (1.0, -1.0):
             best = None
             for off in OFFSETS_M:
                 box = fits(float(d), side, off)
@@ -150,10 +176,30 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], start_m: float
         if len(spread([b for b in boxes if b[0] == 0])) >= want:
             break
     found = []
-    for k, (_, at, y, p) in enumerate(spread(boxes)):
+    for k, (_, at, y, p, _, _) in enumerate(spread(boxes)):
         forward = [float(np.cos(p["heading"])), 0.0, float(-np.sin(p["heading"]))]
         found.append(Dummy(f"AC_PIT_{k}", [float(at[0]), y + SPAWN_HEIGHT_M, float(at[1])], forward))
     return found
+
+
+def beside(line: AiLine, boxes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """For boxes at `boxes` (AC x, z): the nearest point of the AI line to each, and how far to its left (+) or right
+    (-) the box is."""
+    xz = line.pos[:, [0, 2]]
+    i = cKDTree(xz).query(boxes)[1]
+    ahead = xz[(i + 1) % len(xz)] - xz[i - 1]
+    ahead /= np.maximum(np.hypot(*ahead.T), 1e-9)[:, None]
+    away = boxes - xz[i]
+    return i, away[:, 0] * ahead[:, 1] - away[:, 1] * ahead[:, 0]  # x is east and z south
+
+
+def bends(line: AiLine) -> np.ndarray:
+    """How far a circuit's AI line turns at each of its points, in radians, + to the left: from the points alone, as
+    written to the file. The file's own direction and radius (extra fields 8 and 4) don't move the AI out of a box."""
+    xz = line.pos[:, [0, 2]].astype(np.float32).astype(float)
+    before, after = xz - np.roll(xz, 1, axis=0), np.roll(xz, -1, axis=0) - xz
+    cross = before[:, 1] * after[:, 0] - before[:, 0] * after[:, 1]  # x is east and z south
+    return np.arctan2(cross, (before * after).sum(axis=1))
 
 
 def instead_of_grid(dummies: list[Dummy], boxes: list[Dummy]) -> list[Dummy]:

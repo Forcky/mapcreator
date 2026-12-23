@@ -23,9 +23,17 @@ face, or VERGE_OFFSET_M beyond the edge of a road without kerbs.
 and slip ramps' mouths, driveways and their crossings, pram ramps, bridges and tunnels, and BLOCK_MARGIN_M either side
 of each (Geelong's Engineering Design Note 14 keeps a pole 1 m from a driveway), and off guard rails where there's no
 kerb. The track stage then places them, last, when everything else beside the road is known: CLEAR_M from every sign,
-signal, blade, parking, stage-board and power post, TREE_CLEAR_M from every trunk, SPAWN_CLEAR_M from every spawn, and
-never under a bridge over the road. A column due somewhere taken moves along the road by up to MAX_SHIFT_M, then tries
+signal, blade, parking, stage-board and power post, TREE_CLEAR_M from every trunk, SPAWN_CLEAR_M from every spawn,
+never under a bridge over the road, and never on the road as built, kerbs' ramps included (at a sharp bend or a
+junction, the footpath beside one stretch can be the road of another). A column due somewhere taken moves along the road by up to MAX_SHIFT_M, then tries
 the other side, and is left out if neither has room. So a real street tree never gives way to an estimated column.
+
+**Roundabouts** (`rings_for`, `core.roundabouts`): one whose arc the route drives is lit (its `lit` tag, a kerb, or a
+lit street either side) has lights of its own about every RING_SPACING_M, at least one due on each part, all on its
+outer edge: along the route's arc, and along the rest of the ring. They take the place of the street's own lights on
+the arc, and of any within RING_APART_M of the arc's; the street's spacing starts again from the arc's last. On the arc
+a column may stand right up to a side road's mouth as paved (`mesh_stage.up_to_mouths_on_arcs`); on the rest of the ring
+they keep off the exits' and the splitters' mouths. There's no light on the island.
 
 **Light.** The lanterns' lenses are materials of their own, one per class (`LENS`), and Custom Shaders Patch makes one
 downward light of each (`light_series`) under NIGHT_SMOOTH, the condition CSP's own configs switch street lights by: on
@@ -41,11 +49,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
+import shapely
 from PIL import Image, ImageDraw
 from scipy.ndimage import binary_dilation
 from scipy.spatial import cKDTree
 
-from mapcreator.core import signals
+from mapcreator.core import roundabouts, signals
 from mapcreator.core.scene import LocalFrame, Material, Mesh
 
 FORMAT_VERSION = 1
@@ -85,6 +94,7 @@ ARM_RISE_M = 0.3  # the arm climbs this much from the column's top to the lanter
 LENS_DEPTH_M = 0.05  # the lens stands proud of the lantern, so it's seen glowing from along the road
 LENS_INSET_M = 0.04
 COLLIDER_OVER_M = 0.04
+ROAD_CLEAR_M = 0.05  # between a column's collider and the road or a kerb's ramp
 
 MATERIAL = "street_light"
 TEXTURE = "street_light"
@@ -97,6 +107,12 @@ NIGHT_DIFFUSE = {MATERIAL: 0.35}  # as the closures' plain grey, which the headl
 STANDING = ("FURNITURE_", "SIGNAL_", "SIGN_", "PARKING_", "STAGEBOARD_", "CLOSURE_", "POLICE_", "TRACKTAPE_", "GATE",
             "POWER_POLES", "POWER_TOWERS", "BUSSTOP_")
 PAINT = ("parking_paint", "sign_paint")
+
+# -- roundabouts (estimates) -------------------------------------------------------------------------------------------
+RING_SPACING_M = 25.0
+RING_APART_M = 15.0  # nearest a street's own light is due to one on a ring's arc
+RING_LIGHTS_M = 10.0  # and nearest a light on the rest of the ring stands to any other
+PAVED_CLEAR_M = 0.6  # a column on the rest of the ring keeps this far from its exits' and splitters' paving
 
 # -- CSP ("Tracks - Lights", acc-extension-config wiki) ----------------------------------------------------------------
 CONDITION = "NIGHT_SMOOTH"  # CSP's common/conditions.ini: on with the sun 88 degrees from the zenith or lower
@@ -200,6 +216,8 @@ class Light:
     h: float  # the ground at its foot
     inward: np.ndarray  # unit, from the column over the road
     shift_m: float = 0.0
+    ring: int | None = None  # the roundabout whose own ribbon it stands on, `i` then a row of that
+    ring_m: float = 0.0  # and how far round it, from where the route leaves the ring
 
 
 @dataclass
@@ -209,14 +227,85 @@ class Built:
     stats: dict = field(default_factory=dict)
 
     def records(self, s) -> list[dict]:
-        return [{"kind": p.kind.key, "side": p.side, "station_m": round(float(s[p.i]), 1), "e": round(p.e, 2),
-                 "n": round(p.n, 2), "shift_m": round(p.shift_m, 1)} for p in self.lights]
+        return [{"kind": p.kind.key, "side": p.side,
+                 **({"station_m": round(float(s[p.i]), 1)} if p.ring is None else
+                    {"ring": p.ring, "ring_m": round(p.ring_m, 1)}),
+                 "e": round(p.e, 2), "n": round(p.n, 2), "shift_m": round(p.shift_m, 1)} for p in self.lights]
 
 
-def due(s, p: Plan) -> list[tuple[float, Kind]]:
-    """Where a light is due: every spacing of the road's class there along each lit stretch, from half of one in."""
+@dataclass
+class Ring:
+    """A lit roundabout: the route's arc of it, and the rest of the ring as a road of its own."""
+    id: int
+    side: str  # its outer side, along the route's arc and along the rest of the ring alike
+    arc: tuple[int, int]  # the route's stations on it, first and last
+    kind: Kind  # of the rest of the ring
+    road: signals._Road
+    free: np.ndarray  # by the ring's rows: where a column may stand on its outer side
+
+
+def _evenly(length: float) -> np.ndarray:
+    """Where the lights are due along a part of a ring this long: RING_SPACING_M apart or so, the ends' gaps half."""
+    n = max(int(round(length / RING_SPACING_M)), 1)
+    return (np.arange(n) + 0.5) * length / n
+
+
+def rings_for(records: Sequence[dict], p: Plan) -> list[Ring]:
+    """The roundabouts to light (module notes), from their records as built (`core.roundabouts`)."""
+    out = []
+    for r in records:
+        a, b = (int(v) for v in r["mouth"]["rows"])
+        if p.lit[a:b + 1].mean() <= 0.5:
+            continue
+        c, sec = roundabouts.ribbon_arrays(r)
+        n = len(c["s"])
+        road = signals._Road(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"], sec["half_right"],
+                             sec["slope_left"], sec["slope_right"], roundabouts.ring_kerbs(r, n))
+        side = "R" if r["island_side"] == "left" else "L"
+        mouth = np.zeros(n, bool)
+        mouth[[0, -1]] = True  # the corners where it meets the route
+        for st in r.get("exits") or []:
+            i, j = (int(v) for v in st["mouth"]["rows"])
+            mouth[i:j + 1] = True
+        # Its outer edge is a splitter's from that end to the far side of the splitter's carriageway.
+        for sp in r.get("splitters") or []:
+            far = max(sp["ring_rows"]) if sp["end"] == "leaving" else min(sp["ring_rows"])
+            mouth[slice(0, int(far) + 1) if sp["end"] == "leaving" else slice(int(far), n)] = True
+        step = float(c["s"][1] - c["s"][0])
+        free = ~binary_dilation(mouth, iterations=int(math.ceil(BLOCK_MARGIN_M / step)))
+        paving = [shapely.Polygon(st["outline"]).buffer(PAVED_CLEAR_M) for st in r.get("exits") or []]
+        paving += [shapely.Polygon(sp["paved"]).buffer(PAVED_CLEAR_M) for sp in r.get("splitters") or []]
+        if paving:
+            at = np.array([road.place(i, side, VERGE_OFFSET_M)[:2] for i in range(n)])
+            free &= ~shapely.contains_xy(shapely.union_all(paving), at[:, 0], at[:, 1])
+        wide = float(2 * np.median(road.half[side])) >= MAIN_WIDTH_M
+        kind = MAIN if wide or main_road({"highway": r.get("highway")}) else LOCAL
+        out.append(Ring(int(r["id"]), side, (a, b), kind, road, free))
+    return out
+
+
+def due(s, p: Plan, rings: Sequence[Ring] = ()) -> list[tuple[float, Kind, str | None]]:
+    """Where a light is due along the route, and the one side it may stand on, if it's to be one: every spacing of the
+    road's class there along each lit stretch, from half of one in; on a ring's arc, as `_evenly` has them."""
+    arcs = {}
+    for ring in rings:
+        a, b = ring.arc
+        for d in _evenly(float(s[b] - s[a])):
+            i = int(np.searchsorted(s, s[a] + d))
+            if p.lit[i]:
+                arcs[i] = ring.side
+    on_arc = np.zeros(len(s), bool)
+    for ring in rings:
+        on_arc[ring.arc[0]:ring.arc[1] + 1] = True
+    near = np.array([s[i] for i in arcs], float)
     out, since = [], None
     for i in range(len(s)):
+        if i in arcs:
+            out.append((float(s[i]), MAIN if p.main[i] else LOCAL, arcs[i]))
+            since = s[i]
+            continue
+        if p.lit[i] and since is not None and (on_arc[i] or (len(near) and np.abs(near - s[i]).min() < RING_APART_M)):
+            continue
         if not p.lit[i]:
             since = None
             continue
@@ -224,63 +313,87 @@ def due(s, p: Plan) -> list[tuple[float, Kind]]:
         if since is None:
             since = s[i] - kind.spacing_m / 2
         if s[i] - since >= kind.spacing_m:
-            out.append((float(s[i]), kind))
+            out.append((float(s[i]), kind, None))
             since = s[i]
     return out
 
 
-def obstacles(meshes: Sequence[Mesh], frame: LocalFrame) -> np.ndarray:
-    """The plan places (e, n) of everything standing beside the road (`STANDING`): its meshes' vertices."""
+def obstacles(meshes: Sequence[Mesh], frame: LocalFrame, prefixes: tuple = STANDING) -> np.ndarray:
+    """The plan places (e, n) of everything standing beside the road (`prefixes`): its meshes' vertices."""
     pts = [np.asarray(m.positions, float) for m in meshes
-           if m.renderable and m.name.startswith(STANDING) and m.material not in PAINT]
+           if m.renderable and m.name.startswith(prefixes) and m.material not in PAINT]
     if not pts:
         return np.zeros((0, 2))
     e, n, _ = frame.from_ac(np.concatenate(pts))
     return np.column_stack([e, n])
 
 
-def place(p: Plan, road: signals._Road, *, standing=(), trunks=(), spawns=(), under=None) -> tuple[list[Light], int]:
-    """The lights (module notes), and how many had no clear place. `standing`, `trunks` and `spawns`: places (e, n) to
-    keep CLEAR_M, TREE_CLEAR_M and SPAWN_CLEAR_M from; `under(e, n)`: whether a bridge stands over a place."""
+def place(p: Plan, road: signals._Road, *, rings: Sequence[Ring] = (), standing=(), trunks=(), spawns=(),
+          under=None, on_road=None) -> tuple[list[Light], int]:
+    """The lights (module notes), and how many had no clear place. `rings`: the roundabouts to light
+    (`rings_for`). `standing`, `trunks` and `spawns`: places (e, n) to keep CLEAR_M, TREE_CLEAR_M and SPAWN_CLEAR_M
+    from; `under(e, n)`: whether a bridge stands over a place; `on_road(en)`: whether each of those places is on the
+    road as built, any level of it."""
     s = road.s
-    step = float(s[1] - s[0]) if len(s) > 1 else 1.0
     keep = [(cKDTree(np.asarray(pts, float).reshape(-1, 2)), gap)
             for pts, gap in ((standing, CLEAR_M), (trunks, TREE_CLEAR_M), (spawns, SPAWN_CLEAR_M)) if len(pts)]
-    reach = int(MAX_SHIFT_M / step)
-    shifts = sorted(range(-reach, reach + 1), key=lambda k: (abs(k), k))
     out: list[Light] = []
     missed, turn = 0, "L"
 
-    def at(i: int, side: str, kind: Kind) -> Light | None:
-        if not p.free[side][i] or bool(p.main[i]) != (kind is MAIN):
-            return None
-        e, n, h = road.place(i, side, VERGE_OFFSET_M)
+    def at(on: signals._Road, i: int, side: str, kind: Kind) -> Light | None:
+        e, n, h = on.place(i, side, VERGE_OFFSET_M)
         if any(tree.query((e, n))[0] < gap for tree, gap in keep):
             return None
-        inward = road.left(i) * (-1.0 if side == "L" else 1.0)
+        r = (kind.column_d + COLLIDER_OVER_M) / 2 + ROAD_CLEAR_M
+        if on_road is not None and np.any(on_road(np.array([[e + a * r, n + b * r] for a in (-1, 0, 1)
+                                                            for b in (-1, 0, 1)]))):
+            return None
+        inward = on.left(i) * (-1.0 if side == "L" else 1.0)
         reach_m = kind.arm_m + kind.lantern[0]
         if under is not None and any(under(e + inward[0] * d, n + inward[1] * d) for d in (0.0, reach_m / 2, reach_m)):
             return None
         return Light(kind, side, i, e, n, h, inward)
 
-    for station, kind in due(s, p):
-        i0 = road.index(station)
+    def nearest(on: signals._Road, station: float, side: str, kind: Kind, free) -> Light | None:
+        """The light nearest `station` on `side` where `free(i)`, up to MAX_SHIFT_M along."""
+        i0, step = on.index(station), float(on.s[1] - on.s[0]) if len(on.s) > 1 else 1.0
+        reach = int(MAX_SHIFT_M / step)
+        for k in sorted(range(-reach, reach + 1), key=lambda k: (abs(k), k)):
+            if 0 <= i0 + k < len(on.s) and free(i0 + k):
+                got = at(on, i0 + k, side, kind)
+                if got is not None:
+                    got.shift_m = k * step
+                    return got
+        return None
+
+    for station, kind, only in due(s, p, rings):
         got = None
-        for side in (turn, "R" if turn == "L" else "L"):
-            for k in shifts:
-                if 0 <= i0 + k < len(s):
-                    got = at(i0 + k, side, kind)
-                    if got is not None:
-                        got.shift_m = k * step
-                        break
+        for side in (only,) if only else (turn, "R" if turn == "L" else "L"):
+            got = nearest(road, station, side, kind,
+                          lambda i, side=side: p.free[side][i] and bool(p.main[i]) == (kind is MAIN))
             if got is not None:
                 break
         if got is None:
             missed += 1
         else:
             out.append(got)
-        if kind.alternate:
+        if kind.alternate and only is None:
             turn = "R" if turn == "L" else "L"
+    for ring in rings:
+        rs = ring.road.s
+        for d in _evenly(float(rs[-1] - rs[0])):
+            others = np.array([(q.e, q.n) for q in out], float).reshape(-1, 2)
+
+            def free(i: int) -> bool:
+                here = ring.road.place(i, ring.side, VERGE_OFFSET_M)[:2]
+                return ring.free[i] and (not len(others) or np.hypot(*(others - here).T).min() >= RING_LIGHTS_M)
+
+            got = nearest(ring.road, float(rs[0] + d), ring.side, ring.kind, free)
+            if got is None:
+                missed += 1
+                continue
+            got.ring, got.ring_m = ring.id, float(rs[got.i] - rs[0])
+            out.append(got)
     return out, missed
 
 
@@ -318,7 +431,8 @@ def build(lights: Sequence[Light], missed: int, frame: LocalFrame) -> Built:
     meshes = b.meshes(frame, MESH_PREFIX) if lights else []
     stats = {"lights": len(lights), "no_clear_place": missed,
              **{key: sum(p.kind.key == key for p in lights) for key in KINDS},
-             "moved": sum(p.shift_m != 0 for p in lights), "vertices": int(sum(len(m.positions) for m in meshes))}
+             "moved": sum(p.shift_m != 0 for p in lights), "on_rings": sum(p.ring is not None for p in lights),
+             "vertices": int(sum(len(m.positions) for m in meshes))}
     return Built(meshes, list(lights), stats)
 
 

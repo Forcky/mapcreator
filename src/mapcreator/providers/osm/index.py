@@ -15,7 +15,9 @@ The nodes of the drivable roads that carry a tag a build places something by
 (`ROAD_NODE_HIGHWAY`, `crossing=*`, `traffic_sign=*`) are kept in a table of their
 own with `ROAD_NODE_TAGS` of their tags; a road way's node ids say where each is. From layout 6 they include the
 gates, cattle grids and fords mapped on a node (`ROAD_NODE_BARRIERS`, `ROAD_NODE_FORD`), and those of the tracks and
-public service roads a route may use as well as the roads'.
+public service roads a route may use as well as the roads'. From layout 7 the bus stops (`highway=bus_stop` nodes,
+mapped beside the road rather than on it, so with an R*Tree of their own) and the turn bans (`type=restriction`
+relations through one node: `turn_ban`) are kept too.
 A query then takes milliseconds and returns the same JSON shape as Overpass, so
 `graph.build` works unchanged.
 
@@ -62,7 +64,8 @@ import shapely
 from pyproj import Transformer
 
 from mapcreator.providers.base import LONLAT_CRS
-from mapcreator.providers.osm.overpass import DRIVABLE, PATHS, RAILWAYS, SERVICE, route_way
+from mapcreator.providers.osm.overpass import (DRIVABLE, PATHS, RACEWAY, RAILWAYS, SERVICE, TURN_BANS,
+                                               VENUE_BARRIERS, VENUE_NATURAL, route_way)
 
 # Bump when the table layout changes; queries refuse an index built for another layout. An older layout still
 # answers what it holds, so a worker keeps building tracks until its index is rebuilt: layout 1 has no power lines,
@@ -76,12 +79,20 @@ from mapcreator.providers.osm.overpass import DRIVABLE, PATHS, RAILWAYS, SERVICE
 # tagged road nodes, and keeps the tagged nodes of the tracks and public service roads a route may use
 # (`overpass.route_way`) as well as the roads'. A layout 5 index still answers everything: a build on it draws no
 # gates or cattle grids and dips only the fords mapped as a way.
-SCHEMA_VERSION = "6"
-READABLE_SCHEMAS = ("1", "2", "3", "4", "5", "6")
+# Layout 7 keeps the bus stops (`bus_stops`) and the turn bans (`turn_bans`). A layout 6 index still answers everything
+# else: a build on it draws no bus stops and no turn-ban signs.
+SCHEMA_VERSION = "7"
+READABLE_SCHEMAS = ("1", "2", "3", "4", "5", "6", "7")
 POWER_LINES = frozenset({"line", "minor_line"})
 RAILWAY_CLASSES = frozenset(RAILWAYS.split("|"))
 PATH_CLASSES = frozenset(PATHS.split("|"))
 SERVICE_CLASSES = frozenset(SERVICE.split("|"))
+# Raceways (`highway=raceway`, all their tags) and what stands beside them (barriers, sand and gravel; a way with a
+# point within VENUE_REACH_DEG of a raceway's box, about 300 m) are tables of their own, which an index built before
+# they were kept doesn't have (`has_raceways`): a build on it can't use a raceway, and finds everything else.
+VENUE_CLASSES = {"barrier": frozenset(VENUE_BARRIERS.split("|")), "natural": frozenset(VENUE_NATURAL.split("|"))}
+VENUE_REACH_DEG = 0.003
+VENUE_TAGS = ("barrier", "natural", "surface", "material", "height", "name", "access", "fence_type", "area")
 # What a service road or track kept of its tags in layout 4: what it is, who may use it and how wide and what surface
 # it is (for its mouth's width), its name, and whether it's level with the road it meets. A driveway's mouth is still
 # found from these alone (`DRIVEWAY_TAGS`), so it's the same from either layout.
@@ -100,7 +111,7 @@ LINE_TAGS = ("highway", "railway", "name", "ref", "bridge", "bridge:structure", 
              "covered", "indoor", "location", "embankment", "cutting", "width", "surface", "service", "usage",
              "gauge", "electrified", "footway", "area", "maxheight")
 # The kinds whose ways keep their node ids.
-_WITH_NODES = ("road", "railway", "path", "service")
+_WITH_NODES = ("road", "railway", "path", "service", "raceway")
 # A power line's vertices that are mapped supports, stored per vertex in its tags as one letter each:
 # T for power=tower (or portal), P for power=pole, - for anything else.
 SUPPORTS_TAG = "mapcreator:supports"
@@ -120,6 +131,13 @@ ROAD_NODE_FORD = "ford"
 ROAD_NODE_TAGS = ("highway", "crossing", "crossing_ref", "traffic_signals", "traffic_sign", "button_operated",
                   "direction", "stop", "give_way", "barrier", "ford", "access", "width", "maxwidth")
 ROAD_NODE_PREFIXES = ("crossing:", "traffic_signals:", "traffic_sign:")
+# The bus stops the index keeps (layout 7), and what it keeps of their tags: which stop it is and what stands at it.
+BUS_STOP = "bus_stop"
+BUS_STOP_TAGS = ("highway", "name", "ref", "local_ref", "shelter", "bench", "bin", "covered", "pole", "layer",
+                 "tactile_paving")
+# The turn bans it keeps (layout 7): `overpass.TURN_BANS` through one node, and what decides whether a sign says so.
+TURN_BAN_KINDS = frozenset(TURN_BANS.split("|"))
+TURN_BAN_TAGS = ("restriction", "except", "implicit", "day_on", "day_off", "hour_on", "hour_off")
 # pyosmium's node location store. flex_mem keeps every node location in memory, a few GB for a
 # national extract; `sparse_file_array,<file>` keeps them in a file instead, for small machines.
 DEFAULT_LOCATIONS = "flex_mem"
@@ -131,7 +149,7 @@ _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE ways (
     id INTEGER PRIMARY KEY,   -- OSM way id
-    kind TEXT NOT NULL,       -- 'road', 'railway', 'path', 'service', 'building' or 'power'
+    kind TEXT NOT NULL,       -- 'road', 'railway', 'path', 'service', 'building', 'power', 'raceway' or 'venue'
     tags_json TEXT NOT NULL,
     coords BLOB NOT NULL,     -- little-endian float64, (n, 2) lon/lat in way order
     node_ids BLOB             -- little-endian int64, (n,) OSM node ids; roads, railways, paths and service ways only
@@ -143,6 +161,8 @@ CREATE VIRTUAL TABLE power_rtree USING rtree(id, minx, maxx, miny, maxy);
 CREATE VIRTUAL TABLE railway_rtree USING rtree(id, minx, maxx, miny, maxy);
 CREATE VIRTUAL TABLE path_rtree USING rtree(id, minx, maxx, miny, maxy);
 CREATE VIRTUAL TABLE service_rtree USING rtree(id, minx, maxx, miny, maxy);
+CREATE VIRTUAL TABLE raceway_rtree USING rtree(id, minx, maxx, miny, maxy);
+CREATE VIRTUAL TABLE venue_rtree USING rtree(id, minx, maxx, miny, maxy);
 -- The tagged nodes on the roads (`is_road_node`), found through the road ways' node ids, so with no R*Tree of their own.
 CREATE TABLE road_nodes (
     id INTEGER PRIMARY KEY,   -- OSM node id
@@ -150,11 +170,28 @@ CREATE TABLE road_nodes (
     lat REAL NOT NULL,
     tags_json TEXT NOT NULL   -- `road_node_tags` of its tags
 );
+-- The bus stops: nodes beside the roads, so found by where they are.
+CREATE TABLE bus_stops (
+    id INTEGER PRIMARY KEY,   -- OSM node id
+    lon REAL NOT NULL,
+    lat REAL NOT NULL,
+    tags_json TEXT NOT NULL   -- `BUS_STOP_TAGS` of its tags
+);
+CREATE VIRTUAL TABLE bus_stop_rtree USING rtree(id, minx, maxx, miny, maxy);
+-- The turn bans, found through the road node they're at.
+CREATE TABLE turn_bans (
+    id INTEGER PRIMARY KEY,   -- OSM relation id
+    via INTEGER NOT NULL,     -- OSM node id
+    from_way INTEGER NOT NULL,
+    to_way INTEGER NOT NULL,
+    tags_json TEXT NOT NULL   -- `TURN_BAN_TAGS` of its tags
+);
+CREATE INDEX turn_bans_via ON turn_bans (via);
 """
 _RTREE = {"road": "road_rtree", "building": "building_rtree", "power": "power_rtree", "railway": "railway_rtree",
-          "path": "path_rtree", "service": "service_rtree"}
+          "path": "path_rtree", "service": "service_rtree", "raceway": "raceway_rtree", "venue": "venue_rtree"}
 _COUNT = {"road": "roads", "building": "buildings", "power": "power_lines", "railway": "railways", "path": "paths",
-          "service": "service_ways"}
+          "service": "service_ways", "raceway": "raceways", "venue": "venue_ways"}
 
 
 class IndexUnavailable(RuntimeError):
@@ -166,7 +203,7 @@ class _Way:
     """A way of a kind the index keeps, as either reader hands it over, with nodes of unknown location dropped."""
 
     id: int
-    kind: str  # "road", "railway", "path", "service", "building" or "power"
+    kind: str  # "road", "railway", "path", "service", "building", "power", "raceway" or "venue"
     tags: dict[str, str]
     coords: np.ndarray  # (n, 2) float64 lon/lat in way order
     refs: list[int] | None  # OSM node ids in line with `coords`, for `_WITH_NODES` kinds; None for the rest
@@ -191,11 +228,36 @@ def road_node_tags(tags) -> dict[str, str]:
     return {k: v for k, v in tags.items() if k in ROAD_NODE_TAGS or k.startswith(ROAD_NODE_PREFIXES)}
 
 
+def turn_ban(tags, members) -> tuple[int, int, int] | None:
+    """(via node, from way, to way) of a `type=restriction` relation the index keeps, else None. `members` are its
+    (type, id, role), type "node", "way" or "relation". Kept: a ban on turning left, right or round (`TURN_BAN_KINDS`)
+    from one way into one way through one node. One through a way (a U-turn across a divided road's median) isn't."""
+    if tags.get("type") != "restriction" or tags.get("restriction") not in TURN_BAN_KINDS:
+        return None
+    by_role: dict[str, list[tuple[str, int]]] = {}
+    for kind, ref, role in members:
+        by_role.setdefault(role, []).append((kind, int(ref)))
+    via, start, end = (by_role.get(role, []) for role in ("via", "from", "to"))
+    if [k for k, _ in via] != ["node"] or [k for k, _ in start] != ["way"] or [k for k, _ in end] != ["way"]:
+        return None
+    return via[0][1], start[0][1], end[0][1]
+
+
+def _only(tags, keys: tuple[str, ...]) -> dict[str, str]:
+    return {k: tags[k] for k in keys if k in tags}
+
+
+def _compact(tags: dict[str, str]) -> str:
+    return json.dumps(tags, ensure_ascii=False, separators=(",", ":"))
+
+
 def _kind(highway: str | None, building: str | None, closed: bool, power: str | None = None,
-          railway: str | None = None) -> str | None:
+          railway: str | None = None, barrier: str | None = None, natural: str | None = None,
+          part: str | None = None) -> str | None:
     """Which kind of way this is, from the tags that decide it, or None to skip it unread.
 
-    A way tagged as two kinds is the first of road, building, power line, path, railway and service way. So the kinds
+    A way tagged as two kinds is the first of road, building, power line, path, railway, service way, raceway and what
+    stands beside one ("venue"). So the kinds
     added later (paths and railways, layout 3; service roads and tracks, layout 4) take no way from the earlier ones:
     a former station drawn as a closed way with `building` and `railway=disused` stays a building. A rail trail (a
     cycleway that also carries `railway=abandoned`) is a path, and keeps both tags."""
@@ -211,7 +273,24 @@ def _kind(highway: str | None, building: str | None, closed: bool, power: str | 
         return "railway"
     if highway in SERVICE_CLASSES:
         return "service"
+    if highway == RACEWAY:
+        return "raceway"
+    if highway is None and (barrier in VENUE_CLASSES["barrier"] or natural in VENUE_CLASSES["natural"]
+                            or (part not in (None, "no") and closed)):
+        return "venue"
     return None
+
+
+def _kind_of(tags, closed: bool) -> str | None:
+    """`_kind` from a way's tags."""
+    return _kind(tags.get("highway"), tags.get("building"), closed, tags.get("power"), tags.get("railway"),
+                 tags.get("barrier"), tags.get("natural"), tags.get("building:part"))
+
+
+def _counted(tags) -> bool:
+    """Whether a way that isn't kept counts among the "other ways skipped": one tagged as a kind of thing the index
+    keeps some of. Every fence and wood in the country passes by on the way to the few beside a raceway."""
+    return any(k in tags for k in ("highway", "railway", "building", "power"))
 
 
 # ----- building -----
@@ -226,7 +305,7 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
     (pyosmium when installed, else XML). `locations` picks pyosmium's node location store.
     `progress`, if given, is called with running counts every few hundred thousand ways.
     Returns the counts: roads, buildings, power lines, railways, paths and service ways stored, other tagged ways
-    skipped, and the tagged nodes kept on the roads (`road_nodes`).
+    skipped, the tagged nodes kept on the roads (`road_nodes`), the bus stops and the turn bans.
     """
     src, dst = Path(source), Path(out)
     if not src.is_file():
@@ -236,9 +315,11 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
     tmp = dst.with_name(dst.name + ".partial")
     tmp.unlink(missing_ok=True)
     counts = {"roads": 0, "buildings": 0, "power_lines": 0, "railways": 0, "paths": 0, "service_ways": 0,
-              "skipped": 0}
+              "raceways": 0, "venue_ways": 0, "skipped": 0}
     stored = [name for name in counts if name != "skipped"]
     tagged = header.pop("road_nodes")  # node id -> (lon, lat, tags), every node `is_road_node` keeps on a road
+    stops = header.pop("bus_stops")  # node id -> (lon, lat, tags)
+    bans = header.pop("turn_bans")  # relation id -> (via, from, to, tags); an XML file's fill as its ways are read
     on_roads: set[int] = set()
     next_report = _REPORT_EVERY
     try:
@@ -247,13 +328,24 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
             # 256 MB page cache holds a national extract's R*Tree nodes while they're being filled.
             con.executescript("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; PRAGMA cache_size = -262144;"
                               + _SCHEMA)
-            batch: dict[str, list] = {kind: [] for kind in _RTREE}
+            # Ways that may stand beside a raceway wait on disk until every raceway is known.
+            con.execute("CREATE TEMP TABLE beside (id INTEGER PRIMARY KEY, tags_json TEXT, coords BLOB, "
+                        "minx REAL, maxx REAL, miny REAL, maxy REAL)")
+            con.execute("CREATE TEMP TABLE named (id INTEGER PRIMARY KEY, name TEXT)")  # buildings, likewise
+            batch: dict[str, list] = {kind: [] for kind in _RTREE if kind != "venue"}
             for way in ways:
                 row = _row(way) if way is not None else None
                 if row is None:
                     counts["skipped"] += 1
                     continue
                 kind = row[1]
+                if kind == "venue":
+                    (x0, y0), (x1, y1) = row[5].min(axis=0).tolist(), row[5].max(axis=0).tolist()
+                    con.execute("INSERT OR REPLACE INTO beside VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                (row[0], row[2], row[3], x0, x1, y0, y1))
+                    continue
+                if kind == "building" and "name" in way.tags:
+                    con.execute("INSERT OR REPLACE INTO named VALUES (?, ?)", (way.id, way.tags["name"]))
                 if kind == "road":
                     on_roads.update(tagged.keys() & way.refs)
                 elif kind == "service" and route_way(way.tags):  # a track's gates and fords (layout 6)
@@ -268,11 +360,20 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
                     next_report += _REPORT_EVERY
             for kind, rows in batch.items():
                 _insert(con, kind, rows)
+            counts["venue_ways"] = _keep_beside_raceways(con)
             counts["road_nodes"] = len(on_roads)
             con.executemany("INSERT INTO road_nodes (id, lon, lat, tags_json) VALUES (?, ?, ?, ?)",
                             ((i, tagged[i][0], tagged[i][1],
-                              json.dumps(road_node_tags(tagged[i][2]), ensure_ascii=False, separators=(",", ":")))
+                              _compact(road_node_tags(tagged[i][2])))
                              for i in sorted(on_roads)))
+            counts["bus_stops"], counts["turn_bans"] = len(stops), len(bans)
+            con.executemany("INSERT INTO bus_stops (id, lon, lat, tags_json) VALUES (?, ?, ?, ?)",
+                            ((i, lon, lat, _compact(_only(tags, BUS_STOP_TAGS)))
+                             for i, (lon, lat, tags) in sorted(stops.items())))
+            con.executemany("INSERT INTO bus_stop_rtree (id, minx, maxx, miny, maxy) VALUES (?, ?, ?, ?, ?)",
+                            ((i, lon, lon, lat, lat) for i, (lon, lat, _) in sorted(stops.items())))
+            con.executemany("INSERT INTO turn_bans (id, via, from_way, to_way, tags_json) VALUES (?, ?, ?, ?, ?)",
+                            ((i, *ban[:3], _compact(_only(ban[3], TURN_BAN_TAGS))) for i, ban in sorted(bans.items())))
             meta = {
                 "schema": SCHEMA_VERSION,
                 "source": src.name,  # the file name only: build machines' paths stay out of the index
@@ -284,10 +385,12 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
                 "path_classes": PATHS,
                 "service_classes": SERVICE,
                 "service_tags": "|".join(SERVICE_TAGS),
+                "venue_classes": "|".join(f"{k}={v}" for k, vs in VENUE_CLASSES.items() for v in sorted(vs)),
                 "road_node_highway": "|".join(sorted(ROAD_NODE_HIGHWAY)),
                 "road_node_keys": "|".join(ROAD_NODE_KEYS),
                 "road_node_barriers": "|".join(sorted(ROAD_NODE_BARRIERS)),
                 "road_node_ford": ROAD_NODE_FORD,
+                "turn_ban_kinds": TURN_BANS,
                 **{k: str(v) for k, v in counts.items()},
             }
             con.executemany("INSERT INTO meta (key, value) VALUES (?, ?)", meta.items())
@@ -299,13 +402,30 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
     return counts
 
 
+def _keep_beside_raceways(con: sqlite3.Connection) -> int:
+    """Keep the waiting ways (`beside`) whose box is within VENUE_REACH_DEG of a raceway's; how many there were. The
+    buildings that near keep their names ("Control Tower", "Flag Point 3"), which no other building does."""
+    by = ("b.maxx >= r.minx - :m AND b.minx <= r.maxx + :m AND b.maxy >= r.miny - :m AND b.miny <= r.maxy + :m")
+    near = f"SELECT DISTINCT b.id FROM raceway_rtree r JOIN beside b ON {by}"
+    named = con.execute("SELECT DISTINCT w.id, w.tags_json, n.name FROM raceway_rtree r "
+                        f"JOIN building_rtree b ON {by} JOIN named n ON n.id = b.id JOIN ways w ON w.id = b.id",
+                        {"m": VENUE_REACH_DEG}).fetchall()
+    con.executemany("UPDATE ways SET tags_json = ? WHERE id = ?",
+                    [(json.dumps(json.loads(t) | {"name": name}, ensure_ascii=False), i) for i, t, name in named])
+    con.execute(f"DELETE FROM beside WHERE id NOT IN ({near})", {"m": VENUE_REACH_DEG})
+    con.execute("INSERT OR REPLACE INTO ways (id, kind, tags_json, coords, node_ids) "
+                "SELECT id, 'venue', tags_json, coords, NULL FROM beside")
+    con.execute("INSERT OR REPLACE INTO venue_rtree SELECT id, minx, maxx, miny, maxy FROM beside")
+    return con.execute("SELECT COUNT(*) FROM beside").fetchone()[0]
+
+
 def _row(way: _Way) -> tuple | None:
     """The `ways` row for a way of a kept kind, plus its coordinates, or None if too little is known."""
     if way.kind in _WITH_NODES:
         if len(way.coords) < 2:
             return None  # at the edge of an extract, a way can lose all but one node
         tags, node_ids = _kept_tags(way.kind, way.tags), np.asarray(way.refs, dtype="<i8").tobytes()
-    elif way.kind == "power":
+    elif way.kind in ("power", "venue"):
         if len(way.coords) < 2:
             return None
         tags, node_ids = _kept_tags(way.kind, way.tags), None
@@ -328,6 +448,8 @@ def _kept_tags(kind: str, tags: dict[str, str]) -> dict[str, str]:
         return {k: v for k, v in tags.items() if k in SERVICE_TAGS}
     if kind == "building":
         return _building_tags(tags)
+    if kind == "venue":
+        return {k: v for k, v in tags.items() if k in VENUE_TAGS} | _building_tags(tags)
     if kind == "power":
         return _power_tags(tags)
     return tags
@@ -378,8 +500,8 @@ def _open_reader(src: Path, reader: str, locations: str) -> tuple[Iterator[_Way 
         if not src.name.lower().endswith(XML_SUFFIXES):
             raise RuntimeError(f"{src.name}: reading anything but .osm XML needs pyosmium "
                                "(pip install -e .[osm])")
-        tagged: dict[int, tuple[float, float, dict[str, str]]] = {}
-        return _read_xml(src, tagged), {"reader": "xml", "road_nodes": tagged}
+        found = {"road_nodes": {}, "bus_stops": {}, "turn_bans": {}}
+        return _read_xml(src, **found), {"reader": "xml", **found}
     return _read_osmium(src, locations)
 
 
@@ -406,15 +528,32 @@ def _read_osmium(src: Path, locations: str) -> tuple[Iterator[_Way | None], dict
     fp = (osmium.FileProcessor(str(src))
           .with_locations(locations)
           .with_filter(osmium.filter.EntityFilter(osmium.osm.WAY))
-          .with_filter(osmium.filter.KeyFilter("highway", "railway", "building", "power")))
+          .with_filter(osmium.filter.KeyFilter("highway", "railway", "building", "power", "barrier", "natural",
+                                               "building:part")))
     # The nodes a road may carry a signal, crossing or sign on (`is_road_node`): a pass over the nodes with those keys,
     # before the ways, which keep those on a drivable road. Their locations are on libosmium's 1e-7 degree grid.
-    tagged = {n.id: (n.location.lon, n.location.lat, {t.k: t.v for t in n.tags})
-              for n in osmium.FileProcessor(str(src), osmium.osm.NODE)
-              .with_filter(osmium.filter.KeyFilter("highway", "barrier", ROAD_NODE_FORD, *ROAD_NODE_KEYS))
-              if n.location.valid() and is_road_node(n.tags)}
+    # The bus stops come from the same pass.
+    tagged, stops = {}, {}
+    for n in (osmium.FileProcessor(str(src), osmium.osm.NODE)
+              .with_filter(osmium.filter.KeyFilter("highway", "barrier", ROAD_NODE_FORD, *ROAD_NODE_KEYS))):
+        road_node, stop = is_road_node(n.tags), n.tags.get("highway") == BUS_STOP
+        if (road_node or stop) and n.location.valid():
+            node = (n.location.lon, n.location.lat, {t.k: t.v for t in n.tags})
+            if road_node:
+                tagged[n.id] = node
+            if stop:
+                stops[n.id] = node
+    # The turn bans: a pass over the relations tagged `restriction` alone.
+    bans = {}
+    letters = {"n": "node", "w": "way", "r": "relation"}
+    for r in (osmium.FileProcessor(str(src), osmium.osm.RELATION)
+              .with_filter(osmium.filter.KeyFilter("restriction"))):
+        tags = {t.k: t.v for t in r.tags}
+        ban = turn_ban(tags, [(letters.get(m.type, m.type), m.ref, m.role) for m in r.members])
+        if ban is not None:
+            bans[r.id] = (*ban, tags)
     header = {"reader": f"pyosmium {osmium.version.pyosmium_release}", "osm_timestamp": timestamp,
-              "road_nodes": tagged}
+              "road_nodes": tagged, "bus_stops": stops, "turn_bans": bans}
     # Which nodes are towers and poles, for the power lines' supports: a pass over tagged nodes only (about 650,000
     # for Australia), before the ways.
     supports = {n.id: _SUPPORT_CODE[n.tags.get("power")]
@@ -432,9 +571,10 @@ def _read_osmium(src: Path, locations: str) -> tuple[Iterator[_Way | None], dict
         for w in fp:
             tags = w.tags
             building = tags.get("building")
-            kind = _kind(tags.get("highway"), building, w.is_closed(), tags.get("power"), tags.get("railway"))
+            kind = _kind_of(tags, w.is_closed())
             if kind is None:
-                yield None
+                if _counted(tags):
+                    yield None
                 continue
             try:
                 coords = _wkb_coords(wkb.create_linestring(w, every_node))
@@ -484,11 +624,13 @@ def _fixed(value: str) -> float:
     return round(float(value) * 10_000_000) / 10_000_000
 
 
-def _read_xml(src: Path, tagged: dict | None = None) -> Iterator[_Way | None]:
+def _read_xml(src: Path, road_nodes: dict, bus_stops: dict, turn_bans: dict) -> Iterator[_Way | None]:
     """Ways from an OSM XML file, in one pass (nodes come before ways in a well-formed file).
 
-    Yields None for a highway, railway, building or power way that isn't kept, like the pyosmium reader. `tagged`, if
-    given, is filled with the nodes `is_road_node` keeps (id -> lon, lat, tags) as they're read, before the ways.
+    Yields None for a highway, railway, building or power way that isn't kept, like the pyosmium reader. As
+    they're read, `road_nodes` is filled with the nodes `is_road_node` keeps and `bus_stops` with the bus stops (id ->
+    lon, lat, tags), before the ways, and `turn_bans` with the relations `turn_ban` keeps (id -> via, from, to, tags),
+    after them.
     """
     nodes: dict[int, tuple[float, float]] = {}
     supports: dict[int, str] = {}
@@ -505,17 +647,26 @@ def _read_xml(src: Path, tagged: dict | None = None) -> Iterator[_Way | None]:
                 node_tags = {t.get("k"): t.get("v") for t in el.iter("tag")}
                 if node_tags.get("power") in _SUPPORT_CODE:
                     supports[int(el.get("id"))] = _SUPPORT_CODE[node_tags["power"]]
-                if tagged is not None and lon is not None and lat is not None and is_road_node(node_tags):
-                    tagged[int(el.get("id"))] = (*nodes[int(el.get("id"))], node_tags)
+                if lon is not None and lat is not None:
+                    if is_road_node(node_tags):
+                        road_nodes[int(el.get("id"))] = (*nodes[int(el.get("id"))], node_tags)
+                    if node_tags.get("highway") == BUS_STOP:
+                        bus_stops[int(el.get("id"))] = (*nodes[int(el.get("id"))], node_tags)
+            elif el.tag == "relation":
+                tags = {t.get("k"): t.get("v") for t in el.iter("tag")}
+                ban = turn_ban(tags, [(m.get("type"), int(m.get("ref")), m.get("role") or "")
+                                      for m in el.iter("member")])
+                if ban is not None:
+                    turn_bans[int(el.get("id"))] = (*ban, tags)
             elif el.tag == "way":
                 tags = {t.get("k"): t.get("v") for t in el.iter("tag")}
-                if "highway" in tags or "railway" in tags or "building" in tags or "power" in tags:
+                if _counted(tags) or any(k in tags for k in ("barrier", "natural", "building:part")):
                     all_refs = [int(nd.get("ref")) for nd in el.iter("nd")]
                     closed = len(all_refs) > 1 and all_refs[0] == all_refs[-1]
-                    kind = _kind(tags.get("highway"), tags.get("building"), closed, tags.get("power"),
-                                 tags.get("railway"))
+                    kind = _kind_of(tags, closed)
                     if kind is None:
-                        yield None
+                        if _counted(tags):
+                            yield None
                     else:
                         refs = [r for r in all_refs if r in nodes]
                         coords = np.array([nodes[r] for r in refs], dtype="<f8").reshape(-1, 2)
@@ -631,7 +782,41 @@ def tracks(index_path: str | os.PathLike, bbox: tuple[float, float, float, float
             raise IndexUnavailable(f"{Path(index_path).name} was built before driveways, service roads and tracks "
                                    "were indexed; rebuild it")
         rows = [r for r in _candidates(con, "service", area) if route_way(json.loads(r[1]))]
+        if has_raceways(con):
+            rows = sorted(rows + _candidates(con, "raceway", area), key=lambda r: r[0])
     return _overpass_json(rows, area), schema not in ("1", "2", "3", "4")
+
+
+def has_raceways(con: sqlite3.Connection) -> bool:
+    """Whether an open index holds the raceways and what stands beside them: built since they were kept."""
+    return con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'raceway_rtree'"
+                       ).fetchone() is not None
+
+
+def venue(index_path: str | os.PathLike, bbox: tuple[float, float, float, float]) -> list[dict]:
+    """What stands beside a raceway in `bbox`: the barriers, sand and gravel kept near it, and the buildings, each
+    `{"id", "tags", "lonlat"}` in way id order. An index built before raceways were kept raises `IndexUnavailable`."""
+    area = _check_bbox(bbox)
+    with closing(_connect(index_path)) as con:
+        if not has_raceways(con):
+            raise IndexUnavailable(f"{Path(index_path).name} was built before raceways were indexed; rebuild it")
+        rows = sorted(_candidates(con, "venue", area) + _candidates(con, "building", area), key=lambda r: r[0])
+    return [{"id": r[0], "tags": json.loads(r[1]), "lonlat": np.frombuffer(r[2], dtype="<f8").reshape(-1, 2).tolist()}
+            for r in rows]
+
+
+def as_venue(data: dict) -> list[dict]:
+    """An Overpass answer (`overpass.venue_query_for_bbox`) as `venue` gives what the index keeps."""
+    elements = data.get("elements", [])
+    located = {e["id"]: [e["lon"], e["lat"]] for e in elements if e.get("type") == "node" and "lon" in e}
+    out = []
+    for e in sorted((e for e in elements if e.get("type") == "way"), key=lambda e: e["id"]):
+        tags, refs = e.get("tags") or {}, [r for r in e.get("nodes") or [] if r in located]
+        kind = _kind_of(tags, len(refs) > 1 and refs[0] == refs[-1])
+        if kind in ("venue", "building") and len(refs) >= 2:
+            kept = _kept_tags(kind, tags) | ({"name": tags["name"]} if "name" in tags else {})
+            out.append({"id": e["id"], "tags": kept, "lonlat": [located[r] for r in refs]})
+    return out
 
 
 def has_road_nodes(con: sqlite3.Connection) -> bool:
@@ -675,6 +860,65 @@ def road_nodes(index_path: str | os.PathLike, bbox: tuple[float, float, float, f
                          for i, lon, lat, t in sorted(found)]}
 
 
+def street_details(index_path: str | os.PathLike, bbox: tuple[float, float, float, float]) -> dict:
+    """The bus stops in `bbox` and the turn bans at the nodes of the drivable roads crossing it, as Overpass JSON:
+    `{"elements": [nodes..., relations...]}`, each kind in id order, with `BUS_STOP_TAGS` and `TURN_BAN_TAGS` of
+    their tags.
+
+    An index built before they were kept (layouts 1 to 6) raises `IndexUnavailable`, and the caller goes on without
+    them until the index is rebuilt.
+    """
+    area = west, south, east, north = _check_bbox(bbox)
+    with closing(_connect(index_path)) as con:
+        if _schema(con) in ("1", "2", "3", "4", "5", "6"):
+            raise IndexUnavailable(f"{Path(index_path).name} was built before bus stops and turn bans were indexed; "
+                                   "rebuild it")
+        # The R*Tree keeps 32-bit boxes, a little larger than the point, so the stop's own position decides.
+        stops = con.execute(
+            "SELECT b.id, b.lon, b.lat, b.tags_json FROM bus_stop_rtree r JOIN bus_stops b ON b.id = r.id "
+            "WHERE r.minx <= ? AND r.maxx >= ? AND r.miny <= ? AND r.maxy >= ? "
+            "AND b.lon BETWEEN ? AND ? AND b.lat BETWEEN ? AND ? ORDER BY b.id",
+            (east, west, north, south, west, east, south, north)).fetchall()
+        roads = _overpass_json(_candidates(con, "road", area), area)
+        ids = sorted({n for e in roads["elements"] if e["type"] == "way" for n in e["nodes"]})
+        bans = []
+        for k in range(0, len(ids), _IN_BATCH):
+            part = ids[k:k + _IN_BATCH]
+            bans += con.execute(f"SELECT id, via, from_way, to_way, tags_json FROM turn_bans WHERE via IN "
+                                f"({','.join('?' * len(part))})", part).fetchall()
+    return {"version": 0.6, "generator": "mapcreator osm index",
+            "elements": [_stop_json(i, lon, lat, json.loads(t)) for i, lon, lat, t in stops]
+            + [_ban_json(i, via, a, b, json.loads(t)) for i, via, a, b, t in sorted(bans)]}
+
+
+def _stop_json(i: int, lon: float, lat: float, tags: dict) -> dict:
+    return {"type": "node", "id": i, "lat": lat, "lon": lon, "tags": tags}
+
+
+def _ban_json(i: int, via: int, from_way: int, to_way: int, tags: dict) -> dict:
+    members = [{"type": "way", "ref": from_way, "role": "from"}, {"type": "node", "ref": via, "role": "via"},
+               {"type": "way", "ref": to_way, "role": "to"}]
+    return {"type": "relation", "id": i, "members": members, "tags": tags}
+
+
+def as_indexed_details(data: dict) -> dict:
+    """An Overpass answer to `overpass.street_details_query_for_bbox` as `street_details` gives it: the bus stops and
+    the turn bans the index keeps, with the tags it keeps of them."""
+    stops, bans = [], []
+    for e in sorted(data.get("elements", []), key=lambda e: e["id"]):
+        tags = e.get("tags") or {}
+        if e.get("type") == "node" and "lon" in e and tags.get("highway") == BUS_STOP:
+            stops.append(_stop_json(e["id"], e["lon"], e["lat"], _only(tags, BUS_STOP_TAGS)))
+        elif e.get("type") == "relation":
+            ban = turn_ban(tags, [(m["type"], m["ref"], m.get("role") or "") for m in e.get("members") or []])
+            if ban is not None:
+                bans.append(_ban_json(e["id"], *ban, _only(tags, TURN_BAN_TAGS)))
+    out = {"version": data.get("version", 0.6), "generator": data.get("generator", ""), "elements": stops + bans}
+    if data.get("remark"):
+        out["remark"] = data["remark"]
+    return out
+
+
 def as_indexed_nodes(data: dict) -> dict:
     """An Overpass answer for the roads (or the service roads and tracks) narrowed to the tagged road nodes the index
     keeps (`road_nodes`): the nodes of its road ways, and of its tracks and public service roads a route may use, that
@@ -686,7 +930,7 @@ def as_indexed_nodes(data: dict) -> dict:
         if e.get("type") == "way":
             tags, refs = e.get("tags") or {}, e.get("nodes") or []
             closed = len(refs) > 1 and refs[0] == refs[-1]
-            kind = _kind(tags.get("highway"), tags.get("building"), closed, tags.get("power"), tags.get("railway"))
+            kind = _kind_of(tags, closed)
             if kind == "road":
                 on_roads.update(refs)
             elif kind == "service" and route_way(tags):
@@ -715,7 +959,7 @@ def as_indexed(data: dict, kinds: tuple[str, ...]) -> dict:
     for e in sorted((e for e in elements if e.get("type") == "way"), key=lambda e: e["id"]):
         tags, refs = e.get("tags") or {}, e.get("nodes") or []
         closed = len(refs) > 1 and refs[0] == refs[-1]
-        kind = _kind(tags.get("highway"), tags.get("building"), closed, tags.get("power"), tags.get("railway"))
+        kind = _kind_of(tags, closed)
         if kind not in kinds or kind not in _WITH_NODES:
             continue
         refs = [r for r in refs if r in located]
@@ -870,7 +1114,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"indexed {counts['roads']:,} roads, {counts['railways']:,} railways, {counts['paths']:,} paths, "
               f"{counts['service_ways']:,} service roads and tracks, "
               f"{counts['buildings']:,} buildings and {counts['power_lines']:,} power lines, "
-              f"and {counts['road_nodes']:,} tagged nodes on the roads "
+              f"and {counts['road_nodes']:,} tagged nodes on the roads, {counts['bus_stops']:,} bus stops and "
+              f"{counts['turn_bans']:,} turn bans "
               f"({counts['skipped']:,} other ways skipped) from {args.extract.name} "
               f"in {time.perf_counter() - t0:.1f} s: {args.out.name}, {size_mb:,.1f} MB")
         return 0
@@ -897,6 +1142,12 @@ def main(argv: list[str] | None = None) -> int:
     except IndexUnavailable:
         tagged = None  # an index from before the tagged road nodes were kept
     t_nodes = time.perf_counter() - t1
+    t1 = time.perf_counter()
+    try:
+        details = street_details(args.index, bbox)
+    except IndexUnavailable:
+        details = None  # an index from before bus stops and turn bans were kept
+    t_details = time.perf_counter() - t1
     epsg = args.epsg or _mga_epsg((args.west + args.east) / 2)
     projected = Transformer.from_crs(LONLAT_CRS, epsg, always_xy=True).transform_bounds(*bbox, densify_pts=21)
     t1 = time.perf_counter()
@@ -935,6 +1186,12 @@ def main(argv: list[str] | None = None) -> int:
         n_signs = sum(t.get("highway") in ("stop", "give_way") for t in found)
         print(f"tagged road nodes: {n_signals:,} traffic signals, {n_crossings:,} crossings, {n_signs:,} stop and "
               f"give-way signs, {len(found):,} in all ({t_nodes:.3f} s)")
+    if details is None:
+        print("bus stops and turn bans: not in this index (built before layout 7); rebuild it")
+    else:
+        n_stops = sum(e["type"] == "node" for e in details["elements"])
+        print(f"bus stops and turn bans: {n_stops:,} bus stops, {len(details['elements']) - n_stops:,} turn bans "
+              f"({t_details:.3f} s)")
     print(f"buildings: {len(footprints):,} in EPSG:{epsg} ({t_buildings:.3f} s)")
     return 0
 

@@ -12,7 +12,7 @@ from mapcreator import config
 from mapcreator.job import MAX_GUIDE_POINTS, Job, Waypoint
 from mapcreator.pipeline import route_stage
 from mapcreator.pipeline.workdir import WorkDir
-from mapcreator.providers.osm import overpass
+from mapcreator.providers.osm import graph, overpass
 from mapcreator.service import routing
 
 
@@ -139,3 +139,25 @@ def test_a_path_lost_without_its_points_isn_t_replaced_by_a_longer_way(monkeypat
         route_stage.find_guided_route({}, {}, True, None, xy, [np.array([[400.0, 0.0], [500.0, 0.0]])], 64.0)
     assert len(calls) == 3 and calls[-1] is None  # guided, guided without the point, then the points alone
     assert calls[1][0].tolist() == [[400.0, 0.0]]
+
+
+def _route(*xy) -> graph.Route:
+    xy = np.array(xy, dtype=float)
+    return graph.Route(xy=xy, seg_way=np.arange(len(xy) - 1), ways=[{"id": i} for i in range(len(xy))], retraced_m=0.0)
+
+
+def test_a_route_starts_at_a_corner_it_has_no_room_to_round():
+    # A metre up a side street, then a right angle onto the road meant; and the same at the finish.
+    trimmed = route_stage.trim_ends(_route((0, 1), (0, 0), (300, 0), (600, 50), (601, 48)))
+    assert trimmed.xy.tolist() == [[0, 0], [300, 0], [600, 50]] and trimmed.seg_way.tolist() == [1, 2]
+
+
+@pytest.mark.parametrize("xy", [
+    [(0, 14), (0, 0), (300, 0)],  # room for a 12 m bend
+    [(0, 1), (0.5, 0), (300, 0)][1:] + [(600, 0)],  # no corner
+    [(0, 1), (0, 0), (100, 0)],  # cut, it would be too short for a track
+    [(0, 40), (0, 0), (-39, 5), (-300, 5)],  # a corner further in is the route's own
+], ids=["room", "straight", "short", "further in"])
+def test_other_ends_are_left_alone(xy):
+    route = _route(*xy)
+    assert route_stage.trim_ends(route) is route

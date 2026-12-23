@@ -841,3 +841,14 @@ def test_nothing_is_dropped_when_every_collider_is_off_the_road():
                                         np.zeros(1), frame)
     kept, dropped = validate.drop_colliders_on_road([road, trunks], [road])
     assert not dropped and kept[1] is trunks
+
+
+def test_a_footpath_a_few_millimetres_wide_leaves_no_gap_behind_the_ramp():
+    # Dec 2026, in Melbourne: a 7 mm wide footpath was dropped as a sliver, so the ramp's back met nothing.
+    n = 5
+    lip = np.column_stack([np.zeros(n), np.arange(n, dtype=float), np.zeros(n)])
+    out = lip + [4.0, 0.0, 0.1]
+    cols = kerbs.columns(lip, out, np.ones(n), np.zeros(n), np.full(n, kerbs.RAMP_M - kerbs.CHANNEL_M + 0.007))
+    assert np.array_equal(cols.back, cols.paved)
+    wide = kerbs.columns(lip, out, np.ones(n), np.zeros(n), np.full(n, 1.5))
+    assert np.allclose(wide.paved[:, 0], kerbs.CHANNEL_M + 1.5)
