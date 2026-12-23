@@ -30,7 +30,7 @@ from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.spatial import cKDTree
 
 from mapcreator import cpus
-from mapcreator.core import ai_line, kerbs, kn5, racing_line, stage_boards
+from mapcreator.core import ai_line, kerbs, kn5, pit_boxes, racing_line, stage_boards
 from mapcreator.core.crossing_roads import ABUTMENT_MESH, CLEARANCE_M, DECK_DEPTH_M, DECK_MESH, PIER_MESH
 from mapcreator.core.package import ROAD_KEYS, SURFACE_KEYS, surface_keys
 from mapcreator.core.power import POWER_COLLIDER
@@ -683,16 +683,11 @@ def pit_checks(rep: Report, label: str, dummies: dict, road: RoadSurface, line: 
     """A circuit's pit boxes stand off the road, where the game can leave a stuck car (`core.pit_boxes`): a warning
     where they don't, since a road with no room beside it keeps them on the grid."""
     pits = np.array([d["matrix"][3, :3] for n, d in dummies.items() if n.startswith("AC_PIT_")])
-    pos = np.asarray(line.pos, float)
-    _, i = cKDTree(pos[:, [0, 2]]).query(pits[:, [0, 2]])
-    right = np.asarray(line.extra[:, 6], float)[i]  # to each edge of the road
-    left = np.asarray(line.extra[:, 5], float)[i]
-    ahead = pos[(i + 1) % len(pos)] - pos[i - 1]
-    ahead /= np.maximum(np.hypot(ahead[:, 0], ahead[:, 2]), 1e-9)[:, None]
-    away = pits - pos[i]
-    off = away[:, 2] * ahead[:, 0] - away[:, 0] * ahead[:, 2]  # + is right of the way along: x east, z south
-    clear = float(np.where(off > 0, off - right, -off - left).min())
+    i, left = pit_boxes.beside(line, pits[:, [0, 2]])
+    clear = float(np.where(left > 0, left - line.extra[i, 5], -left - line.extra[i, 6]).min())  # past the road's edge
     if clear >= PIT_OFF_ROAD_M:
+        rep.check(bool((np.sign(line.extra[i, 8]) == np.sign(left)).all()),
+                  f"{label}: the AI line is marked towards the pit boxes beside it, so the AI leaves them in practice")
         rep.passed.append(f"{label}: {len(pits)} pit boxes off the road ({clear:.1f} m clear at the least)")
     else:
         rep.warnings.append(f"{label}: pit boxes on the road, where the game leaves stuck cars in the way of the next "

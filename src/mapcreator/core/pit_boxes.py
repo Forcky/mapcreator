@@ -8,6 +8,11 @@ step, and with nothing standing on it.
 
 It reads the built meshes, so whatever is there (a footpath, a paved side street behind its closure, a paddock's
 verge) is judged as a car would find it.
+
+All of a layout's boxes are on one side of the road, and the AI line beside them is marked as bending towards that side
+(`mark`). In practice an AI car leaves its box only when it is: in 49 tries to leave, over two circuits both ways round,
+47 went by that mark, even on straight road where it's the sign of next to nothing. The rest turned to full lock and
+held the brake for good (in game, 23 Dec 2026).
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ import numpy as np
 import shapely
 from scipy.spatial import cKDTree
 
+from mapcreator.core.ai_line import AiLine
 from mapcreator.core.layout import SPAWN_HEIGHT_M, Dummy, RoadModel
 from mapcreator.core.scene import LocalFrame, Mesh
 
@@ -36,6 +42,8 @@ RISE_MAX_M = 0.2  # between points PATH_STEP_M apart on the way to the road: a k
 PATH_STEP_M = 0.25
 BEND_RADIUS_M = 60.0  # no box beside a bend tighter than this: cars run wide there
 BEND_NEAR_M = 25.0
+AGAINST_RADIUS_M = 300.0  # no box where the road really bends the other way more tightly than this (`mark`)
+MARK_M = (15.0, 30.0)  # the AI line is marked from this far behind each box to this far ahead
 SOLID_CLEAR_M = 3.2  # from the box's middle to a collider (validation asks 3 m)
 SEEN_CLEAR_M = 0.3  # from the car's sides to anything drawn that stands on the ground
 NOSE_CLEAR_M = 3.0  # and from its nose, to drive out
@@ -44,7 +52,7 @@ STANDS_M = (0.12, 2.2)  # what stands on the ground: reaching over the first hei
 
 def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], start_m: float, want: int) -> list[Dummy]:
     """Up to `want` boxes for a layout whose start line is `start_m` along, as AC_PIT_<k> dummies: those nearest the
-    line of the flattest ones (`ROLLS`), behind it before ahead of it, facing the layout's direction. `meshes`: every mesh of the built track."""
+    line of the flattest ones (`ROLLS`), behind it before ahead of it, all on the side with more of them, facing the layout's direction. `meshes`: every mesh of the built track."""
     from mapcreator.core.validate import _Cover, is_ground_mesh  # validate reads this package's meshes back
 
     def plan(en: np.ndarray) -> np.ndarray:
@@ -85,6 +93,11 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], start_m: float
     bend = np.abs(road.curvature[:-1]) > 1.0 / BEND_RADIUS_M
     k = int(BEND_NEAR_M / step)
     bend = np.convolve(np.concatenate([bend[-k:], bend, bend[:k]]), np.ones(2 * k + 1), mode="valid") > 0
+    against = {}  # by side: where the road bends the other way too tightly for the AI line to be marked towards it
+    for side in (1.0, -1.0):
+        wrong = -side * road.curvature[:-1] > 1.0 / AGAINST_RADIUS_M
+        against[side] = np.any([np.roll(wrong, -j) for j in range(-int(MARK_M[0] / step), int(MARK_M[1] / step) + 1)],
+                               axis=0)
     along, across = (a.ravel() for a in np.meshgrid(np.linspace(-HALF_LENGTH_M, HALF_LENGTH_M, 5),
                                                     np.linspace(-HALF_WIDTH_M, HALF_WIDTH_M, 4), indexing="ij"))
     level = np.column_stack([along, across, np.ones(len(along))])
@@ -133,11 +146,14 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], start_m: float
                 out.append(box)
         return out
 
-    boxes: list[tuple] = []
+    boxes: dict[float, list[tuple]] = {1.0: [], -1.0: []}  # the left first: where a car in trouble pulls over here
     for d in start_m + places:
-        if bend[int(round((d % road.length) / step)) % n]:
+        here = int(round((d % road.length) / step)) % n
+        if bend[here]:
             continue
-        for side in (1.0, -1.0):  # the left first: the side a car in trouble pulls over to here
+        for side in boxes:
+            if against[side][here]:
+                continue
             best = None
             for off in OFFSETS_M:
                 box = fits(float(d), side, off)
@@ -146,14 +162,37 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], start_m: float
                 if best is not None and best[0] == 0:
                     break
             if best is not None:
-                boxes.append(best)
-        if len(spread([b for b in boxes if b[0] == 0])) >= want:
+                boxes[side].append(best)
+        if any(len(spread([b for b in found if b[0] == 0])) >= want for found in boxes.values()):
             break
+    chosen = max((spread(found) for found in boxes.values()), key=lambda b: (len(b), -sum(x[0] for x in b)))
     found = []
-    for k, (_, at, y, p) in enumerate(spread(boxes)):
+    for k, (_, at, y, p) in enumerate(chosen):
         forward = [float(np.cos(p["heading"])), 0.0, float(-np.sin(p["heading"]))]
         found.append(Dummy(f"AC_PIT_{k}", [float(at[0]), y + SPAWN_HEIGHT_M, float(at[1])], forward))
     return found
+
+
+def beside(line: AiLine, boxes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """For boxes at `boxes` (AC x, z): the nearest point of the AI line to each, and how far to its left (+) or right
+    (-) the box is."""
+    xz = line.pos[:, [0, 2]]
+    i = cKDTree(xz).query(boxes)[1]
+    ahead = xz[(i + 1) % len(xz)] - xz[i - 1]
+    ahead /= np.maximum(np.hypot(*ahead.T), 1e-9)[:, None]
+    away = boxes - xz[i]
+    return i, away[:, 0] * ahead[:, 1] - away[:, 1] * ahead[:, 0]  # x is east and z south
+
+
+def mark(line: AiLine, boxes: list[Dummy]) -> None:
+    """Mark a circuit's AI line, in place, as bending towards the boxes where it passes them (extra field 8), so the AI
+    leaves them in practice. It bends the other way there only gently, if at all (AGAINST_RADIUS_M)."""
+    if not boxes:
+        return
+    near, left = beside(line, np.array([[b.position[0], b.position[2]] for b in boxes]))
+    for i, off in zip(near, left):
+        after = (line.length - line.length[i]) % line.lap
+        line.extra[(after <= MARK_M[1]) | (after >= line.lap - MARK_M[0]), 8] = np.sign(off)
 
 
 def instead_of_grid(dummies: list[Dummy], boxes: list[Dummy]) -> list[Dummy]:

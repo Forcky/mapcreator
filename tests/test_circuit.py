@@ -437,6 +437,9 @@ def test_a_circuit_s_pit_boxes_stand_off_the_road_and_its_grid_is_whole(built, l
     assert (away - np.maximum(sec["half_left"], sec["half_right"])[None]).min() >= 1.7
     apart = np.hypot(*(pits[:, None, [0, 2]] - pits[None, :, [0, 2]]).transpose(2, 0, 1))
     assert apart[~np.eye(len(pits), dtype=bool)].min() >= pit_boxes.APART_M
+    line = ai_line.read(work.root / track_stage.STAGE / "block" / layout / "ai" / "fast_lane.ai")
+    i, left = pit_boxes.beside(line, pits[:, [0, 2]])
+    assert len(set(np.sign(left))) == 1 and (line.extra[i, 8] == np.sign(left)).all()  # or the AI stays in them
     trunks = np.concatenate([n["vertices"]["pos"] for n in model["nodes"] if n["name"].startswith("1WALL")])
     assert np.hypot(*(pits[:, None, [0, 2]] - trunks[None, :, [0, 2]]).transpose(2, 0, 1)).min() >= 3.0
 

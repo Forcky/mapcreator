@@ -350,6 +350,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         islands = rb_core.layout_islands(rings, c["s"], lay.reverse) if rings else []
         line = ai_line.build(road, scene.frame, end_short_m=AI_END_SHORT_M, islands=islands,
                              start=gates["start"] if job.circuit else None)
+        if job.circuit and len(boxes) >= 2:
+            pit_boxes.mark(line, boxes)
         ai_line.write(layout_dir / "ai" / "fast_lane.ai", line)
         tight = ""
         bend_d, bend_r = ai_line.road_radius(road, end_short_m=AI_END_SHORT_M)  # the road's bends, as validated
