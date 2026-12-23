@@ -47,7 +47,7 @@ from mapcreator.core import roundabouts
 from mapcreator.core import tunnels
 from mapcreator.core.centreline import cumulative
 from mapcreator.job import MAX_GUIDE_POINTS, MAX_SNAP_M, Waypoint
-from mapcreator.pipeline import route_stage
+from mapcreator.pipeline import race_track, route_stage
 from mapcreator.providers.osm import graph as osm_graph
 from mapcreator.providers.osm import overpass
 from mapcreator.providers.osm import roads as osm_roads
@@ -124,6 +124,12 @@ class TrackNote(TypedDict):
     message: str
 
 
+class RaceTrackNote(TypedDict):
+    layouts: list[str]  # the names of its layouts the way it's raced, where it has more than one
+    one_way: bool  # OSM says which way it's raced; else that's the order of the points
+    message: str
+
+
 class RoutePreview(TypedDict):
     coordinates: list[list[float]]  # [[lon, lat], ...]
     length_m: float
@@ -131,6 +137,7 @@ class RoutePreview(TypedDict):
     turns_back: NotRequired[TurnBack]  # only when the route drives road twice, which no build accepts
     roundabouts: NotRequired[list[RoundaboutNote]]  # only for a small roundabout, or one the build may find too tight
     tunnels: NotRequired[list[TunnelNote]]  # only where the route goes through a tunnel
+    race_track: NotRequired[RaceTrackNote]  # only for a circuit driven mostly on raceways, where the router knows them
     tracks: NotRequired[list[TrackNote]]  # only where it uses a track or a forestry, permit or farm road
     # Only where the points as placed gave a route that turns back, and a small change to them didn't (`easing`):
     eased: NotRequired[list[str]]  # what changed, for the person
@@ -299,6 +306,14 @@ def tunnel_message(along_m: float, length_m: float) -> str:
             "of a junction: then it's an open cutting with no roof.")
 
 
+def race_track_message(name: str | None, layouts: Sequence[str]) -> str:
+    """The preview's note about a race track and the layouts the build makes of it."""
+    what = f"{name} is built as a race track" if name else "It's built as a race track"
+    if len(layouts) < 2:
+        return what + "."
+    return f"{what} with {len(layouts)} layouts to pick from in the game: {', '.join(layouts[:-1])} and {layouts[-1]}."
+
+
 def track_notes(lon: Sequence[float], lat: Sequence[float], xy: np.ndarray, access: Sequence[dict],
                 fords: int = 0, soft: Sequence[dict] = ()) -> list[TrackNote]:
     """The preview's notes about the route's stretches on tracks and forestry, permit and farm roads, one each
@@ -387,10 +402,16 @@ class DevRouter:
         # The roundabouts it drives, as the build's route stage records them (`core.junctions`).
         rings = [{"from_m": r["route_from_m"], "to_m": r["route_to_m"], "radius_m": r["radius_m"]}
                  for r in junctions_core.find(graph, route.xy)["roundabouts"] if r["on_route"]]
-        return _preview(lon, lat, cumulative(route.xy)[-1], route.xy, rings, route_stage.segment_names(route),
-                        route_stage.tunnel_spans(route), np.column_stack([wx, wy]),
-                        route_stage.route_access_spans(route), route_stage.ford_count(route),
-                        route_stage.route_soft_spans(route), circuit=circuit)
+        out = _preview(lon, lat, cumulative(route.xy)[-1], route.xy, rings, route_stage.segment_names(route),
+                       route_stage.tunnel_spans(route), np.column_stack([wx, wy]),
+                       route_stage.route_access_spans(route), route_stage.ford_count(route),
+                       route_stage.route_soft_spans(route), circuit=circuit)
+        if circuit and not out.keys() & {"too_short", "turns_back"}:
+            found = race_track.layouts_on(route_stage.started(route, graph, to_xy)[0], tracks, to_xy)
+            if found is not None:
+                out["race_track"] = {"layouts": found["layouts"], "one_way": found["one_way"],
+                                     "message": race_track_message(found["name"], found["layouts"])}
+        return out
 
 
 # GraphHopper names the reason for a 400 in hints[].details (Java exception class names).

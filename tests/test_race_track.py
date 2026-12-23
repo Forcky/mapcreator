@@ -16,12 +16,13 @@ from mapcreator import config, regions
 from mapcreator.core import ai_line, kn5, layout, package, race, racing_line
 from mapcreator.core import section as section_core
 from mapcreator.core.scene import Material, Mesh
-from mapcreator.job import Job
+from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import mesh_stage, profile_stage, race_track, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import venues
 from mapcreator.providers.osm import graph, index, overpass
 from mapcreator.providers.osm import roads as osm_roads
+from mapcreator.service.routing import DevRouter
 
 RACEWAY = {"highway": "raceway", "name": "Test Raceway", "oneway": "yes", "access": "private", "surface": "asphalt"}
 PIT = {"highway": "raceway", "name": "Pit Lane"}
@@ -371,3 +372,43 @@ def test_pit_boxes_in_a_pit_lane_need_its_own_ai_line_past_them():
     assert len(failed(None)) == 1
     assert len(failed(line(60.0))) == 1
     assert any("bends towards" in f for f in failed(None, in_lane=False))  # beside the road, as before
+
+
+# -- the map page's preview --------------------------------------------------------------------------------------------
+
+def preview(monkeypatch, raceways, points, circuit=True, roads=EMPTY, scale=1.0):
+    monkeypatch.setattr(osm_roads, "for_bbox", lambda *a, **k: roads)
+    monkeypatch.setattr(osm_roads, "tracks_for_bbox", lambda *a, **k: (raceways, True))
+    return DevRouter(config.load()).preview([Waypoint(**at(*(LOOP[i] * scale))) for i in points], circuit=circuit)
+
+
+ROUND = (0, 15, 30, 45, 0)
+
+
+def test_the_preview_names_a_race_track_s_layouts_as_the_build_makes_them(monkeypatch):
+    found = preview(monkeypatch, tracks(), ROUND)
+    assert found["race_track"] == {
+        "layouts": ["Main circuit", "Layout 2"], "one_way": True,
+        "message": "Test Raceway is built as a race track with 2 layouts to pick from in the game: Main circuit and "
+                   "Layout 2."}
+
+
+def test_a_race_track_with_one_way_round_lists_no_layouts(monkeypatch):
+    found = preview(monkeypatch, osm((LOOP, {"highway": "raceway"})), ROUND)
+    assert found["race_track"] == {"layouts": [], "one_way": False, "message": "It's built as a race track."}
+
+
+def test_only_a_race_track_driven_all_round_is_previewed_as_one(monkeypatch):
+    assert "race_track" not in preview(monkeypatch, EMPTY, ROUND, roads=osm((LOOP, {"highway": "tertiary"})))
+    assert "race_track" not in preview(monkeypatch, tracks(), (0, 15), circuit=False)
+    refused = preview(monkeypatch, osm((LOOP * 0.05, RACEWAY)), ROUND, scale=0.05)  # under 300 m round
+    assert "too_short" in refused and "race_track" not in refused
+
+
+def test_symmons_plains_layouts_go_by_their_own_names():
+    from mapcreator.service.routing import race_track_message
+
+    names = [f["name"] for f in venues.load(141008363)["layouts"]]
+    assert race_track_message("Symmons Plains Raceway", names) == (
+        "Symmons Plains Raceway is built as a race track with 2 layouts to pick from in the game: Car circuit and Bus "
+        "stop circuit.")
