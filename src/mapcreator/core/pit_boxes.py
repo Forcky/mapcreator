@@ -32,6 +32,10 @@ STEP_M = 2.0  # between the places tried along the road
 AHEAD_M = 10.0  # the first place tried is this far behind the start line
 REACH_M = 1500.0  # and the last this far from it, each way
 APART_M = 7.0  # between two boxes' middles
+# A car pulls out forwards and across. One 10.2 m from the AI line ran into the car parked 6 m on and 4 m nearer the road
+# (in game, 23 Dec 2026), so no box this close ahead, on the same side, is nearer the road by more than WAY_OUT_IN_M.
+WAY_OUT_M = 20.0
+WAY_OUT_IN_M = 0.5
 SLOPE_MAX = 0.12  # of the ground under the car, along and across
 # Along the car, the flattest places are taken first, however far off: on 9% a car with no brake on rolled out of its
 # box and over the road (in game, 23 Dec 2026). Tyres hold about 1.5% by themselves. Across, they hold it anyway.
@@ -51,7 +55,8 @@ STANDS_M = (0.12, 2.2)  # what stands on the ground: reaching over the first hei
 def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, start_m: float,
           want: int) -> list[Dummy]:
     """Up to `want` boxes for a layout whose start line is `start_m` along, as AC_PIT_<k> dummies: those nearest the
-    line of the flattest ones (`ROLLS`), behind it before ahead of it, on the side `line`, the layout's AI line, bends to, facing the layout's direction. `meshes`: every mesh of the built track."""
+    line of the flattest ones (`ROLLS`), behind it before ahead of it, on the side `line`, the layout's AI line, bends to,
+    facing the layout's direction. `meshes`: every mesh of the built track."""
     from mapcreator.core.validate import _Cover, is_ground_mesh  # validate reads this package's meshes back
 
     def plan(en: np.ndarray) -> np.ndarray:
@@ -97,8 +102,9 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
                                                     np.linspace(-HALF_WIDTH_M, HALF_WIDTH_M, 4), indexing="ij"))
     level = np.column_stack([along, across, np.ones(len(along))])
 
-    def fits(d: float, side: float, off: float) -> tuple[int, np.ndarray, float, dict] | None:
-        """How flat the box is (its place in `ROLLS`), its middle and its ground's height, where a car can stand `off` metres past the road's edge."""
+    def fits(d: float, side: float, off: float) -> tuple | None:
+        """How flat the box is (its place in `ROLLS`), its middle, its ground's height, the road there, how far along it
+        is and how far from the road's middle (+ left), where a car can stand `off` metres past the road's edge."""
         p = road.at(d)
         way = np.array([np.cos(p["heading"]), np.sin(p["heading"])])
         out = side * np.array([-way[1], way[0]])
@@ -135,13 +141,21 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
             y = float(fit[2])
             if ((high[hit] > y + STANDS_M[0]) & (low[hit] < y + STANDS_M[1])).any():
                 return None
-        return int(np.searchsorted(ROLLS, abs(fit[0]))), at, float(fit[2]), p
+        return int(np.searchsorted(ROLLS, abs(fit[0]))), at, float(fit[2]), p, d, side * (edge + off)
 
     def spread(boxes: list[tuple]) -> list[tuple]:
-        """The first `want` of the boxes, flattest first, that keep apart."""
+        """The first `want` of the boxes, flattest first, that keep apart and out of each other's way out."""
+
+        def clash(a: tuple, b: tuple) -> bool:
+            if np.hypot(*(a[1] - b[1])) < APART_M:
+                return True
+            ahead = (a[4] - b[4] + road.length / 2) % road.length - road.length / 2
+            front, rear = (a, b) if ahead > 0 else (b, a)
+            return a[5] * b[5] > 0 and abs(ahead) < WAY_OUT_M and abs(front[5]) < abs(rear[5]) - WAY_OUT_IN_M
+
         out: list[tuple] = []
         for box in sorted(boxes, key=lambda b: b[0]):  # a stable sort: the nearest first among equals
-            if len(out) < want and all(np.hypot(*(box[1] - b[1])) >= APART_M for b in out):
+            if len(out) < want and not any(clash(box, b) for b in out):
                 out.append(box)
         return out
 
@@ -162,7 +176,7 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
         if len(spread([b for b in boxes if b[0] == 0])) >= want:
             break
     found = []
-    for k, (_, at, y, p) in enumerate(spread(boxes)):
+    for k, (_, at, y, p, _, _) in enumerate(spread(boxes)):
         forward = [float(np.cos(p["heading"])), 0.0, float(-np.sin(p["heading"]))]
         found.append(Dummy(f"AC_PIT_{k}", [float(at[0]), y + SPAWN_HEIGHT_M, float(at[1])], forward))
     return found
