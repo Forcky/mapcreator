@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 import threading
 import zipfile
 from types import SimpleNamespace
@@ -96,7 +97,8 @@ def test_the_models_are_light_and_the_other_models_unchanged(name):
     with zipfile.ZipFile(io.BytesIO(treefx.model_bin(model, tex))) as z:
         assert {n for n in z.namelist() if n.endswith(".dds")} == {"bark.dds", "bark_nm.dds", "shrubs.dds",
                                                                    "leaves_nm.dds"}
-        assert f"DISTANCE={treefx.SHRUB_REACH_M:.1f}" in z.read("tree.ini").decode()
+        ini = z.read("tree.ini").decode()
+        assert [float(d) for d in re.findall(r"DISTANCE=(\S+)", ini)] == list(treefx.SHRUB_LOD_ENDS_M)
     other = treefx.model("tea_tree")
     assert treefx.model_bin(other, tex) == treefx.model_bin(other, treefx.texture_files())
 

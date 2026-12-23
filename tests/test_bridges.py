@@ -69,11 +69,11 @@ def far(dem, origin):
 
 
 def built(dem=None, rows=(165, 235), skirt=True, mouths=None, corridor=120.0, angle=0.0, fine=None, radius=None,
-          origin=None, grade=0.0):
+          origin=None, grade=0.0, masonry=None):
     """Everything the mesh stage builds for the road and its bridge, in its order. `fine`: the centreline's `fine`
     (all of it, or a mask), or None for a profile without it. `radius`: the road on a curve (`road`). `origin`: the
     road and `dem` moved there (a projected CRS's coordinates, as a build has them), with the frame's origin there.
-    `grade`: the road rising this much a metre (`road`); give a `dem` tilted to match (`graded`)."""
+    `grade`: the road rising this much a metre (`road`); give a `dem` tilted to match (`graded`). `masonry`: as `plan`'s."""
     dem = dem or gully(angle=angle)
     frame = FRAME
     if origin is not None:
@@ -81,7 +81,7 @@ def built(dem=None, rows=(165, 235), skirt=True, mouths=None, corridor=120.0, an
     c, sec = road(dem, rows, angle=angle, radius=radius, origin=origin or (0.0, 0.0), grade=grade)
     if fine is not None:
         c["fine"] = np.broadcast_to(np.asarray(fine, bool), (N,)).copy()
-    plan = bridges.plan(c, mouths=mouths, names=["Test Road"])
+    plan = bridges.plan(c, mouths=mouths, names=["Test Road"], masonry=masonry)
     decks = bridges.Decks(plan, c, sec, mouths)
     rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
                            sec["slope_left"], sec["slope_right"], decks.embanked(dem), **decks.verges())
