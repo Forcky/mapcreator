@@ -292,3 +292,29 @@ def test_an_unkerbed_roundabout_tagged_lit_has_its_lights_on_the_verge():
     road = lit[0].road
     p = next(p for p in lights if p.ring is not None)
     assert np.hypot(*(road.xy[p.i] - (p.e, p.n))) == pytest.approx(road.half[p.side][p.i] + sl.VERGE_OFFSET_M, abs=0.01)
+
+
+def test_on_the_arc_a_light_may_stand_right_up_to_a_side_road_s_mouth(monkeypatch):
+    import test_roundabouts as tr
+
+    from mapcreator.core import junctions, roundabouts
+
+    _, c, sec, (ring,), plan, *_ = tr.built_town()
+    s = c["s"]
+    a, b = ring["mouth"]["rows"]
+    side = "R" if ring["island_side"] == "left" else "L"
+    # A side road on the arc's outer side, as wide as they come, and the same one out on the street.
+    def mouth(at, margin):
+        return {k: (np.abs(s - at) <= 6.0 + margin) & (k == side) for k in "LR"}
+
+    middle, street = float(s[(a + b) // 2]), float(s[a] - 80.0)
+    wide = {k: mouth(middle, 5.0)[k] | mouth(street, 5.0)[k] for k in "LR"}
+    own = junctions.Mouth({"id": -1}, side, middle, middle - 6.0, middle + 6.0, np.zeros((2, 2)), 3.0, None)
+    ramp = {k: (np.abs(s - middle - 12.0) <= 2.0) & (k == side) for k in "LR"}
+    monkeypatch.setattr(junctions, "mouths", lambda *args, margin_m, **kw: [own] if margin_m == 0.0 else [])
+    got = mesh_stage.up_to_mouths_on_arcs({k: wide[k] | ramp[k] for k in "LR"}, [own.junction], plan, [ring], c, sec,
+                                          ramp)
+    arc = roundabouts.cam_mask([ring], s)
+    assert (got[side][arc] == (mouth(middle, 0.0)[side] | ramp[side])[arc]).all()
+    assert (got[side][~arc] == wide[side][~arc]).all() and got[side][~arc].any()
+    assert got["L" if side == "R" else "R"][arc].all()  # the island's side

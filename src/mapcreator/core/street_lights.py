@@ -28,10 +28,11 @@ never under a bridge over the road. A column due somewhere taken moves along the
 the other side, and is left out if neither has room. So a real street tree never gives way to an estimated column.
 
 **Roundabouts** (`rings_for`, `core.roundabouts`): one whose arc the route drives is lit (its `lit` tag, a kerb, or a
-lit street either side) has lights of its own about every RING_SPACING_M, at least one on each part, all on its outer edge:
-along the route's arc, and along the rest of the ring. They take the place of the street's own lights on the arc, and of
-any within RING_APART_M of the arc's; the street's spacing starts again from the arc's last. On the rest of the ring
-they keep off the exits' and the splitters' mouths, and there's no light on the island.
+lit street either side) has lights of its own about every RING_SPACING_M, at least one due on each part, all on its
+outer edge: along the route's arc, and along the rest of the ring. They take the place of the street's own lights on
+the arc, and of any within RING_APART_M of the arc's; the street's spacing starts again from the arc's last. On the arc
+a column may stand right up to a side road's mouth as paved (`mesh_stage.up_to_mouths_on_arcs`); on the rest of the ring
+they keep off the exits' and the splitters' mouths. There's no light on the island.
 
 **Light.** The lanterns' lenses are materials of their own, one per class (`LENS`), and Custom Shaders Patch makes one
 downward light of each (`light_series`) under NIGHT_SMOOTH, the condition CSP's own configs switch street lights by: on
