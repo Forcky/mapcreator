@@ -1,0 +1,209 @@
+"""Ripple strips: the painted concrete kerbs along the edges of a race track's corners.
+
+Where they are comes from the venue's facts (`ripple_strips`, traced from open aerial photos). Without those they follow
+a rule taken from Baskerville Raceway's own strips, as measured on theLIST's 2024 aerial photo (CC BY 3.0 AU), and their
+records are marked `estimated`:
+
+- one on the inside of each corner, INSIDE_M long about its tightest place; round a corner turning LONG_TURN_DEG or
+  more, LONG_SHARE of the corner's length;
+- one on the outside on the way out, from OUTSIDE_AFTER_M past the tightest place, OUTSIDE_M long. It stops
+  BETWEEN_M short of the next strip on that side, and is left out if that makes it under SHORTEST_M;
+- none on the way in, where Baskerville has none.
+
+**Shape.** A strip starts level at the road's edge and rises evenly to its back, then slopes down to the verge. There's
+no step anywhere a tyre can reach: the ends rise from nothing, and the front is tucked under the road's edge. The FIA's
+circuit drawing format names kerbs rising 50 mm at the back for the inside of corners. For exits it names ones sinking
+25 or 50 mm, which the verge under a strip here can't do, so an exit strip rises 25 mm instead. Real heights at either
+Tasmanian track aren't known: every height is an estimate. What's drawn is what's driven (`1KERB_###`); the rumble is
+the surface's own sound and vibration.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import shapely
+from PIL import Image
+
+from mapcreator.core.circuit import is_closed
+from mapcreator.core.mesh import _grid_triangles, _mesh
+from mapcreator.core.race import Built, Context, Venue
+from mapcreator.core.scene import Material
+from mapcreator.core.textures import tileable_noise
+
+# -- where, with no facts (Baskerville: inside 14-34 m, and 82 m of a 125 m corner; outside 59-86 m, from 0-23 m past)
+INSIDE_M = 22.0
+LONG_TURN_DEG = 150.0
+LONG_SHARE = 0.65
+OUTSIDE_AFTER_M = 15.0
+OUTSIDE_M = 70.0
+BETWEEN_M = 5.0
+SHORTEST_M = 10.0
+# -- shape, by place: width (measured, +-0.2 m), rise at the back (estimate), how far each end takes to reach them, and
+# the length of a painted block (measured: 1.7-3.4 m inside, 0.95 m outside)
+SHAPES = {"inside": {"width_m": 1.0, "rise_m": 0.05, "taper_m": 2.0, "block_m": 2.5},
+          "outside": {"width_m": 1.1, "rise_m": 0.025, "taper_m": 8.0, "block_m": 0.95}}
+END_WIDTH = 0.15  # of the full width, at the very end
+BACK_MIN_M = 0.3
+BACK_RUN = 5.0  # the back slope runs this many times its fall
+BACK_REACH_M = 1.9  # and ends within the 2 m verge
+SINK_M = 0.02  # its foot, below the verge
+TUCK_M, TUCK_SINK_M = 0.03, 0.005  # the front reaches this far in under the road's edge, and this far below it
+
+COLOURS = {"white": (222, 220, 212), "red": (172, 44, 38), "blue": (104, 158, 204)}
+DEFAULT_COLOURS = ("red", "white")
+
+
+def plan(venue: Venue, ctx: Context) -> list[dict]:
+    facts = venue.facts.get("ripple_strips")
+    records = [_from_fact(f, ctx) for f in facts] if facts else _by_rule(ctx)
+    return [part for r in records for part in _clear_of_mouths(r, ctx)]
+
+
+def _record(side: str, place: str, a: float, b: float, estimated: bool, **known) -> dict:
+    r = {"side": side, "place": place, "from_m": a, "to_m": b, "colours": list(DEFAULT_COLOURS), **SHAPES[place],
+         "estimated": estimated}
+    return {**r, **{k: v for k, v in known.items() if v is not None}}
+
+
+def _from_fact(fact: dict, ctx: Context) -> dict:
+    """A traced strip: the side and stretch of the route its line lies beside, whichever way the route runs."""
+    xy = np.asarray(fact["xy"], dtype=float)
+    (a, _), (b, _) = ctx.station(*xy[0]), ctx.station(*xy[-1])
+    _, off = ctx.station(*xy[len(xy) // 2])
+    if is_closed(ctx.xy):
+        if (b - a) % ctx.length > ctx.length / 2:
+            a, b = b, a
+        b = a + (b - a) % ctx.length
+    else:
+        a, b = min(a, b), max(a, b)
+    return _record("L" if off > 0 else "R", fact["place"], a, b, bool(fact.get("estimated")),
+                   **{k: fact.get(k) for k in ("width_m", "rise_m", "block_m", "colours")})
+
+
+def _by_rule(ctx: Context) -> list[dict]:
+    closed = is_closed(ctx.xy)
+    inside, outside = [], []
+    for c in ctx.corners:
+        if c.turn_deg >= LONG_TURN_DEG:
+            half = max(INSIDE_M, LONG_SHARE * (c.to_m - c.from_m)) / 2
+            mid = min(max(c.apex_m, c.from_m + half), max(c.to_m - half, c.from_m + half))
+        else:
+            half, mid = INSIDE_M / 2, c.apex_m
+        inside.append(_record(c.inside, "inside", mid - half, mid + half, True))
+        a = c.apex_m + OUTSIDE_AFTER_M
+        outside.append(_record("R" if c.inside == "L" else "L", "outside", a, a + OUTSIDE_M, True))
+    for r in outside:
+        for other in inside + outside:
+            if other is r or other["side"] != r["side"]:
+                continue
+            gap = other["from_m"] - r["from_m"]
+            gap = gap % ctx.length if closed else gap
+            if gap > 0:
+                r["to_m"] = min(r["to_m"], r["from_m"] + gap - BETWEEN_M)
+    found = inside + outside
+    if not closed:
+        for r in found:
+            r["from_m"], r["to_m"] = max(r["from_m"], float(ctx.s[0])), min(r["to_m"], float(ctx.s[-1]))
+    return sorted((r for r in found if r["to_m"] - r["from_m"] >= SHORTEST_M), key=lambda r: r["from_m"])
+
+
+def _clear_of_mouths(r: dict, ctx: Context) -> list[dict]:
+    """The strip less where a pit lane or a link road leaves the edge it lies on."""
+    roads = [p.outline for p in ctx.patches if p.centreline is not None]
+    if not roads:
+        return [r]
+    d = _rows(r, ctx)
+    e, n, _, out = _edge(r["side"], d, ctx)
+    mid = r["width_m"] / 2
+    points = shapely.points(e + out[:, 0] * mid, n + out[:, 1] * mid)
+    free = shapely.distance(shapely.union_all(roads), points) > r["width_m"]
+    if free.all():
+        return [r]
+    edges = np.flatnonzero(np.diff(np.concatenate([[False], free, [False]]).astype(int)))
+    runs = [(float(d[a]), float(d[b - 1])) for a, b in zip(edges[::2], edges[1::2], strict=True)]
+    return [{**r, "from_m": a, "to_m": b} for a, b in runs if b - a >= SHORTEST_M]
+
+
+def _rows(r: dict, ctx: Context) -> np.ndarray:
+    """Where along the route the strip has a row of points: at its ends, and wherever the road has one."""
+    a, b = r["from_m"], r["to_m"]
+    s = ctx.s
+    if is_closed(ctx.xy):
+        s = np.unique(np.concatenate([ctx.s + k * ctx.length for k in range(int(np.floor(a / ctx.length)),
+                                                                            int(np.floor(b / ctx.length)) + 1)]))
+    return np.concatenate([[a], s[(s > a + 0.05) & (s < b - 0.05)], [b]])
+
+
+def _edge(side: str, d: np.ndarray, ctx: Context) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The road's edge as built at `d`: east, north, height, and the way out from the road (a unit vector each)."""
+    sign, half, slope = (1.0, ctx.half_left, ctx.slope_left) if side == "L" else (-1.0, ctx.half_right,
+                                                                                 ctx.slope_right)
+    out = sign * np.column_stack([-np.sin(ctx.heading), np.cos(ctx.heading)])
+    at = np.mod(d, ctx.length) if is_closed(ctx.xy) else d
+
+    def f(a):  # straight between stations, as the road's own edge is
+        return np.interp(at, ctx.s, a)
+
+    way = np.column_stack([f(out[:, 0]), f(out[:, 1])])
+    return (f(ctx.xy[:, 0] + out[:, 0] * half), f(ctx.xy[:, 1] + out[:, 1] * half), f(ctx.z - slope * half),
+            way / np.linalg.norm(way, axis=1, keepdims=True))
+
+
+def _strip(r: dict, name: str, ctx: Context):
+    """One strip's mesh, and the ground it covers."""
+    d = _rows(r, ctx)
+    e, n, h, out = _edge(r["side"], d, ctx)
+    along = d - d[0]
+    taper = min(r["taper_m"], along[-1] / 2)
+    full = np.clip(np.minimum(along, along[-1] - along) / taper, 0.0, 1.0)
+    width = r["width_m"] * (END_WIDTH + (1 - END_WIDTH) * full)
+    top = h + r["rise_m"] * full
+
+    def ground(off):
+        g = np.asarray(ctx.ground(e + out[:, 0] * off, n + out[:, 1] * off), dtype=float)
+        return np.where(np.isfinite(g), g, h)
+
+    # The back slope runs out further where the ground is further down.
+    back = np.clip(BACK_RUN * (top - ground(width + BACK_MIN_M)), BACK_MIN_M, None)
+    foot = np.maximum(np.minimum(width + back, BACK_REACH_M), width + BACK_MIN_M)
+    offs = np.column_stack([np.full(len(d), -TUCK_M), np.zeros(len(d)), width, foot])
+    hs = np.column_stack([h - TUCK_SINK_M, h, top, np.minimum(ground(foot), top) - SINK_M])
+    es, ns = e[:, None] + out[:, :1] * offs, n[:, None] + out[:, 1:] * offs
+
+    pair = 2 * r["block_m"]
+    pairs = max(1.0, round(2 * along[-1] / pair) / 2)  # whole blocks from end to end
+    u = np.repeat(along / along[-1] * pairs, 4)
+    v = np.clip(offs / foot[:, None], 0.0, 1.0).ravel()
+    mesh = _mesh(name, _look(r), ctx.frame.to_ac(es, ns, hs).reshape(-1, 3), _grid_triangles(len(d), 4),
+                 np.column_stack([u, v]))
+    ring = np.concatenate([np.column_stack([es[:, 1], ns[:, 1]]), np.column_stack([es[:, 3], ns[:, 3]])[::-1]])
+    return mesh, shapely.make_valid(shapely.Polygon(ring))
+
+
+def _look(r: dict) -> str:
+    return "ripple_" + "_".join(r["colours"])
+
+
+def texture(colours: list[str], size: int = 256, seed: int = 131) -> Image.Image:
+    """Two painted blocks side by side, worn and dusty: one pair of the strip's colours."""
+    a = np.zeros((size, size, 3))
+    a[:, :size // 2], a[:, size // 2:] = COLOURS[colours[0]], COLOURS[colours[1]]
+    grain = tileable_noise(size, 0.4, seed)[..., None]
+    worn = np.clip((tileable_noise(size, 1.2, seed + 1)[..., None] - 0.6) * 2.0, 0.0, 0.5)
+    a = a * (0.88 + 0.16 * grain) * (1 - worn) + np.array([140.0, 134.0, 126.0]) * worn
+    return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
+
+
+def build(records: list[dict], ctx: Context) -> Built:
+    built = Built(records=records)
+    zones = []
+    for i, r in enumerate(records):
+        mesh, zone = _strip(r, f"1KERB_{i + 1:03d}", ctx)
+        built.meshes.append(mesh)
+        zones.append(zone)
+        look = _look(r)
+        if look not in built.materials:
+            built.materials[look] = Material(look, texture=look)
+            built.textures[look] = texture(r["colours"])
+    built.zones = shapely.union_all(zones) if zones else None
+    return built
