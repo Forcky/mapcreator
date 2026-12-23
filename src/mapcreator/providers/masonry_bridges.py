@@ -19,7 +19,8 @@ BRIDGES = (
     # long and 7.2 m wide between the parapets", four main semicircular arches and a smaller one on each bank, "six
     # spans of 4.3, 8.1, 8.3, 8.5 and 4.1 m respectively". That lists five; Wikipedia's article has the sixth, 8.3. Six
     # such arches come to 41.6 m before their piers, so the plan's 41 m can't be the whole row; the bridge is 56 m long
-    # in theLIST's road data and stands over a gap that holds them at full size. No source says which end is 4.3 m.
+    # in theLIST's road data, which holds them at 99% of their size, and 53 m in OpenStreetMap's, at 92%. No source says
+    # which end is 4.3 m.
     {"name": "Richmond Bridge", "lon": 147.43944, "lat": -42.73361, "stone": "sandstone",
      "spans_m": (4.3, 8.1, 8.3, 8.5, 8.3, 4.1), "semicircular": True,
      "source": "Richmond Bridge Conservation Management Plan 2017 (Department of State Growth, Tasmania); "
