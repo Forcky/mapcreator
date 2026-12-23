@@ -289,11 +289,13 @@ class JobStore:
     def get(self, job_id: str) -> JobRecord | None:
         return self._one("SELECT * FROM jobs WHERE id = ?", (job_id,))
 
-    def claim_next(self) -> JobRecord | None:
-        """Hand the oldest queued job to a worker, under a new `worker_id`."""
+    def claim_next(self, *, circuits: bool = True) -> JobRecord | None:
+        """Hand the oldest queued job to a worker, under a new `worker_id`. `circuits`: whether this worker builds
+        circuits; for one that doesn't, those stay in the queue."""
+        only = "" if circuits else "AND COALESCE(json_extract(job_json, '$.circuit'), 0) = 0 "
         with self._transaction() as con:
             row = con.execute(
-                "SELECT id FROM jobs WHERE status = 'queued' ORDER BY created_at, rowid LIMIT 1").fetchone()
+                f"SELECT id FROM jobs WHERE status = 'queued' {only}ORDER BY created_at, rowid LIMIT 1").fetchone()
             if row is None:
                 return None
             now = self.clock()
@@ -427,6 +429,17 @@ class JobStore:
         with self._connect() as con:
             con.execute("INSERT INTO meta (key, value) VALUES ('worker_seen', ?) "
                         "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (self.clock(),))
+
+    def set_circuits(self, built: bool) -> None:
+        """Record whether the worker that last asked for a job builds circuits."""
+        with self._connect() as con:
+            con.execute("INSERT INTO meta (key, value) VALUES ('circuits', ?) "
+                        "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (float(built),))
+
+    def circuits(self) -> bool:
+        with self._connect() as con:
+            row = con.execute("SELECT value FROM meta WHERE key = 'circuits'").fetchone()
+        return bool(row and row["value"])
 
     def worker_last_seen(self) -> float | None:
         with self._connect() as con:
