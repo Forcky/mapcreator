@@ -506,6 +506,18 @@ def furniture_mouths(*masks: dict[str, np.ndarray] | None) -> dict[str, np.ndarr
     return {k: np.logical_or.reduce([np.asarray(m[k], bool) for m in given]) for k in "LR"}
 
 
+def up_to_mouths_on_arcs(blocked: dict[str, np.ndarray], found, plan, rings, c, sec, *others) -> dict[str, np.ndarray]:
+    """`blocked`, where no street light stands, but on a roundabout's arc only the side roads' mouths as paved, without
+    their margin (`junctions.MOUTH_MARGIN_M`), the ring's own and `others` (the other masks in `blocked`). With the
+    margin a town ring's arc had no room for a light between its mouths and its pram ramps (New Town, Hobart)."""
+    s = c["s"]
+    paved = junctions.masks(junctions.mouths(found, s, c["xy"], c["heading"], sec["half_left"], sec["half_right"],
+                                             margin_m=0.0, stubs=stubs.by_junction(plan)), s) if found else None
+    close = furniture_mouths(paved, rb_core.masks(rings, s), *others)
+    arc = rb_core.cam_mask(rings, s)
+    return {k: np.where(arc, close[k], blocked[k]) for k in "LR"}
+
+
 def speed_limits(region, settings: Settings, c, runs: list[dict]):
     """The limits the furniture uses, forward and backward (`core.speed_zones`): the region's speed zones where they
     cover the route, OSM's `maxspeed` elsewhere. Returns (forward, backward, summary, credits): the summary None where
@@ -990,7 +1002,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # the furniture keeps out of; but a lay-by, a bus lane or another service way running beside the route, whose
     # "mouth" is its whole length, doesn't keep a junction's corner post away (`signals.ALONGSIDE_MOUTH_M`).
     short_drive = [m for m in drive if m.s1 - m.s0 <= signals.ALONGSIDE_MOUTH_M]
-    post_mouths = furniture_mouths(mouths, junctions.masks(short_drive, c["s"]) if short_drive else None,
+    short_drive_masks = junctions.masks(short_drive, c["s"]) if short_drive else None
+    post_mouths = furniture_mouths(mouths, short_drive_masks,
                                    decks.parapet if decks and decks.bridges else None, tun.walls if tun else None)
     # Nor on a pram ramp or its wings (`core.pram_ramps`): the ramps keep clear of the signals' corners already.
     on_ramps = pram_core.station_masks(kerb.pram if kerb is not None else None, c["s"])
@@ -1057,9 +1070,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # and everything else beside the road are known.
     (out / STREET_LIGHTS).unlink(missing_ok=True)
     crossed_kerb = {side: kerb.x[side] > 0 for side in "LR"} if kerb is not None else None
+    light_mouths = furniture_mouths(post_mouths, crossed_kerb)
+    if rings:
+        light_mouths = up_to_mouths_on_arcs(
+            light_mouths, found, plan, rings, c, sec, ramps_core.masks(ramps_now, c["s"]) if ramps_now else None,
+            short_drive_masks, decks.parapet if decks and decks.bridges else None, tun.walls if tun else None, on_ramps,
+            crossed_kerb)
     light_plan = lights_core.plan(c["s"], c["run"], [r["tags"] for r in runs], sec["half_left"], sec["half_right"],
                                   kerb.kerbs.k if kerb is not None else None, rails=masks,
-                                  blocked=furniture_mouths(post_mouths, crossed_kerb)) if place is None else None
+                                  blocked=light_mouths) if place is None else None
     if light_plan is not None:
         np.savez_compressed(out / STREET_LIGHTS, **light_plan.arrays())
     if not job.circuit:  # a circuit's road has no ends to wall off

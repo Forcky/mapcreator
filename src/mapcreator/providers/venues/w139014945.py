@@ -53,6 +53,7 @@ STRIPS = [
 ]
 STRIP_PHOTO = {"source": "Traced on theLIST AerialPhoto2024", "licence": "CC BY 3.0 AU", "estimated": False}
 STRIP_WIDTH_M = {"inside": 1.0, "outside": 1.1}  # within 0.2 m
+TRACED = {"source": "Traced by eye on theLIST AerialPhoto2024", "licence": "CC BY 3.0 AU", "estimated": False}
 
 FACTS = {
     "name": {"value": "Baskerville Raceway", "source": "The track's operator", "licence": "none needed: a fact",
@@ -97,6 +98,121 @@ FACTS = {
         [[147.2950917, -42.7459122], [147.2952318, -42.7457606], [147.295375, -42.7456072]])],
     # The control tower by the start line, which OSM maps as a plain building. How many storeys it has isn't known.
     "pit_buildings": [{"way": 1030896548, "kind": "tower", **PHOTO}],
+    # Its seven white huts, a couple of metres square. No sign can be read: the numbers count them from the start line,
+    # which fits the Hobart Sporting Car Club's Regularity Enduro manual (v7.2, 2025 draft): point 4 is at Skyline and
+    # 5 at Calvins, the start of the main straight.
+    "marshal_posts": [{"number": n, "at": at, **PHOTO} for n, at in (
+        ("1", [147.295748, -42.745532]),
+        ("2", [147.297375, -42.745778]),
+        ("3", [147.296616, -42.746913]),
+        ("4", [147.299369, -42.745862]),
+        ("5", [147.298009, -42.743945]),
+        ("6", [147.295515, -42.744971]),
+        ("7", [147.292556, -42.746524]),
+    )],
+    # The one trap, outside the bend 745 m along OSM's line: its edge found by colour, then checked by eye.
+    "gravel_traps": [{"outline": [[147.299513, -42.745003], [147.299517, -42.745015], [147.299627, -42.7451],
+                                  [147.299861, -42.745358], [147.299943, -42.745521], [147.299985, -42.745659],
+                                  [147.300009, -42.74568], [147.300038, -42.745662], [147.300051, -42.745639],
+                                  [147.300212, -42.745527], [147.3002, -42.745479], [147.300142, -42.74538],
+                                  [147.299922, -42.745205], [147.299876, -42.745152], [147.299619, -42.744955],
+                                  [147.29959, -42.744961], [147.299578, -42.744955], [147.299513, -42.745003]],
+                      "source": "Traced on theLIST AerialPhoto2024 (built since the 2022 photo)",
+                      "licence": "CC BY 3.0 AU", "estimated": False}],
     "ripple_strips": [{"place": place, "block_m": block, "line": line, "width_m": STRIP_WIDTH_M[place],
                        "colours": ["blue", "white"], **STRIP_PHOTO} for place, block, line in STRIPS],
+    # Every barrier on the photo, so the rule for unmapped tracks adds none. The ids aren't official turn numbers. The
+    # low wall between the straight and the pit lane isn't here: it's the pit lane's.
+    "barriers_complete": {"value": True, **TRACED},
+    "barriers": [
+        {"id": "t1_outer_a", "kind": "tyre", "rows": 3, "backing": "rail", **TRACED,
+         "line": [
+             [147.2913047, -42.7469983], [147.2915782, -42.7470764], [147.2918213, -42.7471478],
+             [147.2920431, -42.7472103]]},
+        {"id": "t1_outer_b", "kind": "rail", **TRACED,
+         "line": [
+             [147.2920431, -42.7472103], [147.2923683, -42.7473107], [147.2926113, -42.747362],
+             [147.2928848, -42.7474066], [147.2932495, -42.7474178], [147.2936141, -42.7473932],
+             [147.2939483, -42.7473352], [147.2941914, -42.7472549], [147.2944345, -42.7470764],
+             [147.2946776, -42.7468577]]},
+        {"id": "t1_inner", "kind": "tyre", "rows": 1, **TRACED,
+         "line": [
+             [147.2925506, -42.7465185], [147.2924138, -42.7466078], [147.2923136, -42.7467193],
+             [147.2923531, -42.7468309], [147.2924898, -42.746938], [147.2927329, -42.7470541],
+             [147.2929608, -42.7471232], [147.2932495, -42.7470652], [147.2935229, -42.746976],
+             [147.2937052, -42.7468755], [147.2938876, -42.7467863], [147.2940395, -42.7467573],
+             [147.294313, -42.746755]]},
+        {"id": "pit_exit", "kind": "tyre", "rows": 4, "backing": "rail", **TRACED,
+         "line": [
+             [147.2939423, -42.7468711], [147.2942978, -42.7468198]]},
+        {"id": "pit_corner", "kind": "rail", **TRACED,
+         "line": [
+             [147.2944193, -42.7465185], [147.2944102, -42.7466078], [147.2943373, -42.7467126]]},
+        {"id": "start_right", "kind": "rail", **TRACED,
+         "line": [
+             [147.2947536, -42.7468979], [147.2949207, -42.7465855], [147.2951334, -42.7462507],
+             [147.2953461, -42.7459607], [147.2955588, -42.7456706]]},
+        {"id": "t9_outer", "kind": "tyre", "rows": 1, **TRACED,
+         "line": [
+             [147.2921252, -42.7463065], [147.2923075, -42.7462507], [147.2924898, -42.7461503],
+             [147.2925962, -42.7460164]]},
+        {"id": "t9_outer2", "kind": "tyre", "rows": 2, **TRACED,
+         "line": [
+             [147.2928089, -42.7458714], [147.292818, -42.7459897]]},
+        {"id": "back_inner", "kind": "rail", **TRACED,
+         "line": [
+             [147.2936445, -42.7458826], [147.2940091, -42.7457263], [147.2943585, -42.7455367]]},
+        {"id": "back_inner2", "kind": "rail", **TRACED,
+         "line": [
+             [147.2943433, -42.7455354], [147.2946107, -42.7454126]]},
+        {"id": "ne_outer", "kind": "rail", **TRACED,
+         "line": [
+             [147.2980504, -42.74346], [147.2982935, -42.7436832], [147.2985974, -42.7439621],
+             [147.2989013, -42.7442411], [147.2992051, -42.7445423], [147.299509, -42.7448213],
+             [147.2996457, -42.7449373]]},
+        {"id": "t4_outer", "kind": "tyre", "rows": 4, "backing": "rail", **TRACED,
+         "line": [
+             [147.2996457, -42.7449373], [147.299904, -42.7451337], [147.3001927, -42.7453568]]},
+        {"id": "t4_outer2", "kind": "rail", **TRACED,
+         "line": [
+             [147.3001927, -42.7453568], [147.3004206, -42.745513]]},
+        {"id": "t4_exit", "kind": "rail", **TRACED,
+         "line": [
+             [147.3002838, -42.7455367], [147.3000559, -42.7457821]]},
+        {"id": "back_tyres", "kind": "tyre", "rows": 3, **TRACED,
+         "line": [
+             [147.2961057, -42.7446985], [147.2964704, -42.7445981], [147.2968958, -42.7444598]]},
+        {"id": "back_tyres2", "kind": "tyre", "rows": 1, **TRACED, "estimated": True,
+         "line": [
+             [147.2958626, -42.7448369], [147.2961209, -42.7447365], [147.2965919, -42.7445981],
+             [147.2968958, -42.7444977]]},
+        {"id": "infield_gap", "kind": "rail", **TRACED,
+         "line": [
+             [147.2954524, -42.7454238], [147.2956499, -42.7452453], [147.2958626, -42.7450667]]},
+        {"id": "t6_inner", "kind": "tyre", "rows": 3, **TRACED,
+         "line": [
+             [147.2971237, -42.7456482], [147.2972452, -42.7456594], [147.297382, -42.7457598]]},
+        {"id": "t7_outer", "kind": "tyre", "rows": 1, **TRACED,
+         "line": [
+             [147.2971844, -42.745675], [147.2968958, -42.7457598], [147.2965767, -42.7458268],
+             [147.2963792, -42.7459495], [147.2962121, -42.7461392], [147.2960905, -42.7463623],
+             [147.296045, -42.7465855], [147.2960602, -42.7467863], [147.2960814, -42.7469313]]},
+        {"id": "t8_outer", "kind": "tyre", "rows": 1, **TRACED,
+         "line": [
+             [147.2960602, -42.7469648], [147.2962273, -42.7471322], [147.2964704, -42.7472995],
+             [147.2967438, -42.7473932], [147.296911, -42.7474222]]},
+        {"id": "t8_inner", "kind": "rail", **TRACED,
+         "line": [
+             [147.2965615, -42.7463512], [147.2965372, -42.7465408], [147.2965555, -42.7467863],
+             [147.296598, -42.7469827]]},
+        {"id": "t5_hut", "kind": "tyre", "rows": 4, **TRACED,
+         "line": [
+             [147.299272, -42.7458602], [147.2993874, -42.7458826]]},
+    ],
+    # The bridge over the track and the pit lane, whose stairs OSM doesn't map: at the pit side they turn to run beside
+    # the pit lane. Its height isn't known.
+    "footbridges": [{"way": 1030896559, "colour": "dark",
+                     "stairs": [{"end": "start", "lonlat": [[147.2956348, -42.7456337], [147.2956913, -42.7456779]]},
+                                {"end": "end", "lonlat": [[147.2953859, -42.7455064], [147.2953069, -42.7455803]]}],
+                     **PHOTO}],
 }
