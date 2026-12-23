@@ -39,14 +39,15 @@ def _osm(main=None, north=None, south=None, node_tags=None, extra=()):
     return {"elements": nodes + ways}
 
 
-def _find(main=None, north=None, south=None, node_tags=None, extra=(), start=147.3005, end=147.3195):
+def _find(main=None, north=None, south=None, node_tags=None, extra=(), start=147.3005, end=147.3195,
+          bans=()):
     data = _osm(main, north, south, node_tags, extra)
     g = graph.build(data, TO_XY)
     route = graph.route(g, np.column_stack(TO_XY.transform([start, end], [LAT, LAT])))
     nodes = [{"id": e["id"], "xy": TO_XY.transform(e["lon"], e["lat"]), "tags": e["tags"]}
              for e in data["elements"] if e["type"] == "node" and e.get("tags")]
     found_junctions = junctions.find(g, route.xy)["junctions"]
-    return signs.find(g, route.xy, nodes, found_junctions), found_junctions
+    return signs.find(g, route.xy, nodes, found_junctions, bans=bans), found_junctions
 
 
 def _kinds(found, kind):
@@ -204,6 +205,65 @@ def test_one_way_repeaters_along_a_long_block_but_not_on_a_divided_road():
     assert _kinds(_long({"highway": "motorway"}), "one_way") == []
 
 
+# ----- turn bans -----
+
+def _ban(kind, start, end, i=1, via=2, **tags):
+    return {"id": i, "via": via, "from": start, "to": end, "tags": {"restriction": kind, **tags}}
+
+
+def _split(bans, north=None, node_tags=None):
+    """`_find` with Main Road split at the crossroads, as OSM has it where a turn is banned: way 10 before it, way 13
+    after."""
+    data = _osm(north=north, node_tags=node_tags)
+    for e in data["elements"]:
+        if e["type"] == "way" and e["id"] == 10:
+            e["nodes"] = [1, 2]
+    data["elements"].append({"type": "way", "id": 13, "nodes": [2, 3, 9, 10],
+                             "tags": {"highway": "secondary", "name": "Main Road"}})
+    g = graph.build(data, TO_XY)
+    route = graph.route(g, np.column_stack(TO_XY.transform([147.3005, 147.3195], [LAT, LAT])))
+    nodes = [{"id": e["id"], "xy": TO_XY.transform(e["lon"], e["lat"]), "tags": e["tags"]}
+             for e in data["elements"] if e["type"] == "node" and e.get("tags")]
+    js = junctions.find(g, route.xy)["junctions"]
+    return signs.find(g, route.xy, nodes, js, bans=bans), js
+
+
+def test_a_turn_ban_faces_the_traffic_arriving_on_the_road_it_is_from():
+    found, js = _split(bans=[_ban("no_left_turn", 10, 11), _ban("no_right_turn", 13, 11, 2),
+                             _ban("no_right_turn", 11, 10, 3), _ban("no_u_turn", 10, 10, 4)])
+    got = {s["relation"]: s for s in found["signs"]}
+    assert [(got[i]["kind"], got[i]["on"], got[i].get("ways")) for i in (1, 2, 3, 4)] == [
+        ("no_left_turn", "route", "ahead"), ("no_right_turn", "route", "back"), ("no_right_turn", "side_road", None),
+        ("no_u_turn", "route", "ahead")]
+    north = next(j for j in js if j["name"] == "North Street")
+    assert got[3]["junction"] == north["id"] and math.degrees(got[3]["travel"]) == pytest.approx(-90, abs=2)
+    assert abs(math.degrees(got[2]["travel"])) == pytest.approx(180, abs=2)
+
+
+def test_turn_bans_no_sign_would_say_plainly_are_left_out():
+    def reasons(bans, **kw):
+        found, _ = _split(bans=bans, **kw)
+        assert not [s for s in found["signs"] if s["kind"].startswith("no_") and "turn" in s["kind"]]
+        return [s["reason"] for s in found["skipped"]]
+
+    turn = ("no_right_turn", 10, 12)
+    assert reasons([_ban(*turn, implicit="yes")]) == ["implicit"]
+    assert reasons([_ban(*turn, hour_on="07:00", hour_off="09:00")]) == ["part_time"]
+    assert reasons([_ban(*turn, **{"except": "bus;motorcar"})]) == ["cars_excepted"]
+    assert reasons([_ban("no_u_turn", 10, 10)], node_tags={2: {"highway": "traffic_signals"}}) == ["u_turn_at_signals"]
+    assert reasons([_ban("no_left_turn", 11, 13)], north={"oneway": "-1"}) == ["nobody_arrives_that_way"]
+    assert reasons([_ban(*turn, via=3)]) == ["no_junction_there"]
+    # Buses excepted: still banned for a car. And two bans on one turn give one sign.
+    found, _ = _split(bans=[_ban(*turn, **{"except": "bus"}), _ban("no_right_turn", 10, 13, 2)])
+    assert [s["relation"] for s in found["signs"]] == [1]
+    # A road that runs through the junction whole: which side the ban is for isn't said.
+    found, _ = _find(bans=[_ban("no_right_turn", 10, 12)])
+    assert [s["reason"] for s in found["skipped"]] == ["approach_unclear"]
+    # Another road's junction isn't this track's.
+    found, _ = _find(bans=[_ban("no_right_turn", 10, 12, via=6)])
+    assert found["signs"] == found["skipped"] == []
+
+
 # ----- where they stand -----
 
 def _road(length=400.0):
@@ -251,6 +311,25 @@ def test_a_route_sign_stands_left_of_its_traffic_facing_it_and_moves_upstream_of
     walls = [m for m in built.meshes if m.name.startswith("1WALL_SIGN_")]
     assert walls and all(not m.renderable for m in walls)
     assert {m.material for m in built.meshes if m.renderable} == {signs.MATERIAL, signs.RETRO_MATERIAL}
+
+
+def test_a_turn_ban_stands_at_the_corner_on_the_left_of_its_traffic(monkeypatch):
+    m = _mouth("L", 200.0, 190.0, 210.0)
+    rec = {"kind": "no_left_turn", "on": "route", "node": 2, "relation": 1, "at_m": 200.0, "xy": [200.0, 0.0],
+           "travel": 0.0, "ways": "ahead"}
+    blocked = {"L": (np.arange(401) >= 190) & (np.arange(401) <= 210), "R": np.zeros(401, bool)}
+    kw = dict(mouths={0: m}, all_mouths=[m], blocked=blocked, keep_out=[m.corridor(signs.SIDE_CLEAR_M)])
+    _, faces = _drawn(monkeypatch, {"signs": [rec]}, **kw)
+    assert len(faces) == 1 and 180.0 < faces[0]["e"] < 190.0 and faces[0]["n"] == 4.5
+    assert faces[0]["facing"] == [-1.0, 0.0]
+    _, faces = _drawn(monkeypatch, {"signs": [{**rec, "kind": "no_right_turn", "travel": math.pi, "ways": "back"}]},
+                      **kw)
+    assert 210.0 < faces[0]["e"] < 220.0 and faces[0]["n"] == -4.5 and faces[0]["facing"] == [1.0, 0.0]
+    # From the side road: on the left of the traffic leaving it, facing up it.
+    side = {**rec, "kind": "no_right_turn", "on": "side_road", "junction": 0, "d_m": 0.0, "travel": -math.pi / 2}
+    built, faces = _drawn(monkeypatch, {"signs": [side]}, **kw)
+    assert faces[0]["e"] > 203.0 and faces[0]["facing"] == [0.0, 1.0]
+    assert built.records[0]["relation"] == 1
 
 
 def test_a_side_roads_sign_stands_beside_it_clear_of_its_stub_facing_its_traffic(monkeypatch):

@@ -693,7 +693,7 @@ class _Builder:
         self.tex = tex
         self.parts = {m: ([], [], [], []) for m in materials}
         self.material = materials[0]  # the plain one: prisms, beams and the colliders take it
-        self.colliders: list[tuple] = []  # (e, n, h0, h1, half width)
+        self.colliders: list[tuple] = []  # (e, n, h0, h1, half length, half width, the length's direction (2D))
 
     def part(self, material: str | None) -> tuple:
         """A material's part, or a cycling lens mesh's (`lens_key`), which is added the first time it's used."""
@@ -819,7 +819,13 @@ class _Builder:
             self.quad(mid + nv * d / 2, ax, other, length, d, nv, cell)
 
     def collider(self, e, n, h0, h1, w):
-        self.colliders.append((e, n, h0, h1, w / 2))
+        self.colliders.append((e, n, h0, h1, w / 2, w / 2, (1.0, 0.0)))
+
+    def wall(self, p, q, h0, h1, w):
+        """An invisible collider along the line from p to q (2D), `w` thick."""
+        p, q = np.asarray(p, float), np.asarray(q, float)
+        e, n = (p + q) / 2
+        self.colliders.append((float(e), float(n), h0, h1, float(np.hypot(*(q - p))) / 2, w / 2, tuple(_unit(q - p))))
 
     def meshes(self, frame: LocalFrame, prefix: str = "SIGNAL") -> list[Mesh]:
         out = []
@@ -835,12 +841,12 @@ class _Builder:
                              np.array(nrm, float), np.array(uv, float), np.array(tri, dtype=np.int64), start=0)
         if self.colliders:
             pos, nrm, uv, tri = [], [], [], []
-            for e, n, h0, h1, hw in self.colliders:
+            for e, n, h0, h1, hl, hd, (ax, ay) in self.colliders:
                 c = np.array([e, n, 0.0])
-                for nv in (np.array([1.0, 0, 0]), np.array([-1.0, 0, 0]), np.array([0, 1.0, 0]),
-                           np.array([0, -1.0, 0])):
+                along, over = np.array([ax, ay, 0.0]), np.array([-ay, ax, 0.0])
+                for nv, off, hw in ((along, hl, hd), (-along, hl, hd), (over, hd, hl), (-over, hd, hl)):
                     right = np.array([-nv[1], nv[0], 0.0])
-                    base = c + nv * hw
+                    base = c + nv * off
                     i = len(pos)
                     pos += [base - right * hw + _UP * h0, base + right * hw + _UP * h0,
                             base + right * hw + _UP * h1, base - right * hw + _UP * h1]
@@ -848,8 +854,7 @@ class _Builder:
                     uv += [(0, 0)] * 4
                     tri += [(i, i + 1, i + 2), (i, i + 2, i + 3)]
                 i = len(pos)
-                pos += [c + np.array([-hw, -hw, h1]), c + np.array([hw, -hw, h1]), c + np.array([hw, hw, h1]),
-                        c + np.array([-hw, hw, h1])]
+                pos += [c + along * x + over * y + _UP * h1 for x, y in ((-hl, -hd), (hl, -hd), (hl, hd), (-hl, hd))]
                 nrm += [_UP] * 4
                 uv += [(0, 0)] * 4
                 tri += [(i, i + 1, i + 2), (i, i + 2, i + 3)]
@@ -1204,7 +1209,7 @@ def build(sites: Sequence[dict], blade_sites: Sequence[BladeSite], road: _Road, 
                             "slots": len({_lens_parts(m.name)[0] for m in lens_meshes}),
                             "lens_vertices": int(sum(len(m.positions) for m in lens_meshes))}
     return Built(meshes, tex if (b.parts[MATERIAL][0] or b.parts[RETRO_MATERIAL][0]) else None, stats,
-                 records, [(e, n, h0 + COLLIDER_BELOW_M) for e, n, h0, _, _ in b.colliders])
+                 records, [(e, n, h0 + COLLIDER_BELOW_M) for e, n, h0, *_ in b.colliders])
 
 
 # =====================================================================================================================

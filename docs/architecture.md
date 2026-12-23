@@ -20,7 +20,7 @@ section   03_section   sealed or unsealed (OSM surface, short runs merged), widt
                        width; crown only on bridges and tunnels), crown; kerbs and footpaths on town stretches,
                        the road kerb to kerb there (kerbs.json; building footprints and cadastral parcels); the roundabouts the route drives (roundabouts.json), then the side roads'
                        stubs (stubs.json), the slip ramps and the shallow forks' gore stubs (ramps.json) and the
-                       roads crossing it (crossing_roads.json), the pram ramps on the kerbs (pram_ramps.json) and the parking restrictions along them (kerb_use.json), planned
+                       roads crossing it (crossing_roads.json), the pram ramps on the kerbs (pram_ramps.json) and the parking restrictions along them (kerb_use.json), and the lanes to paint (lanes.json), planned
 mesh      04_mesh      road chunks (≤ 65,535 vertices each), verges, the side roads' 100 m stubs joined to the road by
                        their flares, each roundabout's ring, island and closed exits, each slip ramp's
                        taper, painted gore, nose island and 60 m stub (and each shallow fork's, its stub to 100 m
@@ -30,7 +30,7 @@ mesh      04_mesh      road chunks (≤ 65,535 vertices each), verges, the side 
                        bridges.json), 1:2 batters on fills, guard rails (up to a bridge over a gap) and furniture (none in
                        side roads' mouths, on a roundabout's island side or on a bridge), traffic signals at OSM's
                        signal sites (flashing amber) and street-name blades at named junctions (signals.json), ONE WAY,
-                       NO ENTRY and OSM's tagged GIVE WAY, STOP and zebra crossings (signs.json), each
+                       NO ENTRY and OSM's tagged GIVE WAY, STOP and zebra crossings and turn bans (signs.json), its bus stops and shelters (bus_stops.json), each
                        stub's closure and police
                        cars at some major ones (closures.json), the roads crossing it and the bridges over it, with their
                        piers and abutments (crossing_roads.json), footbridges and rail bridges over the route and paths
