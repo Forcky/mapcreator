@@ -260,14 +260,16 @@ DASH_M = 3.0
 # The carriageway each sealed texture is drawn for: u = 0..1 stretches it to the road's real width.
 ROAD_MARKED_WIDTH_M = 6.4
 ROAD_PLAIN_WIDTH_M = 4.0
+ROAD_RACE_WIDTH_M = 10.0
+RACE_LINE_W_M = 0.15
 
 
-def _sealed(width_m: float, size: int, seed: int, centre_line: bool) -> Image.Image:
+def _sealed(width_m: float, size: int, seed: int, centre_line: bool, line_m: float = LINE_W_M) -> Image.Image:
     img = np.asarray(asphalt(size, seed)).astype(float)
     u = (np.arange(size) + 0.5) / size
     v = (np.arange(size) + 0.5) / size
     paint = np.zeros((size, size), dtype=bool)
-    half_line = LINE_W_M / width_m / 2
+    half_line = line_m / width_m / 2
     for centre in (EDGE_INSET_M / width_m, 1 - EDGE_INSET_M / width_m):
         paint[:, np.abs(u - centre) <= half_line] = True
     if centre_line:
@@ -294,6 +296,12 @@ def road_plain(width_m: float = ROAD_PLAIN_WIDTH_M, size: int = 512, seed: int =
     Australian narrow seals generally carry no centre line; most single-lane ones in Tasmania have no edge lines
     either, but v1 keeps them."""
     return _sealed(width_m, size, seed, centre_line=False)
+
+
+def road_race(width_m: float = ROAD_RACE_WIDTH_M, size: int = 1024, seed: int = 1) -> Image.Image:
+    """A race track's asphalt: a white line along each edge, wider than a road's, and nothing down the middle. What else
+    is painted on it is `core.race`'s."""
+    return _sealed(width_m, size, seed, centre_line=False, line_m=RACE_LINE_W_M)
 
 
 ROAD_FADE_SIZE = (1024, 256)  # (rows along the road, columns across it)
@@ -648,7 +656,8 @@ def dressed_stone(stone: str, size: int = 256, seed: int = 431) -> Image.Image:
     return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
 
 
-LIBRARY = {"asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_plain": road_plain, "gravel_road": gravel_road,
+LIBRARY = {"asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_plain": road_plain,
+           "road_race": road_race, "gravel_road": gravel_road,
            "gravel_road_narrow": gravel_road_narrow, "dirt_road": dirt_road, "dirt_road_narrow": dirt_road_narrow,
            "track_mouth": track_mouth, "grass": grass, "ground": ground, "steel": steel, "water": water,
            "kerb": kerb, "ballast": ballast, "ground_cut": ground_cut, "tunnel_light": tunnel_light,
