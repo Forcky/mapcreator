@@ -96,6 +96,25 @@ def test_the_rule_stands_at_the_top_of_a_bank():
     assert lines(recs).distance(ctx.tarmac) >= barriers.RULE_CLEAR_M - 0.1
 
 
+def test_the_rule_moves_up_to_the_brow_behind_a_trap():
+    # The ground falls away right behind the trap, 0.4 m a metre.
+    trap = shapely.box(210, -30, 240, 30)
+    ctx = oval(ground=lambda e, n: 10.0 - 0.4 * np.clip(np.asarray(e) - 240, 0, 20))
+    ctx.patches.append(race.Patch("trap_0", trap, lambda e, n: 0 * e, "SAND", "gravel"))
+    r = next(r for r in barriers.plan(venue(), ctx) if shapely.LineString(r["line"]).crosses(
+        shapely.LineString([(205, 0), (280, 0)])))
+    gap = shapely.LineString(r["line"]).distance(trap)
+    assert 1.0 <= gap - barriers.depth(r) / 2 + 0.1 and gap < 2.6
+
+
+def test_a_collider_covers_the_barrier_on_a_slope():
+    recs, got, ctx = planned(fact("a", "tyre", [(-50, -70), (50, -70)], rows=4, backing="rail"),
+                             ctx=oval(ground=lambda e, n: 10.0 + 0.4 * np.asarray(n) + 0.0 * np.asarray(e)))
+    drawn = np.concatenate([m.positions[:, 1] for m in got.meshes if m.renderable])
+    wall = next(m for m in got.meshes if not m.renderable).positions[:, 1]
+    assert wall.max() >= drawn.max() - 0.05 and wall.min() <= drawn.min() + 0.3
+
+
 def test_the_rule_leaves_alone_a_side_with_its_own_barrier_and_a_surveyed_track():
     wall = {"id": 7, "tags": {"barrier": "wall"}, "xy": [[-140.0, -65.0], [140.0, -65.0]]}
     recs = barriers.plan(venue([wall]), oval())

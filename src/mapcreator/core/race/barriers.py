@@ -36,7 +36,7 @@ import numpy as np
 import shapely
 import shapely.ops
 from PIL import Image, ImageDraw
-from scipy.ndimage import gaussian_filter1d, minimum_filter1d
+from scipy.ndimage import gaussian_filter1d, maximum_filter1d, minimum_filter1d
 from scipy.spatial import cKDTree
 
 from mapcreator.core import decks, power, textures
@@ -62,6 +62,8 @@ TYRE_ROWS = 3
 RAY_M = 100.0
 DROP_M, DROP_OVER_M = 1.0, 4.0  # ground falling this much over this far is a bank, and the rail stands at its top
 BANK_CLEAR_M = 4.0  # but no closer to the tarmac than this
+UP_BANK_M, UP_CLEAR_M = 5.0, 2.5  # then moved up to this far to the brow itself, and to this near the tarmac
+UP_RISE_M, BROW_M = 0.3, 0.1  # where that lifts it this much; this far below the highest ground there is the brow
 RAY_EVERY_M = 5.0
 RAY_WINDOW_M = 25.0  # the angles are taken together over this much of the barrier
 RAY_MIN = 3
@@ -292,7 +294,8 @@ def _by_rule(ctx: Context, known: list) -> list[dict]:
                         continue
                     for piece in shapely.get_parts(shapely.difference(shapely.LineString(line), road)):
                         if piece.length >= MIN_RULE_PIECE_M:
-                            out.append(shapely.get_coordinates(shapely.simplify(piece, 0.05)))
+                            got = _up_to_the_brow(shapely.get_coordinates(piece), ctx, traps, closed=keep.all())
+                            out.append(shapely.get_coordinates(shapely.simplify(shapely.LineString(got), 0.05)))
     recs = []
     common = {"source": "rule", "licence": None, "estimated": True}
     for k, (line, tyres) in enumerate(_tyre_runs(ctx, out)):
@@ -313,6 +316,33 @@ def _before_a_drop(want: np.ndarray, edge: np.ndarray, out: np.ndarray, ctx: Con
     per_m = 1 / float(ctx.s[1] - ctx.s[0])
     top = minimum_filter1d(np.minimum(top, want), 2 * int(BLEND_M * per_m) + 1, mode="wrap" if closed else "nearest")
     return np.minimum(want, _blur(top, BLEND_M / 2 * per_m, closed)) if falls.any() else want
+
+
+def _up_to_the_brow(line: np.ndarray, ctx: Context, traps: list, closed: bool) -> np.ndarray:
+    """The line moved in where the ground falls away between the tarmac or a trap and it. Down a bank a car would meet
+    it in the air."""
+    p = shapely.points(line)
+    clear = {UP_CLEAR_M: ctx.tarmac}
+    if traps:
+        clear[1.0 + (_tyres_deep(TYRE_ROWS) + RAIL_D) / 2] = shapely.union_all(traps)
+    room = np.column_stack([shapely.distance(p, g) - m for m, g in clear.items()])
+    at = room.argmin(axis=1)
+    near = np.array([shapely.get_coordinates(shapely.shortest_line(q, list(clear.values())[k]))[1]
+                     for q, k in zip(p, at)])
+    u = near - line
+    u /= np.maximum(np.hypot(*u.T), 1e-9)[:, None]
+    room = np.clip(room.min(axis=1), 0.0, UP_BANK_M)
+    k = np.linspace(0, 1, 21)
+    q = line[:, None] + u[:, None] * (room[:, None] * k)[..., None]
+    z = np.asarray(ctx.ground(q[..., 0].ravel(), q[..., 1].ravel()), float).reshape(len(line), -1)
+    top = np.nanmax(np.where(np.isfinite(z), z, -np.inf), axis=1)
+    first = (z >= top[:, None] - BROW_M).argmax(axis=1)
+    move = np.where(top - z[:, 0] >= UP_RISE_M, room * k[first], 0.0)
+    mode = "wrap" if closed else "nearest"
+    step = max(float(np.median(np.hypot(*np.diff(line, axis=0).T))), 0.1)
+    held = maximum_filter1d(move, 2 * int(BLEND_M / 2 / step) + 1, mode=mode)
+    move = np.minimum(gaussian_filter1d(held, BLEND_M / 4 / step, mode=mode), room)
+    return line + u * move[:, None]
 
 
 def _blur(a: np.ndarray, sigma: float, closed: bool) -> np.ndarray:
@@ -546,10 +576,11 @@ def _collider(name: str, r: dict, line: np.ndarray, ctx: Context) -> Mesh:
     face = depth(r) / 2
     front, back = decks.offset(line, face), decks.offset(line, -face)
     ring = np.vstack([front, back[::-1], front[:1]])
-    z = _base(line, ctx)
-    z = np.r_[z, z[::-1], z[:1]]
-    top = max(r["height_m"], r["fence_m"])
-    pos, uv, tri = _strip(ring, z - COLLIDER_SINK_M, z + top, ctx.frame, 4.0)
+    # On a slope each row of stacks stands on its own ground: from under the lowest to the top of the highest.
+    z = np.array([_base(side, ctx) for side in (front, line, back)])
+    lo, hi = z.min(axis=0) - COLLIDER_SINK_M, z.max(axis=0) + max(r["height_m"], r["fence_m"])
+    lo, hi = (np.r_[h, h[::-1], h[:1]] for h in (lo, hi))
+    pos, uv, tri = _strip(ring, lo, hi, ctx.frame, 4.0)
     t, _ = decks.frames(line)  # not the ring's own, which turns back on itself inside a tight bend
     out = np.vstack([np.column_stack([-t[:, 1], t[:, 0]]), np.column_stack([t[:, 1], -t[:, 0]])[::-1]])
     out = np.vstack([out, out[:1]])
