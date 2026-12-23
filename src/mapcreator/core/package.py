@@ -281,7 +281,7 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
                    tree_list: str | None = None, tree_surfaces: list[str] | None = None,
                    retro_materials: dict[str, tuple[float, float]] | None = None,
                    flashing: tuple[list[str], dict[str, str], str] | None = None,
-                   script: str | None = None, tunnel_lights: bool = False, tunnel_inside: list[str] | tuple[str, ...] = (),
+                   scripts: list[str] | tuple[str, ...] = (), tunnel_lights: bool = False, tunnel_inside: list[str] | tuple[str, ...] = (),
                    street_lights: list | tuple = ()) -> str:
     """Custom Shaders Patch track config (`extension/ext_config.ini`). Vanilla AC ignores it.
 
@@ -325,12 +325,13 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
       `[MATERIAL_ADJUSTMENT_n]` of ksEmissive under it, off between flashes, as CSP's own `leipzig_stadtpark.ini` and
       `pudsey.ini` flash "blinking yellow traffic lights". `[CONDITION_...]`'s suffix is CSP's own, numbering it
       clear of the conditions an included file defines (`pudsey.ini` writes it so).
-    - `script` (a file name next to this one) is a track Lua script, as a `[SCRIPT_...]` section with `SCRIPT=`: the
-      traffic signals' cycling (`core.signals.cycle_script`), when the job asks for it in place of the flashing. The
+    - `scripts` (file names next to this one) are track Lua scripts, each as a `[SCRIPT_...]` section with `SCRIPT=`:
+      the traffic signals' cycling (`core.signals.cycle_script`), when the job asks for it in place of the flashing, and
+      the flags at a race track's marshal posts (`core.marshal_flags`). The
       section is the one CSP's track-script library names (acc-lua-sdk `ac_track_script.lua`: `script.update` "for
       `[SCRIPT_...]` called when sim updates"), with the key CSP documents for the same section on a server
-      (acc-extension-config wiki, "Misc - Server extra options", Online scripts: `SCRIPT = path`). It only changes
-      materials, so it needs none of `[_SCRIPTING_PHYSICS]`'s permissions (`ALLOW_TRACK_SCRIPTS` is for "access [to]
+      (acc-extension-config wiki, "Misc - Server extra options", Online scripts: `SCRIPT = path`). They only change
+      materials and show or hide meshes, so it needs none of `[_SCRIPTING_PHYSICS]`'s permissions (`ALLOW_TRACK_SCRIPTS` is for "access [to]
       physics API", wiki "Tracks - General extended physics options").
     - `tunnel_lights` lights the route's tunnels (`core.tunnels`): a `[CONDITION_...]` of INPUT=ONE ("always returns 1",
       wiki "Tracks - Conditions"), so they're on by day as well as at night (a light's default CONDITION is
@@ -394,7 +395,7 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
         ("RAIN_FX", {"PUDDLES_MATERIALS": ", ".join(list(road_materials) + list(gravel_materials)),
                      "SOAKING_MATERIALS": ", ".join(road_materials),
                      "ROUGH_MATERIALS": ", ".join(list(grass_materials) + list(bare_ground) + list(gravel_materials))}),
-    ] + tyres + trees + ([("SCRIPT_...", {"SCRIPT": script})] if script else []))
+    ] + tyres + trees + [("SCRIPT_...", {"SCRIPT": s}) for s in scripts])
     return text
 
 
