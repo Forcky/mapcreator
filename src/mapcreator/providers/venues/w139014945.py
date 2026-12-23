@@ -81,6 +81,15 @@ FACTS = {
     "start_lights": {"at": [147.2948755, -42.7462245], "arm_m": 1.7, **PHOTO},
     # The ways OSM maps as driveways: the pit entry, off the inside of the last corner, then the pit lane.
     "pit_lane": {"ways": [1030896542, 1030896556], **PHOTO},
+    # The one trap, outside the bend 745 m along OSM's line: its edge found by colour, then checked by eye.
+    "gravel_traps": [{"outline": [[147.299513, -42.745003], [147.299517, -42.745015], [147.299627, -42.7451],
+                                  [147.299861, -42.745358], [147.299943, -42.745521], [147.299985, -42.745659],
+                                  [147.300009, -42.74568], [147.300038, -42.745662], [147.300051, -42.745639],
+                                  [147.300212, -42.745527], [147.3002, -42.745479], [147.300142, -42.74538],
+                                  [147.299922, -42.745205], [147.299876, -42.745152], [147.299619, -42.744955],
+                                  [147.29959, -42.744961], [147.299578, -42.744955], [147.299513, -42.745003]],
+                      "source": "Traced on theLIST AerialPhoto2024 (built since the 2022 photo)",
+                      "licence": "CC BY 3.0 AU", "estimated": False}],
     "ripple_strips": [{"place": place, "block_m": block, "line": line, "width_m": STRIP_WIDTH_M[place],
                        "colours": ["blue", "white"], **STRIP_PHOTO} for place, block, line in STRIPS],
 }
