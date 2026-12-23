@@ -283,9 +283,9 @@ def test_the_same_step_stays_where_the_ground_is_coarse_and_on_a_slow_street():
 
 def test_mend_speed_trusts_a_highway_s_limit_and_not_a_back_road_s():
     kmh = {k: round(pf.mend_speed(*k) * 3.6) for k in [
-        ("trunk", 100.0), ("secondary", 100.0), ("residential", 100.0), ("trunk", 60.0), ("motorway_link", None),
+        ("trunk", 100.0), ("secondary", 100.0), ("residential", 100.0), ("trunk", 60.0), ("trunk", 80.0), ("trunk_link", 80.0), ("motorway_link", None),
         ("motorway", None), ("track", None), (None, None)]}
-    assert list(kmh.values()) == [100, 80, 60, 60, 60, 100, 50, 50]
+    assert list(kmh.values()) == [100, 80, 60, 60, 100, 80, 60, 100, 50, 50]
 
 
 def test_a_bridge_mapped_short_is_bridged_from_the_top_of_its_batters():

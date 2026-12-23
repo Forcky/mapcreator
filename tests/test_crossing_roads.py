@@ -156,7 +156,7 @@ def test_a_hump_far_along_a_highway_under_the_route_s_bridge_is_taken_out_but_a_
 
     top = {}
     for highway in ("trunk", "residential"):
-        (r,) = cr.plan([crossing("under", length=300.0, highway=highway)], c, sec, ground)["roads"]
+        (r,) = cr.plan([crossing("under", length=300.0, highway=highway, tags={"maxspeed": "80"})], c, sec, ground)["roads"]
         top[highway] = max(r["rows"]["z"])
     assert top["trunk"] < 4.6 and top["residential"] > 5.2
 

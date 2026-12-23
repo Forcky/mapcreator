@@ -246,15 +246,22 @@ GRAVITY = 9.81
 MEND_KMH = {"motorway": (110.0, 100.0), "trunk": (110.0, 100.0), "primary": (110.0, 100.0),
             "secondary": (80.0, 60.0), "tertiary": (80.0, 60.0)}
 MEND_KMH_OTHER = (60.0, 50.0)
+# A highway posted over a town's 60 km/h is built for more than its sign: it's tested at 100 whatever it says, as the
+# roads measured above were. (The Kingston Bypass and the Southern Outlet are signed 80 where their false humps are.)
+MEND_HIGHWAY_KMH = 100.0
+MEND_TOWN_KMH = 60.0
 
 
 def mend_speed(highway: str | None, posted_kmh: float | None) -> float:
-    """The speed (m/s) a road of this class and posted limit is surely fit for (MEND_KMH)."""
+    """The speed (m/s) a road of this class and posted limit is surely fit for (MEND_KMH, MEND_HIGHWAY_KMH)."""
     highway = str(highway or "")
     most, untagged = MEND_KMH.get(highway.removesuffix("_link"), MEND_KMH_OTHER)
     if highway.endswith("_link"):  # a ramp isn't built for its road's speed
         untagged = 60.0
-    return min(posted_kmh if posted_kmh else untagged, most) / 3.6
+    kmh = min(posted_kmh if posted_kmh else untagged, most)
+    if highway in ("motorway", "trunk", "primary") and kmh > MEND_TOWN_KMH:
+        kmh = max(kmh, MEND_HIGHWAY_KMH)
+    return kmh / 3.6
 
 
 def vertical_g(s: np.ndarray, z: np.ndarray, speed: np.ndarray) -> np.ndarray:
