@@ -11,8 +11,10 @@ these:
 
 A point says where the road should go, to within the width of a finger on the map. So the route has to pass within
 PASS_M of each point, not touch it: `ease` starts the track where the route comes back past the start, ends it where
-it last passes the finish before the turn, leaves out a point the route passes without it, and asks the router for a way that doesn't use a
-corner no car can take. Each change is routed again and judged by the same checks as any preview, and nothing about them
+it last passes the finish before the turn, leaves out a point the route passes without it, moves one the route needs
+across the road or back out of a side street, and asks the router for a way that doesn't use a corner no car can take. A
+circuit's points are all points in between: its first, which is also its last, is moved like the others and never left
+out. Each change is routed again and judged by the same checks as any preview, and nothing about them
 is loosened. If no change gives a route a build accepts, the person gets the first answer: what's wrong, and where.
 
 The preview then carries the points as moved (`waypoints`, which the page and `api.submit_job` build from) and a line
@@ -49,6 +51,10 @@ SAME_TURN_M = 5.0
 # A way round a turn that comes back beside itself, the other way, within BESIDE_M for BESIDE_RUN_M more of the route
 # than before has only turned round further on: at the next gap in a divided road's median, say (Darwin, Dec 2026).
 BESIDE_M, BESIDE_RUN_M, BESIDE_STEP_M = 30.0, 100.0, 10.0
+# A point in between moves this far clear of the road the route drove twice to reach it, and never along its own road:
+# only to where the route runs the other way or across (the cosine of the angle between them is under this).
+MOVE_CLEAR_M, MOVE_COS = 5.0, 0.5
+MIN_CIRCUIT_POINTS = 4  # as sent, the first again at the end
 # How far past a corner the road it turns into is kept off (`_changes`).
 CORNER_M = 15.0
 # Router requests, the first aside, and how long to go on asking: someone is dragging a marker about.
@@ -67,6 +73,11 @@ Route = Callable[[Sequence[Waypoint], Sequence[tuple[float, float]]], dict]
 
 def passed_message(n: int) -> str:
     return f"Point {n} is just off the road, so the route passes it without turning in."
+
+
+def moved_message(n: int) -> str:
+    return (f"Point {n} has moved to where the route passes it, because the route would have had to turn round to "
+            "reach it on the far side of the road or in a side street.")
 
 
 class _Line:
@@ -100,14 +111,22 @@ class _Line:
         near = np.flatnonzero(self._gap(p, after, self.length) <= within_m)
         return float(self.s[near[0]]) if len(near) else None
 
+    def heading(self, m: float) -> np.ndarray:
+        """The way the line runs just before `m` metres along, a unit vector."""
+        b = min(max(m, 2 * self.STEP_M), self.length)
+        d = np.array([np.interp(b, self.s, self.xy[:, k]) - np.interp(b - 2 * self.STEP_M, self.s, self.xy[:, k])
+                      for k in (0, 1)])
+        return d / max(float(np.hypot(*d)), 1e-9)
+
     def at(self, m: float) -> Waypoint:
         return Waypoint(lon=round(float(np.interp(m, self.nodes, self._lonlat[:, 0])), 7),
                         lat=round(float(np.interp(m, self.nodes, self._lonlat[:, 1])), 7))
 
 
-def ease(route: Route, waypoints: Sequence[Waypoint], to_xy, errors: tuple[type[Exception], ...]) -> dict:
+def ease(route: Route, waypoints: Sequence[Waypoint], to_xy, errors: tuple[type[Exception], ...], *,
+         circuit: bool = False) -> dict:
     """The preview for `waypoints`, eased where it turns back (module notes). `route` asks the router; `errors` are
-    what it raises where there's no route."""
+    what it raises where there's no route. `circuit`: the last point is the first again, and stays so."""
     first = route(waypoints, ())
     if "turns_back" not in first or "too_short" in first:
         return first
@@ -118,7 +137,7 @@ def ease(route: Route, waypoints: Sequence[Waypoint], to_xy, errors: tuple[type[
     while "turns_back" in preview:
         turn = preview["turns_back"]
         found = None
-        for new_points, new_avoid, note in _changes(preview, points, avoid, needed, to_xy):
+        for new_points, new_avoid, note in _changes(preview, points, avoid, needed, to_xy, circuit):
             if asks >= MAX_ASKS or time.monotonic() - started > BUDGET_S:
                 return first
             asks += 1
@@ -151,7 +170,7 @@ def ease(route: Route, waypoints: Sequence[Waypoint], to_xy, errors: tuple[type[
     return {**preview, "eased": notes, "waypoints": [{"lon": w.lon, "lat": w.lat} for _, w in points]}
 
 
-def _changes(preview: dict, points: list, avoid: list, needed: set, to_xy):
+def _changes(preview: dict, points: list, avoid: list, needed: set, to_xy, circuit: bool = False):
     """The changes to try for a preview that turns back, likeliest first: (points, spots to avoid, the note)."""
     line = _Line(preview, to_xy)
     total = line.length
@@ -165,21 +184,57 @@ def _changes(preview: dict, points: list, avoid: list, needed: set, to_xy):
         at.append(line.nearest(p, at[-1], total)[0])
     at.append(total)
     # A point the route turns at. If the route doesn't pass it anyway, `_follows` says so.
-    for i in sorted(range(1, len(points) - 1), key=lambda i: abs(at[i] - turn))[:2]:
-        if points[i][0] in needed:
+    near = sorted(range(0 if circuit else 1, len(points) - 1),
+                  key=lambda i: min(abs(at[i] - turn), total - turn if i == 0 else np.inf))[:2]
+    for i in near:
+        if i == 0 or points[i][0] in needed or (circuit and len(points) <= MIN_CIRCUIT_POINTS):
             continue
         yield points[:i] + points[i + 1:], avoid, passed_message(points[i][0] + 1)
-    m, d = line.nearest(xy[0], turn + CLEAR_M, min(skip, at[1]))
-    if d <= PASS_M:
-        yield [(points[0][0], line.at(m)), *points[1:]], avoid, START_MOVED
-    m, d = line.nearest(xy[-1], max(total - skip, at[-2]), turn - CLEAR_M)
-    if d <= PASS_M:
-        yield [*points[:-1], (points[-1][0], line.at(m))], avoid, FINISH_MOVED
+    # Or one it needs, moved to where the route passes it: opposite, or at the mouth of its side street.
+    twice = float(preview["turns_back"]["retraced_m"]) + MOVE_CLEAR_M
+    for i in near:
+        for m in _passes(line, xy[i], at, i, turn, twice):
+            moved = (points[i][0], line.at(m))
+            new = points[:i] + [moved] + points[i + 1:]
+            if i == 0:
+                new[-1] = (points[-1][0], moved[1])
+            yield new, avoid, moved_message(points[i][0] + 1)
+    if not circuit:
+        m, d = line.nearest(xy[0], turn + CLEAR_M, min(skip, at[1]))
+        if d <= PASS_M:
+            yield [(points[0][0], line.at(m)), *points[1:]], avoid, START_MOVED
+        m, d = line.nearest(xy[-1], max(total - skip, at[-2]), turn - CLEAR_M)
+        if d <= PASS_M:
+            yield [*points[:-1], (points[-1][0], line.at(m))], avoid, FINISH_MOVED
     # On the road the corner turns into, not the one it leaves.
     ahead = line.nodes[line.nodes > turn + 0.2]
     if len(ahead):
         spot = line.at(min((turn + float(ahead[0])) / 2, turn + CORNER_M))
         yield points, [*avoid, (spot.lon, spot.lat)], OTHER_WAY
+
+
+def _passes(line: _Line, p: np.ndarray, at: list[float], i: int, turn: float, twice: float) -> list[float]:
+    """Where else the route passes point `i` (at `p`), nearest first: the nearest place before it and after it, off the
+    `twice` metres either side of the turn, and not further along the road the route reaches the point on. `at`: how far
+    along each point is; a circuit's first (`i` 0) has its earlier leg at the line's end."""
+    if i == 0:
+        spans, own = [(0.0, at[1]), (at[-2], line.length)], line.heading(line.length)
+    else:
+        spans, own = [(at[i - 1], at[i]), (at[i], at[i + 1])], line.heading(at[i])
+    off = np.abs(line.s - turn)
+    if i == 0:  # the line's end runs on into its start
+        off = np.minimum(off, line.length - off)
+    found = []
+    for lo, hi in spans:
+        gap = np.hypot(*(line.xy - p).T)
+        gap[(line.s < lo) | (line.s > hi) | (off < twice)] = np.inf
+        for k in np.argsort(gap, kind="stable"):
+            if not gap[k] <= PASS_M:
+                break
+            if float(line.heading(line.s[k]) @ own) < MOVE_COS:
+                found.append((float(gap[k]), float(line.s[k])))
+                break
+    return [m for _, m in sorted(found)]
 
 
 def _follows(preview: dict, points: list, asked: Sequence[Waypoint], to_xy) -> bool:

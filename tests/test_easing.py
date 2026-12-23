@@ -59,6 +59,27 @@ def side_street(length_m: float) -> dict:
                  ((6, 50), {"highway": "residential", "name": "Side Street"}))
 
 
+def divided_with_a_short_cut() -> dict:
+    """`divided`, and a straight road from its start to beyond its far end, shorter than Main Road."""
+    data = divided()
+    more = roads({60: (0, -300), 61: (4000, -300)},
+                 ((60, 61), {"highway": "residential", "name": "Back Road"}),
+                 ((1, 60), {"highway": "residential", "name": "West Street"}),
+                 ((11, 61), {"highway": "residential", "name": "East Street"}))
+    for e in more["elements"]:
+        e["id"] += 1000 if e["type"] == "way" else 0
+    return {"elements": data["elements"] + more["elements"]}
+
+
+def block() -> dict:
+    """A town block 1 km square, with a 60 m side street into it halfway along its south side."""
+    main = {"highway": "secondary"}
+    return roads({1: (0, 0), 2: (500, 0), 3: (1000, 0), 4: (1000, 1000), 5: (0, 1000), 6: (500, 60)},
+                 ((1, 2, 3), {**main, "name": "South Street"}), ((3, 4), {**main, "name": "East Street"}),
+                 ((4, 5), {**main, "name": "North Street"}), ((5, 1), {**main, "name": "West Street"}),
+                 ((2, 6), {"highway": "residential", "name": "Side Street"}))
+
+
 def dev(data: dict) -> DevRouter:
     return DevRouter(settings=OVERPASS, fetch=lambda q, s: data)
 
@@ -107,6 +128,47 @@ def test_a_point_just_inside_a_side_street_is_passed(tmp_path, monkeypatch):
     assert "turns_back" not in preview and preview["eased"] == [easing.passed_message(2)]
     assert preview["waypoints"] == [points[0].model_dump(), points[2].model_dump()]
     builds(preview, side_street(60), tmp_path, monkeypatch)
+
+
+def test_a_point_in_between_on_the_wrong_side_of_a_divided_road_moves_across(tmp_path, monkeypatch):
+    # Leaving the point out isn't enough: the shortest way without it is Back Road. So it moves to the side the route
+    # drives.
+    data = divided_with_a_short_cut()
+    points = [at(0, -150), at(1700, 9), at(3000, -300)]
+    router = dev(data)
+    assert "turns_back" in router._route(points, routing.check_region(points))
+    preview = router.preview(points)
+    assert "turns_back" not in preview and preview["eased"] == [easing.moved_message(2)]
+    _, moved, finish = (Waypoint(**w) for w in preview["waypoints"])
+    assert finish == points[2]
+    assert moved.lat == pytest.approx(at(0, 0).lat, abs=1e-6) and moved.lon == pytest.approx(points[1].lon, abs=5e-5)
+    builds(preview, data, tmp_path, monkeypatch)
+
+
+def test_a_circuit_with_a_point_on_the_wrong_side_or_in_a_side_street_is_put_right():
+    for clicked, message in ((at(500, 30), easing.moved_message(2)), (at(1000, 500), None)):
+        points = [at(0, 300), clicked, at(1000, 600), at(400, 1000), at(0, 300)]
+        router = dev(block())
+        preview = router.preview(points, circuit=True)
+        assert "turns_back" not in preview
+        if message is None:
+            assert "eased" not in preview
+        else:
+            assert "turns_back" in router._route(points, routing.check_region(points), circuit=True)
+            assert preview["eased"][0] in (message, easing.passed_message(2))
+        got = preview.get("waypoints") or [w.model_dump() for w in points]
+        assert got[0] == got[-1] and len(got) >= easing.MIN_CIRCUIT_POINTS
+
+
+def test_a_circuit_s_first_point_moves_at_both_ends():
+    points = [at(500, 30), at(1000, 500), at(500, 1000), at(0, 500), at(500, 30)]
+    router = dev(block())
+    assert "turns_back" in router._route(points, routing.check_region(points), circuit=True)
+    preview = router.preview(points, circuit=True)
+    assert "turns_back" not in preview and preview["eased"] == [easing.moved_message(1)]
+    got = [Waypoint(**w) for w in preview["waypoints"]]
+    assert got[0] == got[-1] and got[1:-1] == points[1:-1]
+    Job(track_id="lap", waypoints=got, circuit=True)
 
 
 def test_a_point_well_up_a_side_street_is_still_refused():

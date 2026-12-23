@@ -49,6 +49,11 @@ def test_points_that_shape_a_route_are_on_through_roads(style):
     rows = survey.sample_area(AREA, town(), 20, random.Random(1), style)
     assert len(rows) == 20
     assert all(on_main(p) for r in rows for p in r["points"][1:-1])
+    if style == "points":  # none far out of the way
+        for r in rows:
+            first, *between, last = r["points"]
+            most = survey.DETOUR * survey.metres(first, last) + 100  # clicks land a few metres off
+            assert all(survey.metres(first, p) + survey.metres(p, last) <= most for p in between)
     if style == "loop":
         assert all(survey.metres(r["points"][0], r["points"][-1]) < survey.LOOP_CLOSE_M + 60 for r in rows)
     if style == "circuit":

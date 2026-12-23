@@ -13,8 +13,9 @@ build does, so keep the sample modest.
 A sampled route is what a person clicks: points on roads in one of `AREAS`, each a few metres off the road's line, in
 five styles: both ends on one named road, from one road to another, with points in between, round a loop to a finish
 near the start, and a circuit (`Job.circuit`). Points that shape a route stand on through roads, as a person puts them
-there to say which way to go: one in a dead-end street only asks for a way back out of it. It's drawn at random
-from a seed and never looked at first, so the sample can't be chosen to suit the builder. `run` then does what the page
+there to say which way to go: one in a dead-end street only asks for a way back out of it. They go somewhere near the
+way from one end to the other, or round a rough circle for a loop. Which roads join them is never looked at.
+It's drawn at random from a seed and never looked at first, so the sample can't be chosen to suit the builder. `run` then does what the page
 and the web app do: preview it, refuse what the preview refuses (that person never gets to press Build), send the
 previewed line's points as waypoints (`job_waypoints`, the page's `jobWaypoints`) with the preview's path as the guide,
 and build in a process of its own. Each outcome is one line of JSON; a run carries on where the last one stopped.
@@ -41,6 +42,8 @@ import traceback
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import numpy as np
 
 # (name, state, setting, west, south, east, north)
 AREAS = [
@@ -94,6 +97,9 @@ CLASSES = {"motorway": {"motorway", "trunk", "primary"}, "city": MAIN | MINOR, "
            "town": MAIN | MINOR, "forestry": MAIN | MINOR | {"track"}}
 STYLES = (("one_road", 0.4), ("a_to_b", 0.25), ("points", 0.15), ("loop", 0.1), ("circuit", 0.1))
 MIN_APART_M, MAX_APART_M = 400.0, 25_000.0
+DETOUR = 1.4  # a point in between makes the way no longer than this, as the crow flies
+LOOP_RADIUS_M = (300.0, 4000.0)  # of the rough circle a loop's points stand round
+LOOP_OFF = 0.35  # and how far off it a point may be, as a share of the radius
 LOOP_CLOSE_M = 80.0  # a loop's finish is this near its start
 CLICK_M = 6.0  # how far a click lands from the road's line, one standard deviation
 SHAPE_SPACING_M = 1000.0  # app.js SHAPE_SPACING_M
@@ -114,6 +120,41 @@ def _click(rng: random.Random, p) -> list[float]:
     return [round(p[0] + dx, 6), round(p[1] + dy, 6)]
 
 
+def _between(rng: random.Random, through: list, first, last, count: int) -> list | None:
+    """`count` points on through roads between two ends, in order, none far out of the way; None where that fails."""
+    straight = metres(first, last)
+    found = []
+    for _ in range(50 * count):
+        p = rng.choice(rng.choice(through))
+        if metres(first, p) + metres(p, last) <= DETOUR * straight:
+            found.append(p)
+            if len(found) == count:
+                return sorted(found, key=lambda p: metres(first, p) - metres(p, last))
+    return None
+
+
+def _round(rng: random.Random, through: list, nodes: np.ndarray, count: int) -> list | None:
+    """`count` points on through roads round a rough circle, in order, either way round; None where one has no road.
+    `nodes`: all of `through`'s points."""
+    lon, lat = rng.choice(rng.choice(through))
+    low, high = LOOP_RADIUS_M
+    radius = low * (high / low) ** rng.random()  # as many small loops as big ones
+    k = 111_195 * math.cos(math.radians(lat))
+    start, way = rng.uniform(0, 2 * math.pi), rng.choice((-1, 1))
+    lon += radius * math.cos(start) / k  # the road picked is on the circle, not its middle
+    lat += radius * math.sin(start) / 111_195
+    out = []
+    for i in range(count):
+        a = start + math.pi + way * 2 * math.pi * i / count
+        want = np.array([lon + radius * math.cos(a) / k, lat + radius * math.sin(a) / 111_195])
+        gap = np.hypot(*((nodes - want) * [k, 111_195]).T)
+        p = tuple(nodes[int(np.argmin(gap))].tolist())
+        if gap.min() > LOOP_OFF * radius or p in out:
+            return None
+        out.append(p)
+    return out
+
+
 def sample_area(area, data: dict, count: int, rng: random.Random, only: str | None = None) -> list[dict]:
     """`count` routes in one area, from its roads (Overpass-style JSON)."""
     name, state, setting, w, s, e, n = area
@@ -132,6 +173,7 @@ def sample_area(area, data: dict, count: int, rng: random.Random, only: str | No
             through.append(pts)
         if tags.get("name"):
             by_name[tags["name"]].extend(pts)
+    through_nodes = np.array([p for pts in through for p in pts]).reshape(-1, 2)
     names = sorted(k for k, pts in by_name.items() if len(pts) >= 4)
     out: list[dict] = []
     tries = 0
@@ -148,15 +190,16 @@ def sample_area(area, data: dict, count: int, rng: random.Random, only: str | No
                 points = [rng.choice(rng.choice(ways)) for _ in range(2)]
             elif not through:
                 continue
-            elif style == "points":  # its ends anywhere, and between them in the order a person clicks: outwards
+            elif style == "points":  # its ends anywhere, and what's between them in order along the way
                 first, last = (rng.choice(rng.choice(ways)) for _ in range(2))
-                between = [rng.choice(rng.choice(through)) for _ in range(rng.randint(1, 3))]
-                points = [first, *sorted(between, key=lambda p: metres(first, p)), last]
+                between = _between(rng, through, first, last, rng.randint(1, 3))
+                if between is None:
+                    continue
+                points = [first, *between, last]
             else:
-                points = [rng.choice(rng.choice(through)) for _ in range(rng.randint(3, 5))]
-            if style in ("loop", "circuit"):  # round their middle
-                mid = [sum(p[k] for p in points) / len(points) for k in (0, 1)]
-                points.sort(key=lambda p: math.atan2(p[1] - mid[1], p[0] - mid[0]))
+                points = _round(rng, through, through_nodes, rng.randint(3, 6))
+                if points is None:
+                    continue
             if style == "circuit":
                 points.append(points[0])
             if style == "loop":  # back to a point on the start's road or one near it
