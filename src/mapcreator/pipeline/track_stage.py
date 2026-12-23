@@ -334,8 +334,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     meshes = [_kn5_mesh(m, mat_index, m.material in blended) for s in scenes for m in s.meshes]
     for lay, road, avoid, wider, _, placed in logic:
         dummies = logic_dummies(road, scene.frame, avoid, wider, placed)
+        # Round a roundabout's island the line keeps its room from it (`ai_line.ring_clearance`).
+        islands = rb_core.layout_islands(rings, c["s"], lay.reverse) if rings else []
+        line = ai_line.build(road, scene.frame, end_short_m=AI_END_SHORT_M, islands=islands,
+                             start=placed[0] if job.circuit else None)
         if job.circuit:  # its pit boxes stand off the road: the game leaves stuck cars there (`core.pit_boxes`)
-            boxes = pit_boxes.place(road, scene.frame, [m for s in scenes for m in s.meshes], placed[0], GRID_MAX)
+            boxes = pit_boxes.place(road, scene.frame, [m for s in scenes for m in s.meshes], line, placed[0],
+                                    GRID_MAX)
             if len(boxes) < 2:
                 log.warning("%s: no room beside the road for pit boxes; they stay on the grid", lay.key)
             dummies = pit_boxes.instead_of_grid(dummies, boxes)
@@ -361,10 +366,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if multi:
             _write_text(track_dir / f"models_{lay.key}.ini", package.models_ini([kn5_name]), encoding="ascii")
 
-        # Round a roundabout's island the line keeps its room from it (`ai_line.ring_clearance`).
-        islands = rb_core.layout_islands(rings, c["s"], lay.reverse) if rings else []
-        line = ai_line.build(road, scene.frame, end_short_m=AI_END_SHORT_M, islands=islands,
-                             start=gates["start"] if job.circuit else None)
         ai_line.write(layout_dir / "ai" / "fast_lane.ai", line)
         tight = ""
         bend_d, bend_r = ai_line.road_radius(road, end_short_m=AI_END_SHORT_M)  # the road's bends, as validated
@@ -571,7 +572,8 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
                    out_root) -> Scene | None:
     """The street lights (`core.street_lights`) as a scene, from the mesh stage's plan of where a column may stand; None
     without one. Kept clear of what stands beside the road in `scenes` and `boards`, of the trees' trunks, of every
-    layout's spawns, and out from under the bridges over the route. Their records go to `STREET_LIGHTS`."""
+    layout's spawns, off the road as built (every side road, kerb ramp and pram ramp of it), and out from under the
+    bridges over the route. Their records go to `STREET_LIGHTS`."""
     (out_root / STREET_LIGHTS).unlink(missing_ok=True)
     path = work.root / mesh_stage.STAGE / mesh_stage.STREET_LIGHTS
     if not path.exists():
@@ -592,10 +594,16 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
                          sec["slope_left"], sec["slope_right"], built_kerbs)
     lo, hi = np.min(c["xy"], axis=0) - 20.0, np.max(c["xy"], axis=0) + 20.0
     over = stub_closures.TopSurface(meshes, frame, [(*lo, *hi)], prefixes=OVER_THE_ROAD)
+    built_road = validate.RoadSurface([_physics_node(m) for m in meshes if validate.is_road_mesh(m.name)])
+
+    def on_road(en):
+        x, _, z = np.asarray(frame.to_ac(en[:, 0], en[:, 1], np.zeros(len(en)))).T
+        return built_road.covers(np.column_stack([x, z]))
+
     lights, missed = street_lights.place(
         plan, road, trunks=trunks, spawns=np.vstack([spawn_xy(r) for r in roads]),
         standing=street_lights.obstacles(meshes + [m for b in boards.values() for m in b.meshes], frame),
-        under=(lambda e, n: bool(np.isfinite(over(e, n)))) if len(over.tri) else None)
+        under=(lambda e, n: bool(np.isfinite(over(e, n)))) if len(over.tri) else None, on_road=on_road)
     built = street_lights.build(lights, missed, frame)
     work.write_json(STAGE, STREET_LIGHTS, {"version": street_lights.FORMAT_VERSION, **built.stats,
                                            "drawn": built.records(c["s"])})
