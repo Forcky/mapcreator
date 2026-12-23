@@ -72,11 +72,11 @@ DIRT_SURFACE = {
 # grip, but not valid track (Q4), so running on the footpath counts as off the track, as grass does. No sound or
 # vibration (AC's built-in KERB, a race track's rumble strip, isn't a concrete footpath).
 FOOTWAY_SURFACE = {**SURFACES[0], "KEY": "FOOTWAY", "IS_VALID_TRACK": "0"}
-# A race track's own ground (`core.race`), each written only for a track that has some. All are starting values: none has
-# been compared with the game's own files or tried by hand yet.
-# - KERB: a ripple strip. A little under the road's grip (painted concrete), felt through the wheel and heard. It counts
-#   as track, as the rules have it: a car is off once all four wheels are past the edge line, and AC asks for four too.
-# - KERB: a ripple strip, with the values the game's own system/data/surfaces.ini gives KERB.
+# A race track's own ground (`core.race`), each written only for a track that has some. All but KERB are starting values:
+# none has been compared with the game's own files or tried by hand yet.
+# - KERB: a ripple strip, with the values the game's own system/data/surfaces.ini gives KERB: a little under the road's
+#   grip, felt through the wheel and heard. It counts as track, as the rules have it: a car is off once all four wheels
+#   are past the edge line, and AC asks for four too.
 # - SAND: a gravel trap. AC has no digging in, so DAMPING does the slowing; real cars lose about half a g in one.
 # - RUNOFF: sealed run-off, the road's grip but not track.
 # - PITLANE: the working part of a pit lane, where the game holds its speed limit.
