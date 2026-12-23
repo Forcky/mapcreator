@@ -47,6 +47,11 @@ def test_attribution_says_how_the_osm_data_was_selected(tmp_path):
     assert f"also under the ODbL 1.0.\r\n{note}\r\n\r\n" in text
 
 
+def test_attribution_says_that_street_lights_places_are_estimated(tmp_path):
+    assert track_stage.STREET_LIGHTS_LINE in _attribution(tmp_path, street_lights=True).split("\r\n")
+    assert "street lights" not in _attribution(tmp_path)
+
+
 def test_the_note_names_the_index_builder_its_source_and_the_build():
     note = roads.selection_note(INDEXED, build="0123456789ab", source_url="https://example.org/mapcreator")
     assert note == ("The OpenStreetMap data was selected with mapcreator's index builder "
