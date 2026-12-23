@@ -17,7 +17,7 @@ import numpy as np
 import shapely
 
 from mapcreator.config import Settings
-from mapcreator.core import ground_patches, package, race, stub_closures
+from mapcreator.core import centreline, ground_patches, package, race, stub_closures
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.layout import GATE_FROM_END_M, Layout, RaceGrid, RoadModel
 from mapcreator.core.scene import Z_SIGN
@@ -112,29 +112,7 @@ def write_venue(way: int, tracks: dict, route: osm_graph.Route, region, settings
     service = asked("service roads", osm_roads.service_ways_for_bbox, {"elements": []})
     beside = asked("barriers and buildings", osm_roads.venue_for_bbox, [])
     line = shapely.LineString(route.xy)
-    driven = {route.ways[int(w)]["id"] for w in route.seg_way}
-    pits = set((facts.get("pit_lane") or {}).get("ways", ()))
-    ways = []
-    seen: set[int] = set()
-    for data in (tracks, service):
-        where = {e["id"]: (e["lon"], e["lat"]) for e in data["elements"] if e["type"] == "node"}
-        for e in data["elements"]:
-            tags = e.get("tags") or {}
-            if e["type"] != "way" or e["id"] in seen or tags.get("highway") not in (RACEWAY, "service"):
-                continue
-            seen.add(e["id"])
-            xy = _metres([where[n] for n in e["nodes"]], to_xy)
-            if len(xy) < 2 or line.distance(shapely.LineString(xy)) > REACH_M:
-                continue
-            on = shapely.distance(line, shapely.points(xy)) <= MEETS_M
-            meets = [{"node": n, "at_m": round(float(line.project(shapely.Point(p))), 2)}
-                     for n, p, hit in zip(e["nodes"], xy, on) if hit]
-            role = ("circuit" if e["id"] in driven else
-                    "pit_lane" if e["id"] in pits or osm_graph.is_pit_lane(tags) else
-                    "service" if tags["highway"] == "service" else
-                    "link" if len({m["node"] for m in meets}) >= 2 else "raceway")
-            ways.append({"id": e["id"], "role": role, "tags": tags, "xy": xy.tolist(),
-                         "meets": [] if role == "circuit" else meets})
+    ways = _ways_near(route, (tracks, service), facts, to_xy)
     near: dict[str, list] = {"barriers": [], "areas": [], "buildings": []}
     for r in beside:
         xy = _metres(r["lonlat"], to_xy)
@@ -154,6 +132,36 @@ def write_venue(way: int, tracks: dict, route: osm_graph.Route, region, settings
                            "facts": sorted(facts), **({"unavailable": unavailable} if unavailable else {})}}
 
 
+def _ways_near(route: osm_graph.Route, found: Sequence[dict], facts: dict, to_xy) -> list[dict]:
+    """The raceways and service roads of each Overpass-shaped answer in `found` that are near the route, each with its
+    role (`core.race.Venue`)."""
+    line = shapely.LineString(route.xy)
+    driven = {route.ways[int(w)]["id"] for w in route.seg_way}
+    pits = set((facts.get("pit_lane") or {}).get("ways", ()))
+    ways = []
+    seen: set[int] = set()
+    for data in found:
+        where = {e["id"]: (e["lon"], e["lat"]) for e in data["elements"] if e["type"] == "node"}
+        for e in data["elements"]:
+            tags = e.get("tags") or {}
+            if e["type"] != "way" or e["id"] in seen or tags.get("highway") not in (RACEWAY, "service"):
+                continue
+            seen.add(e["id"])
+            xy = _metres([where[n] for n in e["nodes"]], to_xy)
+            if len(xy) < 2 or line.distance(shapely.LineString(xy)) > REACH_M:
+                continue
+            on = shapely.distance(line, shapely.points(xy)) <= MEETS_M
+            meets = [{"node": n, "at_m": round(float(line.project(shapely.Point(p))), 2)}
+                     for n, p, hit in zip(e["nodes"], xy, on) if hit]
+            role = ("circuit" if e["id"] in driven else
+                    "pit_lane" if e["id"] in pits or osm_graph.is_pit_lane(tags) else
+                    "service" if tags["highway"] == "service" else
+                    "link" if len({m["node"] for m in meets}) >= 2 else "raceway")
+            ways.append({"id": e["id"], "role": role, "tags": tags, "xy": xy.tolist(),
+                         "meets": [] if role == "circuit" else meets})
+    return ways
+
+
 def _metres(lonlat, to_xy) -> np.ndarray:
     p = np.asarray(lonlat, dtype=float).reshape(-1, 2)
     return np.round(np.column_stack(to_xy.transform(p[:, 0], p[:, 1])), 3)
@@ -170,6 +178,32 @@ def start_m(place: race.Venue, xy: np.ndarray) -> float:
     line = place.facts.get("start_line")
     at = along(xy, line["xy"]) if line else None
     return GATE_FROM_END_M if at is None else at
+
+
+def layouts_on(route: osm_graph.Route, tracks: dict, to_xy) -> dict | None:
+    """What the map page says of a race track before it's built: its name, its layouts' names the way it's raced, and
+    whether OSM says which way that is (`one_way`; if not, it's the order of the person's points). None for any other
+    road. `route` is closed and starts where the build starts it (`route_stage.started`), so the layouts are the ones
+    the build makes (`drives`): a link that would leave out the start line makes none."""
+    way = circuit_way(route)
+    if way is None:
+        return None
+    facts = venues.load(way, to_xy)
+    raceways = [w for w in (route.ways[i] for i in np.unique(route.seg_way)) if w["tags"].get("highway") == RACEWAY]
+    name = (facts.get("name") or {}).get("value") or next(
+        (w["tags"].get("name") for w in raceways if w["id"] == way), None)
+    place = race.Venue(way, name, ways=sorted(_ways_near(route, (tracks,), facts, to_xy), key=lambda w: w["id"]),
+                       facts=facts)
+    item = dict(race.items()).get("layouts")
+    names = []
+    if item is not None and place.role("link"):
+        c = centreline.smooth(route.xy, closed=True)
+        flat = np.zeros(len(c.s))  # where the layouts run doesn't depend on heights or widths
+        ctx = race.Context(c.s, c.xy, flat, c.heading, c.curvature, flat, flat, flat, flat, None, None,
+                           start_m(place, c.xy), shapely.Polygon())
+        names = [w.name for w in item.walks(place, ctx)]
+    return {"name": name, "layouts": names if len(names) > 1 else [],
+            "one_way": all(osm_graph.one_way(w["tags"]) for w in raceways)}
 
 
 # ----- the items beside the road (`core.race`) -----
