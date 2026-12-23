@@ -57,7 +57,7 @@ PROUD_M = 0.04  # the rings stand this far out from the wall
 COURSE = (0.06, -0.16, 0.0)  # the string course: how far out it stands, its bottom and top about the kerb
 PARAPET_H = 1.0  # the parapet with its coping, as high as its collider
 COPING = (0.12, 0.05)  # the coping's depth, and its overhang on the outside (none on the road's side)
-POST = (0.3, 1.25, 8)  # the round post ending each parapet: radius, height, sides
+POST = (0.3, 1.25, 12)  # the round post ending each parapet: radius, height, sides
 CUTWATER = 1.0  # a cutwater's nose stands out this share of half its pier's thickness times two: a right angle
 BURY_M = 0.5  # walls run on this far below the lowest ground at their foot
 WALL_STEP_M = 1.0  # the ground is read this often along a wall
@@ -370,5 +370,19 @@ def parapet(base: np.ndarray, hb: np.ndarray, sign: float, width: float) -> dict
     _, left = decks.frames(base)
     for i in (0, -1):
         centre = base[i] + decks._unit(left[i]) * sign * radius
-        dressed.append(decks.prism(centre, radius, float(hb[i]) - 0.3, float(hb[i]) + height, sides))
+        dressed.append(_post(centre, radius, float(hb[i]) - 0.3, float(hb[i]) + height, sides))
     return {FACE: face, DRESSED: dressed}
+
+
+def _post(centre: np.ndarray, radius: float, z0: float, z1: float, sides: int) -> decks.Piece:
+    """A round post of dressed stone, its joints level all round it (one drum on another), shaded round. The dressed
+    stone's joints run up its texture, so it lies on its side here."""
+    piece = decks.prism(centre, radius, z0, z1, sides)
+    wall = slice(0, 4 * sides)  # the prism's sides, four corners each, before its caps
+    normals, uvs = piece.nrm.copy(), piece.uv / (DRESSED_M / decks.UV_M)
+    out = piece.pos[wall, :2] - centre
+    normals[wall, :2] = out / np.linalg.norm(out, axis=1, keepdims=True)
+    around = np.repeat(np.arange(sides), 4) + np.tile([0, 1, 1, 0], sides)
+    # A joint at the top, so the top drum is a whole one.
+    uvs[wall] = np.column_stack([z1 - piece.pos[wall, 2], around * 2 * np.pi * radius / sides]) / DRESSED_M
+    return decks.Piece(piece.pos, normals, uvs, piece.tri)

@@ -90,6 +90,7 @@ ABUT_SPILL_M = 0.6  # wider than the deck by this, across it
 COLLIDER_H = 3.0  # colliders reach this high above the ground (a car can't get higher)
 STRIP_LIFT_M = 0.05  # a path's slab stands this far above the ground's highest point across it
 STRIP_DEPTH_M = 0.6  # and reaches this far below, into the ground
+PATH_CROSSFALL = 0.5  # under the route's bridge, ground steeper than this across a path is the bank beside it, not its bed
 
 LINE_KINDS = ("railway", "path")
 TRACKED = ("rail", "light_rail", "narrow_gauge", "disused")  # railways that still have their rails
@@ -764,10 +765,12 @@ def _ground_under(ground, p: np.ndarray, h: np.ndarray, length: float, width: fl
 
 
 def _strip(kind: str, tags: dict, line: np.ndarray, ground, footprint, strips: dict, *, from_top: float | None = None,
-           grade: float = 0.0) -> float:
+           grade: float = 0.0, crossfall: float | None = None) -> float:
     """A railway or path on the built ground along `line`, less the route's footprint: its pieces added to `strips`
     by material. With `from_top` (a railway), its ballast starts at that height where `line` starts and falls at
-    `grade` until it meets the ground: a bank carrying a raised deck's end down. Returns the length drawn."""
+    `grade` until it meets the ground: a bank carrying a raised deck's end down. With `crossfall` (a path), it isn't
+    drawn where the ground falls more steeply than that across it, and its slab reaches down to the ground's low side
+    where it is. Returns the length drawn."""
     whole = shapely.LineString(line)
     geom = whole
     if footprint is not None and not footprint.is_empty:
@@ -782,6 +785,8 @@ def _strip(kind: str, tags: dict, line: np.ndarray, ground, footprint, strips: d
         _, left = decks.frames(pts)
         h = np.column_stack([np.asarray(ground(*(pts + left * o).T), float) for o in (-width / 2, 0.0, width / 2)])
         ok = np.isfinite(h).all(axis=1)
+        if crossfall is not None:
+            ok &= np.ptp(h, axis=1) <= crossfall * width  # not where one is NaN either
         for i0, i1 in _true_runs(ok):
             if i1 - i0 < 3:
                 continue
@@ -798,9 +803,9 @@ def _strip(kind: str, tags: dict, line: np.ndarray, ground, footprint, strips: d
                     strips.setdefault(STEEL, []).extend(decks.running_rails(seg, bed + decks.BALLAST[2], gauge_m(tags)))
             else:
                 w = width / 2
+                deep = STRIP_DEPTH_M + (float(np.ptp(hh, axis=1).max()) if crossfall is not None else 0.0)
                 strips.setdefault(path_material(tags), []).append(
-                    decks.sweep(seg, base + STRIP_LIFT_M, ((-w, -STRIP_DEPTH_M), (w, -STRIP_DEPTH_M), (w, 0.0),
-                                                           (-w, 0.0))))
+                    decks.sweep(seg, base + STRIP_LIFT_M, ((-w, -deep), (w, -deep), (w, 0.0), (-w, 0.0))))
             got += float(cumulative(seg)[-1])
     return got
 
@@ -837,9 +842,11 @@ def _under(cr: dict, route: _Route, frame, dem_sample, ground, footprint, out: B
     reach = (float(route.half[k]) + VERGE_M) / sin + UNDER_REACH_M
     part = _cut(line, cr["line_at_m"] - reach, cr["line_at_m"] + reach)
     strips: dict[str, list[decks.Piece]] = {}
-    got = _strip(kind, tags, part, ground, footprint, strips)
+    got = _strip(kind, tags, part, ground, footprint, strips,
+                 crossfall=PATH_CROSSFALL if kind == "path" else None)
     if not strips:
-        return _left_out(rec, "no ground beside the route to draw it on")
+        return _left_out(rec, "no ground beside the route to draw it on" if kind == "railway" else
+                         "no ground beside the route level enough to draw it on")
     name = f"{'RAILWAY' if kind == 'railway' else 'PATH'}_UNDER_{cr['id']}"
     for material, pieces in strips.items():
         out.meshes += decks.meshes(f"{name}_{material.upper()}", material, pieces, frame)

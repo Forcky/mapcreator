@@ -191,3 +191,14 @@ def test_the_stone_textures_wrap_and_every_material_has_one():
         inside = np.abs(np.diff(image, axis=1)).mean()
         assert np.abs(image[:, 0] - image[:, -1]).mean() < 4 * inside
         assert np.array_equal(image, np.asarray(textures.masonry(stone, 256)))
+
+
+def test_the_end_posts_are_stone_drums_with_level_joints():
+    post = stone_arches._post(np.array([3.0, 4.0]), 0.3, 1.0, 2.55, 12)
+    wall = slice(0, 48)
+    height, across = post.pos[wall, 2], post.uv[wall, 0]
+    # The dressed stone's joints run up its texture: across it goes with height alone, so they lie level.
+    assert np.allclose(across, (2.55 - height) / stone_arches.DRESSED_M)
+    assert np.allclose(np.linalg.norm(post.nrm, axis=1), 1.0)
+    face = np.cross(post.pos[post.tri[:, 1]] - post.pos[post.tri[:, 0]], post.pos[post.tri[:, 2]] - post.pos[post.tri[:, 0]])
+    assert (np.sum(face * post.nrm[post.tri[:, 0]], axis=1) > 0).all()  # wound outwards
