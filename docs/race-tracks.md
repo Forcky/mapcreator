@@ -41,7 +41,7 @@ Add `providers/venues/w<id>.py`, named for the circuit's OpenStreetMap way, with
 | Ends | rise over 2 m | rise over 8 m |
 | Colours | red and white | red and white |
 
-A strip on the way out stops 5 m short of the next one on its side. None is put on the way in. A strip is cut where a pit lane or link road meets the road.
+A strip on the way out stops 5 m short of the next one on its side. None is put on the way in. A strip is cut where a pit lane or link road meets the road, and one placed by the rule also stops where a barrier mapped in OpenStreetMap stands within 0.5 m of its back.
 
 **What that rests on.**
 

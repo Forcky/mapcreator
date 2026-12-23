@@ -102,9 +102,39 @@ def test_no_strip_across_a_pit_lane_mouth():
     ctx = oval()
     x, y = ctx.beside(30, -8)
     mouth = shapely.box(x - 5, y - 5, x + 5, y + 5)
-    ctx.patches = [race.Patch("pit", mouth, lambda e, n: 0 * e, "PITLANE", "road", centreline=np.zeros((2, 2)))]
+    ctx.patches = [race.Patch("pit", mouth, lambda e, n: 0 * e, "PITLANE", "road")]
     records = rs.plan(venue(ripple_strips=[fact(ctx, 5, 70, "R", place="outside")]), ctx)
     assert len(records) == 2 and records[0]["to_m"] < 25 and records[1]["from_m"] > 35
+
+
+def test_a_link_leaving_the_other_side_cuts_nothing_here():
+    ctx = oval()
+    x, y = ctx.beside(30, 3)  # most of it over the road and to the left, 0.4 m of it past the right edge
+    ctx.patches = [race.Patch("link", shapely.box(x - 5, y - 8.4, x + 5, y + 8), lambda e, n: 0 * e, "LINK", "road")]
+    assert len(rs.plan(venue(ripple_strips=[fact(ctx, 5, 70, "R", place="outside")]), ctx)) == 1
+    assert len(rs.plan(venue(ripple_strips=[fact(ctx, 5, 70, "L", place="outside")]), ctx)) == 2
+
+
+def test_the_rule_keeps_off_a_mapped_barrier_and_a_traced_strip_does_not():
+    ctx = oval()
+    near = [ctx.beside(d, -6.3) for d in range(300, 331)]
+    place = race.Venue(1, "Test", barriers=[{"id": 1, "tags": {"barrier": "wall"}, "xy": near}])
+    out = [r for r in rs.plan(place, ctx) if r["side"] == "R" and r["from_m"] < 330]
+    assert out and all(r["to_m"] < 300 for r in out)
+    traced = [fact(ctx, 290, 330, "R", place="outside")]
+    (r,) = rs.plan(race.Venue(1, "Test", barriers=place.barriers, facts={"ripple_strips": traced}), ctx)
+    assert r["to_m"] == pytest.approx(330, abs=0.5)
+
+
+def test_a_strip_shows_above_raised_run_off():
+    ctx = oval()
+    verge = ctx.ground
+    line = shapely.LineString(ctx.xy)
+    ctx.ground = lambda e, n: verge(e, n) + 0.12 * np.clip(shapely.distance(line, shapely.points(e, n)) - HALF, 0, None)
+    (r,) = rs.plan(venue(ripple_strips=[fact(ctx, 160, 200, "R", place="outside")]), ctx)
+    rows = rs.build([r], ctx).meshes[0].positions.reshape(-1, 4, 3).astype(float)
+    e, n, h = ctx.frame.from_ac(rows[:, 2])
+    assert (h - ctx.ground(e, n)).max() == pytest.approx(r["rise_m"], abs=2e-3) and (h > ctx.ground(e, n) - 1e-3).all()
 
 
 def test_nothing_on_a_strip_is_a_step():

@@ -38,6 +38,9 @@ OUTSIDE_AFTER_M = 15.0
 OUTSIDE_M = 70.0
 BETWEEN_M = 5.0
 SHORTEST_M = 10.0
+SLIVER_M = 0.3  # a patch no wider than twice this along the road's edge is no mouth
+WALL_GAP_M = 0.5  # no nearer than this to a mapped barrier
+RUN_OFF_KEYS = ("GRASS", "SAND", "RUNOFF")  # ground a strip may lie beside; any other patch is a road
 # -- shape, by place: width (measured, +-0.2 m), rise at the back (estimate), how far each end takes to reach them, and
 # the length of a painted block (measured: 1.7-3.4 m inside, 0.95 m outside)
 SHAPES = {"inside": {"width_m": 1.0, "rise_m": 0.05, "taper_m": 2.0, "block_m": 2.5},
@@ -60,7 +63,7 @@ PAINT = {"ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.04, "ksSpecularEX
 def plan(venue: Venue, ctx: Context) -> list[dict]:
     facts = venue.facts.get("ripple_strips")
     records = [_from_fact(f, ctx) for f in facts] if facts else _by_rule(ctx)
-    return [part for r in records for part in _clear_of_mouths(r, ctx)]
+    return [part for r in records for part in _clear(r, venue, ctx)]
 
 
 def _record(side: str, place: str, a: float, b: float, estimated: bool, **known) -> dict:
@@ -111,16 +114,23 @@ def _by_rule(ctx: Context) -> list[dict]:
     return sorted((r for r in found if r["to_m"] - r["from_m"] >= SHORTEST_M), key=lambda r: r["from_m"])
 
 
-def _clear_of_mouths(r: dict, ctx: Context) -> list[dict]:
-    """The strip less where a pit lane or a link road leaves the edge it lies on."""
-    roads = [p.outline for p in ctx.patches if p.centreline is not None]
-    if not roads:
+def _clear(r: dict, venue: Venue, ctx: Context) -> list[dict]:
+    """The strip less where a pit lane or a link road leaves the edge it lies on, and, for one put there by the rule,
+    where a barrier OSM maps stands on it or right behind it."""
+    # A patch's outline may run over the road, and a little out of its far side: only what's beside the road counts.
+    own = shapely.LineString(ctx.xy).buffer(float(max(ctx.half_left.max(), ctx.half_right.max())))
+    roads = [part for p in ctx.patches if p.key and p.key not in RUN_OFF_KEYS
+             for part in shapely.get_parts(p.outline.difference(own)) if not part.buffer(-SLIVER_M).is_empty]
+    walls = [shapely.LineString(b["xy"]) for b in venue.barriers if len(b["xy"]) > 1] if r["estimated"] else []
+    if not roads and not walls:
         return [r]
     d = _rows(r, ctx)
     e, n, _, out = _edge(r["side"], d, ctx)
     mid = r["width_m"] / 2
     points = shapely.points(e + out[:, 0] * mid, n + out[:, 1] * mid)
-    free = shapely.distance(shapely.union_all(roads), points) > r["width_m"]
+    free = (shapely.distance(shapely.union_all(roads), points) > r["width_m"]) if roads else np.ones(len(d), bool)
+    if walls:
+        free &= shapely.distance(shapely.union_all(walls), points) > mid + WALL_GAP_M
     if free.all():
         return [r]
     edges = np.flatnonzero(np.diff(np.concatenate([[False], free, [False]]).astype(int)))
@@ -166,6 +176,9 @@ def _strip(r: dict, name: str, ctx: Context):
     def ground(off):
         g = np.asarray(ctx.ground(e + out[:, 0] * off, n + out[:, 1] * off), dtype=float)
         return np.where(np.isfinite(g), g, h)
+
+    # Sealed run-off can stand higher beside the road than the verge does: the strip still shows above it.
+    top = np.maximum(top, ground(width) + r["rise_m"] * full)
 
     # The back slope runs out until it's as gentle as BACK_RUN over the ground there, which is falling too.
     back = np.full(len(d), BACK_MIN_M)
