@@ -6,9 +6,10 @@ file under the track's `extension/` folder. These are a track's only trees: the 
 
 The models are generated here (dry and wet-forest eucalypts, wattle, tea-tree, myrtle, and pines grown and young), so
 there's no licensing question. They share one bark atlas and one leaf atlas (`sprites`), so every model's
-textures are the same bytes. CSP ships no tree models of its own. Which model draws a tree comes from its height, and where there's
-a vegetation map from its family too (`FAMILY_BANDS`, `core.species`). A model only a handful of a track's trees
-would draw costs as much as any other, so it folds into a similar one (`fold_rare`).
+textures are the same bytes; the bushes (`shrub_model`) add a texture that only they carry. CSP ships no tree
+models of its own. Which model draws a tree comes from its height, and where there's a vegetation map from its
+family too (`FAMILY_BANDS`, `core.species`). A model only a handful of a track's trees would draw costs as much as
+any other, so it folds into a similar one (`fold_rare`).
 
 Model format, re-implemented from the description of Content Manager's tree converter (the reference
 writer, MS-PL); no code copied:
@@ -62,7 +63,8 @@ VERTEX = np.dtype([("pos", "<f4", 3), ("normal", "<f4", 3), ("uv", "<f4", 2), ("
                    ("uv2", "<f2", 2), ("extra", "u1", 4)])
 assert VERTEX.itemsize == 44
 
-MATERIALS = {"bark": ("bark.dds", "bark_nm.dds"), "leaves": ("leaves.dds", "leaves_nm.dds")}
+MATERIALS = {"bark": ("bark.dds", "bark_nm.dds"), "leaves": ("leaves.dds", "leaves_nm.dds"),
+             "shrubs": ("shrubs.dds", "leaves_nm.dds")}  # heath and gorse only
 
 # Per LOD: polygon sides for trunk, limbs and twigs (0 = left out), share of the leaf cards kept,
 # and how much bigger the kept cards get so the crown keeps its fullness.
@@ -420,6 +422,71 @@ def leaf_cards(clusters, kind: Kind, lod: int, rng: np.random.Generator, parts: 
                       np.array([[0, 1, 2], [0, 2, 3]]))
 
 
+# Heath, scrub and gorse (`core.shrubs`): each model is a clump of several bushes, a low dome of upright leaf cards round
+# a few thin stems. They're no `Kind`: they're placed by their own rules, never by a height band.
+HEATH_SHRUB, GORSE_SHRUB = "heath_shrub", "gorse_shrub"
+SHRUBS = {HEATH_SHRUB: (sprites.HEATH_CELL, 1.4, 1.2), GORSE_SHRUB: (sprites.GORSE_CELL, 2.0, 1.35)}  # height, radius
+# Per LOD: leaf cards, how much bigger they're drawn, stems, segments of a stem's round. There are up to a thousand clumps
+# a kilometre near the road, so they're light, and billboards from SHRUB_REACH_M.
+SHRUB_LODS = ((40, 1.0, 5, 3), (20, 1.35, 0, 0), (9, 1.9, 0, 0))
+SHRUB_REACH_M = 60.0
+# Tree FX stands a model's base on the ground under its middle, whatever height the list gives, so on a slope a clump
+# this wide would show daylight under its downhill side. A skirt of upright cards runs down past the base all round, by
+# this share of the clump's height, out of sight in the ground where that's level.
+SHRUB_SKIRT = 0.5
+SKIRT_AT = 0.72  # of the clump's radius: inside its rim, or the cards' ends stand apart from it as sprigs
+SKIRT_CARDS = ((8, 0.6), (6, 0.75), (5, 0.9))  # per LOD, and the share of a card's width drawn: wider ones stick out
+
+
+def shrub_model(name: str, seed: int = 5) -> TreeModel:
+    """A heath or gorse clump, every LOD with the same outline."""
+    cell, height, radius = SHRUBS[name]
+    u0, u1 = (cell + 0.01) / 2, (cell + 0.99) / 2
+    lods = []
+    for (cards, wider, stems, sides), (skirts, across) in zip(SHRUB_LODS, SKIRT_CARDS):
+        rng = np.random.default_rng(seed)
+        bark, leaves = _Parts(), _Parts()
+        for i in range(stems):
+            a = i * 2.39996 + rng.normal(0, 0.3)
+            tip = np.array([np.cos(a) * 0.55 * radius, 0.6 * height, np.sin(a) * 0.55 * radius])
+            foot = tip * [0.35, 0, 0.35] - 0.15 * UP
+            tube(np.array([foot, (foot + tip) / 2 + 0.05 * UP, tip]), np.array([0.025, 0.02, 0.01]), sides, bark,
+                 sprites.GREY_BARK)
+        for i in range(cards):
+            rise = ((i + 0.5) / cards) ** 1.1  # its top's height on the dome, from the rim to the middle
+            a = i * 2.39996 + rng.normal(0, 0.2)
+            level = np.sqrt(1 - rise ** 2)
+            size = 0.62 * height ** 0.5 * wider * rng.uniform(0.88, 1.12)
+            facing = a + rng.normal(0, 0.5)
+            normal = _unit([np.cos(facing), rng.uniform(0.0, 0.35), np.sin(facing)])
+            up = _unit(UP - normal * normal[1])
+            right = np.cross(up, normal)
+            top = height * (0.45 + 0.55 * rise) * rng.uniform(0.86, 1.0)
+            out = max(radius - size * 0.35, 0.3) * level * rng.uniform(0.75, 1.0)
+            centre = np.array([np.cos(a) * out, max(top - size / 2, size / 2 - 0.12), np.sin(a) * out])
+            hs = size / 2
+            pos = np.array([centre - right * hs + up * hs, centre + right * hs + up * hs,
+                            centre + right * hs - up * hs, centre - right * hs - up * hs])
+            # Lit as the dome is, not as its cards stand.
+            dome = _unit([np.cos(a) * level, 0.6 + rise, np.sin(a) * level])
+            leaves.add(pos, np.tile(dome, (4, 1)), np.array([[u0, 0.01], [u1, 0.01], [u1, 0.99], [u0, 0.99]]),
+                       np.array([[0, 1, 2], [0, 2, 3]]))
+        for i in range(skirts):
+            a = 2 * np.pi * (i + 0.5) / skirts
+            out, right = np.array([np.cos(a), 0.0, np.sin(a)]), np.array([-np.sin(a), 0.0, np.cos(a)])
+            low, high = -SHRUB_SKIRT * height, 0.3 * height
+            side = right * 0.5 * (high - low) * across
+            inset = (u1 - u0) * (1 - across) / 2
+            foot = out * SKIRT_AT * radius
+            pos = np.array([foot - side + high * UP, foot + side + high * UP, foot + side + low * UP,
+                            foot - side + low * UP])
+            leaves.add(pos, np.tile(_unit(out + 0.6 * UP), (4, 1)),
+                       np.array([[u0 + inset, 0.01], [u1 - inset, 0.01], [u1 - inset, 0.99], [u0 + inset, 0.99]]),
+                       np.array([[0, 1, 2], [0, 2, 3]]))
+        lods.append(({"bark": bark.geometry()} if stems else {}) | {"shrubs": leaves.geometry()})
+    return TreeModel(name, lods)
+
+
 @dataclass
 class TreeModel:
     name: str
@@ -455,6 +522,8 @@ def build_model(name: str, seed: int, kind: Kind | None = None) -> TreeModel:
 
 def model(name: str, seed: int = 5) -> TreeModel:
     """One model by name: a kind is seeded by its place in KINDS, and a texture variant by its base's."""
+    if name in SHRUBS:
+        return shrub_model(name, seed)
     if name in VARIANTS:
         base, bark = VARIANTS[name]
         return build_model(name, seed + list(KINDS).index(base), replace(KINDS[base], bark=bark))
@@ -466,8 +535,13 @@ def library(seed: int = 5, names=MODEL_NAMES) -> dict[str, TreeModel]:
     return {name: model(name, seed) for name in names}
 
 
+def shrub_textures() -> dict[str, bytes]:
+    """The bushes' own texture, over the shared ones."""
+    return {"shrubs.dds": textures.to_dds(sprites.shrub_sprays(), "DXT5")}
+
+
 def texture_files() -> dict[str, bytes]:
-    """The shared atlases: every model carries the same four files, byte for byte."""
+    """The shared atlases: every tree carries the same four files, byte for byte."""
     bark, bark_nm = sprites.bark_atlas()
     return {
         "bark.dds": textures.to_dds(bark, "DXT1"),
@@ -539,7 +613,15 @@ SHADING = {"SPECULAR": "0.2", "SUBSCATTERING": "0.3", "REFLECTIVITY": "0.2", "BR
 # pale, fine crowns stand 3-10 m from the road, right in the beam, and fill it. At 0.4 it fell to 0.88% and still
 # read right by day. euc_wet's grey bark (lighter by day than the stringybark brown) glared at 0.6: 0.22% to 0.79%
 # on the Huon, 1.76% to 3.13% on Lady Wakehurst (mapcreator#62, the gaming PC's test).
-MODEL_SHADING = {"tea_tree": {"BRIGHTNESS": "0.4"}, "euc_wet": {"BRIGHTNESS": "0.4"}}
+MODEL_SHADING = {"tea_tree": {"BRIGHTNESS": "0.4"}, "euc_wet": {"BRIGHTNESS": "0.4"},
+                 # Low and near the road, as tea-tree, but at 0.4 heath was near black by day in shade, and in
+                 # headlights both were lost in the dark (the gaming PC's test, Dec 2026).
+                 HEATH_SHRUB: {"BRIGHTNESS": "0.6"}, GORSE_SHRUB: {"BRIGHTNESS": "0.5"}}
+# How far Tree FX turns a model's normals to a sphere's. A bush's lower half would then face the ground, and it was near
+# black there; its own are a dome's, facing out and up (`shrub_model`).
+MODEL_SPHERE = {HEATH_SHRUB: "0.2", GORSE_SHRUB: "0.2"}
+# Where these models' last LOD ends: ten heights would be so close that the change to billboards shows.
+MODEL_REACH_M = {HEATH_SHRUB: SHRUB_REACH_M, GORSE_SHRUB: SHRUB_REACH_M}
 
 
 def tree_ini(height: float, half_w: float, mesh_names: list[str], model: str = "") -> str:
@@ -552,11 +634,11 @@ def tree_ini(height: float, half_w: float, mesh_names: list[str], model: str = "
         ("BASIC", {"HEIGHT": f"{height:.3f}", "WIDTH": f"{2 * half_w:.3f}", "CACHE_RESOLUTION": "256,512",
                    "VERTICAL_OFFSET": "0"}),
         ("SHADING", SHADING | MODEL_SHADING.get(model, {})),
-        ("NORMALS", {"BOOST": "0.9", "SPHERE": "1.0"}),
+        ("NORMALS", {"BOOST": "0.9", "SPHERE": MODEL_SPHERE.get(model, "1.0")}),
         ("LEAVES", {"MULT": "20.0", "OFFSET": "0.0"}),
         ("FAKE_SHADOW", {"SIZE": "1.0", "OPACITY": "1.0"}),
     ]
-    last = min(height * 10, LOD_REACH_M)
+    last = MODEL_REACH_M.get(model, min(height * 10, LOD_REACH_M))
     for i, name in enumerate(mesh_names):
         sections.append((f"LOD_{i}", {"MODEL": name, "DISTANCE": f"{last * (i + 1) / len(mesh_names):.1f}"}))
     return package.ini(sections)
@@ -569,9 +651,10 @@ def _texture_hash(data: bytes) -> int:
 
 
 def model_bin(model: TreeModel, tex: dict[str, bytes]) -> bytes:
-    """The model as a Tree FX `.bin`: tree.ini, one .mesh per LOD, and the textures."""
+    """The model as a Tree FX `.bin`: tree.ini, one .mesh per LOD, and those of the textures its materials use."""
     height, half_w = model.box
-    names = sorted(tex)
+    used = {f for lod in model.lods for material in lod for f in MATERIALS[material]}
+    names = sorted(used & set(tex))
     hashes = [_texture_hash(tex[n]) for n in names]
     meshes = [f"lod{i}.mesh" for i in range(len(model.lods))]
     buf = io.BytesIO()
