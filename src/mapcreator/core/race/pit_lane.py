@@ -431,10 +431,13 @@ def _boards(record: dict, ctx: Context):
     for t, u0 in zip(record["limits_m"], (0.0, 0.5)):
         way = drive.way[int(np.abs(drive.t - t).argmin())]
         left = np.array([-way[1], way[0]])
-        # Both on the working lane's side where the wall or the track is on the other.
-        c = drive.at([t])[0] + left * side * (_reach(record, drive, t, side) + BOARD_OUT_M)
-        h = float(ctx.ground(c[0], c[1]))
-        if not math.isfinite(h) or (ctx.tarmac is not None and ctx.tarmac.distance(shapely.Point(c)) < 0.4):
+        # On the working lane's side, as the wall or the track is on the other; there only where this side is all sealed.
+        for s in (side, -side):
+            c = drive.at([t])[0] + left * s * (_reach(record, drive, t, s) + BOARD_OUT_M)
+            h = float(ctx.ground(c[0], c[1]))
+            if math.isfinite(h) and (ctx.tarmac is None or ctx.tarmac.distance(shapely.Point(c)) >= 0.4):
+                break
+        else:
             continue
         spots.append(c)
 

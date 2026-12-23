@@ -194,11 +194,35 @@ def test_garages_have_doors_on_the_lane_and_an_upper_storey():
     by = {m.name: m for m in built.meshes}
     doors = by["PITBUILDING_DOORS"]
     assert np.allclose(-doors.positions[:, 2], -32.0) and np.allclose(doors.normals[:, 2], -1.0)  # facing north
-    assert doors.uvs[:, 0].max() == round(200 / pit_buildings.BAY_M)
+    assert len(doors.positions) == 4 * round(200 / pit_buildings.BAY_M)
     top = by["PITBUILDING_GLASS"].positions[:, 1].max()
     assert top == pytest.approx(2 * pit_buildings.STOREY_M["garages"], abs=0.01)
     assert not by["1WALL_PITBUILDINGS"].renderable
     assert built.zones.contains(shapely.Point(200, -37))
+
+
+def test_doors_go_down_to_a_sloping_ground():
+    ctx = track()
+    ctx.ground = lambda e, n: 0.01 * np.asarray(e, float)  # 2 m of fall along the garages
+    v = venue(areas=[APRON], buildings=[GARAGES])
+    ctx.records["pit_lane"] = pit_lane.plan(v, ctx)
+    by = {m.name: m for m in pit_buildings.build(pit_buildings.plan(v, ctx), ctx).meshes}
+    p = by["PITBUILDING_DOORS"].positions
+    above = p[:, 1] - 0.01 * p[:, 0]
+    storey = pit_buildings.STOREY_M["garages"]
+    assert np.allclose(np.minimum(np.abs(above), np.abs(above - storey)), 0.0, atol=0.03)
+    assert by["PITBUILDING_ROOF"].positions[:, 1].max() >= p[:, 1].max() - 0.05
+
+
+def test_a_speed_board_goes_to_the_other_side_where_this_one_is_sealed():
+    ctx = track()
+    records = pit_lane.plan(venue(areas=[APRON]), ctx)
+    here = pit_lane.build(records, ctx)
+    board = next(m for m in here.meshes if m.name == "PIT_BOARDS").positions
+    ctx.tarmac = ctx.tarmac.union(shapely.box(0, -80, 400, -24))  # everything south of the lane
+    there = next(m for m in pit_lane.build(records, ctx).meshes if m.name == "PIT_BOARDS").positions
+    assert len(there) == len(board)
+    assert (-there[:, 2]).min() > -24.0
 
 
 def test_a_tower_named_by_the_facts_has_estimated_storeys():

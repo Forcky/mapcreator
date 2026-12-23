@@ -141,10 +141,12 @@ def build(records: list[dict], ctx: Context) -> Built:
             ground = np.asarray(ctx.ground(*around.T), dtype=float)
             if not np.isfinite(ground).any():
                 continue
-            # The floor is level with the pit lane's ground at the doors: the wall nearest the lane.
+            # The floor is level with the pit lane's ground at the wall nearest the lane. A long row of garages stands
+            # on a slope: it's level with the highest door there, and each door goes down to its own ground.
             near = np.argsort(shapely.distance(shapely.points(around), drive))[:max(len(around) // 4, 1)]
             front = ground[near][np.isfinite(ground[near])]
-            floor = float(np.median(front)) if len(front) else float(np.nanmax(ground))
+            level = np.max if kind == "garages" else np.median
+            floor = float(level(front)) if len(front) else float(np.nanmax(ground))
             base = float(np.nanmin(ground)) - SINK_M
             floors[r["way"]] = poly, floor
             zones.append(poly)
@@ -165,12 +167,28 @@ def build(records: list[dict], ctx: Context) -> Built:
                 parts[material].quad(ac(e0, n0, lo), ac(e1, n1, lo), ac(e1, n1, hi), ac(e0, n0, hi), normal,
                                      [(0, v0), (repeat, v0), (repeat, v1), (0, v1)])
 
-            if r["from_storey"] == 0:
+            def door_row(lo, hi):
+                """A door a bay, standing on the ground there, with the wall carried on above and below."""
+                bays = max(round(length / BAY_M), 1)
+                at = np.linspace((e0, n0), (e1, n1), bays + 1)
+                foot = np.asarray(ctx.ground(*(at + out * 0.3).T), dtype=float)
+                foot = np.clip(np.where(np.isfinite(foot), foot, lo), base, lo)
+                for a, b, fa, fb in zip(at[:-1], at[1:], foot[:-1], foot[1:]):
+                    for material, la, lb, ha, hb, v0, v1 in (
+                            (PANEL, base, base, fa, fb, 1.0, 0.9),
+                            (DOORS, fa, fb, fa + hi - lo, fb + hi - lo, 1.0, 0.0),
+                            (PANEL, fa + hi - lo, fb + hi - lo, hi, hi, 0.1, 0.0)):
+                        if max(ha - la, hb - lb) > 0.005:
+                            parts[material].quad(ac(*a, la), ac(*b, lb), ac(*b, hb), ac(*a, ha), normal,
+                                                 [(0, v0), (1, v0), (1, v1), (0, v1)])
+
+            has_doors = kind == "garages" and r["from_storey"] == 0 and faces and length >= BAY_M / 2
+            if r["from_storey"] == 0 and not has_doors:
                 wall(PANEL, base, floor, max(round(length / 6.0), 1), 1.0, 0.9)
             for k in range(r["from_storey"], r["storeys"]):
                 lo, hi = floor + k * storey, floor + (k + 1) * storey
-                if kind == "garages" and k == 0 and faces and length >= BAY_M / 2:
-                    wall(DOORS, lo, hi, max(round(length / BAY_M), 1), 1.0, 0.0)
+                if has_doors and k == 0:
+                    door_row(lo, hi)
                 elif (kind == "garages" and k > 0 and faces) or (kind == "tower" and k == r["storeys"] - 1):
                     wall(GLASS, lo, hi, max(round(length / 3.0), 1), 1.0, 0.0)
                 else:
