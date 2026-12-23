@@ -5,7 +5,10 @@ The maintainer's answers to the flyovers research (17 Nov 2026) this follows:
   parapets, abutments, and piers about every PIER_SPAN_M (a guess at a typical beam span) where the gap is over
   PIER_GAP_M. A shallower tagged bridge keeps the road on the ground, with the parapets. Untagged fills
   (`profile.narrow_dips`, mostly culverts) stay embankments, with a 1:2 batter instead of a near-vertical skirt.
-- **Q3:** one generic style: a concrete beam deck with a concrete barrier and one steel rail.
+- **Q3:** one generic style: a concrete beam deck with a concrete barrier and one steel rail. Since Dec 2026 an old
+  masonry arch bridge that a source says is one has its own (`core.stone_arches`: `plan(masonry=)`): the same open
+  span, kerb strip, colliders and ground, with stone parapets, arches and piers in place of the concrete ones, no
+  steel rail and no reflectors.
 - **Q4:** the parapet is solid, and its collider is flush with the barrier's face, so the collision is where the eye
   sees it, with no invisible wall above it: 1.0 m high on the barrier's line, as the guard rails' are
   (`core.roadside`).
@@ -88,7 +91,7 @@ from scipy.ndimage import binary_dilation
 from scipy.spatial import cKDTree
 
 from mapcreator import cpus
-from mapcreator.core import crossing_roads, decks, mesh
+from mapcreator.core import crossing_roads, decks, mesh, stone_arches
 from mapcreator.core.scene import LocalFrame, Mesh
 
 FORMAT_VERSION = 1
@@ -99,6 +102,7 @@ PIER_SPAN_M = 25.0  # about one pier every this many metres: a guess at a typica
 MIN_OPEN_M = 6.0  # an open span shorter than this is built on the ground
 END_ROWS = 2  # an open span starts and ends at least this many rows from the road's ends
 MOUTH_CLEAR_M = 3.0  # and this far from any side road's mouth
+MASONRY_CLEAR_M = 1.0  # a masonry bridge's from one: its arches need the length (Red Bridge's by the Esplanade)
 KERB_M = 1.0  # the kerb and footway strip, from the road's edge to the parapet's face (Q5)
 KERB_RISE_M = 0.1  # its outer edge stands this far above the road's edge: a footway, ramped so a car isn't snagged
 PARAPET_W = crossing_roads.PARAPET_W  # the concrete barrier's thickness (the generic style's, `core.decks`)
@@ -158,6 +162,8 @@ MATERIAL = crossing_roads.CONCRETE
 UNDERSIDE_MATERIAL = crossing_roads.SOFFIT
 RAIL_MATERIAL = "rail"
 COLLIDER_PREFIX = "1WALL_BRIDGE_"  # as `validate.BRIDGE_COLLIDER`
+# A masonry bridge's meshes, by part (`core.stone_arches`), after `BRIDGE_<k>`.
+STONE_MESH = {stone_arches.FACE: "", stone_arches.DRESSED: "_DRESSED", stone_arches.UNDER: "_U"}
 
 
 def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
@@ -261,13 +267,21 @@ def pier_keep_out(c, crossings: list[dict], half: float | np.ndarray = 10.0) -> 
     return sorted(out)
 
 
+def rows(c) -> list[tuple[int, int]]:
+    """The first and last station of each of the route's bridges, as `plan` has them."""
+    return [(i0, i1) for i0, i1 in _runs(c["bridge"]) if i1 > i0] if "bridge" in c else []
+
+
 def plan(c, *, mouths: dict[str, np.ndarray] | None = None, names: list[str] | None = None,
-         under: np.ndarray | None = None, keep_out: list[tuple[float, float]] | None = None) -> list[dict]:
+         under: np.ndarray | None = None, keep_out: list[tuple[float, float]] | None = None,
+         masonry: dict[int, dict] | None = None) -> list[dict]:
     """The route's bridges, as bridges.json lists them (without the geometry `Decks.records` adds). `c` is the
     centreline (`centreline.npz`: s, bridge, z, z_raw, run, fine), `mouths` the side roads' mouths per side
     (`junctions.masks`), `names` each run's way name (or None), `under` the stations where something crosses under
     the route (`under_stations`). On coarse ground the gap is at least the assumed one (`assumed_gap`). `keep_out`:
-    the stretches where no pier stands (`pier_keep_out`: over a road, railway or path crossing under the deck)."""
+    the stretches where no pier stands (`pier_keep_out`: over a road, railway or path crossing under the deck).
+    `masonry`: the style of each bridge that's an old masonry arch one, by its first station (`stone_arches.styles`):
+    its open span is as long as its published arches need, and it has `arches` in place of `piers_m`."""
     s = np.asarray(c["s"], float)
     n = len(s)
     if "bridge" not in c or not np.asarray(c["bridge"]).any():
@@ -275,13 +289,15 @@ def plan(c, *, mouths: dict[str, np.ndarray] | None = None, names: list[str] | N
     gap = np.nan_to_num(np.asarray(c["z"], float) - np.asarray(c["z_raw"], float), nan=np.inf)
     coarse = set(coarse_bridges(c, under))
     step = float(s[1] - s[0]) if n > 1 else 1.0
-    blocked = np.zeros(n, bool)
-    if mouths is not None:
-        blocked = binary_dilation(mouths["L"] | mouths["R"], structure=np.ones(2 * int(MOUTH_CLEAR_M / step) + 1))
+
+    def clear_of(metres):
+        if mouths is None:
+            return np.zeros(n, bool)
+        return binary_dilation(mouths["L"] | mouths["R"], structure=np.ones(2 * int(metres / step) + 1))
+
+    beam, stone = clear_of(MOUTH_CLEAR_M), clear_of(MASONRY_CLEAR_M)
     out = []
-    for i0, i1 in _runs(c["bridge"]):
-        if i1 <= i0:
-            continue
+    for i0, i1 in rows(c):
         g = gap[i0:i1 + 1]
         finite = g[np.isfinite(g)]
         rec = {"id": len(out), "rows": [i0, i1], "from_m": round(float(s[i0]), 1), "to_m": round(float(s[i1]), 1),
@@ -295,17 +311,33 @@ def plan(c, *, mouths: dict[str, np.ndarray] | None = None, names: list[str] | N
             rec["assumed_gap_m"] = round(depth, 2)
             g = np.fmax(g, assumed_gap(s, i0, i1, depth))
             gap[i0:i1 + 1] = g  # for the piers
+        style = (masonry or {}).get(i0)
+        if style is not None:
+            rec["masonry"] = {k: style[k] for k in ("stone", "by", "name", "source") if k in style}
         deep = np.flatnonzero(g >= OPEN_GAP_M)
         if len(deep):
-            a, b = max(i0 + int(deep[0]), END_ROWS), min(i0 + int(deep[-1]), n - 1 - END_ROWS)
+            a, b = i0 + int(deep[0]), i0 + int(deep[-1])
+            if style is not None and style["spans_m"]:
+                # Its published arches at their real size, about the middle of the gap, their ends in the banks.
+                half = (stone_arches.total(style["spans_m"]) / 2 + stone_arches.END_M) / step
+                mid = min(max((a + b) / 2, i0 + half), i1 - half) if i1 - i0 >= 2 * half else (i0 + i1) / 2
+                a = min(a, max(int(math.floor(mid - half)), i0))
+                b = max(b, min(int(math.ceil(mid + half)), i1))
+            a, b = max(a, END_ROWS), min(b, n - 1 - END_ROWS)
             # Clear of side roads' mouths: the longest stretch between them.
+            blocked = beam if style is None else stone
             free = [(p, q) for p, q in _runs(~blocked[a:b + 1])]
             if free:
                 p, q = max(free, key=lambda pq: pq[1] - pq[0])
                 a, b = a + p, a + q
                 if s[b] - s[a] >= MIN_OPEN_M:
                     rec["look"], rec["open_rows"] = "open", [int(a), int(b)]
-                    rec["piers_m"] = _piers(s, gap, a, b, keep_out or [])
+                    placed = stone_arches.arches(style, s, gap, a, b, keep_out or []) if style is not None else None
+                    if placed:
+                        rec["arches"] = placed
+                    else:
+                        rec["piers_m"] = _piers(s, gap, a, b, keep_out or [])
+                        rec.pop("masonry", None)  # no pier would clear what runs under it: a beam deck after all
         out.append(rec)
     return out
 
@@ -588,6 +620,7 @@ class Decks:
         for b in self.bridges:
             if b["id"] in faults:
                 b.update(look="parapets", open_rows=None, piers_m=[], on_ground=list(faults[b["id"]]))
+                b.pop("arches", None)
         self.batter = batter_rows(self.c, self.bridges)
 
     # The ribbon.
@@ -817,6 +850,7 @@ class Decks:
             i0, i1 = b["rows"]
             sp = spans.get(k)
             concrete, under, steel, colliders = [], [], [], []
+            stone = {part: [] for part in stone_arches.KN5} if b.get("masonry") else None
             for side in "LR":
                 quads = np.zeros(self.n - 1, bool)
                 quads[i0:i1] = kerb[side][i0:i1]
@@ -828,12 +862,24 @@ class Decks:
                 for r0, r1 in _runs(rows):
                     if r1 <= r0:
                         continue
-                    face, rail, coll = self._parapet(rb, side, r0, r1, sp)
-                    concrete += face
-                    steel += rail
+                    if stone is not None:
+                        built, coll = self._stone_parapet(rb, side, r0, r1, sp)
+                        for part, pieces in built.items():
+                            stone[part] += pieces
+                    else:
+                        face, rail, coll = self._parapet(rb, side, r0, r1, sp)
+                        concrete += face
+                        steel += rail
                     colliders.append((f"{COLLIDER_PREFIX}{k}{side}" + (f"_{r0}" if len(_runs(rows)) > 1 else ""),
                                       coll))
-            if sp is not None:
+            if sp is not None and stone is not None:
+                left, right = self._fascias(rb, sp)
+                for part, pieces in stone_arches.build(b["arches"], np.asarray(self.c["s"], float)[sp.a:sp.b + 1],
+                                                       left, right, sp.top, ground).items():
+                    stone[part] += pieces
+                stone[stone_arches.FACE] += [self._abutment(rb, sp, row) for row in (sp.a, sp.b)]
+                stats["arches"] = stats.get("arches", 0) + len(b["arches"])
+            elif sp is not None:
                 under.append(self._underside(rb, sp))
                 for row in (sp.a, sp.b):
                     concrete.append(self._abutment(rb, sp, row))
@@ -843,6 +889,9 @@ class Decks:
             out += decks.meshes(f"BRIDGE_{k}", MATERIAL, concrete, frame)
             out += decks.meshes(f"BRIDGE_{k}_U", UNDERSIDE_MATERIAL, under, frame)
             out += decks.meshes(f"BRIDGE_{k}_RAIL", RAIL_MATERIAL, steel, frame)
+            for part, pieces in (stone or {}).items():
+                out += decks.meshes(f"BRIDGE_{k}{STONE_MESH[part]}", f"bridge_{b['masonry']['stone']}{part}", pieces,
+                                    frame)
             for name, (line, base) in colliders:
                 out.append(_collider(name, line, base, frame))
         stats["meshes"] = len(out)
@@ -884,16 +933,41 @@ class Decks:
                                    float(hb[i] + RAIL[0])))
         return concrete, steel, (base, hb)
 
-    def _underside(self, rb: mesh.Ribbon, sp: _Span):
-        """The open span's underside, flat across between the fascias' feet (the barriers' outer faces carried on down,
-        offset along the whole bridge's kerb lines, as its parapets are)."""
+    def _stone_parapet(self, rb: mesh.Ribbon, side: str, r0: int, r1: int, sp: _Span | None):
+        """One run of a masonry bridge's parapet on `side`, rows r0..r1 (`stone_arches.parapet`), with the wall under
+        it where the bridge isn't open (`stone_arches.build` has the rest); and its collider's line and base."""
+        k = rb.road_cols.start - 1 if side == "L" else rb.road_cols.stop
+        sign = 1.0 if side == "L" else -1.0
+        rows = np.arange(r0, r1 + 1)
+        base = np.column_stack([rb.e[rows, k], rb.n[rows, k]])
+        hb = rb.h[rows, k]
+        built = stone_arches.parapet(base, hb, sign, PARAPET_W)
+        outer = decks.offset(base, sign * PARAPET_W)
+        _, left = decks.frames(base)
+        out = np.column_stack([decks._unit(left) * sign, np.zeros(len(rows))])
+        s = np.asarray(self.c["s"], float)[rows]
+        closed = np.ones(len(rows), bool) if sp is None else (rows <= sp.a) | (rows >= sp.b)
+        for q0, q1 in _runs(closed):
+            if q1 > q0:
+                j = slice(q0, q1 + 1)
+                built[stone_arches.FACE].append(_face(
+                    np.column_stack([outer[j], hb[j]]), np.column_stack([outer[j], hb[j] - EDGE_BEAM_M]), out[j], s[j],
+                    (hb[j], hb[j] - EDGE_BEAM_M)))
+        return built, (base, hb)
+
+    def _fascias(self, rb: mesh.Ribbon, sp: _Span) -> tuple[np.ndarray, np.ndarray]:
+        """The open span's outer faces, left and right, at each of its rows: the barriers' carried on down, offset
+        along the whole bridge's kerb lines, as its parapets are."""
         i0, i1 = sp.bridge["rows"]
         rows = np.arange(sp.a, sp.b + 1)
-        edge = {}
-        for side, k, sign in (("L", rb.road_cols.start - 1, 1.0), ("R", rb.road_cols.stop, -1.0)):
-            line = np.column_stack([rb.e[i0:i1 + 1, k], rb.n[i0:i1 + 1, k]])
-            edge[side] = decks.offset(line, sign * PARAPET_W)[rows - i0]
-        left, right = edge["L"], edge["R"]
+        return tuple(decks.offset(np.column_stack([rb.e[i0:i1 + 1, k], rb.n[i0:i1 + 1, k]]),
+                                  sign * PARAPET_W)[rows - i0]
+                     for k, sign in ((rb.road_cols.start - 1, 1.0), (rb.road_cols.stop, -1.0)))
+
+    def _underside(self, rb: mesh.Ribbon, sp: _Span):
+        """The open span's underside, flat across between the fascias' feet (`_fascias`)."""
+        rows = np.arange(sp.a, sp.b + 1)
+        left, right = self._fascias(rb, sp)
         hl, hr = sp.top[:, 0] - DECK_DEPTH_M, sp.top[:, 1] - DECK_DEPTH_M
         s = np.asarray(self.c["s"], float)[rows]
         down = np.tile([0.0, 0.0, -1.0], (len(rows), 1))
@@ -1046,7 +1120,8 @@ def _collider(name: str, line: np.ndarray, base: np.ndarray, frame: LocalFrame) 
 def reflectors(decks: Decks, rb: mesh.Ribbon, frame: LocalFrame, atlas) -> list[Mesh]:
     """A reflector on a short post on each parapet's top every REFLECTOR_SPACING_M, facing both ways: red seen by the
     traffic it's on the left of, white by the traffic it's on the right of, as guide posts' (`core.furniture`). On the
-    furniture's atlas, with its materials, so CSP brightens them at night as it does the posts'."""
+    furniture's atlas, with its materials, so CSP brightens them at night as it does the posts'. None on a masonry
+    bridge's (`core.stone_arches`)."""
     from mapcreator.core import furniture
 
     if not decks:
@@ -1056,10 +1131,14 @@ def reflectors(decks: Decks, rb: mesh.Ribbon, frame: LocalFrame, atlas) -> list[
     heading = np.asarray(decks.c["heading"], float)
     w, d, hgt = REFLECTOR_POST
     rw, rh = REFLECTOR_SIZE
+    stone = np.zeros(decks.n, bool)
+    for b in decks.bridges:
+        if b.get("masonry"):
+            stone[b["rows"][0]:b["rows"][1] + 1] = True
     for side in "LR":
         k = rb.road_cols.start - 1 if side == "L" else rb.road_cols.stop
         outer = decks._outer(rb, side)
-        for r0, r1 in _runs(decks.parapet[side]):
+        for r0, r1 in _runs(decks.parapet[side] & ~stone):
             if s[r1] - s[r0] < 2.0:
                 continue
             for at in np.arange(s[r0] + 1.0, s[r1] - 0.5, REFLECTOR_SPACING_M):

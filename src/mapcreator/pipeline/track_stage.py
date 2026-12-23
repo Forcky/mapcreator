@@ -509,8 +509,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                         source_url=settings.source_url)
     _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), osm_note=osm_note,
                        side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note,
-                       notes=[*(m.ATTRIBUTION_NOTE for m in (lane_marks, bus_stops) if m.MATERIAL in mat_index),
-                              *([SEASONS_LINE] if tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS) else [])],
+                       notes=[m.ATTRIBUTION_NOTE for m in (lane_marks, bus_stops) if m.MATERIAL in mat_index]
+                       + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
+                       + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS)),
                        fences=_fenced(work), street_lights=lamp_scene is not None,
                        race_estimates=any(r.get("estimated") for r in race_track.records(work, mesh_stage.STAGE)),
                        shrub_note=_shrub_note(work))
@@ -890,6 +891,11 @@ STREET_LIGHTS_LINE = ("The street lights' positions are estimated: they're space
 # And of a race track, where any of its details is a rule's.
 RACE_ESTIMATES_LINE = ("Some of the race track's details are estimated: where no open data shows them, they follow "
                        "published circuit standards, not the real place.")
+
+# And of one that crosses an old masonry bridge (`core.stone_arches`).
+ARCHES_LINE = ("The stone or brick arches under this road's old bridges are partly estimated: their number, spans and "
+               "material are as published or mapped where known, and the piers, rise, heights and stonework aren't "
+               "measured.")
 
 
 # And of a track with deciduous trees (`treefx.seasons`).

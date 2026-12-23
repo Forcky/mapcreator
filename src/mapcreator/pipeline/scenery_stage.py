@@ -214,7 +214,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # stand on it. It runs beside this stage, so its plan is worked out here again, without side roads' mouths, which
     # only ever shorten an open span.
     on_ground = bridges_core.carved(dem.sample, c, sec, bridges_core.plan(
-        c, under=bridges_core.under_stations(c, route_stage.crossings(work) + route_stage.crossing_lines(work))))
+        c, under=bridges_core.under_stations(c, route_stage.crossings(work) + route_stage.crossing_lines(work)),
+        masonry=mesh_stage.masonry(c, work.read_json(route_stage.STAGE, "runs.json"), region)))
     # Over a tunnel's box the mesh stage raises the ground to cover it (`tunnels.covered`): the trees there stand on
     # that. Its plan keeps clear of the same mouths, so it's the mesh stage's.
     tunnel_plan = tunnels_core.plan(c, mouths=mesh_stage.mouths_as_planned(work, job, c, sec))
