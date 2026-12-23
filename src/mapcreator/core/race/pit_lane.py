@@ -58,6 +58,9 @@ BOX_WIDE_M = 12.0  # as far apart as they're spread: a car pulls out past the on
 BOX_END_M = 4.0  # from the last box's middle, nearest the entry, to the working lane's start
 BOX_AHEAD_M = 12.0  # from the first box's middle to the working lane's end: room to pull out on to the fast lane
 CAR_HALF_M = 1.0
+ROW_OUT_M = 0.1  # with two rows of boxes: from a parked car's side to the fast lane, and to the working lane's outer edge
+ROWS_MIN_M = 2.2  # between the two rows' middles, at least
+ROWS_APART_M = 2.6  # and where there's room
 BOX_OUT_M = 0.6  # from the parked car's side to the working lane's outer edge, at least
 
 WALL_M = 1.0  # high (FIM 2024, 8.2: 1 m over the platform); its real height isn't known
@@ -307,24 +310,32 @@ def patches(venue: Venue, ctx: Context) -> list[Patch]:
 
 def boxes(found: Lane, ground: shapely.Geometry) -> list[dict]:
     """The pit boxes: parked cars nose first along the working lane, the first nearest the exit, as many as fit up to
-    BOX_MAX and no further apart than BOX_WIDE_M."""
+    BOX_MAX and no further apart than BOX_WIDE_M. Where one row falls short of that and the working lane is wide enough
+    for two cars side by side, a second row stands outside the first, each car beside a gap in it."""
     a, b = found.work[0] + BOX_END_M, found.work[1] - BOX_AHEAD_M
     if b < a:
         return []
     want = min(int((b - a) // BOX_APART_M) + 1, BOX_MAX)
     apart = min((b - a) / (want - 1), BOX_WIDE_M) if want > 1 else 0.0
     width = _work_width(found.drive, found.side, ground)
+
+    def room(t):
+        return float(width[np.abs(found.drive.t - t) <= 3.0].min())
+
+    near = CAR_HALF_M + ROW_OUT_M  # from the fast lane's edge to the inner row's middle
+    row = [(t, room(t)) for t in b - apart * np.arange(want)]
+    row = [(t, r) for t, r in row if r >= WORK_MIN_M]
+    outer = [(t, room(t)) for t in b - apart * (np.arange(want - 1) + 0.5)]
+    outer = [(t, min(r - near, near + ROWS_APART_M)) for t, r in outer if r >= 2 * near + ROWS_MIN_M]
+    outer = outer[:BOX_MAX - len(row)]
+    # One row stands out by the edge, or against the fast lane's far side where the ground is wide: a car needn't cross
+    # it all. The inner of two stands by the fast lane.
+    spots = [(t, near if outer else max(min(r - CAR_HALF_M - BOX_OUT_M, 2 * CAR_HALF_M + BOX_OUT_M), CAR_HALF_M))
+             for t, r in row] + outer
     out = []
-    for t in b - apart * np.arange(want):
-        near = np.abs(found.drive.t - t) <= 3.0
-        room = float(width[near].min())
-        if room < WORK_MIN_M:
-            continue
-        # Out by the edge, or against the fast lane's far side where the ground is wide: a car needn't cross it all.
-        off = FAST_M / 2 + min(room - CAR_HALF_M - BOX_OUT_M, 2 * CAR_HALF_M + BOX_OUT_M)
-        off = max(off, FAST_M / 2 + CAR_HALF_M)
-        e, n = found.drive.at([t])[0] + found.drive.normal([t])[0] * found.side * off
+    for t, off in sorted(spots, reverse=True):
         way = found.drive.normal([t])[0]
+        e, n = found.drive.at([t])[0] + way * found.side * (FAST_M / 2 + off)
         out.append({"item": "box", "k": len(out), "at_m": round(float(t), 2), "e": round(float(e), 3),
                     "n": round(float(n), 3), "heading": round(math.atan2(-way[0], way[1]), 5)})
     return out
