@@ -22,7 +22,8 @@ from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import venues
 from mapcreator.providers.osm import graph, index, overpass
 from mapcreator.providers.osm import roads as osm_roads
-from mapcreator.service.routing import DevRouter
+from mapcreator.service import api, routing
+from mapcreator.service.settings import ServiceSettings
 
 RACEWAY = {"highway": "raceway", "name": "Test Raceway", "oneway": "yes", "access": "private", "surface": "asphalt"}
 PIT = {"highway": "raceway", "name": "Pit Lane"}
@@ -420,10 +421,54 @@ def test_no_grass_grows_through_the_strips_and_patches():
 
 # -- the map page's preview --------------------------------------------------------------------------------------------
 
+@pytest.fixture(scope="module")
+def raceways_alone(tmp_path_factory):
+    """An index of the circuit and nothing else, as the web app has."""
+    data = tracks()["elements"]
+    text = '<osm version="0.6">' + "".join(f'<node id="{e["id"]}" lat="{e["lat"]}" lon="{e["lon"]}"/>' for e in data
+                                          if e["type"] == "node")
+    text += "".join(way_xml(e["id"], e["nodes"], e["tags"]) for e in data if e["type"] == "way"
+                    and e["tags"]["highway"] == "raceway") + "</osm>"
+    src = tmp_path_factory.mktemp("raceways") / "raceways.osm"
+    src.write_text(text, encoding="utf-8")
+    index.build_index(src, src.with_suffix(".sqlite"), reader="xml")
+    return src.with_suffix(".sqlite")
+
+
+class Roads:
+    def preview(self, waypoints, *, circuit=False):
+        return "by road"
+
+
+def waypoints(*places):
+    return [Waypoint(**at(*p)) for p in places]
+
+
+def test_a_circuit_is_previewed_all_round_by_the_build_s_own_router(raceways_alone):
+    router = routing.CircuitRouter(Roads(), raceways_alone)
+    lap = router.preview(waypoints(*(LOOP[i] for i in (0, 15, 30, 45, 0))), circuit=True)
+    assert lap["length_m"] == pytest.approx(np.hypot(*np.diff(LOOP, axis=0).T).sum(), rel=0.01)
+    assert lap["coordinates"][0] == lap["coordinates"][-1]
+    assert lap["race_track"]["layouts"] == ["Main circuit", "Layout 2"]
+
+
+def test_other_previews_go_by_road_and_so_do_all_without_the_index(raceways_alone, tmp_path):
+    lap = waypoints(*(LOOP[i] for i in (0, 15, 30, 45, 0)))
+    off = waypoints(LOOP[0], LOOP[15] * 1.1)  # one point 42 m off the circuit
+    assert routing.CircuitRouter(Roads(), raceways_alone).preview(off) == "by road"
+    assert routing.CircuitRouter(Roads(), tmp_path / "none.sqlite").preview(lap, circuit=True) == "by road"
+
+
+def test_the_web_app_uses_the_raceway_index_it_is_given(raceways_alone):
+    settings = ServiceSettings.from_env({"MAPCREATOR_RACEWAY_INDEX": str(raceways_alone)})
+    assert isinstance(api._default_router(settings), routing.CircuitRouter)
+    assert isinstance(api._default_router(ServiceSettings()), routing.DevRouter)
+
+
 def preview(monkeypatch, raceways, points, circuit=True, roads=EMPTY, scale=1.0):
     monkeypatch.setattr(osm_roads, "for_bbox", lambda *a, **k: roads)
     monkeypatch.setattr(osm_roads, "tracks_for_bbox", lambda *a, **k: (raceways, True))
-    return DevRouter(config.load()).preview([Waypoint(**at(*(LOOP[i] * scale))) for i in points], circuit=circuit)
+    return routing.DevRouter(config.load()).preview([Waypoint(**at(*(LOOP[i] * scale))) for i in points], circuit=circuit)
 
 
 ROUND = (0, 15, 30, 45, 0)
@@ -450,9 +495,7 @@ def test_only_a_race_track_driven_all_round_is_previewed_as_one(monkeypatch):
 
 
 def test_symmons_plains_layouts_go_by_their_own_names():
-    from mapcreator.service.routing import race_track_message
-
     names = [f["name"] for f in venues.load(141008363)["layouts"]]
-    assert race_track_message("Symmons Plains Raceway", names) == (
+    assert routing.race_track_message("Symmons Plains Raceway", names) == (
         "Symmons Plains Raceway is built as a race track with 2 layouts to pick from in the game: Car circuit and Bus "
         "stop circuit.")

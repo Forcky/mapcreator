@@ -2,13 +2,15 @@
 
 The browser wants a quick answer while someone drags markers about, so this
 is separate from the build's own routing (`pipeline/route_stage.py`), which
-runs later on the worker and is the one that counts. Two implementations:
+runs later on the worker and is the one that counts. Three implementations:
 
 - `DevRouter` reuses the build's OSM graph, reading roads from the local OSM
   index when `osm_index` is set, else from an Overpass server. Fine for trying
   the service on one machine; too slow for a public map, and with Overpass,
   too heavy on a shared public server.
 - `GraphHopperRouter` asks a self-hosted GraphHopper with a `car` profile.
+- `CircuitRouter` answers for racing circuits from a small index of them, and hands every other route to
+  another router.
 
 Region checks happen before either router is asked anything, so a point in
 an unsupported state costs nothing. A preview that drives road twice says
@@ -31,14 +33,17 @@ of the area) at INFO: how many points over how far, never the points.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import re
 import time
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import NotRequired, Protocol, TypedDict
 
 import httpx
 import numpy as np
+import shapely
 
 from mapcreator import config
 from mapcreator.core import circuit as circuit_core
@@ -49,6 +54,7 @@ from mapcreator.core.centreline import cumulative
 from mapcreator.job import MAX_GUIDE_POINTS, MAX_SNAP_M, Waypoint
 from mapcreator.pipeline import race_track, route_stage
 from mapcreator.providers.osm import graph as osm_graph
+from mapcreator.providers.osm import index as osm_index
 from mapcreator.providers.osm import overpass
 from mapcreator.providers.osm import roads as osm_roads
 from mapcreator.regions import REGIONS, OutOfArea, Region, job_region, region_for
@@ -56,7 +62,7 @@ from mapcreator.service import easing
 
 log = logging.getLogger(__name__)
 
-__all__ = ["DevRouter", "GraphHopperRouter", "NoRoute", "OutOfArea", "RoutePreview", "Router", "RouterUnavailable",
+__all__ = ["CircuitRouter", "DevRouter", "GraphHopperRouter", "NoRoute", "OutOfArea", "RoutePreview", "Router", "RouterUnavailable",
            "RoutingError", "check_region", "guide", "line_ends", "on_preview", "supported_regions"]
 
 # A job's guide (`guide`, `Job.guide`): a point along the preview's path every GUIDE_STEP_M (further apart on a long
@@ -412,6 +418,45 @@ class DevRouter:
                 out["race_track"] = {"layouts": found["layouts"], "one_way": found["one_way"],
                                      "message": race_track_message(found["name"], found["layouts"])}
         return out
+
+
+class CircuitRouter:
+    """Racing circuits by the build's own router, over a small index of raceways alone; every other route by `roads`.
+
+    GraphHopper can't preview a circuit: its car knows no `highway=raceway`, and an import drops any piece of road joined
+    to fewer than 200 others (`prepare.min_network_size`), which a circuit behind private gates is. So where every point
+    is on a raceway (`ON_M`), `DevRouter` reads this index: Australia's raceways, a few megabytes at most
+    (docs/deploy.md). An index that can't be read leaves the previews as they were without one."""
+
+    ON_M = 15.0  # as far as a point on a wide circuit may be from OSM's line down the middle of it
+
+    def __init__(self, roads: Router, index_path: str | Path):
+        self._roads, self._index = roads, str(index_path)
+        self._circuits = DevRouter(dataclasses.replace(config.load(), osm_index=self._index))
+
+    def preview(self, waypoints: Sequence[Waypoint], *, circuit: bool = False) -> RoutePreview:
+        router = self._circuits if self._on_raceways(waypoints) else self._roads
+        return router.preview(waypoints, circuit=circuit)
+
+    def _on_raceways(self, waypoints: Sequence[Waypoint]) -> bool:
+        lons, lats = [w.lon for w in waypoints], [w.lat for w in waypoints]
+        if max(lons) - min(lons) > DevRouter.MAX_SPAN_DEG or max(lats) - min(lats) > DevRouter.MAX_SPAN_DEG:
+            return False
+        m = 0.001  # past ON_M
+        try:
+            data, _ = osm_index.tracks(self._index, (min(lons) - m, min(lats) - m, max(lons) + m, max(lats) + m))
+        except osm_roads.INDEX_ERRORS as e:
+            log.warning("route preview: the raceway index can't be read: %s", type(e).__name__)
+            return False
+        at = {e["id"]: (e["lon"], e["lat"]) for e in data["elements"] if e["type"] == "node"}
+        # Metres near enough over a circuit: degrees, scaled at the points' own latitude.
+        scale = 111_195.0 * np.array([np.cos(np.radians(np.mean(lats))), 1.0])
+        lines = [shapely.LineString(np.array([at[n] for n in e["nodes"]]) * scale) for e in data["elements"]
+                 if e["type"] == "way" and e["tags"].get("highway") == overpass.RACEWAY]
+        if not lines:
+            return False
+        near = shapely.distance(shapely.union_all(lines), shapely.points(np.column_stack([lons, lats]) * scale))
+        return bool((near <= self.ON_M).all())
 
 
 # GraphHopper names the reason for a 400 in hints[].details (Java exception class names).
