@@ -36,7 +36,8 @@ import numpy as np
 import shapely
 import shapely.ops
 from PIL import Image, ImageDraw
-from scipy.ndimage import gaussian_filter1d, maximum_filter1d
+from scipy.ndimage import gaussian_filter1d, minimum_filter1d
+from scipy.spatial import cKDTree
 
 from mapcreator.core import decks, power, textures
 from mapcreator.core.race import Built, Context, Venue
@@ -54,11 +55,13 @@ STRAIGHT_M = 8.0  # beyond the tarmac
 CORNER_M = 25.0  # outside a corner with no run-off of its own
 BEHIND_TRAP_M = 3.0  # behind a run-off area's far edge: the path FIM's 2024 circuit standard asks for
 RULE_REACH_M = 60.0  # a barrier this near the tarmac on that side is that side's barrier
-RULE_CLEAR_M = 5.0  # from any tarmac, another part of the lap's included
-BLEND_M = 20.0  # how gradually the rail swings out to a corner
+RULE_CLEAR_M = 3.0  # from any tarmac, another part of the lap's included
+BLEND_M = 20.0  # how gradually the rail swings out to a corner or a trap
 TYRE_ANGLE_DEG = 45.0
 TYRE_ROWS = 3
 RAY_M = 100.0
+DROP_M, DROP_OVER_M = 1.0, 4.0  # ground falling this much over this far is a bank, and the rail stands at its top
+BANK_CLEAR_M = 4.0  # but no closer to the tarmac than this
 RAY_EVERY_M = 5.0
 RAY_WINDOW_M = 25.0  # the angles are taken together over this much of the barrier
 RAY_MIN = 3
@@ -239,7 +242,10 @@ def _by_rule(ctx: Context, known: list) -> list[dict]:
     left = np.column_stack([-np.sin(head), np.cos(head)])
     have = shapely.union_all([shapely.LineString(k) for k in known]) if known else None
     traps = [p.outline for p in ctx.patches if p.centreline is None]
-    lines = []
+    out = []
+    road = shapely.union_all([shapely.buffer(ctx.tarmac, RULE_CLEAR_M), *(shapely.buffer(t, 1.0) for t in traps)])
+    behind = BEHIND_TRAP_M + (_tyres_deep(TYRE_ROWS) + RAIL_D) / 2
+    stations = cKDTree(xy)
     for side, sign, half in (("L", 1.0, ctx.half_left[:n]), ("R", -1.0, ctx.half_right[:n])):
         want, inside = np.full(n, STRAIGHT_M), np.zeros(n, bool)
         for c in ctx.corners:
@@ -248,45 +254,65 @@ def _by_rule(ctx: Context, known: list) -> list[dict]:
                 inside |= on
             else:
                 want[on] = CORNER_M
-        want = _blur(want, BLEND_M / step, closed)
         edge = xy + left * (sign * half)[:, None]
-        rays = shapely.linestrings(np.stack([edge, edge + left * sign * RAY_M], axis=1))
-        for trap in traps:
-            hit = shapely.intersection(rays, trap)
-            far = np.array([np.hypot(*(shapely.get_coordinates(g) - e).T).max(initial=0.0)
-                            for g, e in zip(hit, edge)])
-            # Past the trap's ends too, so the rail swings back round it and not through its corners.
-            deep = np.where(far > 0, far + BEHIND_TRAP_M + (_tyres_deep(TYRE_ROWS) + RAIL_D) / 2, 0.0)
-            mode = "wrap" if closed else "nearest"
-            deep = maximum_filter1d(deep, 2 * int(2 * BLEND_M / step) + 1, mode=mode)
-            want = np.maximum(want, _blur(deep, BLEND_M / step, closed))
+        want = _before_a_drop(_blur(want, BLEND_M / step, closed), edge, left * sign, ctx, closed)
         ok = ~inside
         if have is not None:
             # From a little inside the edge: a wall may be mapped just over it.
             reach = shapely.linestrings(np.stack([edge - left * sign * NUDGE_M, edge + left * sign * RULE_REACH_M],
                                                  axis=1))
             ok &= ~shapely.intersects(reach, have)
-        turn = int(np.argmin(ok)) if closed and not ok.all() else 0  # so no run goes over the array's ends
-        order = (np.arange(n) + turn) % n
-        for i, j in _runs(ok[order]):
-            at = order[i:j + 1]
-            if closed and len(at) == n:
-                at = np.r_[at, at[:1]]
-            if len(at) > 1:
-                lines.append((side, edge[at] + left[at] * (sign * want[at])[:, None]))
-    out = []
-    road = shapely.union_all([shapely.buffer(ctx.tarmac, RULE_CLEAR_M), *(shapely.buffer(t, 1.0) for t in traps)])
-    for side, line in lines:
-        # Every other metre is plenty; a line folded over itself where the road bends towards it is cut by `road`.
-        for piece in shapely.get_parts(shapely.difference(shapely.LineString(np.vstack([line[::2], line[-1:]])), road)):
-            if piece.length >= MIN_RULE_PIECE_M:
-                out.append(shapely.get_coordinates(shapely.simplify(piece, 0.05)))
+        if not ok.any():
+            continue
+        # The ground to keep clear: a band along the road, and the traps that lie on this side of it. The barrier is
+        # that ground's far edge, so it goes round behind a trap and comes back to the road where the trap ends.
+        far = edge + left * (sign * want)[:, None]
+        nxt = (np.arange(n) + 1) % n if closed else np.minimum(np.arange(n) + 1, n - 1)
+        band = shapely.convex_hull(shapely.multipoints(np.stack([xy, xy[nxt], far[nxt], far], axis=1)))
+        rays = shapely.linestrings(np.stack([edge, edge + left * sign * RAY_M], axis=1))[ok]
+        beside = [shapely.buffer(t, behind) for t in traps if shapely.intersects(rays, t).any()]
+        ground = shapely.union_all([*band, *beside])
+        ground = shapely.buffer(shapely.buffer(ground, BLEND_M), -BLEND_M)  # rounds the corners between the two
+        for part in shapely.get_parts(ground):
+            for ring in (part.exterior, *part.interiors):
+                m = max(int(ring.length / 2.0), 3)
+                p = shapely.get_coordinates(shapely.line_interpolate_point(ring, np.arange(m) * ring.length / m))
+                gap, at = stations.query(p)
+                across = ((p - xy[at]) * left[at]).sum(axis=1) * sign
+                keep = ok[at] & (across > 0) & (gap > half[at] + RULE_CLEAR_M)
+                if not closed:  # not across the road's ends
+                    keep &= (at > 0) & (at < n - 1)
+                turn = 0 if keep.all() else int(np.argmin(keep))  # so no run goes over the ring's join
+                order = (np.arange(m) + turn) % m
+                for i, j in _runs(keep[order]):
+                    line = p[order[i:j + 1]]
+                    if keep.all():
+                        line = np.vstack([line, line[:1]])
+                    if len(line) < 2:
+                        continue
+                    for piece in shapely.get_parts(shapely.difference(shapely.LineString(line), road)):
+                        if piece.length >= MIN_RULE_PIECE_M:
+                            out.append(shapely.get_coordinates(shapely.simplify(piece, 0.05)))
     recs = []
     common = {"source": "rule", "licence": None, "estimated": True}
     for k, (line, tyres) in enumerate(_tyre_runs(ctx, out)):
         recs.append(_record(f"rule{k:03d}", "tyre" if tyres else "rail", line, rows=TYRE_ROWS, backing="rail",
                             **common))
     return recs
+
+
+def _before_a_drop(want: np.ndarray, edge: np.ndarray, out: np.ndarray, ctx: Context, closed: bool) -> np.ndarray:
+    """How far out the rail stands, brought in to the top of any bank that falls away before it."""
+    d = np.arange(0.0, want.max() + DROP_OVER_M + 0.5)
+    at = edge[:, None] + out[:, None] * d[None, :, None]
+    z = np.asarray(ctx.ground(at[..., 0].ravel(), at[..., 1].ravel()), float).reshape(len(edge), -1)
+    over = int(DROP_OVER_M)
+    falls = np.nan_to_num(z[:, :-over] - z[:, over:], nan=0.0) >= DROP_M  # no ground there: not a bank
+    top = np.where(falls.any(axis=1), np.maximum(d[falls.argmax(axis=1)], BANK_CLEAR_M), np.inf)
+    # Held for a blend's length each way, so that smoothing doesn't carry it back over the bank.
+    per_m = 1 / float(ctx.s[1] - ctx.s[0])
+    top = minimum_filter1d(np.minimum(top, want), 2 * int(BLEND_M * per_m) + 1, mode="wrap" if closed else "nearest")
+    return np.minimum(want, _blur(top, BLEND_M / 2 * per_m, closed)) if falls.any() else want
 
 
 def _blur(a: np.ndarray, sigma: float, closed: bool) -> np.ndarray:

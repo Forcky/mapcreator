@@ -73,6 +73,29 @@ def test_the_rule_stands_behind_a_trap():
     assert lines(recs).intersects(shapely.LineString([(200, 0), (260, 0)]))
 
 
+def test_the_rule_comes_back_to_the_road_beside_a_deep_trap():
+    trap = shapely.box(210, -12, 265, 12)  # 60 m deep, and on a small part of the bend only
+    ctx = oval()
+    ctx.patches.append(race.Patch("trap_0", trap, lambda e, n: 0 * e, "SAND", "gravel"))
+    got = lines(barriers.plan(venue(), ctx))
+    assert 1.0 <= got.distance(trap) < 6
+    assert got.intersects(shapely.LineString([(260, 0), (280, 0)]))  # behind it
+    for deg in (-35, 35):  # and round the rest of the bend as far out as without it
+        u = np.array([np.cos(np.radians(deg)), np.sin(np.radians(deg))])
+        out = shapely.LineString([(150, 0), np.array([150, 0]) + 130 * u]).intersection(got)
+        assert 55 + 15 < shapely.distance(out, shapely.Point(150, 0)) < 55 + barriers.CORNER_M + 3
+
+
+def test_the_rule_stands_at_the_top_of_a_bank():
+    # Level for 8 m beyond the bend's tarmac, then a bank falling 4 m in 8.
+    ctx = oval(ground=lambda e, n: 10.0 - 0.5 * np.clip(np.hypot(np.asarray(e) - 150, n) - 63, 0, 8) * (e > 150))
+    recs = barriers.plan(venue(), ctx)
+    bend = lines(recs).intersection(shapely.box(160, -100, 300, 100))
+    r = np.hypot(*(shapely.get_coordinates(bend) - [150, 0]).T)
+    assert bend.length > 100 and r.max() < 64
+    assert lines(recs).distance(ctx.tarmac) >= barriers.RULE_CLEAR_M - 0.1
+
+
 def test_the_rule_leaves_alone_a_side_with_its_own_barrier_and_a_surveyed_track():
     wall = {"id": 7, "tags": {"barrier": "wall"}, "xy": [[-140.0, -65.0], [140.0, -65.0]]}
     recs = barriers.plan(venue([wall]), oval())
@@ -218,8 +241,8 @@ def test_a_rail_beside_the_pit_lane_faces_the_road():
     ctx = oval()
     ctx.road = ctx.tarmac
     ctx.tarmac = shapely.union_all([ctx.road, shapely.box(-100, -70, 100, -59)])
-    got = barriers.build(barriers.plan(race.Venue(1, "Test", facts={"barriers": [fact("a", "rail", line)], **DONE}), ctx),
-                         ctx)
+    place = race.Venue(1, "Test", facts={"barriers": [fact("a", "rail", line)], **DONE})
+    got = barriers.build(barriers.plan(place, ctx), ctx)
     rail = next(m for m in got.meshes if m.material == barriers.RAIL and m.renderable)
     y = np.column_stack(ctx.frame.from_ac(rail.positions)[:2])[:, 1]
     # The posts stand behind the beams, which bulge towards the track: more of the rail's points are on its side.
