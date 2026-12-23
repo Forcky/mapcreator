@@ -105,6 +105,8 @@ class Job(BaseModel):
     kerbs: Kerbs = Kerbs.AUTO
     # Traffic signals (`core.signals`): flashing amber (a closed road), or "cycling" through green, amber and red.
     signals: Signals = Signals.FLASHING
+    # Made-up spectators beside a rally stage (`core.spectators`): only where asked for, and never on a circuit.
+    spectators: bool = False
     # A closed circuit (`core.circuit`): the waypoints go round a loop and end where they began (the last is the first
     # again), and the track has counted laps instead of a start and a finish.
     circuit: bool = False
@@ -126,6 +128,8 @@ class Job(BaseModel):
     def _circuit_closes(self) -> Job:
         if self.circuit:
             check_circuit(self.waypoints)
+            if self.spectators:
+                raise ValueError("a circuit can't have spectators: they're for a road with two ends")
         return self
 
     @model_validator(mode="after")
