@@ -3,6 +3,8 @@
 import importlib.util
 import random
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -66,3 +68,21 @@ def test_waypoints_are_spaced_as_the_page_spaces_them():
     assert len(survey.job_waypoints([a, b], line)) == 2 + int(length // survey.SHAPE_SPACING_M)
     lap = survey.job_waypoints([a, b, a], line, circuit=True)
     assert len(lap) == 2 + min(survey.MAX_WAYPOINTS - 2, int(length // survey.LOOP_SPACING_M)) and lap[0] == lap[-1]
+
+
+def test_a_build_past_its_time_is_stopped_and_one_within_it_gives_its_exit_code(tmp_path):
+    with (tmp_path / "log.txt").open("w") as log:
+        code, ran = survey._wait([sys.executable, "-c", "raise SystemExit(3)"], log, 30.0)
+        assert code == 3 and ran < 30.0
+        with pytest.raises(subprocess.TimeoutExpired):
+            survey._wait([sys.executable, "-c", "import time; time.sleep(60)"], log, 0.5)
+
+
+def test_kept_reports_leave_out_the_big_files(tmp_path):
+    work = tmp_path / "work" / "track"
+    for name in ("01_route/route.npz", "02_profile/profile.npz", "05_track/gates.json", "05_track/track.kn5"):
+        (work / name).parent.mkdir(parents=True, exist_ok=True)
+        (work / name).write_text("{}")
+    survey._keep(tmp_path / "work", {"id": "a_01"}, tmp_path / "kept")
+    kept = {f.relative_to(tmp_path / "kept" / "a_01").as_posix() for f in (tmp_path / "kept").rglob("*") if f.is_file()}
+    assert kept == {"01_route/route.npz", "02_profile/profile.npz", "05_track/gates.json"}

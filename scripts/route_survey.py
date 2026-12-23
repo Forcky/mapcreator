@@ -254,7 +254,12 @@ def build_one(job_file: Path, result_file: Path, route_only: bool) -> None:
     from mapcreator.service import worker
 
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
-    stage = ["start"]
+    stage, began = ["start"], []
+
+    def on_stage(name):
+        stage[0] = name
+        began.append((name, time.monotonic()))
+
     job = load_job(job_file)
     try:
         if route_only:
@@ -268,7 +273,7 @@ def build_one(job_file: Path, result_file: Path, route_only: bool) -> None:
             settings = replace(config.load(), work_dir=job_file.parent)
             length = route_stage.run(job, settings, WorkDir.for_job(job_file.parent, job))["length_m"]
         else:
-            out = worker.run_pipeline(job, job_file.parent, lambda name: stage.__setitem__(0, name))
+            out = worker.run_pipeline(job, job_file.parent, on_stage)
             length = out.summary["length_m"]
         result = {"outcome": "built", "length_m": length}
     except Exception as e:  # noqa: BLE001 - every failure is what this is here to count
@@ -277,6 +282,8 @@ def build_one(job_file: Path, result_file: Path, route_only: bool) -> None:
         result = {"outcome": "refused" if shown else "failed", "stage": stage[0],
                   "kind": (detail or {}).get("kind") or code or type(e).__name__, "message": str(e)[:2000],
                   "detail": detail, "traceback": None if shown else traceback.format_exc()[-3000:]}
+    began.append(("end", time.monotonic()))
+    result["stage_s"] = {n: round(b[1] - t, 1) for (n, t), b in zip(began, began[1:])}
     result_file.write_text(json.dumps(result), encoding="utf-8")
 
 
@@ -286,6 +293,49 @@ def _locked(path: Path | None) -> bool:
         return path is not None and time.time() - path.stat().st_mtime < LOCK_STALE_S
     except OSError:
         return False
+
+
+def _number(path: Path | None) -> float | None:
+    """The number in a file that may be changed during a run; None without one."""
+    try:
+        return None if path is None else float(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _wait(cmd: list[str], log, timeout_s: float, **how) -> tuple[int, float]:
+    """Run a build: (exit code, seconds it ran). Time spent suspended for someone else's work doesn't count."""
+    child, ran, last = subprocess.Popen(cmd, stdout=log, stderr=log, **how), 0.0, time.monotonic()
+    while True:
+        try:
+            code = child.wait(1.0)
+        except subprocess.TimeoutExpired:
+            code = None
+        now = time.monotonic()
+        ran += now - last if now - last < 10 else 0.0
+        last = now
+        if code is not None:
+            return code, ran
+        if ran > timeout_s:
+            child.kill()
+            child.wait()
+            raise subprocess.TimeoutExpired(cmd, timeout_s)
+
+
+def _keep(tmp: Path, rec: dict, keep: Path) -> None:
+    """Copy what a build found out about its road to `keep`/<route id>: the route, the profile, and every stage's own
+    reports (the gates' places and validation's figures are in those)."""
+    route = next(iter(tmp.glob("*/01_route")), None)
+    if route is None:
+        return
+    root, to = route.parent, keep / rec["id"]
+    for name in ("01_route", "02_profile"):
+        if (root / name).exists():
+            shutil.copytree(root / name, to / name, dirs_exist_ok=True)
+    for f in root.glob("0*_*/*.json"):
+        if f.stat().st_size < 5_000_000 and f.parent.name not in ("01_route", "02_profile"):
+            (to / f.parent.name).mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, to / f.parent.name / f.name)
 
 
 def _read(path: Path) -> list[dict]:
@@ -303,9 +353,29 @@ def run(args) -> None:
     write = threading.Lock()
     low = {"creationflags": subprocess.BELOW_NORMAL_PRIORITY_CLASS} if os.name == "nt" else {}
 
+    gate, running = threading.Lock(), [0]
+
+    def may_start() -> bool:
+        with gate:
+            stop, most = _number(args.stop_file), _number(args.jobs_file)
+            if _locked(args.pause_while) or (stop and time.time() > stop) or (most and running[0] >= most):
+                return False
+            running[0] += 1
+            return True
+
     def one(rec: dict) -> None:
-        while _locked(args.pause_while):
-            time.sleep(20)
+        while not may_start():
+            stop = _number(args.stop_file)
+            if stop and time.time() > stop:
+                return  # left for the next run
+            time.sleep(3)
+        try:
+            build(rec)
+        finally:
+            with gate:
+                running[0] -= 1
+
+    def build(rec: dict) -> None:
         t0 = time.monotonic()
         job, info = prepare(rec, router)
         if job is not None:
@@ -314,15 +384,23 @@ def run(args) -> None:
                 (tmp / "job.json").write_text(json.dumps(job), encoding="utf-8")
                 cmd = [sys.executable, __file__, "build-one", str(tmp / "job.json"), str(tmp / "result.json")]
                 with (tmp / "log.txt").open("w", encoding="utf-8") as log:
-                    code = subprocess.run(cmd + (["--route-only"] if args.route_only else []), stdout=log, stderr=log,
-                                          timeout=args.timeout, **low).returncode
+                    code, ran = _wait(cmd + (["--route-only"] if args.route_only else []), log, args.timeout, **low)
+                info["ran_s"] = round(ran, 1)
                 info |= (json.loads((tmp / "result.json").read_text(encoding="utf-8"))
                          if (tmp / "result.json").exists() else {"outcome": "failed", "kind": f"exit {code}"})
                 lines = (tmp / "log.txt").read_text(encoding="utf-8", errors="replace").splitlines()
                 info["warnings"] = [x[:400] for x in lines if x.startswith(("WARNING", "ERROR"))][:40]
+                info["route_log"] = [x[:600] for x in lines if "route:" in x][:20]
+                if info["outcome"] != "built":
+                    info["log_tail"] = [x[:600] for x in lines[-40:]]
             except subprocess.TimeoutExpired:
                 info["outcome"] = "timeout"
             finally:
+                if args.keep:
+                    try:
+                        _keep(tmp, rec, args.keep)
+                    except Exception as e:  # noqa: BLE001 - extra data: never lose a result to it
+                        print(f"{rec['id']}: profile not kept: {type(e).__name__} {e}", flush=True)
                 shutil.rmtree(tmp, ignore_errors=True)
         info["seconds"] = round(time.monotonic() - t0, 1)
         with write, args.results.open("a", encoding="utf-8") as f:
@@ -370,6 +448,9 @@ def main() -> None:
     p.add_argument("--only", nargs="*", help="just these route ids")
     p.add_argument("--scratch", type=Path, help="where builds work (they're removed after)")
     p.add_argument("--pause-while", type=Path, help="start no build while this file exists (and is under 90 min old)")
+    p.add_argument("--jobs-file", type=Path, help="a file with how many builds may run at once, read before each")
+    p.add_argument("--stop-file", type=Path, help="a file with a time (epoch seconds) after which no build starts")
+    p.add_argument("--keep", type=Path, help="copy each build's route, profile and reports to this folder")
     p = sub.add_parser("build-one")
     p.add_argument("job", type=Path)
     p.add_argument("result", type=Path)
