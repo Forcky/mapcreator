@@ -43,9 +43,14 @@ FACTS = {
     "sealed_run_off": [{"to_area": 347401264, "source": "supercars.com, 6 April 2017: the hairpin's tarmac run-off was "
                                                         "extended", "licence": "none needed: a fact", "estimated": True}],
     # The hairpin, at its tightest place on OpenStreetMap's circuit: a wall or rail runs round the outside of the way out,
-    # and the inside is too steeply banked to cut. Remembered, not measured or seen in a photo.
+    # and the inside is too steep at its edge to cut (`inside_lips`). Remembered, not measured.
     "no_ripple_strips": [{"at": [147.2568917, -41.6634278], "source": "recollection of someone who knows the track",
                           "licence": "none needed: a fact", "estimated": True}],
+    # The edge of the seal turns up steeply to the grass all along the hairpin's inside, enough to throw a car's inside
+    # wheels up. Where it starts and stops, and its shape (`core.race.lips`), are judged by eye from photos.
+    "inside_lips": [{"at": [147.2568917, -41.6634278], "before_m": 24.0, "after_m": 36.0,
+                     "source": "someone who knows the track, and photos they showed", "licence": "none needed: a fact",
+                     "estimated": True}],
     # What the walls OpenStreetMap maps are made of, by way.
     "barrier_kinds": [
         {"way": 347401504, **CONCRETE},

@@ -35,8 +35,8 @@ from mapcreator.core.scene import Dummy, LocalFrame, Material, Mesh
 FORMAT_VERSION = 1
 
 # Every item, in the order it's planned and built. A name with no module yet is passed over.
-ORDER = ("run_off", "pit_lane", "layouts", "ripple_strips", "markings", "barriers", "pit_buildings", "footbridges",
-         "marshal_posts", "start_lights", "cameras", "extras")
+ORDER = ("run_off", "pit_lane", "layouts", "ripple_strips", "lips", "markings", "barriers", "pit_buildings",
+         "footbridges", "marshal_posts", "start_lights", "cameras", "extras")
 
 # A corner: the road turns this much one way, at least this tightly somewhere.
 CORNER_MIN_DEG = 25.0

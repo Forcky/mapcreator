@@ -308,6 +308,13 @@ Vanilla AC ignores this folder. `ext_config.ini` holds:
 
 `extension/trees/`:
 
+- **Autumn colour** (`treefx.seasons`), on a track with deciduous trees, in the form CSP documents (cup.acstuff.club/docs/csp/tracks/trees, "Seasonal conditions", read 23 Dec 2026):
+  - A `[CONDITION_...]` named `MC_AUTUMN` on `INPUT=YEAR_PROGRESS`, `SEASON_AUTUMN_0=MC_AUTUMN` in `[TREES]` for every tree, and `SEASON_AUTUMN_1=<model>.bin, 0`, `SEASON_AUTUMN_2=...` and so on, a key for each other model, to keep the evergreens green. CSP's page lists several models in one key, but CSP 0.2.11 takes only the first (seen in game, Dec 2026).
+  - So one track shows every season, by the date set in the game. CSP passes the date on only with Weather FX on; without it the trees stay green. It isn't a build option: that would need a build per season.
+  - Tree FX takes the season by model file, so the deciduous trees have models of their own: `deciduous` and `deciduous_small`, the myrtle's and the wattle's shapes again. They only fold into each other.
+  - The curve is southern: green to mid-March, turned by late April, green again by the end of September. The dates are estimates, one set for the whole country.
+  - **No bare winter.** CSP's page says "currently trees won't lose leaves in winter" (its `LEAFLESS_WINTER` key is for a future version), and documents no way to hide a tree by a condition. The autumn colour stays on through winter instead. `SEASON_WINTER` isn't given: it whitens trees, as snow does.
+  - Which trees: council street trees whose species turns (`species.turns`); 70% of street trees whose layer names no species (Hobart's), an estimate; willows from TASVEG's weed field; and 35% of the crowns up to 18 m in TASVEG's urban areas (`FUR`) that would otherwise be drawn as eucalypts, an estimate for private gardens. ATTRIBUTION.txt says so.
 - **`trees.txt`:** one line per tree: `tree: <model>.bin; pos=x, y, z; angle = <deg>; size = <mult>; width = <mult>`.
   - The position is the tree's base, in AC coordinates.
   - `size` scales the model's own height; `width` scales it horizontally only.

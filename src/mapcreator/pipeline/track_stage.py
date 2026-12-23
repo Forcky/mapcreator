@@ -526,6 +526,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note,
                        notes=[m.ATTRIBUTION_NOTE for m in (lane_marks, bus_stops) if m.MATERIAL in mat_index]
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
+                       + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
                        + [SPECTATORS_LINE] * (crowd_scene is not None),
                        fences=_fenced(work), street_lights=lamp_scene is not None,
                        race_estimates=any(r.get("estimated") for r in race_track.records(work, mesh_stage.STAGE)),
@@ -569,6 +570,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         grass_free=[n for n in mat_index if n in (gates_core.WATER_MATERIAL, bus_stops.MATERIAL)
                     or n.endswith(crossing_roads.FADE_SUFFIX) or n in race_track.ground_materials(scene.meshes)],
         tree_list=tree_list[0] if tree_list else None,
+        tree_seasons=treefx.seasons(tree_list[2]) if tree_list else ((), {}),
         tree_surfaces=[*ground, "grass"] if "grass" in mat_index else ground,
         retro_materials=retro_materials(mat_scenes, mats),
         # The traffic signals' amber, flashing (`core.signals`, Q1 of the traffic lights research).
@@ -849,9 +851,9 @@ def _write_grass_atlas(work: WorkDir, ext, look: grass.Look = grass.TASMANIA) ->
 
 
 def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (),
-                   scene: Scene | None = None) -> tuple[str, int] | None:
-    """Copy the 3D tree models into extension/trees and write their list. Returns (list path, trees). `without`: AC x/z
-    of trunks whose colliders were dropped off the road (`_drop_colliders_on_road`): their trees go too. With the
+                   scene: Scene | None = None) -> tuple[str, int, list[str]] | None:
+    """Copy the 3D tree models into extension/trees and write their list. Returns (list path, trees, models). `without`: AC
+    x/z of trunks whose colliders were dropped off the road (`_drop_colliders_on_road`): their trees go too. With the
     mesh stage's `scene`, the bushes are stood on its ground (`_stand_bushes`)."""
     fx = work.root / scenery_stage.STAGE / "treefx"
     placement = fx / "placement.npz"
@@ -875,7 +877,7 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (),
     for name in names:
         shutil.copyfile(fx / f"{name}.bin", out / f"{name}.bin")
     _write_text(out / "trees.txt", treefx.trees_txt(names, p["model"], p["pos"], p["angle"], p["size"], p["width"]))
-    return "trees/trees.txt", int(len(p["model"]))
+    return "trees/trees.txt", int(len(p["model"])), names
 
 
 def _stand_bushes(work: WorkDir, p: dict, scene: Scene) -> dict:
@@ -991,6 +993,11 @@ RACE_ESTIMATES_LINE = ("Some of the race track's details are estimated: where no
 ARCHES_LINE = ("The stone or brick arches under this road's old bridges are partly estimated: their number, spans and "
                "material are as published or mapped where known, and the piers, rise, heights and stonework aren't "
                "measured.")
+
+
+# And of a track with deciduous trees (`treefx.seasons`).
+SEASONS_LINE = ("The deciduous trees' autumn colour follows the date set in the game (with CSP's Weather FX on), on "
+                "estimated dates. Where no source names a tree's species, whether it's deciduous is estimated too.")
 
 
 def _fern_note(work: WorkDir) -> tuple:
