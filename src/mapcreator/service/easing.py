@@ -132,14 +132,16 @@ def ease(route: Route, waypoints: Sequence[Waypoint], to_xy, errors: tuple[type[
         return first
     started = time.monotonic()
     points = [(i, w) for i, w in enumerate(waypoints)]  # with the number the person knows each by
-    preview, notes, avoid, asks = first, [], [], 0
+    asks = 0
     needed = set()  # points no route without them passes: not worth asking about at the next turn
-    while "turns_back" in preview:
-        turn = preview["turns_back"]
+
+    def best(changes, turn: dict, points: list, avoid: list):
+        """The first of the changes to give a route that doesn't turn back, or one that only turns further on."""
+        nonlocal asks, needed
         found = None
-        for new_points, new_avoid, note in _changes(preview, points, avoid, needed, to_xy, circuit):
+        for new_points, new_avoid, note in changes:
             if asks >= MAX_ASKS or time.monotonic() - started > BUDGET_S:
-                return first
+                raise _Spent
             asks += 1
             try:
                 got = route([w for _, w in new_points], new_avoid)
@@ -161,13 +163,45 @@ def ease(route: Route, waypoints: Sequence[Waypoint], to_xy, errors: tuple[type[
                 found = (got, new_points, new_avoid, note)
             if again is None:
                 break
-        if found is None:
-            return first
-        preview, points, avoid, note = found
-        if note not in notes:
-            notes.append(note)
+        return found
+
+    preview, notes, avoid = first, [], []
+    later = []  # the turns where moving a point in between hasn't been tried
+    try:
+        while "turns_back" in preview:
+            found = best(_changes(preview, points, avoid, needed, to_xy, circuit), preview["turns_back"], points, avoid)
+            if not circuit:
+                later.append((preview, points, avoid, notes))
+            # Only once nothing else works, the last turn first: each try is a request, and they run out.
+            while found is None and later:
+                preview, points, avoid, notes = later.pop()
+                found = best(_moves(preview, points, avoid, to_xy), preview["turns_back"], points, avoid)
+            if found is None:
+                return first
+            preview, points, avoid, note = found
+            if note not in notes:
+                notes = [*notes, note]
+    except _Spent:
+        return first
     log.info("route preview eased: %d changes, %d more requests", len(notes), asks)
     return {**preview, "eased": notes, "waypoints": [{"lon": w.lon, "lat": w.lat} for _, w in points]}
+
+
+class _Spent(Exception):
+    """No requests or no time left."""
+
+
+def _turn_points(line: _Line, turn: float, points: list, to_xy, circuit: bool) -> tuple[np.ndarray, list, list[int]]:
+    """The points in metres, how far along the route is at each, and the two in between nearest the turn."""
+    total = line.length
+    xy = _xy([w for _, w in points], to_xy)
+    at = [0.0]
+    for p in xy[1:-1]:
+        at.append(line.nearest(p, at[-1], total)[0])
+    at.append(total)
+    near = sorted(range(0 if circuit else 1, len(points) - 1),
+                  key=lambda i: min(abs(at[i] - turn), total - turn if i == 0 else np.inf))[:2]
+    return xy, at, near
 
 
 def _changes(preview: dict, points: list, avoid: list, needed: set, to_xy, circuit: bool = False):
@@ -175,30 +209,16 @@ def _changes(preview: dict, points: list, avoid: list, needed: set, to_xy, circu
     line = _Line(preview, to_xy)
     total = line.length
     turn = min(float(preview["turns_back"]["along_m"]), total)
-    xy = _xy([w for _, w in points], to_xy)
+    xy, at, near = _turn_points(line, turn, points, to_xy, circuit)
     loop = np.hypot(*(xy[-1] - xy[0])) < LOOP_M
     skip = min(SKIP_MAX_M, LOOP_SKIP_SHARE * total) if loop else SKIP_MAX_M
-    # Where the route is at each point, in order.
-    at = [0.0]
-    for p in xy[1:-1]:
-        at.append(line.nearest(p, at[-1], total)[0])
-    at.append(total)
     # A point the route turns at. If the route doesn't pass it anyway, `_follows` says so.
-    near = sorted(range(0 if circuit else 1, len(points) - 1),
-                  key=lambda i: min(abs(at[i] - turn), total - turn if i == 0 else np.inf))[:2]
     for i in near:
         if i == 0 or points[i][0] in needed or (circuit and len(points) <= MIN_CIRCUIT_POINTS):
             continue
         yield points[:i] + points[i + 1:], avoid, passed_message(points[i][0] + 1)
-    # Or one it needs, moved to where the route passes it: opposite, or at the mouth of its side street.
-    twice = float(preview["turns_back"]["retraced_m"]) + MOVE_CLEAR_M
-    for i in near:
-        for m in _passes(line, xy[i], at, i, turn, twice):
-            moved = (points[i][0], line.at(m))
-            new = points[:i] + [moved] + points[i + 1:]
-            if i == 0:
-                new[-1] = (points[-1][0], moved[1])
-            yield new, avoid, moved_message(points[i][0] + 1)
+    if circuit:
+        yield from _moves(preview, points, avoid, to_xy, circuit)
     if not circuit:
         m, d = line.nearest(xy[0], turn + CLEAR_M, min(skip, at[1]))
         if d <= PASS_M:
@@ -211,6 +231,22 @@ def _changes(preview: dict, points: list, avoid: list, needed: set, to_xy, circu
     if len(ahead):
         spot = line.at(min((turn + float(ahead[0])) / 2, turn + CORNER_M))
         yield points, [*avoid, (spot.lon, spot.lat)], OTHER_WAY
+
+
+def _moves(preview: dict, points: list, avoid: list, to_xy, circuit: bool = False):
+    """As `_changes`: a point in between that the route needs, moved to where the route passes it, opposite or at the
+    mouth of its side street."""
+    line = _Line(preview, to_xy)
+    turn = min(float(preview["turns_back"]["along_m"]), line.length)
+    xy, at, near = _turn_points(line, turn, points, to_xy, circuit)
+    twice = float(preview["turns_back"]["retraced_m"]) + MOVE_CLEAR_M
+    for i in near:
+        for m in _passes(line, xy[i], at, i, turn, twice):
+            moved = (points[i][0], line.at(m))
+            new = points[:i] + [moved] + points[i + 1:]
+            if i == 0:
+                new[-1] = (points[-1][0], moved[1])
+            yield new, avoid, moved_message(points[i][0] + 1)
 
 
 def _passes(line: _Line, p: np.ndarray, at: list[float], i: int, turn: float, twice: float) -> list[float]:

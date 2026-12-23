@@ -273,6 +273,45 @@ def test_a_point_the_route_needs_is_only_left_out_once():
     assert sum(len(body["points"]) == 2 for body in asked) == 1
 
 
+def test_points_are_only_moved_once_nothing_else_works(monkeypatch):
+    """Dec 2026, a route in western Queensland: tries at moving a point used up the requests that the change that works
+    needed. So they wait until the rest has failed, and then the last turn's go first."""
+    points = [at(0, 0), at(1000, 0), at(2000, 0), at(3000, 0)]
+    moved, order = at(1000, 9), []
+
+    def preview(turn: float | None) -> dict:
+        out = {"coordinates": [[w.lon, w.lat] for w in (points[0], points[-1])], "length_m": 3000.0}
+        if turn is not None:
+            out["turns_back"] = {"along_m": turn, "retraced_m": 0.0, "lon": at(turn, 0).lon, "lat": at(turn, 0).lat}
+        return out
+
+    def ease(way_round_works: bool) -> dict:
+        order.clear()
+
+        def route(sent, avoid):
+            if moved in sent:
+                order.append("move")
+                return preview(None)
+            order.append("round" if avoid else len(sent))
+            if avoid and way_round_works and len(sent) == 3:
+                return preview(None)
+            return preview(1000.0 if len(sent) == 4 else 1500.0)
+
+        def moves(shown, now, avoid, to_xy, circuit=False):
+            if shown["turns_back"]["along_m"] == 1000.0:  # only the first turn has a place to move to
+                yield [now[0], (1, moved), *now[2:]], avoid, easing.moved_message(2)
+
+        monkeypatch.setattr(easing, "_moves", moves)
+        return easing.ease(route, points, routing.check_region(points).to_xy(), (ValueError,))
+
+    eased = ease(way_round_works=True)
+    assert "turns_back" not in eased and "move" not in order
+    eased = ease(way_round_works=False)
+    assert "turns_back" not in eased and order[-1] == "move" and order.count("move") == 1
+    # What was changed on the way to the dead end isn't told.
+    assert eased["eased"] == [easing.moved_message(2)] and len(eased["waypoints"]) == 4
+
+
 # -- the web app ----------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("route_guide", [True, False])
