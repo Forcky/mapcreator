@@ -1,0 +1,116 @@
+"""Gravel traps and sealed run-off (`core.race.run_off`)."""
+
+import json
+
+import numpy as np
+import pytest
+import shapely
+
+from mapcreator.core import race
+from mapcreator.core.race import run_off
+from mapcreator.core.scene import LocalFrame
+
+HALF_M = 5.0
+
+
+def context(length=400.0, slope=0.0):
+    """A straight road east along n = 0, HALF_M each side, on ground that climbs `slope` to the north."""
+    s = np.arange(length + 1)
+    flat = np.zeros(len(s))
+    xy = np.column_stack([s, flat])
+    return race.Context(s, xy, flat, flat, flat, flat + HALF_M, flat + HALF_M, flat, flat, LocalFrame(0, 0, 0),
+                        lambda e, n: 10.0 + slope * np.asarray(n, dtype=float), 0.0,
+                        shapely.LineString(xy).buffer(HALF_M, cap_style="flat"))
+
+
+def box(x0, y0, x1, y1):
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
+
+
+def area(i, xy, **tags):
+    return {"id": i, "tags": tags or {"natural": "sand"}, "xy": xy}
+
+
+def venue(**kw):
+    return race.Venue(raceway=1, name="Test", **kw)
+
+
+def test_nothing_mapped_means_no_traps():
+    v, ctx = venue(), context()
+    assert run_off.patches(v, ctx) == [] and run_off.plan(v, ctx) == []
+    assert run_off.build([], ctx).zones is None
+
+
+def test_which_osm_areas_are_traps():
+    far = area(3, box(100, 40, 150, 60))
+    car_park = area(4, box(100, 10, 150, 30), amenity="parking", surface="gravel")
+    grass = area(5, box(100, 10, 150, 30), landuse="grass")
+    speck = area(6, box(300, 10, 305, 15))
+    v = venue(areas=[area(1, box(100, 10, 150, 30)), area(2, box(200, -30, 250, -10), surface="gravel"),
+                     far, car_park, grass, speck])
+    assert [p.id for p in run_off.patches(v, context())] == ["trap_w1", "trap_w2"]
+
+
+def test_a_trap_keeps_a_verge_and_stays_off_the_pit_lane():
+    lane = {"id": 9, "tags": {"width": "6"}, "role": "pit_lane", "xy": [[0, 25], [400, 25]], "meets": []}
+    p, = run_off.patches(venue(areas=[area(1, box(100, 0, 150, 40))], ways=[lane]), context())[:1]
+    assert p.outline.bounds == pytest.approx((100, HALF_M + run_off.VERGE_M, 150, 25 - 3 - run_off.VERGE_M))
+
+
+@pytest.mark.parametrize("where", ["barriers", "facts"])
+def test_a_trap_stops_short_of_a_barrier_and_nothing_is_left_behind_it(where):
+    wall = {"id": 7, "tags": {"barrier": "wall"}, "xy": [[50, 20], [200, 20]]}
+    kw = {"barriers": [wall]} if where == "barriers" else {"facts": {"barriers": [wall]}}
+    found = run_off.patches(venue(areas=[area(1, box(100, 10, 150, 40))], **kw), context())
+    assert [p.outline.bounds for p in found] == [pytest.approx((100, 10, 150, 20 - run_off.BARRIER_GAP_M))]
+
+
+def test_a_trap_mapped_in_both_places_is_built_once():
+    fact = {"xy": box(100, 10, 150, 30), "source": "a photo", "licence": "CC BY"}
+    v = venue(areas=[area(1, box(100, 10, 150, 30))], facts={"gravel_traps": [fact]})
+    assert [p.id for p in run_off.patches(v, context())] == ["trap_w1"]
+
+
+def test_the_surfaces_start_level_and_the_driven_one_sinks():
+    ctx = context(slope=0.05)
+    p, = run_off.patches(venue(areas=[area(1, box(100, 10, 150, 30))]), ctx)
+    assert (p.key, p.material) == ("SAND", "gravel_trap")
+    e, n = np.array([125.0, 125.0, 125.0, 125.0]), np.array([10.0, 10.5, 13.0, 20.0])
+    top, drive, ground = p.height(e, n), p.drive_height(e, n), ctx.ground(e, n)
+    assert ground - top == pytest.approx([0, 0.02, 0.02, 0.02])
+    assert top - drive == pytest.approx([0, 0.08 * 0.5 / 3, 0.08, 0.08])
+
+
+def test_a_sealed_run_off_fills_the_ground_to_its_trap():
+    ctx = context()
+    fact = {"to_area": 1, "source": "news", "licence": "-"}
+    v = venue(areas=[area(1, box(100, 9, 150, 30))], facts={"sealed_run_off": [fact]})
+    trap, sealed = run_off.patches(v, ctx)
+    assert (sealed.id, sealed.key, sealed.drive_height) == ("sealed_1", "RUNOFF", None)
+    assert sealed.outline.distance(ctx.tarmac) == 0 and sealed.outline.distance(trap.outline) == 0
+    assert sealed.outline.intersection(trap.outline).area == pytest.approx(0, abs=1e-6)
+    assert sealed.outline.intersection(ctx.tarmac).area == pytest.approx(0, abs=1e-6)
+    assert trap.outline.bounds[1] == pytest.approx(9)  # no verge taken off along the tarmac
+    # Planned after the sealed run-off has joined the tarmac, the records are still what was cut.
+    ctx.patches, ctx.tarmac = [trap, sealed], shapely.union_all([ctx.tarmac, sealed.outline])
+    records = run_off.plan(v, ctx)
+    assert [(r["id"], r["kind"], r["estimated"]) for r in records] == [
+        ("trap_w1", "gravel_trap", False), ("sealed_1", "sealed_run_off", True)]
+    assert records[0]["area_m2"] == pytest.approx(trap.outline.area, abs=0.1) and records[0]["side"] == "L"
+    built = run_off.build(json.loads(json.dumps(records)), ctx)
+    assert built.zones.area == pytest.approx(trap.outline.area + sealed.outline.area, abs=0.1)
+    assert set(built.materials) == set(built.textures) == {"gravel_trap", "run_off"}
+
+
+def test_a_trap_split_in_two_keeps_its_record():
+    lane = {"id": 9, "tags": {}, "role": "link", "xy": [[125, 0], [125, 60]], "meets": []}
+    v, ctx = venue(areas=[area(1, box(100, 10, 150, 30))], ways=[lane]), context()
+    ctx.patches = run_off.patches(v, ctx)
+    assert [r["id"] for r in run_off.plan(v, ctx)] == ["trap_w1", "trap_w1_p2"]
+
+
+def test_the_gravel_tiles():
+    a = np.asarray(run_off.gravel_trap(256), dtype=float).mean(axis=2)
+    inside = np.abs(np.diff(a, axis=1)).mean()
+    assert np.abs(a[:, 0] - a[:, -1]).mean() < 1.5 * inside
+    assert np.abs(a[0] - a[-1]).mean() < 1.5 * np.abs(np.diff(a, axis=0)).mean()
