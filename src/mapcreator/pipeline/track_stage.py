@@ -458,7 +458,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                         source_url=settings.source_url)
     _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), osm_note=osm_note,
                        side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note,
-                       street_lights=lamp_scene is not None,
+                       fences=_fenced(work), street_lights=lamp_scene is not None,
                        arches=any(b.get("arches") for b in mesh_stage.built_bridges(work)))
     water_file = work.root / mesh_stage.STAGE / "water.json"
     water_type = json.loads(water_file.read_text(encoding="utf-8")).get("type") if water_file.exists() else None
@@ -521,7 +521,8 @@ def _kn5_mesh(m, mat_index: dict[str, int], blended: bool = False) -> kn5.Kn5Mes
     return kn5.Kn5Mesh(m.name, mat_index[m.material], m.positions, m.normals, m.uvs, m.triangles,
                        tangents=kn5.tangents(m.positions.astype(float), m.normals.astype(float), m.uvs.astype(float),
                                              np.asarray(m.triangles, dtype=np.int64)),
-                       cast_shadows=m.renderable and not blended, renderable=m.renderable, transparent=blended)
+                       cast_shadows=m.renderable and m.cast_shadows and not blended, renderable=m.renderable,
+                       transparent=blended, lod_out_m=m.lod_out_m)
 
 
 def _stage_boards(logic: list, scene: Scene, work: WorkDir) -> dict[str, stage_boards.Built]:
@@ -732,6 +733,12 @@ def _drop_colliders_on_road(scenes: list[Scene]) -> list[dict]:
     return out
 
 
+def _fenced(work: WorkDir) -> bool:
+    """Whether the mesh stage built any paddock fences (none in a build from before them)."""
+    path = work.root / mesh_stage.STAGE / mesh_stage.FENCES
+    return path.exists() and bool(json.loads(path.read_text(encoding="utf-8"))["fences"])
+
+
 # What ATTRIBUTION.txt says of a track with street lights.
 STREET_LIGHTS_LINE = ("The street lights' positions are estimated: they're spaced by a rule along town roads, "
                       "not where the real lights are.")
@@ -744,12 +751,14 @@ ARCHES_LINE = ("The stone or brick arches under this road's old bridges are part
 
 def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bool = False,
                        osm_note: str = "", side_roads: bool = False, rings: bool = False,
-                       access_note: bool = False, street_lights: bool = False, arches: bool = False) -> None:
+                       access_note: bool = False, fences: bool = False, street_lights: bool = False,
+                       arches: bool = False) -> None:
     """`osm_note` says how the OpenStreetMap data was selected (`osm_roads.selection_note`, ODbL 4.6). `side_roads`:
     the track has side roads' stubs, whose centrelines centreline.geojson holds too; `rings`: and roundabouts' rings
     (`core.roundabouts`). `access_note`: its route uses a track or a forestry, permit or farm road, so it says the real
-    roads may be closed (`route_stage.ACCESS_LINE`). `street_lights`: it has street lights, whose places are a rule's
-    (`core.street_lights`), not data. `arches`: it crosses an old masonry bridge (`core.stone_arches`)."""
+    roads may be closed (`route_stage.ACCESS_LINE`). `fences`: it has paddock fences (`core.fences`), so it says they're
+    an estimate. `street_lights`: it has street lights, whose places are a rule's (`core.street_lights`), not data.
+    `arches`: it crosses an old masonry bridge (`core.stone_arches`)."""
     held = ("." if not (side_roads or rings) else ", and those of the side roads' first metres." if not rings
             else ", and those of the roundabouts' rings and the side roads' first metres.")
     lines = [
@@ -769,6 +778,8 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
             "also under the ODbL 1.0."] if power_geojson else []),
         *([osm_note] if osm_note else []),
         *(["", route_stage.ACCESS_LINE] if access_note else []),
+        *(["", "The farm fences are an estimate: they follow the property boundaries beside farmland, and no survey says",
+           "where the real ones stand."] if fences else []),
         *(["", STREET_LIGHTS_LINE] if street_lights else []),
         *(["", ARCHES_LINE] if arches else []),
         "",
