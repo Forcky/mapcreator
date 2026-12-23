@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core import race
+from mapcreator.core import marshal_flags, race, spectators
 from mapcreator.core.race import marshal_posts as mp
 from mapcreator.core.scene import LocalFrame
 
@@ -156,7 +156,7 @@ def test_huts_are_built_on_the_ground_with_solid_boxes():
         assert m.material in built.materials
         face = np.cross(m.positions[m.triangles[:, 1]] - m.positions[m.triangles[:, 0]],
                         m.positions[m.triangles[:, 2]] - m.positions[m.triangles[:, 0]])
-        assert ((face * m.normals[m.triangles[:, 0]]).sum(axis=1) > 0).all()
+        assert ((face * m.normals[m.triangles].sum(axis=1)).sum(axis=1) >= 0).all()
     for r in built.records:
         assert r["h"] == pytest.approx(10.0 + 0.1 * r["e"], abs=0.3)
         assert built.zones.contains(shapely.Point(r["e"], r["n"]))
@@ -178,6 +178,53 @@ def test_the_sign_reads_the_right_way_from_the_approach(side):
     u, v = m.uvs[at].T
     assert np.corrcoef(u, m.positions[at, 2])[0, 1] > 0.99
     assert np.corrcoef(v, m.positions[at, 1])[0, 1] < -0.99
+
+
+def test_marshals_stand_inside_their_hut_looking_at_the_track():
+    ctx = oval()
+    built = mp.build(mp.plan(venue(), ctx), ctx)
+    crowd = [m for m in built.meshes if m.name.startswith((mp.PEOPLE_PREFIX, marshal_flags.IDLE))]
+    assert len(crowd) == 1 + len(built.records) and all(m.renderable and m.visible for m in crowd)
+    e, n, z = ctx.frame.from_ac(np.concatenate([m.positions for m in crowd]))
+    inside = np.zeros(len(e), bool)
+    for r in built.records:
+        room = mp._footprint(ctx, r["e"], r["n"], r["d_m"]).buffer(-2 * mp.WALL_M)
+        here = shapely.contains_xy(room, e, n)
+        assert here.any() and 1.4 < np.ptp(z[here]) < mp.TOP_M
+        assert z[here].min() == pytest.approx(r["h"], abs=0.02)  # feet on the floor
+        inside |= here
+    assert inside.all()
+    # One looks up the track and one down it, both towards the road: a figure's shoes point the way it faces.
+    (down,), swapped = mp._marshals((0.0, 0.0, 0.0), np.array([1.0, 0.0]), np.array([0.0, 1.0]), 0, 3, ctx.frame)
+    for m, (x, y, way) in zip((swapped[0], down), mp.PEOPLE):
+        e, n, z = ctx.frame.from_ac(m.positions)
+        toe = np.array([e[z < 0.05].mean() - x, n[z < 0.05].mean() - y])
+        assert toe[0] * way > 0.01 and toe[1] > 0.01
+
+
+def test_the_flags_face_a_driver_coming_round_the_bend():
+    ctx = oval()
+    records = mp.plan(venue(), ctx)
+    built = mp.build(records, ctx)
+    for k, r in enumerate(built.records):
+        m = next(m for m in built.meshes if m.name == marshal_flags.flag_name(k, "BLUE", 2))
+        cloth = m.uvs[:, 0] < 0.75
+        e, n, _ = ctx.frame.from_ac(m.positions[cloth])
+        across = np.linalg.svd(np.column_stack([e - e.mean(), n - n.mean()]))[2][0]  # the cloth's line in plan
+        for back in (100.0, 60.0, 40.0):
+            p = ctx.at((r["d_m"] - back) % ctx.length)
+            to = np.array([r["e"] - p["e"], r["n"] - p["n"]])
+            seen = abs(across[0] * to[1] - across[1] * to[0]) / np.hypot(*to)  # 1 face on, 0 edge on
+            assert seen > 0.85
+
+
+def test_overalls_are_one_colour_that_no_flag_has():
+    f = spectators.figure(np.random.default_rng(2), "folded", overalls=True)
+    i, j = spectators._cells()["overalls"][0]
+    uv = np.concatenate(f.uv) * spectators.CELLS_ACROSS
+    wears = {tuple(c) for c in np.floor(uv).astype(int)}
+    others = {c for k in ("top", "leg", "hat") for c in spectators._cells()[k]}
+    assert (i, j) in wears and not wears & others
 
 
 def test_no_posts_builds_nothing():

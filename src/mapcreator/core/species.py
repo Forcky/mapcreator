@@ -57,6 +57,8 @@ import numpy as np
 import shapely
 from scipy.ndimage import distance_transform_edt, maximum_filter
 
+from mapcreator.core import ferns
+
 DRY_SMOOTH, DRY_ROUGH, SNOW_GUM = "dry_smooth", "dry_rough", "snow_gum"
 WET, RAINFOREST, CONIFER = "wet", "rainforest", "conifer"
 TEA_TREE, WATTLE, BLACKWOOD, SHE_OAK, BANKSIA = "tea_tree", "wattle", "blackwood", "she_oak", "banksia"
@@ -64,8 +66,11 @@ REGROWTH, PINE, PLANTATION, WILLOW, MALLEE = "regrowth", "pine", "plantation_euc
 # Street trees (`core.street_trees`), never from a vegetation map: a planted broadleaf (plane, pear, elm, oak, maple),
 # and a street tree of unknown species, the default.
 BROADLEAF, STREET = "broadleaf", "street"
+# The tropical savanna's (`core.savanna`): its open canopy, rough or smooth at eye level, and the small trees below it.
+SAVANNA_ROUGH, SAVANNA_SMOOTH, SAVANNA_LOW = "savanna_rough", "savanna_smooth", "savanna_low"
 FAMILIES = (DRY_SMOOTH, DRY_ROUGH, SNOW_GUM, WET, RAINFOREST, CONIFER, TEA_TREE, WATTLE, BLACKWOOD, SHE_OAK,
-            BANKSIA, REGROWTH, PINE, PLANTATION, WILLOW, MALLEE, BROADLEAF, STREET)
+            BANKSIA, REGROWTH, PINE, PLANTATION, WILLOW, MALLEE, BROADLEAF, STREET, SAVANNA_ROUGH, SAVANNA_SMOOTH,
+            SAVANNA_LOW)
 # A made-up tree's height by family: (mean, spread, lowest, highest) in metres. Canopy-model crowns keep their
 # measured heights.
 HEIGHT_M = {
@@ -78,6 +83,9 @@ HEIGHT_M = {
     MALLEE: (6.0, 2.0, 4.0, 10.0),  # from 4 m: euc_young, which draws it, can't go below 3.6 m (the 0.3 clip)
     # Street trees with no height of their own (no canopy-model crown at them): kept small and pruned (estimate).
     BROADLEAF: (10.0, 3.0, 4.0, 20.0), STREET: (9.0, 3.0, 4.0, 18.0),
+    # The canopy's mean is that of four sites down the Northern Territory's rainfall gradient, its tallest Litchfield's
+    # 25 m (the sources are in `core.savanna`); the spreads and the lower layer's mean are estimates.
+    SAVANNA_ROUGH: (15.0, 3.0, 10.0, 25.0), SAVANNA_SMOOTH: (15.0, 3.0, 10.0, 25.0), SAVANNA_LOW: (6.5, 1.8, 4.0, 10.0),
 }
 
 MIXED_SPLIT = 0.6  # share of the local tallest crown above which a crown in mixed wet forest is the eucalypt
@@ -477,6 +485,10 @@ class VegetationMap:
     def height_caps(self, where: np.ndarray) -> np.ndarray:
         return height_caps(self.codes(where))
 
+    def ferns_per_ha(self, xy: np.ndarray) -> np.ndarray:
+        """Tree ferns a hectare in the community each point stands in (`core.ferns`)."""
+        return np.array([ferns.tasveg_per_ha(code) for code in self.codes(self.at(xy))], dtype=float)
+
 
 class NvisMap:
     """NVIS subgroups around one corridor (`providers.dcceew.nvis.Nvis`, loaded): each tree's family from the
@@ -505,6 +517,10 @@ class NvisMap:
 
     def codes(self, where: np.ndarray) -> np.ndarray:
         return np.array([f"MVS{int(n):02d}" for n in where], dtype=object)
+
+    def ferns_per_ha(self, xy: np.ndarray) -> np.ndarray:
+        """Tree ferns a hectare in each point's own cell (`core.ferns`): a cleared cell takes none from others."""
+        return ferns.by_number(self.at(xy), ferns.NVIS_PER_HA)
 
     def families(self, xy: np.ndarray, height: np.ndarray, where: np.ndarray | None = None) -> np.ndarray:
         """By the subgroup of each tree's cell, or for an untyped cell its nearest typed neighbour's."""
@@ -615,6 +631,7 @@ class _StateMap:
     blocks' halo lets that search see past their edges. Like NVIS it never removes a tree, and caps no heights."""
 
     _SIZE = 65536  # the grids are UInt16
+    _ferns: dict = {}  # each number's tree ferns a hectare (`core.ferns`)
 
     def __init__(self, reader, shares: dict, outside: int, counted: np.ndarray, nearest_m: float, next_map,
                  attributions: tuple):
@@ -691,6 +708,17 @@ class _StateMap:
                 out[mine] = np.array(fams, dtype=object)[np.minimum((u[mine] * len(fams)).astype(int), len(fams) - 1)]
         return out
 
+    def ferns_per_ha(self, xy: np.ndarray) -> np.ndarray:
+        """Tree ferns a hectare in each point's own community, by the next map outside the state."""
+        xy = np.asarray(xy, dtype=float).reshape(-1, 2)
+        if not len(xy):
+            return np.zeros(0)
+        n = self._reader.sample(self._reader.blocks, xy[:, 0], xy[:, 1])
+        out, outside = ferns.by_number(n, self._ferns), n == self._outside
+        if outside.any():
+            out[outside] = self._next.ferns_per_ha(xy[outside]) if self._next is not None else 0.0
+        return out
+
     def keep_made_up(self, xy: np.ndarray, corridor, rng, *, mask_agreed: bool) -> np.ndarray:
         """Every made-up tree stays: the maps type trees, they don't place them."""
         return np.ones(len(xy), dtype=bool)
@@ -708,6 +736,7 @@ class SvtmMap(_StateMap):
         counted[[0, SVTM_OUTSIDE]] = False  # "Not classified", and outside NSW
         super().__init__(svtm, {n: svtm_families(p) for n, p in svtm.table.items()}, SVTM_OUTSIDE, counted,
                          SVTM_NEAREST_M, next_map, attributions)
+        self._ferns = {n: ferns.svtm_per_ha(p) for n, p in svtm.table.items()}
 
     def _code(self, n: int) -> str:
         return f"PCT{n}"
@@ -725,6 +754,7 @@ class QldReMap(_StateMap):
         counted[[n for n, r in res.table.items() if r.re1[:1].isdigit()]] = True  # not non-remnant land or water
         super().__init__(res, {n: qld_re_families(r) for n, r in res.table.items()}, QLD_RE_OUTSIDE, counted,
                          QLD_RE_NEAREST_M, next_map, attributions)
+        self._ferns = {n: ferns.qld_re_per_ha(r) for n, r in res.table.items()}
 
     def _code(self, n: int) -> str:
         r = self._table.get(n)

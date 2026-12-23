@@ -45,6 +45,7 @@ class Mesh:
     renderable: bool = True  # False for invisible physics-only meshes (collision walls)
     lod_out_m: float = 0.0  # the game stops drawing it this far away; 0 for never
     cast_shadows: bool = True  # an invisible mesh never does
+    visible: bool = True  # False for one that waits, hidden, for a track script to show it
 
     def validate(self) -> None:
         n = len(self.positions)
@@ -101,7 +102,8 @@ class Scene:
             "frame": asdict(self.frame),
             "meshes": [{"name": m.name, "material": m.material, "renderable": m.renderable,
                         **({"lod_out_m": m.lod_out_m} if m.lod_out_m else {}),
-                        **({} if m.cast_shadows else {"cast_shadows": False})} for m in self.meshes],
+                        **({} if m.cast_shadows else {"cast_shadows": False}),
+                        **({} if m.visible else {"visible": False})} for m in self.meshes],
             "materials": {k: asdict(v) for k, v in self.materials.items()},
             "dummies": [asdict(d) for d in self.dummies],
             "textures": self.textures,
@@ -115,7 +117,7 @@ class Scene:
         meshes = [
             Mesh(m["name"], m["material"], data[f"{i}_pos"], data[f"{i}_nrm"], data[f"{i}_uv"],
                  data[f"{i}_tri"].astype(np.int64), m.get("renderable", True), m.get("lod_out_m", 0.0),
-                 m.get("cast_shadows", True))
+                 m.get("cast_shadows", True), m.get("visible", True))
             for i, m in enumerate(meta["meshes"])
         ]
         return cls(

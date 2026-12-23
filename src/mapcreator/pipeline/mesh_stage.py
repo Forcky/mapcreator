@@ -329,14 +329,15 @@ def _kerbed(work: WorkDir, job: Job, found, plan, ramp_plan, rings, c, sec) -> _
 
 
 def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(), crossing=None, crossed=None,
-                     decks=None, ramps=(), ramp_out=None, kerb=None, tunnels=None, unpainted=None):
+                     decks=None, ramps=(), ramp_out=None, kerb=None, tunnels=None, unpainted=None, verge_climb=None):
     """The road's ribbon, the stubs (`stubs.build`) and roundabouts (`rb_core.build`), water, and the road, verge, stub,
     ring and terrain meshes for `plan` and `rings`. `crossing`: the roads crossing the route to draw
     (`core.crossing_roads`), kept off the ground the rest takes; what was drawn goes in `crossed["built"]`. `decks`
     (`bridges.Decks`): the route's own bridges. `ramps`: the slip ramps (`ramps_core.build`), built before the
     crossing roads, which keep off them too; what was built goes in `ramp_out["built"]`. `kerb`: the kerbs on town
     stretches (`_Kerbed`), or None. `tunnels` (`tunnels.Tunnels`): the route's own tunnels' boxes, or None.
-    `unpainted`: per side, the stations whose edge line stops (`race_track.edge_gaps`), or None."""
+    `unpainted`: per side, the stations whose edge line stops (`race_track.edge_gaps`), or None.
+    `verge_climb`: how steeply a verge may climb to a bank beside the road (`mesh.build_ribbon`), or None."""
     ring_pts = rb_core.centres(rings) if rings else None
     # The road's skirt is held short of the roads crossing it as well (`core.crossing_roads`), as of a stub's, and of
     # the slip ramps (`core.ramps`).
@@ -358,6 +359,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
                            sec["slope_left"], sec["slope_right"], decks.embanked(sample) if decks else sample,
                            skirt_cap_l=caps[0], skirt_cap_r=caps[1], closed=circuit.is_closed(c["xy"]), run_out=True,
+                           verge_climb=verge_climb,
                            **verges,
                            **(kerb.kerbs.ribbon() if kerb is not None else {}))
     main_xy = np.vstack([c["xy"], ring_pts]) if rings else c["xy"]
@@ -829,7 +831,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         rb, built, water, ground_meshes = _road_and_ground(stubs_now, c, sec, frame, ground_dem, gmap, settings, region,
                                                            crossing=crossing, crossed=crossed, decks=decks,
                                                            ramps=ramps_now, ramp_out=ramp_state, kerb=kerb,
-                                                           tunnels=tun, unpainted=unpainted)
+                                                           tunnels=tun, unpainted=unpainted,
+                                                           verge_climb=race_track.VERGE_RISE if place is not None else None)
         closed = None
         if stubs_now or ramps_now:
             # Each stub closed off the stage, and police cars at some of the major closures (`core.stub_closures`),
@@ -1252,7 +1255,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             **{name: Material(name, texture=mesh.ROAD_TEXTURE[name])
                for name in sorted({m.material for m in meshes if m.material in mesh.ROAD_TEXTURE})},
             **({mesh.RACE_ROAD: Material(mesh.RACE_ROAD, texture=mesh.RACE_ROAD)} if mesh.RACE_ROAD in used else {}),
-            "grass": Material("grass", texture="grass"),
+            "grass": Material("grass", texture=look.verge),
             # A roundabout island's kerb (`core.roundabouts`), and a bridge's kerb strip.
             **({rb_core.KERB_MATERIAL: Material(rb_core.KERB_MATERIAL, texture=rb_core.KERB_TEXTURE)}
                if rb_core.KERB_MATERIAL in used else {}),
@@ -1324,6 +1327,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                 ground_summary["look"] = look.key
         else:  # the mainland's (`core.landcover`): which look, and why
             ground_summary |= {"look": look.key, "arid_share": round(float(getattr(gmap, "arid_share", 0.0)), 3),
+                               **({"savanna_crown_cover": round(gmap.savanna_cover, 2)}
+                                  if getattr(gmap, "savanna_cover", None) is not None else {}),
                                "cut_batters": bool(gmap.cuts), "cut_m2": _cut_area(meshes),
                                **({"missing": list(gmap.notes)} if gmap.notes else {})}
     work.write_json(STAGE, "grass.json", ground_summary)

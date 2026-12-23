@@ -485,8 +485,9 @@ SHOES = ((52, 42, 36), (128, 128, 126))
 DARK = ((26, 26, 28),)
 TAPE = ((60, 168, 82),)  # green: the closures' striped tape means a closed road, so this mustn't read as that
 STAKE = ((132, 108, 78),)
+OVERALLS = ((34, 44, 74),)  # navy, for a race track's marshals (`core.race.marshal_posts`)
 SWATCHES = {"skin": SKINS, "hair": HAIRS, "top": TOPS, "leg": LEGS, "hat": HATS, "shoe": SHOES, "dark": DARK,
-            "tape": TAPE, "stake": STAKE}
+            "tape": TAPE, "stake": STAKE, "overalls": OVERALLS}
 
 
 @lru_cache(maxsize=1)
@@ -508,7 +509,7 @@ def atlas() -> Image.Image:
     for name, colours in SWATCHES.items():
         for (i, j), colour in zip(_cells()[name], colours):
             x, y = i * CELL_PX, j * CELL_PX
-            rough = {"top": 0.09, "leg": 0.08, "hair": 0.12}.get(name, 0.03)
+            rough = {"top": 0.09, "leg": 0.08, "hair": 0.12, "overalls": 0.08}.get(name, 0.03)
             grain = rng.normal(0.0, rough / 2, (CELL_PX, CELL_PX))
             v = np.linspace(0, 1, CELL_PX)[:, None]
             across = np.linspace(0, 2 * np.pi, CELL_PX)[None]
@@ -532,6 +533,7 @@ def materials() -> dict[str, Material]:
 class _Figure:
     def __init__(self):
         self.pos, self.nrm, self.uv, self.tri, self.n = [], [], [], [], 0
+        self.scale = 1.0
 
     def add(self, pos, nrm, uv, tri) -> None:
         self.pos.append(np.asarray(pos, float))
@@ -600,14 +602,15 @@ POSES = {
     "pockets": (((0.32, 1.12, -0.06), (0.19, 0.93, 0.10)), ((0.32, 1.12, -0.06), (0.19, 0.93, 0.10))),
     "folded": (((0.27, 1.14, 0.08), (-0.08, 1.20, 0.22)), ((0.27, 1.12, 0.08), (-0.08, 1.16, 0.25))),
     "filming": (((0.25, 1.24, 0.20), (0.06, 1.52, 0.34)), ((0.25, 1.24, 0.20), (0.06, 1.52, 0.34))),
+    "flag": (((0.24, 1.16, 0.16), (0.02, 1.22, 0.36)), ((0.24, 1.18, 0.22), (0.02, 1.29, 0.46))),
     "waving": (((0.27, 1.10, -0.02), (0.26, 0.86, 0.08)), ((0.34, 1.58, 0.04), (0.38, 1.88, 0.08))),
 }
 POSE_SHARE = {"relaxed": 0.3, "pockets": 0.22, "folded": 0.2, "filming": 0.18, "waving": 0.1}
 DESIGN_HEIGHT_M = 1.75
 
 
-def figure(rng: np.random.Generator, pose: str | None = None) -> _Figure:
-    """One adult, dressed and posed by `rng`."""
+def figure(rng: np.random.Generator, pose: str | None = None, *, overalls: bool = False) -> _Figure:
+    """One adult, dressed and posed by `rng`; with `overalls`, in those, long sleeves and a cap to match."""
     cells = _cells()
 
     def pick(name: str) -> tuple[int, int]:
@@ -617,6 +620,8 @@ def figure(rng: np.random.Generator, pose: str | None = None) -> _Figure:
         pose = str(rng.choice(list(POSE_SHARE), p=list(POSE_SHARE.values())))
     f = _Figure()
     skin, hair, top, leg, shoe = pick("skin"), pick("hair"), pick("top"), pick("leg"), pick("shoe")
+    if overalls:
+        top = leg = cells["overalls"][0]
     build = float(rng.uniform(0.9, 1.18))
     stance = float(rng.uniform(0.09, 0.14))
     for s in (-1.0, 1.0):
@@ -636,12 +641,12 @@ def figure(rng: np.random.Generator, pose: str | None = None) -> _Figure:
     # Hair sits further back the lower it goes, so it frames the face; a hat sits level on top.
     a = np.linspace(0.15 if hat else -0.55, 1.0, 5)
     ring = np.sqrt(np.maximum(1 - a ** 2, 0.0004))
-    cover = pick("hat") if hat else hair
+    cover = (top if overalls else pick("hat")) if hat else hair
     f.tube([(0, 1.64 + 0.13 * k, 0.01 if hat else 0.012 - 0.05 * min(max(0.75 - k, 0.0), 1.0)) for k in a],
            np.column_stack([0.088 * ring, 0.107 * ring]), 8, cover, close=True)
     if hat:  # a brim over the eyes
         f.box((-0.07, 1.64, 0.08), (0.07, 1.655, 0.19), cover)
-    sleeves = rng.uniform() < 0.7
+    sleeves = rng.uniform() < 0.7 or overalls
     for s, (elbow, hand) in zip((-1.0, 1.0), POSES[pose]):
         side = np.array([s, 1.0, 1.0])
         shoulder = np.array([s * 0.15 * build, 1.415, 0.0])
@@ -656,7 +661,8 @@ def figure(rng: np.random.Generator, pose: str | None = None) -> _Figure:
     if pose == "filming":
         f.box((-0.08, 1.50, 0.355), (0.08, 1.585, 0.37), cells["dark"][0])
     scale = float(rng.normal(1.71, 0.075)) / DESIGN_HEIGHT_M
-    f.pos = [p * min(max(scale, 0.88), 1.1) for p in f.pos]
+    f.scale = min(max(scale, 0.88), 1.1)
+    f.pos = [p * f.scale for p in f.pos]
     return f
 
 
