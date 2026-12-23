@@ -120,10 +120,10 @@ def turn_back(xy: np.ndarray, margin_deg: float = 0.0) -> tuple[int, float] | No
 def u_turn(xy: np.ndarray, rings: Sequence[tuple[float, float]] = (),
            names: Sequence[str | None] | None = None) -> int | None:
     """Where the route first makes a U-turn out of corners close together: more than `centreline.REVERSAL_DEG`
-    within `centreline.REVERSAL_SPAN_M`. A point on the far side of a divided road does it, sending the route through
-    a gap in the median and back down the other carriageway. Each corner is an ordinary turn, and no road is driven
-    twice, so `turn_back` doesn't see it (12 Nov 2026: a 10 m gap, rounded to a 2.3 m bend that folded the road over
-    itself). The index is the node where the U-turn starts.
+    within `centreline.REVERSAL_SPAN_M` (`NAMED_REVERSAL_SPAN_M` with `names`). A point on
+    the far side of a divided road does it, sending the route through a gap in the median and back down the other
+    carriageway. Each corner is an ordinary turn, and no road is driven twice, so `turn_back` doesn't see it
+    (12 Nov 2026: a 10 m gap, rounded to a 2.3 m bend that folded the road over itself). The index is the node where the U-turn starts.
 
     `rings`: the stretches on a roundabout (from, to, in metres along `xy`), which are left to validation. The path
     round a small ring can turn as hard, and a build can still go round it on request.
@@ -146,8 +146,9 @@ def u_turn(xy: np.ndarray, rings: Sequence[tuple[float, float]] = (),
     on_ring = np.zeros(len(node), dtype=bool)
     for a, b in rings:
         on_ring |= (at >= a - 1.0) & (at <= b + 1.0)
+    span = centreline.REVERSAL_SPAN_M if names is None else centreline.NAMED_REVERSAL_SPAN_M
     for i in range(len(turn)):
-        end = int(np.searchsorted(at, at[i] + centreline.REVERSAL_SPAN_M, side="right"))
+        end = int(np.searchsorted(at, at[i] + span, side="right"))
         if on_ring[i:end].any():
             continue
         for j in i + np.flatnonzero(np.abs(np.cumsum(turn[i:end])) > centreline.REVERSAL_DEG):

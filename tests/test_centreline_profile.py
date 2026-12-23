@@ -217,3 +217,50 @@ def test_cross_slope_sign_and_clamp():
     assert cs.mean() == pytest.approx(0.05, abs=1e-3)  # left edge 0.3 m higher over 6 m
     steep = pf.cross_slope(s, np.full(s.size, 12.0), np.full(s.size, 10.0), np.full(s.size, 3.0))
     assert steep.max() == pytest.approx(0.08)
+
+
+def _polyline(cm: list[int]) -> np.ndarray:
+    return np.cumsum(np.array(cm, dtype=float).reshape(-1, 2), axis=0) / 100
+
+
+def _tightest(line: cl.Centreline) -> float:
+    return float(1 / np.abs(line.curvature).max())
+
+
+# Real roads from the survey of Dec 2026, as centimetre steps between OSM nodes: each was refused at the end of its
+# build for a bend our own smoothing made. The first two begin partway round a turning circle, the third crosses a roundabout.
+TIGHTENED = {
+    "adelaide": [0, 0, 110, 202, 219, 207, 294, 135, 324, 31, 316, -78, 267, -175, 196, -253, 101, -301, 3, -282, -80,
+                 -271, -154, -235, -217, -181, 733, -7969, 78, -925, 503, -5972, -14, -320, -381, -770, 287, -2811, 275,
+                 -2705, 494, -1944, 90, -1101, 108, -1334, 2827, 229, 3218, 261, 6753, 486, 4298, 309, 2050, -100, 3627,
+                 -289, 3954, -316, 2266, -197, 3750, -272, 7927, -575, 2042, -198, 7939, -769],
+    "melbourne": [0, 0, -1113, 2667, -412, 1404, -97, 2023, 496, 3589, 276, 1996, -143, 1600, -132, 106, -105, 132, -75,
+                  153, -44, 233, 29, 235, 99, 215, 120, 141, 151, 109, 172, 69, 196, 27, 197, -23, 184, -74, 163, -119,
+                  126, -158, 81, -185, 29, -204, -26, -204, -78, -189, -122, -159, -159, -122, -185, -77, -94, -296],
+    "margaret_river": [0, 0, 2534, -54, 6268, -690, 795, -79, 5410, -539, 2760, -71, 57, 298, 146, 266, 223, 206, 277,
+                       127, 302, 35, 294, -75, 87, -23, 310, -241, 186, -344, 34, -390, 1956, 45, 6778, 154, 9997, 228],
+}
+
+
+@pytest.mark.parametrize("name", sorted(TIGHTENED))
+def test_a_bend_our_smoothing_made_too_tight_is_eased(name):
+    xy = _polyline(TIGHTENED[name])
+    plain, eased = cl.smooth(xy), cl.smooth(xy, ease=True)
+    assert _tightest(plain) < 5.5 and _tightest(eased) > 5.5
+    assert cl.distance_to_polyline(eased.xy, plain.xy).max() < 0.6  # it hardly moves
+    assert np.allclose(np.hypot(*np.diff(eased.xy, axis=0).T), 1.0, atol=0.02)
+    assert len(eased.source_index) == len(eased.s) and (np.diff(eased.source_index) >= 0).all()
+    assert eased.source_index[0] <= 1 and eased.source_index[-1] >= len(xy) - 3
+
+
+def test_a_bend_that_really_is_too_tight_stays_for_validation_to_judge():
+    # A 2.5 m hairpin: widening it to a drivable one would move the road further than the map can be wrong.
+    arc = [[2.5 * np.sin(a), 2.5 * np.cos(a)] for a in np.radians(np.arange(0, 181, 30))]
+    xy = np.array([[-80.0, 2.5], [-40.0, 2.5], *arc, [-40.0, -2.5], [-80.0, -2.5]])
+    plain, eased = cl.smooth(xy), cl.smooth(xy, ease=True)
+    assert _tightest(eased) == pytest.approx(_tightest(plain)) and _tightest(eased) < 5.0
+
+
+def test_a_line_with_no_tight_bend_is_the_same_with_easing():
+    xy = _arc(60.0, 120.0, 12.0)
+    assert np.array_equal(cl.smooth(xy).xy, cl.smooth(xy, ease=True).xy)

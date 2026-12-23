@@ -64,7 +64,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     route = np.load(work.root / route_stage.STAGE / "route.npz")
     runs = work.read_json(route_stage.STAGE, "runs.json")
 
-    line = cl.smooth(route["xy"])
+    line = cl.smooth(route["xy"], ease=True)
     run_idx = route["seg_run"][np.clip(line.source_index, 0, len(route["seg_run"]) - 1)]
 
     dem = region.elevation(settings)
