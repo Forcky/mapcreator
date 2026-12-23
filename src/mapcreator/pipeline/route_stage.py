@@ -574,22 +574,26 @@ def _judged(found: tuple[osm_graph.Route, osm_graph.RoadGraph, dict], points_xy:
             circuit: bool, to_xy=None,
             ) -> tuple[tuple[osm_graph.Route, osm_graph.RoadGraph, dict], osm_graph.RouteError | None]:
     """What `find_route` found and why the build refuses it, if it does (`refusal`). A circuit's route comes back
-    started at its seam, or with a reason of its own where it has nowhere for one. A race track whose start line is
-    known (`race_track.start_line_at`) starts where that puts it, whatever is beside it."""
+    started at its seam (`started`), or with a reason of its own where it has nowhere for one."""
     route, g, data = found
     if not circuit:
         return found, refusal(route, points_xy, max_length_km)
-    line_at = race_track.start_line_at(route, to_xy) if circuit_core.is_closed(route.xy, 0.01) else None
-    if line_at is not None:
-        length = float(cumulative(route.xy)[-1])
-        xy, seg_way = circuit_core.roll(route.xy, route.seg_way, race_track.seam_for(line_at, length))
-        route, has_seam = osm_graph.Route(xy=xy, seg_way=seg_way, ways=route.ways, retraced_m=route.retraced_m), True
-    else:
-        route, has_seam = at_seam(route, g)
+    route, has_seam = started(route, g, to_xy)
     why = refusal(route, points_xy, max_length_km, closed=True)
     if why is None and not has_seam:
         why = osm_graph.RouteError(NO_SEAM_MESSAGE, kind="no_start_straight", point=0)
     return (route, g, data), why
+
+
+def started(route: osm_graph.Route, g: osm_graph.RoadGraph, to_xy) -> tuple[osm_graph.Route, bool]:
+    """A circuit's route started where the build starts it, and whether it has somewhere to: at its seam (`at_seam`), or
+    for a race track whose start line is known (`race_track.start_line_at`) where that puts it, whatever is beside it."""
+    line_at = race_track.start_line_at(route, to_xy) if circuit_core.is_closed(route.xy, 0.01) else None
+    if line_at is None:
+        return at_seam(route, g)
+    length = float(cumulative(route.xy)[-1])
+    xy, seg_way = circuit_core.roll(route.xy, route.seg_way, race_track.seam_for(line_at, length))
+    return osm_graph.Route(xy=xy, seg_way=seg_way, ways=route.ways, retraced_m=route.retraced_m), True
 
 
 # Clearances round what a circuit's seam keeps off (`at_seam`), in metres each side. A side road's stub, its flares and
