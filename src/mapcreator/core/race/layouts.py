@@ -31,11 +31,12 @@ import shapely
 from PIL import Image
 from scipy.interpolate import CubicSpline
 from scipy.ndimage import gaussian_filter1d
+from scipy.spatial import cKDTree
 
-from mapcreator.core import race
+from mapcreator.core import race, textures
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.layout import Layout, RoadModel
-from mapcreator.core.race import Built, Context, Venue
+from mapcreator.core.race import Built, Context, Patch, Venue
 from mapcreator.core.scene import Material, Mesh
 
 log = logging.getLogger(__name__)
@@ -57,6 +58,11 @@ EDGE_IN_M = 0.3  # the ground at a road's edge is read this far in from it
 
 MIN_PIECE = 3  # stations a piece has to itself, or it's all shared tarmac and nothing is closed off
 
+LINK_KEY = "LINK"  # the surface of what only some layouts drive (`core.package`)
+SEAL = "race_link"  # its material: the road's seal with no lines on it
+LAP_OVER = 5  # stations of the loop the link's outline takes in at each end, to leave no gap at its corners
+LEVEL_SMOOTH_M = 6.0  # the sigma its heights are smoothed with along it
+LEVEL_EASE_M = 15.0  # coming in from nothing at each end
 MOUTH_IN_M = 0.15  # the loop's edge is in a link's mouth where it's this far inside the link's tarmac
 
 CONE_HEIGHT_M = 0.7
@@ -378,6 +384,51 @@ def _cones(piece: dict) -> list[list[float]]:
         for off in np.linspace(-reach, reach, max(int(np.ceil(2 * reach / CONE_SPACING_M)), 1) + 1):
             out.append([round(float(v), 3) for v in p + off * np.array([-along[1], along[0]])])
     return out
+
+
+def patches(venue: Venue, ctx: Context) -> list[Patch]:
+    """Each link's road, for the ground to be cut to: its width as `line` has it, level across, on the ground's own
+    heights smoothed along it, which meet the loop's at its ends."""
+    out = []
+    for walk in walks(venue, ctx):
+        if walk.swap is None:
+            continue
+        at = line(walk, ctx)
+        on = _stretch(at.link[:-1])
+        n = len(at.s) - 1
+        on = (np.arange(on[0] - LAP_OVER, on[0] + len(on) + LAP_OVER)) % n  # over the loop's own tarmac at each end
+        xy, left, right = at.xy[on], at.half_left[on], at.half_right[on]
+        z = np.asarray(ctx.ground(xy[:, 0], xy[:, 1]), dtype=float)
+        step = float(at.s[1] - at.s[0])
+        fade = np.clip(np.minimum(np.arange(len(z)), np.arange(len(z))[::-1]) * step / LEVEL_EASE_M, 0.0, 1.0)
+        z = z + fade * (gaussian_filter1d(z, LEVEL_SMOOTH_M / step, mode="nearest") - z)
+        d = np.gradient(xy, axis=0)
+        side = np.column_stack([-d[:, 1], d[:, 0]]) / np.maximum(np.hypot(*d.T), 1e-9)[:, None]
+        outline = shapely.make_valid(shapely.Polygon(np.vstack([xy + side * left[:, None],
+                                                                (xy - side * right[:, None])[::-1]])))
+
+        def height(e, n, tree=cKDTree(xy), z=z):
+            return z[tree.query(np.column_stack([np.ravel(e), np.ravel(n)]))[1]].reshape(np.shape(e))
+
+        for k, part in enumerate(p for p in shapely.get_parts(outline) if p.geom_type == "Polygon" and p.area > 1.0):
+            out.append(Patch(f"link_{walk.key}" + (f"_{k}" if k else ""), part, height, LINK_KEY, SEAL))
+    return out
+
+
+def _stretch(on: np.ndarray) -> np.ndarray:
+    """The stations a closed line's mask holds, in one piece even where it runs over the line's join."""
+    at = np.flatnonzero(on)
+    gap = np.flatnonzero(np.diff(at) > 1)
+    return np.concatenate([at[gap[0] + 1:], at[:gap[0] + 1]]) if len(gap) else at
+
+
+def build(records: list[dict], ctx: Context) -> Built:
+    """What the links' road looks like: the ground itself is cut by the pipeline (`patches`)."""
+    if not any(p.material == SEAL for p in ctx.patches):
+        return Built()
+    return Built(materials={SEAL: Material(SEAL, SEAL, properties={
+        "ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.05, "ksSpecularEXP": 20.0})},
+        textures={SEAL: textures.asphalt()})
 
 
 def plan(venue: Venue, ctx: Context) -> list[dict]:

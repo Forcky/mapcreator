@@ -208,3 +208,64 @@ def test_symmons_plains_facts_name_its_two_layouts():
     v = race.Venue(141008363, "Symmons Plains", ways=[way(219074167, BUMP)], facts=venues.load(141008363))
     cars, bus_stop = layouts.walks(v, context())
     assert (cars.key, bus_stop.key, bus_stop.swap.width_m) == ("cars", "bus_stop", 10.0)
+
+
+def test_the_link_is_cut_as_a_level_road_from_the_loop_to_the_loop():
+    ctx = context()
+    found = layouts.patches(venue(way(7, BUMP, width="8")), ctx)
+    assert len(found) == 1 and found[0].key == "LINK"
+    shape = found[0].outline
+    assert shapely.LineString(BUMP[1:-1]).buffer(2.0).within(shape.union(ctx.tarmac))
+    # It reaches the loop's tarmac at both ends, with nothing between.
+    assert shape.union(ctx.tarmac).geom_type == "Polygon"
+    e, n = BUMP[2]
+    assert float(found[0].height(e, n)) == pytest.approx(float(ground(e, n)), abs=0.1)
+    assert layouts.patches(venue(), ctx) == []
+
+
+def test_the_pipeline_drives_each_layout_and_closes_the_link_to_the_others():
+    from mapcreator.core import package
+    from mapcreator.pipeline import race_track
+
+    ctx = context()
+    v = venue(way(7, BUMP), layouts=[{"way": 1, "key": "cars"}, {"way": 7, "key": "bus_stop"}])
+    assert race_track.drives(venue(), ctx, "both") is None  # one way round: as any circuit
+    assert [lay.key for lay, *_ in race_track.drives(v, ctx, "forward")] == ["cars", "bus_stop"]
+    assert [lay.key for lay, *_ in race_track.drives(v, ctx, "reverse")] == ["cars_rev", "bus_stop_rev"]
+    ctx.records["layouts"] = layouts.plan(v, ctx)
+    for lay, road, _ in race_track.drives(v, ctx, "both"):
+        shut = race_track.closed_keys(lay, ctx)
+        assert shut == ({"BYPASS"} if "bus_stop" in lay.key else {"LINK"})
+        # Every layout starts at the one start line.
+        at = np.interp(road.start_m, road.d, road.e), np.interp(road.start_m, road.d, road.n)
+        assert np.hypot(at[0] - ctx.beside(ctx.start_m, 0)[0], at[1] - ctx.beside(ctx.start_m, 0)[1]) < 0.6
+    text = package.surfaces_ini(race=["LINK"], closed=["LINK"])
+    assert text.split("KEY=LINK")[1].count("IS_VALID_TRACK=0") == 1
+    assert "IS_VALID_TRACK=1" in package.surfaces_ini(race=["LINK"]).split("KEY=LINK")[1]
+
+
+def test_the_piece_a_link_replaces_has_its_own_surface_and_the_edge_line_opens_for_the_link():
+    from mapcreator.core.scene import Mesh
+    from mapcreator.pipeline import race_track
+
+    ctx = context()
+    v = venue(way(7, BUMP))
+    left = np.column_stack([-np.sin(ctx.heading), np.cos(ctx.heading)])
+    rows = np.stack([ctx.xy + left * 5.0, ctx.xy - left * 5.0], axis=1).reshape(-1, 2)
+    pos = ctx.frame.to_ac(rows[:, 0], rows[:, 1], ground(*rows.T)).astype(np.float32)
+    k = 2 * np.arange(len(ctx.s) - 1)[:, None]
+    tri = np.concatenate([k + [0, 1, 3], k + [0, 3, 2]])
+    road = Mesh("1ROAD_000", "road_race", pos, np.tile([0, 1, 0], (len(pos), 1)).astype(np.float32),
+                np.zeros((len(pos), 2), np.float32), tri)
+    out = race_track.split_bypass(v, ctx, [road])
+    assert [m.name for m in out] == ["1ROAD_000", "1BYPASS_000"]
+    assert sum(len(m.triangles) for m in out) == len(tri)
+    for m in out:
+        m.validate()
+    own = layouts.pieces(layouts.walks(v, ctx)[1], ctx)["loop"]["route_m"]
+    assert len(out[1].triangles) == pytest.approx(2 * len(own), abs=4)
+    assert race_track.split_bypass(venue(), ctx, [road]) == [road]
+    # The link is on the loop's left.
+    mouths = layouts.mouths(layouts.walks(v, ctx)[1], ctx)
+    gaps = race_track.edge_gaps(v, ctx.s, ctx.xy, ctx.heading, mouths)
+    assert gaps["L"].any() and not gaps["R"].any()
