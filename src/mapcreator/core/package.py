@@ -281,7 +281,7 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
       - Gravel with a grass strip (`grassy_gravel`, single-lane) is a grass material too, so blades grow on the
         strip; gravel tracks in CSP's own configs list their road materials there the same way (karelia). Other
         gravel occludes, as the seal does.
-      - `grass_free` are materials lying over grass (a ford's water, a crossing road's fading end): they
+      - `grass_free` are materials lying over grass (a ford's water, a crossing road's fading end, a bus shelter's slab): they
         occlude too, or the blades on the ground under them stand up through them.
       - `grass_fx`, for a track with ground classes (`core.grass.grass_fx`), is the grass pack: keys [GRASS_FX]
         gains (our atlas, the base configuration's shape) and the sections after it (texture groups,
