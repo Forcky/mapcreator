@@ -103,6 +103,17 @@ def test_a_real_place_is_kept_and_only_moved_off_the_tarmac():
     assert 1.0 <= posts[0]["moved_m"] <= mp.MOVE_MAX_M and not posts[0]["estimated"]
 
 
+def test_a_real_hut_is_nudged_out_of_a_barrier():
+    ctx = oval()
+    ctx.zones["barriers"] = shapely.box(90.0, -36.0, 110.0, -34.6)
+    facts = {"marshal_posts": [{"number": "2", "xy": [100.0, -37.0]}]}
+    post, = mp.plan(venue(facts=facts), ctx)
+    assert 0.0 < post["moved_m"] <= mp.NUDGE_MAX_M
+    assert not mp._footprint(ctx, post["e"], post["n"], post["d_m"]).intersects(ctx.zones["barriers"])
+    ctx.zones["barriers"] = shapely.box(80.0, -44.0, 120.0, -30.0)  # no way out: it stays where it was measured
+    assert mp.plan(venue(facts=facts), ctx)[0]["moved_m"] == 0.0
+
+
 def test_a_fact_that_only_knows_the_corner_follows_the_rule():
     ctx = oval()
     c = ctx.corners[0]

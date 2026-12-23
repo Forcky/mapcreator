@@ -56,6 +56,7 @@ OTHER_CLEAR_M = 0.3  # and anything else built
 WAY_HALF_M = 6.0  # a pit lane or service road OSM maps as a line: half its width, about
 BARRIER_HALF_M = 0.3
 MOVE_MAX_M = 4.0  # a real post is moved off the tarmac by at most this
+NUDGE_MAX_M = 1.5  # and clear of a barrier's own drawn width by at most this
 EYE_M = 1.7  # a standing marshal's
 OPAQUE = ("pit_buildings",)  # items a marshal can't see through; the ground is checked too
 OSM_NAME = re.compile(r"\b(?:marshal\w*|flag)\s+(?:point|post)\b[\s:#-]*(.*)", re.IGNORECASE)
@@ -170,14 +171,26 @@ def _spot(ctx: Context, d: float, side: str, taken: shapely.Geometry, barriers: 
 
 
 def _real(ctx: Context, e: float, n: float) -> _Spot | None:
-    """A mapped or measured place, moved straight away from the road where it would stand on the tarmac as built."""
+    """A mapped or measured place. Where the hut would stand in a barrier as built it's nudged clear, the least way it
+    can be; where it would stand on the tarmac, straight away from the road."""
     d, left = ctx.station(e, n)
     h = ctx.at(d)["heading"]
+    side, barriers = "L" if left >= 0 else "R", ctx.zones.get("barriers")
+
+    def on_road(x: float, y: float) -> bool:
+        return _footprint(ctx, x, y, d).distance(ctx.tarmac) < ROAD_CLEAR_M
+
+    if barriers is not None:
+        for move in np.arange(0.0, NUDGE_MAX_M + 1e-9, 0.1):
+            for a in np.linspace(0.0, 2 * math.pi, 16, endpoint=False) if move else (0.0,):
+                x, y = e + move * math.cos(a), n + move * math.sin(a)
+                if not on_road(x, y) and not _footprint(ctx, x, y, d).intersects(barriers):
+                    return _Spot(x, y, d, side, float(move))
     away = np.array([-math.sin(h), math.cos(h)]) * (1.0 if left >= 0 else -1.0)
     for move in np.arange(0.0, MOVE_MAX_M + 1e-9, 0.25):
         x, y = np.array([e, n]) + away * move
-        if _footprint(ctx, x, y, d).distance(ctx.tarmac) >= ROAD_CLEAR_M:
-            return _Spot(float(x), float(y), d, "L" if left >= 0 else "R", float(move))
+        if not on_road(x, y):
+            return _Spot(float(x), float(y), d, side, float(move))
     return None
 
 

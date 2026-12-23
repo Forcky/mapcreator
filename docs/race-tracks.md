@@ -32,7 +32,7 @@ A small white hut at each flag marshal post, with its number on the side approac
 
 Where they stand comes from the first of these that knows:
 
-1. **The venue's facts** (`marshal_posts`): real places are kept, and moved only off the tarmac. A fact with `on_road` gives just the corner a post belongs to, so its place is an estimate.
+1. **The venue's facts** (`marshal_posts`): real places are kept, moved only off the tarmac or by up to 1.5 m out of a barrier as drawn. A fact with `on_road` gives just the corner a post belongs to, so its place is an estimate.
 2. **OpenStreetMap's buildings** named "Marshal Point 5.2", "Flag Point" and the like.
 3. **A rule**, always an estimate: one inside each corner, then more until none is over 500 m from the next and each sees the next.
 
@@ -49,6 +49,6 @@ The two standards were read as summaries, so check their wording before quoting 
 
 An estimated post also keeps off the pit lane, service roads and buildings OpenStreetMap has, whether or not they're built.
 
-Checked in builds of both tracks, which pass validation, but **not in game**. Baskerville's seven huts stand exactly where they were measured, clear of the road, and each sees the next over the ground. Symmons Plains' seven are estimates: from 3 to 4 is 614 m and from 4 to 5 is 689 m, over the FIA's 500 m, and 3 doesn't see 4. They're left so because the club that races there numbers only seven points.
+Checked in builds of both tracks, which pass validation, but **not in game**. Baskerville's seven huts stand where they were measured, but for three that move 0.7 to 1.5 m out of the tyre walls as drawn. All are clear of the road, and each sees the next over the ground. Symmons Plains' seven are estimates: from 3 to 4 is 614 m and from 4 to 5 is 689 m, over the FIA's 500 m, and 3 doesn't see 4. They're left so because the club that races there numbers only seven points.
 
 `plan`'s records say where each post's place came from (`from`), whether it is `estimated`, how far it is to the next and whether it sees it.
