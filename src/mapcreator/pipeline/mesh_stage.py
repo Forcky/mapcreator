@@ -997,7 +997,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         meshes += ford_water
 
     # The far ends of the roads under the route's bridges fade into the ground (`crossing_roads.fade_meshes`).
-    fades, fade_materials = crossing_roads.fade_meshes(crossed.get("built"), meshes, frame)
+    fades, fade_materials = crossing_roads.fade_meshes(crossed.get("built"), frame)
     meshes += fades
     # The bridges over the route (`core.crossing_roads`), and the roads crossing it as drawn.
     deck_meshes, deck_stats = crossing_roads.decks(crossing, frame, ground_dem.sample)

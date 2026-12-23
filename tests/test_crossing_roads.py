@@ -192,9 +192,10 @@ def test_the_rows_a_road_is_carried_on_over_are_drawn_only_in_one_piece_with_the
 
 def test_a_road_carried_on_out_of_view_fades_into_the_ground_at_its_far_ends():
     """In game (Dec 2026) the square end of the Southern Outlet, asphalt against grass 250 m off, could be picked out
-    from Summerleas Road's bridge."""
+    from Summerleas Road's bridge. The strip is the road's own surface, on ground cut for it: draped on the terrain, it
+    climbed the bank by up to 1.9 m."""
     c, sec = gap_under()
-    dem = lambda e, n: 4.0 + 0.02 * np.asarray(n, float)  # noqa: E731
+    dem = lambda e, n: 4.0 + 0.02 * np.asarray(n, float) + 0.15 * (np.asarray(e, float) - 500.0)  # noqa: E731
     p = cr.plan([crossing("under", length=300.0)], c, sec, dem)
     _, ground = route_ground(c, sec, dem)
     open_ground = ground.difference(shapely.box(470.0, -50.0, 530.0, 50.0))
@@ -202,8 +203,8 @@ def test_a_road_carried_on_out_of_view_fades_into_the_ground_at_its_far_ends():
     assert len(b.fades) == 2 and b.stats["faded_ends"] == 2
     fp = cr.footprint(None, b, len(c["s"]))
     rb, _ = route_ground(c, sec, dem)
-    meshes = mesh.ribbon_meshes(rb, c["s"], FRAME) + b.meshes + mesh.terrain_meshes(rb, 320.0, dem, FRAME, extra=fp)
-    fades, materials = cr.fade_meshes(b, meshes, FRAME)
+    meshes = mesh.ribbon_meshes(rb, c["s"], FRAME) + b.meshes + mesh.terrain_meshes(rb, 420.0, dem, FRAME, extra=fp)
+    fades, materials = cr.fade_meshes(b, FRAME)
     assert {m.material for m in fades} == set(materials) and all(m.kind == "alpha_blend" for m in materials.values())
     ss = np.asarray(p["roads"][0]["rows"]["s"])
     (piece,) = b.pieces
@@ -222,7 +223,10 @@ def test_a_road_carried_on_out_of_view_fades_into_the_ground_at_its_far_ends():
         assert ((t < textures.DASH_M) == dash)[~edge].all()
         # It lies just over the ground, everywhere.
         over = m.positions[:, 1] - top.top(m.positions[:, [0, 2]].astype(float))
-        assert np.nanmin(over) > 0.0 and np.nanmax(over) < 0.3
+        assert np.nanmin(over) > -1e-3 and np.nanmax(over) < cr.FADE_SINK_M + 1e-3
+        assert np.allclose(f["h"][:, 0], f["h"][:, -1], atol=0.01)  # level across, whatever the ground's own slope
+        assert np.nanmax(over[:f["e"].shape[1]]) < 1e-3  # and no step where it starts
+    assert holes(meshes, (500.0, 250.0), 60.0) == 0
 
 
 def test_a_short_road_under_the_bridge_and_one_over_it_don_t_fade():
