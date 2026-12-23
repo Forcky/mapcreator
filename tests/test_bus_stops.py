@@ -8,7 +8,7 @@ import pytest
 import shapely
 from pyproj import Transformer
 
-from mapcreator.core import bus_stops, kerbs, signals, validate
+from mapcreator.core import bus_stops, fences, grass, kerbs, signals, validate
 from mapcreator.core.scene import LocalFrame
 from mapcreator.providers.base import LONLAT_CRS
 from mapcreator.providers.osm import graph
@@ -170,3 +170,16 @@ def test_trees_and_poles_keep_off_every_place_a_shelter_may_take():
 def test_the_validator_checks_the_stops_colliders():
     assert ("bus stop post and shelter", "1WALL_BUSSTOP_") in validate.SCENERY_COLLIDERS
     assert "1WALL_BUSSTOP_" in validate.KERB_COLLIDERS
+
+
+def test_a_paddock_fence_breaks_round_a_shelter_on_the_verge():
+    road = _road(length=400)
+    _, built = _build(road, [_stop(at=200.0), _stop("R", at=200.0, shelter=False)])
+    zone = bus_stops.drawn_zone(built.records, road, fences.SHELTER_CLEAR_M)
+    c = {"s": road.s, "xy": road.xy, "heading": np.zeros(len(road.s))}
+    sec = {"half_left": road.half["L"], "half_right": road.half["R"]}
+    paddocks = [shapely.box(-50, 4, 450, 300), shapely.box(-50, -300, 450, -4)]
+    p = fences.plan(c, sec, paddocks, lambda xy: np.full(len(xy), grass.PASTURE, dtype=object), keep_out=zone)
+    assert sorted(r.side for r in p.runs) == ["L", "L", "R"]  # the bare stop breaks nothing
+    assert all(not shapely.LineString(r.xy).intersects(zone) for r in p.runs)
+    assert bus_stops.drawn_zone([], road, 1.0) is None
