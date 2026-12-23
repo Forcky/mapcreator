@@ -1,7 +1,8 @@
 """ATTRIBUTION.txt: the data sources, that the data was changed, the ODbL licence, and how the OSM data was selected."""
 
 from mapcreator import config
-from mapcreator.pipeline import track_stage
+from mapcreator.pipeline import mesh_stage, track_stage
+from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.base import OSM, TAS_DEM
 from mapcreator.providers.osm import overpass, roads
 
@@ -23,6 +24,20 @@ def test_attribution_marks_the_changes_and_gives_the_odbl_licence(tmp_path):
     assert "Changes: mapcreator modified all of the data above to build this track." in text
     assert f"(ODbL) 1.0\r\n({ODBL})." in text
     assert "power.geojson" not in text and "selected" not in text
+
+
+def test_attribution_says_the_fences_are_an_estimate(tmp_path):
+    assert "farm fences are an estimate" in _attribution(tmp_path, fences=True)
+    assert "fences" not in _attribution(tmp_path)
+
+
+def test_fences_are_mentioned_only_where_some_were_built(tmp_path):
+    work = WorkDir(tmp_path)
+    assert not track_stage._fenced(work)
+    work.write_json(mesh_stage.STAGE, mesh_stage.FENCES, {"off": "no_farmland", "fences": []})
+    assert not track_stage._fenced(work)
+    work.write_json(mesh_stage.STAGE, mesh_stage.FENCES, {"fences": [{"side": "L"}]})
+    assert track_stage._fenced(work)
 
 
 def test_attribution_says_how_the_osm_data_was_selected(tmp_path):
