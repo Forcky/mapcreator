@@ -165,12 +165,27 @@ def test_orchards_stand_in_rows_within_the_budget(kind):
     rng = np.random.default_rng(1)
     t = fr.trees(farms, ROAD, S, VERGE, np.array([[500.0, 50.0]]), rng)
     spec = fr.SPECS[kind]
-    assert 200 < len(t) <= fr.MAX_TREES_PER_KM * 1.01
+    assert 100 < len(t) <= fr.MAX_TREES_PER_KM * 1.01
     assert not shapely.intersects(VERGE.buffer(-0.5), shapely.points(t.xy)).any()  # a trunk is planted a little off
     assert np.hypot(*(t.xy - [500, 50]).T).min() > fr.TRUNK_CLEAR_M
     off = (t.xy[:, 1] - 4) % spec.spacing_m
     assert np.abs(off - off.mean()).max() < 0.5
     assert spec.model in treefx.PLANTED or treefx.model(spec.model)
+
+
+def test_an_orchard_is_models_by_the_road_and_strips_behind_with_no_gap_or_overlap():
+    farms = [field(fr.ORCHARD, (200, 4, 400, 104))]
+    t = fr.trees(farms, ROAD, S, VERGE, NONE, np.random.default_rng(1))
+    rows = fr.strips(farms, ROAD, VERGE, NONE)[fr.ORCHARD]
+    assert t.xy[:, 1].max() < fr.FRONT_M + 0.5 < rows.a[:, 1].min() + 0.5
+    lines = np.unique(np.r_[t.xy[:, 1].round(0), rows.a[:, 1].round(0)])
+    assert np.diff(lines[np.r_[True, np.diff(lines) > 1.5]]).max() <= fr.SPECS[fr.ORCHARD].spacing_m + 1
+    # Rows square to the road: each is cut at one length's end.
+    farms = [field(fr.ORCHARD, (200, 4, 260, 204))]
+    t = fr.trees(farms, ROAD, S, VERGE, NONE, np.random.default_rng(1))
+    rows = fr.strips(farms, ROAD, VERGE, NONE)[fr.ORCHARD]
+    first = np.minimum(rows.a[:, 1], rows.b[:, 1]).min()
+    assert 0 <= first - t.xy[:, 1].max() + 0.4 < fr.SPECS[fr.ORCHARD].along_m + 0.8
 
 
 @pytest.mark.parametrize("name", treefx.PLANTED)
@@ -238,13 +253,13 @@ def scene():
     pos = np.array([[-50.0, 0, 350], [1050, 0, 350], [1050, 0, -350], [-50, 0, -350]])
     ground = Mesh("1GRASS_T000", "grass", pos, np.tile([0.0, 1, 0], (4, 1)), np.zeros((4, 2)),
                   np.array([[0, 1, 2], [0, 2, 3]]))
-    dam = Mesh("WATER_000", "water", pos * [0.05, 1, 0.05] + [300, 0.1, -60], np.tile([0.0, 1, 0], (4, 1)),
+    dam = Mesh("WATER_000", "water", pos * [0.05, 1, 0.05] + [300, 0.1, -35], np.tile([0.0, 1, 0], (4, 1)),
                np.zeros((4, 2)), np.array([[0, 1, 2], [0, 2, 3]]))
     return Scene(FRAME, [ground, dam])
 
 
 def test_orchard_trees_join_the_tree_list_and_change_no_tree(tmp_path):
-    before, after, summary, solid, credits = stage(tmp_path, [field(fr.ORCHARD), field(fr.OLIVES, (500, 40, 700, 200))])
+    before, after, summary, solid, credits = stage(tmp_path, [field(fr.ORCHARD), field(fr.OLIVES, (500, 4, 700, 200))])
     n = len(before["pos"])
     assert np.array_equal(before["pos"], after["pos"][:n]) and np.array_equal(before["model"], after["model"][:n])
     assert summary["trees"] == len(after["pos"]) - n and credits == ["the map"]
@@ -263,13 +278,13 @@ def test_the_track_stage_builds_the_rows_and_drops_what_stands_in_a_dam_or_befor
     count = lambda: sum(len(m.positions) for m in scenes[0].meshes) // (2 * scenery.TRUNK_SIDES)  # noqa: E731
     was = count()
     gone = np.array(ground.drop_orchard_trees(scenes))
-    dam = (np.abs(gone[:, 0] - 325) <= 27.5) & (np.abs(gone[:, 1] + 60) <= 17.5)
+    dam = (np.abs(gone[:, 0] - 325) <= 27.5) & (np.abs(gone[:, 1] + 35) <= 17.5)
     assert dam.sum() > 20 and (~dam).sum() > 20 and (-gone[~dam][:, 1] <= 12 + fr.FENCE_CLEAR_M + 0.01).all()
     assert 0 < count() < was
     summary = {}
     rows = ground.scene(SEC, tmp_path, summary)
-    assert set(summary["farm_rows"]) == {fr.VINES, fr.CEREAL}
-    assert set(rows.materials) == {fr.ROW_MATERIAL, fr.CROP_MATERIAL, fr.POST_MATERIAL} == set(rows.textures)
+    assert set(summary["farm_rows"]) == {fr.VINES, fr.CEREAL, fr.ORCHARD}
+    assert set(rows.materials) == {fr.ROW_MATERIAL, fr.CROP_MATERIAL, fr.ORCHARD_MATERIAL, fr.POST_MATERIAL} == set(rows.textures)
 
 
 def test_attribution_says_the_rows_are_estimates_and_a_rebuild_without_takes_it_away(tmp_path):

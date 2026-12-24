@@ -57,7 +57,7 @@ KINDS = {
                      "pit_boards", "power_metal", "power_cable", "wall_office_glass", "wall_shopfront"), SMOOTH),
     **dict.fromkeys(("grass", "gravel_trap", "ballast", "path_ground", "spectators", "fence", "walls", "parapet",
                      "power_timber",
-                     "farm_rows", "farm_crops", "farm_posts"), ROUGH),
+                     "farm_rows", "farm_crops", "farm_orchards", "farm_posts"), ROUGH),
     # Under cover. A bus shelter is one mesh, so its roof stays dry with its bench and slab.
     **dict.fromkeys(("bridge_soffit", "soffit", "tunnel_light", "bus_stop"), DRY),
     # Bare concrete and rubber; and water, which has CSP's own shader.

@@ -240,12 +240,13 @@ VARIANTS = {"euc_tall_rough": ("euc_tall", sprites.ROUGH_BARK), "euc_spread_roug
             "deciduous": ("myrtle", sprites.GREY_BARK), "deciduous_small": ("wattle", sprites.GREY_BARK)}
 # Fruit trees, planted in rows by `core.farm_rows`: small, and pruned to a narrow crown from low down. Not `KINDS`: no
 # family's height band ever draws one. An apple or a cherry; a citrus or an avocado, denser and darker.
+# Neither turns in autumn: the rows behind them are strips in the KN5 (`farm_rows.build`), which can't.
 PLANTED = {"orchard_tree": Kind(3.1, 0.13, (5, 6), (12, 30), 0.3, 0.055, sprites.MYRTLE_CELLS, 0.8, 4, 1,
                                 sprites.GREY_BARK),
            "orchard_evergreen": Kind(3.2, 0.15, (6, 8), (24, 50), 0.36, 0.07, sprites.MYRTLE_CELLS, 1.05, 4, 2,
                                      sprites.GREY_BARK)}
-PLANTED_LOD_ENDS_M = (18.0, 40.0, 80.0)  # shares of ten heights would end at 34 m, in the first rows from the road
-DECIDUOUS = ("deciduous", "deciduous_small", "orchard_tree")
+PLANTED_LOD_ENDS_M = (10.0, 22.0, 45.0)  # about 1.65 times further in game; only the first rows are models
+DECIDUOUS = ("deciduous", "deciduous_small")
 MODEL_NAMES = (*KINDS, *VARIANTS)
 # Which models suit trees of each height: (up to metres, {model: share}).
 HEIGHT_BANDS = (
