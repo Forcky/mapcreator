@@ -159,6 +159,9 @@ def test_the_textures_join_up(road):
     # The damp texture and the change's meet mid-pattern, row for row, with no step in it.
     for a, b in ((full[0], start[-1]), (full[-1], end[0]), (full[0], full[-1])):
         assert np.abs(a.mean(axis=-1) - b.mean(axis=-1)).mean() < 8 and a.mean() == pytest.approx(b.mean(), rel=0.03)
+    # The damp dries out along the whole change, never within a couple of metres across the whole road.
+    metres = ends[np.arange(96 * 42) * len(ends) // (96 * 42)].reshape(96, -1).mean(axis=1)
+    assert np.abs(metres[2:] - metres[:-2]).max() < 0.12 * dry.mean()
     # The texture repeats, so its first and last rows blend: both must be dry, or a dark line crosses the road.
     assert ends[0].mean() == pytest.approx(ends[-1].mean(), rel=0.06)
 

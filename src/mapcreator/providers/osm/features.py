@@ -47,7 +47,7 @@ KINDS: dict[str, Kind] = {
                   ("natural", "water", "waterway", "intermittent", "seasonal", "tunnel", "covered")),
     "river": Kind((("waterway", "river"),), frozenset({LINE}),
                   ("waterway", "intermittent", "seasonal", "width", "tunnel", "covered")),
-    # Vineyards and orchards, and rows of trees (windbreaks and avenues among them). Nothing draws them from here yet.
+    # Vineyards and orchards (`osm.crops`), and rows of trees (windbreaks and avenues among them), which nothing draws yet.
     "crop": Kind((("landuse", "vineyard"), ("landuse", "orchard")), frozenset({AREA}),
                  ("landuse", "crop", "trees", "produce", "species", "genus", "leaf_type", "height")),
     "tree_row": Kind((("natural", "tree_row"),), frozenset({LINE}),

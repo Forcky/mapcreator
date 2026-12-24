@@ -141,6 +141,8 @@ GROUND_COVERS = {
                                           ((156, 148, 102), 0.08, 1.0))),
     # Its mown verge: straw with a little green left, and earth showing.
     "verge_savanna": ((178, 161, 118), (((160, 149, 104), 0.12, 1.1), ((158, 126, 92), 0.12, 0.9))),
+    # A leafy crop (potatoes, poppies, peas) closing over brown earth.
+    "ground_crop_green": ((78, 106, 52), (((104, 82, 60), 0.18, 0.7), ((98, 126, 66), 0.2, 0.9))),
 }
 PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked across it
 # The ground classes' textures are 1024 px: at their 16 m repeat that's 1.6 cm a texel, as dense as pasture's 8 m
@@ -461,18 +463,20 @@ def damp_road(road: str, kind: str = "full", seed: int = 71) -> Image.Image:
     rows, cols = rgb.shape[:2]
     size = (rows, cols)
     edge = np.abs(2 * (np.arange(cols) + 0.5) / cols - 1)[None, :]  # 0 on the crown, 1 at either edge
-    def patches(beta: float, k: int) -> np.ndarray:
-        """Noise in patches as long as they're wide on the ground (the road is about 5.5 m wide), wrapping along it."""
+    def patches(beta: float, k: int, even: bool = False) -> np.ndarray:
+        """Noise in patches as long as they're wide on the ground (the road is about 5.5 m wide), wrapping along it.
+        `even`: as much of it high as low all along the road."""
         wide = 2 * int(round(rows * 5.5 / DAMP_M / 2))
         noise = Image.fromarray(tileable_noise((rows, wide), beta, seed + k).astype(np.float32))
-        return _uniform(np.asarray(noise.resize((cols, rows), Image.Resampling.BILINEAR), float))
+        out = np.asarray(noise.resize((cols, rows), Image.Resampling.BILINEAR), float)
+        return _uniform(out - out.mean(axis=1, keepdims=True) if even else out)
 
-    rank = patches(1.5, 0)
+    rank = patches(1.5, 0, even=True)  # or a change would stop in a line where one patch crosses the whole road
     t = (np.arange(rows)[:, None] + 0.5) / rows
     t = {"full": np.ones_like(t), "in": t, "out": 1 - t}[kind]
     paths = np.maximum(_band(edge, 0.25, 0.09, 0.08), _band(edge, 0.72, 0.09, 0.08))
     # How damp: everywhere in the full one, from the edges in and patch by patch along a change.
-    reach = np.clip((t * 1.25 - 0.85 * rank + 0.2 * edge - 0.1 * paths - 0.05) / 0.25, 0, 1)
+    reach = np.clip((t * 1.5 - 0.85 * rank + 0.2 * edge - 0.1 * paths - 0.05) / 0.5, 0, 1)
     damp = np.where(t >= 1, 1.0, reach * np.clip(t * 8, 0, 1))
     damp = damp * (0.62 + 0.38 * patches(1.3, 1)) * (1 - 0.28 * paths)
     rgb = rgb * (1 - DAMP_DARK * damp[..., None])
