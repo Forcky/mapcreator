@@ -143,12 +143,12 @@ def test_a_new_kind_is_one_entry(tmp_path, monkeypatch, reader):
                    "</osm>", encoding="utf-8")
     old = tmp_path / "old.sqlite"
     index.build_index(src, old, reader=reader)
-    monkeypatch.setitem(features.KINDS, "landmark", kind)
+    monkeypatch.setitem(features.KINDS, "example", kind)
     new = tmp_path / "new.sqlite"
-    assert index.build_index(src, new, reader=reader)["landmark"] == 3
-    got = features.query(new, "landmark", NEAR.bounds, EPSG)
+    assert index.build_index(src, new, reader=reader)["example"] == 3
+    got = features.query(new, "example", NEAR.bounds, EPSG)
     assert [(f.osm_type, f.osm_id, f.shape.geom_type.replace("Multi", ""), f.tags) for f in got] == [
         ("node", 1, "Point", {"man_made": "silo", "height": "20"}), ("way", 1, "Polygon", {"man_made": "silo"}),
         ("way", 2, "LineString", {"man_made": "embankment"})]
-    with pytest.raises(index.IndexUnavailable, match="landmark"):
-        features.query(old, "landmark", NEAR.bounds, EPSG)
+    with pytest.raises(index.IndexUnavailable, match="example"):
+        features.query(old, "example", NEAR.bounds, EPSG)

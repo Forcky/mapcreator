@@ -47,6 +47,21 @@ KINDS: dict[str, Kind] = {
                   ("natural", "water", "waterway", "intermittent", "seasonal", "tunnel", "covered")),
     "river": Kind((("waterway", "river"),), frozenset({LINE}),
                   ("waterway", "intermittent", "seasonal", "width", "tunnel", "covered")),
+    # Tall things seen from the road (`osm.landmarks`): silos, tanks, water towers, wind turbines, masts, lighthouses,
+    # windmills, chimneys and mine headframes, with the tags that say how big each is and whether it's still there.
+    "landmark": Kind((*(("man_made", v) for v in ("silo", "storage_tank", "water_tank", "water_tower", "tower", "mast",
+                                                  "communications_tower", "lighthouse", "windmill", "windpump",
+                                                  "chimney", "gasometer", "headframe")),
+                      *(("building", v) for v in ("silo", "storage_tank", "water_tower", "windmill", "lighthouse")),
+                      ("generator:source", "wind")), frozenset({POINT, AREA}),
+                     ("man_made", "building", "power", "generator:source", "generator:method", "generator:type",
+                      "generator:output:electricity", "height", "est_height", "min_height", "height:hub", "hub_height",
+                      "rotor:diameter", "diameter", "width", "building:levels", "building:part", "building:material",
+                      "building:colour", "material", "colour", "roof:shape", "roof:colour", "content", "substance",
+                      "tower:type", "tower:construction", "communication:mobile_phone", "communication:radio",
+                      "communication:television", "communication:microwave", "manufacturer", "manufacturer:type",
+                      "model", "name", "location", "layer", "indoor", "disused", "abandoned", "ruins", "historic",
+                      "seamark:type", "seamark:light:height", "start_date")),
 }
 
 SCHEMA = """
