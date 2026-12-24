@@ -47,6 +47,7 @@ A job with `"layouts": "both"` produces:
 | `1ROAD_###` (sealed road) | ROAD | `road`: `road_marked` (edge lines and a dashed centre line), or `road_plain`: `road_plain` (edge lines only) on a single-lane seal |
 | `1GRAVEL_###` (unsealed road) | GRAVEL | `gravel`: `gravel_road` (two lanes), or `gravel_narrow`: `gravel_road_narrow` (one lane, with a grass strip) |
 | `1DIRT_###` (dirt road and soft tracks) | DIRT | `dirt`: `dirt_road` (two lanes), or `dirt_narrow`: `dirt_road_narrow` (one lane, with a grass strip) |
+| `1DAMPA_…` to `1DAMPC_…`, `1MOISTA_…`, `1MOISTB_…`, `1MUDDYA_…`, `1MUDDYB_…` (road damp from the shade: `core/damp.py`) | the same KEY | the road's material with `_damp`, or `_damp_ends` over the change at either end |
 | `1GRASS_V###L/R` (verge and skirt; with ground classes, the 2 m verge alone) | GRASS | `grass` |
 | `1ROAD_J###`, `1ROAD_J###N` (side roads' stubs and their throats, sealed: two lanes, one lane) | ROAD | `road`: `road_marked`; `road_plain`: `road_plain` |
 | `1GRAVEL_J###`, `1GRAVEL_J###N` (stubs, unsealed: two lanes, one lane) | GRAVEL | `gravel`: `gravel_road`; `gravel_narrow`: `gravel_road_narrow` |
@@ -232,6 +233,19 @@ _EXT_PERLIN_PERSISTENCE=0.5
   - `SIN_HEIGHT` 0.01 m and `SIN_LENGTH` 0.5 (it's inverse: 2 m) make a 1 cm ripple, drawn by CSP as Perlin noise (`_EXT_PERLIN_NOISE=1`) instead of a regular washboard.
   - Vibration sits between Black Cat County's `OFF` (0.05 / 0.35) and Laguna Seca's `GRAVEL` (0.5 / 0.6).
   - It's a valid track surface: it's the road, not a cut.
+- **Damp road** (`core/damp.py`, on by default, never on a race track): road in the shade of wet forest has less grip, in dry weather too. **No dataset maps it, so where it is and how much grip it loses are estimates**, and `ATTRIBUTION.txt` says so.
+  - **Where:** the vegetation map has rainforest or wet eucalypt forest on at least half the ground within 40 m, and the road gets at most 35% of the direct sun an open road would on an equinox day, worked out from the scene's own trees and the shape of the ground. Gaps under 150 m are closed and stretches under 200 m left out.
+  - **How much:** friction goes down in steps over 48 m at each end, each step its own KEY, none over 0.06.
+
+    | Road | Dry | Steps | Fully damp |
+    |---|---|---|---|
+    | Sealed | 0.98 | `DAMPA` 0.93, `DAMPB` 0.875 | `DAMPC` 0.82 |
+    | Gravel | 0.80 | `MOISTA` 0.76 | `MOISTB` 0.72 |
+    | Dirt | 0.72 | `MUDDYA` 0.685 | `MUDDYB` 0.65 |
+
+  - **Sources:** Michelin's "The Tyre: Grip" gives a damp road 0.8 of a dry one's grip at 60 km/h and 0.7 at 100 km/h. Paige-Green measured 5.9 m/s² of braking on dry unsealed roads and 5.3 on wet ones (0.90), as quoted in "Skid Resistance of Magnesium Chloride Roads".
+  - **Our estimate:** 0.82 is 0.84 of the seal's 0.98, a little over Michelin's figure, since a shaded road is damp in patches and its wheel paths dry first. Gravel and dirt take the 0.90.
+  - The AI's pace hints are multiplied by the square root of the grip ratio (0.915 on a seal), from 20 m before the change.
 - **CSP's keys** (`_EXT_*`, cup.acstuff.club/docs/csp/tracks/surface-tweaks) say what the surface is for CSP's SurfacesFX, which a player turns on (offline only; off in CSP's shipped config). Vanilla AC ignores them, so the plain numbers above must make a good gravel road on their own.
 - **No `WAV_PITCH=extended-0`.** That switches on CSP's extended track physics, on which vanilla AC crashes by design, and none of it is needed here.
 - **All of it is to confirm in game** (`docs/known-issues.md`).
