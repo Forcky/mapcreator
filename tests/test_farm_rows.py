@@ -131,6 +131,13 @@ def test_no_strip_hangs_over_a_hollow_or_is_buried_in_a_hump(kind):
         assert np.abs((ground(xa, None) + ground(xb, None)) / 2 - ground((xa + xb) / 2, None)).max() < 0.08
 
 
+def test_an_orchards_cards_across_the_row_follow_a_side_slope():
+    b = built(fr.ORCHARD, (200, 12, 400, 112), ground=lambda x, y: 0.4 * np.asarray(y))
+    p = np.concatenate([m.positions for m in b.meshes]).reshape(-1, 4, 3)
+    across = p[np.ptp(p[:, :, 2], axis=1) > 1]
+    assert len(across) and np.abs(across[:, :2, 1] - 0.4 * -across[:, :2, 2] + fr.SINK_M).max() < 0.01
+
+
 def test_nothing_stands_in_water_or_on_the_roads_side_of_a_fence():
     dam = shapely.box(250, 30, 300, 60)
     fence = np.array([[150.0, 20.0], [450.0, 20.0]])

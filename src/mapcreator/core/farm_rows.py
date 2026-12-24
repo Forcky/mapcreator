@@ -412,15 +412,18 @@ def _top_geometry(rows: Rows, za, zb, across, band: str, height: float, half: fl
     return pos, np.tile([0.0, 0.0, 1.0], (n, 4, 1)), uv, np.array([[0, 1, 2], [0, 2, 3]])
 
 
-def _cards_across(rows: Rows, za, zb, along, kind: str) -> list[tuple]:
-    """A tree's own card across an orchard's row, at a quarter and three quarters of each length."""
+def _cards_across(rows: Rows, za, zb, along, kind: str, ground: Callable) -> list[tuple]:
+    """A tree's own card across an orchard's row, at a quarter and three quarters of each length, each end on the
+    ground (or level with its row, where there's none)."""
     height, half, out = SPECS[kind].height_m, CELL_M / ORCHARD_TREES / 2 * SPECS[kind].height_m / 3.4, []
     across = np.column_stack([-along[:, 1], along[:, 0]])
     for f in (0.25, 0.75):
         mid, z = rows.a + f * (rows.b - rows.a), za + f * (zb - za)
         card = Rows(mid - half * across, mid + half * across, np.tile([0.0, CELL_M / ORCHARD_TREES], (len(rows), 1)),
                     rows.near)
-        out.append(_strip_geometry(card, z, z, -along, Strip("orchard", 0.0, height), ORCHARD_PX))
+        ends = [np.asarray(ground(*p.T), float) for p in (card.a, card.b)]
+        zl, zr = (np.where(np.abs(e - z) <= MAX_GRADE * half, e, z) for e in ends)
+        out.append(_strip_geometry(card, zl, zr, -along, Strip("orchard", 0.0, height), ORCHARD_PX))
     return out
 
 
@@ -468,13 +471,16 @@ class Built:
 
 
 def _follow(rows: Rows, ground: Callable) -> Rows:
-    """`rows` with each length over a hollow or a hump cut in half, and again, until its middle is within FOLLOW_M of the
-    ground, so none hangs or is buried. One whose middle is off the ground is cut too, and `build` drops the half."""
+    """`rows` with each length over a hollow or a hump cut in half, and again, until it's within FOLLOW_M of the ground at
+    its middle and quarters, so none hangs or is buried. One that leaves the ground there is cut too, and `build` drops
+    the half."""
     done = []
     for _ in range(CUTS):
-        mid = (rows.a + rows.b) / 2
-        za, zb, zm = np.split(np.asarray(ground(*np.concatenate([rows.a, rows.b, mid]).T), float), 3)
-        off = ~(np.abs(zm - (za + zb) / 2) <= FOLLOW_M) & np.isfinite(za + zb)
+        mid, za, zb = (rows.a + rows.b) / 2, ground(*rows.a.T), ground(*rows.b.T)
+        off = np.zeros(len(rows), bool)
+        for f in (0.25, 0.5, 0.75):
+            off |= ~(np.abs(ground(*(rows.a + f * (rows.b - rows.a)).T) - (za + f * (zb - za))) <= FOLLOW_M)
+        off &= np.isfinite(za + zb)
         done.append(rows.subset(~off))
         rows, mid = rows.subset(off), mid[off]
         if not len(rows):
@@ -525,7 +531,7 @@ def build(planned: dict[str, Rows], c, sec, frame: LocalFrame, ground: Callable,
             r, a, b, x = rows.subset(mine), za[mine], zb[mine], across[mine]
             parts = [_strip_geometry(r, a, b, x, st, px) for st in (FULL[kind] if near else FULL[kind][:1])]
             if kind in TREES:
-                parts += _cards_across(r, a, b, along[mine], kind)
+                parts += _cards_across(r, a, b, along[mine], kind, ground)
             if near and kind in TOPS:
                 parts.append(_top_geometry(r, a, b, x, *TOPS[kind], px))
             tag = f"{PREFIX}_{kind.upper()}" + ("" if near is not False else "_FAR")
