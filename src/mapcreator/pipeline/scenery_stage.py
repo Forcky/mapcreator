@@ -47,6 +47,7 @@ from mapcreator.core import crossing_roads
 from mapcreator.core import gates as gates_core
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
+from mapcreator.core import railways
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import tunnels as tunnels_core
@@ -299,6 +300,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~at_stop if keep_trees is None else keep_trees & ~at_stop
         stops_cleared = before - int(keep_trees.sum())
+    # Nor on a railway, or within reach of its trains (`core.railways`).
+    rail_zone = railways.zone(route_stage.rail_lines(work), railways.TREE_CLEAR_M)
+    rail_cleared = 0
+    if rail_zone is not None and len(trees):
+        shapely.prepare(rail_zone)
+        on_rail = shapely.contains_xy(rail_zone, trees.xy[:, 0], trees.xy[:, 1])
+        before = len(trees) if keep_trees is None else int(keep_trees.sum())
+        keep_trees = ~on_rail if keep_trees is None else keep_trees & ~on_rail
+        rail_cleared = before - int(keep_trees.sum())
 
     building_summary: dict = {}
     meshes = scenery.building_meshes(records, dem.sample, frame, rng, keep=keep_buildings, summary=building_summary,
@@ -399,7 +409,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     beyond = scenery.CLEAR_OF_VERGE_M + ferns_core.ROAD_EXTRA_M
     blocked = [g for g in (road_clear.buffer(ferns_core.ROAD_EXTRA_M), side_roads_zone(base_mesh.VERGE_M + beyond),
                            junctions.zone(drive, c["s"], xy, beyond) if drive else None, ramps_zone, built,
-                           race_area.buffer(beyond) if race_area is not None else None,
+                           race_area.buffer(beyond) if race_area is not None else None, rail_zone,
                            stops_zone.buffer(max(shrubs_core.CLUMP_M)) if stops_zone is not None else None)
                if g is not None]
     fern_summary, fern_colliders = _tree_ferns(
@@ -438,6 +448,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         **({"spawns_cleared_of_trees": spawns_cleared} if spawns_cleared else {}),
         **({"pram_ramps_cleared_of_trees": pram_cleared} if pram_cleared else {}),
         **({"bus_stops_cleared_of_trees": stops_cleared} if stops_cleared else {}),
+        **({"railways_cleared_of_trees": rail_cleared} if rail_cleared else {}),
         "trunk_colliders": sum(len(m.positions) for m in colliders) // (2 * scenery.TRUNK_SIDES),
         "trunk_collider_meshes": len(colliders),
         "buildings": len(footprints) if keep_buildings is None else int(keep_buildings.sum()),
