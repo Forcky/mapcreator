@@ -71,6 +71,7 @@ LEVEL_SHARE = 0.25  # the low side of those heights: the rest is bank, where the
 BANK_SHARE = 0.15
 SMOOTH_ALONG_M = 25.0
 ACROSS_M, ACROSS_SHARE = 15.0, 0.1  # on a coarse DEM: a river's level is the low side of all this near along it
+FALLS = ((6.0, 0.02), (0.0, 0.08))  # and there it falls at most this steeply where it's at least this wide
 SATELLITE_CLEAR_M = 12.0  # satellite water beside mapped water counts only where it's over twice this wide
 CHANNEL_M = 8.0  # a river mapped as a line is drawn only where the ground this far to both sides is higher...
 CHANNEL_DEEP_M = 0.3  # ...by this much
@@ -424,7 +425,7 @@ def _river(poly, corridor, dem_sample: Sampler, lakes, coarse: bool = False) -> 
 
     # On a coarse DEM the banks' heights aren't mixed first: `_downhill` takes the low one.
     level = smooth(level, weight, STEP_M if coarse else SMOOTH_ALONG_M)
-    level = _downhill(level, csr_matrix((length, (a, b)), shape=(n, n)), ids if coarse else None)
+    level = _downhill(level, csr_matrix((length, (a, b)), shape=(n, n)), ids if coarse else None, xy)
     level = smooth(level, np.ones(n), STEP_M)
     for lake, at in lakes:  # and what's left of a step there is spread along the river
         if poly.distance(lake) <= JOIN_M:
@@ -435,9 +436,10 @@ def _river(poly, corridor, dem_sample: Sampler, lakes, coarse: bool = False) -> 
     return np.column_stack([xy, level])
 
 
-def _downhill(level: np.ndarray, graph, across: np.ndarray | None = None) -> np.ndarray:
+def _downhill(level: np.ndarray, graph, across: np.ndarray | None = None,
+              xy: np.ndarray | None = None) -> np.ndarray:
     """Levels that never rise on the way down the river: the middle of two such answers, the bumps cut through and the
-    hollows filled. With `across`, the surface's triangles, it's one level across the river, the low side of what's there, with the bumps cut through
+    hollows filled. With `across`, the surface's triangles, whose corners are at `xy`, it's one level across the river, the low side of what's there, with the bumps cut through
     alone: water far under its banks looks right, and over them, or higher at one bank than the other, it doesn't. The
     way down is the shortest one through the water to its lower end."""
     first = dijkstra(graph, directed=False, indices=int(np.argmin(level)))
@@ -447,7 +449,7 @@ def _downhill(level: np.ndarray, graph, across: np.ndarray | None = None) -> np.
     out = one if level[one] <= level[other] else other
     dist, back = dijkstra(graph, directed=False, indices=out, return_predecessors=True)
     if across is not None:
-        return _across(level, dist, across)
+        return _across(level, dist, across, xy)
     order = [int(i) for i in np.argsort(dist) if np.isfinite(dist[i]) and back[i] >= 0]
     filled, cut = level.copy(), level.copy()
     for i in order:
@@ -457,31 +459,46 @@ def _downhill(level: np.ndarray, graph, across: np.ndarray | None = None) -> np.
     return (filled + cut) / 2
 
 
-def _across(level: np.ndarray, dist: np.ndarray, tri: np.ndarray) -> np.ndarray:
+def _across(level: np.ndarray, dist: np.ndarray, tri: np.ndarray, xy: np.ndarray) -> np.ndarray:
     """One level across a river at each distance from its lower end, `dist`: the low side of the heights within ACROSS_M
     along it, never up again on the way down. A creek that joins the river is its own stretch at the same distance
-    (their triangles don't touch there), so it keeps its own height above the river's."""
+    (their triangles don't touch there), so it keeps its own height above the river's. And it's never steeper than FALLS
+    allow: where the ground is low in one place, as it's carved under a bridge, the river comes down to that over some
+    way, in a cutting."""
     n, out = len(level), level.copy()
     tri = tri[np.isfinite(dist[tri]).all(axis=1)]
     near, far = dist[tri].min(axis=1), dist[tri].max(axis=1)
-    total, weight = np.zeros(n), np.zeros(n)
+    p, q, r = xy[tri].transpose(1, 0, 2)
+    area = np.abs((q - p)[:, 0] * (r - p)[:, 1] - (q - p)[:, 1] * (r - p)[:, 0]) / 2
+    at_a_time = []  # from the top down: the distance, and its stretches' points, levels and steepest fall
     above = np.full(n, np.inf)  # each point's level in the stretch just upstream
-    top = dist[np.isfinite(dist)].max()
-    for at in np.arange(0.0, top + ACROSS_M, ACROSS_M)[::-1]:
-        t = tri[(near <= at + ACROSS_M) & (far >= at - ACROSS_M)]
+    for at in np.arange(0.0, dist[np.isfinite(dist)].max() + ACROSS_M, ACROSS_M)[::-1]:
+        hits = (near <= at + ACROSS_M) & (far >= at - ACROSS_M)
         here = np.flatnonzero(np.abs(dist - at) <= ACROSS_M)
         if not len(here):
             continue
+        t = tri[hits]
         a, b = np.concatenate([t[:, 0], t[:, 1]]), np.concatenate([t[:, 1], t[:, 2]])
-        stretch = connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=(n, n)), directed=False)[1][here]
-        order = np.argsort(stretch, kind="stable")
-        now = np.full(n, np.inf)
-        for part in np.split(here[order], np.flatnonzero(np.diff(stretch[order])) + 1):
-            now[part] = min(np.quantile(level[part], ACROSS_SHARE), above[part].min())
-        share = 1.0 - np.abs(dist[here] - at) / ACROSS_M
-        total[here] += share * now[here]
-        weight[here] += share
+        joined = connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=(n, n)), directed=False)[1]
+        wide = np.bincount(joined[t[:, 0]], area[hits], minlength=n) / (2 * ACROSS_M)
+        order = here[np.argsort(joined[here], kind="stable")]
+        now, parts = np.full(n, np.inf), []
+        for part in np.split(order, np.flatnonzero(np.diff(joined[order])) + 1):
+            z = min(np.quantile(level[part], ACROSS_SHARE), above[part].min())
+            now[part] = z
+            parts.append((part, z, next(f for w, f in FALLS if wide[joined[part[0]]] >= w)))
+        at_a_time.append((at, parts))
         above = now
+    total, weight = np.zeros(n), np.zeros(n)
+    below = np.full(n, np.inf)
+    for at, parts in reversed(at_a_time):
+        now = np.full(n, np.inf)
+        for part, z, fall in parts:
+            now[part] = z = min(z, below[part].min() + fall * ACROSS_M)
+            share = 1.0 - np.abs(dist[part] - at) / ACROSS_M
+            total[part] += share * z
+            weight[part] += share
+        below = now
     known = weight > 0
     out[known] = total[known] / weight[known]
     return out

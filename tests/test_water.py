@@ -214,10 +214,22 @@ def test_a_creek_keeps_its_own_level_above_the_river_it_joins():
 
     river = shapely.LineString([(E0 - 390, N0 + 100), (E0 + 790, N0 + 100)])
     creek = shapely.LineString([(E0 + 200, N0 + 100), (E0 + 200, N0 + 295)])
-    got = water.mapped([water.Mapped(g, True, 6.0, 20.0) for g in (river, creek)], *corridor_and_road(), dem, True)
-    (b,) = got
+    both = [water.Mapped(river, True, 8.0, 20.0), water.Mapped(creek, True, 3.0, 20.0)]
+    (b,) = water.mapped(both, *corridor_and_road(), dem, True)
     assert b.level_at([E0 + 200.0], [N0 + 280.0])[0] == pytest.approx(24.3, abs=0.5)
     assert b.level_at([E0 + 390.0], [N0 + 100.0])[0] == pytest.approx(19.9, abs=0.2)  # as far down, but on the river
+
+
+def test_a_river_comes_down_to_the_ground_carved_under_a_bridge_over_some_way():
+    def dem(x, y):  # level, but for a hollow 6 m deep
+        return 20.0 - 6.0 * (np.abs(np.asarray(x, float) - E0) < 20)
+
+    line = shapely.LineString([(E0 - 390, N0 + 100), (E0 + 790, N0 + 100)])
+    (b,) = water.mapped([water.Mapped(line, True, 8.0, 20.0)], *corridor_and_road(), dem, True)
+    x = np.arange(E0 - 380, E0 + 780, 10.0)
+    z = b.level_at(x, np.full(len(x), N0 + 100.0))
+    assert z.min() < 14.1 and max(z[0], z[-1]) > 19.5
+    assert np.abs(np.diff(z)).max() < 0.02 * 10 * 1.3  # one side falls to it, the other runs on level from it
 
 
 def test_a_line_that_may_lie_off_its_river_keeps_off_the_road():
