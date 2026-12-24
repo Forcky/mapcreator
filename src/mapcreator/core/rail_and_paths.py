@@ -56,6 +56,7 @@ it, so the terrain doesn't show through: a path as a thin slab, a railway as its
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -484,14 +485,16 @@ def _base(c: dict, structure: str) -> dict:
 
 
 def build(crossings: list[dict], c, sec, frame, dem_sample, ground, road, footprint: shapely.Geometry | None,
-          *, lines: bool = True) -> Built:
+          *, lines: bool = True, solid_ok: Callable[[np.ndarray], np.ndarray] | None = None) -> Built:
     """The structures for the railways and paths crossing the route (`crossing_lines.json`'s `crossings`).
 
     `c` and `sec` are the centreline and section arrays; `dem_sample(e, n)` the DEM; `ground(e, n)` the built
     ground's height (verge, skirt and terrain: `stub_closures.TopSurface`), and `road(e, n)` the built road's (the
     route's and its stubs'), NaN where there's none; `footprint` the route's ribbon in plan (its road, verge and skirt,
     and its stubs'), which ground strips stay out of. Without `lines`, a railway on the ground (its approaches, and what's
-    under the route's bridge) is left to `core.railways`, but for the bank that carries a raised deck's end down."""
+    under the route's bridge) is left to `core.railways`, but for the bank that carries a raised deck's end down.
+    `solid_ok(xy)`: whether a solid thing may stand at each point (clear of the spawns); an abutment that may not is
+    drawn without its collider."""
     route = _Route(c, sec)
     out = Built()
     done: set = set()
@@ -503,7 +506,7 @@ def build(crossings: list[dict], c, sec, frame, dem_sample, ground, road, footpr
             continue
         done.add(key)
         if cr["relation"] == "over":
-            rec = _over(cr, route, frame, dem_sample, ground, road, footprint, out, lines)
+            rec = _over(cr, route, frame, dem_sample, ground, road, footprint, out, lines, solid_ok)
         else:
             rec = _under(cr, route, frame, dem_sample, ground, footprint, out, lines)
         out.records.append(rec)
@@ -511,7 +514,7 @@ def build(crossings: list[dict], c, sec, frame, dem_sample, ground, road, footpr
 
 
 def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, out: Built,
-          lines: bool = True) -> dict:
+          lines: bool = True, solid_ok=None) -> dict:
     tags = cr.get("tags") or {}
     kind = cr.get("kind", kind_of(tags))
     spec = RAILBRIDGE if kind == "railway" else FOOTBRIDGE
@@ -675,7 +678,7 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
         g = _ground_under(ground, p, h, along, across)
         g = g if np.isfinite(g) else u - ABUT_REACH_M
         concrete.append(decks.box(p, h, along, across, min(g, u - ABUT_REACH_M) - style.WALL_EMBED_M, u))
-        if u - g > 0.3:
+        if u - g > 0.3 and (solid_ok is None or solid_ok(_outline(p, h, along, across)).all()):
             abut_walls.append(decks.collider_box(p, h, along, across, g - 0.3,
                                                  min(u, g + COLLIDER_H)))
     n_piers = 0
@@ -747,6 +750,13 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
             "top_m": [round(float(top(0.0)), 2), round(float(top(deck_len)), 2)],
             "supports_m": [round(x, 1) for x in sorted(set(supports))], "piers": n_piers,
             "approach_m": round(approach_m, 1)}
+
+
+def _outline(p: np.ndarray, h: np.ndarray, along: float, across: float) -> np.ndarray:
+    """Points half a metre apart or nearer round a box in plan, its corners among them."""
+    side = np.array([-h[1], h[0]])
+    corners = np.array([p + h * a * along / 2 + side * b * across / 2 for a, b in ((1, 1), (1, -1), (-1, -1), (-1, 1))])
+    return shapely.get_coordinates(shapely.segmentize(shapely.LinearRing(corners), 0.5))
 
 
 def _points_at(line: np.ndarray, at: np.ndarray) -> np.ndarray:
