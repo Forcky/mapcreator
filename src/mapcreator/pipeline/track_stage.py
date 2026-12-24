@@ -27,8 +27,9 @@ from mapcreator.core import gates as gates_core
 from mapcreator.core import ferns, marshal_flags, race, tunnels
 from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5,
-                             lane_marks, package, parking, pit_boxes, shrubs, signals, signs, spectators, stage_boards,
-                             start_line, street_lights, street_trees, stub_closures, stubs, textures, treefx, validate)
+                             lane_marks, package, parking, pit_boxes, rain, shrubs, signals, signs, spectators,
+                             stage_boards, start_line, street_lights, street_trees, stub_closures, stubs, textures,
+                             treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
                                     RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
                                     logic_dummies, spawn_xy)
@@ -162,6 +163,20 @@ def _materials_and_textures(work: WorkDir, scenes: list[Scene]):
             mats.append(kn5.Kn5Material(name=name, shader=shader, properties=props, textures={"txDiffuse": tex_name},
                                         alpha_tested=alpha, blend=1 if blend else 0))
     return tex, mats, index
+
+
+def _tunnel_materials(meshes: list, mats: list[kn5.Kn5Material], index: dict[str, int]) -> None:
+    """Give the meshes inside the route's tunnels copies of their materials, the same in all but name (`road_tunnel`), so
+    Rain FX, which goes by material, leaves them dry (`core.rain`). In place; nothing changes on a track with no tunnel."""
+    inside = set(tunnels.inside_meshes(m.name for m in meshes))
+    for m in meshes:
+        if m.name not in inside or rain.kind(m.material) == rain.DRY:
+            continue
+        name = m.material + rain.TUNNEL_SUFFIX
+        if name not in index:
+            index[name] = len(mats)
+            mats.append(dataclasses.replace(mats[index[m.material]], name=name))
+        m.material = name
 
 
 def retro_materials(scenes: list[Scene], mats: list[kn5.Kn5Material]) -> dict[str, tuple[float, float]]:
@@ -388,6 +403,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                 dataclasses.replace(own_ctx.get(lay.key, race_ctx), grid=grid(road), line=lines[lay.key]), lay)
         mat_scenes.append(_race_scene(race_built, scene.frame, out_root))
     tex, mats, mat_index = _materials_and_textures(work, mat_scenes)
+    _tunnel_materials(scene.meshes, mats, mat_index)
     # Tangents once, shared by every layout's KN5 (the meshes are the same, but for the stage boards and the dummies).
     blended = {name for s in scenes for name, m in s.materials.items() if m.kind == "alpha_blend"}
     meshes = [_kn5_mesh(m, mat_index, m.material in blended) for s in scenes for m in s.meshes]
@@ -553,13 +569,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     flags = marshal_flags.script([m for s in scenes for m in s.meshes])
     if flags is not None:
         _write_text(ext / marshal_flags.SCRIPT_FILE, flags, encoding="ascii")
+    def present(*names: str) -> list[str]:  # of these materials, the track's, each with its copy inside a tunnel
+        return [n for name in names for n in (name, name + rain.TUNNEL_SUFFIX) if n in mat_index]
+
     _write_text(ext / "ext_config.ini", package.ext_config_ini(
         grass_materials=[n for n in ["grass", *ground] if n in mat_index and grass.grows(n, look)],
-        road_materials=[n for n in ("road", "road_plain", RACE_ROAD, "kerb") if n in mat_index], version=__version__,
+        road_materials=present("road", "road_plain", RACE_ROAD, "kerb"), version=__version__,
         # A taped side track's mouth (`stub_closures.mouth_mesh`) hides the grass under it as the loose road does.
-        gravel_materials=[n for n in ("gravel", "gravel_narrow", "dirt", "dirt_narrow", stub_closures.MOUTH_MATERIAL)
-                          if n in mat_index],
-        grassy_gravel=[n for n in ("gravel_narrow", "dirt_narrow") if n in mat_index],
+        gravel_materials=present("gravel", "gravel_narrow", "dirt", "dirt_narrow", stub_closures.MOUTH_MATERIAL),
+        grassy_gravel=present("gravel_narrow", "dirt_narrow"),
         bare_ground=[n for n in ground if not grass.grows(n, look)],
         grass_fx=grass.grass_fx(mat_index, look) if pack else None,
         dirt_colours=(textures.tyre_dirt_colours() if has_gravel
@@ -585,7 +603,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # The route's tunnels' lights (`core.tunnels`).
         tunnel_lights=tunnels.LIGHT_MATERIAL in mat_index,
         tunnel_inside=tunnels.inside_meshes(m.name for m in scene.meshes),
-        street_lights=street_lights.kinds_lit(mat_index)),
+        street_lights=street_lights.kinds_lit(mat_index),
+        other_materials=list(mat_index)),  # how the rest take rain (`core.rain`)
         encoding="ascii")
     _write_centreline(track_dir, job, c, sec, region, lonlat, attributions, plan, rings, ramps)
 

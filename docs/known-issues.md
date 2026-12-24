@@ -37,6 +37,12 @@ These need the in-game harness on a machine with Assetto Corsa (`docs/dev-handov
 - a few canopy-model crowns in paddocks and towns are far taller than any forest beside them (100 m and 65 m on the Huon Highway, where the tallest wet-forest crowns are 57-58 m). They're probably artefacts in the canopy model (a mast, a cliff edge). Crowns outside forest codes are capped at 45 m, so they stand as 45 m trees rather than vanish (`species.height_caps`)
 - whether Tree FX draws trees 600 m out, and what they cost in frame rate (see "Scenery reach" below)
 
+- **how tracks look in the rain** (`core/rain.py`, Dec 2026). Written from CSP's documentation and its published shader source, never seen: the CSP 0.2.11 used for testing logs "Extension `Rain FX` disabled: not available yet". Rain has come with CSP's paid preview builds; whether the public 0.3.0 has it on isn't checked. **To check with a CSP that has rain:**
+  - a sealed road is dark and shiny, with puddles in kerb gutters and dips and none on steep stretches; gravel and dirt go dark without mirroring; nothing puddles on grass, roofs or walls
+  - painted lines look as wet as the road round them; signs and guard rails don't go dark
+  - the inside of a tunnel, a bridge's underside and a bus shelter stay dry. This rests on listing a material as smooth and rough at once, which isn't documented. A shelter's roof stays dry with it
+  - known to be wrong: the road under a bridge across the route gets as wet as the rest, and wheel paths hold no water, since the road is built without ruts
+
 Answered at milestone M3 (Grasstree Hill, both layouts; CSP 0.2.11, Content Manager's default starter):
 
 - **Rendering:** triangle winding and the front-face convention are right. The road, terrain, verges, guard rails, houses and water all draw correctly.
