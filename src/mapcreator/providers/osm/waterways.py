@@ -87,6 +87,13 @@ def select(found: list[tuple[dict, shapely.Geometry]], near: shapely.Geometry,
     return wet + lines
 
 
+def told(found: list[tuple[dict, shapely.Geometry]]) -> shapely.Geometry | None:
+    """Where OSM itself says whether there's water: its areas, wet or not, and the lines tagged `intermittent` or
+    `seasonal`, either way. None where it says nothing."""
+    says = [g for tags, g in found if g.geom_type != "LineString" or "intermittent" in tags or "seasonal" in tags]
+    return shapely.union_all(says) if says else None
+
+
 def dry(area: shapely.Geometry, classes: Callable[[np.ndarray, np.ndarray], np.ndarray]) -> bool:
     """Whether the satellite sees dry ground where the map has water: an area wide enough to hold whole cells, with
     next to none of the cells it can see into being water."""
