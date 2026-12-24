@@ -54,14 +54,16 @@ KINDS = {
     **dict.fromkeys(("gravel", "gravel_narrow", "dirt", "dirt_narrow", "dirt_track"), LOOSE),
     **dict.fromkeys(("footpath_asphalt", "path_asphalt", "marshal_flag"), SOAKING),
     **dict.fromkeys(("rail", "gate", "bus_stop_retro", "race_cone", "marshal_post", "brakeboard", "pit_glass", "pit_doors",
-                     "pit_boards", "power_metal", "power_cable", "wall_office_glass", "wall_shopfront"), SMOOTH),
+                     "pit_boards", "power_metal", "power_cable", "wall_office_glass", "wall_shopfront",
+                     "lm_white", "lm_steel"), SMOOTH),
     **dict.fromkeys(("grass", "gravel_trap", "ballast", "path_ground", "spectators", "fence", "walls", "parapet",
-                     "power_timber"), ROUGH),
+                     "power_timber", "far_open", "far_trees", "lm_brick"), ROUGH),
     # Under cover. A bus shelter is one mesh, so its roof stays dry with its bench and slab.
     **dict.fromkeys(("bridge_soffit", "soffit", "tunnel_light", "bus_stop"), DRY),
     # Bare concrete and rubber; and water, which has CSP's own shader.
     **dict.fromkeys(("bridge_concrete", "footpath_concrete", "tgsi", "barrier_concrete", "barrier_tyre", "pit_concrete",
-                     "pit_wall", "pit_panel", "pit_roof", "water", "ford_water"), PLAIN),
+                     "pit_wall", "pit_panel", "pit_roof", "water", "ford_water", "far_water",
+                     "lm_concrete", "lm_dark"), PLAIN),
 }
 # By the start of the name, for the families; the longest that fits wins.
 FAMILIES = {
