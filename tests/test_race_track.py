@@ -269,6 +269,7 @@ def test_the_route_stage_writes_what_stands_round_the_track(built):
     assert {w["id"]: w["role"] for w in place.ways} == {1: "circuit", 2: "pit_lane", 3: "link", 4: "service"}
     assert len(place.role("link")[0]["meets"]) == 2 and place.role("service")[0]["meets"] == []
     assert [b["id"] for b in place.barriers] == [90] and place.facts["paths_over"] == []
+    assert place.paths == []  # none mapped there
 
 
 def test_the_track_starts_at_its_painted_line_both_ways(built):

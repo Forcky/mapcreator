@@ -409,9 +409,10 @@
     return out;
   }
 
-  // Spectators are offered for a road with two ends, once the builder can add them.
+  // Spectators are offered for a road with two ends and for a race track, once the builder can add them. A circuit on
+  // public roads has no safe rule for where they'd stand.
   function showSpectatorsChoice() {
-    el.spectatorsChoice.hidden = !state.config.spectators || el.circuit.checked;
+    el.spectatorsChoice.hidden = !state.config.spectators || (el.circuit.checked && !state.raceTrack);
   }
 
   function labelLayouts() {
@@ -430,6 +431,7 @@
     }
     state.raceTrack = raceTrack;
     labelLayouts();
+    showSpectatorsChoice();
   }
 
   // Switch between a road with two ends and a circuit.
