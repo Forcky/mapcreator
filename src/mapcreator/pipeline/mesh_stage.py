@@ -360,6 +360,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
                            sec["slope_left"], sec["slope_right"], decks.embanked(sample) if decks else sample,
                            skirt_cap_l=caps[0], skirt_cap_r=caps[1], closed=circuit.is_closed(c["xy"]), run_out=True,
                            verge_climb=verge_climb,
+                           **({"leg_l": sec["leg_left"], "leg_r": sec["leg_right"]} if "leg_left" in sec else {}),
                            **verges,
                            **(kerb.kerbs.ribbon() if kerb is not None else {}))
     main_xy = np.vstack([c["xy"], ring_pts]) if rings else c["xy"]

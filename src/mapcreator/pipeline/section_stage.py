@@ -21,6 +21,7 @@ from mapcreator.core import junctions as jn
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import lane_marks
+from mapcreator.core import own_legs
 from mapcreator.core import parking as parking_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import profile as pf
@@ -73,7 +74,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     unsealed = sec.is_unsealed(style)
     crown = wrap.back(sec.eased(wrap.s, wrap.out(np.where(unsealed, sec.CROWN_UNSEALED, sec.CROWN))))
     # Kerbs and footpaths on town roads (`core.kerbs`): the road kerb to kerb there. Elsewhere nothing changes.
-    kerb_plan = _kerbs(job, settings, region, work, c, runs, half, unsealed)
+    # Where the route comes back beside itself, neither leg reaches the other (`core.own_legs`).
+    legs = own_legs.half_way(c["s"], c["xy"], c["heading"], c["z"], float(half.max()) + LEGS_BESIDE_M,
+                             closed=job.circuit)
+    beside = any(np.isfinite(d).any() for d in legs.values())
+    kerb_plan = _kerbs(job, settings, region, work, c, runs, half, unsealed, legs if beside else None)
+    if beside:
+        step = float(np.median(np.diff(c["s"])))
+        for side, d in legs.items():
+            kerb_plan.half[side] = wrap.back(own_legs.narrowed(wrap.out(kerb_plan.half[side]), wrap.out(d), step))
     half_l, half_r = kerb_plan.half["L"], kerb_plan.half["R"]
     half = (half_l + half_r) / 2  # the halves stay equal: the DEM's camber is read as before, inside each edge
     width = half_l + half_r
@@ -114,6 +123,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     np.savez_compressed(work.stage(STAGE) / "section.npz", s=c["s"], half_left=half_l, half_right=half_r,
                         slope_left=slope_l, slope_right=slope_r, superelevation=e, crown=crown, style=style,
                         unsealed=unsealed, camber_limit=limit,
+                        **({"leg_left": legs["L"], "leg_right": legs["R"]} if beside else {}),
                         **({"lane_marked": lane_marks.rows(marked, c["s"])} if marked["stretches"] else {}),
                         **(kerbs_core.arrays(kerb_plan) if kerb_plan.any() else {}))
     found = route_stage.junctions(work, job)
@@ -453,18 +463,21 @@ def stubs(work: WorkDir, job: Job) -> list[dict]:
     return work.read_json(STAGE, STUBS)["stubs"]
 
 
+# Another leg of the route is looked for this far past the road's own half width (`core.own_legs`), twice over: past
+# that, both have room for a kerb, a footpath and the ground behind it.
+LEGS_BESIDE_M = 6.0
 # The kerb plan's summary and its sources' credits (`core.kerbs`), for the later stages.
 KERBS = "kerbs.json"
 ATTRIBUTIONS = "attributions.json"
 
 
 def _kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: list[dict], half: np.ndarray,
-           unsealed: np.ndarray) -> kerbs_core.Plan:
+           unsealed: np.ndarray, legs: dict | None = None) -> kerbs_core.Plan:
     """`_plan_kerbs`, and its summary in one INFO line of the build's log (`core.kerbs.summary_line`): the work folder
     holding kerbs.json is deleted when a production job ends, and its log is kept."""
     import logging
 
-    p = _plan_kerbs(job, settings, region, work, c, runs, half, unsealed)
+    p = _plan_kerbs(job, settings, region, work, c, runs, half, unsealed, legs)
     logging.getLogger(__name__).info("%s", kerbs_core.summary_line(p.summary))
     return p
 
@@ -493,11 +506,12 @@ def read_parcels(region, settings: Settings, boxes) -> tuple[list | None, list]:
 
 
 def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: list[dict], half: np.ndarray,
-                unsealed: np.ndarray) -> kerbs_core.Plan:
+                unsealed: np.ndarray, legs: dict | None = None) -> kerbs_core.Plan:
     """The town stretches' kerbs and footpaths (`core.kerbs.plan`), from the region's building footprints and land
     parcels. Writes kerbs.json and the sources' credits (attributions.json). Without footprints (none for the region, or
     they can't be read) there's no telling a town, so nothing is kerbed; without parcels, footpaths take the standard
-    widths. Either is logged as a warning, and the build goes on."""
+    widths. Either is logged as a warning, and the build goes on. `legs`: how far half way to another leg of the route
+    is (`own_legs.half_way`), or None where it's nowhere beside itself."""
     import logging
     from dataclasses import asdict
 
@@ -570,13 +584,17 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
         state["council"] = "ok" if got.lines else "none_here"
         return got
 
-    # A town stretch runs on past a circuit's join, so its kerbs are planned on the line wrapped past both ends.
     wrap = circuit_core.Wrap(c["s"], job.circuit)
+    no_kerb = None
+    if legs is not None:
+        lip = np.maximum(half, kerbs_core.DIVIDED_KERB_TO_KERB_M / 2 - kerbs_core.CHANNEL_M)
+        no_kerb = {side: wrap.out(own_legs.no_kerb(lip, d)) for side, d in legs.items()}
+    # A town stretch runs on past a circuit's join, so its kerbs are planned on the line wrapped past both ends.
     p = kerbs_core.plan(wrap.s, wrap.out(c["xy"]), wrap.out(c["heading"]), wrap.out(c["run"]),
                         [r["tags"] for r in runs], wrap.out(half), wrap.out(half),
                         unsealed=wrap.out(unsealed), blocked=wrap.out(blocked), centroids=centroids, buildings=footprints,
                         parcels=parcels, reversed_runs=[bool(r.get("reversed")) for r in runs], council=council,
-                        divided_runs=[bool(r.get("divided")) for r in runs])
+                        divided_runs=[bool(r.get("divided")) for r in runs], no_kerb=no_kerb)
     if job.circuit:
         p = kerbs_core.unwrapped(p, wrap)
     p.summary["parcels"] = state["parcels"]
