@@ -791,32 +791,40 @@ def _fences(region, settings: Settings, c, sec, frame: LocalFrame, gmap, meshes:
 
 
 class _TopNear:
-    """`stub_closures.TopSurface` for points spread along a whole route: each call looks only at the meshes near its own
-    points, a block at a time."""
+    """`stub_closures.TopSurface` for points spread along a whole route: a call looks only at the meshes near its own
+    points, a block at a time, and a block once looked at is kept for the next call. The meshes mustn't change
+    meanwhile."""
 
-    BLOCK_M = 200.0
+    BLOCK_M = 100.0
 
     def __init__(self, meshes: list, frame: LocalFrame, prefixes: tuple[str, ...]):
         self.frame, self.prefixes = frame, prefixes
         self.meshes = [m for m in meshes if m.name.startswith(prefixes) and len(m.positions)]
         self.lo = np.array([m.positions[:, [0, 2]].min(axis=0) for m in self.meshes]).reshape(-1, 2)
         self.hi = np.array([m.positions[:, [0, 2]].max(axis=0) for m in self.meshes]).reshape(-1, 2)
+        self.blocks: dict[tuple[int, int], stub_closures.TopSurface] = {}
 
     def __call__(self, e, n) -> np.ndarray:
         e, n = np.asarray(e, float), np.asarray(n, float)
         out = np.full(e.size, np.nan)
         x, y = e.ravel(), n.ravel()
-        blocks = np.floor(np.column_stack([x, y]) / self.BLOCK_M).astype(np.int64)
-        _, which = np.unique(blocks, axis=0, return_inverse=True)
-        for k in range(which.max() + 1 if len(which) else 0):
+        blocks, which = np.unique(np.floor(np.column_stack([x, y]) / self.BLOCK_M).astype(np.int64), axis=0,
+                                  return_inverse=True)
+        for k, block in enumerate(map(tuple, blocks.tolist())):
             here = which.ravel() == k
-            box = (x[here].min() - 1.0, y[here].min() - 1.0, x[here].max() + 1.0, y[here].max() + 1.0)
+            out[here] = self._block(block)(x[here], y[here])
+        return out.reshape(e.shape)
+
+    def _block(self, block: tuple[int, int]) -> stub_closures.TopSurface:
+        if block not in self.blocks:
+            x, y = block[0] * self.BLOCK_M, block[1] * self.BLOCK_M
+            box = (x - 1.0, y - 1.0, x + self.BLOCK_M + 1.0, y + self.BLOCK_M + 1.0)
             corners = self.frame.to_ac(np.array(box[::2]), np.array(box[1::2]), np.zeros(2))[:, [0, 2]]
             a, b = corners.min(axis=0), corners.max(axis=0)
             near = np.flatnonzero((self.lo <= b).all(axis=1) & (self.hi >= a).all(axis=1))
-            top = stub_closures.TopSurface([self.meshes[i] for i in near], self.frame, [box], self.prefixes)
-            out[here] = top(x[here], y[here])
-        return out.reshape(e.shape)
+            self.blocks[block] = stub_closures.TopSurface([self.meshes[i] for i in near], self.frame, [box],
+                                                          self.prefixes)
+        return self.blocks[block]
 
 
 def frame_for(xy: np.ndarray, z: np.ndarray) -> LocalFrame:
@@ -825,8 +833,23 @@ def frame_for(xy: np.ndarray, z: np.ndarray) -> LocalFrame:
                       h0=float(math.floor(np.nanmin(z))))
 
 
+def _asked_once(region):
+    """The region, asking for its mapped water once however often the ground is built again: a source that's down is
+    waited for each time it's asked."""
+    if getattr(region, "waterways", None) is None:
+        return region
+    asked: list = []
+
+    def waterways(*args):
+        if not asked:
+            asked.append(region.waterways(*args))
+        return asked[0]
+
+    return replace(region, waterways=waterways)
+
+
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
-    region = job_region(job.waypoints)
+    region = _asked_once(job_region(job.waypoints))
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     sec = np.load(work.root / section_stage.STAGE / "section.npz")
     dem = region.elevation(settings)
