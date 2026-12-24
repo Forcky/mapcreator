@@ -29,7 +29,7 @@ EPSG = 28355  # MGA zone 55, the fixture is near Hobart
 # underground line (indexed, never built) and a power=cable way (not indexed).
 # Railways and paths (layout 3): a footbridge over Main Road (no shared node), a railway crossing Back Street at grade
 # (sharing node 5), a disused railway on a bridge over Main Road, a rail trail (a cycleway with railway=abandoned: a
-# path), a platform and a tram line (not indexed), and far away a former station drawn as a closed building with
+# path), a tram line, a platform (not indexed), and far away a former station drawn as a closed building with
 # railway=disused (a building) and a street with railway=abandoned (a road).
 # Tagged nodes (layout 4): traffic signals facing one way on Main Road (node 2, also where a footway leaves it), a
 # give-way sign where a driveway leaves Back Street (node 4), a zebra crossing on Back Street (node 6), a stop sign at
@@ -252,20 +252,20 @@ def _road_nodes_table(path) -> list[tuple]:
 
 
 FAR_AND_NEAR = (147.28, -42.82, 147.42, -42.78)
-COUNTS = {"roads": 6, "buildings": 3, "power_lines": 3, "railways": 2, "paths": 3, "service_ways": 3,
-          "raceways": 0, "venue_ways": 0, "skipped": 4, "road_nodes": 4,
-          "bus_stops": 2, "turn_bans": 2}
+COUNTS = {"roads": 6, "buildings": 3, "power_lines": 3, "railways": 3, "paths": 3, "service_ways": 3,
+          "raceways": 0, "venue_ways": 0, "skipped": 3, "road_nodes": 4,
+          "bus_stops": 2, "turn_bans": 2, "water": 0, "river": 0, "crop": 0, "tree_row": 0, "landmark": 0}
 
 
 def test_build_keeps_drivable_roads_and_closed_buildings(extract, tmp_path):
     counts = index.build_index(extract, tmp_path / "out.sqlite", reader="xml")
-    # Skipped: the unclosed building, the power=cable way, the platform and the tram line.
+    # Skipped: the unclosed building, the power=cable way and the platform.
     assert counts == COUNTS
     rows = {r[0]: r for r in _ways_table(tmp_path / "out.sqlite")}
     assert {i for i, r in rows.items() if r[1] == "road"} == {10, 11, 12, 14, 15, 56}
     assert {i for i, r in rows.items() if r[1] == "building"} == {30, 31, 55}
     assert {i for i, r in rows.items() if r[1] == "power"} == {40, 41, 42}
-    assert {i for i, r in rows.items() if r[1] == "railway"} == {51, 52}
+    assert {i for i, r in rows.items() if r[1] == "railway"} == {51, 52, 57}
     assert {i for i, r in rows.items() if r[1] == "path"} == {13, 50, 53}
     assert {i for i, r in rows.items() if r[1] == "service"} == {16, 17, 18}
     # Power lines keep what their model needs, not who runs them, and which vertices are mapped supports.
@@ -278,8 +278,8 @@ def test_build_keeps_drivable_roads_and_closed_buildings(extract, tmp_path):
     assert json.loads(rows[30][2]) == {"building": "house", "building:levels": "2"}
     assert rows[30][4] is None
     meta = index.metadata(tmp_path / "out.sqlite")
-    assert meta["source"] == "fixture.osm" and meta["roads"] == "6" and meta["schema"] == index.SCHEMA_VERSION == "7"
-    assert meta["railways"] == "2" and meta["paths"] == "3" and meta["railway_classes"] == overpass.RAILWAYS
+    assert meta["source"] == "fixture.osm" and meta["roads"] == "6" and meta["schema"] == index.SCHEMA_VERSION == "8"
+    assert meta["railways"] == "3" and meta["paths"] == "3" and meta["railway_classes"] == overpass.RAILWAYS
     assert meta["service_ways"] == "3" and meta["service_classes"] == overpass.SERVICE
     assert not (tmp_path / "out.sqlite.partial").exists()
 
@@ -380,12 +380,12 @@ def test_pyosmium_builds_the_same_index_from_xml_and_pbf(extract, osm_index, tmp
 def test_command_line_builds_and_queries(extract, tmp_path, capsys):
     out = tmp_path / "cli.sqlite"
     assert index.main(["build", str(extract), str(out), "--reader", "xml"]) == 0
-    assert ("indexed 6 roads, 2 railways, 3 paths, 3 service roads and tracks, 3 buildings and 3 power lines, "
-            "and 4 tagged nodes on the roads, 2 bus stops and 2 turn bans" in capsys.readouterr().out)
+    assert ("indexed 6 roads, 3 railways, 3 paths, 3 service roads and tracks, 3 buildings and 3 power lines, "
+            "and 4 tagged nodes on the roads, 2 bus stops and 2 turn bans, 0 water" in capsys.readouterr().out)
     assert index.main(["query", str(out), *map(str, QUERY)]) == 0
     text = capsys.readouterr().out
     assert "roads: 3 ways, 7 nodes" in text and "buildings: 1 in EPSG:28355" in text
-    assert "railways and paths: 2 railways, 3 paths" in text
+    assert "railways and paths: 3 railways, 3 paths" in text
     assert "service roads and tracks: 1 driveways, 1 other service roads, 1 tracks" in text
     assert "tagged road nodes: 1 traffic signals, 1 crossings, 1 stop and give-way signs, 3 in all" in text
     assert "bus stops and turn bans: 1 bus stops, 1 turn bans" in text
@@ -558,7 +558,7 @@ def test_an_index_from_before_power_lines_still_routes_but_has_no_power(osm_inde
 def test_railways_and_paths_come_back_as_overpass_json_with_their_node_ids(osm_index):
     data = index.railways_and_paths(osm_index, QUERY)
     ways = {e["id"]: e for e in data["elements"] if e["type"] == "way"}
-    assert list(ways) == [13, 50, 51, 52, 53]  # in way id order; not the platform or the tram line
+    assert list(ways) == [13, 50, 51, 52, 53, 57]  # in way id order; not the platform
     # What they are, their names and whether they're on a bridge; not who runs them or who may use them.
     assert ways[50]["tags"] == {"highway": "footway", "bridge": "yes", "layer": "1", "name": "Example Footbridge",
                                 "surface": "concrete"}
@@ -686,7 +686,7 @@ def test_a_layout_3_index_still_serves_everything_but_the_service_ways(osm_index
         con.executescript("DROP TABLE service_rtree;")
     assert [e["id"] for e in index.query(old, QUERY)["elements"] if e["type"] == "way"] == [10, 11, 12]
     lines = index.railways_and_paths(old, QUERY)["elements"]
-    assert [e["id"] for e in lines if e["type"] == "way"] == [13, 50, 51, 52, 53]
+    assert [e["id"] for e in lines if e["type"] == "way"] == [13, 50, 51, 52, 53, 57]
     assert len(index.buildings(old, TO_XY.transform_bounds(*QUERY), EPSG)) == 1
     assert len(index.power_lines(old, TO_XY.transform_bounds(*QUERY, densify_pts=21), EPSG)) == 2
     with pytest.raises(index.IndexUnavailable, match="before driveways, service roads and tracks were indexed"):
@@ -782,7 +782,7 @@ def test_a_layout_4_index_built_before_the_tagged_nodes_serves_everything_else(o
     assert [e["id"] for e in index.query(early, QUERY)["elements"] if e["type"] == "way"] == [10, 11, 12]
     assert [e["id"] for e in index.service_ways(early, QUERY)["elements"] if e["type"] == "way"] == [16, 17, 18]
     assert [e["id"] for e in index.railways_and_paths(early, QUERY)["elements"] if e["type"] == "way"] == [
-        13, 50, 51, 52, 53]
+        13, 50, 51, 52, 53, 57]
     assert len(index.buildings(early, TO_XY.transform_bounds(*QUERY), EPSG)) == 1
     with pytest.raises(index.IndexUnavailable, match="before the tagged road nodes .* were indexed; rebuild it"):
         index.road_nodes(early, QUERY)
@@ -854,3 +854,14 @@ def test_a_route_stage_on_an_index_without_road_nodes_builds_without_signals_and
     assert result["driveways"] != {"unavailable": result["signals"]["unavailable"]}  # the service ways are there
     notes = validate_stage.signal_notes(work)
     assert len(notes) == 1 and notes[0].startswith("Traffic signals weren't looked for, so none are drawn")
+
+
+def test_level_crossings_are_kept_but_say_nothing_of_signals_or_signs():
+    level = {"railway": "level_crossing", "crossing:barrier": "full", "supervised": "no", "operator": "x"}
+    assert index.is_road_node(level) and index.is_level_crossing_only(level)
+    assert index.road_node_tags(level) == {k: v for k, v in level.items() if k != "operator"}
+    assert index.is_road_node({"railway": "tram_level_crossing"})
+    assert not index.is_road_node({"railway": "crossing"})  # a path's
+    # One the index already kept, for another tag, is still served for it.
+    assert not index.is_level_crossing_only(level | {"crossing": "traffic_signals"})
+    assert not index.is_level_crossing_only({"highway": "stop"})

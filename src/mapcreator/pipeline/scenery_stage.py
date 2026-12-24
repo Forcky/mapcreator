@@ -51,6 +51,7 @@ from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import tunnels as tunnels_core
+from mapcreator.core import water as water_core
 from mapcreator.core.scene import Material, Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import mesh_stage, profile_stage, race_track, route_stage, section_stage
@@ -206,6 +207,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # budget with trees from elsewhere.
         keep = vmap.keep_made_up(trees.xy, tree_region, rng, mask_agreed=source.endswith("Meta/WRI canopy"))
         dropped, trees = int((~keep).sum()), trees.subset(keep)
+    # Mapped rivers, lakes and dams (`core.water`, drawn by the mesh stage, which runs beside this one): trees stand on
+    # their banks.
+    water, water_moved = _mapped_water(region, settings, xy), 0
+    if water is not None and len(trees):
+        places, dry = water_core.onto_banks(water, trees.xy, xy)
+        water_moved = int((places != trees.xy).any(axis=1).sum())
+        trees, water_left_out = scenery.Trees(places, trees.height).subset(dry), int((~dry).sum())
+    else:
+        water_left_out = 0
     # A council's street trees beside its own kerbs (`core.street_trees`), added after the others, and the generic
     # trees they replace in the reserve there, left out as a side road's are: after every tree has had its random draws.
     # The street trees draw from their own generator. So every other tree is exactly as it would be without them, and a
@@ -395,11 +405,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                if g is not None]
     fern_summary, fern_colliders = _tree_ferns(
         region, settings, vmap, job, c, sec, trees.xy, on_ground, frame, out, attributions, kerbed, sight,
-        blocked + ([stops_zone.buffer(ferns_core.CROWN_M)] if stops_zone is not None else []), fords=fords)
+        blocked + ([stops_zone.buffer(ferns_core.CROWN_M)] if stops_zone is not None else []), fords=fords, water=water)
     meshes += fern_colliders
     # Heath, scrub and gorse bushes (`core.shrubs`) after those, in the same way: again no tree or fern moves.
     shrub_summary = _shrubs(region, settings, vmap, job, c, sec, trees.xy, on_ground, dem, frame, out, kerbed, sight,
-                            blocked, fords=fords)
+                            blocked, fords=fords, water=water)
     colliders = colliders + fern_colliders
     damp_summary = _damp_road(region, settings, vmap, job, work, c, trees, ground, dem.sample, tunnel_plan, out,
                               attributions)
@@ -445,6 +455,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"driveways": driveways_cleared} if driveways_cleared is not None else {}) | (
         {"track_sight_lines_cleared_of_trees": sight_cleared} if sight_cleared else {}) | (
         {"ford_trees_left_out": ford_cleared} if ford_cleared else {}) | (
+        {"water_trees": {"moved_to_bank": water_moved, "left_out": water_left_out}} if water_moved or water_left_out
+        else {}) | (
         {"race_track_cleared_of": race_cleared} if race_cleared else {})
 
 
@@ -702,8 +714,19 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
 FERN_SEED = 0xFE27  # the tree ferns' own generator: `_seed(job)` xor this
 
 
+def _mapped_water(region, settings: Settings, xy: np.ndarray):
+    """The ground under the region's mapped water near the route, or None: the same as the mesh stage's."""
+    if getattr(region, "waterways", None) is None:
+        return None
+    try:
+        return water_core.outline(region.waterways(xy, reach.TERRAIN_M, settings))
+    except Exception as e:  # noqa: BLE001 - scenery; the mesh stage draws none then either
+        log.warning("trees not kept out of mapped water: %s: %s", type(e).__name__, e)
+        return None
+
+
 def _tree_ferns(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.ndarray, ground, frame, out,
-                attributions: list, kerbed, sight, blocked: list, fords=()) -> tuple[dict, list]:
+                attributions: list, kerbed, sight, blocked: list, fords=(), water=None) -> tuple[dict, list]:
     """Tree ferns added to the Tree FX list already written, with a collider for each trunk a car can reach: a summary
     ({} where none stand) and the colliders. `trees_xy`: the trees in the scene, for shade."""
     from mapcreator.core import street_trees as st
@@ -739,7 +762,7 @@ def _tree_ferns(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np
         # A height whose crown reaches as far as a fern's: they're far wider for their height than a tree.
         reach_as = np.full(len(placed), ferns_core.CROWN_M * 1.25 / stub_closures.SIGHT_CROWN_PER_M)
         ok &= ~stub_closures.sight_blocked(sight, placed.xy, reach_as)
-    ok &= ~gates_core.in_water(fords, c, sec, placed.xy, placed.z)
+    ok &= ~gates_core.in_water(fords, c, sec, placed.xy, placed.z) & ~water_core.covered(water, placed.xy)
     placed, size, width, radius = placed.subset(ok), size[ok], width[ok], radius[ok]
     n = len(placed)
     if not n:
@@ -827,7 +850,7 @@ def _shrub_cover(region, settings: Settings, vmap, xy: np.ndarray, dem):
 
 
 def _shrubs(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.ndarray, ground, dem, frame, out, kerbed,
-            sight, blocked: list, fords=()) -> dict:
+            sight, blocked: list, fords=(), water=None) -> dict:
     """Heath, scrub and gorse bushes added to the Tree FX list already written: a summary, {} where none stand. They
     have no colliders. The track stage stands them on the ground as built and drops those that touch a paddock fence:
     the mesh stage builds both while this stage runs."""
@@ -841,7 +864,7 @@ def _shrubs(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.nda
     rng = np.random.default_rng(_seed(job) ^ SHRUB_SEED)
     placed = shrubs_core.place(where, cover, ground, trees_xy, xy, c["s"], rng)
     ok = _clear_of_spawns(placed.xy, placed.radius, job, c, sec)
-    ok &= ~gates_core.in_water(fords, c, sec, placed.xy, placed.z)
+    ok &= ~gates_core.in_water(fords, c, sec, placed.xy, placed.z) & ~water_core.covered(water, placed.xy)
     if kerbed is not None and len(placed):  # a kerbed town street has gardens and footpaths, whatever the map says
         _, station = scenery.edge_distance(placed.xy, xy, c["heading"], sec["half_left"], sec["half_right"])
         ok &= ~((kerbed.k["L"] > 0.5) | (kerbed.k["R"] > 0.5))[station]

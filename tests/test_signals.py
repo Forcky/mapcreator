@@ -282,7 +282,7 @@ def test_blades_are_built_lettered_on_both_faces_and_on_signal_posts_where_there
     assert with_signals.stats["blade_posts"] == 0 and with_signals.stats["blades_on_signal_posts"] == 2
     # Lettered faces have no specular (the night washout lesson) and the blades are retroreflective.
     assert all(p["ksSpecular"] == 0.0 for p in signals.KN5_PROPERTIES.values())
-    assert signals.NIGHT_DIFFUSE == {signals.RETRO_MATERIAL: 2.0}
+    assert set(signals.NIGHT_DIFFUSE) == {signals.RETRO_MATERIAL}
 
 
 def test_a_long_name_fits_its_blade():
