@@ -1069,6 +1069,9 @@ def columns(lip: np.ndarray, out: np.ndarray, k: np.ndarray, x: np.ndarray, pave
     # and the grass behind it, so there's none there: the grass starts at the back. Over a pram ramp, whose back moves
     # out, and where a footpath narrows to nothing (Dec 2026: a 7 mm gap failed a build in Melbourne).
     pe_off = np.where(pe_off - back_off < 0.02, back_off, pe_off)
+    # Nor is there grass only millimetres wide behind the footpath: the footpath runs on to the outer edge. Where a side
+    # road's verge narrows to about the channel's width (Dec 2026: a 5 mm gap failed a build in Hobart).
+    pe_off = np.where(length - pe_off < 0.02, length, pe_off)
     frac = (pe_off - back_off) / np.maximum(length - back_off, 1e-9)
     pe = np.column_stack([lip[:, 0] + ux * pe_off, lip[:, 1] + uy * pe_off,
                           back[:, 2] + (out[:, 2] - back[:, 2]) * frac])

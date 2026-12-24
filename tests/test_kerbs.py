@@ -852,3 +852,19 @@ def test_a_footpath_a_few_millimetres_wide_leaves_no_gap_behind_the_ramp():
     assert np.array_equal(cols.back, cols.paved)
     wide = kerbs.columns(lip, out, np.ones(n), np.zeros(n), np.full(n, 1.5))
     assert np.allclose(wide.paved[:, 0], kerbs.CHANNEL_M + 1.5)
+
+
+def test_a_kerb_on_a_verge_narrowing_to_the_channel_s_width_leaves_no_sliver_uncovered():
+    """Dec 2026, Bligh Street in Hobart: verges of 0.432, 0.455 and 0.478 m left 0, 5 and 28 mm of grass behind the
+    footpath, and the first piece, too thin to draw, was a hole in the ground."""
+    for widths in ((0.432, 0.455, 0.478), (0.40, 0.44, 0.46), (0.46, 0.465, 0.469), (1.5, 1.505, 1.6)):
+        n = np.arange(len(widths), dtype=float)
+        lip = np.column_stack([n, 0 * n, 0 * n])
+        out = np.column_stack([n, widths, 0 * n])
+        paved = 0.0 if widths[0] < 1 else 1.05
+        cols = kerbs.columns(lip, out, np.ones(len(n)), np.zeros(len(n)), np.full(len(n), paved))
+        quads = np.ones(len(n) - 1, bool)
+        for a, b in ((cols.back, cols.paved), (cols.paved, cols.out)):
+            left_out = ~kerbs._area_ok(a, b, quads)
+            gap = np.hypot(*(b - a)[:, :2].T)
+            assert not (left_out & (np.maximum(gap[:-1], gap[1:]) > 0)).any(), widths
