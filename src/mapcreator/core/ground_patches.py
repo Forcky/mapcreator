@@ -132,10 +132,10 @@ def cut(meshes: list[Mesh], patches: Sequence, frame: LocalFrame, ground: Callab
     a, b = tree.query(inside, predicate="intersects")
     of[a] = b
     owner = np.full(len(faces), -1)
+    pieces = shapely.STRtree(inside)
     for k, g in enumerate(mine):
         if not g.is_empty:
-            shapely.prepare(g)
-            owner[shapely.contains(g, inside)] = k
+            owner[pieces.query(g, predicate="contains")] = k
 
     corners, face_of = [], []
     for i, f in enumerate(faces):
@@ -170,8 +170,11 @@ def cut(meshes: list[Mesh], patches: Sequence, frame: LocalFrame, ground: Callab
 
     # Heights: the patches', joined to the road's edge, and the ground's round them.
     pts = shapely.points(nodes)
-    shapely.prepare(road)
-    to_road = shapely.distance(road, pts) if not road.is_empty else np.full(len(nodes), 1e9)
+    outline = taken.boundary
+    for g in (road, whole, outline):  # asked about every corner: many times faster on a large paddock
+        shapely.prepare(g)
+    from_road = _nearest_on(road)
+    to_road = from_road(pts)[0] if not road.is_empty else np.full(len(nodes), 1e9)
 
     def built(xy):
         return np.asarray(ground(xy[:, 0] + frame.e0, xy[:, 1] + frame.n0), dtype=float) - frame.h0
@@ -180,7 +183,7 @@ def cut(meshes: list[Mesh], patches: Sequence, frame: LocalFrame, ground: Callab
         """Patch k's height (`which`: "height" or "drive_height") at `xy`, joined to the road's edge."""
         h = np.asarray(getattr(patches[k], which)(xy[:, 0] + frame.e0, xy[:, 1] + frame.n0), dtype=float) - frame.h0
         q = shapely.points(xy)
-        away = shapely.distance(road, q) if not road.is_empty else np.full(len(xy), np.inf)
+        away = from_road(q)[0] if not road.is_empty else np.full(len(xy), np.inf)
         if mine[k].distance(road) < ROAD_NEAR_M:
             join = np.flatnonzero(away < JOIN_M)
             if len(join):
@@ -193,27 +196,28 @@ def cut(meshes: list[Mesh], patches: Sequence, frame: LocalFrame, ground: Callab
 
     top = was.copy()
     whose = np.full(len(nodes), -1)
+    near_by = shapely.STRtree(pts)
     for k, g in enumerate(mine):  # a corner on two patches' outlines is the later one's
         if not g.is_empty:
-            whose[shapely.dwithin(g, pts, 2 * SNAP_M)] = k
+            whose[near_by.query(g, predicate="dwithin", distance=2 * SNAP_M)] = k
     for k in np.unique(whose[whose >= 0]):
         on = np.flatnonzero(whose == k)
         h = surface(k, "height", nodes[on])
         top[on] = np.where(np.isfinite(h), h, was[on])
     round_ = np.flatnonzero((whose < 0) & shapely.dwithin(whole, pts, EASE_M))
     if len(round_):
-        from_edge = shapely.distance(whole, pts[round_])
-        edge = shapely.get_coordinates(shapely.shortest_line(pts[round_], whole))[1::2]
+        from_edge, edge = _nearest_on(whole)(pts[round_])
         step = np.zeros(len(edge))
-        near_k = np.array([int(np.argmin([g.distance(q) if not g.is_empty else np.inf for g in mine]))
-                           for q in shapely.points(edge)])
+        at, which = shapely.STRtree(mine).query_nearest(shapely.points(edge))
+        near_k = np.full(len(edge), len(mine))
+        np.minimum.at(near_k, at, which)  # the first of several as near
         for k in np.unique(near_k):
             sel = near_k == k
             step[sel] = surface(k, "height", edge[sel]) - built(edge[sel])
         share = to_road[round_] / np.maximum(to_road[round_] + from_edge, 1e-9)
         top[round_] += np.where(np.isfinite(step), step, 0.0) * share * (1 - _smooth(from_edge / EASE_M))
     # The road's edge, and the outer edge of what was taken up, stay put.
-    rim = shapely.dwithin(taken.boundary, pts, 2 * SNAP_M) & (whose < 0)
+    rim = shapely.dwithin(outline, pts, 2 * SNAP_M) & (whose < 0)
     still = (to_road < ROAD_NEAR_M) | (rim & ~shapely.dwithin(zone, pts, SNAP_M))
     top[still] = was[still]
 
@@ -225,7 +229,7 @@ def cut(meshes: list[Mesh], patches: Sequence, frame: LocalFrame, ground: Callab
     # Shading changes only where the ground did.
     touched = np.zeros(len(nodes), bool)
     touched[node[moved[node].any(axis=1)].ravel()] = True
-    outer = shapely.dwithin(taken.boundary, pts, 2 * SNAP_M)
+    outer = shapely.dwithin(outline, pts, 2 * SNAP_M)
     touched &= ~outer
     normal = np.where(touched[:, None], lit, normal)
     normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-9)
@@ -253,6 +257,27 @@ def cut(meshes: list[Mesh], patches: Sequence, frame: LocalFrame, ground: Callab
             made += [replace(x, renderable=False, cast_shadows=False) for x in
                      _parts(f"1{patch.key}_P{k:02d}", patch.material, positions(drive), node[sel], flat_uv, normal)]
     return kept, made
+
+
+def _nearest_on(area: shapely.Geometry) -> Callable:
+    """points -> (how far each is from `area`, the nearest place on it), as `shapely.distance` and `shortest_line` give
+    but quick for a long outline and many points: only the outline's nearest stretch is measured."""
+    rings, of = shapely.get_coordinates(shapely.get_parts(shapely.get_parts(shapely.boundary(area))), return_index=True)
+    on = np.flatnonzero(of[1:] == of[:-1])
+    stretches = shapely.linestrings(np.stack([rings[on], rings[on + 1]], axis=1).reshape(-1, 2, 2))
+    tree = shapely.STRtree(stretches)
+    shapely.prepare(area)
+
+    def nearest(points):
+        far, at = np.zeros(len(points)), shapely.get_coordinates(points)
+        outside = np.flatnonzero(~shapely.intersects(area, points))
+        if len(outside):
+            (which, k), d = tree.query_nearest(points[outside], return_distance=True, all_matches=False)
+            far[outside[which]] = d
+            at[outside[which]] = shapely.get_coordinates(shapely.shortest_line(points[outside[which]], stretches[k]))[1::2]
+        return far, at
+
+    return nearest
 
 
 def _normals(pos: np.ndarray, tri: np.ndarray) -> np.ndarray:

@@ -98,3 +98,12 @@ def test_the_later_patch_has_a_place_in_two():
     _, made = ground_patches.cut([_terrain()], [_patch(OUTLINE, 10.8), later], FRAME, _ground, shapely.Polygon())
     assert _area([m for m in made if "RUNOFF" in m.name]) == pytest.approx(600.0, abs=0.05)
     assert _area([m for m in made if "SAND" in m.name]) == pytest.approx(OUTLINE.difference(later.outline).area, abs=0.05)
+
+
+def test_the_nearest_place_on_an_outline_is_shapelys_own():
+    ring = shapely.Point(0, 0).buffer(20).difference(shapely.Point(0, 0).buffer(12))
+    area = ring.union(shapely.Point(60, 5).buffer(9))
+    pts = shapely.points(np.random.default_rng(3).uniform(-40, 90, (400, 2)))
+    far, at = ground_patches._nearest_on(area)(pts)
+    assert np.allclose(far, shapely.distance(area, pts))
+    assert np.allclose(at, shapely.get_coordinates(shapely.shortest_line(pts, area))[1::2])

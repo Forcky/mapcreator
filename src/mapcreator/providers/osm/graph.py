@@ -51,6 +51,9 @@ CLASS_FACTOR["service"] = TRACK_FACTOR
 # all on the circuit would take the short way past the pits.
 CLASS_FACTOR[RACEWAY] = TRACK_FACTOR
 PIT_LANE_FACTOR = 4 * TRACK_FACTOR
+# And where every point is on a raceway, anything else costs at least that too: the service roads across an infield would
+# otherwise make a short cut.
+OFF_RACEWAY_FACTOR = PIT_LANE_FACTOR
 # `sport` values of a raceway no car races on.
 NOT_CARS = frozenset({"horse_racing", "harness_racing", "horse", "equestrian", "greyhound_racing", "dog_racing",
                       "camel_racing", "cycling", "bmx", "running", "athletics", "rc_car", "model_car", "slot_car",
@@ -310,6 +313,10 @@ def route(g: RoadGraph, waypoints_xy: np.ndarray, *, max_snap_m: float = MAX_SNA
     ok = usable(g)
     seg_len = np.hypot(*(g.xy[g.seg_b] - g.xy[g.seg_a]).T)
     factor = np.array([_factor(g.ways[wi]["tags"]) for wi in g.seg_way])
+    snapped = [_nearest_segment(g, p, ok) for p in np.asarray(waypoints_xy, dtype=float)]
+    raceway = np.array([g.ways[wi]["tags"].get("highway") == RACEWAY for wi in g.seg_way], dtype=bool)
+    if all(raceway[k] and dist <= max_snap_m for k, _, _, dist in snapped):
+        factor = np.where(raceway, factor, np.maximum(factor, OFF_RACEWAY_FACTOR))
     cost = seg_len * factor
 
     src, dst, wt, way_of = [], [], [], []
@@ -334,7 +341,7 @@ def route(g: RoadGraph, waypoints_xy: np.ndarray, *, max_snap_m: float = MAX_SNA
     virtual = []
     on_segment: dict[int, list[tuple[float, int]]] = {}
     for j, p in enumerate(np.asarray(waypoints_xy, dtype=float)):
-        k, t, proj, dist = _nearest_segment(g, p, ok)
+        k, t, proj, dist = snapped[j]
         if dist > max_snap_m:
             kr, _, _, dist_r = _nearest_segment(g, p, ~ok)
             if dist_r <= max_snap_m:

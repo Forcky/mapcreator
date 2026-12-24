@@ -13,7 +13,9 @@ Away from its link a layout's stations are the loop's own, to the last bit, so i
 loop's do. Within EASE_M of the link it's smoothed from one onto the other.
 
 The names come from the venue's facts, `layouts`: a list of {"way", "key", "name", "width_m"}, `way` being the link's
-or the raceway's own. Without them the layouts are "Main circuit" and "Layout 2" on.
+or the raceway's own. Without them a layout has its link's name in OpenStreetMap, where it has one of its own, and else
+the layouts are "Main circuit" and "Layout 2" on. Each layout is a whole track file, so of the links no fact names only
+the longest are used, up to LINKS_MAX in all.
 
 What stands across the piece a layout doesn't use isn't recorded anywhere we may read, so it's a rule, and its records
 say `estimated`: a row of cones at each end, where its tarmac parts from the layout's. They have no collider.
@@ -47,6 +49,7 @@ MAIN_KEY, MAIN_NAME = "main", "Main circuit"
 MEETS_M = 5.0  # a link's end this near the loop is on it: smoothing moves the loop a metre or so off OSM's nodes
 MEETS_MIN_COS = -0.5  # a link leaving or joining at more than 120 degrees to the loop isn't driven that way
 HEADING_OVER_M = 10.0  # what a link's direction at its end is read over
+LINKS_MAX = 4
 MIN_LAP_M = 300.0  # as `route_stage.MIN_CIRCUIT_M`
 
 SMOOTH_M = 5.0  # the sigma that rounds the corner between the loop and a link
@@ -177,6 +180,11 @@ def walks(venue: Venue, ctx: Context, both: bool = False) -> list[Walk]:
             log.info("link %s makes no layout: it can't be driven from the loop to the loop", way["id"])
         else:
             swaps.append(swap)
+    swaps.sort(key=lambda w: (w.way not in facts, -_length(w.xy), w.way))
+    for left in swaps[LINKS_MAX:]:
+        log.info("link %s makes no layout: the track has %d already", left.way, LINKS_MAX)
+    del swaps[LINKS_MAX:]
+    names = _own_names(venue, [w.way for w in swaps])
     swaps.sort(key=lambda w: ((w.leave_m - ctx.start_m) % ctx.length, w.way))
     found, used = [], set()
     for i, swap in enumerate([None, *swaps]):
@@ -185,10 +193,18 @@ def walks(venue: Venue, ctx: Context, both: bool = False) -> list[Walk]:
         if not KEY.fullmatch(key) or key.endswith(REVERSE) or key in used:
             raise ValueError(f"layout id {key!r} isn't usable, or is used twice")
         used.add(key)
-        found.append(Walk(key, str(fact.get("name") or (f"Layout {i + 1}" if swap else MAIN_NAME)), swap))
+        name = names.get(swap.way, f"Layout {i + 1}") if swap else MAIN_NAME
+        found.append(Walk(key, str(fact.get("name") or name), swap))
     if both:
         found += [Walk(w.key + REVERSE, f"{w.name} (reverse)", w.swap, True) for w in found]
     return found
+
+
+def _own_names(venue: Venue, links: list[int]) -> dict[int, str]:
+    """The links' names in OpenStreetMap, but for the track's own name and one that several share."""
+    named = {w["id"]: str((w.get("tags") or {}).get("name") or "").strip() for w in venue.role("link") if w["id"] in links}
+    names = list(named.values())
+    return {i: n for i, n in named.items() if n and n != venue.name and names.count(n) == 1}
 
 
 def line(walk: Walk, ctx: Context) -> Line:

@@ -561,7 +561,7 @@ def find_guided_route(data: dict, tracks: dict, routable: bool, to_xy, points_xy
             found = find_route(data, tracks, routable, to_xy, ends, guide=legs)
             if first_out:
                 found = (_started_near(found[0], points_xy[0]), *found[1:])
-            found, why = _judged(found, points_xy, max_length_km, circuit, to_xy)
+            found, why = _judged(found, points_xy, max_length_km, circuit, to_xy, tracks)
         except osm_graph.RouteError as e:
             why = e
         if why is None and legs is not guide and _strays(found[0].xy, points_xy, guide):
@@ -583,7 +583,7 @@ def find_guided_route(data: dict, tracks: dict, routable: bool, to_xy, points_xy
     if guide:
         log.info("route: routing through the points alone")
     found, why = _judged(find_route(data, tracks, routable, to_xy, points_xy), points_xy, max_length_km, circuit,
-                         to_xy)
+                         to_xy, tracks)
     if why is not None:
         raise why
     return found
@@ -603,26 +603,33 @@ def _started_near(route: osm_graph.Route, p: np.ndarray) -> osm_graph.Route:
 
 
 def _judged(found: tuple[osm_graph.Route, osm_graph.RoadGraph, dict], points_xy: np.ndarray, max_length_km: float,
-            circuit: bool, to_xy=None,
+            circuit: bool, to_xy=None, tracks: dict | None = None,
             ) -> tuple[tuple[osm_graph.Route, osm_graph.RoadGraph, dict], osm_graph.RouteError | None]:
     """What `find_route` found and why the build refuses it, if it does (`refusal`). A circuit's route comes back
     started at its seam (`started`), or with a reason of its own where it has nowhere for one."""
     route, g, data = found
     if not circuit:
         return found, refusal(route, points_xy, max_length_km)
-    route, has_seam = started(route, g, to_xy)
+    route, has_seam = started(route, g, to_xy, tracks)
     why = refusal(route, points_xy, max_length_km, closed=True)
     if why is None and not has_seam:
         why = osm_graph.RouteError(NO_SEAM_MESSAGE, kind="no_start_straight", point=0)
     return (route, g, data), why
 
 
-def started(route: osm_graph.Route, g: osm_graph.RoadGraph, to_xy) -> tuple[osm_graph.Route, bool]:
+def started(route: osm_graph.Route, g: osm_graph.RoadGraph, to_xy,
+            tracks: dict | None = None) -> tuple[osm_graph.Route, bool]:
     """A circuit's route started where the build starts it, and whether it has somewhere to: at its seam (`at_seam`), or
-    for a race track whose start line is known (`race_track.start_line_at`) where that puts it, whatever is beside it."""
-    line_at = race_track.start_line_at(route, to_xy) if circuit_core.is_closed(route.xy, 0.01) else None
-    if line_at is None:
+    for a race track whose start line is known (`race_track.start_line_at`) where that puts it, whatever is beside it, turned the way it's
+    raced. Any other race track starts at the seam beside its pit lane, if `tracks` has one: that's where its start line
+    is, whatever part of it the person's first point is on."""
+    if not circuit_core.is_closed(route.xy, 0.01):
         return at_seam(route, g)
+    route = race_track.raced_way(route, to_xy)
+    line_at = race_track.start_line_at(route, to_xy)
+    if line_at is None:
+        pits = race_track.pit_straight(route, tracks, to_xy) if tracks is not None else None
+        return at_seam(route, g, *pits) if pits is not None else at_seam(route, g)
     length = float(cumulative(route.xy)[-1])
     xy, seg_way = circuit_core.roll(route.xy, route.seg_way, race_track.seam_for(line_at, length))
     return osm_graph.Route(xy=xy, seg_way=seg_way, ways=route.ways, retraced_m=route.retraced_m), True
@@ -647,9 +654,10 @@ def meets_itself_message() -> str:
             "under itself: move the points so the loop doesn't cross.")
 
 
-def at_seam(route: osm_graph.Route, g: osm_graph.RoadGraph) -> tuple[osm_graph.Route, bool]:
+def at_seam(route: osm_graph.Route, g: osm_graph.RoadGraph, near_m: float = 0.0,
+            joins: Sequence[float] = ()) -> tuple[osm_graph.Route, bool]:
     """A closed route started again at its seam (`circuit.seam`): the plain straight nearest the person's first point,
-    where the route starts now. Where it has none, it starts in the middle of its longest segment, where the route's
+    where the route starts now, or `near_m` along it; `joins`: where a pit lane leaves and joins it. Where it has none, it starts in the middle of its longest segment, where the route's
     checks read it whole, and the second value is False."""
     s = cumulative(route.xy)
     length = float(s[-1])
@@ -657,14 +665,14 @@ def at_seam(route: osm_graph.Route, g: osm_graph.RoadGraph) -> tuple[osm_graph.R
         return route, False
     ends = np.bincount(np.concatenate([g.seg_a, g.seg_b]), minlength=len(g.xy))
     d, node = cKDTree(g.xy).query(route.xy[:-1])
-    mouths = s[:-1][(d < 0.01) & (ends[node] >= 3)]
+    mouths = np.append(s[:-1][(d < 0.01) & (ends[node] >= 3)], joins)
     ways = [route.ways[int(w)]["tags"] for w in route.seg_way]
     structures = _spans(s, [crossings_core.is_bridge(t) or crossings_core.is_tunnel(t)
                             or t.get("junction") in junctions_core.RING for t in ways])
     crossed = [float(c["at_m"]) for c in crossings_core.find(g, route.xy, route.seg_way)["crossings"]]
     avoid = [(m - SEAM_JUNCTION_M, m + SEAM_JUNCTION_M) for m in mouths]
     avoid += [(a - SEAM_STRUCTURE_M, b + SEAM_STRUCTURE_M) for a, b in structures + [(m, m) for m in crossed]]
-    at = circuit_core.seam(route.xy, 0.0, avoid, mouths)
+    at = circuit_core.seam(route.xy, near_m, avoid, mouths)
     xy, seg_way = circuit_core.roll(route.xy, route.seg_way,
                                     at if at is not None else circuit_core.longest_segment_middle(route.xy))
     return osm_graph.Route(xy=xy, seg_way=seg_way, ways=route.ways, retraced_m=route.retraced_m), at is not None
@@ -910,6 +918,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     wx, wy = to_xy.transform([w.lon for w in job.waypoints], [w.lat for w in job.waypoints])
     # On the roads and the tracks, along the preview's path where it has one; then the roads and the tracks it uses
     # are what the rest of the build sees.
+    if job.circuit:
+        data = race_track.as_raceways(data, np.column_stack([wx, wy]), to_xy)
     guide = None
     if job.guide:
         guide = [np.column_stack(to_xy.transform([w.lon for w in leg], [w.lat for w in leg])) if leg
@@ -922,10 +932,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     length = float(cumulative(route.xy)[-1])
 
     sharp = sharp_turns(route.xy)
-    lon, lat = region.to_lonlat().transform(route.xy[:, 0], route.xy[:, 1])
-    route_runs = runs(route, g)
     raceway = race_track.circuit_way(route)
     facts = venues.load(raceway) if raceway is not None else {}
+    line, near_it = route, None  # what's built: a race track's keeps between its walls
+    if raceway is not None:
+        near_it = race_track.beside(route, region, settings)
+        if circuit_core.is_closed(route.xy, 0.01):
+            line = race_track.between_walls(route, facts, near_it[0])
+    lon, lat = region.to_lonlat().transform(line.xy[:, 0], line.xy[:, 1])
+    route_runs = runs(line, g)
     route_runs = race_track.tagged(route_runs, facts)
     geojson = {
         "type": "FeatureCollection",
@@ -939,8 +954,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     work.write_json(STAGE, "route.geojson", geojson)
     np.savez_compressed(
         work.stage(STAGE) / "route.npz",
-        xy=route.xy,
-        seg_run=_seg_run_index(route, route_runs),
+        xy=line.xy,
+        seg_run=_seg_run_index(line, route_runs),
         epsg=region.epsg,
     )
     work.write_json(STAGE, "runs.json", route_runs)
@@ -970,7 +985,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if raceway is not None:
         # A race track (`core.race`): its footbridges, pit lane, other layouts and access roads are its own items', so
         # none of what a public road has where another meets it is found.
-        summary |= race_track.write_venue(raceway, tracks, route, region, settings, work, _take_paths_over(work))
+        summary |= race_track.write_venue(raceway, (data, tracks), route, region, settings, work, _take_paths_over(work),
+                                          near_it)
         _credit(work, venues.attributions(facts))
     if records_state is not None:
         summary |= _write_bridge_records(records, records_state, route, route_runs, region, work)

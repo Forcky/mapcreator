@@ -493,6 +493,46 @@ def test_the_preview_names_a_race_track_s_layouts_as_the_build_makes_them(monkey
                    "Layout 2."}
 
 
+ROAD = {"highway": "tertiary", "name": "Mountain Road", "maxspeed": "60", "surface": "asphalt"}
+
+
+def on_a_road(monkeypatch, line=None):
+    """The loop as a public road (way 1) that's a track the rest of the time, its facts giving the start line."""
+    monkeypatch.setattr(venues, "ROAD_CIRCUITS", {7: frozenset({1})})
+    monkeypatch.setattr(venues, "load", lambda way, to_xy=None: {"start_line": {"xy": line}} if way == 7 and line else {})
+    return osm((LOOP, ROAD), ([LOOP[3], LOOP[3] * 1.4], ROAD))
+
+
+def test_a_lap_of_a_circuit_on_public_roads_is_a_race_track(monkeypatch):
+    data, to_xy = on_a_road(monkeypatch), regions.region_for(147.0, -42.0).to_xy()
+    x, y = np.array([E0, N0])[:, None] + LOOP[:-1:4].T
+    tags = {w["id"]: w["tags"] for w in race_track.as_raceways(data, np.column_stack([x, y]), to_xy)["elements"]
+            if w["type"] == "way"}
+    assert tags[1] == {"highway": "raceway", "name": "Mountain Road", "surface": "asphalt"} and tags[2] == ROAD
+    x[1] += 400.0  # one point somewhere else: a drive along the road, not a lap of the track
+    assert race_track.as_raceways(data, np.column_stack([x, y]), to_xy) is data
+
+
+def test_a_track_is_driven_the_way_its_start_line_says(monkeypatch):
+    a, b = LOOP[START_AT] * 1.01, LOOP[START_AT] * 0.99  # the loop runs anticlockwise: its outside is on the right
+    route = graph.Route(xy=LOOP, seg_way=np.zeros(len(LOOP) - 1, dtype=int), ways=[{"id": 1, "tags": RACEWAY}],
+                        retraced_m=0.0)
+    on_a_road(monkeypatch, [b.tolist(), a.tolist()])
+    assert race_track.raced_way(route, None) is route
+    on_a_road(monkeypatch, [a.tolist(), b.tolist()])
+    assert np.array_equal(race_track.raced_way(route, None).xy, LOOP[::-1])
+
+
+def test_a_track_with_no_known_start_line_starts_beside_its_pits():
+    data = tracks()
+    route = graph.Route(xy=LOOP + (E0, N0), seg_way=np.zeros(len(LOOP) - 1, dtype=int),
+                        ways=[{"id": 1, "tags": RACEWAY}], retraced_m=0.0)
+    to_xy = regions.region_for(147.0, -42.0).to_xy()
+    at, (a, b) = race_track.pit_straight(route, data, to_xy)
+    s = race_track.cumulative(LOOP)
+    assert (a, b) == pytest.approx((s[2], s[5]), abs=0.5) and at == pytest.approx((s[2] + s[5]) / 2, abs=0.5)
+
+
 def test_a_race_track_with_one_way_round_lists_no_layouts(monkeypatch):
     found = preview(monkeypatch, osm((LOOP, {"highway": "raceway"})), ROUND)
     assert found["race_track"] == {"layouts": [], "one_way": False, "message": "It's built as a race track."}

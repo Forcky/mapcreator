@@ -1,8 +1,8 @@
 """A race track's pit lane: its ground, wall, speed limit boards, pit boxes and the AI's way through it.
 
-**Where it is.** The venue's `pit_lane` ways in driving order (the facts' `ways`, else OSM's of that role), from where
-they leave the circuit to where they join it again. A car drives the *drive line*: the ways themselves, or, beside a
-mapped `pit_wall`, the fast lane's middle, close to the wall. Motorsport Australia's circuit race regulations put the
+**Where it is.** Along the venue's `pit_lane` ways (the facts' `ways`, else OSM's of that role but the old ones), from
+where they leave the circuit to where they join it again (`through`). A car drives the *drive line*: the ways themselves, or, beside a
+`pit_wall` (the facts', else the wall OSM maps between the lane and the track), the fast lane's middle, close to the wall. Motorsport Australia's circuit race regulations put the
 fast lane next to the signalling wall and the working lane beside it.
 
 **How wide.** The fast lane, the entry and the exit are FAST_M wide. The working lane is what's mapped: OSM's paved
@@ -21,6 +21,7 @@ The pits work in the real direction only: a reversed layout gets nothing from he
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -37,6 +38,12 @@ from mapcreator.core.scene import Dummy, Material
 
 ITEM = "pit_lane"
 KEY = "PITLANE"
+
+OLD = re.compile(r"\b(old|former|disused|closed)\b", re.IGNORECASE)
+BIKES = re.compile(r"\b(motor ?cycles?|motor ?bikes?|bikes?)\b", re.IGNORECASE)
+GAP_M = 1.0  # two ways' ends this near each other meet
+MEETS_M = 5.0  # and a lane's end this near the circuit is on it: smoothing moves the circuit a metre or so off OSM's nodes
+PIECES_MAX = 8  # in one way through the pits
 
 FAST_M = 4.5  # the fast lane, entry and exit: FIM's Standards for Circuits 2024 give a fast lane 3.5 to 5 m
 LANE_M = 12.0  # fast and working lanes together, at least: FIA Appendix O 2025, 7.9, and FIM 2024, 8.1
@@ -64,6 +71,8 @@ ROWS_MIN_M = 2.2  # between the two rows' middles, at least
 ROWS_APART_M = 2.6  # and where there's room
 BOX_OUT_M = 0.6  # from the parked car's side to the working lane's outer edge, at least
 
+WALL_BESIDE_M = 60.0  # a mapped wall this long beside the lane, and this near it, may be the pit wall
+WALL_REACH_M = 9.0
 WALL_M = 1.0  # high (FIM 2024, 8.2: 1 m over the platform); its real height isn't known
 WALL_THICK_M = 0.25
 WALL_SINK_M = 0.3
@@ -128,37 +137,96 @@ class Lane:
     limits: tuple[float, float]  # the speed limit lines
     wall: np.ndarray | None
     estimated: list[str] = field(default_factory=list)
+    wall_way: int | None = None  # OpenStreetMap's, where the wall is one of its barriers
 
 
 def _xy(fact) -> np.ndarray | None:
     return None if fact is None else np.asarray(fact["xy"], dtype=float)
 
 
-def _ways(venue: Venue) -> list[np.ndarray]:
+def _ways(venue: Venue) -> list[dict]:
     ids = (venue.facts.get("pit_lane") or {}).get("ways")
     if ids:
-        by_id = {w["id"]: np.asarray(w["xy"], dtype=float) for w in venue.ways}
-        return [by_id[i] for i in ids if i in by_id]
-    return [np.asarray(w["xy"], dtype=float) for w in venue.role("pit_lane") if w["tags"].get("area") != "yes"]
+        return [w for w in venue.ways if w["id"] in ids]
+    return [w for w in venue.role("pit_lane") if w["tags"].get("area") != "yes" and not closed(w["tags"])]
 
 
-def _chain(ways: list[np.ndarray], ctx: Context) -> np.ndarray | None:
-    """The ways end to end, turned the way the circuit runs beside them. None where they don't meet."""
-    if not ways:
+def closed(tags: dict) -> bool:
+    """Whether a way is one nobody drives any more: tagged so, or an "Old Pit Lane"."""
+    return (any(str(tags.get(k) or "no") != "no" for k in ("disused", "abandoned"))
+            or OLD.search(str(tags.get("name") or "")) is not None)
+
+
+def through(ways: list[dict], loop_xy: np.ndarray, start_m: float | None = None) -> np.ndarray | None:
+    """The way through the pits, turned the way the circuit runs beside it: the line along `ways`, joined where they
+    share a point and never against a one-way piece, from the circuit back to the circuit. Of several (a second pit
+    lane, an exit for motorcycles alone) the one the start line is beside, then the cars', then the longest. None where
+    the ways don't make one line and none of them comes back to the circuit."""
+    pieces = _pieces(ways)
+    if not pieces:
         return None
-    line = ways[0]
-    for w in ways[1:]:
-        ends = [(np.hypot(*(a[-1] - b[0])), a, b) for a in (line, line[::-1]) for b in (w, w[::-1])]
-        gap, a, b = min(ends, key=lambda x: x[0])
-        if gap > 1.0:
-            return None
-        line = np.vstack([a, b[1:]])
-    found = Line(line)
-    route = Line(ctx.xy)
-    i = np.linspace(0, len(found.t) - 1, 15).astype(int)
-    at, _ = route.locate(*found.xy[i].T)
-    along = (route.way[np.clip(at.astype(int), 0, len(route.t) - 1)] * found.way[i]).sum(axis=1)
-    return line if along.sum() >= 0 else line[::-1]
+    route = Line(loop_xy)
+    paths = []
+
+    def go(path, nodes):
+        paths.append(path)
+        if len(path) < PIECES_MAX:
+            for a, b, xy, bikes in pieces:
+                if a == nodes[-1] and b not in nodes:
+                    go([*path, (xy, bikes)], [*nodes, b])
+
+    for a, b, xy, bikes in pieces:
+        if a != b:
+            go([(xy, bikes)], [a, b])
+    best = None
+    for path in paths:
+        xy = np.vstack([path[0][0], *(p[0][1:] for p in path[1:])])
+        line = Line(xy)
+        i = np.linspace(0, len(line.t) - 1, 15).astype(int)
+        at, _ = route.locate(*line.xy[i].T)
+        if (route.way[np.clip(at.astype(int), 0, len(route.t) - 1)] * line.way[i]).sum() < 0:
+            xy = xy[::-1]
+        (a, b), off = route.locate(*xy[[0, -1]].T)
+        ends = int((np.abs(off) <= MEETS_M).sum())
+        beside = start_m is not None and (start_m - a) % route.length <= (b - a) % route.length
+        score = (ends, beside, -sum(p[1] for p in path), round(line.length, 1), xy.tolist())
+        if best is None or score > best[0]:
+            best = (score, xy, len(path))
+    whole = {(min(a, b), max(a, b)) for a, b, *_ in pieces}
+    # Ways that neither join up nor reach the circuit at both ends are only part of a pit lane.
+    return best[1] if best is not None and (best[0][0] == 2 or best[2] == len(whole)) else None
+
+
+def _pieces(ways: list[dict]) -> list[tuple[int, int, np.ndarray, bool]]:
+    """The ways cut where another one's end meets them: (from, to, xy, for motorcycles alone), each way it may be
+    driven. A place where ends lie within GAP_M is one number."""
+    lines = [(np.asarray(w["xy"], dtype=float), w.get("tags") or {}) for w in ways if len(w["xy"]) > 1]
+    if not lines:
+        return []
+    places: list[np.ndarray] = []
+
+    def place(p):
+        for k, q in enumerate(places):
+            if np.hypot(*(p - q)) <= GAP_M:
+                return k
+        places.append(p)
+        return len(places) - 1
+
+    ends = [place(xy[i]) for xy, _ in lines for i in (0, -1)]
+    out = []
+    for k, (xy, tags) in enumerate(lines):
+        near = np.array([[np.hypot(*(p - places[e])) <= GAP_M for p in xy[1:-1]] for e in sorted(set(ends))])
+        cuts = [0, *(np.flatnonzero(near.any(axis=0)) + 1).tolist(), len(xy) - 1]
+        bikes = BIKES.search(str(tags.get("name") or "")) is not None
+        oneway = str(tags.get("oneway") or "no")
+        for i, j in zip(cuts, cuts[1:]):
+            part = xy[i:j + 1]
+            a, b = place(part[0]), place(part[-1])
+            if oneway != "-1":
+                out.append((a, b, part, bikes))
+            if oneway not in ("yes", "1", "true"):
+                out.append((b, a, part[::-1], bikes))
+    return out
 
 
 def _paved(venue: Venue, line: shapely.LineString) -> shapely.Geometry:
@@ -175,7 +243,7 @@ def _paved(venue: Venue, line: shapely.LineString) -> shapely.Geometry:
 
 def lane(venue: Venue, ctx: Context) -> Lane | None:
     """The venue's pit lane, or None where none is mapped from one end to the other."""
-    chain = _chain(_ways(venue), ctx)
+    chain = through(_ways(venue), ctx.xy, ctx.start_m)
     if chain is None:
         return None
     drive, estimated = Line(chain), []
@@ -186,6 +254,9 @@ def lane(venue: Venue, ctx: Context) -> Lane | None:
     side = -1.0 if np.median(((nearest - drive.at(middle)) * drive.normal(middle)).sum(axis=1)) > 0 else 1.0
 
     wall, outer = _xy(venue.facts.get("pit_wall")), _xy(venue.facts.get("pit_lane_outer_edge"))
+    wall_way = None
+    if wall is None:
+        wall, wall_way = _mapped_wall(venue, drive, side, route)
     if wall is not None:
         # Close by the wall, eased on to and off the ways at its ends.
         at, off = drive.locate(*Line(wall).xy.T)
@@ -229,7 +300,24 @@ def lane(venue: Venue, ctx: Context) -> Lane | None:
     else:
         limits = max(work[0] - LIMIT_OUT_M, 0.0), min(work[1] + LIMIT_OUT_M, drive.length)
         estimated.append("limits")
-    return Lane(drive, side, outline, None if apron.is_empty else apron, work, limits, wall, estimated)
+    return Lane(drive, side, outline, None if apron.is_empty else apron, work, limits, wall, estimated, wall_way)
+
+
+def _mapped_wall(venue: Venue, drive: Line, side: float, route: Line) -> tuple[np.ndarray | None, int | None]:
+    """The wall OpenStreetMap maps between the pit lane and the track, and its way: the longest there is beside at least
+    WALL_BESIDE_M of the lane, all of it on the track's side of the lane and nearer the track than the lane is."""
+    best = None, None, WALL_BESIDE_M
+    for b in venue.barriers:
+        if b["tags"].get("barrier") not in ("wall", "jersey_barrier", "retaining_wall") or len(b["xy"]) < 2:
+            continue
+        line = Line(b["xy"], 2.0)
+        t, off = drive.locate(*line.xy.T)
+        beside = (t > 1.0) & (t < drive.length - 1.0)
+        between = ((off * side < 0) & (np.abs(off) >= FAST_M / 2) & (np.abs(off) <= WALL_REACH_M)
+                   & (np.abs(route.locate(*line.xy.T)[1]) < np.abs(route.locate(*drive.at(t).T)[1])))
+        if beside.any() and between[beside].all() and beside.mean() * line.length > best[2]:
+            best = line.xy[beside], b["id"], float(beside.mean() * line.length)
+    return best[:2]
 
 
 def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
@@ -362,7 +450,8 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
                 "estimated": found.estimated}]
     records += boxes(found, free)
     if found.wall is not None:
-        records.append({"item": "wall", "xy": rounded(found.wall), "height_m": WALL_M, "estimated": ["height_m"]})
+        records.append({"item": "wall", "xy": rounded(found.wall), "height_m": WALL_M, "estimated": ["height_m"],
+                        **({"barrier": str(found.wall_way)} if found.wall_way is not None else {})})
     # The limit lines cross all of the lane's ground, up to the pit wall where there is one.
     cross = free if found.wall is None else free.difference(shapely.LineString(found.wall).buffer(0.15))
     width, inner = _work_width(drive, side, cross), _work_width(drive, -side, cross)
