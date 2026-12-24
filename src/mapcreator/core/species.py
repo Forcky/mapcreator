@@ -57,7 +57,7 @@ import numpy as np
 import shapely
 from scipy.ndimage import distance_transform_edt, maximum_filter
 
-from mapcreator.core import ferns
+from mapcreator.core import damp, ferns
 
 DRY_SMOOTH, DRY_ROUGH, SNOW_GUM = "dry_smooth", "dry_rough", "snow_gum"
 WET, RAINFOREST, CONIFER = "wet", "rainforest", "conifer"
@@ -503,6 +503,10 @@ class VegetationMap:
         """Tree ferns a hectare in the community each point stands in (`core.ferns`)."""
         return np.array([ferns.tasveg_per_ha(code) for code in self.codes(self.at(xy))], dtype=float)
 
+    def wet_forest(self, xy: np.ndarray) -> np.ndarray:
+        """Whether each point stands in wet forest or rainforest (`core.damp`)."""
+        return np.array([damp.wet_tasveg(code) for code in self.codes(self.at(xy))], dtype=bool)
+
 
 class NvisMap:
     """NVIS subgroups around one corridor (`providers.dcceew.nvis.Nvis`, loaded): each tree's family from the
@@ -535,6 +539,10 @@ class NvisMap:
     def ferns_per_ha(self, xy: np.ndarray) -> np.ndarray:
         """Tree ferns a hectare in each point's own cell (`core.ferns`): a cleared cell takes none from others."""
         return ferns.by_number(self.at(xy), ferns.NVIS_PER_HA)
+
+    def wet_forest(self, xy: np.ndarray) -> np.ndarray:
+        """Whether each point's own cell is wet forest or rainforest (`core.damp`)."""
+        return np.isin(self.at(xy), list(damp.NVIS))
 
     def families(self, xy: np.ndarray, height: np.ndarray, where: np.ndarray | None = None) -> np.ndarray:
         """By the subgroup of each tree's cell, or for an untyped cell its nearest typed neighbour's."""
@@ -646,6 +654,7 @@ class _StateMap:
 
     _SIZE = 65536  # the grids are UInt16
     _ferns: dict = {}  # each number's tree ferns a hectare (`core.ferns`)
+    _wet: frozenset = frozenset()  # the numbers that are wet forest or rainforest (`core.damp`)
 
     def __init__(self, reader, shares: dict, outside: int, counted: np.ndarray, nearest_m: float, next_map,
                  attributions: tuple):
@@ -733,6 +742,17 @@ class _StateMap:
             out[outside] = self._next.ferns_per_ha(xy[outside]) if self._next is not None else 0.0
         return out
 
+    def wet_forest(self, xy: np.ndarray) -> np.ndarray:
+        """Whether each point's own community is wet forest or rainforest, by the next map outside the state."""
+        xy = np.asarray(xy, dtype=float).reshape(-1, 2)
+        if not len(xy):
+            return np.zeros(0, dtype=bool)
+        n = self._reader.sample(self._reader.blocks, xy[:, 0], xy[:, 1])
+        out, outside = np.isin(n, list(self._wet)), n == self._outside
+        if outside.any():
+            out[outside] = self._next.wet_forest(xy[outside]) if self._next is not None else False
+        return out
+
     def keep_made_up(self, xy: np.ndarray, corridor, rng, *, mask_agreed: bool) -> np.ndarray:
         """Every made-up tree stays: the maps type trees, they don't place them."""
         return np.ones(len(xy), dtype=bool)
@@ -751,6 +771,7 @@ class SvtmMap(_StateMap):
         super().__init__(svtm, {n: svtm_families(p) for n, p in svtm.table.items()}, SVTM_OUTSIDE, counted,
                          SVTM_NEAREST_M, next_map, attributions)
         self._ferns = {n: ferns.svtm_per_ha(p) for n, p in svtm.table.items()}
+        self._wet = frozenset(n for n, p in svtm.table.items() if damp.wet_svtm(p))
 
     def _code(self, n: int) -> str:
         return f"PCT{n}"
@@ -769,6 +790,7 @@ class QldReMap(_StateMap):
         super().__init__(res, {n: qld_re_families(r) for n, r in res.table.items()}, QLD_RE_OUTSIDE, counted,
                          QLD_RE_NEAREST_M, next_map, attributions)
         self._ferns = {n: ferns.qld_re_per_ha(r) for n, r in res.table.items()}
+        self._wet = frozenset(n for n, r in res.table.items() if damp.wet_qld_re(r))
 
     def _code(self, n: int) -> str:
         r = self._table.get(n)
