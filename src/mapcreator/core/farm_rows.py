@@ -86,6 +86,8 @@ KEEP_TREES_OVER_M = 7.0  # the same in an orchard
 FENCE_CLEAR_M = 2.5
 FENCE_NEAR_M = 30.0
 MAX_GRADE = 0.6  # along a strip
+FOLLOW_M = 0.06  # a strip's middle to the ground; less than SINK_M, so no daylight shows
+CUTS = 4  # in half at most, over a hollow or a hump
 CHUNK_M = 250.0
 
 
@@ -441,6 +443,24 @@ class Built:
         return {k: draw[k]() for k in self.materials}
 
 
+def _follow(rows: Rows, ground: Callable) -> Rows:
+    """`rows` with each length over a hollow or a hump cut in half, and again, until its middle is within FOLLOW_M of the
+    ground, so none hangs or is buried. One whose middle is off the ground is cut too, and `build` drops the half."""
+    done = []
+    for _ in range(CUTS):
+        mid = (rows.a + rows.b) / 2
+        za, zb, zm = np.split(np.asarray(ground(*np.concatenate([rows.a, rows.b, mid]).T), float), 3)
+        off = ~(np.abs(zm - (za + zb) / 2) <= FOLLOW_M) & np.isfinite(za + zb)
+        done.append(rows.subset(~off))
+        rows, mid = rows.subset(off), mid[off]
+        if not len(rows):
+            break
+        u = rows.u.mean(axis=1)
+        rows = _join([Rows(rows.a, mid, np.column_stack([rows.u[:, 0], u]), rows.near),
+                      Rows(mid, rows.b, np.column_stack([u, rows.u[:, 1]]), rows.near)])
+    return _join([*done, rows])
+
+
 def build(planned: dict[str, Rows], c, sec, frame: LocalFrame, ground: Callable, *, clear: Callable | None = None,
           water: Callable | None = None) -> Built:
     """The strips on the ground as built (`ground`: its height at points, NaN on a road or where there's none), with the
@@ -453,6 +473,7 @@ def build(planned: dict[str, Rows], c, sec, frame: LocalFrame, ground: Callable,
         rows = planned.get(kind)
         if rows is None or not len(rows):
             continue
+        rows = _follow(rows, ground)
         ends = np.concatenate([rows.a, rows.b])
         z = np.asarray(ground(ends[:, 0], ends[:, 1]), float)
         ok = np.isfinite(z)

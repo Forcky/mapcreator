@@ -117,6 +117,20 @@ def test_rows_follow_the_ground_and_go_where_there_is_none():
     assert max(m.positions[:, 0].max() for m in steep.meshes if "POSTS" not in m.name) <= 306
 
 
+@pytest.mark.parametrize("kind", fr.STRIPS)
+def test_no_strip_hangs_over_a_hollow_or_is_buried_in_a_hump(kind):
+    def ground(x, y):
+        return 0.5 * np.sin(np.asarray(x) / 4.0)
+
+    for m in built(kind, ground=ground).meshes:
+        if not m.name.startswith("FARM_") or "POSTS" in m.name:
+            continue
+        p = np.asarray(m.positions, float)
+        # Between each strip's two feet, the ground is never far off the straight line.
+        xa, xb = p[::4, 0], p[1::4, 0]
+        assert np.abs((ground(xa, None) + ground(xb, None)) / 2 - ground((xa + xb) / 2, None)).max() < 0.08
+
+
 def test_nothing_stands_in_water_or_on_the_roads_side_of_a_fence():
     dam = shapely.box(250, 30, 300, 60)
     fence = np.array([[150.0, 20.0], [450.0, 20.0]])
