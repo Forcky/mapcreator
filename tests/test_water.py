@@ -267,3 +267,22 @@ def test_a_bar_the_satellite_saw_under_water_is_no_pond_inside_the_river():
         return shapely.contains_xy(river, x, y)
 
     assert water.bodies(is_water, region(), dem, known) == []
+
+
+def test_the_shoreline_s_points_are_close_enough_that_no_triangle_spans_the_bank():
+    corridor, road = corridor_and_road()
+    pts = water.banks([water.WaterBody(LAKE, 5.0, mapped=True)], corridor, road)
+    ring = pts[~shapely.contains_xy(LAKE, pts[:, 0], pts[:, 1])]
+    a = np.sort(np.arctan2(ring[:, 1] - N0 - 150, ring[:, 0] - E0 - 200))
+    assert np.max(np.diff(a)) * 81 < 2 * (water.BANK_IN_M + water.BANK_OUT_M) + 1.0
+
+
+def test_water_goes_on_to_a_road_s_bank_that_is_near():
+    bank = shapely.box(E0 + 100, N0 + 40, E0 + 300, N0 + 67)  # its foot is 3 m from the lake's edge
+    lake = [water.WaterBody(LAKE, 5.0, mapped=True)]
+
+    def reaches(footprint):
+        return min(float(-m.positions[:, 2].max()) for m in water.meshes(lake, LocalFrame(E0, N0, 0.0), footprint=footprint))
+
+    assert reaches(None) > 69.0  # the lake's edge, less EDGE_M
+    assert 65.4 < reaches(bank) < 66.6  # in under the bank, and no further
