@@ -71,6 +71,8 @@ GUIDE_STEP_M = 100.0
 GUIDE_END_M = 25.0
 # A circuit's path ends where it began: the router put the same point on the same road twice.
 CLOSES_WITHIN_M = 1.0
+# No job takes a longer route than this (`Job.max_length_km`'s own limit): it gets no notes on its roundabouts.
+MAX_LENGTH_M = 75_000.0
 
 
 class RoutingError(Exception):
@@ -189,16 +191,25 @@ def _preview(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np
     on a track or a forestry, permit or farm road (`route_stage.access_spans`); `fords`: how many fords it goes
     through, where the router knows; `soft`: the stretches on a soft track built as dirt (`route_stage.soft_kind`).
     `circuit`: the route goes round a loop, refused as the build refuses one (`_refuse_circuit`)."""
-    out: RoutePreview = {"coordinates": [[round(float(a), 6), round(float(b), 6)] for a, b in zip(lon, lat)],
-                         "length_m": round(float(length_m), 1)}
-    if rings:
+    out = _checked(lon, lat, length_m, xy, rings, names, tunnels, points_xy, access, fords, soft, circuit)
+    # Last, and only for a route the page can build: smoothing the line to measure them is by far the slowest part, and
+    # easing asks for several routes, some of them hundreds of kilometres round (159 s for one preview, Dec 2026).
+    if rings and not out.keys() & {"too_short", "turns_back"} and length_m <= MAX_LENGTH_M:
         s = cumulative(xy)
-        notes = []
-        for note in roundabouts.preview_notes(xy, list(rings)):
-            notes.append({"lon": round(float(np.interp(note["along_m"], s, lon)), 6),
-                          "lat": round(float(np.interp(note["along_m"], s, lat)), 6), **note})
+        notes = [{"lon": round(float(np.interp(note["along_m"], s, lon)), 6),
+                  "lat": round(float(np.interp(note["along_m"], s, lat)), 6), **note}
+                 for note in roundabouts.preview_notes(xy, list(rings))]
         if notes:
             out["roundabouts"] = notes
+    return out
+
+
+def _checked(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np.ndarray, rings: Sequence[dict],
+             names: Sequence[str | None] | None, tunnels: Sequence[tuple[float, float]], points_xy: np.ndarray | None,
+             access: Sequence[dict], fords: int, soft: Sequence[dict], circuit: bool) -> RoutePreview:
+    """`_preview` without the notes on roundabouts: the line, its other notes, and why no build accepts it."""
+    out: RoutePreview = {"coordinates": [[round(float(a), 6), round(float(b), 6)] for a, b in zip(lon, lat)],
+                         "length_m": round(float(length_m), 1)}
     if tunnels:
         s = cumulative(xy)
         out["tunnels"] = [{"lon": round(float(np.interp((a + b) / 2, s, lon)), 6),

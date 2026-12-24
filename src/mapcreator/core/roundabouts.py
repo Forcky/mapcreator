@@ -1762,23 +1762,34 @@ def settle(state: tuple[list[dict], list[dict]], build, check, rebuilds: int = 3
 NEAR_RING_M = 40.0  # the route's tightest bend within this of a roundabout counts as the roundabout's
 
 
-def tightest_near(xy: np.ndarray, from_m: float, to_m: float) -> float | None:
-    """The route's tightest radius between `from_m` and `to_m` (and NEAR_RING_M either side) as validation's route
-    check judges it: the line smoothed as the profile stage smooths it (`centreline.smooth`), its curvature every
-    metre smoothed as `ai_line.radius_of` smooths it. None if the line is too short to smooth."""
+def smoothed(xy: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    """The route as validation's route check reads it: the line smoothed as the profile stage smooths it
+    (`centreline.smooth`), and the radius from its curvature every metre, smoothed as `ai_line.radius_of` smooths it.
+    None if the line is too short to smooth. The whole route's line, never the stretch near a ring alone: how much the
+    smoothing gives anywhere depends on all of it."""
     from mapcreator.core import ai_line
 
     try:
         line = cl.smooth(np.asarray(xy, float))
     except ValueError:
         return None
+    return line.xy, ai_line.radius_of(line.curvature)
+
+
+def tightest_near(xy: np.ndarray, from_m: float, to_m: float,
+                  smooth: tuple[np.ndarray, np.ndarray] | None = None) -> float | None:
+    """The route's tightest radius between `from_m` and `to_m` (and NEAR_RING_M either side) as validation judges it.
+    `smooth`: `smoothed(xy)`, where it's already made. None if the line is too short to smooth."""
+    smooth = smooth if smooth is not None else smoothed(xy)
+    if smooth is None:
+        return None
+    line_xy, r = smooth
     raw = cl.cumulative(np.asarray(xy, float))
     # The smoothed line's stations drift a little from the routed line's: map the stretch across by projection.
     lo, hi = from_m - NEAR_RING_M, to_m + NEAR_RING_M
     pts = np.column_stack([np.interp([max(lo, 0.0), min(hi, raw[-1])], raw, xy[:, 0]),
                            np.interp([max(lo, 0.0), min(hi, raw[-1])], raw, xy[:, 1])])
-    k = cKDTree(line.xy).query(pts)[1]
-    r = ai_line.radius_of(line.curvature)
+    k = cKDTree(line_xy).query(pts)[1]
     a, b = int(min(k)), int(max(k))
     return float(r[a:b + 1].min()) if b > a else None
 
@@ -1820,9 +1831,10 @@ def preview_notes(xy: np.ndarray, rings: list[dict]) -> list[dict]:
     from mapcreator.core import validate
 
     out = []
+    smooth = smoothed(xy) if rings else None  # once: on a long route it takes seconds
     for ring in rings:
         radius = ring.get("radius_m")
-        tight = tightest_near(xy, ring["from_m"], ring["to_m"])
+        tight = tightest_near(xy, ring["from_m"], ring["to_m"], smooth) if smooth is not None else None
         small = radius is not None and radius <= SMALL_RING_M
         fails = tight is not None and tight < validate.MIN_RADIUS_M
         if not (small or fails):
