@@ -571,9 +571,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # The lakes' and the fords' water (`core.gates`) take CSP's water shader.
         water_materials=[n for n in ("water", gates_core.WATER_MATERIAL) if n in mat_index],
         water_type=water_type or "LAKE",
-        # No grass through a ford's water, nor through a crossing road's fading end, which lies on the terrain, nor
-        # through a race track's ripple strips, which lie on the verge, and its own tarmac and traps.
-        grass_free=[n for n in mat_index if n in (gates_core.WATER_MATERIAL, bus_stops.MATERIAL)
+        # No grass through water: near its banks a river's bed is shallower than the grass is tall. Nor through a
+        # crossing road's fading end, which lies on the terrain, nor through a race track's ripple strips, which lie on
+        # the verge, and its own tarmac and traps.
+        grass_free=[n for n in mat_index if n in ("water", gates_core.WATER_MATERIAL, bus_stops.MATERIAL)
                     or n.endswith(crossing_roads.FADE_SUFFIX) or n in race_track.ground_materials(scene.meshes)],
         tree_list=tree_list[0] if tree_list else None,
         tree_seasons=treefx.seasons(tree_list[2]) if tree_list else ((), {}),

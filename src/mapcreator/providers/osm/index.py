@@ -18,6 +18,8 @@ gates, cattle grids and fords mapped on a node (`ROAD_NODE_BARRIERS`, `ROAD_NODE
 public service roads a route may use as well as the roads'. From layout 7 the bus stops (`highway=bus_stop` nodes,
 mapped beside the road rather than on it, so with an R*Tree of their own) and the turn bans (`type=restriction`
 relations through one node: `turn_ban`) are kept too.
+Layout 8 adds the features found by where they are (`features.KINDS`): rivers, lakes and dams among them, multipolygon
+relations included.
 A query then takes milliseconds and returns the same JSON shape as Overpass, so
 `graph.build` works unchanged.
 
@@ -64,6 +66,7 @@ import shapely
 from pyproj import Transformer
 
 from mapcreator.providers.base import LONLAT_CRS
+from mapcreator.providers.osm import features
 from mapcreator.providers.osm.overpass import (DRIVABLE, PATHS, RACEWAY, RAILWAYS, SERVICE, TURN_BANS,
                                                VENUE_BARRIERS, VENUE_NATURAL, route_way)
 
@@ -81,8 +84,10 @@ from mapcreator.providers.osm.overpass import (DRIVABLE, PATHS, RACEWAY, RAILWAY
 # gates or cattle grids and dips only the fords mapped as a way.
 # Layout 7 keeps the bus stops (`bus_stops`) and the turn bans (`turn_bans`). A layout 6 index still answers everything
 # else: a build on it draws no bus stops and no turn-ban signs.
-SCHEMA_VERSION = "7"
-READABLE_SCHEMAS = ("1", "2", "3", "4", "5", "6", "7")
+# Layout 8 keeps features by where they are (`features.KINDS`), and names the kinds it was built with in its metadata: a
+# build on an index without a kind goes on without it. A new kind is a new entry there, with no new layout.
+SCHEMA_VERSION = "8"
+READABLE_SCHEMAS = ("1", "2", "3", "4", "5", "6", "7", "8")
 POWER_LINES = frozenset({"line", "minor_line"})
 RAILWAY_CLASSES = frozenset(RAILWAYS.split("|"))
 PATH_CLASSES = frozenset(PATHS.split("|"))
@@ -127,9 +132,11 @@ ROAD_NODE_KEYS = ("crossing", "traffic_sign")
 # (`core.gates`).
 ROAD_NODE_BARRIERS = frozenset({"gate", "swing_gate", "lift_gate", "cattle_grid"})
 ROAD_NODE_FORD = "ford"
+# And with layout 8, the level crossings (`railway` with one of these), for what controls each.
+ROAD_NODE_RAILWAY = frozenset({"level_crossing", "tram_level_crossing"})
 # What a kept node keeps of its tags: these keys, and any key starting with one of the prefixes.
 ROAD_NODE_TAGS = ("highway", "crossing", "crossing_ref", "traffic_signals", "traffic_sign", "button_operated",
-                  "direction", "stop", "give_way", "barrier", "ford", "access", "width", "maxwidth")
+                  "railway", "supervised", "direction", "stop", "give_way", "barrier", "ford", "access", "width", "maxwidth")
 ROAD_NODE_PREFIXES = ("crossing:", "traffic_signals:", "traffic_sign:")
 # The bus stops the index keeps (layout 7), and what it keeps of their tags: which stop it is and what stands at it.
 BUS_STOP = "bus_stop"
@@ -213,7 +220,16 @@ class _Way:
 def is_road_node(tags) -> bool:
     """Whether a node with these tags is one the index keeps, if it's on a drivable road (or, from layout 6, a track
     a route may use)."""
+    return _is_signed_node(tags) or tags.get("railway") in ROAD_NODE_RAILWAY
+
+
+def _is_signed_node(tags) -> bool:
     return tags.get("highway") in ROAD_NODE_HIGHWAY or any(k in tags for k in ROAD_NODE_KEYS) or is_track_node(tags)
+
+
+def is_level_crossing_only(tags) -> bool:
+    """Whether the index keeps a node with these tags for its level crossing and nothing else."""
+    return tags.get("railway") in ROAD_NODE_RAILWAY and not _is_signed_node(tags)
 
 
 def is_track_node(tags) -> bool:
@@ -305,7 +321,8 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
     (pyosmium when installed, else XML). `locations` picks pyosmium's node location store.
     `progress`, if given, is called with running counts every few hundred thousand ways.
     Returns the counts: roads, buildings, power lines, railways, paths and service ways stored, other tagged ways
-    skipped, the tagged nodes kept on the roads (`road_nodes`), the bus stops and the turn bans.
+    skipped, the tagged nodes kept on the roads (`road_nodes`), the bus stops, the turn bans
+    and the features of each of `features.KINDS`.
     """
     src, dst = Path(source), Path(out)
     if not src.is_file():
@@ -374,6 +391,9 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
                             ((i, lon, lon, lat, lat) for i, (lon, lat, _) in sorted(stops.items())))
             con.executemany("INSERT INTO turn_bans (id, via, from_way, to_way, tags_json) VALUES (?, ?, ?, ?, ?)",
                             ((i, *ban[:3], _compact(_only(ban[3], TURN_BAN_TAGS))) for i, ban in sorted(bans.items())))
+            del ways  # and with it the first pass's node locations: the next pass needs as much memory again
+            found = (_xml_features(src) if header["reader"] == "xml" else features.from_osmium(src, locations))
+            counts |= features.store(con, found)
             meta = {
                 "schema": SCHEMA_VERSION,
                 "source": src.name,  # the file name only: build machines' paths stay out of the index
@@ -390,6 +410,7 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
                 "road_node_keys": "|".join(ROAD_NODE_KEYS),
                 "road_node_barriers": "|".join(sorted(ROAD_NODE_BARRIERS)),
                 "road_node_ford": ROAD_NODE_FORD,
+                "road_node_railway": "|".join(sorted(ROAD_NODE_RAILWAY)),
                 "turn_ban_kinds": TURN_BANS,
                 **{k: str(v) for k, v in counts.items()},
             }
@@ -400,6 +421,11 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
         tmp.unlink(missing_ok=True)
         raise
     return counts
+
+
+def _xml_features(src: Path) -> Iterator:
+    with _open_xml(src) as f:
+        yield from features.from_xml(f)
 
 
 def _keep_beside_raceways(con: sqlite3.Connection) -> int:
@@ -535,7 +561,8 @@ def _read_osmium(src: Path, locations: str) -> tuple[Iterator[_Way | None], dict
     # The bus stops come from the same pass.
     tagged, stops = {}, {}
     for n in (osmium.FileProcessor(str(src), osmium.osm.NODE)
-              .with_filter(osmium.filter.KeyFilter("highway", "barrier", ROAD_NODE_FORD, *ROAD_NODE_KEYS))):
+              .with_filter(osmium.filter.KeyFilter("highway", "barrier", "railway", ROAD_NODE_FORD,
+                                                     *ROAD_NODE_KEYS))):
         road_node, stop = is_road_node(n.tags), n.tags.get("highway") == BUS_STOP
         if (road_node or stop) and n.location.valid():
             node = (n.location.lon, n.location.lat, {t.k: t.v for t in n.tags})
@@ -1115,7 +1142,8 @@ def main(argv: list[str] | None = None) -> int:
               f"{counts['service_ways']:,} service roads and tracks, "
               f"{counts['buildings']:,} buildings and {counts['power_lines']:,} power lines, "
               f"and {counts['road_nodes']:,} tagged nodes on the roads, {counts['bus_stops']:,} bus stops and "
-              f"{counts['turn_bans']:,} turn bans "
+              f"{counts['turn_bans']:,} turn bans"
+              + "".join(f", {counts[kind]:,} {kind}" for kind in features.KINDS) + " features "
               f"({counts['skipped']:,} other ways skipped) from {args.extract.name} "
               f"in {time.perf_counter() - t0:.1f} s: {args.out.name}, {size_mb:,.1f} MB")
         return 0
@@ -1192,6 +1220,11 @@ def main(argv: list[str] | None = None) -> int:
         n_stops = sum(e["type"] == "node" for e in details["elements"])
         print(f"bus stops and turn bans: {n_stops:,} bus stops, {len(details['elements']) - n_stops:,} turn bans "
               f"({t_details:.3f} s)")
+    for kind in features.KINDS:
+        try:
+            print(f"{kind} features: {len(features.query(args.index, kind, projected, epsg)):,}")
+        except IndexUnavailable:
+            print(f"{kind} features: not in this index (built before they were kept); rebuild it")
     print(f"buildings: {len(footprints):,} in EPSG:{epsg} ({t_buildings:.3f} s)")
     return 0
 
