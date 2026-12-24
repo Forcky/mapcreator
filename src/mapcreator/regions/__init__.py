@@ -36,7 +36,8 @@ import shapely
 from pyproj import Transformer
 
 from mapcreator.config import Settings
-from mapcreator.providers.base import LONLAT_CRS, OSM, OSM_BUILDINGS, OSM_POWER, OSM_WATER, Attribution
+from mapcreator.providers.base import (LONLAT_CRS, OSM, OSM_BUILDINGS, OSM_CROPS, OSM_POWER, OSM_WATER,
+                                          Attribution)
 
 log = logging.getLogger(__name__)
 
@@ -100,6 +101,9 @@ class Region:
     # sampler as `elevation` (the mainland's alpine rule); the callable may return None (no mirror configured), and
     # None here leaves the terrain one material with CSP's default grass.
     grass: Callable[..., object] | None = None
+    # The vineyards, orchards and crops beside the road (`core.farm_rows.FarmMap`), by centreline, reach and settings;
+    # the callable may return None (no mirror configured).
+    farms: Callable[..., object] | None = None
     # Rivers, lakes and dams as surveyed (`core.water.Mapped`), by centreline, reach and settings, or None: narrow rivers are
     # in no satellite map. Without them water comes from ESA WorldCover alone.
     waterways: Callable[..., list] | None = None
@@ -378,13 +382,34 @@ def _tas_vegetation(centre_xy, reach_m: float, settings: Settings):
 
 def _tas_grass(centre_xy, reach_m: float, settings: Settings, elevation=None):
     from mapcreator.core import reach
-    from mapcreator.core.grass import WATER_CODES, GroundMap, tasveg_areas
+    from mapcreator.core.farm_rows import CEREAL, GREEN, STUBBLE
+    from mapcreator.core.grass import CROP, CROP_GREEN, WATER_CODES, GroundMap, tasveg_areas, with_crops
     from mapcreator.providers.tas_list.tasveg import ATTRIBUTION, communities
 
     found = list(communities(centre_xy, reach_m, settings, query_m=max(reach_m, reach.GROUND_M)))
-    out = GroundMap(tasveg_areas(found), attributions=(ATTRIBUTION,))
+    areas = tasveg_areas(found)
+    credits = (ATTRIBUTION,)
+    try:
+        farms = _tas_farms(centre_xy, reach_m, settings)
+    except Exception as e:  # noqa: BLE001 - crops refine the pasture; TASVEG still gives the ground
+        log.warning("land use unavailable (%s: %s); crops drawn as pasture", type(e).__name__, e)
+    else:
+        ground = {CEREAL: CROP, STUBBLE: CROP, GREEN: CROP_GREEN}
+        cropped = with_crops(areas, [(f.polygon, ground[f.kind]) for f in farms.farms if f.kind in ground])
+        if len(cropped) > len(areas):
+            areas, credits = cropped, (*credits, *farms.attributions)
+    out = GroundMap(areas, attributions=credits)
     out.water_areas = [c.polygon for c in found if c.code in WATER_CODES]
     return out
+
+
+def _tas_farms(centre_xy, reach_m: float, settings: Settings):
+    """The paddocks of theLIST's land use map, always asked for out to the ground's reach: one query a build."""
+    from mapcreator.core import reach
+    from mapcreator.core.farm_rows import FarmMap
+    from mapcreator.providers.tas_list import land_use
+
+    return FarmMap(land_use.farms(centre_xy, max(reach_m, reach.GROUND_M), settings), (land_use.ATTRIBUTION,))
 
 
 def _tas_vegetation_attribution() -> Attribution:
@@ -449,6 +474,7 @@ TASMANIA = Region(
     vegetation=_tas_vegetation,
     vegetation_attribution=_tas_vegetation_attribution(),
     grass=_tas_grass,
+    farms=_tas_farms,
     state="Tasmania",
 )
 
@@ -688,6 +714,41 @@ def _mainland_grass(epsg: int) -> Callable:
     return ground
 
 
+def _mainland_farms(epsg: int) -> Callable:
+    """The mainland's vineyards and orchards: OSM's, traced paddock by paddock, from the local index
+    (`providers.osm.crops`), and ABARES' 50 m land use (`clum_source`) where OSM has none; None without either. Its
+    crops are already in the ground classes (`_mainland_grass`)."""
+
+    def farms(centre_xy, reach_m: float, settings: Settings):
+        from mapcreator.core.farm_rows import CROPS, FarmMap
+        from mapcreator.providers.abares import clum
+        from mapcreator.providers.osm import crops
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        traced, credits = [], ()
+        if settings.osm_index:
+            near = shapely.LineString(centre_xy).buffer(reach_m)
+            try:
+                traced = crops.farms(settings.osm_index, near.bounds, epsg)
+            except INDEX_ERRORS as e:
+                log.warning("vineyards and orchards not read from OSM: %s", e)
+        if traced:
+            credits = (OSM_CROPS,)
+        coarse = []
+        if settings.clum_source:
+            try:
+                source = clum.Clum(settings.clum_source, epsg)
+                source.load_corridor(centre_xy, reach_m)
+                coarse = crops.beside([f for f in source.farms() if f.kind not in CROPS], traced)
+            except Exception as e:  # noqa: BLE001 - OSM's stand without it
+                log.warning("vineyards and orchards not read from land use: %s: %s", type(e).__name__, e)
+        if coarse:
+            credits += (clum.ATTRIBUTION,)
+        return FarmMap(traced + coarse, credits) if credits else None
+
+    return farms
+
+
 def _may_be_in(centre_xy, epsg: int, area: str, margin: float = 0.0) -> bool:
     """Whether the centreline may be in a state (`regions.states`, a coarse outline by name), or within `margin` degrees
     of its outline."""
@@ -891,7 +952,8 @@ def australia(zone: int) -> Region:
                   waterways_credits=_mainland_waterways_credits(),
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
                   understorey=_vic_understorey(epsg),
-                  grass=_mainland_grass(epsg), height_datum="AHD (approximately; SRTM-derived)",
+                  grass=_mainland_grass(epsg), farms=_mainland_farms(epsg),
+                  height_datum="AHD (approximately; SRTM-derived)",
                   # Brisbane City Council's parking lines (`providers.councils.parking_lines`) and the City of
                   # Sydney's accessible parking (`providers.councils.sydney_bays`), in MGA zone 56, and the City of
                   # Melbourne's parking bays (`providers.councils.melbourne_bays`), in zone 55.

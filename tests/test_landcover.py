@@ -541,3 +541,31 @@ def test_the_track_stage_takes_its_look_from_the_mesh_stage(tmp_path):
                           ({"look": "tasmania_heath"}, grass.TASMANIA_HEATH)):
         (tmp_path / mesh_stage.STAGE / "grass.json").write_text(json.dumps(written), encoding="utf-8")
         assert track_stage._grass_look(work) is look
+
+
+def test_clums_vineyards_and_orchards_come_as_paddocks_and_its_crops_do_not(tmp_path):
+    from mapcreator import regions
+    from mapcreator.core import farm_rows
+
+    centre = (520000.0, 5265000.0)
+    cx, cy = Transformer.from_crs(28355, clum.EPSG, always_xy=True).transform(*centre)
+    codes = np.full((80, 80), 331, np.uint16)
+    codes[30:36, 42:50] = 449  # 300 x 400 m of grapes, orchards beside, and one lone cell of olives
+    codes[36:40, 42:50] = 341
+    codes[50, 50] = 342
+    path = tmp_path / "clum.tif"
+    with rasterio.open(path, "w", driver="GTiff", width=80, height=80, count=1, dtype="uint16",
+                       crs=f"EPSG:{clum.EPSG}", nodata=clum.NO_DATA,
+                       transform=from_origin(cx - 2000, cy + 2000, 50, 50)) as dst:
+        dst.write(codes, 1)
+    line = np.array([[centre[0] - 500, centre[1]], [centre[0] + 500, centre[1]]])
+    got = regions._mainland_farms(28355)(line, 310.0, SimpleNamespace(clum_source=str(path), osm_index=""))
+    assert got.attributions == (clum.ATTRIBUTION,)
+    area = {}
+    for f in got.farms:
+        area[f.kind] = area.get(f.kind, 0) + f.polygon.area
+    assert set(area) <= {farm_rows.VINES, farm_rows.ORCHARD, farm_rows.OLIVES}
+    assert 90_000 < area[farm_rows.VINES] < 125_000  # less what's beyond the cells loaded
+    x0, y0, x1, y1 = next(f.polygon for f in got.farms if f.kind == farm_rows.VINES).bounds
+    assert 20 < x0 - centre[0] < 160 and 170 < y0 - centre[1] < 230  # back in the region's own grid
+    assert regions._mainland_farms(28355)(line, 310.0, SimpleNamespace(clum_source="", osm_index="")) is None

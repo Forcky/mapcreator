@@ -38,6 +38,7 @@ import shapely
 from mapcreator.config import Settings
 from mapcreator.core import damp as damp_core
 from mapcreator.core import mesh as base_mesh
+from mapcreator.core import farm_rows
 from mapcreator.core import ferns as ferns_core
 from mapcreator.core import junctions, power, reach, scenery, species, sprites, stub_closures, stubs, treefx
 from mapcreator.core import shrubs as shrubs_core
@@ -301,6 +302,18 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         keep_trees = ~at_stop if keep_trees is None else keep_trees & ~at_stop
         stops_cleared = before - int(keep_trees.sum())
 
+    # In a vineyard or an orchard the trees the canopy map shows are mostly its own rows, which are planted below
+    # (`core.farm_rows`): out they go, after every other tree has had its draws.
+    farmed = _farms(region, settings, xy)
+    own_rows = 0
+    if farmed is not None and len(trees):
+        in_rows = farm_rows.own_crowns(farmed.farms, trees.xy, trees.height, canopy is not None)
+        if street is not None:
+            in_rows &= ~street
+        before = len(trees) if keep_trees is None else int(keep_trees.sum())
+        keep_trees = ~in_rows if keep_trees is None else keep_trees & ~in_rows
+        own_rows = before - int(keep_trees.sum())
+
     building_summary: dict = {}
     meshes = scenery.building_meshes(records, dem.sample, frame, rng, keep=keep_buildings, summary=building_summary,
                                      centre_xy=xy)
@@ -411,6 +424,18 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     shrub_summary = _shrubs(region, settings, vmap, job, c, sec, trees.xy, on_ground, dem, frame, out, kerbed, sight,
                             blocked, fords=fords, water=water)
     colliders = colliders + fern_colliders
+    # Vineyards, orchards and crops in rows (`core.farm_rows`), last and in the same way. The orchards' trees go in the
+    # list here; the rest is only planned, and the track stage builds it on the finished ground.
+    farm_blocked = [g for g in (
+        centre.buffer(half + farm_rows.ROAD_CLEAR_M), side_roads_zone(farm_rows.ROAD_CLEAR_M),
+        junctions.zone(drive, c["s"], xy, FARM_DRIVE_CLEAR_M) if drive else None, ramps_zone, built,
+        race_area.buffer(farm_rows.ROAD_CLEAR_M) if race_area is not None else None, stops_zone) if g is not None]
+    farm_summary, orchard_colliders = _farm_rows(farmed, job, c, sec, trees.xy, on_ground, frame, out, attributions,
+                                                 sight, farm_blocked, fords=fords)
+    if farm_summary and own_rows:
+        farm_summary["crowns_replaced"] = own_rows
+    meshes += orchard_colliders
+    colliders = colliders + orchard_colliders
     damp_summary = _damp_road(region, settings, vmap, job, work, c, trees, ground, dem.sample, tunnel_plan, out,
                               attributions)
     textures = {"walls": out / "walls.png"}
@@ -436,6 +461,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         "vegetation": vegetation,
         **({"tree_ferns": fern_summary} if fern_summary else {}),
         **({"shrubs": shrub_summary} if shrub_summary else {}),
+        **({"farm_rows": farm_summary} if farm_summary else {}),
         **({"damp_road": damp_summary} if damp_summary else {}),
         **({"street_trees": street_summary} if street_summary is not None else {}),
         **({"kerb_ramps_cleared_of_trees": kerb_ramps_cleared} if kerb_ramps_cleared else {}),
@@ -789,11 +815,14 @@ def _add_to_list(out, model: treefx.TreeModel, own_textures: dict[str, bytes], p
     """One more model, with textures of its own if it has any, and its plants at the end of the Tree FX list already
     written: the trees before them stay as they are."""
     fx = out / "treefx"
-    (fx / f"{model.name}.bin").write_bytes(treefx.model_bin(model, treefx.texture_files() | own_textures))
     p = dict(np.load(fx / "placement.npz"))
-    add = {"pos": pos, "model": np.full(len(size), len(p["names"])), "size": size, "angle": angle, "width": width,
-           "names": np.array([model.name]), "street": np.zeros(len(size), bool)}
-    np.savez(fx / "placement.npz", **{k: np.concatenate([p[k], add[k]]) for k in add})
+    names = p.pop("names").tolist()
+    if model.name not in names:
+        (fx / f"{model.name}.bin").write_bytes(treefx.model_bin(model, treefx.texture_files() | own_textures))
+        names.append(model.name)
+    add = {"pos": pos, "model": np.full(len(size), names.index(model.name)), "size": size, "angle": angle,
+           "width": width, "street": np.zeros(len(size), bool)}
+    np.savez(fx / "placement.npz", names=np.array(names), **{k: np.concatenate([p[k], add[k]]) for k in add})
 
 
 DAMP = "damp.json"  # written where the road has any (`core.damp`): the track stage draws it
@@ -893,6 +922,69 @@ def _shrubs(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.nda
     note.write_text(json.dumps({"note": list(shrubs_core.NOTE), **summary}, indent=1), encoding="utf-8")
     log.info("bushes: %s", json.dumps(summary))
     return summary
+
+
+FARM_SEED = 0xFA23  # the farm rows' own generator: `_seed(job)` xor this
+FARM_ROWS = "farm_rows.json"  # written where the track has any: its note goes in ATTRIBUTION.txt
+FARM_STRIPS = "farm_rows.npz"  # the vine, berry and crop rows as planned, for the track stage
+FARM_DRIVE_CLEAR_M = 3.0
+ORCHARD_MESH = f"{scenery.TRUNK_MESH}_O"
+
+
+def _farms(region, settings: Settings, xy: np.ndarray):
+    """The vineyards, orchards and crops beside the road (`farm_rows.FarmMap`), or None."""
+    if getattr(region, "farms", None) is None:
+        return None
+    try:
+        found = region.farms(xy, farm_rows.REACH_M + 10, settings)
+    except Exception as e:  # noqa: BLE001 - scenery, not the road
+        log.warning("no vineyards, orchards or crops: land use unavailable (%s: %s)", type(e).__name__, e)
+        return None
+    return found if found is not None and found.farms else None
+
+
+def _farm_rows(farmed, job: Job, c, sec, trees_xy: np.ndarray, ground, frame, out, attributions: list, sight,
+               blocked: list, fords=()) -> tuple[dict, list]:
+    """The orchards' trees added to the Tree FX list already written, and the vine, berry and crop rows planned for the
+    track stage (`FARM_STRIPS`): a summary, {} where there are none, and the trunks' colliders."""
+    for name in (FARM_ROWS, FARM_STRIPS):
+        (out / name).unlink(missing_ok=True)
+    if farmed is None:
+        return {}, []
+    xy, off = c["xy"], shapely.unary_union(blocked)
+    planned = farm_rows.strips(farmed.farms, xy, off, trees_xy)
+    rng = np.random.default_rng(_seed(job) ^ FARM_SEED)
+    placed = farm_rows.trees(farmed.farms, xy, c["s"], off, trees_xy, rng)
+    z = np.asarray(ground(placed.xy[:, 0], placed.xy[:, 1]), float) if len(placed) else np.zeros(0)
+    ok = np.isfinite(z)
+    if len(placed):
+        ok &= ~gates_core.in_water(fords, c, sec, placed.xy, z)
+        if sight is not None:
+            ok &= ~stub_closures.sight_blocked(sight, placed.xy, placed.height)
+    placed, z = placed.subset(ok), z[ok]
+    if not len(placed) and not any(len(r) for r in planned.values()):
+        return {}, []
+    farm_rows.save(out / FARM_STRIPS, planned)
+    colliders, counts = [], {}
+    edge, station = scenery.edge_distance(placed.xy, xy, c["heading"], sec["half_left"], sec["half_right"])
+    pos, angle = frame.to_ac(placed.xy[:, 0], placed.xy[:, 1], z), rng.uniform(0, 360, len(placed))
+    radius = np.zeros(len(placed))
+    for name in sorted({farm_rows.SPECS[k].model for k in placed.kind}):
+        mine = np.array([farm_rows.SPECS[k].model == name for k in placed.kind])
+        model = treefx.model(name)
+        size = placed.height[mine] / model.box[0]
+        _add_to_list(out, model, {}, pos[mine], size, angle[mine], placed.width[mine])
+        radius[mine] = treefx.trunk_radius(model) * size * placed.width[mine]
+        counts[name] = int(mine.sum())
+    if len(placed):
+        colliders = scenery.trunk_colliders(placed.xy, z, radius, edge, c["s"][station], frame, mesh=ORCHARD_MESH)
+    attributions.extend(a for a in farmed.attributions if a not in attributions)
+    summary = {"trees": len(placed), "tree_models": counts,
+               "rows_km": {k: round(float(np.hypot(*(r.b - r.a).T).sum()) / 1000, 1) for k, r in planned.items()},
+               "colliders": sum(len(m.positions) for m in colliders) // (2 * scenery.TRUNK_SIDES)}
+    (out / FARM_ROWS).write_text(json.dumps({"note": list(farm_rows.NOTE), **summary}, indent=1), encoding="utf-8")
+    log.info("farm rows: %s", json.dumps(summary))
+    return summary, colliders
 
 
 FERNS = "ferns.json"  # written where the track has any: its note goes in ATTRIBUTION.txt
