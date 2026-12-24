@@ -220,7 +220,7 @@ The seal turns up 0.18 m over 0.4 m beside the road's edge. The grass behind it 
 - **Where.** OpenStreetMap's service roads and paved areas within 300 m, and what the venue's facts add. A track with none mapped gets none.
 - **The facts:** `paved_areas`, each an `outline` and a `surface`, for ground OpenStreetMap has only a line through. `access_roads`, each either a `way` (an OpenStreetMap road whose `width_m` or `surface` it puts right) or a `line` of its own.
 - **Width and surface** are OpenStreetMap's. With no width, a road is 3 m a lane, or 4.5 m. With no surface, it takes that of a mapped road or yard it touches, else gravel. Both are estimates, and its record says so. Grass isn't built.
-- **Height.** The ground's own, coming to the pit lane's or another layout's road over 6 m. Those keep their own shapes, because their patches are cut later.
+- **Height.** The ground's own, averaged over about 4 m each way, as a made surface has no sharp dips: one 0.25 m deep in the elevation data beside Symmons Plains gave 2.5 g at 43 km/h in game. It comes to the pit lane's or another layout's road over 6 m. Those keep their own shapes, because their patches are cut later.
 - **Surfaces:** `PADDOCK` (sealed) has the road's grip, and `ACCESS` (loose) has gravel's. Neither is valid track.
 - **Baskerville:** the yard, the workshop's yard, the concrete pad, the gravel by the sheds and the dirt track along the bank are traced from theLIST's AerialPhoto2024 (CC BY 3.0 AU). **Symmons Plains** has OpenStreetMap's only.
 

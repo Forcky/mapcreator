@@ -89,6 +89,16 @@ def test_the_yard_comes_to_a_neighbour_s_height(monkeypatch):
     assert p.height(n * 0 + 50, n) == pytest.approx([10.5, 10.25, 10.0, 10.0])
 
 
+def test_a_sharp_dip_is_graded_out_and_a_slope_kept():
+    ctx = context(slope=0.08)
+    ctx.ground = lambda e, n: 10.0 + 0.08 * np.asarray(n) - 0.27 * np.clip(1 - np.abs(np.asarray(e) - 50) / 6, 0, 1)
+    p, = paddock.patches(venue(ways=[way(1, [[0, 50], [100, 50]], surface="asphalt")]), ctx)
+    e = np.arange(20.0, 81.0)
+    h = p.height(e, np.full(len(e), 50.0))
+    assert h[0] == pytest.approx(14.0, abs=0.01) and h.min() > 14.0 - 0.16
+    assert np.abs(np.diff(h, 2)).max() < 0.02  # 0.3 g at 12 m/s; ungraded it is 0.09
+
+
 def test_the_paddock_is_off_the_track_with_the_road_s_grip_and_a_road_on_it_isn_t_raced():
     for key in (paddock.SEALED_KEY, paddock.LOOSE_KEY):
         assert key in package.RACE_SURFACES and key not in package.SEALED_KEYS

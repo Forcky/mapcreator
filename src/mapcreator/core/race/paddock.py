@@ -9,9 +9,11 @@ lane's. Nothing is made up: a track with none mapped has none. The venue's facts
 **What of.** The facts' surface, else OSM's. A road with neither takes that of a mapped one it touches, else gravel; its
 width is OSM's `width`, else 3 m a lane, else WIDTH_M. Those are estimates, and the record says so.
 
-**How.** Each is a patch cut into the ground at the ground's own height, planned before every other item's, so the pit
-lane, another layout's road and the traps keep their shapes and take their ground from it. Beside one of those roads it
-comes to that road's height over EASE_M. Buildings stand on the ground left inside it.
+**How.** Each is a patch cut into the ground at the ground's own height, evened out over GRADE_M as a made surface is:
+the ground's own bumps threw a car at 43 km/h in game. All of them share that one surface, so none steps where two
+meet. They're planned before every other item's, so the pit lane, another layout's road and the traps keep their shapes
+and take their ground from them. Beside one of those roads they come to that road's height over EASE_M. Buildings stand
+on the ground left inside them.
 
 **Surfaces.** PADDOCK is the road's grip and ACCESS is gravel's (`core.package`). Neither is valid track, so cutting
 through the paddock counts as leaving it. They aren't among `Context.tarmac`, which is what's raced on.
@@ -43,6 +45,7 @@ LANE_M = 3.0  # a lane of a road mapped with `lanes` (estimate)
 WIDTH_M = 4.5  # a road with neither width nor lanes (estimate)
 TOUCH_M = 1.0  # a road this near a mapped one meets it
 EASE_M = 6.0
+GRADE_M = 4.0  # the standard deviation the ground is averaged over: a wave 12 m long keeps about a tenth of its height
 MIN_M2 = 4.0  # scraps smaller than this are left as ground
 CURVE_M = 3.0  # a mapped road's corners are rounded over this much
 FLAT_REPEAT_M = 4.0
@@ -140,11 +143,35 @@ def _others(venue: race.Venue, ctx: race.Context) -> list[race.Patch]:
     return out
 
 
+def _graded(ground):
+    """The ground averaged about each point (a Gaussian, GRADE_M). An even slope keeps its height."""
+    a = np.arange(-2.0, 2.01, 0.5) * GRADE_M
+    x, y = (g.ravel() for g in np.meshgrid(a, a))
+    near = np.hypot(x, y) <= 2.0 * GRADE_M
+    x, y = x[near], y[near]
+    weight = np.exp(-(x ** 2 + y ** 2) / (2 * GRADE_M ** 2))
+
+    def height(e, n):
+        h = np.asarray(ground(e, n), dtype=float)
+        total, shares = np.zeros(h.shape), np.zeros(h.shape)
+        for dx, dy, w in zip(x, y, weight):
+            g = np.asarray(ground(e + dx, n + dy), dtype=float)
+            known = np.isfinite(g)
+            total += np.where(known, g, 0.0) * w
+            shares += known * w
+        # Beside the ground's edge the average leans to one side, so there it's the ground's own.
+        return np.where(shares > 0.99 * weight.sum(), total / np.maximum(shares, 1e-9), h)
+
+    return height
+
+
 def _height(ctx: race.Context, others: list[race.Patch]):
-    """The ground's height, coming to that of each road in `others` over the last EASE_M before it."""
+    """The graded ground's height, coming to that of each road in `others` over the last EASE_M before it."""
+    ground = _graded(ctx.ground)
+
     def height(e, n):
         e, n = np.broadcast_arrays(np.asarray(e, dtype=float), np.asarray(n, dtype=float))
-        h = np.array(ctx.ground(e, n), dtype=float)
+        h = np.array(ground(e, n), dtype=float)
         points = shapely.points(e, n)
         for p in others:
             away = shapely.distance(p.outline, points)
@@ -152,7 +179,7 @@ def _height(ctx: race.Context, others: list[race.Patch]):
             if not near.any():
                 continue
             edge = shapely.get_coordinates(shapely.shortest_line(points[near], p.outline))[1::2]
-            step = np.asarray(p.height(*edge.T), float) - np.asarray(ctx.ground(*edge.T), float)
+            step = np.asarray(p.height(*edge.T), float) - ground(*edge.T)
             x = away[near] / EASE_M
             h[near] += np.where(np.isfinite(step), step, 0.0) * (1 - x * x * (3 - 2 * x))
         return h
