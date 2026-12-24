@@ -112,16 +112,17 @@ STATE_ROAD_CLASSES = ("motorway", "trunk", "primary", "secondary", "motorway_lin
 log = logging.getLogger(__name__)
 
 
-def _water(c, rb, dem, settings: Settings, region, extra=None) -> tuple[list[water_core.WaterBody], np.ndarray]:
+def _water(c, rb, dem, settings: Settings, region, extra=None, ground=None) -> tuple[list[water_core.WaterBody], np.ndarray]:
     """Lakes, rivers and sea in the terrain corridor, and the terrain's points along their banks: the region's mapped
     water (`Region.waterways`) where it has some, and ESA WorldCover's permanent water class. Water is scenery: a source
-    that can't be read is left out. `extra`: the stubs' ground."""
+    that can't be read is left out. `extra`: the stubs' ground. `ground`: the heights the mapped water goes by, where
+    they aren't the DEM's own."""
     corridor, footprint = mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra)
     water: list[water_core.WaterBody] = []
     if getattr(region, "waterways", None) is not None:
         try:
             shapes = region.waterways(c["xy"], TERRAIN_CORRIDOR_M, settings)
-            water = water_core.mapped(shapes, corridor, footprint, dem.sample, coarse=not cut_batters(dem))
+            water = water_core.mapped(shapes, corridor, footprint, ground or dem.sample, coarse=not cut_batters(dem))
         except Exception as e:  # noqa: BLE001 - scenery, not the road
             log.warning("no mapped rivers: %s: %s", type(e).__name__, e)
     try:
@@ -415,7 +416,12 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         extra = crossing_roads.footprint(extra, cross_built, len(c["s"]))
         if crossed is not None:
             crossed["built"] = cross_built
-    water, bank_points = _water(c, rb, dem, settings, region, extra)
+    # On coarse ground an open deck's gap is carved: a river under it runs at the carved ground's level, not over it, and
+    # the deck's own points hold the ground there.
+    carved = bool(decks) and not cut_batters(dem)
+    water, bank_points = _water(c, rb, dem, settings, region, extra, decks.ground(dem.sample) if carved else None)
+    if carved:
+        bank_points = decks.clear_of(bank_points)
     water_clear = mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra)[1] if water else None  # the roads' own ground
     if gmap is not None and any(w.mapped for w in water):
         gmap.water = shapely.union_all([w.polygon for w in water])
@@ -1416,8 +1422,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                  if b.get("masonry", {}).get("by") == "published"]
     if published:  # the old bridges' arch spans
         credits.append(masonry_bridges.attribution(published))
-    if any(w.mapped for w in water) and region.waterways_attribution is not None:
-        credits.append(region.waterways_attribution)
+    for source in sorted({s for w in water for s in w.sources}):  # "" is the region's own map
+        credit = region.waterways_credits.get(source) if source else region.waterways_attribution
+        if credit is not None:
+            credits.append(credit)
     credits += fence_credits
     credits += speed_credits  # the speed zones, where the signs used one
     work.write_json(STAGE, "attributions.json", [asdict(a) for a in credits])

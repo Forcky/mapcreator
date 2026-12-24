@@ -227,6 +227,16 @@ def test_on_coarse_ground_the_ground_under_the_open_span_is_carved_and_rises_at_
     assert not len(holes), holes[:5]
 
 
+def test_a_shoreline_s_points_keep_clear_of_an_open_deck():
+    decks = built(dem=level, fine=False)[3]
+    edge = HALF + bridges.KERB_M + bridges.PARAPET_W + bridges.GUARD_M
+    under, beside, clear = [200.0, 0.0], [200.0, edge + 1.0], [200.0, edge + bridges.BANK_OFF_M + 1.0]
+    assert decks.clear_of(np.array([under, beside, clear])).tolist() == [clear]
+    assert decks.clear_of(np.empty((0, 2))).shape == (0, 2)
+    c, sec = road(level)  # no open deck: every point stays
+    assert len(bridges.Decks(bridges.plan(c), c, sec).clear_of(np.array([under, beside, clear]))) == 3
+
+
 def test_carving_only_ever_lowers_the_ground_and_never_on_fine_ground():
     dem = gully()
     c, sec, plan, decks, rb, meshes, deck_meshes, stats = built(dem=dem, fine=False)
