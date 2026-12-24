@@ -208,6 +208,18 @@ def test_a_coarse_dem_shows_no_channel_so_a_line_is_drawn_but_not_down_a_steep_h
     assert drawn(0.02) == pytest.approx(6 * 1180, rel=0.05) and drawn(0.1) == 0
 
 
+def test_a_creek_keeps_its_own_level_above_the_river_it_joins():
+    def dem(x, y):  # level at the river, and rising 1 in 40 to the north of it
+        return 20.0 + np.clip(np.asarray(y, float) - N0 - 100, 0, None) / 40
+
+    river = shapely.LineString([(E0 - 390, N0 + 100), (E0 + 790, N0 + 100)])
+    creek = shapely.LineString([(E0 + 200, N0 + 100), (E0 + 200, N0 + 295)])
+    got = water.mapped([water.Mapped(g, True, 6.0, 20.0) for g in (river, creek)], *corridor_and_road(), dem, True)
+    (b,) = got
+    assert b.level_at([E0 + 200.0], [N0 + 280.0])[0] == pytest.approx(24.3, abs=0.5)
+    assert b.level_at([E0 + 390.0], [N0 + 100.0])[0] == pytest.approx(19.9, abs=0.2)  # as far down, but on the river
+
+
 def test_a_line_that_may_lie_off_its_river_keeps_off_the_road():
     corridor, road = corridor_and_road()
     line = shapely.LineString([(E0 - 390, N0 + 10), (E0 + 790, N0 + 10)])

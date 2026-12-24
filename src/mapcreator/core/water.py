@@ -32,7 +32,7 @@ import shapely
 
 from scipy.ndimage import gaussian_filter1d
 from scipy.sparse import coo_matrix, csr_matrix, diags
-from scipy.sparse.csgraph import dijkstra
+from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
@@ -424,7 +424,7 @@ def _river(poly, corridor, dem_sample: Sampler, lakes, coarse: bool = False) -> 
 
     # On a coarse DEM the banks' heights aren't mixed first: `_downhill` takes the low one.
     level = smooth(level, weight, STEP_M if coarse else SMOOTH_ALONG_M)
-    level = _downhill(level, csr_matrix((length, (a, b)), shape=(n, n)), coarse)
+    level = _downhill(level, csr_matrix((length, (a, b)), shape=(n, n)), ids if coarse else None)
     level = smooth(level, np.ones(n), STEP_M)
     for lake, at in lakes:  # and what's left of a step there is spread along the river
         if poly.distance(lake) <= JOIN_M:
@@ -435,9 +435,9 @@ def _river(poly, corridor, dem_sample: Sampler, lakes, coarse: bool = False) -> 
     return np.column_stack([xy, level])
 
 
-def _downhill(level: np.ndarray, graph, low: bool = False) -> np.ndarray:
+def _downhill(level: np.ndarray, graph, across: np.ndarray | None = None) -> np.ndarray:
     """Levels that never rise on the way down the river: the middle of two such answers, the bumps cut through and the
-    hollows filled. With `low` it's one level across the river, the low side of what's there, with the bumps cut through
+    hollows filled. With `across`, the surface's triangles, it's one level across the river, the low side of what's there, with the bumps cut through
     alone: water far under its banks looks right, and over them, or higher at one bank than the other, it doesn't. The
     way down is the shortest one through the water to its lower end."""
     first = dijkstra(graph, directed=False, indices=int(np.argmin(level)))
@@ -446,14 +446,8 @@ def _downhill(level: np.ndarray, graph, low: bool = False) -> np.ndarray:
     other = int(np.argmax(np.where(np.isfinite(d), d, -1.0)))
     out = one if level[one] <= level[other] else other
     dist, back = dijkstra(graph, directed=False, indices=out, return_predecessors=True)
-    if low:
-        reach = np.flatnonzero(np.isfinite(dist))
-        along = np.arange(0.0, dist[reach].max() + ACROSS_M, ACROSS_M)
-        near = cKDTree(dist[reach][:, None]).query_ball_point(along[:, None], ACROSS_M)
-        z = np.array([np.quantile(level[reach[i]], ACROSS_SHARE) if i else np.nan for i in near])
-        ok = np.isfinite(z)
-        z = np.minimum.accumulate(z[ok][::-1])[::-1]  # from the top down, never up again
-        return np.where(np.isfinite(dist), np.interp(dist, along[ok], z), level)
+    if across is not None:
+        return _across(level, dist, across)
     order = [int(i) for i in np.argsort(dist) if np.isfinite(dist[i]) and back[i] >= 0]
     filled, cut = level.copy(), level.copy()
     for i in order:
@@ -461,6 +455,36 @@ def _downhill(level: np.ndarray, graph, low: bool = False) -> np.ndarray:
     for i in reversed(order):
         cut[back[i]] = min(cut[back[i]], cut[i])
     return (filled + cut) / 2
+
+
+def _across(level: np.ndarray, dist: np.ndarray, tri: np.ndarray) -> np.ndarray:
+    """One level across a river at each distance from its lower end, `dist`: the low side of the heights within ACROSS_M
+    along it, never up again on the way down. A creek that joins the river is its own stretch at the same distance
+    (their triangles don't touch there), so it keeps its own height above the river's."""
+    n, out = len(level), level.copy()
+    tri = tri[np.isfinite(dist[tri]).all(axis=1)]
+    near, far = dist[tri].min(axis=1), dist[tri].max(axis=1)
+    total, weight = np.zeros(n), np.zeros(n)
+    above = np.full(n, np.inf)  # each point's level in the stretch just upstream
+    top = dist[np.isfinite(dist)].max()
+    for at in np.arange(0.0, top + ACROSS_M, ACROSS_M)[::-1]:
+        t = tri[(near <= at + ACROSS_M) & (far >= at - ACROSS_M)]
+        here = np.flatnonzero(np.abs(dist - at) <= ACROSS_M)
+        if not len(here):
+            continue
+        a, b = np.concatenate([t[:, 0], t[:, 1]]), np.concatenate([t[:, 1], t[:, 2]])
+        stretch = connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=(n, n)), directed=False)[1][here]
+        order = np.argsort(stretch, kind="stable")
+        now = np.full(n, np.inf)
+        for part in np.split(here[order], np.flatnonzero(np.diff(stretch[order])) + 1):
+            now[part] = min(np.quantile(level[part], ACROSS_SHARE), above[part].min())
+        share = 1.0 - np.abs(dist[here] - at) / ACROSS_M
+        total[here] += share * now[here]
+        weight[here] += share
+        above = now
+    known = weight > 0
+    out[known] = total[known] / weight[known]
+    return out
 
 
 def banks(water: list[WaterBody], corridor, footprint) -> np.ndarray:
