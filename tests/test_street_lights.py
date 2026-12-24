@@ -288,14 +288,32 @@ def test_a_town_roundabout_is_lit_along_the_route_s_arc_and_round_the_rest_of_th
     assert [("ring" in d, "station_m" in d) for d in rec] == [(p.ring is not None, p.ring is None) for p in lights]
 
 
-def test_a_street_s_own_lights_keep_their_distance_from_the_arc_s():
+@pytest.mark.parametrize("arc", [(a, a + 44) for a in range(20, 330, 13)])
+@pytest.mark.parametrize("tags,kind", [(RESIDENTIAL, sl.LOCAL), ({"highway": "secondary"}, sl.MAIN)])
+def test_a_street_s_own_lights_leave_no_dark_patch_either_side_of_a_ring(arc, tags, kind):
+    got = sl.due(S, planned(tags), [sl.Ring(0, "R", arc, kind, road(), np.ones(N, bool))])
+    d = np.array([d for d, _, _ in got])
+    on = np.array([only is not None for _, _, only in got])
+    assert d[on].tolist() == [arc[0] + 11.0, arc[0] + 33.0]
+    beside = np.diff(d)[on[1:] != on[:-1]]  # between an arc's light and the street's next
+    assert (beside >= sl.RING_APART_M).all() and (beside <= sl.RING_NEXT_M * 1.1 + 0.5).all()
+    assert np.diff(d).max() <= kind.spacing_m * 1.1 and (np.diff(d) > 0).all()
+    assert d[0] <= max(kind.spacing_m / 2 * 1.1, arc[0] + 11.0) and N - 1 - d[-1] <= kind.spacing_m
+
+
+def test_a_street_s_spacings_are_shortened_to_fit_up_to_a_ring_and_run_as_ever_past_it():
     ring = sl.Ring(0, "R", (180, 224), sl.LOCAL, road(), np.ones(N, bool))
-    got = [(d, only) for d, _, only in sl.due(S, planned(), [ring])]
-    # The one due at 225 m is gone, too near the arc's last, and the street's spacing starts again from that.
-    assert got == [(25.0, None), (75.0, None), (125.0, None), (175.0, None), (191.0, "R"), (213.0, "R"), (263.0, None),
-                   (313.0, None), (363.0, None)]
-    ring.arc = (170, 214)  # now the arc's first is 6 m past the street's at 175, which goes too
-    assert [d for d, _, _ in sl.due(S, planned(), [ring])][:5] == [25.0, 75.0, 125.0, 181.0, 203.0]
+    got = [d for d, _, _ in sl.due(S, planned(), [ring])]
+    before, after = [d for d in got if d < 191], [d for d in got if d > 213]
+    assert len(before) == 4 and 191 - before[-1] <= sl.RING_NEXT_M
+    assert after[0] == pytest.approx(213 + sl.RING_NEXT_M, abs=0.5)
+    assert np.allclose(np.diff(after), sl.LOCAL.spacing_m, atol=0.5)
+
+
+def test_a_street_with_no_ring_keeps_its_spacing_from_each_end_of_each_lit_stretch():
+    p = planned()
+    p.lit[150:220] = False
+    assert [d for d, _, _ in sl.due(S, p)] == pytest.approx([25, 75, 125, 245, 295, 345, 395])
 
 
 def test_a_roundabout_tagged_unlit_or_out_in_the_country_has_no_lights():

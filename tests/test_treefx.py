@@ -6,6 +6,7 @@ import zipfile
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from mapcreator.core import package, reach, sprites, treefx
 
@@ -310,3 +311,16 @@ def test_tea_tree_is_dimmer_than_the_rest_at_night():
 
     assert brightness("tea_tree") == brightness("euc_wet") == "0.4"
     assert brightness("myrtle") == brightness("pine") == brightness("") == treefx.SHADING["BRIGHTNESS"] == "0.6"
+
+
+def test_no_leaf_texture_has_red_edges_at_any_size():
+    # In game leaves had red and pink edges close up: nearly clear pixels came back from shrinking as pure red.
+    for name, dds in ({"leaves.dds": treefx.texture_files()["leaves.dds"]} | treefx.fern_textures()).items():
+        head, w, h, at = bytearray(dds[:128]), *struct.unpack_from("<II", dds, 12)[::-1], 128
+        while at < len(dds):
+            size = ((w + 3) // 4) * ((h + 3) // 4) * 16
+            struct.pack_into("<2I", head, 12, h, w)
+            level = np.asarray(Image.open(io.BytesIO(bytes(head) + dds[at:at + size])).convert("RGBA")).astype(int)
+            assert level[..., 0].max() < 170, (name, w)
+            assert (level[..., 0] - level[..., 1]).max() < 60, (name, w)  # twigs and midribs are brown
+            at, w, h = at + size, max(4, w // 2), max(4, h // 2)

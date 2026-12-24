@@ -10,6 +10,8 @@ from collections.abc import Iterable
 import numpy as np
 from PIL import Image, ImageDraw
 
+from mapcreator.core import rain
+
 MAP_MARGIN = 20
 MAP_MAX = 1600
 CRLF = "\r\n"
@@ -280,9 +282,10 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
                    grass_free: list[str] | tuple[str, ...] = (),
                    tree_list: str | None = None, tree_surfaces: list[str] | None = None,
                    retro_materials: dict[str, tuple[float, float]] | None = None,
+                   night_glow: dict[str, str] | None = None,
                    flashing: tuple[list[str], dict[str, str], str] | None = None,
                    scripts: list[str] | tuple[str, ...] = (), tunnel_lights: bool = False, tunnel_inside: list[str] | tuple[str, ...] = (),
-                   street_lights: list | tuple = (),
+                   street_lights: list | tuple = (), other_materials: list[str] | tuple[str, ...] = (),
                    tree_seasons: tuple[list[tuple[str, dict[str, str]]], dict[str, str]] = ((), {})) -> str:
     """Custom Shaders Patch track config (`extension/ext_config.ini`). Vanilla AC ignores it.
 
@@ -298,9 +301,8 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
         configurations A-D, and the adjustments that give each class's materials theirs).
       - `bare_ground` are ground materials Grass FX doesn't grow on (forest floor, bare sand and rock): rough for
         Rain FX like the grass.
-    - Rain FX puddles and soaks the seal and treats grass as rough. Gravel is road, so it gets puddles too
-      (PUDDLES_MATERIALS is "the key part for physics for generating puddles"), and it's rough: ROUGH_MATERIALS
-      "won't get any reflections", only darken when wet (cup.acstuff.club/docs/csp/tracks/rainfx).
+    - Rain FX: each material's lists by what it is (`core.rain`), from the road, gravel and ground materials here and
+      `other_materials`, the rest of the track's. Not seen in game.
     - `[TYRES_FX]` (with `dirt_colours`, for a track with gravel) colours dust and dirty tyres. A track's own
       section switches off CSP's generic one entirely (CSP 0.2.4 changelog), so it carries all three colour
       pairs, and the generic's four gains at 1.0.
@@ -321,7 +323,8 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
       themselves wherever they are (as Bathurst's street lights do). The diffuse term is lit by the headlights; the
       ambient term, the night sky, is left as it is, so a reflector out of the beam stays dark. NIGHT_SMOOTH is
       defined in CSP's `common/conditions.ini` (CONDITION_80: sun above 88 degrees, LAG 0.97), which the file then
-      includes, as every shipped config that uses it does.
+      includes, as every shipped config that uses it does. `night_glow` (name -> ksEmissive) gives some of them a
+      little light of their own as well: the signs' faces, which dipped beams don't reach (`furniture.SIGN_FACE_GLOW`).
     - `flashing` (materials, condition keys, emissive) makes the traffic signals' amber lenses flash
       (`core.signals`): a `[CONDITION_...]` of INPUT=ONE with FLASHING_* keys, named by the keys' NAME, and a
       `[MATERIAL_ADJUSTMENT_n]` of ksEmissive under it, off between flashes, as CSP's own `leipzig_stadtpark.ini` and
@@ -360,8 +363,10 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
     retro = [("INCLUDE: common/conditions.ini", {})] if retro_materials or street_lights else []
     retro += [
         (f"MATERIAL_ADJUSTMENT_{i}", {
-            "ACTIVE": "1", "DESCRIPTION": "retroreflective furniture: brighter in the headlights at night",
-            "MATERIALS": name, "CONDITION": "NIGHT_SMOOTH", "KEY_0": "ksDiffuse", "VALUE_0": night, "VALUE_0_OFF": day})
+            "ACTIVE": "1", "DESCRIPTION": "how brightly it shows in the headlights at night",
+            "MATERIALS": name, "CONDITION": "NIGHT_SMOOTH", "KEY_0": "ksDiffuse", "VALUE_0": night, "VALUE_0_OFF": day,
+            **({"KEY_1": "ksEmissive", "VALUE_1": night_glow[name], "VALUE_1_OFF": "0, 0, 0"}
+               if name in (night_glow or {}) else {})})
         for i, (name, (night, day)) in enumerate(sorted((retro_materials or {}).items()))]
     if flashing and flashing[0]:
         materials, condition, emissive = flashing
@@ -395,9 +400,8 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
         ("GRASS_FX", {"GRASS_MATERIALS": ", ".join(list(grass_materials) + list(grassy_gravel)),
                       "OCCLUDING_MATERIALS": ", ".join(occluding), **pack_keys}),
         *pack_sections,
-        ("RAIN_FX", {"PUDDLES_MATERIALS": ", ".join(list(road_materials) + list(gravel_materials)),
-                     "SOAKING_MATERIALS": ", ".join(road_materials),
-                     "ROUGH_MATERIALS": ", ".join(list(grass_materials) + list(bare_ground) + list(gravel_materials))}),
+        ("RAIN_FX", rain.section(road=road_materials, loose=gravel_materials,
+                                 ground=list(grass_materials) + list(bare_ground), others=other_materials)),
     ] + tyres + trees + [("SCRIPT_...", {"SCRIPT": s}) for s in scripts])
     return text
 

@@ -638,7 +638,7 @@ def test_at_night_the_retroreflective_faces_come_up_a_little_and_everything_else
     # straw and even a grey block brightened in the beam at the walls' 0.6. The retest suggested 0.8-1.0 and 0.35.
     day = track_stage.MATERIAL_PROPS["walls"]["ksDiffuse"]  # what the closures' materials get by day
     assert 0.8 <= C.NIGHT_DIFFUSE[C.RETRO_MATERIAL] <= 1.0
-    assert day < C.NIGHT_DIFFUSE[C.RETRO_MATERIAL] < furniture.NIGHT_DIFFUSE[furniture.RETRO_MATERIAL]
+    assert day < C.NIGHT_DIFFUSE[C.RETRO_MATERIAL] < furniture.NIGHT_DIFFUSE[furniture.REFLECTOR_MATERIAL]
     assert C.NIGHT_DIFFUSE[C.MATERIAL] == pytest.approx(0.35) and C.NIGHT_DIFFUSE[C.MATERIAL] < day
     for name in (C.MATERIAL, C.RETRO_MATERIAL):
         assert track_stage.NIGHT_DIFFUSE[name] == C.NIGHT_DIFFUSE[name]

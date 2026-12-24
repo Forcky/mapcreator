@@ -108,6 +108,16 @@ def test_the_index_read_with_osmium_is_the_same(raceway_index):
     assert rows(out) == rows(raceway_index.with_suffix(".sqlite"))
 
 
+def test_the_index_keeps_what_stands_beside_a_circuit_on_public_roads(raceway_index, tmp_path, monkeypatch):
+    src = tmp_path / "road.osm"
+    src.write_text(raceway_index.read_text(encoding="utf-8").replace('v="raceway"', 'v="tertiary"'), encoding="utf-8")
+    index.build_index(src, tmp_path / "off.sqlite", reader="xml")
+    assert [r["id"] for r in index.venue(tmp_path / "off.sqlite", BOX)] == [13]  # any building is kept
+    monkeypatch.setattr(index, "ROAD_CIRCUITS", {10: frozenset({10})})
+    index.build_index(src, tmp_path / "on.sqlite", reader="xml")
+    assert [r["id"] for r in index.venue(tmp_path / "on.sqlite", BOX)] == [11, 12, 13, 16]
+
+
 def test_an_index_from_before_raceways_still_serves_its_tracks(raceway_index, tmp_path):
     old = tmp_path / "old.sqlite"
     old.write_bytes(raceway_index.with_suffix(".sqlite").read_bytes())

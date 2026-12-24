@@ -78,7 +78,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from mapcreator.core import kerbs as kerbs_core
-from mapcreator.core import lettering
+from mapcreator.core import furniture, lettering
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.scene import MAX_VERTICES, Z_SIGN, LocalFrame, Mesh
 
@@ -172,7 +172,7 @@ KN5_PROPERTIES = {
     LENS_MATERIAL: {"ksAmbient": 0.4, "ksDiffuse": 0.6, "ksSpecular": 0.0, "ksSpecularEXP": 10.0},
 }
 # ksDiffuse at night: the boards' white border and the blades as the speed signs' faces (`furniture.NIGHT_DIFFUSE`).
-NIGHT_DIFFUSE = {RETRO_MATERIAL: 2.0}
+NIGHT_DIFFUSE = {RETRO_MATERIAL: furniture.SIGN_FACE_NIGHT}
 # The flashing amber (Q1): Austroads' "flashing yellow at a rate of 1 hertz with equal 'on' and 'off' times" (AGTM10
 # 8.3.9), as CSP's own track configs flash "blinking yellow traffic lights" (`config/tracks/leipzig_stadtpark.ini`,
 # CONDITION_2 TRAFFICLIGHTSOFF, and `pudsey.ini`, in acc-extension-config): a condition of INPUT=ONE with FLASHING_*
