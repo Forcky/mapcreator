@@ -271,5 +271,11 @@ def test_ext_config_brightens_the_retroreflective_materials_only_at_night():
     # whose legends wash out when pushed.
     assert furniture.NIGHT_DIFFUSE[furniture.REFLECTOR_MATERIAL] > 0.6 and "Emissive" not in text
     assert furniture.NIGHT_DIFFUSE[furniture.REFLECTOR_MATERIAL] > furniture.NIGHT_DIFFUSE[furniture.RETRO_MATERIAL]
+    # A sign's face has a little light of its own as well, off by day; the reflectors none.
+    text = package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="t", retro_materials=retro,
+                                  night_glow={furniture.RETRO_MATERIAL: furniture.SIGN_FACE_GLOW})
+    (glow,) = [x for x in text.split("[") if "ksEmissive" in x]
+    assert f"MATERIALS={furniture.RETRO_MATERIAL}\r\n" in glow and f"VALUE_1={furniture.SIGN_FACE_GLOW}" in glow
+    assert "KEY_1=ksEmissive" in glow and "VALUE_1_OFF=0, 0, 0" in glow
     plain = package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="t")
     assert "MATERIAL_ADJUSTMENT" not in plain and "conditions.ini" not in plain
