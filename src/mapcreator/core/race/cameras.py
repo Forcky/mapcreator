@@ -16,6 +16,7 @@ the cars in view.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 
 import numpy as np
 import shapely
@@ -148,23 +149,26 @@ def _views(records: list[dict], lap: float) -> list[tuple[dict, float, float]]:
     return out
 
 
-def layout(ctx: Context, lay) -> Built:
-    records = [r for r in ctx.records.get("cameras", []) if r["direction"] == ("reverse" if lay.reverse else "forward")]
-    if not records:
-        return Built()
-    way, line = _Way(ctx, lay.reverse), ctx.line
+def line_fraction(ctx: Context, reverse: bool) -> Callable[[float], float]:
+    """Metres on from the start line, as the layout drives, to how far along its AI line that is, 0 to 1: what the
+    game's data files go by."""
+    way, line = _Way(ctx, reverse), ctx.line
     e, n, _ = ctx.frame.from_ac(line.pos)
-    # How far on from the start line each point of the AI line is, against how far along itself: the game goes by that.
     u = np.array([way.on(ctx.station(float(a), float(b))[0]) for a, b in zip(e, n)])
     u = np.unwrap(u, period=way.lap)
     u -= way.lap * round(u[0] / way.lap)
     u = np.maximum.accumulate(u)
+    return lambda x: float(np.interp(x, np.append(u, u[0] + way.lap), np.append(line.length, line.lap)) / line.lap)
 
-    def along(x: float) -> float:
-        return float(np.interp(x * way.lap, np.append(u, u[0] + way.lap), np.append(line.length, line.lap)) / line.lap)
 
+def layout(ctx: Context, lay) -> Built:
+    records = [r for r in ctx.records.get("cameras", []) if r["direction"] == ("reverse" if lay.reverse else "forward")]
+    if not records:
+        return Built()
+    way = _Way(ctx, lay.reverse)
+    along = line_fraction(ctx, lay.reverse)
     views = _views(records, way.lap)
-    cuts = [0.0, *(along(b) for _, _, b in views[:-1]), 1.0]
+    cuts = [0.0, *(along(b * way.lap) for _, _, b in views[:-1]), 1.0]
     sections = [("HEADER", {"VERSION": "3", "CAMERA_COUNT": str(len(views)), "SET_NAME": SET_NAME})]
     for k, (r, a, b) in enumerate(views):
         cam = ctx.frame.to_ac(*r["at"])

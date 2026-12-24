@@ -705,12 +705,13 @@ def _tape(stakes: np.ndarray) -> _Figure:
 
 
 def build(groups: Sequence[Group], frame: LocalFrame) -> list[Mesh]:
-    """One mesh a group: its people, and the tape in front of them."""
+    """One mesh a group: its people, and the tape in front of them where it has any (a race track's crowd hasn't)."""
     out = []
     for k, g in enumerate(groups):
         rng = np.random.default_rng(g.seed)
         parts = [(figure(rng), at, h) for at, h in zip(g.people, g.facing)]
-        parts.append((_tape(g.tape), g.tape[0], math.pi / 2))  # facing north: x is east and z north
+        if len(g.tape):
+            parts.append((_tape(g.tape), g.tape[0], math.pi / 2))  # facing north: x is east and z north
         pos, nrm, uv, tri, n = [], [], [], [], 0
         for f, at, heading in parts:
             p, q, t = _to_ac(np.concatenate(f.pos), np.concatenate(f.nrm), np.concatenate(f.tri), at, heading, frame)
