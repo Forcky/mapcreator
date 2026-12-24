@@ -439,7 +439,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     farm_blocked = [g for g in (
         centre.buffer(half + farm_rows.ROAD_CLEAR_M), side_roads_zone(farm_rows.ROAD_CLEAR_M),
         junctions.zone(drive, c["s"], xy, FARM_DRIVE_CLEAR_M) if drive else None, ramps_zone, built,
-        race_area.buffer(farm_rows.ROAD_CLEAR_M) if race_area is not None else None, stops_zone) if g is not None]
+        race_area.buffer(farm_rows.ROAD_CLEAR_M) if race_area is not None else None, stops_zone,
+        rail_zone) if g is not None]
     farm_summary, orchard_colliders = _farm_rows(farmed, job, c, sec, trees.xy, on_ground, frame, out, attributions,
                                                  sight, farm_blocked, fords=fords)
     if farm_summary and own_rows:
