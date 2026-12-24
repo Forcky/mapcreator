@@ -164,6 +164,9 @@ CANOPY_BLEND_M = 60.0
 # it is (`warped`), so a class's edge is ragged over about twice this. Further out it grows with the terrain's
 # lattice (4 m near the road, 32 m far out), up to five times as much.
 EDGE_DITHER_M = 6.0
+WATER_CODES = frozenset({"OAQ"})  # TASVEG's water, among the bare ground below
+WATER_SHALLOWS_M = 12.0
+WATER_STRIP_M = 40.0  # how far beside the track's water the map's own gives way to the land's class
 
 # TASVEG 5.0 VEGCODEs by class (157 codes, labels from theLIST's REST renderer). Codes not named here go by their
 # group's first letter (`tasveg_class`).
@@ -243,6 +246,11 @@ class GroundMap:
         self.areas = [(g, k) for g, k in areas if not g.is_empty]
         self.attributions = attributions  # the sources to credit (`providers.base.Attribution`s)
         self.look = TASMANIA  # the track's pieces and configurations (`LOOKS`)
+        # Where the map has water (`WATER_CODES`), and the ground the track's water covers (`core.water`), once known.
+        # The two never agree to the metre, so along the shore, in the shallows too, the ground takes the class of the
+        # land beside it: no shards of bare rock between the water and the grass.
+        self.water_areas: list[shapely.Geometry] = []
+        self.water = None
         self.notes: tuple[str, ...] = ()  # sources that were missing, for grass.json
         self.cuts = True  # whether the cut batters are marked (only on a fine DEM: `mesh_stage.cut_batters`)
 
@@ -265,13 +273,37 @@ class GroundMap:
         out[pts[first]] = keys[polys[first]]
         return out
 
+    def _beside_water(self, xy: np.ndarray, keys: np.ndarray) -> np.ndarray:
+        if self.water is None or not self.water_areas:
+            return keys
+        bare = np.flatnonzero(keys == BARE)
+        if not len(bare):
+            return keys
+        wet, dry = shapely.union_all(self.water_areas), self.water.buffer(WATER_STRIP_M)
+        deep = self.water.buffer(-WATER_SHALLOWS_M)
+        for g in (wet, dry, deep):
+            shapely.prepare(g)
+        x, y = xy[bare].T
+        strip = bare[shapely.contains_xy(wet.buffer(5 * EDGE_DITHER_M), x, y) & shapely.contains_xy(dry, x, y)
+                     & ~shapely.contains_xy(deep, x, y)]
+        if len(strip):
+            ends = shapely.get_coordinates(shapely.shortest_line(shapely.points(xy[strip]), wet.boundary))
+            ends = ends.reshape(-1, 2, 2)
+            way = ends[:, 1] - ends[:, 0]
+            inside = shapely.contains_xy(wet, *xy[strip].T)
+            way *= np.where(inside, 1.0, -1.0)[:, None] / np.maximum(np.hypot(*way.T), 1e-6)[:, None]
+            land = self.classes(ends[:, 1] + way * 2.0)
+            use = (land != BARE) & (land != UNKNOWN)
+            keys[strip[use]] = land[use]
+        return keys
+
     def materials(self, xy: np.ndarray, dist: np.ndarray) -> np.ndarray:
         """The terrain material at each point, `dist` metres from the centreline: the class of a point near it
         (`warped`), with forest far from the road drawn as canopy (beyond CANOPY_FROM_M, moved in or out by up to
         half CANOPY_BLEND_M in long waves). Over the terrain's triangles `classmap.tidy` then clears what speckle
         is left and merges small regions."""
         xy = np.asarray(xy, dtype=float).reshape(-1, 2)
-        keys = self.classes(warped(xy, dist))
+        keys = self._beside_water(xy, self.classes(warped(xy, dist)))
         far = np.asarray(dist, dtype=float) + CANOPY_BLEND_M / 2 * _canopy_wave(xy) > CANOPY_FROM_M
         keys[(keys == FOREST) & far] = CANOPY
         found, code = np.unique(keys.astype(str), return_inverse=True)

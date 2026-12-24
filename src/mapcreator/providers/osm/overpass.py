@@ -28,7 +28,8 @@ DRIVABLE = (
 ROADS_FILTER = f'way["highway"~"^({DRIVABLE})$"]'
 # What can cross a road without being one: railways (in use, disused or abandoned) and paths. Never routed on. They
 # are kept so a footbridge or rail bridge over the route, or a path or line under its bridge, can be found and drawn.
-RAILWAYS = "rail|light_rail|narrow_gauge|disused|abandoned"
+# Trams lie in the streets they run along: no bridge is looked for on their account.
+RAILWAYS = "rail|light_rail|narrow_gauge|disused|abandoned|tram"
 PATHS = "footway|cycleway|path|pedestrian|steps|bridleway"
 RAILWAYS_FILTER = f'way["railway"~"^({RAILWAYS})$"]'
 PATHS_FILTER = f'way["highway"~"^({PATHS})$"]'

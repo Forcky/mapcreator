@@ -79,9 +79,11 @@ RETRO_MATERIAL = "furniture_retro"
 # - 0.5 is at the edge of clipping there (white 244, 241, 234, red 230, 6, 16) and 0.35 dull grey under a lamp (48, 43,
 #   39 against the road's 35), so it's between them;
 # - no ksDiffuse makes a sign readable in dipped beams: they don't light one beside the road at all (white 3-19 of 255
-#   at every value). The real sheeting throws back what little reaches it, which the diffuse term can't, hence the glow.
+#   at every value). The real sheeting throws back what little reaches it, which the diffuse term can't, hence the glow. At
+#   0.0015 its white is 107 and its red 79, 1, 2, from 25 m to 100 m; at 0.0005 it's too dark (27) and at 0.008 it's a lit
+#   box (252, red pinkish).
 SIGN_FACE_NIGHT = 0.4
-SIGN_FACE_GLOW = "255, 255, 255, 0.002"  # ksEmissive, times the face's own colours
+SIGN_FACE_GLOW = "255, 255, 255, 0.0015"  # ksEmissive, times the face's own colours
 # ksDiffuse at night of the guide posts' reflectors (by day the KN5's value, 0.6), tuned in game at 22:00 with CSP 0.2.11
 # (5 Nov 2026): small and one solid colour, at 12 one stands out in the beam at 25-80 m with a slight halo, as a real
 # one does; at 24 it blooms like a lamp; at 6 or less it reads as paint.
