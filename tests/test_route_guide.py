@@ -45,8 +45,9 @@ PREVIEW = {"coordinates": [[147.301, -42.80], [147.306, -42.80], [147.306, -42.7
 def test_the_guide_is_points_along_the_preview_s_path_leg_by_leg():
     legs = routing.guide(PREVIEW, POINTS)
     assert len(legs) == 2
-    # Leg 1: about 470 m from point 1 to point 2, a point every 100 m, none within 25 m of either end.
-    assert 3 <= len(legs[0]) <= 5
+    # Leg 1: about 470 m from point 1 to point 2, a point every 100 m and 25 m apart round the corner, none within 25 m
+    # of either end.
+    assert 5 <= len(legs[0]) <= 10
     # Leg 2 runs round the loop: its points lie along -42.7995 and down the far side.
     assert any(abs(p.lat + 42.7995) < 1e-6 and 147.307 < p.lon < 147.316 for p in legs[1])
     assert all(isinstance(p, Waypoint) for leg in legs for p in leg)
@@ -57,6 +58,43 @@ def test_a_long_road_s_guide_keeps_within_the_limit():
     preview = {"coordinates": [[float(x), -42.8] for x in lons], "length_m": 65000.0}
     legs = routing.guide(preview, [Waypoint(lon=147.0, lat=-42.8), Waypoint(lon=147.8, lat=-42.8)])
     assert 0 < sum(len(leg) for leg in legs) <= MAX_GUIDE_POINTS
+
+
+def test_the_build_takes_a_short_link_the_preview_took(tmp_path, monkeypatch):
+    """Dec 2026, in the Snowy Mountains: a preview took a short track from one road to the next, round a corner too sharp
+    for a car. The build costs a track higher, had no guide point on it, and took the corner."""
+    def at(x, y):
+        return round(147.3 + x / 81_700, 7), round(-42.8 + y / 111_100, 7)
+
+    places = {1: (0, 0), 2: (300, 0), 3: (360, 0), 4: (300, 30), 5: (-600, 480)}
+    data = {"elements": [
+        *[{"type": "node", "id": i, "lon": at(*p)[0], "lat": at(*p)[1]} for i, p in places.items()],
+        {"type": "way", "id": 100, "nodes": [1, 2, 3], "tags": {"highway": "tertiary", "name": "Bend Road"}},
+        {"type": "way", "id": 101, "nodes": [3, 4, 5], "tags": {"highway": "tertiary", "name": "Top Road"}}]}
+    link = {"elements": [*data["elements"][:5], {"type": "way", "id": 102, "nodes": [2, 4], "tags": {"highway": "track"}}]}
+    monkeypatch.setattr(route_stage.osm_roads, "for_bbox", lambda bbox, settings: data)
+    monkeypatch.setattr(route_stage, "tracks_for", lambda *a, **kw: (link, True))
+    points = [Waypoint(lon=at(*p)[0], lat=at(*p)[1]) for p in ((40, 0), (-500, 430))]
+    line = [at(40, 0), at(300, 0), at(300, 30), at(-500, 430)]
+    guide = routing.guide({"coordinates": line, "length_m": 1184.0}, points)
+    assert any(abs(p.lon - at(300, 0)[0]) < 1e-6 and 0 < p.lat + 42.8 < 30 / 111_100 for p in guide[0])
+    with pytest.raises(route_stage.RouteTurnsBack):
+        route_stage.run(Job(track_id="link", waypoints=points), config.load(), WorkDir(tmp_path / "alone"))
+    summary = route_stage.run(Job(track_id="link", waypoints=points, guide=guide), config.load(), WorkDir(tmp_path / "w"))
+    assert summary["length_m"] == pytest.approx(1184, abs=20)
+
+
+def test_the_guide_has_points_on_a_link_whose_bends_are_drawn_gently():
+    # East 260 m, round to the left through 160 degrees in eight bends 5 m apart, 30 m of link among them, and away.
+    line, way = [(0.0, 0.0), (260.0, 0.0)], 0.0
+    for turn, length in ((23, 5), (23, 5), (23, 5), (21, 30), (25, 5), (25, 5), (20, 500)):
+        way += np.radians(turn)
+        line.append((line[-1][0] + length * np.cos(way), line[-1][1] + length * np.sin(way)))
+    line = [[147.3 + x / 81_700, -42.8 + y / 111_100] for x, y in line]
+    points = [Waypoint(lon=line[k][0], lat=line[k][1]) for k in (0, -1)]
+    (leg,) = routing.guide({"coordinates": line, "length_m": 815.0}, points)
+    on_link = [p for p in leg if line[4][1] < p.lat < line[5][1]]
+    assert on_link and len(leg) < 15
 
 
 def test_no_guide_where_a_point_is_nowhere_near_the_path():
@@ -177,6 +215,15 @@ def test_a_route_starts_at_a_corner_it_has_no_room_to_round():
     # A metre up a side street, then a right angle onto the road meant; and the same at the finish.
     trimmed = route_stage.trim_ends(_route((0, 1), (0, 0), (300, 0), (600, 50), (601, 48)))
     assert trimmed.xy.tolist() == [[0, 0], [300, 0], [600, 50]] and trimmed.seg_way.tolist() == [1, 2]
+
+
+def test_a_route_ends_before_a_hairpin_too_tight_to_drive_just_short_of_its_finish():
+    # Four corners of 27 to 55 degrees, 0.5 m apart, 13 m before the finish.
+    line, way = [(0.0, 0.0), (300.0, 0.0)], 0.0
+    for turn, length in ((27, 0.5), (43, 0.5), (55, 0.5), (33, 13.0)):
+        way += np.radians(turn)
+        line.append((line[-1][0] + length * np.cos(way), line[-1][1] + length * np.sin(way)))
+    assert route_stage.trim_ends(_route(*line)).xy.tolist() == [[0.0, 0.0], [300.0, 0.0]]
 
 
 @pytest.mark.parametrize("xy", [

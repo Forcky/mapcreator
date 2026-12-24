@@ -37,6 +37,7 @@ from mapcreator.core.section import STYLES, is_unsealed, mesh_key
 from mapcreator.core.textures import GRAVEL_TILE_M, ROAD_TILE_M
 
 VERGE_M = 2.0
+LEG_REACH_M = 0.25  # the least verge and skirt beside another leg of the route (`build_ribbon`'s `leg_l`)
 BANK_RUN = 12.0  # a footpath standing above the ground behind it eases down to it over this many times its height...
 BANK_MAX_M = 10.0  # ...and this far at most, on top of the ground's own fall (`_ease_to_path`)
 BANK_TAPER = 0.5  # how fast that run may change along the road
@@ -226,7 +227,8 @@ def _side_limits(curvature: np.ndarray, full_m: float, step: float, cap_left=Non
 
 def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, dem_sample, *,
                  skirt_cap_l=None, skirt_cap_r=None, verge_l=None, verge_r=None, path_l=None, path_r=None,
-                 run_out: bool = False, closed: bool = False, verge_climb: float | None = None) -> Ribbon:
+                 run_out: bool = False, closed: bool = False, verge_climb: float | None = None,
+                 leg_l=None, leg_r=None) -> Ribbon:
     """`skirt_cap_l`/`skirt_cap_r`, per station: how far from the centreline the skirt may reach on that side, where
     it shares the ground with something beside the road (a side road's stub, `core.stubs`). The skirt then stops
     there, but always reaches 0.5 m past the verge, and the verge keeps its width. Without them the ribbon is built
@@ -244,7 +246,9 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
     held short by a bend or by something beside the road.
     `closed`: a circuit's road, whose last station is its first (`core.circuit`).
     `verge_climb`: a race track's verge meets the ground at its outer edge where that is higher than it would fall to,
-    climbing by at most this much a metre. Without it a verge always falls, and a bank beside the road is a step."""
+    climbing by at most this much a metre. Without it a verge always falls, and a bank beside the road is a step.
+    `leg_l`/`leg_r`, per station: how far from the centreline half way to another leg of the route is (`own_legs`; inf
+    where there's none): the verge and skirt stop there, whatever room they'd have otherwise."""
     nrm = np.column_stack([-np.sin(heading), np.cos(heading)])  # left
     step = float(np.median(np.hypot(*np.diff(xy, axis=0).T))) if len(xy) > 1 else 1.0
     full = VERGE_M + SKIRT_STEPS_M[-1]
@@ -269,10 +273,13 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
         far_l = far_l if skirt_cap_l is None else np.minimum(far_l, skirt_cap_l)
         far_r = far_r if skirt_cap_r is None else np.minimum(far_r, skirt_cap_r)
 
-    def side(half, slope, lim, skirt_cap, override, path, left):
+    def side(half, slope, lim, skirt_cap, override, path, left, leg):
         edge_h = z - slope * half
         verge_h = edge_h - VERGE_M * VERGE_FALL
         reach = np.clip(lim - half, VERGE_M + 0.5, full)  # how far past the road edge we may go
+        if leg is not None:
+            short = np.minimum(reach, np.maximum(np.asarray(leg, dtype=float) - half, LEG_REACH_M))
+            reach = short if override is None else np.where(np.isfinite(override[0]), reach, short)  # not on a deck
         verge = VERGE_M * np.minimum(1.0, reach / full)
         if verge_climb is not None:
             at = xy + left * nrm * (half + verge)[:, None]
@@ -312,8 +319,8 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
             hs.append(None)
         return offs, hs, ease
 
-    lo, lh, ease_l = side(half_l, slope_l, lim_l, skirt_cap_l, verge_l, path_l, 1)
-    ro, rh, ease_r = side(half_r, slope_r, lim_r, skirt_cap_r, verge_r, path_r, -1)
+    lo, lh, ease_l = side(half_l, slope_l, lim_l, skirt_cap_l, verge_l, path_l, 1, leg_l)
+    ro, rh, ease_r = side(half_r, slope_r, lim_r, skirt_cap_r, verge_r, path_r, -1, leg_r)
 
     # Columns left (outermost) -> right (outermost). Offsets positive to the left.
     cols_off = [o for o in reversed(lo)] + [half_l, half_l / 2, np.zeros_like(half_l), -half_r / 2, -half_r] + \

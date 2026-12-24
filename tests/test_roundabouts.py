@@ -370,7 +370,7 @@ def test_the_tightest_bend_near_a_ring_is_measured_as_validation_measures_the_ro
 def test_the_preview_warns_where_the_route_looks_tighter_than_5_m_whatever_the_ring(monkeypatch):
     g = ring_network(radius=30.0)
     xy = route_xy(g)
-    monkeypatch.setattr(roundabouts, "tightest_near", lambda xy, a, b: 3.7)
+    monkeypatch.setattr(roundabouts, "tightest_near", lambda xy, a, b, smooth=None: 3.7)
     (note,) = roundabouts.preview_notes(xy, [{"from_m": 450.0, "to_m": 500.0, "radius_m": None}])
     assert note["tightest_m"] == 3.7 and note["radius_m"] is None and "looks tighter" in note["message"]
     assert "about 3.7 m" in note["message"]
@@ -380,8 +380,8 @@ def test_graphhopper_previews_ask_for_the_roundabout_detail_and_warn_of_a_small_
     seen = []
     t = np.radians(np.linspace(180.0, 0.0, 9))
     # Around Hobart, in degrees: a 10 m ring's half, 0.00012 degrees of latitude being about 13 m.
-    lon = list(147.30 + np.linspace(-0.004, -0.00012, 6)) + list(147.30 + 0.000122 * np.cos(t)) + \
-        list(147.30 + np.linspace(0.00012, 0.004, 6))
+    lon = list(147.30 + np.linspace(-0.004, -0.00014, 6)) + list(147.30 + 0.000122 * np.cos(t)) + \
+        list(147.30 + np.linspace(0.00014, 0.004, 6))
     lat = [-42.80] * 6 + list(-42.80 + 0.00009 * np.sin(t)) + [-42.80] * 6
     coords = [[a, b] for a, b in zip(lon, lat)]
 

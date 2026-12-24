@@ -1,0 +1,71 @@
+"""Where a route runs back beside itself: down one side of a divided road and up the other, a narrow median between.
+
+The route stage refuses two legs within 5 m of each other (`route_stage.alongside`). Legs further apart than that are
+two carriageways, but each is built to its class's width, not to what's there: in Perth (Dec 2026) two of them 6.7 m
+apart were drawn 8.3 m kerb to kerb, so each one's kerb stood on the other's road for 80 m, and an AI car's line met
+one. So along such a stretch the road stops short of half way to the other leg (`narrowed`), it has no kerb or
+footpath on that side unless there's room for one (`no_kerb`), and its verge stops half way too
+(`mesh.build_ribbon`'s `leg_l`, `leg_r`).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from scipy.ndimage import label, maximum_filter1d
+from scipy.spatial import cKDTree
+
+from mapcreator.core import circuit
+from mapcreator.core import section as sec
+
+# The other leg is at least this much further along: a hairpin's two legs aren't this (as `route_stage.ALONGSIDE_GAP_M`).
+GAP_M = 30.0
+# It runs within about 35 degrees of this one's line, either way, and at about its height: not a road crossing over.
+PARALLEL_COS = 0.8
+LEVEL_M = 2.5
+# Legs that come nearer than this meet or cross. That isn't a median, and it's left as it is.
+MEET_M = 5.0
+NOSE_M = 0.3  # from the road's edge to half way, at least
+KERB_ROOM_M = 2.5  # from the road's edge to half way, for a kerb and the least footpath and ground behind it
+
+
+def half_way(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, z: np.ndarray, within_m: float, *,
+             closed: bool = False) -> dict[str, np.ndarray]:
+    """Per side ("L", "R") and station, half the distance to another leg of the route beside it, where that's within
+    `within_m`; inf elsewhere. `closed`: a circuit, whose last station is its first."""
+    s, xy, z = np.asarray(s, float), np.asarray(xy, float), np.asarray(z, float)
+    out = {"L": np.full(len(s), np.inf), "R": np.full(len(s), np.inf)}
+    pairs = cKDTree(xy).query_pairs(2 * within_m, output_type="ndarray")
+    if not len(pairs):
+        return out
+    i, j = np.vstack([pairs, pairs[:, ::-1]]).T
+    length = float(s[-1] - s[0])
+    d = np.hypot(*(xy[j] - xy[i]).T)
+    way = np.column_stack([np.cos(heading), np.sin(heading)])
+    other = ((circuit.gap(s[i], s[j], length, closed) >= np.maximum(GAP_M, 2 * d)) & (np.abs(z[i] - z[j]) <= LEVEL_M)
+             & (np.abs((way[i] * way[j]).sum(axis=1)) >= PARALLEL_COS))
+    i, j, d = i[other], j[other], d[other]
+    to = xy[j] - xy[i]
+    left = way[i, 0] * to[:, 1] - way[i, 1] * to[:, 0] > 0
+    for side, on in (("L", left), ("R", ~left)):
+        np.minimum.at(out[side], i[on], d[on] / 2)
+        runs, count = label(np.isfinite(out[side]))
+        for k in range(1, count + 1):
+            if out[side][runs == k].min() < MEET_M / 2:
+                out[side][runs == k] = np.inf
+    return out
+
+
+def no_kerb(half: np.ndarray, to_half_way: np.ndarray) -> np.ndarray:
+    """The stations with no room for a kerb and footpath between the road's edge and half way to the other leg."""
+    return np.asarray(to_half_way) < np.asarray(half) + KERB_ROOM_M
+
+
+def narrowed(half: np.ndarray, to_half_way: np.ndarray, step: float, ease_m: float = sec.WIDTH_EASE_M) -> np.ndarray:
+    """The road's half width on one side, stopping NOSE_M short of half way to the other leg, eased in and out."""
+    half = np.asarray(half, float)
+    over = np.maximum(half - (np.asarray(to_half_way) - NOSE_M), 0.0)
+    if not over.any():
+        return half
+    size = max(int(round(ease_m / step)), 1) | 1
+    # The mean over a window of the most within the same window is never less than what's wanted at its middle.
+    return half - sec.eased(np.arange(len(half)) * step, maximum_filter1d(over, size, mode="nearest"), size * step)

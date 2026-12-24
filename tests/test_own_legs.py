@@ -1,0 +1,80 @@
+"""A route down one side of a divided road and up the other: neither side is built over the other (`core.own_legs`)."""
+
+import numpy as np
+import pytest
+import shapely
+
+from mapcreator.core import centreline as cl
+from mapcreator.core import mesh, own_legs
+
+
+def out_and_back(apart: float, length: float = 400.0) -> np.ndarray:
+    """East along y = 0, round a half circle 40 m across the wide end, and back west, narrowing to `apart` metres from
+    the way out between x = 100 and 200. A station every metre."""
+    x = np.arange(0.0, length + 0.5)
+    y = apart + (40.0 - apart) * np.clip(np.maximum(100.0 - x, x - 200.0) / 200.0, 0.0, 1.0)
+    t = np.linspace(-np.pi / 2, np.pi / 2, 60)[1:-1]
+    r = y[-1] / 2
+    turn = np.column_stack([length + r * np.cos(t), r + r * np.sin(t)])
+    line = np.vstack([np.column_stack([x, 0 * x]), turn, np.column_stack([x, y])[::-1]])
+    s = cl.cumulative(line)
+    at = np.arange(0.0, s[-1])
+    return np.column_stack([np.interp(at, s, line[:, 0]), np.interp(at, s, line[:, 1])])
+
+
+def road(xy: np.ndarray):
+    s = cl.cumulative(xy)
+    return s, np.unwrap(np.arctan2(*np.gradient(xy, axis=0).T[::-1])), np.zeros(len(s))
+
+
+@pytest.mark.parametrize("apart", [5.5, 6.7, 8.0])
+def test_two_legs_closer_than_their_widths_keep_off_each_other(apart):
+    xy = out_and_back(apart)
+    s, heading, z = road(xy)
+    half = np.full(len(s), 3.7)
+    legs = own_legs.half_way(s, xy, heading, z, 9.7)
+    assert not np.isfinite(legs["R"]).any()  # the other leg is on the left both ways
+    assert legs["L"].min() == pytest.approx(apart / 2, abs=0.05)
+    left = own_legs.narrowed(half, legs["L"], 1.0)
+    assert np.all(left <= legs["L"] - own_legs.NOSE_M + 1e-9) and np.abs(np.diff(left)).max() < 0.1
+    assert left.max() == 3.7 and own_legs.no_kerb(half, legs["L"])[150]
+    kw = dict(slope_l=np.full(len(s), 0.03), slope_r=np.full(len(s), 0.03), dem_sample=lambda e, n: np.zeros(len(e)))
+    straight = np.zeros(len(s))
+
+    def over(ribbon) -> float:
+        """How much of one leg's road the other's ground covers, m2."""
+        def strip(rows, cols):
+            e, n = ribbon.e[rows][:, cols], ribbon.n[rows][:, cols]
+            return shapely.Polygon(np.vstack([np.column_stack([e[:, 0], n[:, 0]]),
+                                              np.column_stack([e[:, -1], n[:, -1]])[::-1]])).buffer(0)
+        out, back = np.flatnonzero(s < 380), np.flatnonzero(s > s[-1] - 380)
+        return strip(out, ribbon.road_cols).intersection(strip(back, slice(None))).area
+
+    plain = mesh.build_ribbon(xy, z, heading, straight, half, half, **kw)
+    kept = mesh.build_ribbon(xy, z, heading, straight, left, half, **kw, leg_l=legs["L"], leg_r=legs["R"])
+    assert over(plain) > 50.0 and over(kept) < 0.01
+
+
+def test_a_hairpin_a_crossing_and_legs_that_meet_are_left_alone():
+    t = np.linspace(-np.pi / 2, np.pi / 2, 20)
+    hairpin = np.vstack([np.column_stack([np.arange(-40.0, 0), np.full(40, -5.0)]), np.column_stack([5 * np.cos(t), 5 * np.sin(t)]),
+                         np.column_stack([-np.arange(1.0, 12), np.full(11, 5.0)])])
+    s, heading, z = road(hairpin)
+    assert not any(np.isfinite(d[(s > 35) & (s < 60)]).any() for d in own_legs.half_way(s, hairpin, heading, z, 4.0).values())
+    a = np.arange(0.0, 200.0)
+    loop = np.vstack([np.column_stack([a, 0 * a]), np.column_stack([200 + 0 * a, a]),
+                      np.column_stack([200 - a / 2, 200 + 0 * a]), np.column_stack([100 + 0 * a, 200 - 2 * a])])
+    s, heading, z = road(loop)  # crosses its way out at a right angle
+    assert not np.isfinite(np.concatenate(list(own_legs.half_way(s, loop, heading, z, 9.7).values()))).any()
+    joining = out_and_back(2.0)
+    s, heading, z = road(joining)
+    assert not np.isfinite(own_legs.half_way(s, joining, heading, z, 9.7)["L"]).any()
+    # And a leg far above the other, as over a bridge, isn't beside it.
+    apart = out_and_back(6.7)
+    s, heading, z = road(apart)
+    assert not np.isfinite(own_legs.half_way(s, apart, heading, np.where(s > s[-1] / 2, 6.0, 0.0), 9.7)["L"]).any()
+
+
+def test_a_road_with_one_leg_is_as_it_was():
+    half = np.full(50, 3.2)
+    assert own_legs.narrowed(half, np.full(50, np.inf), 1.0) is half

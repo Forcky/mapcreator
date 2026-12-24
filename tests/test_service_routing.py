@@ -4,10 +4,12 @@ import re
 from dataclasses import replace
 
 import httpx
+import numpy as np
 import pytest
 
 from mapcreator import config
 from mapcreator.job import Waypoint
+from mapcreator.service import routing
 from mapcreator.service.routing import (DevRouter, GraphHopperRouter, NoRoute, OutOfArea, RouterUnavailable,
                                         check_region)
 
@@ -229,3 +231,23 @@ def test_a_point_out_of_area_is_logged_at_info_without_the_points(caplog):
     with caplog.at_level("DEBUG", logger="mapcreator.service.routing"), pytest.raises(OutOfArea):
         DevRouter(settings=OVERPASS, fetch=lambda q, s: straight_road()).preview([MELBOURNE, HOBART[0]])
     assert _preview_info(caplog)[-1].startswith("route preview refused: out_of_area; 2 points, ")
+
+
+def test_roundabouts_are_measured_once_and_only_on_a_route_that_can_be_built(monkeypatch):
+    """Dec 2026, Queenstown: a preview took 159 s, smoothing an 810 km way round once for each of its 8 roundabouts."""
+    from mapcreator.core import centreline
+    smoothed = []
+    monkeypatch.setattr(centreline, "smooth", lambda xy, smooth=centreline.smooth: smoothed.append(1) or smooth(xy))
+
+    def preview(xy, rings=((300.0, 330.0), (900.0, 930.0))):
+        xy = np.array(xy, dtype=float)
+        lon, lat = 147.3 + xy[:, 0] / 81_700, -42.8 + xy[:, 1] / 111_100
+        return routing._preview(lon, lat, float(np.hypot(*np.diff(xy, axis=0).T).sum()), xy,
+                                [{"from_m": a, "to_m": b, "radius_m": 8.0} for a, b in rings])
+
+    good = preview([(0, 0), (2000, 0)])
+    assert len(good["roundabouts"]) == 2 and len(smoothed) == 1
+    back = preview([(0, 0), (2000, 0), (1000, 0)])
+    far = preview([(0, 0), (800_000, 0)])
+    assert "turns_back" in back and "turns_back" not in far and len(smoothed) == 1
+    assert "roundabouts" not in back and "roundabouts" not in far

@@ -493,7 +493,8 @@ def none_plan(half_l: np.ndarray, half_r: np.ndarray, summary: dict | None = Non
 
 
 def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=None, blocked=None,
-         centroids=(), buildings=(), parcels=None, reversed_runs=None, council=None, divided_runs=None) -> Plan:
+         centroids=(), buildings=(), parcels=None, reversed_runs=None, council=None, divided_runs=None,
+         no_kerb=None) -> Plan:
     """Kerbs and footpaths along the route (module notes). `run` is each station's OSM run, `run_tags` each run's
     tags, `reversed_runs` whether the route drives each against its drawn direction (for its sides) and `divided_runs`
     whether each is one carriageway of a divided road (for its width, `kerb_to_kerb`). `half_l`,
@@ -504,7 +505,8 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     then take PATH_CBD_M or PATH_DEFAULT_M). `council`: a callable giving the councils' kerb lines for a list of boxes
     (`providers.councils.kerb_lines.KerbLines`, or None where there are none to be had): where it has a kerb beside a
     station, the station is kerbed and the kerb stands there; where it marks an edge unkerbed, that side isn't;
-    elsewhere the rule decides (`council_sides`)."""
+    elsewhere the rule decides (`council_sides`). `no_kerb`: per side, the stations with no room for a kerb there
+    (`own_legs.no_kerb`), or None."""
     s, xy, heading = np.asarray(s, float), np.asarray(xy, float), np.asarray(heading, float)
     run = np.asarray(run, int)
     n = len(s)
@@ -548,7 +550,9 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
         rays[side] = (bound, wall)
     cbd = cbd_dense(s, idx, rays, kerbed)
     # A side the council marks unkerbed (an Edge of Formation, no kerb) gets none.
-    k = {side: ramp_in(kerbed & ~bare[side], s, KERB_TAPER_M) for side in "LR"}
+    # Nor does a side with no room for one.
+    no_kerb = no_kerb if no_kerb is not None else {side: np.zeros(n, bool) for side in "LR"}
+    k = {side: ramp_in(kerbed & ~bare[side] & ~no_kerb[side], s, KERB_TAPER_M) for side in "LR"}
     ease = ramp_in(kerbed, s, WIDTH_EASE_M)
     # Kerb to kerb, per run, plain and CBD-dense, then per station.
     today = half_l + half_r

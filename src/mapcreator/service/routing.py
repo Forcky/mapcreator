@@ -69,8 +69,19 @@ __all__ = ["CircuitRouter", "DevRouter", "GraphHopperRouter", "NoRoute", "OutOfA
 # road, to keep within MAX_GUIDE_POINTS), none within GUIDE_END_M of a leg's ends, where the person's own points are.
 GUIDE_STEP_M = 100.0
 GUIDE_END_M = 25.0
+# And one in the middle of each piece of the path between two corners this sharp that has none: a short link from one road
+# to the next is easily between two points, and the build then takes another way round it (Dec 2026, in the Snowy
+# Mountains: 35 m of track that saves a corner no car can take, which the build costs higher than the preview does).
+GUIDE_CORNER_DEG = 30.0
+GUIDE_LINK_MIN_M = 10.0
+# The bend at a link's end may be drawn as several gentle ones: where the path turns this much in all between two points,
+# there's a point every GUIDE_BEND_STEP_M.
+GUIDE_BEND_DEG = 60.0
+GUIDE_BEND_STEP_M = 25.0
 # A circuit's path ends where it began: the router put the same point on the same road twice.
 CLOSES_WITHIN_M = 1.0
+# No job takes a longer route than this (`Job.max_length_km`'s own limit): it gets no notes on its roundabouts.
+MAX_LENGTH_M = 75_000.0
 
 
 class RoutingError(Exception):
@@ -189,16 +200,25 @@ def _preview(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np
     on a track or a forestry, permit or farm road (`route_stage.access_spans`); `fords`: how many fords it goes
     through, where the router knows; `soft`: the stretches on a soft track built as dirt (`route_stage.soft_kind`).
     `circuit`: the route goes round a loop, refused as the build refuses one (`_refuse_circuit`)."""
-    out: RoutePreview = {"coordinates": [[round(float(a), 6), round(float(b), 6)] for a, b in zip(lon, lat)],
-                         "length_m": round(float(length_m), 1)}
-    if rings:
+    out = _checked(lon, lat, length_m, xy, rings, names, tunnels, points_xy, access, fords, soft, circuit)
+    # Last, and only for a route the page can build: smoothing the line to measure them is by far the slowest part, and
+    # easing asks for several routes, some of them hundreds of kilometres round (159 s for one preview, Dec 2026).
+    if rings and not out.keys() & {"too_short", "turns_back"} and length_m <= MAX_LENGTH_M:
         s = cumulative(xy)
-        notes = []
-        for note in roundabouts.preview_notes(xy, list(rings)):
-            notes.append({"lon": round(float(np.interp(note["along_m"], s, lon)), 6),
-                          "lat": round(float(np.interp(note["along_m"], s, lat)), 6), **note})
+        notes = [{"lon": round(float(np.interp(note["along_m"], s, lon)), 6),
+                  "lat": round(float(np.interp(note["along_m"], s, lat)), 6), **note}
+                 for note in roundabouts.preview_notes(xy, list(rings))]
         if notes:
             out["roundabouts"] = notes
+    return out
+
+
+def _checked(lon: Sequence[float], lat: Sequence[float], length_m: float, xy: np.ndarray, rings: Sequence[dict],
+             names: Sequence[str | None] | None, tunnels: Sequence[tuple[float, float]], points_xy: np.ndarray | None,
+             access: Sequence[dict], fords: int, soft: Sequence[dict], circuit: bool) -> RoutePreview:
+    """`_preview` without the notes on roundabouts: the line, its other notes, and why no build accepts it."""
+    out: RoutePreview = {"coordinates": [[round(float(a), 6), round(float(b), 6)] for a, b in zip(lon, lat)],
+                         "length_m": round(float(length_m), 1)}
     if tunnels:
         s = cumulative(xy)
         out["tunnels"] = [{"lon": round(float(np.interp((a + b) / 2, s, lon)), 6),
@@ -736,7 +756,7 @@ class GraphHopperRouter:
 
 def guide(preview: RoutePreview, waypoints: Sequence[Waypoint]) -> list[list[Waypoint]] | None:
     """The preview's path as a job's guide (`Job.guide`): per leg, from each of the person's points to the next, points
-    along it every GUIDE_STEP_M, for the build to route through so it drives the road the preview showed. Each point
+    along it every GUIDE_STEP_M and on each short link (GUIDE_CORNER_DEG), for the build to route through so it drives the road the preview showed. Each point
     is placed on the path in order, nearest where it lies (the router moved it onto a road); None where one lies
     further than MAX_SNAP_M from the path after the last, which no preview the page accepted does."""
     coords = preview.get("coordinates") or []
@@ -770,9 +790,28 @@ def guide(preview: RoutePreview, waypoints: Sequence[Waypoint]) -> list[list[Way
         after = float(at[k])
         along.append(after)
     step = max(GUIDE_STEP_M, float(s[-1]) / MAX_GUIDE_POINTS * 1.05)
+    places = [np.arange(a0 + GUIDE_END_M, a1 - GUIDE_END_M, step) for a0, a1 in zip(along, along[1:])]
+    # The pieces between two corners that have no point yet, for as long as there are points to spare.
+    spare = MAX_GUIDE_POINTS - sum(len(at) for at in places)
+    seg = np.flatnonzero(np.diff(s) > 1e-6)
+    h = np.arctan2(d[seg, 1], d[seg, 0])
+    turn_at, turn = s[seg[1:]], np.abs(np.angle(np.exp(1j * np.diff(h))))
+    turned = np.concatenate([[0.0], np.cumsum(turn)])
+    corners = turn_at[turn >= np.radians(GUIDE_CORNER_DEG)]
+    pieces = np.column_stack([corners[:-1], corners[1:]])[np.diff(corners) >= GUIDE_LINK_MIN_M]
     legs = []
-    for a0, a1 in zip(along, along[1:]):
-        at = np.arange(a0 + GUIDE_END_M, a1 - GUIDE_END_M, step)
+    for a0, a1, at in zip(along, along[1:], places):
+        middles = [(p + q) / 2 for p, q in pieces if not ((at >= p) & (at <= q)).any()
+                   and a0 + GUIDE_END_M <= (p + q) / 2 <= a1 - GUIDE_END_M][:spare]
+        spare -= len(middles)
+        at = np.sort(np.concatenate([at, middles]))
+        stops = np.concatenate([[a0], at, [a1]])
+        bends = np.diff(turned[np.searchsorted(turn_at, stops)]) >= np.radians(GUIDE_BEND_DEG)
+        more = [m for p, q in zip(stops[:-1][bends], stops[1:][bends])
+                for m in np.linspace(p, q, max(int(np.ceil((q - p) / GUIDE_BEND_STEP_M)), 1) + 1)[1:-1]
+                if a0 + GUIDE_END_M <= m <= a1 - GUIDE_END_M][:spare]
+        spare -= len(more)
+        at = np.sort(np.concatenate([at, more]))
         legs.append([Waypoint(lon=round(float(x), 7), lat=round(float(y), 7))
                      for x, y in zip(np.interp(at, s, lon), np.interp(at, s, lat))])
     return legs

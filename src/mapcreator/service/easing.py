@@ -58,7 +58,7 @@ MIN_CIRCUIT_POINTS = 4  # as sent, the first again at the end
 # How far past a corner the road it turns into is kept off (`_changes`).
 CORNER_M = 15.0
 # Router requests, the first aside, and how long to go on asking: someone is dragging a marker about.
-MAX_ASKS = 10
+MAX_ASKS = 30
 BUDGET_S = 4.0
 
 START_MOVED = ("The start has moved to the nearest place the route passes it going your way, because the route would "
