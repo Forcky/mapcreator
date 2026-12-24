@@ -132,9 +132,11 @@ ROAD_NODE_KEYS = ("crossing", "traffic_sign")
 # (`core.gates`).
 ROAD_NODE_BARRIERS = frozenset({"gate", "swing_gate", "lift_gate", "cattle_grid"})
 ROAD_NODE_FORD = "ford"
+# And with layout 8, the level crossings (`railway` with one of these), for what controls each.
+ROAD_NODE_RAILWAY = frozenset({"level_crossing", "tram_level_crossing"})
 # What a kept node keeps of its tags: these keys, and any key starting with one of the prefixes.
 ROAD_NODE_TAGS = ("highway", "crossing", "crossing_ref", "traffic_signals", "traffic_sign", "button_operated",
-                  "direction", "stop", "give_way", "barrier", "ford", "access", "width", "maxwidth")
+                  "railway", "supervised", "direction", "stop", "give_way", "barrier", "ford", "access", "width", "maxwidth")
 ROAD_NODE_PREFIXES = ("crossing:", "traffic_signals:", "traffic_sign:")
 # The bus stops the index keeps (layout 7), and what it keeps of their tags: which stop it is and what stands at it.
 BUS_STOP = "bus_stop"
@@ -218,7 +220,16 @@ class _Way:
 def is_road_node(tags) -> bool:
     """Whether a node with these tags is one the index keeps, if it's on a drivable road (or, from layout 6, a track
     a route may use)."""
+    return _is_signed_node(tags) or tags.get("railway") in ROAD_NODE_RAILWAY
+
+
+def _is_signed_node(tags) -> bool:
     return tags.get("highway") in ROAD_NODE_HIGHWAY or any(k in tags for k in ROAD_NODE_KEYS) or is_track_node(tags)
+
+
+def is_level_crossing_only(tags) -> bool:
+    """Whether the index keeps a node with these tags for its level crossing and nothing else."""
+    return tags.get("railway") in ROAD_NODE_RAILWAY and not _is_signed_node(tags)
 
 
 def is_track_node(tags) -> bool:
@@ -399,6 +410,7 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
                 "road_node_keys": "|".join(ROAD_NODE_KEYS),
                 "road_node_barriers": "|".join(sorted(ROAD_NODE_BARRIERS)),
                 "road_node_ford": ROAD_NODE_FORD,
+                "road_node_railway": "|".join(sorted(ROAD_NODE_RAILWAY)),
                 "turn_ban_kinds": TURN_BANS,
                 **{k: str(v) for k, v in counts.items()},
             }
@@ -549,7 +561,8 @@ def _read_osmium(src: Path, locations: str) -> tuple[Iterator[_Way | None], dict
     # The bus stops come from the same pass.
     tagged, stops = {}, {}
     for n in (osmium.FileProcessor(str(src), osmium.osm.NODE)
-              .with_filter(osmium.filter.KeyFilter("highway", "barrier", ROAD_NODE_FORD, *ROAD_NODE_KEYS))):
+              .with_filter(osmium.filter.KeyFilter("highway", "barrier", "railway", ROAD_NODE_FORD,
+                                                     *ROAD_NODE_KEYS))):
         road_node, stop = is_road_node(n.tags), n.tags.get("highway") == BUS_STOP
         if (road_node or stop) and n.location.valid():
             node = (n.location.lon, n.location.lat, {t.k: t.v for t in n.tags})
