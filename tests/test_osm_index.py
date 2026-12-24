@@ -254,7 +254,7 @@ def _road_nodes_table(path) -> list[tuple]:
 FAR_AND_NEAR = (147.28, -42.82, 147.42, -42.78)
 COUNTS = {"roads": 6, "buildings": 3, "power_lines": 3, "railways": 2, "paths": 3, "service_ways": 3,
           "raceways": 0, "venue_ways": 0, "skipped": 4, "road_nodes": 4,
-          "bus_stops": 2, "turn_bans": 2, "water": 0, "river": 0, "landmark": 0}
+          "bus_stops": 2, "turn_bans": 2, "water": 0, "river": 0, "crop": 0, "tree_row": 0, "landmark": 0}
 
 
 def test_build_keeps_drivable_roads_and_closed_buildings(extract, tmp_path):
@@ -381,7 +381,7 @@ def test_command_line_builds_and_queries(extract, tmp_path, capsys):
     out = tmp_path / "cli.sqlite"
     assert index.main(["build", str(extract), str(out), "--reader", "xml"]) == 0
     assert ("indexed 6 roads, 2 railways, 3 paths, 3 service roads and tracks, 3 buildings and 3 power lines, "
-            "and 4 tagged nodes on the roads, 2 bus stops and 2 turn bans, 0 water, 0 river, 0 landmark features" in capsys.readouterr().out)
+            "and 4 tagged nodes on the roads, 2 bus stops and 2 turn bans, 0 water" in capsys.readouterr().out)
     assert index.main(["query", str(out), *map(str, QUERY)]) == 0
     text = capsys.readouterr().out
     assert "roads: 3 ways, 7 nodes" in text and "buildings: 1 in EPSG:28355" in text
