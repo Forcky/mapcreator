@@ -316,18 +316,19 @@ def test_the_venues_facts_are_whole(way):
     assert len(ids) == len(set(ids))
 
 
-def test_the_rule_s_rail_turns_away_at_an_open_end_and_not_where_another_goes_on():
+def test_the_rule_s_rail_curls_away_at_an_open_end_or_goes_to_the_mapped_one_beside_it():
     ctx = oval()
     line = np.array([[-100.0, -63.0], [100.0, -63.0]])
     none = shapely.Polygon()
-    out = barriers._flared(line, [], [], none, ctx)
-    assert np.allclose(out[0], [-100.0, -63.0 - barriers.FLARE_OUT_M]) and np.allclose(out[-1], [100.0, -65.0])
-    middle = out[np.abs(out[:, 0]) < 87.0]
-    assert np.allclose(shapely.distance(shapely.LineString(line), shapely.points(middle)), 0.0)
-    on = barriers._flared(line, [np.array([[101.0, -63.0], [140.0, -63.0]])], [], none, ctx)
-    assert np.allclose(on[-1], line[-1]) and np.allclose(on[0], [-100.0, -65.0])
-    assert np.allclose(barriers._flared(line, [], [], shapely.box(95.0, -70.0, 105.0, -64.0), ctx)[-1], line[-1])
-    joined = barriers._flared(line, [], [np.array([[101.0, -67.0], [140.0, -67.0]])], none, ctx)
+    out = barriers._finished(line, [], [], none, ctx)
+    deep = barriers.CURL_R_M * (1 - np.cos(np.radians(barriers.CURL_DEG)))
+    assert np.allclose(out[[0, -1], 1], -63.0 - deep) and np.abs(out[:, 0]).max() < 100.0
+    last = out[-1] - out[-2]
+    assert np.degrees(np.arctan2(-last[1], last[0])) > 60.0  # its end faces away from the track, not along it
+    on = barriers._finished(line, [np.array([[101.0, -63.0], [140.0, -63.0]])], [], none, ctx)
+    assert np.allclose(on[-1], line[-1]) and on[0, 1] < -65.0
+    assert np.allclose(barriers._finished(line, [], [], shapely.box(80.0, -70.0, 105.0, -63.5), ctx)[-1], line[-1])
+    joined = barriers._finished(line, [], [np.array([[101.0, -67.0], [140.0, -67.0]])], none, ctx)
     assert np.allclose(joined[-1], [101.0, -67.0])
 
 
@@ -342,14 +343,16 @@ def test_a_mapped_barrier_s_material_says_what_it_is():
     assert kind("wall", "stone") == [("rail", True)]
 
 
-def test_a_mapped_rail_s_end_close_to_the_road_turns_away_from_it():
-    rail = {"id": 7, "tags": {"barrier": "guard_rail"}, "xy": [[-60.0, -56.5], [60.0, -56.5]]}
-    [r] = barriers.plan(venue([rail], **DONE), oval())
+@pytest.mark.parametrize("y", [-56.5, -55.2])  # clear of the road, and mapped too near its edge
+def test_a_mapped_rail_s_end_close_to_the_road_curls_away_from_it(y):
+    rail = {"id": 7, "tags": {"barrier": "guard_rail"}, "xy": [[-60.0, y], [60.0, y]]}
+    ctx = oval()
+    [r] = barriers.plan(venue([rail], **DONE), ctx)
     line = np.array(r["line"])
-    assert line[:, 0].min() == pytest.approx(-66.0, abs=0.1) and line[:, 0].max() == pytest.approx(66.0, abs=0.1)
-    assert np.allclose(line[[0, -1], 1], -58.5, atol=0.1)
+    assert line[:, 0].min() < -60.0 and line[:, 0].max() > 60.0 and (line[[0, -1], 1] < y - 2.0).all()
+    assert shapely.LineString(line).distance(ctx.tarmac) >= 0.5
     far = {**rail, "xy": [[-60.0, -65.0], [60.0, -65.0]]}
-    assert np.array(barriers.plan(venue([far], **DONE), oval())[0]["line"])[:, 0].max() == pytest.approx(60.0)
-    on = {**rail, "id": 8, "xy": [[62.0, -56.5], [80.0, -57.5]]}
-    first = next(r for r in barriers.plan(venue([rail, on], **DONE), oval()) if r["id"] == "w7")
-    assert np.array(first["line"])[:, 0].max() == pytest.approx(60.0)
+    assert np.array(barriers.plan(venue([far], **DONE), ctx)[0]["line"])[:, 0].max() == pytest.approx(60.0)
+    on = {**rail, "id": 8, "xy": [[62.0, y], [80.0, y - 1.0]]}
+    first = next(r for r in barriers.plan(venue([rail, on], **DONE), ctx) if r["id"] == "w7")
+    assert np.array(first["line"])[:, 0].max() == pytest.approx(60.0, abs=0.1)
