@@ -566,3 +566,23 @@ def test_a_gate_with_nowhere_clear_nearby_goes_further_along():
     # A mouth over every place that fits: in the mouth, then, since validation checks only what `fits` does.
     assert layout.clear_gate(50.0, [(40.0, 300.0)], 46.0, 500.0, fits=fits) == 120.5
     assert layout.clear_gate(50.0, [], 46.0, 500.0, fits=lambda d: False) == 50.0
+
+
+def test_a_race_track_s_start_gate_reaches_past_the_pit_lane_beside_it():
+    from mapcreator.pipeline import track_stage
+
+    road = road_model()
+    alone = _quad("1ROAD_000", 0.0, 1000.0, -HALF, HALF)
+    lane = _quad("1ROAD_P60", 0.0, 1000.0, HALF, HALF + 8.0)
+    assert track_stage.wide_start_gate(road, FRAME, validate.RoadSurface([alone]), []) == []
+    built = validate.RoadSurface([alone, lane])
+    [(a, b, more)] = wider = track_stage.wide_start_gate(road, FRAME, built, [])
+    assert a <= road.start_m <= b and 7.0 <= more <= 8.5
+
+    def fits(d: float) -> bool:
+        (_, left), (_, right) = layout.gate_ends(road, FRAME, d, wider)
+        return not validate.gate_problems(built, left, right)
+
+    assert fits(road.start_m)
+    endless = _quad("1ROAD_P60", 0.0, 1000.0, HALF, HALF + 80.0)
+    assert track_stage.wide_start_gate(road, FRAME, validate.RoadSurface([alone, endless]), []) == []
