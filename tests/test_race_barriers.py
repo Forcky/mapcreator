@@ -141,6 +141,15 @@ def test_a_mapped_wall_of_unknown_make_is_an_estimate_until_the_facts_name_it():
     assert (c["kind"], c["estimated"]) == ("concrete", False) and "a report" in c["source"]
 
 
+def test_a_barrier_stops_short_of_a_pit_box():
+    wall = {"id": 7, "tags": {"barrier": "wall"}, "xy": [[-100.0, -65.0], [100.0, -65.0]]}
+    ctx = oval()
+    ctx.records["pit_lane"] = [{"item": "box", "e": 0.0, "n": -63.0}]
+    left = lines(barriers.plan(venue([wall], **DONE), ctx))
+    assert left.distance(shapely.Point(0.0, -63.0)) >= 3.0  # what validation asks
+    assert left.length == pytest.approx(200.0, abs=8.0)
+
+
 def test_a_barrier_an_earlier_item_builds_is_left_to_it():
     wall = {"id": 7, "tags": {"barrier": "wall"}, "xy": [[-100.0, -65.0], [100.0, -65.0]]}
     ctx = oval()

@@ -14,7 +14,7 @@ shipped are used, and nothing is measured from another person's game track. An `
 a rule's, and says so.
 
 A few circuits are public roads the rest of the year, which OpenStreetMap rightly maps as roads. `ROAD_CIRCUITS` lists
-them, so the OSM index keeps the walls and sand beside them as it does beside a raceway.
+them: a circuit driven round one is built as a race track (`pipeline.race_track.as_raceways`).
 """
 
 from __future__ import annotations
@@ -44,6 +44,11 @@ THELIST_PHOTOS = Attribution(
     licence="CC BY 3.0 AU",
     licence_url="https://creativecommons.org/licenses/by/3.0/au/",
 )
+
+
+def circuit(way_id: int) -> int:
+    """The way the track's module is named for, from any way of a circuit on public roads; any other way as it is."""
+    return next((key for key, ways in ROAD_CIRCUITS.items() if way_id in ways), way_id)
 
 
 def load(way_id: int, to_xy=None) -> dict:
