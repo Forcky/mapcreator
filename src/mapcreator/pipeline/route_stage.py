@@ -538,17 +538,22 @@ def find_guided_route(data: dict, tracks: dict, routable: bool, to_xy, points_xy
     One point on the preview's path can spoil it: beside a junction or on a divided road, the build's roads can put it
     on the wrong one, so the route turns back there. The path is then followed again without the points near that
     spot, further out each time (`GUIDE_DROP_M`), the person's middle points among them, which lie on the path or beside
-    it; the start and finish stay. The route found must still be the path (`_strays`)."""
+    it; the start and finish stay. The route found must still be the path (`_strays`).
+
+    A circuit has no ends to stay: where the spot is near its first point, which is also its last, that's left out like
+    any other. The lap is then followed round from the path's point furthest from there, and started again at the place
+    nearest the person's first point."""
     points_xy = np.asarray(points_xy, dtype=float)
-    legs = guide
+    legs, ends, first_out = guide, points_xy, False
+    soft = _guide_path(points_xy, guide)[1:-1] if guide else np.zeros((0, 2))
     for drop_m in GUIDE_DROP_M if guide else ():
-        ends = points_xy if legs is guide else points_xy[[0, -1]]
         try:
             found = find_route(data, tracks, routable, to_xy, ends, guide=legs)
+            if first_out:
+                found = (_started_near(found[0], points_xy[0]), *found[1:])
             found, why = _judged(found, points_xy, max_length_km, circuit, to_xy)
         except osm_graph.RouteError as e:
             why = e
-        path = _guide_path(points_xy, guide)
         if why is None and legs is not guide and _strays(found[0].xy, points_xy, guide):
             log.info("route: without the points near a turn, the preview's path is lost")
             break
@@ -556,11 +561,15 @@ def find_guided_route(data: dict, tracks: dict, routable: bool, to_xy, points_xy
             log.info("route: following the preview's path (%d guide points)", sum(len(leg) for leg in legs))
             return found
         log.info("route: the preview's path can't be followed (%s)", why)
-        soft = path[1:-1] if legs is guide else legs[0]
         if why.xy is None or not len(soft):
             break
-        keep = np.hypot(*(soft - why.xy).T) > drop_m
-        legs = [soft[keep]]
+        soft = soft[np.hypot(*(soft - why.xy).T) > drop_m]
+        first_out = first_out or (circuit and float(np.hypot(*(points_xy[0] - why.xy))) <= drop_m)
+        if first_out and len(soft):
+            k = int(np.argmax(np.hypot(*(soft - points_xy[0]).T)))
+            legs, ends = [np.vstack([soft[k + 1:], soft[:k]])], soft[[k, k]]
+        else:
+            legs, ends, first_out = [soft], points_xy[[0, -1]], False
     if guide:
         log.info("route: routing through the points alone")
     found, why = _judged(find_route(data, tracks, routable, to_xy, points_xy), points_xy, max_length_km, circuit,
@@ -568,6 +577,19 @@ def find_guided_route(data: dict, tracks: dict, routable: bool, to_xy, points_xy
     if why is not None:
         raise why
     return found
+
+
+def _started_near(route: osm_graph.Route, p: np.ndarray) -> osm_graph.Route:
+    """A closed route started again at its place nearest `p`; any other as it is."""
+    if not circuit_core.is_closed(route.xy, 0.01):
+        return route
+    s = cumulative(route.xy)
+    near = _nearest_on_line(np.reshape(p, (1, 2)), route.xy)[0]
+    a, b = route.xy[:-1], route.xy[1:]
+    # The segment it's on: there the way to it from both ends is no longer than the segment.
+    k = int(np.argmin(np.hypot(*(a - near).T) + np.hypot(*(b - near).T) - np.diff(s)))
+    xy, seg_way = circuit_core.roll(route.xy, route.seg_way, float(s[k] + np.hypot(*(near - a[k]))))
+    return osm_graph.Route(xy=xy, seg_way=seg_way, ways=route.ways, retraced_m=route.retraced_m)
 
 
 def _judged(found: tuple[osm_graph.Route, osm_graph.RoadGraph, dict], points_xy: np.ndarray, max_length_km: float,

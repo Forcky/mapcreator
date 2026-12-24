@@ -121,6 +121,33 @@ def test_a_point_on_the_wrong_side_of_the_road_doesn_t_spoil_the_preview_s_path(
     assert summary["retraced_m"] == 0.0 and summary["length_m"] == pytest.approx(0.018 * 81_700, rel=0.02)
 
 
+def test_a_circuit_s_first_point_on_the_wrong_road_doesn_t_spoil_the_preview_s_path(tmp_path, monkeypatch):
+    """Dec 2026, a circuit in the Adelaide Hills: its first point, moved onto the preview's line, was beside another
+    road as the build had it, so every try went in and back out there. Here it's just inside a side street."""
+    xs, ys = (147.300, 147.306, 147.312), (-42.80, -42.792)
+    nodes = {1: (xs[0], ys[0]), 2: (xs[1], ys[0]), 3: (xs[2], ys[0]), 4: (xs[2], ys[1]), 5: (xs[0], ys[1]),
+             6: (xs[1], -42.7990)}
+    data = {"elements": [
+        *[{"type": "node", "id": i, "lon": x, "lat": y} for i, (x, y) in nodes.items()],
+        {"type": "way", "id": 100, "nodes": [1, 2, 3, 4, 5, 1], "tags": {"highway": "secondary", "name": "Block Road"}},
+        {"type": "way", "id": 101, "nodes": [2, 6], "tags": {"highway": "residential", "name": "Side Street"}}]}
+    monkeypatch.setattr(route_stage.osm_roads, "for_bbox", lambda bbox, settings: data)
+    first = Waypoint(lon=xs[1], lat=-42.79996)
+    points = [first, Waypoint(lon=xs[2], lat=-42.796), Waypoint(lon=xs[0], lat=-42.796), first]
+    line = [[xs[1], ys[0]], [xs[2], ys[0]], [xs[2], ys[1]], [xs[0], ys[1]], [xs[0], ys[0]], [xs[1], ys[0]]]
+    with pytest.raises(route_stage.RouteTurnsBack):
+        route_stage.run(Job(track_id="lap", waypoints=points, circuit=True), config.load(), WorkDir(tmp_path / "alone"))
+    job = Job(track_id="lap", waypoints=points, circuit=True,
+              guide=routing.guide({"coordinates": line, "length_m": 3750.0}, points))
+    work = WorkDir(tmp_path / "w")
+    summary = route_stage.run(job, config.load(), work)
+    assert summary["retraced_m"] == 0.0 and summary["length_m"] == pytest.approx(3750, rel=0.02)
+    # The lap still starts at the first place for a start line beside the person's first point.
+    route = json.loads((work.stage(route_stage.STAGE) / "route.geojson").read_text())["features"][0]
+    lon, lat = route["geometry"]["coordinates"][0][:2]
+    assert abs(lat - ys[0]) < 1e-5 and abs(lon - xs[1]) * 81_700 < 120
+
+
 def test_a_path_lost_without_its_points_isn_t_replaced_by_a_longer_way(monkeypatch):
     # The second try finds a drivable route three times as long: it isn't the road the person saw.
     xy = np.array([[0.0, 0.0], [1000.0, 0.0]])
