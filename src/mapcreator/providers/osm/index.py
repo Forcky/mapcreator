@@ -69,6 +69,7 @@ from mapcreator.providers.base import LONLAT_CRS
 from mapcreator.providers.osm import features
 from mapcreator.providers.osm.overpass import (DRIVABLE, PATHS, RACEWAY, RAILWAYS, SERVICE, TURN_BANS,
                                                VENUE_BARRIERS, VENUE_NATURAL, route_way)
+from mapcreator.providers.venues import ROAD_CIRCUITS
 
 # Bump when the table layout changes; queries refuse an index built for another layout. An older layout still
 # answers what it holds, so a worker keeps building tracks until its index is rebuilt: layout 1 has no power lines,
@@ -417,11 +418,14 @@ def _xml_features(src: Path) -> Iterator:
 
 
 def _keep_beside_raceways(con: sqlite3.Connection) -> int:
-    """Keep the waiting ways (`beside`) whose box is within VENUE_REACH_DEG of a raceway's; how many there were. The
-    buildings that near keep their names ("Control Tower", "Flag Point 3"), which no other building does."""
+    """Keep the waiting ways (`beside`) whose box is within VENUE_REACH_DEG of a raceway's, or of a race track's on
+    public roads (`venues.ROAD_CIRCUITS`); how many there were. The buildings that near keep their names ("Control
+    Tower", "Flag Point 3"), which no other building does."""
     by = ("b.maxx >= r.minx - :m AND b.minx <= r.maxx + :m AND b.maxy >= r.miny - :m AND b.miny <= r.maxy + :m")
-    near = f"SELECT DISTINCT b.id FROM raceway_rtree r JOIN beside b ON {by}"
-    named = con.execute("SELECT DISTINCT w.id, w.tags_json, n.name FROM raceway_rtree r "
+    roads = ",".join(str(int(i)) for ids in ROAD_CIRCUITS.values() for i in ids)
+    tracks = f"(SELECT * FROM raceway_rtree UNION ALL SELECT * FROM road_rtree WHERE id IN ({roads}))"
+    near = f"SELECT DISTINCT b.id FROM {tracks} r JOIN beside b ON {by}"
+    named = con.execute(f"SELECT DISTINCT w.id, w.tags_json, n.name FROM {tracks} r "
                         f"JOIN building_rtree b ON {by} JOIN named n ON n.id = b.id JOIN ways w ON w.id = b.id",
                         {"m": VENUE_REACH_DEG}).fetchall()
     con.executemany("UPDATE ways SET tags_json = ? WHERE id = ?",
