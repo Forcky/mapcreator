@@ -69,6 +69,7 @@ LEVEL_REACH_M = 10.0
 LEVEL_SHARE = 0.25  # the low side of those heights: the rest is bank, where the map and the DEM differ by a metre
 BANK_SHARE = 0.15
 SMOOTH_ALONG_M = 25.0
+ACROSS_M, ACROSS_SHARE = 15.0, 0.1  # on a coarse DEM: a river's level is the low side of all this near along it
 SATELLITE_CLEAR_M = 12.0  # satellite water beside mapped water counts only where it's over twice this wide
 CHANNEL_M = 8.0  # a river mapped as a line is drawn only where the ground this far to both sides is higher...
 CHANNEL_DEEP_M = 0.3  # ...by this much
@@ -377,7 +378,8 @@ def _river(poly, corridor, dem_sample: Sampler, lakes, coarse: bool = False) -> 
         lap = diags(np.asarray(off.sum(axis=1)).ravel()) - off
         return spsolve(csr_matrix(diags(w + 1e-9) + lap).tocsc(), w * z)
 
-    level = smooth(level, weight, SMOOTH_ALONG_M)
+    # On a coarse DEM the banks' heights aren't mixed first: `_downhill` takes the low one.
+    level = smooth(level, weight, STEP_M if coarse else SMOOTH_ALONG_M)
     level = _downhill(level, csr_matrix((length, (a, b)), shape=(n, n)), coarse)
     level = smooth(level, np.ones(n), STEP_M)
     for lake, at in lakes:  # and what's left of a step there is spread along the river
@@ -391,21 +393,30 @@ def _river(poly, corridor, dem_sample: Sampler, lakes, coarse: bool = False) -> 
 
 def _downhill(level: np.ndarray, graph, low: bool = False) -> np.ndarray:
     """Levels that never rise on the way down the river: the middle of two such answers, the bumps cut through and the
-    hollows filled. With `low`, only the first: water far under its banks looks right, and over them it doesn't. The way
-    down is the shortest one through the water to its lower end."""
+    hollows filled. With `low` it's one level across the river, the low side of what's there, with the bumps cut through
+    alone: water far under its banks looks right, and over them, or higher at one bank than the other, it doesn't. The
+    way down is the shortest one through the water to its lower end."""
     first = dijkstra(graph, directed=False, indices=int(np.argmin(level)))
     one = int(np.argmax(np.where(np.isfinite(first), first, -1.0)))
     d = dijkstra(graph, directed=False, indices=one)
     other = int(np.argmax(np.where(np.isfinite(d), d, -1.0)))
     out = one if level[one] <= level[other] else other
     dist, back = dijkstra(graph, directed=False, indices=out, return_predecessors=True)
+    if low:
+        reach = np.flatnonzero(np.isfinite(dist))
+        along = np.arange(0.0, dist[reach].max() + ACROSS_M, ACROSS_M)
+        near = cKDTree(dist[reach][:, None]).query_ball_point(along[:, None], ACROSS_M)
+        z = np.array([np.quantile(level[reach[i]], ACROSS_SHARE) if i else np.nan for i in near])
+        ok = np.isfinite(z)
+        z = np.minimum.accumulate(z[ok][::-1])[::-1]  # from the top down, never up again
+        return np.where(np.isfinite(dist), np.interp(dist, along[ok], z), level)
     order = [int(i) for i in np.argsort(dist) if np.isfinite(dist[i]) and back[i] >= 0]
     filled, cut = level.copy(), level.copy()
     for i in order:
         filled[i] = max(filled[i], filled[back[i]])
     for i in reversed(order):
         cut[back[i]] = min(cut[back[i]], cut[i])
-    return cut if low else (filled + cut) / 2
+    return (filled + cut) / 2
 
 
 def banks(water: list[WaterBody], corridor, footprint) -> np.ndarray:

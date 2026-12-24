@@ -237,6 +237,18 @@ def test_on_a_coarse_dem_a_river_keeps_under_the_low_ground_beside_it():
     assert over_the_banks(True) < 0.3 < 1.0 < over_the_banks(False)
 
 
+def test_on_a_coarse_dem_a_river_is_level_from_bank_to_bank():
+    def tilted(x, y):  # its north bank read up to 4 m too high, as a coarse DEM does below a steep hill
+        return 20.0 - (np.asarray(x, float) - E0) / 500 + np.clip(np.asarray(y, float) - N0 - 30, 0, 40) / 10
+
+    wide = shapely.box(E0 - 600, N0 + 30, E0 + 900, N0 + 70)
+    (b,) = water.mapped([water.Mapped(wide, flowing=True)], *corridor_and_road(), tilted, True)
+    x = np.arange(E0 - 250, E0 + 650, 20.0)
+    south, north = (b.level_at(x, np.full(len(x), N0 + y)) for y in (31.0, 69.0))
+    assert np.abs(north - south).max() < 0.25
+    assert (north < tilted(x, np.full(len(x), N0 + 30.0)) + 0.3).all()  # by the low bank
+
+
 def test_mapped_water_is_drawn_on_into_its_bank_but_not_onto_other_water_or_far_under_a_road():
     corridor, road = corridor_and_road()
     lake = water.WaterBody(LAKE, 5.0, mapped=True)

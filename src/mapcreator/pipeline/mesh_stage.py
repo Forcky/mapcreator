@@ -414,6 +414,8 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         if crossed is not None:
             crossed["built"] = cross_built
     water, bank_points = _water(c, rb, dem, settings, region, extra)
+    if decks and not cut_batters(dem):  # on coarse ground a deck's gap is carved, and its own points hold it there
+        bank_points = decks.clear_of(bank_points)
     water_clear = mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra)[1] if water else None  # the roads' own ground
     if gmap is not None and any(w.mapped for w in water):
         gmap.water = shapely.union_all([w.polygon for w in water])
