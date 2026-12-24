@@ -912,7 +912,21 @@ def terrain_region(rb: Ribbon, corridor_m: float, extra: Footprint | None = None
         footprint = _footprint(rb, extra)[3]
     centre_cols = rb.road_cols.start + 2
     centre_xy = np.column_stack([rb.e[:, centre_cols], rb.n[:, centre_cols]])
-    return shapely.LineString(centre_xy).buffer(corridor_m, quad_segs=16), footprint
+    return _corridor(centre_xy, corridor_m), footprint
+
+
+def _corridor(centre_xy: np.ndarray, corridor_m: float):
+    """Everything within `corridor_m` of the centreline. A wide buffer of a winding line can come back from GEOS (seen
+    in 3.14.1) with a false hole of a few square metres well inside it, which would leave a hole in the ground: those
+    are filled. A hole that a loop encloses out of the corridor's reach is kept."""
+    line = shapely.LineString(centre_xy)
+    corridor = line.buffer(corridor_m, quad_segs=16)
+    out = []
+    for part in shapely.get_parts(corridor):
+        real = [ring for ring in part.interiors
+                if line.distance(shapely.Polygon(ring).representative_point()) > 0.99 * corridor_m]
+        out.append(part if len(real) == len(part.interiors) else shapely.Polygon(part.exterior, real))
+    return out[0] if len(out) == 1 else shapely.unary_union(out)
 
 
 def _skirt_triangles(rb: Ribbon, first: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
