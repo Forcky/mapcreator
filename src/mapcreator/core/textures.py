@@ -642,6 +642,61 @@ def ballast(size: int = 256, seed: int = 81) -> Image.Image:
     return Image.fromarray(np.clip(grey * (1 - 0.5 * rust) + brown * 0.5 * rust, 0, 255).astype(np.uint8))
 
 
+SLEEPER_ROWS = 4  # in one tile, as `railways.SLEEPERS`
+
+
+def sleepers(kind: str, size: int = 256) -> Image.Image:
+    """A railway's bed from above (`core.railways`): SLEEPER_ROWS sleepers up the tile, across 2.5 m of its 3 m, in ballast.
+    `kind`: "timber" (weathered hardwood), "concrete", or "old" (a disused line's: grey timber, weeds in the stone)."""
+    colour, seed = {"timber": ((104.0, 88.0, 74.0), 611), "concrete": ((168.0, 164.0, 154.0), 621),
+                    "old": ((112.0, 104.0, 94.0), 631)}[kind]
+    out = np.asarray(ballast(size), float)
+    if kind == "old":
+        weeds = np.clip((tileable_noise(size, 1.1, seed + 3) - 0.42) * 4.0, 0.0, 1.0)[..., None]
+        out = out * (1 - 0.75 * weeds) + 0.75 * weeds * np.array([112.0, 112.0, 62.0])
+    rows, cols = np.mgrid[0:size, 0:size]
+    pitch = size / SLEEPER_ROWS
+    row = (rows // pitch).astype(int)
+    rng = np.random.default_rng(seed)
+    tone = rng.uniform(0.88, 1.12, SLEEPER_ROWS)[row]
+    shift = rng.uniform(-0.012, 0.012, SLEEPER_ROWS)[row] * size * (kind != "concrete")
+    along = np.abs((rows % pitch) / pitch - 0.5) * 0.65  # metres from the sleeper's middle
+    across = np.abs(cols + shift - size / 2) / size * 3.0
+    on = (along <= 0.115) & (across <= 1.25)
+    edge = on & ((along > 0.10) | (across > 1.23))
+    grain = tileable_noise((size, size), 0.7, seed + 1)
+    wood = np.array(colour) * (tone * (0.8 + 0.4 * grain))[..., None]
+    out[on] = wood[on]
+    out[edge] *= 0.7
+    if kind == "old":
+        out = out * (1 - 0.35 * weeds) + 0.35 * weeds * np.array([112.0, 112.0, 62.0])
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
+
+
+def rust(size: int = 128, seed: int = 641) -> Image.Image:
+    """A disused line's rails (`core.railways`)."""
+    v = 0.5 * tileable_noise(size, 1.2, seed) + 0.5 * tileable_noise(size, 0.3, seed + 1)
+    return Image.fromarray(_mix(np.array([112.0, 72.0, 50.0]), v, np.array([0.5, 0.5, 0.5])))
+
+
+def rail_flush(size: int = 256, seed: int = 651, *, old: bool = False) -> Image.Image:
+    """A rail across a road with the gap a wheel's flange runs in beside it (`core.railways`), from its outer side at
+    the left to its inner: FLUSH_W wide, the rail in the middle, and clear at both sides, so it thins out evenly in the
+    texture's smaller sizes."""
+    from mapcreator.core import railways as rw
+
+    x = ((np.arange(size) + 0.5) / size - 0.5) * rw.FLUSH_W
+    soft = 1.5 * rw.FLUSH_W / size
+    rail, gap = rw.RAIL_W / 2, rw.RAIL_W / 2 + rw.GROOVE_W
+    alpha = np.clip((x + rail) / soft + 0.5, 0, 1) * np.clip((gap - x) / soft + 0.5, 0, 1)
+    dark = np.clip((x - rail) / soft + 0.5, 0, 1)[None, :, None]
+    metal = np.asarray((rust if old else steel)(size), float)[..., :3] * (1.0 if old else 1.25)  # polished by wheels
+    grit = _mix(np.array([38.0, 36.0, 34.0]), tileable_noise(size, 0.4, seed), np.array([0.5] * 3)).astype(float)
+    rgb = metal * (1 - dark) + grit * dark
+    return Image.fromarray(np.dstack([np.clip(rgb, 0, 255), np.broadcast_to(alpha * 255, (size, size))]).round()
+                           .astype(np.uint8), "RGBA")
+
+
 TGSI_DOTS = 12  # truncated domes across one tile (TGSI_TILE_M, 0.6 m): 50 mm centres
 
 
@@ -727,7 +782,10 @@ LIBRARY = {"asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_p
            "road_race": road_race, "gravel_road": gravel_road,
            "gravel_road_narrow": gravel_road_narrow, "dirt_road": dirt_road, "dirt_road_narrow": dirt_road_narrow,
            "track_mouth": track_mouth, "grass": grass, "ground": ground, "steel": steel, "water": water,
-           "kerb": kerb, "ballast": ballast, "ground_cut": ground_cut, "tunnel_light": tunnel_light,
+           "kerb": kerb, "ballast": ballast, "rail_rust": rust, "rail_flush": rail_flush,
+           "rail_flush_old": partial(rail_flush, old=True),
+           **{f"track_{kind}": partial(sleepers, kind) for kind in ("timber", "concrete", "old")},
+           "ground_cut": ground_cut, "tunnel_light": tunnel_light,
            "ground_cut_red": partial(ground_cut, seed=271, colours=CUT_RED),
            **{name: partial(ground_cover, name) for name in GROUND_COVERS}}
 LIBRARY |= {f"{name}_wall": partial(masonry, name) for name in MASONRY}

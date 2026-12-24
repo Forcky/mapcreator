@@ -49,6 +49,11 @@ FADE_SUFFIX = "_fade"  # a crossing road's fading end (`crossing_roads.FADE_SUFF
 
 # By material name.
 KINDS = {
+    # Railways and level crossings (`railways`): what lies in the road, signs, timber, and concrete and rusty steel.
+    **dict.fromkeys(("rail_flush", "rail_flush_old", "crossing_paint"), PUDDLES),
+    **dict.fromkeys(("crossing", "crossing_retro"), SMOOTH),
+    **dict.fromkeys(("track_timber", "track_old"), ROUGH),
+    **dict.fromkeys(("track_concrete", "rail_rust"), PLAIN),
     **dict.fromkeys(("road", "road_plain", "road_race", "race_link", "pit_asphalt", "run_off", "paddock_seal"), SEAL),
     **dict.fromkeys(("kerb", "kerb_lip", "lane_paint", "sign_paint", "parking_paint", "startline", "racepaint", "rubber",
                      "paddock_concrete"), PUDDLES),

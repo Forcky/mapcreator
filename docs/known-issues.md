@@ -527,6 +527,17 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Zebra stripes on a side road** are drawn only where its stub is (none on the examples yet). A zebra across a road with a centre line has the line showing between the stripes; real ones break it.
 - **Rural roads:** Brinktop Road and Grasstree Hill get nothing new. Their bboxes hold tagged give-ways, but none within 30 m of a junction on the route: Grasstree Hill's one on the route itself is within 70 m of the route's end (the end wall), the rest are at side roads' far ends.
 
+## Railway lines and level crossings (`core/railways.py`)
+
+- **In game (25 Dec 2026, CSP 0.2.11, Glenstone Road and Adamstown):** no jolt at 60 and 100 km/h, the AI cars drive through, the signs read right by day and night, and Adamstown ran 1.6% slower than without its lines. The rails broke into dashes from 25 m, and the ballast stopped short of the road in an open end. Both were redrawn and passed a second look: no dashes at 50 or 25 m, though the rails are faint until about 10 m. Left: close up, the ballast's edge beside the road is ragged by up to 0.25 m either way, and at Glenstone Road it covers a little of the white edge line.
+- **Which sign** a Tasmanian crossing without signals has isn't in theLIST. GIVE WAY is drawn unless OSM tags a STOP sign, and the attribution file calls it an estimate.
+- **Outside Tasmania and NSW** the control comes from OSM alone, and the level crossings' tags are in the index only from layout 8 as built from this code on. Without them a crossing has its crossbuck and nothing else. Western Australia publishes a list, but its page gives two different licences, so it isn't used.
+- **Trams need that index too.** Their overhead wires, stops and platforms aren't drawn; nor are a railway's.
+- **The line beside the road is visual only:** a car drives through the bed, on the ground under it.
+- **On a coarse DEM** (30 m) a bank or cutting isn't in the ground, so a line along a hillside is left out where the ground falls too steeply across it.
+- **Not drawn:** RAIL X on the road, yellow box markings and barrier lines before a crossing (no public source gives their size), pedestrian gates, crossing panels, and booms or signals on side roads.
+- **A level crossing's queue** isn't there: no trains run, so the lamps stay off and the booms up.
+
 ## Bus stops and no-turn signs (`core/bus_stops.py`, `core/signs.py`)
 
 - **Not seen in the game yet.** To check: a shelter reads right from the driver's seat and at night, its slab sits on a sloping footpath without a gap, a car stops at its walls and drives in at its open front, and the bus sign and no-turn signs are readable by 40 m.

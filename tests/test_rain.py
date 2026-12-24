@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from mapcreator import core
-from mapcreator.core import (buildings, far_ground, grass, kn5, landmarks, package, police_car, race, rain,
+from mapcreator.core import (buildings, far_ground, grass, kn5, landmarks, package, police_car, race, railways, rain,
                              street_lights, tunnels, validate)
 from mapcreator.core.mesh import RACE_ROAD, ROAD_TEXTURE
 from mapcreator.core.race import (barriers, footbridges, paddock, pit_buildings, pit_lane, ripple_strips, rubber, stands,
@@ -23,7 +23,8 @@ from mapcreator.pipeline import track_stage
 
 def every_material() -> set[str]:
     """The names of the materials our modules make, from their own constants."""
-    out = {RACE_ROAD, "grass", "water", "walls", "soffit", "parapet", "footpath_asphalt", "footpath_concrete",
+    out = {*railways.SLEEPER_KINDS.values(), railways.RUST, railways.FLUSH, railways.FLUSH_OLD, railways.BED,
+           RACE_ROAD, "grass", "water", "walls", "soffit", "parapet", "footpath_asphalt", "footpath_concrete",
            *ROAD_TEXTURE, *(f"{r}_fade" for r in ROAD_TEXTURE), *PATHS, *POWER_COLOURS, *MATERIAL_TABLE,
            *(c.material for c in grass.CLASSES), *(f"wall_{k}" for k in buildings.BAY_M), "roof_membrane",
            *street_lights.LENS.values(), *barriers.KN5, ripple_strips._look({"colours": ["red", "white"]}),

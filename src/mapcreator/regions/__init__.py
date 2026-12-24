@@ -114,6 +114,10 @@ class Region:
     landmarks_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
     # By `Mapped.source`, for other maps' water.
     waterways_credits: dict[str, Attribution] = field(default_factory=dict, hash=False)
+    # What controls each railway level crossing in a box (west, south, east, north, WGS84) by the state's own record:
+    # `{"lon", "lat", "control"}` (`core.railways`), or None. Without it a build takes OpenStreetMap's word.
+    level_crossings: Callable[[tuple, Settings], list] | None = None
+    level_crossings_attribution: Attribution | None = None
     country: str = "Australia"
     state: str = ""
     height_datum: str = "AHD"
@@ -487,6 +491,18 @@ def _tas_landmarks_attributions() -> dict[str, Attribution]:
     return {tl.SOURCE: tl.ATTRIBUTION, "OpenStreetMap": OSM_LANDMARKS}
 
 
+def _tas_level_crossings(bbox, settings: Settings):
+    from mapcreator.providers.tas_list.level_crossings import records
+
+    return records(bbox, settings)
+
+
+def _tas_level_crossings_attribution() -> Attribution:
+    from mapcreator.providers.tas_list.level_crossings import ATTRIBUTION
+
+    return ATTRIBUTION
+
+
 TASMANIA = Region(
     key="tas",
     name="Tasmania",
@@ -506,6 +522,8 @@ TASMANIA = Region(
     waterways_attribution=_tas_waterways_attribution(),
     landmarks=_tas_landmarks,
     landmarks_attributions=_tas_landmarks_attributions(),
+    level_crossings=_tas_level_crossings,
+    level_crossings_attribution=_tas_level_crossings_attribution(),
     kerb_lines=_tas_kerb_lines,
     street_trees=_tas_street_trees,
     kerb_use=_tas_kerb_use,
@@ -1001,6 +1019,19 @@ def mga_zone(lon: float) -> int:
     return int(math.floor((lon + 180) / 6)) + 1
 
 
+def _nsw_level_crossings(bbox, settings: Settings):
+    """New South Wales' crossings (`providers.nsw.level_crossings`); none are in the other states."""
+    from mapcreator.providers.nsw.level_crossings import records
+
+    return records(bbox)
+
+
+def _nsw_level_crossings_attribution() -> Attribution:
+    from mapcreator.providers.nsw.level_crossings import ATTRIBUTION
+
+    return ATTRIBUTION
+
+
 @lru_cache(maxsize=None)
 def australia(zone: int) -> Region:
     epsg = 28300 + zone  # GDA94 / MGA zone N
@@ -1019,6 +1050,8 @@ def australia(zone: int) -> Region:
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
                   landmarks=_mainland_landmarks(epsg), landmarks_attributions=_mainland_landmarks_attributions(),
                   waterways_credits=_mainland_waterways_credits(),
+                  level_crossings=_nsw_level_crossings if zone in (54, 55, 56) else None,
+                  level_crossings_attribution=_nsw_level_crossings_attribution() if zone in (54, 55, 56) else None,
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
                   understorey=_vic_understorey(epsg),
                   grass=_mainland_grass(epsg), farms=_mainland_farms(epsg),

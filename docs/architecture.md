@@ -10,7 +10,8 @@ job.json (waypoints, width option, layouts, junctions)
 route     01_route     snapped OSM centreline and its ways' tags (roads from the local OSM index); the side-road
                        junctions and roundabouts along it (junctions.json); the ramps meeting it at a slip angle
                        (ramps.json); the roads crossing over or under it (crossings.json), and the railways and
-                       paths crossing it (crossing_lines.json)
+                       paths crossing it (crossing_lines.json); the railway lines near it and its level crossings
+                       (railways.json)
                        a race track's surroundings and facts (venue.json)
 profile   02_profile   DEM sampling, smoothing with a grade-change limit and grade cap, bridge dips filled, humps
                        under a road crossing over bridged; bridges the DEM doesn't hold (older than them, or too
@@ -34,7 +35,8 @@ mesh      04_mesh      road chunks (≤ 65,535 vertices each), verges, the side 
                        stub's closure and police
                        cars at some major ones (closures.json), the roads crossing it and the bridges over it, with their
                        piers and abutments (crossing_roads.json), footbridges and rail bridges over the route and paths
-                       and railways under its bridges (rail_and_paths.json), paddock fences along the parcels'
+                       and railways under its bridges (rail_and_paths.json), railway lines and level crossings
+                       (railways.json), paddock fences along the parcels'
                        boundary (fences.json), AC dummies
 scenery   04b_scenery  trees (canopy model, else ESA WorldCover masked by Meta/WRI canopy), typed by TASVEG in Tasmania, trunk colliders, orchards' trees and the rows of vines and crops planned (farm_rows.npz, built by the track stage), buildings from footprints (none on a side road's first 100 m or its stub, on a roundabout's ring or small island, on a road crossing the route or under a bridge over it)
                        and silos, tanks, towers and wind turbines where they're mapped, with the country out to those past the

@@ -23,7 +23,7 @@ from mapcreator.core import gates as gates_core
 from mapcreator.core import junctions as junctions_core
 from mapcreator.core import layout as layout_core
 from mapcreator.core import pram_ramps
-from mapcreator.core import rail_and_paths
+from mapcreator.core import rail_and_paths, railways
 from mapcreator.core import section as section_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import signals as signals_core
@@ -976,7 +976,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     (work.stage(STAGE) / BRIDGE_RECORDS).unlink(missing_ok=True)
     records, records_state = _bridge_records(route, region, settings)
     summary |= _write_crossings(g, route, region, work, records)
-    summary |= _write_crossing_lines(data, g, route, region, settings, work, records)
+    road_nodes = _road_nodes(data, region, settings, _bbox(job, 0.02)) if raceway is None else (None, None)
+    summary |= _write_crossing_lines(data, g, route, region, settings, work, records, road_nodes[0])
+    if road_nodes[0] is not None:  # a railway's crossing isn't a pedestrian's, whatever its `crossing` tag says
+        road_nodes = ([n for n in road_nodes[0]
+                       if n["tags"].get("railway") not in osm_index.ROAD_NODE_RAILWAY], road_nodes[1])
     (work.stage(STAGE) / race_track.VENUE).unlink(missing_ok=True)
     if raceway is not None:
         # A race track (`core.race`): its footbridges, pit lane, other layouts and access roads are its own items', so
@@ -989,7 +993,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # The tagged nodes on the roads and tracks: the gates, cattle grids and fords on the route (`core.gates`), and with
     # the junctions the signals, signs and crossings.
     if raceway is None:
-        road_nodes = _road_nodes(data, region, settings, _bbox(job, 0.02))
         summary |= _write_gates(road_nodes, route, region, work)
     else:
         (work.stage(STAGE) / gates_core.FILE).unlink(missing_ok=True)
@@ -1054,8 +1057,7 @@ def _road_nodes(data: dict, region, settings: Settings,
         return None, "the OSM index was built before traffic signals and other tagged road nodes were kept: rebuild it"
     except httpx.HTTPError:
         return None, "the Overpass server didn't answer"
-    # A node kept only for its level crossing says nothing of signals, signs or gates.
-    elements = [e for e in found_nodes["elements"] if not osm_index.is_level_crossing_only(e.get("tags") or {})]
+    elements = found_nodes["elements"]
     to_xy = region.to_xy()
     x, y = to_xy.transform([e["lon"] for e in elements], [e["lat"] for e in elements]) if elements else ([], [])
     return [{"id": e["id"], "xy": (float(a), float(b)), "tags": e.get("tags") or {}}
@@ -1297,15 +1299,16 @@ def _signed_heights(found: list[dict], g: osm_graph.RoadGraph, route: osm_graph.
                 c["roads_under"] = others
 
 
-LINES_MARGIN_DEG = 0.003  # railways and paths are fetched in the route's box with this much more round it
+LINES_MARGIN_DEG = 0.0085  # railways and paths are fetched in the route's box with this much more round it (700 m)
 
 
 def _write_crossing_lines(data: dict, g: osm_graph.RoadGraph, route: osm_graph.Route, region, settings: Settings,
-                          work: WorkDir, records=None) -> dict:
+                          work: WorkDir, records=None, tagged: list[dict] | None = None) -> dict:
     """Write crossing_lines.json (`core.rail_and_paths`): the railways and paths crossing over or under the route, each
     over it with the whole bridge it's part of, its approaches and the roads that bridge passes over. Without them
     (an OSM index built before they were kept, or Overpass not answering) the file lists none and says why, and the
-    build goes on."""
+    build goes on. And railways.json (`_write_railways`), from the same answer and the tagged road nodes (`tagged`)."""
+    (work.stage(STAGE) / railways.FILE).unlink(missing_ok=True)
     head = {"version": rail_and_paths.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}"}
     lon, lat = region.to_lonlat().transform(route.xy[:, 0], route.xy[:, 1])
     m = LINES_MARGIN_DEG
@@ -1330,17 +1333,18 @@ def _write_crossing_lines(data: dict, g: osm_graph.RoadGraph, route: osm_graph.R
     road_ways = [e for e in data["elements"] if e["type"] == "way" and e["id"] in route_ids]
     used = {n for w in road_ways for n in w["nodes"]}
     road_nodes = [e for e in data["elements"] if e["type"] == "node" and e["id"] in used]
-    # Not trams: they lie in the streets they run along, and the bridges here are railways' and paths'.
-    line_ways = [e for e in lines["elements"] if e["type"] == "way"
-                 and (e.get("tags") or {}).get("railway") != "tram"]
+    line_ways = [e for e in lines["elements"] if e["type"] == "way"]
     line_nodes = [e for e in lines["elements"] if e["type"] == "node"]
-    net = osm_graph.build({"elements": road_nodes + line_nodes + road_ways + line_ways}, to_xy)
+    # Not trams: they lie in the streets, and those that don't are on no bridge this can place.
+    bridged = [w for w in line_ways if (w.get("tags") or {}).get("railway") != railways.TRAM]
+    net = osm_graph.build({"elements": road_nodes + line_nodes + road_ways + bridged}, to_xy)
     index_of = {w["id"]: i for i, w in enumerate(net.ways)}
     seg_way = np.array([index_of[route.ways[int(w)]["id"]] for w in route.seg_way], dtype=np.int64)
     found = rail_and_paths.find(net, route.xy, seg_way, to_lonlat=region.to_lonlat())
     if line_nodes:
-        ids = [e["id"] for e in line_nodes]
-        x, y = to_xy.transform([e["lon"] for e in line_nodes], [e["lat"] for e in line_nodes])
+        known = road_nodes + line_nodes  # a line's node on the route may come with the roads alone
+        ids = [e["id"] for e in known]
+        x, y = to_xy.transform([e["lon"] for e in known], [e["lat"] for e in known])
         where = dict(zip(ids, zip(x, y)))
     else:
         where = {}
@@ -1359,9 +1363,45 @@ def _write_crossing_lines(data: dict, g: osm_graph.RoadGraph, route: osm_graph.R
     if records is not None:
         bridge_records.annotate(found["crossings"], records, route.xy)
     work.write_json(STAGE, CROSSING_LINES, {**head, "version": found.pop("version"), **found})
-    return {"crossing_lines": {"over": sum(c["relation"] == "over" for c in found["crossings"]),
-                               "under": sum(c["relation"] == "under" for c in found["crossings"]),
-                               "unresolved": len(found["unresolved"])}}
+    summary = {"crossing_lines": {"over": sum(c["relation"] == "over" for c in found["crossings"]),
+                                  "under": sum(c["relation"] == "under" for c in found["crossings"]),
+                                  "unresolved": len(found["unresolved"])}}
+    return summary | _write_railways(ways, data, route, used, found["unresolved"], tagged, bbox, region, settings, work)
+
+
+def _write_railways(ways: dict, data: dict, route: osm_graph.Route, route_nodes: set[int], unresolved: list[dict],
+                    tagged: list[dict] | None, bbox: tuple, region, settings: Settings, work: WorkDir) -> dict:
+    """Write railways.json (`core.railways.find`): the railway lines near the route and the level crossings on it, what
+    controls each from the state's own record (`Region.level_crossings`) or its OSM node. None near: no file."""
+    rail = {wid: w for wid, w in ways.items() if railways.drawn_kind(w.tags) is not None}
+    if not rail:
+        return {}
+    records = []
+    if region.level_crossings is not None:
+        try:
+            records = region.level_crossings(bbox, settings)
+        except Exception as e:  # noqa: BLE001 - it says what stands at a crossing, never whether there is one
+            log.warning("no record of what controls the level crossings (%s: %s)", type(e).__name__, e)
+    to_xy = region.to_xy()
+    nodes = [e for e in data["elements"] if e["type"] == "node"]
+    x, y = to_xy.transform([e["lon"] for e in nodes], [e["lat"] for e in nodes])
+    doc = railways.find(
+        rail, dict(zip((e["id"] for e in nodes), zip(x, y))), route.xy, route_nodes,
+        node_tags={n["id"]: n["tags"] for n in tagged or []}, unresolved=unresolved,
+        records=[{"xy": to_xy.transform(r["lon"], r["lat"]), "control": r["control"]} for r in records],
+        default_gauge=railways.state_gauge(region.state))
+    if not doc["lines"]:
+        return {}
+    work.write_json(STAGE, railways.FILE, {"version": doc.pop("version"), "crs": f"EPSG:{region.epsg}", **doc})
+    if any("record" in (c["control_from"] or "") for c in doc["crossings"]):
+        _credit(work, [region.level_crossings_attribution])
+    return {"railways": {"lines": len(doc["lines"]), "level_crossings": len(doc["crossings"])}}
+
+
+def rail_lines(work: WorkDir) -> dict | None:
+    """The railway lines and level crossings, as railways.json lists them: None without any."""
+    path = work.root / STAGE / railways.FILE
+    return work.read_json(STAGE, railways.FILE) if path.exists() else None
 
 
 def crossing_lines(work: WorkDir) -> list[dict]:

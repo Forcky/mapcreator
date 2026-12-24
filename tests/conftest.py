@@ -17,6 +17,14 @@ def _offline_overpass(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _offline_level_crossings(monkeypatch):
+    """Nor theLIST for its railway crossings: a test that needs one stubs `level_crossings._fetch` or `httpx` itself."""
+    from mapcreator.providers.tas_list import level_crossings
+
+    monkeypatch.setattr(level_crossings, "records", lambda bbox, settings: [])
+
+
+@pytest.fixture(autouse=True)
 def _fresh_corridor_memo():
     """Each test reads its own mirrors: nothing a test loaded through `providers.corridor_memo` reaches the next."""
     from mapcreator.providers import corridor_memo
