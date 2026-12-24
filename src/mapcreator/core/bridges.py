@@ -118,6 +118,7 @@ DECK_DEPTH_M = crossing_roads.DECK_DEPTH_M  # the fascia, from the kerb's top do
 EDGE_BEAM_M = 0.6  # on the ground the fascia reaches this far below the kerb, into the batter
 CLEAR_M = 0.5  # the ground under an open deck stays at least this far below its underside
 GUARD_M = 0.5  # and so does the ground this far beyond its fascia
+BANK_OFF_M = 3.0  # a shoreline's terrain points this far off an open deck on coarse ground (`Decks.clear_of`)
 ABUT_SET_M = 0.1  # an abutment's foot is this far into the span from its row
 GROUND_STEP_M = 2.0  # points under an open deck: every this many metres along it
 GROUND_ACROSS_M = 4.0  # and at most this far apart across it
@@ -774,6 +775,13 @@ class Decks:
             rb.h[r[over], k[over]] = cap[over]
             lowered += int(over.sum())
         return lowered
+
+    def clear_of(self, pts: np.ndarray) -> np.ndarray:
+        """The points (n, 2) that aren't under an open deck or within BANK_OFF_M of its zone: a shoreline's point just
+        beside a deck draws a triangle up into it."""
+        for sp in self.spans if len(pts) else ():
+            pts = pts[~shapely.dwithin(sp.zone, shapely.points(pts), BANK_OFF_M)]
+        return pts
 
     def footprint_points(self, fp: mesh.Footprint | None, ground) -> mesh.Footprint | None:
         """`fp` with the abutments' feet and the points under each open deck (`edges`), their heights from `ground`

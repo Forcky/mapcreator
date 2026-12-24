@@ -184,6 +184,81 @@ def test_a_river_mapped_as_a_line_is_drawn_only_in_a_channel():
     assert water.mapped(shapes, *corridor_and_road(), lambda x, y: np.asarray(y, float) - N0) == []  # a hillside
 
 
+def test_a_line_that_may_lie_off_its_river_is_moved_into_the_channel():
+    middle = shapely.LineString([(E0 - 600, N0 + 60), (E0 - 100, N0 + 40), (E0 + 300, N0 + 90), (E0 + 900, N0 + 60)])
+    beside = shapely.affinity.translate(middle, 0, 12)
+
+    def drawn(off):
+        got = water.mapped([water.Mapped(beside, True, 6.0, off)], *corridor_and_road(), valley)
+        return shapely.union_all([b.polygon for b in got]) if got else shapely.Polygon()
+
+    assert drawn(0.0).area == 0
+    assert drawn(20.0).intersection(RIVER).area > 0.9 * drawn(20.0).area > 0.7 * 6 * 1100
+
+
+def test_a_coarse_dem_shows_no_channel_so_a_line_is_drawn_but_not_down_a_steep_hill():
+    line = shapely.LineString([(E0 - 390, N0 + 60), (E0 + 790, N0 + 60)])
+    mapped = [water.Mapped(line, True, 6.0, 20.0)]
+
+    def drawn(fall):
+        got = water.mapped(mapped, *corridor_and_road(), lambda x, y: 90.0 - fall * (np.asarray(x) - E0), True)
+        assert all(b.estimated for b in got)
+        return sum(b.polygon.area for b in got)
+
+    assert drawn(0.02) == pytest.approx(6 * 1180, rel=0.05) and drawn(0.1) == 0
+
+
+def test_a_creek_keeps_its_own_level_above_the_river_it_joins():
+    def dem(x, y):  # level at the river, and rising 1 in 40 to the north of it
+        return 20.0 + np.clip(np.asarray(y, float) - N0 - 100, 0, None) / 40
+
+    river = shapely.LineString([(E0 - 390, N0 + 100), (E0 + 790, N0 + 100)])
+    creek = shapely.LineString([(E0 + 200, N0 + 100), (E0 + 200, N0 + 295)])
+    both = [water.Mapped(river, True, 8.0, 20.0), water.Mapped(creek, True, 3.0, 20.0)]
+    (b,) = water.mapped(both, *corridor_and_road(), dem, True)
+    assert b.level_at([E0 + 200.0], [N0 + 280.0])[0] == pytest.approx(24.3, abs=0.5)
+    assert b.level_at([E0 + 390.0], [N0 + 100.0])[0] == pytest.approx(19.9, abs=0.2)  # as far down, but on the river
+
+
+@pytest.mark.parametrize("coarse", [True, False])
+def test_a_river_with_creeks_still_runs_out_at_its_own_lower_end(coarse):
+    line = [(E0 - 390, N0 + 60), (E0 + 790, N0 + 60)]
+    creeks = [[(E0 - 300, N0 + 60), (E0 - 300, N0 + 200), (E0 - 390, N0 + 290)],  # each longer than the river's own end
+              [(E0 + 700, N0 + 60), (E0 + 700, N0 + 200), (E0 + 600, N0 + 290)]]
+
+    def dem(x, y):  # falling east, the creeks' valleys falling to the river
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        z = 30.0 - (x - E0) / 100 + np.clip(y - N0 - 66, 0, None) / 30
+        wet = shapely.union_all([shapely.LineString(p) for p in (line, *creeks)]).buffer(6)
+        return z - 1.5 * shapely.contains_xy(wet, x, y)
+
+    shapes = [water.Mapped(shapely.LineString(p), True, 4.0, 20.0) for p in (line, *creeks)]
+    b = max(water.mapped(shapes, *corridor_and_road(), dem, coarse), key=lambda b: b.polygon.area)
+    x = np.arange(E0 - 380, E0 + 780, 10.0)
+    assert np.diff(b.level_at(x, np.full(len(x), N0 + 60.0))).max() < 0.02
+    for tip in ((E0 + 625.0, N0 + 267.5), (E0 - 367.0, N0 + 267.0)):  # and a creek isn't taken for its way out
+        assert b.level_at([tip[0]], [tip[1]])[0] == pytest.approx(float(dem(*tip)), abs=1.0)
+
+
+def test_a_river_comes_down_to_the_ground_carved_under_a_bridge_over_some_way():
+    def dem(x, y):  # level, but for a hollow 6 m deep
+        return 20.0 - 6.0 * (np.abs(np.asarray(x, float) - E0) < 20)
+
+    line = shapely.LineString([(E0 - 390, N0 + 100), (E0 + 790, N0 + 100)])
+    (b,) = water.mapped([water.Mapped(line, True, 8.0, 20.0)], *corridor_and_road(), dem, True)
+    x = np.arange(E0 - 380, E0 + 780, 10.0)
+    z = b.level_at(x, np.full(len(x), N0 + 100.0))
+    assert z.min() < 14.1 and max(z[0], z[-1]) > 19.5
+    assert np.abs(np.diff(z)).max() < 0.02 * 10 * 1.3  # one side falls to it, the other runs on level from it
+
+
+def test_a_line_that_may_lie_off_its_river_keeps_off_the_road():
+    corridor, road = corridor_and_road()
+    line = shapely.LineString([(E0 - 390, N0 + 10), (E0 + 790, N0 + 10)])
+    (b,) = water.mapped([water.Mapped(line, True, 8.0, 20.0)], corridor, road, lambda x, y: 0 * np.asarray(x), True)
+    assert b.polygon.distance(road) == pytest.approx(water.LINE_CLEAR_M, abs=0.05)
+
+
 def test_satellite_water_adds_to_the_map_but_not_strips_beside_it():
     known = water.mapped([water.Mapped(LAKE, flowing=False)], *corridor_and_road(), dem)
     bigger = LAKE.buffer(9)
@@ -193,7 +268,7 @@ def test_satellite_water_adds_to_the_map_but_not_strips_beside_it():
 
 
 def test_trees_stand_on_the_bank_not_in_the_river():
-    out = water.outline([water.Mapped(RIVER, flowing=True), water.Mapped(LAKE, flowing=False)])
+    out = water.outline([water.Mapped(RIVER, flowing=True), water.Mapped(LAKE, flowing=False)], RIVER.buffer(500), valley)
     road = np.column_stack([np.arange(E0 - 400, E0 + 800, 1.0), np.full(1200, N0)])
     xy = np.array([(E0 - 100, N0 + 42.0), (E0 + 200, N0 + 150.0), (E0, N0 + 200.0)])
     at, keep = water.onto_banks(out, xy, road)
@@ -235,6 +310,18 @@ def test_on_a_coarse_dem_a_river_keeps_under_the_low_ground_beside_it():
         return max(float(np.max(b.level_at(*p.T) - bumpy(*p.T))) for b, p in zip(got, out))
 
     assert over_the_banks(True) < 0.3 < 1.0 < over_the_banks(False)
+
+
+def test_on_a_coarse_dem_a_river_is_level_from_bank_to_bank():
+    def tilted(x, y):  # its north bank read up to 4 m too high, as a coarse DEM does below a steep hill
+        return 20.0 - (np.asarray(x, float) - E0) / 500 + np.clip(np.asarray(y, float) - N0 - 30, 0, 40) / 10
+
+    wide = shapely.box(E0 - 600, N0 + 30, E0 + 900, N0 + 70)
+    (b,) = water.mapped([water.Mapped(wide, flowing=True)], *corridor_and_road(), tilted, True)
+    x = np.arange(E0 - 250, E0 + 650, 20.0)
+    south, north = (b.level_at(x, np.full(len(x), N0 + y)) for y in (31.0, 69.0))
+    assert np.abs(north - south).max() < 0.25
+    assert (north < tilted(x, np.full(len(x), N0 + 30.0)) + 0.3).all()  # by the low bank
 
 
 def test_mapped_water_is_drawn_on_into_its_bank_but_not_onto_other_water_or_far_under_a_road():

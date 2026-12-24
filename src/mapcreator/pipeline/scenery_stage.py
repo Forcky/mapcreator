@@ -210,7 +210,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         dropped, trees = int((~keep).sum()), trees.subset(keep)
     # Mapped rivers, lakes and dams (`core.water`, drawn by the mesh stage, which runs beside this one): trees stand on
     # their banks.
-    water, water_moved = _mapped_water(region, settings, xy), 0
+    water, water_moved = _mapped_water(region, settings, xy, dem), 0
     if water is not None and len(trees):
         places, dry = water_core.onto_banks(water, trees.xy, xy)
         water_moved = int((places != trees.xy).any(axis=1).sum())
@@ -816,12 +816,14 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
 FERN_SEED = 0xFE27  # the tree ferns' own generator: `_seed(job)` xor this
 
 
-def _mapped_water(region, settings: Settings, xy: np.ndarray):
+def _mapped_water(region, settings: Settings, xy: np.ndarray, dem):
     """The ground under the region's mapped water near the route, or None: the same as the mesh stage's."""
     if getattr(region, "waterways", None) is None:
         return None
     try:
-        return water_core.outline(region.waterways(xy, reach.TERRAIN_M, settings))
+        return water_core.outline(region.waterways(xy, reach.TERRAIN_M, settings),
+                                  shapely.LineString(xy).buffer(reach.TERRAIN_M), dem.sample,
+                                  coarse=not mesh_stage.cut_batters(dem))
     except Exception as e:  # noqa: BLE001 - scenery; the mesh stage draws none then either
         log.warning("trees not kept out of mapped water: %s: %s", type(e).__name__, e)
         return None
