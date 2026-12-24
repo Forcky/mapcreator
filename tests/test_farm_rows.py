@@ -260,13 +260,13 @@ def scene():
     pos = np.array([[-50.0, 0, 350], [1050, 0, 350], [1050, 0, -350], [-50, 0, -350]])
     ground = Mesh("1GRASS_T000", "grass", pos, np.tile([0.0, 1, 0], (4, 1)), np.zeros((4, 2)),
                   np.array([[0, 1, 2], [0, 2, 3]]))
-    dam = Mesh("WATER_000", "water", pos * [0.05, 1, 0.05] + [300, 0.1, -35], np.tile([0.0, 1, 0], (4, 1)),
+    dam = Mesh("WATER_000", "water", pos * [0.05, 1, 0.05] + [300, 0.1, -30], np.tile([0.0, 1, 0], (4, 1)),
                np.zeros((4, 2)), np.array([[0, 1, 2], [0, 2, 3]]))
     return Scene(FRAME, [ground, dam])
 
 
 def test_orchard_trees_join_the_tree_list_and_change_no_tree(tmp_path):
-    before, after, summary, solid, credits = stage(tmp_path, [field(fr.ORCHARD), field(fr.OLIVES, (500, 4, 700, 200))])
+    before, after, summary, solid, credits = stage(tmp_path, [field(fr.ORCHARD, (200, 4, 400, 104)), field(fr.OLIVES, (500, 4, 700, 200))])
     n = len(before["pos"])
     assert np.array_equal(before["pos"], after["pos"][:n]) and np.array_equal(before["model"], after["model"][:n])
     assert summary["trees"] == len(after["pos"]) - n and credits == ["the map"]
@@ -285,7 +285,7 @@ def test_the_track_stage_builds_the_rows_and_drops_what_stands_in_a_dam_or_befor
     count = lambda: sum(len(m.positions) for m in scenes[0].meshes) // (2 * scenery.TRUNK_SIDES)  # noqa: E731
     was = count()
     gone = np.array(ground.drop_orchard_trees(scenes))
-    dam = (np.abs(gone[:, 0] - 325) <= 27.5) & (np.abs(gone[:, 1] + 35) <= 17.5)
+    dam = (np.abs(gone[:, 0] - 325) <= 27.5) & (np.abs(gone[:, 1] + 30) <= 17.5)
     assert dam.sum() > 20 and (~dam).sum() > 20 and (-gone[~dam][:, 1] <= 12 + fr.FENCE_CLEAR_M + 0.01).all()
     assert 0 < count() < was
     summary = {}

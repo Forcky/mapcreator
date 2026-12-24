@@ -15,7 +15,7 @@ ATTRIBUTION.txt says so (`NOTE`):
   road is five strips (its posts and trunks, a face each side and a top); past NEAR_M it's one. A crop has rows only
   within CROP_REACH_M: from there on, its ground's own colour carries it.
 - *Orchard trees* are Tree FX models like every other tree within FRONT_M of the road (`trees`), the first rows or two.
-  Behind them each row is a strip too, with a card across it every CELL_M so it shows end on. In game a whole orchard of
+  Behind them each row is a strip too, with cards across it up to CARDS_M so it shows end on. In game a whole orchard of
   Tree FX models, 2,700 a kilometre, cost 14% of the frame rate.
 - *The ground* under a crop is a class of its own (`core.grass`: `crop`, `crop_green`).
 
@@ -75,7 +75,9 @@ STRIPS = tuple(SPECS)
 REACH_M = 300.0  # from the centreline: vines and orchards
 CROP_REACH_M = 45.0
 NEAR_M = 60.0  # a vine or berry row in full up to here
-FRONT_M = 24.0  # an orchard's trees are Tree FX models up to here from the centreline, and strips from there on
+FRONT_M = 21.0  # an orchard's trees are Tree FX models up to here from the centreline, and strips from there on
+CARDS_M = 60.0  # an orchard's strips have cards across them up to here
+SPARSE_M = 120.0  # and from here on every second row is left out
 MAX_TREES_PER_KM = 3000.0
 ROAD_CLEAR_M = 6.0  # beyond the road's edge
 MIN_AREA_M2 = 1500.0
@@ -242,11 +244,14 @@ def strips(farms: list[Farm], centre_xy: np.ndarray, blocked: shapely.Geometry |
         t = np.column_stack([np.maximum(k * CELL_M, span[row, 0]), np.minimum((k + 1) * CELL_M, span[row, 1])])
         mid = np.column_stack([t.mean(axis=1), off[row]]) @ axes
         d = road.query(mid)[0]
-        near = d <= NEAR_M
+        near = d <= (CARDS_M if spec.along_m else NEAR_M)
         ok = d > FRONT_M if spec.along_m else np.ones(len(t), bool)
         if trunks is not None:
             ok &= trunks.query(mid, distance_upper_bound=CELL_M / 2 + TRUNK_CLEAR_M)[0] > CELL_M / 2 + TRUNK_CLEAR_M
         # Past NEAR_M, or for a crop or an orchard, each even cell takes in the odd one after it.
+        if spec.along_m:
+            order = np.round((off[row] - off.min()) / spec.spacing_m).astype(int)
+            ok &= (d <= SPARSE_M) | (order % 2 == 0)
         single = near & (farm.kind in FULL_NEAR)
         joins = np.zeros(len(t), bool)
         joins[:-1] = (ok & ~single)[:-1] & (ok & ~single)[1:] & (row[:-1] == row[1:]) & (k[:-1] % 2 == 0)
@@ -350,6 +355,8 @@ def beyond_fences(xy: np.ndarray, lines: list[np.ndarray], centre_xy: np.ndarray
 ROW_MATERIAL, CROP_MATERIAL, POST_MATERIAL = "farm_rows", "farm_crops", "farm_posts"
 ORCHARD_MATERIAL = "farm_orchards"
 KN5_PROPERTIES = {"ksAmbient": 0.42, "ksDiffuse": 0.42, "ksSpecular": 0.0, "ksSpecularEXP": 1.0}
+# Matched to the Tree FX models in front, whose crowns shade themselves: at 0.42 the rows were twice as bright in game.
+ORCHARD_PROPERTIES = {"ksAmbient": 0.2, "ksDiffuse": 0.22, "ksSpecular": 0.0, "ksSpecularEXP": 1.0}
 PREFIX = "FARM"  # FARM_VINES_###, ...; none is solid
 POST_COLLIDER = f"{scenery.TRUNK_MESH}_V"
 POST_TOP_M, POST_R = 1.75, 0.075
@@ -369,12 +376,15 @@ class Strip:
     off_m: float = 0.0  # to the row's left; its face looks that way, and 0 shows both
 
 
+FACE_M = 0.01
 FULL = {
     VINES: (Strip("vine_row", 0.0, 1.9), Strip("vine_face", 0.75, 1.85, 0.22), Strip("vine_face", 0.75, 1.85, -0.22)),
     BERRIES: (Strip("berry", 0.0, 1.6), Strip("berry", 0.0, 1.45, 0.4), Strip("berry", 0.0, 1.45, -0.4)),
     CEREAL: (Strip("cereal", 0.0, 0.8),),
     GREEN: (Strip("green", 0.0, 0.55),),
-    **{k: (Strip("orchard", 0.0, SPECS[k].height_m),) for k in TREES},
+    # A side each, so the one away from the sun is darker, as the trees are.
+    **{k: (Strip("orchard", 0.0, SPECS[k].height_m, FACE_M), Strip("orchard", 0.0, SPECS[k].height_m, -FACE_M))
+       for k in TREES},
 }
 FULL_NEAR = (VINES, BERRIES)  # drawn in full up to NEAR_M; the rest have one strip at any distance
 ORCHARD_TREES = 3  # in the orchard texture's CELL_M
@@ -423,7 +433,8 @@ def _cards_across(rows: Rows, za, zb, along, kind: str, ground: Callable) -> lis
                     rows.near)
         ends = [np.asarray(ground(*p.T), float) for p in (card.a, card.b)]
         zl, zr = (np.where(np.abs(e - z) <= MAX_GRADE * half, e, z) for e in ends)
-        out.append(_strip_geometry(card, zl, zr, -along, Strip("orchard", 0.0, height), ORCHARD_PX))
+        out += [_strip_geometry(card, zl, zr, -along, Strip("orchard", 0.0, height, side), ORCHARD_PX)
+                for side in (FACE_M, -FACE_M)]
     return out
 
 
@@ -459,7 +470,7 @@ class Built:
                  CROP_MATERIAL: Material(CROP_MATERIAL, CROP_MATERIAL, kind="alpha_test",
                                          properties=dict(KN5_PROPERTIES)),
                  ORCHARD_MATERIAL: Material(ORCHARD_MATERIAL, ORCHARD_MATERIAL, kind="alpha_test",
-                                            properties=dict(KN5_PROPERTIES)),
+                                            properties=dict(ORCHARD_PROPERTIES)),
                  POST_MATERIAL: Material(POST_MATERIAL, POST_MATERIAL, properties=dict(fences.KN5_PROPERTIES))}
         return {k: v for k, v in every.items() if k in used}
 
@@ -524,18 +535,18 @@ def build(planned: dict[str, Rows], c, sec, frame: LocalFrame, ground: Callable,
         material, px = ((CROP_MATERIAL, CROP_PX) if kind in CROPS else (ORCHARD_MATERIAL, ORCHARD_PX) if kind in TREES
                         else (ROW_MATERIAL, ROW_PX))
         before = len(meshes)
-        for near in (True, False) if kind in FULL_NEAR else (None,):
+        for near in (True, False) if kind not in CROPS else (None,):
             mine = np.ones(len(rows), bool) if near is None else rows.near == near
             if not mine.any():
                 continue
             r, a, b, x = rows.subset(mine), za[mine], zb[mine], across[mine]
-            parts = [_strip_geometry(r, a, b, x, st, px) for st in (FULL[kind] if near else FULL[kind][:1])]
-            if kind in TREES:
+            parts = [_strip_geometry(r, a, b, x, st, px) for st in (FULL[kind] if near or kind in TREES else FULL[kind][:1])]
+            if near and kind in TREES:
                 parts += _cards_across(r, a, b, along[mine], kind, ground)
             if near and kind in TOPS:
                 parts.append(_top_geometry(r, a, b, x, *TOPS[kind], px))
             tag = f"{PREFIX}_{kind.upper()}" + ("" if near is not False else "_FAR")
-            meshes += _meshes(tag, material, parts, chunk[mine], frame, shadows=bool(near))
+            meshes += _meshes(tag, material, parts, chunk[mine], frame, shadows=bool(near) and kind in FULL_NEAR)
         stats[kind] = {"rows_km": round(float(np.hypot(*(rows.b - rows.a).T).sum()) / 1000, 2),
                        "triangles": int(sum(len(m.triangles) for m in meshes[before:]))}
         if kind == VINES:
@@ -593,7 +604,7 @@ def _leaves(img: Image.Image, rng, count: int, box: tuple[float, float, float, f
 
 VINE_GREENS = ((92, 118, 52), (78, 104, 46), (108, 130, 62))
 BERRY_GREENS = ((74, 98, 58), (88, 108, 66), (64, 86, 50))
-ORCHARD_GREENS = ((44, 76, 38), (36, 64, 32), (56, 90, 46))  # as the Tree FX models' leaves (`sprites.MYRTLE_CELLS`)
+ORCHARD_GREENS = ((44, 76, 48), (36, 64, 41), (56, 90, 58))  # `sprites.MYRTLE_CELLS`, bluer to match them in game
 CROP_GREENS = ((72, 104, 48), (88, 120, 58), (60, 90, 42))
 STRAW = ((206, 178, 112), (190, 160, 96), (218, 194, 134))
 
@@ -657,13 +668,14 @@ def orchard_texture(seed: int = 47) -> Image.Image:
     top, bottom = BANDS["orchard"]
     up, wide = (bottom - top) / 3.4, PX / ORCHARD_TREES
     for k in range(ORCHARD_TREES):
-        x = (k + 0.5) * wide
-        d.line([(x + rng.normal(0, 4), bottom - h * up) for h in np.linspace(-0.05, 1.7, 6)], fill=(92, 82, 72, 255),
+        x, tone = (k + 0.5) * wide, rng.uniform(0.85, 1.15)
+        d.line([(x + rng.normal(0, 4), bottom - h * up) for h in np.linspace(-0.05, 1.7, 6)], fill=(140, 126, 112, 255),
                width=16, joint="curve")
         for h in rng.uniform(0.75, 3.3, 1100):  # a crown widest a third of the way up it, ragged at its edge
             reach = wide * 0.47 * np.interp(h, (0.75, 1.5, 2.4, 3.3), (0.55, 1.0, 0.85, 0.3)) * rng.uniform(0.85, 1.05)
             cx, cy = x + reach * rng.uniform(-1, 1), float(np.clip(bottom - h * up, top + 14, bottom))
-            _leaves(img, rng, 1, (cx - 1, cy - 14, cx + 1, cy + 14), (7, 13), ORCHARD_GREENS)
+            _leaves(img, rng, 1, (cx - 1, cy - 14, cx + 1, cy + 14), (7, 13),
+                    np.array(ORCHARD_GREENS) * tone * np.interp(h, (0.75, 3.3), (0.65, 1.25)))  # darker under the crown
     return solid_fill(img)
 
 
