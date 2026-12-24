@@ -182,7 +182,8 @@ def _pieces(farm: Farm, region: shapely.Geometry, spacing: float) -> tuple[np.nd
     shapely.prepare(region)
     cut = shapely.intersection(shapely.linestrings(ends), region)
     parts, row = shapely.get_parts(cut, return_index=True)
-    line = shapely.get_type_id(parts) == 1
+    # A row that misses the region (one between the two halves of a split paddock) is an empty line, not nothing.
+    line = (shapely.get_type_id(parts) == 1) & ~shapely.is_empty(parts)
     parts, row = parts[line], row[line]
     if not len(parts):
         return axes, np.zeros(0), np.zeros((0, 2))
