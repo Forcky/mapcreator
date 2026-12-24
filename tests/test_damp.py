@@ -61,7 +61,7 @@ def test_damp_where_wet_forest_shades_the_road_and_nowhere_else():
     doc = _plan(_trees(1000, 2000))
     (a, b), = doc["runs"]
     assert a == pytest.approx(1000, abs=60) and b == pytest.approx(2000, abs=60)
-    assert a % 24 == b % 24 == 0
+    assert a % 48 == b % 48 == 24  # so each change starts and stops where the textures start again
     assert _plan(np.zeros((0, 2)))["runs"] == []  # wet forest on the map, but open to the sun
     assert _plan(_trees(1000, 2000), wet=lambda p: np.zeros(len(p), bool))["runs"] == []  # dry forest
     assert _plan(_trees(1000, 1100))["runs"] == []  # too short to be more than its own ends
@@ -73,7 +73,10 @@ def test_the_whole_road_and_a_lap():
     assert _plan(_trees(-100, 3100))["runs"] == [[0.0, 3000.0]]
     doc = _plan(_trees(-100, 1500), closed=True)
     (a, b), = doc["runs"]
-    assert a > 0 and doc["snap_m"] == pytest.approx(24.0)
+    assert a == 24.0 and doc["snap_m"] == pytest.approx(24.0)
+    # A lap damp all round, where the damp texture doesn't come out whole: dry over the join.
+    everywhere = _trees(-100, 3100)
+    assert _plan(everywhere, closed=True)["runs"] == [[24.0, 2952.0]]
 
 
 def test_a_tunnel_is_dry():
@@ -107,7 +110,7 @@ def _road(name="1ROAD_000", material="road", tile=12.0, a=0, b=3000):
                                                 ("1DIRT_001", "dirt", 24.0)])
 def test_the_road_is_split_without_changing_its_shape(name, material, tile):
     whole = _road(name, material, tile)
-    doc = {"runs": [[960.0, 1992.0]], "snap_m": 24.0}
+    doc = {"runs": [[936.0, 1992.0]], "snap_m": 24.0}
     parts, mats = damp.split_road([whole], doc, S, EAST, LocalFrame(0, 0, 0))
     assert sum(len(p.triangles) for p in parts) == len(whole.triangles)
     assert len({p.name for p in parts}) == len(parts)
@@ -126,14 +129,14 @@ def test_the_road_is_split_without_changing_its_shape(name, material, tile):
     # Along a change its half of the texture runs once, start to end; the dashes stay where they were.
     for p in parts:
         if p.material.endswith("_ends"):
-            start, half = (936.0, 0.0) if p.positions[:, 0].mean() < 1500 else (1968.0, 0.5)
+            start, half = (912.0, 0.0) if p.positions[:, 0].mean() < 1500 else (1968.0, 0.5)
             assert np.allclose(p.uvs[:, 1], half + (p.positions[:, 0] - start) / 96.0, atol=1e-4)
         elif p.material.endswith("_damp"):
             assert np.allclose(p.uvs[:, 1], p.positions[:, 0] / 48.0, atol=1e-3)
 
 
 def test_side_roads_follow_the_route_and_tunnels_kerbs_and_bridges_stay_dry():
-    doc = {"runs": [[960.0, 1992.0]], "snap_m": 24.0}
+    doc = {"runs": [[936.0, 1992.0]], "snap_m": 24.0}
     side = [_road("1ROAD_J002", a=1200, b=1230), _road("1ROAD_J000", a=100, b=130)]
     kept = [_road("1ROAD_X001", a=1200, b=1230), _road("1ROAD_TN004", a=1300, b=1330),
             _road("1ROAD_BK0L", "kerb", a=1200, b=1230), _road("1GRASS_V010L", "grass", a=1200, b=1230)]
@@ -153,6 +156,9 @@ def test_the_textures_join_up(road):
         assert half.mean() == pytest.approx(dry.mean(), rel=0.06)
     for half in (start[-40:], end[:40]):
         assert half.mean() == pytest.approx(full.mean(), rel=0.1)
+    # The damp texture and the change's meet mid-pattern, row for row, with no step in it.
+    for a, b in ((full[0], start[-1]), (full[-1], end[0]), (full[0], full[-1])):
+        assert np.abs(a.mean(axis=-1) - b.mean(axis=-1)).mean() < 8 and a.mean() == pytest.approx(b.mean(), rel=0.03)
     # The texture repeats, so its first and last rows blend: both must be dry, or a dark line crosses the road.
     assert ends[0].mean() == pytest.approx(ends[-1].mean(), rel=0.06)
 
@@ -161,7 +167,7 @@ def test_the_ai_slows_on_top_of_its_other_hints():
     assert damp.pace("ROAD") == pytest.approx(0.915, abs=0.001) and damp.pace("GRAVEL") > damp.pace("ROAD")
     out = damp.slower([(0.2, 0.4, 0.8), (0.9, 1.0, 0.0)], [(0.3, 0.6, 0.9)])
     assert out == [(0.2, 0.3, 0.8), (0.3, 0.4, 0.72), (0.4, 0.6, 0.9), (0.9, 1.0, 0.0)]
-    doc = {"runs": [[960.0, 1992.0]], "snap_m": 24.0}
+    doc = {"runs": [[936.0, 1992.0]], "snap_m": 24.0}
     runs = damp.ai_runs(doc, lambda d: np.where(d < 1500, "ROAD", "GRAVEL"), 3000.0)
     assert [r[2] for r in runs] == [damp.pace("ROAD"), damp.pace("GRAVEL")]
-    assert runs[0][0] == 916.0 and runs[0][1] == runs[1][0] == 1500.0
+    assert runs[0][0] == 892.0 and runs[0][1] == runs[1][0] == 1500.0

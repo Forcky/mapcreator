@@ -57,7 +57,8 @@ SMOOTH_M = 60.0
 MIN_GAP_M = 150.0  # a shorter dry gap between two damp stretches is damp too
 MIN_RUN_M = 200.0  # a shorter damp stretch is left out: it would be mostly its own ends
 # The change at each end runs this far either side of it, so all of it is one texture (`textures.damp_road`, DAMP_M long).
-# Each end stands on a whole number of these, which is a whole number of repeats of every road texture.
+# Each end stands on an odd number of these (`_end`). So every change starts and stops on a whole number of DAMP_M, where
+# the damp texture and every road texture start again: the damp patches would break off in a line anywhere else.
 SNAP_M = textures.DAMP_M / 2
 SLOW_BEFORE_M = 20.0  # the AI slows this far ahead of the change
 
@@ -155,14 +156,19 @@ def _runs(on: np.ndarray) -> list[tuple[int, int]]:
 
 
 def snap_m(length: float, closed: bool = False) -> float:
-    """What the stretches' ends stand on whole numbers of: SNAP_M, or on a lap what it's stretched to there, as the road's
+    """What the stretches' ends stand on odd numbers of: SNAP_M, or on a lap what it's stretched to there, as the road's
     texture is (`mesh.ribbon_meshes`)."""
     return 2 * length / max(round(length / textures.ROAD_TILE_M), 1) if closed else SNAP_M
 
 
+def _end(at: float, snap: float) -> float:
+    """The nearest place to `at` metres for a stretch's end: an odd number of `snap`."""
+    return (2 * round((at / snap - 1) / 2) + 1) * snap
+
+
 def tidy(s: np.ndarray, on: np.ndarray, length: float, snap: float = SNAP_M) -> list[tuple[float, float]]:
     """Damp stretches as (from, to) metres: gaps under MIN_GAP_M closed, stretches under MIN_RUN_M left out, and each
-    end that isn't the road's own on a whole `snap`."""
+    end that isn't the road's own where `_end` puts it."""
     runs: list[list[float]] = []
     for a, b in _runs(on):
         a, b = (0.0 if a == 0 else float(s[a])), (length if b == len(s) - 1 else float(s[b]))
@@ -172,8 +178,8 @@ def tidy(s: np.ndarray, on: np.ndarray, length: float, snap: float = SNAP_M) -> 
             runs.append([a, b])
     out = []
     for a, b in runs:
-        a = 0.0 if a < 2 * snap else round(a / snap) * snap
-        b = length if b > length - 2 * snap else round(b / snap) * snap
+        a = 0.0 if a < 2 * snap else _end(a, snap)
+        b = length if b > length - 2 * snap else _end(b, snap)
         if b - a >= min(MIN_RUN_M, length):
             out.append((a, b))
     return out
@@ -202,12 +208,15 @@ def plan(s: np.ndarray, xy: np.ndarray, z: np.ndarray, wet: Callable, trees_xy: 
         dark &= ~(np.interp(at, s, np.asarray(roofed, float)) > 0)
     snap = snap_m(length, closed)
     runs = tidy(at, dark, length, snap)
-    if closed and runs and (runs[0][0] == 0.0) != (runs[-1][1] == length):
-        # A lap damp on one side only of where it joins: dry there, so the change isn't sudden.
-        if runs[0][0] == 0.0:
-            runs[0] = (2 * snap, runs[0][1])
-        else:
-            runs[-1] = (runs[-1][0], math.floor(length / snap - 2) * snap)
+    if closed and runs:
+        # A lap damp where it joins stays so only if both sides are and the damp texture comes out whole there. Otherwise
+        # it's dry there, so that neither the grip nor the look changes suddenly.
+        starts, ends = runs[0][0] == 0.0, runs[-1][1] == length
+        whole = abs(length / (2 * snap) - round(length / (2 * snap))) < 1e-6
+        if starts and not (ends and whole):
+            runs[0] = (snap, runs[0][1])
+        if ends and not (starts and whole):
+            runs[-1] = (runs[-1][0], (2 * math.floor(length / snap / 2 - 1 + 1e-9) + 1) * snap)
         runs = [r for r in runs if r[1] - r[0] >= MIN_RUN_M]
     return {"runs": [[round(a, 3), round(b, 3)] for a, b in runs], "snap_m": snap, "length_m": round(length, 1),
             "damp_m": round(sum(b - a for a, b in runs), 1), "wet_forest_m": round(float(forest.mean()) * length, 1),
