@@ -25,7 +25,7 @@ from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
-from mapcreator.core import ferns, marshal_flags, race, tunnels
+from mapcreator.core import damp, ferns, marshal_flags, race, tunnels
 from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core.race import crowd as race_crowd, rubber
 from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5,
@@ -393,6 +393,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                 rings)
     if lamp_scene is not None:
         scenes.append(lamp_scene)
+    # Damp road under wet forest (`core.damp`), last: all that reads the road by its meshes' names has.
+    damp_doc = _damp(work)
+    if damp_doc is not None:
+        scene.meshes, damp_mats = damp.split_road(scene.meshes, damp_doc, c["s"], c["xy"], scene.frame)
+        scene.materials |= damp_mats
+        summary["damp_m"] = damp_doc["damp_m"]
+    damp_keys = {k for k in damp.KEYS for m in scene.meshes if m.name.startswith(f"1{k}_")}
     mat_scenes = scenes + ([board_scene] if board_scene is not None else [])
     # Round a roundabout's island the line keeps its room from it (`ai_line.ring_clearance`).
     ring_islands = {lay.key: rb_core.layout_islands(rings, c["s"], lay.reverse) if rings else [] for lay in layouts}
@@ -462,7 +469,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         data = layout_dir / "data"
         _write_text(data / "map.ini", map_ini, encoding="ascii")
         _write_text(data / "surfaces.ini", package.surfaces_ini(gravel=has_gravel, footway=has_footway,
-                                                                dirt=has_dirt, race=race_keys,
+                                                                dirt=has_dirt, race=race_keys, damp_keys=damp_keys,
                                                                 closed=race_track.closed_keys(lay, race_ctx)
                                                                 if drives is not None else ()), encoding="ascii")
         _write_text(data / "lighting.ini", package.lighting_ini(), encoding="ascii")
@@ -494,6 +501,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             stop_board = next((sp.d_m for sp in boards[lay.key].spots if sp.kind == "stop" and sp.sides), None)
             hints = ai_line.pace_hints(road.length, gates["finish"], line=line, bends=bends, stop_board=stop_board,
                                        unsealed=loose)
+        if damp_doc is not None:  # slower over the damp stretches, on top of the rest
+            wet = _damp_runs(damp_doc, c["s"], unsealed, dirt, reverse=lay.reverse)
+            hints = damp.slower(hints, ai_line.lap_hints(line, road, unsealed=wet) if job.circuit else
+                                ai_line.gravel_hints(wet, road.length, gates["finish"], line=line))
         _write_text(data / "ai_hints.ini", package.ai_hints_ini(hints), encoding="ascii")
 
         if job.circuit:
@@ -555,7 +566,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        fences=_fenced(work), street_lights=lamp_scene is not None,
                        race_estimates=any(r.get("estimated") for r in race_track.records(work, mesh_stage.STAGE)),
                        fern_note=_fern_note(work),
-                       shrub_note=_shrub_note(work))
+                       shrub_note=_shrub_note(work), damp_note=damp.NOTE if damp_doc is not None else ())
     water_file = work.root / mesh_stage.STAGE / "water.json"
     water_type = json.loads(water_file.read_text(encoding="utf-8")).get("type") if water_file.exists() else None
     summary["tree_fx_trees"] = tree_list[1] if tree_list else 0
@@ -580,10 +591,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     _write_text(ext / "ext_config.ini", package.ext_config_ini(
         grass_materials=[n for n in ["grass", *ground] if n in mat_index and grass.grows(n, look)],
-        road_materials=present("road", "road_plain", RACE_ROAD, "kerb"), version=__version__,
+        road_materials=present("road", "road_plain", RACE_ROAD, "kerb")
+        + damp.materials(("road", "road_plain"), mat_index), version=__version__,
         # A taped side track's mouth (`stub_closures.mouth_mesh`) hides the grass under it as the loose road does.
-        gravel_materials=present("gravel", "gravel_narrow", "dirt", "dirt_narrow", stub_closures.MOUTH_MATERIAL),
-        grassy_gravel=present("gravel_narrow", "dirt_narrow"),
+        gravel_materials=present("gravel", "gravel_narrow", "dirt", "dirt_narrow", stub_closures.MOUTH_MATERIAL)
+        + damp.materials(("gravel", "gravel_narrow", "dirt", "dirt_narrow"), mat_index),
+        grassy_gravel=present("gravel_narrow", "dirt_narrow")
+        + damp.materials(("gravel_narrow", "dirt_narrow"), mat_index),
         bare_ground=[n for n in ground if not grass.grows(n, look)],
         grass_fx=grass.grass_fx(mat_index, look) if pack else None,
         dirt_colours=(textures.tyre_dirt_colours() if has_gravel
@@ -1070,6 +1084,20 @@ def _fern_note(work: WorkDir) -> tuple:
     return ferns.NOTE if (work.root / scenery_stage.STAGE / scenery_stage.FERNS).exists() else ()
 
 
+def _damp(work: WorkDir) -> dict | None:
+    """Where the road is damp, as the scenery stage found it (`core.damp.plan`); None on a road with none."""
+    path = work.root / scenery_stage.STAGE / scenery_stage.DAMP
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def _damp_runs(doc: dict, s: np.ndarray, unsealed: np.ndarray, dirt: np.ndarray, *, reverse: bool) -> list:
+    """The AI's (from, to, pace) over the damp stretches, metres from a layout's start (`core.damp.ai_runs`)."""
+    keys = np.where(dirt, "DIRT", np.where(unsealed, "GRAVEL", "ROAD"))
+    runs = damp.ai_runs(doc, lambda d: keys[np.clip(np.searchsorted(s, d, side="right") - 1, 0, len(s) - 1)],
+                        float(s[-1]))
+    return [(float(s[-1]) - b, float(s[-1]) - a, p) for a, b, p in reversed(runs)] if reverse else runs
+
+
 def _shrub_note(work: WorkDir) -> tuple:
     """The same for its heath, scrub and gorse bushes (`core.shrubs.NOTE`)."""
     return shrubs.NOTE if (work.root / scenery_stage.STAGE / scenery_stage.SHRUBS).exists() else ()
@@ -1079,14 +1107,15 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
                        osm_note: str = "", side_roads: bool = False, rings: bool = False,
                        access_note: bool = False, fences: bool = False, street_lights: bool = False,
                        race_estimates: bool = False, fern_note: tuple = (),
-                       shrub_note: tuple = (), notes: Sequence[str] = ()) -> None:
+                       shrub_note: tuple = (), damp_note: tuple = (), notes: Sequence[str] = ()) -> None:
     """`osm_note` says how the OpenStreetMap data was selected (`osm_roads.selection_note`, ODbL 4.6). `side_roads`:
     the track has side roads' stubs, whose centrelines centreline.geojson holds too; `rings`: and roundabouts' rings
     (`core.roundabouts`). `access_note`: its route uses a track or a forestry, permit or farm road, so it says the real
     roads may be closed (`route_stage.ACCESS_LINE`). `fences`: it has paddock fences (`core.fences`), so it says they're
     an estimate. `street_lights`: it has street lights, whose places are a rule's (`core.street_lights`), not data.
     `race_estimates`: a race track with things no source gives (`core.race`'s records marked `estimated`).
-    `fern_note` and `shrub_note`: the lines that say its tree ferns and its bushes are modelled.
+    `fern_note` and `shrub_note`: the lines that say its tree ferns and its bushes are modelled;
+    `damp_note`: and its damp road.
     `notes`: a line for each thing on the track whose place is partly an estimate."""
     held = ("." if not (side_roads or rings) else ", and those of the side roads' first metres." if not rings
             else ", and those of the roundabouts' rings and the side roads' first metres.")
@@ -1114,6 +1143,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         *(["", RACE_ESTIMATES_LINE] if race_estimates else []),
         *(["", *fern_note] if fern_note else []),
         *(["", *shrub_note] if shrub_note else []),
+        *(["", *damp_note] if damp_note else []),
         "",
         "Textures, 3D tree models and building materials are procedurally generated by mapcreator.",
         "This track requires Custom Shaders Patch (CSP), which draws its trees and water. It isn't built to work without it.",
