@@ -132,7 +132,7 @@ ROAD_NODE_KEYS = ("crossing", "traffic_sign")
 # (`core.gates`).
 ROAD_NODE_BARRIERS = frozenset({"gate", "swing_gate", "lift_gate", "cattle_grid"})
 ROAD_NODE_FORD = "ford"
-# And with layout 8, the level crossings (`railway` with one of these), for what controls each.
+# And with layout 8, the level crossings (`railway` with one of these), for what controls each (`core.railways`).
 ROAD_NODE_RAILWAY = frozenset({"level_crossing", "tram_level_crossing"})
 # What a kept node keeps of its tags: these keys, and any key starting with one of the prefixes.
 ROAD_NODE_TAGS = ("highway", "crossing", "crossing_ref", "traffic_signals", "traffic_sign", "button_operated",
@@ -220,16 +220,8 @@ class _Way:
 def is_road_node(tags) -> bool:
     """Whether a node with these tags is one the index keeps, if it's on a drivable road (or, from layout 6, a track
     a route may use)."""
-    return _is_signed_node(tags) or tags.get("railway") in ROAD_NODE_RAILWAY
-
-
-def _is_signed_node(tags) -> bool:
-    return tags.get("highway") in ROAD_NODE_HIGHWAY or any(k in tags for k in ROAD_NODE_KEYS) or is_track_node(tags)
-
-
-def is_level_crossing_only(tags) -> bool:
-    """Whether the index keeps a node with these tags for its level crossing and nothing else."""
-    return tags.get("railway") in ROAD_NODE_RAILWAY and not _is_signed_node(tags)
+    return (tags.get("highway") in ROAD_NODE_HIGHWAY or any(k in tags for k in ROAD_NODE_KEYS)
+            or tags.get("railway") in ROAD_NODE_RAILWAY or is_track_node(tags))
 
 
 def is_track_node(tags) -> bool:

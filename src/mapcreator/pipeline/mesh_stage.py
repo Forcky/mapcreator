@@ -42,7 +42,7 @@ from mapcreator.core import parking as parking_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import signs as signs_core
 from mapcreator.core import street_lights as lights_core
-from mapcreator.core import crossing_roads, rail_and_paths, stone_arches
+from mapcreator.core import crossing_roads, rail_and_paths, railways, stone_arches
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import water as water_core
@@ -73,6 +73,8 @@ ROUNDABOUTS = "roundabouts.json"
 CROSSING_ROADS = "crossing_roads.json"
 # The railways and paths crossing the route, each drawn or left out and why (`core.rail_and_paths`).
 RAIL_AND_PATHS = "rail_and_paths.json"
+# The railway lines and level crossings as drawn (`core.railways`).
+RAILWAYS = "railways.json"
 # The route's own bridges as built (`core.bridges`; the format is in docs/ac-format.md). The track and validate stages
 # read this one.
 BRIDGES = "bridges.json"
@@ -480,16 +482,25 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
 
 
 def _rail_and_paths(work: WorkDir, c, sec, frame: LocalFrame, dem, meshes, rb, built, cross_built=None,
-                    extra=None, ramps=()) -> rail_and_paths.Built:
+                    extra=None, ramps=(), lines: bool = True) -> tuple[rail_and_paths.Built, shapely.Geometry | None]:
     """Footbridges and rail bridges over the route, and paths and railways under its own bridges
     (`core.rail_and_paths`), on the ground and road just built, off the route's ribbon, its stubs', the crossing
     roads' (`cross_built`) and the slip ramps' (`ramps`); and `RAIL_AND_PATHS`, what was drawn or left out. `extra`:
     the terrain's footprint as built (`mesh.Footprint`), with the route's open decks out of it (`core.bridges`), so a
-    path or railway under one runs on under it; without it, the stubs' alone."""
+    path or railway under one runs on under it; without it, the stubs' alone. `lines`: whether the railways' own
+    lines are drawn here too, for a build without `RAILWAYS`. Returns that footprint too, which the lines keep out of."""
     (work.stage(STAGE) / RAIL_AND_PATHS).unlink(missing_ok=True)
+    if extra is None:
+        extra = built.footprint if built is not None else None
+    footprint = mesh.terrain_region(rb, 1.0, extra)[1]
+    if cross_built is not None and cross_built.pieces:
+        footprint = shapely.unary_union([footprint] + [shapely.Polygon(pc["outline"]).buffer(0)
+                                                       for pc in cross_built.pieces if len(pc["outline"]) >= 3])
+    if ramps:
+        footprint = shapely.union(footprint, ramps_core.ground(ramps))
     found = route_stage.crossing_lines(work)
     if not found:
-        return rail_and_paths.Built()
+        return rail_and_paths.Built(), footprint
     areas = []
     for cr in found:
         st = cr.get("structure") or {}
@@ -499,17 +510,45 @@ def _rail_and_paths(work: WorkDir, c, sec, frame: LocalFrame, dem, meshes, rb, b
         areas.append((float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1])))
     ground = stub_closures.TopSurface([m for m in meshes if m.name.startswith("1GRASS")], frame, areas)
     road = stub_closures.TopSurface([m for m in meshes if m.name.startswith(mesh.ROAD_PREFIXES)], frame, areas)
-    if extra is None:
-        extra = built.footprint if built is not None else None
-    footprint = mesh.terrain_region(rb, 1.0, extra)[1]
-    if cross_built is not None and cross_built.pieces:
-        footprint = shapely.unary_union([footprint] + [shapely.Polygon(pc["outline"]).buffer(0)
-                                                       for pc in cross_built.pieces if len(pc["outline"]) >= 3])
-    if ramps:
-        footprint = shapely.union(footprint, ramps_core.ground(ramps))
-    out = rail_and_paths.build(found, c, sec, frame, dem.sample, ground, road, footprint)
+    out = rail_and_paths.build(found, c, sec, frame, dem.sample, ground, road, footprint, lines=lines)
     work.write_json(STAGE, RAIL_AND_PATHS, {"version": rail_and_paths.FORMAT_VERSION, "structures": out.records})
-    return out
+    return out, footprint
+
+
+def _level_crossings(work: WorkDir, c, sec, frame: LocalFrame, runs: list[dict], meshes: list, limits,
+                     blocked: dict[str, np.ndarray] | None, kerb: _Kerbed | None):
+    """The route's level crossings as planned (`core.railways.plan`), and what draws them once the road is done: the
+    plan comes first, as nothing else stands beside the road there."""
+    road = signals._Road(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"], sec["half_right"],
+                         sec["slope_left"], sec["slope_right"], kerb.kerbs if kerb is not None else None)
+    oneway = np.array([kerbs_core._oneway(r["tags"]) for r in runs], bool)[np.asarray(c["run"], int)]
+    planned = railways.plan(route_stage.rail_lines(work), road, np.asarray(limits, float), oneway.astype(int),
+                            station_of=lambda x: junctions._station(c["xy"], c["s"], np.asarray(x["xy"], float),
+                                                                    float(x["at_m"])), blocked=blocked)
+
+    def draw() -> railways.Built:
+        reach_m = railways.SEARCH_M + railways.MAX_SHIFT_M + 20.0
+        areas = [(x["xy"][0] - reach_m, x["xy"][1] - reach_m, x["xy"][0] + reach_m, x["xy"][1] + reach_m)
+                 for x in planned.crossings]
+        top = stub_closures.TopSurface([m for m in meshes if m.name.startswith(mesh.ROAD_PREFIXES)], frame, areas)
+        sealed = ~np.asarray(sec["unsealed"], bool) if "unsealed" in sec else np.ones(len(c["s"]), bool)
+        return railways.furnish(planned, road, frame, top, sealed=sealed, oneway=oneway)
+
+    return planned, draw
+
+
+def _railways(work: WorkDir, c, frame: LocalFrame, meshes: list, footprint, banks: list) -> tuple[list, dict]:
+    """The railway lines near the route (`core.railways`), on the ground and roads as built."""
+    doc = route_stage.rail_lines(work)
+    if doc is None:
+        return [], {}
+    return railways.build_tracks(
+        railways.tracks(doc, c["xy"], reach_m=min(railways.REACH_M, TERRAIN_CORRIDOR_M)), frame,
+        _TopNear(meshes, frame, ("1GRASS",)), _TopNear(meshes, frame, (*mesh.ROAD_PREFIXES, *PAVED)), footprint,
+        taken=shapely.unary_union(banks) if banks else None)
+
+
+PAVED = (kerbs_core.FOOTWAY,)  # a footpath: a railway crosses it as it does the road
 
 
 def _mouths(found, plan, rings, c, sec) -> dict[str, np.ndarray] | None:
@@ -966,6 +1005,17 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         junction_stats["stubs"] = built.stats
     if dropped:
         junction_stats["stubs_left_out"] = len({d["junction"] for d in dropped})
+    # The speed signs and the CAMs' limit: a State road's own speed zones where they cover, else OSM's `maxspeed`.
+    limits, limits_back, speed_summary, speed_credits = (speed_limits(region, settings, c, runs) if place is None
+                                                         else (None, None, None, []))
+    # The level crossings (`core.railways`): no guard rail, guide post, light or sign but their own between the lines
+    # where traffic holds.
+    crossing_plan, draw_crossings = railways.Plan(), None
+    if place is None and route_stage.rail_lines(work) is not None:
+        crossing_plan, draw_crossings = _level_crossings(
+            work, c, sec, frame, runs, meshes, limits,
+            furniture_mouths(mouths, drive_masks, decks.parapet if decks and decks.bridges else None,
+                             tun.walls if tun else None), kerb)
     rails, rail_stats = [], {"skipped": "DEM too coarse to place rails"}
     fine = c["fine"] if "fine" in c else np.full(len(c["s"]), getattr(dem, "resolution_m", 2.0) <= FINE_DEM_M)
     if place is not None:  # its barriers are its own item's, but for a bridge's rails
@@ -985,6 +1035,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         masks = {side: mask & ~tun.walls[side] for side, mask in masks.items()}
     driveway_stats = {"found": len(drive)} if drive else None
     if fine.any() or on_bridge.any():
+        if crossing_plan.masks is not None:
+            masks, _ = roadside.clear_mouths(masks, crossing_plan.masks, c["s"])
         if mouths is not None:
             masks, junction_stats["rail_m_removed"] = roadside.clear_mouths(masks, mouths, c["s"])
         if drive_masks is not None:
@@ -1001,9 +1053,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if on_bridge.any():
             rail_stats["on_bridges_m"] = round(float(on_bridge.sum() * (c["s"][1] - c["s"][0])), 1)
     meshes += rails
-    # The speed signs and the CAMs' limit: a State road's own speed zones where they cover, else OSM's `maxspeed`.
-    limits, limits_back, speed_summary, speed_credits = (speed_limits(region, settings, c, runs) if place is None
-                                                         else (None, None, None, []))
     (out / SPEED_LIMITS).unlink(missing_ok=True)
     if speed_summary is not None:
         work.write_json(STAGE, SPEED_LIMITS, speed_summary)
@@ -1012,7 +1061,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Nor in a driveway's mouth.
     # Nor in a tunnel's box, between its walls.
     furn_mouths = furniture_mouths(mouths, drive_masks, decks.parapet if decks and decks.bridges else None,
-                                   tun.walls if tun else None)
+                                   tun.walls if tun else None, crossing_plan.masks)
     furn, furn_stats, atlas = ([], {"skipped": "race track"}, None) if place is not None else furniture.furniture(
         c["s"], c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
         sec["slope_left"], sec["slope_right"], sec["superelevation"], limits, frame, masks["L"], masks["R"],
@@ -1034,7 +1083,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     short_drive = [m for m in drive if m.s1 - m.s0 <= signals.ALONGSIDE_MOUTH_M]
     short_drive_masks = junctions.masks(short_drive, c["s"]) if short_drive else None
     post_mouths = furniture_mouths(mouths, short_drive_masks,
-                                   decks.parapet if decks and decks.bridges else None, tun.walls if tun else None)
+                                   decks.parapet if decks and decks.bridges else None, tun.walls if tun else None,
+                                   crossing_plan.masks)
     # Nor on a pram ramp or its wings (`core.pram_ramps`): the ramps keep clear of the signals' corners already.
     on_ramps = pram_core.station_masks(kerb.pram if kerb is not None else None, c["s"])
     if on_ramps is not None:
@@ -1105,7 +1155,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         light_mouths = up_to_mouths_on_arcs(
             light_mouths, found, plan, rings, c, sec, ramps_core.masks(ramps_now, c["s"]) if ramps_now else None,
             short_drive_masks, decks.parapet if decks and decks.bridges else None, tun.walls if tun else None, on_ramps,
-            crossed_kerb)
+            crossed_kerb, crossing_plan.masks)
     light_plan = lights_core.plan(c["s"], c["run"], [r["tags"] for r in runs], sec["half_left"], sec["half_right"],
                                   kerb.kerbs.k if kerb is not None else None, rails=masks,
                                   blocked=light_mouths) if place is None else None
@@ -1114,9 +1164,20 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if not job.circuit:  # a circuit's road has no ends to wall off
         meshes += roadside.end_walls(c["s"], c["xy"], c["z"], c["heading"], dem.sample, frame)
     # Railways and paths crossing the route (`core.rail_and_paths`), on the ground and road built above.
-    lines_built = _rail_and_paths(work, c, sec, frame, dem, meshes, rb, built, crossed.get("built"),
-                                  extra=crossed.get("footprint"), ramps=ramps_now)
-    meshes += lines_built.meshes
+    # Then the railway lines themselves, and what stands at the level crossings (`core.railways`).
+    has_rail = route_stage.rail_lines(work) is not None
+    lines_built, off_lines = _rail_and_paths(work, c, sec, frame, dem, meshes, rb, built, crossed.get("built"),
+                                             extra=crossed.get("footprint"), ramps=ramps_now, lines=not has_rail)
+    rail_meshes, line_stats = _railways(work, c, frame, meshes, off_lines, lines_built.banks)
+    level = draw_crossings() if draw_crossings is not None else railways.Built([], None, {})
+    meshes += lines_built.meshes + rail_meshes + level.meshes
+    (out / RAILWAYS).unlink(missing_ok=True)
+    if rail_meshes or level.records:
+        work.write_json(STAGE, RAILWAYS, {"version": railways.FORMAT_VERSION, "lines": line_stats, **level.stats,
+                                          "drawn": level.records})
+    if level.atlas is not None:
+        textures[railways.TEXTURE] = str(out / f"{railways.TEXTURE}.png")
+        level.atlas.image.save(textures[railways.TEXTURE])
     # The closures placed and checked above, last, as before.
     (out / CLOSURES).unlink(missing_ok=True)
     if closed is not None:
@@ -1201,6 +1262,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         junctions.zone(drive, c["s"], c["xy"], fences_core.DRIVE_CLEAR_M),
         rb_core.zone(rings, fences_core.ROAD_CLEAR_M), ramps_core.zone(ramps_now, fences_core.ROAD_CLEAR_M),
         crossing_roads.zone(crossing_now, fences_core.ROAD_CLEAR_M),
+        railways.zone(route_stage.rail_lines(work), fences_core.DRIVE_CLEAR_M),
         bus_core.drawn_zone(bus.records, section_stage.verge_road(c, sec, kerb.kerbs if kerb is not None else None),
                             fences_core.SHELTER_CLEAR_M)])
     meshes += fenced.meshes
@@ -1294,6 +1356,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             # concrete is the crossing roads' bridges' (above), and their steel the guard rails'.
             **{name: Material(name, texture=rail_and_paths.TEXTURES[name])
                for name in sorted(lines_built.materials - {"rail"} - set(crossing_roads.KN5_PROPERTIES))},
+            # The railway lines' and the level crossings' (`core.railways`).
+            **({railways.BED: Material(railways.BED, texture="ballast")} if railways.BED in used else {}),
+            **railways.materials(used),
             **({"water": Material("water", texture="water")} if water else {}),
             # The furniture's materials (plain, reflectors, the boards' faces) all draw on the one atlas.
             **{name: Material(name, furniture.MATERIAL) for name in sorted({m.material for m in furn})},
@@ -1345,7 +1410,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                **({"missing": list(gmap.notes)} if gmap.notes else {})}
     work.write_json(STAGE, "grass.json", ground_summary)
     credits = list(gmap.attributions if gmap is not None else ())
-    if any(r["drawn"] for r in lines_built.records):
+    if rail_meshes or any(r["drawn"] for r in lines_built.records):
         credits.append(OSM_LINES)  # footbridges, rail bridges and the lines under the route's bridges
     published = [b["masonry"]["name"] for b in (decks.bridges if decks else ())
                  if b.get("masonry", {}).get("by") == "published"]
@@ -1383,6 +1448,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"driveways": driveway_stats} if driveway_stats is not None else {}) | (
         {"crossing_roads": cross_stats} if cross_stats is not None else {}) | (
         {"rail_and_paths": lines_built.stats} if lines_built.records else {}) | (
+        {"railways": {**line_stats, **level.stats}} if rail_meshes or level.records else {}) | (
         {"bridges": decks.stats} if decks else {}) | ({"gates": gated.stats} if gated is not None else {}) | (
         {"ford_water": len(ford_water)} if ford_water else {}) | ({"tunnels": tun.stats} if tun else {}) | ({"kerbs": kerb_stats} if kerb_stats is not None else {}) | (
         {"parking": park.stats} if park.stats else {}) | (
