@@ -47,6 +47,7 @@ SKIRT_STEPS_M = (2.0, 5.0, 10.0)  # beyond the verge
 CHUNK_M = 200.0
 # Terrain lattice spacing by distance from the centreline: (up to metres, spacing).
 LATTICE = ((60.0, 4.0), (140.0, 8.0), (300.0, 16.0))
+POINT_CLEAR_M = 2.0
 OUTER_LATTICE_M = 32.0  # spacing beyond the last ring, out to the corridor's edge: distant hills, far towers
 LATTICE_BLOCK_M = 512.0  # the lattice is made in blocks this size, skipping those far from the road
 FOLD_FRACTION = 0.8  # skirt may reach at most this share of the local radius on the inside of a bend
@@ -1164,7 +1165,8 @@ def _constrained(pts, hts, tri, keep, corridor, footprint):
 
 def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame, *,
                    uv_m: float = 8.0, ground=None, classes: dict[str, tuple[str, float, bool]] | None = None,
-                   fold_skirt: bool = False, extra: Footprint | None = None, cut: str | None = None) -> list[Mesh]:
+                   fold_skirt: bool = False, extra: Footprint | None = None, cut: str | None = None,
+                   points: np.ndarray | None = None) -> list[Mesh]:
     """Terrain from the skirt's outer edge out to `corridor_m`, chunked under the vertex limit.
 
     - `fold_skirt` adds the skirt (verge edge outwards) to the terrain, for verge meshes made without it
@@ -1179,6 +1181,8 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
         100 m^2 merged. With `cut` (a material in `classes`), the cut batters above the road take it, with texture
         coordinates along the road and up the face (`classmap.road_uv`).
       - Vertex normals are the whole terrain's, so two classes' meshes meet without a change of shading.
+    - `points`: more points (n, 2) for the terrain, clear of the footprint: a river's banks (`water.banks`). The lattice
+      keeps POINT_CLEAR_M off them.
     - `extra`: the stubs' ground (`Footprint`). The terrain then leaves room for them too, sharing their outlines.
     """
     if extra is None:
@@ -1192,6 +1196,9 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
     region = corridor.difference(footprint)
 
     lattice = _lattice(region, ring, centre_xy, corridor_m)
+    if points is not None and len(points):
+        d, _ = cKDTree(points).query(lattice, distance_upper_bound=POINT_CLEAR_M, workers=cpus.count())
+        lattice = np.vstack([lattice[~np.isfinite(d)], points])
     lattice_h = dem_sample(lattice[:, 0], lattice[:, 1])
     fill = np.nanmin(ring_h) if np.isfinite(ring_h).any() else 0.0
     lattice_h = np.where(np.isfinite(lattice_h), lattice_h, fill)

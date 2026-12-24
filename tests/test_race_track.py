@@ -74,9 +74,9 @@ def raceway_index(tmp_path_factory):
     text += way_xml(10, [1, 2, 3, 1], RACEWAY) + way_xml(11, [4, 5], {"barrier": "tyres", "operator": "x"})
     text += way_xml(12, [4, 5, 6, 4], {"natural": "sand"})
     text += way_xml(13, [4, 5, 6, 4], {"building": "shed", "name": "Flag Point 3", "addr:street": "x"})
+    text += way_xml(14, [7, 8], {"barrier": "tyres"}) + way_xml(15, [4, 5], {"natural": "tree_row"})
     text += way_xml(16, [4, 5, 6, 4], {"building:part": "yes", "building:levels": "2"})
-    text += way_xml(17, [7, 8, 9, 7], {"building": "yes", "name": "Far Away"})
-    text += way_xml(14, [7, 8], {"barrier": "tyres"}) + way_xml(15, [4, 5], {"natural": "tree_row"}) + "</osm>"
+    text += way_xml(17, [7, 8, 9, 7], {"building": "yes", "name": "Far Away"}) + "</osm>"
     src = tmp_path_factory.mktemp("raceway") / "x.osm"
     src.write_text(text, encoding="utf-8")
     counts = index.build_index(src, src.with_suffix(".sqlite"), reader="xml")
