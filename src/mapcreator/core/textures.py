@@ -12,6 +12,7 @@ That is the layout the game's loader expects for DXT1.
 from __future__ import annotations
 
 import io
+import math
 import struct
 from dataclasses import dataclass
 from functools import partial
@@ -491,11 +492,24 @@ def damp_road(road: str, kind: str = "full", seed: int = 71) -> Image.Image:
     x = rng.random(n)
     r, c = rng.integers(0, rows, n), (x * cols).astype(int)
     stays = rng.random(n) < (0.05 + 0.95 * edge[0, c] ** 4) * (1 - 0.7 * paths[0, c]) * (t[r, 0] ** 0.5)
-    r, c, tone = r[stays], c[stays], rng.integers(0, len(LITTER), int(stays.sum()))
-    for dr in range(max(rows // 1024, 1)):
-        for dc in range(max(cols // 128, 1)):
-            at = (r + dr) % rows, np.minimum(c + dc, cols - 1)
-            rgb[at] = 0.25 * rgb[at] + 0.75 * np.array(LITTER)[tone]
+    r, c = r[stays], c[stays]
+    m = len(r)
+    # Each a small soft-edged oval lying its own way, 5 to 10 cm long; many are half rotted into the road.
+    long, turn = rng.uniform(0.025, 0.05, m), rng.uniform(0, np.pi, m)
+    wide = long * rng.uniform(0.3, 0.55, m)
+    strong = rng.uniform(0.25, 0.75, m)
+    tone = np.array(LITTER)[rng.integers(0, len(LITTER), m)] * rng.uniform(0.75, 1.05, (m, 1))
+    along_m, across_m = DAMP_M / rows, 5.5 / cols  # a pixel's size on the ground
+    for dr in range(-math.ceil(0.05 / along_m), math.ceil(0.05 / along_m) + 1):
+        for dc in range(-math.ceil(0.05 / across_m), math.ceil(0.05 / across_m) + 1):
+            y, x = dr * along_m, dc * across_m
+            u, v = x * np.cos(turn) + y * np.sin(turn), y * np.cos(turn) - x * np.sin(turn)
+            # The oval blurred by half a pixel, so that a thin leaf doesn't break up between rows.
+            inside = (u / (long + along_m / 2)) ** 2 + (v / (wide + along_m / 2)) ** 2
+            cover = strong * np.clip((1 - inside) * 1.8, 0, 1)
+            hit = (cover > 0) & (c + dc >= 0) & (c + dc < cols)
+            at = (r[hit] + dr) % rows, c[hit] + dc
+            rgb[at] += (tone[hit] - rgb[at]) * cover[hit, None]
     return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
 
 
