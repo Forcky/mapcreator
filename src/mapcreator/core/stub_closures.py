@@ -102,38 +102,47 @@ class TopSurface:
                 near |= (lo[:, 0] <= b[2]) & (hi[:, 0] >= b[0]) & (lo[:, 1] <= b[3]) & (hi[:, 1] >= b[1])
             tris.append(t[near])
         self.tri = np.concatenate(tris) if tris else np.zeros((0, 3, 3))
-        self.buckets: dict[tuple[int, int], list[int]] = {}
-        if len(self.tri):
-            xz = self.tri[:, :, [0, 2]]
-            lo = np.floor(xz.min(axis=1) / self.CELL_M).astype(int)
-            hi = np.floor(xz.max(axis=1) / self.CELL_M).astype(int)
-            for k, (a, b, c, d) in enumerate(np.column_stack([lo, hi]).tolist()):
-                for i in range(a, c + 1):
-                    for j in range(b, d + 1):
-                        self.buckets.setdefault((i, j), []).append(k)
+        # Which triangles each cell has, all in arrays: the cells in order, and each one's stretch of `_of`. (Lists filled
+        # triangle by triangle took a minute of a town's build with trams, Dec 2026.)
+        xz = self.tri[:, :, [0, 2]]
+        lo = np.floor(xz.min(axis=1) / self.CELL_M).astype(np.int64)
+        size = np.floor(xz.max(axis=1) / self.CELL_M).astype(np.int64) - lo + 1
+        self._lo = lo.min(axis=0) if len(lo) else np.zeros(2, np.int64)
+        self._wide = (lo + size).max(axis=0) - self._lo if len(lo) else np.ones(2, np.int64)
+        many = size.prod(axis=1)
+        of = np.repeat(np.arange(len(many)), many)
+        nth = np.arange(len(of)) - (np.cumsum(many) - many)[of]
+        cells = lo[of] + np.column_stack([nth // size[of, 1], nth % size[of, 1]])
+        key = self._key(cells)
+        order = np.argsort(key, kind="stable")
+        self._of = of[order]
+        self._cells, self._first, self._many = np.unique(key[order], return_index=True, return_counts=True)
+
+    def _key(self, cells: np.ndarray) -> np.ndarray:
+        """One number for each cell; -1 off the triangles' own box."""
+        i, j = (cells - self._lo).T
+        return np.where((i >= 0) & (i < self._wide[0]) & (j >= 0) & (j < self._wide[1]), i * self._wide[1] + j, -1)
 
     def __call__(self, e, n) -> np.ndarray:
         e, n = np.broadcast_arrays(np.asarray(e, float), np.asarray(n, float))
         shape = e.shape
         p = self.frame.to_ac(e.ravel(), n.ravel(), np.zeros(e.size))[:, [0, 2]]
         out = np.full(len(p), np.nan)
-        cells = np.floor(p / self.CELL_M).astype(int)
-        keys, inv = np.unique(cells, axis=0, return_inverse=True)
-        found = [self.buckets.get(tuple(key), ()) for key in keys.tolist()]
-        many = np.array([len(ts) for ts in found], dtype=int)
-        first = np.cumsum(many) - many
-        tris = np.fromiter((k for ts in found for k in ts), dtype=int, count=int(many.sum()))
+        if not len(self._cells):
+            return out.reshape(shape)
+        key = self._key(np.floor(np.where(np.isfinite(p), p, -1e9) / self.CELL_M).astype(np.int64))
+        cell_of = np.minimum(np.searchsorted(self._cells, key), len(self._cells) - 1)
         # Each point against every triangle of its cell, the pairs a block at a time.
-        asked = np.flatnonzero(many[inv.ravel()])
-        pairs = many[inv.ravel()[asked]]
+        asked = np.flatnonzero(self._cells[cell_of] == key)
+        pairs = self._many[cell_of[asked]]
         for idx in np.split(asked, np.flatnonzero(np.diff(np.cumsum(pairs) // self.PAIRS)) + 1):
             if not len(idx):
                 continue
-            cell = inv.ravel()[idx]
-            count = many[cell]
+            cell = cell_of[idx]
+            count = self._many[cell]
             start = np.cumsum(count) - count
             of = np.repeat(np.arange(len(idx)), count)
-            t = self.tri[tris[np.arange(len(of)) - start[of] + first[cell][of]]]
+            t = self.tri[self._of[np.arange(len(of)) - start[of] + self._first[cell][of]]]
             a, b, c = t[:, 0][:, [0, 2]], t[:, 1][:, [0, 2]], t[:, 2][:, [0, 2]]
             v0, v1, v2 = c - a, b - a, p[idx][of] - a
             den = v0[:, 0] * v1[:, 1] - v1[:, 0] * v0[:, 1]

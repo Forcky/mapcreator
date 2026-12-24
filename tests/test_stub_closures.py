@@ -387,3 +387,28 @@ def test_with_no_closures_the_validator_adds_nothing():
     rep = validate.Report()
     validate.closure_checks(rep, "main", data, dummies, [])
     assert rep.passed == [] and rep.failed == []
+
+
+def test_a_surface_finds_the_highest_ground_wherever_it_is_asked():
+    """Its cells against every triangle looked at in turn; and the same a block at a time (`mesh_stage._TopNear`)."""
+    from mapcreator.pipeline.mesh_stage import _TopNear
+
+    rng = np.random.default_rng(4)
+    frame = LocalFrame(500_000.0, 5_250_000.0, 100.0)
+    corner = rng.uniform(-150, 150, (400, 1, 3)) * (1, 0.05, 1)
+    p = (corner + rng.uniform(-25, 25, (400, 3, 3)) * (1, 0.1, 1)).reshape(-1, 3).astype(np.float32)
+    m = Mesh("1GRASS_X", "grass", p, np.zeros_like(p), np.zeros((len(p), 2), np.float32), np.arange(1200).reshape(-1, 3))
+    e, n = rng.uniform(-200, 200, (2, 700)) + [[frame.e0], [frame.n0]]
+    q = frame.to_ac(e, n, np.zeros(700))
+    want = np.full(700, np.nan)
+    for a, b, c in p.reshape(-1, 3, 3).astype(float):
+        w = np.linalg.solve(np.array([a[[0, 2]], b[[0, 2]], c[[0, 2]]]).T.tolist() + [[1.0] * 3],
+                            np.vstack([q[:, 0], q[:, 2], np.ones(700)]))
+        over = (w >= 0).all(axis=0)
+        want[over] = np.fmax(want[over], (w.T @ [a[1], b[1], c[1]])[over] + frame.h0)
+    assert np.isfinite(want).sum() > 100 and np.isnan(want).sum() > 100
+    whole = stub_closures.TopSurface([m], frame, [(e.min(), n.min(), e.max(), n.max())])
+    blocks = _TopNear([m], frame, ("1GRASS",))
+    for top in (whole, blocks, blocks):  # the last from the blocks it kept
+        np.testing.assert_allclose(top(e, n), want, atol=1e-3)
+    assert np.isnan(stub_closures.TopSurface([], frame, [(0, 0, 1, 1)])(e, n)).all()

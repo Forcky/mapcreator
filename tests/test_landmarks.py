@@ -230,6 +230,15 @@ def test_a_rotor_survives_the_scene_and_has_a_node_of_its_own_in_the_kn5(tmp_pat
 
 # ----- the far ground -----
 
+@pytest.mark.parametrize("out_m", [1200.0, 1600.0, 1601.0, 1687.0, 1689.0])
+def test_the_far_ground_is_there_where_its_coarse_ring_has_no_room(out_m):
+    """Dec 2026: a landmark some 1,100 to 1,190 m off lost it, and every far landmark with it."""
+    far = far_ground.plan(road(), out_m, flat, flat, lambda e, n: np.zeros(np.shape(e), bool),
+                          lambda e, n: np.zeros(np.shape(e), bool))
+    e, n = at(500, out_m - 200.0)
+    assert np.isfinite(far.height(e, n)).all()
+
+
 def test_the_far_ground_starts_under_the_tracks_own_and_reaches_the_landmarks():
     def hills(e, n):
         return 40.0 * np.sin((np.asarray(e) - E0) / 700.0)

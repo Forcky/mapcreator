@@ -52,6 +52,8 @@ class FarGround:
 
 
 def _lattice(area, step: float) -> np.ndarray:
+    if area.is_empty:  # no coarse ring where the fine one reaches all the way out
+        return np.zeros((0, 2))
     x0, y0, x1, y1 = area.bounds
     gx, gy = np.meshgrid(np.arange(np.floor(x0 / step) * step, x1 + step, step),
                          np.arange(np.floor(y0 / step) * step, y1 + step, step))
