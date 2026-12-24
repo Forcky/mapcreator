@@ -179,6 +179,15 @@ def test_a_route_starts_at_a_corner_it_has_no_room_to_round():
     assert trimmed.xy.tolist() == [[0, 0], [300, 0], [600, 50]] and trimmed.seg_way.tolist() == [1, 2]
 
 
+def test_a_route_ends_before_a_hairpin_too_tight_to_drive_just_short_of_its_finish():
+    # Four corners of 27 to 55 degrees, 0.5 m apart, 13 m before the finish.
+    line, way = [(0.0, 0.0), (300.0, 0.0)], 0.0
+    for turn, length in ((27, 0.5), (43, 0.5), (55, 0.5), (33, 13.0)):
+        way += np.radians(turn)
+        line.append((line[-1][0] + length * np.cos(way), line[-1][1] + length * np.sin(way)))
+    assert route_stage.trim_ends(_route(*line)).xy.tolist() == [[0.0, 0.0], [300.0, 0.0]]
+
+
 @pytest.mark.parametrize("xy", [
     [(0, 14), (0, 0), (300, 0)],  # room for a 12 m bend
     [(0, 1), (0.5, 0), (300, 0)][1:] + [(600, 0)],  # no corner

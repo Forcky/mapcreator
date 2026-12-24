@@ -395,13 +395,16 @@ def guide_points(g: osm_graph.RoadGraph, points_xy: np.ndarray) -> np.ndarray:
 # route instead (`trim_ends`). Validation refuses a bend under 5 m; the margin is for smoothing.
 END_TRIM_M = 15.0
 END_CORNER_M = 6.0
+# Nodes this close together make one corner there: a hairpin drawn as four of them 0.5 m apart, say.
+END_CORNER_SPAN_M = 3.0
 
 
 def trim_ends(route: osm_graph.Route) -> osm_graph.Route:
     """The route without a stub of road at its start or finish that it turns off at once: a point placed a metre round
     the corner from the road meant. The corner can't be rounded in the road there is before it (Dec 2026: a 90 degree
     corner 1 m from the start came out as a 4.8 m bend, refused at the very end of the build), so the route starts at
-    it. Never so much that the route is too short, and never a circuit, which has no ends."""
+    it. So does a hairpin drawn far tighter than that, as four mild corners half a metre apart, 13 m before a finish on a
+    forest track (Dec 2026, near Coffs Harbour). Never so much that the route is too short, and never a circuit, which has no ends."""
     if circuit_core.is_closed(route.xy, 0.01):
         return route
     xy, seg_way = route.xy, route.seg_way
@@ -410,14 +413,21 @@ def trim_ends(route: osm_graph.Route) -> osm_graph.Route:
             s = cumulative(xy)
             d = np.diff(xy, axis=0)
             h = np.arctan2(d[:, 1], d[:, 0])
-            turn = np.abs(np.angle(np.exp(1j * np.diff(h))))  # at xy[1:-1]
+            turn = np.angle(np.exp(1j * np.diff(h)))  # at xy[1:-1]
             at = s[1:-1]
+            # Each corner with those just past it: how far it turns in all, and its last node.
+            total = np.concatenate([[0.0], np.cumsum(turn)])
+            last = np.searchsorted(at, at + END_CORNER_SPAN_M, side="right") - 1
+            turn = np.abs(total[last + 1] - total[:-1])
             room = at * centreline.END_SHARE / np.maximum(np.tan(np.minimum(turn, np.radians(179.0)) / 2), 1e-9)
             cut = np.flatnonzero((at <= END_TRIM_M) & (turn >= np.radians(centreline.CORNER_MIN_DEG))
                                  & (room < END_CORNER_M))
-            if not len(cut) or s[-1] - at[cut[-1]] < MIN_LENGTH_M:
+            if not len(cut):
                 break
-            xy, seg_way = xy[cut[-1] + 1:], seg_way[cut[-1] + 1:]
+            node = int(last[cut[-1]]) + 1
+            if s[-1] - s[node] < MIN_LENGTH_M:
+                break
+            xy, seg_way = xy[node:], seg_way[node:]
         xy, seg_way = xy[::-1], seg_way[::-1]
     if len(xy) == len(route.xy):
         return route
