@@ -226,7 +226,7 @@ The seal turns up 0.18 m over 0.4 m beside the road's edge. The grass behind it 
 
 ## Grandstands and the crowd (`core/race/stands.py`, `core/race/crowd.py`)
 
-**Grandstands** are built only where OpenStreetMap has one (`building=grandstand`, within 120 m of the track), in place of its ordinary building. The rows (0.8 m deep, 0.4 m high, as many as its footprint holds) and the roof's height are estimates. A roof is built where OpenStreetMap says it's covered. Neither Tasmanian track has a grandstand, so this has been tested on a made-up one only.
+**Grandstands** are built only where OpenStreetMap has one (`building=grandstand`, within 120 m of the track), in place of its ordinary building. The rows (0.8 m deep, 0.4 m high, as many as its footprint holds) and the roof's height are estimates. A roof is built where OpenStreetMap says it's covered. Neither Tasmanian track has one. The six mapped beside Mount Panorama have been built from their footprints and looked at in drawings, not in game: 13 to 19 rows, all facing the road. Sandown's is mapped as an ordinary building named Grandstand, so it stays one.
 
 **The crowd** is there only where the job asks for spectators (`"spectators": true`, the build page's tick box, off by default). The figures are the rally spectators' (`docs/ac-format.md`). Where people may stand follows from what's mapped:
 
