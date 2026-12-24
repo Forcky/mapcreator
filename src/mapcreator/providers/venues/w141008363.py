@@ -35,6 +35,18 @@ FACTS = {
             ("6", [147.2516562, -41.6553718]),
             ("7", [147.2501032, -41.6555964]),
         )],
+    # Its turns go by number, but for the hairpin, turn 4. They're placed as the flag points above are.
+    "corner_names": [
+        {"name": name, "at": at, "source": "OpenStreetMap; numbers from supercars.com and the Hobart Sporting Car Club",
+         "licence": "ODbL 1.0", "estimated": True} for name, at in (
+            ("Turn 1", [147.250159, -41.6585633]),
+            ("Turn 2", [147.2499121, -41.6591693]),
+            ("Turn 3", [147.2515623, -41.6596744]),
+            ("The Hairpin", [147.2568917, -41.6634278]),
+            ("Turn 5", [147.2518103, -41.6587346]),
+            ("Turn 6", [147.2516562, -41.6553718]),
+            ("Turn 7", [147.2501032, -41.6555964]),
+        )],
     # The bus stop, just after Turn 2, is the motorcycles' way round. It's 10 m wide between its two corners, and about
     # 8 m at its narrowest just past the second, which isn't built.
     "layouts": [{"way": 141008363, "key": "cars", "name": "Car circuit", "estimated": False, **CORONER},

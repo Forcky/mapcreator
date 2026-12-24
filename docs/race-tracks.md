@@ -241,6 +241,12 @@ Baskerville's viewing area is the levelled strip along the bank by the start str
 
 A dark band 3.6 m wide along each layout's AI line, 10 mm over the road and under the paint. It's darkest where the line's speeds ask most of the tyres (braking, cornering and driving out) and faint on the straights. It's drawn only: the grip is the road's, and the game's own `data/groove.ini` adds a session's rubber. The line is worked out from the road and the darkness is our choice, so it's an estimate everywhere.
 
+## Corner names (`core/race/corner_names.py`)
+
+Each layout gets `data/sections.ini`, which gives the corners' names, only where the venue's `corner_names` facts have some: a `name` and a point (`at`) each. A name covers the corner within 60 m of its point, else 40 m each way from it. Baskerville has two (Skyline and Calvins), placed by the flag points a club manual names them at. Symmons Plains has its turn numbers and The Hairpin.
+
+The format is as in the game's own tracks: `[SECTION_0]` and on, each with `IN` and `OUT` (fractions of the lap) and `TEXT`. Not yet seen working in game.
+
 ## Barriers (`core/race/barriers.py`)
 
 Guard rail, concrete walls, tyre walls, debris fences and spectator fences.

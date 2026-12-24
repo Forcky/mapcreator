@@ -110,6 +110,10 @@ FACTS = {
         ("6", [147.295515, -42.744971]),
         ("7", [147.292556, -42.746524]),
     )],
+    # Named by that manual at flag points 4 and 5, so they're the corners those huts stand at.
+    "corner_names": [{"name": name, "at": at, "source": "Hobart Sporting Car Club, Regularity Enduro manual (v7.2, 2025 "
+                      "draft), by its flag points", "licence": "none needed: a fact", "estimated": True}
+                     for name, at in (("Skyline", [147.299369, -42.745862]), ("Calvins", [147.298009, -42.743945]))],
     # The one trap, outside the bend 745 m along OSM's line: its edge found by colour, then checked by eye.
     "gravel_traps": [{"outline": [[147.299513, -42.745003], [147.299517, -42.745015], [147.299627, -42.7451],
                                   [147.299861, -42.745358], [147.299943, -42.745521], [147.299985, -42.745659],
