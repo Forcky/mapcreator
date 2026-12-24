@@ -448,13 +448,27 @@ ROAD_TEXTURE = {"road": "road_marked", "road_plain": "road_plain", "gravel": "gr
                 "gravel_narrow": "gravel_road_narrow", "dirt": "dirt_road", "dirt_narrow": "dirt_road_narrow"}
 # A sealed race track's material and texture, in place of `road_plain`'s (`race_road`).
 RACE_ROAD = "road_race"
+RACE_VERGE_TILE_M = 8.0  # pasture's (`grass.CLASSES`)
 
 
 def race_road(meshes: list[Mesh]) -> None:
-    """Give a race track's sealed road its own look, in place."""
+    """Give a race track's sealed road its own look, in place, and lay the verges' texture as pasture's is laid: the
+    two then share one texture (`race_verge`) and meet without a line. A country road's verge is a mown strip, but at
+    a race track the grass is cut far wider than that."""
     for m in meshes:
         if m.material in ("road", "road_plain"):
             m.material = RACE_ROAD
+        elif m.material == "grass":
+            m.uvs = race_verge_uv(m.positions)
+
+
+def race_verge_uv(pos: np.ndarray) -> np.ndarray:
+    return (np.asarray(pos)[:, [0, 2]] / RACE_VERGE_TILE_M).astype(np.float32)
+
+
+def race_verge(texture: str) -> str:
+    """A race track's verge texture, given what a country road's would be there: pasture's in place of mown grass."""
+    return "ground" if texture == "grass" else texture
 
 
 def share_road_normals(meshes: list[Mesh], within_deg: float = 30.0, prefixes: tuple[str, ...] = ROAD_PREFIXES) -> int:

@@ -15,7 +15,7 @@ import numpy as np
 import shapely
 from PIL import Image
 
-from mapcreator.core.mesh import _grid_triangles, _mesh
+from mapcreator.core.mesh import _grid_triangles, _mesh, race_verge_uv
 from mapcreator.core.race import Built, Context, Venue
 from mapcreator.core.race.ripple_strips import CONCRETE, PAINT, TUCK_M, TUCK_SINK_M, _edge, _rows
 from mapcreator.core.scene import Material
@@ -30,7 +30,7 @@ SINK_M = 0.02
 LOOK = "kerb_lip"
 SEAL = (74, 74, 76)
 WORN = 0.86  # from here to the back of the seal is its worn edge
-TILE_M, GRASS_TILE_M = 2.0, 6.0  # the grass's as the verge's (`mesh.ribbon_meshes`)
+TILE_M = 2.0
 
 
 def plan(venue: Venue, ctx: Context) -> list[dict]:
@@ -76,7 +76,7 @@ def _lip(r: dict, i: int, ctx: Context):
     seal = _mesh(f"1RUNOFF_LIP_{i:02d}", LOOK, ac[:, :3].reshape(-1, 3), _grid_triangles(len(d), 3),
                  np.column_stack([np.repeat(along / TILE_M, 3), np.tile([0.0, 0.0, 1.0], len(d))]))
     grass = ac[:, 2:].reshape(-1, 3)
-    bank = _mesh(f"1GRASS_LIP_{i:02d}", "grass", grass, _grid_triangles(len(d), 3), grass[:, [0, 2]] / GRASS_TILE_M)
+    bank = _mesh(f"1GRASS_LIP_{i:02d}", "grass", grass, _grid_triangles(len(d), 3), race_verge_uv(grass))
     ring = np.concatenate([np.column_stack([es[:, 1], ns[:, 1]]), np.column_stack([es[:, 4], ns[:, 4]])[::-1]])
     return [seal, bank], shapely.make_valid(shapely.Polygon(ring))
 
