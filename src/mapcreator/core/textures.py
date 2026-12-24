@@ -440,6 +440,63 @@ def dirt_road_narrow() -> Image.Image:
     return dirt_road(lanes=1)
 
 
+DAMP_M = 48.0  # one repeat of a damp road's texture along it: a whole number of every road texture's own
+DAMP_DARK = 0.42  # how much darker the dampest of it is
+MOSS = np.array([62.0, 78.0, 38.0])
+LITTER = (np.array([104.0, 72.0, 42.0]), np.array([70.0, 48.0, 30.0]), np.array([132.0, 100.0, 58.0]))
+
+
+def damp_road(road: str, kind: str = "full", seed: int = 71) -> Image.Image:
+    """DAMP_M of the road texture `road` from LIBRARY, damp from the shade over it (`core.damp`): dark in soft patches,
+    the wheel paths a little drier, with moss along its edges and leaf litter mostly there too. `kind`: "full", which
+    repeats; the change from dry to damp ("in") or back ("out"), along which the damp patches grow from the edges; or
+    "ends", the two one after the other, dry at both edges so that it repeats too.
+    The road's paint shows through it, dulled."""
+    if kind == "ends":
+        return Image.fromarray(np.concatenate([np.asarray(damp_road(road, k, seed)) for k in ("in", "out")]))
+    loose = road.startswith(("gravel", "dirt"))
+    one = LIBRARY[road]().convert("RGB")
+    if loose:  # as fine across as before, and half as fine along: the file stays the size of the dry one's
+        one = one.resize((one.size[0], one.size[1] // 2), Image.Resampling.LANCZOS)
+    repeats = int(round(DAMP_M / (GRAVEL_TILE_M if loose else ROAD_TILE_M)))
+    rgb = np.tile(np.asarray(one, float), (repeats, 1, 1))
+    rows, cols = rgb.shape[:2]
+    size = (rows, cols)
+    edge = np.abs(2 * (np.arange(cols) + 0.5) / cols - 1)[None, :]  # 0 on the crown, 1 at either edge
+    def patches(beta: float, k: int) -> np.ndarray:
+        """Noise in patches as long as they're wide on the ground (the road is about 5.5 m wide), wrapping along it."""
+        wide = 2 * int(round(rows * 5.5 / DAMP_M / 2))
+        noise = Image.fromarray(tileable_noise((rows, wide), beta, seed + k).astype(np.float32))
+        return _uniform(np.asarray(noise.resize((cols, rows), Image.Resampling.BILINEAR), float))
+
+    rank = patches(1.5, 0)
+    t = (np.arange(rows)[:, None] + 0.5) / rows
+    t = {"full": np.ones_like(t), "in": t, "out": 1 - t}[kind]
+    paths = np.maximum(_band(edge, 0.25, 0.09, 0.08), _band(edge, 0.72, 0.09, 0.08))
+    # How damp: everywhere in the full one, from the edges in and patch by patch along a change.
+    reach = np.clip((t * 1.25 - 0.85 * rank + 0.2 * edge - 0.1 * paths - 0.05) / 0.25, 0, 1)
+    damp = np.where(t >= 1, 1.0, reach * np.clip(t * 8, 0, 1))
+    damp = damp * (0.62 + 0.38 * patches(1.3, 1)) * (1 - 0.28 * paths)
+    rgb = rgb * (1 - DAMP_DARK * damp[..., None])
+    green = np.clip((edge - 0.86 + 0.16 * (patches(1.2, 2) - 0.5)) / 0.08, 0, 1) * np.clip(
+        (patches(1.0, 3) - 0.3) * 3, 0, 1)
+    fine = tileable_noise(size, 0.4, seed + 4)
+    green = (0.6 * green * damp)[..., None]
+    rgb = rgb * (1 - green) + MOSS * (0.7 + 0.6 * fine[..., None]) * green
+    # Leaves: a few to the square metre, thick at the edges and thin in the wheel paths.
+    rng = np.random.default_rng(seed + 5)
+    n = 5200
+    x = rng.random(n)
+    r, c = rng.integers(0, rows, n), (x * cols).astype(int)
+    stays = rng.random(n) < (0.05 + 0.95 * edge[0, c] ** 4) * (1 - 0.7 * paths[0, c]) * (t[r, 0] ** 0.5)
+    r, c, tone = r[stays], c[stays], rng.integers(0, len(LITTER), int(stays.sum()))
+    for dr in range(max(rows // 1024, 1)):
+        for dc in range(max(cols // 128, 1)):
+            at = (r + dr) % rows, np.minimum(c + dc, cols - 1)
+            rgb[at] = 0.25 * rgb[at] + 0.75 * np.array(LITTER)[tone]
+    return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
+
+
 TRACK_MOUTH_SIZE = (1024, 256)  # (rows along the track's first metres, columns across it): one image, end to end
 TRACK_MOUTH_FADE = 0.35  # the far share of its length over which it gives way to the ground
 
@@ -673,5 +730,8 @@ LIBRARY = {"asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_p
            **{name: partial(ground_cover, name) for name in GROUND_COVERS}}
 LIBRARY |= {f"{name}_wall": partial(masonry, name) for name in MASONRY}
 LIBRARY |= {f"{name}_dressed": partial(dressed_stone, name) for name in MASONRY}
+LIBRARY |= {f"{name}_damp{end}": partial(damp_road, name, kind) for name in
+            ("road_marked", "road_plain", "gravel_road", "gravel_road_narrow", "dirt_road", "dirt_road_narrow")
+            for end, kind in (("", "full"), ("_ends", "ends"))}
 LIBRARY |= {f"{name}_fade": partial(road_fade, name) for name in
             ("road_marked", "road_plain", "gravel_road", "gravel_road_narrow", "dirt_road", "dirt_road_narrow")}

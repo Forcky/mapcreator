@@ -36,6 +36,7 @@ import numpy as np
 import shapely
 
 from mapcreator.config import Settings
+from mapcreator.core import damp as damp_core
 from mapcreator.core import mesh as base_mesh
 from mapcreator.core import farm_rows
 from mapcreator.core import ferns as ferns_core
@@ -435,6 +436,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         farm_summary["crowns_replaced"] = own_rows
     meshes += orchard_colliders
     colliders = colliders + orchard_colliders
+    damp_summary = _damp_road(region, settings, vmap, job, work, c, trees, ground, dem.sample, tunnel_plan, out,
+                              attributions)
     textures = {"walls": out / "walls.png"}
     sprites.weatherboard().save(textures["walls"])
     materials = {"walls": Material("walls", "walls")}
@@ -459,6 +462,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         **({"tree_ferns": fern_summary} if fern_summary else {}),
         **({"shrubs": shrub_summary} if shrub_summary else {}),
         **({"farm_rows": farm_summary} if farm_summary else {}),
+        **({"damp_road": damp_summary} if damp_summary else {}),
         **({"street_trees": street_summary} if street_summary is not None else {}),
         **({"kerb_ramps_cleared_of_trees": kerb_ramps_cleared} if kerb_ramps_cleared else {}),
         **({"spawns_cleared_of_trees": spawns_cleared} if spawns_cleared else {}),
@@ -817,6 +821,42 @@ def _add_to_list(out, model: treefx.TreeModel, own_textures: dict[str, bytes], p
     add = {"pos": pos, "model": np.full(len(size), names.index(model.name)), "size": size, "angle": angle,
            "width": width, "street": np.zeros(len(size), bool)}
     np.savez(fx / "placement.npz", names=np.array(names), **{k: np.concatenate([p[k], add[k]]) for k in add})
+
+
+DAMP = "damp.json"  # written where the road has any (`core.damp`): the track stage draws it
+
+
+def _damp_road(region, settings: Settings, vmap, job: Job, work: WorkDir, c, trees, ground: np.ndarray, sample,
+               tunnels: list, out, attributions: list) -> dict | None:
+    """Where the road is damp under wet forest (`core.damp`), to `DAMP`; None where it isn't, or on a race track, whose
+    owners keep its verges open. `ground`: the ground under each of the `trees`."""
+    (out / DAMP).unlink(missing_ok=True)
+    if race_track.venue(work) is not None:
+        return None
+    source, refined = vmap, None
+    if getattr(region, "understorey", None) is not None:
+        try:
+            refined = region.understorey(c["xy"], damp_core.WET_REACH_M + 10, settings)
+        except Exception as e:  # noqa: BLE001 - it refines the trees' own map, which still says where wet forest is
+            log.warning("damp road: the understorey map is unavailable (%s: %s); placed by the trees' map",
+                        type(e).__name__, e)
+    source = refined if refined is not None else vmap
+    if source is None:
+        return None
+    mid = c["xy"][len(c["xy"]) // 2]
+    lat = float(region.to_lonlat().transform(*mid)[1])
+    roofed = np.zeros(len(c["s"]), bool)
+    for t in tunnels_core.boxes(tunnels):
+        roofed[t["rows"][0]:t["rows"][1] + 1] = True
+    doc = damp_core.plan(c["s"], c["xy"], c["z"], source.wet_forest, trees.xy, ground + trees.height, trees.height,
+                         sample, lat, closed=job.circuit, roofed=roofed)
+    log.info("damp road: %s", json.dumps(doc))
+    if not doc["runs"]:
+        return {k: doc[k] for k in ("damp_m", "wet_forest_m")} if doc["wet_forest_m"] else None
+    if refined is not None:
+        attributions.extend(a for a in source.attributions if a not in attributions)
+    (out / DAMP).write_text(json.dumps({"note": list(damp_core.NOTE), **doc}, indent=1), encoding="utf-8")
+    return {k: doc[k] for k in ("damp_m", "wet_forest_m", "sun_in_forest")} | {"stretches": len(doc["runs"])}
 
 
 SHRUB_SEED = 0x5C2B  # the bushes' own generator: `_seed(job)` xor this

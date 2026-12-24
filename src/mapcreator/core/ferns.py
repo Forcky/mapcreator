@@ -30,6 +30,8 @@ import numpy as np
 import shapely
 from scipy.spatial import cKDTree
 
+from mapcreator.core import damp
+
 NOTE = ("Tree ferns are modelled: no data source maps them, so their positions and sizes are estimates, placed in the",
         "wet forest and rainforest that the vegetation data above shows.")
 REACH_M = 35.0  # from the centreline
@@ -91,10 +93,16 @@ class EvcFerns:
     def __init__(self, evcs, attributions: tuple = ()):
         self._evcs, self.attributions = evcs, attributions
         self._per_ha = {n: evc_per_ha(e.name) for n, e in evcs.table.items()}
+        self._wet = [n for n, e in evcs.table.items() if damp.wet_evc(e.name)]
 
     def ferns_per_ha(self, xy: np.ndarray) -> np.ndarray:
         xy = np.asarray(xy, dtype=float).reshape(-1, 2)
         return by_number(self._evcs.evcs(xy[:, 0], xy[:, 1]), self._per_ha)
+
+    def wet_forest(self, xy: np.ndarray) -> np.ndarray:
+        """Whether each point is in wet forest or rainforest (`core.damp`)."""
+        xy = np.asarray(xy, dtype=float).reshape(-1, 2)
+        return np.isin(self._evcs.evcs(xy[:, 0], xy[:, 1]), self._wet)
 
 
 def by_number(numbers: np.ndarray, table: dict[int, float]) -> np.ndarray:

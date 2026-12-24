@@ -113,6 +113,7 @@ def write_venue(way: int, tracks: dict, route: osm_graph.Route, region, settings
 
     service = asked("service roads", osm_roads.service_ways_for_bbox, {"elements": []})
     beside = asked("barriers and buildings", osm_roads.venue_for_bbox, [])
+    walked = asked("footpaths", osm_roads.railways_and_paths_for_bbox, {"elements": []})
     line = shapely.LineString(route.xy)
     ways = _ways_near(route, (tracks, service), facts, to_xy)
     near: dict[str, list] = {"barriers": [], "areas": [], "buildings": []}
@@ -121,16 +122,21 @@ def write_venue(way: int, tracks: dict, route: osm_graph.Route, region, settings
         if line.distance(shapely.LineString(xy)) <= REACH_M:
             kind = "buildings" if {"building", "building:part"} & r["tags"].keys() else "barriers" if "barrier" in r["tags"] else "areas"
             near[kind].append({"id": r["id"], "tags": r["tags"], "xy": xy.tolist()})
+    where = {e["id"]: (e["lon"], e["lat"]) for e in walked["elements"] if e["type"] == "node"}
+    footpaths = [{"id": e["id"], "tags": e["tags"], "xy": _metres([where[n] for n in e["nodes"]], to_xy).tolist()}
+                 for e in walked["elements"] if e["type"] == "way" and "highway" in e["tags"] and len(e["nodes"]) > 1]
+    footpaths = sorted((p for p in footpaths if line.distance(shapely.LineString(p["xy"])) <= REACH_M),
+                       key=lambda p: p["id"])
     name = (facts.get("name") or {}).get("value") or next(
         (w["tags"].get("name") for w in route.ways if w["id"] == way and w["tags"].get("name")), None)
     work.write_json(ROUTE_STAGE, VENUE, {
         "version": race.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}", "raceway": way, "name": name,
         **({"unavailable": unavailable} if unavailable else {}),
-        "ways": sorted(ways, key=lambda w: w["id"]), **near,
+        "ways": sorted(ways, key=lambda w: w["id"]), "paths": footpaths, **near,
         "facts": {**facts, "paths_over": list(paths)}})
     roles = [w["role"] for w in ways]
     return {"race_track": {"raceway": way, "name": name, **{r: roles.count(r) for r in sorted(set(roles))},
-                           **{k: len(v) for k, v in near.items()}, "footbridges": len(paths),
+                           **{k: len(v) for k, v in near.items()}, "paths": len(footpaths), "footbridges": len(paths),
                            "facts": sorted(facts), **({"unavailable": unavailable} if unavailable else {})}}
 
 

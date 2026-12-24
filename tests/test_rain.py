@@ -11,7 +11,8 @@ import pytest
 from mapcreator import core
 from mapcreator.core import buildings, grass, kn5, package, police_car, race, rain, street_lights, tunnels, validate
 from mapcreator.core.mesh import RACE_ROAD, ROAD_TEXTURE
-from mapcreator.core.race import barriers, footbridges, pit_buildings, pit_lane, ripple_strips, start_lights
+from mapcreator.core.race import (barriers, footbridges, paddock, pit_buildings, pit_lane, ripple_strips, rubber, stands,
+                                       start_lights)
 from mapcreator.core.rail_and_paths import TEXTURES as PATHS
 from mapcreator.core.scene import Mesh
 from mapcreator.core.sprites import POWER_COLOURS
@@ -29,7 +30,8 @@ def every_material() -> set[str]:
            start_lights.STEEL, start_lights.BLACK, start_lights.GREEN, "kerb_lip", "racepaint", "brakeboard",
            pit_lane.ASPHALT, pit_lane.CONCRETE, pit_lane.WALLS, pit_lane.BOARDS,
            pit_buildings.DOORS, pit_buildings.PANEL, pit_buildings.GLASS, pit_buildings.ROOF,
-           "gravel_trap", "run_off", "race_link", "race_cone", "marshal_post"}
+           "gravel_trap", "run_off", "race_link", "race_cone", "marshal_post", rubber.ITEM, stands.FRAME, stands.BENCH,
+           paddock.SEAL, paddock.CONCRETE, paddock.GRAVEL, paddock.GRAVEL_ROAD, paddock.DIRT_ROAD}
     for code in police_car.JURISDICTIONS:
         out |= set(police_car.material_names(code).values())
     for m in pkgutil.iter_modules(core.__path__):

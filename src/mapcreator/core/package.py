@@ -10,7 +10,7 @@ from collections.abc import Iterable
 import numpy as np
 from PIL import Image, ImageDraw
 
-from mapcreator.core import rain
+from mapcreator.core import damp, rain
 
 MAP_MARGIN = 20
 MAP_MAX = 1600
@@ -84,6 +84,8 @@ FOOTWAY_SURFACE = {**SURFACES[0], "KEY": "FOOTWAY", "IS_VALID_TRACK": "0"}
 # - RUNOFF: sealed run-off, the road's grip but not track.
 # - PITLANE: the working part of a pit lane, where the game holds its speed limit.
 # - LINK: the road only some layouts drive (Symmons Plains' bus stop): the road's, but not track in the others.
+# - PADDOCK: a sealed yard or service road off the circuit: the road's grip, but not track.
+# - ACCESS: a gravel or dirt one: GRAVEL's values, but not track.
 # - BYPASS: the piece of the main loop such a layout leaves out: the road's, but not track in that layout.
 RACE_SURFACES = {s["KEY"]: s for s in (
     {**SURFACES[0], "KEY": "KERB", "FRICTION": "0.92", "WAV": "kerb.wav", "WAV_PITCH": "1.3", "FF_EFFECT": "1",
@@ -92,14 +94,20 @@ RACE_SURFACES = {s["KEY"]: s for s in (
      "VIBRATION_LENGTH": "0.5", "_EXT_SURFACE_TYPE": "GRAVEL", "_EXT_SURFACE_TYPE_MODIFIER": "LOOSE"},
     {**SURFACES[0], "KEY": "RUNOFF", "IS_VALID_TRACK": "0"},
     {**SURFACES[0], "KEY": "PITLANE", "IS_PITLANE": "1"},
+    {**SURFACES[0], "KEY": "PADDOCK", "IS_VALID_TRACK": "0"},
+    {**GRAVEL_SURFACE, "KEY": "ACCESS", "IS_VALID_TRACK": "0"},
     {**SURFACES[0], "KEY": "LINK"},
     {**SURFACES[0], "KEY": "BYPASS"},
 )}
+# Damp road under wet forest (`core.damp`), a KEY for each step of grip: the road it stands in for, with less friction and,
+# as damp earth doesn't lift, no more dirt on the tyres than it. Written only for a track that has some.
+DAMP_SURFACES = {key: {**base, "KEY": key, "FRICTION": f"{mu:g}"}
+                 for base in (SURFACES[0], GRAVEL_SURFACE, DIRT_SURFACE) for key, mu in damp.STEPS[base["KEY"]]}
 # Every KEY a track of ours can define. A physics mesh name must contain exactly one of these (or WALL).
 SURFACE_KEYS = tuple(s["KEY"] for s in SURFACES) + (GRAVEL_SURFACE["KEY"], FOOTWAY_SURFACE["KEY"], DIRT_SURFACE["KEY"],
-                                                    *RACE_SURFACES)
+                                                    *RACE_SURFACES, *DAMP_SURFACES)
 SEALED_KEYS = ("ROAD", "RUNOFF", "PITLANE", "LINK", "BYPASS")  # a race track's patches of these are tarmac (`core.race.Context`)
-ROAD_KEYS = ("ROAD", "GRAVEL", "DIRT", "LINK", "BYPASS")  # the drivable road: spawns, the AI line and colliders are checked against these
+ROAD_KEYS = ("ROAD", "GRAVEL", "DIRT", "LINK", "BYPASS", *DAMP_SURFACES)  # the drivable road: spawns, the AI line and colliders are checked against these
 
 
 def ini(sections: list[tuple[str, dict]]) -> str:
@@ -112,14 +120,15 @@ def ini(sections: list[tuple[str, dict]]) -> str:
 
 
 def surfaces_ini(gravel: bool = False, footway: bool = False, dirt: bool = False, race: Iterable[str] = (),
-                 closed: Iterable[str] = ()) -> str:
+                 closed: Iterable[str] = (), damp_keys: Iterable[str] = ()) -> str:
     """`data/surfaces.ini`: ROAD and GRASS, plus GRAVEL for a track with gravel road, FOOTWAY for one with kerbed
     town roads' footpaths and DIRT for one with dirt road, numbered on in that order. DIRT comes last, so a track
     without it is written as before it existed; then a race track's own, those named in `race`.
-    `closed`: those of them that aren't track in this layout."""
+    `closed`: those of them that aren't track in this layout. `damp_keys`: the steps of damp road it has, last."""
     extra = ([GRAVEL_SURFACE] if gravel else []) + ([FOOTWAY_SURFACE] if footway else []) + (
         [DIRT_SURFACE] if dirt else []) + [{**s, "IS_VALID_TRACK": "0"} if k in closed else s
-                                           for k, s in RACE_SURFACES.items() if k in race]
+                                           for k, s in RACE_SURFACES.items() if k in race] + [
+        s for k, s in DAMP_SURFACES.items() if k in damp_keys]
     return ini([(f"SURFACE_{i}", s) for i, s in enumerate(SURFACES + extra)])
 
 
