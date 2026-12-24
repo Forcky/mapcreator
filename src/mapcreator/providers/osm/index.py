@@ -18,6 +18,8 @@ gates, cattle grids and fords mapped on a node (`ROAD_NODE_BARRIERS`, `ROAD_NODE
 public service roads a route may use as well as the roads'. From layout 7 the bus stops (`highway=bus_stop` nodes,
 mapped beside the road rather than on it, so with an R*Tree of their own) and the turn bans (`type=restriction`
 relations through one node: `turn_ban`) are kept too.
+Layout 8 adds the features found by where they are (`features.KINDS`): rivers, lakes and dams among them, multipolygon
+relations included.
 A query then takes milliseconds and returns the same JSON shape as Overpass, so
 `graph.build` works unchanged.
 
@@ -64,6 +66,7 @@ import shapely
 from pyproj import Transformer
 
 from mapcreator.providers.base import LONLAT_CRS
+from mapcreator.providers.osm import features
 from mapcreator.providers.osm.overpass import (DRIVABLE, PATHS, RACEWAY, RAILWAYS, SERVICE, TURN_BANS,
                                                VENUE_BARRIERS, VENUE_NATURAL, route_way)
 
@@ -81,8 +84,10 @@ from mapcreator.providers.osm.overpass import (DRIVABLE, PATHS, RACEWAY, RAILWAY
 # gates or cattle grids and dips only the fords mapped as a way.
 # Layout 7 keeps the bus stops (`bus_stops`) and the turn bans (`turn_bans`). A layout 6 index still answers everything
 # else: a build on it draws no bus stops and no turn-ban signs.
-SCHEMA_VERSION = "7"
-READABLE_SCHEMAS = ("1", "2", "3", "4", "5", "6", "7")
+# Layout 8 keeps features by where they are (`features.KINDS`), and names the kinds it was built with in its metadata: a
+# build on an index without a kind goes on without it. A new kind is a new entry there, with no new layout.
+SCHEMA_VERSION = "8"
+READABLE_SCHEMAS = ("1", "2", "3", "4", "5", "6", "7", "8")
 POWER_LINES = frozenset({"line", "minor_line"})
 RAILWAY_CLASSES = frozenset(RAILWAYS.split("|"))
 PATH_CLASSES = frozenset(PATHS.split("|"))
@@ -305,7 +310,8 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
     (pyosmium when installed, else XML). `locations` picks pyosmium's node location store.
     `progress`, if given, is called with running counts every few hundred thousand ways.
     Returns the counts: roads, buildings, power lines, railways, paths and service ways stored, other tagged ways
-    skipped, the tagged nodes kept on the roads (`road_nodes`), the bus stops and the turn bans.
+    skipped, the tagged nodes kept on the roads (`road_nodes`), the bus stops, the turn bans
+    and the features of each of `features.KINDS`.
     """
     src, dst = Path(source), Path(out)
     if not src.is_file():
@@ -374,6 +380,9 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
                             ((i, lon, lon, lat, lat) for i, (lon, lat, _) in sorted(stops.items())))
             con.executemany("INSERT INTO turn_bans (id, via, from_way, to_way, tags_json) VALUES (?, ?, ?, ?, ?)",
                             ((i, *ban[:3], _compact(_only(ban[3], TURN_BAN_TAGS))) for i, ban in sorted(bans.items())))
+            del ways  # and with it the first pass's node locations: the next pass needs as much memory again
+            found = (_xml_features(src) if header["reader"] == "xml" else features.from_osmium(src, locations))
+            counts |= features.store(con, found)
             meta = {
                 "schema": SCHEMA_VERSION,
                 "source": src.name,  # the file name only: build machines' paths stay out of the index
@@ -400,6 +409,11 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
         tmp.unlink(missing_ok=True)
         raise
     return counts
+
+
+def _xml_features(src: Path) -> Iterator:
+    with _open_xml(src) as f:
+        yield from features.from_xml(f)
 
 
 def _keep_beside_raceways(con: sqlite3.Connection) -> int:
@@ -1115,7 +1129,8 @@ def main(argv: list[str] | None = None) -> int:
               f"{counts['service_ways']:,} service roads and tracks, "
               f"{counts['buildings']:,} buildings and {counts['power_lines']:,} power lines, "
               f"and {counts['road_nodes']:,} tagged nodes on the roads, {counts['bus_stops']:,} bus stops and "
-              f"{counts['turn_bans']:,} turn bans "
+              f"{counts['turn_bans']:,} turn bans"
+              + "".join(f", {counts[kind]:,} {kind}" for kind in features.KINDS) + " features "
               f"({counts['skipped']:,} other ways skipped) from {args.extract.name} "
               f"in {time.perf_counter() - t0:.1f} s: {args.out.name}, {size_mb:,.1f} MB")
         return 0
@@ -1192,6 +1207,11 @@ def main(argv: list[str] | None = None) -> int:
         n_stops = sum(e["type"] == "node" for e in details["elements"])
         print(f"bus stops and turn bans: {n_stops:,} bus stops, {len(details['elements']) - n_stops:,} turn bans "
               f"({t_details:.3f} s)")
+    for kind in features.KINDS:
+        try:
+            print(f"{kind} features: {len(features.query(args.index, kind, projected, epsg)):,}")
+        except IndexUnavailable:
+            print(f"{kind} features: not in this index (built before they were kept); rebuild it")
     print(f"buildings: {len(footprints):,} in EPSG:{epsg} ({t_buildings:.3f} s)")
     return 0
 
