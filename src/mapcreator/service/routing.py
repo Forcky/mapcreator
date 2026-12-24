@@ -418,6 +418,8 @@ class DevRouter:
         to_xy = region.to_xy()
         wx, wy = to_xy.transform(lons, lats)
         tracks, routable = route_stage.tracks_for(bbox, settings, fetch=self._fetch)
+        if circuit:
+            data = race_track.as_raceways(data, np.column_stack([wx, wy]), to_xy)
         try:
             route, graph, _ = route_stage.find_route(data, tracks, routable, to_xy, np.column_stack([wx, wy]))
         except osm_graph.RouteError as e:
@@ -431,7 +433,7 @@ class DevRouter:
                        route_stage.route_access_spans(route), route_stage.ford_count(route),
                        route_stage.route_soft_spans(route), circuit=circuit)
         if circuit and not out.keys() & {"too_short", "turns_back"}:
-            found = race_track.layouts_on(route_stage.started(route, graph, to_xy)[0], tracks, to_xy)
+            found = race_track.layouts_on(route_stage.started(route, graph, to_xy, tracks)[0], tracks, to_xy)
             if found is not None:
                 out["race_track"] = {"layouts": found["layouts"], "one_way": found["one_way"],
                                      "message": race_track_message(found["name"], found["layouts"])}

@@ -72,6 +72,7 @@ RAY_MIN = 3
 TYRE_MIN_M = 10.0
 TYRE_GAP_M = 25.0
 
+BOX_CLEAR_M = 3.3  # from the middle of a pit box; validation asks for 3 m from where a car is put down
 LAP_M = 4.0  # the rule's barrier runs on this far behind the end of one close to the road
 MIN_PIECE_M = 3.0
 MIN_RULE_PIECE_M = 24.0
@@ -215,7 +216,10 @@ def _smooth(xy, every_m: float = SAMPLE_M) -> np.ndarray:
 def _clear(b: dict, ctx: Context) -> list[shapely.LineString]:
     """The pieces of a barrier's line that stand clear of all tarmac and the pit lane's ground, on ground."""
     taken = [ctx.tarmac] + [z for k, z in ctx.zones.items() if k == "pit_lane" and z is not None]
-    road = shapely.buffer(shapely.union_all(taken), depth(b) / 2 + TARMAC_GAP_M)
+    # Nor so near a pit box that a car put down there stands against it.
+    boxes = [shapely.Point(r["e"], r["n"]).buffer(BOX_CLEAR_M + depth(b) / 2)
+             for r in ctx.records.get("pit_lane", []) if r["item"] == "box"]
+    road = shapely.union_all([shapely.buffer(shapely.union_all(taken), depth(b) / 2 + TARMAC_GAP_M), *boxes])
     line = shapely.LineString(_nudged(np.asarray(b["xy"], float), road))
     keep = shapely.difference(line, shapely.buffer(road, -0.1))
     out = []
