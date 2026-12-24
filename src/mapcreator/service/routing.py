@@ -74,6 +74,10 @@ GUIDE_END_M = 25.0
 # Mountains: 35 m of track that saves a corner no car can take, which the build costs higher than the preview does).
 GUIDE_CORNER_DEG = 30.0
 GUIDE_LINK_MIN_M = 10.0
+# The bend at a link's end may be drawn as several gentle ones: where the path turns this much in all between two points,
+# there's a point every GUIDE_BEND_STEP_M.
+GUIDE_BEND_DEG = 60.0
+GUIDE_BEND_STEP_M = 25.0
 # A circuit's path ends where it began: the router put the same point on the same road twice.
 CLOSES_WITHIN_M = 1.0
 # No job takes a longer route than this (`Job.max_length_km`'s own limit): it gets no notes on its roundabouts.
@@ -791,7 +795,9 @@ def guide(preview: RoutePreview, waypoints: Sequence[Waypoint]) -> list[list[Way
     spare = MAX_GUIDE_POINTS - sum(len(at) for at in places)
     seg = np.flatnonzero(np.diff(s) > 1e-6)
     h = np.arctan2(d[seg, 1], d[seg, 0])
-    corners = s[seg[1:]][np.abs(np.angle(np.exp(1j * np.diff(h)))) >= np.radians(GUIDE_CORNER_DEG)]
+    turn_at, turn = s[seg[1:]], np.abs(np.angle(np.exp(1j * np.diff(h))))
+    turned = np.concatenate([[0.0], np.cumsum(turn)])
+    corners = turn_at[turn >= np.radians(GUIDE_CORNER_DEG)]
     pieces = np.column_stack([corners[:-1], corners[1:]])[np.diff(corners) >= GUIDE_LINK_MIN_M]
     legs = []
     for a0, a1, at in zip(along, along[1:], places):
@@ -799,6 +805,13 @@ def guide(preview: RoutePreview, waypoints: Sequence[Waypoint]) -> list[list[Way
                    and a0 + GUIDE_END_M <= (p + q) / 2 <= a1 - GUIDE_END_M][:spare]
         spare -= len(middles)
         at = np.sort(np.concatenate([at, middles]))
+        stops = np.concatenate([[a0], at, [a1]])
+        bends = np.diff(turned[np.searchsorted(turn_at, stops)]) >= np.radians(GUIDE_BEND_DEG)
+        more = [m for p, q in zip(stops[:-1][bends], stops[1:][bends])
+                for m in np.linspace(p, q, max(int(np.ceil((q - p) / GUIDE_BEND_STEP_M)), 1) + 1)[1:-1]
+                if a0 + GUIDE_END_M <= m <= a1 - GUIDE_END_M][:spare]
+        spare -= len(more)
+        at = np.sort(np.concatenate([at, more]))
         legs.append([Waypoint(lon=round(float(x), 7), lat=round(float(y), 7))
                      for x, y in zip(np.interp(at, s, lon), np.interp(at, s, lat))])
     return legs

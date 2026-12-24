@@ -45,8 +45,9 @@ PREVIEW = {"coordinates": [[147.301, -42.80], [147.306, -42.80], [147.306, -42.7
 def test_the_guide_is_points_along_the_preview_s_path_leg_by_leg():
     legs = routing.guide(PREVIEW, POINTS)
     assert len(legs) == 2
-    # Leg 1: about 470 m from point 1 to point 2, a point every 100 m, none within 25 m of either end.
-    assert 3 <= len(legs[0]) <= 5
+    # Leg 1: about 470 m from point 1 to point 2, a point every 100 m and 25 m apart round the corner, none within 25 m
+    # of either end.
+    assert 5 <= len(legs[0]) <= 10
     # Leg 2 runs round the loop: its points lie along -42.7995 and down the far side.
     assert any(abs(p.lat + 42.7995) < 1e-6 and 147.307 < p.lon < 147.316 for p in legs[1])
     assert all(isinstance(p, Waypoint) for leg in legs for p in leg)
@@ -81,6 +82,19 @@ def test_the_build_takes_a_short_link_the_preview_took(tmp_path, monkeypatch):
         route_stage.run(Job(track_id="link", waypoints=points), config.load(), WorkDir(tmp_path / "alone"))
     summary = route_stage.run(Job(track_id="link", waypoints=points, guide=guide), config.load(), WorkDir(tmp_path / "w"))
     assert summary["length_m"] == pytest.approx(1184, abs=20)
+
+
+def test_the_guide_has_points_on_a_link_whose_bends_are_drawn_gently():
+    # East 260 m, round to the left through 160 degrees in eight bends 5 m apart, 30 m of link among them, and away.
+    line, way = [(0.0, 0.0), (260.0, 0.0)], 0.0
+    for turn, length in ((23, 5), (23, 5), (23, 5), (21, 30), (25, 5), (25, 5), (20, 500)):
+        way += np.radians(turn)
+        line.append((line[-1][0] + length * np.cos(way), line[-1][1] + length * np.sin(way)))
+    line = [[147.3 + x / 81_700, -42.8 + y / 111_100] for x, y in line]
+    points = [Waypoint(lon=line[k][0], lat=line[k][1]) for k in (0, -1)]
+    (leg,) = routing.guide({"coordinates": line, "length_m": 815.0}, points)
+    on_link = [p for p in leg if line[4][1] < p.lat < line[5][1]]
+    assert on_link and len(leg) < 15
 
 
 def test_no_guide_where_a_point_is_nowhere_near_the_path():
