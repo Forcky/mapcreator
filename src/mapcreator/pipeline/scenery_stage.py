@@ -964,7 +964,7 @@ def _damp_road(region, settings: Settings, vmap, job: Job, work: WorkDir, c, tre
                         type(e).__name__, e)
     source = refined if refined is not None else vmap
     if source is None:
-        log.info("damp road: none placed, as there's no vegetation map to say where wet forest is")
+        log.warning("damp road: none placed, as there's no vegetation map to say where wet forest is")
         return None
     mid = c["xy"][len(c["xy"]) // 2]
     lat = float(region.to_lonlat().transform(*mid)[1])
