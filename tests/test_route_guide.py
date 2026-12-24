@@ -59,6 +59,30 @@ def test_a_long_road_s_guide_keeps_within_the_limit():
     assert 0 < sum(len(leg) for leg in legs) <= MAX_GUIDE_POINTS
 
 
+def test_the_build_takes_a_short_link_the_preview_took(tmp_path, monkeypatch):
+    """Dec 2026, in the Snowy Mountains: a preview took a short track from one road to the next, round a corner too sharp
+    for a car. The build costs a track higher, had no guide point on it, and took the corner."""
+    def at(x, y):
+        return round(147.3 + x / 81_700, 7), round(-42.8 + y / 111_100, 7)
+
+    places = {1: (0, 0), 2: (300, 0), 3: (360, 0), 4: (300, 30), 5: (-600, 480)}
+    data = {"elements": [
+        *[{"type": "node", "id": i, "lon": at(*p)[0], "lat": at(*p)[1]} for i, p in places.items()],
+        {"type": "way", "id": 100, "nodes": [1, 2, 3], "tags": {"highway": "tertiary", "name": "Bend Road"}},
+        {"type": "way", "id": 101, "nodes": [3, 4, 5], "tags": {"highway": "tertiary", "name": "Top Road"}}]}
+    link = {"elements": [*data["elements"][:5], {"type": "way", "id": 102, "nodes": [2, 4], "tags": {"highway": "track"}}]}
+    monkeypatch.setattr(route_stage.osm_roads, "for_bbox", lambda bbox, settings: data)
+    monkeypatch.setattr(route_stage, "tracks_for", lambda *a, **kw: (link, True))
+    points = [Waypoint(lon=at(*p)[0], lat=at(*p)[1]) for p in ((40, 0), (-500, 430))]
+    line = [at(40, 0), at(300, 0), at(300, 30), at(-500, 430)]
+    guide = routing.guide({"coordinates": line, "length_m": 1184.0}, points)
+    assert any(abs(p.lon - at(300, 0)[0]) < 1e-6 and 0 < p.lat + 42.8 < 30 / 111_100 for p in guide[0])
+    with pytest.raises(route_stage.RouteTurnsBack):
+        route_stage.run(Job(track_id="link", waypoints=points), config.load(), WorkDir(tmp_path / "alone"))
+    summary = route_stage.run(Job(track_id="link", waypoints=points, guide=guide), config.load(), WorkDir(tmp_path / "w"))
+    assert summary["length_m"] == pytest.approx(1184, abs=20)
+
+
 def test_no_guide_where_a_point_is_nowhere_near_the_path():
     far = [POINTS[0], Waypoint(lon=147.306, lat=-42.79), POINTS[2]]
     assert routing.guide(PREVIEW, far) is None

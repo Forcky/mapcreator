@@ -69,6 +69,11 @@ __all__ = ["CircuitRouter", "DevRouter", "GraphHopperRouter", "NoRoute", "OutOfA
 # road, to keep within MAX_GUIDE_POINTS), none within GUIDE_END_M of a leg's ends, where the person's own points are.
 GUIDE_STEP_M = 100.0
 GUIDE_END_M = 25.0
+# And one in the middle of each piece of the path between two corners this sharp that has none: a short link from one road
+# to the next is easily between two points, and the build then takes another way round it (Dec 2026, in the Snowy
+# Mountains: 35 m of track that saves a corner no car can take, which the build costs higher than the preview does).
+GUIDE_CORNER_DEG = 30.0
+GUIDE_LINK_MIN_M = 10.0
 # A circuit's path ends where it began: the router put the same point on the same road twice.
 CLOSES_WITHIN_M = 1.0
 # No job takes a longer route than this (`Job.max_length_km`'s own limit): it gets no notes on its roundabouts.
@@ -747,7 +752,7 @@ class GraphHopperRouter:
 
 def guide(preview: RoutePreview, waypoints: Sequence[Waypoint]) -> list[list[Waypoint]] | None:
     """The preview's path as a job's guide (`Job.guide`): per leg, from each of the person's points to the next, points
-    along it every GUIDE_STEP_M, for the build to route through so it drives the road the preview showed. Each point
+    along it every GUIDE_STEP_M and on each short link (GUIDE_CORNER_DEG), for the build to route through so it drives the road the preview showed. Each point
     is placed on the path in order, nearest where it lies (the router moved it onto a road); None where one lies
     further than MAX_SNAP_M from the path after the last, which no preview the page accepted does."""
     coords = preview.get("coordinates") or []
@@ -781,9 +786,19 @@ def guide(preview: RoutePreview, waypoints: Sequence[Waypoint]) -> list[list[Way
         after = float(at[k])
         along.append(after)
     step = max(GUIDE_STEP_M, float(s[-1]) / MAX_GUIDE_POINTS * 1.05)
+    places = [np.arange(a0 + GUIDE_END_M, a1 - GUIDE_END_M, step) for a0, a1 in zip(along, along[1:])]
+    # The pieces between two corners that have no point yet, for as long as there are points to spare.
+    spare = MAX_GUIDE_POINTS - sum(len(at) for at in places)
+    seg = np.flatnonzero(np.diff(s) > 1e-6)
+    h = np.arctan2(d[seg, 1], d[seg, 0])
+    corners = s[seg[1:]][np.abs(np.angle(np.exp(1j * np.diff(h)))) >= np.radians(GUIDE_CORNER_DEG)]
+    pieces = np.column_stack([corners[:-1], corners[1:]])[np.diff(corners) >= GUIDE_LINK_MIN_M]
     legs = []
-    for a0, a1 in zip(along, along[1:]):
-        at = np.arange(a0 + GUIDE_END_M, a1 - GUIDE_END_M, step)
+    for a0, a1, at in zip(along, along[1:], places):
+        middles = [(p + q) / 2 for p, q in pieces if not ((at >= p) & (at <= q)).any()
+                   and a0 + GUIDE_END_M <= (p + q) / 2 <= a1 - GUIDE_END_M][:spare]
+        spare -= len(middles)
+        at = np.sort(np.concatenate([at, middles]))
         legs.append([Waypoint(lon=round(float(x), 7), lat=round(float(y), 7))
                      for x, y in zip(np.interp(at, s, lon), np.interp(at, s, lat))])
     return legs
