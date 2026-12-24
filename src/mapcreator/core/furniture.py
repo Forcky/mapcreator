@@ -71,14 +71,23 @@ REFLECTOR_GAP_M = 0.002  # in front of the face, so it never fights it for depth
 MATERIAL = "furniture"
 REFLECTOR_MATERIAL = "furniture_reflector"
 RETRO_MATERIAL = "furniture_retro"
-# ksDiffuse at night (by day both keep the KN5's value, 0.6), tuned in game at 22:00 with CSP 0.2.11 (5 Nov 2026):
-# - a guide post reflector is small and one solid colour: at 12 it stands out in the beam at 25-80 m with a slight
-#   halo, as a real one does; at 24 it blooms like a lamp; at 6 or less it reads as paint;
-# - a CAM or sign face is a large board with a legend, and in the beam it already reaches the top of CSP's tone curve
-#   unboosted (a CAM at 45 m renders (217, 217, 164) at 0.6): more only bleaches it, the yellow to white (nearly
-#   white from 2.5) and the sign's ring and numerals away (from about 6; at 12 a sign 90 m away reads as a light).
-#   2 keeps them coloured and readable and lifts them where the beam is weaker, further off.
-NIGHT_DIFFUSE = {REFLECTOR_MATERIAL: 12.0, RETRO_MATERIAL: 2.0}
+# Every sign's face at night: these, the regulatory, parking and bus signs, the signals' boards and the street names.
+# Its ksDiffuse, and a little light of its own (`package.ext_config_ini(night_glow=)`). In game at 22:00 with CSP 0.2.11
+# (24 Dec 2026), white and red as medians:
+# - ksDiffuse 2.0, as they had, burnt out: in full beam at 40 m a no-turn sign was 70% near white and its red pink
+#   (255, 60, 106), and a street name under a lamp 54-74% near white;
+# - 0.5 is at the edge of clipping there (white 244, 241, 234, red 230, 6, 16) and 0.35 dull grey under a lamp (48, 43,
+#   39 against the road's 35), so it's between them;
+# - no ksDiffuse makes a sign readable in dipped beams: they don't light one beside the road at all (white 3-19 of 255
+#   at every value). The real sheeting throws back what little reaches it, which the diffuse term can't, hence the glow. At
+#   0.0015 its white is 107 and its red 79, 1, 2, from 25 m to 100 m; at 0.0005 it's too dark (27) and at 0.008 it's a lit
+#   box (252, red pinkish).
+SIGN_FACE_NIGHT = 0.4
+SIGN_FACE_GLOW = "255, 255, 255, 0.0015"  # ksEmissive, times the face's own colours
+# ksDiffuse at night of the guide posts' reflectors (by day the KN5's value, 0.6), tuned in game at 22:00 with CSP 0.2.11
+# (5 Nov 2026): small and one solid colour, at 12 one stands out in the beam at 25-80 m with a slight halo, as a real
+# one does; at 24 it blooms like a lamp; at 6 or less it reads as paint.
+NIGHT_DIFFUSE = {REFLECTOR_MATERIAL: 12.0, RETRO_MATERIAL: SIGN_FACE_NIGHT}
 CELL = 128
 COLS = 8
 

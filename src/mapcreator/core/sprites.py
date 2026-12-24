@@ -15,7 +15,8 @@ them later without touching the geometry.
 from __future__ import annotations
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw
+from scipy.ndimage import distance_transform_edt
 
 from mapcreator.core.textures import tileable_noise
 
@@ -39,12 +40,20 @@ def _downsample(img: Image.Image, size) -> Image.Image:
     return img.convert("RGBa").resize(size, Image.Resampling.LANCZOS).convert("RGBA")
 
 
-def _bleed(atlas: Image.Image) -> Image.Image:
-    """Fill transparent pixels' colour with nearby foliage colour, so mipmaps don't fringe dark."""
-    rgb = atlas.convert("RGB").filter(ImageFilter.MaxFilter(9))
-    out = Image.composite(atlas.convert("RGB"), rgb, atlas.getchannel("A"))
-    out.putalpha(atlas.getchannel("A"))
-    return out
+SOLID_ALPHA = 128
+
+
+def solid_fill(level: Image.Image) -> Image.Image:
+    """`level` with every pixel under SOLID_ALPHA given the colour of the nearest one that isn't: a texture's or one of
+    its mips' (`textures.to_dds(fill=)`). Shrinking an image leaves its nearly clear pixels with a few levels of colour
+    out of 255, which come back as pure red, pink or blue when divided by their alpha, and a DXT block shares its
+    colours with the solid pixels beside them: in game the leaves had red and pink edges close up."""
+    a = np.asarray(level.convert("RGBA")).copy()
+    solid = a[..., 3] >= SOLID_ALPHA
+    if solid.any():
+        r, c = distance_transform_edt(~solid, return_distances=False, return_indices=True)
+        a[..., :3] = a[r, c, :3]
+    return Image.fromarray(a, "RGBA")
 
 
 # -- 3D tree textures ------------------------------------------------------------
@@ -151,7 +160,7 @@ def leaf_sprays(seed: int = 21) -> Image.Image:
     atlas = Image.new("RGBA", (LEAF_CELL * LEAF_GRID, LEAF_CELL * LEAF_GRID), (0, 0, 0, 0))
     for i, kind in enumerate(LEAF_KINDS):
         atlas.paste(_spray(rng, kind), ((i % LEAF_GRID) * LEAF_CELL, (i // LEAF_GRID) * LEAF_CELL))
-    return _bleed(atlas)
+    return solid_fill(atlas)
 
 
 FROND_SIZE = (128, 512)  # a tree fern's frond, stalk at the top (v = 0) and tip at the bottom
@@ -182,7 +191,7 @@ def frond(seed: int = 29) -> Image.Image:
                     _leaf(d, x + np.cos(angle) * t * length, y + np.sin(angle) * t * length, angle + k * 0.95,
                           h / pairs * 0.72 * (1 - 0.6 * t), h / pairs * 0.22, colour, curve=0.0)
     d.line([(w / 2, 0), (w / 2, h * 0.97)], fill=(104, 84, 58, 255), width=3 * ss)
-    return _bleed(_downsample(img, FROND_SIZE))
+    return solid_fill(_downsample(img, FROND_SIZE))
 
 
 SHRUB_CELL = 256
@@ -233,7 +242,7 @@ def shrub_sprays(seed: int = 31) -> Image.Image:
     atlas = Image.new("RGBA", (2 * SHRUB_CELL, SHRUB_CELL), (0, 0, 0, 0))
     for cell in (HEATH_CELL, GORSE_CELL):
         atlas.paste(_bush(rng, cell == GORSE_CELL), (cell * SHRUB_CELL, 0))
-    return _bleed(atlas)
+    return solid_fill(atlas)
 
 
 def leaf_uv_cell(cell: int) -> tuple[float, float, float, float]:
