@@ -53,6 +53,8 @@ MIN_WIDTH_M = 1.5  # narrower pieces aren't drawn
 MIN_MAPPED_M2 = 60.0
 STEP_M = 5.0  # between a river's points along its banks
 BANK_IN_M, BANK_OUT_M = 1.0, 1.0  # the terrain's points either side of a mapped shoreline...
+BANK_STEP_M = 3.5  # between them along it: under twice the 2 m across, so no triangle spans the shoreline from bed to bed
+BANK_FAR_M, BANK_FAR_STEP_M = 300.0, 8.0  # and this far from the road, further apart
 BANK_LIP_M = 0.1  # ...the outer ones at least this far above the water...
 LIP_RAISE_M = 1.0  # ...but raised no more than this,
 BANK_UNDER_M = 1.5  # less than the 2 m verge, so never as far as a road
@@ -60,6 +62,7 @@ DAM_RAISE_M = 3.0  # or this beside a lake: the outline of a farm dam often runs
 DAM_SHARE = 0.05  # a lake with more of its shore lower than that isn't where the DEM is, and isn't drawn
 BANK_CLEAR_M = 1.5  # and none closer than this to the road's own ground
 EDGE_M = 0.9  # drawn this far past its shoreline, in under the bank: the terrain comes up through it between the points
+ROAD_EDGE_M = 4.0  # ...and this far where a road's bank is that near
 ENCLOSED = 0.5  # satellite water with more of its shore than this beside mapped water is a bar or island there
 SHORE_BAND_M = 6.0  # the water's level is read from the ground this far inside its shoreline: some DEMs hold depths
 LEVEL_REACH_M = 10.0
@@ -73,6 +76,7 @@ TREE_BANK_M = 5.0  # how far from the shore a crown over the water may have its 
 TREE_BACK_M = 0.7
 TREE_ROAD_M = 25.0
 JOIN_M = 3.0  # a river's end this near a lake takes its level...
+JOIN_RAMP_M = 60.0
 JOIN_STEP_M = 1.0  # ...unless they differ by more, as at a dam
 
 Sampler = Callable[[np.ndarray, np.ndarray], np.ndarray]
@@ -375,7 +379,14 @@ def _river(poly, corridor, dem_sample: Sampler, lakes, coarse: bool = False) -> 
 
     level = smooth(level, weight, SMOOTH_ALONG_M)
     level = _downhill(level, csr_matrix((length, (a, b)), shape=(n, n)), coarse)
-    return np.column_stack([xy, smooth(level, np.ones(n), STEP_M)])
+    level = smooth(level, np.ones(n), STEP_M)
+    for lake, at in lakes:  # and what's left of a step there is spread along the river
+        if poly.distance(lake) <= JOIN_M:
+            away = shapely.distance(lake, shapely.points(xy))
+            meets = away <= JOIN_M
+            if meets.any() and abs(step := at - float(np.median(level[meets]))) <= JOIN_STEP_M:
+                level = level + step * np.clip(1.0 - (away - JOIN_M) / JOIN_RAMP_M, 0.0, 1.0)
+    return np.column_stack([xy, level])
 
 
 def _downhill(level: np.ndarray, graph, low: bool = False) -> np.ndarray:
@@ -404,13 +415,16 @@ def banks(water: list[WaterBody], corridor, footprint) -> np.ndarray:
     if not mine:
         return np.zeros((0, 2))
     every = shapely.union_all([b.polygon for b in water])
+    close = footprint.buffer(BANK_FAR_M, quad_segs=2)
     out = []
     for poly in mine:
-        step = float(np.clip(2 * poly.area / poly.length, 2.5, 8.0))  # no further apart than the river is wide
+        wide = 2 * poly.area / poly.length  # and no further apart than the river is wide
         for line in (poly.buffer(-BANK_IN_M).boundary, poly.buffer(BANK_OUT_M).boundary):
             if not line.is_empty:
-                pts = shapely.get_coordinates(shapely.segmentize(line.simplify(0.2), step))
-                out.append(pts)
+                line = line.simplify(0.2)
+                for part, step in ((line.intersection(close), BANK_STEP_M), (line.difference(close), BANK_FAR_STEP_M)):
+                    if not part.is_empty:
+                        out.append(shapely.get_coordinates(shapely.segmentize(part, float(np.clip(wide, 2.5, step)))))
     pts = np.unique(np.round(np.vstack(out), 3), axis=0)
     clear = footprint.buffer(BANK_CLEAR_M)
     shapely.prepare(clear)
@@ -461,16 +475,20 @@ def lowered(dem_sample: Sampler, water: list[WaterBody]) -> Sampler:
     return sample
 
 
-def _drawn(b: WaterBody, water: list[WaterBody], under) -> list[shapely.Polygon]:
+def _drawn(b: WaterBody, water: list[WaterBody], footprint) -> list[shapely.Polygon]:
     """What's drawn of a body. The terrain rises from the bed to the bank across a mapped shoreline, so it's below the
-    water right at it, and the surface goes on EDGE_M to where the ground has come up through it. Not onto other water,
-    nor further in `under` the road's banks."""
+    water right at it, and the surface goes on EDGE_M to where the ground has come up through it. Beside a road's bank,
+    where the terrain has no points of its own (`banks`), it goes on to the bank and BANK_UNDER_M in under it. Not onto
+    other water."""
     if not b.mapped:
         return [b.polygon]
     wide = b.polygon.buffer(EDGE_M, quad_segs=2)
+    if footprint is not None:
+        foot = b.polygon.buffer(ROAD_EDGE_M, quad_segs=2).intersection(footprint.buffer(BANK_CLEAR_M, quad_segs=2))
+        wide = wide.union(foot)
     others = [o.polygon for o in water if o is not b and o.polygon.intersects(wide)]
-    if under is not None:
-        others.append(under)
+    if footprint is not None:
+        others.append(footprint.buffer(-BANK_UNDER_M))
     return _polygons(wide.difference(shapely.union_all(others)).simplify(0.05)) if others else [wide]
 
 
@@ -478,9 +496,11 @@ def meshes(water: list[WaterBody], frame: LocalFrame, material: str = "water", f
     """The surfaces, one or more meshes per body (split under the vertex limit), facing up. `footprint`: the road's own
     ground."""
     out: list[Mesh] = []
-    under = footprint.buffer(-BANK_UNDER_M) if footprint is not None else None
+    if footprint is not None and water:  # only what's near the water: a long road's is large
+        near = shapely.union_all([b.polygon.envelope.buffer(20) for b in water])
+        footprint = footprint.intersection(near.buffer(0))
     for b in water:
-        shape = shapely.MultiPolygon(_drawn(b, water, under))
+        shape = shapely.MultiPolygon(_drawn(b, water, footprint))
         tris = [np.asarray(t.exterior.coords)[:3] for t in shapely.constrained_delaunay_triangles(
             shape if b.surface is None else shapely.segmentize(shape, STEP_M)).geoms]
         if not tris:

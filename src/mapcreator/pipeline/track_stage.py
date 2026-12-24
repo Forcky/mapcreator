@@ -7,6 +7,7 @@ import datetime as dt
 import json
 import logging
 import shutil
+import types
 import zipfile
 from collections import Counter
 from collections.abc import Sequence
@@ -26,9 +27,11 @@ from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import ferns, marshal_flags, race, tunnels
 from mapcreator.core.mesh import RACE_ROAD
+from mapcreator.core.race import crowd as race_crowd, rubber
 from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5,
-                             lane_marks, package, pit_boxes, shrubs, signals, spectators, stage_boards, start_line,
-                             street_lights, street_trees, stub_closures, stubs, textures, treefx, validate)
+                             lane_marks, package, parking, pit_boxes, rain, shrubs, signals, signs, spectators,
+                             stage_boards, start_line, street_lights, street_trees, stub_closures, stubs, textures,
+                             treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
                                     RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
                                     logic_dummies, spawn_xy)
@@ -78,6 +81,8 @@ ALPHA_REF = 0.5
 # Retroreflective materials and their ksDiffuse at night: the furniture's and the closure props'. The police cars'
 # materials bring their own, with their KN5 values (`scene.Material.night_diffuse` and `.properties`).
 NIGHT_DIFFUSE = {**furniture.NIGHT_DIFFUSE, **closures.NIGHT_DIFFUSE}
+# The signs' faces, with a little light of their own at night (`furniture.SIGN_FACE_GLOW`).
+SIGN_FACES = tuple(m.RETRO_MATERIAL for m in (furniture, signs, parking, signals, bus_stops))
 
 
 PREVIEW_REACH_M = 1500.0
@@ -160,6 +165,20 @@ def _materials_and_textures(work: WorkDir, scenes: list[Scene]):
             mats.append(kn5.Kn5Material(name=name, shader=shader, properties=props, textures={"txDiffuse": tex_name},
                                         alpha_tested=alpha, blend=1 if blend else 0))
     return tex, mats, index
+
+
+def _tunnel_materials(meshes: list, mats: list[kn5.Kn5Material], index: dict[str, int]) -> None:
+    """Give the meshes inside the route's tunnels copies of their materials, the same in all but name (`road_tunnel`), so
+    Rain FX, which goes by material, leaves them dry (`core.rain`). In place; nothing changes on a track with no tunnel."""
+    inside = set(tunnels.inside_meshes(m.name for m in meshes))
+    for m in meshes:
+        if m.name not in inside or rain.kind(m.material) == rain.DRY:
+            continue
+        name = m.material + rain.TUNNEL_SUFFIX
+        if name not in index:
+            index[name] = len(mats)
+            mats.append(dataclasses.replace(mats[index[m.material]], name=name))
+        m.material = name
 
 
 def retro_materials(scenes: list[Scene], mats: list[kn5.Kn5Material]) -> dict[str, tuple[float, float]]:
@@ -363,6 +382,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     crowd_scene, crowd = _spectators(
         job, work, c, sec, logic, scenes, boards, junctions.layout_intervals(mouths, c["s"], layouts[0].reverse),
         junctions.layout_intervals(drive, c["s"], layouts[0].reverse), keep_off, out_root)
+    if place is not None and job.spectators:
+        crowd_scene, crowd = _race_crowd(work, place, race_ctx, scenes, out_root)
     if crowd_scene is not None:
         scenes.append(crowd_scene)
         summary["spectators"] = crowd
@@ -386,8 +407,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                 dataclasses.replace(own_ctx.get(lay.key, race_ctx), grid=grid(road), line=lines[lay.key]), lay)
         mat_scenes.append(_race_scene(race_built, scene.frame, out_root))
     tex, mats, mat_index = _materials_and_textures(work, mat_scenes)
+    _tunnel_materials(scene.meshes, mats, mat_index)
     # Tangents once, shared by every layout's KN5 (the meshes are the same, but for the stage boards and the dummies).
-    blended = {name for s in scenes for name, m in s.materials.items() if m.kind == "alpha_blend"}
+    blended = {name for s in mat_scenes for name, m in s.materials.items() if m.kind == "alpha_blend"}
     meshes = [_kn5_mesh(m, mat_index, m.material in blended) for s in scenes for m in s.meshes]
     for lay, road, avoid, wider, _, placed in logic:
         dummies = logic_dummies(road, scene.frame, avoid, wider, placed)
@@ -412,7 +434,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         pits = sum(1 for d in dummies if d.name.startswith("AC_PIT_"))
         kdummies = [kn5.Kn5Dummy(d.name, kn5.dummy_matrix(d.position, d.forward, d.up)) for d in dummies]
         kn5_name = f"{job.track_id}_{lay.key}.kn5" if multi else f"{job.track_id}.kn5"
-        own = [_kn5_mesh(m, mat_index) for m in boards[lay.key].meshes + (extra.meshes if extra is not None else [])]
+        own = [_kn5_mesh(m, mat_index, m.material in blended)
+               for m in boards[lay.key].meshes + (extra.meshes if extra is not None else [])]
         kn5.write(track_dir / kn5_name, root=job.track_id, textures=tex, materials=mats, meshes=meshes + own,
                   dummies=kdummies)
 
@@ -527,7 +550,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        notes=[m.ATTRIBUTION_NOTE for m in (lane_marks, bus_stops) if m.MATERIAL in mat_index]
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
-                       + [SPECTATORS_LINE] * (crowd_scene is not None),
+                       + [SPECTATORS_LINE] * (crowd_scene is not None)
+                       + [rubber.ATTRIBUTION_NOTE] * (rubber.ITEM in mat_index),
                        fences=_fenced(work), street_lights=lamp_scene is not None,
                        race_estimates=any(r.get("estimated") for r in race_track.records(work, mesh_stage.STAGE)),
                        fern_note=_fern_note(work),
@@ -551,13 +575,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     flags = marshal_flags.script([m for s in scenes for m in s.meshes])
     if flags is not None:
         _write_text(ext / marshal_flags.SCRIPT_FILE, flags, encoding="ascii")
+    def present(*names: str) -> list[str]:  # of these materials, the track's, each with its copy inside a tunnel
+        return [n for name in names for n in (name, name + rain.TUNNEL_SUFFIX) if n in mat_index]
+
     _write_text(ext / "ext_config.ini", package.ext_config_ini(
         grass_materials=[n for n in ["grass", *ground] if n in mat_index and grass.grows(n, look)],
-        road_materials=[n for n in ("road", "road_plain", RACE_ROAD, "kerb") if n in mat_index], version=__version__,
+        road_materials=present("road", "road_plain", RACE_ROAD, "kerb"), version=__version__,
         # A taped side track's mouth (`stub_closures.mouth_mesh`) hides the grass under it as the loose road does.
-        gravel_materials=[n for n in ("gravel", "gravel_narrow", "dirt", "dirt_narrow", stub_closures.MOUTH_MATERIAL)
-                          if n in mat_index],
-        grassy_gravel=[n for n in ("gravel_narrow", "dirt_narrow") if n in mat_index],
+        gravel_materials=present("gravel", "gravel_narrow", "dirt", "dirt_narrow", stub_closures.MOUTH_MATERIAL),
+        grassy_gravel=present("gravel_narrow", "dirt_narrow"),
         bare_ground=[n for n in ground if not grass.grows(n, look)],
         grass_fx=grass.grass_fx(mat_index, look) if pack else None,
         dirt_colours=(textures.tyre_dirt_colours() if has_gravel
@@ -574,6 +600,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         tree_seasons=treefx.seasons(tree_list[2]) if tree_list else ((), {}),
         tree_surfaces=[*ground, "grass"] if "grass" in mat_index else ground,
         retro_materials=retro_materials(mat_scenes, mats),
+        night_glow={name: furniture.SIGN_FACE_GLOW for name in SIGN_FACES},
         # The traffic signals' amber, flashing (`core.signals`, Q1 of the traffic lights research).
         flashing=([signals.AMBER_MATERIAL], signals.flash_condition(), signals.FLASH_EMISSIVE)
         if signals.AMBER_MATERIAL in mat_index else None,
@@ -582,7 +609,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # The route's tunnels' lights (`core.tunnels`).
         tunnel_lights=tunnels.LIGHT_MATERIAL in mat_index,
         tunnel_inside=tunnels.inside_meshes(m.name for m in scene.meshes),
-        street_lights=street_lights.kinds_lit(mat_index)),
+        street_lights=street_lights.kinds_lit(mat_index),
+        other_materials=list(mat_index)),  # how the rest take rain (`core.rain`)
         encoding="ascii")
     _write_centreline(track_dir, job, c, sec, region, lonlat, attributions, plan, rings, ramps)
 
@@ -649,21 +677,8 @@ def _board_scene(boards: dict[str, stage_boards.Built], frame, out_root) -> Scen
     return Scene(frame, materials=stage_boards.materials(), textures={stage_boards.TEXTURE: str(path)})
 
 
-def _spectators(job: Job, work: WorkDir, c, sec, logic: list, scenes: list[Scene], boards: dict, mouths: list,
-                ways: list, keep_off: list, out_root) -> tuple[Scene | None, dict | None]:
-    """The spectators (`core.spectators`) as a scene, and their numbers; (None, None) unless the job asks for
-    them (`Job.spectators`), on a race track (`race_track.venue`), or where no group has a safe place. The same groups
-    in every layout, clear of all of them, of what stands in `scenes` and `boards`, and of the trees. `mouths`, `ways` (driveways and tracks) and `keep_off`:
-    stretches along the first layout. Their records go to `SPECTATORS`."""
-    (out_root / SPECTATORS).unlink(missing_ok=True)
-    if not job.spectators or race_track.venue(work) is not None:
-        return None, None
-    frame, first = scenes[0].frame, logic[0][1]
-    meshes = [m for s in scenes for m in s.meshes if m.renderable] + [m for b in boards.values() for m in b.meshes]
-    drivable = [m for m in scenes[0].meshes if validate.is_road_mesh(m.name)]
-    water = [m for m in meshes if m.name.startswith(("WATER", gates_core.FORD_PREFIX))]
-    skip = {id(m) for m in drivable + water}
-    standing = [m for m in meshes if id(m) not in skip and not m.name.startswith(("1GRASS", "POWER_WIRES"))]
+def _trees_near(work: WorkDir, frame) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The track's trees as `spectators.Surroundings` has them: `trunks`, `tree_height`, `bushes` and `branches`."""
     trunks, heights, bushes = np.zeros((0, 2)), np.zeros(0), np.zeros((0, 4))
     branches = np.zeros((0, 3))
     placement = work.root / scenery_stage.STAGE / "treefx" / "placement.npz"
@@ -687,6 +702,58 @@ def _spectators(job: Job, work: WorkDir, c, sec, logic: list, scenes: list[Scene
                 reach[mine] = treefx.reach_below(treefx.model(names[int(k)]), t["size"][~low][mine], spectators.HEAD_M)
             reach *= t["width"][~low]
             branches = np.column_stack([trunks, reach])[reach > spectators.TRUNK_CLEAR_M - spectators.BUSH_CLEAR_M]
+    return trunks, heights, bushes, branches
+
+
+def _race_crowd(work: WorkDir, place: race.Venue, ctx: race.Context, scenes: list[Scene],
+                out_root) -> tuple[Scene | None, dict | None]:
+    """A race track's crowd (`core.race.crowd`) as a scene, and its numbers; (None, None) where nobody has a place."""
+    frame = scenes[0].frame
+    doc = work.read_json(mesh_stage.STAGE, race_track.RECORDS)
+    patches = [race.Patch(p["id"], shapely.geometry.shape(p["area"]), ctx.ground, p["key"], p["material"])
+               for p in doc["patches"]]
+    ctx = dataclasses.replace(ctx, patches=patches, tarmac=shapely.union_all(
+        [ctx.tarmac, *(p.outline for p in patches if p.key in package.SEALED_KEYS)]))
+    flat = (*race_track.GROUND_PREFIXES, "1KERB", "RACEPAINT", "POWER_WIRES")
+    standing = [m for s in scenes for m in s.meshes if m.renderable and not m.name.startswith(flat)]
+    trunks, _, bushes, branches = _trees_near(work, frame)
+    road = types.SimpleNamespace(e=ctx.xy[:, 0], n=ctx.xy[:, 1])
+    groups = race_crowd.place(place, ctx, race_crowd.Surroundings(
+        spectators.footprints(standing, frame, road, race_track.GROUND_REACH_M), trunks, bushes, branches))
+    kinds = Counter(g.kind for g in groups)
+    stats = {"groups": len(groups), "people": sum(len(g.people) for g in groups), "by_kind": dict(kinds)}
+    work.write_json(STAGE, SPECTATORS, {"version": spectators.FORMAT_VERSION, **stats,
+                                        "drawn": [g.record() for g in groups]})
+    log.info("race track crowd: %d people in %d groups", stats["people"], len(groups))
+    if not groups:
+        return None, None
+    return _crowd_scene(groups, frame, out_root), stats
+
+
+def _crowd_scene(groups: list, frame, out_root) -> Scene:
+    png = out_root / f"{spectators.TEXTURE}.png"
+    spectators.atlas().save(png)
+    return Scene(frame, spectators.build(groups, frame), spectators.materials(),
+                 textures={spectators.TEXTURE: str(png)})
+
+
+def _spectators(job: Job, work: WorkDir, c, sec, logic: list, scenes: list[Scene], boards: dict, mouths: list,
+                ways: list, keep_off: list, out_root) -> tuple[Scene | None, dict | None]:
+    """The spectators (`core.spectators`) as a scene, and their numbers; (None, None) unless the job asks for
+    them (`Job.spectators`), on a circuit (a race track has `_race_crowd`), or where no group has a safe place. The
+    same groups in every layout, clear of all of them, of what stands in `scenes` and `boards`, and of the trees.
+    `mouths`, `ways` (driveways and tracks) and `keep_off`: stretches along the first layout. Their records go to
+    `SPECTATORS`."""
+    (out_root / SPECTATORS).unlink(missing_ok=True)
+    if not job.spectators or job.circuit or race_track.venue(work) is not None:
+        return None, None
+    frame, first = scenes[0].frame, logic[0][1]
+    meshes = [m for s in scenes for m in s.meshes if m.renderable] + [m for b in boards.values() for m in b.meshes]
+    drivable = [m for m in scenes[0].meshes if validate.is_road_mesh(m.name)]
+    water = [m for m in meshes if m.name.startswith(("WATER", gates_core.FORD_PREFIX))]
+    skip = {id(m) for m in drivable + water}
+    standing = [m for m in meshes if id(m) not in skip and not m.name.startswith(("1GRASS", "POWER_WIRES"))]
+    trunks, heights, bushes, branches = _trees_near(work, frame)
     records = route_stage.driveways(work, job)
     lanes = [shapely.LineString(r["line"]).buffer(float(r.get("width_m") or 3.5) / 2 + 2.0)
              for r in records if len(r.get("line") or []) > 1]
@@ -715,10 +782,7 @@ def _spectators(job: Job, work: WorkDir, c, sec, logic: list, scenes: list[Scene
     log.info("spectators: %d in %d groups (%s)", people, len(groups), dict(kinds))
     if not groups:
         return None, None
-    png = out_root / f"{spectators.TEXTURE}.png"
-    spectators.atlas().save(png)
-    return Scene(frame, spectators.build(groups, frame), spectators.materials(),
-                 textures={spectators.TEXTURE: str(png)}), stats
+    return _crowd_scene(groups, frame, out_root), stats
 
 
 def _race_scene(built: dict, frame, out_root) -> Scene:

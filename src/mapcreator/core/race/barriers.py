@@ -102,7 +102,8 @@ WHITE = "barrier_rail_white"
 PAINTED = {"white": WHITE}  # what a painted rail looks like, by a record's `paint`
 KN5 = {RAIL: {"ksAmbient": 0.4, "ksDiffuse": 0.55, "ksSpecular": 0.35, "ksSpecularEXP": 30.0},
        CONCRETE: {"ksAmbient": 0.38, "ksDiffuse": 0.5, "ksSpecular": 0.03, "ksSpecularEXP": 12.0},
-       TYRE: {"ksAmbient": 0.4, "ksDiffuse": 0.5, "ksSpecular": 0.05, "ksSpecularEXP": 12.0},
+       # More ambient than the rest: the side away from the sun read as one black block in game.
+       TYRE: {"ksAmbient": 0.55, "ksDiffuse": 0.5, "ksSpecular": 0.05, "ksSpecularEXP": 12.0},
        WHITE: {"ksAmbient": 0.4, "ksDiffuse": 0.5, "ksSpecular": 0.1, "ksSpecularEXP": 15.0},
        MESH: {"ksAmbient": 0.4, "ksDiffuse": 0.5, "ksSpecular": 0.1, "ksSpecularEXP": 20.0}}
 MESH_TILE_M = 0.8
@@ -640,10 +641,10 @@ def tyre_texture(size: int = 256) -> Image.Image:
     shade = np.clip(np.sin(np.pi * v) * 1.8, 0.0, 1.0)[:, None]
     blocks = 0.86 + 0.14 * (np.sin(np.arange(size) / size * 2 * np.pi * 48)[None, :] > 0)
     blocks = np.where((np.abs(v - 0.5) < 0.3)[:, None], blocks, 0.95)
-    img[:, :size] = (12 + 40 * shade * blocks)[..., None]
+    img[:, :size] = (14 + 58 * shade * blocks)[..., None]  # old rubber weathers to grey
     y, x = (np.mgrid[:size, :size] + 0.5) / size * 2 - 1
     r = np.hypot(x, y)
-    ring = np.where(r < 0.56, 9.0, 34 + 16 * np.sin(np.clip((r - 0.56) / 0.44, 0, 1) * np.pi))
+    ring = np.where(r < 0.56, 9.0, 44 + 22 * np.sin(np.clip((r - 0.56) / 0.44, 0, 1) * np.pi))
     img[:, size:] = ring[..., None]
     grey = rng.normal(0.0, 3.0, (size, 2 * size, 1))
     dust = textures.tileable_noise((size, 2 * size), 1.4, 72)[..., None] * np.array([16.0, 13.0, 9.0])

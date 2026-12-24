@@ -1267,7 +1267,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             **{name: Material(name, texture=mesh.ROAD_TEXTURE[name])
                for name in sorted({m.material for m in meshes if m.material in mesh.ROAD_TEXTURE})},
             **({mesh.RACE_ROAD: Material(mesh.RACE_ROAD, texture=mesh.RACE_ROAD)} if mesh.RACE_ROAD in used else {}),
-            "grass": Material("grass", texture=look.verge),
+            "grass": Material("grass", texture=look.verge if place is None else mesh.race_verge(look.verge)),
             # A roundabout island's kerb (`core.roundabouts`), and a bridge's kerb strip.
             **({rb_core.KERB_MATERIAL: Material(rb_core.KERB_MATERIAL, texture=rb_core.KERB_TEXTURE)}
                if rb_core.KERB_MATERIAL in used else {}),

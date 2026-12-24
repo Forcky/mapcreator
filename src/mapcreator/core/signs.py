@@ -79,7 +79,7 @@ from PIL import Image, ImageDraw
 from scipy.spatial import cKDTree
 
 from mapcreator.core import junctions as junctions_core
-from mapcreator.core import lettering, signals
+from mapcreator.core import furniture, lettering, signals
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.scene import LocalFrame, Mesh
 
@@ -144,7 +144,7 @@ KN5_PROPERTIES = {
     # road's painted lines do.
     PAINT_MATERIAL: {"ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.0, "ksSpecularEXP": 28.0},
 }
-NIGHT_DIFFUSE = {RETRO_MATERIAL: 2.0}  # as the speed signs' faces (`furniture.NIGHT_DIFFUSE`)
+NIGHT_DIFFUSE = {RETRO_MATERIAL: furniture.SIGN_FACE_NIGHT}
 
 
 # =====================================================================================================================

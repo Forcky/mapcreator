@@ -201,16 +201,25 @@ def write_venue(way: int, tracks: Sequence[dict], route: osm_graph.Route, region
     `tracks`: the Overpass-shaped answers the route was found on; `near_it`: `beside`'s answer."""
     to_xy = region.to_xy()
     facts = venues.load(way, to_xy)
+    bbox = _box(route, region)
     found, why = near_it
-    unavailable = {} if why is None else {"barriers and buildings": why}
-    try:
-        service = osm_roads.service_ways_for_bbox(_box(route, region), settings)
-    except osm_roads.INDEX_ERRORS:
-        service, unavailable["service roads"] = {"elements": []}, "the OSM index was built before they were kept: rebuild it"
-    except httpx.HTTPError:
-        service, unavailable["service roads"] = {"elements": []}, "the Overpass server didn't answer"
-    for what, why in unavailable.items():
-        log.warning("race track without its %s: %s", what, why)
+    unavailable = {}
+    if why is not None:
+        unavailable["barriers and buildings"] = why
+        log.warning("race track without its barriers and buildings: %s", why)
+
+    def asked(what: str, ask, none):
+        try:
+            return ask(bbox, settings)
+        except osm_roads.INDEX_ERRORS:
+            unavailable[what] = "the OSM index was built before they were kept: rebuild it"
+        except httpx.HTTPError:
+            unavailable[what] = "the Overpass server didn't answer"
+        log.warning("race track without its %s: %s", what, unavailable[what])
+        return none
+
+    service = asked("service roads", osm_roads.service_ways_for_bbox, {"elements": []})
+    walked = asked("footpaths", osm_roads.railways_and_paths_for_bbox, {"elements": []})
     line = shapely.LineString(route.xy)
     ways = _ways_near(route, (*tracks, service), facts, to_xy)
     near: dict[str, list] = {"barriers": [], "areas": [], "buildings": []}
@@ -219,16 +228,21 @@ def write_venue(way: int, tracks: Sequence[dict], route: osm_graph.Route, region
         if line.distance(shapely.LineString(xy)) <= REACH_M:
             kind = "buildings" if {"building", "building:part"} & r["tags"].keys() else "barriers" if "barrier" in r["tags"] else "areas"
             near[kind].append({"id": r["id"], "tags": r["tags"], "xy": xy.tolist()})
+    where = {e["id"]: (e["lon"], e["lat"]) for e in walked["elements"] if e["type"] == "node"}
+    footpaths = [{"id": e["id"], "tags": e["tags"], "xy": _metres([where[n] for n in e["nodes"]], to_xy).tolist()}
+                 for e in walked["elements"] if e["type"] == "way" and "highway" in e["tags"] and len(e["nodes"]) > 1]
+    footpaths = sorted((p for p in footpaths if line.distance(shapely.LineString(p["xy"])) <= REACH_M),
+                       key=lambda p: p["id"])
     name = (facts.get("name") or {}).get("value") or next(
         (w["tags"].get("name") for w in route.ways if w["id"] == way and w["tags"].get("name")), None)
     work.write_json(ROUTE_STAGE, VENUE, {
         "version": race.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}", "raceway": way, "name": name,
         **({"unavailable": unavailable} if unavailable else {}),
-        "ways": sorted(ways, key=lambda w: w["id"]), **near,
+        "ways": sorted(ways, key=lambda w: w["id"]), "paths": footpaths, **near,
         "facts": {**facts, "paths_over": list(paths)}})
     roles = [w["role"] for w in ways]
     return {"race_track": {"way": way, "name": name, **{r: roles.count(r) for r in sorted(set(roles))},
-                           **{k: len(v) for k, v in near.items()}, "footbridges": len(paths),
+                           **{k: len(v) for k, v in near.items()}, "paths": len(footpaths), "footbridges": len(paths),
                            "facts": sorted(facts), **({"unavailable": unavailable} if unavailable else {})}}
 
 
