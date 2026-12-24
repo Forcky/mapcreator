@@ -238,7 +238,14 @@ KINDS = {
 # FX takes a season's colour per model file: native myrtles and wattles must stay green (`seasons`).
 VARIANTS = {"euc_tall_rough": ("euc_tall", sprites.ROUGH_BARK), "euc_spread_rough": ("euc_spread", sprites.ROUGH_BARK),
             "deciduous": ("myrtle", sprites.GREY_BARK), "deciduous_small": ("wattle", sprites.GREY_BARK)}
-DECIDUOUS = ("deciduous", "deciduous_small")
+# Fruit trees, planted in rows by `core.farm_rows`: small, and pruned to a narrow crown from low down. Not `KINDS`: no
+# family's height band ever draws one. An apple or a cherry; a citrus or an avocado, denser and darker.
+PLANTED = {"orchard_tree": Kind(3.1, 0.13, (5, 6), (12, 30), 0.3, 0.055, sprites.MYRTLE_CELLS, 0.8, 4, 1,
+                                sprites.GREY_BARK),
+           "orchard_evergreen": Kind(3.2, 0.15, (6, 8), (24, 50), 0.36, 0.07, sprites.MYRTLE_CELLS, 1.05, 4, 2,
+                                     sprites.GREY_BARK)}
+PLANTED_LOD_ENDS_M = (18.0, 40.0, 80.0)  # shares of ten heights would end at 34 m, in the first rows from the road
+DECIDUOUS = ("deciduous", "deciduous_small", "orchard_tree")
 MODEL_NAMES = (*KINDS, *VARIANTS)
 # Which models suit trees of each height: (up to metres, {model: share}).
 HEIGHT_BANDS = (
@@ -605,6 +612,8 @@ def model(name: str, seed: int = 5) -> TreeModel:
         return fern_model(seed)
     if name in SHRUBS:
         return shrub_model(name, seed)
+    if name in PLANTED:
+        return build_model(name, seed + 100 + list(PLANTED).index(name), PLANTED[name])
     if name in VARIANTS:
         base, bark = VARIANTS[name]
         return build_model(name, seed + list(KINDS).index(base), replace(KINDS[base], bark=bark))
@@ -720,7 +729,8 @@ MODEL_SHADING = {"tea_tree": {"BRIGHTNESS": "0.4"}, "euc_wet": {"BRIGHTNESS": "0
 # black there; its own are a dome's, facing out and up (`shrub_model`).
 MODEL_SPHERE = {HEATH_SHRUB: "0.2", GORSE_SHRUB: "0.2"}
 # Models whose LODs end at distances of their own, not at shares of ten heights.
-MODEL_LOD_ENDS_M = {TREE_FERN: FERN_LOD_ENDS_M, HEATH_SHRUB: SHRUB_LOD_ENDS_M, GORSE_SHRUB: SHRUB_LOD_ENDS_M}
+MODEL_LOD_ENDS_M = {TREE_FERN: FERN_LOD_ENDS_M, HEATH_SHRUB: SHRUB_LOD_ENDS_M, GORSE_SHRUB: SHRUB_LOD_ENDS_M,
+                    **{name: PLANTED_LOD_ENDS_M for name in PLANTED}}
 
 
 def tree_ini(height: float, half_w: float, mesh_names: list[str], model: str = "") -> str:

@@ -26,9 +26,9 @@ from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import ferns, marshal_flags, race, tunnels
 from mapcreator.core.mesh import RACE_ROAD
-from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5,
-                             lane_marks, package, pit_boxes, shrubs, signals, spectators, stage_boards, start_line,
-                             street_lights, street_trees, stub_closures, stubs, textures, treefx, validate)
+from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, farm_rows, furniture, grass, grassfx,
+                             junctions, kn5, lane_marks, package, pit_boxes, shrubs, signals, spectators, stage_boards,
+                             start_line, street_lights, street_trees, stub_closures, stubs, textures, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
                                     RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
                                     logic_dummies, spawn_xy)
@@ -226,6 +226,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # build never fails validation on one (the scenery and mesh stages keep them off it; this catches a miss).
     dropped = _drop_colliders_on_road(scenes)
     crowding = _trees_crowding_signs(work, scenes)
+    farm_ground = _FarmGround(work, c, scene)
+    off_farm = farm_ground.drop_orchard_trees(scenes)
     attributions = _attributions(region, work)
 
     # Preview background: a hillshade of the DEM around the road, fading out with distance.
@@ -237,7 +239,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     ext = track_dir / "extension"
     ext.mkdir()
-    tree_list = _write_tree_fx(work, ext, without=[(d["x"], d["z"]) for d in dropped if d["what"] == "tree"] + crowding,
+    tree_list = _write_tree_fx(work, ext, without=[(d["x"], d["z"]) for d in dropped if d["what"] == "tree"] + crowding + off_farm,
                                scene=scene)
 
     width = sec["half_left"] + sec["half_right"]
@@ -372,6 +374,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                 rings)
     if lamp_scene is not None:
         scenes.append(lamp_scene)
+    farm_scene = farm_ground.scene(sec, out_root, summary)
+    if farm_scene is not None:
+        scenes.append(farm_scene)
     mat_scenes = scenes + ([board_scene] if board_scene is not None else [])
     # Round a roundabout's island the line keeps its room from it (`ai_line.ring_clearance`).
     ring_islands = {lay.key: rb_core.layout_islands(rings, c["s"], lay.reverse) if rings else [] for lay in layouts}
@@ -531,7 +536,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        fences=_fenced(work), street_lights=lamp_scene is not None,
                        race_estimates=any(r.get("estimated") for r in race_track.records(work, mesh_stage.STAGE)),
                        fern_note=_fern_note(work),
-                       shrub_note=_shrub_note(work))
+                       shrub_note=_shrub_note(work), farm_note=_farm_note(work))
     water_file = work.root / mesh_stage.STAGE / "water.json"
     water_type = json.loads(water_file.read_text(encoding="utf-8")).get("type") if water_file.exists() else None
     summary["tree_fx_trees"] = tree_list[1] if tree_list else 0
@@ -1010,18 +1015,80 @@ def _shrub_note(work: WorkDir) -> tuple:
     return shrubs.NOTE if (work.root / scenery_stage.STAGE / scenery_stage.SHRUBS).exists() else ()
 
 
+def _farm_note(work: WorkDir) -> tuple:
+    """The same for its rows of vines, fruit trees and crops (`core.farm_rows.NOTE`)."""
+    return farm_rows.NOTE if (work.root / scenery_stage.STAGE / scenery_stage.FARM_ROWS).exists() else ()
+
+
+class _FarmGround:
+    """What the farm rows (`core.farm_rows`) need of the finished track: the ground as built, the water on it and the
+    paddock fences. The scenery stage plans them beside the mesh stage, which builds all three."""
+
+    def __init__(self, work: WorkDir, c, scene: Scene):
+        self.stage, self.c, self.frame, self.road = work.root / scenery_stage.STAGE, c, scene.frame, scene.meshes
+        self.ground = mesh_stage._TopNear(scene.meshes, scene.frame, ("1GRASS",))
+        self.water = mesh_stage._TopNear(scene.meshes, scene.frame, ("WATER", gates_core.FORD_PREFIX))
+        path = work.root / mesh_stage.STAGE / mesh_stage.FENCES
+        fences = json.loads(path.read_text(encoding="utf-8"))["fences"] if path.exists() else []
+        self.fences = [np.asarray(f["line"], float) for f in fences if len(f["line"]) > 1]
+
+    def clear(self, xy: np.ndarray) -> np.ndarray:
+        return farm_rows.beyond_fences(xy, self.fences, self.c["xy"])
+
+    def drop_orchard_trees(self, scenes: list[Scene]) -> list[tuple[float, float]]:
+        """The orchards' trees in water, off the ground as built or on the wrong side of a fence: AC x/z of each, their
+        trunks' colliders taken out of `scenes`."""
+        placement = self.stage / "treefx" / "placement.npz"
+        if not (self.stage / scenery_stage.FARM_ROWS).exists() or not placement.exists():
+            return []
+        with np.load(placement) as p:
+            # An olive or a nut tree is drawn by a model other trees use too: those of its own rows come last.
+            planted = json.loads((self.stage / scenery_stage.FARM_ROWS).read_text(encoding="utf-8"))["trees"]
+            pos = np.asarray(p["pos"], float)[len(p["pos"]) - planted:]
+        if not len(pos):
+            return []
+        e, n, _ = self.frame.from_ac(pos)
+        bad = ~np.isfinite(self.ground(e, n)) | np.isfinite(self.water(e, n)) | ~self.clear(np.column_stack([e, n]))
+        out = [(float(x), float(z)) for x, z in pos[bad][:, [0, 2]]]
+        if out:
+            for s in scenes:
+                s.meshes = validate.drop_trunks(s.meshes, np.array(out), DROPPED_TREE_M)
+            log.info("orchards: %d of %d trees left out beside water, roads and fences", len(out), planted)
+        return out
+
+    def scene(self, sec, out_root, summary: dict) -> Scene | None:
+        """The vines, berries and standing crops, or None. A post's collider on the road is dropped, as a tree's is."""
+        path = self.stage / scenery_stage.FARM_STRIPS
+        if not path.exists():
+            return None
+        built = farm_rows.build(farm_rows.load(path), self.c, sec, self.frame, self.ground, clear=self.clear,
+                                water=self.water)
+        if not built.meshes:
+            return None
+        road = [m for m in self.road if validate.is_road_mesh(m.name)]
+        meshes, _ = validate.drop_colliders_on_road(built.meshes, road)
+        paths = {}
+        for name, image in built.textures.items():
+            paths[name] = str(out_root / f"{name}.png")
+            image.save(paths[name])
+        summary["farm_rows"] = built.stats
+        log.info("farm rows built: %s", json.dumps(built.stats))
+        return Scene(self.frame, meshes, built.materials, textures=paths)
+
+
 def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bool = False,
                        osm_note: str = "", side_roads: bool = False, rings: bool = False,
                        access_note: bool = False, fences: bool = False, street_lights: bool = False,
                        race_estimates: bool = False, fern_note: tuple = (),
-                       shrub_note: tuple = (), notes: Sequence[str] = ()) -> None:
+                       shrub_note: tuple = (), farm_note: tuple = (), notes: Sequence[str] = ()) -> None:
     """`osm_note` says how the OpenStreetMap data was selected (`osm_roads.selection_note`, ODbL 4.6). `side_roads`:
     the track has side roads' stubs, whose centrelines centreline.geojson holds too; `rings`: and roundabouts' rings
     (`core.roundabouts`). `access_note`: its route uses a track or a forestry, permit or farm road, so it says the real
     roads may be closed (`route_stage.ACCESS_LINE`). `fences`: it has paddock fences (`core.fences`), so it says they're
     an estimate. `street_lights`: it has street lights, whose places are a rule's (`core.street_lights`), not data.
     `race_estimates`: a race track with things no source gives (`core.race`'s records marked `estimated`).
-    `fern_note` and `shrub_note`: the lines that say its tree ferns and its bushes are modelled.
+    `fern_note`, `shrub_note` and `farm_note`: the lines that say its tree ferns, its bushes and its rows of vines,
+    fruit trees and crops are modelled.
     `notes`: a line for each thing on the track whose place is partly an estimate."""
     held = ("." if not (side_roads or rings) else ", and those of the side roads' first metres." if not rings
             else ", and those of the roundabouts' rings and the side roads' first metres.")
@@ -1049,6 +1116,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         *(["", RACE_ESTIMATES_LINE] if race_estimates else []),
         *(["", *fern_note] if fern_note else []),
         *(["", *shrub_note] if shrub_note else []),
+        *(["", *farm_note] if farm_note else []),
         "",
         "Textures, 3D tree models and building materials are procedurally generated by mapcreator.",
         "This track requires Custom Shaders Patch (CSP), which draws its trees and water. It isn't built to work without it.",

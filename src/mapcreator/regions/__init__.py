@@ -96,6 +96,9 @@ class Region:
     # sampler as `elevation` (the mainland's alpine rule); the callable may return None (no mirror configured), and
     # None here leaves the terrain one material with CSP's default grass.
     grass: Callable[..., object] | None = None
+    # The vineyards, orchards and crops beside the road (`core.farm_rows.FarmMap`), by centreline, reach and settings;
+    # the callable may return None (no mirror configured).
+    farms: Callable[..., object] | None = None
     country: str = "Australia"
     state: str = ""
     height_datum: str = "AHD"
@@ -369,11 +372,34 @@ def _tas_vegetation(centre_xy, reach_m: float, settings: Settings):
 
 def _tas_grass(centre_xy, reach_m: float, settings: Settings, elevation=None):
     from mapcreator.core import reach
-    from mapcreator.core.grass import GroundMap, tasveg_areas
+    from mapcreator.core.farm_rows import CEREAL, GREEN, STUBBLE
+    from mapcreator.core.grass import CROP, CROP_GREEN, GroundMap, tasveg_areas, with_crops
     from mapcreator.providers.tas_list.tasveg import ATTRIBUTION, communities
 
-    return GroundMap(tasveg_areas(communities(centre_xy, reach_m, settings, query_m=max(reach_m, reach.GROUND_M))),
-                     attributions=(ATTRIBUTION,))
+    areas = tasveg_areas(communities(centre_xy, reach_m, settings, query_m=max(reach_m, reach.GROUND_M)))
+    credits = (ATTRIBUTION,)
+    try:
+        farms = _tas_farms(centre_xy, reach_m, settings)
+    except Exception as e:  # noqa: BLE001 - crops refine the pasture; TASVEG still gives the ground
+        import logging
+
+        logging.getLogger(__name__).warning("land use unavailable (%s: %s); crops drawn as pasture",
+                                            type(e).__name__, e)
+    else:
+        ground = {CEREAL: CROP, STUBBLE: CROP, GREEN: CROP_GREEN}
+        cropped = with_crops(areas, [(f.polygon, ground[f.kind]) for f in farms.farms if f.kind in ground])
+        if len(cropped) > len(areas):
+            areas, credits = cropped, (*credits, *farms.attributions)
+    return GroundMap(areas, attributions=credits)
+
+
+def _tas_farms(centre_xy, reach_m: float, settings: Settings):
+    """The paddocks of theLIST's land use map, always asked for out to the ground's reach: one query a build."""
+    from mapcreator.core import reach
+    from mapcreator.core.farm_rows import FarmMap
+    from mapcreator.providers.tas_list import land_use
+
+    return FarmMap(land_use.farms(centre_xy, max(reach_m, reach.GROUND_M), settings), (land_use.ATTRIBUTION,))
 
 
 def _tas_vegetation_attribution() -> Attribution:
@@ -424,6 +450,7 @@ TASMANIA = Region(
     vegetation=_tas_vegetation,
     vegetation_attribution=_tas_vegetation_attribution(),
     grass=_tas_grass,
+    farms=_tas_farms,
     state="Tasmania",
 )
 
@@ -663,6 +690,23 @@ def _mainland_grass(epsg: int) -> Callable:
     return ground
 
 
+def _mainland_farms(epsg: int) -> Callable:
+    """The mainland's vineyards and orchards, from ABARES' land use (`clum_source`); None without its mirror. Its crops
+    are already in the ground classes (`_mainland_grass`)."""
+
+    def farms(centre_xy, reach_m: float, settings: Settings):
+        if not settings.clum_source:
+            return None
+        from mapcreator.core.farm_rows import CROPS, FarmMap
+        from mapcreator.providers.abares import clum
+
+        source = clum.Clum(settings.clum_source, epsg)
+        source.load_corridor(centre_xy, reach_m)
+        return FarmMap([f for f in source.farms() if f.kind not in CROPS], (clum.ATTRIBUTION,))
+
+    return farms
+
+
 def _may_be_in(centre_xy, epsg: int, area: str, margin: float = 0.0) -> bool:
     """Whether the centreline may be in a state (`regions.states`, a coarse outline by name), or within `margin` degrees
     of its outline."""
@@ -813,7 +857,8 @@ def australia(zone: int) -> Region:
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
                   understorey=_vic_understorey(epsg),
-                  grass=_mainland_grass(epsg), height_datum="AHD (approximately; SRTM-derived)",
+                  grass=_mainland_grass(epsg), farms=_mainland_farms(epsg),
+                  height_datum="AHD (approximately; SRTM-derived)",
                   # Brisbane City Council's parking lines (`providers.councils.parking_lines`) and the City of
                   # Sydney's accessible parking (`providers.councils.sydney_bays`), in MGA zone 56, and the City of
                   # Melbourne's parking bays (`providers.councils.melbourne_bays`), in zone 55.

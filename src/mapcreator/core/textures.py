@@ -141,6 +141,8 @@ GROUND_COVERS = {
                                           ((156, 148, 102), 0.08, 1.0))),
     # Its mown verge: straw with a little green left, and earth showing.
     "verge_savanna": ((178, 161, 118), (((160, 149, 104), 0.12, 1.1), ((158, 126, 92), 0.12, 0.9))),
+    # A leafy crop (potatoes, poppies, peas) closing over brown earth.
+    "ground_crop_green": ((78, 106, 52), (((104, 82, 60), 0.18, 0.7), ((98, 126, 66), 0.2, 0.9))),
 }
 PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked across it
 # The ground classes' textures are 1024 px: at their 16 m repeat that's 1.6 cm a texel, as dense as pasture's 8 m
