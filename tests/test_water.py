@@ -235,3 +235,35 @@ def test_on_a_coarse_dem_a_river_keeps_under_the_low_ground_beside_it():
         return max(float(np.max(b.level_at(*p.T) - bumpy(*p.T))) for b, p in zip(got, out))
 
     assert over_the_banks(True) < 0.3 < 1.0 < over_the_banks(False)
+
+
+def test_mapped_water_is_drawn_on_into_its_bank_but_not_onto_other_water_or_far_under_a_road():
+    corridor, road = corridor_and_road()
+    lake = water.WaterBody(LAKE, 5.0, mapped=True)
+    pond = water.WaterBody(shapely.Point(E0 + 300, N0 + 150).buffer(19.5), 5.2, mapped=True)  # half a metre away
+    under = shapely.box(E0 + 100, N0 + 60, E0 + 300, N0 + 75)
+
+    def drawn(**kw):
+        frame, out = LocalFrame(E0, N0, 0.0), []
+        for m in water.meshes([lake, pond], frame, **kw):
+            p = m.positions.astype(float)
+            out.append(shapely.union_all(shapely.polygons(
+                np.stack([p[m.triangles][..., 0] + E0, N0 - p[m.triangles][..., 2]], axis=-1)), grid_size=0.001))
+        return out
+
+    a, b = drawn()
+    assert a.contains(LAKE.buffer(-0.1)) and a.area > LAKE.buffer(0.7).area
+    assert a.intersection(pond.polygon).area < 0.1 and b.intersection(LAKE).area < 0.1
+    clipped = drawn(footprint=under)[0]
+    assert clipped.intersection(under.buffer(-water.BANK_UNDER_M)).area < 0.1
+
+
+def test_a_bar_the_satellite_saw_under_water_is_no_pond_inside_the_river():
+    river = shapely.box(E0 - 200, N0 + 100, E0 + 400, N0 + 250)
+    bar = shapely.box(E0 + 50, N0 + 150, E0 + 130, N0 + 190)
+    known = [water.WaterBody(river.difference(bar), 5.0, mapped=True)]
+
+    def is_water(x, y):
+        return shapely.contains_xy(river, x, y)
+
+    assert water.bodies(is_water, region(), dem, known) == []

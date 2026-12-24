@@ -414,6 +414,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         if crossed is not None:
             crossed["built"] = cross_built
     water, bank_points = _water(c, rb, dem, settings, region, extra)
+    water_clear = mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra)[1] if water else None  # the roads' own ground
     if gmap is not None and any(w.mapped for w in water):
         gmap.water = shapely.union_all([w.polygon for w in water])
     # Inside water the terrain sits just under the surface, so the land never shows through it.
@@ -466,7 +467,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
                                       classes=grass.MESHES, fold_skirt=True, extra=extra, points=bank_points,
                                       cut=grass.CUT_MATERIAL if getattr(gmap, "cuts", True) else None)
     mesh.share_ground_normals(meshes)  # nor where the strip behind a footpath meets a bank
-    meshes += water_core.meshes(water, frame)
+    meshes += water_core.meshes(water, frame, footprint=water_clear)
     if decks:
         deck_meshes, decks.stats = decks.meshes(rb, frame, ground, cut=cut)
         meshes += deck_meshes
