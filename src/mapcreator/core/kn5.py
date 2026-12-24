@@ -60,6 +60,12 @@ class Kn5Mesh:
     lod_out_m: float = 0.0  # not drawn beyond this distance; 0: always drawn
     transparent: bool = False  # drawn after the opaque meshes, for a blended material
     visible: bool = True  # False: hidden until a track script shows it
+    # The point a track script turns it about: the mesh hangs from a dummy of its own there, which has the mesh's name
+    # (CSP: only nodes can move or rotate, not meshes), and is itself named with PIVOT_SUFFIX.
+    pivot: tuple[float, float, float] | None = None
+
+
+PIVOT_SUFFIX = "_MESH"
 
 
 @dataclass
@@ -152,7 +158,8 @@ def _check_name(name: str) -> None:
 def write(path: Path, *, root: str, textures: dict[str, bytes], materials: list[Kn5Material],
           meshes: list[Kn5Mesh], dummies: list[Kn5Dummy], version: int = 6) -> None:
     for group, names in (("texture", list(textures)), ("material", [m.name for m in materials]),
-                         ("node", [m.name for m in meshes] + [d.name for d in dummies] + [root])):
+                         ("node", [m.name for m in meshes] + [m.name + PIVOT_SUFFIX for m in meshes if m.pivot is not None]
+                          + [d.name for d in dummies] + [root])):
         for n in names:
             _check_name(n)
         if len(set(names)) != len(names):
@@ -193,7 +200,8 @@ def write(path: Path, *, root: str, textures: dict[str, bytes], materials: list[
             w.i32(slot)
             w.string(tex)
 
-    # Root: identity dummy with every mesh and dummy as a flat, childless child.
+    # Root: identity dummy with every mesh and dummy as a flat, childless child, but for a mesh with a pivot, which is
+    # the one child of a dummy at its pivot.
     w.i32(1)
     w.string(root)
     w.i32(len(meshes) + len(dummies))
@@ -210,19 +218,29 @@ def write(path: Path, *, root: str, textures: dict[str, bytes], materials: list[
         if tri.size == 0 or tri.min() < 0 or tri.max() >= n:
             raise ValueError(f"{m.name}: bad triangle indices")
         verts = np.empty(n, dtype=VERTEX_DTYPE)
-        verts["pos"] = m.positions
+        pos = m.positions if m.pivot is None else np.asarray(m.positions, float) - np.asarray(m.pivot, float)
+        verts["pos"] = pos
         verts["normal"] = m.normals
         verts["uv"] = m.uvs
         verts["tangent"] = m.tangents if m.tangents is not None else tangents(
             m.positions.astype(float), m.normals.astype(float), m.uvs.astype(float), tri)
         if not np.isfinite(verts["pos"]).all():
             raise ValueError(f"{m.name}: non-finite positions")
-        lo, hi = m.positions.min(axis=0), m.positions.max(axis=0)
-        centre = (lo + hi) / 2
-        radius = float(np.linalg.norm(m.positions - centre, axis=1).max())
+        lo, hi = pos.min(axis=0), pos.max(axis=0)
+        # Turned about its pivot, it stays inside the sphere centred there.
+        centre = (lo + hi) / 2 if m.pivot is None else np.zeros(3)
+        radius = float(np.linalg.norm(pos - centre, axis=1).max())
 
+        if m.pivot is not None:
+            at = np.eye(4, dtype=np.float32)
+            at[3, :3] = m.pivot
+            w.i32(1)
+            w.string(m.name)
+            w.i32(1)
+            w.u8(1)
+            w.f32(*at.ravel())
         w.i32(2)
-        w.string(m.name)
+        w.string(m.name if m.pivot is None else m.name + PIVOT_SUFFIX)
         w.i32(0)
         w.u8(1)
         w.u8(1 if m.cast_shadows else 0)
@@ -281,6 +299,8 @@ class _R:
 
 
 def read(path: Path) -> dict:
+    """The file's textures, materials and nodes in order. A mesh under a dummy of its own (`Kn5Mesh.pivot`) comes with
+    `parent`, that dummy's name, and its vertices where they stand in the world."""
     r = _R(path.read_bytes())
     if r.take(6) != MAGIC:
         raise ValueError("not a KN5 file")
@@ -306,7 +326,7 @@ def read(path: Path) -> dict:
 
     nodes = []
 
-    def node(depth: int) -> None:
+    def node(depth: int, parent: dict | None = None) -> None:
         cls, name, children, _active = r.i32(), r.string(), r.i32(), r.u8()
         item = {"class": cls, "name": name, "children": children, "depth": depth}
         if cls == 1:
@@ -323,9 +343,14 @@ def read(path: Path) -> dict:
             item["renderable"] = r.u8()
         else:
             raise ValueError(f"unknown node class {cls}")
+        if cls == 2 and parent is not None and depth > 1:
+            item["parent"] = parent["name"]
+            m = parent["matrix"]
+            item["vertices"]["pos"] = item["vertices"]["pos"] @ m[:3, :3] + m[3, :3]
+            item["vertices"]["normal"] = item["vertices"]["normal"] @ m[:3, :3]
         nodes.append(item)
         for _ in range(children):
-            node(depth + 1)
+            node(depth + 1, item)
 
     node(0)
     if r.o != len(r.d):

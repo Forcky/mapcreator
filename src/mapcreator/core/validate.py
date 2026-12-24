@@ -33,6 +33,8 @@ from mapcreator import cpus
 from mapcreator.core import ai_line, kerbs, kn5, pit_boxes, racing_line, spectators, stage_boards
 from mapcreator.core.crossing_roads import ABUTMENT_MESH, CLEARANCE_M, DECK_DEPTH_M, DECK_MESH, PIER_MESH
 from mapcreator.core.package import ROAD_KEYS, SURFACE_KEYS, surface_keys
+from mapcreator.core.landmarks import COLLIDER as LANDMARK_COLLIDER
+from mapcreator.core.landmarks import ROTOR
 from mapcreator.core.power import POWER_COLLIDER
 from mapcreator.core.scenery import TRUNK_MESH
 
@@ -51,6 +53,7 @@ SCENERY_COLLIDERS = (("tree", TRUNK_MESH), ("power", POWER_COLLIDER),  # invisib
                      ("bus stop post and shelter", "1WALL_BUSSTOP_"),  # and the bus stops' (`core.bus_stops`)
                      ("street light column", "1WALL_STREETLIGHT_"),  # and the street lights' (`core.street_lights`)
                      ("gate post", "1WALL_GATE_"),  # and the gates' and cattle grids' posts (`core.gates`)
+                     ("silo, tank and tower", LANDMARK_COLLIDER),  # and the landmarks' (`core.landmarks`)
                      ("barrier", "1WALL_BARRIER_"), ("marshal hut", "1WALL_MARSHAL_"))  # a race track's (`core.race`)
 # Structures over the route, visual only (`core.rail_and_paths`): their decks clear the road under them by this.
 OVERHEAD_DECKS = ("FOOTBRIDGE_", "RAILBRIDGE_")
@@ -132,6 +135,7 @@ JUNCTION_CLEAR = (("guard rails", ("RAIL_", "1WALL_RAIL_"), "mouth"),
                   ("guide posts and signs", ("FURNITURE_",), "mouth"),
                   ("tree colliders", (TRUNK_MESH,), "road"),
                   ("power colliders", (POWER_COLLIDER,), "road"),
+                  ("silo, tank and tower colliders", (LANDMARK_COLLIDER,), "road"),
                   # The traffic signals' and blades' posts stand at the corners, clear of the mouths; their lanterns
                   # and mast arms reach over the road, as the real ones do, so only the posts' colliders are checked.
                   ("signal and blade post colliders", ("1WALL_SIGNAL_",), "mouth"),
@@ -601,7 +605,10 @@ def _kn5_checks(rep: Report, path: Path) -> tuple[dict, dict] | None:
     nodes = data["nodes"]
     names = [n["name"] for n in nodes]
     rep.check(len(set(names)) == len(names), f"{path.name}: node names unique")
-    rep.check(nodes[0]["class"] == 1 and all(n["depth"] == 1 for n in nodes[1:]),
+    # A mesh a script turns hangs from a dummy of its own (`kn5.Kn5Mesh.pivot`); everything else is under the root.
+    pivots = {n["name"] for n in nodes[1:] if n["class"] == 1 and n["children"]}
+    rep.check(nodes[0]["class"] == 1 and all(n["depth"] == 1 or (n["depth"] == 2 and n.get("parent") in pivots)
+                                             for n in nodes[1:]) and all(p.startswith(ROTOR) for p in pivots),
               f"{path.name}: flat tree under one root dummy")
     meshes = [n for n in nodes if n["class"] == 2]
     dummies = {n["name"]: n for n in nodes[1:] if n["class"] == 1}
@@ -1024,7 +1031,7 @@ def stub_check(st: dict, s, xy, heading, half_l, half_r, frame) -> StubCheck:
 # round the road, and one on it is a fault to fix, not to hide.
 NET_COLLIDERS = (("tree", TRUNK_MESH), ("power", POWER_COLLIDER), ("signal and blade post", "1WALL_SIGNAL_"),
                  ("regulatory sign post", "1WALL_SIGN_"), ("parking sign post", "1WALL_PARKING_"),
-                 ("bus stop post and shelter", "1WALL_BUSSTOP_"))
+                 ("bus stop post and shelter", "1WALL_BUSSTOP_"), ("silo, tank and tower", LANDMARK_COLLIDER))
 
 
 def _components(tri: np.ndarray, n: int) -> np.ndarray:

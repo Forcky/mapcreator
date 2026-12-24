@@ -36,7 +36,7 @@ import shapely
 from pyproj import Transformer
 
 from mapcreator.config import Settings
-from mapcreator.providers.base import (LONLAT_CRS, OSM, OSM_BUILDINGS, OSM_CROPS, OSM_POWER, OSM_WATER,
+from mapcreator.providers.base import (LONLAT_CRS, OSM, OSM_BUILDINGS, OSM_CROPS, OSM_LANDMARKS, OSM_POWER, OSM_WATER,
                                           Attribution)
 
 log = logging.getLogger(__name__)
@@ -108,7 +108,12 @@ class Region:
     # in no satellite map. Without them water comes from ESA WorldCover alone.
     waterways: Callable[..., list] | None = None
     waterways_attribution: Attribution | None = None
-    waterways_credits: dict[str, Attribution] = field(default_factory=dict)  # by `Mapped.source`, for other maps' water
+    # Silos, tanks, towers, masts, wind turbines and the like (`core.landmarks.Landmark`s) by bbox in the region's CRS,
+    # or None; and each `source`'s credit, for those whose landmarks were used.
+    landmarks: Callable[[tuple, Settings], list] | None = None
+    landmarks_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
+    # By `Mapped.source`, for other maps' water.
+    waterways_credits: dict[str, Attribution] = field(default_factory=dict, hash=False)
     # What controls each railway level crossing in a box (west, south, east, north, WGS84) by the state's own record:
     # `{"lon", "lat", "control"}` (`core.railways`), or None. Without it a build takes OpenStreetMap's word.
     level_crossings: Callable[[tuple, Settings], list] | None = None
@@ -452,6 +457,40 @@ def _tas_waterways_attribution() -> Attribution:
     return ATTRIBUTION
 
 
+def _osm_landmarks(bbox, settings: Settings, epsg: int) -> list:
+    """OSM's landmarks (`providers.osm.landmarks`) from the local index; none without one, or from one built before they
+    were indexed."""
+    if not settings.osm_index:
+        return []
+    from mapcreator.providers.osm import landmarks as osm_landmarks
+    from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+    try:
+        return osm_landmarks.query(settings.osm_index, bbox, epsg)
+    except INDEX_ERRORS as e:
+        log.warning("OSM's silos, towers and turbines unavailable: %s", e)
+        return []
+
+
+def _tas_landmarks(bbox, settings: Settings) -> list:
+    """theLIST's landmarks, with OSM's sizes on those both have, and those only OSM has."""
+    from mapcreator.core import landmarks as lm
+    from mapcreator.providers.tas_list.landmarks import landmarks
+
+    try:
+        found = landmarks(bbox, settings)
+    except Exception as e:  # noqa: BLE001 - one source of two
+        log.warning("theLIST's silos, towers and turbines unavailable (%s: %s)", type(e).__name__, e)
+        found = []
+    return lm.merged(found, _osm_landmarks(bbox, settings, TASMANIA_EPSG))
+
+
+def _tas_landmarks_attributions() -> dict[str, Attribution]:
+    from mapcreator.providers.tas_list import landmarks as tl
+
+    return {tl.SOURCE: tl.ATTRIBUTION, "OpenStreetMap": OSM_LANDMARKS}
+
+
 def _tas_level_crossings(bbox, settings: Settings):
     from mapcreator.providers.tas_list.level_crossings import records
 
@@ -481,6 +520,8 @@ TASMANIA = Region(
     parcels_attribution=_tas_parcels_attribution(),
     waterways=_tas_waterways,
     waterways_attribution=_tas_waterways_attribution(),
+    landmarks=_tas_landmarks,
+    landmarks_attributions=_tas_landmarks_attributions(),
     level_crossings=_tas_level_crossings,
     level_crossings_attribution=_tas_level_crossings_attribution(),
     kerb_lines=_tas_kerb_lines,
@@ -919,6 +960,33 @@ def _osm_waterways(epsg: int) -> Callable[..., list]:
     return waterways
 
 
+def _mainland_landmarks(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's landmarks from the local index, and in Victoria the silos Vicmap has too (`providers.vic.landmarks`)."""
+
+    def landmarks(bbox: tuple, settings: Settings) -> list:
+        from mapcreator.core import landmarks as lm
+        from mapcreator.providers.vic import landmarks as vic
+
+        found = _osm_landmarks(bbox, settings, epsg)
+        corners = [(x, y) for x in (bbox[0], bbox[2]) for y in (bbox[1], bbox[3])]
+        if not _may_be_in(corners, epsg, "VICTORIA"):
+            return found
+        try:
+            silos = vic.landmarks(bbox, epsg, settings)
+        except Exception as e:  # noqa: BLE001 - one source of two
+            log.warning("Vicmap's silos unavailable (%s: %s)", type(e).__name__, e)
+            return found
+        return lm.merged(found, silos)
+
+    return landmarks
+
+
+def _mainland_landmarks_attributions() -> dict[str, Attribution]:
+    from mapcreator.providers.vic import landmarks as vic
+
+    return {vic.SOURCE: vic.ATTRIBUTION, "OpenStreetMap": OSM_LANDMARKS}
+
+
 def _mainland_waterways_credits() -> dict[str, Attribution]:
     from mapcreator.providers.ga.watercourses import ATTRIBUTION, SOURCE
 
@@ -980,6 +1048,7 @@ def australia(zone: int) -> Region:
                   building_records=_osm_building_records(epsg),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
+                  landmarks=_mainland_landmarks(epsg), landmarks_attributions=_mainland_landmarks_attributions(),
                   waterways_credits=_mainland_waterways_credits(),
                   level_crossings=_nsw_level_crossings if zone in (54, 55, 56) else None,
                   level_crossings_attribution=_nsw_level_crossings_attribution() if zone in (54, 55, 56) else None,

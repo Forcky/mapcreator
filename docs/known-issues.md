@@ -480,6 +480,14 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Tasmania has transmission lines only:** TasNetworks' distribution poles are restricted to emergency services, and OpenStreetMap maps none along Grasstree Hill Road, so roadside poles there are missing.
 - **Inferred supports:** an OSM line drawn with vertices further apart than a span can be (250 m distribution, 650 m transmission) gets evenly spaced supports along it, at a typical span, except between two mapped supports (a long real span). The line is real; those supports' exact positions aren't.
 
+## Silos, towers and wind turbines
+
+- **In game** (Musselroe wind farm, 25 December 2026, from still pictures): turbines are clear at 6.3 km, the blades turn clockwise seen from upwind, the join between the track's ground and the far ground doesn't show, and it costs no frame rate that could be measured. Not checked: popping or flicker on the move.
+- **Most heights are estimates.** No open Australian source gives a silo's, a tank's or a mast's height, so a 50 m mast and a 30 m one look alike unless OSM has their `height`.
+- **Trees don't count** when deciding what the road sees: a turbine behind roadside forest is built, and so is the far ground under it, though neither shows.
+- **Only tracks with something to see get the far ground.** On any other, the world still ends 700 m from the road.
+- **The far ground has no trees on it**, only a dark texture, and its patches of forest have edges as coarse as its triangles: saw-toothed, or one straight line. From above, its fields show the ground texture's repeats as a faint checkerboard, much weaker from the road.
+
 ## Traffic signals and street-name blades
 
 - **To check in game** (CSP 0.2.11), on `examples/hobart_cbd_signals.json`:

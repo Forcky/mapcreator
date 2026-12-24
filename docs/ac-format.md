@@ -32,6 +32,7 @@ A job with `"layouts": "both"` produces:
 - **Materials:** `ksPerPixel` with `ksAmbient`, `ksDiffuse`, `ksSpecular`, `ksSpecularEXP`, `ksEmissive` and `ksAlphaRef`, plus one `txDiffuse` sampler.
   - Scalars go in the property's first float, and 3-vectors in its float[3] slot.
 - **Node tree:** one identity root dummy, with every mesh and every `AC_*` dummy as a flat, childless child. A mesh with children crashes the game.
+  - The exception is a mesh a track script turns (a wind turbine's rotor, "Silos, towers and wind turbines"): it's the one child of a dummy `MC_ROTOR_<k>` at its hub, with its vertices about that point, because CSP can move and turn nodes but not meshes (acc-lua-sdk `lib_scene.lua`).
 - **Meshes:**
   - At most 65,535 vertices each, because indices are u16.
   - Each vertex is 44 bytes: position, normal, uv, tangent.
@@ -586,6 +587,18 @@ Every footprint within the scenery reach, clear of the road, from 6 m² to 40,00
   - Towers beyond the terrain stood in the sky, their bases floating past the ground's edge (in game, 4 Nov), so a span with a support beyond the reach isn't built.
   - With the 300 m terrain, Grasstree Hill's two TasNetworks lines were left out. Widening the terrain to 700 m brought back 8 towers, 140-645 m out.
 - **No wind:** CSP's `[WIND] DYNAMIC_CABLES` (undocumented; CSP's own Laguna Seca config uses it) does act on the wires: its log shows "Preparing cables". But it redraws them as tubes about 8 times thicker than the 3.5 cm mesh. Without it they draw as thin lines and look right (in game, 4 Nov), so `ext_config.ini` leaves it out.
+
+## Silos, towers and wind turbines (`core/landmarks.py`)
+
+- **What:** silos, tanks, water towers, wind turbines, communication masts, fire towers, lighthouses, windmills (a farm's, and a tower mill), chimneys, mine headframes and cooling towers, each where it's mapped. None is placed by rule. The sources are in `data-sources.md`.
+- **Sizes:** the source's where it has them. Otherwise a typical size for the kind (`landmarks.complete`), an **estimate**: named in `04b_scenery/landmarks.json` (`estimated`, for each one drawn), and `ATTRIBUTION.txt` says that some are.
+  - A silo mapped as a point is as wide as the gap to its neighbour allows. Three or more side by side, 7.5-12.5 m across, are drawn as a 30 m concrete elevator; the rest are corrugated steel, taller than they're wide.
+  - A turbine's hub, rotor and tip follow from each other where two are known.
+- **Where:** a base within 695 m of the road stands on the track's own ground. It's left out if it would stand within 1 m of the road's edge, or on a side road, ring, slip ramp, crossing road, pram ramp, bus stop or a race track's own ground. A building that is the landmark's own outline isn't drawn as a building too, and no tree stands within 2 m of a base.
+- **Further off:** the tall kinds are drawn past the edge of the track's ground, to 40 times their height: a wind turbine to 6 km, a 40 m mast to 1.6 km, a tank not at all. Only those that some point of the road sees over the hills between are built (`landmarks.seen`; trees aren't counted), and at most 200.
+- **The far ground** (`core/far_ground.py`): so that those don't hang in the sky, a track that sees any also gets the country out to 500 m past the farthest. It's `FARGROUND_*` meshes, visual only and casting no shadow: DEM-S heights on a lattice of 90 m to 1.6 km and 220 m beyond, in three materials by ESA WorldCover. `far_open` has the texture most of the track's own open ground has, `far_trees` the ground texture of its far forest, and `far_water` a plain one. Its inner edge lies 12 m inside the track's own ground and 3 m under it. A track that sees nothing out there has none.
+- **Meshes:** `LANDMARK_<material>_n` near, and `LANDMARK_FAR_<material>_n` far (no shadows; a far lattice has fewer, thicker members). `1WALL_LANDMARK_n` are invisible 12-sided walls round each base within 20 m of the road's edge, and at least 3.3 m from every spawn.
+- **Turning:** each turbine's rotor and each farm windmill's wheel is a mesh of its own, on a node at its hub. `extension/landmarks.lua` turns them with `setRotation`, which "replaces orientation of a node" (acc-lua-sdk `lib_scene.lua` at `7cf60f5`), at a tip speed of 75 m/s (30 rpm for a farm windmill). They all face west. The speed and the way they face are estimates. The script touches no physics; without it they stand still.
 
 ## Roadside furniture (`core/furniture.py`)
 

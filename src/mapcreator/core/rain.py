@@ -70,6 +70,10 @@ KINDS = {
     # Bare concrete and rubber; and water, which has CSP's own shader.
     **dict.fromkeys(("bridge_concrete", "footpath_concrete", "tgsi", "barrier_concrete", "barrier_tyre", "pit_concrete",
                      "pit_wall", "pit_panel", "pit_roof", "stand_bench", "water", "ford_water"), PLAIN),
+    # Landmarks, and the far ground under them (`core.landmarks`, `core.far_ground`).
+    **dict.fromkeys(("lm_white", "lm_steel"), SMOOTH),
+    **dict.fromkeys(("far_open", "far_trees", "lm_brick"), ROUGH),
+    **dict.fromkeys(("far_water", "lm_concrete", "lm_dark"), PLAIN),
 }
 # By the start of the name, for the families; the longest that fits wins.
 FAMILIES = {
