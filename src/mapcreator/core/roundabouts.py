@@ -942,6 +942,14 @@ def zone(rings: list[dict], beyond_m: float) -> shapely.Geometry | None:
     return shapely.unary_union(parts)
 
 
+def island_edges(rings: list[dict], beyond_m: float) -> shapely.Geometry | None:
+    """The edge of each big island (`island.trees`), out to `beyond_m` in from its kerb, where nothing solid stands. A
+    small island is all in `zone`."""
+    parts = [island.difference(island.buffer(-beyond_m)) for island in
+             (shapely.Polygon(r["island"]["outline"]).buffer(0) for r in rings if r["island"]["trees"])]
+    return shapely.unary_union(parts) if parts else None
+
+
 def masks(rings: list[dict], s: np.ndarray, margin_m: float = jn.MOUTH_MARGIN_M) -> dict[str, np.ndarray]:
     """Which centreline stations a ring takes on the road's island side, from one end's mouth to the other's (on past
     its splitters), and `margin_m` either side: no guard rail, guide post, curve marker or sign stands there."""
