@@ -25,7 +25,8 @@ change is made in steps over 48 m (`textures.DAMP_M`), each its own KEY (`STEPS`
 **The AI** gets a slower pace over it (`slower`): corner speed goes with the square root of grip.
 
 **Look.** The road's own texture, darkened in patches, with moss along its edges and leaf litter (`textures.damp_road`),
-and a little more sheen. The change at each end is a texture of its own, along which the patches grow.
+and a little more sheen. The changes at a stretch's two ends share a texture of their own, along which the patches grow
+and then shrink again: it's dry at both its edges, so none of its damp half blends into the dry road as it repeats.
 """
 
 from __future__ import annotations
@@ -67,7 +68,7 @@ STEPS = {"ROAD": (("DAMPA", 0.93), ("DAMPB", 0.875), ("DAMPC", 0.82)),
 DRY = {"ROAD": 0.98, "GRAVEL": 0.80, "DIRT": 0.72}  # `package`'s own
 KEYS = tuple(k for steps in STEPS.values() for k, _ in steps)
 
-SUFFIX = {"full": "_damp", "in": "_damp_in", "out": "_damp_out"}
+SUFFIX = {"full": "_damp", "ends": "_damp_ends"}
 # KN5 values against the dry material's: a damp seal shines a little, damp earth hardly.
 _SHEEN = {"road": {"ksSpecular": 0.14, "ksSpecularEXP": 45.0}, "gravel": {"ksSpecular": 0.05, "ksSpecularEXP": 22.0},
           "dirt": {"ksSpecular": 0.04, "ksSpecularEXP": 22.0}}
@@ -285,9 +286,10 @@ def split_road(meshes: Sequence[Mesh], doc: dict, s: np.ndarray, xy: np.ndarray,
             kind, own = "full", uvs.copy()
             if lk == 1:
                 own[:, 1] /= repeats
-            else:  # the texture once along the change
-                kind, start = changes[lk - 2]
-                own[:, 1] = np.clip(own[:, 1] / repeats - start / (2 * snap), 0.0, 1.0)
+            else:  # its half of the texture, once along the change: "in" is the first, "out" the second
+                way, start = changes[lk - 2]
+                along = np.clip(own[:, 1] / repeats - start / (2 * snap), 0.0, 1.0)
+                kind, own[:, 1] = "ends", (along + (way == "out")) / 2
             looks.add(m.material + SUFFIX[kind])
             key = f"1{steps[k - 1][0]}_{tail}"
             names[key] = names.get(key, 0) + 1

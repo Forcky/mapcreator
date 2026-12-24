@@ -123,11 +123,11 @@ def test_the_road_is_split_without_changing_its_shape(name, material, tile):
     assert np.abs(np.diff(mu)).max() <= 0.0601  # never two steps at once
     assert mu[0] == mu[-1] == damp.DRY[key] and mu[len(mu) // 2] == grip[steps[-1]]
     assert set(mats) == {material + x for x in damp.SUFFIX.values()}
-    # Along a change the texture runs once, start to end; the dashes stay where they were.
+    # Along a change its half of the texture runs once, start to end; the dashes stay where they were.
     for p in parts:
-        if p.material.endswith(("_in", "_out")):
-            start = 936.0 if p.material.endswith("_in") else 1968.0
-            assert np.allclose(p.uvs[:, 1], (p.positions[:, 0] - start) / 48.0, atol=1e-4)
+        if p.material.endswith("_ends"):
+            start, half = (936.0, 0.0) if p.positions[:, 0].mean() < 1500 else (1968.0, 0.5)
+            assert np.allclose(p.uvs[:, 1], half + (p.positions[:, 0] - start) / 96.0, atol=1e-4)
         elif p.material.endswith("_damp"):
             assert np.allclose(p.uvs[:, 1], p.positions[:, 0] / 48.0, atol=1e-3)
 
@@ -144,14 +144,17 @@ def test_side_roads_follow_the_route_and_tunnels_kerbs_and_bridges_stay_dry():
 
 @pytest.mark.parametrize("road", ["road_marked", "gravel_road_narrow"])
 def test_the_textures_join_up(road):
-    full, start, end = (np.asarray(textures.LIBRARY[f"{road}_damp{x}"](), float) for x in ("", "_in", "_out"))
-    assert full.shape == (2048, 512, 3)
+    full, ends = (np.asarray(textures.LIBRARY[f"{road}_damp{x}"](), float) for x in ("", "_ends"))
+    assert full.shape == (2048, 512, 3) and ends.shape == (4096, 512, 3)
+    start, end = ends[:2048], ends[2048:]
     dry = np.asarray(textures.LIBRARY[road]().resize((512, 1024 if "gravel" in road else 512)), float)
     assert full.mean() < 0.8 * dry.mean()
     for half in (start[:40], end[-40:]):
         assert half.mean() == pytest.approx(dry.mean(), rel=0.06)
     for half in (start[-40:], end[:40]):
         assert half.mean() == pytest.approx(full.mean(), rel=0.1)
+    # The texture repeats, so its first and last rows blend: both must be dry, or a dark line crosses the road.
+    assert ends[0].mean() == pytest.approx(ends[-1].mean(), rel=0.06)
 
 
 def test_the_ai_slows_on_top_of_its_other_hints():

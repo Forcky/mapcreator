@@ -47,7 +47,7 @@ A job with `"layouts": "both"` produces:
 | `1ROAD_###` (sealed road) | ROAD | `road`: `road_marked` (edge lines and a dashed centre line), or `road_plain`: `road_plain` (edge lines only) on a single-lane seal |
 | `1GRAVEL_###` (unsealed road) | GRAVEL | `gravel`: `gravel_road` (two lanes), or `gravel_narrow`: `gravel_road_narrow` (one lane, with a grass strip) |
 | `1DIRT_###` (dirt road and soft tracks) | DIRT | `dirt`: `dirt_road` (two lanes), or `dirt_narrow`: `dirt_road_narrow` (one lane, with a grass strip) |
-| `1DAMPA_…` to `1DAMPC_…`, `1MOISTA_…`, `1MOISTB_…`, `1MUDDYA_…`, `1MUDDYB_…` (road damp from the shade: `core/damp.py`) | the same KEY | the road's material with `_damp`, `_damp_in` or `_damp_out` |
+| `1DAMPA_…` to `1DAMPC_…`, `1MOISTA_…`, `1MOISTB_…`, `1MUDDYA_…`, `1MUDDYB_…` (road damp from the shade: `core/damp.py`) | the same KEY | the road's material with `_damp`, or `_damp_ends` over the change at either end |
 | `1GRASS_V###L/R` (verge and skirt; with ground classes, the 2 m verge alone) | GRASS | `grass` |
 | `1ROAD_J###`, `1ROAD_J###N` (side roads' stubs and their throats, sealed: two lanes, one lane) | ROAD | `road`: `road_marked`; `road_plain`: `road_plain` |
 | `1GRAVEL_J###`, `1GRAVEL_J###N` (stubs, unsealed: two lanes, one lane) | GRAVEL | `gravel`: `gravel_road`; `gravel_narrow`: `gravel_road_narrow` |

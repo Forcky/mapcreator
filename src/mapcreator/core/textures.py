@@ -447,8 +447,11 @@ LITTER = (np.array([104.0, 72.0, 42.0]), np.array([70.0, 48.0, 30.0]), np.array(
 def damp_road(road: str, kind: str = "full", seed: int = 71) -> Image.Image:
     """DAMP_M of the road texture `road` from LIBRARY, damp from the shade over it (`core.damp`): dark in soft patches,
     the wheel paths a little drier, with moss along its edges and leaf litter mostly there too. `kind`: "full", which
-    repeats; or the change from dry to damp ("in") or back ("out"), along which the damp patches grow from the edges.
+    repeats; the change from dry to damp ("in") or back ("out"), along which the damp patches grow from the edges; or
+    "ends", the two one after the other, dry at both edges so that it repeats too.
     The road's paint shows through it, dulled."""
+    if kind == "ends":
+        return Image.fromarray(np.concatenate([np.asarray(damp_road(road, k, seed)) for k in ("in", "out")]))
     loose = road.startswith(("gravel", "dirt"))
     one = LIBRARY[road]().convert("RGB")
     if loose:  # as fine across as before, and half as fine along: the file stays the size of the dry one's
@@ -727,6 +730,6 @@ LIBRARY |= {f"{name}_wall": partial(masonry, name) for name in MASONRY}
 LIBRARY |= {f"{name}_dressed": partial(dressed_stone, name) for name in MASONRY}
 LIBRARY |= {f"{name}_damp{end}": partial(damp_road, name, kind) for name in
             ("road_marked", "road_plain", "gravel_road", "gravel_road_narrow", "dirt_road", "dirt_road_narrow")
-            for end, kind in (("", "full"), ("_in", "in"), ("_out", "out"))}
+            for end, kind in (("", "full"), ("_ends", "ends"))}
 LIBRARY |= {f"{name}_fade": partial(road_fade, name) for name in
             ("road_marked", "road_plain", "gravel_road", "gravel_road_narrow", "dirt_road", "dirt_road_narrow")}
