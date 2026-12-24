@@ -47,6 +47,11 @@ KINDS: dict[str, Kind] = {
                   ("natural", "water", "waterway", "intermittent", "seasonal", "tunnel", "covered")),
     "river": Kind((("waterway", "river"),), frozenset({LINE}),
                   ("waterway", "intermittent", "seasonal", "width", "tunnel", "covered")),
+    # Vineyards and orchards, and rows of trees (windbreaks and avenues among them). Nothing draws them from here yet.
+    "crop": Kind((("landuse", "vineyard"), ("landuse", "orchard")), frozenset({AREA}),
+                 ("landuse", "crop", "trees", "produce", "species", "genus", "leaf_type", "height")),
+    "tree_row": Kind((("natural", "tree_row"),), frozenset({LINE}),
+                     ("natural", "species", "genus", "leaf_type", "leaf_cycle", "height")),
     # Tall things seen from the road (`osm.landmarks`): silos, tanks, water towers, wind turbines, masts, lighthouses,
     # windmills, chimneys and mine headframes, with the tags that say how big each is and whether it's still there.
     "landmark": Kind((*(("man_made", v) for v in ("silo", "storage_tank", "water_tank", "water_tower", "tower", "mast",
