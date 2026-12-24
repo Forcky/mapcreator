@@ -23,7 +23,7 @@ from mapcreator.pipeline import track_stage
 
 def every_material() -> set[str]:
     """The names of the materials our modules make, from their own constants."""
-    out = {*railways.SLEEPER_KINDS.values(), railways.RUST, railways.GROOVE, railways.BED,
+    out = {*railways.SLEEPER_KINDS.values(), railways.RUST, railways.FLUSH, railways.FLUSH_OLD, railways.BED,
            RACE_ROAD, "grass", "water", "walls", "soffit", "parapet", "footpath_asphalt", "footpath_concrete",
            *ROAD_TEXTURE, *(f"{r}_fade" for r in ROAD_TEXTURE), *PATHS, *POWER_COLOURS, *MATERIAL_TABLE,
            *(c.material for c in grass.CLASSES), *(f"wall_{k}" for k in buildings.BAY_M), "roof_membrane",

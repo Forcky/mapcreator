@@ -114,9 +114,16 @@ def test_the_rails_come_down_to_the_road_and_the_bed_never_sinks_under_the_groun
     ground = 10.0 + 0.4 * np.sin(s / 9.0)
     road = 9.5
     bed, head = rw.heights(s, ground, ground, ground, [(98.0, 102.0, road, road)])
-    assert (bed >= ground + rw.BED_MIN_M - 1e-9).all() and (head > bed).all()
+    assert (bed >= ground + rw.bed_clear(s, [(98.0, 102.0, road, road)]) - 1e-9).all() and (head > bed).all()
+    assert (bed >= ground + rw.BED_MIN_M - 1e-9)[np.abs(s - 100.0) > 2.0 + rw.EASE_FLAT_M].all()
     near = np.abs(s - 100.0) <= 4.0
-    assert (head[near] <= np.maximum(road + rw.FLUSH_M, ground[near] + rw.BED_MIN_M + rw.RAIL_MIN_M) + 1e-9).all()
+    assert (head[near] <= np.maximum(road + rw.FLUSH_M, ground[near] + rw.BED_MIN_M + rw.RAIL_MIN_M) + 0.06).all()
+    level = rw.heights(s, 0 * s, 0 * s, 0 * s, [(98.0, 102.0, 0.0, 0.0)])[1]
+    assert np.allclose(level[np.abs(s - 100.0) <= 2.0], rw.FLUSH_M)  # no step on to the road
+    bank = np.clip((np.abs(s - 100.0) - 10.0) / 2.0, 0.0, 1.0) * 0.6  # a bank 8 m from the road's edge
+    up = rw.heights(s, bank, bank, bank, [(98.0, 102.0, 0.0, 0.0)])[1]
+    assert (up >= bank + rw.RAIL_MIN_M).all() and up[196] == pytest.approx(rw.FLUSH_M)
+    assert np.abs(np.diff(up, 2))[197:].max() < 0.5 * np.abs(np.diff(bank, 2)).max()
     far = np.abs(s - 100.0) > 40.0
     assert np.allclose((head - bed)[far], rw.RAIL_H)
 
@@ -137,14 +144,64 @@ def test_the_rails_cross_the_road_just_above_it_and_every_face_looks_up_or_out()
     assert stats["lines"] == 1 and stats["track_m"] == pytest.approx(600 - 2 * HALF, abs=3)
     road = [p for m in meshes for p in m.positions if abs(p[2]) < HALF - 0.6]
     assert len(road) and max(p[1] for p in road) == pytest.approx(rw.FLUSH_M, abs=1e-4)
-    assert min(p[1] for p in road) >= rw.GROOVE_M - 1e-6
-    assert {m.material for m in meshes} == {rw.BED, rw.RAIL, rw.RUST, rw.GROOVE, "track_timber"}
+    assert min(p[1] for p in road) >= -rw.TUCK_M - rw.RAIL_H - 0.2
+    assert {m.material for m in meshes} == {rw.BED, rw.RAIL, rw.RUST, rw.FLUSH, "track_timber"}
     for m in meshes:
         assert not m.name[0].isdigit()  # nothing a wheel can touch
+        assert np.allclose(np.linalg.norm(m.normals, axis=1), 1.0, atol=1e-3), m.material
         a, b, c = (m.positions[m.triangles[:, k]].astype(float) for k in range(3))
         assert ((np.cross(b - a, c - a) * m.normals[m.triangles[:, 0]]).sum(axis=1) >= -1e-9).all()
         if m.material.startswith("track_"):
             assert (m.normals[:, 1] > 0.9).all()
+
+
+@pytest.mark.parametrize("skew", [0.0, 60.0, -90.0])
+def test_ballast_and_rails_run_right_up_to_the_road_at_any_angle(skew):
+    def road(e, n):  # with a fall across it and along it, and a verge that falls away
+        return np.where(np.abs(n) <= HALF, 0.03 * n + 0.02 * (e - 500.0), np.nan)
+
+    def ground(e, n):
+        edge = 0.03 * np.sign(n) * HALF + 0.02 * (e - 500.0)
+        return np.where(np.abs(n) > HALF, edge - 0.08 * (np.abs(n) - HALF), np.nan)
+
+    way = line([1, 110, 2], [(500 - 3 * skew, -300), (500, 0), (500 + 3 * skew, 300)])
+    meshes, _ = rw.build_tracks(rw.tracks(find({1: way}), ROUTE), FRAME, ground, road,
+                                shapely.box(0.0, -HALF - 2.0, 1000.0, HALF + 2.0))
+    def tops(names):
+        out = []
+        for m in meshes:
+            if m.material in names:
+                e, n, z = FRAME.from_ac(m.positions.astype(float))
+                p = np.column_stack([e, n, z])[m.triangles]
+                out += [q for q, up in zip(p, m.normals[m.triangles[:, 0], 1]) if up > 0.8]
+        return np.array(out)
+    bed, rails = tops({"track_timber"}), tops({rw.RAIL, rw.FLUSH})
+    plan = shapely.unary_union([shapely.Polygon(t[:, :2]).buffer(1e-4) for t in bed])
+    along = np.array([skew * 6.0, 600.0]) / np.hypot(skew * 6.0, 600.0)
+    for side in (-1, 1):  # ballast on both sides, to the edge, across the whole width
+        for off in np.linspace(-1.4, 1.4, 9):
+            at = 500 + side * (HALF + 0.05) * along[0] / along[1] + off / along[1]
+            assert plan.contains(shapely.Point(at, side * (HALF + 0.05)))
+    # No ballast shows on the road but in its last half metre, and the rails stand no higher than FLUSH_M there.
+    mid = bed.mean(axis=1)
+    on = np.abs(mid[:, 1]) < HALF - 0.6
+    assert (mid[on, 2] < road(mid[on, 0], mid[on, 1])).all()
+    points = rails.reshape(-1, 3)
+    on = np.abs(points[:, 1]) <= HALF
+    over = points[on, 2] - road(points[on, 0], points[on, 1])
+    assert (np.abs(over - rw.FLUSH_M) < 0.01).all(), (over.min(), over.max())
+    # Nor do they jump beside it.
+    off = (np.abs(points[:, 1]) > HALF) & (np.abs(points[:, 1]) < HALF + 1.0)
+    edge = 0.03 * np.sign(points[off, 1]) * HALF + 0.02 * (points[off, 0] - 500.0)
+    assert (np.abs(points[off, 2] - edge) < rw.FLUSH_M + 0.03).all()
+
+
+def test_a_rail_across_a_road_thins_out_evenly_with_distance():
+    for name in (rw.FLUSH, rw.FLUSH_OLD):
+        a = np.asarray(textures.LIBRARY[name]())[..., 3]
+        assert (a[:, 0] == 0).all() and (a[:, -1] == 0).all() and a.max() == 255
+        assert a.mean() / 255 == pytest.approx((rw.RAIL_W + rw.GROOVE_W) / rw.FLUSH_W, abs=0.02)
+        assert rw.materials({name})[name].kind == "alpha_blend"
 
 
 def test_a_line_that_passes_a_road_it_does_not_meet_stops_short_of_it():
@@ -155,7 +212,7 @@ def test_a_line_that_passes_a_road_it_does_not_meet_stops_short_of_it():
 
 def test_a_disused_line_is_old_and_rusty_and_an_electrified_one_has_concrete_sleepers():
     old, _ = _flat_built(find({1: across(500.0, 110, railway="disused")}))
-    assert {m.material for m in old} == {rw.BED, rw.RUST, rw.GROOVE, "track_old"}
+    assert {m.material for m in old} == {rw.BED, rw.RUST, rw.FLUSH_OLD, "track_old"}
     electric, _ = _flat_built(find({1: across(500.0, 110, electrified="contact_line", gauge="1435")}))
     assert "track_concrete" in {m.material for m in electric}
 
@@ -164,7 +221,7 @@ def test_a_tram_lies_in_the_road_it_runs_along():
     doc = find({1: line([1, 2], [(100.0, 1.0), (900.0, 1.0)], railway="tram")})
     meshes, stats = _flat_built(doc)
     assert doc["crossings"] == [] and stats["flush_m"] == pytest.approx(800, abs=2)
-    assert {m.material for m in meshes} == {rw.RAIL, rw.GROOVE}
+    assert {m.material for m in meshes} == {rw.FLUSH}
     assert max(m.positions[:, 1].max() for m in meshes) == pytest.approx(rw.FLUSH_M, abs=1e-4)
 
 
@@ -292,7 +349,7 @@ def test_warning_signs_stand_further_out_on_a_faster_road_and_none_past_its_ends
 
 
 def test_every_material_has_its_texture_and_the_faces_are_drawn():
-    names = {rw.BED, rw.RUST, rw.GROOVE, *rw.SLEEPER_KINDS.values()}
+    names = {rw.BED, rw.RUST, rw.FLUSH, rw.FLUSH_OLD, *rw.SLEEPER_KINDS.values()}
     assert names <= set(textures.LIBRARY)
     for name, m in rw.materials(names | {rw.MATERIAL, rw.RETRO_MATERIAL, rw.PAINT_MATERIAL}).items():
         assert m.texture in textures.LIBRARY or m.texture == rw.TEXTURE, name

@@ -675,9 +675,22 @@ def rust(size: int = 128, seed: int = 641) -> Image.Image:
     return Image.fromarray(_mix(np.array([112.0, 72.0, 50.0]), v, np.array([0.5, 0.5, 0.5])))
 
 
-def rail_groove(size: int = 64, seed: int = 651) -> Image.Image:
-    """The gap a wheel's flange runs in, beside a rail in a road: dark, with grit in it (`core.railways`)."""
-    return Image.fromarray(_mix(np.array([38.0, 36.0, 34.0]), tileable_noise(size, 0.4, seed), np.array([0.5] * 3)))
+def rail_flush(size: int = 256, seed: int = 651, *, old: bool = False) -> Image.Image:
+    """A rail across a road with the gap a wheel's flange runs in beside it (`core.railways`), from its outer side at
+    the left to its inner: FLUSH_W wide, the rail in the middle, and clear at both sides, so it thins out evenly in the
+    texture's smaller sizes."""
+    from mapcreator.core import railways as rw
+
+    x = ((np.arange(size) + 0.5) / size - 0.5) * rw.FLUSH_W
+    soft = 1.5 * rw.FLUSH_W / size
+    rail, gap = rw.RAIL_W / 2, rw.RAIL_W / 2 + rw.GROOVE_W
+    alpha = np.clip((x + rail) / soft + 0.5, 0, 1) * np.clip((gap - x) / soft + 0.5, 0, 1)
+    dark = np.clip((x - rail) / soft + 0.5, 0, 1)[None, :, None]
+    metal = np.asarray((rust if old else steel)(size), float)[..., :3] * (1.0 if old else 1.25)  # polished by wheels
+    grit = _mix(np.array([38.0, 36.0, 34.0]), tileable_noise(size, 0.4, seed), np.array([0.5] * 3)).astype(float)
+    rgb = metal * (1 - dark) + grit * dark
+    return Image.fromarray(np.dstack([np.clip(rgb, 0, 255), np.broadcast_to(alpha * 255, (size, size))]).round()
+                           .astype(np.uint8), "RGBA")
 
 
 TGSI_DOTS = 12  # truncated domes across one tile (TGSI_TILE_M, 0.6 m): 50 mm centres
@@ -765,7 +778,8 @@ LIBRARY = {"asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_p
            "road_race": road_race, "gravel_road": gravel_road,
            "gravel_road_narrow": gravel_road_narrow, "dirt_road": dirt_road, "dirt_road_narrow": dirt_road_narrow,
            "track_mouth": track_mouth, "grass": grass, "ground": ground, "steel": steel, "water": water,
-           "kerb": kerb, "ballast": ballast, "rail_rust": rust, "rail_groove": rail_groove,
+           "kerb": kerb, "ballast": ballast, "rail_rust": rust, "rail_flush": rail_flush,
+           "rail_flush_old": partial(rail_flush, old=True),
            **{f"track_{kind}": partial(sleepers, kind) for kind in ("timber", "concrete", "old")},
            "ground_cut": ground_cut, "tunnel_light": tunnel_light,
            "ground_cut_red": partial(ground_cut, seed=271, colours=CUT_RED),

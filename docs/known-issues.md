@@ -520,7 +520,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 ## Railway lines and level crossings (`core/railways.py`)
 
-- **Not seen in the game yet.** To check: a car crosses at speed with no jolt, the AI drives through, the rails don't flicker, no grass stands up through the bed, and the signs read from the driver's seat.
+- **In game (25 Dec 2026, CSP 0.2.11, Glenstone Road and Adamstown):** no jolt at 60 and 100 km/h, the AI cars drive through, the signs read right by day and night, and Adamstown ran 1.6% slower than without its lines. The rails broke into dashes from 25 m, and the ballast stopped short of the road in an open end. Both are redrawn since, and not seen in the game again yet.
 - **Which sign** a Tasmanian crossing without signals has isn't in theLIST. GIVE WAY is drawn unless OSM tags a STOP sign, and the attribution file calls it an estimate.
 - **Outside Tasmania and NSW** the control comes from OSM alone, and the level crossings' tags are in the index only from layout 8 as built from this code on. Without them a crossing has its crossbuck and nothing else. Western Australia publishes a list, but its page gives two different licences, so it isn't used.
 - **Trams need that index too.** Their overhead wires, stops and platforms aren't drawn; nor are a railway's.
