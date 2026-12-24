@@ -7,14 +7,14 @@ What a purpose-built circuit has that a public road doesn't. The first section c
 - **Which routes are one.** A route with at least half its length on `highway=raceway` in OpenStreetMap. No job field says so: put a circuit's points on the raceway and it's built as a race track. A route may use a raceway whatever its `access` says (a circuit is private ground by nature), but not one for horses, dogs, bicycles or models (`sport`). A pit lane, known by its name, its tags or the venue's facts, costs more to drive than the circuit, so a lap doesn't cut through it.
 - **What's known of the place** is written to `01_route/venue.json`:
   - OpenStreetMap's raceways and service roads within 300 m, each with a role: `circuit`, `pit_lane`, `link` (meets the circuit at both ends), `service` or `raceway`.
-  - Its barriers, sand and gravel, and buildings within 300 m, and the footbridges over the route.
+  - Its barriers, sand and gravel, and buildings within 300 m, the footpaths near the route and the footbridges over it.
   - The venue's own facts, `providers/venues/w<way id>.py`: things OpenStreetMap doesn't hold, each with its source and licence, and whether it's an estimate.
 - **Start line.** The real one where a fact gives it (Baskerville's is measured from theLIST's AerialPhoto2024, CC BY 3.0 AU). The gate stands on it in both directions, even near a bridge or a pit lane. Otherwise the plainest straight near the first point, as on any circuit. Symmons Plains' current line isn't in any source we may use, so its place is a guess for now.
 - **Grid.** Two abreast, from the venue's `car_grid`, pole on the side it says. The default is Baskerville's, as painted: 13 rows 15.93 m apart, columns 5.1 m apart, pole on the right. The game takes no more cars than there are pit boxes, so with fewer boxes than spots the grid is cut to match.
 - **Width.** OpenStreetMap's `width`, else the venue's, else 10 m (an estimate, between Baskerville's measured 10 m and the 12 m the FIA asks of a new circuit); 8 m for a kart track.
 - **Paint.** A white line 0.15 m wide along each edge and none down the middle. It stops where the venue's `edge_gaps` say, for the pit lane's joins, and where another layout's road opens off it, and ends square there.
 - **Left out:** kerbs and footpaths, speed signs, guide posts, guard rails found from the ground's slope, street lights, side roads' mouths and their closures, driveways and paddock fences.
-- **Surfaces:** `KERB`, `SAND`, `RUNOFF` and `PITLANE` (`docs/ac-format.md`), each only where the track has some.
+- **Surfaces:** `KERB`, `SAND`, `RUNOFF`, `PITLANE`, `PADDOCK` and `ACCESS` (`docs/ac-format.md`), each only where the track has some.
 
 Checked so far: Baskerville Raceway (1,979 m) and Symmons Plains Raceway (2,383 m) build from real data and pass validation. In game (CSP 0.2.11, 23 Dec 2026), 8 AI cars raced 4 laps of each: every lap was counted, none got stuck, and there's no jolt where the lap joins. 26 cars have raced at Symmons Plains. Baskerville's reverse layout has been raced; Symmons Plains' two haven't.
 
@@ -214,6 +214,38 @@ The seal turns up 0.18 m over 0.4 m beside the road's edge. The grass behind it 
 
   The slowing grows with speed, where real gravel's hardly does, so no one value gives 0.5 g at every speed. **0.15 is used:** right from high speed, and 0.10 was weak from lower ones. Full throttle in first gear still drives out (29 km/h after 10 s). At both tracks no grass shows through, and wheels look neither on top of the gravel nor sunk in it.
 - **The hairpin's run-off** was driven on 24 Dec 2026. At about 50 km/h cars stay on the ground all the way through. At 84 to 89 km/h they lift briefly: 6 cm at the gravel's edge, and 27 cm at the crest before the rail. The tyres and the rail held at every speed tried. **Not yet tried in game:** what AI cars do after going into a trap.
+
+## Paddock and access roads (`core/race/paddock.py`)
+
+- **Where.** OpenStreetMap's service roads and paved areas within 300 m, and what the venue's facts add. A track with none mapped gets none.
+- **The facts:** `paved_areas`, each an `outline` and a `surface`, for ground OpenStreetMap has only a line through. `access_roads`, each either a `way` (an OpenStreetMap road whose `width_m` or `surface` it puts right) or a `line` of its own.
+- **Width and surface** are OpenStreetMap's. With no width, a road is 3 m a lane, or 4.5 m. With no surface, it takes that of a mapped road or yard it touches, else gravel. Both are estimates, and its record says so. Grass isn't built.
+- **Height.** The ground's own, averaged over about 4 m each way, as a made surface has no sharp dips: one 0.25 m deep in the elevation data beside Symmons Plains gave 2.5 g at 43 km/h in game. It comes to the pit lane's or another layout's road over 6 m. Those keep their own shapes, because their patches are cut later.
+- **Surfaces:** `PADDOCK` (sealed) has the road's grip, and `ACCESS` (loose) has gravel's. Neither is valid track.
+- **Baskerville:** the yard, the workshop's yard, the concrete pad, the gravel by the sheds and the dirt track along the bank are traced from theLIST's AerialPhoto2024 (CC BY 3.0 AU). **Symmons Plains** has OpenStreetMap's only.
+
+## Grandstands and the crowd (`core/race/stands.py`, `core/race/crowd.py`)
+
+**Grandstands** are built only where OpenStreetMap has one (`building=grandstand`, within 120 m of the track), in place of its ordinary building. The rows (0.8 m deep, 0.4 m high, as many as its footprint holds) and the roof's height are estimates. A roof is built where OpenStreetMap says it's covered. Neither Tasmanian track has one. The six mapped beside Mount Panorama have been built from their footprints and looked at in drawings, not in game: 13 to 19 rows, all facing the road. Sandown's is mapped as an ordinary building named Grandstand, so it stays one.
+
+**The crowd** is there only where the job asks for spectators (`"spectators": true`, the build page's tick box, off by default). The figures are the rally spectators' (`docs/ac-format.md`). Where people may stand follows from what's mapped:
+
+- in a grandstand, on the venue's `viewing_areas` (each an `outline`), or within 40 m of a public footpath with no barrier or building between. That's how a spectator bank shows on the map. **A track with none of these gets no crowd;**
+- and, but in a stand, behind a barrier as built, 10 m or more from any tarmac, no more than 0.5 m below the road, on a slope under 35%, off the yards and access roads, and clear of trees, bushes and everything built.
+
+Of those places, the ones that see most of the road near them over the ground, barriers and trees are taken first, and more so near the front, by a corner or in a viewing area. Knots of 3 to 9 people stand 9 m or more apart, 240 people at most, and a stand is 30% full, 160 people at most. How many there are and how they gather are our choices, and `ATTRIBUTION.txt` says the crowd is made up. The same crowd is in every layout. Cars pass through it, but it's always behind a barrier.
+
+Baskerville's viewing area is the levelled strip along the bank by the start straight, traced from the 2024 photo. The Hobart Sporting Car Club's history of the track tells of wooden viewing platforms from Longford there. The photo doesn't show any, so none are built.
+
+## The rubbered line (`core/race/rubber.py`)
+
+A dark band 3.6 m wide along each layout's AI line, 10 mm over the road and under the paint. It's darkest where the line's speeds ask most of the tyres (braking, cornering and driving out) and faint on the straights. It's drawn only: the grip is the road's, and the game's own `data/groove.ini` adds a session's rubber. The line is worked out from the road and the darkness is our choice, so it's an estimate everywhere.
+
+## Corner names (`core/race/corner_names.py`)
+
+Each layout gets `data/sections.ini`, which gives the corners' names, only where the venue's `corner_names` facts have some: a `name` and a point (`at`) each. A name covers the corner within 60 m of its point, else 40 m each way from it. Baskerville has two (Skyline and Calvins), placed by the flag points a club manual names them at. Symmons Plains has its turn numbers and The Hairpin.
+
+The format is as in the game's own tracks: `[SECTION_0]` and on, each with `IN` and `OUT` (fractions of the lap) and `TEXT`. Not yet seen working in game.
 
 ## Barriers (`core/race/barriers.py`)
 

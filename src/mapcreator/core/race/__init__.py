@@ -35,8 +35,9 @@ from mapcreator.core.scene import Dummy, LocalFrame, Material, Mesh
 FORMAT_VERSION = 1
 
 # Every item, in the order it's planned and built. A name with no module yet is passed over.
-ORDER = ("run_off", "pit_lane", "layouts", "ripple_strips", "lips", "markings", "barriers", "pit_buildings",
-         "footbridges", "marshal_posts", "start_lights", "cameras", "extras")
+ORDER = ("paddock", "run_off", "pit_lane", "layouts", "ripple_strips", "lips", "markings", "barriers", "pit_buildings",
+         "stands", "footbridges", "marshal_posts", "start_lights", "cameras", "crowd",
+         "rubber", "corner_names", "extras")
 
 # A corner: the road turns this much one way, at least this tightly somewhere.
 CORNER_MIN_DEG = 25.0
@@ -52,6 +53,7 @@ class Venue:
     `ways`, `barriers`, `areas` (sand and gravel) and `buildings` (with any `building:part`s) are OSM's:
     {"id", "tags", "xy"}, a way with its `role` ("circuit", "pit_lane", "link", "raceway" or "service"; a paved area
     mapped as one has `area=yes`) and `meets`, [{"node", "at_m"}], where it shares a node with the route.
+    `paths` are the footpaths near the route ({"id", "tags", "xy"}).
     `facts` are the venue's own (`providers.venues`), by name; each is a dict (or a list of them) with its `source`,
     `licence` and `estimated`, and its lon/lat turned into metres (`xy`). Among them the
     route stage puts `paths_over`, the paths over the route as `core.rail_and_paths` finds them: the footbridges."""
@@ -63,12 +65,14 @@ class Venue:
     areas: list[dict] = field(default_factory=list)
     buildings: list[dict] = field(default_factory=list)
     facts: dict = field(default_factory=dict)
+    paths: list[dict] = field(default_factory=list)
 
     @classmethod
     def from_json(cls, doc: dict) -> Venue:
         return cls(raceway=doc["raceway"], name=doc.get("name"), ways=doc.get("ways", []),
                    barriers=doc.get("barriers", []), areas=doc.get("areas", []),
-                   buildings=doc.get("buildings", []), facts=doc.get("facts", {}))
+                   buildings=doc.get("buildings", []), facts=doc.get("facts", {}),
+                   paths=doc.get("paths", []))
 
     def role(self, role: str) -> list[dict]:
         return [w for w in self.ways if w["role"] == role]

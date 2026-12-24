@@ -259,13 +259,13 @@ def job(**kw):
     return Job(track_id="t", waypoints=[{"lon": 147.0, "lat": -42.0}, {"lon": 147.01, "lat": -42.0}], **kw)
 
 
-def test_they_are_off_unless_asked_for_and_never_on_a_circuit():
+def test_they_are_off_unless_asked_for_and_a_circuit_may_ask():
     assert job().spectators is False and "spectators" not in db.job_dict(job())  # earlier jobs keep their hashes
     assert db.route_hash(job(spectators=True)) != db.route_hash(job())
     loop = [{"lon": 147.0, "lat": -42.0}, {"lon": 147.01, "lat": -42.0}, {"lon": 147.01, "lat": -42.01},
             {"lon": 147.0, "lat": -42.0}]
-    with pytest.raises(ValueError, match="circuit can't have spectators"):
-        Job(track_id="t", waypoints=loop, circuit=True, spectators=True)
+    # For a race track's crowd (`core.race.crowd`). Any other circuit gets none (`track_stage._spectators`).
+    assert Job(track_id="t", waypoints=loop, circuit=True, spectators=True).spectators
 
 
 def test_the_page_offers_them_once_a_worker_that_builds_them_asks_for_work(tmp_path):

@@ -170,7 +170,9 @@ A stage is signed as a real one is (the forestry tracks research's phase 3, "sta
 
 ## Spectators beside a stage (`core/spectators.py`)
 
-Small groups of made-up people beside a point-to-point track, only where the job asks for them (`"spectators": true`, a tick box on the build page, off by default) and never on a circuit or a race track. They stand where rally safety guidance would let them. No data says where anyone stands, so ATTRIBUTION.txt says they're made up. A job without them builds as before.
+A race track's crowd uses these figures with rules of its own (`docs/race-tracks.md`, "Grandstands and the crowd"). A circuit on public roads has none.
+
+Small groups of made-up people beside a point-to-point track, only where the job asks for them (`"spectators": true`, a tick box on the build page, off by default). They stand where rally safety guidance would let them. No data says where anyone stands, so ATTRIBUTION.txt says they're made up. A job without them builds as before.
 
 | Rule | Value | From |
 | --- | --- | --- |
@@ -192,7 +194,7 @@ Small groups of made-up people beside a point-to-point track, only where the job
 
 ## Surfaces (`data/surfaces.ini`)
 
-A race track (`docs/race-tracks.md`) adds, after all of the below and only those it has: `KERB` (ripple strips: friction 0.92, `kerb.wav`, `FF_EFFECT=1`, vibration, valid track), `SAND` (gravel traps: friction 0.70, `DAMPING=0.15`, not valid track), `RUNOFF` (sealed run-off: ROAD's values, not valid track) `PITLANE` (ROAD's values, `IS_PITLANE=1`), and `LINK` and `BYPASS` (the road only some layouts drive, and the piece of loop those leave out: ROAD's values, valid track only in the layouts that drive them). All are starting values. **To tune in game.**
+A race track (`docs/race-tracks.md`) adds, after all of the below and only those it has: `KERB` (ripple strips: friction 0.92, `kerb.wav`, `FF_EFFECT=1`, vibration, valid track), `SAND` (gravel traps: friction 0.70, `DAMPING=0.15`, not valid track), `RUNOFF` (sealed run-off: ROAD's values, not valid track) `PITLANE` (ROAD's values, `IS_PITLANE=1`), `PADDOCK` (sealed yards and service roads: ROAD's values, not valid track), `ACCESS` (loose ones: GRAVEL's values, not valid track), and `LINK` and `BYPASS` (the road only some layouts drive, and the piece of loop those leave out: ROAD's values, valid track only in the layouts that drive them). All are starting values. **To tune in game.**
 
 `ROAD` (friction 0.98) and `GRASS` (0.75, `grass.wav`, dirt 1, not a valid track, `_EXT_SURFACE_TYPE=GRASS`) on every track, `GRAVEL` as `[SURFACE_2]` only on a track with gravel road, `FOOTWAY` after them only on a track with kerbed town roads' footpaths, and `DIRT` last, only on a track with dirt road (so a track without it is written as before): ROAD's values but `IS_VALID_TRACK=0`, so running on a footpath counts as off the track, as grass does (the kerbs research's Q4). Not `KERB`, a race track's ripple strip with its sound and vibration. GRAVEL's:
 
