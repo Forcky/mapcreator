@@ -53,6 +53,7 @@ STREET_LIGHTS = "street_lights.json"  # the street lights as placed (`core.stree
 OVER_THE_ROAD = (*validate.OVERHEAD_DECKS, crossing_roads.DECK_MESH)
 START_LINE_PNG = "start_line.png"  # a circuit's painted line (`core.start_line`), read back the same way
 SPECTATORS = "spectators.json"  # the made-up spectators beside the stage (`core.spectators`): where each group stands
+START_GATE_WIDER_M = 30.0  # a race track's start/finish gate reaches this much further out for the pit lane, at most
 STAGE_BOARDS_PNG = "stage_boards.png"  # their atlas, read back into the KN5s' textures
 # Material values for the base surfaces follow a generator whose tracks pass an in-game load test.
 MATERIAL_PROPS = {
@@ -330,11 +331,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         layouts = [lay for lay, *_ in drives]
         multi = True
         for lay, road, _ in drives:
-            def clear(d: float, road=road) -> bool:
-                (_, left), (_, right) = gate_ends(road, scene.frame, d, [])
+            wider = wide_start_gate(road, scene.frame, built_road, [])
+
+            def clear(d: float, road=road, wider=wider) -> bool:
+                (_, left), (_, right) = gate_ends(road, scene.frame, d, wider)
                 return not validate.gate_problems(built_road, left, right)
 
-            logic.append((lay, road, [], [], [], gate_distances(road, [], clear)))
+            logic.append((lay, road, [], wider, [], gate_distances(road, [], clear)))
     for lay in layouts if drives is None else []:
         road = RoadModel.from_arrays(c["s"], c["xy"], c["z"], c["heading"], c["curvature"], c["grade"],
                                      sec["half_left"], sec["half_right"], sec["slope_left"], sec["slope_right"],
@@ -356,6 +359,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if kerbs is not None:  # a gate on a kerbed town stretch stands GATE_BEHIND_M behind its kerb face
             wider += [(a, b, kerbs_core.CHANNEL_M + kerbs_core.GATE_BEHIND_M - GATE_OUTSIDE_EDGE_M)
                       for a, b in kerbs.intervals(c["s"], lay.reverse)]
+        if place is not None and job.circuit:
+            wider += wide_start_gate(road, scene.frame, built_road, wider)
         board_avoid = (stage_boards.padded(junctions.layout_intervals(mouths, c["s"], lay.reverse), "side_road")
                        + stage_boards.padded(junctions.layout_intervals(drive, c["s"], lay.reverse), "driveway")
                        + stage_boards.padded(rb_core.layout_intervals(rings, c["s"], lay.reverse) if rings else [],
@@ -698,6 +703,20 @@ def _match_far_ground(scenes: list[Scene]) -> None:
     if mat.texture in own.textures:
         far.textures[mat.texture] = own.textures[mat.texture]
     far.materials[far_ground.OPEN] = dataclasses.replace(far.materials[far_ground.OPEN], texture=mat.texture)
+
+
+def wide_start_gate(road: RoadModel, frame, built_road: validate.RoadSurface, wider: list) -> list:
+    """`layout.gate_ends`' `wider` for a race track whose start/finish gate would end on the pit lane's way out (Phillip
+    Island): what more both ends need, so the gate stands at the painted line and times a car leaving the pits too.
+    Nothing where it stands clear as it is, or no gate up to START_GATE_WIDER_M wider does."""
+    at = road.start_m
+    here = max([m for a, b, m in wider if a <= at <= b], default=0.0)
+    for more in np.arange(0.0, START_GATE_WIDER_M + 0.1, 0.5):
+        stretch = [(at - 0.5, at + 0.5, float(here + more))]
+        (_, left), (_, right) = gate_ends(road, frame, at, stretch)
+        if not validate.gate_problems(built_road, left, right):
+            return stretch if more else []
+    return []
 
 
 def _stage_boards(logic: list, scene: Scene, work: WorkDir) -> dict[str, stage_boards.Built]:
