@@ -807,7 +807,7 @@ def test_a_tree_or_post_collider_on_the_road_is_dropped_and_the_rest_kept(tmp_pa
     box = Mesh("1WALL_SIGNAL_0", "x", trunks.positions[:16], trunks.normals[:16], trunks.uvs[:16],
                trunks.triangles[np.all(trunks.triangles < 16, axis=1)])
     kept, dropped = validate.drop_colliders_on_road([road, box], [road])
-    assert [d["what"] for d in dropped] == ["signal and blade post"] and [m.name for m in kept] == ["1ROAD_000"]
+    assert [d["what"] for d in dropped] == ["signal post"] and [m.name for m in kept] == ["1ROAD_000"]
     # The track stage logs each, and its tree leaves the Tree FX list.
     scene = Scene(frame=frame, meshes=[road, trunks])
     with caplog.at_level("INFO"):

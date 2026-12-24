@@ -277,8 +277,11 @@ def test_blades_are_built_lettered_on_both_faces_and_on_signal_posts_where_there
     alone = signals.build([], [blade], road, frame, mouths=[_mouth("L", 200, 190, 212)])
     assert (alone.stats["blade_posts"], alone.stats["blades"], alone.stats["blades_on_signal_posts"]) == (2, 4, 0)
     assert set(alone.atlas.blade_m) == {"Main Rd", "North St"}
+    # A blade's own post is a thin tube: drawn, and a sign can go on it, but a car isn't stopped by it.
+    assert not [m for m in alone.meshes if m.name.startswith("1WALL_")] and len(alone.posts) == 2
     assert signals.BLADE_MIN_M <= min(alone.atlas.blade_m.values()) <= max(alone.atlas.blade_m.values()) <= 1.2
     with_signals = signals.build([_site()], [blade], road, frame, mouths=[_mouth("L", 200, 190, 212)])
+    assert [m for m in with_signals.meshes if m.name.startswith("1WALL_SIGNAL_")]
     assert with_signals.stats["blade_posts"] == 0 and with_signals.stats["blades_on_signal_posts"] == 2
     # Lettered faces have no specular (the night washout lesson) and the blades are retroreflective.
     assert all(p["ksSpecular"] == 0.0 for p in signals.KN5_PROPERTIES.values())
