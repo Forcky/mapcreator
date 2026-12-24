@@ -478,13 +478,13 @@ def test_route_stage_asks_overpass_without_an_index(osm_index, tmp_path, monkeyp
     job = Job(track_id="overpass_road", waypoints=WESTBOUND)
     result = route_stage.run(job, _settings(tmp_path), WorkDir(tmp_path / "work"))
     assert result["ways"] == 1
-    # Overpass takes south, west, north, east. Then the tracks in the same box (routed on), the tracks' query again for
-    # their gates and fords (the cache answers it in a real build), the railways and paths round the route (stage 2c),
+    # Overpass takes south, west, north, east. Then the tracks in the same box (routed on), the railways and paths round
+    # the route (stage 2c), the tracks' query again for their gates and fords (the cache answers it in a real build),
     # and the service roads and tracks (driveways' mouths); last, the bus stops and turn bans.
     assert len(queries) == 6 and "(-42.820000,147.280500,-42.780000,147.329500)" in queries[0]
     assert overpass.SERVICE_FILTER in queries[1] and "(-42.820000,147.280500,-42.780000,147.329500)" in queries[1]
-    assert queries[2] == queries[1]
-    assert overpass.RAILWAYS_FILTER in queries[3] and overpass.PATHS_FILTER in queries[3]
+    assert overpass.RAILWAYS_FILTER in queries[2] and overpass.PATHS_FILTER in queries[2]
+    assert queries[3] == queries[1]
     assert overpass.SERVICE_FILTER in queries[4]
     assert overpass.BUS_STOPS_FILTER in queries[5] and "(-42.820000,147.280500,-42.780000,147.329500)" in queries[5]
     work = WorkDir(tmp_path / "work")
@@ -854,3 +854,14 @@ def test_a_route_stage_on_an_index_without_road_nodes_builds_without_signals_and
     assert result["driveways"] != {"unavailable": result["signals"]["unavailable"]}  # the service ways are there
     notes = validate_stage.signal_notes(work)
     assert len(notes) == 1 and notes[0].startswith("Traffic signals weren't looked for, so none are drawn")
+
+
+def test_level_crossings_are_kept_but_say_nothing_of_signals_or_signs():
+    level = {"railway": "level_crossing", "crossing:barrier": "full", "supervised": "no", "operator": "x"}
+    assert index.is_road_node(level) and index.is_level_crossing_only(level)
+    assert index.road_node_tags(level) == {k: v for k, v in level.items() if k != "operator"}
+    assert index.is_road_node({"railway": "tram_level_crossing"})
+    assert not index.is_road_node({"railway": "crossing"})  # a path's
+    # One the index already kept, for another tag, is still served for it.
+    assert not index.is_level_crossing_only(level | {"crossing": "traffic_signals"})
+    assert not index.is_level_crossing_only({"highway": "stop"})

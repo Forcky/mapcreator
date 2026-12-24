@@ -27,7 +27,7 @@ from mapcreator.core import gates as gates_core
 from mapcreator.core import ferns, marshal_flags, race, tunnels
 from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5,
-                             lane_marks, package, pit_boxes, railways, shrubs, signals, spectators, stage_boards, start_line,
+                             lane_marks, package, pit_boxes, shrubs, signals, spectators, stage_boards, start_line,
                              street_lights, street_trees, stub_closures, stubs, textures, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
                                     RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
@@ -170,15 +170,6 @@ def retro_materials(scenes: list[Scene], mats: list[kn5.Kn5Material]) -> dict[st
     for scene in scenes:
         night |= {name: m.night_diffuse for name, m in scene.materials.items() if m.night_diffuse is not None}
     return {m.name: (night[m.name], m.properties["ksDiffuse"]) for m in mats if m.name in night}
-
-
-def _railway_notes(work: WorkDir) -> list[str]:
-    """What's estimated of the railways and level crossings drawn (`core.railways`)."""
-    path = work.root / mesh_stage.STAGE / mesh_stage.RAILWAYS
-    if not path.exists():
-        return []
-    guessed = work.read_json(mesh_stage.STAGE, mesh_stage.RAILWAYS).get("estimated")
-    return [railways.ATTRIBUTION_NOTE] + [railways.ESTIMATED_NOTE] * bool(guessed)
 
 
 def _attributions(region, work: WorkDir):
@@ -536,7 +527,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        notes=[m.ATTRIBUTION_NOTE for m in (lane_marks, bus_stops) if m.MATERIAL in mat_index]
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
-                       + [SPECTATORS_LINE] * (crowd_scene is not None) + _railway_notes(work),
+                       + [SPECTATORS_LINE] * (crowd_scene is not None),
                        fences=_fenced(work), street_lights=lamp_scene is not None,
                        race_estimates=any(r.get("estimated") for r in race_track.records(work, mesh_stage.STAGE)),
                        fern_note=_fern_note(work),
@@ -577,8 +568,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # No grass through water: near its banks a river's bed is shallower than the grass is tall. Nor through a
         # crossing road's fading end, which lies on the terrain, nor through a race track's ripple strips, which lie on
         # the verge, and its own tarmac and traps.
-        grass_free=[n for n in mat_index if n in ("water", gates_core.WATER_MATERIAL, bus_stops.MATERIAL,
-                                                         *railways.GRASS_FREE)
+        grass_free=[n for n in mat_index if n in ("water", gates_core.WATER_MATERIAL, bus_stops.MATERIAL)
                     or n.endswith(crossing_roads.FADE_SUFFIX) or n in race_track.ground_materials(scene.meshes)],
         tree_list=tree_list[0] if tree_list else None,
         tree_seasons=treefx.seasons(tree_list[2]) if tree_list else ((), {}),

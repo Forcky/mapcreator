@@ -330,7 +330,6 @@ class Built:
     meshes: list[Mesh] = field(default_factory=list)
     records: list[dict] = field(default_factory=list)
     materials: set[str] = field(default_factory=set)
-    banks: list = field(default_factory=list)  # railways' approaches drawn here though `lines` leaves the rest out
 
     @property
     def stats(self) -> dict:
@@ -483,15 +482,14 @@ def _base(c: dict, structure: str) -> dict:
             "name": c.get("name"), "at_m": c["at_m"]}
 
 
-def build(crossings: list[dict], c, sec, frame, dem_sample, ground, road, footprint: shapely.Geometry | None,
-          *, lines: bool = True) -> Built:
+def build(crossings: list[dict], c, sec, frame, dem_sample, ground, road, footprint: shapely.Geometry | None
+          ) -> Built:
     """The structures for the railways and paths crossing the route (`crossing_lines.json`'s `crossings`).
 
     `c` and `sec` are the centreline and section arrays; `dem_sample(e, n)` the DEM; `ground(e, n)` the built
     ground's height (verge, skirt and terrain: `stub_closures.TopSurface`), and `road(e, n)` the built road's (the
     route's and its stubs'), NaN where there's none; `footprint` the route's ribbon in plan (its road, verge and skirt,
-    and its stubs'), which ground strips stay out of. Without `lines`, a railway on the ground (its approaches, and what's
-    under the route's bridge) is left to `core.railways`, but for the bank that carries a raised deck's end down."""
+    and its stubs'), which ground strips stay out of."""
     route = _Route(c, sec)
     out = Built()
     done: set = set()
@@ -503,15 +501,14 @@ def build(crossings: list[dict], c, sec, frame, dem_sample, ground, road, footpr
             continue
         done.add(key)
         if cr["relation"] == "over":
-            rec = _over(cr, route, frame, dem_sample, ground, road, footprint, out, lines)
+            rec = _over(cr, route, frame, dem_sample, ground, road, footprint, out)
         else:
-            rec = _under(cr, route, frame, dem_sample, ground, footprint, out, lines)
+            rec = _under(cr, route, frame, dem_sample, ground, footprint, out)
         out.records.append(rec)
     return out
 
 
-def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, out: Built,
-          lines: bool = True) -> dict:
+def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, out: Built) -> dict:
     tags = cr.get("tags") or {}
     kind = cr.get("kind", kind_of(tags))
     spec = RAILBRIDGE if kind == "railway" else FOOTBRIDGE
@@ -720,10 +717,6 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
         if len(line_xy) >= 2:
             # A raised rail deck ending above the DEM's line carries the rest of its rise onto its approach.
             carry = float(top(end)) if kind == "railway" and level and top(end) > straight(end) + 0.05 else None
-            if kind == "railway" and not lines:
-                if carry is None:
-                    continue
-                out.banks.append(shapely.LineString(line_xy).buffer(1.5, cap_style="flat"))
             approach_m += _strip(kind, tags, np.asarray(line_xy, float), ground, footprint, strips,
                                  from_top=carry, grade=spec.ramp_grade)
 
@@ -854,7 +847,7 @@ def _true_runs(mask: np.ndarray) -> list[tuple[int, int]]:
     return list(zip(np.flatnonzero(d == 1).tolist(), np.flatnonzero(d == -1).tolist()))
 
 
-def _under(cr: dict, route: _Route, frame, dem_sample, ground, footprint, out: Built, lines: bool = True) -> dict:
+def _under(cr: dict, route: _Route, frame, dem_sample, ground, footprint, out: Built) -> dict:
     tags = cr.get("tags") or {}
     kind = cr.get("kind", kind_of(tags))
     rec = _base(cr, "railway_under" if kind == "railway" else "path_under")
@@ -877,8 +870,6 @@ def _under(cr: dict, route: _Route, frame, dem_sample, ground, footprint, out: B
     rec["gap_m"] = gap
     if gap is not None and gap < UNDER_GAP_M[kind]:
         return _left_out(rec, f"the route's bridge stands only {gap:.1f} m above the ground beside it")
-    if kind == "railway" and not lines:
-        return {**rec, "drawn": True, "reason": None, "drawn_by": "railways"}
     reach = (float(route.half[k]) + VERGE_M) / sin + UNDER_REACH_M
     part = _cut(line, cr["line_at_m"] - reach, cr["line_at_m"] + reach)
     strips: dict[str, list[decks.Piece]] = {}
