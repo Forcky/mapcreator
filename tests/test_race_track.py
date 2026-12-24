@@ -74,9 +74,9 @@ def raceway_index(tmp_path_factory):
     text += way_xml(10, [1, 2, 3, 1], RACEWAY) + way_xml(11, [4, 5], {"barrier": "tyres", "operator": "x"})
     text += way_xml(12, [4, 5, 6, 4], {"natural": "sand"})
     text += way_xml(13, [4, 5, 6, 4], {"building": "shed", "name": "Flag Point 3", "addr:street": "x"})
+    text += way_xml(14, [7, 8], {"barrier": "tyres"}) + way_xml(15, [4, 5], {"natural": "tree_row"})
     text += way_xml(16, [4, 5, 6, 4], {"building:part": "yes", "building:levels": "2"})
-    text += way_xml(17, [7, 8, 9, 7], {"building": "yes", "name": "Far Away"})
-    text += way_xml(14, [7, 8], {"barrier": "tyres"}) + way_xml(15, [4, 5], {"natural": "tree_row"}) + "</osm>"
+    text += way_xml(17, [7, 8, 9, 7], {"building": "yes", "name": "Far Away"}) + "</osm>"
     src = tmp_path_factory.mktemp("raceway") / "x.osm"
     src.write_text(text, encoding="utf-8")
     counts = index.build_index(src, src.with_suffix(".sqlite"), reader="xml")
@@ -106,6 +106,16 @@ def test_the_index_read_with_osmium_is_the_same(raceway_index):
             return con.execute("SELECT id, kind, tags_json, coords, node_ids FROM ways ORDER BY id").fetchall()
 
     assert rows(out) == rows(raceway_index.with_suffix(".sqlite"))
+
+
+def test_the_index_keeps_what_stands_beside_a_circuit_on_public_roads(raceway_index, tmp_path, monkeypatch):
+    src = tmp_path / "road.osm"
+    src.write_text(raceway_index.read_text(encoding="utf-8").replace('v="raceway"', 'v="tertiary"'), encoding="utf-8")
+    index.build_index(src, tmp_path / "off.sqlite", reader="xml")
+    assert [r["id"] for r in index.venue(tmp_path / "off.sqlite", BOX)] == [13]  # any building is kept
+    monkeypatch.setattr(index, "ROAD_CIRCUITS", {10: frozenset({10})})
+    index.build_index(src, tmp_path / "on.sqlite", reader="xml")
+    assert [r["id"] for r in index.venue(tmp_path / "on.sqlite", BOX)] == [11, 12, 13, 16]
 
 
 def test_an_index_from_before_raceways_still_serves_its_tracks(raceway_index, tmp_path):

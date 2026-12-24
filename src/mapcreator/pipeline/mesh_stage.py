@@ -110,20 +110,28 @@ STATE_ROAD_CLASSES = ("motorway", "trunk", "primary", "secondary", "motorway_lin
 log = logging.getLogger(__name__)
 
 
-def _water(c, rb, dem, settings: Settings, region, extra=None) -> list[water_core.WaterBody]:
-    """Lakes, rivers and sea in the terrain corridor, from ESA WorldCover's permanent water class. Water is
-    scenery: if WorldCover can't be read, the track is built without it. `extra`: the stubs' ground."""
+def _water(c, rb, dem, settings: Settings, region, extra=None) -> tuple[list[water_core.WaterBody], np.ndarray]:
+    """Lakes, rivers and sea in the terrain corridor, and the terrain's points along their banks: the region's mapped
+    water (`Region.waterways`) where it has some, and ESA WorldCover's permanent water class. Water is scenery: a source
+    that can't be read is left out. `extra`: the stubs' ground."""
+    corridor, footprint = mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra)
+    water: list[water_core.WaterBody] = []
+    if getattr(region, "waterways", None) is not None:
+        try:
+            shapes = region.waterways(c["xy"], TERRAIN_CORRIDOR_M, settings)
+            water = water_core.mapped(shapes, corridor, footprint, dem.sample, coarse=not cut_batters(dem))
+        except Exception as e:  # noqa: BLE001 - scenery, not the road
+            log.warning("no mapped rivers: %s: %s", type(e).__name__, e)
     try:
         from mapcreator.providers.esa.worldcover import WATER, WorldCover
 
         cover = WorldCover(settings.cache_dir, region.epsg)
         cover.load_corridor(c["xy"], TERRAIN_CORRIDOR_M)
-        corridor, footprint = mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra)
         area = corridor.difference(footprint.buffer(0.5))
-        return water_core.bodies(lambda x, y: cover.classes(x, y) == WATER, area, dem.sample)
+        water = water + water_core.bodies(lambda x, y: cover.classes(x, y) == WATER, area, dem.sample, known=water)
     except Exception as e:  # noqa: BLE001 - scenery, not the road
-        log.warning("no water: WorldCover unavailable (%s: %s)", type(e).__name__, e)
-        return []
+        log.warning("no water from WorldCover: unavailable (%s: %s)", type(e).__name__, e)
+    return water, water_core.banks(water, corridor, footprint)
 
 
 def _ground(region, c, settings: Settings, dem=None):
@@ -405,7 +413,10 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         extra = crossing_roads.footprint(extra, cross_built, len(c["s"]))
         if crossed is not None:
             crossed["built"] = cross_built
-    water = _water(c, rb, dem, settings, region, extra)
+    water, bank_points = _water(c, rb, dem, settings, region, extra)
+    water_clear = mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra)[1] if water else None  # the roads' own ground
+    if gmap is not None and any(w.mapped for w in water):
+        gmap.water = shapely.union_all([w.polygon for w in water])
     # Inside water the terrain sits just under the surface, so the land never shows through it.
     ground = water_core.lowered(dem.sample, water) if water else dem.sample
     if tunnels:  # over a tunnel's box, at least its crest (`core.tunnels`)
@@ -450,13 +461,13 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     meshes += ramp_built.meshes if ramp_built is not None else []
     mesh.share_road_normals(meshes)  # no line of another tone where two road meshes meet
     if gmap is None:
-        meshes += mesh.terrain_meshes(rb, TERRAIN_CORRIDOR_M, ground, frame, extra=extra)
+        meshes += mesh.terrain_meshes(rb, TERRAIN_CORRIDOR_M, ground, frame, extra=extra, points=bank_points)
     else:
         meshes += mesh.terrain_meshes(rb, TERRAIN_CORRIDOR_M, ground, frame, ground=gmap.materials,
-                                      classes=grass.MESHES, fold_skirt=True, extra=extra,
+                                      classes=grass.MESHES, fold_skirt=True, extra=extra, points=bank_points,
                                       cut=grass.CUT_MATERIAL if getattr(gmap, "cuts", True) else None)
     mesh.share_ground_normals(meshes)  # nor where the strip behind a footpath meets a bank
-    meshes += water_core.meshes(water, frame)
+    meshes += water_core.meshes(water, frame, footprint=water_clear)
     if decks:
         deck_meshes, decks.stats = decks.meshes(rb, frame, ground, cut=cut)
         meshes += deck_meshes
@@ -1256,7 +1267,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             **{name: Material(name, texture=mesh.ROAD_TEXTURE[name])
                for name in sorted({m.material for m in meshes if m.material in mesh.ROAD_TEXTURE})},
             **({mesh.RACE_ROAD: Material(mesh.RACE_ROAD, texture=mesh.RACE_ROAD)} if mesh.RACE_ROAD in used else {}),
-            "grass": Material("grass", texture=look.verge),
+            "grass": Material("grass", texture=look.verge if place is None else mesh.race_verge(look.verge)),
             # A roundabout island's kerb (`core.roundabouts`), and a bridge's kerb strip.
             **({rb_core.KERB_MATERIAL: Material(rb_core.KERB_MATERIAL, texture=rb_core.KERB_TEXTURE)}
                if rb_core.KERB_MATERIAL in used else {}),
@@ -1340,6 +1351,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                  if b.get("masonry", {}).get("by") == "published"]
     if published:  # the old bridges' arch spans
         credits.append(masonry_bridges.attribution(published))
+    if any(w.mapped for w in water) and region.waterways_attribution is not None:
+        credits.append(region.waterways_attribution)
     credits += fence_credits
     credits += speed_credits  # the speed zones, where the signs used one
     work.write_json(STAGE, "attributions.json", [asdict(a) for a in credits])
