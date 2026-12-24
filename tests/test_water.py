@@ -184,6 +184,37 @@ def test_a_river_mapped_as_a_line_is_drawn_only_in_a_channel():
     assert water.mapped(shapes, *corridor_and_road(), lambda x, y: np.asarray(y, float) - N0) == []  # a hillside
 
 
+def test_a_line_that_may_lie_off_its_river_is_moved_into_the_channel():
+    middle = shapely.LineString([(E0 - 600, N0 + 60), (E0 - 100, N0 + 40), (E0 + 300, N0 + 90), (E0 + 900, N0 + 60)])
+    beside = shapely.affinity.translate(middle, 0, 12)
+
+    def drawn(off):
+        got = water.mapped([water.Mapped(beside, True, 6.0, off)], *corridor_and_road(), valley)
+        return shapely.union_all([b.polygon for b in got]) if got else shapely.Polygon()
+
+    assert drawn(0.0).area == 0
+    assert drawn(20.0).intersection(RIVER).area > 0.9 * drawn(20.0).area > 0.7 * 6 * 1100
+
+
+def test_a_coarse_dem_shows_no_channel_so_a_line_is_drawn_but_not_down_a_steep_hill():
+    line = shapely.LineString([(E0 - 390, N0 + 60), (E0 + 790, N0 + 60)])
+    mapped = [water.Mapped(line, True, 6.0, 20.0)]
+
+    def drawn(fall):
+        got = water.mapped(mapped, *corridor_and_road(), lambda x, y: 90.0 - fall * (np.asarray(x) - E0), True)
+        assert all(b.estimated for b in got)
+        return sum(b.polygon.area for b in got)
+
+    assert drawn(0.02) == pytest.approx(6 * 1180, rel=0.05) and drawn(0.1) == 0
+
+
+def test_a_line_that_may_lie_off_its_river_keeps_off_the_road():
+    corridor, road = corridor_and_road()
+    line = shapely.LineString([(E0 - 390, N0 + 10), (E0 + 790, N0 + 10)])
+    (b,) = water.mapped([water.Mapped(line, True, 8.0, 20.0)], corridor, road, lambda x, y: 0 * np.asarray(x), True)
+    assert b.polygon.distance(road) == pytest.approx(water.LINE_CLEAR_M, abs=0.05)
+
+
 def test_satellite_water_adds_to_the_map_but_not_strips_beside_it():
     known = water.mapped([water.Mapped(LAKE, flowing=False)], *corridor_and_road(), dem)
     bigger = LAKE.buffer(9)
@@ -193,7 +224,7 @@ def test_satellite_water_adds_to_the_map_but_not_strips_beside_it():
 
 
 def test_trees_stand_on_the_bank_not_in_the_river():
-    out = water.outline([water.Mapped(RIVER, flowing=True), water.Mapped(LAKE, flowing=False)])
+    out = water.outline([water.Mapped(RIVER, flowing=True), water.Mapped(LAKE, flowing=False)], RIVER.buffer(500), valley)
     road = np.column_stack([np.arange(E0 - 400, E0 + 800, 1.0), np.full(1200, N0)])
     xy = np.array([(E0 - 100, N0 + 42.0), (E0 + 200, N0 + 150.0), (E0, N0 + 200.0)])
     at, keep = water.onto_banks(out, xy, road)

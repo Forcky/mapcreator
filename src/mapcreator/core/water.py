@@ -30,6 +30,7 @@ from dataclasses import dataclass
 import numpy as np
 import shapely
 
+from scipy.ndimage import gaussian_filter1d
 from scipy.sparse import coo_matrix, csr_matrix, diags
 from scipy.sparse.csgraph import dijkstra
 from scipy.sparse.linalg import spsolve
@@ -73,6 +74,9 @@ ACROSS_M, ACROSS_SHARE = 15.0, 0.1  # on a coarse DEM: a river's level is the lo
 SATELLITE_CLEAR_M = 12.0  # satellite water beside mapped water counts only where it's over twice this wide
 CHANNEL_M = 8.0  # a river mapped as a line is drawn only where the ground this far to both sides is higher...
 CHANNEL_DEEP_M = 0.3  # ...by this much
+STEEP = 0.05  # on a coarse DEM, which sees no channel, a line is drawn where it falls less than this instead...
+STEEP_OVER_M = 200.0  # ...over this far
+LINE_CLEAR_M = 4.0  # a line that may lie off its river keeps this far from the road, bridges apart
 TREE_BANK_M = 5.0  # how far from the shore a crown over the water may have its trunk
 TREE_BACK_M = 0.7
 TREE_ROAD_M = 25.0
@@ -90,6 +94,8 @@ class Mapped:
     shape: shapely.Geometry
     flowing: bool  # a river or canal, whose surface falls along it; otherwise it lies level
     width_m: float | None = None
+    off_m: float = 0.0  # a line: how far off its river it may lie
+    source: str = ""  # which map it's from, where a region has more than one (`WaterBody.sources`)
 
 
 @dataclass
@@ -99,6 +105,7 @@ class WaterBody:
     surface: np.ndarray | None = None  # a river's (n, 3): easting, northing and level along its banks
     mapped: bool = False  # from `mapped`: its shoreline is in the terrain (`banks`)
     estimated: bool = False  # its width is an estimate
+    sources: frozenset[str] = frozenset()  # the maps it's from (`Mapped.source`), for their credits
 
     def level_at(self, x, y) -> np.ndarray:
         """The water's level at points: a river's between its three nearest bank points."""
@@ -198,9 +205,12 @@ def _polygons(geom) -> list[shapely.Polygon]:
     return [p for p in shapely.get_parts(geom) if p.geom_type == "Polygon" and not p.is_empty]
 
 
-def _channels(line, width: float, dem_sample: Sampler) -> list[shapely.Geometry]:
+def _channels(line, width: float, dem_sample: Sampler, off: float = 0.0, coarse: bool = False) -> list[shapely.Geometry]:
     """The stretches of a river's line that lie in a channel of the DEM, at `width`. A line a few metres off its river
-    would otherwise lay water along the bank."""
+    would otherwise lay water along the bank: with `off`, how far off it may be, it's first moved over to the middle
+    of the lowest ground that near. A `coarse` DEM's 30 m cells don't show a channel at all (none of 21 km of the
+    Kangaroo River), so there the line is taken as it is, less where it falls steeply: a sheet of water down a hillside
+    looks wrong."""
     n = max(int(math.ceil(line.length / STEP_M)), 2)
     p = shapely.get_coordinates(shapely.line_interpolate_point(line, np.linspace(0.0, line.length, n + 1)))
     t = np.gradient(p, axis=0)
@@ -211,19 +221,48 @@ def _channels(line, width: float, dem_sample: Sampler) -> list[shapely.Geometry]
         q = p + across * offset
         return np.asarray(dem_sample(q[:, 0], q[:, 1]), float)
 
+    if coarse:
+        z = gaussian_filter1d(height(0.0), 2.0, mode="nearest")
+        k = max(int(round(STEEP_OVER_M / 2 / (line.length / n))), 1)
+        i = np.arange(len(z))
+        lo, hi = np.maximum(i - k, 0), np.minimum(i + k, len(z) - 1)
+        return _runs(p, np.abs(z[hi] - z[lo]) / ((hi - lo) * line.length / n) < STEEP, width)
+    if off:
+        sides = np.arange(-off, off + 0.1, 2.0)
+        ground = np.nan_to_num(np.array([height(o) for o in sides]), nan=np.inf)
+        low = ground <= ground.min(axis=0) + CHANNEL_DEEP_M  # its middle: on flat ground, where the line is
+        move = (low * sides[:, None]).sum(axis=0) / low.sum(axis=0)
+        p = p + across * gaussian_filter1d(move, 3.0, mode="nearest")[:, None]
     bed = np.min([height(o) for o in (-width / 2, 0.0, width / 2)], axis=0)
     deep = np.minimum(height(-CHANNEL_M), height(CHANNEL_M)) - bed >= CHANNEL_DEEP_M
     # Whole stretches: the majority over about 50 m either way.
     k = np.ones(21)
-    deep = np.convolve(deep, k, "same") / np.convolve(np.ones(len(deep)), k, "same") > 0.5
+    return _runs(p, np.convolve(deep, k, "same") / np.convolve(np.ones(len(deep)), k, "same") > 0.5, width)
+
+
+def _runs(p: np.ndarray, keep: np.ndarray, width: float) -> list[shapely.Geometry]:
+    """The stretches of the line through `p` whose points are in `keep`, at `width`."""
     out, start = [], None
-    for i, d in enumerate([*deep, False]):
+    for i, d in enumerate([*keep, False]):
         if d and start is None:
             start = i
         elif not d and start is not None:
             if i - start > 1:
                 out.append(shapely.LineString(p[start:i]).buffer(width / 2, quad_segs=2))
             start = None
+    return out
+
+
+def _lines(shapes: list[Mapped], corridor, dem_sample: Sampler, coarse: bool) -> list[shapely.Geometry]:
+    """The water of the rivers mapped as lines (`_channels`)."""
+    out, around = [], corridor.buffer(STEEP_OVER_M)
+    lines = [m for m in shapes if m.width_m is not None]
+    for width, off in sorted({(m.width_m, m.off_m) for m in lines}):
+        # A survey cuts a river at every creek that joins it: whole again, it's judged and moved as one.
+        whole = shapely.union_all([m.shape for m in lines if (m.width_m, m.off_m) == (width, off)]).intersection(around)
+        for p in shapely.get_parts(shapely.line_merge(whole)):
+            if p.geom_type == "LineString" and p.length > 0:
+                out += _channels(p, width, dem_sample, off, coarse)
     return out
 
 
@@ -241,20 +280,23 @@ def mapped(shapes: list[Mapped], corridor, footprint, dem_sample: Sampler, coars
     near = [m for m in shapes if m.shape.intersects(corridor)]
     lakes = pieces([m.shape for m in near if not m.flowing and m.width_m is None])
     areas = [m.shape for m in near if m.flowing and m.width_m is None]
-    lines = [g for m in near if m.width_m is not None
-             for g in _channels(m.shape, m.width_m, dem_sample)]
+    lines = _lines(near, corridor, dem_sample, coarse)
+    loose = any(m.off_m for m in near)
     guessed = shapely.union_all(lines) if lines else None
+    from_map = {s: shapely.union_all([m.shape for m in near if m.source == s]) for s in {m.source for m in near}}
     still = shapely.union_all(lakes) if lakes else None
     rivers = pieces([g.difference(still) if still is not None else g for g in areas + lines])
     # A little way in under the road's own banks, which rise from there: a bank's foot can stand just below the water.
     under = footprint.buffer(-BANK_UNDER_M)
+    clear = footprint.buffer(LINE_CLEAR_M) if loose else under
     running = shapely.union_all(rivers) if rivers else None
     out = []
 
     def add(poly, level, surface=None, estimated=False):
-        for p in _polygons(poly.difference(under)):
+        for p in _polygons(poly.difference(clear if estimated else under)):
             if p.area >= MIN_MAPPED_M2 / 4 and not p.buffer(-MIN_WIDTH_M / 2).is_empty:
-                out.append(WaterBody(p, level, surface, mapped=True, estimated=estimated))
+                out.append(WaterBody(p, level, surface, mapped=True, estimated=estimated, sources=frozenset(
+                    s for s, g in from_map.items() if g.intersects(p))))
 
     level_lakes = []
     for poly in lakes:
@@ -279,9 +321,11 @@ def mapped(shapes: list[Mapped], corridor, footprint, dem_sample: Sampler, coars
     return out
 
 
-def outline(shapes: list[Mapped]):
-    """The ground the mapped water covers, for what must stay out of it; None where there is none."""
-    parts = [m.shape if m.width_m is None else m.shape.buffer(m.width_m / 2) for m in shapes]
+def outline(shapes: list[Mapped], corridor, dem_sample: Sampler, coarse: bool = False):
+    """The ground the mapped water covers, for what must stay out of it; None where there is none. The arguments are
+    `mapped`'s, so a river mapped as a line is where that draws it."""
+    near = [m for m in shapes if m.shape.intersects(corridor)]
+    parts = [m.shape for m in near if m.width_m is None] + _lines(near, corridor, dem_sample, coarse)
     return shapely.union_all(parts) if parts else None
 
 

@@ -104,6 +104,7 @@ class Region:
     # in no satellite map. Without them water comes from ESA WorldCover alone.
     waterways: Callable[..., list] | None = None
     waterways_attribution: Attribution | None = None
+    waterways_credits: dict[str, Attribution] = field(default_factory=dict)  # by `Mapped.source`, for other maps' water
     country: str = "Australia"
     state: str = ""
     height_datum: str = "AHD"
@@ -796,16 +797,35 @@ def _osm_power(epsg: int) -> Callable[[tuple, Settings], list]:
 
 def _osm_waterways(epsg: int) -> Callable[..., list]:
     """Rivers, lakes and dams from the local OSM index (`providers.osm.waterways`), less those ESA WorldCover sees as
-    dry; none without an index. Without WorldCover, only those tagged as dry are left out."""
+    dry; none without an index. Without WorldCover, only those tagged as dry are left out. Then the rivers Geoscience
+    Australia's map says run all year (`providers.ga.watercourses`), where OSM has no water area and doesn't say."""
 
     def waterways(centre_xy, reach_m: float, settings: Settings) -> list:
         if not settings.osm_index:
             return []
-        from mapcreator.providers.esa.worldcover import WorldCover
         from mapcreator.providers.osm import waterways as osm_water
 
         near = shapely.LineString(centre_xy).buffer(reach_m)
         found = osm_water.query(settings.osm_index, near.bounds, epsg)
+        drawn = select(found, near, centre_xy, reach_m, settings)
+        return drawn + perennial(found, drawn, near, settings)
+
+    def perennial(found, drawn, near, settings: Settings) -> list:
+        from mapcreator.providers.ga import watercourses as ga
+        from mapcreator.providers.osm import waterways as osm_water
+
+        try:
+            lines = ga.watercourses(near.bounds, epsg, settings)
+        except Exception as e:  # noqa: BLE001 - OSM's water stands without them
+            log.warning("no rivers from the national map: %s: %s", type(e).__name__, e)
+            return []
+        wet = [m.shape for m in drawn if m.width_m is None]
+        return ga.beside(lines, osm_water.told(found), shapely.union_all(wet) if wet else None)
+
+    def select(found, near, centre_xy, reach_m: float, settings: Settings) -> list:
+        from mapcreator.providers.esa.worldcover import WorldCover
+        from mapcreator.providers.osm import waterways as osm_water
+
         if not found:
             return []
         try:
@@ -818,6 +838,12 @@ def _osm_waterways(epsg: int) -> Callable[..., list]:
         return osm_water.select(found, near, classes)
 
     return waterways
+
+
+def _mainland_waterways_credits() -> dict[str, Attribution]:
+    from mapcreator.providers.ga.watercourses import ATTRIBUTION, SOURCE
+
+    return {SOURCE: ATTRIBUTION}
 
 
 def _mainland_cadastres() -> tuple:
@@ -862,6 +888,7 @@ def australia(zone: int) -> Region:
                   building_records=_osm_building_records(epsg),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
+                  waterways_credits=_mainland_waterways_credits(),
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
                   understorey=_vic_understorey(epsg),
                   grass=_mainland_grass(epsg), height_datum="AHD (approximately; SRTM-derived)",

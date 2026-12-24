@@ -9,7 +9,10 @@ import shapely
 from pyproj import Transformer
 
 from mapcreator import config
+from mapcreator.core import water
+from mapcreator.providers import parcels
 from mapcreator.providers.base import LONLAT_CRS
+from mapcreator.providers.ga import watercourses
 from mapcreator.providers.osm import features, index, waterways
 from mapcreator.regions import australia
 
@@ -113,6 +116,7 @@ def test_the_mainland_reads_its_water_from_the_index(tmp_path, monkeypatch):
         raise OSError("offline")
 
     monkeypatch.setattr(worldcover.WorldCover, "load_corridor", offline)
+    monkeypatch.setattr(parcels, "arcgis_features", offline)
     out = tmp_path / "i.sqlite"
     index.build_index(_extract(tmp_path / "x.osm"), out, reader="xml")
     monkeypatch.setenv("MAPCREATOR_OSM_INDEX", str(out))
@@ -120,6 +124,45 @@ def test_the_mainland_reads_its_water_from_the_index(tmp_path, monkeypatch):
     assert len(region.waterways(xy, 250.0, config.load())) == 2
     monkeypatch.setenv("MAPCREATOR_OSM_INDEX", "")
     assert region.waterways(xy, 250.0, config.load()) == []
+
+
+def test_the_national_map_adds_the_rivers_that_run_all_year(tmp_path, monkeypatch):
+    from mapcreator.providers.esa import worldcover
+
+    def record(y, hierarchy="Major", x0=-900, x1=900):
+        return {"attributes": {"FEATURETYPE": "Watercourse", "PERENNIALITY": "Perennial", "HIERARCHY": hierarchy},
+                "geometry": {"paths": [[[E0 + x0, N0 + y], [E0 + x1, N0 + y]]]}}
+
+    asked = []
+
+    def features_(url, bbox, epsg, fields, settings, *, where, **_):
+        asked.append(where)
+        return [record(700), record(-700, "Minor"), record(20), record(-600, None)]
+
+    monkeypatch.setattr(worldcover.WorldCover, "load_corridor", lambda *_: (_ for _ in ()).throw(OSError("offline")))
+    monkeypatch.setattr(parcels, "arcgis_features", features_)
+    out = tmp_path / "i.sqlite"
+    index.build_index(_extract(tmp_path / "x.osm"), out, reader="xml")
+    monkeypatch.setenv("MAPCREATOR_OSM_INDEX", str(out))
+    region, xy = australia(55), np.array([(E0 - 200, N0 + 100), (E0 + 200, N0 + 100)])
+    got = [m for m in region.waterways(xy, 1000.0, config.load()) if m.source]
+    assert asked == ["featuretype IN ('Watercourse', 'Connector') AND perenniality = 'Perennial'"]
+    assert sorted({m.width_m for m in got}) == sorted(watercourses.WIDTH_M.values())
+    river = shapely.union_all([m.shape for m in got if abs(m.shape.centroid.y - N0 - 20) < 1])
+    # The third is OSM's own river: only what's clear of its area is left, running into its ends.
+    area = shapely.box(E0 - 300, N0, E0 + 300, N0 + 40)
+    assert river.distance(area) == pytest.approx(0, abs=0.1) and river.intersection(area.buffer(-1)).length == 0
+    assert river.length == pytest.approx(1200, abs=1)
+    assert region.waterways_credits[watercourses.SOURCE] is watercourses.ATTRIBUTION
+
+
+def test_osm_s_word_on_a_river_goes_before_the_national_map_s():
+    line = shapely.LineString([(E0 - 300, N0), (E0 + 300, N0)])
+    dry_line = ({"waterway": "river", "intermittent": "yes"}, line)
+    assert waterways.told([({"waterway": "river"}, line)]) is None
+    theirs = [water.Mapped(line, True, 8.0, 20.0, watercourses.SOURCE)]
+    assert watercourses.beside(theirs, None) == theirs
+    assert watercourses.beside(theirs, waterways.told([dry_line])) == []
 
 
 @pytest.mark.parametrize("reader", ["xml", "osmium"])
