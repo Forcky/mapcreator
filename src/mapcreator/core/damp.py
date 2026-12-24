@@ -47,7 +47,7 @@ NOTE = ("Damp road is modelled: no data source maps it, so where the road is dam
 
 STEP_M = 5.0  # stations looked at
 WET_REACH_M, WET_SHARE = 40.0, 0.5
-SUN_SHARE = 0.35  # estimate
+SUN_SHARE = 0.5  # estimate: 0.45 to 0.55 find almost the same road on Tasmania's west coast
 TREE_REACH_M = 80.0  # trees further off shade the road only when the sun is low
 CROWN_PER_M, CROWN_M = 0.15, (1.5, 6.0)  # a crown's radius by its tree's height, and its bounds (estimate)
 THROUGH = 0.4  # the share of the sun each crown in the way lets past (estimate)

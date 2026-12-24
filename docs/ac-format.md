@@ -235,7 +235,7 @@ _EXT_PERLIN_PERSISTENCE=0.5
   - Vibration sits between Black Cat County's `OFF` (0.05 / 0.35) and Laguna Seca's `GRAVEL` (0.5 / 0.6).
   - It's a valid track surface: it's the road, not a cut.
 - **Damp road** (`core/damp.py`, on by default, never on a race track): road in the shade of wet forest has less grip, in dry weather too. **No dataset maps it, so where it is and how much grip it loses are estimates**, and `ATTRIBUTION.txt` says so.
-  - **Where:** the vegetation map has rainforest or wet eucalypt forest on at least half the ground within 40 m, and the road gets at most 35% of the direct sun an open road would on an equinox day, worked out from the scene's own trees and the shape of the ground. Gaps under 150 m are closed and stretches under 200 m left out.
+  - **Where:** the vegetation map has rainforest or wet eucalypt forest on at least half the ground within 40 m, and the road gets at most half of the direct sun an open road would on an equinox day, worked out from the scene's own trees and the shape of the ground. Gaps under 150 m are closed and stretches under 200 m left out.
   - **How much:** friction goes down in steps over 48 m at each end, each step its own KEY, none over 0.06.
 
     | Road | Dry | Steps | Fully damp |
