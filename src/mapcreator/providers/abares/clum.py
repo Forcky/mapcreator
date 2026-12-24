@@ -18,9 +18,12 @@ from __future__ import annotations
 
 import numpy as np
 import rasterio
+import rasterio.features
+import shapely
 from pyproj import Transformer
 from rasterio.windows import from_bounds
 
+from mapcreator.core import farm_rows
 from mapcreator.providers.base import Attribution
 
 # The publisher's own citation (CLUM_DescriptiveMetadata_December2023_v2.pdf): "This publication (and any material
@@ -74,3 +77,22 @@ class Clum:
         out = np.full(len(col), NO_DATA, dtype=np.int64)
         out[inside] = self._cells[row[inside], col[inside]]
         return out
+
+    def farms(self) -> list[farm_rows.Farm]:
+        """The vineyards and orchards among the loaded cells, as paddocks in the region's CRS: the cells of one land use
+        that touch, their stepped edge straightened to within a cell. Two paddocks side by side come as one."""
+        if self._cells is None:
+            raise RuntimeError("load_corridor first")
+        cells = self._cells.astype(np.int32)
+        kinds = {int(c): farm_rows.kind_of(int(c)) for c in np.unique(cells)}
+        wanted = np.isin(cells, [c for c, k in kinds.items() if k in farm_rows.SPECS])
+        out = []
+        for geom, code in rasterio.features.shapes(cells, mask=wanted, transform=self._transform):
+            poly = shapely.transform(shapely.geometry.shape(geom), self._to_region, interleaved=False)
+            for part in shapely.get_parts(shapely.make_valid(shapely.simplify(poly, 50.0))):
+                if part.geom_type == "Polygon" and part.area >= farm_rows.MIN_AREA_M2:
+                    out.append(farm_rows.Farm(part, kinds[int(code)]))
+        return out
+
+    def _to_region(self, x, y):
+        return self._to_clum.transform(x, y, direction="INVERSE")

@@ -36,7 +36,7 @@ mesh      04_mesh      road chunks (≤ 65,535 vertices each), verges, the side 
                        piers and abutments (crossing_roads.json), footbridges and rail bridges over the route and paths
                        and railways under its bridges (rail_and_paths.json), paddock fences along the parcels'
                        boundary (fences.json), AC dummies
-scenery   04b_scenery  trees (canopy model, else ESA WorldCover masked by Meta/WRI canopy), typed by TASVEG in Tasmania, trunk colliders, buildings from footprints (none on a side road's first 100 m or its stub, on a roundabout's ring or small island, on a road crossing the route or under a bridge over it)
+scenery   04b_scenery  trees (canopy model, else ESA WorldCover masked by Meta/WRI canopy), typed by TASVEG in Tasmania, trunk colliders, orchards' trees and the rows of vines and crops planned (farm_rows.npz, built by the track stage), buildings from footprints (none on a side road's first 100 m or its stub, on a roundabout's ring or small island, on a road crossing the route or under a bridge over it)
                        and silos, tanks, towers and wind turbines where they're mapped, with the country out to those past the
                        terrain's edge that the road sees (landmarks.json)
 track     05_track     numpy KN5 writer (timing gates clear of side roads' mouths, past a bridge's kerb strip; each layout's rally

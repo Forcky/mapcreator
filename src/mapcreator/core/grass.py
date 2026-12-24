@@ -50,7 +50,8 @@ mainland's come from NVIS, ABARES' land use and WorldCover (`core.landcover`), a
 | Mulga: red-soil woodland with sparse tussock | `terrain_mulga` | B at 0.4 (arid) |
 | Red sand, rock, claypan; salt pans | `terrain_bare_red`; `terrain_salt` | none |
 | Cleared grazing land in the arid look | `terrain_pasture_dry` | base `[GRASS_FX]`, as pasture |
-| Cropping (stubble) | `terrain_crop` | none |
+| Cropping (stubble; also Tasmania's stubble and cereals) | `terrain_crop` | none |
+| A leafy green crop (Tasmania's, by its land use map) | `terrain_crop_green` | none |
 | Heath (also Tasmania's, above) | `terrain_heath` | C (temperate, Tasmania's heath) |
 | Alpine herbfield, snow grass and heath, at or above 1,300 m | `terrain_alpine` | B at 0.6 (temperate) |
 | Tropical savanna: eucalypts over tall cured grass | `terrain_savanna` | B (savanna) |
@@ -86,6 +87,7 @@ CUT = "cut"  # a cut batter beside the road: bare earth, whatever the map says (
 HUMMOCK, HUMMOCK_W, CHENOPOD, CHENOPOD_W = "hummock", "hummock_wooded", "chenopod", "chenopod_wooded"
 SCRUB_RED, MULGA, BARE_RED, SALT = "scrub_red", "mulga", "bare_red", "salt"
 PASTURE_DRY, CROP, HEATH, ALPINE = "pasture_dry", "crop", "heath", "alpine"
+CROP_GREEN = "crop_green"  # a leafy crop, from a land use map (`core.farm_rows`)
 SAVANNA = "savanna"  # eucalypts over tall grass in the tropical north (`core.savanna`)
 
 
@@ -146,6 +148,7 @@ CLASSES = (
     GroundClass(HEATH, "terrain_heath", "ground_heath", "O", "C"),
     GroundClass(ALPINE, "terrain_alpine", "ground_alpine", "Z", "B", 0.6),
     GroundClass(SAVANNA, "terrain_savanna", "ground_savanna", "Y", "B"),
+    GroundClass(CROP_GREEN, "terrain_crop_green", "ground_crop_green", "I", None),
 )
 # A point no area of the map holds (a gap between polygons) is drawn as pasture: today's ground.
 BY_KEY = {**{c.key: c for c in CLASSES}, UNKNOWN: CLASSES[0]}
@@ -213,6 +216,18 @@ def tasveg_class(code: str) -> str:
 def tasveg_areas(communities: Iterable) -> list[tuple[shapely.Geometry, str]]:
     """(polygon, class) for TASVEG communities (anything with `.polygon` and `.code`, e.g. `species.Community`)."""
     return [(c.polygon, tasveg_class(c.code)) for c in communities]
+
+
+def with_crops(areas: list[tuple[shapely.Geometry, str]], crops: list[tuple[shapely.Geometry, str]]) -> list:
+    """`areas` with `crops` (polygon, class) laid over their pasture alone: a land use map's paddocks are drawn
+    coarser than a vegetation map's, so the bush and wetland beside one stay as they are."""
+    pasture = [g for g, k in areas if k == PASTURE and not g.is_empty]
+    if not pasture or not crops:
+        return areas
+    fields = np.array([g for g, _ in crops], dtype=object)
+    p, f = shapely.STRtree(fields).query(pasture, predicate="intersects")
+    cut = shapely.intersection(np.array(pasture, dtype=object)[p], fields[f])
+    return [(g, crops[i][1]) for g, i in zip(cut, f) if g.area > 0] + areas
 
 
 def warped(xy: np.ndarray, dist: np.ndarray) -> np.ndarray:
