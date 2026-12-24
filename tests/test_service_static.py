@@ -224,3 +224,10 @@ def test_a_race_track_is_built_the_other_way_round_only_when_asked_for():
     body = script[start:script.index("\n  }\n", start)]
     assert "!state.layoutsPicked" in body and 'raceTrack ? "forward" : "both"' in body
     assert "setRaceTrack(preview.race_track || null)" in script and "state.layoutsPicked = true" in script
+
+
+def test_spectators_are_offered_on_a_race_track_but_not_another_circuit():
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "!state.config.spectators || (el.circuit.checked && !state.raceTrack)" in script
+    body = script[script.index("function setRaceTrack"):]
+    assert "showSpectatorsChoice()" in body[:body.index("\n  }\n")]

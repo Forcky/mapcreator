@@ -49,21 +49,25 @@ FADE_SUFFIX = "_fade"  # a crossing road's fading end (`crossing_roads.FADE_SUFF
 
 # By material name.
 KINDS = {
-    **dict.fromkeys(("road", "road_plain", "road_race", "race_link", "pit_asphalt", "run_off"), SEAL),
-    **dict.fromkeys(("kerb", "kerb_lip", "lane_paint", "sign_paint", "parking_paint", "startline", "racepaint"), PUDDLES),
-    **dict.fromkeys(("gravel", "gravel_narrow", "dirt", "dirt_narrow", "dirt_track"), LOOSE),
+    **dict.fromkeys(("road", "road_plain", "road_race", "race_link", "pit_asphalt", "run_off", "paddock_seal"), SEAL),
+    **dict.fromkeys(("kerb", "kerb_lip", "lane_paint", "sign_paint", "parking_paint", "startline", "racepaint", "rubber",
+                     "paddock_concrete"), PUDDLES),
+    **dict.fromkeys(("gravel", "gravel_narrow", "dirt", "dirt_narrow", "dirt_track", "paddock_gravel",
+                     "paddock_gravel_road", "paddock_dirt_road"), LOOSE),
     **dict.fromkeys(("footpath_asphalt", "path_asphalt", "marshal_flag"), SOAKING),
     **dict.fromkeys(("rail", "gate", "bus_stop_retro", "race_cone", "marshal_post", "brakeboard", "pit_glass", "pit_doors",
-                     "pit_boards", "power_metal", "power_cable", "wall_office_glass", "wall_shopfront",
-                     "lm_white", "lm_steel"), SMOOTH),
+                     "pit_boards", "power_metal", "power_cable", "wall_office_glass", "wall_shopfront", "stand_frame"), SMOOTH),
     **dict.fromkeys(("grass", "gravel_trap", "ballast", "path_ground", "spectators", "fence", "walls", "parapet",
-                     "power_timber", "far_open", "far_trees", "lm_brick"), ROUGH),
+                     "power_timber"), ROUGH),
     # Under cover. A bus shelter is one mesh, so its roof stays dry with its bench and slab.
     **dict.fromkeys(("bridge_soffit", "soffit", "tunnel_light", "bus_stop"), DRY),
     # Bare concrete and rubber; and water, which has CSP's own shader.
     **dict.fromkeys(("bridge_concrete", "footpath_concrete", "tgsi", "barrier_concrete", "barrier_tyre", "pit_concrete",
-                     "pit_wall", "pit_panel", "pit_roof", "water", "ford_water", "far_water",
-                     "lm_concrete", "lm_dark"), PLAIN),
+                     "pit_wall", "pit_panel", "pit_roof", "stand_bench", "water", "ford_water"), PLAIN),
+    # Landmarks, and the far ground under them (`core.landmarks`, `core.far_ground`).
+    **dict.fromkeys(("lm_white", "lm_steel"), SMOOTH),
+    **dict.fromkeys(("far_open", "far_trees", "lm_brick"), ROUGH),
+    **dict.fromkeys(("far_water", "lm_concrete", "lm_dark"), PLAIN),
 }
 # By the start of the name, for the families; the longest that fits wins.
 FAMILIES = {
