@@ -488,13 +488,15 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
 
 
 def _rail_and_paths(work: WorkDir, c, sec, frame: LocalFrame, dem, meshes, rb, built, cross_built=None,
-                    extra=None, ramps=(), lines: bool = True) -> tuple[rail_and_paths.Built, shapely.Geometry | None]:
+                    extra=None, ramps=(), lines: bool = True, solid_ok=None
+                    ) -> tuple[rail_and_paths.Built, shapely.Geometry | None]:
     """Footbridges and rail bridges over the route, and paths and railways under its own bridges
     (`core.rail_and_paths`), on the ground and road just built, off the route's ribbon, its stubs', the crossing
     roads' (`cross_built`) and the slip ramps' (`ramps`); and `RAIL_AND_PATHS`, what was drawn or left out. `extra`:
     the terrain's footprint as built (`mesh.Footprint`), with the route's open decks out of it (`core.bridges`), so a
     path or railway under one runs on under it; without it, the stubs' alone. `lines`: whether the railways' own
-    lines are drawn here too, for a build without `RAILWAYS`. Returns that footprint too, which the lines keep out of."""
+    lines are drawn here too, for a build without `RAILWAYS`. `solid_ok`: as `rail_and_paths.build`'s. Returns that
+    footprint too, which the lines keep out of."""
     (work.stage(STAGE) / RAIL_AND_PATHS).unlink(missing_ok=True)
     if extra is None:
         extra = built.footprint if built is not None else None
@@ -516,7 +518,8 @@ def _rail_and_paths(work: WorkDir, c, sec, frame: LocalFrame, dem, meshes, rb, b
         areas.append((float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1])))
     ground = stub_closures.TopSurface([m for m in meshes if m.name.startswith("1GRASS")], frame, areas)
     road = stub_closures.TopSurface([m for m in meshes if m.name.startswith(mesh.ROAD_PREFIXES)], frame, areas)
-    out = rail_and_paths.build(found, c, sec, frame, dem.sample, ground, road, footprint, lines=lines)
+    out = rail_and_paths.build(found, c, sec, frame, dem.sample, ground, road, footprint, lines=lines,
+                               solid_ok=solid_ok)
     work.write_json(STAGE, RAIL_AND_PATHS, {"version": rail_and_paths.FORMAT_VERSION, "structures": out.records})
     return out, footprint
 
@@ -1195,8 +1198,14 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Railways and paths crossing the route (`core.rail_and_paths`), on the ground and road built above.
     # Then the railway lines themselves, and what stands at the level crossings (`core.railways`).
     has_rail = route_stage.rail_lines(work) is not None
+    from mapcreator.pipeline import scenery_stage  # which imports this module
+
+    def solid_ok(xy):
+        return scenery_stage._clear_of_spawns(xy, np.zeros(len(xy)), job, c, sec)
+
     lines_built, off_lines = _rail_and_paths(work, c, sec, frame, dem, meshes, rb, built, crossed.get("built"),
-                                             extra=crossed.get("footprint"), ramps=ramps_now, lines=not has_rail)
+                                             extra=crossed.get("footprint"), ramps=ramps_now, lines=not has_rail,
+                                             solid_ok=solid_ok)
     rail_meshes, line_stats = _railways(work, c, frame, meshes, off_lines, lines_built.banks)
     level = draw_crossings() if draw_crossings is not None else railways.Built([], None, {})
     meshes += lines_built.meshes + rail_meshes + level.meshes

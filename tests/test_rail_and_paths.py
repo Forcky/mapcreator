@@ -505,6 +505,22 @@ def test_a_low_rail_bridge_the_dem_puts_too_low_is_raised_and_falls_back_to_its_
     assert not old["drawn"] and old["reason_code"] == "dem" and "signed for 4.4 m" in old["reason"]
 
 
+def test_a_low_bridge_s_abutment_beside_a_spawn_is_drawn_without_its_collider():
+    """Dec 2026, in the Derwent Valley: a low rail bridge 11 m past the start had a spawn just under 3 m from it."""
+    cr = over_crossing("railway", maxheight="3.8", half_len=5.5)
+    cr["structure"]["deck_at_m"] = cr["roads_crossed"][0]["line_at_m"] = 5.5
+    banks = lambda e, n: ROAD_Z + 5.0 * (np.abs(np.asarray(n, float)) > 5.4) + 0 * np.asarray(e)  # noqa: E731
+    c, sec = route_arrays()
+    spawn = np.array([200.0, 2.0])
+    whole, near = (rail_and_paths.build([cr], c, sec, FRAME, banks, built_ground(banks), built_road, None, solid_ok=ok)
+                   for ok in (None, lambda xy: np.hypot(*(xy - spawn).T) >= 3.3))
+    wall = "1WALL_ABUT_RB0"
+    assert whole.records == near.records and near.records[0]["drawn"]
+    far_side = _deck_vertices(near, wall)[:, 2]
+    assert len(np.unique(np.sign(_deck_vertices(whole, wall)[:, 2]))) == 2 and (far_side > 0).all()  # AC z is south
+    assert [m.name for m in whole.meshes if m.renderable] == [m.name for m in near.meshes if m.renderable]
+
+
 def test_the_validator_takes_a_signed_low_deck_s_own_height():
     road = _node("1ROAD_000", [[-10, 0, -5], [10, 0, -5], [10, 0, 5], [-10, 0, 5]], [[0, 1, 2], [0, 2, 3]])
     deck = _node("RAILBRIDGE_4_DECK", [[0, 3.8, -1], [1, 3.8, -1], [1, 3.8, 1]], [[0, 1, 2]])
