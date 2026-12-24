@@ -221,3 +221,17 @@ def test_the_list_s_dry_and_built_water_is_left_out(monkeypatch):
     monkeypatch.setattr(tas, "_fetch", fetch)
     got = tas.waterways((0, 0, 1, 1), None)
     assert [(m.flowing, m.width_m) for m in got] == [(True, None), (False, None), (False, None), (True, 3.0)]
+
+
+def test_on_a_coarse_dem_a_river_keeps_under_the_low_ground_beside_it():
+    def bumpy(x, y):  # a river falling east, with a stand of trees the DEM reads as ground on one stretch of it
+        x = np.asarray(x, float)
+        return 20.0 - (x - E0) / 500 + 6.0 * np.exp(-(((x - E0 - 150) / 60) ** 2))
+
+    def over_the_banks(coarse):
+        got = water.mapped([water.Mapped(RIVER, flowing=True)], *corridor_and_road(), bumpy, coarse)
+        assert got
+        out = [shapely.get_coordinates(shapely.segmentize(b.polygon.buffer(1).boundary, 5)) for b in got]
+        return max(float(np.max(b.level_at(*p.T) - bumpy(*p.T))) for b, p in zip(got, out))
+
+    assert over_the_banks(True) < 0.3 < 1.0 < over_the_banks(False)

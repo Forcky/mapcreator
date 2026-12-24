@@ -218,9 +218,10 @@ def _channels(line, width: float, dem_sample: Sampler) -> list[shapely.Geometry]
     return out
 
 
-def mapped(shapes: list[Mapped], corridor, footprint, dem_sample: Sampler) -> list[WaterBody]:
+def mapped(shapes: list[Mapped], corridor, footprint, dem_sample: Sampler, coarse: bool = False) -> list[WaterBody]:
     """The mapped water in the corridor, clear of the road's `footprint`, with its levels. A river's are found on the
-    whole of it, the part under an embankment too, so its two sides agree."""
+    whole of it, the part under an embankment too, so its two sides agree. `coarse`: the DEM is a 30 m one, whose heights
+    along a river jump by metres (trees read as ground), so a river keeps to the low side of them (`_downhill`)."""
     def pieces(geoms):
         if not geoms:
             return []
@@ -262,7 +263,7 @@ def mapped(shapes: list[Mapped], corridor, footprint, dem_sample: Sampler) -> li
         level_lakes.append((poly, level))
         add(poly, level)
     for poly in rivers:
-        surface = _river(poly, corridor, dem_sample, level_lakes)
+        surface = _river(poly, corridor, dem_sample, level_lakes, coarse)
         if surface is not None:
             add(poly, float(np.median(surface[:, 2])), surface,
                 guessed is not None and poly.intersection(guessed).area > 0.5 * poly.area)
@@ -309,7 +310,7 @@ def onto_banks(outlined, xy: np.ndarray, road_xy: np.ndarray) -> tuple[np.ndarra
     return out, keep
 
 
-def _river(poly, corridor, dem_sample: Sampler, lakes) -> np.ndarray | None:
+def _river(poly, corridor, dem_sample: Sampler, lakes, coarse: bool = False) -> np.ndarray | None:
     """A river's surface: points along its banks and their levels (n, 3), or None where the DEM has nothing there."""
     poly = shapely.segmentize(poly, STEP_M)
     tri = shapely.get_parts(shapely.constrained_delaunay_triangles(poly))
@@ -369,13 +370,14 @@ def _river(poly, corridor, dem_sample: Sampler, lakes) -> np.ndarray | None:
         return spsolve(csr_matrix(diags(w + 1e-9) + lap).tocsc(), w * z)
 
     level = smooth(level, weight, SMOOTH_ALONG_M)
-    level = _downhill(level, csr_matrix((length, (a, b)), shape=(n, n)))
+    level = _downhill(level, csr_matrix((length, (a, b)), shape=(n, n)), coarse)
     return np.column_stack([xy, smooth(level, np.ones(n), STEP_M)])
 
 
-def _downhill(level: np.ndarray, graph) -> np.ndarray:
+def _downhill(level: np.ndarray, graph, low: bool = False) -> np.ndarray:
     """Levels that never rise on the way down the river: the middle of two such answers, the bumps cut through and the
-    hollows filled. The way down is the shortest one through the water to its lower end."""
+    hollows filled. With `low`, only the first: water far under its banks looks right, and over them it doesn't. The way
+    down is the shortest one through the water to its lower end."""
     first = dijkstra(graph, directed=False, indices=int(np.argmin(level)))
     one = int(np.argmax(np.where(np.isfinite(first), first, -1.0)))
     d = dijkstra(graph, directed=False, indices=one)
@@ -388,7 +390,7 @@ def _downhill(level: np.ndarray, graph) -> np.ndarray:
         filled[i] = max(filled[i], filled[back[i]])
     for i in reversed(order):
         cut[back[i]] = min(cut[back[i]], cut[i])
-    return (filled + cut) / 2
+    return cut if low else (filled + cut) / 2
 
 
 def banks(water: list[WaterBody], corridor, footprint) -> np.ndarray:
