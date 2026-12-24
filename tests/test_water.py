@@ -220,6 +220,26 @@ def test_a_creek_keeps_its_own_level_above_the_river_it_joins():
     assert b.level_at([E0 + 390.0], [N0 + 100.0])[0] == pytest.approx(19.9, abs=0.2)  # as far down, but on the river
 
 
+@pytest.mark.parametrize("coarse", [True, False])
+def test_a_river_with_creeks_still_runs_out_at_its_own_lower_end(coarse):
+    line = [(E0 - 390, N0 + 60), (E0 + 790, N0 + 60)]
+    creeks = [[(E0 - 300, N0 + 60), (E0 - 300, N0 + 200), (E0 - 390, N0 + 290)],  # each longer than the river's own end
+              [(E0 + 700, N0 + 60), (E0 + 700, N0 + 200), (E0 + 600, N0 + 290)]]
+
+    def dem(x, y):  # falling east, the creeks' valleys falling to the river
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        z = 30.0 - (x - E0) / 100 + np.clip(y - N0 - 66, 0, None) / 30
+        wet = shapely.union_all([shapely.LineString(p) for p in (line, *creeks)]).buffer(6)
+        return z - 1.5 * shapely.contains_xy(wet, x, y)
+
+    shapes = [water.Mapped(shapely.LineString(p), True, 4.0, 20.0) for p in (line, *creeks)]
+    b = max(water.mapped(shapes, *corridor_and_road(), dem, coarse), key=lambda b: b.polygon.area)
+    x = np.arange(E0 - 380, E0 + 780, 10.0)
+    assert np.diff(b.level_at(x, np.full(len(x), N0 + 60.0))).max() < 0.02
+    for tip in ((E0 + 625.0, N0 + 267.5), (E0 - 367.0, N0 + 267.0)):  # and a creek isn't taken for its way out
+        assert b.level_at([tip[0]], [tip[1]])[0] == pytest.approx(float(dem(*tip)), abs=1.0)
+
+
 def test_a_river_comes_down_to_the_ground_carved_under_a_bridge_over_some_way():
     def dem(x, y):  # level, but for a hollow 6 m deep
         return 20.0 - 6.0 * (np.abs(np.asarray(x, float) - E0) < 20)

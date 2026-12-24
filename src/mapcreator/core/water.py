@@ -72,6 +72,7 @@ BANK_SHARE = 0.15
 SMOOTH_ALONG_M = 25.0
 ACROSS_M, ACROSS_SHARE = 15.0, 0.1  # on a coarse DEM: a river's level is the low side of all this near along it
 FALLS = ((6.0, 0.02), (0.0, 0.08))  # and there it falls at most this steeply where it's at least this wide
+END_M = 40.0  # a river's end is where nothing this near is farther along it
 SATELLITE_CLEAR_M = 12.0  # satellite water beside mapped water counts only where it's over twice this wide
 CHANNEL_M = 8.0  # a river mapped as a line is drawn only where the ground this far to both sides is higher...
 CHANNEL_DEEP_M = 0.3  # ...by this much
@@ -425,7 +426,7 @@ def _river(poly, corridor, dem_sample: Sampler, lakes, coarse: bool = False) -> 
 
     # On a coarse DEM the banks' heights aren't mixed first: `_downhill` takes the low one.
     level = smooth(level, weight, STEP_M if coarse else SMOOTH_ALONG_M)
-    level = _downhill(level, csr_matrix((length, (a, b)), shape=(n, n)), ids if coarse else None, xy)
+    level = _downhill(level, csr_matrix((length, (a, b)), shape=(n, n)), xy, ids if coarse else None)
     level = smooth(level, np.ones(n), STEP_M)
     for lake, at in lakes:  # and what's left of a step there is spread along the river
         if poly.distance(lake) <= JOIN_M:
@@ -436,17 +437,18 @@ def _river(poly, corridor, dem_sample: Sampler, lakes, coarse: bool = False) -> 
     return np.column_stack([xy, level])
 
 
-def _downhill(level: np.ndarray, graph, across: np.ndarray | None = None,
-              xy: np.ndarray | None = None) -> np.ndarray:
+def _downhill(level: np.ndarray, graph, xy: np.ndarray, across: np.ndarray | None = None) -> np.ndarray:
     """Levels that never rise on the way down the river: the middle of two such answers, the bumps cut through and the
-    hollows filled. With `across`, the surface's triangles, whose corners are at `xy`, it's one level across the river, the low side of what's there, with the bumps cut through
-    alone: water far under its banks looks right, and over them, or higher at one bank than the other, it doesn't. The
-    way down is the shortest one through the water to its lower end."""
+    hollows filled. With `across`, the surface's triangles, it's one level across the river, the low side of what's
+    there, with the bumps cut through alone: water far under its banks looks right, and over them, or higher at one bank
+    than the other, it doesn't. The way down is the shortest one through the water to its lower end."""
     first = dijkstra(graph, directed=False, indices=int(np.argmin(level)))
     one = int(np.argmax(np.where(np.isfinite(first), first, -1.0)))
     d = dijkstra(graph, directed=False, indices=one)
-    other = int(np.argmax(np.where(np.isfinite(d), d, -1.0)))
-    out = one if level[one] <= level[other] else other
+    # Its ends, a creek's too: the points no other near them is farther from that one. The river leaves by the lowest.
+    round_it = cKDTree(xy).query_ball_point(xy, END_M)
+    ends = [one] + [i for i in np.flatnonzero(np.isfinite(d)) if d[i] >= max(d[j] for j in round_it[i] if np.isfinite(d[j]))]
+    out = min(ends, key=lambda i: float(np.median(level[round_it[i]])))
     dist, back = dijkstra(graph, directed=False, indices=out, return_predecessors=True)
     if across is not None:
         return _across(level, dist, across, xy)
