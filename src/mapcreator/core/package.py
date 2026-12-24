@@ -10,6 +10,8 @@ from collections.abc import Iterable
 import numpy as np
 from PIL import Image, ImageDraw
 
+from mapcreator.core import damp
+
 MAP_MARGIN = 20
 MAP_MAX = 1600
 CRLF = "\r\n"
@@ -93,11 +95,15 @@ RACE_SURFACES = {s["KEY"]: s for s in (
     {**SURFACES[0], "KEY": "LINK"},
     {**SURFACES[0], "KEY": "BYPASS"},
 )}
+# Damp road under wet forest (`core.damp`), a KEY for each step of grip: the road it stands in for, with less friction and,
+# as damp earth doesn't lift, no more dirt on the tyres than it. Written only for a track that has some.
+DAMP_SURFACES = {key: {**base, "KEY": key, "FRICTION": f"{mu:g}"}
+                 for base in (SURFACES[0], GRAVEL_SURFACE, DIRT_SURFACE) for key, mu in damp.STEPS[base["KEY"]]}
 # Every KEY a track of ours can define. A physics mesh name must contain exactly one of these (or WALL).
 SURFACE_KEYS = tuple(s["KEY"] for s in SURFACES) + (GRAVEL_SURFACE["KEY"], FOOTWAY_SURFACE["KEY"], DIRT_SURFACE["KEY"],
-                                                    *RACE_SURFACES)
+                                                    *RACE_SURFACES, *DAMP_SURFACES)
 SEALED_KEYS = ("ROAD", "RUNOFF", "PITLANE", "LINK", "BYPASS")  # a race track's patches of these are tarmac (`core.race.Context`)
-ROAD_KEYS = ("ROAD", "GRAVEL", "DIRT", "LINK", "BYPASS")  # the drivable road: spawns, the AI line and colliders are checked against these
+ROAD_KEYS = ("ROAD", "GRAVEL", "DIRT", "LINK", "BYPASS", *DAMP_SURFACES)  # the drivable road: spawns, the AI line and colliders are checked against these
 
 
 def ini(sections: list[tuple[str, dict]]) -> str:
@@ -110,14 +116,15 @@ def ini(sections: list[tuple[str, dict]]) -> str:
 
 
 def surfaces_ini(gravel: bool = False, footway: bool = False, dirt: bool = False, race: Iterable[str] = (),
-                 closed: Iterable[str] = ()) -> str:
+                 closed: Iterable[str] = (), damp_keys: Iterable[str] = ()) -> str:
     """`data/surfaces.ini`: ROAD and GRASS, plus GRAVEL for a track with gravel road, FOOTWAY for one with kerbed
     town roads' footpaths and DIRT for one with dirt road, numbered on in that order. DIRT comes last, so a track
     without it is written as before it existed; then a race track's own, those named in `race`.
-    `closed`: those of them that aren't track in this layout."""
+    `closed`: those of them that aren't track in this layout. `damp_keys`: the steps of damp road it has, last."""
     extra = ([GRAVEL_SURFACE] if gravel else []) + ([FOOTWAY_SURFACE] if footway else []) + (
         [DIRT_SURFACE] if dirt else []) + [{**s, "IS_VALID_TRACK": "0"} if k in closed else s
-                                           for k, s in RACE_SURFACES.items() if k in race]
+                                           for k, s in RACE_SURFACES.items() if k in race] + [
+        s for k, s in DAMP_SURFACES.items() if k in damp_keys]
     return ini([(f"SURFACE_{i}", s) for i, s in enumerate(SURFACES + extra)])
 
 
