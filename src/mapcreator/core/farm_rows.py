@@ -39,6 +39,7 @@ from scipy.spatial import cKDTree
 from mapcreator.core import fences, scenery
 from mapcreator.core.ferns import kilometre_budgets
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Material, Mesh
+from mapcreator.core.sprites import solid_fill
 
 NOTE = ("The rows of vines, fruit trees and crops are estimates: the map data above says what each paddock grows,",
         "not which way its rows run or how far apart they are. What a cropping paddock holds this year is made up.")
@@ -564,12 +565,6 @@ CROP_GREENS = ((72, 104, 48), (88, 120, 58), (60, 90, 42))
 STRAW = ((206, 178, 112), (190, 160, 96), (218, 194, 134))
 
 
-def _finish(img: Image.Image) -> Image.Image:
-    from mapcreator.core.sprites import _bleed
-
-    return _bleed(img)
-
-
 def row_texture(seed: int = 41) -> Image.Image:
     """Vines and berries: a vine row's middle (posts, trunks, drip line, foliage), its face, its top, and a berry
     hedge."""
@@ -600,7 +595,7 @@ def row_texture(seed: int = 41) -> Image.Image:
     for x in rng.uniform(0, PX, 60):
         d.line([(x, b), (x + rng.normal(0, 26), b - 90)], fill=(96, 72, 56, 255), width=4)
     _leaves(img, rng, 1500, (0, t, PX, b - 26), (7, 13), BERRY_GREENS, 14)
-    return _finish(img)
+    return solid_fill(img)
 
 
 def crop_texture(seed: int = 43) -> Image.Image:
@@ -618,7 +613,7 @@ def crop_texture(seed: int = 43) -> Image.Image:
             d.line([(x + lean + wrap, tip), (x + 1.25 * lean + wrap, tip + 26)], fill=colour + (255,), width=7)
     t, b = BANDS["green"]
     _leaves(img, rng, 1500, (0, t, PX, b), (9, 18), CROP_GREENS, 18)
-    return _finish(img)
+    return solid_fill(img)
 
 
 # -- between the stages ----------------------------------------------------------------------------------------------------

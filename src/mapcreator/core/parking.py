@@ -60,7 +60,7 @@ from PIL import Image, ImageDraw
 from scipy.spatial import cKDTree
 
 from mapcreator.core import kerbs as kc
-from mapcreator.core import lettering, signals
+from mapcreator.core import furniture, lettering, signals
 from mapcreator.core.scene import LocalFrame, Mesh
 
 FORMAT_VERSION = 1
@@ -130,7 +130,7 @@ KN5_PROPERTIES = {
     RETRO_MATERIAL: {"ksAmbient": 0.4, "ksDiffuse": 0.6, "ksSpecular": 0.0, "ksSpecularEXP": 10.0},
     PAINT_MATERIAL: {"ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.0, "ksSpecularEXP": 28.0},
 }
-NIGHT_DIFFUSE = {RETRO_MATERIAL: 2.0}  # as the regulatory signs' faces
+NIGHT_DIFFUSE = {RETRO_MATERIAL: furniture.SIGN_FACE_NIGHT}
 GREEN, RED, BLUE = (0, 112, 60), (196, 28, 36), (0, 84, 166)
 WHITE, BLACK = (246, 246, 242), (12, 12, 12)
 PAINT_WHITE, PAINT_YELLOW = (232, 232, 226), (236, 182, 20)

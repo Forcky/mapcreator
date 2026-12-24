@@ -12,6 +12,9 @@ Coordinates are longitude and latitude, under `line` (a line), `outline` (an are
 point). `load` gives each beside them in the region's metres, as `xy`. Only sources whose licence lets a track be
 shipped are used, and nothing is measured from another person's game track. An `estimated` fact is our own judgement, or
 a rule's, and says so.
+
+A few circuits are public roads the rest of the year, which OpenStreetMap rightly maps as roads. `ROAD_CIRCUITS` lists
+them, so the OSM index keeps the walls and sand beside them as it does beside a raceway.
 """
 
 from __future__ import annotations
@@ -24,6 +27,14 @@ import numpy as np
 from mapcreator.providers.base import Attribution
 
 COORDINATES = ("lonlat", "line", "outline", "at")
+
+# The ways of each circuit on public roads, by the one its module is named for.
+ROAD_CIRCUITS = {
+    # Mount Panorama, Bathurst, NSW: the seventeen ways of the 6.2 km lap (OSM relation 6942508).
+    30111085: frozenset({306192512, 1115461019, 414156370, 30111085, 30111102, 306192500, 306192503, 414156376,
+                         306192504, 414156366, 306192501, 306192502, 30111107, 306192513, 306192514, 306192511,
+                         414156373}),
+}
 
 # Tasmania's 2024 aerial photo mosaic, which facts are measured from by eye: no pixels of it are in a track. The 2020 and
 # 2022 mosaics are under the same terms; theLIST's other imagery isn't, and is never measured (docs/data-sources.md).

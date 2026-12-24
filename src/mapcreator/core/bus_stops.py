@@ -38,7 +38,7 @@ import shapely
 from PIL import Image, ImageDraw
 
 from mapcreator.core import kerbs as kerbs_core
-from mapcreator.core import lettering, signals, signs
+from mapcreator.core import furniture, lettering, signals, signs
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.scene import LocalFrame, Material, Mesh
 
@@ -87,7 +87,7 @@ RETRO_MATERIAL = "bus_stop_retro"
 TEXTURE = "bus_stop"
 MESH_PREFIX = "BUSSTOP"  # BUSSTOP_k; the colliders 1WALL_BUSSTOP_k
 _MATT = {"ksAmbient": 0.4, "ksDiffuse": 0.6, "ksSpecular": 0.0, "ksSpecularEXP": 10.0}
-NIGHT_DIFFUSE = {MATERIAL: 0.35, RETRO_MATERIAL: 2.0}  # as the closures' plain grey and the signs' faces
+NIGHT_DIFFUSE = {MATERIAL: 0.35, RETRO_MATERIAL: furniture.SIGN_FACE_NIGHT}  # the first as the closures' plain grey
 ATTRIBUTION_NOTE = (
     "Bus stops stand where OpenStreetMap maps them, with a shelter or bench where it says there is one. How far a "
     "shelter or bench stands from its stop and the kerb, and its shape and size, are estimates.")

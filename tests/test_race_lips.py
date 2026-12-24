@@ -59,6 +59,25 @@ def test_the_bank_ends_in_the_ground_short_of_the_bends_centre():
     assert (foot[:, 1] <= ground).all() and np.isfinite(ground).all()
 
 
+def test_the_foot_is_lit_as_the_ground_it_runs_into():
+    ctx = oval()
+    bank = built(ctx)[1].meshes[1]
+    q = np.asarray(bank.positions, float).reshape(-1, 3, 3)
+    n = np.asarray(bank.normals, float).reshape(-1, 3, 3)
+    assert np.linalg.norm(n, axis=2) == pytest.approx(1.0, abs=1e-5)
+    out = q[:, 2] - q[:, 1]
+    out[:, 1] = 0
+    out /= np.linalg.norm(out, axis=1)[:, None]
+    foot = q[:, 2]
+
+    def ground(p):
+        return ctx.ground(p[:, 0], -p[:, 2])
+
+    slope = (ground(foot + out) - ground(foot - out)) / 2
+    along = -(n[:, 2] * out).sum(axis=1) / n[:, 2, 1]
+    assert along[8:-8] == pytest.approx(slope[8:-8], abs=0.03)
+
+
 def test_its_meshes_are_run_off_and_grass():
     names = [m.name for m in built(oval())[1].meshes]
     assert names == ["1RUNOFF_LIP_01", "1GRASS_LIP_01"]

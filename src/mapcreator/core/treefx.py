@@ -638,12 +638,12 @@ def library(seed: int = 5, names=MODEL_NAMES) -> dict[str, TreeModel]:
 
 def fern_textures() -> dict[str, bytes]:
     """The tree fern's own texture, over the shared ones."""
-    return {"fronds.dds": textures.to_dds(sprites.frond(), "DXT5")}
+    return {"fronds.dds": textures.to_dds(sprites.frond(), "DXT5", fill=sprites.solid_fill)}
 
 
 def shrub_textures() -> dict[str, bytes]:
     """The bushes' own texture, over the shared ones."""
-    return {"shrubs.dds": textures.to_dds(sprites.shrub_sprays(), "DXT5")}
+    return {"shrubs.dds": textures.to_dds(sprites.shrub_sprays(), "DXT5", fill=sprites.solid_fill)}
 
 
 def texture_files() -> dict[str, bytes]:
@@ -652,7 +652,7 @@ def texture_files() -> dict[str, bytes]:
     return {
         "bark.dds": textures.to_dds(bark, "DXT1"),
         "bark_nm.dds": textures.to_dds(bark_nm, "DXT1"),
-        "leaves.dds": textures.to_dds(sprites.leaf_sprays(), "DXT5"),
+        "leaves.dds": textures.to_dds(sprites.leaf_sprays(), "DXT5", fill=sprites.solid_fill),
         "leaves_nm.dds": textures.to_dds(sprites.flat_normal(), "DXT1"),
     }
 

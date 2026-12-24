@@ -27,8 +27,9 @@ from mapcreator.core import gates as gates_core
 from mapcreator.core import ferns, marshal_flags, race, tunnels
 from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, farm_rows, furniture, grass, grassfx,
-                             junctions, kn5, lane_marks, package, pit_boxes, shrubs, signals, spectators, stage_boards,
-                             start_line, street_lights, street_trees, stub_closures, stubs, textures, treefx, validate)
+                             junctions, kn5, lane_marks, package, parking, pit_boxes, shrubs, signals, signs,
+                             spectators, sprites, stage_boards, start_line, street_lights, street_trees,
+                             stub_closures, stubs, textures, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
                                     RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
                                     logic_dummies, spawn_xy)
@@ -78,6 +79,8 @@ ALPHA_REF = 0.5
 # Retroreflective materials and their ksDiffuse at night: the furniture's and the closure props'. The police cars'
 # materials bring their own, with their KN5 values (`scene.Material.night_diffuse` and `.properties`).
 NIGHT_DIFFUSE = {**furniture.NIGHT_DIFFUSE, **closures.NIGHT_DIFFUSE}
+# The signs' faces, with a little light of their own at night (`furniture.SIGN_FACE_GLOW`).
+SIGN_FACES = tuple(m.RETRO_MATERIAL for m in (furniture, signs, parking, signals, bus_stops))
 
 
 PREVIEW_REACH_M = 1500.0
@@ -145,7 +148,8 @@ def _materials_and_textures(work: WorkDir, scenes: list[Scene]):
                     from PIL import Image
 
                     with Image.open(src) as im:
-                        tex[tex_name] = textures.to_dds(im, fmt)
+                        # A cut-out's clear pixels take its own colour at every size, as the trees' leaves do.
+                        tex[tex_name] = textures.to_dds(im, fmt, fill=sprites.solid_fill if alpha else None)
                 else:
                     if not cached.exists():
                         cached.write_bytes(textures.to_dds(textures.LIBRARY[mat.texture](), fmt))
@@ -579,6 +583,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         tree_seasons=treefx.seasons(tree_list[2]) if tree_list else ((), {}),
         tree_surfaces=[*ground, "grass"] if "grass" in mat_index else ground,
         retro_materials=retro_materials(mat_scenes, mats),
+        night_glow={name: furniture.SIGN_FACE_GLOW for name in SIGN_FACES},
         # The traffic signals' amber, flashing (`core.signals`, Q1 of the traffic lights research).
         flashing=([signals.AMBER_MATERIAL], signals.flash_condition(), signals.FLASH_EMISSIVE)
         if signals.AMBER_MATERIAL in mat_index else None,
