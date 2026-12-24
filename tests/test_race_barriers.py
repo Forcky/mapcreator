@@ -314,3 +314,42 @@ def test_the_venues_facts_are_whole(way):
             assert 147.2 < lon < 147.4 and -42.8 < lat < -41.6
     ids = [f["id"] for f in doc.get("barriers", [])]
     assert len(ids) == len(set(ids))
+
+
+def test_the_rule_s_rail_turns_away_at_an_open_end_and_not_where_another_goes_on():
+    ctx = oval()
+    line = np.array([[-100.0, -63.0], [100.0, -63.0]])
+    none = shapely.Polygon()
+    out = barriers._flared(line, [], [], none, ctx)
+    assert np.allclose(out[0], [-100.0, -63.0 - barriers.FLARE_OUT_M]) and np.allclose(out[-1], [100.0, -65.0])
+    middle = out[np.abs(out[:, 0]) < 87.0]
+    assert np.allclose(shapely.distance(shapely.LineString(line), shapely.points(middle)), 0.0)
+    on = barriers._flared(line, [np.array([[101.0, -63.0], [140.0, -63.0]])], [], none, ctx)
+    assert np.allclose(on[-1], line[-1]) and np.allclose(on[0], [-100.0, -65.0])
+    assert np.allclose(barriers._flared(line, [], [], shapely.box(95.0, -70.0, 105.0, -64.0), ctx)[-1], line[-1])
+    joined = barriers._flared(line, [], [np.array([[101.0, -67.0], [140.0, -67.0]])], none, ctx)
+    assert np.allclose(joined[-1], [101.0, -67.0])
+
+
+def test_a_mapped_barrier_s_material_says_what_it_is():
+    def kind(tag, material):
+        w = {"id": 7, "tags": {"barrier": tag, "material": material}, "xy": [[-100.0, -65.0], [100.0, -65.0]]}
+        return [(r["kind"], r["estimated"]) for r in barriers.plan(venue([w], **DONE), oval())]
+
+    assert kind("guard_rail", "concrete") == [("concrete", False)] and kind("wall", "metal") == [("rail", False)]
+    assert kind("retaining_wall", "tyres") == [("tyre", False)] and kind("fence", "tires") == [("tyre", False)]
+    assert kind("fence", "metal") == [("fence", False)] and kind("retaining_wall", "concrete") == []
+    assert kind("wall", "stone") == [("rail", True)]
+
+
+def test_a_mapped_rail_s_end_close_to_the_road_turns_away_from_it():
+    rail = {"id": 7, "tags": {"barrier": "guard_rail"}, "xy": [[-60.0, -56.5], [60.0, -56.5]]}
+    [r] = barriers.plan(venue([rail], **DONE), oval())
+    line = np.array(r["line"])
+    assert line[:, 0].min() == pytest.approx(-66.0, abs=0.1) and line[:, 0].max() == pytest.approx(66.0, abs=0.1)
+    assert np.allclose(line[[0, -1], 1], -58.5, atol=0.1)
+    far = {**rail, "xy": [[-60.0, -65.0], [60.0, -65.0]]}
+    assert np.array(barriers.plan(venue([far], **DONE), oval())[0]["line"])[:, 0].max() == pytest.approx(60.0)
+    on = {**rail, "id": 8, "xy": [[62.0, -56.5], [80.0, -57.5]]}
+    first = next(r for r in barriers.plan(venue([rail, on], **DONE), oval()) if r["id"] == "w7")
+    assert np.array(first["line"])[:, 0].max() == pytest.approx(60.0)

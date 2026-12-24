@@ -5,7 +5,8 @@
    `roadside_barriers`, round the outside of the corner at `at`, known only by how far their face stands from the
    road's edge (`from_edge_m`) and how far along the road they run before and after there.
 2. OpenStreetMap's `barrier` ways near the raceway. A mapped wall rarely says what it's made of, so the facts may
-   (`barrier_kinds`, by way id); a wall nobody describes is drawn as guard rail and marked `estimated`.
+   (`barrier_kinds`, by way id), then its own `material` (concrete, tyres, metal); a wall nobody describes is drawn as
+   guard rail and marked `estimated`.
 3. A rule, for the roadside where neither has anything within RULE_REACH_M, unless the facts say the venue's barriers
    are all there (`barriers_complete`). All of it is `estimated`: rail STRAIGHT_M beyond the tarmac on the straights
    and CORNER_M outside a corner, or BEHIND_TRAP_M behind whatever run-off the track has there, and nothing inside a
@@ -50,6 +51,7 @@ PREFIX = "RACE_BARRIER"
 COLLIDER = "1WALL_BARRIER"
 
 KINDS = ("rail", "concrete", "tyre", "fence")
+MADE_OF = {"concrete": "concrete", "tyres": "tyre", "tires": "tyre", "metal": "rail", "steel": "rail"}  # by `material`
 OSM_KINDS = {"guard_rail": "rail", "jersey_barrier": "concrete", "fence": "fence"}  # by `barrier`; `wall`: unknown
 
 # The rule (estimates; Baskerville's own rails stand 6-15 m beyond the tarmac).
@@ -76,6 +78,12 @@ BOX_CLEAR_M = 3.3  # from the middle of a pit box; validation asks for 3 m from 
 LAP_M = 4.0  # the rule's barrier runs on this far behind the end of one close to the road
 MIN_PIECE_M = 3.0
 MIN_RULE_PIECE_M = 24.0
+FLARE_M = 12.0  # the rule's rail turns away from the track over its last metres, so no square end faces a car
+FLARE_OUT_M = 2.0  # by this much
+TURN_M = 6.0  # a mapped rail's end this close to the road is carried on, turning away
+TURN_OUT_M = 2.0
+TURN_NEAR_M = 3.0
+JOIN_M = 6.0  # or it ends where a mapped barrier this near does
 TARMAC_GAP_M = 0.5  # between a barrier's face and the tarmac
 NUDGE_M = 3.0  # a line drawn no further than this over the tarmac's edge is moved off it; further in, it's cut
 SAMPLE_M = 4.0
@@ -169,16 +177,46 @@ def _known(venue: Venue, ctx: Context, taken: set[str]) -> list[dict]:
         out.append({**b, "xy": _beside(f, depth(b), ctx)})
     kinds = {str(k["way"]): k for k in venue.facts.get("barrier_kinds", [])}
     for w in venue.barriers:
-        tag = (w.get("tags") or {}).get("barrier")
-        if str(w["id"]) in taken or len(w["xy"]) < 2 or tag not in ("wall", *OSM_KINDS):
+        tags = w.get("tags") or {}
+        tag, made = tags.get("barrier"), MADE_OF.get(tags.get("material"))
+        if tag == "fence" and made != "tyre":
+            made = None  # a metal fence is a fence
+        if (str(w["id"]) in taken or len(w["xy"]) < 2
+                or (tag not in ("wall", *OSM_KINDS) and not (tag == "retaining_wall" and made == "tyre"))):
             continue
         said = kinds.get(str(w["id"]))
-        out.append(_record(f"w{w['id']}", said["kind"] if said else OSM_KINDS.get(tag, "rail"), w["xy"],
+        kind = said["kind"] if said else made or OSM_KINDS.get(tag, "rail")
+        out.append(_record(f"w{w['id']}", kind, _turned_away(w["xy"], venue, ctx) if kind == "rail" else w["xy"],
                            rows=(said or {}).get("rows", 1), backing=(said or {}).get("backing"),
                            paint=(said or {}).get("paint"),
                            source="OpenStreetMap" + (f"; {said['source']}" if said else ""), licence="ODbL 1.0",
-                           estimated=said.get("estimated", False) if said else tag not in OSM_KINDS))
+                           estimated=(said.get("estimated", False) if said
+                                      else made is None and tag not in OSM_KINDS)))
     return out
+
+
+def _turned_away(xy, venue: Venue, ctx: Context) -> np.ndarray:
+    """A mapped rail carried on by TURN_M, bending away from the track, at an end within TURN_NEAR_M of the road's edge
+    that no other barrier goes on from: a car cutting the bend would meet the rail end on (Sandown). Our estimate."""
+    line = np.asarray(xy, float)
+    road = ctx.tarmac if ctx.road is None else ctx.road
+    for _ in range(2):
+        end, before = line[-1], line[-2]
+        at = shapely.Point(end)
+        if (np.hypot(*(line[0] - end)) > JOIN_M and road.distance(at) < TURN_NEAR_M
+                and sum(shapely.LineString(b["xy"]).distance(at) < JOIN_M
+                        for b in venue.barriers if len(b["xy"]) > 1) <= 1):  # itself
+            way = (end - before) / max(np.hypot(*(end - before)), 1e-9)
+            away = np.array([-way[1], way[0]])
+            middle = ctx.xy[np.argmin(np.hypot(*(ctx.xy - end).T))]
+            away = away if (end - middle) @ away > 0 else -away
+            t = np.linspace(0.0, 1.0, 5)[1:, None]
+            more = end + way * TURN_M * t + away * TURN_OUT_M * t ** 2
+            if (shapely.LineString(np.vstack([end, more])).distance(ctx.tarmac) > TARMAC_GAP_M
+                    and np.isfinite(np.asarray(ctx.ground(*more.T), float)).all()):
+                line = np.vstack([line, more])
+        line = line[::-1]
+    return line
 
 
 def _beside(f: dict, deep: float, ctx: Context) -> np.ndarray:
@@ -339,7 +377,42 @@ def _by_rule(ctx: Context, known: list, close: list = ()) -> list[dict]:
     for k, (line, tyres) in enumerate(_tyre_runs(ctx, out)):
         recs.append(_record(f"rule{k:03d}", "tyre" if tyres else "rail", line, rows=TYRE_ROWS, backing="rail",
                             **common))
-    return recs
+    lines, mapped = [r["xy"] for r in recs], [np.asarray(k, float) for k in known]
+    flared = [_flared(r["xy"], lines[:k] + lines[k + 1:], mapped, road, ctx) if r["kind"] == "rail" else r["xy"]
+              for k, r in enumerate(recs)]
+    return [{**r, "xy": xy} for r, xy in zip(recs, flared)]
+
+
+def _flared(line: np.ndarray, ruled: list[np.ndarray], mapped: list[np.ndarray], keep_off: shapely.Geometry,
+            ctx: Context) -> np.ndarray:
+    """A rail's line with each open end turned away from the track over FLARE_M, or brought to the end of a `mapped`
+    barrier within JOIN_M, so no gap is left between the two. An end that runs on into another of the `ruled` ones or
+    along a mapped one stays, and so does one with no ground, or other tarmac or a trap, where it would go."""
+    if np.hypot(*(line[0] - line[-1])) < 1e-6 or shapely.LineString(line).length < 2 * FLARE_M:
+        return line
+    for _ in range(2):  # the far end, then the near one
+        end = shapely.Point(line[-1])
+        ends = np.array([p for m in mapped for p in (m[0], m[-1])]).reshape(-1, 2)
+        gap = np.hypot(*(ends - line[-1]).T)
+        meets = ends[np.argmin(gap)] if len(gap) and gap.min() < JOIN_M else None
+        if meets is not None or not any(shapely.LineString(o).distance(end) < JOIN_M
+                                        for o in (*ruled, *mapped) if len(o) > 1):
+            g = shapely.LineString(line)
+            start = g.length - FLARE_M
+            kept = shapely.get_coordinates(shapely.ops.substring(g, 0.0, start))
+            at = np.linspace(start, g.length, 7)
+            p = shapely.get_coordinates(shapely.line_interpolate_point(g, at))
+            way = (p[-1] - p[0]) / max(np.hypot(*(p[-1] - p[0])), 1e-9)
+            away = np.array([-way[1], way[0]])
+            road = ctx.xy[np.argmin(np.hypot(*(ctx.xy - p[0]).T))]
+            away = away if (p[0] - road) @ away > 0 else -away
+            to = away * FLARE_OUT_M if meets is None else meets - p[-1]
+            turned = p + to * (((at - start) / FLARE_M) ** 2)[:, None]
+            if (np.isfinite(np.asarray(ctx.ground(*turned.T), float)).all()
+                    and not shapely.LineString(turned).intersects(keep_off)):
+                line = np.vstack([kept, turned[1:]])
+        line = line[::-1]
+    return line
 
 
 def _before_a_drop(want: np.ndarray, edge: np.ndarray, out: np.ndarray, ctx: Context, closed: bool) -> np.ndarray:
