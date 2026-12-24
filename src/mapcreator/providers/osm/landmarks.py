@@ -1,0 +1,146 @@
+"""OpenStreetMap's silos, tanks, water towers, wind turbines, masts, lighthouses, windmills, chimneys and headframes,
+from the local index (`osm.features`' "landmark" kind), as `core.landmarks.Landmark`s.
+
+What OSM says of one's size is used as it stands; the rest is a typical size for its kind (`core.landmarks.complete`).
+A turbine's rotor can come from its model's name, which carries it ("V90-3.0": 90 m).
+
+Left out: whatever is tagged disused, abandoned, in ruins, underground or indoors (a silo's walls stand long after its
+last harvest, so a disused silo, tank, chimney, lighthouse or headframe stays); a `man_made=tower` that isn't a
+communication, observation, cooling or water tower (bell towers, lighting, sirens: `core.landmarks` has no model of
+them); and roof-top masts.
+"""
+
+from __future__ import annotations
+
+import re
+
+import shapely
+
+from mapcreator.core import landmarks as lm
+from mapcreator.providers.osm import features
+
+SOURCE = "OpenStreetMap"
+MAX_HEIGHT_M = 350.0  # taller than anything in Australia that this has a model of, or shorter than MIN: a mistake
+MIN_HEIGHT_M = 2.0
+STAYS_STANDING = {lm.SILO, lm.TANK, lm.WATER_TOWER, lm.CHIMNEY, lm.LIGHTHOUSE, lm.HEADFRAME, lm.WINDMILL, lm.COOLING_TOWER}
+SIMPLE = {"silo": lm.SILO, "storage_tank": lm.TANK, "water_tank": lm.TANK, "gasometer": lm.TANK,
+          "water_tower": lm.WATER_TOWER, "mast": lm.MAST, "communications_tower": lm.MAST, "lighthouse": lm.LIGHTHOUSE,
+          "windpump": lm.WINDPUMP, "chimney": lm.CHIMNEY, "headframe": lm.HEADFRAME}
+TOWERS = {"communication": lm.MAST, "observation": lm.FIRE_TOWER, "watchtower": lm.FIRE_TOWER,
+          "cooling": lm.COOLING_TOWER, "minaret": None}
+NOT_A_MAST = {"lighting", "bell_tower", "siren", "flagpole", "monitoring", "anchor", "minaret", "defensive", "climbing",
+              "diving", "pagoda", "tomb", "bridge"}
+MIN_TANK_M = 3.0
+MIN_LANDMARK_AREA_M2 = 2.0
+
+
+def query(index_path, bbox, epsg: int) -> list[lm.Landmark]:
+    """Every landmark of the index crossing the box, in EPSG:`epsg`. An index built without them raises
+    `index.IndexUnavailable`."""
+    return from_features(features.query(index_path, "landmark", bbox, epsg))
+
+
+def kind_of(tags: dict[str, str]) -> str | None:
+    made, building = tags.get("man_made", ""), tags.get("building", "")
+    if tags.get("generator:source") == "wind":
+        return lm.TURBINE
+    if made == "tower":
+        kind = tags.get("tower:type", "")
+        if kind in TOWERS:
+            return TOWERS[kind]
+        return lm.MAST if not kind and any(k.startswith("communication:") and v != "no" for k, v in tags.items()) else None
+    if made == "mast" and tags.get("tower:type") in NOT_A_MAST:
+        return None
+    if made == "windmill" or (not made and building == "windmill"):
+        # On an Australian farm, the wheel over a bore; a tower mill where it's a building or a monument.
+        return lm.WINDMILL if building or tags.get("historic") else lm.WINDPUMP
+    return SIMPLE.get(made) or SIMPLE.get(building)
+
+
+def _gone(kind: str, tags: dict[str, str]) -> bool:
+    if tags.get("ruins", "no") != "no" or tags.get("location") in ("underground", "indoor", "roof", "rooftop"):
+        return True
+    if tags.get("indoor", "no") != "no" or tags.get("building:part", "no") != "no":
+        return True
+    try:
+        if float(tags.get("layer", 0)) < 0:
+            return True
+    except ValueError:
+        pass
+    idle = any(tags.get(k, "no") != "no" for k in ("disused", "abandoned"))
+    return idle and kind not in STAYS_STANDING
+
+
+def _size(tags: dict[str, str], *keys: str, lo: float, hi: float) -> float | None:
+    for k in keys:
+        v = lm.metres(tags.get(k))
+        if v is not None and lo <= v <= hi:
+            return v
+    return None
+
+
+# A model's name carries its rotor: the first number of two or three digits after the maker's letters, or after the
+# megawatts where the maker puts those first (SWT-3.6-107, GE 3.8-130, SG 5.0-145).
+_MW_FIRST = re.compile(r"\b(?:SWT|SG|GE)[\s-]*\d+(?:[.,]\d+)?[\s-]+(\d{2,3})\b", re.IGNORECASE)
+_LETTERS = re.compile(r"\b(?:V|E|N|GW|MM|M|AW|S|G)[\s-]?(\d{2,3})\b", re.IGNORECASE)
+
+
+def rotor_from_model(tags: dict[str, str]) -> float | None:
+    for key in ("manufacturer:type", "model", "generator:type"):
+        text = tags.get(key, "")
+        m = _MW_FIRST.search(text) or _LETTERS.search(text)
+        if m and 10 <= int(m[1]) <= 200:
+            return float(m[1])
+    return None
+
+
+def rotor_from_output(tags: dict[str, str]) -> float | None:
+    """A rotor for the output tagged, at about 400 W for each square metre it sweeps: an estimate."""
+    m = re.match(r"\s*(\d+(?:[.,]\d+)?)\s*(kW|MW)\b", tags.get("generator:output:electricity", ""), re.IGNORECASE)
+    if not m:
+        return None
+    watts = float(m[1].replace(",", ".")) * (1e6 if m[2].lower() == "mw" else 1e3)
+    d = (4 * watts / (400.0 * 3.14159)) ** 0.5
+    return round(d) if 10 <= d <= 200 else None
+
+
+def from_features(found: list[features.Feature]) -> list[lm.Landmark]:
+    out = []
+    for f in found:
+        t = f.tags
+        kind = kind_of(t)
+        if kind is None or _gone(kind, t):
+            continue
+        c = f.shape.centroid
+        a = lm.Landmark(kind, (c.x, c.y), name=t.get("name", ""), ref=f"{f.osm_type}/{f.osm_id}", source=SOURCE)
+        a.height = _size(t, "height", lo=MIN_HEIGHT_M, hi=MAX_HEIGHT_M)
+        if a.height is None and (guess := _size(t, "est_height", lo=MIN_HEIGHT_M, hi=MAX_HEIGHT_M)):
+            a.height = guess
+            a.estimated.add("height")
+        a.diameter = _size(t, "diameter", "width", lo=0.3, hi=150.0) if kind not in (lm.TURBINE, lm.WINDPUMP) else None
+        if kind == lm.TURBINE:
+            a.rotor = _size(t, "rotor:diameter", lo=5.0, hi=200.0) or rotor_from_model(t)
+            if a.rotor is None and (guess := rotor_from_output(t)):
+                a.rotor = guess
+                a.estimated.add("rotor")
+            a.hub = _size(t, "height:hub", "hub_height", lo=8.0, hi=200.0)
+            if a.height and a.rotor and a.height < 1.05 * a.rotor:
+                # Too low for the blades' tip to clear the ground: it's the hub's height.
+                a.hub, a.height = a.hub or a.height, None
+        elif kind == lm.MAST:
+            built = t.get("tower:construction", "")
+            a.style = {"guyed_tube": "guyed", "guyed_lattice": "guyed", "guyed": "guyed", "lattice": "lattice",
+                       "freestanding": "pole" if t.get("man_made") == "mast" else "lattice", "monopole": "pole",
+                       "tube": "pole", "pole": "pole", "concrete": "pole", "dish": "pole"}.get(built, "")
+            a.diameter = None
+        elif kind in (lm.SILO, lm.TANK, lm.WATER_TOWER, lm.CHIMNEY, lm.FIRE_TOWER):
+            made_of = t.get("material") or t.get("building:material") or ""
+            a.style = {"concrete": "concrete", "reinforced_concrete": "concrete", "metal": "steel", "steel": "steel",
+                       "corrugated_iron": "steel", "metal_plates": "steel", "wood": "timber"}.get(made_of, "")
+        parts = [p for p in shapely.get_parts(f.shape) if p.geom_type == "Polygon" and p.area >= MIN_LANDMARK_AREA_M2]
+        if parts and kind in (lm.SILO, lm.TANK, lm.WATER_TOWER, lm.LIGHTHOUSE, lm.WINDMILL, lm.CHIMNEY, lm.COOLING_TOWER):
+            got = [b for p in parts for b in lm.from_footprint(a, p)]
+        else:
+            got = [a]
+        out += [b for b in got if kind != lm.TANK or b.diameter is None or b.diameter >= MIN_TANK_M]
+    return out

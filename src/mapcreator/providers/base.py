@@ -79,6 +79,15 @@ OSM_WATER = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Silos, tanks, towers, masts and wind turbines from the local OSM index (`osm.landmarks`), built into models: a Produced
+# Work, so attribution is enough.
+OSM_LANDMARKS = Attribution(
+    dataset="Silos, tanks, towers, masts and wind turbines",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 # Vineyards and orchards from the local OSM index (`osm.crops`), planted in rows: a Produced Work, so attribution is enough.
 OSM_CROPS = Attribution(
     dataset="Vineyards and orchards",
