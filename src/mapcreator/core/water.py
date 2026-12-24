@@ -59,6 +59,8 @@ BANK_UNDER_M = 1.5  # less than the 2 m verge, so never as far as a road
 DAM_RAISE_M = 3.0  # or this beside a lake: the outline of a farm dam often runs a few metres down its wall
 DAM_SHARE = 0.05  # a lake with more of its shore lower than that isn't where the DEM is, and isn't drawn
 BANK_CLEAR_M = 1.5  # and none closer than this to the road's own ground
+EDGE_M = 0.9  # drawn this far past its shoreline, in under the bank: the terrain comes up through it between the points
+ENCLOSED = 0.5  # satellite water with more of its shore than this beside mapped water is a bar or island there
 SHORE_BAND_M = 6.0  # the water's level is read from the ground this far inside its shoreline: some DEMs hold depths
 LEVEL_REACH_M = 10.0
 LEVEL_SHARE = 0.25  # the low side of those heights: the rest is bank, where the map and the DEM differ by a metre
@@ -169,13 +171,15 @@ def _shore_points(poly, region) -> np.ndarray:
 
 def bodies(is_water, region, dem_sample: Sampler, known: list[WaterBody] | None = None) -> list[WaterBody]:
     """The satellite's water. `known`: the mapped water (`mapped`), which it adds to only where it's more than a strip
-    beside it."""
+    beside it, or a bar in it that was under water when the satellite passed."""
     out = []
     polygons = mask_polygons(is_water, region)
     if known and polygons:
         rest = shapely.union_all(polygons).difference(shapely.union_all([b.polygon for b in known]))
         rest = rest.buffer(-SATELLITE_CLEAR_M).buffer(SATELLITE_CLEAR_M).intersection(rest)
-        polygons = [p for p in _polygons(rest) if p.area >= MIN_AREA_M2]
+        beside = shapely.union_all([b.polygon for b in known]).buffer(SATELLITE_CLEAR_M)
+        polygons = [p for p in _polygons(rest) if p.area >= MIN_AREA_M2
+                    and p.boundary.intersection(beside).length <= ENCLOSED * p.length]
     for poly in polygons:
         pts = _shore_points(poly, region)
         h = np.asarray(dem_sample(pts[:, 0], pts[:, 1]), dtype=float)
@@ -218,9 +222,10 @@ def _channels(line, width: float, dem_sample: Sampler) -> list[shapely.Geometry]
     return out
 
 
-def mapped(shapes: list[Mapped], corridor, footprint, dem_sample: Sampler) -> list[WaterBody]:
+def mapped(shapes: list[Mapped], corridor, footprint, dem_sample: Sampler, coarse: bool = False) -> list[WaterBody]:
     """The mapped water in the corridor, clear of the road's `footprint`, with its levels. A river's are found on the
-    whole of it, the part under an embankment too, so its two sides agree."""
+    whole of it, the part under an embankment too, so its two sides agree. `coarse`: the DEM is a 30 m one, whose heights
+    along a river jump by metres (trees read as ground), so a river keeps to the low side of them (`_downhill`)."""
     def pieces(geoms):
         if not geoms:
             return []
@@ -262,7 +267,7 @@ def mapped(shapes: list[Mapped], corridor, footprint, dem_sample: Sampler) -> li
         level_lakes.append((poly, level))
         add(poly, level)
     for poly in rivers:
-        surface = _river(poly, corridor, dem_sample, level_lakes)
+        surface = _river(poly, corridor, dem_sample, level_lakes, coarse)
         if surface is not None:
             add(poly, float(np.median(surface[:, 2])), surface,
                 guessed is not None and poly.intersection(guessed).area > 0.5 * poly.area)
@@ -309,7 +314,7 @@ def onto_banks(outlined, xy: np.ndarray, road_xy: np.ndarray) -> tuple[np.ndarra
     return out, keep
 
 
-def _river(poly, corridor, dem_sample: Sampler, lakes) -> np.ndarray | None:
+def _river(poly, corridor, dem_sample: Sampler, lakes, coarse: bool = False) -> np.ndarray | None:
     """A river's surface: points along its banks and their levels (n, 3), or None where the DEM has nothing there."""
     poly = shapely.segmentize(poly, STEP_M)
     tri = shapely.get_parts(shapely.constrained_delaunay_triangles(poly))
@@ -369,13 +374,14 @@ def _river(poly, corridor, dem_sample: Sampler, lakes) -> np.ndarray | None:
         return spsolve(csr_matrix(diags(w + 1e-9) + lap).tocsc(), w * z)
 
     level = smooth(level, weight, SMOOTH_ALONG_M)
-    level = _downhill(level, csr_matrix((length, (a, b)), shape=(n, n)))
+    level = _downhill(level, csr_matrix((length, (a, b)), shape=(n, n)), coarse)
     return np.column_stack([xy, smooth(level, np.ones(n), STEP_M)])
 
 
-def _downhill(level: np.ndarray, graph) -> np.ndarray:
+def _downhill(level: np.ndarray, graph, low: bool = False) -> np.ndarray:
     """Levels that never rise on the way down the river: the middle of two such answers, the bumps cut through and the
-    hollows filled. The way down is the shortest one through the water to its lower end."""
+    hollows filled. With `low`, only the first: water far under its banks looks right, and over them it doesn't. The way
+    down is the shortest one through the water to its lower end."""
     first = dijkstra(graph, directed=False, indices=int(np.argmin(level)))
     one = int(np.argmax(np.where(np.isfinite(first), first, -1.0)))
     d = dijkstra(graph, directed=False, indices=one)
@@ -388,7 +394,7 @@ def _downhill(level: np.ndarray, graph) -> np.ndarray:
         filled[i] = max(filled[i], filled[back[i]])
     for i in reversed(order):
         cut[back[i]] = min(cut[back[i]], cut[i])
-    return (filled + cut) / 2
+    return cut if low else (filled + cut) / 2
 
 
 def banks(water: list[WaterBody], corridor, footprint) -> np.ndarray:
@@ -455,12 +461,28 @@ def lowered(dem_sample: Sampler, water: list[WaterBody]) -> Sampler:
     return sample
 
 
-def meshes(water: list[WaterBody], frame: LocalFrame, material: str = "water") -> list[Mesh]:
-    """The surfaces, one or more meshes per body (split under the vertex limit), facing up."""
+def _drawn(b: WaterBody, water: list[WaterBody], under) -> list[shapely.Polygon]:
+    """What's drawn of a body. The terrain rises from the bed to the bank across a mapped shoreline, so it's below the
+    water right at it, and the surface goes on EDGE_M to where the ground has come up through it. Not onto other water,
+    nor further in `under` the road's banks."""
+    if not b.mapped:
+        return [b.polygon]
+    wide = b.polygon.buffer(EDGE_M, quad_segs=2)
+    others = [o.polygon for o in water if o is not b and o.polygon.intersects(wide)]
+    if under is not None:
+        others.append(under)
+    return _polygons(wide.difference(shapely.union_all(others)).simplify(0.05)) if others else [wide]
+
+
+def meshes(water: list[WaterBody], frame: LocalFrame, material: str = "water", footprint=None) -> list[Mesh]:
+    """The surfaces, one or more meshes per body (split under the vertex limit), facing up. `footprint`: the road's own
+    ground."""
     out: list[Mesh] = []
+    under = footprint.buffer(-BANK_UNDER_M) if footprint is not None else None
     for b in water:
+        shape = shapely.MultiPolygon(_drawn(b, water, under))
         tris = [np.asarray(t.exterior.coords)[:3] for t in shapely.constrained_delaunay_triangles(
-            b.polygon if b.surface is None else shapely.segmentize(b.polygon, STEP_M)).geoms]
+            shape if b.surface is None else shapely.segmentize(shape, STEP_M)).geoms]
         if not tris:
             continue
         per = MAX_VERTICES // 3
