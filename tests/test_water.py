@@ -99,3 +99,171 @@ def test_csp_water_shader_is_configured_only_when_there_is_water():
     assert "[Material_Water]" in with_water and "Materials=water" in with_water and "Type=SEA" in with_water
     dry = package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="t")
     assert "Material_Water" not in dry and "INCLUDE" not in dry
+
+
+# ----- mapped water -----
+
+RIVER = shapely.LineString([(E0 - 600, N0 + 60), (E0 - 100, N0 + 40), (E0 + 300, N0 + 90), (E0 + 900, N0 + 60)]).buffer(5)
+
+
+def valley(x, y):
+    """Ground falling 1 in 100 to the east, with a river 10 m wide set 1.5 m into it, read with 0.2 m of noise, and a
+    false dam 1 m high where a log lies across."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    fall = 30.0 - (x - E0) / 100.0
+    rng = np.random.default_rng(1)
+    bed = fall - 1.5 + rng.normal(0, 0.1, x.shape) + np.where(np.abs(x - E0 - 100) < 3, 1.0, 0.0)
+    return np.where(shapely.distance(RIVER, shapely.points(x, y)) < 0.5, bed, fall)
+
+
+def corridor_and_road():
+    road = shapely.LineString([(E0 - 400, N0), (E0 + 800, N0)])
+    return road.buffer(300), road.buffer(8)
+
+
+def river():
+    return water.mapped([water.Mapped(RIVER, flowing=True)], *corridor_and_road(), valley)
+
+
+def test_a_narrow_river_falls_along_its_length_and_never_rises():
+    (b,) = river()
+    assert b.surface is not None and b.polygon.area == pytest.approx(
+        RIVER.intersection(corridor_and_road()[0]).area, rel=0.05)
+    x = np.arange(E0 - 390, E0 + 790, 5.0)
+    line = shapely.LineString([(E0 - 600, N0 + 60), (E0 - 100, N0 + 40), (E0 + 300, N0 + 90), (E0 + 900, N0 + 60)])
+    y = np.interp(x, *np.array(line.coords).T)
+    z = b.level_at(x, y)
+    assert np.diff(z).max() < 0.01  # not even at the false dam
+    assert np.abs(z - (28.5 - (x - E0) / 100.0)).max() < 0.5
+
+
+def test_the_river_lies_between_its_banks():
+    bodies = river()
+    (b,), (corridor, road) = bodies, corridor_and_road()
+    ground = water.lowered(valley, bodies)
+    pts = water.banks(bodies, corridor, road)
+    inside = shapely.contains_xy(b.polygon, pts[:, 0], pts[:, 1])
+    assert inside.any() and (~inside).any()
+    above = ground(pts[:, 0], pts[:, 1]) - b.level_at(pts[:, 0], pts[:, 1])
+    assert (above[inside] <= -water.DEPTH_M + 1e-6).all() and (above[~inside] >= water.BANK_LIP_M - 1e-6).all()
+    assert not shapely.contains_xy(road, pts[:, 0], pts[:, 1]).any()
+    (m,) = water.meshes(bodies, LocalFrame(E0, N0, 0.0))
+    m.validate()
+    assert np.ptp(m.positions[:, 1]) > 8.0
+
+
+def test_a_river_under_the_road_is_level_either_side_and_off_the_road():
+    across = shapely.LineString([(E0, N0 - 300), (E0, N0 + 300)]).buffer(6)
+    corridor, road = corridor_and_road()
+    bodies = water.mapped([water.Mapped(across, flowing=True)], corridor, road,
+                          lambda x, y: 10.0 - np.abs(np.asarray(y, float) - N0 - 300) / 200)
+    assert len(bodies) == 2
+    assert all(b.polygon.distance(shapely.LineString([(E0 - 400, N0), (E0 + 800, N0)])) > 6 for b in bodies)
+    a, b = (float(w.level_at(np.array([E0]), np.array([y]))[0])
+            for w, y in zip(sorted(bodies, key=lambda w: w.polygon.centroid.y), (N0 - 9, N0 + 9)))
+    assert a == pytest.approx(b, abs=0.2)
+
+
+def test_a_lake_is_level_and_one_the_ground_contradicts_is_left_out():
+    pond = [water.Mapped(LAKE, flowing=False)]
+    (b,) = water.mapped(pond, *corridor_and_road(), dem)
+    assert b.surface is None and 4.6 < b.level < 5.2
+    # An outline half off a hillside: the DEM knows of no wall that could hold it.
+    assert water.mapped(pond, *corridor_and_road(), lambda x, y: (np.asarray(y, float) - N0) / 3) == []
+
+
+def test_a_river_mapped_as_a_line_is_drawn_only_in_a_channel():
+    line = shapely.LineString([(E0 - 300, N0 + 60), (E0 + 300, N0 + 60)])
+    shapes = [water.Mapped(line, flowing=True, width_m=4.0)]
+
+    def gully(x, y):
+        return np.where(np.abs(np.asarray(y, float) - N0 - 60) < 4, 9.0, 11.0)
+
+    (b,) = water.mapped(shapes, *corridor_and_road(), gully)
+    assert b.estimated and water.summary([b])["estimated_width"] == 1
+    assert water.mapped(shapes, *corridor_and_road(), lambda x, y: np.asarray(y, float) - N0) == []  # a hillside
+
+
+def test_satellite_water_adds_to_the_map_but_not_strips_beside_it():
+    known = water.mapped([water.Mapped(LAKE, flowing=False)], *corridor_and_road(), dem)
+    bigger = LAKE.buffer(9)
+    other = shapely.Point(E0 + 600, N0 + 150).buffer(60)
+    found = water.bodies(lambda x, y: shapely.contains_xy(shapely.union(bigger, other), x, y), region(), dem, known)
+    assert len(found) == 1 and found[0].polygon.intersects(other) and not found[0].mapped
+
+
+def test_trees_stand_on_the_bank_not_in_the_river():
+    out = water.outline([water.Mapped(RIVER, flowing=True), water.Mapped(LAKE, flowing=False)])
+    road = np.column_stack([np.arange(E0 - 400, E0 + 800, 1.0), np.full(1200, N0)])
+    xy = np.array([(E0 - 100, N0 + 42.0), (E0 + 200, N0 + 150.0), (E0, N0 + 200.0)])
+    at, keep = water.onto_banks(out, xy, road)
+    assert keep.tolist() == [True, False, True]  # over the river, out on the lake, on land
+    assert not water.covered(out, at[keep]).any()
+    assert np.hypot(*(at[0] - xy[0])) < 6 and (at[2] == xy[2]).all()
+
+
+def test_the_list_s_dry_and_built_water_is_left_out(monkeypatch):
+    from mapcreator.providers.tas_list import waterways as tas
+
+    ring = [[0, 0], [0, 100], [100, 100], [100, 0], [0, 0]]
+
+    def area(kind, sub, perennial):
+        return {"attributes": {"HYDARTY1": kind, "HYDARTY2": sub, "PERENNIAL": perennial}, "geometry": {"rings": [ring]}}
+
+    def fetch(layer, bbox, fields, where, settings):
+        if layer == tas.LINES:
+            return [{"attributes": {"HYD_CLASS": "Minor River"}, "geometry": {"paths": [[[0, 0], [50, 0]]]}},
+                    {"attributes": {"HYD_CLASS": "Tributary"}, "geometry": {"paths": [[[0, 0], [50, 0]]]}}]
+        return [area("Watercourse", "Watercourse", "Perennial"), area("Watercourse", "Watercourse", "Intermittent"),
+                area("Water Body", "Natural or dammed freshwa", "Perennial"), area("Water Body", "Swimming pool", "Perennial"),
+                area("Artificial Watercourse", "Spillway", "Perennial"), area("Estuary", "Stream", "N/A")]
+
+    monkeypatch.setattr(tas, "_fetch", fetch)
+    got = tas.waterways((0, 0, 1, 1), None)
+    assert [(m.flowing, m.width_m) for m in got] == [(True, None), (False, None), (False, None), (True, 3.0)]
+
+
+def test_on_a_coarse_dem_a_river_keeps_under_the_low_ground_beside_it():
+    def bumpy(x, y):  # a river falling east, with a stand of trees the DEM reads as ground on one stretch of it
+        x = np.asarray(x, float)
+        return 20.0 - (x - E0) / 500 + 6.0 * np.exp(-(((x - E0 - 150) / 60) ** 2))
+
+    def over_the_banks(coarse):
+        got = water.mapped([water.Mapped(RIVER, flowing=True)], *corridor_and_road(), bumpy, coarse)
+        assert got
+        out = [shapely.get_coordinates(shapely.segmentize(b.polygon.buffer(1).boundary, 5)) for b in got]
+        return max(float(np.max(b.level_at(*p.T) - bumpy(*p.T))) for b, p in zip(got, out))
+
+    assert over_the_banks(True) < 0.3 < 1.0 < over_the_banks(False)
+
+
+def test_mapped_water_is_drawn_on_into_its_bank_but_not_onto_other_water_or_far_under_a_road():
+    corridor, road = corridor_and_road()
+    lake = water.WaterBody(LAKE, 5.0, mapped=True)
+    pond = water.WaterBody(shapely.Point(E0 + 300, N0 + 150).buffer(19.5), 5.2, mapped=True)  # half a metre away
+    under = shapely.box(E0 + 100, N0 + 60, E0 + 300, N0 + 75)
+
+    def drawn(**kw):
+        frame, out = LocalFrame(E0, N0, 0.0), []
+        for m in water.meshes([lake, pond], frame, **kw):
+            p = m.positions.astype(float)
+            out.append(shapely.union_all(shapely.polygons(
+                np.stack([p[m.triangles][..., 0] + E0, N0 - p[m.triangles][..., 2]], axis=-1)), grid_size=0.001))
+        return out
+
+    a, b = drawn()
+    assert a.contains(LAKE.buffer(-0.1)) and a.area > LAKE.buffer(0.7).area
+    assert a.intersection(pond.polygon).area < 0.1 and b.intersection(LAKE).area < 0.1
+    clipped = drawn(footprint=under)[0]
+    assert clipped.intersection(under.buffer(-water.BANK_UNDER_M)).area < 0.1
+
+
+def test_a_bar_the_satellite_saw_under_water_is_no_pond_inside_the_river():
+    river = shapely.box(E0 - 200, N0 + 100, E0 + 400, N0 + 250)
+    bar = shapely.box(E0 + 50, N0 + 150, E0 + 130, N0 + 190)
+    known = [water.WaterBody(river.difference(bar), 5.0, mapped=True)]
+
+    def is_water(x, y):
+        return shapely.contains_xy(river, x, y)
+
+    assert water.bodies(is_water, region(), dem, known) == []
