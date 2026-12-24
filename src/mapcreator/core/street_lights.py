@@ -31,7 +31,8 @@ the other side, and is left out if neither has room. So a real street tree never
 **Roundabouts** (`rings_for`, `core.roundabouts`): one whose arc the route drives is lit (its `lit` tag, a kerb, or a
 lit street either side) has lights of its own about every RING_SPACING_M, at least one due on each part, all on its
 outer edge: along the route's arc, and along the rest of the ring. They take the place of the street's own lights on
-the arc, and of any within RING_APART_M of the arc's; the street's spacing starts again from the arc's last. On the arc
+the arc, and of any within RING_APART_M of the arc's. The street's next light either way is due RING_NEXT_M from the
+arc's at most, and its spacings on the way to a ring are shortened to fit (`due`). On the arc
 a column may stand right up to a side road's mouth as paved (`mesh_stage.up_to_mouths_on_arcs`); on the rest of the ring
 they keep off the exits' and the splitters' mouths. There's no light on the island.
 
@@ -111,6 +112,8 @@ PAINT = ("parking_paint", "sign_paint")
 # -- roundabouts (estimates) -------------------------------------------------------------------------------------------
 RING_SPACING_M = 25.0
 RING_APART_M = 15.0  # nearest a street's own light is due to one on a ring's arc
+RING_NEXT_M = 36.0  # and furthest: a local street's 50 m left a dark patch between the bright ring and its next light
+FIT_SLACK = 0.1  # a stretch up to an arc may have spacings this share of one too long in all before it gets another light
 RING_LIGHTS_M = 10.0  # and nearest a light on the rest of the ring stands to any other
 PAVED_CLEAR_M = 0.6  # a column on the rest of the ring keeps this far from its exits' and splitters' paving
 
@@ -285,37 +288,45 @@ def rings_for(records: Sequence[dict], p: Plan) -> list[Ring]:
 
 
 def due(s, p: Plan, rings: Sequence[Ring] = ()) -> list[tuple[float, Kind, str | None]]:
-    """Where a light is due along the route, and the one side it may stand on, if it's to be one: every spacing of the
-    road's class there along each lit stretch, from half of one in; on a ring's arc, as `_evenly` has them."""
-    arcs = {}
+    """Where a light is due along the route, and the one side it may stand on, if it's to be one. On a ring's arc, as
+    `_evenly` has them. Along each lit stretch between, every spacing of the road's class there, the first half of one
+    in from a dark end and RING_NEXT_M at most from an arc's light; a stretch that runs up to an arc has its spacings
+    shortened to fit, so none is left long."""
+    s = np.asarray(s, float)
+    arcs, on_arc = {}, np.zeros(len(s), bool)
     for ring in rings:
         a, b = ring.arc
+        on_arc[a:b + 1] = True
         for d in _evenly(float(s[b] - s[a])):
             i = int(np.searchsorted(s, s[a] + d))
             if p.lit[i]:
                 arcs[i] = ring.side
-    on_arc = np.zeros(len(s), bool)
-    for ring in rings:
-        on_arc[ring.arc[0]:ring.arc[1] + 1] = True
+    out = [(float(s[i]), MAIN if p.main[i] else LOCAL, side) for i, side in arcs.items()]
+    spacing = np.where(p.main, MAIN.spacing_m, LOCAL.spacing_m)
     near = np.array([s[i] for i in arcs], float)
-    out, since = [], None
-    for i in range(len(s)):
-        if i in arcs:
-            out.append((float(s[i]), MAIN if p.main[i] else LOCAL, arcs[i]))
-            since = s[i]
-            continue
-        if p.lit[i] and since is not None and (on_arc[i] or (len(near) and np.abs(near - s[i]).min() < RING_APART_M)):
-            continue
-        if not p.lit[i]:
-            since = None
-            continue
-        kind = MAIN if p.main[i] else LOCAL
-        if since is None:
-            since = s[i] - kind.spacing_m / 2
-        if s[i] - since >= kind.spacing_m:
-            out.append((float(s[i]), kind, None))
-            since = s[i]
-    return out
+    if len(near):
+        close = np.abs(s[:, None] - near[None]).min(axis=1) <= RING_NEXT_M
+        spacing = np.where(close, np.minimum(spacing, RING_NEXT_M), spacing)
+    # How many spacings along the route each station is.
+    count = np.concatenate([[0.0], np.cumsum(np.diff(s) / ((spacing[1:] + spacing[:-1]) / 2))])
+    # Each lit stretch is cut at the arcs' lights: (first station, last, whether each is an arc's light).
+    lit = np.concatenate([[False], p.lit, [False]])
+    starts, ends = np.flatnonzero(lit[1:] & ~lit[:-1]), np.flatnonzero(lit[:-1] & ~lit[1:]) - 1
+    for start, end in zip(starts, ends):
+        cuts = [start, *(i for i in sorted(arcs) if start < i < end), end]
+        for i, j in zip(cuts, cuts[1:]):
+            first = 1.0 if i in arcs else 0.5
+            total = float(count[j] - count[i])
+            fit = 1.0
+            if j in arcs:
+                whole = first + max(math.ceil(total - first - FIT_SLACK), 0)
+                fit = total / whole
+            at = np.arange(first, total / fit - (0.5 if j in arcs else -1e-6)) * fit + count[i]
+            for d in np.interp(at, count, s):
+                k = min(int(np.searchsorted(s, d - 1e-6)), len(s) - 1)
+                if not on_arc[k] and (not len(near) or np.abs(near - d).min() >= RING_APART_M):
+                    out.append((float(s[k]), MAIN if p.main[k] else LOCAL, None))
+    return sorted(out, key=lambda q: q[0])
 
 
 def obstacles(meshes: Sequence[Mesh], frame: LocalFrame, prefixes: tuple = STANDING) -> np.ndarray:
