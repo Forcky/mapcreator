@@ -374,9 +374,7 @@ class DevRouter:
 
     def preview(self, waypoints: Sequence[Waypoint], *, circuit: bool = False) -> RoutePreview:
         region = _region_logged(waypoints)
-        if circuit:  # never eased: a moved end or a dropped point would break the lap
-            return _logged(waypoints, lambda: self._route(waypoints, region, circuit=True))
-        return _logged(waypoints, lambda: _eased(waypoints, region, self._route))
+        return _logged(waypoints, lambda: _eased(waypoints, region, self._route, circuit))
 
     def _route(self, waypoints: Sequence[Waypoint], region: Region,
                avoid: Sequence[tuple[float, float]] = (), *, circuit: bool = False) -> RoutePreview:
@@ -499,9 +497,7 @@ class GraphHopperRouter:
 
     def preview(self, waypoints: Sequence[Waypoint], *, circuit: bool = False) -> RoutePreview:
         region = _region_logged(waypoints)
-        if circuit:  # never eased: a moved end or a dropped point would break the lap
-            return _logged(waypoints, lambda: self._route(waypoints, region, circuit=True))
-        return _logged(waypoints, lambda: _eased(waypoints, region, self._route))
+        return _logged(waypoints, lambda: _eased(waypoints, region, self._route, circuit))
 
     def _route(self, waypoints: Sequence[Waypoint], region: Region,
                avoid: Sequence[tuple[float, float]] = (), *, circuit: bool = False) -> RoutePreview:
@@ -814,10 +810,12 @@ def on_preview(preview: RoutePreview, waypoints: Sequence[Waypoint], within_m: f
     return True
 
 
-def _eased(waypoints: Sequence[Waypoint], region: Region, route: Callable[..., RoutePreview]) -> RoutePreview:
+def _eased(waypoints: Sequence[Waypoint], region: Region, route: Callable[..., RoutePreview],
+           circuit: bool = False) -> RoutePreview:
     """A router's preview, with a route that turns back put right where the points allow it (`easing`)."""
-    return easing.ease(lambda points, avoid: route(points, region, avoid), waypoints, region.to_xy(),
-                       (RoutingError, OutOfArea))
+    how = {"circuit": True} if circuit else {}
+    return easing.ease(lambda points, avoid: route(points, region, avoid, **how), waypoints, region.to_xy(),
+                       (RoutingError, OutOfArea), circuit=circuit)
 
 
 def _logged(waypoints: Sequence[Waypoint], route: Callable[[], RoutePreview]) -> RoutePreview:

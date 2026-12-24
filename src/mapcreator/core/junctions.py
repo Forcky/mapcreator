@@ -858,26 +858,37 @@ def masks(ms: list[Mouth], s: np.ndarray) -> dict[str, np.ndarray]:
     return out
 
 
-def side_band(m: Mouth, s: np.ndarray, xy: np.ndarray, width_m: float | None = None) -> shapely.Geometry:
-    """The ground on the mouth's side of the centreline near its junction, as far out as its side road reaches."""
+def side_band(m: Mouth, s: np.ndarray, xy: np.ndarray, width_m: float | None = None,
+              beyond_m: float = 0.0) -> shapely.Geometry:
+    """The ground on the mouth's side of the centreline near its junction, as far out as its side road reaches, and
+    `beyond_m` further along the road at each end."""
     reach = float(cumulative(m.line)[-1]) + 60.0
     idx = np.flatnonzero(np.abs(np.asarray(s) - m.station_m) <= reach)
     if len(idx) < 2:
         idx = np.arange(len(s))
     w = width_m if width_m is not None else reach
-    return shapely.LineString(np.asarray(xy)[idx]).buffer(w if m.side == "L" else -w, single_sided=True)
+    along = np.asarray(xy, float)[idx]
+    if beyond_m > 0:
+        ends = []
+        for end, inner in ((along[0], along[1]), (along[-1], along[-2])):
+            step = np.hypot(*(end - inner))
+            ends.append(end + (end - inner) * (beyond_m / step if step > 0 else 0.0))
+        along = np.vstack([ends[0], along, ends[1]])
+    return shapely.LineString(along).buffer(w if m.side == "L" else -w, single_sided=True)
 
 
 def side_road(m: Mouth, s: np.ndarray, xy: np.ndarray, beyond_m: float = 0.0) -> shapely.Geometry:
     """A side road's carriageway widened by `beyond_m` either side, kept to its own side of the mainline; and its
     stub's paved outline widened as much, whole: a stub is on its own side by construction, and on a bending road
     the side band can miss the far end of one that bends too. The `beyond_m` runs past the side road's cut end as well:
-    a trunk just past it reached back onto the road, which validation refuses (21 Dec 2026, in production)."""
+    a trunk just past it reached back onto the road, which validation refuses (21 Dec 2026, in production). And past
+    the ends of the side band, which near the route's start or finish cut across a side road that leaves at an angle."""
     line = np.asarray(m.line, float)
     step = np.hypot(*(line[-1] - line[-2]))
     if beyond_m > 0 and step > 0:
         line = np.vstack([line, line[-1] + (line[-1] - line[-2]) * (beyond_m / step)])
-    road = shapely.LineString(line).buffer(m.half_m + beyond_m, cap_style="flat").intersection(side_band(m, s, xy))
+    road = shapely.LineString(line).buffer(m.half_m + beyond_m, cap_style="flat")
+    road = road.intersection(side_band(m, s, xy, beyond_m=beyond_m))
     if m.outline is None:
         return road
     return shapely.union(road, m.outline.buffer(beyond_m) if beyond_m > 0 else m.outline)

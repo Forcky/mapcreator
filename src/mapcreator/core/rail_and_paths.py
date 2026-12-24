@@ -550,6 +550,14 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
         ok = np.isfinite(h)
         under_at.append(xs[ok])
         under_h.append(h[ok])
+    # And at the deck's own corners as it's drawn, which validation reads: a kerb's narrow ramp falls between samples.
+    drawn = decks.stations(deck_line, STEP_M)
+    for off in (-width / 2, width / 2):
+        q = decks.offset(drawn, off)
+        h = np.asarray(road(q[:, 0], q[:, 1]), float)
+        ok = np.isfinite(h)
+        under_at.append(cumulative(drawn)[ok])
+        under_h.append(h[ok])
     under_at, under_h = np.concatenate(under_at), np.concatenate(under_h)
     if not len(under_h):
         return _left_out(rec, "it doesn't pass over the built road")
@@ -670,7 +678,24 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
     n_piers = 0
     hs_along, hs_depth = HEADSTOCK
     r = decks.COLUMN_R
-    for x in piers:
+    offsets = [0.0] if spec.columns == 1 else [-(width / 2 - 2 * r), width / 2 - 2 * r]
+
+    def pier_fits(x):
+        """No column on a built road, and the headstock clear of any it reaches over by what the deck keeps."""
+        if not 0.0 < x < deck_len or _inside(x, pier_out):
+            return False
+        p, h = _point_at(deck_line, x), _heading_at(deck_line, x)
+        side = np.array([-h[1], h[0]])
+        if any(_on_road(road, p + side * o, h, 2 * r, 2 * r) for o in offsets):
+            return False
+        over = _road_under(road, p, h, hs_along, width + 0.4)
+        return not np.isfinite(over) or float(underside(x)) - hs_depth - over >= needed
+
+    for planned in piers:
+        # Planned off the roads the deck crosses, as mapped: a road as built can be wider, or another run beside it.
+        x = next((planned + d for d in PIER_SHIFTS_M if pier_fits(planned + d)), None)
+        if x is None:
+            continue  # nowhere near for it to stand: the span is left long
         p, h = _point_at(deck_line, x), _heading_at(deck_line, x)
         u = float(underside(x))
         g = _ground_under(ground, p, h, hs_along, width)
@@ -678,9 +703,6 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
             continue  # the ground is (nearly) up to the deck here: no pier needed
         concrete.append(decks.box(p, h, hs_along, width + 0.4, u - hs_depth, u))
         side = np.array([-h[1], h[0]])
-        offsets = [0.0] if spec.columns == 1 else [-(width / 2 - 2 * r), width / 2 - 2 * r]
-        if any(_on_road(road, p + side * o, h, 2 * r, 2 * r) for o in offsets):
-            continue
         for o in offsets:
             q = p + side * o
             concrete.append(decks.prism(q, r, g - style.PIER_EMBED_M, u - hs_depth))
@@ -746,14 +768,23 @@ def _heading_at(line: np.ndarray, at: float) -> np.ndarray:
 ABUT_SHIFTS_M = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0)
 
 
+PIER_SHIFTS_M = (0.0, *(sign * d for d in (0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0) for sign in (1, -1)))
+
+
 def _on_road(road, p: np.ndarray, h: np.ndarray, length: float, width: float, margin: float = 0.1) -> bool:
     """Whether any of a box's footprint, grown by `margin`, is over the built road (`road(e, n)`)."""
+    return bool(np.isfinite(_road_under(road, p, h, length, width, margin)))
+
+
+def _road_under(road, p: np.ndarray, h: np.ndarray, length: float, width: float, margin: float = 0.1) -> float:
+    """The built road's highest place under a box's footprint, grown by `margin`; NaN with no road there."""
     side = np.array([-h[1], h[0]])
     a = np.linspace(-1, 1, max(int(math.ceil(length / 0.25)), 1) + 1) * (length / 2 + margin)
     b = np.linspace(-1, 1, max(int(math.ceil(width / 0.25)), 1) + 1) * (width / 2 + margin)
     aa, bb = np.meshgrid(a, b)
     pts = p + aa.reshape(-1, 1) * h + bb.reshape(-1, 1) * side
-    return bool(np.isfinite(np.asarray(road(pts[:, 0], pts[:, 1]), float)).any())
+    z = np.asarray(road(pts[:, 0], pts[:, 1]), float)
+    return float(np.nanmax(z)) if np.isfinite(z).any() else float("nan")
 
 
 def _ground_under(ground, p: np.ndarray, h: np.ndarray, length: float, width: float) -> float:
