@@ -45,8 +45,9 @@ VicRoads, and Austroads' AGTM Part 10 (the research's 4a):
   with the traffic beside them. Every lens and figure goes in a lens mesh of its start slot, group and colour
   (`lens_key`, on `LENS_MATERIAL`), and a track Lua script lights them (`cycle_script`). The posts, faces and
   everything else are as in the flashing build.
-- **Collision** (Q5): every signal and blade post is solid, an invisible box round it from a metre below the verge
-  to `COLLIDER_TOP_M` (`1WALL_SIGNAL_k`). Lanterns, boards, arms and blades are visual only.
+- **Collision:** every signal post is solid (Q5), an invisible box round it from a metre below the verge to
+  `COLLIDER_TOP_M` (`1WALL_SIGNAL_k`). Lanterns, boards, arms and blades are visual only, and so is a blade's own post:
+  it's a thin tube that a real car knocks over, but as a solid box it stopped cars dead (docs/ac-format.md).
 
 **Street-name blades** at every junction of two differently named roads (`blades_for`), from `junctions.json` and the
 route's own names either side: black lettering on white, both faces, one blade per name, each along the road it
@@ -917,7 +918,7 @@ class Built:
     atlas: Atlas | None
     stats: dict
     records: list = field(default_factory=list)  # each site and named junction as drawn (`04_mesh/signals.json`)
-    # Every solid post drawn, signal, mast or blade post, as (e, n, the ground under it): the regulatory signs
+    # Every post drawn, signal, mast or blade post, as (e, n, the ground under it): the regulatory signs
     # (`core.signs`) go on one where theirs would stand beside it.
     posts: list = field(default_factory=list)
 
@@ -1085,6 +1086,7 @@ def build(sites: Sequence[dict], blade_sites: Sequence[BladeSite], road: _Road, 
              "blade_junctions": 0, "blade_posts": 0, "blades": 0, "blades_on_signal_posts": 0}
     by_node = junction_spans(mouths)
     signal_posts: dict[int, dict] = {}  # node -> {(side, end): Post}
+    blade_posts: list[tuple] = []  # (e, n, h): drawn, not solid
     records = []
     for site in sites:
         at = station_of(site) if station_of is not None else float(site["at_m"])
@@ -1182,7 +1184,7 @@ def build(sites: Sequence[dict], blade_sites: Sequence[BladeSite], road: _Road, 
                     continue
                 e, n, h = road.place(i, side, BLADE_OFFSET_M)
                 p = Post(side, end, i, e, n, h)
-                b.collider(e, n, h - COLLIDER_BELOW_M, h + COLLIDER_TOP_M, COLLIDER_W)
+                blade_posts.append((e, n, h))
                 stats["blade_posts"] += 1
                 tops = BLADE_TOPS_M
             else:
@@ -1209,7 +1211,7 @@ def build(sites: Sequence[dict], blade_sites: Sequence[BladeSite], road: _Road, 
                             "slots": len({_lens_parts(m.name)[0] for m in lens_meshes}),
                             "lens_vertices": int(sum(len(m.positions) for m in lens_meshes))}
     return Built(meshes, tex if (b.parts[MATERIAL][0] or b.parts[RETRO_MATERIAL][0]) else None, stats,
-                 records, [(e, n, h0 + COLLIDER_BELOW_M) for e, n, h0, *_ in b.colliders])
+                 records, [*((e, n, h0 + COLLIDER_BELOW_M) for e, n, h0, *_ in b.colliders), *blade_posts])
 
 
 # =====================================================================================================================
