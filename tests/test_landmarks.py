@@ -167,6 +167,10 @@ def test_only_what_a_car_can_reach_is_solid_and_never_beside_a_spawn():
     p = lm.Plan(near=found, near_edge=[7.0, 87.0])
     assert [r["collider"] for r in lm.build(p, flat, None, FRAME).records] == [True, False]
     assert not any(r["collider"] for r in lm.build(p, flat, None, FRAME, lambda q, r: np.zeros(len(q), bool)).records)
+    # The build's distances are numpy's, and its records and summary go into JSON files (Dec 2026: a silo beside the
+    # road failed a build in Shepparton there).
+    b = lm.build(lm.Plan(near=found, near_edge=list(np.array([7.0, 87.0]))), flat, None, FRAME)
+    assert json.loads(json.dumps({**lm.summary(p, b), "drawn": b.records}))["colliders"] == 1
 
 
 def test_a_landmark_with_no_ground_known_is_left_out():

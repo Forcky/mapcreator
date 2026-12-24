@@ -370,3 +370,16 @@ def test_osms_paddocks_come_first_and_the_land_use_map_fills_in(tmp_path, monkey
     monkeypatch.setattr(features, "query", lambda *a: (_ for _ in ()).throw(index.IndexUnavailable("old")))
     assert len(read(str(out), "clum.tif").farms) == 2
     assert crops.kind_of({"landuse": "orchard", "trees": "pineapple"}) is None
+
+
+def test_a_paddock_cut_in_two_along_its_rows_keeps_the_rows_of_both_halves():
+    """Dec 2026: the row lines that fell in the gap between the halves crashed builds beside split paddocks."""
+    whole = shapely.box(5, 5, 195, 95)
+    halves = shapely.difference(whole, shapely.box(-1, 40, 201, 60))
+    farm = fr.Farm(shapely.box(0, 0, 200, 100), "x")
+    offs, span = fr._pieces(farm, whole, 3.0)[1:]
+    cut_offs, cut_span = fr._pieces(farm, halves, 3.0)[1:]
+    outside = (abs(offs) < 40) | (abs(offs) > 60)  # across the rows either way
+    assert 0 < outside.sum() < len(offs)
+    np.testing.assert_allclose(cut_offs, offs[outside])
+    np.testing.assert_allclose(cut_span, span[outside])

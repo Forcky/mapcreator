@@ -243,11 +243,17 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     street_fam = street_fam[ok] if street_fam is not None else None
     replaced = replaced[ok] if replaced is not None else None
     street = street_fam != None if street_fam is not None else None  # noqa: E711 - an object array's None
-    keep_trees = None
+    keep_trees = island_edges = None
     if mouths or rings or crossing or ramps:
         side_roads = side_roads_zone(base_mesh.VERGE_M + scenery.CLEAR_OF_VERGE_M)
         shapely.prepare(side_roads)
         keep_trees = ~shapely.contains_xy(side_roads, trees.xy[:, 0], trees.xy[:, 1])
+        # Further in on a big roundabout's island a trunk may stand, but none so thick that it reaches the clear edge.
+        island_edges = rb_core.island_edges(rings, base_mesh.VERGE_M + scenery.CLEAR_OF_VERGE_M)
+        if island_edges is not None and len(trees):
+            from mapcreator.core import street_trees as st
+
+            keep_trees &= shapely.distance(island_edges, shapely.points(trees.xy)) > st.TRUNK_PER_M * trees.height
         cleared["trees"] = int((~keep_trees).sum())
     driveways_cleared = None
     if drive:
@@ -349,7 +355,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                      centre_xy=xy)
 
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,
-                                         blocked=on_ways)
+                                         blocked=_with(on_ways, island_edges))
     meshes += power_meshes + landmark_meshes
     where = vmap.at(trees.xy) if vmap is not None else None
     capped = 0

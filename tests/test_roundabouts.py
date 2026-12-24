@@ -210,6 +210,20 @@ def test_a_small_ring_is_still_drawn_and_its_island_has_no_trees():
     assert not roundabouts.zone(big, 4.0).contains(shapely.Point(480.0, 0.0))  # a big island's middle may have trees
 
 
+def test_a_power_pole_on_a_big_islands_edge_is_left_out_and_one_in_its_middle_stays():
+    """Dec 2026, near Bungendore: a mapped pole 3 m in from an island's kerb failed the finished track's checks."""
+    from mapcreator.core import power
+
+    assert roundabouts.island_edges(planned(radius=12.0)[3]["roundabouts"], 4.0) is None  # `zone` has all of it
+    big = planned(radius=30.0)[3]["roundabouts"]
+    edges = roundabouts.island_edges(big, 4.0)
+    west = shapely.Polygon(big[0]["island"]["outline"]).bounds[0]
+    line = power.Line(xy=np.array([[west + 3.0, 0.0], [480.0, 0.0], [480.0, 200.0]]), kind=power.DISTRIBUTION)
+    p = power.plan([line], np.array([[0.0, -900.0], [960.0, -900.0]]), 4.0, reach_m=2000.0, blocked=edges)
+    assert p.in_junctions == 1
+    assert sorted(s.xy[1] for s in p.supports) == [0.0, 200.0]
+
+
 def test_side_roads_stubs_keep_off_the_ring():
     found, c, sec, p = planned()
     avoid = roundabouts.avoid(p["roundabouts"])

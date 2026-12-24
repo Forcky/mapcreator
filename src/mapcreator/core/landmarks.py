@@ -709,7 +709,7 @@ def build(p: Plan, ground: Callable, far_ground: Callable | None, frame: LocalFr
         phase = (abs(a.xy[0]) * 0.7 + abs(a.xy[1]) * 1.3) % (2 * np.pi / 3)
         _build(a, at, far_parts if far else parts, rotors, far=far and dist > FAR_DETAIL_M,
                sink=FAR_SINK_M if far or dist > reach.TERRAIN_M - EDGE_M else SINK_M, phase=phase)
-        collides = solid and not far and dist - base_radius(a) <= COLLIDE_WITHIN_M
+        collides = bool(solid and not far and dist - base_radius(a) <= COLLIDE_WITHIN_M)
         if collides:
             r = base_radius(a) + 0.05
             parts.add(METAL, power._prisms(at + [[0.0, 0.0, -1.0]], at + [[0.0, 0.0, 3.5]], np.array([r]), 12), False)
