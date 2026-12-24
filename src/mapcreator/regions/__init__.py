@@ -96,6 +96,10 @@ class Region:
     # sampler as `elevation` (the mainland's alpine rule); the callable may return None (no mirror configured), and
     # None here leaves the terrain one material with CSP's default grass.
     grass: Callable[..., object] | None = None
+    # Rivers, lakes and dams as surveyed (`core.water.Mapped`) by bbox in the region's CRS, or None: narrow rivers are in
+    # no satellite map. Without them water comes from ESA WorldCover alone.
+    waterways: Callable[[tuple, Settings], list] | None = None
+    waterways_attribution: Attribution | None = None
     country: str = "Australia"
     state: str = ""
     height_datum: str = "AHD"
@@ -369,11 +373,13 @@ def _tas_vegetation(centre_xy, reach_m: float, settings: Settings):
 
 def _tas_grass(centre_xy, reach_m: float, settings: Settings, elevation=None):
     from mapcreator.core import reach
-    from mapcreator.core.grass import GroundMap, tasveg_areas
+    from mapcreator.core.grass import WATER_CODES, GroundMap, tasveg_areas
     from mapcreator.providers.tas_list.tasveg import ATTRIBUTION, communities
 
-    return GroundMap(tasveg_areas(communities(centre_xy, reach_m, settings, query_m=max(reach_m, reach.GROUND_M))),
-                     attributions=(ATTRIBUTION,))
+    found = list(communities(centre_xy, reach_m, settings, query_m=max(reach_m, reach.GROUND_M)))
+    out = GroundMap(tasveg_areas(found), attributions=(ATTRIBUTION,))
+    out.water_areas = [c.polygon for c in found if c.code in WATER_CODES]
+    return out
 
 
 def _tas_vegetation_attribution() -> Attribution:
@@ -400,6 +406,18 @@ def _tas_buildings_attribution() -> Attribution:
     return ATTRIBUTION
 
 
+def _tas_waterways(bbox, settings: Settings):
+    from mapcreator.providers.tas_list.waterways import waterways
+
+    return waterways(bbox, settings)
+
+
+def _tas_waterways_attribution() -> Attribution:
+    from mapcreator.providers.tas_list.waterways import ATTRIBUTION
+
+    return ATTRIBUTION
+
+
 TASMANIA = Region(
     key="tas",
     name="Tasmania",
@@ -415,6 +433,8 @@ TASMANIA = Region(
     power_attribution=_tas_power_attribution(),
     parcels=_tas_parcels,
     parcels_attribution=_tas_parcels_attribution(),
+    waterways=_tas_waterways,
+    waterways_attribution=_tas_waterways_attribution(),
     kerb_lines=_tas_kerb_lines,
     street_trees=_tas_street_trees,
     kerb_use=_tas_kerb_use,
