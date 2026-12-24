@@ -36,7 +36,7 @@ import shapely
 from pyproj import Transformer
 
 from mapcreator.config import Settings
-from mapcreator.providers.base import LONLAT_CRS, OSM, OSM_BUILDINGS, OSM_POWER, OSM_WATER, Attribution
+from mapcreator.providers.base import LONLAT_CRS, OSM, OSM_BUILDINGS, OSM_LANDMARKS, OSM_POWER, OSM_WATER, Attribution
 
 log = logging.getLogger(__name__)
 
@@ -104,6 +104,10 @@ class Region:
     # in no satellite map. Without them water comes from ESA WorldCover alone.
     waterways: Callable[..., list] | None = None
     waterways_attribution: Attribution | None = None
+    # Silos, tanks, towers, masts, wind turbines and the like (`core.landmarks.Landmark`s) by bbox in the region's CRS,
+    # or None; and each `source`'s credit, for those whose landmarks were used.
+    landmarks: Callable[[tuple, Settings], list] | None = None
+    landmarks_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
     country: str = "Australia"
     state: str = ""
     height_datum: str = "AHD"
@@ -422,6 +426,40 @@ def _tas_waterways_attribution() -> Attribution:
     return ATTRIBUTION
 
 
+def _osm_landmarks(bbox, settings: Settings, epsg: int) -> list:
+    """OSM's landmarks (`providers.osm.landmarks`) from the local index; none without one, or from one built before they
+    were indexed."""
+    if not settings.osm_index:
+        return []
+    from mapcreator.providers.osm import landmarks as osm_landmarks
+    from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+    try:
+        return osm_landmarks.query(settings.osm_index, bbox, epsg)
+    except INDEX_ERRORS as e:
+        log.warning("OSM's silos, towers and turbines unavailable: %s", e)
+        return []
+
+
+def _tas_landmarks(bbox, settings: Settings) -> list:
+    """theLIST's landmarks, with OSM's sizes on those both have, and those only OSM has."""
+    from mapcreator.core import landmarks as lm
+    from mapcreator.providers.tas_list.landmarks import landmarks
+
+    try:
+        found = landmarks(bbox, settings)
+    except Exception as e:  # noqa: BLE001 - one source of two
+        log.warning("theLIST's silos, towers and turbines unavailable (%s: %s)", type(e).__name__, e)
+        found = []
+    return lm.merged(found, _osm_landmarks(bbox, settings, TASMANIA_EPSG))
+
+
+def _tas_landmarks_attributions() -> dict[str, Attribution]:
+    from mapcreator.providers.tas_list import landmarks as tl
+
+    return {tl.SOURCE: tl.ATTRIBUTION, "OpenStreetMap": OSM_LANDMARKS}
+
+
 TASMANIA = Region(
     key="tas",
     name="Tasmania",
@@ -439,6 +477,8 @@ TASMANIA = Region(
     parcels_attribution=_tas_parcels_attribution(),
     waterways=_tas_waterways,
     waterways_attribution=_tas_waterways_attribution(),
+    landmarks=_tas_landmarks,
+    landmarks_attributions=_tas_landmarks_attributions(),
     kerb_lines=_tas_kerb_lines,
     street_trees=_tas_street_trees,
     kerb_use=_tas_kerb_use,
@@ -820,6 +860,33 @@ def _osm_waterways(epsg: int) -> Callable[..., list]:
     return waterways
 
 
+def _mainland_landmarks(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's landmarks from the local index, and in Victoria the silos Vicmap has too (`providers.vic.landmarks`)."""
+
+    def landmarks(bbox: tuple, settings: Settings) -> list:
+        from mapcreator.core import landmarks as lm
+        from mapcreator.providers.vic import landmarks as vic
+
+        found = _osm_landmarks(bbox, settings, epsg)
+        corners = [(x, y) for x in (bbox[0], bbox[2]) for y in (bbox[1], bbox[3])]
+        if not _may_be_in(corners, epsg, "VICTORIA"):
+            return found
+        try:
+            silos = vic.landmarks(bbox, epsg, settings)
+        except Exception as e:  # noqa: BLE001 - one source of two
+            log.warning("Vicmap's silos unavailable (%s: %s)", type(e).__name__, e)
+            return found
+        return lm.merged(found, silos)
+
+    return landmarks
+
+
+def _mainland_landmarks_attributions() -> dict[str, Attribution]:
+    from mapcreator.providers.vic import landmarks as vic
+
+    return {vic.SOURCE: vic.ATTRIBUTION, "OpenStreetMap": OSM_LANDMARKS}
+
+
 def _mainland_cadastres() -> tuple:
     """The states' parcels for the footpaths (`providers.parcels`): Victoria's and Queensland's. NSW's is written and
     off (`providers.nsw.cadastre`)."""
@@ -862,6 +929,7 @@ def australia(zone: int) -> Region:
                   building_records=_osm_building_records(epsg),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
+                  landmarks=_mainland_landmarks(epsg), landmarks_attributions=_mainland_landmarks_attributions(),
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
                   understorey=_vic_understorey(epsg),
                   grass=_mainland_grass(epsg), height_datum="AHD (approximately; SRTM-derived)",

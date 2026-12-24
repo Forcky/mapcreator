@@ -329,11 +329,11 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
       clear of the conditions an included file defines (`pudsey.ini` writes it so).
     - `scripts` (file names next to this one) are track Lua scripts, each as a `[SCRIPT_...]` section with `SCRIPT=`:
       the traffic signals' cycling (`core.signals.cycle_script`), when the job asks for it in place of the flashing, and
-      the flags at a race track's marshal posts (`core.marshal_flags`). The
+      the flags at a race track's marshal posts (`core.marshal_flags`), and wind turbines' turning (`core.landmarks`). The
       section is the one CSP's track-script library names (acc-lua-sdk `ac_track_script.lua`: `script.update` "for
       `[SCRIPT_...]` called when sim updates"), with the key CSP documents for the same section on a server
       (acc-extension-config wiki, "Misc - Server extra options", Online scripts: `SCRIPT = path`). They only change
-      materials and show or hide meshes, so it needs none of `[_SCRIPTING_PHYSICS]`'s permissions (`ALLOW_TRACK_SCRIPTS` is for "access [to]
+      materials, show or hide meshes and turn rotors that aren't physics, so it needs none of `[_SCRIPTING_PHYSICS]`'s permissions (`ALLOW_TRACK_SCRIPTS` is for "access [to]
       physics API", wiki "Tracks - General extended physics options").
     - `tunnel_lights` lights the route's tunnels (`core.tunnels`): a `[CONDITION_...]` of INPUT=ONE ("always returns 1",
       wiki "Tracks - Conditions"), so they're on by day as well as at night (a light's default CONDITION is

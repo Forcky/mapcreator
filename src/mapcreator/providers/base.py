@@ -79,6 +79,15 @@ OSM_WATER = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Silos, tanks, towers, masts and wind turbines from the local OSM index (`osm.landmarks`), built into models: a Produced
+# Work, so attribution is enough.
+OSM_LANDMARKS = Attribution(
+    dataset="Silos, tanks, towers, masts and wind turbines",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 # Tasmania's State DEM, credited as NRE Tas asked (Dec 2026: all of Tasmania's LiDAR data through ELVIS is CC BY 4.0).
 # A build names the release it read (`tas_list.dem.attribution`: "Tasmania 2 m DEM (2026-08-07 release)"), which takes
 # the place of this undated line in ATTRIBUTION.txt.

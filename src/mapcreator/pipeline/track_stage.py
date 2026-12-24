@@ -24,7 +24,7 @@ from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
-from mapcreator.core import ferns, marshal_flags, race, tunnels
+from mapcreator.core import far_ground, ferns, landmarks, marshal_flags, race, tunnels
 from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5,
                              lane_marks, package, pit_boxes, shrubs, signals, spectators, stage_boards, start_line,
@@ -222,6 +222,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     scenes = [scene]
     if (work.root / scenery_stage.STAGE / "scene.json").exists():
         scenes.append(Scene.load(work.root / scenery_stage.STAGE))
+        _match_far_ground(scenes)
     # The safety net: a tree's or a post's collider that stands on the road is dropped, with its tree, and logged, so a
     # build never fails validation on one (the scenery and mesh stages keep them off it; this catches a miss).
     dropped = _drop_colliders_on_road(scenes)
@@ -527,7 +528,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        notes=[m.ATTRIBUTION_NOTE for m in (lane_marks, bus_stops) if m.MATERIAL in mat_index]
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
-                       + [SPECTATORS_LINE] * (crowd_scene is not None),
+                       + [SPECTATORS_LINE] * (crowd_scene is not None)
+                       + [landmarks.ATTRIBUTION_NOTE] * (work.root / scenery_stage.STAGE
+                                                         / scenery_stage.LANDMARKS).exists(),
                        fences=_fenced(work), street_lights=lamp_scene is not None,
                        race_estimates=any(r.get("estimated") for r in race_track.records(work, mesh_stage.STAGE)),
                        fern_note=_fern_note(work),
@@ -551,6 +554,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     flags = marshal_flags.script([m for s in scenes for m in s.meshes])
     if flags is not None:
         _write_text(ext / marshal_flags.SCRIPT_FILE, flags, encoding="ascii")
+    # Its wind turbines' and farm windmills' turning (`core.landmarks`).
+    turning = landmarks.script([m for s in scenes for m in s.meshes])
+    if turning is not None:
+        _write_text(ext / landmarks.SCRIPT_FILE, turning, encoding="ascii")
     _write_text(ext / "ext_config.ini", package.ext_config_ini(
         grass_materials=[n for n in ["grass", *ground] if n in mat_index and grass.grows(n, look)],
         road_materials=[n for n in ("road", "road_plain", RACE_ROAD, "kerb") if n in mat_index], version=__version__,
@@ -577,7 +584,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # The traffic signals' amber, flashing (`core.signals`, Q1 of the traffic lights research).
         flashing=([signals.AMBER_MATERIAL], signals.flash_condition(), signals.FLASH_EMISSIVE)
         if signals.AMBER_MATERIAL in mat_index else None,
-        scripts=[f for f, text in ((signals.SCRIPT_FILE, cycle), (marshal_flags.SCRIPT_FILE, flags))
+        scripts=[f for f, text in ((signals.SCRIPT_FILE, cycle), (marshal_flags.SCRIPT_FILE, flags),
+                                 (landmarks.SCRIPT_FILE, turning))
                  if text is not None],
         # The route's tunnels' lights (`core.tunnels`).
         tunnel_lights=tunnels.LIGHT_MATERIAL in mat_index,
@@ -603,7 +611,30 @@ def _kn5_mesh(m, mat_index: dict[str, int], blended: bool = False) -> kn5.Kn5Mes
                        tangents=kn5.tangents(m.positions.astype(float), m.normals.astype(float), m.uvs.astype(float),
                                              np.asarray(m.triangles, dtype=np.int64)),
                        cast_shadows=m.renderable and m.cast_shadows and not blended, renderable=m.renderable,
-                       transparent=blended, lod_out_m=m.lod_out_m, visible=m.visible)
+                       transparent=blended, lod_out_m=m.lod_out_m, visible=m.visible, pivot=m.pivot)
+
+
+WOODED_GROUND = {grass.BY_KEY[k].material for k in (grass.FOREST, grass.CANOPY, grass.WOODLAND, grass.BARE, grass.CUT)}
+
+
+def _match_far_ground(scenes: list[Scene]) -> None:
+    """Gives the far ground's open country (`core.far_ground`) the texture most of the track's own ground has, so the
+    country looks alike past its edge. The scenery stage, which builds it, runs beside the mesh stage, which knows."""
+    own, far = scenes
+    if far_ground.OPEN not in far.materials:
+        return
+    area = Counter()
+    for m in own.meshes:
+        if m.name.startswith("1GRASS_T"):
+            p = np.asarray(m.positions, float)[np.asarray(m.triangles)]
+            area[m.material] += float(np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1).sum())
+    open_ground = [(name, a) for name, a in area.most_common() if name not in WOODED_GROUND]
+    if not open_ground:
+        return
+    mat = own.materials[open_ground[0][0]]
+    if mat.texture in own.textures:
+        far.textures[mat.texture] = own.textures[mat.texture]
+    far.materials[far_ground.OPEN] = dataclasses.replace(far.materials[far_ground.OPEN], texture=mat.texture)
 
 
 def _stage_boards(logic: list, scene: Scene, work: WorkDir) -> dict[str, stage_boards.Built]:
