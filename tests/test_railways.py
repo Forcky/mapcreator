@@ -365,3 +365,12 @@ def test_the_index_keeps_level_crossings_and_trams():
     kept = index.road_node_tags({"railway": "level_crossing", "crossing:barrier": "half", "note": "x"})
     assert kept == {"railway": "level_crossing", "crossing:barrier": "half"}
     assert "tram" in overpass.RAILWAYS.split("|")
+
+
+def test_the_signs_faces_are_lit_at_night_as_every_other_sign():
+    from mapcreator.core import furniture
+    from mapcreator.pipeline import track_stage
+
+    face = rw.materials({rw.RETRO_MATERIAL})[rw.RETRO_MATERIAL]
+    assert face.night_diffuse == furniture.SIGN_FACE_NIGHT
+    assert rw.RETRO_MATERIAL in track_stage.SIGN_FACES

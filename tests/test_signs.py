@@ -436,3 +436,10 @@ def test_the_validator_checks_the_sign_posts_colliders():
     assert any("1WALL_SIGN_" in prefixes for _, prefixes, _ in validate.JUNCTION_CLEAR)
     # Distinct from the signals' own: neither prefix catches the other's meshes.
     assert not "1WALL_SIGNAL_0".startswith("1WALL_SIGN_") and not "1WALL_SIGN_0".startswith("1WALL_SIGNAL_")
+
+
+def test_every_sign_s_face_has_the_one_brightness_at_night():
+    from mapcreator.core import bus_stops, furniture, parking
+
+    for part in (furniture, signals, signs, parking, bus_stops):
+        assert part.NIGHT_DIFFUSE[part.RETRO_MATERIAL] == furniture.SIGN_FACE_NIGHT < 2.0  # at 2.0 they washed out white
