@@ -571,7 +571,7 @@ Built in the mesh stage, visual only, in `FURNITURE_n` meshes and a texture atla
   - this is how CSP's own Imola config makes "curbs + start markers reflective at night" (`extension/config/tracks/loaded/imola.ini`, `MATERIAL_ADJUSTMENT_15`);
   - the reflectors light up only where the headlights fall (diffuse, not `ksEmissive`). The ambient term (the night sky) stays as it is;
   - every sign's face (these, the regulatory, parking and bus signs, the signals' boards and the street names) shares one ksDiffuse, 0.4 (`furniture.SIGN_FACE_NIGHT`). At 2.0 they washed out white, their red pink, in full beam and under street lights (in game, 24 Dec 2026);
-  - the same adjustment gives them a faint `ksEmissive` (`furniture.SIGN_FACE_GLOW`). Dipped beams don't light a sign beside the road at all in game, whatever its ksDiffuse, though real sheeting is readable in them;
+  - the same adjustment gives them a faint `ksEmissive` (`furniture.SIGN_FACE_GLOW`). Dipped beams don't light a sign beside the road at all in game, whatever its ksDiffuse, though real sheeting is readable in them. The light is the sign's own, so it hardly changes with distance: at this strength it reads as a sign from 100 m, not a lamp;
   - vanilla AC ignores the file, so there the faces look as by day.
 
 
