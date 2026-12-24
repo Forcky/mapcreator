@@ -175,6 +175,15 @@ def test_a_landmark_with_no_ground_known_is_left_out():
     assert not b.records and b.unplaced == 1 and not b.meshes
 
 
+def test_one_at_the_edge_of_the_tracks_ground_goes_deeper_since_the_far_ground_is_lower():
+    found = lm.complete([lm.Landmark(lm.TURBINE, at(0, 300)), lm.Landmark(lm.TURBINE, at(500, 690))])
+    feet = []
+    for a, edge in zip(found, (297.0, 687.0)):
+        still = [m for m in lm.build(lm.Plan(near=[a], near_edge=[edge]), flat, None, FRAME).meshes if m.pivot is None]
+        feet.append(min(m.positions[:, 1].min() for m in still))
+    assert feet == pytest.approx([-lm.SINK_M, -lm.FAR_SINK_M], abs=0.01)
+
+
 # ----- rotors -----
 
 def test_rotors_turn_about_their_hubs_from_the_script():

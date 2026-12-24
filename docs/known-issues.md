@@ -481,11 +481,11 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 ## Silos, towers and wind turbines
 
-- **Not seen in game yet** (`core/landmarks.py`, `core/far_ground.py`). To check: that the far turbines draw at all several kilometres off, and the haze over them; that the blades turn, and clockwise seen from upwind (from their west); the join between the track's ground and the far ground; and what both cost in frame rate.
+- **In game** (Musselroe wind farm, 25 December 2026, from still pictures): turbines are clear at 6.3 km, the blades turn clockwise seen from upwind, the join between the track's ground and the far ground doesn't show, and it costs no frame rate that could be measured. Not checked: popping or flicker on the move.
 - **Most heights are estimates.** No open Australian source gives a silo's, a tank's or a mast's height, so a 50 m mast and a 30 m one look alike unless OSM has their `height`.
 - **Trees don't count** when deciding what the road sees: a turbine behind roadside forest is built, and so is the far ground under it, though neither shows.
 - **Only tracks with something to see get the far ground.** On any other, the world still ends 700 m from the road.
-- **The far ground has no trees on it**, only a dark texture, and its patches of forest have edges as coarse as its triangles.
+- **The far ground has no trees on it**, only a dark texture, and its patches of forest have edges as coarse as its triangles: saw-toothed, or one straight line. From above, its fields show the ground texture's repeats as a faint checkerboard, much weaker from the road.
 
 ## Traffic signals and street-name blades
 

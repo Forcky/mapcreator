@@ -32,7 +32,7 @@ import shapely
 from PIL import Image
 from scipy.spatial import cKDTree
 
-from mapcreator.core import power, sprites
+from mapcreator.core import power, reach, sprites
 from mapcreator.core.scene import LocalFrame, Material, Mesh
 
 TURBINE, MAST, WATER_TOWER, TANK, SILO = "wind_turbine", "mast", "water_tower", "tank", "silo"
@@ -53,7 +53,8 @@ CLEAR_OF_EDGE_M = 1.0  # a landmark whose base would come this near the road's e
 COLLIDE_WITHIN_M = 20.0  # of the road's edge: a car leaving the road reaches no further (`scenery.TRUNK_REACH_M`)
 COLLIDER = "1WALL_LANDMARK"
 SINK_M = 2.5  # as a power tower's legs (`power.LEG_SINK_M`): the terrain mesh sits metres off the DEM on coarse cells
-FAR_SINK_M = 12.0  # on the far ground, coarser still
+FAR_SINK_M = 12.0  # on the far ground, coarser still; and within EDGE_M of where the two meet, metres apart
+EDGE_M = 50.0
 
 ROTOR = "MC_ROTOR_"  # MC_ROTOR_<k>: the node a script turns (`Mesh.pivot`), and its mesh's name
 SCRIPT_FILE = "landmarks.lua"
@@ -707,7 +708,7 @@ def build(p: Plan, ground: Callable, far_ground: Callable | None, frame: LocalFr
         # Each rotor stopped at an angle of its own, the same in every build.
         phase = (abs(a.xy[0]) * 0.7 + abs(a.xy[1]) * 1.3) % (2 * np.pi / 3)
         _build(a, at, far_parts if far else parts, rotors, far=far and dist > FAR_DETAIL_M,
-               sink=FAR_SINK_M if far else SINK_M, phase=phase)
+               sink=FAR_SINK_M if far or dist > reach.TERRAIN_M - EDGE_M else SINK_M, phase=phase)
         collides = solid and not far and dist - base_radius(a) <= COLLIDE_WITHIN_M
         if collides:
             r = base_radius(a) + 0.05
