@@ -15,7 +15,7 @@ import numpy as np
 import shapely
 from PIL import Image
 
-from mapcreator.core.mesh import _grid_triangles, _mesh, race_verge_uv
+from mapcreator.core.mesh import _grid_triangles, _mesh, _vertex_normals, race_verge_uv
 from mapcreator.core.race import Built, Context, Venue
 from mapcreator.core.race.ripple_strips import CONCRETE, PAINT, TUCK_M, TUCK_SINK_M, _edge, _rows
 from mapcreator.core.scene import Material
@@ -75,10 +75,19 @@ def _lip(r: dict, i: int, ctx: Context):
 
     seal = _mesh(f"1RUNOFF_LIP_{i:02d}", LOOK, ac[:, :3].reshape(-1, 3), _grid_triangles(len(d), 3),
                  np.column_stack([np.repeat(along / TILE_M, 3), np.tile([0.0, 0.0, 1.0], len(d))]))
-    grass = ac[:, 2:].reshape(-1, 3)
-    bank = _mesh(f"1GRASS_LIP_{i:02d}", "grass", grass, _grid_triangles(len(d), 3), race_verge_uv(grass))
+    grass, tri = ac[:, 2:].reshape(-1, 3), _grid_triangles(len(d), 3)
+    normals = np.array(_vertex_normals(grass, tri), dtype=float)
+    normals[2::3] = _ground_normals(ground, foot, out)  # lit as the ground it runs into, or its foot shows as a line
+    bank = _mesh(f"1GRASS_LIP_{i:02d}", "grass", grass, tri, race_verge_uv(grass), normals)
     ring = np.concatenate([np.column_stack([es[:, 1], ns[:, 1]]), np.column_stack([es[:, 4], ns[:, 4]])[::-1]])
     return [seal, bank], shapely.make_valid(shapely.Polygon(ring))
+
+
+def _ground_normals(ground, off, out, step: float = 0.5) -> np.ndarray:
+    """The ground's own normals at `off` metres out from each row, in the game's axes."""
+    slope = (ground(off + step) - ground(off - step)) / (2 * step)
+    up = np.column_stack([-slope * out[:, 0], np.ones(len(out)), slope * out[:, 1]])
+    return up / np.linalg.norm(up, axis=1)[:, None]
 
 
 def texture(size: int = 256, seed: int = 173) -> Image.Image:
