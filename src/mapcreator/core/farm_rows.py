@@ -1,6 +1,6 @@
 """Vineyards, orchards, berry farms and standing crops beside the road, in rows.
 
-The land use maps say what a paddock grows (`kind_of`), never where its rows stand. So the rows are estimates, and
+The maps say what a paddock grows (`kind_of`), never where its rows stand. So the rows are estimates, and
 ATTRIBUTION.txt says so (`NOTE`):
 - **Direction:** along the paddock's longest edges (`direction`), as rows usually run, to turn a tractor less often.
 - **Spacing and height** (`SPECS`): published figures where there are some. Cherries at the Tasmanian Institute of
@@ -40,7 +40,7 @@ from mapcreator.core import fences, scenery
 from mapcreator.core.ferns import kilometre_budgets
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Material, Mesh
 
-NOTE = ("The rows of vines, fruit trees and crops are estimates: the land use data above says what each paddock grows,",
+NOTE = ("The rows of vines, fruit trees and crops are estimates: the map data above says what each paddock grows,",
         "not which way its rows run or how far apart they are. What a cropping paddock holds this year is made up.")
 
 VINES, BERRIES, ORCHARD, OLIVES, NUTS, CITRUS = "vines", "berries", "orchard", "olives", "nuts", "citrus"
@@ -98,6 +98,8 @@ def kind_of(alum: int, commodity: str = "", seed: int = 0) -> str | None:
     if group in (34, 44):  # perennial horticulture
         if "grape" in c or (c in ("", "unknown") and use in (4, 9)):
             return VINES
+        if "pineapple" in c or "prickly" in c:
+            return None
         if "olive" in c:
             return OLIVES
         if any(w in c for w in ("walnut", "almond", "hazelnut", "pecan", "chestnut", "macadamia", "pistachio")):

@@ -438,3 +438,14 @@ def test_open_ground_doesnt_line_up_in_rows():
     # The warp moves a texture by no more than about UV_WARP_M, smoothly.
     shift = mesh.warped_uv(flat[:, 0], flat[:, 1], 1.0) - flat
     assert np.abs(shift).max() <= mesh.UV_WARP_M + 1e-6
+
+
+def test_the_shore_of_the_track_s_water_takes_the_land_s_class_not_the_map_s_water():
+
+    land, wet = shapely.box(0, 0, 400, 400), shapely.box(180, 0, 220, 400)
+    gmap = grass.GroundMap([(wet, grass.BARE), (land, grass.PASTURE)])
+    xy = np.array([[183.0, 200.0], [200.0, 200.0], [100.0, 200.0]])
+    before = gmap.materials(xy, np.full(3, 50.0))
+    gmap.water_areas, gmap.water = [wet], shapely.box(195, 0, 235, 400)
+    after = gmap.materials(xy, np.full(3, 50.0))
+    assert after[0] == after[2] == before[2]  # dry, though the map says water

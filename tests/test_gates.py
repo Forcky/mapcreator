@@ -84,7 +84,7 @@ def test_layout_6_keeps_the_gates_grids_and_fords_on_roads_and_tracks_but_not_a_
     assert nodes == {2: {"barrier": "cattle_grid"}, 4: {"barrier": "gate", "access": "private"}, 5: {"ford": "yes"},
                      7: {"barrier": "cattle_grid"}}
     meta = index.metadata(gated_index)
-    assert meta["schema"] == "7" and meta["road_node_barriers"] == "cattle_grid|gate|lift_gate|swing_gate"
+    assert meta["schema"] == index.SCHEMA_VERSION and meta["road_node_barriers"] == "cattle_grid|gate|lift_gate|swing_gate"
 
 
 def test_a_layout_5_index_has_only_the_roads_nodes(gated_index, tmp_path):

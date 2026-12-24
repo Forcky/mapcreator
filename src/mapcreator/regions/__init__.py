@@ -26,15 +26,20 @@ Every stage asks `job_region(job.waypoints)`, so they all agree on the CRS.
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Callable
 
+import shapely
 from pyproj import Transformer
 
 from mapcreator.config import Settings
-from mapcreator.providers.base import LONLAT_CRS, OSM, OSM_BUILDINGS, OSM_POWER, Attribution
+from mapcreator.providers.base import (LONLAT_CRS, OSM, OSM_BUILDINGS, OSM_CROPS, OSM_POWER, OSM_WATER,
+                                          Attribution)
+
+log = logging.getLogger(__name__)
 
 # A DEM coarser than this can't resolve a road's camber or the drop beside it.
 FINE_DEM_M = 5.0
@@ -99,6 +104,10 @@ class Region:
     # The vineyards, orchards and crops beside the road (`core.farm_rows.FarmMap`), by centreline, reach and settings;
     # the callable may return None (no mirror configured).
     farms: Callable[..., object] | None = None
+    # Rivers, lakes and dams as surveyed (`core.water.Mapped`), by centreline, reach and settings, or None: narrow rivers are
+    # in no satellite map. Without them water comes from ESA WorldCover alone.
+    waterways: Callable[..., list] | None = None
+    waterways_attribution: Attribution | None = None
     country: str = "Australia"
     state: str = ""
     height_datum: str = "AHD"
@@ -373,24 +382,24 @@ def _tas_vegetation(centre_xy, reach_m: float, settings: Settings):
 def _tas_grass(centre_xy, reach_m: float, settings: Settings, elevation=None):
     from mapcreator.core import reach
     from mapcreator.core.farm_rows import CEREAL, GREEN, STUBBLE
-    from mapcreator.core.grass import CROP, CROP_GREEN, GroundMap, tasveg_areas, with_crops
+    from mapcreator.core.grass import CROP, CROP_GREEN, WATER_CODES, GroundMap, tasveg_areas, with_crops
     from mapcreator.providers.tas_list.tasveg import ATTRIBUTION, communities
 
-    areas = tasveg_areas(communities(centre_xy, reach_m, settings, query_m=max(reach_m, reach.GROUND_M)))
+    found = list(communities(centre_xy, reach_m, settings, query_m=max(reach_m, reach.GROUND_M)))
+    areas = tasveg_areas(found)
     credits = (ATTRIBUTION,)
     try:
         farms = _tas_farms(centre_xy, reach_m, settings)
     except Exception as e:  # noqa: BLE001 - crops refine the pasture; TASVEG still gives the ground
-        import logging
-
-        logging.getLogger(__name__).warning("land use unavailable (%s: %s); crops drawn as pasture",
-                                            type(e).__name__, e)
+        log.warning("land use unavailable (%s: %s); crops drawn as pasture", type(e).__name__, e)
     else:
         ground = {CEREAL: CROP, STUBBLE: CROP, GREEN: CROP_GREEN}
         cropped = with_crops(areas, [(f.polygon, ground[f.kind]) for f in farms.farms if f.kind in ground])
         if len(cropped) > len(areas):
             areas, credits = cropped, (*credits, *farms.attributions)
-    return GroundMap(areas, attributions=credits)
+    out = GroundMap(areas, attributions=credits)
+    out.water_areas = [c.polygon for c in found if c.code in WATER_CODES]
+    return out
 
 
 def _tas_farms(centre_xy, reach_m: float, settings: Settings):
@@ -426,6 +435,18 @@ def _tas_buildings_attribution() -> Attribution:
     return ATTRIBUTION
 
 
+def _tas_waterways(centre_xy, reach_m: float, settings: Settings):
+    from mapcreator.providers.tas_list.waterways import waterways
+
+    return waterways(shapely.LineString(centre_xy).buffer(reach_m).bounds, settings)
+
+
+def _tas_waterways_attribution() -> Attribution:
+    from mapcreator.providers.tas_list.waterways import ATTRIBUTION
+
+    return ATTRIBUTION
+
+
 TASMANIA = Region(
     key="tas",
     name="Tasmania",
@@ -441,6 +462,8 @@ TASMANIA = Region(
     power_attribution=_tas_power_attribution(),
     parcels=_tas_parcels,
     parcels_attribution=_tas_parcels_attribution(),
+    waterways=_tas_waterways,
+    waterways_attribution=_tas_waterways_attribution(),
     kerb_lines=_tas_kerb_lines,
     street_trees=_tas_street_trees,
     kerb_use=_tas_kerb_use,
@@ -691,18 +714,36 @@ def _mainland_grass(epsg: int) -> Callable:
 
 
 def _mainland_farms(epsg: int) -> Callable:
-    """The mainland's vineyards and orchards, from ABARES' land use (`clum_source`); None without its mirror. Its crops
-    are already in the ground classes (`_mainland_grass`)."""
+    """The mainland's vineyards and orchards: OSM's, traced paddock by paddock, from the local index
+    (`providers.osm.crops`), and ABARES' 50 m land use (`clum_source`) where OSM has none; None without either. Its
+    crops are already in the ground classes (`_mainland_grass`)."""
 
     def farms(centre_xy, reach_m: float, settings: Settings):
-        if not settings.clum_source:
-            return None
         from mapcreator.core.farm_rows import CROPS, FarmMap
         from mapcreator.providers.abares import clum
+        from mapcreator.providers.osm import crops
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
 
-        source = clum.Clum(settings.clum_source, epsg)
-        source.load_corridor(centre_xy, reach_m)
-        return FarmMap([f for f in source.farms() if f.kind not in CROPS], (clum.ATTRIBUTION,))
+        traced, credits = [], ()
+        if settings.osm_index:
+            near = shapely.LineString(centre_xy).buffer(reach_m)
+            try:
+                traced = crops.farms(settings.osm_index, near.bounds, epsg)
+            except INDEX_ERRORS as e:
+                log.warning("vineyards and orchards not read from OSM: %s", e)
+        if traced:
+            credits = (OSM_CROPS,)
+        coarse = []
+        if settings.clum_source:
+            try:
+                source = clum.Clum(settings.clum_source, epsg)
+                source.load_corridor(centre_xy, reach_m)
+                coarse = crops.beside([f for f in source.farms() if f.kind not in CROPS], traced)
+            except Exception as e:  # noqa: BLE001 - OSM's stand without it
+                log.warning("vineyards and orchards not read from land use: %s: %s", type(e).__name__, e)
+        if coarse:
+            credits += (clum.ATTRIBUTION,)
+        return FarmMap(traced + coarse, credits) if credits else None
 
     return farms
 
@@ -814,6 +855,32 @@ def _osm_power(epsg: int) -> Callable[[tuple, Settings], list]:
     return lines
 
 
+def _osm_waterways(epsg: int) -> Callable[..., list]:
+    """Rivers, lakes and dams from the local OSM index (`providers.osm.waterways`), less those ESA WorldCover sees as
+    dry; none without an index. Without WorldCover, only those tagged as dry are left out."""
+
+    def waterways(centre_xy, reach_m: float, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.esa.worldcover import WorldCover
+        from mapcreator.providers.osm import waterways as osm_water
+
+        near = shapely.LineString(centre_xy).buffer(reach_m)
+        found = osm_water.query(settings.osm_index, near.bounds, epsg)
+        if not found:
+            return []
+        try:
+            cover = WorldCover(settings.cache_dir, epsg)
+            cover.load_corridor(centre_xy, reach_m)
+            classes = cover.classes
+        except Exception as e:  # noqa: BLE001 - it only says which are dry
+            log.warning("rivers and lakes not checked for dry ones: %s: %s", type(e).__name__, e)
+            classes = None
+        return osm_water.select(found, near, classes)
+
+    return waterways
+
+
 def _mainland_cadastres() -> tuple:
     """The states' parcels for the footpaths (`providers.parcels`): Victoria's and Queensland's. NSW's is written and
     off (`providers.nsw.cadastre`)."""
@@ -855,6 +922,7 @@ def australia(zone: int) -> Region:
                   attributions=(OSM, DEM_S), buildings=_osm_buildings(epsg), buildings_attribution=OSM_BUILDINGS,
                   building_records=_osm_building_records(epsg),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
+                  waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
                   understorey=_vic_understorey(epsg),
                   grass=_mainland_grass(epsg), farms=_mainland_farms(epsg),

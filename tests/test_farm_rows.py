@@ -275,3 +275,62 @@ def test_a_land_use_failure_costs_only_the_rows():
 
     assert scenery_stage._farms(SimpleNamespace(farms=broken), None, ROAD) is None
     assert scenery_stage._farms(SimpleNamespace(), None, ROAD) is None
+
+
+# -- the mainland, from OpenStreetMap ----------------------------------------------------------------------------------------
+
+def test_osms_paddocks_come_first_and_the_land_use_map_fills_in(tmp_path, monkeypatch):
+    from pyproj import Transformer
+
+    from mapcreator.providers.abares import clum
+    from mapcreator.providers.base import LONLAT_CRS, OSM_CROPS
+    from mapcreator.providers.osm import crops, features, index
+    from mapcreator.regions import australia
+
+    east, north = 500_000.0, 5_800_000.0
+    to = Transformer.from_crs(28355, LONLAT_CRS, always_xy=True)
+    nodes, ways = [], []
+
+    def area(i, box, **tags):
+        ring = list(shapely.box(*box).exterior.coords)[:-1]
+        for k, (x, y) in enumerate(ring):
+            lon, lat = to.transform(east + x, north + y)
+            nodes.append(f'<node id="{10 * i + k}" lon="{lon:.7f}" lat="{lat:.7f}"/>')
+        refs = "".join(f'<nd ref="{10 * i + k}"/>' for k in (0, 1, 2, 3, 0))
+        ways.append(f'<way id="{i}">{refs}' + "".join(f'<tag k="{k}" v="{v}"/>' for k, v in tags.items()) + "</way>")
+
+    area(1, (0, 20, 200, 120), landuse="vineyard")
+    area(2, (300, 20, 500, 120), landuse="orchard", trees="olive_trees")
+    area(3, (600, 20, 700, 120), landuse="orchard")
+    area(4, (800, 20, 900, 120), landuse="orchard", trees="banana_plants")
+    source, out = tmp_path / "x.osm", tmp_path / "i.sqlite"
+    source.write_text('<osm version="0.6">' + "".join(nodes + ways) + "</osm>", encoding="utf-8")
+    index.build_index(source, out, reader="xml")
+
+    class Land:
+        def __init__(self, *_):
+            pass
+
+        def load_corridor(self, *_):
+            pass
+
+        def farms(self):  # the same vineyard, coarsely, another one, and a crop
+            return [fr.Farm(shapely.box(east - 30, north, east + 230, north + 150), fr.VINES),
+                    fr.Farm(shapely.box(east - 500, north, east - 300, north + 150), fr.VINES),
+                    fr.Farm(shapely.box(east - 900, north, east - 700, north + 150), fr.CEREAL)]
+
+    monkeypatch.setattr(clum, "Clum", Land)
+    region, line = australia(55), np.array([[east - 600, north], [east + 900, north]])
+
+    def read(osm, land):
+        return region.farms(line, 300.0, SimpleNamespace(osm_index=osm, clum_source=land))
+
+    both = read(str(out), "clum.tif")
+    assert sorted(f.kind for f in both.farms) == sorted([fr.VINES, fr.OLIVES, fr.ORCHARD, fr.VINES])
+    assert both.attributions == (OSM_CROPS, clum.ATTRIBUTION)
+    assert [f.kind for f in read("", "clum.tif").farms] == [fr.VINES, fr.VINES]
+    assert read(str(out), "").attributions == (OSM_CROPS,) and read("", "") is None
+    # An index from before they were kept: the land use map alone.
+    monkeypatch.setattr(features, "query", lambda *a: (_ for _ in ()).throw(index.IndexUnavailable("old")))
+    assert len(read(str(out), "clum.tif").farms) == 2
+    assert crops.kind_of({"landuse": "orchard", "trees": "pineapple"}) is None

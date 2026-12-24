@@ -559,7 +559,7 @@ def test_clums_vineyards_and_orchards_come_as_paddocks_and_its_crops_do_not(tmp_
                        transform=from_origin(cx - 2000, cy + 2000, 50, 50)) as dst:
         dst.write(codes, 1)
     line = np.array([[centre[0] - 500, centre[1]], [centre[0] + 500, centre[1]]])
-    got = regions._mainland_farms(28355)(line, 310.0, SimpleNamespace(clum_source=str(path)))
+    got = regions._mainland_farms(28355)(line, 310.0, SimpleNamespace(clum_source=str(path), osm_index=""))
     assert got.attributions == (clum.ATTRIBUTION,)
     area = {}
     for f in got.farms:
@@ -568,4 +568,4 @@ def test_clums_vineyards_and_orchards_come_as_paddocks_and_its_crops_do_not(tmp_
     assert 90_000 < area[farm_rows.VINES] < 125_000  # less what's beyond the cells loaded
     x0, y0, x1, y1 = next(f.polygon for f in got.farms if f.kind == farm_rows.VINES).bounds
     assert 20 < x0 - centre[0] < 160 and 170 < y0 - centre[1] < 230  # back in the region's own grid
-    assert regions._mainland_farms(28355)(line, 310.0, SimpleNamespace(clum_source="")) is None
+    assert regions._mainland_farms(28355)(line, 310.0, SimpleNamespace(clum_source="", osm_index="")) is None

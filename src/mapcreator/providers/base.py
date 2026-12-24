@@ -70,6 +70,23 @@ OSM_LINES = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Rivers, lakes and dams from the local OSM index (`osm.waterways`), drawn as water: a Produced Work, so attribution is
+# enough.
+OSM_WATER = Attribution(
+    dataset="Rivers, lakes and dams",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
+# Vineyards and orchards from the local OSM index (`osm.crops`), planted in rows: a Produced Work, so attribution is enough.
+OSM_CROPS = Attribution(
+    dataset="Vineyards and orchards",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 # Tasmania's State DEM, credited as NRE Tas asked (Dec 2026: all of Tasmania's LiDAR data through ELVIS is CC BY 4.0).
 # A build names the release it read (`tas_list.dem.attribution`: "Tasmania 2 m DEM (2026-08-07 release)"), which takes
 # the place of this undated line in ATTRIBUTION.txt.

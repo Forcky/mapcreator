@@ -1,0 +1,250 @@
+"""The mapped features the local OSM index keeps by where they are, as shapes: rivers and lakes, and whatever else a
+build places from OSM that isn't on a road (index layout 8).
+
+Every kind is one entry in `KINDS`: which tags make an object one, whether it's taken as a point, a line or an area, and
+which of its tags are kept. One pass over the extract reads them all, multipolygon relations among them, into one table
+(`features`) with one R*Tree, so a new kind needs no table or pass of its own. An index says which kinds it was built
+with, and with which rules (`feature_kinds` in its metadata), so one built before a kind was added says so
+(`index.IndexUnavailable`) and a build goes on without that kind.
+
+    query(index_path, "water", bbox, epsg)  ->  [Feature(tags, geometry in the metric CRS, OSM type and id), ...]
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import xml.etree.ElementTree as ET
+from collections.abc import Iterator
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import shapely
+from pyproj import Transformer
+
+from mapcreator.providers.base import LONLAT_CRS
+
+POINT, LINE, AREA = "point", "line", "area"
+
+
+@dataclass(frozen=True)
+class Kind:
+    wants: tuple[tuple[str, str], ...]  # (key, value): an object with any of them is one
+    shapes: frozenset[str]  # which of POINT (nodes), LINE (ways) and AREA (closed ways and multipolygons) to take
+    tags: tuple[str, ...]  # the tags kept
+    # A closed way is an area where the kind takes areas (unless `area=no`), else a line.
+
+    def matches(self, tags) -> bool:
+        return any(tags.get(k) == v for k, v in self.wants)
+
+
+# Adding a kind, or changing one, needs an index rebuilt from the extract before a build finds it.
+KINDS: dict[str, Kind] = {
+    # Rivers, lakes and dams (`osm.waterways`), and the lines of the rivers.
+    "water": Kind((("natural", "water"), ("waterway", "riverbank")), frozenset({AREA}),
+                  ("natural", "water", "waterway", "intermittent", "seasonal", "tunnel", "covered")),
+    "river": Kind((("waterway", "river"),), frozenset({LINE}),
+                  ("waterway", "intermittent", "seasonal", "width", "tunnel", "covered")),
+    # Vineyards and orchards (`osm.crops`), and rows of trees (windbreaks and avenues among them), which nothing draws yet.
+    "crop": Kind((("landuse", "vineyard"), ("landuse", "orchard")), frozenset({AREA}),
+                 ("landuse", "crop", "trees", "produce", "species", "genus", "leaf_type", "height")),
+    "tree_row": Kind((("natural", "tree_row"),), frozenset({LINE}),
+                     ("natural", "species", "genus", "leaf_type", "leaf_cycle", "height")),
+    # Tall things seen from the road (`osm.landmarks`): silos, tanks, water towers, wind turbines, masts, lighthouses,
+    # windmills, chimneys and mine headframes, with the tags that say how big each is and whether it's still there.
+    "landmark": Kind((*(("man_made", v) for v in ("silo", "storage_tank", "water_tank", "water_tower", "tower", "mast",
+                                                  "communications_tower", "lighthouse", "windmill", "windpump",
+                                                  "chimney", "gasometer", "headframe")),
+                      *(("building", v) for v in ("silo", "storage_tank", "water_tower", "windmill", "lighthouse")),
+                      ("generator:source", "wind")), frozenset({POINT, AREA}),
+                     ("man_made", "building", "power", "generator:source", "generator:method", "generator:type",
+                      "generator:output:electricity", "height", "est_height", "min_height", "height:hub", "hub_height",
+                      "rotor:diameter", "diameter", "width", "building:levels", "building:part", "building:material",
+                      "building:colour", "material", "colour", "roof:shape", "roof:colour", "content", "substance",
+                      "tower:type", "tower:construction", "communication:mobile_phone", "communication:radio",
+                      "communication:television", "communication:microwave", "manufacturer", "manufacturer:type",
+                      "model", "name", "location", "layer", "indoor", "disused", "abandoned", "ruins", "historic",
+                      "seamark:type", "seamark:light:height", "start_date")),
+}
+
+SCHEMA = """
+-- Mapped features by kind (`features.KINDS`).
+CREATE TABLE features (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    osm_type TEXT NOT NULL,   -- 'node', 'way' or 'relation'
+    osm_id INTEGER NOT NULL,
+    tags_json TEXT NOT NULL,  -- the kind's `tags` of its tags
+    geom BLOB NOT NULL        -- WKB, lon/lat
+);
+CREATE VIRTUAL TABLE feature_rtree USING rtree(id, minx, maxx, miny, maxy);
+"""
+
+
+@dataclass(frozen=True)
+class Feature:
+    tags: dict[str, str]
+    shape: shapely.Geometry
+    osm_type: str
+    osm_id: int
+
+
+@dataclass(frozen=True)
+class _Found:
+    kind: str
+    osm_type: str
+    osm_id: int
+    tags: dict[str, str]
+    shape: shapely.Geometry  # lon/lat
+
+
+def _way_shape(kind: Kind, closed: bool, tags) -> str | None:
+    """What a way is taken as."""
+    if AREA in kind.shapes and closed and tags.get("area") != "no":
+        return AREA
+    return LINE if LINE in kind.shapes else None
+
+
+# ----- building -----
+
+def from_osmium(src: Path, locations: str) -> Iterator[_Found]:
+    """Every feature of an extract, through pyosmium. Its objects must be in id order, as Geofabrik's are: libosmium
+    puts multipolygons together only from a sorted file."""
+    import osmium
+    import osmium.geom
+
+    wkb = osmium.geom.WKBFactory()
+    every = [w for kind in KINDS.values() for w in kind.wants]
+    areas = [w for kind in KINDS.values() if AREA in kind.shapes for w in kind.wants]
+    points = [w for kind in KINDS.values() if POINT in kind.shapes for w in kind.wants]
+    if points:
+        for n in (osmium.FileProcessor(str(src), osmium.osm.NODE).with_filter(osmium.filter.TagFilter(*points))):
+            if n.location.valid():
+                for name, kind in KINDS.items():
+                    if POINT in kind.shapes and kind.matches(n.tags):
+                        yield _found(name, "node", n.id, n.tags, shapely.Point(n.location.lon, n.location.lat))
+    fp = (osmium.FileProcessor(str(src))
+          .with_locations(locations)
+          .with_areas(osmium.filter.TagFilter(*areas))
+          .with_filter(osmium.filter.EntityFilter(osmium.osm.WAY | osmium.osm.AREA))
+          .with_filter(osmium.filter.TagFilter(*every)))
+    for o in fp:
+        shape = AREA if o.is_area() else LINE
+        for name, kind in KINDS.items():
+            if not kind.matches(o.tags):
+                continue
+            if shape == AREA and AREA not in kind.shapes:
+                continue
+            if shape == LINE and _way_shape(kind, o.is_closed(), o.tags) != LINE:
+                continue  # a closed way comes again as the area made from it
+            try:
+                g = shapely.from_wkb(wkb.create_multipolygon(o) if shape == AREA else wkb.create_linestring(o))
+            except Exception:  # noqa: BLE001 - a node outside the extract, or an outline that isn't one: leave it out
+                continue
+            if shape == AREA:
+                yield _found(name, "way" if o.from_way() else "relation", o.orig_id(), o.tags, g)
+            else:
+                yield _found(name, "way", o.id, o.tags, g)
+
+
+def _found(name: str, osm_type: str, osm_id: int, tags, shape) -> _Found:
+    return _Found(name, osm_type, osm_id, {k: tags.get(k) for k in KINDS[name].tags if k in tags}, shape)
+
+
+def _elements(f) -> Iterator[tuple[ET.Element, dict[str, str]]]:
+    events = ET.iterparse(f, events=("start", "end"))
+    _, root = next(events)
+    for event, el in events:
+        if event == "end" and el.tag in ("node", "way", "relation"):
+            yield el, {t.get("k"): t.get("v") for t in el.iter("tag")}
+            root.clear()
+
+
+def from_xml(f) -> Iterator[_Found]:
+    """The same from an open OSM XML file with its nodes, ways and relations in that order, with the standard
+    library."""
+    nodes, ways = {}, {}
+    for el, tags in _elements(f):
+        i = int(el.get("id"))
+        mine = [(name, kind) for name, kind in KINDS.items() if kind.matches(tags)]
+        if el.tag == "node":
+            if el.get("lon") is None or el.get("lat") is None:
+                continue
+            nodes[i] = tuple(round(float(el.get(k)) * 10_000_000) / 10_000_000 for k in ("lon", "lat"))  # OSM's grid
+            for name, kind in mine:
+                if POINT in kind.shapes:
+                    yield _found(name, "node", i, tags, shapely.Point(nodes[i]))
+        elif el.tag == "way":
+            refs = [int(nd.get("ref")) for nd in el.iter("nd")]
+            whole = len(refs) > 1 and all(r in nodes for r in refs)
+            ways[i] = line = shapely.LineString([nodes[r] for r in refs]) if whole else None
+            if line is None:
+                continue
+            for name, kind in mine:
+                shape = _way_shape(kind, line.is_closed and len(refs) > 3, tags)
+                if shape is not None:
+                    yield _found(name, "way", i, tags, shapely.Polygon(line) if shape == AREA else line)
+        elif mine and tags.get("type") == "multipolygon":
+            members = [(m.get("role") or "outer", ways.get(int(m.get("ref")))) for m in el.iter("member")
+                       if m.get("type") == "way"]
+            if any(line is None for _, line in members):
+                continue
+            outer, inner = (shapely.union_all(shapely.get_parts(shapely.polygonize(
+                [line for role, line in members if role == wanted]))) for wanted in ("outer", "inner"))
+            shape = outer.difference(inner)
+            for name, kind in mine:
+                if AREA in kind.shapes and not shape.is_empty:
+                    yield _found(name, "relation", i, tags, shape)
+
+
+def _rules() -> str:
+    """The kinds and their rules, as an index records them."""
+    return json.dumps({name: {"wants": ["=".join(w) for w in k.wants], "shapes": sorted(k.shapes),
+                              "tags": list(k.tags)} for name, k in KINDS.items()}, separators=(",", ":"))
+
+
+def store(con: sqlite3.Connection, found: Iterator[_Found]) -> dict[str, int]:
+    """Write the features into an index being built; how many there were of each kind."""
+    con.executescript(SCHEMA)
+    counts = dict.fromkeys(KINDS, 0)
+    for n, f in enumerate(found, 1):
+        x0, y0, x1, y1 = f.shape.bounds
+        con.execute("INSERT INTO features VALUES (?, ?, ?, ?, ?, ?)",
+                    (n, f.kind, f.osm_type, f.osm_id, json.dumps(f.tags, ensure_ascii=False, separators=(",", ":")),
+                     f.shape.wkb))
+        con.execute("INSERT INTO feature_rtree VALUES (?, ?, ?, ?, ?)", (n, x0, x1, y0, y1))
+        counts[f.kind] += 1
+    con.execute("INSERT INTO meta (key, value) VALUES ('feature_kinds', ?)", (_rules(),))
+    return counts
+
+
+# ----- reading -----
+
+def query(index_path, kind: str, bbox: tuple[float, float, float, float], epsg: int) -> list[Feature]:
+    """The features of a kind crossing `bbox` (minx, miny, maxx, maxy in EPSG:`epsg`), whole, with their shapes in that
+    CRS, in OSM type and id order. An index built without the kind raises `index.IndexUnavailable` (one of
+    `roads.INDEX_ERRORS`), and the caller goes on without it until the index is rebuilt."""
+    from mapcreator.providers.osm import index
+
+    west, south, east, north = Transformer.from_crs(epsg, LONLAT_CRS, always_xy=True).transform_bounds(
+        *bbox, densify_pts=21)
+    with closing(index._connect(index_path)) as con:
+        rules = con.execute("SELECT value FROM meta WHERE key = 'feature_kinds'").fetchone()
+        if rules is None or kind not in json.loads(rules[0]):
+            raise index.IndexUnavailable(f"{Path(index_path).name} was built before OSM's {kind} features were "
+                                         "indexed; rebuild it")
+        rows = con.execute(
+            "SELECT f.tags_json, f.geom, f.osm_type, f.osm_id FROM feature_rtree r JOIN features f ON f.id = r.id "
+            "WHERE r.minx <= ? AND r.maxx >= ? AND r.miny <= ? AND r.maxy >= ? AND f.kind = ? "
+            "ORDER BY f.osm_type, f.osm_id", (east, west, north, south, kind)).fetchall()
+    to_xy = Transformer.from_crs(LONLAT_CRS, epsg, always_xy=True)
+    box = shapely.box(*bbox)
+    out = []
+    for tags_json, blob, osm_type, osm_id in rows:
+        g = shapely.transform(shapely.from_wkb(blob), lambda c: np.column_stack(to_xy.transform(*c.T)))
+        g = g if g.is_valid else shapely.make_valid(g)
+        if g.intersects(box):
+            out.append(Feature(json.loads(tags_json), g, osm_type, osm_id))
+    return out
