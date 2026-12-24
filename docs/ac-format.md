@@ -1472,7 +1472,6 @@ A procedural low-poly police car for each Australian jurisdiction, in that juris
   - the lenses are drawn as tinted, unlit plastic: each colour darkened and greyed, nothing near white.
 - White paint stays at 224 rather than the 200-210 the round 2 report suggested: whiter paint than that by day and the silver car no longer stands apart.
 - **The light bar is off, not emissive.** The track stage writes ksEmissive 0 for every material, so a glow would need a new property path. A steady glow would read as a bar left on that never flashes, and whether a track config can make a material flash is unverified.
-- The ini's description line still says "retroreflective furniture" for every entry, including the body's darker one.
 - All of it is to retest in game (`docs/known-issues.md`). Vanilla AC ignores the file, so there the car looks as by day.
 
 ### Body and texture

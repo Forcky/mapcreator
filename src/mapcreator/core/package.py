@@ -360,7 +360,7 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
     retro = [("INCLUDE: common/conditions.ini", {})] if retro_materials or street_lights else []
     retro += [
         (f"MATERIAL_ADJUSTMENT_{i}", {
-            "ACTIVE": "1", "DESCRIPTION": "retroreflective furniture: brighter in the headlights at night",
+            "ACTIVE": "1", "DESCRIPTION": "how brightly it shows in the headlights at night",
             "MATERIALS": name, "CONDITION": "NIGHT_SMOOTH", "KEY_0": "ksDiffuse", "VALUE_0": night, "VALUE_0_OFF": day})
         for i, (name, (night, day)) in enumerate(sorted((retro_materials or {}).items()))]
     if flashing and flashing[0]:

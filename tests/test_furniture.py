@@ -266,10 +266,10 @@ def test_ext_config_brightens_the_retroreflective_materials_only_at_night():
             adj = dict(x.split("=", 1) for x in lines[at + 1:lines.index("", at)])
             assert adj["CONDITION"] == "NIGHT_SMOOTH" and adj["KEY_0"] == "ksDiffuse" and "KEY_1" not in adj
             found[adj["MATERIALS"]] = (float(adj["VALUE_0"]), float(adj["VALUE_0_OFF"]))
-    assert found == retro  # brighter at night, the KN5's own value by day
-    # Brighter in the headlights (diffuse), not glowing (no emissive); the reflectors more than the boards' faces,
+    assert found == retro  # the KN5's own value by day
+    # Lit by the headlights (diffuse), not glowing (no emissive); the reflectors far more than the boards' faces,
     # whose legends wash out when pushed.
-    assert all(night > 0.6 for night in furniture.NIGHT_DIFFUSE.values()) and "Emissive" not in text
+    assert furniture.NIGHT_DIFFUSE[furniture.REFLECTOR_MATERIAL] > 0.6 and "Emissive" not in text
     assert furniture.NIGHT_DIFFUSE[furniture.REFLECTOR_MATERIAL] > furniture.NIGHT_DIFFUSE[furniture.RETRO_MATERIAL]
     plain = package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="t")
     assert "MATERIAL_ADJUSTMENT" not in plain and "conditions.ini" not in plain

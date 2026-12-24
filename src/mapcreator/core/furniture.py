@@ -71,6 +71,8 @@ REFLECTOR_GAP_M = 0.002  # in front of the face, so it never fights it for depth
 MATERIAL = "furniture"
 REFLECTOR_MATERIAL = "furniture_reflector"
 RETRO_MATERIAL = "furniture_retro"
+# Every sign's face at night: these, the regulatory, parking and bus signs, the signals' boards and the street names.
+SIGN_FACE_NIGHT = 0.35
 # ksDiffuse at night (by day both keep the KN5's value, 0.6), tuned in game at 22:00 with CSP 0.2.11 (5 Nov 2026):
 # - a guide post reflector is small and one solid colour: at 12 it stands out in the beam at 25-80 m with a slight
 #   halo, as a real one does; at 24 it blooms like a lamp; at 6 or less it reads as paint;
@@ -78,7 +80,7 @@ RETRO_MATERIAL = "furniture_retro"
 #   unboosted (a CAM at 45 m renders (217, 217, 164) at 0.6): more only bleaches it, the yellow to white (nearly
 #   white from 2.5) and the sign's ring and numerals away (from about 6; at 12 a sign 90 m away reads as a light).
 #   2 keeps them coloured and readable and lifts them where the beam is weaker, further off.
-NIGHT_DIFFUSE = {REFLECTOR_MATERIAL: 12.0, RETRO_MATERIAL: 2.0}
+NIGHT_DIFFUSE = {REFLECTOR_MATERIAL: 12.0, RETRO_MATERIAL: SIGN_FACE_NIGHT}
 CELL = 128
 COLS = 8
 
