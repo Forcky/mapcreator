@@ -82,6 +82,7 @@ class TopSurface:
     the meshes whose names start with `prefixes` (a town road's footpaths too, for the stage boards)."""
 
     CELL_M = 2.0
+    PAIRS = 500_000  # points against triangles at once
 
     def __init__(self, meshes: list[Mesh], frame: LocalFrame, areas: list[tuple[float, float, float, float]],
                  prefixes: tuple[str, ...] = GROUND_PREFIXES):
@@ -118,23 +119,31 @@ class TopSurface:
         out = np.full(len(p), np.nan)
         cells = np.floor(p / self.CELL_M).astype(int)
         keys, inv = np.unique(cells, axis=0, return_inverse=True)
-        for k, key in enumerate(keys.tolist()):
-            ts = self.buckets.get(tuple(key))
-            if not ts:
+        found = [self.buckets.get(tuple(key), ()) for key in keys.tolist()]
+        many = np.array([len(ts) for ts in found], dtype=int)
+        first = np.cumsum(many) - many
+        tris = np.fromiter((k for ts in found for k in ts), dtype=int, count=int(many.sum()))
+        # Each point against every triangle of its cell, the pairs a block at a time.
+        asked = np.flatnonzero(many[inv.ravel()])
+        pairs = many[inv.ravel()[asked]]
+        for idx in np.split(asked, np.flatnonzero(np.diff(np.cumsum(pairs) // self.PAIRS)) + 1):
+            if not len(idx):
                 continue
-            idx = np.flatnonzero(inv.ravel() == k)
-            t = self.tri[ts]
-            a, b, c = t[:, 0, [0, 2]], t[:, 1, [0, 2]], t[:, 2, [0, 2]]
-            q = p[idx][:, None, :]
-            v0, v1, v2 = (c - a)[None], (b - a)[None], q - a[None]
-            den = v0[..., 0] * v1[..., 1] - v1[..., 0] * v0[..., 1]
+            cell = inv.ravel()[idx]
+            count = many[cell]
+            start = np.cumsum(count) - count
+            of = np.repeat(np.arange(len(idx)), count)
+            t = self.tri[tris[np.arange(len(of)) - start[of] + first[cell][of]]]
+            a, b, c = t[:, 0][:, [0, 2]], t[:, 1][:, [0, 2]], t[:, 2][:, [0, 2]]
+            v0, v1, v2 = c - a, b - a, p[idx][of] - a
+            den = v0[:, 0] * v1[:, 1] - v1[:, 0] * v0[:, 1]
             good = np.abs(den) > 1e-12
             den = np.where(good, den, 1.0)
-            u = (v2[..., 0] * v1[..., 1] - v1[..., 0] * v2[..., 1]) / den
-            v = (v0[..., 0] * v2[..., 1] - v2[..., 0] * v0[..., 1]) / den
+            u = (v2[:, 0] * v1[:, 1] - v1[:, 0] * v2[:, 1]) / den
+            v = (v0[:, 0] * v2[:, 1] - v2[:, 0] * v0[:, 1]) / den
             inside = good & (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6)
-            h = t[None, :, 0, 1] + u * (t[None, :, 2, 1] - t[None, :, 0, 1]) + v * (t[None, :, 1, 1] - t[None, :, 0, 1])
-            h = np.where(inside, h, -np.inf).max(axis=1)
+            h = t[:, 0, 1] + u * (t[:, 2, 1] - t[:, 0, 1]) + v * (t[:, 1, 1] - t[:, 0, 1])
+            h = np.maximum.reduceat(np.where(inside, h, -np.inf), start)
             out[idx] = np.where(np.isfinite(h), h + self.frame.h0, np.nan)
         return out.reshape(shape)
 

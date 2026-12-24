@@ -71,3 +71,12 @@ def test_a_waypoint_on_a_junction_is_not_forced_down_a_one_way_slip(via):
     r = graph.route(g, np.array([[10.0, 0.0], via, [190.0, 0.0]]))
     assert float(np.hypot(*np.diff(r.xy, axis=0).T).sum()) == pytest.approx(180.0)
     assert {r.ways[i]["id"] for i in r.seg_way} == {11}
+
+
+def test_a_lap_of_a_raceway_takes_no_short_cut_over_its_service_roads():
+    ways = [(10, [1, 4, 5, 6, 3], {"highway": "raceway"}), (11, [1, 2, 3], {"highway": "service"})]
+    g = graph.build(_osm(NODES, ways), IDENT)
+    on_it = graph.route(g, np.array([[0.0, 40.0], [200.0, 40.0]]))
+    assert {on_it.ways[i]["id"] for i in on_it.seg_way} == {10}
+    from_the_road = graph.route(g, np.array([[50.0, 0.0], [200.0, 40.0]]))  # a point on the service road wants it
+    assert 11 in {from_the_road.ways[i]["id"] for i in from_the_road.seg_way}

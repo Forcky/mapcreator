@@ -66,9 +66,55 @@ def of(records, item):
     return [r for r in records if r["item"] == item]
 
 
+ENTRY = way(11, [(40, 0), (80, -20)], highway="raceway", name="Pit entry", oneway="yes")
+MIDDLE = way(9, [(80, -20), (320, -20)], highway="raceway", name="Pit lane", oneway="yes")
+EXIT = way(10, [(320, -20), (360, 0)], highway="raceway", name="Pit exit", oneway="yes")
+
+
+def ends(line):
+    return [tuple(np.round(p, 1).tolist()) for p in line[[0, -1]]]
+
+
+def test_a_pit_lane_in_pieces_is_joined_whatever_order_they_come_in():
+    ctx = track()
+    for ways in ([ENTRY, MIDDLE, EXIT], [MIDDLE, EXIT, ENTRY], [EXIT, ENTRY, MIDDLE]):
+        assert ends(pit_lane.through(ways, ctx.xy)) == [(40.0, 0.0), (360.0, 0.0)]
+
+
+def test_the_cars_exit_is_taken_before_a_longer_one_for_motorcycles_and_the_old_lane_never():
+    ctx = track()
+    bikes = way(12, [(320, -20), (340, -20), (395, 0)], highway="raceway", name="Pit exit - Motorcycles")
+    assert ends(pit_lane.through([ENTRY, MIDDLE, bikes, EXIT], ctx.xy))[1] == (360.0, 0.0)
+    assert ends(pit_lane.through([ENTRY, MIDDLE, bikes], ctx.xy))[1] == (395.0, 0.0)
+    old = way(13, [(10, 0), (40, -40), (360, -40), (390, 0)], highway="raceway", name="Old Pit Lane")
+    assert pit_lane._ways(venue(ways=[LANE, old])) == [LANE]
+
+
+def test_of_two_pit_lanes_the_one_beside_the_start_line_is_built():
+    ctx = track()
+    north = way(14, [(380, 120), (350, 140), (30, 140), (10, 120)], highway="raceway", name="Pit lane")
+    assert ends(pit_lane.through([LANE, north], ctx.xy))[0] == (380.0, 120.0)  # the longer, when that isn't known
+    at, _ = ctx.station(200.0, 0.0)
+    assert ends(pit_lane.through([LANE, north], ctx.xy, at))[0] == (40.0, 0.0)
+
+
+def test_a_wall_mapped_between_the_lane_and_the_track_is_the_pit_wall():
+    ctx = track()
+    wall = {"id": 21, "tags": {"barrier": "wall"}, "xy": [[100.0, -13.0], [300.0, -13.0]]}
+    behind = {"id": 22, "tags": {"barrier": "wall"}, "xy": [[100.0, -26.0], [300.0, -26.0]]}
+    place = race.Venue(9, "Made up", [LANE], barriers=[behind, wall])
+    [record] = of(pit_lane.plan(place, ctx), "wall")
+    assert record["barrier"] == "21"  # so `barriers` leaves that one alone
+    assert shapely.LineString(record["xy"]).length == pytest.approx(200.0, abs=5.0)
+    drive = shapely.LineString(pit_lane.lane(place, ctx).drive.xy)
+    assert drive.distance(shapely.Point(200.0, -13.0)) == pytest.approx(pit_lane.WALL_GAP_M + pit_lane.FAST_M / 2, abs=0.1)
+    assert of(pit_lane.plan(race.Venue(9, "Made up", [LANE], barriers=[behind]), ctx), "wall") == []
+
+
 def test_no_pit_lane_mapped_builds_nothing():
     ctx = track()
-    for v in (venue(ways=()), venue(ways=[LANE, way(5, [(900, 900), (950, 900)])])):  # none, and one in two pieces
+    halves = [way(1, [(40, 0), (80, -20), (150, -20)]), way(5, [(200, -20), (320, -20), (360, 0)])]
+    for v in (venue(ways=()), venue(ways=halves)):  # none, and one in two pieces
         assert pit_lane.patches(v, ctx) == [] and pit_lane.plan(v, ctx) == []
     assert pit_lane.build([], ctx).meshes == []
     assert pit_buildings.plan(venue(buildings=[GARAGES]), ctx) == []

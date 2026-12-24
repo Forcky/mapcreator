@@ -60,6 +60,16 @@ def test_a_track_with_no_link_has_one_layout_and_no_records():
     assert layouts.plan(venue(), ctx) == []
 
 
+def test_with_no_facts_a_layout_has_its_link_s_own_name_and_there_are_only_so_many():
+    ways = [way(10 + i, BUMP - [60.0 * i, 0.0], name="Club Circuit" if i == 0 else "Made up")
+            for i in range(layouts.LINKS_MAX - 1)] + [way(30 + i, CUT) for i in range(2)]
+    found = layouts.walks(venue(*ways), context())
+    assert len(found) == 1 + layouts.LINKS_MAX
+    names = [w.name for w in found]
+    assert "Made up" not in names  # several share it
+    assert "Club Circuit" in names or 10 not in [w.swap.way for w in found if w.swap]
+
+
 def test_each_link_makes_a_layout_named_by_the_facts_in_the_loop_s_order():
     ctx = context()
     v = venue(way(8, CUT), way(7, BUMP), layouts=[{"way": 1, "key": "cars", "name": "Car circuit"},
