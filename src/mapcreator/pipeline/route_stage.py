@@ -1038,7 +1038,8 @@ def _road_nodes(data: dict, region, settings: Settings,
         return None, "the OSM index was built before traffic signals and other tagged road nodes were kept: rebuild it"
     except httpx.HTTPError:
         return None, "the Overpass server didn't answer"
-    elements = found_nodes["elements"]
+    # A node kept only for its level crossing says nothing of signals, signs or gates.
+    elements = [e for e in found_nodes["elements"] if not osm_index.is_level_crossing_only(e.get("tags") or {})]
     to_xy = region.to_xy()
     x, y = to_xy.transform([e["lon"] for e in elements], [e["lat"] for e in elements]) if elements else ([], [])
     return [{"id": e["id"], "xy": (float(a), float(b)), "tags": e.get("tags") or {}}
@@ -1313,7 +1314,9 @@ def _write_crossing_lines(data: dict, g: osm_graph.RoadGraph, route: osm_graph.R
     road_ways = [e for e in data["elements"] if e["type"] == "way" and e["id"] in route_ids]
     used = {n for w in road_ways for n in w["nodes"]}
     road_nodes = [e for e in data["elements"] if e["type"] == "node" and e["id"] in used]
-    line_ways = [e for e in lines["elements"] if e["type"] == "way"]
+    # Not trams: they lie in the streets they run along, and the bridges here are railways' and paths'.
+    line_ways = [e for e in lines["elements"] if e["type"] == "way"
+                 and (e.get("tags") or {}).get("railway") != "tram"]
     line_nodes = [e for e in lines["elements"] if e["type"] == "node"]
     net = osm_graph.build({"elements": road_nodes + line_nodes + road_ways + line_ways}, to_xy)
     index_of = {w["id"]: i for i, w in enumerate(net.ways)}
