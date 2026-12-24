@@ -118,7 +118,7 @@ def _water(c, rb, dem, settings: Settings, region, extra=None) -> tuple[list[wat
     water: list[water_core.WaterBody] = []
     if getattr(region, "waterways", None) is not None:
         try:
-            shapes = region.waterways(shapely.LineString(c["xy"]).buffer(TERRAIN_CORRIDOR_M).bounds, settings)
+            shapes = region.waterways(c["xy"], TERRAIN_CORRIDOR_M, settings)
             water = water_core.mapped(shapes, corridor, footprint, dem.sample)
         except Exception as e:  # noqa: BLE001 - scenery, not the road
             log.warning("no mapped rivers: %s: %s", type(e).__name__, e)

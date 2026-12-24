@@ -711,11 +711,11 @@ FERN_SEED = 0xFE27  # the tree ferns' own generator: `_seed(job)` xor this
 
 
 def _mapped_water(region, settings: Settings, xy: np.ndarray):
-    """The ground under the region's mapped water near the route, or None. The same box as the mesh stage's."""
+    """The ground under the region's mapped water near the route, or None: the same as the mesh stage's."""
     if getattr(region, "waterways", None) is None:
         return None
     try:
-        return water_core.outline(region.waterways(shapely.LineString(xy).buffer(reach.TERRAIN_M).bounds, settings))
+        return water_core.outline(region.waterways(xy, reach.TERRAIN_M, settings))
     except Exception as e:  # noqa: BLE001 - scenery; the mesh stage draws none then either
         log.warning("trees not kept out of mapped water: %s: %s", type(e).__name__, e)
         return None

@@ -26,15 +26,19 @@ Every stage asks `job_region(job.waypoints)`, so they all agree on the CRS.
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Callable
 
+import shapely
 from pyproj import Transformer
 
 from mapcreator.config import Settings
-from mapcreator.providers.base import LONLAT_CRS, OSM, OSM_BUILDINGS, OSM_POWER, Attribution
+from mapcreator.providers.base import LONLAT_CRS, OSM, OSM_BUILDINGS, OSM_POWER, OSM_WATER, Attribution
+
+log = logging.getLogger(__name__)
 
 # A DEM coarser than this can't resolve a road's camber or the drop beside it.
 FINE_DEM_M = 5.0
@@ -96,9 +100,9 @@ class Region:
     # sampler as `elevation` (the mainland's alpine rule); the callable may return None (no mirror configured), and
     # None here leaves the terrain one material with CSP's default grass.
     grass: Callable[..., object] | None = None
-    # Rivers, lakes and dams as surveyed (`core.water.Mapped`) by bbox in the region's CRS, or None: narrow rivers are in
-    # no satellite map. Without them water comes from ESA WorldCover alone.
-    waterways: Callable[[tuple, Settings], list] | None = None
+    # Rivers, lakes and dams as surveyed (`core.water.Mapped`), by centreline, reach and settings, or None: narrow rivers are
+    # in no satellite map. Without them water comes from ESA WorldCover alone.
+    waterways: Callable[..., list] | None = None
     waterways_attribution: Attribution | None = None
     country: str = "Australia"
     state: str = ""
@@ -406,10 +410,10 @@ def _tas_buildings_attribution() -> Attribution:
     return ATTRIBUTION
 
 
-def _tas_waterways(bbox, settings: Settings):
+def _tas_waterways(centre_xy, reach_m: float, settings: Settings):
     from mapcreator.providers.tas_list.waterways import waterways
 
-    return waterways(bbox, settings)
+    return waterways(shapely.LineString(centre_xy).buffer(reach_m).bounds, settings)
 
 
 def _tas_waterways_attribution() -> Attribution:
@@ -790,6 +794,32 @@ def _osm_power(epsg: int) -> Callable[[tuple, Settings], list]:
     return lines
 
 
+def _osm_waterways(epsg: int) -> Callable[..., list]:
+    """Rivers, lakes and dams from the local OSM index (`providers.osm.waterways`), less those ESA WorldCover sees as
+    dry; none without an index. Without WorldCover, only those tagged as dry are left out."""
+
+    def waterways(centre_xy, reach_m: float, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.esa.worldcover import WorldCover
+        from mapcreator.providers.osm import waterways as osm_water
+
+        near = shapely.LineString(centre_xy).buffer(reach_m)
+        found = osm_water.query(settings.osm_index, near.bounds, epsg)
+        if not found:
+            return []
+        try:
+            cover = WorldCover(settings.cache_dir, epsg)
+            cover.load_corridor(centre_xy, reach_m)
+            classes = cover.classes
+        except Exception as e:  # noqa: BLE001 - it only says which are dry
+            log.warning("rivers and lakes not checked for dry ones: %s: %s", type(e).__name__, e)
+            classes = None
+        return osm_water.select(found, near, classes)
+
+    return waterways
+
+
 def _mainland_cadastres() -> tuple:
     """The states' parcels for the footpaths (`providers.parcels`): Victoria's and Queensland's. NSW's is written and
     off (`providers.nsw.cadastre`)."""
@@ -831,6 +861,7 @@ def australia(zone: int) -> Region:
                   attributions=(OSM, DEM_S), buildings=_osm_buildings(epsg), buildings_attribution=OSM_BUILDINGS,
                   building_records=_osm_building_records(epsg),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
+                  waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
                   understorey=_vic_understorey(epsg),
                   grass=_mainland_grass(epsg), height_datum="AHD (approximately; SRTM-derived)",
