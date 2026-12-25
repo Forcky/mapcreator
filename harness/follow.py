@@ -66,8 +66,10 @@ def study(b, r, early):
             a = int(np.searchsorted(r.t, r.t[q[0]] - 3))
             win = np.arange(a, max(end, a) + 1)
             enter = int(q[0])
+            pre = np.arange(a, enter + 1)  # the 3 s before the bend only: as long for every pass
             row = dict(bend=(b.name, k), race=(b.name, r.name), early=early[k], past=out.max() > 0, wide=out.max() > 1, drop=dropped,
                        ahead=ahead[win].min(), behind=behind[win].min(), beside=beside[win].min(),
+                       ahead0=ahead[pre].min(), behind0=behind[pre].min(), beside0=beside[pre].min(),
                        off=abs(lat[enter, c]), v=float(r.kmh[enter, c]))
             P.append(row)
             caught |= dropped
@@ -102,6 +104,8 @@ rate = {}
 for key in {p["bend"] for p in P}:
     q = [p for p in P if p["bend"] == key]
     rate[key] = [np.mean([p[m] for p in q]) for m in ("past", "wide", "drop")]
+    for p in q:  # what the bend's OTHER passes gave
+        p["exp"] = [(sum(x[m] for x in q) - p[m]) / (len(q) - 1) if len(q) > 1 else 0.0 for m in ("past", "wide", "drop")]
     med = np.median([p["v"] for p in q])
     for p in q:
         p["fast"] = p["v"] / med
@@ -115,14 +119,14 @@ def table(title, kind, keep=lambda p: True):
             groups[kind(p)].append(p)
     for g in sorted(groups):
         q = groups[g]
-        cells = [f"{sum(p[m] for p in q)} ({sum(rate[p['bend']][i] for p in q):.1f})" for i, m in enumerate(("past", "wide", "drop"))]
+        cells = [f"{sum(p[m] for p in q)} ({sum(p['exp'][i] for p in q):.1f})" for i, m in enumerate(("past", "wide", "drop"))]
         print(f"  {g}: {len(q)} | " + " | ".join(cells))
 
 
-def cars(p):
-    if p["beside"] < 6:
+def cars(p, w=""):
+    if p["beside" + w] < 6:
         return "1 beside another"
-    a, z = p["ahead"], p["behind"]
+    a, z = p["ahead" + w], p["behind" + w]
     if a < 8:
         return "2 car 4-8 m ahead"
     if a < 11:
@@ -138,6 +142,7 @@ band = lambda x, edges: next((f"{i} {a}-{b}" for i, (a, b) in enumerate(zip(edge
 print(f"{len(P)} passes, {sum(p['drop'] for p in P)} out, {len({p['race'] for p in P})} races")
 no = lambda p: not p["early"]
 table("A. By the cars near, bends without an early apex", cars, no)
+table("A2. The same, by the 3 s before the bend only", lambda p: cars(p, "0"), no)
 table("B. The same, early apexes", cars, lambda p: p["early"])
 table("C. Metres off its line entering the bend, no early apex", lambda p: band(p["off"], [0, .5, 1, 1.5, 2, 3, 5]), no)
 table("D. The same, only passes with no car beside and none within 15 m ahead", lambda p: band(p["off"], [0, .5, 1, 1.5, 2, 3, 5]),
