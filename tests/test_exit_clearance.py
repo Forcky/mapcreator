@@ -1,4 +1,4 @@
-"""Exit clearance: where the racing line apexes early on a descent, it keeps room from the outside edge for the slide
+"""Exit clearance: where the racing line apexes early, it keeps room from the outside edge for the slide
 AC's AI makes out of the bend (Lyell Highway reverse at 27.25 km, in game on 10 Nov), or the bend gets a hint where
 the road is too narrow for it; the validator warns where a line doesn't."""
 
@@ -14,14 +14,14 @@ FRAME = LocalFrame(500_000.0, 5_200_000.0, 10.0)
 NEED = ai_line.EXIT_CLEARANCE_M
 
 
-def profile(*, offsets, radius=70.0, grade=-0.045, half=3.5, n=400):
+def profile(*, offsets, radius=70.0, half=3.5, n=400):
     """Arrays every metre as fast_lane.ai holds them, for a left-hander: a straight, a bend tightening to `radius`
     over 100-140 m and held there to 240 m, opening to a straight by 300 m; the line's offset from the road's middle
     (+ left, the inside) interpolated from `offsets` as (metres, offset)."""
     s = np.arange(float(n))
     r = np.interp(s, [0, 100, 140, 240, 300, n], [1000, 300, radius, radius, 1000, 1000])
     a = np.interp(s, *zip(*offsets))
-    return s, r, np.ones(n), np.full(n, grade), half - a, half + a
+    return s, r, np.ones(n), half - a, half + a
 
 
 # Like 27.25 km: on the inside (+1.2 m) as the bend tightens, across to the outside half 10 m into its tight part,
@@ -31,7 +31,7 @@ EARLY = [(0, 0.0), (120, 1.2), (150, 0.0), (180, -1.5), (300, -1.0), (400, 0.0)]
 LATE = [(0, 0.0), (120, 1.2), (240, 1.0), (330, -1.2), (400, 0.0)]
 
 
-def test_an_early_apex_on_a_descent_is_found():
+def test_an_early_apex_is_found():
     found = ai_line.exit_stretches(*profile(offsets=EARLY))
     assert len(found) == 1
     x = found[0]
@@ -40,9 +40,8 @@ def test_an_early_apex_on_a_descent_is_found():
     assert x.room == pytest.approx(2.0, abs=0.01) and x.room < NEED and x.radius_m == pytest.approx(70.0, abs=0.5)
 
 
-def test_no_stretch_for_a_late_apex_uphill_slowly_or_for_a_moment():
+def test_no_stretch_for_a_late_apex_slowly_or_for_a_moment():
     assert ai_line.exit_stretches(*profile(offsets=LATE)) == []  # the line stays inside through the tight part
-    assert ai_line.exit_stretches(*profile(offsets=EARLY, grade=0.045)) == []  # uphill: the AI sheds its overspeed
     # At or below MARGIN_SLOW_KMH the AI keeps close to its line: a 30 m bend's corner speed is 58 km/h.
     assert ai_line.exit_stretches(*profile(offsets=EARLY, radius=30.0)) == []
     # Across to the outside only for the last 30 m of the tight part: under EXIT_HOLD_M.
@@ -61,7 +60,7 @@ def test_an_early_apex_in_a_bend_with_a_shallow_least_radius_is_found():
     assert tight[-1] - tight[0] < ai_line.EXIT_HOLD_M
     a = np.interp(s, [0, 120, tight[0], tight[0] + 6, 300, 400], [0.0, 1.2, 0.6, -1.4, -1.4, 0.0])
     assert a[int(tight[0])] > 0 and a[int(tight[0]) + 3] < 0  # inside where the tight part starts, out 3 m on
-    found = ai_line.exit_stretches(s, r, np.ones(n), np.full(n, -0.069), 3.5 - a, 3.5 + a)
+    found = ai_line.exit_stretches(s, r, np.ones(n), 3.5 - a, 3.5 + a)
     assert len(found) == 1
     x = found[0]
     assert x.left and x.start == tight[0] and x.radius_m == pytest.approx(64.0, abs=0.5)
@@ -69,7 +68,7 @@ def test_an_early_apex_in_a_bend_with_a_shallow_least_radius_is_found():
     # Back inside 20 m after crossing: neither the tight part nor the unbroken hold reaches EXIT_HOLD_M.
     back = np.interp(s, [0, 120, tight[0], tight[0] + 6, tight[0] + 20, tight[0] + 30, 400],
                      [0.0, 1.2, 0.6, -1.4, -1.4, 0.8, 0.0])
-    assert ai_line.exit_stretches(s, r, np.ones(n), np.full(n, -0.069), 3.5 - back, 3.5 + back) == []
+    assert ai_line.exit_stretches(s, r, np.ones(n), 3.5 - back, 3.5 + back) == []
 
 
 def closing_profile(offsets, n=420):
@@ -78,7 +77,7 @@ def closing_profile(offsets, n=420):
     s = np.arange(float(n))
     r = np.interp(s, [0, 100, 180, 280, 340, n], [1000, 200, 70, 70, 1000, 1000])
     a = np.interp(s, *zip(*offsets))
-    return s, r, np.ones(n), np.full(n, -0.097), 3.5 - a, 3.5 + a
+    return s, r, np.ones(n), 3.5 - a, 3.5 + a
 
 
 def test_an_apex_before_the_tight_part_counts_if_the_line_then_holds_the_outside():
@@ -138,11 +137,12 @@ def _on_file(line):
     def at(k):
         return np.interp(s, line.length, line.extra[:, k])
 
-    return s, at(4), np.sign(at(8)), at(17), at(5), at(6)
+    return s, at(4), np.sign(at(8)), at(5), at(6)
 
 
-def test_the_built_line_keeps_the_room_and_nothing_else_moves(monkeypatch):
-    road = _road(LEFT_HANDER, -0.045)
+@pytest.mark.parametrize("grade", [-0.045, 0.0, 0.066])  # down, level, and up as at Mount Dandenong's 0.85 km
+def test_the_built_line_keeps_the_room_and_nothing_else_moves(monkeypatch, grade):
+    road = _road(LEFT_HANDER, grade)
     monkeypatch.setattr(ai_line, "EXIT_HOLD_M", float("inf"))
     free = ai_line.build(road, FRAME, end_short_m=layout.AI_END_SHORT_M)
     assert free.exits == []
@@ -163,13 +163,6 @@ def test_the_built_line_keeps_the_room_and_nothing_else_moves(monkeypatch):
     # The margin for the line's planned speed still holds from both edges, as the validator checks it.
     margin = racing_line.edge_margin(line.extra[:, 0]) - 0.2
     assert np.all(line.extra[:, 5] >= margin) and np.all(line.extra[:, 6] >= margin)
-    # Uphill, the same bend has no early apex to keep room for: the line is the same as with the rule off.
-    up = _road(LEFT_HANDER, 0.045)
-    with_rule = ai_line.build(up, FRAME, end_short_m=layout.AI_END_SHORT_M)
-    monkeypatch.setattr(ai_line, "EXIT_HOLD_M", float("inf"))
-    without = ai_line.build(up, FRAME, end_short_m=layout.AI_END_SHORT_M)
-    assert with_rule.exits == [] and np.array_equal(with_rule.pos, without.pos)
-    assert np.array_equal(with_rule.extra, without.extra)
 
 
 def test_a_road_too_narrow_for_the_room_gets_a_hint(monkeypatch):
@@ -188,12 +181,21 @@ def test_a_road_too_narrow_for_the_room_gets_a_hint(monkeypatch):
     assert [q for _, _, q in written][:5] == [0.95, 0.91, 0.86, 0.91, 0.95]
 
 
+@pytest.mark.parametrize("half", [2.8, 3.0, 3.2])
+def test_a_narrow_road_never_pins_the_line_into_a_kink(monkeypatch, half):
+    # Room from the outside edge and the inside margin met in the middle here, and the line followed every step of the
+    # margin: it kinked to a radius of 4-7 m in this 70 m bend.
+    monkeypatch.setattr(ai_line, "EXIT_HOLD_M", 1.0)
+    line = ai_line.build(_road(LEFT_HANDER, -0.045, half=half), FRAME, end_short_m=layout.AI_END_SHORT_M)
+    assert len(line.exits) == 1 and line.exits[0][3] and len(ai_line.exit_hints(line)) == 1
+    assert line.extra[:, 4].min() > 65.0
+
+
 def test_the_validator_warns_where_a_line_apexes_early_without_the_room(tmp_path):
-    s, r, turn, grade, side_left, side_right = profile(offsets=EARLY)
+    s, r, turn, side_left, side_right = profile(offsets=EARLY)
     extra = np.zeros((len(s), ai_line.EXTRA_FIELDS))
-    extra[:, 4], extra[:, 5], extra[:, 6], extra[:, 8], extra[:, 13], extra[:, 17] = r, side_left, side_right, 1, 1, grade
-    height = 100.0 + np.cumsum(grade)
-    line = ai_line.AiLine(pos=np.column_stack([s, height, np.zeros(len(s))]), length=s, extra=extra)
+    extra[:, 4], extra[:, 5], extra[:, 6], extra[:, 8], extra[:, 13] = r, side_left, side_right, 1, 1
+    line = ai_line.AiLine(pos=np.column_stack([s, np.full(len(s), 100.0), np.zeros(len(s))]), length=s, extra=extra)
     ini = tmp_path / "ai_hints.ini"
     ini.write_text(package.ai_hints_ini([]), encoding="ascii", newline="")
     rep = validate.Report()
@@ -204,7 +206,7 @@ def test_the_validator_warns_where_a_line_apexes_early_without_the_room(tmp_path
                                     "no hint is written there")
     # A line that keeps the room: no warning.
     late = profile(offsets=LATE)
-    extra[:, 5], extra[:, 6] = late[4], late[5]
+    extra[:, 5], extra[:, 6] = late[3], late[4]
     rep = validate.Report()
     validate.exit_clearance_checks(rep, "reverse", line, ini)
     assert rep.warnings == [] and rep.passed == [f"reverse: no early apex short of {NEED:g} m from the outside edge"]
@@ -223,10 +225,9 @@ def test_a_line_that_only_reaches_the_middle_after_the_inside_half_is_not_an_ear
     radius[130:171] = 100.0  # tight part
     radius[171:200] = 140.0
     turn = np.ones(n)  # a left-hand bend
-    grade = np.full(n, -0.05)  # descending
     side_left = np.full(n, 3.0)
     side_right = np.full(n, 3.0)  # on the middle
     side_left[100:129] = 2.0  # nearer the left edge: the inside half of a left-hander
     side_right[100:129] = 4.0
-    found = ai_line.exit_stretches(s, radius, turn, grade, side_left, side_right)
+    found = ai_line.exit_stretches(s, radius, turn, side_left, side_right)
     assert found == []
