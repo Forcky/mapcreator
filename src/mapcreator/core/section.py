@@ -50,6 +50,10 @@ RACE_SUPERELEVATION = 0.18
 # is for the DEM's noise. On 470 km of Tasmania's sealed highways and main roads (2 m LiDAR), a camber of 4-11% leaning
 # into a bend, as built, is typically within 12-30 mm (RMS) of flat across 6 m, and one leaning out of it 50-85 mm.
 ROAD_STEEPEST = 0.12
+# Leaning into a bend and flat across, a steeper reading is still the road's: there, 673 m of 12-14% lean into the bend
+# and 41 m out of it, and 119 m and 28 m of 14-16%. Banks lean either way.
+ROAD_STEEPEST_IN_BEND = 0.16
+ROAD_BEND_RADIUS_M = 500.0
 ROAD_FLAT_RMS_M = 0.05
 ROAD_FLAT_CAMBER = 0.04  # a lesser camber is taken as it's read: a crown, a rut or a kerb isn't flat either
 ROAD_READ_PAD_M = 5.0  # the readings this near a bank are part bank
@@ -359,14 +363,18 @@ def off_ground_factor(s: np.ndarray, mask: np.ndarray, ease_m: float = WIDTH_EAS
     return np.clip(eased(s, (~wide).astype(float), ease_m), 0.0, 1.0)
 
 
-def not_the_road(s: np.ndarray, across: np.ndarray, heights: np.ndarray) -> np.ndarray:
+def not_the_road(s: np.ndarray, across: np.ndarray, heights: np.ndarray, curvature: np.ndarray) -> np.ndarray:
     """The stations where the DEM's heights across the mapped line aren't a road's (ROAD_STEEPEST, ROAD_FLAT_RMS_M).
-    `across`: each height's distance from the line, metres, one row per station as `heights` has them."""
+    `across`: each height's distance from the line, metres, + to the left, one row per station as `heights` has them;
+    `curvature` is + to the left too."""
     x = across - across.mean(axis=1, keepdims=True)
     h = heights - heights.mean(axis=1, keepdims=True)
     fall = (x * h).sum(axis=1) / (x ** 2).sum(axis=1)
     rms = np.sqrt(((h - fall[:, None] * x) ** 2).mean(axis=1))
-    bank = (np.abs(fall) > ROAD_STEEPEST) | ((np.abs(fall) > ROAD_FLAT_CAMBER) & (rms > ROAD_FLAT_RMS_M))
+    bend = eased(s, curvature)
+    banked = (fall * bend < 0) & (np.abs(bend) > 1.0 / ROAD_BEND_RADIUS_M) & (rms <= ROAD_FLAT_RMS_M)
+    bank = np.abs(fall) > np.where(banked, ROAD_STEEPEST_IN_BEND, ROAD_STEEPEST)
+    bank |= (np.abs(fall) > ROAD_FLAT_CAMBER) & (rms > ROAD_FLAT_RMS_M)
     pad = int(round(ROAD_READ_PAD_M / float(s[1] - s[0]))) if len(s) > 1 else 0
     return binary_dilation(bank, structure=np.ones(2 * pad + 1, dtype=bool)) if bank.any() else bank
 

@@ -104,14 +104,26 @@ def _across(fall, wobble=0.0, n=400):
 ])
 def test_a_bank_s_slope_is_not_read_as_a_road_s_camber(fall, wobble, read):
     s = np.arange(400.0)
-    assert np.all(sec.not_the_road(s, *_across(fall, wobble)) == (not read))
+    assert np.all(sec.not_the_road(s, *_across(fall, wobble), np.zeros(400)) == (not read))
+
+
+@pytest.mark.parametrize("fall, wobble, curvature, read", [
+    (-0.15, 0.0, 1 / 200, True), (0.15, 0.0, -1 / 200, True),  # into the bend, and flat across
+    (0.15, 0.0, 1 / 200, False), (-0.15, 0.0, -1 / 200, False),  # out of it
+    (-0.15, 0.08, 1 / 200, False), (-0.18, 0.0, 1 / 200, False),  # not flat; steeper than any road
+    (-0.15, 0.0, 1 / 900, False),  # hardly a bend
+])
+def test_a_steep_reading_is_the_road_s_only_where_it_leans_into_a_bend(fall, wobble, curvature, read):
+    s = np.arange(400.0)
+    unread = sec.not_the_road(s, *_across(fall, wobble), np.full(400, curvature))
+    assert np.all(unread == (not read))
 
 
 def test_the_readings_next_to_a_bank_are_left_out_too():
     s = np.arange(400.0)
     x, h = _across(0.05)
     h[200:210] = 50.0 + 0.5 * x[200:210]
-    assert np.flatnonzero(sec.not_the_road(s, x, h)).tolist() == list(range(195, 215))
+    assert np.flatnonzero(sec.not_the_road(s, x, h, np.zeros(400))).tolist() == list(range(195, 215))
 
 
 def test_only_the_stretches_longer_than_the_length_are_kept():

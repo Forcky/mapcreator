@@ -100,7 +100,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # Where the mapped line is on the bank beside the road, there's no camber to read.
         across = probe[:, None] * np.linspace(-1.0, 1.0, sec.ROAD_READ_ACROSS)
         heights = np.column_stack([dem.sample(*(c["xy"] + n * x[:, None]).T) for x in across.T])
-        unread = wrap.back(sec.not_the_road(wrap.s, wrap.out(across), wrap.out(heights))) & fine
+        unread = wrap.back(sec.not_the_road(wrap.s, wrap.out(across), wrap.out(heights),
+                                            wrap.out(c["curvature"]))) & fine
         zl, zr = np.where(unread, np.nan, zl), np.where(unread, np.nan, zr)
     else:
         most = sec.RACE_SUPERELEVATION
