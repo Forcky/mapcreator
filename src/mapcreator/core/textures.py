@@ -616,20 +616,25 @@ def hex_colour(rgb, scale: float = 1.0) -> str:
 
 # Dark shade of each pair, as a share of the texture's mean. CSP's generic pairs run from 0.41 (soil) to 0.7 (grass).
 DIRT_SHADE = 0.55
+# Dry country's bare earth by its verge's texture (`grass.Look.verge`): the red-brown patches in `ground_pasture_dry`
+# and the red ground of `ground_bare_red`. Dry dirt is thrown paler than damp: its darker shade is nearer the mean.
+DRY_EARTH = {"verge_savanna": (150.0, 104.0, 72.0), "verge_arid": (190.0, 108.0, 62.0)}
+DRY_DIRT_SHADE = 0.8  # estimate
 
 
 def tyre_dirt_colours(road: str = "gravel_road", verge: str = "grass") -> dict[str, str]:
     """`[TYRES_FX]` colour pairs for CSP from our own textures, so dust and dirty tyres match the ground they came
     from: dirt from the loose road (`road`: the gravel, or the dirt on a track with no gravel), grass from the `verge`,
-    soil from the terrain's bare earth (its vegetation left out). A is the mean colour, B a darker shade of it, as in
-    CSP's generic pairs (`config/tracks/generic/generic.ini`)."""
-    soil = _ground_layers(512, 3)[0]
+    soil from the terrain's bare earth (its vegetation left out; dry country's from DRY_EARTH). A is the mean colour, B
+    a darker shade of it, as in CSP's generic pairs (`config/tracks/generic/generic.ini`)."""
+    dry = verge in DRY_EARTH
+    soil = np.array(DRY_EARTH[verge]) if dry else _ground_layers(512, 3)[0]
     means = (("DIRT", mean_colour(LIBRARY[road]())), ("GRASS", mean_colour(LIBRARY[verge]())),
              ("SOIL", soil.reshape(-1, 3).mean(axis=0)))
     out = {}
     for key, mean in means:
         out[f"{key}_COLOR_A"] = hex_colour(mean)
-        out[f"{key}_COLOR_B"] = hex_colour(mean, DIRT_SHADE)
+        out[f"{key}_COLOR_B"] = hex_colour(mean, DRY_DIRT_SHADE if dry else DIRT_SHADE)
     return out
 
 

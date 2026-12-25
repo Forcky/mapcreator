@@ -625,3 +625,12 @@ def test_dry_looks_loose_roads_are_cured_or_red_and_nothing_else_changes():
     assert max(green("gravel_road_narrow_dry"), green("gravel_road_narrow_red")) < 0.02
     red, grey = (textures.mean_colour(textures.LIBRARY[n]()) for n in ("gravel_road_red", "gravel_road"))
     assert red[0] / red[2] > 1.6 > grey[0] / grey[2]
+
+
+def test_dry_looks_throw_pale_dirt_of_their_own_earth():
+    dry, red, wet = (textures.tyre_dirt_colours(look.road("gravel_road"), look.verge)
+                     for look in (grass.TEMPERATE_DRY, grass.ARID, grass.TEMPERATE))
+    assert dry["SOIL_COLOR_A"] == "#966848" and red["SOIL_COLOR_A"] == "#BE6C3E"
+    assert wet == textures.tyre_dirt_colours()  # elsewhere nothing changes
+    light = lambda c: sum(int(c[i:i + 2], 16) for i in (1, 3, 5))  # noqa: E731
+    assert light(dry["DIRT_COLOR_B"]) > 0.75 * light(dry["DIRT_COLOR_A"]) > light(wet["DIRT_COLOR_B"])
