@@ -12,6 +12,7 @@ from __future__ import annotations
 import numpy as np
 
 from mapcreator.config import Settings
+from mapcreator.core import ai_line
 from mapcreator.core import circuit as circuit_core
 from mapcreator.core import centreline as cl
 from mapcreator.core import crossing_roads as crossing_roads_core
@@ -110,6 +111,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         found_z = sec.road_beside(c["s"], bank, probe, bend, sample_across) * probe
         unread = bank & np.isnan(found_z)
         zl, zr = np.where(bank, found_z, zl), np.where(bank, -found_z, zr)
+        # Nor is a coarse stretch read: smoothing would carry its hillside back into the fine one beside it.
+        zl, zr = np.where(fine, zl, np.nan), np.where(fine, zr, np.nan)
     else:
         most = sec.RACE_SUPERELEVATION
     e = wrap.back(pf.cross_slope(wrap.s, wrap.out(zl), wrap.out(zr), wrap.out(probe), clamp=most))
@@ -128,6 +131,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Less camber on a narrow road, and always a little crown (core/section.py).
     limit = sec.camber_limit(width, most)
     e = np.clip(e, -limit, limit)
+    if race_track.venue(work) is None:
+        speed = ai_line.speed_profile(wrap.s, wrap.out(c["curvature"]), wrap.out(c["grade"]),
+                                      wrap.out(profile_stage._fit_speeds(c["run"], runs)))
+        e = np.clip(wrap.back(sec.steady_camber(wrap.s, wrap.out(e), speed)), -limit, limit)
     # A motorway's camber as it's built, not as the DEM's noise has it.
     motorway = np.array([r["tags"].get("highway") == "motorway" for r in runs], dtype=bool)[c["run"]]
     e = wrap.back(sec.motorway_camber(wrap.s, wrap.out(e), wrap.out(c["curvature"]), wrap.out(motorway)))

@@ -169,6 +169,17 @@ def test_one_bend_s_banking_is_not_carried_on_into_the_next_which_turns_the_othe
     assert sec.no_outward_guess(s, e, unread, bend)[290] == pytest.approx(-0.06)
 
 
+@pytest.mark.parametrize("kmh, rate", [(100.0, 0.0018), (80.0, 0.00225), (40.0, 0.0072)])
+def test_the_camber_changes_no_faster_than_the_road_s_speed_allows(kmh, rate):
+    s = np.arange(1000.0)
+    e = np.where((s > 480) & (s < 500), 0.07, np.where(s >= 500, -0.07, 0.0))  # a flip half way along
+    out = sec.steady_camber(s, e, np.full(1000, kmh / 3.6))
+    assert np.abs(np.diff(out)).max() <= rate * 1.001
+    assert np.allclose(out[:250], 0.0, atol=1e-9) and np.allclose(out[750:], -0.07)
+    bend = 0.06 * np.clip((s - 300) / 100, 0, 1)  # one that changes slowly is left as it is, but for the rounding
+    assert np.abs(sec.steady_camber(s, bend, np.full(1000, kmh / 3.6)) - bend).max() < 0.002
+
+
 def test_only_the_stretches_longer_than_the_length_are_kept():
     s, mask = np.arange(0.0, 400.0, 2.0), np.zeros(200, bool)
     mask[:20] = mask[50:81] = mask[100:140] = mask[199] = True  # 38, 60, 78 and 0 m

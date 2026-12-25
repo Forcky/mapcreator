@@ -26,6 +26,8 @@ and they always keep a little crown (`crown_kept`), so a single-lane road never 
 
 **Where the mapped line is on the bank beside the road**, the bank's slope isn't taken for camber (`not_the_road`).
 
+**The camber changes slowly** along the road, by the speed it's driven at (`steady_camber`).
+
 **Race tracks** bank more than public roads: up to 18% (`RACE_SUPERELEVATION`).
 """
 
@@ -88,6 +90,14 @@ MOTORWAY_FULL_RADIUS_M = 1000.0
 MOTORWAY_TURN = 0.025 / (110.0 / 3.6)  # camber change per metre
 MOTORWAY_BEND_M = 100.0  # the bend's radius is read over this length
 MOTORWAY_ROUND_M = 20.0  # and where the camber starts or stops changing is rounded over this
+# Any other road's camber changes at most twice as fast as the same manual turns a pavement: 0.025 rad/s at 80 km/h or
+# more, 0.035 at 70 and 0.04 under 60 (11.4.6). Twice, because old hill roads weren't built to it: on the Tasmanian
+# roads above, once takes over 2 points off 30 more of the 541 banked bends, and twice off none. Without it a car
+# lurched in the game, at 10 degrees a second, where the camber turned over in the middle of a bend.
+TURN_KMH = (60.0, 70.0, 80.0)
+TURN_RAD_S = (0.04, 0.035, 0.025)
+TURN_TIMES = 2.0
+TURN_SLOWEST_MS = 8.0
 # The camber limit by carriageway width: NARROW_CAMBER at or under NARROW_CAMBER_WIDTH_M, MAX_SUPERELEVATION at or
 # over FULL_CAMBER_WIDTH_M, straight between (`camber_limit`). On a 4 m road the DEM's two camber samples are 3 m
 # apart and catch the hillside and the cut and fill beside the road: over a third of Lower Swamp Road read 7% or
@@ -485,14 +495,27 @@ def motorway_camber(s: np.ndarray, e: np.ndarray, curvature: np.ndarray, motorwa
     # Into a left-hand bend the right edge is the higher one.
     held = np.clip(e, np.where(bend > 0, -inward, -outward),
                    np.where(bend < 0, inward, outward))
-    # Half way between the nearest camber above and below that changes slowly enough changes slowly enough too.
-    ramp = MOTORWAY_TURN * np.asarray(s, dtype=float)
-    up, down = held + ramp, held - ramp
-    under = np.minimum(np.minimum.accumulate(down) + ramp, np.minimum.accumulate(up[::-1])[::-1] - ramp)
-    over = np.maximum(np.maximum.accumulate(up) - ramp, np.maximum.accumulate(down[::-1])[::-1] + ramp)
-    held = eased(s, (under + over) / 2, MOTORWAY_ROUND_M)
+    held = eased(s, _changing_slowly(held, MOTORWAY_TURN * np.asarray(s, dtype=float)), MOTORWAY_ROUND_M)
     share = eased(s, motorway.astype(float))
     return e + share * (held - e)
+
+
+def _changing_slowly(e: np.ndarray, ramp: np.ndarray) -> np.ndarray:
+    """`e` changing no faster than `ramp`, a rising line, does. Half way between the nearest camber above and below that
+    changes slowly enough changes slowly enough too."""
+    up, down = e + ramp, e - ramp
+    under = np.minimum(np.minimum.accumulate(down) + ramp, np.minimum.accumulate(up[::-1])[::-1] - ramp)
+    over = np.maximum(np.maximum.accumulate(up) - ramp, np.maximum.accumulate(down[::-1])[::-1] + ramp)
+    return (under + over) / 2
+
+
+def steady_camber(s: np.ndarray, e: np.ndarray, speed: np.ndarray) -> np.ndarray:
+    """The camber `e` changing no faster than a car at `speed` (m/s, per station) can be turned about its length
+    (TURN_RAD_S, TURN_TIMES), and rounded where it starts and stops changing."""
+    speed = np.asarray(speed, dtype=float)
+    rate = TURN_TIMES * np.interp(speed * 3.6, TURN_KMH, TURN_RAD_S) / np.maximum(speed, TURN_SLOWEST_MS)
+    ramp = np.r_[0.0, np.cumsum((rate[1:] + rate[:-1]) / 2 * np.diff(s))]
+    return eased(s, _changing_slowly(e, ramp), MOTORWAY_ROUND_M)
 
 
 def crown_kept(width) -> np.ndarray:
