@@ -46,11 +46,12 @@ RACE_SUPERELEVATION = 0.18
 # of the Bruce Highway 7%, and let it go within 12 m, which a car at 100 km/h felt as a bump. So its camber is held to
 # the rules (`motorway_camber`). From Queensland's Road Planning and Design Manual, chapter 11: at most 6% on a rural
 # road over 70 km/h (table 11.2), 3% on a straight (11.4.3), adverse camber of 3% at most and only on a radius of 3,000 m
-# or more at 110 km/h (table 11.3A), and a pavement turning at most 0.025 rad/s (11.4.6). The full 6% from 1,000 m is an
-# estimate.
+# or more at 110 km/h (2,000 m at 100, table 11.3A), and a pavement turning at most 0.025 rad/s
+# (11.4.6). The full 6% from 1,000 m is an estimate.
 MOTORWAY_CAMBER = 0.06
 MOTORWAY_STRAIGHT_CAMBER = 0.03
 MOTORWAY_STRAIGHT_RADIUS_M = 3000.0
+MOTORWAY_NO_ADVERSE_RADIUS_M = 2000.0  # a bend this tight or tighter never leans outwards; eased in from 3,000 m
 MOTORWAY_FULL_RADIUS_M = 1000.0
 MOTORWAY_TURN = 0.025 / (110.0 / 3.6)  # camber change per metre
 MOTORWAY_BEND_M = 100.0  # the bend's radius is read over this length
@@ -358,7 +359,7 @@ def camber_limit(width, most: float = MAX_SUPERELEVATION) -> np.ndarray:
 
 def motorway_camber(s: np.ndarray, e: np.ndarray, curvature: np.ndarray, motorway: np.ndarray) -> np.ndarray:
     """The camber `e` (+ = left edge higher) held to a motorway's design rules on the stations of `motorway`, eased into
-    the rest: no more into a bend than its radius calls for, no more than a straight's out of it, and changing no faster
+    the rest: no more into a bend than its radius calls for, never out of any but the gentlest, and changing no faster
     than MOTORWAY_TURN. `curvature` is + to the left. Away from motorways `e` is returned as it was."""
     motorway = np.asarray(motorway, dtype=bool)
     if not motorway.any():
@@ -367,9 +368,11 @@ def motorway_camber(s: np.ndarray, e: np.ndarray, curvature: np.ndarray, motorwa
     lo, hi = 1.0 / MOTORWAY_STRAIGHT_RADIUS_M, 1.0 / MOTORWAY_FULL_RADIUS_M
     inward = MOTORWAY_STRAIGHT_CAMBER + (MOTORWAY_CAMBER - MOTORWAY_STRAIGHT_CAMBER) * np.clip(
         (np.abs(bend) - lo) / (hi - lo), 0.0, 1.0)
+    tight = 1.0 / MOTORWAY_NO_ADVERSE_RADIUS_M
+    outward = MOTORWAY_STRAIGHT_CAMBER * np.clip((tight - np.abs(bend)) / (tight - lo), 0.0, 1.0)
     # Into a left-hand bend the right edge is the higher one.
-    held = np.clip(e, np.where(bend > 0, -inward, -MOTORWAY_STRAIGHT_CAMBER),
-                   np.where(bend < 0, inward, MOTORWAY_STRAIGHT_CAMBER))
+    held = np.clip(e, np.where(bend > 0, -inward, -outward),
+                   np.where(bend < 0, inward, outward))
     # Half way between the nearest camber above and below that changes slowly enough changes slowly enough too.
     ramp = MOTORWAY_TURN * np.asarray(s, dtype=float)
     up, down = held + ramp, held - ramp

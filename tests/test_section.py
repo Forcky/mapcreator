@@ -101,15 +101,16 @@ def test_a_motorway_s_camber_is_held_to_its_design_rules_and_other_roads_are_lef
     assert sec.motorway_camber(s, e, np.zeros(2000), np.zeros(2000, bool)) is e
 
 
-def test_a_motorway_leans_into_its_bends_and_hardly_out_of_them():
+def test_a_motorway_leans_into_its_bends_and_out_of_gentle_ones_only():
     s = np.arange(0, 1000.0)
     everywhere = np.ones(1000, bool)
-    for radius, most in ((900.0, 0.06), (1500.0, 0.045), (4000.0, 0.03)):
+    for radius, most, least in ((900.0, 0.06, 0.0), (1500.0, 0.045, 0.0), (2400.0, 0.03375, 0.015),
+                                (4000.0, 0.03, 0.03)):
         for turn in (1.0, -1.0):  # left, then right: into a left-hand bend the right edge is higher, so e < 0
             bend = np.full(1000, turn / radius)
             into = sec.motorway_camber(s, np.full(1000, -turn * 0.07), bend, everywhere)
             out_of = sec.motorway_camber(s, np.full(1000, turn * 0.07), bend, everywhere)
-            assert np.allclose(into, -turn * most, atol=1e-6) and np.allclose(out_of, turn * 0.03, atol=1e-6)
+            assert np.allclose(into, -turn * most, atol=1e-6) and np.allclose(out_of, turn * least, atol=1e-6)
     gentle = 0.02 * np.sin(2 * np.pi * s / 800)  # within the rules: kept
     kept = sec.motorway_camber(s, gentle, np.zeros(1000), everywhere)
     assert np.allclose(kept[20:-20], gentle[20:-20], atol=1e-4)
