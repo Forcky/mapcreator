@@ -232,7 +232,8 @@ def abutments(s: np.ndarray, z: np.ndarray, bridge: np.ndarray, fine: np.ndarray
 # the DEM or a bridge's batter, and one on 498 km of lesser roads at 60 km/h.
 MEND_G = 0.5
 # A motorway is always built to those design rules, so a much smaller place is a false one there (`mend_limit`): two
-# 1.1 m steps in the 5 m LiDAR grid along the Bruce Highway made a crest of 0.3-0.45 g at 110 km/h, felt in the game.
+# 1.1 m steps in the 5 m LiDAR grid along the Bruce Highway made a crest of 0.32 g at 110 km/h, felt in the game. On
+# 136 km of motorway on LiDAR (saved profiles, Dec 2026) 46 places pull more, none that looks real.
 MEND_MOTORWAY_G = 0.25
 MEND_TO_G = 0.2  # what the mended stretch may pull, at the same speed; less on a motorway, in proportion
 MEND_GRADE = 0.10  # and how steep it may be, unless the road either side is steeper
