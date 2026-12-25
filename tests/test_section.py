@@ -86,3 +86,30 @@ def test_a_race_track_may_bank_as_steeply_as_the_ground_shows():
     assert left == pytest.approx([-0.15, 0.15, -0.18]) and right == pytest.approx([0.15, -0.15, 0.18])
     assert sec.half_slopes(e)[1] == pytest.approx([0.07, -0.07, 0.07]), "any other road's stays as it was"
     assert float(sec.camber_limit(4.0, sec.RACE_SUPERELEVATION)) == pytest.approx(sec.NARROW_CAMBER)
+
+
+# -- a motorway's camber ----------------------------------------------------------------------------------------------
+
+def test_a_motorway_s_camber_is_held_to_its_design_rules_and_other_roads_are_left_alone():
+    s = np.arange(0, 2000.0)
+    e = np.where(s < 1000, -0.07, -0.013)  # the Bruce Highway's, at 26.37 km: 7% on a straight, gone in a few metres
+    motorway = s < 1500
+    out = sec.motorway_camber(s, e, np.zeros(2000), motorway)
+    assert np.allclose(out[:900], -0.03) and np.allclose(out[1100:1400], -0.013)
+    assert np.abs(np.diff(out[:1400])).max() <= sec.MOTORWAY_TURN + 1e-9
+    assert np.array_equal(out[1540:], e[1540:])
+    assert sec.motorway_camber(s, e, np.zeros(2000), np.zeros(2000, bool)) is e
+
+
+def test_a_motorway_leans_into_its_bends_and_hardly_out_of_them():
+    s = np.arange(0, 1000.0)
+    everywhere = np.ones(1000, bool)
+    for radius, most in ((900.0, 0.06), (1500.0, 0.045), (4000.0, 0.03)):
+        for turn in (1.0, -1.0):  # left, then right: into a left-hand bend the right edge is higher, so e < 0
+            bend = np.full(1000, turn / radius)
+            into = sec.motorway_camber(s, np.full(1000, -turn * 0.07), bend, everywhere)
+            out_of = sec.motorway_camber(s, np.full(1000, turn * 0.07), bend, everywhere)
+            assert np.allclose(into, -turn * most, atol=1e-6) and np.allclose(out_of, turn * 0.03, atol=1e-6)
+    gentle = 0.02 * np.sin(2 * np.pi * s / 800)  # within the rules: kept
+    kept = sec.motorway_camber(s, gentle, np.zeros(1000), everywhere)
+    assert np.allclose(kept[20:-20], gentle[20:-20], atol=1e-4)

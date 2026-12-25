@@ -110,6 +110,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Less camber on a narrow road, and always a little crown (core/section.py).
     limit = sec.camber_limit(width, most)
     e = np.clip(e, -limit, limit)
+    # A motorway's camber as it's built, not as the DEM's noise has it.
+    motorway = np.array([r["tags"].get("highway") == "motorway" for r in runs], dtype=bool)[c["run"]]
+    e = wrap.back(sec.motorway_camber(wrap.s, wrap.out(e), wrap.out(c["curvature"]), wrap.out(motorway)))
     slope_l, slope_r = sec.half_slopes(e, crown, keep=sec.crown_kept(width), most=most)
 
     (work.stage(STAGE) / LANES).unlink(missing_ok=True)
