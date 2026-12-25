@@ -119,3 +119,14 @@ def test_a_link_that_is_one_way_owns_its_ground_before_the_ones_that_turn_off_it
     v = venue(*links)
     found = layouts._by_ground(v, layouts.walks(v, context()))
     assert [w.swap.way for w in found][0] == 20 and len(found) == 2
+
+
+def test_a_link_s_tarmac_starts_at_the_loop_s_own_edges():
+    ctx, v = context(), venue(*chained(SOUTH, NORTH, WEST))
+    for walk in layouts.walks(v, ctx)[1:]:
+        xy, left, half_left, half_right = layouts._band(walk, ctx)
+        for sign, half, own in ((1.0, half_left, ctx.half_left), (-1.0, half_right, ctx.half_right)):
+            way = np.column_stack([-np.sin(ctx.heading), np.cos(ctx.heading)])
+            loop = shapely.LineString(ctx.xy + way * (sign * own)[:, None])
+            edge = (xy + left * (sign * half)[:, None])[[0, -1]]
+            assert shapely.distance(loop, shapely.points(edge)).max() < layouts.MOUTH_IN_M

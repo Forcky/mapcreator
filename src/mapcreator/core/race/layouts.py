@@ -65,7 +65,8 @@ MIN_PIECE = 3  # stations a piece has to itself, or it's all shared tarmac and n
 
 LINK_KEY = "LINK"  # the surface of what only some layouts drive (`core.package`)
 SEAL = "race_link"  # its material: the road's seal with no lines on it
-LAP_OVER = 5  # stations of the loop the link's outline takes in at each end, to leave no gap at its corners
+LAP_OVER_M = EASE_M  # the link's outline takes in this much of the loop at each end: all that's smoothed, so its edges
+# part from the loop's little by little
 LEVEL_SMOOTH_M = 10.0  # its heights along it leave out the ground's bumps up to a few times this long
 VERGE_M = 6.0  # the ground this near the loop falls away from its edge, so the link's heights don't follow it...
 VERGE_EASE_M = 6.0  # ...and do in full from this much further
@@ -418,8 +419,8 @@ def edges(walk: Walk, others: list[Walk], ctx: Context) -> list[np.ndarray]:
     xy, left, half_left, half_right = _band(walk, ctx)
     road = ctx.road if ctx.road is not None else ctx.tarmac
     links = [_outline(o, ctx) for o in others]
-    # A line's middle runs to the middle of the line it meets.
-    taken = shapely.union_all([shapely.buffer(g, -EDGE_INSET_M) for g in (road, *links)])
+    # A line's middle runs to the middle of the line it meets, which stops where the link's edge is MOUTH_IN_M past it.
+    taken = shapely.union_all([shapely.buffer(g, MOUTH_IN_M - EDGE_INSET_M) for g in (road, *links)])
     beside = shapely.union_all([shapely.buffer(g, ALONG_M) for g in links]) if links else shapely.Polygon()
     out = []
     for sign, half in ((1.0, half_left), (-1.0, half_right)):
@@ -434,12 +435,18 @@ def edges(walk: Walk, others: list[Walk], ctx: Context) -> list[np.ndarray]:
     return out
 
 
+def _lapped(at: Line) -> np.ndarray:
+    """The stations of a layout's link, and of LAP_OVER_M of the loop at each end."""
+    on = _stretch(at.link[:-1])
+    over = int(np.ceil(LAP_OVER_M / at.s[1]))
+    return np.arange(on[0] - over, on[0] + len(on) + over) % (len(at.s) - 1)
+
+
 def _band(walk: Walk, ctx: Context) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """A link's stations, LAP_OVER of the loop's at each end among them, as its tarmac is cut (`patches`): where they
+    """A link's stations, LAP_OVER_M of the loop's at each end among them, as its tarmac is cut (`patches`): where they
     are, the way to their left, and the half widths."""
     own = line(walk, ctx)
-    on = _stretch(own.link[:-1])
-    on = np.arange(on[0] - LAP_OVER, on[0] + len(on) + LAP_OVER) % (len(own.s) - 1)
+    on = _lapped(own)
     way = np.gradient(own.xy[on], axis=0)
     left = np.column_stack([-way[:, 1], way[:, 0]]) / np.maximum(np.hypot(*way.T), 1e-9)[:, None]
     return own.xy[on], left, own.half_left[on], own.half_right[on]
@@ -500,9 +507,7 @@ def patches(venue: Venue, ctx: Context) -> list[Patch]:
     shapely.prepare(road)
     for walk in _by_ground(venue, walks(venue, ctx)):
         at = line(walk, ctx)
-        on = _stretch(at.link[:-1])
-        n = len(at.s) - 1
-        on = (np.arange(on[0] - LAP_OVER, on[0] + len(on) + LAP_OVER)) % n  # over the loop's own tarmac at each end
+        on = _lapped(at)
         xy, left, right = at.xy[on], at.half_left[on], at.half_right[on]
         d = cumulative(xy)
         at = shapely.points(xy)
