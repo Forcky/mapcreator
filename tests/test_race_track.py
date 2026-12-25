@@ -165,6 +165,27 @@ def test_facts_come_in_metres_and_are_credited():
     assert venues.load(1, to_xy) == {} and venues.attributions({}) == []
 
 
+def test_a_venue_can_hold_the_ai_back_in_a_bend_the_way_it_is_driven():
+    lap, r = 1000.0, 1000.0 / (2 * np.pi)
+    at = np.arange(0.0, lap, 5.0)
+    extra = np.zeros((len(at), ai_line.EXTRA_FIELDS))
+    extra[:, 4], extra[:, 12] = r, 5.0
+    # The line starts 100 m past the road's own first station.
+    line = ai_line.AiLine(pos=np.zeros((len(at), 3)), length=at, extra=extra, station=at + 100.0)
+    d = np.arange(0.0, lap)
+    road = types.SimpleNamespace(d=d, length=lap, e=r * np.cos(d / r), n=r * np.sin(d / r))
+
+    def point(d):
+        return [r * np.cos(d / r), r * np.sin(d / r)]
+
+    (hint,) = ai_line.placed_hints(line, road, [(point(300), point(420), 0.88)])
+    assert (hint.start, hint.end, hint.pace) == (pytest.approx(200, abs=1), pytest.approx(320, abs=1), 0.88)
+    (over,) = ai_line.placed_hints(line, road, [(point(60), point(150), 0.88)])  # across the line's own start
+    assert (over.start, over.end) == (pytest.approx(960, abs=1), pytest.approx(1050, abs=1))
+    assert ai_line.placed_hints(line, road, [(point(420), point(300), 0.88)]) == []  # driven the other way
+    assert ai_line.placed_hints(line, road, [([5000, 0], point(300), 0.88)]) == []  # another layout's bend
+
+
 # -- the road's own rules ----------------------------------------------------------------------------------------------
 
 def test_a_race_track_s_surfaces_are_written_only_where_it_has_them():

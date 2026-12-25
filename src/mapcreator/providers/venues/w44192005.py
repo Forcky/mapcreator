@@ -12,4 +12,8 @@ FACTS = {
     # Published lengths: 2.415 and 1.76 km.
     "layouts": [{"way": 44192005, "key": "long", "name": "Long Circuit", **OSM},
                 {"way": 44192118, "key": "short", "name": "Short Circuit", **OSM}],
+    # Where the game's AI is held back, from the first point to the second, as driven. This bend closes from 280 to 57 m
+    # downhill, and 13 of 16 AI passes ran on to the grass in it (in game, 25 Dec 2026; docs/known-issues.md).
+    "ai_paces": [{"line": [[115.79391, -31.6649908], [115.7946199, -31.6658062]], "pace": 0.88,
+                  "source": "our own races against the game's AI", "licence": "none needed: our own", "estimated": True}],
 }
