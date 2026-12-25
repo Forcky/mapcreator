@@ -94,15 +94,23 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     probe = np.maximum(half - 0.5, 1.0)
     zl = dem.sample(*(c["xy"] + n * probe[:, None]).T)
     zr = dem.sample(*(c["xy"] - n * probe[:, None]).T)
-    most = sec.MAX_SUPERELEVATION if race_track.venue(work) is None else sec.RACE_SUPERELEVATION
+    fine = c["fine"] if "fine" in c else np.full(len(c["s"]), getattr(dem, "resolution_m", 2.0) <= FINE_DEM_M)
+    most, unread = sec.MAX_SUPERELEVATION, np.zeros(len(c["s"]), dtype=bool)
+    if race_track.venue(work) is None:
+        # Where the mapped line is on the bank beside the road, there's no camber to read.
+        across = probe[:, None] * np.linspace(-1.0, 1.0, sec.ROAD_READ_ACROSS)
+        heights = np.column_stack([dem.sample(*(c["xy"] + n * x[:, None]).T) for x in across.T])
+        unread = wrap.back(sec.not_the_road(wrap.s, wrap.out(across), wrap.out(heights))) & fine
+        zl, zr = np.where(unread, np.nan, zl), np.where(unread, np.nan, zr)
+    else:
+        most = sec.RACE_SUPERELEVATION
     e = wrap.back(pf.cross_slope(wrap.s, wrap.out(zl), wrap.out(zr), wrap.out(probe), clamp=most))
     # A coarse DEM (or a coarse stretch of a fine one) can't see a road's camber: crown only there, eased.
-    fine = c["fine"] if "fine" in c else np.full(len(c["s"]), getattr(dem, "resolution_m", 2.0) <= FINE_DEM_M)
     if not fine.all():
         e = e * wrap.back(sec.eased(wrap.s, wrap.out(fine.astype(float))))
     # On the route's own bridges and tunnels, and the humps the profile stage bridged under a crossing road, the DEM
     # beside the road is the ground under the deck, the hill over the tunnel or the embankment: crown only there.
-    off_ground = np.zeros(len(c["s"]), dtype=bool)
+    off_ground = sec.longer_than(c["s"], unread, sec.ROAD_READ_GAP_M)
     for key in ("bridge", "tunnel", "under", "mended"):
         if key in c:  # a profile stage from before these were saved: as it was built then
             off_ground |= c[key]
@@ -226,6 +234,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         "banked_share": round(float(np.mean(np.abs(e) > crown)), 3),
         "camber_limit": [round(float(limit.min()), 3), round(float(limit.max()), 3)],
         "at_camber_limit_share": round(float(np.mean(np.abs(e) >= limit - 1e-4)), 3),
+        "camber_not_read_m": round(float(unread.sum() * np.median(ds)), 1),
         # Where the two halves form one tilted plane, with no crown left.
         "plane_share": round(float(np.mean(slope_l + slope_r < 1e-6)), 3),
         "surface_m": {sec.SEALED: round(float(ds[~unsealed[:-1]].sum()), 1),

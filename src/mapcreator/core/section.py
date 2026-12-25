@@ -24,6 +24,8 @@ and they always keep a little crown (`crown_kept`), so a single-lane road never 
 **Motorways** keep to their design rules: at most 3% on a straight and 6% in a bend, changing slowly
 (`motorway_camber`).
 
+**Where the mapped line is on the bank beside the road**, the bank's slope isn't taken for camber (`not_the_road`).
+
 **Race tracks** bank more than public roads: up to 18% (`RACE_SUPERELEVATION`).
 """
 
@@ -42,6 +44,17 @@ MAX_SUPERELEVATION = 0.07
 # A race track's own limit. The 2 m LiDAR reads up to 15% at Baskerville and 17% at Symmons Plains, always leaning into
 # the bend and within 1 cm of a plane across 7 m, so it's the road that is banked and not the ground beside it.
 RACE_SUPERELEVATION = 0.18
+# Where the mapped line runs along the bank beside the road, the slope the DEM shows across it is the bank's. It isn't
+# read as the road's camber (`not_the_road`) where it's steeper than any road, or where it leans at all and isn't flat
+# across. Queensland's Road Planning and Design Manual, chapter 11, allows up to 10% (table 11.2, note 1); the other 2%
+# is for the DEM's noise. On 470 km of Tasmania's sealed highways and main roads (2 m LiDAR), a camber of 4-11% leaning
+# into a bend, as built, is typically within 12-30 mm (RMS) of flat across 6 m, and one leaning out of it 50-85 mm.
+ROAD_STEEPEST = 0.12
+ROAD_FLAT_RMS_M = 0.05
+ROAD_FLAT_CAMBER = 0.04  # a lesser camber is taken as it's read: a crown, a rut or a kerb isn't flat either
+ROAD_READ_PAD_M = 5.0  # the readings this near a bank are part bank
+ROAD_READ_GAP_M = 60.0  # a longer stretch without a reading gets a crown only; a shorter one, its ends' camber
+ROAD_READ_ACROSS = 7  # heights read across the road
 # A motorway is built to its design rules, and the DEM's camber isn't: noise at one edge tilted a nearly straight stretch
 # of the Bruce Highway 7%, and let it go within 12 m, which a car at 100 km/h felt as a bump. So its camber is held to
 # the rules (`motorway_camber`). From Queensland's Road Planning and Design Manual, chapter 11: at most 6% on a rural
@@ -344,6 +357,27 @@ def off_ground_factor(s: np.ndarray, mask: np.ndarray, ease_m: float = WIDTH_EAS
     half = max(int(round(ease_m / 2 / step)), 1)
     wide = binary_dilation(mask, structure=np.ones(2 * half + 1, dtype=bool))
     return np.clip(eased(s, (~wide).astype(float), ease_m), 0.0, 1.0)
+
+
+def not_the_road(s: np.ndarray, across: np.ndarray, heights: np.ndarray) -> np.ndarray:
+    """The stations where the DEM's heights across the mapped line aren't a road's (ROAD_STEEPEST, ROAD_FLAT_RMS_M).
+    `across`: each height's distance from the line, metres, one row per station as `heights` has them."""
+    x = across - across.mean(axis=1, keepdims=True)
+    h = heights - heights.mean(axis=1, keepdims=True)
+    fall = (x * h).sum(axis=1) / (x ** 2).sum(axis=1)
+    rms = np.sqrt(((h - fall[:, None] * x) ** 2).mean(axis=1))
+    bank = (np.abs(fall) > ROAD_STEEPEST) | ((np.abs(fall) > ROAD_FLAT_CAMBER) & (rms > ROAD_FLAT_RMS_M))
+    pad = int(round(ROAD_READ_PAD_M / float(s[1] - s[0]))) if len(s) > 1 else 0
+    return binary_dilation(bank, structure=np.ones(2 * pad + 1, dtype=bool)) if bank.any() else bank
+
+
+def longer_than(s: np.ndarray, mask: np.ndarray, length_m: float) -> np.ndarray:
+    """`mask` without its stretches of `length_m` or less."""
+    out = np.zeros(len(mask), dtype=bool)
+    edges = np.flatnonzero(np.diff(np.r_[False, mask, False].astype(np.int8)))
+    for a, b in zip(edges[::2], edges[1::2]):
+        out[a:b] = s[b - 1] - s[a] > length_m
+    return out
 
 
 def narrowness(width) -> np.ndarray:

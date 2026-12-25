@@ -88,6 +88,39 @@ def test_a_race_track_may_bank_as_steeply_as_the_ground_shows():
     assert float(sec.camber_limit(4.0, sec.RACE_SUPERELEVATION)) == pytest.approx(sec.NARROW_CAMBER)
 
 
+# -- the bank beside the road ---------------------------------------------------------------------------------
+
+def _across(fall, wobble=0.0, n=400):
+    x = np.tile(np.linspace(-3.0, 3.0, sec.ROAD_READ_ACROSS), (n, 1))
+    return x, 50.0 + fall * x + wobble * np.abs(x)
+
+
+@pytest.mark.parametrize("fall, wobble, read", [
+    (0.02, 0.025, True),  # a crown
+    (0.07, 0.0, True), (0.10, 0.0, True), (-0.10, 0.01, True),  # real banking, flat across
+    (0.03, 0.08, True),  # hardly leaning: whatever it is, it's read
+    (0.07, 0.08, False), (-0.07, 0.08, False),  # half road, half bank
+    (0.15, 0.0, False), (-0.6, 0.0, False),  # steeper than a road
+])
+def test_a_bank_s_slope_is_not_read_as_a_road_s_camber(fall, wobble, read):
+    s = np.arange(400.0)
+    assert np.all(sec.not_the_road(s, *_across(fall, wobble)) == (not read))
+
+
+def test_the_readings_next_to_a_bank_are_left_out_too():
+    s = np.arange(400.0)
+    x, h = _across(0.05)
+    h[200:210] = 50.0 + 0.5 * x[200:210]
+    assert np.flatnonzero(sec.not_the_road(s, x, h)).tolist() == list(range(195, 215))
+
+
+def test_only_the_stretches_longer_than_the_length_are_kept():
+    s, mask = np.arange(0.0, 400.0, 2.0), np.zeros(200, bool)
+    mask[:20] = mask[50:81] = mask[100:140] = mask[199] = True  # 38, 60, 78 and 0 m
+    assert np.flatnonzero(sec.longer_than(s, mask, 60.0)).tolist() == list(range(100, 140))
+    assert not sec.longer_than(s, np.zeros(200, bool), 60.0).any()
+
+
 # -- a motorway's camber ----------------------------------------------------------------------------------------------
 
 def test_a_motorway_s_camber_is_held_to_its_design_rules_and_other_roads_are_left_alone():
