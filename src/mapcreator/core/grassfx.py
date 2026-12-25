@@ -551,6 +551,7 @@ LAYOUTS = {
     "savanna": Layout("savanna", tuple(p for p in PIECES if p not in _BUTTONGRASS + (BRACKEN, BRACKEN_BROWN)),
                       (SPINIFEX, SPINIFEX_2, SPINIFEX_SEEDING, SPEARGRASS, SPEARGRASS_2), 202),
 }
+LAYOUTS["temperate_dry"] = LAYOUTS["temperate"]  # other ground, the same plants (`grass.TEMPERATE_DRY`)
 
 
 def _downsample(img: Image.Image, size: tuple[int, int]) -> Image.Image:

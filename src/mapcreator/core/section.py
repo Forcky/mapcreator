@@ -21,6 +21,11 @@ the usual way of removing adverse crown in a curve, and every shape along the wa
 **Narrow roads** get less camber: at most 4% under 5 m wide, rising to the full 7% at 6.4 m (`camber_limit`),
 and they always keep a little crown (`crown_kept`), so a single-lane road never becomes one tilted plane.
 
+**Motorways** keep to their design rules: at most 3% on a straight and 6% in a bend, changing slowly
+(`motorway_camber`).
+
+**Where the mapped line is on the bank beside the road**, the bank's slope isn't taken for camber (`not_the_road`).
+
 **Race tracks** bank more than public roads: up to 18% (`RACE_SUPERELEVATION`).
 """
 
@@ -39,6 +44,35 @@ MAX_SUPERELEVATION = 0.07
 # A race track's own limit. The 2 m LiDAR reads up to 15% at Baskerville and 17% at Symmons Plains, always leaning into
 # the bend and within 1 cm of a plane across 7 m, so it's the road that is banked and not the ground beside it.
 RACE_SUPERELEVATION = 0.18
+# Where the mapped line runs along the bank beside the road, the slope the DEM shows across it is the bank's. It isn't
+# read as the road's camber (`not_the_road`) where it's steeper than any road, or where it leans at all and isn't flat
+# across. Queensland's Road Planning and Design Manual, chapter 11, allows up to 10% (table 11.2, note 1); the other 2%
+# is for the DEM's noise. On 470 km of Tasmania's sealed highways and main roads (2 m LiDAR), a camber of 4-11% leaning
+# into a bend, as built, is typically within 12-30 mm (RMS) of flat across 6 m, and one leaning out of it 50-85 mm.
+ROAD_STEEPEST = 0.12
+# Leaning into a bend and flat across, a steeper reading is still the road's: there, 673 m of 12-14% lean into the bend
+# and 41 m out of it, and 119 m and 28 m of 14-16%. Banks lean either way.
+ROAD_STEEPEST_IN_BEND = 0.16
+ROAD_BEND_RADIUS_M = 500.0
+ROAD_FLAT_RMS_M = 0.05
+ROAD_FLAT_CAMBER = 0.04  # a lesser camber is taken as it's read: a crown, a rut or a kerb isn't flat either
+ROAD_READ_PAD_M = 5.0  # the readings this near a bank are part bank
+ROAD_READ_GAP_M = 60.0  # a longer stretch without a reading gets a crown only; a shorter one, its ends' camber
+ROAD_READ_ACROSS = 7  # heights read across the road
+# A motorway is built to its design rules, and the DEM's camber isn't: noise at one edge tilted a nearly straight stretch
+# of the Bruce Highway 7%, and let it go within 12 m, which a car at 100 km/h felt as a bump. So its camber is held to
+# the rules (`motorway_camber`). From Queensland's Road Planning and Design Manual, chapter 11: at most 6% on a rural
+# road over 70 km/h (table 11.2), 3% on a straight (11.4.3), adverse camber of 3% at most and only on a radius of 3,000 m
+# or more at 110 km/h (2,000 m at 100, table 11.3A), and a pavement turning at most 0.025 rad/s
+# (11.4.6). The full 6% from 1,000 m is an estimate.
+MOTORWAY_CAMBER = 0.06
+MOTORWAY_STRAIGHT_CAMBER = 0.03
+MOTORWAY_STRAIGHT_RADIUS_M = 3000.0
+MOTORWAY_NO_ADVERSE_RADIUS_M = 2000.0  # a bend this tight or tighter never leans outwards; eased in from 3,000 m
+MOTORWAY_FULL_RADIUS_M = 1000.0
+MOTORWAY_TURN = 0.025 / (110.0 / 3.6)  # camber change per metre
+MOTORWAY_BEND_M = 100.0  # the bend's radius is read over this length
+MOTORWAY_ROUND_M = 20.0  # and where the camber starts or stops changing is rounded over this
 # The camber limit by carriageway width: NARROW_CAMBER at or under NARROW_CAMBER_WIDTH_M, MAX_SUPERELEVATION at or
 # over FULL_CAMBER_WIDTH_M, straight between (`camber_limit`). On a 4 m road the DEM's two camber samples are 3 m
 # apart and catch the hillside and the cut and fill beside the road: over a third of Lower Swamp Road read 7% or
@@ -329,6 +363,31 @@ def off_ground_factor(s: np.ndarray, mask: np.ndarray, ease_m: float = WIDTH_EAS
     return np.clip(eased(s, (~wide).astype(float), ease_m), 0.0, 1.0)
 
 
+def not_the_road(s: np.ndarray, across: np.ndarray, heights: np.ndarray, curvature: np.ndarray) -> np.ndarray:
+    """The stations where the DEM's heights across the mapped line aren't a road's (ROAD_STEEPEST, ROAD_FLAT_RMS_M).
+    `across`: each height's distance from the line, metres, + to the left, one row per station as `heights` has them;
+    `curvature` is + to the left too."""
+    x = across - across.mean(axis=1, keepdims=True)
+    h = heights - heights.mean(axis=1, keepdims=True)
+    fall = (x * h).sum(axis=1) / (x ** 2).sum(axis=1)
+    rms = np.sqrt(((h - fall[:, None] * x) ** 2).mean(axis=1))
+    bend = eased(s, curvature)
+    banked = (fall * bend < 0) & (np.abs(bend) > 1.0 / ROAD_BEND_RADIUS_M) & (rms <= ROAD_FLAT_RMS_M)
+    bank = np.abs(fall) > np.where(banked, ROAD_STEEPEST_IN_BEND, ROAD_STEEPEST)
+    bank |= (np.abs(fall) > ROAD_FLAT_CAMBER) & (rms > ROAD_FLAT_RMS_M)
+    pad = int(round(ROAD_READ_PAD_M / float(s[1] - s[0]))) if len(s) > 1 else 0
+    return binary_dilation(bank, structure=np.ones(2 * pad + 1, dtype=bool)) if bank.any() else bank
+
+
+def longer_than(s: np.ndarray, mask: np.ndarray, length_m: float) -> np.ndarray:
+    """`mask` without its stretches of `length_m` or less."""
+    out = np.zeros(len(mask), dtype=bool)
+    edges = np.flatnonzero(np.diff(np.r_[False, mask, False].astype(np.int8)))
+    for a, b in zip(edges[::2], edges[1::2]):
+        out[a:b] = s[b - 1] - s[a] > length_m
+    return out
+
+
 def narrowness(width) -> np.ndarray:
     """1 at or under NARROW_CAMBER_WIDTH_M, 0 at or over FULL_CAMBER_WIDTH_M, straight between."""
     return np.clip((FULL_CAMBER_WIDTH_M - np.asarray(width, float)) / (FULL_CAMBER_WIDTH_M - NARROW_CAMBER_WIDTH_M),
@@ -338,6 +397,32 @@ def narrowness(width) -> np.ndarray:
 def camber_limit(width, most: float = MAX_SUPERELEVATION) -> np.ndarray:
     """The largest camber (superelevation) a road this wide gets: 4% under 5 m, rising to `most` at 6.4 m."""
     return most - (most - NARROW_CAMBER) * narrowness(width)
+
+
+def motorway_camber(s: np.ndarray, e: np.ndarray, curvature: np.ndarray, motorway: np.ndarray) -> np.ndarray:
+    """The camber `e` (+ = left edge higher) held to a motorway's design rules on the stations of `motorway`, eased into
+    the rest: no more into a bend than its radius calls for, never out of any but the gentlest, and changing no faster
+    than MOTORWAY_TURN. `curvature` is + to the left. Away from motorways `e` is returned as it was."""
+    motorway = np.asarray(motorway, dtype=bool)
+    if not motorway.any():
+        return e
+    bend = eased(s, curvature, MOTORWAY_BEND_M)
+    lo, hi = 1.0 / MOTORWAY_STRAIGHT_RADIUS_M, 1.0 / MOTORWAY_FULL_RADIUS_M
+    inward = MOTORWAY_STRAIGHT_CAMBER + (MOTORWAY_CAMBER - MOTORWAY_STRAIGHT_CAMBER) * np.clip(
+        (np.abs(bend) - lo) / (hi - lo), 0.0, 1.0)
+    tight = 1.0 / MOTORWAY_NO_ADVERSE_RADIUS_M
+    outward = MOTORWAY_STRAIGHT_CAMBER * np.clip((tight - np.abs(bend)) / (tight - lo), 0.0, 1.0)
+    # Into a left-hand bend the right edge is the higher one.
+    held = np.clip(e, np.where(bend > 0, -inward, -outward),
+                   np.where(bend < 0, inward, outward))
+    # Half way between the nearest camber above and below that changes slowly enough changes slowly enough too.
+    ramp = MOTORWAY_TURN * np.asarray(s, dtype=float)
+    up, down = held + ramp, held - ramp
+    under = np.minimum(np.minimum.accumulate(down) + ramp, np.minimum.accumulate(up[::-1])[::-1] - ramp)
+    over = np.maximum(np.maximum.accumulate(up) - ramp, np.maximum.accumulate(down[::-1])[::-1] + ramp)
+    held = eased(s, (under + over) / 2, MOTORWAY_ROUND_M)
+    share = eased(s, motorway.astype(float))
+    return e + share * (held - e)
 
 
 def crown_kept(width) -> np.ndarray:

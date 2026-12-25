@@ -322,7 +322,8 @@ def _mended(line: _Line, z: np.ndarray, smooth: np.ndarray, fill: np.ndarray, ro
     prof = pf.smooth_profile(line.s, z, fill)
     fit = pf.mend_speed(tags.get("highway"), kerbs_core.maxspeed_kmh(tags))
     speed = ai_line.speed_profile(line.s, line.curvature, prof.grade, fit)
-    mended, moved = pf.mend(line.s, prof, z, speed, np.ones(len(line.s), bool))
+    mended, moved = pf.mend(line.s, prof, z, speed, np.ones(len(line.s), bool),
+                            pf.mend_limit(tags.get("highway")))
     size = max(int(round(DEM_SMOOTH_M)), 1)
     share = uniform_filter1d((np.abs(moved) > 0.02).astype(float), size, mode="nearest")
     return smooth + share * (mended.z - smooth)

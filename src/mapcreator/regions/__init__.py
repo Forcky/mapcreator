@@ -626,8 +626,8 @@ def _qld_re_corridor(source: str, epsg: int, centre_xy, reach_m: float, halo_m: 
     return corridor_memo.shared(key, load).subset(centre_xy, reach_m, halo_m)
 
 
-def _latitude(centre_xy, epsg: int) -> float:
-    """The latitude of the middle of a centreline's box."""
+def _middle(centre_xy, epsg: int) -> tuple[float, float]:
+    """The longitude and latitude of the middle of a centreline's box."""
     import numpy as np
     from pyproj import Transformer
 
@@ -635,7 +635,12 @@ def _latitude(centre_xy, epsg: int) -> float:
 
     xy = np.asarray(centre_xy, dtype=float).reshape(-1, 2)
     mid = (xy.min(axis=0) + xy.max(axis=0)) / 2
-    return float(Transformer.from_crs(epsg, LONLAT_CRS, always_xy=True).transform(*mid)[1])
+    lon, lat = Transformer.from_crs(epsg, LONLAT_CRS, always_xy=True).transform(*mid)
+    return float(lon), float(lat)
+
+
+def _latitude(centre_xy, epsg: int) -> float:
+    return _middle(centre_xy, epsg)[1]
 
 
 def _mainland_vegetation(epsg: int) -> Callable:
@@ -725,6 +730,7 @@ def _mainland_grass(epsg: int) -> Callable:
 
         from mapcreator.core import landcover
         from mapcreator.providers.dcceew import nvis
+        from mapcreator.providers.silo import dry_country
 
         log = logging.getLogger(__name__)
         # The corridor, and the region the look is judged on.
@@ -765,10 +771,15 @@ def _mainland_grass(epsg: int) -> Callable:
         except Exception as e:  # noqa: BLE001 - WorldCover refines the classes at 10 m; NVIS still works
             log.warning("WorldCover unavailable for the ground classes (%s: %s)", type(e).__name__, e)
             cover, notes = None, notes + ["WorldCover unavailable"]
+        savanna_cover = landcover.savanna_cover(around, _latitude(centre_xy, epsg))
+        dry = (savanna_cover is None and not landcover.is_arid(share)
+               and dry_country.is_dry(*_middle(centre_xy, epsg)))
+        if dry:
+            credits.append(dry_country.ATTRIBUTION)
         return landcover.RasterGroundMap(
             source.subgroups, worldcover=cover.classes if cover is not None else None, elevation=elevation,
             clum=clum.codes if clum is not None else None, states=tuple(states), arid_share=share,
-            savanna_cover=landcover.savanna_cover(around, _latitude(centre_xy, epsg)), attributions=tuple(credits), notes=tuple(notes))
+            savanna_cover=savanna_cover, dry=dry, attributions=tuple(credits), notes=tuple(notes))
 
     return ground
 

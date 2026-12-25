@@ -72,8 +72,8 @@ def test_the_look_draws_dry_grass_and_no_other_look_changes():
     xy = np.zeros((2, 2))
     assert gmap.materials(xy, np.array([10.0, 600.0])).tolist() == ["terrain_savanna"] * 2  # no green canopy far off
     assert {k: v.verge for k, v in grass.LOOKS.items()} == {
-        "tasmania": "grass", "temperate": "grass", "arid": "grass", "tasmania_heath": "grass",
-        "savanna": "verge_savanna"}
+        "tasmania": "grass", "temperate": "grass", "temperate_dry": "verge_savanna", "arid": "verge_arid",
+        "tasmania_heath": "grass", "savanna": "verge_savanna"}
     for name in ("ground_savanna", "verge_savanna"):
         r, g, b = textures.mean_colour(textures.LIBRARY[name]())
         assert r > g > b  # straw, not green

@@ -14,7 +14,7 @@ from __future__ import annotations
 import io
 import math
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 
 import numpy as np
@@ -144,6 +144,8 @@ GROUND_COVERS = {
     "verge_savanna": ((178, 161, 118), (((160, 149, 104), 0.12, 1.1), ((158, 126, 92), 0.12, 0.9))),
     # A leafy crop (potatoes, poppies, peas) closing over brown earth.
     "ground_crop_green": ((78, 106, 52), (((104, 82, 60), 0.18, 0.7), ((98, 126, 66), 0.2, 0.9))),
+    # The arid look's mown verge (`grass.ARID`): cured grass, thin enough that the red soil shows.
+    "verge_arid": ((176, 148, 100), (((170, 106, 68), 0.35, 1.2), ((150, 142, 98), 0.1, 1.0))),
 }
 PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked across it
 # The ground classes' textures are 1024 px: at their 16 m repeat that's 1.6 cm a texel, as dense as pasture's 8 m
@@ -153,7 +155,7 @@ PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked
 GROUND_COVER_PX = 1024
 
 
-def ground_cover(name: str, size: int = GROUND_COVER_PX, seed: int | None = None) -> Image.Image:
+def ground_cover(name: str, size: int | tuple[int, int] = GROUND_COVER_PX, seed: int | None = None) -> Image.Image:
     """The ground texture `name` from GROUND_COVERS: tileable, a base colour with each patch layer over it."""
     base, patches = GROUND_COVERS[name]
     seed = 50 + 20 * list(GROUND_COVERS).index(name) if seed is None else seed
@@ -402,6 +404,7 @@ class LooseLook:
     dark_share: float = 0.035
     hole_quantile: float = 0.993
     hole_dark: float = 0.18
+    grass: str = "grass"  # what a single-lane road's strip and edges grow: `grass`, or a verge of GROUND_COVERS
 
 
 GRAVEL_LOOK = LooseLook(GRAVEL_GREY, GRAVEL_BROWN, STONE_LIGHT, STONE_DARK)
@@ -409,6 +412,19 @@ GRAVEL_LOOK = LooseLook(GRAVEL_GREY, GRAVEL_BROWN, STONE_LIGHT, STONE_DARK)
 # more potholes.
 DIRT_LOOK = LooseLook(DIRT_GREY, DIRT_BROWN, DIRT_STONE_LIGHT, DIRT_STONE_DARK, patchy=0.5, path_dark=0.11,
                       ridge_light=0.06, light_share=0.025, dark_share=0.03, hole_quantile=0.985, hole_dark=0.25)
+# Dry country's (`grass.Look.roads`), by the end of its texture's name. "_dry": the same road, its grass cured. "_red":
+# red ground's, in the arid and savanna looks, as an unsealed road there is made of the ground beside it. The red is
+# `ground_mulga`'s and `ground_hummock`'s, less strong; an estimate, to check in game.
+DRY_LOOKS = {
+    "gravel_road_dry": replace(GRAVEL_LOOK, grass="verge_savanna"),
+    "dirt_road_dry": replace(DIRT_LOOK, grass="verge_savanna"),
+    "gravel_road_red": replace(GRAVEL_LOOK, grey=np.array([170.0, 122.0, 88.0]), brown=np.array([162.0, 102.0, 68.0]),
+                               stone_light=np.array([196.0, 158.0, 126.0]), stone_dark=np.array([104.0, 64.0, 42.0]),
+                               grass="verge_arid"),
+    "dirt_road_red": replace(DIRT_LOOK, grey=np.array([150.0, 100.0, 70.0]), brown=np.array([142.0, 82.0, 52.0]),
+                             stone_light=np.array([176.0, 134.0, 104.0]), stone_dark=np.array([86.0, 50.0, 34.0]),
+                             grass="verge_arid"),
+}
 
 
 def gravel_road(lanes: int = 2, size: tuple[int, int] = GRAVEL_SIZE, seed: int = 41) -> Image.Image:
@@ -578,7 +594,9 @@ def _loose_road(look: LooseLook, lanes: int, size: tuple[int, int], seed: int) -
         strip = np.maximum(_band(xr, 0.0, GRASS_STRIP_HALF_M, 0.06),
                            np.maximum(_band(xr, -width / 2, 0.12, 0.06), _band(xr, width / 2, 0.12, 0.06)))
         cover = (0.9 * strip * patchy)[..., None]
-        rgb = rgb * (1 - cover) + _grass_rgb(size, seed + 7) * cover
+        grown = (_grass_rgb(size, seed + 7) if look.grass == "grass" else
+                 np.asarray(ground_cover(look.grass, size, seed + 7), dtype=float))
+        rgb = rgb * (1 - cover) + grown * cover
     return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
 
 
@@ -598,20 +616,25 @@ def hex_colour(rgb, scale: float = 1.0) -> str:
 
 # Dark shade of each pair, as a share of the texture's mean. CSP's generic pairs run from 0.41 (soil) to 0.7 (grass).
 DIRT_SHADE = 0.55
+# Dry country's bare earth by its verge's texture (`grass.Look.verge`): the red-brown patches in `ground_pasture_dry`
+# and the red ground of `ground_bare_red`. Dry dirt is thrown paler than damp: its darker shade is nearer the mean.
+DRY_EARTH = {"verge_savanna": (150.0, 104.0, 72.0), "verge_arid": (190.0, 108.0, 62.0)}
+DRY_DIRT_SHADE = 0.8  # estimate
 
 
-def tyre_dirt_colours(road: str = "gravel_road") -> dict[str, str]:
+def tyre_dirt_colours(road: str = "gravel_road", verge: str = "grass") -> dict[str, str]:
     """`[TYRES_FX]` colour pairs for CSP from our own textures, so dust and dirty tyres match the ground they came
-    from: dirt from the loose road (`road`: the gravel, or the dirt on a track with no gravel), grass from the grass,
-    soil from the terrain's bare earth (its vegetation left out). A is the mean colour, B a darker shade of it, as in
-    CSP's generic pairs (`config/tracks/generic/generic.ini`)."""
-    soil = _ground_layers(512, 3)[0]
-    means = (("DIRT", mean_colour(LIBRARY[road]())), ("GRASS", mean_colour(grass())),
+    from: dirt from the loose road (`road`: the gravel, or the dirt on a track with no gravel), grass from the `verge`,
+    soil from the terrain's bare earth (its vegetation left out; dry country's from DRY_EARTH). A is the mean colour, B
+    a darker shade of it, as in CSP's generic pairs (`config/tracks/generic/generic.ini`)."""
+    dry = verge in DRY_EARTH
+    soil = np.array(DRY_EARTH[verge]) if dry else _ground_layers(512, 3)[0]
+    means = (("DIRT", mean_colour(LIBRARY[road]())), ("GRASS", mean_colour(LIBRARY[verge]())),
              ("SOIL", soil.reshape(-1, 3).mean(axis=0)))
     out = {}
     for key, mean in means:
         out[f"{key}_COLOR_A"] = hex_colour(mean)
-        out[f"{key}_COLOR_B"] = hex_colour(mean, DIRT_SHADE)
+        out[f"{key}_COLOR_B"] = hex_colour(mean, DRY_DIRT_SHADE if dry else DIRT_SHADE)
     return out
 
 
@@ -804,8 +827,11 @@ LIBRARY = {"asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_p
            **{name: partial(ground_cover, name) for name in GROUND_COVERS}}
 LIBRARY |= {f"{name}_wall": partial(masonry, name) for name in MASONRY}
 LIBRARY |= {f"{name}_dressed": partial(dressed_stone, name) for name in MASONRY}
-LIBRARY |= {f"{name}_damp{end}": partial(damp_road, name, kind) for name in
-            ("road_marked", "road_plain", "gravel_road", "gravel_road_narrow", "dirt_road", "dirt_road_narrow")
+# Dry country's loose roads: `gravel_road_red`, `gravel_road_narrow_red` and the like (`DRY_LOOKS`).
+LIBRARY |= {name.replace("_road_", f"_road{narrow}_"): partial(_loose_road, look, lanes, GRAVEL_SIZE,
+                                                              41 if name.startswith("gravel") else 43)
+            for name, look in DRY_LOOKS.items() for narrow, lanes in (("", 2), ("_narrow", 1))}
+_ROADS = ("road_marked", "road_plain", *(name for name in LIBRARY if name.startswith(("gravel_road", "dirt_road"))))
+LIBRARY |= {f"{name}_damp{end}": partial(damp_road, name, kind) for name in _ROADS
             for end, kind in (("", "full"), ("_ends", "ends"))}
-LIBRARY |= {f"{name}_fade": partial(road_fade, name) for name in
-            ("road_marked", "road_plain", "gravel_road", "gravel_road_narrow", "dirt_road", "dirt_road_narrow")}
+LIBRARY |= {f"{name}_fade": partial(road_fade, name) for name in _ROADS}

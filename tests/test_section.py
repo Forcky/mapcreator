@@ -86,3 +86,76 @@ def test_a_race_track_may_bank_as_steeply_as_the_ground_shows():
     assert left == pytest.approx([-0.15, 0.15, -0.18]) and right == pytest.approx([0.15, -0.15, 0.18])
     assert sec.half_slopes(e)[1] == pytest.approx([0.07, -0.07, 0.07]), "any other road's stays as it was"
     assert float(sec.camber_limit(4.0, sec.RACE_SUPERELEVATION)) == pytest.approx(sec.NARROW_CAMBER)
+
+
+# -- the bank beside the road ---------------------------------------------------------------------------------
+
+def _across(fall, wobble=0.0, n=400):
+    x = np.tile(np.linspace(-3.0, 3.0, sec.ROAD_READ_ACROSS), (n, 1))
+    return x, 50.0 + fall * x + wobble * np.abs(x)
+
+
+@pytest.mark.parametrize("fall, wobble, read", [
+    (0.02, 0.025, True),  # a crown
+    (0.07, 0.0, True), (0.10, 0.0, True), (-0.10, 0.01, True),  # real banking, flat across
+    (0.03, 0.08, True),  # hardly leaning: whatever it is, it's read
+    (0.07, 0.08, False), (-0.07, 0.08, False),  # half road, half bank
+    (0.15, 0.0, False), (-0.6, 0.0, False),  # steeper than a road
+])
+def test_a_bank_s_slope_is_not_read_as_a_road_s_camber(fall, wobble, read):
+    s = np.arange(400.0)
+    assert np.all(sec.not_the_road(s, *_across(fall, wobble), np.zeros(400)) == (not read))
+
+
+@pytest.mark.parametrize("fall, wobble, curvature, read", [
+    (-0.15, 0.0, 1 / 200, True), (0.15, 0.0, -1 / 200, True),  # into the bend, and flat across
+    (0.15, 0.0, 1 / 200, False), (-0.15, 0.0, -1 / 200, False),  # out of it
+    (-0.15, 0.08, 1 / 200, False), (-0.18, 0.0, 1 / 200, False),  # not flat; steeper than any road
+    (-0.15, 0.0, 1 / 900, False),  # hardly a bend
+])
+def test_a_steep_reading_is_the_road_s_only_where_it_leans_into_a_bend(fall, wobble, curvature, read):
+    s = np.arange(400.0)
+    unread = sec.not_the_road(s, *_across(fall, wobble), np.full(400, curvature))
+    assert np.all(unread == (not read))
+
+
+def test_the_readings_next_to_a_bank_are_left_out_too():
+    s = np.arange(400.0)
+    x, h = _across(0.05)
+    h[200:210] = 50.0 + 0.5 * x[200:210]
+    assert np.flatnonzero(sec.not_the_road(s, x, h, np.zeros(400))).tolist() == list(range(195, 215))
+
+
+def test_only_the_stretches_longer_than_the_length_are_kept():
+    s, mask = np.arange(0.0, 400.0, 2.0), np.zeros(200, bool)
+    mask[:20] = mask[50:81] = mask[100:140] = mask[199] = True  # 38, 60, 78 and 0 m
+    assert np.flatnonzero(sec.longer_than(s, mask, 60.0)).tolist() == list(range(100, 140))
+    assert not sec.longer_than(s, np.zeros(200, bool), 60.0).any()
+
+
+# -- a motorway's camber ----------------------------------------------------------------------------------------------
+
+def test_a_motorway_s_camber_is_held_to_its_design_rules_and_other_roads_are_left_alone():
+    s = np.arange(0, 2000.0)
+    e = np.where(s < 1000, -0.07, -0.013)  # the Bruce Highway's, at 26.37 km: 7% on a straight, gone in a few metres
+    motorway = s < 1500
+    out = sec.motorway_camber(s, e, np.zeros(2000), motorway)
+    assert np.allclose(out[:900], -0.03) and np.allclose(out[1100:1400], -0.013)
+    assert np.abs(np.diff(out[:1400])).max() <= sec.MOTORWAY_TURN + 1e-9
+    assert np.array_equal(out[1540:], e[1540:])
+    assert sec.motorway_camber(s, e, np.zeros(2000), np.zeros(2000, bool)) is e
+
+
+def test_a_motorway_leans_into_its_bends_and_out_of_gentle_ones_only():
+    s = np.arange(0, 1000.0)
+    everywhere = np.ones(1000, bool)
+    for radius, most, least in ((900.0, 0.06, 0.0), (1500.0, 0.045, 0.0), (2400.0, 0.03375, 0.015),
+                                (4000.0, 0.03, 0.03)):
+        for turn in (1.0, -1.0):  # left, then right: into a left-hand bend the right edge is higher, so e < 0
+            bend = np.full(1000, turn / radius)
+            into = sec.motorway_camber(s, np.full(1000, -turn * 0.07), bend, everywhere)
+            out_of = sec.motorway_camber(s, np.full(1000, turn * 0.07), bend, everywhere)
+            assert np.allclose(into, -turn * most, atol=1e-6) and np.allclose(out_of, turn * least, atol=1e-6)
+    gentle = 0.02 * np.sin(2 * np.pi * s / 800)  # within the rules: kept
+    kept = sec.motorway_camber(s, gentle, np.zeros(1000), everywhere)
+    assert np.allclose(kept[20:-20], gentle[20:-20], atol=1e-4)

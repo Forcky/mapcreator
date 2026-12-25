@@ -350,6 +350,49 @@ def test_a_real_crest_beside_a_mended_step_keeps_its_height():
     assert np.allclose(out.z[620:], before.z[620:], atol=0.05)
 
 
+# The 5 m LiDAR grid's heights every 2 m along the Bruce Highway, up to and over Bli Bli Road (25 Dec 2026): two steps
+# of 1.1 m, 25 m apart, then the gap under the bridge.
+BRUCE_HIGHWAY = [
+    10.14, 10.15, 10.06, 9.97, 9.95, 9.95, 10.00, 10.15, 10.30, 10.43, 10.49, 10.56, 10.63, 10.62, 10.54, 10.46,
+    10.41, 10.42, 10.36, 10.25, 10.41, 10.75, 11.20, 11.39, 11.53, 11.57, 11.59, 11.59, 11.64, 11.70, 11.57, 11.53,
+    11.59, 11.69, 11.89, 12.25, 12.47, 12.59, 12.70, 12.70, 12.56, 12.43, 12.32, 12.36, 12.35, 12.38, 12.42, 12.47,
+    12.51, 12.52, 12.51, 12.51, 12.53, 12.58, 12.57, 12.55, 12.59, 12.70, 12.88, 12.93, 12.93, 12.93, 12.90, 12.68,
+    12.36, 11.94, 11.38, 10.67, 9.83, 8.70, 7.79, 7.12, 7.08, 7.17, 7.25, 7.27, 7.28, 7.35, 7.68, 8.76, 9.83, 10.90,
+    11.68, 12.42, 13.13, 13.44, 13.53, 13.61, 13.68, 13.75, 13.81, 13.80, 13.78, 13.81, 13.88, 13.90, 13.87, 13.87,
+    13.85, 13.84, 13.83]
+
+
+def test_a_motorway_s_small_steps_go_and_the_same_ground_on_another_road_stays():
+    s = np.arange(0, 601.0)
+    z = np.interp(s, 200.0 + 2.0 * np.arange(len(BRUCE_HIGHWAY)), BRUCE_HIGHWAY)
+    prof = pf.smooth_profile(s, z, (s >= 326) & (s <= 383))
+    speed, everywhere = np.full(len(s), 110 / 3.6), np.ones(len(s), bool)
+    assert np.abs(pf.vertical_g(s, prof.z, speed)).max() > 0.3
+    assert pf.mend(s, prof, z, speed, everywhere, pf.mend_limit("trunk"))[0] is prof
+    assert pf.mend(s, prof, z, speed, everywhere, pf.mend_limit("motorway_link"))[0] is prof
+    out, moved = pf.mend(s, prof, z, speed, everywhere, pf.mend_limit("motorway"))
+    assert np.abs(pf.vertical_g(s, out.z, speed)).max() < 0.15
+    assert 0.1 < np.abs(moved).max() < 0.5  # a ramp through both steps, never far from the ground
+    assert np.allclose(out.z[[0, -1]], prof.z[[0, -1]])
+
+
+def test_a_mended_motorway_comes_up_to_its_bridge_and_never_lowers_it():
+    # Ground older than an overpass: level, with the bridge's two abutments standing up out of it, so the profile climbs
+    # sharply to the bridge (Bruce Highway over the Sunshine Motorway, 25 Dec 2026).
+    s = np.arange(0, 1000.0)
+    bridge = (s >= 480) & (s <= 520)
+    z = 20.0 + 5.0 * np.clip((80.0 - np.abs(s - 500)) / 60, 0, 1)
+    prof = pf.smooth_profile(s, z, bridge)
+    speed, everywhere, limit = np.full(1000, 110 / 3.6), np.ones(1000, bool), pf.mend_limit("motorway")
+    loose, _ = pf.mend(s, prof, z, speed, everywhere, limit)
+    held, moved = pf.mend(s, prof, z, speed, everywhere, limit, hold=bridge)
+    assert (loose.z - prof.z)[bridge].min() < -1.0  # as a hump in the ground would be
+    assert (held.z - prof.z)[bridge].min() > -0.1
+    assert moved.max() > 0.3  # the approaches come up
+    assert np.abs(pf.vertical_g(s, held.z, speed)).max() < 0.2
+    assert not moved[:180].any() and not moved[820:].any()
+
+
 def test_the_same_step_stays_where_the_ground_is_coarse_and_on_a_slow_street():
     s = np.arange(0, 1000.0)
     z = 60.0 + 2.0 * np.clip((s - 500) / 40, 0, 1)

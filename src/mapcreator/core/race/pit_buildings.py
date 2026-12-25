@@ -2,7 +2,8 @@
 
 Only mapped buildings are built: OSM's footprints, told apart by name ("Pit Garages") or by the facts' `pit_buildings`
 ([{"way", "kind": "garages" or "tower", "storeys"}]). Their storeys come from the facts, else OSM's `building:levels`,
-else an estimate. An OSM `building:part` over one of them, with more levels, is the storeys above it.
+else an estimate, which is two at least where a mapped footbridge over the track runs into the building. An OSM
+`building:part` over one of them, with more levels, is the storeys above it.
 
 A footprint built here is this item's zone, so the track's ordinary buildings leave it out.
 """
@@ -56,6 +57,13 @@ def _polygon(xy) -> shapely.Polygon:
     return max((g for g in shapely.get_parts(p) if g.geom_type == "Polygon"), key=lambda g: g.area)
 
 
+def _bridge_ends(venue: Venue) -> list[shapely.Point]:
+    """Both ends of each mapped footbridge over the track."""
+    ways = [(cr.get("structure") or {}).get("deck") for cr in venue.facts.get("paths_over") or []
+            if cr.get("kind") == "path" and cr.get("relation") == "over"]
+    return [shapely.Point(way[k]) for way in ways if way for k in (0, -1)]
+
+
 def plan(venue: Venue, ctx: Context) -> list[dict]:
     lane = next((r for r in ctx.records.get("pit_lane", []) if r["item"] == "lane"), None)
     if lane is None:
@@ -63,6 +71,7 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
     drive = shapely.LineString(lane["xy"])
     facts = {f["way"]: f for f in venue.facts.get("pit_buildings") or []}
     footprints = [b for b in venue.buildings if len(b["xy"]) > 3]
+    bridge_ends = _bridge_ends(venue)
     records = []
     for b in footprints:
         kind = _kind(b, facts)
@@ -72,7 +81,7 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
         if poly.distance(drive) > REACH_M:
             continue
         given = facts.get(b["id"], {}).get("storeys") or _levels(b["tags"])
-        storeys = given or STOREYS[kind]
+        storeys = given or max(STOREYS[kind], 2 * any(poly.contains(p) for p in bridge_ends))
         xy = np.round(shapely.get_coordinates(poly.exterior), 3).tolist()
         records.append({"item": kind, "way": b["id"], "xy": xy, "from_storey": 0, "storeys": storeys,
                         "estimated": ["bays"] * (kind == "garages") + ["storeys"] * (not given)})
@@ -170,10 +179,15 @@ def build(records: list[dict], ctx: Context) -> Built:
             def door_row(lo, hi):
                 """A door a bay, standing on the ground there, with the wall carried on above and below."""
                 bays = max(round(length / BAY_M), 1)
-                at = np.linspace((e0, n0), (e1, n1), bays + 1)
+                every = 4  # the ground is read this often along a bay
+                at = np.linspace((e0, n0), (e1, n1), every * bays + 1)
                 foot = np.asarray(ctx.ground(*(at + out * 0.3).T), dtype=float)
                 foot = np.clip(np.where(np.isfinite(foot), foot, lo), base, lo)
-                for a, b, fa, fb in zip(at[:-1], at[1:], foot[:-1], foot[1:]):
+                for k in range(0, every * bays, every):
+                    a, b, own = at[k], at[k + every], foot[k:k + every + 1]
+                    # No higher than the ground anywhere along the bay, or the wall under the door shows.
+                    under = min(float((own - np.linspace(own[0], own[-1], every + 1)).min()), 0.0)
+                    fa, fb = max(own[0] + under, base), max(own[-1] + under, base)
                     for material, la, lb, ha, hb, v0, v1 in (
                             (PANEL, base, base, fa, fb, 1.0, 0.9),
                             (DOORS, fa, fb, fa + hi - lo, fb + hi - lo, 1.0, 0.0),

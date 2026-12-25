@@ -56,11 +56,12 @@ mainland's come from NVIS, ABARES' land use and WorldCover (`core.landcover`), a
 | Alpine herbfield, snow grass and heath, at or above 1,300 m | `terrain_alpine` | B at 0.6 (temperate) |
 | Tropical savanna: eucalypts over tall cured grass | `terrain_savanna` | B (savanna) |
 
-A track has one of five looks (`LOOKS`), each with its own atlas (`grassfx.LAYOUTS`) and configurations, since CSP
+A track has one of six looks (`LOOKS`), each with its own atlas (`grassfx.LAYOUTS`) and configurations, since CSP
 allows only four of each a track: Tasmania's, its heath growing buttongrass; Tasmania's heath, where heath outweighs
 moorland near a Tasmanian road, with the temperate look's heath shrubs in place of buttongrass; the temperate
 mainland's, with heath shrubs in place of buttongrass and saltbush in D in place of bracken, where regrowth takes
-sparse tussock (B at 0.6); and the arid look, with spinifex in C and saltbush in D, where wetland and regrowth take
+sparse tussock (B at 0.6); the same with dry pasture and a cured verge where the climate is dry; and the arid look,
+on red ground with a dry verge and red loose roads, with spinifex in C and saltbush in D, where wetland and regrowth take
 the base configuration and a cut batter is red rock (`ground_cut_red`); and the tropical savanna's, in the dry season,
 with tall straw grass in B, spinifex in C, wetland in D and a straw verge (`core.savanna`).
 
@@ -71,8 +72,9 @@ its changelogs, each as used in CSP's own shipped track configs (acc-extension-c
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import shapely
@@ -404,12 +406,20 @@ class Look:
     # Classes whose ground texture differs in this look: key -> `textures.LIBRARY` name.
     textures: dict
     verge: str = "grass"  # the mown verge's texture
+    roads: str = ""  # which of `textures.DRY_LOOKS` the loose roads take, by the end of its name
 
     def config(self, c: GroundClass) -> tuple[str | None, float]:
         return self.configs.get(c.key, (c.config, c.weight))
 
     def texture(self, c: GroundClass) -> str:
         return self.textures.get(c.key, c.texture)
+
+    def road(self, texture: str) -> str:
+        """A road's texture in this look, from its usual one (`gravel_road_narrow`, `dirt_road_fade`)."""
+        if not self.roads or not texture.startswith(("gravel_road", "dirt_road")):
+            return texture
+        stem = re.sub("(_fade|_damp|_damp_ends)$", "", texture)
+        return stem + self.roads + texture[len(stem):]
 
 
 TASMANIA = Look("tasmania", GROUPS, CONFIGURATIONS, {}, {})
@@ -451,6 +461,10 @@ TEMPERATE = Look("temperate", TEMPERATE_GROUPS, {
     # D: saltbush and bluebush, as the arid look's.
     "D": _saltbush(3),
 }, {ROUGH: ("B", 0.6)}, {})
+# The same in a dry climate (`providers.silo.dry_country`), where the region's bush doesn't make it arid (`landcover`):
+# the wheat belts, the Darling Downs' west and the Mitchell grass plains. Cleared land is dry pasture (`landcover.classify`)
+# and the verge is cured, as the savanna's is; everything else keeps the temperate look's.
+TEMPERATE_DRY = replace(TEMPERATE, key="temperate_dry", verge="verge_savanna", roads="_dry")
 
 # Arid: spinifex in group 1 and C, saltbush and bluebush in group 2 and D; tussock stands in for Mitchell grass.
 # Group 3 is unused. Wetland and regrowth (rare out there) take the base configuration, as pasture does. A cut
@@ -472,7 +486,7 @@ ARID = Look("arid", ARID_GROUPS, {
           "MASK_MAX_LUMINANCE": "0.6", "TEXTURE_BASE_CHANCE": "0.3", **NO_PIECES, "TEXTURE_GROUP_1_CHANCE": "1"},
     # D: saltbush and bluebush (`_saltbush`).
     "D": _saltbush(2),
-}, {WET: ("", 1.0), ROUGH: ("", 1.0)}, {CUT: "ground_cut_red"})
+}, {WET: ("", 1.0), ROUGH: ("", 1.0)}, {CUT: "ground_cut_red"}, verge="verge_arid", roads="_red")
 
 # Tasmania's heath: a Tasmanian track with more heath than moorland within 250 m of its road (`tasmania_look`), the
 # east and north coasts' heathland and scrub, takes the temperate look's heath shrubs in group 1 in place of
@@ -503,9 +517,9 @@ SAVANNA_LOOK = Look("savanna", (
     "C": ARID.configurations["C"],
     "D": {**CONFIGURATIONS["C"], "TEXTURE_GROUP_1_CHANCE": "0", "TEXTURE_GROUP_2_CHANCE": "1"},
 }, {WET: ("D", 1.0), ROUGH: ("B", 0.6), HEATH: ("C", 0.5), CHENOPOD: ("", 1.0), CHENOPOD_W: ("", 1.0)},
-    {CUT: "ground_cut_red"}, verge="verge_savanna")
+    {CUT: "ground_cut_red"}, verge="verge_savanna", roads="_red")
 
-LOOKS = {look.key: look for look in (TASMANIA, TEMPERATE, ARID, TASMANIA_HEATH, SAVANNA_LOOK)}
+LOOKS = {look.key: look for look in (TASMANIA, TEMPERATE, TEMPERATE_DRY, ARID, TASMANIA_HEATH, SAVANNA_LOOK)}
 
 
 def tasmania_look(shares: dict[str, float]) -> Look:

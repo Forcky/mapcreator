@@ -420,8 +420,8 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     # the deck's own points hold the ground there.
     carved = bool(decks) and not cut_batters(dem)
     water, bank_points = _water(c, rb, dem, settings, region, extra, decks.ground(dem.sample) if carved else None)
-    if carved:
-        bank_points = decks.clear_of(bank_points)
+    if decks:  # on fine ground only beside a deck being tried again (`bridges.Decks.tighten`)
+        bank_points = decks.clear_of(bank_points, only_tight=not carved)
     water_clear = mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra)[1] if water else None  # the roads' own ground
     if gmap is not None and any(w.mapped for w in water):
         gmap.water = shapely.union_all([w.polygon for w in water])
@@ -975,14 +975,25 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         plan, (rb, built, water, meshes, closed), dropped = ramps_core.settle(
             ramp_state, lambda: stubs.settle(plan, build, check, STUB_REBUILDS, log), ramp_faults, STUB_REBUILDS, log)
     bridge_faults = bridges_core.faults(decks.records(rb), meshes, frame) if decks and decks.spans else {}
+
+    def rebuild():
+        """All of it again for the bridges as they now stand; the stubs and rings as settled."""
+        if rings:
+            return build_rings((plan, rings))
+        rb, built, water, ground_meshes, closed = build(plan)
+        return rb, (built, None), water, ground_meshes, closed
+
+    if bridge_faults and decks.tighten(bridge_faults):
+        # An open deck the ground stands too near is tried once more with the ground beside it held closer.
+        log.info("open decks tried again, the ground beside them held closer: %s", bridge_faults)
+        rb, (built, ring_built), water, meshes, closed = rebuild()
+        bridge_faults = (bridges_core.faults(decks.records(rb), meshes, frame)
+                         | bridges_core.holes_beside(decks, meshes, frame))
     if bridge_faults:
-        # An open deck that fails its checks is built on the ground, with its parapets; the stubs and rings as settled.
+        # An open deck that still fails its checks is built on the ground, with its parapets.
         log.warning("bridges built on the ground, their open decks failing checks: %s", bridge_faults)
         decks.close(bridge_faults)
-        if rings:
-            rb, (built, ring_built), water, meshes, closed = build_rings((plan, rings))
-        else:
-            rb, built, water, meshes, closed = build(plan)
+        rb, (built, ring_built), water, meshes, closed = rebuild()
     ramps_now, ramp_built = ramp_state["ramps"], ramp_state["built"]
     ramps_core.log_paint(ramp_built, ramps_now, log)  # once, for the ramps as settled
     (out / BRIDGES).unlink(missing_ok=True)
@@ -1430,6 +1441,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         },
         textures=textures,
     )
+    for name, m in scene.materials.items():  # dry country's loose roads
+        scene.materials[name] = replace(m, texture=look.road(m.texture))
     scene.save(out)
     water_summary = water_core.summary(water)
     work.write_json(STAGE, "water.json", water_summary)
