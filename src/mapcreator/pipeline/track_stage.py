@@ -516,6 +516,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         bends += ai_line.exit_hints(line)
         if job.circuit:
             islands = ai_line.lap_islands(line, islands, road.length)
+            if place is not None:  # where the venue's facts hold the AI back
+                bends += ai_line.placed_hints(line, road, [(*x["xy"], x["pace"]) for x in place.facts.get("ai_paces", ())])
         bends += ai_line.ring_hints(line, islands)  # down a roundabout's arc, slower (`ai_line.ring_hints`)
         # The run-off ramp starts at the finish gate where it stands: moved out of a side road's mouth, it can be past
         # where the ramp would otherwise stop the AI (New Town reverse: gate 5.3 m on, every car stopped short of it).

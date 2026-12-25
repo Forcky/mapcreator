@@ -402,6 +402,32 @@ def lap_bend_hints(line: AiLine, banking: np.ndarray | None = None) -> list[Bend
     return [replace(b, start=b.start - lap, end=b.end - lap, at=b.at - lap) for b in found if lap <= b.at < 2 * lap]
 
 
+PLACE_NEAR_M = 20.0  # a place given for the AI's pace belongs to a layout whose road's middle passes this near
+
+
+def placed_hints(line: AiLine, road: RoadModel, places) -> list[BendHint]:
+    """The hints a circuit's own facts ask for: `places` holds (from, to, pace), each end a point in the region's metres.
+    A layout gets one where its road passes both ends in that order, so not driven the other way round. Distances are
+    metres along the line, as `lap_bend_hints`': an end past the start line is past the lap's length."""
+    out = []
+    for first, last, pace in places:
+        gaps = [np.hypot(road.e - e, road.n - n) for e, n in (first, last)]
+        if max(g.min() for g in gaps) > PLACE_NEAR_M:
+            continue
+        a, b = ((road.d[int(np.argmin(g))] - line.station[0]) % road.length for g in gaps)
+        if (b - a) % road.length > road.length / 2:
+            continue
+        at = np.append(line.station, line.station[0] + road.length) - line.station[0]
+        start, end = np.interp([a, b], at, np.append(line.length, line.lap))
+        end += line.lap if end < start else 0.0
+        on = (line.length >= start) & (line.length <= end)
+        least = float(np.min(line.extra[on, 4])) if on.any() else math.inf
+        kmh = math.sqrt(BEND_GRIP * G * least) * 3.6
+        out.append(BendHint(start=float(start), end=float(end), pace=pace, at=float(start), radius_m=least, crest_radius_m=math.inf,
+                            descent=0.0, banking=0.0, ai_kmh=kmh, road_kmh=kmh * pace))
+    return out
+
+
 def lap_islands(line: AiLine, islands, lap: float) -> list:
     """A circuit's roundabout arcs where the line's stations pass them, for `ring_hints`."""
     start = float(line.station[0])
