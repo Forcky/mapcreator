@@ -122,6 +122,7 @@ Add `providers/venues/w<id>.py`, named for the circuit's OpenStreetMap way, with
 - **Ends:** landings and posts stand 1.5 m or more off any tarmac and 1 m behind a barrier. An end mapped short of that is carried on by up to 6 m, or the bridge is left out with its reason. Posts stand between the ends only where the deck is over 35 m, and never on tarmac.
 - **Stairs (estimates):** 175 mm risers, 280 mm treads and a landing every 18 risers, within the National Construction Code's range for public stairs. They follow the venue's facts, else the mapped leg, else the mapped path, else straight on, and turn if that would meet tarmac or a barrier. Stairs whose place is mapped or measured stay there as long as they're 0.5 m off the tarmac.
 - **Boards** carry this project's name, never a real sponsor's.
+- **Into a pit building:** an end that OpenStreetMap maps inside the pits' building goes in upstairs, with no posts or stairs there, and a building with no mapped storeys is taken to have two (The Bend's garages).
 - **In game:** the deck, sides, stairs and boards are visual only (`FOOTBRIDGE_<n>_DECK`, `_STEEL`, `_BOARD`). The posts (`1WALL_PIER_FB<n>`) and the feet of the stairs (`1WALL_ABUT_FB<n>`) are solid.
 
 A venue's facts may hold `footbridges`, one entry per bridge: `way` (OSM id), and any of `clearance_m`, `width_m`, `colour` (`galvanised`, `dark` or `pale`), `board` (false for none) and `stairs` (`end`, "start" or "end" of the way, and a line `lonlat` from the deck to the foot).
