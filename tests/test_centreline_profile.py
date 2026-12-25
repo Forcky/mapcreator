@@ -376,6 +376,23 @@ def test_a_motorway_s_small_steps_go_and_the_same_ground_on_another_road_stays()
     assert np.allclose(out.z[[0, -1]], prof.z[[0, -1]])
 
 
+def test_a_mended_motorway_comes_up_to_its_bridge_and_never_lowers_it():
+    # Ground older than an overpass: level, with the bridge's two abutments standing up out of it, so the profile climbs
+    # sharply to the bridge (Bruce Highway over the Sunshine Motorway, 25 Dec 2026).
+    s = np.arange(0, 1000.0)
+    bridge = (s >= 480) & (s <= 520)
+    z = 20.0 + 5.0 * np.clip((80.0 - np.abs(s - 500)) / 60, 0, 1)
+    prof = pf.smooth_profile(s, z, bridge)
+    speed, everywhere, limit = np.full(1000, 110 / 3.6), np.ones(1000, bool), pf.mend_limit("motorway")
+    loose, _ = pf.mend(s, prof, z, speed, everywhere, limit)
+    held, moved = pf.mend(s, prof, z, speed, everywhere, limit, hold=bridge)
+    assert (loose.z - prof.z)[bridge].min() < -1.0  # as a hump in the ground would be
+    assert (held.z - prof.z)[bridge].min() > -0.1
+    assert moved.max() > 0.3  # the approaches come up
+    assert np.abs(pf.vertical_g(s, held.z, speed)).max() < 0.2
+    assert not moved[:180].any() and not moved[820:].any()
+
+
 def test_the_same_step_stays_where_the_ground_is_coarse_and_on_a_slow_street():
     s = np.arange(0, 1000.0)
     z = 60.0 + 2.0 * np.clip((s - 500) / 40, 0, 1)

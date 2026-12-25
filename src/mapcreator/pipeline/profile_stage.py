@@ -132,7 +132,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # Ground no road could follow at its posted speed (half-built earthworks, ground older than the road), rebuilt.
         # A coarse DEM's profile is smoothed and capped too hard to hold any.
         speed = ai_line.speed_profile(wrap.s, wrap.out(line.curvature), prof.grade, wrap.out(_fit_speeds(run_idx, runs)))
-        prof, moved = pf.mend(wrap.s, prof, strip.z, speed, detail, wrap.out(_fit_limits(run_idx, runs)))
+        # A motorway's smaller limit finds places at good bridges too: those keep at least their height.
+        limits = _fit_limits(run_idx, runs)
+        prof, moved = pf.mend(wrap.s, prof, strip.z, speed, detail, wrap.out(limits),
+                              hold=wrap.out(on_bridge & (limits < pf.MEND_G)))
         mended = np.abs(moved) > pf.MEND_MIN_M
     if coarse:
         first = prof

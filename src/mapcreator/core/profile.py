@@ -287,7 +287,8 @@ def vertical_g(s: np.ndarray, z: np.ndarray, speed: np.ndarray) -> np.ndarray:
 
 
 def mend(s: np.ndarray, prof: Profile, ground: np.ndarray, speed: np.ndarray,
-         where: np.ndarray, limit: np.ndarray | float = MEND_G) -> tuple[Profile, np.ndarray]:
+         where: np.ndarray, limit: np.ndarray | float = MEND_G,
+         hold: np.ndarray | None = None) -> tuple[Profile, np.ndarray]:
     """The profile with the places no road could follow rebuilt, and how far each station moved. Everywhere else it
     is `prof` exactly.
 
@@ -298,30 +299,33 @@ def mend(s: np.ndarray, prof: Profile, ground: np.ndarray, speed: np.ndarray,
     with less weight on the ground the last fit left behind, so a hump or a hole narrower than the good ground round it
     all but goes (4 m comes down to under 1 m, over 60 m), and a step becomes a ramp between its two levels. It meets
     `prof` at the same height and grade MEND_REACH_M away. More than MEND_KEEP_M from the place the limits give way
-    to what `prof` already does, so a real crest nearby needn't change."""
+    to what `prof` already does, so a real crest nearby needn't change. Stations in `hold` (a bridge over another
+    road) aren't lowered: the road either side comes up to them."""
     n = len(s)
     move = np.zeros(n)
     if n < 5:
         return prof, move
     step = float(s[1] - s[0])
     limit = np.broadcast_to(np.asarray(limit, dtype=float), n)
+    hold = np.zeros(n, dtype=bool) if hold is None else np.asarray(hold, dtype=bool)
     bad = (np.abs(vertical_g(s, prof.z, speed)) > limit) & where
     if not bad.any():
         return prof, move
     near = distance_transform_edt(~bad) * step
     for a, b in _runs(near <= MEND_REACH_M):
         move[a:b] = _mended(s[a:b], ground[a:b], ~prof.filled[a:b], prof.z[a:b], speed[a:b],
-                            near[a:b] <= MEND_KEEP_M, limit[a:b] * (MEND_TO_G / MEND_G), pin_start=a > 0, pin_end=b < n)
+                            near[a:b] <= MEND_KEEP_M, limit[a:b] * (MEND_TO_G / MEND_G), hold[a:b],
+                            pin_start=a > 0, pin_end=b < n)
     grade = np.gradient(move, step)
     return Profile(z_raw=prof.z_raw, z=prof.z + move, grade=prof.grade + grade,
                    vertical_curvature=prof.vertical_curvature + np.gradient(grade, step), filled=prof.filled), move
 
 
-def _mended(s, ground, known, z, speed, close, to_g, *, pin_start: bool, pin_end: bool) -> np.ndarray:
+def _mended(s, ground, known, z, speed, close, to_g, hold, *, pin_start: bool, pin_end: bool) -> np.ndarray:
     """How far one stretch of `mend` moves at each station: a linear programme over stations about MEND_STEP_M apart.
     Its limits on curvature and grade are soft, at a price no height difference is worth, so it always has an answer.
     `close`: stations within MEND_KEEP_M of the bad place. `to_g`: what each station may pull. A pinned
-    end keeps its height and grade."""
+    end keeps its height and grade, and stations in `hold` aren't lowered."""
     m = max(int(round((s[-1] - s[0]) / MEND_STEP_M)) + 1, 5)
     x = np.linspace(s[0], s[-1], m)
     h = x[1] - x[0]
@@ -350,6 +354,7 @@ def _mended(s, ground, known, z, speed, close, to_g, *, pin_start: bool, pin_end
         [d1, None, None, -sparse.identity(ng)], [-d1, None, None, -sparse.identity(ng)]], format="csr")
     rhs = np.concatenate([target - base, base - target, bend, bend, steep, steep])
     lo = np.concatenate([np.full(m, -np.inf), np.zeros(m + nb + ng)])
+    lo[:m] = np.where(np.interp(x, s, hold.astype(float)) > 0, z0 - base, lo[:m])
     hi = np.full(len(lo), np.inf)
     for pin, at in ((pin_start, (0, 1)), (pin_end, (m - 2, m - 1))):
         for i in at if pin else ():
