@@ -231,7 +231,10 @@ def abutments(s: np.ndarray, z: np.ndarray, bridge: np.ndarray, fine: np.ndarray
 # 20 places on 420 km of highways and arterials at 100 km/h, all but one or two of them walls of earth 2-16 m high in
 # the DEM or a bridge's batter, and one on 498 km of lesser roads at 60 km/h.
 MEND_G = 0.5
-MEND_TO_G = 0.2  # what the mended stretch may pull, at the same speed
+# A motorway is always built to those design rules, so a much smaller place is a false one there (`mend_limit`): two
+# 1.1 m steps in the 5 m LiDAR grid along the Bruce Highway made a crest of 0.3-0.45 g at 110 km/h, felt in the game.
+MEND_MOTORWAY_G = 0.25
+MEND_TO_G = 0.2  # what the mended stretch may pull, at the same speed; less on a motorway, in proportion
 MEND_GRADE = 0.10  # and how steep it may be, unless the road either side is steeper
 MEND_REACH_M = 200.0  # how far either side of the bad place the road may change
 MEND_KEEP_M = 40.0  # further from it than this, a crest or dip may stay as sharp as it was
@@ -264,6 +267,12 @@ def mend_speed(highway: str | None, posted_kmh: float | None) -> float:
     return kmh / 3.6
 
 
+def mend_limit(highway: str | None) -> float:
+    """The most (g) a road of this class may really pull at that speed: MEND_G, or MEND_MOTORWAY_G on a motorway itself
+    (its ramps are built for less)."""
+    return MEND_MOTORWAY_G if highway == "motorway" else MEND_G
+
+
 def vertical_g(s: np.ndarray, z: np.ndarray, speed: np.ndarray) -> np.ndarray:
     """Vertical acceleration (g; + in a sag, - over a crest) at `speed` (m/s), over 10 m, as the validator does."""
     step = float(s[1] - s[0])
@@ -277,37 +286,41 @@ def vertical_g(s: np.ndarray, z: np.ndarray, speed: np.ndarray) -> np.ndarray:
 
 
 def mend(s: np.ndarray, prof: Profile, ground: np.ndarray, speed: np.ndarray,
-         where: np.ndarray) -> tuple[Profile, np.ndarray]:
+         where: np.ndarray, limit: np.ndarray | float = MEND_G) -> tuple[Profile, np.ndarray]:
     """The profile with the places no road could follow rebuilt, and how far each station moved. Everywhere else it
     is `prof` exactly.
 
-    A place is one where it pulls more than MEND_G at `speed` (m/s, per station), within `where`. Round each, the
-    road becomes the profile nearest the ground (`ground`, but not where `prof` was bridged) of all those that pull
-    no more than MEND_TO_G and climb no more than MEND_GRADE. Nearest is least total |height difference|,
-    fitted again a few times with less weight on the ground the last fit left behind, so a hump or a hole narrower
-    than the good ground round it all but goes (4 m comes down to under 1 m, over 60 m), and a step becomes a ramp between its two levels. It meets `prof` at the same height and grade MEND_REACH_M away. More than MEND_KEEP_M from the place the
-    limits give way to what `prof` already does, so a real crest nearby needn't change."""
+    A place is one where it pulls more than `limit` (g, per station or one for all; `mend_limit`) at `speed` (m/s, per
+    station), within `where`. Round each, the road becomes the profile nearest the ground (`ground`, but not where
+    `prof` was bridged) of all those that pull no more than MEND_TO_G (less where `limit` is under MEND_G, in
+    proportion) and climb no more than MEND_GRADE. Nearest is least total |height difference|, fitted again a few times
+    with less weight on the ground the last fit left behind, so a hump or a hole narrower than the good ground round it
+    all but goes (4 m comes down to under 1 m, over 60 m), and a step becomes a ramp between its two levels. It meets
+    `prof` at the same height and grade MEND_REACH_M away. More than MEND_KEEP_M from the place the limits give way
+    to what `prof` already does, so a real crest nearby needn't change."""
     n = len(s)
     move = np.zeros(n)
     if n < 5:
         return prof, move
     step = float(s[1] - s[0])
-    bad = (np.abs(vertical_g(s, prof.z, speed)) > MEND_G) & where
+    limit = np.broadcast_to(np.asarray(limit, dtype=float), n)
+    bad = (np.abs(vertical_g(s, prof.z, speed)) > limit) & where
     if not bad.any():
         return prof, move
     near = distance_transform_edt(~bad) * step
     for a, b in _runs(near <= MEND_REACH_M):
         move[a:b] = _mended(s[a:b], ground[a:b], ~prof.filled[a:b], prof.z[a:b], speed[a:b],
-                            near[a:b] <= MEND_KEEP_M, pin_start=a > 0, pin_end=b < n)
+                            near[a:b] <= MEND_KEEP_M, limit[a:b] * (MEND_TO_G / MEND_G), pin_start=a > 0, pin_end=b < n)
     grade = np.gradient(move, step)
     return Profile(z_raw=prof.z_raw, z=prof.z + move, grade=prof.grade + grade,
                    vertical_curvature=prof.vertical_curvature + np.gradient(grade, step), filled=prof.filled), move
 
 
-def _mended(s, ground, known, z, speed, close, *, pin_start: bool, pin_end: bool) -> np.ndarray:
+def _mended(s, ground, known, z, speed, close, to_g, *, pin_start: bool, pin_end: bool) -> np.ndarray:
     """How far one stretch of `mend` moves at each station: a linear programme over stations about MEND_STEP_M apart.
     Its limits on curvature and grade are soft, at a price no height difference is worth, so it always has an answer.
-    `close`: stations within MEND_KEEP_M of the bad place. A pinned end keeps its height and grade."""
+    `close`: stations within MEND_KEEP_M of the bad place. `to_g`: what each station may pull. A pinned
+    end keeps its height and grade."""
     m = max(int(round((s[-1] - s[0]) / MEND_STEP_M)) + 1, 5)
     x = np.linspace(s[0], s[-1], m)
     h = x[1] - x[0]
@@ -318,7 +331,7 @@ def _mended(s, ground, known, z, speed, close, *, pin_start: bool, pin_end: bool
     v = np.interp(x, s, speed)
     near = np.interp(x, s, close.astype(float)) > 0
     bend0, grade0 = np.abs(np.diff(z0, 2)) / h ** 2, np.abs(np.diff(z0)) / h
-    bend = MEND_TO_G * GRAVITY / np.maximum(v[1:-1], 1.0) ** 2
+    bend = np.interp(x, s, to_g)[1:-1] * GRAVITY / np.maximum(v[1:-1], 1.0) ** 2
     bend = np.where(near[1:-1], bend, np.maximum(bend, bend0 * 1.001))
     k = min(25, m - 1)  # the road's own grade at either end, over 50 m
     ends = [abs(z0[k] - z0[0]) / (k * h), abs(z0[-1] - z0[-1 - k]) / (k * h)]

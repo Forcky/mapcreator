@@ -52,6 +52,11 @@ def _fit_speeds(run_idx: np.ndarray, runs: list[dict]) -> np.ndarray:
     return np.array([pf.mend_speed(t.get("highway"), kerbs_core.maxspeed_kmh(t)) for t in tags])[run_idx]
 
 
+def _fit_limits(run_idx: np.ndarray, runs: list[dict]) -> np.ndarray:
+    """Per station: the most (g) its road may really pull at that speed (`profile.mend_limit`)."""
+    return np.array([pf.mend_limit(r["tags"].get("highway")) for r in runs])[run_idx]
+
+
 def crossing_stations(line: cl.Centreline, route_xy: np.ndarray, found: list[dict]) -> np.ndarray:
     """Each crossing's station along the smoothed centreline: the nearest to its point among those within
     CROSSING_MATCH_M of its distance along the route, scaled to the centreline's length."""
@@ -127,7 +132,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # Ground no road could follow at its posted speed (half-built earthworks, ground older than the road), rebuilt.
         # A coarse DEM's profile is smoothed and capped too hard to hold any.
         speed = ai_line.speed_profile(wrap.s, wrap.out(line.curvature), prof.grade, wrap.out(_fit_speeds(run_idx, runs)))
-        prof, moved = pf.mend(wrap.s, prof, strip.z, speed, detail)
+        prof, moved = pf.mend(wrap.s, prof, strip.z, speed, detail, wrap.out(_fit_limits(run_idx, runs)))
         mended = np.abs(moved) > pf.MEND_MIN_M
     if coarse:
         first = prof
