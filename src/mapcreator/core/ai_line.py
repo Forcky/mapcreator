@@ -444,6 +444,9 @@ def lap_hints(line: AiLine, road: RoadModel, *, unsealed=(), bends=()) -> list[t
 # its overspeed in time. It doesn't always. In 161 logged races (Nov and Dec 2026), 17% of about 320 passes ran past the
 # edge at early apexes on level or rising road and 3% left it, against 28% and 15% on descents and 1.4% and 0.2% in
 # bends with none: Mount Dandenong Tourist Road at 0.85 km (up 6.6%, 3 of 27) and Lyell Highway forward at 0.97 km.
+# There it only counts where the line leaves under EXIT_RISING_ROOM_M: those two left 1.6 and 2.4 m. Where the line
+# already left 3.3 m (Lyell forward at 4.95 km) few ran wide, and moving it in had 6 of 28 past the edge against 1 of
+# 24 without (in game, 26 Dec).
 EXIT_TIGHT = 1.1  # a bend's tight part: its radius within this share of its least
 EXIT_OPEN = 1.5  # the bend has opened where its radius is past this share of its least
 EXIT_HOLD_M = 50.0  # an early apex: the line on the outside half for at least this much of the tight part
@@ -451,6 +454,7 @@ EXIT_AFTER_M = 30.0  # the room is kept this far past the tight part, unless the
 EXIT_DRIFT_M = 3.0  # the most the cars slid outside the line on the road (2.9 m at 18.5 and at 27.25 km)
 CAR_HALF_WIDTH_M = 0.85  # half an Abarth 500 (1.7 m, as racing_line.EDGE_MARGIN_M is set for)
 EXIT_CLEARANCE_M = EXIT_DRIFT_M + CAR_HALF_WIDTH_M  # from the line to the outside edge
+EXIT_RISING_ROOM_M = 2.5  # on level or rising road, an early apex counts where the line leaves less room than this
 EXIT_EASE_M = 20.0  # the room is kept from this far before the stretch to this far after, so the line eases over
 EXIT_PLAY_M = 0.4  # the line's own width to move in where the room and the inside margin meet
 EXIT_SHORT_TOL_M = 0.1  # where the road can't give the room to within this, the bend gets a hint instead
@@ -470,14 +474,15 @@ class ExitStretch:
     radius_m: float  # the bend's least radius
 
 
-def exit_stretches(s: np.ndarray, radius: np.ndarray, turn: np.ndarray, side_left: np.ndarray,
+def exit_stretches(s: np.ndarray, radius: np.ndarray, turn: np.ndarray, grade: np.ndarray, side_left: np.ndarray,
                    side_right: np.ndarray) -> list[ExitStretch]:
-    """The bends where the line apexes early, every PROFILE_M of distances `s` along it, from its radius, turn
-    and distances to the left and right edges (as fast_lane.ai holds them, so the validator finds them from
+    """The bends where the line apexes early, every PROFILE_M of distances `s` along it, from its radius, turn,
+    grade and distances to the left and right edges (as fast_lane.ai holds them, so the validator finds them from
     the file). A bend is a stretch of radius up to BEND_MAX_RADIUS_M; its tight part is where the radius is within
     EXIT_TIGHT of its least, and its closing part where the radius has come within EXIT_OPEN of its least before it.
-    The line apexes early, whichever way the road slopes, with the AI's corner speed at the least radius over
-    racing_line.MARGIN_SLOW_KMH (slower, it keeps close to the line), in either of two ways:
+    The line apexes early, with the AI's corner speed at the least radius over racing_line.MARGIN_SLOW_KMH (slower, it
+    keeps close to the line), and the road either descending over the tight part on average or the line leaving under
+    EXIT_RISING_ROOM_M from the outside edge, in either of two ways:
     - it starts the tight part on the inside half, and from where it first reaches the outside half, the tight part
       runs on for EXIT_HOLD_M or more (Lyell Highway reverse at 27.25 km), or the line holds the outside half
       unbroken for EXIT_HOLD_M or more before the stretch ends (Lyell Highway forward at 38.48 km: a 34 m tight part in a long
@@ -530,9 +535,10 @@ def exit_stretches(s: np.ndarray, radius: np.ndarray, turn: np.ndarray, side_lef
             last = first + int(back[0]) - 1 if len(back) else end
             if s[last] - s[first] < EXIT_HOLD_M:
                 continue
-        room = side_right if left else side_left
-        out.append(ExitStretch(start=float(s[first]), end=float(s[end]), left=left,
-                               room=float(np.min(room[first:end + 1])), radius_m=least))
+        room = float(np.min((side_right if left else side_left)[first:end + 1]))
+        if np.mean(grade[t0:t1 + 1]) >= 0 and room >= EXIT_RISING_ROOM_M:
+            continue
+        out.append(ExitStretch(start=float(s[first]), end=float(s[end]), left=left, room=room, radius_m=least))
     return out
 
 
@@ -548,7 +554,7 @@ def _exit_clearance(road: RoadModel, traced: "_Traced", margin: np.ndarray):
     side_right = np.interp(traced.d_p, road.d, road.line_right) + a
     found = []
     clear_left, clear_right = np.zeros(len(road.d)), np.zeros(len(road.d))
-    for x in exit_stretches(traced.arc_p, radius_of(traced.curv_p), np.sign(traced.curv_p),
+    for x in exit_stretches(traced.arc_p, radius_of(traced.curv_p), np.sign(traced.curv_p), traced.grade_p,
                             side_left, side_right):
         if x.room >= EXIT_CLEARANCE_M:
             continue
