@@ -40,7 +40,7 @@ from scipy.spatial import cKDTree
 from shapely import STRtree
 from shapely.errors import GEOSException
 
-from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
+from mapcreator.core.scene import MAX_VERTICES, Z_SIGN, LocalFrame, Mesh
 
 # -- what a building is --------------------------------------------------------
 
@@ -422,6 +422,15 @@ class _Builder:
         self.tri.append([i, i + 1, i + 2])
         self.count += 3
 
+    def triangles(self, pos: np.ndarray, normals: np.ndarray, uvs: np.ndarray) -> None:
+        """Many at once: corners (n, 3, 3), a normal each (n, 3), and UVs (n, 3, 2)."""
+        n = len(pos)
+        self.pos.extend(pos.reshape(-1, 3).tolist())
+        self.nrm.extend(np.repeat(normals, 3, axis=0).tolist())
+        self.uv.extend(uvs.reshape(-1, 2).tolist())
+        self.tri.extend((self.count + np.arange(3 * n).reshape(-1, 3)).tolist())
+        self.count += 3 * n
+
     def mesh(self, name: str, material: str, renderable: bool = True) -> Mesh:
         pos = np.array(self.pos, dtype=float)
         nrm = np.array(self.nrm, dtype=float)
@@ -451,6 +460,9 @@ class _Sink:
     def triangle(self, *a) -> None:
         pass
 
+    def triangles(self, *a) -> None:
+        pass
+
 
 def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rng: np.random.Generator,
                     keep: np.ndarray | None = None, summary: dict | None = None,
@@ -469,7 +481,8 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
               "storeys_from_source": 0, "storeys_guessed": 0, "max_storeys": 0, "kinds": {}}
 
     def ac(e, n, h):
-        return frame.to_ac(e, n, h)
+        """`frame.to_ac`, but as three values: called for every corner, and making an array each time was slow."""
+        return e - frame.e0, h - frame.h0, Z_SIGN * (n - frame.n0)
 
     def ac_dir(de, dn, dh):
         return np.array([de, dh, -dn], dtype=float)
@@ -620,26 +633,26 @@ def _soffit(soffit, outer: shapely.Geometry, inner: shapely.Polygon, height: flo
                         [((e - e0) / 4, (n - n0) / 4) for e, n in c])
 
 
-def _roof_face(roof, pts_enh: np.ndarray, poly_origin, ac) -> None:
-    """One roof triangle, (3, 3) easting, northing, height; UVs run across and down its slope, so a sheet's ribs and a
-    tile's courses follow the fall."""
-    a, b, c = pts_enh
-    n = np.cross(b - a, c - a)
-    if n[2] < 0:
-        n = -n
-    norm = np.linalg.norm(n)
-    if norm < 1e-9:
+def _roof_faces(roof, pts_enh: np.ndarray, poly_origin, ac) -> None:
+    """Roof triangles, (n, 3, 3) easting, northing, height; UVs run across and down each one's slope, so a sheet's
+    ribs and a tile's courses follow the fall."""
+    pts = np.asarray(pts_enh, float).reshape(-1, 3, 3)
+    n = np.cross(pts[:, 1] - pts[:, 0], pts[:, 2] - pts[:, 0])
+    n = np.where(n[:, 2:3] < 0, -n, n)
+    norm = np.linalg.norm(n, axis=1)
+    ok = norm >= 1e-9
+    if not ok.any():
         return
-    n = n / norm
-    down = np.array([n[0], n[1]])
-    if np.hypot(*down) < 1e-6:
-        down = np.array([0.0, -1.0])
-    down = down / np.hypot(*down)
-    across = np.array([-down[1], down[0]])
-    slope = 1.0 / max(n[2], 0.2)
-    rel = pts_enh[:, :2] - poly_origin
-    uv = [(float(r @ across) / ROOF_TILE_M, float(r @ down) * slope / ROOF_TILE_M) for r in rel]
-    roof.triangle(*(ac(*p) for p in pts_enh), np.array([n[0], n[2], -n[1]]), uv)
+    pts, n = pts[ok], n[ok] / norm[ok, None]
+    down = n[:, :2].copy()
+    down[np.hypot(down[:, 0], down[:, 1]) < 1e-6] = (0.0, -1.0)
+    down = down / np.hypot(down[:, 0], down[:, 1])[:, None]
+    slope = 1.0 / np.maximum(n[:, 2], 0.2)
+    x, y = (pts[:, :, k] - poly_origin[k] for k in (0, 1))
+    dx, dy = down[:, :1], down[:, 1:]
+    uv = np.stack([(x * -dy + y * dx) / ROOF_TILE_M, (x * dx + y * dy) * slope[:, None] / ROOF_TILE_M], axis=-1)
+    roof.triangles(np.stack(ac(pts[:, :, 0], pts[:, :, 1], pts[:, :, 2]), axis=-1),
+                   np.column_stack([n[:, 0], n[:, 2], -n[:, 1]]), uv)
 
 
 def _gable(roof, walls, soffit, poly: shapely.Polygon, eave: float, p: Plan, ac, ac_dir) -> None:
@@ -663,8 +676,7 @@ def _gable(roof, walls, soffit, poly: shapely.Polygon, eave: float, p: Plan, ac,
     for e0, e1 in ((oa, ob), (oc, od)):
         q0, q1 = (m_bc, m_ad) if e0 is oa else (m_ad, m_bc)  # each slope runs eave to ridge, end for end
         pts = np.array([[*e0, lo], [*e1, lo], [*q0, ridge_h], [*q1, ridge_h]])
-        _roof_face(roof, pts[[0, 1, 2]], origin, ac)
-        _roof_face(roof, pts[[0, 2, 3]], origin, ac)
+        _roof_faces(roof, pts[[[0, 1, 2], [0, 2, 3]]], origin, ac)
     centre = rc.mean(axis=0)
     bay = BAY_M[p.wall]
     for (p0, p1, m) in ((b, c, m_bc), (d, a, m_ad)):
@@ -737,30 +749,23 @@ def _merge_planes(faces: list[np.ndarray]) -> list[np.ndarray]:
     key = np.column_stack([np.round(n * 200), np.round(off * 50)]).astype(np.int64)
     corners = tri.reshape(-1, 3)
     lookup = cKDTree(corners[:, :2])
-    out: list[np.ndarray] = []
     _, group = np.unique(key, axis=0, return_inverse=True)
-    plan_polys = shapely.polygons(np.concatenate([tri[:, :, :2], tri[:, :1, :2]], axis=1))
-    for g in np.unique(group):
-        members = tri[group.ravel() == g]
-        if len(members) <= 2:
-            out.extend(members)
-            continue
-        merged = shapely.union_all(plan_polys[group.ravel() == g])
-        parts = [q for q in (merged.geoms if hasattr(merged, "geoms") else [merged]) if q.area > 1e-6]
-        new = []
-        ok = True
-        for part in parts:
-            part = part.simplify(0.002)  # the bands' corners along a hip or ridge: the line runs straight on
-            for t in shapely.constrained_delaunay_triangles(part).geoms:
-                c = np.asarray(t.exterior.coords)[:3]
-                dist, idx = lookup.query(c)
-                if dist.max() > 1e-3:
-                    ok = False
-                    break
-                new.append(np.column_stack([corners[idx, :2], corners[idx, 2]]))
-            if not ok:
-                break
-        out.extend(new if ok and len(new) < len(members) else members)
+    planes = np.split(np.argsort(group.ravel(), kind="stable"), np.cumsum(np.bincount(group.ravel()))[:-1])
+    polys = shapely.polygons(np.concatenate([tri[:, :, :2], tri[:, :1, :2]], axis=1))
+    merged = {g: shapely.union_all(polys[at]) for g, at in enumerate(planes) if len(at) > 2}
+    parts, owner = shapely.get_parts(np.array(list(merged.values()), dtype=object), return_index=True)
+    big = shapely.area(parts) > 1e-6
+    owner = np.array(list(merged), dtype=np.int64)[owner[big]]
+    # The bands' corners along a hip or ridge go: the line runs straight on. Then every face's triangles at once.
+    cut = shapely.constrained_delaunay_triangles(shapely.simplify(parts[big], 0.002))
+    cut, at = shapely.get_parts(cut, return_index=True)
+    dist, idx = lookup.query(shapely.get_coordinates(cut).reshape(-1, 4, 2)[:, :3])
+    new, of, off_corner = corners[idx], owner[at], dist.max(axis=1, initial=0.0) > 1e-3
+    out: list[np.ndarray] = []
+    for g, rows in enumerate(planes):
+        mine = of == g if g in merged else None
+        better = mine is not None and not off_corner[mine].any() and mine.sum() < len(rows)
+        out.extend(new[mine] if better else tri[rows])
     return out
 
 
@@ -922,10 +927,8 @@ def _hipped(roof, soffit, poly: shapely.Polygon, eave: float, p: Plan, ac) -> bo
         return False
     lo = eave - p.overhang * slope
     origin = np.floor(np.asarray(poly.bounds[:2]))
-    for f in faces:
-        f = f.copy()
-        f[:, 2] += lo
-        _roof_face(roof, f, origin, ac)
+    if faces:
+        _roof_faces(roof, np.array(faces) + [0.0, 0.0, lo], origin, ac)
     if p.overhang > 0:
         _soffit(soffit, outer, poly, lo, ac)
     return True
