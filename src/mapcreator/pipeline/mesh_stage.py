@@ -1441,6 +1441,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         },
         textures=textures,
     )
+    for name, m in scene.materials.items():  # dry country's loose roads
+        scene.materials[name] = replace(m, texture=look.road(m.texture))
     scene.save(out)
     water_summary = water_core.summary(water)
     work.write_json(STAGE, "water.json", water_summary)

@@ -421,6 +421,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     damp_doc = _damp(work)
     if damp_doc is not None:
         scene.meshes, damp_mats = damp.split_road(scene.meshes, damp_doc, c["s"], c["xy"], scene.frame)
+        for name, m in damp_mats.items():  # on dry country's loose roads, their own damp texture
+            damp_mats[name] = dataclasses.replace(m, texture=_grass_look(work).road(m.texture))
         scene.materials |= damp_mats
         summary["damp_m"] = damp_doc["damp_m"]
     damp_keys = {k for k in damp.KEYS for m in scene.meshes if m.name.startswith(f"1{k}_")}
@@ -632,8 +634,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         + damp.materials(("gravel_narrow", "dirt_narrow"), mat_index),
         bare_ground=[n for n in ground if not grass.grows(n, look)],
         grass_fx=grass.grass_fx(mat_index, look) if pack else None,
-        dirt_colours=(textures.tyre_dirt_colours() if has_gravel
-                      else textures.tyre_dirt_colours("dirt_road") if has_dirt else None),
+        dirt_colours=(textures.tyre_dirt_colours(look.road("gravel_road" if has_gravel else "dirt_road"), look.verge)
+                      if has_gravel or has_dirt else None),
         # The lakes' and the fords' water (`core.gates`) take CSP's water shader.
         water_materials=[n for n in ("water", gates_core.WATER_MATERIAL) if n in mat_index],
         water_type=water_type or "LAKE",
