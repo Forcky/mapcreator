@@ -25,6 +25,7 @@ from mapcreator.core.layout import GATE_FROM_END_M, Layout, RaceGrid, RoadModel
 from mapcreator.core import between_walls as walls_core
 from mapcreator.core.race import pit_lane
 from mapcreator.core.scene import Z_SIGN
+from mapcreator.pipeline import race_links
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import venues
 from mapcreator.providers.osm import graph as osm_graph
@@ -248,12 +249,12 @@ def write_venue(way: int, tracks: Sequence[dict], route: osm_graph.Route, region
 
 def _ways_near(route: osm_graph.Route, found: Sequence[dict], facts: dict, to_xy) -> list[dict]:
     """The raceways and service roads of each Overpass-shaped answer in `found` that are near the route, each with its
-    role (`core.race.Venue`)."""
+    role (`core.race.Venue`), and the links made of several of them (`race_links`)."""
     line = shapely.LineString(route.xy)
     driven = {route.ways[int(w)]["id"] for w in route.seg_way}
     pits = set((facts.get("pit_lane") or {}).get("ways", ()))
     kart = any("kart" in str(route.ways[int(w)]["tags"].get("sport") or "") for w in np.unique(route.seg_way))
-    ways = []
+    ways, nodes = [], {}
     seen: set[int] = set()
     for data in found:
         where = {e["id"]: (e["lon"], e["lat"]) for e in data["elements"] if e["type"] == "node"}
@@ -274,7 +275,10 @@ def _ways_near(route: osm_graph.Route, found: Sequence[dict], facts: dict, to_xy
                     "link" if len({m["node"] for m in meets}) >= 2 and _raced(tags, kart) else "raceway")
             ways.append({"id": e["id"], "role": role, "tags": tags, "xy": xy.tolist(),
                          "meets": [] if role == "circuit" else meets})
-    return ways
+            nodes[e["id"]] = e["nodes"]
+    named = [f["ways"] for f in facts.get("layouts") or [] if "ways" in f]
+    return ways + race_links.chained([w for w in ways if w["role"] in ("link", "raceway") and _raced(w["tags"], kart)],
+                                     nodes, route.xy, named)
 
 
 def _raced(tags: dict, kart: bool) -> bool:
