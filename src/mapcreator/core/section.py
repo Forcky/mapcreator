@@ -59,9 +59,10 @@ ROAD_FLAT_CAMBER = 0.04  # a lesser camber is taken as it's read: a crown, a rut
 ROAD_READ_PAD_M = 5.0  # the readings this near a bank are part bank
 ROAD_READ_GAP_M = 60.0  # a longer stretch without a reading gets a crown only; a shorter one, its ends' camber
 ROAD_READ_ACROSS = 7  # heights read across the road
-# Where the line is on the bank, the road is looked for beside it, and its camber read there (`road_beside`): the
-# flattest strip as wide as the road within BESIDE_REACH_M. On those Tasmanian roads the strips on bends lean into the
-# bend 24 times as often as out of it, so they are the road; without them the rule above lost 4% of the real banking.
+# Where the line is on the bank in a bend, the road is looked for beside it, and its banking read there (`road_beside`):
+# the flattest strip as wide as the road within BESIDE_REACH_M, if it leans into the bend. Without it the rule above
+# takes over 2 points off 29 of 541 banked bends on those Tasmanian roads; with it, off 12. A strip leaning any other
+# way isn't used: on 5 m heights and minor roads it's too often a terrace or a flat piece of the bank.
 BESIDE_REACH_M = 4.0
 BESIDE_STEP_M = 0.5
 BESIDE_RMS_M = 0.025  # flatter than ROAD_FLAT_RMS_M: a strip beside the line has more to prove
@@ -388,9 +389,10 @@ def not_the_road(s: np.ndarray, across: np.ndarray, heights: np.ndarray, curvatu
     return binary_dilation(bank, structure=np.ones(2 * pad + 1, dtype=bool)) if bank.any() else bank
 
 
-def road_beside(s: np.ndarray, stations: np.ndarray, probe: np.ndarray, sample_across) -> np.ndarray:
+def road_beside(s: np.ndarray, stations: np.ndarray, probe: np.ndarray, bend: np.ndarray, sample_across) -> np.ndarray:
     """The road's cross-fall (+ = left edge higher) at each station of the mask `stations`, read off the flattest strip
-    near the mapped line; NaN where there's none, and off the mask. `probe`: half the width read, metres.
+    near the mapped line; NaN where none leans into a bend, and off the mask. `probe`: half the width read, metres;
+    `bend`: the curvature, eased, + to the left.
     `sample_across(rows, offsets)` gives the DEM's heights at those rows' offsets from the line (+ = left)."""
     out = np.full(len(s), np.nan)
     centres = np.arange(-BESIDE_REACH_M, BESIDE_REACH_M + BESIDE_STEP_M / 2, BESIDE_STEP_M)
@@ -418,7 +420,7 @@ def road_beside(s: np.ndarray, stations: np.ndarray, probe: np.ndarray, sample_a
         at = np.interp(rows, picks, centres[way[::-1]])
         fall, rms = _fall_across(rows, at, probe, sample_across)
         out[a:b] = np.where((np.abs(fall) <= ROAD_STEEPEST) & (rms <= BESIDE_RMS_M), fall, np.nan)
-    return out
+    return np.where((out * bend < 0) & (np.abs(bend) > 1.0 / ROAD_BEND_RADIUS_M), out, np.nan)
 
 
 def _fall_across(rows, centre, probe, sample_across) -> tuple[np.ndarray, np.ndarray]:

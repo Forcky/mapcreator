@@ -279,7 +279,7 @@ def test_the_section_stage_takes_no_camber_from_a_bank_the_mapped_line_runs_alon
     profile_stage.run(job, config.load(), work)
     out = section_stage.run(job, config.load(), work)
     e = np.load(work.root / section_stage.STAGE / "section.npz")["superelevation"]
-    assert out["camber_not_read_m"] == pytest.approx(230, abs=4)  # the banks, not the road read beside them
+    assert out["camber_not_read_m"] == pytest.approx(250, abs=4)
     assert np.allclose(e[100:500], 0.04, atol=0.005)  # a short bank: the road's own camber on either side of it
     assert np.all(e[600:800] == 0.0) and e.min() > -0.001  # a long one: a crown only
 

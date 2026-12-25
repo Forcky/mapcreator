@@ -126,18 +126,24 @@ def test_the_readings_next_to_a_bank_are_left_out_too():
     assert np.flatnonzero(sec.not_the_road(s, x, h, np.zeros(400))).tolist() == list(range(195, 215))
 
 
-def _beside(height, stations, n=400):
+def _beside(height, stations, n=400, curvature=-1 / 200):
     """`road_beside` on ground whose height is height(row, metres left of the line)."""
     s = np.arange(float(n))
     mask = np.zeros(n, bool)
     mask[stations] = True
-    return sec.road_beside(s, mask, np.full(n, 2.7), lambda rows, off: height(rows[:, None], off)), mask
+    return sec.road_beside(s, mask, np.full(n, 2.7), np.full(n, curvature),
+                           lambda rows, off: height(rows[:, None], off)), mask
 
 
 def test_the_camber_is_read_off_the_road_beside_a_line_that_is_on_the_bank():
     # The road's edge is 0.5 m right of the line, and a 50% bank rises left of it: the road itself falls 6%.
-    fall, mask = _beside(lambda row, x: 0.06 * x + np.where(x > -0.5, 0.5 * (x + 0.5), 0.0), slice(100, 200))
+    def height(row, x):
+        return 0.06 * x + np.where(x > -0.5, 0.5 * (x + 0.5), 0.0)
+
+    fall, mask = _beside(height, slice(100, 200))
     assert np.allclose(fall[mask], 0.06, atol=0.02) and np.isnan(fall[~mask]).all()
+    for curvature in (1 / 200, 0.0, -1 / 900):  # out of the bend, on a straight and in hardly a bend: not taken
+        assert np.isnan(_beside(height, slice(100, 200), curvature=curvature)[0]).all()
 
 
 def test_no_camber_is_read_beside_a_line_with_only_bank_about_it():

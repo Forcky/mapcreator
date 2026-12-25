@@ -97,7 +97,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     fine = c["fine"] if "fine" in c else np.full(len(c["s"]), getattr(dem, "resolution_m", 2.0) <= FINE_DEM_M)
     most, unread = sec.MAX_SUPERELEVATION, np.zeros(len(c["s"]), dtype=bool)
     if race_track.venue(work) is None:
-        # Where the mapped line is on the bank beside the road, the camber is the road's beside it, if that's found.
+        # Where the mapped line is on the bank beside a bend, the banking is the road's beside it, if that's found.
         def sample_across(rows, offsets):
             p = c["xy"][rows, None] + n[rows, None] * offsets[..., None]
             return np.asarray(dem.sample(p[..., 0].ravel(), p[..., 1].ravel()), float).reshape(offsets.shape)
@@ -106,7 +106,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         heights = sample_across(np.arange(len(c["s"])), across)
         bank = wrap.back(sec.not_the_road(wrap.s, wrap.out(across), wrap.out(heights),
                                           wrap.out(c["curvature"]))) & fine
-        found_z = sec.road_beside(c["s"], bank, probe, sample_across) * probe
+        bend = wrap.back(sec.eased(wrap.s, wrap.out(c["curvature"])))
+        found_z = sec.road_beside(c["s"], bank, probe, bend, sample_across) * probe
         unread = bank & np.isnan(found_z)
         zl, zr = np.where(bank, found_z, zl), np.where(bank, -found_z, zr)
     else:
