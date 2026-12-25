@@ -262,6 +262,28 @@ def test_the_section_stage_gives_the_route_s_bridge_and_the_bridged_hump_crown_o
     assert e[100] == pytest.approx(0.04, abs=0.005) and e[800] == pytest.approx(0.04, abs=0.005)  # the DEM's camber
 
 
+def test_the_section_stage_takes_no_camber_from_a_bank_the_mapped_line_runs_along(tmp_path, monkeypatch):
+    class Bank(_Dem):
+        def sample(self, x, y):  # 4% to the north, and an 18% bank to the south at x 300-330 and 600-800 m
+            x, y = np.asarray(x, float), np.asarray(y, float)
+            bank = ((x >= 300) & (x < 330)) | ((x >= 600) & (x < 800))
+            return 30.0 + 0.04 * y - np.where(bank, 0.22 * y, 0.0)
+
+    region = _Region()
+    monkeypatch.setattr(_Region, "elevation", lambda self, settings: Bank())
+    monkeypatch.setattr(profile_stage, "job_region", lambda waypoints: region)
+    monkeypatch.setattr(section_stage, "job_region", lambda waypoints: region)
+    job = Job(track_id="t", waypoints=HOBART)
+    work = WorkDir(tmp_path / "work")
+    _route(work)
+    profile_stage.run(job, config.load(), work)
+    out = section_stage.run(job, config.load(), work)
+    e = np.load(work.root / section_stage.STAGE / "section.npz")["superelevation"]
+    assert out["camber_not_read_m"] == pytest.approx(250, abs=4)
+    assert np.allclose(e[100:500], 0.04, atol=0.005)  # a short bank: the road's own camber on either side of it
+    assert np.all(e[600:800] == 0.0) and e.min() > -0.001  # a long one: a crown only
+
+
 def test_the_off_ground_factor_is_nil_on_a_short_bridge_and_eases_back_over_the_ease():
     s = np.arange(0, 400.0)
     mask = np.zeros(400, bool)
