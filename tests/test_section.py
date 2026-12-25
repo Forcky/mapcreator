@@ -126,6 +126,27 @@ def test_the_readings_next_to_a_bank_are_left_out_too():
     assert np.flatnonzero(sec.not_the_road(s, x, h, np.zeros(400))).tolist() == list(range(195, 215))
 
 
+def _beside(height, stations, n=400):
+    """`road_beside` on ground whose height is height(row, metres left of the line)."""
+    s = np.arange(float(n))
+    mask = np.zeros(n, bool)
+    mask[stations] = True
+    return sec.road_beside(s, mask, np.full(n, 2.7), lambda rows, off: height(rows[:, None], off)), mask
+
+
+def test_the_camber_is_read_off_the_road_beside_a_line_that_is_on_the_bank():
+    # The road's edge is 0.5 m right of the line, and a 50% bank rises left of it: the road itself falls 6%.
+    fall, mask = _beside(lambda row, x: 0.06 * x + np.where(x > -0.5, 0.5 * (x + 0.5), 0.0), slice(100, 200))
+    assert np.allclose(fall[mask], 0.06, atol=0.02) and np.isnan(fall[~mask]).all()
+
+
+def test_no_camber_is_read_beside_a_line_with_only_bank_about_it():
+    fall, _ = _beside(lambda row, x: 0.5 * x, slice(100, 200))
+    assert np.isnan(fall).all()
+    fall, _ = _beside(lambda row, x: 0.2 * np.sin(2.5 * x) + 0.0 * row, slice(0, 400))  # rough ground
+    assert np.isnan(fall).all()
+
+
 def test_only_the_stretches_longer_than_the_length_are_kept():
     s, mask = np.arange(0.0, 400.0, 2.0), np.zeros(200, bool)
     mask[:20] = mask[50:81] = mask[100:140] = mask[199] = True  # 38, 60, 78 and 0 m

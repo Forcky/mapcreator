@@ -59,6 +59,18 @@ ROAD_FLAT_CAMBER = 0.04  # a lesser camber is taken as it's read: a crown, a rut
 ROAD_READ_PAD_M = 5.0  # the readings this near a bank are part bank
 ROAD_READ_GAP_M = 60.0  # a longer stretch without a reading gets a crown only; a shorter one, its ends' camber
 ROAD_READ_ACROSS = 7  # heights read across the road
+# Where the line is on the bank, the road is looked for beside it, and its camber read there (`road_beside`): the
+# flattest strip as wide as the road within BESIDE_REACH_M. On those Tasmanian roads the strips on bends lean into the
+# bend 24 times as often as out of it, so they are the road; without them the rule above lost 4% of the real banking.
+BESIDE_REACH_M = 4.0
+BESIDE_STEP_M = 0.5
+BESIDE_RMS_M = 0.025  # flatter than ROAD_FLAT_RMS_M: a strip beside the line has more to prove
+BESIDE_EVERY_M = 5.0  # the strip is chosen this often along the road
+# What the choice weighs, in metres of RMS: a strip further from the line, one that jumps sideways from the last, and
+# having none at all.
+BESIDE_FAR = 0.0025
+BESIDE_JUMP = 0.02
+BESIDE_NONE_M = 0.12
 # A motorway is built to its design rules, and the DEM's camber isn't: noise at one edge tilted a nearly straight stretch
 # of the Bruce Highway 7%, and let it go within 12 m, which a car at 100 km/h felt as a bump. So its camber is held to
 # the rules (`motorway_camber`). From Queensland's Road Planning and Design Manual, chapter 11: at most 6% on a rural
@@ -367,16 +379,59 @@ def not_the_road(s: np.ndarray, across: np.ndarray, heights: np.ndarray, curvatu
     """The stations where the DEM's heights across the mapped line aren't a road's (ROAD_STEEPEST, ROAD_FLAT_RMS_M).
     `across`: each height's distance from the line, metres, + to the left, one row per station as `heights` has them;
     `curvature` is + to the left too."""
-    x = across - across.mean(axis=1, keepdims=True)
-    h = heights - heights.mean(axis=1, keepdims=True)
-    fall = (x * h).sum(axis=1) / (x ** 2).sum(axis=1)
-    rms = np.sqrt(((h - fall[:, None] * x) ** 2).mean(axis=1))
+    fall, rms = _plane(across, heights)
     bend = eased(s, curvature)
     banked = (fall * bend < 0) & (np.abs(bend) > 1.0 / ROAD_BEND_RADIUS_M) & (rms <= ROAD_FLAT_RMS_M)
     bank = np.abs(fall) > np.where(banked, ROAD_STEEPEST_IN_BEND, ROAD_STEEPEST)
     bank |= (np.abs(fall) > ROAD_FLAT_CAMBER) & (rms > ROAD_FLAT_RMS_M)
     pad = int(round(ROAD_READ_PAD_M / float(s[1] - s[0]))) if len(s) > 1 else 0
     return binary_dilation(bank, structure=np.ones(2 * pad + 1, dtype=bool)) if bank.any() else bank
+
+
+def road_beside(s: np.ndarray, stations: np.ndarray, probe: np.ndarray, sample_across) -> np.ndarray:
+    """The road's cross-fall (+ = left edge higher) at each station of the mask `stations`, read off the flattest strip
+    near the mapped line; NaN where there's none, and off the mask. `probe`: half the width read, metres.
+    `sample_across(rows, offsets)` gives the DEM's heights at those rows' offsets from the line (+ = left)."""
+    out = np.full(len(s), np.nan)
+    centres = np.arange(-BESIDE_REACH_M, BESIDE_REACH_M + BESIDE_STEP_M / 2, BESIDE_STEP_M)
+    every = max(int(round(BESIDE_EVERY_M / float(s[1] - s[0]))), 1) if len(s) > 1 else 1
+    jump = BESIDE_JUMP * np.abs(centres[:, None] - centres[None])
+    edges = np.flatnonzero(np.diff(np.r_[False, np.asarray(stations, bool), False].astype(np.int8)))
+    for a, b in zip(edges[::2], edges[1::2]):
+        picks = np.unique(np.r_[np.arange(a, b, every), b - 1])
+        cost = np.full((len(centres), len(picks)), BESIDE_NONE_M)
+        for j, centre in enumerate(centres):
+            fall, rms = _fall_across(picks, np.full(len(picks), centre), probe, sample_across)
+            good = (np.abs(fall) <= ROAD_STEEPEST) & (rms <= BESIDE_RMS_M)
+            cost[j, good] = rms[good] + BESIDE_FAR * abs(centre)
+        # The cheapest way along the stretch, strip to strip.
+        total, came = cost[:, 0], []
+        for k in range(1, len(picks)):
+            ways = total[None] + jump
+            best = ways.argmin(axis=1)
+            came.append(best)
+            total = ways[np.arange(len(centres)), best] + cost[:, k]
+        way = [int(total.argmin())]
+        for best in reversed(came):
+            way.append(int(best[way[-1]]))
+        rows = np.arange(a, b)
+        at = np.interp(rows, picks, centres[way[::-1]])
+        fall, rms = _fall_across(rows, at, probe, sample_across)
+        out[a:b] = np.where((np.abs(fall) <= ROAD_STEEPEST) & (rms <= BESIDE_RMS_M), fall, np.nan)
+    return out
+
+
+def _fall_across(rows, centre, probe, sample_across) -> tuple[np.ndarray, np.ndarray]:
+    across = probe[rows][:, None] * np.linspace(-1.0, 1.0, ROAD_READ_ACROSS)
+    return _plane(across, sample_across(rows, across + centre[:, None]))
+
+
+def _plane(across: np.ndarray, heights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Each row's cross-fall, and how far (RMS) its heights are from flat."""
+    x = across - across.mean(axis=1, keepdims=True)
+    h = heights - heights.mean(axis=1, keepdims=True)
+    fall = (x * h).sum(axis=1) / (x ** 2).sum(axis=1)
+    return fall, np.sqrt(((h - fall[:, None] * x) ** 2).mean(axis=1))
 
 
 def longer_than(s: np.ndarray, mask: np.ndarray, length_m: float) -> np.ndarray:
