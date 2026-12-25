@@ -20,6 +20,7 @@ from mapcreator.core.grass import (ALPINE, BARE, BARE_RED, CHENOPOD, CHENOPOD_W,
 from mapcreator.pipeline import mesh_stage, track_stage
 from mapcreator.providers.abares import clum
 from mapcreator.providers.dcceew import nvis
+from mapcreator.providers.silo import dry_country
 
 TREE, SHRUB, GRASS_WC, CROP_WC, BUILT, BARE_WC, WATER_WC, WETLAND, MOSS = 10, 20, 30, 40, 50, 60, 80, 90, 100
 
@@ -569,3 +570,58 @@ def test_clums_vineyards_and_orchards_come_as_paddocks_and_its_crops_do_not(tmp_
     x0, y0, x1, y1 = next(f.polygon for f in got.farms if f.kind == farm_rows.VINES).bounds
     assert 20 < x0 - centre[0] < 160 and 170 < y0 - centre[1] < 230  # back in the region's own grid
     assert regions._mainland_farms(28355)(line, 310.0, SimpleNamespace(clum_source="", osm_index="")) is None
+
+
+# -- dry country ----------------------------------------------------------------------------------------------------
+
+def test_the_dry_climates_are_where_they_should_be():
+    dry = {"Merredin": (118.28, -31.48), "Longreach": (144.25, -23.44), "Bourke": (145.94, -30.09),
+           "Southern Cross": (119.33, -31.23), "Mildura": (142.15, -34.20), "Port Augusta": (137.77, -32.49)}
+    wetter = {"Tanunda": (138.96, -34.52), "Goulburn": (149.72, -34.75), "Perth": (115.86, -31.95),
+              "Innisfail": (146.03, -17.52), "Melbourne": (144.96, -37.81), "Launceston": (147.14, -41.43)}
+    assert [k for k, p in dry.items() if not dry_country.is_dry(*p)] == []
+    assert [k for k, p in wetter.items() if dry_country.is_dry(*p)] == []
+    assert not dry_country.is_dry(100.0, -30.0) and not dry_country.is_dry(150.0, 10.0)  # off the grid
+
+
+def test_a_dry_climates_cleared_land_is_straw_and_its_bare_paddocks_are_soil():
+    def one(mvs, wc, code=None, dry=True):
+        return landcover.classify(np.array([mvs]), np.array([wc]), None, None if code is None else np.array([code]),
+                                  dry=dry)[0]
+
+    assert one(98, GRASS_WC) == one(98, GRASS_WC, 320) == one(98, BUILT) == PASTURE_DRY
+    assert one(98, GRASS_WC, dry=False) == PASTURE
+    assert one(5, SHRUB) == WOODLAND and one(33, SHRUB) == HUMMOCK  # the bush keeps its own classes
+    assert one(98, BARE_WC) == PASTURE_DRY and one(98, BARE_WC, dry=False) == BARE and one(17, BARE_WC) == BARE
+    assert one(98, BARE_WC, 330) == one(98, BARE_WC, 330, dry=False) == CROP  # ploughed, not rock
+    # A bare paddock in a woodland cell is a paddock where the land use map says so.
+    assert one(5, BARE_WC, 330) == one(5, BARE_WC, 330, dry=False) == CROP and one(5, BARE_WC, 320) == PASTURE_DRY
+    assert one(5, BARE_WC, 113) == one(5, BARE_WC) == one(5, BARE_WC, 320, dry=False) == BARE
+
+
+def test_the_dry_look_gives_way_to_the_arid_and_savanna_ones():
+    def look(**kw):
+        return landcover.RasterGroundMap(lambda x, y: np.full(len(x), 98), **kw)
+
+    assert look(dry=True).look is grass.TEMPERATE_DRY and look().look is grass.TEMPERATE
+    assert look(dry=True, arid_share=0.5).look is grass.ARID
+    assert look(dry=True, savanna_cover=0.4).look is grass.SAVANNA_LOOK
+    assert look(dry=True).classes(np.zeros((1, 2))).tolist() == [PASTURE_DRY]
+
+
+def test_dry_looks_loose_roads_are_cured_or_red_and_nothing_else_changes():
+    assert grass.TEMPERATE.road("gravel_road") == "gravel_road" and grass.ARID.road("road_marked") == "road_marked"
+    assert grass.ARID.road("gravel_road_narrow_fade") == "gravel_road_narrow_red_fade"
+    assert grass.TEMPERATE_DRY.road("dirt_road_damp_ends") == "dirt_road_dry_damp_ends"
+    for look in grass.LOOKS.values():
+        assert look.verge in textures.LIBRARY
+        for road in ("gravel_road", "gravel_road_narrow", "dirt_road", "dirt_road_narrow"):
+            for end in ("", "_fade", "_damp", "_damp_ends"):
+                assert look.road(road + end) in textures.LIBRARY
+    def green(name):  # the share of a road's middle strip that is greener than it is red
+        a = np.asarray(textures.LIBRARY[name]().convert("RGB"), float)[:, 245:267]
+        return float((a[..., 1] > a[..., 0]).mean())
+    assert green("gravel_road_narrow") > 0.3
+    assert max(green("gravel_road_narrow_dry"), green("gravel_road_narrow_red")) < 0.02
+    red, grey = (textures.mean_colour(textures.LIBRARY[n]()) for n in ("gravel_road_red", "gravel_road"))
+    assert red[0] / red[2] > 1.6 > grey[0] / grey[2]
