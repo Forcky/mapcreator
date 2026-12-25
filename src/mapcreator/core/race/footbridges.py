@@ -24,6 +24,8 @@ path leaves, else straight on; and if that would come down on the tarmac or thro
 other three square directions that doesn't. Steps are within the National Construction Code's range for public stairs
 (risers 115-190 mm, treads 250-355 mm, at most 18 risers to a flight).
 
+An end that OSM maps inside a pit building of two storeys or more goes in upstairs: no posts, landing or stairs there.
+
 Estimates, where nothing says otherwise: CLEARANCE_M (over the 4.5 m the FIA's Appendix O asks of structures over a
 track, and the figure `core.validate` holds every deck to), the width, the deck's depth, the frame's sides and the
 posts. Visual only, but for invisible walls round the posts and the feet of the stairs. The boards carry this
@@ -237,9 +239,13 @@ def _plan_one(venue: Venue, ctx: Context, cr: dict) -> dict:
     width = float(np.clip(facts.get("width_m") or tagged or WIDTH_M, *WIDTH_RANGE_M))
     colour = facts.get("colour") if facts.get("colour") in COLOURS else "galvanised"
     barriers = _barriers(ctx)
+    indoors = [_indoors(ctx, p) for p in (deck[0], deck[-1])]
     ends = []
     for at_start in (True, False):
         end = deck[0] if at_start else deck[-1]
+        if indoors[not at_start]:
+            ends.append((end, 0.0))
+            continue
         moved = _extended(end, paths._end_dir(deck, at_start), width, ctx.tarmac, barriers)
         if moved is None:
             return rec | {"reason": f"there's no room for its posts within {EXTEND_MAX_M:g} m of the deck's mapped end"}
@@ -255,6 +261,9 @@ def _plan_one(venue: Venue, ctx: Context, cr: dict) -> dict:
     approaches = st.get("approaches") or [[], []]
     stairs = []
     for i, (name, leg) in enumerate((("start", before), ("end", after))):
+        if indoors[i]:
+            stairs.append(None)
+            continue
         outward = paths._end_dir(line, i == 0)
         given = next((s["xy"] for s in facts.get("stairs") or [] if s["end"] == name), None)
         path = approaches[i] if leg is None else []
@@ -287,6 +296,12 @@ def _plan_one(venue: Venue, ctx: Context, cr: dict) -> dict:
     if facts.get("source"):
         rec |= {"source": facts["source"], "licence": facts.get("licence")}
     return rec
+
+
+def _indoors(ctx: Context, end: np.ndarray) -> bool:
+    """Whether a deck's end is inside a pit building with an upper floor for it to lead to."""
+    return any(r["from_storey"] == 0 and r["storeys"] >= 2 and shapely.Polygon(r["xy"]).contains(shapely.Point(end))
+               for r in ctx.records.get("pit_buildings", []))
 
 
 def _along(line: np.ndarray, width: float, shape: shapely.Geometry) -> list[tuple[float, float]]:
@@ -442,6 +457,8 @@ def build(records: list[dict], ctx: Context) -> Built:
             steel += _frame(np.vstack([line[0] - ends[0] * width / 2, line[1:-1], line[-1] - ends[1] * width / 2]),
                             top, width, sign)
         for p, out_dir, st in zip((line[0], line[-1]), ends, rec["stairs"]):
+            if st is None:  # it's in a building there
+                continue
             for by in (-1.0, 1.0):
                 s, w = _posts(ctx, p + out_dir * by * (width - POST_M) / 2, out_dir, width, under)
                 steel, feet = steel + s, feet + w

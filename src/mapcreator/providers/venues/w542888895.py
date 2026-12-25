@@ -1,0 +1,16 @@
+"""The Bend Motorsport Park, South Australia, driven round the GT Circuit (OSM way 542888895)."""
+
+OSM = {"source": "OpenStreetMap", "licence": "ODbL 1.0", "estimated": False}
+OPERATOR = {"source": "OpenStreetMap; the names from the operator", "licence": "ODbL 1.0", "estimated": False}
+
+FACTS = {
+    "name": {"value": "The Bend Motorsport Park", "source": "The track's operator", "licence": "none needed: a fact",
+             "estimated": False},
+    # The 300 m building along the pit lane, which OpenStreetMap doesn't name.
+    "pit_buildings": [{"way": 814089393, "kind": "garages", **OSM}],
+    # Published lengths: 7.77, 4.95 and 3.41 km. No published circuit is the GT with West Plus's loop.
+    "layouts": [{"way": 542888895, "key": "gt", "name": "GT Circuit", **OPERATOR},
+                {"way": 542888894, "key": "int", "name": "International Circuit", **OPERATOR},
+                {"way": 1378241558, "key": "west", "name": "West Circuit", **OPERATOR},
+                {"way": 1091735176, "built": False, **OPERATOR}],
+}

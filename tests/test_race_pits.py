@@ -310,3 +310,24 @@ def test_a_tower_named_by_the_facts_has_estimated_storeys():
     (record,) = pit_buildings.plan(v, ctx)
     assert record["item"] == "tower" and record["estimated"] == ["storeys"]
     assert {"PITBUILDING_GLASS", "PITBUILDING_ROOF"} <= {m.name for m in pit_buildings.build([record], ctx).meshes}
+
+
+def test_a_footbridge_into_the_garages_makes_them_two_storeys():
+    ctx = track()
+    plain = GARAGES | {"tags": {"name": "Pit Garages"}}  # no storeys mapped
+    over = {"kind": "path", "relation": "over", "structure": {"deck": [[200, 20], [200, -37]]}}
+    v = venue(areas=[APRON], buildings=[plain], facts={"paths_over": [over]})
+    ctx.records["pit_lane"] = pit_lane.plan(v, ctx)
+    garages, = pit_buildings.plan(v, ctx)
+    assert garages["storeys"] == 2 and "storeys" in garages["estimated"]
+
+
+def test_a_door_goes_down_to_the_lowest_ground_along_its_bay():
+    ctx = track()
+    ctx.ground = lambda e, n: -0.1 * np.abs(np.sin(np.asarray(e, float) * np.pi / 3.0))  # a dip in the middle of a bay
+    v = venue(areas=[APRON], buildings=[GARAGES])
+    ctx.records["pit_lane"] = pit_lane.plan(v, ctx)
+    by = {m.name: m for m in pit_buildings.build(pit_buildings.plan(v, ctx), ctx).meshes}
+    p = by["PITBUILDING_DOORS"].positions
+    feet = p[p[:, 1] < 1.0]
+    assert (feet[:, 1] < ctx.ground(feet[:, 0], 0.0) + 0.02).all() and feet[:, 1].min() > -0.25

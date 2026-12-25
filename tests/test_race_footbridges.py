@@ -203,3 +203,19 @@ def test_known_stairs_stay_beside_a_pit_lane():
     way["structure"]["approaches"] = [[], leg]  # a path only suggests where they are
     rec, = footbridges.plan(venue(way), ctx)
     assert rec["stairs"][1]["direction"] == "rule"
+
+
+@pytest.mark.parametrize("storeys", [1, 2])
+def test_an_end_mapped_in_a_pit_building_goes_in_upstairs(storeys):
+    ctx = context()
+    ctx.records["pit_buildings"] = [{"item": "garages", "from_storey": 0, "storeys": storeys,
+                                     "xy": [[80, 8], [120, 8], [120, 20], [80, 20], [80, 8]]}]
+    rec, = footbridges.plan(venue(crossing(STRAIGHT, 12.0)), ctx)
+    assert rec["drawn"] and rec["stairs"][0]["risers"]
+    built = footbridges.build([rec], ctx)
+    solid = np.concatenate([m.positions for m in built.meshes if m.name.startswith("1WALL")])
+    if storeys == 2:
+        assert rec["stairs"][1] is None and rec["deck"][1] == [100.0, 12.0]
+        assert (-solid[:, 2]).max() < 0.0  # nothing stands at that end
+    else:  # no floor up there for it to lead to
+        assert rec["stairs"][1]["risers"]

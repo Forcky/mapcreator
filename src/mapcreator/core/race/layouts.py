@@ -13,7 +13,8 @@ Away from its link a layout's stations are the loop's own, to the last bit, so i
 loop's do. Within EASE_M of the link it's smoothed from one onto the other.
 
 The names come from the venue's facts, `layouts`: a list of {"way", "key", "name", "width_m"}, `way` being the link's
-or the raceway's own. Without them a layout has its link's name in OpenStreetMap, where it has one of its own, and else
+or the raceway's own; a link of several ways (`pieces`) goes by `ways`, in the order they're driven. One that says
+`built: False` makes none: it's no circuit anybody races. Without them a layout has its link's name in OpenStreetMap, where it has one of its own, and else
 the layouts are "Main circuit" and "Layout 2" on. Each layout is a whole track file, so of the links no fact names only
 the longest are used, up to LINKS_MAX in all.
 
@@ -39,6 +40,7 @@ from mapcreator.core.centreline import cumulative
 from mapcreator.core.layout import Layout, RoadModel
 from mapcreator.core.race import Built, Context, Patch, Venue
 from mapcreator.core.scene import Material, Mesh
+from mapcreator.core.textures import EDGE_INSET_M
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +54,7 @@ HEADING_OVER_M = 10.0  # what a link's direction at its end is read over
 LINKS_MAX = 4
 MIN_LAP_M = 300.0  # as `route_stage.MIN_CIRCUIT_M`
 
+SHIFT_M = 40.0  # a link's end is brought onto the loop, which smoothing has moved, over this much of it
 SMOOTH_M = 5.0  # the sigma that rounds the corner between the loop and a link
 FULL_M = 15.0  # the loop is smoothed in full this far beyond the link's ends...
 EASE_M = 25.0  # ...and not at all from here
@@ -62,12 +65,18 @@ MIN_PIECE = 3  # stations a piece has to itself, or it's all shared tarmac and n
 
 LINK_KEY = "LINK"  # the surface of what only some layouts drive (`core.package`)
 SEAL = "race_link"  # its material: the road's seal with no lines on it
-LAP_OVER = 5  # stations of the loop the link's outline takes in at each end, to leave no gap at its corners
+LAP_OVER_M = EASE_M  # the link's outline takes in this much of the loop at each end: all that's smoothed, so its edges
+# part from the loop's little by little
 LEVEL_SMOOTH_M = 10.0  # its heights along it leave out the ground's bumps up to a few times this long
 VERGE_M = 6.0  # the ground this near the loop falls away from its edge, so the link's heights don't follow it...
 VERGE_EASE_M = 6.0  # ...and do in full from this much further
 LOOP_EASE_M = 16.0  # out from the loop's edge the link goes from the loop's own slopes to level across over this
-MOUTH_IN_M = 0.15  # the loop's edge is in a link's mouth where it's this far inside the link's tarmac
+MOUTH_IN_M = 0.02  # the loop's edge is in a link's mouth where it's this far inside the link's tarmac: hardly any, or
+# the two edge lines run side by side for metres before the loop's stops
+
+ALONG_M = 0.5  # a link's edge line this near another link's tarmac runs along it...
+ALONG_MIN_M = 3.0  # ...where it does so for this long, and isn't painted there
+EDGE_MIN_M = 1.0  # a shorter bit of a link's edge line isn't painted
 
 CONE_HEIGHT_M = 0.7
 CONE_BASE_M = 0.36
@@ -172,15 +181,23 @@ def walks(venue: Venue, ctx: Context, both: bool = False) -> list[Walk]:
     """The track's layouts in the direction it's raced, the main loop first and then a link each in the order the loop
     meets them; with `both`, each driven the other way after them."""
     given = venue.facts.get("layouts") or []
-    facts = {f["way"]: f for f in (given if isinstance(given, list) else [given])}
-    swaps = []
-    for way in venue.role("link"):
+    given = given if isinstance(given, list) else [given]
+    links = venue.role("link")
+    facts = {}
+    for f in given:
+        way = f["way"] if "way" in f else next((w["id"] for w in links if _along(w, f["ways"])), None)
+        if way is not None:
+            facts[way] = f
+    swaps, joined = [], {w["id"] for w in links if "pieces" in w}
+    for way in links:
+        if facts.get(way["id"], {}).get("built") is False:
+            continue
         swap = _swap(way, ctx, _width(way, facts.get(way["id"], {})))
         if swap is None:
             log.info("link %s makes no layout: it can't be driven from the loop to the loop", way["id"])
         else:
             swaps.append(swap)
-    swaps.sort(key=lambda w: (w.way not in facts, -_length(w.xy), w.way))
+    swaps.sort(key=lambda w: (w.way not in facts, w.way in joined, -_length(w.xy), w.way))
     for left in swaps[LINKS_MAX:]:
         log.info("link %s makes no layout: the track has %d already", left.way, LINKS_MAX)
     del swaps[LINKS_MAX:]
@@ -200,6 +217,11 @@ def walks(venue: Venue, ctx: Context, both: bool = False) -> list[Walk]:
     return found
 
 
+def _along(way: dict, ways: list[int]) -> bool:
+    """Whether a link is the one made of these ways, driven either way."""
+    return way.get("pieces") in (list(ways), list(ways)[::-1])
+
+
 def _own_names(venue: Venue, links: list[int]) -> dict[int, str]:
     """The links' names in OpenStreetMap, but for the track's own name and one that several share."""
     named = {w["id"]: str((w.get("tags") or {}).get("name") or "").strip() for w in venue.role("link") if w["id"] in links}
@@ -213,11 +235,15 @@ def line(walk: Walk, ctx: Context) -> Line:
     if walk.swap is None:
         return Line(ctx.s, ctx.xy, ctx.half_left, ctx.half_right, ctx.s, np.zeros(n + 1))
     swap, step = walk.swap, ctx.length / n
-    # The link's ends brought onto the smoothed loop, each end's shift fading along it.
-    s = cumulative(swap.xy)
-    f = (s / s[-1])[:, None]
+    # The link's ends brought onto the smoothed loop, each end's shift fading over SHIFT_M, so that two links along one
+    # mapped road stay together on it.
+    own = shapely.LineString(swap.xy)
+    pts = shapely.get_coordinates(shapely.segmentize(own, SHIFT_M / 8))
+    s = cumulative(pts)
+    fade = min(SHIFT_M, s[-1] / 2)
+    near = [(lambda x: x * x * (3 - 2 * x))(np.clip(1 - d / fade, 0.0, 1.0))[:, None] for d in (s, s[-1] - s)]
     ends = [np.array(ctx.beside(d, 0.0)) for d in (swap.leave_m, swap.join_m)]
-    link = swap.xy + (1 - f) * (ends[0] - swap.xy[0]) + f * (ends[1] - swap.xy[-1])
+    link = pts + near[0] * (ends[0] - pts[0]) + near[1] * (ends[1] - pts[-1])
     # The loop's stations from past where the link joins, round to before it leaves; then the link.
     first = int(np.ceil(swap.join_m / step - 1e-9))
     last = int(np.floor(swap.leave_m / step + 1e-9))
@@ -338,18 +364,40 @@ def _parted(xy: np.ndarray, half: np.ndarray, other: np.ndarray, other_half: np.
     return (int(clear[0]), int(clear[-1])) if len(clear) and clear[-1] - clear[0] >= MIN_PIECE else None
 
 
+def _link_of(at: Line) -> tuple[np.ndarray, np.ndarray]:
+    """A layout's link from the loop to the loop: its stations and their half widths."""
+    on = _stretch(at.link[:-1])
+    return at.xy[on], np.maximum(at.half_left, at.half_right)[on]
+
+
+def _closed_links(walk: Walk, found: list[Walk], ctx: Context) -> list[dict]:
+    """The stretches of the other links that are clear of the loop and of what `walk` drives: each to be closed off at
+    both ends. Links may share ground (one goes on from another), and a stretch two of them have is closed once."""
+    whole = np.maximum(ctx.half_left, ctx.half_right)[:-1]
+    xy, half = ctx.xy[:-1], whole
+    if walk.swap is not None:
+        own, own_half = _link_of(line(walk, ctx))
+        xy, half = np.vstack([xy, own]), np.concatenate([half, own_half])
+    out = []
+    for other in found:
+        if other.swap is None or other.key == walk.key:
+            continue
+        link, link_half = _link_of(line(other, ctx))
+        _, near = shapely.STRtree(shapely.points(xy)).query_nearest(shapely.points(link), all_matches=False)
+        clear = np.flatnonzero(np.hypot(*(link - xy[near]).T) > link_half + half[near])
+        for run in np.split(clear, np.flatnonzero(np.diff(clear) > 1) + 1):
+            if len(run) > MIN_PIECE:
+                out.append({"xy": link[run], "half": link_half[run]})
+        xy, half = np.vstack([xy, link]), np.concatenate([half, link_half])
+    return out
+
+
 def pieces(walk: Walk, ctx: Context) -> dict | None:
     """Where a link and the piece of loop it replaces are each their own tarmac, clear of the other: {"link", "loop"},
     each with `xy`, `half` and, for the loop, `route_m`. Between these and the link's ends the two share their tarmac,
     which every layout drives. None where they never part."""
     at = line(walk, ctx)
-    # The link's stations from the loop to the loop, in one piece even where the line starts beside it.
-    n = len(at.s) - 1
-    on = np.flatnonzero(at.link[:-1])
-    if on[-1] - on[0] >= len(on):
-        gap = int(np.flatnonzero(np.diff(on) > 1)[0])
-        on = np.concatenate([on[gap + 1:], on[:gap + 1]])
-    link, link_half = at.xy[on % n], np.maximum(at.half_left, at.half_right)[on % n]
+    link, link_half = _link_of(at)
     lap = len(ctx.s) - 1
     step = ctx.length / lap
     a = int(np.ceil(walk.swap.leave_m / step))
@@ -364,21 +412,66 @@ def pieces(walk: Walk, ctx: Context) -> dict | None:
                      "route_m": ctx.s[out][q[0]:q[1] + 1]}}
 
 
+def edges(walk: Walk, others: list[Walk], ctx: Context) -> list[np.ndarray]:
+    """Where a link's own painted edge lines run, `EDGE_INSET_M` in from its edges: clear of the loop's tarmac and of
+    the links before it (`others`), whose lines they meet. One that runs along just outside another link's stops: they'd
+    look like one line drawn twice."""
+    xy, left, half_left, half_right = _band(walk, ctx)
+    road = ctx.road if ctx.road is not None else ctx.tarmac
+    links = [_outline(o, ctx) for o in others]
+    # A line's middle runs to the middle of the line it meets, which stops where the link's edge is MOUTH_IN_M past it.
+    taken = shapely.union_all([shapely.buffer(g, MOUTH_IN_M - EDGE_INSET_M) for g in (road, *links)])
+    beside = shapely.union_all([shapely.buffer(g, ALONG_M) for g in links]) if links else shapely.Polygon()
+    out = []
+    for sign, half in ((1.0, half_left), (-1.0, half_right)):
+        side = shapely.difference(shapely.LineString(xy + left * (sign * (half - EDGE_INSET_M))[:, None]), taken)
+        along = [g for g in shapely.get_parts(shapely.intersection(side, beside))
+                 if g.geom_type == "LineString" and g.length > ALONG_MIN_M]
+        if along:
+            side = shapely.difference(side, shapely.buffer(shapely.union_all(along), 0.01, cap_style="flat"))
+        out += [shapely.get_coordinates(g) for g in shapely.get_parts(shapely.line_merge(side)
+                                                                      if side.geom_type == "MultiLineString" else side)
+                if g.geom_type == "LineString" and g.length > EDGE_MIN_M]
+    return out
+
+
+def _lapped(at: Line) -> np.ndarray:
+    """The stations of a layout's link, and of LAP_OVER_M of the loop at each end."""
+    on = _stretch(at.link[:-1])
+    over = int(np.ceil(LAP_OVER_M / at.s[1]))
+    return np.arange(on[0] - over, on[0] + len(on) + over) % (len(at.s) - 1)
+
+
+def _band(walk: Walk, ctx: Context) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """A link's stations, LAP_OVER_M of the loop's at each end among them, as its tarmac is cut (`patches`): where they
+    are, the way to their left, and the half widths."""
+    own = line(walk, ctx)
+    on = _lapped(own)
+    way = np.gradient(own.xy[on], axis=0)
+    left = np.column_stack([-way[:, 1], way[:, 0]]) / np.maximum(np.hypot(*way.T), 1e-9)[:, None]
+    return own.xy[on], left, own.half_left[on], own.half_right[on]
+
+
+def _outline(walk: Walk, ctx: Context) -> shapely.Geometry:
+    """A link's tarmac."""
+    xy, left, half_left, half_right = _band(walk, ctx)
+    a, b = xy + left * half_left[:, None], xy - left * half_right[:, None]
+    quads = shapely.polygons(np.stack([a[:-1], a[1:], b[1:], b[:-1], a[:-1]], axis=1))
+    return shapely.union_all(shapely.make_valid(quads))
+
+
 def mouths(walk: Walk, ctx: Context) -> list[tuple[str, float, float]]:
     """Where a link opens off the loop's edge: (side, from, to), "L" or "R" of the route and metres along it, `to` past
     the lap's length for a mouth over the route's own join. The loop's painted edge line stops there."""
-    at = line(walk, ctx)
-    on = np.flatnonzero(at.link[:-1])
-    tree = shapely.STRtree(shapely.points(at.xy[on]))
+    tarmac = shapely.buffer(_outline(walk, ctx), -MOUTH_IN_M)
+    shapely.prepare(tarmac)
     left = np.column_stack([-np.sin(ctx.heading), np.cos(ctx.heading)])
     n, step = len(ctx.s) - 1, ctx.length / (len(ctx.s) - 1)
     first = int(walk.swap.leave_m / step) - n // 4  # count from well before the link, so no mouth is cut in two
     out = []
     for side, sign, half in (("L", 1.0, ctx.half_left), ("R", -1.0, ctx.half_right)):
         edge = (ctx.xy + left * (sign * half)[:, None])[:-1]
-        _, near = tree.query_nearest(shapely.points(edge), all_matches=False)
-        own = (at.half_left if sign > 0 else at.half_right)[on][near]
-        inside = np.hypot(*(edge - at.xy[on][near]).T) < own - MOUTH_IN_M
+        inside = shapely.contains(tarmac, shapely.points(edge))
         k = np.flatnonzero(np.roll(inside, -first))
         for run in np.split(k, np.flatnonzero(np.diff(k) > 1) + 1):
             if len(run):
@@ -406,35 +499,59 @@ def _cones(piece: dict) -> list[list[float]]:
 def patches(venue: Venue, ctx: Context) -> list[Patch]:
     """Each link's road, for the ground to be cut to: its width as `line` has it, on the ground's own heights smoothed
     along it, and level across. Where it meets the loop it carries on at the loop's own slopes, along and across, so a
-    wheel feels no change of grade at the edge."""
+    wheel feels no change of grade at the edge. Where two links share ground it's the first one's in `_by_ground`,
+    and the other leaves or joins it in the same way."""
     out = []
+    before: list[tuple[shapely.Geometry, Callable]] = []  # each earlier link's outline and heights
     road = ctx.road if ctx.road is not None else ctx.tarmac
     shapely.prepare(road)
-    for walk in walks(venue, ctx):
-        if walk.swap is None:
-            continue
+    for walk in _by_ground(venue, walks(venue, ctx)):
         at = line(walk, ctx)
-        on = _stretch(at.link[:-1])
-        n = len(at.s) - 1
-        on = (np.arange(on[0] - LAP_OVER, on[0] + len(on) + LAP_OVER)) % n  # over the loop's own tarmac at each end
+        on = _lapped(at)
         xy, left, right = at.xy[on], at.half_left[on], at.half_right[on]
         d = cumulative(xy)
-        z = _level(d, np.asarray(ctx.ground(xy[:, 0], xy[:, 1]), dtype=float), shapely.distance(road, shapely.points(xy)))
+        at = shapely.points(xy)
+        ground, off = np.asarray(ctx.ground(xy[:, 0], xy[:, 1]), dtype=float), shapely.distance(road, at)
+        for area, own in before[::-1]:
+            on = shapely.covers(area, at) & (off > 0)
+            ground[on] = own(*xy[on].T)
+            off = np.minimum(off, shapely.distance(area, at))
+        z = _level(d, ground, off)
         way = np.gradient(xy, axis=0)
         side = np.column_stack([-way[:, 1], way[:, 0]]) / np.maximum(np.hypot(*way.T), 1e-9)[:, None]
         outline = shapely.make_valid(shapely.Polygon(np.vstack([xy + side * left[:, None],
                                                                 (xy - side * right[:, None])[::-1]])))
 
-        def height(e, n, along=shapely.LineString(xy), d=d, z=z):
+        def height(e, n, along=shapely.LineString(xy), d=d, z=z, before=tuple(before)):
             at = shapely.points(np.ravel(e), np.ravel(n))
             # Read between the stations: the nearest one's height would make steps of the grade.
             level = np.interp(shapely.line_locate_point(along, at), d, z)
-            x = np.clip(shapely.distance(road, at) / LOOP_EASE_M, 0.0, 1.0)
-            return (level + (1 - x * x * (3 - 2 * x)) * (_carried_on(ctx, at) - level)).reshape(np.shape(e))
+            level += _near(road, at) * (_carried_on(ctx, at) - level)
+            for area, own in before[::-1]:
+                level += _near(area, at) * (own(*shapely.get_coordinates(at).T) - level)
+            return level.reshape(np.shape(e))
 
-        for k, part in enumerate(p for p in shapely.get_parts(outline) if p.geom_type == "Polygon" and p.area > 1.0):
+        shapely.prepare(outline)
+        new = shapely.difference(outline, shapely.union_all([a for a, _ in before])) if before else outline
+        before.append((outline, height))
+        for k, part in enumerate(p for p in shapely.get_parts(new) if p.geom_type == "Polygon" and p.area > 1.0):
             out.append(Patch(f"link_{walk.key}" + (f"_{k}" if k else ""), part, height, LINK_KEY, SEAL))
     return out
+
+
+def _by_ground(venue: Venue, found: list[Walk]) -> list[Walk]:
+    """The layouts with a link, in the order their links take the ground they share: those that are one way in
+    OpenStreetMap before those made of several, and the longest first. So a road is graded from end to end as one, and
+    what turns off it follows it, instead of the bits left between other links each being graded alone."""
+    joined = {w["id"] for w in venue.role("link") if "pieces" in w}
+    return sorted((w for w in found if w.swap is not None),
+                  key=lambda w: (w.swap.way in joined, -_length(w.swap.xy), w.swap.way))
+
+
+def _near(area: shapely.Geometry, at: np.ndarray) -> np.ndarray:
+    """1 on an area, easing to 0 over LOOP_EASE_M out from it."""
+    x = np.clip(shapely.distance(area, at) / LOOP_EASE_M, 0.0, 1.0)
+    return 1 - x * x * (3 - 2 * x)
 
 
 def _level(d: np.ndarray, ground: np.ndarray, off: np.ndarray) -> np.ndarray:
@@ -486,9 +603,10 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
     records = []
     for w in found:
         cones = []
-        for key, p in parted.items():
-            if p is not None:  # its own link is driven and what that replaces isn't; every other link isn't
-                cones += _cones(p["loop" if key == w.key else "link"])
+        if parted.get(w.key) is not None:  # its own link is driven and what that replaces isn't; no other link is
+            cones += _cones(parted[w.key]["loop"])
+        for piece in _closed_links(w, found, ctx):
+            cones += _cones(piece)
         rec = {"layout": w.key, "name": w.name, "cones": cones, "estimated": bool(cones),
                "length_m": round(float(line(w, ctx).s[-1]), 1)}
         if w.swap is not None:
