@@ -123,6 +123,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if key in c:  # a profile stage from before these were saved: as it was built then
             off_ground |= c[key]
     e = e * wrap.back(sec.off_ground_factor(wrap.s, wrap.out(off_ground)))
+    if unread.any():
+        e = wrap.back(sec.no_outward_guess(wrap.s, wrap.out(e), wrap.out(unread), wrap.out(bend)))
     # Less camber on a narrow road, and always a little crown (core/section.py).
     limit = sec.camber_limit(width, most)
     e = np.clip(e, -limit, limit)

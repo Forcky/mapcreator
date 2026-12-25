@@ -72,6 +72,7 @@ BESIDE_EVERY_M = 5.0  # the strip is chosen this often along the road
 BESIDE_FAR = 0.0025
 BESIDE_JUMP = 0.02
 BESIDE_NONE_M = 0.12
+GUESS_EASE_M = 20.0  # a camber carried on from its neighbours is let go over this where it would lean out of a bend
 # A motorway is built to its design rules, and the DEM's camber isn't: noise at one edge tilted a nearly straight stretch
 # of the Bruce Highway 7%, and let it go within 12 m, which a car at 100 km/h felt as a bump. So its camber is held to
 # the rules (`motorway_camber`). From Queensland's Road Planning and Design Manual, chapter 11: at most 6% on a rural
@@ -421,6 +422,13 @@ def road_beside(s: np.ndarray, stations: np.ndarray, probe: np.ndarray, bend: np
         fall, rms = _fall_across(rows, at, probe, sample_across)
         out[a:b] = np.where((np.abs(fall) <= ROAD_STEEPEST) & (rms <= BESIDE_RMS_M), fall, np.nan)
     return np.where((out * bend < 0) & (np.abs(bend) > 1.0 / ROAD_BEND_RADIUS_M), out, np.nan)
+
+
+def no_outward_guess(s: np.ndarray, e: np.ndarray, unread: np.ndarray, bend: np.ndarray) -> np.ndarray:
+    """`e` with none of the camber that's only carried on from its neighbours (`unread`) leaning out of a bend: one
+    bend's banking would otherwise run on into the next one, which turns the other way. `bend`: as in `road_beside`."""
+    wrong = unread & (e * bend > 0) & (np.abs(bend) > 1.0 / ROAD_BEND_RADIUS_M)
+    return e * off_ground_factor(s, wrong, GUESS_EASE_M) if wrong.any() else e
 
 
 def _fall_across(rows, centre, probe, sample_across) -> tuple[np.ndarray, np.ndarray]:

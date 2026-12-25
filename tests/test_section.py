@@ -153,6 +153,17 @@ def test_no_camber_is_read_beside_a_line_with_only_bank_about_it():
     assert np.isnan(fall).all()
 
 
+def test_one_bend_s_banking_is_not_carried_on_into_the_next_which_turns_the_other_way():
+    s, e = np.arange(400.0), np.full(400, -0.06)  # leaning into a left bend all along
+    bend = np.where(s < 200, 1 / 200, -1 / 200)  # which turns right half way
+    unread = (s >= 180) & (s < 260)
+    out = sec.no_outward_guess(s, e, unread, bend)
+    assert np.allclose(out[:180], -0.06) and np.all(out[200:260] == 0.0)
+    assert np.allclose(out[285:], -0.06)  # read there: a road can lean the wrong way
+    assert np.abs(np.diff(out)).max() < 0.005
+    assert sec.no_outward_guess(s, e, unread, np.full(400, 1 / 200)) is e
+
+
 def test_only_the_stretches_longer_than_the_length_are_kept():
     s, mask = np.arange(0.0, 400.0, 2.0), np.zeros(200, bool)
     mask[:20] = mask[50:81] = mask[100:140] = mask[199] = True  # 38, 60, 78 and 0 m
