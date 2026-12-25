@@ -434,7 +434,7 @@ def bend_hint_checks(rep: Report, label: str, line: ai_line.AiLine, road: RoadSu
 
 
 def exit_clearance_checks(rep: Report, label: str, line: ai_line.AiLine, hints_ini: Path) -> None:
-    """A warning, never a failure, wherever the line apexes early on a descent (`ai_line.exit_stretches`) and leaves
+    """A warning, never a failure, wherever the line apexes early (`ai_line.exit_stretches`) and leaves
     less than ai_line.EXIT_CLEARANCE_M from the outside edge for the AI's slide out of the bend: the track stage
     keeps that room, so a line written by it shows none unless the road was too narrow, and then it says what hint
     `data/ai_hints.ini` holds there. Found from the AI file every metre: its radius, turn, grade and side distances."""
@@ -457,8 +457,8 @@ def exit_clearance_checks(rep: Report, label: str, line: ai_line.AiLine, hints_i
         over = [v for a, b, v in written if a * total < x.end and b * total > x.start]
         hint = f"a hint of {min(over):g} is written there" if over else "no hint is written there"
         rep.warnings.append(
-            f"{label}: the line apexes early in the {x.radius_m:.0f} m bend at {x.start:.0f}-{x.end:.0f} m along it, "
-            f"on a descent, and leaves {x.room:.1f} m from the outside edge, where the AI's slide out of it needs "
+            f"{label}: the line apexes early in the {x.radius_m:.0f} m bend at {x.start:.0f}-{x.end:.0f} m along it "
+            f"and leaves {x.room:.1f} m from the outside edge, where the AI's slide out of it needs "
             f"{ai_line.EXIT_CLEARANCE_M:g} m; {hint}")
 
 
