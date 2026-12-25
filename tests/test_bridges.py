@@ -3,6 +3,7 @@ the ribbon, the open deck with the terrain running on under it, the abutments' s
 parapets' colliders flush with their faces, 1:2 batters on fills, the meshes' names and budget, and the checks."""
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -437,6 +438,54 @@ def test_the_points_under_a_deck_still_keep_clear_of_other_pieces_of_ground():
     assert shapely.distance(shapely.Polygon(patch), shapely.points(kept)).min() >= bridges.UNDER_CLEAR_OF_M - 1e-6
     rows = decks._nearest_rows(sp, kept)
     assert rows.min() == sp.a + 1 and rows.max() == sp.b - 1
+
+
+def test_a_deck_tried_again_has_its_ground_held_closer_and_no_other_does():
+    # Bruce Highway over Bli Bli Road: with the points under the deck kept 1.5 m off the road below, the terrain ran
+    # straight from an abutment's top corner down to that road's skirt. Stanley Street East, Brisbane: a shoreline's
+    # points on fine ground stood just beside the deck, over its underside's limit (25 Dec 2026).
+    c, sec, plan, decks, rb, meshes, deck_meshes, stats = built()
+    (sp,) = decks.spans
+    k = sp.bridge["id"]
+    mid = c["xy"][(sp.a + sp.b) // 2]
+    half = 5.0  # a row of points under the deck is 1 m past each side of it
+    patch = np.array([mid + [-half, -20.0], mid + [half, -20.0], mid + [half, 20.0], mid + [-half, 20.0]])
+    none = {"L": np.zeros(N - 1, bool), "R": np.zeros(N - 1, bool)}
+    beside = np.vstack([mid + [0.0, 6.0], mid + [0.0, 40.0]])
+
+    def kept():
+        fp = decks.footprint(rb, mesh.Footprint(none, [], [patch], []))
+        return np.vstack([p for p, _ in decks.footprint_points(fp, decks.ground(gully())).edges[2:]])
+
+    first = kept()
+    assert len(decks.clear_of(beside, only_tight=True)) == 2 and len(decks.clear_of(beside)) == 1
+    assert not decks.tighten({k: ["collider_gap"]}) and not decks.tighten({k: ["collider_gap", "ground_above"]})
+    assert not decks.tight
+    assert decks.tighten({k: ["ground_above"]})
+    assert not decks.tighten({k: ["ground_above"]})  # once only
+    again = kept()
+    off = shapely.distance(shapely.Polygon(patch), shapely.points(again)).min()
+    assert bridges.UNDER_CLEAR_OF_TIGHT_M - 1e-6 <= off < bridges.UNDER_CLEAR_OF_M
+    assert len(again) > len(first)
+    assert len(decks.clear_of(beside, only_tight=True)) == 1
+
+
+def test_a_hole_beside_a_deck_tried_again_is_found():
+    c, sec, plan, decks, rb, meshes, deck_meshes, stats = built()
+    (sp,) = decks.spans
+    k = sp.bridge["id"]
+    terrain = [m for m in meshes if m.name.startswith("1GRASS_T")]
+    x, z = (float(v) for v in ac(c["xy"][[(sp.a + sp.b) // 2]] + [0.0, 12.0])[0, [0, 2]])
+    torn = []
+    for m in meshes + deck_meshes:
+        if any(m is t for t in terrain):
+            centre = m.positions[m.triangles][:, :, [0, 2]].mean(axis=1)
+            m = replace(m, triangles=m.triangles[np.hypot(centre[:, 0] - x, centre[:, 1] - z) > 6.0])
+        torn.append(m)
+    assert bridges.holes_beside(decks, torn, FRAME) == {}  # not tried again: the track's own check looks there
+    decks.tighten({k: ["ground_above"]})
+    assert bridges.holes_beside(decks, meshes + deck_meshes, FRAME) == {}
+    assert bridges.holes_beside(decks, torn, FRAME) == {k: ["hole"]}
 
 
 def test_a_road_under_an_open_deck_stands_its_skirt_on_the_ground_kept_clear_under_it():

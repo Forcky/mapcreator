@@ -124,6 +124,7 @@ GROUND_STEP_M = 2.0  # points under an open deck: every this many metres along i
 GROUND_ACROSS_M = 4.0  # and at most this far apart across it
 GROUND_END_M = 1.0  # starting this far from each abutment (the terrain's lattice keeps 2.5 m from the footprint)
 UNDER_CLEAR_OF_M = 1.5  # and this far from any other piece of ground under the deck (a road crossing under it)
+UNDER_CLEAR_OF_TIGHT_M = 0.5  # or this far, on a second try at a deck the ground stood too near (`Decks.tighten`)
 COLLIDER = (-0.3, 1.0)  # the parapet's collider, below and above the kerb (as `roadside.COLLIDER`)
 REFLECTOR_SPACING_M = 18.0  # a reflector on each parapet every this many metres (12-24 m, the research's 4a)
 REFLECTOR_POST = (0.08, 0.04, 0.22)  # its post on the parapet's top: across, along, high
@@ -148,6 +149,7 @@ COARSE_DEPTH_M = (2.5, 0.05, 8.0)
 COARSE_BANK = 1 / 1.5  # a spill-through abutment's 1:1.5 bank
 ABUT_GAP_M = DECK_DEPTH_M + CLEAR_M
 COARSE_SHARE = 0.5  # a bridge is on coarse ground where more than this share of its stations aren't fine
+HOLE_NEAR_M = 30.0  # a hole in the ground this near a deck tried again (`tighten`) is taken for its doing
 UNDER_MATCH_M = 20.0  # a crossing under the route is on the bridge whose station is within this of its point
 # A pier keeps this far off the edge of a road, railway or path crossing under the deck: stage 2b's PIER_CLEAR_M and the
 # widest column's radius (`_pier`), so a column never stands on what runs under the route, drawn or not.
@@ -611,10 +613,20 @@ class Decks:
         self._rb: mesh.Ribbon | None = None
         self._abutments: list[np.ndarray] = []  # the abutments' faces in plan, as `footprint` added them to `patches`
         self.stats: dict = {}
+        self.tight: set[int] = set()  # the bridges (by id) whose ground is held closer (`tighten`)
 
     def __bool__(self) -> bool:
         """Anything to build: a bridge, or a fill to batter."""
         return bool(self.bridges) or bool(self.batter.any())
+
+    def tighten(self, faults: dict[int, list[str]]) -> bool:
+        """Hold the ground more closely beside the open decks in `faults` (by id) that it stands too near, for a second
+        try before they're built on the ground (`close`): no shoreline point beside them (`clear_of`), on fine ground
+        too, and the points under them right up to a road crossing below (UNDER_CLEAR_OF_TIGHT_M). Returns whether
+        there's any to try again; a deck with any other fault isn't."""
+        again = {k for k, found in faults.items() if found == ["ground_above"]} - self.tight
+        self.tight |= again
+        return bool(again)
 
     def close(self, faults: dict[int, list[str]]) -> None:
         """Build the bridges in `faults` (by id) on the ground with their parapets, saying why (`on_ground`)."""
@@ -776,10 +788,12 @@ class Decks:
             lowered += int(over.sum())
         return lowered
 
-    def clear_of(self, pts: np.ndarray) -> np.ndarray:
+    def clear_of(self, pts: np.ndarray, only_tight: bool = False) -> np.ndarray:
         """The points (n, 2) that aren't under an open deck or within BANK_OFF_M of its zone: a shoreline's point just
-        beside a deck draws a triangle up into it."""
+        beside a deck draws a triangle up into it. `only_tight`: only the decks being tried again (`tighten`)."""
         for sp in self.spans if len(pts) else ():
+            if only_tight and sp.bridge["id"] not in self.tight:
+                continue
             pts = pts[~shapely.dwithin(sp.zone, shapely.points(pts), BANK_OFF_M)]
         return pts
 
@@ -799,7 +813,8 @@ class Decks:
         pieces = [shapely.Polygon(np.column_stack([r.e[i, k], r.n[i, k]])) for r in fp.ribbons
                   for i, k in [mesh._outline_index(r)]] + [shapely.Polygon(ring) for ring in fp.patches
                                                            if not any(ring is p for p in own)]
-        blocked = shapely.unary_union([g.buffer(0) for g in pieces]).buffer(UNDER_CLEAR_OF_M) if pieces else None
+        taken = shapely.unary_union([g.buffer(0) for g in pieces]) if pieces else None
+        blocked = taken.buffer(UNDER_CLEAR_OF_M) if pieces else None
         if blocked is not None:
             shapely.prepare(blocked)
         for sp in self.spans:
@@ -812,7 +827,8 @@ class Decks:
                 edges.append((foot, h))
             pts = self._under(rb, sp)
             if len(pts) and blocked is not None:
-                pts = pts[~shapely.contains_xy(blocked, pts[:, 0], pts[:, 1])]
+                off = taken.buffer(UNDER_CLEAR_OF_TIGHT_M) if sp.bridge["id"] in self.tight else blocked
+                pts = pts[~shapely.contains_xy(off, pts[:, 0], pts[:, 1])]
             if len(pts):
                 h = np.asarray(ground(pts[:, 0], pts[:, 1]), float)
                 cap = self.cap_at(sp, pts)
@@ -1211,3 +1227,19 @@ def faults(records: list[dict], ground: list[Mesh], frame: LocalFrame) -> dict[i
     chk = checks(records, frame)
     found = validate.bridge_failures(validate.mesh_nodes(ground), [(r["id"], c) for r, c in zip(records, chk)])
     return {k: v for k, v in found.items() if v}
+
+
+def holes_beside(decks: Decks, ground: list[Mesh], frame: LocalFrame) -> dict[int, list[str]]:
+    """The open decks tried again (`Decks.tighten`) that now have a hole in the ground within HOLE_NEAR_M of them, by
+    id: ground held another way must not leave one."""
+    from mapcreator.core import validate
+
+    spans = [sp for sp in decks.spans if sp.bridge["id"] in decks.tight]
+    if not spans:
+        return {}
+    holes, _ = validate.ground_holes(validate.mesh_nodes(ground))
+    if not len(holes):
+        return {}
+    e, n, _h = frame.from_ac(np.column_stack([holes[:, 0], np.zeros(len(holes)), holes[:, 1]]))
+    pts = shapely.points(e, n)
+    return {sp.bridge["id"]: ["hole"] for sp in spans if shapely.dwithin(sp.zone, pts, HOLE_NEAR_M).any()}
