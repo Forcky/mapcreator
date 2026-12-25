@@ -445,8 +445,8 @@ def lap_hints(line: AiLine, road: RoadModel, *, unsealed=(), bends=()) -> list[t
 # edge at early apexes on level or rising road and 3% left it, against 28% and 15% on descents and 1.4% and 0.2% in
 # bends with none: Mount Dandenong Tourist Road at 0.85 km (up 6.6%, 3 of 27) and Lyell Highway forward at 0.97 km.
 # There it only counts where the line leaves under EXIT_RISING_ROOM_M: those two left 1.6 and 2.4 m. Where the line
-# already left 3.3 m (Lyell forward at 4.95 km) few ran wide, and moving it in had 6 of 28 past the edge against 1 of
-# 24 without (in game, 26 Dec).
+# already left 3.3 m (Lyell forward at 4.95 km), moving it in showed no gain in game (26 Dec): 6 of 28 passes past the
+# edge, against 10 of 81 without.
 EXIT_TIGHT = 1.1  # a bend's tight part: its radius within this share of its least
 EXIT_OPEN = 1.5  # the bend has opened where its radius is past this share of its least
 EXIT_HOLD_M = 50.0  # an early apex: the line on the outside half for at least this much of the tight part
