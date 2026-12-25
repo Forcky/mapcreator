@@ -17,7 +17,8 @@ own. What a venue's facts give is painted as they say. The names read, all optio
 The speed limit's two lines across the pit lane are where `core.race.pit_lane` puts them, as the game's own pit surface
 starts and stops there. With no `pit_lines`, its line between the fast lane and the working lane is painted too.
 
-A link that only some layouts drive has a line down each edge, to where it meets the loop's own or another link's.
+A link that only some layouts drive has a line down each edge, to where it meets the loop's own or another link's. They're
+each layout's own, so that no other link's line crosses the road it drives.
 
 **Where a venue's facts don't say** (records marked `estimated`), a plain start line and the grid measured at Baskerville
 Raceway: 8 m of road a car, where the FIA asks for at least 6 (Appendix O 2025, 7.7). A venue with no `motorcycle_grid`
@@ -170,10 +171,18 @@ def _pit_lines(given: list[dict] | None, ctx: Context) -> list[dict]:
 
 
 def _link_edges(venue: Venue, ctx: Context) -> list[dict]:
-    """The edge lines of the roads only other layouts drive (`core.race.layouts`), whose own texture has none."""
-    links = [w for w in layouts.walks(venue, ctx) if w.swap is not None]
-    return [{"kind": "edge_line", "link": w.key, "xy": np.round(xy, 3).tolist(), "width_m": RACE_LINE_W_M,
-             "estimated": True} for k, w in enumerate(links) for xy in layouts.edges(w, links[:k], ctx)]
+    """The edge lines of the roads only some layouts drive (`core.race.layouts`), whose own texture has none: for each
+    layout its own link's whole, and the others' where they're clear of it."""
+    found = layouts.walks(venue, ctx)
+    links = [w for w in found if w.swap is not None]
+    out = []
+    for walk in found if links else []:
+        first = [walk] if walk.swap is not None else []
+        order = first + [w for w in links if w.key != walk.key]
+        out += [{"kind": "edge_line", "layout": walk.key, "link": w.key, "xy": np.round(xy, 3).tolist(),
+                 "width_m": RACE_LINE_W_M, "estimated": True}
+                for k, w in enumerate(order) for xy in layouts.edges(w, order[:k], ctx)]
+    return out
 
 
 def _boards_given(boards: list[dict], ctx: Context) -> list[dict]:
@@ -210,11 +219,11 @@ def _boards_by_rule(ctx: Context, raced: int) -> list[dict]:
 # -- building ----------------------------------------------------------------------------------------------------------
 
 def build(records: list[dict], ctx: Context) -> Built:
-    """The paint every layout shares: the broken lines, the pit lane's and the links' edges. The boards' ground is taken here
-    too, so what's built later keeps off it."""
+    """The paint every layout shares: the broken lines and the pit lane's. The boards' ground is taken here too, so
+    what's built later keeps off it."""
     paint = _Paint(ctx)
     for r in records:
-        if r["kind"] in ("pit_line", "edge_line"):
+        if r["kind"] == "pit_line":
             paint.line(r["xy"], r["width_m"])
         if r["kind"] != "dash":
             continue
@@ -227,7 +236,7 @@ def build(records: list[dict], ctx: Context) -> Built:
 
 
 def layout(ctx: Context, lay) -> Built:
-    """One layout's own: the start line at its timing gate and, driven the way the track is raced, the grid's boxes and
+    """One layout's own: the start line at its timing gate, the edge lines of its link and the others and, driven the way the track is raced, the grid's boxes and
     the brake boards."""
     records = ctx.records.get("markings", [])
     paint = _Paint(ctx)
@@ -239,9 +248,14 @@ def layout(ctx: Context, lay) -> Built:
     paint.strip([ctx.start_m - half, ctx.start_m + half],
                 [(p["half_left"] - CLEAR_M, 0.0, -p["half_right"] + CLEAR_M)] * 2)
     meshes = paint.mesh(f"{PAINT_MESH}_LINE")
+    edges = [r for r in records if r["kind"] == "edge_line" and r["layout"] == lay.key.removesuffix(layouts.REVERSE)]
+    paint = _Paint(ctx)
+    for r in edges:
+        paint.line(r["xy"], r["width_m"])
+    meshes += paint.mesh(f"{PAINT_MESH}_LINKS")
     raced = line["raced"]
     if raced != (-1 if lay.reverse else 1):
-        return Built(meshes, _paint_materials(), _paint_textures(), [line])
+        return Built(meshes, _paint_materials(), _paint_textures(), [line, *edges])
 
     boxes = [r for r in records if r["kind"] in ("car_box", "motorcycle_box")]
     paint, drawn = _Paint(ctx), []
@@ -263,7 +277,7 @@ def layout(ctx: Context, lay) -> Built:
         meshes.append(_board_mesh(boards, texts, ctx, raced))
         materials[BOARD] = Material(BOARD, BOARD, properties=dict(BOARD_PROPERTIES))
         textures[BOARD] = board_atlas(texts)
-    return Built(meshes, materials, textures, [line, *drawn, *boards])
+    return Built(meshes, materials, textures, [line, *edges, *drawn, *boards])
 
 
 def _height(ctx: Context, e: float, n: float) -> float:

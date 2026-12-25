@@ -90,9 +90,12 @@ def test_a_link_s_edge_lines_run_from_the_loop_s_to_the_loop_s():
         middle = shapely.distance(shapely.LineString(layouts.line(first, ctx).xy), shapely.points(xy[20:-20]))
         assert middle == pytest.approx(5.0 - 0.15, abs=0.1)
     drawn = [r for r in markings.plan(v, ctx) if r["kind"] == "edge_line"]
-    assert {r["link"] for r in drawn} == {first.key, second.key}
-    road = shapely.LineString(layouts.line(first, ctx).xy).buffer(4.5)
-    assert all(not shapely.LineString(r["xy"]).intersects(road) for r in drawn if r["link"] == second.key)
+    for walk in (first, second):  # no other link's line is on the road a layout drives
+        own = [r for r in drawn if r["layout"] == walk.key]
+        assert {r["link"] for r in own} == {first.key, second.key}
+        road = shapely.LineString(layouts.line(walk, ctx).xy).buffer(4.5)
+        assert not any(shapely.LineString(r["xy"]).intersects(road) for r in own)
+    assert {r["layout"] for r in drawn} == {"main", first.key, second.key}
 
 
 def test_links_that_share_ground_have_it_once_and_meet_with_no_step():
@@ -108,3 +111,11 @@ def test_links_that_share_ground_have_it_once_and_meet_with_no_step():
         if len(p):
             assert np.abs(first.height(*p.T) - other.height(*p.T)).max() < 0.01
     assert len(rest)
+
+
+def test_a_link_that_is_one_way_owns_its_ground_before_the_ones_that_turn_off_it():
+    whole = way(20, [1, 3, 4, 5], [[350, 0], [430, 100], [430, 230], [380, 300]], role="link")
+    links = [whole[0], *chained(whole, WEST)]
+    v = venue(*links)
+    found = layouts._by_ground(v, layouts.walks(v, context()))
+    assert [w.swap.way for w in found][0] == 20 and len(found) == 2
