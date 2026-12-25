@@ -158,10 +158,15 @@ def test_one_bend_s_banking_is_not_carried_on_into_the_next_which_turns_the_othe
     bend = np.where(s < 200, 1 / 200, -1 / 200)  # which turns right half way
     unread = (s >= 180) & (s < 260)
     out = sec.no_outward_guess(s, e, unread, bend)
-    assert np.allclose(out[:180], -0.06) and np.all(out[200:260] == 0.0)
-    assert np.allclose(out[285:], -0.06)  # read there: a road can lean the wrong way
+    assert np.allclose(out[:150], -0.06) and np.all(out[200:260] == 0.0)
+    assert np.allclose(out[320:], -0.06)  # read there: a road can lean the wrong way
     assert np.abs(np.diff(out)).max() < 0.005
     assert sec.no_outward_guess(s, e, unread, np.full(400, 1 / 200)) is e
+    unread[:] = False
+    unread[220:240] = unread[270:300] = True  # 30 m read between two banks goes with them, 100 m wouldn't
+    assert np.all(sec.no_outward_guess(s, e, unread, bend)[220:300] == 0.0)
+    unread[270:300], unread[340:360] = False, True
+    assert sec.no_outward_guess(s, e, unread, bend)[290] == pytest.approx(-0.06)
 
 
 def test_only_the_stretches_longer_than_the_length_are_kept():

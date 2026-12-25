@@ -61,7 +61,7 @@ ROAD_READ_GAP_M = 60.0  # a longer stretch without a reading gets a crown only; 
 ROAD_READ_ACROSS = 7  # heights read across the road
 # Where the line is on the bank in a bend, the road is looked for beside it, and its banking read there (`road_beside`):
 # the flattest strip as wide as the road within BESIDE_REACH_M, if it leans into the bend. Without it the rule above
-# takes over 2 points off 29 of 541 banked bends on those Tasmanian roads; with it, off 12. A strip leaning any other
+# takes over 2 points off 29 of 541 banked bends on those Tasmanian roads; with it, off 14. A strip leaning any other
 # way isn't used: on 5 m heights and minor roads it's too often a terrace or a flat piece of the bank.
 BESIDE_REACH_M = 4.0
 BESIDE_STEP_M = 0.5
@@ -72,7 +72,8 @@ BESIDE_EVERY_M = 5.0  # the strip is chosen this often along the road
 BESIDE_FAR = 0.0025
 BESIDE_JUMP = 0.02
 BESIDE_NONE_M = 0.12
-GUESS_EASE_M = 20.0  # a camber carried on from its neighbours is let go over this where it would lean out of a bend
+GUESS_EASE_M = 40.0  # a camber carried on from its neighbours is let go over this where it would lean out of a bend
+GUESS_ISLAND_M = 60.0  # and with it, one that is read over less than this between two that aren't
 # A motorway is built to its design rules, and the DEM's camber isn't: noise at one edge tilted a nearly straight stretch
 # of the Bruce Highway 7%, and let it go within 12 m, which a car at 100 km/h felt as a bump. So its camber is held to
 # the rules (`motorway_camber`). From Queensland's Road Planning and Design Manual, chapter 11: at most 6% on a rural
@@ -427,7 +428,11 @@ def road_beside(s: np.ndarray, stations: np.ndarray, probe: np.ndarray, bend: np
 def no_outward_guess(s: np.ndarray, e: np.ndarray, unread: np.ndarray, bend: np.ndarray) -> np.ndarray:
     """`e` with none of the camber that's only carried on from its neighbours (`unread`) leaning out of a bend: one
     bend's banking would otherwise run on into the next one, which turns the other way. `bend`: as in `road_beside`."""
-    wrong = unread & (e * bend > 0) & (np.abs(bend) > 1.0 / ROAD_BEND_RADIUS_M)
+    # A short reading between two banks is most likely bank as well; kept, it'd be a hump of tilt between two level bits.
+    island = ~unread & ~longer_than(s, ~unread, GUESS_ISLAND_M)
+    island[:np.argmax(unread)] = False  # what's before the first bank, or after the last, isn't between two
+    island[len(island) - np.argmax(unread[::-1]):] = False
+    wrong = (unread | island) & (e * bend > 0) & (np.abs(bend) > 1.0 / ROAD_BEND_RADIUS_M)
     return e * off_ground_factor(s, wrong, GUESS_EASE_M) if wrong.any() else e
 
 
