@@ -27,6 +27,7 @@ BEND_M = 250.0  # a bend: the line's radius up to this
 JOIN_M = 15.0  # bends of the same hand closer than this are one
 NEAR_M = 15.0  # another car this close counts as near
 CAR_HALF_M = 0.85
+RUNNING_S = 15.0  # a car that was still getting further this long before the log ended is running, not out
 
 
 def hint_at(ini: Path, n: np.ndarray) -> np.ndarray:
@@ -157,7 +158,7 @@ class Build:
             far = int(done[0]) if len(done) else int(np.argmax(along))
             finished = bool(len(done)) or self.s[at[far, c]] > self.s[-1] - 400
             stop = None
-            if not finished:
+            if not finished and t[-1] - t[far] > RUNNING_S:
                 on = np.flatnonzero((np.abs(lat[:far + 1, c]) < self.room[at[:far + 1, c]] + 0.5) & (kmh[:far + 1, c] > 20))
                 k = int(on[-1]) if len(on) else far
                 stop = self.s[at[k, c]]
