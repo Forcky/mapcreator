@@ -17,6 +17,8 @@ own. What a venue's facts give is painted as they say. The names read, all optio
 The speed limit's two lines across the pit lane are where `core.race.pit_lane` puts them, as the game's own pit surface
 starts and stops there. With no `pit_lines`, its line between the fast lane and the working lane is painted too.
 
+A link that only some layouts drive has a line down each edge, to where it meets the loop's own or another link's.
+
 **Where a venue's facts don't say** (records marked `estimated`), a plain start line and the grid measured at Baskerville
 Raceway: 8 m of road a car, where the FIA asks for at least 6 (Appendix O 2025, 7.7). A venue with no `motorcycle_grid`
 gets none. Its brake boards are 150, 100 and 50 m before each corner that comes after a long, fast piece of road
@@ -37,7 +39,7 @@ from PIL import Image, ImageDraw
 
 from mapcreator.core import lettering, start_line
 from mapcreator.core.layout import RaceGrid
-from mapcreator.core.race import Built, Context, Venue
+from mapcreator.core.race import Built, Context, Venue, layouts
 from mapcreator.core.scene import Material, Mesh
 from mapcreator.core.textures import EDGE_INSET_M, RACE_LINE_W_M
 
@@ -86,6 +88,7 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
     out += _bike_brackets(venue.facts.get("motorcycle_grid"))
     out += _dashes(venue.facts.get("edge_gaps") or [], ctx)
     out += _pit_lines(venue.facts.get("pit_lines"), ctx)
+    out += _link_edges(venue, ctx)
     boards = venue.facts.get("brake_boards")
     out += _boards_by_rule(ctx, raced) if boards is None else _boards_given(boards, ctx)
     return out
@@ -166,6 +169,13 @@ def _pit_lines(given: list[dict] | None, ctx: Context) -> list[dict]:
                   | _said(r) for r in given or []]
 
 
+def _link_edges(venue: Venue, ctx: Context) -> list[dict]:
+    """The edge lines of the roads only other layouts drive (`core.race.layouts`), whose own texture has none."""
+    links = [w for w in layouts.walks(venue, ctx) if w.swap is not None]
+    return [{"kind": "edge_line", "link": w.key, "xy": np.round(xy, 3).tolist(), "width_m": RACE_LINE_W_M,
+             "estimated": True} for k, w in enumerate(links) for xy in layouts.edges(w, links[:k], ctx)]
+
+
 def _boards_given(boards: list[dict], ctx: Context) -> list[dict]:
     out = []
     for board in boards:
@@ -200,11 +210,11 @@ def _boards_by_rule(ctx: Context, raced: int) -> list[dict]:
 # -- building ----------------------------------------------------------------------------------------------------------
 
 def build(records: list[dict], ctx: Context) -> Built:
-    """The paint both directions share: the broken lines and the pit lane's. The boards' ground is taken here too, so
-    what's built later keeps off it."""
+    """The paint every layout shares: the broken lines, the pit lane's and the links' edges. The boards' ground is taken here
+    too, so what's built later keeps off it."""
     paint = _Paint(ctx)
     for r in records:
-        if r["kind"] == "pit_line":
+        if r["kind"] in ("pit_line", "edge_line"):
             paint.line(r["xy"], r["width_m"])
         if r["kind"] != "dash":
             continue
