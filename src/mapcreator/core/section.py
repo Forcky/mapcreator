@@ -26,6 +26,8 @@ and they always keep a little crown (`crown_kept`), so a single-lane road never 
 
 **Where the mapped line is on the bank beside the road**, the bank's slope isn't taken for camber (`not_the_road`).
 
+**The camber changes slowly** along the road, by the speed it's driven at (`steady_camber`).
+
 **Race tracks** bank more than public roads: up to 18% (`RACE_SUPERELEVATION`).
 """
 
@@ -59,6 +61,21 @@ ROAD_FLAT_CAMBER = 0.04  # a lesser camber is taken as it's read: a crown, a rut
 ROAD_READ_PAD_M = 5.0  # the readings this near a bank are part bank
 ROAD_READ_GAP_M = 60.0  # a longer stretch without a reading gets a crown only; a shorter one, its ends' camber
 ROAD_READ_ACROSS = 7  # heights read across the road
+# Where the line is on the bank in a bend, the road is looked for beside it, and its banking read there (`road_beside`):
+# the flattest strip as wide as the road within BESIDE_REACH_M, if it leans into the bend. Without it the rule above
+# takes over 2 points off 29 of 541 banked bends on those Tasmanian roads; with it, off 14. A strip leaning any other
+# way isn't used: on 5 m heights and minor roads it's too often a terrace or a flat piece of the bank.
+BESIDE_REACH_M = 4.0
+BESIDE_STEP_M = 0.5
+BESIDE_RMS_M = 0.025  # flatter than ROAD_FLAT_RMS_M: a strip beside the line has more to prove
+BESIDE_EVERY_M = 5.0  # the strip is chosen this often along the road
+# What the choice weighs, in metres of RMS: a strip further from the line, one that jumps sideways from the last, and
+# having none at all.
+BESIDE_FAR = 0.0025
+BESIDE_JUMP = 0.02
+BESIDE_NONE_M = 0.12
+GUESS_EASE_M = 40.0  # a camber carried on from its neighbours is let go over this where it would lean out of a bend
+GUESS_ISLAND_M = 60.0  # and with it, one that is read over less than this between two that aren't
 # A motorway is built to its design rules, and the DEM's camber isn't: noise at one edge tilted a nearly straight stretch
 # of the Bruce Highway 7%, and let it go within 12 m, which a car at 100 km/h felt as a bump. So its camber is held to
 # the rules (`motorway_camber`). From Queensland's Road Planning and Design Manual, chapter 11: at most 6% on a rural
@@ -73,6 +90,14 @@ MOTORWAY_FULL_RADIUS_M = 1000.0
 MOTORWAY_TURN = 0.025 / (110.0 / 3.6)  # camber change per metre
 MOTORWAY_BEND_M = 100.0  # the bend's radius is read over this length
 MOTORWAY_ROUND_M = 20.0  # and where the camber starts or stops changing is rounded over this
+# Any other road's camber changes at most twice as fast as the same manual turns a pavement: 0.025 rad/s at 80 km/h or
+# more, 0.035 at 70 and 0.04 under 60 (11.4.6). Twice, because old hill roads weren't built to it: on the Tasmanian
+# roads above, once takes over 2 points off 30 more of the 541 banked bends, and twice off none. Without it a car
+# lurched in the game, at 10 degrees a second, where the camber turned over in the middle of a bend.
+TURN_KMH = (60.0, 70.0, 80.0)
+TURN_RAD_S = (0.04, 0.035, 0.025)
+TURN_TIMES = 2.0
+TURN_SLOWEST_MS = 8.0
 # The camber limit by carriageway width: NARROW_CAMBER at or under NARROW_CAMBER_WIDTH_M, MAX_SUPERELEVATION at or
 # over FULL_CAMBER_WIDTH_M, straight between (`camber_limit`). On a 4 m road the DEM's two camber samples are 3 m
 # apart and catch the hillside and the cut and fill beside the road: over a third of Lower Swamp Road read 7% or
@@ -367,16 +392,71 @@ def not_the_road(s: np.ndarray, across: np.ndarray, heights: np.ndarray, curvatu
     """The stations where the DEM's heights across the mapped line aren't a road's (ROAD_STEEPEST, ROAD_FLAT_RMS_M).
     `across`: each height's distance from the line, metres, + to the left, one row per station as `heights` has them;
     `curvature` is + to the left too."""
-    x = across - across.mean(axis=1, keepdims=True)
-    h = heights - heights.mean(axis=1, keepdims=True)
-    fall = (x * h).sum(axis=1) / (x ** 2).sum(axis=1)
-    rms = np.sqrt(((h - fall[:, None] * x) ** 2).mean(axis=1))
+    fall, rms = _plane(across, heights)
     bend = eased(s, curvature)
     banked = (fall * bend < 0) & (np.abs(bend) > 1.0 / ROAD_BEND_RADIUS_M) & (rms <= ROAD_FLAT_RMS_M)
     bank = np.abs(fall) > np.where(banked, ROAD_STEEPEST_IN_BEND, ROAD_STEEPEST)
     bank |= (np.abs(fall) > ROAD_FLAT_CAMBER) & (rms > ROAD_FLAT_RMS_M)
     pad = int(round(ROAD_READ_PAD_M / float(s[1] - s[0]))) if len(s) > 1 else 0
     return binary_dilation(bank, structure=np.ones(2 * pad + 1, dtype=bool)) if bank.any() else bank
+
+
+def road_beside(s: np.ndarray, stations: np.ndarray, probe: np.ndarray, bend: np.ndarray, sample_across) -> np.ndarray:
+    """The road's cross-fall (+ = left edge higher) at each station of the mask `stations`, read off the flattest strip
+    near the mapped line; NaN where none leans into a bend, and off the mask. `probe`: half the width read, metres;
+    `bend`: the curvature, eased, + to the left.
+    `sample_across(rows, offsets)` gives the DEM's heights at those rows' offsets from the line (+ = left)."""
+    out = np.full(len(s), np.nan)
+    centres = np.arange(-BESIDE_REACH_M, BESIDE_REACH_M + BESIDE_STEP_M / 2, BESIDE_STEP_M)
+    every = max(int(round(BESIDE_EVERY_M / float(s[1] - s[0]))), 1) if len(s) > 1 else 1
+    jump = BESIDE_JUMP * np.abs(centres[:, None] - centres[None])
+    edges = np.flatnonzero(np.diff(np.r_[False, np.asarray(stations, bool), False].astype(np.int8)))
+    for a, b in zip(edges[::2], edges[1::2]):
+        picks = np.unique(np.r_[np.arange(a, b, every), b - 1])
+        cost = np.full((len(centres), len(picks)), BESIDE_NONE_M)
+        for j, centre in enumerate(centres):
+            fall, rms = _fall_across(picks, np.full(len(picks), centre), probe, sample_across)
+            good = (np.abs(fall) <= ROAD_STEEPEST) & (rms <= BESIDE_RMS_M)
+            cost[j, good] = rms[good] + BESIDE_FAR * abs(centre)
+        # The cheapest way along the stretch, strip to strip.
+        total, came = cost[:, 0], []
+        for k in range(1, len(picks)):
+            ways = total[None] + jump
+            best = ways.argmin(axis=1)
+            came.append(best)
+            total = ways[np.arange(len(centres)), best] + cost[:, k]
+        way = [int(total.argmin())]
+        for best in reversed(came):
+            way.append(int(best[way[-1]]))
+        rows = np.arange(a, b)
+        at = np.interp(rows, picks, centres[way[::-1]])
+        fall, rms = _fall_across(rows, at, probe, sample_across)
+        out[a:b] = np.where((np.abs(fall) <= ROAD_STEEPEST) & (rms <= BESIDE_RMS_M), fall, np.nan)
+    return np.where((out * bend < 0) & (np.abs(bend) > 1.0 / ROAD_BEND_RADIUS_M), out, np.nan)
+
+
+def no_outward_guess(s: np.ndarray, e: np.ndarray, unread: np.ndarray, bend: np.ndarray) -> np.ndarray:
+    """`e` with none of the camber that's only carried on from its neighbours (`unread`) leaning out of a bend: one
+    bend's banking would otherwise run on into the next one, which turns the other way. `bend`: as in `road_beside`."""
+    # A short reading between two banks is most likely bank as well; kept, it'd be a hump of tilt between two level bits.
+    island = ~unread & ~longer_than(s, ~unread, GUESS_ISLAND_M)
+    island[:np.argmax(unread)] = False  # what's before the first bank, or after the last, isn't between two
+    island[len(island) - np.argmax(unread[::-1]):] = False
+    wrong = (unread | island) & (e * bend > 0) & (np.abs(bend) > 1.0 / ROAD_BEND_RADIUS_M)
+    return e * off_ground_factor(s, wrong, GUESS_EASE_M) if wrong.any() else e
+
+
+def _fall_across(rows, centre, probe, sample_across) -> tuple[np.ndarray, np.ndarray]:
+    across = probe[rows][:, None] * np.linspace(-1.0, 1.0, ROAD_READ_ACROSS)
+    return _plane(across, sample_across(rows, across + centre[:, None]))
+
+
+def _plane(across: np.ndarray, heights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Each row's cross-fall, and how far (RMS) its heights are from flat."""
+    x = across - across.mean(axis=1, keepdims=True)
+    h = heights - heights.mean(axis=1, keepdims=True)
+    fall = (x * h).sum(axis=1) / (x ** 2).sum(axis=1)
+    return fall, np.sqrt(((h - fall[:, None] * x) ** 2).mean(axis=1))
 
 
 def longer_than(s: np.ndarray, mask: np.ndarray, length_m: float) -> np.ndarray:
@@ -415,14 +495,27 @@ def motorway_camber(s: np.ndarray, e: np.ndarray, curvature: np.ndarray, motorwa
     # Into a left-hand bend the right edge is the higher one.
     held = np.clip(e, np.where(bend > 0, -inward, -outward),
                    np.where(bend < 0, inward, outward))
-    # Half way between the nearest camber above and below that changes slowly enough changes slowly enough too.
-    ramp = MOTORWAY_TURN * np.asarray(s, dtype=float)
-    up, down = held + ramp, held - ramp
-    under = np.minimum(np.minimum.accumulate(down) + ramp, np.minimum.accumulate(up[::-1])[::-1] - ramp)
-    over = np.maximum(np.maximum.accumulate(up) - ramp, np.maximum.accumulate(down[::-1])[::-1] + ramp)
-    held = eased(s, (under + over) / 2, MOTORWAY_ROUND_M)
+    held = eased(s, _changing_slowly(held, MOTORWAY_TURN * np.asarray(s, dtype=float)), MOTORWAY_ROUND_M)
     share = eased(s, motorway.astype(float))
     return e + share * (held - e)
+
+
+def _changing_slowly(e: np.ndarray, ramp: np.ndarray) -> np.ndarray:
+    """`e` changing no faster than `ramp`, a rising line, does. Half way between the nearest camber above and below that
+    changes slowly enough changes slowly enough too."""
+    up, down = e + ramp, e - ramp
+    under = np.minimum(np.minimum.accumulate(down) + ramp, np.minimum.accumulate(up[::-1])[::-1] - ramp)
+    over = np.maximum(np.maximum.accumulate(up) - ramp, np.maximum.accumulate(down[::-1])[::-1] + ramp)
+    return (under + over) / 2
+
+
+def steady_camber(s: np.ndarray, e: np.ndarray, speed: np.ndarray) -> np.ndarray:
+    """The camber `e` changing no faster than a car at `speed` (m/s, per station) can be turned about its length
+    (TURN_RAD_S, TURN_TIMES), and rounded where it starts and stops changing."""
+    speed = np.asarray(speed, dtype=float)
+    rate = TURN_TIMES * np.interp(speed * 3.6, TURN_KMH, TURN_RAD_S) / np.maximum(speed, TURN_SLOWEST_MS)
+    ramp = np.r_[0.0, np.cumsum((rate[1:] + rate[:-1]) / 2 * np.diff(s))]
+    return eased(s, _changing_slowly(e, ramp), MOTORWAY_ROUND_M)
 
 
 def crown_kept(width) -> np.ndarray:

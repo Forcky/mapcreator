@@ -12,6 +12,7 @@ from __future__ import annotations
 import numpy as np
 
 from mapcreator.config import Settings
+from mapcreator.core import ai_line
 from mapcreator.core import circuit as circuit_core
 from mapcreator.core import centreline as cl
 from mapcreator.core import crossing_roads as crossing_roads_core
@@ -97,12 +98,21 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     fine = c["fine"] if "fine" in c else np.full(len(c["s"]), getattr(dem, "resolution_m", 2.0) <= FINE_DEM_M)
     most, unread = sec.MAX_SUPERELEVATION, np.zeros(len(c["s"]), dtype=bool)
     if race_track.venue(work) is None:
-        # Where the mapped line is on the bank beside the road, there's no camber to read.
+        # Where the mapped line is on the bank beside a bend, the banking is the road's beside it, if that's found.
+        def sample_across(rows, offsets):
+            p = c["xy"][rows, None] + n[rows, None] * offsets[..., None]
+            return np.asarray(dem.sample(p[..., 0].ravel(), p[..., 1].ravel()), float).reshape(offsets.shape)
+
         across = probe[:, None] * np.linspace(-1.0, 1.0, sec.ROAD_READ_ACROSS)
-        heights = np.column_stack([dem.sample(*(c["xy"] + n * x[:, None]).T) for x in across.T])
-        unread = wrap.back(sec.not_the_road(wrap.s, wrap.out(across), wrap.out(heights),
-                                            wrap.out(c["curvature"]))) & fine
-        zl, zr = np.where(unread, np.nan, zl), np.where(unread, np.nan, zr)
+        heights = sample_across(np.arange(len(c["s"])), across)
+        bank = wrap.back(sec.not_the_road(wrap.s, wrap.out(across), wrap.out(heights),
+                                          wrap.out(c["curvature"]))) & fine
+        bend = wrap.back(sec.eased(wrap.s, wrap.out(c["curvature"])))
+        found_z = sec.road_beside(c["s"], bank, probe, bend, sample_across) * probe
+        unread = bank & np.isnan(found_z)
+        zl, zr = np.where(bank, found_z, zl), np.where(bank, -found_z, zr)
+        # Nor is a coarse stretch read: smoothing would carry its hillside back into the fine one beside it.
+        zl, zr = np.where(fine, zl, np.nan), np.where(fine, zr, np.nan)
     else:
         most = sec.RACE_SUPERELEVATION
     e = wrap.back(pf.cross_slope(wrap.s, wrap.out(zl), wrap.out(zr), wrap.out(probe), clamp=most))
@@ -116,9 +126,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if key in c:  # a profile stage from before these were saved: as it was built then
             off_ground |= c[key]
     e = e * wrap.back(sec.off_ground_factor(wrap.s, wrap.out(off_ground)))
+    if unread.any():
+        e = wrap.back(sec.no_outward_guess(wrap.s, wrap.out(e), wrap.out(unread), wrap.out(bend)))
     # Less camber on a narrow road, and always a little crown (core/section.py).
     limit = sec.camber_limit(width, most)
     e = np.clip(e, -limit, limit)
+    if race_track.venue(work) is None:
+        speed = ai_line.speed_profile(wrap.s, wrap.out(c["curvature"]), wrap.out(c["grade"]),
+                                      wrap.out(profile_stage._fit_speeds(c["run"], runs)))
+        e = np.clip(wrap.back(sec.steady_camber(wrap.s, wrap.out(e), speed)), -limit, limit)
     # A motorway's camber as it's built, not as the DEM's noise has it.
     motorway = np.array([r["tags"].get("highway") == "motorway" for r in runs], dtype=bool)[c["run"]]
     e = wrap.back(sec.motorway_camber(wrap.s, wrap.out(e), wrap.out(c["curvature"]), wrap.out(motorway)))

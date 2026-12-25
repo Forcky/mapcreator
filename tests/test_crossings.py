@@ -258,7 +258,8 @@ def test_the_section_stage_gives_the_route_s_bridge_and_the_bridged_hump_crown_o
     assert c["bridge"][200:220].all() and c["bridge"].sum() == 20
     section_stage.run(job, config.load(), work)
     e = np.load(work.root / section_stage.STAGE / "section.npz")["superelevation"]
-    assert np.all(e[200:220] == 0.0) and np.all(e[c["under"]] == 0.0)  # crown only on the deck and the hump
+    # Crown only on the deck and the hump, to 0.2% where the camber starts to change (`section.steady_camber`).
+    assert np.abs(e[200:220]).max() < 0.002 and np.abs(e[c["under"]]).max() < 0.002
     assert e[100] == pytest.approx(0.04, abs=0.005) and e[800] == pytest.approx(0.04, abs=0.005)  # the DEM's camber
 
 
@@ -281,7 +282,30 @@ def test_the_section_stage_takes_no_camber_from_a_bank_the_mapped_line_runs_alon
     e = np.load(work.root / section_stage.STAGE / "section.npz")["superelevation"]
     assert out["camber_not_read_m"] == pytest.approx(250, abs=4)
     assert np.allclose(e[100:500], 0.04, atol=0.005)  # a short bank: the road's own camber on either side of it
-    assert np.all(e[600:800] == 0.0) and e.min() > -0.001  # a long one: a crown only
+    assert np.abs(e[600:800]).max() < 0.002 and e.min() > -0.001  # a long one: a crown only
+
+
+def test_a_hillside_on_coarse_heights_is_not_smoothed_back_into_the_fine_stretch_before_it(tmp_path, monkeypatch):
+    class Hillside(_Dem):
+        def sample(self, x, y):  # 4% to the north, and from 500 m on, 30% to the south
+            x, y = np.asarray(x, float), np.asarray(y, float)
+            return 30.0 + np.where(x < 500, 0.04, -0.3) * y
+
+        def lidar_mask(self, xy):
+            return np.asarray(xy)[:, 0] < 500
+
+    monkeypatch.setattr(_Region, "elevation", lambda self, settings: Hillside())
+    monkeypatch.setattr(profile_stage, "job_region", lambda waypoints: _Region())
+    monkeypatch.setattr(section_stage, "job_region", lambda waypoints: _Region())
+    job = Job(track_id="t", waypoints=HOBART)
+    work = WorkDir(tmp_path / "work")
+    _route(work)
+    profile_stage.run(job, config.load(), work)
+    fine = np.load(work.root / profile_stage.STAGE / "centreline.npz")["fine"]
+    assert fine[:470].all() and not fine[510:].any()
+    section_stage.run(job, config.load(), work)
+    e = np.load(work.root / section_stage.STAGE / "section.npz")["superelevation"]
+    assert e.min() > -1e-9 and np.all(np.diff(e[100:]) < 1e-6)  # from the road's 4% to none, and never past it
 
 
 def test_the_off_ground_factor_is_nil_on_a_short_bridge_and_eases_back_over_the_ease():

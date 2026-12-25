@@ -126,6 +126,60 @@ def test_the_readings_next_to_a_bank_are_left_out_too():
     assert np.flatnonzero(sec.not_the_road(s, x, h, np.zeros(400))).tolist() == list(range(195, 215))
 
 
+def _beside(height, stations, n=400, curvature=-1 / 200):
+    """`road_beside` on ground whose height is height(row, metres left of the line)."""
+    s = np.arange(float(n))
+    mask = np.zeros(n, bool)
+    mask[stations] = True
+    return sec.road_beside(s, mask, np.full(n, 2.7), np.full(n, curvature),
+                           lambda rows, off: height(rows[:, None], off)), mask
+
+
+def test_the_camber_is_read_off_the_road_beside_a_line_that_is_on_the_bank():
+    # The road's edge is 0.5 m right of the line, and a 50% bank rises left of it: the road itself falls 6%.
+    def height(row, x):
+        return 0.06 * x + np.where(x > -0.5, 0.5 * (x + 0.5), 0.0)
+
+    fall, mask = _beside(height, slice(100, 200))
+    assert np.allclose(fall[mask], 0.06, atol=0.02) and np.isnan(fall[~mask]).all()
+    for curvature in (1 / 200, 0.0, -1 / 900):  # out of the bend, on a straight and in hardly a bend: not taken
+        assert np.isnan(_beside(height, slice(100, 200), curvature=curvature)[0]).all()
+
+
+def test_no_camber_is_read_beside_a_line_with_only_bank_about_it():
+    fall, _ = _beside(lambda row, x: 0.5 * x, slice(100, 200))
+    assert np.isnan(fall).all()
+    fall, _ = _beside(lambda row, x: 0.2 * np.sin(2.5 * x) + 0.0 * row, slice(0, 400))  # rough ground
+    assert np.isnan(fall).all()
+
+
+def test_one_bend_s_banking_is_not_carried_on_into_the_next_which_turns_the_other_way():
+    s, e = np.arange(400.0), np.full(400, -0.06)  # leaning into a left bend all along
+    bend = np.where(s < 200, 1 / 200, -1 / 200)  # which turns right half way
+    unread = (s >= 180) & (s < 260)
+    out = sec.no_outward_guess(s, e, unread, bend)
+    assert np.allclose(out[:150], -0.06) and np.all(out[200:260] == 0.0)
+    assert np.allclose(out[320:], -0.06)  # read there: a road can lean the wrong way
+    assert np.abs(np.diff(out)).max() < 0.005
+    assert sec.no_outward_guess(s, e, unread, np.full(400, 1 / 200)) is e
+    unread[:] = False
+    unread[220:240] = unread[270:300] = True  # 30 m read between two banks goes with them, 100 m wouldn't
+    assert np.all(sec.no_outward_guess(s, e, unread, bend)[220:300] == 0.0)
+    unread[270:300], unread[340:360] = False, True
+    assert sec.no_outward_guess(s, e, unread, bend)[290] == pytest.approx(-0.06)
+
+
+@pytest.mark.parametrize("kmh, rate", [(100.0, 0.0018), (80.0, 0.00225), (40.0, 0.0072)])
+def test_the_camber_changes_no_faster_than_the_road_s_speed_allows(kmh, rate):
+    s = np.arange(1000.0)
+    e = np.where((s > 480) & (s < 500), 0.07, np.where(s >= 500, -0.07, 0.0))  # a flip half way along
+    out = sec.steady_camber(s, e, np.full(1000, kmh / 3.6))
+    assert np.abs(np.diff(out)).max() <= rate * 1.001
+    assert np.allclose(out[:250], 0.0, atol=1e-9) and np.allclose(out[750:], -0.07)
+    bend = 0.06 * np.clip((s - 300) / 100, 0, 1)  # one that changes slowly is left as it is, but for the rounding
+    assert np.abs(sec.steady_camber(s, bend, np.full(1000, kmh / 3.6)) - bend).max() < 0.002
+
+
 def test_only_the_stretches_longer_than_the_length_are_kept():
     s, mask = np.arange(0.0, 400.0, 2.0), np.zeros(200, bool)
     mask[:20] = mask[50:81] = mask[100:140] = mask[199] = True  # 38, 60, 78 and 0 m
