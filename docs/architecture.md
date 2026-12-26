@@ -59,7 +59,7 @@ Production reads OpenStreetMap from a local index, not from Overpass (public Ove
 Geofabrik extract (.osm.pbf) ──build once (pyosmium)──▶ index (SQLite) ──query by box──▶ route stage, scenery stage, DevRouter
 ```
 
-- **`providers/osm/index.py`** makes one pass over the extract and keeps eight kinds of way, with node coordinates resolved: drivable roads (the classes in `overpass.DRIVABLE`, with their node ids, because routing needs shared nodes to connect ways), railways and paths (`overpass.RAILWAYS` and `overpass.PATHS`, with their node ids, because a level crossing or a path crossing at grade shares a node with the road and a bridge doesn't), service roads and tracks (`overpass.SERVICE`, with their node ids, because a driveway meets its road at a shared node), closed `building=*` ways, overhead power lines, raceways, and the barriers and sand beside raceways. Each kind has an R*Tree on its lon/lat boxes.
+- **`providers/osm/index.py`** makes one pass over the extract and keeps eight kinds of way, with node coordinates resolved: drivable roads (the classes in `overpass.DRIVABLE`, with their node ids, because routing needs shared nodes to connect ways), railways and paths (`overpass.RAILWAYS` and `overpass.PATHS`, with their node ids, because a level crossing or a path crossing at grade shares a node with the road and a bridge doesn't), service roads and tracks (`overpass.SERVICE`, with their node ids, because a driveway meets its road at a shared node), closed `building=*` ways, overhead power lines, raceways, and the barriers and sand beside raceways. It also keeps mapped features such as rivers, landmarks, vineyards and orchards, each kind an entry in `providers/osm/features.py` (`KINDS`). Each kind has an R*Tree on its lon/lat boxes.
 - **Roads:** `index.query(path, bbox)` returns the same JSON as Overpass (`{"elements": [nodes..., ways...]}`), so `graph.build` doesn't know which source it was given. `providers/osm/roads.py` picks the source: the index when `osm_index` is set, Overpass otherwise. Overpass answers are cached on disk; index answers aren't.
 - **Railways and paths:** `index.railways_and_paths(path, bbox)` returns them in the same JSON, apart from the roads, so the router never routes along a footpath. `roads.railways_and_paths_for_bbox` picks the source as for roads, and narrows an Overpass answer to what the index keeps (`index.as_indexed`), so both sources give the same ways and tags. They are what can cross a road on a bridge or under one (footbridges, rail bridges, and the paths and lines under the route's bridges).
 - **Service roads and tracks:** `index.service_ways(path, bbox)` returns them in the same JSON, apart from the roads (`roads.service_ways_for_bbox` picks the source and narrows an Overpass answer, as for railways and paths). Only the route stage reads them, to find the driveways, service roads and tracks leaving the route, whose mouths are kept clear (`core.junctions.find_driveways`). They're never a junction and never a crossing. The tracks and the public service roads among them (no `service=*` subtype) also come to the router, through `index.tracks` (`roads.tracks_for_bbox`), costed so a route takes one only where a point is on it; the route keeps only those it drives, and the rest stay mouths.
@@ -78,10 +78,15 @@ src/mapcreator/
                (data-agnostic: arrays and geometry in, meshes and files out)
   providers/   one package per source; each declares its licence and attribution
                base, raster (windowed reads and tile cache)
-               tas_list/: 2 m DEM, canopy height model, building footprints (Tasmania)
-               ga/: DEM-S (national elevation); esa/: WorldCover (national tree cover); meta/: canopy extent mask
-               osm/: graph (routing), index (local SQLite index), roads (index or Overpass), overpass (development)
+               tas_list/: 2 m DEM, canopy height model, TASVEG, land use, buildings, water, parcels, speed limits (Tasmania)
+               nsw/, vic/, qld/: each state's elevation, vegetation, parcels and speed zones, as far as it has them
+               dcceew/: NVIS vegetation; abares/: land use; silo/: climate (national)
+               councils/: kerbs, parking and street trees from five city councils
+               ga/: DEM-S and 5 m LiDAR elevation, rivers (national); esa/: WorldCover (national tree cover); meta/: canopy extent mask
+               osm/: graph (routing), index (local SQLite index), roads (index or Overpass), overpass (development),
+               features (rivers, landmarks, vineyards and the like)
                venues/: facts about particular race tracks, a module each
+               parcels, speed_zones: what the states' parcel and speed zone readers share
   regions/     bounding box → providers and CRS; Tasmania, then the national fallback by MGA zone
   pipeline/    one module per stage, wiring providers to core; STAGE_NAMES
   cli/         `mapcreator build job.json` and per-stage commands
@@ -90,7 +95,7 @@ src/mapcreator/
 harness/       Windows-only in-game test harness for development
 deploy/examples/  generic container definitions with placeholder settings
 deploy/graphhopper/  the car router image and its routing profile
-scripts/       mirror.py: resumable downloads of the large Tasmanian rasters
+scripts/       mirror.py: resumable downloads of the large Tasmanian rasters; mirror_*.py: the other local copies
 ```
 
 ## Hosted service
