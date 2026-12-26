@@ -51,6 +51,7 @@ class Example:
 
 
 RACE_TRACK = (("layouts", "forward"), ("spectators", True), ("circuit", True))
+ROAD = (("width", "as_mapped"), ("layouts", "both"))
 
 EXAMPLES: tuple[Example, ...] = (
     Example(
@@ -80,7 +81,30 @@ EXAMPLES: tuple[Example, ...] = (
         picture="Grasstree Hill Road curving through eucalypts, with a cutting on the left and a guard rail on the "
                 "right.",
         points=((147.335987, -42.810979), (147.393220, -42.764900), (147.420060, -42.742901)),
-        options=(("width", "as_mapped"), ("layouts", "both"))),
+        options=ROAD),
+    Example(
+        name="the_sideling", title="The Sideling", kind="Sealed road, Tasman Highway near Scottsdale, Tasmania",
+        text="A winding climb and descent through tall forest on the Tasman Highway, with tight bends and a hairpin in "
+             "open country near the end. It was a stage of the 2025 Targa Tasmania rally, and has a layout for each "
+             "direction.",
+        picture="The Sideling's hairpin in open country, with guard rails and yellow bend markers.",
+        points=((147.38195, -41.275283), (147.455233, -41.2333)), options=ROAD),
+    Example(
+        name="hellyer_gorge", title="Hellyer Gorge", kind="Sealed road, Murchison Highway, Tasmania",
+        text="The highway drops through tall wet forest to the Hellyer River and climbs out the other side. In the "
+             "shade the road is damp and a little slippery, and a dry version comes with it. It was a stage of the "
+             "2025 Targa Tasmania rally, and has layouts for each direction.",
+        picture="The Murchison Highway bending through tall wet forest, with tree ferns on the bank and a guard rail "
+                "on the outside.",
+        points=((145.64895, -41.193283), (145.591917, -41.299067)), options=ROAD),
+    Example(
+        name="cethana", title="Cethana", kind="Sealed road, Mersey valley to the Forth, Tasmania",
+        text="Mersey Forest, Olivers and Cethana Roads, joined into one long mountain drive. It drops steeply into the "
+             "gorge at Cethana and climbs out through hairpins. It was a stage of the 2025 Targa Tasmania rally, and "
+             "is the longest road here, with a layout for each direction.",
+        picture="A narrow bend through tall forest, with tree ferns on the bank and a guard rail above the drop.",
+        points=((146.256533, -41.559333), (146.224831, -41.584292), (146.182763, -41.540947),
+                (146.160102, -41.474836), (146.096267, -41.475083)), options=ROAD),
 )
 
 
