@@ -352,7 +352,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     building_summary: dict = {}
     meshes = scenery.building_meshes(records, dem.sample, frame, rng, keep=keep_buildings, summary=building_summary,
-                                     centre_xy=xy)
+                                     centre_xy=xy, drawn_ground=base_mesh.beside_road(
+                                         xy, c["z"], c["heading"], sec, kerbed.ribbon() if kerbed else None,
+                                         dem.sample))
 
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,
                                          blocked=_with(on_ways, island_edges))
