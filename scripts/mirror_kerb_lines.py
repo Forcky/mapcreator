@@ -1,7 +1,7 @@
-"""Mirror the councils' kerb lines, Hobart's, Melbourne's, Sydney's and the Gold Coast's street trees, the Gold Coast's
-retaining walls, Hobart's kerb use, Brisbane's parking lines, Melbourne's parking bays and Sydney's accessible bays into
-one local file for the build worker (`providers/councils/kerb_lines.py`, `street_trees.py`, `retaining_walls.py`,
-`kerb_use.py`, `parking_lines.py`, `melbourne_bays.py`, `sydney_bays.py`).
+"""Mirror the councils' kerb lines, street trees, retaining walls, street lights, parking bays and kerb restrictions
+into one local file for the build worker (`providers/councils/kerb_lines.py`, `street_trees.py`, `retaining_walls.py`,
+`street_lights.py`, `kerb_use.py`, `parking_lines.py`, `melbourne_bays.py`, `sydney_bays.py`, `launceston_bays.py`,
+`perth_bays.py`).
 
     python scripts/mirror_kerb_lines.py D:/mirror/kerb_lines.sqlite
 
@@ -47,6 +47,14 @@ It reads:
   and its retaining walls on land, layer 0 of
   https://services.arcgis.com/3vStCH7NDoBOZ5zn/arcgis/rest/services/Retaining_Wall/FeatureServer (about 3,200 lines),
   1,000 a page, in EPSG:28356 (CC BY 3.0). Another host (`services.arcgis.com`): the mirror job needs it allowed;
+- the City of Launceston's kerbs and light poles, layers 4 and 2 of
+  https://services.arcgis.com/yeXpdyjk3azbqItW/arcgis/rest/services/RoadAssets/FeatureServer (5,271 lines and 1,642
+  points), and its parking bays and yellow lines, layers 2 and 4 of its `Parking` service (4,721 outlines and 1,603 lines),
+  in EPSG:28355 (CC BY 4.0) (`providers/councils/launceston_bays.py`, `street_lights.py`): the Gold Coast's host;
+- the City of Perth's kerb lines, road seal, parking bays, trees and street lights, the services `INF_RD_KERBLINES_PV`,
+  `INF_RD_ROADSEAL_PV`, `PS_AST_PARKINGBAYSEXPLODED_PV`, `PKS_AST_TREESMASTER_PV` and `INF_PWR_LIGHTING_TVW_PV` of
+  https://services7.arcgis.com/v8XBa2naYNQGOjlG/arcgis/rest/services (about 33,000 features), in EPSG:28350 (CC BY 4.0)
+  (`providers/councils/perth_bays.py`). Another host (`services7.arcgis.com`): the mirror job needs it allowed;
 - Glenorchy City Council's kerbs, https://maps.gcc.tas.gov.au/OpenData/gpkg/kerbs.zip (about 2.7 MB; 3,456 lines,
   EPSG:28355, CC BY 3.0 AU).
 
@@ -63,9 +71,12 @@ from pathlib import Path
 
 from mapcreator.providers.councils import kerb_lines as kl
 from mapcreator.providers.councils import kerb_use as ku
+from mapcreator.providers.councils import launceston_bays as lb
 from mapcreator.providers.councils import melbourne_bays as mb
 from mapcreator.providers.councils import parking_lines as pl
+from mapcreator.providers.councils import perth_bays as pb
 from mapcreator.providers.councils import retaining_walls as rw
+from mapcreator.providers.councils import street_lights as sl
 from mapcreator.providers.councils import street_trees as st
 from mapcreator.providers.councils import sydney_bays as sb
 
@@ -98,12 +109,31 @@ def main(argv=None) -> int:
     melbourne, melbourne_modified = mb.melbourne()
     print(f"Melbourne: {sum(n for _, n, _, _ in melbourne[0])} parking bays in {len(melbourne[0])} runs, "
           f"{len(melbourne[1])} sign plates (last changed {melbourne_modified})", flush=True)
+    launceston = kl.launceston_lines()
+    launceston_bays = lb.launceston(kerbs=launceston)
+    launceston_lights = sl.launceston_lights()
+    print(f"Launceston: {len(launceston)} kerbs, {len(launceston_bays)} parking bays and yellow lines, "
+          f"{len(launceston_lights)} light poles", flush=True)
+    perth = kl.perth_lines()
+    perth_bays = pb.perth(kerbs=perth)
+    perth_trees, _ = st.perth_trees()
+    perth_lights = sl.perth_lights()
+    print(f"Perth: {len(perth)} kerb lines, {len(perth_bays)} parking bays, {len(perth_trees)} trees, "
+          f"{len(perth_lights)} street lights", flush=True)
     glenorchy = kl.glenorchy_lines()
     print(f"Glenorchy: {len(glenorchy)} lines", flush=True)
-    kl.write_mirror(args.out, {kl.HOBART: hobart, kl.GLENORCHY: glenorchy, kl.GOLD_COAST: gold_coast}, {
+    kl.write_mirror(args.out, {kl.HOBART: hobart, kl.GLENORCHY: glenorchy, kl.GOLD_COAST: gold_coast,
+                               kl.LAUNCESTON: launceston, kl.PERTH: perth}, {
         kl.HOBART: {"url": kl.HOBART_LAYER, "licence": "CC BY 4.0", "fetched": now},
         kl.GLENORCHY: {"url": kl.GLENORCHY_ZIP, "licence": "CC BY 3.0 AU", "fetched": now},
         kl.GOLD_COAST: {"url": kl.GOLD_COAST_LAYER, "licence": "CC BY 3.0", "fetched": now},
+        kl.LAUNCESTON: {"url": kl.LAUNCESTON_LAYER, "licence": "CC BY 4.0", "fetched": now},
+        kl.PERTH: {"url": kl.PERTH_LAYER, "licence": "CC BY 4.0", "fetched": now},
+        lb.LAUNCESTON_BAYS: {"url": lb.BAYS, "licence": "CC BY 4.0", "fetched": now},
+        pb.PERTH_BAYS: {"url": pb.BAYS, "licence": "CC BY 4.0", "fetched": now},
+        sl.LAUNCESTON_LIGHTS: {"url": sl.LAUNCESTON_LAYER, "licence": "CC BY 4.0", "fetched": now},
+        sl.PERTH_LIGHTS: {"url": sl.PERTH_LAYER, "licence": "CC BY 4.0", "fetched": now},
+        st.PERTH_TREES: {"url": st.PERTH_LAYER, "licence": "CC BY 4.0", "fetched": now},
         st.HOBART_TREES: {"url": st.HOBART_TREES_LAYER, "licence": "CC BY 4.0", "fetched": now,
                           "modified": trees_modified},
         st.MELBOURNE_TREES: {"url": st.MELBOURNE_EXPORT, "licence": "CC BY 4.0", "fetched": now,
@@ -120,10 +150,12 @@ def main(argv=None) -> int:
                                     "modified": brisbane_modified},
         mb.MELBOURNE_BAYS: {"url": mb.BAYS, "licence": "CC BY 4.0", "fetched": now, "modified": melbourne_modified},
     }, trees={st.HOBART_TREES: trees, st.MELBOURNE_TREES: melbourne_trees, st.SYDNEY_TREES: sydney_trees,
-              st.GOLD_COAST_TREES: gold_coast_trees},
+              st.GOLD_COAST_TREES: gold_coast_trees, st.PERTH_TREES: perth_trees},
         kerb_use={ku.HOBART_KERB_USE: kerb_use}, sydney_bays={sb.SYDNEY_BAYS: sydney},
         parking_lines={pl.BRISBANE_PARKING_LINES: brisbane}, melbourne_bays={mb.MELBOURNE_BAYS: melbourne},
-        walls={rw.GOLD_COAST_WALLS: gold_coast_walls})
+        walls={rw.GOLD_COAST_WALLS: gold_coast_walls},
+        kerb_bays={lb.LAUNCESTON_BAYS: launceston_bays, pb.PERTH_BAYS: perth_bays},
+        lights={sl.LAUNCESTON_LIGHTS: launceston_lights, sl.PERTH_LIGHTS: perth_lights})
     print(f"wrote {args.out} ({args.out.stat().st_size / 1e6:.1f} MB)")
     return 0
 

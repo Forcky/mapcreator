@@ -31,7 +31,7 @@
 # evc_source = "D:/mirror/evc/nv2005_evcbcs_10m_3111.tif"                 # MAPCREATOR_EVC
 # qld_re_source = "D:/mirror/qld_re/qld_re_v13_1_remnant_10m_3577.tif"    # MAPCREATOR_QLD_RE
 
-# The councils' kerb lines (City of Hobart, Glenorchy, City of Gold Coast), mirrored into one file by
+# The councils' kerb lines (Hobart, Glenorchy, Launceston, Gold Coast, Perth), mirrored into one file by
 # python scripts/mirror_kerb_lines.py <file>. Without it, town roads' kerbs come from the rules alone.
 # "live" reads the councils' servers directly: development only, never on a worker.
 # kerb_lines = "D:/mirror/kerb_lines.sqlite"                               # MAPCREATOR_KERB_LINES

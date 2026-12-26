@@ -215,8 +215,9 @@ def _tas_parcels_attribution() -> Attribution:
 
 def _council_kerb_lines(epsg: int) -> Callable[[list, Settings], object]:
     """The councils' kerb lines in the boxes (in `epsg`), from the mirror `kerb_lines` names (or, in development, `live`
-    from their servers): Hobart's and Glenorchy's in Tasmania, the Gold Coast's in MGA zone 56
-    (`providers.councils.kerb_lines.AREAS`). None where it's not set; boxes outside every council's area read nothing."""
+    from their servers): Hobart's, Glenorchy's and Launceston's in Tasmania, the Gold Coast's in MGA zone 56, the City of
+    Perth's in zone 50 (`providers.councils.kerb_lines.AREAS`). None where it's not set; boxes outside every
+    council's area read nothing."""
 
     def lines(boxes, settings: Settings):
         if not settings.kerb_lines:
@@ -337,13 +338,42 @@ def _act_street_lights(boxes, settings: Settings):
     return np.unique(np.concatenate(got), axis=0) if got else None
 
 
+def _council_street_lights(epsg: int) -> Callable[[list, Settings], object]:
+    """A council's street lights in the boxes (in `epsg`), each once, from the kerb lines' mirror (`kerb_lines`; or, in
+    development, `live` from its server): Launceston's in Tasmania, the City of Perth's in MGA zone 50
+    (`providers.councils.street_lights.AREAS`). None where it's not set, the mirror has none, or no box is in its area."""
+
+    def lights(boxes, settings: Settings):
+        import numpy as np
+
+        from mapcreator.providers.councils import street_lights as sl
+
+        boxes = [b for b in boxes if sl.source_for(b, epsg)]
+        if not settings.kerb_lines or not boxes:
+            return None
+        got = [sl.live(b, settings.cache_dir, settings.user_agent, epsg) if settings.kerb_lines == "live"
+               else sl.read(settings.kerb_lines, b, epsg) for b in boxes]
+        if any(g is None for g in got):
+            return None
+        every = np.concatenate(got)
+        return every[np.unique(every[:, :2], axis=0, return_index=True)[1]]
+
+    return lights
+
+
+def _council_lights_attribution(source: str) -> Attribution:
+    from mapcreator.providers.councils.street_lights import ATTRIBUTIONS
+
+    return ATTRIBUTIONS[source]
+
+
 def _act_lights_attribution() -> Attribution:
     from mapcreator.providers.act.assets import LIGHTS_ATTRIBUTION
 
     return LIGHTS_ATTRIBUTION
 
 
-def _tas_kerb_use(boxes, settings: Settings):
+def _hobart_kerb_use(boxes, settings: Settings):
     """The City of Hobart's Road Kerb Use in the boxes, from the kerb lines' mirror (`kerb_lines`; or, in development,
     `live` from ArcGIS Online); None where it's not set, or the mirror has none. A restriction in two boxes is one."""
     if not settings.kerb_lines:
@@ -395,6 +425,17 @@ def _council_kerb_use(*councils: str) -> Callable[[list, Settings], object]:
         return out
 
     return kerb_use
+
+
+def _tas_kerb_use(boxes, settings: Settings):
+    """Tasmania's councils' kerb restrictions in the boxes: Launceston's bays and yellow lines where one is in its area
+    (`providers.councils.launceston_bays`), else Hobart's (`_hobart_kerb_use`), 150 km away. None where there are none
+    to be had."""
+    from mapcreator.providers.councils import launceston_bays as lb
+
+    if any(lb.in_area(b) for b in boxes):
+        return _council_kerb_use("launceston_bays")(boxes, settings)
+    return _hobart_kerb_use(boxes, settings)
 
 
 def _tas_speed_limits(boxes, settings: Settings):
@@ -626,6 +667,8 @@ TASMANIA = Region(
     kerb_lines=_tas_kerb_lines,
     street_trees=_tas_street_trees,
     kerb_use=_tas_kerb_use,
+    street_lights=_council_street_lights(28355),
+    street_lights_attribution=_council_lights_attribution("launceston_lights"),
     speed_limits=_tas_speed_limits,
     speed_limits_attributions=_tas_speed_limits_attributions(),
     structures=_tas_structures,
@@ -1195,22 +1238,27 @@ def australia(zone: int) -> Region:
                   # Sydney's accessible parking (`providers.councils.sydney_bays`), in MGA zone 56, and the City of
                   # Melbourne's parking bays (`providers.councils.melbourne_bays`), in zone 55.
                   kerb_use={56: _council_kerb_use("parking_lines", "sydney_bays"),
-                            55: _council_kerb_use("melbourne_bays")}.get(zone),
+                            55: _council_kerb_use("melbourne_bays"),
+                            50: _council_kerb_use("perth_bays")}.get(zone),
                   # Victoria's and New South Wales' speed zones (`providers.vic.speed_zones`,
                   # `providers.nsw.speed_zones`); the two states lie in MGA zones 54 to 56.
                   speed_limits=_mainland_speed_limits(epsg) if zone in (54, 55, 56) else None,
                   speed_limits_attributions=_mainland_speed_limits_attributions() if zone in (54, 55, 56) else {},
                   # The City of Gold Coast's kerb lines (`providers.councils.kerb_lines`), in MGA zone 56, and the ACT's
-                  # (`providers.act.assets`), in zone 55.
-                  kerb_lines={55: _act_kerb_lines, 56: _council_kerb_lines(28356)}.get(zone),
+                  # (`providers.act.assets`), in zone 55; the City of Perth's, in zone 50.
+                  kerb_lines={50: _council_kerb_lines(28350), 55: _act_kerb_lines,
+                              56: _council_kerb_lines(28356)}.get(zone),
                   # The City of Gold Coast's retaining walls (`providers.councils.retaining_walls`).
                   retaining_walls=_council_retaining_walls(epsg) if zone == 56 else None,
                   # The Cities of Melbourne's, Sydney's and the Gold Coast's street trees
-                  # (`providers.councils.street_trees`), in MGA zones 55 and 56, and the ACT's, in zone 55.
-                  street_trees={55: _au55_street_trees, 56: _council_street_trees(28356)}.get(zone),
-                  # The ACT's street lights.
-                  street_lights=_act_street_lights if zone == 55 else None,
-                  street_lights_attribution=_act_lights_attribution() if zone == 55 else None)
+                  # (`providers.councils.street_trees`), in MGA zones 55 and 56, the ACT's, in zone 55, and the City
+                  # of Perth's, in zone 50.
+                  street_trees={50: _council_street_trees(28350), 55: _au55_street_trees,
+                                56: _council_street_trees(28356)}.get(zone),
+                  # The ACT's street lights, and the City of Perth's.
+                  street_lights={50: _council_street_lights(28350), 55: _act_street_lights}.get(zone),
+                  street_lights_attribution=_act_lights_attribution() if zone == 55 else
+                  _council_lights_attribution("perth_lights") if zone == 50 else None)
 
 
 # What users are told is supported (names and extents for the map page): Tasmania with

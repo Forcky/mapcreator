@@ -1,8 +1,9 @@
 """Street lights on town roads: a column, an outreach arm and an LED lantern every so often along the kerb, lit at night.
 
-**Where a government maps its columns** (the ACT's, `region.street_lights`), those beside the road stand at their own
-places, at their own heights and with their own arms (`with_columns`, `_real`), whether or not the rule would light the road. The
-rule below lights only what's further than COVER_M along the road from any of them.
+**Where a government or council maps its columns** (`region.street_lights`: the ACT's, Launceston's, Perth's),
+those beside the road stand at their own places, at their own heights and with their own arms (`with_columns`), whether or
+not the rule would light the road; one whose height or arm isn't known gets its road's class's. The rule below lights
+only what's further than COVER_M along the road from any of them.
 
 **Elsewhere, where they stand is an estimate.** They are put up by a spacing rule, not where the real ones are. What
 OpenStreetMap does say is followed (`lit_sides`):
@@ -223,13 +224,17 @@ def plan(s, run, run_tags: Sequence[dict], half_l, half_r, kerb: dict | None, *,
 
 def with_columns(p: Plan | None, s, xy, heading, half_l, half_r, columns) -> Plan | None:
     """The plan with the mapped `columns` beside the road ((e, n, height, arm) each), and the rule's lights left only
-    where none is within COVER_M along it; `p` as it is where none stands beside the road."""
-    columns = np.asarray(columns, float).reshape(-1, 4)
+    where none is within COVER_M along it; `p` as it is where none stands beside the road. A height or arm that's NaN
+    isn't known: it's MAIN's or LOCAL's, by the road there."""
+    columns = np.array(columns, float).reshape(-1, 4)
     s, xy, heading = np.asarray(s, float), np.asarray(xy, float), np.asarray(heading, float)
-    columns = columns[(columns[:, 2] >= HEIGHTS_M[0]) & (columns[:, 2] <= HEIGHTS_M[1])]
+    columns = columns[~((columns[:, 2] < HEIGHTS_M[0]) | (columns[:, 2] > HEIGHTS_M[1]))]
     if not len(columns):
         return p
     i = cKDTree(xy).query(columns[:, :2])[1]
+    main = p.main if p is not None else np.asarray(half_l, float) + np.asarray(half_r, float) >= MAIN_WIDTH_M
+    for col, own in ((2, (MAIN.height_m, LOCAL.height_m)), (3, (MAIN.arm_m, LOCAL.arm_m))):
+        columns[:, col] = np.where(np.isnan(columns[:, col]), np.where(main[i], *own), columns[:, col])
     d = columns[:, :2] - xy[i]
     along = d[:, 0] * np.cos(heading[i]) + d[:, 1] * np.sin(heading[i])
     out = d[:, 1] * np.cos(heading[i]) - d[:, 0] * np.sin(heading[i])

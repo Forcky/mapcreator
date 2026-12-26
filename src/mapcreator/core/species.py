@@ -821,6 +821,7 @@ STREET_GENERA = {
                 "waterhousia syzigium peltophorum delonix melicope alectryon tabebuia caesalpininia plumeria "
                 "rhodosphaera grevillea tipuana metrosideros diploglottis cassia "
                 "alphitonia spathodea acronychia lepiderema synoum nerium "
+                "erythrina citharexylum ceratonia calodendrum macadamia notelaea laurus hakea "
                 "schefflera bauhinia tibouchina mangifera macaranga guioa terminalia"),
 }
 STREET_COMMON = {

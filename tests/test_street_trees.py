@@ -430,7 +430,7 @@ def test_the_regions_read_their_own_council_s_trees():
     from mapcreator import regions
 
     assert regions.australia(55).street_trees is not None and regions.australia(56).street_trees is not None
-    assert regions.australia(50).street_trees is None
+    assert regions.australia(50).street_trees is not None and regions.australia(51).street_trees is None
     assert regions.TASMANIA.street_trees is not None
 
 
@@ -518,6 +518,19 @@ def test_the_gold_coast_s_layer_is_read_by_its_object_id(monkeypatch):
     monkeypatch.setattr(kl, "_get", get)
     rows, modified = stp.gold_coast_trees()
     assert asked == ["0", "10", "20"] and [r[0] for r in rows] == ["10", "20", "30"] and modified == "2021-08-18"
+
+
+def test_perth_s_trees_are_taken_without_planting_heights_or_what_isn_t_a_tree():
+    def f(name, height, x=391000.0):
+        return {"TREE_ID": 5, "BOTANICAL_NAME": name, "COMMON_NAME": "Sea box", "TREE_HEIGHT": height}, {"x": x, "y": 1.0}
+
+    rows = stp.perth_rows([f("Platanus x acerifolia", 2), f("Erythrina x sykesii", "12"), f(None, None),
+                           f("Xanthorrhoea preissii", 6), f("Olea europaea", 6, x="NaN")])
+    assert [(r[0], *r[3:]) for r in rows] == [("5", "Platanus x acerifolia", None, None),
+                                              ("5", "Erythrina x sykesii", 12.0, None), ("5", "Sea box", None, None)]
+    assert species.street_family("Erythrina x sykesii") == species.BROADLEAF
+    source = stp.OWN_KERBS[stp.PERTH_TREES]
+    assert stp.AREAS[stp.PERTH_TREES] == (kl.SOURCE_EPSG[source], kl.AREAS[source])
 
 
 # -- clear of signs -----------------------------------------------------------------------------------------------------
