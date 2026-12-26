@@ -87,7 +87,7 @@ Add `providers/venues/w<id>.py`, named for the circuit's OpenStreetMap way, with
   - At Baskerville no AI car left its box in 3 minutes of practice. Nor did any at one of the game's own tracks in the same test, so it isn't this track.
   - Baskerville, a race with 26 cars low on fuel, its boxes in two rows: all came in, stopped within 0.18 m of their box's middle, stood 11 to 30 s and left, the outer row as well as the inner. Outer cars leave through the parked car beside them. On the way in, 20 cars had two wheels on the grass for a moment at the entry.
   - In longer races an AI car can stay in its box for good (26 Dec 2026). At Symmons Plains it happened to cars the game refilled by exactly what they had started with, 10.66 L, in boxes before the start line, with the game's own fuel use too. Those past the line drove off and stopped again every lap. Cars given any other amount left after 12 to 20 s. Imola, one of the game's own tracks, does the same, so it's most likely the game's AI, and moving our boxes to one side of the line didn't cure it.
-  - With five cars in that state at once, set up on purpose by a test script, the game's physics froze in 4 of 6 races at Symmons Plains, inside CSP's own code. With the game's own fuel use it didn't, in two races. The cause isn't known.
+  - With five cars in that state at once, set up on purpose by a test script, the game's physics froze in 5 of 10 races at Symmons Plains, inside CSP's own code: with the start line, timing gate and pit boxes as they are now, and as they were before. With the game's own fuel use it didn't, in two races. The cause isn't known.
   - Out of the first box at both tracks no wheel leaves the lane.
 
 ## Pit buildings
