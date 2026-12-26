@@ -8,6 +8,14 @@ node of the way (`barrier=gate`, `barrier=cattle_grid`, `ford=yes`); the OSM ind
 runs through its ways' nodes). Each is recorded once, at its first pass, with its distance along the routed line.
 A ford mapped as a way is its stretch of the route.
 
+**A state's own records** (`find`'s `records`, from `Region.road_points`) can hold more than OpenStreetMap. They're points
+near a road rather than on OSM's line of it, and many a gate beside a public road stands in a side road's mouth, so one is
+on the route only when it's within RECORD_NEAR_M of it and the state's own road lines through the point run along the
+route both ways (`on_route`). A state's gate is taken only on a minor road built unsealed: across a sealed or a main road
+it's more likely beside the road, or gone. For each of gates, cattle grids, and fords with floodways, a route takes one
+source, whichever has more on it (OSM where they're equal), never both: the two seldom agree to better than several
+metres, and the same gate would stand twice.
+
 **A gate** is drawn open, so the stage stays drivable and nothing crosses the road: a timber post either side, outside
 the road's edge (POST_OUT_M), solid, and the leaf (a galvanised tube frame) swung back past square (OPEN_DEG) so it
 lies along the verge, angled away from the road, passable. A gateway wider than LEAF_MAX_M takes two leaves, one on
@@ -23,6 +31,9 @@ cosine over FORD_SHOULDER_M either side of the ford's stretch, so its vertical c
 the dip's lowest point, facing up, over the road and out to its banks, easing down under the ground where there's no
 bank near (`water_meshes`); it isn't physical. Grass FX's blades are kept off it (`package.ext_config_ini`).
 
+**A floodway** is a stretch of road made to be flooded now and then. It's dry and its profile is left as it is; the
+furniture stands its signs (`core.furniture`).
+
 Nothing is drawn on a bridge or in a tunnel, in a side road's mouth, or within END_CLEAR_M of either end of the route
 (the grid and the pits stand there, in both layouts); such a gate is listed as left out, with why.
 """
@@ -36,11 +47,13 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import shapely
+import shapely.ops
 from PIL import Image
 from scipy import ndimage
 
 from mapcreator.core import closures
 from mapcreator.core import mesh as mesh_core
+from mapcreator.core import section
 from mapcreator.core.scene import LocalFrame, Material, Mesh
 
 FORMAT_VERSION = 1
@@ -51,6 +64,15 @@ GATE_BARRIERS = frozenset({"gate", "swing_gate", "lift_gate"})
 ON_ROUTE_M = 0.5  # a node this near one of the routed line's vertices is on the route (they're the same point)
 MERGE_M = 6.0  # a second gate or grid this near the first is the same one, mapped twice
 END_CLEAR_M = 120.0  # nothing drawn this near either end of the route (the grid, the pits, the finish)
+STATE_KINDS = ("gate", "cattle_grid", "ford", "floodway")  # what a state's record can be
+# Which kinds are one choice of source.
+SOURCE_GROUPS = (("gate",), ("cattle_grid",), ("ford", "floodway"))
+RECORD_NEAR_M = 12.0  # a state's record this near the route may be on it: its stated accuracy is about 10 m
+RECORD_ARM_M = 40.0  # its road is followed this far each way (or to its line's end)
+RECORD_ALONG_M = 12.0  # and must still be this near the route there
+RECORD_MIN_ARM_M = 3.0  # a line that ends nearer the point than this says nothing about that way
+# No state's gate on these.
+MAIN_ROADS = frozenset({"motorway", "trunk", "primary", "secondary"})
 FORD_MATCH_M = 50.0  # a record's distance along the route is matched to the centreline within this
 
 # -- a gate (guesses from common Australian farm gates: 100-150 mm galvanised tube frames, 3.6-4.8 m, on timber posts)
@@ -126,14 +148,93 @@ def _cumulative(xy: np.ndarray) -> np.ndarray:
     return np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
 
 
-def find(route_xy: np.ndarray, seg_tags: Sequence[dict], nodes, *, to_lonlat=None) -> dict:
+def _ahead_and_behind(line: shapely.LineString, at: float, xy, road: np.ndarray) -> tuple[bool, bool]:
+    """Whether a road's line through the point `xy`, `at` metres along the route, runs along the route ahead of it, and
+    behind it."""
+    r = shapely.LineString(road)
+    m = r.project(shapely.Point(xy))
+    # Only the route near the point: one that comes back past it later is another pass.
+    reach = 1.5 * RECORD_ARM_M
+    lo = max(at - reach, 0.0)
+    here = shapely.ops.substring(line, lo, min(at + reach, line.length))
+    ahead = behind = False
+    for to in (max(m - RECORD_ARM_M, 0.0), min(m + RECORD_ARM_M, r.length)):
+        arm = abs(to - m)
+        if arm < RECORD_MIN_ARM_M:
+            continue
+        end = r.interpolate(to)
+        if end.distance(here) > RECORD_ALONG_M:
+            continue
+        gone = lo + here.project(end) - at
+        ahead |= gone > arm / 2
+        behind |= gone < -arm / 2
+    return ahead, behind
+
+
+def on_route(line: shapely.LineString, record: dict) -> float | None:
+    """How far along the route a state's record stands, or None when it isn't on it (the module's notes)."""
+    p = shapely.Point(record["xy"])
+    if p.distance(line) > RECORD_NEAR_M:
+        return None
+    at = float(line.project(p))
+    ways = [_ahead_and_behind(line, at, record["xy"], road) for road in record.get("roads", ())]
+    return at if any(a for a, _ in ways) and any(b for _, b in ways) else None
+
+
+def _minor_and_unsealed(tags: dict) -> bool:
+    """Whether a way is a minor road that's built unsealed by its own tags."""
+    highway = str(tags.get("highway") or "")
+    surface = section.surface_class(tags) or (section.track_surface(tags) if highway == "track" else None)
+    return highway.removesuffix("_link") not in MAIN_ROADS and section.loose(surface)
+
+
+def _state_records(xy: np.ndarray, s: np.ndarray, seg_tags: Sequence[dict], records: Sequence[dict],
+                   to_lonlat) -> list[dict]:
+    """The state's records that are on the route, as `find` lists them."""
+    line = shapely.LineString(xy)
+    out = []
+    for r in records:
+        at = on_route(line, r)
+        if at is None:
+            continue
+        k = min(int(np.searchsorted(s, at, side="right")) - 1, len(seg_tags) - 1)
+        if r["kind"] == "gate" and not _minor_and_unsealed(seg_tags[k]):
+            continue
+        p = line.interpolate(at)
+        rec = {"record": f"{r['source']}:{r['id']}", "source": r["source"], "kind": r["kind"], "at_m": round(at, 2),
+               "xy": [round(p.x, 2), round(p.y, 2)]}
+        if to_lonlat is not None:
+            lon, lat = to_lonlat.transform(p.x, p.y)
+            rec["lonlat"] = [round(float(lon), 7), round(float(lat), 7)]
+        if r["kind"] in ("ford", "floodway"):
+            rec |= {"from_m": rec["at_m"], "to_m": rec["at_m"]}
+        out.append(rec)
+    return out
+
+
+def _choose(out: dict, state: list[dict]) -> None:
+    """For each group of kinds, the source with more of it on the route takes it (OSM where they're equal)."""
+    for group in SOURCE_GROUPS:
+        key = "fords" if "ford" in group else "gates"
+        have = [r for r in out[key] if r["kind"] in group]
+        theirs = [r for r in state if r["kind"] in group]
+        if len(theirs) <= len(have):
+            continue
+        out[key] = [r for r in out[key] if r["kind"] not in group] + [r for r in theirs if r["kind"] != "floodway"]
+        out["floodways"] += [r for r in theirs if r["kind"] == "floodway"]
+
+
+def find(route_xy: np.ndarray, seg_tags: Sequence[dict], nodes, *, records: Sequence[dict] = (),
+         to_lonlat=None) -> dict:
     """The gates, cattle grids and fords on the route, for gates.json: `nodes` the tagged road nodes
     (`{"id", "xy", "tags"}`, region CRS; None when the data has none), `seg_tags` each routed segment's way's tags (for
     the fords mapped as a way). Each gate, grid or node ford is `{"node", "kind", "at_m", "xy"}`; a way's ford is
-    `{"way", "kind": "ford", "from_m", "to_m"}`."""
+    `{"way", "kind": "ford", "from_m", "to_m"}`. `records` are a state's own (`providers.road_points`: `id`, `kind`,
+    `xy`, `source`, `roads`); one used is `{"record", "source", "kind", "at_m", "xy"}`, and the floodways, which only they
+    have, are `floodways`."""
     xy = np.asarray(route_xy, float)
     s = _cumulative(xy)
-    out = {"version": FORMAT_VERSION, "length_m": round(float(s[-1]), 2), "gates": [], "fords": []}
+    out = {"version": FORMAT_VERSION, "length_m": round(float(s[-1]), 2), "gates": [], "fords": [], "floodways": []}
     if len(xy) < 2:
         return out
     from scipy.spatial import cKDTree
@@ -174,8 +275,11 @@ def find(route_xy: np.ndarray, seg_tags: Sequence[dict], nodes, *, to_lonlat=Non
             k = e + 1
         else:
             k += 1
+    if records:
+        _choose(out, _state_records(xy, s, seg_tags, records, to_lonlat))
     out["gates"].sort(key=lambda r: r["at_m"])
     out["fords"].sort(key=lambda r: r["from_m"])
+    out["floodways"].sort(key=lambda r: r["at_m"])
     return out
 
 
@@ -281,7 +385,12 @@ def materials() -> dict[str, Material]:
     return {MATERIAL: Material(MATERIAL, TEXTURE, properties=dict(KN5_PROPERTIES))}
 
 
-def _seed(node: int) -> int:
+def _ident(rec: dict) -> dict:
+    """What names a record of gates.json: its OSM node, or a state's record and source."""
+    return {k: rec[k] for k in ("node", "record", "source") if k in rec}
+
+
+def _seed(node: int | str) -> int:
     return int.from_bytes(hashlib.sha256(f"gate:{node}".encode()).digest()[:4], "little")
 
 
@@ -357,7 +466,7 @@ def _leaf(p: _Parts, hinge_x: float, g: float, direction: tuple[float, float], l
     p.tube((x0, g + LEAF_H[0], z0), (x1, g + LEAF_H[1], z1), "galvanised", r)
 
 
-def gate_parts(kind: str, half_l: float, half_r: float, ground: Ground, node: int) -> _Parts:
+def gate_parts(kind: str, half_l: float, half_r: float, ground: Ground, node: int | str) -> _Parts:
     """One gate or cattle grid in its local frame: x right of the road, z along it, y up from the road's middle."""
     p = _Parts()
     xl, xr = -(half_l + POST_OUT_M), half_r + POST_OUT_M
@@ -424,7 +533,7 @@ def place(found: dict, c: dict, sec: dict, frame: LocalFrame, top, *,
     at = stations(gates, s, xy, found.get("length_m") or float(s[-1]))
     meshes, records, last = [], [], -1e9
     for k, (g, st) in enumerate(zip(gates, at)):
-        rec = {"node": g["node"], "kind": g["kind"], "at_m": g["at_m"]}
+        rec = {**_ident(g), "kind": g["kind"], "at_m": g["at_m"]}
         if not np.isfinite(st):
             records.append(rec | {"left_out": "off_the_centreline"})
             continue
@@ -450,7 +559,8 @@ def place(found: dict, c: dict, sec: dict, frame: LocalFrame, top, *,
             hh = top(e + x * rx + z * fx, n + x * ry + z * fy)
             return np.where(np.isfinite(hh), hh, h0) - h0
 
-        parts = gate_parts(g["kind"], float(sec["half_left"][i]), float(sec["half_right"][i]), ground, g["node"])
+        parts = gate_parts(g["kind"], float(sec["half_left"][i]), float(sec["half_right"][i]), ground,
+                           g["node"] if "node" in g else g["record"])
         vis, col = parts.meshes(f"{k:03d}")
         pose = (e, n, h0, heading)
         meshes += [closures._to_ac(m, 0.0, pose, frame, m.name) for m in vis + col]

@@ -108,7 +108,7 @@ DAY_ORDER = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
 
 # -- bays to runs (the mirror job) -------------------------------------------------------------------------------------
 
-def _angle(spacing: float) -> float | None:
+def angle_of(spacing: float) -> float | None:
     """A run's angle from the kerb, degrees, from its bays' median spacing; None for parallel bays."""
     if spacing >= ANGLE_SPACING_M:
         return None
@@ -158,7 +158,7 @@ def _run(pts: np.ndarray, zones: list) -> list[tuple]:
     """One chain's restrictions: its line through the bays, half a bay past each end, cut where the zone changes."""
     steps = np.hypot(*np.diff(pts, axis=0).T)
     spacing = float(np.median(steps))
-    angle = _angle(spacing)
+    angle = angle_of(spacing)
     known = {z for z in zones if z is not None}
     if len(known) == 1:
         zones = [next(iter(known))] * len(zones)
