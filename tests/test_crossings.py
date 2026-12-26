@@ -285,6 +285,32 @@ def test_the_section_stage_takes_no_camber_from_a_bank_the_mapped_line_runs_alon
     assert np.abs(e[600:800]).max() < 0.002 and e.min() > -0.001  # a long one: a crown only
 
 
+@pytest.mark.parametrize("cell_m, as_it_is", [(2.0, True), (5.0, False)])
+def test_a_race_track_takes_a_bank_for_banking_only_where_the_heights_are_fine_enough(
+        tmp_path, monkeypatch, cell_m, as_it_is):
+    class Bank(_Dem):
+        resolution_m = cell_m
+
+        def sample(self, x, y):  # level, and a 16% bank from 600 to 800 m
+            x, y = np.asarray(x, float), np.asarray(y, float)
+            return 30.0 - np.where((x >= 600) & (x < 800), 0.16 * y, 0.0)
+
+    monkeypatch.setattr(_Region, "elevation", lambda self, settings: Bank())
+    monkeypatch.setattr(profile_stage, "job_region", lambda waypoints: _Region())
+    monkeypatch.setattr(section_stage, "job_region", lambda waypoints: _Region())
+    monkeypatch.setattr(section_stage.race_track, "venue", lambda work: object())
+    job = Job(track_id="t", waypoints=HOBART)
+    work = WorkDir(tmp_path / "work")
+    _route(work)
+    profile_stage.run(job, config.load(), work)
+    out = section_stage.run(job, config.load(), work)
+    e = np.load(work.root / section_stage.STAGE / "section.npz")["superelevation"]
+    if as_it_is:
+        assert np.allclose(e[650:750], -0.16, atol=0.01) and out["camber_not_read_m"] == 0
+    else:
+        assert np.abs(e).max() < 0.002 and out["camber_not_read_m"] == pytest.approx(210, abs=4)  # and a little each side
+
+
 def test_a_hillside_on_coarse_heights_is_not_smoothed_back_into_the_fine_stretch_before_it(tmp_path, monkeypatch):
     class Hillside(_Dem):
         def sample(self, x, y):  # 4% to the north, and from 500 m on, 30% to the south
