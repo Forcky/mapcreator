@@ -180,6 +180,14 @@ def test_a_barrier_bends_in_round_uneven_ground_and_never_jumps():
     assert (rs.on_level(s, rows, want, np.ones(len(rows), bool), rise) == 5.0).all()  # one mapped stays
 
 
+def test_a_barrier_comes_in_to_meet_a_bridge_s_parapet():
+    s = np.arange(N, dtype=float)
+    fixed = (s >= 200) & (s <= 250)
+    off = rs.towards(s, np.full(N, 2.3), fixed)
+    assert off[200] == off[250] == 1.0 and off[195] == pytest.approx(1.5) and off[180] == off[270] == 2.3
+    assert (rs.towards(s, np.full(N, 2.3), np.zeros(N, bool)) == 2.3).all()
+
+
 def test_a_lane_is_brought_into_its_band_and_no_further():
     st = [row(0, 100, lane_m=(2.75, 3.25)), row(100, 200, lane_m=(0.0, 2.75)), row(200, 300, lane_m=(3.3, 3.3))]
     f = rs.lane_factor(along(Survey(st)), np.full(N, 3.4))

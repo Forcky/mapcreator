@@ -75,6 +75,7 @@ CLOSE_M = 0.8  # one coded within 1 m of the edge
 PAST_SHOULDER_M = 0.6  # behind a sealed shoulder
 MOST_M = 5.0  # and no further out than this unless it was measured there
 LEVEL_STEP_M = 0.5
+FLARE_M = 10.0  # a barrier comes in to a bridge's parapet by 1 m over this
 LEVEL_M = 0.6  # the ground a coded barrier stands on is within this of the road's edge in height
 EASE_M = 20.0  # a barrier's distance from the road changes over this, not in a step
 
@@ -440,6 +441,17 @@ def beyond_edge(s, along: Along, half: dict[str, np.ndarray]) -> dict[str, np.nd
                 off[a:b + 1] = uniform_filter1d(off[a:b + 1], size=size, mode="nearest")
         out[k] = off
     return out
+
+
+def towards(s, beyond, fixed) -> np.ndarray:
+    """`beyond` brought in to STANDARD_M, where a bridge's parapet or a tunnel's wall stands, towards the stations with
+    one (`fixed`), by 1 m in FLARE_M: the barrier meets it instead of ending beside it."""
+    beyond = np.asarray(beyond, float)
+    at = np.asarray(s, float)[np.asarray(fixed, bool)]
+    if not len(at):
+        return beyond
+    near = cKDTree(at[:, None]).query(np.asarray(s, float)[:, None])[0]
+    return np.minimum(beyond, STANDARD_M + near / FLARE_M)
 
 
 def on_level(s, rows, beyond, mapped, rise) -> np.ndarray:

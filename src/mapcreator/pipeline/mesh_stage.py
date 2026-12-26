@@ -630,11 +630,12 @@ def speed_limits(region, settings: Settings, c, runs: list[dict]):
 
 
 def _surveyed_places(survey: road_survey.Along, masks: dict, behind: dict | None, c, sec, meshes: list,
-                     frame: LocalFrame) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+                     frame: LocalFrame, fixed: dict[str, np.ndarray]) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     """`roadside.guard_rails(behind=)` with the surveyed barriers' own distances from the road, standing on the ground
     built. `behind`, a kerbed road's, goes first. One coded only by how far out it is comes in towards the road where the
     ground out there is much above or below the road's edge, and the barrier either side of it bends in with it
-    (`road_survey.on_level`): the survey's band is 1 to 5 m, and a real one stands on the level part."""
+    (`road_survey.on_level`): the survey's band is 1 to 5 m, and a real one stands on the level part. It also
+    comes in to meet a bridge's parapet or a tunnel's wall (`fixed`, per side: the stations with one)."""
     s, xy, nrm = c["s"], c["xy"], cl.normals(c["heading"])
     half = {"L": sec["half_left"], "R": sec["half_right"]}
     slope = {"L": sec["slope_left"], "R": sec["slope_right"]}
@@ -643,7 +644,9 @@ def _surveyed_places(survey: road_survey.Along, masks: dict, behind: dict | None
     for k, sign in (("L", 1.0), ("R", -1.0)):
         kerbed = behind[k] if behind is not None else (np.full(len(s), np.nan), np.full(len(s), np.nan))
         off, up = (np.array(a, float) for a in kerbed)
-        rows = np.flatnonzero(masks[k] & np.isfinite(beyond[k]) & ~np.isfinite(off))
+        mapped = np.isfinite(survey.mapped[k])
+        beyond[k] = np.where(mapped, beyond[k], road_survey.towards(s, beyond[k], fixed[k]))
+        rows = np.flatnonzero(masks[k] & np.isfinite(beyond[k]) & ~np.isfinite(off) & ~fixed[k])
         if len(rows):
             reach = float(np.max(half[k][rows] + beyond[k][rows])) + 1.0
             groups = np.split(xy[rows], np.arange(100, len(rows), 100))
@@ -654,7 +657,7 @@ def _surveyed_places(survey: road_survey.Along, masks: dict, behind: dict | None
                 pts = xy[at] + nrm[at] * (sign * (half[k][at] + d))[:, None]
                 return top(pts[:, 0], pts[:, 1]) - (c["z"] - slope[k] * half[k])[at]
 
-            off[rows] = road_survey.on_level(s, rows, beyond[k][rows], np.isfinite(survey.mapped[k][rows]), rise)
+            off[rows] = road_survey.on_level(s, rows, beyond[k][rows], mapped[rows], rise)
             up[rows] = rise(rows, off[rows])
             lost = rows[~np.isfinite(up[rows])]  # no ground there: on the verge's own slope
             up[lost] = -off[lost] * roadside.VERGE_FALL
@@ -1130,7 +1133,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                 bool((before[m.side] & ~masks[m.side] & (c["s"] >= m.s0) & (c["s"] <= m.s1)).any()) for m in drive)
         behind = kerb.kerbs.rail_offsets() if kerb is not None else None
         if survey is not None:
-            behind = _surveyed_places(survey, masks, behind, c, sec, meshes, frame)
+            fixed = {k: (decks.parapet[k] if decks else no_rail) | (tun.walls[k] if tun else no_rail) for k in "LR"}
+            behind = _surveyed_places(survey, masks, behind, c, sec, meshes, frame, fixed)
         rails, rail_stats = roadside.guard_rails(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"],
                                                  sec["half_right"], sec["slope_left"], sec["slope_right"],
                                                  dem.sample, frame, allowed=fine, masks=masks,
