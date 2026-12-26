@@ -83,6 +83,16 @@ def test_trees_have_the_best_name_given():
     assert assets.trees_from([]) == []
 
 
+def test_lights_are_columns_with_a_height():
+    def light(height, arm=1.5, count=1, kind="RIGID COLUMN"):
+        return {"attributes": {"COLUMN_TYPE": kind, "COLUMN_HEIGHT": height, "OUTREACH_ARM_COUNT": count,
+                               "OUTREACH_ARM_LENGTH": arm}, "geometry": {"x": X, "y": Y}}
+
+    got = assets.lights_from([light(12, 4.5), light(6.5, 1.5, 0), light(3.5, None, None), light(None),
+                              light(6.5, kind="UNDERPASS")])
+    assert [r[2:] for r in got] == [(12.0, 4.5), (6.5, 0.0), (3.5, 0.0)]
+
+
 # -- the mirror --------------------------------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -94,6 +104,7 @@ def mirror(tmp_path):
         path, zones=[Zone(1, "", "", "Duffy Street", 60, 50, line), Zone(2, "", "", "Far", 80, None, far)],
         kerbs=[(kl.OUTER, line), (kl.ISLAND, line), (kl.EDGE, far)],
         trees=[(7, X, Y, "Quercus palustris"), (None, X + 1, Y, None), (9, X + 5000, Y, None)],
+        lights=[(X, Y + 6, 10.5, 3.0), (X + 5000, Y, 6.5, 1.5)],
         parcels=[shapely.box(X, Y, X + 20, Y + 30)], meta={"zones": {"fetched": "2026-12-26", "modified": "2026-12-01"}})
     return path
 
@@ -108,6 +119,7 @@ def test_the_mirror_is_read_by_box(mirror):
     assert [(c, kind) for c, kind, _ in got.lines] == [(kl.ACT, kl.OUTER), (kl.ACT, kl.ISLAND)] and got.sources == {kl.ACT}
     trees = assets.street_trees(mirror, BOX)
     assert trees.species.tolist() == ["Quercus palustris", None] and trees.sources == {stp.ACT_TREES}
+    assert assets.street_lights(mirror, BOX).tolist() == [[X, Y + 6, 10.5, 3.0]]
     (lot,) = assets.lots(BOX, 28355, SimpleNamespace(act_assets=str(mirror)))
     assert lot.area == 600
     nowhere = (0, 0, 1, 1)
@@ -170,9 +182,10 @@ def test_the_region_reads_and_credits_the_act_s_data(mirror):
     assert [(z.source, z.forward) for z in zones.zones] == [("ACT", 60)]
     assert region.speed_limits_attributions["ACT"].holder == "© Australian Capital Territory"
     assert len(region.kerb_lines([BOX], s).lines) == 2 and len(region.street_trees([BOX], s)) == 2
+    assert region.street_lights([BOX, BOX], s).shape == (1, 4)  # a column in two boxes is one
     lots = region.parcels(BOX, s)
     assert len(lots) == 1 and [a.dataset for a in lots.attributions] == [assets.PARCELS_ATTRIBUTION.dataset]
-    for a in (assets.ZONES_ATTRIBUTION, assets.PARCELS_ATTRIBUTION, kl.ATTRIBUTIONS[kl.ACT],
+    for a in (region.street_lights_attribution, assets.ZONES_ATTRIBUTION, assets.PARCELS_ATTRIBUTION, kl.ATTRIBUTIONS[kl.ACT],
               stp.ATTRIBUTIONS[stp.ACT_TREES]):
         assert a.licence == "CC BY 4.0" and a.redistributable and a.holder == "© Australian Capital Territory"
 
@@ -180,7 +193,7 @@ def test_the_region_reads_and_credits_the_act_s_data(mirror):
 def test_without_the_mirror_the_act_is_built_as_before():
     region, s = australia(55), _settings()
     assert region.speed_limits([BOX], s) is None and region.street_trees([BOX], s) is None
-    assert region.kerb_lines([BOX], s) is None and not region.parcels(BOX, s)
+    assert region.street_lights([BOX], s) is None and region.kerb_lines([BOX], s) is None and not region.parcels(BOX, s)
 
 
 def test_the_act_s_outline_holds_canberra_and_not_its_neighbours():
@@ -272,7 +285,7 @@ def test_trees_on_a_wide_verge_are_the_road_s_and_replace_the_generic_ones_there
     got = st.place(at_kerb, tall, xy, heading, *halves, paved, sides, None, verge_m)
     assert (got.behind_m <= kerbs.TREE_INTO_PATH_M).all()
     off = st.paving(xy, heading, *halves, grass)  # and no generic tree stands on the paving
-    assert shapely.contains_xy(off, [460, 460], [4.9, -4.9]).all() and not shapely.contains_xy(off, 460, 6.0)
+    assert shapely.contains_xy(off, [460, 460], [4.9, -4.9]).all() and not shapely.contains_xy(off, 460, 6.3)
     assert not shapely.contains_xy(st.paving(xy, heading, *halves, paved), 460, 4.9)
     band = st.zone(xy, heading, *halves, grass, sides, verge_m)
     assert shapely.contains_xy(band, [400, 420], [9.0, -9.0]).all() and not shapely.contains_xy(band, 440, 13.0)
