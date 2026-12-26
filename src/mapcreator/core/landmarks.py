@@ -60,6 +60,7 @@ ROTOR = "MC_ROTOR_"  # MC_ROTOR_<k>: the node a script turns (`Mesh.pivot`), and
 SCRIPT_FILE = "landmarks.lua"
 WIND_FROM_DEG = 270.0  # what every rotor faces: southern Australia's prevailing westerlies, an estimate
 TIP_SPEED_MS = 75.0  # a large turbine's blade tips at work, about: 16 rpm at 90 m across, 10 rpm at 140 m
+MAX_RPM = 120.0  # a small turbine really spins faster, which at the game's frame rate only flickers
 WINDPUMP_RPM = 30.0
 
 WHITE, STEEL, CONCRETE, BRICK, DARK = "lm_white", "lm_steel", "lm_concrete", "lm_brick", "lm_dark"
@@ -566,7 +567,8 @@ def _build(a: Landmark, at: np.ndarray, parts: _Parts, rotors: list[_Rotor], *, 
         size = np.array([0.018, 0.018, 0.05]) * a.rotor + [0.3, 0.3, 0.3]
         parts.box(WHITE, at, a.hub * up - 0.02 * a.rotor * ahead, ahead, up, size)
         hub = at + a.hub * up + (0.03 * a.rotor + 0.3) * ahead + (0.02 * a.rotor) * ahead
-        rotors.append(_Rotor(hub, TIP_SPEED_MS * 60.0 / (np.pi * a.rotor), WHITE, _blades(hub, a.rotor / 2, phase)))
+        rpm = min(TIP_SPEED_MS * 60.0 / (np.pi * a.rotor), MAX_RPM)
+        rotors.append(_Rotor(hub, rpm, WHITE, _blades(hub, a.rotor / 2, phase)))
     elif a.kind == MAST:
         if a.style == "pole":
             parts.turned(METAL, at, [(0.45, foot), (0.4, 0.0), (0.2, h), (0.0, h)], 8)
