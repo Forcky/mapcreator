@@ -821,7 +821,8 @@ STREET_GENERA = {
     TEA_TREE: "melaleuca callistemon leptospermum kunzea agonis",
     SHE_OAK: "allocasuarina casuarina",
     BANKSIA: "banksia",
-    CONIFER: ("cupressus araucaria agathis afrocarpus sequoia sequoiadendron cedrus chamaecyparis podocarpus taxodium "
+    CONIFER: ("hesperocyparis thuja "
+              "cupressus araucaria agathis afrocarpus sequoia sequoiadendron cedrus chamaecyparis podocarpus taxodium "
               "metasequoia callitris"),
     PINE: "pinus",
     RAINFOREST: "nothofagus atherosperma",
@@ -836,6 +837,7 @@ STREET_GENERA = {
                 "waterhousia syzigium peltophorum delonix melicope alectryon tabebuia caesalpininia plumeria "
                 "rhodosphaera grevillea tipuana metrosideros diploglottis cassia "
                 "alphitonia spathodea acronychia lepiderema synoum nerium "
+                "arbutus ligustrum euonymus coprosma eriobotrya alnus syncarpia "
                 "schefflera bauhinia tibouchina mangifera macaranga guioa terminalia"),
 }
 STREET_COMMON = {
