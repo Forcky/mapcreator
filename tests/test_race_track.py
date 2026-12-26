@@ -148,7 +148,7 @@ def test_every_fact_says_where_it_came_from():
     import importlib
     import pkgutil
 
-    found = [m.name for m in pkgutil.iter_modules(venues.__path__)]
+    found = [m.name for m in pkgutil.iter_modules(venues.__path__) if m.name[1:].isdigit()]  # not the catalogue
     assert {"w139014945", "w141008363"} <= set(found)
     for name in found:
         for key, fact in importlib.import_module(f"{venues.__name__}.{name}").FACTS.items():

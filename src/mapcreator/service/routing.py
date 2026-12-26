@@ -2,7 +2,7 @@
 
 The browser wants a quick answer while someone drags markers about, so this
 is separate from the build's own routing (`pipeline/route_stage.py`), which
-runs later on the worker and is the one that counts. Three implementations:
+runs later on the worker and is the one that counts. Four implementations:
 
 - `DevRouter` reuses the build's OSM graph, reading roads from the local OSM
   index when `osm_index` is set, else from an Overpass server. Fine for trying
@@ -11,6 +11,8 @@ runs later on the worker and is the one that counts. Three implementations:
 - `GraphHopperRouter` asks a self-hosted GraphHopper with a `car` profile.
 - `CircuitRouter` answers for racing circuits from a small index of them, and hands every other route to
   another router.
+- `CatalogueRouter` answers for the race tracks the page offers by name, from laps routed ahead of time, and hands
+  every other route to another router.
 
 Region checks happen before either router is asked anything, so a point in
 an unsupported state costs nothing. A preview that drives road twice says
@@ -57,12 +59,13 @@ from mapcreator.providers.osm import graph as osm_graph
 from mapcreator.providers.osm import index as osm_index
 from mapcreator.providers.osm import overpass
 from mapcreator.providers.osm import roads as osm_roads
+from mapcreator.providers.venues import catalogue
 from mapcreator.regions import REGIONS, OutOfArea, Region, job_region, region_for
 from mapcreator.service import easing
 
 log = logging.getLogger(__name__)
 
-__all__ = ["CircuitRouter", "DevRouter", "GraphHopperRouter", "NoRoute", "OutOfArea", "RoutePreview", "Router", "RouterUnavailable",
+__all__ = ["CatalogueRouter", "CircuitRouter", "DevRouter", "GraphHopperRouter", "NoRoute", "OutOfArea", "RoutePreview", "Router", "RouterUnavailable",
            "RoutingError", "check_region", "guide", "line_ends", "on_preview", "supported_regions"]
 
 # A job's guide (`guide`, `Job.guide`): a point along the preview's path every GUIDE_STEP_M (further apart on a long
@@ -477,6 +480,21 @@ class CircuitRouter:
             return False
         near = shapely.distance(shapely.union_all(lines), shapely.points(np.column_stack([lons, lats]) * scale))
         return bool((near <= self.ON_M).all())
+
+
+class CatalogueRouter:
+    """The race tracks the page offers by name (`providers.venues.catalogue`), from their laps routed ahead of time;
+    every other route by `roads`. So they can be shown and built with no raceway index, and without asking a router."""
+
+    def __init__(self, roads: Router):
+        self._roads = roads
+        self._laps = {tuple(t.waypoints): t.preview for t in catalogue.TRACKS}
+
+    def preview(self, waypoints: Sequence[Waypoint], *, circuit: bool = False) -> RoutePreview:
+        if not circuit:
+            return self._roads.preview(waypoints)
+        lap = self._laps.get(tuple(waypoints))
+        return dict(lap) if lap is not None else self._roads.preview(waypoints, circuit=True)
 
 
 # GraphHopper names the reason for a 400 in hints[].details (Java exception class names).
