@@ -266,9 +266,10 @@ def _council_retaining_walls(epsg: int) -> Callable[[list, Settings], object]:
 
 def _council_street_trees(epsg: int) -> Callable[[list, Settings], object]:
     """The councils' street trees in the boxes (in `epsg`), from the kerb lines' mirror (`kerb_lines`; or, in
-    development, `live` from the councils' servers): the City of Hobart's in Tasmania, the City of Melbourne's in MGA
-    zone 55, the Cities of Sydney's and the Gold Coast's in zone 56 (`providers.councils.street_trees.AREAS`). None where
-    it's not set, or the mirror has no trees; boxes outside every council's area read nothing."""
+    development, `live` from the councils' servers): the City of Hobart's in Tasmania; Melbourne's,
+    Greater Geelong's, Latrobe City's and Wodonga's in MGA zone 55; the Cities of Sydney's and the Gold Coast's in zone 56
+    (`providers.councils.street_trees.AREAS`). None where it's not set, or the mirror has no trees; boxes outside every
+    council's area read nothing."""
 
     def trees(boxes, settings: Settings):
         if not settings.kerb_lines:
@@ -294,7 +295,7 @@ _tas_street_trees = _council_street_trees(28355)
 
 
 def _au55_street_trees(boxes, settings: Settings):
-    """MGA zone 55's: the City of Melbourne's, and the ACT's from its own mirror (`act_assets`)."""
+    """MGA zone 55's: Melbourne's and three more Victorian councils', and the ACT's from its own mirror (`act_assets`)."""
     from mapcreator.providers.councils import street_trees as st
 
     act = [b for b in boxes if st.ACT_TREES in st.areas_for(b, 28355)]
@@ -1227,7 +1228,7 @@ def australia(zone: int) -> Region:
                   kerb_lines={55: _act_kerb_lines, 56: _council_kerb_lines(28356)}.get(zone),
                   # The City of Gold Coast's retaining walls (`providers.councils.retaining_walls`).
                   retaining_walls=_council_retaining_walls(epsg) if zone == 56 else None,
-                  # The Cities of Melbourne's, Sydney's and the Gold Coast's street trees
+                  # Melbourne's, three more Victorian councils', Sydney's and the Gold Coast's street trees
                   # (`providers.councils.street_trees`), in MGA zones 55 and 56, and the ACT's, in zone 55.
                   street_trees={55: _au55_street_trees, 56: _council_street_trees(28356)}.get(zone))
 
