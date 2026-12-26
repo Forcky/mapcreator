@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>About mapcreator: how real roads become Assetto Corsa tracks, data and privacy</title>
-  <meta name="description" content="How mapcreator builds Assetto Corsa tracks from real Australian roads and open data, where the data comes from, and what the service keeps about you.">
+  <meta name="description" content="What mapcreator puts on an Assetto Corsa track of a real Australian road or race track, where the data comes from, and what it keeps about you.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -16,16 +16,51 @@
 
   <main class="prose">
     <h2>What this is</h2>
-    <p>mapcreator turns a stretch of real road into a track for Assetto Corsa on PC. You pick the road on the map; a build server snaps it to OpenStreetMap, lays it over a terrain model, adds verges, trees, buildings, timing gates and an AI line, and packs it as a zip you can install with Content Manager or by hand. It's free, and it uses open data only.</p>
-    <p>Roads in Tasmania use the state's 2 metre terrain model, tree heights and building outlines. Elsewhere in Australia, a road uses Geoscience Australia's 5 metre LiDAR model where it covers the whole road, then (in Victoria) the state's 10 metre model, and the 30 metre national model otherwise, so roads away from towns come out smoother than the real thing.</p>
+    <p>mapcreator turns a real road into a track for Assetto Corsa on PC. You pick the road on the map. A build server follows it in OpenStreetMap, lays it over a terrain model, adds what stands beside it, the timing gates and an AI line, and packs it as a zip you can install with Content Manager or by hand. It's free, and it uses open data only.</p>
+    <p>It builds three kinds of track:</p>
+    <ul>
+      <li><strong>A road from one point to another,</strong> sealed or gravel, up to 64 km, in either direction or both.</li>
+      <li><strong>A circuit on public roads,</strong> with a start/finish line and counted laps.</li>
+      <li><strong>A real race track.</strong> Tick Circuit and put your points on a track such as Baskerville, Symmons Plains, Phillip Island or Sandown. Where the data allows, it gets a pit lane, a painted grid for up to 26 cars, start lights, ripple strips, gravel traps, barriers and its other layouts.</li>
+    </ul>
+
+    <h2>What's on a track</h2>
+    <ul>
+      <li><strong>The road:</strong> its real elevation, bends and camber, with lane markings, side roads, roundabouts, traffic lights, street names, speed signs and guard rails.</li>
+      <li><strong>Bridges and crossings:</strong> bridges with piers, old stone arches, tunnels, fords, and the roads and railways that cross it.</li>
+      <li><strong>In town:</strong> kerbs, footpaths, bus stops and street lights that come on at night. Hobart also has its mapped parking bays and street trees.</li>
+      <li><strong>In the country:</strong> paddock fences, gates, cattle grids, vineyards, orchards and crops.</li>
+      <li><strong>Trees and grass</strong> to suit the vegetation mapped there, from wet forest with tree ferns to dry inland farmland and tropical savanna. Deciduous trees turn in autumn, by the date you set in the game. The road is damp and a little slippery in the shade of wet forest.</li>
+      <li><strong>Further off:</strong> buildings, rivers, lakes, power lines, railways, silos, lighthouses and wind turbines.</li>
+      <li><strong>Spectators,</strong> if you ask for them.</li>
+    </ul>
+    <p>Open data doesn't say where every fence, street light or bush stands. Where it doesn't, mapcreator places them by a rule, and the track's <code>ATTRIBUTION.txt</code> says they're estimates.</p>
+
+    <h2>How close it is to the real road</h2>
+    <p>Tasmania is the closest. Its roads use the State's 2 metre terrain model, measured tree heights and building outlines. Elsewhere in Australia, a road uses Geoscience Australia's 5 metre LiDAR model where it covers the whole road, then (in Victoria) the State's 10 metre model, and the 30 metre national model otherwise. On the 30 metre model, a road comes out smoother than the real thing.</p>
 
     <h2>Where the data comes from</h2>
     <ul>
-      <li><strong>Roads (and, outside Tasmania, buildings and power lines):</strong> © <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap contributors</a>, under the Open Database Licence (ODbL).</li>
-      <li><strong>Tasmania:</strong> the 2 metre DEM, Tree Canopy Height, TASVEG 5.0 and 2D Building Polygons from <a href="https://www.thelist.tas.gov.au/" rel="noopener">theLIST</a>, © State of Tasmania, <a href="https://creativecommons.org/licenses/by/3.0/au/" rel="noopener">CC BY 3.0 AU</a>.</li>
+      <li><strong>Roads everywhere,</strong> with the signs, bridges, railways, crossings, landmarks, vineyards, orchards and race track features mapped along them, building heights, and, outside Tasmania, buildings, power lines, rivers and lakes: © <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap contributors</a>, under the Open Database Licence (ODbL).</li>
+      <li><strong>Elevation in Tasmania:</strong> Tasmania 2 m DEM, © State of Tasmania, <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener">CC BY 4.0</a>. Derived from LiDAR data from the Department of Natural Resources and Environment Tasmania, © State of Tasmania.</li>
+      <li><strong>Elevation elsewhere:</strong> Geoscience Australia's DEM of Australia derived from LiDAR 5 Metre Grid and 1 second SRTM DEM-S, © Commonwealth of Australia, CC BY 4.0. In Victoria, where the 5 metre grid doesn't reach, Vicmap Elevation DEM 10m, © The State of Victoria, CC BY 4.0.</li>
+      <li><strong>Trees, ground and buildings in Tasmania:</strong> Tree Canopy Height, TASVEG 5.0, Land Use 2024, 2D Building Polygons, Building Points, Hydrographic Areas and Lines, Cadastral Parcels, Railway Crossings, Infrastructure and Wind Turbines from <a href="https://www.thelist.tas.gov.au/" rel="noopener">theLIST</a>, © State of Tasmania, <a href="https://creativecommons.org/licenses/by/3.0/au/" rel="noopener">CC BY 3.0 AU</a>. Some positions at Baskerville were measured from theLIST's aerial photos, under the same licence.</li>
       <li><strong>Power lines in Tasmania:</strong> TasNetworks Overhead Transmission Line and TasNetworks Tower Locations from theLIST, © State of Tasmania, CC BY 3.0 AU.</li>
-      <li><strong>Elevation elsewhere:</strong> Geoscience Australia's DEM of Australia derived from LiDAR 5 Metre Grid and 1 second SRTM DEM-S, © Commonwealth of Australia, <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener">CC BY 4.0</a>; in Victoria, where GA's 5 m doesn't reach, Vicmap Elevation DEM 10m, © The State of Victoria, CC BY 4.0.</li>
       <li><strong>Trees elsewhere:</strong> ESA WorldCover 10 m 2021, © ESA WorldCover project 2021, containing modified Copernicus Sentinel data, CC BY 4.0. Its tree cells are kept only where Meta and WRI's High Resolution Canopy Height Maps also see canopy: Meta and World Resources Institute (WRI) 2024, source imagery © 2016 Maxar, CC BY 4.0.</li>
+      <li><strong>Vegetation and land use elsewhere,</strong> all CC BY 4.0:
+        <ul>
+          <li>National Vegetation Information System 7.0, © Commonwealth of Australia (DCCEEW) 2024</li>
+          <li>NSW State Vegetation Type Map, © State Government of NSW and NSW DCCEEW 2020</li>
+          <li>Victoria's Modelled 2005 Ecological Vegetation Classes, © State of Victoria (Department of Energy, Environment and Climate Action)</li>
+          <li>Queensland's Regional Ecosystems 13.1, © The State of Queensland (DETSI) 2025</li>
+          <li>ABARES' Catchment Scale Land Use of Australia, December 2023, version 2, © Commonwealth of Australia 2024</li>
+          <li>SILO climate data, © State of Queensland</li>
+        </ul>
+      </li>
+      <li><strong>Rivers elsewhere:</strong> Geoscience Australia's Surface Hydrology Lines, © Commonwealth of Australia (Geoscience Australia) 2016 and the AusHydro contributors, CC BY 4.0.</li>
+      <li><strong>Land parcels and landmarks elsewhere,</strong> for footpaths, fences and silos: Vicmap Property and Vicmap Features of Interest, © State Government of Victoria, CC BY 4.0; Queensland's Digital Cadastral Database, © State of Queensland (Department of Resources) 2024, CC BY 4.0.</li>
+      <li><strong>Speed limits and level crossings:</strong> Building Tasmania's speed limits on State roads, © State of Tasmania, CC BY 3.0 AU; Transport for NSW's speed zones, CC BY 4.0, and level crossings, Creative Commons Attribution, © State of New South Wales (Transport for NSW).</li>
+      <li><strong>Council streets:</strong> City of Hobart road edges, parking and trees, CC BY 4.0; Glenorchy City Council kerbs, CC BY 3.0 AU; Brisbane City Council parking lines, CC BY 4.0; City of Melbourne parking bays and trees, CC BY 4.0; City of Sydney accessible parking, road names and trees, CC BY 4.0.</li>
       <li><strong>The map on this page:</strong> <a href="https://openfreemap.org/" rel="noopener">OpenFreeMap</a>, © <a href="https://openmaptiles.org/" rel="noopener">OpenMapTiles</a>, and theLIST's Topographic Basemap.</li>
     </ul>
     <p>mapcreator changes all of this data to build a track: it resamples, filters and smooths it, and turns it into 3D geometry. Every track carries an <code>ATTRIBUTION.txt</code> naming exactly the sources it was built from and how its OpenStreetMap data was selected. It also carries the road's centreline, with its heights and widths, as <code>centreline.geojson</code> under the ODbL, and any OpenStreetMap power lines it used as <code>power.geojson</code>. If you share a track, keep those files with it.</p>
@@ -35,13 +70,13 @@
     <p>mapcreator is free and open source, under the Apache License 2.0. The code, and how to build tracks on your own computer or run your own copy, is on <a href="https://github.com/Forcky/mapcreator" rel="noopener">GitHub</a>. Found a problem with a track? <a href="https://github.com/Forcky/mapcreator/issues" rel="noopener">Open an issue</a> and say which road.</p>
 
     <h2>Using the tracks</h2>
-    <p>Install with the Content Manager link on your job's page, or unzip the download into <code>assettocorsa/content/tracks</code>. Each road can come with a layout for each direction. The tracks need <a href="https://acstuff.club/patch/" rel="noopener">Custom Shaders Patch</a> (CSP), which most Content Manager users already have. CSP draws the trees and the water, and the tracks aren't built to work without it. They're tested with CSP 0.2.11. The tracks are generated, not hand-made: expect the odd rough edge, especially where the map data is thin.</p>
+    <p>Install with the Content Manager link on your job's page, or unzip the download into <code>assettocorsa/content/tracks</code>. A road can come with a layout for each direction. The tracks need <a href="https://acstuff.club/patch/" rel="noopener">Custom Shaders Patch</a> (CSP), which most Content Manager users already have. CSP draws the trees and the water, and the tracks aren't built to work without it. Autumn colour needs CSP's Weather FX. They're tested with CSP 0.2.11. The tracks are generated, not hand-made: expect the odd rough edge, especially where the map data is thin. In a race, an AI car or two may leave the road on some tracks.</p>
     <p>mapcreator is not affiliated with or endorsed by Kunos Simulazioni. Assetto Corsa is a trademark of its owner. The service never runs the game; it only writes files that the game can read.</p>
 
     <h2>Privacy</h2>
     <p>There are no accounts, no analytics and no advertising, and mapcreator sets no cookies. Here is everything it keeps:</p>
     <ul>
-      <li><strong>Your job:</strong> the points you placed, the options you chose and the track name you typed. It's deleted 30 days after the build finishes. The finished zip is deleted from the download server a few days after that.</li>
+      <li><strong>Your job:</strong> the points you placed, the route worked out from them, the options you chose and the track name you typed. It's deleted 30 days after the build finishes. The finished zip is deleted from the download server a few days after that.</li>
       <li><strong>A scrambled form of your internet address,</strong> used only to limit each person to ten tracks a day (a build that fails, or a route the build refuses, doesn't count). It's a keyed hash, not the address itself, and it's blanked after two days.</li>
       <li><strong>Route previews</strong> are limited per address per minute. That count is held in memory for a minute and never written down.</li>
     </ul>
