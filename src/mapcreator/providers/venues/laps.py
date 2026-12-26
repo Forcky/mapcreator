@@ -751,7 +751,7 @@ LAPS = {
     },
     "calder-park": {
         "length_m": 2446.5,
-        "race_track": {'layouts': ['Full Circuit', 'Club Circuit', 'Road and Oval', 'National Circuit'], 'one_way': True, 'message': 'Calder Park Raceway is built as a race track with 4 layouts to pick from in the game: Full Circuit, Club Circuit, Road and Oval and National Circuit.'},
+        "race_track": {'layouts': ['Full Circuit', 'Club Circuit', 'National Circuit'], 'one_way': True, 'message': 'Calder Park Raceway is built as a race track with 3 layouts to pick from in the game: Full Circuit, Club Circuit and National Circuit.'},
         "coordinates": [
             [144.753477, -37.672887], [144.752245, -37.671333], [144.751032, -37.669801], [144.751023, -37.669775],
             [144.75101, -37.669733], [144.751015, -37.669657], [144.751042, -37.669589], [144.75108, -37.669538],
