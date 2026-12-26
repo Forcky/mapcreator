@@ -29,7 +29,7 @@ from mapcreator.providers import cache
 log = logging.getLogger(__name__)
 
 FOLDER = "drawn"
-KEEP_VERSIONS = 3  # folders kept in the cache, the newest first: a set is some tens of MB
+KEEP_VERSIONS = 2  # folders kept in the cache, the newest first: 20 MB each for most uses, 100 MB with every texture
 CHECKSUM = 32  # bytes of SHA-256 before the data
 LIBRARIES = ("numpy", "scipy", "pillow")
 
@@ -38,6 +38,9 @@ LIBRARIES = ("numpy", "scipy", "pillow")
 def _version() -> str:
     parts = [buildinfo.version(), *(f"{name} {installed(name)}" for name in LIBRARIES)]
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
+
+
+_version()  # read now, while the sources on disk are the ones just loaded: someone may edit them during a build
 
 
 def kept(settings: Settings | None, name: str, draw: Callable[[], bytes]) -> bytes:

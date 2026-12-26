@@ -3,6 +3,8 @@
 import dataclasses
 import logging
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -75,7 +77,31 @@ def test_new_code_draws_again_and_only_the_newest_folders_stay(settings, monkeyp
         drawn_once.kept(settings, "a.dds", draw)
         os.utime(_folder(settings) / version, (k, k))
     assert draw.calls == 4
-    assert {p.name for p in _folder(settings).iterdir()} == {"v2", "v3", "v4"}
+    assert {p.name for p in _folder(settings).iterdir()} == {"v3", "v4"}
+
+
+def test_builds_side_by_side_share_it_safely(settings):
+    names = [f"{k}.dds" for k in range(4)] * 8
+    start = threading.Barrier(8)
+
+    def build(mine):
+        start.wait()
+        return [drawn_once.kept(settings, n, lambda n=n: n.encode() * 100_000) == n.encode() * 100_000 for n in mine]
+
+    with ThreadPoolExecutor(8) as ex:
+        assert all(all(r) for r in ex.map(build, [names] * 8))
+    left = sorted(p.name for p in _folder(settings).rglob("*") if p.is_file())
+    assert left == sorted(set(names))  # and no half-written file
+
+
+def test_the_version_follows_the_code_and_the_libraries(monkeypatch):
+    now = drawn_once._version()
+    assert drawn_once._version.__wrapped__() == now
+    monkeypatch.setattr(drawn_once.buildinfo, "version", lambda: "other")
+    assert drawn_once._version.__wrapped__() != now
+    monkeypatch.undo()
+    monkeypatch.setattr(drawn_once, "installed", lambda name: "0")
+    assert drawn_once._version.__wrapped__() != now
 
 
 @pytest.mark.parametrize("name, own", [("euc_tall_rough", dict), ("orchard_tree", dict),
