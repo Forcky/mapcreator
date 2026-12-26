@@ -19,6 +19,7 @@ serves every one of its customers, so allowing it to the worker would open it to
   EPSG:28356. `ROAD_EDGE_TYPE` says what each is: barrier, semi-mountable and mountable kerbs are kerbs; a channel
   with no kerb and an edge restraint (a strip flush with the road) are unkerbed edges. Only the lines in service
   (`GIS_SYSTEM_STATUS` INST) are taken.
+- **The ACT's** come from a mirror of their own (`providers.act.assets`), read into the same `KerbLines`.
 - Clarence publishes nothing: kerbs there come from the rules and the cadastre (`core.kerbs.plan`).
 
 **Without the mirror** (not configured, or not reachable) kerbs come from the rules, as in phase 1, and a road inside
@@ -52,10 +53,15 @@ from mapcreator.providers.base import Attribution
 FORMAT_VERSION = 1
 EPSG = 28355
 KERB, EDGE = "kerb", "edge"
+# Where a source tells its kerbs apart (the ACT's, `providers.act.assets`): a road's own outer kerb, and one round a
+# traffic island. A plain KERB may be either.
+OUTER, ISLAND = "outer", "island"
+OWN_KERBS = (KERB, OUTER)  # the kinds that say a road is the source's own
 
 HOBART = "hobart"
 GLENORCHY = "glenorchy"
 GOLD_COAST = "gold_coast"
+ACT = "act"
 SOURCE_EPSG = {HOBART: 28355, GLENORCHY: 28355, GOLD_COAST: 28356}  # each source's lines' CRS, in the mirror and here
 ATTRIBUTIONS = {
     HOBART: Attribution(
@@ -75,6 +81,12 @@ ATTRIBUTIONS = {
         holder="City of Gold Coast",
         licence="CC BY 3.0",
         licence_url="https://creativecommons.org/licenses/by/3.0/",
+    ),
+    ACT: Attribution(
+        dataset='"ACTGOV Kerb Assets" and "ACTGOV Traffic Island Assets" from the ACT Government',
+        holder="© Australian Capital Territory",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
     ),
 }
 HOBART_LAYER = ("https://services1.arcgis.com/NHqdsnvwfSTg42I8/arcgis/rest/services/Road_Formation/FeatureServer/0")

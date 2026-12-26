@@ -107,9 +107,9 @@ def test_the_region_reads_a_council_s_lines_in_its_own_zone_only(tmp_path):
     x, y = 540000.0, 6900000.0
     path = tmp_path / "kerbs.sqlite"
     kl.write_mirror(path, {kl.GOLD_COAST: [(kl.KERB, shapely.LineString([(x, y), (x + 10, y)]))]}, {})
-    box, settings = (x - 5, y - 5, x + 5, y + 5), SimpleNamespace(kerb_lines=str(path))
+    box, settings = (x - 5, y - 5, x + 5, y + 5), SimpleNamespace(kerb_lines=str(path), act_assets="")
     assert regions.australia(56).kerb_lines([box], settings).sources == {kl.GOLD_COAST}
-    assert regions.australia(55).kerb_lines is None
+    assert regions.australia(55).kerb_lines([box], settings) is None  # the ACT's, from its own mirror
     assert not regions.TASMANIA.kerb_lines([box], settings).lines
 
 

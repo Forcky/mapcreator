@@ -6,10 +6,10 @@ whose outline it touches is asked for its parcels, in the region's CRS:
 - Victoria: Vicmap Property's parcels (`providers.vic.cadastre`), CC BY 4.0.
 - Queensland: the DCDB's cadastral parcels (`providers.qld.cadastre`), CC BY 4.0.
 - New South Wales: Spatial Services' cadastral lots (`providers.nsw.cadastre`), CC BY 4.0.
+- The ACT: its blocks (`providers.act.assets`), CC BY 4.0, from a local mirror where one is configured.
 
-A box in no state with a cadastre (South Australia, Western Australia, the Northern Territory, the ACT's own
-cadastre isn't asked) gets None, and its footpaths take the standard widths. Each state's parcels are credited only
-where it gave some (`Parcels.attributions`).
+A box in no state with a cadastre (South Australia, Western Australia, the Northern Territory) gets None, and its
+footpaths take the standard widths. Each state's parcels are credited only where it gave some (`Parcels.attributions`).
 
 Only parcels' shapes are asked for, with the one field that says whether a parcel is a road, water or an easement
 rather than land beside the reserve: never owners, titles or valuations. They're cached a box at a time, and only a
