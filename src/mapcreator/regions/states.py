@@ -24,6 +24,10 @@ VICTORIA = shapely.Polygon(_MURRAY + [(150.5, -37.8), (150.5, -39.6), (140.96, -
 _QLD_NSW = [(140.99, -29.0), (148.95, -29.0), (149.5, -28.6), (150.4, -28.65), (151.0, -28.85), (151.6, -28.95),
             (152.0, -28.55), (152.5, -28.35), (153.0, -28.25), (153.55, -28.16), (154.5, -28.16)]
 NSW = shapely.Polygon(_QLD_NSW + [(154.5, -37.8), (150.5, -37.8)] + _MURRAY[::-1])
+# The ACT, inside NSW's outline: its border runs along the ranges and is followed no closer than 0.05 degree.
+ACT = shapely.Polygon([(149.12, -35.10), (149.27, -35.22), (149.42, -35.31), (149.35, -35.37), (149.21, -35.36),
+                       (149.13, -35.45), (149.18, -35.60), (149.12, -35.94), (149.00, -35.94), (148.80, -35.76),
+                       (148.74, -35.55), (148.76, -35.32), (148.80, -35.28)])
 # Queensland, with Torres Strait: the NSW border, the 141st meridian north to the 26th parallel, west to the 138th
 # meridian, north through the Gulf to 9 degrees south (Torres Strait's islands, short of Papua New Guinea), then the
 # sea.

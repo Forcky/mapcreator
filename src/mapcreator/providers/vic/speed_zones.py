@@ -47,7 +47,7 @@ import shapely
 
 from mapcreator.providers import speed_zones as mirror
 from mapcreator.providers.base import Attribution
-from mapcreator.providers.speed_zones import SpeedZones, Zone, chains
+from mapcreator.providers.speed_zones import SpeedZones, Zone, chains, paired
 
 SOURCE = "vic_speed_zones"
 LAYER = "https://services-ap1.arcgis.com/sRWrfkKjSushj6ql/ArcGIS/rest/services/speed_zones_v2/FeatureServer/0"
@@ -130,36 +130,6 @@ def zone_from(attrs: dict, line: shapely.LineString, lonlat: bool, zone_id: int 
         forward, backward = None, limit
     return Zone(int(zone_id if zone_id is not None else attrs["ObjectId"]), "", "",
                 str(attrs.get("road_name") or "").strip(), forward, backward, line)
-
-
-def paired(zones: list[Zone], digits: int = 7) -> list[Zone]:
-    """Join the zones drawn on the same line (either way along it) into one with a limit each way: the two directions
-    of a road. Where two give the same direction a limit, the lower stands. A zone whose line no other shares stays
-    one-way (`core.speed_zones` gives it both ways)."""
-    groups: dict[tuple, list[Zone]] = {}
-    order = []
-    for z in zones:
-        key = tuple(tuple(round(c, digits) for c in xy) for xy in z.line.coords)
-        rev = key[::-1]
-        if key not in groups and rev in groups:
-            z = Zone(z.id, z.road_no, z.carriageway, z.name, z.backward, z.forward, z.line.reverse())
-            key = rev
-        if key not in groups:
-            groups[key] = []
-            order.append(key)
-        groups[key].append(z)
-    out = []
-    for key in order:
-        group = groups[key]
-        if len(group) == 1:
-            out.append(group[0])
-            continue
-        fwd = [z.forward for z in group if z.forward is not None]
-        back = [z.backward for z in group if z.backward is not None]
-        first = min(group, key=lambda z: z.id)
-        name = next((z.name for z in group if z.name), "")
-        out.append(Zone(first.id, "", "", name, min(fwd) if fwd else None, min(back) if back else None, first.line))
-    return out
 
 
 # -- reading the mirror ------------------------------------------------------------------------------------------------

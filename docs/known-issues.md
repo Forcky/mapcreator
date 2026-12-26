@@ -629,6 +629,15 @@ Phase 1 of the kerbs and footpaths research (`docs/ac-format.md`, "Kerbs and foo
 - **Not on:** a roundabout outside a town (a town one is kerbed round its outer edge: "Roundabouts", "Kerbs round a town roundabout"), slip ramps and forks, bridges (their kerb strip), tunnels, unsealed roads, motorways and fast trunk roads.
 - **The rest of the road stays as it was.** On Grasstree Hill only Risdon Vale's edge is kerbed (1.06-1.35 km), on Brinktop Road Richmond's streets (0-1.2 km), on the Esperance coast road Dover's: the AI line moves only on those stretches. The terrain's triangulation is one Delaunay over the whole corridor, so a few hundred terrain vertices far from a town can differ (diagonals of the lattice's squares, where four points are on a circle); the ground's shape doesn't.
 
+### The ACT's own data (speed zones, kerbs, street trees, blocks)
+
+In use where `act_assets` names the mirror (`providers/act/assets.py`). Built on seven Canberra roads on 26 Dec 2026, with 30 m heights; not yet driven in the game. With and without it: Duffy Street, which has no limit in OSM, gets one along all 2.2 km, a kerb to kerb width of 7.3 m, not 8.0 m, and 192 of its own trees; Limestone Avenue is kerbed for 2.1 km, not 1.0 km.
+
+- **Divided roads can miss their speed zone.** The ACT draws one line for a divided road's two carriageways, and on Limestone Avenue it lies about 19 m from ours, beyond the 15 m a zone is looked for within. OSM's `maxspeed` holds there, as before.
+- **Mountable and layback kerbs are drawn as the standard 150 mm one.** They're common in Canberra's newer suburbs.
+- **Tree heights are the canopy data's or the species' range.** The ACT has crowns with heights (2020), not used yet.
+- **The data is moved about 1.3 m to where OSM's roads stand** (`act/assets.py`, "Where they're placed"). If roads are ever placed differently, the mirror must be built again.
+
 ### Pram ramps (phase 3a)
 
 TSD-R18 type A ramps with yellow warning TGSIs (`docs/ac-format.md`, "Pram ramps"), at the route's mapped crossings, the signals' crosswalks across it and every kerbed side road's returns.

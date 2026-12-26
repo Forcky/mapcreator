@@ -13,6 +13,7 @@ serves every one of its customers, so allowing it to the worker would open it to
   (Top of Kerb) and `roaeof` (Edge of Formation, an unkerbed edge), in EPSG:28355.
 - **Glenorchy City Council Kerbs** (data.gov.au `glenorchy-city-council-kerbs`, CC BY 3.0 AU), the GeoPackage in
   `maps.gcc.tas.gov.au/OpenData/gpkg/kerbs.zip`, EPSG:28355, kerb lines with no type (0.5 m accuracy for 92%).
+- **The ACT's** come from a mirror of their own (`providers.act.assets`), read into the same `KerbLines`.
 - Clarence publishes nothing: kerbs there come from the rules and the cadastre (`core.kerbs.plan`).
 
 **Without the mirror** (not configured, or not reachable) kerbs come from the rules, as in phase 1, and a road inside
@@ -46,9 +47,14 @@ from mapcreator.providers.base import Attribution
 FORMAT_VERSION = 1
 EPSG = 28355
 KERB, EDGE = "kerb", "edge"
+# Where a source tells its kerbs apart (the ACT's, `providers.act.assets`): a road's own outer kerb, and one round a
+# traffic island. A plain KERB may be either.
+OUTER, ISLAND = "outer", "island"
+OWN_KERBS = (KERB, OUTER)  # the kinds that say a road is the source's own
 
 HOBART = "hobart"
 GLENORCHY = "glenorchy"
+ACT = "act"
 ATTRIBUTIONS = {
     HOBART: Attribution(
         dataset='"Road Formation" (Top of Kerb and Edge of Formation) from the City of Hobart',
@@ -61,6 +67,12 @@ ATTRIBUTIONS = {
         holder="© Glenorchy City Council",
         licence="CC BY 3.0 AU",
         licence_url="https://creativecommons.org/licenses/by/3.0/au/",
+    ),
+    ACT: Attribution(
+        dataset='"ACTGOV Kerb Assets" and "ACTGOV Traffic Island Assets" from the ACT Government',
+        holder="© Australian Capital Territory",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
     ),
 }
 HOBART_LAYER = ("https://services1.arcgis.com/NHqdsnvwfSTg42I8/arcgis/rest/services/Road_Formation/FeatureServer/0")
