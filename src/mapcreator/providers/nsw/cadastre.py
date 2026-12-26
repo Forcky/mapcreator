@@ -1,24 +1,23 @@
 """NSW Spatial Services' cadastre lots, queried by box and cached: where a NSW road reserve ends, for the footpath's
-back edge (`providers.parcels`, `core.kerbs`). Written, tested against the live service, and off.
+back edge and the paddock fences (`providers.parcels`, `core.kerbs`, `core.fences`).
 
 In the NSW Cadastre a road reserve is a gap between lots: on Crown Street, Surry Hills, no point of the centreline
 was in a lot, and the portal's RoadCorridor layer filled the gap exactly (probed 14 Dec 2026). Strata and stratum
 lots (`classsubtype` 3 and 4) sit over a standard lot, so only standard and part lots (1 and 2) are asked for, with
 no other field.
 
-The layer is `public/NSW_Cadastre/MapServer/9` ("Lot") on the SIX Maps server, which answers up to 1,000 features a
-request and pages; it now and then answers HTTP 500 and works on a retry (`providers.parcels._get` retries).
+The layer is "Lot" in the NSW Land Parcel Property Theme on the NSW Spatial Collaboration Portal. Its MapServer is
+read, not its FeatureServer: asked for the same 800 m box in Surry Hills, the MapServer's pages held every one of the
+1,745 lots its own list of ids gave, and the FeatureServer's left out 56 (26 Dec 2026). A page is 100 lots at most,
+whatever is asked for, and takes about 0.7 s.
 
-Why it's off: Spatial Services applies CC BY 3.0 AU, credited "© Spatial Services [date of extraction]", and its
-cadastral product sheets add that its material "should only be loaded on any external cloud platforms if Spatial
-Services' Intellectual Property remains unchanged, maintained and preserved". That's the term that keeps NSW's 5 m
-DEM off (`providers.ga.dem_5m.fine_sources`); once it's settled for one, it's settled for both, and `CADASTRE` joins
-`regions.MAINLAND_CADASTRES`.
+Licence: the item's own page says "Open" and "Creative Commons" and links the portal's terms of service, whose clause
+7.2 licenses open data on the portal under CC BY 4.0 unless stated otherwise (read 26 Dec 2026). The same lots are on
+the SIX Maps server too (`public/NSW_Cadastre`), under CC BY 3.0 AU on Spatial Services' product sheets, some of which
+add a term about external cloud platforms; the portal's page for this layer has no such term.
 """
 
 from __future__ import annotations
-
-import datetime
 
 import shapely
 
@@ -27,22 +26,18 @@ from mapcreator.providers import parcels as par
 from mapcreator.providers.base import Attribution
 from mapcreator.providers.tas_list.cadastre import esri_polygon
 
-URL = "https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Cadastre/MapServer/9"
-PAGE = 1000
+URL = ("https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Land_Parcel_Property_Theme_multiCRS/"
+       "MapServer/8")
+PAGE = 1000  # the server gives 100 at a time, and says when there's more
 WHERE = "classsubtype IN (1, 2)"  # StandardLot, StandardPartLot
 
-
-def attribution(extracted: datetime.date | None = None) -> Attribution:
-    when = (extracted or datetime.date.today()).isoformat()
-    return Attribution(
-        dataset="NSW Cadastre (Lot)",
-        holder=f"© Spatial Services {when}",
-        licence="CC BY 3.0 AU",
-        licence_url="https://creativecommons.org/licenses/by/3.0/au/",
-    )
-
-
-ATTRIBUTION = attribution()
+ATTRIBUTION = Attribution(
+    dataset="NSW Land Parcel Property Theme (Lot)",
+    holder="© State of New South Wales (Spatial Services, a business unit of the Department of Customer Service NSW)",
+    licence="CC BY 4.0",
+    licence_url="https://creativecommons.org/licenses/by/4.0/",
+    note="For current information go to spatial.nsw.gov.au.",
+)
 
 
 def lots(bbox, epsg: int, settings: Settings) -> list[shapely.Polygon]:

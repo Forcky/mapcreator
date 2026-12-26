@@ -1,0 +1,14 @@
+{
+  "track_id": "baskerville",
+  "waypoints": [
+    {"lon": 147.2956068, "lat": -42.7455124},
+    {"lon": 147.2971522, "lat": -42.7460962},
+    {"lon": 147.2973051, "lat": -42.7470899},
+    {"lon": 147.2975799, "lat": -42.7438498},
+    {"lon": 147.2956068, "lat": -42.7455124}
+  ],
+  "width": "as_mapped",
+  "layouts": "forward",
+  "spectators": true,
+  "circuit": true
+}

@@ -14,8 +14,11 @@ Regions are checked in order, best data first:
   NSW's SVTM and Victoria's EVCs ahead of NVIS in their states when those are mirrored, Victoria's and
   NSW's speed zones for the speed signs where mirrored (`providers.vic.speed_zones`,
   `providers.nsw.speed_zones`), and OSM
-  building footprints and power lines when a local OSM index is configured (none without one), and
-  Victoria's and Queensland's land parcels for the footpaths' back edges (`providers.parcels`).
+  building footprints and power lines when a local OSM index is configured (none without one), Queensland's
+  measured building outlines (`providers.building_outlines`), and
+  Victoria's, Queensland's and New South Wales' land parcels for the footpaths' back edges
+  (`providers.parcels`). In the ACT its own speed zones, kerbs, street trees and land parcels are
+  used where mirrored (`providers.act.assets`).
   That region works in the MGA zone of the
   route's mean longitude, so a route may cross a zone boundary (the Great
   Ocean Road crosses 144°E); over a route of tens of kilometres the extra
@@ -61,6 +64,8 @@ class Region:
     # The same footprints as `core.buildings.Building`s, with what the source says of each (kind, levels, height,
     # roof shape), for the scenery's models; or None, where the scenery takes `buildings` as they are.
     building_records: Callable[[tuple, Settings], list] | None = None
+    # The credits of the measured outlines among them, by `Building.source` ("" is `buildings_attribution`'s).
+    buildings_credits: dict[str, Attribution] = field(default_factory=dict, hash=False)
     # Overhead power lines (`core.power.Line`s) by bbox in the region's CRS, or None; one source per region.
     power: Callable[[tuple, Settings], list] | None = None
     power_attribution: Attribution | None = None
@@ -251,6 +256,38 @@ def _council_street_trees(epsg: int) -> Callable[[list, Settings], object]:
 _tas_street_trees = _council_street_trees(28355)
 
 
+def _au55_street_trees(boxes, settings: Settings):
+    """MGA zone 55's: the City of Melbourne's, and the ACT's from its own mirror (`act_assets`)."""
+    from mapcreator.providers.councils import street_trees as st
+
+    act = [b for b in boxes if st.ACT_TREES in st.areas_for(b, 28355)]
+    if not act:
+        return _tas_street_trees(boxes, settings)
+    if not settings.act_assets:
+        return None
+    from mapcreator.providers.act import assets
+
+    out = st.StreetTrees()
+    for box in act:
+        out = out.merged(assets.street_trees(settings.act_assets, box))
+    return out
+
+
+def _act_kerb_lines(boxes, settings: Settings):
+    """The ACT's kerb lines in the boxes, from its mirror (`act_assets`); None without it."""
+    if not settings.act_assets:
+        return None
+    from mapcreator.providers.act import assets
+    from mapcreator.providers.councils import kerb_lines as kl
+
+    out = kl.KerbLines()
+    for box in boxes:
+        got = assets.kerb_lines(settings.act_assets, box)
+        out.lines += got.lines
+        out.sources |= got.sources
+    return out
+
+
 def _tas_kerb_use(boxes, settings: Settings):
     """The City of Hobart's Road Kerb Use in the boxes, from the kerb lines' mirror (`kerb_lines`; or, in development,
     `live` from ArcGIS Online); None where it's not set, or the mirror has none. A restriction in two boxes is one."""
@@ -321,12 +358,14 @@ def _tas_speed_limits(boxes, settings: Settings):
 
 
 # The mainland states with speed zones: each one's outline (`regions.states`) and the setting that names its mirror.
-_SPEED_ZONES = {"VICTORIA": "vic_speed_limits", "NSW": "nsw_speed_limits"}
+_SPEED_ZONES = {"VICTORIA": "vic_speed_limits", "NSW": "nsw_speed_limits", "ACT": "act_assets"}
 
 
 def _speed_zone_provider(state: str):
     if state == "VICTORIA":
         from mapcreator.providers.vic import speed_zones
+    elif state == "ACT":
+        from mapcreator.providers.act import speed_zones
     else:
         from mapcreator.providers.nsw import speed_zones
     return speed_zones
@@ -584,33 +623,51 @@ TASMANIA = Region(
 AUSTRALIA_BBOX = (113.0, -44.0, 154.0, -10.0)
 
 
-def _osm_buildings(epsg: int) -> Callable[[tuple, Settings], list]:
-    """Footprints from the local OSM index, in the region's CRS. Without an index there are none:
-    public Overpass is for light development use, so it isn't asked for buildings at all."""
+def _building_outlines() -> tuple:
+    """The mainland's measured building outlines (`providers.building_outlines`): Queensland's."""
+    from mapcreator.providers.qld.buildings import OUTLINES as QLD
 
-    def buildings(bbox: tuple, settings: Settings) -> list:
-        if not settings.osm_index:
-            return []
+    return (QLD,)
+
+
+def _mainland_buildings_credits() -> dict[str, Attribution]:
+    return {s.name: s.attribution for s in _building_outlines()}
+
+
+def _mainland_building_records(epsg: int) -> Callable[[tuple, Settings], list]:
+    """The buildings in a box as `core.buildings.Building`s: a state's measured outlines and the local OSM index's
+    footprints with their `building=*`, levels, height and roof shape, put together (`core.measured_buildings`).
+    Without outlines, OSM's alone; without an index, the outlines alone: public Overpass is for light development use,
+    so it isn't asked for buildings at all. The stages ask for the same box, so it's put together once a build."""
+
+    def load(bbox: tuple, settings: Settings) -> list:
+        from mapcreator.core import measured_buildings
+        from mapcreator.providers import building_outlines
         from mapcreator.providers.osm import index
 
-        return index.buildings(settings.osm_index, bbox, epsg)
-
-    return buildings
-
-
-def _osm_building_records(epsg: int) -> Callable[[tuple, Settings], list]:
-    """`_osm_buildings`' footprints as `core.buildings.Building`s, with their `building=*`, levels, height and roof
-    shape."""
+        osm = index.building_records(settings.osm_index, bbox, epsg) if settings.osm_index else []
+        return measured_buildings.combine(building_outlines.measured(bbox, epsg, settings, _building_outlines()), osm)
 
     def records(bbox: tuple, settings: Settings) -> list:
-        if not settings.osm_index:
-            return []
-        from mapcreator.core import buildings as bc
-        from mapcreator.providers.osm import index
+        from mapcreator.providers import corridor_memo
 
-        return [bc.from_osm_tags(poly, tags) for poly, tags in index.building_records(settings.osm_index, bbox, epsg)]
+        key = ("buildings", epsg, tuple(bbox), str(settings.osm_index), str(settings.cache_dir))
+        return corridor_memo.shared(key, lambda: load(bbox, settings))
 
     return records
+
+
+def _mainland_buildings(epsg: int) -> Callable[[tuple, Settings], list]:
+    """`_mainland_building_records`' footprints alone, with the names of the measured sources among them
+    (`core.buildings.Footprints`)."""
+    records = _mainland_building_records(epsg)
+
+    def buildings(bbox: tuple, settings: Settings) -> list:
+        from mapcreator.core.buildings import Footprints
+
+        return Footprints(records(bbox, settings))
+
+    return buildings
 
 
 def _nvis_corridor(source: str, epsg: int, centre_xy, reach_m: float):
@@ -1048,12 +1105,13 @@ def _mainland_waterways_credits() -> dict[str, Attribution]:
 
 
 def _mainland_cadastres() -> tuple:
-    """The states' parcels for the footpaths (`providers.parcels`): Victoria's and Queensland's. NSW's is written and
-    off (`providers.nsw.cadastre`)."""
+    """The states' parcels for the footpaths and fences (`providers.parcels`): Victoria's, Queensland's and New South
+    Wales'."""
+    from mapcreator.providers.nsw.cadastre import CADASTRE as NSW
     from mapcreator.providers.qld.cadastre import CADASTRE as QLD
     from mapcreator.providers.vic.cadastre import CADASTRE as VIC
 
-    return (VIC, QLD)
+    return (VIC, QLD, NSW)
 
 
 def _mainland_parcels(epsg: int) -> Callable[[tuple, Settings], object]:
@@ -1063,7 +1121,12 @@ def _mainland_parcels(epsg: int) -> Callable[[tuple, Settings], object]:
     def parcels(bbox: tuple, settings: Settings):
         from mapcreator.providers import parcels as par
 
-        return par.lots(bbox, epsg, settings, _mainland_cadastres())
+        cadastres = _mainland_cadastres()
+        if settings.act_assets:
+            from mapcreator.providers.act import assets
+
+            cadastres += (assets.cadastre(),)
+        return par.lots(bbox, epsg, settings, cadastres)
 
     return parcels
 
@@ -1098,8 +1161,9 @@ def australia(zone: int) -> Region:
     from mapcreator.providers.ga.dem_s import ATTRIBUTION as DEM_S
 
     return Region(key=f"au{zone}", name="Australia", epsg=epsg, bbox=AUSTRALIA_BBOX, elevation=elevation,
-                  attributions=(OSM, DEM_S), buildings=_osm_buildings(epsg), buildings_attribution=OSM_BUILDINGS,
-                  building_records=_osm_building_records(epsg),
+                  attributions=(OSM, DEM_S), buildings=_mainland_buildings(epsg), buildings_attribution=OSM_BUILDINGS,
+                  building_records=_mainland_building_records(epsg),
+                  buildings_credits=_mainland_buildings_credits(),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
                   landmarks=_mainland_landmarks(epsg), landmarks_attributions=_mainland_landmarks_attributions(),
@@ -1123,8 +1187,10 @@ def australia(zone: int) -> Region:
                   road_survey=_mainland_road_survey(epsg),
                   road_survey_attributions=_mainland_road_survey_attributions(),
                   # The Cities of Melbourne's and Sydney's street trees (`providers.councils.street_trees`), in MGA
-                  # zones 55 and 56.
-                  street_trees=_council_street_trees(epsg) if zone in (55, 56) else None)
+                  # zones 55 and 56, and the ACT's (`providers.act.assets`), in zone 55.
+                  street_trees={55: _au55_street_trees, 56: _council_street_trees(28356)}.get(zone),
+                  # The ACT's kerbs (`providers.act.assets`).
+                  kerb_lines=_act_kerb_lines if zone == 55 else None)
 
 
 # What users are told is supported (names and extents for the map page): Tasmania with
