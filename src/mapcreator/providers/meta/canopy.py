@@ -84,7 +84,12 @@ class MetaCanopy:
         self.chunks: dict[tuple[str, int, int], np.ndarray] = {}  # (quadkey, cx, cy) -> bool "canopy near"
 
     def _quadkeys(self, lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
-        return np.array([quadkey(*tile_xy(a, b)) for a, b in zip(np.atleast_1d(lon), np.atleast_1d(lat))])
+        n = 2 ** ZOOM  # `tile_xy` for many points
+        x = (np.atleast_1d(lon) + 180.0) / 360.0 * n
+        y = (1.0 - np.arcsinh(np.tan(np.radians(np.atleast_1d(lat)))) / np.pi) / 2.0 * n
+        tiles = np.clip(np.column_stack([x, y]).astype(np.int64), 0, n - 1)
+        key, which = np.unique(tiles[:, 0] * n + tiles[:, 1], return_inverse=True)
+        return np.array([quadkey(int(k) // n, int(k) % n) for k in key], dtype=f"<U{ZOOM}")[which]
 
     def load_corridor(self, line_xy: np.ndarray, buffer_m: float) -> None:
         """Read (or take from the cache) every chunk the corridor touches. Raises if a file can't be read for any
