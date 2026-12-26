@@ -1,7 +1,7 @@
-"""Calder Park Raceway, Victoria (OSM way 295452674), with the shorter laps OpenStreetMap's links make, and the one that
-takes in the Thunderdome.
+"""Calder Park Raceway, Victoria (OSM way 295452674), with the shorter laps OpenStreetMap's links make.
 
-The oval's real banking is steeper than a road here may be (`core.section`'s most camber), so it's built flatter."""
+The 4.2 km lap that takes in the Thunderdome isn't built: the oval is banked at 24 degrees, and a road here tilts no more
+than about 10 (`core.section`), so it would come out nearly flat."""
 
 READING = {"source": "OpenStreetMap; the name is our reading, from the published lengths", "licence": "ODbL 1.0",
            "estimated": True}
@@ -12,5 +12,5 @@ FACTS = {
     "layouts": [{"way": 295452674, "key": "main", "name": "Full Circuit", **READING},
                 {"way": 295452675, "key": "national", "name": "National Circuit", **READING},
                 {"way": 322950992, "key": "club", "name": "Club Circuit", **READING},
-                {"way": 295452676, "key": "combined", "name": "Road and Oval", **READING}],
+                {"way": 295452676, "built": False, **READING}],
 }
