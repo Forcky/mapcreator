@@ -61,6 +61,9 @@
 # NSW's 1 m LiDAR for Mount Panorama, from an ELVIS order's zips (docs/data-sources.md, "NSW's 1 m LiDAR"):
 # python scripts/mirror_nsw_lidar.py <folder> <zip> ... Without it, the circuit is built on NSW's 5 m DEM.
 # nsw_lidar = "D:/mirror/nsw-lidar"                                        # MAPCREATOR_NSW_LIDAR
+# Queensland's and the ACT's 1 m LiDAR tiles, ordered from ELVIS by hand and laid out by
+# python scripts/mirror_lidar_surveys.py <folder> <zip> ... Without them, their roads are built on the 5 m DEMs.
+# lidar_surveys = "D:/mirror/lidar-surveys"                                # MAPCREATOR_LIDAR_SURVEYS
 
 # Where the code you run is published. ATTRIBUTION.txt points there for how the OSM data was selected (ODbL 4.6).
 # Empty (the default) leaves the address out.

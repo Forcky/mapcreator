@@ -93,6 +93,10 @@ class Settings:
     # survey, only those `providers/nsw/lidar_1m.py` lists (Mount Panorama's for now). A road wholly inside one is built
     # on it. Empty (the default) leaves such a road on NSW's 5 m DEM.
     nsw_lidar: str = ""
+    # A local folder of Queensland's and the ACT's 1 m LiDAR tiles, as `scripts/mirror_lidar_surveys.py` lays out ELVIS's
+    # zips: one sub-folder a survey, only those `providers/lidar_surveys.py` lists. A road with their data under it is
+    # built on them. Empty (the default) leaves it on the 5 m DEMs.
+    lidar_surveys: str = ""
 
 
 DEFAULT_TAS_DEM = (
@@ -140,4 +144,5 @@ def load() -> Settings:
         structures=get("MAPCREATOR_STRUCTURES", "structures", "").strip(),
         tas_lidar_projects=get("MAPCREATOR_TAS_LIDAR", "tas_lidar_projects", "").strip(),
         nsw_lidar=get("MAPCREATOR_NSW_LIDAR", "nsw_lidar", "").strip(),
+        lidar_surveys=get("MAPCREATOR_LIDAR_SURVEYS", "lidar_surveys", "").strip(),
     )
