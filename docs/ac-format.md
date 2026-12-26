@@ -25,7 +25,7 @@ A job with `"layouts": "both"` produces:
 ```
 
 - **Single layout:** a job with `forward` or `reverse` gets `<track_id>.kn5` plus `data/`, `ai/`, `map.png` and `ui/` at the track root, with no `models_*.ini`.
-- **Shared geometry:** a track with more than one layout has what they share once, in `<track_id>_shared.kn5`, with its materials and textures. A layout's own KN5 has its `AC_*` dummies, stage boards, a race track's things for that layout (its grid's paint, say), and the road where that's damp or dry ("Damp road" below). No mesh is in both. A layout always has at least one mesh in its own KN5 (`track_stage._never_empty`), as one with none hasn't been tried. Lower Swamp Road, both ways, went from a 39 MB download to 24 MB. A damp track built so works in game (`docs/known-issues.md`).
+- **Shared geometry:** a track with more than one layout has what they share once, in `<track_id>_shared.kn5`, with its materials and textures. A layout's own KN5 has its `AC_*` dummies, stage boards and a race track's things for that layout (its grid's paint, say). The road where that's damp or dry ("Damp road" below) is in `<track_id>_road_damp.kn5` and `<track_id>_road_dry.kn5`, one of each for both directions. No mesh is in two of them. A layout always has at least one mesh in its own KN5 (`track_stage._never_empty`), as one with none hasn't been tried. Lower Swamp Road, both ways, went from a 39 MB download to 24 MB. A damp track built so works in game (`docs/known-issues.md`).
 
 ## KN5
 
@@ -38,7 +38,7 @@ A job with `"layouts": "both"` produces:
   - The exception is a mesh a track script turns (a wind turbine's rotor, "Silos, towers and wind turbines"): it's the one child of a dummy `MC_ROTOR_<k>` at its hub, with its vertices about that point, because CSP can move and turn nodes but not meshes (acc-lua-sdk `lib_scene.lua`).
 - **Meshes:**
   - At most 65,535 vertices each, because indices are u16.
-  - Each vertex is 44 bytes: position, normal, uv, tangent.
+  - Each vertex is 44 bytes: position, normal, uv, tangent. Normals and tangents are rounded to 1/1024 (`kn5.DIRECTION_STEP`), at most 0.05 of a degree, because their last digits were a third of a download.
   - Triangles wind counter-clockwise when seen from above, so face normals point up.
   - lodIn and lodOut are both 0, meaning always drawn, but for the lodOut of paddock fences and spectators, which showed no effect in game ("Paddock fences").
 - **Axes:** AC x = east, y = up, z = −north, in metres around a local origin. That's a rotation, not a mirror, so winding is preserved.
