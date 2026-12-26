@@ -5,7 +5,8 @@ over and lands on its side. And there the game itself lets go of it: a car's flo
 near upright, and its body only once it's well past on its side, so in between it sinks into the ground and can fall
 through the world. (Custom Shaders Patch's own settings say as much: `FIX_GROUND_COLLIDERS`, "prevents cars from
 falling through ground", and `ENABLE_MESH_COLLIDER_SOONER`, "proper car-ground collisions when car is not driving
-straight", in its `general.ini`.) On Lower Swamp Road a car taken too fast through a hairpin did so in 4 of 8 drives.
+straight", in its `general.ini`.) On Lower Swamp Road a car taken too fast through a hairpin did so in 4 of 8 drives. Nor is
+a car still on its wheels stopped: on Lawrence Hargrave Drive AI cars went straight through a face at speed.
 
 A car's body meets a wall whichever way up it is. So ground too steep for a car to stand on gets an unseen wall along its
 face (`1WALL_BANK_###`): a car bumps along it, as along the rock it is.

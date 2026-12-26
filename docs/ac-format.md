@@ -20,6 +20,8 @@ A job with `"layouts": "both"` produces:
   ATTRIBUTION.txt
   centreline.geojson             ODbL: the centreline, heights, widths and surface runs the track was built from,
                                  and the side roads' stubs
+  combined_data.geojson          ODbL, where OSM's data is put together with another source's: those lists
+                                 (docs/data-sources.md)
 ```
 
 - **Single layout:** a job with `forward` or `reverse` gets `<track_id>.kn5` plus `data/`, `ai/`, `map.png` and `ui/` at the track root, with no `models_*.ini`.
@@ -73,8 +75,8 @@ A job with `"layouts": "both"` produces:
 | `1ROAD_JF<k>_###`, `1ROAD_JF<k>_G`, `1GRAVEL_JF<k>_…`, `1GRASS_JF<k>_V###L/R`, `1GRASS_JF<k>_I` (a shallow fork's gore stub, drawn as a slip ramp is; `<k>` its junction's id) | as a slip ramp's | as a slip ramp's |
 | `1GRASS_T###` (terrain) | GRASS | `terrain`: `ground` |
 | `1GRASS_T###P`, `…S`, `…T` and so on (terrain and skirt, with ground classes: each class's own meshes, named by their first chunk; `…C` the cut batters; the mainland's classes `…H`, `…A`, `…Q`, `…D`, `…U`, `…V`, `…E`, `…J`, `…L`, `…N`, `…O`, `…Z`) | GRASS | the class's, e.g. `terrain_moor`: `ground_moor` (see "Grass FX" below) |
-| `1WALL_RAIL_L/R###`, `1WALL_END_START/FINISH`, `1WALL_TRUNK_###`, `1WALL_POWER_n`, `1WALL_PIER_X<k>`, `1WALL_ABUT_X<k>`, `1WALL_BRIDGE_<k>L/R`, `1WALL_PIER_FB<n>` / `RB<n>`, `1WALL_ABUT_FB<n>` / `RB<n>`, `1WALL_SIGNAL_k` (signal posts), `1WALL_SIGN_k` (regulatory sign posts) `1WALL_PARKING_k` (parking sign posts), `1WALL_BUSSTOP_k` (bus stop posts, shelters and benches) `1WALL_BANK_###` (steep cuttings beside the road, `core/banks.py`) and `1WALL_BUILDINGS` (each building's street storey) (invisible, `isRenderable` 0) | solid barrier (no KEY: any physics mesh named WALL) | |
-| `RAIL_*`, `BUILDING_WALL_*`, `BUILDING_ROOF_*`, `BUILDING_SOFFIT_*` (see "Buildings" below), `WATER_*`, `POWER_*`, `FURNITURE_*`, `SIGNAL_k`, `SIGN_k` (regulatory signs and zebra stripes), `PARKING_k` (parking signs, bay marks and yellow lines), `LANES_k` (lane arrows and lane lines), `BUSSTOP_k` (bus stops) | visual only (no leading digit) | |
+| `1WALL_RAIL_L/R###`, `1WALL_END_START/FINISH`, `1WALL_TRUNK_###`, `1WALL_POWER_n`, `1WALL_PIER_X<k>`, `1WALL_ABUT_X<k>`, `1WALL_BRIDGE_<k>L/R`, `1WALL_PIER_FB<n>` / `RB<n>`, `1WALL_ABUT_FB<n>` / `RB<n>`, `1WALL_SIGNAL_k` (signal posts), `1WALL_SIGN_k` (regulatory sign posts) `1WALL_PARKING_k` (parking sign posts), `1WALL_BUSSTOP_k` (bus stop posts, shelters and benches), `1WALL_RETAINING_L/R<k>` (retaining walls), `1WALL_BANK_###` (steep cuttings beside the road, `core/banks.py`) and `1WALL_BUILDINGS` (each building's street storey) (invisible, `isRenderable` 0) | solid barrier (no KEY: any physics mesh named WALL) | |
+| `RAIL_*`, `BUILDING_WALL_*`, `BUILDING_ROOF_*`, `BUILDING_SOFFIT_*` (see "Buildings" below), `WATER_*`, `POWER_*`, `FURNITURE_*`, `SIGNAL_k`, `SIGN_k` (regulatory signs and zebra stripes), `PARKING_k` (parking signs, bay marks and yellow lines), `LANES_k` (lane arrows and lane lines), `BUSSTOP_k` (bus stops), `RETAINING_L/R<k>` (retaining walls) | visual only (no leading digit) | |
 | `ROADFADE_###` (the far ends of a road under the route's bridge) | visual only | `<road's material>_fade`: `<road texture>_fade` |
 | `BRIDGE_X<k>_ROAD`, `_CONCRETE`, `_SOFFIT`, `_RAIL` (a bridge over the route: its road, its concrete, its underside, its steel rail) | visual only | the road's material; `bridge_concrete` and `bridge_soffit`: `kerb`; `rail`: `steel` |
 | `BRIDGE_<k>` (the route's own bridge's parapets, fascia, abutments and piers), `BRIDGE_<k>_U` (its underside), `BRIDGE_<k>_RAIL` (the steel rail on its parapets) | visual only | `bridge_concrete` and `bridge_soffit`: `kerb`, as the bridges over the route; `rail`: `steel` |
@@ -797,6 +799,19 @@ A post and sign at every bus stop OSM maps beside the route, with a shelter only
 - **Trees and power poles** keep 1 m from every place a shelter may take, and from the post (the scenery stage, from `03_section/bus_stops.json`).
 - **Files:** `01_route/bus_stops.json` has `stops` (`node`, `at_m`, `side`, `d_m`, `xy`, `lonlat`, `shelter`, `bench`, `name`, `ref`), `skipped`, and `unavailable` with why no stop was looked at. `03_section/bus_stops.json` adds `station_m` and, for a shelter or bench, `spots`: every place it may stand clear of the buildings (`station_m`, `front_m`, `on_path`), the nearest the post first. `04_mesh/bus_stops.json` has the counts and `drawn`: each post's place and `moved_m`, and its `shelter` or `bench`, or why not.
 
+## Retaining walls beside the road (`core/retaining_walls.py`)
+
+Where a council maps a retaining wall above the road, the ground stands up behind a wall instead of running down to the road as a bank. Today that's the City of Gold Coast's record, from the kerb lines' mirror (docs/data-sources.md); everywhere else, and without the mirror, the ground is built as before.
+
+- **Which walls:** on each side, the nearest one within 30° of the road's direction and 9 m of its edge, for 4 m or more. A gap under 3 m is the same wall.
+- **The ground:** on those stations the ribbon's first column past the verge or footpath moves to the wall's foot, and its second to the wall's top, 0.35 m behind. The outer one stays on the elevation model, so the terrain past it is unchanged. The foot is level with the verge but for 3 in 100.
+- **The height** is the elevation model's 2 to 4 m behind the wall (it smooths a wall into a bank), and never more than the council's greatest height for that wall. Under 0.4 m there's no wall, so a wall holding the road itself up isn't drawn.
+- **Not drawn** across a side road's mouth, on a bridge, in a tunnel or on a race track.
+- **Meshes and materials:** `RETAINING_<L/R><k>`, visual, from 0.4 m under the foot to 0.06 m over the ground behind: `retaining_rock` (rock, rock and mortar, gabions), `retaining_block` (blocks, masonry), `retaining_sleeper` (timber sleepers) or `bridge_concrete` (concrete, concrete crib), drawn by `core/textures.py`.
+- **Solid:** `1WALL_RETAINING_<L/R><k>`, invisible, on the wall's face to 0.3 m over its top.
+- **Trees** we make up keep off the wall and the ground before it; a council's own street trees stay where they are.
+- **Files:** `03_section/retaining_walls.json` has `walls`: `side`, `row0` and `row1` (stations), `from_m`, `to_m`, `d_m` (the face's distance from the centreline at each), `height_m` and `look`. The mesh stage's summary counts those drawn.
+
 ## Kerbs and footpaths on town roads (`core/kerbs.py`)
 
 Phase 1 of the kerbs and footpaths research (24 Nov 2026; the maintainer's answer to Q1-Q14: "Yes to all", every proposal as written): kerbs and footpaths from rules, OSM's `sidewalk` tags and theLIST's cadastral parcels; and, where their mirror is configured, phase 2's data, the City of Hobart's, Glenorchy's and Waverley's own kerb lines (below). Hobart's street trees (phase 2) and phase 3's pram ramps and Hobart's parking bays, yellow lines and parking signs (below) are in; a bus stop gets its sign's post, and shelters are later. A job with `"kerbs": "none"` builds every road as before.
@@ -851,7 +866,7 @@ Phase 1 of the kerbs and footpaths research (24 Nov 2026; the maintainer's answe
 
 ## Steep cuttings (`core/banks.py`)
 
-A car's tyres grip the ground at any slope, so a car that runs wide drives up a cutting's face, tips over and lands on its side. The game itself then lets go of it: a car's floor meets the ground only while it's near upright and its body only once it's well past on its side, so in between it sinks in and can fall through the world. (CSP's own `general.ini` has settings against it: `FIX_GROUND_COLLIDERS`, `ENABLE_MESH_COLLIDER_SOONER`, `EXTEND_COLLIDER_BOXES`. They're the player's, not the track's.) The road and verge have no hole there. A car's body meets a wall whichever way up it is, so the mesh stage puts an unseen wall on ground a car can't stand on (`1WALL_BANK_###`), and a car bumps along the face instead.
+A car's tyres grip the ground at any slope, so a car that runs wide drives up a cutting's face, tips over and lands on its side. The game itself then lets go of it: a car's floor meets the ground only while it's near upright and its body only once it's well past on its side, so in between it sinks in and can fall through the world. (CSP's own `general.ini` has settings against it: `FIX_GROUND_COLLIDERS`, `ENABLE_MESH_COLLIDER_SOONER`, `EXTEND_COLLIDER_BOXES`. They're the player's, not the track's.) The road and verge have no hole there. A car still on its wheels isn't stopped either: on Lawrence Hargrave Drive, AI cars that ran wide went straight through a cutting's face at speed. A car's body meets a wall whichever way up it is, so the mesh stage puts an unseen wall on ground a car can't stand on (`1WALL_BANK_###`), and a car bumps along the face instead.
 
 - **Which ground:** steeper than 50 degrees, where a passenger car tips over sideways (its static stability factor, half its track over the height of its centre of gravity, is about 1.2 to 1.5: 50 to 56 degrees); in a face that rises 1 m or more; standing above the road's edge; within 20 m of that edge; no triangle with any of it over a road, side roads' stubs included.
 - **Where the wall is:** the face's own triangles, 5 cm further in, so a tyre beside it still stands on the ground.
