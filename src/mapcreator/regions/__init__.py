@@ -123,6 +123,11 @@ class Region:
     # `{"lon", "lat", "control"}` (`core.railways`), or None. Without it a build takes OpenStreetMap's word.
     level_crossings: Callable[[tuple, Settings], list] | None = None
     level_crossings_attribution: Attribution | None = None
+    # The state's own gates, cattle grids, fords and floodways near a route (its points in the region's CRS), as
+    # `providers.road_points.near` gives them, or None; and each `source`'s credit, for those the route used
+    # (`core.gates`).
+    road_points: Callable[[object, Settings], list] | None = None
+    road_points_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
     country: str = "Australia"
     state: str = ""
     height_datum: str = "AHD"
@@ -220,6 +225,27 @@ def _tas_kerb_lines(boxes, settings: Settings):
         out.lines += got.lines
         out.sources |= got.sources
     return out
+
+
+def _council_kerb_lines(epsg: int) -> Callable[[list, Settings], object]:
+    """The mainland councils' kerb lines in the boxes (in `epsg`), as `_tas_kerb_lines`: Waverley's, in MGA zone 56.
+    None where the mirror isn't set, or no box is in a council's area."""
+
+    def lines(boxes, settings: Settings):
+        from mapcreator.providers.councils import kerb_lines as kl
+
+        boxes = [b for b in boxes if kl.areas_for(b, epsg)]
+        if not settings.kerb_lines or not boxes:
+            return None
+        out = kl.KerbLines()
+        for box in boxes:
+            got = (kl.live(box, settings.cache_dir, settings.user_agent, epsg) if settings.kerb_lines == "live"
+                   else kl.read(settings.kerb_lines, box, epsg))
+            out.lines += got.lines
+            out.sources |= got.sources
+        return out
+
+    return lines
 
 
 def _council_street_trees(epsg: int) -> Callable[[list, Settings], object]:
@@ -1088,6 +1114,22 @@ def _mainland_parcels(epsg: int) -> Callable[[tuple, Settings], object]:
     return parcels
 
 
+def _mainland_road_points() -> tuple:
+    """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South Wales."""
+    from mapcreator.providers.nsw.road_points import ROAD_POINTS as NSW
+
+    return (NSW,)
+
+
+def _road_points(epsg: int) -> Callable[[object, Settings], list]:
+    def near(route_xy, settings: Settings) -> list:
+        from mapcreator.providers import road_points as rp
+
+        return rp.near(route_xy, epsg, settings, _mainland_road_points())
+
+    return near
+
+
 def mga_zone(lon: float) -> int:
     """UTM/MGA zone number for a longitude (Australia spans zones 49 to 56)."""
     return int(math.floor((lon + 180) / 6)) + 1
@@ -1127,14 +1169,17 @@ def australia(zone: int) -> Region:
                   waterways_credits=_mainland_waterways_credits(),
                   level_crossings=_nsw_level_crossings if zone in (54, 55, 56) else None,
                   level_crossings_attribution=_nsw_level_crossings_attribution() if zone in (54, 55, 56) else None,
+                  road_points=_road_points(epsg) if zone in (54, 55, 56) else None,
+                  road_points_attributions={p.source: p.attribution for p in _mainland_road_points()},
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
                   understorey=_vic_understorey(epsg),
                   grass=_mainland_grass(epsg), farms=_mainland_farms(epsg),
                   height_datum="AHD (approximately; SRTM-derived)",
                   # Brisbane City Council's parking lines (`providers.councils.parking_lines`) and the City of
-                  # Sydney's accessible parking (`providers.councils.sydney_bays`), in MGA zone 56, and the City of
-                  # Melbourne's parking bays (`providers.councils.melbourne_bays`), in zone 55.
-                  kerb_use={56: _council_kerb_use("parking_lines", "sydney_bays"),
+                  # Sydney's accessible parking (`providers.councils.sydney_bays`) and Waverley's parking
+                  # (`providers.councils.waverley`), in MGA zone 56, and the City of Melbourne's parking bays
+                  # (`providers.councils.melbourne_bays`), in zone 55.
+                  kerb_use={56: _council_kerb_use("parking_lines", "sydney_bays", "waverley"),
                             55: _council_kerb_use("melbourne_bays")}.get(zone),
                   # Victoria's and New South Wales' speed zones (`providers.vic.speed_zones`,
                   # `providers.nsw.speed_zones`); the two states lie in MGA zones 54 to 56.
@@ -1143,8 +1188,8 @@ def australia(zone: int) -> Region:
                   # The Cities of Melbourne's and Sydney's street trees (`providers.councils.street_trees`), in MGA
                   # zones 55 and 56, and the ACT's (`providers.act.assets`), in zone 55.
                   street_trees={55: _au55_street_trees, 56: _council_street_trees(28356)}.get(zone),
-                  # The ACT's kerbs (`providers.act.assets`).
-                  kerb_lines=_act_kerb_lines if zone == 55 else None)
+                  # The ACT's kerbs (`providers.act.assets`), and Waverley Council's (`providers.councils.waverley`).
+                  kerb_lines={55: _act_kerb_lines, 56: _council_kerb_lines(28356)}.get(zone))
 
 
 # What users are told is supported (names and extents for the map page): Tasmania with

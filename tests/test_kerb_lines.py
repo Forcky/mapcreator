@@ -126,6 +126,7 @@ def test_without_the_mirror_a_road_in_a_council_s_area_gets_a_warning_and_the_ru
     houses = [shapely.box(526000 + x, 5251015, 526008 + x, 5251025) for x in np.arange(300, 700, 12)]
 
     class Region:
+        epsg = 28355
         buildings = staticmethod(lambda bbox, st: houses)
         parcels = None
         buildings_attribution = parcels_attribution = None
