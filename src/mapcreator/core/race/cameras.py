@@ -21,6 +21,7 @@ from collections.abc import Callable
 import numpy as np
 import shapely
 
+from mapcreator.core.circuit import is_closed
 from mapcreator.core.package import ini
 from mapcreator.core.race import Built, Context, Venue
 
@@ -66,15 +67,6 @@ def _places(way: _Way) -> list[float]:
     for u in sorted(way.on(c.apex_m) for c in way.ctx.corners):
         if not at or u - at[-1] >= CORNERS_APART_M:
             at.append(u)
-    if not way.closed:
-        at = at or [way.lap / 2]
-        before, after = (math.ceil(d / MAX_GAP_M) for d in (at[0], way.lap - at[-1]))
-        out = [at[0] * k / before for k in range(1, before)]
-        out += [at[-1] + (way.lap - at[-1]) * k / after for k in range(after)]
-        for a, b in zip(at[:-1], at[1:]):
-            n = math.ceil((b - a) / MAX_GAP_M)
-            out += [a + (b - a) * k / n for k in range(n)]
-        return sorted(out)
     if len(at) > 1 and at[0] + way.lap - at[-1] < CORNERS_APART_M:
         at.pop()
     at = at or [0.0]
@@ -117,7 +109,10 @@ def _fov(distance: float, limits: tuple[float, float]) -> float:
 
 
 def plan(venue: Venue, ctx: Context) -> list[dict]:
-    """The cameras of both directions, `from_m` and `to_m` being metres on from the start line as each drives."""
+    """The cameras of both directions, `from_m` and `to_m` being metres on from the start line as each drives. None on a
+    road with two ends (a hillclimb), which gets any road's (`core.road_cameras`)."""
+    if not is_closed(ctx.xy):
+        return []
     walls = [shapely.Polygon(b["xy"]).buffer(0) for b in venue.buildings if len(b["xy"]) > 3]
     blocks = shapely.union_all(walls) if walls else None
     if blocks is not None:
@@ -131,8 +126,6 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
         for k, u in enumerate(at):
             to = u + min(AFTER_M, gaps[k] / 3)
             start = at[k - 1] + min(AFTER_M, gaps[k - 1] / 3)
-            if not way.closed:  # the first has the road from its start, the last to its end
-                start, to = start if k else 0.0, to if k + 1 < len(at) else way.lap
             length = ((to - start) % way.lap) or way.lap
             start = to - length
             cars = way.points(np.linspace(start, to, max(int(length / SAMPLE_M), 2) + 1)) + [0.0, 0.0, CAR_M]
@@ -147,20 +140,19 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
                 continue
             _, cam, seen, far = best
             out.append({"direction": direction, "at": [round(float(v), 2) for v in cam], "from_m": round(start % way.lap, 1),
-                        "to_m": round(to % way.lap if way.closed else to, 1), "seen": round(seen, 2), "fov": [_fov(far.max(), FOV_FAR),
+                        "to_m": round(to % way.lap, 1), "seen": round(seen, 2), "fov": [_fov(far.max(), FOV_FAR),
                                                                                       _fov(far.min(), FOV_NEAR)],
                         "estimated": True})
     return out
 
 
-def _views(records: list[dict], lap: float, closed: bool = True) -> list[tuple[dict, float, float]]:
-    """Each camera's stretch as fractions of the lap, end to end from 0 to 1; the one over the start line comes twice.
-    Up a hillclimb the last one has the rest of the road."""
+def _views(records: list[dict], lap: float) -> list[tuple[dict, float, float]]:
+    """Each camera's stretch as fractions of the lap, end to end from 0 to 1; the one over the start line comes twice."""
     order = sorted(records, key=lambda r: r["to_m"])
     ends = [r["to_m"] / lap for r in order]
     out = [(r, a, b) for r, a, b in zip(order, [0.0, *ends], ends) if b > a]
     if ends[-1] < 1.0:
-        out.append((order[0 if closed else -1], ends[-1], 1.0))
+        out.append((order[0], ends[-1], 1.0))
     return out
 
 
@@ -185,7 +177,7 @@ def layout(ctx: Context, lay) -> Built:
         return Built()
     way = _Way(ctx, lay.reverse)
     along = line_fraction(ctx, lay.reverse)
-    views = _views(records, way.lap, way.closed)
+    views = _views(records, way.lap)
     cuts = [0.0, *(along(b * way.lap) for _, _, b in views[:-1]), 1.0]
     sections = [("HEADER", {"VERSION": "3", "CAMERA_COUNT": str(len(views)), "SET_NAME": SET_NAME})]
     for k, (r, a, b) in enumerate(views):

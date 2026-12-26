@@ -7,7 +7,7 @@ import pytest
 import shapely
 
 from mapcreator.core import layout, race
-from mapcreator.core.race import cameras, markings, ripple_strips, rubber, start_lights
+from mapcreator.core.race import markings, ripple_strips, rubber, start_lights
 from mapcreator.core.scene import LocalFrame
 from mapcreator.pipeline import race_track
 from mapcreator.providers import venues
@@ -58,13 +58,6 @@ def test_the_rubber_stops_at_its_ends(climb):
     band, = rubber.layout(climb, FORWARD).meshes
     tri = band.positions.astype(float)[band.triangles]
     assert np.hypot(*(tri - np.roll(tri, 1, axis=1))[:, :, [0, 2]].transpose(2, 0, 1)).max() < 8  # none back to the start
-
-
-def test_its_cameras_cover_it_once_from_end_to_end(climb):
-    climb.records["cameras"] = cameras.plan(venue(), climb)
-    text = cameras.layout(climb, FORWARD).data["cameras.ini"].splitlines()
-    ins, outs = ([float(t.split("=")[1]) for t in text if t.startswith(k)] for k in ("IN_POINT=", "OUT_POINT="))
-    assert ins[0] == 0 and outs[-1] == 1 and ins[1:] == outs[:-1] and ins == sorted(ins)
 
 
 def road_model(length, **kw):
