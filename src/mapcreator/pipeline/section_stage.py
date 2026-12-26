@@ -15,6 +15,7 @@ from mapcreator.config import Settings
 from mapcreator.core import ai_line
 from mapcreator.core import circuit as circuit_core
 from mapcreator.core import centreline as cl
+from mapcreator.core import combined
 from mapcreator.core import crossing_roads as crossing_roads_core
 from mapcreator.core import dem_age
 from mapcreator.core import forks as forks_core
@@ -35,6 +36,7 @@ from mapcreator.core.layout import layouts_for
 from mapcreator.job import Job, Junctions, Kerbs
 from mapcreator.pipeline import profile_stage, race_track, route_stage
 from mapcreator.pipeline.workdir import WorkDir
+from mapcreator.providers.base import OSM
 from mapcreator.regions import FINE_DEM_M, job_region
 
 STAGE = "03_section"
@@ -61,6 +63,7 @@ BUS_STOPS = "bus_stops.json"
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     region = job_region(job.waypoints)
+    combined.clear(work.stage(STAGE))
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     runs = work.read_json(route_stage.STAGE, "runs.json")
 
@@ -383,6 +386,8 @@ def _kerb_use(work: WorkDir, job: Job, settings: Settings, region, c, runs: list
     summary = {"council": state, "council_zones": len(council), "osm_zones": len(osm), **parking_core.summary(zones)}
     work.write_json(STAGE, KERB_USE, {"version": parking_core.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}",
                                       "summary": summary, "zones": zones})
+    if council:
+        _combined_parking(work, job, region, c, half_l, half_r, kerbed, council, osm, got.attributions())
     if council:  # the council's data used: its credit beside the kerb lines' (`_plan_kerbs`)
         credits_path = work.stage(STAGE) / ATTRIBUTIONS
         credits = work.read_json(STAGE, ATTRIBUTIONS) if credits_path.exists() else []
@@ -391,6 +396,31 @@ def _kerb_use(work: WorkDir, job: Job, settings: Settings, region, c, runs: list
                 credits.append(asdict(a))
         work.write_json(STAGE, ATTRIBUTIONS, credits)
     return zones, summary
+
+
+def _combined_parking(work: WorkDir, job: Job, region, c, half_l, half_r, kerbed, council: list[dict],
+                      osm: list[dict], credits) -> None:
+    """A council's kerb restrictions and driveways with OSM's parking bays and driveways, for the track's combined data
+    (`core.combined`): each along the kerb it's on."""
+    s = np.asarray(c["s"], float)
+    items = []
+
+    def add(side: str, from_m: float, to_m: float, by, properties: dict) -> None:
+        offset = np.asarray(half_l if side == "L" else half_r, float) * (1 if side == "L" else -1)
+        items.append(combined.Item(combined.along(c["xy"], s, from_m, to_m, c["heading"], offset), by,
+                                   {"side": {"L": "left", "R": "right"}[side], "from_m": round(float(from_m), 1),
+                                    "to_m": round(float(to_m), 1), **properties}))
+
+    for zones, by in ((council, list(credits)), (osm, [OSM])):
+        for z in zones:
+            add(z["side"], z["from_m"], z["to_m"], by,
+                {k: v for k, v in z.items() if k not in ("side", "from_m", "to_m") and isinstance(v, (str, int, float))})
+    if any(z["type"] == parking_core.DRIVEWAY for z in council):  # both sources' are drawn (`pram_ramps`)
+        ways = route_stage.driveways(work, job)
+        for m in jn.mouths(ways, s, c["xy"], c["heading"], half_l, half_r, band_m=1.0, margin_m=0.0):
+            if kerbed.k[m.side][int(np.clip(np.searchsorted(s, (m.s0 + m.s1) / 2), 0, len(s) - 1))] > 0.5:
+                add(m.side, m.s0, m.s1, [OSM], {"type": parking_core.DRIVEWAY})
+    combined.write(work.stage(STAGE), "parking", items, region.to_lonlat())
 
 
 def kerb_use(work: WorkDir) -> list[dict]:
