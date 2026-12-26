@@ -73,9 +73,12 @@ class Ga5mDem(TiledDem):
                          fetch=fetch or wcs_fetch, resolution_m=5.0, attribution=ATTRIBUTION)
 
 
-def fine_sources(cache_dir: Path, region_epsg: int) -> list[TiledDem]:
+def fine_sources(cache_dir: Path, region_epsg: int, *, nsw_lidar: str = "") -> list:
     """The DEMs to try ahead of DEM-S for a road outside Tasmania, finest first. Each one only answers
     roads inside its own extent.
+
+    `nsw_lidar` is the local folder of NSW's 1 m LiDAR tiles (`providers.nsw.lidar_1m`): with it, a road wholly inside
+    one of the surveys approved there, Mount Panorama's for now, is built on those heights.
 
     NSW's statewide 5 m (and the ACT's) fills GA's holes at Mount Panorama, in Canberra, the Blue Mountains and the
     Putty Road. It comes after GA's, which is LiDAR throughout where NSW's is partly photogrammetry.
@@ -84,21 +87,25 @@ def fine_sources(cache_dir: Path, region_epsg: int) -> list[TiledDem]:
     `providers.qld.dem_1m.QldDem1m`, Queensland's 1 m LiDAR. The service says CC BY-SA, the surveys CC BY 4.0;
     share-alike would carry into every track. It would go first of all.
     """
+    from mapcreator.providers.nsw import lidar_1m
     from mapcreator.providers.nsw.dem_5m import NswDem5m
     from mapcreator.providers.vic.dem_10m import VicDem10m
 
-    return [Ga5mDem(cache_dir, region_epsg), NswDem5m(cache_dir, region_epsg), VicDem10m(cache_dir, region_epsg)]
+    nsw = NswDem5m(cache_dir, region_epsg)
+    return [*lidar_1m.sources(nsw_lidar, cache_dir, region_epsg, beyond=nsw), Ga5mDem(cache_dir, region_epsg), nsw,
+            VicDem10m(cache_dir, region_epsg)]
 
 
 class NationalElevation:
     """The finest DEM that covers the whole road, else DEM-S (see the module docstring)."""
 
-    def __init__(self, cache_dir: Path, region_epsg: int, *, fines: list | None = None, fine=None, coarse=None):
+    def __init__(self, cache_dir: Path, region_epsg: int, *, fines: list | None = None, fine=None, coarse=None,
+                 nsw_lidar: str = ""):
         from mapcreator.providers.ga.dem_s import ATTRIBUTION as DEM_S
         from mapcreator.providers.ga.dem_s import GaDemS
 
         if fines is None:
-            fines = [fine] if fine is not None else fine_sources(cache_dir, region_epsg)
+            fines = [fine] if fine is not None else fine_sources(cache_dir, region_epsg, nsw_lidar=nsw_lidar)
         self.fines = fines
         self.coarse = coarse if coarse is not None else GaDemS(cache_dir, region_epsg)
         self.decisions = cache_dir / "ga_dem_5m" / "decisions"
@@ -158,7 +165,8 @@ class NationalElevation:
         self.chosen, self.coverage = chosen, coverage
         if chosen is not None:
             self.resolution_m = chosen.resolution_m
-            self.attributions = (chosen.attribution, self.attributions[-1])  # DEM-S still fills any holes
+            credits = getattr(chosen, "attributions", None) or (chosen.attribution,)
+            self.attributions = (*credits, self.attributions[-1])  # DEM-S still fills any holes
         return tiles
 
     def sample(self, x, y) -> np.ndarray:
