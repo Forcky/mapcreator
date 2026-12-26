@@ -46,6 +46,7 @@
     circuit: $("circuit-toggle"),
     circuitHint: $("circuit-hint"),
     circuitChoice: $("circuit-choice"),
+    examplesLink: $("examples-link"),
     circuitInvite: $("circuit-invite"),
     spectators: $("spectators-toggle"),
     spectatorsChoice: $("spectators-choice"),
@@ -366,7 +367,7 @@
   }
 
   function setTracks(tracks) {
-    state.tracks = tracks;
+    state.tracks = tracks.sort((a, b) => a.name.localeCompare(b.name));
     if (state.map) {
       for (const track of tracks) {
         const flag = document.createElement("button");
@@ -1148,6 +1149,7 @@
     }
     el.circuitChoice.hidden = el.circuitInvite.hidden = !state.config.circuits;
     el.trackOther.hidden = !state.config.raceways;
+    el.examplesLink.hidden = !state.config.example_tracks;
     showSpectatorsChoice();
     if (state.config.circuits) {
       try {

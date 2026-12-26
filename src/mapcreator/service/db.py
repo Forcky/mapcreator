@@ -27,7 +27,7 @@ import json
 import secrets
 import sqlite3
 import time
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -83,6 +83,10 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS examples (
+    job_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS jobs_status_created ON jobs (status, created_at);
 CREATE INDEX IF NOT EXISTS jobs_route_hash ON jobs (route_hash, status);
@@ -375,8 +379,56 @@ class JobStore:
                 (now - keep_s,),
             ).fetchall()
             con.execute("DELETE FROM jobs WHERE status IN ('done', 'failed') AND finished_at < ?", (now - keep_s,))
+            con.execute("DELETE FROM examples WHERE job_id NOT IN (SELECT id FROM jobs)")
             con.execute("UPDATE jobs SET ip_hash = '' WHERE ip_hash != '' AND created_at < ?", (now - ip_hash_s,))
         return [json.loads(r["result_json"]) for r in old if r["result_json"]]
+
+    # ----- the ready-made tracks (`example_tracks`) -----
+
+    def queue_due_example(self, jobs: Mapping[str, Job], *, rebuild_s: float, retry_s: float,
+                          builds: Collection[str]) -> JobRecord | None:
+        """Queue the ready-made track most in need of a build, if nobody is waiting for one of their own.
+
+        `jobs`: each track's job, by name. One is due when it has no good build of that job from the last `rebuild_s`
+        and wasn't tried in the last `retry_s`. One at a time, so a person who asks meanwhile waits for one at most.
+        `builds`: what the worker asking can build, as for `claim_next`."""
+        now = self.clock()
+        with self._transaction() as con:
+            if con.execute("SELECT 1 FROM jobs WHERE status = 'queued' LIMIT 1").fetchone():
+                return None
+            due = []
+            for name, job in jobs.items():
+                if any(getattr(job, need) and need not in builds for need in WORKER_BUILDS):
+                    continue
+                rows = con.execute(
+                    "SELECT j.status, j.created_at, j.finished_at FROM examples e JOIN jobs j ON j.id = e.job_id "
+                    "WHERE e.name = ? AND j.route_hash = ?", (name, route_hash(job))).fetchall()
+                if any(r["status"] == "running" for r in rows):
+                    return None
+                good = max((r["finished_at"] for r in rows if r["status"] == "done"), default=0.0)
+                tried = max((r["created_at"] for r in rows), default=0.0)
+                if now - good >= rebuild_s and now - tried >= retry_s:
+                    due.append((good, tried, name))
+            if not due:
+                return None
+            name = min(due)[2]
+            job_id = new_job_id()
+            con.execute("INSERT INTO jobs (id, status, job_json, route_hash, ip_hash, created_at) "
+                        "VALUES (?, 'queued', ?, ?, '', ?)", (job_id, job_json(jobs[name]), route_hash(jobs[name]), now))
+            con.execute("INSERT INTO examples (job_id, name) VALUES (?, ?)", (job_id, name))
+        return self.get(job_id)
+
+    def good_examples(self) -> dict[str, JobRecord]:
+        """Each ready-made track's newest build that succeeded."""
+        with self._connect() as con:
+            rows = con.execute("SELECT e.name AS example, j.* FROM examples e JOIN jobs j ON j.id = e.job_id "
+                               "WHERE j.status = 'done' ORDER BY j.finished_at").fetchall()
+        return {r["example"]: JobRecord._from_row(r) for r in rows}
+
+    def example_name(self, job_id: str) -> str | None:
+        with self._connect() as con:
+            row = con.execute("SELECT name FROM examples WHERE job_id = ?", (job_id,)).fetchone()
+        return row["name"] if row else None
 
     # ----- operator commands (mapcreator-admin) -----
 
