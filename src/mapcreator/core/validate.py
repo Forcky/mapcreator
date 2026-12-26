@@ -389,11 +389,11 @@ def vertical_checks(rep: Report, label: str, line: ai_line.AiLine) -> None:
 def bend_hint_checks(rep: Report, label: str, line: ai_line.AiLine, road: RoadSurface, hints_ini: Path, *,
                      circuit: bool = False) -> None:
     """A warning, never a failure, at each bend AC's AI would take faster than the road allows: over a crest, down
-    a steep grade, with no banking, or braking for it over a crest (`ai_line.bend_hints`, #63). It says where the
-    bend is, the speeds, and what hint `data/ai_hints.ini` holds there. The bends are found from the AI file, as the
-    track stage found them, with the banking read from the road's triangles (`_banking`). Only where the car is over
-    the grip on a level road: elsewhere even 7% of banking away from the bend leaves the pace over 0.96, nowhere
-    near BEND_TRIGGER."""
+    a steep grade, with no banking, or braking for it over a crest or while turning (`ai_line.bend_hints`, #63). It
+    says where the bend is, the speeds, and what hint `data/ai_hints.ini` holds there. The bends are found from the
+    AI file, as the track stage found them, with the banking read from the road's triangles (`_banking`). Only where
+    the car is over the grip on a level road: elsewhere even 7% of banking away from the bend leaves the pace over
+    0.96, nowhere near BEND_TRIGGER."""
     level = ai_line.bend_paces(line)
     short = np.interp(np.asarray(line.length, dtype=float), level["s"], level["pace"]) < 1.0
     short[1:] |= short[:-1].copy()
@@ -415,6 +415,11 @@ def bend_hint_checks(rep: Report, label: str, line: ai_line.AiLine, road: RoadSu
         why = ([f"over a {b.crest_radius_m:.0f} m crest"] if np.isfinite(b.crest_radius_m) else []) + [
             f"{b.descent * 100:.1f}% downhill", f"{round(b.banking * 100, 1) + 0.0:.1f}% banking"]
         where = f"at {b.start:.0f}-{b.end:.0f} m along the AI line ({', '.join(why)})"
+        if b.turning:
+            rep.warnings.append(
+                f"{label}: the {b.radius_m:.0f} m bend {where}: having to brake for it while it turns, the car may "
+                f"do {b.ai_kmh:.0f} km/h at {b.at:.0f} m, where the grip left allows {b.road_kmh:.0f} km/h; {hint}")
+            continue
         if b.car_kmh is not None and b.car_kmh > b.ai_kmh + 1.0:
             # Braking over a crest: the car is furthest over on the bend's way in, so the bend is named by its
             # tightest radius over the hint, where the hint holds the AI's corner speed lowest.
