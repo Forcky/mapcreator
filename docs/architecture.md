@@ -12,7 +12,8 @@ route     01_route     snapped OSM centreline and its ways' tags (roads from the
                        (ramps.json); the roads crossing over or under it (crossings.json), and the railways and
                        paths crossing it (crossing_lines.json); the railway lines near it and its level crossings
                        (railways.json)
-                       a race track's surroundings and facts (venue.json)
+                       a race track's surroundings and facts (venue.json); where asked, the road first moved onto
+                       the one the height model shows (road_line.json, docs/road-line.md)
 profile   02_profile   DEM sampling, smoothing with a grade-change limit and grade cap, bridge dips filled, humps
                        under a road crossing over bridged; bridges the DEM doesn't hold (older than them, or too
                        coarse) found and warned about (dem_age.json)

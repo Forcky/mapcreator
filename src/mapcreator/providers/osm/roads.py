@@ -171,6 +171,10 @@ def selection_note(sel: dict[str, str], *, build: str, source_url: str = "") -> 
     track is made from a Derivative Database such as the index. `build` is `buildinfo.version()`, and
     `source_url` is where the code is published (`Settings.source_url`), left out when empty."""
     at = f" at {source_url}" if source_url else ""
+    if sel.get("followed_m"):
+        rest = selection_note({k: v for k, v in sel.items() if k != "followed_m"}, build=build, source_url=source_url)
+        return (f"{rest} {sel['followed_m']} m of the route was moved sideways onto the road seen in the State's 2 m "
+                f"height model, © State of Tasmania, CC BY 4.0 (src/mapcreator/core/road_bench.py{at}).")
     if sel.get("redrawn_ways"):
         rest = selection_note({k: v for k, v in sel.items() if k != "redrawn_ways"}, build=build, source_url=source_url)
         return (f"{rest} Short stretches of its way {', '.join(sel['redrawn_ways'].split())} were redrawn to follow the "

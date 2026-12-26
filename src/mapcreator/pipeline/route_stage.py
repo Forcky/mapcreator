@@ -32,7 +32,7 @@ from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import signs as signs_core
 from mapcreator.core.centreline import cumulative
 from mapcreator.job import Job, Junctions
-from mapcreator.pipeline import race_track
+from mapcreator.pipeline import follow_road, race_track
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import venues
 from mapcreator.providers.osm import graph as osm_graph
@@ -910,6 +910,23 @@ def _reversed(route: osm_graph.Route, order: dict, i0: int, i1: int) -> bool:
     return vote < 0
 
 
+def _find_moved(moved, route: osm_graph.Route, data: dict, tracks: dict, routable: bool, to_xy, points_xy: np.ndarray,
+                guide: list[np.ndarray] | None, max_length_km: float):
+    """The same route found again on the moved roads, or None where it isn't the same or the build refuses it."""
+    try:
+        found = find_guided_route(moved.on(data), moved.on(tracks), routable, to_xy, moved.points(points_xy),
+                                  [moved.points(leg) for leg in guide] if guide else guide, max_length_km)
+    except osm_graph.RouteError as e:
+        log.warning("route: refused once its road is moved (%s); the road stays as mapped", e)
+        return None
+    return found if _way_ids(found[0]) == _way_ids(route) else None
+
+
+def _way_ids(route: osm_graph.Route) -> list[int]:
+    ids = [route.ways[int(w)]["id"] for w in route.seg_way]
+    return [w for i, w in enumerate(ids) if i == 0 or ids[i - 1] != w]
+
+
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     region = job_region(job.waypoints)
 
@@ -930,6 +947,17 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                            job.max_length_km, circuit=job.circuit)
     except osm_graph.RouteError as e:
         raise locate(e, region.to_lonlat(), job.waypoints)  # so the page can mark where
+    moved, followed = None, None
+    if job.follow_road and not job.circuit and race_track.circuit_way(route) is None:
+        tagged = _road_nodes(data, region, settings, _bbox(job, 0.02))[0]
+        moved, followed = follow_road.follow(route, data, tracks, tagged, region, settings)
+        again = _find_moved(moved, route, data, tracks, routable, to_xy, np.column_stack([wx, wy]), guide,
+                            job.max_length_km) if moved is not None else None
+        if again is not None:
+            route, g, data = again
+        elif moved is not None:
+            moved, followed = None, {"left": "the route is another one once its road is moved"}
+        log.info("route: following the road in the height model: %s", followed)
     length = float(cumulative(route.xy)[-1])
 
     sharp = sharp_turns(route.xy)
@@ -964,9 +992,16 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     redrawn = line_fixes.redrawn({e["id"]: e["nodes"] for e in data["elements"]
                                   if e["type"] == "way" and e["id"] in on_route})
     work.write_json(STAGE, OSM_SELECTION, osm_roads.selection(settings)
-                    | ({"redrawn_ways": " ".join(map(str, redrawn))} if redrawn else {}))
+                    | ({"redrawn_ways": " ".join(map(str, redrawn))} if redrawn else {})
+                    | ({"followed_m": f"{followed['moved_m']:.0f}"} if moved is not None else {}))
+    (work.stage(STAGE) / follow_road.FILE).unlink(missing_ok=True)
+    if followed is not None:
+        work.write_json(STAGE, follow_road.FILE, followed | (
+            {"moved": [asdict(t) for t in moved.followed.stretches]} if moved is not None else {}))
     summary = {"length_m": round(length, 1), "retraced_m": round(route.retraced_m, 1), "ways": len(route_runs),
                "region": region.key, "sharp_turns": sharp} | ({"circuit": True} if job.circuit else {})
+    if followed is not None:
+        summary["follow_road"] = followed
     spans = route_access_spans(route)
     if spans:  # on tracks or forestry, permit or farm roads: what the preview noted, for the build's log
         summary["access"] = [{**sp, "from_m": round(sp["from_m"], 1), "to_m": round(sp["to_m"], 1)} for sp in spans]
@@ -981,8 +1016,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     (work.stage(STAGE) / BRIDGE_RECORDS).unlink(missing_ok=True)
     records, records_state = _bridge_records(route, region, settings)
     summary |= _write_crossings(g, route, region, work, records)
-    road_nodes = _road_nodes(data, region, settings, _bbox(job, 0.02)) if raceway is None else (None, None)
-    summary |= _write_crossing_lines(data, g, route, region, settings, work, records, road_nodes[0])
+    road_nodes = _road_nodes(data, region, settings, _bbox(job, 0.02), moved) if raceway is None else (None, None)
+    summary |= _write_crossing_lines(data, g, route, region, settings, work, records, road_nodes[0], moved)
     if road_nodes[0] is not None:  # a railway's crossing isn't a pedestrian's, whatever its `crossing` tag says
         road_nodes = ([n for n in road_nodes[0]
                        if n["tags"].get("railway") not in osm_index.ROAD_NODE_RAILWAY], road_nodes[1])
@@ -1009,7 +1044,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, RAMPS, {"version": found_ramps.pop("version"), "crs": f"EPSG:{region.epsg}",
                                        **found_ramps})
         summary |= {"ramps": len(found_ramps["ramps"])}
-        summary |= _write_driveways(data, route, region, settings, work)
+        summary |= _write_driveways(data, route, region, settings, work, moved)
         summary |= _write_signals(road_nodes, g, route, region, work)
         details = _street_details(region, settings, _bbox(job, 0.02))
         if details[0] is not None and not settings.osm_index:  # from Overpass: ATTRIBUTION.txt names their filters
@@ -1047,7 +1082,7 @@ def _credit(work: WorkDir, credits: list) -> None:
 
 
 def _road_nodes(data: dict, region, settings: Settings,
-                bbox: tuple[float, float, float, float]) -> tuple[list | None, str | None]:
+                bbox: tuple[float, float, float, float], moved=None) -> tuple[list | None, str | None]:
     """The tagged nodes on the roads in the same box the roads came from (the OSM index's `road_nodes`, or the roads
     query's own nodes from Overpass, narrowed from the roads answer already in hand, `data`), each `{"id", "xy",
     "tags"}` in the region's CRS; or None and why not (an OSM index built before they were kept, or Overpass not
@@ -1062,7 +1097,7 @@ def _road_nodes(data: dict, region, settings: Settings,
         return None, "the OSM index was built before traffic signals and other tagged road nodes were kept: rebuild it"
     except httpx.HTTPError:
         return None, "the Overpass server didn't answer"
-    elements = found_nodes["elements"]
+    elements = (moved.on(found_nodes) if moved is not None else found_nodes)["elements"]
     to_xy = region.to_xy()
     x, y = to_xy.transform([e["lon"] for e in elements], [e["lat"] for e in elements]) if elements else ([], [])
     return [{"id": e["id"], "xy": (float(a), float(b)), "tags": e.get("tags") or {}}
@@ -1175,7 +1210,8 @@ def _write_pedestrian_crossings(road_nodes: tuple[list | None, str | None], rout
     return {"pedestrian_crossings": len(found["crossings"])}
 
 
-def _write_driveways(data: dict, route: osm_graph.Route, region, settings: Settings, work: WorkDir) -> dict:
+def _write_driveways(data: dict, route: osm_graph.Route, region, settings: Settings, work: WorkDir,
+                     moved=None) -> dict:
     """Write driveways.json (`core.junctions.find_driveways`): the driveways, other service roads, tracks and private
     roads leaving the route, whose mouths are kept clear. They're found on a network of their own (the route's ways,
     the private roads touching them and the service roads and tracks), never the one the route was found on. Without
@@ -1187,6 +1223,7 @@ def _write_driveways(data: dict, route: osm_graph.Route, region, settings: Setti
     bbox = (float(min(lon)) - m, float(min(lat)) - m, float(max(lon)) + m, float(max(lat)) + m)
     try:
         service = osm_roads.service_ways_for_bbox(bbox, settings)
+        service = moved.on(service) if moved is not None else service
     except osm_roads.INDEX_ERRORS:
         why = "the OSM index was built before driveways, service roads and tracks were kept: rebuild it"
     except httpx.HTTPError:
@@ -1308,7 +1345,7 @@ LINES_MARGIN_DEG = 0.0085  # railways and paths are fetched in the route's box w
 
 
 def _write_crossing_lines(data: dict, g: osm_graph.RoadGraph, route: osm_graph.Route, region, settings: Settings,
-                          work: WorkDir, records=None, tagged: list[dict] | None = None) -> dict:
+                          work: WorkDir, records=None, tagged: list[dict] | None = None, moved=None) -> dict:
     """Write crossing_lines.json (`core.rail_and_paths`): the railways and paths crossing over or under the route, each
     over it with the whole bridge it's part of, its approaches and the roads that bridge passes over. Without them
     (an OSM index built before they were kept, or Overpass not answering) the file lists none and says why, and the
@@ -1320,6 +1357,7 @@ def _write_crossing_lines(data: dict, g: osm_graph.RoadGraph, route: osm_graph.R
     bbox = (float(min(lon)) - m, float(min(lat)) - m, float(max(lon)) + m, float(max(lat)) + m)
     try:
         lines = osm_roads.railways_and_paths_for_bbox(bbox, settings)
+        lines = moved.on(lines) if moved is not None else lines
     except osm_roads.INDEX_ERRORS:
         why = "the OSM index was built before railways and paths were kept: rebuild it"
     except httpx.HTTPError:
