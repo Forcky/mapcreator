@@ -87,7 +87,7 @@ Each step below is a decision or an account for the operator to set up. They are
      python -m mapcreator.providers.osm.index build raceways.osm.pbf raceways.sqlite
      ```
 
-     Without it, points on a circuit are refused or moved to a road nearby, as before.
+     Without it, points on a circuit are refused or moved to a road nearby, as before. The race tracks the page offers by name don't need it.
    - Once every worker runs a build that knows a job's guide, set `MAPCREATOR_ROUTE_GUIDE=true` on the web app: each job then carries the preview's path and the build follows it, so a road the preview passed isn't refused because the build's own routing found another way (`docs/data-flows.md`).
 4. **Web app.**
    - Deploy `deploy/examples/compose.web.yaml`, behind TLS on a public hostname (`MAPCREATOR_PUBLIC_URL`). The app serves `/robots.txt` and `/sitemap.xml`, and gives its pages a canonical link, at that address; without it the sitemap uses the address each request came in on and the pages carry no canonical link.
