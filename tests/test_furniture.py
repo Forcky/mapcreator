@@ -2,8 +2,10 @@
 
 import numpy as np
 import pytest
+import shapely
 
 from mapcreator.core import furniture
+from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame
 
 FRAME = LocalFrame(0.0, 0.0, 0.0)
@@ -21,12 +23,12 @@ def road(curvature: np.ndarray, step: float = 1.0):
                 half_r=np.full(n, HALF), slope_l=flat, slope_r=flat, superelevation=flat)
 
 
-def build(r, limits=None, rail_l=None, rail_r=None, unsealed=None):
+def build(r, limits=None, rail_l=None, rail_r=None, unsealed=None, **kw):
     n = len(r["s"])
     limits = np.full(n, 80.0) if limits is None else limits
     return furniture.furniture(r["s"], r["xy"], r["z"], r["heading"], r["curvature"], r["half_l"], r["half_r"],
                                r["slope_l"], r["slope_r"], r["superelevation"], limits, FRAME, rail_l, rail_r,
-                               unsealed=unsealed)
+                               unsealed=unsealed, **kw)
 
 
 def posts_by_side(meshes, r):
@@ -279,3 +281,65 @@ def test_ext_config_brightens_the_retroreflective_materials_only_at_night():
     assert "KEY_1=ksEmissive" in glow and "VALUE_1_OFF=0, 0, 0" in glow
     plain = package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="t")
     assert "MATERIAL_ADJUSTMENT" not in plain and "conditions.ini" not in plain
+
+
+# -- pram ramps --------------------------------------------------------------------------------------------------------
+
+def _kerbed(n):
+    every = {side: np.ones(n) for side in "LR"}
+    wide = {side: np.full(n, 1.5) for side in "LR"}
+    return kerbs_core.Kerbs(every, wide, wide, {side: np.zeros(n, bool) for side in "LR"})
+
+
+def _boards(meshes, r):
+    """The stations of the boards (CAMs' and speed signs') and how far off the middle each stands."""
+    pos = np.vstack([m.positions for m in meshes if m.material == furniture.RETRO_MATERIAL]).astype(float)
+    e, n, h = FRAME.from_ac(pos)
+    out = set()
+    for q in range(0, len(pos), 4):
+        if h[q:q + 4].max() < 100.0 + furniture.CAM_BOTTOM_M:
+            continue  # a guide post's reflector
+        p = np.array([e[q:q + 4].mean(), n[q:q + 4].mean()])
+        i = int(np.argmin(np.hypot(*(r["xy"] - p).T)))
+        out.add(i)
+    return sorted(out)
+
+
+def _ramp(r, a, b, side=-1.0):
+    """A pram ramp's ground on the kerb from station a to b: from the lip to past a footpath's post."""
+    left = np.column_stack([-np.sin(r["heading"]), np.cos(r["heading"])])[a:b + 1]
+    edge = r["xy"][a:b + 1]
+    return shapely.Polygon(np.vstack([edge + left * side * HALF, (edge + left * side * (HALF + 2.0))[::-1]]))
+
+
+def test_a_marker_or_speed_sign_due_on_a_pram_ramp_stands_beside_it():
+    k = np.zeros(600)
+    k[200:300] = 1 / 50.0
+    r = road(k)
+    n = len(k)
+    before = _boards(build(r, kerbs=_kerbed(n))[0], r)
+    on = [i for i in before if 230 < i < 270][0]
+    zone = _ramp(r, on - 2, on + 2)
+    meshes, info, _ = build(r, kerbs=_kerbed(n), ramps=zone)
+    after = _boards(meshes, r)
+    assert info["off_pram_ramps"] == {"moved": 1, "left_out": 0} and len(after) == len(before)
+    (moved,) = set(after) - set(before)
+    assert set(before) - set(after) == {on} and 2 < abs(moved - on) <= 4  # just clear of it, its half width too
+    # The speed sign near the start, on the left.
+    sign = min(before)
+    zone = _ramp(r, sign - 2, sign + 2, side=1.0)
+    _, info, _ = build(r, kerbs=_kerbed(n), ramps=zone)
+    assert info["off_pram_ramps"] == {"moved": 1, "left_out": 0}
+
+
+def test_a_marker_with_no_place_clear_of_a_ramp_isn_t_put_up():
+    k = np.zeros(600)
+    k[200:300] = 1 / 50.0
+    r = road(k)
+    n = len(k)
+    before = build(r, kerbs=_kerbed(n))[1]
+    _, info, _ = build(r, kerbs=_kerbed(n), ramps=_ramp(r, 150, 350))
+    assert info["off_pram_ramps"]["left_out"] == before["cams"] - info["cams"] > 0
+    assert "off_pram_ramps" not in before
+    # Without a kerb there's no pram ramp for it to stand on: the zone changes nothing.
+    assert build(r, ramps=_ramp(r, 150, 350))[1]["cams"] == build(r)[1]["cams"]

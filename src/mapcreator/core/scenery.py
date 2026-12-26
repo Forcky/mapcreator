@@ -17,6 +17,7 @@ ground point, so no building floats on a slope.
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 
 import numpy as np
@@ -56,6 +57,7 @@ TRUNK_SIDES = 8
 TRUNK_COLLIDER = (-1.0, 3.0)  # metres from the tree's ground: below any terrain mesh there, above a bonnet
 TRUNK_CHUNK_M = 400.0  # trunks are grouped into meshes by where they stand along the road, like the terrain
 TRUNK_MESH = "1WALL_TRUNK"
+MOVED_M = 0.5  # a trunk stood on the ground as built is counted as moved past this (`stand_trunks`)
 
 
 @dataclass
@@ -178,6 +180,26 @@ def trunk_colliders(xy: np.ndarray, ground: np.ndarray, radius: np.ndarray, edge
             name = f"{mesh}_{k:03d}" + (f"_{p}" if len(starts) > 1 else "")
             out.append(_prisms(name, xy[sel], ground[sel], radius[sel], frame))
     return out
+
+
+def stand_trunks(meshes: list[Mesh], ground) -> tuple[list[Mesh], int]:
+    """`meshes` with each trunk's collider stood on the ground as built, and how many moved by over MOVED_M. `ground`:
+    heights (AC y) at AC x/z points, NaN where there's none, whose trunks stay as they are. The scenery stage stands
+    trees on the height data, and the mesh stage, which runs beside it, may raise a road's bank over that or cut into
+    it: a trunk left where it was is buried, for a car to drive over, or hangs in the air."""
+    out, moved = [], 0
+    for m in meshes:
+        if not m.name.startswith(TRUNK_MESH) or not len(m.triangles):
+            out.append(m)
+            continue
+        pos = np.asarray(m.positions, float).reshape(-1, 2 * TRUNK_SIDES, 3)
+        by = ground(pos[:, :, [0, 2]].mean(axis=1)) + TRUNK_COLLIDER[0] - pos[:, :, 1].min(axis=1)
+        by = np.where(np.isfinite(by), by, 0.0)
+        moved += int((np.abs(by) > MOVED_M).sum())
+        pos = pos.copy()
+        pos[:, :, 1] += by[:, None]
+        out.append(dataclasses.replace(m, positions=pos.reshape(-1, 3).astype(np.asarray(m.positions).dtype)))
+    return out, moved
 
 
 def _prisms(name: str, xy: np.ndarray, ground: np.ndarray, radius: np.ndarray, frame: LocalFrame) -> Mesh:

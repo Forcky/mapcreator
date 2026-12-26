@@ -45,6 +45,7 @@ from mapcreator.core import street_lights as lights_core
 from mapcreator.core import crossing_roads, rail_and_paths, railways, stone_arches
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
+from mapcreator.core import banks, validate
 from mapcreator.core import water as water_core
 from mapcreator.core.layout import layouts_for
 from mapcreator.core.scene import LocalFrame, Material, Scene
@@ -1105,6 +1106,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Nor in a tunnel's box, between its walls.
     furn_mouths = furniture_mouths(mouths, drive_masks, decks.parapet if decks and decks.bridges else None,
                                    tun.walls if tun else None, crossing_plan.masks)
+    ramp_zone = pram_core.zone(kerb.pram if kerb is not None else None, c["s"], c["xy"], c["heading"],
+                               sec["half_left"], sec["half_right"], plan)
     furn, furn_stats, atlas = ([], {"skipped": "race track"}, None) if place is not None else furniture.furniture(
         c["s"], c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
         sec["slope_left"], sec["slope_right"], sec["superelevation"], limits, frame, masks["L"], masks["R"],
@@ -1112,7 +1115,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         mouth_l=furn_mouths["L"] if furn_mouths is not None else None,
         mouth_r=furn_mouths["R"] if furn_mouths is not None else None,
         **({"no_cams": rb_core.cam_mask(rings, c["s"])} if rings else {}),
-        kerbs=kerb.kerbs if kerb is not None else None, limits_reverse=limits_back)
+        kerbs=kerb.kerbs if kerb is not None else None, limits_reverse=limits_back, ramps=ramp_zone)
     if decks and decks.bridges and atlas is not None:
         furn += bridges_core.reflectors(decks, rb, frame, atlas)
     meshes += furn
@@ -1143,8 +1146,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Regulatory signs and zebra crossings (`core.signs`): GIVE WAY and STOP where OSM tags them, ONE WAY and NO ENTRY
     # from `oneway`, pedestrian crossings' signs and stripes; kept out of the same mouths as the signals' posts.
     sgn = _signs(work, job, found, plan, c, sec, frame, meshes, dem, drive, post_mouths, sig, kerb,
-                 ramp_zone=pram_core.zone(kerb.pram if kerb is not None else None, c["s"], c["xy"], c["heading"],
-                                          sec["half_left"], sec["half_right"], plan))
+                 ramp_zone=ramp_zone)
     meshes += sgn.meshes
     (out / SIGNS).unlink(missing_ok=True)
     if sgn.records:
@@ -1201,7 +1203,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             crossed_kerb, crossing_plan.masks)
     light_plan = lights_core.plan(c["s"], c["run"], [r["tags"] for r in runs], sec["half_left"], sec["half_right"],
                                   kerb.kerbs.k if kerb is not None else None, rails=masks,
-                                  blocked=light_mouths) if place is None else None
+                                  blocked=light_mouths, wide=lights_core.runs_wide(
+                                      c["s"], c["curvature"], sec["superelevation"], np.fmax(limits, limits_back),
+                                      [("R" if r["island_side"] == "left" else "L", *map(int, r["mouth"]["rows"]))
+                                       for r in rings or []])) if place is None else None
     if light_plan is not None:
         np.savez_compressed(out / STREET_LIGHTS, **light_plan.arrays())
     if not job.circuit:  # a circuit's road has no ends to wall off
@@ -1367,6 +1372,17 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                 textures[name] = str(out / f"{name}.png")
                 image.save(textures[name])
         race_stats = {k: len(v) for k, v in work.read_json(STAGE, race_track.RECORDS)["records"].items()}
+    # The steep cuttings beside the road made solid (`core.banks`), on all the ground and road as built. Not a race
+    # track's: its barriers and run-offs say what stops a car there.
+    bank_stats = None
+    if place is None:
+        paved = [np.asarray(m.positions, float)[np.asarray(m.triangles)] for m in meshes
+                 if validate.is_road_mesh(m.name) and len(m.triangles)]
+        over = validate._Cover(np.concatenate(paved)).top
+        solid_banks, bank_stats = banks.solid(
+            meshes, frame.to_ac(c["xy"][:, 0], c["xy"][:, 1], c["z"]), np.maximum(sec["half_left"], sec["half_right"]),
+            c["s"], lambda xz: np.isfinite(over(xz)))
+        meshes += solid_banks
     used = {m.material for m in meshes}
     look = gmap.look if gmap is not None else grass.TASMANIA
     scene = Scene(
@@ -1494,6 +1510,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         "signals": sig.stats,
         "signs": sgn.stats,
         "fences": fenced.stats,
+        **({"solid_banks": bank_stats} if bank_stats is not None else {}),
         "water": water_summary,
         "ground": ground_summary,
     } | ({"race_track": race_stats} if race_stats is not None else {}) | (
