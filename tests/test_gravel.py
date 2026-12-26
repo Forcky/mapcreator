@@ -244,14 +244,15 @@ def test_ext_config_tyres_fx_and_gravel_materials():
     assert "TYRES_FX" not in sealed and sealed["GRASS_FX"]["OCCLUDING_MATERIALS"] == "road"
 
 
-@pytest.mark.parametrize("unsealed,length,tags", [
-    (0.0, 6800.0, []), (5200.0, 6800.0, ["gravel", "rally"]), (100.0, 6800.0, ["gravel"]),
-    (3400.0, 6800.0, ["gravel"]),  # exactly half: not more than half
+@pytest.mark.parametrize("unsealed,length,circuit,tags", [
+    (0.0, 6800.0, False, ["rally"]), (100.0, 6800.0, False, ["gravel", "rally"]),  # any road with two ends is a stage
+    (0.0, 6800.0, True, []), (5200.0, 6800.0, True, ["gravel", "rally"]), (100.0, 6800.0, True, ["gravel"]),
+    (3400.0, 6800.0, True, ["gravel"]),  # exactly half: not more than half
 ])
-def test_ui_track_tags(unsealed, length, tags):
-    assert package.surface_tags(unsealed, length) == tags
-    text = package.ui_track_json(name="x", description="y", tags=["point to point", *package.surface_tags(
-        unsealed, length)], lat=-42.0, lon=147.0, country="Australia", city="Tasmania", length_m=length,
+def test_ui_track_tags(unsealed, length, circuit, tags):
+    assert package.stage_tags(unsealed, length, circuit) == tags
+    text = package.ui_track_json(name="x", description="y", tags=["point to point", *package.stage_tags(
+        unsealed, length, circuit)], lat=-42.0, lon=147.0, country="Australia", city="Tasmania", length_m=length,
         width_m=(4.0, 4.0), run="point-to-point", version="t", year=2026, pitboxes=5)
     assert json.loads(text)["tags"] == ["point to point", *tags]
 

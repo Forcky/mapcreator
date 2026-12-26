@@ -287,7 +287,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     race_keys = {k for k in package.RACE_SURFACES for m in scene.meshes if m.name[:1].isdigit() and k in m.name}
     has_footway = any(m.name.startswith(kerbs_core.FOOTWAY) for m in scene.meshes)
     unsealed_m = _unsealed_m(c["s"], sec)
-    surface_tags = package.surface_tags(unsealed_m, float(c["s"][-1] - c["s"][0]))
+    stage_tags = package.stage_tags(unsealed_m, float(c["s"][-1] - c["s"][0]), job.circuit)
     unsealed_note = (f" {unsealed_m / 1000:.1f} km of {(c['s'][-1] - c['s'][0]) / 1000:.1f} km unsealed."
                      if unsealed_m > 0 else "")
     # On a track or a forestry, permit or farm road: say the real roads may be closed (the forestry research's Q8).
@@ -586,7 +586,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         )
         _write_text(ui_dir / "ui_track.json", package.ui_track_json(
             name=name, description=description,
-            tags=["circuit" if job.circuit else "point to point", "real road", country.lower(), region.name.lower()] + surface_tags,
+            tags=["circuit" if job.circuit else "point to point", "real road", country.lower(), region.name.lower()] + stage_tags,
             lat=float(lat), lon=float(lon), country=country, city=city, length_m=road.length,
             width_m=(float(width.min()), float(width.max())), run=run_as, version=__version__,
             year=dt.date.today().year, priority=(1 if key and lay == layouts[0] and condition != damp.DRY_ROAD
