@@ -60,7 +60,7 @@ from mapcreator.job import Job, Signals
 from mapcreator.pipeline import profile_stage, race_track, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import masonry_bridges
-from mapcreator.providers.base import OSM, OSM_BARRIERS, OSM_LINES
+from mapcreator.providers.base import OSM, OSM_BARRIERS, OSM_LINES, OSM_STREET_LIGHTS
 from mapcreator.regions import FINE_DEM_M, job_region
 
 STAGE = "04_mesh"
@@ -746,6 +746,32 @@ def furniture_mouths(*masks: dict[str, np.ndarray] | None) -> dict[str, np.ndarr
     if not given:
         return None
     return {k: np.logical_or.reduce([np.asarray(m[k], bool) for m in given]) for k in "LR"}
+
+
+def traced_lights(region, settings: Settings, c):
+    """OpenStreetMap's street lights round the route, (e, n, height, arm) each; none where they can't be read."""
+    source = getattr(region, "traced_lights", None)
+    try:
+        got = source(kerbs_core.stretch_boxes(c["xy"], np.ones(len(c["xy"]), bool)), settings) if source else None
+    except Exception as e:  # noqa: BLE001 - the rule places them instead
+        log.warning("OSM's street lights unavailable (%s: %s); spaced by the rule", type(e).__name__, e)
+        got = None
+    return () if got is None else got
+
+
+def with_traced_lights(plan, credits: list, traced, c, sec, region, out: Path) -> tuple:
+    """The street lights' `plan` and `credits` with OpenStreetMap's (`traced`) added where they run along the road, and
+    the list of both written where a council's stand beside it too (`core.combined`)."""
+    if not len(traced):
+        return plan, credits
+    councils = len(plan.columns) if plan is not None else 0
+    plan = lights_core.with_traced(plan, c["s"], c["xy"], c["heading"], sec["half_left"], sec["half_right"], traced)
+    if plan is None or len(plan.columns) == councils:
+        return plan, credits
+    combined.write(out, "street_lights", [
+        combined.Item(shapely.Point(row[2:4]), credits if k < councils else [OSM_STREET_LIGHTS], {"height_m": float(row[4])})
+        for k, row in enumerate(plan.columns)], region.to_lonlat())
+    return plan, [*credits, OSM_STREET_LIGHTS]
 
 
 def up_to_mouths_on_arcs(blocked: dict[str, np.ndarray], found, plan, rings, c, sec, *others) -> dict[str, np.ndarray]:
@@ -1601,6 +1627,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                               sec["half_right"], columns)
     if light_plan is None or not len(light_plan.columns):
         light_credits = []
+    if place is None:
+        light_plan, light_credits = with_traced_lights(light_plan, light_credits, traced_lights(region, settings, c), c, sec,
+                                                       region, out)
     if light_plan is not None:
         np.savez_compressed(out / STREET_LIGHTS, **light_plan.arrays())
     if not job.circuit:  # a circuit's road has no ends to wall off
