@@ -88,7 +88,7 @@ class Building:
     height: float | None = None  # metres to the top of the roof, from the source
     roof: str | None = None  # "flat", "gable" or "hip", from the source
     coverage: float = 0.0  # share of the ground within COVERAGE_M under a roof (`select`)
-    osm: bool = False  # levels, height or roof shape came from OpenStreetMap
+    osm: bool = False  # its kind, levels, height or roof shape, or part of its outline, came from OpenStreetMap
     # A measured building (`core.measured_buildings`): the eaves' height above the ground at the footprint's middle, with
     # `height` its highest point above the same. None where the source has no such survey.
     eave: float | None = None
@@ -160,6 +160,7 @@ def join_osm(buildings: list[Building], osm: list[tuple[shapely.Polygon, dict]])
         _take_osm(b, tags)
         if b.kind == "unknown":
             b.kind = OSM_KINDS.get(tags.get("building", ""), "unknown")
+            b.osm |= b.kind != "unknown"
         joined += (b.levels, b.height, b.roof, b.kind) != before
     return joined
 

@@ -20,6 +20,8 @@ A job with `"layouts": "both"` produces:
   ATTRIBUTION.txt
   centreline.geojson             ODbL: the centreline, heights, widths and surface runs the track was built from,
                                  and the side roads' stubs
+  combined_data.geojson          ODbL, where OSM's data is put together with another source's: those lists
+                                 (docs/data-sources.md)
 ```
 
 - **Single layout:** a job with `forward` or `reverse` gets `<track_id>.kn5` plus `data/`, `ai/`, `map.png` and `ui/` at the track root, with no `models_*.ini`.

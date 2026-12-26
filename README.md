@@ -78,7 +78,7 @@ Each stage writes its output to disk and can be rerun on its own. See [docs/arch
 
 - Only sources whose licences allow building and redistributing derived tracks: OpenStreetMap (ODbL), Creative Commons BY government data, CC0 textures. See [docs/data-sources.md](docs/data-sources.md).
 - No Google, Esri, Bing or Mapbox content. Their terms forbid this use whether or not anyone pays.
-- Every track carries an `ATTRIBUTION.txt` and a `centreline.geojson` (ODbL) for the road data it was built from.
+- Every track carries an `ATTRIBUTION.txt` and a `centreline.geojson` (ODbL) for the road data it was built from, and a `combined_data.geojson` (ODbL) where it mixes OpenStreetMap's data with other sources'.
 
 ## Running the hosted service locally
 
