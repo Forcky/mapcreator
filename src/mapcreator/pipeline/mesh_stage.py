@@ -597,7 +597,7 @@ def up_to_mouths_on_arcs(blocked: dict[str, np.ndarray], found, plan, rings, c, 
 def speed_limits(region, settings: Settings, c, runs: list[dict]):
     """The limits the furniture uses, forward and backward (`core.speed_zones`): the region's speed zones where they
     cover the route, OSM's `maxspeed` elsewhere. Returns (forward, backward, summary, credits): the summary None where
-    the region has no speed zones (the MGA zones Victoria and NSW aren't in), the credits those of the zones used. Without
+    the region has no speed zones (the MGA zones Victoria, NSW and WA aren't in), the credits those of the zones used. Without
     the zones (not configured, or the mirror can't be read) every limit is OSM's, with a warning where the route
     looks to be on a State road; the summary's `state` says which (`not_configured`, `unavailable` or `ok`)."""
     from mapcreator.core import speed_zones

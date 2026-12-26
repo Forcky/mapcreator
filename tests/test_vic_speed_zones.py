@@ -138,7 +138,7 @@ RUNS = [{"tags": {"highway": "secondary", "maxspeed": "70"}}]
 
 def test_victoria_s_regions_read_the_mirror_and_credit_dtp(tmp_path):
     region = australia(55)
-    assert australia(54).speed_limits is not None and australia(50).speed_limits is None
+    assert australia(54).speed_limits is not None and australia(53).speed_limits is None
     path = tmp_path / "vic.sqlite"
     vsz.write_mirror(path, [vsz.Zone(1, "", "", "", 60, 50, shapely.LineString([(145.35, -37.881), (145.35, -37.87)]))],
                      {})

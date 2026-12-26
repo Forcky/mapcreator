@@ -11,9 +11,9 @@ Regions are checked in order, best data first:
   ESA WorldCover trees typed by NSW's State Vegetation Type Map in NSW and NVIS 7.0's
   vegetation subgroups elsewhere when their mirrors are configured, ground classes for the grass
   from NVIS, ABARES' land use and WorldCover when the NVIS mirror is (`core.landcover`), with
-  NSW's SVTM and Victoria's EVCs ahead of NVIS in their states when those are mirrored, Victoria's and
-  NSW's speed zones for the speed signs where mirrored (`providers.vic.speed_zones`,
-  `providers.nsw.speed_zones`), and OSM
+  NSW's SVTM and Victoria's EVCs ahead of NVIS in their states when those are mirrored, Victoria's,
+  NSW's and WA's speed zones for the speed signs where mirrored (`providers.vic.speed_zones`,
+  `providers.nsw.speed_zones`, `providers.wa.speed_zones`), and OSM
   building footprints and power lines when a local OSM index is configured (none without one), and
   Victoria's and Queensland's land parcels for the footpaths' back edges (`providers.parcels`).
   That region works in the MGA zone of the
@@ -316,12 +316,16 @@ def _tas_speed_limits(boxes, settings: Settings):
 
 
 # The mainland states with speed zones: each one's outline (`regions.states`) and the setting that names its mirror.
-_SPEED_ZONES = {"VICTORIA": "vic_speed_limits", "NSW": "nsw_speed_limits"}
+_SPEED_ZONES = {"VICTORIA": "vic_speed_limits", "NSW": "nsw_speed_limits",
+                "WESTERN_AUSTRALIA": "wa_speed_limits"}
+_SPEED_ZONE_MGA = (49, 50, 51, 52, 54, 55, 56)  # the MGA zones those states lie in
 
 
 def _speed_zone_provider(state: str):
     if state == "VICTORIA":
         from mapcreator.providers.vic import speed_zones
+    elif state == "WESTERN_AUSTRALIA":
+        from mapcreator.providers.wa import speed_zones
     else:
         from mapcreator.providers.nsw import speed_zones
     return speed_zones
@@ -1072,10 +1076,11 @@ def australia(zone: int) -> Region:
                   # Melbourne's parking bays (`providers.councils.melbourne_bays`), in zone 55.
                   kerb_use={56: _council_kerb_use("parking_lines", "sydney_bays"),
                             55: _council_kerb_use("melbourne_bays")}.get(zone),
-                  # Victoria's and New South Wales' speed zones (`providers.vic.speed_zones`,
-                  # `providers.nsw.speed_zones`); the two states lie in MGA zones 54 to 56.
-                  speed_limits=_mainland_speed_limits(epsg) if zone in (54, 55, 56) else None,
-                  speed_limits_attributions=_mainland_speed_limits_attributions() if zone in (54, 55, 56) else {},
+                  # Victoria's, New South Wales' and Western Australia's speed zones (`providers.vic.speed_zones`,
+                  # `providers.nsw.speed_zones`, `providers.wa.speed_zones`).
+                  speed_limits=_mainland_speed_limits(epsg) if zone in _SPEED_ZONE_MGA else None,
+                  speed_limits_attributions=(_mainland_speed_limits_attributions() if zone in _SPEED_ZONE_MGA
+                                             else {}),
                   # The Cities of Melbourne's and Sydney's street trees (`providers.councils.street_trees`), in MGA
                   # zones 55 and 56.
                   street_trees=_council_street_trees(epsg) if zone in (55, 56) else None)

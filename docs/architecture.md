@@ -80,6 +80,7 @@ src/mapcreator/
                base, raster (windowed reads and tile cache)
                tas_list/: 2 m DEM, canopy height model, TASVEG, land use, buildings, water, parcels, speed limits (Tasmania)
                nsw/, vic/, qld/: each state's elevation, vegetation, parcels and speed zones, as far as it has them
+               wa/: Main Roads WA's open road data: speed limits
                dcceew/: NVIS vegetation; abares/: land use; silo/: climate (national)
                councils/: kerbs, parking and street trees from five city councils
                ga/: DEM-S and 5 m LiDAR elevation, rivers (national); esa/: WorldCover (national tree cover); meta/: canopy extent mask

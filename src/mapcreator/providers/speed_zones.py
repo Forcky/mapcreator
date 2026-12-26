@@ -1,13 +1,13 @@
 """A government's speed zones, whichever state publishes them: the zones themselves (`Zone`, `SpeedZones`) and the
 local mirror a worker reads them from (`write_mirror`, `read`). The providers fetch them (Tasmania's
 `providers.tas_list.speed_limits`, Victoria's `providers.vic.speed_zones`, New South Wales'
-`providers.nsw.speed_zones`); `core.speed_zones` matches them to the route. A zone is a feature of its own: it sets the
+`providers.nsw.speed_zones`, Western Australia's `providers.wa.speed_zones`); `core.speed_zones` matches them to the route. A zone is a feature of its own: it sets the
 speed signs and the curve markers' limit, never the road.
 
 The mirror (`FORMAT_VERSION`): table `meta` (format version, the CRS its lines are in), table `sources` (name, url,
 licence, fetched, modified, features), table `zones` (id, road number, carriageway, name, the limits each way, the
 line as WKB) and an R*Tree `zones_rtree` on their boxes. `read` takes a box in the route's CRS and gives the zones in
-it, reprojected where the mirror is in another CRS (Victoria's and New South Wales' span several MGA zones, so they're
+it, reprojected where the mirror is in another CRS (the mainland states' span several MGA zones, so they're
 kept in longitude and latitude). A refresh writes a new file and moves it into place, so no build reads a half-written one.
 """
 

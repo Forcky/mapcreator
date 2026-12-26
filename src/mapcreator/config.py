@@ -77,6 +77,11 @@ class Settings:
     # and curve markers follow its zones instead of OSM's `maxspeed`. Empty means they follow OSM alone. `live` downloads
     # Transport for NSW's whole file instead: for development only, never on a worker.
     nsw_speed_limits: str = ""
+    # Western Australia's legal speed limits (`providers/wa/speed_zones.py`): the local mirror
+    # `scripts/mirror_speed_limits.py --state wa` writes. On the roads with a limit of their own in WA, the speed signs
+    # and curve markers follow it instead of OSM's `maxspeed`. Empty means they follow OSM alone. `live` reads Main
+    # Roads' layer instead: for development only, never on a worker.
+    wa_speed_limits: str = ""
     # The State's bridge records (`providers/tas_list/structures.py`): the local mirror `scripts/mirror_structures.py`
     # writes. Their licences are unconfirmed, so this stays empty on a worker until they are. Empty means clearances
     # come from OSM's `maxheight` alone. `live` reads the State Growth services instead: for development only.
@@ -129,6 +134,7 @@ def load() -> Settings:
         speed_limits=get("MAPCREATOR_SPEED_LIMITS", "speed_limits", "").strip(),
         vic_speed_limits=get("MAPCREATOR_VIC_SPEED_LIMITS", "vic_speed_limits", "").strip(),
         nsw_speed_limits=get("MAPCREATOR_NSW_SPEED_LIMITS", "nsw_speed_limits", "").strip(),
+        wa_speed_limits=get("MAPCREATOR_WA_SPEED_LIMITS", "wa_speed_limits", "").strip(),
         structures=get("MAPCREATOR_STRUCTURES", "structures", "").strip(),
         tas_lidar_projects=get("MAPCREATOR_TAS_LIDAR", "tas_lidar_projects", "").strip(),
     )

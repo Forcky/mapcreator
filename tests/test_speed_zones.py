@@ -233,7 +233,7 @@ RUNS = [{"tags": {"highway": "secondary", "ref": "C324", "maxspeed": "100"}}]
 
 
 def test_a_region_without_speed_zones_keeps_osm_and_writes_no_summary(tmp_path):
-    fwd, back, summary, credit = mesh_stage.speed_limits(australia(50), settings(tmp_path), centreline(), RUNS)
+    fwd, back, summary, credit = mesh_stage.speed_limits(australia(53), settings(tmp_path), centreline(), RUNS)
     assert (fwd == 100).all() and (back == 100).all() and summary is None and credit == []
 
 
