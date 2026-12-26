@@ -122,6 +122,7 @@ Service settings (`service/settings.py`), all from the environment:
 | `MAPCREATOR_PUBLIC_URL` | yes | | makes download links absolute when downloads are served by the web app |
 | `MAPCREATOR_ROUTER`, `MAPCREATOR_GRAPHHOPPER_URL` | yes | | `graphhopper` in production; the dev router reads the OSM index or Overpass |
 | `MAPCREATOR_ROUTE_GUIDE` | yes | | `true` hands each job the preview's path to follow (`Job.guide`), so the build drives the road the person saw; off by default. Turn it on only once every worker runs code that knows the guide: an older worker refuses such a job as not valid. The web app keeps the last 500 previews in memory for an hour, to guide a job along the one its points were taken from (`api.ShownRoutes`); they're never written or logged. Where the build would refuse the path because of a point on it, it follows the path again without the points near that spot, as long as what it finds is still the path |
+| `MAPCREATOR_EXAMPLE_TRACKS` | yes | | `true` offers the ready-made tracks at `tracks.html` and has the worker rebuild each one weekly (`service/example_tracks.py`); off by default |
 | `MAPCREATOR_TRUSTED_PROXIES`, `MAPCREATOR_CLIENT_IP_HEADER` | yes | | the proxy's address as the app sees it, and the header it overwrites |
 | `MAPCREATOR_JOBS_PER_IP_PER_DAY`, `MAPCREATOR_MAX_QUEUED_JOBS`, `MAPCREATOR_PREVIEWS_PER_IP_PER_MINUTE` | yes | | 10, 50, 30 |
 | `MAPCREATOR_STALE_MINUTES`, `MAPCREATOR_KEEP_DAYS`, `MAPCREATOR_IP_HASH_DAYS` | yes | | requeue silent jobs; retention |
