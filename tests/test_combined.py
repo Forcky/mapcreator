@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import shapely
 
-from mapcreator.core import combined, landmarks, measured_buildings, parking, water
+from mapcreator.core import combined, kerbs, landmarks, measured_buildings, parking, water
 from mapcreator.core.buildings import Building
 from mapcreator.core.combined import Item
 from mapcreator.pipeline import mesh_stage, scenery_stage, section_stage, track_stage
@@ -154,6 +154,20 @@ def test_a_councils_parking_beside_osms(tmp_path, monkeypatch):
     combined.clear(path.parent)
     section_stage._combined_parking(*args, council[:1], [], [STATE])
     assert not path.exists()
+
+
+def test_a_councils_kerbs_beside_the_rules():
+    n = 101
+    s = np.arange(n, dtype=float)
+    c = {"xy": np.column_stack([X + s, np.full(n, Y)]), "s": s, "heading": np.zeros(n)}
+    z, half = np.zeros(n), np.full(n, 4.0)
+    plan = kerbs.none_plan(half, half)
+    plan.kerb = {"L": np.where(s >= 20, 1.0, 0.0), "R": z}
+    plan.council, plan.council_kerb = {"waverley"}, {"L": s >= 60, "R": s < 0}
+    rule, theirs = section_stage._combined_kerbs(plan, c)
+    assert rule.credits == [OSM] and [a.holder for a in theirs.credits] == ["© Waverley Council"]
+    assert (rule.properties["from_m"], rule.properties["to_m"], theirs.properties["to_m"]) == (20, 60, 100)
+    assert np.allclose(shapely.get_coordinates(theirs.geometry)[:, 1] - Y, 4.0 + kerbs.CHANNEL_M)
 
 
 def test_the_attribution_says_what_the_file_is(tmp_path):
