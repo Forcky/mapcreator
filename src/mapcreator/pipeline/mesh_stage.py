@@ -742,6 +742,16 @@ def _combined_signs(region, c, boards, made_up, limit_credits: list) -> list[com
     return own + [item(i, facing, value, limits, "made up") for i, facing, value in made_up]
 
 
+def _combined_boards(region, drawn: list[dict], real: list[dict], recorded: posted_signs.Posted | None
+                     ) -> list[combined.Item]:
+    """The signs drawn other than speed signs, for the track's combined data: OpenStreetMap's (`drawn`, `core.signs`'
+    records) and the road authority's own (`real`, `core.sign_boards`' records of `recorded`)."""
+    by_id = {r.id: r for r in recorded.signs} if recorded is not None else {}
+    return [combined.Item(shapely.Point(r["e"], r["n"]), [OSM], {"kind": r["kind"]}) for r in drawn if "e" in r] + [
+        combined.Item(shapely.Point(by_id[r["id"]].xy), [region.posted_signs_attributions[by_id[r["id"]].source]],
+                      {"kind": by_id[r["id"]].kind, "faces": r["faces"]}) for r in real]
+
+
 def _signals(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, runs,
              blocked: dict[str, np.ndarray] | None, kerb: _Kerbed | None = None) -> signals.Built:
     """The traffic signals along the route and the street-name blades at its named junctions (`core.signals`), their
@@ -1319,6 +1329,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     (out / SIGN_BOARDS).unlink(missing_ok=True)
     if real.records:
         work.write_json(STAGE, SIGN_BOARDS, {"version": sign_boards.FORMAT_VERSION, **real.stats, "drawn": real.records})
+        combined.write(out, "road_signs", _combined_boards(region, sgn.records, real.records, recorded),
+                       region.to_lonlat())
     if real.atlas is not None:
         textures[sign_boards.TEXTURE] = str(out / f"{sign_boards.TEXTURE}.png")
         real.atlas.image.save(textures[sign_boards.TEXTURE])

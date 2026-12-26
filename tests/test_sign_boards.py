@@ -249,3 +249,22 @@ def test_a_list_that_can_t_be_read_leaves_openstreetmap_s_signs():
     assert mesh_stage._recorded_signs(SimpleNamespace(), None, c) is None
     assert json.dumps(sign_boards.sort_out([], S, XY, H, {})[1])
     assert posted_signs.match([], S, XY, H) == []
+
+
+def test_the_authority_s_signs_and_openstreetmap_s_go_out_as_one_list(tmp_path):
+    from mapcreator.core import combined
+
+    region = regions.australia(50)
+    e, n = region.to_xy().transform(LON, LAT)
+    recorded = posted_signs.Posted([posted_signs.Sign("a", (e, n), "R1-2", source="WESTERN_AUSTRALIA")], None)
+    osm = [{"kind": "no_entry", "on": "route", "e": e + 5.0, "n": n}, {"kind": "stop", "on": "route", "left_out": "no_room"}]
+    real = [{"id": "a", "station": 1, "side": "L", "facing": 1, "faces": ["give_way"]}]
+
+    def written(drawn, real_):
+        return combined.write(tmp_path, "road_signs", mesh_stage._combined_boards(region, drawn, real_, recorded),
+                              region.to_lonlat())
+
+    assert written(osm, real)
+    got = json.loads((tmp_path / "combined_road_signs.geojson").read_text(encoding="utf-8"))["features"]
+    assert [f["properties"]["kind"] for f in got] == ["no_entry", "R1-2"]
+    assert not written([], real) and not written(osm, [])

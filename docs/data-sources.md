@@ -202,6 +202,7 @@ ODbL obligations, checked against the licence text (opendatacommons.org, ODbL 1.
   | `speed_limits` | a state's speed zones with OSM's `maxspeed` | mesh stage |
   | `kerbs` | a council's or the ACT's kerbs with the town-road rule's, which stand by OSM's `width` or kind of road | section stage |
   | `speed_signs` | a road authority's own speed signs with those made up from OSM's `maxspeed` | mesh stage |
+  | `road_signs` | a road authority's own stop, give way, turn and warning signs with those from OSM's tags | mesh stage |
   | `parking` | a council's kerb restrictions and driveways with OSM's | section stage |
   | `level_crossings` | OSM's crossings with a state's record of what controls them | route stage |
   | `gates_and_fords` | a state's, picked over OSM's for having more on the route | route stage |
