@@ -9,17 +9,19 @@ import shutil
 import httpx
 import numpy as np
 import pytest
+import shapely
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from mapcreator import config, regions
-from mapcreator.core import ai_line, circuit, damp, kn5, package, pit_boxes, start_line, validate
+from mapcreator.core import ai_line, circuit, damp, grass, kn5, package, pit_boxes, start_line, validate
 from mapcreator.core import centreline as cl
 from mapcreator.core.scene import Dummy
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import (mesh_stage, profile_stage, route_stage, scenery_stage, section_stage, track_stage,
                                  validate_stage)
 from mapcreator.pipeline.workdir import WorkDir
+from mapcreator.providers.esa import worldcover
 from mapcreator.providers.osm import graph as osm_graph
 from mapcreator.providers.osm import roads as osm_roads
 from mapcreator.service import db, refusals, routing, worker
@@ -374,10 +376,25 @@ class Crowns:
 REAL_REGION = regions.job_region
 
 
+def ground_classes(centre_xy, reach_m, settings, elevation=None):
+    """Bands of forest, woodland, bare ground and pasture across the block, as varied as the State's map has it there."""
+    x, y = np.asarray(centre_xy).mean(axis=0)
+    edges = (x - 5000, x - 150, x, x + 150, x + 5000)
+    return grass.GroundMap([(shapely.box(a, y - 5000, b, y + 5000), kind) for a, b, kind in
+                            zip(edges, edges[1:], (grass.FOREST, grass.WOODLAND, grass.BARE, grass.PASTURE))])
+
+
 def made_up_region(waypoints):
+    """Tasmania without its map servers: nothing here depends on whether one of them answers."""
     off = {f: None for f in ("buildings", "building_records", "power", "parcels", "kerb_lines", "street_trees",
-                             "kerb_use", "speed_limits", "structures", "vegetation")}
-    return dataclasses.replace(REAL_REGION(waypoints), elevation=lambda s: Ground(), canopy=lambda s: Crowns(), **off)
+                             "kerb_use", "speed_limits", "structures", "vegetation", "farms", "waterways", "landmarks",
+                             "level_crossings")}
+    return dataclasses.replace(REAL_REGION(waypoints), elevation=lambda s: Ground(), canopy=lambda s: Crowns(),
+                               grass=ground_classes, **off)
+
+
+def no_land_cover(*a, **k):
+    raise OSError("no land cover in this test")
 
 
 @pytest.fixture(scope="module")
@@ -392,7 +409,7 @@ def built(tmp_path_factory):
                      "track_nodes_for_bbox", "street_details_for_bbox"):
             m.setattr(osm_roads, name, lambda *a, **k: EMPTY)
         m.setattr(osm_roads, "tracks_for_bbox", lambda *a, **k: (EMPTY, False))
-        m.setattr(mesh_stage, "_water_bodies", lambda *a, **k: [], raising=False)
+        m.setattr(worldcover, "WorldCover", no_land_cover)
         work = WorkDir(tmp_path_factory.mktemp("circuit"))
         job = Job(track_id="block", waypoints=ROUND_THE_BLOCK, circuit=True)
         settings = dataclasses.replace(config.load(), meta_canopy=False)
