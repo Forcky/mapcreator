@@ -573,6 +573,25 @@ def _mouths(found, plan, rings, c, sec) -> dict[str, np.ndarray] | None:
     return out
 
 
+def _floodways(work: WorkDir, c: dict) -> list[float]:
+    """The stations of the floodways on the route (gates.json, `core.gates`), but for those on a bridge or in a tunnel,
+    which carries the road over the water now."""
+    found = route_stage.gates(work)
+    if not found or not found.get("floodways"):
+        return []
+    s = np.asarray(c["s"], float)
+    off = np.zeros(len(s), bool)
+    for key in ("bridge", "tunnel"):
+        off |= np.asarray(c[key], bool) if key in c else False
+    at = gates_core.stations(found["floodways"], s, np.asarray(c["xy"], float), found.get("length_m") or float(s[-1]))
+    out = []
+    for st in at:
+        if np.isfinite(st) and not off[int(np.argmin(np.abs(s - st)))] and (
+                not out or st - out[-1] >= gates_core.MERGE_M):
+            out.append(st)
+    return out
+
+
 def furniture_mouths(*masks: dict[str, np.ndarray] | None) -> dict[str, np.ndarray] | None:
     """Where no guide post, curve marker or sign stands, per side: the union of the given masks (side roads', ramps'
     and roundabouts' mouths, driveways' mouths, bridges' parapets), any of them None; None if all are."""
@@ -1119,6 +1138,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Nor in a tunnel's box, between its walls.
     furn_mouths = furniture_mouths(mouths, drive_masks, decks.parapet if decks and decks.bridges else None,
                                    tun.walls if tun else None, crossing_plan.masks)
+    floodways = _floodways(work, c)
     furn, furn_stats, atlas = ([], {"skipped": "race track"}, None) if place is not None else furniture.furniture(
         c["s"], c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
         sec["slope_left"], sec["slope_right"], sec["superelevation"], limits, frame, masks["L"], masks["R"],
@@ -1126,7 +1146,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         mouth_l=furn_mouths["L"] if furn_mouths is not None else None,
         mouth_r=furn_mouths["R"] if furn_mouths is not None else None,
         **({"no_cams": rb_core.cam_mask(rings, c["s"])} if rings else {}),
-        kerbs=kerb.kerbs if kerb is not None else None, limits_reverse=limits_back)
+        kerbs=kerb.kerbs if kerb is not None else None, limits_reverse=limits_back,
+        **({"floodways": floodways} if floodways else {}))
     if decks and decks.bridges and atlas is not None:
         furn += bridges_core.reflectors(decks, rb, frame, atlas)
     meshes += furn
