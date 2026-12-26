@@ -14,7 +14,7 @@ order, so a copy is ordered by hand, place by place, and laid out by `scripts/mi
             ...
 
 Only the surveys in `SURVEYS` are read: each one's licence is read at its own record before it's added. Queensland's
-differ by survey: several newer ones (Moreton Bay, Somerset, Toowoomba and Scenic Rim 2023, Townsville 2025) aren't open.
+differ by survey, and the newest aren't open (Townsville 2025).
 The live image services state other licences again and aren't used.
 
 **Which roads.** One with the surveys' own data under (nearly) all of it, `ga.dem_5m.MIN_COVERAGE`. Any other stays on
