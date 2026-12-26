@@ -230,6 +230,19 @@ def test_only_buildings_near_the_road_get_colliders():
 DEGENERATE = [(0, 2), (0, 2), (-3, 5), (-4, 1), (-1, -1), (-3, -4), (0, -6), (2, -4), (2, -4)]
 
 
+def test_roofs_built_together_are_the_roofs_built_alone():
+    polys = [_poly(shape, 40.0 * k, 7.3 * k) for k, shape in enumerate([L_SHAPE, U_SHAPE, PENTAGON, DEGENERATE] * 3)]
+    pitch, overhang = [0.3 + 0.02 * k for k in range(len(polys))], [0.0 if k % 5 == 0 else 0.45 for k in range(len(polys))]
+    together = B.hips(polys, pitch, overhang)
+    for poly, p, o, hip in zip(polys, pitch, overhang, together):
+        alone, = B.hips([poly], [p], [o])
+        assert (hip is None) == (alone is None)
+        if hip is not None:
+            assert np.array_equal(hip.faces, alone.faces) and np.array_equal(hip.soffit, alone.soffit)
+    assert sum(h is not None for h in together) >= 9
+    assert B.hips([], [], []) == []
+
+
 def test_a_footprint_geos_cannot_skeletonise_raises_in_hipped_faces():
     from shapely.errors import GEOSException
     poly = shapely.orient_polygons(shapely.Polygon(DEGENERATE), exterior_cw=False)
@@ -249,11 +262,18 @@ def test_a_ridge_that_ends_in_a_sliver_closes_the_roof():
 def test_a_hipped_roof_geos_cannot_build_falls_back_to_flat(monkeypatch):
     from shapely.errors import GEOSException
 
-    def boom(*a, **k):
-        raise GEOSException("IllegalStateException: Unable to find a convex corner")
-
-    monkeypatch.setattr(B, "hipped_faces", boom)
     house = B.Building(_poly(L_SHAPE), "house")
+    build = B._hips
+
+    def boom(polys, *a):
+        if shapely.contains(polys, house.poly).any():
+            raise GEOSException("IllegalStateException: Unable to find a convex corner")
+        return build(polys, *a)
+
+    monkeypatch.setattr(B, "_hips", boom)
+    others = [_poly(U_SHAPE, 100, 0), _poly(PENTAGON, 150, 0)]
+    built = B.hips([others[0], house.poly, others[1]], [0.4] * 3, [0.45] * 3)
+    assert [h is None for h in built] == [False, True, False]  # one bad footprint leaves the rest of its batch alone
     summary = {}
     meshes = B.building_meshes([house], _ground, FRAME, np.random.default_rng(1), summary=summary)
     assert summary["roof_fallback"] == 1 and summary["roof_skipped"] == 0

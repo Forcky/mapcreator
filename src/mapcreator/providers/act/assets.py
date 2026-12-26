@@ -1,5 +1,5 @@
-"""The ACT Government's road and street data, read from one local mirror: speed zones, kerb lines, street trees and
-blocks (land parcels).
+"""The ACT Government's road and street data, read from one local mirror: speed zones, kerb lines, street trees,
+street lights and blocks (land parcels).
 
 **The datasets** (`LAYERS`), all hosted by the ACT Government on ArcGIS Online (its own data on Esri's platform; nothing
 in it is Esri's own content), each item's `licenseInfo` "Creative Commons By Attribution 4.0 (Australian Capital
@@ -14,6 +14,9 @@ that doesn't suggest the ACT Government endorses the use. Counts are of 26 Dec 2
   outlines ("ACTGOV Traffic Island Assets", 8,596; `split_islands`).
 - **Trees** ("ACTGOV Tree Assets", 786,582 points): the 454,846 street trees, with their species for about two in three.
   No heights.
+- **Street lights** ("ACTGOV Streetlight Column Assets", 83,166 points): every column the ACT looks after, with its
+  height and its arm's length (`lights_from`). The ones the National Capital Authority or a developer still looks after
+  aren't there (State Circle's, say).
 - **Blocks** ("ACTGOV BLOCK", 152,987 parcels): the registered and approved ones on the ground (not strata). Roads lie
   between them: 97% of the ACT's mapped roads are in none.
 
@@ -33,7 +36,7 @@ ArcGIS Online's host serves every one of its customers, so the worker isn't give
 the ACT is built as anywhere else on the national data.
 
 The mirror (FORMAT_VERSION, in EPSG:28355, the CRS of builds there): tables `meta` and `sources`, and `zones`, `kerbs`,
-`trees` and `parcels`, each with an R*Tree on its boxes. A refresh writes a new file and moves it into place, so no
+`trees`, `lights` and `parcels`, each with an R*Tree on its boxes. A refresh writes a new file and moves it into place, so no
 build reads a half-written one.
 """
 
@@ -54,7 +57,7 @@ from mapcreator.providers.councils.kerb_lines import ACT, EDGE, ISLAND, MIRROR_S
 from mapcreator.providers.councils.street_trees import ACT_TREES, StreetTrees
 from mapcreator.providers.speed_zones import SpeedZones, Zone, chains, paired
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 EPSG = 28355  # the mirror's, and every build's in the ACT: GDA94 / MGA zone 55
 LAYER_EPSG = 7855  # the layers' own: GDA2020 / MGA zone 55
 _GDA94 = 4283
@@ -68,6 +71,9 @@ LAYERS = {
     "islands": (f"{_HOST}/ACTGOV_Traffic_Island_Assets/FeatureServer/1", "OBJECTID", "1=1", 2000),
     "trees": (f"{_HOST}/ACTGOV_Tree_Assets/FeatureServer/0", "OBJECTID,ASSET_ID,BOTANICAL_NAME,GENUS",
               "ASSET_SUB_TYPE = 'STREET TREE' AND (OPERATIONAL_STATE = 'ACTIVE' OR OPERATIONAL_STATE IS NULL)", 2000),
+    "lights": (f"{_HOST}/ACTGOV_Streetlight_Column_Assets/FeatureServer/1",
+               "OBJECTID,COLUMN_TYPE,COLUMN_HEIGHT,OUTREACH_ARM_COUNT,OUTREACH_ARM_LENGTH",
+               "OPERATIONAL_STATE = 'ACTIVE' OR OPERATIONAL_STATE IS NULL", 2000),
     "parcels": (f"{_HOST}/ACTGOV_BLOCKS/FeatureServer/0", "OBJECTID",
                 "CURRENT_LIFECYCLE_STAGE IN ('REGISTERED', 'APPROVED') AND STRATUM_DATUM_ID IS NULL", 1000),
 }
@@ -81,6 +87,7 @@ def _attribution(dataset: str, note: str = "") -> Attribution:
 # The kerbs' and the trees' are with the councils' (`councils.kerb_lines.ATTRIBUTIONS`, `street_trees.ATTRIBUTIONS`).
 ZONES_ATTRIBUTION = _attribution('"ACTGOV Road Network 2025 Speed Zones" from the ACT Government',
                                  "Used for the speed signs and curve markers only; school zones are left out.")
+LIGHTS_ATTRIBUTION = _attribution('"ACTGOV Streetlight Column Assets" from the ACT Government')
 PARCELS_ATTRIBUTION = _attribution('"ACTGOV BLOCK" (land parcels) from the ACT Government')
 
 # What stands along each line of the kerbs layer: a kerb, or none (a sealed road's edge, a kerb level with the road,
@@ -206,6 +213,30 @@ def trees_from(features: Iterable[dict]) -> list[tuple]:
     return [(r[0], float(x), float(y), r[3]) for r, (x, y) in zip(rows, xy)]
 
 
+# What a light of these types stands on isn't a column beside a road.
+NOT_COLUMNS = frozenset({"UNDERPASS", "STRUCTURE", "BUS SHELTER", "IN GROUND", "BRIDGE", "BRICK WALL", "TOILET BLOCK",
+                         "BOLLARD"})
+
+
+def lights_from(features: Iterable[dict]) -> list[tuple[float, float, float, float]]:
+    """The street light columns, (x, y, height, arm) each in metres, the arm 0 where it has none or none is given. One
+    without a height is left out."""
+    rows = []
+    for f in features:
+        a, g = f.get("attributes") or {}, f.get("geometry") or {}
+        height = a.get("COLUMN_HEIGHT")
+        if not all(isinstance(v, (int, float)) for v in (g.get("x"), g.get("y"), height)) or height <= 0:
+            continue
+        if str(a.get("COLUMN_TYPE") or "").strip() in NOT_COLUMNS:
+            continue
+        arm = a.get("OUTREACH_ARM_LENGTH") if a.get("OUTREACH_ARM_COUNT") != 0 else 0
+        rows.append((g["x"], g["y"], float(height), float(arm or 0)))
+    if not rows:
+        return []
+    xy = to_road_frame([r[:2] for r in rows])
+    return [(float(x), float(y), r[2], r[3]) for r, (x, y) in zip(rows, xy)]
+
+
 def parcels_from(features: Iterable[dict]) -> list[shapely.Polygon]:
     from mapcreator.providers.parcels import polygons
     from mapcreator.providers.tas_list.cadastre import esri_polygon
@@ -221,8 +252,8 @@ def parcels_from(features: Iterable[dict]) -> list[shapely.Polygon]:
 
 # -- the mirror --------------------------------------------------------------------------------------------------------
 
-def write_mirror(path: str | Path, *, zones: list[Zone] = (), kerbs: list = (), trees: list = (), parcels: list = (),
-                 meta: dict[str, dict] | None = None) -> None:
+def write_mirror(path: str | Path, *, zones: list[Zone] = (), kerbs: list = (), trees: list = (), lights: list = (),
+                 parcels: list = (), meta: dict[str, dict] | None = None) -> None:
     """Write the mirror at `path` (a new file, moved into place when complete), every line and point in EPSG. `meta`:
     each table's fetched and modified dates."""
     path = Path(path)
@@ -237,6 +268,7 @@ def write_mirror(path: str | Path, *, zones: list[Zone] = (), kerbs: list = (), 
             CREATE TABLE zones (id INTEGER PRIMARY KEY, name TEXT, forward INTEGER, backward INTEGER, wkb BLOB);
             CREATE TABLE kerbs (id INTEGER PRIMARY KEY, kind TEXT, wkb BLOB);
             CREATE TABLE trees (id INTEGER PRIMARY KEY, asset TEXT, species TEXT, x REAL, y REAL);
+            CREATE TABLE lights (id INTEGER PRIMARY KEY, x REAL, y REAL, height REAL, arm REAL);
             CREATE TABLE parcels (id INTEGER PRIMARY KEY, wkb BLOB);
         """)
         con.execute("INSERT INTO meta VALUES ('format_version', ?)", (str(FORMAT_VERSION),))
@@ -246,11 +278,13 @@ def write_mirror(path: str | Path, *, zones: list[Zone] = (), kerbs: list = (), 
             "zones": [(k, z.name, z.forward, z.backward, wkb(z.line)) for k, z in enumerate(zones, 1)],
             "kerbs": [(k, kind, wkb(line)) for k, (kind, line) in enumerate(kerbs, 1)],
             "trees": [(k, None if t[0] is None else str(t[0]), t[3], t[1], t[2]) for k, t in enumerate(trees, 1)],
+            "lights": [(k, *r) for k, r in enumerate(lights, 1)],
             "parcels": [(k, wkb(p)) for k, p in enumerate(parcels, 1)],
         }
         bounds = {
             "zones": [z.line.bounds for z in zones], "kerbs": [line.bounds for _, line in kerbs],
-            "trees": [(t[1], t[2], t[1], t[2]) for t in trees], "parcels": [p.bounds for p in parcels],
+            "trees": [(t[1], t[2], t[1], t[2]) for t in trees],
+            "lights": [(r[0], r[1], r[0], r[1]) for r in lights], "parcels": [p.bounds for p in parcels],
         }
         for table, got in rows.items():
             con.execute(f"CREATE VIRTUAL TABLE {table}_rtree USING rtree(id, minx, maxx, miny, maxy)")
@@ -308,6 +342,11 @@ def kerb_lines(path: str | Path, bbox) -> KerbLines:
 def street_trees(path: str | Path, bbox) -> StreetTrees:
     rows = _read(path, "trees", "t.id, t.x, t.y, t.species", bbox)
     return StreetTrees.of([(*r, None, None) for r in rows], {ACT_TREES} if rows else set())
+
+
+def street_lights(path: str | Path, bbox) -> np.ndarray:
+    """The street light columns in a box, a row each: x, y, height, arm."""
+    return np.array(_read(path, "lights", "t.x, t.y, t.height, t.arm", bbox), float).reshape(-1, 4)
 
 
 def lots(bbox, epsg: int, settings) -> list[shapely.Polygon]:

@@ -4,6 +4,12 @@ from the local index (`osm.features`' "landmark" kind), as `core.landmarks.Landm
 What OSM says of one's size is used as it stands; the rest is a typical size for its kind (`core.landmarks.complete`).
 A turbine's rotor can come from its model's name, which carries it ("V90-3.0": 90 m).
 
+**Small turbines.** A school's or a farm's own turbine on a pole is tagged as a wind farm's are, and mostly with no size.
+One tagged a small installation, or one with neither a size nor an output and no other turbine within WIND_FARM_M, is
+taken for a small one (SMALL_ROTOR_M across): drawn at a wind farm's typical size it stood 145 m tall over inner Sydney
+(27 Dec 2026). Of Australia's 206 wind generators mapped without any size, those further than that from the next were
+schools', councils' and farms'; the rest stood in wind farms, a kilometre and a half apart at most.
+
 Left out: whatever is tagged disused, abandoned, in ruins, underground or indoors (a silo's walls stand long after its
 last harvest, so a disused silo, tank, chimney, lighthouse or headframe stays); a `man_made=tower` that isn't a
 communication, observation, cooling or water tower (bell towers, lighting, sirens: `core.landmarks` has no model of
@@ -32,12 +38,19 @@ NOT_A_MAST = {"lighting", "bell_tower", "siren", "flagpole", "monitoring", "anch
               "diving", "pagoda", "tomb", "bridge"}
 MIN_TANK_M = 3.0
 MIN_LANDMARK_AREA_M2 = 2.0
+WIND_FARM_M = 2000.0  # a wind farm's turbines have another within this
+SMALL_ROTOR_M = 4.0  # a turbine of a few kilowatts on a pole: an estimate
+SMALL_OUTPUT = "small_installation"  # OSM's `generator:output:electricity` for one of unknown output
 
 
 def query(index_path, bbox, epsg: int) -> list[lm.Landmark]:
     """Every landmark of the index crossing the box, in EPSG:`epsg`. An index built without them raises
     `index.IndexUnavailable`."""
-    return from_features(features.query(index_path, "landmark", bbox, epsg))
+    west, south, east, north = bbox
+    m = WIND_FARM_M  # the turbines past the box that tell whether one inside it stands alone
+    found = features.query(index_path, "landmark", (west - m, south - m, east + m, north + m), epsg)
+    box = shapely.box(*bbox)
+    return from_features([f for f in found if f.shape.intersects(box)], among=found)
 
 
 def kind_of(tags: dict[str, str]) -> str | None:
@@ -101,10 +114,21 @@ def rotor_from_output(tags: dict[str, str]) -> float | None:
         return None
     watts = float(m[1].replace(",", ".")) * (1e6 if m[2].lower() == "mw" else 1e3)
     d = (4 * watts / (400.0 * 3.14159)) ** 0.5
-    return round(d) if 10 <= d <= 200 else None
+    return round(d, 0 if d >= 10 else 1) if 1 <= d <= 200 else None
 
 
-def from_features(found: list[features.Feature]) -> list[lm.Landmark]:
+def _small(f: features.Feature, turbines: list[features.Feature]) -> bool:
+    """A small turbine by its tags, or for standing alone with nothing said of its size or output."""
+    output = f.tags.get("generator:output:electricity", "yes")
+    if output != "yes" or any(k in f.tags for k in ("manufacturer", "manufacturer:type", "model")):
+        return output == SMALL_OUTPUT
+    return not any(g is not f and g.shape.distance(f.shape) <= WIND_FARM_M for g in turbines)
+
+
+def from_features(found: list[features.Feature], among: list[features.Feature] | None = None) -> list[lm.Landmark]:
+    """`among`: every feature round about, those of `found` with them, to tell a turbine on its own from a wind farm's
+    (`found` alone without it)."""
+    turbines = [f for f in (found if among is None else among) if kind_of(f.tags) == lm.TURBINE]
     out = []
     for f in found:
         t = f.tags
@@ -124,6 +148,9 @@ def from_features(found: list[features.Feature]) -> list[lm.Landmark]:
                 a.rotor = guess
                 a.estimated.add("rotor")
             a.hub = _size(t, "height:hub", "hub_height", lo=8.0, hi=200.0)
+            if not (a.rotor or a.hub or a.height) and _small(f, turbines):
+                a.rotor = SMALL_ROTOR_M
+                a.estimated.add("rotor")
             if a.height and a.rotor and a.height < 1.05 * a.rotor:
                 # Too low for the blades' tip to clear the ground: it's the hub's height.
                 a.hub, a.height = a.hub or a.height, None
