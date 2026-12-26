@@ -19,7 +19,7 @@
 
   <header class="site-header">
     <h1>mapcreator</h1>
-    <p>Pick a real road in Australia and get a drivable Assetto Corsa track of it, built from open data. The tracks need <a href="https://acstuff.club/patch/" rel="noopener">Custom Shaders Patch</a>.</p>
+    <p>Pick a real road or race track in Australia and get a drivable Assetto Corsa track of it, built from open data. The tracks need <a href="https://acstuff.club/patch/" rel="noopener">Custom Shaders Patch</a>.</p>
   </header>
 
   <main class="layout">
@@ -32,11 +32,39 @@
     </section>
 
     <section id="panel" class="panel" aria-labelledby="panel-title" tabindex="-1">
-      <h2 id="panel-title">Your road</h2>
+      <h2 id="panel-title">What do you want to build?</h2>
+      <div id="mode-choice" class="mode-choice" role="radiogroup" aria-labelledby="panel-title" hidden>
+        <label class="mode"><input type="radio" name="mode" value="road" checked> <span>A road</span></label>
+        <label class="mode"><input type="radio" name="mode" value="race"> <span>A race track</span></label>
+      </div>
+
+      <div id="race-panel" hidden>
+        <div id="track-picker">
+          <label for="track-search" class="field-label">Find a race track</label>
+          <input type="search" id="track-search" class="text-input" autocomplete="off" spellcheck="false" placeholder="Name, city or state" aria-describedby="track-search-hint">
+          <p id="track-search-hint" class="hint">Choose one here, or click its flag on the map.</p>
+          <ul id="track-list" class="track-list" aria-label="Race tracks"></ul>
+          <p id="track-none" class="hint" role="status" hidden>No race track here matches that.</p>
+          <p id="track-other" class="hint" hidden>Not in the list? You can still try it: <button type="button" id="track-by-hand" class="link-button">put points round it on the map yourself</button>.</p>
+        </div>
+        <div id="track-card" class="track-card" hidden>
+          <h3 id="track-title" class="track-title" tabindex="-1"></h3>
+          <p id="track-place" class="track-place"></p>
+          <dl class="summary">
+            <dt>Lap</dt><dd id="track-lap"></dd>
+            <dt>Layouts</dt><dd id="track-layouts"></dd>
+          </dl>
+          <p id="track-note" class="hint" hidden></p>
+          <button type="button" id="track-change" class="button button-small button-quiet">Choose another race track</button>
+        </div>
+      </div>
+
+      <div id="road-panel">
       <p class="hint">Click the map to add a start, then a finish. Each further click adds a point and becomes the new finish. Drag points to move them. <span id="circuit-invite" hidden>For a circuit with laps, tick Circuit and put at least three points round a loop of road or a real race track.</span></p>
       <p class="hint">With a keyboard: select the map, move it with the arrow keys and zoom with + and −, then use Add point at map centre.</p>
+      </div>
 
-      <div class="map-tools">
+      <div id="map-tools" class="map-tools">
         <button type="button" id="add-centre" class="button">Add point at map centre</button>
         <label class="check">
           <input type="checkbox" id="topo-toggle">
@@ -44,6 +72,11 @@
         </label>
       </div>
 
+      <div id="points-panel">
+      <div id="known-track" class="notice" role="status" hidden>
+        <p id="known-track-text"></p>
+        <button type="button" id="known-track-button" class="button button-small">Build it as a race track</button>
+      </div>
       <h3 class="subhead">Points</h3>
       <label class="check circuit-check" id="circuit-choice" hidden>
         <input type="checkbox" id="circuit-toggle" aria-describedby="circuit-hint">
@@ -55,10 +88,11 @@
       <div class="row">
         <button type="button" id="clear-points" class="button button-quiet" disabled>Clear all points</button>
       </div>
+      </div>
       <p id="route-info" class="route-info" role="status" aria-live="polite"></p>
 
       <form id="job-form" class="job-form" novalidate>
-        <fieldset>
+        <fieldset id="width-choice">
           <legend>Road width</legend>
           <label class="radio"><input type="radio" name="width" value="as_mapped" checked> As mapped</label>
           <label class="radio"><input type="radio" name="width" value="plus_15"> 15% wider</label>
@@ -66,13 +100,13 @@
         </fieldset>
 
         <fieldset>
-          <legend>Layouts</legend>
+          <legend id="layouts-legend">Layouts</legend>
           <label class="radio"><input type="radio" name="layouts" value="both" checked> Both directions</label>
           <label class="radio"><input type="radio" name="layouts" value="forward"> <span id="forward-label">Start to finish only</span></label>
           <label class="radio"><input type="radio" name="layouts" value="reverse"> <span id="reverse-label">Finish to start only</span></label>
         </fieldset>
 
-        <fieldset>
+        <fieldset id="signals-choice">
           <legend>Traffic lights</legend>
           <label class="radio"><input type="radio" name="signals" value="flashing" checked> Flashing amber, as on a closed road</label>
           <label class="radio"><input type="radio" name="signals" value="cycling"> Cycling: green, amber, red (AI cars don't stop)</label>
@@ -90,7 +124,7 @@
 
         <div id="turnstile" class="turnstile" hidden></div>
 
-        <p id="builder-offline" class="notice" role="status" hidden>The track builder is offline right now. You can still send your road: it waits in the queue and builds when the builder is back.</p>
+        <p id="builder-offline" class="notice" role="status" hidden>The track builder is offline right now. You can still send yours: it waits in the queue and builds when the builder is back.</p>
 
         <button type="submit" id="submit" class="button button-primary" disabled>Build my track</button>
       </form>

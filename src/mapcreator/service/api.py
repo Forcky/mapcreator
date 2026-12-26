@@ -44,11 +44,12 @@ from mapcreator import __version__, buildinfo
 from mapcreator.job import (MAX_SNAP_M, MAX_WAYPOINTS, Job, Waypoint, check_circuit, public_track_id,
                             straight_line_m)
 from mapcreator.pipeline import STAGE_NAMES
+from mapcreator.providers.venues import catalogue
 from mapcreator.regions import REGIONS
 from mapcreator.service import refusals
 from mapcreator.service.db import JobStore, route_hash
-from mapcreator.service.routing import (CircuitRouter, DevRouter, GraphHopperRouter, OutOfArea, RoutePreview, Router,
-                                        RouterUnavailable, RoutingError, check_region)
+from mapcreator.service.routing import (CatalogueRouter, CircuitRouter, DevRouter, GraphHopperRouter, OutOfArea,
+                                        RoutePreview, Router, RouterUnavailable, RoutingError, check_region)
 from mapcreator.service.routing import guide as routing_guide
 from mapcreator.service.routing import line_ends, on_preview
 from mapcreator.service.settings import ServiceSettings
@@ -582,7 +583,7 @@ PRUNE_EVERY_S = 3600.0
 def create_app(settings: ServiceSettings, *, router: Router | None = None, turnstile: Verifier | None = None,
                storage: Storage | None = None) -> FastAPI:
     store = JobStore(settings.db_path)
-    router = router or _default_router(settings)
+    router = CatalogueRouter(router or _default_router(settings))
     if turnstile is None and settings.turnstile_secret:
         turnstile = CloudflareTurnstile(settings.turnstile_secret,
                                         hostname=urlsplit(settings.public_url).hostname if settings.public_url else None)
@@ -672,9 +673,18 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             "max_length_km": max_length_km,
             # Each off until a worker that builds them asks for work: the web app can be updated before the worker.
             "circuits": store.builds("circuit"),
+            # Whether a circuit's points can go on any raceway in OpenStreetMap, not only the tracks offered by name.
+            "raceways": settings.raceway_index is not None or settings.router == "dev",
             "spectators": store.builds("spectators"),
             "turnstile_site_key": settings.turnstile_site_key if turnstile is not None else None,
         }
+
+    race_tracks = [t.listed() for t in catalogue.TRACKS]
+
+    @app.get("/api/race-tracks")
+    def race_track_list() -> list[dict]:
+        """The race tracks the page offers by name: what each is, the points a job for it takes and its lap to draw."""
+        return race_tracks
 
     def preview_of(waypoints: list[Waypoint], circuit: bool) -> RoutePreview:
         return router.preview(waypoints, circuit=True) if circuit else router.preview(waypoints)

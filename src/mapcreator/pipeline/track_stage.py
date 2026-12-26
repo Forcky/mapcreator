@@ -48,7 +48,7 @@ from mapcreator.regions import job_region
 log = logging.getLogger(__name__)
 
 STAGE = "05_track"
-SHARED = "shared"  # the KN5 with what a damp track's layouts have in common (`core.damp`)
+SHARED = "shared"  # the KN5 with what a track's layouts have in common
 STAGE_BOARDS = "stage_boards.json"  # each layout's stage boards (`core.stage_boards`): where each stands, or why not
 STREET_LIGHTS = "street_lights.json"  # the street lights as placed (`core.street_lights`)
 # The bridges over the route, by mesh name: no street light stands under one.
@@ -449,19 +449,27 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         mat_scenes.append(_race_scene(race_built, scene.frame, out_root))
     tex, mats, mat_index = _materials_and_textures(work, mat_scenes)
     _tunnel_materials(scene.meshes, mats, mat_index)
-    # Tangents once, shared by every layout's KN5 (the meshes are the same, but for the stage boards and the dummies).
+    # Tangents once: every layout has the same meshes, but for its stage boards, a race track's own things, and the road
+    # where it's damp or dry.
     blended = {name for s in mat_scenes for name, m in s.materials.items() if m.kind == "alpha_blend"}
     varying = {id(m) for m in damp_road}
     meshes = [_kn5_mesh(m, mat_index, m.material in blended) for s in scenes for m in s.meshes if id(m) not in varying]
     conditions = (damp.DAMP, damp.DRY_ROAD) if damp_doc is not None else ("",)
     road_meshes = {condition: [_kn5_mesh(m, mat_index, m.material in blended) for m in own]
                    for condition, own in zip(conditions, (damp_road, dry_road))}
-    shared_name = f"{job.track_id}_{SHARED}.kn5"
-    if damp_doc is not None:  # what every layout has, once: only the road, the boards and the dummies differ
-        own_only = ({m.material for own in road_meshes.values() for m in own}
-                    | {mat_index[m.material] for b in boards.values() for m in b.meshes}) - {m.material for m in meshes}
-        shared = _only(tex, mats, meshes, [i for i in range(len(mats)) if i not in own_only])
-        kn5.write(track_dir / shared_name, root=job.track_id, dummies=[], **shared)
+    own_meshes = {
+        (lay.key, condition): [_kn5_mesh(m, mat_index, m.material in blended)
+                               for m in boards[lay.key].meshes
+                               + (race_built[lay.key].meshes if lay.key in race_built else [])] + road_meshes[condition]
+        for lay in layouts for condition in conditions}
+    # A track with several layouts has what they share once, in a KN5 of its own.
+    shared_name = f"{job.track_id}_{SHARED}.kn5" if len(own_meshes) > 1 else None
+    if shared_name:
+        meshes, own_meshes = _never_empty(meshes, own_meshes)
+        # A material no mesh uses stays in the shared one, as ext_config.ini may name it.
+        own_only = {m.material for own in own_meshes.values() for m in own} - {m.material for m in meshes}
+        kn5.write(track_dir / shared_name, root=job.track_id, dummies=[],
+                  **_only(tex, mats, meshes, [i for i in range(len(mats)) if i not in own_only]))
     for (lay, road, avoid, wider, _, placed), condition in itertools.product(logic, conditions):
         key = damp.layout_key(lay.key, condition)
         dummies = logic_dummies(road, scene.frame, avoid, wider, placed)
@@ -486,10 +494,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         pits = sum(1 for d in dummies if d.name.startswith("AC_PIT_"))
         kdummies = [kn5.Kn5Dummy(d.name, kn5.dummy_matrix(d.position, d.forward, d.up)) for d in dummies]
         kn5_name = f"{job.track_id}_{key}.kn5" if key else f"{job.track_id}.kn5"
-        own = [_kn5_mesh(m, mat_index, m.material in blended)
-               for m in boards[lay.key].meshes + (extra.meshes if extra is not None else [])]
-        own += road_meshes[condition]
-        content = (_only(tex, mats, own, sorted({m.material for m in own})) if condition
+        own = own_meshes[lay.key, condition]
+        content = (_only(tex, mats, own, sorted({m.material for m in own})) if shared_name
                    else {"textures": tex, "materials": mats, "meshes": meshes + own})
         kn5.write(track_dir / kn5_name, root=job.track_id, dummies=kdummies, **content)
 
@@ -499,7 +505,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             d.mkdir(parents=True, exist_ok=True)
         if key:
             _write_text(track_dir / f"models_{key}.ini",
-                        package.models_ini([kn5_name] + [shared_name] * bool(condition)), encoding="ascii")
+                        package.models_ini([kn5_name, shared_name]), encoding="ascii")
 
         ai_line.write(layout_dir / "ai" / "fast_lane.ai", line)
         for name, other in (extra.ai_lines if extra is not None else {}).items():
@@ -707,6 +713,14 @@ def _differing(a: list, b: list) -> tuple[list, list]:
     """The meshes of `a` that aren't in `b`, and of `b` that aren't in `a`: the very same objects, not equal ones."""
     in_a, in_b = {id(m) for m in a}, {id(m) for m in b}
     return [m for m in a if id(m) not in in_b], [m for m in b if id(m) not in in_a]
+
+
+def _never_empty(shared: list, own: dict[tuple, list]) -> tuple[list, dict[tuple, list]]:
+    """The layouts' shared meshes and their own, with one of the shared ones moved to every layout where any layout has
+    none of its own: a KN5 with no mesh in it has never been tried in the game."""
+    if all(own.values()):
+        return shared, own
+    return shared[:-1], {k: [*meshes, shared[-1]] for k, meshes in own.items()}
 
 
 def _only(tex: dict[str, bytes], mats: list[kn5.Kn5Material], meshes: list[kn5.Kn5Mesh], used: Sequence[int]) -> dict:
