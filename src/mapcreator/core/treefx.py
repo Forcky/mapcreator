@@ -296,9 +296,9 @@ FAMILY_BANDS = {
     "plantation_euc": ((25.0, {"euc_young": 1.0}), (np.inf, {"euc_tall": 1.0})),
     "willow": _DECIDUOUS,  # willows turn yellow and drop their leaves too
     "mallee": ((np.inf, {"euc_young": 1.0}),),  # a low eucalypt until mallee has its own multi-stemmed model
-    # Street trees (`core.street_trees`) until a plane or a pear has a model of its own: a planted broadleaf draws as
-    # the myrtle's dense domed crown from low down, and a young one (up to 9 m: the myrtle can't go lower at the 0.3
-    # size clip) as the wattle's small rounded one. A street tree of unknown species is mostly broadleaf, with a share of
+    # Broadleaves without a look of their own (`species.street_look`): a council's unnamed evergreen draws as the
+    # myrtle's dense domed crown from low down, and a young one (up to 9 m: the myrtle can't go lower at the 0.3 size
+    # clip) as the wattle's small rounded one. A street tree of unknown species is mostly broadleaf, with a share of
     # gums (an estimate of Hobart's mix: its layer names no species). Those broadleaves are drawn as deciduous: the
     # council's Street Tree Strategy (2017) puts native trees at 12% and gives no deciduous share, so 70% is an estimate.
     "broadleaf": ((9.0, {"wattle": 1.0}), (np.inf, {"myrtle": 1.0})),

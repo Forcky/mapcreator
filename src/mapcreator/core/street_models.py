@@ -2,8 +2,8 @@
 and figs, jacaranda and she-oak (`species.street_look` says which council tree is drawn by which).
 
 The bush's models (`treefx.KINDS`) are open crowns of hanging gum leaves and forest myrtles, and a palm or a plane drawn
-as one of those is a different street. These are drawn only for a tree whose council names its species, so a track without
-one doesn't carry them, and every unnamed tree looks as it did.
+as one of those is a different street. These are drawn only for a tree whose council names its species, so a track
+without one doesn't carry them, and every unnamed tree looks as it did.
 
 Everything is made here in code, as the other models are, so there's no licensing question: the shapes are ours, from
 general descriptions of the species, not a survey of any tree. All of them share one more texture (`atlas`), which no
@@ -135,7 +135,8 @@ def _needles(d, size: int, rng) -> None:
         x, y = size * (0.5 + 0.36 * r * np.cos(a)), size * (0.34 + 0.27 * r * np.sin(a))
         way = np.pi / 2 + (x / size - 0.5) * 1.5 + rng.normal(0, 0.22)
         sprites._leaf(d, x, y, way, size * rng.uniform(0.2, 0.34), size * 0.0125,
-                      _green(NEEDLES, (0.66 + 0.5 * k / 230) * rng.uniform(0.86, 1.14), rng), curve=rng.uniform(-0.15, 0.15))
+                      _green(NEEDLES, (0.66 + 0.5 * k / 230) * rng.uniform(0.86, 1.14), rng),
+                      curve=rng.uniform(-0.15, 0.15))
 
 
 @lru_cache(maxsize=1)
@@ -297,7 +298,7 @@ class Crown:
     radius: float  # the trunk's, metres
     bark: int
     cell: str
-    lobes: tuple  # rings of clumps up the crown: (how many, share of the height, distance out / height, clump radius / height)
+    lobes: tuple  # rings of clumps up the crown: (how many, then as shares of the height: how high, how far out, radius)
     cards: tuple[int, int, int]  # leaf cards on each clump, per LOD
     card: float  # a card's size at the nearest LOD, a share of its clump's radius
     flat: float = 0.8  # a clump's height to its width
@@ -334,7 +335,8 @@ def _lobes(name: str, c: Crown, seed: int) -> TreeModel:
                 y0 = fork + 0.55 * max(at[1] - 0.75 * size - fork, 0) * 0.8
                 start = np.array([np.interp(y0, ys, trunk[:, 0]), y0, np.interp(y0, ys, trunk[:, 2])])
                 bow = start + (at - start) * [0.55, 0.42, 0.55]
-                tube(np.array([start, bow, at]), c.radius * np.array([0.42, 0.3, 0.1]), 4 if lod == 0 else 3, bark, c.bark)
+                tube(np.array([start, bow, at]), c.radius * np.array([0.42, 0.3, 0.1]), 4 if lod == 0 else 3, bark,
+                     c.bark)
         for at, size in lobes:
             n = c.cards[lod]
             s = size * c.card * (c.cards[0] / n) ** 0.42
