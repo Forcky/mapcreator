@@ -75,6 +75,10 @@ class Region:
     # in the nature strips and footpaths beside that council's own kerbs (`core.street_trees`). The callable returns
     # None without a mirror, or with one that has no trees.
     street_trees: Callable[[list, Settings], object] | None = None
+    # A state's own map of its towns' trees, one point each, near a centreline (`centre_xy`, `reach_m`, settings): their
+    # points, their heights and the source to credit, or None out of its reach. They stand instead of the made-up trees
+    # from tree cover, where they are (`core.scenery.with_surveyed`); the made-up trees stay beyond them.
+    town_trees: Callable[..., tuple | None] | None = None
     # A council's kerb restrictions for a list of bboxes (`providers.councils.kerb_use.KerbUse`), or None: the parking
     # bays, yellow lines and parking signs along its kerbs, and its driveways (`core.parking`). The callable returns
     # None without a mirror, or with one that has none.

@@ -210,13 +210,17 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # budget with trees from elsewhere.
         keep = vmap.keep_made_up(trees.xy, tree_region, rng, mask_agreed=source.endswith("Meta/WRI canopy"))
         dropped, trees = int((~keep).sum()), trees.subset(keep)
+    # Where the state has mapped its towns' trees one by one, those stand instead, all of them (`with_surveyed`).
+    town_trees = None
+    if canopy is None:
+        trees, town_trees = _town_trees(region, settings, trees, xy, tree_region, built, attributions)
     # Mapped rivers, lakes and dams (`core.water`, drawn by the mesh stage, which runs beside this one): trees stand on
     # their banks.
     water, water_moved = _mapped_water(region, settings, xy, dem), 0
     if water is not None and len(trees):
         places, dry = water_core.onto_banks(water, trees.xy, xy)
         water_moved = int((places != trees.xy).any(axis=1).sum())
-        trees, water_left_out = scenery.Trees(places, trees.height).subset(dry), int((~dry).sum())
+        trees, water_left_out = trees.moved_to(places).subset(dry), int((~dry).sum())
     else:
         water_left_out = 0
     # A council's street trees beside its own kerbs (`core.street_trees`), added after the others, and the generic
@@ -225,7 +229,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # road without them is built exactly as before.
     street_rng = np.random.default_rng(_seed(job) ^ STREET_SEED)
     trees, street_fam, replaced, street_summary = _street_trees(region, settings, trees, c, sec, kerbed, road_clear,
-                                                                footprints, canopy is not None, attributions,
+                                                                footprints, canopy is not None or trees.is_surveyed,
+                                                                attributions,
                                                                 street_rng, _standard_paths(work, kerbed))
     # On coarse ground the mesh stage carves the gully under a bridge's open span (`bridges.carved`): the trees there
     # stand on it. It runs beside this stage, so its plan is worked out here again, without side roads' mouths, which
@@ -343,7 +348,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     farmed = _farms(region, settings, xy)
     own_rows = 0
     if farmed is not None and len(trees):
-        in_rows = farm_rows.own_crowns(farmed.farms, trees.xy, trees.height, canopy is not None)
+        in_rows = farm_rows.own_crowns(farmed.farms, trees.xy, trees.height,
+                                         canopy is not None or trees.is_surveyed)
         if street is not None:
             in_rows &= ~street
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
@@ -363,7 +369,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # 90 m in forest, 45 m elsewhere: a paddock or town crown taller than that is an artefact.
         cap = vmap.height_caps(where)
         capped = int((trees.height > cap).sum())
-        trees = scenery.Trees(trees.xy, np.minimum(trees.height, cap))
+        trees = trees.with_heights(np.minimum(trees.height, cap))
     # A street tree's family is its species', never the map's, and it keeps the height it was given.
     generic = ~street if street is not None else np.ones(len(trees), bool)
     families = None
@@ -373,8 +379,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if families is not None and canopy is None:
         # A made-up tree's height was invented for a dry eucalypt; now its family is known, it gets one of its own.
         height = trees.height.copy()
-        height[generic] = species.made_up_heights(families[generic], rng)
-        trees = scenery.Trees(trees.xy, height)
+        made_up = generic & ~trees.is_surveyed
+        height[made_up] = species.made_up_heights(families[made_up], rng)
+        trees = trees.with_heights(height)
     kerb_ramps_cleared = 0
     if kerbed is not None and len(trees):
         # Beside a kerb, a tree whose trunk's collider would reach the kerb's hidden ramp (a road mesh) is left out, as
@@ -496,6 +503,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     return {
         "trees": len(trees),
         "tree_source": source,
+        **({"town_trees": town_trees} if town_trees else {}),
         "tree_fx_models": fx,
         "tree_fx_folded": folded,
         "vegetation": vegetation,
@@ -574,14 +582,15 @@ def _standard_paths(work: WorkDir, kerbed) -> bool:
 
 
 def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerbed, road_clear, footprints: list,
-                  real_crowns: bool, attributions: list, rng: np.random.Generator, standard_paths: bool = False):
+                  real_crowns, attributions: list, rng: np.random.Generator, standard_paths: bool = False):
     """The council's street trees beside its own kerbs (`core.street_trees`): `trees` with the council's added at the
     end; each tree's street family (None for the generic ones), or None where no council tree is placed; which trees the
     council's replace (the generic ones in the reserve), or None; and a summary, or None for a road outside the
     council's area or without kerbs. Without the data (no mirror, or one without trees) nothing changes, with a log
     line and no warning. `rng` is the street trees' own. `standard_paths`: no land parcel gave a footpath its back edge
     on this road, so beside a kerb that isn't the council's own line either, a tree's place is the kerb's
-    (`street_trees.place`'s `assumed`)."""
+    (`street_trees.place`'s `assumed`). `real_crowns`: whether `trees` are real ones at their own heights, one answer for
+    them all or one each."""
     from mapcreator.core import street_trees as st
     from mapcreator.providers.councils import kerb_lines as kl
     from mapcreator.providers.councils import street_trees as stp
@@ -633,7 +642,8 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
     # Height: the layer's, else the crown the tree replaces (canopy model), else its family's range.
     height = data.height.copy()
     from_layer = np.isfinite(height)
-    crown = st.crown_heights(data.xy, trees.xy, trees.height) if real_crowns else np.full(len(data), np.nan)
+    real = np.broadcast_to(real_crowns, len(trees))
+    crown = st.crown_heights(data.xy, trees.xy[real], trees.height[real])
     from_crown = ~from_layer & np.isfinite(crown)
     height = np.where(from_layer, height, crown)
     drawn = ~np.isfinite(height)
@@ -654,7 +664,8 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
     idx = placed.index[ok]
     where = st.zone(xy, heading, sec["half_left"], sec["half_right"], kerbed, sides)
     gone = st.replaced(trees.xy, where, data.xy[idx])
-    out = scenery.Trees(np.vstack([trees.xy, placed.xy[ok]]), np.r_[trees.height, height[idx]])
+    out = scenery.Trees(np.vstack([trees.xy, placed.xy[ok]]), np.r_[trees.height, height[idx]],
+                        None if trees.surveyed is None else np.r_[trees.surveyed, np.zeros(len(idx), bool)])
     street_fam = np.empty(len(out), dtype=object)
     street_fam[len(trees):] = fam[idx]
     replaced = np.r_[gone, np.zeros(len(idx), bool)]
@@ -674,6 +685,38 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
         "left_out": {**placed.left_out, "clear_zone": clear, "building": int(len(ok) - ok.sum() - clear)},
     }
     return out, (street_fam if len(idx) else None), (replaced if gone.any() else None), summary
+
+
+def _town_trees(region, settings: Settings, trees: scenery.Trees, xy: np.ndarray, tree_region, built,
+                attributions: list) -> tuple[scenery.Trees, dict | None]:
+    """`trees` with the state's mapped ones in place of the made-up ones where it has mapped them (`Region.town_trees`,
+    `scenery.with_surveyed`), kept clear of the road and out of buildings as every tree is; and a summary, or None where
+    the road is out of their reach. A source that fails leaves `trees` as they were."""
+    if getattr(region, "town_trees", None) is None:
+        return trees, None
+    try:
+        found = region.town_trees(xy, scenery.TREE_REACH_M, settings)
+    except Exception as e:  # noqa: BLE001 - any source failure costs the mapped trees, not the track
+        log.warning("mapped town trees unavailable (%s: %s); trees from tree cover alone", type(e).__name__, e)
+        return trees, {"source": "unavailable"}
+    if found is None:
+        return trees, None
+    points, height, credit = found
+    mapped = scenery.Trees(points, np.clip(height, *scenery.CROWN_HEIGHT_M)).subset(height >= scenery.CROWN_HEIGHT_M[0])
+    shapely.prepare(tree_region)
+    mapped = mapped.subset(shapely.contains_xy(tree_region, mapped.xy[:, 0], mapped.xy[:, 1]))
+    if built is not None and len(mapped):
+        shapely.prepare(built)
+        mapped = mapped.subset(~shapely.contains_xy(built, mapped.xy[:, 0], mapped.xy[:, 1]))
+    if not len(mapped):
+        return trees, None
+    out = scenery.with_surveyed(trees, mapped)
+    attributions.append(credit)
+    summary = {"source": credit.dataset, "placed": len(mapped),
+               "made_up_replaced": len(trees) + len(mapped) - len(out), "made_up_left": len(out) - len(mapped),
+               "height_m": kerbs_core._stats(mapped.height)}
+    log.info("mapped town trees: %s", json.dumps(summary))
+    return out, summary
 
 
 def _street_line(s: dict) -> str:

@@ -17,7 +17,7 @@ ground point, so no building floats on a slope.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import shapely
@@ -47,6 +47,8 @@ MAX_TREES_PER_KM = 2500
 # only stops artefacts, not tall trees (it was 45 m before vegetation maps typed the tall eucalypts). Where the
 # region has a vegetation map, crowns outside forest are capped lower (`species.height_caps`).
 CROWN_HEIGHT_M = (4.0, 90.0)
+# A made-up tree this near a mapped one is where the mapping has been, so it goes (`with_surveyed`).
+SURVEYED_M = 60.0
 # Trunk colliders (`trunk_colliders`). The reach is from the road edge: in run-offs leaving the road at 5-30
 # degrees, 80-90% of first hits on a trunk were within 20 m of the edge (Grasstree Hill, Esperance Coast Road,
 # Dandenong Tourist Rd; 4 Nov 2026), and each 5 m beyond added about a quarter more colliders for 5-7% more.
@@ -62,12 +64,36 @@ TRUNK_MESH = "1WALL_TRUNK"
 class Trees:
     xy: np.ndarray  # (n, 2) region CRS
     height: np.ndarray  # (n,)
+    surveyed: np.ndarray | None = None  # (n,) bool: each a mapped tree at its own height (`with_surveyed`); None: not known
 
     def __len__(self) -> int:
         return len(self.height)
 
     def subset(self, mask: np.ndarray) -> "Trees":
-        return Trees(self.xy[mask], self.height[mask])
+        return Trees(self.xy[mask], self.height[mask], None if self.surveyed is None else self.surveyed[mask])
+
+    def moved_to(self, xy: np.ndarray) -> "Trees":
+        return replace(self, xy=xy)
+
+    def with_heights(self, height: np.ndarray) -> "Trees":
+        return replace(self, height=height)
+
+    @property
+    def is_surveyed(self) -> np.ndarray:
+        return np.zeros(len(self), bool) if self.surveyed is None else self.surveyed
+
+
+def with_surveyed(made_up: Trees, mapped: Trees, reach_m: float = SURVEYED_M) -> Trees:
+    """A state's mapped trees put in place of the made-up ones where it has mapped any: a made-up tree within `reach_m`
+    of a mapped one goes, the rest stay, and every mapped tree is kept, at its own height and after the others. A road
+    the mapping doesn't reach keeps `made_up` as it was."""
+    if not len(mapped):
+        return made_up
+    if len(made_up):
+        d, _ = cKDTree(mapped.xy).query(made_up.xy, distance_upper_bound=reach_m, workers=cpus.count())
+        made_up = made_up.subset(~np.isfinite(d))
+    return Trees(np.vstack([made_up.xy, mapped.xy]), np.r_[made_up.height, mapped.height],
+                 np.r_[np.zeros(len(made_up), bool), np.ones(len(mapped), bool)])
 
 
 COVER_BLOCK_M = 512.0  # candidate grid made in blocks this size
