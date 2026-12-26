@@ -193,8 +193,21 @@ The piers' proportion is from Transport for NSW's [Bridge types in NSW: masonry]
 ODbL obligations, checked against the licence text (opendatacommons.org, ODbL 1.0) in November 2026:
 
 - **§4.3, Produced Works.** Publicly using a Produced Work needs a notice that content came from the database and is available under the ODbL. Every track's `ATTRIBUTION.txt` carries the OSM lines: "Road centreline and tags" and, when OSM buildings or power lines were used, "Building footprints" (or, on another source's footprints alone, "Building levels, heights and roof shapes") or "Power lines".
-- **OSM's buildings beside a survey's** (Queensland). Both are read into one list of buildings and drawn, so what's published is still a Produced Work. The list itself is made anew in each build and not kept; the method is `core/measured_buildings.py`, applied to the index and the public service it names, which is what §4.6 asks for.
+- **Lists that put OSM together with another source.** Where one kind of feature comes from both, the track is still a Produced Work, but the list behind it is taken to be a Derivative Database: the Foundation's Collective Database Guideline covers a kind of feature that's all OSM or all non-OSM in a region of at least a country, and these aren't. So every track ships the lists it was built from as `combined_data.geojson` under the ODbL (§4.4, and §4.6(a) for its offer), as `core/combined.py` writes them. Each item names its sources, and the file gives each source's own licence and credit, so what's under CC BY stays credited and can be told apart. The lists:
+
+  | List | Sources | Written by |
+  |---|---|---|
+  | `buildings` | a state's outlines with OSM's buildings, or with its kinds, levels, heights and roof shapes | scenery stage |
+  | `landmarks` | a state's silos, towers and the like with OSM's | scenery stage |
+  | `farms` | OSM's vineyards and orchards with ABARES' | scenery stage |
+  | `water` | OSM's with Geoscience Australia's rivers and ESA WorldCover's water | mesh stage |
+  | `speed_limits` | a state's speed zones with OSM's `maxspeed` | mesh stage |
+  | `parking` | a council's kerb restrictions and driveways with OSM's | section stage |
+  | `level_crossings` | OSM's crossings with a state's record of what controls them | route stage |
+  | `gates_and_fords` | a state's, picked over OSM's for having more on the route | route stage |
+
+  A list from one source alone isn't written. **A new feature that puts OSM and another source together needs its list here too**: give `combined.write` its items and their credits. Bridge records (off, licence unconfirmed) aren't written, and need to be before they're turned on.
 - **§4.6, Derivative Databases.** Treat the index as a Derivative Database: it is a filtered, rearranged copy of the extract. Publicly using a Derivative Database, or a Produced Work from one, means offering recipients either the whole Derivative Database or "the method of making the alterations to the Database (such as an algorithm)". The method is `providers/osm/index.py` in this repository, applied to the Geofabrik extract named in the index, and the centreline each track uses ships as `centreline.geojson` (with `power.geojson` for any OSM power lines).
 - **How tracks point at the method:** `ATTRIBUTION.txt` says how the OpenStreetMap data was selected: with the index builder (`providers/osm/index.py`) from the extract the index names and its OSM data timestamp, or, without an index, with the Overpass filter (`providers/osm/overpass.py`). It gives the code's build version (`buildinfo.version()`) and, when `MAPCREATOR_SOURCE_URL` is set, where the code is published. A fork sets its own address.
-- **§4.2, the licence with the data.** `ATTRIBUTION.txt` gives the ODbL's address (https://opendatacommons.org/licenses/odbl/1-0/) next to `centreline.geojson` and `power.geojson`.
+- **§4.2, the licence with the data.** `ATTRIBUTION.txt` gives the ODbL's address (https://opendatacommons.org/licenses/odbl/1-0/) next to `centreline.geojson`, `power.geojson` and `combined_data.geojson`.
 - The index itself stays on the build machines and isn't published.

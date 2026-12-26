@@ -978,7 +978,8 @@ def _mainland_farms(epsg: int) -> Callable:
                 log.warning("vineyards and orchards not read from land use: %s: %s", type(e).__name__, e)
         if coarse:
             credits += (clum.ATTRIBUTION,)
-        return FarmMap(traced + coarse, credits) if credits else None
+        found = [replace(f, credit=a) for fs, a in ((traced, OSM_CROPS), (coarse, clum.ATTRIBUTION)) for f in fs]
+        return FarmMap(found, credits) if credits else None
 
     return farms
 

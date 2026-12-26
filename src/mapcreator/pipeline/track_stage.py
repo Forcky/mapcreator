@@ -19,6 +19,7 @@ import shapely
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
+from mapcreator.core import combined
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
@@ -613,9 +614,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     power_geo = work.root / scenery_stage.STAGE / "power.geojson"
     if power_geo.exists():
         shutil.copyfile(power_geo, track_dir / "power.geojson")
+    mixes = combined.gather([work.root / m.STAGE for m in (route_stage, section_stage, mesh_stage, scenery_stage)],
+                            track_dir / combined.FILE)
     osm_note = osm_roads.selection_note(route_stage.osm_selection(work, settings), build=buildinfo.version(),
                                         source_url=settings.source_url)
-    _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), osm_note=osm_note,
+    _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), mixes=mixes, osm_note=osm_note,
                        side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note,
                        notes=_railway_notes(work) + [m.ATTRIBUTION_NOTE for m in (lane_marks, bus_stops) if m.MATERIAL in mat_index]
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
@@ -1325,7 +1328,7 @@ class _FarmGround:
         return Scene(self.frame, meshes, built.materials, textures=paths)
 
 
-def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bool = False,
+def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bool = False, mixes: Sequence[str] = (),
                        osm_note: str = "", side_roads: bool = False, rings: bool = False,
                        access_note: bool = False, fences: bool = False, street_lights: str = "",
                        race_estimates: bool = False, fern_note: tuple = (),
@@ -1339,6 +1342,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
     `race_estimates`: a race track with things no source gives (`core.race`'s records marked `estimated`).
     `fern_note`, `shrub_note` and `farm_note`: the lines that say its tree ferns, its bushes and its rows of vines,
     fruit trees and crops are modelled; `damp_note`: and its damp road.
+    `mixes`: the kinds of feature combined_data.geojson holds (`core.combined`).
     `notes`: a line for each thing on the track whose place is partly an estimate."""
     held = ("." if not (side_roads or rings) else ", and those of the side roads' first metres." if not rings
             else ", and those of the roundabouts' rings and the side roads' first metres.")
@@ -1357,6 +1361,9 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         "(https://opendatacommons.org/licenses/odbl/1-0/).",
         *(["power.geojson holds the OpenStreetMap power lines used to place this track's towers, poles and wires,",
             "also under the ODbL 1.0."] if power_geojson else []),
+        *([f"{combined.FILE} holds the lists this track was built from that put OpenStreetMap's data together with",
+           f"other sources' ({', '.join(m.replace('_', ' ') for m in mixes)}), also under the ODbL 1.0. Each item names",
+           "its sources, whose own licences and credits the file gives."] if mixes else []),
         *([osm_note] if osm_note else []),
         *(["", route_stage.ACCESS_LINE] if access_note else []),
         *(["", *notes] if notes else []),
