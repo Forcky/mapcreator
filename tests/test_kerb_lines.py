@@ -110,7 +110,7 @@ def test_the_region_reads_a_council_s_lines_in_its_own_zone_only(tmp_path):
     box, settings = (x - 5, y - 5, x + 5, y + 5), SimpleNamespace(kerb_lines=str(path), act_assets="")
     assert regions.australia(56).kerb_lines([box], settings).sources == {kl.GOLD_COAST}
     assert regions.australia(55).kerb_lines([box], settings) is None  # the ACT's, from its own mirror
-    assert not regions.TASMANIA.kerb_lines([box], settings).lines
+    assert regions.TASMANIA.kerb_lines([box], settings) is None
 
 
 def test_council_kerb_lines_set_the_kerb_faces_even_with_no_buildings():
@@ -168,6 +168,7 @@ def test_without_the_mirror_a_road_in_a_council_s_area_gets_a_warning_and_the_ru
     houses = [shapely.box(526000 + x, 5251015, 526008 + x, 5251025) for x in np.arange(300, 700, 12)]
 
     class Region:
+        epsg = 28355
         buildings = staticmethod(lambda bbox, st: houses)
         parcels = None
         buildings_attribution = parcels_attribution = None

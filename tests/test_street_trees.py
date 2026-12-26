@@ -499,7 +499,7 @@ def test_the_gold_coast_s_trees_but_the_park_ones_are_taken():
     assert [species.street_family(r[3]) for r in rows] == [species.CONIFER, species.BROADLEAF, species.TEA_TREE]
     # Placed beside the council's own kerbs, which cover the same ground.
     source = stp.OWN_KERBS[stp.GOLD_COAST_TREES]
-    assert stp.AREAS[stp.GOLD_COAST_TREES] == (kl.SOURCE_EPSG[source], kl.AREAS[source])
+    assert stp.AREAS[stp.GOLD_COAST_TREES] == (kl.EPSGS[source], kl.AREAS[source])
 
 
 def test_the_gold_coast_s_layer_is_read_by_its_object_id(monkeypatch):

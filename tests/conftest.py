@@ -25,6 +25,17 @@ def _offline_level_crossings(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _offline_road_points(monkeypatch):
+    """Nor a state's server for its gates, cattle grids and fords: a test that needs one stubs `road_points._post`."""
+    from mapcreator.providers import road_points
+
+    def refuse(url, form, settings):
+        raise road_points.ServiceError("a test asked a state's server for its road points: stub `road_points._post`")
+
+    monkeypatch.setattr(road_points, "_post", refuse)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_corridor_memo():
     """Each test reads its own mirrors: nothing a test loaded through `providers.corridor_memo` reaches the next."""
     from mapcreator.providers import corridor_memo
