@@ -138,8 +138,11 @@ FAST_TRUNK_KMH = 80.0
 # -- width ----------------------------------------------------------------------------------------------------------
 # -- the councils' own kerb lines (`providers.councils.kerb_lines`) -----------------------------------------------
 COUNCIL_NEAR_M = 2.5  # a kerb line nearer the centreline than this is an island's or a median's, not the edge's
+COUNCIL_OUTER_NEAR_M = 1.5  # unless the source says that it's the road's own outer kerb: a narrow street's may be
 COUNCIL_REACH_M = 15.0  # and further than this, another road's
 COUNCIL_PARALLEL_DEG = 45.0
+COUNCIL_CENTRE_M = 1.2  # a road this far or less off the middle of its two outer kerbs is centred between them
+COUNCIL_CENTRE_HOLD_M = 150.0  # ...and by as much where only one of them is found, this near to where both are
 COUNCIL_MIN_HALF_M = 2.0
 COUNCIL_EASE_M = 6.0  # a council's kerb follows the street's own changes of width (build-outs), smoothed this much
 # -- kerb to kerb from the rule (`kerb_to_kerb`): calibrated 25 Nov 2026 against the councils' kerb lines on Hobart's
@@ -525,7 +528,8 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     town = speed_ok & ~hard & (count >= TOWN_BUILDINGS)
     rule_m = round(float(town.sum() * step), 1)
     # The councils' own kerb lines, where there are any (phase 2's data): they say, and the rule fills in.
-    faces, bare, council_sources = _council(s, xy, heading, speed_ok & ~hard, council)
+    one_way = np.array([_oneway(t) for t in run_tags], bool)[run]
+    faces, bare, council_sources = _council(s, xy, heading, speed_ok & ~hard, council, one_way)
     said = np.isfinite(faces["L"]) | np.isfinite(faces["R"])
     unkerbed = bare["L"] & bare["R"]
     town = (town & ~unkerbed) | said
@@ -643,10 +647,12 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     return Plan(k, path, paved, concrete, {"L": new_l, "R": new_r}, cbd, summary, council_sources)
 
 
-def _council(s, xy, heading, candidates: np.ndarray, council) -> tuple[dict, dict, set]:
+def _council(s, xy, heading, candidates: np.ndarray, council, one_way: np.ndarray) -> tuple[dict, dict, set]:
     """The councils' kerb faces (distance from the centreline, NaN where none) and unkerbed edges per side and station,
     settled over PATH_WINDOW samples as the footpaths are, along `candidates` (the stations a kerb may stand on); and
-    the councils they came from. Nothing (all NaN, none bare) without council lines."""
+    the councils they came from. Nothing (all NaN, none bare) without council lines. Where a source tells its islands'
+    kerbs apart, they count on a one-way road alone (`one_way`: the median beside a divided road's carriageway): in the
+    middle of a two-way road an island isn't its edge."""
     n = len(s)
     faces = {side: np.full(n, np.nan) for side in "LR"}
     bare = {side: np.zeros(n, bool) for side in "LR"}
@@ -658,7 +664,10 @@ def _council(s, xy, heading, candidates: np.ndarray, council) -> tuple[dict, dic
     step = float(s[1] - s[0]) if n > 1 else 1.0
     every = max(int(round(PATH_SAMPLE_M / step)), 1)
     idx = np.flatnonzero(candidates)[::every]
-    sides = council_sides(xy, heading, idx, got.kind("kerb"), got.kind("edge"))
+    sides = council_sides(xy, heading, idx, got.kind("kerb"), got.kind("edge"), got.kind("outer"),
+                          got.kind("island"), one_way[idx])
+    if got.kind("outer"):
+        sides = _centred(sides, idx * step)
     for side, (face, edge) in sides.items():
         settled, ok = _settled(face, np.isfinite(face))
         sample = np.where(ok, settled, np.nan)
@@ -670,30 +679,57 @@ def _council(s, xy, heading, candidates: np.ndarray, council) -> tuple[dict, dic
     return faces, bare, set(got.sources)
 
 
+def _centred(sides: dict, at: np.ndarray) -> dict:
+    """`council_sides`' faces where a source tells its road's outer kerbs from its islands', so that both sides are
+    known to be this road's: the width is the source's, and the road lies in the middle of it, as far as
+    COUNCIL_CENTRE_M. The map's line is good to about a metre, and on a 7 m street a metre leaves one lane 2 m wide and
+    the other 4 m; what's left over (a parking lane, a widening) is the road's own. Where one side alone is found (at a
+    junction, say), it moves as at the nearest place along the road (`at`, metres) where both are, within
+    COUNCIL_CENTRE_HOLD_M."""
+    left, right = sides["L"][0], sides["R"][0]
+    both = np.flatnonzero(np.isfinite(left) & np.isfinite(right))
+    if not len(both):
+        return sides
+    known = np.clip((left[both] - right[both]) / 2, -COUNCIL_CENTRE_M, COUNCIL_CENTRE_M)
+    gap = np.abs(at[:, None] - at[both])
+    nearest = gap.argmin(axis=1)
+    move = np.where(gap[np.arange(len(at)), nearest] <= COUNCIL_CENTRE_HOLD_M, known[nearest], 0.0)
+    return {"L": (left - move, sides["L"][1]), "R": (right + move, sides["R"][1])}
+
+
 def council_sides(xy: np.ndarray, heading: np.ndarray, idx: np.ndarray, kerb_lines: list,
-                  edge_lines: list) -> dict:
+                  edge_lines: list, outer_lines: list = (), island_lines: list = (), one_way=None) -> dict:
     """Per side ("L", "R"), at stations `idx`: the distance from the centreline to a council's kerb face (the first
     Top of Kerb line out, from COUNCIL_NEAR_M to COUNCIL_REACH_M, running within COUNCIL_PARALLEL_DEG of the road: a
     kerb across it is a crossing's or an island's end, not its edge), NaN where none; and whether the council marks
-    that edge unkerbed instead (an Edge of Formation line found, nearer than any kerb)."""
+    that edge unkerbed instead (an Edge of Formation line found, nearer than any kerb). `outer_lines`: kerbs known to be a
+    road's own outer ones, looked for from COUNCIL_OUTER_NEAR_M; `island_lines`: those known to be islands', counted
+    only at the stations of `idx` that are `one_way`, from as near."""
     xy, heading = np.asarray(xy, float), np.asarray(heading, float)
     idx = np.asarray(idx, int)
     nrm = np.column_stack([-np.sin(heading), np.cos(heading)])
     out = {}
     for side, sign in (("L", 1.0), ("R", -1.0)):
-        face = _parallel_hits(xy[idx], sign * nrm[idx], heading[idx], kerb_lines)
-        edge = _parallel_hits(xy[idx], sign * nrm[idx], heading[idx], edge_lines)
+        at = (xy[idx], sign * nrm[idx], heading[idx])
+        face = np.fmin(_parallel_hits(*at, kerb_lines), _parallel_hits(*at, outer_lines, COUNCIL_OUTER_NEAR_M))
+        if one_way is not None and np.any(one_way):
+            face = np.fmin(face, np.where(one_way, _parallel_hits(*at, island_lines, COUNCIL_OUTER_NEAR_M),
+                                          np.nan))
+        edge = _parallel_hits(*at, edge_lines)
         out[side] = (face, np.isfinite(edge) & ~(face < edge))
     return out
 
 
-def _parallel_hits(origin: np.ndarray, direction: np.ndarray, heading: np.ndarray, lines: list) -> np.ndarray:
-    """`first_hits` on lines, counting only a line running within COUNCIL_PARALLEL_DEG of the road where it's hit."""
+def _parallel_hits(origin: np.ndarray, direction: np.ndarray, heading: np.ndarray, lines: list,
+                   near_m: float | None = None) -> np.ndarray:
+    """`first_hits` on lines, counting only a line running within COUNCIL_PARALLEL_DEG of the road where it's hit, from
+    `near_m` out (COUNCIL_NEAR_M)."""
     out = np.full(len(origin), np.nan)
-    if not len(origin) or not lines:
+    if not len(origin) or not len(lines):
         return out
+    near_m = COUNCIL_NEAR_M if near_m is None else near_m
     lines = np.asarray(lines, dtype=object)
-    rays = shapely.linestrings(np.stack([origin + direction * COUNCIL_NEAR_M, origin + direction * COUNCIL_REACH_M],
+    rays = shapely.linestrings(np.stack([origin + direction * near_m, origin + direction * COUNCIL_REACH_M],
                                         axis=1))
     ri, gi = shapely.STRtree(lines).query(rays, predicate="intersects")
     if not len(ri):

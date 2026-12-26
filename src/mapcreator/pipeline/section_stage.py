@@ -97,7 +97,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     zr = dem.sample(*(c["xy"] - n * probe[:, None]).T)
     fine = c["fine"] if "fine" in c else np.full(len(c["s"]), getattr(dem, "resolution_m", 2.0) <= FINE_DEM_M)
     most, unread = sec.MAX_SUPERELEVATION, np.zeros(len(c["s"]), dtype=bool)
-    if race_track.venue(work) is None:
+    racing = race_track.venue(work) is not None
+    if racing:
+        most = sec.RACE_SUPERELEVATION
+    # A race track's banking is read as the ground shows it, but only off a DEM that can see the road: in 5 m cells the
+    # bank beside it is under both edges, and a fifth of Mount Panorama's lap leant 5 points or more the wrong amount.
+    as_it_is = racing and getattr(dem, "resolution_m", 2.0) <= sec.RACE_READ_AS_IS_M
+    if not as_it_is:
         # Where the mapped line is on the bank beside a bend, the banking is the road's beside it, if that's found.
         def sample_across(rows, offsets):
             p = c["xy"][rows, None] + n[rows, None] * offsets[..., None]
@@ -113,8 +119,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         zl, zr = np.where(bank, found_z, zl), np.where(bank, -found_z, zr)
         # Nor is a coarse stretch read: smoothing would carry its hillside back into the fine one beside it.
         zl, zr = np.where(fine, zl, np.nan), np.where(fine, zr, np.nan)
-    else:
-        most = sec.RACE_SUPERELEVATION
     e = wrap.back(pf.cross_slope(wrap.s, wrap.out(zl), wrap.out(zr), wrap.out(probe), clamp=most))
     # A coarse DEM (or a coarse stretch of a fine one) can't see a road's camber: crown only there, eased.
     if not fine.all():
@@ -131,7 +135,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Less camber on a narrow road, and always a little crown (core/section.py).
     limit = sec.camber_limit(width, most)
     e = np.clip(e, -limit, limit)
-    if race_track.venue(work) is None:
+    if not as_it_is:
         speed = ai_line.speed_profile(wrap.s, wrap.out(c["curvature"]), wrap.out(c["grade"]),
                                       wrap.out(profile_stage._fit_speeds(c["run"], runs)))
         e = np.clip(wrap.back(sec.steady_camber(wrap.s, wrap.out(e), speed)), -limit, limit)
@@ -554,6 +558,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
         return kerbs_core.none_plan(half, half, {"kerbed_m": 0.0, "off": "no_buildings"})
     import shapely
 
+    from mapcreator.core import buildings as buildings_core
     from mapcreator.core import scenery
 
     centre = shapely.LineString(c["xy"])
@@ -562,6 +567,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     except Exception as e:  # noqa: BLE001 - any source failure costs the kerbs, not the track
         log.warning("no kerbs: building footprints unavailable (%s: %s)", type(e).__name__, e)
         return kerbs_core.none_plan(half, half, {"kerbed_m": 0.0, "off": "buildings_unavailable"})
+    building_sources = getattr(footprints, "sources", {""})
     near = centre.buffer(kerbs_core.TOWN_RADIUS_M + kerbs_core.RAY_REACH_M)
     shapely.prepare(near)
     footprints = [p for p in footprints if near.intersects(p)]
@@ -596,7 +602,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
 
         if council_source is None:
             return None
-        expected = sorted({a for box in boxes for a in kl.areas_for(box)})
+        expected = sorted({a for box in boxes for a in kl.areas_for(box, region.epsg)})
         try:
             got = council_source(boxes, settings)
         except Exception as e:  # noqa: BLE001 - the rule decides instead
@@ -633,8 +639,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
 
         credits += [kl.ATTRIBUTIONS[name] for name in sorted(p.council) if name in kl.ATTRIBUTIONS]
     if p.any():
-        if getattr(region, "buildings_attribution", None) is not None:
-            credits.insert(0, region.buildings_attribution)
+        credits[:0] = buildings_core.credits(building_sources, region)
         work.write_json(STAGE, KERBS, {"version": kerbs_core.FORMAT_VERSION, **p.summary})
     if credits:
         work.write_json(STAGE, ATTRIBUTIONS, [asdict(a) for a in credits])

@@ -55,6 +55,7 @@ from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import water as water_core
+from mapcreator.core.race import barriers as race_barriers
 from mapcreator.core.scene import Material, Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import mesh_stage, profile_stage, race_track, route_stage, section_stage
@@ -139,8 +140,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         records = scenery.select_buildings(records, xy, building_clear, scenery.BUILDING_REACH_M)
         footprints = [b.poly for b in records]
         if footprints:
-            attributions.append(region.buildings_attribution)
-            if any(b.osm for b in records) and region.buildings_attribution is not OSM_BUILDINGS:
+            attributions += buildings_core.credits({b.source for b in records}, region)
+            if any(b.osm for b in records) and OSM_BUILDINGS not in attributions:
                 attributions.append(OSM_BUILDING_HEIGHTS)
     # Trees stay out of every footprint chosen, even one a side road takes out, so the trees elsewhere don't change.
     built = shapely.unary_union([b.buffer(3.0) for b in footprints]) if footprints else None
@@ -287,6 +288,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         on_race = shapely.contains_xy(off, trees.xy[:, 0], trees.xy[:, 1])
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~on_race if keep_trees is None else keep_trees & ~on_race
+        # Nor between the track and the barriers that keep the cars off what's behind them.
+        keep_trees &= ~race_barriers.in_the_run_off(trees.xy, *race_track.tarmac_and_barriers(
+            work, mesh_stage.STAGE, race_track.tarmac(xy, c["heading"], sec["half_left"], sec["half_right"])))
         race_cleared["trees"] = before - int(keep_trees.sum())
     if replaced is not None:
         keep_trees = ~replaced if keep_trees is None else keep_trees & ~replaced
@@ -352,7 +356,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     building_summary: dict = {}
     meshes = scenery.building_meshes(records, dem.sample, frame, rng, keep=keep_buildings, summary=building_summary,
-                                     centre_xy=xy)
+                                     centre_xy=xy, drawn_ground=base_mesh.beside_road(
+                                         xy, c["z"], c["heading"], sec, kerbed.ribbon() if kerbed else None,
+                                         dem.sample))
 
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,
                                          blocked=_with(on_ways, island_edges))
@@ -613,7 +619,7 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
         return trees, None, None, {"source": "not_configured"}
     # Beside the council's own kerb lines where it publishes them (Hobart), else where its trees are (`covered_near`).
     council_kerbs = [ln for src, kind, ln in (lines.lines if lines is not None else ())
-                     if src in own and kind == kl.KERB]
+                     if src in own and kind in kl.OWN_KERBS]
     sides = st.covered(c["s"], xy, heading, kerbed, council_kerbs)
     assumed = None
     if any(k not in stp.OWN_KERBS for k in data.sources):
@@ -640,8 +646,13 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
     if drawn.any():
         height[drawn] = species.made_up_heights(fam[drawn], rng)
     height = np.clip(height, st.MIN_HEIGHT_M, st.MAX_HEIGHT_M)
+    verge_m = max((stp.VERGES_M.get(k, 0.0) for k in data.sources), default=0.0)
+    if verge_m:
+        kerbed = st.on_verges(kerbed)
+        road_clear, _ = kerbs_core.clear_zones(xy, heading, sec["half_left"], sec["half_right"], kerbed,
+                                               base_mesh.VERGE_M + scenery.CLEAR_OF_VERGE_M, 0.0)
     placed = st.place(data.xy, height, xy, heading, sec["half_left"], sec["half_right"], kerbed, sides,
-                      assumed)
+                      assumed, verge_m)
     ok = np.ones(len(placed.index), bool)
     if len(ok):
         shapely.prepare(road_clear)
@@ -652,7 +663,9 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
         shapely.prepare(near)
         ok &= ~shapely.contains_xy(near, placed.xy[:, 0], placed.xy[:, 1])
     idx = placed.index[ok]
-    where = st.zone(xy, heading, sec["half_left"], sec["half_right"], kerbed, sides)
+    where = st.zone(xy, heading, sec["half_left"], sec["half_right"], kerbed, sides, verge_m)
+    if verge_m:
+        where = where.union(st.paving(xy, heading, sec["half_left"], sec["half_right"], kerbed))
     gone = st.replaced(trees.xy, where, data.xy[idx])
     out = scenery.Trees(np.vstack([trees.xy, placed.xy[ok]]), np.r_[trees.height, height[idx]])
     street_fam = np.empty(len(out), dtype=object)

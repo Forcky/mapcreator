@@ -18,7 +18,7 @@ Three kinds of track, from points on a map:
 
 - **A road with two ends**, sealed or gravel, from 130 m to 64 km on the hosted service, in either direction or both. Rally stage boards stand at the start and finish, and side roads are closed off with barriers, tape and the odd police car. Made-up spectators are optional.
 - **A circuit on public roads**, with a start/finish line and counted laps.
-- **A real race track.** Choose one by name on the map page, or put a circuit's points on any raceway in OpenStreetMap. It gets a pit lane and pit boxes, a painted grid for up to 26 cars, start lights, ripple strips, gravel traps, barriers, flag marshals, a paddock and its other layouts, each where the data or a published rule supports it. Facts have been gathered for Baskerville and Symmons Plains (Tas), Mount Panorama, Sydney Motorsport Park and the old Wakefield Park (NSW), Phillip Island, Sandown and Winton (Vic), Queensland Raceway and Morgan Park (Qld), The Bend and Mallala (SA) and Wanneroo (WA). Mallala has no pit lane yet. See [docs/race-tracks.md](docs/race-tracks.md).
+- **A real race track.** Choose one by name on the map page, or put a circuit's points on any raceway in OpenStreetMap. It gets a pit lane and pit boxes, a painted grid for up to 26 cars, start lights, ripple strips, gravel traps, barriers, flag marshals, a paddock and its other layouts, each where the data or a published rule supports it. Facts have been gathered for Baskerville and Symmons Plains (Tas), Mount Panorama, Sydney Motorsport Park and the old Wakefield Park (NSW), Phillip Island, Sandown and Winton (Vic), Queensland Raceway and Morgan Park (Qld), The Bend, Mallala, Adelaide International and McNamara Park (SA), Wanneroo and Collie (WA), Lakeside (Qld), Hidden Valley (NT), Calder Park and Broadford (Vic), and the street circuits at Albert Park, Adelaide and Townsville. Mallala, Collie and McNamara Park have no pit lane yet. See [docs/race-tracks.md](docs/race-tracks.md).
 
 What stands on and beside the road:
 
@@ -26,7 +26,7 @@ What stands on and beside the road:
 - **Junctions:** side roads, roundabouts with splitter islands, slip lanes and forks; traffic lights, street names, lane arrows, and the signs that are mapped.
 - **Bridges and tunnels:** open decks with piers, stone arches on old masonry bridges, footbridges, fords, and the roads and railways that cross over or under.
 - **Town streets:** kerbs, footpaths, parking bays, bus stops and street lights.
-- **Country roads:** guard rails, guide posts, speed signs, paddock fences, gates and cattle grids; vineyards, orchards and crops in rows.
+- **Country roads:** guard rails, guide posts, speed signs, paddock fences, gates, cattle grids and floodway signs; vineyards, orchards and crops in rows.
 - **Trees and ground:** trees typed from vegetation maps, tree ferns, heath and gorse, and grass to match. Deciduous trees turn in autumn, by the date set in the game. Dry inland farmland and the tropical savanna have looks of their own.
 - **Further off:** buildings with roofs, rivers, lakes and the sea, power lines, railway lines and level crossings, silos, towers, lighthouses and wind turbines.
 
@@ -38,14 +38,15 @@ Any road in Australia can be built. How close it comes to the real thing depends
 
 | | Tasmania | Rest of Australia |
 |---|---|---|
-| Elevation | The State's 2 m model, LiDAR where it's been flown | Geoscience Australia's 5 m LiDAR where it covers the road; else Victoria's 10 m model, or 30 m |
+| Elevation | The State's 2 m model, LiDAR where it's been flown | Geoscience Australia's 5 m LiDAR where it covers the road; else New South Wales' 5 m or Victoria's 10 m model, or 30 m |
 | Trees | Each crown at its measured height, typed by TASVEG | ESA WorldCover, checked against Meta and WRI's canopy map; typed by the NSW and Queensland vegetation maps, or NVIS |
 | Ground | TASVEG and the State's land use map | Victoria's, NSW's and Queensland's vegetation maps, or NVIS, with ABARES land use |
-| Buildings and power lines | theLIST and TasNetworks, with OpenStreetMap's building heights | OpenStreetMap |
+| Buildings and power lines | theLIST and TasNetworks, with OpenStreetMap's building heights | OpenStreetMap; in Queensland, the State's measured building outlines and roof heights as well |
 | Water | theLIST's rivers and lakes | OpenStreetMap, with Geoscience Australia's year-round rivers |
-| Footpath widths and fences | Land parcels | Land parcels in Victoria and Queensland; standard widths and no fences elsewhere |
+| Footpath widths and fences | Land parcels | Land parcels in Victoria, Queensland and New South Wales; standard widths and no fences elsewhere |
+| Gates, cattle grids and fords | OpenStreetMap | NSW's own records where they hold more, else OpenStreetMap |
 | Speed signs | The State's speed limits on State roads, else OpenStreetMap | Victoria's and NSW's posted zones, else OpenStreetMap |
-| Council street detail | Hobart (kerbs, parking, street trees) and Glenorchy (kerbs) | Brisbane (parking lines), Melbourne (parking bays, street trees), Sydney (accessible bays, street trees) |
+| Council street detail | Hobart (kerbs, parking, street trees) and Glenorchy (kerbs) | Brisbane (parking lines), Melbourne (parking bays, street trees), Sydney (accessible bays, street trees), Waverley, which has Bondi (kerbs, parking) |
 
 Several of these are read from local copies that you make once with the scripts in `scripts/`. Without one, the build uses the next best source and says so in its log. [docs/deploy.md](docs/deploy.md) and [docs/data-sources.md](docs/data-sources.md) have the details.
 

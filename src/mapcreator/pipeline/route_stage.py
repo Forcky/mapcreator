@@ -347,8 +347,11 @@ def tracks_for(bbox: tuple[float, float, float, float], settings: Settings, *, f
 
 
 def with_ways(data: dict, extra: dict, ids: set[int] | None = None) -> dict:
-    """`data` (Overpass-style JSON) with the ways of `extra` (those in `ids`, or all) and the nodes they use added."""
-    ways = [e for e in extra.get("elements", []) if e["type"] == "way" and (ids is None or e["id"] in ids)]
+    """`data` (Overpass-style JSON) with the ways of `extra` (those in `ids`, or all) and the nodes they use added.
+    A way `data` has already stays as it is there."""
+    known = {e["id"] for e in data["elements"] if e["type"] == "way"}
+    ways = [e for e in extra.get("elements", [])
+            if e["type"] == "way" and e["id"] not in known and (ids is None or e["id"] in ids)]
     if not ways:
         return data
     have = {e["id"] for e in data["elements"] if e["type"] == "node"}
@@ -937,7 +940,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # On the roads and the tracks, along the preview's path where it has one; then the roads and the tracks it uses
     # are what the rest of the build sees.
     if job.circuit:
-        data = race_track.as_raceways(data, np.column_stack([wx, wy]), to_xy)
+        data = race_track.as_raceways(data, np.column_stack([wx, wy]), to_xy, tracks)
     guide = None
     if job.guide:
         guide = [np.column_stack(to_xy.transform([w.lon for w in leg], [w.lat for w in leg])) if leg
@@ -967,7 +970,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if raceway is not None:
         near_it = race_track.beside(route, region, settings)
         if circuit_core.is_closed(route.xy, 0.01):
-            line = race_track.between_walls(route, facts, near_it[0])
+            line = race_track.between_walls(race_track.rounded(route, facts), facts, near_it[0])
     lon, lat = region.to_lonlat().transform(line.xy[:, 0], line.xy[:, 1])
     route_runs = runs(line, g)
     route_runs = race_track.tagged(route_runs, facts)
@@ -1033,7 +1036,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # The tagged nodes on the roads and tracks: the gates, cattle grids and fords on the route (`core.gates`), and with
     # the junctions the signals, signs and crossings.
     if raceway is None:
-        summary |= _write_gates(road_nodes, route, region, work)
+        summary |= _write_gates(road_nodes, route, region, settings, work)
     else:
         (work.stage(STAGE) / gates_core.FILE).unlink(missing_ok=True)
     if job.junctions == Junctions.CLOSED and raceway is None:
@@ -1127,20 +1130,33 @@ def _street_details(region, settings: Settings,
     return {"stops": stops, "bans": bans}, None
 
 
-def _write_gates(road_nodes: tuple[list | None, str | None], route: osm_graph.Route, region, work: WorkDir) -> dict:
+def _write_gates(road_nodes: tuple[list | None, str | None], route: osm_graph.Route, region, settings: Settings,
+                 work: WorkDir) -> dict:
     """Write gates.json (`core.gates.find`): the gates, cattle grids and fords on the route, from the tagged road nodes
     (`_road_nodes`) and the ways tagged as fords. Without the nodes (an OSM index from before layout 6 keeps none on
     the tracks, and one from before layout 4 none at all) only the fords mapped as a way are found, and the file says
-    why."""
+    why. The state's own records near the route (`Region.road_points`) take the place of OSM's where it has more, and
+    its source is credited where one is used."""
     nodes, why = road_nodes
+    records = []
+    if region.road_points is not None:
+        try:
+            records = region.road_points(route.xy, settings)
+        except Exception as e:  # noqa: BLE001 - OSM's own are kept
+            log.warning("no state records of gates, cattle grids or fords (%s: %s)", type(e).__name__, e)
     seg_tags = [{**route.ways[int(w)]["tags"], "id": route.ways[int(w)]["id"]} for w in route.seg_way]
-    found = gates_core.find(route.xy, seg_tags, nodes or [], to_lonlat=region.to_lonlat())
+    found = gates_core.find(route.xy, seg_tags, nodes or [], records=records, to_lonlat=region.to_lonlat())
     found = {"version": found.pop("version"), "crs": f"EPSG:{region.epsg}",
              **({"unavailable": why} if why is not None else {}), **found}
     work.write_json(STAGE, gates_core.FILE, found)
+    used = {r["source"] for k in ("gates", "fords", "floodways") for r in found[k] if "source" in r}
+    _credit(work, [region.road_points_attributions[k] for k in sorted(used)])
     kinds = [r["kind"] for r in found["gates"]]
     return {"gates": {"gates": kinds.count("gate"), "cattle_grids": kinds.count("cattle_grid"),
-                      "fords": len(found["fords"])}}
+                      "fords": len(found["fords"])}
+            | ({"floodways": len(found["floodways"])} if found["floodways"] else {})
+            | ({"from_state_records": sum("source" in r for k in ("gates", "fords", "floodways") for r in found[k])}
+               if used else {})}
 
 
 def gates(work: WorkDir) -> dict | None:

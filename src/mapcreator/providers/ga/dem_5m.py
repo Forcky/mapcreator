@@ -42,6 +42,10 @@ RES_DEG = 0.00005  # about 5 m
 TILE_DEG = 0.02  # 400 x 400 cells a request
 # Share of the centreline a fine DEM must cover for a build to use it.
 MIN_COVERAGE = 0.98
+# Round a point in a hole of the fine DEM, where it's compared with DEM-S (`NationalElevation._step`).
+HOLE_RINGS_M = (5.0, 10.0, 20.0, 40.0, 80.0, 160.0, 320.0)
+HOLE_WAYS = 8
+HOLE_REACH_M = 640.0
 
 
 def wcs_fetch(bbox: tuple[float, float, float, float], size: int, *, user_agent: str = "mapcreator") -> np.ndarray:
@@ -77,16 +81,17 @@ def fine_sources(cache_dir: Path, region_epsg: int) -> list[TiledDem]:
     """The DEMs to try ahead of DEM-S for a road outside Tasmania, finest first. Each one only answers
     roads inside its own extent.
 
-    Two more are written, tested against the live services, and left out until their licences are settled:
-    - `providers.qld.dem_1m.QldDem1m`: Queensland's 1 m LiDAR. The service says CC BY-SA, the surveys CC BY
-      4.0; share-alike would carry into every track.
-    - `providers.nsw.dem_5m.NswDem5m`: NSW's statewide 5 m (and the ACT), which fills GA's holes in Canberra,
-      the Blue Mountains and the Putty Road. CC BY 3.0 AU, but with a term about hosting material "on any
-      external cloud platforms" unchanged. It would go after GA's 5 m, and QLD's 1 m first of all.
+    NSW's statewide 5 m (and the ACT's) fills GA's holes at Mount Panorama, in Canberra, the Blue Mountains and the
+    Putty Road. It comes after GA's, which is LiDAR throughout where NSW's is partly photogrammetry.
+
+    One more is written, tested against the live service, and left out until its licence is settled:
+    `providers.qld.dem_1m.QldDem1m`, Queensland's 1 m LiDAR. The service says CC BY-SA, the surveys CC BY 4.0;
+    share-alike would carry into every track. It would go first of all.
     """
+    from mapcreator.providers.nsw.dem_5m import NswDem5m
     from mapcreator.providers.vic.dem_10m import VicDem10m
 
-    return [Ga5mDem(cache_dir, region_epsg), VicDem10m(cache_dir, region_epsg)]
+    return [Ga5mDem(cache_dir, region_epsg), NswDem5m(cache_dir, region_epsg), VicDem10m(cache_dir, region_epsg)]
 
 
 class NationalElevation:
@@ -165,4 +170,23 @@ class NationalElevation:
         if self.chosen is None:
             return coarse
         fine = self.chosen.sample(x, y)
-        return np.where(np.isfinite(fine), fine, coarse)
+        hole = ~np.isfinite(fine)
+        if hole.any():
+            fine = np.where(hole, coarse, fine)
+            fine[hole] += self._step(np.asarray(x, float)[hole], np.asarray(y, float)[hole])
+        return fine
+
+    def _step(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        """How far the fine DEM stands above DEM-S round a hole in it, at points in the hole: what DEM-S is moved by
+        there so that the two meet. LiDAR sees no water, so every lake is a hole, and DEM-S, which holds buildings and
+        trees, can stand metres off (Albert Park's lake was built 5 m above the road beside it). The nearer the rim,
+        the more it counts, and none is left far from any."""
+        total, weight = np.zeros(len(x)), np.full(len(x), 1.0 / HOLE_REACH_M ** 2)
+        for r in HOLE_RINGS_M:
+            for a in np.arange(HOLE_WAYS) * 2 * np.pi / HOLE_WAYS:
+                px, py = x + r * np.cos(a), y + r * np.sin(a)
+                d = self.chosen.sample(px, py) - self.coarse.sample(px, py)
+                seen = np.isfinite(d)
+                total[seen] += d[seen] / r ** 2
+                weight[seen] += 1.0 / r ** 2
+        return total / weight
