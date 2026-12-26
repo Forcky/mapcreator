@@ -419,7 +419,7 @@ class DevRouter:
         wx, wy = to_xy.transform(lons, lats)
         tracks, routable = route_stage.tracks_for(bbox, settings, fetch=self._fetch)
         if circuit:
-            data = race_track.as_raceways(data, np.column_stack([wx, wy]), to_xy)
+            data = race_track.as_raceways(data, np.column_stack([wx, wy]), to_xy, tracks)
         try:
             route, graph, _ = route_stage.find_route(data, tracks, routable, to_xy, np.column_stack([wx, wy]))
         except osm_graph.RouteError as e:

@@ -23,6 +23,7 @@ from mapcreator.core.centreline import cumulative
 from mapcreator.core.circuit import is_closed
 from mapcreator.core.layout import GATE_FROM_END_M, Layout, RaceGrid, RoadModel
 from mapcreator.core import between_walls as walls_core
+from mapcreator.core import rounded as rounded_core
 from mapcreator.core.race import pit_lane
 from mapcreator.core.scene import Z_SIGN
 from mapcreator.pipeline import race_links
@@ -52,23 +53,37 @@ WIDTH_EVERY_M = 50.0  # how often a road between walls may change its width
 LINE_REACH_M = 15.0  # a start line whose middle is further from the route than this is another circuit's
 
 
-def as_raceways(data: dict, points_xy: np.ndarray, to_xy) -> dict:
+def as_raceways(data: dict, points_xy: np.ndarray, to_xy, tracks: dict | None = None) -> dict:
     """`data` (Overpass-style JSON) with the ways of a track on public roads (`venues.ROAD_CIRCUITS`) as raceways, where
     a circuit's points are all on them (ROAD_CIRCUIT_M); as it is for any other. Whoever draws a lap of one gets the
-    race track, closed to traffic, with none of the public road's junctions, signs or speed limits."""
+    race track, closed to traffic, with none of the public road's junctions, signs or speed limits. A lap that's partly
+    on raceways of its own has them in `tracks`. The pieces no route is found on come with the venue (`venues.joins`)."""
     where = None
-    for ids in venues.ROAD_CIRCUITS.values():
-        ways = [e for e in data["elements"] if e["type"] == "way" and e["id"] in ids]
-        if not ways:
+    for key, ids in venues.ROAD_CIRCUITS.items():
+        if not any(e["type"] == "way" and e["id"] in ids for e in data["elements"]):
             continue
-        where = where or {e["id"]: (e["lon"], e["lat"]) for e in data["elements"] if e["type"] == "node"}
-        lines = [_metres([where[n] for n in w["nodes"] if n in where], to_xy) for w in ways]
+        if where is None:
+            everything = [*data["elements"], *(tracks or {}).get("elements", [])]
+            where = {e["id"]: (e["lon"], e["lat"]) for e in everything if e["type"] == "node"}
+            mapped = {e["id"]: e for e in everything if e["type"] == "way"}
+        joins = venues.joins(key)
+        at = where | {i: (lon, lat) for w in joins for i, lon, lat in w["nodes"]}
+        nodes = {i: mapped[i]["nodes"] for i in ids if i in mapped} | {
+            w["way"]: [n[0] for n in w["nodes"]] for w in joins}
+        lines = [_metres([at[n] for n in ns if n in at], to_xy) for ns in nodes.values()]
         road = shapely.MultiLineString([x for x in lines if len(x) > 1])
         if (shapely.distance(road, shapely.points(np.asarray(points_xy, dtype=float))) > ROAD_CIRCUIT_M).any():
             continue
+        known = {e["id"] for e in data["elements"] if e["type"] == "node"}
+        drawn = {w["way"] for w in joins}
         return {**data, "elements": [
-            {**e, "tags": {k: e["tags"][k] for k in ROAD_CIRCUIT_TAGS if k in e["tags"]} | {"highway": RACEWAY}}
-            if e["type"] == "way" and e["id"] in ids else e for e in data["elements"]]}
+            *({"type": "node", "id": i, "lon": lon, "lat": lat} for i, (lon, lat) in at.items()
+              if i not in known and any(i in nodes[w] for w in drawn)),
+            *({**e, "tags": {k: e["tags"][k] for k in ROAD_CIRCUIT_TAGS if k in e["tags"]} | {"highway": RACEWAY}}
+              if e["type"] == "way" and e["id"] in ids else e
+              for e in data["elements"] if e["type"] != "way" or e["id"] not in drawn),
+            *({"type": "way", "id": w["way"], "nodes": nodes[w["way"]],
+               "tags": {"highway": RACEWAY, "surface": "asphalt"}} for w in joins)]}
     return data
 
 
@@ -162,6 +177,15 @@ def beside(route: osm_graph.Route, region, settings: Settings) -> tuple[list[dic
         return [], "the Overpass server didn't answer"
     to_xy = region.to_xy()
     return [{"id": r["id"], "tags": r["tags"], "xy": _metres(r["lonlat"], to_xy)} for r in found], None
+
+
+def rounded(route: osm_graph.Route, facts: dict) -> osm_graph.Route:
+    """The route with no corner tighter than the venue's `least_radius` fact; as it is where there's none."""
+    least = (facts.get("least_radius") or {}).get("value_m")
+    if not least:
+        return route
+    xy, seg = rounded_core.corners(route.xy, float(least))
+    return osm_graph.Route(xy=xy, seg_way=route.seg_way[seg].copy(), ways=route.ways, retraced_m=route.retraced_m)
 
 
 def between_walls(route: osm_graph.Route, facts: dict, near: Sequence[dict]) -> osm_graph.Route:
