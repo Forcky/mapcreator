@@ -30,6 +30,11 @@ misplaced, not that the tree stands on grass behind the footpath. There every tr
 the kerb, however far that is within it, and none past the back edge (on two Sydney roads 104 of 223 stood on grass
 otherwise, 23 Dec 2026).
 
+A council whose trees stand further back than a footpath's width, on wide grass verges (the ACT's: half of its roadside
+trees are 3 to 10 m behind the kerb), has a verge of its own (`verge_m`): its trees up to that far behind the face are
+this road's, and replace the generic ones there, and only the paved footpath is kept clear of them, not the grass
+behind it (`on_verges`).
+
 **Its kind and size** (the scenery stage): a species from the layer if it ever names one (`core.species.
 street_family`), else `species.STREET`; its height from the layer, else from the canopy-model crown it replaces
 (within MATCH_M), else drawn from its family's range; never above MAX_HEIGHT_M, the tallest whose trunk still clears
@@ -45,7 +50,7 @@ hidden by leaves, two name blades through trunks).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import shapely
@@ -135,21 +140,27 @@ def covered_near(xy, kerbs: kc.Kerbs, trees_xy, reach_m: float = AREA_REACH_M) -
     return {side: near & (kerbs.k[side] > 0.5) for side in "LR"}
 
 
-def _outer(half: np.ndarray, kerbs: kc.Kerbs, side: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def on_verges(kerbs: kc.Kerbs) -> kc.Kerbs:
+    """The kerbs with each footpath ending at its paving, so that trees may stand on the grass behind it."""
+    return replace(kerbs, path={side: np.minimum(kerbs.path[side], kerbs.paved[side]) for side in "LR"})
+
+
+def _outer(half: np.ndarray, kerbs: kc.Kerbs, side: str,
+           verge_m: float = 0.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The kerb face, the footpath's back edge and the zone's outer edge per station, metres from the centreline."""
     face = np.asarray(half, float) + kc.CHANNEL_M
     back = face + kerbs.path[side]
-    return face, back, np.maximum(back, face + REPLACE_M)
+    return face, back, np.maximum(back, face + max(REPLACE_M, verge_m))
 
 
-def zone(xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: dict) -> shapely.Geometry:
+def zone(xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: dict, verge_m: float = 0.0) -> shapely.Geometry:
     """Where the council's trees replace generic ones: on each covered side, from the centreline to the zone's outer
     edge (module notes)."""
     parts = []
     zero = np.zeros(len(xy))
     for side, half in (("L", half_l), ("R", half_r)):
         if sides[side].any():
-            _, _, outer = _outer(half, kerbs, side)
+            _, _, outer = _outer(half, kerbs, side, verge_m)
             parts.append(kc.band(xy, heading, sides[side], side, zero, outer))
     return shapely.union_all(parts) if parts else shapely.Polygon()
 
@@ -167,7 +178,7 @@ class Placed:
 
 
 def place(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: dict,
-          assumed: dict | None = None) -> Placed:
+          assumed: dict | None = None, verge_m: float = 0.0) -> Placed:
     """Each council tree beside a covered kerb, in its reserve, where it may stand (module notes). `assumed`: per side,
     the stations whose kerb and footpath are both the rule's. Points elsewhere (another street, beyond the reserve,
     past the route's ends) aren't counted as left out: they aren't this road's. One further inside the kerb face than
@@ -193,7 +204,7 @@ def place(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: d
     def at(a):
         return a[j0] * (1 - w) + a[j0 + 1] * w
 
-    geo = {side: [at(a) for a in _outer(h, kerbs, side)] for side, h in (("L", half_l), ("R", half_r))}
+    geo = {side: [at(a) for a in _outer(h, kerbs, side, verge_m)] for side, h in (("L", half_l), ("R", half_r))}
     face = np.where(left, geo["L"][0], geo["R"][0])
     back = np.where(left, geo["L"][1], geo["R"][1])
     outer = np.where(left, geo["L"][2], geo["R"][2])

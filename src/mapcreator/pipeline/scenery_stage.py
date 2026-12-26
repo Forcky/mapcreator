@@ -613,7 +613,7 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
         return trees, None, None, {"source": "not_configured"}
     # Beside the council's own kerb lines where it publishes them (Hobart), else where its trees are (`covered_near`).
     council_kerbs = [ln for src, kind, ln in (lines.lines if lines is not None else ())
-                     if src in own and kind == kl.KERB]
+                     if src in own and kind in kl.OWN_KERBS]
     sides = st.covered(c["s"], xy, heading, kerbed, council_kerbs)
     assumed = None
     if any(k not in stp.OWN_KERBS for k in data.sources):
@@ -640,8 +640,13 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
     if drawn.any():
         height[drawn] = species.made_up_heights(fam[drawn], rng)
     height = np.clip(height, st.MIN_HEIGHT_M, st.MAX_HEIGHT_M)
+    verge_m = max((stp.VERGES_M.get(k, 0.0) for k in data.sources), default=0.0)
+    if verge_m:
+        kerbed = st.on_verges(kerbed)
+        road_clear, _ = kerbs_core.clear_zones(xy, heading, sec["half_left"], sec["half_right"], kerbed,
+                                               base_mesh.VERGE_M + scenery.CLEAR_OF_VERGE_M, 0.0)
     placed = st.place(data.xy, height, xy, heading, sec["half_left"], sec["half_right"], kerbed, sides,
-                      assumed)
+                      assumed, verge_m)
     ok = np.ones(len(placed.index), bool)
     if len(ok):
         shapely.prepare(road_clear)
@@ -652,7 +657,7 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
         shapely.prepare(near)
         ok &= ~shapely.contains_xy(near, placed.xy[:, 0], placed.xy[:, 1])
     idx = placed.index[ok]
-    where = st.zone(xy, heading, sec["half_left"], sec["half_right"], kerbed, sides)
+    where = st.zone(xy, heading, sec["half_left"], sec["half_right"], kerbed, sides, verge_m)
     gone = st.replaced(trees.xy, where, data.xy[idx])
     out = scenery.Trees(np.vstack([trees.xy, placed.xy[ok]]), np.r_[trees.height, height[idx]])
     street_fam = np.empty(len(out), dtype=object)

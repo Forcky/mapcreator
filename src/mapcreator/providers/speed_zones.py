@@ -1,7 +1,7 @@
 """A government's speed zones, whichever state publishes them: the zones themselves (`Zone`, `SpeedZones`) and the
 local mirror a worker reads them from (`write_mirror`, `read`). The providers fetch them (Tasmania's
 `providers.tas_list.speed_limits`, Victoria's `providers.vic.speed_zones`, New South Wales'
-`providers.nsw.speed_zones`); `core.speed_zones` matches them to the route. A zone is a feature of its own: it sets the
+`providers.nsw.speed_zones`, the ACT's `providers.act.assets`, which has a mirror of its own); `core.speed_zones` matches them to the route. A zone is a feature of its own: it sets the
 speed signs and the curve markers' limit, never the road.
 
 The mirror (`FORMAT_VERSION`): table `meta` (format version, the CRS its lines are in), table `sources` (name, url,
@@ -68,6 +68,36 @@ def chains(paths: list) -> list[shapely.LineString]:
         return lines
     merged = shapely.line_merge(shapely.MultiLineString(lines))
     return list(getattr(merged, "geoms", [merged]))
+
+
+def paired(zones: list[Zone], digits: int = 7) -> list[Zone]:
+    """Join the zones drawn on the same line (either way along it) into one with a limit each way: the two directions
+    of a road. Where two give the same direction a limit, the lower stands. A zone whose line no other shares stays
+    one-way (`core.speed_zones` gives it both ways)."""
+    groups: dict[tuple, list[Zone]] = {}
+    order = []
+    for z in zones:
+        key = tuple(tuple(round(c, digits) for c in xy) for xy in z.line.coords)
+        rev = key[::-1]
+        if key not in groups and rev in groups:
+            z = Zone(z.id, z.road_no, z.carriageway, z.name, z.backward, z.forward, z.line.reverse())
+            key = rev
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(z)
+    out = []
+    for key in order:
+        group = groups[key]
+        if len(group) == 1:
+            out.append(group[0])
+            continue
+        fwd = [z.forward for z in group if z.forward is not None]
+        back = [z.backward for z in group if z.backward is not None]
+        first = min(group, key=lambda z: z.id)
+        name = next((z.name for z in group if z.name), "")
+        out.append(Zone(first.id, "", "", name, min(fwd) if fwd else None, min(back) if back else None, first.line))
+    return out
 
 
 def write_mirror(path: str | Path, zones: list[Zone], meta: dict, *, epsg: int, source: str) -> None:

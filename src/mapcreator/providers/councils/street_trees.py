@@ -70,6 +70,7 @@ EPSG = 28355
 HOBART_TREES = "hobart_trees"
 MELBOURNE_TREES = "melbourne_trees"
 SYDNEY_TREES = "sydney_trees"
+ACT_TREES = "act_trees"  # from a mirror of its own (`providers.act.assets`)
 ATTRIBUTIONS = {
     HOBART_TREES: Attribution(
         dataset='"TreesWithAssetID" (road trees) from the City of Hobart',
@@ -89,16 +90,27 @@ ATTRIBUTIONS = {
         licence="CC BY 4.0",
         licence_url="https://creativecommons.org/licenses/by/4.0/",
     ),
+    ACT_TREES: Attribution(
+        dataset='"ACTGOV Tree Assets" (street trees) from the ACT Government',
+        holder="© Australian Capital Territory",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
+    ),
 }
 # Each source's extent, (EPSG, box) in that CRS: Hobart's is its kerb lines' area (`kerb_lines.AREAS`), Melbourne's
-# the portal's bbox (14 Dec 2026) and Sydney's its street trees' (22 Dec 2026), each and 200 m more.
+# the portal's bbox (14 Dec 2026), Sydney's its street trees' (22 Dec 2026) and the ACT's its trees' (26 Dec 2026), each
+# and 200 m more.
 AREAS = {
     HOBART_TREES: (28355, (517800.0, 5245600.0, 529700.0, 5256500.0)),
     MELBOURNE_TREES: (28355, (314800.0, 5808400.0, 323500.0, 5817400.0)),
     SYDNEY_TREES: (28356, (331000.0, 6244600.0, 336800.0, 6252900.0)),
+    ACT_TREES: (28355, (679200.0, 6062200.0, 705700.0, 6109700.0)),
 }
 # Sources whose trees stand beside the council's own kerb lines (`kerb_lines` source); the others' kerbs are the rule's.
-OWN_KERBS = {HOBART_TREES: "hobart"}
+# How far behind the kerb a source's street trees stand on a grass verge (`core.street_trees`): the ACT's verges are 6 m
+# wide in the middle case, kerb to property boundary (measured at 20,000 of its trees, 26 Dec 2026).
+VERGES_M = {ACT_TREES: 6.0}
+OWN_KERBS = {HOBART_TREES: "hobart", ACT_TREES: "act"}
 MELBOURNE_PORTAL = ("https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets/"
                     "trees-with-species-and-dimensions-urban-forest")
 MELBOURNE_EXPORT = f"{MELBOURNE_PORTAL}/exports/geojson"

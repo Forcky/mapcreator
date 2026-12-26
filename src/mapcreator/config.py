@@ -77,6 +77,9 @@ class Settings:
     # and curve markers follow its zones instead of OSM's `maxspeed`. Empty means they follow OSM alone. `live` downloads
     # Transport for NSW's whole file instead: for development only, never on a worker.
     nsw_speed_limits: str = ""
+    # The ACT Government's speed zones, kerbs, street trees and land parcels (`providers/act/assets.py`): the local
+    # mirror `scripts/mirror_act.py` writes. Empty means a road in the ACT is built from the national data alone.
+    act_assets: str = ""
     # The State's bridge records (`providers/tas_list/structures.py`): the local mirror `scripts/mirror_structures.py`
     # writes. Their licences are unconfirmed, so this stays empty on a worker until they are. Empty means clearances
     # come from OSM's `maxheight` alone. `live` reads the State Growth services instead: for development only.
@@ -129,6 +132,7 @@ def load() -> Settings:
         speed_limits=get("MAPCREATOR_SPEED_LIMITS", "speed_limits", "").strip(),
         vic_speed_limits=get("MAPCREATOR_VIC_SPEED_LIMITS", "vic_speed_limits", "").strip(),
         nsw_speed_limits=get("MAPCREATOR_NSW_SPEED_LIMITS", "nsw_speed_limits", "").strip(),
+        act_assets=get("MAPCREATOR_ACT_ASSETS", "act_assets", "").strip(),
         structures=get("MAPCREATOR_STRUCTURES", "structures", "").strip(),
         tas_lidar_projects=get("MAPCREATOR_TAS_LIDAR", "tas_lidar_projects", "").strip(),
     )
