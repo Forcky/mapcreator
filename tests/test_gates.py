@@ -7,11 +7,12 @@ import xml.etree.ElementTree as ET
 from contextlib import closing
 from dataclasses import replace
 
+import httpx
 import numpy as np
 import pytest
 import shapely
 
-from mapcreator import config
+from mapcreator import config, regions
 from mapcreator.core import gates, package
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import route_stage
@@ -153,6 +154,139 @@ def test_the_route_stage_writes_the_gates_on_the_route(gated_index, tmp_path, mo
     assert result["gates"] == {"gates": 1, "cattle_grids": 2, "fords": 1}
     at = [g["at_m"] for g in found["gates"]]
     assert at == sorted(at) and 350 < at[0] < 380  # 0.0045 degrees of longitude east of the start
+
+
+# -- a state's own records -------------------------------------------------------------------------------------------
+
+LINE = np.column_stack([np.arange(0.0, 1001.0, 50.0), np.zeros(21)])
+GRAVEL = [{"highway": "unclassified", "surface": "gravel", "id": 7}] * 20
+
+
+def _record(i, kind, x, y=2.0, roads=None):
+    """A state's record; its road runs beside the route at the point's own distance from it unless `roads` says."""
+    along = [np.array([[x - 200.0, y], [x + 200.0, y]])]
+    return {"id": i, "kind": kind, "xy": (x, y), "source": "nsw", "roads": along if roads is None else roads}
+
+
+def test_a_state_record_is_on_the_route_only_where_its_own_road_runs_along_it_both_ways():
+    side = [np.array([[305.0, 0.0], [305.0, 200.0]])]  # a gate in a side road's mouth
+    two = [np.array([[300.0, 2.0], [0.0, 2.0]]), np.array([[300.0, 2.0], [600.0, 2.0]])]  # its road's lines meet there
+    turns = [np.array([[0.0, 2.0], [300.0, 2.0]]), np.array([[300.0, 2.0], [300.0, 200.0]])]
+    line = shapely.LineString(LINE)
+    assert gates.on_route(line, _record(1, "gate", 300.0)) == pytest.approx(300.0)
+    assert gates.on_route(line, _record(1, "gate", 300.0, roads=two)) == pytest.approx(300.0)
+    assert gates.on_route(line, _record(1, "gate", 305.0, 5.0, roads=side)) is None
+    assert gates.on_route(line, _record(1, "gate", 300.0, roads=turns)) is None
+    assert gates.on_route(line, _record(1, "gate", 300.0, 14.0)) is None  # a road beside this one
+    assert gates.on_route(line, _record(1, "gate", 300.0, roads=[])) is None
+
+
+def test_the_source_with_more_of_a_kind_takes_it_and_never_both():
+    nodes = [{"id": 1, "xy": (300.0, 0.0), "tags": {"barrier": "gate"}},
+             {"id": 2, "xy": (500.0, 0.0), "tags": {"barrier": "cattle_grid"}},
+             {"id": 4, "xy": (700.0, 0.0), "tags": {"ford": "yes"}}]
+    records = [_record(11, "gate", 320.0),  # as many as OSM: OSM's stays
+               _record(12, "cattle_grid", 505.0), _record(13, "cattle_grid", 800.0),
+               _record(14, "floodway", 710.0), _record(15, "ford", 900.0)]
+    found = gates.find(LINE, GRAVEL, nodes, records=records)
+    assert [(g.get("node"), g.get("record")) for g in found["gates"]] == [
+        (1, None), (None, "nsw:12"), (None, "nsw:13")]
+    assert [f["record"] for f in found["fords"]] == ["nsw:15"]
+    assert [f["record"] for f in found["floodways"]] == ["nsw:14"]
+    assert found["gates"][1]["xy"] == [505.0, 0.0]  # on the route, not where the state has it
+    assert gates.find(LINE, GRAVEL, nodes)["floodways"] == []
+
+
+def test_a_state_gate_is_taken_only_on_a_minor_unsealed_road():
+    def kinds(**tags):
+        found = gates.find(LINE, [tags] * 20, [], records=[_record(1, "gate", 300.0), _record(2, "cattle_grid", 500.0)])
+        return [g["kind"] for g in found["gates"]]
+
+    assert kinds(highway="unclassified", surface="gravel") == ["gate", "cattle_grid"]
+    assert kinds(highway="track") == ["gate", "cattle_grid"]
+    assert kinds(highway="unclassified", surface="asphalt") == ["cattle_grid"]
+    assert kinds(highway="unclassified") == ["cattle_grid"]
+    assert kinds(highway="secondary", surface="gravel") == ["cattle_grid"]
+
+
+def _nsw(monkeypatch, answer):
+    from mapcreator.providers import road_points
+
+    asked = []
+
+    def post(url, form, settings):
+        asked.append((url, form))
+        return answer(url, form)
+
+    monkeypatch.setattr(road_points, "_post", post)
+    return asked
+
+
+def test_nsw_gives_the_points_near_a_route_with_its_roads_through_them(tmp_path, monkeypatch):
+    from mapcreator.providers.nsw import road_points as nsw
+
+    def answer(url, form):
+        if url.startswith(nsw.DEVICES):
+            first = {"attributes": {"topoid": 1, "classsubtype": 1}, "geometry": {"x": 500100.0, "y": 6400001.0}}
+            second = {"attributes": {"topoid": 2, "classsubtype": 2}, "geometry": {"x": 500300.0, "y": 6400001.0}}
+            return ({"features": [first], "exceededTransferLimit": True} if form["resultOffset"] == 0
+                    else {"features": [second]})
+        if url.startswith(nsw.CROSSINGS):
+            return {"features": [{"attributes": {"topoid": 3, "classsubtype": 3},
+                                  "geometry": {"x": 500500.0, "y": 6400001.0}}]}
+        return {"features": [{"attributes": {"topoid": 9}, "geometry": {
+            "paths": [[[500000.0, 6400001.0], [500400.0, 6400001.0]]]}}]}
+
+    asked = _nsw(monkeypatch, answer)
+    route = np.array([[500000.0, 6400000.0], [500600.0, 6400000.0]])
+    region = regions.australia(55)
+    got = region.road_points(route, _settings(tmp_path))
+    assert [(r["id"], r["kind"], r["source"], len(r["roads"])) for r in got] == [
+        (1, "gate", "nsw", 1), (2, "cattle_grid", "nsw", 1), (3, "floodway", "nsw", 0)]
+    assert region.road_points_attributions["nsw"].licence == "CC BY 4.0"
+    assert all("operationalstatus = 1" in f["where"] for u, f in asked if "/5/" not in u)
+    n = len(asked)
+    assert region.road_points(route, _settings(tmp_path)) and len(asked) == n  # cached
+
+
+def test_a_state_that_does_not_answer_or_is_not_the_routes_leaves_osms(tmp_path, monkeypatch, caplog):
+    def down(url, form):
+        raise httpx.ConnectError("down")
+
+    asked = _nsw(monkeypatch, down)
+    nsw_route = np.array([[500000.0, 6400000.0], [500600.0, 6400000.0]])
+    assert regions.australia(55).road_points(nsw_route, _settings(tmp_path)) == []
+    assert "no gates, cattle grids or fords" in caplog.text and asked
+    asked.clear()
+    in_queensland = np.array([[500000.0, 7400000.0], [500600.0, 7400000.0]])
+    assert regions.australia(55).road_points(in_queensland, _settings(tmp_path)) == [] and not asked
+    assert regions.TASMANIA.road_points is None
+
+
+def test_the_route_stage_uses_and_credits_the_states_records(gated_index, tmp_path, monkeypatch):
+    work = WorkDir(tmp_path / "work")
+    job = Job(track_id="forest_track", waypoints=[Waypoint(lon=147.3005, lat=-42.8), Waypoint(lon=147.3395, lat=-42.8)])
+    credit = regions.australia(55).road_points_attributions["nsw"]
+
+    def points(route_xy, settings):
+        s = shapely.LineString(route_xy)
+        out = []
+        for i, at in enumerate((900.0, 1300.0, 1700.0)):
+            p = s.interpolate(at)
+            out.append({"id": i, "kind": "floodway", "xy": (p.x, p.y), "source": "nsw", "roads": [np.asarray(route_xy)]})
+        return out
+
+    region = replace(regions.TASMANIA, road_points=points, road_points_attributions={"nsw": credit})
+    monkeypatch.setattr(route_stage, "job_region", lambda waypoints: region)
+    result = route_stage.run(job, _settings(tmp_path, gated_index), work)
+    assert result["gates"] == {"gates": 1, "cattle_grids": 2, "fords": 0, "floodways": 3, "from_state_records": 3}
+    assert credit.dataset in json.dumps(work.read_json(route_stage.STAGE, route_stage.ATTRIBUTIONS))
+
+    def broken(route_xy, settings):
+        raise RuntimeError("no")
+
+    monkeypatch.setattr(route_stage, "job_region", lambda waypoints: replace(region, road_points=broken))
+    assert route_stage.run(job, _settings(tmp_path, gated_index), work)["gates"]["fords"] == 1
 
 
 # -- drawing ------------------------------------------------------------------------------------------------------
@@ -373,3 +507,11 @@ def test_a_tree_in_the_ford_s_water_is_found_and_one_on_its_bank_isn_t():
     drawn = np.nan_to_num(top + FRAME.h0, nan=-1e9) > ground(pts[:, 0], pts[:, 1])
     assert (drawn == wet).mean() > 0.97
     assert not gates.in_water([{"from_s": 1.0, "to_s": 2.0, "left_out": "at_an_end"}], c2, sec, pts, pts[:, 0]).any()
+
+
+def test_a_states_gate_is_drawn_and_named_by_its_record():
+    c, sec = road()
+    found = {"length_m": 1200.0, "gates": [
+        {"record": "nsw:5", "source": "nsw", "kind": "gate", "at_m": 300.0, "xy": [300.0, 0.0]}]}
+    p = gates.place(found, c, sec, FRAME, flat_top)
+    assert p.stats["gates"] == 1 and p.records[0]["record"] == "nsw:5" and "node" not in p.records[0]
