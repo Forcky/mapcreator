@@ -1,7 +1,7 @@
 """Mirror the councils' kerb lines, Hobart's, Melbourne's and Sydney's street trees, Hobart's kerb use, Brisbane's
-parking lines, Melbourne's parking bays and Sydney's accessible bays into one local file for the build worker
+parking lines, Melbourne's parking bays, Sydney's accessible bays and Waverley's kerbs and parking into one local file for the build worker
 (`providers/councils/kerb_lines.py`, `street_trees.py`, `kerb_use.py`, `parking_lines.py`, `melbourne_bays.py`,
-`sydney_bays.py`).
+`sydney_bays.py`, `waverley.py`).
 
     python scripts/mirror_kerb_lines.py D:/mirror/kerb_lines.sqlite
 
@@ -40,6 +40,9 @@ It reads:
   35,000), 2,000 a page, in EPSG:7856, moved to EPSG:28356 (CC BY 4.0) (`providers/councils/street_trees.py`), and its
   accessible parking bays, `Mobility_parking` and `Road_names` in the same organisation (365 points and 1,841 streets),
   as lengths of kerb (CC BY 4.0) (`providers/councils/sydney_bays.py`): the same host as Hobart's;
+- Waverley Council's kerbs and on-street parking, the zipped shapefile "On street car parking bays v2" on
+  https://opendata.transport.nsw.gov.au/data/dataset/waverley-council-data (0.7 MB, 9,996 lines, EPSG:28356; CC BY 4.0;
+  released May 2021) (`providers/councils/waverley.py`). The host of NSW's speed zones: the mirror job needs it allowed;
 - Glenorchy City Council's kerbs, https://maps.gcc.tas.gov.au/OpenData/gpkg/kerbs.zip (about 2.7 MB; 3,456 lines,
   EPSG:28355, CC BY 3.0 AU).
 
@@ -60,6 +63,7 @@ from mapcreator.providers.councils import melbourne_bays as mb
 from mapcreator.providers.councils import parking_lines as pl
 from mapcreator.providers.councils import street_trees as st
 from mapcreator.providers.councils import sydney_bays as sb
+from mapcreator.providers.councils import waverley as wv
 
 
 def main(argv=None) -> int:
@@ -84,11 +88,15 @@ def main(argv=None) -> int:
     melbourne, melbourne_modified = mb.melbourne()
     print(f"Melbourne: {sum(n for _, n, _, _ in melbourne[0])} parking bays in {len(melbourne[0])} runs, "
           f"{len(melbourne[1])} sign plates (last changed {melbourne_modified})", flush=True)
+    waverley, waverley_parking = wv.waverley()
+    print(f"Waverley: {len(waverley)} kerb lines, {len(waverley_parking)} lengths of parking (released {wv.RELEASED})",
+          flush=True)
     glenorchy = kl.glenorchy_lines()
     print(f"Glenorchy: {len(glenorchy)} lines", flush=True)
-    kl.write_mirror(args.out, {kl.HOBART: hobart, kl.GLENORCHY: glenorchy}, {
+    kl.write_mirror(args.out, {kl.HOBART: hobart, kl.GLENORCHY: glenorchy, kl.WAVERLEY: waverley}, {
         kl.HOBART: {"url": kl.HOBART_LAYER, "licence": "CC BY 4.0", "fetched": now},
         kl.GLENORCHY: {"url": kl.GLENORCHY_ZIP, "licence": "CC BY 3.0 AU", "fetched": now},
+        kl.WAVERLEY: {"url": wv.PAGE, "licence": "CC BY 4.0", "fetched": now, "modified": wv.RELEASED},
         st.HOBART_TREES: {"url": st.HOBART_TREES_LAYER, "licence": "CC BY 4.0", "fetched": now,
                           "modified": trees_modified},
         st.MELBOURNE_TREES: {"url": st.MELBOURNE_EXPORT, "licence": "CC BY 4.0", "fetched": now,
@@ -103,7 +111,8 @@ def main(argv=None) -> int:
         mb.MELBOURNE_BAYS: {"url": mb.BAYS, "licence": "CC BY 4.0", "fetched": now, "modified": melbourne_modified},
     }, trees={st.HOBART_TREES: trees, st.MELBOURNE_TREES: melbourne_trees, st.SYDNEY_TREES: sydney_trees},
         kerb_use={ku.HOBART_KERB_USE: kerb_use}, sydney_bays={sb.SYDNEY_BAYS: sydney},
-        parking_lines={pl.BRISBANE_PARKING_LINES: brisbane}, melbourne_bays={mb.MELBOURNE_BAYS: melbourne})
+        parking_lines={pl.BRISBANE_PARKING_LINES: brisbane}, melbourne_bays={mb.MELBOURNE_BAYS: melbourne},
+        waverley_bays=waverley_parking)
     print(f"wrote {args.out} ({args.out.stat().st_size / 1e6:.1f} MB)")
     return 0
 
