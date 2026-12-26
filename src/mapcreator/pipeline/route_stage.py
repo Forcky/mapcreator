@@ -37,6 +37,7 @@ from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import venues
 from mapcreator.providers.osm import graph as osm_graph
 from mapcreator.providers.osm import index as osm_index
+from mapcreator.providers.osm import line_fixes
 from mapcreator.providers.osm import roads as osm_roads
 from mapcreator.providers.osm.overpass import RACEWAY
 from mapcreator.regions import job_region
@@ -959,7 +960,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         epsg=region.epsg,
     )
     work.write_json(STAGE, "runs.json", route_runs)
-    work.write_json(STAGE, OSM_SELECTION, osm_roads.selection(settings))
+    on_route = {route.ways[int(w)]["id"] for w in route.seg_way}
+    redrawn = line_fixes.redrawn({e["id"]: e["nodes"] for e in data["elements"]
+                                  if e["type"] == "way" and e["id"] in on_route})
+    work.write_json(STAGE, OSM_SELECTION, osm_roads.selection(settings)
+                    | ({"redrawn_ways": " ".join(map(str, redrawn))} if redrawn else {}))
     summary = {"length_m": round(length, 1), "retraced_m": round(route.retraced_m, 1), "ways": len(route_runs),
                "region": region.key, "sharp_turns": sharp} | ({"circuit": True} if job.circuit else {})
     spans = route_access_spans(route)

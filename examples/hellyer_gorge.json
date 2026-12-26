@@ -1,0 +1,15 @@
+{
+  "track_id": "hellyer_gorge",
+  "waypoints": [
+    {
+      "lon": 145.64895,
+      "lat": -41.193283
+    },
+    {
+      "lon": 145.591917,
+      "lat": -41.299067
+    }
+  ],
+  "width": "as_mapped",
+  "layouts": "both"
+}
