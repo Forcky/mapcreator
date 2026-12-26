@@ -95,13 +95,13 @@ def test_builds_side_by_side_share_it_safely(settings):
 
 
 def test_the_version_follows_the_code_and_the_libraries(monkeypatch):
-    now = drawn_once._version()
-    assert drawn_once._version.__wrapped__() == now
-    monkeypatch.setattr(drawn_once.buildinfo, "version", lambda: "other")
-    assert drawn_once._version.__wrapped__() != now
-    monkeypatch.undo()
-    monkeypatch.setattr(drawn_once, "installed", lambda name: "0")
-    assert drawn_once._version.__wrapped__() != now
+    def version(code, library):
+        monkeypatch.setattr(drawn_once.buildinfo, "version", lambda: code)
+        monkeypatch.setattr(drawn_once, "installed", lambda name: library)
+        return drawn_once._version.__wrapped__()
+
+    assert version("a", "1") == version("a", "1")
+    assert len({version("a", "1"), version("b", "1"), version("a", "2")}) == 3
 
 
 @pytest.mark.parametrize("name, own", [("euc_tall_rough", dict), ("orchard_tree", dict),
