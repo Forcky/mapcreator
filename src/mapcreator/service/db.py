@@ -411,7 +411,7 @@ class JobStore:
                     due.append((good, tried, name))
             if not due:
                 return None
-            name = min(due)[2]
+            name = min(due, key=lambda d: d[:2])[2]  # the list's own order between equals
             job_id = new_job_id()
             con.execute("INSERT INTO jobs (id, status, job_json, route_hash, ip_hash, created_at) "
                         "VALUES (?, 'queued', ?, ?, '', ?)", (job_id, job_json(jobs[name]), route_hash(jobs[name]), now))

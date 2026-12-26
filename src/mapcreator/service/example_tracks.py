@@ -72,6 +72,15 @@ EXAMPLES: tuple[Example, ...] = (
         points=((147.2500984, -41.6580373), (147.2510125, -41.6595341), (147.2569299, -41.66328),
                 (147.2518133, -41.6557668), (147.2500984, -41.6580373)),
         options=RACE_TRACK, picker="symmons-plains"),
+    Example(
+        name="grasstree_hill", title="Grasstree Hill Road", kind="Sealed road, Risdon Vale to Richmond, Tasmania",
+        text="A flowing road over the hills north-east of Hobart, from Risdon Vale through bushland and out into the "
+             "paddocks near Richmond. Part of it was a stage of the 2025 Targa Tasmania rally. This track covers the "
+             "whole road, with a layout for each direction.",
+        picture="Grasstree Hill Road curving through eucalypts, with a cutting on the left and a guard rail on the "
+                "right.",
+        points=((147.335987, -42.810979), (147.393220, -42.764900), (147.420060, -42.742901)),
+        options=(("width", "as_mapped"), ("layouts", "both"))),
 )
 
 
