@@ -256,3 +256,92 @@ def test_a_hipped_roof_geos_cannot_build_falls_back_to_flat(monkeypatch):
     eave = max(float(m.positions[:, 1].max()) for m in walls)
     assert max(float(m.positions[:, 1].max()) for m in roof) == pytest.approx(eave, abs=1e-3)  # a flat lid
 
+
+
+NOTCHED = [(0, 0), (14, 0), (14, 6), (12.5, 6), (12.5, 9), (0, 9)]  # 96% of its rectangle: a gable, set back at one end
+
+
+def _triangles(meshes, prefix):
+    return np.concatenate([m.positions[m.triangles] for m in meshes if m.name.startswith(prefix)]).astype(float)
+
+
+def test_every_wall_of_a_notched_gable_reaches_the_roof_over_it():
+    """In game (Paddington, Dec 2026) a set-back gable end had its triangle on the rectangle's end, clear of the wall."""
+    house = B.Building(_poly(NOTCHED), "shed")
+    assert B.plan(house, np.random.default_rng(0)).roof == "gable"
+    meshes = B.building_meshes([house], _ground, FRAME, np.random.default_rng(0))
+    walls, roof = _triangles(meshes, "BUILDING_WALL"), _triangles(meshes, "BUILDING_ROOF")
+    ring = shapely.transform(house.poly.exterior, lambda xy: xy - [E0, N0])
+    corners = walls.reshape(-1, 3)
+    assert shapely.distance(ring, shapely.points(corners[:, 0], -corners[:, 2])).max() < 1e-3  # none hangs off a wall
+
+    def top(x, z, tris):
+        best = -np.inf
+        for a, b, c in tris:
+            m = np.array([(b - a)[[0, 2]], (c - a)[[0, 2]]]).T
+            if abs(np.linalg.det(m)) > 1e-9:
+                r, q = np.linalg.solve(m, np.array([x, z]) - a[[0, 2]])
+                if min(r, q) >= -1e-3 and r + q <= 1.001:
+                    best = max(best, a[1] + r * (b - a)[1] + q * (c - a)[1])
+        return best
+
+    for x, y in ((12.5, 7.0), (12.5, 8.0), (13.3, 6.0), (14.0, 3.0), (0.0, 4.4)):
+        e, z = 50.0 + x, -(50.0 + y)
+        near = [t for t in walls if np.hypot(*(np.array([[e, z]]) - t[:, [0, 2]]).T).min() < 20]
+        up = max(_on_wall(e, z, t) for t in near)
+        assert up == pytest.approx(top(e, z, roof), abs=0.02)
+
+
+def _on_wall(e, z, t):
+    """The highest an upright triangle reaches over a point on its line; -inf off it."""
+    best = -np.inf
+    for i in range(3):
+        a, b = t[i], t[(i + 1) % 3]
+        d = (b - a)[[0, 2]]
+        length = float(d @ d)
+        if length < 1e-9:
+            continue
+        f = float((np.array([e, z]) - a[[0, 2]]) @ d / length)
+        if -1e-6 <= f <= 1 + 1e-6 and np.hypot(*(a[[0, 2]] + f * d - [e, z])) < 1e-3:
+            best = max(best, a[1] + f * (b - a)[1])
+    return best
+
+
+def test_a_house_on_a_steep_slope_has_storeys_under_its_floor_not_a_blank_tower():
+    def hill(e, n):
+        return np.asarray(n, float) - N0  # 1 in 1
+
+    house = B.Building(_poly([(0, 0), (12, 0), (12, 9), (0, 9)]), "house", height=6.0, eave=3.0)
+    meshes = [m for m in B.building_meshes([house], hill, FRAME, np.random.default_rng(3))
+              if m.name.startswith("BUILDING_WALL")]
+    rows = np.concatenate([m.uvs[m.triangles][:, :, 1] for m in meshes])
+    plain = rows.min(axis=1) > 0.9
+    bases = np.concatenate([m.positions[m.triangles] for m in meshes])[plain]
+    shows = bases[:, :, 1].max(axis=1) + bases[:, :, 2].max(axis=1)  # over the lowest ground under each: 1 in 1
+    assert shows.max() < 3.3 + 4.5  # a storey and a window bay's own fall; 9 m and more before
+    windows = np.concatenate([m.positions[m.triangles] for m in meshes])[~plain]
+    foot = np.array([[t[:, 0].mean(), t[:, 1].min(), -t[:, 2].max()] for t in windows])
+    assert (foot[:, 1] >= foot[:, 2] - 1e-3).all()  # and none of a storey is in the hill
+
+
+def test_a_floor_stands_over_the_ground_as_drawn_beside_the_road():
+    house = B.Building(_poly([(0, 0), (12, 0), (12, 9), (0, 9)]), "house")
+
+    def floors(drawn):
+        m = next(m for m in B.building_meshes([house], _ground, FRAME, np.random.default_rng(3), drawn_ground=drawn)
+                 if m.name.startswith("BUILDING_WALL"))
+        return m.positions[np.isclose(m.uvs[:, 1], B.PLINTH_V[0]), 1].max()
+
+    assert floors(lambda e, n: _ground(e, n) + 1.0) == pytest.approx(floors(None) + 1.0, abs=1e-3)
+    assert floors(lambda e, n: np.full(np.shape(e), np.nan)) == floors(None)
+
+
+def test_the_ground_beside_a_road_on_a_bank_is_the_road_s_easing_down():
+    from mapcreator.core import mesh
+
+    n = 101
+    xy = np.column_stack([np.arange(n, dtype=float), np.zeros(n)])
+    sec = {k: np.full(n, 3.0) for k in ("half_left", "half_right")} | {k: np.zeros(n) for k in ("slope_left", "slope_right")}
+    ground = mesh.beside_road(xy, np.full(n, 1.5), np.zeros(n), sec, None, lambda e, m: np.zeros(np.shape(e)))
+    h = ground(np.full(4, 50.0), np.array([5.0, 8.0, 12.0, 30.0]))
+    assert h[0] == pytest.approx(1.38, abs=0.02) and h[0] > h[1] > h[2] > 0 and h[3] == 0

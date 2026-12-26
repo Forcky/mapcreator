@@ -125,6 +125,32 @@ class CornerBanks:
                 h[r, c] = np.fmax(h[r, c], ground)
 
 
+def beside_road(xy, z, heading, sec, paths: dict | None, dem_sample):
+    """`dem_sample` with the ground beside the road as the road's ribbon raises it (`build_ribbon`): up to the verge's or
+    the footpath's back edge where that stands over the elevation model, easing down to it behind (`CornerBanks`). An
+    estimate for the scenery stage, which runs beside the mesh stage, of where a building's floor has to be to show.
+    `paths`: `kerbs.Kerbs.ribbon()`, or None."""
+    xy, z, heading = np.asarray(xy, float), np.asarray(z, float), np.asarray(heading, float)
+    points, lifts = [], []
+    for side, name, sign in (("l", "left", 1.0), ("r", "right", -1.0)):
+        half, slope = np.asarray(sec[f"half_{name}"], float), np.asarray(sec[f"slope_{name}"], float)
+        width, rise = np.full(len(xy), VERGE_M), np.full(len(xy), -VERGE_M * VERGE_FALL)
+        if paths is not None:
+            w, r = (np.asarray(a, float) for a in paths[f"path_{side}"][:2])
+            width, rise = np.where(np.isfinite(w), w, width), np.where(np.isfinite(w), r, rise)
+        out = sign * (half + width)
+        p = xy + np.column_stack([-np.sin(heading), np.cos(heading)]) * out[:, None]
+        points.append(p)
+        lifts.append(z - slope * half + rise - np.asarray(dem_sample(p[:, 0], p[:, 1]), float))
+    banks = CornerBanks(np.vstack(points), np.concatenate(lifts), np.full(2 * len(xy), BANK_MAX_M))
+
+    def sample(e, n):
+        e, n = np.asarray(e, float), np.asarray(n, float)
+        return np.asarray(dem_sample(e, n), float) + banks(np.column_stack([e.ravel(), n.ravel()])).reshape(e.shape)
+
+    return sample
+
+
 @dataclass
 class Ribbon:
     """A grid of points: rows are stations, columns run left to right across the corridor."""
