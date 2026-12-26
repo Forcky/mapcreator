@@ -11,13 +11,14 @@ class is worked out per point from what each raster says there, by these rules, 
    and pasture take their red-ground forms (`ARID_FORMS`). The test is regional on purpose: a cleared, pastoral
    corridor in the Flinders Ranges is still semi-arid country. In the tropical north a savanna track (`savanna_cover`,
    judged on the same region, ahead of the arid test) has its own forms (`SAVANNA_FORMS`). Bush doesn't tell every dry
-   place: Longreach's is Mitchell grass and Southern Cross's gum woodland, as in wetter country. So any other track
-   where the climate is dry (`providers.silo.dry_country`) is temperate with straw in place of green: its pasture is
-   dry pasture and its verge cured (`grass.TEMPERATE_DRY`).
+   place: Longreach's is Mitchell grass and Southern Cross's gum woodland, as in wetter country. So any other track is
+   temperate, its grass as dry as it is there in midsummer (`providers.silo.dry_country`): green, fading, or straw, whose
+   paddocks are dry pasture and whose verge is cured (`grass.cured`).
 3. **Land use** (CLUM, ALUM v8 codes; `land_use`): plantations are forest (or red scrub in the arid look)
    wherever they are. On NVIS's cleared, regrowth or unknown cells, cropping is crop; pasture, horticulture, land in
-   transition, farm infrastructure, rural residential and utilities are pasture; urban residential is pasture, or
-   grassy woodland where WorldCover sees trees (the Dandenong Ranges' villages). Transport (570-579) and services and
+   transition, farm infrastructure, rural residential and utilities are pasture; urban residential is pasture (watered,
+   so never dry pasture in the temperate looks), or grassy woodland where WorldCover sees trees (the Dandenong Ranges'
+   villages). Transport (570-579) and services and
    recreation (550-559) are ignored: CLUM maps road reserves at 50 m, a tenth to a quarter of a 250 m corridor, and
    a ski resort as recreation; neither says what's on the ground.
 4. **NVIS "cleared" under bush:** where NVIS says cleared, WorldCover sees trees and CLUM says conservation or
@@ -391,8 +392,8 @@ def classify(nvis: np.ndarray, worldcover: np.ndarray, elevation: np.ndarray | N
              tropical: bool = False, dry: bool = False) -> np.ndarray:
     """Each point's class key (`grass.BY_KEY`) from what each source says there (module docstring): NVIS subgroup
     numbers, WorldCover classes, heights (or None: no alpine), CLUM's ALUM codes (or None: no land use), and a state
-    map's classes (or None): a class key, CLEARED, or "" where the state map says nothing and NVIS decides. `dry`: a
-    dry climate, outside the arid and savanna looks: its cleared land is dry pasture."""
+    map's classes (or None): a class key, CLEARED, or "" where the state map says nothing and NVIS decides. `dry`: the
+    grass is straw, outside the arid and savanna looks, so cleared land is dry pasture."""
     base = nvis_classes(nvis)
     by_state = np.zeros(len(base), dtype=bool)
     if state is not None:
@@ -418,7 +419,8 @@ def classify(nvis: np.ndarray, worldcover: np.ndarray, elevation: np.ndarray | N
         k[cleared & (lu == USE_CROP)] = CROP
         k[cleared & (lu == USE_PASTURE)] = pasture
         town = cleared & (lu == USE_TOWN)
-        k[town] = np.where(wc[town] == WC_TREE, MULGA if arid else SAVANNA if tropical else WOODLAND, pasture)
+        lawns = PASTURE if dry else pasture  # watered, unlike the paddocks
+        k[town] = np.where(wc[town] == WC_TREE, MULGA if arid else SAVANNA if tropical else WOODLAND, lawns)
         k[(base == PASTURE) & (wc == WC_TREE) & (lu == USE_NATIVE)] = bush
         paddock = (np.isin(k, WOODY) & np.isin(wc, (WC_GRASS, WC_CROP, WC_BARE))
                    & np.isin(lu, [USE_PASTURE, USE_CROP]))
@@ -427,7 +429,7 @@ def classify(nvis: np.ndarray, worldcover: np.ndarray, elevation: np.ndarray | N
     soil = (k == CROP) | (dry & (k == PASTURE_DRY))
     k[(wc == WC_BARE) & (k != SALT) & ~soil] = BARE_RED if arid else BARE
     k[wc == WC_WETLAND] = WET
-    k[wc == WC_BUILT] = pasture
+    k[(wc == WC_BUILT) & (k != PASTURE)] = pasture  # a town's lawns stay as they are
     k[k == UNKNOWN] = pasture
     k[(k == WATER) | (wc == WC_WATER)] = BARE_RED if arid else BARE
     if elevation is not None:  # where a state map doesn't say: it names alpine vegetation itself
@@ -471,7 +473,7 @@ class RasterGroundMap(grass.GroundMap):
 
     def __init__(self, nvis: Sampler, *, worldcover: Sampler | None = None, elevation: Sampler | None = None,
                  clum: Sampler | None = None, states: tuple = (), arid_share: float = 0.0,
-                 savanna_cover: float | None = None, dry: bool = False, attributions: tuple = (),
+                 savanna_cover: float | None = None, summer: int = grass.GREEN, attributions: tuple = (),
                  notes: tuple[str, ...] = ()):
         self.states = tuple(states)  # (sampler, credit) pairs
         self._used: set[int] = set()
@@ -480,7 +482,7 @@ class RasterGroundMap(grass.GroundMap):
         self.arid_share = arid_share
         self.savanna_cover = savanna_cover  # the crown cover of a track in savanna country, else None
         self.look = (grass.SAVANNA_LOOK if savanna_cover is not None else
-                     grass.ARID if is_arid(arid_share) else grass.TEMPERATE_DRY if dry else grass.TEMPERATE)
+                     grass.ARID if is_arid(arid_share) else grass.cured(grass.TEMPERATE, summer))
         self.notes = tuple(notes)  # what was missing, for grass.json
 
     @property
@@ -518,8 +520,8 @@ class RasterGroundMap(grass.GroundMap):
         wc = self.worldcover(x, y) if self.worldcover is not None else np.zeros(len(xy), dtype=np.int64)
         return classify(self.nvis(x, y), wc, self.elevation(x, y) if self.elevation is not None else None,
                         self.clum(x, y) if self.clum is not None else None, arid=self.look is grass.ARID,
-                        tropical=self.look is grass.SAVANNA_LOOK, dry=self.look is grass.TEMPERATE_DRY,
-                        state=self.state(x, y))
+                        tropical=self.look is grass.SAVANNA_LOOK, state=self.state(x, y),
+                        dry=self.look.key in ("temperate_straw", "temperate_dry"))
 
 
 def region_points(centre_xy: np.ndarray, reach_m: float = REGION_M, step_m: float = REGION_STEP_M) -> np.ndarray:

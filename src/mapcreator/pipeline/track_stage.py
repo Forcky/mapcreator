@@ -1063,8 +1063,9 @@ def _grass_look(work: WorkDir) -> grass.Look:
 
 def _write_grass_atlas(settings: Settings | None, ext, look: grass.Look = grass.TASMANIA) -> float:
     """Write the look's Grass FX atlas (`core.grassfx`) next to ext_config.ini; it's the same for every track of a
-    look, so it's drawn once for them all (`pipeline.drawn_once`). Returns its size in MB."""
-    atlas = drawn_once.kept(settings, f"grass_fx_atlas_{look.key}.dds", lambda: grassfx.atlas_dds(look=look.key))
+    look's plants, so it's drawn once for them all (`pipeline.drawn_once`). Returns its size in MB."""
+    plants = look.plants or look.key
+    atlas = drawn_once.kept(settings, f"grass_fx_atlas_{plants}.dds", lambda: grassfx.atlas_dds(look=plants))
     out = ext / grassfx.FILE
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(atlas)

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import rasterio
+import shapely
 from pyproj import Transformer
 from rasterio.transform import from_origin
 
@@ -574,23 +575,46 @@ def test_clums_vineyards_and_orchards_come_as_paddocks_and_its_crops_do_not(tmp_
 
 # -- dry country ----------------------------------------------------------------------------------------------------
 
-def test_the_dry_climates_are_where_they_should_be():
-    dry = {"Merredin": (118.28, -31.48), "Longreach": (144.25, -23.44), "Bourke": (145.94, -30.09),
-           "Southern Cross": (119.33, -31.23), "Mildura": (142.15, -34.20), "Port Augusta": (137.77, -32.49)}
-    wetter = {"Tanunda": (138.96, -34.52), "Goulburn": (149.72, -34.75), "Perth": (115.86, -31.95),
-              "Innisfail": (146.03, -17.52), "Melbourne": (144.96, -37.81), "Launceston": (147.14, -41.43)}
-    assert [k for k, p in dry.items() if not dry_country.is_dry(*p)] == []
-    assert [k for k, p in wetter.items() if dry_country.is_dry(*p)] == []
-    assert not dry_country.is_dry(100.0, -30.0) and not dry_country.is_dry(150.0, 10.0)  # off the grid
+def test_summers_grass_is_as_green_as_it_should_be_in_every_state():
+    places = {
+        grass.DRY: {"Merredin": (118.28, -31.48), "Longreach": (144.25, -23.44), "Bourke": (145.94, -30.09),
+                    "Southern Cross": (119.33, -31.23), "Mildura": (142.15, -34.20), "Port Augusta": (137.77, -32.49)},
+        grass.STRAW: {"Tanunda": (138.96, -34.52), "Perth": (115.86, -31.95), "Mundaring": (116.17, -31.95),
+                      "Bendigo": (144.28, -36.76), "Warrnambool": (142.48, -38.38), "Wagga": (147.37, -35.12),
+                      "Campbell Town": (147.49, -41.93)},
+        grass.FADING: {"Canberra": (149.13, -35.28), "Goulburn": (149.72, -34.75), "Lorne": (143.98, -38.54),
+                       "Hobart": (147.33, -42.88)},
+        grass.GREEN: {"Innisfail": (146.03, -17.52), "Brisbane": (153.0, -27.5), "Mount Glorious": (152.77, -27.33),
+                      "Sydney": (151.0, -33.8), "Armidale": (151.67, -30.51), "Black Spur": (145.62, -37.59),
+                      "Queenstown": (145.55, -42.08), "Darwin": (130.9, -12.45), "off the map": (100.0, -30.0),
+                      "north of it": (150.0, 10.0)}}
+    assert (dry_country.GREEN, dry_country.FADING, dry_country.STRAW, dry_country.DRY) == (
+        grass.GREEN, grass.FADING, grass.STRAW, grass.DRY)
+    wrong = {k: dry_country.summer_grass(*p) for state, found in places.items() for k, p in found.items()
+             if dry_country.summer_grass(*p) != state}
+    assert wrong == {}
 
 
-def test_a_dry_climates_cleared_land_is_straw_and_its_bare_paddocks_are_soil():
+def test_a_roads_grass_is_the_middle_of_whats_along_it_and_a_race_tracks_is_watered():
+    def along(*lonlat, race=False):
+        x, y = Transformer.from_crs(4326, 28355, always_xy=True).transform(*np.array(lonlat, dtype=float).T)
+        return regions._summer_grass(np.c_[x, y], 28355, race)
+
+    bendigo, black_spur, mildura = (144.28, -36.76), (145.62, -37.59), (142.15, -34.20)
+    assert along(bendigo, bendigo, black_spur) == grass.STRAW
+    assert along(black_spur, black_spur, bendigo) == grass.GREEN
+    assert along(bendigo, bendigo, race=True) == grass.GREEN and along(mildura, mildura, race=True) == grass.DRY
+
+
+def test_straws_paddocks_are_dry_but_not_its_towns_and_bare_paddocks_are_soil():
     def one(mvs, wc, code=None, dry=True):
         return landcover.classify(np.array([mvs]), np.array([wc]), None, None if code is None else np.array([code]),
                                   dry=dry)[0]
 
     assert one(98, GRASS_WC) == one(98, GRASS_WC, 320) == one(98, BUILT) == PASTURE_DRY
     assert one(98, GRASS_WC, dry=False) == PASTURE
+    assert one(98, GRASS_WC, 541) == one(98, BUILT, 541) == PASTURE  # a town's lawns are watered
+    assert one(98, TREE, 541) == one(98, TREE, 541, dry=False) == WOODLAND
     assert one(5, SHRUB) == WOODLAND and one(33, SHRUB) == HUMMOCK  # the bush keeps its own classes
     assert one(98, BARE_WC) == PASTURE_DRY and one(98, BARE_WC, dry=False) == BARE and one(17, BARE_WC) == BARE
     assert one(98, BARE_WC, 330) == one(98, BARE_WC, 330, dry=False) == CROP  # ploughed, not rock
@@ -599,14 +623,78 @@ def test_a_dry_climates_cleared_land_is_straw_and_its_bare_paddocks_are_soil():
     assert one(5, BARE_WC, 113) == one(5, BARE_WC) == one(5, BARE_WC, 320, dry=False) == BARE
 
 
-def test_the_dry_look_gives_way_to_the_arid_and_savanna_ones():
+def test_a_mainland_tracks_grass_follows_its_summer_but_for_arid_and_savanna_country():
     def look(**kw):
         return landcover.RasterGroundMap(lambda x, y: np.full(len(x), 98), **kw)
 
-    assert look(dry=True).look is grass.TEMPERATE_DRY and look().look is grass.TEMPERATE
-    assert look(dry=True, arid_share=0.5).look is grass.ARID
-    assert look(dry=True, savanna_cover=0.4).look is grass.SAVANNA_LOOK
-    assert look(dry=True).classes(np.zeros((1, 2))).tolist() == [PASTURE_DRY]
+    keys = {s: look(summer=s).look.key for s in (grass.GREEN, grass.FADING, grass.STRAW, grass.DRY)}
+    assert list(keys.values()) == ["temperate", "temperate_fading", "temperate_straw", "temperate_dry"]
+    assert look().look is grass.TEMPERATE and look(summer=grass.DRY).look is grass.TEMPERATE_DRY
+    assert look(summer=grass.DRY, arid_share=0.5).look is grass.ARID
+    assert look(summer=grass.STRAW, savanna_cover=0.4).look is grass.SAVANNA_LOOK
+    kinds = [look(summer=s).classes(np.zeros((1, 2)))[0] for s in keys]
+    assert kinds == [PASTURE, PASTURE, PASTURE_DRY, PASTURE_DRY]
+
+
+def test_tasmanias_paddocks_dry_and_its_towns_stay_greener():
+    paddock, town, bush = (shapely.box(x, 0, x + 10, 10) for x in (0, 20, 40))
+    areas = [(paddock, PASTURE), (town, PASTURE), (bush, WOODLAND)]
+    assert [k for _, k in grass.dried(areas, [town])] == [PASTURE_DRY, PASTURE, WOODLAND]
+    assert grass.TOWN_CODES <= {code for code, kind in grass.TASVEG.items() if kind == PASTURE}
+    heath, moor = {"terrain_heath": 0.3, "terrain_moor": 0.1}, {"terrain_moor": 0.2}
+    for state, end in ((grass.GREEN, ""), (grass.FADING, "_fading"), (grass.STRAW, "_straw"), (grass.DRY, "_straw")):
+        look = grass.cured(grass.TASMANIA, state)
+        assert look.key == "tasmania" + end
+        assert grass.tasmania_look(heath, look).key == "tasmania_heath" + end and grass.tasmania_look(moor, look) is look
+
+
+def test_a_straw_look_has_a_greener_verge_where_the_road_is_mostly_in_town():
+    straw, dry = grass.LOOKS["temperate_straw"], grass.TEMPERATE_DRY
+    street, highway = [PASTURE] * 5 + [WOODLAND] * 4 + [PASTURE_DRY], [PASTURE] * 4 + [PASTURE_DRY] * 6
+    for look in (straw, dry, grass.LOOKS["tasmania_heath_straw"]):
+        town = grass.in_town(look, street)
+        assert town.key == look.key + "_town" and town.verge == "verge_fading" and look.verge == "verge_savanna"
+        assert town.textures == look.textures and town.configurations == look.configurations
+        assert grass.in_town(look, highway) is look and grass.in_town(look, []) is look
+        assert grass.in_town(look, [PASTURE] * 3 + [FOREST] * 7) is look  # a few houses in the bush
+    for look in (grass.TEMPERATE, grass.LOOKS["temperate_fading"], grass.ARID, grass.SAVANNA_LOOK):
+        assert grass.in_town(look, street) is look  # their pasture is any
+    assert grass.tasmania_look({"terrain_heath": 1.0}, grass.in_town(grass.LOOKS["tasmania_straw"], street)).key == (
+        "tasmania_heath_straw_town")
+
+
+def test_the_ground_dries_by_steps_and_its_grass_takes_the_same_colours():
+    """The verge's and the paddocks' colours go from green to straw, and the blades (which take the ground's colour, where
+    the look's mask lets them grow) are told to accept it."""
+    def green_red(name):  # the satellites' own measure, but on the texture's colours
+        r, g, _ = textures.mean_colour(textures.LIBRARY[name]())
+        return (g - r) / (g + r)
+
+    verges = [green_red(grass.cured(grass.TEMPERATE, s).verge) for s in (grass.GREEN, grass.FADING, grass.STRAW)]
+    paddocks = [green_red(n) for n in ("ground", "ground_fading", "ground_straw")]
+    for steps in (verges, paddocks):
+        assert steps[0] > steps[1] > steps[2] and steps[0] > 0 > steps[2] and steps[1] == pytest.approx(0, abs=0.04)
+    pasture, dry = grass.BY_KEY[PASTURE], grass.BY_KEY[PASTURE_DRY]
+    for key in ("tasmania", "tasmania_heath", "temperate"):
+        fading, straw = grass.LOOKS[key + "_fading"], grass.LOOKS[key + "_straw"]
+        assert fading.texture(pasture) == straw.texture(pasture) == "ground_fading"  # towns, where the paddocks are straw
+        assert straw.texture(dry) == "ground_straw"
+        for look, mask in ((fading, grass.CONFIGURATIONS["B"]), (straw, grass.SAVANNA_LOOK.configurations["B"])):
+            base, sections = grass.grass_fx(["grass", "terrain", "terrain_pasture_dry"], look)
+            configurations = dict(sections)
+            for keys in (base, look.configurations["A"]):
+                assert {k: keys[k] for k in ("MASK_MAIN_THRESHOLD", "MASK_RED_THRESHOLD")} == {
+                    k: mask[k] for k in ("MASK_MAIN_THRESHOLD", "MASK_RED_THRESHOLD")}
+            assert configurations  # the verge's
+    for look in (grass.TASMANIA, grass.TASMANIA_HEATH, grass.TEMPERATE, grass.TEMPERATE_DRY):  # as they were
+        assert not look.base
+
+
+def test_every_look_draws_the_plants_of_one_of_the_five_atlases():
+    assert {look.plants or look.key for look in grass.LOOKS.values()} == set(grassfx.LAYOUTS)
+    for look in grass.LOOKS.values():
+        assert look.groups == grass.LOOKS[look.plants or look.key].groups
+        assert all(name in textures.LIBRARY for name in look.textures.values())
 
 
 def test_dry_looks_loose_roads_are_cured_or_red_and_nothing_else_changes():
@@ -623,6 +711,7 @@ def test_dry_looks_loose_roads_are_cured_or_red_and_nothing_else_changes():
         return float((a[..., 1] > a[..., 0]).mean())
     assert green("gravel_road_narrow") > 0.3
     assert max(green("gravel_road_narrow_dry"), green("gravel_road_narrow_red")) < 0.02
+    assert 0.05 < green("gravel_road_narrow_fading") < green("gravel_road_narrow")
     red, grey = (textures.mean_colour(textures.LIBRARY[n]()) for n in ("gravel_road_red", "gravel_road"))
     assert red[0] / red[2] > 1.6 > grey[0] / grey[2]
 
