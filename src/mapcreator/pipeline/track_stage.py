@@ -172,6 +172,15 @@ def _materials_and_textures(settings: Settings, scenes: list[Scene]):
     return tex, mats, index
 
 
+def _ai_humps(work: WorkDir, frame) -> list[tuple[float, float, float]]:
+    """The speed humps the AI slows for (`core.speed_humps.ai_speeds`), in AC's x and z."""
+    path = work.root / mesh_stage.STAGE / mesh_stage.SPEED_HUMPS
+    if not path.exists():
+        return []
+    found = speed_humps.ai_speeds(work.read_json(mesh_stage.STAGE, mesh_stage.SPEED_HUMPS)["drawn"])
+    return [(*frame.to_ac(np.array([e]), np.array([n]), np.zeros(1))[0, [0, 2]].tolist(), kmh) for e, n, kmh in found]
+
+
 def _tunnel_materials(meshes: list, mats: list[kn5.Kn5Material], index: dict[str, int]) -> None:
     """Give the meshes inside the route's tunnels copies of their materials, the same in all but name (`road_tunnel`), so
     Rain FX, which goes by material, leaves them dry (`core.rain`). In place; nothing changes on a track with no tunnel."""
@@ -433,6 +442,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # What differs between the two: the road's meshes that were split, and what they were split into.
     dry_road, damp_road = _differing(dry_road, scene.meshes)
     damp_keys = {k for k in damp.KEYS for m in scene.meshes if m.name.startswith(f"1{k}_")}
+    humps = _ai_humps(work, scene.frame)
     mat_scenes = scenes + ([board_scene] if board_scene is not None else [])
     # Round a roundabout's island the line keeps its room from it (`ai_line.ring_clearance`).
     ring_islands = {lay.key: rb_core.layout_islands(rings, c["s"], lay.reverse) if rings else [] for lay in layouts}
@@ -562,6 +572,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             hints = damp.slower(hints, ai_line.lap_hints(line, road, unsealed=wet) if job.circuit else
                                 ai_line.gravel_hints(wet, road.length, gates["finish"], line=line))
         _write_text(data / "ai_hints.ini", package.ai_hints_ini(hints), encoding="ascii")
+        if humps:  # last, so no hint is worked out from the radius that stands for one
+            ai_line.write(layout_dir / "ai" / "fast_lane.ai", ai_line.over_humps(line, humps))
 
         if job.circuit:
             direction = package.turning(road.e, road.n)

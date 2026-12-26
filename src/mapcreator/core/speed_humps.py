@@ -79,6 +79,9 @@ KEY_IN_M = 0.1  # from the ramp's foot, and from the edge that eases down
 PAINT_LIFT_M = 0.012
 
 UNSIGNED_KMH = 40.0
+AI_KMH = 45.0  # AI cars cross one at this, an estimate: over the arc it takes 0.7 of the load off the tyres
+AI_RAMP_KMH = ((25.0, 70.0), (20.0, 60.0))  # a table's ramps, metres along for each metre up -> km/h
+
 CROSSING_M = 6.0  # one this near a pedestrian crossing has the crossing's own signs instead
 
 MATERIAL, PAINT_MATERIAL = "road_hump", "hump_paint"
@@ -319,6 +322,18 @@ def signed(devices: Sequence[Device], crossings: Sequence[float] = ()) -> list[f
     """The stations of the devices with a hump sign: on a road posted over UNSIGNED_KMH, and not at a pedestrian crossing
     (`crossings`, their stations)."""
     return [d.at for d in devices if d.posted > UNSIGNED_KMH and not any(abs(d.at - x) <= CROSSING_M for x in crossings)]
+
+
+def ai_speeds(records: Sequence[dict]) -> list[tuple[float, float, float]]:
+    """(east, north, km/h) of each device built (speed_humps.json's records), at the speed the AI should cross it: AI_KMH,
+    or what a raised safety platform's gentler ramps are made for (AI_RAMP_KMH)."""
+    out = []
+    for r in records:
+        if "left_out" in r:
+            continue
+        run = r["ramp_m"] / r["height_m"] if r["drawn_as"] == TABLE else 0.0
+        out.append((*r["xy"], next((v for least, v in AI_RAMP_KMH if run >= least - 1e-6), AI_KMH)))
+    return out
 
 
 def texture():

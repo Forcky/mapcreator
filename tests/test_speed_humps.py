@@ -7,7 +7,7 @@ from contextlib import closing
 import numpy as np
 import pytest
 
-from mapcreator.core import furniture, mesh
+from mapcreator.core import ai_line, furniture, mesh
 from mapcreator.core import speed_humps as sh
 from mapcreator.core.scene import LocalFrame
 from mapcreator.providers.osm import index
@@ -193,3 +193,29 @@ def test_an_index_says_whether_it_keeps_speed_humps(tmp_path):
         con.execute("UPDATE meta SET value = 'crossing|traffic_sign' WHERE key = 'road_node_keys'")
         con.commit()
     assert not index.has_traffic_calming(old)
+
+
+def test_ai_cars_slow_down_for_a_hump_on_a_straight_and_the_line_stays_put():
+    n = 201
+    pos = np.column_stack([np.arange(n) * 5.0, np.zeros(n), np.zeros(n)])
+    extra = np.zeros((n, ai_line.EXTRA_FIELDS))
+    extra[:, 0], extra[:, 1], extra[:, 4] = 36.0, 0.4, 1000.0
+    line = ai_line.AiLine(pos=pos, length=pos[:, 0].copy(), extra=extra)
+    out = ai_line.over_humps(line, [(502.0, 0.5, 45.0), (502.0, 300.0, 45.0)])  # the second isn't on this layout
+    slow = np.flatnonzero(out.extra[:, 4] < 1000)
+    assert pos[slow, 0].tolist() == [495.0, 500.0, 505.0]
+    assert out.extra[slow, 4] == pytest.approx(12.5 ** 2 / 9.81) and out.extra[slow, 0] == pytest.approx(12.5)
+    braking = (pos[:, 0] > 440) & (pos[:, 0] < 490)
+    assert (out.extra[braking, 2] > 0).all() and (out.extra[braking, 1] == 0).all()
+    assert out.extra[pos[:, 0] < 420, 0] == pytest.approx(36.0) and out.extra[-1, 0] == pytest.approx(36.0)
+    assert np.array_equal(out.pos, line.pos) and (line.extra[:, 4] == 1000).all()
+    assert np.array_equal(ai_line.over_humps(line, []).extra, line.extra)
+
+
+def test_the_speed_ai_cars_cross_each_kind_at():
+    records = [{"xy": [1.0, 2.0], "drawn_as": "hump", "ramp_m": 1.85, "height_m": 0.075},
+               {"xy": [3.0, 2.0], "drawn_as": "table", "ramp_m": 1.12, "height_m": 0.075},
+               {"xy": [4.0, 2.0], "drawn_as": "table", "ramp_m": 1.5, "height_m": 0.075},
+               {"xy": [5.0, 2.0], "drawn_as": "table", "ramp_m": 1.88, "height_m": 0.075},
+               {"xy": [6.0, 2.0], "left_out": "unsealed"}]
+    assert sh.ai_speeds(records) == [(1.0, 2.0, 45.0), (3.0, 2.0, 45.0), (4.0, 2.0, 60.0), (5.0, 2.0, 70.0)]
