@@ -82,7 +82,7 @@ If the track won't load:
 | `examples/lyell_highway_mt_arrowsmith.json` | Lyell Highway from Bradshaw Bridge, 63 km, both directions | the longest allowed road: load time, frame rate and memory with two 97 MB KN5s and 157,000 trees; grades stay at or under 15% on the non-LiDAR stretches |
 | `examples/cethana.json` | Mersey Forest Road, Olivers Road and Cethana Road, 37.8 km, both directions | the long climbs out of the Mersey and the Forth (about 10%); the T-junction at 26.7 km; the hairpins from 30.5 to 35.5 km. The two worst stretches of OSM's line (23.3-25.4 km and the hairpin at 30.9 km) are redrawn from the 2 m DEM (`providers/osm/line_fixes.py`); elsewhere it is still 5-10 m off the road in places |
 | `examples/the_sideling.json` | The Sideling (Tasman Highway) towards Scottsdale, 14.2 km, both directions | tight bends in wet forest, damp and dry layouts |
-| `examples/hellyer_gorge.json` | Murchison Highway through Hellyer Gorge, 21.2 km, both directions | the descent to the river and back out through tall wet forest; damp and dry layouts |
+| `examples/hellyer_gorge.json` | Murchison Highway through Hellyer Gorge, 21.2 km, both directions | the descent to the river and back out through tall wet forest; damp and dry layouts. OSM's line is redrawn from the 2 m DEM at 0-4.6, 8.4-9.2 and 13.2-14.3 km, the river bridge included (`providers/osm/line_fixes.py`): on the line as mapped, cars left the ground at 1.2 km and one fell off a bend at 1.35 km |
 
 Trees are 3D models drawn by Custom Shaders Patch (Tree FX, CSP 0.1.79+); without CSP a track has none.
 

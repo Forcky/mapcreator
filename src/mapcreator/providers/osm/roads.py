@@ -45,10 +45,10 @@ def railways_and_paths_for_bbox(bbox: tuple[float, float, float, float], setting
     `index.IndexUnavailable` (one of `INDEX_ERRORS`), and the caller goes on without them.
     """
     if settings.osm_index:
-        return index.railways_and_paths(settings.osm_index, bbox)
+        return line_fixes.follow(index.railways_and_paths(settings.osm_index, bbox))
     west, south, east, north = bbox
     data = (fetch or overpass.fetch)(overpass.railways_and_paths_query_for_bbox(south, west, north, east), settings)
-    return index.as_indexed(data, ("railway", "path"))
+    return line_fixes.follow(index.as_indexed(data, ("railway", "path")))
 
 
 def service_ways_for_bbox(bbox: tuple[float, float, float, float], settings: Settings, *,
@@ -63,10 +63,10 @@ def service_ways_for_bbox(bbox: tuple[float, float, float, float], settings: Set
     without them.
     """
     if settings.osm_index:
-        return index.service_ways(settings.osm_index, bbox)
+        return line_fixes.follow(index.service_ways(settings.osm_index, bbox))
     west, south, east, north = bbox
     data = (fetch or overpass.fetch)(overpass.service_query_for_bbox(south, west, north, east), settings)
-    return index.as_indexed(data, ("service",))
+    return line_fixes.follow(index.as_indexed(data, ("service",)))
 
 
 def tracks_for_bbox(bbox: tuple[float, float, float, float], settings: Settings, *,
@@ -82,14 +82,15 @@ def tracks_for_bbox(bbox: tuple[float, float, float, float], settings: Settings,
     `INDEX_ERRORS`), and the caller routes without tracks.
     """
     if settings.osm_index:
-        return index.tracks(settings.osm_index, bbox)
+        found, routable = index.tracks(settings.osm_index, bbox)
+        return line_fixes.follow(found), routable
     west, south, east, north = bbox
     data = index.as_indexed((fetch or overpass.fetch)(overpass.service_query_for_bbox(south, west, north, east),
                                                       settings), ("service", "raceway"))
     ways = [e for e in data["elements"] if e["type"] == "way" and overpass.route_way(e["tags"])]
     used = {n for w in ways for n in w["nodes"]}
     nodes = [e for e in data["elements"] if e["type"] == "node" and e["id"] in used]
-    return {**data, "elements": nodes + ways}, True
+    return line_fixes.follow({**data, "elements": nodes + ways}), True
 
 
 def venue_for_bbox(bbox: tuple[float, float, float, float], settings: Settings, *,
@@ -115,11 +116,11 @@ def road_nodes_for_bbox(bbox: tuple[float, float, float, float], settings: Setti
     `INDEX_ERRORS`), and the caller goes on without them.
     """
     if settings.osm_index:
-        return index.road_nodes(settings.osm_index, bbox)
+        return line_fixes.follow(index.road_nodes(settings.osm_index, bbox))
     west, south, east, north = bbox
     found = index.as_indexed_nodes((fetch or overpass.fetch)(overpass.query_for_bbox(south, west, north, east),
                                                              settings))
-    return merge_nodes(found, track_nodes_for_bbox(bbox, settings, fetch=fetch))
+    return line_fixes.follow(merge_nodes(found, track_nodes_for_bbox(bbox, settings, fetch=fetch)))
 
 
 def track_nodes_for_bbox(bbox: tuple[float, float, float, float], settings: Settings, *,
@@ -128,8 +129,8 @@ def track_nodes_for_bbox(bbox: tuple[float, float, float, float], settings: Sett
     their gates, cattle grids and fords (`index.is_road_node`), out of the service query `tracks_for_bbox` asks (so
     from the cache), as the index's layout 6 keeps them among its road nodes."""
     west, south, east, north = bbox
-    return index.as_indexed_nodes((fetch or overpass.fetch)(overpass.service_query_for_bbox(south, west, north, east),
-                                                            settings))
+    return line_fixes.follow(index.as_indexed_nodes(
+        (fetch or overpass.fetch)(overpass.service_query_for_bbox(south, west, north, east), settings)))
 
 
 def street_details_for_bbox(bbox: tuple[float, float, float, float], settings: Settings, *,
