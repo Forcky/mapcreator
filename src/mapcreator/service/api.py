@@ -682,7 +682,7 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             "turnstile_site_key": settings.turnstile_site_key if turnstile is not None else None,
         }
 
-    race_tracks = [t.listed() for t in sorted(catalogue.TRACKS, key=lambda t: t.name)]
+    race_tracks = [t.listed() for t in catalogue.TRACKS]
 
     @app.get("/api/race-tracks")
     def race_track_list() -> list[dict]:
