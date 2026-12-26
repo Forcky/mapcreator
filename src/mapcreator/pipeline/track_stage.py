@@ -620,6 +620,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                         source_url=settings.source_url)
     _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), mixes=mixes, osm_note=osm_note,
                        side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note,
+                       surveyed_widths="unsurveyed_width" in sec,
                        notes=_railway_notes(work) + [m.ATTRIBUTION_NOTE for m in (lane_marks, bus_stops) if m.MATERIAL in mat_index]
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
@@ -1316,7 +1317,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
                        access_note: bool = False, fences: bool = False, street_lights: bool = False,
                        race_estimates: bool = False, fern_note: tuple = (),
                        shrub_note: tuple = (), farm_note: tuple = (), damp_note: tuple = (),
-                       notes: Sequence[str] = ()) -> None:
+                       surveyed_widths: bool = False, notes: Sequence[str] = ()) -> None:
     """`osm_note` says how the OpenStreetMap data was selected (`osm_roads.selection_note`, ODbL 4.6). `side_roads`:
     the track has side roads' stubs, whose centrelines centreline.geojson holds too; `rings`: and roundabouts' rings
     (`core.roundabouts`). `access_note`: its route uses a track or a forestry, permit or farm road, so it says the real
@@ -1326,6 +1327,8 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
     `fern_note`, `shrub_note` and `farm_note`: the lines that say its tree ferns, its bushes and its rows of vines,
     fruit trees and crops are modelled; `damp_note`: and its damp road.
     `mixes`: the kinds of feature combined_data.geojson holds (`core.combined`).
+    `surveyed_widths`: a council's road widths set how wide its streets are (`core.kerbs.measured_widths`), which
+    centreline.geojson leaves out.
     `notes`: a line for each thing on the track whose place is partly an estimate."""
     held = ("." if not (side_roads or rings) else ", and those of the side roads' first metres." if not rings
             else ", and those of the roundabouts' rings and the side roads' first metres.")
@@ -1340,6 +1343,8 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         "and smoothed, and turned into 3D geometry.",
         "",
         "centreline.geojson holds the road centreline, heights and widths used to build this track" + held,
+        *(["Its widths leave out the council's road widths, which changed the width of the road as built."]
+          if surveyed_widths else []),
         "It is a derivative of OpenStreetMap data and is available under the Open Database License (ODbL) 1.0",
         "(https://opendatacommons.org/licenses/odbl/1-0/).",
         *(["power.geojson holds the OpenStreetMap power lines used to place this track's towers, poles and wires,",
@@ -1379,7 +1384,8 @@ def _write_centreline(track_dir, job: Job, c, sec, region, lonlat, attributions,
     if job.circuit and idx[-1] != len(c["s"]) - 1:  # the line closes
         idx = np.append(idx, len(c["s"]) - 1)
     lon, lat = lonlat.transform(c["xy"][idx, 0], c["xy"][idx, 1])
-    width = (sec["half_left"] + sec["half_right"])[idx]
+    # Without the councils' road widths (`core.kerbs.measured_widths`): this file is OpenStreetMap's derivative.
+    width = np.asarray(sec["unsurveyed_width"] if "unsurveyed_width" in sec else sec["half_left"] + sec["half_right"])[idx]
     feature = {
         "type": "Feature",
         "geometry": {"type": "LineString",

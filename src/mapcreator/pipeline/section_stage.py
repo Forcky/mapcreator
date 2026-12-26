@@ -171,6 +171,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                         slope_left=slope_l, slope_right=slope_r, superelevation=e, crown=crown, style=style,
                         unsealed=unsealed, camber_limit=limit,
                         **({"leg_left": legs["L"], "leg_right": legs["R"]} if beside else {}),
+                        # the width without the councils' road widths, for centreline.geojson
+                        **({"unsurveyed_width": kerb_plan.unsurveyed_width}
+                           if kerb_plan.unsurveyed_width is not None else {}),
                         **({"lane_marked": lane_marks.rows(marked, c["s"])} if marked["stretches"] else {}),
                         **(kerbs_core.arrays(kerb_plan) if kerb_plan.any() else {}))
     found = route_stage.junctions(work, job)

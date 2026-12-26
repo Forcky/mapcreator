@@ -210,6 +210,33 @@ def test_a_track_with_measured_widths_credits_the_council_and_lists_its_kerbs(tm
     assert "Logan City Council" in listed and "OpenStreetMap" in listed
 
 
+def test_the_width_without_the_council_s_is_kept_for_the_centreline_file():
+    rule, p = plan_of(), plan_of(widths=widths(council(10.0)))
+    assert np.allclose(p.unsurveyed_width, rule.half["L"] + rule.half["R"])
+    assert rule.unsurveyed_width is None
+    # A council's kerb lines aren't a road dataset: they stay in it, as they are without the widths.
+    kerbed = dict(council=lambda boxes: lines(kerb_y=(5.2, -4.4), x1=400.0))
+    alone, both = plan_of(**kerbed), plan_of(**kerbed, widths=widths(council(12.0)))
+    assert alone.unsurveyed_width is None
+    assert np.allclose(both.unsurveyed_width, alone.half["L"] + alone.half["R"])
+
+
+def test_the_centreline_file_leaves_the_council_s_widths_out(tmp_path):
+    from mapcreator.pipeline import track_stage
+
+    n = 101
+    s, xy, _ = straight(n)
+    c = {"s": s, "xy": xy, "z": np.zeros(n)}
+    sec_ = {"half_left": np.full(n, 5.0), "half_right": np.full(n, 5.0), "superelevation": np.zeros(n),
+            "unsealed": np.zeros(n, bool), "style": np.zeros(n, int), "s": s}
+    args = (SimpleNamespace(track_id="t", circuit=False), c)
+    rest = (SimpleNamespace(height_datum="AHD"), SimpleNamespace(transform=lambda x, y: (x, y)), [])
+    for extra, wide in (({}, 10.0), ({"unsurveyed_width": np.full(n, 7.1)}, 7.1)):
+        track_stage._write_centreline(tmp_path, *args, sec_ | extra, *rest)
+        doc = json.loads((tmp_path / "centreline.geojson").read_text(encoding="utf-8"))
+        assert set(doc["features"][0]["properties"]["width_m"]) == {wide}
+
+
 def test_widths_that_can_t_be_read_leave_the_rule_s_and_the_build_goes_on(tmp_path, caplog):
     def broken(boxes, settings):
         raise sqlite3.DatabaseError("not a database")
