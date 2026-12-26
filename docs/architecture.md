@@ -43,7 +43,7 @@ scenery   04b_scenery  trees (canopy model, else ESA WorldCover masked by Meta/W
                        terrain's edge that the road sees (landmarks.json)
 track     05_track     numpy KN5 writer (timing gates clear of side roads' mouths, past a bridge's kerb strip; each layout's rally
                        stage boards at its own gates, in its KN5 alone: stage_boards.json), DDS textures, fast_lane.ai per layout, ini files, ui, ATTRIBUTION.txt,
-                       centreline.geojson (ODbL), the zip
+                       centreline.geojson and combined_data.geojson (ODbL), the zip
 validate  06_validate  static checks (report.json); the in-game harness is for development only
 ```
 
