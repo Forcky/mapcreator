@@ -132,7 +132,7 @@ The 5 m DEMs get a road's height right but not a hillside road's cross-fall, and
 | Canberra | NSW 5 m | 0.07, 0.22 m | 11% |
 | Cotter | NSW 5 m | 0.18, 0.79 m | 65% |
 
-A build leaves out most of those false cross-falls, and with them the real ones. Built both ways, the bends of Paddys River Road (Cotter; tighter than 150 m) lean inwards by over 2% on 98% of their length on the 1 m survey, against 46% inwards and 12% outwards on the 5 m DEM. On Gold Coast Springbrook Road it's 52% against 4%, and a false 13.6% pitch goes (9.7% at the steepest).
+A build leaves out most of those false cross-falls, and with them the real ones. Built both ways (Queensland's 5 m DEM moved to its right place first), the bends of Paddys River Road (Cotter; tighter than 150 m) lean inwards by over 2% on 98% of their length on the 1 m survey, against 46% inwards and 12% outwards on the 5 m DEM. On Gold Coast Springbrook Road it's 52% against 9%, and a false 13.8% pitch goes (9.7% at the steepest).
 
 - **Which roads.** A road with the surveys' own data under 98% of it or more (`providers/lidar_surveys.py`). Any other stays on the DEM it would have had throughout. A road may cross from one survey to the next: the newer is on top, and gives way over 40 m, as Tasmania's projects do (`providers/feathered.py`). The ground beyond them is GA's 5 m DEM in Queensland and NSW's in the ACT.
 - **Which surveys.** Only those in `SURVEYS`, each one's licence read at its own record. Queensland's differ by survey. Not open ("Limited Use Licence" or "Single Supply" at the record, 27 Dec 2026): Moreton Bay, Somerset, Toowoomba and Scenic Rim 2023, Toowoomba Cooby 2020 and Townsville 2025. Ipswich 2023 and Cairns 2024 say CC BY without a version.
