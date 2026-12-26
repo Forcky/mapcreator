@@ -10,4 +10,8 @@ FACTS = {
     "start_line": {"line": [[149.6853431, -34.8401112], [149.6854477, -34.8401372]],
                    "source": "A guess from race control's place in OpenStreetMap", "licence": "ODbL 1.0",
                    "estimated": True},
+    # Where the game's AI is held back, from the first point to the second, as driven: the short layout's first bend,
+    # which closes from 100 to 23 m. 6 of 8 AI cars slid off in it on their second lap (in game, 27 Dec 2026).
+    "ai_paces": [{"line": [[149.6856421, -34.8395459], [149.6864664, -34.8394087]], "pace": 0.84,
+                  "source": "our own races against the game's AI", "licence": "none needed: our own", "estimated": True}],
 }
