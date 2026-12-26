@@ -29,7 +29,7 @@ So each kind of thing, and each property, comes from OSM or from surveys, never 
 | Safety barriers and sealed shoulders beside a public road | surveys, and our own rule from the ground's slope | OSM's `barrier` or `shoulder` |
 | The width of one lane | surveys, and our own table by road class | OSM, which has no tag the build reads for it |
 
-A road with OSM's `width` keeps it, survey or not. And nothing from a survey goes into `centreline.geojson`, which is a derivative of OSM under ODbL: where a survey changed the road's width, the file has the width without it, and ATTRIBUTION.txt says so. Race tracks are apart from this: they use OSM's barriers and no survey.
+A road with OSM's `width` keeps it, survey or not. And nothing from a survey goes into `centreline.geojson`, which is a derivative of OSM under ODbL: where a survey changed the road's width, the file has the width without it, and ATTRIBUTION.txt says so. The width of the road itself does come from both, OSM's lanes at the survey's lane width beside roads with OSM's own `width`, so the track ships it as the `road_widths` list of `combined_data.geojson` ("ODbL obligations", below). Barriers and shoulders have no OSM data in them, so they have no list. Race tracks are apart from this: they use OSM's barriers and no survey.
 
 ## Tasmania (theLIST, © State of Tasmania)
 Attribution format: `"<dataset name>" from theLIST © State of Tasmania`, with the matching CC licence. The LiDAR-derived elevation (the State DEM and the project DEMs) is credited as NRE Tas asked instead (the first row).
@@ -210,6 +210,7 @@ ODbL obligations, checked against the licence text (opendatacommons.org, ODbL 1.
   | `water` | OSM's with Geoscience Australia's rivers and ESA WorldCover's water | mesh stage |
   | `speed_limits` | a state's speed zones with OSM's `maxspeed` | mesh stage |
   | `parking` | a council's kerb restrictions and driveways with OSM's | section stage |
+  | `road_widths` | OSM's lanes and tagged widths with a road authority's lane width | section stage |
   | `level_crossings` | OSM's crossings with a state's record of what controls them | route stage |
   | `gates_and_fords` | a state's, picked over OSM's for having more on the route | route stage |
 

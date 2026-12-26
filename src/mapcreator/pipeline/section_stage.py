@@ -88,7 +88,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                            for r, p in zip(runs, per_run)])[c["run"]]
         lanes_wide = raw_width * survey_core.lane_factor(survey, lane_m)
         least = np.minimum(raw_width, sec.MIN_LANES_WIDTH_M * job.width.factor)
-        surveyed = wrap.back(sec.eased(wrap.s, wrap.out(np.maximum(lanes_wide, least))))
+        lanes_wide = np.maximum(lanes_wide, least)
+        surveyed = wrap.back(sec.eased(wrap.s, wrap.out(lanes_wide)))
+        _combined_widths(work, region, c, lanes_wide, np.isfinite(survey.lane[0]) & np.isfinite(lane_m), survey_credits)
         if not np.allclose(surveyed, width):
             unsurveyed, width = width, surveyed
             half = width / 2
@@ -465,6 +467,20 @@ def _kerb_use(work: WorkDir, job: Job, settings: Settings, region, c, runs: list
                 credits.append(asdict(a))
         work.write_json(STAGE, ATTRIBUTIONS, credits)
     return zones, summary
+
+
+def _combined_widths(work: WorkDir, region, c, width, surveyed, credits) -> None:
+    """The road's width along the route, for the track's combined data (`core.combined`): OSM's lanes and tagged widths,
+    with a road authority's lane width where it gave one (`surveyed`)."""
+    s = np.asarray(c["s"], float)
+    items = []
+    for a, b in combined.runs(np.round(width, 2), surveyed):
+        from_m, to_m = float(s[a]), float(s[min(b + 1, len(s) - 1)])  # up to the next stretch's first station
+        items.append(combined.Item(combined.along(c["xy"], s, from_m, to_m),
+                                   [OSM, *credits] if surveyed[a] else [OSM],
+                                   {"from_m": round(from_m, 1), "to_m": round(to_m, 1),
+                                    "width_m": round(float(width[a]), 2)}))
+    combined.write(work.stage(STAGE), "road_widths", items, region.to_lonlat())
 
 
 def _combined_parking(work: WorkDir, job: Job, region, c, half_l, half_r, kerbed, council: list[dict],
