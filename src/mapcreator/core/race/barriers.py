@@ -300,7 +300,8 @@ def _smooth(xy, every_m: float = SAMPLE_M) -> np.ndarray:
 
 
 def _clear(b: dict, ctx: Context) -> list[shapely.LineString]:
-    """The pieces of a barrier's line that stand clear of all tarmac and the pit lane's ground, on ground."""
+    """The pieces of a barrier's line that stand clear of all tarmac and the pit lane's ground, on ground. None stands on a
+    road that goes under the track: the bridge over it has parapets of its own."""
     taken = [ctx.tarmac] + [z for k, z in ctx.zones.items() if k == "pit_lane" and z is not None]
     # Nor so near a pit box that a car put down there stands against it.
     boxes = [shapely.Point(r["e"], r["n"]).buffer(BOX_CLEAR_M + depth(b) / 2)
@@ -308,6 +309,8 @@ def _clear(b: dict, ctx: Context) -> list[shapely.LineString]:
     road = shapely.union_all([shapely.buffer(shapely.union_all(taken), depth(b) / 2 + TARMAC_GAP_M), *boxes])
     line = shapely.LineString(_nudged(np.asarray(b["xy"], float), road))
     keep = shapely.difference(line, shapely.buffer(road, -0.1))
+    if ctx.crossing is not None:
+        keep = shapely.difference(keep, shapely.buffer(ctx.crossing, depth(b) / 2 + TARMAC_GAP_M))
     out = []
     for piece in shapely.get_parts(keep):
         xy = decks.stations(shapely.get_coordinates(piece), SAMPLE_M)

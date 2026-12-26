@@ -46,17 +46,48 @@ ROAD_CIRCUITS = {
     # Reid Park, Townsville, Queensland: the 2.86 km lap. OpenStreetMap has no relation for it.
     170745937: frozenset({1091992617, 170745936, 1091992616, 170745935, 170745937, 1132132006, 308753777, 186238469,
                           308753778, 135744264, 204370861}),
+    # Surfers Paradise, Gold Coast, Queensland: the 2.96 km lap (OSM relation 9325885).
+    22915200: frozenset({22915022, 22915039, 22915040, 22915126, 22915200, 22915201, 24314788, 24314826, 27768096,
+                         252989001, 258848231, 520180668, 670483883, 670483885, 670483887, 670483895, 737489998,
+                         737489999, 1452178841, 1452178842, 1452178843, 1452193831, 1452193841, 1452193842}),
+    # Canberra: the 3.9 km lap of 2000 to 2002, from the streets it ran on. OpenStreetMap has no relation for it.
+    23035339: frozenset({4364698, 4941888, 5640616, 5640620, 22272341, 22272343, 23035339, 23043833, 23043835, 51798997,
+                         73739108, 213444937, 215982278, 307292449, 307292450, 307690652, 402932300, 439002528,
+                         546709141, 546709204, 572902340, 666675189, 668442650, 668442652, 668488697, 668488698,
+                         668488699, 668488700, 668488701, 668488704, 723526777, 738342502, 738345369, 754137824,
+                         770017484, 770017485, 784277207, 784277208, 784279862, 1017660295, 1017660296, 1123061429,
+                         1123203469, 1216129067, 1216129069, 1287326428, 1287326429, 1546658624, 1548848610}),
+    # Gnoo Blas, Orange, NSW: the 6.0 km lap of the 1950s, from the roads it ran on.
+    1526686533: frozenset({13129570, 76845339, 87966671, 87966672, 230000856, 230000857, 230000859, 230000872,
+                           720210611, 720210613, 724556267, 783216230, 783216232, 783216248, 783216251, 783216256,
+                           783216260, 785302049, 785302050, 1180444611, 1371662297, 1371662313, 1371662314,
+                           1526686533}),
+    # Lobethal, South Australia: the 14 km lap of the 1930s and 1940s, from the roads it ran on.
+    173273044: frozenset({173273040, 173273042, 173273043, 173273044, 173273045, 173273046, 178628048, 179283194,
+                          179295031, 179295039, 179295047, 179414588, 179414591, 179415468, 198024984, 198025191,
+                          204208624, 475093207, 494333285, 503890085, 519093145, 519093147, 519093148, 722977304,
+                          734321528, 739919269, 739919270, 765548923, 773886276, 790024608, 822262132, 822262136,
+                          822383029, 1106305518, 1181539242, 1181539243, 1453455590, 1529544445, 1529544446,
+                          1529544447}),
+    # Longford, Tasmania: the 7 km lap of the 1950s and 1960s, in today's roads and the venue's own pieces between them.
+    679757508: frozenset({
+        679757508, 712165997, 305851947, 6797575081, 6797575082, 271439233, 1304935961, 554131949, 784079892, 6797575083,
+        682631099, 296447379, 6797575084, 6797575085, 305852054, 37860795}),
+    # Port Wakefield, South Australia: the 2 km lap of the 1950s, all of it the venue's own piece.
+    868515069: frozenset({868515069}),
 }
 
-# The ways of each hillclimb with a road of its own, bottom to top, by the one its module is named for: the climb itself
-# (`highway=raceway`), and with it the lane that leads to its start and the one on from its finish, where OpenStreetMap has
-# them. A run up one is built as a race track all the way (`pipeline.race_track.with_lanes`). A hillclimb on a public road
-# is built as that road, and isn't here.
+# The ways of each hillclimb with a road of its own, or one closed to cars, bottom to top, by the one its module is named
+# for: the climb itself (`highway=raceway`), and with it the lane that leads to its start and the one on from its finish,
+# where OpenStreetMap has them. A run up one is built as a race track all the way (`pipeline.race_track.with_lanes`). A
+# hillclimb on a public road is built as that road, and isn't here.
 HILLCLIMBS: dict[int, tuple[int, ...]] = {
     # Rob Roy, Christmas Hills, Victoria: the climb, and Rob Roy Road on from its top.
     370401713: (370401713, 370401715, 628895593),
     # Collingrove, near Angaston, South Australia: the paddock's lane, the climb in six pieces, and the return road.
     1423017738: (1423017734, 1423017738, 1423017742, 1423017739, 1423017740, 1423017733, 1423017741, 1423017736),
+    # Noosa, Queensland: Gyndier Drive, closed to cars the rest of the year.
+    84983277: (895076722, 84983277, 895076723),
 }
 
 # Tasmania's 2024 aerial photo mosaic, which facts are measured from by eye: no pixels of it are in a track. The 2020 and

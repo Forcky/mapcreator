@@ -451,3 +451,10 @@ def test_a_street_circuit_has_walls_past_a_park_s_fence_and_a_car_park():
     # The fence makes way for the wall, and stands where it leaves it.
     fence = [shapely.LineString(b["line"]) for b in barriers.plan(v, ctx) if b["kind"] == "fence"]
     assert fence and max(shapely.get_coordinates(g)[:, 1].max() for g in fence) < y - 1.0
+
+
+def test_no_wall_stands_on_a_road_that_goes_under_the_track():
+    under = shapely.box(-4, -80, 4, -20)  # an 8 m road below the middle of the south straight
+    before, after = (lines(barriers.plan(venue(street_walls=STREET), c)) for c in (oval(), oval(crossing=under)))
+    assert before.intersects(under) and after.distance(under) > barriers.TARMAC_GAP_M
+    assert before.length - after.length < 4 * 12

@@ -143,6 +143,7 @@ class Context:
     line: AiLine | None = None  # `layout` only: the racing line, as fast_lane.ai has it
     road: shapely.Geometry | None = None  # the road alone, before and after the patches are cut
     finish_m: float | None = None  # a hillclimb's finish line, along the route; None for a circuit
+    crossing: shapely.Geometry | None = None  # the roads drawn under or over the track, where there are some
 
     @property
     def closed(self) -> bool:
