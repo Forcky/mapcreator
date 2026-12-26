@@ -77,6 +77,11 @@ class Settings:
     # and curve markers follow its zones instead of OSM's `maxspeed`. Empty means they follow OSM alone. `live` downloads
     # Transport for NSW's whole file instead: for development only, never on a worker.
     nsw_speed_limits: str = ""
+    # Western Australia's legal speed limits (`providers/wa/speed_zones.py`): the local mirror
+    # `scripts/mirror_speed_limits.py --state wa` writes. On the roads with a limit of their own in WA, the speed signs
+    # and curve markers follow it instead of OSM's `maxspeed`. Empty means they follow OSM alone. `live` downloads
+    # Main Roads' whole file instead: for development only, never on a worker.
+    wa_speed_limits: str = ""
     # Victoria's arterial roads as surveyed for AusRAP (`providers/vic/road_survey.py`): the local mirror
     # `scripts/mirror_road_survey.py` writes. On the roads it covers, safety barriers stand where it has them and lanes
     # are as wide as it says (`core/road_survey.py`). Empty means barriers come from the ground's slope alone.
@@ -140,6 +145,7 @@ def load() -> Settings:
         speed_limits=get("MAPCREATOR_SPEED_LIMITS", "speed_limits", "").strip(),
         vic_speed_limits=get("MAPCREATOR_VIC_SPEED_LIMITS", "vic_speed_limits", "").strip(),
         nsw_speed_limits=get("MAPCREATOR_NSW_SPEED_LIMITS", "nsw_speed_limits", "").strip(),
+        wa_speed_limits=get("MAPCREATOR_WA_SPEED_LIMITS", "wa_speed_limits", "").strip(),
         vic_road_survey=get("MAPCREATOR_VIC_ROAD_SURVEY", "vic_road_survey", "").strip(),
         act_assets=get("MAPCREATOR_ACT_ASSETS", "act_assets", "").strip(),
         structures=get("MAPCREATOR_STRUCTURES", "structures", "").strip(),

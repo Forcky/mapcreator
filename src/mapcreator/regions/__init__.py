@@ -11,9 +11,9 @@ Regions are checked in order, best data first:
   ESA WorldCover trees typed by NSW's State Vegetation Type Map in NSW and NVIS 7.0's
   vegetation subgroups elsewhere when their mirrors are configured, ground classes for the grass
   from NVIS, ABARES' land use and WorldCover when the NVIS mirror is (`core.landcover`), with
-  NSW's SVTM and Victoria's EVCs ahead of NVIS in their states when those are mirrored, Victoria's and
-  NSW's speed zones for the speed signs where mirrored (`providers.vic.speed_zones`,
-  `providers.nsw.speed_zones`), and OSM
+  NSW's SVTM and Victoria's EVCs ahead of NVIS in their states when those are mirrored, Victoria's,
+  NSW's and WA's speed zones for the speed signs where mirrored (`providers.vic.speed_zones`,
+  `providers.nsw.speed_zones`, `providers.wa.speed_zones`), and OSM
   building footprints and power lines when a local OSM index is configured (none without one), Queensland's
   measured building outlines (`providers.building_outlines`), and
   Victoria's, Queensland's and New South Wales' land parcels for the footpaths' back edges
@@ -400,7 +400,9 @@ def _tas_speed_limits(boxes, settings: Settings):
 
 
 # The mainland states with speed zones: each one's outline (`regions.states`) and the setting that names its mirror.
-_SPEED_ZONES = {"VICTORIA": "vic_speed_limits", "NSW": "nsw_speed_limits", "ACT": "act_assets"}
+_SPEED_ZONES = {"VICTORIA": "vic_speed_limits", "NSW": "nsw_speed_limits", "ACT": "act_assets",
+                "WESTERN_AUSTRALIA": "wa_speed_limits"}
+_SPEED_ZONE_MGA = (49, 50, 51, 52, 54, 55, 56)  # the MGA zones those states lie in
 
 
 def _speed_zone_provider(state: str):
@@ -408,6 +410,8 @@ def _speed_zone_provider(state: str):
         from mapcreator.providers.vic import speed_zones
     elif state == "ACT":
         from mapcreator.providers.act import speed_zones
+    elif state == "WESTERN_AUSTRALIA":
+        from mapcreator.providers.wa import speed_zones
     else:
         from mapcreator.providers.nsw import speed_zones
     return speed_zones
@@ -1208,6 +1212,19 @@ def _nsw_level_crossings_attribution() -> Attribution:
     return ATTRIBUTION
 
 
+def _wa_level_crossings(bbox, settings: Settings):
+    """Western Australia's crossings (`providers.wa.level_crossings`); none are in the other states."""
+    from mapcreator.providers.wa.level_crossings import records
+
+    return records(bbox)
+
+
+def _wa_level_crossings_attribution() -> Attribution:
+    from mapcreator.providers.wa.level_crossings import ATTRIBUTION
+
+    return ATTRIBUTION
+
+
 @lru_cache(maxsize=None)
 def australia(zone: int) -> Region:
     epsg = 28300 + zone  # GDA94 / MGA zone N
@@ -1227,8 +1244,10 @@ def australia(zone: int) -> Region:
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
                   landmarks=_mainland_landmarks(epsg), landmarks_attributions=_mainland_landmarks_attributions(),
                   waterways_credits=_mainland_waterways_credits(),
-                  level_crossings=_nsw_level_crossings if zone in (54, 55, 56) else None,
-                  level_crossings_attribution=_nsw_level_crossings_attribution() if zone in (54, 55, 56) else None,
+                  level_crossings=(_nsw_level_crossings if zone in (54, 55, 56) else
+                                   _wa_level_crossings if zone in (49, 50, 51, 52) else None),
+                  level_crossings_attribution=(_nsw_level_crossings_attribution() if zone in (54, 55, 56) else
+                                               _wa_level_crossings_attribution() if zone in (49, 50, 51, 52) else None),
                   road_points=_road_points(epsg) if zone in (54, 55, 56) else None,
                   road_points_attributions={p.source: p.attribution for p in _mainland_road_points()},
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
@@ -1241,10 +1260,11 @@ def australia(zone: int) -> Region:
                   # (`providers.councils.melbourne_bays`), in zone 55.
                   kerb_use={56: _council_kerb_use("parking_lines", "sydney_bays", "waverley"),
                             55: _council_kerb_use("melbourne_bays")}.get(zone),
-                  # Victoria's and New South Wales' speed zones (`providers.vic.speed_zones`,
-                  # `providers.nsw.speed_zones`); the two states lie in MGA zones 54 to 56.
-                  speed_limits=_mainland_speed_limits(epsg) if zone in (54, 55, 56) else None,
-                  speed_limits_attributions=_mainland_speed_limits_attributions() if zone in (54, 55, 56) else {},
+                  # Victoria's, New South Wales' and Western Australia's speed zones (`providers.vic.speed_zones`,
+                  # `providers.nsw.speed_zones`, `providers.wa.speed_zones`).
+                  speed_limits=_mainland_speed_limits(epsg) if zone in _SPEED_ZONE_MGA else None,
+                  speed_limits_attributions=(_mainland_speed_limits_attributions() if zone in _SPEED_ZONE_MGA
+                                             else {}),
                   # The road authorities' surveys (`_ROAD_SURVEYS`): Victoria's (`providers.vic.road_survey`).
                   road_survey=_mainland_road_survey(epsg),
                   road_survey_attributions=_mainland_road_survey_attributions(),
