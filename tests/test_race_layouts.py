@@ -338,3 +338,21 @@ def test_the_piece_a_link_replaces_has_its_own_surface_and_the_edge_line_opens_f
     mouths = layouts.mouths(layouts.walks(v, ctx)[1], ctx)
     gaps = race_track.edge_gaps(v, ctx.s, ctx.xy, ctx.heading, mouths)
     assert gaps["L"].any() and not gaps["R"].any()
+
+
+def test_links_a_third_one_joins_within_metres_come_nearer_each_other():
+    """In the game cars went light at Queensland Raceway's Sprint layout, whose link is a few metres of its own between
+    two others, one 0.4 m above the other."""
+    d = np.arange(0.0, 101.0)
+    xy = np.column_stack([d, 0.0 * d])
+    off = np.where((d > 48) & (d < 53), 1.0, -1.0)
+    lies_on = np.where(d <= 48, 1, 2)
+    step = 0.4 / (1 + np.exp(-(d - 50.5)))
+    (low, high) = layouts._too_sharp(d, step, off, lies_on, xy)
+    assert (low[0], low[1], high[0], high[1]) == (0, 48.0, 1, 53.0)
+    assert low[3] == pytest.approx(0.2, abs=0.01) and high[3] == pytest.approx(-0.2, abs=0.01)
+    # The loop stays as it is, and what it joins moves all the way; nothing moves where the road is gentle already.
+    ((which, *_, much),) = layouts._too_sharp(d, step, off, np.where(d <= 48, 0, 2), xy)
+    assert which == 1 and much == pytest.approx(-0.4, abs=0.02)
+    assert layouts._too_sharp(d, step, off, np.zeros(101, int), xy) == []
+    assert layouts._too_sharp(d, 0.02 * d, off, lies_on, xy) == []
