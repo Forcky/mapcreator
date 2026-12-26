@@ -279,3 +279,54 @@ def test_ext_config_brightens_the_retroreflective_materials_only_at_night():
     assert "KEY_1=ksEmissive" in glow and "VALUE_1_OFF=0, 0, 0" in glow
     plain = package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="t")
     assert "MATERIAL_ADJUSTMENT" not in plain and "conditions.ini" not in plain
+
+
+def _floodway(at, n=1000, **kw):
+    r = road(np.zeros(n))
+    return furniture.furniture(r["s"], r["xy"], r["z"], r["heading"], r["curvature"], r["half_l"], r["half_r"],
+                               r["slope_l"], r["slope_r"], r["superelevation"], np.full(n, np.nan), FRAME,
+                               floodways=at, **kw)
+
+
+def _faces(meshes, tex, cell):
+    """The middle of each quad drawing an atlas cell (east, north, height), and the way it faces (east)."""
+    u0, v0, u1, v1 = tex.cells[cell]
+    out = []
+    for m in meshes:
+        for q in range(0, len(m.positions), 4):
+            uv = m.uvs[q:q + 4]
+            if (uv[:, 0] >= u0 - 1e-6).all() and (uv[:, 0] <= u1 + 1e-6).all() and (
+                    uv[:, 1] >= v0 - 1e-6).all() and (uv[:, 1] <= v1 + 1e-6).all():
+                e, n, h = FRAME.from_ac(m.positions[q:q + 4].astype(float))
+                out.append((e.mean(), n.mean(), h.min(), h.max(), float(m.normals[q, 0]), m.material))
+    return out
+
+
+def test_a_floodway_has_a_sign_ahead_each_way_and_a_gauge_from_the_roads_level_either_side():
+    meshes, stats, tex = _floodway([500.0])
+    assert stats["floodways"] == {"floodways": 1, "signs": 2, "gauges": 2}
+    signs = sorted(_faces(meshes, tex, "floodway"))
+    assert [round(f[0] / 10) * 10 for f in signs] == [380, 620]
+    assert signs[0][1] > HALF and signs[1][1] < -HALF  # each on the left of the traffic it faces
+    assert signs[0][4] < 0 < signs[1][4]
+    assert signs[0][3] - signs[0][2] == pytest.approx(furniture.FLOODWAY_SIDE_M * np.sqrt(2), abs=1e-3)
+    gauges = _faces(meshes, tex, "gauge")
+    assert len(gauges) == 2 and all(abs(f[0] - 500.0) < 1.0 for f in gauges)
+    assert all(f[2] == pytest.approx(100.0, abs=1e-3) and f[3] == pytest.approx(102.0, abs=1e-3) for f in gauges)
+    assert {f[5] for f in signs + gauges} == {furniture.RETRO_MATERIAL}
+
+
+def test_floodways_close_together_share_their_signs_and_none_stands_off_the_end():
+    _, stats, _ = _floodway([50.0, 400.0, 560.0])
+    # 50 m in, there's no room for the sign ahead of it; the next two share theirs.
+    assert stats["floodways"] == {"floodways": 3, "signs": 3, "gauges": 6}
+    _, stats, tex = _floodway([])
+    assert "floodways" not in stats and "gauge" not in tex.cells
+
+
+def test_a_floodways_signs_keep_out_of_a_side_roads_mouth():
+    mouth = np.zeros(1000, bool)
+    mouth[370:391] = True
+    meshes, _, tex = _floodway([500.0], mouth_l=mouth)
+    at = min(f[0] for f in _faces(meshes, tex, "floodway"))
+    assert not 370 <= at <= 390 and abs(at - 380) < 13
