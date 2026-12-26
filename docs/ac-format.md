@@ -198,6 +198,17 @@ Small groups of made-up people beside a point-to-point track, only where the job
 - **`05_track/spectators.json`** lists each group: its kind, distance along the first layout, side, offset, people and in how many of the three places it's seen.
 - **Validation** (`validate.spectator_checks`): failures unless they have no collider and stand 4 m or more from the road's meshes.
 
+## Replay cameras (`core/road_cameras.py`)
+
+Every layout has `data/cameras.ini`, a set of trackside cameras for replays. A race track's are its own (`docs/race-tracks.md`, "Replay cameras", which also says what's known of the file); these are for every other road. All of their places are estimates.
+
+- **Where:** one at the start, one at the finish, one by each bend (bends under 90 m apart share one), one at the end of a run-off longer than 100 m, and more between them so that they're no more than 260 m apart. On a road long enough to need about 200, both distances grow with it. On a circuit the one over the start line is written twice, first and last.
+- **Which place:** of those 3.5 to 15 m from the road's edge, on either side, up to 40 m along and 3 or 5 m up, the one that sees most of its stretch over the ground as built, past buildings, tree trunks, leaves and bushes. Standing within 2.5 m of a trunk or leaves counts against a place. Beside a bridge or a drop the camera stays at the road's height.
+- **Where trees hide the cars** for more than 40% of a stretch, one more camera goes halfway back to the one before.
+- **The view** is about 6 m high at the car, narrowest at the far end of the stretch.
+- **`05_track/cameras.json`** lists each layout's cameras: place, stretch along the AI line in metres, the share of it in view (`seen`) and the angles of view.
+- **Not looked at:** posts, signs, fences and spectators. In a tunnel the cars are out of sight.
+
 ## Surfaces (`data/surfaces.ini`)
 
 A race track (`docs/race-tracks.md`) adds, after all of the below and only those it has: `KERB` (ripple strips: friction 0.92, `kerb.wav`, `FF_EFFECT=1`, vibration, valid track), `SAND` (gravel traps: friction 0.70, `DAMPING=0.15`, not valid track), `RUNOFF` (sealed run-off: ROAD's values, not valid track) `PITLANE` (ROAD's values, `IS_PITLANE=1`), `PADDOCK` (sealed yards and service roads: ROAD's values, not valid track), `ACCESS` (loose ones: GRAVEL's values, not valid track), and `LINK` and `BYPASS` (the road only some layouts drive, and the piece of loop those leave out: ROAD's values, valid track only in the layouts that drive them). All are starting values. **To tune in game.**
