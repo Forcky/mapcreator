@@ -38,6 +38,7 @@ from mapcreator.core import circuit, combined, furniture, grass, junctions, mesh
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import lane_marks
+from mapcreator.core import paved as paved_core
 from mapcreator.core import parking as parking_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import signs as signs_core
@@ -168,6 +169,19 @@ def _ground(region, c, settings: Settings, dem=None):
     if gmap is None:
         return None, "none"  # no mirror configured
     return (gmap, "ok") if len(gmap) else (None, "empty")
+
+
+def _city_ground(region, settings: Settings, xy: np.ndarray):
+    """Which ground is a city centre's, paved (`core.paved`), from the region's building footprints; None without them.
+    The ground is only scenery, so footprints that can't be read cost the paving, not the track."""
+    if region.buildings is None:
+        return None
+    try:  # the scenery stage's own box, so one read serves both
+        footprints = region.buildings(shapely.LineString(xy).buffer(reach.SCENERY_M).bounds, settings)
+    except Exception as e:  # noqa: BLE001 - as above
+        log.warning("city centres' ground not paved: footprints unavailable (%s: %s)", type(e).__name__, e)
+        return None
+    return paved_core.Roofs(footprints).paved if len(footprints) else None
 
 
 def cut_batters(dem) -> bool:
@@ -576,7 +590,7 @@ def _railways(work: WorkDir, c, frame: LocalFrame, meshes: list, footprint, bank
     if doc is None:
         return [], {}
     return railways.build_tracks(
-        railways.tracks(doc, c["xy"], reach_m=min(railways.REACH_M, TERRAIN_CORRIDOR_M)), frame,
+        railways.tracks(doc, c["xy"], reach_m=min(railways.REACH_M, TERRAIN_CORRIDOR_M), roads=footprint), frame,
         _TopNear(meshes, frame, ("1GRASS",)), _TopNear(meshes, frame, (*mesh.ROAD_PREFIXES, *PAVED)), footprint,
         taken=shapely.unary_union(banks) if banks else None)
 
@@ -951,6 +965,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     gmap, ground_note = _ground(region, c, settings, dem)
     if gmap is not None:
         gmap.cuts = cut_batters(dem)
+        gmap.paved = _city_ground(region, settings, c["xy"]) if race_track.venue(work) is None else None
     out = work.stage(STAGE)
     found = route_stage.junctions(work, job)
     # Side roads' stubs (`core.stubs`): the road's skirt is held short of them, its verge and skirt cut across their
@@ -1478,6 +1493,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                 textures[name] = str(out / f"{name}.png")
                 image.save(textures[name])
         race_stats = {k: len(v) for k, v in work.read_json(STAGE, race_track.RECORDS)["records"].items()}
+    if gmap is not None and gmap.paved is not None:
+        meshes = paved_core.strips(meshes, frame, gmap.paved)
     used = {m.material for m in meshes}
     look = gmap.look if gmap is not None else grass.TASMANIA
     scene = Scene(

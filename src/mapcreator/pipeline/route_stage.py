@@ -777,13 +777,14 @@ def turns_back_message(retraced_m: float, along_m: float, *, point: int | None =
 NEAR_POINT_M = 20.0
 # A side street's junction is this much further from the turn than the road driven twice, at most.
 SIDE_STREET_SLACK_M = 25.0
+MOUTH_M = 15.0  # how far either side of its mouth the main road is looked at, for whether the route goes on along it
 
 
 def turn_back_place(xy: np.ndarray, back: int, retraced_m: float, points_xy: np.ndarray | None = None,
                     names: Sequence[str | None] | None = None) -> dict:
     """Which of the person's points the route turns back at (`turn_back`'s index `back`), for
     `turns_back_message`: `point` (0-based), the `road` it's on, and whether that's a `side_street`, the route
-    leaving a road for it and coming straight back onto the same road (then `spur_m`, how far in it goes). Empty when no
+    leaving a road for it, coming straight back and going on along the same road (then `spur_m`, how far in it goes). Empty when no
     point is near the turn.
 
     `points_xy`: the points as the person placed them, in `xy`'s metres. Each is where the router put it, the
@@ -803,7 +804,7 @@ def turn_back_place(xy: np.ndarray, back: int, retraced_m: float, points_xy: np.
         return out
     names = [n or None for n in names]  # GraphHopper names an unnamed road ""
     road = names[back - 1] if back > 0 else names[0]
-    out["road"] = road
+    out["road"], out["side_street"] = road, False
     # Back from the turn to where the route came onto this road, and on to where it leaves it.
     s = cumulative(xy)
     j0 = back - 1
@@ -815,9 +816,14 @@ def turn_back_place(xy: np.ndarray, back: int, retraced_m: float, points_xy: np.
     window = retraced_m + SIDE_STREET_SLACK_M
     came_on = j0 >= 0 and s[back] - s[j0 + 1] <= window
     went_off = j1 < len(names) and s[j1] - s[back] <= window
-    out["side_street"] = bool(came_on and went_off and names[j0] == names[j1])
-    if out["side_street"]:
-        out["spur_m"] = float(min(s[back] - s[j0 + 1], s[j1] - s[back]))  # this spur, not all the road driven twice
+    if came_on and went_off and names[j0] == names[j1]:
+        # Out of the side street it goes on along the main road; back the way it came, moving the point out of the side
+        # street wouldn't help. So: how far apart is it a few metres before its mouth and after it?
+        step = min(MOUTH_M, float(s[j0 + 1]), float(s[-1] - s[j1]))
+        before, after = (np.array([np.interp(m, s, xy[:, k]) for k in (0, 1)]) for m in (s[j0 + 1] - step, s[j1] + step))
+        if np.hypot(*(after - before)) > 0.5 * step:
+            out["side_street"] = True
+            out["spur_m"] = float(min(s[back] - s[j0 + 1], s[j1] - s[back]))  # this spur, not all the road driven twice
     return out
 
 

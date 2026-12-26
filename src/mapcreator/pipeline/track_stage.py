@@ -754,7 +754,9 @@ def _kn5_mesh(m, mat_index: dict[str, int], blended: bool = False) -> kn5.Kn5Mes
                        transparent=blended, lod_out_m=m.lod_out_m, visible=m.visible, pivot=m.pivot)
 
 
-WOODED_GROUND = {grass.BY_KEY[k].material for k in (grass.FOREST, grass.CANOPY, grass.WOODLAND, grass.BARE, grass.CUT)}
+# Ground that isn't open country: what the far ground's never takes after.
+NOT_OPEN_GROUND = {grass.BY_KEY[k].material for k in (grass.FOREST, grass.CANOPY, grass.WOODLAND, grass.BARE, grass.CUT,
+                                                      grass.PAVED)}
 
 
 def _match_far_ground(scenes: list[Scene]) -> None:
@@ -768,7 +770,7 @@ def _match_far_ground(scenes: list[Scene]) -> None:
         if m.name.startswith("1GRASS_T"):
             p = np.asarray(m.positions, float)[np.asarray(m.triangles)]
             area[m.material] += float(np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1).sum())
-    open_ground = [(name, a) for name, a in area.most_common() if name not in WOODED_GROUND]
+    open_ground = [(name, a) for name, a in area.most_common() if name not in NOT_OPEN_GROUND]
     if not open_ground:
         return
     mat = own.materials[open_ground[0][0]]
