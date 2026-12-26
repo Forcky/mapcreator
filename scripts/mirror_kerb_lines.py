@@ -1,7 +1,7 @@
 """Mirror the councils' kerb lines, street trees, retaining walls, street lights, parking bays and kerb restrictions
 into one local file for the build worker (`providers/councils/kerb_lines.py`, `street_trees.py`, `retaining_walls.py`,
 `street_lights.py`, `kerb_use.py`, `parking_lines.py`, `melbourne_bays.py`, `sydney_bays.py`, `launceston_bays.py`,
-`perth_bays.py`).
+`perth_bays.py`, `waverley.py`).
 
     python scripts/mirror_kerb_lines.py D:/mirror/kerb_lines.sqlite
 
@@ -55,6 +55,9 @@ It reads:
   `INF_RD_ROADSEAL_PV`, `PS_AST_PARKINGBAYSEXPLODED_PV`, `PKS_AST_TREESMASTER_PV` and `INF_PWR_LIGHTING_TVW_PV` of
   https://services7.arcgis.com/v8XBa2naYNQGOjlG/arcgis/rest/services (about 33,000 features), in EPSG:28350 (CC BY 4.0)
   (`providers/councils/perth_bays.py`). Another host (`services7.arcgis.com`): the mirror job needs it allowed;
+- Waverley Council's kerbs and on-street parking, the zipped shapefile "On street car parking bays v2" on
+  https://opendata.transport.nsw.gov.au/data/dataset/waverley-council-data (0.7 MB, 9,996 lines, EPSG:28356; CC BY 4.0;
+  released May 2021) (`providers/councils/waverley.py`). The host of NSW's speed zones: the mirror job needs it allowed;
 - Glenorchy City Council's kerbs, https://maps.gcc.tas.gov.au/OpenData/gpkg/kerbs.zip (about 2.7 MB; 3,456 lines,
   EPSG:28355, CC BY 3.0 AU).
 
@@ -79,6 +82,7 @@ from mapcreator.providers.councils import retaining_walls as rw
 from mapcreator.providers.councils import street_lights as sl
 from mapcreator.providers.councils import street_trees as st
 from mapcreator.providers.councils import sydney_bays as sb
+from mapcreator.providers.councils import waverley as wv
 
 
 def main(argv=None) -> int:
@@ -120,15 +124,19 @@ def main(argv=None) -> int:
     perth_lights = sl.perth_lights()
     print(f"Perth: {len(perth)} kerb lines, {len(perth_bays)} parking bays, {len(perth_trees)} trees, "
           f"{len(perth_lights)} street lights", flush=True)
+    waverley, waverley_parking = wv.waverley()
+    print(f"Waverley: {len(waverley)} kerb lines, {len(waverley_parking)} lengths of parking (released {wv.RELEASED})",
+          flush=True)
     glenorchy = kl.glenorchy_lines()
     print(f"Glenorchy: {len(glenorchy)} lines", flush=True)
     kl.write_mirror(args.out, {kl.HOBART: hobart, kl.GLENORCHY: glenorchy, kl.GOLD_COAST: gold_coast,
-                               kl.LAUNCESTON: launceston, kl.PERTH: perth}, {
+                               kl.LAUNCESTON: launceston, kl.PERTH: perth, kl.WAVERLEY: waverley}, {
         kl.HOBART: {"url": kl.HOBART_LAYER, "licence": "CC BY 4.0", "fetched": now},
         kl.GLENORCHY: {"url": kl.GLENORCHY_ZIP, "licence": "CC BY 3.0 AU", "fetched": now},
         kl.GOLD_COAST: {"url": kl.GOLD_COAST_LAYER, "licence": "CC BY 3.0", "fetched": now},
         kl.LAUNCESTON: {"url": kl.LAUNCESTON_LAYER, "licence": "CC BY 4.0", "fetched": now},
         kl.PERTH: {"url": kl.PERTH_LAYER, "licence": "CC BY 4.0", "fetched": now},
+        kl.WAVERLEY: {"url": wv.PAGE, "licence": "CC BY 4.0", "fetched": now, "modified": wv.RELEASED},
         lb.LAUNCESTON_BAYS: {"url": lb.BAYS, "licence": "CC BY 4.0", "fetched": now},
         pb.PERTH_BAYS: {"url": pb.BAYS, "licence": "CC BY 4.0", "fetched": now},
         sl.LAUNCESTON_LIGHTS: {"url": sl.LAUNCESTON_LAYER, "licence": "CC BY 4.0", "fetched": now},
@@ -153,7 +161,7 @@ def main(argv=None) -> int:
               st.GOLD_COAST_TREES: gold_coast_trees, st.PERTH_TREES: perth_trees},
         kerb_use={ku.HOBART_KERB_USE: kerb_use}, sydney_bays={sb.SYDNEY_BAYS: sydney},
         parking_lines={pl.BRISBANE_PARKING_LINES: brisbane}, melbourne_bays={mb.MELBOURNE_BAYS: melbourne},
-        walls={rw.GOLD_COAST_WALLS: gold_coast_walls},
+        walls={rw.GOLD_COAST_WALLS: gold_coast_walls}, waverley_bays=waverley_parking,
         kerb_bays={lb.LAUNCESTON_BAYS: launceston_bays, pb.PERTH_BAYS: perth_bays},
         lights={sl.LAUNCESTON_LIGHTS: launceston_lights, sl.PERTH_LIGHTS: perth_lights})
     print(f"wrote {args.out} ({args.out.stat().st_size / 1e6:.1f} MB)")
