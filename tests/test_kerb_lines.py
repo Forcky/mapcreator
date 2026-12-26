@@ -71,6 +71,48 @@ def test_the_councils_areas():
     assert not kl.areas_for((535000, 5250000, 536000, 5251000))  # Bellerive, across the river: Clarence
 
 
+def test_a_box_in_one_zone_never_meets_another_zone_s_lines(tmp_path):
+    x, y = 540000.0, 6900000.0
+    path = tmp_path / "kerbs.sqlite"
+    line = shapely.LineString([(x, y), (x + 10, y)])
+    kl.write_mirror(path, {kl.HOBART: [(kl.KERB, line)], kl.GOLD_COAST: [(kl.EDGE, line)]}, {})
+    box = (x - 5, y - 5, x + 5, y + 5)
+    assert [(s, k) for s, k, _ in kl.read(path, box, 28356).lines] == [(kl.GOLD_COAST, kl.EDGE)]
+    assert [(s, k) for s, k, _ in kl.read(path, box).lines] == [(kl.HOBART, kl.KERB)]
+    assert kl.areas_for(box, 28356) == [kl.GOLD_COAST] and kl.areas_for(box) == []
+
+
+def test_the_gold_coast_s_kerbs_are_told_from_its_unkerbed_edges(monkeypatch):
+    from types import SimpleNamespace
+
+    kinds = ["BARRIER KERB AND CHANNEL", "MOUNTABLE KERB", "CHANNEL", "EDGE RESTRAINT", "CONC", None]
+    asked = []
+
+    def get(url, params=None, **kw):
+        asked.append(params)
+        feats = [{"attributes": {"ROAD_EDGE_TYPE": k}, "geometry": {"paths": [[[0, 0], [5, 0]]]}} for k in kinds]
+        return SimpleNamespace(json=lambda: {"features": feats, "exceededTransferLimit": len(asked) < 2})
+
+    monkeypatch.setattr(kl, "_get", get)
+    got = kl.gold_coast_lines((0, 0, 10, 10))
+    assert [k for k, _ in got] == [kl.KERB, kl.KERB, kl.EDGE, kl.EDGE] * 2
+    assert [p["resultOffset"] for p in asked] == [0, len(kinds)] and asked[0]["outSR"] == asked[0]["inSR"] == 28356
+
+
+def test_the_region_reads_a_council_s_lines_in_its_own_zone_only(tmp_path):
+    from types import SimpleNamespace
+
+    from mapcreator import regions
+
+    x, y = 540000.0, 6900000.0
+    path = tmp_path / "kerbs.sqlite"
+    kl.write_mirror(path, {kl.GOLD_COAST: [(kl.KERB, shapely.LineString([(x, y), (x + 10, y)]))]}, {})
+    box, settings = (x - 5, y - 5, x + 5, y + 5), SimpleNamespace(kerb_lines=str(path), act_assets="")
+    assert regions.australia(56).kerb_lines([box], settings).sources == {kl.GOLD_COAST}
+    assert regions.australia(55).kerb_lines([box], settings) is None  # the ACT's, from its own mirror
+    assert regions.TASMANIA.kerb_lines([box], settings) is None
+
+
 def test_council_kerb_lines_set_the_kerb_faces_even_with_no_buildings():
     p = plan_of(centroids=np.zeros((0, 2)), council=lambda boxes: lines(kerb_y=(5.2, -4.4)))
     assert p.any()
@@ -156,3 +198,50 @@ def test_a_council_kerb_wider_than_the_rule_s_edge_and_a_bare_side_are_both_kept
         assert trees.contains(shapely.Point(500, y)), y  # kerbed side's street-tree place
     assert not trees.contains(shapely.Point(500, 9.0 + 0.9))
     assert buildings.contains(shapely.Point(500, -p.half["R"][500] - 1.9))
+
+
+def test_a_kerb_comes_in_to_a_tight_bend_gently_and_never_stands_out_in_it_as_a_nose():
+    """Wide kerbs either side of a bend that can't be: the road narrows on its way in and widens on its way out, by
+    BEND_FLARE at most, and stands as it was away from the bend."""
+    half, cap = np.full(201, 7.0), np.full(201, 99.0)
+    cap[95:106] = 4.0
+    got = kerbs.flared(half, cap, 1.0)
+    assert got[95:106] == pytest.approx(4.0) and np.abs(np.diff(got)).max() <= kerbs.BEND_FLARE + 1e-9
+    reach = int(np.ceil(3.0 / kerbs.BEND_FLARE))
+    assert (got[:95 - reach] == 7.0).all() and (got[106 + reach:] == 7.0).all()
+    assert kerbs.flared(half, np.full(201, 99.0), 1.0) is half  # no tight bend: nothing changes
+
+
+def test_a_short_bulge_beside_a_tight_bend_is_levelled_and_one_elsewhere_stays():
+    half, cap = np.full(301, 4.0), np.full(301, 99.0)
+    half[40:55] = half[156:170] = 6.0
+    half[175:] = 4.2
+    cap[145:156] = 3.8
+    got = kerbs.flared(half, cap, 1.0)
+    assert (got[40:55] == 6.0).all() and got[140:175].max() <= 4.2
+
+
+def test_the_road_never_reaches_past_the_middle_of_a_tight_bend():
+    """A corner of 8 m radius whose council kerb is 7 m out on its inside: the kerb, the footpath and all
+    stay short of the bend's middle, so no two cross-sections meet; off the bend the council's kerb stands."""
+    n, radius = 401, 8.0
+    s = np.arange(n, dtype=float)
+    bend = np.where((s >= 194) & (s < 206), 1.0 / radius, 0.0)
+    for sign, side, other in ((1.0, "L", "R"), (-1.0, "R", "L")):
+        heading = sign * np.cumsum(bend)
+        xy = np.cumsum(np.column_stack([np.cos(heading), np.sin(heading)]), axis=0)
+        houses = np.vstack([xy[::12] + (0, 20), xy[::12] - (0, 20)])
+        apron = np.column_stack([-np.sin(heading), np.cos(heading)]) * sign * 7.0 + xy
+        council = kl.KerbLines([(kl.HOBART, kl.KERB, shapely.LineString(apron[a:b])) for a, b in ((0, 197), (203, n))],
+                               {kl.HOBART})
+        p = kerbs.plan(s, xy, heading, np.zeros(n, int), [{"highway": "residential"}], np.full(n, 3.0),
+                       np.full(n, 3.0), centroids=houses, council=lambda boxes: council)
+        out = p.half[side] + kerbs.KC_WIDTH_M + p.path[side]
+        assert p.kerb[side][200] == 1.0 and p.path[side][200] >= kerbs.PATH_MIN_M and p.half[side][200] >= 3.0
+        assert out[195:205].max() <= kerbs.BEND_SHARE * radius + 0.02
+        edge = xy + np.column_stack([-np.sin(heading), np.cos(heading)]) * (sign * out)[:, None]
+        ahead = np.einsum("ij,ij->i", np.diff(edge, axis=0), np.diff(xy, axis=0))
+        assert ahead[5:-5].min() > 0  # the footpath's back edge always runs on, never back
+        for at in (100, 300):  # and away from it the council's kerb stands
+            assert p.half[side][at] + kerbs.CHANNEL_M == pytest.approx(7.0, abs=0.1)
+        assert (p.half[other][150:250] >= 3.0).all()
