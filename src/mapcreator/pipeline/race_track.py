@@ -554,6 +554,15 @@ def built_over(work: WorkDir, stage: str) -> shapely.Geometry | None:
     return shapely.union_all(shapely.make_valid(areas)) if areas else None
 
 
+def tarmac_and_barriers(work: WorkDir, stage: str, road: shapely.Geometry) -> tuple[shapely.Geometry, shapely.Geometry]:
+    """All the tarmac a race track's layouts drive, `road` and its links, and the lines its barriers stand on, as the
+    mesh stage left them (region metres)."""
+    doc = work.read_json(stage, RECORDS)
+    links = [shapely.geometry.shape(p["area"]) for p in doc["patches"] if p["key"] == "LINK"]
+    lines = [shapely.LineString(b["line"]) for b in doc["records"].get("barriers", ()) if len(b["line"]) > 1]
+    return shapely.union_all([road, *map(shapely.make_valid, links)]), shapely.union_all(lines)
+
+
 def restore(ctx: race.Context, work: WorkDir, stage: str) -> race.Context:
     """`ctx` with the records and zones the mesh stage's `build` left."""
     doc = work.read_json(stage, RECORDS)

@@ -396,3 +396,20 @@ def test_a_street_circuit_is_walled_on_both_sides():
     assert min(gap) >= 1.0 and max(gap) < 6.5
     total = sum(r["length_m"] for r in found)
     assert total > 1.8 * ctx.length
+
+
+def test_no_tree_stands_between_the_track_and_a_barrier():
+    tarmac = shapely.LineString([(0, 0), (200, 0)]).buffer(5.0, cap_style="flat")
+    rail = shapely.LineString([(0, 25), (100, 25)])
+    trees = np.array([
+        [50.0, 15.0],  # in front of the rail
+        [50.0, 30.0],  # behind it
+        [150.0, 12.0],  # no barrier about, and near the road
+        [150.0, 18.0],  # no barrier about, and further off
+        [50.0, -12.0],  # the other side, near the road
+        [50.0, 120.0],
+    ])
+    assert barriers.in_the_run_off(trees, tarmac, rail).tolist() == [True, False, True, False, True, False]
+    assert not barriers.in_the_run_off(trees[:0], tarmac, rail).any()
+    # With no barriers at all, only what's near the road goes.
+    assert barriers.in_the_run_off(trees, tarmac, shapely.GeometryCollection()).sum() == 2

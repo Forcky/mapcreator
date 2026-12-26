@@ -103,6 +103,10 @@ FENCE_H, FENCE_D = 1.8, 0.1
 FENCE_POST_M, FENCE_POST_W = 4.0, 0.08
 SINK_M = 0.15  # drawn this far into the ground, so a slope shows no gap
 COLLIDER_SINK_M = 0.5
+RUN_OFF_M = 60.0  # a tree this near the tarmac or nearer is in the run-off, where...
+BACKED_M = 30.0  # ...a barrier stands this near behind it, seen from the track...
+BACK_SLACK_M = 3.0  # ...or the line back to it passes a barrier's end by no more than this
+UNGUARDED_M = 10.0  # with no barrier in front or behind, no tree stands nearer the tarmac than this
 CHUNK_M = 100.0  # drawn in pieces about this long, so the game leaves out those off screen
 
 RAIL, CONCRETE, TYRE, MESH = "barrier_rail", "barrier_concrete", "barrier_tyre", "barrier_mesh"
@@ -796,6 +800,28 @@ def tyre_texture(size: int = 256) -> Image.Image:
     grey = rng.normal(0.0, 3.0, (size, 2 * size, 1))
     dust = textures.tileable_noise((size, 2 * size), 1.4, 72)[..., None] * np.array([16.0, 13.0, 9.0])
     return Image.fromarray(np.clip(img + grey + dust, 0, 255).astype(np.uint8), "RGB")
+
+
+def in_the_run_off(xy: np.ndarray, tarmac: shapely.Geometry, barriers: shapely.Geometry) -> np.ndarray:
+    """Which trees at `xy` stand where a car would meet them before any barrier: between the tarmac and the barrier
+    behind them, or close to the tarmac with none about. A circuit keeps its run-off clear, but the maps the trees come
+    from are of crowns seen from above, a few metres out, and their edges don't know a rail."""
+    out = np.zeros(len(xy), dtype=bool)
+    at = shapely.points(xy)
+    shapely.prepare(tarmac)
+    near = np.flatnonzero(shapely.dwithin(tarmac, at, RUN_OFF_M))
+    if not len(near):
+        return out
+    way = shapely.shortest_line(at[near], tarmac)
+    ends = shapely.get_coordinates(way).reshape(-1, 2, 2)
+    off = np.hypot(*(ends[:, 0] - ends[:, 1]).T)
+    outward = (ends[:, 0] - ends[:, 1]) / np.maximum(off, 1e-6)[:, None]
+    shapely.prepare(barriers)
+    guarded = shapely.intersects(barriers, way)
+    behind = shapely.linestrings(np.stack([ends[:, 0], ends[:, 0] + BACKED_M * outward], axis=1))
+    backed = shapely.dwithin(barriers, behind, BACK_SLACK_M)
+    out[near] = ~guarded & (backed | (off < UNGUARDED_M))
+    return out
 
 
 def white_texture(size: int = 256) -> Image.Image:
