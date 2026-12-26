@@ -1553,6 +1553,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                   if getattr(gmap, "savanna_cover", None) is not None else {}),
                                "cut_batters": bool(gmap.cuts), "cut_m2": _cut_area(meshes),
                                **({"missing": list(gmap.notes)} if gmap.notes else {})}
+        if gmap.months:
+            ground_summary["months"] = list(gmap.months)
     work.write_json(STAGE, "grass.json", ground_summary)
     credits = list(gmap.attributions if gmap is not None else ())
     if rail_meshes or any(r["drawn"] for r in lines_built.records):

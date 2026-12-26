@@ -598,7 +598,7 @@ def test_summers_grass_is_as_green_as_it_should_be_in_every_state():
 def test_a_roads_grass_is_the_middle_of_whats_along_it_and_a_race_tracks_is_watered():
     def along(*lonlat, race=False):
         x, y = Transformer.from_crs(4326, 28355, always_xy=True).transform(*np.array(lonlat, dtype=float).T)
-        return regions._summer_grass(np.c_[x, y], 28355, race)
+        return regions._grass_dryness(np.c_[x, y], 28355, race)[0]
 
     bendigo, black_spur, mildura = (144.28, -36.76), (145.62, -37.59), (142.15, -34.20)
     assert along(bendigo, bendigo, black_spur) == grass.STRAW

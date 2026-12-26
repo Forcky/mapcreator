@@ -341,7 +341,8 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
       clear of the conditions an included file defines (`pudsey.ini` writes it so).
     - `scripts` (file names next to this one) are track Lua scripts, each as a `[SCRIPT_...]` section with `SCRIPT=`:
       the traffic signals' cycling (`core.signals.cycle_script`), when the job asks for it in place of the flashing, and
-      the flags at a race track's marshal posts (`core.marshal_flags`), and wind turbines' turning (`core.landmarks`). The
+      the flags at a race track's marshal posts (`core.marshal_flags`), wind turbines' turning (`core.landmarks`),
+      and the grass by the game's date (`core.grass_year`). The
       section is the one CSP's track-script library names (acc-lua-sdk `ac_track_script.lua`: `script.update` "for
       `[SCRIPT_...]` called when sim updates"), with the key CSP documents for the same section on a server
       (acc-extension-config wiki, "Misc - Server extra options", Online scripts: `SCRIPT = path`). They only change
