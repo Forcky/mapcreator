@@ -60,9 +60,38 @@ def test_gaps_under_100_m_close_and_stretches_under_150_m_drop():
     assert out[100:450].all()  # the 60 m gap closed, so the 90 m piece joins the first
     assert not out[700:800].any()  # 100 m on its own: dropped
     hard = np.zeros(1000, bool)
-    hard[320] = True  # a bridge in the gap stays bare, and splits it: the 129 m beyond it is then too short
+    hard[320] = True  # a bridge in the gap stays bare, and the street carries on past it
     out = kerbs.stretches(m, s, hard=hard)
-    assert out[100:320].all() and not out[320:450].any()
+    assert out[100:320].all() and not out[320] and out[321:450].all()
+    hard[320:440] = True  # but not for the last 10 m
+    out = kerbs.stretches(m, s, hard=hard)
+    assert out[100:320].all() and not out[320:].any()
+
+
+def test_a_longer_gap_closes_where_the_road_still_looks_like_a_street():
+    s = np.arange(1500, dtype=float)
+    m = (s < 300) | (s >= 640) & (s < 900) | (s >= 1310)
+    street = (s >= 300) & (s < 640) & (s % 10 != 0)  # nine tenths of the first gap
+    street |= (s >= 900) & (s < 1310)  # and all of the second, too long
+    assert not kerbs.stretches(m, s)[300:640].any()
+    out = kerbs.stretches(m, s, street=street)
+    assert out[:900].all() and not out[900:1310].any()
+    assert not kerbs.stretches(m, s, street=street & (s % 3 == 0))[300:640].any()
+
+
+def test_a_city_street_with_few_buildings_keeps_its_kerbs_and_a_country_road_doesn_t():
+    """Hobart's waterfront (27 Dec 2026): 346 m of a one-way street with four lanes had none, between two kerbed ones."""
+    s = np.arange(800, dtype=float)
+    xy = np.column_stack([s, np.zeros(800)])
+    houses = [(x, y) for x in (*range(0, 250, 20), *range(550, 800, 20)) for y in (-20.0, 20.0)]
+
+    def kerbed(tags):
+        p = kerbs.plan(s, xy, np.zeros(800), np.zeros(800, int), [tags], np.full(800, 6.0), np.full(800, 6.0),
+                       centroids=houses)
+        return p.kerb["L"][300:500]
+
+    assert kerbed({"highway": "trunk", "maxspeed": "50", "oneway": "yes", "lanes": "4"}).min() == 1.0
+    assert kerbed({"highway": "tertiary", "maxspeed": "50"}).max() == 0.0
 
 
 def test_a_town_stretch_is_kerbed_and_the_country_either_side_is_not():
