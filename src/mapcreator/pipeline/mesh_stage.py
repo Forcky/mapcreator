@@ -43,7 +43,7 @@ from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import signs as signs_core
 from mapcreator.core import street_lights as lights_core
 from mapcreator.core import centreline as cl
-from mapcreator.core import crossing_roads, rail_and_paths, railways, road_survey, stone_arches
+from mapcreator.core import crossing_roads, rail_and_paths, railways, retaining_walls, road_survey, stone_arches
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import water as water_core
@@ -354,7 +354,8 @@ def _kerbed(work: WorkDir, job: Job, found, plan, ramp_plan, rings, c, sec) -> _
 
 
 def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(), crossing=None, crossed=None,
-                     decks=None, ramps=(), ramp_out=None, kerb=None, tunnels=None, unpainted=None, verge_climb=None):
+                     decks=None, ramps=(), ramp_out=None, kerb=None, tunnels=None, unpainted=None, verge_climb=None,
+                     walls=None):
     """The road's ribbon, the stubs (`stubs.build`) and roundabouts (`rb_core.build`), water, and the road, verge, stub,
     ring and terrain meshes for `plan` and `rings`. `crossing`: the roads crossing the route to draw
     (`core.crossing_roads`), kept off the ground the rest takes; what was drawn goes in `crossed["built"]`. `decks`
@@ -362,7 +363,9 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     crossing roads, which keep off them too; what was built goes in `ramp_out["built"]`. `kerb`: the kerbs on town
     stretches (`_Kerbed`), or None. `tunnels` (`tunnels.Tunnels`): the route's own tunnels' boxes, or None.
     `unpainted`: per side, the stations whose edge line stops (`race_track.edge_gaps`), or None.
-    `verge_climb`: how steeply a verge may climb to a bank beside the road (`mesh.build_ribbon`), or None."""
+    `verge_climb`: how steeply a verge may climb to a bank beside the road (`mesh.build_ribbon`), or None.
+    `walls` (`retaining_walls.Walls`): the walls the ground stands up behind, or None; what was drawn goes in its
+    `records`."""
     ring_pts = rb_core.centres(rings) if rings else None
     # The road's skirt is held short of the roads crossing it as well (`core.crossing_roads`), as of a stub's, and of
     # the slip ramps (`core.ramps`).
@@ -388,6 +391,8 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
                            **({"leg_l": sec["leg_left"], "leg_r": sec["leg_right"]} if "leg_left" in sec else {}),
                            **verges,
                            **(kerb.kerbs.ribbon() if kerb is not None else {}))
+    if walls is not None:
+        walls.fit(rb, c["xy"], c["heading"], sample)
     main_xy = np.vstack([c["xy"], ring_pts]) if rings else c["xy"]
     main_xy = ramps_core.with_centres(main_xy, ramps)
     built = (stubs.build(plan, rb, c["s"], frame, dem.sample, skirt=gmap is None, main_xy=main_xy,
@@ -493,6 +498,9 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     if decks:
         deck_meshes, decks.stats = decks.meshes(rb, frame, ground, cut=cut)
         meshes += deck_meshes
+    if walls is not None:
+        wall_meshes, walls.records = walls.meshes(frame, cut)
+        meshes += wall_meshes
     if tunnels:
         box_meshes, _ = tunnels.meshes(rb, frame)
         meshes += box_meshes
@@ -994,13 +1002,21 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     place = race_track.venue(work)
     unpainted = race_track.unpainted(place, c, sec, frame) if place is not None else None
 
+    # Retaining walls above the road (`core.retaining_walls`), off its own bridges, out of its tunnels and clear of the
+    # side roads' mouths.
+    walls = None
+    if section_stage.retaining_walls(work) and place is None:
+        walls = retaining_walls.Walls(section_stage.retaining_walls(work), furniture_mouths(
+            planned_mouths, None, decks.parapet if decks and decks.bridges else None, tun.walls if tun else None))
+
     def build(stubs_now):
         ramps_now = ramp_state["ramps"]
         rb, built, water, ground_meshes = _road_and_ground(stubs_now, c, sec, frame, ground_dem, gmap, settings, region,
                                                            crossing=crossing, crossed=crossed, decks=decks,
                                                            ramps=ramps_now, ramp_out=ramp_state, kerb=kerb,
                                                            tunnels=tun, unpainted=unpainted,
-                                                           verge_climb=race_track.VERGE_RISE if place is not None else None)
+                                                           verge_climb=race_track.VERGE_RISE if place is not None else None,
+                                                           walls=walls)
         closed = None
         if stubs_now or ramps_now:
             # Each stub closed off the stage, and police cars at some of the major closures (`core.stub_closures`),
@@ -1031,7 +1047,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             rb, pair, water, ground_meshes = _road_and_ground(stubs_now, c, sec, frame, ground_dem, gmap, settings,
                                                               region, rings=rings_now, crossing=crossing,
                                                               crossed=crossed, decks=decks, ramps=ramps_now,
-                                                              ramp_out=ramp_state, kerb=kerb, tunnels=tun)
+                                                              ramp_out=ramp_state, kerb=kerb, tunnels=tun, walls=walls)
             closed = None
             every = stubs_now + rb_core.exit_stubs(rings_now) + ramps_now
             if every:
@@ -1491,6 +1507,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             # The old masonry bridges' stone (`core.stone_arches`).
             **{name: Material(name, texture=texture, properties=props)
                for name, (texture, props) in stone_arches.MATERIAL_TABLE.items() if name in used},
+            # The retaining walls' faces (`core.retaining_walls`).
+            **{name: Material(name, texture=texture, properties=props)
+               for name, texture, props in retaining_walls.LOOKS.values() if name in used},
             # The terrain's materials: `terrain` alone, or with a vegetation map those of its ground classes, each
             # with its look's texture (the arid look's cut batters are red, `grass.ARID`).
             **{c.material: Material(c.material, texture=look.texture(c)) for c in grass.CLASSES if c.material in used},
@@ -1606,6 +1625,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"parking": park.stats} if park.stats else {}) | (
         {"lane_marks": lane_paint.stats} if lane_paint.records else {}) | (
         {"bus_stops": bus.stats} if bus.records else {}) | (
+        {"retaining_walls": walls.stats()} if walls is not None else {}) | (
         {"speed_limits": {k: v for k, v in speed_summary.items() if k != "disagree"}
          | ({"disagree_stretches": len(speed_summary["disagree"])} if "disagree" in speed_summary else {})}
         if speed_summary is not None else {})
