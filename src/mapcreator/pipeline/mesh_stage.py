@@ -34,7 +34,7 @@ from mapcreator.core import bridges as bridges_core
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import fences as fences_core
 from mapcreator.core import gates as gates_core
-from mapcreator.core import circuit, furniture, grass, junctions, mesh, police_car, reach, roadside, signals, stub_closures, stubs
+from mapcreator.core import circuit, combined, furniture, grass, junctions, mesh, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import lane_marks
@@ -52,7 +52,7 @@ from mapcreator.job import Job, Signals
 from mapcreator.pipeline import profile_stage, race_track, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import masonry_bridges
-from mapcreator.providers.base import OSM_LINES
+from mapcreator.providers.base import OSM, OSM_LINES
 from mapcreator.regions import FINE_DEM_M, job_region
 
 STAGE = "04_mesh"
@@ -135,6 +135,19 @@ def _water(c, rb, dem, settings: Settings, region, extra=None, ground=None) -> t
     except Exception as e:  # noqa: BLE001 - scenery, not the road
         log.warning("no water from WorldCover: unavailable (%s: %s)", type(e).__name__, e)
     return water, water_core.banks(water, corridor, footprint)
+
+
+def _combined_water(water: list[water_core.WaterBody], region) -> list[combined.Item]:
+    """The water drawn, for the track's combined data (`core.combined`)."""
+    from mapcreator.providers.esa.worldcover import LAND_COVER as WORLDCOVER
+
+    def credits(w) -> list:
+        if not w.mapped:
+            return [WORLDCOVER]
+        by = [region.waterways_credits.get(s) if s else region.waterways_attribution for s in sorted(w.sources)]
+        return [a for a in by if a is not None]
+
+    return [combined.Item(w.polygon, credits(w), {"width": "estimated" if w.estimated else None}) for w in water]
 
 
 def _ground(region, c, settings: Settings, dem=None):
@@ -613,12 +626,13 @@ def up_to_mouths_on_arcs(blocked: dict[str, np.ndarray], found, plan, rings, c, 
     return {k: np.where(arc, close[k], blocked[k]) for k in "LR"}
 
 
-def speed_limits(region, settings: Settings, c, runs: list[dict]):
+def speed_limits(region, settings: Settings, c, runs: list[dict], out=None):
     """The limits the furniture uses, forward and backward (`core.speed_zones`): the region's speed zones where they
     cover the route, OSM's `maxspeed` elsewhere. Returns (forward, backward, summary, credits): the summary None where
     the region has no speed zones (the MGA zones Victoria, NSW and WA aren't in), the credits those of the zones used. Without
     the zones (not configured, or the mirror can't be read) every limit is OSM's, with a warning where the route
-    looks to be on a State road; the summary's `state` says which (`not_configured`, `unavailable` or `ok`)."""
+    looks to be on a State road; the summary's `state` says which (`not_configured`, `unavailable` or `ok`). `out`: where
+    to write them for the track's combined data (`core.combined`), where both were used."""
     from mapcreator.core import speed_zones
 
     osm = furniture.speed_limits(c["run"], runs)
@@ -643,6 +657,20 @@ def speed_limits(region, settings: Settings, c, runs: list[dict]):
     forward, backward = speed_zones.merge(osm, projected)
     summary = {"state": "ok", **speed_zones.compare(c["s"], osm, projected,
                                                     names=[z.label for z in zones])}
+    if out is not None:
+        by = region.speed_limits_attributions
+
+        def ends(a: int, b: int) -> tuple[float, float]:  # up to the next stretch's first station
+            return float(c["s"][a]), float(c["s"][min(b + 1, len(c["s"]) - 1)])
+
+        combined.write(out, "speed_limits", [
+            combined.Item(combined.along(c["xy"], c["s"], *ends(a, b)),
+                          [by[zones[projected.zone[a]].source] if projected.zone[a] >= 0 else OSM],
+                          {"from_m": round(ends(a, b)[0], 1), "to_m": round(ends(a, b)[1], 1),
+                           **{f"{k}_kmh": int(v[a]) for k, v in (("forward", forward), ("backward", backward))
+                              if np.isfinite(v[a])}})
+            for a, b in combined.runs(forward, backward, projected.zone)
+            if np.isfinite(forward[a]) or np.isfinite(backward[a])], region.to_lonlat())
     used = {zones[k].source for k in np.unique(projected.zone[projected.covered])}
     return forward, backward, summary, [region.speed_limits_attributions[k] for k in sorted(used)]
 
@@ -872,6 +900,7 @@ def _asked_once(region):
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     region = _asked_once(job_region(job.waypoints))
+    combined.clear(work.stage(STAGE))
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     sec = np.load(work.root / section_stage.STAGE / "section.npz")
     dem = region.elevation(settings)
@@ -1068,7 +1097,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if dropped:
         junction_stats["stubs_left_out"] = len({d["junction"] for d in dropped})
     # The speed signs and the CAMs' limit: a State road's own speed zones where they cover, else OSM's `maxspeed`.
-    limits, limits_back, speed_summary, speed_credits = (speed_limits(region, settings, c, runs) if place is None
+    limits, limits_back, speed_summary, speed_credits = (speed_limits(region, settings, c, runs, out) if place is None
                                                          else (None, None, None, []))
     # The level crossings (`core.railways`): no guard rail, guide post, light or sign but their own between the lines
     # where traffic holds.
@@ -1492,6 +1521,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         credit = region.waterways_credits.get(source) if source else region.waterways_attribution
         if credit is not None:
             credits.append(credit)
+    combined.write(out, "water", _combined_water(water, region), region.to_lonlat())
     credits += fence_credits
     credits += speed_credits  # the speed zones, where the signs used one
     work.write_json(STAGE, "attributions.json", [asdict(a) for a in credits])

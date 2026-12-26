@@ -13,10 +13,12 @@ from mapcreator.core import landmarks as lm
 from mapcreator.core.buildings import Building
 from mapcreator.core.scene import LocalFrame, Mesh, Scene
 from mapcreator.pipeline import scenery_stage
+from mapcreator.providers.base import OSM, OSM_LANDMARKS
 from mapcreator.providers.osm import landmarks as osm
 from mapcreator.providers.osm.features import Feature
 from mapcreator.providers.tas_list import landmarks as tas
 from mapcreator.providers.vic import landmarks as vic
+from mapcreator.regions import australia
 
 E0, N0 = 500_000.0, 5_400_000.0
 FRAME = LocalFrame(E0, N0, 0.0)
@@ -275,11 +277,12 @@ def stage_inputs():
 
 def test_the_stage_builds_what_is_mapped_and_credits_only_what_it_used(tmp_path):
     job, c, sec, dem = stage_inputs()
-    region = SimpleNamespace(epsg=28355, landmarks=lambda bbox, s: [lm.Landmark(lm.TANK, at(300, 60), source="A")],
-                             landmarks_attributions={"A": "credit A", "B": "credit B"})
+    region = SimpleNamespace(epsg=28355, to_lonlat=australia(55).to_lonlat,
+                             landmarks=lambda bbox, s: [lm.Landmark(lm.TANK, at(300, 60), source="A")],
+                             landmarks_attributions={"A": OSM, "B": OSM_LANDMARKS})
     credits = []
     meshes, summary, near = scenery_stage._landmarks(region, None, job, c, sec, dem, FRAME, tmp_path, credits, None, [])
-    assert meshes and credits == ["credit A"] and len(near) == 1
+    assert meshes and credits == [OSM] and len(near) == 1
     assert summary["placed"] == 1 and summary["size_estimated"] == 1
     kept = json.loads((tmp_path / scenery_stage.LANDMARKS).read_text())
     assert kept["drawn"][0]["estimated"] == ["diameter", "height"]
@@ -293,7 +296,7 @@ def test_a_source_that_fails_or_has_nothing_costs_the_track_nothing(tmp_path):
         raise OSError("down")
 
     for landmarks, summary in ((None, {}), (lambda b, s: [], {}), (broken, {"source": "unavailable"})):
-        region = SimpleNamespace(epsg=28355, landmarks=landmarks)
+        region = SimpleNamespace(epsg=28355, to_lonlat=australia(55).to_lonlat, landmarks=landmarks)
         assert scenery_stage._landmarks(region, None, job, c, sec, dem, FRAME, tmp_path, [], None, []) == ([], summary, [])
         assert not (tmp_path / scenery_stage.LANDMARKS).exists()
 
@@ -305,7 +308,7 @@ def test_far_landmarks_are_left_out_when_the_ground_under_them_cannot_be_read(tm
         raise OSError("down")
 
     monkeypatch.setattr(scenery_stage, "_far_country", broken)
-    region = SimpleNamespace(epsg=28355, landmarks=lambda b, s: [lm.Landmark(lm.TURBINE, at(300, 3000)),
+    region = SimpleNamespace(epsg=28355, to_lonlat=australia(55).to_lonlat, landmarks=lambda b, s: [lm.Landmark(lm.TURBINE, at(300, 3000)),
                                                                  lm.Landmark(lm.TANK, at(300, 60))])
     _, summary, _ = scenery_stage._landmarks(region, None, job, c, sec, dem, FRAME, tmp_path, [], None, [])
     assert summary["by_kind"] == {lm.TANK: 1}

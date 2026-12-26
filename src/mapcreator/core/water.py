@@ -297,8 +297,10 @@ def mapped(shapes: list[Mapped], corridor, footprint, dem_sample: Sampler, coars
     def add(poly, level, surface=None, estimated=False):
         for p in _polygons(poly.difference(clear if estimated else under)):
             if p.area >= MIN_MAPPED_M2 / 4 and not p.buffer(-MIN_WIDTH_M / 2).is_empty:
-                out.append(WaterBody(p, level, surface, mapped=True, estimated=estimated, sources=frozenset(
-                    s for s, g in from_map.items() if g.intersects(p))))
+                # A river moved to the lowest ground beside its line can miss the line: it's from the nearest map then.
+                by = [s for s, g in from_map.items() if g.intersects(p)] or [
+                    min(from_map, key=lambda s: from_map[s].distance(p))]
+                out.append(WaterBody(p, level, surface, mapped=True, estimated=estimated, sources=frozenset(by)))
 
     level_lakes = []
     for poly in lakes:

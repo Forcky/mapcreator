@@ -251,8 +251,8 @@ def stage(tmp_path, farms, fords=()):
     before = dict(np.load(out / "treefx" / "placement.npz"))
     job = SimpleNamespace(track_id="t", layouts=SimpleNamespace(value="both"))
     credits = []
-    summary, solid = scenery_stage._farm_rows(fr.FarmMap(farms, ("the map",)) if farms else None, job, C, SEC, trees.xy,
-                                              FLAT, FRAME, out, credits, None, [VERGE], fords=fords)
+    summary, solid = scenery_stage._farm_rows(fr.FarmMap(farms, ("the map",)) if farms else None, None, job, C, SEC,
+                                              trees.xy, FLAT, FRAME, out, credits, None, [VERGE], fords=fords)
     return before, dict(np.load(out / "treefx" / "placement.npz")), summary, solid, credits
 
 
@@ -364,6 +364,7 @@ def test_osms_paddocks_come_first_and_the_land_use_map_fills_in(tmp_path, monkey
     both = read(str(out), "clum.tif")
     assert sorted(f.kind for f in both.farms) == sorted([fr.VINES, fr.OLIVES, fr.ORCHARD, fr.VINES])
     assert both.attributions == (OSM_CROPS, clum.ATTRIBUTION)
+    assert [f.credit for f in both.farms] == [OSM_CROPS] * 3 + [clum.ATTRIBUTION]
     assert [f.kind for f in read("", "clum.tif").farms] == [fr.VINES, fr.VINES]
     assert read(str(out), "").attributions == (OSM_CROPS,) and read("", "") is None
     # An index from before they were kept: the land use map alone.
