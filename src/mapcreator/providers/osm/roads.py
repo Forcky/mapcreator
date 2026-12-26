@@ -16,7 +16,7 @@ import sqlite3
 from collections.abc import Callable
 
 from mapcreator.config import Settings
-from mapcreator.providers.osm import index, overpass
+from mapcreator.providers.osm import index, line_fixes, overpass
 
 # Errors that mean the configured index can't be read, as opposed to a problem with the road.
 INDEX_ERRORS = (index.IndexUnavailable, sqlite3.Error)
@@ -26,12 +26,13 @@ def for_bbox(bbox: tuple[float, float, float, float], settings: Settings, *,
              fetch: Callable[[str, Settings], dict] | None = None) -> dict:
     """Overpass-style JSON for the drivable roads crossing `bbox` (west, south, east, north, WGS84).
 
-    `fetch` replaces `overpass.fetch` when the roads come from Overpass (for tests).
+    `fetch` replaces `overpass.fetch` when the roads come from Overpass (for tests). A few stretches mapped well off
+    the road come redrawn (`line_fixes`).
     """
     if settings.osm_index:
-        return index.query(settings.osm_index, bbox)
+        return line_fixes.apply(index.query(settings.osm_index, bbox))
     west, south, east, north = bbox
-    return (fetch or overpass.fetch)(overpass.query_for_bbox(south, west, north, east), settings)
+    return line_fixes.apply((fetch or overpass.fetch)(overpass.query_for_bbox(south, west, north, east), settings))
 
 
 def railways_and_paths_for_bbox(bbox: tuple[float, float, float, float], settings: Settings, *,
@@ -169,6 +170,11 @@ def selection_note(sel: dict[str, str], *, build: str, source_url: str = "") -> 
     track is made from a Derivative Database such as the index. `build` is `buildinfo.version()`, and
     `source_url` is where the code is published (`Settings.source_url`), left out when empty."""
     at = f" at {source_url}" if source_url else ""
+    if sel.get("redrawn_ways"):
+        rest = selection_note({k: v for k, v in sel.items() if k != "redrawn_ways"}, build=build, source_url=source_url)
+        return (f"{rest} Short stretches of its way {', '.join(sel['redrawn_ways'].split())} were redrawn to follow the "
+                f"road seen in the State's 2 m height model, © State of Tasmania, CC BY 4.0 "
+                f"(src/mapcreator/providers/osm/line_fixes.py{at}).")
     if "index" in sel:
         extract = sel["index"] or "an OpenStreetMap extract"
         of = f", with data as of {sel['osm_timestamp']}" if sel.get("osm_timestamp") else ""
