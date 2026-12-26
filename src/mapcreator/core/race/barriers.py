@@ -44,7 +44,7 @@ from scipy.ndimage import gaussian_filter1d, maximum_filter1d, minimum_filter1d
 from scipy.spatial import cKDTree
 
 from mapcreator.core import decks, power, textures
-from mapcreator.core.race import Built, Context, Venue
+from mapcreator.core.race import Built, Context, Venue, layouts
 from mapcreator.core.roadside import _strip
 from mapcreator.core.scene import Material, Mesh
 
@@ -131,7 +131,7 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
         near = {str(f["id"]) for f in venue.facts.get("roadside_barriers", [])}
         found += _by_rule(ctx, [b["xy"] for b in found if b["id"] not in near],
                           [shapely.get_coordinates(g) for b in found if b["id"] in near for g in _clear(b, ctx)],
-                          street)
+                          street, _links_driven(venue, ctx))
     fences = [f["xy"] for f in venue.facts.get("debris_fences", [])]
     out = []
     for b, lines in _tyres_before_walls(venue, found, [_clear(b, ctx) for b in found], ctx):
@@ -158,7 +158,7 @@ def _tyres_before_walls(venue: Venue, found: list[dict], lines: list[list[shapel
     if any(b["kind"] == "tyre" and b["source"] != "rule" for b in found):
         return list(zip(found, lines))
     every = [(k, g) for k, got in enumerate(lines) for g in got]
-    runs = _tyre_runs(ctx, [shapely.get_coordinates(g) for _, g in every])
+    runs = _tyre_runs(ctx, [shapely.get_coordinates(g) for _, g in every], _links_driven(venue, ctx))
     road = ctx.tarmac if ctx.road is None else ctx.road
     out = []
     for k, b in enumerate(found):
@@ -385,7 +385,7 @@ def _runs(mask) -> list[tuple[int, int]]:
     return list(zip(edges[::2].tolist(), (edges[1::2] - 1).tolist()))
 
 
-def _by_rule(ctx: Context, known: list, close: list = (), street: dict | None = None) -> list[dict]:
+def _by_rule(ctx: Context, known: list, close: list = (), street: dict | None = None, links: list = ()) -> list[dict]:
     """Rail, and tyres in front of it, along each side of the road that has no barrier of its own. One that stands close
     round a corner (`close`) guards only what's behind it: the rule goes on beside it, round a trap for one. A `street`
     circuit (the `street_walls` fact) has concrete walls instead, close by on both sides and inside its corners too."""
@@ -458,7 +458,7 @@ def _by_rule(ctx: Context, known: list, close: list = (), street: dict | None = 
                             out.append(shapely.get_coordinates(shapely.simplify(shapely.LineString(got), 0.05)))
     recs, wall = [], "concrete" if street else "rail"
     common = {"source": "rule", "licence": None, "estimated": True}
-    for k, (line, tyres) in enumerate(run for runs in _tyre_runs(ctx, out) for run in runs):
+    for k, (line, tyres) in enumerate(run for runs in _tyre_runs(ctx, out, links) for run in runs):
         recs.append(_record(f"rule{k:03d}", "tyre" if tyres else wall, line, rows=TYRE_ROWS, backing=wall,
                             **common))
     lines, mapped = [r["xy"] for r in recs], [np.asarray(k, float) for k in known]
@@ -537,40 +537,41 @@ def _blur(a: np.ndarray, sigma: float, closed: bool) -> np.ndarray:
     return gaussian_filter1d(a, sigma, mode="wrap" if closed else "nearest")
 
 
-def _tyre_runs(ctx: Context, lines: list[np.ndarray]) -> list[list[tuple[np.ndarray, bool]]]:
-    """Each line cut, in its order, into the stretches that cars leaving the road meet at TYRE_ANGLE_DEG or more, and
-    the rest. A car leaves along the road's direction, from the middle or either side of it, and meets the first line."""
+def _links_driven(venue: Venue, ctx: Context) -> list[tuple]:
+    """The piece of its own that each layout with a link drives: its middle line, headings and half widths."""
+    out = []
+    for walk in layouts.walks(venue, ctx):
+        if walk.swap is None:
+            continue
+        at = layouts.line(walk, ctx)
+        way = np.gradient(at.xy, axis=0)
+        out.append((at.xy[at.link], np.arctan2(way[:, 1], way[:, 0])[at.link], at.half_left[at.link],
+                    at.half_right[at.link]))
+    return out
+
+
+def _tyre_runs(ctx: Context, lines: list[np.ndarray], links=()) -> list[list[tuple[np.ndarray, bool]]]:
+    """Each line cut, in its order, into the stretches that cars leaving the road, or one of the `links`, meet at
+    TYRE_ANGLE_DEG or more, and the rest. A car leaves along the road's direction, from the middle or either side of it,
+    and meets the first line."""
     if not lines:
         return []
     geoms = np.array([shapely.LineString(line) for line in lines])
     tree = shapely.STRtree(geoms)
-    hits: list[list[tuple[float, float]]] = [[] for _ in lines]
     every = max(int(round(RAY_EVERY_M / (ctx.s[1] - ctx.s[0]))), 1)
-    for i in range(0, len(ctx.s), every):
-        u = np.array([np.cos(ctx.heading[i]), np.sin(ctx.heading[i])])
-        nrm = np.array([-u[1], u[0]])
-        for off in (-ctx.half_right[i], 0.0, ctx.half_left[i]):
-            o = ctx.xy[i] + nrm * off
-            ray, start = shapely.LineString([o, o + u * RAY_M]), shapely.Point(o)
-            best = None
-            for g in tree.query(ray, predicate="intersects"):
-                for p in shapely.points(shapely.get_coordinates(shapely.intersection(ray, geoms[g]))):
-                    if best is None or start.distance(p) < best[0]:
-                        best = (start.distance(p), g, geoms[g].project(p))
-            if best:
-                g, at = geoms[best[1]], best[2]
-                a, b = (np.array(g.interpolate(np.clip(at + d, 0, g.length)).coords[0]) for d in (-0.5, 0.5))
-                along = abs(float((b - a) @ u)) / max(float(np.hypot(*(b - a))), 1e-9)
-                hits[best[1]].append((at, float(np.degrees(np.arccos(min(along, 1.0))))))
+    roads = [(ctx.xy, ctx.heading, ctx.half_left, ctx.half_right), *links]
+    hits = list(zip(*(_hits(geoms, tree, *(v[::every] for v in road)) for road in roads)))
     out = []
-    for g, h in zip(geoms, hits):
+    for g, by_road in zip(geoms, hits):
         at = np.linspace(0, g.length, max(int(g.length / 2), 1) + 1)
         tyres = np.zeros(len(at), bool)
-        if h:
-            h = np.array(h)
-            for i, d in enumerate(at):
-                near = h[np.abs(h[:, 0] - d) <= RAY_WINDOW_M / 2, 1]
-                tyres[i] = len(near) >= RAY_MIN and np.median(near) >= TYRE_ANGLE_DEG
+        for h in by_road:
+            if h:
+                h = np.array(h)
+                for i, d in enumerate(at):
+                    near = h[np.abs(h[:, 0] - d) <= RAY_WINDOW_M / 2, 1]
+                    tyres[i] |= len(near) >= RAY_MIN and np.median(near) >= TYRE_ANGLE_DEG
+        if tyres.any():
             for i, j in _runs(~tyres):  # a short gap between two lengths of tyres is filled
                 if 0 < i and j < len(at) - 1 and at[j] - at[i] < TYRE_GAP_M:
                     tyres[i:j + 1] = True
@@ -586,6 +587,28 @@ def _tyre_runs(ctx: Context, lines: list[np.ndarray]) -> list[list[tuple[np.ndar
             if b - a > 0.5:
                 out[-1].append((shapely.get_coordinates(shapely.ops.substring(g, a, b)), k % 2 == 1))
     return out
+
+
+def _hits(geoms: np.ndarray, tree: shapely.STRtree, xy, heading, half_left, half_right) -> list[list[tuple]]:
+    """For each line, where along it a car leaving a road meets it first, and at what angle (degrees)."""
+    hits: list[list[tuple[float, float]]] = [[] for _ in geoms]
+    for p0, h, left, right in zip(xy, heading, half_left, half_right):
+        u = np.array([np.cos(h), np.sin(h)])
+        nrm = np.array([-u[1], u[0]])
+        for off in (-right, 0.0, left):
+            o = p0 + nrm * off
+            ray, start = shapely.LineString([o, o + u * RAY_M]), shapely.Point(o)
+            best = None
+            for g in tree.query(ray, predicate="intersects"):
+                for p in shapely.points(shapely.get_coordinates(shapely.intersection(ray, geoms[g]))):
+                    if best is None or start.distance(p) < best[0]:
+                        best = (start.distance(p), g, geoms[g].project(p))
+            if best:
+                g, at = geoms[best[1]], best[2]
+                a, b = (np.array(g.interpolate(np.clip(at + d, 0, g.length)).coords[0]) for d in (-0.5, 0.5))
+                along = abs(float((b - a) @ u)) / max(float(np.hypot(*(b - a))), 1e-9)
+                hits[best[1]].append((at, float(np.degrees(np.arccos(min(along, 1.0))))))
+    return hits
 
 
 # --- What -------------------------------------------------------------------------------------------------------------

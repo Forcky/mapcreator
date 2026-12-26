@@ -413,3 +413,12 @@ def test_no_tree_stands_between_the_track_and_a_barrier():
     assert not barriers.in_the_run_off(trees[:0], tarmac, rail).any()
     # With no barriers at all, only what's near the road goes.
     assert barriers.in_the_run_off(trees, tarmac, shapely.GeometryCollection()).sum() == 2
+
+
+def test_a_link_road_has_tyres_where_its_cars_meet_a_rail():
+    line = np.array([(40.0, 30.0), (40.0, -30.0)])
+    ctx = oval()
+    road = np.column_stack([np.arange(-40.0, 1.0), np.zeros(41)])  # across the infield, straight at it
+    half = np.full(41, 4.0)
+    assert not any(tyres for _, tyres in barriers._tyre_runs(ctx, [line])[0])
+    assert any(tyres for _, tyres in barriers._tyre_runs(ctx, [line], [(road, np.zeros(41), half, half)])[0])
