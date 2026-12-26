@@ -257,7 +257,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     scenes = [scene]
     if (work.root / scenery_stage.STAGE / "scene.json").exists():
         scenes.append(Scene.load(work.root / scenery_stage.STAGE))
-        _match_far_ground(scenes)
+        _match_far_ground(scenes, _grass_look(work))
     # The safety net: a tree's or a post's collider that stands on the road is dropped, with its tree, and logged, so a
     # build never fails validation on one (the scenery and mesh stages keep them off it; this catches a miss).
     dropped = _drop_colliders_on_road(scenes)
@@ -672,8 +672,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         grass_fx=grass.grass_fx(mat_index, look) if pack else None,
         dirt_colours=(textures.tyre_dirt_colours(look.road("gravel_road" if has_gravel else "dirt_road"), look.verge)
                       if has_gravel or has_dirt else None),
-        # The lakes' and the fords' water (`core.gates`) take CSP's water shader.
-        water_materials=[n for n in ("water", gates_core.WATER_MATERIAL) if n in mat_index],
+        # The lakes' and the fords' water (`core.gates`), and the far ground's, take CSP's water shader.
+        water_materials=[n for n in ("water", gates_core.WATER_MATERIAL, far_ground.WATER) if n in mat_index],
         water_type=water_type or "LAKE",
         # No grass through water: near its banks a river's bed is shallower than the grass is tall. Nor through a
         # crossing road's fading end, which lies on the terrain, nor through a race track's ripple strips, which lie on
@@ -746,10 +746,29 @@ def _kn5_mesh(m, mat_index: dict[str, int], blended: bool = False) -> kn5.Kn5Mes
 WOODED_GROUND = {grass.BY_KEY[k].material for k in (grass.FOREST, grass.CANOPY, grass.WOODLAND, grass.BARE, grass.CUT)}
 
 
-def _match_far_ground(scenes: list[Scene]) -> None:
-    """Gives the far ground's open country (`core.far_ground`) the texture most of the track's own ground has, so the
-    country looks alike past its edge. The scenery stage, which builds it, runs beside the mesh stage, which knows."""
+# Wooded country far off, in the looks where trees stand apart on ground that shows between them: that ground's texture,
+# not the closed canopy a forest is (`far_ground.TEXTURES`).
+FAR_WOODS = {grass.ARID.key: "ground_scrub_red", grass.SAVANNA_LOOK.key: "ground_savanna"}
+
+
+def _match_far_ground(scenes: list[Scene], look: grass.Look = grass.TASMANIA) -> None:
+    """Gives the far ground (`core.far_ground`) the textures of the track's own, so the country looks alike past its
+    edge: its open country what most of the track's open ground has, its woods what suits the track's look, and its water
+    the track's own. The scenery stage, which builds it, runs beside the mesh stage, which knows."""
     own, far = scenes
+
+    def take(name: str, texture: str) -> None:
+        if texture in own.textures:
+            far.textures[texture] = own.textures[texture]
+        far.materials[name] = dataclasses.replace(far.materials[name], texture=texture)
+
+    if far_ground.TREES in far.materials and look.key in FAR_WOODS:
+        take(far_ground.TREES, FAR_WOODS[look.key])
+    if far_ground.WATER in far.materials and "water" in own.materials:
+        near = own.materials["water"]
+        far.materials[far_ground.WATER] = dataclasses.replace(near, name=far_ground.WATER,
+                                                              properties=near.properties or MATERIAL_PROPS["water"])
+        take(far_ground.WATER, near.texture)
     if far_ground.OPEN not in far.materials:
         return
     area = Counter()
@@ -758,12 +777,8 @@ def _match_far_ground(scenes: list[Scene]) -> None:
             p = np.asarray(m.positions, float)[np.asarray(m.triangles)]
             area[m.material] += float(np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1).sum())
     open_ground = [(name, a) for name, a in area.most_common() if name not in WOODED_GROUND]
-    if not open_ground:
-        return
-    mat = own.materials[open_ground[0][0]]
-    if mat.texture in own.textures:
-        far.textures[mat.texture] = own.textures[mat.texture]
-    far.materials[far_ground.OPEN] = dataclasses.replace(far.materials[far_ground.OPEN], texture=mat.texture)
+    if open_ground:
+        take(far_ground.OPEN, own.materials[open_ground[0][0]].texture)
 
 
 def wide_start_gate(road: RoadModel, frame, built_road: validate.RoadSurface, wider: list, lane=None) -> list:

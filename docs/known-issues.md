@@ -499,9 +499,12 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 - **In game** (Musselroe wind farm, 25 December 2026, from still pictures): turbines are clear at 6.3 km, the blades turn clockwise seen from upwind, the join between the track's ground and the far ground doesn't show, and it costs no frame rate that could be measured. Not checked: popping or flicker on the move.
 - **Most heights are estimates.** No open Australian source gives a silo's, a tank's or a mast's height, so a 50 m mast and a 30 m one look alike unless OSM has their `height`.
-- **Trees don't count** when deciding what the road sees: a turbine behind roadside forest is built, and so is the far ground under it, though neither shows.
-- **Only tracks with something to see get the far ground.** On any other, the world still ends 700 m from the road.
-- **The far ground has no trees on it**, only a dark texture, and its patches of forest have edges as coarse as its triangles: saw-toothed, or one straight line. From above, its fields show the ground texture's repeats as a faint checkerboard, much weaker from the road.
+- **Trees don't count** when deciding what the road sees: a turbine behind roadside forest is built, though it doesn't show.
+
+## The country past 700 m (the far ground)
+
+- **It ends 8 km from the road.** On four Tasmanian roads 1% to 9% of the views have more than half a degree of hill beyond that, so a high range far off is still missing.
+- **It has no trees or buildings on it.** A forest is a dark texture, a town one of roofs and gardens, and its patches of forest have edges as coarse as its triangles: saw-toothed, or one straight line. From above, its fields show the ground texture's repeats as a faint checkerboard, much weaker from the road.
 
 ## Traffic signals and street-name blades
 

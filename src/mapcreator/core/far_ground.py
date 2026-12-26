@@ -1,13 +1,15 @@
-"""The country past the edge of the track's own ground, for a track that sees something tall standing on it.
+"""The country past the edge of the track's own ground: the hills on the skyline, and what tall things stand on.
 
-The world ends `reach.TERRAIN_M` from the road. That's hidden, until a wind farm four kilometres off is drawn
-(`core.landmarks`): without ground under them its turbines would hang in the sky. So where the road sees landmarks past
-the edge, and only there, this builds the hills out to them: coarse, never touched by a car, casting no shadow.
+The track's own ground ends `reach.TERRAIN_M` from the road. From most of a road the real skyline is farther off than
+that, so a track that stopped there would show bare sky where the hills are, and a wind farm four kilometres off
+(`core.landmarks`) would hang in it. This builds the land out to `OUT_M`: coarse, never touched by a car, casting no
+shadow.
 
 Heights are a national 30 m elevation model's, on a lattice of `FINE_M` near the edge and `COARSE_M` beyond
 `FINE_TO_M`. Its inner edge tucks `TUCK_M` under the track's own ground, `SINK_M` lower, so the two don't show a gap or
-fight over the same place. Each triangle is open country, trees or water (`MATERIALS`), by whichever the land cover says.
-No trees stand on it: past 700 m a forest is a dark texture.
+fight over the same place. Each triangle is open country, trees, town or water (`MATERIALS`), by whichever the land cover
+says, and where the elevation model has nothing it's the sea. No trees or houses stand on it: past 700 m a forest is a
+dark texture, and a town one of roofs and gardens.
 """
 
 from __future__ import annotations
@@ -25,17 +27,22 @@ from mapcreator.core.mesh import warped_uv
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Material, Mesh
 
 NAME = "FARGROUND_"
-OPEN, TREES, WATER = "far_open", "far_trees", "far_water"
-MATERIALS = (OPEN, TREES, WATER)
-TEXTURES = {OPEN: "ground", TREES: "ground_canopy", WATER: WATER}  # `textures.LIBRARY` names, but for the water's
-TILE_M = {OPEN: 16.0, TREES: 32.0, WATER: 60.0}
+OPEN, TREES, TOWN, WATER = "far_open", "far_trees", "far_town", "far_water"
+MATERIALS = (OPEN, TREES, TOWN, WATER)
+TEXTURES = {OPEN: "ground", TREES: "ground_canopy", TOWN: TOWN, WATER: WATER}  # `textures.LIBRARY`'s, but for DRAWN
+DRAWN = (TOWN, WATER)  # those drawn here (`texture`)
+TILE_M = {OPEN: 16.0, TREES: 32.0, TOWN: 256.0, WATER: 60.0}
+# How far out it reaches from the centreline. On four Tasmanian roads (27 Dec 2026, a view every 3 degrees from every
+# 400 m), stopping at 700 m left out more than half a degree of hill in 53% to 76% of the views, stopping at 4 km in 15%
+# to 22%, and stopping at 8 km in 1% to 9%, by over 2 degrees in under 2%.
+OUT_M = 8000.0
 FINE_M, COARSE_M, FINE_TO_M = 90.0, 220.0, 1600.0
 TUCK_M, SINK_M = 12.0, 3.0
 RIM_STEP_M = 40.0
 MESH_M = 8000.0  # a mesh per square of this, so the game can skip those out of view
-PAST_M = 500.0  # it reaches this far past the farthest landmark
 PROPERTIES = {OPEN: {"ksAmbient": 0.36, "ksDiffuse": 0.44, "ksSpecular": 0.0, "ksSpecularEXP": 18.0},
               TREES: {"ksAmbient": 0.33, "ksDiffuse": 0.36, "ksSpecular": 0.0, "ksSpecularEXP": 18.0},
+              TOWN: {"ksAmbient": 0.36, "ksDiffuse": 0.42, "ksSpecular": 0.0, "ksSpecularEXP": 18.0},
               WATER: {"ksAmbient": 0.3, "ksDiffuse": 0.35, "ksSpecular": 0.3, "ksSpecularEXP": 60.0}}
 
 
@@ -73,11 +80,15 @@ def _rim(area, step: float) -> np.ndarray:
     return np.vstack(out)
 
 
-def plan(centre_xy: np.ndarray, out_m: float, ground: Callable, near_ground: Callable, trees: Callable, water: Callable
-         ) -> FarGround:
+def nowhere(e, n) -> np.ndarray:
+    return np.zeros(np.shape(e), bool)
+
+
+def plan(centre_xy: np.ndarray, ground: Callable, near_ground: Callable, *, trees: Callable = nowhere,
+         town: Callable = nowhere, water: Callable = nowhere, out_m: float = OUT_M) -> FarGround:
     """The country from the edge of the track's ground out to `out_m` from the centreline. `ground(e, n)`: the far
-    elevation model, NaN over the sea; `near_ground(e, n)`: the track's own; `trees(e, n)` and `water(e, n)`: whether
-    the land cover has trees or water there."""
+    elevation model, NaN over the sea; `near_ground(e, n)`: the track's own; `trees(e, n)`, `town(e, n)` and
+    `water(e, n)`: whether the land cover has them there."""
     line = shapely.LineString(np.asarray(centre_xy, float)[:, :2]).simplify(2.0)
     inner = line.buffer(reach.TERRAIN_M - TUCK_M)
     fine_to = min(FINE_TO_M, out_m)
@@ -100,12 +111,14 @@ def plan(centre_xy: np.ndarray, out_m: float, ground: Callable, near_ground: Cal
     keep = ~shapely.contains_xy(inner, c[:, 0], c[:, 1])
     now = np.append(np.where(keep, np.cumsum(keep) - 1, -1), -1)  # each kept triangle's new number, -1 for the rest
     tri, c, beside = tri[keep], c[keep], now[beside[keep]]
-    wet, wooded = np.asarray(water(c[:, 0], c[:, 1]), bool), np.asarray(trees(c[:, 0], c[:, 1]), bool)
-    kind = np.where(wet, 2, np.where(wooded, 1, 0))  # of MATERIALS
-    # A triangle unlike every one beside it is a speck: it takes after them.
-    around = np.where(beside >= 0, kind[beside], -1)
-    alone = (around != kind[:, None]).all(axis=1) & (around >= 0).any(axis=1)
-    kind = np.where(alone, around.max(axis=1), kind)
+    kind = np.zeros(len(tri), int)  # of MATERIALS
+    for name, there in ((TREES, trees), (TOWN, town), (WATER, water)):
+        kind[np.asarray(there(c[:, 0], c[:, 1]), bool)] = MATERIALS.index(name)
+    kind[~np.isfinite(np.asarray(ground(c[:, 0], c[:, 1]), float))] = MATERIALS.index(WATER)
+    # A triangle unlike every one beside it is a speck: it takes after most of them.
+    around = np.sort(np.where(beside >= 0, kind[beside], -1), axis=1)
+    alone = (around != kind[:, None]).all(axis=1) & (around[:, 2] >= 0)
+    kind = np.where(alone, np.where(around[:, 1] >= 0, around[:, 1], around[:, 2]), kind)
     return FarGround(p, h, tri, np.array(MATERIALS)[kind])
 
 
@@ -148,8 +161,41 @@ def mostly(classes: Callable, wanted: int, spread_m: float = 40.0) -> Callable:
     return at
 
 
-def water_texture() -> Image.Image:
-    return sprites.plain((62, 78, 86), noise=2.0)
+def texture(name: str) -> Image.Image:
+    """What a material of DRAWN is drawn with."""
+    return _town() if name == TOWN else sprites.plain((62, 78, 86), noise=2.0)
+
+
+ROOFS = ((128, 126, 122), (104, 104, 106), (150, 144, 136), (122, 84, 70), (140, 104, 86), (178, 176, 170), (84, 88, 92))
+BLOCK_M, STREET_M, LOT_M = 64.0, 14.0, 16.0  # a street every so far, its width, and a house every so far along it
+
+
+def _town(px_m: float = 0.5) -> Image.Image:
+    """Houses in their gardens seen from kilometres off: rows of roofs, trees between them, a street every BLOCK_M. A
+    square TILE_M across, whole at its edges."""
+    rng = np.random.default_rng(50)
+    n = int(TILE_M[TOWN] / px_m)
+    img = np.empty((n, n, 3), np.uint8)
+    img[:] = (92, 98, 72)
+    img[(np.arange(n) * px_m) % BLOCK_M < STREET_M] = (104, 104, 104)
+    yy, xx = np.mgrid[0:n, 0:n] * px_m
+    across = (BLOCK_M - STREET_M) / 2
+    for row in range(int(TILE_M[TOWN] / BLOCK_M)):
+        for side in range(2):
+            y = row * BLOCK_M + STREET_M + side * across
+            for lot in range(int(TILE_M[TOWN] / LOT_M)):
+                x = lot * LOT_M
+                front = 5.0 if side == 0 else across - 5.0 - 11.0
+                w, d = rng.uniform(9.0, 13.0), rng.uniform(9.0, 13.0)
+                at = (slice(int((y + front) / px_m), int((y + front + d) / px_m)),
+                      slice(int((x + 1.5) / px_m), int((x + 1.5 + w) / px_m)))
+                img[at] = ROOFS[rng.integers(len(ROOFS))]
+                for _ in range(rng.integers(1, 4)):  # its trees, mostly at the back
+                    tx, ty = x + rng.uniform(0, LOT_M), y + (across - 4.0 if side == 0 else 4.0) + rng.uniform(-5.0, 5.0)
+                    r = rng.uniform(1.5, 4.0)
+                    gx = (xx - tx + TILE_M[TOWN] / 2) % TILE_M[TOWN] - TILE_M[TOWN] / 2
+                    img[gx ** 2 + (yy - ty) ** 2 < r * r] = (52, 64, 42)
+    return Image.fromarray(img)
 
 
 def material(name: str) -> Material:
