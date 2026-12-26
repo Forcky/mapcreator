@@ -140,8 +140,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         records = scenery.select_buildings(records, xy, building_clear, scenery.BUILDING_REACH_M)
         footprints = [b.poly for b in records]
         if footprints:
-            attributions.append(region.buildings_attribution)
-            if any(b.osm for b in records) and region.buildings_attribution is not OSM_BUILDINGS:
+            attributions += buildings_core.credits({b.source for b in records}, region)
+            if any(b.osm for b in records) and OSM_BUILDINGS not in attributions:
                 attributions.append(OSM_BUILDING_HEIGHTS)
     # Trees stay out of every footprint chosen, even one a side road takes out, so the trees elsewhere don't change.
     built = shapely.unary_union([b.buffer(3.0) for b in footprints]) if footprints else None
@@ -356,7 +356,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     building_summary: dict = {}
     meshes = scenery.building_meshes(records, dem.sample, frame, rng, keep=keep_buildings, summary=building_summary,
-                                     centre_xy=xy)
+                                     centre_xy=xy, drawn_ground=base_mesh.beside_road(
+                                         xy, c["z"], c["heading"], sec, kerbed.ribbon() if kerbed else None,
+                                         dem.sample))
 
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,
                                          blocked=_with(on_ways, island_edges))
