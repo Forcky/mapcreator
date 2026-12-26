@@ -23,6 +23,14 @@ FACTS = {
     # anticlockwise, as the Bathurst 6 Hour's 2026 supplementary regulations say. The finish line is another, about 150 m
     # before it (node 4438410439). The game has one line for both.
     "start_line": {"line": [[149.5582313, -33.4393115], [149.5582517, -33.4392138]], **OSM},
+    # Where the game's AI is held back, from the first point to the second, as driven: about 3.2 and 3.7 km round,
+    # where the road falls away in a bend. The grip allows it 0.78 and 0.80 of its pace there, for a moment too short for
+    # the usual hint (`ai_line.BEND_MIN_S`), and there are walls at the edge: one of 8 cars hit the second's (in game,
+    # 26 Dec 2026).
+    "ai_paces": [{"line": line, "pace": pace, "source": "our own races against the game's AI",
+                  "licence": "none needed: our own", "estimated": True}
+                 for line, pace in (([[149.5512709, -33.4557242], [149.5516974, -33.455764]], 0.78),
+                                    ([[149.5559697, -33.4576792], [149.5561423, -33.4579278]], 0.8))],
     # The long building beside the pit lane, which has no name there. Its bays' width is estimated.
     "pit_buildings": [{"way": 80890302, "kind": "garages", "source": "Our reading of OpenStreetMap",
                        "licence": "ODbL 1.0", "estimated": True}],

@@ -1050,7 +1050,7 @@ def australia(zone: int) -> Region:
     def elevation(settings: Settings):
         from mapcreator.providers.ga.dem_5m import NationalElevation
 
-        return NationalElevation(settings.cache_dir, epsg)
+        return NationalElevation(settings.cache_dir, epsg, nsw_lidar=settings.nsw_lidar)
 
     from mapcreator.providers.ga.dem_s import ATTRIBUTION as DEM_S
 

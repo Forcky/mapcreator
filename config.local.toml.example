@@ -55,6 +55,10 @@
 # the elevation comes from it. Their licence isn't confirmed yet: leave this empty on anything that publishes tracks.
 # tas_lidar_projects = "D:/mirror/tas-lidar"                               # MAPCREATOR_TAS_LIDAR
 
+# NSW's 1 m LiDAR for Mount Panorama, from an ELVIS order's zips (docs/data-sources.md, "NSW's 1 m LiDAR"):
+# python scripts/mirror_nsw_lidar.py <folder> <zip> ... Without it, the circuit is built on NSW's 5 m DEM.
+# nsw_lidar = "D:/mirror/nsw-lidar"                                        # MAPCREATOR_NSW_LIDAR
+
 # Where the code you run is published. ATTRIBUTION.txt points there for how the OSM data was selected (ODbL 4.6).
 # Empty (the default) leaves the address out.
 # source_url = "https://example.org/your/mapcreator"                      # MAPCREATOR_SOURCE_URL

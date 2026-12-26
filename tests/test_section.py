@@ -213,3 +213,29 @@ def test_a_motorway_leans_into_its_bends_and_out_of_gentle_ones_only():
     gentle = 0.02 * np.sin(2 * np.pi * s / 800)  # within the rules: kept
     kept = sec.motorway_camber(s, gentle, np.zeros(1000), everywhere)
     assert np.allclose(kept[20:-20], gentle[20:-20], atol=1e-4)
+
+
+def test_a_race_tracks_own_crown_is_read_across_it():
+    across = np.tile(np.linspace(-4.0, 4.0, sec.RACE_ACROSS), (5, 1))
+    fall = np.array([0.0, 0.06, -0.06, 0.03, 0.0])
+    crown = np.array([0.018, 0.018, 0.004, 0.0, 0.06])
+    heights = 700.0 + fall[:, None] * across - crown[:, None] * np.abs(across)
+    found = sec.middle_fall(across, heights)
+    assert found == pytest.approx(fall, abs=1e-6)
+    assert sec.middle_crown(across, heights, found) == pytest.approx([0.018, 0.018, 0.004, 0.0, sec.CROWN], abs=1e-6)
+
+
+def test_a_walls_foot_or_a_gap_doesnt_make_a_crown():
+    across = np.tile(np.linspace(-4.0, 4.0, sec.RACE_ACROSS), (2, 1))
+    heights = 700.0 + 0.02 * across - 0.01 * np.abs(across)
+    heights[0, -1] += 0.6  # a wall's foot under the left edge
+    heights[1, 3] = np.nan
+    crown = sec.middle_crown(across, heights, np.array([0.02, 0.02]))
+    assert crown[0] == pytest.approx(0.01, abs=0.005)
+    assert crown[1] == sec.CROWN
+
+
+def test_a_crown_that_was_read_never_turns_faster_than_the_camber():
+    e = np.linspace(0.06, -0.06, 41)
+    for slopes in sec.half_slopes(e, 0.012, keep=0.012, most=sec.RACE_SUPERELEVATION):
+        assert np.abs(np.diff(slopes)).max() == pytest.approx(0.003)

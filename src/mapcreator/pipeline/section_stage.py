@@ -97,12 +97,27 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     zr = dem.sample(*(c["xy"] - n * probe[:, None]).T)
     fine = c["fine"] if "fine" in c else np.full(len(c["s"]), getattr(dem, "resolution_m", 2.0) <= FINE_DEM_M)
     most, unread = sec.MAX_SUPERELEVATION, np.zeros(len(c["s"]), dtype=bool)
-    if race_track.venue(work) is None:
-        # Where the mapped line is on the bank beside a bend, the banking is the road's beside it, if that's found.
-        def sample_across(rows, offsets):
-            p = c["xy"][rows, None] + n[rows, None] * offsets[..., None]
-            return np.asarray(dem.sample(p[..., 0].ravel(), p[..., 1].ravel()), float).reshape(offsets.shape)
+    racing = race_track.venue(work) is not None
+    if racing:
+        most = sec.RACE_SUPERELEVATION
+    # A race track's banking is read as the ground shows it, but only off a DEM that can see the road: in 5 m cells the
+    # bank beside it is under both edges, and a fifth of Mount Panorama's lap leant 5 points or more the wrong amount.
+    cell_m = getattr(dem, "resolution_m", 2.0)
+    as_it_is = racing and cell_m <= sec.RACE_READ_AS_IS_M
+    read_across = racing and cell_m <= sec.RACE_READ_ACROSS_M
 
+    def sample_across(rows, offsets):
+        p = c["xy"][rows, None] + n[rows, None] * offsets[..., None]
+        return np.asarray(dem.sample(p[..., 0].ravel(), p[..., 1].ravel()), float).reshape(offsets.shape)
+
+    if read_across:
+        across = probe[:, None] * np.linspace(-1.0, 1.0, sec.RACE_ACROSS)
+        heights = sample_across(np.arange(len(c["s"])), across)
+        fall = sec.middle_fall(across, heights)
+        zl, zr = fall * probe, -fall * probe
+        crown = wrap.back(sec.eased(wrap.s, wrap.out(sec.middle_crown(across, heights, fall))))
+    elif not as_it_is:
+        # Where the mapped line is on the bank beside a bend, the banking is the road's beside it, if that's found.
         across = probe[:, None] * np.linspace(-1.0, 1.0, sec.ROAD_READ_ACROSS)
         heights = sample_across(np.arange(len(c["s"])), across)
         bank = wrap.back(sec.not_the_road(wrap.s, wrap.out(across), wrap.out(heights),
@@ -113,8 +128,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         zl, zr = np.where(bank, found_z, zl), np.where(bank, -found_z, zr)
         # Nor is a coarse stretch read: smoothing would carry its hillside back into the fine one beside it.
         zl, zr = np.where(fine, zl, np.nan), np.where(fine, zr, np.nan)
-    else:
-        most = sec.RACE_SUPERELEVATION
     e = wrap.back(pf.cross_slope(wrap.s, wrap.out(zl), wrap.out(zr), wrap.out(probe), clamp=most))
     # A coarse DEM (or a coarse stretch of a fine one) can't see a road's camber: crown only there, eased.
     if not fine.all():
@@ -131,14 +144,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Less camber on a narrow road, and always a little crown (core/section.py).
     limit = sec.camber_limit(width, most)
     e = np.clip(e, -limit, limit)
-    if race_track.venue(work) is None:
+    if read_across or not as_it_is:
         speed = ai_line.speed_profile(wrap.s, wrap.out(c["curvature"]), wrap.out(c["grade"]),
                                       wrap.out(profile_stage._fit_speeds(c["run"], runs)))
         e = np.clip(wrap.back(sec.steady_camber(wrap.s, wrap.out(e), speed)), -limit, limit)
     # A motorway's camber as it's built, not as the DEM's noise has it.
     motorway = np.array([r["tags"].get("highway") == "motorway" for r in runs], dtype=bool)[c["run"]]
     e = wrap.back(sec.motorway_camber(wrap.s, wrap.out(e), wrap.out(c["curvature"]), wrap.out(motorway)))
-    slope_l, slope_r = sec.half_slopes(e, crown, keep=sec.crown_kept(width), most=most)
+    kept = crown if read_across else sec.crown_kept(width)  # a crown that was read is the road's at any camber
+    slope_l, slope_r = sec.half_slopes(e, crown, keep=kept, most=most)
 
     (work.stage(STAGE) / LANES).unlink(missing_ok=True)
     marked = (lane_marks.plan(c["s"], c["run"], runs, half_l, half_r, unsealed,

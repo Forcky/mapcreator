@@ -11,9 +11,9 @@ request and pages; it now and then answers HTTP 500 and works on a retry (`provi
 
 Why it's off: Spatial Services applies CC BY 3.0 AU, credited "© Spatial Services [date of extraction]", and its
 cadastral product sheets add that its material "should only be loaded on any external cloud platforms if Spatial
-Services' Intellectual Property remains unchanged, maintained and preserved". That's the term that keeps NSW's 5 m
-DEM off (`providers.ga.dem_5m.fine_sources`); once it's settled for one, it's settled for both, and `CADASTRE` joins
-`regions.MAINLAND_CADASTRES`.
+Services' Intellectual Property remains unchanged, maintained and preserved". NSW's 5 m DEM carries the same term and
+was turned on with it on 26 Dec 2026 (`providers.nsw.dem_5m`); turning this on is a decision of its own, and then
+`CADASTRE` joins `regions._mainland_cadastres`.
 """
 
 from __future__ import annotations

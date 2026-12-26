@@ -28,7 +28,11 @@ and they always keep a little crown (`crown_kept`), so a single-lane road never 
 
 **The camber changes slowly** along the road, by the speed it's driven at (`steady_camber`).
 
-**Race tracks** bank more than public roads: up to 18% (`RACE_SUPERELEVATION`).
+**Race tracks** bank more than public roads: up to 18% (`RACE_SUPERELEVATION`), and on a DEM of 2 m or finer they're
+read as it has them; on a coarser one the bank beside the road is left out as on any road (`RACE_READ_AS_IS_M`). A 1 m
+DEM is read right across the road (`middle_fall`), and the camber changes slowly there too. Its crown is read there as
+well (`middle_crown`) and kept at any camber: with CROWN's in place of the road's own, one half turns up to twice as
+fast as the camber does where the camber changes over, and Mount Panorama turned a car 12 degrees a second there.
 """
 
 from __future__ import annotations
@@ -46,6 +50,14 @@ MAX_SUPERELEVATION = 0.07
 # A race track's own limit. The 2 m LiDAR reads up to 15% at Baskerville and 17% at Symmons Plains, always leaning into
 # the bend and within 1 cm of a plane across 7 m, so it's the road that is banked and not the ground beside it.
 RACE_SUPERELEVATION = 0.18
+# A race track is read just as the DEM has it only where the DEM's cells are this small. In 5 m cells the bank beside a
+# hillside circuit is under both of the road's edges (`section_stage`).
+RACE_READ_AS_IS_M = 2.0
+# On cells this small there are enough heights across the road to leave out the foot of a wall or a bank under one edge
+# (`middle_fall`). Read off the two edges alone, 4% of Mount Panorama's lap leant 5 points or more the wrong amount on
+# NSW's 1 m LiDAR, against the flattest 5 m of road there; read this way none of it does, and the worst is 4.
+RACE_READ_ACROSS_M = 1.0
+RACE_ACROSS = 9  # heights read across
 # Where the mapped line runs along the bank beside the road, the slope the DEM shows across it is the bank's. It isn't
 # read as the road's camber (`not_the_road`) where it's steeper than any road, or where it leans at all and isn't flat
 # across. Queensland's Road Planning and Design Manual, chapter 11, allows up to 10% (table 11.2, note 1); the other 2%
@@ -457,6 +469,30 @@ def _plane(across: np.ndarray, heights: np.ndarray) -> tuple[np.ndarray, np.ndar
     h = heights - heights.mean(axis=1, keepdims=True)
     fall = (x * h).sum(axis=1) / (x ** 2).sum(axis=1)
     return fall, np.sqrt(((h - fall[:, None] * x) ** 2).mean(axis=1))
+
+
+def middle_fall(across: np.ndarray, heights: np.ndarray) -> np.ndarray:
+    """Each row's cross-fall as the median slope between every two of its heights (Theil and Sen's): a wall's foot under
+    one edge doesn't tip it, as it would a plane or the difference between the edges. Arrays as in `not_the_road`; NaN
+    where a height is missing."""
+    i, j = np.triu_indices(across.shape[1], 1)
+    return np.median((heights[:, j] - heights[:, i]) / (across[:, j] - across[:, i]), axis=1)
+
+
+def middle_crown(across: np.ndarray, heights: np.ndarray, fall: np.ndarray) -> np.ndarray:
+    """How far each row's two halves fall away from its middle, as a fraction, on top of its cross-fall `fall`
+    (`middle_fall`): the median slope between every two of its heights by their distance from the middle, so again a
+    wall's foot under one edge doesn't count. From 0 to CROWN; CROWN where a height is missing."""
+    out = np.abs(across)
+    level = heights - fall[:, None] * across
+    i, j = np.triu_indices(across.shape[1], 1)
+    apart = out[:, j] - out[:, i]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        drop = np.where(np.abs(apart) > 1e-6, (level[:, i] - level[:, j]) / apart, np.nan)
+    known = np.isfinite(level).all(axis=1)
+    crown = np.full(len(across), CROWN)
+    crown[known] = np.clip(np.nanmedian(drop[known], axis=1), 0.0, CROWN)
+    return crown
 
 
 def longer_than(s: np.ndarray, mask: np.ndarray, length_m: float) -> np.ndarray:
