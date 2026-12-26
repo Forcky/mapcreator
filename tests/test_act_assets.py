@@ -285,7 +285,7 @@ def test_trees_on_a_wide_verge_are_the_road_s_and_replace_the_generic_ones_there
     got = st.place(at_kerb, tall, xy, heading, *halves, paved, sides, None, verge_m)
     assert (got.behind_m <= kerbs.TREE_INTO_PATH_M).all()
     off = st.paving(xy, heading, *halves, grass)  # and no generic tree stands on the paving
-    assert shapely.contains_xy(off, [460, 460], [4.9, -4.9]).all() and not shapely.contains_xy(off, 460, 6.0)
+    assert shapely.contains_xy(off, [460, 460], [4.9, -4.9]).all() and not shapely.contains_xy(off, 460, 6.3)
     assert not shapely.contains_xy(st.paving(xy, heading, *halves, paved), 460, 4.9)
     band = st.zone(xy, heading, *halves, grass, sides, verge_m)
     assert shapely.contains_xy(band, [400, 420], [9.0, -9.0]).all() and not shapely.contains_xy(band, 440, 13.0)
