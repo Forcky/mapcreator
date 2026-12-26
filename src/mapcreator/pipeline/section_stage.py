@@ -15,6 +15,7 @@ from mapcreator.config import Settings
 from mapcreator.core import ai_line
 from mapcreator.core import circuit as circuit_core
 from mapcreator.core import centreline as cl
+from mapcreator.core import combined
 from mapcreator.core import crossing_roads as crossing_roads_core
 from mapcreator.core import dem_age
 from mapcreator.core import forks as forks_core
@@ -36,6 +37,7 @@ from mapcreator.core.layout import layouts_for
 from mapcreator.job import Job, Junctions, Kerbs
 from mapcreator.pipeline import profile_stage, race_track, route_stage
 from mapcreator.pipeline.workdir import WorkDir
+from mapcreator.providers.base import OSM
 from mapcreator.regions import FINE_DEM_M, job_region
 
 STAGE = "03_section"
@@ -63,6 +65,7 @@ BUS_STOPS = "bus_stops.json"
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     region = job_region(job.waypoints)
+    combined.clear(work.stage(STAGE))
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     runs = work.read_json(route_stage.STAGE, "runs.json")
 
@@ -99,12 +102,27 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     zr = dem.sample(*(c["xy"] - n * probe[:, None]).T)
     fine = c["fine"] if "fine" in c else np.full(len(c["s"]), getattr(dem, "resolution_m", 2.0) <= FINE_DEM_M)
     most, unread = sec.MAX_SUPERELEVATION, np.zeros(len(c["s"]), dtype=bool)
-    if race_track.venue(work) is None:
-        # Where the mapped line is on the bank beside a bend, the banking is the road's beside it, if that's found.
-        def sample_across(rows, offsets):
-            p = c["xy"][rows, None] + n[rows, None] * offsets[..., None]
-            return np.asarray(dem.sample(p[..., 0].ravel(), p[..., 1].ravel()), float).reshape(offsets.shape)
+    racing = race_track.venue(work) is not None
+    if racing:
+        most = sec.RACE_SUPERELEVATION
+    # A race track's banking is read as the ground shows it, but only off a DEM that can see the road: in 5 m cells the
+    # bank beside it is under both edges, and a fifth of Mount Panorama's lap leant 5 points or more the wrong amount.
+    cell_m = getattr(dem, "resolution_m", 2.0)
+    as_it_is = racing and cell_m <= sec.RACE_READ_AS_IS_M
+    read_across = racing and cell_m <= sec.RACE_READ_ACROSS_M
 
+    def sample_across(rows, offsets):
+        p = c["xy"][rows, None] + n[rows, None] * offsets[..., None]
+        return np.asarray(dem.sample(p[..., 0].ravel(), p[..., 1].ravel()), float).reshape(offsets.shape)
+
+    if read_across:
+        across = probe[:, None] * np.linspace(-1.0, 1.0, sec.RACE_ACROSS)
+        heights = sample_across(np.arange(len(c["s"])), across)
+        fall = sec.middle_fall(across, heights)
+        zl, zr = fall * probe, -fall * probe
+        crown = wrap.back(sec.eased(wrap.s, wrap.out(sec.middle_crown(across, heights, fall))))
+    elif not as_it_is:
+        # Where the mapped line is on the bank beside a bend, the banking is the road's beside it, if that's found.
         across = probe[:, None] * np.linspace(-1.0, 1.0, sec.ROAD_READ_ACROSS)
         heights = sample_across(np.arange(len(c["s"])), across)
         bank = wrap.back(sec.not_the_road(wrap.s, wrap.out(across), wrap.out(heights),
@@ -115,8 +133,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         zl, zr = np.where(bank, found_z, zl), np.where(bank, -found_z, zr)
         # Nor is a coarse stretch read: smoothing would carry its hillside back into the fine one beside it.
         zl, zr = np.where(fine, zl, np.nan), np.where(fine, zr, np.nan)
-    else:
-        most = sec.RACE_SUPERELEVATION
     e = wrap.back(pf.cross_slope(wrap.s, wrap.out(zl), wrap.out(zr), wrap.out(probe), clamp=most))
     # A coarse DEM (or a coarse stretch of a fine one) can't see a road's camber: crown only there, eased.
     if not fine.all():
@@ -133,14 +149,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Less camber on a narrow road, and always a little crown (core/section.py).
     limit = sec.camber_limit(width, most)
     e = np.clip(e, -limit, limit)
-    if race_track.venue(work) is None:
+    if read_across or not as_it_is:
         speed = ai_line.speed_profile(wrap.s, wrap.out(c["curvature"]), wrap.out(c["grade"]),
                                       wrap.out(profile_stage._fit_speeds(c["run"], runs)))
         e = np.clip(wrap.back(sec.steady_camber(wrap.s, wrap.out(e), speed)), -limit, limit)
     # A motorway's camber as it's built, not as the DEM's noise has it.
     motorway = np.array([r["tags"].get("highway") == "motorway" for r in runs], dtype=bool)[c["run"]]
     e = wrap.back(sec.motorway_camber(wrap.s, wrap.out(e), wrap.out(c["curvature"]), wrap.out(motorway)))
-    slope_l, slope_r = sec.half_slopes(e, crown, keep=sec.crown_kept(width), most=most)
+    kept = crown if read_across else sec.crown_kept(width)  # a crown that was read is the road's at any camber
+    slope_l, slope_r = sec.half_slopes(e, crown, keep=kept, most=most)
 
     (work.stage(STAGE) / LANES).unlink(missing_ok=True)
     marked = (lane_marks.plan(c["s"], c["run"], runs, half_l, half_r, unsealed,
@@ -383,6 +400,8 @@ def _kerb_use(work: WorkDir, job: Job, settings: Settings, region, c, runs: list
     summary = {"council": state, "council_zones": len(council), "osm_zones": len(osm), **parking_core.summary(zones)}
     work.write_json(STAGE, KERB_USE, {"version": parking_core.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}",
                                       "summary": summary, "zones": zones})
+    if council:
+        _combined_parking(work, job, region, c, half_l, half_r, kerbed, council, osm, got.attributions())
     if council:  # the council's data used: its credit beside the kerb lines' (`_plan_kerbs`)
         credits_path = work.stage(STAGE) / ATTRIBUTIONS
         credits = work.read_json(STAGE, ATTRIBUTIONS) if credits_path.exists() else []
@@ -427,6 +446,54 @@ def retaining_walls(work: WorkDir) -> list[dict]:
     """The walled stretches the section stage planned (`core.retaining_walls`), as retaining_walls.json lists them."""
     path = work.root / STAGE / RETAINING_WALLS
     return work.read_json(STAGE, RETAINING_WALLS)["walls"] if path.exists() else []
+
+
+def _combined_footpaths(c, p: kerbs_core.Plan, council: list) -> list[combined.Item]:
+    """Each side's footpaths as a council's areas and OSM's `sidewalk` tags have them (`Plan.path_by`), for the track's
+    combined data (`core.combined`): along the kerb, a new item wherever the source, the surface or the half metre of
+    the width changes. Where neither says, the rules decide, and there's nothing to list."""
+    s = np.asarray(c["s"], float)
+    items = []
+    for side, by in p.path_by.items():
+        wide = p.paved[side]
+        offset = np.asarray(p.half[side], float) * (1 if side == "L" else -1)
+        for a, b in combined.runs(by, p.concrete[side], np.round(wide * 2)):
+            if not by[a] or b <= a:
+                continue
+            m = float(wide[a:b + 1].mean())
+            credits = council * bool(by[a] & kerbs_core.PATH_COUNCIL) + [OSM] * bool(by[a] & kerbs_core.PATH_TAGS)
+            items.append(combined.Item(
+                combined.along(c["xy"], s, s[a], s[b], c["heading"], offset), credits,
+                {"side": {"L": "left", "R": "right"}[side], "from_m": round(float(s[a]), 1),
+                 "to_m": round(float(s[b]), 1), "footpath": "yes" if m > 0 else "no",
+                 "width_m": round(m, 1) if m > 0 else None,
+                 "surface": ("concrete" if p.concrete[side][a] else "asphalt") if m > 0 else None}))
+    return items
+
+
+def _combined_parking(work: WorkDir, job: Job, region, c, half_l, half_r, kerbed, council: list[dict],
+                      osm: list[dict], credits) -> None:
+    """A council's kerb restrictions and driveways with OSM's parking bays and driveways, for the track's combined data
+    (`core.combined`): each along the kerb it's on."""
+    s = np.asarray(c["s"], float)
+    items = []
+
+    def add(side: str, from_m: float, to_m: float, by, properties: dict) -> None:
+        offset = np.asarray(half_l if side == "L" else half_r, float) * (1 if side == "L" else -1)
+        items.append(combined.Item(combined.along(c["xy"], s, from_m, to_m, c["heading"], offset), by,
+                                   {"side": {"L": "left", "R": "right"}[side], "from_m": round(float(from_m), 1),
+                                    "to_m": round(float(to_m), 1), **properties}))
+
+    for zones, by in ((council, list(credits)), (osm, [OSM])):
+        for z in zones:
+            add(z["side"], z["from_m"], z["to_m"], by,
+                {k: v for k, v in z.items() if k not in ("side", "from_m", "to_m") and isinstance(v, (str, int, float))})
+    if any(z["type"] == parking_core.DRIVEWAY for z in council):  # both sources' are drawn (`pram_ramps`)
+        ways = route_stage.driveways(work, job)
+        for m in jn.mouths(ways, s, c["xy"], c["heading"], half_l, half_r, band_m=1.0, margin_m=0.0):
+            if kerbed.k[m.side][int(np.clip(np.searchsorted(s, (m.s0 + m.s1) / 2), 0, len(s) - 1))] > 0.5:
+                add(m.side, m.s0, m.s1, [OSM], {"type": parking_core.DRIVEWAY})
+    combined.write(work.stage(STAGE), "parking", items, region.to_lonlat())
 
 
 def kerb_use(work: WorkDir) -> list[dict]:
@@ -691,7 +758,9 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     if any((p.summary.get("council_footpath_m") or {}).values()):
         from mapcreator.providers.councils import footpaths as fp
 
-        credits += [fp.ATTRIBUTIONS[name] for name in sorted(state["footpaths"]) if name in fp.ATTRIBUTIONS]
+        council_credits = [fp.ATTRIBUTIONS[name] for name in sorted(state["footpaths"]) if name in fp.ATTRIBUTIONS]
+        credits += council_credits
+        combined.write(work.stage(STAGE), "footpaths", _combined_footpaths(c, p, council_credits), region.to_lonlat())
     if p.any():
         credits[:0] = buildings_core.credits(building_sources, region)
         work.write_json(STAGE, KERBS, {"version": kerbs_core.FORMAT_VERSION, **p.summary})

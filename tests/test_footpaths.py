@@ -8,7 +8,9 @@ import pytest
 import shapely
 
 from mapcreator import regions
-from mapcreator.core import kerbs
+from mapcreator.core import combined, kerbs
+from mapcreator.pipeline import section_stage
+from mapcreator.providers.base import OSM
 from mapcreator.providers.councils import footpaths as fp
 from mapcreator.providers.councils import kerb_lines as kl
 from tests.test_kerbs import plan_of
@@ -92,3 +94,21 @@ def test_only_footpaths_in_use_are_mirrored_and_read_in_the_council_s_area(tmp_p
     assert [c for _, c in got.areas] == [True, False, None] and got.sources == {fp.HOBART_FOOTPATHS}
     assert got.areas[0][0].area == pytest.approx(18)
     assert read([box], old) is None and read([(511000, 5411000, 512000, 5412000)], path) is None
+
+
+def test_the_track_lists_which_footpaths_are_the_council_s_and_which_are_osm_s():
+    p = planned(strip(0, 2.5), tags={"highway": "residential", "sidewalk": "both"})
+    assert p.path_by["L"][500] == kerbs.PATH_COUNCIL and p.path_by["R"][500] == kerbs.PATH_TAGS
+    assert planned(strip(0, 2.5)).path_by["R"][500] == kerbs.PATH_COUNCIL  # it has none there
+    assert plan_of().path_by == {}
+    n = len(p.cbd)
+    c = {"s": np.arange(n, dtype=float), "xy": np.column_stack([np.arange(n, dtype=float), np.zeros(n)]),
+         "heading": np.zeros(n)}
+    council = [fp.ATTRIBUTIONS[fp.HOBART_FOOTPATHS]]
+    items = section_stage._combined_footpaths(c, p, council)
+    assert combined.mixed(items)
+    left = next(i for i in items if i.properties["side"] == "left" and i.properties["from_m"] <= 500 <= i.properties["to_m"])
+    right = next(i for i in items if i.properties["side"] == "right" and i.properties["from_m"] <= 500 <= i.properties["to_m"])
+    assert left.credits == council and left.properties["width_m"] == pytest.approx(2.5, abs=0.1)
+    assert right.credits == [OSM] and left.geometry.centroid.y > 0 > right.geometry.centroid.y
+    assert not combined.mixed(section_stage._combined_footpaths(c, planned(strip(0, 2.5)), council))

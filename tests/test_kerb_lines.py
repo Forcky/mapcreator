@@ -110,7 +110,7 @@ def test_the_region_reads_a_council_s_lines_in_its_own_zone_only(tmp_path):
     box, settings = (x - 5, y - 5, x + 5, y + 5), SimpleNamespace(kerb_lines=str(path), act_assets="")
     assert regions.australia(56).kerb_lines([box], settings).sources == {kl.GOLD_COAST}
     assert regions.australia(55).kerb_lines([box], settings) is None  # the ACT's, from its own mirror
-    assert not regions.TASMANIA.kerb_lines([box], settings).lines
+    assert regions.TASMANIA.kerb_lines([box], settings) is None
 
 
 def test_the_seal_s_edge_is_a_kerb_only_where_no_kerb_line_is_near():
@@ -199,6 +199,7 @@ def test_without_the_mirror_a_road_in_a_council_s_area_gets_a_warning_and_the_ru
     houses = [shapely.box(526000 + x, 5251015, 526008 + x, 5251025) for x in np.arange(300, 700, 12)]
 
     class Region:
+        epsg = 28355
         buildings = staticmethod(lambda bbox, st: houses)
         parcels = None
         buildings_attribution = parcels_attribution = None
@@ -228,6 +229,27 @@ def test_a_council_kerb_wider_than_the_rule_s_edge_and_a_bare_side_are_both_kept
         assert trees.contains(shapely.Point(500, y)), y  # kerbed side's street-tree place
     assert not trees.contains(shapely.Point(500, 9.0 + 0.9))
     assert buildings.contains(shapely.Point(500, -p.half["R"][500] - 1.9))
+
+
+def test_a_kerb_comes_in_to_a_tight_bend_gently_and_never_stands_out_in_it_as_a_nose():
+    """Wide kerbs either side of a bend that can't be: the road narrows on its way in and widens on its way out, by
+    BEND_FLARE at most, and stands as it was away from the bend."""
+    half, cap = np.full(201, 7.0), np.full(201, 99.0)
+    cap[95:106] = 4.0
+    got = kerbs.flared(half, cap, 1.0)
+    assert got[95:106] == pytest.approx(4.0) and np.abs(np.diff(got)).max() <= kerbs.BEND_FLARE + 1e-9
+    reach = int(np.ceil(3.0 / kerbs.BEND_FLARE))
+    assert (got[:95 - reach] == 7.0).all() and (got[106 + reach:] == 7.0).all()
+    assert kerbs.flared(half, np.full(201, 99.0), 1.0) is half  # no tight bend: nothing changes
+
+
+def test_a_short_bulge_beside_a_tight_bend_is_levelled_and_one_elsewhere_stays():
+    half, cap = np.full(301, 4.0), np.full(301, 99.0)
+    half[40:55] = half[156:170] = 6.0
+    half[175:] = 4.2
+    cap[145:156] = 3.8
+    got = kerbs.flared(half, cap, 1.0)
+    assert (got[40:55] == 6.0).all() and got[140:175].max() <= 4.2
 
 
 def test_the_road_never_reaches_past_the_middle_of_a_tight_bend():

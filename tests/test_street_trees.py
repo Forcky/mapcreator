@@ -499,7 +499,7 @@ def test_the_gold_coast_s_trees_but_the_park_ones_are_taken():
     assert [species.street_family(r[3]) for r in rows] == [species.CONIFER, species.BROADLEAF, species.TEA_TREE]
     # Placed beside the council's own kerbs, which cover the same ground.
     source = stp.OWN_KERBS[stp.GOLD_COAST_TREES]
-    assert stp.AREAS[stp.GOLD_COAST_TREES] == (kl.SOURCE_EPSG[source], kl.AREAS[source])
+    assert stp.AREAS[stp.GOLD_COAST_TREES] == (kl.EPSGS[source], kl.AREAS[source])
 
 
 def test_the_gold_coast_s_layer_is_read_by_its_object_id(monkeypatch):
@@ -530,7 +530,7 @@ def test_perth_s_trees_are_taken_without_planting_heights_or_what_isn_t_a_tree()
                                               ("5", "Erythrina x sykesii", 12.0, None), ("5", "Sea box", None, None)]
     assert species.street_family("Erythrina x sykesii") == species.BROADLEAF
     source = stp.OWN_KERBS[stp.PERTH_TREES]
-    assert stp.AREAS[stp.PERTH_TREES] == (kl.SOURCE_EPSG[source], kl.AREAS[source])
+    assert stp.AREAS[stp.PERTH_TREES] == (kl.EPSGS[source], kl.AREAS[source])
 
 
 # -- clear of signs -----------------------------------------------------------------------------------------------------

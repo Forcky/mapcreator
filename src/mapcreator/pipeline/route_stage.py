@@ -12,12 +12,14 @@ from dataclasses import asdict
 
 import httpx
 import numpy as np
+import shapely
 from scipy.spatial import cKDTree
 
 from mapcreator.config import Settings
 from mapcreator.core import bridge_records, stone_arches
 from mapcreator.core import centreline
 from mapcreator.core import circuit as circuit_core
+from mapcreator.core import combined
 from mapcreator.core import crossings as crossings_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import junctions as junctions_core
@@ -35,6 +37,7 @@ from mapcreator.job import Job, Junctions
 from mapcreator.pipeline import race_track
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import venues
+from mapcreator.providers.base import OSM, OSM_LINES
 from mapcreator.providers.osm import graph as osm_graph
 from mapcreator.providers.osm import index as osm_index
 from mapcreator.providers.osm import line_fixes
@@ -915,6 +918,7 @@ def _reversed(route: osm_graph.Route, order: dict, i0: int, i1: int) -> bool:
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     region = job_region(job.waypoints)
+    combined.clear(work.stage(STAGE))
 
     data = osm_roads.for_bbox(_bbox(job, 0.02), settings)
     tracks, routable = tracks_for(_bbox(job, 0.02), settings)
@@ -1001,7 +1005,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # The tagged nodes on the roads and tracks: the gates, cattle grids and fords on the route (`core.gates`), and with
     # the junctions the signals, signs and crossings.
     if raceway is None:
-        summary |= _write_gates(road_nodes, route, region, work)
+        summary |= _write_gates(road_nodes, route, region, settings, work)
     else:
         (work.stage(STAGE) / gates_core.FILE).unlink(missing_ok=True)
     if job.junctions == Junctions.CLOSED and raceway is None:
@@ -1095,20 +1099,38 @@ def _street_details(region, settings: Settings,
     return {"stops": stops, "bans": bans}, None
 
 
-def _write_gates(road_nodes: tuple[list | None, str | None], route: osm_graph.Route, region, work: WorkDir) -> dict:
+def _write_gates(road_nodes: tuple[list | None, str | None], route: osm_graph.Route, region, settings: Settings,
+                 work: WorkDir) -> dict:
     """Write gates.json (`core.gates.find`): the gates, cattle grids and fords on the route, from the tagged road nodes
     (`_road_nodes`) and the ways tagged as fords. Without the nodes (an OSM index from before layout 6 keeps none on
     the tracks, and one from before layout 4 none at all) only the fords mapped as a way are found, and the file says
-    why."""
+    why. The state's own records near the route (`Region.road_points`) take the place of OSM's where it has more, and
+    its source is credited where one is used."""
     nodes, why = road_nodes
+    records = []
+    if region.road_points is not None:
+        try:
+            records = region.road_points(route.xy, settings)
+        except Exception as e:  # noqa: BLE001 - OSM's own are kept
+            log.warning("no state records of gates, cattle grids or fords (%s: %s)", type(e).__name__, e)
     seg_tags = [{**route.ways[int(w)]["tags"], "id": route.ways[int(w)]["id"]} for w in route.seg_way]
-    found = gates_core.find(route.xy, seg_tags, nodes or [], to_lonlat=region.to_lonlat())
+    found = gates_core.find(route.xy, seg_tags, nodes or [], records=records, to_lonlat=region.to_lonlat())
     found = {"version": found.pop("version"), "crs": f"EPSG:{region.epsg}",
              **({"unavailable": why} if why is not None else {}), **found}
     work.write_json(STAGE, gates_core.FILE, found)
+    used = {r["source"] for k in ("gates", "fords", "floodways") for r in found[k] if "source" in r}
+    _credit(work, [region.road_points_attributions[k] for k in sorted(used)])
+    if used:  # picked over OSM's for having more of them on the route, so written whether or not OSM's are here too
+        combined.write(work.stage(STAGE), "gates_and_fords", [
+            combined.Item(shapely.Point(r["xy"]), [region.road_points_attributions[r["source"]] if "source" in r else OSM],
+                          {"kind": r["kind"], "at_m": r["at_m"]})
+            for k in ("gates", "fords", "floodways") for r in found[k]], region.to_lonlat(), chosen=True)
     kinds = [r["kind"] for r in found["gates"]]
     return {"gates": {"gates": kinds.count("gate"), "cattle_grids": kinds.count("cattle_grid"),
-                      "fords": len(found["fords"])}}
+                      "fords": len(found["fords"])}
+            | ({"floodways": len(found["floodways"])} if found["floodways"] else {})
+            | ({"from_state_records": sum("source" in r for k in ("gates", "fords", "floodways") for r in found[k])}
+               if used else {})}
 
 
 def gates(work: WorkDir) -> dict | None:
@@ -1403,6 +1425,12 @@ def _write_railways(ways: dict, data: dict, route: osm_graph.Route, route_nodes:
     work.write_json(STAGE, railways.FILE, {"version": doc.pop("version"), "crs": f"EPSG:{region.epsg}", **doc})
     if any("record" in (c["control_from"] or "") for c in doc["crossings"]):
         _credit(work, [region.level_crossings_attribution])
+        # Where each crossing is comes from OSM, and what controls it from the record, OSM or both.
+        combined.write(work.stage(STAGE), "level_crossings", [
+            combined.Item(shapely.Point(x["xy"]),
+                          [OSM_LINES] + [region.level_crossings_attribution] * ("record" in (x["control_from"] or "")),
+                          {"control": x["control"], "control_from": x["control_from"], "name": x["name"]})
+            for x in doc["crossings"]], region.to_lonlat())
     return {"railways": {"lines": len(doc["lines"]), "level_crossings": len(doc["crossings"])}}
 
 
