@@ -1,0 +1,122 @@
+"""The ready-made tracks: a few well-known ones that anyone can download from `tracks.html` without building anything.
+
+The site builds them itself, through the same queue and worker as everyone's, so nothing is uploaded by hand. When a
+worker asks for a job and nobody is waiting, the web app gives it an example whose last good build is `REBUILD_S` old
+(`db.JobStore.queue_due_example`), so new features reach these tracks within a week of going live. The page always
+links to the newest build that succeeded: one that fails, validation included, changes nothing on the page, and is
+tried again after `RETRY_S`. A good build is kept for `keep_days` like any other, so a track that hasn't built for that
+long says so rather than linking to a download that has gone.
+
+To add a track: put its job in `examples/<name>.json`, copy it here (the web image holds only the package; a test
+compares the two), and add its picture as `static/examples/<name>.jpg`: 1280 x 720, no metadata, made from the track
+itself. Add only a track someone has looked at in the game.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from html import escape
+from urllib.parse import quote
+
+from mapcreator.job import Job, public_track_id
+from mapcreator.service.db import JobRecord, route_hash
+
+DAY_S = 86400.0
+REBUILD_S = 7 * DAY_S
+RETRY_S = DAY_S
+# Build dates are shown in eastern Australia's standard time. A fixed offset: the slim image has no time zone files.
+AEST = timezone(timedelta(hours=10))
+MARK = "<!-- tracks -->"  # where the page takes the tracks
+
+
+@dataclass(frozen=True)
+class Example:
+    name: str  # the job's track_id, its file in `examples/` and its picture's name
+    title: str
+    kind: str
+    text: str
+    picture: str  # what the picture shows, for people who can't see it
+    points: tuple[tuple[float, float], ...]  # lon, lat
+    options: tuple[tuple[str, object], ...] = ()  # the job's other fields
+
+    def job(self) -> Job:
+        """The job as the hosted service builds it, under an id that stays the same at every rebuild, so Content
+        Manager takes a newer download as an update."""
+        job = Job.model_validate({"track_id": self.name, **dict(self.options),
+                                  "waypoints": [{"lon": lon, "lat": lat} for lon, lat in self.points]})
+        return job.model_copy(update={"track_id": public_track_id(self.name, route_hash(job))})
+
+
+RACE_TRACK = (("layouts", "forward"), ("spectators", True), ("circuit", True))
+
+EXAMPLES: tuple[Example, ...] = (
+    Example(
+        name="baskerville", title="Baskerville Raceway", kind="Race track, north of Hobart, Tasmania",
+        text="A short, hilly lap, driven anticlockwise. It has its pit lane, a painted grid for 26 cars, start "
+             "lights, marshal posts, tyre walls and the footbridge over the track.",
+        picture="The run onto Baskerville's main straight: the painted grid, tyre walls, the pit building and "
+                "spectators on the bank.",
+        points=((147.2956068, -42.7455124), (147.2971522, -42.7460962), (147.2973051, -42.7470899),
+                (147.2975799, -42.7438498), (147.2956068, -42.7455124)),
+        options=RACE_TRACK),
+    Example(
+        name="symmons_plains", title="Symmons Plains Raceway", kind="Race track, south of Launceston, Tasmania",
+        text="Long straights joined by a tight hairpin, driven anticlockwise. It comes with two layouts: the car "
+             "circuit, and the one with the bus stop that motorcycles use. Both have the pit lane and a grid for 26 "
+             "cars.",
+        picture="Symmons Plains: ripple strips and a gravel trap, with the footbridge ahead and spectators on the "
+                "bank.",
+        points=((147.2500984, -41.6580373), (147.2510125, -41.6595341), (147.2569299, -41.66328),
+                (147.2518133, -41.6557668), (147.2500984, -41.6580373)),
+        options=RACE_TRACK),
+)
+
+
+def _km(metres: float) -> str:
+    return f"{metres / 1000:.1f} km" if metres >= 10_000 else f"{metres / 1000:.2f} km"
+
+
+def _facts(record: JobRecord) -> list[tuple[str, str]]:
+    summary = (record.result or {}).get("summary") or {}
+    layouts = [v for v in summary.get("layouts") or [] if v.get("name") and v.get("length_m")]
+    facts = []
+    if len(layouts) > 1:
+        # A layout is named "<track>: <layout>" for the game's list; here the track's name is right above.
+        track = f"{summary.get('title')}: "
+        facts.append(("Layouts", "; ".join(f"{v['name'].removeprefix(track)}, {_km(v['length_m'])}" for v in layouts)))
+    elif summary.get("length_m"):
+        facts.append(("Length", _km(summary["length_m"])))
+    if summary.get("zip_mb"):
+        facts.append(("Download", f"{summary['zip_mb']:.0f} MB"))
+    if record.finished_at:
+        built = datetime.fromtimestamp(record.finished_at, AEST)
+        facts.append(("Last built", f"{built.day} {built:%B %Y}"))
+    return facts
+
+
+def _card(example: Example, record: JobRecord | None, link: Callable[[JobRecord], str]) -> str:
+    name, title = escape(example.name), escape(example.title)
+    out = [f'<article class="track" id="{name}">',
+           f'<img src="examples/{name}.jpg" width="1280" height="720" loading="lazy" alt="{escape(example.picture)}">',
+           '<div class="track-body">', f"<h2>{title}</h2>", f'<p class="track-kind">{escape(example.kind)}</p>',
+           f"<p>{escape(example.text)}</p>"]
+    if record is None:
+        out.append('<p class="notice">This track is waiting to be built. Please look again later.</p>')
+    else:
+        url = link(record)
+        install = "acmanager://install?url=" + quote(url, safe="")
+        out.append('<dl class="summary">'
+                   + "".join(f"<dt>{k}</dt><dd>{escape(v)}</dd>" for k, v in _facts(record)) + "</dl>")
+        out.append('<div class="downloads">'
+                   f'<a class="button button-primary" href="{escape(install)}" '
+                   f'aria-label="Install {title} with Content Manager">Install with Content Manager</a>'
+                   f'<a class="button" href="{escape(url)}" aria-label="Download {title} as a zip" download>'
+                   "Download the zip</a></div>")
+    return "\n".join([*out, "</div>", "</article>"])
+
+
+def render(html: str, good: dict[str, JobRecord], link: Callable[[JobRecord], str]) -> str:
+    """The page with every example in it. `good` has each one's newest good build, `link` gives a build's download."""
+    return html.replace(MARK, "\n".join(_card(e, good.get(e.name), link) for e in EXAMPLES), 1)

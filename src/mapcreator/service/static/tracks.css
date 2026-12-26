@@ -1,0 +1,65 @@
+/* The ready-made tracks (tracks.html), on top of style.css. */
+
+.tracks {
+  width: 100%;
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 2.5rem;
+}
+
+.tracks-intro {
+  max-width: 46rem;
+}
+
+.tracks-intro .button {
+  display: inline-flex;
+  align-items: center;
+}
+
+.track-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+  gap: 1.25rem;
+  margin: 1.5rem 0;
+}
+
+.track {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.track img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.track-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding: 1rem;
+}
+
+.track-body h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.track-body p {
+  margin: 0.5rem 0;
+}
+
+.track-body .track-kind {
+  margin: 0;
+  color: var(--muted);
+}
+
+.track-body .downloads {
+  margin-top: auto;
+  padding-top: 0.75rem;
+}

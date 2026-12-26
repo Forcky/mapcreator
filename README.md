@@ -8,7 +8,7 @@ Generate drivable [Assetto Corsa](https://www.assettocorsa.it/) tracks from real
 
 **Requirements:** the tracks need Assetto Corsa on PC with [Custom Shaders Patch](https://acstuff.club/patch/) (CSP), which draws their trees, grass, water and night lighting. They aren't built to work without it (see "Without CSP" in `docs/known-issues.md`). Tested with CSP 0.2.11.
 
-**Hosted service:** running at [mapcreator.com.au](https://mapcreator.com.au). The map page, job queue and build worker are in `src/mapcreator/service/`; [docs/deploy.md](docs/deploy.md) says how to run your own.
+**Hosted service:** running at [mapcreator.com.au](https://mapcreator.com.au). It can also offer a few ready-made tracks, rebuilt weekly (`src/mapcreator/service/example_tracks.py`). The map page, job queue and build worker are in `src/mapcreator/service/`; [docs/deploy.md](docs/deploy.md) says how to run your own.
 
 Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md). Developing on a machine with Assetto Corsa: start with [docs/dev-handover.md](docs/dev-handover.md).
 

@@ -59,7 +59,8 @@ mapcreator-admin = "mapcreator.service.admin:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"mapcreator.service" = ["static/*.html", "static/*.js", "static/*.css", "static/vendor/*/*"]
+"mapcreator.service" = ["static/*.html", "static/*.js", "static/*.css", "static/*.svg", "static/examples/*.jpg",
+                        "static/vendor/*/*"]
 # The sign font (`core.lettering`) and its licence, which the OFL asks to go with it.
 "mapcreator.core" = ["fonts/*.ttf", "fonts/OFL.txt"]
 
