@@ -85,6 +85,52 @@ def test_the_level_comes_from_the_shore_not_the_bathymetry():
     assert len(bodies) == 1 and bodies[0].level == pytest.approx(0.2, abs=0.05)
 
 
+def paddock(x, y):
+    """Ground falling 1 in 80 to the south, with LAKE dug 0.8 m into the low side of it and its water at 4 m."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    return np.where(shapely.contains_xy(LAKE, x, y), 4.0, np.maximum(4.2 + (y - N0 - 70) / 80.0, 4.2))
+
+
+def over_the_ground(b, ground, off=2.0):
+    """How much of the ground `off` metres outside a body its water stands over."""
+    ring = shapely.get_coordinates(shapely.segmentize(b.polygon.buffer(off).boundary, 2.0))
+    return np.mean(ground(ring[:, 0], ring[:, 1]) < b.level - 0.05)
+
+
+@pytest.mark.parametrize("east, north", [(0, 0), (6, 0), (0, 6), (0, -6), (-5, 5)])
+def test_a_lake_mapped_a_few_metres_off_does_not_stand_over_the_grass(east, north):
+    moved = shapely.affinity.translate(LAKE, east, north)
+    (b,) = water.mapped([water.Mapped(moved, flowing=False)], *corridor_and_road(), paddock)
+    assert over_the_ground(b, paddock) <= water.LAKE_BANK_SHARE
+    assert 3.8 < b.level < 4.3  # and it isn't far under its banks either
+
+
+def test_satellite_water_does_not_stand_over_the_grass():
+    moved = shapely.affinity.translate(LAKE, 5, 5)
+    (b,) = water.bodies(lambda x, y: shapely.contains_xy(moved, x, y), region(), paddock)
+    assert over_the_ground(b, paddock) <= water.LAKE_BANK_SHARE and 3.8 < b.level < 4.3
+
+
+def test_a_lake_by_a_creek_keeps_its_level_where_the_creek_is_low():
+    # A creek 1.5 m lower runs out of it, and a river mapped beside it isn't its bank.
+    def drained(x, y):
+        x, y = np.asarray(x, float), np.asarray(y, float)
+        return np.where((np.abs(x - E0 - 200) < 4) & (y < N0 + 71), 2.5, paddock(x, y))
+
+    (b,) = water.mapped([water.Mapped(LAKE, flowing=False)], *corridor_and_road(), drained)
+    assert b.level == pytest.approx(4.0, abs=0.05)
+
+
+def test_the_sea_is_not_pulled_down_by_the_depths_outside_its_outline():
+    bay = shapely.box(E0 - 200, N0 + 60, E0 + 600, N0 + 200)
+
+    def deep(x, y):  # the water goes on past the satellite's outline, and deeper
+        return np.where(np.asarray(y, float) > N0 + 210, -10.0, np.where(np.asarray(y, float) > N0 + 60, 0.2, 3.0))
+
+    (b,) = water.bodies(lambda x, y: shapely.contains_xy(bay, x, y), region(), deep)
+    assert b.level == pytest.approx(0.2, abs=0.05)
+
+
 def test_large_water_near_sea_level_is_the_sea():
     bay = shapely.box(E0 - 400, N0 + 40, E0 + 800, N0 + 300)
     bodies = water.bodies(lambda x, y: shapely.contains_xy(bay, x, y), region(), lambda x, y: np.full(np.shape(x), 0.3))
