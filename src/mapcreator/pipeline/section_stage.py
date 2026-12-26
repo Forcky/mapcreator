@@ -554,7 +554,7 @@ def stubs(work: WorkDir, job: Job) -> list[dict]:
 # Another leg of the route is looked for this far past the road's own half width (`core.own_legs`), twice over: past
 # that, both have room for a kerb, a footpath and the ground behind it.
 LEGS_BESIDE_M = 6.0
-SURVEY_PAD_M = 120.0  # a surveyed stretch is up to 100 m long, and only an end of it may be near the route
+SURVEY_PAD_M = survey_core.DRIFT_M + 50.0  # the surveys are read this far round the route
 # The kerb plan's summary and its sources' credits (`core.kerbs`), for the later stages.
 KERBS = "kerbs.json"
 ATTRIBUTIONS = "attributions.json"

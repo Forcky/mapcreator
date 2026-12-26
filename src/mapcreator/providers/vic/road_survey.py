@@ -16,7 +16,11 @@ codes (the portal's data dictionary, read 26 Dec 2026):
 - carriageway: 1 and 2 (A and B) one side of a divided road, 3 undivided.
 
 iRAP's sides are the driver's and the passenger's: in Australia the driver's is the right, the passenger's the left,
-going the way the row runs.
+going the way the row runs. (Checked on the file's divided roads: the other carriageway lies to
+the right of a row 11,319 times and to the left 18 times.)
+
+**Positions** are good to a few metres in the open and to 150 m under the tall forest of the Black Spur, where the
+distance along the road (`Distance`, km) still holds: `core.road_survey` places those rows by it.
 
 **What that leaves open.** A row says that a barrier is there, not where in its 100 m it starts and stops; its
 distance and widths are bands. The object coded is the one that matters most to safety, so a short barrier beside a
@@ -62,7 +66,7 @@ SHOULDER_M = {1: (2.4, 2.4), 2: (1.0, 2.4), 3: (0.0, 1.0), 4: (0.0, 0.0)}  # "2.
 LANE_M = {1: (3.25, OPEN_M), 2: (2.75, 3.25), 3: (0.0, 2.75)}
 # The columns read, by their names with everything but letters and digits dropped.
 COLUMNS = {"lat": "latitude", "lon": "longitude", "end_lat": "endlatitude", "end_lon": "endlongitude",
-           "length": "length", "carriageway": "carriageway", "lane": "lanewidth",
+           "length": "length", "road": "roadname", "distance": "distance", "carriageway": "carriageway", "lane": "lanewidth",
            "object_r": "roadsideseveritydriversideobject", "distance_r": "roadsideseveritydriversidedistance",
            "object_l": "roadsideseveritypassengersideobject", "distance_l": "roadsideseveritypassengersidedistance",
            "shoulder_r": "pavedshoulderdriverside", "shoulder_l": "pavedshoulderpassengerside"}
@@ -96,8 +100,13 @@ def stretch(row: dict) -> Stretch | None:
         return None
     if a == b or not length > 0:
         return None
+    try:
+        at_m = round(float(row["distance"]) * 1000.0, 1)
+    except (TypeError, ValueError):
+        at_m = None
     return Stretch(shapely.LineString([a, b]), _side(row, "l"), _side(row, "r"), LANE_M.get(_code(row["lane"])),
-                   one_way=_code(row["carriageway"]) in (1, 2), length_m=length)
+                   one_way=_code(row["carriageway"]) in (1, 2), length_m=length,
+                   road=f"{row['road']} {row['carriageway']}", at_m=at_m)
 
 
 def csv_url(record: dict) -> str:

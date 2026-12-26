@@ -1,6 +1,7 @@
 """A road authority's survey beside the route (`core.road_survey`): matching its stretches and mapped barriers to the
 stations, where the barriers' ends go, how wide the lanes are, the mirror, and Victoria's survey."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -79,6 +80,31 @@ def test_a_stretch_over_the_route_s_start_covers_what_is_on_it():
 def test_a_divided_road_s_other_carriageway_is_not_the_route_s():
     a = along(Survey([row(100, 200, left=RAIL, y=-12.0, one_way=True), row(200, 100, left=WIRE, y=1.0, one_way=True)]))
     assert (a.barrier["L"][100:201] == rs.CODES[RAIL]).all() and (a.barrier["R"][100:201] == rs.CODES[NONE]).all()
+
+
+def test_stretches_whose_position_wandered_are_placed_by_their_distance_along_the_road():
+    def road(gap=0.0, off=60.0):
+        near = [row(0, 100, left=NONE), row(400, 500, left=NONE)]
+        lost = [row(110, 190, left=RAIL, y=off), row(290, 210, left=WIRE, y=-off), row(300, 390, left=RAIL, y=off)]
+        at = [1000.0, 1400.0 + gap, 1100.0, 1200.0, 1300.0]
+        return Survey([replace(st, road="A", at_m=m, length_m=100.0) for st, m in zip(near + lost, at)])
+
+    left = along(road()).barrier["L"]
+    assert (left[105:195] == rs.CODES[RAIL]).all() and (left[205:295] == rs.CODES[WIRE]).all()
+    assert (left[305:395] == rs.CODES[RAIL]).all() and (left[405:495] == rs.CODES[NONE]).all()
+    for other in (road(gap=300.0), road(off=200.0)):  # the route went another way, or the survey was somewhere else
+        assert (along(other).barrier["L"][105:395] == rs.UNKNOWN).all()
+
+
+def test_past_the_last_matched_stretch_the_distance_holds_to_the_route_s_end_or_not_at_all():
+    def road(offs):
+        y = [0.0, 0.0, *offs]
+        return Survey([replace(row(100 * k + 1, 100 * k + 99, left=RAIL, y=y[k]), road="A", at_m=100.0 * k, length_m=100.0)
+                       for k in range(len(y))])
+
+    assert (along(road([40, 60, 80, 60])).barrier["L"][205:] == rs.CODES[RAIL]).all()
+    assert (along(road([40, 80, 200, 320])).barrier["L"][205:] == rs.UNKNOWN).all()  # it left the road
+    assert (along(road([40, 60])).barrier["L"][205:] == rs.UNKNOWN).all()  # the road ended first
 
 
 def test_the_slope_places_a_barrier_s_ends_within_its_last_100_m():
@@ -189,30 +215,32 @@ def test_the_survey_comes_back_from_its_files(tmp_path):
     np.testing.assert_array_equal(b.lane[0], a.lane[0])
 
     st = Stretch(shapely.LineString([(145.0, -37.0), (145.001, -37.0)]), Side(RAIL, (1.0, 5.0), (0.0, 1.0)), Side(None),
-                 (2.75, 3.25), True, 100.0)
+                 (2.75, 3.25), True, 100.0, road="A 1", at_m=1200.0)
     bar = Barrier(shapely.LineString([(145.0, -37.0), (145.001, -37.0)]), CONCRETE)
     path = tmp_path / "m.sqlite"
     assert mirror.write_mirror(path, Survey([st], [bar], {"": shapely.box(144, -38, 146, -36)}), {}, epsg=4326) == 2
     got = mirror.read(path, (144.9, -37.1, 145.1, -36.9), 4326, "S")
-    assert got.stretches == [Stretch(st.line, st.left, st.right, st.lane_m, True, 100.0, "S")]
+    assert got.stretches == [Stretch(st.line, st.left, st.right, st.lane_m, True, 100.0, "S", "A 1", 1200.0)]
     assert got.barriers == [Barrier(bar.line, CONCRETE, "S")] and list(got.complete) == ["S"]
     assert not mirror.read(path, (140.0, -37.1, 140.1, -36.9), 4326).stretches
     assert len(got.merged(got).stretches) == 1
 
 
-HEADER = ["Road name", "Carriageway", "Length", "Latitude", "Longitude", "End Latitude", "End Longitude", "Lane width",
+HEADER = ["Road name", "Distance", "Carriageway", "Length", "Latitude", "Longitude", "End Latitude", "End Longitude", "Lane width",
           "Roadside severity - driver-side distance", "Roadside severity - driver-side object",
           "Roadside severity - passenger-side distance", "Roadside severity - passenger-side object",
           "Paved shoulder - driver-side", "Paved shoulder - passenger-side"]
 
 
 def test_victoria_s_codes():
-    line = "A Road,3,0.1,-37.0,145.0,-37.0,145.001,2,3,4,2,1,4,2"
+    line = "A Road,1.25,3,0.1,-37.0,145.0,-37.0,145.001,2,3,4,2,1,4,2"
     st = vic.stretch(next(vic.rows([",".join(HEADER), line])))
     assert st.left == Side(RAIL, (1.0, 5.0), (1.0, 2.4)) and st.right == Side(WIRE, (5.0, 10.0), (0.0, 0.0))
     assert st.lane_m == (2.75, 3.25) and not st.one_way and st.length_m == pytest.approx(100.0)
     tree = vic.stretch(next(vic.rows([",".join(HEADER), line.replace(",2,1,4,2", ",2,11,4,2").replace(",3,0.1", ",1,0.1")])))
     assert tree.left.barrier == NONE and tree.one_way
+    assert (st.road, st.at_m) == ("A Road 3", 1250.0)
+    assert vic.stretch(next(vic.rows([",".join(HEADER), line.replace("145.001", "145.0")]))) is None  # no length
     with pytest.raises(ValueError, match="lanewidth"):
         list(vic.rows([",".join(h for h in HEADER if h != "Lane width"), line]))
 

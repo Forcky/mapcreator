@@ -26,6 +26,12 @@ route, and as far apart along it as the piece is long. So a chord across a bend 
 road crossing the route doesn't. A piece with one end on the route (where the route joins the road, or begins)
 is followed from that end while it keeps beside the route. The nearest stretch wins a station; one carriageway of a
 divided road (`one_way`) matches only a route driven its way.
+
+A survey vehicle's position wanders under tall forest and between steep hills, by up to 150 m, while the distance it
+has driven stays right. So where a survey gives each stretch's distance along its road (`road`, `at_m`), the unmatched
+ones are placed by that distance from those matched (`_by_distance`), if the route stays within DRIFT_M of where the
+survey puts them: between two matched stretches, where the route is as long between them as the road is; and past the
+last one, where that holds all the way to the route's end. So a route that turns off the road takes nothing more of it.
 """
 
 from __future__ import annotations
@@ -54,6 +60,9 @@ MATCH_M = 15.0  # how far a stretch's end may be from the centreline and still b
 PIECE_M = 100.0
 LENGTH_SLACK = 0.25  # how far a piece's length along the route may be from its own, as a share of it...
 LENGTH_SLACK_M = 10.0  # ...and this much more
+DRIFT_M = 160.0  # how far off a stretch placed by its distance along its road may be
+WHOLE = 0.15  # a stretch matched over its length, give or take this share of it, places the others of its road
+CHAIN_SLACK, CHAIN_SLACK_M = 0.05, 20.0  # how near the route's length between two matched stretches is to the road's
 BEARING_DEG = 30.0  # a piece matched by one end only runs within this of the route's bearing
 SAMPLE_M = 2.0  # a mapped barrier's line is read this often
 BARRIER_REACH_M = 15.0  # a mapped barrier further beyond the road's edge isn't this road's
@@ -91,6 +100,8 @@ class Stretch:
     one_way: bool = False
     length_m: float | None = None  # along the road, where `line` is only its two ends
     source: str = ""  # whose credit it needs, where a region has more than one
+    road: str = ""  # which surveyed road it's a length of, and how far along that road (the same point of every stretch)
+    at_m: float | None = None
 
 
 @dataclass(frozen=True)
@@ -211,6 +222,55 @@ def _match(tree, s, xy, heading, a, b, length) -> tuple[int, int, float] | None:
     return (i, j, d) if from_a else (j, i, d)
 
 
+def _by_distance(s, xy, stretches: list[Stretch], placed: dict[int, tuple[int, int]]) -> list[tuple]:
+    """The unmatched stretches of the roads that others are matched on, by their distance along those roads: each with
+    the stations it covers, in its own direction, and how far off it is. `placed`: each wholly matched stretch's
+    stations, by its place in `stretches`."""
+    roads: dict[tuple, list[int]] = {}
+    for n, st in enumerate(stretches):
+        if st.road and st.at_m is not None:
+            roads.setdefault((st.source, st.road, st.one_way), []).append(n)
+    out = []
+
+    def put(n: int, mid: float, forward: bool) -> tuple | None:
+        """Stretch `n` with its middle at `mid`, or None where the survey was too far from there."""
+        st = stretches[n]
+        half = float(st.length_m or st.line.length) / 2 * (1 if forward else -1)
+        i, j = np.clip(np.searchsorted(s, (mid - half, mid + half)), 0, len(s) - 1)
+        ends = shapely.get_coordinates(st.line)[[0, -1]]
+        # Over the route's end, only the stretch's end that is on it can be near it.
+        on = [0.0 <= m - s[0] and m <= s[-1] for m in (mid - half, mid + half)]
+        off = [float(np.hypot(*(xy[k] - e))) for k, e, here in zip((i, j), ends, on) if here]
+        return (st, int(i), int(j), max(off)) if i != j and off and max(off) <= DRIFT_M else None
+
+    for chain in roads.values():
+        chain.sort(key=lambda n: stretches[n].at_m)
+        at = [stretches[n].at_m for n in chain]
+        known = [k for k, n in enumerate(chain) if n in placed]
+        if len(known) < 2:
+            continue
+        mid = {k: float(s[list(placed[chain[k]])].mean()) for k in known}
+        forward = {k: placed[chain[k]][1] > placed[chain[k]][0] for k in known}
+        for p, q in zip(known, known[1:]):
+            road, route = at[q] - at[p], mid[q] - mid[p]
+            if forward[p] == forward[q] and abs(abs(route) - road) <= CHAIN_SLACK * road + CHAIN_SLACK_M:
+                out += [put(chain[k], mid[p] + route * (at[k] - at[p]) / road, forward[p]) for k in range(p + 1, q)]
+        for p, inner, on in ((known[0], known[1], range(known[0] - 1, -1, -1)),
+                             (known[-1], known[-2], range(known[-1] + 1, len(chain)))):
+            way = 1.0 if (mid[p] > mid[inner]) == (at[p] > at[inner]) else -1.0
+            tail = []
+            for k in on:
+                m = mid[p] + way * (at[k] - at[p])
+                got = put(chain[k], m, forward[p])
+                if got is None:
+                    break
+                tail.append(got)
+                if min(got[1:3]) == 0 or max(got[1:3]) == len(s) - 1:  # the route's end, so it never left the road
+                    out += tail
+                    break
+    return [v for v in out if v is not None]
+
+
 def project(s, xy, heading, half_l, half_r, survey: Survey) -> Along:
     """The survey along the route's stations, as the module describes. `half_l`, `half_r`: the road's edges, which a
     mapped barrier has to stand near."""
@@ -220,25 +280,33 @@ def project(s, xy, heading, half_l, half_r, survey: Survey) -> Along:
         return out
     tree = cKDTree(xy)
     nearest = np.full(len(s), np.inf)
-    for st in survey.stretches:
-        for a, b, length in _pieces(st):
-            got = _match(tree, s, xy, heading, a, b, length)
-            if got is None:
-                continue
-            i, j, d = got
-            if st.one_way and j < i:
-                continue
-            rows = np.arange(min(i, j), max(i, j) + 1)
-            rows = rows[d < nearest[rows]]
-            if not len(rows):
-                continue
-            nearest[rows] = d
-            out.sources.add(st.source)
-            out.lane[0][rows], out.lane[1][rows] = st.lane_m or (np.nan, np.nan)
-            for k, side in (("L", st.left), ("R", st.right)) if j > i else (("L", st.right), ("R", st.left)):
-                out.barrier[k][rows] = CODES.get(side.barrier, UNKNOWN)
-                out.near[k][rows], out.far[k][rows] = side.barrier_m or (np.nan, np.nan)
-                out.shoulder[k][0][rows], out.shoulder[k][1][rows] = side.shoulder_m or (np.nan, np.nan)
+
+    def take(st: Stretch, i: int, j: int, d: float) -> None:
+        if st.one_way and j < i:
+            return
+        rows = np.arange(min(i, j), max(i, j) + 1)
+        rows = rows[d < nearest[rows]]
+        if not len(rows):
+            return
+        nearest[rows] = d
+        out.sources.add(st.source)
+        out.lane[0][rows], out.lane[1][rows] = st.lane_m or (np.nan, np.nan)
+        for k, side in (("L", st.left), ("R", st.right)) if j > i else (("L", st.right), ("R", st.left)):
+            out.barrier[k][rows] = CODES.get(side.barrier, UNKNOWN)
+            out.near[k][rows], out.far[k][rows] = side.barrier_m or (np.nan, np.nan)
+            out.shoulder[k][0][rows], out.shoulder[k][1][rows] = side.shoulder_m or (np.nan, np.nan)
+
+    placed = {}
+    for n, st in enumerate(survey.stretches):
+        got = [_match(tree, s, xy, heading, *piece) for piece in _pieces(st)]
+        for match in got:
+            if match is not None:
+                take(st, *match)
+        length = float(st.length_m or st.line.length)
+        if all(got) and abs(abs(s[got[-1][1]] - s[got[0][0]]) - length) <= WHOLE * length:
+            placed[n] = (got[0][0], got[-1][1])
+    for st, i, j, d in _by_distance(s, xy, survey.stretches, placed):
+        take(st, i, j, max(d, MATCH_M))  # one matched by where it is comes first
     _mapped(s, xy, heading, {"L": np.asarray(half_l, float), "R": np.asarray(half_r, float)}, tree, survey, out)
     return out
 

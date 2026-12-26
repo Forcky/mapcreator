@@ -3,8 +3,8 @@ barriers, sealed shoulders and lane widths beside its roads. Each state's provid
 `Stretch`es and `Barrier`s (Victoria's `providers.vic.road_survey`); this writes and reads the file they share.
 
 The mirror (`FORMAT_VERSION`): table `meta` (format version, the CRS its lines are in, and the source's url, licence,
-fetched and modified dates), table `stretches` (the line as WKB and everything coded for it as a JSON object, which can gain a field without a new format), table `barriers`
-(line and kind), each with an R*Tree on its boxes, and table `complete` (areas where every barrier is mapped). `read`
+fetched and modified dates), table `stretches` (the line as WKB and everything coded for it as a JSON object, which can
+gain a field without a new format), table `barriers` (line and kind), each with an R*Tree on its boxes, and table `complete` (areas where every barrier is mapped). `read`
 takes a box in the route's CRS and gives what meets it, in that CRS. A refresh writes a new file and moves it into
 place, so no build reads a half-written one.
 """
@@ -60,7 +60,8 @@ def write_mirror(path: str | Path, survey: Survey | Iterable[Stretch], meta: dic
                     continue
                 if table == "stretches":
                     what = json.dumps({"left": _side(it.left), "right": _side(it.right), "lane_m": it.lane_m,
-                                       "one_way": it.one_way, "length_m": it.length_m})
+                                       "one_way": it.one_way, "length_m": it.length_m,
+                                       "road": it.road, "at_m": it.at_m})
                 elif it.kind in KINDS:
                     what = it.kind
                 else:
@@ -108,7 +109,7 @@ def read(path: str | Path, bbox: tuple[float, float, float, float], epsg: int, s
         lane = got.get("lane_m")
         stretches.append(Stretch(line, _to_side(got["left"]), _to_side(got["right"]),
                                  tuple(lane) if lane is not None else None, bool(got.get("one_way")),
-                                 got.get("length_m"), source))
+                                 got.get("length_m"), source, got.get("road", ""), got.get("at_m")))
     barriers = [Barrier(line, kind, source) for line, (_, kind) in zip(lines(found["barriers"]), found["barriers"])]
     if stored != epsg and areas:
         areas = list(reproject(areas, stored, epsg))
