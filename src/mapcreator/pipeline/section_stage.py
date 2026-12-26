@@ -699,6 +699,19 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
         state["council"] = "ok" if got.lines else "none_here"
         return got
 
+    width_source = getattr(region, "road_widths", None)
+
+    def widths(boxes):
+        """The councils' own road widths round the kerbed stretches (`providers.councils.road_widths`). Without them the
+        streets take the rule's."""
+        if width_source is None:
+            return None
+        try:
+            return width_source(boxes, settings)
+        except Exception as e:  # noqa: BLE001 - the rule's widths instead
+            log.warning("councils' road widths unavailable (%s: %s); widths from the town-road rule", type(e).__name__, e)
+            return None
+
     wrap = circuit_core.Wrap(c["s"], job.circuit)
     no_kerb = None
     if legs is not None:
@@ -709,15 +722,12 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
                         [r["tags"] for r in runs], wrap.out(half), wrap.out(half),
                         unsealed=wrap.out(unsealed), blocked=wrap.out(blocked), centroids=centroids, buildings=footprints,
                         parcels=parcels, reversed_runs=[bool(r.get("reversed")) for r in runs], council=council,
-                        divided_runs=[bool(r.get("divided")) for r in runs], no_kerb=no_kerb)
+                        divided_runs=[bool(r.get("divided")) for r in runs], widths=widths, no_kerb=no_kerb)
     if job.circuit:
         p = kerbs_core.unwrapped(p, wrap)
     p.summary["parcels"] = state["parcels"]
     p.summary["council_lines"] = state.get("council", "none")
-    if p.council:
-        from mapcreator.providers.councils import kerb_lines as kl
-
-        credits += [kl.ATTRIBUTIONS[name] for name in sorted(p.council) if name in kl.ATTRIBUTIONS]
+    credits += _council_credits(p)
     if p.any():
         credits[:0] = buildings_core.credits(building_sources, region)
         work.write_json(STAGE, KERBS, {"version": kerbs_core.FORMAT_VERSION, **p.summary})
@@ -728,13 +738,20 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     return p
 
 
-def _combined_kerbs(p: kerbs_core.Plan, c) -> list[combined.Item]:
-    """The kerbs planned, for the track's combined data (`core.combined`): a council's, and the town-road rule's where
-    it has none, which stand by OSM's `width` or the kind of road OSM says it is. They're one thing, how wide the road
-    is between its kerbs, from two sources."""
+def _council_credits(p: kerbs_core.Plan) -> list:
+    """The attributions of the councils a kerb plan took kerb lines or road widths from."""
     from mapcreator.providers.councils import kerb_lines as kl
+    from mapcreator.providers.councils import road_widths as rw
 
-    councils = [kl.ATTRIBUTIONS[name] for name in sorted(p.council) if name in kl.ATTRIBUTIONS]
+    known = kl.ATTRIBUTIONS | rw.ATTRIBUTIONS
+    return [known[name] for name in sorted(p.council) if name in known]
+
+
+def _combined_kerbs(p: kerbs_core.Plan, c) -> list[combined.Item]:
+    """The kerbs planned, for the track's combined data (`core.combined`): a council's (its kerb lines, or its road's
+    width), and the town-road rule's where it has none, which stand by OSM's `width` or the kind of road OSM says it is.
+    They're one thing, how wide the road is between its kerbs, from two sources."""
+    councils = _council_credits(p)
     s, items = np.asarray(c["s"], float), []
     for side, sign, name in (("L", 1, "left"), ("R", -1, "right")):
         on = p.kerb[side] > 0
