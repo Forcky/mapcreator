@@ -109,12 +109,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     else:
         fine = np.ones(len(line.s), dtype=bool)
     in_tunnel = _tagged(run_idx, runs, crossings_core.is_tunnel)
+    on_bridge = _tagged(run_idx, runs, crossings_core.is_bridge)
     # Where the mapped line runs up a cutting beside the road, profile the road's own strip instead: a strip as
     # wide as the road is mapped (its width tags, or the class default for its surface; core/section.py).
     width = sec.mapped_width([r["tags"] for r in runs], line.s, run_idx)
     strip = pf.road_strip_heights(wrap.s, wrap.out(line.xy), wrap.out(line.heading), dem.sample, wrap.out(z_raw),
                                   wrap.out(fine), width=wrap.out(width),
-                                  roofed=wrap.out(in_tunnel)) if not coarse else None
+                                  roofed=wrap.out(in_tunnel), bridge=wrap.out(on_bridge)) if not coarse else None
     # Where a road, a railway or a path crosses over the route, a hump the DEM shows there is bridged like the route's
     # own bridges.
     crossed = route_stage.crossings(work) + route_stage.crossing_lines(work)
@@ -122,7 +123,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     over_at = crossing_stations(line, route["xy"], over)
     under = pf.humps_under(wrap.s, wrap.out(z_raw) if coarse else strip.z, wrap.at(over_at))
     fill = wrap.out(_fill_mask(run_idx, runs)) | under
-    on_bridge = _tagged(run_idx, runs, crossings_core.is_bridge)
     mended, roof = np.zeros((2, len(wrap.s)), dtype=bool)
     if not coarse:  # the batter in front of a bridge's abutment isn't road either
         ends = pf.abutments(wrap.s, strip.z, wrap.out(on_bridge), wrap.out(fine) & ~strip.coarse)
