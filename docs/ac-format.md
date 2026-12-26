@@ -22,7 +22,7 @@ A job with `"layouts": "both"` produces:
 ```
 
 - **Single layout:** a job with `forward` or `reverse` gets `<track_id>.kn5` plus `data/`, `ai/`, `map.png` and `ui/` at the track root, with no `models_*.ini`.
-- **Shared geometry:** each layout's KN5 carries the full geometry. A shared geometry KN5 plus small per-layout logic KN5s would halve the download, but no generator has shown that working yet. **To confirm in game.**
+- **Shared geometry:** each layout's KN5 carries the full geometry, except on a track with damp road ("Damp road" below). There `<track_id>_shared.kn5` has everything the layouts have in common, each layout's own KN5 has its road, stage boards and `AC_*` dummies, and its `models_<layout>.ini` lists both. It works in game (`docs/known-issues.md`), so every track with two layouts could do the same.
 
 ## KN5
 
@@ -247,6 +247,9 @@ _EXT_PERLIN_PERSISTENCE=0.5
   - **Sources:** Michelin's "The Tyre: Grip" gives a damp road 0.8 of a dry one's grip at 60 km/h and 0.7 at 100 km/h. Paige-Green measured 5.9 m/s² of braking on dry unsealed roads and 5.3 on wet ones (0.90), as quoted in "Skid Resistance of Magnesium Chloride Roads".
   - **Our estimate:** 0.82 is 0.84 of the seal's 0.98, a little over Michelin's figure, since a shaded road is damp in patches and its wheel paths dry first. Gravel and dirt take the 0.90.
   - The AI's pace hints are multiplied by the square root of the grip ratio (0.915 on a seal), from 20 m before the change.
+  - **Damp and dry layouts:** a track with damp road has each layout twice, and the player picks the one that suits the day. The damp one keeps the layout's folder (`forward`, `reverse`) and is the default; the dry one is `forward_dry` or `reverse_dry`. A job for one direction gets `damp` and `dry`. Dry, the road has its usual grip, look and AI pace throughout.
+    - **Why it doesn't follow the game's temperature:** CSP's `[CONDITION_...]` has no input for it. A track script can read it, but CSP 0.2.11's script library documents no way to change a surface's friction while driving. The nearest, `physics.setGripDecrease`, acts on a car's tyres and invalidates the lap, and it needs extended track physics, on which vanilla AC crashes.
+    - **Size:** 9 km of the Murchison Highway, both ways, is a 34 MB download with all four layouts. It was 49 MB with two, each carrying the scenery.
 - **CSP's keys** (`_EXT_*`, cup.acstuff.club/docs/csp/tracks/surface-tweaks) say what the surface is for CSP's SurfacesFX, which a player turns on (offline only; off in CSP's shipped config). Vanilla AC ignores them, so the plain numbers above must make a good gravel road on their own.
 - **No `WAV_PITCH=extended-0`.** That switches on CSP's extended track physics, on which vanilla AC crashes by design, and none of it is needed here.
 - **All of it is to confirm in game** (`docs/known-issues.md`).

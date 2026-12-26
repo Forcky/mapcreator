@@ -30,7 +30,7 @@ from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.spatial import cKDTree
 
 from mapcreator import cpus
-from mapcreator.core import ai_line, kerbs, kn5, pit_boxes, racing_line, spectators, stage_boards
+from mapcreator.core import ai_line, damp, kerbs, kn5, pit_boxes, racing_line, spectators, stage_boards
 from mapcreator.core.crossing_roads import ABUTMENT_MESH, CLEARANCE_M, DECK_DEPTH_M, DECK_MESH, PIER_MESH
 from mapcreator.core.package import ROAD_KEYS, SURFACE_KEYS, surface_keys
 from mapcreator.core.landmarks import COLLIDER as LANDMARK_COLLIDER
@@ -595,7 +595,8 @@ def undefined_surfaces(mesh_names: list[str], surfaces_ini: str) -> list[str]:
     return [n for n in mesh_names if n[:1].isdigit() and "WALL" not in n and not any(k in n for k in defined)]
 
 
-def _kn5_checks(rep: Report, path: Path) -> tuple[dict, dict] | None:
+def _kn5_checks(rep: Report, path: Path, *, whole: bool = True) -> tuple[dict, dict] | None:
+    """`whole`: the layout's only KN5, so the dummies are all in it."""
     try:
         data = kn5.read(path)
     except ValueError as e:
@@ -626,13 +627,10 @@ def _kn5_checks(rep: Report, path: Path) -> tuple[dict, dict] | None:
         if found:
             rep.check(all(m["renderable"] == 0 for m in found),
                       f"{path.name}: {len(found)} {what} collider meshes, all invisible")
-    nrm = np.concatenate([m["vertices"]["normal"] for m in meshes]).astype(float)
+    nrm = np.concatenate([np.zeros((0, 3)), *(m["vertices"]["normal"] for m in meshes)]).astype(float)
     rep.check(np.allclose(np.linalg.norm(nrm, axis=1), 1, atol=1e-3), f"{path.name}: unit normals")
-    missing = (REQUIRED_DUMMIES | {f"{g}_{side}" for g in timing_gates(dummies) for side in "LR"}) - set(dummies)
-    if is_circuit(dummies):  # never both kinds: AC would time the track as a run from one end to the other
-        both = sorted(n for n in dummies if n.startswith("AC_AB_"))
-        rep.check(not both, f"{path.name}: a circuit's timing gates only" + (f" ({both})" if both else ""))
-    rep.check(not missing, f"{path.name}: required AC_ dummies present" + (f" (missing {sorted(missing)})" if missing else ""))
+    if whole:
+        _dummy_checks(rep, path.name, dummies)
     unknown = [n for n in dummies if n.startswith("AC_") and not KNOWN_DUMMY.match(n)]
     rep.check(not unknown, f"{path.name}: no unknown AC_ names" + (f" ({unknown})" if unknown else ""))
     for name, d in dummies.items():
@@ -640,6 +638,14 @@ def _kn5_checks(rep: Report, path: Path) -> tuple[dict, dict] | None:
         if not (np.allclose(m @ m.T, np.eye(3), atol=1e-4) and abs(np.linalg.det(m) - 1) < 1e-4):
             rep.check(False, f"{path.name}: {name} matrix is not a proper rotation")
     return data, dummies
+
+
+def _dummy_checks(rep: Report, label: str, dummies: dict) -> None:
+    missing = (REQUIRED_DUMMIES | {f"{g}_{side}" for g in timing_gates(dummies) for side in "LR"}) - set(dummies)
+    if is_circuit(dummies):  # never both kinds: AC would time the track as a run from one end to the other
+        both = sorted(n for n in dummies if n.startswith("AC_AB_"))
+        rep.check(not both, f"{label}: a circuit's timing gates only" + (f" ({both})" if both else ""))
+    rep.check(not missing, f"{label}: required AC_ dummies present" + (f" (missing {sorted(missing)})" if missing else ""))
 
 
 def is_circuit(dummies) -> bool:
@@ -1487,6 +1493,17 @@ def _dressing(rep: Report, ok: bool, what: str) -> None:
     (rep.passed if ok else rep.warnings).append(what if ok else f"{what}: not so; the build goes on")
 
 
+def _merged(datas: list[dict]) -> dict:
+    """A layout's KN5s as one: every node, and the materials they number."""
+    if len(datas) == 1:
+        return {"nodes": datas[0]["nodes"], "materials": datas[0]["materials"]}
+    nodes, materials = [], []
+    for d in datas:
+        nodes += [{**n, "material": n["material"] + len(materials)} if "material" in n else n for n in d["nodes"]]
+        materials += d["materials"]
+    return {"nodes": nodes, "materials": materials}
+
+
 def track_folder(track_dir: Path, *, allow_tight_bends: bool = False,
                  road_radius: dict[str, tuple[np.ndarray, np.ndarray]] | None = None,
                  junctions: list[JunctionCheck] | None = None,
@@ -1504,6 +1521,7 @@ def track_folder(track_dir: Path, *, allow_tight_bends: bool = False,
     rep = Report()
     tid = track_dir.name
     kn5_materials: set[str] = set()
+    read: dict[str, tuple[dict, dict] | None] = {}
     rep.check(bool(re.fullmatch(r"[a-z0-9_]{1,32}", tid)), f"track folder name '{tid}' is valid")
     models = sorted(track_dir.glob("models_*.ini"))
     layouts = [m.stem.removeprefix("models_") for m in models] or [""]
@@ -1528,11 +1546,17 @@ def track_folder(track_dir: Path, *, allow_tight_bends: bool = False,
         all_dummies: dict = {}
         datas = []
         for f in files:
-            res = _kn5_checks(rep, track_dir / f)
+            if f not in read:  # layouts can share one (`core.damp`)
+                read[f] = _kn5_checks(rep, track_dir / f, whole=len(files) == 1)
+            res = read[f]
             if res:
                 datas.append(res[0])
                 kn5_materials.update(m["name"] for m in res[0]["materials"])
                 all_dummies.update(res[1])
+        if len(files) > 1 and datas:
+            _dummy_checks(rep, label, all_dummies)
+            nodes = [n["name"] for d in datas for n in d["nodes"][1:]]
+            rep.check(len(set(nodes)) == len(nodes), f"{label}: node names unique across its KN5s")
         if (ui / "ui_track.json").exists():
             meta = json.loads((ui / "ui_track.json").read_text(encoding="utf-8"))
             pits = sum(1 for n in all_dummies if re.fullmatch(r"AC_PIT_\d+", n))
@@ -1548,9 +1572,9 @@ def track_folder(track_dir: Path, *, allow_tight_bends: bool = False,
             rep.check(not bad, f"{label}: data/surfaces.ini defines every physics mesh's surface"
                       + (f" (not {bad[:5]})" if bad else ""))
         if datas:
-            merged = {"nodes": [n for d in datas for n in d["nodes"]], "materials": datas[0]["materials"]}
+            merged = _merged(datas)
             _layout_checks(rep, label, merged, all_dummies, base / "ai" / "fast_lane.ai",
-                           allow_tight_bends=allow_tight_bends, road_radius=(road_radius or {}).get(label),
+                           allow_tight_bends=allow_tight_bends, road_radius=damp.by_layout(road_radius or {}, label),
                            signed_decks=signed_decks)
             # Every layout's KN5 holds the same meshes but for its own stage boards; and the gates differ.
             ai_path = base / "ai" / "fast_lane.ai"
@@ -1558,8 +1582,8 @@ def track_folder(track_dir: Path, *, allow_tight_bends: bool = False,
                 board_line = ai_line.read(ai_path)
             except (ValueError, OSError, struct.error):
                 board_line = None  # `_layout_checks` fails the layout for it
-            stage_board_checks(rep, label, merged, line=board_line, expected=(board_counts or {}).get(label))
-            if lay == layouts[0]:  # the same in every layout
+            stage_board_checks(rep, label, merged, line=board_line, expected=damp.by_layout(board_counts or {}, label))
+            if lay == layouts[0]:  # the same in every layout (but for a damp road, which only differs in name)
                 spectator_checks(rep, label, merged)
             junction_checks(rep, label, merged, all_dummies, junctions or [], meshes=lay == layouts[0])
             closure_checks(rep, label, merged, all_dummies, junctions or [], meshes=lay == layouts[0])
