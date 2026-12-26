@@ -7,9 +7,10 @@ The maintainer's answers to the flyovers research (17 Nov 2026):
   the route's deck, as its own ribbon with the terrain cut round it, like a side road's stub (`core.stubs`) but with
   no flares, no closure and no police car: it's out of reach, and the route's parapets keep cars off it. It's drawn
   only where the route's deck stands MIN_GAP_M or more above the ground the DEM shows under it (the rails' rule,
-  `roadside.BRIDGE_GAP_M`); with less, the elevation data predates the bridge and there's no room under it. Past
-  REACH_M it's carried on to VIEW_REACH_M from the crossing while its ground keeps clear of everything else's
-  (`_carried`), so its end isn't in plain view from the bridge (22 Dec 2026).
+  `roadside.BRIDGE_GAP_M`); with less, the elevation data predates the bridge and there's no room under it. A road in
+  a tunnel of its own, where the route is on plain ground (a motorway tunnel under a city street), is out of sight:
+  it's left out without a warning. Past REACH_M it's carried on to VIEW_REACH_M from the crossing while its ground
+  keeps clear of everything else's (`_carried`), so its end isn't in plain view from the bridge (22 Dec 2026).
 - **A road over the route on its own bridge** (Q8, "yes"): the deck, visual only, in the generic style chosen for the
   route's own bridges (Q3: a concrete beam deck with a concrete barrier and one steel rail), with piers and
   abutments that have colliders where the eye sees them. The deck's top runs straight between the road's heights at
@@ -172,6 +173,7 @@ REASONS = {
                "under the route's bridge), with no room for an abutment clear of it",
     "no_elevation": "there's no elevation data along it",
 }
+IN_TUNNEL = "in_a_tunnel"  # under plain ground, not under a bridge of the route's: nothing to see, so no warning
 LEFT_OUT = {"over": "its deck is left out", "under": "the road under it is left out"}
 
 
@@ -387,6 +389,8 @@ def _verdict(crossing: dict, verdicts: dict | None) -> tuple[str | None, dict]:
 def _under(crossing: dict, route: _Route, at: float, dem_sample, width_factor: float, rid: int,
            verdicts: dict | None = None):
     """A road under the route's bridge, or why it isn't drawn."""
+    if crossing.get("tunnel") and not (crossing.get("route") or {}).get("bridge"):
+        return None, _skip(crossing, at, IN_TUNNEL)
     look = _look(crossing, width_factor)
     w = look["width_m"] / 2
     angle = max(math.radians(max(crossing.get("angle_deg") or 90.0, 10.0)), 1e-3)
@@ -1076,6 +1080,8 @@ def warnings(doc: dict | None, built: dict | None = None) -> list[str]:
     # decks over the route) share a line.
     same: dict[tuple, list[dict]] = {}
     for k in doc.get("skipped") or []:
+        if k["reason"] == IN_TUNNEL:
+            continue
         if k["reason"] in DEM_REASONS:
             same.setdefault((describe(k), k["relation"], k["reason"]), []).append(k)
             continue
