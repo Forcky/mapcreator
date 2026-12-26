@@ -28,7 +28,8 @@ and they always keep a little crown (`crown_kept`), so a single-lane road never 
 
 **The camber changes slowly** along the road, by the speed it's driven at (`steady_camber`).
 
-**Race tracks** bank more than public roads: up to 18% (`RACE_SUPERELEVATION`).
+**Race tracks** bank more than public roads: up to 18% (`RACE_SUPERELEVATION`), and on a DEM of 2 m or finer they're
+read as it has them; on a coarser one the bank beside the road is left out as on any road (`RACE_READ_AS_IS_M`).
 """
 
 from __future__ import annotations
@@ -46,6 +47,9 @@ MAX_SUPERELEVATION = 0.07
 # A race track's own limit. The 2 m LiDAR reads up to 15% at Baskerville and 17% at Symmons Plains, always leaning into
 # the bend and within 1 cm of a plane across 7 m, so it's the road that is banked and not the ground beside it.
 RACE_SUPERELEVATION = 0.18
+# A race track is read just as the DEM has it only where the DEM's cells are this small. In 5 m cells the bank beside a
+# hillside circuit is under both of the road's edges (`section_stage`).
+RACE_READ_AS_IS_M = 2.0
 # Where the mapped line runs along the bank beside the road, the slope the DEM shows across it is the bank's. It isn't
 # read as the road's camber (`not_the_road`) where it's steeper than any road, or where it leans at all and isn't flat
 # across. Queensland's Road Planning and Design Manual, chapter 11, allows up to 10% (table 11.2, note 1); the other 2%

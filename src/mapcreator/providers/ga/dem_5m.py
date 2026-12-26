@@ -77,16 +77,17 @@ def fine_sources(cache_dir: Path, region_epsg: int) -> list[TiledDem]:
     """The DEMs to try ahead of DEM-S for a road outside Tasmania, finest first. Each one only answers
     roads inside its own extent.
 
-    Two more are written, tested against the live services, and left out until their licences are settled:
-    - `providers.qld.dem_1m.QldDem1m`: Queensland's 1 m LiDAR. The service says CC BY-SA, the surveys CC BY
-      4.0; share-alike would carry into every track.
-    - `providers.nsw.dem_5m.NswDem5m`: NSW's statewide 5 m (and the ACT), which fills GA's holes in Canberra,
-      the Blue Mountains and the Putty Road. CC BY 3.0 AU, but with a term about hosting material "on any
-      external cloud platforms" unchanged. It would go after GA's 5 m, and QLD's 1 m first of all.
+    NSW's statewide 5 m (and the ACT's) fills GA's holes at Mount Panorama, in Canberra, the Blue Mountains and the
+    Putty Road. It comes after GA's, which is LiDAR throughout where NSW's is partly photogrammetry.
+
+    One more is written, tested against the live service, and left out until its licence is settled:
+    `providers.qld.dem_1m.QldDem1m`, Queensland's 1 m LiDAR. The service says CC BY-SA, the surveys CC BY 4.0;
+    share-alike would carry into every track. It would go first of all.
     """
+    from mapcreator.providers.nsw.dem_5m import NswDem5m
     from mapcreator.providers.vic.dem_10m import VicDem10m
 
-    return [Ga5mDem(cache_dir, region_epsg), VicDem10m(cache_dir, region_epsg)]
+    return [Ga5mDem(cache_dir, region_epsg), NswDem5m(cache_dir, region_epsg), VicDem10m(cache_dir, region_epsg)]
 
 
 class NationalElevation:
