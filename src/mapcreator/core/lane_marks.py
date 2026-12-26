@@ -15,7 +15,8 @@ stretch.
 **The lines:** the road's own texture has one dashed line down its middle, wrong for three lanes, so along a stretch
 the road is drawn without it (`mesh.ribbon_meshes(lanes=)`) and its lines are painted here: DASH_M dashes every
 ROAD_TILE_M between lanes running the same way, unbroken over the last SOLID_M of the approach, and an unbroken line
-between opposing lanes. They stop at the mouths of the junctions the stretch starts and ends at.
+between opposing lanes. They stop at the mouths of the junctions the stretch starts and ends at, or at the stop line of
+one with traffic signals (`core.signal_lines`).
 
 **The arrows:** one in each lane with a turn or `through` mapped, its tip HOLD_M short of the end of the approach, and
 again every REPEAT_M back along it, at most MAX_SETS in all. Where along the lane an arrow lies isn't mapped, so those
@@ -52,7 +53,7 @@ BAY_M = 1.65  # a marked parallel bay's reach in from the road's edge (2.1 m off
 LINE_W_M = 0.10
 DASH_M = 3.0  # as the road texture's own dashes, every ROAD_TILE_M
 SOLID_M = 30.0  # the lane lines are unbroken over this last part of an approach (estimate)
-HOLD_M = 8.0  # the last arrow's tip, short of the approach's end: behind where the stop line would be (estimate)
+HOLD_M = 8.0  # the last arrow's tip, short of the approach's end, the stop line at signals (estimate)
 REPEAT_M = 30.0  # (estimate)
 MAX_SETS = 3
 THROUGH_M = 6.0
@@ -236,6 +237,7 @@ class Built:
     meshes: list[Mesh]
     stats: dict
     records: list = field(default_factory=list)
+    dividers: list = field(default_factory=list)  # (from, to, offset(stations)) of each line between opposing lanes
 
 
 class _Surface:
@@ -299,15 +301,9 @@ def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, zones: Sequenc
         return Built([], stats, records)
     surf = _Surface(rb, s)
     left, right = surf.off[:, -1], -surf.off[:, 0]
-    pos: list[np.ndarray] = []
-    tri: list[np.ndarray] = []
-    count = 0
-
-    def put(points: np.ndarray, faces: np.ndarray):
-        nonlocal count
-        pos.append(points)
-        tri.append(np.asarray(faces, np.int64) + count)
-        count += len(points)
+    paint = Paint()
+    put = paint.put
+    dividers = []
 
     def line(t0: float, t1: float, offset):
         ts = np.unique(np.concatenate([[t0, t1], s[(s > t0) & (s < t1)]]))
@@ -340,6 +336,7 @@ def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, zones: Sequenc
             d0, d1 = lanes[k - 1][0], lanes[k][0]
             if d0 != d1:
                 line(a, b, across(k))
+                dividers.append((a, b, across(k)))
                 continue
             solid = (max(a, b - SOLID_M), b) if d0 > 0 else (a, min(b, a + SOLID_M)) if d0 < 0 else (a, b)
             line(*solid, across(k))
@@ -371,14 +368,18 @@ def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, zones: Sequenc
         stats["arrows"] += drawn
         records.append({**record, "arrows": drawn, "lane_m": round(float(lane_w[inside].mean()), 2)})
     stats["lines_m"] = round(stats["lines_m"], 1)
-    return Built(_meshes(pos, tri, frame), stats, records)
+    return Built(paint.meshes(frame), stats, records, dividers)
 
 
 def _arrow(surf: _Surface, outline, tail: float, d: int, centre, put) -> None:
-    """One arrow, its tail at station `tail`, cut at the road's rows and at its columns' lines, so every piece is flat
-    on the road's own faces."""
+    """One arrow, its tail at station `tail`."""
     # To (station, offset from the lane's middle): forwards as drawn; against the route, turned half round.
-    placed = shapely.transform(outline, lambda p: np.column_stack([tail + d * p[:, 0], d * p[:, 1]]))
+    lay(surf, shapely.transform(outline, lambda p: np.column_stack([tail + d * p[:, 0], d * p[:, 1]])), centre, put)
+
+
+def lay(surf: _Surface, placed, centre, put) -> None:
+    """A shape in (station, offset from `centre(stations)`), cut at the road's rows and at its columns' lines, so every
+    piece is flat on the road's own faces."""
     lo, _, hi, _ = placed.bounds
     s = surf.s
     ts = np.unique(np.concatenate([[lo, hi], s[(s > lo) & (s < hi)]]))
@@ -398,19 +399,47 @@ def _arrow(surf: _Surface, outline, tail: float, d: int, centre, put) -> None:
                     put(surf.at(p[:, 0], centre(p[:, 0]) + p[:, 1]), np.array([[0, 1, 2]]))
 
 
-def _meshes(pos: list, tri: list, frame: LocalFrame) -> list[Mesh]:
-    from mapcreator.core.mesh import soup_meshes
+class Paint:
+    """Triangles of paint as they're laid: (e, n, h) on the road, lifted when they're made into meshes."""
 
-    if not pos:
-        return []
-    p = np.vstack(pos)
-    p[:, 2] += LIFT_M
-    # One piece per few thousand triangles, so a long road's paint splits under the vertex limit.
-    faces = np.vstack(tri)
-    # The texture tiles every metre of ground: only its faint wear shows.
-    uv = (p[:, :2] - p[:, :2].min(axis=0)) / 2.0
-    pieces = [(p, uv, faces[k:k + 5000]) for k in range(0, len(faces), 5000)]
-    return soup_meshes(f"{MESH_PREFIX}0", MATERIAL, pieces, frame)
+    def __init__(self):
+        self.pos: list[np.ndarray] = []
+        self.tri: list[np.ndarray] = []
+        self.count = 0
+
+    def put(self, points: np.ndarray, faces: np.ndarray):
+        self.pos.append(points)
+        self.tri.append(np.asarray(faces, np.int64) + self.count)
+        self.count += len(points)
+
+    def grid(self, at, along, across, width: float, a: float, b: float, height, expect: float, drop_m: float,
+             step_m: float) -> int:
+        """A bar `width` wide from `a` to `b` along `across` through the point `at`, on a surface read at its own
+        points (`height(e, n)`); nothing (0) where one has no road, or is `drop_m` off the height expected."""
+        o = np.linspace(a, b, max(int(math.ceil((b - a) / step_m)), 1) + 1)
+        p = (np.asarray(at) + o[:, None, None] * np.asarray(across)
+             + np.array([1.0, -1.0])[None, :, None] * width / 2 * np.asarray(along)).reshape(-1, 2)
+        h = np.asarray(height(p[:, 0], p[:, 1]), float)
+        if not np.isfinite(h).all() or np.abs(h - expect).max() > drop_m:
+            return 0
+        k = np.arange(len(o) - 1) * 2
+        self.put(np.column_stack([p, h]),
+                 np.concatenate([np.column_stack([k, k + 2, k + 3]), np.column_stack([k, k + 3, k + 1])]))
+        return 1
+
+    def meshes(self, frame: LocalFrame, name: str = f"{MESH_PREFIX}0", lift_m: float = LIFT_M) -> list[Mesh]:
+        from mapcreator.core.mesh import soup_meshes
+
+        if not self.pos:
+            return []
+        p = np.vstack(self.pos)
+        p[:, 2] += lift_m
+        # One piece per few thousand triangles, so a long road's paint splits under the vertex limit.
+        faces = np.vstack(self.tri)
+        # The texture tiles every metre of ground: only its faint wear shows.
+        uv = (p[:, :2] - p[:, :2].min(axis=0)) / 2.0
+        pieces = [(p, uv, faces[k:k + 5000]) for k in range(0, len(faces), 5000)]
+        return soup_meshes(name, MATERIAL, pieces, frame)
 
 
 def texture(size: int = 64) -> Image.Image:

@@ -574,7 +574,8 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Not seen in the game yet.** To check: the arrows read right from the driver's seat, the paint doesn't flicker at a distance (15 mm over the road), and the road's texture shows no seam where its centre line stops.
 - **Only where `turn:lanes` is mapped.** A road with three or more lanes and no turn tags keeps its single dashed centre line, so lane lines can start and stop along a street.
 - **Only on the route.** A side road's own approach lanes aren't painted.
-- **No stop line** is painted at the end of an approach.
+- **Stop lines only at traffic signals** (`core/signal_lines.py`). A side road's GIVE WAY and STOP lines aren't painted.
+- **The lines at signals are one width for the whole country,** and square to the road even where the junction is skewed. Not seen in the game yet.
 - **An approach that lies wholly in another road's mouth** (one leaving at a shallow angle beside it) has neither the lines nor the road's own centre line.
 
 ## Kerbs and footpaths (town roads)
