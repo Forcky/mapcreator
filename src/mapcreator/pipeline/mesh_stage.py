@@ -992,10 +992,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # closure, is then checked on the meshes just built (`stubs.faults`, the validator's own checks): one that fails
     # is left out and the road and ground built again without it, so a side road never fails a build.
     plan = section_stage.stubs(work, job)
-    # The lines at the traffic signals (`core.signal_lines`): the road is drawn with no centre line between them.
+    # The lines at the traffic signals (`core.signal_lines`): the road is drawn with no centre line between them, nor
+    # under a zebra's stripes.
     line_plan = _signal_line_plan(work, job, found, c, sec)
-    if line_plan:
-        marked = signal_lines.rows(line_plan, c["s"])
+    marked = signal_lines.rows(line_plan, c["s"]) | signs_core.zebra_rows(
+        [junctions._station(c["xy"], c["s"], np.asarray(r["xy"], float), float(r["at_m"]))
+         for r in route_stage.signs(work, job).get("zebras", []) if r["on"] == "route"], c["s"])
+    if marked.any():
         sec = {**sec, "lane_marked": marked | sec["lane_marked"] if "lane_marked" in sec else marked}
     # The route's own bridges (`core.bridges`), kept clear of side roads' mouths and roundabouts as planned.
     runs = work.read_json(route_stage.STAGE, "runs.json")
