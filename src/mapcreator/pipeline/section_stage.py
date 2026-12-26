@@ -112,8 +112,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     if read_across:
         across = probe[:, None] * np.linspace(-1.0, 1.0, sec.RACE_ACROSS)
-        zl = sec.middle_fall(across, sample_across(np.arange(len(c["s"])), across)) * probe
-        zr = -zl
+        heights = sample_across(np.arange(len(c["s"])), across)
+        fall = sec.middle_fall(across, heights)
+        zl, zr = fall * probe, -fall * probe
+        crown = wrap.back(sec.eased(wrap.s, wrap.out(sec.middle_crown(across, heights, fall))))
     elif not as_it_is:
         # Where the mapped line is on the bank beside a bend, the banking is the road's beside it, if that's found.
         across = probe[:, None] * np.linspace(-1.0, 1.0, sec.ROAD_READ_ACROSS)
@@ -149,7 +151,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # A motorway's camber as it's built, not as the DEM's noise has it.
     motorway = np.array([r["tags"].get("highway") == "motorway" for r in runs], dtype=bool)[c["run"]]
     e = wrap.back(sec.motorway_camber(wrap.s, wrap.out(e), wrap.out(c["curvature"]), wrap.out(motorway)))
-    slope_l, slope_r = sec.half_slopes(e, crown, keep=sec.crown_kept(width), most=most)
+    kept = crown if read_across else sec.crown_kept(width)  # a crown that was read is the road's at any camber
+    slope_l, slope_r = sec.half_slopes(e, crown, keep=kept, most=most)
 
     (work.stage(STAGE) / LANES).unlink(missing_ok=True)
     marked = (lane_marks.plan(c["s"], c["run"], runs, half_l, half_r, unsealed,

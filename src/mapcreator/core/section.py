@@ -30,7 +30,9 @@ and they always keep a little crown (`crown_kept`), so a single-lane road never 
 
 **Race tracks** bank more than public roads: up to 18% (`RACE_SUPERELEVATION`), and on a DEM of 2 m or finer they're
 read as it has them; on a coarser one the bank beside the road is left out as on any road (`RACE_READ_AS_IS_M`). A 1 m
-DEM is read right across the road (`middle_fall`), and the camber changes slowly there too.
+DEM is read right across the road (`middle_fall`), and the camber changes slowly there too. Its crown is read there as
+well (`middle_crown`) and kept at any camber: with CROWN's in place of the road's own, one half turns up to twice as
+fast as the camber does where the camber changes over, and Mount Panorama turned a car 12 degrees a second there.
 """
 
 from __future__ import annotations
@@ -475,6 +477,22 @@ def middle_fall(across: np.ndarray, heights: np.ndarray) -> np.ndarray:
     where a height is missing."""
     i, j = np.triu_indices(across.shape[1], 1)
     return np.median((heights[:, j] - heights[:, i]) / (across[:, j] - across[:, i]), axis=1)
+
+
+def middle_crown(across: np.ndarray, heights: np.ndarray, fall: np.ndarray) -> np.ndarray:
+    """How far each row's two halves fall away from its middle, as a fraction, on top of its cross-fall `fall`
+    (`middle_fall`): the median slope between every two of its heights by their distance from the middle, so again a
+    wall's foot under one edge doesn't count. From 0 to CROWN; CROWN where a height is missing."""
+    out = np.abs(across)
+    level = heights - fall[:, None] * across
+    i, j = np.triu_indices(across.shape[1], 1)
+    apart = out[:, j] - out[:, i]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        drop = np.where(np.abs(apart) > 1e-6, (level[:, i] - level[:, j]) / apart, np.nan)
+    known = np.isfinite(level).all(axis=1)
+    crown = np.full(len(across), CROWN)
+    crown[known] = np.clip(np.nanmedian(drop[known], axis=1), 0.0, CROWN)
+    return crown
 
 
 def longer_than(s: np.ndarray, mask: np.ndarray, length_m: float) -> np.ndarray:
