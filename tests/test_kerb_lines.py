@@ -230,6 +230,27 @@ def test_a_council_kerb_wider_than_the_rule_s_edge_and_a_bare_side_are_both_kept
     assert buildings.contains(shapely.Point(500, -p.half["R"][500] - 1.9))
 
 
+def test_a_kerb_comes_in_to_a_tight_bend_gently_and_never_stands_out_in_it_as_a_nose():
+    """Wide kerbs either side of a bend that can't be: the road narrows on its way in and widens on its way out, by
+    BEND_FLARE at most, and stands as it was away from the bend."""
+    half, cap = np.full(201, 7.0), np.full(201, 99.0)
+    cap[95:106] = 4.0
+    got = kerbs.flared(half, cap, 1.0)
+    assert got[95:106] == pytest.approx(4.0) and np.abs(np.diff(got)).max() <= kerbs.BEND_FLARE + 1e-9
+    reach = int(np.ceil(3.0 / kerbs.BEND_FLARE))
+    assert (got[:95 - reach] == 7.0).all() and (got[106 + reach:] == 7.0).all()
+    assert kerbs.flared(half, np.full(201, 99.0), 1.0) is half  # no tight bend: nothing changes
+
+
+def test_a_short_bulge_beside_a_tight_bend_is_levelled_and_one_elsewhere_stays():
+    half, cap = np.full(301, 4.0), np.full(301, 99.0)
+    half[40:55] = half[156:170] = 6.0
+    half[175:] = 4.2
+    cap[145:156] = 3.8
+    got = kerbs.flared(half, cap, 1.0)
+    assert (got[40:55] == 6.0).all() and got[140:175].max() <= 4.2
+
+
 def test_the_road_never_reaches_past_the_middle_of_a_tight_bend():
     """A corner of 8 m radius whose council kerb is 7 m out on its inside: the kerb, the footpath and all
     stay short of the bend's middle, so no two cross-sections meet; off the bend the council's kerb stands."""
