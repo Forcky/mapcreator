@@ -133,7 +133,7 @@ class Context:
     slope_right: np.ndarray
     frame: LocalFrame
     ground: Callable[[np.ndarray, np.ndarray], np.ndarray]  # (e, n) -> the top of the ground and tarmac as built
-    start_m: float  # the start/finish line, along the route
+    start_m: float  # the start/finish line, along the route; a hillclimb's start
     tarmac: shapely.Geometry  # the road and every sealed patch
     corners: list[Corner] = field(default_factory=list)
     patches: list[Patch] = field(default_factory=list)
@@ -142,6 +142,12 @@ class Context:
     grid: list[tuple[float, float]] = field(default_factory=list)  # `layout` only: (metres along it, + = left)
     line: AiLine | None = None  # `layout` only: the racing line, as fast_lane.ai has it
     road: shapely.Geometry | None = None  # the road alone, before and after the patches are cut
+    finish_m: float | None = None  # a hillclimb's finish line, along the route; None for a circuit
+
+    @property
+    def closed(self) -> bool:
+        """Whether the route is a lap, rather than a run from one end to the other."""
+        return is_closed(self.xy)
 
     @property
     def length(self) -> float:

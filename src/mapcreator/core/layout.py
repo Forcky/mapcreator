@@ -91,6 +91,7 @@ SPAWN_NUDGE_ACROSS_M = 0.07
 # much past the mouth's end (the mouth already has its margin), by at most GATE_SHIFT_MAX_M. A start gate moved back
 # stays this far ahead of the grid's front spot, so the front car starts behind the line.
 GATE_CLEAR_M = 0.5
+START_LEAST_M = 12.0  # a start line given its place has room for a car behind it, clear of the end wall
 GATE_SHIFT_MAX_M = 40.0
 # With nowhere clear that near, as beside a wide junction or another carriageway, a gate that must fit moves this far:
 # a stage timed from a little further along beats a build that fails.
@@ -166,6 +167,20 @@ class RoadModel:
     closed: bool = False  # a circuit: the last station is the first again (`core.circuit`)
     start_m: float = GATE_FROM_END_M  # the start gate's place, before anything in its way moves it
     race_grid: RaceGrid | None = None  # a race track's painted grid
+    finish_m: float | None = None  # a hillclimb's finish, where its place is known; else `finish_distance`
+
+    def run_between(self, start: float | None, finish: float | None) -> None:
+        """Put a point-to-point layout's start and finish gates at these places, as near as its road leaves room for:
+        a car behind the start, and the shortest run-off after the finish."""
+        if start is not None:
+            self.start_m = max(start, START_LEAST_M)
+        if finish is not None:
+            self.finish_m = min(finish, self.length - GATE_FROM_END_M)
+
+    @property
+    def finish(self) -> float:
+        """The finish gate's place, before anything in its way moves it."""
+        return finish_distance(self.length) if self.finish_m is None else self.finish_m
 
     @classmethod
     def from_arrays(cls, s, xy, z, heading, curvature, grade, half_l, half_r, slope_l, slope_r,
@@ -330,7 +345,7 @@ def gate_distances(road: RoadModel, avoid: list[tuple[float, float]] = (),
         sectors = [(start + k * third) % road.length for k in range(1, SECTORS)]
         return start, *(clear_gate(d, list(avoid), d - SECTOR_REACH * third, min(d + SECTOR_REACH * third, road.length),
                                    third * SECTOR_REACH, fits) for d in sectors)
-    finish = clear_gate(finish_distance(road.length), list(avoid), road.length / 2, road.length - GATE_FROM_END_M,
+    finish = clear_gate(road.finish, list(avoid), road.length / 2, road.length - GATE_FROM_END_M,
                         fits=fits)
     return start, finish
 
@@ -396,7 +411,10 @@ def spawn_spots(road: RoadModel) -> list[tuple[str, float, float]]:
     """Every spawn's (dummy name, distance along the layout, offset from the centreline, + = left): the grid's pit
     and start spots, then the hot-lap spawn, each nudged off the road mesh's vertices (SPAWN_NUDGE_ALONG_M). They keep
     their usual places whatever the gates do."""
-    spots = [*grid(road), (road.start_m - HOTLAP_BEFORE_GATE_M, 0.0)]
+    hotlap = road.start_m - HOTLAP_BEFORE_GATE_M
+    if not road.closed and hotlap < GRID_CLEAR_OF_START_M:  # no road to run up on: a standing start
+        hotlap = road.start_m - SPAWN_BEFORE_GATE_M
+    spots = [*grid(road), (hotlap, 0.0)]
     # Off the road mesh's vertices (SPAWN_NUDGE_ALONG_M): a centreline spot moves to the left, a pair's spot outward.
     spots = [(d + SPAWN_NUDGE_ALONG_M, offset + (SPAWN_NUDGE_ACROSS_M if offset >= 0 else -SPAWN_NUDGE_ACROSS_M))
              for d, offset in spots]

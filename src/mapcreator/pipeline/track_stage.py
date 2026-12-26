@@ -36,8 +36,8 @@ from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furni
                              lane_marks, package, parking, pit_boxes, rain, shrubs, signals, signs, spectators,
                              stage_boards, start_line, street_lights, street_trees, stub_closures, stubs, textures,
                              treefx, validate)
-from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
-                                    RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
+from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_OUTSIDE_EDGE_M, Layout,
+                                    RaceGrid, RoadModel, gate_distances, gate_ends, grid, layouts_for,
                                     logic_dummies, spawn_xy)
 from mapcreator.core.scene import Scene
 from mapcreator.job import Job
@@ -350,6 +350,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if place is not None and job.circuit:  # its real start line, whichever way it's driven, and its grid
             road.start_m = road.length - line_at if lay.reverse else line_at
             road.race_grid = RaceGrid.from_fact(place.facts.get("car_grid"))
+        elif race_ctx is not None and race_ctx.finish_m is not None and not lay.reverse:
+            road.run_between(line_at, race_ctx.finish_m)  # a hillclimb, bottom to top; down it, the usual places
         avoid = junctions.layout_intervals(mouths, c["s"], lay.reverse)
         if rings:
             avoid = sorted(avoid + rb_core.layout_intervals(rings, c["s"], lay.reverse))
@@ -384,9 +386,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         logic.append((lay, road, avoid, wider, sorted(board_avoid), gates))
     # The rally stage boards at each layout's own gates (`core.stage_boards`), or a circuit's painted start/finish line
     # (`core.start_line`): in that layout's KN5 alone.
-    if job.circuit:
+    if job.circuit or place is not None:
         (out_root / STAGE_BOARDS).unlink(missing_ok=True)
-        # A race track's start line is painted by its markings (`core.race`), once there are some.
+        # A race track's start line, and a hillclimb's finish, are painted by its markings (`core.race`).
         plain = place is not None and any(name == "markings" for name, _ in race.items())
         boards = {lay.key: stage_boards.Built([] if plain else [start_line.mesh(road, scene.frame, placed[0])], [],
                                               {"boards": 0})
@@ -444,9 +446,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     race_built = {}
     if place is not None:  # what a race track's items give each layout (`core.race`)
         own_ctx = {lay.key: own for lay, _, own in drives or []}
-        for lay, road, *_ in logic:
-            race_built[lay.key] = race_track.layout(
-                dataclasses.replace(own_ctx.get(lay.key, race_ctx), grid=grid(road), line=lines[lay.key]), lay)
+        for lay, road, _, _, _, placed in logic:
+            ctx = dataclasses.replace(own_ctx.get(lay.key, race_ctx), grid=grid(road), line=lines[lay.key])
+            if not job.circuit:  # its lines are painted at its own gates, whichever way it's driven
+                ctx.start_m, ctx.finish_m = (road.length - d if lay.reverse else d for d in placed)
+            race_built[lay.key] = race_track.layout(ctx, lay)
         mat_scenes.append(_race_scene(race_built, scene.frame, out_root))
     tex, mats, mat_index = _materials_and_textures(work, mat_scenes)
     _tunnel_materials(scene.meshes, mats, mat_index)
@@ -486,7 +490,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             usual_places = (road.start_m, *((placed[0] + k * road.length / len(placed)) % road.length for k in (1, 2)))
         else:
             gates = dict(zip(("start", "finish"), placed))
-            usual_places = (GATE_FROM_END_M, finish_distance(road.length))
+            usual_places = (road.start_m, road.finish)
         extra = race_built.get(lay.key)
         if extra is not None:
             dummies = race_track.with_dummies(dummies, extra.dummies)

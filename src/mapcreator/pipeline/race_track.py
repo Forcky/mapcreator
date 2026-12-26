@@ -87,6 +87,30 @@ def as_raceways(data: dict, points_xy: np.ndarray, to_xy, tracks: dict | None = 
     return data
 
 
+def with_lanes(data: dict, tracks: dict, points_xy: np.ndarray, to_xy) -> dict:
+    """`data` with the ways of a hillclimb (`venues.HILLCLIMBS`) as raceways, the lanes that lead to its start and on from
+    its finish with it, where the points of a run are all on them (ROAD_CIRCUIT_M); as it is for any other."""
+    everything = [*data["elements"], *tracks.get("elements", [])]
+    for ids in venues.HILLCLIMBS.values():
+        ways = {e["id"]: e for e in reversed(everything) if e["type"] == "way" and e["id"] in ids}
+        if not ways:
+            continue
+        at = {e["id"]: (e["lon"], e["lat"]) for e in everything if e["type"] == "node"}
+        lines = [_metres([at[n] for n in w["nodes"]], to_xy) for w in ways.values()]
+        road = shapely.MultiLineString([x for x in lines if len(x) > 1])
+        if (shapely.distance(road, shapely.points(np.asarray(points_xy, dtype=float))) > ROAD_CIRCUIT_M).any():
+            continue
+        known = {e["id"] for e in data["elements"] if e["type"] == "node"}
+        used = {n for w in ways.values() for n in w["nodes"]} - known
+        return {**data, "elements": [
+            *({"type": "node", "id": i, "lon": at[i][0], "lat": at[i][1]} for i in sorted(used)),
+            *(e for e in data["elements"] if e["type"] != "way" or e["id"] not in ways),
+            *(w if w["tags"].get("highway") == RACEWAY else
+              {**w, "tags": {k: w["tags"][k] for k in ROAD_CIRCUIT_TAGS if k in w["tags"]} | {"highway": RACEWAY}}
+              for _, w in sorted(ways.items()))]}
+    return data
+
+
 def circuit_way(route: osm_graph.Route) -> int | None:
     """The raceway a route drives most of, or None where it isn't a race track (`SHARE`). For a track on public roads,
     the way its facts are kept under."""
@@ -330,6 +354,12 @@ def start_m(place: race.Venue, xy: np.ndarray) -> float:
     return GATE_FROM_END_M if at is None else at
 
 
+def finish_m(place: race.Venue, xy: np.ndarray) -> float | None:
+    """A hillclimb's finish line along the centreline as built, where a fact gives it; None for a circuit."""
+    line = place.facts.get("finish_line")
+    return along(xy, line["xy"]) if line and not is_closed(xy) else None
+
+
 def layouts_on(route: osm_graph.Route, tracks: dict, to_xy) -> dict | None:
     """What the map page says of a race track before it's built: its name, its layouts' names the way it's raced, and
     whether OSM or its start line says which way that is (`one_way`; if not, it's the order of the person's points). None for any other
@@ -423,7 +453,7 @@ def context(place: race.Venue, c, sec, frame, meshes: list) -> race.Context:
         s=s, xy=xy, z=c["z"], heading=c["heading"], curvature=c["curvature"], half_left=sec["half_left"],
         half_right=sec["half_right"], slope_left=sec["slope_left"], slope_right=sec["slope_right"], frame=frame,
         ground=TopSurface(meshes, frame, areas, prefixes=GROUND_PREFIXES), start_m=start,
-        tarmac=road, road=road,
+        tarmac=road, road=road, finish_m=finish_m(place, xy),
         corners=race.corners(s, c["curvature"], start, is_closed(xy)))
 
 

@@ -1,8 +1,11 @@
-"""The race tracks the map page offers by name, so nobody has to know where one is or put points round it.
+"""The race tracks and hillclimbs the map page offers by name, so nobody has to know where one is or put points round it.
 
 Each has the points a job for it goes through, chosen by us on OpenStreetMap's own line, and in `laps` the lap those
 points give, routed ahead of time by `scripts/make_race_track_laps.py`. So the page can show and build one without a raceway
 index (docs/deploy.md), which the car router's previews need for any other circuit.
+
+A hillclimb (`climb`) runs from its foot to its top, so its points don't come round to the first again. One with a road
+of its own is built as a race track; one on a public road is built as that road, closed.
 
 To add a track: an entry here, then run the script. Build it and look at it first.
 """
@@ -34,10 +37,12 @@ class Track:
     points: tuple[tuple[float, float], ...]  # longitude and latitude, in the order it's raced, without the first again
     also: tuple[str, ...] = ()  # other names people look for it by
     note: str = ""  # what to know before building it
+    climb: bool = False  # a hillclimb, bottom to top, rather than a lap
 
     @property
     def waypoints(self) -> list[Waypoint]:
-        return [Waypoint(lon=lon, lat=lat) for lon, lat in (*self.points, self.points[0])]
+        """The job's: a lap's end at its first again."""
+        return [Waypoint(lon=lon, lat=lat) for lon, lat in (self.points if self.climb else (*self.points, self.points[0]))]
 
     @property
     def preview(self) -> dict:
@@ -49,7 +54,8 @@ class Track:
         lap = self.preview
         line = shapely.LineString(np.asarray(lap["coordinates"])).simplify(SIMPLER_DEG)
         return {"key": self.key, "name": self.name, "place": self.place, "state": self.state, "also": list(self.also),
-                "note": self.note, "length_m": lap["length_m"], "layouts": lap["race_track"]["layouts"],
+                "note": self.note, "climb": self.climb, "length_m": lap["length_m"],
+                "layouts": lap.get("race_track", {}).get("layouts", []),
                 "waypoints": [w.model_dump() for w in self.waypoints], "lap": [list(p) for p in line.coords]}
 
 

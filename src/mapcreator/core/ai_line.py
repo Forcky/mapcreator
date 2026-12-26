@@ -36,7 +36,7 @@ from scipy.ndimage import gaussian_filter1d, uniform_filter1d
 from mapcreator.core import racing_line
 from mapcreator.core.furniture import CAM_SIDE_FRICTION
 from mapcreator.core.layout import (AI_END_SHORT_M, AI_GRAVEL_PACE, AI_RUNOFF_RAMP, AI_STOP_AFTER_FINISH_M,
-                                   AI_STOP_BEFORE_BOARD_M, RoadModel, finish_distance)
+                                   AI_STOP_BEFORE_BOARD_M, RoadModel)
 from mapcreator.core.scene import LocalFrame
 
 LIFT_M = 0.4
@@ -718,7 +718,7 @@ def _racing(road: RoadModel, centre: CubicSpline, first: float, last: float, isl
     throughout (`ring_clearance`). `hold_from`: from here on the line stays on the centreline (by default from
     HOLD_BEFORE_FINISH_M before the finish gate)."""
     if hold_from is None:
-        hold_from = finish_distance(road.length) - racing_line.HOLD_BEFORE_FINISH_M
+        hold_from = road.finish - racing_line.HOLD_BEFORE_FINISH_M
     rings = ring_clearance(road, islands) if islands else None
 
     def solve(margin, start=None, clearance=None):

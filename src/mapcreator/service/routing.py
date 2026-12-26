@@ -55,6 +55,7 @@ from mapcreator.core import tunnels
 from mapcreator.core.centreline import cumulative
 from mapcreator.job import MAX_GUIDE_POINTS, MAX_SNAP_M, Waypoint
 from mapcreator.pipeline import race_track, route_stage
+from mapcreator.providers import venues
 from mapcreator.providers.osm import graph as osm_graph
 from mapcreator.providers.osm import index as osm_index
 from mapcreator.providers.osm import overpass
@@ -335,9 +336,9 @@ def tunnel_message(along_m: float, length_m: float) -> str:
             "of a junction: then it's an open cutting with no roof.")
 
 
-def race_track_message(name: str | None, layouts: Sequence[str]) -> str:
-    """The preview's note about a race track and the layouts the build makes of it."""
-    what = f"{name} is built as a race track" if name else "It's built as a race track"
+def race_track_message(name: str | None, layouts: Sequence[str], *, climb: bool = False) -> str:
+    """The preview's note about a race track and the layouts the build makes of it, or about a hillclimb."""
+    what = (f"{name} is" if name else "It's") + (" built as a hillclimb" if climb else " built as a race track")
     if len(layouts) < 2:
         return what + "."
     return f"{what} with {len(layouts)} layouts to pick from in the game: {', '.join(layouts[:-1])} and {layouts[-1]}."
@@ -423,6 +424,8 @@ class DevRouter:
         tracks, routable = route_stage.tracks_for(bbox, settings, fetch=self._fetch)
         if circuit:
             data = race_track.as_raceways(data, np.column_stack([wx, wy]), to_xy, tracks)
+        else:
+            data = race_track.with_lanes(data, tracks, np.column_stack([wx, wy]), to_xy)
         try:
             route, graph, _ = route_stage.find_route(data, tracks, routable, to_xy, np.column_stack([wx, wy]))
         except osm_graph.RouteError as e:
@@ -440,6 +443,11 @@ class DevRouter:
             if found is not None:
                 out["race_track"] = {"layouts": found["layouts"], "one_way": found["one_way"],
                                      "message": race_track_message(found["name"], found["layouts"])}
+        elif not circuit and not out.keys() & {"too_short", "turns_back"}:
+            way = race_track.circuit_way(route)
+            if way is not None:  # a race track with two ends: a hillclimb, a drag strip
+                name = (venues.load(way).get("name") or {}).get("value")
+                out["race_track"] = {"layouts": [], "one_way": True, "message": race_track_message(name, (), climb=way in venues.HILLCLIMBS)}
         return out
 
 
@@ -483,18 +491,18 @@ class CircuitRouter:
 
 
 class CatalogueRouter:
-    """The race tracks the page offers by name (`providers.venues.catalogue`), from their laps routed ahead of time;
+    """The race tracks and hillclimbs the page offers by name (`providers.venues.catalogue`), routed ahead of time;
     every other route by `roads`. So they can be shown and built with no raceway index, and without asking a router."""
 
     def __init__(self, roads: Router):
         self._roads = roads
-        self._laps = {tuple(t.waypoints): t.preview for t in catalogue.TRACKS}
+        self._laps = {(tuple(t.waypoints), not t.climb): t.preview for t in catalogue.TRACKS}
 
     def preview(self, waypoints: Sequence[Waypoint], *, circuit: bool = False) -> RoutePreview:
-        if not circuit:
-            return self._roads.preview(waypoints)
-        lap = self._laps.get(tuple(waypoints))
-        return dict(lap) if lap is not None else self._roads.preview(waypoints, circuit=True)
+        lap = self._laps.get((tuple(waypoints), circuit))
+        if lap is not None:
+            return dict(lap)
+        return self._roads.preview(waypoints, circuit=True) if circuit else self._roads.preview(waypoints)
 
 
 # GraphHopper names the reason for a 400 in hints[].details (Java exception class names).

@@ -48,6 +48,17 @@ ROAD_CIRCUITS = {
                           308753778, 135744264, 204370861}),
 }
 
+# The ways of each hillclimb with a road of its own, bottom to top, by the one its module is named for: the climb itself
+# (`highway=raceway`), and with it the lane that leads to its start and the one on from its finish, where OpenStreetMap has
+# them. A run up one is built as a race track all the way (`pipeline.race_track.with_lanes`). A hillclimb on a public road
+# is built as that road, and isn't here.
+HILLCLIMBS: dict[int, tuple[int, ...]] = {
+    # Rob Roy, Christmas Hills, Victoria: the climb, and Rob Roy Road on from its top.
+    370401713: (370401713, 370401715, 628895593),
+    # Collingrove, near Angaston, South Australia: the paddock's lane, the climb in six pieces, and the return road.
+    1423017738: (1423017734, 1423017738, 1423017742, 1423017739, 1423017740, 1423017733, 1423017741, 1423017736),
+}
+
 # Tasmania's 2024 aerial photo mosaic, which facts are measured from by eye: no pixels of it are in a track. The 2020 and
 # 2022 mosaics are under the same terms; theLIST's other imagery isn't, and is never measured (docs/data-sources.md).
 THELIST_PHOTOS = Attribution(
@@ -59,8 +70,9 @@ THELIST_PHOTOS = Attribution(
 
 
 def circuit(way_id: int) -> int:
-    """The way the track's module is named for, from any way of a circuit on public roads; any other way as it is."""
-    return next((key for key, ways in ROAD_CIRCUITS.items() if way_id in ways), way_id)
+    """The way the track's module is named for, from any way of a circuit on public roads or of a hillclimb; any other way
+    as it is."""
+    return next((key for places in (ROAD_CIRCUITS, HILLCLIMBS) for key, ways in places.items() if way_id in ways), way_id)
 
 
 def joins(way_id: int) -> list[dict]:
