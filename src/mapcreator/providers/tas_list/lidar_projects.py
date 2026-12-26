@@ -156,7 +156,7 @@ class TileMosaic(BlockRaster):
     and sampling; only where a block comes from differs (`_read_block`)."""
 
     def __init__(self, folder: Path, cache_dir: Path, *, epsg: int | None = None, region_epsg: int = REGION_EPSG,
-                 workers: int = 4):
+                 workers: int = 4, cache_name: str = "tas_lidar"):
         # Not BlockRaster.__init__: that opens one file. The same attributes are set here from the folder's scan.
         self.folder = Path(folder)
         files = _files(self.folder)
@@ -165,7 +165,7 @@ class TileMosaic(BlockRaster):
         self.source = str(self.folder)
         self.workers = workers
         self.categorical = False
-        self.cache = Path(cache_dir) / "tas_lidar" / _signature(self.folder, files, epsg)
+        self.cache = Path(cache_dir) / cache_name / _signature(self.folder, files, epsg)
         self.cache.mkdir(parents=True, exist_ok=True)
         grid = cache_io.read_json(self.cache / "scan.json")
         if grid is None or grid.get("version") != SCAN_VERSION:

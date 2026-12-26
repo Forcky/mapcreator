@@ -32,7 +32,7 @@ mesh      04_mesh      road chunks (≤ 65,535 vertices each), verges, the side 
                        bridges.json), 1:2 batters on fills, guard rails (up to a bridge over a gap) and furniture (none in
                        side roads' mouths, on a roundabout's island side or on a bridge), traffic signals at OSM's
                        signal sites (flashing amber) and street-name blades at named junctions (signals.json), ONE WAY,
-                       NO ENTRY and OSM's tagged GIVE WAY, STOP and zebra crossings and turn bans (signs.json), its bus stops and shelters (bus_stops.json), each
+                       NO ENTRY and OSM's tagged GIVE WAY, STOP and zebra crossings and turn bans (signs.json), its bus stops and shelters (bus_stops.json), a council's retaining walls, each
                        stub's closure and police
                        cars at some major ones (closures.json), the roads crossing it and the bridges over it, with their
                        piers and abutments (crossing_roads.json), footbridges and rail bridges over the route and paths
@@ -44,7 +44,7 @@ scenery   04b_scenery  trees (canopy model, else ESA WorldCover masked by Meta/W
                        terrain's edge that the road sees (landmarks.json)
 track     05_track     numpy KN5 writer (timing gates clear of side roads' mouths, past a bridge's kerb strip; each layout's rally
                        stage boards at its own gates, in its KN5 alone: stage_boards.json), DDS textures, fast_lane.ai per layout, ini files, ui, ATTRIBUTION.txt,
-                       centreline.geojson (ODbL), the zip
+                       centreline.geojson and combined_data.geojson (ODbL), the zip
 validate  06_validate  static checks (report.json); the in-game harness is for development only
 ```
 
@@ -81,6 +81,7 @@ src/mapcreator/
                base, raster (windowed reads and tile cache)
                tas_list/: 2 m DEM, canopy height model, TASVEG, land use, buildings, water, parcels, speed limits (Tasmania)
                nsw/, vic/, qld/: each state's elevation, vegetation, parcels and speed zones, as far as it has them
+               wa/: Main Roads WA's open road data: speed limits
                dcceew/: NVIS vegetation; abares/: land use; silo/: climate (national)
                councils/: kerbs, parking and street trees from five city councils
                ga/: DEM-S and 5 m LiDAR elevation, rivers (national); esa/: WorldCover (national tree cover); meta/: canopy extent mask

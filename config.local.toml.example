@@ -31,7 +31,7 @@
 # evc_source = "D:/mirror/evc/nv2005_evcbcs_10m_3111.tif"                 # MAPCREATOR_EVC
 # qld_re_source = "D:/mirror/qld_re/qld_re_v13_1_remnant_10m_3577.tif"    # MAPCREATOR_QLD_RE
 
-# The councils' kerb lines (City of Hobart, Glenorchy), mirrored into one file by
+# The councils' kerb lines (City of Hobart, Glenorchy, City of Gold Coast), mirrored into one file by
 # python scripts/mirror_kerb_lines.py <file>. Without it, town roads' kerbs come from the rules alone.
 # "live" reads the councils' servers directly: development only, never on a worker.
 # kerb_lines = "D:/mirror/kerb_lines.sqlite"                               # MAPCREATOR_KERB_LINES
@@ -46,6 +46,9 @@
 # New South Wales' posted speed zones (Transport for NSW, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_speed_limits.py --state nsw <file>. "live" downloads the whole file: development only.
 # nsw_speed_limits = "D:/mirror/nsw_speed_zones.sqlite"                    # MAPCREATOR_NSW_SPEED_LIMITS
+# Western Australia's legal speed limits (Main Roads WA, CC BY 4.0), mirrored into one file by
+# python scripts/mirror_speed_limits.py --state wa <file>. "live" downloads the whole file: development only.
+# wa_speed_limits = "D:/mirror/wa_speed_zones.sqlite"                      # MAPCREATOR_WA_SPEED_LIMITS
 # The ACT Government's speed zones, kerbs, street trees and land parcels: the file written by
 # python scripts/mirror_act.py <file>.
 # act_assets = "D:/mirror/act.sqlite"                                      # MAPCREATOR_ACT_ASSETS
@@ -57,6 +60,10 @@
 # one folder per project (providers/tas_list/lidar_projects.py). Where one is more accurate than the statewide DEM,
 # the elevation comes from it. Their licence isn't confirmed yet: leave this empty on anything that publishes tracks.
 # tas_lidar_projects = "D:/mirror/tas-lidar"                               # MAPCREATOR_TAS_LIDAR
+
+# NSW's 1 m LiDAR for Mount Panorama, from an ELVIS order's zips (docs/data-sources.md, "NSW's 1 m LiDAR"):
+# python scripts/mirror_nsw_lidar.py <folder> <zip> ... Without it, the circuit is built on NSW's 5 m DEM.
+# nsw_lidar = "D:/mirror/nsw-lidar"                                        # MAPCREATOR_NSW_LIDAR
 
 # Where the code you run is published. ATTRIBUTION.txt points there for how the OSM data was selected (ODbL 4.6).
 # Empty (the default) leaves the address out.
