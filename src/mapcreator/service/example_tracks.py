@@ -40,6 +40,7 @@ class Example:
     picture: str  # what the picture shows, for people who can't see it
     points: tuple[tuple[float, float], ...]  # lon, lat
     options: tuple[tuple[str, object], ...] = ()  # the job's other fields
+    picker: str = ""  # its key in `providers.venues.catalogue`, if the map page offers it by name
 
     def job(self) -> Job:
         """The job as the hosted service builds it, under an id that stays the same at every rebuild, so Content
@@ -60,7 +61,7 @@ EXAMPLES: tuple[Example, ...] = (
                 "spectators on the bank.",
         points=((147.2956068, -42.7455124), (147.2971522, -42.7460962), (147.2973051, -42.7470899),
                 (147.2975799, -42.7438498), (147.2956068, -42.7455124)),
-        options=RACE_TRACK),
+        options=RACE_TRACK, picker="baskerville"),
     Example(
         name="symmons_plains", title="Symmons Plains Raceway", kind="Race track, south of Launceston, Tasmania",
         text="Long straights joined by a tight hairpin, driven anticlockwise. It comes with two layouts: the car "
@@ -70,7 +71,7 @@ EXAMPLES: tuple[Example, ...] = (
                 "bank.",
         points=((147.2500984, -41.6580373), (147.2510125, -41.6595341), (147.2569299, -41.66328),
                 (147.2518133, -41.6557668), (147.2500984, -41.6580373)),
-        options=RACE_TRACK),
+        options=RACE_TRACK, picker="symmons-plains"),
 )
 
 
@@ -98,9 +99,9 @@ def _facts(record: JobRecord) -> list[tuple[str, str]]:
 
 def _card(example: Example, record: JobRecord | None, link: Callable[[JobRecord], str]) -> str:
     name, title = escape(example.name), escape(example.title)
-    out = [f'<article class="track" id="{name}">',
+    out = [f'<article class="example" id="{name}">',
            f'<img src="examples/{name}.jpg" width="1280" height="720" loading="lazy" alt="{escape(example.picture)}">',
-           '<div class="track-body">', f"<h2>{title}</h2>", f'<p class="track-kind">{escape(example.kind)}</p>',
+           '<div class="example-body">', f"<h2>{title}</h2>", f'<p class="example-kind">{escape(example.kind)}</p>',
            f"<p>{escape(example.text)}</p>"]
     if record is None:
         out.append('<p class="notice">This track is waiting to be built. Please look again later.</p>')
@@ -114,6 +115,9 @@ def _card(example: Example, record: JobRecord | None, link: Callable[[JobRecord]
                    f'aria-label="Install {title} with Content Manager">Install with Content Manager</a>'
                    f'<a class="button" href="{escape(url)}" aria-label="Download {title} as a zip" download>'
                    "Download the zip</a></div>")
+    if example.picker:
+        out.append(f'<p class="hint"><a href="./#track={example.picker}">Build your own version</a> to choose its width '
+                   "and options.</p>")
     return "\n".join([*out, "</div>", "</article>"])
 
 

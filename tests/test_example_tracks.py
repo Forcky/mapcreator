@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from mapcreator.job import load_job
+from mapcreator.providers.venues import catalogue
 from mapcreator.service import example_tracks
 from mapcreator.service.api import create_app
 from mapcreator.service.db import JobStore, job_dict, route_hash
@@ -78,6 +79,14 @@ def test_each_example_is_the_job_in_the_examples_folder_and_has_its_picture():
             assert im.size == (1280, 720) and not im.getexif(), e.name
         assert path.stat().st_size < 250_000, e.name
     assert {p.stem for p in (STATIC / "examples").iterdir()} == {e.name for e in EXAMPLES}
+
+
+def test_a_race_track_offered_by_name_has_the_same_points_and_links_to_it(service):
+    offered = {t.key: t for t in catalogue.TRACKS}
+    service.build_all()
+    for e in (e for e in EXAMPLES if e.picker):
+        assert e.job().waypoints == offered[e.picker].waypoints
+        assert f'href="./#track={e.picker}"' in service.page()
 
 
 def test_an_idle_worker_builds_each_example_once_and_again_after_a_week(service):

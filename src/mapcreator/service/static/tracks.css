@@ -16,14 +16,14 @@
   align-items: center;
 }
 
-.track-list {
+.example-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
   gap: 1.25rem;
   margin: 1.5rem 0;
 }
 
-.track {
+.example {
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -32,34 +32,34 @@
   background: var(--panel);
 }
 
-.track img {
+.example img {
   display: block;
   width: 100%;
   height: auto;
 }
 
-.track-body {
+.example-body {
   display: flex;
   flex: 1;
   flex-direction: column;
   padding: 1rem;
 }
 
-.track-body h2 {
+.example-body h2 {
   margin: 0;
   font-size: 1.25rem;
 }
 
-.track-body p {
+.example-body p {
   margin: 0.5rem 0;
 }
 
-.track-body .track-kind {
+.example-body .example-kind {
   margin: 0;
   color: var(--muted);
 }
 
-.track-body .downloads {
+.example-body .downloads {
   margin-top: auto;
   padding-top: 0.75rem;
 }
