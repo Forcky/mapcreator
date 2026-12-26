@@ -55,6 +55,7 @@ from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import water as water_core
+from mapcreator.core.race import barriers as race_barriers
 from mapcreator.core.scene import Material, Scene
 from mapcreator.job import Job
 from mapcreator.pipeline import mesh_stage, profile_stage, race_track, route_stage, section_stage
@@ -287,6 +288,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         on_race = shapely.contains_xy(off, trees.xy[:, 0], trees.xy[:, 1])
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~on_race if keep_trees is None else keep_trees & ~on_race
+        # Nor between the track and the barriers that keep the cars off what's behind them.
+        keep_trees &= ~race_barriers.in_the_run_off(trees.xy, *race_track.tarmac_and_barriers(
+            work, mesh_stage.STAGE, race_track.tarmac(xy, c["heading"], sec["half_left"], sec["half_right"])))
         race_cleared["trees"] = before - int(keep_trees.sum())
     if replaced is not None:
         keep_trees = ~replaced if keep_trees is None else keep_trees & ~replaced
