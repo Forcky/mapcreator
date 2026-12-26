@@ -554,6 +554,13 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Not drawn:** RAIL X on the road, yellow box markings and barrier lines before a crossing (no public source gives their size), pedestrian gates, crossing panels, and booms or signals on side roads.
 - **A level crossing's queue** isn't there: no trains run, so the lamps stay off and the booms up.
 
+## Retaining walls (`core/retaining_walls.py`)
+
+- **Not seen in the game yet.** To check: a car stops at a wall's face and isn't thrown by its top edge, and Grass FX doesn't grow through it.
+- **Only walls above the road.** One that holds the road up over lower ground isn't drawn; the bank there is as before.
+- **As tall as the elevation model says.** On the 5 m grid the ground behind a low wall reads low, so some low mapped walls aren't drawn: on Christine Avenue, Robina, only 2 of 7 stretches were.
+- **A wall further than 9 m from the road's edge** stays a bank.
+
 ## Bus stops and no-turn signs (`core/bus_stops.py`, `core/signs.py`)
 
 - **Not seen in the game yet.** To check: a shelter reads right from the driver's seat and at night, its slab sits on a sloping footpath without a gap, a car stops at its walls and drives in at its open front, and the bus sign and no-turn signs are readable by 40 m.

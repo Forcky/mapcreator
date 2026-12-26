@@ -51,6 +51,7 @@ from mapcreator.core import gates as gates_core
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import railways
+from mapcreator.core import retaining_walls
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import tunnels as tunnels_core
@@ -313,6 +314,18 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~at_stop if keep_trees is None else keep_trees & ~at_stop
         stops_cleared = before - int(keep_trees.sum())
+    # Nor in a retaining wall, or on the bank it holds back (`core.retaining_walls`, the section stage's plan), but a
+    # council's street trees stand at its kerb.
+    walls_zone = retaining_walls.clear_zone(section_stage.retaining_walls(work), xy, c["heading"])
+    walls_cleared = 0
+    if not walls_zone.is_empty and len(trees):
+        shapely.prepare(walls_zone)
+        at_wall = shapely.contains_xy(walls_zone, trees.xy[:, 0], trees.xy[:, 1])
+        if street_fam is not None:
+            at_wall &= np.array([f is None for f in street_fam], bool)
+        before = len(trees) if keep_trees is None else int(keep_trees.sum())
+        keep_trees = ~at_wall if keep_trees is None else keep_trees & ~at_wall
+        walls_cleared = before - int(keep_trees.sum())
     # Nor on a railway, or within reach of its trains (`core.railways`).
     rail_zone = railways.zone(route_stage.rail_lines(work), railways.TREE_CLEAR_M)
     rail_cleared = 0
@@ -514,6 +527,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         **({"spawns_cleared_of_trees": spawns_cleared} if spawns_cleared else {}),
         **({"pram_ramps_cleared_of_trees": pram_cleared} if pram_cleared else {}),
         **({"bus_stops_cleared_of_trees": stops_cleared} if stops_cleared else {}),
+        **({"walls_cleared_of_trees": walls_cleared} if walls_cleared else {}),
         **({"railways_cleared_of_trees": rail_cleared} if rail_cleared else {}),
         "trunk_colliders": sum(len(m.positions) for m in colliders) // (2 * scenery.TRUNK_SIDES),
         "trunk_collider_meshes": len(colliders),

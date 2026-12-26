@@ -161,13 +161,13 @@ def _get(url: str, params: dict | None = None, timeout: float = 120.0, user_agen
     raise RuntimeError("unreachable")
 
 
-def _layer_lines(layer: str, field_name: str, types: dict, where: str, epsg: int, page_size: int,
-                 bbox: tuple[float, float, float, float] | None, user_agent: str, what: str) -> list:
-    """An ArcGIS layer's lines, (kind, line) each by `types` of `field_name` (others left out), all of them or those
-    meeting `bbox` (in `epsg`): its FeatureServer's query, paged, as Esri JSON in `epsg`."""
-    out, offset = [], 0
+def layer_features(layer: str, fields: str, where: str, epsg: int, page_size: int,
+                   bbox: tuple[float, float, float, float] | None, user_agent: str, what: str):
+    """An ArcGIS layer's lines, (attributes, line) each, all of them or those meeting `bbox` (in `epsg`): its
+    FeatureServer's query, paged, as Esri JSON in `epsg`. `what` names it where it fails."""
+    offset = 0
     while True:
-        params = {"where": where, "outFields": field_name, "returnGeometry": "true", "outSR": epsg,
+        params = {"where": where, "outFields": fields, "returnGeometry": "true", "outSR": epsg,
                   "f": "json", "resultOffset": offset, "resultRecordCount": page_size, "orderByFields": "OBJECTID"}
         if bbox is not None:
             params |= {"geometry": json.dumps({"xmin": bbox[0], "ymin": bbox[1], "xmax": bbox[2], "ymax": bbox[3],
@@ -177,26 +177,33 @@ def _layer_lines(layer: str, field_name: str, types: dict, where: str, epsg: int
         if "error" in page or "features" not in page:
             raise RuntimeError(f"{what} query failed: {str(page.get('error'))[:200]}")
         for f in page["features"]:
-            kind = types.get(str((f.get("attributes") or {}).get(field_name) or "").strip())
             for path in (f.get("geometry") or {}).get("paths") or []:
-                if kind and len(path) >= 2:
-                    out.append((kind, shapely.LineString([p[:2] for p in path])))
+                if len(path) >= 2:
+                    yield f.get("attributes") or {}, shapely.LineString([p[:2] for p in path])
         if not page.get("exceededTransferLimit") or not page["features"]:
-            return out
+            return
         offset += len(page["features"])
+
+
+def _typed(features, field_name: str, types: dict) -> list:
+    """(kind, line) of each feature `types` gives a kind for, by its `field_name`."""
+    typed = ((types.get(str(a.get(field_name) or "").strip()), line) for a, line in features)
+    return [(kind, line) for kind, line in typed if kind]
 
 
 def hobart_lines(bbox: tuple[float, float, float, float] | None = None, user_agent: str = "mapcreator mirror"):
     """Hobart's Top of Kerb and Edge of Formation lines, (kind, line) each, all of them or those meeting `bbox`
     (MGA55)."""
-    return _layer_lines(HOBART_LAYER, "Type_Description", HOBART_TYPES, "Type_Description IN ('roatkb','roaeof')",
-                        EPSG, HOBART_PAGE, bbox, user_agent, "Hobart's Road Formation")
+    got = layer_features(HOBART_LAYER, "Type_Description", "Type_Description IN ('roatkb','roaeof')", EPSG, HOBART_PAGE,
+                         bbox, user_agent, "Hobart's Road Formation")
+    return _typed(got, "Type_Description", HOBART_TYPES)
 
 
 def gold_coast_lines(bbox: tuple[float, float, float, float] | None = None, user_agent: str = "mapcreator mirror"):
     """The Gold Coast's kerbs and unkerbed edges, (kind, line) each, all of them or those meeting `bbox` (MGA56)."""
-    return _layer_lines(GOLD_COAST_LAYER, "ROAD_EDGE_TYPE", GOLD_COAST_TYPES, "GIS_SYSTEM_STATUS = 'INST'",
-                        SOURCE_EPSG[GOLD_COAST], HOBART_PAGE, bbox, user_agent, "The Gold Coast's Kerb and Channel")
+    got = layer_features(GOLD_COAST_LAYER, "ROAD_EDGE_TYPE", "GIS_SYSTEM_STATUS = 'INST'", SOURCE_EPSG[GOLD_COAST],
+                         HOBART_PAGE, bbox, user_agent, "The Gold Coast's Kerb and Channel")
+    return _typed(got, "ROAD_EDGE_TYPE", GOLD_COAST_TYPES)
 
 
 def glenorchy_lines(data: bytes | None = None, user_agent: str = "mapcreator mirror"):
@@ -238,12 +245,12 @@ def _gpkg_wkb(blob: bytes) -> bytes:
 def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dict],
                  trees: dict[str, list] | None = None, kerb_use: dict[str, list] | None = None,
                  parking_lines: dict[str, list] | None = None, melbourne_bays: dict[str, tuple] | None = None,
-                 sydney_bays: dict[str, list] | None = None) -> None:
+                 sydney_bays: dict[str, list] | None = None, walls: dict[str, list] | None = None) -> None:
     """Write the mirror at `path` (a new file, moved into place when complete): `sources` is each source's
     (kind, line) list, `meta` its url, licence and dates; `trees`, if given, each street-tree source's rows, and
     `kerb_use` each kerb restriction source's, `parking_lines` each parking line source's (in its own CRS), and
-    `melbourne_bays` each bay source's (runs, plates), and `sydney_bays` each accessible bay source's, into the same
-    file (each module's `write_tables`)."""
+    `melbourne_bays` each bay source's (runs, plates), `sydney_bays` each accessible bay source's and `walls` each
+    retaining wall source's, into the same file (each module's `write_tables`)."""
     path = Path(path)
     tmp = path.with_suffix(path.suffix + ".part")
     tmp.unlink(missing_ok=True)
@@ -291,6 +298,10 @@ def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dic
             from mapcreator.providers.councils import sydney_bays as sb
 
             sb.write_tables(con, sydney_bays, meta)
+        if walls is not None:
+            from mapcreator.providers.councils import retaining_walls as rw
+
+            rw.write_tables(con, walls, meta)
         con.commit()
     finally:
         con.close()
