@@ -44,6 +44,7 @@ Any road in Australia can be built. How close it comes to the real thing depends
 | Buildings and power lines | theLIST and TasNetworks, with OpenStreetMap's building heights | OpenStreetMap |
 | Water | theLIST's rivers and lakes | OpenStreetMap, with Geoscience Australia's year-round rivers |
 | Footpath widths and fences | Land parcels | Land parcels in Victoria and Queensland; standard widths and no fences elsewhere |
+| Guard rails and lane widths | The ground's slope; OpenStreetMap and the road's class | On Victoria's arterial roads, the State's road survey; elsewhere the ground's slope, and OpenStreetMap and the road's class |
 | Speed signs | The State's speed limits on State roads, else OpenStreetMap | Victoria's and NSW's posted zones, else OpenStreetMap |
 | Council street detail | Hobart (kerbs, parking, street trees) and Glenorchy (kerbs) | Brisbane (parking lines), Melbourne (parking bays, street trees), Sydney (accessible bays, street trees) |
 

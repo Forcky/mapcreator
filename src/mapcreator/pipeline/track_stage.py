@@ -206,12 +206,12 @@ def _railway_notes(work: WorkDir) -> list[str]:
     return [railways.ATTRIBUTION_NOTE] + [railways.ESTIMATED_NOTE] * bool(guessed)
 
 
-def _survey_notes(work: WorkDir, sec) -> list[str]:
+def _survey_notes(work: WorkDir) -> list[str]:
     """What's surveyed and what's estimated of the barriers and lane widths a road authority's survey gave."""
     along = section_stage.road_survey(work)
     if along is None:
         return []
-    return road_survey.notes(along) + [road_survey.WIDTHS_NOTE] * ("unsurveyed_width" in sec)
+    return road_survey.notes(along)
 
 
 def _attributions(region, work: WorkDir):
@@ -625,8 +625,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                         source_url=settings.source_url)
     _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), osm_note=osm_note,
                        side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note,
+                       surveyed_widths="unsurveyed_width" in sec,
                        notes=_railway_notes(work) + [m.ATTRIBUTION_NOTE for m in (lane_marks, bus_stops) if m.MATERIAL in mat_index]
-                       + _survey_notes(work, sec)
+                       + _survey_notes(work)
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
                        + [SPECTATORS_LINE] * (crowd_scene is not None)
@@ -1322,7 +1323,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
                        access_note: bool = False, fences: bool = False, street_lights: bool = False,
                        race_estimates: bool = False, fern_note: tuple = (),
                        shrub_note: tuple = (), farm_note: tuple = (), damp_note: tuple = (),
-                       notes: Sequence[str] = ()) -> None:
+                       surveyed_widths: bool = False, notes: Sequence[str] = ()) -> None:
     """`osm_note` says how the OpenStreetMap data was selected (`osm_roads.selection_note`, ODbL 4.6). `side_roads`:
     the track has side roads' stubs, whose centrelines centreline.geojson holds too; `rings`: and roundabouts' rings
     (`core.roundabouts`). `access_note`: its route uses a track or a forestry, permit or farm road, so it says the real
@@ -1331,7 +1332,8 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
     `race_estimates`: a race track with things no source gives (`core.race`'s records marked `estimated`).
     `fern_note`, `shrub_note` and `farm_note`: the lines that say its tree ferns, its bushes and its rows of vines,
     fruit trees and crops are modelled; `damp_note`: and its damp road.
-    `notes`: a line for each thing on the track whose place is partly an estimate."""
+    `surveyed_widths`: a road authority's survey set how wide the lanes are (`core.road_survey`), which
+    centreline.geojson leaves out. `notes`: a line for each thing on the track whose place is partly an estimate."""
     held = ("." if not (side_roads or rings) else ", and those of the side roads' first metres." if not rings
             else ", and those of the roundabouts' rings and the side roads' first metres.")
     lines = [
@@ -1345,6 +1347,8 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         "and smoothed, and turned into 3D geometry.",
         "",
         "centreline.geojson holds the road centreline, heights and widths used to build this track" + held,
+        *(["Its widths are OpenStreetMap's and the road class's alone: the road authority's survey, which changed the width",
+           "of the road as built, isn't part of that file."] if surveyed_widths else []),
         "It is a derivative of OpenStreetMap data and is available under the Open Database License (ODbL) 1.0",
         "(https://opendatacommons.org/licenses/odbl/1-0/).",
         *(["power.geojson holds the OpenStreetMap power lines used to place this track's towers, poles and wires,",

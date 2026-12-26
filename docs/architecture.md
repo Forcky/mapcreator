@@ -17,7 +17,7 @@ profile   02_profile   DEM sampling, smoothing with a grade-change limit and gra
                        under a road crossing over bridged; bridges the DEM doesn't hold (older than them, or too
                        coarse) found and warned about (dem_age.json)
 section   03_section   sealed or unsealed (OSM surface, short runs merged), width (OSM width → lanes × lane width →
-                       narrow → class default, narrower on gravel; +15% / +30%), camber from the DEM (limited by
+                       narrow → class default, narrower on gravel; the lane width from a road authority's survey where there is one; +15% / +30%), camber from the DEM (limited by
                        width, less so on race tracks; crown only on bridges and tunnels), crown; kerbs and footpaths on town stretches,
                        the road kerb to kerb there (kerbs.json; building footprints and cadastral parcels); the roundabouts the route drives (roundabouts.json), then the side roads'
                        stubs (stubs.json), the slip ramps and the shallow forks' gore stubs (ramps.json) and the
@@ -28,7 +28,7 @@ mesh      04_mesh      road chunks (≤ 65,535 vertices each), verges, the side 
                        in from the road's edge), adaptive terrain corridor (in
                        ground classes from TASVEG in Tasmania, NSW's SVTM, Victoria's EVCs and Queensland's REs in their states, and NVIS, CLUM and WorldCover elsewhere, for Grass FX), the route's own bridges (a kerb strip and
                        parapets; an open deck over the ground, with abutments and piers, where the gap allows;
-                       bridges.json), 1:2 batters on fills, guard rails (up to a bridge over a gap) and furniture (none in
+                       bridges.json), 1:2 batters on fills, guard rails (a road authority's survey's, else by the ground's slope; up to a bridge over a gap) and furniture (none in
                        side roads' mouths, on a roundabout's island side or on a bridge), traffic signals at OSM's
                        signal sites (flashing amber) and street-name blades at named junctions (signals.json), ONE WAY,
                        NO ENTRY and OSM's tagged GIVE WAY, STOP and zebra crossings and turn bans (signs.json), its bus stops and shelters (bus_stops.json), each
@@ -86,7 +86,7 @@ src/mapcreator/
                osm/: graph (routing), index (local SQLite index), roads (index or Overpass), overpass (development),
                features (rivers, landmarks, vineyards and the like)
                venues/: facts about particular race tracks, a module each
-               parcels, speed_zones: what the states' parcel and speed zone readers share
+               parcels, speed_zones, road_survey: what the states' parcel, speed zone and road survey readers share
   regions/     bounding box → providers and CRS; Tasmania, then the national fallback by MGA zone
   pipeline/    one module per stage, wiring providers to core; STAGE_NAMES
   cli/         `mapcreator build job.json` and per-stage commands

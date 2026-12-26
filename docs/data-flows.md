@@ -97,7 +97,7 @@ The region (`regions/`) decides the CRS and the providers. Tasmania uses theLIST
 | worker, temporary folder | the work folders of the job being built | deleted when the job ends, success or not |
 | worker, cache (`MAPCREATOR_CACHE_DIR`) | downloaded DEM and land-cover tiles, compressed textures, Overpass answers in development | until cleared; holds open data only |
 | worker, logs | stage timings and tracebacks | the container's log rotation |
-| worker host, mirrors | OSM index, DEM, canopy model, NVIS, SVTM, CLUM, Victoria's EVCs, Queensland's Regional Ecosystems, the councils' kerb lines, the State roads', Victoria's and NSW's speed zones | replaced by the operator (refresh monthly) |
+| worker host, mirrors | OSM index, DEM, canopy model, NVIS, SVTM, CLUM, Victoria's EVCs, Queensland's Regional Ecosystems, the councils' kerb lines, the State roads', Victoria's and NSW's speed zones, Victoria's road survey | replaced by the operator (refresh monthly) |
 
 No account, email address or name is collected. The track name the user types becomes part of the track id and the AC folder name.
 

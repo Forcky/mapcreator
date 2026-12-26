@@ -42,8 +42,6 @@ ATTRIBUTION_NOTE = (
     "roughly how far from the road; and how wide the lanes are, as a range. Where in its stretch each barrier starts and "
     "stops, and its exact distance and the lanes' exact widths inside those ranges, are estimates.")
 MAPPED_NOTE = "The safety barriers a road authority has mapped stand where it maps them; their heights and shapes are typical ones."
-WIDTHS_NOTE = ("centreline.geojson's widths are those from OpenStreetMap alone: the survey isn't part of that file, "
-               "and the lanes built from it differ.")
 
 # What a side's barrier can be. "none": surveyed, and none there. "end": a barrier starts or ends somewhere in the
 # stretch, with a hazard left open. The rest are kinds of barrier.
