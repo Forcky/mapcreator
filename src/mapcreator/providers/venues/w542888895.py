@@ -13,4 +13,8 @@ FACTS = {
                 {"way": 542888894, "key": "int", "name": "International Circuit", **OPERATOR},
                 {"way": 1378241558, "key": "west", "name": "West Circuit", **OPERATOR},
                 {"way": 1091735176, "built": False, **OPERATOR}],
+    # Where the game's AI is held back, from the first point to the second, as driven: the International Circuit's
+    # right-hander, 2.65 km round. 3 of 16 AI passes slid wide in it (in game, 26 Dec 2026).
+    "ai_paces": [{"line": [[139.52017, -35.307391], [139.5201872, -35.3082595]], "pace": 0.92,
+                  "source": "our own races against the game's AI", "licence": "none needed: our own", "estimated": True}],
 }
