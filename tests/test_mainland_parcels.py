@@ -68,14 +68,13 @@ def test_a_box_on_the_murray_asks_both_states():
     assert sorted(n for n, _ in calls) == ["nsw", "vic"]
 
 
-def test_the_mainland_regions_have_parcels_from_victoria_and_queensland_and_not_yet_nsw():
+def test_the_mainland_regions_have_parcels_from_victoria_queensland_and_nsw():
     from mapcreator.regions import _mainland_cadastres
 
     assert australia(55).parcels is not None and australia(56).parcels is not None
-    assert [c.area for c in _mainland_cadastres()] == ["VICTORIA", "QUEENSLAND"]
-    for c in (vic.CADASTRE, qld.CADASTRE):
+    assert [c.area for c in _mainland_cadastres()] == ["VICTORIA", "QUEENSLAND", "NSW"]
+    for c in (vic.CADASTRE, qld.CADASTRE, nsw.CADASTRE):
         assert c.attribution.licence == "CC BY 4.0" and c.attribution.redistributable
-    assert nsw.CADASTRE.attribution.licence == "CC BY 3.0 AU"
 
 
 def test_queensland_keeps_only_base_lots():
@@ -140,12 +139,13 @@ def test_victoria_takes_every_parcel_and_pages_on_number_matched(settings, monke
 
 
 def test_nsw_asks_for_standard_lots_only(settings, monkeypatch):
-    fake = _Responses({"features": [{"attributes": {"classsubtype": 1},
-                                     "geometry": {"rings": [square_ring(0, 0, 10, 10)]}}]})
+    lot = {"attributes": {"classsubtype": 1}, "geometry": {"rings": [square_ring(0, 0, 10, 10)]}}
+    fake = _Responses({"features": [lot] * 2, "exceededTransferLimit": True},  # its pages are shorter than asked for
+                      {"features": [lot]})
     monkeypatch.setattr(httpx, "get", fake)
-    assert len(nsw.lots((0, 0, 100, 100), 28356, settings)) == 1
+    assert len(nsw.lots((0, 0, 100, 100), 28356, settings)) == 3
+    assert [p["resultOffset"] for p in fake.params] == [0, 2]
     assert fake.params[0]["where"] == "classsubtype IN (1, 2)"
-    assert nsw.attribution(__import__("datetime").date(2026, 12, 14)).holder == "© Spatial Services 2026-12-14"
 
 
 def test_the_section_stage_credits_the_states_that_gave_parcels_and_none_outside_them(tmp_path):

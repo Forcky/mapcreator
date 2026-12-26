@@ -15,7 +15,7 @@ Regions are checked in order, best data first:
   NSW's speed zones for the speed signs where mirrored (`providers.vic.speed_zones`,
   `providers.nsw.speed_zones`), and OSM
   building footprints and power lines when a local OSM index is configured (none without one), and
-  Victoria's and Queensland's land parcels for the footpaths' back edges (`providers.parcels`).
+  Victoria's, Queensland's and New South Wales' land parcels for the footpaths' back edges (`providers.parcels`).
   That region works in the MGA zone of the
   route's mean longitude, so a route may cross a zone boundary (the Great
   Ocean Road crosses 144°E); over a route of tens of kilometres the extra
@@ -1005,12 +1005,13 @@ def _mainland_waterways_credits() -> dict[str, Attribution]:
 
 
 def _mainland_cadastres() -> tuple:
-    """The states' parcels for the footpaths (`providers.parcels`): Victoria's and Queensland's. NSW's is written and
-    off (`providers.nsw.cadastre`)."""
+    """The states' parcels for the footpaths and fences (`providers.parcels`): Victoria's, Queensland's and New South
+    Wales'."""
+    from mapcreator.providers.nsw.cadastre import CADASTRE as NSW
     from mapcreator.providers.qld.cadastre import CADASTRE as QLD
     from mapcreator.providers.vic.cadastre import CADASTRE as VIC
 
-    return (VIC, QLD)
+    return (VIC, QLD, NSW)
 
 
 def _mainland_parcels(epsg: int) -> Callable[[tuple, Settings], object]:
