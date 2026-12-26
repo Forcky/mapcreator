@@ -656,6 +656,7 @@ Built in the mesh stage, visual only, in `FURNITURE_n` meshes and a texture atla
     - A 50 AREA or 40 AREA sign has its own face, 0.6 x 1.0 m.
     - Where the source has every sign, as Victoria's says it does, none is made up, even where a limit changes with no sign near. Elsewhere a made-up one gives way to a real one facing the same traffic within 250 m.
     - The furniture's summary has `posted_signs`: `state` (`ok` or `unavailable`), `near` (records in the boxes round the route), `signs` drawn, and those left out as `at_ends`, `no_value` or `repeated`; `differ` counts signs that read otherwise than the zone at their place.
+  - **An authority's other signs** (`core/sign_boards.py`, `04_mesh/sign_boards.json`, meshes `SIGN_BOARD_k`, texture `sign_boards`): in Western Australia, Main Roads' where `wa_road_signs` names their mirror. Stop, give way, roundabout and turn signs, the yellow diamonds and the plates under them, by their AS 1742 code, on the route and on the side roads that have a stub. The boards of a post stay together. OpenStreetMap's stop, give way and no-turn signs aren't used where the list is complete.
   - Unknown or non-km/h limits make no sign. The numerals are in Overpass SemiBold (SIL OFL 1.1, `core/lettering.py`), the sign font of the traffic lights research (its Q7); they were in Pillow's built-in Aileron (CC0) before.
 
 ## Traffic signals and street-name blades (`core/signals.py`)

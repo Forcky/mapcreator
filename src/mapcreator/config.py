@@ -76,6 +76,10 @@ class Settings:
     # `scripts/mirror_speed_signs.py` writes. On Victoria's roads they stand instead of the made-up speed signs
     # (`core/posted_signs.py`). Empty means the signs are made up from the limits, as elsewhere.
     vic_speed_signs: str = ""
+    # Western Australia's regulatory and warning signs, one by one (`providers/wa/road_signs.py`): the local mirror
+    # `scripts/mirror_road_signs.py` writes. On WA's roads they stand instead of the made-up speed signs and the
+    # stop, give way and no-turn signs OpenStreetMap maps (`core/sign_boards.py`). Empty means those stay.
+    wa_road_signs: str = ""
     # New South Wales' speed zones (`providers/nsw/speed_zones.py`): the local mirror
     # `scripts/mirror_speed_limits.py --state nsw` writes. On the roads whose limit is posted in NSW, the speed signs
     # and curve markers follow its zones instead of OSM's `maxspeed`. Empty means they follow OSM alone. `live` downloads
@@ -145,6 +149,7 @@ def load() -> Settings:
         speed_limits=get("MAPCREATOR_SPEED_LIMITS", "speed_limits", "").strip(),
         vic_speed_limits=get("MAPCREATOR_VIC_SPEED_LIMITS", "vic_speed_limits", "").strip(),
         vic_speed_signs=get("MAPCREATOR_VIC_SPEED_SIGNS", "vic_speed_signs", "").strip(),
+        wa_road_signs=get("MAPCREATOR_WA_ROAD_SIGNS", "wa_road_signs", "").strip(),
         nsw_speed_limits=get("MAPCREATOR_NSW_SPEED_LIMITS", "nsw_speed_limits", "").strip(),
         wa_speed_limits=get("MAPCREATOR_WA_SPEED_LIMITS", "wa_speed_limits", "").strip(),
         act_assets=get("MAPCREATOR_ACT_ASSETS", "act_assets", "").strip(),
