@@ -224,6 +224,28 @@ def abutments(s: np.ndarray, z: np.ndarray, bridge: np.ndarray, fine: np.ndarray
     return out & ~np.asarray(bridge, dtype=bool)
 
 
+# Where a railway, a road or a path is mapped in a tunnel under the route, the route's road is its roof, and often isn't
+# mapped as a bridge. A bare-earth DEM has taken that roof off and shows the cutting below: Cleveland Street in Sydney
+# dropped 8 m into the railway and climbed out again, over 1 g at the AI's speed.
+UNDERPASS_HALF_M = 6.0  # the road is a roof this far either side of the way under it, then as far as the batters go
+UNDERPASS_MIN_M = 0.5  # the ground there must dip more than this under the road, or it's left alone
+
+
+def dips_over(s: np.ndarray, z: np.ndarray, at_m, fine: np.ndarray | None = None) -> np.ndarray:
+    """Stations of the dips in the profile `z` where something passes under the route in a tunnel (`at_m`, stations along
+    `s`), out to the top of the batters either side (`abutments`): the road goes straight over them."""
+    s, z = np.asarray(s, dtype=float), np.asarray(z, dtype=float)
+    out = np.zeros(len(s), dtype=bool)
+    for at in np.asarray(list(at_m), dtype=float):
+        out |= np.abs(s - at) <= UNDERPASS_HALF_M
+    out |= abutments(s, z, out, fine)
+    for a, b in _runs(out):
+        across = np.interp(s[a:b], [s[a - 1], s[b]], [z[a - 1], z[b]]) if a > 0 and b < len(s) else z[a:b]
+        if np.max(across - z[a:b]) <= UNDERPASS_MIN_M:
+            out[a:b] = False
+    return out
+
+
 # Ground no road could follow (`mend`): earthworks caught half-built, ground older than the road, the end of an
 # embankment. What tells them from a real crest or dip is the road's own speed. Austroads designs sags for about
 # 0.05 g of vertical acceleration and crests flatter still, for sight distance; old hill roads do worse, but over
