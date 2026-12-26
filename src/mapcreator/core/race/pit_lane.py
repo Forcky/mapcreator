@@ -412,8 +412,8 @@ def boxes(found: Lane, ground: shapely.Geometry, line_m: float | None = None) ->
     """The pit boxes: parked cars nose first along the working lane, the first nearest the exit, as many as fit up to
     BOX_MAX and no further apart than BOX_WIDE_M. Where one row falls short of that and the working lane is wide enough
     for two cars side by side, a second row stands outside the first, each car beside a gap in it. Where the start line
-    crosses the pits (`line_m`), all of them stand on the side of it with more room: with boxes on both, the game's AI
-    cars before it can be left standing in theirs."""
+    crosses the pits (`line_m`), all of them stand on the side of it with more room, clear of it: the game has frozen
+    with a box just past the line (docs/race-tracks.md)."""
     a, b = found.work[0] + BOX_END_M, found.work[1] - BOX_AHEAD_M
     if line_m is not None and a < line_m + BOX_LINE_M and line_m - BOX_LINE_M < b:
         a, b = max([(a, line_m - BOX_LINE_M), (line_m + BOX_LINE_M, b)], key=lambda r: r[1] - r[0])
