@@ -732,6 +732,24 @@ Hobart's parking bays, yellow no-stopping lines and parking signs from the counc
   - **Near a border** (0.3 degrees) both states' mirrors are read, as the states' outlines are that coarse; each zone used is credited to its own state.
 ## Elevation
 
+- **Roads on 30 m heights had false pitches** (found 27 Dec 2026 on Gorge Road in the Adelaide Hills: 13-15% ramps in six places on a road that follows a river).
+  - Cause: a 30 m cell on a hillside holds the slope above and below as well as the road's bench, so the heights along a winding road wander by several metres over a few hundred. The 240 m filter kept those as hills.
+  - Fix: a 480 m filter on models of 25 m cells or more (`profile.coarse_cutoff`). On nine roads of 11-23 km that also have 1 m or 5 m heights, the 50 m grades built from the 30 m model alone are 2.2 points off those of the finer heights (RMS, in points of grade), 2.8 before; none got worse by over 0.1.
+
+    | Road | Grade error, 240 m filter | 480 m |
+    |---|---|---|
+    | Great Ocean Road, Lorne to Wye River | 4.3 | 2.4 |
+    | Macquarie Pass | 3.2 | 2.2 |
+    | Old Pacific Highway, Hawkesbury River to Mount White | 2.7 | 1.9 |
+    | Mount Glorious Road | 3.9 | 2.8 |
+    | Paddys River Road | 2.7 | 2.7 |
+    | Jamberoo Mountain Road | 2.4 | 2.3 |
+    | Mount Samson Road | 2.0 | 1.8 |
+    | Kangaloon Road | 2.5 | 2.2 |
+    | Tidbinbilla Road | 1.4 | 1.5 |
+
+  - What it costs: the road stands further off the 30 m ground, so its cuttings and banks grow (at their highest twentieth, from 1.5-3.5 m to 2.5-5.5 m on hilly roads). A longer filter still, or one that trusts the model less where the hillside is steep, gained at most 0.1 point more.
+  - Not changed: Victoria's 10 m model (80 m filter), and the coarse stretches inside a finer model (200 m). Neither was compared with finer heights.
 - **The grade cap drifted the road off a coarse DEM** (the Great Alpine Road on Vicmap's 10 m DEM, found 30 Nov 2026 while building mainland grass).
   - Cause: on a coarse DEM (or a coarse stretch of Tasmania's) the profile caps the grade at 15%, because a hillside road reads the hillside: up to 52% in 90 pinches over 15% on the climb from Harrietville. The cap clipped each pinch and then spread the height the clipping lost (109 m in all) evenly over the rest of the road, so the road sank below the DEM on the climb and caught up a little at a time over 50 km: up to 64 m off (RMS 35.8 m), with the terrain beside it standing in walls. Lyell Highway's 57.8 km coarse stretch had the same, up to 12.7 m (RMS 4.6 m). The DEM was read right: Vicmap's tiles join without a step, its registration is best at no shift on the Dandenongs and Wallan-Whittlesea Road, and it sits 4-10 m under DEM-S along all three Victorian roads, as bare earth under forest should. GA's 5 m has nothing on the Great Alpine Road.
   - Fix: the cap now takes the nearest profile (least total height difference) whose grade never exceeds 15% (`profile.limit_grade`), so each pinch costs only its own height and the road is back on the DEM within a few hundred metres. Where the cap changed the profile, its corners are rounded over 120 m and the result capped again (`profile.cap_grade`), or it held 15% right up to a crest (62 m vertical radius on the Great Alpine Road).

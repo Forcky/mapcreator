@@ -404,6 +404,20 @@ TEXTURE_GRID_M = 2.0
 TEXTURE_OFFSET_M = 15.0  # patch centres this far either side of the centreline: beside the road, not on it
 COARSE_LIKE_M = 25.0  # how the coarse parts behave: their smoothing cutoff is 8 cells of this
 
+# DEM-S's 30 m cells hold a hillside, not the road cut into it, so its heights along a winding road wander by several
+# metres over a few hundred, and a filter of 8 cells (240 m) kept false pitches of 13-15%. On nine roads of 11-23 km
+# with 1 m or 5 m heights too (Dec 2026: the Illawarra, Hawkesbury, Otways, Samford and Canberra), its 50 m grades are
+# this far off theirs (RMS, in points): 2.8 at 8 cells, 2.4 at 12, 2.2 at 16 and at 21. On Macquarie Pass and the
+# Great Ocean Road 16 cells leave nothing over 12% where the finer heights show nothing; 8 left 3.6% and 1.7% of it.
+HILLSIDE_CELL_M = 25.0  # from this cell size up
+HILLSIDE_CELLS = 16.0
+COARSE_CELLS = 8.0  # a 10 m model still sees most of the road's bench
+
+
+def coarse_cutoff(resolution_m: float) -> float:
+    """The smoothing cutoff (m) for a road profiled wholly on a model this coarse."""
+    return max(DEFAULT_CUTOFF_M, resolution_m * (HILLSIDE_CELLS if resolution_m >= HILLSIDE_CELL_M else COARSE_CELLS))
+
 
 def limit_grade(s: np.ndarray, z: np.ndarray, max_grade: float = COARSE_MAX_GRADE, *,
                 keep_ends: bool = False) -> np.ndarray:
