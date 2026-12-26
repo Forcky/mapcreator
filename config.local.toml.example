@@ -31,7 +31,7 @@
 # evc_source = "D:/mirror/evc/nv2005_evcbcs_10m_3111.tif"                 # MAPCREATOR_EVC
 # qld_re_source = "D:/mirror/qld_re/qld_re_v13_1_remnant_10m_3577.tif"    # MAPCREATOR_QLD_RE
 
-# The councils' kerb lines (City of Hobart, Glenorchy), mirrored into one file by
+# The councils' kerb lines (City of Hobart, Glenorchy, City of Gold Coast), mirrored into one file by
 # python scripts/mirror_kerb_lines.py <file>. Without it, town roads' kerbs come from the rules alone.
 # "live" reads the councils' servers directly: development only, never on a worker.
 # kerb_lines = "D:/mirror/kerb_lines.sqlite"                               # MAPCREATOR_KERB_LINES
@@ -46,6 +46,9 @@
 # New South Wales' posted speed zones (Transport for NSW, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_speed_limits.py --state nsw <file>. "live" downloads the whole file: development only.
 # nsw_speed_limits = "D:/mirror/nsw_speed_zones.sqlite"                    # MAPCREATOR_NSW_SPEED_LIMITS
+# Western Australia's legal speed limits (Main Roads WA, CC BY 4.0), mirrored into one file by
+# python scripts/mirror_speed_limits.py --state wa <file>. "live" downloads the whole file: development only.
+# wa_speed_limits = "D:/mirror/wa_speed_zones.sqlite"                      # MAPCREATOR_WA_SPEED_LIMITS
 # The ACT Government's speed zones, kerbs, street trees and land parcels: the file written by
 # python scripts/mirror_act.py <file>.
 # act_assets = "D:/mirror/act.sqlite"                                      # MAPCREATOR_ACT_ASSETS
