@@ -172,19 +172,25 @@ def _tas_canopy(settings: Settings):
     return TasCanopy(settings.tas_chm_source, settings.cache_dir)
 
 
-def _tas_buildings(bbox, settings: Settings):
-    from mapcreator.providers.tas_list.buildings import footprints
+def _tas_footprints(bbox, settings: Settings) -> list:
+    """theLIST's footprints with their building types. The stages ask for the same box, so it's read once a build."""
+    from mapcreator.providers import corridor_memo
+    from mapcreator.providers.tas_list.buildings import records
 
-    return footprints(bbox, settings)
+    key = ("tas_buildings", tuple(bbox), str(settings.cache_dir))
+    return corridor_memo.shared(key, lambda: records(bbox, settings))
+
+
+def _tas_buildings(bbox, settings: Settings):
+    return [poly for poly, _ in _tas_footprints(bbox, settings)]
 
 
 def _tas_building_records(bbox, settings: Settings):
     """theLIST's footprints with their building types; with a local OSM index, each takes the levels, height and roof
     shape of the OSM building over it (`core.buildings.join_osm`), never OSM's outline."""
     from mapcreator.core import buildings as bc
-    from mapcreator.providers.tas_list.buildings import records
 
-    out = [bc.Building(poly, bc.LIST_KINDS.get(kind, "unknown")) for poly, kind in records(bbox, settings)]
+    out = [bc.Building(poly, bc.LIST_KINDS.get(kind, "unknown")) for poly, kind in _tas_footprints(bbox, settings)]
     if settings.osm_index and out:
         from mapcreator.providers.osm import index
 
