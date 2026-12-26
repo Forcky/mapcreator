@@ -211,10 +211,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # budget with trees from elsewhere.
         keep = vmap.keep_made_up(trees.xy, tree_region, rng, mask_agreed=source.endswith("Meta/WRI canopy"))
         dropped, trees = int((~keep).sum()), trees.subset(keep)
-    # Where the state has mapped its towns' trees one by one, those stand instead, all of them (`with_surveyed`).
+    # Where the state has mapped its towns' trees one by one, those stand instead, all of them (`with_mapped`).
     town_trees = None
     if canopy is None:
-        trees, town_trees = _town_trees(region, settings, trees, xy, tree_region, built, attributions)
+        trees, town_trees = _town_trees(region, settings, trees, xy, tree_region, built, attributions,
+                                         np.random.default_rng(_seed(job) ^ TOWN_SEED))
     # Mapped rivers, lakes and dams (`core.water`, drawn by the mesh stage, which runs beside this one): trees stand on
     # their banks.
     water, water_moved = _mapped_water(region, settings, xy, dem), 0
@@ -230,7 +231,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # road without them is built exactly as before.
     street_rng = np.random.default_rng(_seed(job) ^ STREET_SEED)
     trees, street_fam, replaced, street_summary = _street_trees(region, settings, trees, c, sec, kerbed, road_clear,
-                                                                footprints, canopy is not None or trees.is_surveyed,
+                                                                footprints, canopy is not None or trees.is_measured,
                                                                 attributions,
                                                                 street_rng, _standard_paths(work, kerbed))
     # On coarse ground the mesh stage carves the gully under a bridge's open span (`bridges.carved`): the trees there
@@ -353,7 +354,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     own_rows = 0
     if farmed is not None and len(trees):
         in_rows = farm_rows.own_crowns(farmed.farms, trees.xy, trees.height,
-                                         canopy is not None or trees.is_surveyed)
+                                         canopy is not None or trees.is_measured)
         if street is not None:
             in_rows &= ~street
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
@@ -385,7 +386,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if families is not None and canopy is None:
         # A made-up tree's height was invented for a dry eucalypt; now its family is known, it gets one of its own.
         height = trees.height.copy()
-        made_up = generic & ~trees.is_surveyed
+        made_up = generic & ~trees.is_measured
         height[made_up] = species.made_up_heights(families[made_up], rng)
         trees = trees.with_heights(height)
     kerb_ramps_cleared = 0
@@ -671,7 +672,7 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
     where = st.zone(xy, heading, sec["half_left"], sec["half_right"], kerbed, sides)
     gone = st.replaced(trees.xy, where, data.xy[idx])
     out = scenery.Trees(np.vstack([trees.xy, placed.xy[ok]]), np.r_[trees.height, height[idx]],
-                        None if trees.surveyed is None else np.r_[trees.surveyed, np.zeros(len(idx), bool)])
+                        None if trees.measured is None else np.r_[trees.measured, np.zeros(len(idx), bool)])
     street_fam = np.empty(len(out), dtype=object)
     street_fam[len(trees):] = fam[idx]
     replaced = np.r_[gone, np.zeros(len(idx), bool)]
@@ -693,11 +694,14 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
     return out, (street_fam if len(idx) else None), (replaced if gone.any() else None), summary
 
 
+TOWN_SEED = 0x704E  # the mapped town trees' own generator: `_seed(job)` xor this
+
+
 def _town_trees(region, settings: Settings, trees: scenery.Trees, xy: np.ndarray, tree_region, built,
-                attributions: list) -> tuple[scenery.Trees, dict | None]:
+                attributions: list, rng: np.random.Generator) -> tuple[scenery.Trees, dict | None]:
     """`trees` with the state's mapped ones in place of the made-up ones where it has mapped them (`Region.town_trees`,
-    `scenery.with_surveyed`), kept clear of the road and out of buildings as every tree is; and a summary, or None where
-    the road is out of their reach. A source that fails leaves `trees` as they were."""
+    `scenery.with_mapped`), kept clear of the road and out of buildings as every tree is; and a summary, or None where
+    the road is out of their reach. A source that fails leaves `trees` as they were. `rng` is their own."""
     if getattr(region, "town_trees", None) is None:
         return trees, None
     try:
@@ -707,8 +711,7 @@ def _town_trees(region, settings: Settings, trees: scenery.Trees, xy: np.ndarray
         return trees, {"source": "unavailable"}
     if found is None:
         return trees, None
-    points, height, credit = found
-    mapped = scenery.Trees(points, np.clip(height, *scenery.CROWN_HEIGHT_M)).subset(height >= scenery.CROWN_HEIGHT_M[0])
+    mapped, credit = found
     shapely.prepare(tree_region)
     mapped = mapped.subset(shapely.contains_xy(tree_region, mapped.xy[:, 0], mapped.xy[:, 1]))
     if built is not None and len(mapped):
@@ -716,11 +719,12 @@ def _town_trees(region, settings: Settings, trees: scenery.Trees, xy: np.ndarray
         mapped = mapped.subset(~shapely.contains_xy(built, mapped.xy[:, 0], mapped.xy[:, 1]))
     if not len(mapped):
         return trees, None
-    out = scenery.with_surveyed(trees, mapped)
+    out, filled = scenery.with_mapped(trees, mapped, rng)
     attributions.append(credit)
-    summary = {"source": credit.dataset, "placed": len(mapped),
-               "made_up_replaced": len(trees) + len(mapped) - len(out), "made_up_left": len(out) - len(mapped),
-               "height_m": kerbs_core._stats(mapped.height)}
+    left = len(out) - len(mapped)
+    summary = {"source": credit.dataset, "placed": len(mapped), "in_closed_canopy": int(mapped.closed.sum()),
+               "made_up_among_them": filled, "made_up_beyond_them": left - filled,
+               "made_up_replaced": len(trees) - left, "height_m": kerbs_core._stats(mapped.height)}
     log.info("mapped town trees: %s", json.dumps(summary))
     return out, summary
 

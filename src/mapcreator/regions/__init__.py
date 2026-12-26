@@ -78,9 +78,9 @@ class Region:
     # in the nature strips and footpaths beside that council's own kerbs (`core.street_trees`). The callable returns
     # None without a mirror, or with one that has no trees.
     street_trees: Callable[[list, Settings], object] | None = None
-    # A state's own map of its towns' trees, one point each, near a centreline (`centre_xy`, `reach_m`, settings): their
-    # points, their heights and the source to credit, or None out of its reach. They stand instead of the made-up trees
-    # from tree cover, where they are (`core.scenery.with_surveyed`); the made-up trees stay beyond them.
+    # A state's own map of its towns' trees near a centreline (`centre_xy`, `reach_m`, settings), as
+    # `core.scenery.MappedTrees` and the source to credit, or None out of its reach. They stand instead of the made-up
+    # trees from tree cover where they are (`core.scenery.with_mapped`); the made-up trees stay beyond them.
     town_trees: Callable[..., tuple | None] | None = None
     # A council's kerb restrictions for a list of bboxes (`providers.councils.kerb_use.KerbUse`), or None: the parking
     # bays, yellow lines and parking signs along its kerbs, and its driveways (`core.parking`). The callable returns
@@ -1056,6 +1056,18 @@ def mga_zone(lon: float) -> int:
     return int(math.floor((lon + 180) / 6)) + 1
 
 
+def _vic_town_trees(epsg: int) -> Callable:
+    """Victoria's mapped town trees (`providers.vic.town_trees`), or None where the road is outside them."""
+
+    def town_trees(centre_xy, reach_m: float, settings: Settings):
+        from mapcreator.providers.vic import town_trees as vic
+
+        found = vic.trees(centre_xy, reach_m, epsg, settings)
+        return (found, vic.ATTRIBUTION) if found is not None and len(found) else None
+
+    return town_trees
+
+
 def _nsw_level_crossings(bbox, settings: Settings):
     """New South Wales' crossings (`providers.nsw.level_crossings`); none are in the other states."""
     from mapcreator.providers.nsw.level_crossings import records
@@ -1105,6 +1117,8 @@ def australia(zone: int) -> Region:
                   speed_limits_attributions=_mainland_speed_limits_attributions() if zone in (54, 55, 56) else {},
                   # The Cities of Melbourne's and Sydney's street trees (`providers.councils.street_trees`), in MGA
                   # zones 55 and 56.
+                  # Victoria's town trees, one by one with their heights (`providers.vic.town_trees`).
+                  town_trees=_vic_town_trees(epsg) if zone in (54, 55) else None,
                   street_trees=_council_street_trees(epsg) if zone in (55, 56) else None)
 
 
