@@ -367,7 +367,7 @@
   }
 
   function setTracks(tracks) {
-    state.tracks = tracks;
+    state.tracks = tracks.sort((a, b) => a.name.localeCompare(b.name));
     if (state.map) {
       for (const track of tracks) {
         const flag = document.createElement("button");

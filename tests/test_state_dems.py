@@ -1,16 +1,23 @@
-"""State elevation sources: Victoria's tiles, the ArcGIS exportImage fetcher, NSW's dated credit, extents."""
+"""State elevation sources: Victoria's tiles, the ArcGIS exportImage fetcher, NSW's sheets and their dated credit, extents."""
 
 import io
+import os
+import zipfile
+from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
 import httpx
 import numpy as np
 import pytest
 import rasterio
+from pyproj import CRS, Transformer
 from rasterio.transform import from_origin
 
-from mapcreator.providers import arcgis
+from mapcreator.providers import arcgis, tiled
+from mapcreator.providers.nsw import dem_5m
 from mapcreator.providers.nsw.dem_5m import NswDem5m
+from mapcreator.providers.nsw.dem_5m_sheets import sheets
 from mapcreator.providers.vic import dem_10m
 
 TILE = Path(__file__).parent / "data" / "vicmap_10m_z15_20112_29614.lerc"
@@ -76,16 +83,112 @@ def test_export_image_refuses_an_error_dressed_as_a_tiff(monkeypatch):
         arcgis.export_image_fetcher("https://example.org/ImageServer", 4283)((0, 0, 1, 1), 4)
 
 
-def test_nsw_is_credited_with_the_date_its_tiles_were_extracted(tmp_path):
-    from datetime import date
+def nsw_sheet(path: Path, name: str, lon: float, lat: float, height=lambda e, n: 500 + (e - 745000) / 100):
+    """A zip as Spatial Services packs a sheet, 1.5 km square in MGA zone 55, centred on a place."""
+    x, y = Transformer.from_crs(4283, 28355, always_xy=True).transform(lon, lat)
+    west, south, size = round(x) - 750, round(y) - 750, 300
+    e = west + (np.arange(size) + 0.5) * 5
+    n = south + (size - np.arange(size) - 0.5) * 5
+    rows = height(*np.meshgrid(e, n))
+    head = f"ncols {size}\nnrows {size}\nxllcorner {west}\nyllcorner {south}\ncellsize 5\nnodata_value -9999\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(f"{name}.asc", head + "\n".join(" ".join(f"{v:.3f}" for v in r) for r in rows))
+        z.writestr(f"{name}.prj", CRS.from_epsg(28355).to_wkt("WKT1_ESRI"))
 
-    def fetch(bbox, size):
-        return np.full((size, size), 500.0, dtype=np.float32)
 
-    dem = NswDem5m(tmp_path, 28355, fetch=fetch)
-    xy = np.array([[690000.0, 6085000.0], [690500.0, 6085300.0]])  # near Canberra
+def near_bathurst(lon=149.55, lat=-33.45):
+    x, y = Transformer.from_crs(4283, 28355, always_xy=True).transform(lon, lat)
+    return np.column_stack([np.linspace(x - 100, x + 100, 50), np.full(50, y)])
+
+
+def test_an_nsw_sheet_is_fetched_once_and_read_in_place(tmp_path):
+    asked = []
+
+    def get(url, path):
+        asked.append(url)
+        nsw_sheet(path, path.stem, 149.55, -33.45)
+
+    xy = near_bathurst()
+    dem = NswDem5m(tmp_path, 28355, get=get)
     dem.load_corridor(xy, 50)
-    assert dem.attribution.holder == f"© Spatial Services {date.today().isoformat()}"
+    assert asked == ["https://portal.spatial.nsw.gov.au/download/dem/55/Bathurst-DEM-AHD_55_5m.zip"]
+    assert dem.sample(xy[:, 0], xy[:, 1]) == pytest.approx(500 + (xy[:, 0] - 745000) / 100, abs=0.02)
+    assert np.isnan(dem.sample(xy[0, 0] - 1000, xy[0, 1]))  # past the grid's end is no data, not -9999
+
+    again = NswDem5m(tmp_path, 28355, get=get)
+    again.load_corridor(xy + [300.0, 0.0], 50)
+    assert len(asked) == 1
+
+
+def test_nsw_is_credited_with_the_date_its_sheet_was_extracted(tmp_path):
+    archive = tmp_path / "nsw_dem_5m_sheets" / "sheets" / "Bathurst-DEM-AHD_55_5m.zip"
+    nsw_sheet(archive, archive.stem, 149.55, -33.45)
+    then = datetime(2026, 3, 4, 12).timestamp()
+    os.utime(archive, (then, then))
+    for _ in range(2):  # cut from the sheet, then from the cached tiles
+        dem = NswDem5m(tmp_path, 28355, get=lambda *a: pytest.fail("the sheet is already here"))
+        dem.load_corridor(near_bathurst(), 50)
+        assert dem.attribution.holder.endswith("data extracted 2026-03-04")
+        assert "CC BY 3.0 AU" in dem.attribution.line()
+
+
+def test_a_damaged_nsw_sheet_is_asked_for_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(tiled, "RETRY_WAIT_S", 0.0)
+    asked = []
+
+    def get(url, path):
+        asked.append(url)
+        if len(asked) == 1:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"not a zip")
+        else:
+            nsw_sheet(path, path.stem, 149.55, -33.45)
+
+    dem = NswDem5m(tmp_path, 28355, get=get)
+    dem.load_corridor(near_bathurst(), 10)
+    assert len(asked) == 2 and np.isfinite(dem.sample(*near_bathurst().T)).all()
+
+
+def test_a_download_cut_short_leaves_nothing_behind(tmp_path, monkeypatch):
+    class Cut(httpx.Response):
+        def iter_bytes(self, n=None):
+            yield b"half"
+
+    @contextmanager
+    def stream(method, url, **kw):
+        yield Cut(200, headers={"content-length": "8"}, request=httpx.Request(method, url))
+
+    monkeypatch.setattr(httpx, "stream", stream)
+    with pytest.raises(RuntimeError, match="stopped at 4 bytes"):
+        dem_5m.download("https://example.org/a.zip", tmp_path / "a.zip")
+    assert not list(tmp_path.iterdir())
+
+
+def test_the_gap_at_an_nsw_sheets_edge_is_closed_and_no_other():
+    a = np.full((8, 8), 7.0, dtype=np.float32)
+    a[:, -2:] = a[0] = np.nan
+    a[4, 3] = np.nan
+    b = dem_5m.close_seam(a.copy(), west=False, east=True, south=False, north=False)
+    assert np.isfinite(b[1:4]).all() and np.isnan(b[0]).all() and np.isnan(b[4, 3])
+
+
+def test_the_nsw_sheets_cover_the_act_and_lord_howe_is_not_one():
+    index = sheets()
+    assert len(index) == 343
+    assert index[298, -71] == (55, "Canberra-DEM-AHD_55_5m") and index[300, -68] == (56, "Katoomba-DEM-AHD_56_5m")
+    assert (318, -64) not in index
+
+
+def test_nsw_is_asked_after_ga_and_only_near_nsw(tmp_path):
+    from mapcreator.providers.ga.dem_5m import fine_sources
+
+    assert [f.name for f in fine_sources(tmp_path, 28355)][:2] == ["ga_dem_5m", "nsw_dem_5m_sheets"]
+    dem = NswDem5m(tmp_path, 28355)
+    assert dem.covers(149.54, -33.46, 149.57, -33.43)  # Mount Panorama
+    assert dem.covers(149.1, -35.3, 149.2, -35.2)  # Canberra
+    assert not dem.covers(144.2, -36.8, 144.3, -36.7)  # Bendigo
+    assert not dem.covers(152.0, -28.3, 152.1, -28.2)  # Warwick, Queensland
 
 
 def test_a_source_is_only_asked_about_roads_inside_its_extent(tmp_path):

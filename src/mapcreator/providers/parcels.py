@@ -5,8 +5,8 @@ zone, so a box there is first placed in a state by the states' coarse outlines (
 whose outline it touches is asked for its parcels, in the region's CRS:
 - Victoria: Vicmap Property's parcels (`providers.vic.cadastre`), CC BY 4.0.
 - Queensland: the DCDB's cadastral parcels (`providers.qld.cadastre`), CC BY 4.0.
-- NSW: Spatial Services' NSW Cadastre lots (`providers.nsw.cadastre`), written and off: CC BY 3.0 AU, with the same
-  term about "external cloud platforms" that keeps NSW's 5 m DEM off (`providers.ga.dem_5m.fine_sources`).
+- NSW: Spatial Services' NSW Cadastre lots (`providers.nsw.cadastre`), written and off: CC BY 3.0 AU, with
+  a term about "external cloud platforms" (its docstring).
 
 A box in no state with a cadastre (South Australia, Western Australia, the Northern Territory, the ACT's own
 cadastre isn't asked) gets None, and its footpaths take the standard widths. Each state's parcels are credited only
@@ -56,14 +56,14 @@ class Cadastre:
     attribution: Attribution
 
 
-def _get(url: str, params: dict, settings: Settings, what: str) -> httpx.Response:
-    for attempt in range(4):
+def _get(url: str, params: dict, settings: Settings, what: str, tries: int = 4) -> httpx.Response:
+    for attempt in range(tries):
         try:
             r = httpx.get(url, params=params, timeout=90, headers={"User-Agent": settings.user_agent})
             r.raise_for_status()
             return r
         except httpx.HTTPError:
-            if attempt == 3:
+            if attempt == tries - 1:
                 raise
             time.sleep(5 * (attempt + 1))
     raise RuntimeError(f"unreachable ({what})")
@@ -75,11 +75,13 @@ def cache_path(settings: Settings, name: str, bbox, epsg: int, extra: str = ""):
 
 
 def arcgis_features(url: str, bbox, epsg: int, out_fields: str, settings: Settings, *, cache: str, page: int,
-                    where: str = "1=1", order_by: str = "objectid") -> list[dict]:
+                    where: str = "1=1", order_by: str = "objectid", decimals: int | None = None,
+                    tries: int = 4) -> list[dict]:
     """An ArcGIS MapServer layer's features (Esri JSON) intersecting the box, in `epsg`, paged and cached. ArcGIS
     reports a failed query as HTTP 200 with an "error" object, which raises `ServiceError` after the retries. A page
     can come back a feature or two short of `page` with more to come (Queensland's DCDB), so the paging follows
-    `exceededTransferLimit`, ordered by `order_by` so the pages don't overlap."""
+    `exceededTransferLimit`, ordered by `order_by` so the pages don't overlap. `decimals` rounds the
+    coordinates, which halves the answer; `tries` is how often a request is made in all."""
     path = cache_path(settings, cache, bbox, epsg, out_fields + where)
     features = cache_io.read_json(path)
     if features is not None:
@@ -93,14 +95,16 @@ def arcgis_features(url: str, bbox, epsg: int, out_fields: str, settings: Settin
             "where": where, "outFields": out_fields, "returnGeometry": "true", "outSR": epsg, "f": "json",
             "resultOffset": offset, "resultRecordCount": page, "orderByFields": order_by,
         }
-        for attempt in range(4):
+        if decimals is not None:
+            params["geometryPrecision"] = decimals
+        for attempt in range(tries):
             try:
-                got = _get(f"{url}/query", params, settings, url).json()
+                got = _get(f"{url}/query", params, settings, url, tries).json()
                 if "error" in got or "features" not in got:
                     raise ServiceError(f"{url} query failed: {str(got.get('error'))[:200]}")
                 break
             except (ServiceError, ValueError):
-                if attempt == 3:
+                if attempt == tries - 1:
                     raise
                 time.sleep(5 * (attempt + 1))
         batch = got.get("features", [])
