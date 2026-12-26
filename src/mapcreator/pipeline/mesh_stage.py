@@ -587,7 +587,7 @@ def _railways(work: WorkDir, c, frame: LocalFrame, meshes: list, footprint, bank
     if doc is None:
         return [], {}
     return railways.build_tracks(
-        railways.tracks(doc, c["xy"], reach_m=min(railways.REACH_M, TERRAIN_CORRIDOR_M)), frame,
+        railways.tracks(doc, c["xy"], reach_m=min(railways.REACH_M, TERRAIN_CORRIDOR_M), roads=footprint), frame,
         _TopNear(meshes, frame, ("1GRASS",)), _TopNear(meshes, frame, (*mesh.ROAD_PREFIXES, *PAVED)), footprint,
         taken=shapely.unary_union(banks) if banks else None)
 
