@@ -204,27 +204,37 @@ def _tas_parcels_attribution() -> Attribution:
     return ATTRIBUTION
 
 
-def _tas_kerb_lines(boxes, settings: Settings):
-    """The councils' kerb lines (Hobart's, Glenorchy's) in the boxes, from the mirror `kerb_lines` names (or, in
-    development, `live` from their servers); None where it's not set."""
-    if not settings.kerb_lines:
-        return None
-    from mapcreator.providers.councils import kerb_lines as kl
+def _council_kerb_lines(epsg: int) -> Callable[[list, Settings], object]:
+    """The councils' kerb lines in the boxes (in `epsg`), from the mirror `kerb_lines` names (or, in development, `live`
+    from their servers): Hobart's and Glenorchy's in Tasmania, the Gold Coast's in MGA zone 56
+    (`providers.councils.kerb_lines.AREAS`). None where it's not set; boxes outside every council's area read nothing."""
 
-    out = kl.KerbLines()
-    for box in boxes:
-        got = (kl.live(box, settings.cache_dir, settings.user_agent) if settings.kerb_lines == "live"
-               else kl.read(settings.kerb_lines, box))
-        out.lines += got.lines
-        out.sources |= got.sources
-    return out
+    def lines(boxes, settings: Settings):
+        if not settings.kerb_lines:
+            return None
+        from mapcreator.providers.councils import kerb_lines as kl
+
+        out = kl.KerbLines()
+        for box in boxes:
+            if not kl.areas_for(box, epsg):
+                continue
+            got = (kl.live(box, settings.cache_dir, settings.user_agent, epsg) if settings.kerb_lines == "live"
+                   else kl.read(settings.kerb_lines, box, epsg))
+            out.lines += got.lines
+            out.sources |= got.sources
+        return out
+
+    return lines
+
+
+_tas_kerb_lines = _council_kerb_lines(28355)
 
 
 def _council_street_trees(epsg: int) -> Callable[[list, Settings], object]:
     """The councils' street trees in the boxes (in `epsg`), from the kerb lines' mirror (`kerb_lines`; or, in
     development, `live` from the councils' servers): the City of Hobart's in Tasmania, the City of Melbourne's in MGA
-    zone 55 and the City of Sydney's in zone 56 (`providers.councils.street_trees.AREAS`). None where it's not set, or
-    the mirror has no trees; boxes outside every council's area read nothing."""
+    zone 55, the Cities of Sydney's and the Gold Coast's in zone 56 (`providers.councils.street_trees.AREAS`). None where
+    it's not set, or the mirror has no trees; boxes outside every council's area read nothing."""
 
     def trees(boxes, settings: Settings):
         if not settings.kerb_lines:
@@ -1098,8 +1108,10 @@ def australia(zone: int) -> Region:
                   # `providers.nsw.speed_zones`); the two states lie in MGA zones 54 to 56.
                   speed_limits=_mainland_speed_limits(epsg) if zone in (54, 55, 56) else None,
                   speed_limits_attributions=_mainland_speed_limits_attributions() if zone in (54, 55, 56) else {},
-                  # The Cities of Melbourne's and Sydney's street trees (`providers.councils.street_trees`), in MGA
-                  # zones 55 and 56.
+                  # The City of Gold Coast's kerb lines (`providers.councils.kerb_lines`), in MGA zone 56.
+                  kerb_lines=_council_kerb_lines(epsg) if zone == 56 else None,
+                  # The Cities of Melbourne's, Sydney's and the Gold Coast's street trees
+                  # (`providers.councils.street_trees`), in MGA zones 55 and 56.
                   street_trees=_council_street_trees(epsg) if zone in (55, 56) else None)
 
 

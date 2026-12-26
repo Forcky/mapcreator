@@ -71,6 +71,48 @@ def test_the_councils_areas():
     assert not kl.areas_for((535000, 5250000, 536000, 5251000))  # Bellerive, across the river: Clarence
 
 
+def test_a_box_in_one_zone_never_meets_another_zone_s_lines(tmp_path):
+    x, y = 540000.0, 6900000.0
+    path = tmp_path / "kerbs.sqlite"
+    line = shapely.LineString([(x, y), (x + 10, y)])
+    kl.write_mirror(path, {kl.HOBART: [(kl.KERB, line)], kl.GOLD_COAST: [(kl.EDGE, line)]}, {})
+    box = (x - 5, y - 5, x + 5, y + 5)
+    assert [(s, k) for s, k, _ in kl.read(path, box, 28356).lines] == [(kl.GOLD_COAST, kl.EDGE)]
+    assert [(s, k) for s, k, _ in kl.read(path, box).lines] == [(kl.HOBART, kl.KERB)]
+    assert kl.areas_for(box, 28356) == [kl.GOLD_COAST] and kl.areas_for(box) == []
+
+
+def test_the_gold_coast_s_kerbs_are_told_from_its_unkerbed_edges(monkeypatch):
+    from types import SimpleNamespace
+
+    kinds = ["BARRIER KERB AND CHANNEL", "MOUNTABLE KERB", "CHANNEL", "EDGE RESTRAINT", "CONC", None]
+    asked = []
+
+    def get(url, params=None, **kw):
+        asked.append(params)
+        feats = [{"attributes": {"ROAD_EDGE_TYPE": k}, "geometry": {"paths": [[[0, 0], [5, 0]]]}} for k in kinds]
+        return SimpleNamespace(json=lambda: {"features": feats, "exceededTransferLimit": len(asked) < 2})
+
+    monkeypatch.setattr(kl, "_get", get)
+    got = kl.gold_coast_lines((0, 0, 10, 10))
+    assert [k for k, _ in got] == [kl.KERB, kl.KERB, kl.EDGE, kl.EDGE] * 2
+    assert [p["resultOffset"] for p in asked] == [0, len(kinds)] and asked[0]["outSR"] == asked[0]["inSR"] == 28356
+
+
+def test_the_region_reads_a_council_s_lines_in_its_own_zone_only(tmp_path):
+    from types import SimpleNamespace
+
+    from mapcreator import regions
+
+    x, y = 540000.0, 6900000.0
+    path = tmp_path / "kerbs.sqlite"
+    kl.write_mirror(path, {kl.GOLD_COAST: [(kl.KERB, shapely.LineString([(x, y), (x + 10, y)]))]}, {})
+    box, settings = (x - 5, y - 5, x + 5, y + 5), SimpleNamespace(kerb_lines=str(path))
+    assert regions.australia(56).kerb_lines([box], settings).sources == {kl.GOLD_COAST}
+    assert regions.australia(55).kerb_lines is None
+    assert not regions.TASMANIA.kerb_lines([box], settings).lines
+
+
 def test_council_kerb_lines_set_the_kerb_faces_even_with_no_buildings():
     p = plan_of(centroids=np.zeros((0, 2)), council=lambda boxes: lines(kerb_y=(5.2, -4.4)))
     assert p.any()
