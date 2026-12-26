@@ -16,4 +16,9 @@ FACTS = {
                  "source": "OpenStreetMap; the name is our reading", "licence": "ODbL 1.0", "estimated": True},
                 {"way": 423533916, "key": "short_2", "name": "Short Circuit 2",
                  "source": "OpenStreetMap; the name is our reading", "licence": "ODbL 1.0", "estimated": True}],
+    # Where the game's AI is held back, from the first point to the second, as driven: a left-hander that closes from 230
+    # to 41 m downhill, just over a crest. 7 of 8 AI cars didn't finish for running off in it, and
+    # all 8 do at this pace (in game, 27 Dec 2026).
+    "ai_paces": [{"line": [[140.651853, -37.8323412], [140.6508128, -37.8321258]], "pace": 0.86,
+                  "source": "our own races against the game's AI", "licence": "none needed: our own", "estimated": True}],
 }
