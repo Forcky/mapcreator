@@ -71,6 +71,8 @@ NRE Tas releases a new State DEM once a year, after the capture season, up to da
 2. otherwise, for a local file, a sidecar beside it, `<file>.json` (`state_dem.tif.json` or `state_dem.json`), holding `{"release": "YYYY-MM-DD"}`, for a mirror renamed without its date. A sidecar that can't be read stops the build;
 3. otherwise the 2021 release (14 Aug 2021), with one warning that it was assumed.
 
+The 2021 release has one peak that isn't ground, 18 m high in a level city block beside Macquarie Street, Hobart. It's read as the ground round it (`tas_list.dem.NOT_GROUND`), named by its place because real crags have the same shape.
+
 **To point builds at a newer release:** download it from ELVIS, keep the date in its file name (or add the sidecar), and set `tas_dem_source` (`MAPCREATOR_TAS_DEM`) to the local copy. Nothing else changes: a release with the 2021 file's layout is read the same way. The release then decides:
 
 - **where the DEM is LiDAR** (`lidar_mask`: projects finished before it, as below) and **which surveys it holds** (`surveys`, `in_dem`: a survey finished before the release counts as in it);
