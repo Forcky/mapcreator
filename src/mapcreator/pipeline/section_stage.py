@@ -554,6 +554,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
         return kerbs_core.none_plan(half, half, {"kerbed_m": 0.0, "off": "no_buildings"})
     import shapely
 
+    from mapcreator.core import buildings as buildings_core
     from mapcreator.core import scenery
 
     centre = shapely.LineString(c["xy"])
@@ -562,6 +563,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     except Exception as e:  # noqa: BLE001 - any source failure costs the kerbs, not the track
         log.warning("no kerbs: building footprints unavailable (%s: %s)", type(e).__name__, e)
         return kerbs_core.none_plan(half, half, {"kerbed_m": 0.0, "off": "buildings_unavailable"})
+    building_sources = getattr(footprints, "sources", {""})
     near = centre.buffer(kerbs_core.TOWN_RADIUS_M + kerbs_core.RAY_REACH_M)
     shapely.prepare(near)
     footprints = [p for p in footprints if near.intersects(p)]
@@ -633,8 +635,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
 
         credits += [kl.ATTRIBUTIONS[name] for name in sorted(p.council) if name in kl.ATTRIBUTIONS]
     if p.any():
-        if getattr(region, "buildings_attribution", None) is not None:
-            credits.insert(0, region.buildings_attribution)
+        credits[:0] = buildings_core.credits(building_sources, region)
         work.write_json(STAGE, KERBS, {"version": kerbs_core.FORMAT_VERSION, **p.summary})
     if credits:
         work.write_json(STAGE, ATTRIBUTIONS, [asdict(a) for a in credits])

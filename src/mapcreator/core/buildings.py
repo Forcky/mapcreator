@@ -7,6 +7,9 @@ centres, often `building:levels` (about half of Hobart's CBD, Dec 2026). Where a
 takes the levels, height and roof shape of the OSM building that covers it (`join_osm`): OSM's attributes on the
 State's footprint, never two footprints for one building.
 
+A measured building (`core.measured_buildings`: a laser survey's outline with its eaves' and highest point's heights)
+stands at those heights: its storeys are fitted to the eaves (`fit_eave`) and its roof takes the pitch they give.
+
 What the source doesn't say is drawn from the kind, the footprint's size and how built-up its block is (`coverage`:
 the share of the ground within COVERAGE_M that is under a roof). A town centre's shops and offices stand 2-8 storeys
 where their blocks are covered, 1-2 elsewhere; houses stand 1 storey, some 2.
@@ -32,7 +35,7 @@ buildings; everything else is visual only. Meshes are grouped by CHUNK_M cells, 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 
 import numpy as np
 import shapely
@@ -86,6 +89,26 @@ class Building:
     roof: str | None = None  # "flat", "gable" or "hip", from the source
     coverage: float = 0.0  # share of the ground within COVERAGE_M under a roof (`select`)
     osm: bool = False  # levels, height or roof shape came from OpenStreetMap
+    # A measured building (`core.measured_buildings`): the eaves' height above the ground at the footprint's middle, with
+    # `height` its highest point above the same. None where the source has no such survey.
+    eave: float | None = None
+    source: str = ""  # where the outline or its heights came from, if not the region's one source (`buildings_credits`)
+
+
+class Footprints(list):
+    """The buildings' footprints alone, for what needs no more of them, and where they came from: each source's name
+    (`Building.source`, "" for the region's one source)."""
+
+    def __init__(self, buildings: list[Building]):
+        super().__init__(b.poly for b in buildings)
+        self.sources = {b.source for b in buildings}
+
+
+def credits(sources, region) -> list:
+    """The attributions of some buildings' sources (`Building.source`), the region's one source's first."""
+    by_name = getattr(region, "buildings_credits", None) or {}
+    own = getattr(region, "buildings_attribution", None)
+    return [a for a in (own if s == "" else by_name.get(s) for s in sorted(sources)) if a is not None]
 
 
 def from_osm_tags(poly: shapely.Polygon, tags: dict) -> Building:
@@ -165,7 +188,7 @@ def select(buildings: list[Building], centre_xy: np.ndarray, road_clear: shapely
         simple = shapely.orient_polygons(p.simplify(SIMPLIFY_M), exterior_cw=False)
         if simple.is_empty or simple.geom_type != "Polygon":
             continue
-        out.append(Building(simple, b.kind, b.levels, b.height, b.roof, osm=b.osm))
+        out.append(replace(b, poly=simple, coverage=0.0))
         kept_from.append(k)
     if out:
         everything = [b.poly for b in buildings]
@@ -227,11 +250,11 @@ class Plan:
     wall: str
     street_wall: str  # the street storey's material
     roof_material: str
-    rise: float = 0.0  # how far the roof rises above the eaves, for a source's height
+    raised: float = 0.0  # how far the first floor stands above the ground: a measured house on stumps
 
     @property
     def eave_m(self) -> float:
-        return self.ground_m + self.storey_m * (self.storeys - 1)
+        return self.raised + self.ground_m + self.storey_m * (self.storeys - 1)
 
 
 def _rect(poly: shapely.Polygon) -> tuple[np.ndarray, np.ndarray, float]:
@@ -250,6 +273,36 @@ def _width(poly: shapely.Polygon) -> float:
         return float(min(_rect(poly)[1]))
 
 
+MEASURED_SHED_M2 = 60.0
+MEASURED_TALL_M = 9.0
+MEASURED_RURAL = 0.10  # `coverage` under which a building stands in the country
+MEASURED_SHED_PITCH_DEG = 16.0
+MEASURED_HOUSE_WIDTH_M = 22.0  # a big country house: its pitch and low eaves say house where the width alone wouldn't
+
+
+def measured_pitch(b: Building, width: float) -> float:
+    """The pitch a measured building's heights give, in radians."""
+    return float(np.arctan2(max(b.height - b.eave, 0.0), max(width / 2, 0.5)))
+
+
+def measured_kind(b: Building, width: float, rect_like: bool) -> str:
+    """What a measured outline nobody named is, from its size, height and pitch, and how built-up its surroundings
+    are: a survey sees every garage, garden shed and farm shed."""
+    area, slope = b.poly.area, np.degrees(measured_pitch(b, width))
+    if b.eave >= MEASURED_TALL_M:  # taller than any shed
+        return "commercial" if b.coverage >= CBD_COVERAGE else "apartments"
+    if area < MEASURED_SHED_M2:
+        return "shed"
+    if b.coverage >= CBD_COVERAGE:
+        return "commercial"
+    rural = b.coverage < MEASURED_RURAL
+    if rural and rect_like and slope < MEASURED_SHED_PITCH_DEG:
+        return "shed"
+    if area < 300 or (area <= 700 and width <= MEASURED_HOUSE_WIDTH_M and b.eave < 6.5 and slope >= 10.0):
+        return "house"
+    return "shed" if rural else "commercial"
+
+
 def plan(b: Building, rng: np.random.Generator) -> Plan:
     """How one building is drawn. Takes exactly DRAWS draws from `rng`, whatever it draws, so a building left out
     still takes them and every other one is as it would be (`building_meshes`)."""
@@ -258,12 +311,15 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
     rc, sides, fill = _rect(b.poly)
     width = _width(b.poly)
     rect_like = fill > 0.88
+    if kind == "unknown" and b.eave is not None:
+        kind = measured_kind(b, width, rect_like)
     if kind == "unknown":
         kind = "house" if area < 300 and b.coverage < CBD_COVERAGE else (
             "shed" if area < 60 else "commercial")
     if kind == "structure":
         kind = "shed"
-    if kind == "house" and (width > HOUSE_WIDTH_M or area > 700):
+    wide = HOUSE_WIDTH_M if b.eave is None else MEASURED_HOUSE_WIDTH_M
+    if kind == "house" and (width > wide or area > 700):
         kind = "apartments" if area < 2500 else "commercial"
     dense = b.coverage >= CBD_COVERAGE
 
@@ -299,6 +355,9 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
     # Roof.
     house_like = kind in ("house", "shed") or (kind == "apartments" and storeys <= 3 and width <= HOUSE_WIDTH_M)
     roof = b.roof
+    slope = None if b.eave is None else measured_pitch(b, width)
+    if roof is None and slope is not None and slope < MEASURED_FLAT and (house_like or kind == "industrial"):
+        roof = "flat"
     if roof is None:
         if kind == "shed":
             roof = "gable" if rect_like else "hip"
@@ -318,6 +377,8 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
         pitch = np.radians(FACTORY_PITCH_DEG)
     else:
         pitch = np.radians(HOUSE_PITCH_DEG[0] + (HOUSE_PITCH_DEG[1] - HOUSE_PITCH_DEG[0]) * u[3])
+    if slope is not None:
+        pitch = float(np.clip(slope, *MEASURED_PITCH))
     overhang = 0.0 if roof == "flat" else (OVERHANG_M if kind != "industrial" else 0.25)
     if kind == "shed":
         overhang = 0.15
@@ -344,7 +405,9 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
         roof_material = HOUSE_ROOFS[_pick(u[5], HOUSE_ROOF_P)]
 
     p = Plan(storeys, storey_m, ground_m, roof, float(pitch), overhang, parapet, wall, street_wall, roof_material)
-    if b.height is not None:  # the source's height is to the top of the roof
+    if b.eave is not None:
+        fit_eave(p, b, b.eave)
+    elif b.height is not None:  # the source's height is to the top of the roof
         rise = 0.0 if roof == "flat" else min(np.tan(pitch) * width / 2, MAX_RISE_M)
         eave = max(b.height - rise, 2.4)
         if b.levels is None:
@@ -356,6 +419,35 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
 
 
 DRAWS = 6
+
+MEASURED_FLAT = np.radians(5.0)  # a measured roof this flat is drawn flat
+MEASURED_PITCH = (np.radians(6.0), np.radians(35.0))  # past these the top is a tree or a chimney, or the eaves a blur
+MIN_WALL_M = 2.2
+MAX_STOREY_M = 3.3  # a house's storey; more wall than its storeys take is the stumps under it
+MAX_RAISED_M = 2.6
+
+
+def fit_eave(p: Plan, b: Building, eave: float) -> None:
+    """Fit a plan's storeys to measured eaves, `eave` above the floor: a house on stumps gets its floor raised, a shed
+    one tall wall, anything else as many storeys as fit, stretched or squeezed to it."""
+    eave = max(eave, MIN_WALL_M)
+    p.raised = 0.0
+    if p.wall in HOUSE_WALLS:
+        n = max(1, round(eave / 3.0 - 0.2))
+        if b.levels is not None and 2.3 <= eave / round(b.levels) <= MAX_STOREY_M + MAX_RAISED_M / round(b.levels):
+            n = int(round(b.levels))
+        p.storeys, p.storey_m = n, min(eave / n, MAX_STOREY_M)
+        p.ground_m, p.raised = p.storey_m, eave - n * p.storey_m
+        return
+    if p.wall in SHED_WALLS + FACTORY_WALLS:
+        p.storeys, p.storey_m, p.ground_m = 1, eave, eave
+        return
+    extra = p.ground_m - p.storey_m
+    n = max(1, round((eave - extra) / p.storey_m + 0.25))  # two low storeys sooner than one shopfront 5.5 m tall
+    if b.levels is not None and 2.5 <= eave / round(b.levels) <= 5.5:
+        n = int(round(b.levels))
+    scale = eave / (extra + n * p.storey_m)
+    p.storeys, p.storey_m, p.ground_m = n, p.storey_m * scale, p.ground_m * scale
 
 
 def _pick(u: float, p) -> int:
@@ -478,7 +570,7 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     collider = _Builder()
     sink = _Sink()
     counts = {"roof": {"hip": 0, "gable": 0, "flat": 0}, "roof_fallback": 0, "roof_skipped": 0,
-              "storeys_from_source": 0, "storeys_guessed": 0, "max_storeys": 0, "kinds": {}}
+              "storeys_from_source": 0, "storeys_guessed": 0, "measured": 0, "max_storeys": 0, "kinds": {}}
 
     def ac(e, n, h):
         """`frame.to_ac`, but as three values: called for every corner, and making an array each time was slow."""
@@ -509,12 +601,18 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
 
         counts["roof"][p.roof] += 1
         counts["storeys_from_source" if b.levels is not None or b.height is not None else "storeys_guessed"] += 1
-        counts["max_storeys"] = max(counts["max_storeys"], p.storeys)
+        counts["measured"] += b.eave is not None
         counts["kinds"][b.kind] = counts["kinds"].get(b.kind, 0) + 1
         base = float(np.nanmin(ground)) - SINK_M
         floor = float(np.nanmax(ground))
+        if b.eave is not None:
+            # Measured from the ground under the middle; the floor is at the highest ground round the walls.
+            middle = float(np.ravel(dem_sample(np.array([c.x]), np.array([c.y])))[0])
+            if np.isfinite(middle):
+                fit_eave(p, b, b.eave - (floor - middle))
+        counts["max_storeys"] = max(counts["max_storeys"], p.storeys)
         eave = floor + p.eave_m
-        _walls(ring, base, floor, eave, p, group, ac, ac_dir)
+        _walls(ring, base, floor + p.raised, eave, p, group, ac, ac_dir)
         if near is None or near[k]:
             _collider(ring, base, min(eave, floor + COLLIDER_M), collider, ac, ac_dir)
         roof = group("roof", p.roof_material)
