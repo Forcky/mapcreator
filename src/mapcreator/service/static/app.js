@@ -17,6 +17,10 @@
   const PREVIEW_DELAY_MS = 400;
   const POLL_MS = 5000;
   const JOB_HASH = /^#job=([A-Za-z0-9_-]{16,64})$/;
+  const TRACK_HASH = /^#track=([a-z0-9-]{1,40})$/; // a race track by name, for links to it
+  const RACE_HASH = "#race-tracks"; // the list of them
+  const AUSTRALIA = [[112.5, -44], [154, -10]];
+  const ON_TRACK_M = 40; // a point this near a race track's lap was meant for it
   // What each build stage does, in words (the API reports the stage's name, number and count).
   const STAGE_TEXT = {
     route: "finding the road",
@@ -42,11 +46,36 @@
     circuit: $("circuit-toggle"),
     circuitHint: $("circuit-hint"),
     circuitChoice: $("circuit-choice"),
+    examplesLink: $("examples-link"),
     circuitInvite: $("circuit-invite"),
     spectators: $("spectators-toggle"),
     spectatorsChoice: $("spectators-choice"),
     forwardLabel: $("forward-label"),
     reverseLabel: $("reverse-label"),
+    modeChoice: $("mode-choice"),
+    mapTools: $("map-tools"),
+    roadPanel: $("road-panel"),
+    racePanel: $("race-panel"),
+    pointsPanel: $("points-panel"),
+    trackPicker: $("track-picker"),
+    trackSearch: $("track-search"),
+    trackList: $("track-list"),
+    trackNone: $("track-none"),
+    trackOther: $("track-other"),
+    trackByHand: $("track-by-hand"),
+    trackCard: $("track-card"),
+    trackTitle: $("track-title"),
+    trackPlace: $("track-place"),
+    trackLap: $("track-lap"),
+    trackLayouts: $("track-layouts"),
+    trackNote: $("track-note"),
+    trackChange: $("track-change"),
+    knownTrack: $("known-track"),
+    knownTrackText: $("known-track-text"),
+    knownTrackButton: $("known-track-button"),
+    layoutsLegend: $("layouts-legend"),
+    widthChoice: $("width-choice"),
+    signalsChoice: $("signals-choice"),
     points: $("points"),
     pointsEmpty: $("points-empty"),
     clear: $("clear-points"),
@@ -78,6 +107,9 @@
     config: { max_waypoints: 25, max_length_km: 64, turnstile_site_key: null },
     map: null,
     mapReady: false,
+    tracks: [], // the race tracks offered by name, as /api/race-tracks lists them
+    race: false, // choosing a race track by name, rather than drawing a road; the road's points are kept meanwhile
+    track: null, // the race track chosen
     points: [], // { lng, lat, marker, node }
     route: null, // [[lon, lat], ...] of the latest preview
     routeUsable: false, // the preview found a route within the length limit, or the preview service is down
@@ -166,7 +198,8 @@
   }
 
   function trackId() {
-    return slugify(el.trackName.value) || state.fallbackId;
+    const chosen = state.race && state.track ? slugify(state.track.name) : "";
+    return slugify(el.trackName.value) || chosen || state.fallbackId;
   }
 
   function round6(x) {
@@ -244,6 +277,11 @@
       // Clicks on (or the end of a drag of) a marker are not new points.
       const target = event.originalEvent && event.originalEvent.target;
       if (target instanceof Element && target.closest(".maplibregl-marker")) return;
+      if (state.race) {
+        const near = trackNear(event.lngLat);
+        if (near) chooseTrack(near);
+        return;
+      }
       addPoint(event.lngLat);
     });
     return map;
@@ -270,6 +308,9 @@
       source: "thelist-topo",
       layout: { visibility: el.topo.checked ? "visible" : "none" },
     });
+    map.addSource("race-tracks", { type: "geojson", data: tracksGeoJson() });
+    map.addLayer({ id: "race-tracks", type: "line", source: "race-tracks", minzoom: 10,
+      layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#18232c", "line-width": 3 } });
     map.addSource("route", { type: "geojson", data: routeGeoJson() });
     const lineLayout = { "line-join": "round", "line-cap": "round" };
     map.addLayer({ id: "route-casing", type: "line", source: "route", layout: lineLayout,
@@ -289,6 +330,188 @@
     if (!state.mapReady) return;
     const source = state.map.getSource("route");
     if (source) source.setData(routeGeoJson());
+  }
+
+  // ----- race tracks chosen by name -----
+
+  function tracksGeoJson() {
+    return { type: "FeatureCollection", features: state.tracks.map((t) => (
+      { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: t.lap } })) };
+  }
+
+  // The race track whose lap passes within ON_TRACK_M of a place, or null.
+  function trackNear(lngLat) {
+    const k = 111195;
+    const kx = k * Math.cos((lngLat.lat * Math.PI) / 180);
+    let best = null;
+    for (const track of state.tracks) {
+      for (let i = 1; i < track.lap.length; i++) {
+        const ax = (track.lap[i - 1][0] - lngLat.lng) * kx;
+        const ay = (track.lap[i - 1][1] - lngLat.lat) * k;
+        const dx = (track.lap[i][0] - lngLat.lng) * kx - ax;
+        const dy = (track.lap[i][1] - lngLat.lat) * k - ay;
+        const f = Math.min(1, Math.max(0, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+        const d = Math.hypot(ax + f * dx, ay + f * dy);
+        if (d <= ON_TRACK_M && (!best || d < best.d)) best = { d, track };
+      }
+    }
+    return best && best.track;
+  }
+
+  function setHash(hash) {
+    try {
+      history.replaceState(null, "", hash || window.location.pathname + window.location.search);
+    } catch (_) {
+      /* an address to share is a nicety */
+    }
+  }
+
+  function setTracks(tracks) {
+    state.tracks = tracks.sort((a, b) => a.name.localeCompare(b.name));
+    if (state.map) {
+      for (const track of tracks) {
+        const flag = document.createElement("button");
+        flag.type = "button";
+        flag.className = "track-flag";
+        flag.title = track.name;
+        flag.setAttribute("aria-label", `Choose ${track.name}`);
+        flag.addEventListener("click", () => chooseTrack(track));
+        new maplibregl.Marker({ element: flag, anchor: "bottom-left" })
+          .setLngLat([track.waypoints[0].lon, track.waypoints[0].lat])
+          .addTo(state.map);
+      }
+      const source = state.mapReady && state.map.getSource("race-tracks");
+      if (source) source.setData(tracksGeoJson());
+    }
+    renderTracks();
+  }
+
+  function renderTracks() {
+    const words = el.trackSearch.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const found = state.tracks.filter((t) => {
+      const text = [t.name, t.place, t.state, ...t.also].join(" ").toLowerCase();
+      return words.every((word) => text.includes(word));
+    });
+    el.trackList.replaceChildren(...found.map((track) => {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "track-item";
+      const name = document.createElement("span");
+      name.className = "track-item-name";
+      name.textContent = track.name;
+      const about = document.createElement("span");
+      about.className = "track-item-about";
+      about.textContent = [track.place, track.state, formatKm(track.length_m).replace(" ", "\u00a0")].join(" · ");
+      button.append(name, about);
+      button.addEventListener("click", () => chooseTrack(track));
+      item.append(button);
+      return item;
+    }));
+    el.trackNone.hidden = found.length > 0;
+  }
+
+  // Switch between drawing a road and choosing a race track. The road's points stay, out of sight, for the way back.
+  function setMode(race) {
+    state.race = race;
+    document.querySelector(`input[name="mode"][value="${race ? "race" : "road"}"]`).checked = true;
+    el.racePanel.hidden = !race;
+    el.roadPanel.hidden = el.pointsPanel.hidden = el.mapTools.hidden = race;
+    // What only a public road has. A race track is built as it is.
+    el.widthChoice.hidden = el.signalsChoice.hidden = race;
+    el.layoutsLegend.textContent = race ? "Direction" : "Layouts";
+    el.map.classList.toggle("map-race", race);
+    showTrack();
+    labelLayouts();
+    updateTrackId();
+    clearError();
+    schedulePreview();
+  }
+
+  function pickMode(race) {
+    setMode(race);
+    setHash(race ? (state.track ? `#track=${state.track.key}` : RACE_HASH) : "");
+    if (race && !state.track) showAllTracks();
+  }
+
+  function showAllTracks() {
+    if (state.map) state.map.fitBounds(AUSTRALIA, { padding: 16 });
+  }
+
+  function showTrack() {
+    const track = state.track;
+    el.trackPicker.hidden = Boolean(track);
+    el.trackCard.hidden = !track;
+    el.form.hidden = state.race && !track; // nothing to choose about a race track until there is one
+    if (!track) return;
+    el.trackTitle.textContent = track.name;
+    el.trackPlace.textContent = `${track.place}, ${track.state}`;
+    el.trackLap.textContent = formatKm(track.length_m);
+    el.trackLayouts.textContent = track.layouts.length
+      ? `${track.layouts.join(", ")}. You get them all, and pick one in the game.` : "One";
+    el.trackNote.textContent = track.note;
+    el.trackNote.hidden = !track.note;
+  }
+
+  function chooseTrack(track) {
+    state.track = track;
+    setMode(true);
+    setHash(`#track=${track.key}`);
+    if (state.map) {
+      const lons = track.lap.map((p) => p[0]);
+      const lats = track.lap.map((p) => p[1]);
+      state.map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]],
+        { padding: 48 });
+    }
+    // The button pressed is gone from the page, so the focus goes to what it opened.
+    el.trackTitle.focus({ preventScroll: true });
+  }
+
+  function changeTrack() {
+    state.track = null;
+    setMode(true);
+    setHash(RACE_HASH);
+    showAllTracks();
+    el.trackSearch.focus();
+  }
+
+  // A race track that isn't in the list: points round it, as for any circuit.
+  function trackByHand() {
+    setMode(false);
+    setHash("");
+    if (!el.circuit.checked) {
+      el.circuit.checked = true;
+      toggleCircuit();
+    }
+    el.circuit.focus();
+  }
+
+  // Someone putting a road's points on a race track we know is offered the track itself.
+  function offerKnownTrack() {
+    const found = state.config.circuits ? state.points.map(trackNear) : [];
+    const track = found.length && found.every((t) => t && t === found[0]) ? found[0] : null;
+    el.knownTrack.hidden = !track;
+    if (!track) return;
+    el.knownTrackText.textContent = `That's ${track.name}. You don't need to place points for it.`;
+    el.knownTrackButton.onclick = () => chooseTrack(track);
+  }
+
+  // The page as its address says: a race track, the list of them, or neither.
+  function openAddress() {
+    const named = TRACK_HASH.exec(window.location.hash);
+    const track = named && state.tracks.find((t) => t.key === named[1]);
+    if (track) chooseTrack(track);
+    else if (named || window.location.hash === RACE_HASH) pickMode(true);
+  }
+
+  // Whether what's drawn is a circuit: a race track, or points joined round a loop.
+  function isCircuit() {
+    return state.race || el.circuit.checked;
+  }
+
+  // Whether there's enough to make a road of.
+  function isDrawn() {
+    return state.race ? Boolean(state.track) : state.points.length >= minPoints();
   }
 
   // ----- route points -----
@@ -400,10 +623,12 @@
     el.points.replaceChildren(...items);
     el.pointsEmpty.hidden = n > 0;
     el.clear.disabled = n === 0;
+    offerKnownTrack();
   }
 
   // The points as sent: a circuit's go round the loop and end at the first again.
   function waypoints() {
+    if (state.race) return state.track ? state.track.waypoints : [];
     const out = state.points.map((p) => ({ lon: p.lng, lat: p.lat }));
     if (el.circuit.checked && out.length) out.push({ ...out[0] });
     return out;
@@ -412,11 +637,11 @@
   // Spectators are offered for a road with two ends and for a race track, once the builder can add them. A circuit on
   // public roads has no safe rule for where they'd stand.
   function showSpectatorsChoice() {
-    el.spectatorsChoice.hidden = !state.config.spectators || (el.circuit.checked && !state.raceTrack);
+    el.spectatorsChoice.hidden = !state.config.spectators || (isCircuit() && !state.raceTrack);
   }
 
   function labelLayouts() {
-    const circuit = el.circuit.checked;
+    const circuit = isCircuit();
     const raced = circuit && state.raceTrack && state.raceTrack.one_way;
     el.forwardLabel.textContent = raced ? "The way it's raced only"
       : circuit ? "In the order of the points only" : "Start to finish only";
@@ -464,6 +689,7 @@
 
   function jobWaypoints() {
     // A point the preview moved or passed by (`eased`) is built as previewed, not as clicked.
+    if (state.race) return waypoints(); // its own points, which the server knows the lap of
     const user = state.easedPoints || waypoints();
     const line = state.routeUsable ? state.route : null;
     if (!line || line.length < 2 || user.length < 2) return user;
@@ -499,12 +725,12 @@
     showTurnBack(null);
     // A point has moved: the ring round the one a build refused no longer marks the spot.
     state.points.forEach((p) => p.node && p.node.classList.remove("marker-problem"));
-    if (state.points.length < minPoints()) {
+    if (!isDrawn()) {
       state.route = null;
       setRaceTrack(null);
       drawRoute();
       const n = state.points.length;
-      el.routeInfo.textContent = n === 0 ? ""
+      el.routeInfo.textContent = n === 0 || state.race ? ""
         : !el.circuit.checked ? "Now add a finish point."
           : n === 1 ? "Now add two more points round the loop." : "Now add another point round the loop.";
       updateSubmit();
@@ -512,7 +738,7 @@
     }
     el.routeInfo.textContent = "Finding the route…";
     updateSubmit();
-    state.previewTimer = setTimeout(runPreview, PREVIEW_DELAY_MS);
+    state.previewTimer = setTimeout(runPreview, state.race ? 0 : PREVIEW_DELAY_MS);
   }
 
   async function runPreview() {
@@ -521,7 +747,7 @@
     state.previewAbort = abort;
     try {
       const body = { waypoints: waypoints() };
-      if (el.circuit.checked) body.circuit = true;
+      if (isCircuit()) body.circuit = true;
       const preview = await api("/api/route-preview", { body, signal: abort.signal });
       if (seq !== state.previewSeq) return;
       state.route = preview.coordinates;
@@ -540,11 +766,11 @@
         el.routeInfo.textContent = `The route is ${formatKm(preview.length_m)}, longer than the ` +
           `${state.config.max_length_km} km limit. Move the points closer together.`;
       } else {
-        el.routeInfo.textContent = `${el.circuit.checked ? "Lap" : "Route"} length: ${formatKm(preview.length_m)}. ` +
+        el.routeInfo.textContent = state.race ? "" : `${el.circuit.checked ? "Lap" : "Route"} length: ${formatKm(preview.length_m)}. ` +
           "The build checks the route again against the latest road data.";
         state.routeUsable = true;
       }
-      if (!refused && preview.race_track) {
+      if (!refused && preview.race_track && !state.race) {
         // The layouts of it that are built, so nobody looks for them on this page.
         el.routeInfo.textContent += " " + preview.race_track.message;
       }
@@ -590,15 +816,18 @@
 
   // The drawn points, as a string to compare: a road refused as drawn isn't sent again unchanged.
   function pointsKey() {
+    if (state.race) return state.track ? `track=${state.track.key}` : "";
     return JSON.stringify([el.circuit.checked, ...state.points.map((p) => [p.lng, p.lat])]);
   }
 
   function updateSubmit() {
     const needsChallenge = Boolean(state.config.turnstile_site_key);
     const unchanged = state.refusedPoints !== null && state.refusedPoints === pointsKey();
-    el.submit.disabled = state.submitting || state.points.length < minPoints() || !state.routeUsable || unchanged ||
+    el.submit.disabled = state.submitting || !isDrawn() || !state.routeUsable || unchanged ||
       (needsChallenge && !state.turnstileToken);
-    if (!state.submitting) el.submit.textContent = unchanged ? "Move the marked point to try again" : "Build my track";
+    if (!state.submitting) el.submit.textContent = unchanged
+      ? (state.race ? "This race track can't be built right now" : "Move the marked point to try again")
+      : "Build my track";
     el.overrideButton.disabled = state.submitting || !state.retryJob || (needsChallenge && !state.turnstileToken);
   }
 
@@ -617,7 +846,12 @@
       layouts: checkedValue("layouts"),
       signals: checkedValue("signals"),
     };
-    if (el.circuit.checked) job.circuit = true;
+    if (isCircuit()) job.circuit = true;
+    if (state.race) {
+      // The choices only a road has are out of sight: whatever was ticked for one doesn't reach a race track.
+      delete job.width;
+      delete job.signals;
+    }
     if (el.spectators.checked && !el.spectatorsChoice.hidden) job.spectators = true;
     await send(job, el.submit, "Build my track");
   }
@@ -651,11 +885,7 @@
   function trackJob(id) {
     state.jobId = id;
     clearTimeout(state.pollTimer);
-    try {
-      history.replaceState(null, "", `#job=${id}`);
-    } catch (_) {
-      /* a bookmarkable link is a nicety */
-    }
+    setHash(`#job=${id}`);
     el.job.hidden = false;
     el.download.hidden = true;
     el.summary.hidden = true;
@@ -747,12 +977,15 @@
     el.problem.hidden = !problem;
     if (!problem) return;
     el.problemTitle.textContent = problem.title;
-    el.problemFix.textContent = problem.fix || "";
+    // A race track chosen by name has no points to move: the fault is ours to fix.
+    const named = state.race && state.track && state.sentPoints === pointsKey();
+    el.problemFix.textContent = named && !RETRYABLE.has(problem.kind)
+      ? "There's nothing for you to change: this one is ours to fix. Try another race track for now." : problem.fix || "";
     el.problemMessage.textContent = problem.message || "";
     const at = Number.isFinite(problem.lon) && Number.isFinite(problem.lat) ? [problem.lon, problem.lat] : null;
     // The drawn point nearest the spot, if it's close: that's the one to drag.
     let near = null;
-    if (at) {
+    if (at && !state.race) {
       state.points.forEach((p, i) => {
         const d = metresBetween([p.lng, p.lat], at);
         if (d <= PROBLEM_POINT_M && (!near || d < near.d)) near = { d, i, p };
@@ -886,6 +1119,18 @@
     for (const radio of document.querySelectorAll('input[name="layouts"]')) {
       radio.addEventListener("change", () => { state.layoutsPicked = true; });
     }
+    for (const radio of document.querySelectorAll('input[name="mode"]')) {
+      radio.checked = radio.value === "road"; // as with the boxes below: a reload can keep the last choice
+      radio.addEventListener("change", () => pickMode(radio.value === "race"));
+    }
+    el.trackSearch.addEventListener("input", renderTracks);
+    el.trackSearch.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      const buttons = el.trackList.querySelectorAll("button");
+      if (buttons.length === 1) buttons[0].click();
+    });
+    el.trackChange.addEventListener("click", changeTrack);
+    el.trackByHand.addEventListener("click", trackByHand);
     el.trackName.addEventListener("input", updateTrackId);
     el.form.addEventListener("submit", submitJob);
     el.overrideButton.addEventListener("click", buildAnyway);
@@ -903,7 +1148,19 @@
       showError(err.message);
     }
     el.circuitChoice.hidden = el.circuitInvite.hidden = !state.config.circuits;
+    el.trackOther.hidden = !state.config.raceways;
+    el.examplesLink.hidden = !state.config.example_tracks;
     showSpectatorsChoice();
+    if (state.config.circuits) {
+      try {
+        setTracks(await api("/api/race-tracks"));
+        el.modeChoice.hidden = false;
+        openAddress();
+        window.addEventListener("hashchange", openAddress);
+      } catch (_) {
+        /* the page still builds roads */
+      }
+    }
     if (state.config.turnstile_site_key) loadTurnstile(state.config.turnstile_site_key);
     updateSubmit();
     checkBuilder();

@@ -87,11 +87,12 @@ Each step below is a decision or an account for the operator to set up. They are
      python -m mapcreator.providers.osm.index build raceways.osm.pbf raceways.sqlite
      ```
 
-     Without it, points on a circuit are refused or moved to a road nearby, as before.
+     Without it, points on a circuit are refused or moved to a road nearby, as before. The race tracks the page offers by name don't need it.
    - Once every worker runs a build that knows a job's guide, set `MAPCREATOR_ROUTE_GUIDE=true` on the web app: each job then carries the preview's path and the build follows it, so a road the preview passed isn't refused because the build's own routing found another way (`docs/data-flows.md`).
 4. **Web app.**
    - Deploy `deploy/examples/compose.web.yaml`, behind TLS on a public hostname (`MAPCREATOR_PUBLIC_URL`). The app serves `/robots.txt` and `/sitemap.xml`, and gives its pages a canonical link, at that address; without it the sitemap uses the address each request came in on and the pages carry no canonical link.
    - If a proxy sets the client address, configure `MAPCREATOR_TRUSTED_PROXIES` and `MAPCREATOR_CLIENT_IP_HEADER`.
+   - To offer the ready-made tracks at `/tracks.html`, set `MAPCREATOR_EXAMPLE_TRACKS=true`. The worker then builds each one when the queue is empty and rebuilds it weekly; nothing else needs scheduling. Keep `MAPCREATOR_KEEP_DAYS`, and the bucket's lifecycle rule, well above a week, or the downloads expire between rebuilds. Look for `the ready-made track <name> didn't build` in the web app's log: the page keeps the last good build meanwhile, until it expires.
 5. **Worker.**
    - Deploy `deploy/examples/compose.worker.yaml` with `MAPCREATOR_API_BASE` set to the web app's public URL.
    - Mount the mirrors and index read-only.

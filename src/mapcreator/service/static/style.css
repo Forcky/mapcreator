@@ -92,6 +92,10 @@ code {
   color: #d3dce3;
 }
 
+.site-header p a {
+  color: inherit;
+}
+
 .site-footer {
   padding: 0.5rem 1rem;
   border-top: 1px solid var(--border);
@@ -198,6 +202,11 @@ code {
   min-height: 1.5em;
   margin: 0.5rem 0;
   font-weight: 600;
+}
+
+.route-info:empty {
+  min-height: 0;
+  margin: 0;
 }
 
 .notice {
@@ -439,6 +448,147 @@ input[type="radio"] {
 .problem-details summary {
   cursor: pointer;
   color: var(--muted);
+}
+
+/* ----- race tracks chosen by name ----- */
+
+.mode-choice {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  margin: 0.5rem 0 0.75rem;
+}
+
+.mode {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 48px;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mode:has(input:checked) {
+  border-color: var(--accent);
+  background: #e0f2f1;
+}
+
+.track-list {
+  max-height: 19rem;
+  margin: 0.5rem 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  list-style: none;
+}
+
+.track-list:empty {
+  display: none;
+}
+
+.track-list li + li {
+  border-top: 1px solid #e3e8ec;
+}
+
+.track-item {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  padding: 0.45rem 0.75rem;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.track-item:hover {
+  background: #e0f2f1;
+}
+
+.track-item:focus-visible {
+  outline-offset: -3px;
+}
+
+.track-item-name,
+.track-item-about {
+  display: block;
+}
+
+.track-item-name {
+  font-weight: 600;
+}
+
+.track-item-about {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.track-card {
+  margin: 0.5rem 0;
+  padding: 0.75rem;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+}
+
+.track-title {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.track-title:focus {
+  outline: none;
+}
+
+.track-place {
+  margin: 0;
+  color: var(--muted);
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-dark);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.notice p {
+  margin: 0 0 0.5rem;
+}
+
+/* A chequered flag on the map: its pole stands on the start line. */
+.track-flag {
+  width: 26px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-left: 3px solid var(--header);
+  background:
+    linear-gradient(var(--header), var(--header)) 0 0 / 23px 1px no-repeat,
+    linear-gradient(var(--header), var(--header)) 0 17px / 23px 1px no-repeat,
+    linear-gradient(var(--header), var(--header)) 22px 0 / 1px 18px no-repeat,
+    repeating-conic-gradient(var(--header) 0 25%, #ffffff 0 50%) 0 0 / 12px 9px;
+  background-clip: border-box;
+  clip-path: polygon(0 0, 100% 0, 100% 60%, 3px 60%, 3px 100%, 0 100%);
+  cursor: pointer;
+}
+
+.track-flag:focus-visible {
+  clip-path: none;
+}
+
+/* A road's points wait out of sight while a race track is chosen. */
+.map-race .marker {
+  display: none;
 }
 
 /* ----- the job ----- */
