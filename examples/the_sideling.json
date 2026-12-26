@@ -1,0 +1,15 @@
+{
+  "track_id": "the_sideling",
+  "waypoints": [
+    {
+      "lon": 147.38195,
+      "lat": -41.275283
+    },
+    {
+      "lon": 147.455233,
+      "lat": -41.2333
+    }
+  ],
+  "width": "as_mapped",
+  "layouts": "both"
+}

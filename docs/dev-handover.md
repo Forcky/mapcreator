@@ -80,6 +80,9 @@ If the track won't load:
 | `examples/brinktop_road.json` | Brinktop Road from Richmond, 10.4 km | the 108° turn from Bridge Street into Wellington Street, 0.4 km in, rounded to an 8 m corner: drivable, AI slows to about 31 km/h |
 | `examples/esperance_coast_road.json` | Esperance coast road, 20 km | water: the sea beside the road (CSP's water shader with CSP, a glossy flat surface without); 43,000 3D trees (Tree FX) |
 | `examples/lyell_highway_mt_arrowsmith.json` | Lyell Highway from Bradshaw Bridge, 63 km, both directions | the longest allowed road: load time, frame rate and memory with two 97 MB KN5s and 157,000 trees; grades stay at or under 15% on the non-LiDAR stretches |
+| `examples/cethana.json` | Mersey Forest Road, Olivers Road and Cethana Road, 37.8 km, both directions | the long climbs out of the Mersey and the Forth (about 10%); the T-junction at 26.7 km; the hairpins from 30.5 to 35.5 km. The mapped line cuts some bends short of the road in the LiDAR (up to 20 m near 24.8 km, where it drops 20% over 50 m, and at the 30.95 km hairpin) |
+| `examples/the_sideling.json` | The Sideling (Tasman Highway) towards Scottsdale, 14.2 km, both directions | tight bends in wet forest, damp and dry layouts |
+| `examples/hellyer_gorge.json` | Murchison Highway through Hellyer Gorge, 21.2 km, both directions | the descent to the river and back out through tall wet forest; damp and dry layouts |
 
 Trees are 3D models drawn by Custom Shaders Patch (Tree FX, CSP 0.1.79+); without CSP a track has none.
 
