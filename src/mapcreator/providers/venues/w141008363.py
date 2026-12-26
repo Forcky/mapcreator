@@ -18,9 +18,17 @@ FACTS = {
                    "source": "OpenStreetMap", "licence": "ODbL 1.0", "estimated": True},
                   {"lonlat": [[147.2498544, -41.6590997], [147.2498884, -41.6592347]], "note": "pit exit",
                    "source": "OpenStreetMap", "licence": "ODbL 1.0", "estimated": True}],
-    # OSM's way named "Pit Garages".
+    # Square across the road from the middle of the control tower, the building OpenStreetMap maps just south of the
+    # garages (way 1388501960; theLIST's Building Points say it's for observation). The driver's left first, 10 m wide.
+    "start_line": {"line": [[147.2500118, -41.6575477], [147.2498941, -41.6575651]],
+                   "source": "someone who knows the track: directly outside the control tower; the tower's place from "
+                             "OpenStreetMap", "licence": "ODbL 1.0", "estimated": True},
+    # OSM's way named "Pit Garages", and the control tower.
     "pit_buildings": [{"way": 347401152, "kind": "garages", "source": "OpenStreetMap", "licence": "ODbL 1.0",
-                       "estimated": False}],
+                       "estimated": False},
+                      {"way": 1388501960, "kind": "tower", "source": "OpenStreetMap; its use from theLIST Building Points "
+                                                                     "and someone who knows the track",
+                       "licence": "ODbL 1.0", "estimated": True}],
     # Flag points 1 to 7 exist, 4 at the hairpin and 5 on the curve into the main straight (the Hobart Sporting Car
     # Club's Regularity Enduro manual, v7.2, 2025 draft). No source we may use shows where they stand. Each is taken to
     # belong to the corner of its number, given here by the corner's tightest place on OpenStreetMap's circuit.

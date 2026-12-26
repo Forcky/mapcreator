@@ -7,6 +7,9 @@ centres, often `building:levels` (about half of Hobart's CBD, Dec 2026). Where a
 takes the levels, height and roof shape of the OSM building that covers it (`join_osm`): OSM's attributes on the
 State's footprint, never two footprints for one building.
 
+A measured building (`core.measured_buildings`: a laser survey's outline with its eaves' and highest point's heights)
+stands at those heights: its storeys are fitted to the eaves (`fit_eave`) and its roof takes the pitch they give.
+
 What the source doesn't say is drawn from the kind, the footprint's size and how built-up its block is (`coverage`:
 the share of the ground within COVERAGE_M that is under a roof). A town centre's shops and offices stand 2-8 storeys
 where their blocks are covered, 1-2 elsewhere; houses stand 1 storey, some 2.
@@ -16,7 +19,7 @@ Roofs (`plan` picks one, `building_meshes` draws it):
   skeleton's hips, ridges and valleys, traced as the footprint's mitred inward offsets (`hipped`). Capped flat where
   it would rise more than MAX_RISE_M, as a wide building's roof is.
 - **Gabled** for near-rectangular footprints (some houses, most sheds, low factories): a ridge along the long axis
-  and a triangular wall at each end.
+  with every wall carried up to the slopes over it: a triangle at each end.
 - **Flat behind a parapet** for shops, offices, apartments and public buildings of 3 storeys or more, and anything
   wider than a house: the walls run PARAPET_M past the roof, so from the street they read as a solid top edge.
 - Houses and sheds have eaves: the roof reaches OVERHANG_M past the walls, with a soffit under it.
@@ -32,7 +35,7 @@ buildings; everything else is visual only. Meshes are grouped by CHUNK_M cells, 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 
 import numpy as np
 import shapely
@@ -86,6 +89,26 @@ class Building:
     roof: str | None = None  # "flat", "gable" or "hip", from the source
     coverage: float = 0.0  # share of the ground within COVERAGE_M under a roof (`select`)
     osm: bool = False  # levels, height or roof shape came from OpenStreetMap
+    # A measured building (`core.measured_buildings`): the eaves' height above the ground at the footprint's middle, with
+    # `height` its highest point above the same. None where the source has no such survey.
+    eave: float | None = None
+    source: str = ""  # where the outline or its heights came from, if not the region's one source (`buildings_credits`)
+
+
+class Footprints(list):
+    """The buildings' footprints alone, for what needs no more of them, and where they came from: each source's name
+    (`Building.source`, "" for the region's one source)."""
+
+    def __init__(self, buildings: list[Building]):
+        super().__init__(b.poly for b in buildings)
+        self.sources = {b.source for b in buildings}
+
+
+def credits(sources, region) -> list:
+    """The attributions of some buildings' sources (`Building.source`), the region's one source's first."""
+    by_name = getattr(region, "buildings_credits", None) or {}
+    own = getattr(region, "buildings_attribution", None)
+    return [a for a in (own if s == "" else by_name.get(s) for s in sorted(sources)) if a is not None]
 
 
 def from_osm_tags(poly: shapely.Polygon, tags: dict) -> Building:
@@ -165,7 +188,7 @@ def select(buildings: list[Building], centre_xy: np.ndarray, road_clear: shapely
         simple = shapely.orient_polygons(p.simplify(SIMPLIFY_M), exterior_cw=False)
         if simple.is_empty or simple.geom_type != "Polygon":
             continue
-        out.append(Building(simple, b.kind, b.levels, b.height, b.roof, osm=b.osm))
+        out.append(replace(b, poly=simple, coverage=0.0))
         kept_from.append(k)
     if out:
         everything = [b.poly for b in buildings]
@@ -227,11 +250,11 @@ class Plan:
     wall: str
     street_wall: str  # the street storey's material
     roof_material: str
-    rise: float = 0.0  # how far the roof rises above the eaves, for a source's height
+    raised: float = 0.0  # how far the first floor stands above the ground: a measured house on stumps
 
     @property
     def eave_m(self) -> float:
-        return self.ground_m + self.storey_m * (self.storeys - 1)
+        return self.raised + self.ground_m + self.storey_m * (self.storeys - 1)
 
 
 def _rect(poly: shapely.Polygon) -> tuple[np.ndarray, np.ndarray, float]:
@@ -250,6 +273,36 @@ def _width(poly: shapely.Polygon) -> float:
         return float(min(_rect(poly)[1]))
 
 
+MEASURED_SHED_M2 = 60.0
+MEASURED_TALL_M = 9.0
+MEASURED_RURAL = 0.10  # `coverage` under which a building stands in the country
+MEASURED_SHED_PITCH_DEG = 16.0
+MEASURED_HOUSE_WIDTH_M = 22.0  # a big country house: its pitch and low eaves say house where the width alone wouldn't
+
+
+def measured_pitch(b: Building, width: float) -> float:
+    """The pitch a measured building's heights give, in radians."""
+    return float(np.arctan2(max(b.height - b.eave, 0.0), max(width / 2, 0.5)))
+
+
+def measured_kind(b: Building, width: float, rect_like: bool) -> str:
+    """What a measured outline nobody named is, from its size, height and pitch, and how built-up its surroundings
+    are: a survey sees every garage, garden shed and farm shed."""
+    area, slope = b.poly.area, np.degrees(measured_pitch(b, width))
+    if b.eave >= MEASURED_TALL_M:  # taller than any shed
+        return "commercial" if b.coverage >= CBD_COVERAGE else "apartments"
+    if area < MEASURED_SHED_M2:
+        return "shed"
+    if b.coverage >= CBD_COVERAGE:
+        return "commercial"
+    rural = b.coverage < MEASURED_RURAL
+    if rural and rect_like and slope < MEASURED_SHED_PITCH_DEG:
+        return "shed"
+    if area < 300 or (area <= 700 and width <= MEASURED_HOUSE_WIDTH_M and b.eave < 6.5 and slope >= 10.0):
+        return "house"
+    return "shed" if rural else "commercial"
+
+
 def plan(b: Building, rng: np.random.Generator) -> Plan:
     """How one building is drawn. Takes exactly DRAWS draws from `rng`, whatever it draws, so a building left out
     still takes them and every other one is as it would be (`building_meshes`)."""
@@ -258,12 +311,15 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
     rc, sides, fill = _rect(b.poly)
     width = _width(b.poly)
     rect_like = fill > 0.88
+    if kind == "unknown" and b.eave is not None:
+        kind = measured_kind(b, width, rect_like)
     if kind == "unknown":
         kind = "house" if area < 300 and b.coverage < CBD_COVERAGE else (
             "shed" if area < 60 else "commercial")
     if kind == "structure":
         kind = "shed"
-    if kind == "house" and (width > HOUSE_WIDTH_M or area > 700):
+    wide = HOUSE_WIDTH_M if b.eave is None else MEASURED_HOUSE_WIDTH_M
+    if kind == "house" and (width > wide or area > 700):
         kind = "apartments" if area < 2500 else "commercial"
     dense = b.coverage >= CBD_COVERAGE
 
@@ -299,6 +355,9 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
     # Roof.
     house_like = kind in ("house", "shed") or (kind == "apartments" and storeys <= 3 and width <= HOUSE_WIDTH_M)
     roof = b.roof
+    slope = None if b.eave is None else measured_pitch(b, width)
+    if roof is None and slope is not None and slope < MEASURED_FLAT and (house_like or kind == "industrial"):
+        roof = "flat"
     if roof is None:
         if kind == "shed":
             roof = "gable" if rect_like else "hip"
@@ -318,6 +377,8 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
         pitch = np.radians(FACTORY_PITCH_DEG)
     else:
         pitch = np.radians(HOUSE_PITCH_DEG[0] + (HOUSE_PITCH_DEG[1] - HOUSE_PITCH_DEG[0]) * u[3])
+    if slope is not None:
+        pitch = float(np.clip(slope, *MEASURED_PITCH))
     overhang = 0.0 if roof == "flat" else (OVERHANG_M if kind != "industrial" else 0.25)
     if kind == "shed":
         overhang = 0.15
@@ -344,7 +405,9 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
         roof_material = HOUSE_ROOFS[_pick(u[5], HOUSE_ROOF_P)]
 
     p = Plan(storeys, storey_m, ground_m, roof, float(pitch), overhang, parapet, wall, street_wall, roof_material)
-    if b.height is not None:  # the source's height is to the top of the roof
+    if b.eave is not None:
+        fit_eave(p, b, b.eave)
+    elif b.height is not None:  # the source's height is to the top of the roof
         rise = 0.0 if roof == "flat" else min(np.tan(pitch) * width / 2, MAX_RISE_M)
         eave = max(b.height - rise, 2.4)
         if b.levels is None:
@@ -356,6 +419,35 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
 
 
 DRAWS = 6
+
+MEASURED_FLAT = np.radians(5.0)  # a measured roof this flat is drawn flat
+MEASURED_PITCH = (np.radians(6.0), np.radians(35.0))  # past these the top is a tree or a chimney, or the eaves a blur
+MIN_WALL_M = 2.2
+MAX_STOREY_M = 3.3  # a house's storey; more wall than its storeys take is the stumps under it
+MAX_RAISED_M = 2.6
+
+
+def fit_eave(p: Plan, b: Building, eave: float) -> None:
+    """Fit a plan's storeys to measured eaves, `eave` above the floor: a house on stumps gets its floor raised, a shed
+    one tall wall, anything else as many storeys as fit, stretched or squeezed to it."""
+    eave = max(eave, MIN_WALL_M)
+    p.raised = 0.0
+    if p.wall in HOUSE_WALLS:
+        n = max(1, round(eave / 3.0 - 0.2))
+        if b.levels is not None and 2.3 <= eave / round(b.levels) <= MAX_STOREY_M + MAX_RAISED_M / round(b.levels):
+            n = int(round(b.levels))
+        p.storeys, p.storey_m = n, min(eave / n, MAX_STOREY_M)
+        p.ground_m, p.raised = p.storey_m, eave - n * p.storey_m
+        return
+    if p.wall in SHED_WALLS + FACTORY_WALLS:
+        p.storeys, p.storey_m, p.ground_m = 1, eave, eave
+        return
+    extra = p.ground_m - p.storey_m
+    n = max(1, round((eave - extra) / p.storey_m + 0.25))  # two low storeys sooner than one shopfront 5.5 m tall
+    if b.levels is not None and 2.5 <= eave / round(b.levels) <= 5.5:
+        n = int(round(b.levels))
+    scale = eave / (extra + n * p.storey_m)
+    p.storeys, p.storey_m, p.ground_m = n, p.storey_m * scale, p.ground_m * scale
 
 
 def _pick(u: float, p) -> int:
@@ -394,7 +486,8 @@ BAY_M = {"weatherboard": 4.5, "brick_red": 4.5, "brick_cream": 4.5, "render": 4.
          "shed_green": 4.0, "shed_cream": 4.0, "tiltpanel": 6.0, "office_glass": 3.0, "office_render": 3.6,
          "office_brick": 3.6, "office_sandstone": 3.6, "shopfront": 5.0}
 ROOF_TILE_M = 4.0
-PLINTH_V = (0.94, 1.0)  # the texture's band below the windows, for a wall's part below the floor
+PLINTH_V = (0.97, 1.0)  # the texture's plain band at its foot, for a wall's part below the floor
+LOWER_CLEAR_M = 0.2  # a storey under the floor of a house on a slope starts this far above the ground
 GABLE_V = (0.0, 0.06)  # and above them, for a gable end
 
 
@@ -466,10 +559,11 @@ class _Sink:
 
 def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rng: np.random.Generator,
                     keep: np.ndarray | None = None, summary: dict | None = None,
-                    centre_xy: np.ndarray | None = None) -> list[Mesh]:
+                    centre_xy: np.ndarray | None = None, drawn_ground=None) -> list[Mesh]:
     """Walls, roofs and colliders for the buildings. Those `keep` marks False aren't built, but take their random
     draws all the same, so every other building (and everything drawn from `rng` after them) is as it would be. Given
-    the centreline (`centre_xy`), only buildings within COLLIDER_REACH_M of it get a collider; else all do."""
+    the centreline (`centre_xy`), only buildings within COLLIDER_REACH_M of it get a collider; else all do. `drawn_ground`: a sampler of the ground
+    as drawn beside the road (`street_ground`), where it isn't the elevation model's: floors stand above that too."""
     near = None
     if centre_xy is not None and len(buildings):
         line = shapely.LineString(np.asarray(centre_xy)[:, :2])
@@ -478,7 +572,7 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     collider = _Builder()
     sink = _Sink()
     counts = {"roof": {"hip": 0, "gable": 0, "flat": 0}, "roof_fallback": 0, "roof_skipped": 0,
-              "storeys_from_source": 0, "storeys_guessed": 0, "max_storeys": 0, "kinds": {}}
+              "storeys_from_source": 0, "storeys_guessed": 0, "measured": 0, "max_storeys": 0, "kinds": {}}
 
     def ac(e, n, h):
         """`frame.to_ac`, but as three values: called for every corner, and making an array each time was slow."""
@@ -509,12 +603,19 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
 
         counts["roof"][p.roof] += 1
         counts["storeys_from_source" if b.levels is not None or b.height is not None else "storeys_guessed"] += 1
-        counts["max_storeys"] = max(counts["max_storeys"], p.storeys)
+        counts["measured"] += b.eave is not None
         counts["kinds"][b.kind] = counts["kinds"].get(b.kind, 0) + 1
         base = float(np.nanmin(ground)) - SINK_M
-        floor = float(np.nanmax(ground))
+        shown = ground if drawn_ground is None else np.fmax(ground, drawn_ground(along[:, 0], along[:, 1]))
+        floor = float(np.nanmax(shown))
+        if b.eave is not None:
+            # Measured from the ground under the middle; the floor is at the highest ground round the walls.
+            middle = float(np.ravel(dem_sample(np.array([c.x]), np.array([c.y])))[0])
+            if np.isfinite(middle):
+                fit_eave(p, b, b.eave - (floor - middle))
+        counts["max_storeys"] = max(counts["max_storeys"], p.storeys)
         eave = floor + p.eave_m
-        _walls(ring, base, floor, eave, p, group, ac, ac_dir)
+        _walls(ring, base, floor + p.raised, eave, p, group, ac, ac_dir, along, shown)
         if near is None or near[k]:
             _collider(ring, base, min(eave, floor + COLLIDER_M), collider, ac, ac_dir)
         roof = group("roof", p.roof_material)
@@ -523,7 +624,11 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
             if p.parapet > 0:
                 _parapet(ring, eave, eave + p.parapet, p, group, ac, ac_dir)
         elif p.roof == "gable":
-            _gable(roof, group("wall", p.wall), group("soffit", "soffit"), b.poly, eave, p, ac, ac_dir)
+            try:
+                _gable(roof, group("wall", p.wall), group("soffit", "soffit"), b.poly, eave, p, ac, ac_dir)
+            except GEOSException:
+                counts["roof_fallback"] += 1
+                _flat_or_none(roof, b.poly, eave, ac, counts)
         elif not _hipped(roof, group("soffit", "soffit"), b.poly, eave, p, ac):
             counts["roof_fallback"] += 1  # a footprint GEOS can't skeletonise gets a flat roof, not a failed build
             _flat_or_none(roof, b.poly, eave, ac, counts)
@@ -559,17 +664,49 @@ def _bays(length: float, bay: float) -> tuple[float, float]:
     return 0.0, float(max(1, round(length / bay)))
 
 
-def _walls(ring, base, floor, eave, p: Plan, group, ac, ac_dir) -> None:
-    """Outward-facing walls (the exterior ring is counter-clockwise): the part below the floor (the texture's plinth
-    band), the street storey, then the upper storeys one texture row each."""
+def _below(e0, n0, e1, n1, base, floor, bays: int, p: Plan, along, shown) -> list[tuple[float, float, int]]:
+    """How many whole storeys fit under the floor along a wall on a slope, as (from, to, storeys) runs in shares of its
+    length: bay by bay, each storey's own floor LOWER_CLEAR_M over the highest ground there."""
+    if p.wall in SHED_WALLS + FACTORY_WALLS or floor - base < p.storey_m:
+        return [(0.0, 1.0, 0)]
+    d = np.array([e1 - e0, n1 - n0])
+    t = (along - [e0, n0]) @ d / (d @ d)
+    on = np.flatnonzero((np.hypot(*(along - [e0, n0] - np.outer(t, d)).T) < 0.05) & (t > -1e-6) & (t < 1 + 1e-6))
+    on = on[np.argsort(t[on])]
+    at, high = t[on], shown[on]
+    cuts = np.linspace(0.0, 1.0, bays + 1)
+    out: list[tuple[float, float, int]] = []
+    for a, b in zip(cuts, cuts[1:]):
+        inside = high[(at > a) & (at < b)]
+        top = np.nanmax(np.concatenate([np.interp([a, b], at, high), inside])) if len(at) else np.nan
+        n = max(int((floor - top - LOWER_CLEAR_M) // p.storey_m), 0) if np.isfinite(top) else 0
+        if out and out[-1][2] == n:
+            out[-1] = (out[-1][0], b, n)
+        else:
+            out.append((a, b, n))
+    return out
+
+
+def _walls(ring, base, floor, eave, p: Plan, group, ac, ac_dir, along, shown) -> None:
+    """Outward-facing walls (the exterior ring is counter-clockwise): the part below the floor, the street storey, then
+    the upper storeys one texture row each. Below the floor are as many storeys as the slope leaves room for (`_below`,
+    from the ground as shown at the points `along` the walls), then a plain base (the texture's plinth band)."""
     street = floor + p.ground_m
     for e0, n0, e1, n1, length in _edges(ring):
         out_n = ac_dir((n1 - n0) / length, -(e1 - e0) / length, 0.0)
         u0, u1 = _bays(length, BAY_M[p.street_wall])
         g = group("wall", p.street_wall)
         if floor - base > 0.01:
-            g.quad(ac(e0, n0, base), ac(e1, n1, base), ac(e1, n1, floor), ac(e0, n0, floor), out_n,
-                   [(u0, PLINTH_V[1]), (u1, PLINTH_V[1]), (u1, PLINTH_V[0]), (u0, PLINTH_V[0])])
+            wide = _bays(length, BAY_M[p.wall])[1]
+            for a, b, storeys in _below(e0, n0, e1, n1, base, floor, max(int(wide), 1), p, along, shown):
+                (ea, na), (eb, nb) = ((e0 + (e1 - e0) * f, n0 + (n1 - n0) * f) for f in (a, b))
+                foot = floor - storeys * p.storey_m
+                plain = g if storeys == 0 else group("wall", p.wall)
+                plain.quad(ac(ea, na, base), ac(eb, nb, base), ac(eb, nb, foot), ac(ea, na, foot), out_n,
+                           [(u0, PLINTH_V[1]), (u1, PLINTH_V[1]), (u1, PLINTH_V[0]), (u0, PLINTH_V[0])])
+                if storeys:
+                    plain.quad(ac(ea, na, foot), ac(eb, nb, foot), ac(eb, nb, floor), ac(ea, na, floor), out_n,
+                               [(a * wide, storeys), (b * wide, storeys), (b * wide, 0.0), (a * wide, 0.0)])
         top = min(street, eave)
         g.quad(ac(e0, n0, floor), ac(e1, n1, floor), ac(e1, n1, top), ac(e0, n0, top), out_n,
                [(u0, 1.0), (u1, 1.0), (u1, 1.0 - (top - floor) / p.ground_m), (u0, 1.0 - (top - floor) / p.ground_m)])
@@ -656,40 +793,69 @@ def _roof_faces(roof, pts_enh: np.ndarray, poly_origin, ac) -> None:
 
 
 def _gable(roof, walls, soffit, poly: shapely.Polygon, eave: float, p: Plan, ac, ac_dir) -> None:
-    """A ridge along the minimum rectangle's long axis, the eaves reaching `p.overhang` past the long walls, and a
-    triangle of wall at each end."""
+    """A ridge along the minimum rectangle's long axis, two slopes down to eaves `p.overhang` past the long walls, and
+    every wall carried up to the slopes over it: a triangle at each end of a rectangle, and on a footprint with a
+    notch, the wall set back in it too (a triangle on the rectangle's end hung clear of that one, in game, Dec 2026)."""
     rc, sides, _ = _rect(poly)
     if sides[0] < sides[1]:  # long edges 0-1 and 2-3
         rc = np.roll(rc, -1, axis=0)
         sides = np.roll(sides, -1)
     a, b, c, d = rc
     span = float(sides[1])
-    rise = min(np.tan(p.pitch) * span / 2, MAX_RISE_M)
+    slope = min(np.tan(p.pitch) * span / 2, MAX_RISE_M) / max(span / 2, 1e-6)
     across = (d - a) / max(np.linalg.norm(d - a), 1e-9)  # from edge a-b towards edge d-c
-    drop = p.overhang * rise / max(span / 2, 1e-6)
-    ridge_h = eave + rise
-    m_ad, m_bc = (a + d) / 2, (b + c) / 2
+    middle = (a + d) / 2
+    ridge = np.array([middle, (b + c) / 2])
+    long = (ridge[1] - ridge[0]) / max(np.linalg.norm(ridge[1] - ridge[0]), 1e-9)
+
+    def height(pts):
+        """The roof over points (n, 2)."""
+        return eave + slope * (span / 2 - np.abs((np.asarray(pts)[:, :2] - middle) @ across))
+
+    # The slopes cover the footprint and `p.overhang` past its long walls, never past its ends.
+    over = across * p.overhang
+    cover = shapely.union_all([shapely.convex_hull(shapely.MultiPoint(np.vstack([e + over, e - over])))
+                               for e in np.stack([np.asarray(poly.exterior.coords)[:-1],
+                                                  np.asarray(poly.exterior.coords)[1:]], axis=1)] + [poly])
     origin = np.floor(np.asarray(poly.bounds[:2]))
-    lo = eave - drop
-    oa, ob = a - across * p.overhang, b - across * p.overhang
-    od, oc = d + across * p.overhang, c + across * p.overhang
-    for e0, e1 in ((oa, ob), (oc, od)):
-        q0, q1 = (m_bc, m_ad) if e0 is oa else (m_ad, m_bc)  # each slope runs eave to ridge, end for end
-        pts = np.array([[*e0, lo], [*e1, lo], [*q0, ridge_h], [*q1, ridge_h]])
-        _roof_faces(roof, pts[[[0, 1, 2], [0, 2, 3]]], origin, ac)
-    centre = rc.mean(axis=0)
+    far = 2.0 * float(np.hypot(*sides[:2]))
+    parts = []
+    for sign in (1.0, -1.0):
+        half = shapely.Polygon(np.vstack([ridge[0] - long * far, ridge[1] + long * far,
+                                          ridge[1] + long * far + across * sign * far,
+                                          ridge[0] - long * far + across * sign * far]))
+        parts.append((sign, shapely.constrained_delaunay_triangles(_clean(cover.intersection(half))).geoms,
+                      shapely.constrained_delaunay_triangles(_clean(cover.difference(poly).intersection(half))).geoms
+                      if p.overhang > 0 else ()))
+    for sign, tops, unders in parts:
+        for t in tops:
+            pts = np.asarray(t.exterior.coords)[:3, :2]
+            _roof_faces(roof, np.column_stack([pts, height(pts)])[None], origin, ac)
+        down = across * -sign * slope  # the slope's underside: it falls away from the ridge
+        under = np.array([*down, -1.0]) / np.hypot(slope, 1.0)
+        for t in unders:
+            pts = np.asarray(t.exterior.coords)[:3, :2]
+            soffit.triangle(*(ac(e, n, h) for (e, n), h in zip(pts, height(pts))), ac_dir(*under),
+                            [((e - origin[0]) / 4, (n - origin[1]) / 4) for e, n in pts])
     bay = BAY_M[p.wall]
-    for (p0, p1, m) in ((b, c, m_bc), (d, a, m_ad)):
-        edge = p1 - p0
-        out = np.array([edge[1], -edge[0]]) / max(np.linalg.norm(edge), 1e-6)
-        if np.dot(out, (p0 + p1) / 2 - centre) < 0:
-            out = -out
-        u1 = _bays(float(np.linalg.norm(edge)), bay)[1]
-        walls.triangle(ac(*p0, eave), ac(*p1, eave), ac(*m, ridge_h), ac_dir(out[0], out[1], 0.0),
-                       [(0, GABLE_V[1]), (u1, GABLE_V[1]), (u1 / 2, GABLE_V[0])])
-    if p.overhang > 0:
-        outer = shapely.Polygon([oa, ob, oc, od])
-        _soffit(soffit, outer, poly, lo, ac)
+    for e0, n0, e1, n1, length in _edges(np.asarray(poly.exterior.coords)[:-1]):
+        p0, p1 = np.array([e0, n0]), np.array([e1, n1])
+        o0, o1 = (p0 - middle) @ across, (p1 - middle) @ across
+        line = [p0, p0 + (p1 - p0) * o0 / (o0 - o1), p1] if o0 * o1 < -1e-9 else [p0, p1]
+        out_n = ac_dir((n1 - n0) / length, -(e1 - e0) / length, 0.0)
+        wide = _bays(length, bay)[1]
+        for q0, q1 in zip(line, line[1:]):
+            h0, h1 = height([q0, q1])
+            if max(h0, h1) - eave < 0.01:
+                continue
+            u0, u1 = (wide * np.linalg.norm(q - p0) / length for q in (q0, q1))
+            v0, v1 = (GABLE_V[1] + (GABLE_V[0] - GABLE_V[1]) * (h - eave) / max(slope * span / 2, 1e-6)
+                      for h in (h0, h1))
+            low = [(ac(*q0, eave), (u0, GABLE_V[1])), (ac(*q1, eave), (u1, GABLE_V[1]))]
+            high = [(ac(*q, h), (u, v)) for q, h, u, v in ((q1, h1, u1, v1), (q0, h0, u0, v0)) if h - eave >= 0.01]
+            corners = low + high
+            (walls.triangle if len(corners) == 3 else walls.quad)(*(q for q, _ in corners), out_n,
+                                                                  [uv for _, uv in corners])
 
 
 RING_STEP_M = 0.3

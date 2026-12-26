@@ -14,7 +14,8 @@ Regions are checked in order, best data first:
   NSW's SVTM and Victoria's EVCs ahead of NVIS in their states when those are mirrored, Victoria's and
   NSW's speed zones for the speed signs where mirrored (`providers.vic.speed_zones`,
   `providers.nsw.speed_zones`), and OSM
-  building footprints and power lines when a local OSM index is configured (none without one), and
+  building footprints and power lines when a local OSM index is configured (none without one), Queensland's
+  measured building outlines (`providers.building_outlines`), and
   Victoria's and Queensland's land parcels for the footpaths' back edges (`providers.parcels`).
   That region works in the MGA zone of the
   route's mean longitude, so a route may cross a zone boundary (the Great
@@ -61,6 +62,8 @@ class Region:
     # The same footprints as `core.buildings.Building`s, with what the source says of each (kind, levels, height,
     # roof shape), for the scenery's models; or None, where the scenery takes `buildings` as they are.
     building_records: Callable[[tuple, Settings], list] | None = None
+    # The credits of the measured outlines among them, by `Building.source` ("" is `buildings_attribution`'s).
+    buildings_credits: dict[str, Attribution] = field(default_factory=dict, hash=False)
     # Overhead power lines (`core.power.Line`s) by bbox in the region's CRS, or None; one source per region.
     power: Callable[[tuple, Settings], list] | None = None
     power_attribution: Attribution | None = None
@@ -541,33 +544,51 @@ TASMANIA = Region(
 AUSTRALIA_BBOX = (113.0, -44.0, 154.0, -10.0)
 
 
-def _osm_buildings(epsg: int) -> Callable[[tuple, Settings], list]:
-    """Footprints from the local OSM index, in the region's CRS. Without an index there are none:
-    public Overpass is for light development use, so it isn't asked for buildings at all."""
+def _building_outlines() -> tuple:
+    """The mainland's measured building outlines (`providers.building_outlines`): Queensland's."""
+    from mapcreator.providers.qld.buildings import OUTLINES as QLD
 
-    def buildings(bbox: tuple, settings: Settings) -> list:
-        if not settings.osm_index:
-            return []
+    return (QLD,)
+
+
+def _mainland_buildings_credits() -> dict[str, Attribution]:
+    return {s.name: s.attribution for s in _building_outlines()}
+
+
+def _mainland_building_records(epsg: int) -> Callable[[tuple, Settings], list]:
+    """The buildings in a box as `core.buildings.Building`s: a state's measured outlines and the local OSM index's
+    footprints with their `building=*`, levels, height and roof shape, put together (`core.measured_buildings`).
+    Without outlines, OSM's alone; without an index, the outlines alone: public Overpass is for light development use,
+    so it isn't asked for buildings at all. The stages ask for the same box, so it's put together once a build."""
+
+    def load(bbox: tuple, settings: Settings) -> list:
+        from mapcreator.core import measured_buildings
+        from mapcreator.providers import building_outlines
         from mapcreator.providers.osm import index
 
-        return index.buildings(settings.osm_index, bbox, epsg)
-
-    return buildings
-
-
-def _osm_building_records(epsg: int) -> Callable[[tuple, Settings], list]:
-    """`_osm_buildings`' footprints as `core.buildings.Building`s, with their `building=*`, levels, height and roof
-    shape."""
+        osm = index.building_records(settings.osm_index, bbox, epsg) if settings.osm_index else []
+        return measured_buildings.combine(building_outlines.measured(bbox, epsg, settings, _building_outlines()), osm)
 
     def records(bbox: tuple, settings: Settings) -> list:
-        if not settings.osm_index:
-            return []
-        from mapcreator.core import buildings as bc
-        from mapcreator.providers.osm import index
+        from mapcreator.providers import corridor_memo
 
-        return [bc.from_osm_tags(poly, tags) for poly, tags in index.building_records(settings.osm_index, bbox, epsg)]
+        key = ("buildings", epsg, tuple(bbox), str(settings.osm_index), str(settings.cache_dir))
+        return corridor_memo.shared(key, lambda: load(bbox, settings))
 
     return records
+
+
+def _mainland_buildings(epsg: int) -> Callable[[tuple, Settings], list]:
+    """`_mainland_building_records`' footprints alone, with the names of the measured sources among them
+    (`core.buildings.Footprints`)."""
+    records = _mainland_building_records(epsg)
+
+    def buildings(bbox: tuple, settings: Settings) -> list:
+        from mapcreator.core.buildings import Footprints
+
+        return Footprints(records(bbox, settings))
+
+    return buildings
 
 
 def _nvis_corridor(source: str, epsg: int, centre_xy, reach_m: float):
@@ -1055,8 +1076,9 @@ def australia(zone: int) -> Region:
     from mapcreator.providers.ga.dem_s import ATTRIBUTION as DEM_S
 
     return Region(key=f"au{zone}", name="Australia", epsg=epsg, bbox=AUSTRALIA_BBOX, elevation=elevation,
-                  attributions=(OSM, DEM_S), buildings=_osm_buildings(epsg), buildings_attribution=OSM_BUILDINGS,
-                  building_records=_osm_building_records(epsg),
+                  attributions=(OSM, DEM_S), buildings=_mainland_buildings(epsg), buildings_attribution=OSM_BUILDINGS,
+                  building_records=_mainland_building_records(epsg),
+                  buildings_credits=_mainland_buildings_credits(),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
                   landmarks=_mainland_landmarks(epsg), landmarks_attributions=_mainland_landmarks_attributions(),

@@ -57,6 +57,7 @@ def test_every_choice_on_the_form_is_a_job_option_the_script_sends():
     groups: dict[str, list] = {}
     for name, value, checked in radios:
         groups.setdefault(name, []).append((value, bool(checked)))
+    groups.pop("mode")  # a road or a race track: which part of the page shows, not a job option
     assert {"width", "layouts", "signals"} <= set(groups)
     for name, values in groups.items():
         default = Job.model_fields[name].default
@@ -228,6 +229,15 @@ def test_a_race_track_is_built_the_other_way_round_only_when_asked_for():
 
 def test_spectators_are_offered_on_a_race_track_but_not_another_circuit():
     script = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert "!state.config.spectators || (el.circuit.checked && !state.raceTrack)" in script
+    assert "!state.config.spectators || (isCircuit() && !state.raceTrack)" in script
     body = script[script.index("function setRaceTrack"):]
     assert "showSpectatorsChoice()" in body[:body.index("\n  }\n")]
+
+
+def test_a_race_track_chosen_by_name_sends_its_own_points_and_none_of_a_roads_choices():
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    sampled = script[script.index("function jobWaypoints("):]
+    assert "if (state.race) return waypoints();" in sampled[:sampled.index("const cum")]
+    submit = script[script.index("async function submitJob("):]
+    submit = submit[:submit.index("await send(")]
+    assert "delete job.width" in submit and "delete job.signals" in submit and "isCircuit()" in submit

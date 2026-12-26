@@ -29,6 +29,13 @@ STAGES = (route_stage, profile_stage, section_stage, mesh_stage, scenery_stage, 
 EMPTY = {"elements": []}
 
 
+def layout_model(track, layout):
+    """A layout's KN5s, read as one (`validate`): its own, and the one its track's layouts share."""
+    files = re.findall(r"^FILE=(\S+)", (track / f"models_{layout}.ini").read_text(), re.M)
+    assert files == [f"{track.name}_{layout}.kn5", f"{track.name}_shared.kn5"]
+    return validate._merged([kn5.read(track / f) for f in files])
+
+
 def ring(n=60, a=600.0, b=420.0):
     """A closed oval, `n` segments."""
     t = np.linspace(0, 2 * np.pi, n + 1)
@@ -410,7 +417,7 @@ def test_a_circuit_builds_and_passes_the_track_s_own_checks(built):
 def test_a_circuit_has_lap_gates_a_painted_line_and_an_ai_line_that_goes_round(built, layout):
     work, _ = built
     track = work.root / track_stage.STAGE / "block"
-    model = kn5.read(track / f"block_{layout}.kn5")
+    model = layout_model(track, layout)
     names = {n["name"] for n in model["nodes"]}
     assert {f"AC_TIME_{k}_{side}" for k in range(3) for side in "LR"} <= names
     assert not any(n.startswith("AC_AB_") for n in names) and start_line.MESH in names
@@ -428,7 +435,7 @@ def test_a_circuit_has_lap_gates_a_painted_line_and_an_ai_line_that_goes_round(b
 def test_a_circuit_s_pit_boxes_stand_off_the_road_and_its_grid_is_whole(built, layout):
     """The game leaves a stuck car in its box: on the grid, it stopped every lap after (in game, 23 Dec 2026)."""
     work, _ = built
-    model = kn5.read(work.root / track_stage.STAGE / "block" / f"block_{layout}.kn5")
+    model = layout_model(work.root / track_stage.STAGE / "block", layout)
     at = {n["name"]: n["matrix"][3, :3] for n in model["nodes"] if n["class"] == 1 and "matrix" in n}
     pits = np.array([p for n, p in at.items() if n.startswith("AC_PIT_")])
     grid = [p for n, p in at.items() if n.startswith("AC_START_")]
@@ -456,7 +463,7 @@ def test_a_circuit_s_pit_boxes_stand_off_the_road_and_its_grid_is_whole(built, l
 def test_a_car_left_in_a_pit_box_does_not_roll_out_of_it(built, layout):
     """With no brake on, a car rolled out of a box on 9% and over the road (in game, 23 Dec 2026)."""
     work, _ = built
-    model = kn5.read(work.root / track_stage.STAGE / "block" / f"block_{layout}.kn5")
+    model = layout_model(work.root / track_stage.STAGE / "block", layout)
     ground = validate._Cover(np.concatenate([
         n["vertices"]["pos"].astype(float)[n["indices"].reshape(-1, 3)] for n in model["nodes"]
         if n["class"] == 2 and validate.is_ground_mesh(n["name"])]))
@@ -493,7 +500,7 @@ def test_the_road_and_the_ground_meet_at_the_join_without_a_step_or_a_hole(built
         assert np.array_equal(sec[name][0], sec[name][-1]), name
     grade = np.diff(c["z"])
     assert abs(grade[0] - grade[-1]) < 0.002
-    model = kn5.read(work.root / track_stage.STAGE / "block" / "block_forward.kn5")
+    model = layout_model(work.root / track_stage.STAGE / "block", "forward")
     tri = np.concatenate([n["vertices"]["pos"].astype(float)[np.asarray(n["indices"]).reshape(-1, 3)]
                           for n in model["nodes"] if n["class"] == 2 and n["name"][:1].isdigit()
                           and "WALL" not in n["name"]])
@@ -532,7 +539,7 @@ def test_a_road_with_damp_stretches_gets_damp_and_dry_layouts_that_share_their_s
     assert summary["layouts"]["forward_dry"]["name"] == "Block Street (anticlockwise, dry)"
     shared = kn5.read(track / "block_shared.kn5")
     assert all(n["class"] == 2 for n in shared["nodes"][1:])  # no dummies: each layout has its own
-    old = kn5.read(work.root / track_stage.STAGE / "block" / "block_forward.kn5")
+    old = layout_model(work.root / track_stage.STAGE / "block", "forward")
     faces = {}
     for lay in summary["layouts"]:
         files = re.findall(r"^FILE=(\S+)", (track / f"models_{lay}.ini").read_text(), re.M)
@@ -553,6 +560,19 @@ def test_a_road_with_damp_stretches_gets_damp_and_dry_layouts_that_share_their_s
     ui = {lay: own.read_json(track_stage.STAGE, f"block/ui/{lay}/ui_track.json") for lay in summary["layouts"]}
     assert [lay for lay, u in ui.items() if "priority" in u] == ["forward"]
     assert "damp and slippery" in ui["forward"]["description"] and "dry throughout" in ui["forward_dry"]["description"]
-    # Four layouts take less room than two that each hold the scenery.
-    sizes = [sum(p.stat().st_size for p in d.glob("*.kn5")) for d in (track, before.parent.parent)]
-    assert sizes[0] < sizes[1]
+
+
+def test_the_scenery_is_in_the_shared_kn5_alone(built):
+    work, _ = built
+    track = work.root / track_stage.STAGE / "block"
+    size = {p.stem.removeprefix("block_"): p.stat().st_size for p in track.glob("*.kn5")}
+    assert set(size) == {"forward", "reverse", "shared"}
+    assert size["forward"] + size["reverse"] < 0.2 * size["shared"]
+    names = {k: {n["name"] for n in kn5.read(track / f"block_{k}.kn5")["nodes"][1:]} for k in size}
+    assert not names["shared"] & (names["forward"] | names["reverse"])
+    assert any(n.startswith("1ROAD") for n in names["shared"])
+
+
+def test_no_layout_s_kn5_is_left_without_a_mesh():
+    assert track_stage._never_empty(["a", "b"], {1: ["c"], 2: ["d"]}) == (["a", "b"], {1: ["c"], 2: ["d"]})
+    assert track_stage._never_empty(["a", "b"], {1: [], 2: ["d"]}) == (["a"], {1: ["b"], 2: ["d", "b"]})

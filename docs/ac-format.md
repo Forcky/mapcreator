@@ -8,9 +8,10 @@ A job with `"layouts": "both"` produces:
 
 ```
 <track_id>/
-  <track_id>_forward.kn5         full geometry + forward logic dummies
-  <track_id>_reverse.kn5         full geometry + reverse logic dummies
-  models_forward.ini             [MODEL_0] FILE=<track_id>_forward.kn5
+  <track_id>_shared.kn5          the geometry both layouts have
+  <track_id>_forward.kn5         forward logic dummies, and the meshes only that layout has
+  <track_id>_reverse.kn5         (same, for reverse)
+  models_forward.ini             [MODEL_0] FILE=<track_id>_forward.kn5, [MODEL_1] FILE=<track_id>_shared.kn5
   models_reverse.ini
   forward/  data/{surfaces,map,lighting,groove,crew}.ini   ai/fast_lane.ai   map.png
   reverse/  (same)
@@ -22,7 +23,7 @@ A job with `"layouts": "both"` produces:
 ```
 
 - **Single layout:** a job with `forward` or `reverse` gets `<track_id>.kn5` plus `data/`, `ai/`, `map.png` and `ui/` at the track root, with no `models_*.ini`.
-- **Shared geometry:** each layout's KN5 carries the full geometry, except on a track with damp road ("Damp road" below). There `<track_id>_shared.kn5` has everything the layouts have in common, each layout's own KN5 has its road, stage boards and `AC_*` dummies, and its `models_<layout>.ini` lists both. It works in game (`docs/known-issues.md`), so every track with two layouts could do the same.
+- **Shared geometry:** a track with more than one layout has what they share once, in `<track_id>_shared.kn5`, with its materials and textures. A layout's own KN5 has its `AC_*` dummies, stage boards, a race track's things for that layout (its grid's paint, say), and the road where that's damp or dry ("Damp road" below). No mesh is in both. A layout always has at least one mesh in its own KN5 (`track_stage._never_empty`), as one with none hasn't been tried. Lower Swamp Road, both ways, went from a 39 MB download to 24 MB. A damp track built so works in game (`docs/known-issues.md`).
 
 ## KN5
 
@@ -186,7 +187,7 @@ Small groups of made-up people beside a point-to-point track, only where the job
 | Back from the road | 10 m from its edge, or 6 m on ground 1.5 m or more above it; never on ground more than 0.5 m below it | ours: the guidance gives no one figure |
 | Behind tape | a green strand on stakes, 1 m in front | Motorsport Australia 7.24 (2025), 6(e): the viewing area is "clearly defined with bunting or tape". The colour is ours: the closures' striped tape means a closed road |
 
-- **Every layout at once.** The same groups are in each layout's KN5, so each rule holds for both directions. With both built, each end of the road is one layout's run-off, so nobody stands near either.
+- **Every layout at once.** The same groups are in every layout, so each rule holds for both directions. With both built, each end of the road is one layout's run-off, so nobody stands near either.
 - **Where they gather**, in this order: 30-300 m before a finish, 10-250 m after a start, within 90 m of a side road's mouth, and inside a bend under 150 m radius within 600 m of a side road or track, where people could walk in. At least 250 m apart, at most 60 groups. Groups have 2-9 people. All of these are our choices.
 - **Kept clear** too of bridges, tunnels, roundabouts, slip ramps, kerbed streets, driveways and tracks, buildings, posts and signs (1.5 m), water (3 m), trunks (1 m), bushes (0.3 m from their spread), branches below head height (0.3 m), slopes over 35%, and the lines drivers see the stage boards and the tape across tracks along.
 - **In view.** A group must be seen from at least 2 of 3 places on the way to it (25, 45 and 70 m before), past the trees and over the ground in front of it, in at least one direction.
@@ -564,12 +565,13 @@ Every footprint within the scenery reach, clear of the road, from 6 m² to 40,00
 - **Heights.** theLIST's `MEAN_HGT` is empty statewide (checked Dec 2026 in Hobart's CBD, Sandy Bay, Launceston and Devonport). Where a local OSM index is configured, each LIST footprint takes the `building:levels`, `height` and `roof:shape` of the OSM building sharing the most of its ground, if that's at least half of either one's area (`join_osm`): OSM's attributes on the State's footprint, never its outline (credited "Building levels, heights and roof shapes", ODbL). About half of Hobart's CBD buildings have `building:levels` in OSM (Dec 2026). Without them, storeys are guessed from the kind and the block (`coverage`: the share of the ground within 50 m under its neighbours' roofs, leaving its own footprint out of both, so a school alone among houses isn't a CBD (in game on New Town it was, with 9-storey slabs, Dec 2026); the middle half of the CBD's buildings, GPO to Liverpool St, have 0.44-0.60, North Hobart's 0.23-0.35): shops, offices and public buildings at 0.42 or more stand 2 storeys or more, mostly 2-3, up to 8, the larger the footprint the taller; elsewhere 1-2. Houses stand 1 storey (some 2), sheds and factories one tall storey. A storey is 3.0 m in a house, 3.6 m in a shop or office, with 0.8 m more at the street.
 - **Roofs** (the bug before Dec 2026: only footprints within 12% of their minimum rectangle got a pitched roof; every other one, more than half of all houses, had a flat lid at the walls' top, which can't be seen from the road):
   - **Hipped** over any footprint shape (`hipped_faces`): every face rises at one pitch from its eave, and they meet along the straight skeleton's hips, ridges and valleys, traced as the outline's mitred inward offsets every 0.3 m. Between offsets with the same vertices each face is exactly planar; where the outline changes shape (a hip meets the ridge, a wing splits off), that 0.3 m band is triangulated as it stands, so a hip can end up to about 0.15 m low. Each face's triangles are then joined and triangulated again (`_merge_planes`), about 45 triangles a house. Capped flat at 4.5 m above the eaves.
-  - **Gabled** over near-rectangles: about half the rectangular houses, every rectangular shed, rectangular factories up to 45 m across.
+  - **Gabled** over near-rectangles: about half the rectangular houses, every rectangular shed, rectangular factories up to 45 m across. Every wall is carried up to the slopes over it, so a wall set back in a notch meets the roof too.
   - **Flat behind a 0.9 m parapet:** shops, offices and public buildings of 3 storeys or more, in built-up blocks, or too wide for a pitched roof. The parapet's inside is plain concrete.
   - Pitches: houses 20-27°, sheds 8-14°, factories 6°. Houses have 0.45 m eaves with a soffit, sheds 0.15 m.
   - OSM's `roof:shape` decides where it's given (flat, gabled, hipped and their kin).
 - **Walls** (`facades`): one texture per look, one storey high and one window bay wide, and each wall takes a whole number of bays, so windows stand whole and line up with the floors. Houses: weatherboard, red or cream brick, render. Sheds: corrugated sheet. Factories: sheet or tilt-up concrete. Shops and offices: a shopfront at the street, then glass, render, brick or sandstone with windows above. Below the floor (a building on a slope) the wall takes the texture's plain plinth band; a gable end and a parapet its plain top band.
 - **Roofs' textures:** terracotta or charcoal tiles, Colorbond red, green or charcoal, zincalume, and a grey membrane on flat roofs; the sheets' ribs and the tiles' courses run down the fall.
+- **On a slope** the floor stands at the highest ground round the walls, the road's own bank beside it included (`mesh.beside_road`), so no window is cut off by the ground. Under it, bay by bay, are as many storeys as the ground leaves room for, then a plain base; sheds and factories have the base alone.
 - **Physics:** an invisible collider round the walls of each building within 60 m of the centreline, from below the ground to 4 m above its highest ground (`1WALL_BUILDINGS`), so cars stop at buildings; the drawn walls and roofs are visual only. A car leaving the road gets no further (trunk colliders stop 20 m past the edge).
 - **On a slope:** the ground is read every 2 m along the walls, not only at the corners. The floor is level with the highest of it, and the walls reach 0.4 m below the lowest, so a long wall over a hump or a dip neither sinks into it nor stands off it.
 - **Meshes:** `BUILDING_WALL_<look>_<cell>`, `BUILDING_ROOF_<look>_<cell>`, `BUILDING_SOFFIT_<look>_<cell>`, grouped by 500 m cells of the local frame (`<cell>` such as `E2S1`), so AC leaves out the cells off screen; materials `wall_<look>`, `roof_<look>`, `soffit` and `parapet`. Glass and shopfronts are a little glossier.

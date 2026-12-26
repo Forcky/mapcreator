@@ -269,6 +269,29 @@ def test_a_link_meets_the_loop_at_its_own_slope_whatever_the_verge_does():
         assert np.abs(grade[4:] - grade[:-4]).max() < 0.012  # over a metre; 0.03 and more was the jolt
 
 
+def test_a_link_climbs_a_bank_to_the_loop_without_throwing_the_cars_up():
+    """In the game every car went light at Sydney's Druitt layout, where the ground rises 1.4 m just before the loop."""
+    ctx = context()
+    line = shapely.LineString(ctx.xy)
+
+    def banked(e, n):  # the loop on a bank, whose side falls 1 m in 6 m from the tarmac's edge
+        off = shapely.distance(line, shapely.points(np.ravel(e), np.ravel(n))).reshape(np.shape(e)) - 5.0
+        return ground(e, n) - np.clip(off / 6.0, 0.0, 1.0)
+
+    ctx.ground = banked
+    v = venue(way(7, BUMP))
+    (patch,) = layouts.patches(v, ctx)
+    at = layouts.line(layouts.walks(v, ctx)[1], ctx)
+    p = shapely.LineString(at.xy[at.link])
+    p = shapely.get_coordinates(p.interpolate(np.arange(0.0, p.length, 1.0)))
+    z = patch.height(*p.T)
+    bend = (z[10:] - 2 * z[5:-5] + z[:-10]) / 25.0  # over 10 m
+    assert np.abs(bend).max() < 1 / 250.0  # 1 / 100 and more before
+    # It still lies on the open ground halfway, and on the loop at its ends.
+    assert abs(z[len(z) // 2] - banked(*p[len(z) // 2])) < 0.4
+    assert abs(z[0] - banked(*p[0])) < 0.05
+
+
 def test_the_pipeline_drives_each_layout_and_closes_the_link_to_the_others():
     from mapcreator.core import package
     from mapcreator.pipeline import race_track
@@ -315,3 +338,21 @@ def test_the_piece_a_link_replaces_has_its_own_surface_and_the_edge_line_opens_f
     mouths = layouts.mouths(layouts.walks(v, ctx)[1], ctx)
     gaps = race_track.edge_gaps(v, ctx.s, ctx.xy, ctx.heading, mouths)
     assert gaps["L"].any() and not gaps["R"].any()
+
+
+def test_links_a_third_one_joins_within_metres_come_nearer_each_other():
+    """In the game cars went light at Queensland Raceway's Sprint layout, whose link is a few metres of its own between
+    two others, one 0.4 m above the other."""
+    d = np.arange(0.0, 101.0)
+    xy = np.column_stack([d, 0.0 * d])
+    off = np.where((d > 48) & (d < 53), 1.0, -1.0)
+    lies_on = np.where(d <= 48, 1, 2)
+    step = 0.4 / (1 + np.exp(-(d - 50.5)))
+    (low, high) = layouts._too_sharp(d, step, off, lies_on, xy)
+    assert (low[0], low[1], high[0], high[1]) == (0, 48.0, 1, 53.0)
+    assert low[3] == pytest.approx(0.2, abs=0.01) and high[3] == pytest.approx(-0.2, abs=0.01)
+    # The loop stays as it is, and what it joins moves all the way; nothing moves where the road is gentle already.
+    ((which, *_, much),) = layouts._too_sharp(d, step, off, np.where(d <= 48, 0, 2), xy)
+    assert which == 1 and much == pytest.approx(-0.4, abs=0.02)
+    assert layouts._too_sharp(d, step, off, np.zeros(101, int), xy) == []
+    assert layouts._too_sharp(d, 0.02 * d, off, lies_on, xy) == []

@@ -356,3 +356,98 @@ def test_a_mapped_rail_s_end_close_to_the_road_curls_away_from_it(y):
     on = {**rail, "id": 8, "xy": [[62.0, y], [80.0, y - 1.0]]}
     first = next(r for r in barriers.plan(venue([rail, on], **DONE), ctx) if r["id"] == "w7")
     assert np.array(first["line"])[:, 0].max() == pytest.approx(60.0, abs=0.1)
+
+
+def test_tyres_stand_before_a_mapped_wall_only_where_cars_meet_it_head_on():
+    ctx = oval()
+    across = {"id": 5, "tags": {"barrier": "wall"}, "xy": [(240, -80), (240, 80)]}  # past the end of the straight
+    beside = {"id": 6, "tags": {"barrier": "wall"}, "xy": [(-100, -62), (100, -62)]}
+    recs = barriers.plan(venue([across, beside]), ctx)
+    tyres = [r for r in recs if r["kind"] == "tyre" and "tyres by rule" in r["source"]]
+    assert tyres and all(r["id"].startswith("w5") and r["estimated"] and r["rows"] == barriers.TYRE_ROWS for r in tyres)
+    backs = [np.array(r["line"])[:, 0].mean() + barriers.depth(r) / 2 for r in tyres]
+    assert backs == pytest.approx([240 + barriers.RAIL_D / 2] * len(backs), abs=0.05)  # the wall stays where it is
+    rail = lines([r for r in recs if r["id"].startswith("w5") and r["kind"] == "rail"])
+    assert lines(tyres).length + rail.length == pytest.approx(160, abs=15)  # its open ends curl away
+    # Not where the facts say what the wall is, nor at a track whose tyre walls are mapped.
+    said = {"barrier_kinds": [{"way": 5, "kind": "rail", "source": "test"}]}
+    mapped = {"id": 7, "tags": {"barrier": "wall", "material": "tyres"}, "xy": [(-240, -20), (-240, 20)]}
+    for place in (venue([across], **said), venue([across, mapped])):
+        assert not any("tyres by rule" in r["source"] for r in barriers.plan(place, ctx))
+
+
+@pytest.mark.parametrize("gap, rows", [(1.0, None), (1.7, 1), (2.2, 2), (4.0, 3)])
+def test_tyres_before_a_close_wall_are_as_deep_as_there_is_room_for(gap, rows):
+    ctx = oval()
+    wall = barriers._record("w5", "rail", [(-50, -55 - gap), (50, -55 - gap)], source="OpenStreetMap",
+                            licence="ODbL 1.0", estimated=True)
+    got = barriers._in_front(wall, wall["xy"], ctx.tarmac, ctx)
+    assert (got and got["rows"]) == rows
+
+
+def test_a_street_circuit_is_walled_on_both_sides():
+    street = {"street_walls": {"straight_m": 2.5, "corner_m": 6.0, "source": "x", "licence": None, "estimated": True}}
+    ctx = oval()
+    found = barriers.plan(venue(**street), ctx)
+    walls = [r for r in found if r["kind"] == "concrete"]
+    assert walls and {r["kind"] for r in found} <= {"concrete", "tyre"}
+    assert all(r["fence_m"] > 0 and r["backing"] in (None, "concrete") for r in found)
+    gap = [shapely.LineString(r["line"]).distance(ctx.tarmac) for r in walls]
+    assert min(gap) >= 1.0 and max(gap) < 6.5
+    total = sum(r["length_m"] for r in found)
+    assert total > 1.8 * ctx.length
+
+
+def test_no_tree_stands_between_the_track_and_a_barrier():
+    tarmac = shapely.LineString([(0, 0), (200, 0)]).buffer(5.0, cap_style="flat")
+    rail = shapely.LineString([(0, 25), (100, 25)])
+    trees = np.array([
+        [50.0, 15.0],  # in front of the rail
+        [50.0, 30.0],  # behind it
+        [150.0, 12.0],  # no barrier about, and near the road
+        [150.0, 18.0],  # no barrier about, and further off
+        [50.0, -12.0],  # the other side, near the road
+        [50.0, 120.0],
+    ])
+    assert barriers.in_the_run_off(trees, tarmac, rail).tolist() == [True, False, True, False, True, False]
+    assert not barriers.in_the_run_off(trees[:0], tarmac, rail).any()
+    # With no barriers at all, only what's near the road goes.
+    assert barriers.in_the_run_off(trees, tarmac, shapely.GeometryCollection()).sum() == 2
+
+
+def test_a_link_road_has_tyres_where_its_cars_meet_a_rail():
+    line = np.array([(40.0, 30.0), (40.0, -30.0)])
+    ctx = oval()
+    road = np.column_stack([np.arange(-40.0, 1.0), np.zeros(41)])  # across the infield, straight at it
+    half = np.full(41, 4.0)
+    assert not any(tyres for _, tyres in barriers._tyre_runs(ctx, [line])[0])
+    assert any(tyres for _, tyres in barriers._tyre_runs(ctx, [line], [(road, np.zeros(41), half, half)])[0])
+
+
+STREET = {"straight_m": 2.5, "corner_m": 6.0}
+
+
+def walled(ctx, v, sides=(1.0, -1.0)):
+    """The share of the lap with a concrete wall or tyres within 12 m of the road's middle, on each side."""
+    walls = shapely.union_all([shapely.LineString(b["line"]) for b in barriers.plan(v, ctx)
+                               if b["kind"] in ("concrete", "tyre")])
+    left = np.column_stack([-np.sin(ctx.heading), np.cos(ctx.heading)])
+    return [shapely.intersects(shapely.linestrings(np.stack([ctx.xy, ctx.xy + side * 12.0 * left], axis=1)), walls).mean()
+            for side in sides]
+
+
+def test_a_street_circuit_has_walls_where_its_two_sides_run_close_together():
+    ctx = oval(radius=16.0)  # 22 m of infield, and a wall for each straight in it
+    assert min(walled(ctx, venue(street_walls=STREET))) > 0.95
+
+
+def test_a_street_circuit_has_walls_past_a_park_s_fence_and_a_car_park():
+    ctx = oval()
+    y = -50.0 - 5.0 - 3.0
+    park = {"id": 7, "tags": {"barrier": "fence"}, "xy": np.array([(-100.0, y), (0.0, y), (0.0, y - 40.0)])}
+    ctx.patches = [race.Patch("access_w1", shapely.box(20, y - 40, 80, y), ctx.ground, "PADDOCK", "paddock_seal")]
+    v = venue([park], street_walls=STREET)
+    assert min(walled(ctx, v)) > 0.95
+    # The fence makes way for the wall, and stands where it leaves it.
+    fence = [shapely.LineString(b["line"]) for b in barriers.plan(v, ctx) if b["kind"] == "fence"]
+    assert fence and max(shapely.get_coordinates(g)[:, 1].max() for g in fence) < y - 1.0
