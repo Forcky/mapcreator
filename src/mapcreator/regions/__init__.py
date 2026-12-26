@@ -16,7 +16,9 @@ Regions are checked in order, best data first:
   `providers.nsw.speed_zones`), and OSM
   building footprints and power lines when a local OSM index is configured (none without one), Queensland's
   measured building outlines (`providers.building_outlines`), and
-  Victoria's, Queensland's and New South Wales' land parcels for the footpaths' back edges (`providers.parcels`).
+  Victoria's, Queensland's and New South Wales' land parcels for the footpaths' back edges
+  (`providers.parcels`). In the ACT its own speed zones, kerbs, street trees and land parcels are
+  used where mirrored (`providers.act.assets`).
   That region works in the MGA zone of the
   route's mean longitude, so a route may cross a zone boundary (the Great
   Ocean Road crosses 144°E); over a route of tens of kilometres the extra
@@ -253,6 +255,38 @@ def _council_street_trees(epsg: int) -> Callable[[list, Settings], object]:
 _tas_street_trees = _council_street_trees(28355)
 
 
+def _au55_street_trees(boxes, settings: Settings):
+    """MGA zone 55's: the City of Melbourne's, and the ACT's from its own mirror (`act_assets`)."""
+    from mapcreator.providers.councils import street_trees as st
+
+    act = [b for b in boxes if st.ACT_TREES in st.areas_for(b, 28355)]
+    if not act:
+        return _tas_street_trees(boxes, settings)
+    if not settings.act_assets:
+        return None
+    from mapcreator.providers.act import assets
+
+    out = st.StreetTrees()
+    for box in act:
+        out = out.merged(assets.street_trees(settings.act_assets, box))
+    return out
+
+
+def _act_kerb_lines(boxes, settings: Settings):
+    """The ACT's kerb lines in the boxes, from its mirror (`act_assets`); None without it."""
+    if not settings.act_assets:
+        return None
+    from mapcreator.providers.act import assets
+    from mapcreator.providers.councils import kerb_lines as kl
+
+    out = kl.KerbLines()
+    for box in boxes:
+        got = assets.kerb_lines(settings.act_assets, box)
+        out.lines += got.lines
+        out.sources |= got.sources
+    return out
+
+
 def _tas_kerb_use(boxes, settings: Settings):
     """The City of Hobart's Road Kerb Use in the boxes, from the kerb lines' mirror (`kerb_lines`; or, in development,
     `live` from ArcGIS Online); None where it's not set, or the mirror has none. A restriction in two boxes is one."""
@@ -323,12 +357,14 @@ def _tas_speed_limits(boxes, settings: Settings):
 
 
 # The mainland states with speed zones: each one's outline (`regions.states`) and the setting that names its mirror.
-_SPEED_ZONES = {"VICTORIA": "vic_speed_limits", "NSW": "nsw_speed_limits"}
+_SPEED_ZONES = {"VICTORIA": "vic_speed_limits", "NSW": "nsw_speed_limits", "ACT": "act_assets"}
 
 
 def _speed_zone_provider(state: str):
     if state == "VICTORIA":
         from mapcreator.providers.vic import speed_zones
+    elif state == "ACT":
+        from mapcreator.providers.act import speed_zones
     else:
         from mapcreator.providers.nsw import speed_zones
     return speed_zones
@@ -1046,7 +1082,12 @@ def _mainland_parcels(epsg: int) -> Callable[[tuple, Settings], object]:
     def parcels(bbox: tuple, settings: Settings):
         from mapcreator.providers import parcels as par
 
-        return par.lots(bbox, epsg, settings, _mainland_cadastres())
+        cadastres = _mainland_cadastres()
+        if settings.act_assets:
+            from mapcreator.providers.act import assets
+
+            cadastres += (assets.cadastre(),)
+        return par.lots(bbox, epsg, settings, cadastres)
 
     return parcels
 
@@ -1116,10 +1157,12 @@ def australia(zone: int) -> Region:
                   speed_limits=_mainland_speed_limits(epsg) if zone in (54, 55, 56) else None,
                   speed_limits_attributions=_mainland_speed_limits_attributions() if zone in (54, 55, 56) else {},
                   # The Cities of Melbourne's and Sydney's street trees (`providers.councils.street_trees`), in MGA
-                  # zones 55 and 56.
+                  # zones 55 and 56, and the ACT's (`providers.act.assets`), in zone 55.
+                  street_trees={55: _au55_street_trees, 56: _council_street_trees(28356)}.get(zone),
                   # Victoria's town trees, one by one with their heights (`providers.vic.town_trees`).
                   town_trees=_vic_town_trees(epsg) if zone in (54, 55) else None,
-                  street_trees=_council_street_trees(epsg) if zone in (55, 56) else None)
+                  # The ACT's kerbs (`providers.act.assets`).
+                  kerb_lines=_act_kerb_lines if zone == 55 else None)
 
 
 # What users are told is supported (names and extents for the map page): Tasmania with
