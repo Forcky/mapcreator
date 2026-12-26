@@ -171,14 +171,6 @@ def test_a_long_apron_takes_a_full_field():
     assert len(of(pit_lane.plan(venue(areas=[APRON]), ctx), "box")) == pit_lane.BOX_MAX
 
 
-@pytest.mark.parametrize("line_x, side", [(160.0, 1), (260.0, -1)])
-def test_no_box_stands_on_the_start_line_s_short_side(line_x, side):
-    ctx = track()
-    ctx.start_m = ctx.station(line_x, 0.0)[0]
-    x = np.array([b["e"] for b in of(pit_lane.plan(venue(areas=[APRON]), ctx), "box")])
-    assert len(x) > 10 and (side * (x - line_x) >= pit_lane.BOX_LINE_M - 0.1).all()
-
-
 def test_a_short_lane_takes_a_second_row_beside_the_gaps_in_the_first():
     apron = way(2, [(120, -21), (230, -21), (230, -28), (120, -28), (120, -21)], "pit_lane", area="yes", name="Pit lane")
     records = pit_lane.plan(venue(areas=[apron]), track())

@@ -65,8 +65,6 @@ BOX_APART_M = 7.0  # between two boxes' middles, at least; further where there's
 BOX_WIDE_M = 12.0  # as far apart as they're spread: a car pulls out past the one in front
 BOX_END_M = 4.0  # from the last box's middle, nearest the entry, to the working lane's start
 BOX_AHEAD_M = 12.0  # from the first box's middle to the working lane's end: room to pull out on to the fast lane
-BOX_LINE_M = 4.0  # from a box's middle to the start line where that crosses the pits: the parked car stands clear of it
-LINE_REACH_M = 40.0  # as far to the side as the start line is carried on to cross the pits
 CAR_HALF_M = 1.0
 ROW_OUT_M = 0.1  # with two rows of boxes: from a parked car's side to the fast lane, and to the working lane's outer edge
 ROWS_MIN_M = 2.2  # between the two rows' middles, at least
@@ -399,24 +397,11 @@ def patches(venue: Venue, ctx: Context) -> list[Patch]:
 
 # -- the plan ----------------------------------------------------------------------------------------------------------
 
-def start_line_at(found: Lane, ctx: Context) -> float | None:
-    """Where the start line, carried on to the side, crosses the drive line, in metres along that; None where it doesn't."""
-    p = ctx.at(ctx.start_m)
-    out = np.array([-np.sin(p["heading"]), np.cos(p["heading"])]) * LINE_REACH_M
-    middle, drive = np.array([p["e"], p["n"]]), shapely.LineString(found.drive.xy)
-    met = drive.intersection(shapely.LineString([middle - out, middle + out]))
-    return None if met.is_empty else float(drive.project(shapely.Point(shapely.get_coordinates(met)[0])))
-
-
-def boxes(found: Lane, ground: shapely.Geometry, line_m: float | None = None) -> list[dict]:
+def boxes(found: Lane, ground: shapely.Geometry) -> list[dict]:
     """The pit boxes: parked cars nose first along the working lane, the first nearest the exit, as many as fit up to
     BOX_MAX and no further apart than BOX_WIDE_M. Where one row falls short of that and the working lane is wide enough
-    for two cars side by side, a second row stands outside the first, each car beside a gap in it. Where the start line
-    crosses the pits (`line_m`), all of them stand on the side of it with more room, clear of it: the game has frozen
-    with a box just past the line (docs/race-tracks.md)."""
+    for two cars side by side, a second row stands outside the first, each car beside a gap in it."""
     a, b = found.work[0] + BOX_END_M, found.work[1] - BOX_AHEAD_M
-    if line_m is not None and a < line_m + BOX_LINE_M and line_m - BOX_LINE_M < b:
-        a, b = max([(a, line_m - BOX_LINE_M), (line_m + BOX_LINE_M, b)], key=lambda r: r[1] - r[0])
     if b < a:
         return []
     want = min(int((b - a) // BOX_APART_M) + 1, BOX_MAX)
@@ -463,7 +448,7 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
                 "outline": rounded(shapely.get_coordinates(max(shapely.get_parts(found.outline),
                                                                key=lambda p: p.area).exterior)),
                 "estimated": found.estimated}]
-    records += boxes(found, free, start_line_at(found, ctx))
+    records += boxes(found, free)
     if found.wall is not None:
         records.append({"item": "wall", "xy": rounded(found.wall), "height_m": WALL_M, "estimated": ["height_m"],
                         **({"barrier": str(found.wall_way)} if found.wall_way is not None else {})})
