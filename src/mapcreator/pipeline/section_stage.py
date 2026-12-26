@@ -602,7 +602,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
 
         if council_source is None:
             return None
-        expected = sorted({a for box in boxes for a in kl.areas_for(box)})
+        expected = sorted({a for box in boxes for a in kl.areas_for(box, region.epsg)})
         try:
             got = council_source(boxes, settings)
         except Exception as e:  # noqa: BLE001 - the rule decides instead
