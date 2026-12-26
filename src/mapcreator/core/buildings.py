@@ -881,9 +881,9 @@ def hipped_faces(poly: shapely.Polygon, pitch: float, max_rise: float = MAX_RISE
     capped = False
     for d, g in zip(ds, offsets):
         cur = _clean(g)
-        if cur is None:
+        rings = _rings(cur) if cur is not None else []
+        if not rings:  # nothing left, or a sliver too thin to have an outline
             break
-        rings = _rings(cur)
         if _matches(last, last_d, rings, d):
             prev, prev_d = rings, d
         else:

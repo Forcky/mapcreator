@@ -237,6 +237,15 @@ def test_a_footprint_geos_cannot_skeletonise_raises_in_hipped_faces():
         B.hipped_faces(poly, np.radians(30), B.MAX_RISE_M)
 
 
+def test_a_ridge_that_ends_in_a_sliver_closes_the_roof():
+    """A building in Southport, Queensland (Queensland's measured buildings, moved to an origin of its own), whose last two
+    offsets were both slivers too thin to have an outline: the build died on it, 27 Dec 2026."""
+    poly = shapely.orient_polygons(shapely.Polygon([(0.757, 8.76), (0.106, 2.428), (23.162, 0.087), (24.863, 16.812),
+                                                    (0.968, 19.233), (-0.093, 8.85)]), exterior_cw=False)
+    faces = B.hipped_faces(poly, 0.5148722898458415, 4.754597845533107)
+    assert _plan_area(faces) == pytest.approx(poly.area, rel=1e-6)
+
+
 def test_a_hipped_roof_geos_cannot_build_falls_back_to_flat(monkeypatch):
     from shapely.errors import GEOSException
 
