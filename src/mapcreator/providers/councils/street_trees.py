@@ -36,6 +36,18 @@ height; one over SYDNEY_TALLEST_M is a slip of the pen (114 and 812 m) and its f
 points are moved to EPSG:28356 (GDA94, 1.5 m away), the Australia region's CRS there. The city publishes no kerb lines,
 so its trees apply as Melbourne's do. About 700 of its street trees are palms, mostly cabbage tree palms.
 
+**The City of Gold Coast's trees.** "Urban Forest" (ArcGIS Online, "Creative Commons Attribution 3.0 License", the
+layer's own item record, credited "City of Gold Coast", read 26 Dec 2026): layer 0 of
+`services.arcgis.com/3vStCH7NDoBOZ5zn/arcgis/rest/services/Urban_Forest/FeatureServer`, 499,793 points in WGS84, last
+edited 18 Aug 2021, so a tree planted, felled or grown since isn't as it stands now. `LOCATION` names a park tree (PARK,
+PA) or a street tree (STREET, ST), but three quarters have no label, house numbers or a suburb there, and those beside a
+kerb are street trees as much as the labelled ones (26 Dec 2026, Surfers Paradise and Robina: half of the unlabelled
+within 4.5 m of a kerb in one, a tenth in the other). So every tree but the park ones is mirrored, and
+`core.street_trees` places only those standing in the road reserve beside the council's own kerb lines. `GENUS` and
+`SPECIES` name a third of them (the rest are drawn as evergreen broadleaves, GOLD_COAST_UNNAMED, as most named ones
+are, not as `species.STREET`, which is mostly planes and elms), `TREE_HEIGHT` and `CANOPY_SPREAD_NORTH_TO_SOUTH` size a fifth (0 is a blank). Most were
+placed from air photos to 2 m.
+
 **Brisbane.** Brisbane City Council publishes no per-tree inventory (its portal, searched 14 Dec 2026: only the street
 tree landscape character precincts, a table of recommended species per precinct, the City Plan's significant landscape
 tree overlay and one arboretum's 1,181 trees). Planting trees by rule from the precincts would be trees from rules, not
@@ -48,7 +60,8 @@ CRS never meets another source's points.
 The mirror's tables (TREES_FORMAT_VERSION, in `meta` as `trees_format_version`): `trees` (id, source, asset: the
 council's id, x and y in the source's CRS (`AREAS`), species, height_m and crown_m, NULL where the layer has none) and
 an R*Tree `trees_rtree` on their points; a row in `sources` per source (`hobart_trees`, `melbourne_trees`,
-`sydney_trees`) with its url, licence and dates. A mirror written before a source was added reads as none there.
+`sydney_trees`, `gold_coast_trees`) with its url, licence and dates. A mirror written before a source
+was added reads as none there.
 """
 
 from __future__ import annotations
@@ -69,6 +82,7 @@ EPSG = 28355
 HOBART_TREES = "hobart_trees"
 MELBOURNE_TREES = "melbourne_trees"
 SYDNEY_TREES = "sydney_trees"
+GOLD_COAST_TREES = "gold_coast_trees"
 ACT_TREES = "act_trees"  # from a mirror of its own (`providers.act.assets`)
 ATTRIBUTIONS = {
     HOBART_TREES: Attribution(
@@ -89,6 +103,12 @@ ATTRIBUTIONS = {
         licence="CC BY 4.0",
         licence_url="https://creativecommons.org/licenses/by/4.0/",
     ),
+    GOLD_COAST_TREES: Attribution(
+        dataset='"Urban Forest" (street trees) from the City of Gold Coast',
+        holder="City of Gold Coast",
+        licence="CC BY 3.0",
+        licence_url="https://creativecommons.org/licenses/by/3.0/",
+    ),
     ACT_TREES: Attribution(
         dataset='"ACTGOV Tree Assets" (street trees) from the ACT Government',
         holder="© Australian Capital Territory",
@@ -96,20 +116,21 @@ ATTRIBUTIONS = {
         licence_url="https://creativecommons.org/licenses/by/4.0/",
     ),
 }
-# Each source's extent, (EPSG, box) in that CRS: Hobart's is its kerb lines' area (`kerb_lines.AREAS`), Melbourne's
-# the portal's bbox (14 Dec 2026), Sydney's its street trees' (22 Dec 2026) and the ACT's its trees' (26 Dec 2026), each
-# and 200 m more.
+# Each source's extent, (EPSG, box) in that CRS: Hobart's and the Gold Coast's are their kerb lines' areas
+# (`kerb_lines.AREAS`: a tree is placed only beside those), Melbourne's the portal's bbox (14 Dec 2026), Sydney's its
+# street trees' (22 Dec 2026) and the ACT's its trees' (26 Dec 2026), each and 200 m more.
 AREAS = {
     HOBART_TREES: (28355, (517800.0, 5245600.0, 529700.0, 5256500.0)),
     MELBOURNE_TREES: (28355, (314800.0, 5808400.0, 323500.0, 5817400.0)),
     SYDNEY_TREES: (28356, (331000.0, 6244600.0, 336800.0, 6252900.0)),
+    GOLD_COAST_TREES: (28356, (517400.0, 6877000.0, 554300.0, 6935900.0)),
     ACT_TREES: (28355, (679200.0, 6062200.0, 705700.0, 6109700.0)),
 }
-# Sources whose trees stand beside the council's own kerb lines (`kerb_lines` source); the others' kerbs are the rule's.
 # How far behind the kerb a source's street trees stand on a grass verge (`core.street_trees`): the ACT's verges are 6 m
 # wide in the middle case, kerb to property boundary (measured at 20,000 of its trees, 26 Dec 2026).
 VERGES_M = {ACT_TREES: 6.0}
-OWN_KERBS = {HOBART_TREES: "hobart", ACT_TREES: "act"}
+# Sources whose trees stand beside the council's own kerb lines (`kerb_lines` source); the others' kerbs are the rule's.
+OWN_KERBS = {HOBART_TREES: "hobart", GOLD_COAST_TREES: "gold_coast", ACT_TREES: "act"}
 MELBOURNE_PORTAL = ("https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets/"
                     "trees-with-species-and-dimensions-urban-forest")
 MELBOURNE_EXPORT = f"{MELBOURNE_PORTAL}/exports/geojson"
@@ -120,6 +141,12 @@ SYDNEY_EPSG = 7856  # the layer's own: GDA2020 / MGA zone 56
 SYDNEY_STREET = "Street Tree"
 SYDNEY_PAGE = 2000  # its maxRecordCount
 SYDNEY_TALLEST_M = 40.0  # a street tree listed taller is a slip (22 Dec 2026: 32 m, then 70, 114 and 812 m)
+GOLD_COAST_LAYER = "https://services.arcgis.com/3vStCH7NDoBOZ5zn/arcgis/rest/services/Urban_Forest/FeatureServer/0"
+GOLD_COAST_PARK = ("PARK", "PA")
+GOLD_COAST_UNNAMED = "evergreen, unnamed"
+GOLD_COAST_NAMELESS = ("unknown", "not_tree", "_", "<null>")  # what GENUS says where it doesn't know
+GOLD_COAST_TALLEST_M = 45.0  # one listed taller is a slip (26 Dec 2026: 40 m, and crowns 170 and 1,212 m wide)
+GOLD_COAST_WIDEST_M = 35.0
 HOBART_TREES_LAYER = "https://services1.arcgis.com/NHqdsnvwfSTg42I8/arcgis/rest/services/TreesWithAssetID/FeatureServer/0"
 ROAD_TREE = "roatree"
 PAGE = 1000  # the layer's maxRecordCount
@@ -363,6 +390,56 @@ def sydney_rows(features: list[dict]) -> list[tuple]:
              height(a), _number(a.get("TreeCanopyNS"))) for (a, _), xx, yy in zip(keep, x, y)]
 
 
+def gold_coast_trees(bbox: tuple[float, float, float, float] | None = None, user_agent: str = "mapcreator mirror"):
+    """The City of Gold Coast's trees but the park ones, all of them or those in `bbox` (MGA56): (rows, modified), each
+    row (asset, x, y, species, height, crown), and the layer's last edit (ISO date) or None. Its FeatureServer's query,
+    PAGE at a time by the layer's object id (`OBJECTID_1`; its `OBJECTID` is a plain field), as Esri JSON in EPSG:28356:
+    a page by offset takes the server longer the further it is into the half a million."""
+    from mapcreator.providers.councils.kerb_lines import _get
+
+    info = _get(GOLD_COAST_LAYER, {"f": "json"}, user_agent=user_agent).json()
+    stamp = (info.get("editingInfo") or {}).get("dataLastEditDate")
+    parks = ",".join(f"'{p}'" for p in GOLD_COAST_PARK)
+    feats, last, more = [], 0, True
+    while more:
+        params = {"where": f"(LOCATION IS NULL OR LOCATION NOT IN ({parks})) AND OBJECTID_1 > {last}", "returnGeometry": "true",
+                  "outSR": AREAS[GOLD_COAST_TREES][0], "f": "json",
+                  "outFields": "OBJECTID_1,GENUS,SPECIES,COMMON_NAME,TREE_HEIGHT,CANOPY_SPREAD_NORTH_TO_SOUTH,LOCATION",
+                  "resultRecordCount": PAGE, "orderByFields": "OBJECTID_1"}
+        if bbox is not None:
+            params |= {"geometry": ",".join(str(v) for v in bbox), "geometryType": "esriGeometryEnvelope",
+                       "inSR": AREAS[GOLD_COAST_TREES][0], "spatialRel": "esriSpatialRelIntersects"}
+        page = _get(f"{GOLD_COAST_LAYER}/query", params, user_agent=user_agent).json()
+        if "error" in page or "features" not in page:
+            raise RuntimeError(f"The Gold Coast's street trees query failed: {str(page.get('error'))[:200]}")
+        feats += page["features"]
+        last = page["features"][-1]["attributes"]["OBJECTID_1"] if page["features"] else last
+        more = bool(page.get("exceededTransferLimit") and page["features"])
+    modified = dt.datetime.fromtimestamp(stamp / 1000, dt.timezone.utc).date().isoformat() if stamp else None
+    return gold_coast_rows(feats), modified
+
+
+def gold_coast_rows(features: list[dict]) -> list[tuple]:
+    """The layer's features (Esri JSON in EPSG:28356) as rows (asset, x, y, species, height, crown): all but the park
+    trees, each with its genus and species, else its common name, else GOLD_COAST_UNNAMED, and its size where it's a likely one."""
+    out = []
+    for f in features:
+        a, g = f.get("attributes") or {}, f.get("geometry") or {}
+        genus = _text(a.get("GENUS"))
+        if (_text(a.get("LOCATION")) or "").upper() in GOLD_COAST_PARK or (genus or "").lower() == "not_tree":
+            continue
+        if g.get("x") in (None, "NaN") or g.get("y") in (None, "NaN"):
+            continue
+        genus = None if (genus or "").lower() in GOLD_COAST_NAMELESS else genus
+        name = " ".join(w for w in (genus, _text(a.get("SPECIES"))) if w) if genus else _text(a.get("COMMON_NAME"))
+        name = None if (name or "").lower() in GOLD_COAST_NAMELESS else name
+        h, w = _number(a.get("TREE_HEIGHT")), _number(a.get("CANOPY_SPREAD_NORTH_TO_SOUTH"))
+        out.append((_text(a.get("OBJECTID_1")), float(g["x"]), float(g["y"]), name or GOLD_COAST_UNNAMED,
+                    h if h is not None and h <= GOLD_COAST_TALLEST_M else None,
+                    w if w is not None and w <= GOLD_COAST_WIDEST_M else None))
+    return out
+
+
 def _text(v) -> str | None:
     v = str(v).strip() if v is not None else ""
     return v or None
@@ -383,7 +460,8 @@ def live(bbox: tuple[float, float, float, float], cache_dir: Path, user_agent: s
     from mapcreator.providers.councils.kerb_lines import AREAS as KERB_AREAS
     from mapcreator.providers.councils.kerb_lines import HOBART, areas_for as kerb_areas_for
 
-    fetch = {HOBART_TREES: hobart_trees, MELBOURNE_TREES: melbourne_trees, SYDNEY_TREES: sydney_trees}
+    fetch = {HOBART_TREES: hobart_trees, MELBOURNE_TREES: melbourne_trees, SYDNEY_TREES: sydney_trees,
+             GOLD_COAST_TREES: gold_coast_trees}
     folder = Path(cache_dir) / "kerb_lines"
     out, sources = [], set()
     for name in areas_for(bbox, epsg):
@@ -391,7 +469,7 @@ def live(bbox: tuple[float, float, float, float], cache_dir: Path, user_agent: s
             continue
         folder.mkdir(parents=True, exist_ok=True)
         key = hashlib.sha256(json.dumps([round(v) for v in bbox]).encode()).hexdigest()[:16]
-        f = folder / f"{name.split('_')[0]}_trees_{key}.json"
+        f = folder / f"{name}_{key}.json"
         if f.exists():
             rows = json.loads(f.read_text())
         else:
