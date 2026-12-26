@@ -771,7 +771,7 @@ def test_a_point_under_a_large_road_triangle_crowded_by_small_ones_is_on_the_roa
              {"class": 2, "name": "1ROAD_001", "vertices": {"pos": small.reshape(-1, 3)},
               "indices": np.arange(90)}]
     road = validate.RoadSurface(nodes)
-    assert road._inside(np.array([[2.0, 2.0]]), 16).tolist() == [False]  # the 16 nearest are the small ones
+    assert road._heights(2.0, 2.0, 16) == []  # the 16 nearest are the small ones
     assert road.covers(np.array([[2.0, 2.0], [200.0, 200.0]])).tolist() == [True, False]
     assert road.height(2.0, 2.0) == pytest.approx(1.0)
 
