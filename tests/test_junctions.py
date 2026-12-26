@@ -586,3 +586,22 @@ def test_a_race_track_s_start_gate_reaches_past_the_pit_lane_beside_it():
     assert fits(road.start_m)
     endless = _quad("1ROAD_P60", 0.0, 1000.0, HALF, HALF + 80.0)
     assert track_stage.wide_start_gate(road, FRAME, validate.RoadSurface([alone, endless]), []) == []
+
+
+def test_a_race_track_s_start_gate_reaches_over_a_pit_lane_beyond_the_grass():
+    from mapcreator.pipeline import track_stage
+
+    road = road_model()
+    at = road.at(road.start_m)
+    out = np.array([np.sin(at["heading"]), -np.cos(at["heading"])])  # the driver's right
+    ahead = np.array([np.cos(at["heading"]), np.sin(at["heading"])])
+    built = validate.RoadSurface([_quad("1ROAD_000", 0.0, 1000.0, -HALF, HALF)])
+
+    def lane(near, far):
+        middle = np.array([at["e"], at["n"]])
+        return shapely.Polygon([middle + out * o + ahead * a for o, a in ((near, -40), (far, -40), (far, 40), (near, 40))])
+
+    [(a, b, more)] = track_stage.wide_start_gate(road, FRAME, built, [], lane(HALF + 6.0, HALF + 14.0))
+    assert a <= road.start_m <= b and 13.0 <= more <= 14.5  # past the far edge of the lane
+    # Too far off to reach, or not beside the line: the gate stays as it was.
+    assert track_stage.wide_start_gate(road, FRAME, built, [], lane(HALF + 50.0, HALF + 58.0)) == []
