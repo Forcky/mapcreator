@@ -1,8 +1,8 @@
 """Mirror the councils' kerb lines, Hobart's, Melbourne's, Sydney's, the Gold Coast's, Geelong's, Latrobe's and
 Wodonga's street trees, the Gold Coast's retaining walls, Hobart's kerb use, Brisbane's parking lines, Melbourne's
-parking bays, Sydney's accessible bays and Waverley's kerbs and parking into one local file for the build worker (`providers/councils/kerb_lines.py`,
-`street_trees.py`, `retaining_walls.py`, `kerb_use.py`, `parking_lines.py`, `melbourne_bays.py`, `sydney_bays.py`,
-`waverley.py`, `victoria_trees.py`).
+parking bays, Sydney's accessible bays and Waverley's kerbs and parking into one local file for the build worker
+(`providers/councils/kerb_lines.py`, `street_trees.py`, `retaining_walls.py`, `kerb_use.py`, `parking_lines.py`,
+`melbourne_bays.py`, `sydney_bays.py`, `waverley.py`, `victoria_trees.py`).
 
     python scripts/mirror_kerb_lines.py D:/mirror/kerb_lines.sqlite
 
