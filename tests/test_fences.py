@@ -113,6 +113,17 @@ def test_only_the_boundary_facing_the_road_is_fenced_not_the_ones_between_paddoc
     assert np.ptp(p.runs[0].xy[:, 1]) < 0.01
 
 
+def test_grass_among_houses_is_a_park_not_a_paddock():
+    # Forty houses to the left of the first 300 m; a farm's six sheds at 900 m.
+    x, y = np.meshgrid(np.arange(0.0, 300.0, 30.0), np.arange(150.0, 270.0, 30.0))
+    sheds = np.column_stack([np.arange(880.0, 940.0, 10.0), np.full(6, 60.0)])
+    p = plan(buildings=np.vstack([np.column_stack([x.ravel(), y.ravel()]), sheds]))
+    ends = {side: [(r.s.min(), r.s.max()) for r in p.runs if r.side == side] for side in "LR"}
+    assert len(ends["L"]) == 1 and 300 < ends["L"][0][0] < 550 and ends["L"][0][1] > 990
+    assert p.stats["left_out_m"]["in_town"] > 300
+    assert plan(buildings=np.empty((0, 2))).stats["fence_m"] == plan().stats["fence_m"]
+
+
 def test_a_fence_breaks_at_a_driveway_and_at_blocked_stations():
     blocked = np.zeros(int(LENGTH) + 1, bool)
     blocked[600:700] = True
