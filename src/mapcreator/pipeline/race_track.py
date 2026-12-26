@@ -58,7 +58,8 @@ def as_raceways(data: dict, points_xy: np.ndarray, to_xy, tracks: dict | None = 
     """`data` (Overpass-style JSON) with the ways of a track on public roads (`venues.ROAD_CIRCUITS`) as raceways, where
     a circuit's points are all on them (ROAD_CIRCUIT_M); as it is for any other. Whoever draws a lap of one gets the
     race track, closed to traffic, with none of the public road's junctions, signs or speed limits. A lap that's partly
-    on raceways of its own has them in `tracks`. The pieces no route is found on come with the venue (`venues.joins`)."""
+    on raceways of its own has them in `tracks`. The pieces no route is found on come with the venue (`venues.joins`), and
+    what they replace is left out (`venues.gone`)."""
     where = None
     for key, ids in venues.ROAD_CIRCUITS.items():
         joins = venues.joins(key)
@@ -76,13 +77,13 @@ def as_raceways(data: dict, points_xy: np.ndarray, to_xy, tracks: dict | None = 
         if (shapely.distance(road, shapely.points(np.asarray(points_xy, dtype=float))) > ROAD_CIRCUIT_M).any():
             continue
         known = {e["id"] for e in data["elements"] if e["type"] == "node"}
-        drawn = {w["way"] for w in joins}
+        drawn, gone = {w["way"] for w in joins}, venues.gone(key)
         return {**data, "elements": [
             *({"type": "node", "id": i, "lon": lon, "lat": lat} for i, (lon, lat) in at.items()
               if i not in known and any(i in nodes[w] for w in drawn)),
             *({**e, "tags": {k: e["tags"][k] for k in ROAD_CIRCUIT_TAGS if k in e["tags"]} | {"highway": RACEWAY}}
               if e["type"] == "way" and e["id"] in ids else e
-              for e in data["elements"] if e["type"] != "way" or e["id"] not in drawn),
+              for e in data["elements"] if e["type"] != "way" or e["id"] not in drawn | gone),
             *({"type": "way", "id": w["way"], "nodes": nodes[w["way"]],
                "tags": {"highway": RACEWAY, "surface": "asphalt"} | w.get("tags", {})} for w in joins)]}
     return data

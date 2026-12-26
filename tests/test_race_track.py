@@ -585,10 +585,25 @@ def test_a_track_that_s_gone_is_made_of_its_own_pieces_and_a_lost_bridge_is_one(
                     71: {"highway": "raceway", "surface": "asphalt", "bridge": "yes"}}
 
 
+def test_a_roundabout_the_lap_goes_straight_across_is_left_out(monkeypatch):
+    lon, lat = regions.region_for(147.0, -42.0).to_xy().transform(E0 + LOOP[:, 0], N0 + LOOP[:, 1], direction="INVERSE")
+    ids = [*range(100, 99 + len(LOOP)), 100]
+    nodes = list(zip(ids, lon.tolist(), lat.tolist(), strict=True))
+    monkeypatch.setattr(venues, "ROAD_CIRCUITS", {7: frozenset({7})})
+    monkeypatch.setattr(venues, "_joins", lambda way: {"ways": [{"way": 7, "nodes": nodes}], "gone": [8]})
+    ring = [{"type": "way", "id": w, "nodes": ids[:3], "tags": {"highway": "primary", "junction": "roundabout"}}
+            for w in (7, 8, 9)]
+    x, y = np.array([E0, N0])[:, None] + LOOP[:-1:4].T
+    got = race_track.as_raceways({"elements": ring}, np.column_stack([x, y]), regions.region_for(147.0, -42.0).to_xy())
+    ways = {w["id"]: w for w in got["elements"] if w["type"] == "way"}
+    assert set(ways) == {7, 9} and ways[7]["nodes"] == ids and ways[9]["tags"]["highway"] == "primary"
+
+
 @pytest.mark.parametrize("key", [k for k in venues.ROAD_CIRCUITS if venues.joins(k)])
 def test_the_joins_belong_to_their_circuit(key):
     assert {w["way"] for w in venues.joins(key)} <= venues.ROAD_CIRCUITS[key]
     assert all(len(w["nodes"]) > 1 for w in venues.joins(key))
+    assert not venues.gone(key) & venues.ROAD_CIRCUITS[key]
 
 
 def test_a_track_is_driven_the_way_its_start_line_says(monkeypatch):
