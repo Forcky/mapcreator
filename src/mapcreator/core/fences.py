@@ -13,6 +13,8 @@ a fence. Only the boundary facing the route is fenced, never the ones between pa
 - The parcel behind it is at least MIN_LOT_M2: smaller ones are house blocks, with fences of every other kind.
 - Most of the ground behind it, at INSIDE_M, is pasture or crop (`FARMLAND`, of `core.grass`' classes). Forest, heath,
   moorland, native grassland and wetland get none, nor does a gap in the ground map.
+- Fewer than TOWN_BUILDINGS buildings stand within TOWN_M: grass among more than that is a park, a school, a golf course
+  or railway land, whatever the ground map calls it.
 - It's beside the route, not past either end of it.
 - It's outside the ground kept clear (`keep_out`: side roads, driveways, tracks, water, buildings, bus shelters) and off the stations
   marked `blocked` (bridges, tunnels, fords, towns).
@@ -39,6 +41,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import shapely
 from PIL import Image
+from scipy.spatial import cKDTree
 
 from mapcreator.core import grass, power, scenery
 from mapcreator.core.scene import LocalFrame, Material, Mesh
@@ -53,6 +56,10 @@ MAX_EDGE_M = 35.0
 MIN_LOT_M2 = 10_000.0
 FARMLAND = (grass.PASTURE, grass.PASTURE_DRY, grass.CROP, grass.CROP_GREEN)
 INSIDE_M = (5.0, 15.0, 30.0)  # behind the boundary; most of these must be farmland
+# 104 km of fence on 27 random roads (Dec 2026), against OSM's land use: 61% of the 25 km beside mapped parks, schools,
+# golf courses, railways and the like had 20 or more buildings within 300 m, none of the 0.7 km beside mapped farmland
+# did, and 13% of the 33 km beside land with no use mapped.
+TOWN_M, TOWN_BUILDINGS = 300.0, 20
 CLASS_GAP_M = 30.0
 MIN_RUN_M = 30.0
 SLIVER_M = 0.25  # neighbouring parcels digitised this far apart still meet
@@ -156,13 +163,15 @@ def _set_back(pts: np.ndarray, c, sec, at: np.ndarray, edge: np.ndarray) -> tupl
 
 
 def plan(c, sec, lots: list, classes: Callable[[np.ndarray], np.ndarray], *,
-         keep_out: shapely.Geometry | None = None, blocked: np.ndarray | None = None) -> Plan:
+         keep_out: shapely.Geometry | None = None, blocked: np.ndarray | None = None,
+         buildings: np.ndarray | None = None) -> Plan:
     """The fence lines along a route: `c` its centreline (s, xy, heading), `sec` its half widths, `lots` the land
     parcels beside it, `classes` the ground's class at points (`grass.GroundMap.classes`), `keep_out` ground no fence
-    may cross and `blocked` the stations with none beside them."""
+    may cross, `blocked` the stations with none beside them, and `buildings` the middles (x, y) of the buildings round
+    about."""
     s, xy = np.asarray(c["s"], float), np.asarray(c["xy"], float)
-    left_out = {k: 0.0 for k in ("behind_another_parcel", "too_near", "small_parcel", "not_farmland", "kept_clear",
-                                 "short")}
+    left_out = {k: 0.0 for k in ("behind_another_parcel", "too_near", "small_parcel", "not_farmland", "in_town",
+                                 "kept_clear", "short")}
     out = Plan(stats={"fence_m": 0.0, "set_back_m": 0.0, "runs": 0, "left_out_m": left_out})
     lots = np.array([p for p in lots if p is not None and not p.is_empty], dtype=object)
     if not len(lots) or len(xy) < 2:
@@ -176,6 +185,7 @@ def plan(c, sec, lots: list, classes: Callable[[np.ndarray], np.ndarray], *,
     area = shapely.area(lots)
     if keep_out is not None:
         shapely.prepare(keep_out)
+    houses = cKDTree(buildings) if buildings is not None and len(buildings) else None
     for line in lines:
         edge, at = scenery.edge_distance(line, xy, c["heading"], sec["half_left"], sec["half_right"])
         n = len(line)
@@ -237,6 +247,11 @@ def plan(c, sec, lots: list, classes: Callable[[np.ndarray], np.ndarray], *,
                 farmed[a:b] = True
         left_out["not_farmland"] += float(seg[ok & ~farmed].sum())
         ok &= farmed
+        idx = np.flatnonzero(ok)
+        if houses is not None and len(idx):
+            town = idx[houses.query_ball_point(fence[idx], TOWN_M, return_length=True) >= TOWN_BUILDINGS]
+            left_out["in_town"] += float(seg[town].sum())
+            ok[town] = False
         stop = np.zeros(n, bool)
         if keep_out is not None:
             stop |= shapely.intersects_xy(keep_out, fence[:, 0], fence[:, 1])

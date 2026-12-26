@@ -17,7 +17,7 @@ ground point, so no building floats on a slope.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import numpy as np
 import shapely
@@ -47,11 +47,6 @@ MAX_TREES_PER_KM = 2500
 # only stops artefacts, not tall trees (it was 45 m before vegetation maps typed the tall eucalypts). Where the
 # region has a vegetation map, crowns outside forest are capped lower (`species.height_caps`).
 CROWN_HEIGHT_M = (4.0, 90.0)
-# A state's map of its trees (`with_mapped`; all three estimates). A made-up tree this near a mapped one is where the map
-# has been. In closed canopy it stands between the mapped ones at this distance or more, this share of one's height.
-MAPPED_M = 60.0
-FILL_CLEAR_M = 4.0
-FILL_HEIGHT = (0.55, 1.0)
 # Trunk colliders (`trunk_colliders`). The reach is from the road edge: in run-offs leaving the road at 5-30
 # degrees, 80-90% of first hits on a trunk were within 20 m of the edge (Grasstree Hill, Esperance Coast Road,
 # Dandenong Tourist Rd; 4 Nov 2026), and each 5 m beyond added about a quarter more colliders for 5-7% more.
@@ -67,59 +62,12 @@ TRUNK_MESH = "1WALL_TRUNK"
 class Trees:
     xy: np.ndarray  # (n, 2) region CRS
     height: np.ndarray  # (n,)
-    measured: np.ndarray | None = None  # (n,) bool: whether its height was measured (`with_mapped`); None: not known
 
     def __len__(self) -> int:
         return len(self.height)
 
     def subset(self, mask: np.ndarray) -> "Trees":
-        return Trees(self.xy[mask], self.height[mask], None if self.measured is None else self.measured[mask])
-
-    def moved_to(self, xy: np.ndarray) -> "Trees":
-        return replace(self, xy=xy)
-
-    def with_heights(self, height: np.ndarray) -> "Trees":
-        return replace(self, height=height)
-
-    @property
-    def is_measured(self) -> np.ndarray:
-        return np.zeros(len(self), bool) if self.measured is None else self.measured
-
-
-@dataclass
-class MappedTrees:
-    """A state's own map of its trees, one point each: `closed` marks those in closed canopy, where a map drawn from
-    above misses the trees whose crowns run together."""
-    xy: np.ndarray  # (n, 2) region CRS
-    height: np.ndarray  # (n,)
-    closed: np.ndarray  # (n,) bool
-
-    def __len__(self) -> int:
-        return len(self.height)
-
-    def subset(self, mask: np.ndarray) -> "MappedTrees":
-        return MappedTrees(self.xy[mask], self.height[mask], self.closed[mask])
-
-
-def with_mapped(made_up: Trees, mapped: MappedTrees, rng: np.random.Generator) -> tuple[Trees, int]:
-    """A state's mapped trees put in place of the made-up ones where it has mapped any, and how many made-up ones stay
-    among them.
-
-    A made-up tree within MAPPED_M of a mapped one goes, unless the nearest mapped one stands in closed canopy: there it
-    fills in for the trees the map misses, if it's FILL_CLEAR_M from any mapped one, at a share (FILL_HEIGHT) of that
-    tree's height. Every mapped tree is kept, at its own height and after the others. A road the map doesn't reach keeps
-    `made_up` as it was."""
-    if not len(mapped):
-        return made_up, 0
-    share = rng.uniform(*FILL_HEIGHT, len(made_up))
-    d, near = (cKDTree(mapped.xy).query(made_up.xy, workers=cpus.count()) if len(made_up)
-               else (np.zeros(0), np.zeros(0, np.int64)))
-    beyond = d > MAPPED_M
-    fill = ~beyond & mapped.closed[near] & (d >= FILL_CLEAR_M)
-    height = np.where(fill, np.maximum(mapped.height[near] * share, CROWN_HEIGHT_M[0]), made_up.height)
-    kept = Trees(made_up.xy, height, fill).subset(beyond | fill)
-    return Trees(np.vstack([kept.xy, mapped.xy]), np.r_[kept.height, mapped.height],
-                 np.r_[kept.measured, np.ones(len(mapped), bool)]), int(fill.sum())
+        return Trees(self.xy[mask], self.height[mask])
 
 
 COVER_BLOCK_M = 512.0  # candidate grid made in blocks this size
