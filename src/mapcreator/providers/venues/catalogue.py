@@ -20,7 +20,7 @@ from mapcreator.providers.venues.laps import LAPS
 SIMPLER_DEG = 0.00001  # about a metre: the lap as the page draws it before the track is chosen
 
 NOT_DRIVEN = "We haven't driven this one in the game yet."
-STREETS = "It's on public streets, so where its walls stand and how wide it is are estimates. " + NOT_DRIVEN
+STREETS = "It's on public streets, so where its walls stand and how wide it is are estimates."
 NO_PITS = "It has no pit lane: the map data doesn't show one."
 
 
