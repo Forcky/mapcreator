@@ -76,6 +76,17 @@ def test_rows_stand_in_their_paddock_clear_of_the_road_and_of_real_trees(kind):
         assert rows.a[:, 1].max() <= fr.CROP_REACH_M
 
 
+def test_a_farm_out_of_reach_draws_nothing_and_every_farm_that_draws_something_is_in_reach():
+    for kind in fr.SPECS:
+        for y in (12, 30, 60, 295, 305, 700):
+            farm = field(kind, (200, y, 400, y + 100))
+            drawn = (any(len(r) for r in fr.strips([farm], ROAD, None, NONE).values())
+                     or len(fr.trees([farm], ROAD, S, None, NONE, np.random.default_rng(1))) > 0)
+            assert fr.within_reach([farm], ROAD) == (y < 300) and (not drawn or y < 300)
+    assert not fr.within_reach([field(fr.VINES, (200, 12, 220, 22))], ROAD)  # too small
+    assert not fr.within_reach([], ROAD)
+
+
 def test_far_rows_are_one_strip_and_near_ones_five():
     stats = built(fr.VINES, (200, 12, 400, 300))
     near = sum(len(m.triangles) for m in stats.meshes if m.name.startswith("FARM_VINES_") and "_FAR_" not in m.name)
