@@ -8,7 +8,7 @@ from dataclasses import asdict
 import numpy as np
 
 from mapcreator.config import Settings
-from mapcreator.core import ai_line
+from mapcreator.core import ai_line, banking
 from mapcreator.core import centreline as cl
 from mapcreator.core import circuit as circuit_core
 from mapcreator.core import crossings as crossings_core
@@ -18,7 +18,6 @@ from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import profile as pf
 from mapcreator.core import reach
 from mapcreator.core import section as sec
-from mapcreator.core.race import banking
 from mapcreator.job import Job
 from mapcreator.pipeline import race_track, route_stage
 from mapcreator.pipeline.workdir import WorkDir
@@ -204,7 +203,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
 def _oval(job: Job, place, line: cl.Centreline, wrap: circuit_core.Wrap, half: np.ndarray, dem,
           prof: pf.Profile) -> pf.Profile:
-    """The profile of an oval whose banking its venue's facts give (`core.race.banking`): the flat inside it, smoothed,
+    """The profile of an oval whose banking its venue's facts give (`core.banking`): the flat inside it, smoothed,
     and the rise from there to the road's middle. Any other track's as it is."""
     if place is None or not job.circuit or "banking" not in place.facts:
         return prof

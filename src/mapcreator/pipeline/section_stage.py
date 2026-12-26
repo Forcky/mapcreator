@@ -12,7 +12,7 @@ from __future__ import annotations
 import numpy as np
 
 from mapcreator.config import Settings
-from mapcreator.core import ai_line
+from mapcreator.core import ai_line, banking
 from mapcreator.core import circuit as circuit_core
 from mapcreator.core import centreline as cl
 from mapcreator.core import combined
@@ -34,7 +34,6 @@ from mapcreator.core import section as sec
 from mapcreator.core import signals
 from mapcreator.core import stubs as stubs_core
 from mapcreator.core.layout import layouts_for
-from mapcreator.core.race import banking
 from mapcreator.job import Job, Junctions, Kerbs
 from mapcreator.pipeline import profile_stage, race_track, route_stage
 from mapcreator.pipeline.workdir import WorkDir
@@ -155,7 +154,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         speed = ai_line.speed_profile(wrap.s, wrap.out(c["curvature"]), wrap.out(c["grade"]),
                                       wrap.out(profile_stage._fit_speeds(c["run"], runs)))
         e = np.clip(wrap.back(sec.steady_camber(wrap.s, wrap.out(e), speed)), -limit, limit)
-    # An oval leans as its venue's facts say (`core.race.banking`).
+    # An oval leans as its venue's facts say (`core.banking`).
     if racing and job.circuit and "banking" in place.facts:
         e = banking.camber(c["s"], c["xy"], place.facts["banking"]["stretches"])
         most = max(most, float(np.abs(e).max()))

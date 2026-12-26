@@ -1,9 +1,9 @@
-"""An oval's banking, from its venue's facts (`core.race.banking`)."""
+"""An oval's banking, from its venue's facts (`core.banking`)."""
 
 import numpy as np
 import pytest
 
-from mapcreator.core.race import banking
+from mapcreator.core import banking
 from mapcreator.providers import venues
 
 STEP = 1.0
