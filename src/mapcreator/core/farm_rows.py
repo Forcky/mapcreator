@@ -144,6 +144,7 @@ def _crop(seed: int, irrigated: bool) -> str:
 class Farm:
     polygon: shapely.Polygon
     kind: str
+    credit: object = None  # the source's (`providers.base.Attribution`), where the map has more than one
 
 
 @dataclass

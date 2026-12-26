@@ -87,6 +87,7 @@ class Landmark:
     name: str = ""
     ref: str = ""  # the source's id
     source: str = ""  # which provider: its attribution's key
+    also: set[str] = field(default_factory=set)  # the others that gave it a size (`merged`)
     footprint: shapely.Polygon | None = None
     estimated: set[str] = field(default_factory=set)
 
@@ -137,7 +138,7 @@ _LIKE = {TANK: WATER_TOWER, WINDMILL: WINDPUMP, FIRE_TOWER: MAST}  # kinds the s
 
 def merged(first: list[Landmark], second: list[Landmark]) -> list[Landmark]:
     """Both sources' landmarks, each once: one of `second` that `first` has too gives it only the sizes it lacks."""
-    out = [replace(a, estimated=set(a.estimated)) for a in first]
+    out = [replace(a, estimated=set(a.estimated), also=set(a.also)) for a in first]
     if not out:
         return out + list(second)
     tree = cKDTree([a.xy for a in out])
@@ -152,6 +153,8 @@ def merged(first: list[Landmark], second: list[Landmark]) -> list[Landmark]:
         for key in ("height", "diameter", "hub", "rotor", "style"):
             if not getattr(a, key) and getattr(b, key):
                 setattr(a, key, getattr(b, key))
+                if b.source != a.source:
+                    a.also.add(b.source)
     return out + extra
 
 

@@ -15,6 +15,7 @@ from mapcreator.config import Settings
 from mapcreator.core import ai_line
 from mapcreator.core import circuit as circuit_core
 from mapcreator.core import centreline as cl
+from mapcreator.core import combined
 from mapcreator.core import crossing_roads as crossing_roads_core
 from mapcreator.core import dem_age
 from mapcreator.core import forks as forks_core
@@ -24,6 +25,7 @@ from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import lane_marks
 from mapcreator.core import own_legs
 from mapcreator.core import parking as parking_core
+from mapcreator.core import retaining_walls as retaining_walls_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import profile as pf
 from mapcreator.core import ramps as ramps_core
@@ -35,6 +37,7 @@ from mapcreator.core.layout import layouts_for
 from mapcreator.job import Job, Junctions, Kerbs
 from mapcreator.pipeline import profile_stage, race_track, route_stage
 from mapcreator.pipeline.workdir import WorkDir
+from mapcreator.providers.base import OSM
 from mapcreator.regions import FINE_DEM_M, job_region
 
 STAGE = "03_section"
@@ -53,6 +56,7 @@ PRAM_RAMPS = "pram_ramps.json"
 # The parking restrictions along the kerbed stretches: a council's (Road Kerb Use) and OSM's parking bays
 # (`core.parking`; the format is in docs/ac-format.md).
 KERB_USE = "kerb_use.json"
+RETAINING_WALLS = "retaining_walls.json"
 # The stretches whose lanes are mapped one by one, for the painted lane arrows (`core.lane_marks`).
 LANES = "lanes.json"
 # The mapped bus stops, and where each one's shelter or bench may stand (`core.bus_stops`).
@@ -61,6 +65,7 @@ BUS_STOPS = "bus_stops.json"
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     region = job_region(job.waypoints)
+    combined.clear(work.stage(STAGE))
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     runs = work.read_json(route_stage.STAGE, "runs.json")
 
@@ -102,13 +107,22 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         most = sec.RACE_SUPERELEVATION
     # A race track's banking is read as the ground shows it, but only off a DEM that can see the road: in 5 m cells the
     # bank beside it is under both edges, and a fifth of Mount Panorama's lap leant 5 points or more the wrong amount.
-    as_it_is = racing and getattr(dem, "resolution_m", 2.0) <= sec.RACE_READ_AS_IS_M
-    if not as_it_is:
-        # Where the mapped line is on the bank beside a bend, the banking is the road's beside it, if that's found.
-        def sample_across(rows, offsets):
-            p = c["xy"][rows, None] + n[rows, None] * offsets[..., None]
-            return np.asarray(dem.sample(p[..., 0].ravel(), p[..., 1].ravel()), float).reshape(offsets.shape)
+    cell_m = getattr(dem, "resolution_m", 2.0)
+    as_it_is = racing and cell_m <= sec.RACE_READ_AS_IS_M
+    read_across = racing and cell_m <= sec.RACE_READ_ACROSS_M
 
+    def sample_across(rows, offsets):
+        p = c["xy"][rows, None] + n[rows, None] * offsets[..., None]
+        return np.asarray(dem.sample(p[..., 0].ravel(), p[..., 1].ravel()), float).reshape(offsets.shape)
+
+    if read_across:
+        across = probe[:, None] * np.linspace(-1.0, 1.0, sec.RACE_ACROSS)
+        heights = sample_across(np.arange(len(c["s"])), across)
+        fall = sec.middle_fall(across, heights)
+        zl, zr = fall * probe, -fall * probe
+        crown = wrap.back(sec.eased(wrap.s, wrap.out(sec.middle_crown(across, heights, fall))))
+    elif not as_it_is:
+        # Where the mapped line is on the bank beside a bend, the banking is the road's beside it, if that's found.
         across = probe[:, None] * np.linspace(-1.0, 1.0, sec.ROAD_READ_ACROSS)
         heights = sample_across(np.arange(len(c["s"])), across)
         bank = wrap.back(sec.not_the_road(wrap.s, wrap.out(across), wrap.out(heights),
@@ -135,14 +149,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Less camber on a narrow road, and always a little crown (core/section.py).
     limit = sec.camber_limit(width, most)
     e = np.clip(e, -limit, limit)
-    if not as_it_is:
+    if read_across or not as_it_is:
         speed = ai_line.speed_profile(wrap.s, wrap.out(c["curvature"]), wrap.out(c["grade"]),
                                       wrap.out(profile_stage._fit_speeds(c["run"], runs)))
         e = np.clip(wrap.back(sec.steady_camber(wrap.s, wrap.out(e), speed)), -limit, limit)
     # A motorway's camber as it's built, not as the DEM's noise has it.
     motorway = np.array([r["tags"].get("highway") == "motorway" for r in runs], dtype=bool)[c["run"]]
     e = wrap.back(sec.motorway_camber(wrap.s, wrap.out(e), wrap.out(c["curvature"]), wrap.out(motorway)))
-    slope_l, slope_r = sec.half_slopes(e, crown, keep=sec.crown_kept(width), most=most)
+    kept = crown if read_across else sec.crown_kept(width)  # a crown that was read is the road's at any camber
+    slope_l, slope_r = sec.half_slopes(e, crown, keep=kept, most=most)
 
     (work.stage(STAGE) / LANES).unlink(missing_ok=True)
     marked = (lane_marks.plan(c["s"], c["run"], runs, half_l, half_r, unsealed,
@@ -240,6 +255,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     pram_summary = _pram_ramps(work, job, region, c, half_l, half_r, kerbed, found,
                                plan["stubs"] if found else [], doc["ramps"] if doc is not None else [],
                                ring_plan["roundabouts"] if rings else [], parking_core.driveways(zones))
+    wall_summary = _retaining_walls(work, settings, region, c, half_l, half_r)
     bus_summary = _bus_stops(work, job, settings, region, c)
     sources: dict[str, float] = {}
     inherited: dict[str, float] = {}
@@ -272,7 +288,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"forks": fork_summary} if fork_summary is not None else {}) | {"kerbs": kerb_plan.summary} | (
         {"pram_ramps": pram_summary} if pram_summary is not None else {}) | (
         {"parking": parking_summary} if parking_summary is not None else {}) | (
-        {"bus_stops": bus_summary} if bus_summary is not None else {})
+        {"bus_stops": bus_summary} if bus_summary is not None else {}) | (
+        {"retaining_walls": wall_summary} if wall_summary is not None else {})
 
 
 def verge_road(c, section, kerbs: kerbs_core.Kerbs | None = None) -> signals._Road:
@@ -383,6 +400,8 @@ def _kerb_use(work: WorkDir, job: Job, settings: Settings, region, c, runs: list
     summary = {"council": state, "council_zones": len(council), "osm_zones": len(osm), **parking_core.summary(zones)}
     work.write_json(STAGE, KERB_USE, {"version": parking_core.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}",
                                       "summary": summary, "zones": zones})
+    if council:
+        _combined_parking(work, job, region, c, half_l, half_r, kerbed, council, osm, got.attributions())
     if council:  # the council's data used: its credit beside the kerb lines' (`_plan_kerbs`)
         credits_path = work.stage(STAGE) / ATTRIBUTIONS
         credits = work.read_json(STAGE, ATTRIBUTIONS) if credits_path.exists() else []
@@ -391,6 +410,67 @@ def _kerb_use(work: WorkDir, job: Job, settings: Settings, region, c, runs: list
                 credits.append(asdict(a))
         work.write_json(STAGE, ATTRIBUTIONS, credits)
     return zones, summary
+
+
+def _retaining_walls(work: WorkDir, settings: Settings, region, c, half_l, half_r) -> dict | None:
+    """The retaining walls along the road (`core.retaining_walls.plan`), from a council's record of them
+    (`Region.retaining_walls`): writes retaining_walls.json and credits it, or removes a stale one where there are none.
+    None for a region without them; a source that can't be read costs only the walls."""
+    import logging
+    from dataclasses import asdict
+
+    path = work.stage(STAGE) / RETAINING_WALLS
+    path.unlink(missing_ok=True)
+    source = getattr(region, "retaining_walls", None)
+    if source is None:
+        return None
+    try:
+        got = source(retaining_walls_core.stretch_boxes(c["xy"]), settings)
+    except Exception as e:  # noqa: BLE001 - the ground stays a bank, as without them
+        logging.getLogger(__name__).warning("retaining walls unavailable (%s: %s); banks instead", type(e).__name__, e)
+        return {"source": "unavailable"}
+    if got is None:
+        return {"source": "not_configured"}
+    walls, credits = got
+    planned = retaining_walls_core.plan(c["s"], c["xy"], c["heading"], half_l, half_r, walls)
+    if planned:
+        work.write_json(STAGE, RETAINING_WALLS, {"version": retaining_walls_core.FORMAT_VERSION,
+                                                 "crs": f"EPSG:{region.epsg}", "walls": planned})
+        have = work.read_json(STAGE, ATTRIBUTIONS) if (work.stage(STAGE) / ATTRIBUTIONS).exists() else []
+        work.write_json(STAGE, ATTRIBUTIONS, have + [asdict(a) for a in credits if asdict(a) not in have])
+    return {"source": "ok", "near": len(walls), "stretches": len(planned),
+            "m": round(sum(p["to_m"] - p["from_m"] for p in planned), 1)}
+
+
+def retaining_walls(work: WorkDir) -> list[dict]:
+    """The walled stretches the section stage planned (`core.retaining_walls`), as retaining_walls.json lists them."""
+    path = work.root / STAGE / RETAINING_WALLS
+    return work.read_json(STAGE, RETAINING_WALLS)["walls"] if path.exists() else []
+
+
+def _combined_parking(work: WorkDir, job: Job, region, c, half_l, half_r, kerbed, council: list[dict],
+                      osm: list[dict], credits) -> None:
+    """A council's kerb restrictions and driveways with OSM's parking bays and driveways, for the track's combined data
+    (`core.combined`): each along the kerb it's on."""
+    s = np.asarray(c["s"], float)
+    items = []
+
+    def add(side: str, from_m: float, to_m: float, by, properties: dict) -> None:
+        offset = np.asarray(half_l if side == "L" else half_r, float) * (1 if side == "L" else -1)
+        items.append(combined.Item(combined.along(c["xy"], s, from_m, to_m, c["heading"], offset), by,
+                                   {"side": {"L": "left", "R": "right"}[side], "from_m": round(float(from_m), 1),
+                                    "to_m": round(float(to_m), 1), **properties}))
+
+    for zones, by in ((council, list(credits)), (osm, [OSM])):
+        for z in zones:
+            add(z["side"], z["from_m"], z["to_m"], by,
+                {k: v for k, v in z.items() if k not in ("side", "from_m", "to_m") and isinstance(v, (str, int, float))})
+    if any(z["type"] == parking_core.DRIVEWAY for z in council):  # both sources' are drawn (`pram_ramps`)
+        ways = route_stage.driveways(work, job)
+        for m in jn.mouths(ways, s, c["xy"], c["heading"], half_l, half_r, band_m=1.0, margin_m=0.0):
+            if kerbed.k[m.side][int(np.clip(np.searchsorted(s, (m.s0 + m.s1) / 2), 0, len(s) - 1))] > 0.5:
+                add(m.side, m.s0, m.s1, [OSM], {"type": parking_core.DRIVEWAY})
+    combined.write(work.stage(STAGE), "parking", items, region.to_lonlat())
 
 
 def kerb_use(work: WorkDir) -> list[dict]:
@@ -602,7 +682,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
 
         if council_source is None:
             return None
-        expected = sorted({a for box in boxes for a in kl.areas_for(box, region.epsg)})
+        expected = sorted({a for box in boxes for a in kl.areas_for(box, getattr(region, "epsg", kl.EPSG))})
         try:
             got = council_source(boxes, settings)
         except Exception as e:  # noqa: BLE001 - the rule decides instead
