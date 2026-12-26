@@ -172,6 +172,9 @@ GROUND_COVERS = {
     # regrowth and weeds, straw with the shrubs' olive and soil.
     "ground_straw": ((174, 156, 109), (((134, 110, 82), 0.12, 1.0), ((144, 138, 90), 0.18, 1.2))),
     "ground_rough_dry": ((158, 142, 96), (((108, 110, 66), 0.25, 1.1), ((118, 90, 58), 0.12, 1.0))),
+    # A city centre's ground (`core.paved`): worn concrete and asphalt, patched and stained. An estimate.
+    "ground_paved": ((126, 125, 121), (((112, 112, 110), 0.35, 1.5), ((140, 138, 132), 0.15, 1.4),
+                                       ((102, 100, 96), 0.04, 1.0))),
 }
 PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked across it
 # The ground classes' textures are 1024 px: at their 16 m repeat that's 1.6 cm a texel, as dense as pasture's 8 m
