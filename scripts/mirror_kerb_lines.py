@@ -1,5 +1,5 @@
-"""Mirror the councils' kerb lines, Hobart's, Melbourne's, Sydney's and the Gold Coast's street trees, the Gold Coast's
-retaining walls, Hobart's kerb use, Brisbane's parking lines, Melbourne's parking bays and Sydney's accessible bays into
+"""Mirror the councils' kerb lines, Hobart's, Melbourne's, Sydney's, the Gold Coast's and three Adelaide councils'
+street trees, the Gold Coast's retaining walls, Hobart's kerb use, Brisbane's parking lines, Melbourne's parking bays and Sydney's accessible bays into
 one local file for the build worker (`providers/councils/kerb_lines.py`, `street_trees.py`, `retaining_walls.py`,
 `kerb_use.py`, `parking_lines.py`, `melbourne_bays.py`, `sydney_bays.py`).
 
@@ -47,6 +47,13 @@ It reads:
   and its retaining walls on land, layer 0 of
   https://services.arcgis.com/3vStCH7NDoBOZ5zn/arcgis/rest/services/Retaining_Wall/FeatureServer (about 3,200 lines),
   1,000 a page, in EPSG:28356 (CC BY 3.0). Another host (`services.arcgis.com`): the mirror job needs it allowed;
+- two Adelaide councils' kerbs and three's street trees (CC BY 4.0) (`providers/councils/south_australia.py`): the City of
+  Adelaide's kerbs (2,993 lines, a zipped shapefile) and trees (6,031, a CSV) from
+  https://s3.ap-southeast-2.amazonaws.com/dmzweb.adelaidecitycouncil.com/OpenData/, Burnside's trees (38,599, GeoJSON) and
+  Prospect's (about 11,000, a CSV) from https://data.sa.gov.au/data/dataset/, and Port Adelaide Enfield's kerbs (about
+  14,800 lines), layer 0 of https://services1.arcgis.com/o2uOINLfbzW2zEYE/arcgis/rest/services/Kerbs/FeatureServer, all
+  in or projected to EPSG:28354. Two more hosts (`s3.ap-southeast-2.amazonaws.com` and `data.sa.gov.au`): the mirror job
+  needs them allowed;
 - Glenorchy City Council's kerbs, https://maps.gcc.tas.gov.au/OpenData/gpkg/kerbs.zip (about 2.7 MB; 3,456 lines,
   EPSG:28355, CC BY 3.0 AU).
 
@@ -66,6 +73,7 @@ from mapcreator.providers.councils import kerb_use as ku
 from mapcreator.providers.councils import melbourne_bays as mb
 from mapcreator.providers.councils import parking_lines as pl
 from mapcreator.providers.councils import retaining_walls as rw
+from mapcreator.providers.councils import south_australia as sa
 from mapcreator.providers.councils import street_trees as st
 from mapcreator.providers.councils import sydney_bays as sb
 
@@ -87,6 +95,16 @@ def main(argv=None) -> int:
     print(f"Gold Coast: {len(gold_coast)} lines", flush=True)
     gold_coast_trees, gold_coast_trees_modified = st.gold_coast_trees()
     print(f"Gold Coast: {len(gold_coast_trees)} trees (last edited {gold_coast_trees_modified})", flush=True)
+    adelaide = sa.adelaide_lines()
+    print(f"Adelaide: {len(adelaide)} lines", flush=True)
+    port_adelaide = sa.port_adelaide_lines()
+    print(f"Port Adelaide Enfield: {len(port_adelaide)} lines", flush=True)
+    adelaide_trees, adelaide_trees_modified = sa.adelaide_trees()
+    print(f"Adelaide: {len(adelaide_trees)} street trees (last changed {adelaide_trees_modified})", flush=True)
+    burnside_trees, burnside_trees_modified = sa.burnside_trees()
+    print(f"Burnside: {len(burnside_trees)} street trees (last changed {burnside_trees_modified})", flush=True)
+    prospect_trees, prospect_trees_modified = sa.prospect_trees()
+    print(f"Prospect: {len(prospect_trees)} street trees (last changed {prospect_trees_modified})", flush=True)
     gold_coast_walls = rw.gold_coast_walls()
     print(f"Gold Coast: {len(gold_coast_walls)} retaining walls", flush=True)
     sydney, sydney_modified = sb.sydney()
@@ -100,10 +118,19 @@ def main(argv=None) -> int:
           f"{len(melbourne[1])} sign plates (last changed {melbourne_modified})", flush=True)
     glenorchy = kl.glenorchy_lines()
     print(f"Glenorchy: {len(glenorchy)} lines", flush=True)
-    kl.write_mirror(args.out, {kl.HOBART: hobart, kl.GLENORCHY: glenorchy, kl.GOLD_COAST: gold_coast}, {
+    kl.write_mirror(args.out, {kl.HOBART: hobart, kl.GLENORCHY: glenorchy, kl.GOLD_COAST: gold_coast,
+                               kl.ADELAIDE: adelaide, kl.PORT_ADELAIDE: port_adelaide}, {
         kl.HOBART: {"url": kl.HOBART_LAYER, "licence": "CC BY 4.0", "fetched": now},
         kl.GLENORCHY: {"url": kl.GLENORCHY_ZIP, "licence": "CC BY 3.0 AU", "fetched": now},
         kl.GOLD_COAST: {"url": kl.GOLD_COAST_LAYER, "licence": "CC BY 3.0", "fetched": now},
+        kl.ADELAIDE: {"url": sa.ADELAIDE_KERBS_ZIP, "licence": "CC BY 4.0", "fetched": now},
+        kl.PORT_ADELAIDE: {"url": sa.PORT_ADELAIDE_LAYER, "licence": "CC BY 4.0", "fetched": now},
+        st.ADELAIDE_TREES: {"url": sa.ADELAIDE_TREES_CSV, "licence": "CC BY 4.0", "fetched": now,
+                            "modified": adelaide_trees_modified},
+        st.BURNSIDE_TREES: {"url": f"{sa.DATA_SA}/dataset/{sa.BURNSIDE_DATASET}", "licence": "CC BY 4.0", "fetched": now,
+                            "modified": burnside_trees_modified},
+        st.PROSPECT_TREES: {"url": f"{sa.DATA_SA}/dataset/{sa.PROSPECT_DATASET}", "licence": "CC BY 4.0", "fetched": now,
+                            "modified": prospect_trees_modified},
         st.HOBART_TREES: {"url": st.HOBART_TREES_LAYER, "licence": "CC BY 4.0", "fetched": now,
                           "modified": trees_modified},
         st.MELBOURNE_TREES: {"url": st.MELBOURNE_EXPORT, "licence": "CC BY 4.0", "fetched": now,
@@ -120,7 +147,8 @@ def main(argv=None) -> int:
                                     "modified": brisbane_modified},
         mb.MELBOURNE_BAYS: {"url": mb.BAYS, "licence": "CC BY 4.0", "fetched": now, "modified": melbourne_modified},
     }, trees={st.HOBART_TREES: trees, st.MELBOURNE_TREES: melbourne_trees, st.SYDNEY_TREES: sydney_trees,
-              st.GOLD_COAST_TREES: gold_coast_trees},
+              st.GOLD_COAST_TREES: gold_coast_trees, st.ADELAIDE_TREES: adelaide_trees,
+              st.BURNSIDE_TREES: burnside_trees, st.PROSPECT_TREES: prospect_trees},
         kerb_use={ku.HOBART_KERB_USE: kerb_use}, sydney_bays={sb.SYDNEY_BAYS: sydney},
         parking_lines={pl.BRISBANE_PARKING_LINES: brisbane}, melbourne_bays={mb.MELBOURNE_BAYS: melbourne},
         walls={rw.GOLD_COAST_WALLS: gold_coast_walls})

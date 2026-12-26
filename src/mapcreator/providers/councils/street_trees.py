@@ -49,6 +49,9 @@ within 4.5 m of a kerb in one, a tenth in the other). So every tree but the park
 are, not as `species.STREET`, which is mostly planes and elms), `TREE_HEIGHT` and `CANOPY_SPREAD_NORTH_TO_SOUTH` size a fifth (0 is a blank). Most were
 placed from air photos to 2 m.
 
+**Adelaide's, Burnside's and Prospect's trees** (Data.SA, CC BY 4.0), in EPSG:28354: `providers.councils.south_australia`.
+Adelaide's stand beside its own kerb lines; the other two councils publish none, so theirs apply as Melbourne's do.
+
 **Brisbane.** Brisbane City Council publishes no per-tree inventory (its portal, searched 14 Dec 2026: only the street
 tree landscape character precincts, a table of recommended species per precinct, the City Plan's significant landscape
 tree overlay and one arboretum's 1,181 trees). Planting trees by rule from the precincts would be trees from rules, not
@@ -77,6 +80,7 @@ from pathlib import Path
 import numpy as np
 
 from mapcreator.providers.base import LONLAT_CRS, Attribution
+from mapcreator.providers.councils import south_australia as sa
 
 TREES_FORMAT_VERSION = 1
 EPSG = 28355
@@ -84,6 +88,9 @@ HOBART_TREES = "hobart_trees"
 MELBOURNE_TREES = "melbourne_trees"
 SYDNEY_TREES = "sydney_trees"
 GOLD_COAST_TREES = "gold_coast_trees"
+ADELAIDE_TREES = "adelaide_trees"
+BURNSIDE_TREES = "burnside_trees"
+PROSPECT_TREES = "prospect_trees"
 ACT_TREES = "act_trees"  # from a mirror of its own (`providers.act.assets`)
 ATTRIBUTIONS = {
     HOBART_TREES: Attribution(
@@ -110,6 +117,24 @@ ATTRIBUTIONS = {
         licence="CC BY 3.0",
         licence_url="https://creativecommons.org/licenses/by/3.0/",
     ),
+    ADELAIDE_TREES: Attribution(
+        dataset='"Street Trees" from the City of Adelaide',
+        holder="© City of Adelaide",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
+    ),
+    BURNSIDE_TREES: Attribution(
+        dataset='"Burnside Street Trees"',
+        holder="© City of Burnside",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
+    ),
+    PROSPECT_TREES: Attribution(
+        dataset='"City of Prospect Street Tree Species"',
+        holder="© City of Prospect",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
+    ),
     ACT_TREES: Attribution(
         dataset='"ACTGOV Tree Assets" (street trees) from the ACT Government',
         holder="© Australian Capital Territory",
@@ -119,19 +144,22 @@ ATTRIBUTIONS = {
 }
 # Each source's extent, (EPSG, box) in that CRS: Hobart's and the Gold Coast's are their kerb lines' areas
 # (`kerb_lines.AREAS`: a tree is placed only beside those), Melbourne's the portal's bbox (14 Dec 2026), Sydney's its
-# street trees' (22 Dec 2026) and the ACT's its trees' (26 Dec 2026), each and 200 m more.
+# street trees' (22 Dec 2026), and the Adelaide councils' and the ACT's their trees' (26 Dec 2026), each and 200 m more.
 AREAS = {
     HOBART_TREES: (28355, (517800.0, 5245600.0, 529700.0, 5256500.0)),
     MELBOURNE_TREES: (28355, (314800.0, 5808400.0, 323500.0, 5817400.0)),
     SYDNEY_TREES: (28356, (331000.0, 6244600.0, 336800.0, 6252900.0)),
     GOLD_COAST_TREES: (28356, (517400.0, 6877000.0, 554300.0, 6935900.0)),
+    ADELAIDE_TREES: (sa.EPSG, (278600.0, 6130500.0, 283100.0, 6135800.0)),  # its kerbs'
+    BURNSIDE_TREES: (sa.EPSG, (282100.0, 6127700.0, 289900.0, 6134400.0)),
+    PROSPECT_TREES: (sa.EPSG, (278900.0, 6135300.0, 282700.0, 6139100.0)),
     ACT_TREES: (28355, (679200.0, 6062200.0, 705700.0, 6109700.0)),
 }
 # How far behind the kerb a source's street trees stand on a grass verge (`core.street_trees`): the ACT's verges are 6 m
 # wide in the middle case, kerb to property boundary (measured at 20,000 of its trees, 26 Dec 2026).
 VERGES_M = {ACT_TREES: 6.0}
 # Sources whose trees stand beside the council's own kerb lines (`kerb_lines` source); the others' kerbs are the rule's.
-OWN_KERBS = {HOBART_TREES: "hobart", GOLD_COAST_TREES: "gold_coast", ACT_TREES: "act"}
+OWN_KERBS = {HOBART_TREES: "hobart", GOLD_COAST_TREES: "gold_coast", ADELAIDE_TREES: "adelaide", ACT_TREES: "act"}
 MELBOURNE_PORTAL = ("https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets/"
                     "trees-with-species-and-dimensions-urban-forest")
 MELBOURNE_EXPORT = f"{MELBOURNE_PORTAL}/exports/geojson"
@@ -462,7 +490,8 @@ def live(bbox: tuple[float, float, float, float], cache_dir: Path, user_agent: s
     from mapcreator.providers.councils.kerb_lines import HOBART, areas_for as kerb_areas_for
 
     fetch = {HOBART_TREES: hobart_trees, MELBOURNE_TREES: melbourne_trees, SYDNEY_TREES: sydney_trees,
-             GOLD_COAST_TREES: gold_coast_trees}
+             GOLD_COAST_TREES: gold_coast_trees, ADELAIDE_TREES: sa.adelaide_trees,
+             BURNSIDE_TREES: sa.burnside_trees, PROSPECT_TREES: sa.prospect_trees}
     folder = Path(cache_dir) / "kerb_lines"
     out, sources = [], set()
     for name in areas_for(bbox, epsg):
