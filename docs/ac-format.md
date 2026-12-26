@@ -1215,6 +1215,12 @@ These follow the maintainer's answers of 17 Nov 2026 (the flyovers research, Q2-
 - **Old masonry arch bridges** (`core/stone_arches.py`, 23 Dec 2026) have a style of their own, below.
 - Trees in the gully keep their places, so a crown can overhang the deck. Tree FX and Grass FX don't use the bridges' materials (`kerb`, `bridge_concrete` and `bridge_soffit` are on neither list).
 
+### Timber bridges (`core/timber_bridges.py`)
+
+- **Which bridges:** those a road authority's register lists as timber (`Region.bridge_register`; Queensland's State roads, `providers/qld/state_bridges.py`). The record nearest the route's bridge decides, within 30 m of it and about as long (within 15 m, or half its length). No register, or a failed one: the generic concrete bridge.
+- **What's sourced:** that it's timber, and the common form in Queensland's Timber Bridge Maintenance Manual (parts 1 and 2): round log girders about 9 m long, hardwood planks 127 mm deep, a white 200 x 200 mm kerb, and double timber rails on timber posts. **What's estimated:** the piers' places (about every 9 m), piles, headstocks, corbels, bracing, abutment sheeting, and the rails' sizes and paint. ATTRIBUTION.txt says so.
+- **Meshes:** `BRIDGE_<k>` (logs, `bridge_timber_log`), `_DECK` (planks' ends and abutments, `bridge_timber_deck`), `_WHITE` (kerb, posts and rails, `bridge_timber_white`) and `_U` (the planks' underside, `bridge_timber_under`). The kerb strips `1ROAD_BK<k><side>` are bare planks. The kerb strip's shape, the colliders, and the ground and its clearances are the generic bridge's.
+
 ### Old masonry arch bridges (`core/stone_arches.py`)
 
 - **Which bridges:** the five in the published list (`providers/masonry_bridges.py`: Richmond, Ross and Campbell Town's Red Bridge in Tasmania, Lansdowne and Lennox in NSW), matched where a bridge of the route passes within 40 m of the published point (Lansdowne's only northbound, since the southbound carriageway's bridge is concrete); else a bridge all of whose OSM ways are tagged `bridge:structure=arch` or `humpback` **and** a masonry `bridge:material` (else `material`): sandstone, stone, masonry, limestone, bluestone, basalt, granite or brick. An arch alone isn't enough: most are concrete or steel. The tags are the road ways' own, which the OSM index already keeps; a tag only on a `man_made=bridge` outline isn't seen. `bridge:structure`, `bridge:material` and `material` join `runs.json`'s tags for this.
@@ -1231,7 +1237,7 @@ Coordinates are in the region's metric CRS (`crs`), heights in metres AHD, both 
 - `version`: 1. `crs`: e.g. `EPSG:28355`.
 - `bridges`, in order along the route:
   - `id`; `rows`: its first and last centreline station; `from_m`, `to_m`, `length_m`; `gap_max_m` (the DEM's, null over no DEM); `assumed_gap_m`: on coarse ground, the depth of the gap assumed under it (null elsewhere; since 30 Nov 2026); `name` (its way's, or null);
-  - `look`: `open` (an open deck over its open span) or `parapets` (on the ground); `open_rows`: the open span's end stations, the abutments (or null); `piers_m`: where its piers stand, along the route; `masonry` (an old masonry bridge only): its `stone`, and what says so (`by`: `published` or `osm`, `source`, `name`); `arches` (an open one): each arch's `from_m`, `to_m` and `rise_m`; `on_ground`: why an open deck was built on the ground instead (the checks it failed), if it was;
+  - `look`: `open` (an open deck over its open span) or `parapets` (on the ground); `open_rows`: the open span's end stations, the abutments (or null); `piers_m`: where its piers stand, along the route; `timber` (a timber bridge only): its `name` in the register and the `source`; `masonry` (an old masonry bridge only): its `stone`, and what says so (`by`: `published` or `osm`, `source`, `name`); `arches` (an open one): each arch's `from_m`, `to_m` and `rise_m`; `on_ground`: why an open deck was built on the ground instead (the checks it failed), if it was;
   - `parapets`: per side (`L`, `R`), the parapet's face (the kerb's outer edge) at each station it stands on, as `[easting, northing, height]`;
   - `deck` (an open deck only): `left` and `right`, the fascias' outer faces at each station of the open span, and `underside`, its height at each.
 
