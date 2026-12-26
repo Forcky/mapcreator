@@ -482,6 +482,44 @@ def test_sydney_s_common_street_trees_have_a_family(name, family):
     assert species.street_family(name) == family
 
 
+def gold_coast_tree(**attrs):
+    return {"attributes": {"OBJECTID_1": 7, "GENUS": "Araucaria", "SPECIES": "heterophylla", "COMMON_NAME": None,
+                           "TREE_HEIGHT": 25, "CANOPY_SPREAD_NORTH_TO_SOUTH": 8, "LOCATION": "STREET"} | attrs,
+            "geometry": {"x": 540000.0, "y": 6900000.0}}
+
+
+def test_the_gold_coast_s_trees_but_the_park_ones_are_taken():
+    rows = stp.gold_coast_rows([
+        gold_coast_tree(), gold_coast_tree(LOCATION="PARK"), gold_coast_tree(LOCATION="PA"),
+        gold_coast_tree(GENUS="NOT_TREE"),
+        gold_coast_tree(LOCATION=None, GENUS=" ", SPECIES=" ", TREE_HEIGHT=0, CANOPY_SPREAD_NORTH_TO_SOUTH=1212),
+        gold_coast_tree(LOCATION="17", GENUS="Unknown", SPECIES="unknown", COMMON_NAME="White Bottlebrush")])
+    assert [r[3:] for r in rows] == [("Araucaria heterophylla", 25.0, 8.0), (stp.GOLD_COAST_UNNAMED, None, None),
+                                     ("White Bottlebrush", 25.0, 8.0)]
+    assert [species.street_family(r[3]) for r in rows] == [species.CONIFER, species.BROADLEAF, species.TEA_TREE]
+    # Placed beside the council's own kerbs, which cover the same ground.
+    source = stp.OWN_KERBS[stp.GOLD_COAST_TREES]
+    assert stp.AREAS[stp.GOLD_COAST_TREES] == (kl.SOURCE_EPSG[source], kl.AREAS[source])
+
+
+def test_the_gold_coast_s_layer_is_read_by_its_object_id(monkeypatch):
+    from types import SimpleNamespace
+
+    asked = []
+
+    def get(url, params=None, **kw):
+        if not url.endswith("/query"):
+            return SimpleNamespace(json=lambda: {"editingInfo": {"dataLastEditDate": 1629260287083}})
+        asked.append(params["where"].split()[-1])
+        k = len(asked)
+        page = {"features": [gold_coast_tree(OBJECTID_1=10 * k)], "exceededTransferLimit": k < 3}
+        return SimpleNamespace(json=lambda: page)
+
+    monkeypatch.setattr(kl, "_get", get)
+    rows, modified = stp.gold_coast_trees()
+    assert asked == ["0", "10", "20"] and [r[0] for r in rows] == ["10", "20", "30"] and modified == "2021-08-18"
+
+
 # -- clear of signs -----------------------------------------------------------------------------------------------------
 
 def test_a_street_tree_crowding_a_sign_or_hiding_a_speed_sign_is_left_out_with_its_trunk(tmp_path):

@@ -1,7 +1,7 @@
-"""Mirror the councils' kerb lines, Hobart's, Melbourne's and Sydney's street trees, Hobart's kerb use, Brisbane's
-parking lines, Melbourne's parking bays and Sydney's accessible bays into one local file for the build worker
-(`providers/councils/kerb_lines.py`, `street_trees.py`, `kerb_use.py`, `parking_lines.py`, `melbourne_bays.py`,
-`sydney_bays.py`).
+"""Mirror the councils' kerb lines, Hobart's, Melbourne's, Sydney's and the Gold Coast's street trees, the Gold Coast's
+retaining walls, Hobart's kerb use, Brisbane's parking lines, Melbourne's parking bays and Sydney's accessible bays into
+one local file for the build worker (`providers/councils/kerb_lines.py`, `street_trees.py`, `retaining_walls.py`,
+`kerb_use.py`, `parking_lines.py`, `melbourne_bays.py`, `sydney_bays.py`).
 
     python scripts/mirror_kerb_lines.py D:/mirror/kerb_lines.sqlite
 
@@ -40,6 +40,13 @@ It reads:
   35,000), 2,000 a page, in EPSG:7856, moved to EPSG:28356 (CC BY 4.0) (`providers/councils/street_trees.py`), and its
   accessible parking bays, `Mobility_parking` and `Road_names` in the same organisation (365 points and 1,841 streets),
   as lengths of kerb (CC BY 4.0) (`providers/councils/sydney_bays.py`): the same host as Hobart's;
+- the City of Gold Coast's Kerb and Channel, layer 0 of
+  https://services.arcgis.com/3vStCH7NDoBOZ5zn/arcgis/rest/services/Kerb_and_Channel/FeatureServer (about 45,000 lines),
+  and its Urban Forest's trees outside parks, layer 0 of
+  https://services.arcgis.com/3vStCH7NDoBOZ5zn/arcgis/rest/services/Urban_Forest/FeatureServer (about 470,000 points),
+  and its retaining walls on land, layer 0 of
+  https://services.arcgis.com/3vStCH7NDoBOZ5zn/arcgis/rest/services/Retaining_Wall/FeatureServer (about 3,200 lines),
+  1,000 a page, in EPSG:28356 (CC BY 3.0). Another host (`services.arcgis.com`): the mirror job needs it allowed;
 - Glenorchy City Council's kerbs, https://maps.gcc.tas.gov.au/OpenData/gpkg/kerbs.zip (about 2.7 MB; 3,456 lines,
   EPSG:28355, CC BY 3.0 AU).
 
@@ -58,6 +65,7 @@ from mapcreator.providers.councils import kerb_lines as kl
 from mapcreator.providers.councils import kerb_use as ku
 from mapcreator.providers.councils import melbourne_bays as mb
 from mapcreator.providers.councils import parking_lines as pl
+from mapcreator.providers.councils import retaining_walls as rw
 from mapcreator.providers.councils import street_trees as st
 from mapcreator.providers.councils import sydney_bays as sb
 
@@ -75,6 +83,12 @@ def main(argv=None) -> int:
     print(f"Melbourne: {len(melbourne_trees)} street trees (last changed {melbourne_trees_modified})", flush=True)
     sydney_trees, sydney_trees_modified = st.sydney_trees()
     print(f"Sydney: {len(sydney_trees)} street trees (last changed {sydney_trees_modified})", flush=True)
+    gold_coast = kl.gold_coast_lines()
+    print(f"Gold Coast: {len(gold_coast)} lines", flush=True)
+    gold_coast_trees, gold_coast_trees_modified = st.gold_coast_trees()
+    print(f"Gold Coast: {len(gold_coast_trees)} trees (last edited {gold_coast_trees_modified})", flush=True)
+    gold_coast_walls = rw.gold_coast_walls()
+    print(f"Gold Coast: {len(gold_coast_walls)} retaining walls", flush=True)
     sydney, sydney_modified = sb.sydney()
     print(f"Sydney: {len(sydney)} places with accessible bays (last changed {sydney_modified})", flush=True)
     kerb_use, kerb_use_modified = ku.hobart_kerb_use()
@@ -86,24 +100,30 @@ def main(argv=None) -> int:
           f"{len(melbourne[1])} sign plates (last changed {melbourne_modified})", flush=True)
     glenorchy = kl.glenorchy_lines()
     print(f"Glenorchy: {len(glenorchy)} lines", flush=True)
-    kl.write_mirror(args.out, {kl.HOBART: hobart, kl.GLENORCHY: glenorchy}, {
+    kl.write_mirror(args.out, {kl.HOBART: hobart, kl.GLENORCHY: glenorchy, kl.GOLD_COAST: gold_coast}, {
         kl.HOBART: {"url": kl.HOBART_LAYER, "licence": "CC BY 4.0", "fetched": now},
         kl.GLENORCHY: {"url": kl.GLENORCHY_ZIP, "licence": "CC BY 3.0 AU", "fetched": now},
+        kl.GOLD_COAST: {"url": kl.GOLD_COAST_LAYER, "licence": "CC BY 3.0", "fetched": now},
         st.HOBART_TREES: {"url": st.HOBART_TREES_LAYER, "licence": "CC BY 4.0", "fetched": now,
                           "modified": trees_modified},
         st.MELBOURNE_TREES: {"url": st.MELBOURNE_EXPORT, "licence": "CC BY 4.0", "fetched": now,
                              "modified": melbourne_trees_modified},
         st.SYDNEY_TREES: {"url": st.SYDNEY_LAYER, "licence": "CC BY 4.0", "fetched": now,
                           "modified": sydney_trees_modified},
+        st.GOLD_COAST_TREES: {"url": st.GOLD_COAST_LAYER, "licence": "CC BY 3.0", "fetched": now,
+                              "modified": gold_coast_trees_modified},
+        rw.GOLD_COAST_WALLS: {"url": rw.GOLD_COAST_LAYER, "licence": "CC BY 3.0", "fetched": now},
         sb.SYDNEY_BAYS: {"url": sb.BAYS, "licence": "CC BY 4.0", "fetched": now, "modified": sydney_modified},
         ku.HOBART_KERB_USE: {"url": ku.HOBART_KERB_USE_LAYER, "licence": "CC BY 4.0", "fetched": now,
                              "modified": kerb_use_modified},
         pl.BRISBANE_PARKING_LINES: {"url": pl.EXPORT, "licence": "CC BY 4.0", "fetched": now,
                                     "modified": brisbane_modified},
         mb.MELBOURNE_BAYS: {"url": mb.BAYS, "licence": "CC BY 4.0", "fetched": now, "modified": melbourne_modified},
-    }, trees={st.HOBART_TREES: trees, st.MELBOURNE_TREES: melbourne_trees, st.SYDNEY_TREES: sydney_trees},
+    }, trees={st.HOBART_TREES: trees, st.MELBOURNE_TREES: melbourne_trees, st.SYDNEY_TREES: sydney_trees,
+              st.GOLD_COAST_TREES: gold_coast_trees},
         kerb_use={ku.HOBART_KERB_USE: kerb_use}, sydney_bays={sb.SYDNEY_BAYS: sydney},
-        parking_lines={pl.BRISBANE_PARKING_LINES: brisbane}, melbourne_bays={mb.MELBOURNE_BAYS: melbourne})
+        parking_lines={pl.BRISBANE_PARKING_LINES: brisbane}, melbourne_bays={mb.MELBOURNE_BAYS: melbourne},
+        walls={rw.GOLD_COAST_WALLS: gold_coast_walls})
     print(f"wrote {args.out} ({args.out.stat().st_size / 1e6:.1f} MB)")
     return 0
 

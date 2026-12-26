@@ -1,11 +1,11 @@
 """Councils' own kerb lines (the kerbs and footpaths research's phase 2 data, pulled forward): the City of Hobart's
-Road Formation and Glenorchy City Council's kerbs, read from a local mirror.
+Road Formation, Glenorchy City Council's kerbs and the City of Gold Coast's, read from a local mirror.
 
 **A kerb is its own feature** (the research's Q6). These lines only say where a kerb stands beside the road; the road's
 centreline, profile, tags and routing stay OpenStreetMap's alone (`core.kerbs.council_faces`).
 
-**Where they come from.** Neither is fetched by a build. An operator job (`scripts/mirror_kerb_lines.py`, outside the
-worker) downloads both on a schedule into one SQLite file, which the worker reads by box (`kerb_lines` in the
+**Where they come from.** None is fetched by a build. An operator job (`scripts/mirror_kerb_lines.py`, outside the
+worker) downloads them on a schedule into one SQLite file, which the worker reads by box (`kerb_lines` in the
 settings, `MAPCREATOR_KERB_LINES`), as it reads the OSM index: the worker needs no new egress. ArcGIS Online's host
 serves every one of its customers, so allowing it to the worker would open it to far more than Hobart's layer.
 - **City of Hobart Road Formation** (ArcGIS Online, CC BY 4.0, the item's `licenseInfo`): layer 0 of
@@ -13,16 +13,22 @@ serves every one of its customers, so allowing it to the worker would open it to
   (Top of Kerb) and `roaeof` (Edge of Formation, an unkerbed edge), in EPSG:28355.
 - **Glenorchy City Council Kerbs** (data.gov.au `glenorchy-city-council-kerbs`, CC BY 3.0 AU), the GeoPackage in
   `maps.gcc.tas.gov.au/OpenData/gpkg/kerbs.zip`, EPSG:28355, kerb lines with no type (0.5 m accuracy for 92%).
+- **City of Gold Coast Kerb and Channel** (ArcGIS Online, "Creative Commons Attribution 3.0 Unported License", the
+  layer's own item record, credited "City of Gold Coast", read 26 Dec 2026): layer 0 of
+  `services.arcgis.com/3vStCH7NDoBOZ5zn/arcgis/rest/services/Kerb_and_Channel/FeatureServer`, 45,421 lines in
+  EPSG:28356. `ROAD_EDGE_TYPE` says what each is: barrier, semi-mountable and mountable kerbs are kerbs; a channel
+  with no kerb and an edge restraint (a strip flush with the road) are unkerbed edges. Only the lines in service
+  (`GIS_SYSTEM_STATUS` INST) are taken.
 - **The ACT's** come from a mirror of their own (`providers.act.assets`), read into the same `KerbLines`.
 - Clarence publishes nothing: kerbs there come from the rules and the cadastre (`core.kerbs.plan`).
 
 **Without the mirror** (not configured, or not reachable) kerbs come from the rules, as in phase 1, and a road inside
-either council's area gets a warning. For development only, `MAPCREATOR_KERB_LINES=live` reads both sources straight
+one of these councils' areas gets a warning. For development only, `MAPCREATOR_KERB_LINES=live` reads them straight
 from their hosts instead (`live`), cached; never set it on a worker.
 
 The mirror (`FORMAT_VERSION`): table `sources` (name, url, licence, fetched, modified, features), table `lines` (id,
-source, kind: `kerb` or `edge`, its line as WKB in EPSG:28355) and an R*Tree `lines_rtree` on their boxes. The same file
-holds the City of Hobart's street trees (`street_trees`: tables `trees` and `trees_rtree`, their own format version),
+source, kind: `kerb` or `edge`, its line as WKB in the source's CRS, `SOURCE_EPSG`) and an R*Tree `lines_rtree` on their
+boxes. A box is read in one CRS, from the sources in it: MGA zones reuse the same numbers. The same file holds the City of Hobart's street trees (`street_trees`: tables `trees` and `trees_rtree`, their own format version),
 from the same ArcGIS organisation, and its Road Kerb Use (`kerb_use`: tables `kerb_use` and `kerb_use_rtree`, their own
 format version), and Brisbane City Council's parking lines (`parking_lines`: tables `parking_lines` and
 `parking_lines_rtree`, their own format version, in EPSG:28356). A refresh writes a new file and moves it into
@@ -54,7 +60,9 @@ OWN_KERBS = (KERB, OUTER)  # the kinds that say a road is the source's own
 
 HOBART = "hobart"
 GLENORCHY = "glenorchy"
+GOLD_COAST = "gold_coast"
 ACT = "act"
+SOURCE_EPSG = {HOBART: 28355, GLENORCHY: 28355, GOLD_COAST: 28356}  # each source's lines' CRS, in the mirror and here
 ATTRIBUTIONS = {
     HOBART: Attribution(
         dataset='"Road Formation" (Top of Kerb and Edge of Formation) from the City of Hobart',
@@ -68,6 +76,12 @@ ATTRIBUTIONS = {
         licence="CC BY 3.0 AU",
         licence_url="https://creativecommons.org/licenses/by/3.0/au/",
     ),
+    GOLD_COAST: Attribution(
+        dataset='"Kerb and Channel" from the City of Gold Coast',
+        holder="City of Gold Coast",
+        licence="CC BY 3.0",
+        licence_url="https://creativecommons.org/licenses/by/3.0/",
+    ),
     ACT: Attribution(
         dataset='"ACTGOV Kerb Assets" and "ACTGOV Traffic Island Assets" from the ACT Government',
         holder="© Australian Capital Territory",
@@ -78,19 +92,26 @@ ATTRIBUTIONS = {
 HOBART_LAYER = ("https://services1.arcgis.com/NHqdsnvwfSTg42I8/arcgis/rest/services/Road_Formation/FeatureServer/0")
 HOBART_TYPES = {"roatkb": KERB, "roaeof": EDGE}
 HOBART_PAGE = 1000  # the layer's maxRecordCount
+GOLD_COAST_LAYER = "https://services.arcgis.com/3vStCH7NDoBOZ5zn/arcgis/rest/services/Kerb_and_Channel/FeatureServer/0"
+GOLD_COAST_TYPES = {**{k: KERB for k in ("BARRIER KERB AND CHANNEL", "BARRIER KERB", "SEMI-MOUNTABLE KERB",
+                                         "SEMI-MOUNTABLE KERB & CHANNEL", "MOUNTABLE KERB AND CHANNEL",
+                                         "MOUNTABLE KERB")},
+                    "CHANNEL": EDGE, "EDGE RESTRAINT": EDGE}
 # The mirror keeps each line simplified to this (metres): Hobart's lines carry a vertex every centimetre or so, 84 MB
 # as they come; a return's arc is still drawn to within 2 cm.
 MIRROR_SIMPLIFY_M = 0.02
 GLENORCHY_ZIP = "https://maps.gcc.tas.gov.au/OpenData/gpkg/kerbs.zip"
-# Each council's lines' extent (MGA55 min x, min y, max x, max y; Hobart's layer extent and Glenorchy's GeoPackage
-# contents, 24 Nov 2026), and 200 m more: a road inside one has kerb lines to expect, so going without them gets a
-# warning, and a live read (`live`) asks only the councils whose area it reaches.
-AREAS = {HOBART: (517800.0, 5245600.0, 529700.0, 5256500.0), GLENORCHY: (511200.0, 5254300.0, 526200.0, 5267100.0)}
+# Each council's lines' extent (min x, min y, max x, max y in its SOURCE_EPSG; Hobart's layer extent and Glenorchy's
+# GeoPackage contents, 24 Nov 2026; the Gold Coast's layer's, 26 Dec 2026) and 200 m more: a road inside one has kerb
+# lines to expect, so going without them gets a warning, and a live read (`live`) asks only the councils whose area it
+# reaches.
+AREAS = {HOBART: (517800.0, 5245600.0, 529700.0, 5256500.0), GLENORCHY: (511200.0, 5254300.0, 526200.0, 5267100.0),
+         GOLD_COAST: (517400.0, 6877000.0, 554300.0, 6935900.0)}
 
 
 @dataclass
 class KerbLines:
-    """The councils' lines in a box: (source, kind, line) each, in EPSG:28355, and the sources they came from."""
+    """The councils' lines in a box: (source, kind, line) each, in the box's CRS, and the sources they came from."""
     lines: list = field(default_factory=list)
     sources: set = field(default_factory=set)
 
@@ -101,16 +122,18 @@ class KerbLines:
         return [ATTRIBUTIONS[s] for s in sorted(self.sources) if s in ATTRIBUTIONS]
 
 
-def areas_for(bbox: tuple[float, float, float, float]) -> list[str]:
-    """The councils whose area the box reaches into."""
+def areas_for(bbox: tuple[float, float, float, float], epsg: int = EPSG) -> list[str]:
+    """The councils whose area the box (in `epsg`) reaches into."""
     x0, y0, x1, y1 = bbox
-    return [k for k, (a, b, c, d) in AREAS.items() if x0 <= c and x1 >= a and y0 <= d and y1 >= b]
+    return [k for k, (a, b, c, d) in AREAS.items()
+            if SOURCE_EPSG[k] == epsg and x0 <= c and x1 >= a and y0 <= d and y1 >= b]
 
 
 # -- reading the mirror ------------------------------------------------------------------------------------------------
 
-def read(path: str | Path, bbox: tuple[float, float, float, float]) -> KerbLines:
-    """The mirror's lines whose boxes meet `bbox` (MGA55). The file is opened read-only and immutable."""
+def read(path: str | Path, bbox: tuple[float, float, float, float], epsg: int = EPSG) -> KerbLines:
+    """The mirror's lines whose boxes meet `bbox` (in `epsg`), from the sources in that CRS. The file is
+    opened read-only and immutable."""
     uri = f"file:{Path(path).as_posix()}?mode=ro&immutable=1"
     con = sqlite3.connect(uri, uri=True)
     try:
@@ -125,6 +148,8 @@ def read(path: str | Path, bbox: tuple[float, float, float, float]) -> KerbLines
         con.close()
     out = KerbLines()
     for source, kind, wkb in rows:
+        if SOURCE_EPSG.get(source) != epsg:  # another MGA zone's, whose numbers only look alike
+            continue
         out.lines.append((source, kind, shapely.from_wkb(wkb)))
         out.sources.add(source)
     return out
@@ -148,29 +173,49 @@ def _get(url: str, params: dict | None = None, timeout: float = 120.0, user_agen
     raise RuntimeError("unreachable")
 
 
-def hobart_lines(bbox: tuple[float, float, float, float] | None = None, user_agent: str = "mapcreator mirror"):
-    """Hobart's Top of Kerb and Edge of Formation lines, (kind, line) each, all of them or those meeting `bbox`
-    (MGA55): its FeatureServer's query, paged by HOBART_PAGE, as Esri JSON in EPSG:28355."""
-    where = "Type_Description IN ('roatkb','roaeof')"
-    out, offset = [], 0
+def layer_features(layer: str, fields: str, where: str, epsg: int, page_size: int,
+                   bbox: tuple[float, float, float, float] | None, user_agent: str, what: str):
+    """An ArcGIS layer's lines, (attributes, line) each, all of them or those meeting `bbox` (in `epsg`): its
+    FeatureServer's query, paged, as Esri JSON in `epsg`. `what` names it where it fails."""
+    offset = 0
     while True:
-        params = {"where": where, "outFields": "Type_Description", "returnGeometry": "true", "outSR": EPSG,
-                  "f": "json", "resultOffset": offset, "resultRecordCount": HOBART_PAGE, "orderByFields": "OBJECTID"}
+        params = {"where": where, "outFields": fields, "returnGeometry": "true", "outSR": epsg,
+                  "f": "json", "resultOffset": offset, "resultRecordCount": page_size, "orderByFields": "OBJECTID"}
         if bbox is not None:
             params |= {"geometry": json.dumps({"xmin": bbox[0], "ymin": bbox[1], "xmax": bbox[2], "ymax": bbox[3],
-                                               "spatialReference": {"wkid": EPSG}}),
-                       "geometryType": "esriGeometryEnvelope", "inSR": EPSG, "spatialRel": "esriSpatialRelIntersects"}
-        page = _get(f"{HOBART_LAYER}/query", params, user_agent=user_agent).json()
+                                               "spatialReference": {"wkid": epsg}}),
+                       "geometryType": "esriGeometryEnvelope", "inSR": epsg, "spatialRel": "esriSpatialRelIntersects"}
+        page = _get(f"{layer}/query", params, user_agent=user_agent).json()
         if "error" in page or "features" not in page:
-            raise RuntimeError(f"Hobart's Road Formation query failed: {str(page.get('error'))[:200]}")
+            raise RuntimeError(f"{what} query failed: {str(page.get('error'))[:200]}")
         for f in page["features"]:
-            kind = HOBART_TYPES.get((f.get("attributes") or {}).get("Type_Description"))
             for path in (f.get("geometry") or {}).get("paths") or []:
-                if kind and len(path) >= 2:
-                    out.append((kind, shapely.LineString([p[:2] for p in path])))
+                if len(path) >= 2:
+                    yield f.get("attributes") or {}, shapely.LineString([p[:2] for p in path])
         if not page.get("exceededTransferLimit") or not page["features"]:
-            return out
+            return
         offset += len(page["features"])
+
+
+def _typed(features, field_name: str, types: dict) -> list:
+    """(kind, line) of each feature `types` gives a kind for, by its `field_name`."""
+    typed = ((types.get(str(a.get(field_name) or "").strip()), line) for a, line in features)
+    return [(kind, line) for kind, line in typed if kind]
+
+
+def hobart_lines(bbox: tuple[float, float, float, float] | None = None, user_agent: str = "mapcreator mirror"):
+    """Hobart's Top of Kerb and Edge of Formation lines, (kind, line) each, all of them or those meeting `bbox`
+    (MGA55)."""
+    got = layer_features(HOBART_LAYER, "Type_Description", "Type_Description IN ('roatkb','roaeof')", EPSG, HOBART_PAGE,
+                         bbox, user_agent, "Hobart's Road Formation")
+    return _typed(got, "Type_Description", HOBART_TYPES)
+
+
+def gold_coast_lines(bbox: tuple[float, float, float, float] | None = None, user_agent: str = "mapcreator mirror"):
+    """The Gold Coast's kerbs and unkerbed edges, (kind, line) each, all of them or those meeting `bbox` (MGA56)."""
+    got = layer_features(GOLD_COAST_LAYER, "ROAD_EDGE_TYPE", "GIS_SYSTEM_STATUS = 'INST'", SOURCE_EPSG[GOLD_COAST],
+                         HOBART_PAGE, bbox, user_agent, "The Gold Coast's Kerb and Channel")
+    return _typed(got, "ROAD_EDGE_TYPE", GOLD_COAST_TYPES)
 
 
 def glenorchy_lines(data: bytes | None = None, user_agent: str = "mapcreator mirror"):
@@ -212,12 +257,12 @@ def _gpkg_wkb(blob: bytes) -> bytes:
 def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dict],
                  trees: dict[str, list] | None = None, kerb_use: dict[str, list] | None = None,
                  parking_lines: dict[str, list] | None = None, melbourne_bays: dict[str, tuple] | None = None,
-                 sydney_bays: dict[str, list] | None = None) -> None:
+                 sydney_bays: dict[str, list] | None = None, walls: dict[str, list] | None = None) -> None:
     """Write the mirror at `path` (a new file, moved into place when complete): `sources` is each source's
     (kind, line) list, `meta` its url, licence and dates; `trees`, if given, each street-tree source's rows, and
     `kerb_use` each kerb restriction source's, `parking_lines` each parking line source's (in its own CRS), and
-    `melbourne_bays` each bay source's (runs, plates), and `sydney_bays` each accessible bay source's, into the same
-    file (each module's `write_tables`)."""
+    `melbourne_bays` each bay source's (runs, plates), `sydney_bays` each accessible bay source's and `walls` each
+    retaining wall source's, into the same file (each module's `write_tables`)."""
     path = Path(path)
     tmp = path.with_suffix(path.suffix + ".part")
     tmp.unlink(missing_ok=True)
@@ -265,30 +310,36 @@ def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dic
             from mapcreator.providers.councils import sydney_bays as sb
 
             sb.write_tables(con, sydney_bays, meta)
+        if walls is not None:
+            from mapcreator.providers.councils import retaining_walls as rw
+
+            rw.write_tables(con, walls, meta)
         con.commit()
     finally:
         con.close()
     tmp.replace(path)
 
 
-def live(bbox: tuple[float, float, float, float], cache_dir: Path, user_agent: str) -> KerbLines:
-    """Development only: both councils' lines in a box, straight from their hosts, cached per box (Hobart's) and whole
-    (Glenorchy's zip). A worker reads the mirror."""
+def live(bbox: tuple[float, float, float, float], cache_dir: Path, user_agent: str, epsg: int = EPSG) -> KerbLines:
+    """Development only: the councils' lines in a box (in `epsg`), straight from their hosts, cached per box (Hobart's
+    and the Gold Coast's) and whole (Glenorchy's zip). A worker reads the mirror."""
     out = KerbLines()
-    areas = areas_for(bbox)
+    areas = areas_for(bbox, epsg)
     folder = Path(cache_dir) / "kerb_lines"
     folder.mkdir(parents=True, exist_ok=True)
-    if HOBART in areas:
+    for name, fetch in ((HOBART, hobart_lines), (GOLD_COAST, gold_coast_lines)):
+        if name not in areas:
+            continue
         key = hashlib.sha256(json.dumps([round(v) for v in bbox]).encode()).hexdigest()[:16]
-        f = folder / f"hobart_{key}.wkb.json"
+        f = folder / f"{name}_{key}.wkb.json"
         if f.exists():
             got = [(k, shapely.from_wkb(bytes.fromhex(h))) for k, h in json.loads(f.read_text())]
         else:
-            got = hobart_lines(bbox, user_agent)
+            got = fetch(bbox, user_agent)
             f.write_text(json.dumps([(k, shapely.to_wkb(ln, hex=True)) for k, ln in got]))
-        out.lines += [(HOBART, k, ln) for k, ln in got]
+        out.lines += [(name, k, ln) for k, ln in got]
         if got:
-            out.sources.add(HOBART)
+            out.sources.add(name)
     if GLENORCHY in areas:
         z = folder / "glenorchy_kerbs.zip"
         if not z.exists():

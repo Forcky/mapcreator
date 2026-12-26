@@ -85,7 +85,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import shapely
-from scipy.ndimage import binary_dilation, uniform_filter1d
+from scipy.ndimage import binary_dilation, minimum_filter1d, uniform_filter1d
 from scipy.spatial import cKDTree
 
 from mapcreator.core import section as sec
@@ -159,6 +159,10 @@ CBD_KERB_TO_KERB_M = 12.5  # at least this where CBD-dense: the CBD's measured m
 DIVIDED_KERB_TO_KERB_M = 8.3  # one carriageway of a divided road, outer kerb to the median's (`divided`), any class
 ONE_WAY_LOCAL_KERB_TO_KERB_M = 7.3  # a one-way local street (not a divided road's carriageway)
 WIDTH_EASE_M = 30.0
+# The inside of a tight bend: everything out to the footpath's back edge stays within this share of the bend's radius, or
+# the cross-sections cross over one another there and the paving folds into steps. Evened over BEND_EASE_M.
+BEND_SHARE = 0.8  # as the ground's beyond it (`mesh.FOLD_FRACTION`)
+BEND_EASE_M = 12.0
 # -- junctions and driveways ---------------------------------------------------------------------------------------
 RETURN_M = 5.0  # LGAT 2026 [B] 3.4.7: "a minimum kerb radii of 5m"
 RETURN_MAJOR_M = 8.0  # where either road is secondary or above
@@ -296,6 +300,21 @@ def ramp_in(mask: np.ndarray, s: np.ndarray, metres: float) -> np.ndarray:
     for a, b in _runs(mask):
         d = np.minimum(s[a:b] - s[a], s[b - 1] - s[a:b])
         out[a:b] = _smoothstep(d / metres) if metres > 0 else 1.0
+    return out
+
+
+def bend_reach(heading: np.ndarray, step: float) -> dict[str, np.ndarray]:
+    """Per side, how far from the centreline the road's surface may reach at each station: BEND_SHARE of the radius on
+    the inside of a bend, no limit elsewhere (a very large number)."""
+    heading = np.unwrap(np.asarray(heading, float))
+    bend = np.gradient(heading, step) if len(heading) > 1 else np.zeros(len(heading))
+    size = 2 * int(round(BEND_EASE_M / step / 2)) + 1
+    out = {}
+    for side, inward in (("L", bend), ("R", -bend)):
+        reach = BEND_SHARE / np.maximum(inward, 1e-4)
+        # The least within the window, then its mean: smooth, and never more than the bend allows.
+        out[side] = uniform_filter1d(minimum_filter1d(np.minimum(reach, 2 * COUNCIL_REACH_M), size, mode="nearest"),
+                                     size, mode="nearest")
     return out
 
 
@@ -584,6 +603,11 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     target_r = np.maximum(sec.eased(s, target_r, COUNCIL_EASE_M if council_sources else WIDTH_EASE_M), floor_r)
     new_l = half_l + (target_l - half_l) * ease
     new_r = half_r + (target_r - half_r) * ease
+    # Inside a tight bend the kerb stands no further out than leaves the bend's middle clear of it and a footpath, but
+    # never inside the road as mapped: a real corner's wide apron there can't be drawn as the road's own width.
+    reach = bend_reach(heading, step)
+    new_l = np.minimum(new_l, np.maximum(reach["L"] - KC_WIDTH_M - PATH_DEFAULT_M, np.minimum(half_l, new_l)))
+    new_r = np.minimum(new_r, np.maximum(reach["R"] - KC_WIDTH_M - PATH_DEFAULT_M, np.minimum(half_r, new_r)))
 
     # Footpaths.
     sides = [footpath_sides(t, rv) for t, rv in zip(run_tags, reversed_runs)]
@@ -614,6 +638,7 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
         if len(idx):
             width = np.interp(s, s[idx], sample)
             width = uniform_filter1d(width, max(int(round(PATH_SMOOTH_M / step)), 1), mode="nearest")
+        width = np.minimum(width, np.maximum(reach[side] - KC_WIDTH_M - half, PATH_MIN_M))
         width = np.where(kerbed, width, 0.0)
         wide_suburb = ~cbd & (width > WIDE_VERGE_M)
         pv = np.where(wide_suburb, PATH_DEFAULT_M, width)
