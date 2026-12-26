@@ -92,3 +92,18 @@ def test_no_mapped_trees_change_nothing():
     made_up = scenery.Trees(np.zeros((3, 2)), np.ones(3))
     none = scenery.MappedTrees(np.zeros((0, 2)), np.zeros(0), np.zeros(0, bool))
     assert scenery.with_mapped(made_up, none, np.random.default_rng(1)) == (made_up, 0)
+
+
+def test_a_source_that_fails_leaves_the_trees_as_they_were():
+    import shapely
+
+    from mapcreator.pipeline import scenery_stage
+
+    def down(*a):
+        raise RuntimeError("down")
+
+    trees, credits = scenery.Trees(np.zeros((3, 2)), np.ones(3)), []
+    for source, told in ((down, {"source": "unavailable"}), (lambda *a: None, None), (None, None)):
+        out, summary = scenery_stage._town_trees(types.SimpleNamespace(town_trees=source), None, trees, SASSAFRAS,
+                                                 shapely.box(0, 0, 1, 1), None, credits, np.random.default_rng(1))
+        assert out is trees and summary == told and credits == []
