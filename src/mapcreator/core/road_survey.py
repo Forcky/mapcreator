@@ -1,0 +1,386 @@
+"""What a road authority's own survey says stands beside the route and how wide its lanes are: safety barriers, sealed
+shoulders and lane widths, matched to the route's stations.
+
+**Beside OpenStreetMap, never merged with it.** The route, its ways and their tags stay OSM's alone. A survey is a
+database of its own, looked up by place, and each thing taken from it is one the build takes nothing else for from OSM
+(`docs/data-sources.md`, "A road survey beside OpenStreetMap"):
+
+- barriers and sealed shoulders: OSM's aren't read beside a public road, so every one is the survey's or a rule's;
+- the width of one lane: OSM has no tag the build reads for it (`section.LANE_WIDTH` is our own table). A road whose
+  OSM `width` is tagged keeps it, and the number of lanes is always OSM's or the rule's, never the survey's;
+- nothing from a survey goes into `centreline.geojson`, which is OSM's derivative.
+
+**Two forms** (`Survey`), as authorities publish one or the other:
+
+- `Stretch`: a length of road with what was coded for it: a barrier somewhere along it on this side or that, between
+  these distances from the road's edge; a lane's width; a sealed shoulder's. Its line may be only its two ends (a
+  survey every 100 m), with `length_m` along the road.
+- `Barrier`: one barrier's own line, where it really stands.
+
+**Measured and estimated.** A distance or width is a (least, most) pair: equal where it was measured, a band where it
+was coded. Any figure inside a band is ours, an estimate. Where a stretch's barrier starts and ends is an estimate too
+(`rails`): the ground's slope decides (`roadside.rail_mask`), or the stretch's own ends.
+
+**Matching** (`project`). Each piece of a stretch (PIECE_M) is matched by its two ends: both within MATCH_M of the
+route, and as far apart along it as the piece is long. So a chord across a bend matches as well as a straight, and a
+road crossing the route doesn't. A piece with one end on the route (where the route joins the road, or begins)
+is followed from that end while it keeps beside the route. The nearest stretch wins a station; one carriageway of a
+divided road (`one_way`) matches only a route driven its way.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+import shapely
+from scipy.ndimage import uniform_filter1d
+from scipy.spatial import cKDTree
+
+ATTRIBUTION_NOTE = (
+    "The road authority's survey says which stretches of road have a safety barrier, on which side, of what kind, and "
+    "roughly how far from the road; and how wide the lanes are, as a range. Where in its stretch each barrier starts and "
+    "stops, and its exact distance and the lanes' exact widths inside those ranges, are estimates.")
+MAPPED_NOTE = "The safety barriers a road authority has mapped stand where it maps them; their heights and shapes are typical ones."
+WIDTHS_NOTE = ("centreline.geojson's widths are those from OpenStreetMap alone: the survey isn't part of that file, "
+               "and the lanes built from it differ.")
+
+# What a side's barrier can be. "none": surveyed, and none there. "end": a barrier starts or ends somewhere in the
+# stretch, with a hazard left open. The rest are kinds of barrier.
+NONE, END, RAIL, CONCRETE, WIRE = "none", "end", "rail", "concrete", "wire"
+CODES = {NONE: 0, END: 1, RAIL: 2, CONCRETE: 3, WIRE: 4}
+KINDS = (RAIL, CONCRETE, WIRE)
+UNKNOWN = -1  # not surveyed
+
+MATCH_M = 15.0  # how far a stretch's end may be from the centreline and still be on its road
+PIECE_M = 100.0
+LENGTH_SLACK = 0.25  # how far a piece's length along the route may be from its own, as a share of it...
+LENGTH_SLACK_M = 10.0  # ...and this much more
+BEARING_DEG = 30.0  # a piece matched by one end only runs within this of the route's bearing
+SAMPLE_M = 2.0  # a mapped barrier's line is read this often
+BARRIER_REACH_M = 15.0  # a mapped barrier further beyond the road's edge isn't this road's
+BARRIER_BEARING_DEG = 35.0
+BARRIER_GAP_M = 6.0  # samples of one line this close along the route are one barrier
+END_M = 50.0  # how far a barrier runs into a stretch it ends in, where the ground doesn't say: half of it
+FAR_M = 10.0  # a barrier coded as this far out or more isn't drawn: nothing says where it stands
+STANDARD_M = 1.0  # beyond the road's edge: `roadside.RAIL_OFFSET_M`
+CLOSE_M = 0.8  # one coded within 1 m of the edge
+PAST_SHOULDER_M = 0.6  # behind a sealed shoulder
+MOST_M = 5.0  # and no further out than this unless it was measured there
+EASE_M = 20.0  # a barrier's distance from the road changes over this, not in a step
+
+
+Band = tuple[float, float]
+
+
+@dataclass(frozen=True)
+class Side:
+    """One side of a stretch: its barrier (NONE, END or one of KINDS; None where not surveyed), and in metres beyond the
+    road's edge, (least, most), where the barrier stands and how wide the sealed shoulder is (0, 0 for none)."""
+    barrier: str | None = None
+    barrier_m: Band | None = None
+    shoulder_m: Band | None = None
+
+
+@dataclass(frozen=True)
+class Stretch:
+    """A length of road as surveyed. `left` and `right` are as seen going the way `line` is drawn; `one_way`: the line
+    is one carriageway of a divided road, drawn the way its traffic goes. `lane_m`: one lane's width."""
+    line: shapely.LineString
+    left: Side = Side()
+    right: Side = Side()
+    lane_m: Band | None = None
+    one_way: bool = False
+    length_m: float | None = None  # along the road, where `line` is only its two ends
+    source: str = ""  # whose credit it needs, where a region has more than one
+
+
+@dataclass(frozen=True)
+class Barrier:
+    """One barrier where it really stands: `line` along it, `kind` one of KINDS."""
+    line: shapely.LineString
+    kind: str = RAIL
+    source: str = ""
+
+
+@dataclass
+class Survey:
+    """The stretches and barriers near a route, in its CRS. `complete`: areas (`{source: polygon}`) where every barrier
+    is mapped, so a road there with none beside it has none."""
+    stretches: list[Stretch] = field(default_factory=list)
+    barriers: list[Barrier] = field(default_factory=list)
+    complete: dict[str, shapely.Geometry] = field(default_factory=dict)
+
+    def __bool__(self) -> bool:
+        return bool(self.stretches or self.barriers or self.complete)
+
+    def merged(self, other: "Survey") -> "Survey":
+        """Both, each stretch and barrier once (two boxes' reads overlap)."""
+        return Survey(list(dict.fromkeys(self.stretches + other.stretches)),
+                      list(dict.fromkeys(self.barriers + other.barriers)), {**self.complete, **other.complete})
+
+
+@dataclass
+class Along:
+    """A survey along the route, per station. Per side ("L", "R"): `barrier` (CODES, UNKNOWN), `near`/`far` its band
+    beyond the road's edge, `mapped` a mapped barrier's own distance from the centreline, `shoulder` (least, most).
+    `lane`: (least, most). NaN where the survey has none. `sources`: those whose data the route's stations took."""
+    barrier: dict[str, np.ndarray]
+    near: dict[str, np.ndarray]
+    far: dict[str, np.ndarray]
+    mapped: dict[str, np.ndarray]
+    shoulder: dict[str, tuple[np.ndarray, np.ndarray]]
+    lane: tuple[np.ndarray, np.ndarray]
+    sources: set[str] = field(default_factory=set)
+
+    @classmethod
+    def empty(cls, n: int) -> "Along":
+        def nan():
+            return np.full(n, np.nan)
+
+        return cls({k: np.full(n, UNKNOWN, np.int8) for k in "LR"}, {k: nan() for k in "LR"}, {k: nan() for k in "LR"},
+                   {k: nan() for k in "LR"}, {k: (nan(), nan()) for k in "LR"}, (nan(), nan()))
+
+    def arrays(self) -> dict[str, np.ndarray]:
+        """For an npz file (`from_arrays` reads it back)."""
+        out = {"lane_near": self.lane[0], "lane_far": self.lane[1], "sources": np.array(sorted(self.sources), dtype=str)}
+        for k in "LR":
+            out |= {f"barrier_{k}": self.barrier[k], f"near_{k}": self.near[k], f"far_{k}": self.far[k],
+                    f"mapped_{k}": self.mapped[k], f"shoulder_near_{k}": self.shoulder[k][0],
+                    f"shoulder_far_{k}": self.shoulder[k][1]}
+        return out
+
+    @classmethod
+    def from_arrays(cls, a) -> "Along":
+        return cls({k: a[f"barrier_{k}"] for k in "LR"}, {k: a[f"near_{k}"] for k in "LR"},
+                   {k: a[f"far_{k}"] for k in "LR"}, {k: a[f"mapped_{k}"] for k in "LR"},
+                   {k: (a[f"shoulder_near_{k}"], a[f"shoulder_far_{k}"]) for k in "LR"},
+                   (a["lane_near"], a["lane_far"]), {str(v) for v in a["sources"]})
+
+
+def _runs(mask) -> list[tuple[int, int]]:
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], np.asarray(mask).astype(int), [0]])))
+    return list(zip(edges[::2], edges[1::2] - 1))
+
+
+def _pieces(st: Stretch):
+    """(start, end, metres along the road) of each piece of a stretch's line."""
+    length = float(st.length_m or st.line.length)
+    n = max(int(np.ceil(st.line.length / PIECE_M - 1e-6)), 1)
+    at = shapely.get_coordinates(shapely.line_interpolate_point(st.line, np.linspace(0, 1, n + 1), normalized=True))
+    return [(at[k], at[k + 1], length / n) for k in range(n)]
+
+
+def _passes(tree: cKDTree, xy: np.ndarray, p: np.ndarray) -> list[tuple[int, float]]:
+    """The route's nearest station to `p` each time it goes by within MATCH_M, and how near."""
+    near = np.sort(np.asarray(tree.query_ball_point(p, MATCH_M), dtype=int))
+    if not len(near):
+        return []
+    d = np.hypot(*(xy[near] - p).T)
+    return [(int(near[g][np.argmin(d[g])]), float(d[g].min()))
+            for g in np.split(np.arange(len(near)), np.flatnonzero(np.diff(near) > 1) + 1)]
+
+
+def _match(tree, s, xy, heading, a, b, length) -> tuple[int, int, float] | None:
+    """The stations a piece from `a` to `b` covers, in its own direction, and how far off it is."""
+    at_a, at_b = _passes(tree, xy, a), _passes(tree, xy, b)
+    best = None
+    for i, da in at_a:
+        for j, db in at_b:
+            off = abs(abs(s[j] - s[i]) - length)
+            if i != j and off <= LENGTH_SLACK * length + LENGTH_SLACK_M and (best is None or off < best[0]):
+                best = (off, i, j, (da + db) / 2)
+    if best is not None:
+        return best[1:]
+    if bool(at_a) == bool(at_b):
+        return None
+    # One end on the route: from there while the route keeps beside the piece.
+    from_a = bool(at_a)
+    i, d = min(at_a or at_b, key=lambda m: m[1])
+    way = (b - a) if from_a else (a - b)
+    way = way / max(np.hypot(*way), 1e-9)
+    cos = float(way @ (np.cos(heading[i]), np.sin(heading[i])))
+    if abs(cos) < np.cos(np.radians(BEARING_DEG)):
+        return None
+    step = 1 if cos > 0 else -1
+    chord = shapely.LineString([a, b])
+    j = i
+    while 0 <= j + step < len(s) and abs(s[j + step] - s[i]) <= length and \
+            chord.distance(shapely.Point(xy[j + step])) <= MATCH_M:
+        j += step
+    if j == i:
+        return None
+    return (i, j, d) if from_a else (j, i, d)
+
+
+def project(s, xy, heading, half_l, half_r, survey: Survey) -> Along:
+    """The survey along the route's stations, as the module describes. `half_l`, `half_r`: the road's edges, which a
+    mapped barrier has to stand near."""
+    s, xy, heading = np.asarray(s, float), np.asarray(xy, float), np.asarray(heading, float)
+    out = Along.empty(len(s))
+    if len(s) < 2 or not survey:
+        return out
+    tree = cKDTree(xy)
+    nearest = np.full(len(s), np.inf)
+    for st in survey.stretches:
+        for a, b, length in _pieces(st):
+            got = _match(tree, s, xy, heading, a, b, length)
+            if got is None:
+                continue
+            i, j, d = got
+            if st.one_way and j < i:
+                continue
+            rows = np.arange(min(i, j), max(i, j) + 1)
+            rows = rows[d < nearest[rows]]
+            if not len(rows):
+                continue
+            nearest[rows] = d
+            out.sources.add(st.source)
+            out.lane[0][rows], out.lane[1][rows] = st.lane_m or (np.nan, np.nan)
+            for k, side in (("L", st.left), ("R", st.right)) if j > i else (("L", st.right), ("R", st.left)):
+                out.barrier[k][rows] = CODES.get(side.barrier, UNKNOWN)
+                out.near[k][rows], out.far[k][rows] = side.barrier_m or (np.nan, np.nan)
+                out.shoulder[k][0][rows], out.shoulder[k][1][rows] = side.shoulder_m or (np.nan, np.nan)
+    _mapped(s, xy, heading, {"L": np.asarray(half_l, float), "R": np.asarray(half_r, float)}, tree, survey, out)
+    return out
+
+
+def _mapped(s, xy, heading, half, tree, survey: Survey, out: Along) -> None:
+    """The barriers mapped where they stand, over whatever a stretch says of the same stations. In place."""
+    found = {k: np.zeros(len(s), bool) for k in "LR"}
+    for bar in survey.barriers:
+        n = max(int(np.ceil(bar.line.length / SAMPLE_M)), 1)
+        pts = shapely.get_coordinates(shapely.line_interpolate_point(bar.line, np.linspace(0, 1, n + 1), normalized=True))
+        d, at = tree.query(pts, distance_upper_bound=BARRIER_REACH_M + max(half["L"].max(), half["R"].max()))
+        ok = np.isfinite(d)
+        if not ok.any():
+            continue
+        along = np.gradient(pts, axis=0)
+        along /= np.maximum(np.hypot(*along.T), 1e-9)[:, None]
+        at = np.where(ok, at, 0)
+        h = heading[at]
+        ok &= np.abs(along[:, 0] * np.cos(h) + along[:, 1] * np.sin(h)) >= np.cos(np.radians(BARRIER_BEARING_DEG))
+        rel = pts - xy[at]
+        off = -rel[:, 0] * np.sin(h) + rel[:, 1] * np.cos(h)
+        # Past either end of the route the nearest station is its last, and the barrier isn't beside it.
+        ok &= np.abs(rel[:, 0] * np.cos(h) + rel[:, 1] * np.sin(h)) <= 2 * SAMPLE_M
+        for k, sign in (("L", 1.0), ("R", -1.0)):
+            mine = ok & (sign * off > 0) & (np.abs(off) - half[k][at] <= BARRIER_REACH_M)
+            order = np.argsort(at[mine], kind="stable")
+            stations, dist = at[mine][order], np.abs(off[mine][order])
+            for g in np.split(np.arange(len(stations)), np.flatnonzero(np.diff(s[stations]) > BARRIER_GAP_M) + 1):
+                if len(g) < 2 or stations[g[0]] == stations[g[-1]]:
+                    continue
+                rows = np.arange(stations[g[0]], stations[g[-1]] + 1)
+                where = np.interp(rows, stations[g], dist[g])
+                better = ~found[k][rows] | (where < out.mapped[k][rows])
+                rows, where = rows[better], where[better]
+                out.mapped[k][rows], out.barrier[k][rows], found[k][rows] = where, CODES[bar.kind], True
+                out.sources.add(bar.source)
+    points = shapely.points(xy)
+    for source, area in survey.complete.items():
+        inside = shapely.contains(area, points)
+        for k in "LR":
+            bare = inside & (out.barrier[k] == UNKNOWN)
+            out.barrier[k][bare] = CODES[NONE]
+            if bare.any():
+                out.sources.add(source)
+
+
+def rails(s, along: Along, by_slope: dict[str, np.ndarray]) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], dict]:
+    """Where a barrier stands on each side, which kind (CODES), and a summary in metres. `by_slope`: the ground's own
+    rule (`roadside.rail_masks`), which decides alone where nothing was surveyed.
+
+    A mapped barrier stands where it's mapped. A stretch coded with one has it from end to end, but where a run of such
+    stretches starts or stops the slope rule places the end: within the run's last PIECE_M if the ground falls away
+    there. Into a stretch coded END the barrier carries on as far as the slope rule's does, or half way (END_M). A
+    stretch coded NONE has none, however steep it is."""
+    s = np.asarray(s, float)
+    masks, kinds, stats = {}, {}, {}
+    step = float(np.median(np.diff(s))) if len(s) > 1 else 1.0
+    reach = max(int(round(PIECE_M / step)), 1)
+    for k in "LR":
+        code, slope = along.barrier[k], np.asarray(by_slope[k], bool)
+        mapped = np.isfinite(along.mapped[k])
+        coded = (code >= CODES[RAIL]) & ~mapped & ~(along.near[k] >= FAR_M)
+        mask = np.where((code == UNKNOWN) | (code == CODES[END]), slope, False)
+        kind = np.where(code >= CODES[RAIL], code, CODES[RAIL]).astype(np.int8)
+        for a, b in _runs(coded):
+            first = _end(slope, code, mapped, a, b, reach, step, -1)
+            last = _end(slope, code, mapped, b, a, reach, step, 1)
+            if first > last:  # the two ends' slopes crossed in a short run
+                first, last = a, b
+            mask[a:b + 1] = False
+            mask[first:last + 1] = True
+            kind[first:a], kind[b + 1:last + 1] = code[a], code[b]
+        mask |= mapped
+        masks[k], kinds[k] = mask, kind
+        on = code >= CODES[RAIL]
+        stats[k] = {"mapped_m": round(float(mapped.sum() * step), 1),
+                    "coded_m": round(float((mask & on & ~mapped).sum() * step), 1),
+                    "by_slope_m": round(float((mask & ~on).sum() * step), 1),
+                    "none_there_m": round(float((slope & (code == CODES[NONE])).sum() * step), 1),
+                    "surveyed_m": round(float((code != UNKNOWN).sum() * step), 1)}
+    return masks, kinds, stats
+
+
+def _end(slope, code, mapped, at: int, other: int, reach: int, step: float, way: int) -> int:
+    """Where a run of coded stretches from `at` to `other` has its barrier's end at `at` (`way`: outwards)."""
+    n = len(slope)
+    beyond = at + way
+    if not 0 <= beyond < n or mapped[beyond]:
+        return at
+    into_end = code[beyond] == CODES[END]
+    if slope[at]:  # the ground's own rail runs over the run's end: on to where that stops, if it wasn't surveyed as none
+        j = at
+        while 0 <= j + way < n and slope[j + way] and code[j + way] in (UNKNOWN, CODES[END]) and abs(j - at) < reach:
+            j += way
+        return j
+    if into_end:
+        j = at
+        while 0 <= j + way < n and code[j + way] == CODES[END] and abs(j - at) * step < END_M:
+            j += way
+        return j
+    inwards = np.arange(at, at - way * min(reach, abs(at - other) + 1), -way)
+    on = np.flatnonzero(slope[inwards])
+    return int(inwards[on[0]]) if len(on) else at
+
+
+def notes(along: Along) -> list[str]:
+    """The lines a track's ATTRIBUTION.txt says about its survey: what of it was surveyed and what is an estimate."""
+    coded = np.isfinite(along.lane[0]).any() or any(np.isfinite(along.near[k]).any() for k in "LR")
+    mapped = any(np.isfinite(along.mapped[k]).any() for k in "LR")
+    return [ATTRIBUTION_NOTE] * bool(coded) + [MAPPED_NOTE] * bool(mapped)
+
+
+def beyond_edge(s, along: Along, half: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """How far beyond the road's edge each side's barrier stands, per station: a mapped one's own distance, a coded
+    one's a figure inside its band (behind the sealed shoulder where the survey has one: an estimate), NaN where the
+    survey gives neither."""
+    s = np.asarray(s, float)
+    step = float(np.median(np.diff(s))) if len(s) > 1 else 1.0
+    out = {}
+    for k in "LR":
+        near, far = along.near[k], along.far[k]
+        shoulder = np.nan_to_num((along.shoulder[k][0] + along.shoulder[k][1]) / 2, nan=0.0)
+        guess = np.clip(np.maximum(STANDARD_M, shoulder + PAST_SHOULDER_M), near, np.minimum(far, MOST_M))
+        guess = np.where(far <= 1.0, CLOSE_M, guess)
+        off = np.where(np.isfinite(along.mapped[k]), np.maximum(along.mapped[k] - half[k], 0.3), guess)
+        size = max(int(round(EASE_M / step)), 1)
+        for a, b in _runs(np.isfinite(off)):
+            if not np.isfinite(along.mapped[k][a:b + 1]).all():
+                off[a:b + 1] = uniform_filter1d(off[a:b + 1], size=size, mode="nearest")
+        out[k] = off
+    return out
+
+
+def lane_factor(along: Along, lane_m: np.ndarray) -> np.ndarray:
+    """What to multiply the road's width by, per station: 1 where nothing was surveyed or `lane_m` (the width of one lane
+    the build would have used, NaN where the road's width isn't made of lanes) is already inside the survey's band,
+    else what brings a lane to the band's nearer end."""
+    lane_m = np.asarray(lane_m, float)
+    lo, hi = along.lane
+    ok = np.isfinite(lo) & np.isfinite(hi) & np.isfinite(lane_m) & (lane_m > 0)
+    out = np.ones(len(lane_m))
+    out[ok] = np.clip(lane_m[ok], lo[ok], hi[ok]) / lane_m[ok]
+    return out

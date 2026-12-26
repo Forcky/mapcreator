@@ -1,0 +1,63 @@
+"""Turn a road authority's survey into one local file for the build worker (`core/road_survey.py`): Victoria's AusRAP
+survey of its arterial roads (`providers/vic/road_survey.py`).
+
+    python scripts/mirror_road_survey.py D:/mirror/vic_road_survey.sqlite
+    python scripts/mirror_road_survey.py --from ausrap.csv D:/mirror/vic_road_survey.sqlite
+
+Then point the worker at it (`vic_road_survey` in config.local.toml, or `MAPCREATOR_VIC_ROAD_SURVEY`). Run it from a
+host that may reach the source, not from the worker: the worker reads the file and needs no egress for it. The survey
+is published once in several years, so once is enough until there's a new one.
+
+- **vic** (the only one so far) downloads the Department of Transport and Planning's CSV from
+  opendata.transport.vic.gov.au (77 MB, one request), or reads a copy of it (`--from`): about 245,000 stretches of
+  100 m, © State of Victoria, licensed CC BY 4.0 per the portal's record.
+
+The file is written beside the target as `.part` and moved into place when complete, so a build never reads half of
+one. A download that fails, or a file with other columns, leaves the old file as it was.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import sys
+import tempfile
+from pathlib import Path
+
+
+def download(url: str, to: Path) -> None:
+    import httpx
+
+    with httpx.stream("GET", url, timeout=120.0, follow_redirects=True,
+                      headers={"User-Agent": "mapcreator mirror"}) as r:
+        r.raise_for_status()
+        with to.open("wb") as f:
+            for part in r.iter_bytes():
+                f.write(part)
+
+
+def main(argv=None) -> int:
+    from mapcreator.providers.vic import road_survey as vic
+
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("out", type=Path, help="the mirror file to write (SQLite)")
+    ap.add_argument("--state", choices=("vic",), default="vic", help="whose survey (default vic)")
+    ap.add_argument("--from", dest="source", type=Path, help="a copy of the source file already downloaded")
+    args = ap.parse_args(argv)
+    now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    with tempfile.TemporaryDirectory() as tmp:
+        source = args.source
+        if source is None:
+            source = Path(tmp) / "source.csv"
+            download(vic.CSV_URL, source)
+        stretches = vic.parse(source)
+    if not stretches:
+        print("no stretches found; the old file is left as it was", file=sys.stderr)
+        return 1
+    n = vic.write_mirror(args.out, stretches, {"fetched": now})
+    print(f"wrote {args.out}: {n} stretches ({args.out.stat().st_size / 1e6:.1f} MB)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

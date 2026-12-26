@@ -248,6 +248,16 @@ def width_from_tags(tags: dict, unsealed: bool = False) -> tuple[float, str]:
     return max(2 * lane_w, MIN_LANES_WIDTH_M), "class"
 
 
+def lane_width(tags: dict, source: str, unsealed: bool) -> float:
+    """How wide `width_from_tags` took one lane to be, NaN where the road's width isn't made of our own lane widths (a
+    tagged `width`, a track, a raceway, loose surfaces): the part of a sealed road's width that a road authority's
+    survey may set (`core.road_survey`)."""
+    base = tags.get("highway", "").removesuffix("_link")
+    if unsealed or source not in ("lanes", "class") or base in ("track", "raceway"):
+        return float("nan")
+    return LANE_WIDTH.get(base, 3.0)
+
+
 def surface_class(tags: dict) -> str | None:
     """SEALED, UNSEALED or DIRT from OSM's `surface`, or None when it's missing or a value outside the lists."""
     v = str(tags.get("surface") or "").strip().lower()

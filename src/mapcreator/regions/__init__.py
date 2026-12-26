@@ -85,6 +85,11 @@ class Region:
     # one of its zones was used.
     speed_limits: Callable[[list, Settings], object] | None = None
     speed_limits_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
+    # A road authority's survey of its roads for a list of bboxes (`core.road_survey.Survey`), or None: the safety
+    # barriers beside them and how wide their lanes are, never the road's line or tags. The callable returns None without
+    # a mirror; `road_survey_attributions` has each `source`'s, credited where something of its was used.
+    road_survey: Callable[[list, Settings], object] | None = None
+    road_survey_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
     # A road authority's bridge records for a list of bboxes (`providers.tas_list.structures.Records`), or None: the
     # structures and the clearances under them, matched to OSM's bridges by the route stage (`core.bridge_records`) and
     # kept beside OSM's tags. The callable returns None without a mirror (`structures` in the settings).
@@ -357,6 +362,44 @@ def _mainland_speed_limits(epsg: int) -> Callable[[list, Settings], object]:
 
 def _mainland_speed_limits_attributions() -> dict[str, Attribution]:
     return {state: _speed_zone_provider(state).ATTRIBUTION for state in _SPEED_ZONES}
+
+
+# The road authorities' surveys (`core.road_survey`): each state's outline (`regions.states`), the setting that names its
+# mirror and the provider that reads it, which has `read(path, bbox, epsg, source)` and `ATTRIBUTION`.
+_ROAD_SURVEYS = {"VICTORIA": ("vic_road_survey", "vic.road_survey")}
+
+
+def _road_survey_provider(state: str):
+    from importlib import import_module
+
+    return import_module(f"mapcreator.providers.{_ROAD_SURVEYS[state][1]}")
+
+
+def _mainland_road_survey(epsg: int) -> Callable[[list, Settings], object]:
+    """The road authorities' surveys in the boxes (in `epsg`), from the mirrors their settings name. None where the
+    road is in none of their states, or none of those it's in has a mirror."""
+
+    def survey(boxes, settings: Settings):
+        from mapcreator.core.road_survey import Survey
+        from mapcreator.regions.states import COARSE_DEG
+
+        if not boxes:
+            return None
+        centres = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for b in boxes]
+        out = None
+        for state, (setting, _) in _ROAD_SURVEYS.items():
+            path = getattr(settings, setting, "")
+            if path and _may_be_in(centres, epsg, state, COARSE_DEG):
+                out = out or Survey()
+                for box in boxes:
+                    out = out.merged(_road_survey_provider(state).read(path, box, epsg, state))
+        return out
+
+    return survey
+
+
+def _mainland_road_survey_attributions() -> dict[str, Attribution]:
+    return {state: _road_survey_provider(state).ATTRIBUTION for state in _ROAD_SURVEYS}
 
 
 def _tas_structures(boxes, settings: Settings):
@@ -1076,6 +1119,9 @@ def australia(zone: int) -> Region:
                   # `providers.nsw.speed_zones`); the two states lie in MGA zones 54 to 56.
                   speed_limits=_mainland_speed_limits(epsg) if zone in (54, 55, 56) else None,
                   speed_limits_attributions=_mainland_speed_limits_attributions() if zone in (54, 55, 56) else {},
+                  # The road authorities' surveys (`_ROAD_SURVEYS`): Victoria's (`providers.vic.road_survey`).
+                  road_survey=_mainland_road_survey(epsg),
+                  road_survey_attributions=_mainland_road_survey_attributions(),
                   # The Cities of Melbourne's and Sydney's street trees (`providers.councils.street_trees`), in MGA
                   # zones 55 and 56.
                   street_trees=_council_street_trees(epsg) if zone in (55, 56) else None)

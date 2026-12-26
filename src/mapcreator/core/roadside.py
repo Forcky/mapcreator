@@ -17,6 +17,9 @@ Each run gets two meshes:
 - `1WALL_RAIL_*`: an invisible, taller collision wall at the same line. Any
   physics mesh named WALL is a solid barrier in AC.
 
+Where a road authority has surveyed its barriers (`core.road_survey`), its survey says where they stand and which are
+concrete or wire rope instead of rail (`guard_rails(kinds=)`).
+
 Both ends of the road are closed too (`end_walls`): an invisible wall across
 the road and well past its verges, so no car, and no AI that turns round at the
 end of its line, drives off the end of the generated world.
@@ -27,8 +30,10 @@ from __future__ import annotations
 import numpy as np
 from scipy.ndimage import binary_closing, binary_dilation, binary_opening, median_filter
 
+from mapcreator.core import road_survey
 from mapcreator.core.scene import LocalFrame, Mesh
 
+RAIL, CONCRETE, WIRE = (road_survey.CODES[k] for k in (road_survey.RAIL, road_survey.CONCRETE, road_survey.WIRE))
 PROBE_BEYOND_EDGE_M = 7.0
 DROP_M = 2.0
 RAIL_OFFSET_M = 1.0  # from the road edge, on the verge
@@ -42,6 +47,14 @@ STEP_M = 2.0
 BEAM = (0.45, 0.75)  # metres above the verge
 POST_W = 0.12
 COLLIDER = (-0.3, 1.0)
+# A concrete barrier's section, (metres towards the road from its middle, metres up): an 820 mm high F-shape, drawn the
+# same on both faces; and a wire rope one's four ropes on thin posts. Shapes are typical, not surveyed.
+CONCRETE_SECTION = ((-0.30, -0.2), (-0.30, 0.075), (-0.18, 0.255), (-0.11, 0.82), (0.11, 0.82), (0.18, 0.255),
+                    (0.30, 0.075), (0.30, -0.2))
+CONCRETE_MATERIAL = "bridge_concrete"  # `crossing_roads.CONCRETE`
+WIRE_ROPES_M = (0.48, 0.56, 0.64, 0.72)
+WIRE_ROPE_W = 0.02
+WIRE_POST_W = 0.06
 END_WALL_INSET_M = 1.0  # from each end of the road
 END_WALL_HALF_M = 30.0  # either side of the centreline: the road, its verges and some terrain
 END_WALL = (-1.0, 3.0)  # below the lower and above the higher of road and ground
@@ -114,10 +127,11 @@ def clear_mouths(masks: dict[str, np.ndarray], mouths: dict[str, np.ndarray], s:
 
 def guard_rails(s, xy, z, heading, half_l, half_r, slope_l, slope_r, dem_sample, frame: LocalFrame,
                 allowed: np.ndarray | None = None, masks: dict | None = None,
-                behind: dict | None = None) -> tuple[list[Mesh], dict]:
+                behind: dict | None = None, kinds: dict | None = None) -> tuple[list[Mesh], dict]:
     """Guard rails where the ground drops beside the road (`rail_masks`, or `masks`). `behind`, per side: (metres
     beyond the road's edge, height above it) per station where a rail stands elsewhere than RAIL_OFFSET_M out on the
-    verge (finite there): a kerbed town road's, behind its footpath (`core.kerbs`)."""
+    verge (finite there): a kerbed town road's, behind its footpath (`core.kerbs`), or one surveyed elsewhere. `kinds`, per
+    side: each station's kind of barrier (`road_survey.CODES`), or None where all are rails."""
     nrm = np.column_stack([-np.sin(heading), np.cos(heading)])
     meshes: list[Mesh] = []
     stats = {}
@@ -128,7 +142,8 @@ def guard_rails(s, xy, z, heading, half_l, half_r, slope_l, slope_r, dem_sample,
     for side, sign, half, slope in (("L", 1.0, half_l, slope_l), ("R", -1.0, half_r, slope_r)):
         edge_h = z - slope * half
         mask = masks[side]
-        runs = _runs(mask)
+        kind = np.asarray(kinds[side]) if kinds is not None else np.full(len(s), RAIL)
+        runs = [(a, b) for i0, i1 in _runs(mask) for a, b in _by_kind(kind, i0, i1)]
         stats[side] = {"runs": len(runs), "metres": round(float(mask.sum() * step), 1)}
         for k, (i0, i1) in enumerate(runs):
             idx = np.arange(i0, i1 + 1, stride)
@@ -150,9 +165,17 @@ def guard_rails(s, xy, z, heading, half_l, half_r, slope_l, slope_r, dem_sample,
                     base = np.where(use, edge_h[part] + np.where(use, b_h, 0.0), base)
                 off = (half[part] + beyond) * sign
                 line = xy[part] + nrm[part] * off[:, None]
-                meshes.append(_rail_visual(f"RAIL_{name}", line, base, frame))
+                draw = {CONCRETE: _concrete_visual, WIRE: _wire_visual}.get(int(kind[i1]), _rail_visual)
+                meshes.append(draw(f"RAIL_{name}", line, base, frame))
                 meshes.append(_collider(f"1WALL_RAIL_{name}", line, base, frame))
     return meshes, stats
+
+
+def _by_kind(kind: np.ndarray, i0: int, i1: int) -> list[tuple[int, int]]:
+    """A barrier's run cut where its kind changes. Two pieces share a station, so nothing gets between them; a piece's
+    kind is its last station's."""
+    cuts = [i0, *(np.flatnonzero(np.diff(kind[i0:i1 + 1])) + i0), i1]
+    return [(a, b) for a, b in zip(cuts, cuts[1:]) if b > a]
 
 
 def end_walls(s, xy, z, heading, dem_sample, frame: LocalFrame) -> list[Mesh]:
@@ -191,27 +214,90 @@ def _strip(line: np.ndarray, lo: np.ndarray, hi: np.ndarray, frame: LocalFrame, 
     return pos, uv, tri
 
 
+def _concrete_visual(name: str, line: np.ndarray, base: np.ndarray, frame: LocalFrame) -> Mesh:
+    """A concrete barrier: its section swept along the line, flat shaded, with its ends closed."""
+    t = np.gradient(line, axis=0)
+    t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
+    n = np.column_stack([-t[:, 1], t[:, 0]])
+    dist = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))])
+    pos, uv, tri, normal, count = [], [], [], [], 0
+    up = 0.0
+    for (x0, y0), (x1, y1) in zip(CONCRETE_SECTION, CONCRETE_SECTION[1:]):
+        face = np.empty((2 * len(line), 3))
+        for k, (x, y) in enumerate(((x0, y0), (x1, y1))):
+            p = line + n * x
+            face[k::2] = frame.to_ac(p[:, 0], p[:, 1], base + y)
+        width = float(np.hypot(x1 - x0, y1 - y0))
+        out = np.array([y0 - y1, x1 - x0]) / width  # across and up, away from the barrier's middle
+        nx = n * out[0]
+        flat = np.repeat(np.column_stack([nx[:, 0], np.full(len(line), out[1]), -nx[:, 1]]), 2, axis=0)
+        i = np.arange(len(line) - 1) * 2
+        quads = np.concatenate([np.column_stack([i, i + 2, i + 1]), np.column_stack([i + 1, i + 2, i + 3])])
+        pos.append(face)
+        uv.append(np.column_stack([np.repeat(dist / 4.0, 2), np.tile([up / 4.0, (up + width) / 4.0], len(line))]))
+        normal.append(flat)
+        tri.append(quads + count)
+        count += len(face)
+        up += width
+    for k, sign in ((0, -1.0), (len(line) - 1, 1.0)):
+        p = np.array([frame.to_ac(*(line[[k]] + n[[k]] * x).T, base[[k]] + y)[0] for x, y in CONCRETE_SECTION])
+        pos.append(p)
+        uv.append(np.array(CONCRETE_SECTION) / 4.0)
+        normal.append(np.tile([sign * t[k, 0], 0.0, -sign * t[k, 1]], (len(p), 1)))
+        # The section isn't convex: its two halves are fans about the top's corners.
+        tri.append(np.array([[3, 0, 1], [3, 1, 2], [4, 6, 7], [4, 5, 6], [3, 4, 7], [3, 7, 0]]) + count)
+        count += len(p)
+    pos, normal, tri = np.concatenate(pos), np.concatenate(normal), np.concatenate(tri)
+    # Each triangle wound to face its normal.
+    cross = np.cross(pos[tri[:, 1]] - pos[tri[:, 0]], pos[tri[:, 2]] - pos[tri[:, 0]])
+    away = (cross * normal[tri[:, 0]]).sum(axis=1) < 0
+    tri[away] = tri[away][:, [0, 2, 1]]
+    return Mesh(name, CONCRETE_MATERIAL, pos.astype(np.float32), normal.astype(np.float32),
+                np.concatenate(uv).astype(np.float32), tri.astype(np.int64))
+
+
+def _wire_visual(name: str, line: np.ndarray, base: np.ndarray, frame: LocalFrame) -> Mesh:
+    """A wire rope barrier: its ropes as thin ribbons, and a thin post at each sample."""
+    parts = [_strip(line, base + h - WIRE_ROPE_W / 2, base + h + WIRE_ROPE_W / 2, frame, 4.0) for h in WIRE_ROPES_M]
+    posts = _posts(line, base - 0.15, base + WIRE_ROPES_M[-1] + 0.04, WIRE_POST_W, frame)
+    pos, uv, tri, count = [], [], [], 0
+    for p, u, t in parts + posts:
+        pos.append(p)
+        uv.append(u)
+        tri.append(t + count)
+        count += len(p)
+    pos = np.concatenate(pos)
+    return Mesh(name, "rail", pos.astype(np.float32), np.tile([0.0, 1.0, 0.0], (len(pos), 1)).astype(np.float32),
+                np.concatenate(uv).astype(np.float32), np.concatenate(tri).astype(np.int64))
+
+
+def _posts(line, lo, hi, width: float, frame: LocalFrame) -> list[tuple]:
+    """A thin crossed pair of quads at each point of `line`."""
+    d = np.diff(line, axis=0)
+    t = np.vstack([d, d[-1:]])
+    t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
+    out = []
+    for vec in (t, np.column_stack([-t[:, 1], t[:, 0]])):
+        a, b = line - vec * width / 2, line + vec * width / 2
+        quad = np.stack([frame.to_ac(a[:, 0], a[:, 1], lo), frame.to_ac(b[:, 0], b[:, 1], lo),
+                         frame.to_ac(b[:, 0], b[:, 1], hi), frame.to_ac(a[:, 0], a[:, 1], hi)], axis=1)
+        v = np.arange(len(line))[:, None] * 4 + np.arange(4)[None, :]
+        front = np.concatenate([v[:, [0, 1, 2]], v[:, [0, 2, 3]]])
+        out.append((quad.reshape(-1, 3), np.tile([[0.0, 1.0], [0.05, 1.0], [0.05, 0.0], [0.0, 0.0]], (len(line), 1)),
+                    np.concatenate([front, front[:, [0, 2, 1]]])))
+    return out
+
+
 def _rail_visual(name: str, line: np.ndarray, base: np.ndarray, frame: LocalFrame) -> Mesh:
     pos, uv, tri = _strip(line, base + BEAM[0], base + BEAM[1], frame, 4.0)
     parts_pos, parts_uv, parts_tri = [pos], [uv], [tri]
     count = len(pos)
-    # Posts at each sample: a thin crossed pair of quads from just below the verge to the beam top.
-    d = np.diff(line, axis=0)
-    t = np.vstack([d, d[-1:]])
-    t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
-    for vec in (t, np.column_stack([-t[:, 1], t[:, 0]])):
-        a, b = line - vec * POST_W / 2, line + vec * POST_W / 2
-        lo, hi = base - 0.15, base + BEAM[1]
-        quad = np.stack([frame.to_ac(a[:, 0], a[:, 1], lo), frame.to_ac(b[:, 0], b[:, 1], lo),
-                         frame.to_ac(b[:, 0], b[:, 1], hi), frame.to_ac(a[:, 0], a[:, 1], hi)], axis=1)
-        qp = quad.reshape(-1, 3)
-        quv = np.tile([[0.0, 1.0], [0.05, 1.0], [0.05, 0.0], [0.0, 0.0]], (len(line), 1))
-        v = count + np.arange(len(line))[:, None] * 4 + np.arange(4)[None, :]
-        front = np.concatenate([v[:, [0, 1, 2]], v[:, [0, 2, 3]]])
-        parts_pos.append(qp)
-        parts_uv.append(quv)
-        parts_tri.append(np.concatenate([front, front[:, [0, 2, 1]]]))
-        count += len(qp)
+    # Posts at each sample, from just below the verge to the beam top.
+    for p, u, v in _posts(line, base - 0.15, base + BEAM[1], POST_W, frame):
+        parts_pos.append(p)
+        parts_uv.append(u)
+        parts_tri.append(v + count)
+        count += len(p)
     positions = np.concatenate(parts_pos)
     normals = np.tile([0.0, 1.0, 0.0], (len(positions), 1))
     return Mesh(name, "rail", positions.astype(np.float32), normals.astype(np.float32),

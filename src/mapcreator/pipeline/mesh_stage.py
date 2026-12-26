@@ -42,7 +42,8 @@ from mapcreator.core import parking as parking_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import signs as signs_core
 from mapcreator.core import street_lights as lights_core
-from mapcreator.core import crossing_roads, rail_and_paths, railways, stone_arches
+from mapcreator.core import centreline as cl
+from mapcreator.core import crossing_roads, rail_and_paths, railways, road_survey, stone_arches
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import water as water_core
@@ -100,6 +101,7 @@ PARKING = "parking.json"
 LANES = "lanes.json"
 # The bus stops as drawn (`core.bus_stops`): each with its shelter or bench, or why not.
 BUS_STOPS = "bus_stops.json"
+SURVEYED_LEVEL_M = 0.6  # a barrier coded as 1-5 m out keeps to the verge where the ground there is further than this off the road
 STREET_LIGHTS = "street_lights.npz"  # where a street light may stand (`core.street_lights.Plan`), for the track stage
 # The speed limits the furniture used (`core.speed_zones`): where a government's speed zones covered the route, and
 # where they and OSM's `maxspeed` agree or disagree, with the disagreeing stretches.
@@ -628,6 +630,33 @@ def speed_limits(region, settings: Settings, c, runs: list[dict]):
     return forward, backward, summary, [region.speed_limits_attributions[k] for k in sorted(used)]
 
 
+def _surveyed_places(survey: road_survey.Along, masks: dict, behind: dict | None, c, sec, meshes: list,
+                     frame: LocalFrame) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """`roadside.guard_rails(behind=)` with the surveyed barriers' own distances from the road, standing on the ground
+    built. `behind`, a kerbed road's, goes first. One coded only by how far out it is keeps to the verge where the ground
+    there is much above or below the road's edge: the survey's band is 1 to 5 m, and a real one stands on the level part."""
+    s, xy, nrm = c["s"], c["xy"], cl.normals(c["heading"])
+    half = {"L": sec["half_left"], "R": sec["half_right"]}
+    slope = {"L": sec["slope_left"], "R": sec["slope_right"]}
+    beyond = road_survey.beyond_edge(s, survey, half)
+    out = {}
+    for k, sign in (("L", 1.0), ("R", -1.0)):
+        kerbed = behind[k] if behind is not None else (np.full(len(s), np.nan), np.full(len(s), np.nan))
+        off, up = (np.array(a, float) for a in kerbed)
+        rows = np.flatnonzero(masks[k] & np.isfinite(beyond[k]) & ~np.isfinite(off))
+        if len(rows):
+            pts = xy[rows] + nrm[rows] * (sign * (half[k][rows] + beyond[k][rows]))[:, None]
+            areas = [(*pts[g].min(axis=0) - 1.0, *pts[g].max(axis=0) + 1.0)
+                     for g in np.split(np.arange(len(rows)), np.arange(100, len(rows), 100))]
+            ground = stub_closures.TopSurface(meshes, frame, areas)(pts[:, 0], pts[:, 1])
+            rise = ground - (c["z"] - slope[k] * half[k])[rows]
+            level = np.isfinite(rise) & ((np.abs(rise) <= SURVEYED_LEVEL_M) | np.isfinite(survey.mapped[k][rows]))
+            off[rows] = np.where(level, beyond[k][rows], np.nan)
+            up[rows] = np.where(level, rise, np.nan)
+        out[k] = (off, up)
+    return out
+
+
 def _signals(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, runs,
              blocked: dict[str, np.ndarray] | None, kerb: _Kerbed | None = None) -> signals.Built:
     """The traffic signals along the route and the street-name blades at its named junctions (`core.signals`), their
@@ -1068,6 +1097,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if fine.any():  # only where the DEM shows real drops: a coarse one shows hillsides as cliffs
         masks = roadside.rail_masks(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"], sec["half_right"],
                                     sec["slope_left"], sec["slope_right"], dem.sample, allowed=fine)
+    # A road authority's survey (`core.road_survey`) goes before the ground's slope, wherever it covers, on any DEM.
+    survey = section_stage.road_survey(work) if place is None else None
+    rail_kinds, survey_stats = None, None
+    if survey is not None:
+        masks, rail_kinds, survey_stats = road_survey.rails(c["s"], survey, masks)
     # The route's own bridges: rails on both sides wherever the deck stands clear of the ground, on any DEM.
     on_bridge = roadside.bridge_mask(c["s"], c["bridge"], c["z"] - c["z_raw"]) if "bridge" in c else no_rail
     if on_bridge.any():
@@ -1077,7 +1111,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if tun:  # and in a tunnel its wall
         masks = {side: mask & ~tun.walls[side] for side, mask in masks.items()}
     driveway_stats = {"found": len(drive)} if drive else None
-    if fine.any() or on_bridge.any():
+    if fine.any() or on_bridge.any() or survey is not None:
         if crossing_plan.masks is not None:
             masks, _ = roadside.clear_mouths(masks, crossing_plan.masks, c["s"])
         if mouths is not None:
@@ -1089,10 +1123,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             # The driveways a rail used to run across: a rail now ends either side of each.
             driveway_stats["rail_gaps"] = sum(
                 bool((before[m.side] & ~masks[m.side] & (c["s"] >= m.s0) & (c["s"] <= m.s1)).any()) for m in drive)
+        behind = kerb.kerbs.rail_offsets() if kerb is not None else None
+        if survey is not None:
+            behind = _surveyed_places(survey, masks, behind, c, sec, meshes, frame)
         rails, rail_stats = roadside.guard_rails(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"],
                                                  sec["half_right"], sec["slope_left"], sec["slope_right"],
                                                  dem.sample, frame, allowed=fine, masks=masks,
-                                                 behind=kerb.kerbs.rail_offsets() if kerb is not None else None)
+                                                 behind=behind, kinds=rail_kinds)
+        if survey_stats is not None:
+            rail_stats["survey"] = survey_stats
         if on_bridge.any():
             rail_stats["on_bridges_m"] = round(float(on_bridge.sum() * (c["s"][1] - c["s"][0])), 1)
     meshes += rails
