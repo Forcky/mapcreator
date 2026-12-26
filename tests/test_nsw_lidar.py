@@ -81,6 +81,16 @@ def test_a_road_inside_the_tiles_is_built_on_them_and_the_5_m_dem_is_the_ground_
     assert (five.dataset, coarse.dataset[:8]) == ("five", "1 second")
 
 
+def test_the_road_is_looked_for_in_the_tiles_own_heights_alone(root, tmp_path):
+    dem, xy = national(root, tmp_path), line(737050, 737250)
+    assert not dem.lidar_mask(xy).any()  # nothing chosen yet
+    dem.load_corridor(xy, 800)
+    hole = line(737148, 737152, 6296150)
+    assert dem.lidar_mask(xy).all() and not dem.lidar_mask(hole).any()
+    assert dem.sample_own(*xy.T) == pytest.approx(700) and np.isnan(dem.sample_own(*hole.T)).all()
+    assert dem.sample_own(hole[:, :1], hole[:, 1:]).shape == (100, 1)
+
+
 def test_a_road_that_leaves_the_tiles_never_takes_them(root, tmp_path):
     dem, xy = national(root, tmp_path), line(737050, 737301)
     dem.load_corridor(xy, 50)

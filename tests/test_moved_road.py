@@ -95,4 +95,4 @@ def test_bridges_rings_corners_and_level_crossings_are_held():
 
 def test_the_attribution_says_how_much_moved():
     note = roads.selection_note({"overpass_filter": "x", "followed_m": "4508"}, build="test")
-    assert "4508 m of the route was moved" in note and "State of Tasmania, CC BY 4.0" in note
+    assert "4508 m of the route was moved" in note and "credited above" in note

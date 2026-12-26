@@ -90,6 +90,10 @@ class NswLidar1m:
     def covers(self, lon_min: float, lat_min: float, lon_max: float, lat_max: float) -> bool:
         return bool(self._footprint.contains(shapely.box(lon_min, lat_min, lon_max, lat_max)))
 
+    def has(self, line_xy) -> np.ndarray:
+        """Which points have the survey's own data, whatever is beyond it."""
+        return np.isfinite(self.mosaic.sample(line_xy[:, 0], line_xy[:, 1]))
+
     def load_corridor(self, line_xy, buffer_m: float) -> int:
         return self.mosaic.load_corridor(line_xy, buffer_m) + self.beyond.load_corridor(line_xy, buffer_m)
 

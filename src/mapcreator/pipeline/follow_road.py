@@ -27,21 +27,22 @@ def follow(route, data: dict, tracks: dict, tagged: list[dict] | None, region, s
            ) -> tuple[moved_road.MovedRoad | None, dict]:
     """How the route's roads move (None: not at all), and what road_line.json and the build's log say of it.
     `tagged`: the tagged road nodes, for the level crossings."""
-    dem = region.elevation(settings)
-    if getattr(dem, "resolution_m", 99.0) > FINE_DEM_M or not hasattr(dem, "lidar_mask"):
-        return None, {"left": "no height model fine enough here"}
     to_xy = region.to_xy()
     both = {"elements": list({(e["type"], e["id"]): e for e in tracks["elements"] + data["elements"]}.values())}
     line = moved_road.node_line(route, both, to_xy)
     if line is None:
         return None, {"left": "the route isn't one run of whole roads"}
-    dem.load_corridor(line.xy, CORRIDOR_M)
+    dem = region.elevation(settings)
+    dem.load_corridor(line.xy, CORRIDOR_M)  # first: outside Tasmania this is what picks the height model
+    if getattr(dem, "resolution_m", 99.0) > FINE_DEM_M or not hasattr(dem, "lidar_mask"):
+        return None, {"left": "no height model fine enough here"}
     try:
         dem.lidar_mask(line.xy[:1])
     except Exception as e:  # noqa: BLE001 - without knowing where the model is fine, no line is moved on its word
         log.warning("LiDAR index unavailable (%s: %s); the road stays as mapped", type(e).__name__, e)
         return None, {"left": "the LiDAR index is unavailable"}
-    found = road_bench.follow(line.xy, dem.sample, fine=dem.lidar_mask, hold=_hold(line, both, tagged or []),
+    heights = getattr(dem, "sample_own", dem.sample)  # a hole filled in from a coarser model would hide a shore
+    found = road_bench.follow(line.xy, heights, fine=dem.lidar_mask, hold=_hold(line, both, tagged or []),
                               others=_others(line, both, to_xy))
     moved = [t for t in found.stretches if t.left is None]
     size = np.hypot(*found.move.T)

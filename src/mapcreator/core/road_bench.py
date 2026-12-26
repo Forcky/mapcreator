@@ -48,6 +48,7 @@ MOVE_MIN_M = 2.0  # a path nearer than this to the line leaves it alone
 JOIN_GAP_M = 40.0  # stretches nearer than this along the road are one
 CARRY_GAP_M = 160.0  # and up to this where the path between them is flatter ground than the line
 CARRY = ("", "flat_already", "no_strip", "open_ground")  # with no other reason to stay in it
+WRONG = ("on_road", "other_road")  # the path is on something else: a stretch up to CARRY_GAP_M beside it goes with it
 FADE_M = 20.0  # past a stretch's ends the move fades out over this, or FADE_PER_M for each metre it moves there
 FADE_PER_M = 8.0
 WINDOW_M = 60.0  # the ground is judged over this much of the road at a time
@@ -236,8 +237,8 @@ def _reasons(on_line, on_path, grade, rival_cost, rival_at, off, is_fine, edged,
 
 def _judge(s, p, move, size, reasons, hold, flatter, tight=()) -> Followed:
     """Which cross-sections move. A short gap between two stretches that do moves with them, unless something there says
-    the path is not the road: the same path is the road on both sides of it. `flatter`: how much flatter across the
-    path is than the line."""
+    the path is not the road: the same path is the road on both sides of it. A short one beside a place where the path is
+    on something else stays. `flatter`: how much flatter across the path is than the line."""
     n = len(s)
     why = np.full(n, "", dtype=object)
     for name, on in reasons:
@@ -251,6 +252,11 @@ def _judge(s, p, move, size, reasons, hold, flatter, tight=()) -> Followed:
     for a, b in _stretches(good, 0):  # too short to say anything
         if (b - a) * STEP_M < MIN_M:
             good[a:b] = False
+    near = int(JOIN_GAP_M / STEP_M)
+    for a, b in _stretches(good, 0):  # the same path was on something else just before or after
+        beside = np.r_[why[max(0, a - near):a], why[b:b + near]].astype(str)
+        if (b - a) * STEP_M <= CARRY_GAP_M and np.isin(beside, WRONG).any():
+            good[a:b], why[a:b] = False, beside[np.isin(beside, WRONG)][0]
     for a, b in _stretches(~good, 0):
         if a == 0 or b == n:
             continue

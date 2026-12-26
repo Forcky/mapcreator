@@ -173,8 +173,8 @@ def selection_note(sel: dict[str, str], *, build: str, source_url: str = "") -> 
     at = f" at {source_url}" if source_url else ""
     if sel.get("followed_m"):
         rest = selection_note({k: v for k, v in sel.items() if k != "followed_m"}, build=build, source_url=source_url)
-        return (f"{rest} {sel['followed_m']} m of the route was moved sideways onto the road seen in the State's 2 m "
-                f"height model, © State of Tasmania, CC BY 4.0 (src/mapcreator/core/road_bench.py{at}).")
+        return (f"{rest} {sel['followed_m']} m of the route was moved sideways onto the road seen in the height "
+                f"model that the track's ground is built on, credited above (src/mapcreator/core/road_bench.py{at}).")
     if sel.get("redrawn_ways"):
         rest = selection_note({k: v for k, v in sel.items() if k != "redrawn_ways"}, build=build, source_url=source_url)
         return (f"{rest} Short stretches of its way {', '.join(sel['redrawn_ways'].split())} were redrawn to follow the "

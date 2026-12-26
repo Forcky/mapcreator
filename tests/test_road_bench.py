@@ -68,6 +68,17 @@ def test_only_where_the_model_is_fine():
     assert np.abs(f.xy[(f.s > 360) & (f.s < 540), 1] - 9.0).max() < 1.0
 
 
+def test_a_short_stretch_beside_a_strip_that_is_not_the_road_stays_too():
+    s = np.arange(0, 600, 4.0)
+    p, move = np.column_stack([s, 0 * s]), np.column_stack([0 * s, 0 * s + 9.0])
+
+    def moved(clear_m):
+        on = [("on_road", (s > 200) & ~((s > 300) & (s < 300 + clear_m)))]
+        return road_bench._judge(s, p, move, np.full(len(s), 9.0), on, [], np.ones(len(s))).move.any(axis=1)
+    assert moved(100)[s < 180].all() and not moved(100)[s > 280].any()
+    assert moved(250)[(s > 310) & (s < 540)].all()
+
+
 def test_beside_missing_heights_it_stays():
     hill = _hill(9.0)
     f = road_bench.follow(_line(), lambda x, y: np.where(y > 18, np.nan, hill(x, y)))
