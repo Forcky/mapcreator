@@ -14,6 +14,12 @@ cite it), the way the road markings are:
   for each direction of travel. The limit is a State road's own speed zone where one covers the route, else
   OpenStreetMap's `maxspeed` (`core.speed_zones`); a zone may differ by direction (a buffer zone before a town),
   so each direction's signs follow its own limit.
+- **Floodway signs** where a state records a stretch made to be flooded (`core.gates`): a yellow FLOODWAY diamond facing
+  each way's traffic FLOODWAY_ADVANCE_M before it, and a depth gauge on each side of the road at the floodway, its zero
+  at the road's lowest edge there. After Wingecarribee Shire Council's standard drawing SD160 (issue A, 2021, following
+  AS 1742.2): the FLOODWAY sign 80 to 120 m ahead where the design speed is under 75 km/h and 120 to 180 m up to 90, and
+  gauges marked every 0.2 m to 2 m at every floodway. The boards' sizes are estimates. Floodways close together share
+  their signs.
 
 The textures are drawn here into one atlas: the numerals are in Overpass (`core.lettering`, SIL OFL 1.1), the sign
 font the traffic lights research chose (Q7, 24 Nov 2026); they were in Pillow's built-in Aileron before.
@@ -64,6 +70,13 @@ SIGN_BOTTOM_M = 1.5
 SIGN_OFFSET_M = 2.0
 RAMP_SHIFT_M = 12.0  # a CAM or a speed sign due on a pram ramp moves along by at most this, or isn't put up
 SIGN_FROM_START_M = 70.0  # the repeater near each layout's start: past the start gate (50 m)
+FLOODWAY_ADVANCE_M = 120.0  # what the drawing's two lower speed bands share
+FLOODWAY_SIDE_M = 0.75  # the diamond's side
+FLOODWAY_BOTTOM_M = 1.2  # its lowest corner above the verge
+GAUGE_BOARD = (0.3, 2.0)  # marked every GAUGE_STEP_M
+GAUGE_STEP_M = 0.2
+FLOODWAY_CELLS = 4  # the atlas rows its faces take
+SIGNS_APART_M = 6.0  # a floodway's sign keeps this far along the road from any other sign on its side
 POST_R = 0.04
 # A guide post's reflector, on each of its two faces (a separate quad for the reflective material): its width, its
 # height and how far its top is below the post's top. The black band behind it runs 0.1-0.41 m below the top.
@@ -100,9 +113,11 @@ class Atlas:
     cells: dict  # name -> (u0, v0, u1, v1)
 
 
-def atlas(limits: list[int]) -> Atlas:
-    """Every face the furniture needs, in one texture: guide post faces, CAM chevrons, speed signs."""
-    rows = 1 + (len(limits) + COLS - 1) // COLS
+def atlas(limits: list[int], floodways: bool = False) -> Atlas:
+    """Every face the furniture needs, in one texture: guide post faces, CAM chevrons, speed signs, and with
+    `floodways` the FLOODWAY sign and the depth gauge."""
+    limit_rows = 1 + (len(limits) + COLS - 1) // COLS
+    rows = limit_rows + (FLOODWAY_CELLS if floodways else 0)
     img = Image.new("RGB", (COLS * CELL, rows * CELL), (240, 240, 236))
     d = ImageDraw.Draw(img)
     cells = {}
@@ -139,6 +154,23 @@ def atlas(limits: list[int]) -> Atlas:
         cx, cy, r = (x0 + x1) / 2, y0 + (y1 - y0) / 2, w * 0.44
         d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(210, 20, 30), width=int(w * 0.09))
         d.text((cx, cy), str(limit), fill=(15, 15, 15), font=font, anchor="mm")
+    if floodways:
+        x0, y0, x1, y1 = cell("floodway", 0, limit_rows, 4.0, 4.0)
+        d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 210, 0))
+        cx, cy, r = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2
+        ring = r * 0.93
+        d.polygon([(cx, cy + ring), (cx + ring, cy), (cx, cy - ring), (cx - ring, cy)], outline=(15, 15, 15), width=9)
+        text = "FLOODWAY"
+        d.text((cx, cy), text, fill=(15, 15, 15), font=lettering.fit(d, text, r * 1.45, r * 0.6), anchor="mm")
+        x0, y0, x1, y1 = cell("gauge", 4, limit_rows, 0.6, 4.0)
+        d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 250, 250))
+        per_m = (y1 - y0) / GAUGE_BOARD[1]
+        for k in range(1, round(GAUGE_BOARD[1] / GAUGE_STEP_M) + 1):
+            y = y1 - k * GAUGE_STEP_M * per_m
+            d.rectangle([x0, y, x1 - 1, y + 3], fill=(15, 15, 15))
+            label = f"{k * GAUGE_STEP_M:.1f}"
+            d.text(((x0 + x1) / 2, y + GAUGE_STEP_M * per_m / 2 + 2), label, fill=(15, 15, 15), anchor="mm",
+                   font=lettering.fit(d, label, (x1 - x0) * 0.8, GAUGE_STEP_M * per_m * 0.62))
     return Atlas(img, cells)
 
 
@@ -164,7 +196,8 @@ def _spacing(radius: float, outside: bool) -> float:
 
 def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, superelevation, limits,
               frame: LocalFrame, rail_l=None, rail_r=None, unsealed=None, mouth_l=None,
-              mouth_r=None, no_cams=None, kerbs=None, limits_reverse=None, ramps=None) -> tuple[list[Mesh], dict, Atlas]:
+              mouth_r=None, no_cams=None, kerbs=None, limits_reverse=None, floodways=(),
+              ramps=None) -> tuple[list[Mesh], dict, Atlas]:
     """Guide posts, CAMs and speed signs along the road: meshes (in AC axes), a summary, and the texture atlas
     their material uses.
 
@@ -181,6 +214,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     stand on the footpath, `kerbs.POST_BEHIND_M` behind the kerb face. `ramps`: the ground the pram ramps on those
     kerbs take (`core.pram_ramps.zone`): a CAM or a speed sign due on one moves along to the nearest station clear of it,
     by at most RAMP_SHIFT_M.
+    `floodways`: the stations of the floodways on the road (`core.gates`), which get their signs and depth gauges.
     """
     n = len(s)
     step = float(s[1] - s[0]) if n > 1 else 1.0
@@ -203,7 +237,8 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     limits = np.asarray(limits, dtype=float)
     back = limits if limits_reverse is None else np.asarray(limits_reverse, dtype=float)
     known = sorted({int(v) for v in np.concatenate([limits, back]) if np.isfinite(v)})
-    tex = atlas(known)
+    floods = sorted(int(np.argmin(np.abs(np.asarray(s) - f))) for f in floodways)
+    tex = atlas(known, bool(floods))
     builder = _Builder(tex)
 
     def kerbed(i, side) -> bool:
@@ -316,6 +351,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
             posts[side] += 1
 
     signs = 0
+    standing = {"L": [], "R": []}  # the stations of the signs put up on each side
     known_at, back_at = np.isfinite(limits), np.isfinite(back)
     changes = [i for i in range(1, n) if known_at[i] and known_at[i - 1] and limits[i] != limits[i - 1]]
     back_changes = [i for i in range(1, n) if back_at[i] and back_at[i - 1] and back[i] != back[i - 1]]
@@ -334,12 +370,16 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         i = off_ramps(i, side)
         if i is None:
             continue
+        standing[side].append(float(s[i]))
         e, nn, h = point(i, side, SIGN_OFFSET_M)
         builder.sign(e, nn, h, tangent[i] * facing, SIGN_BOARD, SIGN_BOTTOM_M, front=f"speed_{int(value)}",
                      back="metal", back_reflects=False)
         signs += 1
+    flood_stats = _floodway_signs(floods, s, z, half, slope, tangent, mouths, standing, point, builder) if floods else None
     meshes = builder.meshes(frame)
     stats = {"guide_posts": posts, "cam_curves": curves, "cams": cams, "speed_signs": signs, "speed_limits": known}
+    if flood_stats is not None:
+        stats["floodways"] = flood_stats
     if mouths is not None:
         stats["side_road_mouths"] = in_mouth
     if no_cams is not None:
@@ -349,6 +389,42 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     if ramps is not None:
         stats["off_pram_ramps"] = ramp_moves
     return meshes, stats, tex
+
+
+def _floodway_signs(floods: list[int], s, z, half, slope, tangent, mouths, standing, point, builder) -> dict:
+    """A depth gauge either side of the road at each floodway (station indices, in order), and a FLOODWAY sign ahead of
+    each group of them for either way's traffic: those nearer each other than a sign's distance from both share one. A
+    sign that would stand off the road's end is left out."""
+    out = {"floodways": len(floods), "signs": 0, "gauges": 0}
+
+    def put(i, side, facing, drawn, kind):
+        clear = np.ones(len(s), bool) if mouths is None else ~mouths[side]
+        for at in standing[side]:
+            clear &= np.abs(s - at) >= SIGNS_APART_M
+        if not clear.any():
+            return
+        i = _clear_station(i, ~clear)
+        standing[side].append(float(s[i]))
+        drawn(i, *point(i, side, SIGN_OFFSET_M), tangent[i] * facing)
+        out[kind] += 1
+
+    def gauge(i, e, n, h, along):
+        low = min(z[i] - slope[side][i] * half[side][i] for side in "LR")
+        builder.sign(e, n, h, along, GAUGE_BOARD, low - h, front="gauge", back="metal", back_reflects=False)
+
+    def diamond(i, e, n, h, along):
+        builder.diamond(e, n, h, along, FLOODWAY_SIDE_M, FLOODWAY_BOTTOM_M, "floodway")
+
+    for i in floods:
+        put(i, "L", 1.0, gauge, "gauges")
+        put(i, "R", -1.0, gauge, "gauges")
+    for k, i in enumerate(floods):
+        if (k == 0 or s[i] - s[floods[k - 1]] > 2 * FLOODWAY_ADVANCE_M) and s[i] - s[0] >= FLOODWAY_ADVANCE_M:
+            put(int(np.searchsorted(s, s[i] - FLOODWAY_ADVANCE_M)), "L", 1.0, diamond, "signs")
+        if (k == len(floods) - 1 or s[floods[k + 1]] - s[i] > 2 * FLOODWAY_ADVANCE_M) and (
+                s[-1] - s[i] >= FLOODWAY_ADVANCE_M):
+            put(int(np.searchsorted(s, s[i] + FLOODWAY_ADVANCE_M)), "R", -1.0, diamond, "signs")
+    return out
 
 
 def _clear_station(i: int, blocked: np.ndarray) -> int:
@@ -371,13 +447,17 @@ class _Builder:
         # positions, normals, uvs, triangles
         self.parts = {m: ([], [], [], []) for m in (MATERIAL, REFLECTOR_MATERIAL, RETRO_MATERIAL)}
 
-    def _quad(self, corners, normal, cell, material=MATERIAL):
+    def _quad(self, corners, normal, cell, material=MATERIAL, *, diamond=False):
+        """A quad over an atlas cell; `diamond`: over the square that stands on its corner in the cell, its corners
+        given from the bottom one."""
         u0, v0, u1, v1 = self.tex.cells[cell]
+        um, vm = (u0 + u1) / 2, (v0 + v1) / 2
         pos, nrm, uv, tri = self.parts[material]
         i = len(pos)
         pos.extend(corners)
         nrm.extend([normal] * 4)
-        uv.extend([(u0, v1), (u1, v1), (u1, v0), (u0, v0)])  # bottom left, bottom right, top right, top left
+        # Bottom left, bottom right, top right, top left; or the bottom, right, top and left corners.
+        uv.extend([(um, v1), (u1, vm), (um, v0), (u0, vm)] if diamond else [(u0, v1), (u1, v1), (u1, v0), (u0, v0)])
         tri.extend([(i, i + 1, i + 2), (i, i + 2, i + 3)])
 
     def _box(self, e, n, h0, h1, along, w, d, faces, materials=(MATERIAL, MATERIAL)):
@@ -418,6 +498,18 @@ class _Builder:
         self._box(e, n, h - 0.4, h + bottom + hgt * 0.5, along, POST_R * 2, POST_R * 2, ("metal", "metal", "metal"))
         self._box(e - along[0] * 0.05, n - along[1] * 0.05, h + bottom, h + bottom + hgt, along, w, 0.02,
                   (front, back, "metal"), (RETRO_MATERIAL, RETRO_MATERIAL if back_reflects else MATERIAL))
+
+    def diamond(self, e, n, h, along, side, bottom, front):
+        """A square board on its corner, on a post, its face towards the traffic coming along `along`."""
+        r = side / np.sqrt(2.0)
+        self._box(e, n, h - 0.4, h + bottom + r, along, POST_R * 2, POST_R * 2, ("metal", "metal", "metal"))
+        a = np.array([along[0], along[1], 0.0])
+        x = np.array([-along[1], along[0], 0.0]) * r  # to the left of the traffic that reads it
+        up = np.array([0.0, 0.0, r])
+        for facing, cell, material in ((-1.0, front, RETRO_MATERIAL), (1.0, "metal", MATERIAL)):
+            c = np.array([e, n, h + bottom + r]) + a * (facing * 0.005 - POST_R - 0.01)
+            right = x * facing
+            self._quad([c - up, c + right, c + up, c - right], a * facing, cell, material, diamond=True)
 
     def meshes(self, frame: LocalFrame) -> list[Mesh]:
         out = []

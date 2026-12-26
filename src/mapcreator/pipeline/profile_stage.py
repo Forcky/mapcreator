@@ -223,7 +223,7 @@ def _fords(work: WorkDir, line: cl.Centreline, prof: pf.Profile, skip: np.ndarra
     prof.vertical_curvature = prof.vertical_curvature + d.dvc
     out = []
     for k, r in enumerate(records):
-        base = {key: r[key] for key in ("node", "way", "at_m", "from_m", "to_m") if key in r and r[key] is not None}
+        base = {key: r[key] for key in ("node", "way", "record", "source", "at_m", "from_m", "to_m") if key in r and r[key] is not None}
         out.append(base | (d.records[ok.index(k)] if k in ok else {"left_out": "off_the_centreline"}))
     work.write_json(STAGE, gates_core.FORDS_FILE, {"version": gates_core.FORMAT_VERSION, "fords": out})
     return out
