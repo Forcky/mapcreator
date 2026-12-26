@@ -1,7 +1,7 @@
 """Mirror the councils' kerb lines, street trees, retaining walls, street lights, parking bays and kerb restrictions
 into one local file for the build worker (`providers/councils/kerb_lines.py`, `street_trees.py`, `retaining_walls.py`,
 `street_lights.py`, `kerb_use.py`, `parking_lines.py`, `melbourne_bays.py`, `sydney_bays.py`, `launceston_bays.py`,
-`perth_bays.py`, `waverley.py`).
+`perth_bays.py`, `waverley.py`, `victoria_trees.py`).
 
     python scripts/mirror_kerb_lines.py D:/mirror/kerb_lines.sqlite
 
@@ -58,6 +58,15 @@ It reads:
 - Waverley Council's kerbs and on-street parking, the zipped shapefile "On street car parking bays v2" on
   https://opendata.transport.nsw.gov.au/data/dataset/waverley-council-data (0.7 MB, 9,996 lines, EPSG:28356; CC BY 4.0;
   released May 2021) (`providers/councils/waverley.py`). The host of NSW's speed zones: the mirror job needs it allowed;
+- three Victorian councils' trees (`providers/councils/victoria_trees.py`), in EPSG:28355. The City of Greater Geelong's
+  "Trees", the portal's GeoJSON export of its `unittype = 'STREET'` points
+  (https://www.geelongdataexchange.com.au/api/explore/v2.1/catalog/datasets/plaprodplacestreepoints_prod/exports/geojson,
+  about 126,000 points in one request; CC BY 3.0). Latrobe City's "Tree Inventory", its trees outside parks, layer 0 of
+  https://services-ap1.arcgis.com/AtixmNNZDz8cwc9l/arcgis/rest/services/Tree_Inventory_Trees%20View/FeatureServer (about
+  36,000), and the City of Wodonga's "Street and reserve trees", layer 0 of
+  https://services-ap1.arcgis.com/w6r4LlwgJu8O0neQ/arcgis/rest/services/Street_and_reserve_trees/FeatureServer (about
+  95,000), 1,000 a page (CC BY 4.0). Two more hosts (`www.geelongdataexchange.com.au`, `services-ap1.arcgis.com`): the
+  mirror job needs them allowed;
 - Glenorchy City Council's kerbs, https://maps.gcc.tas.gov.au/OpenData/gpkg/kerbs.zip (about 2.7 MB; 3,456 lines,
   EPSG:28355, CC BY 3.0 AU).
 
@@ -82,6 +91,7 @@ from mapcreator.providers.councils import retaining_walls as rw
 from mapcreator.providers.councils import street_lights as sl
 from mapcreator.providers.councils import street_trees as st
 from mapcreator.providers.councils import sydney_bays as sb
+from mapcreator.providers.councils import victoria_trees as vt
 from mapcreator.providers.councils import waverley as wv
 
 
@@ -104,6 +114,12 @@ def main(argv=None) -> int:
     print(f"Gold Coast: {len(gold_coast_trees)} trees (last edited {gold_coast_trees_modified})", flush=True)
     gold_coast_walls = rw.gold_coast_walls()
     print(f"Gold Coast: {len(gold_coast_walls)} retaining walls", flush=True)
+    geelong_trees, geelong_trees_modified = vt.geelong_trees()
+    print(f"Geelong: {len(geelong_trees)} street trees (last taken in {geelong_trees_modified})", flush=True)
+    latrobe_trees, latrobe_trees_modified = vt.latrobe_trees()
+    print(f"Latrobe: {len(latrobe_trees)} trees outside parks (last edited {latrobe_trees_modified})", flush=True)
+    wodonga_trees, wodonga_trees_modified = vt.wodonga_trees()
+    print(f"Wodonga: {len(wodonga_trees)} trees (last edited {wodonga_trees_modified})", flush=True)
     sydney, sydney_modified = sb.sydney()
     print(f"Sydney: {len(sydney)} places with accessible bays (last changed {sydney_modified})", flush=True)
     kerb_use, kerb_use_modified = ku.hobart_kerb_use()
@@ -150,6 +166,12 @@ def main(argv=None) -> int:
                           "modified": sydney_trees_modified},
         st.GOLD_COAST_TREES: {"url": st.GOLD_COAST_LAYER, "licence": "CC BY 3.0", "fetched": now,
                               "modified": gold_coast_trees_modified},
+        st.GEELONG_TREES: {"url": vt.GEELONG_EXPORT, "licence": "CC BY 3.0", "fetched": now,
+                           "modified": geelong_trees_modified},
+        st.LATROBE_TREES: {"url": vt.LATROBE_LAYER, "licence": "CC BY 4.0", "fetched": now,
+                           "modified": latrobe_trees_modified},
+        st.WODONGA_TREES: {"url": vt.WODONGA_LAYER, "licence": "CC BY 4.0", "fetched": now,
+                           "modified": wodonga_trees_modified},
         rw.GOLD_COAST_WALLS: {"url": rw.GOLD_COAST_LAYER, "licence": "CC BY 3.0", "fetched": now},
         sb.SYDNEY_BAYS: {"url": sb.BAYS, "licence": "CC BY 4.0", "fetched": now, "modified": sydney_modified},
         ku.HOBART_KERB_USE: {"url": ku.HOBART_KERB_USE_LAYER, "licence": "CC BY 4.0", "fetched": now,
@@ -158,7 +180,8 @@ def main(argv=None) -> int:
                                     "modified": brisbane_modified},
         mb.MELBOURNE_BAYS: {"url": mb.BAYS, "licence": "CC BY 4.0", "fetched": now, "modified": melbourne_modified},
     }, trees={st.HOBART_TREES: trees, st.MELBOURNE_TREES: melbourne_trees, st.SYDNEY_TREES: sydney_trees,
-              st.GOLD_COAST_TREES: gold_coast_trees, st.PERTH_TREES: perth_trees},
+              st.GOLD_COAST_TREES: gold_coast_trees, st.GEELONG_TREES: geelong_trees, st.LATROBE_TREES: latrobe_trees,
+              st.WODONGA_TREES: wodonga_trees, st.PERTH_TREES: perth_trees},
         kerb_use={ku.HOBART_KERB_USE: kerb_use}, sydney_bays={sb.SYDNEY_BAYS: sydney},
         parking_lines={pl.BRISBANE_PARKING_LINES: brisbane}, melbourne_bays={mb.MELBOURNE_BAYS: melbourne},
         walls={rw.GOLD_COAST_WALLS: gold_coast_walls}, waverley_bays=waverley_parking,
