@@ -36,6 +36,7 @@ import numpy as np
 import shapely
 
 from mapcreator.config import Settings
+from mapcreator.core import combined
 from mapcreator.core import damp as damp_core
 from mapcreator.core import mesh as base_mesh
 from mapcreator.core import farm_rows
@@ -77,6 +78,7 @@ def _seed(job: Job) -> int:
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     region = job_region(job.waypoints)
+    combined.clear(work.stage(STAGE))
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     sec = np.load(work.root / section_stage.STAGE / "section.npz")
     # The mesh stage's frame, worked out the same way, so the two stages can run side by side (runner.py).
@@ -144,6 +146,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             attributions += buildings_core.credits({b.source for b in records}, region)
             if any(b.osm for b in records) and OSM_BUILDINGS not in attributions:
                 attributions.append(OSM_BUILDING_HEIGHTS)
+            combined.write(work.stage(STAGE), "buildings", _combined_buildings(records, region), region.to_lonlat())
     # Trees stay out of every footprint chosen, even one a side road takes out, so the trees elsewhere don't change.
     built = shapely.unary_union([b.buffer(3.0) for b in footprints]) if footprints else None
     keep_buildings = None
@@ -484,7 +487,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         junctions.zone(drive, c["s"], xy, FARM_DRIVE_CLEAR_M) if drive else None, ramps_zone, built,
         race_area.buffer(farm_rows.ROAD_CLEAR_M) if race_area is not None else None, stops_zone,
         rail_zone, bases) if g is not None]
-    farm_summary, orchard_colliders = _farm_rows(farmed, job, c, sec, trees.xy, on_ground, frame, out, attributions,
+    farm_summary, orchard_colliders = _farm_rows(farmed, region, job, c, sec, trees.xy, on_ground, frame, out, attributions,
                                                  sight, farm_blocked, fords=fords)
     if farm_summary and own_rows:
         farm_summary["crowns_replaced"] = own_rows
@@ -747,6 +750,37 @@ LANDMARKS = "landmarks.json"  # written where the track has any: each one's plac
 LANDMARK_CLEAR_M = 2.0  # no tree's trunk this near a landmark's base
 
 
+def _building_credits(b: buildings_core.Building, region) -> list:
+    own = buildings_core.credits({b.source}, region)
+    return own + [OSM_BUILDING_HEIGHTS] * (b.osm and OSM_BUILDINGS not in own)
+
+
+def _combined_buildings(records: list, region) -> list[combined.Item]:
+    """The buildings chosen, for the track's combined data (`core.combined`)."""
+    def m(v):
+        return None if v is None else round(float(v), 1)
+
+    return [combined.Item(b.poly, _building_credits(b, region),
+                          {"kind": b.kind, "levels": b.levels, "height_m": m(b.height), "eave_m": m(b.eave),
+                           "roof": b.roof}) for b in records]
+
+
+def _combined_landmarks(found: list, outlines: dict, region) -> list[combined.Item]:
+    """The landmarks planned, for the track's combined data: sizes no source gave left out. `outlines`: the buildings by
+    their footprints, for the credit of the one whose outline a landmark took."""
+    credits = getattr(region, "landmarks_attributions", {})
+    items = []
+    for a in found:
+        by = [credits[s] for s in sorted({a.source} | a.also) if s in credits]
+        stands_in = outlines.get(shapely.to_wkb(a.footprint)) if a.footprint is not None else None
+        if stands_in is not None:
+            by += _building_credits(stands_in, region)
+        sizes = {f"{k}_m": round(float(getattr(a, k)), 1) for k in ("height", "diameter", "hub", "rotor")
+                 if getattr(a, k) and k not in a.estimated}
+        items.append(combined.Item(shapely.Point(a.xy), by, {"kind": a.kind, "name": a.name, "style": a.style, **sizes}))
+    return items
+
+
 def _landmarks(region, settings: Settings, job: Job, c, sec, dem, frame, out, attributions: list, blocked,
                records: list) -> tuple[list, dict, list]:
     """The region's mapped silos, tanks, towers, turbines and the like (`core.landmarks`), with the far ground under
@@ -762,6 +796,7 @@ def _landmarks(region, settings: Settings, job: Job, c, sec, dem, frame, out, at
         log.warning("silos, towers and turbines unavailable (%s: %s); building without them", type(e).__name__, e)
         return [], {"source": "unavailable"}, []
     found = landmarks.once(landmarks.complete(landmarks.adopt_footprints(found, records)))
+    outlines = {shapely.to_wkb(b.poly): b for b in records}
     p = landmarks.plan(found, xy, reach.POWER_M,
                        lambda q: scenery.edge_distance(q, xy, c["heading"], sec["half_left"], sec["half_right"])[0],
                        blocked)
@@ -779,6 +814,7 @@ def _landmarks(region, settings: Settings, job: Job, c, sec, dem, frame, out, at
     credits = getattr(region, "landmarks_attributions", {})
     used = {r["source"] for r in built.records}
     attributions.extend(a for source, a in credits.items() if source in used)
+    combined.write(out, "landmarks", _combined_landmarks(p.everything, outlines, region), region.to_lonlat())
     summary = landmarks.summary(p, built)
     (out / LANDMARKS).write_text(json.dumps({"note": landmarks.ATTRIBUTION_NOTE, **summary, "drawn": built.records},
                                             indent=1), encoding="utf-8")
@@ -1091,7 +1127,7 @@ def _farms(region, settings: Settings, xy: np.ndarray):
     return found if found is not None and found.farms else None
 
 
-def _farm_rows(farmed, job: Job, c, sec, trees_xy: np.ndarray, ground, frame, out, attributions: list, sight,
+def _farm_rows(farmed, region, job: Job, c, sec, trees_xy: np.ndarray, ground, frame, out, attributions: list, sight,
                blocked: list, fords=()) -> tuple[dict, list]:
     """The orchards' trees added to the Tree FX list already written, and the vine, berry and crop rows planned for the
     track stage (`FARM_STRIPS`): a summary, {} where there are none, and the trunks' colliders."""
@@ -1113,6 +1149,9 @@ def _farm_rows(farmed, job: Job, c, sec, trees_xy: np.ndarray, ground, frame, ou
     if not len(placed) and not any(len(r) for r in planned.values()):
         return {}, []
     farm_rows.save(out / FARM_STRIPS, planned)
+    if any(f.credit is not None for f in farmed.farms):  # from more than one map (`farm_rows.Farm.credit`)
+        combined.write(out, "farms", [combined.Item(f.polygon, (f.credit,), {"kind": f.kind}) for f in farmed.farms],
+                       region.to_lonlat())
     colliders, counts = [], {}
     edge, station = scenery.edge_distance(placed.xy, xy, c["heading"], sec["half_left"], sec["half_right"])
     pos, angle = frame.to_ac(placed.xy[:, 0], placed.xy[:, 1], z), rng.uniform(0, 360, len(placed))

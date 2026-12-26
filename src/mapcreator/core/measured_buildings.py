@@ -101,9 +101,10 @@ def _one(b: Building, osm: list) -> list[Building]:
             said = _osm_height(t)
             # The outline's one eaves' height is all of theirs, unless OSM says one stands well above or below it.
             tall = said is not None and (gap or said < 0.6 * b.eave)
-            out.append(replace(part, height=min(said, b.height), eave=None, source=b.source) if tall else
+            # OSM's outline, whatever else it says.
+            out.append(replace(part, height=min(said, b.height), eave=None, source=b.source, osm=True) if tall else
                        replace(part, height=min(b.height, b.eave + GAP_M) if gap else b.height, eave=b.eave,
-                               source=b.source))
+                               source=b.source, osm=True))
         return out
     main = max(osm, key=lambda o: o[2], default=None)
     if main is not None:
