@@ -731,7 +731,7 @@ def test_tagged_road_nodes_round_trip_with_the_tags_the_index_keeps(osm_index):
     assert [e["id"] for e in index.road_nodes(osm_index, (147.39, -42.81, 147.42, -42.79))["elements"]] == [40]
     assert index.road_nodes(osm_index, (147.5, -42.9, 147.6, -42.8))["elements"] == []
     meta = index.metadata(osm_index)
-    assert meta["road_nodes"] == "4" and meta["road_node_keys"] == "crossing|traffic_sign"
+    assert meta["road_nodes"] == "4" and meta["road_node_keys"] == "crossing|traffic_sign|traffic_calming"
     assert meta["road_node_highway"] == "crossing|give_way|stop|traffic_signals"
     # The roads query and the graph are as before: nodes carry no tags.
     assert all("tags" not in e for e in index.query(osm_index, QUERY)["elements"] if e["type"] == "node")

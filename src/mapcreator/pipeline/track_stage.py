@@ -33,7 +33,7 @@ from mapcreator.core import (damp, far_ground, farm_rows, ferns, landmarks, mars
 from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core.race import crowd as race_crowd, rubber
 from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5,
-                             lane_marks, package, parking, pit_boxes, rain, shrubs, signals, signs, spectators,
+                             lane_marks, package, parking, pit_boxes, rain, shrubs, signals, signs, spectators, speed_humps,
                              stage_boards, start_line, street_lights, street_trees, stub_closures, stubs, textures,
                              treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
@@ -618,7 +618,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                         source_url=settings.source_url)
     _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), mixes=mixes, osm_note=osm_note,
                        side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note,
-                       notes=_railway_notes(work) + [m.ATTRIBUTION_NOTE for m in (lane_marks, bus_stops) if m.MATERIAL in mat_index]
+                       notes=_railway_notes(work) + [m.ATTRIBUTION_NOTE for m in (lane_marks, bus_stops, speed_humps)
+                                                      if m.MATERIAL in mat_index]
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
                        + [SPECTATORS_LINE] * (crowd_scene is not None)
@@ -659,7 +660,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     _write_text(ext / "ext_config.ini", package.ext_config_ini(
         grass_materials=[n for n in ["grass", *ground] if n in mat_index and grass.grows(n, look)],
-        road_materials=present("road", "road_plain", RACE_ROAD, "kerb")
+        road_materials=present("road", "road_plain", RACE_ROAD, "kerb", speed_humps.MATERIAL)
         + damp.materials(("road", "road_plain"), mat_index), version=__version__,
         # A taped side track's mouth (`stub_closures.mouth_mesh`) hides the grass under it as the loose road does.
         gravel_materials=present("gravel", "gravel_narrow", "dirt", "dirt_narrow", stub_closures.MOUTH_MATERIAL)

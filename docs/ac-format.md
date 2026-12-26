@@ -64,6 +64,8 @@ A job with `"layouts": "both"` produces:
 | `1ROAD_X###`, `1ROAD_X###N`, `1GRAVEL_X###`, `1GRAVEL_X###N` (roads crossing the route: under its bridges, and beyond a bridge over it) | ROAD (GRAVEL) | the road's materials |
 | `1GRASS_X###` (their verges; without ground classes, their skirts too) | GRASS | `grass` |
 | `1ROAD_BK<k>L/R` (the route's own bridge's kerb and footway strip, `core/bridges.py`) | ROAD | `kerb`: `kerb` |
+| `1ROAD_SH###`, `1ROAD_SH###_n` (a speed hump or raised table, a speed cushion, `core/speed_humps.py`) | ROAD | `road_hump`: `asphalt` |
+| `HUMP_PAINT_###` (the keys painted on its ramps) | visual only | `hump_paint` |
 | `KERB_###`, `KERB_J###` (a kerbed town road's kerb and channel; its returns' and side roads' kerbs, `core/kerbs.py`) | visual only | `kerb`: `kerb` |
 | `1ROAD_KB###`, `1ROAD_JKB###` (the hidden ramp under each kerb: never drawn) | ROAD | `kerb` |
 | `1ROAD_KP###`, `1ROAD_JKP###` (a pram ramp's level foot, on the route's kerb or a return: drawn, and its own physics) | ROAD | `kerb`: `kerb` |
@@ -771,6 +773,32 @@ Written by the route stage when the job's junctions are `closed`, removed otherw
 ### `04_mesh/signs.json`
 
 The signs and zebras as drawn: `version` (1) and `drawn`, a record per sign and side (`kind`, `on`, `node`, `junction`, `at_m`, `repeater` as in `01_route/signs.json`; the post's `e` and `n`; `post`: `own` or `signal_or_blade_post`; `faces`), per zebra (`kind` `zebra`, `stripes`), or `left_out` with the reason (`no_clear_place`, `side_road_without_stub` or, for a zebra, `no_road_under_it`).
+
+## Speed humps, raised tables and cushions (`core/speed_humps.py`)
+
+Built on the route wherever OpenStreetMap maps one, with paint and signs. They're solid: what is drawn is what the car drives over.
+
+- **From the map:** a node on the route, or a way it follows, tagged `traffic_calming` with `hump`, `bump`, `table` (or `choked_table`) or `cushion`, alone or in a list (`table;island`). A `bump` is drawn as a hump: the short, sharp kind belongs in car parks. The nodes come from the OSM index's tagged road nodes, which keep the tag since December 2026; on an index built before, only those mapped as a way are built, and `01_route/speed_humps.json` says why (`unavailable`).
+- **Height:** 75 mm for all of them (`HEIGHT_M`). OpenStreetMap doesn't say, and the drawings allow 75-100 mm (Central Coast Council's SD0907 and SD0908, Waverley Council's R14, which asks for 75 mm on bus routes; Austroads AP-R642-20 gives 70-120 mm for humps and 75-100 mm for tables), so a real one may be up to 25 mm higher.
+- **Shape** (all read on the drawings, December 2026):
+
+| Kind | Along the road | Source |
+|---|---|---|
+| Hump | the Watts profile, a circular arc 3.7 m long | Main Roads WA drawing 200331-0128; Inner West Council's T2 (its heights agree with the arc to 2 mm) |
+| Table | 4.2 m flat, or 6 m on `tertiary` roads and above (taken as likely bus routes, an estimate), with 1:15 ramps | Central Coast Council's SD0908 |
+| Table on a road posted at 60 km/h or more | at least 6 m flat, ramps 1:20, or 1:25 from 70 km/h | Transport for NSW's raised safety platforms; VicRoads RDN 03-07 |
+| Cushion | one in the middle of each lane, 1.9 m wide; 3 m long, 0.6 m end ramps and 0.3 m side slopes are estimates | WA Department of Transport's traffic management guide (width, 70-80 mm high); the ACT's MIS 13 (gaps) |
+
+  A table mapped as a way is as long as the way.
+- **How it's built:** a piece of its own on top of the road, which stays whole under it, from one edge of the road (a kerbed street's channel) to the other, easing down over 0.3 m at each side. Its outer points are 10 mm under the road, so no gap shows and no wheel meets a step. AC's wheels take the highest surface under them.
+- **Paint:** white keys 0.5 m wide, 0.5 m apart and 1 m long on both ramps; 0.3 m on a cushion (estimate).
+- **Signs:** on a road posted over 40 km/h, a diamond road hump sign (W5-10, 600 mm, size A) with a 25 km/h advisory plate for each way's traffic, moved up to 12 m off a side road's mouth or another sign. None on a road with no `maxspeed`, nor at a pedestrian crossing, which has its own. Main Roads WA's drawing says they're generally not needed up to 40 km/h. The symbol is our own drawing of the usual one.
+- **Left out**, with the reason in `04_mesh/speed_humps.json`: `unsealed`, `roundabout`, `fast_road` (a hump or cushion on a road posted over 60 km/h, a table over 80), `too_long` (a way of over 40 m, or 10 m for a hump or cushion: it says what the street has), `road_end` (within 5 m), `start_grid` (within 4 m of a car's starting place) and `mapped_twice` (within 3 m of another; a table is kept before a hump, a hump before a cushion). Islands, chicanes, chokers, dips and rumble strips aren't built, nor is anything on a side road or a race track.
+
+### `01_route/speed_humps.json` and `04_mesh/speed_humps.json`
+
+- **01_route** (`speed_humps.find`): `version` 1, `crs`, `on_route_m` (0.5) and `devices`: `kind` (`hump`, `table` or `cushion`), `tag` (as mapped), `xy`, `at_m` (along the routed line), `lonlat`, and `node` or, for a way, `length_m`.
+- **04_mesh**, where any is found: `version` 1, how many of each kind (`left_out` too), and `drawn`: each record above with `station_m`, `drawn_as`, `long_m`, `ramp_m`, `height_m` and `posted_kmh`, or `left_out` and why.
 
 ## Lane arrows and lane lines (`core/lane_marks.py`)
 

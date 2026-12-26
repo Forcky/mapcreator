@@ -560,6 +560,15 @@ def _clear_of_spawns(xy: np.ndarray, radius: np.ndarray, job: Job, c, sec) -> np
     layout (`layout.spawn_xy`), as the validator measures it: the collider's corners to the spawns' positions."""
     from scipy.spatial import cKDTree
 
+    spots = _spawn_xy(job, c, sec)
+    if not len(xy) or not len(spots):
+        return np.ones(len(xy), bool)
+    gap, _ = cKDTree(spots).query(np.asarray(xy, float))
+    return gap - np.asarray(radius, float) >= SPAWN_CLEAR_M
+
+
+def _spawn_xy(job: Job, c, sec) -> np.ndarray:
+    """Every spawn of every layout (`layout.spawn_xy`), as (east, north) in the region's CRS."""
     from mapcreator.core.layout import RoadModel, layouts_for, spawn_xy
 
     n = len(c["s"])
@@ -569,11 +578,7 @@ def _clear_of_spawns(xy: np.ndarray, radius: np.ndarray, job: Job, c, sec) -> np
         road = RoadModel.from_arrays(c["s"], c["xy"], zero, c["heading"], zero, zero, sec["half_left"],
                                      sec["half_right"], zero, zero, lay.reverse)
         spots.append(spawn_xy(road))
-    spots = np.vstack(spots)
-    if not len(xy) or not len(spots):
-        return np.ones(len(xy), bool)
-    gap, _ = cKDTree(spots).query(np.asarray(xy, float))
-    return gap - np.asarray(radius, float) >= SPAWN_CLEAR_M
+    return np.vstack(spots)
 
 
 def _with(zone, extra):
