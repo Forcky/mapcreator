@@ -341,13 +341,14 @@ def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dic
                  trees: dict[str, list] | None = None, kerb_use: dict[str, list] | None = None,
                  parking_lines: dict[str, list] | None = None, melbourne_bays: dict[str, tuple] | None = None,
                  sydney_bays: dict[str, list] | None = None, walls: dict[str, list] | None = None,
-                 kerb_bays: dict[str, list] | None = None, lights: dict[str, list] | None = None) -> None:
+                 kerb_bays: dict[str, list] | None = None, lights: dict[str, list] | None = None,
+                 footpaths: dict[str, list] | None = None) -> None:
     """Write the mirror at `path` (a new file, moved into place when complete): `sources` is each source's
     (kind, line) list, `meta` its url, licence and dates; `trees`, if given, each street-tree source's rows, and
     `kerb_use` each kerb restriction source's, `parking_lines` each parking line source's (in its own CRS), and
     `melbourne_bays` each bay source's (runs, plates), `sydney_bays` each accessible bay source's, `walls` each
-    retaining wall source's, `kerb_bays` each source of bays as kerb lengths' (`kerb_bays`) and `lights` each street
-    light source's, into the same file (each module's `write_tables`)."""
+    retaining wall source's, `kerb_bays` each source of bays as kerb lengths' (`kerb_bays`), `lights` each street
+    light source's and `footpaths` each footpath source's areas, into the same file (each module's `write_tables`)."""
     path = Path(path)
     tmp = path.with_suffix(path.suffix + ".part")
     tmp.unlink(missing_ok=True)
@@ -407,6 +408,10 @@ def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dic
             from mapcreator.providers.councils import street_lights as sl
 
             sl.write_tables(con, lights, meta)
+        if footpaths is not None:
+            from mapcreator.providers.councils import footpaths as fp
+
+            fp.write_tables(con, footpaths, meta)
         con.commit()
     finally:
         con.close()

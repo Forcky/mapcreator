@@ -629,6 +629,20 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
         credits.extend(a for a in sources if a not in credits)
         return out
 
+    def footways(boxes):
+        """A council's footpaths as areas in the boxes (`providers.councils.footpaths`). Without them (no mirror, one
+        without them, or it can't be read) the parcels and the rules decide."""
+        source = getattr(region, "footpaths", None)
+        if source is None:
+            return None
+        try:
+            got = source(boxes, settings)
+        except Exception as e:  # noqa: BLE001 - the parcels and the rules decide
+            log.warning("council footpaths unavailable (%s: %s)", type(e).__name__, e)
+            return None
+        state["footpaths"] = got.sources if got is not None else set()
+        return got
+
     council_source = getattr(region, "kerb_lines", None)
 
     def council(boxes):
@@ -665,7 +679,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
                         [r["tags"] for r in runs], wrap.out(half), wrap.out(half),
                         unsealed=wrap.out(unsealed), blocked=wrap.out(blocked), centroids=centroids, buildings=footprints,
                         parcels=parcels, reversed_runs=[bool(r.get("reversed")) for r in runs], council=council,
-                        divided_runs=[bool(r.get("divided")) for r in runs], no_kerb=no_kerb)
+                        divided_runs=[bool(r.get("divided")) for r in runs], no_kerb=no_kerb, footways=footways)
     if job.circuit:
         p = kerbs_core.unwrapped(p, wrap)
     p.summary["parcels"] = state["parcels"]
@@ -674,6 +688,10 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
         from mapcreator.providers.councils import kerb_lines as kl
 
         credits += [kl.ATTRIBUTIONS[name] for name in sorted(p.council) if name in kl.ATTRIBUTIONS]
+    if any((p.summary.get("council_footpath_m") or {}).values()):
+        from mapcreator.providers.councils import footpaths as fp
+
+        credits += [fp.ATTRIBUTIONS[name] for name in sorted(state["footpaths"]) if name in fp.ATTRIBUTIONS]
     if p.any():
         credits[:0] = buildings_core.credits(building_sources, region)
         work.write_json(STAGE, KERBS, {"version": kerbs_core.FORMAT_VERSION, **p.summary})

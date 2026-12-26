@@ -639,12 +639,16 @@ Phase 1 of the kerbs and footpaths research (`docs/ac-format.md`, "Kerbs and foo
 - **Not on:** a roundabout outside a town (a town one is kerbed round its outer edge: "Roundabouts", "Kerbs round a town roundabout"), slip ramps and forks, bridges (their kerb strip), tunnels, unsealed roads, motorways and fast trunk roads.
 - **The rest of the road stays as it was.** On Grasstree Hill only Risdon Vale's edge is kerbed (1.06-1.35 km), on Brinktop Road Richmond's streets (0-1.2 km), on the Esperance coast road Dover's: the AI line moves only on those stretches. The terrain's triangulation is one Delaunay over the whole corridor, so a few hundred terrain vertices far from a town can differ (diagonals of the lattice's squares, where four points are on a circle); the ground's shape doesn't.
 
+- **Hobart's footpaths come from the council's own areas** (27 Dec 2026, `kerbs.council_paths`), where the mirror holds them. On four streets the width was over 0.5 m out along about a third of their length, and concrete and asphalt were the wrong way round along half of the city centre's and three quarters of York Street's; both now follow the council, but where a building stands in the way. A path behind a strip of grass is drawn at the kerb, as wide as it is. Gravel ones are drawn as the rule has it.
+
 ### Launceston's and the City of Perth's streets (kerbs, parking, street lights, Perth's trees)
 
 In use where the councils' mirror (`kerb_lines`) holds them. Built on St John Street in Launceston and Aberdeen Street and Kings Park Road in Perth on 26 Dec 2026; not yet driven in the game. With and without them: St John Street is kerbed for all 1.2 km, not 0.6 km, with 97 painted bays where there were none; Aberdeen Street has 119 bays, 102 of the city's trees and 80 lights at their own places; Kings Park Road, a divided road, is kerbed for 1.1 km where the rule left it bare.
 
 - **Perth means the inner city.** The City of Perth's data stops at its boundary, and the suburbs are other councils'. They're built by the rules, as before.
 - **Launceston's street trees aren't the council's.** It publishes them with no licence, so they aren't used.
+- **Launceston's retaining walls** are drawn only where the ground stands above the road: on Forest Road and Trevallyn Road, 15 of the 48 recorded beside them. The rest hold the road up, or stand where the 2 m heights show no rise.
+- **Launceston's traffic islands, speed humps and road markings aren't drawn.** The council maps them, but an island in the middle of a road isn't something our roads can have yet, and the markings cover only some streets.
 - **A light's height and arm are estimates** in both cities, by the class of road; only its place is the council's.
 - **Palms are drawn as ordinary street trees** (about 5% of Perth's), since there's no palm model yet.
 - **Signs show one restriction.** A bay that's a loading zone by day and free by night has the day one, and only the first days and hours of it. Launceston's bays were surveyed from 2008 on, so some signs have changed since.
