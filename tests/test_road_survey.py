@@ -217,6 +217,13 @@ def test_victoria_s_codes():
         list(vic.rows([",".join(h for h in HEADER if h != "Lane width"), line]))
 
 
+def test_victoria_s_file_is_found_in_the_portal_s_record():
+    record = {"result": {"resources": [{"format": "PDF", "url": "a"}, {"format": "csv", "url": "b"}]}}
+    assert vic.csv_url(record) == "b"
+    with pytest.raises(ValueError):
+        vic.csv_url({"result": {"resources": []}})
+
+
 def _stage(tmp_path, region, settings):
     s, xy, h = straight()
     return section_stage._road_survey(settings, region, WorkDir(tmp_path), {"s": s, "xy": xy, "heading": h},

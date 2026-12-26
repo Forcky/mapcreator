@@ -40,10 +40,9 @@ from mapcreator.core.road_survey import CONCRETE, END, NONE, RAIL, WIRE, Side, S
 from mapcreator.providers import road_survey as mirror
 from mapcreator.providers.base import Attribution
 
-PORTAL = ("https://discover.data.vic.gov.au/dataset/australian-road-assessment-program-ausrap/resource/"
-          "4148542e-6e7b-476f-bcb2-de94114bc40a")
-CSV_URL = ("https://opendata.transport.vic.gov.au/dataset/da201a82-372b-4f23-8e88-9819a6672bd0/resource/"
-           "4148542e-6e7b-476f-bcb2-de94114bc40a/download/ausrap.csv")
+PORTAL = "https://discover.data.vic.gov.au/dataset/australian-road-assessment-program-ausrap"
+RECORD = ("https://discover.data.vic.gov.au/api/3/action/package_show"
+          "?id=australian-road-assessment-program-ausrap")  # the portal's record of it, which says where its file is
 LICENCE = "CC BY 4.0"
 MIRROR_EPSG = 4326  # Victoria spans two MGA zones
 ATTRIBUTION = Attribution(
@@ -99,6 +98,14 @@ def stretch(row: dict) -> Stretch | None:
         return None
     return Stretch(shapely.LineString([a, b]), _side(row, "l"), _side(row, "r"), LANE_M.get(_code(row["lane"])),
                    one_way=_code(row["carriageway"]) in (1, 2), length_m=length)
+
+
+def csv_url(record: dict) -> str:
+    """Where the survey's CSV is, from the portal's record of the dataset (RECORD's answer)."""
+    for r in record["result"]["resources"]:
+        if str(r.get("format", "")).upper() == "CSV":
+            return r["url"]
+    raise ValueError("Victoria's road survey: the portal's record lists no CSV")
 
 
 def rows(lines: Iterable[str]) -> Iterator[dict]:

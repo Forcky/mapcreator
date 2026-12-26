@@ -9,7 +9,7 @@ host that may reach the source, not from the worker: the worker reads the file a
 is published once in several years, so once is enough until there's a new one.
 
 - **vic** (the only one so far) downloads the Department of Transport and Planning's CSV from
-  opendata.transport.vic.gov.au (77 MB, one request), or reads a copy of it (`--from`): about 245,000 stretches of
+  opendata.transport.vic.gov.au (77 MB), found by its record on discover.data.vic.gov.au, or reads a copy of it (`--from`): about 245,000 stretches of
   100 m, © State of Victoria, licensed CC BY 4.0 per the portal's record.
 
 The file is written beside the target as `.part` and moved into place when complete, so a build never reads half of
@@ -23,6 +23,14 @@ import datetime as dt
 import sys
 import tempfile
 from pathlib import Path
+
+
+def find(record_url: str, pick) -> str:
+    import httpx
+
+    r = httpx.get(record_url, timeout=60.0, follow_redirects=True, headers={"User-Agent": "mapcreator mirror"})
+    r.raise_for_status()
+    return pick(r.json())
 
 
 def download(url: str, to: Path) -> None:
@@ -49,7 +57,7 @@ def main(argv=None) -> int:
         source = args.source
         if source is None:
             source = Path(tmp) / "source.csv"
-            download(vic.CSV_URL, source)
+            download(find(vic.RECORD, vic.csv_url), source)
         stretches = vic.parse(source)
     if not stretches:
         print("no stretches found; the old file is left as it was", file=sys.stderr)
