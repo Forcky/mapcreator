@@ -5,6 +5,7 @@ import json
 
 import numpy as np
 import pytest
+import shapely
 
 from mapcreator.core import kerbs, package, signals, street_lights as sl, stub_closures, validate
 from mapcreator.core.layout import RoadModel
@@ -311,10 +312,12 @@ def flat(name, x0, x1, y0, y1, h):
                 np.zeros((4, 2), np.float32), np.array([[0, 1, 2], [1, 3, 2]]))
 
 
-def test_a_column_set_back_stands_on_the_built_ground_and_never_in_a_building(tmp_path):
+def beside_a_house(tmp_path, monkeypatch, p):
+    """The lights the track stage makes of the plan `p` on a flat street with raised ground beside it and a house."""
+    lights, build = [], sl.build
+    monkeypatch.setattr(sl, "build", lambda got, *rest: lights.extend(got) or build(got, *rest))
     work = WorkDir(tmp_path)
-    wide = {"L": np.ones(N, bool), "R": np.zeros(N, bool)}
-    np.savez(work.stage(mesh_stage.STAGE) / mesh_stage.STREET_LIGHTS, **planned(wide=wide).arrays())
+    np.savez(work.stage(mesh_stage.STAGE) / mesh_stage.STREET_LIGHTS, **p.arrays())
     r, zero = road(), np.zeros(N)
     c = {"s": S, "xy": r.xy, "z": r.z, "heading": r.heading}
     sec = {"half_left": HALF, "half_right": HALF, "slope_left": zero, "slope_right": zero}
@@ -324,9 +327,114 @@ def test_a_column_set_back_stands_on_the_built_ground_and_never_in_a_building(tm
     scene = Scene(FRAME, [flat("1GRASS_T000", 0, 400, 4, 40, 10.75), flat("1FOOTWAY_000A", 0, 400, 4, 6, 10.25),
                           flat("BUILDING_ROOF_RED_E0N", 20, 32, 6.2, 20, 16.0)])
     track_stage._street_lights(work, c, sec, r.kerbs, [scene], {}, [model], out)
-    first, second, *_ = json.loads((out / track_stage.STREET_LIGHTS).read_text())["drawn"]
-    assert first["side"] == "L" and first["set_back"] and not 19.8 < first["e"] < 32.2  # due at 25 m, in the house
-    assert second["e"] == pytest.approx(75.0) and second["n"] == pytest.approx(4.0 + kerbs.CHANNEL_M + sl.SET_BACK_M)
+    return lights, json.loads((out / track_stage.STREET_LIGHTS).read_text())
+
+
+def test_a_column_set_back_stands_on_the_built_ground_and_never_in_a_building(tmp_path, monkeypatch):
+    wide = {"L": np.ones(N, bool), "R": np.zeros(N, bool)}
+    (first, second, *_), told = beside_a_house(tmp_path, monkeypatch, planned(wide=wide))
+    assert first.side == "L" and first.set_back and not 19.8 < first.e < 32.2  # due at 25 m, in the house
+    assert second.e == pytest.approx(75.0) and second.n == pytest.approx(4.0 + kerbs.CHANNEL_M + sl.SET_BACK_M)
+    assert second.h == pytest.approx(10.75) and told["drawn"][1]["set_back"] and told["set_back"] == told["lights"]
+
+
+def test_columns_set_back_and_mapped_ones_both_stand_on_the_built_ground(tmp_path, monkeypatch):
+    """A mapped one at its own place, in an awning's shade or not, and the rest where the rule has them."""
+    wide = {"L": S > 200, "R": np.zeros(N, bool)}
+    p = with_columns([(25.0, 7.0, 6.5, 1.5)], planned(wide=wide))
+    lights, told = beside_a_house(tmp_path, monkeypatch, p)
+    (real,), back = [q for q in lights if q.mapped], [q for q in lights if q.set_back]
+    assert (real.e, real.n, real.h) == (25.0, 7.0, pytest.approx(10.75)) and not real.set_back
+    assert back and all(q.h == pytest.approx(10.75) and q.e > 200 for q in back)
+    assert told["mapped"] == 1 and told["set_back"] == len(back)
+
+
+# -- mapped columns ----------------------------------------------------------------------------------------------------
+
+def with_columns(columns, p=None, half=HALF):
+    r = road()
+    return sl.with_columns(p, S, r.xy, r.heading, half, half, columns)
+
+
+def test_mapped_columns_stand_at_their_own_places_and_the_rule_lights_only_what_is_far_from_them():
+    p = with_columns([(50.0, 7.0, 12.0, 4.5), (100.0, -9.5, 6.5, 0.0)], planned())
+    lights, missed = sl.place(p, road(), ground=lambda e, n: 11.0)
+    real = [q for q in lights if q.mapped]
+    assert missed == 0 and [(q.e, q.n, q.h) for q in real] == [(50.0, 7.0, 11.0), (100.0, -9.5, 11.0)]
+    assert [(q.kind.key, q.kind.height_m, q.kind.arm_m) for q in real] == [
+        ("main", 12.0, 4.5), ("local", 6.5, sl.POST_TOP_ARM_M)]
+    assert [q.inward.tolist() for q in real] == [pytest.approx([0, -1]), pytest.approx([0, 1])]
+    ruled = [q.e for q in lights if not q.mapped]
+    assert ruled and min(ruled) > 100.0 + sl.COVER_M - sl.MAX_SHIFT_M
+    built = sl.build(lights, missed, FRAME)
+    assert built.stats["mapped"] == 2 and built.records(S)[0]["height_m"] == 12.0
+
+
+def test_columns_light_a_road_the_rule_leaves_dark():
+    dark = planned(kerb=weights(0.0, 0.0))
+    assert dark is None
+    p = with_columns([(50.0, 6.0, 10.5, 3.0)], dark)
+    lights, _ = sl.place(sl.Plan.from_arrays(p.arrays()), road(weights(0.0, 0.0)))
+    assert [(q.e, q.n, q.mapped) for q in lights] == [(50.0, 6.0, True)]
+
+
+def test_columns_of_another_road_past_the_ends_or_of_another_kind_change_nothing():
+    p = planned()
+    assert with_columns([(50.0, 4.0 + sl.COLUMN_REACH_M + 1, 6.5, 1.5), (-20.0, 6.0, 6.5, 1.5), (50.0, 6.0, 30.0, 0.0),
+                         (50.0, 6.0, 1.0, 0.0), (50.0, 0.0, 6.5, 1.5)], p) is p
+    assert with_columns([], None) is None
+
+
+def test_a_plan_written_before_mapped_columns_still_reads():
+    old = planned().arrays()
+    del old["columns"]
+    assert len(sl.Plan.from_arrays(old).columns) == 0
+
+
+def test_a_mapped_column_moves_only_as_far_as_it_must_and_goes_if_that_isn_t_enough():
+    p = with_columns([(50.0, 7.0, 6.5, 1.5)])
+    (light,), _ = sl.place(p, road(), standing=[(50.0, 7.0)])
+    assert sl.CLEAR_M <= np.hypot(light.e - 50, light.n - 7) <= sl.CLEAR_M + 0.5
+    assert light.n >= 7.0  # never towards the road
+    lights, missed = sl.place(p, road(), on_road=lambda en: np.ones(len(en), bool))
+    assert not lights and missed == 1
+
+
+def test_a_mapped_column_stands_clear_of_a_mouth_the_road_as_built_doesn_t_cover():
+    """A slip ramp's nose island, or the ground just beyond a side road's mouth: the validator wants both clear."""
+    p = with_columns([(50.0, 7.0, 6.5, 1.5)])
+    gore = shapely.box(40.0, 4.0, 51.0, 8.0)
+    (light,), missed = sl.place(p, road(), mouths=gore)
+    half = (light.kind.column_d + sl.COLLIDER_OVER_M) / 2
+    assert missed == 0 and light.mapped and 0 < light.shift_m <= sl.COLUMN_NUDGE_M
+    assert not shapely.box(light.e - half, light.n - half, light.e + half, light.n + half).intersects(gore)
+    lights, missed = sl.place(p, road(), mouths=shapely.box(40.0, 4.0, 60.0, 12.0))
+    assert not lights and missed == 1
+    (light,), _ = sl.place(p, road(), mouths=shapely.unary_union([]))
+    assert light.shift_m == 0
+
+
+def test_the_track_says_which_lights_are_estimated(tmp_path):
+    work = WorkDir(tmp_path)
+    for lights, mapped, line in ((5, 5, ""), (5, 3, track_stage.STREET_LIGHTS_PART_LINE),
+                                 (5, 0, track_stage.STREET_LIGHTS_LINE)):
+        work.write_json(track_stage.STAGE, track_stage.STREET_LIGHTS, {"lights": lights, "mapped": mapped})
+        assert track_stage._lights_note(work) == line
+
+
+def test_a_map_that_can_t_be_read_leaves_the_rule_s_lights(caplog):
+    from types import SimpleNamespace
+
+    def down(boxes, settings):
+        raise OSError("no such file")
+
+    c = {"xy": np.column_stack([S, np.zeros(N)])}
+    assert mesh_stage.street_light_columns(SimpleNamespace(street_lights=down), None, c) == ((), [])
+    assert "spaced by the rule" in caplog.text
+    got, credits = mesh_stage.street_light_columns(SimpleNamespace(
+        street_lights=lambda boxes, settings: np.ones((1, 4)), street_lights_attribution="credit"), None, c)
+    assert len(got) == 1 and credits == ["credit"]
+    assert mesh_stage.street_light_columns(SimpleNamespace(), None, c) == ((), [])
 
 
 # -- roundabouts -------------------------------------------------------------------------------------------------------
