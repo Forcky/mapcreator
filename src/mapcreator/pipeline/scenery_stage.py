@@ -51,7 +51,7 @@ from mapcreator.core import crossing_roads
 from mapcreator.core import gates as gates_core
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
-from mapcreator.core import railways, street_trees
+from mapcreator.core import railways
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import tunnels as tunnels_core
@@ -904,8 +904,10 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
     size = np.clip(trees.height / own_height[model], *treefx.SIZE_CLIP) if n else np.zeros(0)
     trunk = np.array([treefx.trunk_radius(models[name]) for name in names])
     if street.any():  # as wide as its look, but never a trunk wider than the kerb's band has room for
+        from mapcreator.core import street_trees as st
+
         wide = width[street] * treefx.street_width(street_families[street], size[street])
-        most = street_trees.TRUNK_PER_M * street_trees.MAX_HEIGHT_M / (trunk[model[street]] * size[street])
+        most = st.TRUNK_PER_M * st.MAX_HEIGHT_M / (trunk[model[street]] * size[street])
         width[street] = np.minimum(wide, most)
     np.savez(fx / "placement.npz",
              pos=frame.to_ac(trees.xy[:, 0], trees.xy[:, 1], ground) if n else np.zeros((0, 3)),
