@@ -25,6 +25,7 @@ from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import lane_marks
 from mapcreator.core import own_legs
 from mapcreator.core import parking as parking_core
+from mapcreator.core import retaining_walls as retaining_walls_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import profile as pf
 from mapcreator.core import ramps as ramps_core
@@ -55,6 +56,7 @@ PRAM_RAMPS = "pram_ramps.json"
 # The parking restrictions along the kerbed stretches: a council's (Road Kerb Use) and OSM's parking bays
 # (`core.parking`; the format is in docs/ac-format.md).
 KERB_USE = "kerb_use.json"
+RETAINING_WALLS = "retaining_walls.json"
 # The stretches whose lanes are mapped one by one, for the painted lane arrows (`core.lane_marks`).
 LANES = "lanes.json"
 # The mapped bus stops, and where each one's shelter or bench may stand (`core.bus_stops`).
@@ -253,6 +255,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     pram_summary = _pram_ramps(work, job, region, c, half_l, half_r, kerbed, found,
                                plan["stubs"] if found else [], doc["ramps"] if doc is not None else [],
                                ring_plan["roundabouts"] if rings else [], parking_core.driveways(zones))
+    wall_summary = _retaining_walls(work, settings, region, c, half_l, half_r)
     bus_summary = _bus_stops(work, job, settings, region, c)
     sources: dict[str, float] = {}
     inherited: dict[str, float] = {}
@@ -285,7 +288,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"forks": fork_summary} if fork_summary is not None else {}) | {"kerbs": kerb_plan.summary} | (
         {"pram_ramps": pram_summary} if pram_summary is not None else {}) | (
         {"parking": parking_summary} if parking_summary is not None else {}) | (
-        {"bus_stops": bus_summary} if bus_summary is not None else {})
+        {"bus_stops": bus_summary} if bus_summary is not None else {}) | (
+        {"retaining_walls": wall_summary} if wall_summary is not None else {})
 
 
 def verge_road(c, section, kerbs: kerbs_core.Kerbs | None = None) -> signals._Road:
@@ -406,6 +410,42 @@ def _kerb_use(work: WorkDir, job: Job, settings: Settings, region, c, runs: list
                 credits.append(asdict(a))
         work.write_json(STAGE, ATTRIBUTIONS, credits)
     return zones, summary
+
+
+def _retaining_walls(work: WorkDir, settings: Settings, region, c, half_l, half_r) -> dict | None:
+    """The retaining walls along the road (`core.retaining_walls.plan`), from a council's record of them
+    (`Region.retaining_walls`): writes retaining_walls.json and credits it, or removes a stale one where there are none.
+    None for a region without them; a source that can't be read costs only the walls."""
+    import logging
+    from dataclasses import asdict
+
+    path = work.stage(STAGE) / RETAINING_WALLS
+    path.unlink(missing_ok=True)
+    source = getattr(region, "retaining_walls", None)
+    if source is None:
+        return None
+    try:
+        got = source(retaining_walls_core.stretch_boxes(c["xy"]), settings)
+    except Exception as e:  # noqa: BLE001 - the ground stays a bank, as without them
+        logging.getLogger(__name__).warning("retaining walls unavailable (%s: %s); banks instead", type(e).__name__, e)
+        return {"source": "unavailable"}
+    if got is None:
+        return {"source": "not_configured"}
+    walls, credits = got
+    planned = retaining_walls_core.plan(c["s"], c["xy"], c["heading"], half_l, half_r, walls)
+    if planned:
+        work.write_json(STAGE, RETAINING_WALLS, {"version": retaining_walls_core.FORMAT_VERSION,
+                                                 "crs": f"EPSG:{region.epsg}", "walls": planned})
+        have = work.read_json(STAGE, ATTRIBUTIONS) if (work.stage(STAGE) / ATTRIBUTIONS).exists() else []
+        work.write_json(STAGE, ATTRIBUTIONS, have + [asdict(a) for a in credits if asdict(a) not in have])
+    return {"source": "ok", "near": len(walls), "stretches": len(planned),
+            "m": round(sum(p["to_m"] - p["from_m"] for p in planned), 1)}
+
+
+def retaining_walls(work: WorkDir) -> list[dict]:
+    """The walled stretches the section stage planned (`core.retaining_walls`), as retaining_walls.json lists them."""
+    path = work.root / STAGE / RETAINING_WALLS
+    return work.read_json(STAGE, RETAINING_WALLS)["walls"] if path.exists() else []
 
 
 def _combined_parking(work: WorkDir, job: Job, region, c, half_l, half_r, kerbed, council: list[dict],
@@ -642,7 +682,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
 
         if council_source is None:
             return None
-        expected = sorted({a for box in boxes for a in kl.areas_for(box, region.epsg)})
+        expected = sorted({a for box in boxes for a in kl.areas_for(box, getattr(region, "epsg", kl.EPSG))})
         try:
             got = council_source(boxes, settings)
         except Exception as e:  # noqa: BLE001 - the rule decides instead
@@ -681,9 +721,31 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     if p.any():
         credits[:0] = buildings_core.credits(building_sources, region)
         work.write_json(STAGE, KERBS, {"version": kerbs_core.FORMAT_VERSION, **p.summary})
+        if p.council_kerb:
+            combined.write(work.stage(STAGE), "kerbs", _combined_kerbs(p, c), region.to_lonlat())
     if credits:
         work.write_json(STAGE, ATTRIBUTIONS, [asdict(a) for a in credits])
     return p
+
+
+def _combined_kerbs(p: kerbs_core.Plan, c) -> list[combined.Item]:
+    """The kerbs planned, for the track's combined data (`core.combined`): a council's, and the town-road rule's where
+    it has none, which stand by OSM's `width` or the kind of road OSM says it is. They're one thing, how wide the road
+    is between its kerbs, from two sources."""
+    from mapcreator.providers.councils import kerb_lines as kl
+
+    councils = [kl.ATTRIBUTIONS[name] for name in sorted(p.council) if name in kl.ATTRIBUTIONS]
+    s, items = np.asarray(c["s"], float), []
+    for side, sign, name in (("L", 1, "left"), ("R", -1, "right")):
+        on = p.kerb[side] > 0
+        offset = sign * (p.half[side] + kerbs_core.CHANNEL_M)
+        for a, b in combined.runs(on, p.council_kerb[side]):
+            line = combined.along(c["xy"], s, s[a], s[min(b + 1, len(s) - 1)], c["heading"], offset) if on[a] else None
+            if line is not None:
+                items.append(combined.Item(line.simplify(0.05), councils if p.council_kerb[side][a] else [OSM],
+                                           {"side": name, "from_m": round(float(s[a]), 1),
+                                            "to_m": round(float(s[min(b + 1, len(s) - 1)]), 1)}))
+    return items
 
 
 def _ring_and_ramp_stations(work: WorkDir, job: Job, c) -> np.ndarray:
