@@ -2,10 +2,12 @@
 
 import io
 import os
+import time
 import zipfile
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import numpy as np
@@ -163,6 +165,59 @@ def test_a_download_cut_short_leaves_nothing_behind(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="stopped at 4 bytes"):
         dem_5m.download("https://example.org/a.zip", tmp_path / "a.zip")
     assert not list(tmp_path.iterdir())
+
+
+def kept_sheets(folder: Path, hours_ago: dict[str, float]) -> None:
+    folder.mkdir(parents=True)
+    for name, hours in hours_ago.items():
+        used = time.time() - hours * 3600
+        for suffix, when in ((".zip", used - 1e6), (".tif", used)):  # fetched long before it was last used
+            (folder / (name + suffix)).write_bytes(bytes(100))
+            os.utime(folder / (name + suffix), (when, when))
+
+
+@pytest.fixture
+def disk(monkeypatch):
+    """A small disk: sheets of 200 bytes, three kept at most, and 1,000 to stay free."""
+    free = {"bytes": 10_000}
+    monkeypatch.setattr(dem_5m, "SHEET_ROOM", 200)
+    monkeypatch.setattr(dem_5m, "MOST_KEPT", 600)
+    monkeypatch.setattr(dem_5m, "LEAVE_FREE", 1_000)
+    monkeypatch.setattr(dem_5m.shutil, "disk_usage", lambda path: SimpleNamespace(free=free["bytes"]))
+    return free
+
+
+def test_the_nsw_sheets_used_longest_ago_make_room_for_the_next(tmp_path, disk):
+    kept_sheets(tmp_path / "s", {"a": 9, "b": 30, "c": 20})
+    dem_5m.make_room(tmp_path / "s")
+    assert sorted(f.name for f in (tmp_path / "s").iterdir()) == ["a.tif", "a.zip", "c.tif", "c.zip"]
+
+
+def test_an_nsw_sheet_in_use_is_kept_even_over_the_limit(tmp_path, disk):
+    kept_sheets(tmp_path / "s", {"a": 0.1, "b": 0.2, "c": 0.3, "d": 0.4})
+    dem_5m.make_room(tmp_path / "s")
+    assert len(list((tmp_path / "s").iterdir())) == 8
+
+
+def test_no_nsw_sheet_is_fetched_when_the_disk_is_nearly_full(tmp_path, disk, monkeypatch):
+    monkeypatch.setattr(tiled, "RETRY_WAIT_S", 0.0)
+    disk["bytes"] = 1_100
+    folder = tmp_path / "nsw_dem_5m_sheets" / "sheets"
+    kept_sheets(folder, {"old": 9})
+    dem = NswDem5m(tmp_path, 28355, get=lambda *a: pytest.fail("there's no room for it"))
+    with pytest.raises(RuntimeError, match="no room"):
+        dem.load_corridor(near_bathurst(), 10)
+    assert not list(folder.iterdir())  # what could be removed was
+
+
+def test_a_road_built_again_needs_no_nsw_sheet(tmp_path):
+    dem = NswDem5m(tmp_path, 28355, get=lambda url, path: nsw_sheet(path, path.stem, 149.55, -33.45))
+    dem.load_corridor(near_bathurst(), 10)
+    for f in dem.sheet_dir.iterdir():
+        f.unlink()
+    again = NswDem5m(tmp_path, 28355, get=lambda *a: pytest.fail("its tiles are kept"))
+    again.load_corridor(near_bathurst(), 10)
+    assert np.isfinite(again.sample(*near_bathurst().T)).all()
 
 
 def test_the_gap_at_an_nsw_sheets_edge_is_closed_and_no_other():

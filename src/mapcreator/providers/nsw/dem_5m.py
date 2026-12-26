@@ -6,7 +6,8 @@ nothing at Mount Panorama, in Canberra, in the Blue Mountains around Katoomba or
 
 It's read from the open download on Spatial Services' portal: one zip per 1:100,000 sheet (half a degree square,
 150 to 310 MB, 65 GB for the state), each an ASCII grid in its own MGA zone. A sheet is fetched the first time a road
-needs it and kept as it came; a tiled copy beside it, the same heights, is what tiles are cut from. NSW's finer 1 m
+needs it and kept as it came; a tiled copy beside it, the same heights, is what tiles are cut from. Only the sheets
+used last are kept (`make_room`): the tiles a road was cut into stay, so building it again needs no sheet. NSW's finer 1 m
 and 2 m LiDAR DEMs are only distributed through ELVIS orders, which a build can't place.
 
 Licence: the metadata in every zip says Spatial Services "has applied the Creative Commons Attribution 3.0 Australia
@@ -24,8 +25,10 @@ from __future__ import annotations
 import logging
 import math
 import os
+import shutil
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
@@ -47,6 +50,14 @@ EXTENT_LONLAT = (141.0, -37.5, 154.0, -28.0)
 # A sheet's grid can stop a cell or two short of its edge, where the next sheet starts: that far is closed with the
 # nearest height, or a road crossing from sheet to sheet would drop to DEM-S for a cell.
 SEAM_CELLS = 3
+GB = 1_000_000_000
+# The most the sheets take up, about six with their copies; the oldest go first. One used within the hour is never
+# removed, since a build may be reading it, so a road across many sheets can go over this for as long as it takes.
+MOST_KEPT = 3 * GB
+IN_USE_S = 3600.0
+# A sheet isn't fetched unless this much stays free on the disk, which the worker's system may share.
+LEAVE_FREE = 3 * GB
+SHEET_ROOM = 0.7 * GB  # the largest zip (309 MB) and its copy
 
 
 def download(url: str, path: Path, *, user_agent: str = "mapcreator") -> None:
@@ -82,6 +93,31 @@ def tiled_copy(archive: Path, name: str, out: Path) -> None:
         os.replace(tmp, out)
     finally:
         Path(tmp).unlink(missing_ok=True)
+
+
+def make_room(folder: Path) -> None:
+    """Remove the sheets used longest ago until another fits, and refuse if it still doesn't."""
+    folder.mkdir(parents=True, exist_ok=True)
+    kept = {}  # each sheet's files: a zip, its copy, or what a killed download left
+    for f in folder.iterdir():
+        try:
+            st = f.stat()
+        except FileNotFoundError:
+            continue  # another build's, just moved into place or removed
+        kept.setdefault(f if f.suffix not in (".zip", ".tif") or f.name[0] == "." else f.stem, []).append((f, st))
+    total = sum(st.st_size for files in kept.values() for _, st in files)
+    # A zip keeps the day it was fetched as its time, so the copy's time says when the sheet was last used.
+    for files in sorted(kept.values(), key=lambda files: max(st.st_mtime for _, st in files)):
+        fits = total + SHEET_ROOM <= MOST_KEPT and shutil.disk_usage(folder).free >= LEAVE_FREE + SHEET_ROOM
+        if fits or max(st.st_mtime for _, st in files) > time.time() - IN_USE_S:
+            break
+        for f, st in files:
+            f.unlink(missing_ok=True)
+            total -= st.st_size
+        log.info("removed NSW's 5 m DEM sheet %s from the cache to make room", files[0][0].stem)
+    free = shutil.disk_usage(folder).free
+    if free < LEAVE_FREE + SHEET_ROOM:
+        raise RuntimeError(f"no room for another NSW 5 m DEM sheet: {free / GB:.1f} GB free on the disk")
 
 
 def close_seam(a: np.ndarray, *, west: bool, east: bool, south: bool, north: bool) -> np.ndarray:
@@ -130,8 +166,11 @@ class NswDem5m(TiledDem):
     def _sheet(self, name: str, zone: int) -> Path:
         tif, archive = self.sheet_dir / f"{name}.tif", self.sheet_dir / f"{name}.zip"
         with self._lock:
-            if not tif.exists():
+            if tif.exists():
+                os.utime(tif)  # used now (`make_room`)
+            else:
                 if not archive.exists():
+                    make_room(self.sheet_dir)
                     log.info("fetching NSW's 5 m DEM sheet %s", name)
                     self._get(URL.format(zone=zone, name=name), archive)
                 try:
