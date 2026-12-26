@@ -17,8 +17,8 @@ Regions are checked in order, best data first:
   building footprints and power lines when a local OSM index is configured (none without one), Queensland's
   measured building outlines (`providers.building_outlines`), and
   Victoria's, Queensland's and New South Wales' land parcels for the footpaths' back edges
-  (`providers.parcels`). In the ACT its own speed zones, kerbs, street trees and land parcels are
-  used where mirrored (`providers.act.assets`).
+  (`providers.parcels`). In the ACT its own speed zones, kerbs, street trees, street lights and land
+  parcels are used where mirrored (`providers.act.assets`).
   That region works in the MGA zone of the
   route's mean longitude, so a route may cross a zone boundary (the Great
   Ocean Road crosses 144°E); over a route of tens of kilometres the extra
@@ -80,6 +80,10 @@ class Region:
     # in the nature strips and footpaths beside that council's own kerbs (`core.street_trees`). The callable returns
     # None without a mirror, or with one that has no trees.
     street_trees: Callable[[list, Settings], object] | None = None
+    # A government's street light columns for a list of bboxes, a row each (e, n, height, arm; metres), or None: they
+    # stand at their own places beside the road (`core.street_lights`). The callable returns None without a mirror.
+    street_lights: Callable[[list, Settings], object] | None = None
+    street_lights_attribution: Attribution | None = None
     # A council's retaining walls for a list of bboxes: (`core.retaining_walls.Wall`s, their attributions), or None where
     # there are none to be had; the callable returns None without its mirror.
     retaining_walls: Callable[[list, Settings], object] | None = None
@@ -168,19 +172,25 @@ def _tas_canopy(settings: Settings):
     return TasCanopy(settings.tas_chm_source, settings.cache_dir)
 
 
-def _tas_buildings(bbox, settings: Settings):
-    from mapcreator.providers.tas_list.buildings import footprints
+def _tas_footprints(bbox, settings: Settings) -> list:
+    """theLIST's footprints with their building types. The stages ask for the same box, so it's read once a build."""
+    from mapcreator.providers import corridor_memo
+    from mapcreator.providers.tas_list.buildings import records
 
-    return footprints(bbox, settings)
+    key = ("tas_buildings", tuple(bbox), str(settings.cache_dir))
+    return corridor_memo.shared(key, lambda: records(bbox, settings))
+
+
+def _tas_buildings(bbox, settings: Settings):
+    return [poly for poly, _ in _tas_footprints(bbox, settings)]
 
 
 def _tas_building_records(bbox, settings: Settings):
     """theLIST's footprints with their building types; with a local OSM index, each takes the levels, height and roof
     shape of the OSM building over it (`core.buildings.join_osm`), never OSM's outline."""
     from mapcreator.core import buildings as bc
-    from mapcreator.providers.tas_list.buildings import records
 
-    out = [bc.Building(poly, bc.LIST_KINDS.get(kind, "unknown")) for poly, kind in records(bbox, settings)]
+    out = [bc.Building(poly, bc.LIST_KINDS.get(kind, "unknown")) for poly, kind in _tas_footprints(bbox, settings)]
     if settings.osm_index and out:
         from mapcreator.providers.osm import index
 
@@ -326,6 +336,24 @@ def _act_kerb_lines(boxes, settings: Settings):
         out.lines += got.lines
         out.sources |= got.sources
     return out
+
+
+def _act_street_lights(boxes, settings: Settings):
+    """The ACT's street light columns in the boxes, from its mirror (`act_assets`), each once; None without it."""
+    if not settings.act_assets:
+        return None
+    import numpy as np
+
+    from mapcreator.providers.act import assets
+
+    got = [assets.street_lights(settings.act_assets, box) for box in boxes]
+    return np.unique(np.concatenate(got), axis=0) if got else None
+
+
+def _act_lights_attribution() -> Attribution:
+    from mapcreator.providers.act.assets import LIGHTS_ATTRIBUTION
+
+    return LIGHTS_ATTRIBUTION
 
 
 def _tas_kerb_use(boxes, settings: Settings):
@@ -1236,7 +1264,10 @@ def australia(zone: int) -> Region:
                   # (`providers.councils.street_trees`), in MGA zones 55 and 56, three Adelaide councils', in zone 54, and
                   # the ACT's, in zone 55.
                   street_trees={54: _council_street_trees(28354), 55: _au55_street_trees,
-                                56: _council_street_trees(28356)}.get(zone))
+                                56: _council_street_trees(28356)}.get(zone),
+                  # The ACT's street lights (`providers.act.assets`).
+                  street_lights=_act_street_lights if zone == 55 else None,
+                  street_lights_attribution=_act_lights_attribution() if zone == 55 else None)
 
 
 # What users are told is supported (names and extents for the map page): Tasmania with

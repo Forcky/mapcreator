@@ -174,6 +174,14 @@ def test_turn_back_place_finds_the_point_in_a_side_street():
     other = list(names)
     other[-1] = "Far Road"
     assert route_stage.turn_back_place(r.xy, back, retraced_m, points, other)["side_street"] is False
+    # Nor when it then goes back along the main road the way it came: it's not the side street that's wrong.
+    back_again = np.array([[0.0, 0.0], [100.0, 5.0], [20.0, 0.0]])
+    r = graph.route(side_street_graph(), back_again)
+    back, retraced_m = route_stage.turn_back(r.xy)
+    assert route_stage.turn_back_place(r.xy, back, retraced_m, back_again, route_stage.segment_names(r)) == {
+        "point": 1, "road": "Side Street", "side_street": False}
+    r = graph.route(side_street_graph(), points)
+    back, retraced_m = route_stage.turn_back(r.xy)
     # No point near the turn: none named, and the message keeps its general words.
     far = np.array([[0.0, 0.0], [200.0, 0.0]])
     assert route_stage.turn_back_place(r.xy, back, retraced_m, far, names) == {}
