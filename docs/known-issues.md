@@ -740,7 +740,7 @@ Hobart's parking bays, yellow no-stopping lines and parking signs from the counc
     |---|---|---|
     | Great Ocean Road, Lorne to Wye River | 4.3 | 2.4 |
     | Macquarie Pass | 3.2 | 2.2 |
-    | Old Pacific Highway, Hawkesbury River to Mount White | 2.7 | 1.9 |
+    | Old Pacific Highway, Hawkesbury River to Calga | 2.7 | 1.9 |
     | Mount Glorious Road | 3.9 | 2.8 |
     | Paddys River Road | 2.7 | 2.7 |
     | Jamberoo Mountain Road | 2.4 | 2.3 |
