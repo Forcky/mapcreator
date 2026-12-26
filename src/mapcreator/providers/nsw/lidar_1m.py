@@ -2,7 +2,7 @@
 
 NSW's statewide 5 m DEM (`dem_5m`) gets a hillside road's height right but not its camber: a 5 m cell at the road's
 edge holds the bank beside it. The 1 m DEM sees the road itself. On the lap of Mount Panorama the two agree on height
-to 4 cm (median; 1.0 m at worst), and the 1 m reads the paved width as flat to about 3 cm.
+to 4 cm (median; 1.0 m at worst).
 
 They're delivered only as ELVIS orders (elevation.fsdf.org.au), by email, as zips of 1 km tiles. A build can't place an
 order, so a copy is ordered by hand and laid out by `scripts/mirror_nsw_lidar.py`, one folder a survey:
