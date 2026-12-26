@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import itertools
 import json
 import logging
 import shutil
@@ -47,6 +48,7 @@ from mapcreator.regions import job_region
 log = logging.getLogger(__name__)
 
 STAGE = "05_track"
+SHARED = "shared"  # the KN5 with what a damp track's layouts have in common (`core.damp`)
 STAGE_BOARDS = "stage_boards.json"  # each layout's stage boards (`core.stage_boards`): where each stands, or why not
 STREET_LIGHTS = "street_lights.json"  # the street lights as placed (`core.street_lights`)
 # The bridges over the route, by mesh name: no street light stands under one.
@@ -417,14 +419,18 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     farm_scene = farm_ground.scene(sec, out_root, summary)
     if farm_scene is not None:
         scenes.append(farm_scene)
-    # Damp road under wet forest (`core.damp`), last: all that reads the road by its meshes' names has.
+    # Damp road under wet forest (`core.damp`), last: all that reads the road by its meshes' names has. Such a track has
+    # each layout twice, damp and dry, so the player picks the one that suits the day's weather.
     damp_doc = _damp(work)
+    dry_road = scene.meshes
     if damp_doc is not None:
         scene.meshes, damp_mats = damp.split_road(scene.meshes, damp_doc, c["s"], c["xy"], scene.frame)
         for name, m in damp_mats.items():  # on dry country's loose roads, their own damp texture
             damp_mats[name] = dataclasses.replace(m, texture=_grass_look(work).road(m.texture))
         scene.materials |= damp_mats
         summary["damp_m"] = damp_doc["damp_m"]
+    # What differs between the two: the road's meshes that were split, and what they were split into.
+    dry_road, damp_road = _differing(dry_road, scene.meshes)
     damp_keys = {k for k in damp.KEYS for m in scene.meshes if m.name.startswith(f"1{k}_")}
     mat_scenes = scenes + ([board_scene] if board_scene is not None else [])
     # Round a roundabout's island the line keeps its room from it (`ai_line.ring_clearance`).
@@ -443,8 +449,19 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     _tunnel_materials(scene.meshes, mats, mat_index)
     # Tangents once, shared by every layout's KN5 (the meshes are the same, but for the stage boards and the dummies).
     blended = {name for s in mat_scenes for name, m in s.materials.items() if m.kind == "alpha_blend"}
-    meshes = [_kn5_mesh(m, mat_index, m.material in blended) for s in scenes for m in s.meshes]
-    for lay, road, avoid, wider, _, placed in logic:
+    varying = {id(m) for m in damp_road}
+    meshes = [_kn5_mesh(m, mat_index, m.material in blended) for s in scenes for m in s.meshes if id(m) not in varying]
+    conditions = (damp.DAMP, damp.DRY_ROAD) if damp_doc is not None else ("",)
+    road_meshes = {condition: [_kn5_mesh(m, mat_index, m.material in blended) for m in own]
+                   for condition, own in zip(conditions, (damp_road, dry_road))}
+    shared_name = f"{job.track_id}_{SHARED}.kn5"
+    if damp_doc is not None:  # what every layout has, once: only the road, the boards and the dummies differ
+        own_only = ({m.material for own in road_meshes.values() for m in own}
+                    | {mat_index[m.material] for b in boards.values() for m in b.meshes}) - {m.material for m in meshes}
+        shared = _only(tex, mats, meshes, [i for i in range(len(mats)) if i not in own_only])
+        kn5.write(track_dir / shared_name, root=job.track_id, dummies=[], **shared)
+    for (lay, road, avoid, wider, _, placed), condition in itertools.product(logic, conditions):
+        key = damp.layout_key(lay.key, condition)
         dummies = logic_dummies(road, scene.frame, avoid, wider, placed)
         islands, line = ring_islands[lay.key], lines[lay.key]
         if job.circuit:  # its pit boxes stand off the road: the game leaves stuck cars there (`core.pit_boxes`)
@@ -466,18 +483,21 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                  if abs(d - usual) > 1e-6}
         pits = sum(1 for d in dummies if d.name.startswith("AC_PIT_"))
         kdummies = [kn5.Kn5Dummy(d.name, kn5.dummy_matrix(d.position, d.forward, d.up)) for d in dummies]
-        kn5_name = f"{job.track_id}_{lay.key}.kn5" if multi else f"{job.track_id}.kn5"
+        kn5_name = f"{job.track_id}_{key}.kn5" if key else f"{job.track_id}.kn5"
         own = [_kn5_mesh(m, mat_index, m.material in blended)
                for m in boards[lay.key].meshes + (extra.meshes if extra is not None else [])]
-        kn5.write(track_dir / kn5_name, root=job.track_id, textures=tex, materials=mats, meshes=meshes + own,
-                  dummies=kdummies)
+        own += road_meshes[condition]
+        content = (_only(tex, mats, own, sorted({m.material for m in own})) if condition
+                   else {"textures": tex, "materials": mats, "meshes": meshes + own})
+        kn5.write(track_dir / kn5_name, root=job.track_id, dummies=kdummies, **content)
 
-        layout_dir = track_dir / lay.key if multi else track_dir
-        ui_dir = track_dir / "ui" / lay.key if multi else track_dir / "ui"
+        layout_dir = track_dir / key if key else track_dir
+        ui_dir = track_dir / "ui" / key if key else track_dir / "ui"
         for d in (layout_dir / "data", layout_dir / "ai", ui_dir):
             d.mkdir(parents=True, exist_ok=True)
-        if multi:
-            _write_text(track_dir / f"models_{lay.key}.ini", package.models_ini([kn5_name]), encoding="ascii")
+        if key:
+            _write_text(track_dir / f"models_{key}.ini",
+                        package.models_ini([kn5_name] + [shared_name] * bool(condition)), encoding="ascii")
 
         ai_line.write(layout_dir / "ai" / "fast_lane.ai", line)
         for name, other in (extra.ai_lines if extra is not None else {}).items():
@@ -495,7 +515,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         data = layout_dir / "data"
         _write_text(data / "map.ini", map_ini, encoding="ascii")
         _write_text(data / "surfaces.ini", package.surfaces_ini(gravel=has_gravel, footway=has_footway,
-                                                                dirt=has_dirt, race=race_keys, damp_keys=damp_keys,
+                                                                dirt=has_dirt, race=race_keys,
+                                                                damp_keys=damp_keys if condition == damp.DAMP else (),
                                                                 closed=race_track.closed_keys(lay, race_ctx)
                                                                 if drives is not None else ()), encoding="ascii")
         _write_text(data / "lighting.ini", package.lighting_ini(), encoding="ascii")
@@ -529,7 +550,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             stop_board = next((sp.d_m for sp in boards[lay.key].spots if sp.kind == "stop" and sp.sides), None)
             hints = ai_line.pace_hints(road.length, gates["finish"], line=line, bends=bends, stop_board=stop_board,
                                        unsealed=loose)
-        if damp_doc is not None:  # slower over the damp stretches, on top of the rest
+        if condition == damp.DAMP:  # slower over the damp stretches, on top of the rest
             wet = _damp_runs(damp_doc, c["s"], unsealed, dirt, reverse=lay.reverse)
             hints = damp.slower(hints, ai_line.lap_hints(line, road, unsealed=wet) if job.circuit else
                                 ai_line.gravel_hints(wet, road.length, gates["finish"], line=line))
@@ -541,14 +562,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         else:
             direction = package.compass(float(np.arctan2(road.n[-1] - road.n[0], road.e[-1] - road.e[0])))
             what, run_as = f"{title}, {direction}bound", "point-to-point"
-        name = f"{title} ({direction})" if multi else title
+        told = ", ".join(x for x in (direction if multi else "", condition) if x)
+        name = f"{title} ({told})" if told else title
         if drives is not None:  # by the layout's own name, "(reverse)" included
             name = f"{title}: {lay.label}"
         mid = len(road.e) // 2
         lon, lat = lonlat.transform(road.e[mid], road.n[mid])
         country, city = region.country, region.state
         description = (
-            f"{what}, generated from open data by mapcreator.{unsealed_note}{tight} "
+            f"{what}, generated from open data by mapcreator.{unsealed_note}{tight}{damp.ABOUT[condition]} "
             + " ".join(a.line().rstrip(".") + "." for a in attributions)
             + " Requires Custom Shaders Patch (CSP)."
             + " Not affiliated with or endorsed by Kunos Simulazioni."
@@ -558,12 +580,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             tags=["circuit" if job.circuit else "point to point", "real road", country.lower(), region.name.lower()] + surface_tags,
             lat=float(lat), lon=float(lon), country=country, city=city, length_m=road.length,
             width_m=(float(width.min()), float(width.max())), run=run_as, version=__version__,
-            year=dt.date.today().year, priority=(1 if multi and lay == layouts[0] and not lay.reverse else None), pitboxes=pits),
+            year=dt.date.today().year, priority=(1 if key and lay == layouts[0] and condition != damp.DRY_ROAD
+                                            and (condition or not lay.reverse) else None), pitboxes=pits),
             encoding="ascii")
         package.outline_png(xz).save(ui_dir / "outline.png")
         package.preview_png(shade, alpha, pframe, xz).save(ui_dir / "preview.png")
 
-        summary["layouts"][lay.key or "main"] = {
+        summary["layouts"][key or "main"] = {
             "name": name, "kn5": kn5_name, "length_m": round(road.length, 1), "ai_points": len(line.pos),
             "grid": pits,
             "top_speed_kmh": round(float(line.extra[:, 0].max() * 3.6), 1),
@@ -676,6 +699,21 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     summary["zip_mb"] = round(zip_path.stat().st_size / 1e6, 1)
     summary["kn5_mb"] = round(sum(p.stat().st_size for p in track_dir.glob("*.kn5")) / 1e6, 1)
     return summary
+
+
+def _differing(a: list, b: list) -> tuple[list, list]:
+    """The meshes of `a` that aren't in `b`, and of `b` that aren't in `a`: the very same objects, not equal ones."""
+    in_a, in_b = {id(m) for m in a}, {id(m) for m in b}
+    return [m for m in a if id(m) not in in_b], [m for m in b if id(m) not in in_a]
+
+
+def _only(tex: dict[str, bytes], mats: list[kn5.Kn5Material], meshes: list[kn5.Kn5Mesh], used: Sequence[int]) -> dict:
+    """What `kn5.write` needs for a KN5 of `meshes` with only the materials numbered `used`, and their textures."""
+    number = {old: new for new, old in enumerate(used)}
+    kept = [mats[i] for i in used]
+    names = {t for m in kept for t in m.textures.values()}
+    return {"textures": {n: data for n, data in tex.items() if n in names}, "materials": kept,
+            "meshes": [dataclasses.replace(m, material=number[m.material]) for m in meshes]}
 
 
 def _kn5_mesh(m, mat_index: dict[str, int], blended: bool = False) -> kn5.Kn5Mesh:

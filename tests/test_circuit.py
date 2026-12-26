@@ -4,6 +4,7 @@ import copy
 import dataclasses
 import json
 import re
+import shutil
 
 import httpx
 import numpy as np
@@ -12,7 +13,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from mapcreator import config, regions
-from mapcreator.core import ai_line, circuit, kn5, pit_boxes, start_line, validate
+from mapcreator.core import ai_line, circuit, damp, kn5, package, pit_boxes, start_line, validate
 from mapcreator.core import centreline as cl
 from mapcreator.core.scene import Dummy
 from mapcreator.job import Job, Waypoint
@@ -363,20 +364,22 @@ class Crowns:
         return lo + rng.random((1500, 2)) * (hi - lo), 6 + 10 * rng.random(1500)
 
 
+REAL_REGION = regions.job_region
+
+
+def made_up_region(waypoints):
+    off = {f: None for f in ("buildings", "building_records", "power", "parcels", "kerb_lines", "street_trees",
+                             "kerb_use", "speed_limits", "structures", "vegetation")}
+    return dataclasses.replace(REAL_REGION(waypoints), elevation=lambda s: Ground(), canopy=lambda s: Crowns(), **off)
+
+
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
     """The block, built from its points to its checked track, on made-up hills."""
-    real = regions.job_region
-    off = {f: None for f in ("buildings", "building_records", "power", "parcels", "kerb_lines", "street_trees",
-                             "kerb_use", "speed_limits", "structures", "vegetation")}
-
-    def region(waypoints):
-        return dataclasses.replace(real(waypoints), elevation=lambda s: Ground(), canopy=lambda s: Crowns(), **off)
-
     with pytest.MonkeyPatch.context() as m:
         for stage in STAGES:
             if hasattr(stage, "job_region"):
-                m.setattr(stage, "job_region", region)
+                m.setattr(stage, "job_region", made_up_region)
         m.setattr(osm_roads, "for_bbox", lambda *a, **k: town())
         for name in ("railways_and_paths_for_bbox", "service_ways_for_bbox", "road_nodes_for_bbox",
                      "track_nodes_for_bbox", "street_details_for_bbox"):
@@ -506,3 +509,50 @@ def test_the_road_and_the_ground_meet_at_the_join_without_a_step_or_a_hole(built
             u, v = np.linalg.solve(m, (q - a).T)
             covered |= (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6)
     assert covered.all()
+
+
+def test_a_road_with_damp_stretches_gets_damp_and_dry_layouts_that_share_their_scenery(built, tmp_path, monkeypatch):
+    work, _ = built
+    for stage in (track_stage, validate_stage):
+        monkeypatch.setattr(stage, "job_region", made_up_region)
+    root = tmp_path / "damp"
+    shutil.copytree(work.root, root)
+    own = WorkDir(root)
+    s = np.load(root / profile_stage.STAGE / "centreline.npz")["s"]
+    snap = damp.snap_m(float(s[-1]), closed=True)
+    doc = {"runs": [[3 * snap, 11 * snap]], "snap_m": snap, "damp_m": 8 * snap, "note": []}
+    (root / scenery_stage.STAGE / scenery_stage.DAMP).write_text(json.dumps(doc), encoding="utf-8")
+    shutil.rmtree(root / track_stage.STAGE)
+    job = Job(track_id="block", waypoints=ROUND_THE_BLOCK, circuit=True)
+    settings = dataclasses.replace(config.load(), meta_canopy=False)
+    summary = track_stage.run(job, settings, own)
+    assert validate_stage.run(job, settings, own)["ok"]
+    track = root / track_stage.STAGE / "block"
+    assert list(summary["layouts"]) == ["forward", "forward_dry", "reverse", "reverse_dry"]
+    assert summary["layouts"]["forward_dry"]["name"] == "Block Street (anticlockwise, dry)"
+    shared = kn5.read(track / "block_shared.kn5")
+    assert all(n["class"] == 2 for n in shared["nodes"][1:])  # no dummies: each layout has its own
+    old = kn5.read(work.root / track_stage.STAGE / "block" / "block_forward.kn5")
+    faces = {}
+    for lay in summary["layouts"]:
+        files = re.findall(r"^FILE=(\S+)", (track / f"models_{lay}.ini").read_text(), re.M)
+        assert files == [f"block_{lay}.kn5", "block_shared.kn5"]
+        mine = kn5.read(track / files[0])
+        keys = package.surface_keys((track / lay / "data" / "surfaces.ini").read_text())
+        wet = lay in ("forward", "reverse")
+        assert bool(keys & set(damp.KEYS)) is wet
+        assert any(m["name"].endswith("_damp") for m in mine["materials"]) is wet
+        faces[lay] = sum(len(n["indices"]) for d in (mine, shared) for n in d["nodes"] if n["class"] == 2)
+    # The same road and scenery, however it's split, as a build without any damp has.
+    assert faces["forward"] == faces["forward_dry"] == sum(len(n["indices"]) for n in old["nodes"] if n["class"] == 2)
+    # The dry road drives as it did before there was any damp; the damp one's AI is slower.
+    before = work.root / track_stage.STAGE / "block" / "forward" / "data"
+    for f in ("ai_hints.ini", "surfaces.ini"):
+        assert (track / "forward_dry" / "data" / f).read_bytes() == (before / f).read_bytes()
+    assert (track / "forward" / "data" / "ai_hints.ini").read_bytes() != (before / "ai_hints.ini").read_bytes()
+    ui = {lay: own.read_json(track_stage.STAGE, f"block/ui/{lay}/ui_track.json") for lay in summary["layouts"]}
+    assert [lay for lay, u in ui.items() if "priority" in u] == ["forward"]
+    assert "damp and slippery" in ui["forward"]["description"] and "dry throughout" in ui["forward_dry"]["description"]
+    # Four layouts take less room than two that each hold the scenery.
+    sizes = [sum(p.stat().st_size for p in d.glob("*.kn5")) for d in (track, before.parent.parent)]
+    assert sizes[0] < sizes[1]

@@ -24,6 +24,11 @@ change is made in steps over 48 m (`textures.DAMP_M`), each its own KEY (`STEPS`
 
 **The AI** gets a slower pace over it (`slower`): corner speed goes with the square root of grip.
 
+**Damp and dry layouts.** How damp the road is on the day depends on the weather, but Assetto Corsa has one fixed grip per
+surface, and a track can only change it while driving through Custom Shaders Patch's extended physics, which stops the
+original game loading the track and voids laps. So a track with damp road has each layout twice, damp (the default) and
+dry (`layout_key`), each with its own road, grip and AI pace, and the player picks.
+
 **Look.** The road's own texture, darkened in patches, with moss along its edges and leaf litter (`textures.damp_road`),
 and a little more sheen. The changes at a stretch's two ends share a texture of their own, along which the patches grow
 and then shrink again: it's dry at both its edges, so none of its damp half blends into the dry road as it repeats.
@@ -44,6 +49,10 @@ from mapcreator.core.scene import LocalFrame, Material, Mesh
 
 NOTE = ("Damp road is modelled: no data source maps it, so where the road is damp, and how much grip it loses, are",
         "estimates from the vegetation data above, the trees and the shape of the ground.")
+
+DAMP, DRY_ROAD = "damp", "dry"  # the two conditions, as the layouts' names say them
+ABOUT = {"": "", DAMP: " The road is damp and slippery in the shade of wet forest, as on a cool day.",
+         DRY_ROAD: " The road is dry throughout, as on a hot day."}
 
 STEP_M = 5.0  # stations looked at
 WET_REACH_M, WET_SHARE = 40.0, 0.5
@@ -76,6 +85,21 @@ _SHEEN = {"road": {"ksSpecular": 0.14, "ksSpecularEXP": 45.0}, "gravel": {"ksSpe
 _BASE = {"road": "road_marked", "road_plain": "road_plain", "gravel": "gravel_road",
          "gravel_narrow": "gravel_road_narrow", "dirt": "dirt_road", "dirt_narrow": "dirt_road_narrow"}
 _KEY_OF = {"1ROAD_": "ROAD", "1GRAVEL_": "GRAVEL", "1DIRT_": "DIRT"}
+
+
+def layout_key(key: str, condition: str) -> str:
+    """The folder id of a layout (`layout.Layout.key`) in a condition: the damp one keeps the layout's own, if any."""
+    if condition == DRY_ROAD:
+        return f"{key}_{DRY_ROAD}" if key else DRY_ROAD
+    return key or condition
+
+
+def by_layout(found: dict, label: str):
+    """`found` has a value for each direction, by layout label ("main" for a track with one): the one for `label`, which
+    may be that direction's damp or dry layout. None if there's none."""
+    if label in found:
+        return found[label]
+    return found.get("main" if label in (DAMP, DRY_ROAD) else label.removesuffix(f"_{DRY_ROAD}"))
 
 
 # -- which forests --------------------------------------------------------------------------------------------------
