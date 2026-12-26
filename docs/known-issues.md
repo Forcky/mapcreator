@@ -743,6 +743,7 @@ Hobart's parking bays, yellow no-stopping lines and parking signs from the counc
   - **Checked against the City of Sydney's road lines** (22 Dec, 356 km of its streets over 150 m long, with the build's own matching): a zone covers 82% of their length, 40 km/h on three quarters of that, and nine roads in ten have one limit throughout. George Street reads 40, 20 through the pedestrian blocks, then 40. Not yet compared with OSM's tags along a route, or driven in game.
   - **A one-way zone gives its limit both ways**, as the file doesn't say which way its line is drawn (207 features).
   - **Near a border** (0.3 degrees) both states' mirrors are read, as the states' outlines are that coarse; each zone used is credited to its own state.
+- **Speed limits in Western Australia: Main Roads' where mirrored, OSM elsewhere** (26 Dec 2026; `wa_speed_limits`, `providers/wa/speed_zones.py`, CC BY 4.0). The same rule as the other states': they set only the speed signs and the CAMs' limit. The State's default limits are left to OSM's tag, as in NSW. On Mundaring Weir Road in the Perth Hills (12.4 km) they cover all of it and agree with OSM on 93%; on 883 m OSM says 60 and Main Roads 70. Not yet driven in game.
 ## Elevation
 
 - **The grade cap drifted the road off a coarse DEM** (the Great Alpine Road on Vicmap's 10 m DEM, found 30 Nov 2026 while building mainland grass).
