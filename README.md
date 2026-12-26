@@ -26,7 +26,7 @@ What stands on and beside the road:
 - **Junctions:** side roads, roundabouts with splitter islands, slip lanes and forks; traffic lights, street names, lane arrows, and the signs that are mapped.
 - **Bridges and tunnels:** open decks with piers, stone arches on old masonry bridges, footbridges, fords, and the roads and railways that cross over or under.
 - **Town streets:** kerbs, footpaths, parking bays, bus stops and street lights.
-- **Country roads:** guard rails, guide posts, speed signs, paddock fences, gates and cattle grids; vineyards, orchards and crops in rows.
+- **Country roads:** guard rails, guide posts, speed signs, paddock fences, gates, cattle grids and floodway signs; vineyards, orchards and crops in rows.
 - **Trees and ground:** trees typed from vegetation maps, tree ferns, heath and gorse, and grass to match. Deciduous trees turn in autumn, by the date set in the game. Dry inland farmland and the tropical savanna have looks of their own.
 - **Further off:** buildings with roofs, rivers, lakes and the sea, power lines, railway lines and level crossings, silos, towers, lighthouses and wind turbines.
 
@@ -44,6 +44,7 @@ Any road in Australia can be built. How close it comes to the real thing depends
 | Buildings and power lines | theLIST and TasNetworks, with OpenStreetMap's building heights | OpenStreetMap; in Queensland, the State's measured building outlines and roof heights as well |
 | Water | theLIST's rivers and lakes | OpenStreetMap, with Geoscience Australia's year-round rivers |
 | Footpath widths and fences | Land parcels | Land parcels in Victoria, Queensland and New South Wales; standard widths and no fences elsewhere |
+| Gates, cattle grids and fords | OpenStreetMap | NSW's own records where they hold more, else OpenStreetMap |
 | Speed signs | The State's speed limits on State roads, else OpenStreetMap | Victoria's and NSW's posted zones, else OpenStreetMap |
 | Council street detail | Hobart (kerbs, parking, street trees) and Glenorchy (kerbs) | Brisbane (parking lines), Melbourne (parking bays, street trees), Sydney (accessible bays, street trees) |
 
