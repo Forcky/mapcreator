@@ -268,3 +268,20 @@ def test_the_authority_s_signs_and_openstreetmap_s_go_out_as_one_list(tmp_path):
     got = json.loads((tmp_path / "combined_road_signs.geojson").read_text(encoding="utf-8"))["features"]
     assert [f["properties"]["kind"] for f in got] == ["no_entry", "R1-2"]
     assert not written([], real) and not written(osm, [])
+
+
+def test_a_turn_ban_the_authority_has_a_sign_for_isn_t_drawn_twice():
+    x, y = XY[300]
+    travel = float(H[300])
+
+    def ban(kind="no_right_turn", off=0.0, turned=0.0):
+        return {"kind": kind, "on": "route", "xy": [x + off, y], "travel": travel + turned}
+
+    bearing = (90.0 - np.degrees(travel) + 180.0) % 360  # towards the traffic
+    for faces in (None, bearing):
+        sign = Sign("a", (x, y), "R2-6(R)", faces=faces)
+        boards = [sign_boards.Board(posted_signs.Placed(sign, 300, "L", 1), [])]
+        kept = [ban("no_left_turn"), ban(off=40.0), ban(turned=np.pi), {**ban(), "kind": "stop"}]
+        doc = {"signs": [ban(off=20.0), *kept], "zebras": []}
+        assert sign_boards.without_doubled(doc, boards, H)["signs"] == kept
+    assert sign_boards.without_doubled(doc, [], H) == doc

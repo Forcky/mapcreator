@@ -804,6 +804,7 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
         boards, left_out = sign_boards.sort_out(mine, c["s"], c["xy"], c["heading"],
                                                 {k: m.line for k, m in with_stub.items()}, others, oneway,
                                                 no_yield)
+        doc = sign_boards.without_doubled(doc, boards, c["heading"])
         areas += [(x - reach, y - reach, x + reach, y + reach)
                   for x, y in (b.placed.sign.xy for b in boards if b.junction is not None)]
     ground = stub_closures.TopSurface(meshes, frame, areas)

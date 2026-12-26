@@ -49,6 +49,9 @@ RETRO_MATERIAL = "sign_board_retro"
 TEXTURE = "sign_boards"
 MESH_PREFIX = "SIGN_BOARD"
 REPLACED = frozenset({"give_way", "stop", *signs.BAN_KINDS})  # `core.signs`' kinds
+BANS = {"R2-6(L)": "no_left_turn", "R2-6(R)": "no_right_turn", "R2-5": "no_u_turn"}  # the same signs, by code
+SAME_BAN_M = 30.0  # OSM gives a ban's junction, not its sign: a real sign this near it, for the same traffic, is that ban's
+SAME_BAN_DEG = 45.0
 YIELDING = frozenset({"R1-1", "R1-2", "R1-3"})
 SIDE_REACH_M = 40.0  # a side road's sign this far, along it, from the route
 POST_TOP_M = 4.2  # a diamond and two plates
@@ -491,6 +494,30 @@ def without_replaced(doc: dict, complete: shapely.Geometry | None) -> dict:
         return doc
     return {**doc, "signs": [r for r in doc.get("signs") or [] if r["kind"] not in REPLACED or not
                              shapely.contains_xy(complete, *r["xy"][:2])]}
+
+
+def without_doubled(doc: dict, boards: Sequence[Board], heading) -> dict:
+    """`core.signs`' signs without the turn bans that one of the authority's own signs (`boards`) already shows the same
+    traffic. For where its list isn't complete, so that OSM's others stay."""
+    real = []
+    for b in boards:
+        q = b.placed
+        kind = BANS.get(q.sign.kind)
+        if kind is None:
+            continue
+        if q.sign.faces is not None:  # a compass bearing, towards the traffic it's for
+            travel = np.radians(270.0 - q.sign.faces)
+        elif b.junction is None:
+            travel = float(heading[q.station]) + (0.0 if q.facing > 0 else np.pi)
+        else:
+            continue
+        real.append((kind, q.sign.xy, travel))
+
+    def shown(r: dict) -> bool:
+        return any(r["kind"] == kind and np.hypot(r["xy"][0] - xy[0], r["xy"][1] - xy[1]) <= SAME_BAN_M
+                   and np.cos(r["travel"] - travel) >= np.cos(np.radians(SAME_BAN_DEG)) for kind, xy, travel in real)
+
+    return {**doc, "signs": [r for r in doc.get("signs") or [] if r["kind"] not in signs.BAN_KINDS or not shown(r)]}
 
 
 def sort_out(signs_: Sequence[Sign], s, xy, heading, sides: dict, others=(), oneway=None,
