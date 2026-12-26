@@ -388,12 +388,16 @@ def obstacles(meshes: Sequence[Mesh], frame: LocalFrame, prefixes: tuple = STAND
 
 
 def place(p: Plan, road: signals._Road, *, rings: Sequence[Ring] = (), standing=(), trunks=(), spawns=(),
-          under=None, on_road=None, ground=None) -> tuple[list[Light], int]:
+          under=None, on_road=None, ground=None, mouths=None) -> tuple[list[Light], int]:
     """The lights (module notes), and how many had no clear place. `rings`: the roundabouts to light
     (`rings_for`). `standing`, `trunks` and `spawns`: places (e, n) to keep CLEAR_M, TREE_CLEAR_M and SPAWN_CLEAR_M
     from; `under(e, n)`: whether a bridge stands over a place; `on_road(en)`: whether each of those places is on the
-    road as built, any level of it; `ground(e, n)`: the built ground's height there, NaN off it."""
+    road as built, any level of it; `ground(e, n)`: the built ground's height there, NaN off it; `mouths`: the
+    ground of the side roads' and slip ramps' mouths, nose islands included, which the validator wants clear of columns
+    (`junctions.mouth_area`, `ramps.mouth_area`): a real one may stand on a gore the road as built doesn't cover."""
     s = road.s
+    if mouths is not None:
+        shapely.prepare(mouths)
     keep = [(cKDTree(np.asarray(pts, float).reshape(-1, 2)), gap)
             for pts, gap in ((standing, CLEAR_M), (trunks, TREE_CLEAR_M), (spawns, SPAWN_CLEAR_M)) if len(pts)]
     out: list[Light] = []
@@ -406,6 +410,8 @@ def place(p: Plan, road: signals._Road, *, rings: Sequence[Ring] = (), standing=
         r = (kind.column_d + COLLIDER_OVER_M) / 2 + ROAD_CLEAR_M
         if on_road is not None and np.any(on_road(np.array([[e + a * r, n + b * r] for a in (-1, 0, 1)
                                                             for b in (-1, 0, 1)]))):
+            return None
+        if mouths is not None and shapely.dwithin(mouths, shapely.Point(e, n), r * math.sqrt(2.0)):
             return None
         inward = on.left(i) * (-1.0 if side == "L" else 1.0)
         reach_m = kind.arm_m + kind.lantern[0]

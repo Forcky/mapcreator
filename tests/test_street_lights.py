@@ -5,6 +5,7 @@ import json
 
 import numpy as np
 import pytest
+import shapely
 
 from mapcreator.core import kerbs, package, signals, street_lights as sl, stub_closures, validate
 from mapcreator.core.layout import RoadModel
@@ -328,6 +329,20 @@ def test_a_mapped_column_moves_only_as_far_as_it_must_and_goes_if_that_isn_t_eno
     assert light.n >= 7.0  # never towards the road
     lights, missed = sl.place(p, road(), on_road=lambda en: np.ones(len(en), bool))
     assert not lights and missed == 1
+
+
+def test_a_mapped_column_stands_clear_of_a_mouth_the_road_as_built_doesn_t_cover():
+    """A slip ramp's nose island, or the ground just beyond a side road's mouth: the validator wants both clear."""
+    p = with_columns([(50.0, 7.0, 6.5, 1.5)])
+    gore = shapely.box(40.0, 4.0, 51.0, 8.0)
+    (light,), missed = sl.place(p, road(), mouths=gore)
+    half = (light.kind.column_d + sl.COLLIDER_OVER_M) / 2
+    assert missed == 0 and light.mapped and 0 < light.shift_m <= sl.COLUMN_NUDGE_M
+    assert not shapely.box(light.e - half, light.n - half, light.e + half, light.n + half).intersects(gore)
+    lights, missed = sl.place(p, road(), mouths=shapely.box(40.0, 4.0, 60.0, 12.0))
+    assert not lights and missed == 1
+    (light,), _ = sl.place(p, road(), mouths=shapely.unary_union([]))
+    assert light.shift_m == 0
 
 
 def test_the_track_says_which_lights_are_estimated(tmp_path):
