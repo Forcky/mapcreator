@@ -66,7 +66,7 @@ SURVEYS = (
     Survey("ACT2020_DEM", "ACT Government 2020 LiDAR DEM", 28355, "act", ACT, ACT_LIDAR),
     _qld("Ipswich_2019_LGA", "Ipswich 2019", 28356, "3934C31E-5BE9-4164-9099-A9B7935AA8E9"),
     _qld("Brisbane_2019_Prj", "Brisbane 2019", 28356, "E5EAAFE5-3EDA-4FC6-B41E-78237CDEC0BE"),
-    _qld("Townsville_2018_Prj", "Townsville 2018", 28355, "dee7f34f-3e9f-4a64-92d5-a53e1c0ba6db"),
+    _qld("Townsville_2018_Prj", "Townsville 2018", 28355, "DEE7F34F-3E9F-4A64-92D5-A53E1C0BA6DB"),  # opens only in lower case
     _qld("Moreton_Bay_2018_LGA", "Moreton Bay 2018", 28356, "6EE83860-5864-4E3F-87BF-2BE991B4C71E"),
     _qld("Toowoomba_2015_Prj", "Toowoomba-Lockyer Valley 2015", 28356, "F60B945C-3F22-4136-BDB7-42F95C99F320"),
     _qld("GoldCoast_2014_LGA", "South East Queensland 2014", 28356, "0A19A853-A7F1-46FA-AAD7-B1471E7711DF"),
