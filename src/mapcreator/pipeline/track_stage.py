@@ -325,15 +325,17 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     logic = []
     place = race_track.venue(work)
     line_at = race_track.start_m(place, c["xy"]) if place is not None else None
-    race_ctx = drives = None
+    race_ctx = drives = pits = None
     if place is not None:
         race_ctx = race_track.restore(race_track.context(place, c, sec, scene.frame, scene.meshes), work, mesh_stage.STAGE)
         drives = race_track.drives(place, race_ctx, job.layouts.value) if job.circuit else None
+        pits = next((shapely.Polygon(r["outline"]) for r in race_ctx.records.get("pit_lane", []) if r["item"] == "lane"),
+                    None)
     if drives is not None:  # a race track with several layouts: each its own road, with nothing of a street's on it
         layouts = [lay for lay, *_ in drives]
         multi = True
         for lay, road, _ in drives:
-            wider = wide_start_gate(road, scene.frame, built_road, [])
+            wider = wide_start_gate(road, scene.frame, built_road, [], pits)
 
             def clear(d: float, road=road, wider=wider) -> bool:
                 (_, left), (_, right) = gate_ends(road, scene.frame, d, wider)
@@ -362,7 +364,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             wider += [(a, b, kerbs_core.CHANNEL_M + kerbs_core.GATE_BEHIND_M - GATE_OUTSIDE_EDGE_M)
                       for a, b in kerbs.intervals(c["s"], lay.reverse)]
         if place is not None and job.circuit:
-            wider += wide_start_gate(road, scene.frame, built_road, wider)
+            wider += wide_start_gate(road, scene.frame, built_road, wider, pits)
         board_avoid = (stage_boards.padded(junctions.layout_intervals(mouths, c["s"], lay.reverse), "side_road")
                        + stage_boards.padded(junctions.layout_intervals(drive, c["s"], lay.reverse), "driveway")
                        + stage_boards.padded(rb_core.layout_intervals(rings, c["s"], lay.reverse) if rings else [],
@@ -761,18 +763,33 @@ def _match_far_ground(scenes: list[Scene]) -> None:
     far.materials[far_ground.OPEN] = dataclasses.replace(far.materials[far_ground.OPEN], texture=mat.texture)
 
 
-def wide_start_gate(road: RoadModel, frame, built_road: validate.RoadSurface, wider: list) -> list:
+def wide_start_gate(road: RoadModel, frame, built_road: validate.RoadSurface, wider: list, lane=None) -> list:
     """`layout.gate_ends`' `wider` for a race track whose start/finish gate would end on the pit lane's way out (Phillip
-    Island): what more both ends need, so the gate stands at the painted line and times a car leaving the pits too.
-    Nothing where it stands clear as it is, or no gate up to START_GATE_WIDER_M wider does."""
+    Island), or short of the pit lane (`lane`, its outline) where that runs past the line (Symmons Plains): what more
+    both ends need, so the gate stands at the painted line and times a car in the pit lane too. Nothing where it stands
+    clear as it is, or no gate up to START_GATE_WIDER_M wider does. A gate never reaches the track's next pass."""
     at = road.start_m
     here = max([m for a, b, m in wider if a <= at <= b], default=0.0)
-    for more in np.arange(0.0, START_GATE_WIDER_M + 0.1, 0.5):
-        stretch = [(at - 0.5, at + 0.5, float(here + more))]
-        (_, left), (_, right) = gate_ends(road, frame, at, stretch)
-        if not validate.gate_problems(built_road, left, right):
-            return stretch if more else []
-    return []
+    line = shapely.LineString(np.column_stack([road.e, road.n]))
+
+    def ends(more: float) -> list[np.ndarray]:
+        return [p for _, p in gate_ends(road, frame, at, [(at - 0.5, at + 0.5, float(here + more))])]
+
+    def across(more: float) -> np.ndarray:
+        return np.array([frame.from_ac(p)[:2] for p in ends(more)], dtype=float).reshape(2, 2)
+
+    def short_of_lane(more: float) -> bool:
+        """Whether some of the pit lane lies further out than the gate, near enough for a gate to reach."""
+        return any(shapely.LineString(p).intersects(lane) for p in zip(across(more), across(START_GATE_WIDER_M)))
+
+    def crosses_once(more: float) -> bool:
+        return shapely.get_num_geometries(line.intersection(shapely.LineString(across(more)))) <= 1
+
+    fits = [m for m in np.arange(0.0, START_GATE_WIDER_M + 0.1, 0.5)
+            if (m == 0 or crosses_once(m)) and not validate.gate_problems(built_road, *ends(m))]
+    past = [m for m in fits if not short_of_lane(m)] if lane is not None else []
+    more = float((past or fits or [0.0])[0])
+    return [(at - 0.5, at + 0.5, here + more)] if more else []
 
 
 def _stage_boards(logic: list, scene: Scene, work: WorkDir) -> dict[str, stage_boards.Built]:

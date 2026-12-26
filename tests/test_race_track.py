@@ -165,6 +165,18 @@ def test_facts_come_in_metres_and_are_credited():
     assert venues.load(1, to_xy) == {} and venues.attributions({}) == []
 
 
+def test_symmons_plains_starts_outside_the_control_tower():
+    to_xy = regions.region_for(147.25, -41.6575).to_xy()
+    facts = venues.load(141008363, to_xy)
+    left, right = np.array(facts["start_line"]["xy"])
+    assert np.hypot(*(left - right)) == pytest.approx(10.0, abs=0.1)
+    # Raced to the south, with the tower on the driver's right, square to the line.
+    tower = np.array(to_xy.transform(147.2496066, -41.6576043))
+    assert left[0] > right[0] > tower[0]
+    across, to_tower = (left - right) / 10.0, tower - right
+    assert abs(to_tower[0] * across[1] - to_tower[1] * across[0]) < 1.0
+
+
 def test_a_venue_can_hold_the_ai_back_in_a_bend_the_way_it_is_driven():
     lap, r = 1000.0, 1000.0 / (2 * np.pi)
     at = np.arange(0.0, lap, 5.0)
