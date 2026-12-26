@@ -721,9 +721,31 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     if p.any():
         credits[:0] = buildings_core.credits(building_sources, region)
         work.write_json(STAGE, KERBS, {"version": kerbs_core.FORMAT_VERSION, **p.summary})
+        if p.council_kerb:
+            combined.write(work.stage(STAGE), "kerbs", _combined_kerbs(p, c), region.to_lonlat())
     if credits:
         work.write_json(STAGE, ATTRIBUTIONS, [asdict(a) for a in credits])
     return p
+
+
+def _combined_kerbs(p: kerbs_core.Plan, c) -> list[combined.Item]:
+    """The kerbs planned, for the track's combined data (`core.combined`): a council's, and the town-road rule's where
+    it has none, which stand by OSM's `width` or the kind of road OSM says it is. They're one thing, how wide the road
+    is between its kerbs, from two sources."""
+    from mapcreator.providers.councils import kerb_lines as kl
+
+    councils = [kl.ATTRIBUTIONS[name] for name in sorted(p.council) if name in kl.ATTRIBUTIONS]
+    s, items = np.asarray(c["s"], float), []
+    for side, sign, name in (("L", 1, "left"), ("R", -1, "right")):
+        on = p.kerb[side] > 0
+        offset = sign * (p.half[side] + kerbs_core.CHANNEL_M)
+        for a, b in combined.runs(on, p.council_kerb[side]):
+            line = combined.along(c["xy"], s, s[a], s[min(b + 1, len(s) - 1)], c["heading"], offset) if on[a] else None
+            if line is not None:
+                items.append(combined.Item(line.simplify(0.05), councils if p.council_kerb[side][a] else [OSM],
+                                           {"side": name, "from_m": round(float(s[a]), 1),
+                                            "to_m": round(float(s[min(b + 1, len(s) - 1)]), 1)}))
+    return items
 
 
 def _ring_and_ramp_stations(work: WorkDir, job: Job, c) -> np.ndarray:
