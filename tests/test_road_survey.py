@@ -165,6 +165,21 @@ def test_a_coded_barrier_stands_inside_its_band_and_behind_the_shoulder():
     assert np.isnan(rs.beyond_edge(s, along(Survey([row(0, 100)])), half)["L"][50])
 
 
+def test_a_barrier_bends_in_round_uneven_ground_and_never_jumps():
+    s = np.arange(N, dtype=float)
+    rows = np.arange(100, 401)
+    bank = (s >= 200) & (s <= 230)
+
+    def rise(at, d):  # a bank 2 m high from 2.5 m out, on one stretch
+        return np.where(bank[at] & (d > 2.5), 2.0, -0.06 * d)
+
+    want = np.full(len(rows), 5.0)
+    off = rs.on_level(s, rows, want, np.zeros(len(rows), bool), rise)
+    assert (off[100:131] <= 2.5).all() and off[0] == off[-1] == 5.0
+    assert np.abs(np.diff(off)).max() < 0.25
+    assert (rs.on_level(s, rows, want, np.ones(len(rows), bool), rise) == 5.0).all()  # one mapped stays
+
+
 def test_a_lane_is_brought_into_its_band_and_no_further():
     st = [row(0, 100, lane_m=(2.75, 3.25)), row(100, 200, lane_m=(0.0, 2.75)), row(200, 300, lane_m=(3.3, 3.3))]
     f = rs.lane_factor(along(Survey(st)), np.full(N, 3.4))

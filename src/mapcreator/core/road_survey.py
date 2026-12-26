@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import shapely
-from scipy.ndimage import uniform_filter1d
+from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.spatial import cKDTree
 
 ATTRIBUTION_NOTE = (
@@ -74,6 +74,8 @@ STANDARD_M = 1.0  # beyond the road's edge: `roadside.RAIL_OFFSET_M`
 CLOSE_M = 0.8  # one coded within 1 m of the edge
 PAST_SHOULDER_M = 0.6  # behind a sealed shoulder
 MOST_M = 5.0  # and no further out than this unless it was measured there
+LEVEL_STEP_M = 0.5
+LEVEL_M = 0.6  # the ground a coded barrier stands on is within this of the road's edge in height
 EASE_M = 20.0  # a barrier's distance from the road changes over this, not in a step
 
 
@@ -437,6 +439,34 @@ def beyond_edge(s, along: Along, half: dict[str, np.ndarray]) -> dict[str, np.nd
             if not np.isfinite(along.mapped[k][a:b + 1]).all():
                 off[a:b + 1] = uniform_filter1d(off[a:b + 1], size=size, mode="nearest")
         out[k] = off
+    return out
+
+
+def on_level(s, rows, beyond, mapped, rise) -> np.ndarray:
+    """How far beyond the road's edge the barrier stands at stations `rows`: `beyond`, or nearer the road where the ground
+    between is further than LEVEL_M above or below its edge, eased over EASE_M so the barrier bends and never jumps.
+    One that's `mapped` stays where it is. `rise(rows, d)`: the ground's height `d` metres beyond the edge, over it."""
+    rows, beyond = np.asarray(rows, int), np.asarray(beyond, float)
+    out = beyond.copy()
+    bound = ~np.asarray(mapped, bool) & (beyond > STANDARD_M)
+    going = bound.copy()
+    out[bound] = STANDARD_M
+    d = STANDARD_M
+    while going.any():  # outwards a step at a time, as far as the ground stays level
+        d += LEVEL_STEP_M
+        at = np.flatnonzero(going)
+        to = np.minimum(beyond[at], d)
+        with np.errstate(invalid="ignore"):
+            level = np.abs(rise(rows[at], to)) <= LEVEL_M
+        out[at[level]] = to[level]
+        going[at] = level & (to < beyond[at])
+    step = float(np.median(np.diff(s))) if len(s) > 1 else 1.0
+    size = max(int(round(EASE_M / step)), 1) | 1
+    for g in np.split(np.arange(len(rows)), np.flatnonzero(np.diff(rows) > 1) + 1):
+        if len(g) and bound[g].any() and (out[g] < beyond[g]).any():
+            # The least of its neighbours', then their mean: never further out than its own ground allows.
+            eased = uniform_filter1d(minimum_filter1d(out[g], size, mode="nearest"), size, mode="nearest")
+            out[g] = np.where(bound[g], eased, out[g])
     return out
 
 

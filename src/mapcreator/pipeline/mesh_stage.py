@@ -101,7 +101,6 @@ PARKING = "parking.json"
 LANES = "lanes.json"
 # The bus stops as drawn (`core.bus_stops`): each with its shelter or bench, or why not.
 BUS_STOPS = "bus_stops.json"
-SURVEYED_LEVEL_M = 0.6  # a barrier coded as 1-5 m out keeps to the verge where the ground there is further than this off the road
 STREET_LIGHTS = "street_lights.npz"  # where a street light may stand (`core.street_lights.Plan`), for the track stage
 # The speed limits the furniture used (`core.speed_zones`): where a government's speed zones covered the route, and
 # where they and OSM's `maxspeed` agree or disagree, with the disagreeing stretches.
@@ -633,8 +632,9 @@ def speed_limits(region, settings: Settings, c, runs: list[dict]):
 def _surveyed_places(survey: road_survey.Along, masks: dict, behind: dict | None, c, sec, meshes: list,
                      frame: LocalFrame) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     """`roadside.guard_rails(behind=)` with the surveyed barriers' own distances from the road, standing on the ground
-    built. `behind`, a kerbed road's, goes first. One coded only by how far out it is keeps to the verge where the ground
-    there is much above or below the road's edge: the survey's band is 1 to 5 m, and a real one stands on the level part."""
+    built. `behind`, a kerbed road's, goes first. One coded only by how far out it is comes in towards the road where the
+    ground out there is much above or below the road's edge, and the barrier either side of it bends in with it
+    (`road_survey.on_level`): the survey's band is 1 to 5 m, and a real one stands on the level part."""
     s, xy, nrm = c["s"], c["xy"], cl.normals(c["heading"])
     half = {"L": sec["half_left"], "R": sec["half_right"]}
     slope = {"L": sec["slope_left"], "R": sec["slope_right"]}
@@ -645,14 +645,19 @@ def _surveyed_places(survey: road_survey.Along, masks: dict, behind: dict | None
         off, up = (np.array(a, float) for a in kerbed)
         rows = np.flatnonzero(masks[k] & np.isfinite(beyond[k]) & ~np.isfinite(off))
         if len(rows):
-            pts = xy[rows] + nrm[rows] * (sign * (half[k][rows] + beyond[k][rows]))[:, None]
-            areas = [(*pts[g].min(axis=0) - 1.0, *pts[g].max(axis=0) + 1.0)
-                     for g in np.split(np.arange(len(rows)), np.arange(100, len(rows), 100))]
-            ground = stub_closures.TopSurface(meshes, frame, areas)(pts[:, 0], pts[:, 1])
-            rise = ground - (c["z"] - slope[k] * half[k])[rows]
-            level = np.isfinite(rise) & ((np.abs(rise) <= SURVEYED_LEVEL_M) | np.isfinite(survey.mapped[k][rows]))
-            off[rows] = np.where(level, beyond[k][rows], np.nan)
-            up[rows] = np.where(level, rise, np.nan)
+            reach = float(np.max(half[k][rows] + beyond[k][rows])) + 1.0
+            groups = np.split(xy[rows], np.arange(100, len(rows), 100))
+            top = stub_closures.TopSurface(meshes, frame, [(*g.min(axis=0) - reach, *g.max(axis=0) + reach) for g in groups])
+
+            def rise(at, d, k=k, sign=sign, top=top):
+                """The ground `d` metres beyond the edge at stations `at`, over the road's edge there."""
+                pts = xy[at] + nrm[at] * (sign * (half[k][at] + d))[:, None]
+                return top(pts[:, 0], pts[:, 1]) - (c["z"] - slope[k] * half[k])[at]
+
+            off[rows] = road_survey.on_level(s, rows, beyond[k][rows], np.isfinite(survey.mapped[k][rows]), rise)
+            up[rows] = rise(rows, off[rows])
+            lost = rows[~np.isfinite(up[rows])]  # no ground there: on the verge's own slope
+            up[lost] = -off[lost] * roadside.VERGE_FALL
         out[k] = (off, up)
     return out
 
