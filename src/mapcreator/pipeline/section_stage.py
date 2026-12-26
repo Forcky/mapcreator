@@ -104,13 +104,22 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         most = sec.RACE_SUPERELEVATION
     # A race track's banking is read as the ground shows it, but only off a DEM that can see the road: in 5 m cells the
     # bank beside it is under both edges, and a fifth of Mount Panorama's lap leant 5 points or more the wrong amount.
-    as_it_is = racing and getattr(dem, "resolution_m", 2.0) <= sec.RACE_READ_AS_IS_M
-    if not as_it_is:
-        # Where the mapped line is on the bank beside a bend, the banking is the road's beside it, if that's found.
-        def sample_across(rows, offsets):
-            p = c["xy"][rows, None] + n[rows, None] * offsets[..., None]
-            return np.asarray(dem.sample(p[..., 0].ravel(), p[..., 1].ravel()), float).reshape(offsets.shape)
+    cell_m = getattr(dem, "resolution_m", 2.0)
+    as_it_is = racing and cell_m <= sec.RACE_READ_AS_IS_M
+    read_across = racing and cell_m <= sec.RACE_READ_ACROSS_M
 
+    def sample_across(rows, offsets):
+        p = c["xy"][rows, None] + n[rows, None] * offsets[..., None]
+        return np.asarray(dem.sample(p[..., 0].ravel(), p[..., 1].ravel()), float).reshape(offsets.shape)
+
+    if read_across:
+        across = probe[:, None] * np.linspace(-1.0, 1.0, sec.RACE_ACROSS)
+        heights = sample_across(np.arange(len(c["s"])), across)
+        fall = sec.middle_fall(across, heights)
+        zl, zr = fall * probe, -fall * probe
+        crown = wrap.back(sec.eased(wrap.s, wrap.out(sec.middle_crown(across, heights, fall))))
+    elif not as_it_is:
+        # Where the mapped line is on the bank beside a bend, the banking is the road's beside it, if that's found.
         across = probe[:, None] * np.linspace(-1.0, 1.0, sec.ROAD_READ_ACROSS)
         heights = sample_across(np.arange(len(c["s"])), across)
         bank = wrap.back(sec.not_the_road(wrap.s, wrap.out(across), wrap.out(heights),
@@ -137,14 +146,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Less camber on a narrow road, and always a little crown (core/section.py).
     limit = sec.camber_limit(width, most)
     e = np.clip(e, -limit, limit)
-    if not as_it_is:
+    if read_across or not as_it_is:
         speed = ai_line.speed_profile(wrap.s, wrap.out(c["curvature"]), wrap.out(c["grade"]),
                                       wrap.out(profile_stage._fit_speeds(c["run"], runs)))
         e = np.clip(wrap.back(sec.steady_camber(wrap.s, wrap.out(e), speed)), -limit, limit)
     # A motorway's camber as it's built, not as the DEM's noise has it.
     motorway = np.array([r["tags"].get("highway") == "motorway" for r in runs], dtype=bool)[c["run"]]
     e = wrap.back(sec.motorway_camber(wrap.s, wrap.out(e), wrap.out(c["curvature"]), wrap.out(motorway)))
-    slope_l, slope_r = sec.half_slopes(e, crown, keep=sec.crown_kept(width), most=most)
+    kept = crown if read_across else sec.crown_kept(width)  # a crown that was read is the road's at any camber
+    slope_l, slope_r = sec.half_slopes(e, crown, keep=kept, most=most)
 
     (work.stage(STAGE) / LANES).unlink(missing_ok=True)
     marked = (lane_marks.plan(c["s"], c["run"], runs, half_l, half_r, unsealed,

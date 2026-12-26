@@ -90,6 +90,10 @@ class Settings:
     # comes from it (`providers/tas_list/elevation.py`). Empty (the default) uses the statewide DEM alone. Their licence
     # is CC BY 4.0, as for all of Tasmania's LiDAR on ELVIS (Land Tasmania, Dec 2026).
     tas_lidar_projects: str = ""
+    # A local folder of NSW's 1 m LiDAR tiles, as `scripts/mirror_nsw_lidar.py` lays out ELVIS's zips: one sub-folder a
+    # survey, only those `providers/nsw/lidar_1m.py` lists (Mount Panorama's for now). A road wholly inside one is built
+    # on it. Empty (the default) leaves such a road on NSW's 5 m DEM.
+    nsw_lidar: str = ""
 
 
 DEFAULT_TAS_DEM = (
@@ -136,4 +140,5 @@ def load() -> Settings:
         act_assets=get("MAPCREATOR_ACT_ASSETS", "act_assets", "").strip(),
         structures=get("MAPCREATOR_STRUCTURES", "structures", "").strip(),
         tas_lidar_projects=get("MAPCREATOR_TAS_LIDAR", "tas_lidar_projects", "").strip(),
+        nsw_lidar=get("MAPCREATOR_NSW_LIDAR", "nsw_lidar", "").strip(),
     )
