@@ -27,13 +27,13 @@
       <div id="map" class="map"></div>
       <p id="map-error" class="map-error" role="alert" hidden></p>
       <noscript>
-        <p class="map-error">The map needs JavaScript. mapcreator turns a stretch of real Australian road into a track for Assetto Corsa on PC: click a start and a finish on the map, and it builds the road on real elevation with its verges, trees, buildings, timing gates and an AI line, ready to install with Content Manager. <a href="about.html">How it works, the data it uses and privacy</a>.</p>
+        <p class="map-error">The map needs JavaScript. mapcreator turns a stretch of real Australian road into a track for Assetto Corsa on PC: click a start and a finish on the map, and it builds the road on real elevation with its junctions, signs, fences, trees, buildings, timing gates and an AI line, ready to install with Content Manager. <a href="about.html">How it works, the data it uses and privacy</a>.</p>
       </noscript>
     </section>
 
     <section id="panel" class="panel" aria-labelledby="panel-title" tabindex="-1">
       <h2 id="panel-title">Your road</h2>
-      <p class="hint">Click the map to add a start, then a finish. Each further click adds a point and becomes the new finish. Drag points to move them. <span id="circuit-invite" hidden>For a circuit with laps, tick Circuit and put at least three points round a loop.</span></p>
+      <p class="hint">Click the map to add a start, then a finish. Each further click adds a point and becomes the new finish. Drag points to move them. <span id="circuit-invite" hidden>For a circuit with laps, tick Circuit and put at least three points round a loop of road or a real race track.</span></p>
       <p class="hint">With a keyboard: select the map, move it with the arrow keys and zoom with + and −, then use Add point at map centre.</p>
 
       <div class="map-tools">
@@ -49,7 +49,7 @@
         <input type="checkbox" id="circuit-toggle" aria-describedby="circuit-hint">
         <span>Circuit: join the last point back to the start</span>
       </label>
-      <p id="circuit-hint" class="hint" hidden>The track has a start/finish line and counts laps. The loop can't cross or reuse its own road, and there's no pit lane.</p>
+      <p id="circuit-hint" class="hint" hidden>The track has a start/finish line and counts laps. The loop can't cross or reuse its own road, and a circuit on public roads has no pit lane.</p>
       <p id="points-empty" class="hint">No points yet.</p>
       <ol id="points" class="points"></ol>
       <div class="row">
@@ -127,10 +127,12 @@
 
   <footer class="site-footer">
     <p>
-      Road data, and buildings and power lines outside Tasmania, © <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap contributors</a>, available under the Open Database Licence (ODbL).
+      Road data, and buildings, power lines and water outside Tasmania, © <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap contributors</a>, available under the Open Database Licence (ODbL).
       Base map by <a href="https://openfreemap.org/" rel="noopener">OpenFreeMap</a>, © <a href="https://openmaptiles.org/" rel="noopener">OpenMapTiles</a>.
       Topographic Basemap from <a href="https://www.thelist.tas.gov.au/" rel="noopener">theLIST</a> © State of Tasmania, <a href="https://creativecommons.org/licenses/by/3.0/au/" rel="noopener">CC BY 3.0 AU</a>.
-      Elevation, trees, vegetation, buildings and TasNetworks power lines in Tasmania from theLIST © State of Tasmania, CC BY 3.0 AU; elevation and trees elsewhere from Geoscience Australia © Commonwealth of Australia, Vicmap © The State of Victoria, ESA WorldCover, and Meta and WRI's canopy maps (source imagery © 2016 Maxar), CC BY 4.0.
+      Elevation in Tasmania: Tasmania 2 m DEM © State of Tasmania, <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener">CC BY 4.0</a>. Trees, vegetation, buildings, water and TasNetworks power lines there from theLIST © State of Tasmania, CC BY 3.0 AU.
+      Elevation and trees elsewhere from Geoscience Australia © Commonwealth of Australia, Vicmap © The State of Victoria, ESA WorldCover, and Meta and WRI's canopy maps (source imagery © 2016 Maxar), CC BY 4.0.
+      Vegetation maps, land parcels, speed limits and council data come from more sources: <a href="about.html">the full list</a>.
     </p>
     <p>Not affiliated with or endorsed by Kunos Simulazioni. Assetto Corsa is a trademark of its owner. <a href="about.html">About, data sources and privacy</a>.</p>
   </footer>
