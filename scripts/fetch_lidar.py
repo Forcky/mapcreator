@@ -86,7 +86,7 @@ def download(url: str, to: Path, size: int) -> None:
                 shutil.copyfileobj(r, out, BLOCK)
         except urllib.error.HTTPError as e:
             if e.code in (403, 404, 410):
-                raise Bad("its link has gone (ELVIS keeps a zip about two days): use --zips with a saved copy or a new order") from e
+                raise Bad("its link has gone (ELVIS keeps a zip about two days): use --zips with a saved copy or new order") from e
             failed = e
         except OSError as e:
             failed = e

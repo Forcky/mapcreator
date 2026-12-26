@@ -35,7 +35,8 @@ def order(archive: Path, tmp_path: Path, surveys=("Bathurst_202302",)) -> dict:
 def source(tmp_path):
     return make_zip(tmp_path / "source.zip", {
         f"NSW/DEM/1 Metre/{TILE}": b"heights" * 1000, "NSW/metadata/Specs.pdf": b"not wanted",
-        "NSW/metadata/55/Bathurst_202302_55_Elevation_Metadata.html": b"licence", "NSW/Elsewhere_2020_1.tif": b"not wanted"})
+        "NSW/metadata/55/Bathurst_202302_55_Elevation_Metadata.html": b"licence",
+        "NSW/Elsewhere_2020_1.tif": b"not wanted"})
 
 
 def test_tiles_are_checked_laid_out_and_not_fetched_twice(tmp_path, source, monkeypatch):
@@ -114,7 +115,7 @@ def test_a_link_that_has_gone_says_what_to_do(tmp_path, monkeypatch):
         raise fetch_lidar.urllib.error.HTTPError(ask.full_url, 403, "Forbidden", {}, None)
 
     monkeypatch.setattr(fetch_lidar.urllib.request, "urlopen", urlopen)
-    with pytest.raises(fetch_lidar.Bad, match="a new order"):
+    with pytest.raises(fetch_lidar.Bad, match="new order"):
         fetch_lidar.download("https://example.invalid/a.zip", tmp_path / "a", 5)
 
 
