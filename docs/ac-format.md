@@ -22,7 +22,7 @@ A job with `"layouts": "both"` produces:
 ```
 
 - **Single layout:** a job with `forward` or `reverse` gets `<track_id>.kn5` plus `data/`, `ai/`, `map.png` and `ui/` at the track root, with no `models_*.ini`.
-- **Shared geometry:** each layout's KN5 carries the full geometry, except on a track with damp road ("Damp road" below). There `<track_id>_shared.kn5` has everything the layouts have in common, each layout's own KN5 has its road, stage boards and `AC_*` dummies, and its `models_<layout>.ini` lists both. **To confirm in game.** If it works, every track with two layouts could do the same.
+- **Shared geometry:** each layout's KN5 carries the full geometry, except on a track with damp road ("Damp road" below). There `<track_id>_shared.kn5` has everything the layouts have in common, each layout's own KN5 has its road, stage boards and `AC_*` dummies, and its `models_<layout>.ini` lists both. It works in game (`docs/known-issues.md`), so every track with two layouts could do the same.
 
 ## KN5
 
