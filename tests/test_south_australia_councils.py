@@ -132,11 +132,11 @@ def test_the_adelaide_region_reads_the_councils_from_the_mirror(tmp_path):
     assert region.kerb_lines([box], settings).sources == {kl.ADELAIDE}
     assert len(region.street_trees([box], settings)) == 1
     far = (x + 90000, y, x + 90100, y + 100)
-    assert not region.kerb_lines([far], settings).sources
+    assert region.kerb_lines([far], settings) is None
 
 
 def test_each_council_is_credited_and_its_area_is_in_zone_54():
     for source in (kl.ADELAIDE, kl.PORT_ADELAIDE):
-        assert kl.SOURCE_EPSG[source] == sa.EPSG and "4.0" in kl.ATTRIBUTIONS[source].licence
+        assert kl.EPSGS[source] == sa.EPSG and "4.0" in kl.ATTRIBUTIONS[source].licence
     for source in (stp.ADELAIDE_TREES, stp.BURNSIDE_TREES, stp.PROSPECT_TREES):
         assert stp.AREAS[source][0] == sa.EPSG and "4.0" in stp.ATTRIBUTIONS[source].licence

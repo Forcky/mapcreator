@@ -1,5 +1,6 @@
 """Councils' own kerb lines (the kerbs and footpaths research's phase 2 data, pulled forward): the City of Hobart's
-Road Formation, Glenorchy City Council's kerbs, the City of Gold Coast's and two Adelaide councils', read from a local mirror.
+Road Formation, Glenorchy City Council's kerbs, the City of Gold Coast's and two Adelaide councils', read
+from a local mirror.
 
 **A kerb is its own feature** (the research's Q6). These lines only say where a kerb stands beside the road; the road's
 centreline, profile, tags and routing stay OpenStreetMap's alone (`core.kerbs.council_faces`).
@@ -19,6 +20,8 @@ serves every one of its customers, so allowing it to the worker would open it to
   EPSG:28356. `ROAD_EDGE_TYPE` says what each is: barrier, semi-mountable and mountable kerbs are kerbs; a channel
   with no kerb and an edge restraint (a strip flush with the road) are unkerbed edges. Only the lines in service
   (`GIS_SYSTEM_STATUS` INST) are taken.
+- **Waverley Council's kerbs** (Sydney's Bondi; Transport for NSW's Open Data Hub, CC BY 4.0), in EPSG:28356, the lines
+  of `providers.councils.waverley`, with no type.
 - **The City of Adelaide's and Port Adelaide Enfield's** (Data.SA, CC BY 4.0), in EPSG:28354:
   `providers.councils.south_australia`.
 - **The ACT's** come from a mirror of their own (`providers.act.assets`), read into the same `KerbLines`.
@@ -29,11 +32,13 @@ one of these councils' areas gets a warning. For development only, `MAPCREATOR_K
 from their hosts instead (`live`), cached; never set it on a worker.
 
 The mirror (`FORMAT_VERSION`): table `sources` (name, url, licence, fetched, modified, features), table `lines` (id,
-source, kind: `kerb` or `edge`, its line as WKB in the source's CRS, `SOURCE_EPSG`) and an R*Tree `lines_rtree` on their
-boxes. A box is read in one CRS, from the sources in it: MGA zones reuse the same numbers. The same file holds the City of Hobart's street trees (`street_trees`: tables `trees` and `trees_rtree`, their own format version),
-from the same ArcGIS organisation, and its Road Kerb Use (`kerb_use`: tables `kerb_use` and `kerb_use_rtree`, their own
-format version), and Brisbane City Council's parking lines (`parking_lines`: tables `parking_lines` and
-`parking_lines_rtree`, their own format version, in EPSG:28356). A refresh writes a new file and moves it into
+source, kind: `kerb` or `edge`, its line as WKB in its source's CRS, `EPSGS`) and an R*Tree `lines_rtree` on their
+boxes. A box is read in one CRS, from the sources in it: MGA zones reuse the same numbers. The same file holds the City
+of Hobart's street trees (`street_trees`: tables `trees` and `trees_rtree`, their own format version), from the same
+ArcGIS organisation, and its Road Kerb Use (`kerb_use`: tables `kerb_use` and `kerb_use_rtree`, their own format
+version), and Brisbane City Council's parking lines (`parking_lines`: tables `parking_lines` and `parking_lines_rtree`,
+their own format version, in EPSG:28356), and Waverley's parking (`waverley`: tables `waverley_bays` and
+`waverley_bays_rtree`). A refresh writes a new file and moves it into
 place, so no build reads a half-written one.
 """
 
@@ -52,6 +57,7 @@ import shapely
 
 from mapcreator.providers.base import Attribution
 from mapcreator.providers.councils import south_australia as sa
+from mapcreator.providers.councils import waverley
 
 FORMAT_VERSION = 1
 EPSG = 28355
@@ -64,11 +70,13 @@ OWN_KERBS = (KERB, OUTER)  # the kinds that say a road is the source's own
 HOBART = "hobart"
 GLENORCHY = "glenorchy"
 GOLD_COAST = "gold_coast"
+WAVERLEY = "waverley"
 ADELAIDE = "adelaide"
 PORT_ADELAIDE = "port_adelaide_enfield"
 ACT = "act"
 # Each source's lines' CRS, in the mirror and here.
-SOURCE_EPSG = {HOBART: 28355, GLENORCHY: 28355, GOLD_COAST: 28356, ADELAIDE: sa.EPSG, PORT_ADELAIDE: sa.EPSG}
+EPSGS = {HOBART: 28355, GLENORCHY: 28355, GOLD_COAST: 28356, WAVERLEY: 28356,
+         ADELAIDE: sa.EPSG, PORT_ADELAIDE: sa.EPSG}
 ATTRIBUTIONS = {
     HOBART: Attribution(
         dataset='"Road Formation" (Top of Kerb and Edge of Formation) from the City of Hobart',
@@ -88,6 +96,7 @@ ATTRIBUTIONS = {
         licence="CC BY 3.0",
         licence_url="https://creativecommons.org/licenses/by/3.0/",
     ),
+    WAVERLEY: waverley.ATTRIBUTION,
     ADELAIDE: Attribution(
         dataset='"Kerb and Water Table Network" from the City of Adelaide',
         holder="© City of Adelaide",
@@ -119,12 +128,13 @@ GOLD_COAST_TYPES = {**{k: KERB for k in ("BARRIER KERB AND CHANNEL", "BARRIER KE
 # as they come; a return's arc is still drawn to within 2 cm.
 MIRROR_SIMPLIFY_M = 0.02
 GLENORCHY_ZIP = "https://maps.gcc.tas.gov.au/OpenData/gpkg/kerbs.zip"
-# Each council's lines' extent (min x, min y, max x, max y in its SOURCE_EPSG; Hobart's layer extent and Glenorchy's
-# GeoPackage contents, 24 Nov 2026; the Gold Coast's layer's and the Adelaide councils' lines', 26 Dec 2026) and 200 m more: a road inside one has kerb
+# Each council's lines' extent (min x, min y, max x, max y in its CRS, `EPSGS`; Hobart's layer extent and Glenorchy's
+# GeoPackage contents, 24 Nov 2026; the Gold Coast's layer's and the Adelaide councils' lines', 26 Dec 2026) and
+# 200 m more: a road inside one has kerb
 # lines to expect, so going without them gets a warning, and a live read (`live`) asks only the councils whose area it
 # reaches.
 AREAS = {HOBART: (517800.0, 5245600.0, 529700.0, 5256500.0), GLENORCHY: (511200.0, 5254300.0, 526200.0, 5267100.0),
-         GOLD_COAST: (517400.0, 6877000.0, 554300.0, 6935900.0),
+         GOLD_COAST: (517400.0, 6877000.0, 554300.0, 6935900.0), WAVERLEY: waverley.AREA,
          ADELAIDE: (278600.0, 6130500.0, 283100.0, 6135800.0),
          PORT_ADELAIDE: (269100.0, 6136300.0, 287100.0, 6150200.0)}
 
@@ -145,8 +155,7 @@ class KerbLines:
 def areas_for(bbox: tuple[float, float, float, float], epsg: int = EPSG) -> list[str]:
     """The councils whose area the box (in `epsg`) reaches into."""
     x0, y0, x1, y1 = bbox
-    return [k for k, (a, b, c, d) in AREAS.items()
-            if SOURCE_EPSG[k] == epsg and x0 <= c and x1 >= a and y0 <= d and y1 >= b]
+    return [k for k, (a, b, c, d) in AREAS.items() if EPSGS[k] == epsg and x0 <= c and x1 >= a and y0 <= d and y1 >= b]
 
 
 # -- reading the mirror ------------------------------------------------------------------------------------------------
@@ -168,7 +177,7 @@ def read(path: str | Path, bbox: tuple[float, float, float, float], epsg: int = 
         con.close()
     out = KerbLines()
     for source, kind, wkb in rows:
-        if SOURCE_EPSG.get(source) != epsg:  # another MGA zone's, whose numbers only look alike
+        if EPSGS.get(source) != epsg:  # another MGA zone's, whose numbers only look alike
             continue
         out.lines.append((source, kind, shapely.from_wkb(wkb)))
         out.sources.add(source)
@@ -233,7 +242,7 @@ def hobart_lines(bbox: tuple[float, float, float, float] | None = None, user_age
 
 def gold_coast_lines(bbox: tuple[float, float, float, float] | None = None, user_agent: str = "mapcreator mirror"):
     """The Gold Coast's kerbs and unkerbed edges, (kind, line) each, all of them or those meeting `bbox` (MGA56)."""
-    got = layer_features(GOLD_COAST_LAYER, "ROAD_EDGE_TYPE", "GIS_SYSTEM_STATUS = 'INST'", SOURCE_EPSG[GOLD_COAST],
+    got = layer_features(GOLD_COAST_LAYER, "ROAD_EDGE_TYPE", "GIS_SYSTEM_STATUS = 'INST'", EPSGS[GOLD_COAST],
                          HOBART_PAGE, bbox, user_agent, "The Gold Coast's Kerb and Channel")
     return _typed(got, "ROAD_EDGE_TYPE", GOLD_COAST_TYPES)
 
@@ -277,12 +286,13 @@ def _gpkg_wkb(blob: bytes) -> bytes:
 def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dict],
                  trees: dict[str, list] | None = None, kerb_use: dict[str, list] | None = None,
                  parking_lines: dict[str, list] | None = None, melbourne_bays: dict[str, tuple] | None = None,
-                 sydney_bays: dict[str, list] | None = None, walls: dict[str, list] | None = None) -> None:
+                 sydney_bays: dict[str, list] | None = None, walls: dict[str, list] | None = None,
+                 waverley_bays: list | None = None) -> None:
     """Write the mirror at `path` (a new file, moved into place when complete): `sources` is each source's
     (kind, line) list, `meta` its url, licence and dates; `trees`, if given, each street-tree source's rows, and
     `kerb_use` each kerb restriction source's, `parking_lines` each parking line source's (in its own CRS), and
-    `melbourne_bays` each bay source's (runs, plates), `sydney_bays` each accessible bay source's and `walls` each
-    retaining wall source's, into the same file (each module's `write_tables`)."""
+    `melbourne_bays` each bay source's (runs, plates), `sydney_bays` each accessible bay source's, `walls` each
+    retaining wall source's and `waverley_bays` Waverley's parking, into the same file (each module's `write_tables`)."""
     path = Path(path)
     tmp = path.with_suffix(path.suffix + ".part")
     tmp.unlink(missing_ok=True)
@@ -334,6 +344,8 @@ def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dic
             from mapcreator.providers.councils import retaining_walls as rw
 
             rw.write_tables(con, walls, meta)
+        if waverley_bays is not None:
+            waverley.write_tables(con, waverley_bays)
         con.commit()
     finally:
         con.close()
@@ -342,9 +354,14 @@ def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dic
 
 def live(bbox: tuple[float, float, float, float], cache_dir: Path, user_agent: str, epsg: int = EPSG) -> KerbLines:
     """Development only: the councils' lines in a box (in `epsg`), straight from their hosts, cached per box, and
-    whole for Glenorchy's zip. A worker reads the mirror."""
+    whole for Glenorchy's and Waverley's zips. A worker reads the mirror."""
     out = KerbLines()
     areas = areas_for(bbox, epsg)
+    if WAVERLEY in areas:
+        got = waverley.live_kerbs(bbox, cache_dir, user_agent)
+        out.lines += [(WAVERLEY, k, ln) for k, ln in got]
+        if got:
+            out.sources.add(WAVERLEY)
     folder = Path(cache_dir) / "kerb_lines"
     folder.mkdir(parents=True, exist_ok=True)
     for name, fetch in ((HOBART, hobart_lines), (GOLD_COAST, gold_coast_lines), (ADELAIDE, sa.adelaide_lines),
