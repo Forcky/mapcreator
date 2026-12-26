@@ -83,9 +83,9 @@ def test_hashes_and_stored_jobs_are_unchanged_by_later_fields(store):
 
     j = job("a")
     # The formula every hash was made with before allow_tight_bends, junctions, kerbs, signals, spectators,
-    # circuits, the guide and the 64 km limit.
+    # circuits, the guide, following the road and the 64 km limit.
     old = json.dumps({**j.model_dump(mode="json", exclude={"track_id", "allow_tight_bends", "junctions", "kerbs",
-                                                           "signals", "spectators", "circuit", "guide"}),
+                                                           "signals", "spectators", "circuit", "guide", "follow_road"}),
                       "max_length_km": 30.0}, sort_keys=True, separators=(",", ":"))
     assert route_hash(j) == hashlib.sha256(old.encode()).hexdigest()
     longer = Job.model_validate({**j.model_dump(), "max_length_km": 75})
@@ -108,6 +108,11 @@ def test_hashes_and_stored_jobs_are_unchanged_by_later_fields(store):
     assert route_hash(plain) != route_hash(j)
     assert "kerbs" not in store.create(j, ip_hash="ip").job
     assert store.create(plain, ip_hash="ip").job["kerbs"] == "none"
+    # Moved onto the road in the height model: a different track. As mapped (the default) is today's track id.
+    moved = Job.model_validate({**j.model_dump(), "follow_road": True})
+    assert route_hash(moved) != route_hash(j)
+    assert "follow_road" not in store.create(j, ip_hash="ip").job
+    assert store.create(moved, ip_hash="ip").job["follow_road"] is True
     # Cycling lights: a different track. Flashing (the default) is today's track id.
     cycling = Job.model_validate({**j.model_dump(), "signals": "cycling"})
     assert route_hash(cycling) != route_hash(j)

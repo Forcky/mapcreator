@@ -123,7 +123,7 @@ def new_job_id() -> str:
 # earlier jobs then stay the same (a rebuild keeps its track id), and a worker that predates a field
 # (its Job forbids unknown fields) can still build every job that doesn't use it.
 LATER_FIELDS = {"allow_tight_bends": False, "junctions": "closed", "kerbs": "auto", "signals": "flashing",
-                "spectators": False, "circuit": False, "guide": None}
+                "spectators": False, "circuit": False, "guide": None, "follow_road": False}
 # Job fields only some workers build, by the name each worker gives them (`worker.BUILDS`): where the answer of the last
 # worker to ask is kept (the `meta` table).
 WORKER_BUILDS = {"circuit": "circuits", "spectators": "spectators"}

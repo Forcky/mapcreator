@@ -111,6 +111,9 @@ class Job(BaseModel):
     # A closed circuit (`core.circuit`): the waypoints go round a loop and end where they began (the last is the first
     # again), and the track has counted laps instead of a start and a finish.
     circuit: bool = False
+    # Move the road onto the one the height model shows, where OSM's line is plainly off it (`core.road_bench`).
+    # Tasmania only so far, and off unless asked for. Not for a circuit.
+    follow_road: bool = False
     # The route preview's path between each point and the next (one list per leg, each in order), as points along it
     # (`service.routing.guide`): the build routes through them where its own roads allow, so it drives the road the
     # person saw rather than finding its own way (`route_stage.find_guided_route`). Only the web app sets it; a job
