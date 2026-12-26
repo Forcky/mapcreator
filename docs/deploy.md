@@ -28,6 +28,7 @@ Mirrors make builds fast. Without them the worker reads elevation over HTTPS at 
 | Victoria's speed zones on every road (Department of Transport and Planning) | SQLite, about 472,000 zones | `python scripts/mirror_speed_limits.py --state vic <dir>/vic_speed_zones.sqlite`, from a host that may reach `services-ap1.arcgis.com` (not the worker), monthly; then set `MAPCREATOR_VIC_SPEED_LIMITS` on the worker and mount the file read-only. Optional: without it, Victoria's speed signs and CAMs' limit come from OSM's `maxspeed` alone |
 | New South Wales' posted speed zones (Transport for NSW) | about 40 MB SQLite | `python scripts/mirror_speed_limits.py --state nsw <dir>/nsw_speed_zones.sqlite`, from a host that may reach `opendata.transport.nsw.gov.au` (not the worker; one 380 MB download), monthly; then set `MAPCREATOR_NSW_SPEED_LIMITS` on the worker and mount the file read-only. Optional: without it, NSW's speed signs and CAMs' limit come from OSM's `maxspeed` alone |
 | Western Australia's legal speed limits (Main Roads WA) | about 8 MB SQLite | `python scripts/mirror_speed_limits.py --state wa <dir>/wa_speed_zones.sqlite`, from a host that may reach `catalogue.data.wa.gov.au` and `hub.arcgis.com` (not the worker; one 77 MB download), monthly; then set `MAPCREATOR_WA_SPEED_LIMITS` on the worker and mount the file read-only. Optional: without it, WA's speed signs and CAMs' limit come from OSM's `maxspeed` alone |
+| The ACT's speed zones, kerbs, street trees and land parcels (ACT Government) | about 130 MB SQLite | `python scripts/mirror_act.py <dir>/act.sqlite`, from a host that may reach `services1.arcgis.com` (not the worker; about 500 requests, 3 minutes), monthly; then set `MAPCREATOR_ACT_ASSETS` on the worker and mount the file read-only. Optional: without it, roads in the ACT are built from the national data alone |
 
 To build the index without installing Python on the host, use the one-shot index image:
 
@@ -93,6 +94,7 @@ Each step below is a decision or an account for the operator to set up. They are
 4. **Web app.**
    - Deploy `deploy/examples/compose.web.yaml`, behind TLS on a public hostname (`MAPCREATOR_PUBLIC_URL`). The app serves `/robots.txt` and `/sitemap.xml`, and gives its pages a canonical link, at that address; without it the sitemap uses the address each request came in on and the pages carry no canonical link.
    - If a proxy sets the client address, configure `MAPCREATOR_TRUSTED_PROXIES` and `MAPCREATOR_CLIENT_IP_HEADER`.
+   - To offer the ready-made tracks at `/tracks.html`, set `MAPCREATOR_EXAMPLE_TRACKS=true`. The worker then builds each one when the queue is empty and rebuilds it weekly; nothing else needs scheduling. Keep `MAPCREATOR_KEEP_DAYS`, and the bucket's lifecycle rule, well above a week, or the downloads expire between rebuilds. Look for `the ready-made track <name> didn't build` in the web app's log: the page keeps the last good build meanwhile, until it expires.
 5. **Worker.**
    - Deploy `deploy/examples/compose.worker.yaml` with `MAPCREATOR_API_BASE` set to the web app's public URL.
    - Mount the mirrors and index read-only.
