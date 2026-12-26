@@ -832,14 +832,16 @@ def _fences(region, settings: Settings, c, sec, frame: LocalFrame, gmap, meshes:
     lots = list({shapely.to_wkb(p): p for p in lots}.values())  # one in two boxes comes twice
     corridor = shapely.LineString(c["xy"]).buffer(reach_m)
     zones = [z for z in zones if z is not None] + [w.polygon.buffer(fences_core.WATER_CLEAR_M) for w in water]
+    middles = None
     if region.buildings is not None:
         try:  # the scenery stage's own box, so one read serves both
             footprints = region.buildings(shapely.LineString(c["xy"]).buffer(reach.SCENERY_M).bounds, settings)
+            middles = shapely.get_coordinates(shapely.centroid(footprints))
             shapely.prepare(corridor)
             zones += [p.buffer(fences_core.BUILDING_CLEAR_M) for p in footprints if corridor.intersects(p)]
-        except Exception as e:  # noqa: BLE001 - a fence may then touch a shed
-            log.warning("fences not kept off buildings: footprints unavailable (%s: %s)", type(e).__name__, e)
-    planned = fences_core.plan(c, sec, lots, gmap.classes, blocked=blocked,
+        except Exception as e:  # noqa: BLE001 - a fence may then touch a shed or stand by a park
+            log.warning("fences not kept off buildings or out of towns: footprints unavailable (%s: %s)", type(e).__name__, e)
+    planned = fences_core.plan(c, sec, lots, gmap.classes, blocked=blocked, buildings=middles,
                                keep_out=shapely.unary_union(zones) if zones else None)
     if not planned.runs:
         return replace(none, stats=planned.stats), []

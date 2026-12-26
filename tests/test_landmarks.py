@@ -350,6 +350,26 @@ def test_osm_sizes():
     assert lm.metres("tall") is None and lm.metres("12,5") == 12.5 and lm.metres("30 m") == 30.0
 
 
+def test_a_turbine_alone_with_nothing_said_of_it_is_a_small_one_and_a_wind_farm_s_isn_t():
+    wind = {"generator__source": "wind"}
+    alone, near, next_to_it = (feature(shapely.Point(at(x, 0)), **wind) for x in (0, 9000, 9600))
+    a, b, c = osm.from_features([alone, near, next_to_it])
+    assert (a.rotor, a.estimated) == (osm.SMALL_ROTOR_M, {"rotor"}) and b.rotor is c.rotor is None
+    small, farm = lm.complete([a, b])
+    assert small.height < 15.0 and farm.height > 100.0  # on a pole, and a wind farm's
+    b, = osm.from_features([near], among=[near, next_to_it])  # its neighbour is past the edge of the box
+    assert b.rotor is None
+    # What's tagged comes first: a small installation in a crowd, and a lone one that says its size or output.
+    a, *_ = osm.from_features([feature(**wind, generator__output__electricity="small_installation"), near, next_to_it])
+    assert a.rotor == osm.SMALL_ROTOR_M
+    a, = osm.from_features([feature(**wind, generator__output__electricity="10 kW")])
+    assert 5.0 < a.rotor < 6.0
+    a, = osm.from_features([feature(**wind, generator__output__electricity="3 MW")])
+    assert a.rotor > 80.0
+    a, = osm.from_features([feature(**wind, height="150")])
+    assert a.rotor is None and a.height == 150.0
+
+
 def rings(shape):
     return {"rings": [[list(p) for p in shape.exterior.coords]]}
 
