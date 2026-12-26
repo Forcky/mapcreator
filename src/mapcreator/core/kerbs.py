@@ -85,7 +85,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import shapely
-from scipy.ndimage import binary_dilation, minimum_filter1d, uniform_filter1d
+from scipy.ndimage import binary_dilation, maximum_filter1d, minimum_filter1d, uniform_filter1d
 from scipy.spatial import cKDTree
 
 from mapcreator.core import section as sec
@@ -163,6 +163,8 @@ WIDTH_EASE_M = 30.0
 # the cross-sections cross over one another there and the paving folds into steps. Evened over BEND_EASE_M.
 BEND_SHARE = 0.8  # as the ground's beyond it (`mesh.FOLD_FRACTION`)
 BEND_EASE_M = 12.0
+BEND_FLARE = 1 / 6  # and on its way in to a bend the kerb nears the road by no more than this, metre for metre (estimate)
+BEND_BULGE_M = 24.0  # and a stretch beside one that's wider for less than this isn't drawn wider (estimate)
 # -- junctions and driveways ---------------------------------------------------------------------------------------
 RETURN_M = 5.0  # LGAT 2026 [B] 3.4.7: "a minimum kerb radii of 5m"
 RETURN_MAJOR_M = 8.0  # where either road is secondary or above
@@ -315,6 +317,28 @@ def bend_reach(heading: np.ndarray, step: float) -> dict[str, np.ndarray]:
         # The least within the window, then its mean: smooth, and never more than the bend allows.
         out[side] = uniform_filter1d(minimum_filter1d(np.minimum(reach, 2 * COUNCIL_REACH_M), size, mode="nearest"),
                                      size, mode="nearest")
+    return out
+
+
+def flared(half: np.ndarray, cap: np.ndarray, step: float) -> np.ndarray:
+    """`half`, a side's half width, held within `cap` where that's less, and brought down to it along the road either
+    side at BEND_FLARE. A kerb that only turned in at the bend itself stood out into the corner as a nose, where the
+    kerbs before and after it were wider. A bulge shorter than BEND_BULGE_M in what's left beside the bend, where the real
+    corner's kerb swings wide, is levelled too."""
+    half, cap = np.asarray(half, float), np.asarray(cap, float)
+    limit = np.where(cap < half, cap, np.inf)
+    if not np.isfinite(limit).any():
+        return half
+    rise = np.arange(len(half)) * step * BEND_FLARE
+    ahead = np.minimum.accumulate(limit - rise) + rise
+    behind = (np.minimum.accumulate((limit + rise)[::-1]) - rise[::-1])[::-1]
+    out = np.minimum(half, np.minimum(ahead, behind))
+    size = 2 * int(round(BEND_BULGE_M / step / 2)) + 1
+    level = maximum_filter1d(minimum_filter1d(out, size, mode="nearest"), size, mode="nearest")
+    beside = maximum_filter1d(np.isfinite(limit).astype(np.uint8), size, mode="nearest") > 0
+    for a, b in _runs(level < out - 1e-6):
+        if beside[a:b].any():
+            out[a:b] = level[a:b]
     return out
 
 
@@ -603,11 +627,13 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     target_r = np.maximum(sec.eased(s, target_r, COUNCIL_EASE_M if council_sources else WIDTH_EASE_M), floor_r)
     new_l = half_l + (target_l - half_l) * ease
     new_r = half_r + (target_r - half_r) * ease
-    # Inside a tight bend the kerb stands no further out than leaves the bend's middle clear of it and a footpath, but
-    # never inside the road as mapped: a real corner's wide apron there can't be drawn as the road's own width.
+    # Inside a tight bend the kerb stands no further out than leaves the bend's middle clear of it and a footpath, and
+    # comes in to that gently, but never inside the road as mapped: a real corner's wide apron there can't be drawn as
+    # the road's own width.
     reach = bend_reach(heading, step)
-    new_l = np.minimum(new_l, np.maximum(reach["L"] - KC_WIDTH_M - PATH_DEFAULT_M, np.minimum(half_l, new_l)))
-    new_r = np.minimum(new_r, np.maximum(reach["R"] - KC_WIDTH_M - PATH_DEFAULT_M, np.minimum(half_r, new_r)))
+    new_l, new_r = (np.maximum(flared(new, np.maximum(reach[side] - KC_WIDTH_M - PATH_DEFAULT_M, least), step), least)
+                    for side, new, least in (("L", new_l, np.minimum(half_l, new_l)),
+                                             ("R", new_r, np.minimum(half_r, new_r))))
 
     # Footpaths.
     sides = [footpath_sides(t, rv) for t, rv in zip(run_tags, reversed_runs)]
