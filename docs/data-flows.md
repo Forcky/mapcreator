@@ -95,7 +95,7 @@ The region (`regions/`) decides the CRS and the providers. Tasmania uses theLIST
 | web app, logs | job ids and state changes. No access log by default (`--access-log` turns one on) | the container's log rotation |
 | object storage | `<job id>/<track id>.zip` | until the bucket's lifecycle rule (or the web app's retention) deletes it |
 | worker, temporary folder | the work folders of the job being built | deleted when the job ends, success or not |
-| worker, cache (`MAPCREATOR_CACHE_DIR`) | downloaded DEM and land-cover tiles, compressed textures, Overpass answers in development | until cleared; holds open data only |
+| worker, cache (`MAPCREATOR_CACHE_DIR`) | downloaded DEM and land-cover tiles, Overpass answers in development; the textures and tree models every track shares, drawn once per version of the code (`drawn/`, the newest three versions) | until cleared; holds open data and our own drawings only |
 | worker, logs | stage timings and tracebacks | the container's log rotation |
 | worker host, mirrors | OSM index, DEM, NSW's 1 m LiDAR tiles for Mount Panorama, canopy model, NVIS, SVTM, CLUM, Victoria's EVCs, Queensland's Regional Ecosystems, the councils' kerb lines, the State roads', Victoria's and NSW's speed zones, the ACT's road and street data | replaced by the operator (refresh monthly) |
 
