@@ -38,6 +38,7 @@ from mapcreator.core import circuit, combined, furniture, grass, junctions, mesh
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import lane_marks
+from mapcreator.core import paved as paved_core
 from mapcreator.core import parking as parking_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import signs as signs_core
@@ -166,6 +167,19 @@ def _ground(region, c, settings: Settings, dem=None):
     if gmap is None:
         return None, "none"  # no mirror configured
     return (gmap, "ok") if len(gmap) else (None, "empty")
+
+
+def _city_ground(region, settings: Settings, xy: np.ndarray):
+    """Which ground is a city centre's, paved (`core.paved`), from the region's building footprints; None without them.
+    The ground is only scenery, so footprints that can't be read cost the paving, not the track."""
+    if region.buildings is None:
+        return None
+    try:  # the scenery stage's own box, so one read serves both
+        footprints = region.buildings(shapely.LineString(xy).buffer(reach.SCENERY_M).bounds, settings)
+    except Exception as e:  # noqa: BLE001 - as above
+        log.warning("city centres' ground not paved: footprints unavailable (%s: %s)", type(e).__name__, e)
+        return None
+    return paved_core.Roofs(footprints).paved if len(footprints) else None
 
 
 def cut_batters(dem) -> bool:
@@ -638,7 +652,7 @@ def up_to_mouths_on_arcs(blocked: dict[str, np.ndarray], found, plan, rings, c, 
 def speed_limits(region, settings: Settings, c, runs: list[dict], out=None):
     """The limits the furniture uses, forward and backward (`core.speed_zones`): the region's speed zones where they
     cover the route, OSM's `maxspeed` elsewhere. Returns (forward, backward, summary, credits): the summary None where
-    the region has no speed zones (the MGA zones Victoria and NSW aren't in), the credits those of the zones used. Without
+    the region has no speed zones (the MGA zones Victoria, NSW and WA aren't in), the credits those of the zones used. Without
     the zones (not configured, or the mirror can't be read) every limit is OSM's, with a warning where the route
     looks to be on a State road; the summary's `state` says which (`not_configured`, `unavailable` or `ok`). `out`: where
     to write them for the track's combined data (`core.combined`), where both were used."""
@@ -833,14 +847,16 @@ def _fences(region, settings: Settings, c, sec, frame: LocalFrame, gmap, meshes:
     lots = list({shapely.to_wkb(p): p for p in lots}.values())  # one in two boxes comes twice
     corridor = shapely.LineString(c["xy"]).buffer(reach_m)
     zones = [z for z in zones if z is not None] + [w.polygon.buffer(fences_core.WATER_CLEAR_M) for w in water]
+    middles = None
     if region.buildings is not None:
         try:  # the scenery stage's own box, so one read serves both
             footprints = region.buildings(shapely.LineString(c["xy"]).buffer(reach.SCENERY_M).bounds, settings)
+            middles = shapely.get_coordinates(shapely.centroid(footprints))
             shapely.prepare(corridor)
             zones += [p.buffer(fences_core.BUILDING_CLEAR_M) for p in footprints if corridor.intersects(p)]
-        except Exception as e:  # noqa: BLE001 - a fence may then touch a shed
-            log.warning("fences not kept off buildings: footprints unavailable (%s: %s)", type(e).__name__, e)
-    planned = fences_core.plan(c, sec, lots, gmap.classes, blocked=blocked,
+        except Exception as e:  # noqa: BLE001 - a fence may then touch a shed or stand by a park
+            log.warning("fences not kept off buildings or out of towns: footprints unavailable (%s: %s)", type(e).__name__, e)
+    planned = fences_core.plan(c, sec, lots, gmap.classes, blocked=blocked, buildings=middles,
                                keep_out=shapely.unary_union(zones) if zones else None)
     if not planned.runs:
         return replace(none, stats=planned.stats), []
@@ -919,6 +935,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     gmap, ground_note = _ground(region, c, settings, dem)
     if gmap is not None:
         gmap.cuts = cut_batters(dem)
+        gmap.paved = _city_ground(region, settings, c["xy"]) if race_track.venue(work) is None else None
     out = work.stage(STAGE)
     found = route_stage.junctions(work, job)
     # Side roads' stubs (`core.stubs`): the road's skirt is held short of them, its verge and skirt cut across their
@@ -1438,6 +1455,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                 textures[name] = str(out / f"{name}.png")
                 image.save(textures[name])
         race_stats = {k: len(v) for k, v in work.read_json(STAGE, race_track.RECORDS)["records"].items()}
+    if gmap is not None and gmap.paved is not None:
+        meshes = paved_core.strips(meshes, frame, gmap.paved)
     # The steep cuttings beside the road made solid (`core.banks`), on all the ground and road as built. Not a race
     # track's: its barriers and run-offs say what stops a car there.
     bank_stats = None

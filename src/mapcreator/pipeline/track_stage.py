@@ -41,7 +41,8 @@ from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_
                                     logic_dummies, spawn_xy)
 from mapcreator.core.scene import Scene
 from mapcreator.job import Job
-from mapcreator.pipeline import mesh_stage, profile_stage, race_track, route_stage, scenery_stage, section_stage
+from mapcreator.pipeline import (drawn_once, mesh_stage, profile_stage, race_track, route_stage, scenery_stage,
+                                 section_stage)
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
 from mapcreator.regions import job_region
@@ -132,14 +133,13 @@ def _preview_raster(dem, frame, pframe, road_xy) -> tuple[np.ndarray, np.ndarray
     return package.hillshade(heights, cell), fade
 
 
-def _materials_and_textures(work: WorkDir, scenes: list[Scene]):
+def _materials_and_textures(settings: Settings, scenes: list[Scene]):
     """KN5 materials and embedded DDS textures for every material used by the scenes.
 
     A scene texture is either a PNG the scenery stage wrote, or a name from the
     procedural library. Alpha-tested materials get DXT5 and ksPerPixelAT;
-    everything else gets DXT1 and ksPerPixel. DDS files are cached between builds.
+    everything else gets DXT1 and ksPerPixel. The library's are drawn once for every track (`pipeline.drawn_once`).
     """
-    cache = work.stage(STAGE + "_cache")
     tex: dict[str, bytes] = {}
     mats: list[kn5.Kn5Material] = []
     index: dict[str, int] = {}
@@ -151,7 +151,6 @@ def _materials_and_textures(work: WorkDir, scenes: list[Scene]):
             fmt = "DXT5" if alpha or blend else "DXT1"
             tex_name = f"{mat.texture}.dds"
             if tex_name not in tex:
-                cached = cache / tex_name
                 src = scene.textures.get(mat.texture)
                 if src is not None:
                     from PIL import Image
@@ -160,9 +159,8 @@ def _materials_and_textures(work: WorkDir, scenes: list[Scene]):
                         # A cut-out's clear pixels take its own colour at every size, as the trees' leaves do.
                         tex[tex_name] = textures.to_dds(im, fmt, fill=sprites.solid_fill if alpha else None)
                 else:
-                    if not cached.exists():
-                        cached.write_bytes(textures.to_dds(textures.LIBRARY[mat.texture](), fmt))
-                    tex[tex_name] = cached.read_bytes()
+                    tex[tex_name] = drawn_once.kept(settings, f"{mat.texture}_{fmt}.dds",
+                                                    lambda: textures.to_dds(textures.LIBRARY[mat.texture](), fmt))
             props = dict(mat.properties or MATERIAL_PROPS.get(name, MATERIAL_PROPS.get(name.split("_")[0],
                                                                                        MATERIAL_PROPS["walls"])))
             props |= {"ksEmissive": (0.0, 0.0, 0.0), "ksAlphaRef": ALPHA_REF if alpha else 0.0}
@@ -451,7 +449,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             race_built[lay.key] = race_track.layout(
                 dataclasses.replace(own_ctx.get(lay.key, race_ctx), grid=grid(road), line=lines[lay.key]), lay)
         mat_scenes.append(_race_scene(race_built, scene.frame, out_root))
-    tex, mats, mat_index = _materials_and_textures(work, mat_scenes)
+    tex, mats, mat_index = _materials_and_textures(settings, mat_scenes)
     _tunnel_materials(scene.meshes, mats, mat_index)
     # Tangents once: every layout has the same meshes, but for its stage boards, a race track's own things, and the road
     # where it's damp or dry.
@@ -643,7 +641,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     pack = any(m in mat_index for m in grass.PACK_MATERIALS)
     look = _grass_look(work)
     if pack:
-        summary["grass_fx_atlas_mb"] = _write_grass_atlas(work, ext, look)
+        summary["grass_fx_atlas_mb"] = _write_grass_atlas(settings, ext, look)
     # Cycling lights (the job's `signals: cycling`): the track script that lights the lens meshes in turn, next to
     # ext_config.ini, which loads it (`core.signals.cycle_script`). A flashing build has no lens meshes and no script.
     cycle = signals.cycle_script([m.name for s in scenes for m in s.meshes])
@@ -673,7 +671,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         + damp.materials(("gravel_narrow", "dirt_narrow"), mat_index),
         bare_ground=[n for n in ground if not grass.grows(n, look)],
         grass_fx=grass.grass_fx(mat_index, look) if pack else None,
-        dirt_colours=(textures.tyre_dirt_colours(look.road("gravel_road" if has_gravel else "dirt_road"), look.verge)
+        dirt_colours=(_tyre_dirt(settings, look.road("gravel_road" if has_gravel else "dirt_road"), look.verge)
                       if has_gravel or has_dirt else None),
         # The lakes' and the fords' water (`core.gates`) take CSP's water shader.
         water_materials=[n for n in ("water", gates_core.WATER_MATERIAL) if n in mat_index],
@@ -746,7 +744,9 @@ def _kn5_mesh(m, mat_index: dict[str, int], blended: bool = False) -> kn5.Kn5Mes
                        transparent=blended, lod_out_m=m.lod_out_m, visible=m.visible, pivot=m.pivot)
 
 
-WOODED_GROUND = {grass.BY_KEY[k].material for k in (grass.FOREST, grass.CANOPY, grass.WOODLAND, grass.BARE, grass.CUT)}
+# Ground that isn't open country: what the far ground's never takes after.
+NOT_OPEN_GROUND = {grass.BY_KEY[k].material for k in (grass.FOREST, grass.CANOPY, grass.WOODLAND, grass.BARE, grass.CUT,
+                                                      grass.PAVED)}
 
 
 def _match_far_ground(scenes: list[Scene]) -> None:
@@ -760,7 +760,7 @@ def _match_far_ground(scenes: list[Scene]) -> None:
         if m.name.startswith("1GRASS_T"):
             p = np.asarray(m.positions, float)[np.asarray(m.triangles)]
             area[m.material] += float(np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1).sum())
-    open_ground = [(name, a) for name, a in area.most_common() if name not in WOODED_GROUND]
+    open_ground = [(name, a) for name, a in area.most_common() if name not in NOT_OPEN_GROUND]
     if not open_ground:
         return
     mat = own.materials[open_ground[0][0]]
@@ -1075,17 +1075,21 @@ def _grass_look(work: WorkDir) -> grass.Look:
     return grass.LOOKS.get(key or "", grass.TASMANIA)
 
 
-def _write_grass_atlas(work: WorkDir, ext, look: grass.Look = grass.TASMANIA) -> float:
+def _write_grass_atlas(settings: Settings | None, ext, look: grass.Look = grass.TASMANIA) -> float:
     """Write the look's Grass FX atlas (`core.grassfx`) next to ext_config.ini; it's the same for every track of a
-    look, so it's drawn once per work folder. Returns its size in MB."""
-    name = "grass_fx_atlas.dds" if look is grass.TASMANIA else f"grass_fx_atlas_{look.key}.dds"
-    cached = work.stage(STAGE + "_cache") / name
-    if not cached.exists():
-        cached.write_bytes(grassfx.atlas_dds(look=look.key))
+    look, so it's drawn once for them all (`pipeline.drawn_once`). Returns its size in MB."""
+    atlas = drawn_once.kept(settings, f"grass_fx_atlas_{look.key}.dds", lambda: grassfx.atlas_dds(look=look.key))
     out = ext / grassfx.FILE
     out.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(cached, out)
-    return round(out.stat().st_size / 1e6, 2)
+    out.write_bytes(atlas)
+    return round(len(atlas) / 1e6, 2)
+
+
+def _tyre_dirt(settings: Settings | None, road: str, verge: str) -> dict[str, str]:
+    """`textures.tyre_dirt_colours`, which draws three of the library's textures to find their colours: once for every
+    track."""
+    return json.loads(drawn_once.kept(settings, f"tyre_dirt_{road}_{verge}.json",
+                                      lambda: json.dumps(textures.tyre_dirt_colours(road, verge)).encode()))
 
 
 def _tree_ground(work: WorkDir, scene: Scene):
