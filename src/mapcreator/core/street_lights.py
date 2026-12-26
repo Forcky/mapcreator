@@ -1,7 +1,11 @@
 """Street lights on town roads: a column, an outreach arm and an LED lantern every so often along the kerb, lit at night.
 
-**Where they stand is an estimate.** No open dataset the build reads gives the columns' places in Tasmania, so they are
-put up by a spacing rule, not where the real ones are. What OpenStreetMap does say is followed (`lit_sides`):
+**Where a government maps its columns** (the ACT's, `region.street_lights`), those beside the road stand at their own
+places, at their own heights and with their own arms (`with_columns`, `_real`), whether or not the rule would light the road. The
+rule below lights only what's further than COVER_M along the road from any of them.
+
+**Elsewhere, where they stand is an estimate.** They are put up by a spacing rule, not where the real ones are. What
+OpenStreetMap does say is followed (`lit_sides`):
 - a way tagged `lit=no` (or `disused`) is dark, whatever stands beside it;
 - a way tagged `lit` with anything else (`yes`, `24/7`, `automatic`, `limited`, ...) is lit on both sides, with or
   without kerbs: a lit highway or bypass has its columns on the verge;
@@ -47,7 +51,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import shapely
@@ -109,6 +113,15 @@ STANDING = ("FURNITURE_", "SIGNAL_", "SIGN_", "PARKING_", "STAGEBOARD_", "CLOSUR
             "POWER_POLES", "POWER_TOWERS", "BUSSTOP_", "SPECTATORS_")
 PAINT = ("parking_paint", "sign_paint")
 
+# -- mapped columns ----------------------------------------------------------------------------------------------------
+COLUMN_REACH_M = 9.0  # behind the road's edge: Canberra's wide verges have them up to 8 m or so back
+COLUMN_INSIDE_M = 1.5  # and inside it, where the road's drawn wider than it is: moved out to the verge
+COVER_M = 120.0  # a stretch this near along the road to a mapped column has the mapped ones alone
+COLUMN_NUDGE_M = 3.0  # a mapped column moves this far at most to clear what's drawn beside the road
+MAIN_HEIGHT_M = 8.5  # a column this high or higher lights as a main road's
+POST_TOP_ARM_M = 0.2  # a lantern on top of its column
+HEIGHTS_M = (3.0, 15.0)  # lower are path bollards, higher the masts at interchanges and ovals
+
 # -- roundabouts (estimates) -------------------------------------------------------------------------------------------
 RING_SPACING_M = 25.0
 RING_APART_M = 15.0  # nearest a street's own light is due to one on a ring's arc
@@ -152,15 +165,18 @@ class Plan:
     main: np.ndarray
     kerb: dict
     lit: np.ndarray  # lit at all, whether or not a column may stand just there
+    # The mapped columns beside the road, a row each: station, side (1 left, -1 right), e, n, height, arm.
+    columns: np.ndarray = field(default_factory=lambda: np.zeros((0, 6)))
 
     def arrays(self) -> dict[str, np.ndarray]:
         return {"free_left": self.free["L"], "free_right": self.free["R"], "main": self.main, "lit": self.lit,
-                "kerb_left": self.kerb["L"], "kerb_right": self.kerb["R"]}
+                "kerb_left": self.kerb["L"], "kerb_right": self.kerb["R"], "columns": self.columns}
 
     @classmethod
     def from_arrays(cls, a) -> "Plan":
         return cls({"L": a["free_left"], "R": a["free_right"]}, a["main"],
-                   {"L": a["kerb_left"], "R": a["kerb_right"]}, a["lit"])
+                   {"L": a["kerb_left"], "R": a["kerb_right"]}, a["lit"],
+                   np.asarray(a.get("columns", np.zeros((0, 6))), float).reshape(-1, 6))
 
 
 def lit_sides(s, run, run_tags: Sequence[dict], kerbed: dict) -> dict:
@@ -205,6 +221,31 @@ def plan(s, run, run_tags: Sequence[dict], half_l, half_r, kerb: dict | None, *,
     return Plan(free, main, {side: np.asarray(kerb[side], float) for side in "LR"}, sides["L"] | sides["R"])
 
 
+def with_columns(p: Plan | None, s, xy, heading, half_l, half_r, columns) -> Plan | None:
+    """The plan with the mapped `columns` beside the road ((e, n, height, arm) each), and the rule's lights left only
+    where none is within COVER_M along it; `p` as it is where none stands beside the road."""
+    columns = np.asarray(columns, float).reshape(-1, 4)
+    s, xy, heading = np.asarray(s, float), np.asarray(xy, float), np.asarray(heading, float)
+    columns = columns[(columns[:, 2] >= HEIGHTS_M[0]) & (columns[:, 2] <= HEIGHTS_M[1])]
+    if not len(columns):
+        return p
+    i = cKDTree(xy).query(columns[:, :2])[1]
+    d = columns[:, :2] - xy[i]
+    along = d[:, 0] * np.cos(heading[i]) + d[:, 1] * np.sin(heading[i])
+    out = d[:, 1] * np.cos(heading[i]) - d[:, 0] * np.sin(heading[i])
+    behind = np.abs(out) - np.where(out > 0, np.asarray(half_l, float)[i], np.asarray(half_r, float)[i])
+    near = (behind <= COLUMN_REACH_M) & (behind >= -COLUMN_INSIDE_M) & (np.abs(along) <= 2.0)  # not past the road's ends
+    if not near.any():
+        return p
+    order = np.flatnonzero(near)[np.argsort(i[near], kind="stable")]
+    rows = np.column_stack([i[order], np.where(out[order] > 0, 1.0, -1.0), columns[order]])
+    covered = np.abs(s[:, None] - s[i[order]][None]).min(axis=1) <= COVER_M
+    if p is None:
+        dark, none = np.zeros(len(s), bool), np.zeros(len(s))
+        return Plan({"L": dark, "R": dark}, dark, {"L": none, "R": none}, dark, rows)
+    return replace(p, lit=p.lit & ~covered, columns=rows)
+
+
 # =====================================================================================================================
 # Placing and drawing: the track stage
 # =====================================================================================================================
@@ -221,6 +262,7 @@ class Light:
     shift_m: float = 0.0
     ring: int | None = None  # the roundabout whose own ribbon it stands on, `i` then a row of that
     ring_m: float = 0.0  # and how far round it, from where the route leaves the ring
+    mapped: bool = False  # a real column, at its own place
 
 
 @dataclass
@@ -233,7 +275,8 @@ class Built:
         return [{"kind": p.kind.key, "side": p.side,
                  **({"station_m": round(float(s[p.i]), 1)} if p.ring is None else
                     {"ring": p.ring, "ring_m": round(p.ring_m, 1)}),
-                 "e": round(p.e, 2), "n": round(p.n, 2), "shift_m": round(p.shift_m, 1)} for p in self.lights]
+                 "e": round(p.e, 2), "n": round(p.n, 2), "shift_m": round(p.shift_m, 1),
+                 **({"mapped": True, "height_m": p.kind.height_m} if p.mapped else {})} for p in self.lights]
 
 
 @dataclass
@@ -340,19 +383,19 @@ def obstacles(meshes: Sequence[Mesh], frame: LocalFrame, prefixes: tuple = STAND
 
 
 def place(p: Plan, road: signals._Road, *, rings: Sequence[Ring] = (), standing=(), trunks=(), spawns=(),
-          under=None, on_road=None) -> tuple[list[Light], int]:
+          under=None, on_road=None, ground=None) -> tuple[list[Light], int]:
     """The lights (module notes), and how many had no clear place. `rings`: the roundabouts to light
     (`rings_for`). `standing`, `trunks` and `spawns`: places (e, n) to keep CLEAR_M, TREE_CLEAR_M and SPAWN_CLEAR_M
     from; `under(e, n)`: whether a bridge stands over a place; `on_road(en)`: whether each of those places is on the
-    road as built, any level of it."""
+    road as built, any level of it; `ground(e, n)`: the built ground's height there, NaN off it."""
     s = road.s
     keep = [(cKDTree(np.asarray(pts, float).reshape(-1, 2)), gap)
             for pts, gap in ((standing, CLEAR_M), (trunks, TREE_CLEAR_M), (spawns, SPAWN_CLEAR_M)) if len(pts)]
     out: list[Light] = []
     missed, turn = 0, "L"
 
-    def at(on: signals._Road, i: int, side: str, kind: Kind) -> Light | None:
-        e, n, h = on.place(i, side, VERGE_OFFSET_M)
+    def at(on: signals._Road, i: int, side: str, kind: Kind, own=None) -> Light | None:
+        e, n, h = on.place(i, side, VERGE_OFFSET_M) if own is None else own
         if any(tree.query((e, n))[0] < gap for tree, gap in keep):
             return None
         r = (kind.column_d + COLLIDER_OVER_M) / 2 + ROAD_CLEAR_M
@@ -377,6 +420,33 @@ def place(p: Plan, road: signals._Road, *, rings: Sequence[Ring] = (), standing=
                     return got
         return None
 
+    def real(row) -> Light | None:
+        """A mapped column at its own place, or as near it as is clear, up to COLUMN_NUDGE_M."""
+        i, side = int(row[0]), "L" if row[1] > 0 else "R"
+        height, arm = float(row[4]), max(float(row[5]), POST_TOP_ARM_M)
+        kind = replace(MAIN if height >= MAIN_HEIGHT_M else LOCAL, height_m=height, arm_m=arm)
+        outward = road.left(i) * row[1]
+        steps = np.arange(-COLUMN_NUDGE_M, COLUMN_NUDGE_M + 0.1, 0.5)
+        moves = sorted(((float(np.hypot(a, b)), a, b) for a in steps for b in steps if b >= 0), key=lambda m: m[0])
+        for far, a, b in moves:
+            if far > COLUMN_NUDGE_M:
+                return None
+            e, n = row[2:4] + road.tangent(i) * a + outward * b
+            h = float(ground(e, n)) if ground is not None else math.nan
+            if not math.isfinite(h):
+                h = road.place(i, side, VERGE_OFFSET_M)[2]
+            got = at(road, i, side, kind, (float(e), float(n), h))
+            if got is not None:
+                got.mapped, got.shift_m = True, far
+                return got
+        return None
+
+    for row in p.columns:
+        got = real(row)
+        if got is None:
+            missed += 1
+        elif not out or min(math.hypot(q.e - got.e, q.n - got.n) for q in out) >= CLUSTER_M:
+            out.append(got)
     for station, kind, only in due(s, p, rings):
         got = None
         for side in (only,) if only else (turn, "R" if turn == "L" else "L"):
@@ -443,6 +513,7 @@ def build(lights: Sequence[Light], missed: int, frame: LocalFrame) -> Built:
     stats = {"lights": len(lights), "no_clear_place": missed,
              **{key: sum(p.kind.key == key for p in lights) for key in KINDS},
              "moved": sum(p.shift_m != 0 for p in lights), "on_rings": sum(p.ring is not None for p in lights),
+             "mapped": sum(p.mapped for p in lights),
              "vertices": int(sum(len(m.positions) for m in meshes))}
     return Built(meshes, list(lights), stats)
 

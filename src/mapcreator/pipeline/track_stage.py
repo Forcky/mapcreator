@@ -624,7 +624,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        + [landmarks.ATTRIBUTION_NOTE] * (work.root / scenery_stage.STAGE
                                                          / scenery_stage.LANDMARKS).exists()
                        + [rubber.ATTRIBUTION_NOTE] * (rubber.ITEM in mat_index),
-                       fences=_fenced(work), street_lights=lamp_scene is not None,
+                       fences=_fenced(work), street_lights=_lights_note(work) if lamp_scene is not None else "",
                        race_estimates=any(r.get("estimated") for r in race_track.records(work, mesh_stage.STAGE)),
                        fern_note=_fern_note(work),
                        shrub_note=_shrub_note(work), farm_note=_farm_note(work),
@@ -988,11 +988,18 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
         x, _, z = np.asarray(frame.to_ac(en[:, 0], en[:, 1], np.zeros(len(en)))).T
         return built_road.covers(np.column_stack([x, z]))
 
+    ground = None
+    if len(plan.columns):
+        reach = street_lights.COLUMN_NUDGE_M + 1.0
+        ground = stub_closures.TopSurface(meshes, frame, [(e - reach, n - reach, e + reach, n + reach)
+                                                          for e, n in plan.columns[:, 2:4]], prefixes=stub_closures.GROUND_PREFIXES
+                                          + (kerbs_core.FOOTWAY,))
     lights, missed = street_lights.place(
         plan, road, rings=street_lights.rings_for(rings, plan), trunks=trunks,
         spawns=np.vstack([spawn_xy(r) for r in roads]),
         standing=street_lights.obstacles(meshes + [m for b in boards.values() for m in b.meshes], frame),
-        under=(lambda e, n: bool(np.isfinite(over(e, n)))) if len(over.tri) else None, on_road=on_road)
+        under=(lambda e, n: bool(np.isfinite(over(e, n)))) if len(over.tri) else None, on_road=on_road,
+        ground=ground)
     built = street_lights.build(lights, missed, frame)
     work.write_json(STAGE, STREET_LIGHTS, {"version": street_lights.FORMAT_VERSION, **built.stats,
                                            "drawn": built.records(c["s"])})
@@ -1005,6 +1012,14 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
     used = {m.material for m in built.meshes}
     return Scene(frame, built.meshes, {k: v for k, v in street_lights.materials().items() if k in used},
                  textures={street_lights.TEXTURE: str(png)})
+
+
+def _lights_note(work: WorkDir) -> str:
+    """What ATTRIBUTION.txt says of the street lights as placed: nothing where every one is a mapped column."""
+    placed = work.read_json(STAGE, STREET_LIGHTS)
+    if placed["mapped"] >= placed["lights"]:
+        return ""
+    return STREET_LIGHTS_PART_LINE if placed["mapped"] else STREET_LIGHTS_LINE
 
 
 def _unsealed(sec) -> np.ndarray:
@@ -1205,6 +1220,8 @@ def _fenced(work: WorkDir) -> bool:
 # What ATTRIBUTION.txt says of a track with street lights.
 STREET_LIGHTS_LINE = ("The street lights' positions are estimated: they're spaced by a rule along town roads, "
                       "not where the real lights are.")
+STREET_LIGHTS_PART_LINE = ("Some of the street lights' positions are estimated: where no real ones are mapped near a "
+                           "town road, they're spaced by a rule.")
 # And of one with spectators.
 SPECTATORS_LINE = ("The spectators are made up: they stand where a rule puts them, not where anyone is known to stand, "
                    "and depict nobody real.")
@@ -1310,7 +1327,7 @@ class _FarmGround:
 
 def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bool = False,
                        osm_note: str = "", side_roads: bool = False, rings: bool = False,
-                       access_note: bool = False, fences: bool = False, street_lights: bool = False,
+                       access_note: bool = False, fences: bool = False, street_lights: str = "",
                        race_estimates: bool = False, fern_note: tuple = (),
                        shrub_note: tuple = (), farm_note: tuple = (), damp_note: tuple = (),
                        notes: Sequence[str] = ()) -> None:
@@ -1318,7 +1335,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
     the track has side roads' stubs, whose centrelines centreline.geojson holds too; `rings`: and roundabouts' rings
     (`core.roundabouts`). `access_note`: its route uses a track or a forestry, permit or farm road, so it says the real
     roads may be closed (`route_stage.ACCESS_LINE`). `fences`: it has paddock fences (`core.fences`), so it says they're
-    an estimate. `street_lights`: it has street lights, whose places are a rule's (`core.street_lights`), not data.
+    an estimate. `street_lights`: what to say of its street lights' places where a rule gives them (`_lights_note`).
     `race_estimates`: a race track with things no source gives (`core.race`'s records marked `estimated`).
     `fern_note`, `shrub_note` and `farm_note`: the lines that say its tree ferns, its bushes and its rows of vines,
     fruit trees and crops are modelled; `damp_note`: and its damp road.
@@ -1345,7 +1362,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         *(["", *notes] if notes else []),
         *(["", "The farm fences are an estimate: they follow the property boundaries beside farmland, and no survey says",
            "where the real ones stand."] if fences else []),
-        *(["", STREET_LIGHTS_LINE] if street_lights else []),
+        *(["", street_lights] if street_lights else []),
         *(["", RACE_ESTIMATES_LINE] if race_estimates else []),
         *(["", *fern_note] if fern_note else []),
         *(["", *shrub_note] if shrub_note else []),
