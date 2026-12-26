@@ -10,7 +10,8 @@
 3. A rule, for the roadside where neither has anything within RULE_REACH_M, unless the facts say the venue's barriers
    are all there (`barriers_complete`). All of it is `estimated`: rail STRAIGHT_M beyond the tarmac on the straights
    and CORNER_M outside a corner, or BEHIND_TRAP_M behind whatever run-off the track has there, and nothing inside a
-   corner. Tyres stand in front where a car leaving the road would meet it nearly head on (TYRE_ANGLE_DEG).
+   corner. Tyres stand in front where a car leaving the road would meet it nearly head on (TYRE_ANGLE_DEG), and in
+   front of a mapped rail, or a wall nobody describes, by the same rule: as many rows as there's room for.
 
 FIA Safety Bulletin 41 asks for tyres wherever a car can hit at more than 20 degrees. At Baskerville, measured on open
 imagery, bare rails are hit at about 28 degrees and tyre walls at 52 to 77, so the rule takes 45, between the two.
@@ -43,7 +44,7 @@ from scipy.ndimage import gaussian_filter1d, maximum_filter1d, minimum_filter1d
 from scipy.spatial import cKDTree
 
 from mapcreator.core import decks, power, textures
-from mapcreator.core.race import Built, Context, Venue
+from mapcreator.core.race import Built, Context, Venue, layouts
 from mapcreator.core.roadside import _strip
 from mapcreator.core.scene import Material, Mesh
 
@@ -102,6 +103,10 @@ FENCE_H, FENCE_D = 1.8, 0.1
 FENCE_POST_M, FENCE_POST_W = 4.0, 0.08
 SINK_M = 0.15  # drawn this far into the ground, so a slope shows no gap
 COLLIDER_SINK_M = 0.5
+RUN_OFF_M = 60.0  # a tree this near the tarmac or nearer is in the run-off, where...
+BACKED_M = 30.0  # ...a barrier stands this near behind it, seen from the track...
+BACK_SLACK_M = 3.0  # ...or the line back to it passes a barrier's end by no more than this
+UNGUARDED_M = 10.0  # with no barrier in front or behind, no tree stands nearer the tarmac than this
 CHUNK_M = 100.0  # drawn in pieces about this long, so the game leaves out those off screen
 
 RAIL, CONCRETE, TYRE, MESH = "barrier_rail", "barrier_concrete", "barrier_tyre", "barrier_mesh"
@@ -121,22 +126,76 @@ MESH_TILE_M = 0.8
 def plan(venue: Venue, ctx: Context) -> list[dict]:
     """Every barrier, as records: id, kind, rows, backing, height_m, fence_m, source, licence, estimated, line."""
     found = _known(venue, ctx, {str(r["barrier"]) for rs in ctx.records.values() for r in rs if "barrier" in r})
+    street = venue.facts.get("street_walls")
     if not (venue.facts.get("barriers_complete") or {}).get("value"):
         near = {str(f["id"]) for f in venue.facts.get("roadside_barriers", [])}
         found += _by_rule(ctx, [b["xy"] for b in found if b["id"] not in near],
-                          [shapely.get_coordinates(g) for b in found if b["id"] in near for g in _clear(b, ctx)])
+                          [shapely.get_coordinates(g) for b in found if b["id"] in near for g in _clear(b, ctx)],
+                          street, _links_driven(venue, ctx))
     fences = [f["xy"] for f in venue.facts.get("debris_fences", [])]
     out = []
-    for b in found:
-        lines = _clear(b, ctx)
-        if b["kind"] == "rail" and b["source"].startswith("OpenStreetMap"):
+    for b, lines in _tyres_before_walls(venue, found, [_clear(b, ctx) for b in found], ctx):
+        if b["kind"] == "rail" and _mapped(b):
             lines = _ends_turned(b, lines, [o["xy"] for o in found if o is not b], ctx)
         for part, (line, fenced) in enumerate(_split(lines, fences if b["kind"] != "fence" else [])):
             out.append({**{k: v for k, v in b.items() if k != "xy"},
                         "id": b["id"] + (f"_{part}" if part else ""), "height_m": height(b["kind"]),
-                        "fence_m": DEBRIS_H if fenced else 0.0, "length_m": round(shapely.length(line), 1),
+                        "fence_m": DEBRIS_H if fenced or (street and b["source"] == "rule") else 0.0, "length_m": round(shapely.length(line), 1),
                         "line": np.round(shapely.get_coordinates(line), 3).tolist()})
     return out
+
+
+def _mapped(b: dict) -> bool:
+    return b["source"].startswith("OpenStreetMap")
+
+
+def _tyres_before_walls(venue: Venue, found: list[dict], lines: list[list[shapely.LineString]], ctx: Context
+                        ) -> list[tuple[dict, list[shapely.LineString]]]:
+    """Each barrier with its clear pieces (`lines`), and tyres in front of a mapped rail, or a wall nobody describes,
+    where cars leaving the road would meet it nearly head on: OpenStreetMap seldom says that tyres stand there. As many
+    rows as there's room for. None at a venue where a map or the facts do say where its tyres are."""
+    told = {str(k["way"]) for k in venue.facts.get("barrier_kinds", [])}
+    if any(b["kind"] == "tyre" and b["source"] != "rule" for b in found):
+        return list(zip(found, lines))
+    every = [(k, g) for k, got in enumerate(lines) for g in got]
+    runs = _tyre_runs(ctx, [shapely.get_coordinates(g) for _, g in every], _links_driven(venue, ctx))
+    road = ctx.tarmac if ctx.road is None else ctx.road
+    out = []
+    for k, b in enumerate(found):
+        if b["kind"] != "rail" or not _mapped(b) or b["id"].removeprefix("w") in told:
+            out.append((b, lines[k]))
+            continue
+        bare, tyres = [], []
+        for (j, _), pieces in zip(every, runs):
+            if j != k:
+                continue
+            left = None  # the rail so far, up to a run of tyres
+            for xy, head_on in pieces:
+                got = _in_front(b, xy, road, ctx) if head_on else None
+                if got is None:
+                    left = xy if left is None else np.vstack([left, xy[1:]])
+                    continue
+                tyres.append(got)
+                bare, left = bare + ([left] if left is not None else []), None
+            bare += [left] if left is not None else []
+        out.append((b, [shapely.LineString(xy) for xy in bare]))
+        out += [({**t, "id": f"{b['id']}_tyres{i or ''}"}, [shapely.LineString(t["xy"])]) for i, t in enumerate(tyres)]
+    return out
+
+
+def _in_front(b: dict, xy: np.ndarray, road: shapely.Geometry, ctx: Context) -> dict | None:
+    """A tyre wall along the track side of a stretch of rail, which stays where it is as the backing: as many rows, up
+    to the rule's, as stand clear of the tarmac and the pits. None where not even one does."""
+    line = _facing(xy, road)
+    for rows in range(TYRE_ROWS, 0, -1):
+        front = decks.offset(line, _tyres_deep(rows) / 2)
+        t = _record(b["id"], "tyre", front, rows=rows, backing="rail", source=f"{b['source']}; tyres by rule",
+                    licence=b["licence"], estimated=True)
+        g = shapely.LineString(front)
+        if (g.distance(ctx.tarmac) >= depth(t) / 2 + TARMAC_GAP_M - 0.01
+                and sum(p.length for p in _clear(t, ctx)) > g.length - 0.5):
+            return t
+    return None
 
 
 def height(kind: str) -> float:
@@ -326,9 +385,13 @@ def _runs(mask) -> list[tuple[int, int]]:
     return list(zip(edges[::2].tolist(), (edges[1::2] - 1).tolist()))
 
 
-def _by_rule(ctx: Context, known: list, close: list = ()) -> list[dict]:
+def _by_rule(ctx: Context, known: list, close: list = (), street: dict | None = None, links: list = ()) -> list[dict]:
     """Rail, and tyres in front of it, along each side of the road that has no barrier of its own. One that stands close
-    round a corner (`close`) guards only what's behind it: the rule goes on beside it, round a trap for one."""
+    round a corner (`close`) guards only what's behind it: the rule goes on beside it, round a trap for one. A `street`
+    circuit (the `street_walls` fact) has concrete walls instead, close by on both sides and inside its corners too."""
+    straight, corner = (street["straight_m"], street["corner_m"]) if street else (STRAIGHT_M, CORNER_M)
+    clear = min(RULE_CLEAR_M, straight / 2)
+    reach_m = corner + RULE_CLEAR_M if street else RULE_REACH_M
     closed = bool(np.hypot(*(ctx.xy[0] - ctx.xy[-1])) < 1e-6)
     n = len(ctx.s) - 1 if closed else len(ctx.s)
     s, xy, head = ctx.s[:n], ctx.xy[:n], ctx.heading[:n]
@@ -337,26 +400,26 @@ def _by_rule(ctx: Context, known: list, close: list = ()) -> list[dict]:
     have = shapely.union_all([shapely.LineString(k) for k in known]) if known else None
     traps = [p.outline for p in ctx.patches if p.centreline is None]
     out = []
-    road = shapely.union_all([shapely.buffer(ctx.tarmac, RULE_CLEAR_M), *(shapely.buffer(t, 1.0) for t in traps)])
+    road = shapely.union_all([shapely.buffer(ctx.tarmac, clear), *(shapely.buffer(t, 1.0) for t in traps)])
     behind = BEHIND_TRAP_M + (_tyres_deep(TYRE_ROWS) + RAIL_D) / 2
     stations = cKDTree(xy)
     # Less a little at each end, so that the rule's line laps behind it.
     guarded = shapely.union_all([shapely.ops.substring(g, LAP_M, max(g.length - LAP_M, LAP_M))
                                  for g in map(shapely.LineString, close)])
     for side, sign, half in (("L", 1.0, ctx.half_left[:n]), ("R", -1.0, ctx.half_right[:n])):
-        want, inside = np.full(n, STRAIGHT_M), np.zeros(n, bool)
+        want, inside = np.full(n, straight), np.zeros(n, bool)
         for c in ctx.corners:
             on = ((s - c.from_m) % ctx.length <= c.to_m - c.from_m) if closed else (s >= c.from_m) & (s <= c.to_m)
             if c.inside == side:
-                inside |= on
+                inside |= on & (street is None)
             else:
-                want[on] = CORNER_M
+                want[on] = corner
         edge = xy + left * (sign * half)[:, None]
         want = _before_a_drop(_blur(want, BLEND_M / step, closed), edge, left * sign, ctx, closed)
         ok = ~inside
         if have is not None:
             # From a little inside the edge: a wall may be mapped just over it.
-            reach = shapely.linestrings(np.stack([edge - left * sign * NUDGE_M, edge + left * sign * RULE_REACH_M],
+            reach = shapely.linestrings(np.stack([edge - left * sign * NUDGE_M, edge + left * sign * reach_m],
                                                  axis=1))
             ok &= ~shapely.intersects(reach, have)
         if not ok.any():
@@ -376,7 +439,7 @@ def _by_rule(ctx: Context, known: list, close: list = ()) -> list[dict]:
                 p = shapely.get_coordinates(shapely.line_interpolate_point(ring, np.arange(m) * ring.length / m))
                 gap, at = stations.query(p)
                 across = ((p - xy[at]) * left[at]).sum(axis=1) * sign
-                keep = ok[at] & (across > 0) & (gap > half[at] + RULE_CLEAR_M)
+                keep = ok[at] & (across > 0) & (gap > half[at] + clear)
                 if len(close):
                     keep &= ~shapely.intersects(shapely.linestrings(np.stack([xy[at], p], axis=1)), guarded)
                 if not closed:  # not across the road's ends
@@ -393,10 +456,10 @@ def _by_rule(ctx: Context, known: list, close: list = ()) -> list[dict]:
                         if piece.length >= MIN_RULE_PIECE_M:
                             got = _up_to_the_brow(shapely.get_coordinates(piece), ctx, traps, closed=keep.all())
                             out.append(shapely.get_coordinates(shapely.simplify(shapely.LineString(got), 0.05)))
-    recs = []
+    recs, wall = [], "concrete" if street else "rail"
     common = {"source": "rule", "licence": None, "estimated": True}
-    for k, (line, tyres) in enumerate(_tyre_runs(ctx, out)):
-        recs.append(_record(f"rule{k:03d}", "tyre" if tyres else "rail", line, rows=TYRE_ROWS, backing="rail",
+    for k, (line, tyres) in enumerate(run for runs in _tyre_runs(ctx, out, links) for run in runs):
+        recs.append(_record(f"rule{k:03d}", "tyre" if tyres else wall, line, rows=TYRE_ROWS, backing=wall,
                             **common))
     lines, mapped = [r["xy"] for r in recs], [np.asarray(k, float) for k in known]
     ended = [_finished(r["xy"], lines[:k] + lines[k + 1:], mapped, road, ctx) if r["kind"] == "rail" else r["xy"]
@@ -474,20 +537,66 @@ def _blur(a: np.ndarray, sigma: float, closed: bool) -> np.ndarray:
     return gaussian_filter1d(a, sigma, mode="wrap" if closed else "nearest")
 
 
-def _tyre_runs(ctx: Context, lines: list[np.ndarray]) -> list[tuple[np.ndarray, bool]]:
-    """The rule's lines cut into those cars leaving the road meet at TYRE_ANGLE_DEG or more, and the rest. A car
-    leaves along the road's direction, from the middle or either side of it."""
+def _links_driven(venue: Venue, ctx: Context) -> list[tuple]:
+    """The piece of its own that each layout with a link drives: its middle line, headings and half widths."""
+    out = []
+    for walk in layouts.walks(venue, ctx):
+        if walk.swap is None:
+            continue
+        at = layouts.line(walk, ctx)
+        way = np.gradient(at.xy, axis=0)
+        out.append((at.xy[at.link], np.arctan2(way[:, 1], way[:, 0])[at.link], at.half_left[at.link],
+                    at.half_right[at.link]))
+    return out
+
+
+def _tyre_runs(ctx: Context, lines: list[np.ndarray], links=()) -> list[list[tuple[np.ndarray, bool]]]:
+    """Each line cut, in its order, into the stretches that cars leaving the road, or one of the `links`, meet at
+    TYRE_ANGLE_DEG or more, and the rest. A car leaves along the road's direction, from the middle or either side of it,
+    and meets the first line."""
     if not lines:
         return []
     geoms = np.array([shapely.LineString(line) for line in lines])
     tree = shapely.STRtree(geoms)
-    hits: list[list[tuple[float, float]]] = [[] for _ in lines]
     every = max(int(round(RAY_EVERY_M / (ctx.s[1] - ctx.s[0]))), 1)
-    for i in range(0, len(ctx.s), every):
-        u = np.array([np.cos(ctx.heading[i]), np.sin(ctx.heading[i])])
+    roads = [(ctx.xy, ctx.heading, ctx.half_left, ctx.half_right), *links]
+    hits = list(zip(*(_hits(geoms, tree, *(v[::every] for v in road)) for road in roads)))
+    out = []
+    for g, by_road in zip(geoms, hits):
+        at = np.linspace(0, g.length, max(int(g.length / 2), 1) + 1)
+        tyres = np.zeros(len(at), bool)
+        for h in by_road:
+            if h:
+                h = np.array(h)
+                for i, d in enumerate(at):
+                    near = h[np.abs(h[:, 0] - d) <= RAY_WINDOW_M / 2, 1]
+                    tyres[i] |= len(near) >= RAY_MIN and np.median(near) >= TYRE_ANGLE_DEG
+        if tyres.any():
+            for i, j in _runs(~tyres):  # a short gap between two lengths of tyres is filled
+                if 0 < i and j < len(at) - 1 and at[j] - at[i] < TYRE_GAP_M:
+                    tyres[i:j + 1] = True
+            for i, j in _runs(tyres):
+                if at[j] - at[i] < TYRE_MIN_M:
+                    tyres[i:j + 1] = False
+        cuts = [0.0]
+        for i, j in _runs(tyres):
+            cuts += [at[i], at[j]]
+        cuts.append(g.length)
+        out.append([])
+        for k, (a, b) in enumerate(zip(cuts, cuts[1:])):
+            if b - a > 0.5:
+                out[-1].append((shapely.get_coordinates(shapely.ops.substring(g, a, b)), k % 2 == 1))
+    return out
+
+
+def _hits(geoms: np.ndarray, tree: shapely.STRtree, xy, heading, half_left, half_right) -> list[list[tuple]]:
+    """For each line, where along it a car leaving a road meets it first, and at what angle (degrees)."""
+    hits: list[list[tuple[float, float]]] = [[] for _ in geoms]
+    for p0, h, left, right in zip(xy, heading, half_left, half_right):
+        u = np.array([np.cos(h), np.sin(h)])
         nrm = np.array([-u[1], u[0]])
-        for off in (-ctx.half_right[i], 0.0, ctx.half_left[i]):
-            o = ctx.xy[i] + nrm * off
+        for off in (-right, 0.0, left):
+            o = p0 + nrm * off
             ray, start = shapely.LineString([o, o + u * RAY_M]), shapely.Point(o)
             best = None
             for g in tree.query(ray, predicate="intersects"):
@@ -499,29 +608,7 @@ def _tyre_runs(ctx: Context, lines: list[np.ndarray]) -> list[tuple[np.ndarray, 
                 a, b = (np.array(g.interpolate(np.clip(at + d, 0, g.length)).coords[0]) for d in (-0.5, 0.5))
                 along = abs(float((b - a) @ u)) / max(float(np.hypot(*(b - a))), 1e-9)
                 hits[best[1]].append((at, float(np.degrees(np.arccos(min(along, 1.0))))))
-    out = []
-    for g, h in zip(geoms, hits):
-        at = np.linspace(0, g.length, max(int(g.length / 2), 1) + 1)
-        tyres = np.zeros(len(at), bool)
-        if h:
-            h = np.array(h)
-            for i, d in enumerate(at):
-                near = h[np.abs(h[:, 0] - d) <= RAY_WINDOW_M / 2, 1]
-                tyres[i] = len(near) >= RAY_MIN and np.median(near) >= TYRE_ANGLE_DEG
-            for i, j in _runs(~tyres):  # a short gap between two lengths of tyres is filled
-                if 0 < i and j < len(at) - 1 and at[j] - at[i] < TYRE_GAP_M:
-                    tyres[i:j + 1] = True
-            for i, j in _runs(tyres):
-                if at[j] - at[i] < TYRE_MIN_M:
-                    tyres[i:j + 1] = False
-        cuts = [0.0]
-        for i, j in _runs(tyres):
-            cuts += [at[i], at[j]]
-        cuts.append(g.length)
-        for k, (a, b) in enumerate(zip(cuts, cuts[1:])):
-            if b - a > 0.5:
-                out.append((shapely.get_coordinates(shapely.ops.substring(g, a, b)), k % 2 == 1))
-    return out
+    return hits
 
 
 # --- What -------------------------------------------------------------------------------------------------------------
@@ -736,6 +823,28 @@ def tyre_texture(size: int = 256) -> Image.Image:
     grey = rng.normal(0.0, 3.0, (size, 2 * size, 1))
     dust = textures.tileable_noise((size, 2 * size), 1.4, 72)[..., None] * np.array([16.0, 13.0, 9.0])
     return Image.fromarray(np.clip(img + grey + dust, 0, 255).astype(np.uint8), "RGB")
+
+
+def in_the_run_off(xy: np.ndarray, tarmac: shapely.Geometry, barriers: shapely.Geometry) -> np.ndarray:
+    """Which trees at `xy` stand where a car would meet them before any barrier: between the tarmac and the barrier
+    behind them, or close to the tarmac with none about. A circuit keeps its run-off clear, but the maps the trees come
+    from are of crowns seen from above, a few metres out, and their edges don't know a rail."""
+    out = np.zeros(len(xy), dtype=bool)
+    at = shapely.points(xy)
+    shapely.prepare(tarmac)
+    near = np.flatnonzero(shapely.dwithin(tarmac, at, RUN_OFF_M))
+    if not len(near):
+        return out
+    way = shapely.shortest_line(at[near], tarmac)
+    ends = shapely.get_coordinates(way).reshape(-1, 2, 2)
+    off = np.hypot(*(ends[:, 0] - ends[:, 1]).T)
+    outward = (ends[:, 0] - ends[:, 1]) / np.maximum(off, 1e-6)[:, None]
+    shapely.prepare(barriers)
+    guarded = shapely.intersects(barriers, way)
+    behind = shapely.linestrings(np.stack([ends[:, 0], ends[:, 0] + BACKED_M * outward], axis=1))
+    backed = shapely.dwithin(barriers, behind, BACK_SLACK_M)
+    out[near] = ~guarded & (backed | (off < UNGUARDED_M))
+    return out
 
 
 def white_texture(size: int = 256) -> Image.Image:

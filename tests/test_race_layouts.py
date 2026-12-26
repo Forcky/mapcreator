@@ -269,6 +269,29 @@ def test_a_link_meets_the_loop_at_its_own_slope_whatever_the_verge_does():
         assert np.abs(grade[4:] - grade[:-4]).max() < 0.012  # over a metre; 0.03 and more was the jolt
 
 
+def test_a_link_climbs_a_bank_to_the_loop_without_throwing_the_cars_up():
+    """In the game every car went light at Sydney's Druitt layout, where the ground rises 1.4 m just before the loop."""
+    ctx = context()
+    line = shapely.LineString(ctx.xy)
+
+    def banked(e, n):  # the loop on a bank, whose side falls 1 m in 6 m from the tarmac's edge
+        off = shapely.distance(line, shapely.points(np.ravel(e), np.ravel(n))).reshape(np.shape(e)) - 5.0
+        return ground(e, n) - np.clip(off / 6.0, 0.0, 1.0)
+
+    ctx.ground = banked
+    v = venue(way(7, BUMP))
+    (patch,) = layouts.patches(v, ctx)
+    at = layouts.line(layouts.walks(v, ctx)[1], ctx)
+    p = shapely.LineString(at.xy[at.link])
+    p = shapely.get_coordinates(p.interpolate(np.arange(0.0, p.length, 1.0)))
+    z = patch.height(*p.T)
+    bend = (z[10:] - 2 * z[5:-5] + z[:-10]) / 25.0  # over 10 m
+    assert np.abs(bend).max() < 1 / 250.0  # 1 / 100 and more before
+    # It still lies on the open ground halfway, and on the loop at its ends.
+    assert abs(z[len(z) // 2] - banked(*p[len(z) // 2])) < 0.4
+    assert abs(z[0] - banked(*p[0])) < 0.05
+
+
 def test_the_pipeline_drives_each_layout_and_closes_the_link_to_the_others():
     from mapcreator.core import package
     from mapcreator.pipeline import race_track

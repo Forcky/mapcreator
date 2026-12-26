@@ -546,6 +546,35 @@ def test_a_lap_of_a_circuit_on_public_roads_is_a_race_track(monkeypatch):
     assert race_track.as_raceways(data, np.column_stack([x, y]), to_xy) is data
 
 
+def test_a_road_circuit_takes_in_its_own_raceways_and_the_pieces_no_route_is_found_on(monkeypatch):
+    third = len(LOOP) // 3
+    parts = [LOOP[:third + 1], LOOP[third:2 * third + 1], LOOP[2 * third:]]
+    everything, to_xy = osm(*((p, ROAD) for p in parts)), regions.region_for(147.0, -42.0).to_xy()
+    nodes = {e["id"]: e for e in everything["elements"] if e["type"] == "node"}
+    ways = {e["id"]: e for e in everything["elements"] if e["type"] == "way"}
+
+    def only(way, tags):
+        return {"elements": [*(nodes[n] for n in dict.fromkeys(way["nodes"])), {**way, "tags": tags}]}
+
+    a, b, c = ways.values()
+    monkeypatch.setattr(venues, "ROAD_CIRCUITS", {7: frozenset(ways)})
+    monkeypatch.setattr(venues, "joins", lambda way: [
+        {"way": c["id"], "nodes": [(n, nodes[n]["lon"], nodes[n]["lat"]) for n in c["nodes"]]}])
+    x, y = np.array([E0, N0])[:, None] + LOOP[:-1:4].T
+    data, tracks_ = only(a, ROAD), only(b, RACEWAY)
+    got = race_track.as_raceways(data, np.column_stack([x, y]), to_xy, tracks_)
+    assert {w["id"]: w["tags"]["highway"] for w in got["elements"] if w["type"] == "way"} == {
+        a["id"]: "raceway", c["id"]: "raceway"}
+    assert set(c["nodes"]) <= {e["id"] for e in got["elements"] if e["type"] == "node"}
+    assert race_track.as_raceways(data, np.column_stack([x, y]), to_xy) is data  # without its own raceways, no lap
+
+
+@pytest.mark.parametrize("key", [k for k in venues.ROAD_CIRCUITS if venues.joins(k)])
+def test_the_joins_belong_to_their_circuit(key):
+    assert {w["way"] for w in venues.joins(key)} <= venues.ROAD_CIRCUITS[key]
+    assert all(len(w["nodes"]) > 1 for w in venues.joins(key))
+
+
 def test_a_track_is_driven_the_way_its_start_line_says(monkeypatch):
     a, b = LOOP[START_AT] * 1.01, LOOP[START_AT] * 0.99  # the loop runs anticlockwise: its outside is on the right
     route = graph.Route(xy=LOOP, seg_way=np.zeros(len(LOOP) - 1, dtype=int), ways=[{"id": 1, "tags": RACEWAY}],

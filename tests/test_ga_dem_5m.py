@@ -239,3 +239,26 @@ def test_the_previews_wider_ground_never_costs_a_track_its_build(tmp_path):
     dem = national(tmp_path, down)
     track_stage._load_preview_ground(dem, xy)
     assert dem.use_fine and np.isfinite(dem.sample(xy[:, 0], xy[:, 1])).all()
+
+
+def test_a_lake_the_lidar_missed_lies_at_the_height_round_it(tmp_path):
+    ground = fake_service()
+
+    def lake(bbox, size):
+        a = ground(bbox, size).copy()
+        west, south, east, north = bbox
+        lon = west + (np.arange(size) + 0.5) * (east - west) / size
+        lat = north - (np.arange(size) + 0.5) * (north - south) / size
+        a[np.ix_((lat > -42.8125) & (lat < -42.8105), (lon > 147.024) & (lon < 147.027))] = np.nan
+        return a
+
+    dem = national(tmp_path, lake)
+    dem.load_corridor(road(147.015, -42.815, 147.035, -42.815), 1500.0)
+    assert dem.use_fine
+    xy = road(147.020, -42.8115, 147.031, -42.8115)
+    lon, lat = TO_LL.transform(xy[:, 0], xy[:, 1])
+    got, want = dem.sample(xy[:, 0], xy[:, 1]), plane(lon, lat)
+    assert np.isnan(dem.chosen.sample(xy[:, 0], xy[:, 1])).any()
+    assert np.abs(got - want).max() < 0.02 * np.abs(want - 50.0).min()  # of how far DEM-S alone is off
+    grid = np.stack([xy[:4], xy[4:8]])  # any shape
+    assert dem.sample(grid[..., 0], grid[..., 1]).shape == (2, 4)

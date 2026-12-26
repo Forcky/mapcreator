@@ -67,10 +67,13 @@ LINK_KEY = "LINK"  # the surface of what only some layouts drive (`core.package`
 SEAL = "race_link"  # its material: the road's seal with no lines on it
 LAP_OVER_M = EASE_M  # the link's outline takes in this much of the loop at each end: all that's smoothed, so its edges
 # part from the loop's little by little
-LEVEL_SMOOTH_M = 10.0  # its heights along it leave out the ground's bumps up to a few times this long
+LEVEL_SMOOTH_M = (10.0, 14.0, 20.0, 28.0)  # its heights along it leave out the ground's bumps up to a few times this
+# long: the first that keeps...
+LEVEL_RADIUS_M = 300.0  # ...its crests and dips this gentle: a car at 110 km/h is a third of its weight lighter over one
 VERGE_M = 6.0  # the ground this near the loop falls away from its edge, so the link's heights don't follow it...
 VERGE_EASE_M = 6.0  # ...and do in full from this much further
 LOOP_EASE_M = 16.0  # out from the loop's edge the link goes from the loop's own slopes to level across over this
+EDGE_EASE_M = 2.0  # what little the link's heights still miss the loop's edge by is made up over this
 MOUTH_IN_M = 0.02  # the loop's edge is in a link's mouth where it's this far inside the link's tarmac: hardly any, or
 # the two edge lines run side by side for metres before the loop's stops
 
@@ -511,25 +514,33 @@ def patches(venue: Venue, ctx: Context) -> list[Patch]:
         xy, left, right = at.xy[on], at.half_left[on], at.half_right[on]
         d = cumulative(xy)
         at = shapely.points(xy)
-        ground, off = np.asarray(ctx.ground(xy[:, 0], xy[:, 1]), dtype=float), shapely.distance(road, at)
-        for area, own in before[::-1]:
-            on = shapely.covers(area, at) & (off > 0)
-            ground[on] = own(*xy[on].T)
-            off = np.minimum(off, shapely.distance(area, at))
+        # What the link meets, the loop and then each earlier link it shares ground with: its tarmac, its height on and
+        # beside it, and that along this link. The link lies on it from where the first of its own edges does.
+        met = [(road, lambda e, n: _carried_on(ctx, shapely.points(e, n)))] + before[::-1]
+        met = [(area, own, own(*xy.T)) for area, own in met]
+        ground, off = np.asarray(ctx.ground(xy[:, 0], xy[:, 1]), dtype=float), np.full(len(xy), np.inf)
+        for area, _, along in met:
+            apart = shapely.distance(area, at) - np.maximum(left, right)
+            ground = np.where(apart <= 0, along, ground)
+            off = np.minimum(off, apart)
         z = _level(d, ground, off)
         way = np.gradient(xy, axis=0)
         side = np.column_stack([-way[:, 1], way[:, 0]]) / np.maximum(np.hypot(*way.T), 1e-9)[:, None]
         outline = shapely.make_valid(shapely.Polygon(np.vstack([xy + side * left[:, None],
                                                                 (xy - side * right[:, None])[::-1]])))
 
-        def height(e, n, along=shapely.LineString(xy), d=d, z=z, before=tuple(before)):
-            at = shapely.points(np.ravel(e), np.ravel(n))
+        def height(e, n, line=shapely.LineString(xy), d=d, z=z, met=tuple(met)):
+            e, n = np.asarray(e, dtype=float), np.asarray(n, dtype=float)
+            at = shapely.points(e.ravel(), n.ravel())
             # Read between the stations: the nearest one's height would make steps of the grade.
-            level = np.interp(shapely.line_locate_point(along, at), d, z)
-            level += _near(road, at) * (_carried_on(ctx, at) - level)
-            for area, own in before[::-1]:
-                level += _near(area, at) * (own(*shapely.get_coordinates(at).T) - level)
-            return level.reshape(np.shape(e))
+            by = shapely.line_locate_point(line, at)
+            level = middle = np.interp(by, d, z)
+            for area, own, along in met:
+                there, apart = own(e.ravel(), n.ravel()), shapely.distance(area, at)
+                # Its slopes across, on the link's own way up or down; and its very height at its edge.
+                level = level + _near(apart, LOOP_EASE_M) * (middle + there - np.interp(by, d, along) - level)
+                level = level + _near(apart, EDGE_EASE_M) * (there - level)
+            return level.reshape(e.shape)
 
         shapely.prepare(outline)
         new = shapely.difference(outline, shapely.union_all([a for a, _ in before])) if before else outline
@@ -548,20 +559,26 @@ def _by_ground(venue: Venue, found: list[Walk]) -> list[Walk]:
                   key=lambda w: (w.swap.way in joined, -_length(w.swap.xy), w.swap.way))
 
 
-def _near(area: shapely.Geometry, at: np.ndarray) -> np.ndarray:
-    """1 on an area, easing to 0 over LOOP_EASE_M out from it."""
-    x = np.clip(shapely.distance(area, at) / LOOP_EASE_M, 0.0, 1.0)
+def _near(apart: np.ndarray, over_m: float) -> np.ndarray:
+    """1 where `apart` is 0, easing to 0 at `over_m`."""
+    x = np.clip(apart / over_m, 0.0, 1.0)
     return 1 - x * x * (3 - 2 * x)
 
 
 def _level(d: np.ndarray, ground: np.ndarray, off: np.ndarray) -> np.ndarray:
     """A link's heights along it, from the ground's: a smooth curve through the loop's tarmac at each end, which takes no
-    notice of the verge between them and the open ground. `off`: how far each station is from the loop's tarmac."""
+    notice of the verge between them and the open ground. `off`: how far each station is from where the link's edge meets
+    the loop's. Where the ground rises or falls to the loop in a few metres, as a race car would leave the road over, the
+    curve is made smoother until it no longer does, or is as smooth as it may be."""
     known = np.isfinite(ground)
     x = np.clip((off - VERGE_M) / VERGE_EASE_M, 0.0, 1.0)
     weight = np.where(off <= 0, 1e3, np.maximum(x, 1e-6))
-    # In a smoothing spline, a penalty of L**4 for each metre of evenly weighted points takes out what's shorter than L.
-    curve = make_smoothing_spline(d[known], ground[known], weight[known], lam=LEVEL_SMOOTH_M**4 / float(np.mean(np.diff(d))))
+    for smooth_m in LEVEL_SMOOTH_M:
+        # In a smoothing spline, a penalty of L**4 for each metre of evenly weighted points takes out what's shorter than
+        # L.
+        curve = make_smoothing_spline(d[known], ground[known], weight[known], lam=smooth_m**4 / float(np.mean(np.diff(d))))
+        if np.abs(curve(d, 2)[off > 0]).max(initial=0.0) <= 1 / LEVEL_RADIUS_M:
+            break
     return curve(d)
 
 

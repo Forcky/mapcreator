@@ -42,6 +42,10 @@ RES_DEG = 0.00005  # about 5 m
 TILE_DEG = 0.02  # 400 x 400 cells a request
 # Share of the centreline a fine DEM must cover for a build to use it.
 MIN_COVERAGE = 0.98
+# Round a point in a hole of the fine DEM, where it's compared with DEM-S (`NationalElevation._step`).
+HOLE_RINGS_M = (5.0, 10.0, 20.0, 40.0, 80.0, 160.0, 320.0)
+HOLE_WAYS = 8
+HOLE_REACH_M = 640.0
 
 
 def wcs_fetch(bbox: tuple[float, float, float, float], size: int, *, user_agent: str = "mapcreator") -> np.ndarray:
@@ -165,4 +169,23 @@ class NationalElevation:
         if self.chosen is None:
             return coarse
         fine = self.chosen.sample(x, y)
-        return np.where(np.isfinite(fine), fine, coarse)
+        hole = ~np.isfinite(fine)
+        if hole.any():
+            fine = np.where(hole, coarse, fine)
+            fine[hole] += self._step(np.asarray(x, float)[hole], np.asarray(y, float)[hole])
+        return fine
+
+    def _step(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        """How far the fine DEM stands above DEM-S round a hole in it, at points in the hole: what DEM-S is moved by
+        there so that the two meet. LiDAR sees no water, so every lake is a hole, and DEM-S, which holds buildings and
+        trees, can stand metres off (Albert Park's lake was built 5 m above the road beside it). The nearer the rim,
+        the more it counts, and none is left far from any."""
+        total, weight = np.zeros(len(x)), np.full(len(x), 1.0 / HOLE_REACH_M ** 2)
+        for r in HOLE_RINGS_M:
+            for a in np.arange(HOLE_WAYS) * 2 * np.pi / HOLE_WAYS:
+                px, py = x + r * np.cos(a), y + r * np.sin(a)
+                d = self.chosen.sample(px, py) - self.coarse.sample(px, py)
+                seen = np.isfinite(d)
+                total[seen] += d[seen] / r ** 2
+                weight[seen] += 1.0 / r ** 2
+        return total / weight
