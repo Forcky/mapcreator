@@ -524,6 +524,7 @@ class RoadSurface:
                 tris.append(p[nd["indices"].reshape(-1, 3)])
         self.tri = np.concatenate(tris) if tris else np.zeros((0, 3, 3))
         self.tree = cKDTree(self.tri.mean(axis=1)[:, [0, 2]]) if len(self.tri) else None
+        self.cover: _Cover | None = None  # made when first asked
 
     def height(self, x: float, z: float, below: float | None = None, within: float | None = None) -> float | None:
         """The road's height at x/z: the highest surface there, or with `below` the highest at or under that height
@@ -556,36 +557,11 @@ class RoadSurface:
                 found.append(float(ya + u * (yc - ya) + v * (yb - ya)))
         return found
 
-    def covers(self, xz: np.ndarray, batch: int = 8192) -> np.ndarray:
+    def covers(self, xz: np.ndarray) -> np.ndarray:
         """Whether each X/Z point is over the road: `height` for many points at once."""
-        xz = np.asarray(xz, dtype=float).reshape(-1, 2)
-        out = np.zeros(len(xz), dtype=bool)
-        if self.tree is None:
-            return out
-        todo = np.arange(len(xz))
-        for k in NEAR_TRIANGLES:
-            k = min(k, len(self.tri))
-            step = max(batch * NEAR_TRIANGLES[0] // k, 1)  # the same memory per batch whatever k
-            for start in range(0, len(todo), step):
-                i = todo[start:start + step]
-                out[i] = self._inside(xz[i], k)
-            todo = todo[~out[todo]]
-            if not len(todo) or k >= len(self.tri):
-                break
-        return out
-
-    def _inside(self, pts: np.ndarray, k: int) -> np.ndarray:
-        """Whether each point is inside one of the k triangles whose centroids are nearest it."""
-        _, idx = self.tree.query(pts, k=k, workers=cpus.count())
-        t = self.tri[np.asarray(idx).reshape(len(pts), k)][..., [0, 2]]
-        a = t[..., 0, :]
-        v0, v1, v2 = t[..., 2, :] - a, t[..., 1, :] - a, pts[:, None, :] - a
-        den = v0[..., 0] * v1[..., 1] - v1[..., 0] * v0[..., 1]
-        ok = np.abs(den) > 1e-12
-        den = np.where(ok, den, 1.0)
-        u = (v2[..., 0] * v1[..., 1] - v1[..., 0] * v2[..., 1]) / den
-        v = (v0[..., 0] * v2[..., 1] - v2[..., 0] * v0[..., 1]) / den
-        return (ok & (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6)).any(axis=1)
+        if self.cover is None:
+            self.cover = _Cover(self.tri)
+        return np.isfinite(self.cover.top(xz))
 
 
 def undefined_surfaces(mesh_names: list[str], surfaces_ini: str) -> list[str]:
@@ -880,41 +856,73 @@ def overhead_checks(rep: Report, label: str, data: dict, road: "RoadSurface",
 class _Cover:
     """Triangles (AC axes) bucketed on a grid, to find whether any covers a point and the highest there."""
 
+    PAIRS = 1 << 17  # points against triangles tried at once
+    CELLS = 1 << 22  # and entries in the grid, about: larger cells where enormous triangles would need more
+
     def __init__(self, tri: np.ndarray, cell: float = 4.0):
         self.tri, self.cell = tri, cell
+        # Each cell's triangles, one after another in `members`, in `keys`' order (cells along x, then z).
+        self.members = self.start = self.count = self.keys = np.zeros(0, dtype=np.int64)
+        if not len(tri):
+            return
         xz = tri[:, :, [0, 2]]
-        lo, hi = np.floor(xz.min(axis=1) / cell).astype(int), np.floor(xz.max(axis=1) / cell).astype(int)
-        self.buckets: dict[tuple[int, int], list[int]] = {}
-        for t, (a, b, c, d) in enumerate(np.column_stack([lo, hi]).tolist()):
-            for i in range(a, c + 1):
-                for j in range(b, d + 1):
-                    self.buckets.setdefault((i, j), []).append(t)
+        least, most = xz.min(axis=1), xz.max(axis=1)
+        while True:
+            lo, hi = np.floor(least / self.cell).astype(np.int64), np.floor(most / self.cell).astype(np.int64)
+            wide, deep = (hi - lo + 1).T
+            if (wide * deep).sum() <= max(self.CELLS, 4 * len(tri)):
+                break
+            self.cell *= 2
+        self.lo, self.size = lo.min(axis=0), hi.max(axis=0) - lo.min(axis=0) + 1
+        t, k = _spread(wide * deep)
+        key = self._key(lo[t] + np.column_stack([k // deep[t], k % deep[t]]))
+        order = np.argsort(key, kind="stable")
+        self.members = t[order]
+        self.keys, self.start, self.count = np.unique(key[order], return_index=True, return_counts=True)
+
+    def _key(self, cells: np.ndarray) -> np.ndarray:
+        return (cells[:, 0] - self.lo[0]) * self.size[1] + cells[:, 1] - self.lo[1]
 
     def top(self, xz: np.ndarray) -> np.ndarray:
         """The highest covering triangle's height at each x/z point, NaN where none covers it."""
         xz = np.asarray(xz, float).reshape(-1, 2)
         out = np.full(len(xz), np.nan)
-        cells = np.floor(xz / self.cell).astype(int)
-        keys, inv = np.unique(cells, axis=0, return_inverse=True)
-        for k, key in enumerate(keys.tolist()):
-            ts = self.buckets.get(tuple(key))
-            if not ts:
-                continue
-            idx = np.flatnonzero(inv.ravel() == k)
-            t = self.tri[ts]
-            a, b, c = t[:, 0, [0, 2]], t[:, 1, [0, 2]], t[:, 2, [0, 2]]
-            p = xz[idx][:, None, :]
-            v0, v1, v2 = (c - a)[None], (b - a)[None], p - a[None]
-            den = v0[..., 0] * v1[..., 1] - v1[..., 0] * v0[..., 1]
-            good = np.abs(den) > 1e-12
-            den = np.where(good, den, 1.0)
-            u = (v2[..., 0] * v1[..., 1] - v1[..., 0] * v2[..., 1]) / den
-            v = (v0[..., 0] * v2[..., 1] - v2[..., 0] * v0[..., 1]) / den
-            inside = good & (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6)
-            h = t[None, :, 0, 1] + u * (t[None, :, 2, 1] - t[None, :, 0, 1]) + v * (t[None, :, 1, 1] - t[None, :, 0, 1])
-            h = np.where(inside, h, -np.inf).max(axis=1)
-            out[idx] = np.where(np.isfinite(h), h, np.nan)
+        if not len(self.keys) or not len(xz):
+            return out
+        cells = np.floor(xz / self.cell).astype(np.int64)
+        within = np.flatnonzero(((cells >= self.lo) & (cells < self.lo + self.size)).all(axis=1))
+        key = self._key(cells[within])
+        at = np.minimum(np.searchsorted(self.keys, key), len(self.keys) - 1)
+        there = self.keys[at] == key
+        points, at = within[there], at[there]
+        if not len(points):
+            return out
+        batch = np.cumsum(self.count[at]) // self.PAIRS
+        for some in np.split(np.arange(len(points)), np.flatnonzero(np.diff(batch)) + 1):
+            self._highest(xz, points[some], at[some], out)
         return out
+
+    def _highest(self, xz: np.ndarray, points: np.ndarray, at: np.ndarray, out: np.ndarray) -> None:
+        """`top` for the points `points`, each in the cell `at`, into `out`."""
+        i, k = _spread(self.count[at])
+        t = self.tri[self.members[self.start[at][i] + k]]
+        a, b, c = t[:, 0], t[:, 1], t[:, 2]
+        v0, v1, v2 = (c - a)[:, [0, 2]], (b - a)[:, [0, 2]], xz[points[i]] - a[:, [0, 2]]
+        den = v0[:, 0] * v1[:, 1] - v1[:, 0] * v0[:, 1]
+        good = np.abs(den) > 1e-12
+        den = np.where(good, den, 1.0)
+        u = (v2[:, 0] * v1[:, 1] - v1[:, 0] * v2[:, 1]) / den
+        v = (v0[:, 0] * v2[:, 1] - v2[:, 0] * v0[:, 1]) / den
+        inside = good & (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6)
+        h = a[:, 1] + u * (c[:, 1] - a[:, 1]) + v * (b[:, 1] - a[:, 1])
+        h = np.maximum.reduceat(np.where(inside, h, -np.inf), np.flatnonzero(k == 0))
+        out[points] = np.where(np.isfinite(h), h, np.nan)
+
+
+def _spread(counts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """For groups of these sizes laid end to end: each item's group, and its place in the group from 0."""
+    group = np.repeat(np.arange(len(counts)), counts)
+    return group, np.arange(len(group)) - np.repeat(np.cumsum(counts) - counts, counts)
 
 
 def _grid_in(area: shapely.Geometry, step: float) -> np.ndarray:
@@ -956,8 +964,7 @@ def ground_holes(data: dict, near_m: float = GROUND_NEAR_M) -> tuple[np.ndarray,
     area = ((xz[:, 1, 0] - xz[:, 0, 0]) * (xz[:, 2, 1] - xz[:, 0, 1])
             - (xz[:, 2, 0] - xz[:, 0, 0]) * (xz[:, 1, 1] - xz[:, 0, 1]))
     flat = tri[np.abs(area) > 1e-9]  # a wall standing in the ground covers nothing in plan
-    _, vid = np.unique(np.round(flat.reshape(-1, 3) * 1000).astype(np.int64), axis=0, return_inverse=True)
-    vid = vid.reshape(-1, 3)
+    vid = _same_corners(np.round(flat.reshape(-1, 3) * 1000).astype(np.int64)).reshape(-1, 3)
     a, b = vid, np.roll(vid, -1, axis=1)  # each triangle's edges k -> k + 1
     lo, hi = np.minimum(a, b).ravel(), np.maximum(a, b).ravel()
     key = lo * (int(vid.max()) + 1) + hi
@@ -980,6 +987,16 @@ def ground_holes(data: dict, near_m: float = GROUND_NEAR_M) -> tuple[np.ndarray,
     gap = cKDTree(probes).query(cen, workers=cpus.count())[0]
     cover = _Cover(tri[gap <= reach + 0.01])
     return probes[np.isnan(cover.top(probes))], len(p)
+
+
+def _same_corners(corners: np.ndarray) -> np.ndarray:
+    """A number for each corner (whole millimetres), the same for corners at one place. One axis is matched at a time:
+    several times quicker than whole rows."""
+    out = np.zeros(len(corners), dtype=np.int64)
+    for axis in corners.T:
+        low = int(axis.min(initial=0))
+        out = np.unique(out * (int(axis.max(initial=0)) - low + 1) + axis - low, return_inverse=True)[1]
+    return out
 
 
 def ground_checks(rep: Report, label: str, data: dict) -> None:
@@ -1404,8 +1421,8 @@ def closure_checks(rep: Report, label: str, data: dict, dummies: dict, junctions
                 near = (t.max(axis=1) >= lo).all(axis=1) & (t.min(axis=1) <= hi).all(axis=1)
                 tris.append(t[near])
         tris = np.concatenate(tris) if tris else np.zeros((0, 3, 2))
-        road = shapely.union_all(shapely.polygons(tris)) if len(tris) else shapely.Polygon()
-        gap = float(shapely.distance(road, shapely.points(hard)).min()) if not road.is_empty else np.inf
+        gap = (float(shapely.STRtree(shapely.polygons(tris)).query_nearest(
+            shapely.points(hard), return_distance=True, all_matches=False)[1].min()) if len(tris) else np.inf)
         rep.check(gap >= SOLID_ROAD_CLEARANCE_M - 1e-3,
                   f"{label}: closures' and police cars' colliders at least {SOLID_ROAD_CLEARANCE_M:.0f} m from the "
                   f"road's edge ({gap:.1f} m)")
