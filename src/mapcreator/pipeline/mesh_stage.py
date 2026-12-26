@@ -509,6 +509,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         meshes += mesh.terrain_meshes(rb, TERRAIN_CORRIDOR_M, ground, frame, ground=gmap.materials,
                                       classes=grass.MESHES, fold_skirt=True, extra=extra, points=bank_points,
                                       cut=grass.CUT_MATERIAL if getattr(gmap, "cuts", True) else None)
+    mesh.dress_steps(meshes)
     mesh.share_ground_normals(meshes)  # nor where the strip behind a footpath meets a bank
     meshes += water_core.meshes(water, frame, footprint=water_clear)
     if decks:

@@ -781,7 +781,8 @@ def test_the_validator_fails_a_hole_in_the_ground_beside_a_stub_and_passes_the_g
     validate.ground_checks(rep, "main", kn5_nodes(holed))
     assert len(rep.failed) == 1 and "no hole in the ground" in rep.failed[0] and "points uncovered" in rep.failed[0]
     # It would have caught the holes a plain Delaunay triangulation left at this sharp corner.
-    monkeypatch.setattr(mesh, "_constrain", lambda pts, hts, tri, keep, corridor, footprint: (pts, hts, tri[keep]))
+    monkeypatch.setattr(mesh, "_constrain", lambda pts, hts, tri, keep, corridor, footprint: (
+        pts, hts, tri[keep], np.zeros((0, 3, 3))))
     *_, plain = ground_round([junction(*SHARP_CORNERS[0])], corridor_m=260.0)
     rep = validate.Report()
     validate.ground_checks(rep, "main", kn5_nodes(plain))
