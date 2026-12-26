@@ -648,6 +648,20 @@ def up_to_mouths_on_arcs(blocked: dict[str, np.ndarray], found, plan, rings, c, 
     return {k: np.where(arc, close[k], blocked[k]) for k in "LR"}
 
 
+def street_light_columns(region, settings: Settings, c) -> tuple:
+    """The street light columns a government maps round the route, (e, n, height, arm) each, and their credits; none
+    where the region has no such map, or it can't be read (the spacing rule lights the road then)."""
+    source = getattr(region, "street_lights", None)
+    if source is None:
+        return (), []
+    try:
+        got = source(kerbs_core.stretch_boxes(c["xy"], np.ones(len(c["xy"]), bool)), settings)
+    except Exception as e:  # noqa: BLE001 - the rule places them instead
+        log.warning("mapped street lights unavailable (%s: %s); spaced by the rule", type(e).__name__, e)
+        return (), []
+    return (got, [region.street_lights_attribution]) if got is not None and len(got) else ((), [])
+
+
 def speed_limits(region, settings: Settings, c, runs: list[dict], out=None):
     """The limits the furniture uses, forward and backward (`core.speed_zones`): the region's speed zones where they
     cover the route, OSM's `maxspeed` elsewhere. Returns (forward, backward, summary, credits): the summary None where
@@ -1285,6 +1299,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     light_plan = lights_core.plan(c["s"], c["run"], [r["tags"] for r in runs], sec["half_left"], sec["half_right"],
                                   kerb.kerbs.k if kerb is not None else None, rails=masks,
                                   blocked=light_mouths) if place is None else None
+    columns, light_credits = street_light_columns(region, settings, c) if place is None else ((), [])
+    if len(columns):
+        light_plan = lights_core.with_columns(light_plan, c["s"], c["xy"], c["heading"], sec["half_left"],
+                                              sec["half_right"], columns)
+    if light_plan is None or not len(light_plan.columns):
+        light_credits = []
     if light_plan is not None:
         np.savez_compressed(out / STREET_LIGHTS, **light_plan.arrays())
     if not job.circuit:  # a circuit's road has no ends to wall off
@@ -1561,6 +1581,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             credits.append(credit)
     combined.write(out, "water", _combined_water(water, region), region.to_lonlat())
     credits += fence_credits
+    credits += light_credits  # the mapped street lights, where any stands beside the road
     credits += speed_credits  # the speed zones, where the signs used one
     work.write_json(STAGE, "attributions.json", [asdict(a) for a in credits])
     if settings.preview_obj:
