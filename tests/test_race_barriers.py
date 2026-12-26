@@ -422,3 +422,32 @@ def test_a_link_road_has_tyres_where_its_cars_meet_a_rail():
     half = np.full(41, 4.0)
     assert not any(tyres for _, tyres in barriers._tyre_runs(ctx, [line])[0])
     assert any(tyres for _, tyres in barriers._tyre_runs(ctx, [line], [(road, np.zeros(41), half, half)])[0])
+
+
+STREET = {"straight_m": 2.5, "corner_m": 6.0}
+
+
+def walled(ctx, v, sides=(1.0, -1.0)):
+    """The share of the lap with a concrete wall or tyres within 12 m of the road's middle, on each side."""
+    walls = shapely.union_all([shapely.LineString(b["line"]) for b in barriers.plan(v, ctx)
+                               if b["kind"] in ("concrete", "tyre")])
+    left = np.column_stack([-np.sin(ctx.heading), np.cos(ctx.heading)])
+    return [shapely.intersects(shapely.linestrings(np.stack([ctx.xy, ctx.xy + side * 12.0 * left], axis=1)), walls).mean()
+            for side in sides]
+
+
+def test_a_street_circuit_has_walls_where_its_two_sides_run_close_together():
+    ctx = oval(radius=16.0)  # 22 m of infield, and a wall for each straight in it
+    assert min(walled(ctx, venue(street_walls=STREET))) > 0.95
+
+
+def test_a_street_circuit_has_walls_past_a_park_s_fence_and_a_car_park():
+    ctx = oval()
+    y = -50.0 - 5.0 - 3.0
+    park = {"id": 7, "tags": {"barrier": "fence"}, "xy": np.array([(-100.0, y), (0.0, y), (0.0, y - 40.0)])}
+    ctx.patches = [race.Patch("access_w1", shapely.box(20, y - 40, 80, y), ctx.ground, "PADDOCK", "paddock_seal")]
+    v = venue([park], street_walls=STREET)
+    assert min(walled(ctx, v)) > 0.95
+    # The fence makes way for the wall, and stands where it leaves it.
+    fence = [shapely.LineString(b["line"]) for b in barriers.plan(v, ctx) if b["kind"] == "fence"]
+    assert fence and max(shapely.get_coordinates(g)[:, 1].max() for g in fence) < y - 1.0

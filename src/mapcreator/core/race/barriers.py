@@ -87,6 +87,7 @@ EASE_M = 12.0  # coming to it over this much
 TARMAC_GAP_M = 0.5  # between a barrier's face and the tarmac
 NUDGE_M = 3.0  # a line drawn no further than this over the tarmac's edge is moved off it; further in, it's cut
 SAMPLE_M = 4.0
+STREET_FENCE_M = 2.0  # a mapped fence this near a street circuit's own wall makes way for it
 SHARP_DEG = 40.0  # a traced line turning more than this at a point has a real corner there
 
 BEAM_H, BEAM_GAP = 0.31, 0.04
@@ -129,9 +130,18 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
     street = venue.facts.get("street_walls")
     if not (venue.facts.get("barriers_complete") or {}).get("value"):
         near = {str(f["id"]) for f in venue.facts.get("roadside_barriers", [])}
-        found += _by_rule(ctx, [b["xy"] for b in found if b["id"] not in near],
+        # A park's own fence is no wall for a street circuit's cars: they get theirs in front of it, or in its place.
+        own = [b for b in found if street and b["kind"] == "fence"]
+        found = [b for b in found if not (street and b["kind"] == "fence")]
+        ruled = _by_rule(ctx, [b["xy"] for b in found if b["id"] not in near],
                           [shapely.get_coordinates(g) for b in found if b["id"] in near for g in _clear(b, ctx)],
                           street, _links_driven(venue, ctx))
+        walls = shapely.union_all([shapely.LineString(r["xy"]).buffer(STREET_FENCE_M) for r in ruled])
+        for b in own:
+            left = shapely.get_parts(shapely.difference(shapely.LineString(b["xy"]), walls))
+            found += [{**b, "id": b["id"] + (f"_{k}" if k else ""), "xy": shapely.get_coordinates(g)}
+                      for k, g in enumerate(left) if g.length >= MIN_PIECE_M]
+        found += ruled
     fences = [f["xy"] for f in venue.facts.get("debris_fences", [])]
     out = []
     for b, lines in _tyres_before_walls(venue, found, [_clear(b, ctx) for b in found], ctx):
@@ -140,7 +150,8 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
         for part, (line, fenced) in enumerate(_split(lines, fences if b["kind"] != "fence" else [])):
             out.append({**{k: v for k, v in b.items() if k != "xy"},
                         "id": b["id"] + (f"_{part}" if part else ""), "height_m": height(b["kind"]),
-                        "fence_m": DEBRIS_H if fenced or (street and b["source"] == "rule") else 0.0, "length_m": round(shapely.length(line), 1),
+                        "fence_m": DEBRIS_H if fenced or (street and b["source"] == "rule") else 0.0,
+                        "length_m": round(shapely.length(line), 1),
                         "line": np.round(shapely.get_coordinates(line), 3).tolist()})
     return out
 
@@ -398,7 +409,8 @@ def _by_rule(ctx: Context, known: list, close: list = (), street: dict | None = 
     step = float(s[1] - s[0])
     left = np.column_stack([-np.sin(head), np.cos(head)])
     have = shapely.union_all([shapely.LineString(k) for k in known]) if known else None
-    traps = [p.outline for p in ctx.patches if p.centreline is None]
+    # A street circuit's walls stand between the road and whatever is beside it, car parks and paths included.
+    traps = [] if street else [p.outline for p in ctx.patches if p.centreline is None]
     out = []
     road = shapely.union_all([shapely.buffer(ctx.tarmac, clear), *(shapely.buffer(t, 1.0) for t in traps)])
     behind = BEHIND_TRAP_M + (_tyres_deep(TYRE_ROWS) + RAIL_D) / 2
@@ -432,7 +444,10 @@ def _by_rule(ctx: Context, known: list, close: list = (), street: dict | None = 
         rays = shapely.linestrings(np.stack([edge, edge + left * sign * RAY_M], axis=1))[ok]
         beside = [shapely.buffer(t, behind) for t in traps if shapely.intersects(rays, t).any()]
         ground = shapely.union_all([*band, *beside])
-        ground = shapely.buffer(shapely.buffer(ground, BLEND_M), -BLEND_M)  # rounds the corners between the two
+        # Rounds the corners between the two. It also fills any gap narrower than twice this, and two stretches of a street
+        # circuit may run closer together than that, each with walls of its own.
+        ease = straight if street else BLEND_M
+        ground = shapely.buffer(shapely.buffer(ground, ease), -ease)
         for part in shapely.get_parts(ground):
             for ring in (part.exterior, *part.interiors):
                 m = max(int(ring.length / 2.0), 3)
