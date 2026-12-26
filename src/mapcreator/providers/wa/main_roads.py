@@ -1,77 +1,69 @@
-"""Main Roads Western Australia's open road asset layers: one ArcGIS service holding its speed limits, signs, kerbs,
-rail crossings and structures, all © Main Roads Western Australia, CC BY 4.0 (`providers.wa.speed_zones` and the
-others say which layer each reads). This reads a layer, page by page, for the operator's mirror jobs; no build
-fetches it.
+"""Main Roads Western Australia's open road asset data: its speed limits, signs, kerbs, rail crossings and structures,
+each a dataset in the WA data catalogue, CC BY 4.0 (`providers.wa.speed_zones` and the others say which each reads).
+This downloads one for the operator's mirror jobs; no build fetches it.
 
-Main Roads' record of each layer says it's for information only, may be out of date, and that the signs beside the road
-are the only enforceable speed limits.
+**Where a file comes from** (`download`): the dataset's record in the catalogue names its page on Main Roads' open data
+portal, and the portal's download is a GeoJSON file of the whole dataset, in longitude and latitude, from ArcGIS Hub.
+The map service behind the portal (gisservices.mainroads.wa.gov.au) turns some networks' requests away, so it isn't used.
+A record whose licence is no longer CC BY 4.0 is refused.
+
+Main Roads' notice with each dataset says it's for information only and may be out of date, and that the sign beside the
+road is the only enforceable speed limit.
 """
 
 from __future__ import annotations
 
-import json
-import time
+import re
 from collections.abc import Iterator
 
+from mapcreator.providers import geojson
 from mapcreator.providers.base import Attribution
 
-SERVICE = "https://gisservices.mainroads.wa.gov.au/arcgis/rest/services/OpenData/RoadAssets_DataPortal/MapServer"
-CATALOGUE = "https://catalogue.data.wa.gov.au/dataset/"
+CATALOGUE = "https://catalogue.data.wa.gov.au/"
+RECORD = f"{CATALOGUE}api/3/action/package_show"
+PORTAL = "https://portal-mainroads.opendata.arcgis.com/datasets/"
+HUB = "https://hub.arcgis.com/api/v3/datasets/"
 LICENCE = "CC BY 4.0"
 LICENCE_URL = "https://creativecommons.org/licenses/by/4.0/"
-PAGE = 1000  # the service's maxRecordCount
-RETRIES = 4
+LICENCE_TITLE = "Creative Commons Attribution 4.0"  # as the catalogue's records give it
 
 
 def attribution(dataset: str, note: str = "") -> Attribution:
-    """The credit for one layer, in the words the catalogue asks for: the Commissioner of Main Roads is the data's
-    creator and owner."""
+    """The credit for one dataset. Its licence notice names the Commissioner of Main Roads as its creator and owner."""
     return Attribution(dataset=f'"{dataset}" from Main Roads Western Australia',
-                       holder="© Commissioner of Main Roads (Western Australia), creator and owner of the data",
+                       holder="© Commissioner of Main Roads, Western Australia (creator and owner of the data)",
                        licence=LICENCE, licence_url=LICENCE_URL, note=note)
 
 
-def _get(client, url: str, params: dict) -> dict:
+def page(name: str) -> str:
+    """The dataset's page in the catalogue."""
+    return f"{CATALOGUE}dataset/{name}"
+
+
+def file_address(record: dict) -> tuple[str, str | None]:
+    """The dataset's GeoJSON file from its record in the catalogue, and the day it was last updated (ISO) or None."""
+    r = record.get("result") or {}
+    if r.get("license_title") != LICENCE_TITLE:
+        raise ValueError(f"Main Roads' {r.get('name')}: licence {r.get('license_title')!r}, not {LICENCE_TITLE!r}")
+    m = re.fullmatch(re.escape(PORTAL) + r"([0-9a-f]{32}_\d+)/?", str(r.get("data_homepage") or ""))
+    if m is None:
+        raise ValueError(f"Main Roads' {r.get('name')}: the record names no dataset on its portal")
+    return (f"{HUB}{m.group(1)}/downloads/data?format=geojson&spatialRefId=4326&where=1%3D1",
+            str(r.get("last_updated_on") or "")[:10] or None)
+
+
+def download(name: str, user_agent: str = "mapcreator mirror", client=None) -> tuple[str | None, Iterator[dict]]:
+    """The day the catalogue's dataset `name` was last updated (or None), and its features as they arrive."""
     import httpx
 
-    for attempt in range(RETRIES):
-        try:
-            page = client.get(url, params=params).raise_for_status().json()
-            if "error" in page:  # an error comes back as HTTP 200
-                raise RuntimeError(f"Main Roads' service answered: {str(page['error'])[:200]}")
-            return page
-        except (httpx.HTTPError, RuntimeError, ValueError):
-            if attempt == RETRIES - 1:
-                raise
-            time.sleep(5 * (attempt + 1))
-    raise RuntimeError("unreachable")
-
-
-def features(layer: int, fields: str, *, bbox: tuple[float, float, float, float] | None = None, epsg: int = 4326,
-             user_agent: str = "mapcreator mirror", progress=None, client=None) -> Iterator[dict]:
-    """A layer's features (`{"attributes", "geometry"}`), all or those meeting `bbox` (in `epsg`), their geometry in
-    `epsg`."""
-    import httpx
-
-    params = {"where": "1=1", "outFields": fields, "returnGeometry": "true", "outSR": epsg, "f": "json",
-              "resultRecordCount": PAGE, "orderByFields": "OBJECTID"}
-    if bbox is not None:
-        params |= {"geometry": json.dumps(dict(zip(("xmin", "ymin", "xmax", "ymax"), bbox))),
-                   "geometryType": "esriGeometryEnvelope", "inSR": epsg, "spatialRel": "esriSpatialRelIntersects"}
-    own = client is None
     client = client or httpx.Client(timeout=120.0, headers={"User-Agent": user_agent}, follow_redirects=True)
-    try:
-        n = 0
-        while True:
-            page = _get(client, f"{SERVICE}/{layer}/query", params | {"resultOffset": n})
-            if "features" not in page:
-                raise RuntimeError(f"Main Roads' layer {layer}: a page with no list of features")
-            yield from page["features"]
-            n += len(page["features"])
-            if progress is not None:
-                progress(n)
-            if not page["features"] or not page.get("exceededTransferLimit"):
-                return
-    finally:
-        if own:
-            client.close()
+    url, modified = file_address(client.get(RECORD, params={"id": name}).raise_for_status().json())
+
+    def features():
+        with client.stream("GET", url) as r:
+            r.raise_for_status()
+            if r.status_code != 200:  # 202: the portal is still preparing the file
+                raise RuntimeError(f"Main Roads' {name}: the file isn't ready (HTTP {r.status_code}); try again later")
+            yield from geojson.features(r.iter_bytes(1 << 20), f"Main Roads' {name}")
+
+    return modified, features()

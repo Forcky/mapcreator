@@ -79,8 +79,8 @@ class Settings:
     nsw_speed_limits: str = ""
     # Western Australia's legal speed limits (`providers/wa/speed_zones.py`): the local mirror
     # `scripts/mirror_speed_limits.py --state wa` writes. On the roads with a limit of their own in WA, the speed signs
-    # and curve markers follow it instead of OSM's `maxspeed`. Empty means they follow OSM alone. `live` reads Main
-    # Roads' layer instead: for development only, never on a worker.
+    # and curve markers follow it instead of OSM's `maxspeed`. Empty means they follow OSM alone. `live` downloads
+    # Main Roads' whole file instead: for development only, never on a worker.
     wa_speed_limits: str = ""
     # The State's bridge records (`providers/tas_list/structures.py`): the local mirror `scripts/mirror_structures.py`
     # writes. Their licences are unconfirmed, so this stays empty on a worker until they are. Empty means clearances

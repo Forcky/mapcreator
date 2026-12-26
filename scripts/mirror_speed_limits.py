@@ -23,9 +23,9 @@ the worker: the worker reads the file and needs no egress for it. Monthly is ple
 - **nsw** streams Transport for NSW's daily "Speed Zones" GeoJSON from opendata.transport.nsw.gov.au (380 MB, one
   request, never held whole), keeping the posted zones (about 16,000 of 449,000 features): Transport for NSW, licensed
   CC BY 4.0 per the portal's data licence page.
-- **wa** reads layer 8 of Main Roads WA's open data service on gisservices.mainroads.wa.gov.au, "Legal Speed Limits",
-  1,000 a page, in longitude and latitude, keeping the limits given as a number: © Main Roads Western Australia,
-  licensed CC BY 4.0 per the WA data catalogue's record.
+- **wa** downloads Main Roads WA's "Legal Speed Limits" GeoJSON (77 MB) from its open data portal: the record on
+  catalogue.data.wa.gov.au names it and hub.arcgis.com serves it. It keeps the limits given as a number (about 16,000 of
+  70,000 lines): © Commissioner of Main Roads, Western Australia, licensed CC BY 4.0 per the catalogue's record.
 
 The file is written beside the target as `.part` and moved into place when complete, so a build never reads half of
 one. A fetch that fails leaves the old file as it was.
@@ -63,8 +63,8 @@ def main(argv=None) -> int:
     elif args.state == "wa":
         from mapcreator.providers.wa import speed_zones as wsz
 
-        zones = wsz.fetch(progress=lambda n: print(f"  {n} features read", flush=True) if n % 50000 < 1000 else None)
-        modified = None  # the service doesn't say
+        zones, modified = wsz.fetch(progress=lambda n: print(f"  {n} features read", flush=True) if n % 50000 == 0
+                                    else None)
         write = wsz.write_mirror
         what = "Western Australia's speed limits"
     else:
