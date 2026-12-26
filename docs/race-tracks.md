@@ -202,7 +202,7 @@ Which flag goes where follows FIA Appendix H, 2.5, again read as a summary. The 
 | Ends | rise over 2 m | rise over 8 m |
 | Colours | red and white | red and white |
 
-A strip on the way out stops 5 m short of the next one on its side. None is put on the way in, nor at a corner the venue's `no_ripple_strips` facts name. Symmons Plains' hairpin is one: someone who knows the track recalls a wall round the outside of the exit and an inside banked too steeply to cut. That's a recollection, not a measurement. A strip is cut where a pit lane or link road meets the road, and one placed by the rule also stops where a barrier mapped in OpenStreetMap stands within 0.5 m of its back. A link road's own corners have the rule's strips too, wherever the link is a road of its own.
+A strip on the way out stops 5 m short of the next one on its side. None is put on the way in, nor at a corner the venue's `no_ripple_strips` facts name. Symmons Plains' hairpin is one: someone who knows the track recalls a wall round the outside of the exit and an inside banked too steeply to cut. That's a recollection, not a measurement. A strip is cut where a pit lane or link road meets the road, and one placed by the rule also stops where a barrier mapped in OpenStreetMap stands within 0.5 m of its back. A link road's own corners have the rule's strips too, wherever the link is a road of its own. Where the ground beside the road climbs like a bank (more than 30%), the strip narrows, to 0.4 m at the least, and stops short of it.
 
 **What that rests on.**
 
