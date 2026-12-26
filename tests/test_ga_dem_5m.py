@@ -74,6 +74,8 @@ def test_tiles_are_stitched_and_sampled_exactly(tmp_path):
     (143.6, -38.7, dem_5m.SHIFT_SOUTH_EAST),  # the Great Ocean Road
     (138.7, -35.0, dem_5m.SHIFT_SOUTH_EAST),  # the Adelaide Hills
     (152.9, -27.4, dem_5m.SHIFT_QUEENSLAND),
+    (145.7, -16.9, dem_5m.SHIFT_NORTH_QUEENSLAND),  # Cairns
+    (150.4, -23.3, (0.15, 1.4)),  # Rockhampton, half way between
     (116.0, -32.0, (0.0, 0.0)),  # Perth
     (130.9, -12.5, (0.0, 0.0)),  # Darwin, not measured
     (147.3, -42.9, (0.0, 0.0)),  # Hobart, which doesn't use it

@@ -45,15 +45,19 @@ WCS_URL = "https://services.ga.gov.au/gis/services/DEM_LiDAR_5m_2025/MapServer/W
 CRS = 4283  # GDA94 lon/lat, the service's own
 RES_DEG = 0.00005  # about 5 m
 TILE_DEG = 0.02  # 400 x 400 cells a request
-# How far the service's ground lies from its true place, east and north in metres, by state. GA merged the surveys "into
-# a single dataset for each State", and each of those sits off by its own steady amount. NSW's was measured against NSW's
-# 5 m DEM (which lies within 0.1 m of its 1 m LiDAR) in 17 places from Deniliquin to Lismore: 3.2 to 5.7 m east, 4.3 to
-# 6.9 m south. Elsewhere it's the shift at which about 90 km of mapped roads an area lie flattest, less what that gives
-# for a DEM known to be right (0.8 m east, 0.3 m north). Geelong, Melbourne and Adelaide agree with NSW; Brisbane, the
-# Gold Coast, Townsville and Cairns came out 1.4 to 3.9 m north. Perth and Bunbury have none, and the Northern Territory
-# wasn't measured (26 Dec 2026).
+# How far the service's ground lies from its true place, east and north in metres, by state. GA merged the surveys
+# "into a single dataset for each State", and each of those sits off by its own steady amount. NSW's was measured
+# against NSW's 5 m DEM (which lies within 0.1 m of its 1 m LiDAR) in 17 places from Deniliquin to Lismore: 3.2 to 5.7
+# m east, 4.3 to 6.9 m south. Queensland's was measured against its 1 m LiDAR: in 33 patches of hilly ground from Mount
+# Glorious to Morgan Park (27.3 to 28.3 S) it lies 1.5 to 2.9 m north, and in six from Kuranda to Townsville (16.8 to
+# 19.3 S) 0.1 m south to 0.9 m north. Between them it's taken to change evenly. Elsewhere it's the shift at which about
+# 90 km of mapped roads an area lie flattest, less what that gives for a DEM known to be right (0.8 m east, 0.3 m
+# north). Geelong, Melbourne and Adelaide agree with NSW, Perth and Bunbury have none, and the Northern Territory
+# wasn't measured (26 and 27 Dec 2026).
 SHIFT_SOUTH_EAST = (4.2, -5.4)
-SHIFT_QUEENSLAND = (0.3, 2.7)
+SHIFT_QUEENSLAND = (0.1, 2.1)  # its south
+SHIFT_NORTH_QUEENSLAND = (0.2, 0.7)
+QUEENSLAND_LAT = (-27.3, -19.3)  # the south's from here down, the north's from here up
 # Share of the centreline a fine DEM must cover for a build to use it.
 MIN_COVERAGE = 0.98
 # Round a point in a hole of the fine DEM, where it's compared with DEM-S (`NationalElevation._step`).
@@ -106,7 +110,8 @@ def shift_at(lon, lat) -> tuple[float, float]:
     """How far the service's ground lies from its true place for a road through these points."""
     lon, lat = np.asarray(lon, dtype=float), np.asarray(lat, dtype=float)
     if np.mean(shapely.contains_xy(QUEENSLAND, lon, lat)) > 0.5:
-        return SHIFT_QUEENSLAND
+        north = np.clip((np.mean(lat) - QUEENSLAND_LAT[0]) / (QUEENSLAND_LAT[1] - QUEENSLAND_LAT[0]), 0.0, 1.0)
+        return tuple(float(a + north * (b - a)) for a, b in zip(SHIFT_QUEENSLAND, SHIFT_NORTH_QUEENSLAND))
     # NSW, the ACT, Victoria and South Australia: east of the 129th meridian, south of the 26th parallel. Tasmania has
     # its own DEM (its share of this one lies 3.6 m south).
     if np.mean((lon > 129.0) & (lat < -26.0) & (lat > -39.3)) > 0.5:

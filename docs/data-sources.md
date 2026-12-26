@@ -100,12 +100,13 @@ They would fix the ground at a structure built after the DEM's survey, such as S
 
 ## GA's 5 m DEM is out of place
 
-GA's 5 m DEM shows the ground a few metres from where it is, by a steady amount in each state (measured 26 Dec 2026). GA's record says the surveys were "merged into a single dataset for each State", which may be where it comes from: asking the WCS for other boxes or cell sizes changes nothing. On a hillside road it put the bank under the road's edge. `providers/ga/dem_5m.py` reads each road's heights that much to the side.
+GA's 5 m DEM shows the ground a few metres from where it is, by a steady amount in each state (measured 26 and 27 Dec 2026). GA's record says the surveys were "merged into a single dataset for each State", which may be where it comes from: asking the WCS for other boxes or cell sizes changes nothing. On a hillside road it put the bank under the road's edge. `providers/ga/dem_5m.py` reads each road's heights that much to the side.
 
 | Where | The service's ground lies | How it was measured |
 |---|---|---|
 | NSW, Victoria, South Australia | 4.2 m east, 5.4 m south | Against NSW's 5 m DEM in 17 places from Deniliquin to Lismore: 3.2 to 5.7 m east, 4.3 to 6.9 m south. NSW's own lies within 0.1 m of its 1 m LiDAR at Bathurst. Geelong, Melbourne and Adelaide agree by the roads |
-| Queensland | 0.3 m east, 2.7 m north | By the roads at Brisbane, the Gold Coast, Townsville and Cairns, which came out 1.4 to 3.9 m north |
+| Southern Queensland (27.3 S and south) | 0.1 m east, 2.1 m north | Against Queensland's 1 m LiDAR in 33 patches of hilly ground, 700 m square, from Mount Glorious to Morgan Park: 1.5 to 2.9 m north (27 Dec 2026) |
+| Northern Queensland (19.3 S and north) | 0.2 m east, 0.7 m north | The same in six patches from Kuranda to Townsville: 0.1 m south to 0.9 m north. Between the two it's taken to change evenly with latitude: nothing there has been measured |
 | Western Australia | in place | By the roads at Perth and Bunbury |
 | Northern Territory | not measured, so left as it is | |
 | Tasmania (not used there) | 0.3 m west, 3.6 m south | Against theLIST's 2 m DEM in 11 places |
