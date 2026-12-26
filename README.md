@@ -46,7 +46,7 @@ Any road in Australia can be built. How close it comes to the real thing depends
 | Footpath widths and fences | Land parcels | Land parcels in Victoria, Queensland and New South Wales; standard widths and no fences elsewhere |
 | Gates, cattle grids and fords | OpenStreetMap | NSW's own records where they hold more, else OpenStreetMap |
 | Speed signs | The State's speed limits on State roads, else OpenStreetMap | Victoria's and NSW's posted zones, else OpenStreetMap |
-| Council street detail | Hobart (kerbs, parking, street trees) and Glenorchy (kerbs) | Brisbane (parking lines), Melbourne (parking bays, street trees), Sydney (accessible bays, street trees), Waverley, which has Bondi (kerbs, parking), Gold Coast (kerbs, street trees, retaining walls), Adelaide (kerbs, street trees), Port Adelaide Enfield (kerbs), Burnside and Prospect (street trees) |
+| Council street detail | Hobart (kerbs, parking, street trees) and Glenorchy (kerbs) | Brisbane (parking lines), Melbourne (parking bays, street trees), Sydney (accessible bays, street trees), Waverley, which has Bondi (kerbs, parking), Gold Coast (kerbs, street trees, retaining walls), Geelong, the Latrobe Valley and Wodonga (street trees), Adelaide (kerbs, street trees), Port Adelaide Enfield (kerbs), Burnside and Prospect (street trees) |
 
 Several of these are read from local copies that you make once with the scripts in `scripts/`. Without one, the build uses the next best source and says so in its log. [docs/deploy.md](docs/deploy.md) and [docs/data-sources.md](docs/data-sources.md) have the details.
 

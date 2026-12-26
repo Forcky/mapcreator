@@ -52,6 +52,9 @@ placed from air photos to 2 m.
 **Adelaide's, Burnside's and Prospect's trees** (Data.SA, CC BY 4.0), in EPSG:28354: `providers.councils.south_australia`.
 Adelaide's stand beside its own kerb lines; the other two councils publish none, so theirs apply as Melbourne's do.
 
+**Geelong's, Latrobe City's and Wodonga's trees**, in MGA zone 55: `providers.councils.victoria_trees`. None of the three
+councils publishes kerbs under an open licence, so their trees apply as Melbourne's do.
+
 **Brisbane.** Brisbane City Council publishes no per-tree inventory (its portal, searched 14 Dec 2026: only the street
 tree landscape character precincts, a table of recommended species per precinct, the City Plan's significant landscape
 tree overlay and one arboretum's 1,181 trees). Planting trees by rule from the precincts would be trees from rules, not
@@ -64,8 +67,8 @@ CRS never meets another source's points.
 The mirror's tables (TREES_FORMAT_VERSION, in `meta` as `trees_format_version`): `trees` (id, source, asset: the
 council's id, x and y in the source's CRS (`AREAS`), species, height_m and crown_m, NULL where the layer has none) and
 an R*Tree `trees_rtree` on their points; a row in `sources` per source (`hobart_trees`, `melbourne_trees`,
-`sydney_trees`, `gold_coast_trees`) with its url, licence and dates. A mirror written before a source
-was added reads as none there.
+`sydney_trees`, `gold_coast_trees`, `geelong_trees`, `latrobe_trees`, `wodonga_trees`) with its url, licence and dates.
+A mirror written before a source was added reads as none there.
 """
 
 from __future__ import annotations
@@ -81,6 +84,7 @@ import numpy as np
 
 from mapcreator.providers.base import LONLAT_CRS, Attribution
 from mapcreator.providers.councils import south_australia as sa
+from mapcreator.providers.councils import victoria_trees as vt
 
 TREES_FORMAT_VERSION = 1
 EPSG = 28355
@@ -91,6 +95,9 @@ GOLD_COAST_TREES = "gold_coast_trees"
 ADELAIDE_TREES = "adelaide_trees"
 BURNSIDE_TREES = "burnside_trees"
 PROSPECT_TREES = "prospect_trees"
+GEELONG_TREES = "geelong_trees"
+LATROBE_TREES = "latrobe_trees"
+WODONGA_TREES = "wodonga_trees"
 ACT_TREES = "act_trees"  # from a mirror of its own (`providers.act.assets`)
 ATTRIBUTIONS = {
     HOBART_TREES: Attribution(
@@ -135,6 +142,24 @@ ATTRIBUTIONS = {
         licence="CC BY 4.0",
         licence_url="https://creativecommons.org/licenses/by/4.0/",
     ),
+    GEELONG_TREES: Attribution(
+        dataset='"Trees" (street trees) from the City of Greater Geelong',
+        holder="© City of Greater Geelong",
+        licence="CC BY 3.0",
+        licence_url="https://creativecommons.org/licenses/by/3.0/",
+    ),
+    LATROBE_TREES: Attribution(
+        dataset='"Tree Inventory" (trees outside parks) from Latrobe City Council',
+        holder="© Latrobe City Council",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
+    ),
+    WODONGA_TREES: Attribution(
+        dataset='"Street and reserve trees" from the City of Wodonga',
+        holder="© City of Wodonga",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
+    ),
     ACT_TREES: Attribution(
         dataset='"ACTGOV Tree Assets" (street trees) from the ACT Government',
         holder="© Australian Capital Territory",
@@ -144,7 +169,8 @@ ATTRIBUTIONS = {
 }
 # Each source's extent, (EPSG, box) in that CRS: Hobart's and the Gold Coast's are their kerb lines' areas
 # (`kerb_lines.AREAS`: a tree is placed only beside those), Melbourne's the portal's bbox (14 Dec 2026), Sydney's its
-# street trees' (22 Dec 2026), and the Adelaide councils' and the ACT's their trees' (26 Dec 2026), each and 200 m more.
+# street trees' (22 Dec 2026), and the ACT's and the Victorian and Adelaide councils' their trees' (26 and 27 Dec 2026),
+# each and 200 m more.
 AREAS = {
     HOBART_TREES: (28355, (517800.0, 5245600.0, 529700.0, 5256500.0)),
     MELBOURNE_TREES: (28355, (314800.0, 5808400.0, 323500.0, 5817400.0)),
@@ -153,11 +179,17 @@ AREAS = {
     ADELAIDE_TREES: (sa.EPSG, (278600.0, 6130500.0, 283100.0, 6135800.0)),  # its kerbs'
     BURNSIDE_TREES: (sa.EPSG, (282100.0, 6127700.0, 289900.0, 6134400.0)),
     PROSPECT_TREES: (sa.EPSG, (278900.0, 6135300.0, 282700.0, 6139100.0)),
+    GEELONG_TREES: (vt.EPSG, (258400.0, 5757700.0, 300400.0, 5800800.0)),
+    LATROBE_TREES: (vt.EPSG, (432800.0, 5739500.0, 473600.0, 5791900.0)),
+    WODONGA_TREES: (vt.EPSG, (471500.0, 5987600.0, 503500.0, 6012900.0)),
     ACT_TREES: (28355, (679200.0, 6062200.0, 705700.0, 6109700.0)),
 }
 # How far behind the kerb a source's street trees stand on a grass verge (`core.street_trees`): the ACT's verges are 6 m
-# wide in the middle case, kerb to property boundary (measured at 20,000 of its trees, 26 Dec 2026).
-VERGES_M = {ACT_TREES: 6.0}
+# wide in the middle case, kerb to property boundary (measured at 20,000 of its trees, 26 Dec 2026). The Victorian
+# councils' nature strips are the same shape, the middle case measured from Vicmap's parcels on their test streets (27 Dec
+# 2026): 3.8 m on seven of Geelong's, 4.0 m on four of Latrobe's, 5.5 m on two of Wodonga's. With them, 610 of the 633
+# trees beside those streets' kerbs are placed, against 470 of 570.
+VERGES_M = {ACT_TREES: 6.0, GEELONG_TREES: 4.0, LATROBE_TREES: 4.0, WODONGA_TREES: 5.5}
 # Sources whose trees stand beside the council's own kerb lines (`kerb_lines` source); the others' kerbs are the rule's.
 OWN_KERBS = {HOBART_TREES: "hobart", GOLD_COAST_TREES: "gold_coast", ADELAIDE_TREES: "adelaide", ACT_TREES: "act"}
 MELBOURNE_PORTAL = ("https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets/"
@@ -490,7 +522,8 @@ def live(bbox: tuple[float, float, float, float], cache_dir: Path, user_agent: s
     from mapcreator.providers.councils.kerb_lines import HOBART, areas_for as kerb_areas_for
 
     fetch = {HOBART_TREES: hobart_trees, MELBOURNE_TREES: melbourne_trees, SYDNEY_TREES: sydney_trees,
-             GOLD_COAST_TREES: gold_coast_trees, ADELAIDE_TREES: sa.adelaide_trees,
+             GOLD_COAST_TREES: gold_coast_trees, GEELONG_TREES: vt.geelong_trees, LATROBE_TREES: vt.latrobe_trees,
+             WODONGA_TREES: vt.wodonga_trees, ADELAIDE_TREES: sa.adelaide_trees,
              BURNSIDE_TREES: sa.burnside_trees, PROSPECT_TREES: sa.prospect_trees}
     folder = Path(cache_dir) / "kerb_lines"
     out, sources = [], set()

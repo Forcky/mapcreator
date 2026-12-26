@@ -15,6 +15,7 @@ from mapcreator.core import signals, textures
 from mapcreator.core.rail_and_paths import LineWay
 from mapcreator.core.scene import LocalFrame
 from mapcreator.providers.nsw import level_crossings as nsw
+from mapcreator.providers.wa import level_crossings as wa
 from mapcreator.providers.osm import index, overpass
 from mapcreator.providers.tas_list import level_crossings as tas
 from mapcreator.regions import TASMANIA, australia
@@ -367,7 +368,18 @@ def test_new_south_wales_table():
     (adamstown,) = nsw.records((151.715, -32.938, 151.725, -32.930))
     assert adamstown["control"] == rw.BOOMS
     assert australia(56).level_crossings((151.715, -32.938, 151.725, -32.930), None) == [adamstown]
-    assert australia(50).level_crossings is None
+    assert australia(53).level_crossings is None
+
+
+def test_western_australia_table():
+    rows = wa._all()
+    assert len(rows) == 1181 and {c for *_, c in rows} == {rw.STOP, rw.GIVE_WAY, rw.LIGHTS, rw.BOOMS}
+    box = (116.7737, -30.7068, 116.7738, -30.7067)  # Northam-Pithara Road
+    (pithara,) = wa.records(box)
+    assert pithara["control"] == rw.LIGHTS
+    for zone in (49, 50, 51, 52):
+        assert australia(zone).level_crossings(box, None) == [pithara]
+        assert australia(zone).level_crossings_attribution == wa.ATTRIBUTION
 
 
 def test_tasmanias_layer_is_asked_once_and_leaves_out_pedestrian_crossings(tmp_path, monkeypatch):
