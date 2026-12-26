@@ -1,0 +1,14 @@
+{
+  "track_id": "symmons_plains",
+  "waypoints": [
+    {"lon": 147.2500984, "lat": -41.6580373},
+    {"lon": 147.2510125, "lat": -41.6595341},
+    {"lon": 147.2569299, "lat": -41.66328},
+    {"lon": 147.2518133, "lat": -41.6557668},
+    {"lon": 147.2500984, "lat": -41.6580373}
+  ],
+  "width": "as_mapped",
+  "layouts": "forward",
+  "spectators": true,
+  "circuit": true
+}
