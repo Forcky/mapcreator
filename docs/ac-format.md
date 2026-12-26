@@ -594,7 +594,7 @@ Every footprint within the scenery reach, clear of the road, from 6 m² to 40,00
   - Every leg and pole goes 2.5 m below the ground at its own foot (`LEG_SINK_M`), so a downhill leg on a slope, or a support on coarse terrain cells, never shows a gap.
 - **Wires:**
   - A parabolic sag of span² / (8 C), with C 1,600 m for transmission and 700 m for distribution.
-  - Where the DEM rises under a span, the sag is cut back so the wire stays 8 m (transmission) or 5.5 m (distribution) above the ground. Spans that still can't clear it are counted as `low_spans`.
+  - Where the DEM rises under a span, the sag is cut back so the wire stays 8 m (transmission) or 5.5 m (distribution) above the ground, and above the route's road where that's higher (Dec 2026: a wire over a bridge south of Sydney hung 1.9 m above its deck; `scenery.road_heights`). Spans that still can't clear it are counted as `low_spans`.
 - **Collision:** supports within 15 m of the road's edge get an invisible `1WALL_POWER_n` mesh: the pole, or the tower's four legs, up to 3-4.5 m.
   - No collider where it would come within 0.3 m of the road, or within 2.5 m of it in the 60 m at either end of the road, where the grid spots stand side by side.
   - The validator checks them as it does the trunk colliders: invisible, clear of the road, and at least 3 m from every spawn.
