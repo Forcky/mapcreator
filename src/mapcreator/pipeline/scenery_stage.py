@@ -664,6 +664,8 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
         ok &= ~shapely.contains_xy(near, placed.xy[:, 0], placed.xy[:, 1])
     idx = placed.index[ok]
     where = st.zone(xy, heading, sec["half_left"], sec["half_right"], kerbed, sides, verge_m)
+    if verge_m:
+        where = where.union(st.paving(xy, heading, sec["half_left"], sec["half_right"], kerbed))
     gone = st.replaced(trees.xy, where, data.xy[idx])
     out = scenery.Trees(np.vstack([trees.xy, placed.xy[ok]]), np.r_[trees.height, height[idx]])
     street_fam = np.empty(len(out), dtype=object)

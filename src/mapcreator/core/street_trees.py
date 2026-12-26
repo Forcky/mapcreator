@@ -33,7 +33,9 @@ otherwise, 23 Dec 2026).
 A council whose trees stand further back than a footpath's width, on wide grass verges (the ACT's: half of its roadside
 trees are 3 to 10 m behind the kerb), has a verge of its own (`verge_m`): its trees up to that far behind the face are
 this road's, and replace the generic ones there, and only the paved footpath is kept clear of them, not the grass
-behind it (`on_verges`).
+behind it (`on_verges`). There the real footpath is usually well back from the kerb and the tree in grass between them,
+but ours is drawn at the kerb: so a tree that would stand on it moves out onto the grass behind, its whole trunk clear
+of the paving. Where the paving is wider than VERGE_PATH_M (a shopping street) it stands at the kerb, as elsewhere.
 
 **Its kind and size** (the scenery stage): a species from the layer if it ever names one (`core.species.
 street_family`), else `species.STREET`; its height from the layer, else from the canopy-model crown it replaces
@@ -68,6 +70,8 @@ ALONG_M = 2.0  # a council tree further than this along the road from its neares
 ON_ROAD_M = 1.0  # a council tree up to this inside our kerb face is the reserve's (a build-out the kerb smooths over)
 MAX_MOVE_M = 1.5  # moved further than this to where a tree may stand, it's left out (estimate)
 PAST_BACK_M = 0.3
+VERGE_PATH_M = 2.5  # with verges (`verge_m`), a footpath no wider than this has grass behind it, where its trees go
+VERGE_MOVE_M = 3.0  # and they may move this far to get there: from ON_ROAD_M inside the face to behind a 1.5 m path
 EDGE_M = 0.03  # a tree moved into the band stands this far inside it, clear of the clear zones' edges between stations
 KERB_BACK_M = kc.KC_WIDTH_M - kc.CHANNEL_M  # the kerb's back, where its hidden ramp ends, behind the face
 TRUNK_PER_M = 0.026  # a trunk's drawn radius per metre of height: the street models' up to 0.022, times width 1.15
@@ -165,6 +169,18 @@ def zone(xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: dict, verge_m: flo
     return shapely.union_all(parts) if parts else shapely.Polygon()
 
 
+def paving(xy, heading, half_l, half_r, kerbs: kc.Kerbs) -> shapely.Geometry:
+    """Where no generic tree stands on a road with verges (`verge_m`), whoever's its kerbs are: from the centreline to
+    a trunk's room behind each footpath no wider than VERGE_PATH_M."""
+    zero, parts = np.zeros(len(xy)), []
+    for side, half in (("L", half_l), ("R", half_r)):
+        on = (kerbs.k[side] > 0.5) & (kerbs.path[side] <= VERGE_PATH_M)
+        if on.any():
+            _, back, _ = _outer(half, kerbs, side)
+            parts.append(kc.band(xy, heading, on, side, zero, back + PAST_BACK_M))
+    return shapely.union_all(parts) if parts else shapely.Polygon()
+
+
 @dataclass
 class Placed:
     """The council trees placed: which of the points (`index`), where each stands, how far behind the kerb face, and
@@ -220,8 +236,14 @@ def place(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: d
     target = np.where(np.abs(in_band - behind) <= np.abs(past - behind), in_band, past)
     rule = np.zeros(len(points), bool) if assumed is None else np.where(left, assumed["L"][i], assumed["R"][i])
     target = np.where(rule, in_band, target)
+    furthest = np.full(len(points), MAX_MOVE_M)
+    if verge_m:
+        grass = path <= VERGE_PATH_M
+        clear = np.where(path > 0, path + np.maximum(PAST_BACK_M, height * TRUNK_PER_M + TRUNK_SLACK_M), 0.0)
+        target = np.where(grass, np.maximum(behind, np.maximum(clear, min_behind(height) + EDGE_M)), target)
+        furthest[grass] = VERGE_MOVE_M
     moved = np.abs(target - behind)
-    far = mine & ~rule & (moved > MAX_MOVE_M)
+    far = mine & ~rule & (moved > furthest)
     keep = mine & ~far
     sign = np.where(left, 1.0, -1.0)
     new = xy[i] + t * along[:, None] + nrm * (sign * (face + target))[:, None]

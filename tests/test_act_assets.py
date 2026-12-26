@@ -263,6 +263,17 @@ def test_trees_on_a_wide_verge_are_the_road_s_and_replace_the_generic_ones_there
     assert grass.path["L"][500] == kerbs.PATH_DEFAULT_M and kb.path["L"][500] == 7.0
     got = st.place(points, h, xy, heading, *halves, grass, sides, None, verge_m)
     assert got.index.tolist() == [0, 1] and got.behind_m == pytest.approx([5.0, 5.0], abs=0.05)
+    # One at the kerb goes behind the paved path, trunk and all, where grass is; in wide paving it stays at the kerb.
+    at_kerb, tall = np.array([[460, 4.0 + 0.9], [480, 4.0 - 0.6]]), np.array([20.0, 8.0])
+    got = st.place(at_kerb, tall, xy, heading, *halves, grass, sides, None, verge_m)
+    assert got.index.tolist() == [0, 1]
+    assert (got.behind_m - tall * st.TRUNK_PER_M > kerbs.PATH_DEFAULT_M).all() and got.behind_m.max() < 2.3
+    paved = kerbs.Kerbs(kb.k, {side: np.full(len(s), 4.0) for side in "LR"}, kb.paved, kb.concrete)
+    got = st.place(at_kerb, tall, xy, heading, *halves, paved, sides, None, verge_m)
+    assert (got.behind_m <= kerbs.TREE_INTO_PATH_M).all()
+    off = st.paving(xy, heading, *halves, grass)  # and no generic tree stands on the paving
+    assert shapely.contains_xy(off, [460, 460], [4.9, -4.9]).all() and not shapely.contains_xy(off, 460, 6.0)
+    assert not shapely.contains_xy(st.paving(xy, heading, *halves, paved), 460, 4.9)
     band = st.zone(xy, heading, *halves, grass, sides, verge_m)
     assert shapely.contains_xy(band, [400, 420], [9.0, -9.0]).all() and not shapely.contains_xy(band, 440, 13.0)
     assert not shapely.contains_xy(st.zone(xy, heading, *halves, grass, sides), 420, -9.0)
