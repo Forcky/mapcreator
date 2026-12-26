@@ -23,7 +23,7 @@ down to the road's height over EASE_M, fills the verge, and runs in under the ro
 lies in the road wherever it runs along one.
 
 **What stands at the route's crossings** (`plan`, `furnish`). The control comes from, in order: the state's own record of
-the crossing (`Region.level_crossings`: theLIST's in Tasmania, Transport for NSW's), then OSM's tags on the crossing's
+the crossing (`Region.level_crossings`: theLIST's in Tasmania, Transport for NSW's, Main Roads' in WA), then OSM's tags on the crossing's
 node (`control_of`). Where it's known:
 - **STOP or GIVE WAY**: the sign under a RAILWAY CROSSING crossbuck, on the left of each approach at its holding line,
   HOLD_M (3.5 m) from the nearest rail. Where a source says only that there are no signals, GIVE WAY is drawn, the

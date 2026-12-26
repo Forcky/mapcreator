@@ -1110,6 +1110,19 @@ def _nsw_level_crossings_attribution() -> Attribution:
     return ATTRIBUTION
 
 
+def _wa_level_crossings(bbox, settings: Settings):
+    """Western Australia's crossings (`providers.wa.level_crossings`); none are in the other states."""
+    from mapcreator.providers.wa.level_crossings import records
+
+    return records(bbox)
+
+
+def _wa_level_crossings_attribution() -> Attribution:
+    from mapcreator.providers.wa.level_crossings import ATTRIBUTION
+
+    return ATTRIBUTION
+
+
 @lru_cache(maxsize=None)
 def australia(zone: int) -> Region:
     epsg = 28300 + zone  # GDA94 / MGA zone N
@@ -1129,8 +1142,10 @@ def australia(zone: int) -> Region:
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
                   landmarks=_mainland_landmarks(epsg), landmarks_attributions=_mainland_landmarks_attributions(),
                   waterways_credits=_mainland_waterways_credits(),
-                  level_crossings=_nsw_level_crossings if zone in (54, 55, 56) else None,
-                  level_crossings_attribution=_nsw_level_crossings_attribution() if zone in (54, 55, 56) else None,
+                  level_crossings=(_nsw_level_crossings if zone in (54, 55, 56) else
+                                   _wa_level_crossings if zone in (49, 50, 51, 52) else None),
+                  level_crossings_attribution=(_nsw_level_crossings_attribution() if zone in (54, 55, 56) else
+                                               _wa_level_crossings_attribution() if zone in (49, 50, 51, 52) else None),
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
                   understorey=_vic_understorey(epsg),
                   grass=_mainland_grass(epsg), farms=_mainland_farms(epsg),
