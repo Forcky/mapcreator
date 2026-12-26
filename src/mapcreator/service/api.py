@@ -44,11 +44,12 @@ from mapcreator import __version__, buildinfo
 from mapcreator.job import (MAX_SNAP_M, MAX_WAYPOINTS, Job, Waypoint, check_circuit, public_track_id,
                             straight_line_m)
 from mapcreator.pipeline import STAGE_NAMES
+from mapcreator.providers.venues import catalogue
 from mapcreator.regions import REGIONS
-from mapcreator.service import refusals
-from mapcreator.service.db import JobStore, route_hash
-from mapcreator.service.routing import (CircuitRouter, DevRouter, GraphHopperRouter, OutOfArea, RoutePreview, Router,
-                                        RouterUnavailable, RoutingError, check_region)
+from mapcreator.service import example_tracks, refusals
+from mapcreator.service.db import JobRecord, JobStore, route_hash
+from mapcreator.service.routing import (CatalogueRouter, CircuitRouter, DevRouter, GraphHopperRouter, OutOfArea,
+                                        RoutePreview, Router, RouterUnavailable, RoutingError, check_region)
 from mapcreator.service.routing import guide as routing_guide
 from mapcreator.service.routing import line_ends, on_preview
 from mapcreator.service.settings import ServiceSettings
@@ -421,6 +422,7 @@ class SecurityHeaders:
 # deploy changes the name, so no one runs an old script against a new API. Anything else gets no-cache,
 # which Cloudflare doesn't cache either.
 PAGES = ("index.html", "about.html")
+TRACKS_PAGE = "tracks.html"  # the ready-made tracks, filled in for each request
 ASSET_REF = re.compile(r'(?P<attr>(?:src|href)=")(?P<path>(?:vendor/)?[A-Za-z0-9_./-]+\.(?:js|css))(?=")')
 IMMUTABLE = "public, max-age=31536000, immutable"
 
@@ -461,8 +463,8 @@ def robots_txt(root: str) -> str:
             f"Sitemap: {root}sitemap.xml\n")
 
 
-def sitemap_xml(root: str) -> str:
-    urls = "".join(f"  <url><loc>{escape(root + path)}</loc></url>\n" for path in ("", "about.html"))
+def sitemap_xml(root: str, paths: Sequence[str] = ("", "about.html")) -> str:
+    urls = "".join(f"  <url><loc>{escape(root + path)}</loc></url>\n" for path in paths)
     return ('<?xml version="1.0" encoding="UTF-8"?>\n'
             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + urls + "</urlset>\n")
 
@@ -582,7 +584,7 @@ PRUNE_EVERY_S = 3600.0
 def create_app(settings: ServiceSettings, *, router: Router | None = None, turnstile: Verifier | None = None,
                storage: Storage | None = None) -> FastAPI:
     store = JobStore(settings.db_path)
-    router = router or _default_router(settings)
+    router = CatalogueRouter(router or _default_router(settings))
     if turnstile is None and settings.turnstile_secret:
         turnstile = CloudflareTurnstile(settings.turnstile_secret,
                                         hostname=urlsplit(settings.public_url).hostname if settings.public_url else None)
@@ -592,6 +594,7 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
     previews = RateLimiter(settings.previews_per_ip_per_minute, 60.0)
     max_length_km = Job.model_fields["max_length_km"].default
     last_prune = [float("-inf")]
+    example_jobs = {e.name: e.job() for e in example_tracks.EXAMPLES}
 
     def maybe_prune() -> None:
         """Retention, at most hourly, piggy-backed on traffic so no scheduler is needed."""
@@ -672,9 +675,19 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             "max_length_km": max_length_km,
             # Each off until a worker that builds them asks for work: the web app can be updated before the worker.
             "circuits": store.builds("circuit"),
+            # Whether a circuit's points can go on any raceway in OpenStreetMap, not only the tracks offered by name.
+            "raceways": settings.raceway_index is not None or settings.router == "dev",
             "spectators": store.builds("spectators"),
+            "example_tracks": settings.example_tracks,  # whether tracks.html is there to link to
             "turnstile_site_key": settings.turnstile_site_key if turnstile is not None else None,
         }
+
+    race_tracks = [t.listed() for t in catalogue.TRACKS]
+
+    @app.get("/api/race-tracks")
+    def race_track_list() -> list[dict]:
+        """The race tracks the page offers by name: what each is, the points a job for it takes and its lap to draw."""
+        return race_tracks
 
     def preview_of(waypoints: list[Waypoint], circuit: bool) -> RoutePreview:
         return router.preview(waypoints, circuit=True) if circuit else router.preview(waypoints)
@@ -739,6 +752,12 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             return url
         return (settings.public_url or str(request.base_url)).rstrip("/") + url
 
+    def download_url(record: JobRecord, request: Request) -> str:
+        # The build's time in the link: a track rebuilt in place (`mapcreator-admin requeue --done`) gets a
+        # new link, so a CDN's copy of the old zip is never served for it. Storage ignores the query.
+        built = f"?v={int(record.finished_at)}" if record.finished_at else ""
+        return absolute(storage.url(record.result["key"]), request) + built
+
     @app.get("/api/jobs/{job_id}")
     def job_status(job_id: str, request: Request) -> dict:
         record = store.get(job_id) if JOB_ID.match(job_id) else None
@@ -773,10 +792,7 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             out["estimated_wait_minutes"] = typical * out["queue_position"]
         if record.status == "done" and record.result:
             out["summary"] = record.result.get("summary") or {}
-            # The build's time in the link: a track rebuilt in place (`mapcreator-admin requeue --done`) gets a
-            # new link, so a CDN's copy of the old zip is never served for it. Storage ignores the query.
-            built = f"?v={int(record.finished_at)}" if record.finished_at else ""
-            out["download_url"] = absolute(storage.url(record.result["key"]), request) + built
+            out["download_url"] = download_url(record, request)
         elif record.status == "failed":
             out["error"] = record.error or "The build failed."
             failure = record.failure or {}
@@ -822,6 +838,12 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
         maybe_prune()
         store.requeue_stale(settings.stale_after_minutes * 60)
         record = store.claim_next(builds=builds)
+        if record is None and settings.example_tracks:
+            example = store.queue_due_example(example_jobs, rebuild_s=example_tracks.REBUILD_S,
+                                              retry_s=example_tracks.RETRY_S, builds=builds)
+            if example is not None:
+                log.info("job %s queued: rebuilding the ready-made track %s", example.id, store.example_name(example.id))
+                record = store.claim_next(builds=builds)
         if record is None:
             return Response(status_code=204)
         log.info("job %s claimed (attempt %d)", record.id, record.attempts)
@@ -852,6 +874,9 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
         if not store.fail(job_id, body.worker_id, _clean_error(body.error), failure):
             raise _lost()
         log.info("job %s failed", job_id)
+        example = store.example_name(job_id)
+        if example is not None:  # nobody is watching this one, so it goes where the operator's alerts look
+            log.error("the ready-made track %s didn't build (job %s): %s", example, job_id, _clean_error(body.error))
         return {"ok": True}
 
     # ----- files -----
@@ -875,7 +900,7 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
 
     versions = asset_versions(STATIC_DIR)
     pages = {name: canonical_page(versioned_page((STATIC_DIR / name).read_text(encoding="utf-8"), versions),
-                                  settings.public_url, name) for name in PAGES}
+                                  settings.public_url, name) for name in (*PAGES, TRACKS_PAGE)}
 
     def site_root(request: Request) -> str:
         return (settings.public_url or str(request.base_url)).rstrip("/") + "/"
@@ -884,9 +909,11 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
     def robots(request: Request) -> PlainTextResponse:
         return PlainTextResponse(robots_txt(site_root(request)), headers={"Cache-Control": "no-cache"})
 
+    listed = ("", "about.html", *([TRACKS_PAGE] if settings.example_tracks else ()))
+
     @app.api_route("/sitemap.xml", methods=["GET", "HEAD"], include_in_schema=False)
     def sitemap(request: Request) -> Response:
-        return Response(sitemap_xml(site_root(request)), media_type="application/xml",
+        return Response(sitemap_xml(site_root(request), listed), media_type="application/xml",
                         headers={"Cache-Control": "no-cache"})
 
     def page(name: str):
@@ -897,6 +924,14 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
     app.add_api_route("/", page("index.html"), methods=["GET", "HEAD"], include_in_schema=False)
     for name in PAGES:
         app.add_api_route(f"/{name}", page(name), methods=["GET", "HEAD"], include_in_schema=False)
+
+    @app.api_route(f"/{TRACKS_PAGE}", methods=["GET", "HEAD"], include_in_schema=False)
+    def tracks_page(request: Request) -> HTMLResponse:
+        if not settings.example_tracks:
+            raise HTTPException(404)
+        html = example_tracks.render(pages[TRACKS_PAGE], store.good_examples(), lambda r: download_url(r, request))
+        return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
     app.add_middleware(CacheHeaders, versions=versions)
     return app

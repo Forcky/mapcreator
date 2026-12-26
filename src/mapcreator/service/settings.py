@@ -41,6 +41,9 @@ class ServiceSettings:
     # Hand each job the preview's path to follow (`Job.guide`, `routing.guide`), so the build drives the road the
     # person saw. Off until every worker understands a guide: an older one refuses such a job as not valid.
     route_guide: bool = False
+    # Offer the ready-made tracks (`example_tracks`) at tracks.html, and have the worker rebuild each one weekly. Off by
+    # default: a copy of the service someone runs for themselves shouldn't start building tracks nobody asked it for.
+    example_tracks: bool = False
     # Where finished tracks are stored, and the public URL prefix they're downloaded from. A prefix
     # starting with "/" makes the web app serve `storage_dir` itself, which only suits local runs.
     storage_dir: Path = Path("out/service/downloads")
@@ -135,6 +138,7 @@ class ServiceSettings:
             ("graphhopper_url", "GRAPHHOPPER_URL", str),
             ("raceway_index", "RACEWAY_INDEX", Path),
             ("route_guide", "ROUTE_GUIDE", _flag),
+            ("example_tracks", "EXAMPLE_TRACKS", _flag),
             ("storage_dir", "STORAGE_DIR", Path),
             ("download_base", "DOWNLOAD_BASE", str),
             ("public_url", "PUBLIC_URL", str),

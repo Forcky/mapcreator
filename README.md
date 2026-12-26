@@ -4,14 +4,50 @@
 
 Generate drivable [Assetto Corsa](https://www.assettocorsa.it/) tracks from real roads, using only open data that may legally be redistributed.
 
-**Status:** an early-stage personal project, maintained in spare time. The pipeline builds installable tracks, and they've been driven in game end to end, with AI opponents (Grasstree Hill both ways, the Esperance coast road and the Lyell Highway among them). Expect rough edges, and changes without notice.
+**Status:** an early-stage personal project, maintained in spare time. The pipeline builds installable tracks, and they've been driven in game end to end, with AI opponents. Expect rough edges, and changes without notice; [docs/known-issues.md](docs/known-issues.md) lists the ones we know. On some roads an AI car or two still leaves the road in a race, mostly when following another closely.
 
-**Requirements:** the tracks need Assetto Corsa on PC with [Custom Shaders Patch](https://acstuff.club/patch/) (CSP), which draws their trees and water. They aren't built to work without it (see "Without CSP" in `docs/known-issues.md`). Tested with CSP 0.2.11.
+**Requirements:** the tracks need Assetto Corsa on PC with [Custom Shaders Patch](https://acstuff.club/patch/) (CSP), which draws their trees, grass, water and night lighting. They aren't built to work without it (see "Without CSP" in `docs/known-issues.md`). Tested with CSP 0.2.11.
 
-- **Coverage:** Tasmania has detailed data (2 m LiDAR elevation, canopy heights, vegetation types, building footprints, transmission lines and cadastral parcels, which give town roads' footpaths their width and country roads their paddock fences, and land use, for vineyards, orchards and crops in rows). The rest of Australia uses national data: Geoscience Australia's 5 m LiDAR elevation where it covers the road (Victoria's 10 m model, then 30 m, where it doesn't), ESA WorldCover trees checked against Meta and WRI's canopy map, and OSM buildings and power lines when a local OSM index is set up. Much of Queensland also has measured building outlines with their real heights.
-- **Hosted service:** running at [mapcreator.com.au](https://mapcreator.com.au). The map page, job queue and build worker are in `src/mapcreator/service/`; [docs/deploy.md](docs/deploy.md) says how to run your own.
+**Hosted service:** running at [mapcreator.com.au](https://mapcreator.com.au). It can also offer a few ready-made tracks, rebuilt weekly (`src/mapcreator/service/example_tracks.py`). The map page, job queue and build worker are in `src/mapcreator/service/`; [docs/deploy.md](docs/deploy.md) says how to run your own.
 
 Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md). Developing on a machine with Assetto Corsa: start with [docs/dev-handover.md](docs/dev-handover.md).
+
+## What it builds
+
+Three kinds of track, from points on a map:
+
+- **A road with two ends**, sealed or gravel, from 130 m to 64 km on the hosted service, in either direction or both. Rally stage boards stand at the start and finish, and side roads are closed off with barriers, tape and the odd police car. Made-up spectators are optional.
+- **A circuit on public roads**, with a start/finish line and counted laps.
+- **A real race track.** Choose one by name on the map page, or put a circuit's points on any raceway in OpenStreetMap. It gets a pit lane and pit boxes, a painted grid for up to 26 cars, start lights, ripple strips, gravel traps, barriers, flag marshals, a paddock and its other layouts, each where the data or a published rule supports it. Facts have been gathered for Baskerville and Symmons Plains (Tas), Mount Panorama, Sydney Motorsport Park and the old Wakefield Park (NSW), Phillip Island, Sandown and Winton (Vic), Queensland Raceway and Morgan Park (Qld), The Bend and Mallala (SA) and Wanneroo (WA). Mallala has no pit lane yet. See [docs/race-tracks.md](docs/race-tracks.md).
+
+What stands on and beside the road:
+
+- **The road:** width, lanes and surface from OpenStreetMap, on real elevation, with camber. Unsealed roads have less grip. In the shade of wet forest the road is damp and a little slippery. Such a track also comes with a dry version of each layout, for a hot day.
+- **Junctions:** side roads, roundabouts with splitter islands, slip lanes and forks; traffic lights, street names, lane arrows, and the signs that are mapped.
+- **Bridges and tunnels:** open decks with piers, stone arches on old masonry bridges, footbridges, fords, and the roads and railways that cross over or under.
+- **Town streets:** kerbs, footpaths, parking bays, bus stops and street lights.
+- **Country roads:** guard rails, guide posts, speed signs, paddock fences, gates and cattle grids; vineyards, orchards and crops in rows.
+- **Trees and ground:** trees typed from vegetation maps, tree ferns, heath and gorse, and grass to match. Deciduous trees turn in autumn, by the date set in the game. Dry inland farmland and the tropical savanna have looks of their own.
+- **Further off:** buildings with roofs, rivers, lakes and the sea, power lines, railway lines and level crossings, silos, towers, lighthouses and wind turbines.
+
+Where no data says exactly where something stands (fences, street lights, bushes, crop rows and the like), it's placed by a rule, and the track's `ATTRIBUTION.txt` says it's an estimate.
+
+## Coverage
+
+Any road in Australia can be built. How close it comes to the real thing depends on the open data there.
+
+| | Tasmania | Rest of Australia |
+|---|---|---|
+| Elevation | The State's 2 m model, LiDAR where it's been flown | Geoscience Australia's 5 m LiDAR where it covers the road; else Victoria's 10 m model, or 30 m |
+| Trees | Each crown at its measured height, typed by TASVEG | ESA WorldCover, checked against Meta and WRI's canopy map; typed by the NSW and Queensland vegetation maps, or NVIS |
+| Ground | TASVEG and the State's land use map | Victoria's, NSW's and Queensland's vegetation maps, or NVIS, with ABARES land use |
+| Buildings and power lines | theLIST and TasNetworks, with OpenStreetMap's building heights | OpenStreetMap; in Queensland, the State's measured building outlines and roof heights as well |
+| Water | theLIST's rivers and lakes | OpenStreetMap, with Geoscience Australia's year-round rivers |
+| Footpath widths and fences | Land parcels | Land parcels in Victoria and Queensland; standard widths and no fences elsewhere |
+| Speed signs | The State's speed limits on State roads, else OpenStreetMap | Victoria's and NSW's posted zones, else OpenStreetMap |
+| Council street detail | Hobart (kerbs, parking, street trees) and Glenorchy (kerbs) | Brisbane (parking lines), Melbourne (parking bays, street trees), Sydney (accessible bays, street trees) |
+
+Several of these are read from local copies that you make once with the scripts in `scripts/`. Without one, the build uses the next best source and says so in its log. [docs/deploy.md](docs/deploy.md) and [docs/data-sources.md](docs/data-sources.md) have the details.
 
 ## Quick start: build a track on the command line
 
@@ -26,13 +62,13 @@ mapcreator build examples/grasstree_hill.json
 
 This builds Grasstree Hill Road in Tasmania (12.8 km, both directions). The first build downloads the road from the public Overpass server and the elevation and scenery data around it; later builds reuse the downloads in `cache/`. The track is written to `out/grasstree_hill/05_track/`: a `grasstree_hill/` folder and `grasstree_hill.zip`. Install it by unzipping it into `assettocorsa/content/tracks`, or by dragging the zip onto Content Manager.
 
-To build another road, copy a job from `examples/` and change its `track_id` and `waypoints` (longitude and latitude, in driving order). For a circuit with counted laps, put the waypoints round a loop, end with the first one again and add `"circuit": true`. For made-up spectators beside a road with two ends, add `"spectators": true`. `mapcreator <stage> job.json` reruns one stage (`route`, `profile`, `section`, `mesh`, `scenery`, `track`, `validate`). For more than light use, read OSM from a local index rather than public Overpass (below).
+To build another road, copy a job from `examples/` and change its `track_id` and `waypoints` (longitude and latitude, in driving order). For a circuit with counted laps, put the waypoints round a loop, end with the first one again and add `"circuit": true`. For made-up spectators beside a road with two ends, or a crowd at a race track, add `"spectators": true`. `mapcreator <stage> job.json` reruns one stage (`route`, `profile`, `section`, `mesh`, `scenery`, `track`, `validate`). For more than light use, read OSM from a local index rather than public Overpass (below).
 
 ## How it works
 
 1. Pick a stretch of road.
 2. The pipeline snaps it to OpenStreetMap and drapes it over a LiDAR-derived terrain model.
-3. It generates the road, verges, terrain, scenery, timing gates and an AI line.
+3. It generates the road, verges, terrain, scenery, timing gates and an AI line, then checks the finished track.
 4. It writes a ready-to-install track: a KN5 model plus the `data/`, `ai/` and `ui/` folders.
 
 Each stage writes its output to disk and can be rerun on its own. See [docs/architecture.md](docs/architecture.md) for the parts, [docs/data-flows.md](docs/data-flows.md) for what moves between them and what is kept, [docs/deploy.md](docs/deploy.md) for running the hosted service, and [docs/known-issues.md](docs/known-issues.md) for what's known not to work yet.
@@ -59,7 +95,7 @@ mapcreator-worker --api http://127.0.0.1:8000       # in a second terminal, with
 
 On PowerShell, set the token with `$env:MAPCREATOR_WORKER_TOKEN = "..."`. Locally, route previews use the public Overpass server (fine for light use, not for the public), finished tracks are served from `out/service/downloads`, and the worker reads its data settings from `config.local.toml` like the CLI. Every service setting is a `MAPCREATOR_*` environment variable; see `src/mapcreator/service/settings.py`. Container examples are in `deploy/examples/`.
 
-**OSM data for anything beyond light local use:** build workers (and dev route previews) should read OpenStreetMap from a local index rather than public Overpass. Build it once from Geofabrik's Australia extract with `python -m mapcreator.providers.osm.index build australia-latest.osm.pbf australia.sqlite` (needs the `osm` extra), then set `MAPCREATOR_OSM_INDEX` (or `osm_index` in `config.local.toml`) to its path. It also gives the rest of Australia OSM building footprints. See `docs/dev-handover.md`.
+**OSM data for anything beyond light local use:** build workers (and dev route previews) should read OpenStreetMap from a local index rather than public Overpass. Build it once from Geofabrik's Australia extract with `python -m mapcreator.providers.osm.index build australia-latest.osm.pbf australia.sqlite` (needs the `osm` extra), then set `MAPCREATOR_OSM_INDEX` (or `osm_index` in `config.local.toml`) to its path. It also holds what the public server isn't asked for: buildings and power lines outside Tasmania, building heights, rivers, landmarks, and vineyards and orchards. See `docs/dev-handover.md`.
 
 ## Not affiliated
 

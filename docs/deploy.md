@@ -25,6 +25,7 @@ Mirrors make builds fast. Without them the worker reads elevation over HTTPS at 
 | OSM index | SQLite, built from the extract | `python -m mapcreator.providers.osm.index build australia-latest.osm.pbf australia.sqlite` (needs the `osm` extra: pyosmium) |
 | Councils' kerb lines (City of Hobart, Glenorchy), Brisbane's parking lines, Melbourne's street trees and parking bays, and Sydney's street trees and accessible bays | about 10 MB SQLite, more with Brisbane's, Melbourne's and Sydney's | `python scripts/mirror_kerb_lines.py <dir>/kerb_lines.sqlite`, from a host that may reach `services1.arcgis.com`, `maps.gcc.tas.gov.au`, `data.brisbane.qld.gov.au` and `data.melbourne.vic.gov.au` (not the worker), monthly; then set `MAPCREATOR_KERB_LINES` on the worker and mount the file read-only. Optional: without it, town roads' kerbs come from the rules |
 | Tasmania's speed limits on State roads (Building Tasmania) | about 3 MB SQLite | `python scripts/mirror_speed_limits.py <dir>/speed_limits.sqlite`, from a host that may reach `data.stategrowth.tas.gov.au` (not the worker), monthly; then set `MAPCREATOR_SPEED_LIMITS` on the worker and mount the file read-only. Optional: without it, speed signs and the CAMs' limit come from OSM's `maxspeed` alone |
+| Victoria's speed zones on every road (Department of Transport and Planning) | SQLite, about 472,000 zones | `python scripts/mirror_speed_limits.py --state vic <dir>/vic_speed_zones.sqlite`, from a host that may reach `services-ap1.arcgis.com` (not the worker), monthly; then set `MAPCREATOR_VIC_SPEED_LIMITS` on the worker and mount the file read-only. Optional: without it, Victoria's speed signs and CAMs' limit come from OSM's `maxspeed` alone |
 | New South Wales' posted speed zones (Transport for NSW) | about 40 MB SQLite | `python scripts/mirror_speed_limits.py --state nsw <dir>/nsw_speed_zones.sqlite`, from a host that may reach `opendata.transport.nsw.gov.au` (not the worker; one 380 MB download), monthly; then set `MAPCREATOR_NSW_SPEED_LIMITS` on the worker and mount the file read-only. Optional: without it, NSW's speed signs and CAMs' limit come from OSM's `maxspeed` alone |
 
 To build the index without installing Python on the host, use the one-shot index image:
@@ -86,11 +87,12 @@ Each step below is a decision or an account for the operator to set up. They are
      python -m mapcreator.providers.osm.index build raceways.osm.pbf raceways.sqlite
      ```
 
-     Without it, points on a circuit are refused or moved to a road nearby, as before.
+     Without it, points on a circuit are refused or moved to a road nearby, as before. The race tracks the page offers by name don't need it.
    - Once every worker runs a build that knows a job's guide, set `MAPCREATOR_ROUTE_GUIDE=true` on the web app: each job then carries the preview's path and the build follows it, so a road the preview passed isn't refused because the build's own routing found another way (`docs/data-flows.md`).
 4. **Web app.**
    - Deploy `deploy/examples/compose.web.yaml`, behind TLS on a public hostname (`MAPCREATOR_PUBLIC_URL`). The app serves `/robots.txt` and `/sitemap.xml`, and gives its pages a canonical link, at that address; without it the sitemap uses the address each request came in on and the pages carry no canonical link.
    - If a proxy sets the client address, configure `MAPCREATOR_TRUSTED_PROXIES` and `MAPCREATOR_CLIENT_IP_HEADER`.
+   - To offer the ready-made tracks at `/tracks.html`, set `MAPCREATOR_EXAMPLE_TRACKS=true`. The worker then builds each one when the queue is empty and rebuilds it weekly; nothing else needs scheduling. Keep `MAPCREATOR_KEEP_DAYS`, and the bucket's lifecycle rule, well above a week, or the downloads expire between rebuilds. Look for `the ready-made track <name> didn't build` in the web app's log: the page keeps the last good build meanwhile, until it expires.
 5. **Worker.**
    - Deploy `deploy/examples/compose.worker.yaml` with `MAPCREATOR_API_BASE` set to the web app's public URL.
    - Mount the mirrors and index read-only.

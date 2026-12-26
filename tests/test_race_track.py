@@ -10,10 +10,10 @@ import numpy as np
 import pytest
 import shapely
 from PIL import Image
-from test_circuit import E0, EMPTY, N0, STAGES, Crowns, Ground, at, osm, ring
+from test_circuit import E0, EMPTY, N0, STAGES, Crowns, Ground, at, layout_model, osm, ring
 
 from mapcreator import config, regions
-from mapcreator.core import ai_line, kn5, layout, mesh, package, race, racing_line
+from mapcreator.core import ai_line, layout, mesh, package, race, racing_line
 from mapcreator.core import section as section_core
 from mapcreator.core.scene import Material, Mesh
 from mapcreator.job import Job, Waypoint
@@ -148,7 +148,7 @@ def test_every_fact_says_where_it_came_from():
     import importlib
     import pkgutil
 
-    found = [m.name for m in pkgutil.iter_modules(venues.__path__)]
+    found = [m.name for m in pkgutil.iter_modules(venues.__path__) if m.name[1:].isdigit()]  # not the catalogue
     assert {"w139014945", "w141008363"} <= set(found)
     for name in found:
         for key, fact in importlib.import_module(f"{venues.__name__}.{name}").FACTS.items():
@@ -163,6 +163,18 @@ def test_facts_come_in_metres_and_are_credited():
     assert np.hypot(*(a - b)) == pytest.approx(10.1, abs=0.3)
     assert venues.attributions(facts) == [venues.THELIST_PHOTOS]
     assert venues.load(1, to_xy) == {} and venues.attributions({}) == []
+
+
+def test_symmons_plains_starts_outside_the_control_tower():
+    to_xy = regions.region_for(147.25, -41.6575).to_xy()
+    facts = venues.load(141008363, to_xy)
+    left, right = np.array(facts["start_line"]["xy"])
+    assert np.hypot(*(left - right)) == pytest.approx(10.0, abs=0.1)
+    # Raced to the south, with the tower on the driver's right, square to the line.
+    tower = np.array(to_xy.transform(147.2496066, -41.6576043))
+    assert left[0] > right[0] > tower[0]
+    across, to_tower = (left - right) / 10.0, tower - right
+    assert abs(to_tower[0] * across[1] - to_tower[1] * across[0]) < 1.0
 
 
 def test_a_venue_can_hold_the_ai_back_in_a_bend_the_way_it_is_driven():
@@ -309,7 +321,7 @@ def test_the_track_starts_at_its_painted_line_both_ways(built):
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     want = mesh_stage.frame_for(c["xy"], c["z"]).to_ac(line[:1], line[1:], np.zeros(1))[0, [0, 2]]
     for key in ("forward", "reverse"):
-        model = kn5.read(work.root / track_stage.STAGE / "loop" / f"loop_{key}.kn5")
+        model = layout_model(work.root / track_stage.STAGE / "loop", key)
         dummies = {n["name"]: n["matrix"][3, [0, 2]] for n in model["nodes"] if n["class"] == 1 and "matrix" in n}
         gate = (dummies["AC_TIME_0_L"] + dummies["AC_TIME_0_R"]) / 2
         assert np.hypot(*(gate - want)) < 3.0
@@ -335,7 +347,7 @@ def test_an_item_sees_the_track_and_goes_into_it(built):
     for key in ("forward", "reverse"):
         lay = SEEN[key]
         assert len(lay.grid) == 10 and isinstance(lay.line, ai_line.AiLine) and lay.zones["extras"].area > 10
-        names = {n["name"] for n in kn5.read(work.root / track_stage.STAGE / "loop" / f"loop_{key}.kn5")["nodes"]}
+        names = {n["name"] for n in layout_model(work.root / track_stage.STAGE / "loop", key)["nodes"]}
         assert {"RACETEST_0", "RACELAYOUT_0"} <= names
 
 

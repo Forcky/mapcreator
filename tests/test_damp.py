@@ -174,3 +174,13 @@ def test_the_ai_slows_on_top_of_its_other_hints():
     runs = damp.ai_runs(doc, lambda d: np.where(d < 1500, "ROAD", "GRAVEL"), 3000.0)
     assert [r[2] for r in runs] == [damp.pace("ROAD"), damp.pace("GRAVEL")]
     assert runs[0][0] == 892.0 and runs[0][1] == runs[1][0] == 1500.0
+
+
+def test_each_layout_comes_damp_and_dry():
+    keys = [damp.layout_key(k, c) for k in ("forward", "reverse") for c in (damp.DAMP, damp.DRY_ROAD)]
+    assert keys == ["forward", "forward_dry", "reverse", "reverse_dry"] and all(len(k) <= 15 for k in keys)
+    assert [damp.layout_key("", c) for c in ("", damp.DAMP, damp.DRY_ROAD)] == ["", "damp", "dry"]
+    both, one = {"forward": 1, "reverse": 2}, {"main": 3}
+    assert [damp.by_layout(both, k) for k in keys] == [1, 1, 2, 2]
+    assert damp.by_layout(one, "damp") == damp.by_layout(one, "dry") == damp.by_layout(one, "main") == 3
+    assert damp.by_layout({}, "dry") is None
