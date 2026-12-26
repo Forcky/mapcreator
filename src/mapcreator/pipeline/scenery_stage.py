@@ -51,7 +51,7 @@ from mapcreator.core import crossing_roads
 from mapcreator.core import gates as gates_core
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
-from mapcreator.core import railways
+from mapcreator.core import railways, street_trees
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import tunnels as tunnels_core
@@ -572,6 +572,7 @@ def _with(zone, extra):
 GARDEN_SEED = 0x6A4DE  # the deciduous garden trees' own generator: `_seed(job)` xor this
 STREET_SEED = 0x57EE7  # the street trees' own generator: `_seed(job)` xor this
 STREET_BUILDING_CLEAR_M = 0.5  # a street tree is left out within this of a building chosen (generic trees keep 3 m)
+STREET_WIDTHS = (0.85, 1.15)  # a street tree's own width against others of its look
 
 
 def _standard_paths(work: WorkDir, kerbed) -> bool:
@@ -638,7 +639,7 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
         log.info("street trees: none placed (%d in the boxes, no kerb of the council's own beside the road); trees as "
                  "before", len(data))
         return trees, None, None, summary
-    fam = np.array([species.street_family(s) for s in data.species], dtype=object)
+    fam = np.array([species.street_look(s) for s in data.species], dtype=object)
     # Height: the layer's, else the crown the tree replaces (canopy model), else its family's range.
     height = data.height.copy()
     from_layer = np.isfinite(height)
@@ -654,8 +655,10 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
         kerbed = st.on_verges(kerbed)
         road_clear, _ = kerbs_core.clear_zones(xy, heading, sec["half_left"], sec["half_right"], kerbed,
                                                base_mesh.VERGE_M + scenery.CLEAR_OF_VERGE_M, 0.0)
-    placed = st.place(data.xy, height, xy, heading, sec["half_left"], sec["half_right"], kerbed, sides,
-                      assumed, verge_m)
+    # A date palm or a fig is thicker in the trunk than other trees of its height, so it stands back as a taller one does.
+    stout = np.maximum(height, treefx.street_trunks(fam, height, STREET_WIDTHS[1]) / st.TRUNK_PER_M)
+    placed = st.place(data.xy, np.minimum(stout, st.MAX_HEIGHT_M), xy, heading, sec["half_left"], sec["half_right"],
+                      kerbed, sides, assumed, verge_m)
     ok = np.ones(len(placed.index), bool)
     if len(ok):
         shapely.prepare(road_clear)
@@ -884,25 +887,30 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
     width[generic] = rng.uniform(0.85, 1.15, int(generic.sum()))
     if street.any():
         angle[street] = street_rng.uniform(0, 360, int(street.sum()))
-        width[street] = street_rng.uniform(0.85, 1.15, int(street.sum()))
+        width[street] = street_rng.uniform(*STREET_WIDTHS, int(street.sum()))
     if keep is not None:
         trees, ground, model, angle, width = trees.subset(keep), ground[keep], model[keep], angle[keep], width[keep]
         street = street[keep]
+        street_families = street_families[keep] if street_families is not None else None
         n = len(trees)
     used = sorted(set(model.tolist()))
     names = [every[i] for i in used]
     model = np.searchsorted(used, model).astype(np.int64)
     models = treefx.library(names=names)
-    tex = treefx.texture_files()
+    tex = treefx.texture_files() | (treefx.street_textures() if set(names) & set(treefx.STREET_MODELS) else {})
     for name in names:
         (fx / f"{name}.bin").write_bytes(treefx.model_bin(models[name], tex))
     own_height = np.array([models[name].box[0] for name in names])
     size = np.clip(trees.height / own_height[model], *treefx.SIZE_CLIP) if n else np.zeros(0)
+    trunk = np.array([treefx.trunk_radius(models[name]) for name in names])
+    if street.any():  # as wide as its look, but never a trunk wider than the kerb's band has room for
+        wide = width[street] * treefx.street_width(street_families[street], size[street])
+        most = street_trees.TRUNK_PER_M * street_trees.MAX_HEIGHT_M / (trunk[model[street]] * size[street])
+        width[street] = np.minimum(wide, most)
     np.savez(fx / "placement.npz",
              pos=frame.to_ac(trees.xy[:, 0], trees.xy[:, 1], ground) if n else np.zeros((0, 3)),
              model=model, size=size, angle=angle, width=width, names=np.array(names),
              street=street)
-    trunk = np.array([treefx.trunk_radius(models[name]) for name in names])
     return names, trunk[model] * size * width, folded
 
 

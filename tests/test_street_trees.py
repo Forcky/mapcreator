@@ -180,9 +180,9 @@ def test_a_generic_tree_beside_a_kerb_is_kept_only_where_its_trunk_clears_the_ra
     kept = got[:4]  # the kerbed ones kept
     behind = np.abs(pts[:4, 1]) - FACE
     assert (behind[kept] - st.TRUNK_PER_M * h[:4][kept] >= st.KERB_BACK_M + st.TRUNK_SLACK_M).all()
-    # Every Tree FX model's trunk is within the allowance, and a tree drawn at the smallest size Tree FX allows has a
+    # Every model such a tree may be drawn by has a trunk within the allowance, and a tree drawn at the smallest size Tree FX allows has a
     # trunk that clears the ramp from the nearest place the clear zones let a tree stand.
-    lib = treefx.library()
+    lib = treefx.library(names=[*treefx.KINDS, *treefx.VARIANTS])
     for name, model in lib.items():
         assert treefx.trunk_radius(model) / model.box[0] * 1.15 <= st.TRUNK_PER_M, name
     floor = max(treefx.trunk_radius(m) for m in lib.values()) * treefx.SIZE_CLIP[0] * 1.15
@@ -307,7 +307,7 @@ def test_the_council_s_trees_replace_the_generic_ones_beside_its_kerbs():
     assert summary["placed"] == 2 and summary["replaced"] == 1  # the generic tree in the reserve, near tree 1
     # The generic trees stay first, as they were, and the one replaced is marked to leave out after its draws.
     assert len(got) == 4 and np.array_equal(got.xy[:2], generic.xy) and gone.tolist() == [True, False, False, False]
-    assert fam[:2].tolist() == [None, None] and fam[2:].tolist() == [species.STREET, species.DECIDUOUS]
+    assert fam[:2].tolist() == [None, None] and fam[2:].tolist() == [species.STREET, species.PLANE]
     assert got.height[2] == 14.0  # the crown it replaced (canopy model)
     assert got.height[3] == 16.0  # the layer's own
     assert summary["height_from"] == {"layer": 1, "canopy model": 1, "species default": 0}
@@ -416,7 +416,7 @@ def test_melbourne_s_trees_replace_the_generic_ones_beside_the_rule_s_kerbs():
     got, fam, gone, summary = scenery_stage._street_trees(_Melbourne(), config.load(), generic, c, sec, kb, clear,
                                                           [], False, attributions, rng)
     assert summary["placed"] == 2 and summary["replaced"] == 1 and gone.tolist() == [True, False, False, False]
-    assert fam[2:].tolist() == [species.DECIDUOUS, species.DECIDUOUS]
+    assert fam[2:].tolist() == [species.SHADE_TREE, species.PLANE]
     assert summary["height_from"] == {"layer": 0, "canopy model": 0, "species default": 2}
     assert [a.holder for a in attributions] == ["© City of Melbourne"]
     # Without a parcel to measure the footpath by, tree 1 stands at the kerb however wide the reserve is.
