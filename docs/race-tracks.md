@@ -29,6 +29,8 @@ Checked so far: Baskerville Raceway (1,979 m) and Symmons Plains Raceway (2,383 
 
 An oval's banking comes from its venue's facts instead (`banking`, `core/banking.py`): so many degrees from one point to another, always down to the inside of the lap, eased between one stretch and the next. Calder Park's Thunderdome has its published 24 degrees in the bends, 4 on the front straight and 6 on the back one. GA's 5 m heights show the bank but smear it into the ground behind the wall, so only the flat just inside the oval is read from them, and the road stands up from there. An oval has no ripple strips by rule. Not driven in the game yet.
 
+A circuit whose link goes round such an oval names it in its facts' `ovals`, with its width and banking (`banking.Oval`). The oval is then cut into the ground whole, all the way round, before the link roads are, and they join it at its own height and lean as they do the loop. The link follows the oval's own smooth line and turns on and off it at a radius of 16 m (an estimate). Calder Park's Road and Oval is the one there is: 4.24 km as built, 4.216 as published. The oval's wall opens where the link roads come in. Not driven in the game yet.
+
 **Verges** climb to a bank beside the road, by at most 25% (the most FIA's Appendix O gives for run-off), and fall away from the road everywhere else (`verge_climb` in `core/mesh.py`). A country road's verge always falls, which leaves a bank beside it as a step.
 
 ### Venues looked at and left out

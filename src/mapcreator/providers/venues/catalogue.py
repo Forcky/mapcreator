@@ -138,7 +138,8 @@ TRACKS: tuple[Track, ...] = (
         (144.7534774, -37.672887), (144.7522454, -37.6713325), (144.7510232, -37.6697746), (144.751356, -37.668188),
         (144.7521666, -37.6673938), (144.7529686, -37.6691156), (144.7537706, -37.6708374), (144.7545726, -37.6725592),
         (144.755371, -37.6742821), (144.7561308, -37.6760158), (144.7550769, -37.6760581), (144.7544832, -37.6744946),
-    ), note="The Thunderdome's banked oval is a track of its own in this list."),
+    ), note="Its Road and Oval layout goes on round the Thunderdome's banks. We haven't driven that "
+            "one in the game yet. The oval alone is a track of its own in this list."),
     Track("calder-park-thunderdome", "Calder Park Thunderdome", "Keilor, Melbourne", "Victoria", (
         (144.7600066, -37.6730487), (144.7599296, -37.6717239), (144.7593892, -37.6704723), (144.7581366, -37.669692),
         (144.756754, -37.6702853), (144.7565416, -37.6715997), (144.7564303, -37.6729211), (144.7563197, -37.6742515),

@@ -102,6 +102,7 @@ class Patch:
     centreline: np.ndarray | None = None  # (n, 2), for a road: its texture runs along it, else it's laid flat
     half_width: float | np.ndarray | None = None
     repeat_m: float = 4.0  # its texture's repeat: both ways laid flat, along the line on a road
+    folds: list | None = None  # the lines its surface is shaped along (LineStrings); without them a square grid's
 
 
 @dataclass
@@ -144,6 +145,8 @@ class Context:
     road: shapely.Geometry | None = None  # the road alone, before and after the patches are cut
     finish_m: float | None = None  # a hillclimb's finish line, along the route; None for a circuit
     crossing: shapely.Geometry | None = None  # the roads drawn under or over the track, where there are some
+    bare: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None  # the elevation data's own heights, while the
+    # patches are cut: `ground` far from the road is only as fine as the terrain's mesh
 
     @property
     def closed(self) -> bool:

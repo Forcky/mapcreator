@@ -468,10 +468,10 @@ def context(place: race.Venue, c, sec, frame, meshes: list) -> race.Context:
         corners=race.corners(s, c["curvature"], start, is_closed(xy)))
 
 
-def cut_patches(place: race.Venue, c, sec, frame, meshes: list) -> tuple[race.Context, list]:
+def cut_patches(place: race.Venue, c, sec, frame, meshes: list, bare=None) -> tuple[race.Context, list]:
     """Cut every item's ground (`patches`) into `meshes`: the context as built then, with the sealed patches among its
-    tarmac, and the meshes."""
-    ctx = context(place, c, sec, frame, meshes)
+    tarmac, and the meshes. `bare`: the elevation data's own heights (`core.race.Context`)."""
+    ctx = dataclasses.replace(context(place, c, sec, frame, meshes), bare=bare)
     patches = [p for _, item in race.items() if hasattr(item, "patches") for p in item.patches(place, ctx)]
     if not patches:
         return ctx, meshes

@@ -84,7 +84,7 @@ def _on_links(venue: Venue, ctx: Context, found: list[dict]) -> list[dict]:
         if walk.swap is None:
             continue
         own, link = layouts.road(walk, ctx), layouts.line(walk, ctx).link
-        for r in _by_rule(venue, own, link):
+        for r in _by_rule(venue, own, link & ~layouts.on_oval(walk, own.xy)):
             for part in _clear(r, venue, own, taken):
                 d = _rows(part, own)
                 e, n, h, way = _edge(part["side"], d, own)

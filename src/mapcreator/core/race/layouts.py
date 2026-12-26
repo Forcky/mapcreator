@@ -36,6 +36,7 @@ from scipy.interpolate import CubicSpline, make_smoothing_spline
 from scipy.ndimage import gaussian_filter1d
 
 from mapcreator.core import race, textures
+from mapcreator.core.banking import Oval
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.layout import Layout, RoadModel
 from mapcreator.core.race import Built, Context, Patch, Venue
@@ -109,6 +110,7 @@ class Swap:
     join_m: float  # less than `leave_m` where what's left out runs over the route's own join
     xy: np.ndarray  # from the loop to the loop
     width_m: float | None  # None: as the loop's
+    oval: Oval | None = None  # a banked oval it goes round
 
 
 @dataclass(frozen=True)
@@ -208,7 +210,7 @@ def walks(venue: Venue, ctx: Context, both: bool = False) -> list[Walk]:
         if swap is None:
             log.info("link %s makes no layout: it can't be driven from the loop to the loop", way["id"])
         else:
-            swaps.append(swap)
+            swaps.append(_round_an_oval(swap, venue))
     swaps.sort(key=lambda w: (w.way not in facts, w.way in joined, -_length(w.xy), w.way))
     for left in swaps[LINKS_MAX:]:
         log.info("link %s makes no layout: the track has %d already", left.way, LINKS_MAX)
@@ -227,6 +229,25 @@ def walks(venue: Venue, ctx: Context, both: bool = False) -> list[Walk]:
     if both:
         found += [Walk(w.key + REVERSE, f"{w.name} (reverse)", w.swap, True) for w in found]
     return found
+
+
+def _round_an_oval(swap: Swap, venue: Venue) -> Swap:
+    """The link along the banked oval it goes round, where the venue's facts have one (`ovals`)."""
+    for f in venue.facts.get("ovals") or []:
+        way = next((w for w in venue.ways if w["id"] == f["way"] and "pieces" not in w), None)
+        if way is not None:
+            oval = Oval.of(way["id"], way["xy"], float(f["width_m"]), f["banking"]["stretches"])
+            xy = oval.onto(swap.xy)
+            if xy is not None:
+                return replace(swap, xy=xy, oval=oval)
+    return swap
+
+
+def on_oval(walk: Walk, xy: np.ndarray) -> np.ndarray:
+    """Which of these places are on the banked oval a layout goes round, or right beside it."""
+    if walk.swap is None or walk.swap.oval is None:
+        return np.zeros(len(xy), dtype=bool)
+    return shapely.distance(walk.swap.oval.line, shapely.points(xy)) < 2 * walk.swap.oval.half
 
 
 def _along(way: dict, ways: list[int]) -> bool:
@@ -281,6 +302,9 @@ def line(walk: Walk, ctx: Context) -> Line:
         a, b = side[last % n], side[first % n]
         loop_half = a + (b - a) * at / t[-1]
         own = min(a, b) if swap.width_m is None else swap.width_m / 2
+        if swap.oval is not None:
+            own = own + (swap.oval.half - own) * _near(shapely.distance(swap.oval.line, shapely.points(xy[len(kept):])),
+                                                       swap.oval.half)
         half.append(np.concatenate([side[kept % n],
                                     loop_half + (own - loop_half) * np.clip(into / WIDTH_EASE_M, 0.0, 1.0)]))
     route_m = np.concatenate([(kept % n) * step, np.full(m - 1, np.nan)])
@@ -514,7 +538,7 @@ def patches(venue: Venue, ctx: Context) -> list[Patch]:
     along and across, so a wheel feels no change of grade at the edge. Where two links share ground it's the first
     one's in `_by_ground`, and the other leaves or joins it in the same way. Where a later link has only a few metres
     to go from one earlier link to another that lies higher or lower, those are graded again to come nearer each other
-    there."""
+    there. A banked oval that one goes round comes before them all, whole."""
     moves: list[tuple] = []
     for _ in range(MEET_TRIES):
         out, more = _graded(venue, ctx, moves)
@@ -524,10 +548,11 @@ def patches(venue: Venue, ctx: Context) -> list[Patch]:
     return out
 
 
-def _too_sharp(d: np.ndarray, z: np.ndarray, off: np.ndarray, lies_on: np.ndarray, xy: np.ndarray) -> list[tuple]:
+def _too_sharp(d: np.ndarray, z: np.ndarray, off: np.ndarray, lies_on: np.ndarray, xy: np.ndarray,
+               fixed: int = 0) -> list[tuple]:
     """How much to raise or lower the earlier links (which, easting, northing, metres) that a link runs between, so that
     it needs no crest or dip tighter than LEVEL_RADIUS_M in between. Nothing where that's so already, or where it's the
-    loop on both sides, which stays as it is."""
+    loop on both sides, which stays as it is, or one of the first `fixed`, a banked oval."""
     out = []
     step = float(np.mean(np.diff(d)))
     wide, k = int(round(LOOP_EASE_M / step)), max(int(round(MEET_READ_M / step)), 1)
@@ -539,7 +564,7 @@ def _too_sharp(d: np.ndarray, z: np.ndarray, off: np.ndarray, lies_on: np.ndarra
         a, b = a - 1, b  # the last station on what it leaves, the first on what it joins
         if a < 0 or b >= len(d) or d[b] - d[a] > MEET_OVER_M:
             continue
-        movable = [i for i in (a, b) if lies_on[i] > 0]
+        movable = [i for i in (a, b) if lies_on[i] > fixed]
         # What it meets eases towards what's beside it too, so it's judged from a little further out.
         lo, hi = max(a - wide, k), min(b + wide, len(d) - 1 - k)
         if not movable or sharp[lo:hi + 1].max() <= 1 / LEVEL_RADIUS_M:
@@ -556,7 +581,12 @@ def _graded(venue: Venue, ctx: Context, moves: list[tuple]) -> tuple[list[Patch]
     before: list[tuple[shapely.Geometry, Callable]] = []  # each earlier link's outline and heights
     road = ctx.road if ctx.road is not None else ctx.tarmac
     shapely.prepare(road)
-    for n, walk in enumerate(_by_ground(venue, walks(venue, ctx))):
+    found = _by_ground(venue, walks(venue, ctx))
+    ovals = {w.swap.oval.way: w.swap.oval for w in found if w.swap.oval is not None}
+    for k, oval in enumerate(ovals.values()):
+        before.append((oval.outline, oval.surface(ctx.bare or ctx.ground)))
+        out.append(Patch(f"oval_{k}", *before[-1], LINK_KEY, SEAL, folds=oval.folds()))
+    for n, walk in enumerate(found, len(ovals)):
         at = line(walk, ctx)
         on = _lapped(at)
         lean = _lean(at, on)
@@ -578,7 +608,7 @@ def _graded(venue: Venue, ctx: Context, moves: list[tuple]) -> tuple[list[Patch]
             ground = np.where(apart <= 0, along, ground)
             off = np.minimum(off, apart)
         z = _level(d, ground, off)
-        more += _too_sharp(d, z, off, lies_on, xy)
+        more += _too_sharp(d, z, off, lies_on, xy, len(ovals))
         way = np.gradient(xy, axis=0)
         side = np.column_stack([-way[:, 1], way[:, 0]]) / np.maximum(np.hypot(*way.T), 1e-9)[:, None]
         outline = shapely.make_valid(shapely.Polygon(np.vstack([xy + side * left[:, None],
