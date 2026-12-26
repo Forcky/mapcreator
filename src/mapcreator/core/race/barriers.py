@@ -236,8 +236,10 @@ def _record(id_, kind, xy, *, rows=1, backing=None, paint=None, source, licence,
 
 
 def _known(venue: Venue, ctx: Context, taken: set[str]) -> list[dict]:
-    """The facts' barriers and OSM's, but for those (`taken`) an earlier item builds itself, such as a pit wall."""
+    """The facts' barriers and OSM's, but for those (`taken`) an earlier item builds itself, such as a pit wall, and the
+    ways a fact's own barrier stands `instead_of`."""
     out = []
+    taken = taken | {str(w) for f in venue.facts.get("barriers", []) for w in f.get("instead_of", ())}
     for f in venue.facts.get("barriers", []):
         if str(f["id"]) not in taken:
             out.append(_record(f["id"], f["kind"], _smooth(f["xy"]), rows=f.get("rows", 1), backing=f.get("backing"),

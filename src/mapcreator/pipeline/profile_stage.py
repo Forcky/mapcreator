@@ -18,8 +18,9 @@ from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import profile as pf
 from mapcreator.core import reach
 from mapcreator.core import section as sec
+from mapcreator.core.race import banking
 from mapcreator.job import Job
-from mapcreator.pipeline import route_stage
+from mapcreator.pipeline import race_track, route_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.regions import FINE_DEM_M, job_region
 
@@ -147,6 +148,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                       vertical_curvature=wrap.back(prof.vertical_curvature), filled=wrap.back(prof.filled))
     if strip is not None:
         strip = pf.RoadStrip(*(wrap.back(a) for a in (strip.z, strip.off_road, strip.coarse, strip.strip_offset)))
+    prof = _oval(job, race_track.venue(work), line, wrap, width * job.width.factor / 2, dem, prof)
     in_tunnel = _tagged(run_idx, runs, crossings_core.is_tunnel)
     fords = _fords(work, line, prof, on_bridge | in_tunnel)
     st = pf.stats(line.s, prof)
@@ -198,6 +200,21 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     work.write_json(STAGE, "stats.json", summary)
     _plot(work, line, prof, summary)
     return summary
+
+
+def _oval(job: Job, place, line: cl.Centreline, wrap: circuit_core.Wrap, half: np.ndarray, dem,
+          prof: pf.Profile) -> pf.Profile:
+    """The profile of an oval whose banking its venue's facts give (`core.race.banking`): the flat inside it, smoothed,
+    and the rise from there to the road's middle. Any other track's as it is."""
+    if place is None or not job.circuit or "banking" not in place.facts:
+        return prof
+    slope = banking.camber(line.s, line.xy, place.facts["banking"]["stretches"])
+    flat = banking.level_beside(line.xy, line.heading, slope, half, dem.sample)
+    level = pf.smooth_profile(wrap.s, wrap.out(flat), np.zeros(len(wrap.s), dtype=bool))
+    z = level.z + wrap.out(np.abs(slope) * half)
+    grade = np.gradient(z, wrap.s)
+    return pf.Profile(z_raw=prof.z_raw, z=wrap.back(z), grade=wrap.back(grade),
+                      vertical_curvature=wrap.back(np.gradient(grade, wrap.s)), filled=prof.filled)
 
 
 def _fords(work: WorkDir, line: cl.Centreline, prof: pf.Profile, skip: np.ndarray) -> list[dict]:
