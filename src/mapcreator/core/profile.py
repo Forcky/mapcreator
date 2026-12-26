@@ -663,6 +663,8 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
        is a terrace or a driveway. Their heights replace the line's, interpolated between cross-sections.
     4. A stretch with too few strips (no consistent side, or none at either end) stays as it is but
        is marked `coarse`, to be profiled like a coarse DEM: harder smoothing and the grade cap.
+    5. Under OFF_ROAD_MIN_M between two such stretches is `coarse` too. The line is on the hillside either side
+       of it, and pinning both to a reading or two there bent Macquarie Pass to 36% on a 5 m DEM.
     """
     n = len(s)
     out = RoadStrip(z_raw.astype(float).copy(), np.zeros(n, bool), np.zeros(n, bool), np.full(n, np.nan))
@@ -720,6 +722,10 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
             out.strip_offset[a:b] = np.interp(s[stations], s[idx[same]], strip_at[same])
         else:
             out.coarse[a:b] = True
+    for a, b in _runs(~out.coarse):
+        if a > 0 and b < n and s[b - 1] - s[a] + step < OFF_ROAD_MIN_M:
+            out.coarse[a:b] = True
+            out.strip_offset[a:b] = np.nan
     return out
 
 

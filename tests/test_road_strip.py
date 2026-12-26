@@ -80,6 +80,20 @@ def test_with_no_strip_the_stretch_is_profiled_as_coarse():
     assert got.coarse[on].all() and np.array_equal(got.z, z_raw)
 
 
+def test_a_few_metres_between_two_stretches_off_the_road_are_coarse_too():
+    # Macquarie Pass on a 5 m DEM: the line crosses the road for 10 m between two stretches on the hillside. Pinned to
+    # the readings there, the coarse profile either side bent to 36%.
+    first, second = batter(None, steep=(100.0, 180.0)), batter(None, steep=(220.0, 300.0))
+
+    def sample(x, y):
+        return np.where(np.asarray(x) < 200, first(x, y), second(x, y))
+
+    z_raw = sample(XY[:, 0], XY[:, 1])
+    got = profile.road_strip_heights(S, XY, HEADING, sample, z_raw, np.ones(len(S), bool))
+    assert got.coarse[(S > 100) & (S < 300)].all()
+    assert not got.coarse[S < 80].any() and not got.coarse[S > 320].any()  # a longer stretch on its road stays fine
+
+
 def test_a_line_on_its_road_and_coarse_dem_stretches_are_left_alone():
     flat = batter(0.0)  # the strip is under the line: it's on the road
     z_raw = flat(XY[:, 0], XY[:, 1])
