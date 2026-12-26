@@ -356,3 +356,26 @@ def test_links_a_third_one_joins_within_metres_come_nearer_each_other():
     assert which == 1 and much == pytest.approx(-0.4, abs=0.02)
     assert layouts._too_sharp(d, step, off, np.zeros(101, int), xy) == []
     assert layouts._too_sharp(d, 0.02 * d, off, lies_on, xy) == []
+
+
+def test_a_link_leans_into_its_bends_and_as_the_loop_does_where_they_meet():
+    ctx = context()
+    v = venue(way(7, BUMP))
+    (patch,) = layouts.patches(v, ctx)
+    at = layouts.line(layouts.walks(v, ctx)[1], ctx)
+    own = shapely.LineString(at.xy[at.link])
+
+    def lean(d):  # its rise to the left per metre, beyond the ground's own
+        p, q = (np.array(own.interpolate(d + k).coords[0]) for k in (-0.5, 0.5))
+        left = np.array([-(q - p)[1], (q - p)[0]]) * 3.0
+        a, b = ((p + q) / 2 + left, (p + q) / 2 - left)
+        return float(patch.height(*a) - patch.height(*b)) / 6.0
+
+    # Off the loop to the left, round to the right over the top of the bump, and left again to join.
+    middle = own.length / 2
+    assert lean(middle) == pytest.approx(layouts.LEAN, abs=0.004)  # down to the right, the bend's inside
+    # At the ends it's the loop's own: level here, where the ground falls along the road and 1% across it.
+    assert abs(lean(1.0) - 0.01) < 0.01 and abs(lean(own.length - 1.0) - 0.01) < 0.01
+    # It turns over gently: no more than 5 points in 20 m, a race track's limit being 7.5.
+    leans = np.array([lean(d) for d in np.arange(1.0, own.length - 1.0, 1.0)])
+    assert np.abs(leans[20:] - leans[:-20]).max() < 0.05

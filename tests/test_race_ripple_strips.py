@@ -7,6 +7,7 @@ import pytest
 import shapely
 
 from mapcreator.core import race
+from mapcreator.core.race import layouts
 from mapcreator.core.race import ripple_strips as rs
 from mapcreator.core.scene import LocalFrame
 
@@ -198,3 +199,53 @@ def test_baskervilles_strips_are_all_there():
         assert s["licence"] == "CC BY 3.0 AU" and set(s["colours"]) <= set(rs.COLOURS)
         assert 9 < shapely.LineString(s["xy"]).length < 95
     assert venues.attributions({"ripple_strips": strips})
+
+
+def test_a_link_road_s_corners_have_strips_of_their_own_clear_of_the_loop():
+    from tests import test_race_layouts as t
+
+    ctx = t.context()
+    v = t.venue(t.way(7, t.BUMP))
+    ctx.patches, ctx.road = layouts.patches(v, ctx), ctx.tarmac
+    found = rs.plan(v, ctx)
+    mine = [r for r in found if r.get("layout")]
+    assert {r["layout"] for r in mine} == {"layout_2"} and all(r["estimated"] for r in mine)
+    assert ("inside", "R") in [(r["place"], r["side"]) for r in mine]  # the top of the bump turns right
+    assert [r for r in found if not r.get("layout")] == rs.plan(t.venue(), ctx)[:len(found) - len(mine)]
+    built = rs.build(found, ctx)
+    link = layouts._outline(layouts.walks(v, ctx)[1], ctx)
+    for mesh, r in zip(built.meshes, found, strict=True):
+        if not r.get("layout"):
+            continue
+        d, e, n, h, *_ = np.array(r["edge"]).T
+        assert np.all(shapely.distance(link.boundary, shapely.points(e, n)) < 0.1)  # along the link's edge
+        assert np.all(np.abs(h - ctx.ground(e, n)) < 0.01)
+        east, north, _ = ctx.frame.from_ac(mesh.positions)
+        assert not shapely.intersects_xy(ctx.road.buffer(-0.1), east, north).any()
+    # Traced strips are all there are, and an oval has none.
+    assert not [r for r in rs.plan(t.venue(t.way(7, t.BUMP), ripple_strips=[fact(ctx, 10, 30, "L")]), ctx)
+                if r.get("layout")]
+    assert rs.plan(t.venue(t.way(7, t.BUMP), banking={}), ctx) == []
+
+
+def test_two_links_along_one_road_have_its_strips_once():
+    from tests import test_race_layouts as t
+
+    ctx = t.context()
+    longer = np.vstack([t.BUMP[:-2], [[t.E0 + 500, t.N0 + 20], [t.E0 + 530, t.N0]]])
+    v = t.venue(t.way(7, t.BUMP), t.way(8, longer))
+    ctx.patches = layouts.patches(v, ctx)
+    mine = [r for r in rs.plan(v, ctx) if r.get("layout")]
+    lines = [shapely.LineString(np.array(r["edge"])[:, 1:3]) for r in mine]
+    assert len(lines) >= 2
+    for a, b in itertools.combinations(lines, 2):
+        assert a.distance(b) > 0.2
+
+
+def test_a_corner_known_to_have_none_doesn_t_strip_another_layout_of_its_own():
+    from tests import test_race_layouts as t
+
+    ctx = t.context()
+    v = t.venue(t.way(7, t.BUMP), no_ripple_strips=[{"xy": (t.E0 + 20, t.N0 + 280)}])
+    ctx.patches = layouts.patches(v, ctx)
+    assert [r["place"] for r in rs.plan(v, ctx) if r.get("layout")].count("inside") >= 1
