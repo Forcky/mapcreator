@@ -197,3 +197,29 @@ def test_a_council_kerb_wider_than_the_rule_s_edge_and_a_bare_side_are_both_kept
         assert trees.contains(shapely.Point(500, y)), y  # kerbed side's street-tree place
     assert not trees.contains(shapely.Point(500, 9.0 + 0.9))
     assert buildings.contains(shapely.Point(500, -p.half["R"][500] - 1.9))
+
+
+def test_the_road_never_reaches_past_the_middle_of_a_tight_bend():
+    """A corner of 8 m radius whose council kerb is 7 m out on its inside: the kerb, the footpath and all
+    stay short of the bend's middle, so no two cross-sections meet; off the bend the council's kerb stands."""
+    n, radius = 401, 8.0
+    s = np.arange(n, dtype=float)
+    bend = np.where((s >= 194) & (s < 206), 1.0 / radius, 0.0)
+    for sign, side, other in ((1.0, "L", "R"), (-1.0, "R", "L")):
+        heading = sign * np.cumsum(bend)
+        xy = np.cumsum(np.column_stack([np.cos(heading), np.sin(heading)]), axis=0)
+        houses = np.vstack([xy[::12] + (0, 20), xy[::12] - (0, 20)])
+        apron = np.column_stack([-np.sin(heading), np.cos(heading)]) * sign * 7.0 + xy
+        council = kl.KerbLines([(kl.HOBART, kl.KERB, shapely.LineString(apron[a:b])) for a, b in ((0, 197), (203, n))],
+                               {kl.HOBART})
+        p = kerbs.plan(s, xy, heading, np.zeros(n, int), [{"highway": "residential"}], np.full(n, 3.0),
+                       np.full(n, 3.0), centroids=houses, council=lambda boxes: council)
+        out = p.half[side] + kerbs.KC_WIDTH_M + p.path[side]
+        assert p.kerb[side][200] == 1.0 and p.path[side][200] >= kerbs.PATH_MIN_M and p.half[side][200] >= 3.0
+        assert out[195:205].max() <= kerbs.BEND_SHARE * radius + 0.02
+        edge = xy + np.column_stack([-np.sin(heading), np.cos(heading)]) * (sign * out)[:, None]
+        ahead = np.einsum("ij,ij->i", np.diff(edge, axis=0), np.diff(xy, axis=0))
+        assert ahead[5:-5].min() > 0  # the footpath's back edge always runs on, never back
+        for at in (100, 300):  # and away from it the council's kerb stands
+            assert p.half[side][at] + kerbs.CHANNEL_M == pytest.approx(7.0, abs=0.1)
+        assert (p.half[other][150:250] >= 3.0).all()
