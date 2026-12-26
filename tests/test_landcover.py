@@ -502,7 +502,7 @@ def test_a_temperate_track_on_chenopod_ground_gets_saltbush_end_to_end(tmp_path)
     (tmp_path / mesh_stage.STAGE / "grass.json").write_text(json.dumps({"look": "temperate"}), encoding="utf-8")
     work = WorkDir(tmp_path)
     ext = tmp_path / "extension"
-    mb = track_stage._write_grass_atlas(work, ext, track_stage._grass_look(work))
+    mb = track_stage._write_grass_atlas(None, ext, track_stage._grass_look(work))
     data = (ext / grassfx.FILE).read_bytes()
     assert data == grassfx.atlas_dds(look="temperate") and data[84:88] == b"DXT5"
     assert len(data) == len(grassfx.atlas_dds(look="arid")) and mb == pytest.approx(2.8, abs=0.05)

@@ -277,6 +277,17 @@ def test_a_road_under_a_bridge_the_dem_shows_no_gap_under_is_left_out_as_predati
                  "so the road under it is left out (the route's deck stands 0.0 m above the ground under it).")
 
 
+def test_a_motorway_tunnel_under_a_street_is_left_out_without_a_word_but_one_under_a_bridge_of_the_route_s_isn_t():
+    c, sec = road(z=10.0)
+    street = {"way_id": 1, "level": 0.0, "bridge": False, "tunnel": False}
+    p = cr.plan([crossing("under", highway="motorway") | {"tunnel": True, "route": street}], c, sec, flat(10.0))
+    assert p["roads"] == [] and [k["reason"] for k in p["skipped"]] == [cr.IN_TUNNEL]
+    assert cr.warnings(p) == []
+    c, sec = gap_under()  # and here it's on a bridge
+    p = cr.plan([crossing("under") | {"tunnel": True}], c, sec, flat(4.0))
+    assert len(p["roads"]) == 1 and p["skipped"] == []
+
+
 def over_plan(top=7.0, low=0.0, bridge=(125.0, 175.0), deg=90.0, **kw):
     c, sec = road(z=low)
     ways = [(0.0, bridge[0], False), (bridge[0], bridge[1], True), (bridge[1], 300.0, False)]

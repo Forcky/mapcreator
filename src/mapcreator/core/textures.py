@@ -146,6 +146,9 @@ GROUND_COVERS = {
     "ground_crop_green": ((78, 106, 52), (((104, 82, 60), 0.18, 0.7), ((98, 126, 66), 0.2, 0.9))),
     # The arid look's mown verge (`grass.ARID`): cured grass, thin enough that the red soil shows.
     "verge_arid": ((176, 148, 100), (((170, 106, 68), 0.35, 1.2), ((150, 142, 98), 0.1, 1.0))),
+    # A city centre's ground (`core.paved`): worn concrete and asphalt, patched and stained. An estimate.
+    "ground_paved": ((126, 125, 121), (((112, 112, 110), 0.35, 1.5), ((140, 138, 132), 0.15, 1.4),
+                                       ((102, 100, 96), 0.04, 1.0))),
 }
 PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked across it
 # The ground classes' textures are 1024 px: at their 16 m repeat that's 1.6 cm a texel, as dense as pasture's 8 m
@@ -754,7 +757,7 @@ def tgsi(size: int = 256, seed: int = 91) -> Image.Image:
     return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
 
 
-# The stone of old masonry bridges (`core.stone_arches`): block colours, their joints', how much one block differs from
+# The stone of old masonry bridges (`core.stone_arches`) and of retaining walls: block colours, their joints', how much one block differs from
 # the next, the courses' heights and the blocks' lengths in metres, and how much dark weathering runs over them.
 MASONRY = {
     "sandstone": {"colour": (164.0, 138.0, 102.0), "joint": (122.0, 106.0, 82.0), "vary": 0.12,
@@ -763,6 +766,13 @@ MASONRY = {
                   "course_m": (0.22, 0.36), "block_m": (0.35, 0.8), "joint_m": 0.014, "stain": 0.25},
     "brick": {"colour": (142.0, 84.0, 64.0), "joint": (156.0, 146.0, 130.0), "vary": 0.16,
               "course_m": (0.086, 0.086), "block_m": (0.24, 0.24), "joint_m": 0.01, "stain": 0.3},
+    # Retaining walls (`core.retaining_walls`): rough rock, split-faced concrete blocks and timber sleepers (estimates).
+    "fieldrock": {"colour": (126.0, 118.0, 106.0), "joint": (58.0, 54.0, 48.0), "vary": 0.2,
+                  "course_m": (0.3, 0.6), "block_m": (0.35, 1.0), "joint_m": 0.035, "stain": 0.35},
+    "blockwork": {"colour": (172.0, 162.0, 144.0), "joint": (112.0, 106.0, 96.0), "vary": 0.08,
+                  "course_m": (0.2, 0.2), "block_m": (0.4, 0.4), "joint_m": 0.012, "stain": 0.25},
+    "sleeper": {"colour": (120.0, 96.0, 70.0), "joint": (48.0, 40.0, 32.0), "vary": 0.14,
+                "course_m": (0.2, 0.2), "block_m": (1.8, 2.4), "joint_m": 0.012, "stain": 0.35},
 }
 MASONRY_TILE_M = 4.0  # `stone_arches.TILE_M`
 DRESSED_BLOCKS = 4  # in the dressed stone's tile

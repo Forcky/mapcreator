@@ -259,12 +259,10 @@ def junction_checks(job: Job, work: WorkDir) -> list[validate.JunctionCheck]:
 
     out = []
     for m in junctions.mouths(found, s, xy, c["heading"], sec["half_left"], sec["half_right"], stubs=plan):
-        near = np.abs(s - m.station_m) <= m.s1 - m.s0 + 30.0
-        edge = float(sec["half_left" if m.side == "L" else "half_right"][near].max())
         j = m.junction
         label = (f"{j.get('name') or 'an unnamed road'} ({j['highway']}, {j['closure']}) at "
                  f"{m.station_m / 1000:.2f} km on the {j['side']}")
-        mouth = m.corridor().intersection(junctions.side_band(m, s, xy, edge + junctions.MOUTH_BAND_M))
+        mouth = junctions.mouth_area(m, s, xy, sec["half_left"], sec["half_right"])
         road = junctions.side_road(m, s, xy)
         stub = plan.get(j["id"])
         out.append(validate.JunctionCheck(label, to_ac(mouth), to_ac(road),
@@ -392,20 +390,12 @@ def ramp_checks(job: Job, work: WorkDir) -> list[validate.JunctionCheck]:
 
     out = []
     for r in ramps:
-        side = "L" if r["side"] == "left" else "R"
-        a, b = r["mouth"]["rows"]
-        rows = np.arange(a, b + 1)
-        half = sec["half_left" if side == "L" else "half_right"][rows]
-        sign = 1.0 if side == "L" else -1.0
-        nrm = np.column_stack([-np.sin(c["heading"][rows]), np.cos(c["heading"][rows])]) * sign
-        edge = c["xy"][rows] + nrm * half[:, None]
-        band = shapely.Polygon(np.vstack([edge, (edge + nrm * junctions.MOUTH_BAND_M)[::-1]])).buffer(0)
-        road = shapely.union(ramps_core.paved(r), shapely.Polygon(r["island"]["outline"]).buffer(0))
+        mouth = ramps_core.mouth_area(r, c["xy"], c["heading"], sec["half_left"], sec["half_right"])
         what = "gore" if r.get("fork") else "slip ramp"  # a shallow fork's gore stub (`core.forks`), or a ramp
         label = (f"{r.get('name') or 'an unnamed ' + ('road' if r.get('fork') else 'ramp')} ({r['highway']}, "
                  f"{r['closure']}, {what}) at {r['station_m'] / 1000:.2f} km on the {r['side']}")
         ramp, _ = ramps_core.check(r, c, sec, frame)
-        out.append(validate.JunctionCheck(label, to_ac(road.intersection(band)), to_ac(road), ramp))
+        out.append(validate.JunctionCheck(label, to_ac(mouth), to_ac(ramps_core.whole(r)), ramp))
     return out
 
 

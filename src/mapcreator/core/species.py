@@ -806,8 +806,9 @@ STREET_GENERA = {
     TEA_TREE: "melaleuca callistemon leptospermum kunzea agonis",
     SHE_OAK: "allocasuarina casuarina",
     BANKSIA: "banksia",
-    CONIFER: ("cupressus araucaria agathis afrocarpus sequoia sequoiadendron cedrus chamaecyparis podocarpus taxodium "
-              "metasequoia"),
+    CONIFER: ("hesperocyparis thuja "
+              "cupressus araucaria agathis afrocarpus sequoia sequoiadendron cedrus chamaecyparis podocarpus taxodium "
+              "metasequoia callitris"),
     PINE: "pinus",
     RAINFOREST: "nothofagus atherosperma",
     WILLOW: "salix",
@@ -817,7 +818,12 @@ STREET_GENERA = {
                 "brachychiton schinus syzygium waterhousea elaeocarpus cupaniopsis harpullia harpulia hymenosporum "
                 "buckinghamia xanthostemon pittosporum sapium triadica flindersia glochidion backhousia "
                 "harpephyllum caesalpinia stenocarpus acmena koelreutaria cinnamomum "
-                "castanospermum hibiscus auranticarpa lagunaria melia murraya persea toona nyssa michelia"),
+                "castanospermum hibiscus auranticarpa lagunaria melia murraya persea toona nyssa michelia "
+                "waterhousia syzigium peltophorum delonix melicope alectryon tabebuia caesalpininia plumeria "
+                "rhodosphaera grevillea tipuana metrosideros diploglottis cassia "
+                "alphitonia spathodea acronychia lepiderema synoum nerium "
+                "arbutus ligustrum euonymus coprosma eriobotrya alnus syncarpia "
+                "schefflera bauhinia tibouchina mangifera macaranga guioa terminalia"),
 }
 STREET_COMMON = {
     DRY_SMOOTH: "gum eucalypt eucalyptus ironbark peppermint stringybark",
@@ -830,7 +836,7 @@ STREET_COMMON = {
     PINE: "pine",
     WILLOW: "willow",
     BROADLEAF: ("plane pear cherry plum apple elm oak maple ash liquidambar sweetgum linden lime birch hackberry "
-                "olive ginkgo magnolia crepe crabapple rowan hawthorn poplar pistachio hornbeam beech chestnut"),
+                "olive ginkgo magnolia crepe crabapple rowan hawthorn poplar pistachio hornbeam beech chestnut evergreen"),
 }
 _GENUS = {g: family for family, names in STREET_GENERA.items() for g in names.split()}
 _COMMON = {w: family for family, names in STREET_COMMON.items() for w in names.split()}

@@ -615,18 +615,30 @@ def cross_slope(
 # ----- a line drawn beside the road --------------------------------------------------------------------------
 
 OFF_ROAD_STEP_M = 5.0  # cross-sections this far apart
-OFF_ROAD_REACH_M = 15.0  # sampled this far either side of the line, every metre
+OFF_ROAD_REACH_M = 20.0  # sampled this far either side of the line, every metre
 OFF_ROAD_FALL = 0.20  # cross-fall over the road strip's width about the line above which it isn't on a road
 OFF_ROAD_MIN_M = 30.0  # stretches shorter than this are left alone (a driveway cutting, a culvert headwall)
 OFF_ROAD_PAD_M = 15.0
+OFF_ROAD_JOIN_M = 35.0  # past the pad, how much further along the road's own heights are looked for, either end
 # A road strip is 2 x half + 1 one-metre samples across, where half is the road's width halved, in whole metres
 # (`strip_half`): 7 samples on a 6.4 m road (as before widths were known), 5 on a 4.0-5.9 m one. So on any road
 # 4 m or wider the strip's outer samples fall on the road, and a narrow road's strip isn't asked to be flat over
 # the batter beside it. Never fewer than STRIP_MIN_HALF_M either side. STRIP_HALF_M is used where no width is given.
 STRIP_HALF_M = 3.0
 STRIP_MIN_HALF_M = 2  # 5 samples, 4 m between the outer two
-STRIP_MAX_FALL = 0.06  # a strip falls no more than this across...
+STRIP_MAX_FALL = 0.15  # a strip falls no more than this across: a bend's superelevation, and the DEM's rounding...
 STRIP_MAX_RMS_M = 0.1  # ...and is this flat
+# Which strip is the road, if any (`_road_path`): the one that carries on from the road's own heights at either end of
+# the stretch with the least climbing and falling on the way. The prices, in metres of climb:
+HOLLOW_MAX_RMS_M = 0.5  # a cutting's floor or a bank's top that the DEM has rounded: level across, but not flat...
+HOLLOW_COST = 4.0  # ...so each metre of its residual costs this much
+FALL_COST = 6.0  # times its cross-fall squared: 0.06 at 10%. The line itself may be the road at any: 1.5 at 50%
+STEEP_GRADE, STEEP_COST = 0.20, 2.0  # for each metre it climbs or falls more than this grade would
+STRIP_AWAY_COST = 0.01  # for each metre it lies from the line, at each cross-section
+STRIP_SHIFT_COST = 0.15  # for each metre it moves across between cross-sections: the line runs beside its road
+STRIP_SKIP_COST = 0.5  # for each cross-section it's not found at
+STRIP_GAP = 30  # cross-sections it may be missing at in a row...
+STRIP_END_GAP = 4  # ...and at either end
 
 
 def strip_half(width) -> np.ndarray:
@@ -657,12 +669,15 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
     On fine (LiDAR) stations only:
     1. Every OFF_ROAD_STEP_M, find where the cross-fall over the strip's width about the line exceeds
        OFF_ROAD_FALL, in stretches of OFF_ROAD_MIN_M or more, padded by OFF_ROAD_PAD_M.
-    2. Look for a flat strip within OFF_ROAD_REACH_M: the road's width across, falling under STRIP_MAX_FALL,
-       with residuals under STRIP_MAX_RMS_M.
-    3. Use only strips on the side most of the stretch's strips are on: a lone strip on the other side
-       is a terrace or a driveway. Their heights replace the line's, interpolated between cross-sections.
-    4. A stretch with too few strips (no consistent side, or none at either end) stays as it is but
-       is marked `coarse`, to be profiled like a coarse DEM: harder smoothing and the grade cap.
+    2. Look for strips within OFF_ROAD_REACH_M: the road's width across, falling under STRIP_MAX_FALL, with
+       residuals under STRIP_MAX_RMS_M, or HOLLOW_MAX_RMS_M at a price: a 5 m DEM rounds a cutting's floor.
+    3. There are often several: the terrace at the top of a batter lies as flat as the road at its foot, and so does
+       the river below. The road is the one that joins the road's own heights either end of the stretch
+       (OFF_ROAD_JOIN_M further along) with no more climbing and falling than it must (`_road_path`). Until 27 Dec
+       2026 it was the nearest, on the side most of them were on: Brown Street in Kiama climbed 11 m out of its
+       cutting and fell back at 40%. Its heights replace the line's, interpolated between cross-sections.
+    4. A stretch with too few strips on that way (under a third of its cross-sections) stays as it is but is marked
+       `coarse`, to be profiled like a coarse DEM: harder smoothing and the grade cap.
     """
     n = len(s)
     out = RoadStrip(z_raw.astype(float).copy(), np.zeros(n, bool), np.zeros(n, bool), np.full(n, np.nan))
@@ -690,37 +705,82 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
     if not flagged.any():
         return out
     out.off_road = flagged
-    # The flattest qualifying strip nearest the line at each cross-section, and its height.
-    strip_z = np.full(len(idx), np.nan)
-    strip_at = np.full(len(idx), np.nan)
-    for j in np.flatnonzero(flagged[idx]):
-        w = 2 * int(half[j]) + 1
-        centres = offsets[w // 2: len(offsets) - w // 2]
-        best = None
-        for c, window in zip(centres, np.lib.stride_tricks.sliding_window_view(h[j], w)):
-            if not np.isfinite(window).all() or abs(c) <= half[j]:
-                continue
-            x = np.arange(w) - w // 2
-            slope, icept = np.polyfit(x, window, 1)
-            rms = float(np.sqrt(np.mean((window - (slope * x + icept)) ** 2)))
-            if abs(slope) < STRIP_MAX_FALL and rms < STRIP_MAX_RMS_M and (best is None or abs(c) < abs(best[0])):
-                best = (c, float(icept))
-        if best is not None:
-            strip_at[j], strip_z[j] = best
-    for a, b in _runs(flagged):
+    more = int(round(OFF_ROAD_JOIN_M / step))
+    joined = np.convolve(flagged, np.ones(2 * more + 1), "same") > 0
+    for a, b in _runs(joined & fine):
         sel = np.flatnonzero((idx >= a) & (idx < b))
-        found = sel[np.isfinite(strip_at[sel])]
-        side = np.sign(np.median(strip_at[found])) if len(found) else 0.0
-        same = found[np.sign(strip_at[found]) == side] if side else found[:0]
-        # Enough strips on one side, reaching both ends of the stretch: use them. Otherwise profile it as coarse.
-        if len(same) >= max(3, len(sel) // 3) and idx[same[0]] - a <= 4 * OFF_ROAD_STEP_M / step \
-                and b - 1 - idx[same[-1]] <= 4 * OFF_ROAD_STEP_M / step:
-            stations = np.arange(a, b)
-            out.z[a:b] = np.interp(s[stations], s[idx[same]], strip_z[same])
-            out.strip_offset[a:b] = np.interp(s[stations], s[idx[same]], strip_at[same])
-        else:
-            out.coarse[a:b] = True
+        ends = (z_raw[a - 1] if a else np.nan, z_raw[b] if b < n else np.nan)
+        # The line itself comes first among each cross-section's strips.
+        own = [[0.0, z_raw[idx[j]], FALL_COST * fall[j] ** 2] for j in sel]
+        rows, picked = _road_path([np.vstack([[o] if np.isfinite(o).all() else np.zeros((0, 3)),
+                                              _strips(offsets, h[j], int(half[j]))]) for o, j in zip(own, sel)], ends)
+        beside = picked[:, 0] != 0.0
+        # Enough of them: use them. Otherwise profile it as coarse.
+        if beside[flagged[idx[sel[rows]]]].sum() < max(3, flagged[idx[sel]].sum() // 3):
+            out.coarse[a:b] = flagged[a:b]
+            continue
+        at = s[idx[sel[rows]]]
+        stations = np.arange(a, b)
+        # Between two cross-sections where the road is the line itself, the line's own heights stay.
+        k = np.clip(np.searchsorted(at, s[stations], side="right") - 1, 0, len(at) - 1)
+        off = beside[k] | beside[np.minimum(k + 1, len(at) - 1)]
+        out.z[stations[off]] = np.interp(s[stations[off]], at, picked[:, 1])
+        out.strip_offset[stations[off]] = np.interp(s[stations[off]], at, picked[:, 0])
     return out
+
+
+def _strips(offsets: np.ndarray, h: np.ndarray, half: int) -> np.ndarray:
+    """The strips along one cross-section that could be a road's: the offset of each one's middle, its height there and
+    the price of being on it (`_road_path`)."""
+    w = 2 * half + 1
+    x = np.arange(w) - half
+    windows = np.lib.stride_tricks.sliding_window_view(h, w)
+    slope, mean = _slopes(x, windows), windows.mean(axis=1)
+    rms = np.sqrt(np.mean((windows - mean[:, None] - slope[:, None] * x) ** 2, axis=1))
+    at = offsets[half: len(offsets) - half]
+    ok = (np.abs(slope) < STRIP_MAX_FALL) & (rms < HOLLOW_MAX_RMS_M) & (at != 0)  # False at a gap in the DEM (NaN)
+    price = FALL_COST * slope ** 2 + STRIP_AWAY_COST * np.abs(at) + np.where(rms > STRIP_MAX_RMS_M, HOLLOW_COST * rms, 0.0)
+    return np.column_stack([at, mean, price])[ok]
+
+
+def _road_path(strips: list[np.ndarray], ends: tuple[float, float]) -> tuple[np.ndarray, np.ndarray]:
+    """The way along the stretch from the height at one end to that at the other (NaN: the route's own end, where any
+    height will do) through one strip of each cross-section (`strips`: offset, height and price, rows (m, 3)) that
+    costs the least: its strips' prices, its climbing and falling, and its moves across. Returns the cross-sections
+    it's on and its strips there, (k, 3)."""
+    n = len(strips)
+    cost = [np.full(len(c), np.inf) for c in strips]
+    back: list[list] = [[None] * len(c) for c in strips]
+    for j, c in enumerate(strips):
+        if not len(c):
+            continue
+        if j <= STRIP_END_GAP:
+            cost[j] = np.nan_to_num(np.abs(c[:, 1] - ends[0])) + STRIP_SKIP_COST * j
+        for i in range(max(j - STRIP_GAP - 1, 0), j):
+            if not len(strips[i]):
+                continue
+            climb = np.abs(c[:, None, 1] - strips[i][None, :, 1])
+            step = (cost[i] + climb + STEEP_COST * np.maximum(climb - STEEP_GRADE * OFF_ROAD_STEP_M * (j - i), 0.0)
+                    + STRIP_SHIFT_COST * np.abs(c[:, None, 0] - strips[i][None, :, 0]) + STRIP_SKIP_COST * (j - i - 1))
+            k = step.argmin(axis=1)
+            best = step[np.arange(len(c)), k]
+            for m in np.flatnonzero(best < cost[j]):
+                cost[j][m], back[j][m] = best[m], (i, int(k[m]))
+        cost[j] = cost[j] + c[:, 2]
+    last = None
+    for j in range(max(n - STRIP_END_GAP - 1, 0), n):
+        if len(strips[j]):
+            whole = cost[j] + np.nan_to_num(np.abs(strips[j][:, 1] - ends[1])) + STRIP_SKIP_COST * (n - 1 - j)
+            m = int(whole.argmin())
+            if np.isfinite(whole[m]) and (last is None or whole[m] < last[0]):
+                last = float(whole[m]), (j, m)
+    way = []
+    at = last[1] if last else None
+    while at is not None:
+        way.append(at)
+        at = back[at[0]][at[1]]
+    way.reverse()
+    return np.array([j for j, _ in way], int), np.array([strips[j][m] for j, m in way]).reshape(-1, 3)
 
 
 def _slopes(x: np.ndarray, h: np.ndarray) -> np.ndarray:
