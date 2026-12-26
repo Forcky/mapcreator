@@ -59,15 +59,14 @@ def _qld(folder: str, name: str, epsg: int, record: str, holder: str = QUEENSLAN
     return Survey(folder, f"Queensland LiDAR Data, {name}", epsg, "qld", holder, QSPATIAL.format(record))
 
 
-# Newest first: that's the order they're laid in. All CC BY 4.0, read on 27 Dec 2026 at `record`. The papers ELVIS packs
-# with most of Queensland's are older copies of the same records (2017) from before the state opened them, and still say
-# "Limited Use Licence".
+# Newest first: that's the order they're laid in. All say CC BY 4.0 at `record`, read on 27 Dec 2026. The papers ELVIS
+# packs with ten of Queensland's name a "Limited Use Licence" instead: docs/data-sources.md has what's known of that.
 SURVEYS = (
     _qld("Lockyer_Valley_2022_LGA", "Lockyer Valley 2022", 28356, "7F5B5741-55E2-4A71-9856-F180A03CA23D"),
     Survey("ACT2020_DEM", "ACT Government 2020 LiDAR DEM", 28355, "act", ACT, ACT_LIDAR),
     _qld("Ipswich_2019_LGA", "Ipswich 2019", 28356, "3934C31E-5BE9-4164-9099-A9B7935AA8E9"),
     _qld("Brisbane_2019_Prj", "Brisbane 2019", 28356, "E5EAAFE5-3EDA-4FC6-B41E-78237CDEC0BE"),
-    _qld("Townsville_2018_Prj", "Townsville 2018", 28355, "DEE7F34F-3E9F-4A64-92D5-A53E1C0BA6DB"),
+    _qld("Townsville_2018_Prj", "Townsville 2018", 28355, "dee7f34f-3e9f-4a64-92d5-a53e1c0ba6db"),
     _qld("Moreton_Bay_2018_LGA", "Moreton Bay 2018", 28356, "6EE83860-5864-4E3F-87BF-2BE991B4C71E"),
     _qld("Toowoomba_2015_Prj", "Toowoomba-Lockyer Valley 2015", 28356, "F60B945C-3F22-4136-BDB7-42F95C99F320"),
     _qld("GoldCoast_2014_LGA", "South East Queensland 2014", 28356, "0A19A853-A7F1-46FA-AAD7-B1471E7711DF"),
@@ -77,7 +76,7 @@ SURVEYS = (
     _qld("ScenicRim_2011_LGA", "Scenic Rim 2011", 28356, "EC672207-9F9A-4E56-88FE-1C3B558B70F9"),
     _qld("SouthernDowns_2010_Rgn", "Southern Downs 2010", 28356, "0B16EF86-BF83-49E9-B4D8-F14B59665F9F"),
     _qld("Cairns_2010_Prj", "Cairns 2010", 28355, "1320946E-34F1-4DAD-8EBD-12A6AE7FAAE4"),
-    _qld("Somerset_2009_Prj", "South East Queensland 2009", 28356, "98F6DF53-5DC7-431D-8F83-4859483EE590"),
+    _qld("Somerset_2009_Prj", "South East Queensland 2009", 28356, "BFC8E002-FDFF-4F5F-9B5A-FF9AACC13148"),
 )
 
 
