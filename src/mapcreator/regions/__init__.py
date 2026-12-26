@@ -84,6 +84,9 @@ class Region:
     # stand at their own places beside the road (`core.street_lights`). The callable returns None without a mirror.
     street_lights: Callable[[list, Settings], object] | None = None
     street_lights_attribution: Attribution | None = None
+    # A council's retaining walls for a list of bboxes: (`core.retaining_walls.Wall`s, their attributions), or None where
+    # there are none to be had; the callable returns None without its mirror.
+    retaining_walls: Callable[[list, Settings], object] | None = None
     # A council's kerb restrictions for a list of bboxes (`providers.councils.kerb_use.KerbUse`), or None: the parking
     # bays, yellow lines and parking signs along its kerbs, and its driveways (`core.parking`). The callable returns
     # None without a mirror, or with one that has none.
@@ -215,25 +218,10 @@ def _tas_parcels_attribution() -> Attribution:
     return ATTRIBUTION
 
 
-def _tas_kerb_lines(boxes, settings: Settings):
-    """The councils' kerb lines (Hobart's, Glenorchy's) in the boxes, from the mirror `kerb_lines` names (or, in
-    development, `live` from their servers); None where it's not set."""
-    if not settings.kerb_lines:
-        return None
-    from mapcreator.providers.councils import kerb_lines as kl
-
-    out = kl.KerbLines()
-    for box in boxes:
-        got = (kl.live(box, settings.cache_dir, settings.user_agent) if settings.kerb_lines == "live"
-               else kl.read(settings.kerb_lines, box))
-        out.lines += got.lines
-        out.sources |= got.sources
-    return out
-
-
 def _council_kerb_lines(epsg: int) -> Callable[[list, Settings], object]:
-    """The mainland councils' kerb lines in the boxes (in `epsg`), as `_tas_kerb_lines`: Waverley's, in MGA zone 56.
-    None where the mirror isn't set, or no box is in a council's area."""
+    """The councils' kerb lines in the boxes (in `epsg`), from the mirror `kerb_lines` names (or, in development, `live`
+    from their servers): Hobart's and Glenorchy's in Tasmania, the Gold Coast's and Waverley's in MGA zone
+    56 (`providers.councils.kerb_lines.AREAS`). None where it's not set, or no box is in a council's area."""
 
     def lines(boxes, settings: Settings):
         from mapcreator.providers.councils import kerb_lines as kl
@@ -252,11 +240,39 @@ def _council_kerb_lines(epsg: int) -> Callable[[list, Settings], object]:
     return lines
 
 
+_tas_kerb_lines = _council_kerb_lines(28355)
+
+
+def _council_retaining_walls(epsg: int) -> Callable[[list, Settings], object]:
+    """The councils' retaining walls in the boxes (in `epsg`), each once, and their attributions, from the kerb lines'
+    mirror (`kerb_lines`; or, in development, `live` from their servers): the Gold Coast's, in MGA zone 56
+    (`providers.councils.retaining_walls.AREAS`). None where it's not set, or the mirror has no walls."""
+
+    def walls(boxes, settings: Settings):
+        if not settings.kerb_lines:
+            return None
+        from mapcreator.providers.councils import retaining_walls as rw
+
+        out, sources = {}, set()
+        for box in boxes:
+            if not rw.areas_for(box, epsg):
+                continue
+            got = (rw.live(box, settings.cache_dir, settings.user_agent, epsg) if settings.kerb_lines == "live"
+                   else rw.read(settings.kerb_lines, box, epsg))
+            if got is None:
+                return None
+            out |= {w.line.wkb: w for w in got[0]}
+            sources |= got[1]
+        return list(out.values()), [rw.ATTRIBUTIONS[s] for s in sorted(sources)]
+
+    return walls
+
+
 def _council_street_trees(epsg: int) -> Callable[[list, Settings], object]:
     """The councils' street trees in the boxes (in `epsg`), from the kerb lines' mirror (`kerb_lines`; or, in
     development, `live` from the councils' servers): the City of Hobart's in Tasmania, the City of Melbourne's in MGA
-    zone 55 and the City of Sydney's in zone 56 (`providers.councils.street_trees.AREAS`). None where it's not set, or
-    the mirror has no trees; boxes outside every council's area read nothing."""
+    zone 55, the Cities of Sydney's and the Gold Coast's in zone 56 (`providers.councils.street_trees.AREAS`). None where
+    it's not set, or the mirror has no trees; boxes outside every council's area read nothing."""
 
     def trees(boxes, settings: Settings):
         if not settings.kerb_lines:
@@ -1208,12 +1224,15 @@ def australia(zone: int) -> Region:
                   # `providers.nsw.speed_zones`); the two states lie in MGA zones 54 to 56.
                   speed_limits=_mainland_speed_limits(epsg) if zone in (54, 55, 56) else None,
                   speed_limits_attributions=_mainland_speed_limits_attributions() if zone in (54, 55, 56) else {},
-                  # The Cities of Melbourne's and Sydney's street trees (`providers.councils.street_trees`), in MGA
-                  # zones 55 and 56, and the ACT's (`providers.act.assets`), in zone 55.
-                  street_trees={55: _au55_street_trees, 56: _council_street_trees(28356)}.get(zone),
-                  # The ACT's kerbs (`providers.act.assets`), and Waverley Council's (`providers.councils.waverley`).
+                  # The City of Gold Coast's and Waverley Council's kerb lines (`providers.councils.kerb_lines`), in MGA zone
+                  # 56, and the ACT's (`providers.act.assets`), in zone 55.
                   kerb_lines={55: _act_kerb_lines, 56: _council_kerb_lines(28356)}.get(zone),
-                  # The ACT's street lights.
+                  # The City of Gold Coast's retaining walls (`providers.councils.retaining_walls`).
+                  retaining_walls=_council_retaining_walls(epsg) if zone == 56 else None,
+                  # The Cities of Melbourne's, Sydney's and the Gold Coast's street trees
+                  # (`providers.councils.street_trees`), in MGA zones 55 and 56, and the ACT's, in zone 55.
+                  street_trees={55: _au55_street_trees, 56: _council_street_trees(28356)}.get(zone),
+                  # The ACT's street lights (`providers.act.assets`).
                   street_lights=_act_street_lights if zone == 55 else None,
                   street_lights_attribution=_act_lights_attribution() if zone == 55 else None)
 
