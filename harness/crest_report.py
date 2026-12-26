@@ -69,7 +69,7 @@ def builds(path):
         ini = z.read(m["ai_hints.ini"]).decode("ascii", "ignore") if "ai_hints.ini" in m else ""
         key = hashlib.md5(raw + ini.encode()).hexdigest()
         if key not in groups:
-            groups[key] = dict(names=[], line=Line(raw, ini), races=[], linekey=hashlib.md5(raw).hexdigest())
+            groups[key] = dict(names=[], path=f, line=Line(raw, ini), races=[], linekey=hashlib.md5(raw).hexdigest())
         groups[key]["names"].append(f.rpartition("/")[2])
         for b, n in sorted(m.items()):
             if b.endswith(".npy"):
@@ -284,9 +284,13 @@ def main(path):
         print(f"{b['names'][0][-34:]} {t} {real[q] * 3.6:.0f} {real[q] / corner[q]:.2f} {b['now'][t] / corner[q]:.2f} R{L.R[t]:.0f} "
               f"{L.g[max(t - 60, 0):t + 1].mean():+.3f} {rows[q][2]:.2f} {len(past)} ({sum(o[3] for o in past)} following)")
 
+    places(B, (("mcnamara", 1950, 2260), ("lhd", 9480, 9720), ("cethana", 31550, 31800), ("wakefield", 40, 200)))
+
+
+def places(B, wanted):
+    """The free cars' speeds every 20 m through some places: (part of a build's name, from, to)."""
     print("\n== PLACES")
-    for word, lo, hi in (("mcnamara", 1950, 2260), ("lhd", 9480, 9720), ("adelint_after_main", 1300, 1400), ("adelint_after_main", 1790, 1890),
-                         ("cethana", 31550, 31800), ("wakefield", 40, 200), ("bend_int", 2550, 2700)):
+    for word, lo, hi in wanted:
         for b in B:
             name = next((n for n in b["names"] if word in n.lower()), None)
             if name is None or len(b["line"].s) < hi:
