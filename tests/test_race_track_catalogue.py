@@ -104,7 +104,8 @@ def test_a_listed_track_can_be_previewed_and_built(tmp_path):
                                      ip_salt="s", worker_token=TOKEN, route_guide=True), router=NoRoads())
     client = TestClient(app)
     listed = client.get("/api/race-tracks").json()
-    assert [t["key"] for t in listed] == [t.key for t in TRACKS]
+    assert {t["key"] for t in listed} == {t.key for t in TRACKS}
+    assert [t["name"] for t in listed] == sorted(t.name for t in TRACKS)
     track = next(t for t in listed if t["key"] == "symmons-plains")
     assert track["layouts"] == ["Car circuit", "Bus stop circuit"]
     preview = client.post("/api/route-preview", json={"waypoints": track["waypoints"], "circuit": True}).json()

@@ -34,6 +34,18 @@ ROAD_CIRCUITS = {
     30111085: frozenset({306192512, 1115461019, 414156370, 30111085, 30111102, 306192500, 306192503, 414156376,
                          306192504, 414156366, 306192501, 306192502, 30111107, 306192513, 306192514, 306192511,
                          414156373}),
+    # Albert Park, Melbourne, Victoria: the 5.28 km lap (OSM relation 280443).
+    15856988: frozenset({987030977, 784076843, 784076839, 987030969, 1070446542, 784087846, 987030978, 987030966,
+                         784083210, 987030982, 1050371045, 1013633268, 1013633269, 1050342733, 1021617920, 1021617874,
+                         15856988, 979723480, 987030968, 784071296, 979723479, 979723477, 1253159342, 979723478,
+                         1126808201, 987030972, 987030985, 987030974, 987030973, 784076847}),
+    # Adelaide Parklands, South Australia: the 3.22 km lap (OSM relation 3121459), a third of it on raceways.
+    405395973: frozenset({965172247, 965172244, 821075070, 1545678434, 232447345, 293388353, 567979078, 182071420,
+                          173773531, 786258692, 767664444, 821075074, 119406549, 232447330, 786258694, 821075072,
+                          7817706, 196416596, 80332886, 965172249, 405395973}),
+    # Reid Park, Townsville, Queensland: the 2.86 km lap. OpenStreetMap has no relation for it.
+    170745937: frozenset({1091992617, 170745936, 1091992616, 170745935, 170745937, 1132132006, 308753777, 186238469,
+                          308753778, 135744264, 204370861}),
 }
 
 # Tasmania's 2024 aerial photo mosaic, which facts are measured from by eye: no pixels of it are in a track. The 2020 and
@@ -49,6 +61,15 @@ THELIST_PHOTOS = Attribution(
 def circuit(way_id: int) -> int:
     """The way the track's module is named for, from any way of a circuit on public roads; any other way as it is."""
     return next((key for key, ways in ROAD_CIRCUITS.items() if way_id in ways), way_id)
+
+
+def joins(way_id: int) -> list[dict]:
+    """The pieces of a circuit on public roads that no route is found on (a raceway mapped as disused, a cycleway): each
+    a `way` and its `nodes`, as (id, longitude, latitude), from its module's `JOINS`. None for most."""
+    name = f"{__name__}.w{int(way_id)}"
+    if importlib.util.find_spec(name) is None:
+        return []
+    return getattr(importlib.import_module(name), "JOINS", {}).get("ways", [])
 
 
 def load(way_id: int, to_xy=None) -> dict:

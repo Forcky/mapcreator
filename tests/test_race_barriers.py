@@ -356,3 +356,43 @@ def test_a_mapped_rail_s_end_close_to_the_road_curls_away_from_it(y):
     on = {**rail, "id": 8, "xy": [[62.0, y], [80.0, y - 1.0]]}
     first = next(r for r in barriers.plan(venue([rail, on], **DONE), ctx) if r["id"] == "w7")
     assert np.array(first["line"])[:, 0].max() == pytest.approx(60.0, abs=0.1)
+
+
+def test_tyres_stand_before_a_mapped_wall_only_where_cars_meet_it_head_on():
+    ctx = oval()
+    across = {"id": 5, "tags": {"barrier": "wall"}, "xy": [(240, -80), (240, 80)]}  # past the end of the straight
+    beside = {"id": 6, "tags": {"barrier": "wall"}, "xy": [(-100, -62), (100, -62)]}
+    recs = barriers.plan(venue([across, beside]), ctx)
+    tyres = [r for r in recs if r["kind"] == "tyre" and "tyres by rule" in r["source"]]
+    assert tyres and all(r["id"].startswith("w5") and r["estimated"] and r["rows"] == barriers.TYRE_ROWS for r in tyres)
+    backs = [np.array(r["line"])[:, 0].mean() + barriers.depth(r) / 2 for r in tyres]
+    assert backs == pytest.approx([240 + barriers.RAIL_D / 2] * len(backs), abs=0.05)  # the wall stays where it is
+    rail = lines([r for r in recs if r["id"].startswith("w5") and r["kind"] == "rail"])
+    assert lines(tyres).length + rail.length == pytest.approx(160, abs=15)  # its open ends curl away
+    # Not where the facts say what the wall is, nor at a track whose tyre walls are mapped.
+    said = {"barrier_kinds": [{"way": 5, "kind": "rail", "source": "test"}]}
+    mapped = {"id": 7, "tags": {"barrier": "wall", "material": "tyres"}, "xy": [(-240, -20), (-240, 20)]}
+    for place in (venue([across], **said), venue([across, mapped])):
+        assert not any("tyres by rule" in r["source"] for r in barriers.plan(place, ctx))
+
+
+@pytest.mark.parametrize("gap, rows", [(1.0, None), (1.7, 1), (2.2, 2), (4.0, 3)])
+def test_tyres_before_a_close_wall_are_as_deep_as_there_is_room_for(gap, rows):
+    ctx = oval()
+    wall = barriers._record("w5", "rail", [(-50, -55 - gap), (50, -55 - gap)], source="OpenStreetMap",
+                            licence="ODbL 1.0", estimated=True)
+    got = barriers._in_front(wall, wall["xy"], ctx.tarmac, ctx)
+    assert (got and got["rows"]) == rows
+
+
+def test_a_street_circuit_is_walled_on_both_sides():
+    street = {"street_walls": {"straight_m": 2.5, "corner_m": 6.0, "source": "x", "licence": None, "estimated": True}}
+    ctx = oval()
+    found = barriers.plan(venue(**street), ctx)
+    walls = [r for r in found if r["kind"] == "concrete"]
+    assert walls and {r["kind"] for r in found} <= {"concrete", "tyre"}
+    assert all(r["fence_m"] > 0 and r["backing"] in (None, "concrete") for r in found)
+    gap = [shapely.LineString(r["line"]).distance(ctx.tarmac) for r in walls]
+    assert min(gap) >= 1.0 and max(gap) < 6.5
+    total = sum(r["length_m"] for r in found)
+    assert total > 1.8 * ctx.length

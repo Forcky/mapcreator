@@ -346,8 +346,11 @@ def tracks_for(bbox: tuple[float, float, float, float], settings: Settings, *, f
 
 
 def with_ways(data: dict, extra: dict, ids: set[int] | None = None) -> dict:
-    """`data` (Overpass-style JSON) with the ways of `extra` (those in `ids`, or all) and the nodes they use added."""
-    ways = [e for e in extra.get("elements", []) if e["type"] == "way" and (ids is None or e["id"] in ids)]
+    """`data` (Overpass-style JSON) with the ways of `extra` (those in `ids`, or all) and the nodes they use added.
+    A way `data` has already stays as it is there."""
+    known = {e["id"] for e in data["elements"] if e["type"] == "way"}
+    ways = [e for e in extra.get("elements", [])
+            if e["type"] == "way" and e["id"] not in known and (ids is None or e["id"] in ids)]
     if not ways:
         return data
     have = {e["id"] for e in data["elements"] if e["type"] == "node"}
@@ -919,7 +922,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # On the roads and the tracks, along the preview's path where it has one; then the roads and the tracks it uses
     # are what the rest of the build sees.
     if job.circuit:
-        data = race_track.as_raceways(data, np.column_stack([wx, wy]), to_xy)
+        data = race_track.as_raceways(data, np.column_stack([wx, wy]), to_xy, tracks)
     guide = None
     if job.guide:
         guide = [np.column_stack(to_xy.transform([w.lon for w in leg], [w.lat for w in leg])) if leg
@@ -938,7 +941,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if raceway is not None:
         near_it = race_track.beside(route, region, settings)
         if circuit_core.is_closed(route.xy, 0.01):
-            line = race_track.between_walls(route, facts, near_it[0])
+            line = race_track.between_walls(race_track.rounded(route, facts), facts, near_it[0])
     lon, lat = region.to_lonlat().transform(line.xy[:, 0], line.xy[:, 1])
     route_runs = runs(line, g)
     route_runs = race_track.tagged(route_runs, facts)
