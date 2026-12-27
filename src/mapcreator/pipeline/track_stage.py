@@ -35,8 +35,8 @@ from mapcreator.core import (damp, far_ground, farm_rows, ferns, landmarks, mars
 from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core.race import crowd as race_crowd, rubber
 from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5,
-                             lane_marks, package, parking, pit_boxes, rain, scenery, shrubs, signals, signs, spectators,
-                             speed_humps, stage_boards, start_line, street_lights, street_trees, stub_closures, stubs, textures,
+                             lane_marks, package, parking, pit_boxes, rain, scenery, shrubs, sign_boards, signals, signs,
+                             spectators, speed_humps, stage_boards, start_line, street_lights, street_trees, stub_closures, stubs, textures,
                              treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
                                     RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
@@ -92,7 +92,7 @@ ALPHA_REF = 0.5
 # materials bring their own, with their KN5 values (`scene.Material.night_diffuse` and `.properties`).
 NIGHT_DIFFUSE = {**furniture.NIGHT_DIFFUSE, **closures.NIGHT_DIFFUSE}
 # The signs' faces, with a little light of their own at night (`furniture.SIGN_FACE_GLOW`).
-SIGN_FACES = tuple(m.RETRO_MATERIAL for m in (furniture, signs, parking, signals, bus_stops, railways))
+SIGN_FACES = tuple(m.RETRO_MATERIAL for m in (furniture, signs, sign_boards, parking, signals, bus_stops, railways))
 
 
 PREVIEW_REACH_M = 1500.0
