@@ -994,6 +994,34 @@ def test_a_kerb_on_a_verge_narrowing_to_the_channel_s_width_leaves_no_sliver_unc
             assert not (left_out & (np.maximum(gap[:-1], gap[1:]) > 0)).any(), widths
 
 
+# -- a road authority's survey of which sides have a kerb --------------------------------------------------------------
+
+def surveyed(left, right, n=1001):
+    return {"L": np.full(n, float(left)), "R": np.full(n, float(right))}
+
+
+def test_a_survey_says_where_a_kerb_is_instead_of_the_town_rule():
+    s = straight()[0]
+    assert not plan_of(surveyed=surveyed(0, 0)).any()  # a town the survey has no kerb in
+    one = plan_of(surveyed=surveyed(1, 0))
+    assert (one.kerb["L"][10:-10] == 1).all() and not one.kerb["R"].any()  # with no buildings too, on that side alone
+    unsaid = plan_of(surveyed=surveyed(np.nan, np.nan))
+    np.testing.assert_array_equal(unsaid.kerb["L"], plan_of().kerb["L"])
+    # Only the town's own part has a footpath, unless OSM tags one.
+    town_part = (s > 320) & (s < 680)
+    assert (one.paved["L"][town_part] > 0).all() and not one.paved["L"][(s > 20) & (s < 200)].any()
+    tagged = plan_of({"highway": "residential", "sidewalk": "left"}, surveyed=surveyed(1, 1))
+    assert (tagged.paved["L"][20:-20] > 0).all() and not tagged.paved["R"].any()
+    assert one.summary["surveyed_m"] == {"kerb": {"L": 1001.0, "R": 0.0}, "none": {"L": 0.0, "R": 1001.0}}
+
+
+@pytest.mark.parametrize("cls, limit, kerbed", [("primary", "80", True), ("primary", "90", False), ("trunk", "80", True),
+                                                ("motorway", "80", False)])
+def test_a_surveyed_kerb_stands_on_roads_up_to_80_km_h(cls, limit, kerbed):
+    p = plan_of({"highway": cls, "maxspeed": limit}, centroids=np.zeros((0, 2)), surveyed=surveyed(1, 1))
+    assert p.any() == kerbed
+
+
 # -- a council's kerbs that aren't quite this road's --------------------------------------------------------------------
 
 def council_at(left, right):

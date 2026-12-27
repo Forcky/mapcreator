@@ -20,6 +20,12 @@ with BLOCK_MARGIN_M either side (a town roundabout's gap is filled once the ring
 round the ring: `core.roundabouts.kerb_fill`). Both sides of a kerbed stretch get a kerb. The job's `kerbs: none`
 draws none.
 
+**Where a road authority's survey says which sides have a kerb** (`core.road_survey`, `surveyed`; Western Australia's
+State roads), it decides instead of the rule: no kerb on a side surveyed without one, and one on a side surveyed with
+one, buildings or not, up to SURVEYED_SPEED_KMH: past that they're short lengths at turning lanes and islands. A council's own
+kerb line comes before it. Away from the rule's town streets such a kerb gets a footpath only where OSM's `sidewalk` tag
+says there is one, and a grass strip elsewhere.
+
 **Width** (Q5): kerb face to kerb face, where the run has no `width` tag, its class's median as measured against the
 councils' kerb lines (25 Nov 2026, Hobart's and Glenorchy's town roads): 8.0 m on local roads, 10.0 m tertiary,
 12.8 m secondary, primary and trunk, 7.3 m on a one-way local street, and 8.3 m on one carriageway of a divided road
@@ -141,6 +147,7 @@ CONCRETE_SURFACES = frozenset({"concrete", "concrete:plates", "concrete:lanes", 
 ASPHALT_SURFACES = frozenset({"asphalt", "chipseal"})
 # -- which stretches ------------------------------------------------------------------------------------------------
 TOWN_SPEED_KMH = 60.0
+SURVEYED_SPEED_KMH = 80.0  # a kerb a road authority surveyed is drawn on a road signed this or less
 TOWN_BUILDINGS = 8
 TOWN_RADIUS_M = 80.0
 # CBD-dense (`cbd_dense`): building walls on the reserve's edge, as half the CBD's are (estimate).
@@ -488,6 +495,11 @@ def footpath_sides(tags: dict, reversed_: bool = False) -> tuple[bool, bool]:
     return (right, left) if reversed_ else (left, right)
 
 
+def footpath_tagged(tags: dict) -> bool:
+    """Whether OSM says anything of a footpath, so that `footpath_sides` isn't only its default."""
+    return any(str(tags.get(k) or "").strip() for k in ("sidewalk", "sidewalk:both", "sidewalk:left", "sidewalk:right"))
+
+
 def footpath_surface(tags: dict, side: str, reversed_: bool = False) -> bool | None:
     """True for concrete (or pavers), False for asphalt, from OSM's `sidewalk:<side>:surface`, `sidewalk:both:surface`
     or `sidewalk:surface` on the route's `side` ("L", "R"); None where none says."""
@@ -562,6 +574,7 @@ class Plan:
     summary: dict
     council: set = field(default_factory=set)  # the councils whose kerb lines were used (`providers.councils`)
     council_kerb: dict = field(default_factory=dict)  # side -> the stations whose kerb is a council's; {} without any
+    survey_kerb: dict = field(default_factory=dict)  # side -> those a road authority's survey says have one; {} without
     # The road's width without the councils' road widths, for centreline.geojson, or None where none was used: those
     # come from another road dataset, which isn't merged with OpenStreetMap's (`docs/data-sources.md`).
     unsurveyed_width: np.ndarray | None = None
@@ -596,7 +609,8 @@ def none_plan(half_l: np.ndarray, half_r: np.ndarray, summary: dict | None = Non
 
 def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=None, blocked=None,
          centroids=(), buildings=(), parcels=None, reversed_runs=None, council=None, divided_runs=None, widths=None,
-         no_kerb=None, footpaths=None, concrete_paths: bool = False, strips: bool = False) -> Plan:
+         no_kerb=None, footpaths=None, concrete_paths: bool = False, strips: bool = False,
+         surveyed=None) -> Plan:
     """Kerbs and footpaths along the route (module notes). `run` is each station's OSM run, `run_tags` each run's
     tags, `reversed_runs` whether the route drives each against its drawn direction (for its sides) and `divided_runs`
     whether each is one carriageway of a divided road (for its width, `kerb_to_kerb`). `half_l`,
@@ -612,7 +626,9 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     on either side, is that wide (`measured_widths`). `no_kerb`: per side, the stations with no room for a kerb there
     (`own_legs.no_kerb`), or None. `footpaths`: a callable giving the footpaths mapped in a list of boxes
     (`core.streets.Street`s), or None; `concrete_paths`: whether a footpath nobody says the surface of is concrete;
-    `strips`: whether one nobody has mapped stands behind a nature strip."""
+    `strips`: whether one nobody has mapped stands behind a nature strip.
+    `surveyed`: per side, 1 where a road authority's survey has a kerb, 0 where it has none and NaN where it doesn't say
+    (`road_survey.Along.kerb`), or None."""
     s, xy, heading = np.asarray(s, float), np.asarray(xy, float), np.asarray(heading, float)
     run = np.asarray(run, int)
     n = len(s)
@@ -622,6 +638,11 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     step = float(s[1] - s[0]) if n > 1 else 1.0
     speed_ok = np.array([town_speed(t) for t in run_tags], bool)[run]
     never = np.array([never_kerbed(t) for t in run_tags], bool)[run]
+    if surveyed is not None:  # a trunk road signed 80 km/h has kerbs where they were surveyed
+        there = (np.asarray(surveyed["L"]) == 1) | (np.asarray(surveyed["R"]) == 1)
+        allowed = np.array([_base_class(t) not in NEVER_CLASSES and (maxspeed_kmh(t) or 0.0) <= SURVEYED_SPEED_KMH
+                            for t in run_tags], bool)[run]
+        never &= ~(there & allowed)
     hard = never.copy()
     if unsealed is not None:
         hard |= np.asarray(unsealed, bool)
@@ -636,6 +657,15 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     faces, bare, council_sources = _council(s, xy, heading, speed_ok & ~hard, council, one_way, divided, half_l + half_r)
     said = np.isfinite(faces["L"]) | np.isfinite(faces["R"])
     unkerbed = bare["L"] & bare["R"]
+    # Then a road authority's survey of which sides have one, where no council line says.
+    walkable = town | said
+    if surveyed is not None:
+        speeds = [maxspeed_kmh(t) for t in run_tags]
+        slow = np.array([v is None or v <= SURVEYED_SPEED_KMH for v in speeds], bool)[run] & ~hard
+        for side in "LR":
+            bare[side] = bare[side] | (~np.isfinite(faces[side]) & (np.asarray(surveyed[side]) == 0))
+        unkerbed = bare["L"] & bare["R"]
+        said = said | (slow & there)
     town = (town & ~unkerbed) | said
     kerbed = stretches(town, s, hard=hard)
     if not kerbed.any():
@@ -721,6 +751,9 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     # Footpaths.
     sides = [footpath_sides(t, rv) for t, rv in zip(run_tags, reversed_runs)]
     has = {"L": np.array([a for a, _ in sides], bool)[run], "R": np.array([b for _, b in sides], bool)[run]}
+    if surveyed is not None:  # a kerb away from the town streets has a footpath only where OSM says so
+        walkable = stretches(walkable, s, min_m=0.0) | np.array([footpath_tagged(t) for t in run_tags], bool)[run]
+        has = {side: v & walkable for side, v in has.items()}
     tagged = {side: np.array([footpath_surface(t, side, rv) for t, rv in zip(run_tags, reversed_runs)],
                              dtype=object)[run] for side in "LR"}
     path, paved, concrete = {}, {}, {}
@@ -803,6 +836,9 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     on_divided = kerbed & divided
     if on_divided.any():  # kerbed on one carriageway of a divided road (DIVIDED_KERB_TO_KERB_M)
         summary["divided_m"] = round(float(on_divided.sum() * step), 1)
+    if surveyed is not None:
+        summary["surveyed_m"] = {name: {side: round(float((np.asarray(surveyed[side]) == v).sum() * step), 1)
+                                        for side in "LR"} for name, v in (("kerb", 1), ("none", 0))}
     if council_sources:
         summary["council"] = sorted(council_sources)
         summary["council_m"] = {side: round(float((kerbed & np.isfinite(faces[side])).sum() * step), 1)
@@ -812,6 +848,7 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
         summary["council_bare_m"] = {side: round(float((kerbed & bare[side]).sum() * step), 1) for side in "LR"}
     return Plan(k, path, paved, concrete, {"L": new_l, "R": new_r}, cbd, summary, council_sources,
                 {side: np.isfinite(faces[side]) for side in "LR"} if council_sources else {},
+                {side: np.asarray(surveyed[side]) == 1 for side in "LR"} if surveyed is not None else {},
                 sum(drawn(kerb_lines, width_ease_m)) if width_sources else None,
                 {side: strip[side] & (walk[side] <= 0) for side in "LR"},
                 walk if any(w.any() for w in walk.values()) else {})
@@ -1106,7 +1143,7 @@ def unwrapped(p: Plan, wrap) -> Plan:
         return {side: wrap.back(np.asarray(v)) for side, v in sides.items()}
 
     out = Plan(back(p.kerb), back(p.path), back(p.paved), back(p.concrete), back(p.half), wrap.back(np.asarray(p.cbd)),
-               dict(p.summary), p.council, back(p.council_kerb),
+               dict(p.summary), p.council, back(p.council_kerb), back(p.survey_kerb),
                None if p.unsurveyed_width is None else wrap.back(p.unsurveyed_width), back(p.strip), back(p.walk))
     on = (out.kerb["L"][:-1] > 0) | (out.kerb["R"][:-1] > 0)  # the last station is the first again
     kerbed_m = round(float(on.sum() * wrap.step), 1)
