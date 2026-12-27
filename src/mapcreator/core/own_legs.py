@@ -1,9 +1,9 @@
 """Where a route runs back beside itself: down one side of a divided road and up the other, a narrow median between.
 
-The route stage refuses two legs within 5 m of each other (`route_stage.alongside`). Legs further apart than that are
-two carriageways, but each is built to its class's width, not to what's there: in Perth (Dec 2026) two of them 6.7 m
-apart were drawn 8.3 m kerb to kerb, so each one's kerb stood on the other's road for 80 m, and an AI car's line met
-one. So along such a stretch the road stops short of half way to the other leg (`narrowed`), it has no kerb or
+The route stage refuses two legs within 5 m of each other for over 10 m (`route_stage.alongside`). Other legs side by
+side are two carriageways, but each is built to its class's width, not to what's there: in Perth (Dec 2026) two of them
+6.7 m apart were drawn 8.3 m kerb to kerb, so each one's kerb stood on the other's road for 80 m, and an AI car's line
+met one. So along such a stretch the road stops short of half way to the other leg (`narrowed`), it has no kerb or
 footpath on that side unless there's room for one (`no_kerb`), and its verge, a bridge's skirt and its guard rails stop
 half way too (`mesh.build_ribbon`'s `leg_l`, `leg_r`; `barrier_beyond`).
 """
@@ -22,8 +22,10 @@ GAP_M = 30.0
 # It runs within about 35 degrees of this one's line, either way, and at about its height: not a road crossing over.
 PARALLEL_COS = 0.8
 LEVEL_M = 2.5
-# Legs that come nearer than this meet or cross. That isn't a median, and it's left as it is.
-MEET_M = 5.0
+# Legs that come nearer than this meet or cross. That isn't a median, and it's left as it is. The route stage lets two
+# legs within 5 m of each other through for up to 10 m (`ALONGSIDE_RUN_M`): on a street in Ballarat (Dec 2026) they came
+# to 4.85 m, and one's grass lay on the other's lane for 70 m.
+MEET_M = 3.5
 NOSE_M = 0.3  # from the road's edge to half way, at least
 KERB_ROOM_M = 2.5  # from the road's edge to half way, for a kerb and the least footpath and ground behind it
 BARRIER_CLEAR_M = 0.1  # a barrier's line stops this short of half way: the other leg's own stands as far the other side
