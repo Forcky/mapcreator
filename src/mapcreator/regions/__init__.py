@@ -71,6 +71,8 @@ class Region:
     petrol_stations: Callable[[tuple, Settings], list] | None = None
     # Car parks by bbox (`core.car_parks.CarPark`s), or None.
     car_parks: Callable[[tuple, Settings], list] | None = None
+    # Sports grounds by bbox (`core.sports_grounds.Pitch`es), or None.
+    sports_grounds: Callable[[tuple, Settings], list] | None = None
     # The streets, driveways and tracks by bbox (`core.streets.Street`s), or None: the look of the ground beside the road.
     streets: Callable[[tuple, Settings], list] | None = None
     # The footpaths and bike paths by bbox, as `core.streets.Street`s too, or None; and whether a street's footpath is
@@ -80,6 +82,8 @@ class Region:
     asphalt_footpaths: bool = False
     # Mapped fences, walls and hedges by bbox (`core.mapped_fences.Mapped`s), or None.
     fences: Callable[[tuple, Settings], list] | None = None
+    # Mapped trees and rows of trees by bbox (`core.mapped_trees.Mapped`s), or None: where no canopy model shows them.
+    mapped_trees: Callable[[tuple, Settings], list] | None = None
     # Overhead power lines (`core.power.Line`s) by bbox in the region's CRS, or None; one source per region.
     power: Callable[[tuple, Settings], list] | None = None
     power_attribution: Attribution | None = None
@@ -800,6 +804,25 @@ def _osm_car_parks(epsg: int) -> Callable[[tuple, Settings], list]:
     return parks
 
 
+def _osm_sports_grounds(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's sports grounds in a box, from the local index. None without an index, or from one built before they were
+    indexed."""
+
+    def grounds(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import sports
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return sports.sports_grounds(settings, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's sports grounds unavailable: %s", e)
+            return []
+
+    return grounds
+
+
 def _osm_streets(epsg: int, what: str = "ways") -> Callable[[tuple, Settings], list]:
     """OSM's streets, driveways and tracks in a box, from the local index; none without one, so no public server is asked for
     what's only scenery. `what`: which of `providers.osm.streets`' lists."""
@@ -841,6 +864,25 @@ def _osm_fences(epsg: int) -> Callable[[tuple, Settings], list]:
             return []
 
     return fences
+
+
+def _osm_trees(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's trees and rows of trees in a box, from the local index; none without an index, or from one built before
+    layout 8."""
+
+    def mapped_trees(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import trees
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return trees.trees(settings, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's trees unavailable: %s", e)
+            return []
+
+    return mapped_trees
 
 
 def _tas_landmarks(bbox, settings: Settings) -> list:
@@ -887,6 +929,7 @@ TASMANIA = Region(
     building_records=_tas_building_records,
     petrol_stations=_osm_petrol_stations(TASMANIA_EPSG),
     car_parks=_osm_car_parks(TASMANIA_EPSG),
+    sports_grounds=_osm_sports_grounds(TASMANIA_EPSG),
     streets=_osm_streets(TASMANIA_EPSG),
     paths=_osm_paths(TASMANIA_EPSG),
     asphalt_footpaths=True,
@@ -1525,9 +1568,11 @@ def australia(zone: int) -> Region:
                   building_records=_mainland_building_records(epsg),
                   petrol_stations=_osm_petrol_stations(epsg),
                   car_parks=_osm_car_parks(epsg),
+                  sports_grounds=_osm_sports_grounds(epsg),
                   streets=_osm_streets(epsg),
                   paths=_osm_paths(epsg),
                   fences=_osm_fences(epsg),
+                  mapped_trees=_osm_trees(epsg),
                   buildings_credits=_mainland_buildings_credits(),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
