@@ -3,12 +3,15 @@ says (`core.road_survey`). Nothing else gives one: OpenStreetMap's `shoulder` ta
 "A road survey beside OpenStreetMap"), and a road without a survey has none.
 
 **The road itself doesn't change.** Its edge (`half_left`, `half_right`) stays at the edge line, so the lanes, the AI's
-line, the side roads' mouths and what stands beside the road are where they were. The shoulder takes the inner part of
-the verge in the road's ribbon (`mesh.Ribbon`), on the verge's own slope, and the grass keeps the rest. It's named as
-road (`1ROAD_SH###`), so it drives as road.
+line and the side roads' mouths are where they were. The shoulder takes the inner part of the verge in the road's ribbon
+(`mesh.Ribbon`), on the verge's own slope, and the grass keeps the rest. It's named as road (`1ROAD_SH###`), so it
+drives as road.
 
 **How wide** (`widths`): the middle of the survey's band, eased along the road. It stops GRASS_M short of the verge's
 outer edge, so a shoulder the survey has as 2.4 m or more is drawn narrower than it is.
+
+**What stands beside the road** stands behind it: guide posts and barriers (`behind`), and the posts of signals, signs,
+bus stops and street lights (`posts`).
 
 **Where there's none:** an unsealed road, a kerbed stretch, a bridge's or a tunnel's kerb strip, and a side road's mouth.
 """
@@ -27,7 +30,8 @@ from mapcreator.core.textures import ROAD_TILE_M
 
 GRASS_M = 0.3  # of the verge left as grass beside the widest shoulder
 LEAST_M = 0.2  # a shoulder narrower than this isn't drawn
-BEHIND_M = 0.2  # a barrier or a post stands this far behind the seal
+BEHIND_M = 0.2  # a barrier or a guide post stands this far behind the seal
+POST_BEHIND_M = 0.35  # and the middle of a signal's, sign's, bus stop's or street light's post: its box is off the seal
 TAPER_M = 15.0  # it narrows to nothing over this towards a side road's mouth, a bridge or a kerb
 EASE_M = 15.0  # a shoulder's width changes over this
 GRASS_UV_M = 6.0  # the verge's own (`mesh.ribbon_meshes`)
@@ -48,10 +52,10 @@ def behind(width: np.ndarray) -> np.ndarray:
     return np.clip(np.minimum(width, VERGE_M - GRASS_M) + BEHIND_M, STANDARD_M, VERGE_M)
 
 
-def posts_clear(width: dict[str, np.ndarray] | None) -> dict[str, np.ndarray] | None:
-    """Per side and station, how far beyond the road's edge a sign's or a signal's post stands at the least (`behind`),
-    and 0 where there's no shoulder."""
-    return None if width is None else {k: np.where(w >= LEAST_M, behind(w), 0.0) for k, w in width.items()}
+def posts(width: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """How far beyond the road's edge the middle of a signal's, sign's, bus stop's or street light's post stands at the
+    least, per side and station (`signals._Road`'s `clear`): behind a shoulder of `width`, 0 where there's none."""
+    return {k: np.where(w >= LEAST_M, np.minimum(w, VERGE_M - GRASS_M) + POST_BEHIND_M, 0.0) for k, w in width.items()}
 
 
 def intervals(s, width: dict[str, np.ndarray], reverse: bool) -> list[tuple[float, float, float]]:
