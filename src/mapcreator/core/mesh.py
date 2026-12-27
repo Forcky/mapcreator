@@ -48,7 +48,7 @@ SKIRT_STEPS_M = (2.0, 5.0, 10.0)  # beyond the verge
 CHUNK_M = 200.0
 # Terrain lattice spacing by distance from the centreline: (up to metres, spacing).
 LATTICE = ((60.0, 4.0), (140.0, 8.0), (300.0, 16.0))
-CUT_LEAST_M2 = 0.05  # `cut_along` leaves off, or leaves on, less than this of a triangle
+CUT_LEAST_M2 = 0.02  # `cut_along` leaves off, or leaves on, less than this of a triangle
 POINT_CLEAR_M = 2.0
 OUTER_LATTICE_M = 32.0  # spacing beyond the last ring, out to the corridor's edge: distant hills, far towers
 LATTICE_BLOCK_M = 512.0  # the lattice is made in blocks this size, skipping those far from the road

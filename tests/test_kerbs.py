@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core import kerbs, mesh, package, section, signals, stubs, validate
+from mapcreator.core import kerbs, mesh, package, section, signals, streets, stubs, validate
 from mapcreator.core.layout import RoadModel
 from mapcreator.core.scene import LocalFrame
 from mapcreator.job import Job
@@ -379,6 +379,47 @@ def test_with_no_parcels_footpaths_take_the_standard_width():
         assert p.summary["footpath_source_m"]["parcels"] == 0
 
 
+def footpath(near_face_m, x0=0.0, x1=1000.0, ground=streets.CONCRETE, width=1.2):
+    """A footpath mapped on the left, its near edge that far behind the kerb's face (4.0 m out from the line)."""
+    y = 4.0 + near_face_m + width / 2
+    return streets.Street(shapely.LineString([(x0, y), (x1, y)]), width, streets.PATH, ground)
+
+
+def test_a_footpath_mapped_behind_a_nature_strip_leaves_grass_at_the_kerb():
+    plain = plan_of(tags={"highway": "tertiary", "width": "8"})
+    assert plain.paved["L"][500] == plain.path["L"][500] == pytest.approx(kerbs.PATH_DEFAULT_M)
+    p = plan_of(tags={"highway": "tertiary", "width": "8"}, footpaths=lambda boxes: [footpath(2.5)])
+    assert p.paved["L"][500] == 0 and p.path["L"][500] == pytest.approx(kerbs.PATH_DEFAULT_M)
+    assert p.paved["R"][500] == pytest.approx(kerbs.PATH_DEFAULT_M)  # nothing mapped there
+    kerbed = p.summary["kerbed_m"]
+    assert p.summary["nature_strip_m"] == {"L": kerbed, "R": 0.0} and p.summary["no_footpath_m"]["L"] == 0
+    # The ground at the kerb is no wider than leaves room for the mapped one, even where the parcels say so.
+    p = plan_of(tags={"highway": "tertiary", "width": "8"}, footpaths=lambda boxes: [footpath(2.0)],
+                parcels=parcels_beside(4.0 + 5.0))
+    assert p.path["L"][500] == pytest.approx(2.0, abs=0.01) and p.path["R"][500] == pytest.approx(5.0, abs=0.01)
+
+
+def test_there_is_no_nature_strip_in_front_of_shops_that_stand_on_the_footpath():
+    tags = {"highway": "tertiary", "width": "8"}
+    shops = [shapely.box(x, 4.0 + 2.5 + 1.2 + 0.4, x + 14, 30) for x in np.arange(300, 420, 18)]  # with lanes between
+    p = plan_of(tags=tags, footpaths=lambda boxes: [footpath(2.5)], buildings=shops)
+    assert p.paved["L"][360] == p.path["L"][360] == pytest.approx(2.5 + 1.2)
+    assert p.paved["L"][600] == 0 and p.summary["nature_strip_m"]["L"] > 200
+    # One house near the footpath takes no strip away.
+    p = plan_of(tags=tags, footpaths=lambda boxes: [footpath(2.5)], buildings=shops[:1])
+    assert (p.paved["L"][p.kerb["L"] > 0] == 0).all()
+
+
+def test_a_footpath_mapped_at_the_kerb_is_the_built_one_in_its_own_material():
+    for ground, concrete in ((streets.CONCRETE, True), (streets.SEALED, False)):
+        p = plan_of(tags={"highway": "tertiary", "width": "8"}, footpaths=lambda boxes: [footpath(0.4, ground=ground)],
+                    concrete_paths=not concrete)
+        assert p.paved["L"][500] == pytest.approx(kerbs.PATH_DEFAULT_M)
+        assert p.concrete["L"][500] == concrete and p.concrete["R"][500] != concrete  # the right's is what most are
+    p = plan_of(tags={"highway": "tertiary", "width": "8", "sidewalk:both:surface": "asphalt"}, concrete_paths=True)
+    assert not p.concrete["L"][500]
+
+
 def test_the_parcels_are_fetched_only_for_the_kerbed_stretches():
     asked = []
 
@@ -730,9 +771,14 @@ def test_the_kerbs_option_defaults_to_auto_and_leaves_earlier_track_ids_alone():
 
 
 class _Region:
-    def __init__(self, buildings=None, parcels=None):
-        self.buildings, self.parcels = buildings, parcels
+    def __init__(self, buildings=None, parcels=None, paths=None):
+        self.buildings, self.parcels, self.paths = buildings, parcels, paths
         self.buildings_attribution = self.parcels_attribution = None
+
+    def to_lonlat(self):
+        from mapcreator.regions import australia
+
+        return australia(55).to_lonlat()
 
 
 def _section_kerbs(tmp_path, region, kerbs_option="auto"):
@@ -761,6 +807,23 @@ def test_no_parcels_source_builds_kerbs_at_the_standard_widths_with_a_warning(tm
     assert p.any() and p.summary["parcels"] == "unavailable"
     assert p.path["L"][500] == pytest.approx(kerbs.PATH_DEFAULT_M)
     assert "land parcels unavailable" in caplog.text
+
+
+def test_the_section_stage_takes_the_region_s_footpaths_and_credits_them(tmp_path, caplog):
+    from mapcreator.pipeline import section_stage
+    from mapcreator.pipeline.workdir import WorkDir
+
+    houses = [shapely.box(x, 15, x + 8, 25) for x in np.arange(300, 700, 12)]
+    p = _section_kerbs(tmp_path, _Region(buildings=lambda b, st: houses, paths=lambda b, st: [footpath(2.5)]))
+    assert p.summary["nature_strip_m"]["L"] > 0 and p.concrete["R"][500]
+    credits = WorkDir(tmp_path).read_json(section_stage.STAGE, section_stage.ATTRIBUTIONS)
+    assert [c["dataset"] for c in credits if "paths" in c["dataset"]] == ["Streets, driveways, tracks and paths beside the road"]
+
+    def broken(bbox, settings):
+        raise OSError("down")
+
+    p = _section_kerbs(tmp_path / "b", _Region(buildings=lambda b, st: houses, paths=broken))
+    assert p.summary["nature_strip_m"]["L"] == 0 and p.paved["L"][500] > 0 and "mapped footpaths unavailable" in caplog.text
 
 
 def test_no_footprints_means_no_kerbs_and_the_build_goes_on(tmp_path, caplog):

@@ -137,7 +137,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     buildings_note = None
     stations: list = []  # petrol stations, as mapped (`core.canopies`)
     parks: list = []  # and car parks (`core.car_parks`)
-    streets: list = []  # the ground of the streets, driveways and tracks beside the road (`core.streets`)
+    streets: list = []  # the ground of the streets, driveways, tracks and paths beside the road (`core.streets`)
     if region.buildings is not None:
         bbox = centre.buffer(scenery.BUILDING_REACH_M).bounds
         try:
@@ -153,6 +153,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             parks = mesh_stage.mapped_car_parks(region, settings, xy, everything)
             beside = mesh_stage.beside_streets(region, settings, xy, everything)
             streets = beside[streets_core.SEALED] + beside[streets_core.BARE]
+            streets += [g for kind in mesh_stage.beside_paths(region, settings, c, sec).values() for g in kind]
         records = scenery.select_buildings(records, xy, building_clear, scenery.BUILDING_REACH_M)
         footprints = [b.poly for b in records]
         stations = mesh_stage.petrol_stations(region, settings, xy) if records else []

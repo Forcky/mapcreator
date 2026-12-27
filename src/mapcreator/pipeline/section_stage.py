@@ -41,7 +41,7 @@ from mapcreator.core.layout import layouts_for
 from mapcreator.job import Job, Junctions, Kerbs
 from mapcreator.pipeline import profile_stage, race_track, route_stage
 from mapcreator.pipeline.workdir import WorkDir
-from mapcreator.providers.base import OSM
+from mapcreator.providers.base import OSM, OSM_STREETS
 from mapcreator.regions import FINE_DEM_M, job_region
 
 STAGE = "03_section"
@@ -763,7 +763,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
             return None
         if out is None:
             return None
-        state["parcels"] = "ok"
+        state["parcels"], state["parcel_credits"] = "ok", list(sources)
         credits.extend(a for a in sources if a not in credits)
         return out
 
@@ -806,6 +806,21 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
             log.warning("councils' road widths unavailable (%s: %s); widths from the town-road rule", type(e).__name__, e)
             return None
 
+    path_source = getattr(region, "paths", None)
+
+    def footpaths(boxes):
+        """The footpaths mapped beside the kerbed stretches (`core.streets`); none where they can't be read."""
+        if path_source is None:
+            return []
+        try:
+            found = [p for box in boxes for p in path_source(box, settings)]
+        except Exception as e:  # noqa: BLE001 - the standard footpaths instead
+            log.warning("mapped footpaths unavailable (%s: %s); standard ones", type(e).__name__, e)
+            return []
+        if found:
+            credits.append(OSM_STREETS)
+        return found
+
     wrap = circuit_core.Wrap(c["s"], job.circuit)
     no_kerb = None
     if legs is not None:
@@ -816,7 +831,8 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
                         [r["tags"] for r in runs], wrap.out(half), wrap.out(half),
                         unsealed=wrap.out(unsealed), blocked=wrap.out(blocked), centroids=centroids, buildings=footprints,
                         parcels=parcels, reversed_runs=[bool(r.get("reversed")) for r in runs], council=council,
-                        divided_runs=[bool(r.get("divided")) for r in runs], widths=widths, no_kerb=no_kerb)
+                        divided_runs=[bool(r.get("divided")) for r in runs], widths=widths, no_kerb=no_kerb,
+                        footpaths=footpaths, concrete_paths=not getattr(region, "asphalt_footpaths", False))
     if job.circuit:
         p = kerbs_core.unwrapped(p, wrap)
     p.summary["parcels"] = state["parcels"]
@@ -827,6 +843,9 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
         work.write_json(STAGE, KERBS, {"version": kerbs_core.FORMAT_VERSION, **p.summary})
         if p.council_kerb:
             combined.write(work.stage(STAGE), "kerbs", _combined_kerbs(p, c), region.to_lonlat())
+        if state["parcels"] == "ok":
+            combined.write(work.stage(STAGE), "footpaths", _combined_footpaths(p, c, state["parcel_credits"]),
+                           region.to_lonlat())
     if credits:
         work.write_json(STAGE, ATTRIBUTIONS, [asdict(a) for a in credits])
     return p
@@ -856,6 +875,23 @@ def _combined_kerbs(p: kerbs_core.Plan, c) -> list[combined.Item]:
                 items.append(combined.Item(line.simplify(0.05), councils if p.council_kerb[side][a] else [OSM],
                                            {"side": name, "from_m": round(float(s[a]), 1),
                                             "to_m": round(float(s[min(b + 1, len(s) - 1)]), 1)}))
+    return items
+
+
+def _combined_footpaths(p: kerbs_core.Plan, c, parcels: list) -> list[combined.Item]:
+    """The back edges of the ground at the kerb, for the track's combined data (`core.combined`): a footpath's, which the
+    land parcels give, or a nature strip's, no wider than OSM's own footpath behind it leaves room for."""
+    s, items = np.asarray(c["s"], float), []
+    for side, sign, name in (("L", 1, "left"), ("R", -1, "right")):
+        on, strip = p.path[side] > 0, p.strip.get(side, np.zeros(len(s), bool))
+        offset = sign * (p.half[side] + kerbs_core.CHANNEL_M + p.path[side])
+        for a, b in combined.runs(on, strip):
+            end = s[min(b + 1, len(s) - 1)]
+            line = combined.along(c["xy"], s, s[a], end, c["heading"], offset) if on[a] else None
+            if line is not None:
+                items.append(combined.Item(line.simplify(0.05), [OSM_STREETS, *parcels] if strip[a] else parcels, {
+                    "side": name, "from_m": round(float(s[a]), 1), "to_m": round(float(end), 1),
+                    "edge_of": "nature strip" if strip[a] else "footpath" if p.paved[side][a] > 0 else "verge"}))
     return items
 
 
