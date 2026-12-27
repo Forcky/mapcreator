@@ -53,7 +53,7 @@ def test_a_single_track_has_masts_on_one_side():
 def test_three_tracks_have_a_beam_across_them():
     planned = rw.plan(doc(straight(40.0), straight(44.0), straight(48.0)), ROUTE)
     assert {sup.kind for sup in planned.supports} == {rw.PORTAL} and len(planned.wires) == 3
-    assert all(np.sort([p[1] for p in sup.masts]).tolist() == [pytest.approx(36.8), pytest.approx(51.2)] for sup in planned.supports)
+    assert all(sorted(p[1] for p in sup.masts) == [pytest.approx(36.8), pytest.approx(51.2)] for sup in planned.supports)
     assert all(len(sup.holds) == 3 for sup in planned.supports)
 
 
@@ -96,7 +96,7 @@ def test_a_mast_stands_on_no_road_street_or_building():
     house = shapely.box(290.0, 30.0, 310.0, 37.5)
     planned = rw.plan(doc(straight(40.0), straight(44.0)), ROUTE, road, [street], [house])
     p = [shapely.Point(q) for q in masts(planned)]
-    assert min(q.distance(road) for q in p) >= rw.ROAD_CLEAR_M - 1e-6
+    assert not any(q.intersects(road) for q in p)
     assert min(q.distance(street.line) for q in p) >= 4.0 + rw.ROAD_CLEAR_M - 1e-6
     assert min(q.distance(house) for q in p) >= rw.WALL_CLEAR_M - 1e-6
     assert len(planned.wires) == 2  # moved along, so no gap
@@ -221,7 +221,8 @@ def test_the_mesh_stage_builds_them_over_the_line_beside_the_road(tmp_path, monk
     np.savez_compressed(work.stage(route_stage.STAGE) / "route.npz", xy=xy, seg_run=np.zeros(40, np.int64), epsg=28355)
     work.write_json(route_stage.STAGE, "runs.json", [{"from_m": 0.0, "to_m": 400.0, "way_id": 1,
                                                      "tags": {"highway": "secondary", "surface": "asphalt", "width": "8"}}])
-    tracks = doc([(x0, y0 + 40), (x0 + 400, y0 + 40)], [(x0, y0 + 44), (x0 + 400, y0 + 44)], nodes=[], gauge_m=1.067, tunnel=False)
+    tracks = doc([(x0, y0 + 40), (x0 + 400, y0 + 40)], [(x0, y0 + 44), (x0 + 400, y0 + 44)], nodes=[], gauge_m=1.067,
+                 tunnel=False)
     work.write_json(route_stage.STAGE, railways.FILE, {"version": 1, "crossings": [], **tracks})
     profile_stage.run(job, config.load(), work)
     section_stage.run(job, config.load(), work)

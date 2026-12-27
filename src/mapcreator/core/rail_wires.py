@@ -1,20 +1,21 @@
 """The overhead wires over electric railways, with the masts and portals that hold them.
 
-The tracks, and which of them are electric, come from the map (`core.railways`): about 6,300 km of them, round Sydney, Melbourne,
-Brisbane, Perth and Adelaide and on Queensland's coal lines. Few of the masts are mapped (2,148 on 14 Dec 2026), so they stand by a
-rule, measured on those:
+The tracks, and which of them are electric, come from the map (`core.railways`): about 6,300 km of them, round Sydney,
+Melbourne, Brisbane, Perth and Adelaide and on Queensland's coal lines. Few of the masts are mapped (2,148 on 14 Dec
+2026), so they stand by a rule, measured on those:
 
-- **Where:** 3.2 m from the middle of the nearest track, 48 m apart along it in the middle case (half are 36 to 61 m), and six in
-  ten with another straight across, 10.6 m off: one each side of a pair of tracks.
-- **What holds the wires:** an arm from a mast over the track beside it. Three tracks or more have a beam across them, from a mast
-  on one side to a mast on the other.
-- **The contact wire** hangs CONTACT_M above the rails, the nominal height of the 1500 V wires in ARTC's rolling stock standard WOS 01.
-  Over it a second wire sags from support to support, and holds the first level by droppers, no more than DROPPER_M apart (Transport
-  for NSW's TS 00103.3, whose longest span is 75 m). How far apart the two are at a support, DEPTH_M, is an estimate.
+- **Where:** 3.2 m from the middle of the nearest track, 48 m apart along it in the middle case (half are 36 to 61 m), and
+  six in ten with another straight across, 10.6 m off: one each side of a pair of tracks.
+- **What holds the wires:** an arm from a mast over the track beside it. Three tracks or more have a beam across them,
+  from a mast on one side to a mast on the other.
+- **The contact wire** hangs CONTACT_M above the rails, the nominal height of the 1500 V wires in ARTC's rolling stock
+  standard WOS 01. Over it a second wire sags from support to support, and holds the first level by droppers, no more than
+  DROPPER_M apart (Transport for NSW's TS 00103.3, whose longest span is 75 m). How far apart the two are at a support,
+  DEPTH_M, is an estimate.
 
-A mast stands on no road, track or building, and moves along the line to keep clear. The wires run across a short railway bridge,
-which has none of its own, and stop at a tunnel or a bridge over the line. They're planned and built by the mesh stage, on the
-finished ground and rails. Not solid.
+A mast stands on no road, track or building, and moves along the line to keep clear. The wires run across a short railway
+bridge, which has none of its own, and stop where the route goes over the line. They're planned and built by the mesh
+stage, on the finished ground and rails. Not solid.
 """
 
 from __future__ import annotations
@@ -30,8 +31,8 @@ from mapcreator.core import streets as streets_core
 from mapcreator.core import tram_wires as tw
 from mapcreator.core.scene import LocalFrame, Material
 
-ATTRIBUTION_NOTE = ("The masts and overhead wires along the electric railways are estimated: the tracks are where OpenStreetMap maps "
-                    "them, and the masts are spaced by a rule.")
+ATTRIBUTION_NOTE = ("The masts and overhead wires along the electric railways are estimated: the tracks are where OpenStreetMap "
+                    "maps them, and the masts are spaced by a rule.")
 KINDS = ("rail", "narrow_gauge")
 STREETS = (streets_core.ROAD, streets_core.DRIVEWAY, streets_core.SERVICE, streets_core.TRACK)
 
@@ -45,7 +46,7 @@ MAST_M = 3.2
 SAME_LINE_M = 7.0  # tracks further apart than this have masts of their own
 MOST_WIDE_M = 40.0  # a yard wider than this isn't spanned
 ALONG_DEG = 15.0
-OUT_M = (0.0, 0.6, 1.2)  # a mast may stand this much further out
+OUT_M = (0.0, 0.6, 1.2, -0.7)  # a mast may stand this much further out, or closer in where the road is
 TRACK_CLEAR_M = 2.4
 WALL_CLEAR_M = 0.4
 ROAD_CLEAR_M = 1.0
@@ -108,7 +109,7 @@ class _Planner:
 
     def free(self, p: np.ndarray) -> bool:
         q = shapely.Point(p)
-        return not (shapely.dwithin(self.roads, q, ROAD_CLEAR_M) or len(self.streets.query(q, "dwithin", distance=ROAD_CLEAR_M))
+        return not (shapely.intersects(self.roads, q) or len(self.streets.query(q, "dwithin", distance=ROAD_CLEAR_M))
                     or len(self.walls.query(q, "dwithin", distance=WALL_CLEAR_M))
                     or len(self.tracks.query(q, "dwithin", distance=TRACK_CLEAR_M)))
 
@@ -163,8 +164,8 @@ class _Planner:
 def plan(doc: dict | None, route_xy: np.ndarray, roads: shapely.Geometry | None = None, streets: Sequence = (),
          buildings: Sequence = (), blocked: shapely.Geometry | None = None) -> Plan:
     """The masts along the electric tracks near a route, and the wires' places from support to support. `doc`: railways.json;
-    `roads`: the ground of the route and its side roads; `streets` and `buildings`: what's mapped beside it; `blocked`: the
-    ground with no wires over it (the route's bridges and tunnels)."""
+    `roads`: the ground of the route and its side roads, verges and all; `streets` and `buildings`: what's mapped beside it;
+    `blocked`: the ground with no wires over it (the route's bridges and tunnels)."""
     if not wired(doc):
         return Plan([], [])
     lines = tw.lines_near(doc, np.asarray(route_xy, float)[:, :2], blocked, KINDS, REACH_M)
@@ -223,7 +224,8 @@ def build(planned: Plan, frame: LocalFrame, rails: Callable, ground: Callable, r
             else:
                 parts.rod([*stand[0], wire + DEPTH_M], [*q, wire + DEPTH_M], ARM_RADIUS_M, 3)
                 parts.rod([*stand[0], wire + 0.25], [*q, wire + DEPTH_M], ARM_RADIUS_M, 3)
-                parts.rod([*(stand[0] + 0.45 * (q - stand[0])), wire + 0.25 + 0.45 * (DEPTH_M - 0.25)], [*q, wire], ARM_RADIUS_M / 2, 3)
+                part = stand[0] + 0.45 * (q - stand[0])
+                parts.rod([*part, wire + 0.25 + 0.45 * (DEPTH_M - 0.25)], [*q, wire], ARM_RADIUS_M / 2, 3)
     route = shapely.LineString(np.asarray(route_xy, float)[:, :2])
     shapely.prepare(route)
     metres = 0.0
@@ -252,10 +254,13 @@ def build(planned: Plan, frame: LocalFrame, rails: Callable, ground: Callable, r
 def _levels(planned: Plan, rails: Callable) -> dict[tuple, float]:
     """The railway's height at each place a wire is held, from the bed between the rails; where a road crosses it, from the bed
     beside the road. By the place, to the centimetre."""
-    at = np.array([q for wire in planned.wires for q in wire] + [q for sup in planned.supports for q in sup.holds]).reshape(-1, 2)
+    at = [q for wire in planned.wires for q in wire] + [q for sup in planned.supports for q in sup.holds]
+    at = np.array(at).reshape(-1, 2)
     out = np.asarray(rails(at[:, 0], at[:, 1]), float)
-    ahead = {tuple(np.round(q, 2)): (b - a) / max(np.hypot(*(b - a)), 1e-9)
-             for wire in planned.wires for q, a, b in zip(wire, wire[[0, *range(len(wire) - 1)]], wire[[*range(1, len(wire)), -1]])}
+    ahead = {}
+    for wire in planned.wires:
+        way = np.gradient(wire, axis=0)
+        ahead |= {tuple(np.round(q, 2)): w / max(np.hypot(*w), 1e-9) for q, w in zip(wire, way)}
     for k in np.flatnonzero(~np.isfinite(out)):
         way = ahead.get(tuple(np.round(at[k], 2)))
         if way is not None:
