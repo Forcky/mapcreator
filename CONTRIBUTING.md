@@ -1,6 +1,6 @@
 # Contributing to mapcreator
 
-Thanks for taking a look. mapcreator is an early-stage personal project, maintained in spare time. Small fixes are welcome as pull requests straight away. For anything bigger, open an issue first, so we can agree on the approach before you spend time on it.
+Thanks for taking a look. Small fixes are welcome as pull requests straight away. For anything bigger, open an issue first, so we can agree on the approach before you spend time on it.
 
 ## Set up
 
