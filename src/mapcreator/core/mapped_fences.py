@@ -79,6 +79,7 @@ BANDS = {SHUT: ((TIMBER, 3, 128), (SHEET, 4, 128), (BRICK, 2, 256), (STONE, 1, 2
                 (HEDGE, 1, 128)),
          OPEN: ((MESH, 1, 256), (BARS, 2, 128), (PICKET, 2, 128), (RAILS, 1, 128))}
 TALL_PX = {SHUT: 2048, OPEN: 1024}
+UPRIGHTS = (256 / 1024, 896 / 1024)  # the part of OPEN's height that's bars, pickets and posts, kept however far off
 PAD_PX = 4
 SCALED_M = {BRICK: 2.5, STONE: 2.5, HEDGE: 2.5}  # looks drawn to scale: how high their band is, and a taller one stretches it
 
@@ -110,7 +111,8 @@ class Built:
     @property
     def materials(self) -> dict[str, Material]:
         used = {m.material for m in self.meshes}
-        return {m: Material(m, m, kind="alpha_test" if m == OPEN else "opaque", properties=dict(KN5[m]))
+        return {m: Material(m, m, kind="alpha_test" if m == OPEN else "opaque", properties=dict(KN5[m]),
+                            uprights=UPRIGHTS if m == OPEN else None)
                 for m in (SHUT, OPEN) if m in used}
 
     @property
