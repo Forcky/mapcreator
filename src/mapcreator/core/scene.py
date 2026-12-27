@@ -133,6 +133,11 @@ class Scene:
             textures=meta["textures"],
         )
 
+    @staticmethod
+    def load_frame(folder: Path) -> LocalFrame:
+        """The saved scene's local frame alone, without reading its meshes: a long road's are hundreds of megabytes."""
+        return LocalFrame(**json.loads((folder / "scene.json").read_text(encoding="utf-8"))["frame"])
+
     def write_obj(self, path: Path) -> None:
         """Wavefront OBJ (Y up) for eyeballing in any 3D viewer."""
         with path.open("w", encoding="utf-8") as f:
