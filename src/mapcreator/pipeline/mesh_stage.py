@@ -2177,7 +2177,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     fades, fade_materials = crossing_roads.fade_meshes(crossed.get("built"), frame)
     meshes += fades
     # The bridges over the route (`core.crossing_roads`), and the roads crossing it as drawn.
-    deck_meshes, deck_stats = crossing_roads.decks(crossing, frame, ground_dem.sample)
+    deck_meshes, deck_stats = crossing_roads.decks(crossing, frame, ground_dem.sample,
+                                                    _TopNear(meshes, frame, ("1GRASS",)))
     meshes += deck_meshes
     (out / CROSSING_ROADS).unlink(missing_ok=True)
     cross_stats = None
