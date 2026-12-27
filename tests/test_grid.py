@@ -201,3 +201,11 @@ def test_online_txt_names_the_folders_the_most_cars_and_the_files_a_server_needs
     one = online.notes("Hill Road", "hill_road", [online.Host("Hill Road", "", 24)], off_road=True)
     assert "CONFIG_TRACK=\r\n" in one and "content/tracks/hill_road/data/surfaces.ini" in one and "models" not in one
     assert "down the middle" not in one
+
+
+def test_a_start_gate_further_in_moves_out_of_a_side_road_s_mouth_and_stays_ahead_of_the_front_row():
+    road = straight(3.2, 3000.0)
+    usual, spots = road.start_m, grid(road)
+    # Back to 5.5 m would be nearer, but it would put the front row less than 4 m behind the line.
+    assert layout.gate_distances(road, [(usual - 5.0, usual + 20.0)])[0] == usual + 20.5
+    assert grid(road) == spots and usual + 20.5 - max(d for d, _ in spots) >= 4.0

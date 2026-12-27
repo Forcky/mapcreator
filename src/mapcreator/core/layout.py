@@ -415,7 +415,7 @@ def _nearest_clear(d: float, avoid: list[tuple[float, float]], lo: float, hi: fl
 
 def gate_distances(road: RoadModel, avoid: list[tuple[float, float]] = (),
                    fits: Callable[[float], bool] | None = None) -> tuple[float, ...]:
-    """The start and finish gates, as metres from the layout's start: GATE_FROM_END_M and `finish_distance`, each
+    """The start and finish gates, as metres from the layout's start: `road.start_m` and `finish_distance`, each
     moved a few metres where it would stand in a side road's mouth (`avoid`), or where `fits` (a gate's distance) says
     an end would stand on the road as built. The start gate stays ahead of the grid's front spot and the finish leaves
     at least GATE_FROM_END_M of run-off. A circuit's: its start/finish line, placed as a start gate is, and its two
