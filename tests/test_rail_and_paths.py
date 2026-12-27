@@ -434,7 +434,7 @@ def test_a_rail_bridge_carries_ballast_and_rails_and_an_abandoned_one_has_lost_i
 
 
 def test_a_rail_bridge_mapped_shorter_than_the_gap_in_its_bank_is_carried_on_to_the_bank():
-    """Four tracks over a road in Queensland (Dec 2026): the elevation data rounds a bank's end off, so it stood 5 m too low at
+    """Four tracks over a road in Brisbane (Dec 2026): the elevation data rounds a bank's end off, so it stood 5 m too low at
     the bridge's mapped ends, and the bridge was left out."""
     cr = over_crossing("railway", half_len=12.0)  # the bank starts 10 m from the road's middle and is up at 20 m
     roads = cr["roads_crossed"]
@@ -468,7 +468,7 @@ def test_a_rail_bridge_with_no_sign_clears_the_road_as_one_with_none_does():
 
 
 def test_a_bank_that_comes_up_to_the_deck_beside_the_road_carries_it():
-    """A road cut down under a railway (Emu Plains and Wollongong, Dec 2026): no room for an abutment, and no need of one."""
+    """A road cut down under a railway (western Sydney, Dec 2026): no room for an abutment, and no need of one."""
     def steep(e, n):
         return ROAD_Z + 7.0 * np.clip((np.abs(np.asarray(n, float)) - 4.0) / 2.0, 0.0, 1.0) + 0.0 * np.asarray(e, float)
 
