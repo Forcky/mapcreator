@@ -13,6 +13,9 @@ build does, so keep the sample modest.
 With `--check`, each finished track is also looked over for faults the validator passes (`scripts/check_track.py`), and
 `report` ranks those by how many tracks have each.
 
+A router built from an extract cut round the places needs `prepare.min_network_size: 5` in its configuration: far from
+town the roads of a cut are a small network of their own, which GraphHopper leaves out as if no road were there.
+
 A sampled route is what a person clicks: points on roads in one of `AREAS`, each a few metres off the road's line, in
 five styles: both ends on one named road, from one road to another, with points in between, round a loop to a finish
 near the start, and a circuit (`Job.circuit`). Points that shape a route stand on through roads, as a person puts them
@@ -492,7 +495,7 @@ def report(args) -> None:
     if checked:
         import check_track
 
-        print(f"\nFaults in the {len(checked)} tracks checked, by how many have each (the worst: how bad @ metres along)")
+        print(f"\nFaults in {len(checked)} tracks, by how many have each (the worst: how bad @ metres along)")
         for fault, tracks in check_track.ranked(checked):
             worst = ", ".join(f"{t} {bad:g} @{at:g}" for t, bad, at in tracks[: args.examples])
             print(f"{len(tracks):4d}  {fault}: {worst}")
