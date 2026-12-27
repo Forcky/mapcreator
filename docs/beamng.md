@@ -1,0 +1,80 @@
+# BeamNG.drive: a trial
+
+`scripts/beamng_level.py` turns a finished track into a level for a second game, BeamNG.drive. It's a trial of one road, to
+judge whether a second game is worth building for. No build runs it, the website doesn't offer it, and an ordinary track is
+the same to the byte with or without it.
+
+```
+mapcreator build examples/grasstree_hill_south.json
+python scripts/beamng_level.py WORK_FOLDER OUT_FOLDER
+```
+
+`OUT_FOLDER/<name>.zip` goes in the `mods` folder of the game's user folder, as it is. The script then checks the level's
+files against each other (`core/beamng/check.py`) and says what it found.
+
+**It hasn't been opened in the game yet.** The files follow the game's public documentation; what that leaves open is listed
+at the end.
+
+## What it's made from
+
+The writer reads what the mesh, scenery and track stages left in the work folder (`core/scene.py`), so the road, the houses
+and the trees are the ones the Assetto Corsa track has.
+
+| Part | In the level |
+|---|---|
+| Ground | One terrain with a height every metre. Within 40 m of the road it's the track's own ground, with its cuttings and banks; past 90 m it's the height data; between, one gives way to the other. |
+| Road, verges, kerbs, footpaths, guard rails, houses | The track's own meshes, as Collada shapes in 500 m squares. A car feels them. |
+| Guide posts, signs, fences, letterboxes, wires | The same, but a car drives through them. |
+| Trees | Our own tree models with their three levels of detail, as the game's forest. The trunk is solid. They don't sway yet. |
+| Grass | Our own grass pieces, coloured from the ground they grow on, as the game's ground cover. |
+| Side roads | OpenStreetMap's roads in the terrain's square, drawn on the ground. A car can turn off and drive on: nothing is closed. |
+| Traffic | The route and the side roads carry lanes, for the game's own traffic. Cars keep left. |
+| Water | The track's ponds as a shiny surface. It has no depth yet: a car doesn't float or get wet. |
+| Far hills | The track's far ground outside the terrain, out to 40 km. |
+
+Left out: the closures and tape across side roads, the police cars, the invisible walls, the street lights and the rally
+boards.
+
+## Size
+
+The terrain is a square with a power of two posts a side. With a post every metre the largest is 4096 m across, so a road
+fits when it spans under about 4 km from corner to corner of the map. A longer one gets a post every second metre
+(`ground.fitting`), which is coarser beside the road; the road itself is a mesh and stays as fine.
+
+The road and its verges lie over the terrain, which is sunk under them (`ground.heights`): 3 cm at the first post in from
+their edge, then 15 cm, then 30 cm. Measured on Grasstree Hill Road at 480,000 points, the ground
+comes through the road at one of them, by 3 mm. Where a bank rises straight from the verge it covers the verge's outer edge.
+
+## Licences
+
+- **The game's terms** let players make levels and share them free of charge. They don't allow the game's own files to be
+  passed on. A level from here has none: every shape and texture is ours. It only names things the game has, such as its
+  ground models (`ASPHALT`, `GRASS`).
+- **The name** is used to say which game a level is for. We don't use its logo, and `ATTRIBUTION.txt` says we have nothing to
+  do with its maker.
+- **OpenStreetMap:** `centreline.geojson` and `side_roads.geojson` go with every level under the ODbL.
+
+## The formats, and where they're from
+
+All from [documentation.beamng.com](https://documentation.beamng.com/), read in December 2026.
+
+- **Axes:** z is up and y is north, in metres. `core.beamng.from_ac` turns our axes; it's a rotation, so triangles keep their
+  winding.
+- **`theTerrain.ter`, version 9:** a byte of version, four of size, the heights (two bytes a post), the layers (one byte a
+  post), then the materials' names. The first row is the south edge. A height in metres is the stored one times `maxHeight`
+  over 65,536.
+- **`main/.../items.level.json`:** one JSON object a line. A `SimGroup` loads the folder of its name.
+- **Materials:** version 1.5. A terrain material needs all fifteen of its pictures, and each must have exactly the size the
+  level's texture set gives.
+- **Collada:** `base00/start01`, then meshes whose names end in the height in pixels they're drawn from. `Colmesh-1` is felt
+  and not seen.
+
+## Not confirmed in the game
+
+- How the names of the ground's materials are stored in the `.ter`: we write each one's length in a byte, then its letters.
+- Whether `rotationMatrix` goes row by row, and which way a start faces. The first start is where the road heads nearly due
+  north or south, so either way it faces along the road.
+- The name of the key that says how a mesh's material feels under a tyre (`groundType`).
+- The empty node that asks the game to draw far trees as pictures (`bb__autobillboard`).
+- How strongly the terrain's middle and fine pictures show over ours.
+- Frame rates.

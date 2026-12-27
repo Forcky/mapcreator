@@ -1,0 +1,262 @@
+"""The files of a BeamNG.drive level, written from its public documentation (documentation.beamng.com, read December
+2026): the terrain block (`.ter`, version 9), Collada shapes, one-object-a-line item files and materials.
+
+What the documentation leaves open is marked "not confirmed in the game" (`docs/beamng.md` lists them).
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import struct
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from xml.etree import ElementTree
+
+import numpy as np
+from PIL import Image
+
+from mapcreator.core.beamng import persistent_id
+
+TER_VERSION = 9
+HOLE = 255  # a terrain square with no ground
+HEIGHT_STEPS = 65536  # a stored height is this many parts of the terrain's `maxHeight`
+MAX_MESH_VERTICES = 60_000
+COLLADA = "http://www.collada.org/2005/11/COLLADASchema"
+
+
+# -- terrain -------------------------------------------------------------------------
+
+def ter(heights: np.ndarray, layers: np.ndarray, materials: Sequence[str]) -> bytes:
+    """The terrain file. `heights` (u16) and `layers` (u8, an index into `materials`) are square, a power of two a side,
+    their first row the south edge and first column the west. Each name goes after its length in one byte, as the engine
+    this game's came from writes a string (not confirmed in the game: the documentation only says "string")."""
+    size = len(heights)
+    if heights.shape != (size, size) or layers.shape != heights.shape or size & (size - 1) or not size:
+        raise ValueError(f"terrain must be a power of two square, not {heights.shape} and {layers.shape}")
+    if layers.max(initial=0, where=layers != HOLE) >= len(materials):
+        raise ValueError("terrain layer without a material")
+    names = [m.encode("ascii") for m in materials]
+    if any(not 0 < len(n) < 255 for n in names):
+        raise ValueError("terrain material name too long")
+    return b"".join([struct.pack("<BI", TER_VERSION, size), heights.astype("<u2").tobytes(), layers.astype("u1").tobytes(),
+                     struct.pack("<I", len(names)), *(bytes([len(n)]) + n for n in names)])
+
+
+def read_ter(data: bytes) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    version, size = struct.unpack_from("<BI", data)
+    if version != TER_VERSION:
+        raise ValueError(f"terrain version {version}")
+    n, at = size * size, 5
+    heights = np.frombuffer(data, "<u2", n, at).reshape(size, size)
+    layers = np.frombuffer(data, "u1", n, at + 2 * n).reshape(size, size)
+    at += 3 * n
+    count, = struct.unpack_from("<I", data, at)
+    at += 4
+    names = []
+    for _ in range(count):
+        names.append(data[at + 1:at + 1 + data[at]].decode("ascii"))
+        at += 1 + data[at]
+    if at != len(data):
+        raise ValueError(f"{len(data) - at} bytes left over in the terrain file")
+    return heights, layers, names
+
+
+def ter_json(level: str, datafile: str, size: int, materials: Sequence[str]) -> dict:
+    """What goes beside the terrain file, and says how to read it."""
+    return {"version": TER_VERSION, "datafile": f"/levels/{level}/{datafile}", "size": size,
+            "binaryFormat": "version(char), size(unsigned int), heightMap(heightMapSize * heightMapItemSize), "
+                            "layerMap(layerMapSize * layerMapItemSize), materialNames",
+            "heightMapSize": size * size, "heightMapItemSize": 2, "layerMapSize": size * size, "layerMapItemSize": 1,
+            "materials": list(materials)}
+
+
+# -- shapes --------------------------------------------------------------------------
+
+@dataclass
+class Part:
+    """One material's triangles, in level axes round the shape's own origin, wound counter-clockwise seen from the side
+    their normals face. `uv` as ours are, v down from the top of the picture."""
+    material: str
+    pos: np.ndarray
+    nrm: np.ndarray
+    uv: np.ndarray
+    tri: np.ndarray
+
+
+def _rows(a: np.ndarray, fmt: str) -> str:
+    a = np.asarray(a, float) + 0.0  # no "-0.000"
+    return " ".join(np.char.mod(fmt, a).ravel().tolist())
+
+
+def _source(name: str, a: np.ndarray, params: str, fmt: str) -> str:
+    n, w = a.shape
+    return (f'<source id="{name}"><float_array id="{name}-a" count="{n * w}">{_rows(a, fmt)}</float_array><technique_common>'
+            f'<accessor source="#{name}-a" count="{n}" stride="{w}">'
+            + "".join(f'<param name="{p}" type="float"/>' for p in params) + "</accessor></technique_common></source>")
+
+
+def split(part: Part, most: int = MAX_MESH_VERTICES) -> list[Part]:
+    """The part in pieces of at most `most` vertices, each with only the vertices it uses."""
+    out, rest = [], np.asarray(part.tri)
+    while len(rest):
+        take = len(rest)
+        while True:
+            used, tri = np.unique(rest[:take], return_inverse=True)
+            if len(used) <= most:
+                break
+            take = max(1, int(take * most / len(used) * 0.98))
+        out.append(Part(part.material, part.pos[used], part.nrm[used], part.uv[used], tri.reshape(-1, 3)))
+        rest = rest[take:]
+    return out
+
+
+def dae(details: Sequence[tuple[int, Sequence[Part]]], collision: Part | None = None, billboard_px: int = 0) -> str:
+    """A Collada shape. `details`: its levels of detail as (the least height in pixels on screen it's drawn at, parts),
+    densest first. `collision`: a mesh that's felt and not seen. `billboard_px`: below the last detail, the game draws a
+    picture it takes of the shape itself, down to this many pixels."""
+    geometry, nodes, materials = [], [], {}
+    pieces = [(f"d{i}_{j}_a{px}", p) for i, (px, parts) in enumerate(details)
+              for j, p in enumerate(q for part in parts for q in split(part))]
+    if collision is not None:
+        pieces.append(("Colmesh-1", collision))
+    for i, (name, p) in enumerate(pieces):
+        m = materials.setdefault(p.material, f"m{len(materials)}")
+        uv = np.column_stack([p.uv[:, 0], 1.0 - p.uv[:, 1]])  # Collada's v goes up
+        index = " ".join(np.char.mod("%d", np.asarray(p.tri).ravel()).tolist())
+        geometry.append(
+            f'<geometry id="g{i}" name="{name}"><mesh>' + _source(f"g{i}-p", p.pos, "XYZ", "%.3f")
+            + _source(f"g{i}-n", p.nrm, "XYZ", "%.3f") + _source(f"g{i}-t", uv, "ST", "%.4f")
+            + f'<vertices id="g{i}-v"><input semantic="POSITION" source="#g{i}-p"/></vertices>'
+            f'<triangles material="{m}" count="{len(p.tri)}"><input semantic="VERTEX" source="#g{i}-v" offset="0"/>'
+            f'<input semantic="NORMAL" source="#g{i}-n" offset="0"/>'
+            f'<input semantic="TEXCOORD" source="#g{i}-t" offset="0" set="0"/><p>{index}</p></triangles></mesh></geometry>')
+        nodes.append(f'<node id="{name}" name="{name}" type="NODE"><instance_geometry url="#g{i}"><bind_material>'
+                     f'<technique_common><instance_material symbol="{m}" target="#{p.material}"/></technique_common>'
+                     "</bind_material></instance_geometry></node>")
+    if billboard_px:
+        name = f"bb__autobillboard{billboard_px}"
+        nodes.append(f'<node id="{name}" name="{name}" type="NODE"/>')
+    effects = "".join(f'<effect id="{n}-e"><profile_COMMON><technique sid="common"><lambert/></technique></profile_COMMON></effect>'
+                      for n in materials)
+    mats = "".join(f'<material id="{n}" name="{n}"><instance_effect url="#{n}-e"/></material>' for n in materials)
+    return (f'<?xml version="1.0" encoding="utf-8"?>\n<COLLADA xmlns="{COLLADA}" version="1.4.1"><asset>'
+            '<created>2026-01-01T00:00:00Z</created><modified>2026-01-01T00:00:00Z</modified>'
+            '<unit name="meter" meter="1"/><up_axis>Z_UP</up_axis></asset>'
+            f"<library_effects>{effects}</library_effects><library_materials>{mats}</library_materials>"
+            f'<library_geometries>{"\n".join(geometry)}</library_geometries>'
+            '<library_visual_scenes><visual_scene id="scene" name="scene"><node id="base00" name="base00" type="NODE">'
+            f'<node id="start01" name="start01" type="NODE">{"".join(nodes)}</node></node></visual_scene>'
+            '</library_visual_scenes><scene><instance_visual_scene url="#scene"/></scene></COLLADA>\n')
+
+
+def read_dae(text: str) -> dict[str, Part]:
+    """The meshes of a shape this module wrote, by node name, `uv` turned back to ours."""
+    root = ElementTree.fromstring(text)
+    at = f"{{{COLLADA}}}"
+    out = {}
+    meshes = {g.get("id"): g.find(f"{at}mesh") for g in root.iter(f"{at}geometry")}
+    for node in root.iter(f"{at}node"):
+        use = node.find(f"{at}instance_geometry")
+        if use is None:
+            continue
+        mesh = meshes[use.get("url")[1:]]
+        pos, nrm, uv = (np.array(a.text.split(), float) for a in mesh.iter(f"{at}float_array"))
+        uv = uv.reshape(-1, 2)
+        tri = np.array(mesh.find(f"{at}triangles/{at}p").text.split(), int).reshape(-1, 3)
+        out[node.get("name")] = Part(next(use.iter(f"{at}instance_material")).get("target")[1:], pos.reshape(-1, 3),
+                                     nrm.reshape(-1, 3), np.column_stack([uv[:, 0], 1.0 - uv[:, 1]]), tri)
+    return out
+
+
+# -- items and materials ---------------------------------------------------------------
+
+def lines(objects: Iterable[dict]) -> str:
+    """An item file: one JSON object a line."""
+    return "".join(json.dumps(o, separators=(",", ":")) + "\n" for o in objects)
+
+
+def rounded(values, digits: int = 3) -> list[float]:
+    return [round(float(v), digits) + 0.0 for v in np.asarray(values, float).ravel()]
+
+
+def facing(direction) -> list[float]:
+    """The `rotationMatrix` (row by row) that turns an object's own +y to `direction`, level."""
+    x, y = np.asarray(direction, float)[:2] / np.hypot(*np.asarray(direction, float)[:2])
+    return rounded([y, x, 0, -x, y, 0, 0, 0, 1], 6)
+
+
+def turned(degrees: float) -> list[float]:
+    """The `rotationMatrix` of a turn about the vertical, counter-clockwise seen from above."""
+    c, s = np.cos(np.radians(degrees)), np.sin(np.radians(degrees))
+    return rounded([c, -s, 0, s, c, 0, 0, 0, 1], 5)
+
+
+def material(name: str, colour: str, *, opacity: str = "", normal: str = "", roughness: float = 0.9, metallic: float = 0.0,
+             alpha_ref: int = 0, blend: bool = False, both_sides: bool = False, ground: str = "") -> dict:
+    """A mesh or decal material. `colour`, `opacity` and `normal` are texture paths; `alpha_ref` (1 to 255) cuts the
+    opacity out there, `blend` fades by it. `ground`: how it feels under a tyre, one of the game's own ground models."""
+    stage = {"baseColorMap": colour, "roughnessFactor": roughness, "metallicFactor": metallic}
+    if opacity:
+        stage["opacityMap"] = opacity
+    if normal:
+        stage["normalMap"] = normal
+    out = {"name": name, "mapTo": name, "class": "Material", "persistentId": persistent_id("material", name),
+           "version": 1.5, "Stages": [stage, {}, {}, {}]}
+    if alpha_ref:
+        out |= {"alphaTest": True, "alphaRef": alpha_ref}
+    if blend:
+        out |= {"translucent": True, "translucentBlendOp": "PreMulAlpha", "translucentZWrite": False}
+    if both_sides:
+        out["doubleSided"] = True
+    if ground:
+        out["groundType"] = ground
+    return out
+
+
+# How far off (m) a terrain material's middle and fine layers fade in and out, and how strong they are near and far.
+MACRO_DISTANCES, DETAIL_DISTANCES = (0, 10, 150, 1200), (0, 0, 30, 80)
+MACRO_TILE_M, DETAIL_TILE_M = 90.0, 3.0
+
+
+def terrain_material(name: str, ground: str, textures: dict[str, str], tile_m: float) -> dict:
+    """A terrain material. `textures`: "colour" (its own) and the shared "grey_macro", "grey_detail", "normal",
+    "normal_macro", "normal_detail", "rough", "white" and "half". All fifteen slots must be filled."""
+    out = {"class": "TerrainMaterial", "internalName": name, "name": f"{name}-{persistent_id('terrain', name)}",
+           "persistentId": persistent_id("terrain", name), "groundmodelName": ground,
+           "macroDistances": list(MACRO_DISTANCES), "detailDistances": list(DETAIL_DISTANCES),
+           "macroDistAtten": [0, 1], "detailDistAtten": [1, 0]}
+    slots = {"baseColor": ("colour", "grey_macro", "grey_detail", (0.1, 0.25), (0.2, 0.0)),
+             "normal": ("normal", "normal_macro", "normal_detail", (0.2, 0.5), (0.5, 0.0)),
+             "roughness": ("rough", "half", "half", (0.0, 0.0), (0.0, 0.0)),
+             "ao": ("white", "white", "white", None, None),
+             "height": ("half", "half", "half", (0.0, 0.0), (0.0, 0.0))}
+    for slot, (base, macro, detail, macro_s, detail_s) in slots.items():
+        for layer, tex, size in (("Base", base, tile_m), ("Macro", macro, MACRO_TILE_M), ("Detail", detail, DETAIL_TILE_M)):
+            out[f"{slot}{layer}Tex"], out[f"{slot}{layer}TexSize"] = textures[tex], size
+        if macro_s is not None:
+            out[f"{slot}MacroStrength"], out[f"{slot}DetailStrength"] = list(macro_s), list(detail_s)
+    return out
+
+
+def materials_json(materials: Iterable[dict]) -> str:
+    return json.dumps({m["name"]: m for m in materials}, indent=1) + "\n"
+
+
+# -- pictures ------------------------------------------------------------------------
+
+def power_of_two(im: Image.Image, least: int = 16) -> Image.Image:
+    size = tuple(max(least, 2 ** round(np.log2(s))) for s in im.size)
+    return im if size == im.size else im.resize(size, Image.Resampling.LANCZOS)
+
+
+def png(im: Image.Image) -> bytes:
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    return out.getvalue()
+
+
+def write(path: Path, data: str | bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data.encode("utf-8") if isinstance(data, str) else data)
