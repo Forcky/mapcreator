@@ -173,6 +173,53 @@ def test_an_outline_nobody_named_is_guessed_from_its_size_shape_and_surroundings
     assert B.guessed_kind(b, not notch) == kind
 
 
+def test_a_tall_building_of_unknown_kind_is_no_shed():
+    """Nine storeys on Canberra's Northbourne Avenue were a green tin shed (Dec 2026)."""
+    block = _poly([(0, 0), (54, 0), (54, 25), (0, 25)])
+    for b in (B.Building(block, levels=9, coverage=0.05), B.Building(block, height=30.0, coverage=0.15)):
+        for p in (B.plan(b, np.random.default_rng(s)) for s in range(20)):
+            assert p.wall in B.OFFICE_WALLS and p.roof == "flat" and p.storeys >= 8
+    # A height alone means nothing on a farm (a silo's outline), and two storeys don't make a tower.
+    assert B.guessed_kind(B.Building(block, height=30.0, coverage=0.01), True) == "shed"
+    assert B.guessed_kind(B.Building(block, levels=2, coverage=0.05), True) == "shed"
+
+
+def test_a_shed_with_floors_inside_is_one_hall():
+    p = B.plan(B.Building(_poly([(0, 0), (30, 0), (30, 18), (0, 18)]), "shed", levels=3), np.random.default_rng(1))
+    assert p.storeys == 1 and p.eave_m == pytest.approx(3 * B.STOREY_M["shed"])
+
+
+def test_a_multi_storey_car_park_has_open_decks():
+    deck = B.Building(_poly([(0, 0), (60, 0), (60, 32), (0, 32)]), "parking", levels=6)
+    p = B.plan(deck, np.random.default_rng(1))
+    assert (p.wall, p.street_wall, p.roof, p.storeys) == (B.CAR_PARK_WALL, B.CAR_PARK_WALL, "flat", 6)
+    assert {m.material for m in B.building_meshes([deck], _ground, FRAME, np.random.default_rng(1))} >= {"wall_carpark"}
+    wall = np.asarray(facades.draw("carpark", B.BAY_M["carpark"]).convert("L"), float)
+    middle = wall[:, facades.SIZE // 2]
+    assert middle[facades.SIZE // 3] < 60 < 150 < middle[int(0.8 * facades.SIZE)]  # the dark deck, the wall under it
+    # OSM's "garage" with seven floors is one, and someone's double garage tagged as a car park isn't.
+    small = _poly([(0, 0), (7, 0), (7, 6), (0, 6)])
+    assert B.from_osm_tags(deck.poly, {"building": "garage", "building:levels": "7"}).kind == "parking"
+    assert B.from_osm_tags(small, {"building": "garage", "building:levels": "2"}).kind == "shed"
+    assert B.plan(B.from_osm_tags(small, {"building": "parking"}), np.random.default_rng(1)).wall in B.SHED_WALLS
+
+
+def test_osm_s_less_common_kinds_are_known():
+    """A pump house beside the road had a glass shopfront, and a mapped pavilion was guessed from its size."""
+    hut, hall = _poly([(0, 0), (4, 0), (4, 3), (0, 3)]), _poly([(0, 0), (24, 0), (24, 14), (0, 14)])
+    for said in ("service", "utility"):
+        assert B.plan(B.from_osm_tags(hut, {"building": said}), np.random.default_rng(1)).street_wall in B.SHED_WALLS
+    for said, kind in (("pavilion", "civic"), ("flats", "apartments"), ("motel", "commercial"), ("cottage", "house")):
+        assert B.from_osm_tags(hall, {"building": said}).kind == kind
+
+
+def test_a_warehouse_with_floors_has_windows_and_a_works_none():
+    outline = _poly([(0, 0), (60, 0), (60, 32), (0, 32)])
+    plans = {n: B.plan(B.Building(outline, "industrial", levels=n), np.random.default_rng(1)) for n in (1, 2, 6)}
+    assert plans[6].wall in B.OFFICE_WALLS and plans[6].storeys == 6
+    assert plans[1].wall in B.FACTORY_WALLS and plans[2].wall in B.FACTORY_WALLS and plans[2].storeys == 1
+
+
 def test_a_farm_s_big_shed_is_not_an_office():
     """OSM names few farm buildings: one was a glass tower in a paddock (Glen Huon Road, Dec 2026)."""
     barn = _poly([(0, 0), (30, 0), (30, 18), (0, 18)])
@@ -420,7 +467,7 @@ def test_a_base_is_whole_courses_of_brick_but_a_shop_s_low_one_and_a_shed_s_are_
 @pytest.mark.parametrize("look", B.PLAIN)
 def test_gables_parapets_and_short_walls_have_the_wall_s_own_bricks(look):
     # Their bricks came out three times as big and the gables' smeared up to a point (Newtown and Brunswick, Dec 2026).
-    assert B._face(look, 0.45) == (f"plain_{look}", 0.45 / B.BAY_M[look]) and B._face(look, 4.4) == (look, 1.0)
+    assert B._face(look, 0.45) == (f"plain_{look}", 0.45 / B.BAY_M[look]) and B._face(look, B.BAY_M[look]) == (look, 1.0)
     p = B.Plan(1, 3.0, 3.0, "gable", 0.5, 0.0, 0.0, look, look, "zincalume")
     ring = np.array([(0, 0), (9, 0), (9, 6), (0, 6)], float) + [E0, N0]
     faces = {}
