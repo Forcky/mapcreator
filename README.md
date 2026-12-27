@@ -28,7 +28,7 @@ What stands on and beside the road:
 - **Town streets:** kerbs, footpaths, parking bays, bus stops, street lights, and, if you ask for them, the speed humps and raised crossings on the map.
 - **Country roads:** guard rails, guide posts, speed signs, paddock fences, gates, cattle grids and floodway signs; vineyards, orchards and crops in rows.
 - **Trees and ground:** trees typed from vegetation maps, street trees, windbreaks and avenues where the map has them, tree ferns, heath and gorse, and grass to match. Deciduous trees turn in autumn, by the date set in the game. Dry inland farmland and the tropical savanna have looks of their own.
-- **Further off:** side streets and driveways, footpaths and bike paths, fences, hedges and noise walls, buildings with roofs, petrol stations, car parks with parked cars, sports ovals and courts, rivers, lakes and the sea, power lines, railway lines and level crossings, trams' overhead wires, silos, towers, lighthouses and wind turbines.
+- **Further off:** side streets and driveways, footpaths and bike paths, fences, hedges and noise walls, buildings with roofs, petrol stations, car parks with parked cars, sports ovals and courts, rivers, lakes and the sea, power lines, railway lines and level crossings, the overhead wires over trams and electric trains, silos, towers, lighthouses and wind turbines.
 
 Where no data says exactly where something stands (farm fences, street lights, bushes, crop rows and the like), it's placed by a rule, and the track's `ATTRIBUTION.txt` says it's an estimate.
 
