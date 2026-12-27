@@ -122,7 +122,7 @@ def test_the_model_is_light_and_carries_only_its_own_textures():
 
 def _stage(tmp_path, per_ha=150.0, understorey=None, fords=()):
     n = len(S)
-    c = {"s": S, "xy": ROAD, "z": np.zeros(n), "heading": np.zeros(n)}
+    c = {"s": S, "xy": ROAD, "z": np.zeros(n), "heading": np.zeros(n), "curvature": np.zeros(n)}
     sec = {"half_left": np.full(n, 3.0), "half_right": np.full(n, 3.0)}
     vmap = SimpleNamespace(ferns_per_ha=lambda xy: np.full(len(xy), per_ha), attributions=())
     region = SimpleNamespace(understorey=understorey)

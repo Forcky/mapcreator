@@ -5,7 +5,9 @@ A point-to-point track needs:
   (L = left of the driving direction).
 - AC_PIT_k and AC_START_k: where cars spawn, one pair of dummies per grid spot
   (`grid`). The track won't load without AC_PIT_0. Content Manager offers as many
-  AI opponents as there are pit boxes less one, so a single spot meant none.
+  AI opponents as there are pit boxes less one, so a single spot meant none, and an
+  online server takes no more cars than there are pit boxes. A road long enough for
+  it has its start gate further in, with up to CARS_MAX cars behind it (`start_place`).
 - AC_HOTLAP_START_0: the hot-lap spawn, further back so the car is moving at the gate.
 
 A circuit (`core.circuit`, `RoadModel.closed`) has laps: AC_TIME_0_L/R is the start/finish line, where a point-to-point
@@ -76,9 +78,23 @@ SPAWN_BEFORE_GATE_M = 8.0
 HOTLAP_BEFORE_GATE_M = 30.0
 SPAWN_HEIGHT_M = 0.3
 GATE_OUTSIDE_EDGE_M = 0.5
-GRID_MAX = 8  # grid spots (pit boxes) per layout: the player and up to seven AI opponents
+GRID_MAX = 8  # grid spots (pit boxes) with the start gate at its usual place: the player and up to seven AI opponents
+# And on a road with room for more: the start gate goes further in, so that up to this many cars stand behind it, for
+# an online server as much as for AI opponents (`start_place`, and `docs/online.md`).
+CARS_MAX = 24
+GRID_LONG_ROAD_M = 500.0  # a road shorter than this keeps the usual place
+GRID_LONG_SHARE = 0.05  # and the gate moves in by at most this share of the road
+# A long grid stops short of a bend tighter than this: a street corner, a hairpin or a small roundabout's ring, where cars
+# two abreast would stand across each other's way out.
+GRID_BEND_RADIUS_M = 15.0
+# A long grid's cars stand as far to the sides as the road leaves room for, up to this far from the centreline: one at the
+# back drives out down the middle, or on a narrow road down the right, past those still parked, as players on a server come
+# and go.
+GRID_WIDE_SIDE_M = 2.6
+GRID_LAP_SHARE = 1 / 3  # a circuit's grid takes at most this share of its lap
 GRID_ROW_M = 8.0  # between rows, along the road
 GRID_SIDE_M = 2.0  # a pair stands this far either side of the centreline
+GRID_CAR_LONG_M = 5.0
 GRID_CAR_HALF_M = 1.0  # half a car's width, with a margin: a pair needs GRID_SIDE_M + this on both sides
 GRID_CLEAR_OF_START_M = 8.0  # the last row stays this far from the road's start (its end wall is 1 m in)
 # Every spawn stands this far off the road mesh's vertices, along and across: the mesh has a row every metre along
@@ -166,18 +182,23 @@ class RoadModel:
     closed: bool = False  # a circuit: the last station is the first again (`core.circuit`)
     start_m: float = GATE_FROM_END_M  # the start gate's place, before anything in its way moves it
     race_grid: RaceGrid | None = None  # a race track's painted grid
+    taken: frozenset[int] = frozenset()  # grid spots left out, as something solid stands too near (`leave_out_taken`)
 
     @classmethod
     def from_arrays(cls, s, xy, z, heading, curvature, grade, half_l, half_r, slope_l, slope_r,
                     reverse: bool, kerb_l=None, kerb_r=None) -> "RoadModel":
         closed = circuit.is_closed(xy)
         if not reverse:
-            return cls(s - s[0], xy[:, 0], xy[:, 1], z, heading, half_l, half_r, slope_l, slope_r, curvature, grade,
+            road = cls(s - s[0], xy[:, 0], xy[:, 1], z, heading, half_l, half_r, slope_l, slope_r, curvature, grade,
                        kerb_l, kerb_r, closed)
-        r = slice(None, None, -1)
-        return cls(s[-1] - s[r], xy[r, 0], xy[r, 1], z[r], heading[r] + np.pi, half_r[r], half_l[r],
-                   slope_r[r], slope_l[r], -curvature[r], -grade[r],
-                   kerb_r[r] if kerb_r is not None else None, kerb_l[r] if kerb_l is not None else None, closed)
+        else:
+            r = slice(None, None, -1)
+            road = cls(s[-1] - s[r], xy[r, 0], xy[r, 1], z[r], heading[r] + np.pi, half_r[r], half_l[r],
+                       slope_r[r], slope_l[r], -curvature[r], -grade[r],
+                       kerb_r[r] if kerb_r is not None else None, kerb_l[r] if kerb_l is not None else None, closed)
+        if not closed:
+            road.start_m = start_place(road)
+        return road
 
     def unrolled(self, start: float, before_m: float, after_m: float) -> tuple["RoadModel", float]:
         """A circuit's road as a line with two ends: from `before_m` or more before `start` to `after_m` or more past a
@@ -240,39 +261,115 @@ def finish_distance(length: float) -> float:
     return length - max(GATE_FROM_END_M, min(RUNOFF_M, RUNOFF_SHARE * length))
 
 
-def grid(road: RoadModel) -> list[tuple[float, float]]:
-    """Grid spots as (distance along the layout, offset from the centreline, + = left), front first.
+def start_place(road: RoadModel) -> float:
+    """Where a road with two ends has its start gate: GATE_FROM_END_M in, or further where that gives more cars a place
+    behind it (`_long_grid`), only as far as the most cars need, on a road of GRID_LONG_ROAD_M or more. It moves in by at
+    most GRID_LONG_SHARE of the road, so a short or narrow road has as many cars as fit in that, and one where no more fit
+    than before keeps the usual place."""
+    best, cars = GATE_FROM_END_M, len(_usual_grid(road, GATE_FROM_END_M, GRID_MAX))
+    if road.length < GRID_LONG_ROAD_M:
+        return best
+    most = GATE_FROM_END_M + GRID_LONG_SHARE * road.length
+    for start in np.arange(GATE_FROM_END_M, most, GRID_ROW_M)[1:]:
+        n = len(_long_grid(road, float(start)))
+        if n > cars:
+            best, cars = float(start), n
+        if cars >= CARS_MAX:
+            break
+    return best
 
-    Spot 0 is on the centreline, SPAWN_BEFORE_GATE_M before the start gate, where M3 checked the spawn. Behind
-    it come pairs, GRID_ROW_M apart, or single file where the road is too narrow for two cars side by side, as
-    many as fit before the road's start, up to GRID_MAX. A circuit has the lap's own road behind it, so always
-    GRID_MAX, the last of them at distances below 0 where it's single file.
+
+def grid(road: RoadModel) -> list[tuple[float, float]]:
+    """Grid spots as (distance along the layout, offset from the centreline, + = left), front first, without those
+    `leave_out_taken` found something solid too near to.
+
+    With the start gate in its usual place, or on a circuit, `_usual_grid`: up to GRID_MAX, and CARS_MAX on a circuit,
+    which has the lap's own road behind its line. With the gate further in (`start_place`), `_long_grid`.
 
     A race track's cars stand in its painted boxes (`RaceGrid`), pole first.
     """
     if road.race_grid is not None:
-        g, spots = road.race_grid, []
-        for k in range(2 * g.rows):
-            d = road.start_m - g.front_m - RACE_CAR_BACK_M - (k // 2) * g.row_m
-            left = (k % 2 == 0) == (g.pole == "left")
-            p = road.at(d)
-            room = p["half_left" if left else "half_right"] - GRID_CAR_HALF_M
-            off = min(g.column_m / 2, max(room, 0.0))
-            spots.append((d, off if left else -off))
-        return spots
-    front = road.start_m - SPAWN_BEFORE_GATE_M
+        spots = _painted_grid(road, road.race_grid)
+    elif road.closed or road.start_m <= GATE_FROM_END_M:
+        spots = _usual_grid(road, road.start_m, CARS_MAX if road.closed else GRID_MAX)
+    else:
+        spots = _long_grid(road, road.start_m)
+    return [spot for k, spot in enumerate(spots) if k not in road.taken]
+
+
+def _painted_grid(road: RoadModel, g: RaceGrid) -> list[tuple[float, float]]:
+    spots = []
+    for k in range(2 * g.rows):
+        d = road.start_m - g.front_m - RACE_CAR_BACK_M - (k // 2) * g.row_m
+        left = (k % 2 == 0) == (g.pole == "left")
+        p = road.at(d)
+        room = p["half_left" if left else "half_right"] - GRID_CAR_HALF_M
+        off = min(g.column_m / 2, max(room, 0.0))
+        spots.append((d, off if left else -off))
+    return spots
+
+
+def _room(road: RoadModel, d: float) -> float:
+    """How far to either side of the centreline a car can stand at `d` with all of it on the road; a pair needs
+    GRID_SIDE_M."""
+    p = road.at(d)
+    return min(p["half_left"], p["half_right"]) - GRID_CAR_HALF_M
+
+
+def _long_grid(road: RoadModel, start_m: float) -> list[tuple[float, float]]:
+    """Rows two abreast from SPAWN_BEFORE_GATE_M before a start gate at `start_m`, GRID_ROW_M apart, back to the road's
+    start or a bend tighter than GRID_BEND_RADIUS_M, up to CARS_MAX. A pair stands as wide apart as the road has room for,
+    with a car's way out between them. Where it's too narrow for two, one stands as far to the left, with the way out on its
+    right."""
+    spots: list[tuple[float, float]] = []
+    d = start_m - SPAWN_BEFORE_GATE_M
+    while d >= GRID_CLEAR_OF_START_M and len(spots) < CARS_MAX and not _bends(road, d - GRID_CAR_LONG_M / 2, d + GRID_ROW_M):
+        off = min(_room(road, d), GRID_WIDE_SIDE_M)
+        spots += [(d, off), (d, -off)] if off >= GRID_SIDE_M else [(d, max(off, 0.0))]
+        d -= GRID_ROW_M
+    return spots[:CARS_MAX]
+
+
+def _usual_grid(road: RoadModel, start_m: float, most: int) -> list[tuple[float, float]]:
+    """Spot 0 is on the centreline, SPAWN_BEFORE_GATE_M before the start gate at `start_m`, where M3 checked the spawn.
+    Behind it come pairs, GRID_ROW_M apart, or single file where the road is too narrow for two cars side by side, as
+    many as fit before the road's start, up to `most`. A circuit has the lap's own road behind it, so always GRID_MAX, the
+    last of them at distances below 0 where it's single file; past GRID_MAX, those before the first bend tighter than
+    GRID_BEND_RADIUS_M and within GRID_LAP_SHARE of the lap."""
+    front = start_m - SPAWN_BEFORE_GATE_M
     spots = [(front, 0.0)]
     d = front
-    while len(spots) < GRID_MAX:
+    while len(spots) < most:
         d -= GRID_ROW_M
         if d < GRID_CLEAR_OF_START_M and not road.closed:  # a circuit's road runs on behind its start
             break
-        p = road.at(d)
-        if min(p["half_left"], p["half_right"]) >= GRID_SIDE_M + GRID_CAR_HALF_M:
-            spots += [(d, off) for off in (GRID_SIDE_M, -GRID_SIDE_M)][:GRID_MAX - len(spots)]
-        else:
-            spots.append((d, 0.0))
+        if len(spots) >= GRID_MAX and (front - d > GRID_LAP_SHARE * road.length or _bends(road, d, d + GRID_ROW_M)):
+            break
+        spots += ([(d, GRID_SIDE_M), (d, -GRID_SIDE_M)] if _room(road, d) >= GRID_SIDE_M else [(d, 0.0)])[:most - len(spots)]
     return spots
+
+
+def _bends(road: RoadModel, a: float, b: float) -> bool:
+    """Whether the road has a bend tighter than GRID_BEND_RADIUS_M between `a` and `b`, as distances along the layout."""
+    at = np.arange(a, b, 1.0)
+    if road.closed:
+        at = at % road.length
+    return bool((np.abs(np.interp(at, road.d, road.curvature)) > 1.0 / GRID_BEND_RADIUS_M).any())
+
+
+def leave_out_taken(road: RoadModel, frame: LocalFrame, clear: Callable[[np.ndarray], bool]) -> int:
+    """Leaves out of a longer grid the spots that aren't `clear`, asked with where the spawn stands (AC x, y and z), as a
+    post, pole or trunk beside the road is there first. How many it left out. The first GRID_MAX of a circuit and every spot
+    of a usual grid stay, as they did before there were more; and never fewer than one."""
+    first = GRID_MAX if road.closed else 0
+    if road.race_grid is not None or not (road.closed or road.start_m > GATE_FROM_END_M):
+        return 0
+    road.taken = frozenset()
+    spots = [np.array(spawn_at(road, frame, d, offset)) for name, d, offset in spawn_spots(road)
+             if name.startswith("AC_START_")]
+    taken = {k for k, at in enumerate(spots) if k >= first and not clear(at)}
+    road.taken = frozenset(taken if len(taken) < len(spots) else taken - {0})
+    return len(road.taken)
 
 
 def _forward_ac(heading: float) -> list[float]:
@@ -375,21 +472,22 @@ def logic_dummies(road: RoadModel, frame: LocalFrame, avoid: list[tuple[float, f
         for side, pos in gate_ends(road, frame, d, wider):
             out.append(Dummy(f"{prefix}_{side}", pos.tolist(), forward))
 
-    def spawn(name: str, d: float, offset: float = 0.0) -> None:
-        p = road.at(d)
-        left = np.array([-np.sin(p["heading"]), np.cos(p["heading"])])
-        e, n = np.array([p["e"], p["n"]]) + left * offset
-        # The road falls from its crown to each edge: follow it, so an offset spot sits as high above the road.
-        fall = p["slope_left"] if offset > 0 else p["slope_right"]
-        h = p["z"] - fall * abs(offset) + SPAWN_HEIGHT_M
-        out.append(Dummy(name, frame.to_ac(e, n, h).tolist(), _forward_ac(p["heading"])))
-
     names = gate_names(road)
     for prefix, d in zip(names, gates if gates is not None else gate_distances(road, avoid), strict=True):
         gate(prefix, d)
     for name, d, offset in spawn_spots(road):
-        spawn(name, d, offset)
+        out.append(Dummy(name, spawn_at(road, frame, d, offset), _forward_ac(road.at(d)["heading"])))
     return out
+
+
+def spawn_at(road: RoadModel, frame: LocalFrame, d: float, offset: float) -> list[float]:
+    """Where a spawn stands (AC x, y and z): SPAWN_HEIGHT_M above the road `offset` metres left of its centreline."""
+    p = road.at(d)
+    left = np.array([-np.sin(p["heading"]), np.cos(p["heading"])])
+    e, n = np.array([p["e"], p["n"]]) + left * offset
+    # The road falls from its crown to each edge: follow it, so an offset spot sits as high above the road.
+    fall = p["slope_left"] if offset > 0 else p["slope_right"]
+    return frame.to_ac(e, n, p["z"] - fall * abs(offset) + SPAWN_HEIGHT_M).tolist()
 
 
 def spawn_spots(road: RoadModel) -> list[tuple[str, float, float]]:

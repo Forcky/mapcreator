@@ -696,7 +696,7 @@ def _spawn_xy(job: Job, c, sec) -> np.ndarray:
     zero = np.zeros(n)
     spots = []
     for lay in layouts_for(job.layouts.value):
-        road = RoadModel.from_arrays(c["s"], c["xy"], zero, c["heading"], zero, zero, sec["half_left"],
+        road = RoadModel.from_arrays(c["s"], c["xy"], zero, c["heading"], c["curvature"], zero, sec["half_left"],
                                      sec["half_right"], zero, zero, lay.reverse)
         spots.append(spawn_xy(road))
     return np.vstack(spots)

@@ -21,7 +21,7 @@ import shapely
 from scipy.spatial import cKDTree
 
 from mapcreator.core.ai_line import AiLine
-from mapcreator.core.layout import SPAWN_HEIGHT_M, Dummy, RoadModel
+from mapcreator.core.layout import GRID_MAX, SPAWN_HEIGHT_M, Dummy, RoadModel
 from mapcreator.core.scene import LocalFrame, Mesh
 
 HALF_LENGTH_M, HALF_WIDTH_M = 2.4, 1.0  # a car's
@@ -40,6 +40,8 @@ SLOPE_MAX = 0.12  # of the ground under the car, along and across
 # Along the car, the flattest places are taken first, however far off: on 9% a car with no brake on rolled out of its
 # box and over the road (in game, 23 Dec 2026). Tyres hold about 1.5% by themselves. Across, they hold it anyway.
 ROLLS = (0.015, 0.03, 0.05, 0.08, SLOPE_MAX)
+# Past the first GRID_MAX, only places as level as the second of those: more cars aren't worth one that rolls into the lap.
+MORE_ROLLS = 2
 ROUGH_MAX_M = 0.08  # the ground's distance from level under the car, slope aside
 RISE_MAX_M = 0.2  # between points PATH_STEP_M apart on the way to the road: a kerb is 0.15 m
 PATH_STEP_M = 0.25
@@ -158,7 +160,8 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
         return int(np.searchsorted(ROLLS, abs(fit[0]))), at, float(fit[2]), p, d, side * (edge + off)
 
     def spread(boxes: list[tuple]) -> list[tuple]:
-        """The first `want` of the boxes, flattest first, that keep apart and out of each other's way out."""
+        """The first `want` of the boxes, flattest first, that keep apart and out of each other's way out; on a street
+        circuit, past GRID_MAX only level ones (`MORE_ROLLS`)."""
 
         def clash(a: tuple, b: tuple) -> bool:
             if np.hypot(*(a[1] - b[1])) < APART_M:
@@ -169,6 +172,8 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
 
         out: list[tuple] = []
         for box in sorted(boxes, key=lambda b: b[0]):  # a stable sort: the nearest first among equals
+            if len(out) >= GRID_MAX and box[0] >= MORE_ROLLS and road.race_grid is None:
+                break
             if len(out) < want and not any(clash(box, b) for b in out):
                 out.append(box)
         return out
@@ -220,9 +225,10 @@ def bends(line: AiLine) -> np.ndarray:
 def instead_of_grid(dummies: list[Dummy], boxes: list[Dummy]) -> list[Dummy]:
     """The layout's dummies with `boxes` for pit boxes. The game takes as many cars as there are boxes, so where fewer
     were found than the grid has spots, the grid is cut to match; with under two there'd be nobody to race, and the
-    grid spots stay the boxes."""
+    grid spots stay the boxes, the first GRID_MAX of them."""
     if len(boxes) < 2:
-        return dummies
+        return [d for d in dummies if not d.name.startswith(("AC_PIT_", "AC_START_"))
+                or int(d.name.rpartition("_")[2]) < GRID_MAX]
     spots = {f"AC_START_{k}" for k in range(len(boxes))}
     return [d for d in dummies if not d.name.startswith("AC_PIT_")
             and (not d.name.startswith("AC_START_") or d.name in spots)] + boxes

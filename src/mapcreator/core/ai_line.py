@@ -36,7 +36,7 @@ from scipy.ndimage import gaussian_filter1d, uniform_filter1d
 from mapcreator.core import racing_line
 from mapcreator.core.furniture import CAM_SIDE_FRICTION
 from mapcreator.core.layout import (AI_END_SHORT_M, AI_GRAVEL_PACE, AI_RUNOFF_RAMP, AI_STOP_AFTER_FINISH_M,
-                                   AI_STOP_BEFORE_BOARD_M, RoadModel, finish_distance)
+                                   AI_STOP_BEFORE_BOARD_M, GATE_FROM_END_M, RoadModel, finish_distance)
 from mapcreator.core.scene import LocalFrame
 
 LIFT_M = 0.4
@@ -719,6 +719,8 @@ def _racing(road: RoadModel, centre: CubicSpline, first: float, last: float, isl
     HOLD_BEFORE_FINISH_M before the finish gate)."""
     if hold_from is None:
         hold_from = finish_distance(road.length) - racing_line.HOLD_BEFORE_FINISH_M
+    # Over a longer grid too, as far past its start gate as past the usual one (`layout.start_place`).
+    hold_until = max(racing_line.HOLD_START_M, road.start_m + racing_line.HOLD_START_M - GATE_FROM_END_M)
     rings = ring_clearance(road, islands) if islands else None
 
     def solve(margin, start=None, clearance=None):
@@ -726,7 +728,7 @@ def _racing(road: RoadModel, centre: CubicSpline, first: float, last: float, isl
             clearance = rings if clearance is None else (np.maximum(clearance[0], rings[0]),
                                                          np.maximum(clearance[1], rings[1]))
         return racing_line.offsets(road.d, road.e, road.n, road.heading, road.curvature, road.line_left,
-                                   road.line_right, hold_until=racing_line.HOLD_START_M,
+                                   road.line_right, hold_until=hold_until,
                                    hold_from=hold_from,
                                    margin=margin, start=start, clearance=clearance)
 
