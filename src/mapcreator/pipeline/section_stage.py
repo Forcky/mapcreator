@@ -230,6 +230,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # A town roundabout's kerb and footpath round its outer edge, joined to the route's kerb (`kerb_fill`): the
         # route's kerb carried on to its mouths, and along the arc on the road's outer side.
         filled = rb_core.kerb_fill(ring_plan["roundabouts"], kerbed, c["s"])
+        # Along the arc of a ring that isn't drawn, the route's kerbs are carried straight on.
+        arcs = _ring_arcs(work, job, c)
+        filled = rb_core.kerb_through([arcs[sk["roundabout"]] for sk in ring_plan["skipped"]
+                                       if sk["roundabout"] in arcs], filled, c["s"])
         if filled is not kerbed:
             kerbed = filled
             _save_kerbs(work, kerbed)
@@ -1078,13 +1082,9 @@ def _combined_footpaths(p: kerbs_core.Plan, c, parcels: list) -> list[combined.I
     return items
 
 
-def _ring_and_ramp_stations(work: WorkDir, job: Job, c) -> np.ndarray:
-    """The stations no kerb is drawn on for a roundabout or a slip ramp (`core.kerbs`): each roundabout's arc the route
-    drives, each slip ramp's junction RAMP_BLOCK_M either side, and each shallow side road's (a fork's gore) as much.
-    Found from the route stage's records, before any stub, ring or ramp is planned (they're planned on the widths the
-    kerbs set)."""
+def _station_of(work: WorkDir, c):
+    """A distance along the route as the route stage recorded it, as a station of the centreline."""
     s, xy = np.asarray(c["s"], float), np.asarray(c["xy"], float)
-    out = np.zeros(len(s), bool)
     route_xy = np.load(work.root / route_stage.STAGE / "route.npz")["xy"]
     route_s = cl.cumulative(route_xy)
 
@@ -1092,11 +1092,32 @@ def _ring_and_ramp_stations(work: WorkDir, job: Job, c) -> np.ndarray:
         p = np.array([np.interp(m, route_s, route_xy[:, 0]), np.interp(m, route_s, route_xy[:, 1])])
         return jn._station(xy, s, p, m)
 
+    return station
+
+
+def _ring_arcs(work: WorkDir, job: Job, c) -> dict[int, tuple[int, int]]:
+    """The route's arc of each roundabout it drives, by the ring's id: its first and last rows."""
+    s, station = np.asarray(c["s"], float), _station_of(work, c)
+    out = {}
     for r in route_stage.roundabouts(work, job):
         if r.get("route_from_m") is None:
             continue
         a, b = sorted((station(float(r["route_from_m"])), station(float(r["route_to_m"]))))
-        out |= (s >= a) & (s <= b)
+        rows = np.flatnonzero((s >= a) & (s <= b))
+        if len(rows):
+            out[r["id"]] = int(rows[0]), int(rows[-1])
+    return out
+
+
+def _ring_and_ramp_stations(work: WorkDir, job: Job, c) -> np.ndarray:
+    """The stations no kerb is drawn on for a roundabout or a slip ramp (`core.kerbs`): each roundabout's arc the route
+    drives, each slip ramp's junction RAMP_BLOCK_M either side, and each shallow side road's (a fork's gore) as much.
+    Found from the route stage's records, before any stub, ring or ramp is planned (they're planned on the widths the
+    kerbs set)."""
+    s, xy = np.asarray(c["s"], float), np.asarray(c["xy"], float)
+    out = np.zeros(len(s), bool)
+    for a, b in _ring_arcs(work, job, c).values():
+        out[a:b + 1] = True
     shallow = [j for j in route_stage.junctions(work, job) if jn.gore_only(j)]
     for r in route_stage.ramps(work, job) + shallow:
         at = jn._station(xy, s, np.asarray(r["xy"], float), float(r["at_m"]))

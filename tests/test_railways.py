@@ -233,6 +233,23 @@ def test_a_tram_lies_in_the_road_it_runs_along():
     assert max(m.positions[:, 1].max() for m in meshes) == pytest.approx(rw.FLUSH_M, abs=1e-4)
 
 
+def test_light_rail_beside_the_route_is_not_drawn_along_its_kerb():
+    # Gold Coast Highway (Dec 2026): it runs in the median and meets the side streets there, 30 to 100 m apart.
+    def road(e, n):
+        return np.where((np.abs(n) <= HALF) | (np.abs(e - 425.0) < 40.0), 0.0, np.nan)
+
+    def flush_m(way, half):
+        lines = rw.tracks(rw.find({1: way}, {2: way.xy[1]}, ROUTE, ()), ROUTE, half=half)
+        return rw.build_tracks(lines, FRAME, lambda e, n: np.where(np.isfinite(road(e, n)), np.nan, 0.0), road,
+                               shapely.box(0.0, -HALF - 2.0, 1000.0, HALF + 2.0))[1]["flush_m"]
+
+    width = np.full(len(ROUTE), HALF + 2.0)
+    kerb = line([1, 2, 3], [(100.0, HALF - 0.5), (425.0, HALF - 0.5), (900.0, HALF - 0.5)], railway="light_rail")
+    assert flush_m(kerb, None) > 100 and flush_m(kerb, width) == 0
+    over = line([1, 2, 3], [(425.0, HALF + 60.0), (425.0, HALF + 30.0), (425.0, -HALF - 60.0)], railway="light_rail")
+    assert flush_m(over, width) == flush_m(over, None) > 60  # one that goes across is all there
+
+
 def test_a_tram_under_the_route_s_bridge_is_not_drawn_on_it():
     # Racecourse Road's trams in Melbourne (Dec 2026), under a freeway bridge only 2 m above the ground found there.
     doc = find({1: line([1, 2], [(300.0, -200.0), (300.0, 200.0)], railway="tram"),
