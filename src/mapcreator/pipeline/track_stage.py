@@ -35,8 +35,8 @@ from mapcreator.core import (damp, far_ground, farm_rows, ferns, landmarks, mars
 from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core.race import crowd as race_crowd, rubber
 from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5,
-                             lane_marks, package, parking, pit_boxes, rain, scenery, shrubs, signals, signs, spectators,
-                             speed_humps, stage_boards, start_line, street_lights, street_trees, stub_closures, stubs, textures,
+                             lane_marks, package, parking, pit_boxes, rain, scenery, shrubs, sign_boards, signals, signs,
+                             spectators, speed_humps, stage_boards, start_line, street_lights, street_trees, stub_closures, stubs, textures,
                              treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
                                     RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
@@ -92,7 +92,7 @@ ALPHA_REF = 0.5
 # materials bring their own, with their KN5 values (`scene.Material.night_diffuse` and `.properties`).
 NIGHT_DIFFUSE = {**furniture.NIGHT_DIFFUSE, **closures.NIGHT_DIFFUSE}
 # The signs' faces, with a little light of their own at night (`furniture.SIGN_FACE_GLOW`).
-SIGN_FACES = tuple(m.RETRO_MATERIAL for m in (furniture, signs, parking, signals, bus_stops, railways))
+SIGN_FACES = tuple(m.RETRO_MATERIAL for m in (furniture, signs, sign_boards, parking, signals, bus_stops, railways))
 
 
 PREVIEW_REACH_M = 1500.0
@@ -453,7 +453,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         [junctions.mouth_area(m, c["s"], c["xy"], sec["half_left"], sec["half_right"]) for m in mouths]
         + [ramps_core.mouth_area(r, c["xy"], c["heading"], sec["half_left"], sec["half_right"]) for r in ramps])
     lamp_scene = _street_lights(work, c, sec, kerbs, scenes, boards, [road for _, road, *_ in logic], out_root,
-                                rings, light_mouths)
+                                rings, light_mouths, shoulders.posts(shoulder) if shoulder is not None else None)
     if lamp_scene is not None:
         scenes.append(lamp_scene)
     farm_scene = farm_ground.scene(sec, out_root, summary)
@@ -1010,12 +1010,13 @@ def _race_scene(built: dict, frame, out_root) -> Scene:
 
 
 def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: dict, roads: list[RoadModel],
-                   out_root, rings: list[dict] = (), mouths=None) -> Scene | None:
+                   out_root, rings: list[dict] = (), mouths=None, clear=None) -> Scene | None:
     """The street lights (`core.street_lights`) as a scene, from the mesh stage's plan of where a column may stand; None
     without one. `rings`: the roundabouts as built, lit round their outer edge. Kept clear of what stands beside the
     road in `scenes` and `boards`, of the trees' trunks, of every layout's spawns, off the road as built (every side
-    road, kerb ramp and pram ramp of it) and out of the `mouths` of side roads and slip ramps, and out from under the
-    bridges over the route. Their records go to `STREET_LIGHTS`."""
+    road, kerb ramp and pram ramp of it) and the streets drawn on the ground beside it, out of the `mouths` of side
+    roads and slip ramps, behind the sealed shoulders (`clear`: `shoulders.posts`), and out from under the bridges over
+    the route. Their records go to `STREET_LIGHTS`."""
     (out_root / STREET_LIGHTS).unlink(missing_ok=True)
     path = work.root / mesh_stage.STAGE / mesh_stage.STREET_LIGHTS
     if not path.exists():
@@ -1033,7 +1034,7 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
     # The kerbs as the mesh stage built them: none on a roundabout's arc or along a slip ramp.
     built_kerbs = dataclasses.replace(kerbs, k=plan.kerb) if kerbs is not None else None
     road = signals._Road(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"], sec["half_right"],
-                         sec["slope_left"], sec["slope_right"], built_kerbs)
+                         sec["slope_left"], sec["slope_right"], built_kerbs, clear)
     lo, hi = np.min(c["xy"], axis=0) - 20.0, np.max(c["xy"], axis=0) + 20.0
     over = stub_closures.TopSurface(meshes, frame, [(*lo, *hi)], prefixes=OVER_THE_ROAD)
     built_road = validate.RoadSurface([_physics_node(m) for m in meshes if validate.is_road_mesh(m.name)])
@@ -1048,9 +1049,13 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
     ground = (stub_closures.TopSurface(meshes, frame, beside, prefixes=stub_closures.GROUND_PREFIXES
                                        + (kerbs_core.FOOTWAY,)) if beside else None)
 
+    # A street that's only drawn on the ground (`core.streets`) has no lamp post in it either.
+    streets = stub_closures.TopSurface([m for m in meshes if m.material == grass.BY_KEY[grass.STREET].material], frame,
+                                       [(*lo, *hi)])
+
     def on_road(en):
         x, _, z = np.asarray(frame.to_ac(en[:, 0], en[:, 1], np.zeros(len(en)))).T
-        return built_road.covers(np.column_stack([x, z]))
+        return built_road.covers(np.column_stack([x, z])) | np.isfinite(streets(*en.T))
 
     lights, missed = street_lights.place(
         plan, road, rings=street_lights.rings_for(rings, plan), trunks=trunks,

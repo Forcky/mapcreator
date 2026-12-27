@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core import furniture, mesh, shoulders
+from mapcreator.core import bus_stops, furniture, mesh, shoulders, signals
 from mapcreator.core import road_survey as rs
 from mapcreator.core.road_survey import Side, Stretch, Survey
 from mapcreator.core.scene import LocalFrame
@@ -103,6 +103,23 @@ def test_guide_posts_stand_behind_a_shoulder():
         return -z[z < 0].max() - HALF  # the near face of the left side's posts
 
     assert out(None) < 0.8 and out({"L": np.full(N, 1.7), "R": np.zeros(N)}) > 1.7
+
+
+def test_signal_sign_and_bus_stop_posts_stand_behind_a_shoulder():
+    """A road into Ballarat, Dec 2026: seven signal posts, a sign and a bus stop's post stood on the seal."""
+    half, slope = np.full(N, HALF), np.full(N, 0.03)
+    width = {"L": np.where(S < 100, 1.2, 0.0), "R": np.full(N, 2.4)}
+    clear = shoulders.posts(width)
+    road, bare = (signals._Road(S, XY, FLAT, FLAT, half, half, slope, slope, None, c) for c in (clear, None))
+    seal = {"L": 1.2, "R": mesh.VERGE_M - shoulders.GRASS_M}
+    for side, sign in (("L", 1.0), ("R", -1.0)):
+        _, n, h = road.place(50, side, signals.POST_OFFSET_M)
+        assert sign * n == pytest.approx(HALF + seal[side] + shoulders.POST_BEHIND_M)
+        assert h < bare.place(50, side, signals.POST_OFFSET_M)[2]  # further down the verge
+        assert sign * bus_stops._post_xy(road, side, 50)[1] == pytest.approx(HALF + seal[side] + shoulders.POST_BEHIND_M)
+    # No shoulder, or a post that stands further out anyway: where it was.
+    assert road.place(150, "L", signals.POST_OFFSET_M) == bare.place(150, "L", signals.POST_OFFSET_M)
+    assert road.place(50, "L", 3.0) == bare.place(50, "L", 3.0)
 
 
 def test_a_gate_reaches_past_the_shoulder_whichever_way_the_layout_runs():
