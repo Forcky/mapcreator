@@ -462,9 +462,8 @@ def _tram_wires(work: WorkDir, job: Job, settings: Settings, region, c, half_l, 
         if key in c and np.asarray(c[key], bool).any():
             on = np.asarray(c[key], bool)
             shut += streets_core.bands(xy, c["heading"], -half, half, on)
-    over = crossing_roads(work)
-    shut += [shapely.LineString(np.asarray(d["xy"], float)[:, :2]).buffer(8.0, cap_style="flat")
-             for d in (over or {}).get("decks", []) if len(d.get("xy", ())) >= 2]
+    over = crossing_roads(work) or {}
+    shut += [shapely.Polygon(d["outline"]).buffer(0) for d in over.get("decks", [])]
     supports, wires = tram_wires.plan(lines, s, xy, c["heading"], half_l, half_r, kerbs, beside or [], footprints or [],
                                       {k: ~mouths[k] for k in "LR"}, shapely.union_all(shut) if shut else None,
                                       shapely.union_all(kept) if kept else None)

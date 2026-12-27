@@ -90,6 +90,20 @@ def test_the_wires_stop_under_the_routes_bridge():
     assert not any(shapely.LineString(w).intersects(shapely.box(291.0, 0.0, 309.0, 80.0)) for w in planned.wires)
 
 
+def test_nothing_comes_up_through_a_viaduct_over_the_tracks():
+    deck = shapely.LineString([(150.0, 0.0), (450.0, 70.0)]).buffer(6.0, cap_style="flat")  # across them at a slant
+    planned = rw.plan(doc(straight(36.0), straight(40.0), straight(44.0), straight(48.0)), ROUTE, blocked=deck)
+    assert len(planned.supports) >= 6 and {sup.kind for sup in planned.supports} == {rw.PORTAL}
+    for sup in planned.supports:
+        assert shapely.distance(deck, shapely.LineString(sup.masts)) >= rw.DECK_CLEAR_M - 1e-6
+    for wire in planned.wires:
+        assert not shapely.intersects(deck, shapely.LineString(wire))
+    # Beside a track that runs along under its edge, too: there the masts' own places were in the road.
+    beside = shapely.box(0.0, 42.0, 600.0, 54.0)
+    planned = rw.plan(doc(straight(40.0)), ROUTE, blocked=beside)
+    assert (masts(planned)[:, 1] < 40.0).all() and len(planned.supports) == 13
+
+
 def test_a_mast_stands_on_no_road_street_or_building():
     road = shapely.box(95.0, 20.0, 107.0, 60.0)
     street = SimpleNamespace(line=shapely.LineString([(200.0, 0.0), (200.0, 80.0)]), width_m=8.0, kind=streets.ROAD)
