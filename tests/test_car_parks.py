@@ -96,6 +96,9 @@ def test_the_ground_is_paved_or_bare_where_a_car_park_is():
     gmap.paved, gmap.yards = yards.paved, yards
     xy = np.array([(E0 + 20, N0 + 30), (E0 + 80, N0 + 30), (E0 + 50, N0 + 30)])
     assert gmap.materials(xy, np.full(3, 30.0)).tolist() == ["terrain_paved", "terrain_bare", "terrain"]
+    assert yards.on_yard(xy).tolist() == [True, True, False]
+    edge = yards.edge_points(box(-300, -300, 300, 300), box(-300, -5, 300, 25))
+    assert (edge[:, 1] > N0 + 26).all() and {round(x - E0) for x in edge[:, 0]} >= {0, 40, 60, 100}
 
 
 def test_a_source_that_fails_costs_the_car_parks_not_the_track(tmp_path):

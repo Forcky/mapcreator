@@ -76,11 +76,12 @@ class Roofs:
         return self._tiles[key]
 
     def edge_points(self, corridor, footprint) -> np.ndarray:
-        """Points (n, 2) for the terrain along the forecourts' edges, so its triangles end there: in the `corridor`, and
-        clear of the road's own ground (`footprint`)."""
-        if not self.forecourts:
+        """Points (n, 2) for the terrain along the edges of the forecourts and bare car parks, so its triangles end there: in
+        the `corridor`, and clear of the road's own ground (`footprint`)."""
+        yards = self.forecourts + self.bare
+        if not yards:
             return np.zeros((0, 2))
-        edge = shapely.union_all(self.forecourts).simplify(EDGE_STEP_M / 4).boundary
+        edge = shapely.union_all(yards).simplify(EDGE_STEP_M / 4).boundary
         pts = shapely.get_coordinates(shapely.segmentize(edge, EDGE_STEP_M))
         near = footprint.buffer(EDGE_CLEAR_M)
         for g in (corridor, near):
@@ -94,7 +95,12 @@ class Roofs:
         return _on(self._yards, xy)
 
     def on_bare(self, xy: np.ndarray) -> np.ndarray:
+        """Whether each point is on an unsealed car park."""
         return _on(self._bare, xy)
+
+    def on_yard(self, xy: np.ndarray) -> np.ndarray:
+        """Whether each point is on either."""
+        return self.on_forecourt(xy) | self.on_bare(xy)
 
     def paved(self, xy: np.ndarray) -> np.ndarray:
         """Whether the ground at each point is a city centre's or a forecourt's."""
