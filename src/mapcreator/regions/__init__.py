@@ -116,6 +116,9 @@ class Region:
     # in the nature strips and footpaths beside that council's own kerbs (`core.street_trees`). The callable returns
     # None without a mirror, or with one that has no trees.
     street_trees: Callable[[list, Settings], object] | None = None
+    # A council's footpaths as areas for a list of bboxes (`core.kerbs.Footways`), or None where there are none to be had
+    # (`providers.councils.footpaths`).
+    footpaths: Callable[[list, Settings], object] | None = None
     # A government's street light columns for a list of bboxes, a row each (e, n, height, arm; metres; then 1 for one
     # on a timber pole, where that's known), or None: they stand at their own places beside the road
     # (`core.street_lights`). The callable returns None without a mirror.
@@ -341,8 +344,9 @@ def _council_road_widths(epsg: int) -> Callable[[list, Settings], object]:
 
 def _council_retaining_walls(epsg: int) -> Callable[[list, Settings], object]:
     """The councils' retaining walls in the boxes (in `epsg`), each once, and their attributions, from the kerb lines'
-    mirror (`kerb_lines`; or, in development, `live` from their servers): the Gold Coast's, in MGA zone 56
-    (`providers.councils.retaining_walls.AREAS`). None where it's not set, or the mirror has no walls."""
+    mirror (`kerb_lines`; or, in development, `live` from their servers): the Gold Coast's in MGA zone 56 and
+    Launceston's in Tasmania (`providers.councils.retaining_walls.AREAS`). None where it's not set, or the mirror has
+    no walls."""
 
     def walls(boxes, settings: Settings):
         if not settings.kerb_lines:
@@ -472,6 +476,23 @@ def _act_lights_attribution() -> Attribution:
     from mapcreator.providers.act.assets import LIGHTS_ATTRIBUTION
 
     return LIGHTS_ATTRIBUTION
+
+
+def _tas_footpaths(boxes, settings: Settings):
+    """The City of Hobart's footpaths in the boxes, each once, from the kerb lines' mirror (`kerb_lines`; or, in
+    development, `live` from ArcGIS Online); None where it's not set, the mirror has none, or no box is in its area."""
+    from mapcreator.core.kerbs import Footways
+    from mapcreator.providers.councils import footpaths as fp
+
+    boxes = [b for b in boxes if fp.in_area(b)]
+    if not settings.kerb_lines or not boxes:
+        return None
+    got = [fp.live(b, settings.cache_dir, settings.user_agent) if settings.kerb_lines == "live"
+           else fp.read(settings.kerb_lines, b) for b in boxes]
+    if any(g is None for g in got):
+        return None
+    areas = {area.wkb: (area, concrete) for g in got for area, concrete in g.areas}
+    return Footways(list(areas.values()), set().union(*(g.sources for g in got)))
 
 
 def _hobart_kerb_use(boxes, settings: Settings):
@@ -1150,6 +1171,8 @@ TASMANIA = Region(
     kerb_lines=_tas_kerb_lines,
     street_trees=_tas_street_trees,
     kerb_use=_tas_kerb_use,
+    footpaths=_tas_footpaths,
+    retaining_walls=_council_retaining_walls(28355),  # Launceston's
     street_lights=_council_street_lights(28355),
     street_lights_attribution=_council_lights_attribution("launceston_lights"),
     traced_lights=_osm_street_lights(TASMANIA_EPSG),

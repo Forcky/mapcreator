@@ -958,7 +958,7 @@ A post and sign at every bus stop OSM maps beside the route, with a shelter only
 
 ## Retaining walls beside the road (`core/retaining_walls.py`)
 
-Where a council maps a retaining wall above the road, the ground stands up behind a wall instead of running down to the road as a bank. Today that's the City of Gold Coast's record, from the kerb lines' mirror (docs/data-sources.md); everywhere else, and without the mirror, the ground is built as before.
+Where a council maps a retaining wall above the road, the ground stands up behind a wall instead of running down to the road as a bank. Today that's the City of Gold Coast's and the City of Launceston's records, from the kerb lines' mirror (docs/data-sources.md); everywhere else, and without the mirror, the ground is built as before.
 
 - **Which walls:** on each side, the nearest one within 30° of the road's direction and 9 m of its edge, for 4 m or more. A gap under 3 m is the same wall.
 - **The ground:** on those stations the ribbon's first column past the verge or footpath moves to the wall's foot, and its second to the wall's top, 0.35 m behind. The outer one stays on the elevation model, so the terrain past it is unchanged. The foot is level with the verge but for 3 in 100.
