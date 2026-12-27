@@ -48,7 +48,7 @@ def test_attribution_says_how_the_osm_data_was_selected(tmp_path):
 
 
 def test_attribution_says_that_street_lights_places_are_estimated(tmp_path):
-    assert track_stage.STREET_LIGHTS_LINE in _attribution(tmp_path, street_lights=True).split("\r\n")
+    assert track_stage.STREET_LIGHTS_LINE in _attribution(tmp_path, street_lights=track_stage.STREET_LIGHTS_LINE).split("\r\n")
     assert "street lights" not in _attribution(tmp_path)
 
 

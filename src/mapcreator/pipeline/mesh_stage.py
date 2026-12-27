@@ -679,6 +679,20 @@ def up_to_mouths_on_arcs(blocked: dict[str, np.ndarray], found, plan, rings, c, 
     return {k: np.where(arc, close[k], blocked[k]) for k in "LR"}
 
 
+def street_light_columns(region, settings: Settings, c) -> tuple:
+    """The street light columns a government maps round the route, (e, n, height, arm) each, and their credits; none
+    where the region has no such map, or it can't be read (the spacing rule lights the road then)."""
+    source = getattr(region, "street_lights", None)
+    if source is None:
+        return (), []
+    try:
+        got = source(kerbs_core.stretch_boxes(c["xy"], np.ones(len(c["xy"]), bool)), settings)
+    except Exception as e:  # noqa: BLE001 - the rule places them instead
+        log.warning("mapped street lights unavailable (%s: %s); spaced by the rule", type(e).__name__, e)
+        return (), []
+    return (got, [region.street_lights_attribution]) if got is not None and len(got) else ((), [])
+
+
 def speed_limits(region, settings: Settings, c, runs: list[dict], out=None):
     """The limits the furniture uses, forward and backward (`core.speed_zones`): the region's speed zones where they
     cover the route, OSM's `maxspeed` elsewhere. Returns (forward, backward, summary, credits): the summary None where
@@ -1038,10 +1052,16 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                          jurisdiction=jurisdiction, reverses=reverses)
         return rb, built, water, ground_meshes, closed
 
+    found_wrong = {}  # what `all_faults` last looked at, and found
+
     def all_faults(stubs_now, result, extra=()):
-        """`stubs.faults` with the ramps' checks alongside: their closures count as on a stub, their faults theirs."""
-        return stubs.faults(stubs_now, result[3], result[4].meshes if result[4] is not None else [], c, sec, frame,
-                            extra=list(extra) + ramps_core.checks(ramp_state["ramps"], c, sec, frame))
+        """`stubs.faults` with the ramps' checks alongside: their closures count as on a stub, their faults theirs.
+        The side roads' settling and then the ramps' ask it of the same build, which is looked at once."""
+        if found_wrong.get("result") is not result:
+            found_wrong.update(result=result, faults=stubs.faults(
+                stubs_now, result[3], result[4].meshes if result[4] is not None else [], c, sec, frame,
+                extra=list(extra) + ramps_core.checks(ramp_state["ramps"], c, sec, frame)))
+        return found_wrong["faults"]
 
     def check(stubs_now, result):
         return ramps_core.without_ramps(all_faults(stubs_now, result))
@@ -1086,6 +1106,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
         plan, (rb, built, water, meshes, closed), dropped = ramps_core.settle(
             ramp_state, lambda: stubs.settle(plan, build, check, STUB_REBUILDS, log), ramp_faults, STUB_REBUILDS, log)
+    found_wrong.clear()  # or it would hold on to the meshes
     bridge_faults = bridges_core.faults(decks.records(rb), meshes, frame) if decks and decks.spans else {}
 
     def rebuild():
@@ -1328,6 +1349,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     light_plan = lights_core.plan(c["s"], c["run"], [r["tags"] for r in runs], sec["half_left"], sec["half_right"],
                                   kerb.kerbs.k if kerb is not None else None, rails=masks,
                                   blocked=light_mouths) if place is None else None
+    columns, light_credits = street_light_columns(region, settings, c) if place is None else ((), [])
+    if len(columns):
+        light_plan = lights_core.with_columns(light_plan, c["s"], c["xy"], c["heading"], sec["half_left"],
+                                              sec["half_right"], columns)
+    if light_plan is None or not len(light_plan.columns):
+        light_credits = []
     if light_plan is not None:
         np.savez_compressed(out / STREET_LIGHTS, **light_plan.arrays())
     if not job.circuit:  # a circuit's road has no ends to wall off
@@ -1605,6 +1632,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             credits.append(credit)
     combined.write(out, "water", _combined_water(water, region), region.to_lonlat())
     credits += fence_credits
+    credits += light_credits  # the mapped street lights, where any stands beside the road
     credits += speed_credits  # the speed zones, where the signs used one
     work.write_json(STAGE, "attributions.json", [asdict(a) for a in credits])
     if settings.preview_obj:
