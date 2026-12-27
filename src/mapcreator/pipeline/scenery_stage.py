@@ -133,7 +133,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     dem = region.elevation(settings)
     dem.load_corridor(xy, profile_stage.CORRIDOR_M)
-    dem = coarse_ground.to_road(dem, c)
+    dem = mesh_stage.level_railways(coarse_ground.to_road(dem, c), work, c, sec)
 
     # Buildings first: trees must not grow through roofs.
     footprints: list = []
