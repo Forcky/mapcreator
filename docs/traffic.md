@@ -2,7 +2,7 @@
 
 Other cars on the road, keeping left in both directions, while the player drives. This is a trial (December 2026), to see whether it's worth building properly. No build makes it: a script adds it to a track that is already built, in a layout of its own.
 
-**Status:** made and checked outside the game, with cars and a small game mode of our own. Not yet driven.
+**Status:** made, with cars and a small game mode of our own, and driven in the game: it works (see "In the game"). Nobody has judged yet whether it's fun.
 
 ## Try it
 
@@ -93,12 +93,24 @@ CSP's own traffic code was run outside the game on a trial track, 12.8 km of Gra
 - Every car went the right way, and kept to its lane: at the worst moment of all the runs, a car's corner was 7 cm over the middle of the road, and 8 cm over the edge.
 - Every point of both lanes lies on the road, within 2 cm of its surface.
 
-Left for the game: whether our mode loads, whether the CSP release most players have has this traffic, how the cars look, the frame rate, what happens in a collision, and whether it's fun.
+### In the game
+
+Driven on the trial track on 27 December 2026, on CSP build 3465, by a test driver that keeps to its lane but doesn't brake for the car ahead. Two drives of five minutes, at 10 oncoming cars a minute and 3 ahead:
+
+- The mode loads, asks for no download, and Content Manager shows its two settings before the drive.
+- 8 and 9 oncoming cars a minute went by, most of them at 45 to 88 km/h, 3.3 to 6 m from the player's car, middle to middle. Three cars were always ahead.
+- The cars stand on the road, with their wheels and lights, and no holes. They look simple, and their windows are a plain teal.
+- Two oncoming cars in each drive stopped in the road. Just before, the test driver, which doesn't brake for other cars, had run into the car ahead. The first most likely stopped for that car, and the second queued behind it.
+- **Up to 25 oncoming cars were on the road at once** late in a drive, from 3 at its start. Outside the game it peaks at 19 to 26 on the winding part of the road, where they are slow, and falls back to about 10 after it.
+- After a gentle touch, nose to nose at 12 km/h, the other car stood askew on the verge and up to four queued behind it, one or two of them overlapping. Nothing was thrown about.
+
+Not known yet: the frame rate with several cars in view, drives longer than five minutes, other CSP releases, and whether it's fun.
 
 ## Known limits
 
 - **The last kilometre has fewer oncoming cars**, since none start beyond the road's end.
 - **The mode and the cars are unpacked by hand**, once.
+- **A car that has been hit stays where it is** until the player is two kilometres away, and those behind it wait, even where it stands clear of their lane.
 - **What is set in the Esc menu lasts for the session.** Content Manager keeps what is set there.
 
 ## Building it properly
