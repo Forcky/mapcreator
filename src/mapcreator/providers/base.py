@@ -120,6 +120,22 @@ OSM_SPORTS = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Benches, bins, post boxes and the like from the local OSM index (`osm.street_items`): a Produced Work too.
+OSM_STREET_ITEMS = Attribution(
+    dataset="Benches, bins, post boxes and phone boxes",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
+# Beaches and other sand from the local OSM index (`osm.sand`), drawn on the ground: a Produced Work too.
+OSM_SAND = Attribution(
+    dataset="Beaches and sand",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 # The streets, driveways, tracks and paths beside the road (`osm.streets`), drawn on the ground: a Produced Work.
 OSM_STREETS = Attribution(
     dataset="Streets, driveways, tracks and paths beside the road",

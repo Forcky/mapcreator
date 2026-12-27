@@ -66,6 +66,15 @@ def test_a_car_stands_on_its_wheels_facing_outwards(b, far):
     assert ((face * n[t].mean(axis=1)).sum(axis=1) > 0).mean() > 0.97
 
 
+@pytest.mark.parametrize("far", [False, True])
+@pytest.mark.parametrize("b", range(len(parked_cars.BODIES)))
+def test_a_car_has_no_hole_over_its_nose(b, far):
+    p, _, _, t = parked_cars.model(b, 1, far)
+    face = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
+    face /= np.linalg.norm(face, axis=1, keepdims=True)
+    assert not (face[:, 1] < -0.3).any()  # a bonnet facing down can't be seen from above
+
+
 def test_a_far_car_costs_less_and_keeps_its_size():
     for b in range(len(parked_cars.BODIES)):
         near, far = parked_cars.model(b, 0), parked_cars.model(b, 0, True)

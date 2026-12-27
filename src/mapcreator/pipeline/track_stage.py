@@ -20,7 +20,7 @@ import shapely
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
-from mapcreator.core import canopies, car_parks, combined, sports_grounds
+from mapcreator.core import canopies, car_parks, combined, house_drives, letterboxes, sports_grounds, street_items, yard_fences
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
@@ -505,19 +505,27 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     conditions = (damp.DAMP, damp.DRY_ROAD) if damp_doc is not None else ("",)
     road_meshes = {condition: [_kn5_mesh(m, mat_index, m.material in blended) for m in own]
                    for condition, own in zip(conditions, (damp_road, dry_road))}
-    own_meshes = {
-        (lay.key, condition): [_kn5_mesh(m, mat_index, m.material in blended)
+    layout_meshes = {lay.key: [_kn5_mesh(m, mat_index, m.material in blended)
                                for m in boards[lay.key].meshes
-                               + (race_built[lay.key].meshes if lay.key in race_built else [])] + road_meshes[condition]
-        for lay in layouts for condition in conditions}
+                               + (race_built[lay.key].meshes if lay.key in race_built else [])] for lay in layouts}
+    # Both ways along a damp road, or a dry one, it's the same road: a KN5 for each condition, where every layout has
+    # something else for its own.
+    road_names = ({condition: f"{job.track_id}_road_{condition}.kn5" for condition in conditions}
+                  if len(conditions) > 1 and len(layouts) > 1 and all(layout_meshes.values()) else {})
+    own_meshes = {(lay.key, condition): layout_meshes[lay.key] + ([] if road_names else road_meshes[condition])
+                  for lay in layouts for condition in conditions}
     # A track with several layouts has what they share once, in a KN5 of its own.
     shared_name = f"{job.track_id}_{SHARED}.kn5" if len(own_meshes) > 1 else None
     if shared_name:
         meshes, own_meshes = _never_empty(meshes, own_meshes)
         # A material no mesh uses stays in the shared one, as ext_config.ini may name it.
-        own_only = {m.material for own in own_meshes.values() for m in own} - {m.material for m in meshes}
+        own_only = {m.material for own in (*own_meshes.values(), *road_meshes.values()) for m in own} - {
+            m.material for m in meshes}
         kn5.write(track_dir / shared_name, root=job.track_id, dummies=[],
                   **_only(tex, mats, meshes, [i for i in range(len(mats)) if i not in own_only]))
+    for condition, name in road_names.items():
+        kn5.write(track_dir / name, root=job.track_id, dummies=[],
+                  **_only(tex, mats, road_meshes[condition], sorted({m.material for m in road_meshes[condition]})))
     for (lay, road, avoid, wider, _, placed), condition in itertools.product(logic, conditions):
         key = damp.layout_key(lay.key, condition)
         dummies = logic_dummies(road, scene.frame, avoid, wider, placed)
@@ -553,7 +561,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             d.mkdir(parents=True, exist_ok=True)
         if key:
             _write_text(track_dir / f"models_{key}.ini",
-                        package.models_ini([kn5_name, shared_name]), encoding="ascii")
+                        package.models_ini([kn5_name, *([road_names[condition]] if road_names else []), shared_name]),
+                        encoding="ascii")
 
         ai_line.write(layout_dir / "ai" / "fast_lane.ai", line)
         for name, other in (extra.ai_lines if extra is not None else {}).items():
@@ -804,7 +813,8 @@ def _kn5_mesh(m, mat_index: dict[str, int], blended: bool = False) -> kn5.Kn5Mes
 
 # Ground that isn't open country: what the far ground's never takes after.
 NOT_OPEN_GROUND = {grass.BY_KEY[k].material for k in (grass.FOREST, grass.CANOPY, grass.WOODLAND, grass.BARE, grass.CUT,
-                                                      grass.PAVED, grass.STREET, grass.GRAVEL, grass.OVAL, grass.COURT)}
+                                                      grass.PAVED, grass.STREET, grass.GRAVEL, grass.OVAL, grass.COURT,
+                                                      grass.SAND)}
 
 
 # Wooded country far off, in the looks where trees stand apart on ground that shows between them: that ground's texture,
@@ -1210,8 +1220,8 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (), 
     x/z of trunks whose colliders were dropped off the road (`_drop_colliders_on_road`): their trees go too. The trees are
     stood on `ground` (`_tree_ground`), as their trunks' colliders are: the scenery stage, which places them on the height
     data, runs beside the mesh stage, which raises and cuts the ground along the road. With the mesh stage's `scene`, the
-    bushes are stood on its ground by their whole spread (`_stand_bushes`). `lighter`: the job's lighter trees, the same
-    models drawn with less (`drawn_once.tree`)."""
+    bushes are stood on its ground by their whole spread (`_stand_bushes`). `lighter`: the job's lighter trees, fewer away
+    from the road (`treefx.thinned`) and drawn with less (`drawn_once.tree`)."""
     fx = work.root / scenery_stage.STAGE / "treefx"
     placement = fx / "placement.npz"
     if not placement.exists():
@@ -1236,10 +1246,19 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (), 
     names = [str(n) for n in p["names"]]
     out = ext / "trees"
     out.mkdir()
-    for name in names:
-        if lighter:
-            (out / f"{name}.bin").write_bytes(drawn_once.tree(settings, name, lighter=True).data)
-        else:
+    if lighter:
+        models = [drawn_once.tree(settings, name, lighter=True) for name in names]
+        for m in models:
+            (out / f"{m.name}.bin").write_bytes(m.data)
+        e, n, _ = scene.frame.from_ac(np.asarray(p["pos"], float))
+        c, sec = work.arrays(profile_stage.STAGE, "centreline.npz"), work.arrays(section_stage.STAGE, "section.npz")
+        xy = np.column_stack([e, n])
+        edge, _ = scenery.edge_distance(xy, c["xy"], c["heading"], sec["half_left"], sec["half_right"])
+        keep = treefx.thinned(xy, np.array([m.box[0] for m in models])[p["model"]] * p["size"], edge)
+        p |= {key: p[key][keep] for key in ("pos", "model", "angle", "size", "width")}
+        log.info("lighter trees: %d of %d", int(keep.sum()), len(keep))
+    else:
+        for name in names:
             shutil.copyfile(fx / f"{name}.bin", out / f"{name}.bin")
     _write_text(out / "trees.txt", treefx.trees_txt(names, p["model"], p["pos"], p["angle"], p["size"], p["width"]))
     return "trees/trees.txt", int(len(p["model"])), names
@@ -1403,11 +1422,18 @@ def _farm_note(work: WorkDir) -> tuple:
 
 
 def _parked_note(work: WorkDir) -> tuple:
-    """The same for its car parks' bays and cars (`core.car_parks.NOTE`), and its sports grounds
-    (`core.sports_grounds.NOTE`)."""
+    """The same for its car parks' bays, its houses' made-up driveways, the cars on both (`core.car_parks.NOTE`,
+    `core.house_drives.NOTE`), its sports grounds (`core.sports_grounds.NOTE`), the fences made up between its houses
+    (`core.yard_fences.NOTE`) and their letterboxes (`core.letterboxes.NOTE`), and the benches and post boxes along it
+    (`core.street_items.NOTE`)."""
     stage = work.root / scenery_stage.STAGE
-    return (car_parks.NOTE if (stage / scenery_stage.CAR_PARKS).exists() else ()) + (
-        sports_grounds.NOTE if (stage / scenery_stage.SPORTS).exists() else ())
+    parked = (car_parks.NOTE if (stage / scenery_stage.CAR_PARKS).exists() else
+              car_parks.CARS_NOTE if (stage / scenery_stage.HOUSE_CARS).exists() else ())
+    return (house_drives.NOTE if section_stage.house_drives(work) else ()) + parked + (
+        sports_grounds.NOTE if (stage / scenery_stage.SPORTS).exists() else ()) + (
+        yard_fences.NOTE if section_stage.yard_fences(work) else ()) + (
+        letterboxes.NOTE if section_stage.letterboxes(work) else ()) + (
+        street_items.NOTE if (work.root / mesh_stage.STAGE / f"{street_items.TEXTURE}.png").exists() else ())
 
 
 class _FarmGround:
@@ -1466,14 +1492,14 @@ class _FarmGround:
         return Scene(self.frame, meshes, built.materials, textures=paths)
 
     def car_parks(self, out_root, summary: dict) -> Scene | None:
-        """The car parks' painted bays and parked cars (`core.car_parks`), or None."""
-        path = self.stage / scenery_stage.CAR_PARKS
-        if not path.exists():
+        """The car parks' painted bays and parked cars, and the cars on the houses' driveways (`core.car_parks`), or None."""
+        found = [p for p in (self.stage / f for f in (scenery_stage.CAR_PARKS, scenery_stage.HOUSE_CARS)) if p.exists()]
+        if not found:
             return None
         # Where the region has no ground classes a car park isn't paved, and has no lines.
         hard = {grass.BY_KEY[k].material for k in (grass.PAVED, grass.STREET)}
         paved = mesh_stage._TopNear([m for m in self.road if m.material in hard], self.frame, ("1GRASS",))
-        meshes, stats = car_parks.build(car_parks.load(path), self.frame, self.ground, self.water, paved)
+        meshes, stats = car_parks.build(car_parks.joined(*map(car_parks.load, found)), self.frame, self.ground, self.water, paved)
         summary["car_parks"] = stats
         log.info("car parks built: %s", json.dumps(stats))
         return self._scene(meshes, car_parks.materials(), out_root)

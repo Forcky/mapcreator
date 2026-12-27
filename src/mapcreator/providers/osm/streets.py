@@ -62,10 +62,12 @@ def path(line: shapely.LineString, tags: dict) -> streets.Street | None:
     if tags.get("footway") in ("crossing", "access_aisle", "traffic_island") or tags.get("covered", "no") != "no":
         return None
     made = section.surface_class(tags)
-    if surface in PAVING or (made is None and highway != "path"):
+    if surface in PAVING:
         ground = streets.CONCRETE
     elif made is None:
-        return None
+        if highway == "path":
+            return None
+        ground = ""  # taken to be concrete (`core.streets.paths`)
     else:
         ground = streets.SEALED if made == section.SEALED else streets.BARE
     width = section._parse_metres(tags.get("width")) or PATH_WIDTH_M[highway]
