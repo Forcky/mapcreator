@@ -27,7 +27,7 @@ from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import police_car
-from mapcreator.core import rail_wires, railways, road_survey, roof_panels, shoulders
+from mapcreator.core import railways, road_survey, roof_panels, shoulders
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import (damp, far_ground, farm_rows, ferns, hold_lines, landmarks, marshal_flags, race, sprites,
@@ -675,7 +675,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                                   (hold_lines.ATTRIBUTION_NOTE, mesh_stage.HOLD_LINES))
                           if (work.root / mesh_stage.STAGE / name).exists()]
                        + [m.ATTRIBUTION_NOTE for m in (bus_stops, speed_humps) if m.MATERIAL in mat_index]
-                       + [m.ATTRIBUTION_NOTE for m in (tram_wires, rail_wires) if m.WIRE_MATERIAL in mat_index]
+                       + [tram_wires.ATTRIBUTION_NOTE] * (tram_wires.WIRE_MATERIAL in mat_index)
                        + _survey_notes(work)
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))

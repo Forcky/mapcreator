@@ -37,7 +37,7 @@ mesh      04_mesh      road chunks (≤ 65,535 vertices each), verges, the side 
                        piers and abutments (crossing_roads.json), footbridges and rail bridges over the route and paths
                        and railways under its bridges (rail_and_paths.json), railway lines and level crossings
                        (railways.json), the overhead wires over trams (planned by the section stage,
-                       tram_wires.json) and over electric railways, the fences, walls and hedges OSM has
+                       tram_wires.json), the fences, walls and hedges OSM has
                        (mapped_fences.json) and paddock fences along the parcels' boundary with
                        their gates (fences.json), AC dummies
 scenery   04b_scenery  trees (canopy model, else ESA WorldCover masked by Meta/WRI canopy, with Victoria's mapped town trees in its place, and the trees and rows of trees OSM maps), typed by TASVEG in Tasmania, trunk colliders, orchards' trees and the rows of vines and crops planned (farm_rows.npz, built by the track stage), buildings from footprints (none on a side road's first 100 m or its stub, on a roundabout's ring or small island, on a road crossing the route or under a bridge over it)
