@@ -42,19 +42,22 @@ FOV_FAR, FOV_NEAR = (6.0, 30.0), (25.0, 55.0)  # degrees, least and most
 
 
 class _Way:
-    """The track as one layout drives it: metres on from the start line."""
+    """The track as one layout drives it: metres on from the start line, or up a hillclimb, from the end it starts at."""
 
     def __init__(self, ctx: Context, reverse: bool):
-        self.ctx, self.sign, self.lap = ctx, -1.0 if reverse else 1.0, ctx.length
+        self.ctx, self.sign, self.lap, self.closed = ctx, -1.0 if reverse else 1.0, ctx.length, ctx.closed
+        self.zero = ctx.start_m if self.closed else ctx.length if reverse else 0.0
 
-    def station(self, u: float) -> float:
-        return (self.ctx.start_m + self.sign * u) % self.lap
+    def station(self, u):
+        s = self.zero + self.sign * np.asarray(u, float)
+        return s % self.lap if self.closed else np.clip(s, 0.0, self.lap)
 
     def on(self, station: float) -> float:
-        return (self.sign * (station - self.ctx.start_m)) % self.lap
+        u = self.sign * (station - self.zero)
+        return u % self.lap if self.closed else u
 
     def points(self, u: np.ndarray) -> np.ndarray:
-        s = (self.ctx.start_m + self.sign * np.asarray(u, float)) % self.lap
+        s = self.station(u)
         return np.column_stack([np.interp(s, self.ctx.s, v) for v in (self.ctx.xy[:, 0], self.ctx.xy[:, 1], self.ctx.z)])
 
 
@@ -155,11 +158,14 @@ def _views(records: list[dict], lap: float) -> list[tuple[dict, float, float]]:
 
 
 def line_fraction(ctx: Context, reverse: bool) -> Callable[[float], float]:
-    """Metres on from the start line, as the layout drives, to how far along its AI line that is, 0 to 1: what the
-    game's data files go by."""
+    """Metres on from the start line, as the layout drives (`_Way`), to how far along its AI line that is, 0 to 1: what
+    the game's data files go by."""
     way, line = _Way(ctx, reverse), ctx.line
     e, n, _ = ctx.frame.from_ac(line.pos)
     u = np.array([way.on(ctx.station(float(a), float(b))[0]) for a, b in zip(e, n)])
+    if not way.closed:
+        u = np.maximum.accumulate(u)
+        return lambda x: float(np.interp(x, u, line.length) / line.length[-1])
     u = np.unwrap(u, period=way.lap)
     u -= way.lap * round(u[0] / way.lap)
     u = np.maximum.accumulate(u)

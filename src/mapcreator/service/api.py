@@ -47,7 +47,7 @@ from mapcreator.pipeline import STAGE_NAMES
 from mapcreator.providers.venues import catalogue
 from mapcreator.regions import REGIONS
 from mapcreator.service import example_tracks, refusals
-from mapcreator.service.db import JobRecord, JobStore, route_hash
+from mapcreator.service.db import JobRecord, JobStore, track_hash
 from mapcreator.service.routing import (CatalogueRouter, CircuitRouter, DevRouter, GraphHopperRouter, OutOfArea,
                                         RoutePreview, Router, RouterUnavailable, RoutingError, check_region)
 from mapcreator.service.routing import guide as routing_guide
@@ -679,6 +679,7 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             "raceways": settings.raceway_index is not None or settings.router == "dev",
             "spectators": store.builds("spectators"),
             "speed_humps": store.builds("speed_humps"),
+            "lighter_trees": store.builds("lighter_trees"),
             "example_tracks": settings.example_tracks,  # whether tracks.html is there to link to
             "turnstile_site_key": settings.turnstile_site_key if turnstile is not None else None,
         }
@@ -721,6 +722,8 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             raise HTTPException(503, "Spectators can't be added right now. Untick them, or try again later.")
         if body.job.speed_humps and not store.builds("speed_humps"):
             raise HTTPException(503, "Speed humps can't be added right now. Untick them, or try again later.")
+        if body.job.lighter_trees and not store.builds("lighter_trees"):
+            raise HTTPException(503, "Lighter trees can't be built right now. Untick them, or try again later.")
         if turnstile is not None and not turnstile.verify(body.turnstile_token or ""):
             raise HTTPException(403, "The anti-robot check didn't pass. Reload the page and try again.")
         try:
@@ -734,7 +737,7 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             job = guided(job)
         # One transaction: the same road with the same options is the same track (hand back the existing
         # job), then the queue cap, then the per-client daily limit.
-        job = job.model_copy(update={"track_id": public_track_id(job.track_id, route_hash(job))})
+        job = job.model_copy(update={"track_id": public_track_id(job.track_id, track_hash(job))})
         outcome, record = store.submit(job, ip_hash=identity.key(request), max_queued=settings.max_queued_jobs,
                                        per_ip_per_day=settings.jobs_per_ip_per_day, build=buildinfo.version())
         if outcome == "queue_full":

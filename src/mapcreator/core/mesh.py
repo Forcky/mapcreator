@@ -89,6 +89,7 @@ HEM_TALL_M, SEAM_M, SEAM_LEVEL_M = 15.0, 0.05, 0.5
 HEM_NEAR_M = 6.0  # a road's and a footpath's points are no further apart than this
 SEAM_NEAR_M = 30.0  # and such a bank is as far from the road as its skirt is wide
 HEM_UV_M = 3.0
+HEM_TRIANGLES = 100_000  # looked through at a time
 FOLD_LEAST_M = 0.005
 # Terrain in ground classes (`terrain_meshes(ground=...)`): a class's mesh gathers its triangles from consecutive
 # 400 m chunks until it holds about CLASS_MESH_TRIANGLES, or spans CLASS_MESH_CHUNKS chunks (3.2 km) with at least a
@@ -1420,6 +1421,23 @@ def dress_steps(meshes: list[Mesh]) -> None:
                                   normals=m.normals[mine], uvs=m.uvs[mine], triangles=np.vstack([tri, tri[:, ::-1]])))
 
 
+def _highest(ground: np.ndarray, at: np.ndarray) -> np.ndarray:
+    """The height of the highest of the triangles (n, 3, 3) at each place in plan, -inf where there's none. A long road
+    has two million triangles by it: as polygons all at once they were the most memory a build took."""
+    top = np.full(len(at), -np.inf)
+    tree = shapely.STRtree(shapely.points(at))
+    for g in np.split(ground, range(HEM_TRIANGLES, len(ground), HEM_TRIANGLES)):
+        j, i = tree.query(shapely.polygons(g[:, :, [0, 2]]), predicate="intersects")
+        g = g[j]
+        d1, d2, dq = g[:, 1] - g[:, 0], g[:, 2] - g[:, 0], at[i] - g[:, 0][:, [0, 2]]
+        den = d1[:, 0] * d2[:, 2] - d1[:, 2] * d2[:, 0]
+        ok = np.abs(den) > 1e-9
+        den = np.where(ok, den, 1.0)
+        u, v = (dq[:, 0] * d2[:, 2] - dq[:, 1] * d2[:, 0]) / den, (d1[:, 0] * dq[:, 1] - d1[:, 2] * dq[:, 0]) / den
+        np.maximum.at(top, i[ok], (g[:, 0, 1] + u * d1[:, 1] + v * d2[:, 1])[ok])
+    return top
+
+
 def ground_hems(meshes: list[Mesh], cut: str | None = None) -> list[Mesh]:
     """The faces under the edges of footpaths and grass that stand over other ground: where a corner's path runs on over
     the next road's, a step lower, the sky showed through the step (`_step_faces` closes the ground's own, at the
@@ -1441,18 +1459,18 @@ def ground_hems(meshes: list[Mesh], cut: str | None = None) -> list[Mesh]:
         kept = gap < reach + SEAM_NEAR_M
         corners.append(t[kept])
         beside.append((gap < reach + HEM_NEAR_M)[kept])
+    cuts = np.cumsum([len(t) for t in corners])[:-1]
     ground = np.concatenate(corners)
+    corners = np.split(ground, cuts)  # each piece's own share of it
 
     def edges(t: np.ndarray) -> np.ndarray:
         """Each triangle's edges as whole millimetres, (3 n, 6), its ends in order."""
-        e = np.rint(np.stack([t, np.roll(t, -1, axis=1)], axis=2).reshape(-1, 2, 3) * 1000).astype(np.int64)
+        e = np.rint(np.stack([t, np.roll(t, -1, axis=1)], axis=2).reshape(-1, 2, 3) * 1000).astype(np.int32)
         swap = (e[:, 0, 0] > e[:, 1, 0]) | ((e[:, 0, 0] == e[:, 1, 0]) & (e[:, 0, 2] > e[:, 1, 2]))
         e[swap] = e[swap][:, ::-1]
         return e.reshape(-1, 6)
 
-    _, edge, uses = np.unique(edges(ground), axis=0, return_inverse=True, return_counts=True)
-    edge = np.ravel(edge)
-    cuts = np.cumsum([len(t) for t in corners])[:-1]
+    _, edge, uses = unique_rows(np.concatenate([edges(t) for t in corners]), return_inverse=True, return_counts=True)
     single = np.split((uses[edge] == 1).reshape(-1, 3), cuts)
     # Where a verge folds over by a few centimetres (a side road's mouth), the two triangles at an edge lie on the same
     # side of it, and the one between the layers shows the road its back.
@@ -1465,8 +1483,6 @@ def ground_hems(meshes: list[Mesh], cut: str | None = None) -> list[Mesh]:
     folded = np.zeros(len(ground), bool)
     folded[k[(side[0] * side[1] > 0.0) & (np.minimum(*np.abs(side)) > FOLD_LEAST_M)]] = True
     folded = np.split(folded & np.concatenate(beside), cuts)
-    flat = shapely.polygons(ground[:, :, [0, 2]])
-    tree = shapely.STRtree(flat)
     grass = [m.name.startswith("1GRASS") and not m.name.startswith("1GRASS_TU") for m in drawn]  # not a tunnel's
     ends = np.concatenate([np.stack([t[k, c], t[k, (c + 1) % 3]], axis=1)
                            for t, open_, g in zip(corners, single, grass) for k, c in [np.nonzero(open_ & g)]])
@@ -1482,34 +1498,27 @@ def ground_hems(meshes: list[Mesh], cut: str | None = None) -> list[Mesh]:
         found[i[np.abs(a[:, 1] + f * along[:, 1] - level[i]) < SEAM_LEVEL_M]] = True
         return found
 
-    pieces: dict[str, list] = {}
-    for m, t, hem, open_, fold, grassy, close in zip(drawn, corners, hemmed, single, folded, grass, beside):
-        if not hem:
-            continue
-        if fold.any():
-            pieces.setdefault(m.material, []).append((t[fold].reshape(-1, 3), np.tile([0.0, 1.0, 0.0], (3 * fold.sum(), 1))))
-        k, c = np.nonzero(open_ if grassy else open_ & close[:, None])
-        if not len(k):
-            continue
+    edged = []  # each piece's edges: which triangle's, their ends, length, way out, and three places along each
+    for t, hem, open_, grassy, close in zip(corners, hemmed, single, grass, beside):
+        k, c = np.nonzero((open_ if grassy else open_ & close[:, None]) & hem)
         a, b, inner = t[k, c], t[k, (c + 1) % 3], t[k, (c + 2) % 3]
         along = b - a
         length = np.hypot(along[:, 0], along[:, 2])
         normal = np.column_stack([-along[:, 2], along[:, 0]]) / np.maximum(length, 1e-9)[:, None]
         away = np.einsum("ij,ij->i", normal, (a - inner)[:, [0, 2]])
         normal[away < 0] *= -1
+        edged.append((k, a, b, length, normal, np.stack([a + f * along for f in (0.1, 0.5, 0.9)])))
+    outside = np.concatenate([(at[:, :, [0, 2]] + HEM_OUT_M * normal).reshape(-1, 2) for *_, normal, at in edged])
+    tops = np.split(_highest(ground, outside), np.cumsum([3 * len(k) for k, *_ in edged])[:-1])
+    pieces: dict[str, list] = {}
+    for m, t, hem, fold, grassy, close, (k, a, b, length, normal, at), highest in zip(
+            drawn, corners, hemmed, folded, grass, beside, edged, tops):
+        if hem and fold.any():
+            pieces.setdefault(m.material, []).append((t[fold].reshape(-1, 3), np.tile([0.0, 1.0, 0.0], (3 * fold.sum(), 1))))
+        if not len(k):
+            continue
         drop, tall = np.zeros(len(a)), np.zeros(len(a), bool)
-        for f in (0.1, 0.5, 0.9):
-            p = a + f * along
-            q = p[:, [0, 2]] + HEM_OUT_M * normal
-            i, j = tree.query(shapely.points(q), predicate="intersects")
-            g = ground[j]
-            d1, d2, dq = g[:, 1] - g[:, 0], g[:, 2] - g[:, 0], q[i] - g[:, 0][:, [0, 2]]
-            den = d1[:, 0] * d2[:, 2] - d1[:, 2] * d2[:, 0]
-            ok = np.abs(den) > 1e-9
-            den = np.where(ok, den, 1.0)
-            u, v = (dq[:, 0] * d2[:, 2] - dq[:, 1] * d2[:, 0]) / den, (d1[:, 0] * dq[:, 1] - d1[:, 2] * dq[:, 0]) / den
-            top = np.full(len(a), -np.inf)
-            np.maximum.at(top, i[ok], (g[:, 0, 1] + u * d1[:, 1] + v * d2[:, 1])[ok])
+        for p, top in zip(at, highest.reshape(3, -1)):
             here = np.where(np.isfinite(top), p[:, 1] - top, 0.0)
             drop = np.maximum(drop, here)
             over = np.flatnonzero((here >= HEM_MAX_M) & (here < HEM_TALL_M) & grassy)

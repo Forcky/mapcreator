@@ -57,6 +57,7 @@ These need the in-game harness on a machine with Assetto Corsa (`docs/dev-handov
   - The colour is slightly strong in full sun. The dates and the shares of deciduous trees are estimates, and winter trees keep their leaves, since CSP can't drop them.
 - whether the bark atlas holds up close: a column goes once around a branch, so a thick trunk's bark is stretched across (about 2.6 times on a 1 m-wide trunk)
 - a few canopy-model crowns in paddocks and towns are far taller than any forest beside them (100 m and 65 m on the Huon Highway, where the tallest wet-forest crowns are 57-58 m). They're probably artefacts in the canopy model (a mast, a cliff edge). Crowns outside forest codes are capped at 45 m, so they stand as 45 m trees rather than vanish (`species.height_caps`)
+- the lighter trees (`Job.lighter_trees`, Dec 2026) in a headset, and on roads other than Weldborough Pass, where they gained 15 and 19% on a flat screen
 - whether Tree FX draws trees 600 m out, and what they cost in frame rate (see "Scenery reach" below)
 
 - **how tracks look in the rain** (`core/rain.py`, Dec 2026). Written from CSP's documentation and its published shader source, never seen: the CSP 0.2.11 used for testing logs "Extension `Rain FX` disabled: not available yet". Rain has come with CSP's paid preview builds; whether the public 0.3.0 has it on isn't checked. **To check with a CSP that has rain:**
@@ -633,6 +634,18 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Not drawn:** RAIL X on the road, yellow box markings and barrier lines before a crossing (no public source gives their size), pedestrian gates, crossing panels, and booms or signals on side roads.
 - **A level crossing's queue** isn't there: no trains run, so the lamps stay off and the booms up.
 
+## Moreton Bay's street lights (`providers/councils/street_lights.py`)
+
+- **Driven at night** (Dec 2026, MacDonnell Road, Margate): the lights on power poles light the road as those on columns do, and no AI car hit a pole. Where the council's lights are over 70 m apart, the road between is dark.
+- **Arms are estimated.** The council gives none: a metal pole of up to 5.5 m has its lantern on top, others the rule's arm for their height, which from a power pole set well back may not reach the road.
+- **A timber pole of its own carries no wires** where OpenStreetMap has no power line there.
+- **A dark street of over 120 m is lit by the rule**, as elsewhere: the council's list doesn't say where it's complete.
+
+## Moreton Bay's footpaths (`providers/councils/footpath_lines.py`)
+
+- **Driven** (Dec 2026, MacDonnell Road, Margate): only the kerb itself jolts a car that crosses the kerb, strip and footpath, and Grass FX grows on the strip and not on the concrete.
+- **A footpath may be missing on a main road:** one the State built isn't on the council's list, and where OpenStreetMap doesn't have it either that side is grass.
+
 ## Retaining walls (`core/retaining_walls.py`)
 
 - **Not seen in the game yet.** To check: a car stops at a wall's face and isn't thrown by its top edge, and Grass FX doesn't grow through it.
@@ -739,6 +752,8 @@ Phase 1 of the kerbs and footpaths research (`docs/ac-format.md`, "Kerbs and foo
 - **Not on:** a roundabout outside a town (a town one is kerbed round its outer edge: "Roundabouts", "Kerbs round a town roundabout"), slip ramps and forks, bridges (their kerb strip), tunnels, unsealed roads, motorways and fast trunk roads.
 - **The rest of the road stays as it was.** On Grasstree Hill only Risdon Vale's edge is kerbed (1.06-1.35 km), on Brinktop Road Richmond's streets (0-1.2 km), on the Esperance coast road Dover's: the AI line moves only on those stretches. The terrain's triangulation is one Delaunay over the whole corridor, so a few hundred terrain vertices far from a town can differ (diagonals of the lattice's squares, where four points are on a circle); the ground's shape doesn't.
 
+- **Hobart's footpaths come from the council's own areas** (27 Dec 2026, `kerbs.council_paths`), where the mirror holds them. On four streets the width was over 0.5 m out along about a third of their length, and concrete and asphalt were the wrong way round along half of the city centre's and three quarters of York Street's; both now follow the council, but where a building stands in the way. Where OSM's line for a footpath runs behind the kerb and the council's area starts at it, the council's is built, with no grass before it. A path behind a strip of grass is drawn there where OSM has it too, else at the kerb, as wide as it is. Gravel ones are drawn as the rule has it.
+
 ### Street lights from OpenStreetMap
 
 In use where the OSM index was built since they were added. Built on Halifax Street in Adelaide (all 31 lights at their own places), Redfern Street in Canberra (12 of 19) and Northgate Road in Brisbane (none: OSM has seven beside its 1.1 km, so the rule lights it) on 27 Dec 2026; not yet driven in the game.
@@ -749,10 +764,14 @@ In use where the OSM index was built since they were added. Built on Halifax Str
 
 ### Launceston's and the City of Perth's streets (kerbs, parking, street lights, Perth's trees)
 
-In use where the councils' mirror (`kerb_lines`) holds them. Built on St John Street in Launceston and Aberdeen Street and Kings Park Road in Perth on 26 Dec 2026; not yet driven in the game. With and without them: St John Street is kerbed for all 1.2 km, not 0.6 km, with 97 painted bays where there were none; Aberdeen Street has 119 bays, 102 of the city's trees and 80 lights at their own places; Kings Park Road, a divided road, is kerbed for 1.1 km where the rule left it bare.
+In use where the councils' mirror (`kerb_lines`) holds them. Built on St John Street in Launceston and Aberdeen Street and Kings Park Road in Perth on 26 Dec 2026, and driven in the game on 27 Dec: six of six AI cars finish, and the kerbs, bays and lines are flat and even. With and without them: St John Street is kerbed for all 1.2 km, not 0.6 km, with 97 painted bays where there were none; Aberdeen Street has 119 bays, 102 of the city's trees and 80 lights at their own places; Kings Park Road, a divided road, is kerbed for 1.1 km where the rule left it bare.
 
+- **Slip lanes at a divided road's side street end bluntly.** On Kings Park Road, Colin Street's slip lane runs back along the road, 11-15 m to its right. It's drawn as a side road, so it stops with a square end in the grass at 602 m, where the 95 m a side road gets run out. Between its opening and the next (684-708 m) there's no kerb, and the asphalt meets the grass. It comes from how side roads are drawn, not from the council's data.
+- **Some brick walls on Aberdeen Street** (near 160 m and 290 m) show stretched bricks in their lowest metre.
 - **Perth means the inner city.** The City of Perth's data stops at its boundary, and the suburbs are other councils'. They're built by the rules, as before.
 - **Launceston's street trees aren't the council's.** It publishes them with no licence, so they aren't used.
+- **Launceston's retaining walls** are drawn only where the ground stands above the road: on Forest Road and Trevallyn Road, 13 of the 45 stretches recorded beside them. The rest hold the road up, or stand where the 2 m heights show no rise.
+- **Launceston's traffic islands, speed humps and road markings aren't drawn.** The council maps them, but an island in the middle of a road isn't something our roads can have yet, and the markings cover only some streets.
 - **A light's height and arm are estimates** in both cities, by the class of road; only its place is the council's.
 - **Palms are drawn as ordinary street trees** (about 5% of Perth's), since there's no palm model yet.
 - **Signs show one restriction.** A bay that's a loading zone by day and free by night has the day one, and only the first days and hours of it. Launceston's bays were surveyed from 2008 on, so some signs have changed since.

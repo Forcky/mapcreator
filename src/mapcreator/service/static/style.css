@@ -565,6 +565,38 @@ input[type="radio"] {
   margin: 0 0 0.5rem;
 }
 
+/* ----- a road or place found by name, and the link to a route ----- */
+
+#place-finder {
+  margin-bottom: 0.75rem;
+}
+
+/* The name of what was found, pointing at it. Clicks go through to the map, so the start can go right there. */
+.found {
+  max-width: 14rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 6px;
+  background: var(--header);
+  color: #ffffff;
+  font-weight: 600;
+  text-align: center;
+  pointer-events: none;
+}
+
+.found::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  border: 8px solid transparent;
+  border-top-color: var(--header);
+  transform: translateX(-50%);
+}
+
+.share-link {
+  margin-top: 0.5rem;
+}
+
 /* A chequered flag on the map: its pole stands on the start line. */
 .track-flag {
   width: 26px;
@@ -587,7 +619,8 @@ input[type="radio"] {
 }
 
 /* A road's points wait out of sight while a race track is chosen. */
-.map-race .marker {
+.map-race .marker,
+.map-race .found {
   display: none;
 }
 

@@ -123,10 +123,12 @@ def new_job_id() -> str:
 # earlier jobs then stay the same (a rebuild keeps its track id), and a worker that predates a field
 # (its Job forbids unknown fields) can still build every job that doesn't use it.
 LATER_FIELDS = {"allow_tight_bends": False, "junctions": "closed", "kerbs": "auto", "signals": "flashing",
-                "spectators": False, "circuit": False, "guide": None, "speed_humps": False}
+                "spectators": False, "circuit": False, "guide": None, "speed_humps": False,
+                "lighter_trees": False}
 # Job fields only some workers build, by the name each worker gives them (`worker.BUILDS`): where the answer of the last
 # worker to ask is kept (the `meta` table).
-WORKER_BUILDS = {"circuit": "circuits", "spectators": "spectators", "speed_humps": "speed_humps"}
+WORKER_BUILDS = {"circuit": "circuits", "spectators": "spectators", "speed_humps": "speed_humps",
+                 "lighter_trees": "lighter_trees"}
 # A job's length limit decides whether the road builds, not what it builds, so it isn't part of the road's
 # identity. Hashes carry the 30 km every job had before the limit was raised, so earlier ids stay the same.
 HASHED_MAX_LENGTH_KM = 30.0
@@ -158,6 +160,12 @@ def route_hash(job: Job) -> str:
     d["max_length_km"] = HASHED_MAX_LENGTH_KM
     canonical = json.dumps(d, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def track_hash(job: Job) -> str:
+    """The hash a track's id carries: `route_hash`, but the same with lighter trees as without. They're the same road and
+    collisions in the same KN5s, so they go by one name, and a server takes players with either."""
+    return route_hash(job.model_copy(update={"lighter_trees": False}))
 
 
 @dataclass(frozen=True)

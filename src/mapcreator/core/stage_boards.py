@@ -51,7 +51,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from mapcreator.core import closures, lettering, signs
-from mapcreator.core.layout import AI_END_SHORT_M, AI_RUNOFF_RAMP, RoadModel
+from mapcreator.core.layout import (AI_END_SHORT_M, AI_RUNOFF_RAMP, CARS_MAX, GATE_FROM_END_M, GRID_LONG_SHARE, GRID_ROW_M,
+                                    RoadModel, finish_distance)
 from mapcreator.core.scene import Z_SIGN, LocalFrame, Material, Mesh
 
 FORMAT_VERSION = 1
@@ -72,6 +73,9 @@ SHIFT_MAX_M = 20.0  # a board moves at most this far along the road to stand cle
 CLEAR_M = 0.5  # past the end of what it keeps out of, as a timing gate (`layout.GATE_CLEAR_M`)
 END_CLEAR_M = 10.0  # none nearer the road's ends: the end walls
 MIN_GAP_M = 10.0  # between consecutive boards along the road
+# A wide sign this near before a board covers it, and one this near past it is covered, for a driver who could read it from
+# 100 m away. In game on 28 Dec 2026 a STOP board hid a sign 9 m past it until the car was 20 m away.
+WIDE_SIGN_BEFORE_M, WIDE_SIGN_PAST_M = 20.0, 45.0
 # Kept clear by more than its own interval: a bridge's parapets and abutments and a tunnel's portal walls stand at the
 # interval's ends.
 PAD_M = {"bridge": 3.0, "tunnel": 3.0}
@@ -179,6 +183,17 @@ def plan(length: float, start: float, finish: float, avoid: Sequence[tuple[float
         if at is not None:
             last = at
     return out
+
+
+def keeps_wide_signs_off(length: float) -> list[tuple[float, float]]:
+    """The stretches, in metres from the start of a layout `length` metres long, where a wide sign on the verge would hide a
+    board or stand hidden behind one. Known before the road's gates are placed (`layout.gate_distances`), so they cover the
+    start gate's and the STOP board's furthest places."""
+    first = GATE_FROM_END_M + min(GRID_LONG_SHARE * length, CARS_MAX / 2 * GRID_ROW_M)
+    spots = {b.kind: b.planned_m for b in plan(length, GATE_FROM_END_M, finish_distance(length))}
+    return [(spots["start"] - WIDE_SIGN_BEFORE_M, first + CONTROL_END_AFTER_M + WIDE_SIGN_PAST_M),
+            *((spots[k] - WIDE_SIGN_BEFORE_M, spots[k] + WIDE_SIGN_PAST_M) for k in ("finish_warning", "finish")),
+            (spots["stop"] - WIDE_SIGN_BEFORE_M, length)]
 
 
 # =====================================================================================================================

@@ -4,6 +4,9 @@ stand: give way, stop, roundabout and turn signs, the yellow diamonds, and the p
 **What's drawn** (`face_of`): the designs named here by their AS 1742 code (`posted_signs.plain_code`), which every
 state's lists use, and the few of Western Australia's own (`MR-...`) that are common there. Anything else is left out and
 counted, never drawn as something it isn't:
+- **The towns ahead and how far they are** (`core.distance_signs`), the same way.
+- **A town's or a creek's name** (`core.town_names`): South Australia's own, and elsewhere a town's by a rule.
+- **A school zone's** (`core.school_zones`), with its limit and hours, where OpenStreetMap has the zone.
 - **Plates that say something of their own** (an advisory speed, a distance, a street name) take it from the record's
   text, and are left out where it doesn't say. A plate is drawn only under a sign that is.
 - **Not here:** speed signs (`posted_signs.speed_boards`), level crossings' (`core.railways`), and those that follow from
@@ -16,8 +19,8 @@ in `REPLACED` are this list's alone: `core.signs` puts up none of OpenStreetMap'
 **Where they stand** (`sort_out`, `build`): a sign belongs to the route or to a side road whose first metres are drawn (one
 with a stub, `core.stubs`), whichever line it's nearer, if it faces along it. Only its distance along the road and its
 side are kept: it stands on the verge, footpath or stub's edge as every other sign does (`core.signs`), moved by at most
-`signs.MAX_SHIFT_M` to be clear of mouths. The boards of one post that face the same way stay together, the sign above
-its plates.
+`signs.MAX_SHIFT_M` (WIDE_SHIFT_M where it names a place) to be clear of mouths. The boards of one post that face the same
+way stay together, the sign above its plates.
 
 **Faces** (`atlas`): drawn here from plain written descriptions (the Queensland Government's "Road warning signs" page
 says what each shows, read 26 Dec 2026); no artwork is traced or copied. Only the ones a track needs are in its texture.
@@ -38,7 +41,7 @@ from scipy.spatial import cKDTree
 from shapely.affinity import rotate, scale, translate
 from shapely.ops import substring
 
-from mapcreator.core import lettering, posted_signs, signals, signs
+from mapcreator.core import distance_signs, lettering, posted_signs, school_zones, signals, signs, town_names
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.posted_signs import Placed, Sign
 from mapcreator.core.scene import LocalFrame, Mesh
@@ -61,10 +64,17 @@ POST_TOP_M = 4.2  # a diamond and two plates
 APART_M = 1.5  # along the road, between posts of different signs
 GAP_M = 0.03  # between a post's boards
 YELLOW, RED, WHITE, BLACK = (246, 196, 12), signs.RED, signs.WHITE, signs.BLACK
+YELLOW_GREEN = (196, 226, 38)  # the fluorescent one, on school zones' signs
+GREEN = (0, 98, 66)  # direction signs' own, by eye
 KN5_PROPERTIES = {MATERIAL: signs.KN5_PROPERTIES[signs.MATERIAL],
                   RETRO_MATERIAL: signs.KN5_PROPERTIES[signs.RETRO_MATERIAL]}
 NIGHT_DIFFUSE = {RETRO_MATERIAL: signs.NIGHT_DIFFUSE[signs.RETRO_MATERIAL]}
 SIZE_M = (0.15, 2.5)  # a recorded side outside this is a slip
+WIDE_M = 1.4  # a board on the route's verge wider than this has two posts, 0.6 of its width apart
+WIDE = (*town_names.KINDS, distance_signs.KIND)  # which may be
+OVER_SPEED_M = 2.45  # a name's bottom, over a speed sign (its top is 2.3 m up at most: `core.furniture`)
+BY_SPEED_M = 6.0
+WIDE_SHIFT_M = 30.0  # as far as one of them moves to stand clear: a wide side road's mouth
 
 
 @dataclass(frozen=True)
@@ -79,6 +89,8 @@ class Face:
     ground: tuple = YELLOW
     marks: tuple = ()  # (shapely geometry, colour)
     words: tuple = ()  # (x0, y0, x1, y1, text), black
+    lines: tuple = ()  # of a big board: (x, y, text, "l" or "r", colour), the end each line keeps and its foot
+    edge: tuple = BLACK  # the line just inside its edge
 
 
 @dataclass
@@ -366,6 +378,18 @@ def face_of(sign: Sign) -> Face | None:
         if sign.kind == "W8-5":
             return Face(f"distance_{v}", "rect", (0.75, 0.25), True, words=((-0.8, -0.66, 0.8, 0.66, said),))
         return Face(f"next_{said}", "rect", (0.75, 0.5), True, words=_rows(("NEXT", said)))
+    if sign.kind in school_zones.KINDS:
+        return _school_face(sign)
+    if sign.kind == distance_signs.KIND:
+        return _distance_face(text) if text else None
+    if sign.kind in town_names.KINDS:  # a town's or a creek's name, one line, black on white
+        name = town_names.name_on(text)
+        if name is None:
+            return None
+        w, h = sign.board or town_names.board(name, "large")
+        size = "small" if h <= town_names.BOARD_M["small"] else "large"
+        tall, wide = town_names.LETTER[size], 1.0 - 0.5 * h * town_names.LETTER[size] / w
+        return Face(f"{size}_{name}", "rect", (w, h), ground=WHITE, words=((-wide, -tall, wide, tall, name),))
     if sign.kind.startswith(("MR-GS-3", "MR-GS-4")):
         name = " ".join(text.upper().split())
         if not _NAME.fullmatch(name) or _NOT_NAMES.search(name) or not 3 <= len(name) <= 24:
@@ -396,8 +420,47 @@ def _outline(shape: str, w: float, h: float) -> np.ndarray:
 
 
 CELL_PX = 160  # a diamond's box, about 1.06 m
+LINES_PX_M = 170  # a big board's
 ATLAS_W = 1024
 SCALE = 4
+
+
+def _ring(cx: float, cy: float, r_m: float, size: tuple[float, float]) -> tuple:
+    """A speed limit's red ring on a board of `size`, `r_m` its radius, and the box its number goes in."""
+    rx, ry = 2 * r_m / size[0], 2 * r_m / size[1]
+    ring = _oval(cx, cy, rx, ry).difference(_oval(cx, cy, 0.8 * rx, 0.8 * ry))
+    return (ring, RED), (cx - 0.62 * rx, cy - 0.46 * ry, cx + 0.62 * rx, cy + 0.46 * ry)
+
+
+def _school_face(sign: Sign) -> Face:
+    """A school zone's sign (`core.school_zones`): the limit in its ring with the hours, the end of the zone, or the usual
+    limit's own sign after it."""
+    size, value = sign.board, sign.value
+    if sign.kind == school_zones.LIMIT:
+        ring, box = _ring(0.0, 0.0, 0.26, size)
+        return Face(f"limit_{value}", "rect", size, ground=WHITE, marks=(ring,), words=((*box, str(value)),))
+    if sign.kind == school_zones.END and value is None:
+        return Face("school_end", "rect", size, ground=YELLOW_GREEN, words=_rows(("END SCHOOL", "ZONE")))
+    band = ((shapely.box(-0.94, 0.36, 0.94, 0.40), BLACK), (shapely.box(-0.93, 0.40, 0.93, 0.93), YELLOW_GREEN))
+    if sign.kind == school_zones.END:
+        ring, box = _ring(0.0, -0.28, 0.24 * size[0], size)
+        return Face(f"school_end_{value}", "rect", size, ground=WHITE, marks=(*band, ring),
+                    words=((-0.82, 0.45, 0.82, 0.88, "END SCHOOL ZONE"), (*box, str(value))))
+    hours = [*str(sign.text).split("|"), "SCHOOL", "DAYS"]
+    ring, box = _ring(-0.43, -0.28, 0.22 * size[0], size)
+    tall = 1.1 / len(hours)
+    lines = tuple((x, 0.27 - (k + 0.9) * tall, 0.93 - x, 0.27 - (k + 0.1) * tall, t) for k, t in enumerate(hours)
+                  for x in (0.2 if t == "DAYS" else 0.07,))
+    return Face(f"school_{value}_{sign.text}", "rect", size, ground=WHITE, marks=(*band, ring),
+                words=((-0.82, 0.45, 0.82, 0.88, "SCHOOL ZONE"), (*box, str(value)), *lines))
+
+
+def _distance_face(text: str) -> Face:
+    """The towns ahead and how far they are (`core.distance_signs`), from its text."""
+    (w, h), put = distance_signs.layout(text)
+    return Face(f"distances_{text}", "rect", (w, h), ground=GREEN, edge=WHITE,
+                lines=tuple((2 * x / w - 1, 1 - 2 * y / h, t, end, WHITE if colour == "white" else YELLOW)
+                            for x, y, t, end, colour in put))
 
 
 def atlas(faces: Sequence[tuple[Face, tuple[float, float]]]) -> signals.Atlas:
@@ -428,6 +491,8 @@ def atlas(faces: Sequence[tuple[Face, tuple[float, float]]]) -> signals.Atlas:
 
 def _px(face: Face, size) -> tuple[int, int]:
     w, h = size
+    if face.lines:  # read from far off, and big: as sharp as its cell has room for
+        return int(round(w * min(LINES_PX_M, ATLAS_W / 2 / w))), int(round(h * min(LINES_PX_M, ATLAS_W / 2 / w)))
     k = CELL_PX / max(w, h) if face.shape != "rect" else CELL_PX / 0.9 / max(1.0, max(w, h) / 1.6)
     return max(int(round(w * k)), 16), max(int(round(h * k)), 16)
 
@@ -471,11 +536,15 @@ def _draw_face(f: Face, w: int, h: int, stock: signals.Atlas) -> Image.Image:
         for r, colour in ((0.95, BLACK), (0.90, f.ground)):
             d.polygon(px([(0, r), (r, 0), (0, -r), (-r, 0)]), fill=colour)
     else:
-        t = line * min(W, H)
-        d.rectangle([t, t, W - 1 - t, H - 1 - t], fill=BLACK)
+        t = (distance_signs.BORDER * distance_signs.LETTER_M / f.size[1] if f.lines else line) * min(W, H)
+        d.rectangle([t, t, W - 1 - t, H - 1 - t], fill=f.edge)
         d.rectangle([2 * t, 2 * t, W - 1 - 2 * t, H - 1 - 2 * t], fill=f.ground)
     for g, colour in f.marks:
         paint(g, colour)
+    for x, y, text, end, colour in f.lines:
+        (at, foot), = px([(x, y)])
+        g = distance_signs.font(H * distance_signs.LETTER_M / f.size[1])
+        d.text((at, foot), text, fill=colour, font=g, anchor="ls" if end == "l" else "rs")
     placed = [(*px([(x0, y1), (x1, y0)]), text) for x0, y0, x1, y1, text in f.words]
     fonts = [lettering.fit(d, text, c - a, e - b) for (a, b), (c, e), text in placed]
     small = min((g.size for g in fonts), default=0)
@@ -599,13 +668,19 @@ def sort_out(signs_: Sequence[Sign], s, xy, heading, sides: dict, others=(), one
 # Putting them up
 # =====================================================================================================================
 
+def named(placed: Sequence[Placed]) -> list[Board]:
+    """The boards of the signs no authority lists: those with a town's name, those with the towns ahead and those at
+    school zones (`core.town_names.plan`, `core.distance_signs.plan`, `core.school_zones.plan`)."""
+    return [Board(q, [(face_of(q.sign), q.sign.board)]) for q in placed]
+
+
 def build(boards: Sequence[Board], road: signals._Road, frame: LocalFrame, *, mouths: dict | None = None,
           keep_out: Sequence = (), blocked: dict | None = None, posts: Sequence[tuple[float, float, float]] = (),
           speed: Sequence[tuple[int, str]] = (), standing: Sequence[tuple[float, float]] = (),
-          height: Callable | None = None) -> Built:
+          height: Callable | None = None, paved: shapely.Geometry | None = None) -> Built:
     """The boards as meshes in AC axes, their texture, a summary and a record of each. `mouths`: the side roads'
-    (`core.junctions.Mouth`) by junction id; `keep_out`, `blocked`, `posts` and `height` as `core.signs.build` takes
-    them; `speed`: (station, side) of the speed signs, and `standing`: (e, n) of other signs' own posts, which these
+    (`core.junctions.Mouth`) by junction id; `keep_out`, `blocked`, `posts`, `height` and `paved` as `core.signs.build`
+    takes them; `speed`: (station, side) of the speed signs, and `standing`: (e, n) of other signs' own posts, which these
     keep APART_M from."""
     stats = {"posts": 0, "boards": 0, "by_face": {}, "left_out": 0}
     records: list = []
@@ -614,24 +689,35 @@ def build(boards: Sequence[Board], road: signals._Road, frame: LocalFrame, *, mo
     tex = atlas([f for b in boards for f in b.faces])
     b = signals._Builder(tex, (MATERIAL, RETRO_MATERIAL))
     registry = signs._Posts(posts)
-    keep = shapely.unary_union(list(keep_out)) if keep_out else None
-    if keep is not None:
-        shapely.prepare(keep)
+    keep = signs._prepared(keep_out)
+    shapely.prepare(paved)
     half_max = np.maximum(road.half["L"], road.half["R"])
     tree = cKDTree(road.xy)
     taken = [(road.s[i], side) for i, side in speed]
     others = np.asarray(standing, float).reshape(-1, 2)
+    second = []  # a wide board's other post: e, n, the ground's height, its top
     for q in boards:
         got = _on_route(q, road, registry, blocked, taken, others) if q.junction is None else _on_side(
-            q, (mouths or {}).get(q.junction), registry, keep, tree, half_max, height)
+            q, (mouths or {}).get(q.junction), registry, keep, tree, half_max, height, paved)
         if got is None:
             stats["left_out"] += 1
             records.append(_record(q) | {"left_out": "no_clear_place"})
             continue
         p, bottom, facing = got
+        away = np.zeros(2)
+        if q.placed.sign.kind in WIDE and q.junction is None and p.own and len(p.signs) == 1:
+            by = [road.xy[i] for i, side in speed if side == q.placed.side]
+            by += [xy for xy in others if (xy - road.xy[q.placed.station]) @ _outward(q, road) > 0]
+            if q.placed.sign.kind in town_names.KINDS and any(np.hypot(*(xy - ref)) < BY_SPEED_M for xy in by for ref in (road.xy[q.placed.station], (p.e, p.n))):
+                bottom = max(bottom, OVER_SPEED_M)
+                p.signs[0] = (bottom, bottom + q.height, p.signs[0][2])
+            widest = max(w for _, (w, _) in q.faces)
+            if widest > WIDE_M:
+                away = _outward(q, road) * 0.3 * widest
+                second.append((p.e + 2 * away[0], p.n + 2 * away[1], p.h, bottom + q.height))
         top = bottom + q.height
         for f, (w, h) in q.faces:
-            _plate(b, p, top - h, f, w, h, facing)
+            _plate(b, p, top - h, f, w, h, facing, away)
             top -= h + GAP_M
             stats["boards"] += 1
             stats["by_face"][f.key] = stats["by_face"].get(f.key, 0) + 1
@@ -641,8 +727,16 @@ def build(boards: Sequence[Board], road: signals._Road, frame: LocalFrame, *, mo
             b.prism(p.e, p.n, p.h - 0.3, p.h + max(t for _, t, _ in p.signs) + 0.02, signs.POST_D)
             b.collider(p.e, p.n, p.h - signals.COLLIDER_BELOW_M, p.h + signals.COLLIDER_TOP_M, signals.COLLIDER_W)
             stats["posts"] += 1
+    for e, n, h, top in second:
+        b.prism(e, n, h - 0.8, h + top + 0.02, signs.POST_D)
+        b.collider(e, n, h - signals.COLLIDER_BELOW_M, h + signals.COLLIDER_TOP_M, signals.COLLIDER_W)
+        stats["posts"] += 1
     meshes = b.meshes(frame, prefix=MESH_PREFIX)
     return Built(meshes, tex if meshes else None, stats, records)
+
+
+def _outward(q: Board, road) -> np.ndarray:
+    return road.left(q.placed.station) * (1.0 if q.placed.side == "L" else -1.0)
 
 
 def _record(q: Board) -> dict:
@@ -651,11 +745,11 @@ def _record(q: Board) -> dict:
 
 
 def _on_route(q: Board, road, registry, blocked, taken, others):
-    """A place on the route's verge at the board's station, or the nearest clear one within `signs.MAX_SHIFT_M`,
-    upstream first: (post, the boards' bottom, the way they face)."""
+    """A place on the route's verge at the board's station, or the nearest clear one within `signs.MAX_SHIFT_M`
+    (WIDE_SHIFT_M for a wide one), upstream first: (post, the boards' bottom, the way they face)."""
     i0, side = q.placed.station, q.placed.side
     step = float(road.s[1] - road.s[0]) if len(road.s) > 1 else 1.0
-    for k in range(int(signs.MAX_SHIFT_M / step) + 1):
+    for k in range(int((WIDE_SHIFT_M if q.placed.sign.kind in WIDE else signs.MAX_SHIFT_M) / step) + 1):
         for i in dict.fromkeys((i0 - k * q.placed.facing, i0 + k * q.placed.facing)):
             if not 0 <= i < len(road.s) or (blocked is not None and blocked[side][i]):
                 continue
@@ -671,24 +765,26 @@ def _on_route(q: Board, road, registry, blocked, taken, others):
     return None
 
 
-def _on_side(q: Board, mouth, registry, keep, tree, half_max, height):
+def _on_side(q: Board, mouth, registry, keep, tree, half_max, height, paved=None):
     if mouth is None:
         return None
     got = signs._beside(np.asarray(mouth.line, float), q.d_m, mouth.half_m, 1.0 if q.placed.side == "L" else -1.0,
-                        q.height, [-q.placed.facing], registry, keep, tree, half_max, height, top=POST_TOP_M)
+                        q.height, [-q.placed.facing], registry, keep, tree, half_max, height, top=POST_TOP_M,
+                        paved=paved)
     if got is None:
         return None
     p, bottom, outward = got
     return p, bottom, outward * -q.placed.facing
 
 
-def _plate(b: signals._Builder, p, bottom: float, f: Face, w: float, h: float, facing) -> None:
-    """A board on its post, as `signs._draw_sign` draws one."""
+def _plate(b: signals._Builder, p, bottom: float, f: Face, w: float, h: float, facing, away=(0.0, 0.0)) -> None:
+    """A board on its post, as `signs._draw_sign` draws one; its middle `away` from the post, where it has two."""
     n = np.array([*signs._unit(facing), 0.0])
     r, up = signals._right(facing), np.array([0.0, 0.0, 1.0])
     post_r = (signs.POST_D if p.own else max(signals.POST_D, signals.MAST_D)) / 2
-    c = np.array([p.e, p.n, p.h + bottom + h / 2]) + n * (post_r + 0.01 + signs.PLATE_M / 2)
+    c = np.array([p.e + away[0], p.n + away[1], p.h + bottom + h / 2]) + n * (post_r + 0.01 + signs.PLATE_M / 2)
     shape = _outline(f.shape, w, h)
     b.polygon(c + n * signs.PLATE_M / 2, r, up, shape, n, f.key, RETRO_MATERIAL)
     b.polygon(c - n * signs.PLATE_M / 2, -r, up, shape * np.array([-1.0, 1.0]), -n, "back", MATERIAL)
-    b.beam(np.array([p.e, p.n, c[2]]), c - n * signs.PLATE_M, 0.03, cell="galv")
+    for back in (np.array([*away, 0.0]), -np.array([*away, 0.0])) if np.any(away) else (np.zeros(3),):  # to each post
+        b.beam(np.array([p.e + away[0], p.n + away[1], c[2]]) + back, c + back - n * signs.PLATE_M, 0.03, cell="galv")

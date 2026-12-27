@@ -1,6 +1,6 @@
 """Street lights on town roads: a column, an outreach arm and an LED lantern every so often along the kerb, lit at night.
 
-**Where a government or council maps its columns** (`region.street_lights`: the ACT's, Launceston's, Perth's),
+**Where a government or council maps its columns** (`region.street_lights`: the ACT's, Launceston's, Perth's, Moreton Bay's),
 those beside the road stand at their own places, at their own heights and with their own arms (`with_columns`), whether or
 not the rule would light the road; one whose height or arm isn't known gets its road's class's. The rule below lights
 only what's further than COVER_M along the road from any of them.
@@ -9,6 +9,10 @@ only what's further than COVER_M along the road from any of them.
 (`with_traced`). Mappers trace a suburb here and a crossing there, so its lights count only where TRACED_RUN of them or more
 follow each other along the road, none further than TRACED_GAP_M from the next; the rule lights the road from TRACED_EDGE_M past
 such a run. Where a council's own stand, OSM's aren't used.
+
+**On timber poles.** A mapped light may be on the power company's pole. Where one is drawn within POLE_REACH_M of it
+(`core.power`), the lantern hangs from that pole on its arm, with no column of its own; where none is, it has a timber
+pole, POLE_OVER_M taller than its lantern.
 
 **Elsewhere, where they stand is an estimate.** They are put up by a spacing rule, not where the real ones are. What
 OpenStreetMap does say is followed (`lit_sides`):
@@ -77,6 +81,8 @@ import numpy as np
 import shapely
 from PIL import Image, ImageDraw
 from scipy.ndimage import binary_dilation, binary_opening, uniform_filter1d
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from mapcreator.core import bridges, furniture, kerbs, roundabouts, signals
@@ -157,6 +163,12 @@ LANTERN_CLEAR_M = 4.6  # a mapped column's lantern is no lower than this over th
 LANTERN_OVER_M = 0.5  # further past the road's edge than this is over it
 MAIN_HEIGHT_M = 8.5  # a column this high or higher lights as a main road's
 POST_TOP_ARM_M = 0.2  # a lantern on top of its column
+POLE_REACH_M = 4.0  # from a timber light's mapped place to the power pole it hangs from (the two maps' errors)
+POLE_D = 0.28  # a timber pole, as `core.power` draws them
+POLE_OVER_M = 1.5
+POLE_CLEAR_M = 1.5  # a lantern hangs at least this far below the top of a power pole, under its crossarm
+POLE_ARM_M = 1.3  # further than a power pole's crossarm reaches, nearer than the next pole
+TIMBER_RGB = (104, 86, 66)  # as the power poles' (`sprites`)
 HEIGHTS_M = (3.0, 15.0)  # lower are path bollards, higher the masts at interchanges and ovals
 
 # -- roundabouts (estimates) -------------------------------------------------------------------------------------------
@@ -202,8 +214,8 @@ class Plan:
     main: np.ndarray
     kerb: dict
     lit: np.ndarray  # lit at all, whether or not a column may stand just there
-    # The mapped columns beside the road, a row each: station, side (1 left, -1 right), e, n, height, arm.
-    columns: np.ndarray = field(default_factory=lambda: np.zeros((0, 6)))
+    # The mapped columns beside the road, a row each: station, side (1 left, -1 right), e, n, height, arm, timber (0, 1).
+    columns: np.ndarray = field(default_factory=lambda: np.zeros((0, 7)))
     wide: dict | None = None  # on each side, where cars run wide or cut in (`runs_wide`)
 
     def arrays(self) -> dict[str, np.ndarray]:
@@ -215,7 +227,7 @@ class Plan:
     def from_arrays(cls, a) -> "Plan":
         return cls({"L": a["free_left"], "R": a["free_right"]}, a["main"],
                    {"L": a["kerb_left"], "R": a["kerb_right"]}, a["lit"],
-                   np.asarray(a.get("columns", np.zeros((0, 6))), float).reshape(-1, 6),
+                   np.asarray(a.get("columns", np.zeros((0, 7))), float).reshape(-1, 7),
                    {"L": a["wide_left"], "R": a["wide_right"]} if "wide_left" in a else None)
 
 
@@ -292,8 +304,8 @@ def plan(s, run, run_tags: Sequence[dict], half_l, half_r, kerb: dict | None, *,
 
 
 def with_columns(p: Plan | None, s, xy, heading, half_l, half_r, columns) -> Plan | None:
-    """The plan with the mapped `columns` beside the road ((e, n, height, arm) each), and the rule's lights left only
-    where none is within COVER_M along it; `p` as it is where none stands beside the road. A height or arm that's NaN
+    """The plan with the mapped `columns` beside the road ((e, n, height, arm) each, then 1 for one on a timber pole
+    where the map says), and the rule's lights left only where none is within COVER_M along it; `p` as it is where none stands beside the road. A height or arm that's NaN
     isn't known: it's MAIN's or LOCAL's, by the road there."""
     s = np.asarray(s, float)
     rows = _beside(p, xy, heading, half_l, half_r, columns, COLUMN_INSIDE_M)
@@ -331,13 +343,16 @@ def _unlit(n: int) -> Plan:
 
 
 def _beside(p: Plan | None, xy, heading, half_l, half_r, columns, inside_m: float) -> np.ndarray:
-    """The rows of `Plan.columns` for those of `columns` ((e, n, height, arm) each) that stand beside the road, no more
+    """The rows of `Plan.columns` for those of `columns` (as `with_columns` has them) that stand beside the road, no more
     than `inside_m` within its edge, in order along it."""
-    columns = np.array(columns, float).reshape(-1, 4)
+    columns = np.array(columns, float)
+    columns = columns.reshape(-1, columns.shape[-1] if columns.ndim == 2 else 4)
+    if columns.shape[1] == 4:
+        columns = np.column_stack([columns, np.zeros(len(columns))])
     xy, heading = np.asarray(xy, float), np.asarray(heading, float)
     columns = columns[~((columns[:, 2] < HEIGHTS_M[0]) | (columns[:, 2] > HEIGHTS_M[1]))]
     if not len(columns):
-        return np.zeros((0, 6))
+        return np.zeros((0, 7))
     i = cKDTree(xy).query(columns[:, :2])[1]
     main = p.main if p is not None else np.asarray(half_l, float) + np.asarray(half_r, float) >= MAIN_WIDTH_M
     for col, own in ((2, (MAIN.height_m, LOCAL.height_m)), (3, (MAIN.arm_m, LOCAL.arm_m))):
@@ -369,6 +384,8 @@ class Light:
     ring_m: float = 0.0  # and how far round it, from where the route leaves the ring
     set_back: bool = False  # further from the road, where cars run wide or cut in
     mapped: bool = False  # a real column, at its own place
+    timber: bool = False  # on a timber pole
+    on_power_pole: bool = False  # that `core.power` draws, so only the arm and the lantern are drawn here
 
 
 @dataclass
@@ -383,7 +400,8 @@ class Built:
                     {"ring": p.ring, "ring_m": round(p.ring_m, 1)}),
                  "e": round(p.e, 2), "n": round(p.n, 2), "shift_m": round(p.shift_m, 1),
                  **({"set_back": True} if p.set_back else {}),
-                 **({"mapped": True, "height_m": p.kind.height_m} if p.mapped else {})} for p in self.lights]
+                 **({"mapped": True, "height_m": p.kind.height_m} if p.mapped else {}),
+                 **({"pole": "power" if p.on_power_pole else "timber"} if p.timber else {})} for p in self.lights]
 
 
 @dataclass
@@ -489,8 +507,26 @@ def obstacles(meshes: Sequence[Mesh], frame: LocalFrame, prefixes: tuple = STAND
     return np.column_stack([e, n])
 
 
+def power_poles(meshes: Sequence[Mesh], frame: LocalFrame) -> np.ndarray:
+    """The timber power poles as drawn (`core.power`), a row each: the middle's e and n, and the top's height."""
+    pts = [np.asarray(m.positions, float) for m in meshes if m.renderable and m.name.startswith("POWER_POLES")]
+    if not pts:
+        return np.zeros((0, 3))
+    en = np.column_stack(frame.from_ac(np.concatenate(pts)))
+    pairs = cKDTree(en[:, :2]).query_pairs(POLE_ARM_M, output_type="ndarray")
+    count, label = connected_components(coo_matrix((np.ones(len(pairs)), pairs.T), shape=(len(en), len(en))),
+                                        directed=False)
+    out = []
+    for k in range(count):
+        own = en[label == k]
+        foot = own[own[:, 2] <= own[:, 2].min() + 0.01]  # the shaft's lowest ring: the crossarm isn't in it
+        out.append((*((foot[:, :2].min(axis=0) + foot[:, :2].max(axis=0)) / 2), own[:, 2].max()))
+    return np.array(out)
+
+
 def place(p: Plan, road: signals._Road, *, rings: Sequence[Ring] = (), standing=(), trunks=(), spawns=(),
-          under=None, on_road=None, ground=None, mouths=None, indoors=None, parapets=None) -> tuple[list[Light], int]:
+          under=None, on_road=None, ground=None, mouths=None, indoors=None, parapets=None,
+          poles=()) -> tuple[list[Light], int]:
     """The lights (module notes), and how many had no clear place. `rings`: the roundabouts to light
     (`rings_for`). `standing`, `trunks` and `spawns`: places (e, n) to keep CLEAR_M, TREE_CLEAR_M and SPAWN_CLEAR_M
     from; `under(e, n)`: whether a bridge stands over a place; `on_road(en)`: whether each of those places is on the
@@ -498,12 +534,15 @@ def place(p: Plan, road: signals._Road, *, rings: Sequence[Ring] = (), standing=
     ground of the side roads' and slip ramps' mouths, nose islands included, which the validator wants clear of columns
     (`junctions.mouth_area`, `ramps.mouth_area`): a real one may stand on a gore the road as built doesn't cover;
     `indoors(en)`: whether each of those places is in a building, where no column set back from the road goes;
-    `parapets`: the stations where a bridge's parapet stands on each side ("L", "R": `bridges.masks`)."""
+    `parapets`: the stations where a bridge's parapet stands on each side ("L", "R": `bridges.masks`);
+    `poles`: the power poles as drawn (`power_poles`)."""
     s = road.s
     if mouths is not None:
         shapely.prepare(mouths)
     keep = [(cKDTree(np.asarray(pts, float).reshape(-1, 2)), gap)
             for pts, gap in ((standing, CLEAR_M), (trunks, TREE_CLEAR_M), (spawns, SPAWN_CLEAR_M)) if len(pts)]
+    poles = np.asarray(poles, float).reshape(-1, 3)
+    pole_at = cKDTree(poles[:, :2]) if len(poles) else None
     out: list[Light] = []
     missed, turn = 0, "L"
 
@@ -520,11 +559,46 @@ def place(p: Plan, road: signals._Road, *, rings: Sequence[Ring] = (), standing=
             return None
         if mouths is not None and shapely.dwithin(mouths, shapely.Point(e, n), r * math.sqrt(2.0)):
             return None
+        return hung(on, i, side, kind, (e, n, h))
+
+    def hung(on: signals._Road, i: int, side: str, kind: Kind, own) -> Light | None:
+        """A light with its foot at `own`, unless a bridge stands over it."""
+        e, n, h = own
         inward = on.left(i) * (-1.0 if side == "L" else 1.0)
         reach_m = kind.arm_m + kind.lantern[0]
         if under is not None and any(under(e + inward[0] * d, n + inward[1] * d) for d in (0.0, reach_m / 2, reach_m)):
             return None
         return Light(kind, side, i, e, n, h, inward)
+
+    def on_ground(i: int, side: str, e: float, n: float) -> tuple[float, float, float]:
+        h = float(ground(e, n)) if ground is not None else math.nan
+        return float(e), float(n), h if math.isfinite(h) else road.place(i, side, VERGE_OFFSET_M)[2]
+
+    def over_clear(i: int, side: str, kind: Kind, e: float, n: float, h: float) -> bool:
+        """Whether a light's lantern, `h` the ground's height at its foot, is clear of what drives under it."""
+        edge_m = road.half[side][i]
+        outward = road.left(i) * (1.0 if side == "L" else -1.0)
+        out_m = float((np.array([e, n]) - road.xy[i]) @ outward) - (kind.arm_m + kind.lantern[0])
+        return (out_m > edge_m - LANTERN_OVER_M
+                or h + kind.height_m - (road.z[i] - road.slope[side][i] * edge_m) >= LANTERN_CLEAR_M)
+
+    def on_pole(row, kind: Kind) -> Light | None:
+        """A mapped light on the power pole nearest its place, if one is drawn there on its side of the road."""
+        if pole_at is None:
+            return None
+        far, k = pole_at.query(row[2:4])
+        i, side = int(row[0]), "L" if row[1] > 0 else "R"
+        if far > POLE_REACH_M or float(np.dot(poles[k, :2] - road.xy[i], road.left(i))) * row[1] <= 0:
+            return None
+        own = on_ground(i, side, *poles[k, :2])
+        lower = replace(kind, height_m=min(kind.height_m, float(poles[k, 2]) - POLE_CLEAR_M - own[2]))
+        if lower.height_m < HEIGHTS_M[0] or not over_clear(i, side, lower, *own):
+            return None
+        got = hung(road, i, side, lower, own)
+        if got is not None:
+            got.mapped = got.timber = got.on_power_pole = True
+            got.shift_m = float(far)
+        return got
 
     def back(on: signals._Road, i: int, side: str, kind: Kind) -> Light | None:
         """A light set back from where cars run wide or cut in: on the ground as built, its arm long enough for that."""
@@ -558,22 +632,24 @@ def place(p: Plan, road: signals._Road, *, rings: Sequence[Ring] = (), standing=
         i, side = int(row[0]), "L" if row[1] > 0 else "R"
         height, arm = float(row[4]), max(float(row[5]), POST_TOP_ARM_M)
         kind = replace(MAIN if height >= MAIN_HEIGHT_M else LOCAL, height_m=height, arm_m=arm)
+        timber = bool(row[6])
+        if timber:
+            got = on_pole(row, kind)
+            if got is not None:
+                return got
+            kind = replace(kind, column_d=POLE_D)
         outward = road.left(i) * row[1]
         edge_m, edge_h = road.half[side][i], road.z[i] - road.slope[side][i] * road.half[side][i]
-
-        def clear(e: float, n: float, h: float) -> bool:
-            """Whether its lantern, `h` the ground's height at its foot, is clear of what drives under it."""
-            out_m = float((np.array([e, n]) - road.xy[i]) @ outward) - (kind.arm_m + kind.lantern[0])
-            return out_m > edge_m - LANTERN_OVER_M or h + height - edge_h >= LANTERN_CLEAR_M
 
         if parapets is not None and parapets[side][i]:
             # Its foot, whichever way it's turned, clear of the kerb strip, which is drivable.
             foot = ((kind.column_d + COLLIDER_OVER_M) / 2 + ROAD_CLEAR_M) * math.sqrt(2.0)
             e, n = road.xy[i] + outward * (edge_m + bridges.KERB_M + max(bridges.PARAPET_W / 2, foot + 0.02))
             far, h = float(np.hypot(*(row[2:4] - (e, n)))), float(edge_h + bridges.KERB_RISE_M)
-            got = at(road, i, side, kind, (float(e), float(n), h)) if far <= COLUMN_NUDGE_M and clear(e, n, h) else None
+            got = at(road, i, side, kind, (float(e), float(n), h)) \
+                if far <= COLUMN_NUDGE_M and over_clear(i, side, kind, e, n, h) else None
             if got is not None:
-                got.mapped, got.shift_m = True, far
+                got.mapped, got.timber, got.shift_m = True, timber, far
             return got
         steps = np.arange(-COLUMN_NUDGE_M, COLUMN_NUDGE_M + 0.1, 0.5)
         moves = sorted(((float(np.hypot(a, b)), a, b) for a in steps for b in steps if b >= 0), key=lambda m: m[0])
@@ -581,12 +657,10 @@ def place(p: Plan, road: signals._Road, *, rings: Sequence[Ring] = (), standing=
             if far > COLUMN_NUDGE_M:
                 return None
             e, n = row[2:4] + road.tangent(i) * a + outward * b
-            h = float(ground(e, n)) if ground is not None else math.nan
-            if not math.isfinite(h):
-                h = road.place(i, side, VERGE_OFFSET_M)[2]
-            got = at(road, i, side, kind, (float(e), float(n), h)) if clear(e, n, h) else None
+            own = on_ground(i, side, e, n)
+            got = at(road, i, side, kind, own) if over_clear(i, side, kind, *own) else None
             if got is not None:
-                got.mapped, got.shift_m = True, far
+                got.mapped, got.timber, got.shift_m = True, timber, far
                 return got
         return None
 
@@ -628,10 +702,13 @@ def place(p: Plan, road: signals._Road, *, rings: Sequence[Ring] = (), standing=
 
 
 def atlas() -> signals.Atlas:
-    """Galvanised steel, and the lens: near white, so it reads as glass by day."""
-    img = Image.new("RGB", (64, 32), (150, 154, 153))
-    ImageDraw.Draw(img).rectangle([32, 0, 63, 31], fill=(226, 228, 222))
-    return signals.Atlas(img, {"galv": (0.05, 0.1, 0.45, 0.9), "lens": (0.55, 0.1, 0.95, 0.9)}, {})
+    """Galvanised steel, the lens (near white, so it reads as glass by day) and a weathered timber pole."""
+    img = Image.new("RGB", (128, 32), (150, 154, 153))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([32, 0, 63, 31], fill=(226, 228, 222))
+    draw.rectangle([64, 0, 127, 31], fill=TIMBER_RGB)
+    return signals.Atlas(img, {"galv": (0.025, 0.1, 0.225, 0.9), "lens": (0.275, 0.1, 0.475, 0.9),
+                               "timber": (0.55, 0.1, 0.95, 0.9)}, {})
 
 
 def materials() -> dict[str, Material]:
@@ -648,7 +725,10 @@ def build(lights: Sequence[Light], missed: int, frame: LocalFrame) -> Built:
         inward = np.array([*p.inward, 0.0])
         top = p.h + k.height_m
         foot = np.array([p.e, p.n, top - ARM_RISE_M])
-        b.prism(p.e, p.n, p.h - 0.3, top - ARM_RISE_M + ARM_D / 2, k.column_d)
+        if p.timber and not p.on_power_pole:
+            b.prism(p.e, p.n, p.h - 0.3, top + POLE_OVER_M, k.column_d, cell="timber")
+        elif not p.timber:
+            b.prism(p.e, p.n, p.h - 0.3, top - ARM_RISE_M + ARM_D / 2, k.column_d)
         head = np.array([p.e, p.n, top]) + inward * k.arm_m
         b.beam(foot, head, ARM_D)
         middle = head + inward * length / 2
@@ -656,14 +736,16 @@ def build(lights: Sequence[Light], missed: int, frame: LocalFrame) -> Built:
         lens = middle - np.array([0.0, 0.0, (depth + LENS_DEPTH_M) / 2])
         b.box(lens, p.inward, width - 2 * LENS_INSET_M, LENS_DEPTH_M, length - 2 * LENS_INSET_M,
               ("lens", "lens", "lens", None, "lens"), (LENS[k.key],) * 6)
-        b.collider(p.e, p.n, p.h - signals.COLLIDER_BELOW_M, p.h + signals.COLLIDER_TOP_M,
-                   k.column_d + COLLIDER_OVER_M)
+        if not p.on_power_pole:  # the power pole has its own
+            b.collider(p.e, p.n, p.h - signals.COLLIDER_BELOW_M, p.h + signals.COLLIDER_TOP_M,
+                       k.column_d + COLLIDER_OVER_M)
     meshes = b.meshes(frame, MESH_PREFIX) if lights else []
     stats = {"lights": len(lights), "no_clear_place": missed,
              **{key: sum(p.kind.key == key for p in lights) for key in KINDS},
              "moved": sum(p.shift_m != 0 for p in lights), "on_rings": sum(p.ring is not None for p in lights),
              "set_back": sum(p.set_back for p in lights),
-             "mapped": sum(p.mapped for p in lights),
+             "mapped": sum(p.mapped for p in lights), "on_power_poles": sum(p.on_power_pole for p in lights),
+             "on_timber_poles": sum(p.timber and not p.on_power_pole for p in lights),
              "vertices": int(sum(len(m.positions) for m in meshes))}
     return Built(meshes, list(lights), stats)
 

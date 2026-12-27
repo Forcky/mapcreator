@@ -114,6 +114,14 @@ def test_they_are_one_small_mesh_a_stretch_and_none_stands_where_there_is_no_gro
     assert not lb.build([], LocalFrame(0.0, 0.0, 0.0), None).meshes
 
 
+def test_none_stands_in_a_car_park_or_a_side_street():
+    boxes, _ = plan(houses())
+    park = shapely.box(100.0, 5.0, 200.0, 20.0)
+    kept = lb.off(boxes, park)
+    assert [b.xy[0] for b in kept] == [b.xy[0] for b in boxes if not 100.0 < b.xy[0] < 200.0] and len(kept) < len(boxes)
+    assert lb.off(boxes, None) == lb.off(boxes, shapely.Polygon()) == boxes and lb.off([], park) == []
+
+
 # -- the stages --------------------------------------------------------------------------------------------------------
 
 JOB = SimpleNamespace(junctions=route_stage.Junctions.CLOSED)
