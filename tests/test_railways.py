@@ -15,6 +15,7 @@ from mapcreator.core import signals, textures
 from mapcreator.core.rail_and_paths import LineWay
 from mapcreator.core.scene import LocalFrame
 from mapcreator.providers.nsw import level_crossings as nsw
+from mapcreator.providers.wa import level_crossings as wa
 from mapcreator.providers.osm import index, overpass
 from mapcreator.providers.tas_list import level_crossings as tas
 from mapcreator.regions import TASMANIA, australia
@@ -139,10 +140,17 @@ def _flat_built(doc, road_z=0.0, ground_z=0.0):
     return rw.build_tracks(rw.tracks(doc, ROUTE), FRAME, ground, road, footprint)
 
 
+def _along_edges(m):
+    """Points along a mesh's edges: its stations are only as close as its shape needs."""
+    t = m.positions[m.triangles].astype(float)
+    return np.concatenate([t[:, a] + w * (t[:, b] - t[:, a]) for a, b in ((0, 1), (1, 2), (2, 0))
+                           for w in np.linspace(0.0, 1.0, 41)])
+
+
 def test_the_rails_cross_the_road_just_above_it_and_every_face_looks_up_or_out():
     meshes, stats = _flat_built(find({1: across(500.0, 110)}))
     assert stats["lines"] == 1 and stats["track_m"] == pytest.approx(600 - 2 * HALF, abs=3)
-    road = [p for m in meshes for p in m.positions if abs(p[2]) < HALF - 0.6]
+    road = [p for m in meshes for p in _along_edges(m) if abs(p[2]) < HALF - 0.6]
     assert len(road) and max(p[1] for p in road) == pytest.approx(rw.FLUSH_M, abs=1e-4)
     assert min(p[1] for p in road) >= -rw.TUCK_M - rw.RAIL_H - 0.2
     assert {m.material for m in meshes} == {rw.BED, rw.RAIL, rw.RUST, rw.FLUSH, "track_timber"}
@@ -238,6 +246,51 @@ def test_a_line_leaves_out_cliffs_and_runs_level_over_its_own_small_bridge():
     deck = top[(top[:, 0] > 402) & (top[:, 0] < 428)]
     assert len(deck) and np.allclose(deck[:, 1], rw.BED_LIFT_M, atol=0.1)
     assert not ((top[:, 0] > 704) & (top[:, 0] < 716)).any()
+
+
+def _city(e, n):  # ground that rolls a little
+    return 0.3 * np.sin(e / 40.0) * np.cos(n / 55.0)
+
+
+def test_a_strip_keeps_the_stations_its_shape_needs_and_no_more():
+    s = np.arange(0.0, 200.0, 0.2)
+    z = np.where(s < 100.0, 0.0, (s - 100.0) * 0.05)  # level, then a ramp
+    pts = np.stack([np.column_stack([s, np.full_like(s, y), z]) for y in (-1.0, 1.0)], axis=1)
+    keep = rw.needed(s, pts, np.zeros(len(s)))
+    assert np.allclose(s[keep], [0.0, 100.0, 199.8], atol=0.4)
+    bend = np.stack([np.column_stack([r * np.sin(s / 300), r * np.cos(s / 300), 0 * s]) for r in (299.0, 301.0)], axis=1)
+    near, far = rw.needed(s, bend, np.zeros(len(s))), rw.needed(s, bend, np.full(len(s), 300.0))
+    assert 2 < far.sum() < near.sum() < 0.1 * len(s)
+    for keep, loose in ((near, 0.01), (far, 0.15)):
+        for k in range(2):
+            back = np.column_stack([np.interp(s, s[keep], bend[keep, k, c]) for c in range(3)])
+            assert np.linalg.norm(back - bend[:, k], axis=1).max() <= loose + 1e-9
+
+
+def test_a_yard_and_a_city_s_trams_stay_small():
+    """Forty lines side by side, each crossed by ten streets that aren't drawn: a rail yard in a city."""
+    ways, nodes, off = {}, dict(ROAD_NODES), 1000
+    for k in range(40):
+        y = 60.0 + 4.0 * k
+        ids = [off + i for i in range(11)]
+        nodes.update({n: (20.0 + 96.0 * i, y) for i, n in enumerate(ids)})
+        ways[k + 1] = line(ids, [nodes[n] for n in ids], railway="tram" if k % 2 else "rail")
+        off += 20
+    doc = rw.find(ways, nodes, ROUTE, ROUTE_NODES)
+    roads = shapely.box(0.0, -HALF - 2.0, 1000.0, HALF + 2.0)
+    tracks = rw.tracks(doc, ROUTE, roads=roads)
+    assert len(doc["meets"]) > 300 and sum(len(t.s) for t in tracks) < 40 * 300
+    meshes, stats = rw.build_tracks(tracks, FRAME, _city, lambda e, n: np.full(np.shape(e), np.nan), roads)
+    assert stats["track_m"] > 38_000
+    assert sum(len(m.positions) for m in meshes) < 10 * stats["track_m"]
+    assert len(meshes) < 40  # by place, not by line
+    bed = np.concatenate([_along_edges(m) for m in meshes if m.material == "track_timber"])
+    assert (bed[:, 1] > _city(bed[:, 0], -bed[:, 2])).all()  # never under the ground it was laid on
+
+
+def test_rails_too_far_from_the_road_to_see_are_left_out_and_their_bed_isn_t():
+    meshes, _ = _flat_built(find({1: line([1, 2], [(0, 300), (1000, 300)])}))
+    assert {m.material for m in meshes} == {rw.BED, "track_timber"}
 
 
 # -- what stands at a crossing -----------------------------------------------------------------------------------------
@@ -367,7 +420,18 @@ def test_new_south_wales_table():
     (adamstown,) = nsw.records((151.715, -32.938, 151.725, -32.930))
     assert adamstown["control"] == rw.BOOMS
     assert australia(56).level_crossings((151.715, -32.938, 151.725, -32.930), None) == [adamstown]
-    assert australia(50).level_crossings is None
+    assert australia(53).level_crossings is None
+
+
+def test_western_australia_table():
+    rows = wa._all()
+    assert len(rows) == 1181 and {c for *_, c in rows} == {rw.STOP, rw.GIVE_WAY, rw.LIGHTS, rw.BOOMS}
+    box = (116.7737, -30.7068, 116.7738, -30.7067)  # Northam-Pithara Road
+    (pithara,) = wa.records(box)
+    assert pithara["control"] == rw.LIGHTS
+    for zone in (49, 50, 51, 52):
+        assert australia(zone).level_crossings(box, None) == [pithara]
+        assert australia(zone).level_crossings_attribution == wa.ATTRIBUTION
 
 
 def test_tasmanias_layer_is_asked_once_and_leaves_out_pedestrian_crossings(tmp_path, monkeypatch):

@@ -60,7 +60,7 @@ from mapcreator.core import water as water_core
 from mapcreator.core.race import barriers as race_barriers
 from mapcreator.core.scene import Material, Scene
 from mapcreator.job import Job
-from mapcreator.pipeline import mesh_stage, profile_stage, race_track, route_stage, section_stage
+from mapcreator.pipeline import drawn_once, mesh_stage, profile_stage, race_track, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.esa import worldcover
 from mapcreator.providers.meta import canopy as meta_canopy
@@ -450,7 +450,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, "vegetation.json", {**vegetation, "by_code": species.counts(codes)})
     fx, trunk_r, folded = _tree_fx(trees, ground, frame, rng, out, families, keep=keep_trees,
                                    street_families=street_fam, street_rng=street_rng, gardens=gardens,
-                                   garden_rng=garden_rng)
+                                   garden_rng=garden_rng, settings=settings)
     if street is not None:
         kept = street if keep_trees is None else street[keep_trees]
         street_summary["placed"] = int(kept.sum())
@@ -488,7 +488,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         race_area.buffer(farm_rows.ROAD_CLEAR_M) if race_area is not None else None, stops_zone,
         rail_zone, bases) if g is not None]
     farm_summary, orchard_colliders = _farm_rows(farmed, region, job, c, sec, trees.xy, on_ground, frame, out, attributions,
-                                                 sight, farm_blocked, fords=fords)
+                                                 sight, farm_blocked, fords=fords, settings=settings)
     if farm_summary and own_rows:
         farm_summary["crowns_replaced"] = own_rows
     meshes += orchard_colliders
@@ -737,7 +737,7 @@ def _power(region, settings: Settings, xy: np.ndarray, half: float, dem, frame, 
     edge, station = scenery.edge_distance(sxy, xy, c["heading"], sec["half_left"], sec["half_right"])
     s_m = c["s"][station] if len(sxy) else np.zeros(0)
     near_grid = (s_m < power.GRID_ZONE_M) | (s_m > float(c["s"][-1]) - power.GRID_ZONE_M)
-    built, info = power.meshes(p, dem.sample, frame, edge, near_grid)
+    built, info = power.meshes(p, dem.sample, frame, edge, near_grid, scenery.road_heights(xy, c["z"], half))
     if p.spans:
         attributions.append(region.power_attribution)
         if region.power_attribution.licence.startswith("ODbL"):
@@ -861,7 +861,8 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
              families: np.ndarray | None = None, keep: np.ndarray | None = None,
              street_families: np.ndarray | None = None,
              street_rng: np.random.Generator | None = None, gardens: np.ndarray | None = None,
-             garden_rng: np.random.Generator | None = None) -> tuple[list[str], np.ndarray, dict[str, str]]:
+             garden_rng: np.random.Generator | None = None,
+             settings: Settings | None = None) -> tuple[list[str], np.ndarray, dict[str, str]]:
     """3D models for Tree FX and a placement for every tree: a model that suits its family (when the region
     has a vegetation map) and its height, scaled to it. A model few trees would draw folds into a similar one
     (`treefx.fold_rare`), and only the models some tree uses are written. Returns their names, each tree's
@@ -906,17 +907,16 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
     used = sorted(set(model.tolist()))
     names = [every[i] for i in used]
     model = np.searchsorted(used, model).astype(np.int64)
-    models = treefx.library(names=names)
-    tex = treefx.texture_files()
+    models = {name: drawn_once.tree(settings, name) for name in names}
     for name in names:
-        (fx / f"{name}.bin").write_bytes(treefx.model_bin(models[name], tex))
+        (fx / f"{name}.bin").write_bytes(models[name].data)
     own_height = np.array([models[name].box[0] for name in names])
     size = np.clip(trees.height / own_height[model], *treefx.SIZE_CLIP) if n else np.zeros(0)
     np.savez(fx / "placement.npz",
              pos=frame.to_ac(trees.xy[:, 0], trees.xy[:, 1], ground) if n else np.zeros((0, 3)),
              model=model, size=size, angle=angle, width=width, names=np.array(names),
              street=street)
-    trunk = np.array([treefx.trunk_radius(models[name]) for name in names])
+    trunk = np.array([models[name].trunk_radius for name in names])
     return names, trunk[model] * size * width, folded
 
 
@@ -934,6 +934,14 @@ def _mapped_water(region, settings: Settings, xy: np.ndarray, dem):
     except Exception as e:  # noqa: BLE001 - scenery; the mesh stage draws none then either
         log.warning("trees not kept out of mapped water: %s: %s", type(e).__name__, e)
         return None
+
+
+def _clear_of(area: shapely.Geometry, blocked: list) -> shapely.Geometry:
+    """`area` less all of `blocked`. Only what touches it is taken: the houses near a city road go ten times further out
+    than its ferns and bushes, and joining thousands of them took seconds."""
+    parts = shapely.get_parts(np.array(blocked, dtype=object))
+    shapely.prepare(area)
+    return area.difference(shapely.union_all(parts[shapely.intersects(area, parts)]))
 
 
 def _tree_ferns(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.ndarray, ground, frame, out,
@@ -955,11 +963,11 @@ def _tree_ferns(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np
     refined, source = source is not None, source if source is not None else vmap
     if source is None:
         return {}, []
-    where = shapely.LineString(xy).buffer(ferns_core.REACH_M).difference(shapely.unary_union(blocked))
+    where = _clear_of(shapely.LineString(xy).buffer(ferns_core.REACH_M), blocked)
     rng = np.random.default_rng(_seed(job) ^ FERN_SEED)
     placed = ferns_core.place(where, source.ferns_per_ha, ground, trees_xy, xy, c["s"], rng)
-    model = treefx.fern_model()
-    own, own_r = model.box[0], treefx.trunk_radius(model)
+    model = drawn_once.tree(settings, treefx.TREE_FERN)
+    own, own_r = model.box[0], model.trunk_radius
     height = placed.trunk + own - treefx.FERN_TRUNK_M
     size = height / own
     # Tree FX scales the crown with the trunk; a tall fern's crown is no wider than a short one's, so `width` undoes it.
@@ -980,7 +988,7 @@ def _tree_ferns(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np
         return {}, []
     if refined:
         attributions.extend(a for a in source.attributions if a not in attributions)
-    _add_to_list(out, model, treefx.fern_textures(), frame.to_ac(placed.xy[:, 0], placed.xy[:, 1], placed.z), size,
+    _add_to_list(out, model, frame.to_ac(placed.xy[:, 0], placed.xy[:, 1], placed.z), size,
                  rng.uniform(0, 360, n), width)
     edge, station = scenery.edge_distance(placed.xy, xy, c["heading"], sec["half_left"], sec["half_right"])
     colliders = scenery.trunk_colliders(placed.xy, placed.z, radius, edge, c["s"][station], frame, mesh=FERN_MESH)
@@ -993,15 +1001,15 @@ def _tree_ferns(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np
     return summary, colliders
 
 
-def _add_to_list(out, model: treefx.TreeModel, own_textures: dict[str, bytes], pos: np.ndarray, size: np.ndarray,
-                 angle: np.ndarray, width: np.ndarray) -> None:
-    """One more model, with textures of its own if it has any, and its plants at the end of the Tree FX list already
-    written: the trees before them stay as they are."""
+def _add_to_list(out, model: drawn_once.Tree, pos: np.ndarray, size: np.ndarray, angle: np.ndarray,
+                 width: np.ndarray) -> None:
+    """One more model and its plants at the end of the Tree FX list already written: the trees before them stay as they
+    are."""
     fx = out / "treefx"
     p = dict(np.load(fx / "placement.npz"))
     names = p.pop("names").tolist()
     if model.name not in names:
-        (fx / f"{model.name}.bin").write_bytes(treefx.model_bin(model, treefx.texture_files() | own_textures))
+        (fx / f"{model.name}.bin").write_bytes(model.data)
         names.append(model.name)
     add = {"pos": pos, "model": np.full(len(size), names.index(model.name)), "size": size, "angle": angle,
            "width": width, "street": np.zeros(len(size), bool)}
@@ -1075,7 +1083,7 @@ def _shrubs(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.nda
     cover = _shrub_cover(region, settings, vmap, xy, dem)
     if cover is None:
         return {}
-    where = shapely.LineString(xy).buffer(shrubs_core.REACH_M).difference(shapely.unary_union(blocked))
+    where = _clear_of(shapely.LineString(xy).buffer(shrubs_core.REACH_M), blocked)
     rng = np.random.default_rng(_seed(job) ^ SHRUB_SEED)
     placed = shrubs_core.place(where, cover, ground, trees_xy, xy, c["s"], rng)
     ok = _clear_of_spawns(placed.xy, placed.radius, job, c, sec)
@@ -1091,16 +1099,15 @@ def _shrubs(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.nda
     angle = rng.uniform(0, 360, len(placed))
     pos = frame.to_ac(placed.xy[:, 0], placed.xy[:, 1], placed.z)
     counts = {}
-    own = treefx.shrub_textures()
     for k, name in ((shrubs_core.HEATH, treefx.HEATH_SHRUB), (shrubs_core.GORSE, treefx.GORSE_SHRUB)):
         mine = placed.model == k
         if not mine.any():
             continue
-        model = treefx.shrub_model(name)
+        model = drawn_once.tree(settings, name)
         height, half_w = model.box
         size = placed.height[mine] / height
         # Tree FX scales a bush's spread with its height; `width` undoes it.
-        _add_to_list(out, model, own, pos[mine], size, angle[mine], placed.radius[mine] / (half_w * size))
+        _add_to_list(out, model, pos[mine], size, angle[mine], placed.radius[mine] / (half_w * size))
         counts[name] = int(mine.sum())
     summary = {"placed": len(placed), "per_km": round(len(placed) / max(float(c["s"][-1]) / 1000, 1e-6)), **counts}
     note.write_text(json.dumps({"note": list(shrubs_core.NOTE), **summary}, indent=1), encoding="utf-8")
@@ -1128,7 +1135,7 @@ def _farms(region, settings: Settings, xy: np.ndarray):
 
 
 def _farm_rows(farmed, region, job: Job, c, sec, trees_xy: np.ndarray, ground, frame, out, attributions: list, sight,
-               blocked: list, fords=()) -> tuple[dict, list]:
+               blocked: list, fords=(), settings: Settings | None = None) -> tuple[dict, list]:
     """The orchards' trees added to the Tree FX list already written, and the vine, berry and crop rows planned for the
     track stage (`FARM_STRIPS`): a summary, {} where there are none, and the trunks' colliders."""
     for name in (FARM_ROWS, FARM_STRIPS):
@@ -1158,10 +1165,10 @@ def _farm_rows(farmed, region, job: Job, c, sec, trees_xy: np.ndarray, ground, f
     radius = np.zeros(len(placed))
     for name in sorted({farm_rows.SPECS[k].model for k in placed.kind}):
         mine = np.array([farm_rows.SPECS[k].model == name for k in placed.kind])
-        model = treefx.model(name)
+        model = drawn_once.tree(settings, name)
         size = placed.height[mine] / model.box[0]
-        _add_to_list(out, model, {}, pos[mine], size, angle[mine], placed.width[mine])
-        radius[mine] = treefx.trunk_radius(model) * size * placed.width[mine]
+        _add_to_list(out, model, pos[mine], size, angle[mine], placed.width[mine])
+        radius[mine] = model.trunk_radius * size * placed.width[mine]
         counts[name] = int(mine.sum())
     if len(placed):
         colliders = scenery.trunk_colliders(placed.xy, z, radius, edge, c["s"][station], frame, mesh=ORCHARD_MESH)
