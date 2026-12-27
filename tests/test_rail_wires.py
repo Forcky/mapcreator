@@ -165,3 +165,75 @@ def test_droppers_are_only_drawn_near_the_road():
 def test_nothing_without_railways():
     assert rw.plan(None, ROUTE).supports == [] and not rw.wired(None)
     assert not rw.build(rw.plan(None, ROUTE), FRAME, flat(0.0), flat(0.0), ROUTE).meshes
+
+
+# -- the stage that builds them ------------------------------------------------------------------------------------------
+
+class _Dem:
+    resolution_m = 2.0
+
+    def load_corridor(self, xy, m):
+        return 1
+
+    def sample(self, x, y):
+        return np.full(np.broadcast(x, y).shape, 30.0)
+
+
+class _Region:
+    epsg = 28355
+    grass = None
+    speed_limits = None
+    speed_limits_attributions = {}
+    house = None
+
+    def elevation(self, settings):
+        return _Dem()
+
+    def to_lonlat(self):
+        from pyproj import Transformer
+
+        return Transformer.from_crs(28355, 4326, always_xy=True)
+
+    def streets(self, bbox, settings):
+        return []
+
+    def buildings(self, bbox, settings):
+        if self.house is None:
+            raise OSError("no answer")
+        return [self.house]
+
+
+def test_the_mesh_stage_builds_them_over_the_line_beside_the_road(tmp_path, monkeypatch):
+    from mapcreator import config
+    from mapcreator.core import railways
+    from mapcreator.core.scene import Scene
+    from mapcreator.job import Job, Waypoint
+    from mapcreator.pipeline import mesh_stage, profile_stage, route_stage, section_stage
+    from mapcreator.pipeline.workdir import WorkDir
+
+    region = _Region()
+    for stage in (profile_stage, section_stage, mesh_stage):
+        monkeypatch.setattr(stage, "job_region", lambda waypoints: region)
+    job = Job(track_id="t", waypoints=[Waypoint(lon=147.30, lat=-42.80), Waypoint(lon=147.31, lat=-42.80)])
+    work = WorkDir(tmp_path / "work")
+    x0, y0 = 520_000.0, 5_250_000.0
+    xy = np.column_stack([x0 + np.arange(0, 401.0, 10.0), np.full(41, y0)])
+    np.savez_compressed(work.stage(route_stage.STAGE) / "route.npz", xy=xy, seg_run=np.zeros(40, np.int64), epsg=28355)
+    work.write_json(route_stage.STAGE, "runs.json", [{"from_m": 0.0, "to_m": 400.0, "way_id": 1,
+                                                     "tags": {"highway": "secondary", "surface": "asphalt", "width": "8"}}])
+    tracks = doc([(x0, y0 + 40), (x0 + 400, y0 + 40)], [(x0, y0 + 44), (x0 + 400, y0 + 44)], nodes=[], gauge_m=1.067, tunnel=False)
+    work.write_json(route_stage.STAGE, railways.FILE, {"version": 1, "crossings": [], **tracks})
+    profile_stage.run(job, config.load(), work)
+    section_stage.run(job, config.load(), work)
+
+    assert "rail_wires" not in mesh_stage.run(job, config.load(), work)  # the buildings can't be read: none
+
+    region.house = shapely.box(x0 + 90, y0 + 30, x0 + 110, y0 + 37.5)
+    built = mesh_stage.run(job, config.load(), work)["rail_wires"]
+    assert built["portals"] == 0 and built["masts"] >= 14 and built["wire_m"] == pytest.approx(800, abs=60)
+    scene = Scene.load(work.root / mesh_stage.STAGE)
+    mine = [m for m in scene.meshes if m.name.startswith(rw.PREFIX)]
+    assert {m.material for m in mine} == {rw.WIRE_MATERIAL, rw.MAST_MATERIAL} <= set(scene.materials)
+    bed = np.concatenate([m.positions for m in scene.meshes if m.name.startswith(railways.TRACK_PREFIX)])
+    wire = np.concatenate([m.positions for m in mine if m.material == rw.WIRE_MATERIAL])
+    assert wire[:, 1].min() - bed[:, 1].max() == pytest.approx(rw.CONTACT_M, abs=0.3)
