@@ -31,7 +31,8 @@ import hashlib
 import json
 import logging
 from collections import Counter
-from dataclasses import asdict
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
 
 import numpy as np
 import shapely
@@ -413,8 +414,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Silos, tanks, towers, wind turbines and the like (`core.landmarks`): one standing on its own outline takes the
     # place of the building there, and no tree stands in one.
     on_ways = _with(_with(_with(side_roads_zone(power.ON_ROAD_MARGIN_M), ramps_zone), stops_zone), race_area)
+    country, country_meshes, country_summary = _far_country(region, settings, c, dem, frame, attributions)
     landmark_meshes, landmark_summary, standing = _landmarks(region, settings, job, c, sec, dem, frame, out,
-                                                             attributions, on_ways, records)
+                                                             attributions, on_ways, records, country)
     if standing and footprints:
         same = landmarks.standing_in(records, standing)
         keep_buildings = ~same if keep_buildings is None else keep_buildings & ~same
@@ -457,7 +459,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,
                                          blocked=_with(on_ways, island_edges))
-    meshes += power_meshes + landmark_meshes
+    meshes += power_meshes + landmark_meshes + country_meshes
     where = vmap.at(trees.xy) if vmap is not None else None
     capped = 0
     if vmap is not None:
@@ -611,14 +613,14 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         buildings_core.texture(name).save(textures[name])
         materials[name] = Material(name, name, properties=buildings_core.MATERIAL_PROPS.get(name))
     for name in sorted({m.material for m in power_meshes + landmark_meshes}):
-        if name in far_ground.MATERIALS:
-            materials[name] = far_ground.material(name)
-            if name != far_ground.WATER:
-                continue  # its texture is the library's
-        else:
-            materials[name] = landmarks.material(name)
+        materials[name] = landmarks.material(name)
         textures[name] = out / f"{name}.png"
-        (far_ground.water_texture() if name == far_ground.WATER else landmarks.texture(name)).save(textures[name])
+        landmarks.texture(name).save(textures[name])
+    for name in sorted({m.material for m in country_meshes}):
+        materials[name] = far_ground.material(name)
+        if name in far_ground.DRAWN:
+            textures[name] = out / f"{name}.png"
+            far_ground.texture(name).save(textures[name])
 
     scene = Scene(frame=frame, meshes=meshes, materials=materials, textures={k: str(v) for k, v in textures.items()})
     scene.save(out)
@@ -652,6 +654,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         **({"building_models": building_summary} if building_summary else {}),
         "power": power_summary,
         **({"landmarks": landmark_summary} if landmark_summary else {}),
+        "far_ground": country_summary,
         "meshes": len(meshes),
         "vertices": int(sum(len(m.positions) for m in meshes)),
         "triangles": int(sum(len(m.triangles) for m in meshes)),
@@ -1002,11 +1005,18 @@ def _combined_landmarks(found: list, outlines: dict, region) -> list[combined.It
     return items
 
 
+@dataclass
+class Country:
+    """The country past the track's own ground (`core.far_ground`)."""
+    far: far_ground.FarGround
+    ground: Callable  # the elevation all the way out: the track's own, and the far model past it
+
+
 def _landmarks(region, settings: Settings, job: Job, c, sec, dem, frame, out, attributions: list, blocked,
-               records: list) -> tuple[list, dict, list]:
-    """The region's mapped silos, tanks, towers, turbines and the like (`core.landmarks`), with the far ground under
-    those past the track's own (`core.far_ground`): the meshes, a summary ({} where there are none), and the ones
-    standing on the track's own ground."""
+               records: list, country: Country | None) -> tuple[list, dict, list]:
+    """The region's mapped silos, tanks, towers, turbines and the like (`core.landmarks`), those past the track's own
+    ground standing on the `country` there (none without it): the meshes, a summary ({} where there are none), and the
+    ones standing on the track's own ground."""
     (out / LANDMARKS).unlink(missing_ok=True)
     if getattr(region, "landmarks", None) is None:
         return [], {}, []
@@ -1016,19 +1026,18 @@ def _landmarks(region, settings: Settings, job: Job, c, sec, dem, frame, out, at
     except Exception as e:  # noqa: BLE001 - any source failure costs the landmarks, not the track
         log.warning("silos, towers and turbines unavailable (%s: %s); building without them", type(e).__name__, e)
         return [], {"source": "unavailable"}, []
+    found = landmarks.out_of_town(found, np.array([b.poly.centroid.coords[0] for b in records]).reshape(-1, 2),
+                                  country.far.town if country is not None else None)
     found = landmarks.once(landmarks.complete(landmarks.adopt_footprints(found, records)))
     outlines = {shapely.to_wkb(b.poly): b for b in records}
     p = landmarks.plan(found, xy, reach.POWER_M,
                        lambda q: scenery.edge_distance(q, xy, c["heading"], sec["half_left"], sec["half_right"])[0],
                        blocked)
-    country, country_meshes = None, []
     if p.far:
-        try:
-            country, country_meshes = _far_country(region, settings, c, dem, frame, p, attributions)
-        except Exception as e:  # noqa: BLE001 - without the ground under them, the far ones aren't built
-            log.warning("no ground past the track's edge (%s: %s); nothing is drawn there", type(e).__name__, e)
-            p.far, p.far_m = [], []
-    built = landmarks.build(p, dem.sample, country.height if country is not None else None, frame,
+        ok = (landmarks.seen(p.far, np.column_stack([xy, c["z"]]), country.ground) if country is not None
+              else [False] * len(p.far))
+        p.far, p.far_m = [a for a, k in zip(p.far, ok) if k], [m for m, k in zip(p.far_m, ok) if k]
+    built = landmarks.build(p, dem.sample, country.far.height if country is not None else None, frame,
                             lambda q, r: _clear_of_spawns(q, r, job, c, sec))
     if not built.records:
         return [], {}, []
@@ -1040,42 +1049,40 @@ def _landmarks(region, settings: Settings, job: Job, c, sec, dem, frame, out, at
     (out / LANDMARKS).write_text(json.dumps({"note": landmarks.ATTRIBUTION_NOTE, **summary, "drawn": built.records},
                                             indent=1), encoding="utf-8")
     log.info("landmarks: %s", json.dumps(summary))
-    return country_meshes + built.meshes, summary, p.near
+    return built.meshes, summary, p.near
 
 
-def _far_country(region, settings: Settings, c, dem, frame, p: landmarks.Plan, attributions: list):
-    """The ground out to the far landmarks the road sees, and its meshes; (None, []) where it sees none. Takes those it
-    doesn't see out of the plan."""
+def _far_country(region, settings: Settings, c, dem, frame, attributions: list) -> tuple[Country | None, list, dict]:
+    """The country past the track's own ground (`core.far_ground`), its meshes and a summary. Where its elevation model
+    can't be read the track ends at the edge of its own ground: (None, [], ...)."""
     from mapcreator.providers.ga import dem_s
 
     xy = c["xy"]
-    far = dem_s.GaDemS(settings.cache_dir, region.epsg)
-    far.load_corridor(xy, max(p.far_m) + far_ground.PAST_M)
+    try:
+        far = dem_s.GaDemS(settings.cache_dir, region.epsg)
+        far.load_corridor(xy, far_ground.OUT_M + far_ground.COARSE_M)
+    except Exception as e:  # noqa: BLE001 - it costs the track its skyline, not the track
+        log.warning("no country past the track's edge (%s: %s)", type(e).__name__, e)
+        return None, [], {"source": "unavailable"}
+    cover = {}
+    try:
+        classes = worldcover.WorldCover(settings.cache_dir, region.epsg)
+        classes.load_corridor(xy, far_ground.OUT_M + far_ground.COARSE_M)
+        cover = {name: far_ground.mostly(classes.classes, k) for name, k in
+                 (("trees", worldcover.TREE), ("town", worldcover.BUILT), ("water", worldcover.WATER))}
+        attributions.append(worldcover.LAND_COVER)
+    except Exception as e:  # noqa: BLE001 - it only colours the hills
+        log.warning("WorldCover unavailable for the far ground (%s: %s); all open country", type(e).__name__, e)
+    country = far_ground.plan(xy, far.sample, dem.sample, **cover)
+    attributions.append(dem_s.ATTRIBUTION)
 
     def ground(e, n):
         own = np.asarray(dem.sample(e, n), float)
         return np.where(np.isfinite(own), own, far.sample(e, n))
 
-    ok = landmarks.seen(p.far, np.column_stack([xy, c["z"]]), ground)
-    p.far, p.far_m = [a for a, k in zip(p.far, ok) if k], [m for m, k in zip(p.far_m, ok) if k]
-    if not p.far:
-        return None, []
-    out_m = max(p.far_m) + far_ground.PAST_M
-
-    def nowhere(e, n):
-        return np.zeros(np.shape(e), bool)
-
-    trees = water = nowhere
-    try:
-        cover = worldcover.WorldCover(settings.cache_dir, region.epsg)
-        cover.load_corridor(xy, out_m + far_ground.COARSE_M)
-        trees, water = (far_ground.mostly(cover.classes, k) for k in (worldcover.TREE, worldcover.WATER))
-        attributions.append(worldcover.LAND_COVER)
-    except Exception as e:  # noqa: BLE001 - it only colours the hills
-        log.warning("WorldCover unavailable for the far ground (%s: %s); all open country", type(e).__name__, e)
-    country = far_ground.plan(xy, out_m, far.sample, dem.sample, trees, water)
-    attributions.append(dem_s.ATTRIBUTION)
-    return country, far_ground.meshes(country, frame)
+    return Country(country, ground), far_ground.meshes(country, frame), {
+        "source": dem_s.ATTRIBUTION.dataset, "reach_m": far_ground.OUT_M, "triangles": len(country.tri),
+        "share": {m: round(float((country.kind == m).mean()), 3) for m in far_ground.MATERIALS}}
 
 
 def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Generator, out,
