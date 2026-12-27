@@ -788,6 +788,23 @@ def test_the_validator_fails_a_hole_in_the_ground_beside_a_stub_and_passes_the_g
     assert len(rep.failed) == 1 and "no hole in the ground" in rep.failed[0]
 
 
+def test_the_line_two_pieces_of_ground_meet_along_is_no_hole_but_a_slit_is():
+    def ground(gap):
+        """Two pieces either side of z = 0, the far one's edge with a corner part way along that stands off by `gap`; and a
+        road on top, whose edge is GROUND_PROBE_M short of that corner."""
+        z = gap / 2 - validate.GROUND_PROBE_M
+        corners = [(-9, 0), (9, 0), (0, -9), (-9, 0), (1, gap), (0, 9), (1, gap), (9, 0), (0, 9),
+                   (0.9, z), (1.1, z), (1, -0.5)]
+        pos = np.array([(x, 0.0, z) for x, z in corners], dtype=np.float32)
+        nodes = [{"name": name, "class": 2, "vertices": {"pos": pos[k]}, "indices": np.arange(len(pos[k]))}
+                 for name, k in (("1GRASS_T000", slice(9)), ("1ROAD_000", slice(9, 12)))]
+        return validate.ground_holes({"nodes": nodes}, near_m=3.0)[0]
+
+    assert not len(ground(0.0001))
+    slit = ground(0.004)
+    assert len(slit) and np.allclose(slit[:, 1], 0.002, atol=1e-3)
+
+
 @pytest.mark.parametrize("name", CLUSTERS)
 def test_the_validator_passes_a_cluster_s_stubs(name):
     c, sec, plan, rb, b = built(CLUSTERS[name], dem_h=GROUND - 0.4)

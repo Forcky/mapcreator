@@ -15,6 +15,11 @@ central Victoria (Dec 2026) that rule gets 72% right: 58% are sealed at 8 to 12%
 but those are left unsealed by choice: asphalt across a paddock looks worse where it's wrong than gravel does.
 
 A width that isn't mapped is the class's own, as a side road's is (`section.width_from_tags`).
+
+**Footpaths and bike paths** (`paths`) are drawn the same way, within PATH_REACH_M: concrete, asphalt or gravel. The road's
+own verge and footpath stay as built, so a path stops at them. A kerbed street's footpath is built at the kerb or left to the
+mapped one behind its nature strip (`alongside`, `core.kerbs`); one mapped less than BEHIND_M behind a built one is the same
+one.
 """
 
 from __future__ import annotations
@@ -25,8 +30,8 @@ import numpy as np
 import shapely
 from scipy.spatial import cKDTree
 
-SEALED, BARE = "sealed", "bare"
-DRIVEWAY, SERVICE, TRACK, ROAD = "driveway", "service", "track", "road"
+SEALED, BARE, CONCRETE = "sealed", "bare", "concrete"
+DRIVEWAY, SERVICE, TRACK, ROAD, PATH = "driveway", "service", "track", "road", "path"
 
 REACH_M = 150.0
 OWN_M = 6.0  # a way this near the route's line, running along it, is the route's own
@@ -37,14 +42,21 @@ LEAST_M = 3.0
 NEAR_M = 100.0
 ROOFED = {"driveway": 0.08, "service": 0.02}
 JOINS_M = 3.0  # a car park this near a way is one it runs into
+PATH_REACH_M = 60.0
+BEHIND_M = 2.5
+PATH_LEAST_M = 6.0
+PATH_STEP_M = 2.0
+PATH_ALONG_COS = 0.9  # a path within 26 degrees of the road's own way runs along it (`alongside`)
+PATH_BREAK_M = 24.0
+PATH_RUN_M = 20.0
 
 
 @dataclass(frozen=True)
 class Street:
     line: shapely.LineString
     width_m: float
-    kind: str  # ROAD, SERVICE, DRIVEWAY or TRACK
-    ground: str = ""  # SEALED or BARE; "" where the map doesn't say
+    kind: str  # ROAD, SERVICE, DRIVEWAY, TRACK or PATH
+    ground: str = ""  # SEALED or BARE, or a path's CONCRETE; "" where the map doesn't say
 
 
 def settled(street: Street, roofs: tuple[cKDTree, np.ndarray] | None = None, sealed: shapely.STRtree | None = None) -> str:
@@ -100,4 +112,82 @@ def grounds(streets: list[Street], centre_xy: np.ndarray, footprints=(), sealed=
         if parts:
             kind = settled(s, roofs, other)
             out[kind] += [p.buffer(s.width_m / 2, cap_style="flat", join_style="round", quad_segs=2) for p in parts]
+    return out
+
+
+def beside_road(centre_xy: np.ndarray, heading: np.ndarray, left: np.ndarray, right: np.ndarray) -> shapely.Geometry:
+    """The ground from `left` to `right` metres either side of the route's line."""
+    xy, side = np.asarray(centre_xy, float)[:, :2], np.column_stack([-np.sin(heading), np.cos(heading)])
+    a, b = xy + side * np.asarray(left, float)[:, None], xy - side * np.asarray(right, float)[:, None]
+    quads = shapely.polygons(np.stack([a[:-1], a[1:], b[1:], b[:-1]], axis=1))
+    return shapely.union_all(shapely.make_valid(quads))
+
+
+def paths(found: list[Street], centre_xy: np.ndarray, built: shapely.Geometry | None = None) -> dict[str, list]:
+    """The ground the footpaths and bike paths beside the route cover, by CONCRETE, SEALED (asphalt) and BARE. `built`: the
+    road with its verges and footpaths (`beside_road`), which keep their own."""
+    out: dict[str, list] = {CONCRETE: [], SEALED: [], BARE: []}
+    xy = np.asarray(centre_xy, float)[:, :2]
+    if len(xy) < 2 or not found:
+        return out
+    near = shapely.LineString(xy).buffer(PATH_REACH_M)
+    shapely.prepare(near)
+    lines = [(s, s.line.intersection(near)) for s in found if near.intersects(s.line)]
+    if built is not None:
+        shapely.prepare(built)
+    for s, line in lines:
+        cut = built is not None and built.intersects(line)
+        for part in shapely.get_parts(line.difference(built) if cut else line):
+            if part.geom_type == "LineString" and part.length >= (PATH_LEAST_M if cut else 0.1):
+                out[s.ground or CONCRETE].append(
+                    part.buffer(s.width_m / 2, cap_style="flat", join_style="mitre", mitre_limit=2.0))
+    return out
+
+
+def alongside(found: list[Street], centre_xy: np.ndarray, heading: np.ndarray, s: np.ndarray, reach_m: np.ndarray) -> dict:
+    """The mapped footpath each side of the route ("L", "R") has running along it: its near edge, metres out from the line
+    (NaN where it has none), and whether it's concrete, at each station. The nearest one within `reach_m` (a number a
+    station, per side) that goes the road's way; a break of up to PATH_BREAK_M (a side street, a driveway) is bridged, and a
+    piece shorter than PATH_RUN_M isn't counted."""
+    xy, s = np.asarray(centre_xy, float)[:, :2], np.asarray(s, float)
+    out = {side: (np.full(len(xy), np.nan), np.zeros(len(xy), bool)) for side in "LR"}
+    paths = [p for p in found if p.kind == PATH and p.ground != BARE and p.line.length > 0]
+    if len(xy) < 2 or not paths:
+        return out
+    route, at, way, own = cKDTree(xy), [], [], []
+    for i, p in enumerate(paths):
+        pts = shapely.get_coordinates(shapely.segmentize(p.line, PATH_STEP_M))
+        d = np.diff(pts, axis=0)
+        at.append((pts[:-1] + pts[1:]) / 2)
+        way.append(d / np.maximum(np.hypot(*d.T), 1e-9)[:, None])
+        own.append(np.full(len(d), i))
+    at, way, own = np.concatenate(at), np.concatenate(way), np.concatenate(own)
+    # The nearest station, or both where a circuit's line, run on past its join, has two on one spot.
+    far, i = route.query(at, k=2, distance_upper_bound=float(max(r.max() for r in reach_m.values())))
+    here, which = np.nonzero(np.isfinite(far) & (far <= far[:, :1] + 0.01))
+    at, way, own, i = at[here], way[here], own[here], i[here, which]
+    along = np.column_stack([np.cos(heading[i]), np.sin(heading[i])])
+    off = along[:, 0] * (at[:, 1] - xy[i, 1]) - along[:, 1] * (at[:, 0] - xy[i, 0])  # to the left
+    width, concrete = np.array([p.width_m for p in paths])[own], np.array([p.ground != SEALED for p in paths])[own]
+    goes_with = np.abs((along * way).sum(axis=1)) > PATH_ALONG_COS
+    step = float(s[1] - s[0])
+    for side, sign in (("L", 1.0), ("R", -1.0)):
+        near = sign * off - width / 2
+        mine = np.flatnonzero(goes_with & (sign * off > 0) & (near < reach_m[side][i]))
+        edge = np.full(len(xy), np.inf)
+        np.minimum.at(edge, i[mine], near[mine])
+        made = np.zeros(len(xy), bool)
+        first = mine[near[mine] <= edge[i[mine]]]
+        made[i[first]] = concrete[first]
+        have = np.flatnonzero(np.isfinite(edge))
+        if not len(have):
+            continue
+        # Each station takes the nearest one's that has a path, up to half a break away.
+        pick = have[np.clip(np.searchsorted((s[have[1:]] + s[have[:-1]]) / 2, s), 0, len(have) - 1)]
+        on = np.abs(s - s[pick]) <= PATH_BREAK_M / 2
+        ends = np.flatnonzero(np.diff(np.concatenate([[False], on, [False]]).astype(int)))
+        for a, b in ends.reshape(-1, 2):
+            if (b - a) * step - PATH_BREAK_M < PATH_RUN_M:
+                on[a:b] = False
+        out[side] = (np.where(on, edge[pick], np.nan), made[pick] & on)
     return out
