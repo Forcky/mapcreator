@@ -36,8 +36,7 @@ from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core.race import crowd as race_crowd, rubber
 from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5,
                              lane_marks, package, parking, pit_boxes, rain, scenery, shrubs, sign_boards, signals, signs,
-                             spectators,
-                             stage_boards, start_line, street_lights, street_trees, stub_closures, stubs, textures,
+                             spectators, speed_humps, stage_boards, start_line, street_lights, street_trees, stub_closures, stubs, textures,
                              treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
                                     RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
@@ -181,6 +180,15 @@ def _materials_and_textures(settings: Settings, scenes: list[Scene]):
     return {name: made.result() for name, made in tex.items()}, mats, index
 
 
+def _ai_humps(work: WorkDir, frame) -> list[tuple[float, float]]:
+    """The speed humps the AI slows for (`ai_line.hump_paces`), in AC's x and z."""
+    path = work.root / mesh_stage.STAGE / mesh_stage.SPEED_HUMPS
+    if not path.exists():
+        return []
+    built = [r["xy"] for r in work.read_json(mesh_stage.STAGE, mesh_stage.SPEED_HUMPS)["drawn"] if "left_out" not in r]
+    return [tuple(frame.to_ac(np.array([e]), np.array([n]), np.zeros(1))[0, [0, 2]].tolist()) for e, n in built]
+
+
 def _tunnel_materials(meshes: list, mats: list[kn5.Kn5Material], index: dict[str, int]) -> None:
     """Give the meshes inside the route's tunnels copies of their materials, the same in all but name (`road_tunnel`), so
     Rain FX, which goes by material, leaves them dry (`core.rain`). In place; nothing changes on a track with no tunnel."""
@@ -261,8 +269,8 @@ def _title(runs: list[dict], track_id: str, place: race.Venue | None = None) -> 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     region = job_region(job.waypoints)
     scene = Scene.load(work.root / mesh_stage.STAGE)
-    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
-    sec = np.load(work.root / section_stage.STAGE / "section.npz")
+    c = work.arrays(profile_stage.STAGE, "centreline.npz")
+    sec = work.arrays(section_stage.STAGE, "section.npz")
     runs = work.read_json(route_stage.STAGE, "runs.json")
     place = race_track.venue(work)
     title = _title(runs, job.track_id, place)
@@ -445,7 +453,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         [junctions.mouth_area(m, c["s"], c["xy"], sec["half_left"], sec["half_right"]) for m in mouths]
         + [ramps_core.mouth_area(r, c["xy"], c["heading"], sec["half_left"], sec["half_right"]) for r in ramps])
     lamp_scene = _street_lights(work, c, sec, kerbs, scenes, boards, [road for _, road, *_ in logic], out_root,
-                                rings, light_mouths)
+                                rings, light_mouths, shoulders.posts(shoulder) if shoulder is not None else None)
     if lamp_scene is not None:
         scenes.append(lamp_scene)
     farm_scene = farm_ground.scene(sec, out_root, summary)
@@ -470,6 +478,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # What differs between the two: the road's meshes that were split, and what they were split into.
     dry_road, damp_road = _differing(dry_road, scene.meshes)
     damp_keys = {k for k in damp.KEYS for m in scene.meshes if m.name.startswith(f"1{k}_")}
+    humps = _ai_humps(work, scene.frame)
     mat_scenes = scenes + ([board_scene] if board_scene is not None else [])
     # Round a roundabout's island the line keeps its room from it (`ai_line.ring_clearance`).
     ring_islands = {lay.key: rb_core.layout_islands(rings, c["s"], lay.reverse) if rings else [] for lay in layouts}
@@ -598,6 +607,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             wet = _damp_runs(damp_doc, c["s"], unsealed, dirt, reverse=lay.reverse)
             hints = damp.slower(hints, ai_line.lap_hints(line, road, unsealed=wet) if job.circuit else
                                 ai_line.gravel_hints(wet, road.length, gates["finish"], line=line))
+        if humps:
+            hints = ai_line.lowest([*hints, *ai_line.hump_paces(line, humps, closed=job.circuit)])
         _write_text(data / "ai_hints.ini", package.ai_hints_ini(hints), encoding="ascii")
 
         if job.circuit:
@@ -655,7 +666,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), mixes=mixes, osm_note=osm_note,
                        side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note,
                        surveyed_widths="unsurveyed_width" in sec,
-                       notes=_railway_notes(work) + [m.ATTRIBUTION_NOTE for m in (lane_marks, bus_stops) if m.MATERIAL in mat_index]
+                       notes=_railway_notes(work) + [m.ATTRIBUTION_NOTE for m in (lane_marks, bus_stops, speed_humps)
+                                                      if m.MATERIAL in mat_index]
                        + _survey_notes(work)
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
@@ -697,7 +709,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     _write_text(ext / "ext_config.ini", package.ext_config_ini(
         grass_materials=[n for n in ["grass", *ground] if n in mat_index and grass.grows(n, look)],
-        road_materials=present("road", "road_plain", RACE_ROAD, "kerb")
+        road_materials=present("road", "road_plain", RACE_ROAD, "kerb", speed_humps.MATERIAL)
         + damp.materials(("road", "road_plain"), mat_index), version=__version__,
         # A taped side track's mouth (`stub_closures.mouth_mesh`) hides the grass under it as the loose road does.
         gravel_materials=present("gravel", "gravel_narrow", "dirt", "dirt_narrow", stub_closures.MOUTH_MATERIAL)
@@ -998,12 +1010,13 @@ def _race_scene(built: dict, frame, out_root) -> Scene:
 
 
 def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: dict, roads: list[RoadModel],
-                   out_root, rings: list[dict] = (), mouths=None) -> Scene | None:
+                   out_root, rings: list[dict] = (), mouths=None, clear=None) -> Scene | None:
     """The street lights (`core.street_lights`) as a scene, from the mesh stage's plan of where a column may stand; None
     without one. `rings`: the roundabouts as built, lit round their outer edge. Kept clear of what stands beside the
     road in `scenes` and `boards`, of the trees' trunks, of every layout's spawns, off the road as built (every side
-    road, kerb ramp and pram ramp of it) and out of the `mouths` of side roads and slip ramps, and out from under the
-    bridges over the route. Their records go to `STREET_LIGHTS`."""
+    road, kerb ramp and pram ramp of it) and the streets drawn on the ground beside it, out of the `mouths` of side
+    roads and slip ramps, behind the sealed shoulders (`clear`: `shoulders.posts`), and out from under the bridges over
+    the route. Their records go to `STREET_LIGHTS`."""
     (out_root / STREET_LIGHTS).unlink(missing_ok=True)
     path = work.root / mesh_stage.STAGE / mesh_stage.STREET_LIGHTS
     if not path.exists():
@@ -1021,7 +1034,7 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
     # The kerbs as the mesh stage built them: none on a roundabout's arc or along a slip ramp.
     built_kerbs = dataclasses.replace(kerbs, k=plan.kerb) if kerbs is not None else None
     road = signals._Road(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"], sec["half_right"],
-                         sec["slope_left"], sec["slope_right"], built_kerbs)
+                         sec["slope_left"], sec["slope_right"], built_kerbs, clear)
     lo, hi = np.min(c["xy"], axis=0) - 20.0, np.max(c["xy"], axis=0) + 20.0
     over = stub_closures.TopSurface(meshes, frame, [(*lo, *hi)], prefixes=OVER_THE_ROAD)
     built_road = validate.RoadSurface([_physics_node(m) for m in meshes if validate.is_road_mesh(m.name)])
@@ -1036,9 +1049,13 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
     ground = (stub_closures.TopSurface(meshes, frame, beside, prefixes=stub_closures.GROUND_PREFIXES
                                        + (kerbs_core.FOOTWAY,)) if beside else None)
 
+    # A street that's only drawn on the ground (`core.streets`) has no lamp post in it either.
+    streets = stub_closures.TopSurface([m for m in meshes if m.material == grass.BY_KEY[grass.STREET].material], frame,
+                                       [(*lo, *hi)])
+
     def on_road(en):
         x, _, z = np.asarray(frame.to_ac(en[:, 0], en[:, 1], np.zeros(len(en)))).T
-        return built_road.covers(np.column_stack([x, z]))
+        return built_road.covers(np.column_stack([x, z])) | np.isfinite(streets(*en.T))
 
     lights, missed = street_lights.place(
         plan, road, rings=street_lights.rings_for(rings, plan), trunks=trunks,

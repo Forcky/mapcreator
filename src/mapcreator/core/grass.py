@@ -81,7 +81,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 import shapely
 
-from mapcreator.core import grassfx, scenery
+from mapcreator.core import grassfx, in_parts, scenery
 
 PASTURE, SHORT, TUSSOCK, WOODLAND, MOOR, WET = "pasture", "short", "tussock", "woodland", "moor", "wet"
 BRACKEN, ROUGH, FOREST, CANOPY, BARE, UNKNOWN = "bracken", "rough", "forest", "canopy", "bare", "unknown"
@@ -297,7 +297,7 @@ class GroundMap:
             return out
         # Each area against an index of the points, as `species.VegetationMap.at` does: shapely prepares the
         # query geometry, so a few hundred detailed polygons against many points is fast.
-        polys, pts = shapely.STRtree(shapely.points(xy)).query([g for g, _ in self.areas], predicate="intersects")
+        polys, pts = in_parts.query(shapely.STRtree(shapely.points(xy)), [g for g, _ in self.areas], "intersects", rows=1)
         order = np.lexsort((polys, pts))
         pts, polys = pts[order], polys[order]
         first = np.unique(pts, return_index=True)[1]
