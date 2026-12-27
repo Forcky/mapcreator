@@ -26,7 +26,9 @@ class is worked out per point from what each raster says there, by these rules, 
 5. **WorldCover at 10 m:** grassland or cropland inside a woody class where CLUM says pasture or crop is a paddock;
    any other grassland in a forest is a clearing, with grassy woodland's ground: the scenery stage stands no trees
    there, and a forest's bare floor lay in the open sun;
-   bare is bare ground, but for a crop's paddock and a dry climate's cleared land; herbaceous wetland is wetland; built-up is pasture; water is bare (the water mesh covers it).
+   bare is bare ground, but for a crop's paddock and a dry climate's cleared land; a salt lake is bush where it has
+   trees, and wetland (saltbush in the arid look) where it has grass or shrubs; herbaceous wetland is wetland; built-up
+   is pasture; water is bare (the water mesh covers it).
    Trees in an open class leave it alone: trees come from the scenery stage.
 6. **Gaps** are pasture, as in Tasmania.
 7. **Alpine:** tussock, wetland, heath, bare ground and cleared land that isn't farmed or a town at or above
@@ -432,6 +434,9 @@ def classify(nvis: np.ndarray, worldcover: np.ndarray, elevation: np.ndarray | N
     # A bare paddock is ploughed or grazed out, not rock: a crop stays one, and dry pasture has its own bare soil.
     soil = (k == CROP) | (dry & (k == PASTURE_DRY))
     k[(wc == WC_BARE) & (k != SALT) & ~soil] = BARE_RED if arid else BARE
+    # A salt crust grows nothing: what does is its shore, or a lagoon by the sea, which NVIS counts with the salt lakes.
+    k[(k == SALT) & np.isin(wc, (WC_TREE, WC_MANGROVE))] = bush
+    k[(k == SALT) & ~by_state & np.isin(wc, (WC_SHRUB, WC_GRASS))] = CHENOPOD if arid else WET
     k[wc == WC_WETLAND] = WET
     k[wc == WC_BUILT] = pasture
     k[k == UNKNOWN] = pasture

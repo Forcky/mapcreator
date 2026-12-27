@@ -24,7 +24,7 @@ from mapcreator.core import crossings as crossings_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import junctions as junctions_core
 from mapcreator.core import layout as layout_core
-from mapcreator.core import pram_ramps
+from mapcreator.core import police_car, pram_ramps
 from mapcreator.core import rail_and_paths, railways
 from mapcreator.core import section as section_core
 from mapcreator.core import ramps as ramps_core
@@ -1421,11 +1421,12 @@ def _write_railways(ways: dict, data: dict, route: osm_graph.Route, route_nodes:
     to_xy = region.to_xy()
     nodes = [e for e in data["elements"] if e["type"] == "node"]
     x, y = to_xy.transform([e["lon"] for e in nodes], [e["lat"] for e in nodes])
+    middle = region.to_lonlat().transform(*route.xy[len(route.xy) // 2])
     doc = railways.find(
         rail, dict(zip((e["id"] for e in nodes), zip(x, y))), route.xy, route_nodes,
         node_tags={n["id"]: n["tags"] for n in tagged or []}, unresolved=unresolved,
         records=[{"xy": to_xy.transform(r["lon"], r["lat"]), "control": r["control"]} for r in records],
-        default_gauge=railways.state_gauge(region.state))
+        default_gauge=railways.state_gauge(police_car.state_name(region, [middle])))
     if not doc["lines"]:
         return {}
     work.write_json(STAGE, railways.FILE, {"version": doc.pop("version"), "crs": f"EPSG:{region.epsg}", **doc})

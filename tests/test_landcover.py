@@ -144,6 +144,13 @@ def test_worldcover_finds_paddocks_bare_ground_wetland_towns_and_water():
     assert _classify(99, SHRUB) == PASTURE and _classify(99, SHRUB, arid=True) == PASTURE_DRY  # a gap
 
 
+def test_a_salt_lake_s_crust_is_only_where_nothing_grows():
+    """NVIS counts coastal lagoons with the salt lakes: at Tweed Heads the forest stood on what looked like snow."""
+    assert _classify(43, TREE) == FOREST and _classify(43, TREE, arid=True) == SCRUB_RED
+    assert _classify(43, GRASS_WC) == WET and _classify(43, SHRUB) == WET
+    assert _classify(43, SHRUB, arid=True) == CHENOPOD and _classify(43, BARE_WC) == SALT
+
+
 # -- the arid look (Q3) ------------------------------------------------------------------------------------------------
 
 def test_a_track_is_arid_when_a_quarter_of_the_native_vegetation_round_it_is_arid_only():

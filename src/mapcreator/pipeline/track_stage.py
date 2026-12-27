@@ -26,6 +26,7 @@ from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
+from mapcreator.core import police_car
 from mapcreator.core import railways, road_survey, shoulders
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
@@ -42,7 +43,7 @@ from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_
                                     RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
                                     logic_dummies, spawn_xy)
 from mapcreator.core.scene import Scene
-from mapcreator.job import Job
+from mapcreator.job import Job, name_from_id
 from mapcreator.pipeline import (drawn_once, mesh_stage, profile_stage, race_track, route_stage, scenery_stage,
                                  section_stage)
 from mapcreator.pipeline.workdir import WorkDir
@@ -256,7 +257,7 @@ def _title(runs: list[dict], track_id: str, place: race.Venue | None = None) -> 
     for r in runs:
         if r["tags"].get("name"):
             names[r["tags"]["name"]] += r["to_m"] - r["from_m"]
-    return names.most_common(1)[0][0] if names else track_id.replace("_", " ").title()
+    return names.most_common(1)[0][0] if names else name_from_id(track_id)
 
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
@@ -268,6 +269,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     place = race_track.venue(work)
     title = _title(runs, job.track_id, place)
     lonlat = region.to_lonlat()
+    state = police_car.state_name(region, list(zip(*lonlat.transform(c["xy"][::50, 0], c["xy"][::50, 1]))))
 
     out_root = work.stage(STAGE)
     track_dir = out_root / job.track_id
@@ -612,7 +614,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             name = f"{title}: {lay.label}"
         mid = len(road.e) // 2
         lon, lat = lonlat.transform(road.e[mid], road.n[mid])
-        country, city = region.country, region.state
         description = (
             f"{what}, generated from open data by mapcreator.{unsealed_note}{tight}{damp.ABOUT[condition]} "
             + " ".join(a.line().rstrip(".") + "." for a in attributions)
@@ -621,8 +622,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         )
         _write_text(ui_dir / "ui_track.json", package.ui_track_json(
             name=name, description=description,
-            tags=["circuit" if job.circuit else "point to point", "real road", country.lower(), region.name.lower()] + surface_tags,
-            lat=float(lat), lon=float(lon), country=country, city=city, length_m=road.length,
+            tags=["circuit" if job.circuit else "point to point", "real road", region.country.lower(), state.lower()] + surface_tags,
+            lat=float(lat), lon=float(lon), country=region.country, city=state, length_m=road.length,
             width_m=(float(width.min()), float(width.max())), run=run_as, version=__version__,
             year=dt.date.today().year, priority=(1 if key and lay == layouts[0] and condition != damp.DRY_ROAD
                                             and (condition or not lay.reverse) else None), pitboxes=pits),
