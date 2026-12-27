@@ -31,7 +31,7 @@ Two machines, in production:
 
 | # | From → to | What | Credential | Started by |
 |---|---|---|---|---|
-| 1 | browser → web app | the map page, `/api/config`, `/api/status`, route previews, job submission, job status polls | none; a Turnstile token on submission | browser |
+| 1 | browser → web app | the map page, `/api/config`, `/api/status`, route previews, job submission, job status polls, fault reports | none; a Turnstile token on submission and on each report | browser |
 | 2 | browser → OpenFreeMap | basemap style, vector tiles, glyphs, sprites | none | browser |
 | 3 | browser → theLIST | topographic raster tiles, only when the user ticks the layer | none | browser |
 | 4 | browser → Cloudflare | the Turnstile widget | the public site key | browser |
@@ -70,7 +70,8 @@ Queensland's and the ACT's 1 m LiDAR is ordered from ELVIS by hand too, place by
    - A route refused as drawn goes back as `code: route` with its `kind` (a point in a side street, on a driveway or a private road, a U-turn, too short, and so on), the job's waypoint it's about, and its place. So does a hairpin so close to an end that the start or finish line would reach across its other leg (`gate_blocked`): generating that anyway wouldn't help, so it isn't offered.
    - The job status carries a `problem` for every failure (`service/refusals.py`): its kind, a short title and how to fix it in plain words, and the spot to mark. A failure stored without a code (from an older worker) gets its kind from the message's fixed words and its spot from the waypoint it names. The page shows the title and fix, marks the spot, rings the drawn point nearest it, and holds **Build my track** until a point moves, so the same refused road isn't sent again unchanged.
 6. **Download.** The job page shows a Content Manager install link and a plain download link, both to the public storage URL with the build time as `?v=` (storage ignores it). A track rebuilt in place gets a new link, so a CDN's cached copy of the old zip is never handed out for it.
-7. **Expire.** Hourly, on the next request, the web app deletes jobs finished more than `MAPCREATOR_KEEP_DAYS` (30) ago and blanks client-address hashes older than `MAPCREATOR_IP_HASH_DAYS` (2). The bucket's lifecycle rule deletes the zips a few days later. (With `MAPCREATOR_STORAGE=s3` on the web side, the web app deletes them itself.)
+   **Report a fault** (only with `MAPCREATOR_REPORTS_TOKEN` set). The page of a finished track has a button for it. The person clicks the spot on the map, where the track's road is drawn from the job's `road`, chooses what's wrong from a list (`service/reports.py`), and `POST /api/jobs/<id>/reports` sends the two with a fresh Turnstile token. There's nowhere to type. The web app refuses a spot more than 700 m from the road (further where the job has only a few points and no path between them), then checks the token, then the limits: 20 reports a day from one address hash and 500 from everyone. The same choice sent again within 25 m by the same visitor is taken once. The maintainer reads them at `/reports.html`, an empty page whose script asks `GET /api/reports` with the key; `POST /api/reports/<number>` marks one done or puts it back. Once a week the web app logs one line, `fault reports: 3 in the last 7 days, 5 waiting in all. New: ...`, with how many of each kind and never where.
+7. **Expire.** Hourly, on the next request, the web app deletes jobs finished more than `MAPCREATOR_KEEP_DAYS` (30) ago and blanks client-address hashes older than `MAPCREATOR_IP_HASH_DAYS` (2). A fault report loses its link to a job that's gone, and is deleted 90 days after it was sent. The bucket's lifecycle rule deletes the zips a few days later. (With `MAPCREATOR_STORAGE=s3` on the web side, the web app deletes them itself.)
 
 ## Inside a build
 
@@ -95,6 +96,7 @@ The region (`regions/`) decides the CRS and the providers. Tasmania uses theLIST
 | Where | What | How long |
 |---|---|---|
 | web app, job database | each job: its JSON (coordinates, options, track name), status, timestamps, attempts, current stage, result key and summary or error, and a keyed hash of the client's address (never the address) | 30 days after the job finishes; the address hash is blanked after 2 days |
+| web app, job database | each fault report: the choice, the spot, how far along the road it is, the job's id, which code built the track, when it was sent and marked done, and a keyed hash of the sender's address | 90 days; the address hash is blanked after 2 days, the job's id when the job goes |
 | web app, memory | per-address preview counts | one minute |
 | web app, logs | job ids and state changes. No access log by default (`--access-log` turns one on) | the container's log rotation |
 | object storage | `<job id>/<track id>.zip` | until the bucket's lifecycle rule (or the web app's retention) deletes it |
@@ -110,7 +112,8 @@ No account, email address or name is collected. The track name the user types be
 - **Browser → web app.** Everything from the browser is validated with pydantic: coordinates, enums, booleans and a short track name, with body size limits. No URL, path or free text reaches a shell or a file parser. Client addresses come from the socket, or from one configured header when the socket is a configured trusted proxy.
 - **Web app → worker.** A job handed to the worker is validated again as a `Job`, so a compromised web app can only ask for a stretch of road. The worker can't be reached at all; it reaches the web app.
 - **Worker → web app.** The worker API needs the bearer token, and each call about a job needs that claim's `worker_id`, so a worker that lost its job can't overwrite the new attempt's result. Results are size-limited and storage keys are checked against a strict pattern.
-- **If the web host is compromised,** the attacker gets the worker token, the IP salt and the Turnstile secret. They can feed workers jobs (only roads, as above) and read or fake job results. They can't write to object storage, because the web app holds no storage key, so they can't replace a download.
+- **If the web host is compromised,** the attacker gets the worker token, the IP salt and the Turnstile secret. They can feed workers jobs (only roads, as above) and read or fake job results. They can't write to object storage, because the web app holds no storage key, so they can't replace a download. They can also read the fault reports: spots on roads and what was wrong there, with nobody's name or address.
+- **The maintainer's browser → web app.** The list of fault reports needs its own bearer key, checked before routing like the worker's, and neither key opens the other's side. The page keeps the key in that browser tab until it's closed.
 - **If the worker is compromised,** the attacker gets the worker token and the bucket key: they can replace downloads. The container runs read-only, without capabilities, as a non-root user, and its only way out is the egress allowlist, which refuses private ranges, so it can't reach the rest of the worker host's network.
 
 ## Configuration
@@ -126,7 +129,8 @@ Service settings (`service/settings.py`), all from the environment:
 | `MAPCREATOR_PUBLIC_URL` | yes | | makes download links absolute when downloads are served by the web app |
 | `MAPCREATOR_ROUTER`, `MAPCREATOR_GRAPHHOPPER_URL` | yes | | `graphhopper` in production; the dev router reads the OSM index or Overpass |
 | `MAPCREATOR_ROUTE_GUIDE` | yes | | `true` hands each job the preview's path to follow (`Job.guide`), so the build drives the road the person saw; off by default. Turn it on only once every worker runs code that knows the guide: an older worker refuses such a job as not valid. The web app keeps the last 500 previews in memory for an hour, to guide a job along the one its points were taken from (`api.ShownRoutes`); they're never written or logged. Where the build would refuse the path because of a point on it, it follows the path again without the points near that spot, as long as what it finds is still the path |
-| `MAPCREATOR_EXAMPLE_TRACKS` | yes | | `true` offers the ready-made tracks at `tracks.html` and has the worker rebuild each one weekly (`service/example_tracks.py`); off by default |
+| `MAPCREATOR_EXAMPLE_TRACKS` | yes | | `true` offers the ready-made tracks at `tracks.html` and has the worker rebuild each one weekly (`service/example_tracks.py`, and a road of the week with them, `service/road_of_the_week.py`); off by default |
+| `MAPCREATOR_REPORTS_TOKEN` | yes | | lets people report a fault on a finished track, and is the key to the page that lists the reports (`/reports.html`); 32+ characters, not the worker's token. Without it there's no button, no list, and nothing is stored |
 | `MAPCREATOR_TRUSTED_PROXIES`, `MAPCREATOR_CLIENT_IP_HEADER` | yes | | the proxy's address as the app sees it, and the header it overwrites |
 | `MAPCREATOR_JOBS_PER_IP_PER_DAY`, `MAPCREATOR_MAX_QUEUED_JOBS`, `MAPCREATOR_PREVIEWS_PER_IP_PER_MINUTE` | yes | | 10, 50, 30 |
 | `MAPCREATOR_STALE_MINUTES`, `MAPCREATOR_KEEP_DAYS`, `MAPCREATOR_IP_HASH_DAYS` | yes | | requeue silent jobs; retention |

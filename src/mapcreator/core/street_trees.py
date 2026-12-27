@@ -22,7 +22,8 @@ its trunk). A council tree is a real tree at its trunk; a crown there is the sam
 need (`core.kerbs.clear_zones`, #45): at least TREE_BEHIND_M behind the kerb face, and no further than TREE_INTO_PATH_M
 into the footpath unless past its back edge (by PAST_BACK_M). A taller tree stands further back in that band
 (`min_behind`), so its trunk's collider (`core.scenery.trunk_colliders`) never reaches the kerb's hidden ramp: a
-trunk is drawn up to TRUNK_PER_M wide for each metre of height. A council tree further than MAX_MOVE_M from such a
+trunk is drawn up to TRUNK_PER_M wide for each metre of height, but for a date palm's or a fig's, which counts as a
+taller tree's here (`treefx.street_trunks`). A council tree further than MAX_MOVE_M from such a
 place is left out, as is one outside the reserve (`ON_ROAD_M` inside the face to the zone's outer edge).
 Where neither the kerb nor the footpath's back edge was measured (`assumed`: the rule's kerb and a standard-width path,
 as in Sydney, with no kerb lines or land parcels to read), a tree 2 m behind our kerb face says that the kerb is
@@ -40,8 +41,8 @@ of the paving. Where the paving is wider than VERGE_PATH_M (a shopping street) i
 On a nature strip (`core.kerbs`: grass from the kerb to a footpath drawn behind it) a tree stands where it does, clear
 of the kerb and STRIP_EDGE_M short of the footpath, or past the footpath, whichever is nearer.
 
-**Its kind and size** (the scenery stage): a species from the layer if it ever names one (`core.species.
-street_family`), else `species.STREET`; its height from the layer, else from the canopy-model crown it replaces
+**Its kind and size** (the scenery stage): a species from the layer where it names one (`core.species.
+street_look`), else `species.STREET`; its height from the layer, else from the canopy-model crown it replaces
 (within MATCH_M), else drawn from its family's range; never above MAX_HEIGHT_M, the tallest whose trunk still clears
 the ramp from TREE_INTO_PATH_M back.
 
@@ -99,8 +100,8 @@ def clear_of_ramps(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs)
     """Whether each tree's trunk collider clears the kerb's hidden ramp (a road mesh) by TRUNK_SLACK_M: always, off a
     kerbed side; on one, where it stands KERB_BACK_M + TRUNK_SLACK_M + TRUNK_PER_M x its height or more behind the kerb
     face, as a council tree does (`min_behind`). The clear zones (`kerbs.clear_zones`) let any tree stand from
-    TREE_BEHIND_M behind the face, and a big trunk there reached the ramp. TRUNK_PER_M bounds every Tree FX model's
-    trunk, not just the street ones'; a tree too short to be drawn at its own height (`treefx.SIZE_CLIP`) is drawn with a
+    TREE_BEHIND_M behind the face, and a big trunk there reached the ramp. TRUNK_PER_M bounds the trunk of every
+    Tree FX model that draws a generic tree (`treefx.KINDS`), not just the street ones'; a tree too short to be drawn at its own height (`treefx.SIZE_CLIP`) is drawn with a
     trunk under 0.35 m, which clears the ramp from TREE_BEHIND_M."""
     points, height = np.asarray(points, float).reshape(-1, 2), np.asarray(height, float)
     xy, heading = np.asarray(xy, float), np.asarray(heading, float)

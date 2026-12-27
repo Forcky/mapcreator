@@ -997,8 +997,7 @@ def _trees_near(work: WorkDir, frame) -> tuple[np.ndarray, np.ndarray, np.ndarra
             e, n, _ = frame.from_ac(np.asarray(t["pos"], float).reshape(-1, 3))
             trunks = np.column_stack([e, n])
             names = [str(k) for k in t["names"]]
-            kinds = [treefx.KINDS.get(treefx.VARIANTS.get(k, (k,))[0]) for k in names]
-            model_h = np.array([k.height if k is not None else 5.0 for k in kinds])
+            model_h = np.array([treefx.model_height(k) if k in treefx.MODEL_NAMES else 5.0 for k in names])
             heights = model_h[t["model"]] * t["size"] if len(e) else heights
             box = {k: treefx.shrub_model(name).box for k, name in enumerate(names) if name in treefx.SHRUBS}
             low = np.isin(t["model"], list(box))

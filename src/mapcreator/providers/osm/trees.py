@@ -14,7 +14,7 @@ from mapcreator.providers.osm.barriers import height_m
 
 log = logging.getLogger(__name__)
 
-NAMES = ("species", "genus", "taxon", "species:en", "genus:en")
+NAMES = ("species", "genus", "taxon", "species:en", "genus:en", "taxon:en")
 NOT_OUTSIDE = (("indoor", ("no",)), ("level", ("0",)), ("layer", ("0",)), ("location", ("outdoor", "surface")))
 
 
@@ -36,11 +36,14 @@ def outside(tags: dict) -> bool:
 
 
 def family(tags: dict) -> str | None:
-    """What a tree or a row is, or None where the tags don't say."""
+    """What a tree or a row is drawn as, a council's street tree of its name (`species.street_look`), or None where the tags
+    don't say."""
     for name in (tags[k] for k in NAMES if tags.get(k)):
-        known = species.street_family(name)
+        known = species.street_look(name)
         if known != species.STREET:
             return known
+    if tags.get("leaf_type") == "palm":
+        return species.PALM_FEATHER
     if tags.get("leaf_type") == "needleleaved":
         return species.CONIFER
     if tags.get("leaf_cycle") == "deciduous":

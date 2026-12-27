@@ -9,7 +9,8 @@ for the same road returns the first job rather than building it again.
 The worker side is guarded by a bearer token in ASGI middleware, ahead of
 routing, so a caller without the token learns nothing about it, not even the
 request shapes that FastAPI's validation errors would describe. With no token
-configured the worker API answers 404 like any unknown path.
+configured the worker API answers 404 like any unknown path. The list of the
+faults people report (`reports`) is guarded the same way, by a key of its own.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ import re
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
@@ -33,6 +34,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -46,7 +48,7 @@ from mapcreator.job import (MAX_SNAP_M, MAX_WAYPOINTS, Job, Waypoint, check_circ
 from mapcreator.pipeline import STAGE_NAMES
 from mapcreator.providers.venues import catalogue
 from mapcreator.regions import REGIONS
-from mapcreator.service import example_tracks, refusals
+from mapcreator.service import example_tracks, refusals, reports, road_of_the_week
 from mapcreator.service.db import JobRecord, JobStore, track_hash
 from mapcreator.service.routing import (CatalogueRouter, CircuitRouter, DevRouter, GraphHopperRouter, OutOfArea,
                                         RoutePreview, Router, RouterUnavailable, RoutingError, check_region)
@@ -61,6 +63,7 @@ log = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
 JOB_ID = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 WORKER_PREFIX = "/api/worker"
+REPORTS_PREFIX = "/api/reports"  # the maintainer's list; people send theirs to /api/jobs/<id>/reports
 # A job is a few hundred bytes; anything near this is not a job.
 MAX_BODY_BYTES = 64 * 1024
 MAX_ERROR_CHARS = 500
@@ -95,6 +98,22 @@ class PreviewRequest(BaseModel):
         if self.circuit:
             check_circuit(self.waypoints)
         return self
+
+
+class ReportRequest(BaseModel):
+    """A fault on a finished track (`reports`): a spot and a choice from the list, and nothing typed."""
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal[tuple(reports.KINDS)]
+    lon: float = Field(ge=-180, le=180)
+    lat: float = Field(ge=-90, le=90)
+    turnstile_token: str | None = Field(default=None, max_length=MAX_TOKEN_LENGTH)
+
+
+class ReportUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    done: bool
 
 
 class WorkerLease(BaseModel):
@@ -423,6 +442,7 @@ class SecurityHeaders:
 # which Cloudflare doesn't cache either.
 PAGES = ("index.html", "about.html")
 TRACKS_PAGE = "tracks.html"  # the ready-made tracks, filled in for each request
+REPORTS_PAGE = "reports.html"  # the faults people reported, for whoever holds the key
 ASSET_REF = re.compile(r'(?P<attr>(?:src|href)=")(?P<path>(?:vendor/)?[A-Za-z0-9_./-]+\.(?:js|css))(?=")')
 IMMUTABLE = "public, max-age=31536000, immutable"
 
@@ -499,16 +519,16 @@ class CacheHeaders:
 
 
 class RequestGuard:
-    """Refuses oversized bodies, and anything under /api/worker without the worker token."""
+    """Refuses oversized bodies, and anything under a guarded path (/api/worker, /api/reports) without its token."""
 
-    def __init__(self, app: ASGIApp, *, worker_token: str | None):
+    def __init__(self, app: ASGIApp, *, tokens: Mapping[str, str | None]):
         self.app = app
-        self._token = worker_token.encode() if worker_token else None
+        self._tokens = {prefix: token.encode() if token else None for prefix, token in tokens.items()}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
             headers = Headers(scope=scope)
-            refusal = self._body_refusal(headers) or self._worker_refusal(scope["path"], headers)
+            refusal = self._body_refusal(headers) or self._token_refusal(scope["path"], headers)
             if refusal is not None:
                 await refusal(scope, receive, send)
                 return
@@ -557,16 +577,18 @@ class RequestGuard:
             return JSONResponse({"detail": "The request is too large."}, status_code=413)
         return None
 
-    def _worker_refusal(self, path: str, headers: Headers) -> Response | None:
-        if path != WORKER_PREFIX and not path.startswith(WORKER_PREFIX + "/"):
+    def _token_refusal(self, path: str, headers: Headers) -> Response | None:
+        prefix = next((p for p in self._tokens if path == p or path.startswith(p + "/")), None)
+        if prefix is None:
             return None
-        if self._token is None:
+        token = self._tokens[prefix]
+        if token is None:
             return JSONResponse({"detail": "Not Found"}, status_code=404)
         scheme, _, value = headers.get("authorization", "").partition(" ")
         if scheme.lower() != "bearer" or not value.strip():
             return JSONResponse({"detail": "Missing bearer token."}, status_code=401,
                                 headers={"WWW-Authenticate": "Bearer"})
-        if not hmac.compare_digest(value.strip().encode(), self._token):
+        if not hmac.compare_digest(value.strip().encode(), token):
             return JSONResponse({"detail": "Forbidden."}, status_code=403)
         return None
 
@@ -611,12 +633,16 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
                 storage.delete(key)
             except Exception:  # an object store lifecycle rule is the backstop; never fail a request on this
                 log.warning("could not delete download %s", key)
+        if settings.reports_token and store.report_week_due():
+            counts = store.report_counts()
+            log.info("%s", reports.week_line(counts["new"], counts["open"], counts["kinds"]))
 
     app = FastAPI(title="mapcreator", version=__version__, docs_url=None, redoc_url=None,
                   openapi_url="/api/openapi.json")
     app.state.store = store
     # Added innermost first: the security headers wrap everything, including the guard's refusals.
-    app.add_middleware(RequestGuard, worker_token=settings.worker_token)
+    app.add_middleware(RequestGuard, tokens={WORKER_PREFIX: settings.worker_token,
+                                             REPORTS_PREFIX: settings.reports_token})
     app.add_middleware(SecurityHeaders, csp=content_security_policy(turnstile=turnstile is not None))
 
     @app.exception_handler(RequestValidationError)
@@ -681,6 +707,9 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             "speed_humps": store.builds("speed_humps"),
             "lighter_trees": store.builds("lighter_trees"),
             "example_tracks": settings.example_tracks,  # whether tracks.html is there to link to
+            # What can be reported on a finished track, or null where reports aren't taken.
+            "report_kinds": [{"key": k, "what": what} for k, what in reports.KINDS.items()]
+            if settings.reports_token else None,
             "turnstile_site_key": settings.turnstile_site_key if turnstile is not None else None,
         }
 
@@ -786,6 +815,7 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             "can_override": False,
             "retry_job": None,
             "problem": None,
+            "road": None,
         }
         if record.status == "running" and record.stage in STAGE_NAMES:
             out["stage"] = {"name": record.stage, "number": STAGE_NAMES.index(record.stage) + 1,
@@ -799,6 +829,11 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
         if record.status == "done" and record.result:
             out["summary"] = record.result.get("summary") or {}
             out["download_url"] = download_url(record, request)
+            if settings.reports_token:
+                # For the page to draw, so a fault's spot can be put on it: the points to preview it through again, and
+                # the line as the job has it, for when there's no preview.
+                out["road"] = {"waypoints": record.job["waypoints"], "circuit": bool(record.job.get("circuit")),
+                               "line": reports.road_points(record.job)}
         elif record.status == "failed":
             out["error"] = record.error or "The build failed."
             failure = record.failure or {}
@@ -813,6 +848,29 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
                     out["can_override"] = True
                     out["retry_job"] = _retry_job(record.job)
         return out
+
+    @app.post("/api/jobs/{job_id}/reports", status_code=201)
+    def report_fault(job_id: str, body: ReportRequest, request: Request) -> dict:
+        """A fault somebody found on a finished track: where, and which of the listed things it is."""
+        if not settings.reports_token:
+            raise HTTPException(404, "Reports aren't taken here.")
+        record = store.get(job_id) if JOB_ID.match(job_id) else None
+        if record is None or record.status != "done":
+            raise HTTPException(404, "There's no finished track with that id.")
+        near, along_m = reports.place_on_road(record.job, body.lon, body.lat)
+        if not near:
+            raise HTTPException(422, "That spot is too far from this track's road. Click on the blue line, or close to it.")
+        if turnstile is not None and not turnstile.verify(body.turnstile_token or ""):
+            raise HTTPException(403, "The anti-robot check didn't pass. Reload the page and try again.")
+        outcome = store.add_report(record, kind=body.kind, lon=body.lon, lat=body.lat, along_m=along_m,
+                                   ip_hash=identity.key(request))
+        if outcome == "ip_limit":
+            raise HTTPException(429, f"You've sent {reports.PER_CLIENT_PER_DAY} reports today, which is the limit. "
+                                     "Thank you! Please send any more tomorrow.", headers={"Retry-After": "3600"})
+        if outcome == "full":
+            raise HTTPException(503, "There have been too many reports today. Please try again tomorrow.",
+                                headers={"Retry-After": "3600"})
+        return {"status": "received"}
 
     @app.post("/api/route-preview")
     def route_preview(body: PreviewRequest, request: Request) -> RoutePreview:
@@ -834,6 +892,26 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
         except RoutingError as e:
             raise HTTPException(422, str(e)) from None
 
+    # ----- the maintainer's list of reports (RequestGuard has already checked the key) -----
+
+    @app.get(REPORTS_PREFIX, include_in_schema=False)
+    def report_list(done: bool = False) -> dict:
+        """The reports still to look at, or the ones marked done, and the last week's by what was wrong."""
+        def what(kind: str) -> str:
+            return reports.KINDS.get(kind, kind)
+
+        counts = store.report_counts()
+        return {"new": counts["new"], "open": counts["open"],
+                "kinds": [{"what": what(kind), "count": n} for kind, n in counts["kinds"].items()],
+                "reports": [{**r, "what": what(r["kind"]), "created_at": _iso(r["created_at"]),
+                             "closed_at": _iso(r["closed_at"])} for r in store.list_reports(closed=done)]}
+
+    @app.post(REPORTS_PREFIX + "/{report_id}", include_in_schema=False)
+    def report_done(report_id: Annotated[int, PathParam(ge=1, le=2**53)], body: ReportUpdate) -> dict:
+        if not store.close_report(report_id, body.done):
+            raise HTTPException(404, "There's no report with that number. Reports are deleted after 90 days.")
+        return {"ok": True}
+
     # ----- workers (RequestGuard has already checked the token) -----
 
     @app.post(WORKER_PREFIX + "/claim", include_in_schema=False, response_model=None)
@@ -845,7 +923,8 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
         store.requeue_stale(settings.stale_after_minutes * 60)
         record = store.claim_next(builds=builds)
         if record is None and settings.example_tracks:
-            example = store.queue_due_example(example_jobs, rebuild_s=example_tracks.REBUILD_S,
+            due = {**road_of_the_week.jobs(store.good_examples(), store.clock()), **example_jobs}
+            example = store.queue_due_example(due, rebuild_s=example_tracks.REBUILD_S,
                                               retry_s=example_tracks.RETRY_S, builds=builds)
             if example is not None:
                 log.info("job %s queued: rebuilding the ready-made track %s", example.id, store.example_name(example.id))
@@ -907,6 +986,7 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
     versions = asset_versions(STATIC_DIR)
     pages = {name: canonical_page(versioned_page((STATIC_DIR / name).read_text(encoding="utf-8"), versions),
                                   settings.public_url, name) for name in (*PAGES, TRACKS_PAGE)}
+    reports_page = versioned_page((STATIC_DIR / REPORTS_PAGE).read_text(encoding="utf-8"), versions)
 
     def site_root(request: Request) -> str:
         return (settings.public_url or str(request.base_url)).rstrip("/") + "/"
@@ -935,8 +1015,16 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
     def tracks_page(request: Request) -> HTMLResponse:
         if not settings.example_tracks:
             raise HTTPException(404)
-        html = example_tracks.render(pages[TRACKS_PAGE], store.good_examples(), lambda r: download_url(r, request))
+        html = example_tracks.render(pages[TRACKS_PAGE], store.good_examples(), lambda r: download_url(r, request),
+                                     store.clock(), reports=settings.reports_token is not None)
         return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+
+    @app.api_route(f"/{REPORTS_PAGE}", methods=["GET", "HEAD"], include_in_schema=False)
+    def reports_list_page() -> HTMLResponse:
+        """An empty page until its script has the key: what's on it comes from `REPORTS_PREFIX`."""
+        if not settings.reports_token:
+            raise HTTPException(404)
+        return HTMLResponse(reports_page, headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex"})
 
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
     app.add_middleware(CacheHeaders, versions=versions)
