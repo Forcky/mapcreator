@@ -1536,7 +1536,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         *(["", route_stage.ACCESS_LINE] if access_note else []),
         *(["", *notes] if notes else []),
         *(["", "The farm fences are an estimate: they follow the property boundaries beside farmland, and no survey says",
-           "where the real ones stand."] if fences else []),
+           "where the real ones stand. A gate in one is an estimate too, unless OpenStreetMap has it."] if fences else []),
         *(["", street_lights] if street_lights else []),
         *(["", RACE_ESTIMATES_LINE] if race_estimates else []),
         *(["", *fern_note] if fern_note else []),
