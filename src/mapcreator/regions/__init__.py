@@ -110,6 +110,9 @@ class Region:
     traced_lights: Callable[[list, Settings], object] | None = None
     # The towns, villages and hamlets by bbox (`core.town_names.Place`s), or None: the names on the signs at their edges.
     places: Callable[[tuple, Settings], list] | None = None
+    # The places ahead on a numbered road (`providers.osm.ahead.along`: from where, which way, the road's number), or None:
+    # what's on the green distance signs (`core.distance_signs`).
+    places_ahead: Callable[[tuple, tuple, str, Settings], list] | None = None
     # Whether a school zone at a place (in the region's CRS) ends with END SCHOOL ZONE (`core.school_zones`): New South
     # Wales' own sign. None: nowhere in the region.
     school_zone_end_signs: Callable[[tuple], bool] | None = None
@@ -942,6 +945,25 @@ def _in_nsw(epsg: int) -> Callable[[tuple], bool]:
     return inside
 
 
+def _osm_places_ahead(epsg: int) -> Callable[[tuple, tuple, str, Settings], list]:
+    """The places ahead on a numbered road (`providers.osm.ahead`) from the local index; none without one, or from one
+    built before places were indexed."""
+
+    def places_ahead(start: tuple, heading: tuple, number: str, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import ahead
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return ahead.along(settings.osm_index, start, heading, number, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's towns ahead unavailable: %s", e)
+            return []
+
+    return places_ahead
+
+
 def _osm_places(epsg: int) -> Callable[[tuple, Settings], list]:
     """OSM's towns, villages and hamlets (`providers.osm.places`) from the local index; none without one, or from one built
     before they were indexed."""
@@ -1028,6 +1050,7 @@ TASMANIA = Region(
     street_lights_attribution=_council_lights_attribution("launceston_lights"),
     traced_lights=_osm_street_lights(TASMANIA_EPSG),
     places=_osm_places(TASMANIA_EPSG),
+    places_ahead=_osm_places_ahead(TASMANIA_EPSG),
     speed_limits=_tas_speed_limits,
     speed_limits_attributions=_tas_speed_limits_attributions(),
     structures=_tas_structures,
@@ -1662,7 +1685,7 @@ def australia(zone: int) -> Region:
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
                   traced_lights=_osm_street_lights(epsg),
-                  places=_osm_places(epsg), school_zone_end_signs=_in_nsw(epsg),
+                  places=_osm_places(epsg), places_ahead=_osm_places_ahead(epsg), school_zone_end_signs=_in_nsw(epsg),
                   landmarks=_mainland_landmarks(epsg), landmarks_attributions=_mainland_landmarks_attributions(),
                   waterways_credits=_mainland_waterways_credits(),
                   level_crossings=(_nsw_level_crossings if zone in (54, 55, 56) else

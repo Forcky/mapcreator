@@ -34,7 +34,7 @@ from mapcreator.core import (damp, far_ground, farm_rows, ferns, hold_lines, lan
                              tunnels)
 from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core.race import crowd as race_crowd, rubber
-from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5,
+from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, distance_signs, furniture, grass, grassfx, junctions, kn5,
                              lane_marks, package, parking, pit_boxes, rain, scenery, shrubs, sign_boards, signal_lines, signals,
                              signs, spectators, speed_humps, stage_boards, start_line, street_lights, street_trees,
                              school_zones, stub_closures, stubs, textures, town_names,
@@ -226,11 +226,12 @@ def _railway_notes(work: WorkDir) -> list[str]:
 
 
 def _sign_notes(work: WorkDir) -> list[str]:
-    """What's estimated of the signs with a town's name (`core.town_names`) and those at school zones
+    """What's estimated of the signs with a town's name (`core.town_names`), with the towns ahead (`core.distance_signs`) and at school zones
     (`core.school_zones`), where there are any."""
     path = work.root / mesh_stage.STAGE / mesh_stage.SIGN_BOARDS
     stats = work.read_json(mesh_stage.STAGE, mesh_stage.SIGN_BOARDS) if path.exists() else {}
-    return [m.ATTRIBUTION_NOTE for m, key in ((town_names, "made_up_names"), (school_zones, "school_zones"))
+    return [m.ATTRIBUTION_NOTE for m, key in ((town_names, "made_up_names"), (distance_signs, "made_up_distances"),
+                                           (school_zones, "school_zones"))
             if stats.get(key)]
 
 

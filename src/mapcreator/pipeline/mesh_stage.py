@@ -49,7 +49,7 @@ from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import hold_lines, signal_lines
 from mapcreator.core import sign_boards
 from mapcreator.core import signs as signs_core
-from mapcreator.core import rail_wires, school_zones, speed_humps, town_names, tram_wires
+from mapcreator.core import distance_signs, rail_wires, school_zones, speed_humps, town_names, tram_wires
 from mapcreator.core import street_lights as lights_core
 from mapcreator.core import centreline as cl
 from mapcreator.core import crossing_roads, rail_and_paths, railways, retaining_walls, road_survey, shoulders
@@ -1075,6 +1075,38 @@ def _town_names(region, settings: Settings, c, runs, limits, limits_back,
                            _one_way(c, runs))
 
 
+def _distance_signs(region, settings: Settings, c, sec, runs, found, dem, limits, limits_back,
+                    recorded: posted_signs.Posted | None) -> list[posted_signs.Placed]:
+    """The green signs with the towns ahead to put up by the rule (`core.distance_signs.plan`), on a numbered road: none on
+    a road whose authority lists its own signs, those among them. `found`: the side roads."""
+    source = getattr(region, "places_ahead", None)
+    listed = getattr(region, "posted_signs_with_names", ())
+    numbers = [distance_signs.number_on(r["tags"].get("ref")) for r in runs]
+    if source is None or not any(numbers) or recorded is not None and any(r.source in listed for r in recorded.signs):
+        return []
+    at = [numbers[k] for k in np.asarray(c["run"], int)]
+    crossed = set()
+    for j in found or []:
+        other = distance_signs.number_on((j.get("tags") or {}).get("ref"))
+        i = int(np.clip(np.searchsorted(c["s"], j["at_m"]), 0, len(at) - 1))
+        if other and at[i] and other != at[i]:
+            crossed.add(i)
+
+    def ahead(i: int, facing: int, number: str) -> list:
+        h = c["heading"][i]
+        return source(tuple(c["xy"][i][:2]), (facing * np.cos(h), facing * np.sin(h)), number, settings)
+
+    def room(i: int, side: str, width: float) -> bool:
+        """Whether the ground from the verge out to the board's far post is within a metre of the road."""
+        sign, half = (1.0, sec["half_left"][i]) if side == "L" else (-1.0, sec["half_right"][i])
+        out = np.array([-np.sin(c["heading"][i]), np.cos(c["heading"][i])]) * sign
+        p = c["xy"][i][:2] + (half + np.linspace(signs_core.SIGN_OFFSET_M, signs_core.SIGN_OFFSET_M + width, 4))[:, None] * out
+        return bool(np.all(np.abs(dem.sample(*p.T) - c["z"][i]) <= 1.0))
+
+    return distance_signs.plan(ahead, c["s"], c["xy"], limits, limits_back, numbers=at, crossed=crossed,
+                               oneway=_one_way(c, runs), room=room)
+
+
 def _beside_route(posts, c) -> list[tuple[int, str]]:
     """The nearest station to each post (e, n), and the side of the route it's on."""
     from scipy.spatial import cKDTree
@@ -1922,6 +1954,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # And those with a town's name (`core.town_names`), made up where the authority's list has none.
     recorded = _recorded_signs(region, settings, c) if place is None else None
     names = _town_names(region, settings, c, runs, limits, limits_back, recorded) if place is None else []
+    far = (_distance_signs(region, settings, c, sec, runs, found, dem, limits, limits_back, recorded)
+           if place is None else [])
     speed_at = [(b.station, b.side) for b in posted[0]] if posted else []
     schools = school_zones.plan(runs, c["run"], c["s"], c["xy"], limits, limits_back, _one_way(c, runs),
                                 _beside_route(speed_posts, c),
@@ -1929,7 +1963,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     sgn, real = _signs(work, job, found, plan, c, sec, frame, meshes, dem, drive, post_mouths, sig, kerb,
                        ramp_zone=ramp_zone, clear=post_clear,
                        recorded=recorded, speed=speed_at, oneway=_one_way(c, runs), carriageways=_carriageways(c, runs),
-                       names=names + schools, standing=speed_posts,
+                       names=names + schools + far, standing=speed_posts,
                        no_yield=np.array([str(r["tags"].get("highway")).split("_")[0] in ("motorway", "trunk")
                                           for r in runs], bool)[np.asarray(c["run"], int)])
     meshes += sgn.meshes + real.meshes
@@ -1943,6 +1977,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if names:
         ids = {q.sign.id for q in names}
         real.stats["made_up_names"] = sum(r["id"] in ids and "e" in r for r in real.records)
+    if far:
+        ids = {q.sign.id for q in far}
+        real.stats["made_up_distances"] = sum(r["id"] in ids and "e" in r for r in real.records)
     if schools:
         real.stats["school_zones"] = sum(_at_school(r) and "e" in r for r in real.records)
     if real.records:
@@ -1954,7 +1991,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         real.atlas.image.save(textures[sign_boards.TEXTURE])
         posted_credits += [a for a in (region.posted_signs_attributions[k] for k in sorted(
             {r.source for r in (recorded.signs if recorded is not None else ())})) if a not in posted_credits]
-        posted_credits += [OSM_PLACES] * bool(real.stats.get("made_up_names"))
+        posted_credits += [OSM_PLACES] * bool(real.stats.get("made_up_names") or real.stats.get("made_up_distances"))
     # Parking bays, yellow lines and parking signs (`core.parking`), on the road as built and on the footpaths, clear of
     # every post standing.
     standing = ([(e, n) for e, n, _ in sig.posts]

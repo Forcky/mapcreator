@@ -48,6 +48,12 @@ def test_a_guide_sign_is_kept_only_for_a_town_s_or_a_creek_s_name():
     assert [(r.kind, r.text) for r in got] == [("G6-1", "Echunga"), ("G6-2", "ONKAPARINGA RIVER")]
 
 
+def test_a_distance_sign_is_kept_with_its_words_where_theyre_plain():
+    got = sa.signs_from([feature("G4-1", "B12 [MALLEE HWY] PARILLA 19 (LOXTON 110)", kind="Guide"),
+                         feature("G4-1", "REASSURANCE", kind="Guide")])
+    assert [(r.kind, r.text) for r in got] == [("G4-1", "B12|Parilla\t19|(Loxton\t110)")]
+
+
 def test_only_regulatory_and_warning_signs_that_are_there_are_kept():
     assert read(feature("W1-3B (L)", "CURVE LEFT", kind="Warning"), feature("G6-1A", "60", kind="Guide"),
                 feature("W1-3B (R)", "MISSING CURVE RIGHT", kind="Warning"), feature("", "SIDE ROAD", kind="Warning"),

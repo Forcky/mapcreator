@@ -4,6 +4,7 @@ stand: give way, stop, roundabout and turn signs, the yellow diamonds, and the p
 **What's drawn** (`face_of`): the designs named here by their AS 1742 code (`posted_signs.plain_code`), which every
 state's lists use, and the few of Western Australia's own (`MR-...`) that are common there. Anything else is left out and
 counted, never drawn as something it isn't:
+- **The towns ahead and how far they are** (`core.distance_signs`), the same way.
 - **A town's or a creek's name** (`core.town_names`): South Australia's own, and elsewhere a town's by a rule.
 - **A school zone's** (`core.school_zones`), with its limit and hours, where OpenStreetMap has the zone.
 - **Plates that say something of their own** (an advisory speed, a distance, a street name) take it from the record's
@@ -40,7 +41,7 @@ from scipy.spatial import cKDTree
 from shapely.affinity import rotate, scale, translate
 from shapely.ops import substring
 
-from mapcreator.core import lettering, posted_signs, school_zones, signals, signs, town_names
+from mapcreator.core import distance_signs, lettering, posted_signs, school_zones, signals, signs, town_names
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.posted_signs import Placed, Sign
 from mapcreator.core.scene import LocalFrame, Mesh
@@ -62,11 +63,13 @@ APART_M = 1.5  # along the road, between posts of different signs
 GAP_M = 0.03  # between a post's boards
 YELLOW, RED, WHITE, BLACK = (246, 196, 12), signs.RED, signs.WHITE, signs.BLACK
 YELLOW_GREEN = (196, 226, 38)  # the fluorescent one, on school zones' signs
+GREEN = (0, 98, 66)  # direction signs' own, by eye
 KN5_PROPERTIES = {MATERIAL: signs.KN5_PROPERTIES[signs.MATERIAL],
                   RETRO_MATERIAL: signs.KN5_PROPERTIES[signs.RETRO_MATERIAL]}
 NIGHT_DIFFUSE = {RETRO_MATERIAL: signs.NIGHT_DIFFUSE[signs.RETRO_MATERIAL]}
 SIZE_M = (0.15, 2.5)  # a recorded side outside this is a slip
 WIDE_M = 1.4  # a board on the route's verge wider than this has two posts, 0.6 of its width apart
+WIDE = (*town_names.KINDS, distance_signs.KIND)  # which may be
 OVER_SPEED_M = 2.45  # a name's bottom, over a speed sign (its top is 2.3 m up at most: `core.furniture`)
 BY_SPEED_M = 6.0
 
@@ -83,6 +86,8 @@ class Face:
     ground: tuple = YELLOW
     marks: tuple = ()  # (shapely geometry, colour)
     words: tuple = ()  # (x0, y0, x1, y1, text), black
+    lines: tuple = ()  # of a big board: (x, y, text, "l" or "r", colour), the end each line keeps and its foot
+    edge: tuple = BLACK  # the line just inside its edge
 
 
 @dataclass
@@ -372,6 +377,8 @@ def face_of(sign: Sign) -> Face | None:
         return Face(f"next_{said}", "rect", (0.75, 0.5), True, words=_rows(("NEXT", said)))
     if sign.kind in school_zones.KINDS:
         return _school_face(sign)
+    if sign.kind == distance_signs.KIND:
+        return _distance_face(text) if text else None
     if sign.kind in town_names.KINDS:  # a town's or a creek's name, one line, black on white
         name = town_names.name_on(text)
         if name is None:
@@ -410,6 +417,7 @@ def _outline(shape: str, w: float, h: float) -> np.ndarray:
 
 
 CELL_PX = 160  # a diamond's box, about 1.06 m
+LINES_PX_M = 170  # a big board's
 ATLAS_W = 1024
 SCALE = 4
 
@@ -444,6 +452,14 @@ def _school_face(sign: Sign) -> Face:
                 words=((-0.82, 0.45, 0.82, 0.88, "SCHOOL ZONE"), (*box, str(value)), *lines))
 
 
+def _distance_face(text: str) -> Face:
+    """The towns ahead and how far they are (`core.distance_signs`), from its text."""
+    (w, h), put = distance_signs.layout(text)
+    return Face(f"distances_{text}", "rect", (w, h), ground=GREEN, edge=WHITE,
+                lines=tuple((2 * x / w - 1, 1 - 2 * y / h, t, end, WHITE if colour == "white" else YELLOW)
+                            for x, y, t, end, colour in put))
+
+
 def atlas(faces: Sequence[tuple[Face, tuple[float, float]]]) -> signals.Atlas:
     """The texture of `faces` with the plain galvanised steel and back: a row of cells after another, drawn SCALE times
     larger and reduced. A face used at two sizes is drawn once."""
@@ -472,6 +488,8 @@ def atlas(faces: Sequence[tuple[Face, tuple[float, float]]]) -> signals.Atlas:
 
 def _px(face: Face, size) -> tuple[int, int]:
     w, h = size
+    if face.lines:  # read from far off, and big: as sharp as its cell has room for
+        return int(round(w * min(LINES_PX_M, ATLAS_W / 2 / w))), int(round(h * min(LINES_PX_M, ATLAS_W / 2 / w)))
     k = CELL_PX / max(w, h) if face.shape != "rect" else CELL_PX / 0.9 / max(1.0, max(w, h) / 1.6)
     return max(int(round(w * k)), 16), max(int(round(h * k)), 16)
 
@@ -515,11 +533,15 @@ def _draw_face(f: Face, w: int, h: int, stock: signals.Atlas) -> Image.Image:
         for r, colour in ((0.95, BLACK), (0.90, f.ground)):
             d.polygon(px([(0, r), (r, 0), (0, -r), (-r, 0)]), fill=colour)
     else:
-        t = line * min(W, H)
-        d.rectangle([t, t, W - 1 - t, H - 1 - t], fill=BLACK)
+        t = (distance_signs.BORDER * distance_signs.LETTER_M / f.size[1] if f.lines else line) * min(W, H)
+        d.rectangle([t, t, W - 1 - t, H - 1 - t], fill=f.edge)
         d.rectangle([2 * t, 2 * t, W - 1 - 2 * t, H - 1 - 2 * t], fill=f.ground)
     for g, colour in f.marks:
         paint(g, colour)
+    for x, y, text, end, colour in f.lines:
+        (at, foot), = px([(x, y)])
+        g = distance_signs.font(H * distance_signs.LETTER_M / f.size[1])
+        d.text((at, foot), text, fill=colour, font=g, anchor="ls" if end == "l" else "rs")
     placed = [(*px([(x0, y1), (x1, y0)]), text) for x0, y0, x1, y1, text in f.words]
     fonts = [lettering.fit(d, text, c - a, e - b) for (a, b), (c, e), text in placed]
     small = min((g.size for g in fonts), default=0)
@@ -643,8 +665,8 @@ def sort_out(signs_: Sequence[Sign], s, xy, heading, sides: dict, others=(), one
 # =====================================================================================================================
 
 def named(placed: Sequence[Placed]) -> list[Board]:
-    """The boards of the signs no authority lists: those with a town's name and those at school zones
-    (`core.town_names.plan`, `core.school_zones.plan`)."""
+    """The boards of the signs no authority lists: those with a town's name, those with the towns ahead and those at
+    school zones (`core.town_names.plan`, `core.distance_signs.plan`, `core.school_zones.plan`)."""
     return [Board(q, [(face_of(q.sign), q.sign.board)]) for q in placed]
 
 
@@ -680,10 +702,10 @@ def build(boards: Sequence[Board], road: signals._Road, frame: LocalFrame, *, mo
             continue
         p, bottom, facing = got
         away = np.zeros(2)
-        if q.placed.sign.kind in town_names.KINDS and q.junction is None and p.own and len(p.signs) == 1:
+        if q.placed.sign.kind in WIDE and q.junction is None and p.own and len(p.signs) == 1:
             by = [road.xy[i] for i, side in speed if side == q.placed.side]
             by += [xy for xy in others if (xy - road.xy[q.placed.station]) @ _outward(q, road) > 0]
-            if any(np.hypot(*(xy - ref)) < BY_SPEED_M for xy in by for ref in (road.xy[q.placed.station], (p.e, p.n))):
+            if q.placed.sign.kind in town_names.KINDS and any(np.hypot(*(xy - ref)) < BY_SPEED_M for xy in by for ref in (road.xy[q.placed.station], (p.e, p.n))):
                 bottom = max(bottom, OVER_SPEED_M)
                 p.signs[0] = (bottom, bottom + q.height, p.signs[0][2])
             widest = max(w for _, (w, _) in q.faces)
