@@ -7,7 +7,7 @@ Melbourne, Brisbane, Perth and Adelaide and on Queensland's coal lines. Few of t
 - **Where:** 3.2 m from the middle of the nearest track, 48 m apart along it in the middle case (half are 36 to 61 m), and
   six in ten with another straight across, 10.6 m off: one each side of a pair of tracks.
 - **What holds the wires:** an arm from a mast over the track beside it. Three tracks or more have a beam across them,
-  from a mast on one side to a mast on the other.
+  from a mast on one side to a mast on the other, and over a yard one between the tracks in the middle.
 - **The contact wire** hangs CONTACT_M above the rails, the nominal height of the 1500 V wires in ARTC's rolling stock
   standard WOS 01. Over it a second wire sags from support to support, and holds the first level by droppers, no more than
   DROPPER_M apart (Transport for NSW's TS 00103.3, whose longest span is 75 m). How far apart the two are at a support,
@@ -44,7 +44,8 @@ MAX_GAP_M = 75.0
 MAX_STRAY_M = 2.0  # a wire this far off its track, for want of a mast, isn't drawn
 MAST_M = 3.2
 SAME_LINE_M = 7.0  # tracks further apart than this have masts of their own
-MOST_WIDE_M = 40.0  # a yard wider than this isn't spanned
+MOST_WIDE_M = 60.0  # a yard wider than this isn't spanned (estimate)
+MIDDLE_M = 25.0  # and a beam over a yard wider than this has a mast in the middle too, where one fits (estimate)
 ALONG_DEG = 15.0
 OUT_M = (0.0, 0.6, 1.2, -0.7)  # a mast may stand this much further out, or closer in where the road is
 TRACK_CLEAR_M = 2.4
@@ -74,7 +75,8 @@ MAST, PORTAL = "mast", "portal"
 
 @dataclass
 class Support:
-    """A mast with an arm over a track or two, or a portal over several. `holds`: the wires' places on it, in plan."""
+    """A mast with an arm over a track or two, or a portal over several: its two ends first, then any mast between them.
+    `holds`: the wires' places on it, in plan."""
 
     kind: str
     masts: list[np.ndarray]
@@ -146,7 +148,13 @@ class _Planner:
         if shapely.intersects(self.decks, reach):
             return None
         if len(at) >= 3:
-            return [Support(PORTAL, stand)] if len(stand) == 2 else None
+            if len(stand) < 2:
+                return None
+            if np.ptp(at) > MIDDLE_M:
+                gaps = (at[1:] + at[:-1]) / 2
+                near = [p + left * g for g in sorted(gaps, key=lambda g: abs(g - at.mean()))[:3]]
+                stand += [q for q in near if self.free(q)][:1]
+            return [Support(PORTAL, stand)]
         if not stand:
             return None
         return [Support(MAST, [q]) for q in (stand if len(at) == 2 else stand[:1])]
@@ -155,7 +163,7 @@ class _Planner:
         """Hang on the supports at one place every electric track they reach, each on the nearest."""
         way = line.way[j]
         left = np.array([-way[1], way[0]])
-        ends = [q for sup in got for q in sup.masts]
+        ends = [q for sup in got for q in sup.masts[:2]]
         far = max((float((q - line.xy[j]) @ left) for q in ends), key=abs)
         if len(ends) == 1:  # over to a second track, where the one mast holds both
             ends = [ends[0], line.xy[j] - left * np.sign(far) * SAME_LINE_M]

@@ -56,7 +56,7 @@ from mapcreator.core import stage_boards
 from mapcreator.core import distance_signs, rail_wires, school_zones, speed_humps, town_names, tram_wires
 from mapcreator.core import street_lights as lights_core
 from mapcreator.core import centreline as cl
-from mapcreator.core import crossing_roads, rail_and_paths, railways, retaining_walls, road_survey, shoulders
+from mapcreator.core import crossing_roads, rail_and_paths, rail_ground, railways, retaining_walls, road_survey, shoulders
 from mapcreator.core import stone_arches
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
@@ -673,6 +673,9 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     if decks:  # on fine ground only beside a deck being tried again (`bridges.Decks.tighten`)
         bank_points = decks.clear_of(bank_points, only_tight=not carved)
     water_clear = mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra)[1] if water else None  # the roads' own ground
+    rail_edges = getattr(dem, "rail_edges", None)
+    if rail_edges is not None:  # the ground is level under the railways (`core.rail_ground`)
+        bank_points = np.vstack([bank_points, rail_edges(*mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra), bank_points)])
     if gmap is not None and any(w.mapped for w in water):
         gmap.water = shapely.union_all([w.polygon for w in water])
     # Inside water the terrain sits just under the surface, so the land never shows through it.
@@ -840,6 +843,12 @@ def _rail_wires(work: WorkDir, region, settings: Settings, c, sec, frame: LocalF
                               own=decks)
     return rail_wires.build(planned, frame, _TopNear(rails, frame, (railways.TRACK_PREFIX,)),
                             _TopNear(meshes, frame, ("1GRASS", *PAVED)), c["xy"])
+
+
+def level_railways(dem, work: WorkDir, c, sec):
+    """`dem` with its ground level under the railways near the route (`core.rail_ground`), for this stage and the scenery's."""
+    half = np.maximum(sec["half_left"], sec["half_right"]) + mesh.VERGE_M
+    return rail_ground.level(dem, route_stage.rail_lines(work), c["xy"], half, TERRAIN_CORRIDOR_M)
 
 
 def _railways(work: WorkDir, c, sec, frame: LocalFrame, meshes: list, footprint, banks: list) -> tuple[list, dict]:
@@ -1640,7 +1649,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     sec = work.arrays(section_stage.STAGE, "section.npz")
     dem = region.elevation(settings)
     dem.load_corridor(c["xy"], profile_stage.CORRIDOR_M)
-    dem = coarse_ground.to_road(dem, c)
+    dem = level_railways(coarse_ground.to_road(dem, c), work, c, sec)
 
     frame = frame_for(c["xy"], c["z"])
     gmap, ground_note = _ground(region, c, settings, dem)
