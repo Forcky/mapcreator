@@ -636,7 +636,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 ## Moreton Bay's footpaths (`providers/councils/footpath_lines.py`)
 
-- **Not seen in the game yet.** Looked at in drawn views on MacDonnell Road, Margate, and Bounty Boulevard, North Lakes.
+- **Driven** (Dec 2026, MacDonnell Road, Margate): only the kerb itself jolts a car that crosses the kerb, strip and footpath, and Grass FX grows on the strip and not on the concrete.
 - **A footpath may be missing on a main road:** one the State built isn't on the council's list, and where OpenStreetMap doesn't have it either that side is grass.
 
 ## Retaining walls (`core/retaining_walls.py`)
