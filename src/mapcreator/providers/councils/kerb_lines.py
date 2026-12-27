@@ -287,12 +287,13 @@ def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dic
                  trees: dict[str, list] | None = None, kerb_use: dict[str, list] | None = None,
                  parking_lines: dict[str, list] | None = None, melbourne_bays: dict[str, tuple] | None = None,
                  sydney_bays: dict[str, list] | None = None, walls: dict[str, list] | None = None,
-                 waverley_bays: list | None = None) -> None:
+                 waverley_bays: list | None = None, road_widths: dict[str, list] | None = None) -> None:
     """Write the mirror at `path` (a new file, moved into place when complete): `sources` is each source's
     (kind, line) list, `meta` its url, licence and dates; `trees`, if given, each street-tree source's rows, and
     `kerb_use` each kerb restriction source's, `parking_lines` each parking line source's (in its own CRS), and
     `melbourne_bays` each bay source's (runs, plates), `sydney_bays` each accessible bay source's, `walls` each
-    retaining wall source's and `waverley_bays` Waverley's parking, into the same file (each module's `write_tables`)."""
+    retaining wall source's, `waverley_bays` Waverley's parking and `road_widths` each road width source's, into the same
+    file (each module's `write_tables`)."""
     path = Path(path)
     tmp = path.with_suffix(path.suffix + ".part")
     tmp.unlink(missing_ok=True)
@@ -346,6 +347,10 @@ def write_mirror(path: str | Path, sources: dict[str, list], meta: dict[str, dic
             rw.write_tables(con, walls, meta)
         if waverley_bays is not None:
             waverley.write_tables(con, waverley_bays)
+        if road_widths is not None:
+            from mapcreator.providers.councils import road_widths as rwd
+
+            rwd.write_tables(con, road_widths, meta)
         con.commit()
     finally:
         con.close()

@@ -67,6 +67,13 @@ KINDS: dict[str, Kind] = {
                       "communication:television", "communication:microwave", "manufacturer", "manufacturer:type",
                       "model", "name", "location", "layer", "indoor", "disused", "abandoned", "ruins", "historic",
                       "seamark:type", "seamark:light:height", "start_date")),
+    # Petrol stations (`core.canopies`): a point, or the station's ground or building.
+    "fuel": Kind((("amenity", "fuel"),), frozenset({POINT, AREA}),
+                 ("amenity", "building", "disused", "abandoned", "access", "location", "aeroway", "waterway", "boat")),
+    # Car parks (`osm.car_parks`), as areas.
+    "car_park": Kind((("amenity", "parking"),), frozenset({AREA}),
+                     ("amenity", "parking", "surface", "access", "capacity", "building", "covered", "layer", "location",
+                      "disused", "abandoned", "construction", "proposed")),
 }
 
 SCHEMA = """

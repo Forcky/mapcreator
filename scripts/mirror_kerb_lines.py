@@ -1,8 +1,9 @@
 """Mirror the councils' kerb lines, Hobart's, Melbourne's, Sydney's, the Gold Coast's, Geelong's, Latrobe's, Wodonga's
 and three Adelaide councils' street trees, the Gold Coast's retaining walls, Hobart's kerb use, Brisbane's parking lines,
-Melbourne's parking bays, Sydney's accessible bays and Waverley's kerbs and parking into one local file for the build
-worker (`providers/councils/kerb_lines.py`, `street_trees.py`, `retaining_walls.py`, `kerb_use.py`, `parking_lines.py`,
-`melbourne_bays.py`, `sydney_bays.py`, `waverley.py`, `victoria_trees.py`, `south_australia.py`).
+Melbourne's parking bays, Sydney's accessible bays, Waverley's kerbs and parking, and the Sunshine Coast's, Logan's,
+Rockhampton's and Palmerston's road widths into one local file for the build worker (`providers/councils/kerb_lines.py`,
+`street_trees.py`, `retaining_walls.py`, `kerb_use.py`, `parking_lines.py`, `melbourne_bays.py`, `sydney_bays.py`,
+`waverley.py`, `victoria_trees.py`, `road_widths.py`, `south_australia.py`).
 
     python scripts/mirror_kerb_lines.py D:/mirror/kerb_lines.sqlite
 
@@ -67,6 +68,15 @@ It reads:
   https://services-ap1.arcgis.com/w6r4LlwgJu8O0neQ/arcgis/rest/services/Street_and_reserve_trees/FeatureServer (about
   95,000), 1,000 a page (CC BY 4.0). Two more hosts (`www.geelongdataexchange.com.au`, `services-ap1.arcgis.com`): the
   mirror job needs them allowed;
+- four councils' road widths (`providers/councils/road_widths.py`), 1,000 a page: Sunshine Coast Council's sealed roads,
+  layer 4 of https://services-ap1.arcgis.com/YQyt7djuXN7rQyg4/arcgis/rest/services/Transportation_ISO/FeatureServer (about
+  16,000; CC BY 3.0 AU), Logan City Council's, layer 9 of
+  https://services5.arcgis.com/ZUCWDRj8F77Xo351/arcgis/rest/services/SmartCitiesOD/FeatureServer (about 11,900; CC BY 3.0
+  AU), Rockhampton Regional Council's, layer 0 of
+  https://services-ap1.arcgis.com/hx2J5p82likyGt5G/arcgis/rest/services/Road_Segments/FeatureServer (CC BY 4.0), in
+  EPSG:28356, and the City of Palmerston's, layer 0 of
+  https://services-ap1.arcgis.com/PjwIgmNDvkMlgeWY/arcgis/rest/services/Roads/FeatureServer (about 2,000; CC BY 4.0), in
+  EPSG:28352. One more host (`services5.arcgis.com`): the mirror job needs it allowed;
 - Glenorchy City Council's kerbs, https://maps.gcc.tas.gov.au/OpenData/gpkg/kerbs.zip (about 2.7 MB; 3,456 lines,
   EPSG:28355, CC BY 3.0 AU).
 
@@ -86,6 +96,7 @@ from mapcreator.providers.councils import kerb_use as ku
 from mapcreator.providers.councils import melbourne_bays as mb
 from mapcreator.providers.councils import parking_lines as pl
 from mapcreator.providers.councils import retaining_walls as rw
+from mapcreator.providers.councils import road_widths as rd
 from mapcreator.providers.councils import south_australia as sa
 from mapcreator.providers.councils import street_trees as st
 from mapcreator.providers.councils import sydney_bays as sb
@@ -140,6 +151,8 @@ def main(argv=None) -> int:
     waverley, waverley_parking = wv.waverley()
     print(f"Waverley: {len(waverley)} kerb lines, {len(waverley_parking)} lengths of parking (released {wv.RELEASED})",
           flush=True)
+    road_widths = {name: rd.fetch(name) for name in rd.SOURCES}
+    print("Road widths: " + ", ".join(f"{name} {len(rows)}" for name, rows in road_widths.items()), flush=True)
     glenorchy = kl.glenorchy_lines()
     print(f"Glenorchy: {len(glenorchy)} lines", flush=True)
     kl.write_mirror(args.out, {kl.HOBART: hobart, kl.GLENORCHY: glenorchy, kl.GOLD_COAST: gold_coast,
@@ -177,13 +190,16 @@ def main(argv=None) -> int:
         pl.BRISBANE_PARKING_LINES: {"url": pl.EXPORT, "licence": "CC BY 4.0", "fetched": now,
                                     "modified": brisbane_modified},
         mb.MELBOURNE_BAYS: {"url": mb.BAYS, "licence": "CC BY 4.0", "fetched": now, "modified": melbourne_modified},
+        **{name: {"url": src.layer, "licence": rd.ATTRIBUTIONS[name].licence, "fetched": now}
+           for name, src in rd.SOURCES.items()},
     }, trees={st.HOBART_TREES: trees, st.MELBOURNE_TREES: melbourne_trees, st.SYDNEY_TREES: sydney_trees,
               st.GOLD_COAST_TREES: gold_coast_trees, st.GEELONG_TREES: geelong_trees, st.LATROBE_TREES: latrobe_trees,
               st.WODONGA_TREES: wodonga_trees, st.ADELAIDE_TREES: adelaide_trees,
               st.BURNSIDE_TREES: burnside_trees, st.PROSPECT_TREES: prospect_trees},
         kerb_use={ku.HOBART_KERB_USE: kerb_use}, sydney_bays={sb.SYDNEY_BAYS: sydney},
         parking_lines={pl.BRISBANE_PARKING_LINES: brisbane}, melbourne_bays={mb.MELBOURNE_BAYS: melbourne},
-        walls={rw.GOLD_COAST_WALLS: gold_coast_walls}, waverley_bays=waverley_parking)
+        walls={rw.GOLD_COAST_WALLS: gold_coast_walls}, waverley_bays=waverley_parking,
+        road_widths=road_widths)
     print(f"wrote {args.out} ({args.out.stat().st_size / 1e6:.1f} MB)")
     return 0
 
