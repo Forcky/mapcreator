@@ -1154,9 +1154,9 @@ def _farm_rows(farmed, region, job: Job, c, sec, trees_xy: np.ndarray, ground, f
     track stage (`FARM_STRIPS`): a summary, {} where there are none, and the trunks' colliders."""
     for name in (FARM_ROWS, FARM_STRIPS):
         (out / name).unlink(missing_ok=True)
-    if farmed is None:
+    if farmed is None or not farm_rows.within_reach(farmed.farms, c["xy"]):
         return {}, []
-    xy, off = c["xy"], shapely.unary_union(blocked)
+    xy, off = c["xy"], shapely.unary_union(blocked)  # seconds in a town
     planned = farm_rows.strips(farmed.farms, xy, off, trees_xy)
     rng = np.random.default_rng(_seed(job) ^ FARM_SEED)
     placed = farm_rows.trees(farmed.farms, xy, c["s"], off, trees_xy, rng)
