@@ -86,6 +86,10 @@ class Settings:
     # and curve markers follow it instead of OSM's `maxspeed`. Empty means they follow OSM alone. `live` downloads
     # Main Roads' whole file instead: for development only, never on a worker.
     wa_speed_limits: str = ""
+    # Victoria's arterial roads as surveyed for AusRAP (`providers/vic/road_survey.py`): the local mirror
+    # `scripts/mirror_road_survey.py` writes. On the roads it covers, safety barriers stand where it has them and lanes
+    # are as wide as it says (`core/road_survey.py`). Empty means barriers come from the ground's slope alone.
+    vic_road_survey: str = ""
     # The ACT Government's speed zones, kerbs, street trees, street lights and land parcels
     # (`providers/act/assets.py`): the local mirror `scripts/mirror_act.py` writes. Empty means a road in the ACT
     # is built from the national data alone.
@@ -148,6 +152,7 @@ def load() -> Settings:
         vic_speed_signs=get("MAPCREATOR_VIC_SPEED_SIGNS", "vic_speed_signs", "").strip(),
         nsw_speed_limits=get("MAPCREATOR_NSW_SPEED_LIMITS", "nsw_speed_limits", "").strip(),
         wa_speed_limits=get("MAPCREATOR_WA_SPEED_LIMITS", "wa_speed_limits", "").strip(),
+        vic_road_survey=get("MAPCREATOR_VIC_ROAD_SURVEY", "vic_road_survey", "").strip(),
         act_assets=get("MAPCREATOR_ACT_ASSETS", "act_assets", "").strip(),
         structures=get("MAPCREATOR_STRUCTURES", "structures", "").strip(),
         tas_lidar_projects=get("MAPCREATOR_TAS_LIDAR", "tas_lidar_projects", "").strip(),
