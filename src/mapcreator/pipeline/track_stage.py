@@ -19,13 +19,13 @@ import shapely
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
-from mapcreator.core import combined
+from mapcreator.core import canopies, combined
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
-from mapcreator.core import railways
+from mapcreator.core import railways, road_survey
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import (damp, far_ground, farm_rows, ferns, landmarks, marshal_flags, race, sprites,
@@ -205,6 +205,14 @@ def _railway_notes(work: WorkDir) -> list[str]:
     return [railways.ATTRIBUTION_NOTE] + [railways.ESTIMATED_NOTE] * bool(guessed)
 
 
+def _survey_notes(work: WorkDir) -> list[str]:
+    """What's surveyed and what's estimated of the barriers and lane widths a road authority's survey gave."""
+    along = section_stage.road_survey(work)
+    if along is None:
+        return []
+    return road_survey.notes(along)
+
+
 def _attributions(region, work: WorkDir):
     from mapcreator.providers.base import Attribution
 
@@ -229,7 +237,11 @@ def _attributions(region, work: WorkDir):
     return out
 
 
-def _title(runs: list[dict], track_id: str) -> str:
+def _title(runs: list[dict], track_id: str, place: race.Venue | None = None) -> str:
+    """The track's name: its venue's own where it's a race track, else that of the road most of it runs on. A circuit on
+    public roads is Albert Park, not Aughtie Drive."""
+    if place is not None and place.name:
+        return place.name
     names = Counter()
     for r in runs:
         if r["tags"].get("name"):
@@ -243,7 +255,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     sec = np.load(work.root / section_stage.STAGE / "section.npz")
     runs = work.read_json(route_stage.STAGE, "runs.json")
-    title = _title(runs, job.track_id)
+    place = race_track.venue(work)
+    title = _title(runs, job.track_id, place)
     lonlat = region.to_lonlat()
 
     out_root = work.stage(STAGE)
@@ -322,7 +335,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # (`validate.gate_problems`, the rule validation checks), wherever the mouths above leave one.
     built_road = validate.RoadSurface([_physics_node(m) for m in scenes[0].meshes if validate.is_road_mesh(m.name)])
     logic = []
-    place = race_track.venue(work)
     line_at = race_track.start_m(place, c["xy"]) if place is not None else None
     race_ctx = drives = pits = None
     if place is not None:
@@ -623,6 +635,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note,
                        surveyed_widths="unsurveyed_width" in sec,
                        notes=_railway_notes(work) + [m.ATTRIBUTION_NOTE for m in (lane_marks, bus_stops) if m.MATERIAL in mat_index]
+                       + _survey_notes(work)
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
                        + [SPECTATORS_LINE] * (crowd_scene is not None)
@@ -698,6 +711,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         tunnel_lights=tunnels.LIGHT_MATERIAL in mat_index,
         tunnel_inside=tunnels.inside_meshes(m.name for m in scene.meshes),
         street_lights=street_lights.kinds_lit(mat_index),
+        canopy_lights=canopies.LIGHT in mat_index,
         other_materials=list(mat_index)),  # how the rest take rain (`core.rain`)
         encoding="ascii")
     _write_centreline(track_dir, job, c, sec, region, lonlat, attributions, plan, rings, ramps)
@@ -1351,8 +1365,8 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
     `fern_note`, `shrub_note` and `farm_note`: the lines that say its tree ferns, its bushes and its rows of vines,
     fruit trees and crops are modelled; `damp_note`: and its damp road.
     `mixes`: the kinds of feature combined_data.geojson holds (`core.combined`).
-    `surveyed_widths`: a council's road widths set how wide its streets are (`core.kerbs.measured_widths`), which
-    centreline.geojson leaves out.
+    `surveyed_widths`: a road authority's survey set how wide the lanes are (`core.road_survey`), or a council's road widths
+    its streets (`core.kerbs.measured_widths`), which centreline.geojson leaves out.
     `notes`: a line for each thing on the track whose place is partly an estimate."""
     held = ("." if not (side_roads or rings) else ", and those of the side roads' first metres." if not rings
             else ", and those of the roundabouts' rings and the side roads' first metres.")
@@ -1367,8 +1381,8 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         "and smoothed, and turned into 3D geometry.",
         "",
         "centreline.geojson holds the road centreline, heights and widths used to build this track" + held,
-        *(["Its widths leave out the council's road widths, which changed the width of the road as built."]
-          if surveyed_widths else []),
+        *(["Its widths are OpenStreetMap's and the road class's alone: the road authority's or council's own, which changed the",
+           "width of the road as built, aren't part of that file."] if surveyed_widths else []),
         "It is a derivative of OpenStreetMap data and is available under the Open Database License (ODbL) 1.0",
         "(https://opendatacommons.org/licenses/odbl/1-0/).",
         *(["power.geojson holds the OpenStreetMap power lines used to place this track's towers, poles and wires,",
@@ -1408,7 +1422,8 @@ def _write_centreline(track_dir, job: Job, c, sec, region, lonlat, attributions,
     if job.circuit and idx[-1] != len(c["s"]) - 1:  # the line closes
         idx = np.append(idx, len(c["s"]) - 1)
     lon, lat = lonlat.transform(c["xy"][idx, 0], c["xy"][idx, 1])
-    # Without the councils' road widths (`core.kerbs.measured_widths`): this file is OpenStreetMap's derivative.
+    # Without what a road authority's survey (`core.road_survey`) or a council's road widths (`core.kerbs.measured_widths`)
+    # changed: this file is OpenStreetMap's derivative.
     width = np.asarray(sec["unsurveyed_width"] if "unsurveyed_width" in sec else sec["half_left"] + sec["half_right"])[idx]
     feature = {
         "type": "Feature",
