@@ -166,6 +166,12 @@ def test_a_short_steep_place_is_left_alone_on_a_bridge_or_where_the_road_beside_
     assert np.array_equal(got.z, z_raw) and not got.coarse.any()
 
 
+def test_what_a_longer_stretch_leaves_of_a_clip_is_judged_too():
+    # What's left of one beside a longer stretch can be a single cross-section, which has no bank to be cleared of.
+    assert profile._unevenness(np.array([5.0])) == 0.0
+    assert profile._unevenness(np.array([0.0, 1.0, 0.0])) == pytest.approx(2.0)  # twice a hump's height
+
+
 def test_a_steep_street_beside_its_line_isn_t_level_at_the_ends_of_the_stretch():
     def street(x, y):  # down at 28%, the road 10 m left of the line between 150 and 250 m
         return batter(10.0)(x, y) - 0.35 * np.asarray(x, float)

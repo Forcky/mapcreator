@@ -797,7 +797,7 @@ def _unevenness(z: np.ndarray) -> float:
     """How far evenly spaced heights climb and fall about the straight grade from the first to the last: twice a hump's
     height, on the level or on a hill."""
     step = np.diff(z)
-    return float(np.abs(step - step.mean()).sum())
+    return float(np.abs(step - step.mean()).sum()) if len(step) else 0.0
 
 
 def _strips(offsets: np.ndarray, h: np.ndarray, half: int) -> np.ndarray:
