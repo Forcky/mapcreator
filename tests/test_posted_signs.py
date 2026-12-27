@@ -91,6 +91,9 @@ def test_real_signs_replace_the_made_up_ones_near_them_facing_the_same_way():
     real = [Board(520, "L", 1, "speed", 80, (0.6, 0.8))]
     assert draw(limits, (real, none))[1]["speed_signs"] == 4  # the forward one at 500 m gives way to it
     assert draw(limits, ([], none))[1]["speed_signs"] == 4
+    # Each sign's place is given, for what's put up after it to keep clear of.
+    posts = np.array(draw(limits, (real, none))[1]["sign_posts"])
+    assert posts.shape == (4, 2) and np.abs(posts[:, 0] - S[520]).min() < 1.0
 
 
 def test_where_the_record_is_complete_no_sign_is_made_up():
@@ -165,6 +168,7 @@ def test_the_mirror_is_read_by_box_in_the_route_s_crs_with_victoria_complete(mir
     (one,) = got.signs
     assert one.source == "VICTORIA" and one.xy == pytest.approx((x, y), abs=0.01) and one.board == (0.6, 0.8)
     assert posted_signs.complete_at([(x, y), (x, y + 500_000)], got.complete).tolist() == [True, False]
+    assert got.complete_rules is None  # its stop and give way signs stay OpenStreetMap's
 
 
 def test_no_mirror_or_another_state_gives_none(mirrored):

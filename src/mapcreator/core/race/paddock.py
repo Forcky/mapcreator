@@ -6,6 +6,9 @@ lane's. Nothing is made up: a track with none mapped has none. The venue's facts
 - `paved_areas`: [{"outline", "surface"}], ground traced where OSM has only a line through it.
 - `access_roads`: [{"way", "width_m", "surface"}] says how an OSM road is, or [{"line", "width_m", "surface"}] adds one.
 
+- `other_roads`: {"width_m"} says the raceways beside the lap that no layout drives are still there: another circuit's
+  road, a kart track's short cuts. They're sealed, and this wide, unless OpenStreetMap says otherwise.
+
 **What of.** The facts' surface, else OSM's. A road with neither takes that of a mapped one it touches, else gravel; its
 width is OSM's `width`, else 3 m a lane, else WIDTH_M. Those are estimates, and the record says so.
 
@@ -46,9 +49,11 @@ WIDTH_M = 4.5  # a road with neither width nor lanes (estimate)
 TOUCH_M = 1.0  # a road this near a mapped one meets it
 EASE_M = 6.0
 GRADE_M = 4.0  # the standard deviation the ground is averaged over: a wave 12 m long keeps about a tenth of its height
+OWN_M = 2.0  # a raceway this near the lap's middle is the lap: smoothing moves it a metre or so off OSM's line
 MIN_M2 = 4.0  # scraps smaller than this are left as ground
 CURVE_M = 3.0  # a mapped road's corners are rounded over this much
 FLAT_REPEAT_M = 4.0
+RACEWAY = "raceway_w"  # how the ids of `_other_roads` start, with OSM's way after it
 
 
 def _surface(tags: dict) -> str | None:
@@ -92,9 +97,56 @@ def _listed(fact) -> list[dict]:
     return [] if fact is None else fact if isinstance(fact, list) else [fact]
 
 
-def ground(venue: race.Venue) -> list[dict]:
+def _other_roads(venue: race.Venue, ctx: race.Context) -> list[dict]:
+    """The raceways near the lap that no layout of it drives, where the venue's facts have them (`other_roads`), as
+    `ground` has a road: the pieces of each that leave the lap's tarmac, from its middle on. What of them is under that,
+    or a layout's, isn't cut there."""
+    from mapcreator.core.race import layouts, pit_lane
+
+    fact = venue.facts.get("other_roads")
+    if not fact:
+        return []
+    lap, half = shapely.LineString(ctx.xy), float(np.maximum(ctx.half_left, ctx.half_right).max())
+    own = lap.buffer(OWN_M)
+    used = {w.swap.way for w in layouts.walks(venue, ctx) if w.swap is not None}
+    used |= {i for w in venue.role("link") if w["id"] in used for i in w.get("pieces", ())}
+    if pit_lane.lane(venue, ctx) is not None:
+        used |= {w["id"] for w in venue.role("pit_lane")}
+    out = []
+    for w in venue.ways:
+        tags = w["tags"]
+        if (w["role"] == "service" or "pieces" in w or w["id"] in used or tags.get("highway") != "raceway"
+                or tags.get("area") == "yes" or pit_lane.closed(tags) or len(w["xy"]) < 2):
+            continue
+        width, guess = _width(tags)
+        off = shapely.get_parts(shapely.line_merge(_smooth(np.asarray(w["xy"], dtype=float)).difference(own)))
+        off = [g for g in off if shapely.distance(lap, shapely.points(shapely.get_coordinates(g))).max(initial=0) > half]
+        for k, line in enumerate(off):
+            out.append({"id": f"{RACEWAY}{w['id']}" + (f"_{k + 1}" if k else ""), "kind": "road", "line": line,
+                        "width_m": width if "width" in tags else float(fact["width_m"]),
+                        "surface": _surface(tags) if "surface" in tags else "asphalt", "source": "OpenStreetMap",
+                        "licence": "ODbL", "estimated": guess or "surface" not in tags})
+    return out
+
+
+def raceways(ctx: race.Context) -> list[shapely.Polygon]:
+    """The ground of `_other_roads` as cut: a car can drive there, so nothing we make up may stand on it."""
+    return [p.outline for p in ctx.patches if p.id.startswith(RACEWAY)]
+
+
+def mouths(venue: race.Venue, ctx: race.Context) -> list[tuple[str, float, float]]:
+    """Where a sealed one of `_other_roads` opens off the lap's edge, as `core.race.layouts.mouths` gives a link's."""
+    from mapcreator.core.race import layouts
+
+    roads = [r["line"].buffer(r["width_m"] / 2, cap_style="flat") for r in _other_roads(venue, ctx)
+             if r["surface"] in SEALED]
+    return layouts.opened(shapely.union_all(roads), ctx) if roads else []
+
+
+def ground(venue: race.Venue, ctx: race.Context | None = None) -> list[dict]:
     """Everything mapped, before anything is taken off it: {"id", "kind" ("road" or "area"), "shape", "surface",
-    "source", "licence", "estimated"}, a road with its `line` and `width_m`. In the order it's laid, roads first."""
+    "source", "licence", "estimated"}, a road with its `line` and `width_m`. In the order it's laid, roads first. With
+    `ctx`, the lap as built, the raceways beside it are among them (`_other_roads`)."""
     osm = {"source": "OpenStreetMap", "licence": "ODbL"}
     said = {f["way"]: f for f in _listed(venue.facts.get("access_roads")) if "way" in f}
     roads, areas = [], []
@@ -122,6 +174,8 @@ def ground(venue: race.Venue) -> list[dict]:
         areas.append({"id": f"paddock_{i}", "kind": "area", "surface": _surface(f), "source": f["source"],
                       "shape": shapely.make_valid(shapely.Polygon(f["xy"])), "licence": f["licence"],
                       "estimated": bool(f.get("estimated"))})
+    if ctx is not None:
+        roads += _other_roads(venue, ctx)
     for r in roads:
         r["shape"] = r["line"].buffer(r["width_m"] / 2, cap_style="flat")
     known = [x for x in roads + areas if x["surface"]]
@@ -189,7 +243,7 @@ def _height(ctx: race.Context, others: list[race.Patch]):
 
 
 def patches(venue: race.Venue, ctx: race.Context) -> list[race.Patch]:
-    found = ground(venue)
+    found = ground(venue, ctx)
     if not found:
         return []
     height = _height(ctx, _others(venue, ctx))
@@ -214,7 +268,7 @@ def patches(venue: race.Venue, ctx: race.Context) -> list[race.Patch]:
 
 def plan(venue: race.Venue, ctx: race.Context) -> list[dict]:
     """A record for each patch that was cut."""
-    by = {x["id"]: x for x in ground(venue)}
+    by = {x["id"]: x for x in ground(venue, ctx)}
     out = []
     for p in ctx.patches:
         x = by.get(p.id.split("_p")[0])

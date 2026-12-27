@@ -206,10 +206,10 @@ def test_a_point_well_up_a_side_street_is_still_refused():
     assert "drives 280 m in and back out" in preview["turns_back"]["message"]
 
 
-def test_a_point_a_metre_into_a_gap_in_the_median_moves_back_onto_the_road(tmp_path, monkeypatch):
+def test_a_point_in_a_gap_in_the_median_goes_back_onto_the_road(tmp_path, monkeypatch):
     # As on North Shore Boulevard, Townsville: the route goes in through the gap, up the far side, back through the next
     # gap and on. Without the point the shortest way is East Road, and the nearest other place on the route is the gap
-    # itself, 4 m on.
+    # itself, 4 m on. A metre in, the point counts as on the road it is beside (`graph.AT_JUNCTION_M`).
     main, cross = {"highway": "secondary", "oneway": "yes", "name": "Main Road"}, {"highway": "service"}
     data = roads({1: (0, 600), 2: (0, 16), 3: (0, 0), 4: (0, -1000), 5: (-16, 0), 6: (-16, 16), 7: (-16, 600),
                   8: (-16, -1000), 9: (500, 600), 10: (500, -1000)},
@@ -217,9 +217,12 @@ def test_a_point_a_metre_into_a_gap_in_the_median_moves_back_onto_the_road(tmp_p
                  ((1, 9), {"highway": "residential", "name": "North Road"}),
                  ((9, 10), {"highway": "residential", "name": "East Road"}),
                  ((10, 4), {"highway": "residential", "name": "South Road"}))
-    points = [at(500, 500), at(-1, 0), at(250, -1000)]
+    beside = dev(data).preview([at(500, 500), at(-1, 0), at(250, -1000)])
+    assert not {"eased", "waypoints", "turns_back"} & set(beside)
+    points = [at(500, 500), at(-8.5, 0), at(250, -1000)]
     preview = dev(data).preview(points)
-    assert "turns_back" not in preview and preview["eased"] == [easing.moved_message(2)]
+    assert "turns_back" not in preview and preview["eased"] == [easing.mouth_message(2)]
+    assert preview["length_m"] == beside["length_m"]
     moved = Waypoint(**preview["waypoints"][1])
     assert moved.lon == pytest.approx(at(0, 0).lon, abs=1e-6) and abs(moved.lat - points[1].lat) * M_LAT < 10
     builds(preview, data, tmp_path, monkeypatch)

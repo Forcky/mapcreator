@@ -2,6 +2,7 @@
 triangles are cut along their edges; and OSM's from the index."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -115,7 +116,7 @@ def test_triangles_are_cut_exactly_along_a_shape_s_edge_and_nothing_else_moves()
     ends = got_xy[edges] - (E0, N0)
     rim = (np.isclose(ends, 0.0) | np.isclose(ends, 100.0)).all(axis=1).any(axis=1)
     _, times = np.unique(edges[~rim], axis=0, return_counts=True)
-    assert (times == 2).mean() > 0.97
+    assert (times == 2).mean() > 0.985  # leaving 0.02 m2 slivers uncut it was 0.978, and the gaps showed
 
 
 def test_a_shape_that_misses_or_covers_the_triangles_cuts_none():
@@ -352,6 +353,19 @@ def test_a_made_up_footpath_is_drawn_behind_its_nature_strip():
         (shape,) = drawn[kind]
         x0, y0, x1, y1 = shape.bounds
         assert np.allclose((y0 - ROAD[0, 1], y1 - ROAD[0, 1]), (a, b)) and np.allclose((x0, x1), ROAD[[21, 59], 0])
+
+
+def test_made_up_footpaths_alone_are_paved_where_no_path_is_mapped():
+    """A small town in Arnhem Land: a kerbed street, and no footpath on the map. The build failed."""
+    n = len(ROAD)
+    sec = {"half_left": np.full(n, 3.0), "half_right": np.full(n, 3.0), "kerb_left": np.ones(n), "kerb_right": np.ones(n),
+           "path_left": np.full(n, 3.0), "path_right": np.full(n, 2.0), "paved_left": np.zeros(n), "paved_right": np.zeros(n),
+           "concrete_left": np.ones(n, bool), "concrete_right": np.ones(n, bool),
+           "walk_left": np.full(n, 1.2), "walk_right": np.full(n, 1.2)}
+    region = SimpleNamespace(buildings=lambda bbox, settings: [], building_records=None, paths=lambda bbox, settings: [])
+    made = mesh_stage.beside_paths(region, None, {"xy": ROAD, "heading": np.zeros(n)}, sec)
+    ground = mesh_stage._city_ground(region, None, ROAD, made)
+    assert ground is not None and len(ground.forecourts) == 2
 
 
 def test_a_source_that_fails_costs_the_paths_not_the_track():

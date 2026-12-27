@@ -54,9 +54,10 @@ KINDS = {
     **dict.fromkeys(("crossing", "crossing_retro"), SMOOTH),
     **dict.fromkeys(("track_timber", "track_old"), ROUGH),
     **dict.fromkeys(("track_concrete", "rail_rust"), PLAIN),
-    **dict.fromkeys(("road", "road_plain", "road_race", "race_link", "pit_asphalt", "run_off", "paddock_seal"), SEAL),
+    **dict.fromkeys(("road", "road_plain", "road_race", "race_link", "pit_asphalt", "run_off", "paddock_seal",
+                     "road_hump"), SEAL),
     **dict.fromkeys(("kerb", "kerb_lip", "lane_paint", "sign_paint", "parking_paint", "startline", "racepaint", "rubber",
-                     "paddock_concrete"), PUDDLES),
+                     "paddock_concrete", "hump_paint"), PUDDLES),
     **dict.fromkeys(("gravel", "gravel_narrow", "dirt", "dirt_narrow", "dirt_track", "paddock_gravel",
                      "paddock_gravel_road", "paddock_dirt_road"), LOOSE),
     **dict.fromkeys(("terrain_street", "footpath_asphalt", "path_asphalt", "marshal_flag"), SOAKING),
@@ -73,7 +74,7 @@ KINDS = {
                      "pit_wall", "pit_panel", "pit_roof", "stand_bench", "water", "ford_water"), PLAIN),
     # Landmarks, and the far ground under them (`core.landmarks`, `core.far_ground`).
     **dict.fromkeys(("lm_white", "lm_steel"), SMOOTH),
-    **dict.fromkeys(("far_open", "far_trees", "lm_brick"), ROUGH),
+    **dict.fromkeys(("far_open", "far_trees", "far_town", "lm_brick"), ROUGH),
     **dict.fromkeys(("far_water", "lm_concrete", "lm_dark"), PLAIN),
 }
 # By the start of the name, for the families; the longest that fits wins.

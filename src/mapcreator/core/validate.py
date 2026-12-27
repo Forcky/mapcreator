@@ -750,7 +750,7 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
         if not found:
             continue
         # Every corner, not just the trunk's or pole's centre: a prism standing on the road edge is caught too.
-        xz = np.unique(np.concatenate([m["vertices"]["pos"][:, [0, 2]] for m in found]).round(2), axis=0)
+        xz = np.unique(np.concatenate([_corners(m["vertices"]["pos"]) for m in found]), axis=0)
         on_road = int(road.covers(xz).sum())
         rep.check(on_road == 0, f"{label}: {what} colliders clear of the road ({on_road} corners over it)")
         spawns = np.array([d["matrix"][3, [0, 2]] for n, d in dummies.items() if SPAWN.match(n)])
@@ -1104,12 +1104,18 @@ def _components(tri: np.ndarray, n: int) -> np.ndarray:
     return connected_components(graph, directed=False)[1]
 
 
+def _corners(pos: np.ndarray) -> np.ndarray:
+    """A scenery collider's corners in x/z as they're checked against the road: as the file has them (32-bit floats), to
+    the centimetre."""
+    return np.asarray(pos, np.float32)[:, [0, 2]].astype(float).round(2)
+
+
 def drop_colliders_on_road(meshes: list, road_meshes: list) -> tuple[list, list[dict]]:
     """A safety net before validation, so a public build never fails on a misplaced tree or post: `meshes` (scene
-    meshes, AC axes) less every piece of a scenery collider (`NET_COLLIDERS`: one trunk's prism, one post's box) with a
-    corner over the drivable road (`road_meshes`' road surfaces, as `RoadSurface` reads them), the check the validator
-    makes. Returns the meshes, a mesh with nothing left dropped, and a record of each piece dropped: what it was, its
-    mesh and its centre (AC x, y, z)."""
+    meshes, AC axes) less every piece of a scenery collider (`NET_COLLIDERS`: one trunk's prism, one post's box, its
+    faces' corners shared or not) with a corner over the drivable road (`road_meshes`' road surfaces, as `RoadSurface`
+    reads them), the check the validator makes, at the corners it takes (`_corners`) too. Returns the meshes, a mesh with
+    nothing left dropped, and a record of each piece dropped: what it was, its mesh and its centre (AC x, y, z)."""
     road = RoadSurface(mesh_nodes(road_meshes)["nodes"])
     if road.tree is None:
         return list(meshes), []
@@ -1120,8 +1126,10 @@ def drop_colliders_on_road(meshes: list, road_meshes: list) -> tuple[list, list[
             out.append(m)
             continue
         pos = np.asarray(m.positions, float)
-        label = _components(m.triangles, len(pos))
-        over = road.covers(pos[:, [0, 2]])
+        # A box's faces have corners of their own at the same places: one piece, dropped whole.
+        same = np.unique(pos.round(3), axis=0, return_inverse=True)[1].reshape(-1)
+        label = _components(same[np.asarray(m.triangles)], int(same.max()) + 1)[same]
+        over = road.covers(pos[:, [0, 2]]) | road.covers(_corners(pos))
         bad = np.unique(label[over])
         if not len(bad):
             out.append(m)
@@ -1177,6 +1185,20 @@ def mesh_nodes(meshes) -> dict:
                        "indices": np.asarray(m.triangles).ravel(), "renderable": int(m.renderable)} for m in meshes]}
 
 
+def _triangles_near(node: dict, boxes: np.ndarray) -> np.ndarray:
+    """A mesh node's triangles (n, 3 corners, x y z) whose own box in plan meets one of `boxes` (minx, minz, maxx,
+    maxz)."""
+    p = node["vertices"]["pos"].astype(float)
+    a, z = p.min(axis=0, initial=np.inf), p.max(axis=0, initial=-np.inf)  # the mesh's own box, to skip most
+    boxes = boxes[(boxes[:, 0] <= z[0]) & (boxes[:, 2] >= a[0]) & (boxes[:, 1] <= z[2]) & (boxes[:, 3] >= a[2])]
+    if not len(boxes):
+        return np.zeros((0, 3, 3))
+    t = p[node["indices"].reshape(-1, 3)]
+    lo, hi = t[:, :, [0, 2]].min(axis=1), t[:, :, [0, 2]].max(axis=1)
+    return t[((lo[:, None, 0] <= boxes[None, :, 2]) & (hi[:, None, 0] >= boxes[None, :, 0])
+              & (lo[:, None, 1] <= boxes[None, :, 3]) & (hi[:, None, 1] >= boxes[None, :, 1])).any(axis=1)]
+
+
 def stub_failures(data: dict, stubs: list[tuple[object, StubCheck]]) -> dict[object, list[str]]:
     """What's wrong with each stub, by its key: `STUB_FAULTS`' keys, none if it's sound. Each is drawn as road along
     its centreline; joined to the mainline's road and its own ribbon with no gap and no step across the seam; has no
@@ -1186,15 +1208,7 @@ def stub_failures(data: dict, stubs: list[tuple[object, StubCheck]]) -> dict[obj
     boxes = np.array([j.paved.buffer(STUB_GROUND_REACH_M + 2.0).bounds for _, j in stubs])
 
     def triangles(select) -> np.ndarray:
-        out = []
-        for nd in data["nodes"]:
-            if nd["class"] != 2 or not select(nd["name"]):
-                continue
-            t = nd["vertices"]["pos"].astype(float)[nd["indices"].reshape(-1, 3)]
-            lo, hi = t[:, :, [0, 2]].min(axis=1), t[:, :, [0, 2]].max(axis=1)
-            near = ((lo[:, None, 0] <= boxes[None, :, 2]) & (hi[:, None, 0] >= boxes[None, :, 0])
-                    & (lo[:, None, 1] <= boxes[None, :, 3]) & (hi[:, None, 1] >= boxes[None, :, 1])).any(axis=1)
-            out.append(t[near])
+        out = [_triangles_near(nd, boxes) for nd in data["nodes"] if nd["class"] == 2 and select(nd["name"])]
         return np.concatenate(out) if out else np.zeros((0, 3, 3))
 
     road = _Cover(triangles(is_road_mesh))
@@ -1232,15 +1246,8 @@ def bridge_failures(data: dict, bridges: list[tuple[object, BridgeCheck]]) -> di
     ground = None
     if decks:
         boxes = np.array([d.bounds for d in decks])
-        tris = []
-        for nd in data["nodes"]:
-            if nd["class"] != 2 or not (nd["name"][:1].isdigit() and "GRASS" in nd["name"]):
-                continue
-            tri = nd["vertices"]["pos"].astype(float)[nd["indices"].reshape(-1, 3)]
-            lo, hi = tri[:, :, [0, 2]].min(axis=1), tri[:, :, [0, 2]].max(axis=1)
-            near = ((lo[:, None, 0] <= boxes[None, :, 2]) & (hi[:, None, 0] >= boxes[None, :, 0])
-                    & (lo[:, None, 1] <= boxes[None, :, 3]) & (hi[:, None, 1] >= boxes[None, :, 1])).any(axis=1)
-            tris.append(tri[near])
+        tris = [_triangles_near(nd, boxes) for nd in data["nodes"]
+                if nd["class"] == 2 and nd["name"][:1].isdigit() and "GRASS" in nd["name"]]
         ground = _Cover(np.concatenate(tris) if tris else np.zeros((0, 3, 3)))
     out: dict[object, list[str]] = {}
     for key, b in bridges:

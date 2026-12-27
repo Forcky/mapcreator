@@ -429,10 +429,10 @@ def no_network(monkeypatch):
     monkeypatch.setattr(worldcover, "WorldCover", _Cover)
 
 
-def _ground(epsg, centre, settings, caplog):
+def _ground(epsg, centre, settings, caplog, height=400.0):
     line = np.column_stack([centre[0] + np.linspace(-800, 800, 17), np.full(17, centre[1])])
     with caplog.at_level(logging.WARNING):
-        return regions._mainland_grass(epsg)(line, 300.0, settings, elevation=lambda x, y: np.full(len(x), 1750.0))
+        return regions._mainland_grass(epsg)(line, 300.0, settings, elevation=lambda x, y: np.full(len(x), height))
 
 
 def _xy(centre, *dx):
@@ -478,10 +478,12 @@ def test_the_evc_reader_loads_the_corridor_and_names_each_evc(evc_mirror):
 def test_victorias_evcs_give_alpine_and_woodland_and_nvis_the_rest(evc_mirror, tmp_path, no_network, caplog):
     path, centre, nv = evc_mirror
     settings = SimpleNamespace(nvis_source=str(nv), clum_source="", evc_source=str(path), cache_dir=tmp_path)
-    gmap = _ground(MGA55, centre, settings, caplog)
-    # Alpine grassland, then nothing (NVIS's cleared land at 1,750 m is pasture, which the height rule leaves),
-    # then the snow gum woodland, which the height rule would have left alone too.
-    assert gmap.classes(_xy(centre, -700, 0, 700)).tolist() == [ALPINE, PASTURE, WOODLAND]
+    gmap = _ground(MGA55, centre, settings, caplog, height=1750.0)
+    # Alpine grassland, then nothing (NVIS's cleared land, which no land use says is farmed: alpine at 1,750 m), then
+    # the snow gum woodland, which the height rule would have left alone too.
+    assert gmap.classes(_xy(centre, -700, 0, 700)).tolist() == [ALPINE, ALPINE, WOODLAND]
+    low = _ground(MGA55, centre, settings, caplog)
+    assert low.classes(_xy(centre, -700, 0, 700)).tolist() == [ALPINE, PASTURE, WOODLAND]
     assert evc.ATTRIBUTION in gmap.attributions and gmap.notes == ("CLUM not configured",)
     assert "EVC" not in caplog.text
 

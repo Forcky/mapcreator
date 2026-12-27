@@ -131,15 +131,15 @@ def _neighbours(tree: cKDTree, at: np.ndarray, r: float) -> tuple[np.ndarray, np
 
 
 def majority(code: np.ndarray, cen: np.ndarray, area: np.ndarray, i: np.ndarray, j: np.ndarray,
-             radius: float = MAJORITY_M) -> np.ndarray:
+             radius: float = MAJORITY_M, tree: cKDTree | None = None) -> np.ndarray:
     """Each triangle's class (`code`, small integers) as the majority by area of the triangles whose centres are
     within `radius` of its own, ties going to its own. Only triangles near a change of class can change, so only
-    they are looked at."""
+    they are looked at. `tree`: the centres', where there is one already."""
     code = np.asarray(code, dtype=np.int64)
     edge = code[i] != code[j]
     if not edge.any():
         return code.copy()
-    tree = cKDTree(cen)
+    tree = cKDTree(cen) if tree is None else tree
     border = np.unique(np.concatenate([i[edge], j[edge]]))
     # Any triangle whose circle holds another class's centre is within the radius (and a triangle's size) of a
     # triangle on the change: twice the radius covers both.
@@ -211,15 +211,15 @@ def slopes(p3: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def cut_batters(slope: np.ndarray, area: np.ndarray, cen: np.ndarray, out: np.ndarray, above: np.ndarray,
-                i: np.ndarray, j: np.ndarray) -> np.ndarray:
+                i: np.ndarray, j: np.ndarray, tree: cKDTree | None = None) -> np.ndarray:
     """Which triangles are a cut batter: the slope averaged by area over CUT_MEAN_M is over CUT_SLOPE_DEG, above the
     road (`above` > 0, metres) and within CUT_REACH_M of its edge (`out`); then the majority of that over
-    CUT_MEAN_M, and patches and holes under MIN_REGION_M2 dropped or filled."""
+    CUT_MEAN_M, and patches and holes under MIN_REGION_M2 dropped or filled. `tree`: as `majority`'s."""
     may = (out <= CUT_REACH_M) & (above > 0)
     flag = np.zeros(len(slope), bool)
     look = np.flatnonzero(may)
     if len(look):
-        tree = cKDTree(cen)
+        tree = cKDTree(cen) if tree is None else tree
         for b in range(0, len(look), BLOCK):
             mine = look[b:b + BLOCK]
             owner, other = _neighbours(tree, cen[mine], CUT_MEAN_M)
@@ -230,8 +230,20 @@ def cut_batters(slope: np.ndarray, area: np.ndarray, cen: np.ndarray, out: np.nd
         return flag
     # The skirt's triangles are a metre along the road and 2-5 m across it, so the mark's edge through them is a comb
     # of single rows: the majority over CUT_MEAN_M evens it out before the small patches go.
-    flag = majority(flag.astype(np.int64), cen, area, i, j, CUT_MEAN_M).astype(bool)
+    flag = majority(flag.astype(np.int64), cen, area, i, j, CUT_MEAN_M, tree).astype(bool)
     return drop_small(flag, area, i, j)
+
+
+def on_cut(tri: np.ndarray, pts: np.ndarray, hts: np.ndarray, road: Road) -> np.ndarray:
+    """Which triangles are a cut batter beside `road` (`cut_batters`), whatever their material."""
+    if not len(tri):
+        return np.zeros(0, bool)
+    p3 = np.column_stack([pts, hts])[tri]
+    slope, area = slopes(p3)
+    cen = p3[:, :, :2].mean(axis=1)
+    i, j, _ = adjacency(tri, np.column_stack([pts, hts]))
+    _, out, above = road.beside(cen, p3[:, :, 2].mean(axis=1))
+    return cut_batters(slope, area, cen, out, above, i, j)
 
 
 def tidy(material: np.ndarray, tri: np.ndarray, pts: np.ndarray, hts: np.ndarray, road: Road | None = None,
@@ -249,10 +261,11 @@ def tidy(material: np.ndarray, tri: np.ndarray, pts: np.ndarray, hts: np.ndarray
     slope, area = slopes(p3)
     cen = p3[:, :, :2].mean(axis=1)
     i, j, length = adjacency(tri, np.column_stack([pts, hts]))
-    code = majority(code, cen, area, i, j)
+    tree = cKDTree(cen)
+    code = majority(code, cen, area, i, j, tree=tree)
     if cut and road is not None:
         _, out, above = road.beside(cen, p3[:, :, 2].mean(axis=1))
-        code[cut_batters(slope, area, cen, out, above, i, j)] = lookup[cut]
+        code[cut_batters(slope, area, cen, out, above, i, j, tree)] = lookup[cut]
     code = merge_small(code, area, i, j, length)
     return np.array(names, dtype=object)[code]
 
