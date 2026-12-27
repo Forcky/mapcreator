@@ -8,7 +8,9 @@ really face.
 - `faces`: the way the face points (degrees clockwise from north), so the traffic that reads it travels the other
   way. Victoria's are mostly rounded to 45 degrees, hence the wide FACES_DEG.
 - `side`: the side of the road for the driver who reads it, `left`, `right` or `both` (a pair).
-- `value` (km/h), `board` (width and height, metres) and `post` (records on one post share it).
+- `value` (km/h), `board` (width and height, metres), `text` (what the source says it reads) and `post` (records on one
+  post share it).
+- `kind`: `SPEED` or `AREA` for a speed sign, any other the design's code (`plain_code`).
 
 **Matching** (`match`, for any kind of sign) finds the route's own signs. A record belongs to the route within
 MATCH_M of its centreline, not past its ends. With `faces`, its reader must travel within FACES_DEG of the route's
@@ -30,6 +32,7 @@ left out where a real one faces the same traffic within NEAR_M (`made_up_ok`).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -47,6 +50,16 @@ SPEED, AREA = "speed", "area"  # a speed limit sign, and one whose limit is a wh
 BOARD = {SPEED: (0.6, 0.8), AREA: (0.6, 1.0)}  # where the record gives none: Victoria's commonest sizes
 
 
+_CODE = re.compile(r"((?:MR-)?[A-Z]{1,4}\d*-\d+(?:-\d+)*)(?:[A-Z]?)(?:-NEW)?\s*(\((?:L|R|LR)\))?")
+
+
+def plain_code(code) -> str:
+    """A design's code without the letter for its size, as every state's lists write AS 1742's: `R4-1B` is `R4-1`,
+    `R2-6A(L)` is `R2-6(L)`. Empty where it's not a code."""
+    m = _CODE.match(str(code or "").strip().upper())
+    return m[1] + (m[2] or "") if m else ""
+
+
 @dataclass(frozen=True)
 class Sign:
     """One recorded sign, in the region's CRS (see the module's notes)."""
@@ -59,19 +72,23 @@ class Sign:
     board: tuple[float, float] | None = None
     post: str | None = None
     source: str = ""
+    text: str | None = None
 
 
 @dataclass
 class Posted:
-    """The signs in a box (or several), each once, and the area (in the region's CRS) where the source has them all."""
+    """The signs in a box (or several), each once, and the areas (in the region's CRS) where the source has every speed
+    sign (`complete`), and every stop, give way and turn sign (`complete_rules`, for `core.sign_boards`)."""
     signs: list[Sign] = field(default_factory=list)
     complete: shapely.Geometry | None = None
+    complete_rules: shapely.Geometry | None = None
 
     def merged(self, other: Posted) -> Posted:
         seen = {(r.source, r.id) for r in self.signs}
-        areas = [a for a in (self.complete, other.complete) if a is not None]
+        both = [[a for a in pair if a is not None] for pair in ((self.complete, other.complete),
+                                                                (self.complete_rules, other.complete_rules))]
         return Posted(self.signs + [r for r in other.signs if (r.source, r.id) not in seen],
-                      shapely.union_all(areas) if areas else None)
+                      *(shapely.union_all(areas) if areas else None for areas in both))
 
 
 @dataclass(frozen=True)
@@ -97,8 +114,10 @@ class Board:
     borrowed: bool = False  # the record doesn't say its limit: `value` is the road's
 
 
-def match(signs: Sequence[Sign], s, xy, heading, others: Sequence[shapely.LineString] = ()) -> list[Placed]:
-    """The records that are the route's own, in order along it; a pair (`both`) is two."""
+def match(signs: Sequence[Sign], s, xy, heading, others: Sequence[shapely.LineString] = (),
+          oneway=None) -> list[Placed]:
+    """The records that are the route's own, in order along it; a pair (`both`) is two. Where `oneway` (a mask of the
+    stations) says all its traffic goes as the stations run, one facing the other way is another carriageway's."""
     xy = np.asarray(xy, float)
     if len(xy) < 2 or not signs:
         return []
@@ -125,6 +144,8 @@ def match(signs: Sequence[Sign], s, xy, heading, others: Sequence[shapely.LineSt
             if abs(left) < ON_LINE_M or (tree is not None and len(tree.query(p, predicate="dwithin", distance=d))):
                 continue
             facing = 1 if left > 0 else -1
+        if facing < 0 and oneway is not None and oneway[i]:
+            continue
         own = "L" if facing > 0 else "R"  # the reader's left
         over = "R" if own == "L" else "L"
         sides = {"left": (own,), "right": (over,), "both": (own, over)}.get(r.side) or ("L" if left > 0 else "R",)
