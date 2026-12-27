@@ -10,7 +10,7 @@ from pyproj import Transformer
 from scipy.spatial import cKDTree
 
 from mapcreator import config
-from mapcreator.core import grass, mesh, paved, streets, validate
+from mapcreator.core import grass, kerbs, mesh, paved, streets, validate
 from mapcreator.core.scene import LocalFrame, Mesh
 from mapcreator.pipeline import mesh_stage
 from mapcreator.providers.base import LONLAT_CRS
@@ -234,6 +234,8 @@ def test_the_region_s_streets_come_from_the_index_and_from_no_public_server(tmp_
     settings = replace(config.load(), cache_dir=tmp_path, osm_index=str(out))
     found = australia(55).streets(bbox, settings)
     assert sorted((s.kind, s.ground, round(s.line.length)) for s in found) == [("driveway", "bare", 60), ("road", "", 300)]
+    walks = australia(55).paths(bbox, settings)
+    assert [(s.kind, s.ground, round(s.line.length)) for s in walks] == [("path", "concrete", 60)]
     assert australia(55).streets(bbox, replace(settings, osm_index="")) == []
     assert australia(55).streets(bbox, replace(settings, osm_index=str(tmp_path / "none.sqlite"))) == []
 
@@ -247,3 +249,153 @@ def test_a_source_that_fails_costs_the_streets_not_the_track():
     empty = {streets.SEALED: [], streets.BARE: []}
     assert mesh_stage.beside_streets(Region, None, ROAD, []) == empty
     assert mesh_stage.beside_streets(object(), None, ROAD, []) == empty
+
+
+# -- footpaths and bike paths --------------------------------------------------------------------------------------------
+
+def path(*xy, width=2.0, ground=""):
+    return streets.Street(line(*xy), width, streets.PATH, ground)
+
+
+def built(verge=2.0):
+    """The road, 6 m wide, with its verges."""
+    half = np.full(len(ROAD), 3.0 + verge)
+    return streets.beside_road(ROAD, np.zeros(len(ROAD)), half, half)
+
+
+def test_a_path_is_drawn_by_its_own_ground_out_to_the_paths_reach():
+    found = streets.paths([path((0, 20), (300, 20)), path((0, -20), (300, -20), ground=streets.SEALED),
+                           path((100, 30), (100, 200), ground=streets.BARE), path((0, 90), (300, 90))], ROAD, built())
+    assert covered(found, streets.CONCRETE).area == pytest.approx(600)
+    assert covered(found, streets.SEALED).area == pytest.approx(600)
+    assert covered(found, streets.BARE).bounds[3] - N0 == pytest.approx(streets.PATH_REACH_M)
+
+
+def test_the_roads_own_verge_and_footpath_keep_their_ground():
+    beside, crossing = path((0, 4), (300, 4)), path((150, -40), (150, 40))
+    assert not any(streets.paths([beside], ROAD, built()).values())
+    ground = covered(streets.paths([beside, crossing], ROAD, built()), streets.CONCRETE)
+    assert ground.area == pytest.approx(2 * (80 - 10)) and not ground.intersects(box(149, -4.9, 151, 4.9))
+
+
+def test_a_scrap_left_beside_the_verge_isn_t_drawn():
+    # It weaves out of the verge for 4 m, and then for 30 m.
+    weaving = path((0, 4), (99, 4), (100, 6), (103, 6), (104, 4), (199, 4), (200, 8), (230, 8), (231, 4), (300, 4))
+    found = streets.paths([weaving], ROAD, built())[streets.CONCRETE]
+    assert len(found) == 1 and found[0].bounds[0] - E0 > 190
+
+
+def test_no_paths_no_ground():
+    assert not any(streets.paths([], ROAD).values()) and not any(streets.paths([path((0, 9), (9, 9))], ROAD[:1]).values())
+
+
+def found_beside(*paths, reach=12.0):
+    n = len(ROAD)
+    s = ROAD[:, 0] - E0
+    return streets.alongside(list(paths), ROAD, np.zeros(n), s, {side: np.full(n, reach) for side in "LR"})
+
+
+def test_the_footpath_each_side_is_the_nearest_that_runs_along_the_road():
+    near, concrete = found_beside(path((0, 9), (300, 9)), path((0, 6), (300, 6), ground=streets.SEALED),
+                                  path((0, -7), (300, -7)), path((0, 4), (300, 4), ground=streets.BARE))["L"]
+    assert np.allclose(near, 5) and not concrete.any()
+    near, concrete = found_beside(path((300, -7), (0, -7)))["R"]
+    assert np.allclose(near, 6) and concrete.all()
+    # One across the road, one too far from it, and a short piece are no footpath of its own.
+    for other in (path((150, -40), (150, 40)), path((0, 20), (300, 20)), path((100, 6), (112, 6))):
+        assert np.isnan(found_beside(other)["L"][0]).all()
+    assert np.isnan(found_beside()["L"][0]).all()
+
+
+def test_a_footpath_is_found_on_both_laps_where_a_circuit_s_line_overlaps_itself():
+    twice = np.concatenate([ROAD, ROAD])
+    n = len(twice)
+    found = streets.alongside([path((0, 6), (300, 6))], twice, np.zeros(n), np.arange(n) * 2.0,
+                              {side: np.full(n, 12.0) for side in "LR"})
+    assert np.allclose(found["L"][0], 5)
+
+
+def test_a_footpath_goes_on_across_a_side_street_but_not_past_its_end():
+    near, _ = found_beside(path((0, 6), (100, 6)), path((114, 6), (200, 6)))["L"]
+    s = ROAD[:, 0] - E0
+    assert np.isfinite(near[s < 200]).all() and np.isnan(near[s > 200 + streets.PATH_BREAK_M]).all()
+
+
+def test_a_path_starts_behind_a_street_s_built_footpath():
+    n = len(ROAD)
+    c = {"xy": ROAD, "heading": np.zeros(n)}
+    sec = {"half_left": np.full(n, 3.0), "half_right": np.full(n, 3.0), "kerb_left": np.ones(n), "kerb_right": np.zeros(n),
+           "path_left": np.full(n, 3.0), "path_right": np.zeros(n), "paved_left": np.full(n, 1.2), "paved_right": np.zeros(n),
+           "concrete_left": np.ones(n, bool), "concrete_right": np.ones(n, bool)}
+
+    class Region:
+        @staticmethod
+        def paths(bbox, settings):
+            return [path((150, -40), (150, 40))]
+
+    ground = covered(mesh_stage.beside_paths(Region, None, c, sec), streets.CONCRETE)
+    back = 3 + kerbs.CHANNEL_M + 3 + streets.BEHIND_M
+    assert not ground.intersects(box(149, 0, 151, back - 0.01)) and ground.intersects(box(149, 0, 151, back + 0.1))
+    assert ground.intersects(box(149, -5.1, 151, 0)) and not ground.intersects(box(149, -4.99, 151, 0))
+
+
+def test_a_made_up_footpath_is_drawn_behind_its_nature_strip():
+    n = len(ROAD)
+    on = (np.arange(n) > 20) & (np.arange(n) < 60)
+    sec = {"half_left": np.full(n, 3.0), "half_right": np.full(n, 3.0), "kerb_left": np.ones(n), "kerb_right": np.ones(n),
+           "path_left": np.full(n, 3.0), "path_right": np.full(n, 2.0), "paved_left": np.zeros(n), "paved_right": np.zeros(n),
+           "concrete_left": np.ones(n, bool), "concrete_right": np.zeros(n, bool),
+           "walk_left": np.where(on, 1.2, 0.0), "walk_right": np.where(on, 1.2, 0.0)}
+    drawn = mesh_stage.beside_paths(object(), None, {"xy": ROAD, "heading": np.zeros(n)}, sec)
+    near = 3 + kerbs.CHANNEL_M
+    for kind, a, b in ((streets.CONCRETE, near + 3, near + 4.2), (streets.SEALED, -near - 3.2, -near - 2)):
+        (shape,) = drawn[kind]
+        x0, y0, x1, y1 = shape.bounds
+        assert np.allclose((y0 - ROAD[0, 1], y1 - ROAD[0, 1]), (a, b)) and np.allclose((x0, x1), ROAD[[21, 59], 0])
+
+
+def test_a_source_that_fails_costs_the_paths_not_the_track():
+    class Region:
+        @staticmethod
+        def paths(bbox, settings):
+            raise OSError("down")
+
+    c = {"xy": ROAD}
+    assert mesh_stage.beside_paths(Region, None, c, {}) == {} == mesh_stage.beside_paths(object(), None, c, {})
+
+
+def test_no_city_centre_behind_a_nature_strip():
+    n = len(ROAD)
+    c = {"xy": ROAD, "heading": np.zeros(n)}
+    strip = ROAD[:, 0] - E0 < 150
+    sec = {"half_left": np.full(n, 3.0), "half_right": np.full(n, 3.0), "kerb_left": np.ones(n), "kerb_right": np.ones(n),
+           "path_left": np.full(n, 1.5), "path_right": np.full(n, 1.5), "paved_left": np.where(strip, 0.0, 1.5),
+           "paved_right": np.full(n, 1.5), "concrete_left": np.ones(n, bool), "concrete_right": np.ones(n, bool)}
+    roofs = [box(x, y, x + 18, y + 18) for x in range(0, 300, 20) for y in range(-90, 90, 20) if abs(y + 9) > 12]
+    lawns, points = mesh_stage._lawns(c, sec), np.array([(E0 + 69, N0 + 29), (E0 + 229, N0 + 29), (E0 + 69, N0 - 31)])
+    assert paved.Roofs(roofs).paved(points).all()
+    assert paved.Roofs(roofs, lawns=lawns).paved(points).tolist() == [False, True, True]
+    assert paved.Roofs(roofs, [box(60, 20, 80, 40)], lawns=lawns).paved(points).all()  # a petrol station's is paved there
+    assert mesh_stage._lawns(c, sec | {"paved_left": np.full(n, 1.5)}) is None and mesh_stage._lawns(c, {}) is None
+
+
+@pytest.mark.parametrize("tags,want", [
+    ({"highway": "footway"}, (1.2, streets.CONCRETE)),
+    ({"highway": "footway", "footway": "sidewalk", "surface": "asphalt"}, (1.2, streets.SEALED)),
+    ({"highway": "cycleway"}, (2.0, streets.CONCRETE)),
+    ({"highway": "cycleway", "surface": "asphalt", "width": "3"}, (3.0, streets.SEALED)),
+    ({"highway": "pedestrian", "surface": "paving_stones"}, (5.0, streets.CONCRETE)),
+    ({"highway": "path", "surface": "fine_gravel", "width": "0.3"}, (0.8, streets.BARE)),
+    ({"highway": "path", "surface": "concrete", "width": "99"}, (12.0, streets.CONCRETE)),
+    ({"highway": "path"}, None),  # a walking track, for all anyone says
+    ({"highway": "path", "surface": "ground"}, None),
+    ({"highway": "footway", "surface": "grass"}, None),
+    ({"highway": "footway", "footway": "crossing"}, None),
+    ({"highway": "cycleway", "bridge": "yes"}, None),
+    ({"highway": "footway", "covered": "yes"}, None),
+    ({"highway": "steps"}, None),
+    ({"highway": "bridleway", "surface": "gravel"}, None),
+])
+def test_a_path_s_ground_and_width_or_that_it_isn_t_drawn(tags, want):
+    got = osm.path(line((0, 0), (9, 0)), tags)
+    assert got is None if want is None else (got.width_m, got.ground) == want and got.kind == streets.PATH

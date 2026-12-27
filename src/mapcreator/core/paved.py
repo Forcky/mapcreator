@@ -13,7 +13,8 @@ junctions, which are built as pasture, afterwards (`strips`).
 
 PAVED_SHARE was set by OSM's land use beside 45 random roads (Dec 2026). It's reached on 41% of the ground mapped as
 retail, 22% of commercial, 12% of industrial, 6% of residential (terraces, mostly) and 0.1% of parks; at 0.35 residential
-is 11%. An estimate, and only of the look: it drives like the grass it replaces."""
+is 11%. An estimate, and only of the look: it drives like the grass it replaces. A street of close-set houses passes it too,
+so where a street has a nature strip (`core.kerbs`), what's behind that isn't a city centre's (`lawns`)."""
 
 from __future__ import annotations
 
@@ -41,9 +42,13 @@ REACH = 3.0  # of ROUND_M: how far the average looks
 class Roofs:
     """Which ground is a city centre's, from building footprints in metres. Worked out a tile at a time, for the tiles
     asked about. `forecourts`: other ground that's paved whatever stands about it, as shapes (petrol stations' and some car
-    parks'). `streets`: asphalt (`core.streets`, and car parks). `bare`: the same, unsealed."""
+    parks'). `streets`: asphalt (`core.streets`, and car parks). `bare`: the same, unsealed. `lawns`: the ground that isn't a
+    city centre's however much of it is under roofs, or None."""
 
-    def __init__(self, footprints, forecourts=(), bare=(), streets=()) -> None:
+    def __init__(self, footprints, forecourts=(), bare=(), streets=(), lawns=None) -> None:
+        self.lawns = lawns
+        if lawns is not None:
+            shapely.prepare(lawns)
         self.forecourts = [g for g in forecourts if not g.is_empty]
         self._yards = shapely.STRtree(self.forecourts)
         self.bare = [g for g in bare if not g.is_empty]
@@ -114,7 +119,10 @@ class Roofs:
                 continue
             on = np.flatnonzero((tile == key).all(axis=1))
             col, row = np.minimum(((xy[on] - key * TILE_M) / CELL_M).astype(int), len(paved) - 1).T
-            out[on] |= paved[row, col]
+            here = paved[row, col]
+            if self.lawns is not None:
+                here &= ~shapely.contains_xy(self.lawns, xy[on, 0], xy[on, 1])
+            out[on] |= here
         return out
 
 
