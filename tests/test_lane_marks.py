@@ -51,17 +51,74 @@ def test_the_lanes_are_read_left_to_right():
 
 
 @pytest.mark.parametrize("tags, why", [
-    ({"lanes": "3"}, None),
+    ({"lanes": "2"}, None),
+    ({"oneway": "yes", "lanes": "2"}, None),
+    ({"lanes": "3"}, "odd_lane_unknown"),
+    ({"lanes": "4", "lanes:forward": "1", "lanes:backward": "1"}, "lane_counts_disagree"),
+    ({"lanes": "3", "junction": "roundabout"}, None),
     ({**ONE_WAY, "lanes": "2"}, "lane_counts_disagree"),
     ({**TWO_WAY, "lanes": "4"}, "lane_counts_disagree"),
     ({"turn:lanes:forward": "left|through"}, "lane_count_unknown"),
     ({"lanes": "2", "turn:lanes": "left|through"}, "no_direction"),
     ({**ONE_WAY, "turn:lanes": "left|through|sideways"}, "unreadable"),
-    ({**ONE_WAY, "turn:lanes": "none|none|none"}, "all_blank"),
+    ({"oneway": "yes", "lanes": "2", "turn:lanes": "none|none"}, "all_blank"),
     ({**ONE_WAY, "oneway": "-1"}, "oneway_against_its_way"),
 ])
 def test_tags_that_dont_add_up_give_no_lanes(tags, why):
     assert lm.lanes_of(tags, False) == (None, why)
+
+
+@pytest.mark.parametrize("tags, reversed_, ways", [
+    ({"oneway": "yes", "lanes": "3"}, False, [1, 1, 1]),
+    ({"oneway": "-1", "lanes": "3"}, True, [1, 1, 1]),
+    ({"oneway": "yes", "lanes": "3", "turn:lanes": "none|none|none"}, False, [1, 1, 1]),
+    ({"lanes": "4"}, False, [1, 1, -1, -1]),
+    ({"lanes": "3", "lanes:forward": "2"}, False, [1, 1, -1]),
+    ({"lanes": "3", "lanes:forward": "2"}, True, [1, -1, -1]),
+    ({"lanes:forward": "1", "lanes:backward": "2"}, False, [1, -1, -1]),
+    ({"lanes": "5", "lanes:both_ways": "1"}, False, [1, 1, 0, -1, -1]),
+])
+def test_three_lanes_or_more_are_read_from_how_many_there_are(tags, reversed_, ways):
+    assert lm.lanes_of(tags, reversed_) == ([(d, ()) for d in ways], None)
+
+
+def _lines(built, frame):
+    """Each painted line's offset (left of the route) and the ends of its unbroken pieces."""
+    p, tri = _points(built, frame)
+    boxes = shapely.union_all([shapely.Polygon(p[t][:, :2]).buffer(1e-6) for t in tri])
+    out = {}
+    for x0, y0, x1, y1 in (g.bounds for g in shapely.get_parts(boxes)):
+        out.setdefault(round((y0 + y1) / 2, 2), []).append((round(x0, 2), round(x1, 2)))
+    return {y: sorted(ends) for y, ends in out.items()}
+
+
+def test_lanes_with_no_arrows_have_dashes_to_the_end_and_run_on_past_a_side_road():
+    rb, s = _ribbon()
+    frame = LocalFrame(e0=0.0, n0=0.0, h0=0.0)
+    mouth = (s >= 185) | (s <= 12)
+    built = lm.build(_plan({"oneway": "yes", "lanes": "3"}), rb, s, frame, blocked=mouth)
+    dashes = [(12.0 * k, 12.0 * k + lm.DASH_M) for k in range(17)]
+    assert _lines(built, frame) == {1.67: dashes, -1.67: dashes}
+    assert built.stats["arrows"] == 0
+    # Two each way: dashes either side of an unbroken line down the middle.
+    both = _lines(lm.build(_plan({"lanes": "4"}), rb, s, frame, blocked=mouth), frame)
+    assert both == {2.5: dashes, 0.0: [(0.0, 200.0)], -2.5: dashes}
+    # A roundabout ends them.
+    ring = _lines(lm.build(_plan({"lanes": "4"}), rb, s, frame, blocked=mouth, ring=s >= 185), frame)
+    assert ring[0.0] == [(0.0, 184.0)] and ring[2.5] == dashes[:16]
+    on_the_way = _lines(lm.build(_plan({"lanes": "4"}), rb, s, frame, ring=(s >= 90) & (s <= 110)), frame)
+    assert on_the_way[0.0] == [(0.0, 89.0), (111.0, 200.0)]
+
+
+def test_no_lines_cross_a_junction_that_an_approach_with_arrows_ends_at():
+    rb, s = _ribbon()
+    frame = LocalFrame(e0=0.0, n0=0.0, h0=0.0)
+    runs = [{"way_id": 1, "tags": ONE_WAY}, {"way_id": 2, "tags": {"oneway": "yes", "lanes": "4"}}]
+    found = lm.plan(s, (s >= 100).astype(int), runs, np.full(N, 5.0), np.full(N, 5.0), np.zeros(N, bool))
+    built = lm.build(found, rb, s, frame, blocked=((s >= 90) & (s <= 110)) | (s >= 190))
+    ends = [e for pieces in _lines(built, frame).values() for e in pieces]
+    assert not [e for e in ends if e[1] > 89 and e[0] < 111]
+    assert max(e[1] for e in ends) == 195.0  # and on past the side road at the far end
 
 
 def test_unsealed_unmarked_or_narrow_roads_are_left_out():
@@ -70,6 +127,17 @@ def test_unsealed_unmarked_or_narrow_roads_are_left_out():
         found = _plan(ONE_WAY, **kw)
         assert found["stretches"] == [] and found["skipped"][0]["reason"] == why
     assert _plan({**ONE_WAY, "lane_markings": "no"})["skipped"][0]["reason"] == "unmarked_road"
+
+
+def test_lanes_end_where_the_road_narrows_to_its_neighbours_width():
+    s = np.arange(N, dtype=float)
+    half = np.interp(s, [0, 20, 180, 200], [3.0, 5.0, 5.0, 4.0])  # 10 m, eased to 6 and to 8 m
+    found = lm.plan(s, np.zeros(N, int), [{"way_id": 7, "tags": ONE_WAY}], half, half, np.zeros(N, bool))
+    assert [(st["from_m"], st["to_m"]) for st in found["stretches"]] == [(8.0, 200.0)]
+    for x in ([0, 90, 110, 200], [0, 40, 41, 200]):  # narrow in the middle, or for longer than a width is eased over
+        half = np.interp(s, x, [5.0, 3.0, 3.0, 5.0] if x[1] == 90 else [3.0, 3.0, 5.0, 5.0])
+        found = lm.plan(s, np.zeros(N, int), [{"way_id": 7, "tags": ONE_WAY}], half, half, np.zeros(N, bool))
+        assert not found["stretches"] and found["skipped"][0]["reason"] == "too_narrow"
 
 
 def test_neighbouring_ways_with_the_same_lanes_are_one_stretch():

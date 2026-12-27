@@ -808,7 +808,7 @@ STREET_GENERA = {
     BANKSIA: "banksia",
     CONIFER: ("hesperocyparis thuja "
               "cupressus araucaria agathis afrocarpus sequoia sequoiadendron cedrus chamaecyparis podocarpus taxodium "
-              "metasequoia callitris"),
+              "metasequoia callitris platycladus juniperus cupressocyparis xcupressocyparis"),
     PINE: "pinus",
     RAINFOREST: "nothofagus atherosperma",
     WILLOW: "salix",
@@ -819,6 +819,7 @@ STREET_GENERA = {
                 "buckinghamia xanthostemon pittosporum sapium triadica flindersia glochidion backhousia "
                 "harpephyllum caesalpinia stenocarpus acmena koelreutaria cinnamomum "
                 "castanospermum hibiscus auranticarpa lagunaria melia murraya persea toona nyssa michelia "
+                "sophora styphnolobium ailanthus morus geijera citharexylum viburnum photinia citrus cotoneaster "
                 "waterhousia syzigium peltophorum delonix melicope alectryon tabebuia caesalpininia plumeria "
                 "rhodosphaera grevillea tipuana metrosideros diploglottis cassia "
                 "alphitonia spathodea acronychia lepiderema synoum nerium "
@@ -860,7 +861,7 @@ def street_family(name: str | None) -> str:
 DECIDUOUS_GENERA = frozenset(
     "platanus pyrus prunus malus ulmus quercus acer fraxinus liquidambar tilia betula celtis zelkova gleditsia ginkgo "
     "lagerstroemia robinia cercis sorbus crataegus populus pistacia koelreuteria koelreutaria carpinus fagus aesculus "
-    "liriodendron sapium triadica melia toona nyssa".split())
+    "liriodendron sapium triadica melia toona nyssa sophora styphnolobium ailanthus morus".split())
 DECIDUOUS_COMMON = frozenset(
     "plane pear cherry plum apple elm oak maple ash liquidambar sweetgum linden lime birch hackberry ginkgo crepe "
     "crabapple rowan hawthorn poplar pistachio hornbeam beech chestnut".split())

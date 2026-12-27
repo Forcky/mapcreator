@@ -476,6 +476,19 @@ def test_nsw_emergency_number_is_large_enough_to_read():
     (147.90, -36.20, "vic"),  # Corryong
     (148.13, -36.22, "nsw"),  # Khancoban
     (141.45, -31.95, "nsw"),  # Broken Hill
+    # Towns that face each other over a border, and those a straighter line would put on the wrong side.
+    (149.201, -35.383, "nsw"),  # Jerrabomberra
+    (149.228, -35.340, "act"),  # Oaks Estate
+    (151.930, -28.924, "qld"),  # Wallangarra
+    (148.991, -28.978, "nsw"),  # Mungindi
+    (142.774, -34.584, "vic"),  # Robinvale
+    (142.745, -34.576, "nsw"),  # Euston
+    (144.127, -35.636, "vic"),  # Koondrook
+    (144.128, -35.627, "nsw"),  # Barham
+    (146.916, -36.080, "nsw"),  # Albury
+    (146.888, -36.121, "vic"),  # Wodonga
+    (153.539, -28.168, "qld"),  # Coolangatta
+    (153.547, -28.182, "nsw"),  # Tweed Heads
 ])
 def test_jurisdiction_at(lon, lat, code):
     assert police_car.jurisdiction_at(lon, lat) == code
@@ -495,3 +508,12 @@ def test_jurisdiction_for_a_track():
     # With neither a state nor points: the default.
     assert police_car.jurisdiction_for(mainland, []) == police_car.DEFAULT_JURISDICTION
     assert police_car.jurisdiction_for() == police_car.DEFAULT_JURISDICTION
+
+
+def test_a_state_is_named_in_full():
+    mainland = SimpleNamespace(state="")
+    assert police_car.state_name(SimpleNamespace(state="Tasmania")) == "Tasmania"
+    assert police_car.state_name(mainland, [(151.21, -33.87)]) == "New South Wales"
+    assert police_car.state_name(mainland, [(149.13, -35.28)]) == "Australian Capital Territory"
+    names = {police_car.state_name(SimpleNamespace(state=code)) for code in police_car.JURISDICTIONS}
+    assert len(names) == 8
