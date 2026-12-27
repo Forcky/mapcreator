@@ -67,6 +67,9 @@ KINDS: dict[str, Kind] = {
                       "communication:television", "communication:microwave", "manufacturer", "manufacturer:type",
                       "model", "name", "location", "layer", "indoor", "disused", "abandoned", "ruins", "historic",
                       "seamark:type", "seamark:light:height", "start_date")),
+    # Petrol stations (`core.canopies`): a point, or the station's ground or building.
+    "fuel": Kind((("amenity", "fuel"),), frozenset({POINT, AREA}),
+                 ("amenity", "building", "disused", "abandoned", "access", "location", "aeroway", "waterway", "boat")),
 }
 
 SCHEMA = """

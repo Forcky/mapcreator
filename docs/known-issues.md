@@ -503,6 +503,16 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Only tracks with something to see get the far ground.** On any other, the world still ends 700 m from the road.
 - **The far ground has no trees on it**, only a dark texture, and its patches of forest have edges as coarse as its triangles: saw-toothed, or one straight line. From above, its fields show the ground texture's repeats as a faint checkerboard, much weaker from the road.
 
+## Open roofs and petrol stations
+
+`core/canopies.py`, `docs/ac-format.md` "Buildings" (Dec 2026). Built and looked at in drawn views on five roads in Melbourne, Adelaide and Sydney; not seen in game.
+
+- **To check in game:** driving in between the pumps and under a canopy; the paved ground's edge beside the road, and whether grass grows through it; the light panels' glow at night; the price board's text from the road.
+- **No driveway joins the station to the road:** the paving stops at its mapped ground, so the verge or the footpath runs on past it, over the kerb's ramp where OSM maps a driveway.
+- **The canopy lights light nothing:** the panels glow, but the ground under them stays dark at night.
+- **Every station looks alike** but for its size and colours. More than half have no price board, since OSM maps them only as a point.
+- **Stations with no canopy mapped** (about half of the 7,700) get their paving where their ground is mapped, and no pumps.
+
 ## Traffic signals and street-name blades
 
 - **To check in game** (CSP 0.2.11), on `examples/hobart_cbd_signals.json`:

@@ -19,7 +19,7 @@ import shapely
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
-from mapcreator.core import combined
+from mapcreator.core import canopies, combined
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
@@ -711,6 +711,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         tunnel_lights=tunnels.LIGHT_MATERIAL in mat_index,
         tunnel_inside=tunnels.inside_meshes(m.name for m in scene.meshes),
         street_lights=street_lights.kinds_lit(mat_index),
+        canopy_lights=canopies.LIGHT in mat_index,
         other_materials=list(mat_index)),  # how the rest take rain (`core.rain`)
         encoding="ascii")
     _write_centreline(track_dir, job, c, sec, region, lonlat, attributions, plan, rings, ramps)
