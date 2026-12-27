@@ -1506,7 +1506,8 @@ def ground_hems(meshes: list[Mesh]) -> list[Mesh]:
 def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame, *,
                    uv_m: float = 16.0, ground=None, classes: dict[str, tuple[str, float, bool]] | None = None,
                    fold_skirt: bool = False, extra: Footprint | None = None, cut: str | None = None,
-                   points: np.ndarray | None = None, certain=None, edges: list[list] = ()) -> list[Mesh]:
+                   points: np.ndarray | None = None, certain=None, edges: list[list] = (), laid=(),
+                   under=None) -> list[Mesh]:
     """Terrain from the skirt's outer edge out to `corridor_m`, chunked under the vertex limit.
 
     - `fold_skirt` adds the skirt (verge edge outwards) to the terrain, for verge meshes made without it
@@ -1527,6 +1528,8 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
       keeps POINT_CLEAR_M off them.
     - `certain`: with `ground`, a function of points (n, 2) telling where its class ends on a sharp line (a petrol
       station's paving): there it isn't smoothed into its neighbours, nor they into it, but on a cut batter.
+    - `laid`, `under`: the materials of `ground` that people laid (asphalt, gravel), and a function like `ground` for the
+      land without them: what a bank too steep for them has instead (`classmap.too_steep`).
     - `edges`: lists of shapes to cut the triangles along, one list after another (`cut_along`), so that such a line is one.
     - `extra`: the stubs' ground (`Footprint`). The terrain then leaves room for them too, sharing their outlines.
     """
@@ -1599,7 +1602,17 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
         beside = np.flatnonzero(dist < CUT_WITHIN_M)
         face[beside] = classmap.on_cut(tri[beside], pts, hts, road)
         loose |= face
+    bank = np.zeros(0, np.int64)
+    if under is not None and len(on := np.flatnonzero(np.isin(material.astype(str), list(laid)))):
+        face[on[classmap.too_steep(tri[on], pts, hts)]] = True
+        bank = on[face[on]]
+    if len(bank):
+        material[bank] = land = np.asarray(under(cen[bank], dist[bank]), dtype=object)
+        loose[bank] = True
     material[loose] = classmap.tidy(material[loose], tri[loose], pts, hts, road, cut=cut)
+    if len(bank):  # one too small to be a region of its own is still no place for asphalt
+        back = np.isin(material[bank].astype(str), list(laid))
+        material[bank[back]] = land[back]
     rank = {n: i for i, n in enumerate(classes)}
     sharp = np.zeros(len(pts), bool)
     sharp[tri[~loose]] = True
@@ -1621,19 +1634,21 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
     for idx in np.split(order, np.flatnonzero(np.diff(code[order])) + 1):
         name = material[idx[0]]
         letter, tile, warp = classes[name]
-        uvs = None
+        faces, at, height, normal, uvs = tri[idx], pts, hts, normals, None
         if name == cut:  # along the road and up the face; whole repeats off each group's, to keep them small
-            used = np.unique(tri[idx])
-            uvs = np.zeros((len(pts), 2))
-            uvs[used] = classmap.road_uv(pts[used], hts[used], road, tile)
+            used, local = np.unique(faces, return_inverse=True)
+            faces, uvs, added = classmap.unsmeared(local.reshape(-1, 3), pts[used], hts[used],
+                                                   classmap.road_uv(pts[used], hts[used], road, tile), tile)
+            used = np.append(used, used[added])
+            at, height, normal = pts[used], hts[used], normals[used]
         for first, mine in _class_groups(chunk[idx]):
-            t = tri[idx[mine]]
+            t = faces[mine]
             group_uvs = None
             if uvs is not None:
                 group_uvs = uvs - np.floor(uvs[np.unique(t)].min(axis=0))
             meshes.append((first, rank[name], _split_by_vertex_limit(
-                f"1GRASS_T{first:03d}{letter}", t, pts, hts, frame, tile, name,
-                warp=tile if warp else None, normals=normals, uvs=group_uvs)))
+                f"1GRASS_T{first:03d}{letter}", t, at, height, frame, tile, name,
+                warp=tile if warp else None, normals=normal, uvs=group_uvs)))
     for _, _, ms in sorted(meshes, key=lambda m: m[:2]):
         out.extend(ms)
     return out + steps

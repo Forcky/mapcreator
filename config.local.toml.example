@@ -56,6 +56,9 @@
 # Western Australia's road signs, one by one (Main Roads WA, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_road_signs.py <file>. Without it, they're made up or OpenStreetMap's, as elsewhere.
 # wa_road_signs = "D:/mirror/wa_road_signs.sqlite"                         # MAPCREATOR_WA_ROAD_SIGNS
+# South Australia's signs on State maintained roads, one by one (Department for Infrastructure and Transport, CC BY 4.0),
+# mirrored into one file by python scripts/mirror_road_signs.py --state sa <file>. Without it, as elsewhere.
+# sa_road_signs = "D:/mirror/sa_road_signs.sqlite"                         # MAPCREATOR_SA_ROAD_SIGNS
 # Building outlines where OpenStreetMap has none (Microsoft's, via Overture Maps, ODbL), cut out of a release into one
 # file by python scripts/mirror_building_outlines.py <file>. Without it, unmapped suburbs are open ground.
 # building_outlines = "D:/mirror/building_outlines.sqlite"                 # MAPCREATOR_BUILDING_OUTLINES
@@ -80,6 +83,9 @@
 # NSW's 1 m LiDAR for Mount Panorama, from an ELVIS order's zips (docs/data-sources.md, "NSW's 1 m LiDAR"):
 # python scripts/mirror_nsw_lidar.py <folder> <zip> ... Without it, the circuit is built on NSW's 5 m DEM.
 # nsw_lidar = "D:/mirror/nsw-lidar"                                        # MAPCREATOR_NSW_LIDAR
+# Queensland's and the ACT's 1 m LiDAR tiles, ordered from ELVIS by hand and laid out by
+# python scripts/mirror_lidar_surveys.py <folder> <zip> ... Without them, their roads are built on the 5 m DEMs.
+# lidar_surveys = "D:/mirror/lidar-surveys"                                # MAPCREATOR_LIDAR_SURVEYS
 
 # Where the code you run is published. ATTRIBUTION.txt points there for how the OSM data was selected (ODbL 4.6).
 # Empty (the default) leaves the address out.

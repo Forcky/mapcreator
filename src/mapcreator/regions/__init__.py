@@ -82,6 +82,10 @@ class Region:
     asphalt_footpaths: bool = False
     # Mapped fences, walls and hedges by bbox (`core.mapped_fences.Mapped`s), or None.
     fences: Callable[[tuple, Settings], list] | None = None
+    # Whether the houses along a kerbed street that have no driveway mapped get one made up (`core.house_drives`).
+    house_drives: bool = False
+    # Whether neighbouring houses with no fence mapped between them get one made up (`core.yard_fences`).
+    yard_fences: bool = False
     # Mapped trees and rows of trees by bbox (`core.mapped_trees.Mapped`s), or None: where no canopy model shows them.
     mapped_trees: Callable[[tuple, Settings], list] | None = None
     # Overhead power lines (`core.power.Line`s) by bbox in the region's CRS, or None; one source per region.
@@ -619,7 +623,8 @@ def _mainland_road_survey_attributions() -> dict[str, Attribution]:
 # `ATTRIBUTION` and `COMPLETE`, whether it has every speed sign in the state, and `COMPLETE_RULES` where it has every
 # stop, give way and turn sign too.
 _POSTED_SIGNS = {"VICTORIA": ("vic_speed_signs", "vic.speed_signs"),
-                 "WESTERN_AUSTRALIA": ("wa_road_signs", "wa.road_signs")}
+                 "WESTERN_AUSTRALIA": ("wa_road_signs", "wa.road_signs"),
+                 "SOUTH_AUSTRALIA": ("sa_road_signs", "sa.road_signs")}
 
 
 def _posted_signs_provider(state: str):
@@ -963,6 +968,7 @@ TASMANIA = Region(
     paths=_osm_paths(TASMANIA_EPSG),
     asphalt_footpaths=True,
     fences=_osm_fences(TASMANIA_EPSG),
+    yard_fences=True,
     power=_tas_power,
     power_attribution=_tas_power_attribution(),
     parcels=_tas_parcels,
@@ -1220,7 +1226,7 @@ def _mainland_grass(epsg: int) -> Callable:
 
         import numpy as np
 
-        from mapcreator.core import landcover
+        from mapcreator.core import landcover, savanna
         from mapcreator.providers.dcceew import nvis
         from mapcreator.providers.silo import dry_country
 
@@ -1263,15 +1269,17 @@ def _mainland_grass(epsg: int) -> Callable:
         except Exception as e:  # noqa: BLE001 - WorldCover refines the classes at 10 m; NVIS still works
             log.warning("WorldCover unavailable for the ground classes (%s: %s)", type(e).__name__, e)
             cover, notes = None, notes + ["WorldCover unavailable"]
-        savanna_cover = landcover.savanna_cover(around, _latitude(centre_xy, epsg))
-        dry = (savanna_cover is None and not landcover.is_arid(share)
-               and dry_country.is_dry(*_middle(centre_xy, epsg)))
-        if dry:
+        lon, lat = _middle(centre_xy, epsg)
+        savanna_cover = landcover.savanna_cover(around, lat)
+        dry_climate = dry_country.is_dry(lon, lat)
+        dry = savanna_cover is None and not landcover.is_arid(share) and dry_climate
+        temperate = not dry_climate and lat <= savanna.SAVANNA_SOUTH_LAT
+        if dry or temperate and share > 0:  # where the climate decided the look, or what the arid classes are drawn as
             credits.append(dry_country.ATTRIBUTION)
         return landcover.RasterGroundMap(
             source.subgroups, worldcover=cover.classes if cover is not None else None, elevation=elevation,
             clum=clum.codes if clum is not None else None, states=tuple(states), arid_share=share,
-            savanna_cover=savanna_cover, dry=dry, attributions=tuple(credits), notes=tuple(notes))
+            savanna_cover=savanna_cover, dry=dry, temperate=temperate, attributions=tuple(credits), notes=tuple(notes))
 
     return ground
 
@@ -1525,10 +1533,12 @@ def _mainland_parcels(epsg: int) -> Callable[[tuple, Settings], object]:
 
 
 def _mainland_road_points() -> tuple:
-    """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South Wales."""
+    """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South
+    Wales, and Victoria (gates and cattle grids)."""
     from mapcreator.providers.nsw.road_points import ROAD_POINTS as NSW
+    from mapcreator.providers.vic.road_points import ROAD_POINTS as VICTORIA
 
-    return (NSW,)
+    return (NSW, VICTORIA)
 
 
 def _road_points(epsg: int) -> Callable[[object, Settings], list]:
@@ -1590,7 +1600,8 @@ def australia(zone: int) -> Region:
     def elevation(settings: Settings):
         from mapcreator.providers.ga.dem_5m import NationalElevation
 
-        return NationalElevation(settings.cache_dir, epsg, nsw_lidar=settings.nsw_lidar)
+        return NationalElevation(settings.cache_dir, epsg, nsw_lidar=settings.nsw_lidar,
+                                 lidar_surveys=settings.lidar_surveys)
 
     from mapcreator.providers.ga.dem_s import ATTRIBUTION as DEM_S
 
@@ -1604,6 +1615,7 @@ def australia(zone: int) -> Region:
                   paths=_osm_paths(epsg),
                   fences=_osm_fences(epsg),
                   mapped_trees=_osm_trees(epsg),
+                  house_drives=True, yard_fences=True,
                   buildings_credits=_mainland_buildings_credits(),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
