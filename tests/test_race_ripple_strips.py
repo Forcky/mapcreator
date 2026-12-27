@@ -104,7 +104,7 @@ def test_a_strip_over_the_join_is_whole():
     records = rs.plan(venue(ripple_strips=[fact(ctx, ctx.length - 20, ctx.length + 20, "R")]), ctx)
     assert records[0]["to_m"] - records[0]["from_m"] == pytest.approx(40, abs=0.5)
     mesh = rs.build(records, ctx).meshes[0]
-    assert np.linalg.norm(np.diff(mesh.positions[1::4], axis=0), axis=1).max() < 1.1
+    assert np.linalg.norm(np.diff(mesh.positions[1::5], axis=0), axis=1).max() < 1.1
 
 
 def test_no_strip_across_a_pit_lane_mouth():
@@ -141,9 +141,38 @@ def test_a_strip_shows_above_raised_run_off():
     line = shapely.LineString(ctx.xy)
     ctx.ground = lambda e, n: verge(e, n) + 0.12 * np.clip(shapely.distance(line, shapely.points(e, n)) - HALF, 0, None)
     (r,) = rs.plan(venue(ripple_strips=[fact(ctx, 160, 200, "R", place="outside")]), ctx)
-    rows = rs.build([r], ctx).meshes[0].positions.reshape(-1, 4, 3).astype(float)
-    e, n, h = ctx.frame.from_ac(rows[:, 2])
+    rows = rs.build([r], ctx).meshes[0].positions.reshape(-1, 5, 3).astype(float)
+    e, n, h = ctx.frame.from_ac(rows[:, 3])
     assert (h - ctx.ground(e, n)).max() == pytest.approx(r["rise_m"], abs=2e-3) and (h > ctx.ground(e, n) - 1e-3).all()
+
+
+def test_a_strip_shows_above_a_verge_that_climbs_at_once_and_narrows_short_of_a_bank():
+    ctx = oval()
+    verge = ctx.ground
+    line = shapely.LineString(ctx.xy)
+
+    def past(e, n):
+        return np.clip(shapely.distance(line, shapely.points(e, n)) - HALF, 0, None)
+
+    (r,) = rs.plan(venue(ripple_strips=[fact(ctx, 160, 200, "R", place="outside")]), ctx)
+    ctx.ground = lambda e, n: verge(e, n) + 0.03 * np.minimum(past(e, n) / 0.3, 1)
+    rows = rs.build([r], ctx).meshes[0].positions.reshape(-1, 5, 3).astype(float)
+    e, n, h = ctx.frame.from_ac(rows[8:-8, 1:4].reshape(-1, 3))
+    assert (h > ctx.ground(e, n) - 1e-3).all() and past(e, n).max() == pytest.approx(r["width_m"], abs=0.03)
+    ctx.ground = lambda e, n: verge(e, n) + np.maximum(past(e, n) - 0.6, 0)  # a bank at 45 degrees, 0.6 m out
+    rows = rs.build([r], ctx).meshes[0].positions.reshape(-1, 5, 3).astype(float)
+    e, n, h = ctx.frame.from_ac(rows[8:-8, 3])
+    assert rs.BANK_MIN_M < past(e, n).max() < r["width_m"] - 0.1
+    assert (rows[8:-8, 3, 1] - rows[8:-8, 1, 1]).max() < rs.BANK_RISE * past(e, n).max() + 2 * r["rise_m"]
+
+
+def test_a_strip_has_a_row_every_metre_however_long_the_road_s_steps():
+    ctx = oval()
+    (r,) = rs.plan(venue(ripple_strips=[fact(ctx, 20, 60, "R")]), ctx)
+    d = np.array([0.0, 4.0, 4.5])
+    at, h = rs._finer(d, np.array([10.0, 14.0, 15.0]))
+    assert at.tolist() == [0, 1, 2, 3, 4, 4.5] and h.tolist() == [10, 11, 12, 13, 14, 15]
+    assert len(rs.build([r], ctx).meshes[0].positions) >= 5 * 40
 
 
 def test_nothing_on_a_strip_is_a_step():
@@ -152,18 +181,18 @@ def test_nothing_on_a_strip_is_a_step():
     assert [m.name for m in built.meshes] == ["1KERB_001", "1KERB_002", "1KERB_003", "1KERB_004"]
     for r, m in zip(built.records, built.meshes, strict=True):
         m.validate()
-        rows = m.positions.reshape(-1, 4, 3).astype(float)
+        rows = m.positions.reshape(-1, 5, 3).astype(float)
         e, n, h = ctx.frame.from_ac(rows)
         g = ctx.ground(e.ravel(), n.ravel()).reshape(e.shape)
         assert np.abs(h[:, 1] - g[:, 1]).max() < 0.005  # level with the road at its edge
-        assert (h[:, 0] < g[:, 0]).all() and (h[:, 3] < g[:, 3]).all()  # both rims are under what's beside them
-        assert (h[:, 2] > g[:, 2]).all()  # its top is clear of the verge
-        assert (h[:, 2] - h[:, 1]).max() == pytest.approx(r["rise_m"], abs=1e-3)
-        for a, b, steepest in ((1, 2, 0.051), (2, 3, 0.22)):
+        assert (h[:, 0] < g[:, 0]).all() and (h[:, 4] < g[:, 4]).all()  # both rims are under what's beside them
+        assert (h[:, 2:4] > g[:, 2:4]).all()  # its top is clear of the verge
+        assert (h[:, 3] - h[:, 1]).max() == pytest.approx(r["rise_m"], abs=1e-3)
+        for a, b, steepest in ((1, 2, 0.051), (2, 3, 0.051), (3, 4, 0.22)):
             run = np.hypot(*(rows[:, b, [0, 2]] - rows[:, a, [0, 2]]).T)
             assert (np.abs(rows[:, b, 1] - rows[:, a, 1]) / run).max() < steepest
         # Along it, the back rises from the ends no faster than 1 in 40 over the hill's own 2%.
-        step = np.diff(rows[:, 2], axis=0)
+        step = np.diff(rows[:, 3], axis=0)
         assert (np.abs(step[:, 1]) / np.hypot(step[:, 0], step[:, 2])).max() < 0.02 + 0.025 + 0.003
         assert (m.normals[:, 1] > 0.9).all()
 

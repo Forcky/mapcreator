@@ -305,8 +305,9 @@ def build(records: list[dict], ctx: race.Context) -> race.Built:
     """The patches' look. Their meshes are the mesh stage's, cut from `patches`."""
     if not records:
         return race.Built()
-    built = race.Built(records=records,
-                       zones=shapely.union_all([shapely.Polygon(r["xy"], r["holes"]) for r in records]))
+    # Rounded to a centimetre, a thin end can fold over itself.
+    shapes = shapely.make_valid([shapely.Polygon(r["xy"], r["holes"]) for r in records])
+    built = race.Built(records=records, zones=shapely.union_all(shapes))
     kinds = {r["kind"] for r in records}
     if "gravel_trap" in kinds:
         built.materials[TRAP_MATERIAL] = Material(TRAP_MATERIAL, TRAP_MATERIAL)

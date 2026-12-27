@@ -12,7 +12,8 @@ records are marked `estimated`:
 - neither at a corner the venue's facts say has none (`no_ripple_strips`), nor anywhere up a hillclimb, whose narrow road
   is nothing like Baskerville's, or round an oval (`banking`).
 
-**Shape.** A strip starts level at the road's edge and rises evenly to its back, then slopes down to the verge. There's
+**Shape.** A strip starts level at the road's edge and rises evenly to its back, or as far as clears the ground there,
+then slopes down to the verge. Where that ground is a bank it stops short. There's
 no step anywhere a tyre can reach: the ends rise from nothing, and the front is tucked under the road's edge. The FIA's
 circuit drawing format names kerbs rising 50 mm at the back for the inside of corners. For exits it names ones sinking
 25 or 50 mm, which the verge under a strip here can't do, so an exit strip rises 25 mm instead. Real heights at either
@@ -48,11 +49,16 @@ RUN_OFF_KEYS = ("GRASS", "SAND", "RUNOFF")  # ground a strip may lie beside; any
 SHAPES = {"inside": {"width_m": 1.0, "rise_m": 0.05, "taper_m": 2.0, "block_m": 2.5},
           "outside": {"width_m": 1.1, "rise_m": 0.025, "taper_m": 8.0, "block_m": 0.95}}
 END_WIDTH = 0.15  # of the full width, at the very end
+CLEAR_M = 0.01  # the painted face stands at least this far above the ground under it
+FACE_BEND = 0.35  # the painted face may bend this far across it, where the ground beside the road's edge stands higher
 BACK_MIN_M = 0.3
 BACK_RUN = 5.0  # the back slope runs this many times its fall
 BACK_REACH_M = 1.9  # and ends within the 2 m verge
 SINK_M = 0.02  # its foot, below the verge
 TUCK_M, TUCK_SINK_M = 0.03, 0.005  # the front reaches this far in under the road's edge, and this far below it
+ROW_M = 1.0  # a row of points at least this often, so the grass beside a tight bend doesn't come up through the strip
+BANK_RISE = 0.3  # where the ground climbs more steeply than this (a race track's verge climbs by 0.25), it's a bank, and
+BANK_MIN_M = 0.4  # the strip narrows to stop short of it, to this at the least
 
 COLOURS = {"white": (222, 220, 212), "red": (172, 44, 38), "blue": (104, 158, 204)}
 DEFAULT_COLOURS = ("red", "white")
@@ -184,10 +190,20 @@ def _edge(side: str, d: np.ndarray, ctx: Context) -> tuple[np.ndarray, np.ndarra
             way / np.linalg.norm(way, axis=1, keepdims=True))
 
 
+def _finer(d: np.ndarray, *lines: np.ndarray) -> tuple[np.ndarray, ...]:
+    """`d` with rows between its own where they're more than ROW_M apart, and each of `lines` at them, straight between
+    its own: the road's edge is too."""
+    count = np.maximum(np.ceil(np.diff(d) / ROW_M - 1e-6).astype(int), 1)
+    at = np.concatenate([a + np.arange(k) * (b - a) / k for a, b, k in zip(d[:-1], d[1:], count, strict=True)] + [d[-1:]])
+    return at, *(np.interp(at, d, x) if x.ndim == 1 else np.column_stack([np.interp(at, d, c) for c in x.T])
+                 for x in lines)
+
+
 def _strip(r: dict, name: str, ctx: Context):
     """One strip's mesh, and the ground it covers."""
     d = _rows(r, ctx)
     e, n, h, out = _edge(r["side"], d, ctx)
+    d, e, n, h, out = _finer(d, e, n, h, out)
     along = d - d[0]
     taper = min(r["taper_m"], along[-1] / 2)
     full = np.clip(np.minimum(along, along[-1] - along) / taper, 0.0, 1.0)
@@ -198,25 +214,30 @@ def _strip(r: dict, name: str, ctx: Context):
         g = np.asarray(ctx.ground(e + out[:, 0] * off, n + out[:, 1] * off), dtype=float)
         return np.where(np.isfinite(g), g, h)
 
-    # Sealed run-off can stand higher beside the road than the verge does: the strip still shows above it.
-    top = np.maximum(top, ground(width) + r["rise_m"] * full)
+    for _ in range(6):
+        bank = (width > BANK_MIN_M) & (ground(width) - h > BANK_RISE * width + r["rise_m"])
+        width = np.where(bank, np.maximum(0.8 * width, BANK_MIN_M), width)
+    # Sealed run-off, or a verge that climbs, can stand higher than the road's edge: the strip still shows above it.
+    top = np.max([top, *(h + (ground(k * width) - h) / k + CLEAR_M * full for k in (0.6, 0.8)),
+                  ground(width) + r["rise_m"] * full], axis=0)
+    bend = np.maximum(h + FACE_BEND * (top - h), ground(FACE_BEND * width) + CLEAR_M * full)
 
     # The back slope runs out until it's as gentle as BACK_RUN over the ground there, which is falling too.
     back = np.full(len(d), BACK_MIN_M)
     for _ in range(6):
         back = np.clip(BACK_RUN * (top + SINK_M - ground(width + back)), BACK_MIN_M, BACK_REACH_M - width)
     foot = width + back
-    offs = np.column_stack([np.full(len(d), -TUCK_M), np.zeros(len(d)), width, foot])
-    hs = np.column_stack([h - TUCK_SINK_M, h, top, np.minimum(ground(foot), top) - SINK_M])
+    offs = np.column_stack([np.full(len(d), -TUCK_M), np.zeros(len(d)), FACE_BEND * width, width, foot])
+    hs = np.column_stack([h - TUCK_SINK_M, h, bend, top, np.minimum(ground(foot), top) - SINK_M])
     es, ns = e[:, None] + out[:, :1] * offs, n[:, None] + out[:, 1:] * offs
 
     pair = 2 * r["block_m"]
     pairs = max(1.0, round(2 * along[-1] / pair) / 2)  # whole blocks from end to end
-    u = np.repeat(along / along[-1] * pairs, 4)
-    v = np.tile([0.0, 0.0, PAINTED, 1.0], len(d))
-    mesh = _mesh(name, _look(r), ctx.frame.to_ac(es, ns, hs).reshape(-1, 3), _grid_triangles(len(d), 4),
+    u = np.repeat(along / along[-1] * pairs, 5)
+    v = np.tile([0.0, 0.0, FACE_BEND * PAINTED, PAINTED, 1.0], len(d))
+    mesh = _mesh(name, _look(r), ctx.frame.to_ac(es, ns, hs).reshape(-1, 3), _grid_triangles(len(d), 5),
                  np.column_stack([u, v]))
-    ring = np.concatenate([np.column_stack([es[:, 1], ns[:, 1]]), np.column_stack([es[:, 3], ns[:, 3]])[::-1]])
+    ring = np.concatenate([np.column_stack([es[:, 1], ns[:, 1]]), np.column_stack([es[:, 4], ns[:, 4]])[::-1]])
     return mesh, shapely.make_valid(shapely.Polygon(ring))
 
 

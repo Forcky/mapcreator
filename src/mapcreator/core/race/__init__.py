@@ -78,6 +78,12 @@ class Venue:
     def role(self, role: str) -> list[dict]:
         return [w for w in self.ways if w["role"] == role]
 
+    @property
+    def karts(self) -> bool:
+        """Whether karts race here rather than cars, by its facts (`karts`) or by OpenStreetMap's `sport` of the lap."""
+        return bool(self.facts.get("karts")) or any("kart" in str(w["tags"].get("sport") or "").lower()
+                                                    for w in self.role("circuit"))
+
 
 @dataclass(frozen=True)
 class Corner:
