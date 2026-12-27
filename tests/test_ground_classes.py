@@ -1,6 +1,8 @@
 """The ground classes over the terrain's triangles (`core.classmap`): the warp, the 8 m majority and the small-region
 merge, normals shared across a class edge, and the cut batters above the road with their texture up the face."""
 
+from functools import partial
+
 import numpy as np
 import pytest
 import shapely
@@ -355,6 +357,67 @@ def test_a_driveway_ends_at_the_top_of_a_cutting(cut_road):
     high, level = x < 800, x > 800
     assert y[level].min() < 8 and area[level].sum() == pytest.approx(4 * (38 - 3.2 - mesh.VERGE_M), rel=0.05)
     assert y[high].min() > CUT_TO - 3.0 and area[high].sum() == pytest.approx(4 * (38 - CUT_TO), rel=0.15)
+
+
+@pytest.mark.parametrize("slope, stays", [(12.0, True), (19.0, True), (40.0, False)])
+def test_nothing_is_laid_on_a_bank_too_steep_for_a_street(slope, stays):
+    """Trevallyn Road, Launceston (Dec 2026): asphalt up a 45-degree bank and down the slope below the road, where the
+    side streets' mapped lines cross it."""
+    def bank(e, n):  # level to 12 m either side of the road, then up on the left and down on the right for 30 m
+        y = np.asarray(n, float) - N0
+        return 100.0 + np.tan(np.radians(slope)) * np.sign(y) * np.clip(np.abs(y) - 12, 0, 30)
+
+    t = np.linspace(0, 400, 60)
+    line = cl.smooth(np.column_stack([E0 + t, np.full(len(t), N0)]))
+    half = np.full(len(line.s), 3.2)
+    z = np.full(len(line.s), 100.0)
+    rb = mesh.build_ribbon(line.xy, z, line.heading, line.curvature, half, half, *sec.half_slopes(np.zeros(len(line.s))),
+                           bank)
+    frame = frame_for(line.xy, z)
+    roofs = paved.Roofs([], streets=[box(100, -70, 107, 70)], bare=[box(200, -70, 204, 70)],
+                        forecourts=[box(300, -60, 330, 60)])
+    gmap = grass.GroundMap(grass.tasveg_areas([Community(box(-500, -500, 900, 500), "FAL")]))
+    gmap.paved, gmap.yards = roofs.paved, roofs
+    meshes = mesh.terrain_meshes(rb, 120.0, bank, frame, ground=gmap.materials, classes=grass.MESHES, fold_skirt=True,
+                                 edges=roofs.edges, certain=roofs.on_yard, laid=grass.LAID,
+                                 under=partial(gmap.materials, laid=False))
+    for material, wide in (("terrain_street", 7), ("terrain_gravel", 4), ("terrain_paved", 30)):
+        _, _, y, _, _, area = _triangles(meshes, frame, material)
+        off = np.abs(y)
+        face = (off > 14) & (off < 40)
+        whole = 2 * wide * 26 / np.cos(np.radians(slope))
+        assert area[face].sum() == pytest.approx(whole if stays else 0.0, abs=0.05 * whole), material
+        level = off < 10
+        assert area[level].sum() == pytest.approx(2 * wide * (10 - 3.2 - mesh.VERGE_M), rel=0.05), material
+        assert area[off > 44].sum() > wide * 2 * 12, material  # and it goes on past the bank
+    assert gmap.materials(np.array([[E0 + 103, N0 + 20.0]]), np.zeros(1), laid=False)[0] not in grass.LAID
+
+
+def test_a_narrow_bank_across_a_town_centres_paving_is_not_paved():
+    # A step 3 m wide between two level parts of a town: under the 100 m^2 a region of one class needs elsewhere.
+    def step(e, n):
+        return 100.0 + 1.5 * np.clip(np.asarray(n, float) - N0 - 20, 0, 3)
+
+    t = np.linspace(0, 400, 60)
+    line = cl.smooth(np.column_stack([E0 + t, np.full(len(t), N0)]))
+    half = np.full(len(line.s), 3.2)
+    z = np.full(len(line.s), 100.0)
+    rb = mesh.build_ribbon(line.xy, z, line.heading, line.curvature, half, half, *sec.half_slopes(np.zeros(len(line.s))),
+                           step)
+    frame = frame_for(line.xy, z)
+    gmap = grass.GroundMap(grass.tasveg_areas([Community(box(-500, -500, 900, 500), "FAL")]))
+    gmap.paved = lambda xy, town=box(200, 5, 215, 60): shapely.contains_xy(town, xy[:, 0], xy[:, 1])
+
+    def steep(**more):
+        meshes = mesh.terrain_meshes(rb, 120.0, step, frame, ground=gmap.materials, classes=grass.MESHES, fold_skirt=True,
+                                     **more)
+        _, _, _, _, slope, area = _triangles(meshes, frame, "terrain_paved")
+        return area[slope > 40].sum(), area[slope < 10].sum()
+
+    was, level = steep()
+    now, still = steep(laid=grass.LAID, under=partial(gmap.materials, laid=False))
+    assert was > 40 and now < 0.2 * was  # what is left is along its edges
+    assert still == pytest.approx(level, rel=0.15)  # the 8 m majority rounds the new edges
 
 
 # -- shared normals and tidy class edges on real-looking ground -----------------------------------------------------

@@ -171,6 +171,7 @@ CLASSES = (
 BY_KEY = {**{c.key: c for c in CLASSES}, UNKNOWN: CLASSES[0]}
 BY_MATERIAL = {c.material: c for c in CLASSES}
 CUT_MATERIAL = BY_KEY[CUT].material
+LAID = tuple(BY_KEY[k].material for k in (PAVED, STREET, GRAVEL))  # not on a bank (`classmap.too_steep`)
 # What `mesh.terrain_meshes` needs for each material: its mesh-name letter, its texture's repeat in metres, and
 # whether that's warped.
 MESHES = {c.material: (c.letter, c.tile_m, c.warp) for c in CLASSES}
@@ -342,25 +343,26 @@ class GroundMap:
             keys[strip[use]] = land[use]
         return keys
 
-    def materials(self, xy: np.ndarray, dist: np.ndarray) -> np.ndarray:
+    def materials(self, xy: np.ndarray, dist: np.ndarray, laid: bool = True) -> np.ndarray:
         """The terrain material at each point, `dist` metres from the centreline: the class of a point near it
         (`warped`), with forest far from the road drawn as canopy (beyond CANOPY_FROM_M, moved in or out by up to
         half CANOPY_BLEND_M in long waves), and a city centre, a petrol station, a car park and a street paved, or
         gravel, a sports ground mown or painted, and a beach sand, whatever the map says. Over the terrain's triangles
-        `classmap.tidy` then clears what speckle is left and merges small regions."""
+        `classmap.tidy` then clears what speckle is left and merges small regions. `laid` False: without what people laid."""
         xy = np.asarray(xy, dtype=float).reshape(-1, 2)
         keys = self._beside_water(xy, self.classes(warped(xy, dist)))
         far = np.asarray(dist, dtype=float) + CANOPY_BLEND_M / 2 * _canopy_wave(xy) > CANOPY_FROM_M
         keys[(keys == FOREST) & far] = CANOPY
-        if self.yards is not None:
+        if self.yards is not None:  # sand is land, too: a bank on a beach is sand
             bare = np.flatnonzero(keys == BARE)
             keys[bare[self.yards.by_sand(xy[bare])]] = SAND
             keys[self.yards.on_sand(xy)] = SAND
+        if laid and self.yards is not None:
             keys[self.yards.on_oval(xy)] = OVAL
             keys[self.yards.on_bare(xy)] = GRAVEL
-        if self.paved is not None:
+        if laid and self.paved is not None:
             keys[self.paved(xy)] = PAVED
-        if self.yards is not None:
+        if laid and self.yards is not None:
             keys[self.yards.on_street(xy)] = STREET
             keys[self.yards.on_court(xy)] = COURT
         found, code = np.unique(keys.astype(str), return_inverse=True)

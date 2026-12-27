@@ -58,6 +58,13 @@ def test_a_city_behind_a_beach_doesnt_pave_it_and_a_car_park_on_it_stays():
     assert yards.on_yard(np.array(at[:1])).all() and yards.edges == [[BEACH]]
 
 
+def test_a_bank_too_steep_for_the_street_on_it_is_sand_on_a_beach():
+    gmap, city = grass.GroundMap([]), paved.Roofs([], streets=[BEACH], sand=[BEACH])
+    gmap.paved, gmap.yards = city.paved, city
+    at = np.array([(500.0, -90.0)]), np.array([90.0])
+    assert gmap.materials(*at)[0] == "terrain_street" and gmap.materials(*at, laid=False)[0] == "terrain_sand"
+
+
 def test_nothing_grows_on_sand_and_the_far_ground_never_takes_after_it():
     c = grass.BY_KEY[grass.SAND]
     assert c.config is None and c.material in track_stage.NOT_OPEN_GROUND
