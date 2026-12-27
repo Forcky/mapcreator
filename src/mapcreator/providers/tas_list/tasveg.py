@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import time
 
 import httpx
 import numpy as np
@@ -29,6 +28,7 @@ from mapcreator.config import Settings
 from mapcreator.core.species import Community
 from mapcreator.providers import cache as cache_io
 from mapcreator.providers import corridor_memo
+from mapcreator.providers import patience
 from mapcreator.providers.base import Attribution
 
 ATTRIBUTION = Attribution(
@@ -50,6 +50,19 @@ class ServiceError(RuntimeError):
     """theLIST answered, but not with features."""
 
 
+def _page(data: dict, settings: Settings) -> dict:
+    def read(r: httpx.Response) -> dict:
+        page = r.json()
+        # ArcGIS reports a failed query as HTTP 200 with an "error" object instead of features.
+        if "error" in page or "features" not in page:
+            raise ServiceError(f"theLIST TASVEG query failed: {str(page.get('error'))[:200]}")
+        return page
+
+    # POST: a corridor polygon is too long for a URL.
+    return patience.ask(URL, lambda timeout: httpx.post(URL, data=data, timeout=timeout,
+                                                        headers={"User-Agent": settings.user_agent}), read, timeout_s=120)
+
+
 def _fetch(geometry: dict, settings: Settings) -> list[dict]:
     features, offset = [], 0
     while True:
@@ -59,21 +72,7 @@ def _fetch(geometry: dict, settings: Settings) -> list[dict]:
             "outSR": EPSG, "maxAllowableOffset": SERVER_OFFSET_M, "geometryPrecision": 1, "f": "json",
             "resultOffset": offset, "resultRecordCount": PAGE,
         }
-        page = None
-        for attempt in range(4):
-            try:
-                # POST: a corridor polygon is too long for a URL.
-                r = httpx.post(URL, data=data, timeout=120, headers={"User-Agent": settings.user_agent})
-                r.raise_for_status()
-                page = r.json()
-                # ArcGIS reports a failed query as HTTP 200 with an "error" object instead of features.
-                if "error" in page or "features" not in page:
-                    raise ServiceError(f"theLIST TASVEG query failed: {str(page.get('error'))[:200]}")
-                break
-            except (httpx.HTTPError, ServiceError, ValueError):
-                if attempt == 3:
-                    raise
-                time.sleep(5 * (attempt + 1))
+        page = _page(data, settings)
         got = page.get("features", [])
         features.extend(got)
         if not page.get("exceededTransferLimit") or not got:

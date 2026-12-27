@@ -703,11 +703,12 @@ def _rail_and_paths(work: WorkDir, c, sec, frame: LocalFrame, dem, meshes, rb, b
 
 
 def _level_crossings(work: WorkDir, c, sec, frame: LocalFrame, runs: list[dict], meshes: list, limits,
-                     blocked: dict[str, np.ndarray] | None, kerb: _Kerbed | None):
+                     blocked: dict[str, np.ndarray] | None, kerb: _Kerbed | None,
+                     clear: dict[str, np.ndarray] | None = None):
     """The route's level crossings as planned (`core.railways.plan`), and what draws them once the road is done: the
-    plan comes first, as nothing else stands beside the road there."""
+    plan comes first, as nothing else stands beside the road there. `clear`: the sealed shoulders' (`shoulders.posts`)."""
     road = signals._Road(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"], sec["half_right"],
-                         sec["slope_left"], sec["slope_right"], kerb.kerbs if kerb is not None else None)
+                         sec["slope_left"], sec["slope_right"], kerb.kerbs if kerb is not None else None, clear)
     oneway = np.array([kerbs_core._oneway(r["tags"]) for r in runs], bool)[np.asarray(c["run"], int)]
     planned = railways.plan(route_stage.rail_lines(work), road, np.asarray(limits, float), oneway.astype(int),
                             station_of=lambda x: junctions._station(c["xy"], c["s"], np.asarray(x["xy"], float),
@@ -1007,10 +1008,11 @@ def _combined_signs(region, c, boards, made_up, limit_credits: list) -> list[com
 
 
 def _signals(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, runs,
-             blocked: dict[str, np.ndarray] | None, kerb: _Kerbed | None = None) -> signals.Built:
+             blocked: dict[str, np.ndarray] | None, kerb: _Kerbed | None = None,
+             clear: dict[str, np.ndarray] | None = None) -> signals.Built:
     """The traffic signals along the route and the street-name blades at its named junctions (`core.signals`), their
     corners set by the side roads' mouths as built (with their stubs' flares) and kept clear of `blocked`, the stations
-    where no furniture stands."""
+    where no furniture stands, and behind the sealed shoulders (`clear`: `shoulders.posts`)."""
     sites = route_stage.signals(work, job)
     mouth_list = junctions.mouths(found, c["s"], c["xy"], c["heading"], sec["half_left"], sec["half_right"],
                                   stubs=stubs.by_junction(plan)) if found else []
@@ -1020,16 +1022,16 @@ def _signals(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, ru
 
     blade_sites = signals.blades_for(found, c["s"], c["xy"], c["heading"], c["run"], runs, station)
     road = signals._Road(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"], sec["half_right"],
-                         sec["slope_left"], sec["slope_right"], kerb.kerbs if kerb is not None else None)
+                         sec["slope_left"], sec["slope_right"], kerb.kerbs if kerb is not None else None, clear)
     return signals.build(sites, blade_sites, road, frame, mouths=mouth_list, blocked=blocked, station_of=station,
                          cycling=job.signals == Signals.CYCLING)
 
 
 def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, meshes: list, dem, drive: list,
            blocked: dict[str, np.ndarray] | None, sig: signals.Built, kerb: _Kerbed | None = None,
-           ramp_zone=None) -> signs_core.Built:
-    """The regulatory signs and zebra crossings (`core.signs`): on the route's verge clear of `blocked`, as the
-    signals' posts are; beside the side roads that have stubs, outside every side road's and driveway's carriageway
+           ramp_zone=None, clear: dict[str, np.ndarray] | None = None) -> signs_core.Built:
+    """The regulatory signs and zebra crossings (`core.signs`): on the route's verge clear of `blocked` and behind its
+    sealed shoulders (`clear`), as the signals' posts are; beside the side roads that have stubs, outside every side road's and driveway's carriageway
     and stub, and off the pram ramps (`ramp_zone`); on the signals' and blades' posts where theirs would stand beside
     one; standing on the ground built (`meshes`), the zebras on the road's surface."""
     doc = route_stage.signs(work, job)
@@ -1056,19 +1058,21 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
         return junctions._station(c["xy"], c["s"], np.asarray(rec["xy"], float), float(rec["at_m"]))
 
     road = signals._Road(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"], sec["half_right"],
-                         sec["slope_left"], sec["slope_right"], kerb.kerbs if kerb is not None else None)
+                         sec["slope_left"], sec["slope_right"], kerb.kerbs if kerb is not None else None, clear)
     return signs_core.build(doc, road, frame, mouths=with_stub, all_mouths=every, keep_out=keep_out, blocked=blocked,
                             posts=sig.posts, height=height, road_height=road_top, station_of=station)
 
 
 def _bus_stops(work: WorkDir, job: Job, c, sec, frame: LocalFrame, meshes: list, dem, blocked: dict | None,
-               rails: dict, kerb: _Kerbed | None, posts: list) -> bus_core.Built:
+               rails: dict, kerb: _Kerbed | None, posts: list,
+               clear: dict[str, np.ndarray] | None = None) -> bus_core.Built:
     """The bus stops (`core.bus_stops`) as the section stage planned them, clear of `blocked` (the mouths the signals'
-    posts keep out of), the guard rails and `posts` already standing, on the ground built."""
+    posts keep out of), the guard rails, the sealed shoulders (`clear`: `shoulders.posts`) and `posts` already standing,
+    on the ground built."""
     planned = section_stage.bus_stops(work, job)
     if not planned or not planned["stops"]:
         return bus_core.Built([], None, {})
-    road = section_stage.verge_road(c, sec, kerb.kerbs if kerb is not None else None)
+    road = section_stage.verge_road(c, sec, kerb.kerbs if kerb is not None else None, clear)
     at = [road.xy[road.index(sp["station_m"])] for r in planned["stops"] for sp in r.get("spots") or []]
     reach = float(max(sec["half_left"].max(), sec["half_right"].max())) + 20.0
     ground = stub_closures.TopSurface(meshes, frame, [(x - reach, y - reach, x + reach, y + reach) for x, y in at],
@@ -1357,6 +1361,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # A road authority's survey (`core.road_survey`): its sealed shoulders, and further down its barriers.
     survey = section_stage.road_survey(work) if place is None else None
     shoulder = shoulders.widths(c["s"], survey) if survey is not None else None
+    post_clear = shoulders.posts(shoulder) if shoulder is not None else None
 
     # Retaining walls above the road (`core.retaining_walls`), off its own bridges, out of its tunnels and clear of the
     # side roads' mouths.
@@ -1486,9 +1491,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, ROUNDABOUTS, {**doc, "roundabouts": rings, "skipped": doc["skipped"] + dropped_rings})
     # Side roads' mouths (`core.junctions`): no guard rail, guide post, curve marker or sign stands in one; nor on a
     # roundabout's island side, between its ends (`rb_core.masks`).
-    mouths = junctions.masks(junctions.mouths(found, c["s"], c["xy"], c["heading"], sec["half_left"],
-                                              sec["half_right"], stubs=stubs.by_junction(plan)),
-                             c["s"]) if found else None
+    road_mouths = junctions.mouths(found, c["s"], c["xy"], c["heading"], sec["half_left"], sec["half_right"],
+                                   stubs=stubs.by_junction(plan)) if found else []
+    mouths = junctions.masks(road_mouths, c["s"]) if found else None
     if rings:
         ring_masks = rb_core.masks(rings, c["s"])
         mouths = ring_masks if mouths is None else {k: mouths[k] | ring_masks[k] for k in "LR"}
@@ -1533,7 +1538,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         crossing_plan, draw_crossings = _level_crossings(
             work, c, sec, frame, runs, meshes, limits,
             furniture_mouths(mouths, drive_masks, decks.parapet if decks and decks.bridges else None,
-                             tun.walls if tun else None), kerb)
+                             tun.walls if tun else None), kerb, post_clear)
     rails, rail_stats = [], {"skipped": "DEM too coarse to place rails"}
     fine = c["fine"] if "fine" in c else np.full(len(c["s"]), getattr(dem, "resolution_m", 2.0) <= FINE_DEM_M)
     if place is not None:  # its barriers are its own item's, but for a bridge's rails
@@ -1574,6 +1579,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             behind = _surveyed_places(survey, masks, behind, c, sec, meshes, frame, fixed, shoulder)
         if "leg_left" in sec:  # nor on the road of another leg of the route beside this one
             behind = _short_of_legs(behind, sec)
+        if road_mouths:  # nor on a side road: one behind a footpath stands further out than a mouth is judged at
+            reached = junctions.on_side_roads(road_mouths, c["s"], c["xy"], roadside.rail_places(
+                c["xy"], c["heading"], sec["half_left"], sec["half_right"], behind), roadside.SIDE_ROAD_CLEAR_M)
+            masks, more = roadside.clear_mouths(masks, {k: reached[k] & ~on_bridge for k in "LR"}, c["s"])
+            junction_stats["rail_m_removed"] = {k: round(v + more[k], 1)
+                                                for k, v in junction_stats["rail_m_removed"].items()}
         rails, rail_stats = roadside.guard_rails(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"],
                                                  sec["half_right"], sec["slope_left"], sec["slope_right"],
                                                  dem.sample, frame, allowed=fine, masks=masks,
@@ -1635,7 +1646,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     on_ramps = pram_core.station_masks(kerb.pram if kerb is not None else None, c["s"])
     if on_ramps is not None:
         post_mouths = on_ramps if post_mouths is None else {k: post_mouths[k] | on_ramps[k] for k in "LR"}
-    sig = _signals(work, job, found, plan, c, sec, frame, runs, post_mouths, kerb)
+    sig = _signals(work, job, found, plan, c, sec, frame, runs, post_mouths, kerb, post_clear)
     meshes += sig.meshes
     (out / SIGNALS).unlink(missing_ok=True)
     if sig.records:
@@ -1646,7 +1657,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Regulatory signs and zebra crossings (`core.signs`): GIVE WAY and STOP where OSM tags them, ONE WAY and NO ENTRY
     # from `oneway`, pedestrian crossings' signs and stripes; kept out of the same mouths as the signals' posts.
     sgn = _signs(work, job, found, plan, c, sec, frame, meshes, dem, drive, post_mouths, sig, kerb,
-                 ramp_zone=ramp_zone)
+                 ramp_zone=ramp_zone, clear=post_clear)
     meshes += sgn.meshes
     (out / SIGNS).unlink(missing_ok=True)
     if sgn.records:
@@ -1667,7 +1678,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         park.atlas.image.save(textures[parking_core.TEXTURE])
     # Bus stops, their shelters and benches (`core.bus_stops`), clear of the same mouths and every post standing.
     standing += [(r["e"], r["n"]) for r in park.records if "e" in r]
-    bus = _bus_stops(work, job, c, sec, frame, meshes, dem, post_mouths, masks, kerb, standing)
+    bus = _bus_stops(work, job, c, sec, frame, meshes, dem, post_mouths, masks, kerb, standing, post_clear)
     meshes += bus.meshes
     (out / BUS_STOPS).unlink(missing_ok=True)
     if bus.records:
