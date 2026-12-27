@@ -50,6 +50,9 @@
 # Victoria's speed limit signs, one by one (DTP, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_speed_signs.py <file>. Without it, speed signs are made up where the limit changes.
 # vic_speed_signs = "D:/mirror/vic_speed_signs.sqlite"                     # MAPCREATOR_VIC_SPEED_SIGNS
+# Building outlines where OpenStreetMap has none (Microsoft's, via Overture Maps, ODbL), cut out of a release into one
+# file by python scripts/mirror_building_outlines.py <file>. Without it, unmapped suburbs are open ground.
+# building_outlines = "D:/mirror/building_outlines.sqlite"                 # MAPCREATOR_BUILDING_OUTLINES
 # New South Wales' posted speed zones (Transport for NSW, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_speed_limits.py --state nsw <file>. "live" downloads the whole file: development only.
 # nsw_speed_limits = "D:/mirror/nsw_speed_zones.sqlite"                    # MAPCREATOR_NSW_SPEED_LIMITS
