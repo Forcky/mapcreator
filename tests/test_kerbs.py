@@ -984,6 +984,9 @@ def test_a_divided_road_doesn_t_take_the_far_carriageway_s_kerb_for_its_own():
     assert p.half["L"][500] == pytest.approx(3.6 - kerbs.CHANNEL_M, abs=0.05)
     assert p.half["L"][500] + p.half["R"][500] + 2 * kerbs.CHANNEL_M == pytest.approx(kerbs.DIVIDED_KERB_TO_KERB_M, abs=0.1)
     assert not p.council_kerb["R"].any() and p.council_kerb["L"][500]
+    # Nor is it centred between its own kerb and that one.
+    nearer = plan_of(half=3.5, council=council_at(5.7, 11.2), divided_runs=[True])
+    assert nearer.half["L"][500] == pytest.approx(5.7 - kerbs.CHANNEL_M, abs=0.05) and not nearer.council_kerb["R"].any()
     alone = plan_of(half=3.5, council=council_at(None, 12.0), divided_runs=[True])
     assert not alone.council_kerb or not alone.council_kerb["R"].any()
     both_ways = plan_of(half=3.5, council=council_at(3.6, 12.0))  # not divided: a wide road is as wide as it is
@@ -992,8 +995,11 @@ def test_a_divided_road_doesn_t_take_the_far_carriageway_s_kerb_for_its_own():
 
 def test_a_divided_road_s_lane_left_too_narrow_by_the_map_s_line_is_given_its_width_from_the_other():
     p = plan_of(half=3.5, council=council_at(2.7, 5.5), divided_runs=[True])
-    assert p.half["L"][500] == pytest.approx(kerbs.COUNCIL_LANE_M, abs=0.05)
+    assert p.half["L"][500] == pytest.approx(2.7 + kerbs.COUNCIL_CENTRE_M - kerbs.CHANNEL_M, abs=0.05)  # centred, as any road
     assert p.half["L"][500] + p.half["R"][500] == pytest.approx(2.7 + 5.5 - 2 * kerbs.CHANNEL_M, abs=0.05)
+    p = plan_of(half=3.5, council=council_at(2.7, 8.8), divided_runs=[True])  # too far off the middle for that
+    assert p.half["L"][500] == pytest.approx(kerbs.COUNCIL_LANE_M, abs=0.05)
+    assert p.half["L"][500] + p.half["R"][500] == pytest.approx(2.7 + 8.8 - 2 * kerbs.CHANNEL_M, abs=0.1)
     narrow = plan_of(half=2.0, council=council_at(2.7, 2.9), divided_runs=[True])  # a narrow street: shared alike, no wider
     assert narrow.half["L"][500] == pytest.approx(2.8 - kerbs.CHANNEL_M, abs=0.05)
 

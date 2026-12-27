@@ -114,11 +114,29 @@ def bend_by_end(end: str, along_m: float, length_m: float) -> bool:
     return min(gaps.values() if end == "both" else [gaps[end]]) <= GATE_BEND_M
 
 
+def refuse_tight_bend(job: Job, s: np.ndarray, xy: np.ndarray, curvature: np.ndarray) -> None:
+    """Raise `TightBend` for the road's smoothed centreline, before the build goes on, where the check of the finished
+    track is bound to: it reads the same radius (`ai_line.road_radius`). (27 Dec 2026: a 2.8 m bend 19 km along was
+    refused eleven minutes into its build, nine of them spent after its centreline was known.) A bend within
+    GATE_BEND_M of either end is left to that check, which knows if it blocks a gate."""
+    d = np.arange(ai_line.END_INSET_M, float(s[-1]) - ai_line.END_INSET_M, ai_line.PROFILE_M)
+    if not len(d):
+        return
+    radius = ai_line.radius_of(np.interp(d, s, curvature))
+    radius[(d < GATE_BEND_M) | (d > float(s[-1]) - GATE_BEND_M)] = np.inf
+    i = int(np.argmin(radius))
+    r = float(radius[i])
+    if r >= (validate.FLOOR_RADIUS_M if job.allow_tight_bends else validate.MIN_RADIUS_M):
+        return
+    lon, lat = job_region(job.waypoints).to_lonlat().transform(*(np.interp(d[i], s, xy[:, k]) for k in (0, 1)))
+    raise TightBend(r, float(d[i]), float(lon), float(lat), r >= validate.FLOOR_RADIUS_M)
+
+
 def _where(job: Job, work: WorkDir, bend: validate.TightBend) -> tuple[float, float, float]:
     """Distance along the route as drawn (whichever layout the bend was found in), longitude, latitude."""
     frame = Scene.load_frame(work.root / mesh_stage.STAGE)
     e, n, _ = frame.from_ac(np.array([bend.x, 0.0, bend.z]))
-    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
+    c = work.arrays(profile_stage.STAGE, "centreline.npz")
     _, i = cKDTree(c["xy"]).query([float(e), float(n)])
     lon, lat = job_region(job.waypoints).to_lonlat().transform(float(e), float(n))
     return float(c["s"][i]), float(lon), float(lat)
@@ -129,8 +147,8 @@ def road_radius(job: Job, work: WorkDir) -> dict[str, tuple[np.ndarray, np.ndarr
     route check judges. The AI file's points are 5 m apart and its radius is the racing line's, so it isn't read
     for this."""
     frame = Scene.load_frame(work.root / mesh_stage.STAGE)
-    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
-    sec = np.load(work.root / section_stage.STAGE / "section.npz")
+    c = work.arrays(profile_stage.STAGE, "centreline.npz")
+    sec = work.arrays(section_stage.STAGE, "section.npz")
     out = {}
     place = race_track.venue(work) if job.circuit else None
     drives = None
@@ -174,8 +192,8 @@ def roundabout_checks(job: Job, work: WorkDir) -> tuple[list[validate.Roundabout
     if not rings:
         return [], []
     frame = Scene.load_frame(work.root / mesh_stage.STAGE)
-    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
-    sec = np.load(work.root / section_stage.STAGE / "section.npz")
+    c = work.arrays(profile_stage.STAGE, "centreline.npz")
+    sec = work.arrays(section_stage.STAGE, "section.npz")
     parts: dict = {}
     exits: dict = {}
     for key, chk in rb_core.checks(rings, c, sec, frame):
@@ -245,8 +263,8 @@ def junction_checks(job: Job, work: WorkDir) -> list[validate.JunctionCheck]:
     if not found:
         return []
     frame = Scene.load_frame(work.root / mesh_stage.STAGE)
-    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
-    sec = np.load(work.root / section_stage.STAGE / "section.npz")
+    c = work.arrays(profile_stage.STAGE, "centreline.npz")
+    sec = work.arrays(section_stage.STAGE, "section.npz")
     s, xy = c["s"], c["xy"]
     plan = stubs.by_junction(mesh_stage.built_stubs(work, job))
 
@@ -378,8 +396,8 @@ def ramp_checks(job: Job, work: WorkDir) -> list[validate.JunctionCheck]:
     if not ramps:
         return []
     frame = Scene.load_frame(work.root / mesh_stage.STAGE)
-    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
-    sec = np.load(work.root / section_stage.STAGE / "section.npz")
+    c = work.arrays(profile_stage.STAGE, "centreline.npz")
+    sec = work.arrays(section_stage.STAGE, "section.npz")
 
     def to_ac(geom):
         return shapely.transform(geom, lambda p: frame.to_ac(p[:, 0], p[:, 1], np.zeros(len(p)))[:, [0, 2]])

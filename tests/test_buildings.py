@@ -102,6 +102,14 @@ def test_every_building_kind_draws_and_validates():
     assert not collider.renderable and collider.positions[:, 1].min() == pytest.approx(10.0 - B.SINK_M)
 
 
+@pytest.mark.parametrize("wall", list(B.BAY_M))
+def test_the_foot_of_every_wall_can_be_drawn_out_down_a_slope(wall):
+    """A building's base takes the texture's last rows, up to a storey tall, so they must all be the same: no bricks."""
+    size = facades.SIZE
+    foot = np.asarray(facades.draw(wall, B.BAY_M[wall]).convert("RGB"), float)[int(B.PLINTH_V[0] * size):]
+    assert np.abs(foot - foot[-1]).max() <= 3
+
+
 def test_walls_and_gable_ends_face_out_of_the_house():
     for seed in range(6):  # gables and hips both
         house = B.Building(_poly([(0, 0), (12, 0), (12, 8), (0, 8)]), "house")
