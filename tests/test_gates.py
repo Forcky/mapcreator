@@ -562,7 +562,8 @@ def test_a_ford_on_a_climb_has_running_water_across_the_road_there(beside):
     on_road = (np.abs(n) <= HALF) & (deep > 0)
     assert 496.5 < e[on_road].min() < 498.5 and 501.5 < e[on_road].max() < 503.5
     assert n[on_road].min() < -HALF + 0.5 and n[on_road].max() > HALF - 0.5
-    assert deep.max() <= gates.RUN_DEPTH_M + 1e-3 and _edges_over_ground(w, ground).max() <= 1e-3
+    # A fold of the ground, as at the drop, lifts it by up to as much again.
+    assert deep.max() <= 2 * gates.RUN_DEPTH_M + 1e-3 and _edges_over_ground(w, ground).max() <= 1e-3
     assert w.uvs[:, 1].min() > 0.0 and w.uvs[:, 1].max() < 1.0
 
 
@@ -583,7 +584,7 @@ def test_the_water_doesnt_hang_over_a_bank_that_falls_away():
     ground = _ground(c2, lambda e, n, road: road - 1.0 - 0.3 * (np.abs(n) - HALF))
     (w,) = gates.water_meshes(d.records, c2, sec, FRAME, ground=ground)
     e, n, h = FRAME.from_ac(w.positions.astype(float))
-    assert (h - ground(e, n)).max() <= gates.RUN_DEPTH_M + 1e-3
+    assert (h - ground(e, n)).max() <= 2 * gates.RUN_DEPTH_M + 1e-3
 
 
 def test_the_fords_water_shows_the_ground_by_how_deep_it_is():
@@ -593,3 +594,31 @@ def test_the_fords_water_shows_the_ground_by_how_deep_it_is():
     assert (np.diff(alpha) >= 0).all() and alpha[0] < 0.05 and alpha[-1] > 0.8
     assert 0.5 < alpha[int(len(alpha) * gates.RUN_DEPTH_M / gates.WATER_TEXTURE_DEPTH_M)] < 0.8
     assert gates.water_materials()[gates.WATER_MATERIAL].kind == "alpha_blend"
+
+
+def test_the_water_is_level_to_the_foot_of_a_bank_and_doesnt_climb_it():
+    """In game (27 Dec) it lay up the bank like a lump, or stopped on it in a sawtooth."""
+    c, sec, recs = _climbing_ford(0.0)
+    ground = _ground(c, lambda e, n, road: road + 0.6 * np.maximum(np.abs(n) - HALF - 1.0, 0.0))
+    (w,) = gates.water_meshes(recs, c, sec, FRAME, ground=ground)
+    e, n, h = FRAME.from_ac(w.positions.astype(float))
+    wet = h > ground(e, n) + 1e-3
+    assert h[wet].max() <= GROUND - gates.FORD_DIP_M + gates.RUN_DEPTH_M + 0.02
+    assert np.abs(n[wet]).max() <= HALF + 1.0 + gates.RUN_DEPTH_M / 0.6 + gates.WATER_GRID_M
+
+
+def test_no_ground_stands_through_the_water_where_it_folds():
+    from mapcreator.core import validate
+
+    c, sec, recs = _climbing_ford()
+
+    def beside(e, n, road):  # breaks of slope that don't lie on the water's grid
+        out = np.abs(n) - HALF
+        return road - 0.3 * out - 0.8 * np.clip(out - 1.13, 0.0, 1.0) + 0.5 * np.clip(out - 3.07, 0.0, 9.0)
+
+    ground = _ground(c, beside)
+    (w,) = gates.water_meshes(recs, c, sec, FRAME, ground=ground)
+    e, n = np.meshgrid(np.arange(499.0, 501.0, 0.05), np.arange(-HALF - 3.8, -HALF, 0.05))
+    top = validate._Cover(w.positions.astype(float)[w.triangles]).top(
+        FRAME.to_ac(e.ravel(), n.ravel(), 0 * e.ravel())[:, [0, 2]]) + FRAME.h0
+    assert (top > ground(e.ravel(), n.ravel())).all()

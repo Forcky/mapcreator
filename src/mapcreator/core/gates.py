@@ -30,7 +30,7 @@ cosine over FORD_SHOULDER_M either side of the ford's stretch, so its vertical c
 0.33 g at 80 km/h, under the validator's 0.5 g warning). The mesh stage lays the water, facing up (`water_meshes`); it
 isn't physical, and Grass FX's blades are kept off it (`package.ext_config_ini`). It's a creek crossing the road
 (`_water`): a sheet RUN_DEPTH_M deep over the ford's stretch and RUN_HALF_M either side, lying on the road and the
-ground as they slope.
+ground as they slope, level to the foot of a bank beside the road, and narrowing to an end where the ground falls away.
 On a climb of more than about 3% so shallow a dip has no low point to hold still water, and beside most roads the ground
 falls away and never closes round any. Where the road is lowest at the ford, the water lies no higher than WATER_DEPTH_M
 above that. Its texture lets the ground show through by how deep it is (`textures.ford_water`), so it fades out at the
@@ -115,7 +115,8 @@ FORD_SHOULDER_M = 15.0
 FORD_MIN_ADD_M = 0.02  # a dip the ground already has, to within this, is left as it is
 WATER_DEPTH_M = 0.1
 WATER_FLAT_M = 4.0  # the water keeps its depth this far beyond the road
-WATER_OUT_M = 10.0  # by this far beyond the road it has eased down under the ground
+WATER_END_M = 8.0  # then narrows to a rounded end this far out
+WATER_OUT_M = 10.0  # and nothing is looked for past this
 WATER_SINK_M = 0.15  # how far under the ground it ends
 WATER_TILE_M = 8.0  # the water texture's repeat
 WATER_TEXTURE_DEPTH_M = 0.5  # the texture's v is how deep the water is, up to this
@@ -124,8 +125,6 @@ RUN_DEPTH_M = 0.1
 WATER_GRID_M = 0.25  # the water's mesh is squares this size
 RUN_HALF_M = 2.5  # it reaches this far along the road either side of the ford's stretch, wandering by RUN_WANDER_M
 RUN_WANDER_M = 0.5
-RUN_UP_M = 0.3  # it's shallower on ground higher than this over the road, by RUN_THIN of the rest: it isn't up a bank
-RUN_THIN = 0.2
 COMES_AND_GOES = ("intermittent", "seasonal")  # OSM's tags for water that isn't there all year
 
 PREFIX = "GATE"  # GATE_k visual, 1WALL_GATE_k colliders (`closures.merge`)
@@ -613,6 +612,8 @@ def _water(f: dict, c: dict, sec: dict) -> tuple[shapely.Geometry, Callable] | N
     s0 = float(s[around][0])
     mid = int(np.argmin(np.abs(s - (a + b) / 2)))
     across = np.array([-np.sin(hd[mid]), np.cos(hd[mid])])
+    edge = {k: z - np.asarray(sec[f"half_{n}"], float) * np.asarray(sec.get(f"slope_{n}", 0.0), float)
+            for k, n in (("L", "left"), ("R", "right"))}
     level = float(f["level"]) if z[mid] < float(f["level"]) else math.inf
 
     def height(pts: np.ndarray, d: np.ndarray, g: np.ndarray) -> np.ndarray:
@@ -620,11 +621,11 @@ def _water(f: dict, c: dict, sec: dict) -> tuple[shapely.Geometry, Callable] | N
         beyond = np.maximum(np.maximum(a - at, at - b), 0.0)
         q = (pts - xy[mid]) @ across
         half = RUN_HALF_M + RUN_WANDER_M * (0.65 * np.sin(1.1 * q + 0.7) + 0.35 * np.sin(2.7 * q + 2.0))
-        depth = RUN_DEPTH_M * (1.0 - (beyond / half) ** 2)
-        depth = depth - RUN_THIN * np.maximum(g - np.interp(at, s, z) - RUN_UP_M, 0.0)
-        w = np.clip((d - WATER_FLAT_M) / (WATER_OUT_M - WATER_FLAT_M), 0.0, 1.0)
-        w = w * w * (3 - 2 * w)
-        return np.minimum(g + np.maximum(depth * (1 - w) - WATER_SINK_M * w, -WATER_SINK_M), level)
+        out = np.maximum(d - WATER_FLAT_M, 0.0) / (WATER_END_M - WATER_FLAT_M)
+        depth = np.maximum(RUN_DEPTH_M * (1.0 - (beyond / half) ** 2 - out ** 2), -WATER_SINK_M)
+        # Off the road it's never higher than at the road's edge there: level to the foot of a bank, not up it.
+        side = np.where(q > 0, np.interp(at, s, edge["L"]), np.interp(at, s, edge["R"]))
+        return np.minimum(np.where(d > 0, np.minimum(g, side), g) + depth, level)
 
     return _strip(rows, xy, hd, sec), height
 
@@ -656,6 +657,25 @@ def runs_dry(ford: dict, look: grass.Look, sealed: bool) -> bool:
     return look.key == grass.ARID.key or (sealed and look.key in (grass.SAVANNA_LOOK.key, grass.TEMPERATE_DRY.key))
 
 
+def _folds(ground: Callable, gx: np.ndarray, gy: np.ndarray, g: np.ndarray) -> np.ndarray:
+    """How far the ground stands above a sheet laid straight between a grid's points (`gx`, `gy`, at heights `g`), at
+    each of them: the most at the middle of any of the triangles' edges that meet there. The ground's own folds don't
+    lie on the grid, and pieces of it stood through the water (in game, 27 Dec 2026)."""
+    out = np.zeros(g.shape)
+    ny, nx = g.shape
+    here = np.isfinite(g)
+    for dj, di in ((0, 1), (1, 0), (1, 1)):  # the triangles' edges: along, up, and the squares' diagonal
+        lo, hi = (slice(0, ny - dj), slice(0, nx - di)), (slice(dj, ny), slice(di, nx))
+        both = here[lo] & here[hi]
+        j, i = np.nonzero(both)
+        mid = np.asarray(ground(gx[i] + di * (gx[1] - gx[0]) / 2, gy[j] + dj * (gy[1] - gy[0]) / 2), float)
+        over = np.zeros(both.shape)
+        over[j, i] = np.nan_to_num(np.clip(mid - (g[lo][j, i] + g[hi][j, i]) / 2, 0.0, RUN_DEPTH_M))
+        np.maximum(out[lo], over, out=out[lo])
+        np.maximum(out[hi], over, out=out[hi])
+    return out
+
+
 def water_meshes(fords: Sequence[dict], c: dict, sec: dict, frame: LocalFrame,
                  ground: Callable[[np.ndarray, np.ndarray], np.ndarray]) -> list[Mesh]:
     """The water at each ford (fords.json's records with a `level`), facing up, over the ground as built (`ground`,
@@ -682,6 +702,8 @@ def water_meshes(fords: Sequence[dict], c: dict, sec: dict, frame: LocalFrame,
         h = np.full(ee.shape, float(f["level"]))
         h[known] = height(np.column_stack([ee[known], nn[known]]), d[known], g[known])
         wet = known & (h > g)
+        lifted = height(np.column_stack([ee[wet], nn[wet]]), d[wet], (g + _folds(ground, gx, gy, g))[wet])
+        h[wet] = np.maximum(h[wet], lifted)
         labels, _ = ndimage.label(wet)
         joined = np.unique(labels[wet & (d <= 0)])
         wet &= np.isin(labels, joined[joined > 0])

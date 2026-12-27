@@ -322,7 +322,7 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
     - Water surfaces get CSP's water shader (waves, reflections), as LAKE or SEA. The shader's template
       comes from CSP's own common/materials_track.ini. `shallow_water` (a ford's) takes the same shader as a POND that
       lets the ground show through by its texture's alpha (`UseAlphaFromDiffuse`), so its material and meshes must be
-      blended; and it runs downhill, which `UnevenWaterFix` is for.
+      blended.
     - Tree FX draws the 3D trees in `tree_list` (relative to the extension folder), standing them on
       `tree_surfaces`. They are the track's only trees. `tree_seasons` (`treefx.seasons`) colours the deciduous
       ones in autumn: the conditions it needs, and the keys [TREES] gains.
@@ -368,8 +368,7 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
     """
     water = [("Material_Water", {"Materials": ", ".join(water_materials), "Type": water_type})] if water_materials else []
     if shallow_water:
-        water.append(("Material_Water", {"Materials": ", ".join(shallow_water), "Type": "POND", "UseAlphaFromDiffuse": 1,
-                                         "UnevenWaterFix": 1}))
+        water.append(("Material_Water", {"Materials": ", ".join(shallow_water), "Type": "POND", "UseAlphaFromDiffuse": 1}))
     if water:
         water.insert(0, ("INCLUDE: common/materials_track.ini", {}))
     trees = [*tree_seasons[0],
