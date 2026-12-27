@@ -91,6 +91,9 @@ def test_real_signs_replace_the_made_up_ones_near_them_facing_the_same_way():
     real = [Board(520, "L", 1, "speed", 80, (0.6, 0.8))]
     assert draw(limits, (real, none))[1]["speed_signs"] == 4  # the forward one at 500 m gives way to it
     assert draw(limits, ([], none))[1]["speed_signs"] == 4
+    # Each sign's place is given, for what's put up after it to keep clear of.
+    posts = np.array(draw(limits, (real, none))[1]["sign_posts"])
+    assert posts.shape == (4, 2) and np.abs(posts[:, 0] - S[520]).min() < 1.0
 
 
 def test_where_the_record_is_complete_no_sign_is_made_up():

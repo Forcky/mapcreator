@@ -73,6 +73,25 @@ def test_the_venue_s_facts_add_to_the_map_and_put_it_right():
     assert built.zones is None
 
 
+def test_the_raceways_no_layout_drives_are_sealed_where_the_facts_say_so():
+    ways = [way(1, [[0, 0], [300, 0.5], [400, 80]], "circuit", highway="raceway"),
+            way(2, [[100, 0], [140, 60], [200, 60]], "raceway", highway="raceway"),
+            way(3, [[300, 0], [300, -80]], "raceway", highway="raceway", surface="dirt", width="4"),
+            way(4, [[350, 60], [390, 60]], "raceway", highway="raceway", disused="yes"),
+            way(5, box(0, 60, 40, 90), "raceway", highway="raceway", area="yes")]
+    v, ctx = venue(ways=ways), context()
+    assert paddock.ground(v, ctx) == [] and paddock.mouths(v, ctx) == []
+    v.facts["other_roads"] = {"width_m": 10.0, **FACT}
+    by = {x["id"]: (x["surface"], x["width_m"], x["estimated"]) for x in paddock.ground(v, ctx)}
+    # The lap's own way as well, from where it leaves the lap.
+    assert min(x for x, _ in next(x for x in paddock.ground(v, ctx) if x["id"] == "raceway_w1")["line"].coords) > 295
+    assert by == {"raceway_w1": ("asphalt", 10.0, True), "raceway_w2": ("asphalt", 10.0, True),
+                  "raceway_w3": ("dirt", 4.0, False)}
+    v = venue(ways=ways[1:], facts=v.facts)
+    [(side, a, b)] = paddock.mouths(v, ctx)  # the sealed one opens off the edge, the dirt one doesn't
+    assert side == "L" and 90 < a < 105 and 105 < b < 120
+
+
 def test_buildings_stand_on_the_ground_not_the_yard():
     shed = {"id": 9, "tags": {"building": "yes"}, "xy": box(20, 40, 40, 60)}
     v = venue(ways=[way(1, box(0, 30, 60, 70), area="yes", surface="asphalt")], buildings=[shed])

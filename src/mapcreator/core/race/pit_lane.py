@@ -152,7 +152,12 @@ def _xy(fact) -> np.ndarray | None:
 
 
 def _ways(venue: Venue) -> list[dict]:
-    ids = (venue.facts.get("pit_lane") or {}).get("ways")
+    """The lane's ways: the facts' `pit_lane`, {"ways"}, or OpenStreetMap's. None where the facts say it isn't this
+    lap's (`built: False`): another lap's comes out where this one doesn't go."""
+    fact = venue.facts.get("pit_lane") or {}
+    if fact.get("built") is False:
+        return []
+    ids = fact.get("ways")
     if ids:
         return [w for w in venue.ways if w["id"] in ids]
     return [w for w in venue.role("pit_lane") if w["tags"].get("area") != "yes" and not closed(w["tags"])]

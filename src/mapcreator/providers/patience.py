@@ -14,7 +14,7 @@ for one square kilometre of trees, a road through Melbourne asks for dozens, and
 sixteen. So each site has TOTAL_S in all, answers or not: the time there was something under way with it, counted once
 however many requests run side by side. After that it's given up on in the same way. A healthy one needs a few seconds.
 What it did send is in the cache, so the same road built again later gets further. A build's two processes
-(`pipeline.beside`) each count for themselves.
+(`pipeline.beside`) each count for themselves, but the second starts out knowing what the first has given up on.
 """
 
 from __future__ import annotations
@@ -91,6 +91,20 @@ def get(url: str, *, params: dict, headers: dict, timeout: float) -> httpx.Respo
     kept = [(k, v) for k, v in r.headers.multi_items()
             if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")]
     return httpx.Response(r.status_code, headers=kept, content=bytes(body), request=r.request)
+
+
+def given_up() -> dict[str, float]:
+    """The sites given up on, and how many seconds ago: for another process's `give_up_on`."""
+    now = time.monotonic()
+    with _lock:
+        return {site: now - since for site, since in _given_up.items()}
+
+
+def give_up_on(sites: dict[str, float]) -> None:
+    """Don't ask these sites, as another process has just waited for them (its `given_up`)."""
+    now = time.monotonic()
+    with _lock:
+        _given_up.update({site: now - ago for site, ago in sites.items()})
 
 
 def forget() -> None:
