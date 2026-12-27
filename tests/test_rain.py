@@ -62,7 +62,8 @@ def test_only_road_surfaces_hold_puddles_and_nothing_loose_or_growing_shines():
     assert not any(n.startswith(("grass", "terrain", "wall", "roof", "bridge", "bus_stop", "fence")) for n in puddles)
     rough = set(got["ROUGH_MATERIALS"])
     assert {"gravel", "gravel_narrow", "dirt", "dirt_narrow", "dirt_track", "gravel_trap", "gravel_fade", "grass"} <= rough
-    assert {c.material for c in grass.CLASSES} <= rough
+    streets = {"terrain_street"}  # asphalt, which darkens as a footpath's does
+    assert {c.material for c in grass.CLASSES} - streets <= rough and streets <= set(got["SOAKING_MATERIALS"]) - rough
     # Kerbs and paint puddle as the road under them does, and get no darker than anything else.
     assert {"kerb", "kerb_lip", "lane_paint", "racepaint", "startline"}.isdisjoint(got["SOAKING_MATERIALS"])
     assert {"road", RACE_ROAD, "road_fade"} <= set(got["SOAKING_MATERIALS"])

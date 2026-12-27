@@ -632,3 +632,11 @@ def test_a_verge_climbs_to_a_bank_beside_the_road_and_no_steeper_than_run_off_ma
     assert right[[20, 120, 180]] == pytest.approx([0.2, fall, fall]), "elsewhere it falls as any verge does"
     assert np.abs(np.diff(right)).max() < 0.05, "eased along the road"
     assert np.concatenate(verges()) == pytest.approx(np.full(2 * n, fall)), "and on any other road everywhere"
+
+
+def test_a_circuit_on_public_roads_is_named_for_the_venue_not_its_streets():
+    runs = [{"from_m": 0.0, "to_m": 3000.0, "tags": {"name": "Aughtie Drive"}},
+            {"from_m": 3000.0, "to_m": 5000.0, "tags": {"name": "Lakeside Drive"}}]
+    assert track_stage._title(runs, "x", race.Venue(1, "Albert Park Circuit")) == "Albert Park Circuit"
+    assert track_stage._title(runs, "x", race.Venue(1, None)) == track_stage._title(runs, "x") == "Aughtie Drive"
+    assert all((venues.load(way).get("name") or {}).get("value") for way in venues.ROAD_CIRCUITS)
