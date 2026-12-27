@@ -112,10 +112,12 @@ def tangents(pos: np.ndarray, nrm: np.ndarray, uv: np.ndarray, tri: np.ndarray) 
 # Normals and tangents are rounded to this fraction of their length, which turns them by 0.05 of a degree at most: too
 # little to see in the shading. As worked out, their last digits are noise that made up a third of a track's download.
 DIRECTION_STEP = 1 / 1024
+# Only a shader with more than the one texture (a normal map) reads tangents. For the rest, 0.8 of a degree.
+UNREAD_STEP = 1 / 64
 
 
-def _rounded(directions: np.ndarray) -> np.ndarray:
-    return np.round(np.asarray(directions, dtype=float) / DIRECTION_STEP) * DIRECTION_STEP + 0.0  # no minus zeros
+def _rounded(directions: np.ndarray, step: float) -> np.ndarray:
+    return np.round(np.asarray(directions, dtype=float) / step) * step + 0.0  # no minus zeros
 
 
 class _W:
@@ -237,10 +239,11 @@ def write(path: Path, *, root: str, textures: dict[str, bytes], materials: list[
         verts = np.empty(n, dtype=VERTEX_DTYPE)
         pos = m.positions if pivot is None else np.asarray(m.positions, float) - np.asarray(pivot, float)
         verts["pos"] = pos
-        verts["normal"] = _rounded(m.normals)
+        verts["normal"] = _rounded(m.normals, DIRECTION_STEP)
         verts["uv"] = m.uvs
         verts["tangent"] = _rounded(m.tangents if m.tangents is not None else tangents(
-            m.positions.astype(float), m.normals.astype(float), m.uvs.astype(float), tri))
+            m.positions.astype(float), m.normals.astype(float), m.uvs.astype(float), tri),
+            DIRECTION_STEP if set(materials[m.material].textures) - {"txDiffuse"} else UNREAD_STEP)
         if not np.isfinite(verts["pos"]).all():
             raise ValueError(f"{m.name}: non-finite positions")
         lo, hi = pos.min(axis=0), pos.max(axis=0)

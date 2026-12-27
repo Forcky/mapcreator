@@ -359,3 +359,10 @@ def over(crossings: list[dict]) -> list[dict]:
     """The crossings where the other road passes over the route, the route not in a tunnel there (a tunnel's own
     profile is already a straight grade, portal to portal)."""
     return [c for c in crossings if c["relation"] == "over" and not c["route"]["tunnel"]]
+
+
+def tunnelled_under(crossings: list[dict]) -> list[dict]:
+    """The crossings where the other way passes under the route in a tunnel of its own, the route on neither a bridge nor
+    in a tunnel there: its road is the tunnel's roof."""
+    return [c for c in crossings if c["relation"] == "under" and c["tunnel"]
+            and not c["route"]["bridge"] and not c["route"]["tunnel"]]
