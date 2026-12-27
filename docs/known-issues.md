@@ -593,7 +593,9 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 ## Lane arrows (`core/lane_marks.py`)
 
 - **Not seen in the game yet.** To check: the arrows read right from the driver's seat, the paint doesn't flicker at a distance (15 mm over the road), and the road's texture shows no seam where its centre line stops.
-- **Only where `turn:lanes` is mapped.** A road with three or more lanes and no turn tags keeps its single dashed centre line, so lane lines can start and stop along a street.
+- **Arrows only where `turn:lanes` is mapped.** Other roads with three lanes or more have their lane lines, from how many lanes are mapped.
+- **A two-way road with three lanes, and no tag for which way the third runs,** keeps its single dashed centre line.
+- **Where the number of lanes changes, the lines stop and start square.** No taper is mapped, so none is painted.
 - **Only on the route.** A side road's own approach lanes aren't painted.
 - **No stop line** is painted at the end of an approach.
 - **An approach that lies wholly in another road's mouth** (one leaving at a shallow angle beside it) has neither the lines nor the road's own centre line.

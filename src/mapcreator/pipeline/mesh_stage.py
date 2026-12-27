@@ -1442,13 +1442,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if bus.atlas is not None:
         textures[bus_core.TEXTURE] = str(out / f"{bus_core.TEXTURE}.png")
         bus.atlas.image.save(textures[bus_core.TEXTURE])
-    # Lane arrows and lines (`core.lane_marks`) where OSM maps the lanes one by one, between the junctions' mouths.
+    # Lane arrows (`core.lane_marks`) where OSM maps the lanes one by one, and the lines of three lanes or more.
     (out / LANES).unlink(missing_ok=True)
     in_mouth = mouths["L"] | mouths["R"] if mouths is not None else np.zeros(len(c["s"]), bool)
+    on_ring = rb_core.cam_mask(rings, c["s"]) if rings else None
     if rings:
-        in_mouth = in_mouth | rb_core.cam_mask(rings, c["s"])
+        in_mouth = in_mouth | on_ring
     lane_paint = lane_marks.build(
-        section_stage.lanes(work), rb, c["s"], frame, blocked=in_mouth, zones=section_stage.kerb_use(work),
+        section_stage.lanes(work), rb, c["s"], frame, blocked=in_mouth, ring=on_ring,
+        zones=section_stage.kerb_use(work),
         crossings=[junctions._station(c["xy"], c["s"], np.asarray(r["xy"], float), float(r["at_m"]))
                    for r in route_stage.pedestrian_crossings(work, job)])
     meshes += lane_paint.meshes
