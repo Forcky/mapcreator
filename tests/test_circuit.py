@@ -431,6 +431,10 @@ def test_a_circuit_builds_and_passes_the_track_s_own_checks(built):
     line = ring_["features"][0]["geometry"]["coordinates"]
     assert line[0] == line[-1]
     track = work.root / track_stage.STAGE / "block"
+    guide = work.read_json(track_stage.STAGE, "block/road_guide.json")  # what the on-screen app reads
+    assert guide["closed"] and {name for _, name, _ in guide["roads"]} == {"Block Street"}
+    assert guide["line"][0][:3] == guide["line"][-1][:3] and set(guide["finish_m"]) == {"forward", "back"}
+    assert "road_guide.json" in (track / "ATTRIBUTION.txt").read_text(encoding="utf-8")
     text = (track / online.FILE).read_text(encoding="utf-8")
     for key, v in layouts.items():  # what a server needs is there, under the names it's told to look for
         assert f"{v['name']}: {v['grid']}" in text
