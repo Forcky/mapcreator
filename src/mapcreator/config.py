@@ -91,7 +91,7 @@ class Settings:
     # are as wide as it says (`core/road_survey.py`). Empty means barriers come from the ground's slope alone.
     vic_road_survey: str = ""
     # Western Australia's State roads as Main Roads records them (`providers/wa/road_survey.py`): the local mirror
-    # `scripts/mirror_road_survey.py --state wa` writes. On the roads it covers, lanes are as wide as it says. Empty
+    # `scripts/mirror_road_survey.py --state wa` writes. On the roads it covers, lanes and shoulders are as wide as it says. Empty
     # means the usual width for the class of road.
     wa_road_survey: str = ""
     # The ACT Government's speed zones, kerbs, street trees, street lights and land parcels
