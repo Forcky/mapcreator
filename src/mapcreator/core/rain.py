@@ -84,6 +84,7 @@ FAMILIES = {
     "wall_": ROUGH, "wall_shed_": PLAIN,  # masonry, render and weatherboard; painted steel
     "bridge_sandstone": ROUGH, "bridge_bluestone": ROUGH, "bridge_brick": ROUGH,
     "retaining_": ROUGH,
+    "bridge_timber_": ROUGH,
     "ripple_": PUDDLES,
     **dict.fromkeys(("furniture", "sign", "signal", "parking", "closure", "stageboard", "street_light", "police_",
                      "barrier_rail", "barrier_mesh", "footbridge_", "startlight_"), SMOOTH),

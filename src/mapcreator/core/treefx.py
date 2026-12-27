@@ -47,8 +47,9 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
 import numpy as np
+from scipy.spatial import cKDTree
 
-from mapcreator.core import package, reach, sprites, textures
+from mapcreator.core import leaf_outline, package, reach, sprites, textures
 from mapcreator.core.kn5 import tangents
 
 UP = np.array([0.0, 1.0, 0.0])
@@ -74,6 +75,17 @@ MATERIALS = {"bark": ("bark.dds", "bark_nm.dds"), "leaves": ("leaves.dds", "leav
 LOD_SIDES = ((10, 6, 4), (7, 4, 3), (5, 3, 0))
 LOD_CARDS = (1.0, 0.5, 0.22)
 LOD_CARD_SCALE = (1.0, 1.3, 1.85)
+# Materials drawn on square cards, and the picture each wears: their cards are written cut to what's on them
+# (`leaf_outline`), in every LOD but the last, whose cards are too small on the screen to be worth the triangles. Not the
+# bushes': their picture fills its square, so a cut takes off an eighth for twice the triangles.
+CARDS = {"leaves": sprites.leaf_sprays}
+# The lighter trees, for VR and older PCs (`Job.lighter_trees`): fewer of them away from the road (`thinned`).
+LIGHTER_KEEP_M = 25.0  # every tree this near the road's edge stays: further than a trunk is solid (`scenery.TRUNK_REACH_M`)
+# How near a taller tree that stays one goes, as a share of its own height: at LIGHTER_KEEP_M, and from LIGHTER_SPACED_M.
+# Nearer where the ground rises from the road, as there the trees behind show between those in front, against the sky.
+LIGHTER_SPACING, LIGHTER_SPACING_RISING = (0.5, 0.9), (0.25, 0.4)
+LIGHTER_SPACED_M = 120.0
+LIGHTER_RISE = (0.05, 0.25)  # metres up for each metre from the road: as level ground to here, and rising in full from here
 
 
 # -- xxHash32 ------------------------------------------------------------------------
@@ -373,18 +385,31 @@ def _at(points, radii, f):
     return points[i] * (1 - w) + points[i + 1] * w, radii[i] * (1 - w) + radii[i + 1] * w
 
 
+# Tree FX stands a trunk's middle on the ground, so on a bank its downhill side needs wood under it, or the flat end
+# shows in the air. A cutting's face where trees stand is 2.2 to 1 at its steepest, nearly always.
+FOOT_M = 0.4  # wood below the ground at least
+FOOT_SLOPE = 2.2
+ROOT_FLARE = 1.25
+
+
+def _foot(kind: Kind) -> float:
+    """How far the trunk goes on below the ground, in model metres."""
+    return max(FOOT_M, FOOT_SLOPE * ROOT_FLARE * kind.radius)
+
+
 def skeleton(kind: Kind, rng: np.random.Generator):
     """Branches [(points, radii, depth)] and leaf clusters [(centre, outward)] in model metres."""
     h = kind.height
     top = 0.82 * h
     n = 10
-    ys = np.r_[-0.4, np.linspace(0.0, top, n)]
+    ys = np.r_[-_foot(kind), np.linspace(0.0, top, n)]
     lean = rng.normal(0, 0.025, 2)
     wig = np.cumsum(rng.normal(0, 0.04 * h / n, (len(ys), 2)), axis=0) * 0.3
     trunk = np.column_stack([lean[0] * ys + wig[:, 0], ys, lean[1] * ys + wig[:, 1]])
     trunk[:, [0, 2]] -= trunk[1, [0, 2]]  # base centred on the origin
+    trunk[0, [0, 2]] = 0.0  # and straight down from there
     r_trunk = kind.radius * (1 - 0.75 * np.clip(ys / top, 0, 1))
-    r_trunk[:2] *= 1.25  # root flare
+    r_trunk[:2] *= ROOT_FLARE
     branches = [(trunk, r_trunk, 0)]
     clusters = [(trunk[-1] + rng.normal(0, 0.4, 3) * [1, 0.3, 1], _unit(UP + rng.normal(0, 0.3, 3)))
                 for _ in range(3)]
@@ -396,7 +421,7 @@ def skeleton(kind: Kind, rng: np.random.Generator):
         az = az0 + i * 2.39996 + rng.normal(0, 0.3)  # golden angle, so limbs spread all round
         el = np.radians(rng.uniform(*kind.limb_angle))
         direction = np.array([np.sin(el) * np.cos(az), np.cos(el), np.sin(el) * np.sin(az)])
-        f = np.clip((y + 0.4) / (top + 0.4), 0, 1)
+        f = np.clip((y + FOOT_M) / (top + FOOT_M), 0, 1)
         start, r_at = _at(trunk, r_trunk, f)
         rise = (y - kind.trunk * h) / max(h * (0.78 - kind.trunk), 1e-6)
         length = kind.limb_length * h * rng.uniform(0.75, 1.1) * (1 - 0.35 * rise)
@@ -425,11 +450,11 @@ def conifer_skeleton(kind: Kind, rng: np.random.Generator):
     branches (`limb_angle` from vertical) that shorten towards the top, so the crown is a cone."""
     h = kind.height
     top = 0.97 * h
-    ys = np.r_[-0.4, np.linspace(0.0, top, 12)]
+    ys = np.r_[-_foot(kind), np.linspace(0.0, top, 12)]
     lean = rng.normal(0, 0.008, 2)
-    trunk = np.column_stack([lean[0] * ys, ys, lean[1] * ys])
+    trunk = np.column_stack([lean[0] * np.maximum(ys, 0), ys, lean[1] * np.maximum(ys, 0)])
     r_trunk = kind.radius * (1 - 0.9 * np.clip(ys / top, 0, 1))
-    r_trunk[:2] *= 1.25  # root flare
+    r_trunk[:2] *= ROOT_FLARE
     branches = [(trunk, r_trunk, 0)]
     clusters = [(trunk[-1].copy(), UP.copy())]
     lowest, highest = kind.trunk * h, 0.92 * h
@@ -438,7 +463,7 @@ def conifer_skeleton(kind: Kind, rng: np.random.Generator):
         rise = (y - lowest) / max(highest - lowest, 1e-6)  # 0 at the lowest whorl, 1 at the top
         length = kind.limb_length * h * (1 - 0.85 * rise) * rng.uniform(0.85, 1.1)
         per = 3 if rise < 0.7 else 2
-        start, r_at = _at(trunk, r_trunk, np.clip((y + 0.4) / (top + 0.4), 0, 1))
+        start, r_at = _at(trunk, r_trunk, np.clip((y + FOOT_M) / (top + FOOT_M), 0, 1))
         for k in range(per):
             az = az0 + w * 1.1 + k * 2 * np.pi / per + rng.normal(0, 0.25)
             el = np.radians(rng.uniform(*kind.limb_angle))
@@ -850,6 +875,35 @@ def _texture_hash(data: bytes) -> int:
     return xxh32(data) or 1
 
 
+def written(model: TreeModel) -> list[dict[str, Geometry]]:
+    """The model's LODs as its file has them: the leaf cards cut to the leaves. The model itself keeps its square cards,
+    so its box, and with it every tree's size and place, is what it was."""
+    return [{material: leaf_outline.trimmed(g, CARDS[material]) if material in CARDS and lod is not model.lods[-1] else g
+             for material, g in lod.items()} for lod in model.lods]
+
+
+def thinned(xy: np.ndarray, height: np.ndarray, edge_m: np.ndarray, rise: np.ndarray) -> np.ndarray:
+    """Which trees the lighter trees keep: all within LIGHTER_KEEP_M of the road's edge (`edge_m`), and beyond it those with
+    no taller one that's kept near them (LIGHTER_SPACING, by `rise`, how steeply the ground goes up to each from the road). So
+    a forest keeps its edge and its tallest trees, low trees stay under tall ones, and a tree on its own always stays."""
+    keep = np.ones(len(xy), bool)
+    far = np.flatnonzero(edge_m > LIGHTER_KEEP_M)
+    if not len(far):
+        return keep
+    level, rising = (np.interp(edge_m, (LIGHTER_KEEP_M, LIGHTER_SPACED_M), s) for s in (LIGHTER_SPACING, LIGHTER_SPACING_RISING))
+    apart = (level + (rising - level) * np.interp(rise, LIGHTER_RISE, (0, 1))) * height
+    tallest_first = np.argsort(-height, kind="stable")
+    rank = np.empty(len(xy), np.int64)
+    rank[tallest_first] = np.arange(len(xy))
+    near = cKDTree(xy[far])
+    for i in tallest_first:
+        if keep[i]:
+            j = far[near.query_ball_point(xy[i], max(LIGHTER_SPACING) * height[i])]
+            j = j[rank[j] > rank[i]]
+            keep[j[np.hypot(*(xy[j] - xy[i]).T) < apart[j]]] = False
+    return keep
+
+
 def model_bin(model: TreeModel, tex: dict[str, bytes]) -> bytes:
     """The model as a Tree FX `.bin`: tree.ini, one .mesh per LOD, and those of the textures its materials use."""
     height, half_w = model.box
@@ -863,7 +917,7 @@ def model_bin(model: TreeModel, tex: dict[str, bytes]) -> bytes:
             z.writestr(zipfile.ZipInfo(name, ZIP_DATE), data, compress_type=zipfile.ZIP_DEFLATED)
 
         put("tree.ini", tree_ini(height, half_w, meshes, model.name).encode("utf-8"))
-        for mesh, lod in zip(meshes, model.lods):
+        for mesh, lod in zip(meshes, written(model)):
             put(mesh, mesh_file(lod, names, hashes, height, half_w))
         for n in names:
             put(n, tex[n])

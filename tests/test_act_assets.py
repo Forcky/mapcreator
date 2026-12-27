@@ -12,6 +12,7 @@ from pyproj import Transformer
 from mapcreator.core import kerbs
 from mapcreator.core import street_trees as st
 from mapcreator.core.road_survey import CONCRETE, RAIL, WIRE
+from mapcreator.providers import parcels
 from mapcreator.providers.act import assets
 from mapcreator.providers.act import speed_zones as act_zones
 from mapcreator.providers.councils import kerb_lines as kl
@@ -183,6 +184,12 @@ def test_a_layer_is_paged_and_a_short_answer_refused():
 
 # -- the regions -------------------------------------------------------------------------------------------------------
 
+@pytest.fixture
+def no_nsw_lots(monkeypatch):
+    """New South Wales's lots are asked for too, as Canberra is near its border: from its server, which can be down."""
+    monkeypatch.setattr(parcels, "arcgis_features", lambda *a, **k: [])
+
+
 def _settings(**kw):
     from dataclasses import replace
 
@@ -191,7 +198,7 @@ def _settings(**kw):
     return replace(config.load(), act_assets="", nsw_speed_limits="", vic_speed_limits="", kerb_lines="", **kw)
 
 
-def test_the_region_reads_and_credits_the_act_s_data(mirror):
+def test_the_region_reads_and_credits_the_act_s_data(mirror, no_nsw_lots):
     region = australia(55)
     from dataclasses import replace
 
@@ -213,7 +220,7 @@ def test_the_region_reads_and_credits_the_act_s_data(mirror):
         assert a.licence == "CC BY 4.0" and a.redistributable and a.holder == "© Australian Capital Territory"
 
 
-def test_without_the_mirror_the_act_is_built_as_before():
+def test_without_the_mirror_the_act_is_built_as_before(no_nsw_lots):
     region, s = australia(55), _settings()
     assert region.speed_limits([BOX], s) is None and region.street_trees([BOX], s) is None
     assert region.street_lights([BOX], s) is None and region.kerb_lines([BOX], s) is None and not region.parcels(BOX, s)

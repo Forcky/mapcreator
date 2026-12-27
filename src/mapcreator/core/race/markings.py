@@ -25,6 +25,9 @@ Raceway: 8 m of road a car, where the FIA asks for at least 6 (Appendix O 2025, 
 gets none. Its brake boards are 150, 100 and 50 m before each corner that comes after a long, fast piece of road
 (`_boards_by_rule`); no published standard we found sets which corners have them, or their size.
 
+**A hillclimb** (a race track with two ends) has a start line and a finish line, and no grid: its cars go one at a time.
+No boards stand by rule before its corners, and none of what's below about which way it's raced applies.
+
 **Direction.** The boxes and boards are for the way the track is really raced: from `start_line`, else from the way's
 `oneway`, else the route's own. The layout driven the other way has the start line and the broken lines alone.
 """
@@ -85,6 +88,11 @@ def plan(venue: Venue, ctx: Context) -> list[dict]:
     raced = racing_direction(venue, ctx)
     line = venue.facts.get("start_line")
     out = [{"kind": "start_line", "width_m": (line or {}).get("width_m", LINE_W_M), "raced": raced} | _said(line)]
+    if not ctx.closed:
+        end = venue.facts.get("finish_line")
+        out += [{"kind": "finish_line", "width_m": (end or {}).get("width_m", LINE_W_M)} | _said(end)]
+        out += _dashes(venue.facts.get("edge_gaps") or [], ctx)
+        return out + _boards_given(venue.facts.get("brake_boards") or [], ctx)
     out += _car_boxes(venue.facts.get("car_grid"))
     out += _bike_brackets(venue.facts.get("motorcycle_grid"))
     out += _dashes(venue.facts.get("edge_gaps") or [], ctx)
@@ -243,10 +251,12 @@ def layout(ctx: Context, lay) -> Built:
     line = next((r for r in records if r["kind"] == "start_line"), None)
     if line is None:
         return Built()
-    p = ctx.at(ctx.start_m)
-    half = line["width_m"] / 2
-    paint.strip([ctx.start_m - half, ctx.start_m + half],
-                [(p["half_left"] - CLEAR_M, 0.0, -p["half_right"] + CLEAR_M)] * 2)
+    end = next((r for r in records if r["kind"] == "finish_line"), None)
+    for at, r in ((ctx.start_m, line), (ctx.finish_m, end)):
+        if r is None or at is None:
+            continue
+        p, half = ctx.at(at), r["width_m"] / 2
+        paint.strip([at - half, at + half], [(p["half_left"] - CLEAR_M, 0.0, -p["half_right"] + CLEAR_M)] * 2)
     meshes = paint.mesh(f"{PAINT_MESH}_LINE")
     edges = [r for r in records if r["kind"] == "edge_line" and r["layout"] == lay.key.removesuffix(layouts.REVERSE)]
     paint = _Paint(ctx)
@@ -255,7 +265,7 @@ def layout(ctx: Context, lay) -> Built:
     meshes += paint.mesh(f"{PAINT_MESH}_LINKS")
     raced = line["raced"]
     if raced != (-1 if lay.reverse else 1):
-        return Built(meshes, _paint_materials(), _paint_textures(), [line, *edges])
+        return Built(meshes, _paint_materials(), _paint_textures(), [line, *([end] if end else []), *edges])
 
     boxes = [r for r in records if r["kind"] in ("car_box", "motorcycle_box")]
     paint, drawn = _Paint(ctx), []
@@ -277,7 +287,7 @@ def layout(ctx: Context, lay) -> Built:
         meshes.append(_board_mesh(boards, texts, ctx, raced))
         materials[BOARD] = Material(BOARD, BOARD, properties=dict(BOARD_PROPERTIES))
         textures[BOARD] = board_atlas(texts)
-    return Built(meshes, materials, textures, [line, *edges, *drawn, *boards])
+    return Built(meshes, materials, textures, [line, *([end] if end else []), *edges, *drawn, *boards])
 
 
 def _height(ctx: Context, e: float, n: float) -> float:

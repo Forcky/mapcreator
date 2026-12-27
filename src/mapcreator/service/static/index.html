@@ -41,7 +41,7 @@
 
       <div id="race-panel" hidden>
         <div id="track-picker">
-          <label for="track-search" class="field-label">Find a race track</label>
+          <label for="track-search" class="field-label">Find a race track or hillclimb</label>
           <input type="search" id="track-search" class="text-input" autocomplete="off" spellcheck="false" placeholder="Name, city or state" aria-describedby="track-search-hint">
           <p id="track-search-hint" class="hint">Choose one here, or click its flag on the map.</p>
           <ul id="track-list" class="track-list" aria-label="Race tracks"></ul>
@@ -52,7 +52,7 @@
           <h3 id="track-title" class="track-title" tabindex="-1"></h3>
           <p id="track-place" class="track-place"></p>
           <dl class="summary">
-            <dt>Lap</dt><dd id="track-lap"></dd>
+            <dt id="track-lap-label">Lap</dt><dd id="track-lap"></dd>
             <dt>Layouts</dt><dd id="track-layouts"></dd>
           </dl>
           <p id="track-note" class="hint" hidden></p>

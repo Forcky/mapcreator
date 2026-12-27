@@ -87,6 +87,13 @@ EXAMPLES: tuple[Example, ...] = (
                 (149.5588033, -33.439344)),
         options=RACE_TRACK, picker="mount-panorama"),
     Example(
+        name="gorge_road", title="Gorge Road", kind="Sealed road, Athelstone to Cudlee Creek, South Australia",
+        text="The road up the Torrens gorge in the Adelaide Hills, winding beside the river, then climbing past the "
+             "Kangaroo Creek dam and along its reservoir. It has a layout for each direction.",
+        picture="Gorge Road running beside a reservoir, with a steep cutting on the left.",
+        points=((138.703877, -34.869464), (138.731248, -34.856497), (138.751733, -34.867612),
+                (138.779822, -34.864083), (138.799095, -34.848006), (138.81511, -34.840272)), options=ROAD),
+    Example(
         name="grasstree_hill", title="Grasstree Hill Road", kind="Sealed road, Risdon Vale to Richmond, Tasmania",
         text="A flowing road over the hills north-east of Hobart, from Risdon Vale through bushland and out into the "
              "paddocks near Richmond. Part of it was a stage of the 2025 Targa Tasmania rally. This track covers the "

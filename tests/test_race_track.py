@@ -729,9 +729,10 @@ def test_a_race_track_with_one_way_round_lists_no_layouts(monkeypatch):
     assert found["race_track"] == {"layouts": [], "one_way": False, "message": "It's built as a race track."}
 
 
-def test_only_a_race_track_driven_all_round_is_previewed_as_one(monkeypatch):
+def test_a_preview_says_when_the_road_is_a_race_track(monkeypatch):
     assert "race_track" not in preview(monkeypatch, EMPTY, ROUND, roads=osm((LOOP, {"highway": "tertiary"})))
-    assert "race_track" not in preview(monkeypatch, tracks(), (0, 15), circuit=False)
+    part = preview(monkeypatch, tracks(), (0, 15), circuit=False)["race_track"]
+    assert part["message"] == "It's built as a race track." and not part["layouts"]
     refused = preview(monkeypatch, osm((LOOP * 0.05, RACEWAY)), ROUND, scale=0.05)  # under 300 m round
     assert "too_short" in refused and "race_track" not in refused
 

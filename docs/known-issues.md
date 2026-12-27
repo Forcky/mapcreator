@@ -57,6 +57,7 @@ These need the in-game harness on a machine with Assetto Corsa (`docs/dev-handov
   - The colour is slightly strong in full sun. The dates and the shares of deciduous trees are estimates, and winter trees keep their leaves, since CSP can't drop them.
 - whether the bark atlas holds up close: a column goes once around a branch, so a thick trunk's bark is stretched across (about 2.6 times on a 1 m-wide trunk)
 - a few canopy-model crowns in paddocks and towns are far taller than any forest beside them (100 m and 65 m on the Huon Highway, where the tallest wet-forest crowns are 57-58 m). They're probably artefacts in the canopy model (a mast, a cliff edge). Crowns outside forest codes are capped at 45 m, so they stand as 45 m trees rather than vanish (`species.height_caps`)
+- the lighter trees (`Job.lighter_trees`, Dec 2026) in a headset, and on roads other than Weldborough Pass, where they gained 15 and 19% on a flat screen
 - whether Tree FX draws trees 600 m out, and what they cost in frame rate (see "Scenery reach" below)
 
 - **how tracks look in the rain** (`core/rain.py`, Dec 2026). Written from CSP's documentation and its published shader source, never seen: the CSP 0.2.11 used for testing logs "Extension `Rain FX` disabled: not available yet". Rain has come with CSP's paid preview builds; whether the public 0.3.0 has it on isn't checked. **To check with a CSP that has rain:**
@@ -102,6 +103,11 @@ Answered at M4 (AI opponents; Grasstree Hill, both layouts, and Brinktop Road; 8
 - **AC's own behaviour:**
   - A race ends when the last car still running finishes, and AC puts everyone back on the grid. With a close field, as on Grasstree Hill (all within 6 s), that comes before the leaders have stopped. Practice always shows the run-off. There, AC sends a stopped AI car back to its pit box after about 20–25 s.
   - In practice the AI leave their pit boxes at random times. The pit boxes are our grid spots on the road, so in one of the two practice runs (forward) cars bumped the ones still standing ahead. The damage was light, but two of the bumped cars went back to their boxes and stayed there for the rest of the session.
+- **More than 8 cars on a road with two ends** (`docs/ac-format.md`, "Grid") (27 Dec 2026, 24 Abarth 500s, 23 of them the AI's):
+  - **Races start cleanly** two abreast on Grasstree Hill and in one line on Blackfish Road, with no contact. On Grasstree Hill all 24 finished, and the queue at the STOP board ended 70 m short of the finish.
+  - **On Blackfish Road, one lane, all 24 finish too,** at 70-96 km/h with no contact, now that one-lane roads have more road between the finish and the STOP board ("Grid"). Before that the queue reached back over the line and 18 finished. The 24 fit with nothing to spare: a car that comes in long after the rest could meet the end of the queue at the line.
+  - **In practice 6 of 24 AI cars never got away** (Grasstree Hill, 5 minutes). Nothing much moved for 45 s, then several pulled out at once and jammed. The game put those six back in their places and they stayed there. It's no worse than with the short grid: with 8 cars, 1 and 1 never got away in two runs, and 5 and 0 on main. Cars at the back do pass parked ones.
+  - **Not tried:** that a server lets the 24th player in.
 - **Frame rate:** 7 AI opponents cost about 1% on the GTX 1660 Ti at 1440p. On the reverse layout, the median was 63 fps with 8 cars against 64 alone (slowest 10%: 48 against 49), and each kilometre's median stayed within 7%. The worst single samples dipped further: 26 fps against 41.
 
 ## Closed circuits
@@ -506,7 +512,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 ## The country past 700 m (the far ground)
 
-- **It ends 8 km from the road.** On four Tasmanian roads 1% to 9% of the views have more than half a degree of hill beyond that, so a high range far off is still missing.
+- **Past 8 km it's only the plain shape of the land,** in steps of 450 m to 1 km out to 40 km (Dec 2026), so a peak far off is rounded, and nobody has yet seen it in game: how far the game draws, and what its haze leaves of it, are still to be checked from a mountain road (Hobart's Pinnacle Road, about 5.2 km, looking right).
 - **It has no trees or buildings on it.** A forest is a dark texture, a town one of roofs and gardens, and past 1.6 km the edges of its patches of forest are only as true as its triangles, 220 m: a smooth line, but one that rounds off anything smaller. Nearer, and on the track's own ground, they're finer (`core/class_edges.py`, Dec 2026).
 
 ## Open roofs and petrol stations
@@ -627,6 +633,18 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Not drawn:** RAIL X on the road, yellow box markings and barrier lines before a crossing (no public source gives their size), pedestrian gates, crossing panels, and booms or signals on side roads.
 - **A level crossing's queue** isn't there: no trains run, so the lamps stay off and the booms up.
 
+## Moreton Bay's street lights (`providers/councils/street_lights.py`)
+
+- **Driven at night** (Dec 2026, MacDonnell Road, Margate): the lights on power poles light the road as those on columns do, and no AI car hit a pole. Where the council's lights are over 70 m apart, the road between is dark.
+- **Arms are estimated.** The council gives none: a metal pole of up to 5.5 m has its lantern on top, others the rule's arm for their height, which from a power pole set well back may not reach the road.
+- **A timber pole of its own carries no wires** where OpenStreetMap has no power line there.
+- **A dark street of over 120 m is lit by the rule**, as elsewhere: the council's list doesn't say where it's complete.
+
+## Moreton Bay's footpaths (`providers/councils/footpath_lines.py`)
+
+- **Driven** (Dec 2026, MacDonnell Road, Margate): only the kerb itself jolts a car that crosses the kerb, strip and footpath, and Grass FX grows on the strip and not on the concrete.
+- **A footpath may be missing on a main road:** one the State built isn't on the council's list, and where OpenStreetMap doesn't have it either that side is grass.
+
 ## Retaining walls (`core/retaining_walls.py`)
 
 - **Not seen in the game yet.** To check: a car stops at a wall's face and isn't thrown by its top edge, and Grass FX doesn't grow through it.
@@ -733,6 +751,8 @@ Phase 1 of the kerbs and footpaths research (`docs/ac-format.md`, "Kerbs and foo
 - **Not on:** a roundabout outside a town (a town one is kerbed round its outer edge: "Roundabouts", "Kerbs round a town roundabout"), slip ramps and forks, bridges (their kerb strip), tunnels, unsealed roads, motorways and fast trunk roads.
 - **The rest of the road stays as it was.** On Grasstree Hill only Risdon Vale's edge is kerbed (1.06-1.35 km), on Brinktop Road Richmond's streets (0-1.2 km), on the Esperance coast road Dover's: the AI line moves only on those stretches. The terrain's triangulation is one Delaunay over the whole corridor, so a few hundred terrain vertices far from a town can differ (diagonals of the lattice's squares, where four points are on a circle); the ground's shape doesn't.
 
+- **Hobart's footpaths come from the council's own areas** (27 Dec 2026, `kerbs.council_paths`), where the mirror holds them. On four streets the width was over 0.5 m out along about a third of their length, and concrete and asphalt were the wrong way round along half of the city centre's and three quarters of York Street's; both now follow the council, but where a building stands in the way. Where OSM's line for a footpath runs behind the kerb and the council's area starts at it, the council's is built, with no grass before it. A path behind a strip of grass is drawn there where OSM has it too, else at the kerb, as wide as it is. Gravel ones are drawn as the rule has it.
+
 ### Street lights from OpenStreetMap
 
 In use where the OSM index was built since they were added. Built on Halifax Street in Adelaide (all 31 lights at their own places), Redfern Street in Canberra (12 of 19) and Northgate Road in Brisbane (none: OSM has seven beside its 1.1 km, so the rule lights it) on 27 Dec 2026; not yet driven in the game.
@@ -743,10 +763,14 @@ In use where the OSM index was built since they were added. Built on Halifax Str
 
 ### Launceston's and the City of Perth's streets (kerbs, parking, street lights, Perth's trees)
 
-In use where the councils' mirror (`kerb_lines`) holds them. Built on St John Street in Launceston and Aberdeen Street and Kings Park Road in Perth on 26 Dec 2026; not yet driven in the game. With and without them: St John Street is kerbed for all 1.2 km, not 0.6 km, with 97 painted bays where there were none; Aberdeen Street has 119 bays, 102 of the city's trees and 80 lights at their own places; Kings Park Road, a divided road, is kerbed for 1.1 km where the rule left it bare.
+In use where the councils' mirror (`kerb_lines`) holds them. Built on St John Street in Launceston and Aberdeen Street and Kings Park Road in Perth on 26 Dec 2026, and driven in the game on 27 Dec: six of six AI cars finish, and the kerbs, bays and lines are flat and even. With and without them: St John Street is kerbed for all 1.2 km, not 0.6 km, with 97 painted bays where there were none; Aberdeen Street has 119 bays, 102 of the city's trees and 80 lights at their own places; Kings Park Road, a divided road, is kerbed for 1.1 km where the rule left it bare.
 
+- **Slip lanes at a divided road's side street end bluntly.** On Kings Park Road, Colin Street's slip lane runs back along the road, 11-15 m to its right. It's drawn as a side road, so it stops with a square end in the grass at 602 m, where the 95 m a side road gets run out. Between its opening and the next (684-708 m) there's no kerb, and the asphalt meets the grass. It comes from how side roads are drawn, not from the council's data.
+- **Some brick walls on Aberdeen Street** (near 160 m and 290 m) show stretched bricks in their lowest metre.
 - **Perth means the inner city.** The City of Perth's data stops at its boundary, and the suburbs are other councils'. They're built by the rules, as before.
 - **Launceston's street trees aren't the council's.** It publishes them with no licence, so they aren't used.
+- **Launceston's retaining walls** are drawn only where the ground stands above the road: on Forest Road and Trevallyn Road, 13 of the 45 stretches recorded beside them. The rest hold the road up, or stand where the 2 m heights show no rise.
+- **Launceston's traffic islands, speed humps and road markings aren't drawn.** The council maps them, but an island in the middle of a road isn't something our roads can have yet, and the markings cover only some streets.
 - **A light's height and arm are estimates** in both cities, by the class of road; only its place is the council's.
 - **Palms are drawn as ordinary street trees** (about 5% of Perth's), since there's no palm model yet.
 - **Signs show one restriction.** A bay that's a loading zone by day and free by night has the day one, and only the first days and hours of it. Launceston's bays were surveyed from 2008 on, so some signs have changed since.
@@ -857,10 +881,32 @@ Hobart's parking bays, yellow no-stopping lines and parking signs from the counc
 - **Speed limits in Western Australia: Main Roads' where mirrored, OSM elsewhere** (26 Dec 2026; `wa_speed_limits`, `providers/wa/speed_zones.py`, CC BY 4.0). The same rule as the other states': they set only the speed signs and the CAMs' limit. The State's default limits are left to OSM's tag, as in NSW. On Mundaring Weir Road in the Perth Hills (12.4 km) they cover all of it and agree with OSM on 93%; on 883 m OSM says 60 and Main Roads 70. Not yet driven in game.
 ## Elevation
 
+- **Roads on 30 m heights had false pitches** (found 27 Dec 2026 on Gorge Road in the Adelaide Hills: 13-15% ramps in six places on a road that follows a river).
+  - Cause: a 30 m cell on a hillside holds the slope above and below as well as the road's bench, so the heights along a winding road wander by several metres over a few hundred. The 240 m filter kept those as hills.
+  - Fix: a 480 m filter on models of 25 m cells or more (`profile.coarse_cutoff`). On nine roads of 11-23 km that also have 1 m or 5 m heights, the 50 m grades built from the 30 m model alone are 2.2 points off those of the finer heights (RMS, in points of grade), 2.8 before; none got worse by over 0.1.
+
+    | Road | Grade error, 240 m filter | 480 m |
+    |---|---|---|
+    | Great Ocean Road, Lorne to Wye River | 4.3 | 2.4 |
+    | Macquarie Pass | 3.2 | 2.2 |
+    | Old Pacific Highway, Hawkesbury River to Calga | 2.7 | 1.9 |
+    | Mount Glorious Road | 3.9 | 2.8 |
+    | Paddys River Road | 2.7 | 2.7 |
+    | Jamberoo Mountain Road | 2.4 | 2.3 |
+    | Mount Samson Road | 2.0 | 1.8 |
+    | Kangaloon Road | 2.5 | 2.2 |
+    | Tidbinbilla Road | 1.4 | 1.5 |
+
+  - What it costs: the road stands further off the 30 m model (over 2 m for 36% of Gorge Road, 13% before), so the ground beside it has to follow (next entry). A longer filter still, or one that trusts the model less where the hillside is steep, gained at most 0.1 point more.
+  - Not changed: Victoria's 10 m model (80 m filter), and the coarse stretches inside a finer model (200 m). Neither was compared with finer heights.
 - **Cliffs and pits beside roads on coarse heights** (found 27 Dec 2026 on random roads in South Australia and Western Australia).
   - Cause: a road on 30 m heights is smoothed over the model's bumps, since at that size they're mostly error, but the ground beside it kept them. Where the road ran through a false hump it stood between sheer walls, and over a false dip beside a pit, inside a roundabout too. With today's smoothing (200 m) that's up to 3.5 m on a 29 km road in the Adelaide Hills; smoothed over 480 m, which gives better grades, such roads stand over 2 m off the ground's height for 9% of the way, by up to 5 m.
   - Fix: the section, mesh and scenery stages raise or lower the ground near such a road by as much as the road was, fading out over 40 to 150 m (`core/coarse_ground.py`). The road's own heights don't change, nor does anything on fine heights, over a bridge's gully or on a tunnel's hill.
   - Still open: the hillside's slope is the 30 m model's, so a real cutting or bench doesn't show.
+- **A fill's bank ended in a cliff** (found 28 Dec 2026 in a game drive on Gorge Road, South Australia, where it looked like a square-sided pit inside a bend).
+  - Cause: the 1:2 bank beside a fill stopped 40 m from the road, and on a hillside that falls faster than 1:2 it was still up to 20 m above the ground there. Along the road it stopped just as suddenly, 5 m past the fill.
+  - Fix (`bridges.embanked`): where 1:2 doesn't reach the ground within 40 m, the bank falls evenly to it, and along the road it fades out over its last 5 m, except at an open deck. The road and the AI lines are the same to the bit.
+- **A reservoir's shore can be a cliff on 30 m heights** (not fixed). The water's level is right, but the model can't see a narrow arm of the water, so the land stays high right up to a shoreline drawn from the map or the satellite: 18 m down to Kangaroo Creek's reservoir, 24 to 40 m from Gorge Road at 9.75 km. The shore there should slope down to the water.
 - **The grade cap drifted the road off a coarse DEM** (the Great Alpine Road on Vicmap's 10 m DEM, found 30 Nov 2026 while building mainland grass).
   - Cause: on a coarse DEM (or a coarse stretch of Tasmania's) the profile caps the grade at 15%, because a hillside road reads the hillside: up to 52% in 90 pinches over 15% on the climb from Harrietville. The cap clipped each pinch and then spread the height the clipping lost (109 m in all) evenly over the rest of the road, so the road sank below the DEM on the climb and caught up a little at a time over 50 km: up to 64 m off (RMS 35.8 m), with the terrain beside it standing in walls. Lyell Highway's 57.8 km coarse stretch had the same, up to 12.7 m (RMS 4.6 m). The DEM was read right: Vicmap's tiles join without a step, its registration is best at no shift on the Dandenongs and Wallan-Whittlesea Road, and it sits 4-10 m under DEM-S along all three Victorian roads, as bare earth under forest should. GA's 5 m has nothing on the Great Alpine Road.
   - Fix: the cap now takes the nearest profile (least total height difference) whose grade never exceeds 15% (`profile.limit_grade`), so each pinch costs only its own height and the road is back on the DEM within a few hundred metres. Where the cap changed the profile, its corners are rounded over 120 m and the result capped again (`profile.cap_grade`), or it held 15% right up to a crest (62 m vertical radius on the Great Alpine Road).

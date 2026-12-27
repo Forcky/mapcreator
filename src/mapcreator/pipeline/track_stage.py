@@ -34,14 +34,13 @@ from mapcreator.core import (damp, far_ground, farm_rows, ferns, hold_lines, lan
                              tunnels)
 from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core.race import crowd as race_crowd, rubber
-from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5,
-                             lane_marks, package, parking, pit_boxes, rain, scenery, shrubs, sign_boards, signal_lines, signals,
-                             signs, spectators, speed_humps, stage_boards, start_line, street_lights, street_trees,
-                             stub_closures, stubs, textures,
-                             tram_wires, treefx, validate)
-from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
-                                    RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
-                                    logic_dummies, spawn_xy)
+from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, distance_signs, furniture, grass, grassfx, junctions, kn5,
+                             lane_marks, online, package, parking, pit_boxes, rain, scenery, shrubs, sign_boards, signal_lines,
+                             signals, signs, spectators, speed_humps, stage_boards, start_line, street_lights, street_trees,
+                             school_zones, stub_closures, stubs, textures, town_names, tram_wires, treefx, validate)
+from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_OUTSIDE_EDGE_M, Layout, RaceGrid, RoadModel,
+                                    gate_distances, gate_ends, grid, layouts_for, leave_out_taken,
+                                    logic_dummies, queue_m, spawn_xy)
 from mapcreator.core.scene import Scene
 from mapcreator.job import Job, name_from_id
 from mapcreator.pipeline import (drawn_once, mesh_stage, profile_stage, race_track, route_stage, scenery_stage,
@@ -225,6 +224,16 @@ def _railway_notes(work: WorkDir) -> list[str]:
     return [railways.ATTRIBUTION_NOTE] + [railways.ESTIMATED_NOTE] * bool(guessed)
 
 
+def _sign_notes(work: WorkDir) -> list[str]:
+    """What's estimated of the signs with a town's name (`core.town_names`), with the towns ahead (`core.distance_signs`) and at school zones
+    (`core.school_zones`), where there are any."""
+    path = work.root / mesh_stage.STAGE / mesh_stage.SIGN_BOARDS
+    stats = work.read_json(mesh_stage.STAGE, mesh_stage.SIGN_BOARDS) if path.exists() else {}
+    return [m.ATTRIBUTION_NOTE for m, key in ((town_names, "made_up_names"), (distance_signs, "made_up_distances"),
+                                           (school_zones, "school_zones"))
+            if stats.get(key)]
+
+
 def _survey_notes(work: WorkDir) -> list[str]:
     """What's surveyed and what's estimated of the barriers and lane widths a road authority's survey gave."""
     along = section_stage.road_survey(work)
@@ -311,7 +320,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     ext.mkdir()
     tree_list = _write_tree_fx(work, ext, without=[(d["x"], d["z"]) for d in dropped if d["what"] == "tree"]
                                + crowding + off_farm,
-                               scene=scene, ground=tree_ground)
+                               scene=scene, ground=tree_ground, settings=settings, lighter=job.lighter_trees)
 
     width = sec["half_left"] + sec["half_right"]
     unsealed = _unsealed(sec)
@@ -385,6 +394,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if place is not None and job.circuit:  # its real start line, whichever way it's driven, and its grid
             road.start_m = road.length - line_at if lay.reverse else line_at
             road.race_grid = RaceGrid.from_fact(place.facts.get("car_grid"))
+        elif race_ctx is not None and race_ctx.finish_m is not None and not lay.reverse:
+            road.run_between(line_at, race_ctx.finish_m)  # a hillclimb, bottom to top; down it, the usual places
         avoid = junctions.layout_intervals(mouths, c["s"], lay.reverse)
         if rings:
             avoid = sorted(avoid + rb_core.layout_intervals(rings, c["s"], lay.reverse))
@@ -421,9 +432,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         logic.append((lay, road, avoid, wider, sorted(board_avoid), gates))
     # The rally stage boards at each layout's own gates (`core.stage_boards`), or a circuit's painted start/finish line
     # (`core.start_line`): in that layout's KN5 alone.
-    if job.circuit:
+    if job.circuit or place is not None:
         (out_root / STAGE_BOARDS).unlink(missing_ok=True)
-        # A race track's start line is painted by its markings (`core.race`), once there are some.
+        # A race track's start line, and a hillclimb's finish, are painted by its markings (`core.race`).
         plain = place is not None and any(name == "markings" for name, _ in race.items())
         boards = {lay.key: stage_boards.Built([] if plain else [start_line.mesh(road, scene.frame, placed[0])], [],
                                               {"boards": 0})
@@ -485,15 +496,19 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     mat_scenes = scenes + ([board_scene] if board_scene is not None else [])
     # Round a roundabout's island the line keeps its room from it (`ai_line.ring_clearance`).
     ring_islands = {lay.key: rb_core.layout_islands(rings, c["s"], lay.reverse) if rings else [] for lay in layouts}
+    _clear_grids([road for _, road, *_ in logic], scenes, built_road)
     lines = {lay.key: ai_line.build(road, scene.frame, end_short_m=AI_END_SHORT_M, islands=ring_islands[lay.key],
                                     start=placed[0] if job.circuit else None)
              for lay, road, _, _, _, placed in logic}
+    hosts, off_road = [], False  # what ONLINE.txt says of each layout
     race_built = {}
     if place is not None:  # what a race track's items give each layout (`core.race`)
         own_ctx = {lay.key: own for lay, _, own in drives or []}
-        for lay, road, *_ in logic:
-            race_built[lay.key] = race_track.layout(
-                dataclasses.replace(own_ctx.get(lay.key, race_ctx), grid=grid(road), line=lines[lay.key]), lay)
+        for lay, road, _, _, _, placed in logic:
+            ctx = dataclasses.replace(own_ctx.get(lay.key, race_ctx), grid=grid(road), line=lines[lay.key])
+            if not job.circuit:  # its lines are painted at its own gates, whichever way it's driven
+                ctx.start_m, ctx.finish_m = (road.length - d if lay.reverse else d for d in placed)
+            race_built[lay.key] = race_track.layout(ctx, lay)
         mat_scenes.append(_race_scene(race_built, scene.frame, out_root))
     tex, mats, mat_index = _materials_and_textures(settings, mat_scenes)
     _tunnel_materials(scene.meshes, mats, mat_index)
@@ -541,13 +556,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             usual_places = (road.start_m, *((placed[0] + k * road.length / len(placed)) % road.length for k in (1, 2)))
         else:
             gates = dict(zip(("start", "finish"), placed))
-            usual_places = (GATE_FROM_END_M, finish_distance(road.length))
+            usual_places = (road.start_m, road.finish)
         extra = race_built.get(lay.key)
         if extra is not None:
             dummies = race_track.with_dummies(dummies, extra.dummies)
         moved = {k: round(d - usual, 1) for (k, d), usual in zip(gates.items(), usual_places)
                  if abs(d - usual) > 1e-6}
         pits = sum(1 for d in dummies if d.name.startswith("AC_PIT_"))
+        stands = {d.name: d.position for d in dummies}  # on the road, the pit boxes are the grid's own spots
+        off_road = not np.allclose(stands["AC_PIT_0"], stands["AC_START_0"])
         kdummies = [kn5.Kn5Dummy(d.name, kn5.dummy_matrix(d.position, d.forward, d.up)) for d in dummies]
         kn5_name = f"{job.track_id}_{key}.kn5" if key else f"{job.track_id}.kn5"
         own = own_meshes[lay.key, condition]
@@ -636,7 +653,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         mid = len(road.e) // 2
         lon, lat = lonlat.transform(road.e[mid], road.n[mid])
         description = (
-            f"{what}, generated from open data by mapcreator.{unsealed_note}{tight}{damp.ABOUT[condition]} "
+            f"{what}, generated from open data by mapcreator.{unsealed_note}{tight}{damp.ABOUT[condition]}"
+            + (LIGHTER_TREES if job.lighter_trees else "") + " "
             + " ".join(a.line().rstrip(".") + "." for a in attributions)
             + " Requires Custom Shaders Patch (CSP)."
             + " Not affiliated with or endorsed by Kunos Simulazioni."
@@ -652,6 +670,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         package.outline_png(xz).save(ui_dir / "outline.png")
         package.preview_png(shade, alpha, pframe, xz).save(ui_dir / "preview.png")
 
+        hosts.append(online.Host(name, key or "", pits))
         summary["layouts"][key or "main"] = {
             "name": name, "kn5": kn5_name, "length_m": round(road.length, 1), "ai_points": len(line.pos),
             "grid": pits,
@@ -668,6 +687,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         } | ({"gates_m": {k: round(d, 1) for k, d in gates.items()},
               "pits_off_road": len(boxes) if len(boxes) >= 2 else 0} if job.circuit else {}) | ({"gates_moved_m": moved} if moved else {})
 
+    _write_text(track_dir / online.FILE, online.notes(title, job.track_id, hosts, off_road=off_road), encoding="utf-8")
     power_geo = work.root / scenery_stage.STAGE / "power.geojson"
     if power_geo.exists():
         shutil.copyfile(power_geo, track_dir / "power.geojson")
@@ -685,8 +705,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                           if (work.root / mesh_stage.STAGE / name).exists()]
                        + [m.ATTRIBUTION_NOTE for m in (bus_stops, speed_humps) if m.MATERIAL in mat_index]
                        + [m.ATTRIBUTION_NOTE for m in (tram_wires, rail_wires) if m.WIRE_MATERIAL in mat_index]
+                       + _sign_notes(work)
                        + _survey_notes(work)
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
+                       + [TIMBER_LINE] * any(b.get("timber") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
                        + [SPECTATORS_LINE] * (crowd_scene is not None)
                        + [landmarks.ATTRIBUTION_NOTE] * (work.root / scenery_stage.STAGE
@@ -880,6 +902,37 @@ def wide_start_gate(road: RoadModel, frame, built_road: validate.RoadSurface, wi
     return [(at - 0.5, at + 0.5, here + more)] if more else []
 
 
+GRID_SLACK_M = 0.1  # a longer grid's spots are held to the validator's own rules, and this much more
+
+
+def _clear_grids(roads: list[RoadModel], scenes: list[Scene], built_road: validate.RoadSurface) -> None:
+    """Leaves out the longer grids' spots the validator would refuse (`layout.leave_out_taken`), as it measures them: with
+    a post, pole or trunk too near, a kerb, or no road under them at the height planned. Trees and street lights were kept
+    off them, but a sign, a gate post or a power pole stands where it really is."""
+    from scipy.spatial import cKDTree
+
+    meshes, frame = [m for s in scenes for m in s.meshes], scenes[0].frame
+    solid = validate.keeps_off_spawns(meshes)
+    posts = cKDTree(solid) if len(solid) else None
+    kerb = [np.asarray(m.positions, float)[np.asarray(m.triangles)][:, :, [0, 2]] for m in meshes
+            if kerbs_core.is_ramp(m.name) or kerbs_core.is_pram(m.name)]
+    ramps = shapely.STRtree(shapely.polygons(np.concatenate(kerb))) if kerb else None
+    low, high = validate.SPAWN_HEIGHT
+
+    def clear(at: np.ndarray) -> bool:
+        x, y, z = at
+        h = built_road.height(x, z, below=y + 1.0)
+        return (h is not None and low <= y - h <= high
+                and (posts is None or posts.query([x, z])[0] >= validate.TRUNK_SPAWN_CLEARANCE_M + GRID_SLACK_M)
+                and (ramps is None or not len(ramps.query(shapely.Point(x, z), predicate="dwithin",
+                                                          distance=validate.SPAWN_KERB_MIN_M + GRID_SLACK_M))))
+
+    for road in roads:
+        n = leave_out_taken(road, frame, clear)
+        if n:
+            log.info("grid: %d places left out, with something too near them; %d left", n, len(grid(road)))
+
+
 def _stage_boards(logic: list, scene: Scene, work: WorkDir) -> dict[str, stage_boards.Built]:
     """Each layout's stage boards (`core.stage_boards`), by layout key, from its own gates as `logic_dummies` places
     them: planned clear of its mouths and the like (`board_avoid`), standing on the mesh stage's ground, and none left
@@ -887,7 +940,7 @@ def _stage_boards(logic: list, scene: Scene, work: WorkDir) -> dict[str, stage_b
     plans = {}
     areas = []
     for lay, road, _avoid, _wider, board_avoid, (start, finish) in logic:
-        spots = stage_boards.plan(road.length, start, finish, board_avoid)
+        spots = stage_boards.plan(road.length, start, finish, board_avoid, queue_m(road))
         plans[lay.key] = (spots, start, finish)
         for sp in spots:
             if sp.d_m is not None:
@@ -1072,12 +1125,12 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
     over = stub_closures.TopSurface(meshes, frame, [(*lo, *hi)], prefixes=OVER_THE_ROAD)
     built_road = validate.RoadSurface([_physics_node(m) for m in meshes if validate.is_road_mesh(m.name)])
 
-    # Set back from where cars run wide, a column is out where buildings may be, and on ground of any shape, as a mapped
+    # Set back from where cars run wide or cut in, a column is out where buildings may be, and on ground of any shape, as a mapped
     # one is at its own place.
     wide = np.flatnonzero(plan.wide["L"] | plan.wide["R"]) if plan.wide is not None else []
     around = [(*c["xy"][i] - WIDE_REACH_M, *c["xy"][i] + WIDE_REACH_M) for i in wide[::5]]
     roofs = stub_closures.TopSurface(meshes, frame, around, prefixes=("BUILDING_",)) if around else None
-    reach = street_lights.COLUMN_NUDGE_M + 1.0
+    reach = street_lights.POLE_REACH_M + 1.0  # further than a mapped column moves
     beside = around + [(e - reach, n - reach, e + reach, n + reach) for e, n in plan.columns[:, 2:4]]
     ground = (stub_closures.TopSurface(meshes, frame, beside, prefixes=stub_closures.GROUND_PREFIXES
                                        + (kerbs_core.FOOTWAY,)) if beside else None)
@@ -1096,7 +1149,8 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
         standing=street_lights.obstacles(meshes + [m for b in boards.values() for m in b.meshes], frame),
         under=(lambda e, n: bool(np.isfinite(over(e, n)))) if len(over.tri) else None, on_road=on_road,
         ground=ground, mouths=mouths, indoors=(lambda en: np.isfinite(roofs(*en.T))) if roofs is not None else None,
-        parapets=bridges_core.masks(mesh_stage.built_bridges(work), len(c["s"])))
+        parapets=bridges_core.masks(mesh_stage.built_bridges(work), len(c["s"])),
+        poles=street_lights.power_poles(meshes, frame) if len(plan.columns) else ())
     built = street_lights.build(lights, missed, frame)
     work.write_json(STAGE, STREET_LIGHTS, {"version": street_lights.FORMAT_VERSION, **built.stats,
                                            "drawn": built.records(c["s"])})
@@ -1212,13 +1266,24 @@ def _stand_trunks(scenes: list[Scene], ground) -> None:
                  scenery.MOVED_M)
 
 
-def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (),
-                   scene: Scene | None = None, ground=None) -> tuple[str, int, list[str]] | None:
+def _lighter_trees(work: WorkDir, frame, p: dict, model_height: np.ndarray) -> np.ndarray:
+    """Which of the trees `p` (as `placement.npz` has them) the lighter trees keep (`treefx.thinned`)."""
+    c, sec = work.arrays(profile_stage.STAGE, "centreline.npz"), work.arrays(section_stage.STAGE, "section.npz")
+    e, n, h = frame.from_ac(np.asarray(p["pos"], float))
+    xy = np.column_stack([e, n])
+    edge, station = scenery.edge_distance(xy, c["xy"], c["heading"], sec["half_left"], sec["half_right"])
+    rise = (h - c["z"][station]) / np.maximum(edge, 1.0)
+    return treefx.thinned(xy, model_height[p["model"]] * p["size"], edge, rise)
+
+
+def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (), scene: Scene | None = None, ground=None,
+                   settings: Settings | None = None, lighter: bool = False) -> tuple[str, int, list[str]] | None:
     """Copy the 3D tree models into extension/trees and write their list. Returns (list path, trees, models). `without`: AC
     x/z of trunks whose colliders were dropped off the road (`_drop_colliders_on_road`): their trees go too. The trees are
     stood on `ground` (`_tree_ground`), as their trunks' colliders are: the scenery stage, which places them on the height
     data, runs beside the mesh stage, which raises and cuts the ground along the road. With the mesh stage's `scene`, the
-    bushes are stood on its ground by their whole spread (`_stand_bushes`)."""
+    bushes are stood on its ground by their whole spread (`_stand_bushes`). `lighter`: the job's lighter trees, fewer away
+    from the road (`_lighter_trees`)."""
     fx = work.root / scenery_stage.STAGE / "treefx"
     placement = fx / "placement.npz"
     if not placement.exists():
@@ -1241,6 +1306,10 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (),
     if not len(p["model"]):
         return None
     names = [str(n) for n in p["names"]]
+    if lighter:
+        keep = _lighter_trees(work, scene.frame, p, np.array([drawn_once.tree(settings, name).box[0] for name in names]))
+        p |= {key: p[key][keep] for key in ("pos", "model", "angle", "size", "width")}
+        log.info("lighter trees: %d of %d", int(keep.sum()), len(keep))
     out = ext / "trees"
     out.mkdir()
     for name in names:
@@ -1370,6 +1439,13 @@ ARCHES_LINE = ("The stone or brick arches under this road's old bridges are part
                "measured.")
 
 
+# And of one that crosses a timber bridge (`core.timber_bridges`).
+TIMBER_LINE = ("The timber bridges on this road are listed as timber by the road authority, and drawn to the common "
+               "form in Queensland's maintenance manual: their piers, piles, girders and rails aren't measured.")
+
+
+# In the description of a track with the lighter trees (`Job.lighter_trees`), which goes by the same name.
+LIGHTER_TREES = " With lighter trees, for VR and older PCs."
 # And of a track with deciduous trees (`treefx.seasons`).
 SEASONS_LINE = ("The deciduous trees' autumn colour follows the date set in the game (with CSP's Weather FX on), on "
                 "estimated dates. Where no source names a tree's species, whether it's deciduous is estimated too.")

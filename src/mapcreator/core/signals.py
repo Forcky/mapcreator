@@ -941,6 +941,8 @@ class _Road:
         # How far beyond the road's edge a post stands on the verge at the least, per side and station, or None: behind
         # a sealed shoulder (`shoulders.posts`).
         self.clear = clear
+        # And how much further just past where the road narrows (`furniture.narrowing`).
+        self.back = {side: furniture.narrowing(self.s, half) for side, half in self.half.items()}
 
     def index(self, station: float) -> int:
         return int(np.clip(np.searchsorted(self.s, station), 0, len(self.s) - 1))
@@ -958,16 +960,17 @@ class _Road:
     def place(self, i: int, side: str, beyond: float,
               behind: float = kerbs_core.POST_BEHIND_M) -> tuple[float, float, float]:
         """A post's place `beyond` the road's edge on the verge at station i (`verge`), and the ground's height there; on
-        a kerbed stretch, on the footpath `behind` the kerb face instead (Q10)."""
+        a kerbed stretch, on the footpath `behind` the kerb face instead (Q10). Further out just past where the road
+        narrows: a street name post in Adelaide stood in the way of cars along the wider road's edge."""
         sign = 1.0 if side == "L" else -1.0
         edge_h = self.z[i] - self.slope[side][i] * self.half[side][i]
         kerbed = self.kerbs.offset(side, i, behind) if self.kerbs is not None else None
         if kerbed is not None:
-            beyond = kerbed
+            beyond = kerbed + float(self.back[side][i])
             self.kerbs.placed.add((side, int(i)))
             h = edge_h + self.kerbs.rise(side, i, beyond)
         else:
-            beyond = self.verge(i, side, beyond)
+            beyond = self.verge(i, side, beyond) + float(self.back[side][i])
             h = edge_h - beyond * VERGE_FALL
         off = self.half[side][i] + beyond
         e, n = self.xy[i] + self.left(i) * sign * off
