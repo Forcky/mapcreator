@@ -61,6 +61,7 @@ from mapcreator.core import streets as streets_core
 from mapcreator.core import retaining_walls
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
+from mapcreator.core import tram_wires
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import water as water_core
 from mapcreator.core.race import barriers as race_barriers
@@ -361,8 +362,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~on_ramp if keep_trees is None else keep_trees & ~on_ramp
         pram_cleared = before - int(keep_trees.sum())
-    # Bus stops (`core.bus_stops`, the section stage's plan): no tree through a shelter or a stop's post.
-    stops_zone = bus_core.zone(section_stage.bus_stops(work, job), section_stage.verge_road(c, sec))
+    # Bus stops (`core.bus_stops`, the section stage's plan): no tree through a shelter or a stop's post, nor through a
+    # tram wire's pole (`core.tram_wires`).
+    stops_zone = _with(bus_core.zone(section_stage.bus_stops(work, job), section_stage.verge_road(c, sec)),
+                       tram_wires.zone(section_stage.tram_poles(work)))
     stops_cleared = 0
     if stops_zone is not None and len(trees):
         shapely.prepare(stops_zone)
