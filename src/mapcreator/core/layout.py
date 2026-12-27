@@ -114,6 +114,7 @@ SPAWN_NUDGE_ACROSS_M = 0.07
 # much past the mouth's end (the mouth already has its margin), by at most GATE_SHIFT_MAX_M. A start gate moved back
 # stays this far ahead of the grid's front spot, so the front car starts behind the line.
 GATE_CLEAR_M = 0.5
+START_LEAST_M = 12.0  # a start line given its place has room for a car behind it, clear of the end wall
 GATE_SHIFT_MAX_M = 40.0
 # With nowhere clear that near, as beside a wide junction or another carriageway, a gate that must fit moves this far:
 # a stage timed from a little further along beats a build that fails.
@@ -191,6 +192,15 @@ class RoadModel:
     race_grid: RaceGrid | None = None  # a race track's painted grid
     taken: frozenset[int] = frozenset()  # grid spots left out, as something solid stands too near (`leave_out_taken`)
     finish_m: float | None = None  # the finish gate's place where it isn't `finish_distance`'s
+    own_start: bool = False  # a hillclimb from its own start line (`run_between`): the usual grid, however far in that is
+
+    def run_between(self, start: float | None, finish: float | None) -> None:
+        """Put a point-to-point layout's start and finish gates at these places, as near as its road leaves room for:
+        a car behind the start, and the shortest run-off after the finish."""
+        if start is not None:
+            self.start_m, self.own_start = max(start, START_LEAST_M), True
+        if finish is not None:
+            self.finish_m = min(finish, self.length - GATE_FROM_END_M)
 
     @property
     def finish(self) -> float:
@@ -300,7 +310,7 @@ def queue_m(road: RoadModel) -> float:
     """The road a long grid's cars need between the finish gate and the STOP board, to wait at it one behind the other; 0
     where the run-off is wide enough for two abreast all along, as they queue closer there (24 cars took 53 m on Grasstree
     Hill), and for the usual grid."""
-    if road.closed or road.start_m <= GATE_FROM_END_M:
+    if not _start_moved_in(road):
         return 0.0
     past = np.arange(finish_distance(road.length), road.length - AI_END_SHORT_M, GRID_ROW_M)
     if min(_room(road, float(d)) for d in past) >= GRID_SIDE_M:
@@ -319,11 +329,17 @@ def grid(road: RoadModel) -> list[tuple[float, float]]:
     """
     if road.race_grid is not None:
         spots = _painted_grid(road, road.race_grid)
-    elif road.closed or road.start_m <= GATE_FROM_END_M:
-        spots = _usual_grid(road, road.start_m, CARS_MAX if road.closed else GRID_MAX)
-    else:
+    elif _start_moved_in(road):
         spots = _long_grid(road, road.start_m)
+    else:
+        spots = _usual_grid(road, road.start_m, CARS_MAX if road.closed else GRID_MAX)
     return [spot for k, spot in enumerate(spots) if k not in road.taken]
+
+
+def _start_moved_in(road: RoadModel) -> bool:
+    """Whether `start_place` put the start gate further in than usual, for a long grid. A hillclimb's own start line isn't
+    that: its cars leave one at a time, so the first stands on the centreline as on any usual grid."""
+    return not road.closed and not road.own_start and road.start_m > GATE_FROM_END_M
 
 
 def _painted_grid(road: RoadModel, g: RaceGrid) -> list[tuple[float, float]]:
@@ -391,7 +407,7 @@ def leave_out_taken(road: RoadModel, frame: LocalFrame, clear: Callable[[np.ndar
     post, pole or trunk beside the road is there first. How many it left out. The first GRID_MAX of a circuit and every spot
     of a usual grid stay, as they did before there were more; and never fewer than one."""
     first = GRID_MAX if road.closed else 0
-    if road.race_grid is not None or not (road.closed or road.start_m > GATE_FROM_END_M):
+    if road.race_grid is not None or not (road.closed or _start_moved_in(road)):
         return 0
     road.taken = frozenset()
     spots = [np.array(spawn_at(road, frame, d, offset)) for name, d, offset in spawn_spots(road)
@@ -523,7 +539,10 @@ def spawn_spots(road: RoadModel) -> list[tuple[str, float, float]]:
     """Every spawn's (dummy name, distance along the layout, offset from the centreline, + = left): the grid's pit
     and start spots, then the hot-lap spawn, each nudged off the road mesh's vertices (SPAWN_NUDGE_ALONG_M). They keep
     their usual places whatever the gates do."""
-    spots = [*grid(road), (road.start_m - HOTLAP_BEFORE_GATE_M, 0.0)]
+    hotlap = road.start_m - HOTLAP_BEFORE_GATE_M
+    if not road.closed and hotlap < GRID_CLEAR_OF_START_M:  # no road to run up on: a standing start
+        hotlap = road.start_m - SPAWN_BEFORE_GATE_M
+    spots = [*grid(road), (hotlap, 0.0)]
     # Off the road mesh's vertices (SPAWN_NUDGE_ALONG_M): a centreline spot moves to the left, a pair's spot outward.
     spots = [(d + SPAWN_NUDGE_ALONG_M, offset + (SPAWN_NUDGE_ACROSS_M if offset >= 0 else -SPAWN_NUDGE_ACROSS_M))
              for d, offset in spots]

@@ -83,6 +83,10 @@ class Region:
     # asphalt where nobody says (`core.kerbs`): of those OSM has a surface for, 75 to 92 in 100 are concrete in every state
     # but Tasmania, where 56 are asphalt (Dec 2026).
     paths: Callable[[tuple, Settings], list] | None = None
+    # A council's footpaths are among them where its mirror has them: the credits of each such `Street.source`, and the
+    # area by bbox (one geometry in the region's CRS, or None) they're whole in, where a side with none mapped has none.
+    paths_attributions: dict[str, list[Attribution]] = field(default_factory=dict)
+    whole_paths: Callable[[tuple, Settings], object] | None = None
     asphalt_footpaths: bool = False
     # Mapped fences, walls and hedges by bbox (`core.mapped_fences.Mapped`s), or None.
     fences: Callable[[tuple, Settings], list] | None = None
@@ -101,6 +105,10 @@ class Region:
     # back edge on a kerbed town road (`core.kerbs`). Without them, footpaths take the standard widths.
     parcels: Callable[[tuple, Settings], list] | None = None
     parcels_attribution: Attribution | None = None
+    # What the bridges in a bbox are built of, from a road authority's register, as `core.timber_bridges.styles` takes
+    # them; or None. The route's own timber bridges are drawn as timber.
+    bridge_register: Callable[[tuple, Settings], list[dict]] | None = None
+    bridge_register_attribution: Attribution | None = None
     # The councils' own kerb lines for a list of bboxes (`providers.councils.kerb_lines.KerbLines`), or None: they set
     # where a town road's kerb stands, where they have one (`core.kerbs`). The callable returns None without a mirror.
     kerb_lines: Callable[[list, Settings], object] | None = None
@@ -108,8 +116,9 @@ class Region:
     # in the nature strips and footpaths beside that council's own kerbs (`core.street_trees`). The callable returns
     # None without a mirror, or with one that has no trees.
     street_trees: Callable[[list, Settings], object] | None = None
-    # A government's street light columns for a list of bboxes, a row each (e, n, height, arm; metres), or None: they
-    # stand at their own places beside the road (`core.street_lights`). The callable returns None without a mirror.
+    # A government's street light columns for a list of bboxes, a row each (e, n, height, arm; metres; then 1 for one
+    # on a timber pole, where that's known), or None: they stand at their own places beside the road
+    # (`core.street_lights`). The callable returns None without a mirror.
     street_lights: Callable[[list, Settings], object] | None = None
     street_lights_attribution: Attribution | None = None
     # And OSM's, mapped here and there: used where they run along a road (`core.street_lights.with_traced`).
@@ -432,7 +441,7 @@ def _act_street_lights(boxes, settings: Settings):
 
 def _council_street_lights(epsg: int) -> Callable[[list, Settings], object]:
     """A council's street lights in the boxes (in `epsg`), each once, from the kerb lines' mirror (`kerb_lines`; or, in
-    development, `live` from its server): Launceston's in Tasmania, the City of Perth's in MGA zone 50
+    development, `live` from its server): Launceston's in Tasmania, the City of Perth's in MGA zone 50, the City of Moreton Bay's in zone 56
     (`providers.councils.street_lights.AREAS`). None where it's not set, the mirror has none, or no box is in its area."""
 
     def lights(boxes, settings: Settings):
@@ -913,6 +922,51 @@ def _osm_streets(epsg: int, what: str = "ways") -> Callable[[tuple, Settings], l
 def _osm_paths(epsg: int) -> Callable[[tuple, Settings], list]:
     """OSM's footpaths and bike paths in a box, as `_osm_streets` has its streets."""
     return _osm_streets(epsg, "paths")
+
+
+def _council_paths(bbox: tuple, epsg: int, settings: Settings):
+    """The City of Moreton Bay's footpaths in a box and the area they're whole in (`providers.councils.footpath_lines`), from
+    the kerb lines' mirror (`kerb_lines`; or, in development, `live` from its server); None where it's not set, the mirror
+    has none or can't be read, or the box isn't near its area."""
+    from mapcreator.providers.councils import footpath_lines as fl
+
+    if not settings.kerb_lines or not fl.sources_for(bbox, epsg):
+        return None
+    try:
+        return (fl.live(bbox, settings.cache_dir, settings.user_agent, epsg) if settings.kerb_lines == "live"
+                else fl.read(settings.kerb_lines, bbox, epsg))
+    except Exception as e:  # noqa: BLE001 - OSM's alone, as without a mirror
+        log.warning("council footpaths unavailable (%s: %s); OSM's", type(e).__name__, e)
+        return None
+
+
+def _paths_with_councils(epsg: int) -> Callable[[tuple, Settings], list]:
+    """The footpaths and bike paths in a box: a council's own, and OSM's where it has none."""
+    osm = _osm_paths(epsg)
+
+    def paths(bbox: tuple, settings: Settings) -> list:
+        from mapcreator.providers.councils import footpath_lines as fl
+
+        got = _council_paths(bbox, epsg, settings)
+        return osm(bbox, settings) if got is None else fl.with_osm(got[0], osm(bbox, settings))
+
+    return paths
+
+
+def _whole_paths(epsg: int) -> Callable[[tuple, Settings], object]:
+    """Where a council's footpaths are whole, by box."""
+
+    def area(bbox: tuple, settings: Settings):
+        got = _council_paths(bbox, epsg, settings)
+        return None if got is None else got[1]
+
+    return area
+
+
+def _paths_attributions() -> dict[str, list[Attribution]]:
+    from mapcreator.providers.councils.footpath_lines import ATTRIBUTIONS
+
+    return ATTRIBUTIONS
 
 
 def _osm_fences(epsg: int) -> Callable[[tuple, Settings], list]:
@@ -1648,6 +1702,54 @@ def _mainland_parcels(epsg: int) -> Callable[[tuple, Settings], object]:
     return parcels
 
 
+def _qld_bridges(epsg: int) -> Callable[[tuple, Settings], list[dict]]:
+    """The register of bridges on Queensland's State roads (`providers.qld.state_bridges`), where a box touches
+    Queensland; none elsewhere, or where the service fails (logged): those bridges keep the generic look."""
+
+    def register(bbox: tuple, settings: Settings) -> list[dict]:
+        from mapcreator.providers.qld import state_bridges
+        from mapcreator.regions import states
+
+        x0, y0, x1, y1 = bbox
+        lon, lat = Transformer.from_crs(epsg, LONLAT_CRS, always_xy=True).transform(
+            [x0, x1, x1, x0, (x0 + x1) / 2], [y0, y0, y1, y1, (y0 + y1) / 2])
+        if not states.may_be_in(states.QUEENSLAND, lon, lat):
+            return []
+        try:
+            return state_bridges.bridges(bbox, epsg, settings)
+        except Exception as e:  # noqa: BLE001 - the generic bridge stands in
+            log.warning("%s unavailable (%s: %s); its bridges keep the generic look", state_bridges.SOURCE,
+                        type(e).__name__, e)
+            return []
+
+    return register
+
+
+def _qld_bridges_attribution() -> Attribution:
+    from mapcreator.providers.qld.state_bridges import ATTRIBUTION
+
+    return ATTRIBUTION
+
+
+def _wa_bridges(epsg: int) -> Callable[[tuple, Settings], list[dict]]:
+    """Western Australia's timber bridges, and those beside them (`providers.wa.bridges`), placed in `epsg`."""
+
+    def register(bbox: tuple, settings: Settings) -> list[dict]:
+        from mapcreator.providers.wa import bridges
+
+        to_xy = Transformer.from_crs(LONLAT_CRS, epsg, always_xy=True)
+        box = to_xy.transform_bounds(*bbox, direction="INVERSE")
+        return [{**b, "xy": to_xy.transform(b["lon"], b["lat"])} for b in bridges.bridges(box)]
+
+    return register
+
+
+def _wa_bridges_attribution() -> Attribution:
+    from mapcreator.providers.wa.bridges import ATTRIBUTION
+
+    return ATTRIBUTION
+
+
 def _mainland_road_points() -> tuple:
     """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South
     Wales, and Victoria (gates and cattle grids)."""
@@ -1730,12 +1832,19 @@ def australia(zone: int) -> Region:
                   sand=_osm_sand(epsg),
                   street_items=_osm_street_items(epsg),
                   streets=_osm_streets(epsg),
-                  paths=_osm_paths(epsg),
+                  # With the City of Moreton Bay's own (`providers.councils.footpath_lines`), in MGA zone 56.
+                  paths=_paths_with_councils(epsg) if zone == 56 else _osm_paths(epsg),
+                  paths_attributions=_paths_attributions() if zone == 56 else {},
+                  whole_paths=_whole_paths(epsg) if zone == 56 else None,
                   fences=_osm_fences(epsg),
                   mapped_trees=_osm_trees(epsg),
                   house_drives=True, yard_fences=True, letterboxes=True,
                   buildings_credits=_mainland_buildings_credits(),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
+                  bridge_register=(_qld_bridges(epsg) if zone in (54, 55, 56) else
+                                   _wa_bridges(epsg) if zone in (49, 50, 51, 52) else None),
+                  bridge_register_attribution=(_qld_bridges_attribution() if zone in (54, 55, 56) else
+                                               _wa_bridges_attribution() if zone in (49, 50, 51, 52) else None),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
                   traced_lights=_osm_street_lights(epsg),
                   places=_osm_places(epsg), places_ahead=_osm_places_ahead(epsg), school_zone_end_signs=_in_nsw(epsg),
@@ -1790,10 +1899,12 @@ def australia(zone: int) -> Region:
                   street_trees={50: _council_street_trees(28350), 54: _council_street_trees(28354),
                                 55: _au55_street_trees,
                                 56: _council_street_trees(28356)}.get(zone),
-                  # The ACT's street lights, and the City of Perth's.
-                  street_lights={50: _council_street_lights(28350), 55: _act_street_lights}.get(zone),
+                  # The ACT's street lights, and the Cities of Perth's and Moreton Bay's.
+                  street_lights={50: _council_street_lights(28350), 55: _act_street_lights,
+                                 56: _council_street_lights(28356)}.get(zone),
                   street_lights_attribution=_act_lights_attribution() if zone == 55 else
-                  _council_lights_attribution("perth_lights") if zone == 50 else None,
+                  _council_lights_attribution({50: "perth_lights", 56: "moreton_bay_lights"}[zone])
+                  if zone in (50, 56) else None,
                   # Victoria's town trees, one by one with their heights (`providers.vic.town_trees`).
                   town_trees=_vic_town_trees(epsg) if zone in (54, 55) else None)
 

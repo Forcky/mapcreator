@@ -191,7 +191,7 @@ def test_nature_strips_before_mapped_footpaths_beside_the_land_parcels(tmp_path)
     plan.path = {"L": np.where(s >= 20, 2.5, 0.0), "R": np.zeros(n)}
     plan.paved = {"L": np.where((s >= 20) & (s < 60), 2.5, 0.0), "R": np.zeros(n)}
     plan.strip = {"L": s >= 60, "R": s < 0}
-    footpath, strip = section_stage._combined_footpaths(plan, c, [STATE])
+    footpath, strip = section_stage._combined_footpaths(plan, c, [STATE], [OSM_STREETS])
     assert footpath.credits == [STATE] and strip.credits == [OSM_STREETS, STATE]
     assert (footpath.properties["edge_of"], strip.properties["edge_of"], strip.properties["from_m"]) == (
         "footpath", "nature strip", 60)

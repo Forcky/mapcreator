@@ -394,6 +394,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if place is not None and job.circuit:  # its real start line, whichever way it's driven, and its grid
             road.start_m = road.length - line_at if lay.reverse else line_at
             road.race_grid = RaceGrid.from_fact(place.facts.get("car_grid"))
+        elif race_ctx is not None and race_ctx.finish_m is not None and not lay.reverse:
+            road.run_between(line_at, race_ctx.finish_m)  # a hillclimb, bottom to top; down it, the usual places
         avoid = junctions.layout_intervals(mouths, c["s"], lay.reverse)
         if rings:
             avoid = sorted(avoid + rb_core.layout_intervals(rings, c["s"], lay.reverse))
@@ -430,9 +432,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         logic.append((lay, road, avoid, wider, sorted(board_avoid), gates))
     # The rally stage boards at each layout's own gates (`core.stage_boards`), or a circuit's painted start/finish line
     # (`core.start_line`): in that layout's KN5 alone.
-    if job.circuit:
+    if job.circuit or place is not None:
         (out_root / STAGE_BOARDS).unlink(missing_ok=True)
-        # A race track's start line is painted by its markings (`core.race`), once there are some.
+        # A race track's start line, and a hillclimb's finish, are painted by its markings (`core.race`).
         plain = place is not None and any(name == "markings" for name, _ in race.items())
         boards = {lay.key: stage_boards.Built([] if plain else [start_line.mesh(road, scene.frame, placed[0])], [],
                                               {"boards": 0})
@@ -502,9 +504,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     race_built = {}
     if place is not None:  # what a race track's items give each layout (`core.race`)
         own_ctx = {lay.key: own for lay, _, own in drives or []}
-        for lay, road, *_ in logic:
-            race_built[lay.key] = race_track.layout(
-                dataclasses.replace(own_ctx.get(lay.key, race_ctx), grid=grid(road), line=lines[lay.key]), lay)
+        for lay, road, _, _, _, placed in logic:
+            ctx = dataclasses.replace(own_ctx.get(lay.key, race_ctx), grid=grid(road), line=lines[lay.key])
+            if not job.circuit:  # its lines are painted at its own gates, whichever way it's driven
+                ctx.start_m, ctx.finish_m = (road.length - d if lay.reverse else d for d in placed)
+            race_built[lay.key] = race_track.layout(ctx, lay)
         mat_scenes.append(_race_scene(race_built, scene.frame, out_root))
     tex, mats, mat_index = _materials_and_textures(settings, mat_scenes)
     _tunnel_materials(scene.meshes, mats, mat_index)
@@ -703,6 +707,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        + _sign_notes(work)
                        + _survey_notes(work)
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
+                       + [TIMBER_LINE] * any(b.get("timber") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
                        + [SPECTATORS_LINE] * (crowd_scene is not None)
                        + [landmarks.ATTRIBUTION_NOTE] * (work.root / scenery_stage.STAGE
@@ -1125,7 +1130,7 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
     wide = np.flatnonzero(plan.wide["L"] | plan.wide["R"]) if plan.wide is not None else []
     around = [(*c["xy"][i] - WIDE_REACH_M, *c["xy"][i] + WIDE_REACH_M) for i in wide[::5]]
     roofs = stub_closures.TopSurface(meshes, frame, around, prefixes=("BUILDING_",)) if around else None
-    reach = street_lights.COLUMN_NUDGE_M + 1.0
+    reach = street_lights.POLE_REACH_M + 1.0  # further than a mapped column moves
     beside = around + [(e - reach, n - reach, e + reach, n + reach) for e, n in plan.columns[:, 2:4]]
     ground = (stub_closures.TopSurface(meshes, frame, beside, prefixes=stub_closures.GROUND_PREFIXES
                                        + (kerbs_core.FOOTWAY,)) if beside else None)
@@ -1144,7 +1149,8 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
         standing=street_lights.obstacles(meshes + [m for b in boards.values() for m in b.meshes], frame),
         under=(lambda e, n: bool(np.isfinite(over(e, n)))) if len(over.tri) else None, on_road=on_road,
         ground=ground, mouths=mouths, indoors=(lambda en: np.isfinite(roofs(*en.T))) if roofs is not None else None,
-        parapets=bridges_core.masks(mesh_stage.built_bridges(work), len(c["s"])))
+        parapets=bridges_core.masks(mesh_stage.built_bridges(work), len(c["s"])),
+        poles=street_lights.power_poles(meshes, frame) if len(plan.columns) else ())
     built = street_lights.build(lights, missed, frame)
     work.write_json(STAGE, STREET_LIGHTS, {"version": street_lights.FORMAT_VERSION, **built.stats,
                                            "drawn": built.records(c["s"])})
@@ -1416,6 +1422,11 @@ RACE_ESTIMATES_LINE = ("Some of the race track's details are estimated: where no
 ARCHES_LINE = ("The stone or brick arches under this road's old bridges are partly estimated: their number, spans and "
                "material are as published or mapped where known, and the piers, rise, heights and stonework aren't "
                "measured.")
+
+
+# And of one that crosses a timber bridge (`core.timber_bridges`).
+TIMBER_LINE = ("The timber bridges on this road are listed as timber by the road authority, and drawn to the common "
+               "form in Queensland's maintenance manual: their piers, piles, girders and rails aren't measured.")
 
 
 # And of a track with deciduous trees (`treefx.seasons`).

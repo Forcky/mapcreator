@@ -44,6 +44,7 @@ MEETS_M = 0.5  # a node this near the route's line is on it
 # What a race track's things stand on: the ground of any road, and the patches cut into it, a gravel trap's by its top.
 # Not the ripple strips, which are laid on it.
 GROUND_PREFIXES = (*stub_closures.GROUND_PREFIXES, *(f"1{k}" for k in package.RACE_SURFACES if k != "KERB"), "PATCH_")
+CROSSING_ROADS = ("1ROAD_X", "1GRAVEL_X", "1DIRT_X")  # `core.crossing_roads`' meshes
 VERGE_RISE = 0.25  # a verge climbs this steeply at most to a bank beside it (the most FIA's Appendix O lets run-off)
 ROAD_CIRCUIT_M = 30.0  # a circuit's points are all this near a track on public roads for it to be that track
 # What a public road keeps of its tags as a race track: not its speed limit, lanes or kerbs.
@@ -119,6 +120,30 @@ def _with(data: dict, ways: list[dict], where: dict[int, tuple[float, float]]) -
     nodes = {n for w in new for n in w["nodes"] if n in where and ("node", n) not in have}
     return {**data, "elements": [*data["elements"], *({"type": "node", "id": n, "lon": where[n][0], "lat": where[n][1]}
                                                       for n in sorted(nodes)), *new]}
+
+
+def with_lanes(data: dict, tracks: dict, points_xy: np.ndarray, to_xy) -> dict:
+    """`data` with the ways of a hillclimb (`venues.HILLCLIMBS`) as raceways, the lanes that lead to its start and on from
+    its finish with it, where the points of a run are all on them (ROAD_CIRCUIT_M); as it is for any other."""
+    everything = [*data["elements"], *tracks.get("elements", [])]
+    for ids in venues.HILLCLIMBS.values():
+        ways = {e["id"]: e for e in reversed(everything) if e["type"] == "way" and e["id"] in ids}
+        if not ways:
+            continue
+        at = {e["id"]: (e["lon"], e["lat"]) for e in everything if e["type"] == "node"}
+        lines = [_metres([at[n] for n in w["nodes"]], to_xy) for w in ways.values()]
+        road = shapely.MultiLineString([x for x in lines if len(x) > 1])
+        if (shapely.distance(road, shapely.points(np.asarray(points_xy, dtype=float))) > ROAD_CIRCUIT_M).any():
+            continue
+        known = {e["id"] for e in data["elements"] if e["type"] == "node"}
+        used = {n for w in ways.values() for n in w["nodes"]} - known
+        return {**data, "elements": [
+            *({"type": "node", "id": i, "lon": at[i][0], "lat": at[i][1]} for i in sorted(used)),
+            *(e for e in data["elements"] if e["type"] != "way" or e["id"] not in ways),
+            *(w if w["tags"].get("highway") == RACEWAY else
+              {**w, "tags": {k: w["tags"][k] for k in ROAD_CIRCUIT_TAGS if k in w["tags"]} | {"highway": RACEWAY}}
+              for _, w in sorted(ways.items()))]}
+    return data
 
 
 def circuit_way(route: osm_graph.Route) -> int | None:
@@ -376,6 +401,12 @@ def start_m(place: race.Venue, xy: np.ndarray) -> float:
     return GATE_FROM_END_M if at is None else at
 
 
+def finish_m(place: race.Venue, xy: np.ndarray) -> float | None:
+    """A hillclimb's finish line along the centreline as built, where a fact gives it; None for a circuit."""
+    line = place.facts.get("finish_line")
+    return along(xy, line["xy"]) if line and not is_closed(xy) else None
+
+
 def layouts_on(route: osm_graph.Route, tracks: dict, to_xy) -> dict | None:
     """What the map page says of a race track before it's built: its name, its layouts' names the way it's raced, and
     whether OSM or its start line says which way that is (`one_way`; if not, it's the order of the person's points). None for any other
@@ -451,6 +482,16 @@ def tarmac(xy: np.ndarray, heading: np.ndarray, half_left: np.ndarray, half_righ
     return shapely.union_all(shapely.make_valid(quads))
 
 
+def _crossing(meshes: list, frame) -> shapely.Geometry | None:
+    """The outline of the roads drawn under or over the route (`core.crossing_roads`)."""
+    found = []
+    for m in meshes:
+        if m.name.startswith(CROSSING_ROADS):
+            e, n, _ = frame.from_ac(m.positions.astype(float))
+            found.append(shapely.polygons(np.column_stack([e, n])[m.triangles]))
+    return shapely.union_all(shapely.make_valid(np.concatenate(found))) if found else None
+
+
 def context(place: race.Venue, c, sec, frame, meshes: list) -> race.Context:
     """The road and ground as built, for the items (`core.race.Context`)."""
     from mapcreator.core.stub_closures import TopSurface
@@ -471,7 +512,7 @@ def context(place: race.Venue, c, sec, frame, meshes: list) -> race.Context:
         s=s, xy=xy, z=c["z"], heading=c["heading"], curvature=c["curvature"], half_left=sec["half_left"],
         half_right=sec["half_right"], slope_left=sec["slope_left"], slope_right=sec["slope_right"], frame=frame,
         ground=TopSurface(meshes, frame, areas, prefixes=GROUND_PREFIXES), start_m=start,
-        tarmac=road, road=road,
+        tarmac=road, road=road, finish_m=finish_m(place, xy), crossing=_crossing(meshes, frame),
         corners=race.corners(s, c["curvature"], start, is_closed(xy)))
 
 
