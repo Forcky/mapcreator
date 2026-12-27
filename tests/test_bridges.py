@@ -581,6 +581,39 @@ def test_a_fill_takes_a_1_in_2_batter_from_the_verge():
     assert rb.h[200, 0] == pytest.approx(max(verge_h - 0.5 * off, DECK - 3.0), abs=1e-6)
 
 
+def test_a_fill_over_a_steep_hillside_comes_down_to_the_ground_within_its_reach():
+    def hillside(x, y):  # level at the road on the left, falling at 60% on the right
+        y = np.asarray(y, float)
+        return np.where(y > 0, DECK - 4.0, DECK - 4.0 + 0.6 * y) + 0 * np.asarray(x, float)
+    c, sec = road(hillside, rows=None)
+    c["filled"][192:209] = True
+    raised = bridges.embanked(hillside, c, sec, bridges.batter_rows(c, []))
+    off = np.arange(HALF + mesh.VERGE_M, 60.0, 0.5)
+    right, left = (raised(np.full(len(off), 200.0), side * off) for side in (-1.0, 1.0))
+    ground = hillside(0.0, -off)
+    assert right[0] > ground[0] + 4.0 and (right >= ground - 1e-9).all()
+    assert (np.abs(np.diff(right)) / 0.5).max() < 1.0  # no cliff where the bank ends, 40 m out: at 1:2 it was 10 m high
+    assert right[off >= bridges.BATTER_REACH_M] == pytest.approx(ground[off >= bridges.BATTER_REACH_M])
+    verge_h = DECK - CROWN * HALF - mesh.VERGE_M * mesh.VERGE_FALL  # where 1:2 does reach the ground, it's 1:2
+    assert left == pytest.approx(np.maximum(verge_h - 0.5 * (off - off[0]), DECK - 4.0))
+
+
+def test_a_fills_bank_fades_out_along_the_road_but_not_at_an_open_deck():
+    def low(x, y):  # 4 m below the road all along
+        return np.full(np.shape(x), DECK - 4.0)
+    c, sec = road(low, rows=None)
+    c["filled"][192:209] = True
+    rows = bridges.batter_rows(c, [])
+    x = np.arange(180.0, 222.0)
+    side = np.full(len(x), HALF + mesh.VERGE_M)
+    bank = bridges.embanked(low, c, sec, rows)(x, side) - (DECK - 4.0)
+    assert bank[(x >= 192) & (x <= 208)] == pytest.approx(bank.max()) and bank.max() > 3.5
+    assert np.abs(np.diff(bank)).max() < 0.7 and bank[0] == bank[-1] == 0  # it was a wall at each end
+    held = np.arange(N) > 213  # an open deck from there on: its abutment holds the bank's end
+    bank = bridges.embanked(low, c, sec, rows, held=held)(x, side) - (DECK - 4.0)
+    assert bank[(x >= 192) & (x <= 213)] == pytest.approx(bank.max()) and bank[x == 214] == 0
+
+
 # -- meshes, names, budget ---------------------------------------------------------------------------------------------
 
 def test_meshes_are_named_by_surface_and_within_the_budget():

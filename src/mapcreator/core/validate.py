@@ -717,6 +717,14 @@ def pit_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine, *, 
                             "lap: there's no room beside the road")
 
 
+def numbering_checks(rep: Report, label: str, names) -> None:
+    """The pit boxes and grid spots are numbered from 0 with none missing: an online server lets in no more cars than come
+    before a gap (https://assettocorsamods.net/threads/problem-my-project-map-in-multiplayer.1980/)."""
+    for kind in ("AC_PIT_", "AC_START_"):
+        numbers = sorted(int(n.removeprefix(kind)) for n in names if re.fullmatch(kind + r"\d+", n))
+        rep.check(numbers == list(range(len(numbers))), f"{label}: {kind}0 to {len(numbers) - 1}, with no number missing")
+
+
 def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: Path, *,
                    allow_tight_bends: bool = False, road_radius: tuple[np.ndarray, np.ndarray] | None = None,
                    signed_decks: dict[str, float] | None = None) -> None:
@@ -739,6 +747,7 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
         h = road.height(x, z, below=y + 1.0)  # the road under it, not one under the route's bridge
         ok = h is not None and SPAWN_HEIGHT[0] <= y - h <= SPAWN_HEIGHT[1]
         rep.check(ok, f"{label}: {name} sits {('%.2f m' % (y - h)) if h is not None else 'off the road'} above the road")
+    numbering_checks(rep, label, dummies)
     starts = np.array([d["matrix"][3, :3] for n, d in sorted(dummies.items()) if re.fullmatch(r"AC_START_\d+", n)])
     if len(starts) > 1:
         gaps = np.linalg.norm(starts[:, None, [0, 2]] - starts[None, :, [0, 2]], axis=2)
@@ -1108,6 +1117,14 @@ def _corners(pos: np.ndarray) -> np.ndarray:
     """A scenery collider's corners in x/z as they're checked against the road: as the file has them (32-bit floats), to
     the centimetre."""
     return np.asarray(pos, np.float32)[:, [0, 2]].astype(float).round(2)
+
+
+def keeps_off_spawns(meshes: list) -> np.ndarray:
+    """The corners (AC x and z) of every collider of a track's scene meshes that has to stand TRUNK_SPAWN_CLEARANCE_M or
+    more from a spawn, as the checks take them."""
+    prefixes = tuple(prefix for _, prefix in SCENERY_COLLIDERS + CLOSURE_COLLIDERS)
+    found = [_corners(m.positions) for m in meshes if m.name.startswith(prefixes)]
+    return np.concatenate(found) if found else np.zeros((0, 2))
 
 
 def drop_colliders_on_road(meshes: list, road_meshes: list) -> tuple[list, list[dict]]:

@@ -90,6 +90,8 @@ class Region:
     house_drives: bool = False
     # Whether neighbouring houses with no fence mapped between them get one made up (`core.yard_fences`).
     yard_fences: bool = False
+    # Whether the houses and farms along the road get a letterbox (`core.letterboxes`).
+    letterboxes: bool = False
     # Mapped trees and rows of trees by bbox (`core.mapped_trees.Mapped`s), or None: where no canopy model shows them.
     mapped_trees: Callable[[tuple, Settings], list] | None = None
     # Overhead power lines (`core.power.Line`s) by bbox in the region's CRS, or None; one source per region.
@@ -116,6 +118,14 @@ class Region:
     street_lights_attribution: Attribution | None = None
     # And OSM's, mapped here and there: used where they run along a road (`core.street_lights.with_traced`).
     traced_lights: Callable[[list, Settings], object] | None = None
+    # The towns, villages and hamlets by bbox (`core.town_names.Place`s), or None: the names on the signs at their edges.
+    places: Callable[[tuple, Settings], list] | None = None
+    # The places ahead on a numbered road (`providers.osm.ahead.along`: from where, which way, the road's number), or None:
+    # what's on the green distance signs (`core.distance_signs`).
+    places_ahead: Callable[[tuple, tuple, str, Settings], list] | None = None
+    # Whether a school zone at a place (in the region's CRS) ends with END SCHOOL ZONE (`core.school_zones`): New South
+    # Wales' own sign. None: nowhere in the region.
+    school_zone_end_signs: Callable[[tuple], bool] | None = None
     # A state's own map of its towns' trees near a centreline (`centre_xy`, `reach_m`, settings), as
     # `core.scenery.MappedTrees` and the source to credit, or None out of its reach. They stand instead of the made-up
     # trees from tree cover where they are (`core.scenery.with_mapped`); the made-up trees stay beyond them.
@@ -182,6 +192,8 @@ class Region:
     # made-up speed signs. The callable returns None without a mirror. And each `source`'s credit.
     posted_signs: Callable[[list, Settings], object] | None = None
     posted_signs_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
+    # The sources among them that list the signs with towns' names too: no name is made up where one has any sign.
+    posted_signs_with_names: frozenset[str] = frozenset()
     road_points_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
     country: str = "Australia"
     state: str = ""
@@ -968,6 +980,60 @@ def _osm_street_lights(epsg: int) -> Callable[[list, Settings], object]:
     return lights
 
 
+def _in_nsw(epsg: int) -> Callable[[tuple], bool]:
+    """Whether a point (in `epsg`) is in New South Wales, by the coarse outlines."""
+
+    def inside(xy: tuple) -> bool:
+        import shapely
+        from pyproj import Transformer
+
+        from mapcreator.providers.base import LONLAT_CRS
+        from mapcreator.regions import states
+
+        at = Transformer.from_crs(epsg, LONLAT_CRS, always_xy=True).transform(*xy)
+        return bool(shapely.contains_xy(states.NSW, *at) and not shapely.contains_xy(states.ACT, *at))
+
+    return inside
+
+
+def _osm_places_ahead(epsg: int) -> Callable[[tuple, tuple, str, Settings], list]:
+    """The places ahead on a numbered road (`providers.osm.ahead`) from the local index; none without one, or from one
+    built before places were indexed."""
+
+    def places_ahead(start: tuple, heading: tuple, number: str, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import ahead
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return ahead.along(settings.osm_index, start, heading, number, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's towns ahead unavailable: %s", e)
+            return []
+
+    return places_ahead
+
+
+def _osm_places(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's towns, villages and hamlets (`providers.osm.places`) from the local index; none without one, or from one built
+    before they were indexed."""
+
+    def places(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import places as osm_places
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return osm_places.query(settings.osm_index, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's town names unavailable: %s", e)
+            return []
+
+    return places
+
+
 def _tas_landmarks(bbox, settings: Settings) -> list:
     """theLIST's landmarks, with OSM's sizes on those both have, and those only OSM has."""
     from mapcreator.core import landmarks as lm
@@ -1020,6 +1086,7 @@ TASMANIA = Region(
     asphalt_footpaths=True,
     fences=_osm_fences(TASMANIA_EPSG),
     yard_fences=True,
+    letterboxes=True,
     power=_tas_power,
     power_attribution=_tas_power_attribution(),
     parcels=_tas_parcels,
@@ -1036,6 +1103,8 @@ TASMANIA = Region(
     street_lights=_council_street_lights(28355),
     street_lights_attribution=_council_lights_attribution("launceston_lights"),
     traced_lights=_osm_street_lights(TASMANIA_EPSG),
+    places=_osm_places(TASMANIA_EPSG),
+    places_ahead=_osm_places_ahead(TASMANIA_EPSG),
     speed_limits=_tas_speed_limits,
     speed_limits_attributions=_tas_speed_limits_attributions(),
     structures=_tas_structures,
@@ -1716,7 +1785,7 @@ def australia(zone: int) -> Region:
                   paths=_osm_paths(epsg),
                   fences=_osm_fences(epsg),
                   mapped_trees=_osm_trees(epsg),
-                  house_drives=True, yard_fences=True,
+                  house_drives=True, yard_fences=True, letterboxes=True,
                   buildings_credits=_mainland_buildings_credits(),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   bridge_register=(_qld_bridges(epsg) if zone in (54, 55, 56) else
@@ -1725,6 +1794,7 @@ def australia(zone: int) -> Region:
                                                _wa_bridges_attribution() if zone in (49, 50, 51, 52) else None),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
                   traced_lights=_osm_street_lights(epsg),
+                  places=_osm_places(epsg), places_ahead=_osm_places_ahead(epsg), school_zone_end_signs=_in_nsw(epsg),
                   landmarks=_mainland_landmarks(epsg), landmarks_attributions=_mainland_landmarks_attributions(),
                   waterways_credits=_mainland_waterways_credits(),
                   level_crossings=(_nsw_level_crossings if zone in (54, 55, 56) else
@@ -1735,6 +1805,8 @@ def australia(zone: int) -> Region:
                   # Western Australia's and the ACT's regulatory and warning signs.
                   posted_signs=_mainland_posted_signs(epsg),
                   posted_signs_attributions={k: _posted_signs_provider(k).ATTRIBUTION for k in _POSTED_SIGNS},
+                  posted_signs_with_names=frozenset(
+                      k for k in _POSTED_SIGNS if getattr(_posted_signs_provider(k), "NAMED", ())),
                   road_points=_road_points(epsg) if zone in (54, 55, 56) else None,
                   road_points_attributions={p.source: p.attribution for p in _mainland_road_points()},
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),

@@ -88,7 +88,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 import shapely
-from scipy.ndimage import binary_dilation
+from scipy.ndimage import binary_dilation, distance_transform_edt
 from scipy.spatial import cKDTree
 
 from mapcreator import cpus
@@ -134,6 +134,7 @@ BATTER = 0.5  # a fill's side falls 1 m in 2 (Q2)
 BATTER_PAD_M = 5.0  # the batter reaches this far along the road past a fill
 BATTER_APPROACH_M = 30.0  # and this far past a bridge, whose approaches are usually embankments
 BATTER_REACH_M = 40.0  # and at most this far from the centreline
+BATTER_END_M = 5.0  # its ends fade into the ground over this far, but not at an open deck, whose abutment holds it
 BATTER_ALONG_M = 2.0  # beside its nearest station, never further along the road than this (so not past its ends)
 PIER_HEADSTOCK = (1.0, 1.2)  # a pier's headstock: deep (below the underside), along the road
 PIER_EDGE_M = 1.5  # its columns stand at least this far in from the deck's edges
@@ -486,11 +487,25 @@ def batter_rows(c, bridges: list[dict]) -> np.ndarray:
     return (padded(fill, BATTER_PAD_M) | padded(deck, BATTER_APPROACH_M)) & ~open_rows(bridges, n)
 
 
-def embanked(sample, c, sec, rows: np.ndarray, kerb: dict[str, np.ndarray] | None = None):
+def _batter_share(s: np.ndarray, rows: np.ndarray, held: np.ndarray | None) -> np.ndarray:
+    """How much of the batter stands at each of `rows` (0 to 1): all of it but over the last BATTER_END_M of a run,
+    where it fades out. Not where the run ends at `held` stations or at the route's end."""
+    on = rows if held is None else rows | held
+    if on.all():
+        return np.ones(len(rows))
+    step = float(s[1] - s[0]) if len(s) > 1 else 1.0
+    return np.clip(distance_transform_edt(on) * step / (BATTER_END_M + step), 0.0, 1.0)
+
+
+def embanked(sample, c, sec, rows: np.ndarray, kerb: dict[str, np.ndarray] | None = None,
+             held: np.ndarray | None = None):
     """`sample` (a DEM sampler) with the ground beside the road on `rows` raised to a 1:2 batter from the verge's
     edge: `max(ground, verge - BATTER x distance past the verge's edge)`, out to BATTER_REACH_M from the centreline.
-    `kerb`: where the verge is a bridge's kerb strip, per side (its edge KERB_M out, KERB_RISE_M up). `sample` itself
-    where `rows` is empty."""
+    Where the ground falls away so far that the batter would still stand over it there (a gully down a steep hillside),
+    it falls evenly to the ground at that reach instead, so it never ends in a cliff. Nor along the road: it fades out
+    over BATTER_END_M (`_batter_share`), but for where it ends at a station of `held`, the open decks. `kerb`: where
+    the verge is a bridge's kerb strip, per side (its edge KERB_M out, KERB_RISE_M up). `sample` itself where `rows`
+    is empty."""
     rows = np.asarray(rows, bool)
     if not rows.any():
         return sample
@@ -498,6 +513,7 @@ def embanked(sample, c, sec, rows: np.ndarray, kerb: dict[str, np.ndarray] | Non
     nrm = _normals(np.asarray(c["heading"], float))
     z = np.asarray(c["z"], float)
     tree = cKDTree(xy)
+    share = _batter_share(np.asarray(c["s"], float), rows, held)
     edge = {}
     for side, half, slope in (("L", sec["half_left"], sec["slope_left"]), ("R", sec["half_right"], sec["slope_right"])):
         half, slope = np.asarray(half, float), np.asarray(slope, float)
@@ -506,7 +522,11 @@ def embanked(sample, c, sec, rows: np.ndarray, kerb: dict[str, np.ndarray] | Non
         if kerb is not None:
             k = np.asarray(kerb[side], bool)
             out, h = np.where(k, half + KERB_M, out), np.where(k, edge_h + KERB_RISE_M, h)
-        edge[side] = (out, h)
+        fall = np.full(len(xy), BATTER)
+        at = xy[rows] + nrm[rows] * (BATTER_REACH_M if side == "L" else -BATTER_REACH_M)
+        foot = np.asarray(sample(at[:, 0], at[:, 1]), float)
+        fall[rows] = np.fmax(BATTER, (h[rows] - foot) / np.maximum(BATTER_REACH_M - out[rows], 1.0))
+        edge[side] = (out, h, fall)
 
     def raised(x, y):
         x, y = np.asarray(x, float), np.asarray(y, float)
@@ -529,9 +549,11 @@ def embanked(sample, c, sec, rows: np.ndarray, kerb: dict[str, np.ndarray] | Non
         left = lateral > 0
         out = np.where(left, edge["L"][0][k], edge["R"][0][k])
         top = np.where(left, edge["L"][1][k], edge["R"][1][k])
-        batter = top - BATTER * np.maximum(np.abs(lateral) - out, 0.0)
+        fall = np.where(left, edge["L"][2][k], edge["R"][2][k])
+        batter = top - fall * np.maximum(np.abs(lateral) - out, 0.0)
         flat = h.reshape(-1)
-        flat[near] = np.fmax(flat[near], batter)
+        flat[near] = np.fmax(flat[near], np.where(np.isfinite(flat[near]),
+                                                  flat[near] + share[k] * (batter - flat[near]), batter))
         return flat.reshape(h.shape)
 
     return raised
@@ -684,7 +706,7 @@ class Decks:
 
     def embanked(self, sample):
         """The DEM sampler with 1:2 batters on fills and bridges' closed stretches (`embanked`)."""
-        return embanked(sample, self.c, self.sec, self.batter, self.parapet)
+        return embanked(sample, self.c, self.sec, self.batter, self.parapet, open_rows(self.bridges, self.n))
 
     def kerb(self) -> dict[str, np.ndarray]:
         """`mesh.ribbon_meshes(kerb=)`: the quads whose verge is the kerb strip, per side."""

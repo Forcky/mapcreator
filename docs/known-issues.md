@@ -102,6 +102,11 @@ Answered at M4 (AI opponents; Grasstree Hill, both layouts, and Brinktop Road; 8
 - **AC's own behaviour:**
   - A race ends when the last car still running finishes, and AC puts everyone back on the grid. With a close field, as on Grasstree Hill (all within 6 s), that comes before the leaders have stopped. Practice always shows the run-off. There, AC sends a stopped AI car back to its pit box after about 20–25 s.
   - In practice the AI leave their pit boxes at random times. The pit boxes are our grid spots on the road, so in one of the two practice runs (forward) cars bumped the ones still standing ahead. The damage was light, but two of the bumped cars went back to their boxes and stayed there for the rest of the session.
+- **More than 8 cars on a road with two ends** (`docs/ac-format.md`, "Grid") (27 Dec 2026, 24 Abarth 500s, 23 of them the AI's):
+  - **Races start cleanly** two abreast on Grasstree Hill and in one line on Blackfish Road, with no contact. On Grasstree Hill all 24 finished, and the queue at the STOP board ended 70 m short of the finish.
+  - **On Blackfish Road, one lane, all 24 finish too,** at 70-96 km/h with no contact, now that one-lane roads have more road between the finish and the STOP board ("Grid"). Before that the queue reached back over the line and 18 finished. The 24 fit with nothing to spare: a car that comes in long after the rest could meet the end of the queue at the line.
+  - **In practice 6 of 24 AI cars never got away** (Grasstree Hill, 5 minutes). Nothing much moved for 45 s, then several pulled out at once and jammed. The game put those six back in their places and they stayed there. It's no worse than with the short grid: with 8 cars, 1 and 1 never got away in two runs, and 5 and 0 on main. Cars at the back do pass parked ones.
+  - **Not tried:** that a server lets the 24th player in.
 - **Frame rate:** 7 AI opponents cost about 1% on the GTX 1660 Ti at 1440p. On the reverse layout, the median was 63 fps with 8 cars against 64 alone (slowest 10%: 48 against 49), and each kilometre's median stayed within 7%. The worst single samples dipped further: 26 fps against 41.
 
 ## Closed circuits
@@ -506,7 +511,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 ## The country past 700 m (the far ground)
 
-- **It ends 8 km from the road.** On four Tasmanian roads 1% to 9% of the views have more than half a degree of hill beyond that, so a high range far off is still missing.
+- **Past 8 km it's only the plain shape of the land,** in steps of 450 m to 1 km out to 40 km (Dec 2026), so a peak far off is rounded, and nobody has yet seen it in game: how far the game draws, and what its haze leaves of it, are still to be checked from a mountain road (Hobart's Pinnacle Road, about 5.2 km, looking right).
 - **It has no trees or buildings on it.** A forest is a dark texture, a town one of roofs and gardens, and past 1.6 km the edges of its patches of forest are only as true as its triangles, 220 m: a smooth line, but one that rounds off anything smaller. Nearer, and on the track's own ground, they're finer (`core/class_edges.py`, Dec 2026).
 
 ## Open roofs and petrol stations
@@ -567,6 +572,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 - **To check in game:** the frame rate on a street with most yards fenced (8,000 triangles on a kilometre of John Fawkner Drive, Endeavour Hills); how chain link, bars and pickets look at a distance (alpha test; bars are kept in every mip, chain link fades to its posts and pipe from about 20 m); a car against a fence.
 - **Fences between houses and behind them** are made up where OSM has none (`core/yard_fences.py`), so a real one can stand a metre or two to the side, and the back fence a few metres nearer or further. **To check in game:** the frame rate on a street with a house on every block.
+- **Letterboxes are made up** (`core/letterboxes.py`), one for each house that faces the road: where they stand follows Australia Post's rules, not a survey, and a block of flats gets one, not a row. Not seen in game.
 - **Yards that back onto the road have no fence there** unless it's mapped: along main roads in seven cities, 5 to 17% of the length has one. None is made up: tried on Melbourne's main roads (Dec 2026), a rule for which yards back onto a road was right for about one in three.
 - **What a fence looks like is a guess** wherever it isn't mapped, so a real timber fence can be steel here, and a front fence that's really high can be low.
 - **No gates,** and a gap at a driveway only where OSM maps the driveway.
@@ -852,10 +858,32 @@ Hobart's parking bays, yellow no-stopping lines and parking signs from the counc
 - **Speed limits in Western Australia: Main Roads' where mirrored, OSM elsewhere** (26 Dec 2026; `wa_speed_limits`, `providers/wa/speed_zones.py`, CC BY 4.0). The same rule as the other states': they set only the speed signs and the CAMs' limit. The State's default limits are left to OSM's tag, as in NSW. On Mundaring Weir Road in the Perth Hills (12.4 km) they cover all of it and agree with OSM on 93%; on 883 m OSM says 60 and Main Roads 70. Not yet driven in game.
 ## Elevation
 
+- **Roads on 30 m heights had false pitches** (found 27 Dec 2026 on Gorge Road in the Adelaide Hills: 13-15% ramps in six places on a road that follows a river).
+  - Cause: a 30 m cell on a hillside holds the slope above and below as well as the road's bench, so the heights along a winding road wander by several metres over a few hundred. The 240 m filter kept those as hills.
+  - Fix: a 480 m filter on models of 25 m cells or more (`profile.coarse_cutoff`). On nine roads of 11-23 km that also have 1 m or 5 m heights, the 50 m grades built from the 30 m model alone are 2.2 points off those of the finer heights (RMS, in points of grade), 2.8 before; none got worse by over 0.1.
+
+    | Road | Grade error, 240 m filter | 480 m |
+    |---|---|---|
+    | Great Ocean Road, Lorne to Wye River | 4.3 | 2.4 |
+    | Macquarie Pass | 3.2 | 2.2 |
+    | Old Pacific Highway, Hawkesbury River to Calga | 2.7 | 1.9 |
+    | Mount Glorious Road | 3.9 | 2.8 |
+    | Paddys River Road | 2.7 | 2.7 |
+    | Jamberoo Mountain Road | 2.4 | 2.3 |
+    | Mount Samson Road | 2.0 | 1.8 |
+    | Kangaloon Road | 2.5 | 2.2 |
+    | Tidbinbilla Road | 1.4 | 1.5 |
+
+  - What it costs: the road stands further off the 30 m model (over 2 m for 36% of Gorge Road, 13% before), so the ground beside it has to follow (next entry). A longer filter still, or one that trusts the model less where the hillside is steep, gained at most 0.1 point more.
+  - Not changed: Victoria's 10 m model (80 m filter), and the coarse stretches inside a finer model (200 m). Neither was compared with finer heights.
 - **Cliffs and pits beside roads on coarse heights** (found 27 Dec 2026 on random roads in South Australia and Western Australia).
   - Cause: a road on 30 m heights is smoothed over the model's bumps, since at that size they're mostly error, but the ground beside it kept them. Where the road ran through a false hump it stood between sheer walls, and over a false dip beside a pit, inside a roundabout too. With today's smoothing (200 m) that's up to 3.5 m on a 29 km road in the Adelaide Hills; smoothed over 480 m, which gives better grades, such roads stand over 2 m off the ground's height for 9% of the way, by up to 5 m.
   - Fix: the section, mesh and scenery stages raise or lower the ground near such a road by as much as the road was, fading out over 40 to 150 m (`core/coarse_ground.py`). The road's own heights don't change, nor does anything on fine heights, over a bridge's gully or on a tunnel's hill.
   - Still open: the hillside's slope is the 30 m model's, so a real cutting or bench doesn't show.
+- **A fill's bank ended in a cliff** (found 28 Dec 2026 in a game drive on Gorge Road, South Australia, where it looked like a square-sided pit inside a bend).
+  - Cause: the 1:2 bank beside a fill stopped 40 m from the road, and on a hillside that falls faster than 1:2 it was still up to 20 m above the ground there. Along the road it stopped just as suddenly, 5 m past the fill.
+  - Fix (`bridges.embanked`): where 1:2 doesn't reach the ground within 40 m, the bank falls evenly to it, and along the road it fades out over its last 5 m, except at an open deck. The road and the AI lines are the same to the bit.
+- **A reservoir's shore can be a cliff on 30 m heights** (not fixed). The water's level is right, but the model can't see a narrow arm of the water, so the land stays high right up to a shoreline drawn from the map or the satellite: 18 m down to Kangaroo Creek's reservoir, 24 to 40 m from Gorge Road at 9.75 km. The shore there should slope down to the water.
 - **The grade cap drifted the road off a coarse DEM** (the Great Alpine Road on Vicmap's 10 m DEM, found 30 Nov 2026 while building mainland grass).
   - Cause: on a coarse DEM (or a coarse stretch of Tasmania's) the profile caps the grade at 15%, because a hillside road reads the hillside: up to 52% in 90 pinches over 15% on the climb from Harrietville. The cap clipped each pinch and then spread the height the clipping lost (109 m in all) evenly over the rest of the road, so the road sank below the DEM on the climb and caught up a little at a time over 50 km: up to 64 m off (RMS 35.8 m), with the terrain beside it standing in walls. Lyell Highway's 57.8 km coarse stretch had the same, up to 12.7 m (RMS 4.6 m). The DEM was read right: Vicmap's tiles join without a step, its registration is best at no shift on the Dandenongs and Wallan-Whittlesea Road, and it sits 4-10 m under DEM-S along all three Victorian roads, as bare earth under forest should. GA's 5 m has nothing on the Great Alpine Road.
   - Fix: the cap now takes the nearest profile (least total height difference) whose grade never exceeds 15% (`profile.limit_grade`), so each pinch costs only its own height and the road is back on the DEM within a few hundred metres. Where the cap changed the profile, its corners are rounded over 120 m and the result capped again (`profile.cap_grade`), or it held 15% right up to a crest (62 m vertical radius on the Great Alpine Road).
