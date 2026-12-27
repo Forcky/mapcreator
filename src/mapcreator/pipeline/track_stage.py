@@ -769,7 +769,7 @@ def _kn5_mesh(m, mat_index: dict[str, int], blended: bool = False) -> kn5.Kn5Mes
 
 # Ground that isn't open country: what the far ground's never takes after.
 NOT_OPEN_GROUND = {grass.BY_KEY[k].material for k in (grass.FOREST, grass.CANOPY, grass.WOODLAND, grass.BARE, grass.CUT,
-                                                      grass.PAVED)}
+                                                      grass.PAVED, grass.STREET, grass.GRAVEL)}
 
 
 def _match_far_ground(scenes: list[Scene]) -> None:
@@ -1392,8 +1392,8 @@ class _FarmGround:
         if not path.exists():
             return None
         # Where the region has no ground classes a car park isn't paved, and has no lines.
-        paved = mesh_stage._TopNear([m for m in self.road if m.material == grass.BY_KEY[grass.PAVED].material], self.frame,
-                                    ("1GRASS",))
+        hard = {grass.BY_KEY[k].material for k in (grass.PAVED, grass.STREET)}
+        paved = mesh_stage._TopNear([m for m in self.road if m.material in hard], self.frame, ("1GRASS",))
         meshes, stats = car_parks.build(car_parks.load(path), self.frame, self.ground, self.water, paved)
         if not meshes:
             return None
@@ -1423,8 +1423,9 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
     `fern_note`, `shrub_note` and `farm_note`: the lines that say its tree ferns, its bushes and its rows of vines,
     fruit trees and crops are modelled; `parked_note`: its car parks' bays and cars; `damp_note`: and its damp road.
     `mixes`: the kinds of feature combined_data.geojson holds (`core.combined`).
-    `surveyed_widths`: a road authority's survey set how wide the lanes are (`core.road_survey`), which
-    centreline.geojson leaves out. `notes`: a line for each thing on the track whose place is partly an estimate."""
+    `surveyed_widths`: a road authority's survey set how wide the lanes are (`core.road_survey`), or a council's road widths
+    its streets (`core.kerbs.measured_widths`), which centreline.geojson leaves out.
+    `notes`: a line for each thing on the track whose place is partly an estimate."""
     held = ("." if not (side_roads or rings) else ", and those of the side roads' first metres." if not rings
             else ", and those of the roundabouts' rings and the side roads' first metres.")
     lines = [
@@ -1438,8 +1439,8 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         "and smoothed, and turned into 3D geometry.",
         "",
         "centreline.geojson holds the road centreline, heights and widths used to build this track" + held,
-        *(["Its widths are OpenStreetMap's and the road class's alone: the road authority's survey, which changed the width",
-           "of the road as built, isn't part of that file."] if surveyed_widths else []),
+        *(["Its widths are OpenStreetMap's and the road class's alone: the road authority's or council's own, which changed the",
+           "width of the road as built, aren't part of that file."] if surveyed_widths else []),
         "It is a derivative of OpenStreetMap data and is available under the Open Database License (ODbL) 1.0",
         "(https://opendatacommons.org/licenses/odbl/1-0/).",
         *(["power.geojson holds the OpenStreetMap power lines used to place this track's towers, poles and wires,",
@@ -1480,7 +1481,8 @@ def _write_centreline(track_dir, job: Job, c, sec, region, lonlat, attributions,
     if job.circuit and idx[-1] != len(c["s"]) - 1:  # the line closes
         idx = np.append(idx, len(c["s"]) - 1)
     lon, lat = lonlat.transform(c["xy"][idx, 0], c["xy"][idx, 1])
-    # Without what a road authority's survey changed (`core.road_survey`): this file is OpenStreetMap's derivative.
+    # Without what a road authority's survey (`core.road_survey`) or a council's road widths (`core.kerbs.measured_widths`)
+    # changed: this file is OpenStreetMap's derivative.
     width = np.asarray(sec["unsurveyed_width"] if "unsurveyed_width" in sec else sec["half_left"] + sec["half_right"])[idx]
     feature = {
         "type": "Feature",
