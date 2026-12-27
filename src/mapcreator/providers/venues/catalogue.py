@@ -12,6 +12,7 @@ To add a track: an entry here, then run the script. Build it and look at it firs
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -594,3 +595,10 @@ TRACKS: tuple[Track, ...] = (
         (147.4931744, -42.7041408),
     ), also=("Hobart", "Southern Tasmanian Kart Club"), kart=True, note=f"{KARTS} {WAY_UNKNOWN} {NOT_DRIVEN}"),
 )
+
+
+def climb_between(waypoints: Sequence[Waypoint]) -> Track | None:
+    """The hillclimb a job's waypoints are, bottom to top or top to bottom; None once a point has been moved. One on a
+    public road is built as that road, which knows nothing of the climb."""
+    points = tuple((w.lon, w.lat) for w in waypoints)
+    return next((t for t in TRACKS if t.climb and points in (t.points, t.points[::-1])), None)

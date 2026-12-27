@@ -45,6 +45,7 @@ from mapcreator.pipeline import (drawn_once, mesh_stage, profile_stage, race_tra
                                  section_stage)
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import roads as osm_roads
+from mapcreator.providers.venues import catalogue
 from mapcreator.regions import job_region
 
 log = logging.getLogger(__name__)
@@ -237,11 +238,13 @@ def _attributions(region, work: WorkDir):
     return out
 
 
-def _title(runs: list[dict], track_id: str, place: race.Venue | None = None) -> str:
-    """The track's name: its venue's own where it's a race track, else that of the road most of it runs on. A circuit on
-    public roads is Albert Park, not Aughtie Drive."""
+def _title(runs: list[dict], track_id: str, place: race.Venue | None = None, waypoints=()) -> str:
+    """The track's name: its venue's own where it's a race track, else that of the hillclimb between its `waypoints`, else
+    that of the road most of it runs on. A circuit on public roads is Albert Park, not Aughtie Drive."""
     if place is not None and place.name:
         return place.name
+    if climb := catalogue.climb_between(waypoints):
+        return climb.name
     names = Counter()
     for r in runs:
         if r["tags"].get("name"):
@@ -256,7 +259,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     sec = np.load(work.root / section_stage.STAGE / "section.npz")
     runs = work.read_json(route_stage.STAGE, "runs.json")
     place = race_track.venue(work)
-    title = _title(runs, job.track_id, place)
+    title = _title(runs, job.track_id, place, job.waypoints)
     lonlat = region.to_lonlat()
 
     out_root = work.stage(STAGE)
@@ -587,7 +590,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
         if job.circuit:
             direction = package.turning(road.e, road.n)
-            what, run_as = f"{title} circuit, {direction}, a {road.length / 1000:.1f} km lap", direction
+            what = title if title.lower().endswith(("circuit", "track")) else f"{title} circuit"
+            what, run_as = f"{what}, {direction}, a {road.length / 1000:.1f} km lap", direction
         else:
             direction = package.compass(float(np.arctan2(road.n[-1] - road.n[0], road.e[-1] - road.e[0])))
             what, run_as = f"{title}, {direction}bound", "point-to-point"
