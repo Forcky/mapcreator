@@ -47,6 +47,7 @@ GRID_CLEARANCE_M = 3.5  # grid spots closer than this would put two cars in one 
 TRUNK_SPAWN_CLEARANCE_M = 3.0  # a tree or pole collider nearer a spawn than this could be inside or touching the car
 SCENERY_COLLIDERS = (("tree", TRUNK_MESH), ("power", POWER_COLLIDER),  # invisible walls the scenery stage adds
                      ("pier", PIER_MESH), ("abutment", ABUTMENT_MESH),  # and a bridge over the route's (mesh stage)
+                     ("footbridge stair", "1WALL_STAIRS_"),
                      ("signal post", "1WALL_SIGNAL_"),  # and the traffic signals' (`core.signals`)
                      ("regulatory sign post", "1WALL_SIGN_"),  # and the regulatory signs' (`core.signs`)
                      ("parking sign post", "1WALL_PARKING_"),  # and the parking signs' (`core.parking`)

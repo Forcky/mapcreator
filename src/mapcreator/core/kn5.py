@@ -108,6 +108,15 @@ def tangents(pos: np.ndarray, nrm: np.ndarray, uv: np.ndarray, tri: np.ndarray) 
     return np.where(length > 1e-9, acc / np.maximum(length, 1e-12), fallback)
 
 
+# Normals and tangents are rounded to this fraction of their length, which turns them by 0.05 of a degree at most: too
+# little to see in the shading. As worked out, their last digits are noise that made up a third of a track's download.
+DIRECTION_STEP = 1 / 1024
+
+
+def _rounded(directions: np.ndarray) -> np.ndarray:
+    return np.round(np.asarray(directions, dtype=float) / DIRECTION_STEP) * DIRECTION_STEP + 0.0  # no minus zeros
+
+
 class _W:
     def __init__(self) -> None:
         self.b = io.BytesIO()
@@ -220,10 +229,10 @@ def write(path: Path, *, root: str, textures: dict[str, bytes], materials: list[
         verts = np.empty(n, dtype=VERTEX_DTYPE)
         pos = m.positions if m.pivot is None else np.asarray(m.positions, float) - np.asarray(m.pivot, float)
         verts["pos"] = pos
-        verts["normal"] = m.normals
+        verts["normal"] = _rounded(m.normals)
         verts["uv"] = m.uvs
-        verts["tangent"] = m.tangents if m.tangents is not None else tangents(
-            m.positions.astype(float), m.normals.astype(float), m.uvs.astype(float), tri)
+        verts["tangent"] = _rounded(m.tangents if m.tangents is not None else tangents(
+            m.positions.astype(float), m.normals.astype(float), m.uvs.astype(float), tri))
         if not np.isfinite(verts["pos"]).all():
             raise ValueError(f"{m.name}: non-finite positions")
         lo, hi = pos.min(axis=0), pos.max(axis=0)

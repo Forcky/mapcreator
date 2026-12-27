@@ -375,11 +375,12 @@ class _Pose:
 
 
 def meshes(p: Plan, dem_sample, frame: LocalFrame, edge_m: np.ndarray,
-           near_grid: np.ndarray | None = None) -> tuple[list[Mesh], dict]:
+           near_grid: np.ndarray | None = None, road_z=None) -> tuple[list[Mesh], dict]:
     """The supports, wires and colliders of a plan, and a summary (supports that couldn't stand, low spans).
 
     `edge_m` is each support's distance beyond the road's edge, and `near_grid` whether it's within GRID_ZONE_M
-    of either end of the road, where the grid spots stand."""
+    of either end of the road, where the grid spots stand. `road_z` gives the road's height at points (e, n), NaN off it:
+    the wires clear the road as they do the ground, which can be well below it at a bridge."""
     edge_m = np.asarray(edge_m, dtype=float)
     near_grid = np.zeros(len(p.supports), dtype=bool) if near_grid is None else np.asarray(near_grid, dtype=bool)
     xy = np.array([s.xy for s in p.supports]) if p.supports else np.zeros((0, 2))
@@ -411,6 +412,10 @@ def meshes(p: Plan, dem_sample, frame: LocalFrame, edge_m: np.ndarray,
             else:
                 add(METAL, False, _prisms(pose.place([0.0, -0.5, 0.0]), pose.place([0.0, 3.0, 0.0]),
                                           np.array([t.base_half_m + 0.06]), 8))
+    def under(e, n):
+        g = np.asarray(dem_sample(e, n), dtype=float)
+        return g if road_z is None else np.fmax(g, road_z(e, n))
+
     low = 0
     for span in p.spans:
         if span.a not in poses or span.b not in poses:
@@ -424,7 +429,7 @@ def meshes(p: Plan, dem_sample, frame: LocalFrame, edge_m: np.ndarray,
         radius = WIRE_RADIUS_M[span.kind]
         tubes, ok = [], True
         for a, b in zip(a_pts, b_pts):
-            pts, clear = _wire(a, b, span.kind, dem_sample)
+            pts, clear = _wire(a, b, span.kind, under)
             ok &= clear
             tubes.append(_tube(pts, radius))
         low += not ok
@@ -452,16 +457,17 @@ def _sunk(t: Template, pose: _Pose, dem_sample) -> np.ndarray:
     return p0
 
 
-def _wire(a: np.ndarray, b: np.ndarray, kind: str, dem_sample) -> tuple[np.ndarray, bool]:
+def _wire(a: np.ndarray, b: np.ndarray, kind: str, under) -> tuple[np.ndarray, bool]:
     """A sagging wire from a to b (region e, n, h), as points every WIRE_STEP_M. The sag is a parabola (close to
-    a catenary at these sags), cut back where the ground rises under the span. Also: whether it stays clear."""
+    a catenary at these sags), cut back where the ground or the road (`under`, their height) rises under the span.
+    Also: whether it stays clear."""
     length = float(np.hypot(*(b[:2] - a[:2])))
     n = max(4, int(np.ceil(length / WIRE_STEP_M)))
     t = np.linspace(0.0, 1.0, n + 1)
     straight = a + t[:, None] * (b - a)
     shape = 4.0 * t * (1.0 - t)
     sag = length ** 2 / (8.0 * CATENARY_M[kind])
-    ground = np.asarray(dem_sample(straight[:, 0], straight[:, 1]), dtype=float)
+    ground = np.asarray(under(straight[:, 0], straight[:, 1]), dtype=float)
     room = straight[:, 2] - CLEARANCE_M[kind] - ground
     inner = (shape > 1e-6) & np.isfinite(room)
     if inner.any():
