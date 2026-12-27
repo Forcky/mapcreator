@@ -14,7 +14,8 @@ shipped are used, and nothing is measured from another person's game track. An `
 a rule's, and says so.
 
 A few circuits are public roads the rest of the year, which OpenStreetMap rightly maps as roads. `ROAD_CIRCUITS` lists
-them: a circuit driven round one is built as a race track (`pipeline.race_track.as_raceways`).
+them: a circuit driven round one is built as a race track (`pipeline.race_track.as_raceways`). `OTHER_LAPS` has the laps
+that share a track's roads but not its start line.
 """
 
 from __future__ import annotations
@@ -46,6 +47,19 @@ ROAD_CIRCUITS = {
     # Reid Park, Townsville, Queensland: the 2.86 km lap. OpenStreetMap has no relation for it.
     170745937: frozenset({1091992617, 170745936, 1091992616, 170745935, 170745937, 1132132006, 308753777, 186238469,
                           308753778, 135744264, 204370861}),
+    # Adelaide's two circuits from 2027, for motorcycles and for Supercars: each lap all the venue's own piece.
+    4053959731: frozenset({4053959731}),
+    4053959732: frozenset({4053959732}),
+}
+
+# A place's other laps: each shares road with the track that's named for its longest way, but goes round without that
+# track's start line, so it can't be one of its layouts (`core.race.layouts`) and is a race track of its own. By the way
+# its module is named for: all the ways it's driven on, and the ones that tell it from the place's other laps, all of
+# which it drives. Which way round it goes is its start line's to say: some of these ways are driven the other way by
+# another lap.
+OTHER_LAPS: dict[int, tuple[frozenset[int], frozenset[int]]] = {
+    # The Bend's stadium, where its drift events run: the way round the outside of the kart track's roads.
+    1177244958: (frozenset({1177244954, 1177244955, 1177244958}), frozenset({1177244955, 1177244958})),
 }
 
 # Tasmania's 2024 aerial photo mosaic, which facts are measured from by eye: no pixels of it are in a track. The 2020 and
@@ -57,6 +71,17 @@ THELIST_PHOTOS = Attribution(
     licence_url="https://creativecommons.org/licenses/by/3.0/au/",
 )
 
+# The South Australian government's map of Adelaide's circuits from 2027 (`adelaide.py`), which their laps, walls, run-off
+# and pits are traced from. Its page's terms ask that nothing suggest the department endorses the use.
+ADELAIDE_MAP = Attribution(
+    dataset="The circuit's lap, walls, run-off and pits, traced from \"Circuit maps\" (30 August 2026)",
+    holder="© Government of South Australia, Department for Infrastructure and Transport",
+    licence="CC BY 4.0",
+    licence_url="https://creativecommons.org/licenses/by/4.0/",
+    note="From https://dit.sa.gov.au/__data/assets/pdf_file/0009/1643985/circuit-maps.pdf, changed: placed on"
+         " OpenStreetMap's streets, and simplified. The department doesn't endorse this track.",
+)
+
 
 def circuit(way_id: int) -> int:
     """The way the track's module is named for, from any way of a circuit on public roads; any other way as it is."""
@@ -66,10 +91,27 @@ def circuit(way_id: int) -> int:
 def joins(way_id: int) -> list[dict]:
     """The pieces of a circuit on public roads that no route is found on (a raceway mapped as disused, a cycleway): each
     a `way` and its `nodes`, as (id, longitude, latitude), from its module's `JOINS`. None for most."""
+    return _joins(way_id).get("ways", [])
+
+
+def beside(way_id: int) -> list[dict]:
+    """The other roads that come with a circuit OpenStreetMap hasn't got, each as `joins` has them: its pit lane, and the
+    public roads that end at its walls. From its module's `JOINS` too."""
+    return _joins(way_id).get("beside", [])
+
+
+def gone(way_id: int) -> frozenset[int]:
+    """The ways left out beside a circuit on public roads: the rest of a roundabout that one of its `joins` goes straight
+    across, where OpenStreetMap has it in pieces, or whatever stands where a circuit will be built. From its module's
+    `JOINS` too."""
+    return frozenset(_joins(way_id).get("gone", ()))
+
+
+def _joins(way_id: int) -> dict:
     name = f"{__name__}.w{int(way_id)}"
     if importlib.util.find_spec(name) is None:
-        return []
-    return getattr(importlib.import_module(name), "JOINS", {}).get("ways", [])
+        return {}
+    return getattr(importlib.import_module(name), "JOINS", {})
 
 
 def load(way_id: int, to_xy=None) -> dict:
@@ -107,4 +149,5 @@ def attributions(facts: dict) -> list[Attribution]:
         for x in v:
             yield from sources(x)
 
-    return [THELIST_PHOTOS] if any("AerialPhoto" in s for s in sources(facts)) else []
+    said = list(sources(facts))
+    return [a for a, words in ((THELIST_PHOTOS, "AerialPhoto"), (ADELAIDE_MAP, '"Circuit maps"')) if any(words in s for s in said)]

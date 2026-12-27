@@ -47,6 +47,7 @@ GROUND_PREFIXES = (*stub_closures.GROUND_PREFIXES, *(f"1{k}" for k in package.RA
 VERGE_RISE = 0.25  # a verge climbs this steeply at most to a bank beside it (the most FIA's Appendix O lets run-off)
 ROAD_CIRCUIT_M = 30.0  # a circuit's points are all this near a track on public roads for it to be that track
 # What a public road keeps of its tags as a race track: not its speed limit, lanes or kerbs.
+OTHER_LAP_M = 15.0  # a place's other lap is the one meant where a point is this near a road only it drives, and on no other
 ROAD_CIRCUIT_TAGS = ("name", "surface", "width", "bridge", "tunnel", "layer")
 WALLS = ("wall", "guard_rail", "jersey_barrier", "retaining_wall", "tyres")  # `barrier` values a car can't drive through
 WIDTH_EVERY_M = 50.0  # how often a road between walls may change its width
@@ -57,39 +58,72 @@ def as_raceways(data: dict, points_xy: np.ndarray, to_xy, tracks: dict | None = 
     """`data` (Overpass-style JSON) with the ways of a track on public roads (`venues.ROAD_CIRCUITS`) as raceways, where
     a circuit's points are all on them (ROAD_CIRCUIT_M); as it is for any other. Whoever draws a lap of one gets the
     race track, closed to traffic, with none of the public road's junctions, signs or speed limits. A lap that's partly
-    on raceways of its own has them in `tracks`. The pieces no route is found on come with the venue (`venues.joins`)."""
-    where = None
-    for key, ids in venues.ROAD_CIRCUITS.items():
-        if not any(e["type"] == "way" and e["id"] in ids for e in data["elements"]):
+    on raceways of its own has them in `tracks`. The pieces no route is found on come with the venue (`venues.joins`), as
+    may the roads beside it (`venues.beside`), and what they replace is left out (`venues.gone`).
+
+    So too for a place's other laps (`venues.OTHER_LAPS`), where a point is on the road that only that lap drives: their
+    raceways come with the rest, free of the direction another lap drives them in.
+
+    Where two tracks fit, as the two laps planned for one place may, it's the one whose road the points are nearer."""
+    where, fits = None, []
+    other = {key: ways for key, (ways, _) in venues.OTHER_LAPS.items()}
+    for key, ids in (venues.ROAD_CIRCUITS | other).items():
+        joins = venues.joins(key)
+        if not joins and key not in other and not any(e["type"] == "way" and e["id"] in ids for e in data["elements"]):
             continue
         if where is None:
             everything = [*data["elements"], *(tracks or {}).get("elements", [])]
             where = {e["id"]: (e["lon"], e["lat"]) for e in everything if e["type"] == "node"}
             mapped = {e["id"]: e for e in everything if e["type"] == "way"}
-        joins = venues.joins(key)
         at = where | {i: (lon, lat) for w in joins for i, lon, lat in w["nodes"]}
         nodes = {i: mapped[i]["nodes"] for i in ids if i in mapped} | {
             w["way"]: [n[0] for n in w["nodes"]] for w in joins}
-        lines = [_metres([at[n] for n in ns if n in at], to_xy) for ns in nodes.values()]
-        road = shapely.MultiLineString([x for x in lines if len(x) > 1])
-        if (shapely.distance(road, shapely.points(np.asarray(points_xy, dtype=float))) > ROAD_CIRCUIT_M).any():
+        lines = {i: _metres([at[n] for n in ns if n in at], to_xy) for i, ns in nodes.items()}
+        points = shapely.points(np.asarray(points_xy, dtype=float))
+        road = shapely.MultiLineString([x for x in lines.values() if len(x) > 1])
+        off = shapely.distance(road, points).max()
+        if off > ROAD_CIRCUIT_M:
             continue
-        known = {e["id"] for e in data["elements"] if e["type"] == "node"}
-        drawn = {w["way"] for w in joins}
-        return {**data, "elements": [
-            *({"type": "node", "id": i, "lon": lon, "lat": lat} for i, (lon, lat) in at.items()
-              if i not in known and any(i in nodes[w] for w in drawn)),
-            *({**e, "tags": {k: e["tags"][k] for k in ROAD_CIRCUIT_TAGS if k in e["tags"]} | {"highway": RACEWAY}}
-              if e["type"] == "way" and e["id"] in ids else e
-              for e in data["elements"] if e["type"] != "way" or e["id"] not in drawn),
-            *({"type": "way", "id": w["way"], "nodes": nodes[w["way"]],
-               "tags": {"highway": RACEWAY, "surface": "asphalt"}} for w in joins)]}
-    return data
+        if key in other:
+            only = venues.OTHER_LAPS[key][1]
+            if not all(len(lines.get(i, ())) > 1 for i in only):
+                continue
+            own, shared = (shapely.MultiLineString([x for i, x in lines.items() if (i in only) == mine and len(x) > 1])
+                           for mine in (True, False))
+            away = shapely.distance(own, points)
+            if not ((away <= OTHER_LAP_M) & (away + 1.0 < shapely.distance(shared, points))).any():
+                continue
+        fits.append((off, key, ids))
+    if not fits:
+        return data
+    _, key, ids = min(fits, key=lambda f: f[0])
+    if key in other:
+        data = _with(data, [mapped[i] for i in ids if i in mapped], where)
+    known = {e["id"] for e in data["elements"] if e["type"] == "node"}
+    drawn = [*venues.joins(key), *venues.beside(key)]
+    new = {i: (lon, lat) for w in drawn for i, lon, lat in w["nodes"] if i not in known}
+    without = {w["way"] for w in drawn} | venues.gone(key)
+    return {**data, "elements": [
+        *({"type": "node", "id": i, "lon": lon, "lat": lat} for i, (lon, lat) in new.items()),
+        *({**e, "tags": {k: e["tags"][k] for k in ROAD_CIRCUIT_TAGS if k in e["tags"]} | {"highway": RACEWAY}}
+          if e["type"] == "way" and e["id"] in ids else e
+          for e in data["elements"] if e["type"] != "way" or e["id"] not in without),
+        *({"type": "way", "id": w["way"], "nodes": [n[0] for n in w["nodes"]],
+           "tags": {"highway": RACEWAY, "surface": "asphalt"} | w.get("tags", {})} for w in drawn)]}
+
+
+def _with(data: dict, ways: list[dict], where: dict[int, tuple[float, float]]) -> dict:
+    """`data` with these ways and their nodes, where it hasn't got them."""
+    have = {(e["type"], e["id"]) for e in data["elements"]}
+    new = [w for w in ways if ("way", w["id"]) not in have]
+    nodes = {n for w in new for n in w["nodes"] if n in where and ("node", n) not in have}
+    return {**data, "elements": [*data["elements"], *({"type": "node", "id": n, "lon": where[n][0], "lat": where[n][1]}
+                                                      for n in sorted(nodes)), *new]}
 
 
 def circuit_way(route: osm_graph.Route) -> int | None:
-    """The raceway a route drives most of, or None where it isn't a race track (`SHARE`). For a track on public roads,
-    the way its facts are kept under."""
+    """The raceway a route drives most of, or None where it isn't a race track (`SHARE`). For a track on public roads and
+    a place's other laps (`venues.OTHER_LAPS`), the way its facts are kept under."""
     seg = np.hypot(*np.diff(route.xy, axis=0).T)
     metres: dict[int, float] = {}
     for m, w in zip(seg.tolist(), route.seg_way):
@@ -99,7 +133,9 @@ def circuit_way(route: osm_graph.Route) -> int | None:
             metres[key] = metres.get(key, 0.0) + m
     if not metres or sum(metres.values()) < SHARE * float(seg.sum()):
         return None
-    return max(metres, key=metres.get)
+    driven = {route.ways[int(w)]["id"] for w in np.unique(route.seg_way)}
+    other = next((key for key, (_, only) in venues.OTHER_LAPS.items() if only <= driven), None)
+    return max(metres, key=metres.get) if other is None else other
 
 
 def start_line_at(route: osm_graph.Route, to_xy) -> float | None:
@@ -111,10 +147,11 @@ def start_line_at(route: osm_graph.Route, to_xy) -> float | None:
 
 def raced_way(route: osm_graph.Route, to_xy) -> osm_graph.Route:
     """The route turned round where the track's own start line says it's raced the other way: OpenStreetMap doesn't say
-    on every track, nor on any public road. A layout the other way is still built where it's asked for."""
+    on every track, nor on any public road. A layout the other way is still built where it's asked for. A track raced
+    either way (`either_way`) goes the way of the person's points."""
     way = circuit_way(route)
     line = venues.load(way, to_xy).get("start_line") if way is not None else None
-    if not line or along(route.xy, line["xy"]) is None:
+    if not line or line.get("either_way") or along(route.xy, line["xy"]) is None:
         return route
     left, right = np.asarray(line["xy"], dtype=float)[[0, -1]]  # the driver's
     s = cumulative(route.xy)
@@ -222,7 +259,9 @@ def write_venue(way: int, tracks: Sequence[dict], route: osm_graph.Route, region
                 paths: list[dict] = (), near_it: tuple[list[dict], str | None] = ([], None)) -> dict:
     """Write venue.json (`core.race.Venue`): the raceways and service roads near the route, each with its role, the
     barriers, sand, buildings and footbridges beside it, and the venue's facts. Without some of them (an OSM index built
-    before they were kept, or Overpass not answering) the file says why, and the track is built with what there is.
+    before they were kept, or Overpass not answering) the file says why, and the track is built with what there is. Of a
+    circuit that's only planned (the fact `planned`), today's barriers and sand are left out: they aren't its own, and
+    some stand where it will run.
     `tracks`: the Overpass-shaped answers the route was found on; `near_it`: `beside`'s answer."""
     to_xy = region.to_xy()
     facts = venues.load(way, to_xy)
@@ -253,6 +292,10 @@ def write_venue(way: int, tracks: Sequence[dict], route: osm_graph.Route, region
         if line.distance(shapely.LineString(xy)) <= REACH_M:
             kind = "buildings" if {"building", "building:part"} & r["tags"].keys() else "barriers" if "barrier" in r["tags"] else "areas"
             near[kind].append({"id": r["id"], "tags": r["tags"], "xy": xy.tolist()})
+    if (facts.get("planned") or {}).get("value"):
+        near |= {"barriers": [], "areas": []}
+    near["buildings"] += [{"id": b["way"], "tags": {"building": "yes"}, "xy": [*b["xy"], b["xy"][0]]}
+                          for b in facts.get("pit_buildings") or [] if "xy" in b]
     where = {e["id"]: (e["lon"], e["lat"]) for e in walked["elements"] if e["type"] == "node"}
     footpaths = [{"id": e["id"], "tags": e["tags"], "xy": _metres([where[n] for n in e["nodes"]], to_xy).tolist()}
                  for e in walked["elements"] if e["type"] == "way" and "highway" in e["tags"] and len(e["nodes"]) > 1]
@@ -273,13 +316,17 @@ def write_venue(way: int, tracks: Sequence[dict], route: osm_graph.Route, region
 
 def _ways_near(route: osm_graph.Route, found: Sequence[dict], facts: dict, to_xy) -> list[dict]:
     """The raceways and service roads of each Overpass-shaped answer in `found` that are near the route, each with its
-    role (`core.race.Venue`), and the links made of several of them (`race_links`)."""
+    role (`core.race.Venue`), and the links made of several of them (`race_links`). A service road that the facts'
+    `layouts` name is a link like any other. What the venue leaves out (`venues.gone`) isn't there."""
     line = shapely.LineString(route.xy)
     driven = {route.ways[int(w)]["id"] for w in route.seg_way}
     pits = set((facts.get("pit_lane") or {}).get("ways", ()))
-    kart = any("kart" in str(route.ways[int(w)]["tags"].get("sport") or "") for w in np.unique(route.seg_way))
+    named = [f["ways"] for f in facts.get("layouts") or [] if "ways" in f]
+    links = {f["way"] for f in facts.get("layouts") or [] if "way" in f}.union(*named)
+    kart = bool(facts.get("karts")) or any("kart" in str(route.ways[int(w)]["tags"].get("sport") or "") for w in np.unique(route.seg_way))
     ways, nodes = [], {}
-    seen: set[int] = set()
+    way = circuit_way(route)
+    seen = set(venues.gone(way)) if way is not None else set()
     for data in found:
         where = {e["id"]: (e["lon"], e["lat"]) for e in data["elements"] if e["type"] == "node"}
         for e in data["elements"]:
@@ -295,12 +342,11 @@ def _ways_near(route: osm_graph.Route, found: Sequence[dict], facts: dict, to_xy
                      for n, p, hit in zip(e["nodes"], xy, on) if hit]
             role = ("circuit" if e["id"] in driven else
                     "pit_lane" if e["id"] in pits or osm_graph.is_pit_lane(tags) else
-                    "service" if tags["highway"] == "service" else
+                    "service" if tags["highway"] == "service" and e["id"] not in links else
                     "link" if len({m["node"] for m in meets}) >= 2 and _raced(tags, kart) else "raceway")
             ways.append({"id": e["id"], "role": role, "tags": tags, "xy": xy.tolist(),
                          "meets": [] if role == "circuit" else meets})
             nodes[e["id"]] = e["nodes"]
-    named = [f["ways"] for f in facts.get("layouts") or [] if "ways" in f]
     return ways + race_links.chained([w for w in ways if w["role"] in ("link", "raceway") and _raced(w["tags"], kart)],
                                      nodes, route.xy, named)
 
@@ -353,7 +399,7 @@ def layouts_on(route: osm_graph.Route, tracks: dict, to_xy) -> dict | None:
                            start_m(place, c.xy), shapely.Polygon())
         names = [w.name for w in item.walks(place, ctx)]
     return {"name": name, "layouts": names if len(names) > 1 else [],
-            "one_way": "start_line" in facts or all(osm_graph.one_way(w["tags"]) for w in raceways)}
+            "one_way": "start_line" in facts and not facts["start_line"].get("either_way") or all(osm_graph.one_way(w["tags"]) for w in raceways)}
 
 
 # ----- the items beside the road (`core.race`) -----
@@ -366,10 +412,12 @@ LINK_REACH_M = 30.0
 
 def unpainted(place: race.Venue, c, sec, frame) -> dict[str, np.ndarray] | None:
     """The stations whose edge line isn't painted, per side: the venue's own gaps (`edge_gaps`), and where another
-    layout's link opens off the road."""
+    layout's link, or a road no layout drives (`core.race.paddock.mouths`), opens off the road."""
     ctx = context(place, c, sec, frame, [])
     item, walks = _links(place, ctx)
-    return edge_gaps(place, ctx.s, ctx.xy, ctx.heading, [m for w in walks for m in item.mouths(w, ctx)])
+    paddock = dict(race.items()).get("paddock")
+    return edge_gaps(place, ctx.s, ctx.xy, ctx.heading, [
+        *(m for w in walks for m in item.mouths(w, ctx)), *(paddock.mouths(place, ctx) if paddock is not None else ())])
 
 
 def edge_gaps(place: race.Venue, s: np.ndarray, xy: np.ndarray, heading: np.ndarray,

@@ -86,6 +86,14 @@ def test_a_shelter_stands_back_from_the_post_on_the_side_its_traffic_comes_from(
     assert built.stats["shelters"] == 2
 
 
+def test_a_post_stands_behind_a_sealed_shoulder():
+    road = _road()
+    road.clear = {"L": np.full(len(road.s), 1.9), "R": np.zeros(len(road.s))}
+    _, built = _build(road, [_stop("L"), _stop("R")])
+    left, right = built.records
+    assert left["n"] == pytest.approx(3.5 + 1.9) and right["n"] == pytest.approx(-4.5)
+
+
 def test_a_shelter_fits_the_footpath_or_stands_behind_it():
     wide, _ = bus_stops.front_m(_road(path=6.0), "L", 50)
     assert wide == kerbs.CHANNEL_M + bus_stops.FRONT_MAX_M  # near the kerb, not across a wide footpath

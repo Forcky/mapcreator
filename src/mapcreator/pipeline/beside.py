@@ -6,7 +6,8 @@ the pipeline's libraries takes it a few seconds, and it waits there until `run`.
 
 The stage's log records come back and are logged here as they'd have been, and so do its result and its failure: the
 same type of exception, with the traceback from over there as a note. The other process belongs to this one's process
-group and ends when this one does, however that goes, so whatever stops a build stops all of it.
+group and ends when this one does, however that goes, so whatever stops a build stops all of it. It's told which sites
+the build has already given up on (`providers.patience`), so that it doesn't wait for them again.
 
 A stage that can't be handed to another process (a test's own function) or a process that won't start (a limit on them)
 costs nothing but the time: `run` then runs the stage where it's called.
@@ -27,6 +28,7 @@ from collections.abc import Callable
 from multiprocessing.connection import wait
 
 from mapcreator import memory
+from mapcreator.providers import patience
 
 log = logging.getLogger(__name__)
 
@@ -75,7 +77,7 @@ class Beside:
         """What the other process made of it, or None if it never started."""
         ready = False
         try:
-            self._conn.send("go")
+            self._conn.send(patience.given_up())
             while True:
                 kind, *what = self._conn.recv()
                 if kind == "ready":
@@ -142,7 +144,7 @@ def _serve(conn, name: str, stage: Callable[..., dict], args: tuple, levels: dic
         logging.getLogger(logger).setLevel(level)
     send("ready")
     try:
-        conn.recv()
+        patience.give_up_on(conn.recv())
     except EOFError:
         return  # not needed after all
     try:

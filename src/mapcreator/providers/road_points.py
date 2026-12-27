@@ -5,6 +5,7 @@ to OpenStreetMap's 6,269 there, 26 Dec 2026). The mainland is one region per MGA
 state by the states' coarse outlines (`regions.states`), as for the land parcels (`providers.parcels`), and each state
 it touches is asked for its points near the route:
 - New South Wales: Spatial Services' Transport Theme (`providers.nsw.road_points`), CC BY 4.0.
+- Victoria: Vicmap Transport's gates and cattle grids (`providers.vic.road_points`), CC BY 4.0.
 
 A state's points are only near a road, not on OpenStreetMap's line of it, and many belong to a side road or driveway.
 So each record brings the state's own road lines through the point (`roads`), and `core.gates` decides from those whether
@@ -19,7 +20,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -29,7 +29,7 @@ import shapely
 
 from mapcreator.config import Settings
 from mapcreator.providers import cache as cache_io
-from mapcreator.providers import refused
+from mapcreator.providers import patience
 from mapcreator.providers.base import LONLAT_CRS, Attribution
 
 log = logging.getLogger(__name__)
@@ -91,19 +91,15 @@ def arcgis_near(url: str, shape: np.ndarray, kind: str, distance_m: float, epsg:
 
 def _post(url: str, form: dict, settings: Settings) -> dict:
     """One page. ArcGIS reports a failed query as HTTP 200 with an "error" object."""
-    for attempt in range(TRIES):
-        try:
-            r = httpx.post(url, data=form, timeout=TIMEOUT_S, headers={"User-Agent": settings.user_agent})
-            r.raise_for_status()
-            got = r.json()
-            if "error" in got or "features" not in got:
-                raise ServiceError(f"{url} failed: {str(got.get('error'))[:200]}")
-            return got
-        except (httpx.HTTPError, ServiceError, ValueError) as e:
-            if attempt == TRIES - 1 or refused.by_proxy(e):
-                raise
-            time.sleep(3 * (attempt + 1))
-    raise AssertionError("unreachable")
+    def read(r: httpx.Response) -> dict:
+        got = r.json()
+        if "error" in got or "features" not in got:
+            raise ServiceError(f"{url} failed: {str(got.get('error'))[:200]}")
+        return got
+
+    return patience.ask(url, lambda timeout: httpx.post(url, data=form, timeout=timeout,
+                                                        headers={"User-Agent": settings.user_agent}), read,
+                        tries=TRIES, timeout_s=TIMEOUT_S, wait_s=3.0)
 
 
 def with_roads(points: list[dict], lines: list[np.ndarray]) -> list[dict]:
