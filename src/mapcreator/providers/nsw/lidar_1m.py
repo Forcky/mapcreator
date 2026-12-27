@@ -29,6 +29,7 @@ chose to go ahead on it for Mount Panorama (26 Dec 2026). To stop using them, le
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -39,6 +40,8 @@ from pyproj import Transformer
 
 from mapcreator.providers.base import LONLAT_CRS, Attribution
 from mapcreator.providers.tas_list.lidar_projects import TileMosaic
+
+log = logging.getLogger(__name__)
 
 SIDECAR = "source.json"
 
@@ -99,11 +102,18 @@ class NswLidar1m:
 
 
 def sources(root: str, cache_dir: Path, region_epsg: int, *, beyond) -> list[NswLidar1m]:
-    """The surveys in the folder that builds may use; none with no folder set. A folder that's set and wrong fails the
-    build, rather than quietly leaving the circuit on coarser heights."""
+    """The surveys in the folder that builds may use; none with no folder set. What can't be read, or can't be credited,
+    is left out with a warning, and the circuit is built on the heights it'd have without it."""
     if not root:
         return []
-    if not Path(root).is_dir():
-        raise FileNotFoundError(f"nsw_lidar: {root} isn't a folder")
-    return [NswLidar1m(s, Path(root) / s.folder, cache_dir, region_epsg, beyond=beyond)
-            for s in SURVEYS if (Path(root) / s.folder).is_dir()]
+    out = []
+    for s in SURVEYS:
+        folder = Path(root) / s.folder
+        try:
+            if folder.is_dir():
+                out.append(NswLidar1m(s, folder, cache_dir, region_epsg, beyond=beyond))
+            else:
+                log.warning("nsw_lidar: %s isn't there; building without it", folder)
+        except (OSError, ValueError) as e:  # NoTiles is a ValueError
+            log.warning("nsw_lidar: %s can't be used (%s: %s); building without it", folder, type(e).__name__, e)
+    return out

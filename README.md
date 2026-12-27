@@ -30,7 +30,7 @@ What stands on and beside the road:
 - **Trees and ground:** trees typed from vegetation maps, street trees, windbreaks and avenues where the map has them, tree ferns, heath and gorse, and grass to match. Deciduous trees turn in autumn, by the date set in the game. Dry inland farmland and the tropical savanna have looks of their own.
 - **Further off:** side streets and driveways, footpaths and bike paths, fences, hedges and noise walls, buildings with roofs and solar panels, petrol stations, car parks with parked cars, sports ovals and courts, rivers, lakes and the sea, power lines, railway lines and level crossings, the overhead wires over trams and electric trains, silos, towers, lighthouses and wind turbines.
 
-Where no data says exactly where something stands (farm fences, street lights, houses' driveways, solar panels, bushes, crop rows and the like), it's placed by a rule, and the track's `ATTRIBUTION.txt` says it's an estimate.
+Where no data says exactly where something stands (farm fences, the fences and driveways of houses, street lights, solar panels, bushes, crop rows and the like), it's placed by a rule, and the track's `ATTRIBUTION.txt` says it's an estimate.
 
 ## Coverage
 
@@ -43,7 +43,7 @@ Any road in Australia can be built. How close it comes to the real thing depends
 | Ground | TASVEG and the State's land use map | Victoria's, NSW's and Queensland's vegetation maps, or NVIS, with ABARES land use |
 | Buildings and power lines | theLIST and TasNetworks, with OpenStreetMap's building heights | OpenStreetMap; in Queensland, the State's measured building outlines and roof heights as well; elsewhere, Microsoft's building outlines where OpenStreetMap has none, if mirrored |
 | Water | theLIST's rivers and lakes | OpenStreetMap, with Geoscience Australia's year-round rivers |
-| Guard rails, lane widths and sealed shoulders | The ground's slope; OpenStreetMap and the road's class; no shoulders | On Victoria's arterial roads, the State's road survey; on Western Australia's State roads, Main Roads' lane widths, shoulders and kerbs; elsewhere the ground's slope, OpenStreetMap and the road's class, and no shoulders |
+| Guard rails, lane widths and sealed shoulders | The ground's slope; OpenStreetMap and the road's class; no shoulders | On Victoria's arterial roads, the State's road survey; on Western Australia's State roads, Main Roads' lane widths, shoulders and kerbs; in the ACT, guard rails where the ACT Government maps them; elsewhere the ground's slope, OpenStreetMap and the road's class, and no shoulders |
 | Footpath widths and fences | Land parcels | Land parcels in Victoria, Queensland and New South Wales; standard widths and no fences elsewhere |
 | Gates, cattle grids and fords | OpenStreetMap | NSW's own records and, but for fords, Victoria's where they hold more, else OpenStreetMap |
 | Speed signs | The State's speed limits on State roads, else OpenStreetMap | Victoria's and NSW's posted zones, else OpenStreetMap |

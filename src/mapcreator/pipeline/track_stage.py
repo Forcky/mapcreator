@@ -20,7 +20,7 @@ import shapely
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
-from mapcreator.core import canopies, car_parks, combined, house_drives, sports_grounds
+from mapcreator.core import canopies, car_parks, combined, house_drives, sports_grounds, yard_fences
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
@@ -505,19 +505,27 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     conditions = (damp.DAMP, damp.DRY_ROAD) if damp_doc is not None else ("",)
     road_meshes = {condition: [_kn5_mesh(m, mat_index, m.material in blended) for m in own]
                    for condition, own in zip(conditions, (damp_road, dry_road))}
-    own_meshes = {
-        (lay.key, condition): [_kn5_mesh(m, mat_index, m.material in blended)
+    layout_meshes = {lay.key: [_kn5_mesh(m, mat_index, m.material in blended)
                                for m in boards[lay.key].meshes
-                               + (race_built[lay.key].meshes if lay.key in race_built else [])] + road_meshes[condition]
-        for lay in layouts for condition in conditions}
+                               + (race_built[lay.key].meshes if lay.key in race_built else [])] for lay in layouts}
+    # Both ways along a damp road, or a dry one, it's the same road: a KN5 for each condition, where every layout has
+    # something else for its own.
+    road_names = ({condition: f"{job.track_id}_road_{condition}.kn5" for condition in conditions}
+                  if len(conditions) > 1 and len(layouts) > 1 and all(layout_meshes.values()) else {})
+    own_meshes = {(lay.key, condition): layout_meshes[lay.key] + ([] if road_names else road_meshes[condition])
+                  for lay in layouts for condition in conditions}
     # A track with several layouts has what they share once, in a KN5 of its own.
     shared_name = f"{job.track_id}_{SHARED}.kn5" if len(own_meshes) > 1 else None
     if shared_name:
         meshes, own_meshes = _never_empty(meshes, own_meshes)
         # A material no mesh uses stays in the shared one, as ext_config.ini may name it.
-        own_only = {m.material for own in own_meshes.values() for m in own} - {m.material for m in meshes}
+        own_only = {m.material for own in (*own_meshes.values(), *road_meshes.values()) for m in own} - {
+            m.material for m in meshes}
         kn5.write(track_dir / shared_name, root=job.track_id, dummies=[],
                   **_only(tex, mats, meshes, [i for i in range(len(mats)) if i not in own_only]))
+    for condition, name in road_names.items():
+        kn5.write(track_dir / name, root=job.track_id, dummies=[],
+                  **_only(tex, mats, road_meshes[condition], sorted({m.material for m in road_meshes[condition]})))
     for (lay, road, avoid, wider, _, placed), condition in itertools.product(logic, conditions):
         key = damp.layout_key(lay.key, condition)
         dummies = logic_dummies(road, scene.frame, avoid, wider, placed)
@@ -553,7 +561,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             d.mkdir(parents=True, exist_ok=True)
         if key:
             _write_text(track_dir / f"models_{key}.ini",
-                        package.models_ini([kn5_name, shared_name]), encoding="ascii")
+                        package.models_ini([kn5_name, *([road_names[condition]] if road_names else []), shared_name]),
+                        encoding="ascii")
 
         ai_line.write(layout_dir / "ai" / "fast_lane.ai", line)
         for name, other in (extra.ai_lines if extra is not None else {}).items():
@@ -1397,12 +1406,14 @@ def _farm_note(work: WorkDir) -> tuple:
 
 def _parked_note(work: WorkDir) -> tuple:
     """The same for its car parks' bays, its houses' made-up driveways, the cars on both (`core.car_parks.NOTE`,
-    `core.house_drives.NOTE`), and its sports grounds (`core.sports_grounds.NOTE`)."""
+    `core.house_drives.NOTE`), its sports grounds (`core.sports_grounds.NOTE`) and the fences made up between its houses
+    (`core.yard_fences.NOTE`)."""
     stage = work.root / scenery_stage.STAGE
     parked = (car_parks.NOTE if (stage / scenery_stage.CAR_PARKS).exists() else
               car_parks.CARS_NOTE if (stage / scenery_stage.HOUSE_CARS).exists() else ())
     return (house_drives.NOTE if section_stage.house_drives(work) else ()) + parked + (
-        sports_grounds.NOTE if (stage / scenery_stage.SPORTS).exists() else ())
+        sports_grounds.NOTE if (stage / scenery_stage.SPORTS).exists() else ()) + (
+        yard_fences.NOTE if section_stage.yard_fences(work) else ())
 
 
 class _FarmGround:
