@@ -999,7 +999,7 @@ def up_to_mouths_on_arcs(blocked: dict[str, np.ndarray], found, plan, rings, c, 
 
 
 def street_light_columns(region, settings: Settings, c) -> tuple:
-    """The street light columns a government maps round the route, (e, n, height, arm) each, and their credits; none
+    """The street light columns a government maps round the route, a row each (`Region.street_lights`), and their credits; none
     where the region has no such map, or it can't be read (the spacing rule lights the road then)."""
     source = getattr(region, "street_lights", None)
     if source is None:
