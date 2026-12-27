@@ -530,7 +530,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **To check in game:** the frame rate in a suburb with many driveways; the seam where a side road's built part ends and the drawn ground begins; whether a driveway's mouth misleads a driver, since it looks like asphalt and grips like grass.
 - **It lies on the ground as the height data has it,** so a driveway up a bank follows the bank, and a street over a cutting its side.
 - **No kerbs or lines** past a side road's built part, and corners between two streets are square.
-- **Footpaths are where OSM maps them** (`docs/ac-format.md`, "Kerbs and footpaths on town roads"), and from a fifth of main roads' sides (Sydney) to nine in ten (Logan) have none mapped. Those keep the made-up one at the kerb, though most real ones stand behind a nature strip.
+- **Footpaths are where OSM maps them** (`docs/ac-format.md`, "Kerbs and footpaths on town roads"), and from a fifth of main roads' sides (Sydney) to nine in ten (Logan) have none mapped. Those are given one behind a nature strip, as most are, but which streets have a wider strip, or a footpath on one side only, isn't known unless OSM's `sidewalk` tag says so. In Tasmania they stay at the kerb.
 - **A mapped footpath starts and ends where it's mapped,** so it can stop short of a side street's corner, and none crosses a side road or the route.
 - **A street on a bridge or in a tunnel** isn't drawn, so it stops at the abutment.
 - **Driveways OSM doesn't map** aren't there: many suburbs have none.

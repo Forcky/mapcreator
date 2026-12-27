@@ -381,6 +381,38 @@ def test_there_is_no_nature_strip_in_front_of_shops_that_stand_on_the_footpath()
     assert (p.paved["L"][p.kerb["L"] > 0] == 0).all()
 
 
+def test_a_side_with_no_footpath_mapped_is_given_a_nature_strip_and_one_behind_it():
+    tags = {"highway": "tertiary", "width": "8"}
+    p = plan_of(tags=tags, strips=True)
+    kerbed = p.kerb["L"] > 0
+    for side in "LR":
+        assert p.path[side][500] == pytest.approx(kerbs.USUAL_STRIP_M) and (p.paved[side][kerbed] == 0).all()
+        assert (p.walk[side][kerbed] == kerbs.USUAL_PATH_M).all() and p.walk[side][0] == 0
+    assert p.summary["made_up_strip_m"] == p.summary["nature_strip_m"] == dict.fromkeys("LR", p.summary["kerbed_m"])
+    assert {"walk_left", "walk_right"} <= set(kerbs.arrays(p))
+    assert "walk_left" not in kerbs.arrays(plan_of(tags=tags))
+    # As wide as the mapped ones' on that side of the street, and a mapped one isn't drawn twice.
+    p = plan_of(tags=tags, strips=True, footpaths=lambda boxes: [footpath(2.0, x1=500)])
+    assert p.path["L"][600] == pytest.approx(2.0, abs=0.05) and p.path["R"][600] == pytest.approx(kerbs.USUAL_STRIP_M)
+    assert p.walk["L"][400] == 0 < p.walk["L"][600]
+    # Nobody walks where OSM says there's no footpath.
+    p = plan_of(tags={**tags, "sidewalk": "right"}, strips=True)
+    assert not p.walk["L"].any() and p.walk["R"][500] > 0
+
+
+def test_a_made_up_nature_strip_needs_room_before_the_reserve_s_edge_and_the_buildings():
+    tags = {"highway": "tertiary", "width": "8"}  # its kerb faces 4.0 m out
+    p = plan_of(tags=tags, strips=True, parcels=parcels_beside(4.0 + 3.5))
+    assert p.path["L"][500] == pytest.approx(3.5 - kerbs.USUAL_PATH_M, abs=0.05) and p.paved["L"][500] == 0
+    p = plan_of(tags=tags, strips=True, parcels=parcels_beside(4.0 + 2.0))  # not enough: a footpath at the kerb
+    assert not p.walk and p.paved["L"][500] == p.path["L"][500] == pytest.approx(2.0, abs=0.05)
+    # A row of shops at the footpath's back has none in front, nor has a stretch too short for one between two such rows.
+    shops = [shapely.box(x, 4.0 + 4.0, x + 14, 30) for x in [*range(300, 420, 16), *range(450, 520, 16)]]
+    p = plan_of(tags=tags, strips=True, buildings=shops)
+    assert (p.walk["L"][310:510] == 0).all() and (p.paved["L"][310:510] > 0).all()
+    assert p.walk["L"][600] > 0 and p.walk["R"][400] > 0
+
+
 def test_a_footpath_mapped_at_the_kerb_is_the_built_one_in_its_own_material():
     for ground, concrete in ((streets.CONCRETE, True), (streets.SEALED, False)):
         p = plan_of(tags={"highway": "tertiary", "width": "8"}, footpaths=lambda boxes: [footpath(0.4, ground=ground)],
@@ -771,7 +803,7 @@ def test_no_parcels_source_builds_kerbs_at_the_standard_widths_with_a_warning(tm
 
     p = _section_kerbs(tmp_path, _Region(buildings=lambda b, st: houses, parcels=broken))
     assert p.any() and p.summary["parcels"] == "unavailable"
-    assert p.path["L"][500] == pytest.approx(kerbs.PATH_DEFAULT_M)
+    assert p.path["L"][500] == pytest.approx(kerbs.USUAL_STRIP_M) and p.walk["L"][500] == kerbs.USUAL_PATH_M
     assert "land parcels unavailable" in caplog.text
 
 
@@ -781,15 +813,19 @@ def test_the_section_stage_takes_the_region_s_footpaths_and_credits_them(tmp_pat
 
     houses = [shapely.box(x, 15, x + 8, 25) for x in np.arange(300, 700, 12)]
     p = _section_kerbs(tmp_path, _Region(buildings=lambda b, st: houses, paths=lambda b, st: [footpath(2.5)]))
-    assert p.summary["nature_strip_m"]["L"] > 0 and p.concrete["R"][500]
+    assert p.summary["nature_strip_m"]["L"] > 0 == p.summary["made_up_strip_m"]["L"] and p.concrete["R"][500]
     credits = WorkDir(tmp_path).read_json(section_stage.STAGE, section_stage.ATTRIBUTIONS)
     assert [c["dataset"] for c in credits if "paths" in c["dataset"]] == ["Streets, driveways, tracks and paths beside the road"]
 
     def broken(bbox, settings):
         raise OSError("down")
 
-    p = _section_kerbs(tmp_path / "b", _Region(buildings=lambda b, st: houses, paths=broken))
-    assert p.summary["nature_strip_m"]["L"] == 0 and p.paved["L"][500] > 0 and "mapped footpaths unavailable" in caplog.text
+    region = _Region(buildings=lambda b, st: houses, paths=broken)
+    p = _section_kerbs(tmp_path / "b", region)
+    assert p.summary["made_up_strip_m"]["L"] > 0 and "mapped footpaths unavailable" in caplog.text
+    region.asphalt_footpaths = True  # Tasmania's are hard against the kerb
+    p = _section_kerbs(tmp_path / "c", region)
+    assert p.summary["nature_strip_m"]["L"] == 0 and p.paved["L"][500] > 0 and not p.concrete["L"][500]
 
 
 def test_no_footprints_means_no_kerbs_and_the_build_goes_on(tmp_path, caplog):
