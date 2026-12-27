@@ -53,6 +53,9 @@
 # Victoria's speed limit signs, one by one (DTP, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_speed_signs.py <file>. Without it, speed signs are made up where the limit changes.
 # vic_speed_signs = "D:/mirror/vic_speed_signs.sqlite"                     # MAPCREATOR_VIC_SPEED_SIGNS
+# Western Australia's road signs, one by one (Main Roads WA, CC BY 4.0), mirrored into one file by
+# python scripts/mirror_road_signs.py <file>. Without it, they're made up or OpenStreetMap's, as elsewhere.
+# wa_road_signs = "D:/mirror/wa_road_signs.sqlite"                         # MAPCREATOR_WA_ROAD_SIGNS
 # Building outlines where OpenStreetMap has none (Microsoft's, via Overture Maps, ODbL), cut out of a release into one
 # file by python scripts/mirror_building_outlines.py <file>. Without it, unmapped suburbs are open ground.
 # building_outlines = "D:/mirror/building_outlines.sqlite"                 # MAPCREATOR_BUILDING_OUTLINES

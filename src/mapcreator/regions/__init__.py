@@ -616,8 +616,10 @@ def _mainland_road_survey_attributions() -> dict[str, Attribution]:
 
 # The road authorities that record their signs one by one (`core.posted_signs`): each state's outline (`regions.states`),
 # the setting that names its mirror and the provider that reads it, which has `read(path, bbox, epsg, source)`,
-# `ATTRIBUTION` and `COMPLETE`, whether it has every sign in the state.
-_POSTED_SIGNS = {"VICTORIA": ("vic_speed_signs", "vic.speed_signs")}
+# `ATTRIBUTION` and `COMPLETE`, whether it has every speed sign in the state, and `COMPLETE_RULES` where it has every
+# stop, give way and turn sign too.
+_POSTED_SIGNS = {"VICTORIA": ("vic_speed_signs", "vic.speed_signs"),
+                 "WESTERN_AUSTRALIA": ("wa_road_signs", "wa.road_signs")}
 
 
 def _posted_signs_provider(state: str):
@@ -649,7 +651,7 @@ def _mainland_posted_signs(epsg: int) -> Callable[[list, Settings], object]:
             if provider.COMPLETE:
                 to = Transformer.from_crs(LONLAT_CRS, epsg, always_xy=True)
                 area = shapely.transform(getattr(states, state), lambda p: np.column_stack(to.transform(p[:, 0], p[:, 1])))
-                out = out.merged(Posted([], area))
+                out = out.merged(Posted([], area, area if getattr(provider, "COMPLETE_RULES", False) else None))
         return out
 
     return signs
@@ -1612,7 +1614,8 @@ def australia(zone: int) -> Region:
                                    _wa_level_crossings if zone in (49, 50, 51, 52) else None),
                   level_crossings_attribution=(_nsw_level_crossings_attribution() if zone in (54, 55, 56) else
                                                _wa_level_crossings_attribution() if zone in (49, 50, 51, 52) else None),
-                  # The road authorities' own signs (`_POSTED_SIGNS`): Victoria's speed signs.
+                  # The road authorities' own signs (`_POSTED_SIGNS`): Victoria's speed signs, and
+                  # Western Australia's regulatory and warning signs.
                   posted_signs=_mainland_posted_signs(epsg),
                   posted_signs_attributions={k: _posted_signs_provider(k).ATTRIBUTION for k in _POSTED_SIGNS},
                   road_points=_road_points(epsg) if zone in (54, 55, 56) else None,

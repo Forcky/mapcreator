@@ -33,13 +33,13 @@ def write_mirror(path: str | Path, signs: Iterable[Sign], meta: dict, *, epsg: i
             CREATE TABLE sources (name TEXT PRIMARY KEY, url TEXT, licence TEXT, fetched TEXT, modified TEXT,
                                   features INTEGER);
             CREATE TABLE signs (n INTEGER PRIMARY KEY, id TEXT, kind TEXT, value INTEGER, faces REAL, side TEXT,
-                                board_w REAL, board_h REAL, post TEXT, x REAL, y REAL);
+                                board_w REAL, board_h REAL, post TEXT, x REAL, y REAL, text TEXT);
             CREATE VIRTUAL TABLE signs_rtree USING rtree(n, minx, maxx, miny, maxy);
         """)
         for n, r in enumerate(signs, start=1):
             w, h = r.board or (None, None)
-            con.execute("INSERT INTO signs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (n, r.id, r.kind, r.value, r.faces, r.side, w, h, r.post, *r.xy))
+            con.execute("INSERT INTO signs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (n, r.id, r.kind, r.value, r.faces, r.side, w, h, r.post, *r.xy, r.text))
             con.execute("INSERT INTO signs_rtree VALUES (?, ?, ?, ?, ?)", (n, r.xy[0], r.xy[0], r.xy[1], r.xy[1]))
         con.execute("INSERT INTO meta VALUES ('format_version', ?)", (str(FORMAT_VERSION),))
         con.execute("INSERT INTO meta VALUES ('crs', ?)", (f"EPSG:{epsg}",))
@@ -78,6 +78,6 @@ def read(path: str | Path, bbox: tuple[float, float, float, float], epsg: int, s
     if stored != epsg and rows:
         x, y = Transformer.from_crs(stored, epsg, always_xy=True).transform(x, y)
     return [Sign(id=i, xy=(float(e), float(n)), kind=kind, value=value, faces=faces, side=side,
-                 board=(w, h) if w and h else None, post=post, source=source)
-            for (_, i, kind, value, faces, side, w, h, post, *_), e, n in zip(rows, x, y)
+                 board=(w, h) if w and h else None, post=post, source=source, text=text)
+            for (_, i, kind, value, faces, side, w, h, post, _, _, text), e, n in zip(rows, x, y)
             if bbox[0] <= e <= bbox[2] and bbox[1] <= n <= bbox[3]]
