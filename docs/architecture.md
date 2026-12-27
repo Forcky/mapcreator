@@ -36,8 +36,8 @@ mesh      04_mesh      road chunks (≤ 65,535 vertices each), verges, the side 
                        cars at some major ones (closures.json), the roads crossing it and the bridges over it, with their
                        piers and abutments (crossing_roads.json), footbridges and rail bridges over the route and paths
                        and railways under its bridges (rail_and_paths.json), railway lines and level crossings
-                       (railways.json), paddock fences along the parcels'
-                       boundary (fences.json), AC dummies
+                       (railways.json), the fences, walls and hedges OSM has
+                       (mapped_fences.json) and paddock fences along the parcels' boundary (fences.json), AC dummies
 scenery   04b_scenery  trees (canopy model, else ESA WorldCover masked by Meta/WRI canopy), typed by TASVEG in Tasmania, trunk colliders, orchards' trees and the rows of vines and crops planned (farm_rows.npz, built by the track stage), buildings from footprints (none on a side road's first 100 m or its stub, on a roundabout's ring or small island, on a road crossing the route or under a bridge over it)
                        and silos, tanks, towers and wind turbines where they're mapped, with the country out to those past the
                        terrain's edge that the road sees (landmarks.json)
@@ -125,4 +125,4 @@ Security:
 - The worker API needs a bearer token, checked before routing; without a token configured it doesn't exist (404).
 - The map page runs under a content security policy with no inline script or style, loads MapLibre from the app itself, and names the map tile hosts it may fetch from.
 - The worker runs in a hardened container: read-only root, no capabilities, non-root user, resource limits.
-- The worker's only network path is an egress allowlist proxy that refuses private address ranges. See `deploy/examples/`.
+- The worker's only network path is an egress allowlist proxy that refuses private address ranges. A source whose site isn't on the list is asked once, not again and again (`providers/refused.py`), and the build goes on without it. See `deploy/examples/`.
