@@ -77,6 +77,11 @@ LOD_CARD_SCALE = (1.0, 1.3, 1.85)
 # (`leaf_outline`), in every LOD but the last, whose cards are too small on the screen to be worth the triangles. Not the
 # bushes': their picture fills its square, so a cut takes off an eighth for twice the triangles.
 CARDS = {"leaves": sprites.leaf_sprays}
+# The lighter trees, for VR and older PCs (`Job.lighter_trees`): half the leaf cards near the road, and each LOD ending at
+# two fifths of its distance, the last no nearer than a tree fern's or a fruit tree's. The road's trunk colliders, and every
+# tree's place and size, are the other trees'.
+LIGHTER_REACH = 0.4
+LIGHTER_LAST_M = 45.0
 
 
 # -- xxHash32 ------------------------------------------------------------------------
@@ -749,7 +754,17 @@ MODEL_LOD_ENDS_M = {TREE_FERN: FERN_LOD_ENDS_M, HEATH_SHRUB: SHRUB_LOD_ENDS_M, G
                     **{name: PLANTED_LOD_ENDS_M for name in PLANTED}}
 
 
-def tree_ini(height: float, half_w: float, mesh_names: list[str], model: str = "") -> str:
+def lod_ends(height: float, lods: int, model: str = "", lighter: bool = False) -> list[float]:
+    """How far out each LOD is drawn, in metres (`tree_ini`)."""
+    if model in MODEL_LOD_ENDS_M:
+        return list(MODEL_LOD_ENDS_M[model])
+    last = min(height * 10, LOD_REACH_M)
+    if lighter:
+        last = min(last, max(last * LIGHTER_REACH, LIGHTER_LAST_M))
+    return [last * (i + 1) / lods for i in range(lods)]
+
+
+def tree_ini(height: float, half_w: float, mesh_names: list[str], model: str = "", lighter: bool = False) -> str:
     """The model's settings. LOD distances follow Content Manager's converter: the LODs share ten model heights,
     or `LOD_REACH_M` if that's less (LOD 0 ends 28-90 m out, the last 84-270 m). Past the last, Tree FX draws the
     tree as a baked billboard
@@ -763,9 +778,7 @@ def tree_ini(height: float, half_w: float, mesh_names: list[str], model: str = "
         ("LEAVES", {"MULT": "20.0", "OFFSET": "0.0"}),
         ("FAKE_SHADOW", {"SIZE": "1.0", "OPACITY": "1.0"}),
     ]
-    last = min(height * 10, LOD_REACH_M)
-    ends = MODEL_LOD_ENDS_M.get(model) or [last * (i + 1) / len(mesh_names) for i in range(len(mesh_names))]
-    for i, (name, end) in enumerate(zip(mesh_names, ends, strict=True)):
+    for i, (name, end) in enumerate(zip(mesh_names, lod_ends(height, len(mesh_names), model, lighter), strict=True)):
         sections.append((f"LOD_{i}", {"MODEL": name, "DISTANCE": f"{end:.1f}"}))
     return package.ini(sections)
 
@@ -776,15 +789,28 @@ def _texture_hash(data: bytes) -> int:
     return xxh32(data) or 1
 
 
-def written(model: TreeModel) -> list[dict[str, Geometry]]:
-    """The model's LODs as its file has them: the leaf cards cut to the leaves. The model itself keeps its square cards,
-    so its box, and with it every tree's size and place, is what it was."""
-    return [{material: leaf_outline.trimmed(g, CARDS[material]) if material in CARDS and lod is not model.lods[-1] else g
-             for material, g in lod.items()} for lod in model.lods]
+def _every_second_card(geometry: Geometry) -> Geometry:
+    """Half the cards: they're made cluster by cluster, so each cluster keeps its share."""
+    return replace(geometry, tri=geometry.tri[(np.arange(len(geometry.tri)) // 2) % 2 == 0])
 
 
-def model_bin(model: TreeModel, tex: dict[str, bytes]) -> bytes:
-    """The model as a Tree FX `.bin`: tree.ini, one .mesh per LOD, and those of the textures its materials use."""
+def written(model: TreeModel, lighter: bool = False) -> list[dict[str, Geometry]]:
+    """The model's LODs as its file has them: the leaf cards cut to the leaves, and in the lighter trees only half of them,
+    but in the last LOD, which has one card a cluster. The model itself keeps its square cards, so its box, and with it
+    every tree's size and place, is what it was."""
+    lods = []
+    for lod in model.lods:
+        last, out = lod is model.lods[-1], dict(lod)
+        for material in CARDS.keys() & lod.keys():
+            g = _every_second_card(lod[material]) if lighter and not last else lod[material]
+            out[material] = leaf_outline.trimmed(g, CARDS[material]) if lighter or not last else g
+        lods.append(out)
+    return lods
+
+
+def model_bin(model: TreeModel, tex: dict[str, bytes], lighter: bool = False) -> bytes:
+    """The model as a Tree FX `.bin`: tree.ini, one .mesh per LOD, and those of the textures its materials use.
+    `lighter`: as the lighter trees draw it."""
     height, half_w = model.box
     used = {f for lod in model.lods for material in lod for f in MATERIALS[material]}
     names = sorted(used & set(tex))
@@ -795,8 +821,8 @@ def model_bin(model: TreeModel, tex: dict[str, bytes]) -> bytes:
         def put(name, data):
             z.writestr(zipfile.ZipInfo(name, ZIP_DATE), data, compress_type=zipfile.ZIP_DEFLATED)
 
-        put("tree.ini", tree_ini(height, half_w, meshes, model.name).encode("utf-8"))
-        for mesh, lod in zip(meshes, written(model)):
+        put("tree.ini", tree_ini(height, half_w, meshes, model.name, lighter).encode("utf-8"))
+        for mesh, lod in zip(meshes, written(model, lighter)):
             put(mesh, mesh_file(lod, names, hashes, height, half_w))
         for n in names:
             put(n, tex[n])

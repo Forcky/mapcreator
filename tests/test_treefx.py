@@ -147,6 +147,48 @@ def test_far_trees_are_left_to_tree_fx_billboards(lib):
     assert capped == {"euc_wet", "myrtle", "pine", "deciduous"}
 
 
+def _leaf_area(lod) -> float:
+    g = lod["leaves"]
+    p0, p1, p2 = (g.pos[g.tri[:, k]] for k in range(3))
+    return float(np.linalg.norm(np.cross(p1 - p0, p2 - p0), axis=1).sum() / 2)
+
+
+def test_the_lighter_trees_are_the_same_trees_drawn_with_less(lib, tex):
+    for name, model in lib.items():
+        full, light = treefx.written(model), treefx.written(model, lighter=True)
+        for k in (0, 1):
+            assert 0.35 < _leaf_area(light[k]) / _leaf_area(full[k]) < 0.65, name
+        assert _leaf_area(light[2]) < _leaf_area(full[2])  # every card, cut
+        for a, b in zip(full, light, strict=True):
+            assert np.array_equal(a["bark"].pos, b["bark"].pos) and np.array_equal(a["bark"].tri, b["bark"].tri)
+        # Leaves on every side and up to the top still: the crown keeps its outline.
+        pos, thin = (m[0]["leaves"].pos[m[0]["leaves"].tri].reshape(-1, 3) for m in (full, light))
+        assert np.allclose(thin.min(axis=0), pos.min(axis=0), atol=0.12 * model.box[0])
+        assert np.allclose(thin.max(axis=0), pos.max(axis=0), atol=0.12 * model.box[0])
+
+    def read(data):
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            return [line for line in z.read("tree.ini").decode().split("\r\n")], read_mesh(z.read("lod0.mesh"))[4]
+
+    model = lib["euc_tall"]
+    (ini, trunk), (light_ini, light_trunk) = (read(treefx.model_bin(model, tex, lighter)) for lighter in (False, True))
+    changed = [(a, b) for a, b in zip(ini, light_ini, strict=True) if a != b]
+    # Only how far out each LOD goes, so trees.txt's sizes draw every tree as tall and wide, with its trunk's collider on it.
+    assert len(changed) == 3 and all(a.startswith("DISTANCE=") and b.startswith("DISTANCE=") for a, b in changed)
+    assert light_trunk == trunk
+
+
+def test_the_lighter_trees_turn_to_billboards_sooner():
+    for height in (7.0, 12.0, 18.0, 26.0, 50.0):
+        full, light = treefx.lod_ends(height, 3), treefx.lod_ends(height, 3, lighter=True)
+        assert all(a < b for a, b in zip(light, full))
+        assert treefx.LIGHTER_LAST_M <= light[-1] <= treefx.LIGHTER_REACH * treefx.LOD_REACH_M + 1e-9
+    # Models with distances of their own keep them: they cost little, and a bush's billboard leaves its foot out.
+    for name in treefx.MODEL_LOD_ENDS_M:
+        assert treefx.lod_ends(3.0, 3, name, lighter=True) == treefx.lod_ends(3.0, 3, name)
+    assert treefx.lod_ends(3.0, 3, lighter=True) == treefx.lod_ends(3.0, 3)  # never further out
+
+
 def test_leaves_are_greener_than_red_and_bark_is_not():
     """Tree FX tells leaves from bark by green minus red."""
     leaves = np.asarray(sprites.leaf_sprays()).astype(int)

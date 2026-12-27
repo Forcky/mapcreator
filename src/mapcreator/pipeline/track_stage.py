@@ -311,7 +311,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     ext.mkdir()
     tree_list = _write_tree_fx(work, ext, without=[(d["x"], d["z"]) for d in dropped if d["what"] == "tree"]
                                + crowding + off_farm,
-                               scene=scene, ground=tree_ground)
+                               scene=scene, ground=tree_ground, settings=settings, lighter=job.lighter_trees)
 
     width = sec["half_left"] + sec["half_right"]
     unsealed = _unsealed(sec)
@@ -627,7 +627,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         mid = len(road.e) // 2
         lon, lat = lonlat.transform(road.e[mid], road.n[mid])
         description = (
-            f"{what}, generated from open data by mapcreator.{unsealed_note}{tight}{damp.ABOUT[condition]} "
+            f"{what}, generated from open data by mapcreator.{unsealed_note}{tight}{damp.ABOUT[condition]}"
+            + (LIGHTER_TREES if job.lighter_trees else "") + " "
             + " ".join(a.line().rstrip(".") + "." for a in attributions)
             + " Requires Custom Shaders Patch (CSP)."
             + " Not affiliated with or endorsed by Kunos Simulazioni."
@@ -1203,13 +1204,14 @@ def _stand_trunks(scenes: list[Scene], ground) -> None:
                  scenery.MOVED_M)
 
 
-def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (),
-                   scene: Scene | None = None, ground=None) -> tuple[str, int, list[str]] | None:
+def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (), scene: Scene | None = None, ground=None,
+                   settings: Settings | None = None, lighter: bool = False) -> tuple[str, int, list[str]] | None:
     """Copy the 3D tree models into extension/trees and write their list. Returns (list path, trees, models). `without`: AC
     x/z of trunks whose colliders were dropped off the road (`_drop_colliders_on_road`): their trees go too. The trees are
     stood on `ground` (`_tree_ground`), as their trunks' colliders are: the scenery stage, which places them on the height
     data, runs beside the mesh stage, which raises and cuts the ground along the road. With the mesh stage's `scene`, the
-    bushes are stood on its ground by their whole spread (`_stand_bushes`)."""
+    bushes are stood on its ground by their whole spread (`_stand_bushes`). `lighter`: the job's lighter trees, the same
+    models drawn with less (`drawn_once.tree`)."""
     fx = work.root / scenery_stage.STAGE / "treefx"
     placement = fx / "placement.npz"
     if not placement.exists():
@@ -1235,7 +1237,10 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (),
     out = ext / "trees"
     out.mkdir()
     for name in names:
-        shutil.copyfile(fx / f"{name}.bin", out / f"{name}.bin")
+        if lighter:
+            (out / f"{name}.bin").write_bytes(drawn_once.tree(settings, name, lighter=True).data)
+        else:
+            shutil.copyfile(fx / f"{name}.bin", out / f"{name}.bin")
     _write_text(out / "trees.txt", treefx.trees_txt(names, p["model"], p["pos"], p["angle"], p["size"], p["width"]))
     return "trees/trees.txt", int(len(p["model"])), names
 
@@ -1361,6 +1366,8 @@ ARCHES_LINE = ("The stone or brick arches under this road's old bridges are part
                "measured.")
 
 
+# In the description of a track with the lighter trees (`Job.lighter_trees`), which goes by the same name.
+LIGHTER_TREES = " With lighter trees, for VR and older PCs."
 # And of a track with deciduous trees (`treefx.seasons`).
 SEASONS_LINE = ("The deciduous trees' autumn colour follows the date set in the game (with CSP's Weather FX on), on "
                 "estimated dates. Where no source names a tree's species, whether it's deciduous is estimated too.")
