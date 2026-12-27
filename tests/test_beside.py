@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import signal
@@ -12,11 +13,12 @@ import time
 import types
 from pathlib import Path
 
+import httpx
 import pytest
 
 from mapcreator.pipeline import beside, race_track, runner
 from mapcreator.pipeline.workdir import WorkDir
-from mapcreator.providers import corridor_memo
+from mapcreator.providers import corridor_memo, patience
 from mapcreator.providers.osm.graph import RouteError
 
 LOG = logging.getLogger("mapcreator.test_beside")
@@ -81,6 +83,20 @@ def downloads(job, settings, work) -> dict:
     return {"map": corridor_memo.shared(("map",), load, downloads_to=work.root), "pid": os.getpid()}
 
 
+def asks(job, settings, work) -> dict:
+    """Which of the sites in `job` a stage does ask, the others being given up on."""
+    asked = []
+
+    def send(site: str) -> httpx.Response:
+        asked.append(site)
+        return httpx.Response(200, request=httpx.Request("GET", site))
+
+    for site in job:
+        with contextlib.suppress(patience.NotAnswering):
+            patience.ask(site, lambda timeout, site=site: send(site), lambda r: r)
+    return {"asked": asked, "pid": os.getpid()}
+
+
 def _until(true, seconds: float = 30.0) -> None:
     end = time.monotonic() + seconds
     while not true():
@@ -109,6 +125,14 @@ def test_a_stage_runs_in_its_own_process_and_its_log_comes_back(caplog):
     said = [r for r in caplog.records if r.name == LOG.name]
     assert [(r.getMessage(), r.levelname, r.funcName) for r in said] == [("on it: a job", "INFO", "where")]
     b.stop()
+
+
+def test_a_site_the_build_has_given_up_on_isn_t_waited_for_again():
+    b = beside.Beside("test", asks, (["https://down.example.org/lots", "https://up.example.org/lots"], None, None))
+    patience.give_up_on({"down.example.org": 5.0, "up.example.org": patience.ASK_AGAIN_S + 1.0})  # after it's started
+    assert patience.given_up()["down.example.org"] == pytest.approx(5.0, abs=5.0)
+    result, _ = b.run()
+    assert result["asked"] == ["https://up.example.org/lots"] and result["pid"] != os.getpid()
 
 
 def test_a_failure_is_raised_as_it_was():

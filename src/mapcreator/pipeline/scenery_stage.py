@@ -54,13 +54,14 @@ from mapcreator.core import crossing_roads
 from mapcreator.core import gates as gates_core
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import mapped_trees as mapped_core
-from mapcreator.core import parked_cars
+from mapcreator.core import parked_cars, police_car
 from mapcreator.core import pram_ramps as pram_core
-from mapcreator.core import railways
+from mapcreator.core import railways, roof_panels
 from mapcreator.core import streets as streets_core
 from mapcreator.core import retaining_walls
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
+from mapcreator.core import tram_wires
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import water as water_core
 from mapcreator.core.race import barriers as race_barriers
@@ -362,8 +363,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~on_ramp if keep_trees is None else keep_trees & ~on_ramp
         pram_cleared = before - int(keep_trees.sum())
-    # Bus stops (`core.bus_stops`, the section stage's plan): no tree through a shelter or a stop's post.
-    stops_zone = bus_core.zone(section_stage.bus_stops(work, job), section_stage.verge_road(c, sec))
+    # Bus stops (`core.bus_stops`, the section stage's plan): no tree through a shelter or a stop's post, nor through a
+    # tram wire's pole (`core.tram_wires`).
+    stops_zone = _with(bus_core.zone(section_stage.bus_stops(work, job), section_stage.verge_road(c, sec)),
+                       tram_wires.zone(section_stage.tram_poles(work)))
     stops_cleared = 0
     if stops_zone is not None and len(trees):
         shapely.prepare(stops_zone)
@@ -463,7 +466,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                          xy, c["z"], c["heading"], sec, kerbed.ribbon() if kerbed else None,
                                          dem.sample), boards=boards,
                                      doors=_garage_doors(region, settings, xy, section_stage.house_drives(work), footprints)
-                                     if race_area is None else None)
+                                     if race_area is None else None, solar=_solar_share(region, xy))
 
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,
                                          blocked=_with(on_ways, island_edges))
@@ -975,6 +978,12 @@ def _power(region, settings: Settings, xy: np.ndarray, half: float, dem, frame, 
 
 LANDMARKS = "landmarks.json"  # written where the track has any: each one's place and size, and which are estimates
 LANDMARK_CLEAR_M = 2.0  # no tree's trunk this near a landmark's base
+
+
+def _solar_share(region, xy: np.ndarray) -> float:
+    """How many of the houses here have solar panels, by the state most of the route is in."""
+    lonlat = region.to_lonlat().transform(xy[::50, 0], xy[::50, 1])
+    return roof_panels.share(police_car.jurisdiction_for(region, list(zip(*lonlat))))
 
 
 def _building_credits(b: buildings_core.Building, region) -> list:
