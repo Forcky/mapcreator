@@ -943,6 +943,18 @@ OSM has a driveway for few houses, so along a kerbed street outside Tasmania the
 - The widths and the share of cars are **estimates**. Which way each driveway goes comes from the house's own place, so it's the same from every road.
 - **Files:** `03_section/house_drives.json` has the counts (`houses`, `mapped`, `made_up`, `beside`, `cars`) and `drives`: `side`, `from_m`, `to_m`, `beside`, `ring` (its outline in the track's CRS) and `car` (east, north, the way in, and four draws for its look), or null. `04b_scenery/house_cars.npz` has the cars, as `car_parks.npz` does.
 
+## Fences between houses (`core/yard_fences.py`)
+
+OSM has few of the fences round suburban yards, so the gap between two houses showed the open ground behind. Along a street, in every state, the houses get them made up. Planned by the section stage, and built with the mapped ones by the mesh stage ("Mapped fences, walls and hedges").
+
+- **Where they run** was measured on the 600 street sides in Geelong, Casey, Ballarat, Fremantle and Launceston where most of the gaps between houses have a fence mapped (6,600 gaps, Dec 2026). 89 to 98 in 100 gaps have one, anywhere between the two walls, and a back fence about halfway to the building behind. So 95 in 100 gaps get one down the middle, from the front of the nearer house to a back fence halfway to the building behind (3 to 30 m behind the houses), 7 m short of the middle of a street there, or 12 m back where there's neither. The back fences join up along the row.
+- **Checked** against the mapped ones on 220 of those streets, with these left out: 83 to 93 in 100 side fences stand within 2 m of the real one, and the middle back fence is 1.8 to 3.6 m off.
+- **Which gaps:** 0.6 to 14 m wide, between two houses of 60 to 600 m² that stand 3 to 25 m behind the road's edge and side by side for 3 m or more. One of the two may be on a corner, but not both.
+- **None** where a mapped fence runs down the gap, on a route where 7 in 10 of the gaps or more have theirs mapped, where a driveway leaves no room, through a building, or across a street, a sports ground or a car park, or on a race track. Made-up trees keep off them.
+- **What they look like:** a yard's mapped fence without a kind of its own, timber palings or steel sheet in the state's own share, 1.8 m high. An **estimate**, as where they stand is.
+- **Not drawn:** the last metres to the street, which real ones often run on to, low or not at all, and the gates beside the houses: hardly any are mapped.
+- **Files:** `03_section/yard_fences.json` has the counts (`gaps`, `mapped`, `made_up`) and `lines`, in the track's CRS. `04_mesh/mapped_fences.json` counts them in `made_up_m`, and leaves them out of `lines`, so the list published with the track has only fences somebody mapped.
+
 ## Garage doors (`core/garage_doors.py`)
 
 Where a driveway ends at the wall of a house or a shed, mapped or made up, the wall has a garage door instead of a window.
@@ -1238,7 +1250,7 @@ Everything OSM has as `barrier=fence`, `wall` or `hedge` within 60 m of the road
 - **Where:** where it's mapped, but one along the road that comes nearer than the verge's or the footpath's outer edge is moved out to it, by up to 2.5 m. Anything else there is left out, as is what crosses a side road, a street, a driveway, a railway, water or a building, or stands on ground steeper than 80%. None on a race circuit. No tree stands within 0.7 m of one, but for a council's own street trees.
 - **Meshes:** `FENCING_<k>_<n>` (material `fencing`, opaque: timber, sheet, brick, stone, render, noise wall, hedge) and `FENCING_OPEN_<k>_<n>` (material `fencing_open`, alpha test: chain link, bars, pickets, rails), one of each per 250 m of road. Flat-sided, following the ground, 0.15 m into it; the open ones are a single sheet seen from both sides. Each look is a band across the texture, repeating every 4.8 m along. `lodOut` 700 m, or 350 m for the open ones. Bars and pickets keep their share of whole pixels in every mip (`textures.to_dds(uprights=)`): averaged, a 24 mm bar is under half solid past about 40 m, where alpha test draws nothing, and the top rail floated by itself.
 - **Solid** (`1WALL_FENCE_<k>_<n>`, unseen, 1.2 m high or more) within 25 m of the road's edge, but for post and rail, post and wire, and anything under 0.6 m.
-- **`04_mesh/mapped_fences.json`** (version 1): `crs`; `mapped`, the lines near the road; `moved_m`, `on_the_road_m` (left out); `built_m`, `looks_m` by look, `fences`, `meshes`, `triangles`; and `lines`, each fence as built, with its `looks`.
+- **`04_mesh/mapped_fences.json`** (version 1): `crs`; `mapped`, the lines near the road; `moved_m`, `on_the_road_m` (left out); `built_m`, `looks_m` by look, `fences`, `meshes`, `triangles`, all with the ones made up between houses ("Fences between houses"), whose length is `made_up_m`; and `lines`, each mapped fence as built, with its `looks`.
 
 ### `01_route/driveways.json`
 
