@@ -365,10 +365,10 @@ def select_buildings(polys: list, centre_xy: np.ndarray, road_clear: shapely.Geo
 def building_meshes(polys: list, dem_sample, frame: LocalFrame, rng: np.random.Generator,
                     keep: np.ndarray | None = None, summary: dict | None = None,
                     centre_xy: np.ndarray | None = None, drawn_ground=None, boards: list | tuple = (),
-                    doors: dict | None = None) -> list[Mesh]:
+                    doors: dict | None = None, solar: float = 0.0) -> list[Mesh]:
     """Walls, roofs and colliders for the footprints (`buildings.building_meshes`). Those `keep` marks False aren't
     built, but take their random draws all the same, so every other building (and everything drawn from `rng` after
     them) is exactly as it would be."""
     records = [p if isinstance(p, buildings.Building) else buildings.Building(p) for p in polys]
     return buildings.building_meshes(records, dem_sample, frame, rng, keep=keep, summary=summary,
-                                     centre_xy=centre_xy, drawn_ground=drawn_ground, boards=boards, doors=doors)
+                                     centre_xy=centre_xy, drawn_ground=drawn_ground, boards=boards, doors=doors, solar=solar)

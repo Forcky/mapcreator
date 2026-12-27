@@ -40,6 +40,7 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec
 from mapcreator.core import signals
 from mapcreator.core import stubs as stubs_core
+from mapcreator.core import tram_wires
 from mapcreator.core.layout import layouts_for
 from mapcreator.job import Job, Junctions, Kerbs
 from mapcreator.pipeline import profile_stage, race_track, route_stage
@@ -74,6 +75,8 @@ LETTERBOXES = "letterboxes.json"
 LANES = "lanes.json"
 # The mapped bus stops, and where each one's shelter or bench may stand (`core.bus_stops`).
 BUS_STOPS = "bus_stops.json"
+# The poles and overhead wires along the tram tracks (`core.tram_wires`).
+TRAM_WIRES = tram_wires.FILE
 # A road authority's survey along the route (`core.road_survey`): its barriers for the mesh stage, its lane widths.
 ROAD_SURVEY = "road_survey.npz"
 
@@ -309,6 +312,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                parking_core.driveways(zones) + house_drives(work))
     yard_summary = _yard_fences(work, settings, region, c, half_l, half_r)
     box_summary = _letterboxes(work, job, settings, region, c, half_l, half_r, kerbed, *built_on[1:])
+    wire_summary = _tram_wires(work, job, settings, region, c, half_l, half_r, kerbed, found, *built_on[1:])
     sources: dict[str, float] = {}
     inherited: dict[str, float] = {}
     for r, run, m in zip(per_run, runs, lengths):
@@ -344,6 +348,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"pram_ramps": pram_summary} if pram_summary is not None else {}) | (
         {"parking": parking_summary} if parking_summary is not None else {}) | (
         {"bus_stops": bus_summary} if bus_summary is not None else {}) | (
+        {"tram_wires": wire_summary} if wire_summary is not None else {}) | (
         {"retaining_walls": wall_summary} if wall_summary is not None else {})
 
 
@@ -422,6 +427,61 @@ def _bus_stops(work: WorkDir, job: Job, settings: Settings, region, c) -> dict |
     work.write_json(STAGE, BUS_STOPS, {**planned, "crs": f"EPSG:{region.epsg}"})
     return {"stops": len(planned["stops"]), "with_shelter": sum(r["shelter"] for r in planned["stops"]),
             "no_room_for_shelter": sum(bool("spots" in r and not r["spots"]) for r in planned["stops"])}
+
+
+def _tram_wires(work: WorkDir, job: Job, settings: Settings, region, c, half_l, half_r, kerbed, found: list, ramp_plan: list,
+                rings: list) -> dict | None:
+    """Plan the poles and wires along the tram tracks by the route (`core.tram_wires`) and write tram_wires.json, or remove a
+    stale one; None without any. The streets and buildings beside the route keep the poles off them; where they can't be read
+    there are none."""
+    import logging
+
+    import shapely
+
+    from mapcreator.core import reach
+    from mapcreator.core import streets as streets_core
+
+    path = work.stage(STAGE) / TRAM_WIRES
+    path.unlink(missing_ok=True)
+    lines = route_stage.rail_lines(work)
+    if lines is None or not tram_wires.wired(lines) or race_track.venue(work) is not None:
+        return None
+    xy, s = np.asarray(c["xy"], float), np.asarray(c["s"], float)
+    try:  # the scenery stage's own boxes, so one read serves both
+        source = getattr(region, "buildings", None)
+        footprints = source(reach.scenery_box(xy), settings) if source is not None else []
+        source = getattr(region, "streets", None)
+        beside = source(shapely.LineString(xy).buffer(streets_core.REACH_M).bounds, settings) if source is not None else []
+    except Exception as e:  # noqa: BLE001 - any source failure costs the wires, not the track
+        logging.getLogger(__name__).warning("no tram wires: what's beside the road is unavailable (%s: %s)", type(e).__name__, e)
+        return None
+    kerbs = pram_core.built_kerbs(kerbed, s, ramp_plan, rings) if kerbed is not None else None
+    mouths = jn.masks(jn.mouths(found, s, xy, c["heading"], half_l, half_r), s)
+    with np.load(work.stage(STAGE) / "section.npz") as section:
+        kept = [bus_core.zone(bus_stops(work, job), verge_road(c, section)),
+                pram_core.zone(pram_ramps(work, job), s, xy, c["heading"], half_l, half_r, stubs(work, job))]
+    kept = [z for z in kept if z is not None] + [d.shape.buffer(tram_wires.WALL_CLEAR_M) for d in house_drives(work)]
+    half = np.maximum(half_l, half_r) + 2.0
+    shut = []
+    for key in ("bridge", "tunnel"):
+        if key in c and np.asarray(c[key], bool).any():
+            on = np.asarray(c[key], bool)
+            shut += streets_core.bands(xy, c["heading"], -half, half, on)
+    over = crossing_roads(work)
+    shut += [shapely.LineString(np.asarray(d["xy"], float)[:, :2]).buffer(8.0, cap_style="flat")
+             for d in (over or {}).get("decks", []) if len(d.get("xy", ())) >= 2]
+    supports, wires = tram_wires.plan(lines, s, xy, c["heading"], half_l, half_r, kerbs, beside or [], footprints or [],
+                                      {k: ~mouths[k] for k in "LR"}, shapely.union_all(shut) if shut else None,
+                                      shapely.union_all(kept) if kept else None)
+    if not supports:
+        return None
+    work.write_json(STAGE, TRAM_WIRES, {**tram_wires.record(supports, wires), "crs": f"EPSG:{region.epsg}"})
+    return tram_wires.summary(supports, wires)
+
+
+def tram_poles(work: WorkDir) -> dict | None:
+    """tram_wires.json as planned; None without any."""
+    return work.read_json(STAGE, TRAM_WIRES) if (work.root / STAGE / TRAM_WIRES).exists() else None
 
 
 def bus_stops(work: WorkDir, job: Job) -> dict | None:
