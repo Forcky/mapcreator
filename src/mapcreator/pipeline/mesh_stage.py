@@ -426,7 +426,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     (`bridges.Decks`): the route's own bridges. `ramps`: the slip ramps (`ramps_core.build`), built before the
     crossing roads, which keep off them too; what was built goes in `ramp_out["built"]`. `kerb`: the kerbs on town
     stretches (`_Kerbed`), or None. `tunnels` (`tunnels.Tunnels`): the route's own tunnels' boxes, or None.
-    `unpainted`: per side, the stations whose edge line stops (`race_track.edge_gaps`), or None.
+    `unpainted`: per side, the stations with no edge line (`race_track.edge_gaps`, `section.unmarked_street`), or None.
     `verge_climb`: how steeply a verge may climb to a bank beside the road (`mesh.build_ribbon`), or None.
     `walls` (`retaining_walls.Walls`): the walls the ground stands up behind, or None; what was drawn goes in its
     `records`."""
@@ -535,8 +535,10 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         kerb_meshes, kerb.stats = kerb.meshes(rb, c["s"], frame, cut)
         on = {k: kerb.kerbs.k[k] > 0 for k in "LR"}
         edge_break = on if edge_break is None else {k: np.asarray(edge_break[k], bool) | on[k] for k in "LR"}
-    if "lane_marked" in sec:  # no centre line where the lanes are painted one by one (`core.lane_marks`)
-        deck_kw = deck_kw | {"lanes": sec["lane_marked"]}
+    # No centre line where the lanes are painted one by one (`core.lane_marks`), nor on a street with no lines at all.
+    no_centre = [sec[k] for k in ("lane_marked", "bare") if k in sec]
+    if no_centre:
+        deck_kw = deck_kw | {"lanes": np.logical_or.reduce(no_centre)}
     if tunnels:  # the road under a box's roof in chunks of its own, which CSP lights as inside (`core.tunnels`)
         deck_kw = deck_kw | {"shade": tunnels.shade()}
     if decks:
@@ -1145,7 +1147,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     kerb = _kerbed(work, job, found, plan, ramp_plan, section_stage.roundabouts(work, job), c, sec)
     # A race track (`core.race`) has none of a country road's furniture; what it has instead is built last.
     place = race_track.venue(work)
-    unpainted = race_track.unpainted(place, c, sec, frame) if place is not None else None
+    unpainted = (race_track.unpainted(place, c, sec, frame) if place is not None
+                 else {side: sec["bare"] for side in "LR"} if "bare" in sec else None)
 
     # Retaining walls above the road (`core.retaining_walls`), off its own bridges, out of its tunnels and clear of the
     # side roads' mouths.

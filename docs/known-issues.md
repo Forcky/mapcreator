@@ -605,6 +605,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Not seen in the game yet.** To check: the arrows read right from the driver's seat, the paint doesn't flicker at a distance (15 mm over the road), and the road's texture shows no seam where its centre line stops.
 - **Arrows only where `turn:lanes` is mapped.** Other roads with three lanes or more have their lane lines, from how many lanes are mapped.
 - **A two-way road with three lanes, and no tag for which way the third runs,** keeps its single dashed centre line.
+- **A local street that does have a centre line** is drawn without one unless that's mapped (`lane_markings=yes`): most have none (`section.unmarked_street`).
 - **Where the number of lanes changes, the lines stop and start square.** No taper is mapped, so none is painted.
 - **Only on the route.** A side road's own approach lanes aren't painted.
 - **No stop line** is painted at the end of an approach.

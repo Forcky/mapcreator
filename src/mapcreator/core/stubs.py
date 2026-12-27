@@ -458,6 +458,7 @@ def _candidate(j: dict, m: _Mainline, dem_sample, width_factor: float, scale: di
         "junction": j["id"], "name": j.get("name"), "highway": j.get("highway"), "closure": j.get("closure"),
         "side": j["side"], "station_m": round(at, 2), "angle_deg": round(angle, 1),
         "surface": surface, "style": sec.STYLES[style], "width_m": round(width, 3), "width_mapped_m": round(mapped, 2),
+        **({"bare": True} if not unsealed and sec.unmarked_street(tags) else {}),
         "width_source": source, "crown": crown, "length_m": float(n_rows - 1), "ends": j.get("ends"),
         "ribbon_from_m": float(first), "blend_m": round(blend, 1),
         "mouth": {"from_m": round(float(m.s[a]), 2), "to_m": round(float(m.s[b]), 2), "rows": [a, b]},
@@ -1247,7 +1248,10 @@ def _leg(st: dict, rb: mesh.Ribbon, dem_sample, skirt: bool, others: np.ndarray)
     rc = sb.road_cols
     e, n, h = sb.e[:, rc], sb.n[:, rc], sb.h[:, rc]
     nr, nc = e.shape
-    uv = np.column_stack([np.tile(np.linspace(0, 1, nc), nr), np.repeat(ribbon_rows / tile, nc)])
+    u = np.linspace(0, 1, nc)
+    if st.get("bare"):  # a local street with no painted lines (`section.unmarked_street`)
+        u = mesh.unpainted_u(u, textures.edge_line_u(mesh.ROAD_TEXTURE[material]))
+    uv = np.column_stack([np.tile(u, nr), np.repeat(ribbon_rows / tile, nc)])
     pieces = [(np.column_stack([e.ravel(), n.ravel(), h.ravel()]), uv, mesh._grid_triangles(nr, nc))]
     left, right = _verge_cols(sb, skirt)
     kerbed = None if kerb is None else (kerb[:-1] > 0) | (kerb[1:] > 0)
