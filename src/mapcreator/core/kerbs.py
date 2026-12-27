@@ -13,8 +13,9 @@ moves the centreline or merges another road dataset into it.
 **Which stretches** (`plan`, the section stage; Q1). Every 5 m, a station is a town road where `maxspeed` is 60 km/h
 or less, or untagged, and at least TOWN_BUILDINGS building footprints have their centroid within TOWN_RADIUS_M. The
 research found that rule right 94% of the time and finding 85% of the kerbed road in five boxes, and on three rural
-routes kerbing only towns (Risdon Vale's edge, Richmond, Dover). Gaps under MAX_GAP_M are closed, then stretches under
-MIN_STRETCH_M dropped. Never kerbed: unsealed road, motorways, trunk roads signed 80 km/h or more, the route's bridges,
+routes kerbing only towns (Risdon Vale's edge, Richmond, Dover). Gaps under MAX_GAP_M are closed, and longer ones, to
+LONG_GAP_M, where the road still looks like a town street (`LONG_GAP_SHARE`), then stretches under MIN_STRETCH_M
+dropped. Never kerbed: unsealed road, motorways, trunk roads signed 80 km/h or more, the route's bridges,
 tunnels and the humps under crossing roads (they keep their own kerb strip or none), roundabouts and slip ramps, each
 with BLOCK_MARGIN_M either side (a town roundabout's gap is filled once the ring is planned, its kerb carried
 round the ring: `core.roundabouts.kerb_fill`). Both sides of a kerbed stretch get a kerb. The job's `kerbs: none`
@@ -142,6 +143,7 @@ RAY_REACH_M = 30.0
 PATH_SAMPLE_M = 2.0  # the reserve's edge is measured this often
 PATH_WINDOW = 9  # samples in the running median that settles it
 PATH_SMOOTH_M = 6.0
+PATH_STEADY_M = 20.0  # a suburb's paved footpath keeps a width for this far or doesn't take it (`_paved`)
 CONCRETE_SURFACES = frozenset({"concrete", "concrete:plates", "concrete:lanes", "paving_stones", "sett", "paved",
                                "bricks", "cobblestone"})
 ASPHALT_SURFACES = frozenset({"asphalt", "chipseal"})
@@ -157,6 +159,15 @@ CBD_SHARE = 0.5
 RULE_STEP_M = 5.0
 MIN_STRETCH_M = 150.0  # estimate (the research's Q1)
 MAX_GAP_M = 100.0  # estimate
+# A longer gap in a town street is a park, a school or a waterfront, still kerbed. Measured against the councils' own
+# kerb lines (27 Dec 2026, Launceston and Hobart, 27 gaps of 100 to 340 m along one street between two town stretches):
+# where at least LONG_GAP_SHARE of the gap has GAP_BUILDINGS or more buildings in reach, 21 of 24 were kerbed all along
+# and the rest for 29 to 45% of it. The one with no kerb at all had fewer buildings.
+LONG_GAP_M = 400.0
+LONG_GAP_SHARE = 0.85
+GAP_BUILDINGS = 2
+GAP_LANES = 3  # or this many lanes one way: a city street whatever stands beside it (estimate)
+MIN_PIECE_M = 25.0  # a town stretch cut in two by a roundabout or a bridge keeps a piece no shorter than this
 CBD_MIN_M = 50.0  # a CBD-dense stretch shorter than this is the town's, and gaps shorter than this are closed
 BLOCK_MARGIN_M = 10.0  # either side of a bridge, tunnel, roundabout or slip ramp, no kerb
 RAMP_BLOCK_M = 100.0  # either side of where a slip ramp leaves the route (its taper runs along it)
@@ -244,10 +255,11 @@ WINDOW_M = 400.0  # packed by material per this much of the road, as the stubs' 
 KERB_TILE_M = 1.0
 PATH_TILE_M = 3.0
 # The grass behind a kerb is the ground behind it, not the mown verge: a town's ground (`core.grass`'s pasture and urban
-# class, and the one material of a track without a vegetation map), its texture laid as the terrain's is, so the two run
-# into each other. As mown verge it was a lime band with a hard edge at the reserve's edge (in game, New Town, Dec 2026).
+# class, and the one material of a track without a vegetation map), its texture laid as the terrain's is (`ground_uv`),
+# so the two run into each other. As mown verge it was a lime band with a hard edge at the reserve's edge (in game, New
+# Town, Dec 2026).
 GRASS_MATERIAL = "terrain"
-GRASS_TILE_M = 8.0
+GRASS_TILE_M = 16.0
 KERB_MATERIAL = "kerb"  # the roundabout island's concrete (`core.roundabouts`)
 PATH_MATERIALS = {False: "footpath_asphalt", True: "footpath_concrete"}
 PATH_TEXTURES = {"footpath_asphalt": "asphalt", "footpath_concrete": "kerb"}
@@ -316,20 +328,29 @@ def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
 
 
 def stretches(mask: np.ndarray, s: np.ndarray, min_m: float = MIN_STRETCH_M, gap_m: float = MAX_GAP_M,
-              hard: np.ndarray | None = None) -> np.ndarray:
-    """`mask` with its gaps under `gap_m` closed (between two True stretches, never at the road's ends), then any
-    station of `hard` taken out again, then its stretches under `min_m` dropped."""
+              hard: np.ndarray | None = None, street: np.ndarray | None = None) -> np.ndarray:
+    """`mask` with its gaps under `gap_m` closed (between two True stretches, never at the road's ends), then its
+    stretches under `min_m` dropped, then any station of `hard` taken out again, and what that leaves under MIN_PIECE_M
+    (or `min_m`, if less). So a roundabout or a bridge in a town street doesn't make two short streets of it. `street`:
+    the stations that look like a town street's though they aren't in `mask`: a gap up to LONG_GAP_M with that for
+    LONG_GAP_SHARE of it is closed too."""
     s = np.asarray(s, float)
     out = np.asarray(mask, bool).copy()
     runs = _runs(out)
     for (_, b), (a, _) in zip(runs, runs[1:]):  # the gap between two stretches: stations b .. a-1
-        if s[a] - s[b - 1] <= gap_m:
+        gap = s[a] - s[b - 1]
+        if gap <= gap_m or (street is not None and gap <= LONG_GAP_M and street[b:a].mean() >= LONG_GAP_SHARE):
             out[b:a] = True
+
+    def drop(least: float) -> None:
+        for a, b in _runs(out):
+            if s[b - 1] - s[a] < least:
+                out[a:b] = False
+
+    drop(min_m)
     if hard is not None:
         out &= ~np.asarray(hard, bool)
-    for a, b in _runs(out):
-        if s[b - 1] - s[a] < min_m:
-            out[a:b] = False
+        drop(min(min_m, MIN_PIECE_M))
     return out
 
 
@@ -345,6 +366,25 @@ def ramp_in(mask: np.ndarray, s: np.ndarray, metres: float) -> np.ndarray:
     for a, b in _runs(mask):
         d = np.minimum(s[a:b] - s[a], s[b - 1] - s[a:b])
         out[a:b] = _smoothstep(d / metres) if metres > 0 else 1.0
+    return out
+
+
+def _paved(width: np.ndarray, cbd: np.ndarray, step: float) -> np.ndarray:
+    """How much of each station's footpath, `width` from the kerb face to the reserve's edge (0 where there's none), is
+    paved: all of it in a CBD, and in a suburb where the reserve is no more than WIDE_VERGE_M deep; else the standard
+    path, and grass behind. In a suburb it widens, or narrows again, only for PATH_STEADY_M or more. Where the
+    reserve's depth changes, from a standard path to a wide verge say, it passes through the depths between in a few
+    metres, and the paving bulged out there and back by up to 1.5 m: 535 places in 95 km of town kerbs (Dec 2026)."""
+    width = np.asarray(width, float)
+    out = width.copy()
+    steady = 2 * int(round(PATH_STEADY_M / step / 2)) + 1
+    smooth = max(int(round(PATH_SMOOTH_M / step)), 1)
+    for a, b in _runs(~cbd & (width > 0)):
+        w = width[a:b]
+        pv = np.where(w > WIDE_VERGE_M, PATH_DEFAULT_M, w)
+        pv = maximum_filter1d(minimum_filter1d(pv, steady, mode="nearest"), steady, mode="nearest")
+        pv = minimum_filter1d(maximum_filter1d(pv, steady, mode="nearest"), steady, mode="nearest")
+        out[a:b] = np.minimum(uniform_filter1d(np.minimum(pv, w), smooth, mode="nearest"), w)
     return out
 
 
@@ -667,7 +707,11 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
         unkerbed = bare["L"] & bare["R"]
         said = said | (slow & there)
     town = (town & ~unkerbed) | said
-    kerbed = stretches(town, s, hard=hard)
+    street = None
+    if not council_sources:  # where a council has kerb lines, one of a street it has none beside isn't guessed at
+        city = np.array([_oneway(t) and _lanes(t) >= GAP_LANES for t in run_tags], bool)[run]
+        street = speed_ok & (hard | city | (count >= GAP_BUILDINGS))
+    kerbed = stretches(town, s, hard=hard, street=street)
     if not kerbed.any():
         return none_plan(half_l, half_r, {"kerbed_m": 0.0, "rule_m": rule_m})
     # How wide the council says the road is, where it doesn't say where its kerbs stand.
@@ -809,9 +853,9 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
             m = max(int(round(PATH_SMOOTH_M / step)), 1)
             width = np.minimum(width, uniform_filter1d(minimum_filter1d(most, m, mode="nearest"), m, mode="nearest"))
         width = np.where(kerbed, width, 0.0)
-        wide_suburb = ~cbd & ~shops & (width > WIDE_VERGE_M)
-        pv = np.where(wide_suburb, PATH_DEFAULT_M, width)
-        pv = np.where(has[side] & ~strip[side], pv, 0.0)
+        # Along a nature strip none is paved here, and in front of shops all of it is.
+        pv = _paved(np.where(strip[side], 0.0, width), cbd | shops, step)
+        pv = np.where(has[side], pv, 0.0)
         mat = np.array([t if t is not None else None for t in tagged[side]], dtype=object)
         unsaid = np.where(np.isfinite(near), made, concrete_paths | cbd)
         conc = np.where(mat == None, unsaid, mat == True).astype(bool)  # noqa: E711 - an object array's None
@@ -1537,6 +1581,17 @@ def ribbon_columns(rb, side: str, k: np.ndarray, x: np.ndarray, paved: np.ndarra
     return columns(lip, out, k, x, paved, p)
 
 
+def ground_uv(parts: list, frame) -> list:
+    """`parts` (points, texture coordinates, triangles) with the coordinates the town's ground has there."""
+    from mapcreator.core import mesh
+
+    out = []
+    for p, _, t in parts:
+        at = frame.to_ac(p[:, 0], p[:, 1], p[:, 2])
+        out.append((p, mesh.warped_uv(at[:, 0], at[:, 2], GRASS_TILE_M), t))
+    return out
+
+
 def meshes(pieces: Pieces, frame, tag: str = "") -> list:
     """The kerb pieces as meshes, packed by kind and material per window: `KERB_<tag>###` (drawn, not physical),
     `1ROAD_<tag>KB###` (the hidden ramp), `1FOOTWAY_<tag>###A` or `C` (asphalt or concrete), `1GRASS_<tag>K###`, and
@@ -1566,7 +1621,7 @@ def meshes(pieces: Pieces, frame, tag: str = "") -> list:
         out += mesh.soup_meshes(f"{FOOTWAY}{tag}{w:03d}{'C' if material.endswith('concrete') else 'A'}", material,
                                 laid(ps, PATH_TILE_M), frame)
     for w, ps in sorted(pieces.grass.items()):
-        out += mesh.soup_meshes(f"1GRASS_{tag}K{w:03d}", GRASS_MATERIAL, laid(ps, GRASS_TILE_M), frame)
+        out += mesh.soup_meshes(f"1GRASS_{tag}K{w:03d}", GRASS_MATERIAL, ground_uv(ps, frame), frame)
     return out
 
 
@@ -1584,13 +1639,16 @@ def return_radius(main_tags: dict, side_tags: dict) -> float:
     return RETURN_MAJOR_M if major else RETURN_M
 
 
-def stub_weights(d: np.ndarray, kerbed: bool) -> np.ndarray:
+def stub_weights(d: np.ndarray, kerbed: bool, rising: bool = False) -> np.ndarray:
     """A side road's stub's kerb weight row by row (`d`: metres along its ribbon from its first row): 1 for its first
-    STUB_KERB_M, tapering to 0 over KERB_TAPER_M, where the junction's on a kerbed stretch; none elsewhere."""
+    STUB_KERB_M, tapering to 0 over KERB_TAPER_M (and by its last row, on a short one), where the junction's on a
+    kerbed stretch; none elsewhere. `rising`: from 0 at its first row, over KERB_TAPER_M too, where no return leads to
+    it."""
     d = np.asarray(d, float)
-    if not kerbed:
+    if not kerbed or not len(d):
         return np.zeros(len(d))
-    return 1.0 - _smoothstep((d - STUB_KERB_M) / KERB_TAPER_M)
+    k = 1.0 - _smoothstep((d - min(STUB_KERB_M, d[-1] - KERB_TAPER_M)) / KERB_TAPER_M)
+    return k * _smoothstep(d / KERB_TAPER_M) if rising else k
 
 
 def stub_ribbon(k: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

@@ -420,7 +420,9 @@ def _legs(g, node: int, route_xy: np.ndarray, k: int) -> list[dict]:
         legs.append({"way_id": int(g.ways[int(g.seg_way[j])]["id"]), "highway": tags.get("highway"),
                      "name": tags.get("name"), "route": route, "side": side,
                      "heading": round(math.atan2(vec[1], vec[0]), 4), "inbound": inbound,
-                     "lanes": lanes_in(tags, inbound_along_way), "crossing": False, "stop_m": None})
+                     "outbound": bool(g.seg_rev[j]) if inbound_along_way else bool(g.seg_fwd[j]),
+                     "lanes": lanes_in(tags, inbound_along_way), "crossing": False, "crossing_m": None,
+                     "stop_m": None})
     return legs
 
 
@@ -445,6 +447,8 @@ def _crossings_on_legs(site: dict, here: np.ndarray, crossings: list[dict], cxy:
         leg = _leg_for(site, p - here)
         if leg is not None:
             leg["crossing"] = True
+            if leg["crossing_m"] is None or dist < leg["crossing_m"]:
+                leg["crossing_m"] = round(float(dist), 2)
             site["crossings"].append(int(m["id"]))
     site["crossings"].sort()
     site["crossings_mapped"] = bool(site["crossings"])

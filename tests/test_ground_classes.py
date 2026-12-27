@@ -6,7 +6,7 @@ import pytest
 import shapely
 
 from mapcreator.core import centreline as cl
-from mapcreator.core import classmap, grass, mesh, package, textures, validate
+from mapcreator.core import classmap, grass, mesh, package, paved, textures, validate
 from mapcreator.core import section as sec
 from mapcreator.core.species import Community
 from mapcreator.pipeline.mesh_stage import frame_for
@@ -277,6 +277,27 @@ def test_without_a_cut_material_steep_ground_keeps_its_class(cut_road):
     assert {m.material for m in meshes} == {"terrain_forest"}
 
 
+def test_a_driveway_ends_at_the_top_of_a_cutting(cut_road):
+    # Latrobe Terrace, Brisbane (Dec 2026): one ran down a bare 5 m face to the footpath.
+    frame, _ = cut_road
+    t = np.linspace(0, 1200, 120)
+    line = cl.smooth(np.column_stack([E0 + t, np.full(len(t), N0)]))
+    z = cutting(line.xy[:, 0], line.xy[:, 1])
+    half = np.full(len(line.s), 3.2)
+    rb = mesh.build_ribbon(line.xy, z, line.heading, line.curvature, half, half,
+                           *sec.half_slopes(np.zeros(len(line.s))), cutting)
+    drives = [box(x, 0, x + 4, 38) for x in (500, 1100)]  # one off the cutting
+    roofs = paved.Roofs([], streets=drives)
+    gmap = grass.GroundMap(grass.tasveg_areas([Community(box(-500, -500, 1700, 500), "FAL")]))
+    gmap.yards = roofs
+    meshes = mesh.terrain_meshes(rb, 120.0, cutting, frame, ground=gmap.materials, classes=grass.MESHES, fold_skirt=True,
+                                 cut=grass.CUT_MATERIAL, edges=roofs.edges, certain=roofs.on_yard)
+    _, x, y, _, _, area = _triangles(meshes, frame, "terrain_street")
+    high, level = x < 800, x > 800
+    assert y[level].min() < 8 and area[level].sum() == pytest.approx(4 * (38 - 3.2 - mesh.VERGE_M), rel=0.05)
+    assert y[high].min() > CUT_TO - 3.0 and area[high].sum() == pytest.approx(4 * (38 - CUT_TO), rel=0.15)
+
+
 # -- shared normals and tidy class edges on real-looking ground -----------------------------------------------------
 
 def hills(e, n):
@@ -348,11 +369,10 @@ def test_no_class_region_under_100_m2_is_left(classed):
 
 # -- the cut's texture and its part of ext_config.ini --------------------------------------------------------------
 
-def test_ground_class_textures_are_1024_px_and_the_mainlands_ground_is_unchanged():
+def test_ground_class_textures_are_1024_px():
     assert textures.GROUND_COVER_PX == 1024
-    for name in [*textures.GROUND_COVERS, "ground_cut"]:
+    for name in [*textures.GROUND_COVERS, "ground_cut", "ground"]:
         assert textures.LIBRARY[name]().size == (1024, 1024), name
-    assert textures.LIBRARY["ground"]().size == (512, 512)
     assert textures.LIBRARY["grass"]().size == (512, 512)
     assert grass.BY_KEY[grass.CUT].texture == "ground_cut" and grass.BY_KEY[grass.CUT].material == "terrain_cut"
 
