@@ -15,7 +15,8 @@ Regions are checked in order, best data first:
   NSW's and WA's speed zones for the speed signs where mirrored (`providers.vic.speed_zones`,
   `providers.nsw.speed_zones`, `providers.wa.speed_zones`), and OSM
   building footprints and power lines when a local OSM index is configured (none without one), Queensland's
-  measured building outlines (`providers.building_outlines`), and
+  measured building outlines (`providers.building_outlines`) and, where mirrored, Microsoft's outlines where
+  neither has a building (`providers.overture.buildings`), and
   Victoria's, Queensland's and New South Wales' land parcels for the footpaths' back edges
   (`providers.parcels`). In the ACT its own speed zones, kerbs, street trees, street lights and land
   parcels are used where mirrored (`providers.act.assets`).
@@ -998,14 +999,33 @@ def _building_outlines() -> tuple:
 
 
 def _mainland_buildings_credits() -> dict[str, Attribution]:
-    return {s.name: s.attribution for s in _building_outlines()}
+    from mapcreator.providers.overture import buildings as traced
+
+    return {**{s.name: s.attribution for s in _building_outlines()}, traced.SOURCE: traced.ATTRIBUTION}
+
+
+def _traced_buildings(bbox: tuple, epsg: int, settings: Settings) -> list:
+    """Microsoft's outlines in a box, from the file `building_outlines` names. A file that can't be read costs them,
+    never the build."""
+    import sqlite3
+
+    from mapcreator.providers.overture import buildings as traced
+
+    if not settings.building_outlines:
+        return []
+    try:
+        return traced.read(settings.building_outlines, bbox, epsg)
+    except (OSError, ValueError, sqlite3.Error) as e:
+        log.warning("building outlines unavailable (%s: %s); OpenStreetMap's buildings only", type(e).__name__, e)
+        return []
 
 
 def _mainland_building_records(epsg: int) -> Callable[[tuple, Settings], list]:
     """The buildings in a box as `core.buildings.Building`s: a state's measured outlines and the local OSM index's
-    footprints with their `building=*`, levels, height and roof shape, put together (`core.measured_buildings`).
-    Without outlines, OSM's alone; without an index, the outlines alone: public Overpass is for light development use,
-    so it isn't asked for buildings at all. The stages ask for the same box, so it's put together once a build."""
+    footprints with their `building=*`, levels, height and roof shape, put together (`core.measured_buildings`), and
+    Microsoft's outlines where neither has a building (`_traced_buildings`). Without outlines, OSM's alone; without an
+    index, the outlines alone: public Overpass is for light development use, so it isn't asked for buildings at all.
+    The stages ask for the same box, so it's put together once a build."""
 
     def load(bbox: tuple, settings: Settings) -> list:
         from mapcreator.core import measured_buildings
@@ -1013,13 +1033,15 @@ def _mainland_building_records(epsg: int) -> Callable[[tuple, Settings], list]:
         from mapcreator.providers.osm import index
 
         osm = index.building_records(settings.osm_index, bbox, epsg) if settings.osm_index else []
-        return measured_buildings.combine(building_outlines.measured(bbox, epsg, settings, _building_outlines()), osm)
+        there = measured_buildings.combine(building_outlines.measured(bbox, epsg, settings, _building_outlines()), osm)
+        return measured_buildings.fill(there, _traced_buildings(bbox, epsg, settings))
 
     def records(bbox: tuple, settings: Settings) -> list:
         from mapcreator.core import reach
         from mapcreator.providers import corridor_memo
 
-        key = ("buildings", epsg, tuple(bbox), isinstance(bbox, reach.Box), str(settings.osm_index), str(settings.cache_dir))
+        key = ("buildings", epsg, tuple(bbox), isinstance(bbox, reach.Box), str(settings.osm_index),
+               str(settings.building_outlines), str(settings.cache_dir))
         return corridor_memo.shared(key, lambda: load(bbox, settings), downloads_to=settings.cache_dir)
 
     return records

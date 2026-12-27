@@ -169,7 +169,12 @@ COUNCIL_OUTER_NEAR_M = 1.5  # unless the source says that it's the road's own ou
 COUNCIL_REACH_M = 15.0  # and further than this, another road's
 COUNCIL_PARALLEL_DEG = 45.0
 COUNCIL_CENTRE_M = 1.2  # a road this far or less off the middle of its two outer kerbs is centred between them
+# A road further off the middle than this isn't between its own two kerbs: one is another carriageway's or a car park's.
+COUNCIL_PAIR_M = 3.0
 COUNCIL_CENTRE_HOLD_M = 150.0  # ...and by as much where only one of them is found, this near to where both are
+# A side whose kerb line stops and starts again within this (the mouth of a side street, a crossing) runs straight on
+# across: 77 to 100% of the breaks in five councils' lines are at most 40 m (27 Dec 2026, 30 random routes).
+COUNCIL_BRIDGE_M = 60.0
 COUNCIL_MIN_HALF_M = 2.0
 COUNCIL_LANE_M = 3.0  # a lane left narrower than this between the road's line and a council's kerb is the line's error
 COUNCIL_SPARE_M = 3.5  # a divided road's carriageway this much wider than its lanes has the other one's kerb: a lane more
@@ -648,9 +653,8 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     rule_m = round(float(town.sum() * step), 1)
     # The councils' own kerb lines, where there are any (phase 2's data): they say, and the rule fills in.
     one_way = np.array([_oneway(t) for t in run_tags], bool)[run]
-    faces, bare, council_sources = _council(s, xy, heading, speed_ok & ~hard, council, one_way)
     divided = np.array(divided_runs, bool)[run] if len(run_tags) else np.zeros(n, bool)
-    faces = _own_carriageway(faces, divided, half_l + half_r)
+    faces, bare, council_sources = _council(s, xy, heading, speed_ok & ~hard, council, one_way, divided, half_l + half_r)
     said = np.isfinite(faces["L"]) | np.isfinite(faces["R"])
     unkerbed = bare["L"] & bare["R"]
     # Then a road authority's survey of which sides have one, where no council line says.
@@ -850,12 +854,15 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
                 walk if any(w.any() for w in walk.values()) else {})
 
 
-def _council(s, xy, heading, candidates: np.ndarray, council, one_way: np.ndarray) -> tuple[dict, dict, set]:
+def _council(s, xy, heading, candidates: np.ndarray, council, one_way: np.ndarray, divided: np.ndarray,
+             today: np.ndarray) -> tuple[dict, dict, set]:
     """The councils' kerb faces (distance from the centreline, NaN where none) and unkerbed edges per side and station,
     settled over PATH_WINDOW samples as the footpaths are, along `candidates` (the stations a kerb may stand on); and
-    the councils they came from. Nothing (all NaN, none bare) without council lines. Where a source tells its islands'
-    kerbs apart, they count on a one-way road alone (`one_way`: the median beside a divided road's carriageway): in the
-    middle of a two-way road an island isn't its edge."""
+    the councils they came from. Nothing (all NaN, none bare) without council lines. A `divided` road's other carriageway
+    has its own (`_own_carriageway`; `today`: the road's width, lip to lip), the road is centred between those left
+    (`_centred`) and short breaks are bridged (`_bridged`). Where a source tells its islands' kerbs apart, they count on a
+    one-way road alone (`one_way`: the median beside a divided road's carriageway): in the middle of a two-way road an
+    island isn't its edge."""
     n = len(s)
     faces = {side: np.full(n, np.nan) for side in "LR"}
     bare = {side: np.zeros(n, bool) for side in "LR"}
@@ -869,11 +876,11 @@ def _council(s, xy, heading, candidates: np.ndarray, council, one_way: np.ndarra
     idx = np.flatnonzero(candidates)[::every]
     sides = council_sides(xy, heading, idx, got.kind("kerb"), got.kind("edge"), got.kind("outer"),
                           got.kind("island"), one_way[idx])
-    if got.kind("outer"):
-        sides = _centred(sides, idx * step)
+    own = _own_carriageway({side: face for side, (face, _) in sides.items()}, divided[idx], today[idx])
+    sides = _centred({side: (own[side], edge) for side, (_, edge) in sides.items()}, idx * step)
     for side, (face, edge) in sides.items():
         settled, ok = _settled(face, np.isfinite(face))
-        sample = np.where(ok, settled, np.nan)
+        sample = _bridged(np.where(ok, settled, np.nan), edge, idx * step)
         bare_share = uniform_filter1d(edge.astype(float), PATH_WINDOW, mode="nearest")
         near = np.clip(np.round(np.interp(np.arange(n), idx, np.arange(len(idx)))).astype(int), 0, len(idx) - 1)
         within = np.abs(idx[near] - np.arange(n)) <= every  # held only between samples, not past a candidate's end
@@ -883,7 +890,7 @@ def _council(s, xy, heading, candidates: np.ndarray, council, one_way: np.ndarra
 
 
 def _own_carriageway(faces: dict, divided: np.ndarray, today: np.ndarray) -> dict:
-    """`_council`'s faces without those of a divided road's other carriageway. Where a council has no kerb round the
+    """`council_sides`' faces without those of a divided road's other carriageway. Where a council has no kerb round the
     median (Launceston's), the first one out on that side is across it, and the road was drawn over both. So where a
     carriageway comes out more than COUNCIL_SPARE_M wider than its lanes (`today`, lip to lip) or than
     DIVIDED_KERB_TO_KERB_M, the further kerb isn't its own; one found alone counts as if the other were the nearest it
@@ -963,21 +970,33 @@ def measured_widths(s, xy, heading, candidates: np.ndarray, widths, one_way: np.
 
 
 def _centred(sides: dict, at: np.ndarray) -> dict:
-    """`council_sides`' faces where a source tells its road's outer kerbs from its islands', so that both sides are
-    known to be this road's: the width is the source's, and the road lies in the middle of it, as far as
-    COUNCIL_CENTRE_M. The map's line is good to about a metre, and on a 7 m street a metre leaves one lane 2 m wide and
-    the other 4 m; what's left over (a parking lane, a widening) is the road's own. Where one side alone is found (at a
-    junction, say), it moves as at the nearest place along the road (`at`, metres) where both are, within
-    COUNCIL_CENTRE_HOLD_M."""
+    """`council_sides`' faces with the road in the middle of them, as far as COUNCIL_CENTRE_M, where both sides are found:
+    the width is the council's. The map's line is good to about a metre and wanders, and on a 7 m street a metre leaves
+    one lane 2 m wide and the other 4 m; what's left over (a parking lane, a widening, an island on one side) is the
+    road's own. Where one side alone is found (at a junction, say), or two too unlike to be one road's, it moves as at
+    the nearest place along the road (`at`, metres) where both are, within COUNCIL_CENTRE_HOLD_M."""
     left, right = sides["L"][0], sides["R"][0]
-    both = np.flatnonzero(np.isfinite(left) & np.isfinite(right))
+    off = (left - right) / 2
+    both = np.flatnonzero(np.abs(np.where(np.isfinite(off), off, np.inf)) <= COUNCIL_PAIR_M)
     if not len(both):
         return sides
-    known = np.clip((left[both] - right[both]) / 2, -COUNCIL_CENTRE_M, COUNCIL_CENTRE_M)
+    known = np.clip(off[both], -COUNCIL_CENTRE_M, COUNCIL_CENTRE_M)
     gap = np.abs(at[:, None] - at[both])
     nearest = gap.argmin(axis=1)
     move = np.where(gap[np.arange(len(at)), nearest] <= COUNCIL_CENTRE_HOLD_M, known[nearest], 0.0)
     return {"L": (left - move, sides["L"][1]), "R": (right + move, sides["R"][1])}
+
+
+def _bridged(face: np.ndarray, edge: np.ndarray, at: np.ndarray) -> np.ndarray:
+    """One side's faces with its breaks of up to COUNCIL_BRIDGE_M (`at`: metres along the road) filled straight across from
+    kerb to kerb: the road doesn't change its width for the mouth of a side street. Not where the council marks an edge
+    without a kerb in between (`edge`)."""
+    found = np.flatnonzero(np.isfinite(face))
+    out = face.copy()
+    for a, b in zip(found[:-1], found[1:]):
+        if b - a > 1 and at[b] - at[a] <= COUNCIL_BRIDGE_M and not edge[a + 1:b].any():
+            out[a + 1:b] = np.interp(at[a + 1:b], [at[a], at[b]], [face[a], face[b]])
+    return out
 
 
 def council_sides(xy: np.ndarray, heading: np.ndarray, idx: np.ndarray, kerb_lines: list,

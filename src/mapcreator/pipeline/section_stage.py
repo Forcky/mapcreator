@@ -106,7 +106,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     legs = own_legs.half_way(c["s"], c["xy"], c["heading"], c["z"], float(half.max()) + LEGS_BESIDE_M,
                              closed=job.circuit)
     beside = any(np.isfinite(d).any() for d in legs.values())
-    kerb_plan = _kerbs(job, settings, region, work, c, runs, half, unsealed, legs if beside else None,
+    met = own_legs.met(c["s"], c["xy"], c["heading"], c["z"], _to_kerb(half), closed=job.circuit)
+    kerb_plan = _kerbs(job, settings, region, work, c, runs, half, unsealed, legs if beside else None, met,
                        survey)
     if survey_credits:  # beside the kerbs' (`_plan_kerbs` writes the file afresh)
         have = work.read_json(STAGE, ATTRIBUTIONS) if (work.stage(STAGE) / ATTRIBUTIONS).exists() else []
@@ -668,13 +669,19 @@ KERBS = "kerbs.json"
 ATTRIBUTIONS = "attributions.json"
 
 
+def _to_kerb(half: np.ndarray) -> np.ndarray:
+    """How far out a kerb would stand at least, for keeping it off another leg of the route."""
+    return np.maximum(half, kerbs_core.DIVIDED_KERB_TO_KERB_M / 2 - kerbs_core.CHANNEL_M)
+
+
 def _kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: list[dict], half: np.ndarray,
-           unsealed: np.ndarray, legs: dict | None = None, survey=None) -> kerbs_core.Plan:
+           unsealed: np.ndarray, legs: dict | None = None, met: np.ndarray | None = None,
+           survey=None) -> kerbs_core.Plan:
     """`_plan_kerbs`, and its summary in one INFO line of the build's log (`core.kerbs.summary_line`): the work folder
     holding kerbs.json is deleted when a production job ends, and its log is kept."""
     import logging
 
-    p = _plan_kerbs(job, settings, region, work, c, runs, half, unsealed, legs, survey)
+    p = _plan_kerbs(job, settings, region, work, c, runs, half, unsealed, legs, met, survey)
     logging.getLogger(__name__).info("%s", kerbs_core.summary_line(p.summary))
     return p
 
@@ -711,12 +718,14 @@ def read_parcels(region, settings: Settings, boxes) -> tuple[list | None, list]:
 
 
 def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: list[dict], half: np.ndarray,
-                unsealed: np.ndarray, legs: dict | None = None, survey=None) -> kerbs_core.Plan:
+                unsealed: np.ndarray, legs: dict | None = None, met: np.ndarray | None = None,
+                survey=None) -> kerbs_core.Plan:
     """The town stretches' kerbs and footpaths (`core.kerbs.plan`), from the region's building footprints and land
     parcels. Writes kerbs.json and the sources' credits (attributions.json). Without footprints (none for the region, or
     they can't be read) there's no telling a town, so nothing is kerbed; without parcels, footpaths take the standard
     widths. Either is logged as a warning, and the build goes on. `legs`: how far half way to another leg of the route
-    is (`own_legs.half_way`), or None where it's nowhere beside itself. `survey`: the road authority's (`road_survey.Along`), or None."""
+    is (`own_legs.half_way`), or None where it's nowhere beside itself; `met`: where another leg crosses or meets the road
+    (`own_legs.met`). `survey`: the road authority's (`road_survey.Along`), or None."""
     import logging
     from dataclasses import asdict
 
@@ -822,9 +831,10 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     at_kerb = getattr(region, "asphalt_footpaths", False)  # Tasmania's: asphalt, and hard against the kerb
     wrap = circuit_core.Wrap(c["s"], job.circuit)
     no_kerb = None
+    if met is not None:
+        blocked |= met
     if legs is not None:
-        lip = np.maximum(half, kerbs_core.DIVIDED_KERB_TO_KERB_M / 2 - kerbs_core.CHANNEL_M)
-        no_kerb = {side: wrap.out(own_legs.no_kerb(lip, d)) for side, d in legs.items()}
+        no_kerb = {side: wrap.out(own_legs.no_kerb(_to_kerb(half), d)) for side, d in legs.items()}
     surveyed = None
     if survey is not None and any(np.isfinite(v).any() for v in survey.kerb.values()):
         surveyed = {side: wrap.out(v) for side, v in survey.kerb.items()}
