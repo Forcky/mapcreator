@@ -74,6 +74,19 @@ EXAMPLES: tuple[Example, ...] = (
                 (147.2518133, -41.6557668), (147.2500984, -41.6580373)),
         options=RACE_TRACK, picker="symmons-plains"),
     Example(
+        name="mount_panorama", title="Mount Panorama", kind="Race track, Bathurst, New South Wales",
+        text="A lap of public road, driven anticlockwise. It climbs the mountain, winds across the top between concrete "
+             "walls and drops back to the long run down Conrod Straight. It has its pit lane, a painted grid for 26 "
+             "cars, start lights, marshal posts and grandstands.",
+        picture="The road over the top of Mount Panorama, bending downhill between concrete walls, with ripple strips "
+                "and the plains beyond.",
+        points=((149.5588033, -33.439344), (149.5552908, -33.4410508), (149.554339, -33.4456266),
+                (149.5521158, -33.4488313), (149.5495063, -33.4493528), (149.5467707, -33.4530872),
+                (149.5505126, -33.4556976), (149.5553476, -33.4573247), (149.5582128, -33.4558193),
+                (149.5590597, -33.4512293), (149.559986, -33.4466591), (149.5606454, -33.4424024),
+                (149.5588033, -33.439344)),
+        options=RACE_TRACK, picker="mount-panorama"),
+    Example(
         name="grasstree_hill", title="Grasstree Hill Road", kind="Sealed road, Risdon Vale to Richmond, Tasmania",
         text="A flowing road over the hills north-east of Hobart, from Risdon Vale through bushland and out into the "
              "paddocks near Richmond. Part of it was a stage of the 2025 Targa Tasmania rally. This track covers the "
