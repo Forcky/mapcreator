@@ -67,7 +67,9 @@ EDGE_MARGIN_TOP_M = 3.3
 MARGIN_SLOW_KMH = 60.0
 MARGIN_FAST_KMH = 120.0
 MARGIN_TOP_KMH = 200.0
-HOLD_START_M = 60.0  # the line stays on the centreline this far from the layout's start (grid, start gate)
+# The line stays on the centreline this far from the layout's start (grid, start gate); further where the start gate is
+# further in, for a longer grid (`ai_line._racing`).
+HOLD_START_M = 60.0
 HOLD_BEFORE_FINISH_M = 30.0  # and from this far before the finish gate to its end (finish gate, run-off)
 BLEND_M = 50.0  # over which the bounds widen from the centreline to the road's full width
 CENTRE_PULL_M = 80.0  # length scale of the pull back to the centre on a straight

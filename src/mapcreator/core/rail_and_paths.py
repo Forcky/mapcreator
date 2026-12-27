@@ -351,6 +351,7 @@ class Built:
     records: list[dict] = field(default_factory=list)
     materials: set[str] = field(default_factory=set)
     banks: list = field(default_factory=list)  # railways' approaches drawn here though `lines` leaves the rest out
+    decks: list = field(default_factory=list)  # railways' decks over the route, as drawn: outlines in the region's CRS
 
     @property
     def stats(self) -> dict:
@@ -806,6 +807,8 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
     approach_m = 0.0
     strips: dict[str, list[decks.Piece]] = {}
     out.banks += [shapely.LineString(p).buffer(1.5, cap_style="flat") for p in st.get("carried_on") or []]
+    if kind == "railway":
+        out.decks.append(shapely.LineString(deck_line).buffer(width / 2, cap_style="flat"))
     for end, line_xy in zip((0.0, deck_len), st.get("approaches") or []):
         if len(line_xy) >= 2:
             # A raised rail deck ending above the DEM's line carries the rest of its rise onto its approach.

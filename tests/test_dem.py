@@ -50,6 +50,19 @@ def test_only_tiles_near_the_corridor_are_loaded_and_cached(plane_dem, tmp_path)
     assert np.isnan(dem.sample([X0 + 2400], [Y0 - 2000]))[0]
 
 
+def test_a_file_s_own_smaller_copy_samples_like_the_file(plane_dem, tmp_path):
+    from rasterio.enums import Resampling
+
+    with rasterio.open(plane_dem, "r+") as ds:
+        ds.build_overviews([2, 4], Resampling.average)
+    line = np.array([[X0 + 900, Y0 - 900], [X0 + 1200, Y0 - 1200]])
+    whole, small = (BlockRaster(str(plane_dem), tmp_path / "cache", overview=k) for k in (0, 4))
+    for dem in (whole, small):
+        dem.load_corridor(line, 50)
+    assert small.res_x == 4 * whole.res_x and small.cache != whole.cache  # neither takes the other's kept tiles
+    assert small.sample(*line.T) == pytest.approx(whole.sample(*line.T), abs=0.01)
+
+
 def test_nodata_reads_as_nan(plane_dem, tmp_path):
     dem = TasDem(str(plane_dem), tmp_path / "cache", workers=1)
     dem.load_corridor(LineString([(X0, Y0 - 1), (X0 + 300, Y0 - 1)]).coords, 200)

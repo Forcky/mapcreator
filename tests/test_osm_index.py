@@ -379,6 +379,11 @@ def test_pyosmium_builds_the_same_index_from_xml_and_pbf(extract, osm_index, tmp
         assert index.street_details(out, FAR_AND_NEAR) == index.street_details(osm_index, FAR_AND_NEAR)
         assert index.metadata(out)["reader"].startswith("pyosmium ")
     assert index.metadata(tmp_path / "fixture.osm.pbf.sqlite")["osm_timestamp"] == "2026-11-01T20:21:02Z"
+    # Every way of keeping the nodes' locations gives the same index.
+    for store in ("flex_mem", f"sparse_file_array,{tmp_path / 'nodes.bin'}"):
+        out = tmp_path / "store.sqlite"
+        assert index.build_index(pbf, out, reader="osmium", locations=store) == COUNTS
+        assert _ways_table(out) == expected
 
 
 def test_command_line_builds_and_queries(extract, tmp_path, capsys):

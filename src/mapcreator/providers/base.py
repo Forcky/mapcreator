@@ -96,6 +96,14 @@ OSM_STREET_LIGHTS = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Towns from the local OSM index (`osm.places`), on their name signs: a Produced Work, so attribution is enough.
+OSM_PLACES = Attribution(
+    dataset="Names of towns",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 # Petrol stations from the local OSM index, for their canopies and ground: a Produced Work, so attribution is enough.
 OSM_FUEL = Attribution(
     dataset="Petrol stations",
@@ -115,6 +123,14 @@ OSM_PARKING = Attribution(
 # Sports grounds from the local OSM index (`osm.sports`), with their posts and lines: a Produced Work too.
 OSM_SPORTS = Attribution(
     dataset="Sports grounds",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
+# Benches, bins, post boxes and the like from the local OSM index (`osm.street_items`): a Produced Work too.
+OSM_STREET_ITEMS = Attribution(
+    dataset="Benches, bins, post boxes and phone boxes",
     holder="© OpenStreetMap contributors",
     licence="ODbL 1.0",
     licence_url="https://www.openstreetmap.org/copyright",

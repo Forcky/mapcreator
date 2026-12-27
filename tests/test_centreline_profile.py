@@ -190,6 +190,21 @@ def test_profile_smoothing_removes_dem_speckle_but_keeps_hills():
     assert np.gradient(p.z, s).max() == pytest.approx(30 * 2 * np.pi / 1000, rel=0.05)
 
 
+def test_a_30_m_models_wander_does_not_become_pitches():
+    # A steady 6% climb read 4 m high and low every 350 m, as DEM-S reads a road cut into a hillside.
+    s = np.arange(0, 5000, 2.0)
+    z = 0.06 * s + 4.0 * np.sin(2 * np.pi * s / 350)
+    none = np.zeros(len(s), dtype=bool)
+    middle = (s > 500) & (s < 4500)
+    prof = pf.smooth_profile(s, z, none, cutoff_m=pf.coarse_cutoff(30.0))
+    assert np.abs(prof.grade[middle] - 0.06).max() < 0.03  # the ground's own is over 0.07 off
+    # A valley 2 km wide is still there.
+    valley = pf.smooth_profile(s, -40.0 * np.exp(-((s - 2500) / 500) ** 2), none, cutoff_m=pf.coarse_cutoff(30.0))
+    assert valley.z[middle].min() < -39.0
+    # A 10 m model still sees most of the road's bench, and a fine one keeps the usual filter.
+    assert (pf.coarse_cutoff(30.0), pf.coarse_cutoff(10.0), pf.coarse_cutoff(2.0)) == (480.0, 80.0, pf.DEFAULT_CUTOFF_M)
+
+
 def test_narrow_dip_under_a_bridge_is_filled_but_a_valley_is_not():
     s = np.arange(0, 600.0)
     z = np.full(s.size, 20.0)

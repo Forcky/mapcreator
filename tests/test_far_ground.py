@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core import far_ground, grass, reach
+from mapcreator.core import far_ground, grass, mesh, reach
 from mapcreator.core.scene import LocalFrame, Material, Mesh, Scene
 from mapcreator.pipeline import scenery_stage, track_stage
 from mapcreator.providers.esa import worldcover
@@ -100,6 +100,36 @@ def test_the_sea_is_level_up_to_the_tracks_own_water_and_land_tucks_under_its_gr
     assert land.sum() > 10 and np.allclose(far.h[land], 20.0 - far_ground.SINK_M)
 
 
+def test_across_a_gorge_it_never_stands_above_the_edge_of_the_tracks_ground():
+    """A creek at the edge and a wall of rock behind it: a triangle straight up from under the creek stood clear of it, and
+    the sky showed below."""
+    def gorge(e, n):
+        d = shapely.distance(shapely.LineString(road()), shapely.points(np.column_stack([np.ravel(e), np.ravel(n)])))
+        bumps = 6.0 * np.sin(np.ravel(e) / 15.0)  # along the edge too
+        return (100.0 + bumps + 2.5 * np.maximum(d - reach.TERRAIN_M, 0.0)).reshape(np.shape(e))
+
+    far = far_ground.plan(road(), gorge, gorge, out_m=3000.0)
+    edge = shapely.LineString(road()).buffer(reach.TERRAIN_M).exterior
+    q = shapely.get_coordinates(shapely.line_interpolate_point(edge, np.arange(0.0, edge.length, 3.0)))
+    above = far.height(*q.T) - gorge(*q.T)
+    assert np.isfinite(above).all() and above.max() < 0.0
+
+
+def test_no_strip_is_bare_where_the_tracks_ground_stops_short_of_its_reach():
+    """Its triangles are between points a lattice apart: past the last row that fits, sky showed through the hill."""
+    def slope(e, n):
+        return 0.6 * (np.asarray(n, float) - N0)
+
+    far = far_ground.plan(road(), slope, slope, out_m=3000.0)
+    for short in (1.0, 16.0, mesh.OUTER_LATTICE_M):
+        edge = shapely.LineString(road()).buffer(reach.TERRAIN_M - short).exterior
+        q = shapely.get_coordinates(shapely.line_interpolate_point(edge, np.arange(0.0, edge.length, 7.0)))
+        c = far.pts[far.tri]
+        under = shapely.STRtree(shapely.polygons(c)).query(shapely.points(q), predicate="intersects")[0]
+        assert len(np.unique(under)) == len(q)
+        assert (far.height(*q.T) < slope(*q.T)).all()
+
+
 def test_a_speck_takes_after_what_is_round_it():
     spot = np.array([E0 + 1000, N0 + 2500])
 
@@ -121,7 +151,7 @@ def test_the_drawn_textures_repeat_without_a_seam():
 class Raster:
     """Stands in for a national raster: flat ground, or one class of land cover."""
 
-    def __init__(self, *a):
+    def __init__(self, *a, overview=0):
         pass
 
     def load_corridor(self, line, buffer_m):
@@ -133,7 +163,7 @@ class Raster:
         return np.full(np.shape(e), worldcover.BUILT)
 
 
-def broken(*a):
+def broken(*a, **k):
     raise OSError("down")
 
 
@@ -153,6 +183,34 @@ def test_every_track_gets_it_and_credits_its_sources(monkeypatch):
     assert found is not None and {m.material for m in meshes} == {far_ground.TOWN}
     assert summary["triangles"] == sum(len(m.triangles) for m in meshes) and summary["share"][far_ground.TOWN] == 1.0
     assert credits == [worldcover.LAND_COVER, dem_s.ATTRIBUTION]
+
+
+def test_from_a_mountain_road_the_land_goes_on_to_the_horizon(monkeypatch):
+    """From Hobart's Pinnacle Road the far shore was sky, well below the horizon (Dec 2026)."""
+    xy = road()
+    far = far_ground.plan(xy, flat, flat, horizon_m=far_ground.HORIZON_M)
+    c = far.pts[far.tri].mean(axis=1)
+    d = shapely.distance(shapely.LineString(xy), shapely.points(c))
+    assert d.max() > far_ground.HORIZON_M - 1500.0 and (d[far.horizon] > far_ground.OUT_M - 50.0).all()
+    assert far.horizon.sum() < 20_000  # it's seen from kilometres off: no need of more
+    assert np.isfinite(far.height(E0 + 1000 + 30_000, N0 + 5000)).all()  # no hole between its rings
+    ms = far_ground.meshes(far, FRAME)
+    assert sum(len(m.triangles) for m in ms) == len(far.tri)
+    ring = [m for m in ms if m.name.startswith(far_ground.HORIZON_NAME)]
+    assert sum(len(m.triangles) for m in ring) == far.horizon.sum() and not any(m.cast_shadows for m in ring)
+    # The stage reads the sources' own smaller copies for it, and does without where they can't be read.
+    assert country(monkeypatch)[2]["reach_m"] == far_ground.HORIZON_M
+
+    def near_only(*a, overview=0):
+        return broken() if overview else Raster()
+
+    _, meshes, summary, _ = country(monkeypatch, dem=near_only)
+    assert summary["reach_m"] == far_ground.OUT_M and {m.material for m in meshes} == {far_ground.TOWN}
+
+
+def test_past_some_distance_the_coarse_source_is_asked():
+    at = far_ground.past(road(), 3000.0, lambda e, n: np.full(np.shape(e), 1.0), lambda e, n: np.full(np.shape(e), 2.0))
+    assert at(np.array([E0, E0]), np.array([N0 + 2900.0, N0 + 3100.0])).tolist() == [1.0, 2.0]
 
 
 def test_a_source_that_is_down_costs_the_skyline_or_its_colours_and_not_the_track(monkeypatch):
