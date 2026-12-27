@@ -114,6 +114,24 @@ def bend_by_end(end: str, along_m: float, length_m: float) -> bool:
     return min(gaps.values() if end == "both" else [gaps[end]]) <= GATE_BEND_M
 
 
+def refuse_tight_bend(job: Job, s: np.ndarray, xy: np.ndarray, curvature: np.ndarray) -> None:
+    """Raise `TightBend` for the road's smoothed centreline, before the build goes on, where the check of the finished
+    track is bound to: it reads the same radius (`ai_line.road_radius`). (27 Dec 2026: a 2.8 m bend 19 km along was
+    refused eleven minutes into its build, nine of them spent after its centreline was known.) A bend within
+    GATE_BEND_M of either end is left to that check, which knows if it blocks a gate."""
+    d = np.arange(ai_line.END_INSET_M, float(s[-1]) - ai_line.END_INSET_M, ai_line.PROFILE_M)
+    if not len(d):
+        return
+    radius = ai_line.radius_of(np.interp(d, s, curvature))
+    radius[(d < GATE_BEND_M) | (d > float(s[-1]) - GATE_BEND_M)] = np.inf
+    i = int(np.argmin(radius))
+    r = float(radius[i])
+    if r >= (validate.FLOOR_RADIUS_M if job.allow_tight_bends else validate.MIN_RADIUS_M):
+        return
+    lon, lat = job_region(job.waypoints).to_lonlat().transform(*(np.interp(d[i], s, xy[:, k]) for k in (0, 1)))
+    raise TightBend(r, float(d[i]), float(lon), float(lat), r >= validate.FLOOR_RADIUS_M)
+
+
 def _where(job: Job, work: WorkDir, bend: validate.TightBend) -> tuple[float, float, float]:
     """Distance along the route as drawn (whichever layout the bend was found in), longitude, latitude."""
     frame = Scene.load_frame(work.root / mesh_stage.STAGE)
