@@ -808,9 +808,10 @@ def _level_crossings(work: WorkDir, c, sec, frame: LocalFrame, runs: list[dict],
 
 
 def _rail_wires(work: WorkDir, region, settings: Settings, c, sec, frame: LocalFrame, meshes: list, rails: list,
-                roads) -> rail_wires.Built:
+                roads, decks: list) -> rail_wires.Built:
     """The overhead wires over the electric railways drawn near the route (`core.rail_wires`). The streets and buildings beside
-    the route keep the masts off them: where they can't be read there are none."""
+    the route keep the masts off them: where they can't be read there are none. `decks`: the railways' own over the route, as
+    drawn (`rail_and_paths.Built.decks`)."""
     doc = route_stage.rail_lines(work)
     if not rails or not rail_wires.wired(doc):
         return rail_wires.Built()
@@ -826,7 +827,8 @@ def _rail_wires(work: WorkDir, region, settings: Settings, c, sec, frame: LocalF
     shut = [band for key in ("bridge", "tunnel") if key in c and np.asarray(c[key], bool).any()
             for band in streets_core.bands(c["xy"], c["heading"], -half, half, np.asarray(c[key], bool))]
     shut += section_stage.decks_over(work, railways=False)  # an electric railway's own bridge has its wires over it
-    planned = rail_wires.plan(doc, c["xy"], roads, near or [], buildings or [], shapely.union_all(shut) if shut else None)
+    planned = rail_wires.plan(doc, c["xy"], roads, near or [], buildings or [], shapely.union_all(shut) if shut else None,
+                              own=decks)
     return rail_wires.build(planned, frame, _TopNear(rails, frame, (railways.TRACK_PREFIX,)),
                             _TopNear(meshes, frame, ("1GRASS", *PAVED)), c["xy"])
 
@@ -2073,7 +2075,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                              solid_ok=solid_ok)
     rail_meshes, line_stats = _railways(work, c, sec, frame, meshes, off_lines, lines_built.banks)
     level = draw_crossings() if draw_crossings is not None else railways.Built([], None, {})
-    rail_wired = _rail_wires(work, region, settings, c, sec, frame, meshes, rail_meshes, off_lines)
+    rail_wired = _rail_wires(work, region, settings, c, sec, frame, meshes, rail_meshes, off_lines, lines_built.decks)
     meshes += lines_built.meshes + rail_meshes + level.meshes + rail_wired.meshes
     for name, image in rail_wired.textures().items():
         textures[name] = str(out / f"{name}.png")
