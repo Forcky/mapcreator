@@ -58,6 +58,13 @@ def test_without_a_bearing_the_side_of_the_road_says_whom_it_faces_unless_anothe
     assert placed(sign(303, 9, WEST), others=[side_road]) == [(303, "L", 1)]  # its face says which road
 
 
+def test_one_known_to_be_on_its_reader_s_right_stands_only_beside_a_one_way_road():
+    median = [sign(300, -6, None, side="right"), sign(400, 6, None, side="right")]
+    assert placed(*median) == []  # whose it is can't be told
+    got = posted_signs.match(median, S, XY, H, oneway=np.ones(N, bool))
+    assert [(q.station, q.side, q.facing) for q in got] == [(300, "R", 1)]  # the other is the other carriageway's
+
+
 # -- speed signs -----------------------------------------------------------------------------------------------------
 
 def boards(*signs, limits=None, back=None):
