@@ -97,6 +97,8 @@ harness/       Windows-only in-game test harness for development
 deploy/examples/  generic container definitions with placeholder settings
 deploy/graphhopper/  the car router image and its routing profile
 scripts/       mirror.py: resumable downloads of the large Tasmanian rasters; mirror_*.py: the other local copies
+               route_survey.py: builds random routes across Australia as the site does; check_track.py: looks a
+               finished track over for faults the validator passes
 ```
 
 ## Hosted service
