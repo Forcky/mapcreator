@@ -746,6 +746,11 @@ class _Region:
         self.buildings, self.parcels, self.paths = buildings, parcels, paths
         self.buildings_attribution = self.parcels_attribution = None
 
+    def to_lonlat(self):
+        from mapcreator.regions import australia
+
+        return australia(55).to_lonlat()
+
 
 def _section_kerbs(tmp_path, region, kerbs_option="auto"):
     from mapcreator import config
