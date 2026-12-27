@@ -8,15 +8,13 @@ from dataclasses import asdict
 import numpy as np
 
 from mapcreator.config import Settings
-from mapcreator.core import ai_line
+from mapcreator.core import ai_line, dem_age, layout, reach
 from mapcreator.core import centreline as cl
 from mapcreator.core import circuit as circuit_core
 from mapcreator.core import crossings as crossings_core
-from mapcreator.core import dem_age
 from mapcreator.core import gates as gates_core
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import profile as pf
-from mapcreator.core import reach
 from mapcreator.core import section as sec
 from mapcreator.job import Job
 from mapcreator.pipeline import race_track, route_stage
@@ -79,6 +77,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     runs = work.read_json(route_stage.STAGE, "runs.json")
 
     line = cl.smooth(route["xy"], closed=job.circuit, ease=True)
+    if not job.circuit and line.s[-1] < layout.MIN_LENGTH_M:
+        # Long enough as mapped (`route_stage.refusal`), but smoothing took too much off its bends: 137 m of a winding
+        # street came out at 107 m, and only the track stage said so, as an internal error.
+        raise route_stage.RouteTooShort(route_stage.too_short_message(float(line.s[-1])), kind="too_short")
     if race_track.venue(work) is None:  # a race track's layouts may each leave part of the line out
         from mapcreator.pipeline import validate_stage  # it reads this stage's output
 

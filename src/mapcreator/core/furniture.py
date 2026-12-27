@@ -398,6 +398,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
 
     signs = 0
     standing = {"L": [], "R": []}  # the stations of the signs put up on each side
+    sign_posts = []  # (e, n) of each speed sign
     known_at, back_at = np.isfinite(limits), np.isfinite(back)
     changes = [i for i in range(1, n) if known_at[i] and known_at[i - 1] and limits[i] != limits[i - 1]]
     back_changes = [i for i in range(1, n) if back_at[i] and back_at[i - 1] and back[i] != back[i - 1]]
@@ -421,13 +422,15 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
             continue
         standing[side].append(float(s[i]))
         e, nn, h = point(i, side, SIGN_OFFSET_M)
+        sign_posts.append((float(e), float(nn)))
         builder.sign(e, nn, h, tangent[i] * facing, board, SIGN_BOTTOM_M, front=face,
                      back="metal", back_reflects=False)
         signs += 1
     flood_stats = _floodway_signs(floods, s, z, half, slope, tangent, mouths, standing, point, builder) if floods else None
     hump_signs = _hump_signs(humps, np.asarray(s, float), tangent, mouths, standing, point, builder)
     meshes = builder.meshes(frame)
-    stats = {"guide_posts": posts, "cam_curves": curves, "cams": cams, "speed_signs": signs, "speed_limits": known}
+    stats = {"guide_posts": posts, "cam_curves": curves, "cams": cams, "speed_signs": signs, "speed_limits": known,
+             "sign_posts": sign_posts}
     if posted is not None:
         stats["made_up_speed_signs"] = [(i, int(facing), int(face.removeprefix("speed_")))
                                         for i, _, face, facing, _ in made_up]
