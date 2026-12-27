@@ -14,9 +14,9 @@ Some of the bays have a car in them (`core.parked_cars`), and those near the roa
 **Paved or bare:** four in five have no surface mapped. Of the 3,620 that do in central Victoria (Dec 2026), 82% are sealed
 where an aisle is mapped or a building stands within BUILT_M, and 34% where neither is. So one with neither is taken as bare.
 
-**What's estimated:** all of it but the car park's outline and its aisles, and its surface where it's mapped. A bay is 2.6 x 4.9 m off a 6.4 m aisle, the
-least for bays square to it in the City of Melton's Car Parking Guidelines (2015). How full a car park is comes from its place,
-so it's the same in every build.
+**What's estimated:** all of it but the car park's outline and its aisles, and its surface where it's mapped. A bay is
+2.6 x 4.9 m off a 6.4 m aisle, the least for bays square to it in the City of Melton's Car Parking Guidelines (2015). How
+full a car park is comes from its place, so it's the same in every build.
 
 The scenery stage plans the bays (`plan`), and the track stage builds them on the ground as drawn (`build`).
 """
@@ -62,9 +62,10 @@ CHUNK_M = 200.0
 PAINT = "carpark_paint"
 CAR_MESH, LINE_MESH, COLLIDER_MESH = "CARPARK_CARS", "CARPARK_LINES", "1WALL_PARKED"
 
-NOTE = ("Car parks beside the road: their outlines, aisles and surfaces are OpenStreetMap's. The bays, and which have a car in "
-        "them, are an estimate. The shares of car colours and shapes are from \"Registered Vehicles by Colour\" at 30 June 2026, "
-        "Department for Infrastructure and Transport, South Australia, CC BY 4.0.",)
+NOTE = ("The car parks' outlines and aisles are OpenStreetMap's. Their bays, and which have a car in them, are an estimate.",
+        "The shares of the cars' colours and shapes are from \"Registered Vehicles by Colour\" at 30 June 2026,",
+        "Department for Infrastructure and Transport, South Australia, CC BY 4.0",
+        "(https://creativecommons.org/licenses/by/4.0/).")
 
 
 @dataclass(frozen=True)
@@ -100,13 +101,17 @@ def none() -> Bays:
 
 
 def settled(parks: list[CarPark], centre_xy: np.ndarray, footprints) -> list[CarPark]:
-    """The car parks near the road, each one's ground as mapped, or else worked out from its aisles and the buildings by it."""
+    """The car parks near the road, each one's ground as mapped, or else worked out from its aisles and the buildings by
+    it."""
     road = shapely.LineString(np.asarray(centre_xy)[:, :2])
     shapely.prepare(road)
     near = [p for p in parks if p.shape.dwithin(road, CARS_REACH_M)]
     built = shapely.STRtree([f for f in footprints if f is not None])
-    return [p if p.ground else replace(p, ground=SEALED if p.aisles or len(built.query(p.shape, "dwithin", BUILT_M)) else BARE)
-            for p in near]
+
+    def ground(p: CarPark) -> str:
+        return p.ground or (SEALED if p.aisles or len(built.query(p.shape, "dwithin", BUILT_M)) else BARE)
+
+    return [replace(p, ground=ground(p)) for p in near]
 
 
 def grounds(parks: list[CarPark], ground: str) -> list:
@@ -189,7 +194,8 @@ def bays(park: CarPark, road: shapely.Geometry, blocked: shapely.Geometry | None
     for part in shapely.get_parts(park.shape):
         if part.area < LEAST_M2:
             continue
-        mine = [g for a in park.aisles for g in shapely.get_parts(shapely.intersection(a, part)) if g.geom_type == "LineString"]
+        mine = [g for a in park.aisles for g in shapely.get_parts(shapely.intersection(a, part))
+                if g.geom_type == "LineString"]
         room = part.buffer(EDGE_M, join_style="mitre")
         shapely.prepare(room)
         for rows in ([_beside(mine)] if mine else []) + [_filled(part, road)]:
@@ -213,7 +219,8 @@ def bays(park: CarPark, road: shapely.Geometry, blocked: shapely.Geometry | None
     return np.concatenate(found[0]), np.concatenate(found[1])
 
 
-def plan(parks: list[CarPark], centre_xy: np.ndarray, blocked: shapely.Geometry | None = None, trunks: np.ndarray | None = None) -> Bays:
+def plan(parks: list[CarPark], centre_xy: np.ndarray, blocked: shapely.Geometry | None = None,
+         trunks: np.ndarray | None = None) -> Bays:
     """The bays of the car parks (`settled`), and the cars in them, clear of `blocked` (the road and its side roads, the
     buildings) and of the trees' trunks."""
     road = shapely.LineString(np.asarray(centre_xy)[:, :2])
@@ -323,7 +330,8 @@ def _cars(planned: Bays, frame: LocalFrame, ground: Callable) -> tuple[list, lis
             ne, nn, nz = np.concatenate(nrm).T
             stem, material = (COLLIDER_MESH, "walls") if made is solids else (CAR_MESH, parked_cars.MATERIAL)
             made.append((Mesh(f"{stem}_{name}", material, frame.to_ac(e, n, z), np.column_stack([ne, nz, -nn]),
-                              np.concatenate(uv), np.concatenate(tri), renderable=made is not solids, lod_out_m=0.0 if made is solids else CARS_LOD_M), len(chosen)))
+                              np.concatenate(uv), np.concatenate(tri), renderable=made is not solids,
+                              lod_out_m=0.0 if made is solids else CARS_LOD_M), len(chosen)))
     return cars, solids
 
 

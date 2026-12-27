@@ -1,12 +1,12 @@
 """Parked cars: four plain shapes in seven colours, for car parks (`core.car_parks`).
 
 Nobody's car: the shapes are about the size of a mid-size sedan, a small hatch, an SUV and a dual-cab ute, with no badge,
-name or number plate. The shares are South Australia's, the one State that publishes them: "Registered Vehicles by Colour"
+name or number plate. The shares are South Australia's, from "Registered Vehicles by Colour"
 at 30 June 2026 (Department for Infrastructure and Transport, CC BY 4.0), 1.46 million cars. White is 35% of them, silver
 16%, grey 15%, blue and black 10% each, red 8% and green 2%; wagons, SUVs among them, are 42%, sedans 41% and utes 17%. It
 counts hatches as sedans, so how those split is an estimate.
 
-A car is one mesh of under 200 vertices in one material (`MATERIAL`), its paint, glass and lights drawn on one texture that
+A car is at most 200 vertices in one material (`MATERIAL`), its paint, glass and lights drawn on one texture that
 every car shares. It's lofted through cross-sections as the police cars are (`core.police_car.Body`), with fewer points. Its
 own frame is theirs too: x to its right, y up, z forward, the origin on the ground under its middle.
 """
@@ -120,7 +120,8 @@ def model(b: int, c: int, far: bool = False) -> tuple[np.ndarray, np.ndarray, np
                        (side * rr[j + 1][0], rr[j + 1][1], r.z), (side * rf[j + 1][0], rf[j + 1][1], f.z)]
                 keep = [p for i, p in enumerate(pts) if p not in pts[:i]]
                 if len(keep) >= 3:
-                    quad(keep, [_side_uv(b, c, p[1], p[2]) for p in keep], f"side{side:+.0f}{'low' if j < len(rf) - 2 else 'top'}")
+                    part = "low" if j < len(rf) - 2 else "top"
+                    quad(keep, [_side_uv(b, c, p[1], p[2]) for p in keep], f"side{side:+.0f}{part}")
         (xf, yf), (xr, yr) = rf[-1], rr[-1]
         top = [(xf, yf, f.z), (-xf, yf, f.z), (-xr, yr, r.z), (xr, yr, r.z)]
         glass = (f.roof is None) != (r.roof is None)
@@ -152,8 +153,8 @@ def model(b: int, c: int, far: bool = False) -> tuple[np.ndarray, np.ndarray, np
             faces.extend((at, at + i, at + i + 1) for i in range(1, sides - 1))
             for ang in () if far else (0.0, np.pi):  # the tread seen from in front and from behind
                 zt = z + np.cos(ang) * body.wheel_r * 0.93
-                quad([(out, 0.0, zt), (out - side * body.tyre_w, 0.0, zt), (out - side * body.tyre_w, 2 * body.wheel_r * 0.8, zt),
-                      (out, 2 * body.wheel_r * 0.8, zt)], flat("dark", 4))
+                inner, high = out - side * body.tyre_w, 2 * body.wheel_r * 0.8
+                quad([(out, 0.0, zt), (inner, 0.0, zt), (inner, high, zt), (out, high, zt)], flat("dark", 4))
     p, t = np.array(pos, float), np.array(faces, np.int64)
     middle = np.array([0.0, 0.55 * body.roof, 0.0])
     n = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])

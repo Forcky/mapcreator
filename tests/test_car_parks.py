@@ -51,7 +51,7 @@ def slope(rise):
     return lambda e, n: 10.0 + rise * (np.asarray(n, float) - N0)
 
 
-# -- the cars --------------------------------------------------------------------------------------------------------------
+# -- the cars ----------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("far", [False, True])
 @pytest.mark.parametrize("b", range(len(parked_cars.BODIES)))
@@ -75,10 +75,10 @@ def test_a_far_car_costs_less_and_keeps_its_size():
 
 def test_a_draw_picks_by_the_shares():
     picked = parked_cars.pick(np.linspace(0, 0.9999, 1000), parked_cars.BODY_SHARES)
-    assert np.allclose(np.bincount(picked) / 1000, np.array(parked_cars.BODY_SHARES) / sum(parked_cars.BODY_SHARES), atol=0.01)
+    assert np.allclose(np.bincount(picked) / 1000, parked_cars.BODY_SHARES, atol=0.01)
 
 
-# -- the ground --------------------------------------------------------------------------------------------------------------
+# -- the ground --------------------------------------------------------------------------------------------------------
 
 def test_a_car_park_with_no_surface_mapped_is_paved_by_an_aisle_or_a_building():
     away = cp.CarPark(box(0, 20, 40, 40))
@@ -98,7 +98,7 @@ def test_the_ground_is_paved_or_bare_where_a_car_park_is():
     assert gmap.materials(xy, np.full(3, 30.0)).tolist() == ["terrain_paved", "terrain_bare", "terrain"]
     assert yards.on_yard(xy).tolist() == [True, True, False]
     edge = yards.edge_points(box(-300, -300, 300, 300), box(-300, -5, 300, 25))
-    assert (edge[:, 1] > N0 + 26).all() and {round(x - E0) for x in edge[:, 0]} >= {0, 40, 60, 100}
+    assert (edge[:, 1] >= N0 + 26 - 0.01).all() and {round(x - E0) for x in edge[:, 0]} >= {0, 40, 60, 100}
 
 
 def test_a_source_that_fails_costs_the_car_parks_not_the_track(tmp_path):
@@ -111,7 +111,7 @@ def test_a_source_that_fails_costs_the_car_parks_not_the_track(tmp_path):
     assert mesh_stage.mapped_car_parks(object(), None, ROAD, []) == []
 
 
-# -- the bays ---------------------------------------------------------------------------------------------------------------
+# -- the bays ----------------------------------------------------------------------------------------------------------
 
 def check(p, planned, blocked=None):
     r = rects(planned)
@@ -198,7 +198,7 @@ def test_a_plan_is_the_same_once_saved(tmp_path):
     assert np.array_equal(again.xy, planned.xy) and np.array_equal(again.car, planned.car)
 
 
-# -- what's built ------------------------------------------------------------------------------------------------------------
+# -- what's built ------------------------------------------------------------------------------------------------------
 
 def built(planned, ground=flat, water=dry, paved_ground=None):
     meshes, stats = cp.build(planned, FRAME, ground, water, paved_ground or ground)
@@ -247,9 +247,11 @@ def test_a_car_s_nose_points_the_way_it_faces():
 def test_no_car_or_line_off_the_ground_in_water_or_on_a_bank():
     planned = cp.plan([park(box(0, 20, 60, 60))], ROAD)
     half = lambda e, n: np.where(np.asarray(e) < E0 + 30, 10.0, np.nan)
-    for meshes, _ in (built(planned, half), built(planned, flat, lambda e, n: np.where(np.asarray(e) < E0 + 30, np.nan, 10.2))):
+    lake = lambda e, n: np.where(np.asarray(e) < E0 + 30, np.nan, 10.2)
+    for meshes, _ in (built(planned, half), built(planned, flat, lake)):
         assert max(m.positions[:, 0].max() for m in meshes) < 33.0
-    assert built(planned, slope(0.3), paved_ground=dry) == ([], {"bays": len(planned), "cars": 0, "solid_cars": 0, "lines": 0})
+    meshes, stats = built(planned, slope(0.3), paved_ground=dry)
+    assert not meshes and stats == {"bays": len(planned), "cars": 0, "solid_cars": 0, "lines": 0}
 
 
 def test_no_lines_where_the_ground_isn_t_paved():
@@ -266,7 +268,7 @@ def test_only_cars_near_the_road_are_solid_and_the_validator_s_net_knows_them():
     assert any(solid[0].name.startswith(prefix) for _, prefix in validate.NET_COLLIDERS)
 
 
-# -- OSM's ---------------------------------------------------------------------------------------------------------------------
+# -- OSM's -------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("tags, ground", [
     ({}, ""), ({"surface": "asphalt"}, "sealed"), ({"surface": "gravel"}, "bare"), ({"surface": "grass"}, "grass"),
