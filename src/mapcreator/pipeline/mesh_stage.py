@@ -59,7 +59,9 @@ from mapcreator.core import centreline as cl
 from mapcreator.core import crossing_roads, rail_and_paths, rail_ground, railways, retaining_walls, road_survey, shoulders
 from mapcreator.core import stone_arches
 from mapcreator.core import ramps as ramps_core
+from mapcreator.core import road_wear
 from mapcreator.core import roundabouts as rb_core
+from mapcreator.core import section as sec_core
 from mapcreator.core import banks, validate
 from mapcreator.core import timber_bridges
 from mapcreator.core import water as water_core
@@ -126,6 +128,8 @@ LANES = "lanes.json"
 SIGNAL_LINES = "signal_lines.json"
 # The give way and stop lines elsewhere, as painted (`core.hold_lines`).
 HOLD_LINES = "hold_lines.json"
+# The wear drawn on the sealed road (`core.road_wear`): how much of each kind.
+ROAD_WEAR = "road_wear.json"
 # The bus stops as drawn (`core.bus_stops`): each with its shelter or bench, or why not.
 BUS_STOPS = "bus_stops.json"
 # The speed humps, raised tables and cushions as built (`core.speed_humps`): each one's shape, or why it isn't built.
@@ -994,6 +998,40 @@ def _speed_humps(work: WorkDir, job: Job, c, sec, rb, runs: list[dict], frame: L
     if built.stats:
         log.info("speed humps: %s", built.stats)
     return built, speed_humps.signed(devices, crossings)
+
+
+def _road_wear(work: WorkDir, job: Job, c, sec, rb, frame: LocalFrame, runs: list[dict], limits, limits_back, *, rings=(),
+               humps=(), grids=(), crossings=None, decks=None, tun=None) -> road_wear.Built:
+    """The wear on the route's own sealed road (`core.road_wear`). `humps` and `grids`: the stations of the speed humps and
+    cattle grids built; `crossings`: the level crossings' stretches, per side (`railways.Plan.masks`)."""
+    from mapcreator.pipeline import scenery_stage  # which imports this module
+
+    s, n = np.asarray(c["s"], float), len(c["s"])
+    clear, tracks_only = np.zeros(n, bool), np.zeros(n, bool)
+    stretches = [(at - 6.0, at + 6.0) for at in humps] + [(at - 3.0, at + 3.0) for at in grids]
+    fords = work.root / profile_stage.STAGE / gates_core.FORDS_FILE
+    if fords.exists():
+        stretches += [(f["from_s"], f["to_s"]) for f in work.read_json(profile_stage.STAGE, gates_core.FORDS_FILE)["fords"]
+                      if "left_out" not in f]
+    for a, b in stretches:
+        clear |= (s >= a) & (s <= b)
+    for b in decks.bridges if decks else ():
+        (clear if b.get("timber") else tracks_only)[(s >= b["from_m"]) & (s <= b["to_m"])] = True
+    if tun:
+        clear[:-1] |= tun.shade()
+        clear[1:] |= tun.shade()
+    if rings:
+        clear |= rb_core.cam_mask(rings, s)
+    if crossings is not None:
+        clear |= crossings["L"] & crossings["R"]
+    nothing = np.zeros(n, bool)
+    kerbed = np.maximum(sec["kerb_left"], sec["kerb_right"]) > 0 if "kerb_left" in sec else nothing
+    return road_wear.build(
+        rb, s, frame, runs=runs, run=c["run"], sealed=~np.asarray(sec["unsealed"], bool) if "unsealed" in sec else ~nothing,
+        single=np.asarray(sec["style"]) == sec_core.STYLES.index("road_plain"),
+        bare=sec["bare"] if "bare" in sec else nothing, kerbed=kerbed, oneway=_one_way(c, runs),
+        curvature=c["curvature"], clear=clear, tracks_only=tracks_only, limits=limits, limits_back=limits_back,
+        painted=section_stage.lanes(work)["stretches"], zones=section_stage.kerb_use(work), seed=scenery_stage._seed(job))
 
 
 def furniture_mouths(*masks: dict[str, np.ndarray] | None) -> dict[str, np.ndarray] | None:
@@ -2371,6 +2409,18 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             ford_water = gates_core.water_meshes(wet, c, sec, frame,
                                                  ground=stub_closures.TopSurface(meshes, frame, boxes))
         meshes += ford_water
+    # The wear on the sealed road (`core.road_wear`); a race track has its rubber instead (`core.race.rubber`).
+    (out / ROAD_WEAR).unlink(missing_ok=True)
+    worn = road_wear.Built()
+    if place is None:
+        worn = _road_wear(
+            work, job, c, sec, rb, frame, runs, limits, limits_back, rings=rings,
+            humps=[r["station_m"] for r in humps.records if "station_m" in r],
+            grids=[r["s"] for r in gated.records if r["kind"] == "cattle_grid" and "left_out" not in r]
+            if gated is not None else (), crossings=crossing_plan.masks, decks=decks, tun=tun)
+        meshes += worn.meshes
+        if worn.meshes:
+            work.write_json(STAGE, ROAD_WEAR, {"version": road_wear.FORMAT_VERSION, **worn.stats})
 
     # Fences between the road and the paddocks beside it (`core.fences`), clear of everything that meets the road.
     (out / FENCES).unlink(missing_ok=True)
@@ -2591,6 +2641,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                               properties=lane_marks.KN5_PROPERTIES)}
                if lane_paint.meshes or sig_lines.meshes or held.meshes else {}),
              **speed_humps.materials(used),
+            **({road_wear.MATERIAL: road_wear.material()} if worn.meshes else {}),
             **wired.materials(),
             **rail_wired.materials(),
             # The bus stops' (`core.bus_stops`): the signs' faces brighter at night, no specular.
@@ -2698,6 +2749,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"hold_lines": held.stats} if held.records else {}) | (
         {"bus_stops": bus.stats} if bus.records else {}) | (
         {"speed_humps": humps.stats} if humps.records else {}) | (
+        {"road_wear": worn.stats} if worn.meshes else {}) | (
         {"tram_wires": wired.stats} if wired.meshes else {}) | (
         {"rail_wires": rail_wired.stats} if rail_wired.meshes else {}) | (
         {"retaining_walls": walls.stats()} if walls is not None else {}) | (

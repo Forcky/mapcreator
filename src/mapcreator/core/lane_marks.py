@@ -361,6 +361,13 @@ def _margins(st: dict, zones: Sequence[dict], width: float) -> tuple[float, floa
     return out["L"], out["R"]
 
 
+def block(st: dict, zones: Sequence[dict], left: np.ndarray, right: np.ndarray, inside) -> tuple[np.ndarray, np.ndarray]:
+    """How wide each lane of a stretch is by station, and the middle of the lanes side by side, in metres left of the
+    centreline. `left` and `right`: the carriageway's halves; `inside`: the stretch's own stations."""
+    m_l, m_r = _margins(st, zones, float((left + right)[inside].min()))
+    return np.minimum((left + right - m_l - m_r) / len(st["lanes"]), MAX_LANE_M), (left - m_l - right + m_r) / 2
+
+
 def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, ring=None, zones: Sequence[dict] = (),
           crossings: Sequence[float] = ()) -> Built:
     """The lines and arrows of `found` (`plan`) on the ribbon `rb`, whose rows are at stations `s`. `blocked`: the
@@ -400,9 +407,7 @@ def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, ring=None, zon
         lanes = st["lanes"]
         n = len(lanes)
         inside = (s >= a - 0.02) & (s <= b + 0.02)
-        m_l, m_r = _margins(st, zones, float((left + right)[inside].min()))
-        lane_w = np.minimum((left + right - m_l - m_r) / n, MAX_LANE_M)
-        middle = (left - m_l - right + m_r) / 2
+        lane_w, middle = block(st, zones, left, right, inside)
 
         def across(k: float, lane_w=lane_w, middle=middle, n=n):
             """The offset of the line `k` lanes from the block's left edge, as a function of the station."""

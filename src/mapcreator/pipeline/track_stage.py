@@ -27,7 +27,7 @@ from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import police_car
-from mapcreator.core import rail_wires, railways, road_guide, road_survey, roof_panels, shoulders
+from mapcreator.core import rail_wires, railways, road_guide, road_survey, road_wear, roof_panels, shoulders
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import (damp, far_ground, farm_rows, ferns, hold_lines, landmarks, marshal_flags, race, sprites,
@@ -181,7 +181,7 @@ def _materials_and_textures(settings: Settings, scenes: list[Scene]):
                 shader = "ksPerPixelAT" if alpha else "ksPerPixelAlpha" if blend else "ksPerPixel"
                 mats.append(kn5.Kn5Material(name=name, shader=shader, properties=props,
                                             textures={"txDiffuse": tex_name}, alpha_tested=alpha,
-                                            blend=1 if blend else 0))
+                                            blend=1 if blend else 0, depth_mode=0 if mat.depth_write else 1))
     return {name: made.result() for name, made in tex.items()}, mats, index
 
 
@@ -715,7 +715,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        notes=_railway_notes(work)
                        + [note for note, name in ((lane_marks.ATTRIBUTION_NOTE, mesh_stage.LANES),
                                                   (signal_lines.ATTRIBUTION_NOTE, mesh_stage.SIGNAL_LINES),
-                                                  (hold_lines.ATTRIBUTION_NOTE, mesh_stage.HOLD_LINES))
+                                                  (hold_lines.ATTRIBUTION_NOTE, mesh_stage.HOLD_LINES),
+                                                  (road_wear.ATTRIBUTION_NOTE, mesh_stage.ROAD_WEAR))
                           if (work.root / mesh_stage.STAGE / name).exists()]
                        + [m.ATTRIBUTION_NOTE for m in (bus_stops, speed_humps) if m.MATERIAL in mat_index]
                        + [m.ATTRIBUTION_NOTE for m in (tram_wires, rail_wires) if m.WIRE_MATERIAL in mat_index]
