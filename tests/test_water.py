@@ -419,3 +419,14 @@ def test_water_goes_on_to_a_road_s_bank_that_is_near():
 
     assert reaches(None) > 69.0  # the lake's edge, less EDGE_M
     assert 65.4 < reaches(bank) < 66.6  # in under the bank, and no further
+
+
+@pytest.mark.parametrize("share", [0.0, water.LEVEL_SHARE, water.BANK_SHARE, 0.5, 1.0])
+def test_the_low_side_of_many_places_at_once_is_numpy_s_quantile_to_the_last_bit(share):
+    rng = np.random.default_rng(4)
+    of = rng.integers(0, 60, 400)
+    of = of[of != 7]  # a place with no heights near it
+    h = np.round(rng.normal(120.0, 9.0, len(of)), rng.integers(1, 9))
+    found = water._quantiles(of, h, 61, share)
+    want = [np.quantile(h[of == k], share) if (of == k).any() else np.nan for k in range(61)]
+    assert np.array_equal(found, want, equal_nan=True) and np.isnan(found[[7, 60]]).all()
