@@ -305,3 +305,22 @@ def test_a_circuit_s_bank_runs_out_the_same_either_side_of_its_join():
     (_, lift, far), = rb.banks
     assert far[0] == far[-1] and lift[0] == pytest.approx(lift[-1])
     assert far.max() > 1.0 and np.abs(np.diff(far)).max() <= mesh.BANK_TAPER * 1.2  # held short on both sides of it
+
+
+def test_a_footpath_s_edge_over_lower_ground_has_a_face_under_it():
+    """At a sharp corner one road's footpath runs on over the next road's, a step lower: the sky showed through."""
+    def piece(name, material, x0, x1, y, z1=9.0):
+        pos = np.array([(x0, y, 0.0), (x0, y, z1), (x1, y, 0.0), (x1, y, z1)], np.float32)
+        return mesh._mesh(name, material, pos, np.array([[0, 1, 2], [1, 3, 2]]), pos[:, [0, 2]])
+
+    path = piece("1FOOTWAY_000A", "footpath_asphalt", 0.0, 2.0, 10.0)
+    behind = piece("1GRASS_K000", "terrain", 2.0, 5.0, 10.0)  # shares the path's back edge
+    lower = piece("1FOOTWAY_001A", "footpath_asphalt", -3.0, 1.0, 9.8)  # the next road's, from under the path's front
+    hem, = mesh.path_hems([path, behind, lower])
+    hem.validate()
+    assert hem.name == "GROUND_HEMS_ASPHALT" and hem.material == "footpath_asphalt"
+    assert len(hem.triangles) == 4  # one edge, two triangles, both ways round
+    assert np.allclose(hem.positions[:, 0], 0.0) and np.allclose(np.ptp(hem.positions, axis=0), [0.0, 0.22, 9.0])
+    for y in (9.99, 8.0):  # a step too small to see, and ground far under a deck
+        assert mesh.path_hems([path, behind, piece("1GRASS_T000", "terrain", -3.0, 1.0, y)]) == []
+    assert mesh.path_hems([behind]) == []
