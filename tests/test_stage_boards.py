@@ -262,7 +262,7 @@ def test_the_track_stage_gives_each_layout_its_own_boards_and_the_validator_chec
     assert set(doc["layouts"]) == {"forward", "reverse"}
     assert all(doc["layouts"][k]["count"] == 10 for k in doc["layouts"])
     assert [b["kind"] for b in doc["layouts"]["reverse"]["boards"]] == KINDS
-    assert doc["layouts"]["forward"]["gates_m"]["start"] == GATE_FROM_END_M
+    assert doc["layouts"]["forward"]["gates_m"]["start"] == logic[0][1].start_m >= GATE_FROM_END_M
     # The two layouts' boards stand in different places: forward's start where reverse's run-off is.
     fwd = np.concatenate([m.positions for m in boards["forward"].meshes])
     rev = np.concatenate([m.positions for m in boards["reverse"].meshes])

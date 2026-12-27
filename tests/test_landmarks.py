@@ -235,7 +235,7 @@ def test_a_rotor_survives_the_scene_and_has_a_node_of_its_own_in_the_kn5(tmp_pat
 def stage_inputs():
     xy = road()
     n = len(xy)
-    c = {"s": np.arange(n, dtype=float), "xy": xy, "z": np.zeros(n), "heading": np.zeros(n)}
+    c = {"s": np.arange(n, dtype=float), "xy": xy, "z": np.zeros(n), "heading": np.zeros(n), "curvature": np.zeros(n)}
     sec = {"half_left": np.full(n, 3.0), "half_right": np.full(n, 3.0)}
     job = SimpleNamespace(layouts=SimpleNamespace(value="forward"), track_id="t")
     dem = SimpleNamespace(sample=lambda e, n: np.zeros(np.shape(e)))
