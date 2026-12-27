@@ -140,3 +140,34 @@ def test_the_lidar_projects_setting_reads_its_environment_variable(monkeypatch):
     assert config.load().tas_lidar_projects == "D:/mirror/tas-lidar"
     monkeypatch.delenv("MAPCREATOR_TAS_LIDAR")
     assert config.load().tas_lidar_projects == ""
+
+
+def test_a_remote_rasters_header_is_kept_with_its_tiles(tmp_path):
+    """The second build asks nobody. A file on this machine is opened each time: it's quick, and it may be replaced."""
+    import numpy as np
+    import rasterio
+    from rasterio.shutil import delete
+    from rasterio.transform import from_origin
+
+    from mapcreator.providers.raster import BlockRaster
+
+    def write(path):
+        with rasterio.open(path, "w", driver="GTiff", width=40, height=30, count=1, dtype="float32", crs="EPSG:28355",
+                           nodata=-9999, transform=from_origin(500000.1, 5251000.7, 2.5, 2.5)) as ds:
+            ds.write(np.arange(1200, dtype="float32").reshape(1, 30, 40))
+        return str(path)
+
+    line, at = [(500020, 5250940), (500080, 5250990)], ([500033.3, 500061.0], [5250951.0, 5250972.2])
+    remote = write("/vsimem/remote.tif")
+    first = BlockRaster(remote, tmp_path / "cache", region_epsg=28355)
+    first.load_corridor(line, 30.0)
+    delete(remote)
+    again = BlockRaster(remote, tmp_path / "cache", region_epsg=28355)
+    again.load_corridor(line, 30.0)
+    assert np.isfinite(first.sample(*at)).all() and np.array_equal(again.sample(*at), first.sample(*at))
+    assert again.nodata == first.nodata == -9999
+    local = tmp_path / "local.tif"
+    BlockRaster(write(local), tmp_path / "cache", region_epsg=28355)
+    local.unlink()
+    with pytest.raises(rasterio.errors.RasterioIOError):
+        BlockRaster(str(local), tmp_path / "cache", region_epsg=28355)

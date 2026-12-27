@@ -35,6 +35,7 @@ from mapcreator.core import circuit, classmap, textures
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
 from mapcreator.core.section import STYLES, is_unsealed, mesh_key
 from mapcreator.core.textures import GRAVEL_TILE_M, ROAD_TILE_M
+from mapcreator.core.unique_rows import unique_rows
 
 VERGE_M = 2.0
 LEG_REACH_M = 0.25  # the least verge and skirt beside another leg of the route (`build_ribbon`'s `leg_l`)
@@ -52,6 +53,7 @@ CUT_LEAST_M2 = 0.02  # `cut_along` leaves off, or leaves on, less than this of a
 POINT_CLEAR_M = 2.0
 OUTER_LATTICE_M = 32.0  # spacing beyond the last ring, out to the corridor's edge: distant hills, far towers
 LATTICE_BLOCK_M = 512.0  # the lattice is made in blocks this size, skipping those far from the road
+TOUCH_CELL_M, TOUCH_CELLS = 8.0, 1e6  # `may_touch`'s grid: its cells' size, larger where that would be more cells than this
 FOLD_FRACTION = 0.8  # skirt may reach at most this share of the local radius on the inside of a bend
 # Road distance over straight distance above which a nearby centreline point is another part of the route.
 OTHER_PART_RATIO = 1.4
@@ -518,8 +520,7 @@ def share_road_normals(meshes: list[Mesh], within_deg: float = 30.0, prefixes: t
     pos = np.vstack([m.positions for m in roads]).astype(np.float64)
     nrm = np.vstack([m.normals for m in roads]).astype(np.float64)
     key = np.round(pos * 1000.0).astype(np.int64)
-    _, inv, count = np.unique(key, axis=0, return_inverse=True, return_counts=True)
-    inv = inv.ravel()
+    _, inv, count = unique_rows(key, return_inverse=True, return_counts=True)
     shared = count[inv] > 1
     if not shared.any():
         return 0
@@ -1019,6 +1020,34 @@ def _skirt_triangles(rb: Ribbon, first: int) -> tuple[np.ndarray, np.ndarray, np
             np.vstack(tris))
 
 
+def may_touch(shapes, low: np.ndarray, high: np.ndarray) -> np.ndarray:
+    """Which of the boxes from `low` to `high` (n, 2) could touch one of the `shapes`: False only where none does. A few
+    car parks beside a long road are near few of its two million triangles, and this finds those in a fraction of the time
+    it takes to ask shapely about each. The shapes' own boxes are drawn on a coarse grid."""
+    out = np.zeros(len(low), bool)
+    box = shapely.bounds(shapes)
+    if not len(low) or not len(box):
+        return out
+    start = np.fmax(np.fmin.reduce(low), np.fmin.reduce(box[:, :2]))  # what the two have in common
+    size = np.fmin(np.fmax.reduce(high), np.fmax.reduce(box[:, 2:])) - start
+    if not (size >= 0.0).all():
+        return out
+    cell = max(TOUCH_CELL_M, float(np.sqrt(size.prod() / TOUCH_CELLS)), float(size.max() / TOUCH_CELLS))
+    n = np.floor(size / cell).astype(int) + 1
+
+    def cells(low, high):
+        """The first cell of each box, and the one after its last, both ways."""
+        for v, more in ((low, 0.0), (high, 1.0)):
+            yield np.fmax(np.fmin((v - start) / cell + more, n), 0.0).astype(np.intp).T
+
+    near = np.zeros(n + 1, np.int32)
+    for i, j, i2, j2 in np.vstack([*cells(box[:, :2], box[:, 2:])]).T:
+        near[i + 1:i2 + 1, j + 1:j2 + 1] = 1
+    near = near.cumsum(axis=0).cumsum(axis=1)
+    (i, j), (i2, j2) = cells(low, high)
+    return near[i2, j2] - near[i, j2] - near[i2, j] + near[i, j] > 0
+
+
 def cut_along(xy: np.ndarray, tri: np.ndarray, shapes: list, *values: np.ndarray) -> tuple[np.ndarray, ...]:
     """The triangles `tri` (m, 3) of the points `xy` (n, 2), those an edge of one of the `shapes` crosses cut in two along
     it, so what's drawn inside ends on that line. Returns `xy`, `tri` and each of `values` (one row a point), the new
@@ -1026,7 +1055,11 @@ def cut_along(xy: np.ndarray, tri: np.ndarray, shapes: list, *values: np.ndarray
     shapes = [g for g in shapes if not g.is_empty]
     if not shapes or not len(tri):
         return xy, tri, *values
-    faces = shapely.polygons(xy[tri])
+    corners = xy[tri]
+    close = np.flatnonzero(may_touch(shapes, corners.min(axis=1), corners.max(axis=1)))
+    if not len(close):
+        return xy, tri, *values
+    faces = shapely.polygons(corners[close])
     area = shapely.area(faces)
     face, k = shapely.STRtree(faces).query(shapes, predicate="intersects")[::-1]
     shapes = np.array(shapes, dtype=object)
@@ -1043,6 +1076,7 @@ def cut_along(xy: np.ndarray, tri: np.ndarray, shapes: list, *values: np.ndarray
     if not len(each):
         return xy, tri, *values
     parts = np.concatenate([inside, shapely.difference(faces[each], inside)])
+    each = close[each]
     pieces, part = shapely.get_parts(shapely.constrained_delaunay_triangles(parts), return_index=True)
     corners = shapely.get_coordinates(pieces).reshape(-1, 4, 2)[:, :3]
     x, y = np.moveaxis(corners - corners[:, :1], -1, 0)
