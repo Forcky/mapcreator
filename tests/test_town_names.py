@@ -175,6 +175,24 @@ def test_towns_villages_and_hamlets_with_a_name_come_from_the_index(tmp_path):
     assert region.places(box, SimpleNamespace(osm_index="")) == []
 
 
+def test_the_parts_of_a_city_have_no_name_sign_of_their_own(tmp_path):
+    """A city of 471,000 reaches 10 km from its middle, and one whose people aren't given 2.5 km."""
+    def node(i, km, kind, name, more=""):
+        return (f'<node id="{i}" lat="{-35 - km / 111.195:.6f}" lon="149.0" version="1"><tag k="place" v="{kind}"/>'
+                f'<tag k="name" v="{name}"/>{more}</node>')
+
+    nodes = [node(1, 0, "city", "Bigton", '<tag k="population" v="471000"/>'), node(2, 3, "town", "South Bigton"),
+             node(3, 9, "town", "Woden"), node(4, 9, "village", "Hall"), node(5, 11, "town", "Queanbeyan"),
+             node(6, 40, "city", "Littleton"), node(7, 42, "town", "Kingston"), node(8, 43, "town", "East Littleton")]
+    (tmp_path / "x.osm").write_text(f'<?xml version="1.0"?><osm version="0.6">{"".join(nodes)}</osm>', encoding="utf-8")
+    index.build_index(tmp_path / "x.osm", tmp_path / "x.sqlite", reader="xml")
+    got = osm_places.query(tmp_path / "x.sqlite", (600_000, 6_000_000, 800_000, 6_200_000), 28355)
+    assert sorted(p.name for p in got) == ["East Littleton", "Hall", "Queanbeyan"]
+    # A distance sign does name the towns a city has grown around, but not a part of it called after it.
+    far = osm_places.everywhere(tmp_path / "x.sqlite", ("city", "town"))
+    assert [p.name for p in far] == ["Bigton", "Woden", "Queanbeyan", "Littleton", "Kingston", "East Littleton"]
+
+
 def test_an_index_from_before_leaves_the_track_without_them(tmp_path, monkeypatch):
     kinds = {k: v for k, v in features.KINDS.items() if k != osm_places.KIND}
     (tmp_path / "x.osm").write_text(OSM_XML, encoding="utf-8")
