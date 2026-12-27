@@ -41,6 +41,12 @@ CUT_REACH_M = 25.0  # how far from the road's edge a cut batter may reach: beyon
 # Seacliff Bridge's cliff had grass stretched down it from 25 m out, over a scalloped edge, and Jacob's Ladder's banks, each
 # below one leg of the road, had moor on their top half (Dec 2026).
 CLIFF_SLOPE_DEG, CLIFF_REACH_M = 55.0, 80.0
+# No street or drive climbs this: Baldwin Street, Dunedin, the steepest there is, rises 35 in 100 (19 degrees). Ground that
+# steep is the bank beside one, which its mapped line or its width laps over (Launceston, Dec 2026). At 25 degrees streets
+# and tracks along a hillside, whose own bench is too narrow for the heights to show, had gaps in them.
+LAID_SLOPE_DEG = 30.0
+LAID_MEAN_M = 2.0  # averaged over this: a bank between two streets can be a metre or two wide
+LAID_LEAST_M2 = 6.0
 SMEARED = 0.45  # a metre across a face with less than this many metres of texture along it is smeared, and one with
 # more than its inverse squeezed (`unsmeared`)
 FACE_LEVEL_DEG = 5.0
@@ -255,6 +261,27 @@ def on_cut(tri: np.ndarray, pts: np.ndarray, hts: np.ndarray, road: Road) -> np.
     i, j, _ = adjacency(tri, np.column_stack([pts, hts]))
     _, out, above = road.beside(cen, p3[:, :, 2].mean(axis=1))
     return cut_batters(slope, area, cen, out, above, i, j)
+
+
+def too_steep(tri: np.ndarray, pts: np.ndarray, hts: np.ndarray) -> np.ndarray:
+    """Which triangles, all of ground something is laid on (asphalt, gravel, paving), are too steep for it: the slope
+    averaged by area over LAID_MEAN_M is over LAID_SLOPE_DEG, with patches and holes under LAID_LEAST_M2 turned over."""
+    if not len(tri):
+        return np.zeros(0, bool)
+    p3 = np.column_stack([pts, hts])[tri]
+    slope, area = slopes(p3)
+    flag = np.zeros(len(tri), bool)
+    if not (slope > LAID_SLOPE_DEG).any():
+        return flag
+    cen = p3[:, :, :2].mean(axis=1)
+    tree = cKDTree(cen)
+    for b in range(0, len(tri), BLOCK):
+        owner, other = _neighbours(tree, cen[b:b + BLOCK], LAID_MEAN_M)
+        n = len(cen[b:b + BLOCK])
+        flag[b:b + BLOCK] = (np.bincount(owner, weights=slope[other] * area[other], minlength=n)
+                             > LAID_SLOPE_DEG * np.bincount(owner, weights=area[other], minlength=n))
+    i, j, _ = adjacency(tri, np.column_stack([pts, hts]))
+    return drop_small(flag, area, i, j, LAID_LEAST_M2)
 
 
 def tidy(material: np.ndarray, tri: np.ndarray, pts: np.ndarray, hts: np.ndarray, road: Road | None = None,
