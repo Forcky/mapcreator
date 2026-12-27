@@ -646,6 +646,39 @@ def test_a_kerbed_junction_s_stub_flares_at_its_return_and_its_kerb_runs_round_i
     assert not kerbs.stub_weights(d, False).any()
 
 
+def test_between_two_side_roads_that_leave_together_each_kerb_rises_from_nothing():
+    """No return leads to a kerb there: at full height from its first row, its end stood open over the ground, a wedge
+    of sky 2 m long."""
+    from tests.test_stubs import CLUSTERS, FRAME as SFRAME, flat, road
+
+    c, sec = road()
+    pair = [{**j, "flare_radius_m": kerbs.RETURN_M} for j in CLUSTERS["one_node"]]
+    plan = stubs.plan(pair, c, sec, flat())["stubs"]
+    assert len(plan) == 2 and plan[0]["cluster"] == plan[1]["cluster"]
+    for st in plan:
+        st["kerb"] = True
+    n = len(c["s"])
+    kb = kerbs.Kerbs({"L": np.ones(n), "R": np.ones(n)}, {"L": np.full(n, 2.5), "R": np.full(n, 2.5)},
+                     {"L": np.full(n, 2.5), "R": np.full(n, 2.5)}, {"L": np.zeros(n, bool), "R": np.zeros(n, bool)})
+    rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
+                           sec["slope_left"], sec["slope_right"], flat(), **kb.ribbon())
+    b = stubs.build(plan, rb, c["s"], SFRAME, flat(), skirt=True, main_xy=c["xy"], kerbs=kb)
+    assert b.stats["clusters"] == 1 and b.stats["kerb_returns"] == 2
+    behind = kerbs.RAMP_RISE_M + kerbs.PATH_FALL * (mesh.VERGE_M - kerbs.KC_WIDTH_M)
+    other = [sb.e[0].mean() for sb in b.footprint.ribbons][::-1]
+    for sb, away in zip(b.footprint.ribbons, other):
+        rise = {col: sb.h[:, col] - sb.h[:, edge] for col, edge in ((sb.road_cols.start - 1, sb.road_cols.start),
+                                                                    (sb.road_cols.stop, sb.road_cols.stop - 1))}
+        inner, outer = sorted(rise, key=lambda col: abs(sb.e[0, col] - away))
+        assert rise[inner][0] == pytest.approx(-mesh.VERGE_M * mesh.VERGE_FALL, abs=1e-6)  # a plain verge's
+        assert rise[outer][0] == pytest.approx(behind, abs=1e-6)  # its return's
+        assert rise[inner][3:7] == pytest.approx(behind, abs=1e-6) and rise[outer][:7] == pytest.approx(behind, abs=1e-6)
+    w = kerbs.stub_weights(np.arange(30.0), True, rising=True)
+    assert w[0] == 0.0 and w[2:10].min() == 1.0 and w[13:].max() == 0.0
+    short = kerbs.stub_weights(np.arange(7.0), True)  # a stub that ends before its kerb would
+    assert short[:5].min() == 1.0 and short[-1] == 0.0
+
+
 def _kerbed_junction(drop, **kw):
     """A kerbed road with one kerbed side road, on flat ground `drop` below it: (stations, ribbon, `stubs.build`'s)."""
     from tests.test_stubs import FRAME as SFRAME, GROUND as ROAD_H, flat, junction, road

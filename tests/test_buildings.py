@@ -438,6 +438,27 @@ def test_a_floor_stands_over_the_ground_as_drawn_beside_the_road():
     assert floors(lambda e, n: np.full(np.shape(e), np.nan)) == floors(None)
 
 
+def test_a_shop_s_floor_is_the_street_s_and_a_house_s_the_highest_ground_round_it():
+    # A flat street along the front, and the ground rising out the back (a CBD block in Geelong, Dec 2026).
+    def rises(by):
+        return lambda e, n: np.clip((np.asarray(n, float) - N0 - 54.0) / 5.0, 0.0, 1.0) * by
+
+    def window_foot(kind, by, street_n=-10.0):
+        b = B.Building(_poly([(0, 0), (12, 0), (12, 9), (0, 9)]), kind)
+        street = np.array([[E0, N0 + 50.0 + street_n], [E0 + 110.0, N0 + 50.0 + street_n]])
+        walls = [m for m in B.building_meshes([b], rises(by), FRAME, np.random.default_rng(3), centre_xy=street)
+                 if m.name.startswith("BUILDING_WALL") and m.material != f"wall_{B.BASE}"]
+        faces = np.concatenate([m.positions[m.triangles] for m in walls])
+        v = np.concatenate([m.uvs[m.triangles][:, :, 1] for m in walls])
+        front = np.abs(faces[:, :, 2].min(axis=1) - faces[:, :, 2].max(axis=1)) < 1e-6
+        return faces[front & (faces[:, 0, 2] > -50.5) & (v.min(axis=1) < 0.5)][:, :, 1].min()
+
+    assert window_foot("commercial", 1.5) == pytest.approx(0.0, abs=0.01)
+    assert window_foot("commercial", 4.0) == pytest.approx(4.0 - B.SUNK_M, abs=0.01)
+    assert window_foot("commercial", 1.5, street_n=-B.FRONT_M - 5.0) == pytest.approx(1.5, abs=0.01)
+    assert window_foot("house", 1.5) == pytest.approx(1.5, abs=0.01)
+
+
 def test_the_ground_beside_a_road_on_a_bank_is_the_road_s_easing_down():
     from mapcreator.core import mesh
 

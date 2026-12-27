@@ -35,7 +35,7 @@ from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import fences as fences_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import canopies, car_parks, sports_grounds
-from mapcreator.core import circuit, coarse_ground, combined, furniture, grass, junctions, mesh, own_legs, police_car, reach, roadside, signals, stub_closures, stubs
+from mapcreator.core import between_roads, circuit, coarse_ground, combined, furniture, grass, junctions, mesh, own_legs, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import lane_marks
@@ -493,6 +493,34 @@ def _kerbed(work: WorkDir, job: Job, found, plan, ramp_plan, rings, c, sec) -> _
         for side in "LR":
             p[side] = kerbs_core.pram_weights(s, [r["row"] for r in keep if r["side"] == side])
     return _Kerbed(kerbs, s, x, records, p, pram)
+
+
+def _route_edges(c, sec, kerb: _Kerbed | None) -> np.ndarray:
+    """The route's verges' (or footpaths') outer edges, off its bridges and tunnels (`core.between_roads`)."""
+    paths = kerb.kerbs.ribbon() if kerb is not None else {}
+    out, z = {}, {}
+    for side, name in (("l", "left"), ("r", "right")):
+        half = np.asarray(sec[f"half_{name}"], float)
+        width, rise = np.full(len(half), mesh.VERGE_M), np.full(len(half), -mesh.VERGE_M * mesh.VERGE_FALL)
+        if f"path_{side}" in paths:
+            w, r = (np.asarray(a, float) for a in paths[f"path_{side}"][:2])
+            width, rise = np.where(np.isfinite(w), w, width), np.where(np.isfinite(w), r, rise)
+        out[side], z[side] = half + width, c["z"] - np.asarray(sec[f"slope_{name}"], float) * half + rise
+    keep = np.ones(len(c["s"]), bool)
+    for name in ("bridge", "tunnel"):
+        if name in c:
+            keep &= ~np.asarray(c[name], bool)
+    return between_roads.edges(c["xy"], z["l"], z["r"], c["heading"], out["l"], out["r"], keep)
+
+
+def _road_edges(road: dict) -> np.ndarray:
+    """The same of a side road's stub or a slip ramp as planned, where its own verges run."""
+    rows, a = road["rows"], int(road["ribbon_from_m"])
+    drop = mesh.VERGE_M * mesh.VERGE_FALL
+    half = np.asarray(rows["half_m"], float)[a:] + mesh.VERGE_M
+    return between_roads.edges(np.asarray(rows["xy"], float)[a:], np.asarray(rows["z_left"], float)[a:] - drop,
+                               np.asarray(rows["z_right"], float)[a:] - drop, np.asarray(rows["heading"], float)[a:],
+                               half, half)
 
 
 def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(), crossing=None, crossed=None,
@@ -1412,9 +1440,19 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         walls = retaining_walls.Walls(section_stage.retaining_walls(work), furniture_mouths(
             planned_mouths, None, decks.parapet if decks and decks.bridges else None, tun.walls if tun else None))
 
+    route_edges = _route_edges(c, sec, kerb) if place is None else None
+
+    def ground_for(stubs_now):
+        """The heights to build on, lowered between the route and the roads beside it (`core.between_roads`)."""
+        beside = [*(stubs_now or ()), *(ramp_state["ramps"] or ())]
+        if route_edges is None or not beside:
+            return ground_dem
+        return between_roads.Eased(ground_dem, route_edges, [_road_edges(r) for r in beside])
+
     def build(stubs_now):
         ramps_now = ramp_state["ramps"]
-        rb, built, water, ground_meshes = _road_and_ground(stubs_now, c, sec, frame, ground_dem, gmap, settings, region,
+        rb, built, water, ground_meshes = _road_and_ground(stubs_now, c, sec, frame, ground_for(stubs_now), gmap,
+                                                           settings, region,
                                                            crossing=crossing, crossed=crossed, decks=decks,
                                                            ramps=ramps_now, ramp_out=ramp_state, kerb=kerb,
                                                            tunnels=tun, unpainted=unpainted,
@@ -1453,7 +1491,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         def build_rings(state):
             stubs_now, rings_now = state
             ramps_now = ramp_state["ramps"]
-            rb, pair, water, ground_meshes = _road_and_ground(stubs_now, c, sec, frame, ground_dem, gmap, settings,
+            rb, pair, water, ground_meshes = _road_and_ground(stubs_now, c, sec, frame, ground_for(stubs_now), gmap, settings,
                                                               region, rings=rings_now, crossing=crossing,
                                                               crossed=crossed, decks=decks, ramps=ramps_now,
                                                               ramp_out=ramp_state, kerb=kerb, tunnels=tun, walls=walls,

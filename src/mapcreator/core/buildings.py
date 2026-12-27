@@ -547,6 +547,9 @@ PLINTH_V = (0.97, 1.0)  # the texture's plain band at its foot, for a wall's par
 BASE = "base_brick"  # what a house, a shop or an office on a slope stands on
 BASE_COURSES_M = 24 * 0.086  # its texture's height, BAY_M wide
 BASE_FROM_M = 0.6  # a shop's or an office's lower base has the band
+FRONT_M = 25.0  # a shop or office this near the route has its floor at the street...
+FRONT_DEEP_M = 2.0  # ...read along the walls no further back than this from its nearest...
+SUNK_M = 2.5  # ...but no further below the highest ground round it
 LOWER_CLEAR_M = 0.2  # a storey under the floor of a house on a slope starts this far above the ground
 SHORT_WALL = 0.6  # of a bay: no window fits on less
 GABLE_V = (0.0, 0.06)  # and above them, for a gable end and a parapet
@@ -619,7 +622,7 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     the centreline (`centre_xy`), only buildings within COLLIDER_REACH_M of it get a collider; else all do.
     `drawn_ground`: a sampler of the ground as drawn beside the road (`street_ground`), where it isn't the elevation
     model's: floors stand above that too. `boards`: petrol stations' price boards (`canopies.price_boards`)."""
-    near = None
+    near = line = None
     if centre_xy is not None and len(buildings):
         line = shapely.LineString(np.asarray(centre_xy)[:, :2])
         shapely.prepare(line)
@@ -691,8 +694,11 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
             shop = any(plans[j].ground_m > plans[j].storey_m for j in beside)  # or offices, or a public building
             _open_roof(b, p, floor, [buildings[j].poly for j in beside], shop, roofs.get(k), draw, counts)
             continue
+        if line is not None and p.ground_m > p.storey_m:
+            floor = _street_floor(along, shown, floor, line)
         if b.eave is not None:
-            # Measured from the ground under the middle; the floor is at the highest ground round the walls.
+            # Measured from the ground under the middle; the floor is at the highest ground round the walls, or a shop's
+            # at the street.
             middle = float(np.ravel(dem_sample(np.array([c.x]), np.array([c.y])))[0])
             if np.isfinite(middle):
                 fit_eave(p, b, b.eave - (floor - middle))
@@ -732,6 +738,17 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     if summary is not None:
         summary.update(counts)
     return split(out)
+
+
+def _street_floor(along: np.ndarray, shown: np.ndarray, floor: float, route) -> float:
+    """The floor of a building with a shop's or an office's front beside the route: the street's height at its front, not
+    the highest ground round it (`floor`), which is often out the back. On a flat street in Geelong the shop windows
+    stood on a brick base a metre high for it. The ground then hides the foot of the walls behind, SUNK_M at most."""
+    off = shapely.distance(route, shapely.points(along))
+    if off.min() > FRONT_M:
+        return floor
+    front = shown[off <= off.min() + FRONT_DEEP_M]
+    return max(float(np.nanmax(front)), floor - SUNK_M) if np.isfinite(front).any() else floor
 
 
 def _open_roof(b: Building, p: Plan, floor: float, touching: list, shop: bool, hip: Hip | None, draw: canopies.Drawer,
