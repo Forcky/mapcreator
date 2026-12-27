@@ -110,8 +110,9 @@ def _date(day: date) -> str:
 
 
 def render(html: str, good: Mapping[str, JobRecord], link: Callable[[JobRecord], str],
-           facts: Callable[[JobRecord], list[tuple[str, str]]], now: float) -> str:
-    """The page with the road of the week in it, and the ones before it: nothing until the first has been built."""
+           facts: Callable[[JobRecord], list[tuple[str, str]]], now: float, *, reports: bool = False) -> str:
+    """The page with the road of the week in it, and the ones before it: nothing until the first has been built. With
+    `reports`, it links to the build's own page, where a fault can be reported (`service.reports`)."""
     up = [b for b in _built(good) if b[0] <= week_of(now)]
     if not up:
         return html.replace(MARK, "", 1)
@@ -130,6 +131,9 @@ def render(html: str, good: Mapping[str, JobRecord], link: Callable[[JobRecord],
            '<p class="hint">A new road goes up every Monday, from a list of twisty sealed roads in every state. The site '
            "builds them by itself, so nobody has test driven this one. It's a track for a game: the real road has speed "
            "limits, traffic and people living along it.</p>"]
+    if reports:
+        out.append(f'<p class="hint">Something wrong on this track? <a href="./#job={record.id}" '
+                   f'aria-label="Report a fault on {title}">Show us where</a>.</p>')
     if len(up) > 1:
         before = ", ".join(f'<a href="{escape(link(r))}" download>{escape(w.title)}</a>' for _, w, r in up[1:1 + EARLIER])
         out.append(f'<p class="hint">Earlier roads you can still download: {before}.</p>')

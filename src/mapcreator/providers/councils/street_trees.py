@@ -22,7 +22,7 @@ attribution wording, so it is credited as "© City of Melbourne"; last modified 
 each with `scientific_name`, `genus` (never empty), `common_name`, `diameter_breast_height` (cm), `age_description`,
 `useful_life_expectency` (sic) and `located_in`: Street (33,802) or Park (48,262). Only the street trees are mirrored.
 The layer has no height or crown width, so a Melbourne tree's height is its family's (`species.HEIGHT_M`); its species
-is the layer's `scientific_name`, else its `genus` (`core.species.street_family`). Its points are in EPSG:28355 (MGA
+is the layer's `scientific_name`, else its `genus` (`core.species.street_look`). Its points are in EPSG:28355 (MGA
 zone 55, the Australia region's CRS there), from the portal's WGS84 taken as GDA2020 as OSM's is. The City of
 Melbourne publishes no kerb lines: its kerbs are the rule's, and its trees apply where they are
 (`core.street_trees.covered_near`).
@@ -34,8 +34,7 @@ EPSG:7856 (GDA2020), each a `TreeType` of Street Tree (35,411, all mirrored) or 
 `TreeHeight` and `TreeCanopyNS` (the crown's width, north to south), whole metres mostly. So a Sydney tree has its own
 height; one over SYDNEY_TALLEST_M is a slip of the pen (114 and 812 m) and its family's height is drawn instead. Its
 points are moved to EPSG:28356 (GDA94, 1.5 m away), the Australia region's CRS there. The city publishes no kerb lines,
-so its trees apply as Melbourne's do. Its palms (about 700 street trees) have no family of their own yet and are drawn as
-STREET, as an unknown species is.
+so its trees apply as Melbourne's do. About 700 of its street trees are palms, mostly cabbage tree palms.
 
 **The City of Gold Coast's trees.** "Urban Forest" (ArcGIS Online, "Creative Commons Attribution 3.0 License", the
 layer's own item record, credited "City of Gold Coast", read 26 Dec 2026): layer 0 of
