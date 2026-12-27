@@ -1101,3 +1101,12 @@ def test_ribbons_geos_cannot_intersect_are_still_compared(monkeypatch):
 
     monkeypatch.setattr(shapely, "intersection", refuse)
     assert stubs._overlapping(bow, other).tolist() == [True, False]
+
+
+def test_a_piece_with_no_triangles_makes_no_mesh():
+    """27 Dec 2026, a Canberra route: a roundabout exit's verge cut to nothing, and a KN5 takes no empty mesh."""
+    corners = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, 1.0, 1.0]])
+    nothing = (corners, corners[:, :2], np.empty((0, 3), int))
+    assert mesh.soup_meshes("1GRASS_J", "grass", [nothing, nothing], FRAME) == []
+    both = mesh.soup_meshes("1GRASS_J", "grass", [nothing, (corners, corners[:, :2], np.array([[0, 1, 2]]))], FRAME)
+    assert [len(m.triangles) for m in both] == [1]

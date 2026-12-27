@@ -687,9 +687,9 @@ def soup_meshes(name: str, material: str, pieces: list[tuple[np.ndarray, np.ndar
                 frame: LocalFrame) -> list[Mesh]:
     """Pieces of one material, each (positions (n, 3) as easting, northing, height; texture coordinates (n, 2);
     triangles (m, 3)), packed in order into meshes under the vertex limit: `name`, then `name_1` and so on. A piece's
-    vertices no triangle uses are left out."""
+    vertices no triangle uses are left out, and so is a piece with no triangles."""
     out, batch, held = [], [], 0
-    pieces = [compact(*piece) for piece in pieces]
+    pieces = [compact(*piece) for piece in pieces if len(piece[2])]
 
     def flush():
         if not batch:
