@@ -551,6 +551,7 @@ class Plan:
     # The road's width without the councils' road widths, for centreline.geojson, or None where none was used: those
     # come from another road dataset, which isn't merged with OpenStreetMap's (`docs/data-sources.md`).
     unsurveyed_width: np.ndarray | None = None
+    strip: dict = field(default_factory=dict)  # side -> where `path` is a nature strip before a mapped footpath
 
     def any(self) -> bool:
         return bool(self.kerb["L"].any() or self.kerb["R"].any())
@@ -760,7 +761,7 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
         summary["council_bare_m"] = {side: round(float((kerbed & bare[side]).sum() * step), 1) for side in "LR"}
     return Plan(k, path, paved, concrete, {"L": new_l, "R": new_r}, cbd, summary, council_sources,
                 {side: np.isfinite(faces[side]) for side in "LR"} if council_sources else {},
-                sum(drawn(kerb_lines, width_ease_m)) if width_sources else None)
+                sum(drawn(kerb_lines, width_ease_m)) if width_sources else None, strip)
 
 
 def _council(s, xy, heading, candidates: np.ndarray, council, one_way: np.ndarray) -> tuple[dict, dict, set]:
@@ -1005,7 +1006,7 @@ def unwrapped(p: Plan, wrap) -> Plan:
 
     out = Plan(back(p.kerb), back(p.path), back(p.paved), back(p.concrete), back(p.half), wrap.back(np.asarray(p.cbd)),
                dict(p.summary), p.council, back(p.council_kerb),
-               None if p.unsurveyed_width is None else wrap.back(p.unsurveyed_width))
+               None if p.unsurveyed_width is None else wrap.back(p.unsurveyed_width), back(p.strip))
     on = (out.kerb["L"][:-1] > 0) | (out.kerb["R"][:-1] > 0)  # the last station is the first again
     kerbed_m = round(float(on.sum() * wrap.step), 1)
     share = kerbed_m / max(float(p.summary.get("kerbed_m", 0.0)), 1e-9)
