@@ -2,6 +2,7 @@
 ENTRY from `oneway`, where they stand, and the zebra's stripes."""
 
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -10,6 +11,7 @@ from pyproj import Transformer
 
 from mapcreator.core import junctions, signals, signs, validate
 from mapcreator.core.scene import LocalFrame
+from mapcreator.pipeline import mesh_stage
 from mapcreator.providers.base import LONLAT_CRS
 from mapcreator.providers.osm import graph
 
@@ -378,6 +380,27 @@ def test_a_side_roads_sign_stands_off_the_ground_paved_between_two_side_roads(mo
     # Paved as far as it may move: it isn't put up.
     built, faces = _drawn(monkeypatch, found, road_height=paved(230.0, 100.0), **kw)
     assert faces == [] and built.stats["left_out_by_reason"] == {"no_clear_place": 1}
+
+
+def test_a_side_roads_sign_stands_off_the_asphalt_drawn_under_the_streets_beside(monkeypatch):
+    # Belconnen, Canberra, Dec 2026: crossing signs on slip lanes stood on their asphalt, wider than the mapped width.
+    m = _mouth("L", 200.0, 190.0, 210.0)
+    found = {"signs": [{"kind": "give_way", "on": "side_road", "node": 4, "junction": 0, "at_m": 200.0, "d_m": 10.0,
+                        "xy": [200.0, 10.0], "travel": -math.pi / 2}]}
+    slip, path = shapely.box(196.0, 5.0, 205.5, 60.0), shapely.box(203.5, 5.0, 205.5, 60.0)
+
+    def at(**ground):
+        yards = SimpleNamespace(**{"streets": [], "bare": []} | ground)
+        off = mesh_stage._off_streets(yards, [(150.0, -50.0, 250.0, 50.0)])
+        keep = [m.corridor(signs.SIDE_CLEAR_M)] + ([off] if off is not None else [])
+        _, faces = _drawn(monkeypatch, found, mouths={0: m}, all_mouths=[m], keep_out=keep)
+        return [(f["e"], f["n"]) for f in faces]
+
+    assert at() == [(204.5, 10.0)]
+    assert at(streets=[slip]) == at(bare=[slip]) == [(206.0, 10.0)]
+    # A footpath or a house's driveway is narrower: the sign stands where it would. As with a street far from any sign.
+    assert at(streets=[path]) == at(streets=[shapely.box(900.0, 0.0, 950.0, 50.0)]) == [(204.5, 10.0)]
+    assert mesh_stage._off_streets(None, [(0.0, 0.0, 1.0, 1.0)]) is None
 
 
 def test_one_way_stands_across_from_the_side_road_its_arrow_along_the_flow(monkeypatch):

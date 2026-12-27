@@ -48,9 +48,10 @@ so from the route you see its back beside the closure; a closure's own signs and
   edge is wider, by at most `SIDE_WIDER_M`), and outside its stub's paved outline, flares included, by
   `SIDE_CLEAR_M`, which keeps it clear of the closure's tape and boards (they reach `stub_closures.VERGE_SPAN_M` onto
   the verge); outside every other side road's and driveway's, clear of the route's edge by `SIGN_OFFSET_M`, and off the
-  road as built by `ROAD_CLEAR_M` (between two side roads that leave together it's paved, in neither's outline). One
-  that can't stand there moves out along the side road by at most `MAX_SHIFT_M`. Only on a side road with a stub:
-  one left out (or never drawn) gets none, nor a ONE WAY facing it.
+  road as built by `ROAD_CLEAR_M` (between two side roads that leave together it's paved, in neither's outline) and
+  the asphalt drawn under the streets beside the route (`keep_out`). One that can't stand there moves out along the
+  side road by at most `MAX_SHIFT_M`. Only on a side road with a stub: one left out (or never drawn) gets none, nor a
+  ONE WAY facing it.
 - **Posts:** a sign within `SNAP_M` of a signal, mast or blade post (`signals.Built.posts`) goes on that post, as
   real ones do, below its lanterns and blades; signs within `SNAP_M` of each other share one. Otherwise each has its
   own 60 mm galvanised post, solid as the signal posts are (Q5: `1WALL_SIGN_k`). Signs facing opposite ways share a
