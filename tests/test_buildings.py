@@ -97,7 +97,7 @@ def test_every_building_kind_draws_and_validates():
         assert np.allclose(np.linalg.norm(m.normals, axis=1), 1, atol=1e-5)
     assert sum(summary["roof"].values()) == len(bs)
     for name in B.materials_used(meshes):
-        assert B.texture(name).size == (facades.SIZE, facades.SIZE)
+        assert B.texture(name).size == {"canopy": (1024, 1024), "canopy_light": (32, 32)}.get(name, (facades.SIZE,) * 2)
     collider = next(m for m in meshes if m.name == "1WALL_BUILDINGS")
     assert not collider.renderable and collider.positions[:, 1].min() == pytest.approx(10.0 - B.SINK_M)
 
