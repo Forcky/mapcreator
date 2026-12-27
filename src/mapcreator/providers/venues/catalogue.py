@@ -12,6 +12,7 @@ To add a track: an entry here, then run the script. Build it and look at it firs
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -25,12 +26,16 @@ SIMPLER_DEG = 0.00001  # about a metre: the lap as the page draws it before the 
 NOT_DRIVEN = "We haven't driven this one in the game yet."
 STREETS = "It's on public streets, so where its walls stand and how wide it is are estimates."
 NO_PITS = "It has no pit lane: the map data doesn't show one."
+PITS_ELSEWHERE = "It has no pit lane of its own: the main one comes out past where this lap turns off."
 DRIFT = ("It's the stadium where the drift events run: a web of roads, all open, so pick your own line. How wide they are is an "
          "estimate.")
 PLANNED = ("It isn't built yet: it's the state government's plan of August 2026, on today's ground. What its walls and pit "
            "building look like is an estimate.")
 OLD_ROADS = "It's the old lap on today's roads, so how wide it was and where its rails stand are estimates."
 ENDS = "Its start and finish may be a little off the event's own."
+KARTS = "It's a kart track: narrow, and tight for a car."
+EITHER_WAY = "It's raced both ways round, so pick either."
+WAY_UNKNOWN = "We couldn't find which way it's raced, so pick either."
 
 
 @dataclass(frozen=True)
@@ -43,6 +48,7 @@ class Track:
     also: tuple[str, ...] = ()  # other names people look for it by
     note: str = ""  # what to know before building it
     climb: bool = False  # a hillclimb, bottom to top, rather than a lap
+    kart: bool = False  # a kart track
 
     @property
     def waypoints(self) -> list[Waypoint]:
@@ -60,7 +66,7 @@ class Track:
         lap = self.preview
         line = shapely.LineString(np.asarray(lap["coordinates"])).simplify(SIMPLER_DEG)
         return {"key": self.key, "name": self.name, "place": self.place, "state": self.state, "also": list(self.also),
-                "note": self.note, "climb": self.climb, "length_m": lap["length_m"],
+                "note": self.note, "climb": self.climb, "kart": self.kart, "length_m": lap["length_m"],
                 "layouts": lap.get("race_track", {}).get("layouts", []),
                 "waypoints": [w.model_dump() for w in self.waypoints], "lap": [list(p) for p in line.coords]}
 
@@ -122,6 +128,24 @@ TRACKS: tuple[Track, ...] = (
         (139.5201497, -35.3131533), (139.5163875, -35.3101696), (139.5183629, -35.3088855), (139.5131278, -35.3074958),
         (139.51375, -35.3125875), (139.5111215, -35.308449), (139.5116045, -35.3026474), (139.5139061, -35.3043442),
     ), also=("Shell V-Power Motorsport Park",)),
+    Track("the-bend-east", "The Bend Motorsport Park: East", "Tailem Bend", "South Australia", (
+        (139.5197741, -35.3036983), (139.5176757, -35.3018542), (139.5206339, -35.3018665),
+        (139.5213319, -35.3046659), (139.5219373, -35.3070306), (139.5218352, -35.3096768),
+        (139.5203697, -35.3120595), (139.5186863, -35.3123424), (139.5158, -35.3110839),
+        (139.5181228, -35.3103947), (139.519543, -35.3090478), (139.5196604, -35.3066289),
+    ), also=("Shell V-Power Motorsport Park",)),
+    Track("the-bend-south-west", "The Bend Motorsport Park: South West", "Tailem Bend", "South Australia", (
+        (139.5125955, -35.3085935), (139.5136196, -35.3096199), (139.5137853, -35.3109866),
+        (139.5139258, -35.312355), (139.5124944, -35.3123024), (139.5109559, -35.3118031),
+        (139.5109563, -35.3104484), (139.5110713, -35.3090781), (139.5111784, -35.3077073),
+        (139.5112961, -35.3063371), (139.5120858, -35.3061429), (139.5127315, -35.3073038),
+    ), also=("Shell V-Power Motorsport Park",), note=f"{PITS_ELSEWHERE} {NOT_DRIVEN}"),
+    Track("the-bend-north", "The Bend Motorsport Park: North", "Tailem Bend", "South Australia", (
+        (139.5115395, -35.3035446), (139.5116166, -35.3025252), (139.5127224, -35.3022967),
+        (139.5135449, -35.3015858), (139.5144563, -35.3018036), (139.5145293, -35.3028226),
+        (139.5137902, -35.3033182), (139.5132703, -35.3028689), (139.5131856, -35.3038746),
+        (139.5138198, -35.3045044), (139.5128077, -35.3046913), (139.5121122, -35.3040796),
+    ), also=("Shell V-Power Motorsport Park",), note=f"{NO_PITS} {NOT_DRIVEN}"),
     Track("the-bend-stadium", "The Bend Motorsport Park: Stadium (drift)", "Tailem Bend", "South Australia", (
         (139.5111529, -35.3142552), (139.5104215, -35.313692), (139.5100907, -35.3129714),
         (139.5108459, -35.3127749), (139.5106562, -35.313485), (139.5115754, -35.3135869),
@@ -147,7 +171,8 @@ TRACKS: tuple[Track, ...] = (
         (144.7534774, -37.672887), (144.7522454, -37.6713325), (144.7510232, -37.6697746), (144.751356, -37.668188),
         (144.7521666, -37.6673938), (144.7529686, -37.6691156), (144.7537706, -37.6708374), (144.7545726, -37.6725592),
         (144.755371, -37.6742821), (144.7561308, -37.6760158), (144.7550769, -37.6760581), (144.7544832, -37.6744946),
-    ), note="The Thunderdome's banked oval is a track of its own in this list."),
+    ), note="Its Road and Oval layout goes on round the Thunderdome's banks. We haven't driven that "
+            "one in the game yet. The oval alone is a track of its own in this list."),
     Track("calder-park-thunderdome", "Calder Park Thunderdome", "Keilor, Melbourne", "Victoria", (
         (144.7600066, -37.6730487), (144.7599296, -37.6717239), (144.7593892, -37.6704723), (144.7581366, -37.669692),
         (144.756754, -37.6702853), (144.7565416, -37.6715997), (144.7564303, -37.6729211), (144.7563197, -37.6742515),
@@ -353,4 +378,225 @@ TRACKS: tuple[Track, ...] = (
         (117.8986724, -35.0263607),
     ), also=("Mt Clarence", "Albany Hillclimb"), climb=True,
           note=f"{NOT_DRIVEN} {ENDS}"),
+    Track("nuriootpa", "Nuriootpa", "Barossa Valley", "South Australia", (
+        (139.0024545, -34.469979), (139.0054532, -34.4707288), (139.0085493, -34.4716225), (139.0090054, -34.4734082),
+        (139.0079416, -34.4758666), (139.0068803, -34.4783258), (139.0058141, -34.4807836), (139.0029235, -34.4810779),
+        (139.0001113, -34.479976), (138.997134, -34.4791297), (138.9942481, -34.4785244), (138.9946035, -34.4765763),
+        (138.9952693, -34.4740713), (138.9963262, -34.471611), (138.9974193, -34.4691619), (138.9997955, -34.4690047),
+    ), also=("1950 Australian Grand Prix",),
+          note=f"{NOT_DRIVEN} {OLD_ROADS} {NO_PITS}"),
+    Track("victor-harbor", "Victor Harbor", "Fleurieu Peninsula", "South Australia", (
+        (138.6553427, -35.5234881), (138.6614964, -35.5225246), (138.6672712, -35.5216728), (138.6730419, -35.5208027),
+        (138.678815, -35.519946), (138.6845959, -35.5191234), (138.687735, -35.5211782), (138.6881829, -35.5259093),
+        (138.6847457, -35.5296339), (138.679255, -35.5305258), (138.6730869, -35.5314267), (138.6674432, -35.5322657),
+        (138.6616727, -35.5331306), (138.6559015, -35.5340025), (138.6503915, -35.5348382), (138.6443586, -35.5357447),
+        (138.6406715, -35.5363011), (138.6376571, -35.530208), (138.63544, -35.5276203), (138.6343126, -35.5228742),
+        (138.6364522, -35.5202423), (138.6394818, -35.5223991), (138.6441877, -35.5251268), (138.649969, -35.5243274),
+    ), also=("Port Elliot", "1936 Australian Grand Prix", "1937 Australian Grand Prix",
+                                "Centenary Grand Prix"),
+          note=f"{NOT_DRIVEN} {OLD_ROADS} Its back straight was dirt then; here it's all sealed. {NO_PITS}"),
+    Track("woodside", "Woodside", "Adelaide Hills", "South Australia", (
+        (138.875634, -34.9668708), (138.8727893, -34.9660425), (138.8701928, -34.9652864), (138.8701891, -34.963637),
+        (138.8712684, -34.9613131), (138.8724284, -34.9587822), (138.872935, -34.9576719), (138.8744174, -34.9544296),
+        (138.8755326, -34.9531059), (138.8784633, -34.9540533), (138.8785769, -34.9559944), (138.8776701, -34.9580217),
+        (138.8775961, -34.9602793), (138.8797845, -34.9618146), (138.8815223, -34.9636649), (138.8828769, -34.9655748),
+        (138.8807682, -34.9670355), (138.8783488, -34.9676763),
+    ), note=f"{NOT_DRIVEN} {OLD_ROADS} {NO_PITS}"),
+    Track("southport", "Southport", "Gold Coast", "Queensland", (
+        (153.402529, -28.009822), (153.4064105, -28.0104331), (153.4093296, -28.0108967), (153.4122638, -28.0094289),
+        (153.4130535, -28.0055548), (153.4139123, -28.0016933), (153.414297, -27.9984628), (153.4140208, -27.9969328),
+        (153.4131254, -27.9928584), (153.4125851, -27.9897533), (153.4117996, -27.9862247), (153.4098728, -27.984551),
+        (153.4063279, -27.9864513), (153.4035184, -27.9885461), (153.3999295, -27.9899173), (153.3971676, -27.9919277),
+        (153.3936583, -27.9946597), (153.3926842, -27.9969479), (153.3917375, -28.0002008), (153.3904504, -28.0042982),
+        (153.3904106, -28.006761), (153.3915992, -28.0099072), (153.3952377, -28.0092254), (153.3991373, -28.0092433),
+    ), also=("1954 Australian Grand Prix", "Benowa", "Bundall"),
+          note=f"{NOT_DRIVEN} It's the old lap on today's roads, which are wide city streets now, so how wide it "
+               f"was and where its rails stand are estimates. {NO_PITS}"),
+    Track("middle-ridge", "Middle Ridge", "Toowoomba", "Queensland", (
+        (151.9752654, -27.5969115), (151.9726549, -27.5965606), (151.9700446, -27.5962092), (151.9699038, -27.5940474),
+        (151.9703472, -27.5915246), (151.9707611, -27.5891984), (151.9722267, -27.5880385), (151.9749551, -27.5884182),
+        (151.9776834, -27.5887987), (151.9804123, -27.5891754), (151.9835018, -27.5896019), (151.9831914, -27.59168),
+        (151.9828096, -27.5939009), (151.982358, -27.5965514), (151.9817696, -27.5977901), (151.9781161, -27.5972967),
+    ), also=("Carnival of Flowers",),
+          note=f"{NOT_DRIVEN} {OLD_ROADS} {NO_PITS}"),
+    Track("applecross", "Applecross", "Perth", "Western Australia", (
+        (115.8469086, -32.0108105), (115.8482836, -32.0109464), (115.8491969, -32.0096256), (115.8475606, -32.0078738),
+        (115.847207, -32.0060888), (115.8463518, -32.0046836), (115.8444077, -32.0047749), (115.842151, -32.0049974),
+        (115.8410023, -32.0062503), (115.8392523, -32.0072844), (115.8377107, -32.0082009), (115.8362103, -32.0087267),
+        (115.8335223, -32.0084517), (115.8324825, -32.0088858), (115.8336599, -32.0094774), (115.8361481, -32.0097239),
+        (115.8382795, -32.009907), (115.8404104, -32.01013), (115.8425361, -32.0103712), (115.8446693, -32.0105779),
+    ), also=("1940 Patriotic Grand Prix",),
+          note=f"{OLD_ROADS} One of its corners is gone, so it turns a street earlier there. "
+               f"{NO_PITS}"),
+    Track("raleigh", "Raleigh International Raceway", "near Coffs Harbour", "New South Wales", (
+        (152.9903901, -30.427758), (152.990543, -30.4286611), (152.9895979, -30.4290315), (152.9889188, -30.4299644),
+        (152.9882361, -30.429698), (152.9881436, -30.4294536), (152.989177, -30.4289898), (152.9896309, -30.4283654),
+    ), note=f"{NOT_DRIVEN} {NO_PITS} Where its start line is, we guessed."),
+    Track("marong-karts", "Marong Raceway (karts)", "near Bendigo", "Victoria", (
+        (144.2407704, -36.7582658), (144.2415492, -36.7582146), (144.2416138, -36.7579574), (144.2410605, -36.7577505),
+        (144.2406778, -36.7573358), (144.2402653, -36.7577946), (144.2408031, -36.7577979), (144.2402602, -36.7580855),
+        (144.2399936, -36.7583468),
+    ), also=("Bendigo Kart Club",), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("rochester-karts", "Rochester Motorsports Complex (karts)", "Rochester", "Victoria", (
+        (144.7790975, -36.3911684), (144.7789257, -36.3917168), (144.7787994, -36.3909797), (144.7786088, -36.391167),
+        (144.7782918, -36.3915351), (144.7780508, -36.3908715), (144.7780276, -36.3901036), (144.7786607, -36.390137),
+        (144.7787575, -36.3904774),
+    ), also=("Echuca",), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("numurkah-karts", "Goulburn Valley Kart Club", "Numurkah", "Victoria", (
+        (145.4862058, -36.0988496), (145.4855847, -36.0988074), (145.4857323, -36.0983352), (145.4860655, -36.0981659),
+        (145.486364, -36.0986271), (145.4865382, -36.0982586), (145.4866897, -36.0979653), (145.4870501, -36.0983557),
+        (145.4868577, -36.0987671),
+    ), also=("Shepparton", "GVKC"), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("mildura-karts", "Mildura Kart Raceway", "Mildura", "Victoria", (
+        (142.0801538, -34.2317284), (142.0795122, -34.2313308), (142.0787583, -34.2316552), (142.0792618, -34.2322527),
+        (142.0799985, -34.2323574), (142.0795743, -34.2317136), (142.0802005, -34.2321648), (142.0805923, -34.2328878),
+        (142.0807729, -34.2322989),
+    ), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("oakleigh-karts", "Oakleigh Raceway (karts)", "Clayton South, Melbourne", "Victoria", (
+        (145.1194147, -37.9533843), (145.1195857, -37.952399), (145.1198708, -37.9531953), (145.1196802, -37.954078),
+        (145.1204484, -37.9541173), (145.119828, -37.9535295), (145.1206751, -37.9531207), (145.1206639, -37.9541557),
+        (145.1195446, -37.9543273),
+    ), also=("Oakleigh Go-Kart Racing Club",), kart=True, note=KARTS),
+    Track("portland-karts", "Yarraman Park Raceway (karts)", "Portland", "Victoria", (
+        (141.5856921, -38.3673441), (141.5864138, -38.3673558), (141.5856348, -38.3670745), (141.5861808, -38.3667897),
+        (141.5854031, -38.3663702), (141.5855836, -38.3667012), (141.5849461, -38.3665803), (141.5844077, -38.36637),
+        (141.5848871, -38.3669599),
+    ), also=("Portland District Kart Club",), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("swan-hill-karts", "Sun Centre Kart Way", "Swan Hill", "Victoria", (
+        (143.4694433, -35.3667686), (143.4695226, -35.3660528), (143.4703649, -35.3660357), (143.4698296, -35.3666318),
+        (143.4702219, -35.3672732), (143.4703795, -35.3665395), (143.4706845, -35.3670184), (143.4707274, -35.3675677),
+        (143.4697225, -35.3675786),
+    ), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("hamilton-karts", "Buckley Park Raceway (karts)", "Hamilton", "Victoria", (
+        (142.0731789, -37.8488493), (142.072786, -37.8483135), (142.0720052, -37.8482296), (142.0723463, -37.84862),
+        (142.0728627, -37.8490575), (142.0728588, -37.8496266), (142.072439, -37.8502323), (142.0730512, -37.8500044),
+        (142.0734428, -37.8495168),
+    ), also=("Hamilton Kart Club",), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("cobden-karts", "Cobden Park Raceway (karts)", "Cobden", "Victoria", (
+        (143.0593125, -38.3224627), (143.0599804, -38.3231449), (143.0598247, -38.3235393), (143.0609849, -38.3233481),
+        (143.0603573, -38.3227719), (143.0603586, -38.3220016), (143.0601696, -38.3223519), (143.0592102, -38.3220035),
+        (143.0583958, -38.3218057),
+    ), also=("South West Kart Club",), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("hume-karts", "Hume International Raceway (karts)", "near Seymour", "Victoria", (
+        (145.0271976, -37.0115185), (145.0261222, -37.011601), (145.0257854, -37.0118701), (145.0263436, -37.0124136),
+        (145.0272467, -37.0124082), (145.0282875, -37.0128183), (145.0277778, -37.012407), (145.0285247, -37.0122885),
+        (145.0284384, -37.0118392),
+    ), also=("Puckapunyal", "Eastern Lions Kart Club"), kart=True, note=f"{KARTS} {EITHER_WAY} {NOT_DRIVEN}"),
+    Track("beckley-park-karts", "Beckley Park Raceway (karts)", "Corio, Geelong", "Victoria", (
+        (144.3827836, -38.0588563), (144.3821208, -38.0592215), (144.3829957, -38.0591246), (144.3833575, -38.0597681),
+        (144.3837924, -38.0600814), (144.3842728, -38.0596072), (144.3837168, -38.0592085), (144.3844893, -38.0588376),
+        (144.383707, -38.0586391),
+    ), also=("Geelong Kart Club",), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("port-melbourne-karts", "Port Melbourne International Karting Complex", "Port Melbourne", "Victoria", (
+        (144.9138902, -37.8302494), (144.9146446, -37.83055), (144.9142402, -37.8303704), (144.9140207, -37.8311786),
+        (144.912848, -37.8314445), (144.9133466, -37.8308547), (144.9138859, -37.8308452), (144.9131985, -37.8307159),
+        (144.9126545, -37.8304771),
+    ), also=("Todd Road", "Go Kart Club of Victoria", "GKCV"), kart=True, note=f"{KARTS} {EITHER_WAY} {NOT_DRIVEN}"),
+    Track("wodonga-karts", "Sheathers Road Kart Complex", "near Wodonga", "Victoria", (
+        (146.8563157, -36.0979971), (146.8557675, -36.0985653), (146.8548597, -36.0985374), (146.8550948, -36.098315),
+        (146.855583, -36.0980985), (146.8554148, -36.0975316), (146.8552333, -36.0968091), (146.8545952, -36.0964847),
+        (146.8552271, -36.0961242), (146.8555468, -36.0968238), (146.8560633, -36.0974375), (146.8566953, -36.0973221),
+    ), also=("Albury Wodonga Kart Club",), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("warrnambool-karts", "Warrnambool Kart Club", "Warrnambool", "Victoria", (
+        (142.5824446, -38.4284516), (142.5828165, -38.4289571), (142.5835516, -38.4292627), (142.5840733, -38.4289809),
+        (142.5832501, -38.4288248), (142.5833177, -38.4280957), (142.5829997, -38.4282989), (142.5827059, -38.4284427),
+        (142.5826601, -38.4277776),
+    ), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("morwell-karts", "Tramway Park Raceway (karts)", "Morwell", "Victoria", (
+        (146.4398609, -38.2345066), (146.4399141, -38.2347698), (146.4402885, -38.2346718), (146.4396924, -38.2350162),
+        (146.4390442, -38.2349986), (146.4394995, -38.2346469), (146.4399651, -38.2341655), (146.4404407, -38.2338759),
+        (146.440382, -38.2340727),
+    ), also=("Gippsland Go-Kart Club", "Latrobe Valley"), kart=True, note=f"{KARTS} {WAY_UNKNOWN} {NOT_DRIVEN}"),
+    Track("mount-sugarloaf-karts", "Mount Sugarloaf Kart Track", "Cameron Park, Newcastle", "New South Wales", (
+        (151.5919562, -32.8979846), (151.5930496, -32.8976596), (151.5921136, -32.8976365), (151.5924624, -32.897205),
+        (151.5924612, -32.8968343), (151.5915648, -32.8971732), (151.5906986, -32.8976498), (151.591607, -32.8978267),
+        (151.5908198, -32.8983974),
+    ), also=("Newcastle Kart Racing Club", "Cardiff"), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("lithgow-karts", "Lithgow City Raceway (karts)", "Lithgow", "New South Wales", (
+        (150.1072409, -33.4536809), (150.1073754, -33.4531106), (150.1077145, -33.4535347), (150.1081195, -33.4535993),
+        (150.108703, -33.4534101), (150.1087826, -33.4541547), (150.1083809, -33.4543603), (150.1076456, -33.4541518),
+        (150.1073672, -33.4544209),
+    ), also=("Lithgow Kart Club",), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("dubbo-karts", "Lincoln County Raceway (karts)", "Dubbo", "New South Wales", (
+        (148.6159773, -32.1681901), (148.6154761, -32.1680965), (148.6149781, -32.1684625), (148.6154336, -32.1691395),
+        (148.6162434, -32.1698812), (148.6169493, -32.1699449), (148.6160515, -32.1693602), (148.6156482, -32.1684289),
+        (148.6165037, -32.1690421),
+    ), also=("Dubbo Kart Club",), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("orange-karts", "Orange International Kart Track", "Orange", "New South Wales", (
+        (149.1280375, -33.302116), (149.1285339, -33.3027052), (149.1283329, -33.3034695), (149.1280606, -33.3041215),
+        (149.1270693, -33.3040593), (149.1279684, -33.3037203), (149.1283887, -33.3030605), (149.1278762, -33.3023663),
+        (149.127185, -33.3020195),
+    ), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("wollongong-karts", "Wollongong City Raceway (karts)", "near Wollongong", "New South Wales", (
+        (150.8132483, -34.4734921), (150.8133112, -34.4730068), (150.8132859, -34.4725256), (150.8139362, -34.4723949),
+        (150.8141198, -34.4720107), (150.8146436, -34.4722777), (150.8141947, -34.472544), (150.8138241, -34.4726239),
+        (150.8137995, -34.473085),
+    ), also=("Wollongong Kart Racing Club",), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("indy-800", "Indy 800 Kart Track", "Wilberforce, Sydney", "New South Wales", (
+        (150.8362992, -33.5722099), (150.8366297, -33.5719424), (150.8370536, -33.5721253), (150.8370209, -33.571508),
+        (150.8370395, -33.5710025), (150.836495, -33.571451), (150.8359183, -33.5717861), (150.8360886, -33.5713249),
+        (150.8354605, -33.5718965),
+    ), also=("Butterfly Farm",), kart=True, note=f"{KARTS} {WAY_UNKNOWN} {NOT_DRIVEN}"),
+    Track("emerald-karts", "Emerald Kart Club", "Emerald", "Queensland", (
+        (148.2105978, -23.5401826), (148.2114985, -23.5406555), (148.2107054, -23.5409589), (148.2099465, -23.5411187),
+        (148.2089273, -23.5407719), (148.2086586, -23.5400499), (148.2089148, -23.5404031), (148.2098036, -23.5403897),
+        (148.2095342, -23.5399468),
+    ), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("townsville-karts", "Sun City Raceway (karts)", "Bohle, Townsville", "Queensland", (
+        (146.6982957, -19.2808931), (146.6985764, -19.2802146), (146.6977103, -19.2803634), (146.6971379, -19.2797447),
+        (146.6972699, -19.2806288), (146.6975723, -19.2813451), (146.6969683, -19.2813573), (146.696963, -19.2819326),
+        (146.6977519, -19.2817614),
+    ), also=("Townsville Kart Club",), kart=True, note=f"{KARTS} {WAY_UNKNOWN} {NOT_DRIVEN}"),
+    Track("gladstone-karts", "Gladstone Kart Club", "Gladstone", "Queensland", (
+        (151.2884632, -23.9053746), (151.287843, -23.9052164), (151.2876228, -23.9057341), (151.287911, -23.9062567),
+        (151.2885901, -23.9062609), (151.2879827, -23.9059405), (151.2885148, -23.9057302), (151.289024, -23.9062383),
+        (151.2891218, -23.9057297),
+    ), kart=True, note=f"{KARTS} {WAY_UNKNOWN} {NOT_DRIVEN}"),
+    Track("gympie-karts", "Cooloola Coast Kart Club", "Gympie", "Queensland", (
+        (152.7001449, -26.2278484), (152.7009397, -26.2274389), (152.700418, -26.2279794), (152.7003946, -26.2287217),
+        (152.7005436, -26.2282352), (152.7011998, -26.2281304), (152.7009332, -26.2288723), (152.7001849, -26.2289161),
+        (152.6994565, -26.2284816),
+    ), kart=True, note=f"{KARTS} {WAY_UNKNOWN} {NOT_DRIVEN}"),
+    Track("bolivar-karts", "Bolivar Raceway (karts)", "Bolivar, Adelaide", "South Australia", (
+        (138.5773051, -34.7423539), (138.5780498, -34.7422243), (138.5784587, -34.7418173), (138.5784384, -34.7422754),
+        (138.5790473, -34.7419894), (138.5786601, -34.7415372), (138.5778275, -34.741702), (138.5770911, -34.7417291),
+        (138.5767683, -34.7418911), (138.5767629, -34.7421443), (138.5760004, -34.7419227), (138.5764262, -34.7423282),
+    ), also=("Southern Go Kart Club",), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("mount-gambier-karts", "Glenburnie Raceway (karts)", "near Mount Gambier", "South Australia", (
+        (140.8638219, -37.8563329), (140.8643351, -37.8557462), (140.8645215, -37.8561561), (140.8650197, -37.8563598),
+        (140.8646784, -37.8570451), (140.8645418, -37.8568193), (140.8639063, -37.8565683), (140.8641016, -37.8572531),
+        (140.863438, -37.857019),
+    ), also=("Mount Gambier Kart Club",), kart=True, note=f"{KARTS} {EITHER_WAY} {NOT_DRIVEN}"),
+    Track("geraldton-karts", "Geraldton Kart Club", "Moonyoonooka, Geraldton", "Western Australia", (
+        (114.7325076, -28.7813685), (114.7329926, -28.7817893), (114.732358, -28.781556), (114.7326269, -28.7820739),
+        (114.7318431, -28.7822067), (114.7319406, -28.7819317), (114.7317727, -28.7815092), (114.7313479, -28.7817784),
+        (114.7317482, -28.7811901),
+    ), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("kalgoorlie-karts", "Eastern Goldfields Kart Club", "Kalgoorlie", "Western Australia", (
+        (121.4404256, -30.797409), (121.4410917, -30.7979381), (121.4419205, -30.7981565), (121.4419996, -30.7975172),
+        (121.4421406, -30.7969392), (121.4418279, -30.7971096), (121.4414075, -30.7966088), (121.4405307, -30.7969411),
+        (121.4403426, -30.7965984),
+    ), kart=True, note=f"{KARTS} {WAY_UNKNOWN} {NOT_DRIVEN}"),
+    Track("archerville-karts", "Archerville Raceway (karts)", "near Launceston", "Tasmania", (
+        (147.1362671, -41.3233209), (147.1363956, -41.324002), (147.135869, -41.3238188), (147.1353245, -41.3232509),
+        (147.1344394, -41.3230531), (147.1345124, -41.3227364), (147.1352541, -41.3227632), (147.135849, -41.3231002),
+        (147.1358432, -41.3226245),
+    ), also=("Launceston Kart Club",), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("highclere-karts", "Highclere Kart Circuit", "near Burnie", "Tasmania", (
+        (145.8049135, -41.1873176), (145.8053881, -41.186792), (145.8059684, -41.1872917), (145.8067645, -41.1876445),
+        (145.8063221, -41.187965), (145.8058618, -41.1875626), (145.805451, -41.1880016), (145.8053669, -41.187278),
+        (145.8050926, -41.1879628),
+    ), also=("North West Kart Club",), kart=True, note=f"{KARTS} {NOT_DRIVEN}"),
+    Track("orielton-karts", "Orielton Raceway (karts)", "near Sorell", "Tasmania", (
+        (147.4941877, -42.7042067), (147.4950675, -42.7041382), (147.4958945, -42.7045106), (147.4963774, -42.7048342),
+        (147.4961358, -42.7051987), (147.4952682, -42.7047614), (147.4944974, -42.7045904), (147.4935566, -42.704262),
+        (147.4931744, -42.7041408),
+    ), also=("Hobart", "Southern Tasmanian Kart Club"), kart=True, note=f"{KARTS} {WAY_UNKNOWN} {NOT_DRIVEN}"),
 )
+
+
+def climb_between(waypoints: Sequence[Waypoint]) -> Track | None:
+    """The hillclimb a job's waypoints are, bottom to top or top to bottom; None once a point has been moved. One on a
+    public road is built as that road, which knows nothing of the climb."""
+    points = tuple((w.lon, w.lat) for w in waypoints)
+    return next((t for t in TRACKS if t.climb and points in (t.points, t.points[::-1])), None)

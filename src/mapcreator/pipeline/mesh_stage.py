@@ -2462,7 +2462,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     race_materials, race_stats = {}, None
     if place is not None:
         mesh.race_road(meshes)
-        ctx, meshes = race_track.cut_patches(place, c, sec, frame, meshes)
+        ctx, meshes = race_track.cut_patches(place, c, sec, frame, meshes, dem.sample)
         meshes = race_track.split_bypass(place, ctx, meshes)
         for item in race_track.build(place, ctx, work, STAGE):
             meshes += item.meshes

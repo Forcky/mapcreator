@@ -4,8 +4,8 @@ layout, a gravel trap (`core.race.Patch`).
 The road, its verge and the terrain are built first, as for any road. Then `cut` takes the ground's triangles under and
 round the patches out of their meshes and puts back the same ground, divided along the patches' outlines:
 
-- All the lines there (the triangles' own edges, the outlines, and a GRID_M grid that gives a patch's surface its shape)
-  are noded together, so every piece shares its corners with its neighbours, and the outer edge is the untouched
+- All the lines there (the triangles' own edges, the outlines, and a GRID_M grid, or a patch's own `folds`, that gives
+  its surface its shape) are noded together, so every piece shares its corners with its neighbours, and the outer edge is the untouched
   triangles' own. No gap or T-junction can open.
 - A patch's pieces take its material, KEY and height. Where it meets the road's edge it's the road's own height there,
   easing into its own over JOIN_M.
@@ -139,7 +139,11 @@ def cut(meshes: list[Mesh], patches: Sequence, frame: LocalFrame, ground: Callab
     tri_xy, tri_h, tri_n, tri_uv = (np.concatenate(a) for a in (tri_xy, tri_h, tri_n, tri_uv))
 
     old = shapely.polygons(tri_xy[:, [0, 1, 2, 0]])
-    lines = list(shapely.boundary(old)) + [g.boundary for g in (*mine, zone) if not g.is_empty] + _grid_lines(zone)
+    lines = list(shapely.boundary(old)) + [g.boundary for g in (*mine, zone) if not g.is_empty]
+    folded = [(g, p.folds) for g, p in zip(mine, patches) if getattr(p, "folds", None) and not g.is_empty]
+    lines += _grid_lines(zone.difference(shapely.union_all([g for g, _ in folded])) if folded else zone)
+    for g, folds in folded:
+        lines += [x for x in shapely.intersection([local(f) for f in folds], g) if not x.is_empty]
     # The two largest sums of a race track's build, side by side.
     with ThreadPoolExecutor(1) as pool:
         whole_of_old = pool.submit(shapely.union_all, old, grid_size=SNAP_M)
