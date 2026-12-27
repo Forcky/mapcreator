@@ -53,10 +53,11 @@ _NAME = re.compile(r"[^\W\d_][\w '’.&-]{2,27}")
 
 @dataclass(frozen=True)
 class Place:
-    """A town, village or hamlet: its name, and the point the map has for it."""
+    """A town, village or hamlet: its name, the point the map has for it, and which it is."""
 
     name: str
     xy: tuple[float, float]
+    kind: str = "town"
 
 
 def name_on(text) -> str | None:
