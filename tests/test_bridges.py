@@ -874,3 +874,7 @@ def test_a_route_that_passes_under_its_own_bridge_has_no_ground_over_it_and_no_p
     assert np.isnan(grass.top(on_road)).all()  # the road is a hole in the ground under the deck too
     around = validate._grid_in(shapely.box(185.0, -20.0, 215.0, 20.0), 0.37)
     assert np.isfinite(validate._Cover(triangles(meshes)).top(ac(around)[:, [0, 2]])).all()  # with no gap beside it
+    # Only the road below: a deck's edge against its own approach isn't ground under it.
+    spans = decks.footprint(rb, None).spans
+    found = mesh.under_own_decks(rb, spans)
+    assert found.geom_type == "Polygon" and found.bounds[0] > 180.0 and found.bounds[2] < 220.0
