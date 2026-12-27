@@ -111,8 +111,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     as_it_is = racing and cell_m <= sec.RACE_READ_AS_IS_M
     read_across = racing and cell_m <= sec.RACE_READ_ACROSS_M
 
+    xy = c["xy"]  # once: every look in the file unpacks the array again
+
     def sample_across(rows, offsets):
-        p = c["xy"][rows, None] + n[rows, None] * offsets[..., None]
+        p = xy[rows, None] + n[rows, None] * offsets[..., None]
         return np.asarray(dem.sample(p[..., 0].ravel(), p[..., 1].ravel()), float).reshape(offsets.shape)
 
     if read_across:
