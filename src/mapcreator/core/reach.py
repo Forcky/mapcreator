@@ -17,6 +17,8 @@ With 600 m of scenery, the terrain stays at 700 m, power at 695 m and the DEM at
 
 from __future__ import annotations
 
+import shapely
+
 SCENERY_M = 600.0
 TERRAIN_MARGIN_M = 100.0
 POWER_MARGIN_M = 5.0
@@ -25,3 +27,19 @@ TERRAIN_M = SCENERY_M + TERRAIN_MARGIN_M
 POWER_M = TERRAIN_M - POWER_MARGIN_M
 DEM_M = TERRAIN_M + DEM_MARGIN_M
 GROUND_M = TERRAIN_M + 10.0
+
+
+class Box(tuple):
+    """A box (min x, min y, max x, max y) round a road, and the road's `line`. A long road's box is mostly ground far from
+    it, which a source that reads a square at a time can leave out."""
+
+    line: shapely.LineString
+
+
+def scenery_box(centre_xy) -> Box:
+    """The box round everything within SCENERY_M of a centreline: the one every stage asks for buildings in, so that one
+    read serves them all."""
+    line = shapely.LineString(centre_xy)
+    box = Box(line.buffer(SCENERY_M).bounds)
+    box.line = line
+    return box
