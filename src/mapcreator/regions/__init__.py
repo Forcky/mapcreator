@@ -72,6 +72,8 @@ class Region:
     car_parks: Callable[[tuple, Settings], list] | None = None
     # The streets, driveways and tracks by bbox (`core.streets.Street`s), or None: the look of the ground beside the road.
     streets: Callable[[tuple, Settings], list] | None = None
+    # Mapped fences, walls and hedges by bbox (`core.mapped_fences.Mapped`s), or None.
+    fences: Callable[[tuple, Settings], list] | None = None
     # Overhead power lines (`core.power.Line`s) by bbox in the region's CRS, or None; one source per region.
     power: Callable[[tuple, Settings], list] | None = None
     power_attribution: Attribution | None = None
@@ -90,6 +92,10 @@ class Region:
     # stand at their own places beside the road (`core.street_lights`). The callable returns None without a mirror.
     street_lights: Callable[[list, Settings], object] | None = None
     street_lights_attribution: Attribution | None = None
+    # A state's own map of its towns' trees near a centreline (`centre_xy`, `reach_m`, settings), as
+    # `core.scenery.MappedTrees` and the source to credit, or None out of its reach. They stand instead of the made-up
+    # trees from tree cover where they are (`core.scenery.with_mapped`); the made-up trees stay beyond them.
+    town_trees: Callable[..., tuple | None] | None = None
     # A council's retaining walls for a list of bboxes: (`core.retaining_walls.Wall`s, their attributions), or None where
     # there are none to be had; the callable returns None without its mirror.
     retaining_walls: Callable[[list, Settings], object] | None = None
@@ -196,7 +202,7 @@ def _tas_footprints(bbox, settings: Settings) -> list:
     from mapcreator.providers.tas_list.buildings import records
 
     key = ("tas_buildings", tuple(bbox), str(settings.cache_dir))
-    return corridor_memo.shared(key, lambda: records(bbox, settings))
+    return corridor_memo.shared(key, lambda: records(bbox, settings), downloads_to=settings.cache_dir)
 
 
 def _tas_buildings(bbox, settings: Settings):
@@ -766,6 +772,25 @@ def _osm_streets(epsg: int) -> Callable[[tuple, Settings], list]:
     return streets
 
 
+def _osm_fences(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's fences, walls and hedges in a box, from the local index. None without an index, or from one built before they
+    were indexed."""
+
+    def fences(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import barriers
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return barriers.fences(settings, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's fences and walls unavailable: %s", e)
+            return []
+
+    return fences
+
+
 def _tas_landmarks(bbox, settings: Settings) -> list:
     """theLIST's landmarks, with OSM's sizes on those both have, and those only OSM has."""
     from mapcreator.core import landmarks as lm
@@ -811,6 +836,7 @@ TASMANIA = Region(
     petrol_stations=_osm_petrol_stations(TASMANIA_EPSG),
     car_parks=_osm_car_parks(TASMANIA_EPSG),
     streets=_osm_streets(TASMANIA_EPSG),
+    fences=_osm_fences(TASMANIA_EPSG),
     power=_tas_power,
     power_attribution=_tas_power_attribution(),
     parcels=_tas_parcels,
@@ -867,7 +893,7 @@ def _mainland_building_records(epsg: int) -> Callable[[tuple, Settings], list]:
         from mapcreator.providers import corridor_memo
 
         key = ("buildings", epsg, tuple(bbox), str(settings.osm_index), str(settings.cache_dir))
-        return corridor_memo.shared(key, lambda: load(bbox, settings))
+        return corridor_memo.shared(key, lambda: load(bbox, settings), downloads_to=settings.cache_dir)
 
     return records
 
@@ -1368,6 +1394,18 @@ def mga_zone(lon: float) -> int:
     return int(math.floor((lon + 180) / 6)) + 1
 
 
+def _vic_town_trees(epsg: int) -> Callable:
+    """Victoria's mapped town trees (`providers.vic.town_trees`), or None where the road is outside them."""
+
+    def town_trees(centre_xy, reach_m: float, settings: Settings):
+        from mapcreator.providers.vic import town_trees as vic
+
+        found = vic.trees(centre_xy, reach_m, epsg, settings)
+        return (found, vic.ATTRIBUTION) if found is not None and len(found) else None
+
+    return town_trees
+
+
 def _nsw_level_crossings(bbox, settings: Settings):
     """New South Wales' crossings (`providers.nsw.level_crossings`); none are in the other states."""
     from mapcreator.providers.nsw.level_crossings import records
@@ -1411,6 +1449,7 @@ def australia(zone: int) -> Region:
                   petrol_stations=_osm_petrol_stations(epsg),
                   car_parks=_osm_car_parks(epsg),
                   streets=_osm_streets(epsg),
+                  fences=_osm_fences(epsg),
                   buildings_credits=_mainland_buildings_credits(),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
@@ -1456,7 +1495,9 @@ def australia(zone: int) -> Region:
                   street_trees={55: _au55_street_trees, 56: _council_street_trees(28356)}.get(zone),
                   # The ACT's street lights (`providers.act.assets`).
                   street_lights=_act_street_lights if zone == 55 else None,
-                  street_lights_attribution=_act_lights_attribution() if zone == 55 else None)
+                  street_lights_attribution=_act_lights_attribution() if zone == 55 else None,
+                  # Victoria's town trees, one by one with their heights (`providers.vic.town_trees`).
+                  town_trees=_vic_town_trees(epsg) if zone in (54, 55) else None)
 
 
 # What users are told is supported (names and extents for the map page): Tasmania with

@@ -88,7 +88,7 @@ def _answer(geometry: dict, settings: Settings) -> list[dict]:
             cache_io.write_json(cache, got)
         return got
 
-    return corridor_memo.shared(("tas_land_use", str(cache)), load)
+    return corridor_memo.shared(("tas_land_use", str(cache)), load, downloads_to=settings.cache_dir)
 
 
 def from_features(features: list[dict]) -> list[farm_rows.Farm]:
