@@ -629,7 +629,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 ## Moreton Bay's street lights (`providers/councils/street_lights.py`)
 
-- **Not seen in the game yet.** To check: at night, the lights on power poles reach the road as the others do.
+- **Driven at night** (Dec 2026, MacDonnell Road, Margate): the lights on power poles light the road as those on columns do, and no AI car hit a pole. Where the council's lights are over 70 m apart, the road between is dark.
 - **Arms are estimated.** The council gives none: a metal pole of up to 5.5 m has its lantern on top, others the rule's arm for their height, which from a power pole set well back may not reach the road.
 - **A timber pole of its own carries no wires** where OpenStreetMap has no power line there.
 - **A dark street of over 120 m is lit by the rule**, as elsewhere: the council's list doesn't say where it's complete.
