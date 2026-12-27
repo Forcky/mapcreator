@@ -52,7 +52,7 @@ from mapcreator.core import signs as signs_core
 from mapcreator.core import rail_wires, speed_humps, tram_wires
 from mapcreator.core import street_lights as lights_core
 from mapcreator.core import centreline as cl
-from mapcreator.core import crossing_roads, rail_and_paths, railways, retaining_walls, road_survey, shoulders
+from mapcreator.core import crossing_roads, rail_and_paths, rail_ground, railways, retaining_walls, road_survey, shoulders
 from mapcreator.core import stone_arches
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
@@ -786,6 +786,12 @@ def _rail_wires(work: WorkDir, region, settings: Settings, c, sec, frame: LocalF
                             _TopNear(meshes, frame, ("1GRASS", *PAVED)), c["xy"])
 
 
+def level_railways(dem, work: WorkDir, c, sec):
+    """`dem` with its ground level under the railways near the route (`core.rail_ground`), for this stage and the scenery's."""
+    half = np.maximum(sec["half_left"], sec["half_right"]) + mesh.VERGE_M
+    return rail_ground.level(dem, route_stage.rail_lines(work), c["xy"], half, TERRAIN_CORRIDOR_M)
+
+
 def _railways(work: WorkDir, c, sec, frame: LocalFrame, meshes: list, footprint, banks: list) -> tuple[list, dict]:
     """The railway lines near the route (`core.railways`), on the ground and roads as built."""
     doc = route_stage.rail_lines(work)
@@ -1501,7 +1507,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     sec = work.arrays(section_stage.STAGE, "section.npz")
     dem = region.elevation(settings)
     dem.load_corridor(c["xy"], profile_stage.CORRIDOR_M)
-    dem = coarse_ground.to_road(dem, c)
+    dem = level_railways(coarse_ground.to_road(dem, c), work, c, sec)
 
     frame = frame_for(c["xy"], c["z"])
     gmap, ground_note = _ground(region, c, settings, dem)
