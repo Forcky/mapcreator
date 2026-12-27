@@ -89,6 +89,7 @@ class Mapped:
     line: shapely.LineString
     look: str = ""  # one of the above; "" where the map doesn't say
     height_m: float | None = None
+    made_up: bool = False  # not on the map (`core.yard_fences`, `core.sports_grounds.fences`)
 
 
 @dataclass(frozen=True)
@@ -99,12 +100,13 @@ class Fence:
     tone: int = 0
     s: float = 0.0  # the nearest station at its middle
     edge_m: float = 0.0  # how near it comes to the road's edge
+    made_up: bool = False
 
 
 @dataclass
 class Built:
     meshes: list[Mesh] = field(default_factory=list)
-    lines: list = field(default_factory=list)  # each fence's, as [[x, y], ...]
+    lines: list = field(default_factory=list)  # each mapped fence's, as [[x, y], ...]
     looks: list[str] = field(default_factory=list)  # and what it is
     stats: dict = field(default_factory=dict)
 
@@ -179,9 +181,24 @@ def _look(f: Mapped, yard: bool, in_town: bool, state: str, at: np.ndarray) -> t
     elif look == WALL:
         look = (BRICK, RENDER)[_pick(at, 2, 3)]
     elif not look:
-        sheet = _pick(at, 100, 1) < 100 * SHEET_SHARE.get(state, 0.6)
-        look = (SHEET if sheet else TIMBER) if yard else MESH if in_town else WIRE
+        look = yard_look(at, state)[0] if yard else MESH if in_town else WIRE
     return look, f.height_m or HEIGHT_M[look]
+
+
+def yard_look(at: np.ndarray, state: str) -> tuple[str, float]:
+    """A yard's fence beginning at `at`, and how high it is: steel sheet or paling, in the state's share of the two."""
+    look = SHEET if _pick(at, 100, 1) < 100 * SHEET_SHARE.get(state, 0.6) else TIMBER
+    return look, HEIGHT_M[look]
+
+
+def made_up(line: shapely.LineString, state: str) -> Mapped:
+    """A yard's fence that isn't on the map (`core.yard_fences`)."""
+    return Mapped(line, *yard_look(shapely.get_coordinates(line)[0], state), made_up=True)
+
+
+def round_a_court(line: shapely.LineString, height_m: float) -> Mapped:
+    """A tennis court's, which isn't either (`core.sports_grounds.fences`)."""
+    return Mapped(line, MESH, height_m, made_up=True)
 
 
 def _pick(at: np.ndarray, n: int, salt: int) -> int:
@@ -224,7 +241,7 @@ def placed(found: list[Mapped], c, sec, verge: dict[str, np.ndarray], keep_out: 
     beyond the road's edge the verge or footpath reaches, per side ("L", "R") and station; `keep_out`: the ground no fence
     crosses; `blocked`: stations beside which none stands on the road's own ground (a bridge, a tunnel)."""
     s, centre, heading = np.asarray(c["s"], float), np.asarray(c["xy"], float), np.asarray(c["heading"], float)
-    stats = {"mapped": len(found), "moved_m": 0.0, "on_the_road_m": 0.0}
+    stats = {"mapped": sum(not f.made_up for f in found), "moved_m": 0.0, "on_the_road_m": 0.0}
     out = []
     if keep_out is not None:
         shapely.prepare(keep_out)
@@ -261,7 +278,7 @@ def placed(found: list[Mapped], c, sec, verge: dict[str, np.ndarray], keep_out: 
                 q = shapely.get_coordinates(shapely.simplify(part, 0.03))
                 k = int(at[a + (b - a) // 2])
                 out.append(Fence(q, f.look, float(f.height_m), _pick(shapely.get_coordinates(f.line)[0], 12, 7),
-                                 float(s[k]), float(edge[a:b].min())))
+                                 float(s[k]), float(edge[a:b].min()), f.made_up))
     stats |= {"moved_m": round(stats["moved_m"], 1), "on_the_road_m": round(stats["on_the_road_m"], 1)}
     return out, stats
 
@@ -358,7 +375,7 @@ def build(placed_: list[Fence], frame: LocalFrame, ground) -> Built:
     bands = {m: _bands(m) for m in BANDS}
     parts: dict[tuple[str, int], list] = {}
     solid: dict[int, list] = {}
-    out, metres, count = Built(), {}, 0
+    out, metres, count, made = Built(), {}, 0, 0.0
     for f in placed_:
         if f.look == WIRE:
             continue
@@ -367,8 +384,11 @@ def build(placed_: list[Fence], frame: LocalFrame, ground) -> Built:
         for xy, z in _stand(f.xy, ground):
             count += 1
             metres[f.look] = metres.get(f.look, 0.0) + float(np.hypot(*np.diff(xy, axis=0).T).sum())
-            out.lines.append(np.round(xy, 2).tolist())
-            out.looks.append(f.look)
+            if not f.made_up:
+                out.lines.append(np.round(xy, 2).tolist())
+                out.looks.append(f.look)
+            else:
+                made += float(np.hypot(*np.diff(xy, axis=0).T).sum())
             parts.setdefault((material, chunk), []).append(
                 _faces(xy, z, THICK_M.get(f.look, 0.0), f.height_m, bands[material][(f.look, f.tone % TONES[f.look])],
                        SCALED_M.get(f.look)))
@@ -383,7 +403,7 @@ def build(placed_: list[Fence], frame: LocalFrame, ground) -> Built:
     for chunk, pieces in sorted(solid.items()):
         out.meshes += decks.meshes(f"{COLLIDER}_{chunk:03d}", next(iter(sorted({m.material for m in out.meshes}))), pieces,
                                    frame, renderable=False)
-    out.stats = {"built_m": round(sum(metres.values()), 1), "fences": count,
+    out.stats = {"built_m": round(sum(metres.values()), 1), "made_up_m": round(made, 1), "fences": count,
                  "looks_m": {k: round(v, 1) for k, v in sorted(metres.items())}, "meshes": len(out.meshes),
                  "triangles": int(sum(len(m.triangles) for m in out.meshes))}
     return out

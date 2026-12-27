@@ -76,7 +76,7 @@ def test_signs_at_the_ends_other_kinds_and_repeats_are_left_out_and_differing_on
     out, count = boards(sign(30, 6), sign(980, 6, oid="2"), sign(300, 6, oid="3"), sign(303, 5, oid="4"),
                         sign(500, 6, value=80, oid="5", board=(0.9, 1.2)), sign(600, 6, kind="stop", oid="6"))
     assert [(b.station, b.value, b.size) for b in out] == [(300, 60, (0.6, 0.8)), (500, 80, (0.9, 1.2))]
-    assert count == {"signs": 2, "at_ends": 2, "no_value": 0, "repeated": 1, "differ": 1}
+    assert count == {"signs": 2, "at_ends": 2, "no_value": 0, "repeated": 1, "differ": 1, "undecided": 0}
 
 
 def draw(limits, posted=None):

@@ -18,11 +18,17 @@ asphalt, concrete or painted green.
 - Basketball: 28 x 15 m, a 1.8 x 1.05 m backboard with its ring at 3.05 m (FIBA's Official Basketball Rules 2026).
 - Cricket: a 3 m wide artificial strip in the middle of the ground, north to south, where none is mapped by itself.
 
+**A tennis court's fence** (`fences`), chain link 3 m high, goes round it, or round a row of them, where the map has none.
+Tennis Australia's guide asks for 3.0 or 3.6 m behind the baselines, at least 5.49 m back, and 3.05 m from the sidelines;
+the 732 single courts with a fence mapped all round have it 5.9 and 3.3 m out in the middle case, and an area over 30 m long
+is mapped to its fence (Dec 2026). The ground inside is all paved as the court is (`run_offs`). Only 7 in 100 of the 28,000 courts have theirs mapped, but about 7 in 10 of a club's do in
+Geelong, where people have mapped nearly every yard's.
+
 An area mapped round several courts gets as many as fit it, side by side. A smaller one, or one of another shape than its
 sport has, gets less: no lines, or a single hoop.
 
 **What's estimated:** the posts' heights (the laws give a least and a most), how the courts lie in an area mapped round
-several, which lines a field has (they're all there), and the ground where the map doesn't say.
+several, which lines a field has (they're all there), the ground where the map doesn't say, and that a tennis court has a fence.
 
 The scenery stage plans them, and the track stage builds them on the ground as drawn (`build`). Posts near the road are
 solid.
@@ -69,9 +75,15 @@ SHEETS = {NET: "sports_net", BOARD: "sports_board"}
 NET_TILE_M = 1.28
 LINE_MESH, KIT_MESH, SHEET_MESH, COLLIDER_MESH = "SPORTS_LINES", "SPORTS_KIT", "SPORTS_SHEET", "1WALL_SPORTS"
 SIDES = 6
+FENCE_M = 3.0  # how high a tennis court's fence is
+FENCE_OUT_M = (5.9, 3.3)  # and how far beyond the baselines and the sidelines
+TO_FENCE_M = 3.0  # an area reaching this far behind the baselines is mapped to its fence
+FENCE_GAP_M = 2.0  # courts whose fences would be nearer than this share one
+ROADSIDE_M = 8.0  # and its ground keeps this far from the middle of the road
+FENCED_M, FENCED_SHARE = 5.0, 0.6  # a court with a mapped fence this near round so much of it has its own
 
 NOTE = ("The sports grounds' outlines and sports are OpenStreetMap's. Where their posts, nets and lines are is worked out",
-        "from each sport's own sizes.")
+        "from each sport's own sizes, and a tennis court with no fence on the map has one made up.")
 
 
 @dataclass(frozen=True)
@@ -384,6 +396,61 @@ def plan(pitches: list[Pitch], blocked: shapely.Geometry | None = None) -> Kit:
 
     return Kit(out.lines[clear(*out.lines[:, :4].T)], out.sticks[clear(*out.sticks[:, [0, 1, 3, 4]].T)],
                out.panels[clear(*out.panels[:, :4].T)])
+
+
+def to_the_fence(p: Pitch) -> shapely.Geometry | None:
+    """A tennis court's or a row's whole area, to its fence: as mapped, or each court with its run-off. None where it isn't
+    one, or is shared with other sports: most of those are a school's or a park's, and open."""
+    long, short, *_ = COURTS[TENNIS]
+    if set(p.sports) != {TENNIS}:
+        return None
+    middle, along, length, width, _ = _frame(p.shape)
+    at, across = _laid(length, width, *COURTS[TENNIS][:-1])
+    if not 0 < len(at) <= MOST_COURTS:
+        return None
+    if ((width if across else length) - long) / 2 >= TO_FENCE_M:
+        return p.shape
+    left = np.array([-along[1], along[0]])
+    x, y = (left, -along) if across else (along, left)
+    a, b = long / 2 + FENCE_OUT_M[0], short / 2 + FENCE_OUT_M[1]
+    return shapely.union_all([shapely.Polygon([middle + (q[0] + i * a) * x + (q[1] + j * b) * y
+                                               for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))]) for q in at])
+
+
+def _together(areas: list[shapely.Geometry]) -> list[shapely.Polygon]:
+    """The areas, those nearly touching as one."""
+    square = dict(join_style="mitre", cap_style="square")
+    return list(shapely.get_parts(shapely.union_all(areas).buffer(FENCE_GAP_M / 2, **square).buffer(-FENCE_GAP_M / 2, **square)))
+
+
+def fences(pitches: list[Pitch], mapped: list[shapely.Geometry] = ()) -> list[shapely.LineString]:
+    """The fences round the tennis courts (`settled`) that have none among the `mapped` ones. Courts beside each other are
+    in one."""
+    areas = [a for p in pitches if (a := to_the_fence(p)) is not None]
+    own = shapely.union_all(list(mapped)).buffer(FENCED_M) if areas and len(mapped) else shapely.Polygon()
+    out = []
+    for part in _together(areas) if areas else ():
+        ring = shapely.LineString(part.simplify(0.3).exterior.coords)
+        rest = ring.difference(own)
+        if rest.length <= (1.0 - FENCED_SHARE) * ring.length:
+            continue
+        out += [line for line in shapely.get_parts(shapely.line_merge(rest)) if line.length > 2 * FENCED_M]
+    return out
+
+
+def run_offs(pitches: list[Pitch], road: shapely.Geometry, taken: list[shapely.Geometry] = ()) -> list[Pitch]:
+    """The rest of the ground inside a tennis court's fence, which is paved as the court is: OSM's outline is often only its
+    lines'. Clear of the road and its verges, and of other ground that's `taken`."""
+    out = []
+    for ground in (COURT, SEALED, CONCRETE):
+        courts = [p for p in pitches if p.ground == ground]
+        areas = [a for p in courts if (a := to_the_fence(p)) is not None]
+        if not areas:
+            continue
+        rest = shapely.union_all(_together(areas)).difference(road.buffer(ROADSIDE_M))
+        rest = rest.difference(shapely.union_all([*(p.shape for p in pitches), *taken]))
+        out += [Pitch(part, (), ground) for part in shapely.get_parts(rest) if part.area >= 1.0]
+    return out
 
 
 def save(path, kit: Kit) -> None:
