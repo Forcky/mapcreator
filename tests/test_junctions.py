@@ -452,9 +452,11 @@ def test_trees_on_a_side_road_go_and_every_other_tree_keeps_its_model_angle_and_
 def road_model(length=1000.0):
     s = np.arange(0.0, length + 1)
     zero = np.zeros(len(s))
-    return RoadModel.from_arrays(s, np.column_stack([s, zero]), np.full(len(s), 100.0), zero, zero, zero,
+    road = RoadModel.from_arrays(s, np.column_stack([s, zero]), np.full(len(s), 100.0), zero, zero, zero,
                                  np.full(len(s), HALF), np.full(len(s), HALF), np.full(len(s), 0.025),
                                  np.full(len(s), 0.025), False)
+    road.start_m = layout.GATE_FROM_END_M  # its usual place: how far in a longer grid puts it is `tests/test_grid.py`'s
+    return road
 
 
 def test_a_gate_in_a_mouth_moves_to_the_nearest_clear_place():

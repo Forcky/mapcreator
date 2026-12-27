@@ -16,17 +16,17 @@ Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md). Developing on a machine wi
 
 Three kinds of track, from points on a map:
 
-- **A road with two ends**, sealed or gravel, from 130 m to 64 km on the hosted service, in either direction or both. Rally stage boards stand at the start and finish, and side roads are closed off with barriers, tape and the odd police car. Made-up spectators are optional.
+- **A road with two ends**, sealed or gravel, from 130 m to 64 km on the hosted service, in either direction or both. It takes up to 24 cars where there's room for them behind the start, against the computer or [online](docs/online.md). Rally stage boards stand at the start and finish, and side roads are closed off with barriers, tape and the odd police car. Made-up spectators are optional.
 - **A circuit on public roads**, with a start/finish line and counted laps.
 - **A real race track.** Choose one by name on the map page, or put a circuit's points on any raceway in OpenStreetMap. It gets a pit lane and pit boxes, a painted grid for up to 26 cars, start lights, ripple strips, gravel traps, barriers, flag marshals, a paddock and its other layouts, each where the data or a published rule supports it. Facts have been gathered for Baskerville and Symmons Plains (Tas), Mount Panorama, Sydney Motorsport Park and the old Wakefield Park (NSW), Phillip Island, Sandown and Winton (Vic), Queensland Raceway and Morgan Park (Qld), The Bend, Mallala, Adelaide International and McNamara Park (SA), Wanneroo and Collie (WA), Lakeside (Qld), Hidden Valley (NT), Calder Park and Broadford (Vic), and the street circuits at Albert Park, Adelaide and Townsville. So have those for The Bend's drift stadium, and for the two circuits planned for Adelaide from 2027, one for motorcycles and one for Supercars. Mallala, Collie and McNamara Park have no pit lane yet. See [docs/race-tracks.md](docs/race-tracks.md).
 
 What stands on and beside the road:
 
 - **The road:** width, lanes and surface from OpenStreetMap, on real elevation, with camber. Unsealed roads have less grip. In the shade of wet forest the road is damp and a little slippery. Such a track also comes with a dry version of each layout, for a hot day.
-- **Junctions:** side roads, roundabouts with splitter islands, slip lanes and forks; traffic lights, street names, lane arrows, and the signs that are mapped.
+- **Junctions:** side roads, roundabouts with splitter islands, slip lanes and forks; traffic lights, street names, lane arrows, school zones, and the signs that are mapped.
 - **Bridges and tunnels:** open decks with piers, stone arches on old masonry bridges, footbridges, fords, and the roads and railways that cross over or under.
 - **Town streets:** kerbs, footpaths, driveways, letterboxes, parking bays, bus stops, benches, post boxes, street lights, and, if you ask for them, the speed humps and raised crossings on the map.
-- **Country roads:** guard rails, guide posts, speed signs, paddock fences, gates, cattle grids and floodway signs; vineyards, orchards and crops in rows.
+- **Country roads:** guard rails, guide posts, speed signs, town names, distance signs, paddock fences, gates, cattle grids and floodway signs; vineyards, orchards and crops in rows.
 - **Trees and ground:** trees typed from vegetation maps, street trees, windbreaks and avenues where the map has them, tree ferns, heath and gorse, and grass to match. Deciduous trees turn in autumn, by the date set in the game. Dry inland farmland and the tropical savanna have looks of their own.
 - **Further off:** side streets and driveways, footpaths and bike paths, fences, hedges and noise walls, buildings with roofs and solar panels, petrol stations, car parks with parked cars, sports ovals and courts, beaches, rivers, lakes and the sea, power lines, railway lines and level crossings, the overhead wires over trams and electric trains, silos, towers, lighthouses and wind turbines.
 

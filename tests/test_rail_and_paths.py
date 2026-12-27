@@ -448,6 +448,9 @@ def test_a_rail_bridge_mapped_shorter_than_the_gap_in_its_bank_is_carried_on_to_
     assert all(np.abs(m.positions[:, 2]).min() > HALF + 1.5 for m in pier)
     # The railway's own line, on the ground, stops where the longer bridge starts.
     assert [round(b.area) for b in built.banks] == pytest.approx([round(3 * m) for m in rec["on_banks_m"]], abs=1)
+    # What it drew, for the masts of the wires to keep off.
+    (deck,) = built.decks
+    assert deck.area == pytest.approx(rec["deck_m"] * rec["width_m"], rel=0.02)
     # Its bank already there at its ends: nothing changes. No bank within reach: left out, as the data's older than it.
     (there,) = _build([over_crossing("railway")], embankment(7.0)).records
     assert there["drawn"] and "on_banks_m" not in there

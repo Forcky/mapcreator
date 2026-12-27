@@ -100,6 +100,18 @@ def test_mesh_files_parse_and_are_normalised_to_the_model_box(lib, tex):
         assert ((face * v["normal"][idx].mean(axis=1)).sum(axis=1) < 0).mean() > 0.99
 
 
+def test_a_trunk_on_a_steep_bank_has_wood_under_its_downhill_side(lib):
+    """Tree FX stands the trunk's middle on the ground. On a cutting's face of 2 to 1 a wet forest giant's flat end
+    hung 1.4 m clear on the side the driver sees."""
+    for name, model in lib.items():
+        for lod in model.lods:
+            pos = lod["bark"].pos
+            foot = pos[pos[:, 1] < -0.1]
+            r = np.hypot(foot[:, 0], foot[:, 2]).max()
+            assert foot[:, 1].max() <= -max(2.0 * r, 0.35), name
+            assert np.abs(foot[:, [0, 2]].mean(axis=0)).max() < 0.2 * r, name  # straight down
+
+
 def test_trunk_radius_is_the_trailer_in_metres(lib, tex):
     """The trunk colliders are sized from the same number the .mesh trailer gives Tree FX."""
     names = sorted(tex)
@@ -147,61 +159,33 @@ def test_far_trees_are_left_to_tree_fx_billboards(lib):
     assert capped == {"euc_wet", "myrtle", "pine", "deciduous"}
 
 
-def _leaf_area(lod) -> float:
-    g = lod["leaves"]
-    p0, p1, p2 = (g.pos[g.tri[:, k]] for k in range(3))
-    return float(np.linalg.norm(np.cross(p1 - p0, p2 - p0), axis=1).sum() / 2)
-
-
-def test_the_lighter_trees_are_the_same_trees_with_every_card_cut(lib, tex):
-    for name, model in lib.items():
-        full, light = treefx.written(model), treefx.written(model, lighter=True)
-        for k in (0, 1):  # near the road they look the same
-            assert all(np.array_equal(full[k][m].tri, light[k][m].tri) for m in full[k]), name
-        assert _leaf_area(light[2]) < _leaf_area(full[2])
-
-    def read(data):
-        with zipfile.ZipFile(io.BytesIO(data)) as z:
-            return [line for line in z.read("tree.ini").decode().split("\r\n")], read_mesh(z.read("lod0.mesh"))[4]
-
-    model = lib["euc_tall"]
-    (ini, trunk), (light_ini, light_trunk) = (read(treefx.model_bin(model, tex, lighter)) for lighter in (False, True))
-    changed = [(a, b) for a, b in zip(ini, light_ini, strict=True) if a != b]
-    # Only how far out each LOD goes, so trees.txt's sizes draw every tree as tall and wide, with its trunk's collider on it.
-    assert len(changed) == 3 and all(a.startswith("DISTANCE=") and b.startswith("DISTANCE=") for a, b in changed)
-    assert light_trunk == trunk
-
-
-def test_the_lighter_trees_turn_to_billboards_sooner():
-    for height in (7.0, 12.0, 18.0, 26.0, 50.0):
-        full, light = treefx.lod_ends(height, 3), treefx.lod_ends(height, 3, lighter=True)
-        assert all(a < b for a, b in zip(light, full))
-        assert treefx.LIGHTER_LAST_M <= light[-1] <= treefx.LIGHTER_REACH * treefx.LOD_REACH_M + 1e-9
-    # Models with distances of their own keep them: they cost little, and a bush's billboard leaves its foot out.
-    for name in treefx.MODEL_LOD_ENDS_M:
-        assert treefx.lod_ends(3.0, 3, name, lighter=True) == treefx.lod_ends(3.0, 3, name)
-    assert treefx.lod_ends(3.0, 3, lighter=True) == treefx.lod_ends(3.0, 3)  # never further out
-
-
 def test_the_lighter_trees_are_fewer_away_from_the_road():
     rng = np.random.default_rng(4)
     xy = np.column_stack([rng.uniform(0, 300, 1500), rng.uniform(0, 200, 1500)])
-    height, edge = rng.uniform(6, 30, 1500), xy[:, 0]  # the road is along x = 0
-    keep = treefx.thinned(xy, height, edge)
+    height, edge, level = rng.uniform(6, 30, 1500), xy[:, 0], np.zeros(1500)  # the road is along x = 0
+    keep = treefx.thinned(xy, height, edge, level)
     # Every trunk a car can hit has its tree: solid ones stand within `scenery.TRUNK_REACH_M`.
     assert treefx.LIGHTER_KEEP_M > scenery.TRUNK_REACH_M and keep[edge <= treefx.LIGHTER_KEEP_M].all()
     share = [keep[(edge > a) & (edge <= b)].mean() for a, b in ((25, 60), (60, 120), (120, 300))]
-    assert 0.6 > share[0] > share[1] > share[2] > 0.1
+    assert 0.8 > share[0] > share[1] > share[2] > 0.1
+    # More stay where the ground rises from the road, as there the trees behind show between those in front.
+    assert treefx.thinned(xy, height, edge, level + 0.4).sum() > 1.3 * keep.sum()
     # A tree goes only where a taller one stays near it, so the forest has no new clearing, and its tallest trees are there.
-    gone = np.flatnonzero(~keep)
-    for i in gone[::20]:
-        by = np.hypot(*(xy[keep] - xy[i]).T) < 0.5 * height[keep]
+    for i in np.flatnonzero(~keep)[::20]:
+        by = np.hypot(*(xy[keep] - xy[i]).T) < max(treefx.LIGHTER_SPACING) * height[i]
         assert (height[keep][by] >= height[i]).any()
     assert keep[np.argmax(height)]
-    # On their own, trees stay, whatever their height, and a line of them as far apart as they're tall.
-    row = np.column_stack([np.full(20, 200.0), np.arange(20) * 12.0])
-    assert treefx.thinned(row, np.full(20, 12.0), row[:, 0]).all()
-    assert treefx.thinned(np.zeros((0, 2)), np.zeros(0), np.zeros(0)).shape == (0,)
+
+
+def test_the_lighter_trees_keep_low_trees_under_tall_ones_and_trees_on_their_own():
+    def kept(xy, height):
+        return treefx.thinned(np.array(xy, float), np.array(height, float), np.full(len(xy), 200.0), np.zeros(len(xy))).tolist()
+
+    # Beside a 40 m tree with a bare trunk, a 10 m one 12 m off fills the gap under its crown; one 5 m off goes.
+    assert kept([(0, 0), (12, 0)], [40, 10]) == [True, True] and kept([(0, 0), (5, 0)], [40, 10]) == [True, False]
+    # An avenue of trees as far apart as they're tall stays whole.
+    assert all(kept([(0, 12 * i) for i in range(20)], [12] * 20))
+    assert kept(np.zeros((0, 2)), []) == []
 
 
 def test_leaves_are_greener_than_red_and_bark_is_not():

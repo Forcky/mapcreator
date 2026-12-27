@@ -37,11 +37,15 @@ GDAL_ENV = {
 
 class BlockRaster:
     def __init__(self, source: str, cache_dir: Path, *, region_epsg: int | None = None, block: int | None = None,
-                 categorical: bool = False, workers: int = 8, cache_name: str = "raster"):
+                 categorical: bool = False, workers: int = 8, cache_name: str = "raster", overview: int = 0):
+        """`overview`: read the file's own smaller copy, its cells this many times as wide (a power of two it has), for
+        land seen from kilometres off: one tile of it covers what hundreds would."""
         self.source = source
+        self.level = {"overview_level": overview.bit_length() - 2} if overview else {}
         self.workers = workers
         self.categorical = categorical
-        self.cache = cache_dir / cache_name / hashlib.sha256(source.encode()).hexdigest()[:12]
+        self.cache = cache_dir / cache_name / hashlib.sha256(
+            f"{source}#{overview}".encode() if overview else source.encode()).hexdigest()[:12]
         self.cache.mkdir(parents=True, exist_ok=True)
         header = self._header()
         self.x0, self.y0, self.res_x, self.res_y = header["grid"]  # res_y is negative
@@ -66,7 +70,7 @@ class BlockRaster:
         kept = cache.read_json(path) if remote else None
         if kept is not None:
             return kept
-        with rasterio.Env(**GDAL_ENV), rasterio.open(self.source) as ds:
+        with rasterio.Env(**GDAL_ENV), rasterio.open(self.source, **self.level) as ds:
             t = ds.transform
             if abs(t.b) > 1e-12 or abs(t.d) > 1e-12:
                 raise ValueError("rotated raster transforms are not supported")
@@ -89,7 +93,7 @@ class BlockRaster:
         b = self.block
         col0, row0 = bx * b, by * b
         w, h = min(b, self.width - col0), min(b, self.height - row0)
-        with rasterio.Env(**GDAL_ENV), rasterio.open(self.source) as ds:
+        with rasterio.Env(**GDAL_ENV), rasterio.open(self.source, **self.level) as ds:
             raw = ds.read(1, window=Window(col0, row0, w, h))
         dtype = raw.dtype if self.categorical else np.float32
         arr = raw.astype(dtype)

@@ -88,9 +88,8 @@ class Tree:
     data: bytes
 
 
-def tree(settings: Settings | None, name: str, lighter: bool = False) -> Tree:
-    """The Tree FX model `name` (`treefx.model`), with the textures it uses; `lighter`: the same tree as the lighter trees
-    draw it (`treefx.written`, `treefx.lod_ends`)."""
+def tree(settings: Settings | None, name: str) -> Tree:
+    """The Tree FX model `name` (`treefx.model`), with the textures it uses."""
     model = functools.cache(lambda: treefx.model(name))
 
     def sizes() -> bytes:
@@ -98,8 +97,7 @@ def tree(settings: Settings | None, name: str, lighter: bool = False) -> Tree:
 
     own = {treefx.TREE_FERN: treefx.fern_textures}.get(name, treefx.shrub_textures if name in treefx.SHRUBS else dict)
     size = json.loads(kept(settings, f"tree_{name}.json", sizes))
-    data = kept(settings, f"tree_{name}{'_lighter' if lighter else ''}.bin",
-                lambda: treefx.model_bin(model(), _tree_textures() | own(), lighter))
+    data = kept(settings, f"tree_{name}.bin", lambda: treefx.model_bin(model(), _tree_textures() | own()))
     return Tree(name, tuple(size["box"]), size["trunk_radius"], data)
 
 
