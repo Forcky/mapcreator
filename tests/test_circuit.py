@@ -264,7 +264,8 @@ def test_the_development_preview_passes_a_loop_and_its_guide_goes_round_it(town_
 ])
 def test_the_preview_refuses_the_loops_the_build_does_and_marks_the_place(town_roads, data, pts, words):
     town_roads(data())
-    preview = routing.DevRouter(config.load()).preview(points(pts), circuit=True)
+    # What it says before it moves a point (`easing`), as it would one up a side street.
+    preview = routing.DevRouter(config.load())._route(points(pts), TASMANIA, circuit=True)
     back = preview["turns_back"]
     assert re.search(words, back["message"])
     x, y = TASMANIA.to_xy().transform(back["lon"], back["lat"])

@@ -276,6 +276,7 @@ class GroundMap:
         self.notes: tuple[str, ...] = ()  # sources that were missing, for grass.json
         self.cuts = True  # whether the cut batters are marked (only on a fine DEM: `mesh_stage.cut_batters`)
         self.paved: Callable[[np.ndarray], np.ndarray] | None = None  # whether points are paved (`paved.Roofs.paved`)
+        self.yards = None  # petrol stations' ground, whose edge is a sharp line (`paved.Roofs`)
 
     def __len__(self) -> int:
         return len(self.areas)

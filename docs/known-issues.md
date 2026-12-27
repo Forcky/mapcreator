@@ -503,6 +503,16 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Only tracks with something to see get the far ground.** On any other, the world still ends 700 m from the road.
 - **The far ground has no trees on it**, only a dark texture, and its patches of forest have edges as coarse as its triangles: saw-toothed, or one straight line. From above, its fields show the ground texture's repeats as a faint checkerboard, much weaker from the road.
 
+## Open roofs and petrol stations
+
+`core/canopies.py`, `docs/ac-format.md` "Buildings" (Dec 2026). Built and looked at in drawn views on five roads in Melbourne, Adelaide and Sydney; not seen in game.
+
+- **To check in game:** driving in between the pumps and under a canopy; the paved ground's edge beside the road, and whether grass grows through it; the light panels' glow at night; the price board's text from the road.
+- **No driveway joins the station to the road:** the paving stops at its mapped ground, so the verge or the footpath runs on past it, over the kerb's ramp where OSM maps a driveway.
+- **The canopy lights light nothing:** the panels glow, but the ground under them stays dark at night.
+- **Every station looks alike** but for its size and colours. More than half have no price board, since OSM maps them only as a point.
+- **Stations with no canopy mapped** (about half of the 7,700) get their paving where their ground is mapped, and no pumps.
+
 ## Traffic signals and street-name blades
 
 - **To check in game** (CSP 0.2.11), on `examples/hobart_cbd_signals.json`:
@@ -736,6 +746,10 @@ Hobart's parking bays, yellow no-stopping lines and parking signs from the counc
 - **Speed limits in Western Australia: Main Roads' where mirrored, OSM elsewhere** (26 Dec 2026; `wa_speed_limits`, `providers/wa/speed_zones.py`, CC BY 4.0). The same rule as the other states': they set only the speed signs and the CAMs' limit. The State's default limits are left to OSM's tag, as in NSW. On Mundaring Weir Road in the Perth Hills (12.4 km) they cover all of it and agree with OSM on 93%; on 883 m OSM says 60 and Main Roads 70. Not yet driven in game.
 ## Elevation
 
+- **Cliffs and pits beside roads on coarse heights** (found 27 Dec 2026 on random roads in South Australia and Western Australia).
+  - Cause: a road on 30 m heights is smoothed over the model's bumps, since at that size they're mostly error, but the ground beside it kept them. Where the road ran through a false hump it stood between sheer walls, and over a false dip beside a pit, inside a roundabout too. With today's smoothing (200 m) that's up to 3.5 m on a 29 km road in the Adelaide Hills; smoothed over 480 m, which gives better grades, such roads stand over 2 m off the ground's height for 9% of the way, by up to 5 m.
+  - Fix: the section, mesh and scenery stages raise or lower the ground near such a road by as much as the road was, fading out over 40 to 150 m (`core/coarse_ground.py`). The road's own heights don't change, nor does anything on fine heights, over a bridge's gully or on a tunnel's hill.
+  - Still open: the hillside's slope is the 30 m model's, so a real cutting or bench doesn't show.
 - **The grade cap drifted the road off a coarse DEM** (the Great Alpine Road on Vicmap's 10 m DEM, found 30 Nov 2026 while building mainland grass).
   - Cause: on a coarse DEM (or a coarse stretch of Tasmania's) the profile caps the grade at 15%, because a hillside road reads the hillside: up to 52% in 90 pinches over 15% on the climb from Harrietville. The cap clipped each pinch and then spread the height the clipping lost (109 m in all) evenly over the rest of the road, so the road sank below the DEM on the climb and caught up a little at a time over 50 km: up to 64 m off (RMS 35.8 m), with the terrain beside it standing in walls. Lyell Highway's 57.8 km coarse stretch had the same, up to 12.7 m (RMS 4.6 m). The DEM was read right: Vicmap's tiles join without a step, its registration is best at no shift on the Dandenongs and Wallan-Whittlesea Road, and it sits 4-10 m under DEM-S along all three Victorian roads, as bare earth under forest should. GA's 5 m has nothing on the Great Alpine Road.
   - Fix: the cap now takes the nearest profile (least total height difference) whose grade never exceeds 15% (`profile.limit_grade`), so each pinch costs only its own height and the road is back on the DEM within a few hundred metres. Where the cap changed the profile, its corners are rounded over 120 m and the result capped again (`profile.cap_grade`), or it held 15% right up to a crest (62 m vertical radius on the Great Alpine Road).
