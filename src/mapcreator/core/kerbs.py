@@ -144,6 +144,8 @@ COUNCIL_OUTER_NEAR_M = 1.5  # unless the source says that it's the road's own ou
 COUNCIL_REACH_M = 15.0  # and further than this, another road's
 COUNCIL_PARALLEL_DEG = 45.0
 COUNCIL_CENTRE_M = 1.2  # a road this far or less off the middle of its two outer kerbs is centred between them
+# A road further off the middle than this isn't between its own two kerbs: one is another carriageway's or a car park's.
+COUNCIL_PAIR_M = 3.0
 COUNCIL_CENTRE_HOLD_M = 150.0  # ...and by as much where only one of them is found, this near to where both are
 # A side whose kerb line stops and starts again within this (the mouth of a side street, a crossing) runs straight on
 # across: 77 to 100% of the breaks in five councils' lines are at most 40 m (27 Dec 2026, 30 random routes).
@@ -817,13 +819,14 @@ def _centred(sides: dict, at: np.ndarray) -> dict:
     """`council_sides`' faces with the road in the middle of them, as far as COUNCIL_CENTRE_M, where both sides are found:
     the width is the council's. The map's line is good to about a metre and wanders, and on a 7 m street a metre leaves
     one lane 2 m wide and the other 4 m; what's left over (a parking lane, a widening, an island on one side) is the
-    road's own. Where one side alone is found (at a junction, say), it moves as at the nearest place along the road
-    (`at`, metres) where both are, within COUNCIL_CENTRE_HOLD_M."""
+    road's own. Where one side alone is found (at a junction, say), or two too unlike to be one road's, it moves as at
+    the nearest place along the road (`at`, metres) where both are, within COUNCIL_CENTRE_HOLD_M."""
     left, right = sides["L"][0], sides["R"][0]
-    both = np.flatnonzero(np.isfinite(left) & np.isfinite(right))
+    off = (left - right) / 2
+    both = np.flatnonzero(np.abs(np.where(np.isfinite(off), off, np.inf)) <= COUNCIL_PAIR_M)
     if not len(both):
         return sides
-    known = np.clip((left[both] - right[both]) / 2, -COUNCIL_CENTRE_M, COUNCIL_CENTRE_M)
+    known = np.clip(off[both], -COUNCIL_CENTRE_M, COUNCIL_CENTRE_M)
     gap = np.abs(at[:, None] - at[both])
     nearest = gap.argmin(axis=1)
     move = np.where(gap[np.arange(len(at)), nearest] <= COUNCIL_CENTRE_HOLD_M, known[nearest], 0.0)

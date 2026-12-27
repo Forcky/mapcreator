@@ -182,6 +182,16 @@ def test_a_long_break_and_one_the_council_marks_unkerbed_aren_t_bridged():
     assert np.isnan(kerbs._bridged(face, edge, at)).any()
 
 
+def test_two_kerbs_too_unlike_to_be_one_road_s_don_t_shift_it():
+    """A divided road's own kerb on the left, the other carriageway's far one on the right for 40 m: no pair to centre in."""
+    at = np.arange(0.0, 200.0, 2.0)
+    left, bare = np.full(len(at), 4.6), np.zeros(len(at), bool)
+    right = np.where((at >= 80) & (at < 120), 13.0, 4.0)
+    out = kerbs._centred({"L": (left, bare), "R": (right, bare)}, at)
+    assert np.allclose(out["L"][0], 4.3)
+    assert np.allclose(out["R"][0], right + 0.3)
+
+
 def test_council_lines_far_from_the_road_or_across_it_aren_t_its_kerb():
     s, xy, heading = straight(11)
     far = kerbs.council_sides(xy, heading, np.arange(11), [shapely.LineString([(0, 20), (10, 20)])], [])
