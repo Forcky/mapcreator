@@ -1090,12 +1090,13 @@ def mapped_fences(region, settings: Settings, c, sec) -> tuple[list, shapely.Geo
 
 
 def _mapped_fences(region, settings: Settings, c, sec, kerbs, frame: LocalFrame, state: str, meshes: list, *, zones: list,
-                   blocked: np.ndarray) -> tuple[mapped_core.Built, list]:
+                   blocked: np.ndarray, yards: list = ()) -> tuple[mapped_core.Built, list]:
     """The fences, walls and hedges mapped beside the route (`core.mapped_fences`), on the ground as built, and the
     post-and-wire ones as `fences.Run`s. `kerbs`: the kerbs and footpaths as built, or None; `state`: the police cars' code;
-    `zones` and `blocked` as `_fences` has them. What can't be read costs the fences, not the track."""
+    `zones` and `blocked` as `_fences` has them; `yards`: the lines of those made up between houses (`core.yard_fences`),
+    built with the mapped ones. What can't be read costs the fences, not the track."""
     found, corridor = mapped_fences(region, settings, c, sec)
-    if not found:
+    if not found and not yards:
         return mapped_core.Built(), []
     footprints = []
     if region.buildings is not None:
@@ -1103,7 +1104,7 @@ def _mapped_fences(region, settings: Settings, c, sec, kerbs, frame: LocalFrame,
             footprints = region.buildings(shapely.LineString(c["xy"]).buffer(reach.SCENERY_M).bounds, settings)
         except Exception as e:  # noqa: BLE001 - nor do the buildings
             log.warning("mapped fences not matched to the buildings: footprints unavailable (%s: %s)", type(e).__name__, e)
-    settled = mapped_core.settled(found, c["xy"], footprints, state)
+    settled = mapped_core.settled(found, c["xy"], footprints, state) + [mapped_core.made_up(line, state) for line in yards]
     if not settled:
         return mapped_core.Built(), []
     verge = {side: np.full(len(c["s"]), mesh.VERGE_M) for side in "LR"}
@@ -1766,7 +1767,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if place is None:
         mapped, wires = _mapped_fences(
             region, settings, c, sec, kerb.kerbs if kerb is not None else None, frame, jurisdiction, meshes,
-            blocked=off_ground, zones=not_here + [w.polygon for w in water] + (
+            blocked=off_ground, yards=section_stage.yard_fences(work), zones=not_here + [w.polygon for w in water] + (
                 [streets_beside.buffer(mapped_core.CUT_M)] if streets_beside is not None else []))
     fence_lines = mapped.lines + [w.xy for w in wires]
     fenced, fence_credits = _fences(
