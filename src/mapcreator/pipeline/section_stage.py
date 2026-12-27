@@ -74,6 +74,7 @@ LANES = "lanes.json"
 BUS_STOPS = "bus_stops.json"
 # The poles and overhead wires along the tram tracks (`core.tram_wires`).
 TRAM_WIRES = tram_wires.FILE
+DECK_HALF_M = 3.0  # of a footbridge or a single track's bridge over the route, and its railings
 # A road authority's survey along the route (`core.road_survey`): its barriers for the mesh stage, its lane widths.
 ROAD_SURVEY = "road_survey.npz"
 
@@ -462,8 +463,7 @@ def _tram_wires(work: WorkDir, job: Job, settings: Settings, region, c, half_l, 
         if key in c and np.asarray(c[key], bool).any():
             on = np.asarray(c[key], bool)
             shut += streets_core.bands(xy, c["heading"], -half, half, on)
-    over = crossing_roads(work) or {}
-    shut += [shapely.Polygon(d["outline"]).buffer(0) for d in over.get("decks", [])]
+    shut += decks_over(work)
     supports, wires = tram_wires.plan(lines, s, xy, c["heading"], half_l, half_r, kerbs, beside or [], footprints or [],
                                       {k: ~mouths[k] for k in "LR"}, shapely.union_all(shut) if shut else None,
                                       shapely.union_all(kept) if kept else None)
@@ -814,6 +814,19 @@ def _crossing_roads(work: WorkDir, job: Job, region, c, section: dict, dem,
         return None
     work.write_json(STAGE, CROSSING_ROADS, {"version": doc.pop("version"), "crs": f"EPSG:{region.epsg}", **doc})
     return crossing_roads_core.summary(doc)
+
+
+def decks_over(work: WorkDir, railways: bool = True) -> list:
+    """The bridges over the route in plan, as no overhead wire may cross them: the roads', the paths' and, unless told not to,
+    the railways'."""
+    import shapely
+
+    out = [shapely.Polygon(d["outline"]).buffer(0) for d in (crossing_roads(work) or {}).get("decks", [])]
+    for r in route_stage.crossing_lines(work):
+        deck = (r.get("structure") or {}).get("deck")
+        if r["relation"] == "over" and deck and len(deck) >= 2 and (railways or r["kind"] == "path"):
+            out.append(shapely.LineString(deck).buffer(DECK_HALF_M, cap_style="flat"))
+    return out
 
 
 def crossing_roads(work: WorkDir) -> dict | None:
