@@ -2,8 +2,11 @@
 the route by distance and bearing, which limit the furniture uses, how the zones and OSM compare, and building on
 without them."""
 
+import importlib
+import importlib.util
 import logging
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -51,6 +54,32 @@ def test_the_mirror_round_trips_and_is_read_by_box(tmp_path):
     row = con.execute("SELECT licence, modified, features FROM sources").fetchone()
     assert row == ("CC BY 3.0 AU", "2026-07-07", 2)
     con.close()
+
+
+@pytest.mark.parametrize("state, provider, line", [
+    ("tas", "tas_list.speed_limits", "State roads' speed limits: 2 zones, 3 km (last updated 2026-07-07)"),
+    ("vic", "vic.speed_zones", "Victoria's speed zones: 2 zones (last updated 2026-07-07)"),
+    ("nsw", "nsw.speed_zones", "New South Wales' speed zones: 2 zones (last updated 2026-07-07)"),
+    ("wa", "wa.speed_zones", "Western Australia's speed limits: 2 zones (last updated 2026-07-07)"),
+])
+def test_the_mirror_script_reports_its_counts_in_fixed_words(tmp_path, monkeypatch, capsys, state, provider, line):
+    """A scheduled refresh reads the zone count, and Tasmania's kilometres, from this line of the script's output, and
+    counts a run without them as failed."""
+    spec = importlib.util.spec_from_file_location(
+        "mirror_speed_limits", Path(__file__).resolve().parents[1] / "scripts" / "mirror_speed_limits.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    module = importlib.import_module(f"mapcreator.providers.{provider}")
+    zones = [zone(0, 1000, i=1), zone(1000, 3000, i=2)]
+    if state == "vic":  # its fetch gives the zones alone, and the date comes on its own
+        monkeypatch.setattr(module, "fetch", lambda **_: zones)
+        monkeypatch.setattr(module, "modified", lambda: "2026-07-07")
+    else:
+        monkeypatch.setattr(module, "fetch", lambda **_: (zones, "2026-07-07"))
+    out = tmp_path / "mirror.sqlite"
+    assert script.main(["--state", state, str(out)]) == 0
+    assert line in capsys.readouterr().out.splitlines()
+    assert out.exists()
 
 
 def test_a_mirror_of_another_format_is_refused(tmp_path):
