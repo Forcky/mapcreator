@@ -59,12 +59,14 @@ def as_raceways(data: dict, points_xy: np.ndarray, to_xy, tracks: dict | None = 
     """`data` (Overpass-style JSON) with the ways of a track on public roads (`venues.ROAD_CIRCUITS`) as raceways, where
     a circuit's points are all on them (ROAD_CIRCUIT_M); as it is for any other. Whoever draws a lap of one gets the
     race track, closed to traffic, with none of the public road's junctions, signs or speed limits. A lap that's partly
-    on raceways of its own has them in `tracks`. The pieces no route is found on come with the venue (`venues.joins`), and
-    what they replace is left out (`venues.gone`).
+    on raceways of its own has them in `tracks`. The pieces no route is found on come with the venue (`venues.joins`), as
+    may the roads beside it (`venues.beside`), and what they replace is left out (`venues.gone`).
 
     So too for a place's other laps (`venues.OTHER_LAPS`), where a point is on the road that only that lap drives: their
-    raceways come with the rest, free of the direction another lap drives them in."""
-    where = None
+    raceways come with the rest, free of the direction another lap drives them in.
+
+    Where two tracks fit, as the two laps planned for one place may, it's the one whose road the points are nearer."""
+    where, fits = None, []
     other = {key: ways for key, (ways, _) in venues.OTHER_LAPS.items()}
     for key, ids in (venues.ROAD_CIRCUITS | other).items():
         joins = venues.joins(key)
@@ -80,7 +82,8 @@ def as_raceways(data: dict, points_xy: np.ndarray, to_xy, tracks: dict | None = 
         lines = {i: _metres([at[n] for n in ns if n in at], to_xy) for i, ns in nodes.items()}
         points = shapely.points(np.asarray(points_xy, dtype=float))
         road = shapely.MultiLineString([x for x in lines.values() if len(x) > 1])
-        if (shapely.distance(road, points) > ROAD_CIRCUIT_M).any():
+        off = shapely.distance(road, points).max()
+        if off > ROAD_CIRCUIT_M:
             continue
         if key in other:
             only = venues.OTHER_LAPS[key][1]
@@ -91,18 +94,23 @@ def as_raceways(data: dict, points_xy: np.ndarray, to_xy, tracks: dict | None = 
             away = shapely.distance(own, points)
             if not ((away <= OTHER_LAP_M) & (away + 1.0 < shapely.distance(shared, points))).any():
                 continue
-            data = _with(data, [mapped[i] for i in ids if i in mapped], where)
-        known = {e["id"] for e in data["elements"] if e["type"] == "node"}
-        drawn, gone = {w["way"] for w in joins}, venues.gone(key)
-        return {**data, "elements": [
-            *({"type": "node", "id": i, "lon": lon, "lat": lat} for i, (lon, lat) in at.items()
-              if i not in known and any(i in nodes[w] for w in drawn)),
-            *({**e, "tags": {k: e["tags"][k] for k in ROAD_CIRCUIT_TAGS if k in e["tags"]} | {"highway": RACEWAY}}
-              if e["type"] == "way" and e["id"] in ids else e
-              for e in data["elements"] if e["type"] != "way" or e["id"] not in drawn | gone),
-            *({"type": "way", "id": w["way"], "nodes": nodes[w["way"]],
-               "tags": {"highway": RACEWAY, "surface": "asphalt"} | w.get("tags", {})} for w in joins)]}
-    return data
+        fits.append((off, key, ids))
+    if not fits:
+        return data
+    _, key, ids = min(fits, key=lambda f: f[0])
+    if key in other:
+        data = _with(data, [mapped[i] for i in ids if i in mapped], where)
+    known = {e["id"] for e in data["elements"] if e["type"] == "node"}
+    drawn = [*venues.joins(key), *venues.beside(key)]
+    new = {i: (lon, lat) for w in drawn for i, lon, lat in w["nodes"] if i not in known}
+    without = {w["way"] for w in drawn} | venues.gone(key)
+    return {**data, "elements": [
+        *({"type": "node", "id": i, "lon": lon, "lat": lat} for i, (lon, lat) in new.items()),
+        *({**e, "tags": {k: e["tags"][k] for k in ROAD_CIRCUIT_TAGS if k in e["tags"]} | {"highway": RACEWAY}}
+          if e["type"] == "way" and e["id"] in ids else e
+          for e in data["elements"] if e["type"] != "way" or e["id"] not in without),
+        *({"type": "way", "id": w["way"], "nodes": [n[0] for n in w["nodes"]],
+           "tags": {"highway": RACEWAY, "surface": "asphalt"} | w.get("tags", {})} for w in drawn)]}
 
 
 def _with(data: dict, ways: list[dict], where: dict[int, tuple[float, float]]) -> dict:
@@ -276,7 +284,9 @@ def write_venue(way: int, tracks: Sequence[dict], route: osm_graph.Route, region
                 paths: list[dict] = (), near_it: tuple[list[dict], str | None] = ([], None)) -> dict:
     """Write venue.json (`core.race.Venue`): the raceways and service roads near the route, each with its role, the
     barriers, sand, buildings and footbridges beside it, and the venue's facts. Without some of them (an OSM index built
-    before they were kept, or Overpass not answering) the file says why, and the track is built with what there is.
+    before they were kept, or Overpass not answering) the file says why, and the track is built with what there is. Of a
+    circuit that's only planned (the fact `planned`), today's barriers and sand are left out: they aren't its own, and
+    some stand where it will run.
     `tracks`: the Overpass-shaped answers the route was found on; `near_it`: `beside`'s answer."""
     to_xy = region.to_xy()
     facts = venues.load(way, to_xy)
@@ -307,6 +317,10 @@ def write_venue(way: int, tracks: Sequence[dict], route: osm_graph.Route, region
         if line.distance(shapely.LineString(xy)) <= REACH_M:
             kind = "buildings" if {"building", "building:part"} & r["tags"].keys() else "barriers" if "barrier" in r["tags"] else "areas"
             near[kind].append({"id": r["id"], "tags": r["tags"], "xy": xy.tolist()})
+    if (facts.get("planned") or {}).get("value"):
+        near |= {"barriers": [], "areas": []}
+    near["buildings"] += [{"id": b["way"], "tags": {"building": "yes"}, "xy": [*b["xy"], b["xy"][0]]}
+                          for b in facts.get("pit_buildings") or [] if "xy" in b]
     where = {e["id"]: (e["lon"], e["lat"]) for e in walked["elements"] if e["type"] == "node"}
     footpaths = [{"id": e["id"], "tags": e["tags"], "xy": _metres([where[n] for n in e["nodes"]], to_xy).tolist()}
                  for e in walked["elements"] if e["type"] == "way" and "highway" in e["tags"] and len(e["nodes"]) > 1]
@@ -328,7 +342,7 @@ def write_venue(way: int, tracks: Sequence[dict], route: osm_graph.Route, region
 def _ways_near(route: osm_graph.Route, found: Sequence[dict], facts: dict, to_xy) -> list[dict]:
     """The raceways and service roads of each Overpass-shaped answer in `found` that are near the route, each with its
     role (`core.race.Venue`), and the links made of several of them (`race_links`). A service road that the facts'
-    `layouts` name is a link like any other."""
+    `layouts` name is a link like any other. What the venue leaves out (`venues.gone`) isn't there."""
     line = shapely.LineString(route.xy)
     driven = {route.ways[int(w)]["id"] for w in route.seg_way}
     pits = set((facts.get("pit_lane") or {}).get("ways", ()))
@@ -336,7 +350,8 @@ def _ways_near(route: osm_graph.Route, found: Sequence[dict], facts: dict, to_xy
     links = {f["way"] for f in facts.get("layouts") or [] if "way" in f}.union(*named)
     kart = bool(facts.get("karts")) or any("kart" in str(route.ways[int(w)]["tags"].get("sport") or "") for w in np.unique(route.seg_way))
     ways, nodes = [], {}
-    seen: set[int] = set()
+    way = circuit_way(route)
+    seen = set(venues.gone(way)) if way is not None else set()
     for data in found:
         where = {e["id"]: (e["lon"], e["lat"]) for e in data["elements"] if e["type"] == "node"}
         for e in data["elements"]:

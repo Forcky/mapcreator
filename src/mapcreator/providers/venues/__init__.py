@@ -76,6 +76,9 @@ ROAD_CIRCUITS = {
         682631099, 296447379, 6797575084, 6797575085, 305852054, 37860795}),
     # Port Wakefield, South Australia: the 2 km lap of the 1950s, all of it the venue's own piece.
     868515069: frozenset({868515069}),
+    # Adelaide's two circuits from 2027, for motorcycles and for Supercars: each lap all the venue's own piece.
+    4053959731: frozenset({4053959731}),
+    4053959732: frozenset({4053959732}),
     # Nuriootpa, South Australia: the 4.6 km lap of 1949 and 1950, from the roads it ran on.
     98872170: frozenset({23336116, 25847575, 98872130, 98872170, 98872260, 98872267, 101940254, 101940258, 101940270,
                          101940291, 118892243, 218268839, 218268840, 218550734, 218550735, 219403271, 219403272,
@@ -148,6 +151,17 @@ THELIST_PHOTOS = Attribution(
     licence_url="https://creativecommons.org/licenses/by/3.0/au/",
 )
 
+# The South Australian government's map of Adelaide's circuits from 2027 (`adelaide.py`), which their laps, walls, run-off
+# and pits are traced from. Its page's terms ask that nothing suggest the department endorses the use.
+ADELAIDE_MAP = Attribution(
+    dataset="The circuit's lap, walls, run-off and pits, traced from \"Circuit maps\" (30 August 2026)",
+    holder="© Government of South Australia, Department for Infrastructure and Transport",
+    licence="CC BY 4.0",
+    licence_url="https://creativecommons.org/licenses/by/4.0/",
+    note="From https://dit.sa.gov.au/__data/assets/pdf_file/0009/1643985/circuit-maps.pdf, changed: placed on"
+         " OpenStreetMap's streets, and simplified. The department doesn't endorse this track.",
+)
+
 
 def circuit(way_id: int) -> int:
     """The way the track's module is named for, from any way of a circuit on public roads or of a hillclimb; any other way
@@ -161,9 +175,16 @@ def joins(way_id: int) -> list[dict]:
     return _joins(way_id).get("ways", [])
 
 
+def beside(way_id: int) -> list[dict]:
+    """The other roads that come with a circuit OpenStreetMap hasn't got, each as `joins` has them: its pit lane, and the
+    public roads that end at its walls. From its module's `JOINS` too."""
+    return _joins(way_id).get("beside", [])
+
+
 def gone(way_id: int) -> frozenset[int]:
     """The ways left out beside a circuit on public roads: the rest of a roundabout that one of its `joins` goes straight
-    across, where OpenStreetMap has it in pieces. From its module's `JOINS` too."""
+    across, where OpenStreetMap has it in pieces, or whatever stands where a circuit will be built. From its module's
+    `JOINS` too."""
     return frozenset(_joins(way_id).get("gone", ()))
 
 
@@ -209,4 +230,5 @@ def attributions(facts: dict) -> list[Attribution]:
         for x in v:
             yield from sources(x)
 
-    return [THELIST_PHOTOS] if any("AerialPhoto" in s for s in sources(facts)) else []
+    said = list(sources(facts))
+    return [a for a, words in ((THELIST_PHOTOS, "AerialPhoto"), (ADELAIDE_MAP, '"Circuit maps"')) if any(words in s for s in said)]

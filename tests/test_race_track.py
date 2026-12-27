@@ -599,6 +599,69 @@ def test_a_roundabout_the_lap_goes_straight_across_is_left_out(monkeypatch):
     assert set(ways) == {7, 9} and ways[7]["nodes"] == ids and ways[9]["tags"]["highway"] == "primary"
 
 
+def test_of_two_laps_of_one_place_the_points_mean_the_nearer(monkeypatch):
+    """Adelaide's from 2027: the motorcycles' and the Supercars' differ by 20 m at three corners."""
+    to_xy = regions.region_for(147.0, -42.0).to_xy()
+    wide = LOOP + np.where(LOOP[:, :1] > 0, [[20.0, 0.0]], 0.0)
+
+    def nodes(first, loop):
+        lon, lat = to_xy.transform(E0 + loop[:, 0], N0 + loop[:, 1], direction="INVERSE")
+        return list(zip([*range(first, first + len(loop) - 1), first], lon.tolist(), lat.tolist(), strict=True))
+
+    joins = {7: {"ways": [{"way": 7, "nodes": nodes(100, LOOP)}]},
+             8: {"ways": [{"way": 8, "nodes": nodes(500, wide)}], "gone": [3],
+                 "beside": [{"way": 9, "nodes": nodes(500, wide)[:3], "tags": {"name": "Pit lane"}},
+                            {"way": 4, "nodes": nodes(900, wide)[:2], "tags": {"highway": "residential"}}]}}
+    monkeypatch.setattr(venues, "ROAD_CIRCUITS", {7: frozenset({7}), 8: frozenset({8})})
+    monkeypatch.setattr(venues, "_joins", lambda way: joins.get(way, {}))
+    streets = {"elements": [{"type": "way", "id": w, "nodes": [1, 2], "tags": {"highway": "residential"}}
+                            for w in (3, 4, 5)]}
+    for loop, ways in ((LOOP, {7, 3, 4, 5}), (wide, {8, 9, 4, 5})):
+        x, y = np.array([E0, N0])[:, None] + loop[:-1:4].T
+        got = race_track.as_raceways(streets, np.column_stack([x, y]), to_xy)["elements"]
+        assert {e["id"] for e in got if e["type"] == "way"} == ways
+    tags = {e["id"]: e["tags"] for e in got if e["type"] == "way"}
+    assert tags[9] == {"highway": "raceway", "surface": "asphalt", "name": "Pit lane"}
+    assert tags[4]["highway"] == "residential"  # drawn as the venue has it: up to the walls
+    assert {n for e in got if e["type"] == "way" and e["id"] in (4, 8, 9) for n in e["nodes"]} <= {
+        e["id"] for e in got if e["type"] == "node"}
+
+
+def test_a_planned_circuit_has_its_own_pits_and_none_of_today_s_barriers(monkeypatch, tmp_path):
+    region = regions.region_for(147.0, -42.0)
+    said = {"source": "the plan", "licence": "CC BY 4.0", "estimated": False}
+    lon, lat = region.to_lonlat().transform([E0, E0 + 30.0, E0 + 30.0], [N0, N0, N0 + 10.0])
+    facts = {"planned": {"value": True, **said}, "pit_buildings": [
+        {"way": 77, "kind": "garages", "outline": np.column_stack([lon, lat]).tolist(), **said}]}
+    monkeypatch.setattr(venues, "load", lambda way, to_xy=None: venues._placed(facts, to_xy))
+    monkeypatch.setattr(venues, "gone", lambda way: frozenset({3}))
+    for ask in ("service_ways_for_bbox", "railways_and_paths_for_bbox"):
+        monkeypatch.setattr(osm_roads, ask, lambda box, settings: EMPTY)
+    route = graph.Route(xy=LOOP + (E0, N0), seg_way=np.zeros(len(LOOP) - 1, dtype=int),
+                        ways=[{"id": 1, "tags": RACEWAY}], retraced_m=0.0)
+    old = {"highway": "raceway", "name": "Old Raceway"}
+    data = osm((LOOP, RACEWAY), (LOOP[:9] * 0.9, old), (LOOP[:9] * 0.8, old))
+    near = [{"id": 5, "tags": tags, "xy": LOOP[:4] + (E0, N0)}
+            for tags in ({"barrier": "fence"}, {"natural": "sand"}, {"building": "yes"})]
+    work = WorkDir(tmp_path)
+    race_track.write_venue(1, (data,), route, region, None, work, near_it=(near, None))
+    v = race_track.venue(work)
+    assert v.barriers == [] and v.areas == [] and [b["id"] for b in v.buildings] == [5, 77]
+    assert np.hypot(*(np.array(v.buildings[1]["xy"]) - (E0, N0)).T).max() < 32
+    assert v.buildings[1]["xy"][0] == v.buildings[1]["xy"][-1]
+    assert [w["id"] for w in v.ways] == [1, 2]  # the third isn't there any more
+
+
+@pytest.mark.parametrize("key", [4053959731, 4053959732])
+def test_adelaide_from_2027_is_credited_to_the_map_it_s_traced_from(key):
+    assert venues.attributions(venues.load(key)) == [venues.ADELAIDE_MAP]
+    lane = venues.beside(key)[0]
+    lap = {n[0] for n in venues.joins(key)[0]["nodes"]}
+    assert lane["way"] in venues.load(key)["pit_lane"]["ways"]
+    assert {lane["nodes"][0][0], lane["nodes"][-1][0]} <= lap  # it leaves the lap and comes back to it
+    assert not {w["way"] for w in venues.beside(key)} & venues.gone(key)
+
+
 def test_a_place_s_other_lap_is_a_track_of_its_own(monkeypatch):
     """A lap back along another one's road the wrong way, closed by a service road the public can't use."""
     third = len(LOOP) // 3

@@ -28,6 +28,8 @@ NO_PITS = "It has no pit lane: the map data doesn't show one."
 PITS_ELSEWHERE = "It has no pit lane of its own: the main one comes out past where this lap turns off."
 DRIFT = ("It's the stadium where the drift events run: a web of roads, all open, so pick your own line. How wide they are is an "
          "estimate.")
+PLANNED = ("It isn't built yet: it's the state government's plan of August 2026, on today's ground. What its walls and pit "
+           "building look like is an estimate.")
 OLD_ROADS = "It's the old lap on today's roads, so how wide it was and where its rails stand are estimates."
 ENDS = "Its start and finish may be a little off the event's own."
 KARTS = "It's a kart track: narrow, and tight for a car."
@@ -207,7 +209,7 @@ TRACKS: tuple[Track, ...] = (
         (146.8060512, -19.26977), (146.8071907, -19.2698613),
     ), also=("Townsville 500",),
           note=STREETS),
-    Track("adelaide-parklands", "Adelaide Parklands Circuit", "Adelaide", "South Australia", (
+    Track("adelaide-parklands", "Adelaide Parklands Circuit (to 2026)", "Adelaide", "South Australia", (
         (138.6203958, -34.9288923), (138.6213292, -34.9298281), (138.6222013, -34.9307838), (138.6221284, -34.9319564),
         (138.6211536, -34.9310901), (138.6202522, -34.9301093), (138.6193508, -34.9291284), (138.6183278, -34.9283423),
         (138.6170139, -34.9277871), (138.6155207, -34.9278625), (138.6140252, -34.9279279), (138.6137159, -34.9269071),
@@ -216,6 +218,22 @@ TRACKS: tuple[Track, ...] = (
         (138.6207956, -34.9263073), (138.6219184, -34.9271202), (138.6218544, -34.9276734), (138.6204642, -34.927884),
     ), also=("Adelaide Street Circuit", "Adelaide 500",),
           note=STREETS),
+    Track("adelaide-2027-motogp", "Adelaide 2027: MotoGP", "Adelaide", "South Australia", (
+        (138.622568, -34.9322765), (138.6226931, -34.9339613), (138.6219594, -34.9345104), (138.6211024, -34.9330178),
+        (138.6212027, -34.9313409), (138.6200902, -34.9299341), (138.6188301, -34.9286104), (138.6176141, -34.9274561),
+        (138.6156618, -34.9273314), (138.6142093, -34.9261385), (138.6127551, -34.924947), (138.6111548, -34.9243628),
+        (138.6110067, -34.9226857), (138.612977, -34.9223117), (138.614522, -34.9220776), (138.616556, -34.9233014),
+        (138.6181311, -34.9243824), (138.6196859, -34.9254835), (138.6212392, -34.9265868), (138.6218813, -34.9280298),
+        (138.6225803, -34.9292126), (138.6224428, -34.9305918),
+    ), also=("Adelaide Grand Prix", "Victoria Park", "MotoGP"), note=f"{PLANNED} {NOT_DRIVEN}"),
+    Track("adelaide-2027-supercars", "Adelaide 2027: Supercars", "Adelaide", "South Australia", (
+        (138.6225658, -34.9322767), (138.6226939, -34.9339755), (138.6219381, -34.9344881), (138.6211015, -34.9329754),
+        (138.6211846, -34.9312864), (138.6200388, -34.9298773), (138.6187308, -34.9285895), (138.6175177, -34.9273984),
+        (138.6155655, -34.9272521), (138.6140994, -34.9260502), (138.6126344, -34.9248475), (138.6111211, -34.9242106),
+        (138.611022, -34.9224879), (138.6130018, -34.9223081), (138.6144967, -34.922129), (138.6166358, -34.923351),
+        (138.6182203, -34.9244451), (138.6197881, -34.9255563), (138.6213545, -34.9266688), (138.6216663, -34.9281365),
+        (138.6225592, -34.9291892), (138.6224387, -34.9305778),
+    ), also=("Adelaide 500", "Adelaide Grand Final", "Victoria Park"), note=f"{PLANNED} {NOT_DRIVEN}"),
     Track("adelaide-international", "Adelaide International Raceway", "Virginia, Adelaide", "South Australia", (
         (138.5677821, -34.6993845), (138.5659386, -34.6998112), (138.5640943, -34.7002358), (138.5622501, -34.7006605),
         (138.5604049, -34.7010788), (138.5591518, -34.7001059), (138.560394, -34.6994199), (138.562238, -34.6998253),
