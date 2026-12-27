@@ -70,6 +70,8 @@ class Region:
     petrol_stations: Callable[[tuple, Settings], list] | None = None
     # Car parks by bbox (`core.car_parks.CarPark`s), or None.
     car_parks: Callable[[tuple, Settings], list] | None = None
+    # Sports grounds by bbox (`core.sports_grounds.Pitch`es), or None.
+    sports_grounds: Callable[[tuple, Settings], list] | None = None
     # The streets, driveways and tracks by bbox (`core.streets.Street`s), or None: the look of the ground beside the road.
     streets: Callable[[tuple, Settings], list] | None = None
     # The footpaths and bike paths by bbox, as `core.streets.Street`s too, or None; and whether a street's footpath is
@@ -801,6 +803,25 @@ def _osm_car_parks(epsg: int) -> Callable[[tuple, Settings], list]:
     return parks
 
 
+def _osm_sports_grounds(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's sports grounds in a box, from the local index. None without an index, or from one built before they were
+    indexed."""
+
+    def grounds(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import sports
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return sports.sports_grounds(settings, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's sports grounds unavailable: %s", e)
+            return []
+
+    return grounds
+
+
 def _osm_streets(epsg: int, what: str = "ways") -> Callable[[tuple, Settings], list]:
     """OSM's streets, driveways and tracks in a box, from the local index; none without one, so no public server is asked for
     what's only scenery. `what`: which of `providers.osm.streets`' lists."""
@@ -907,6 +928,7 @@ TASMANIA = Region(
     building_records=_tas_building_records,
     petrol_stations=_osm_petrol_stations(TASMANIA_EPSG),
     car_parks=_osm_car_parks(TASMANIA_EPSG),
+    sports_grounds=_osm_sports_grounds(TASMANIA_EPSG),
     streets=_osm_streets(TASMANIA_EPSG),
     paths=_osm_paths(TASMANIA_EPSG),
     asphalt_footpaths=True,
@@ -1524,6 +1546,7 @@ def australia(zone: int) -> Region:
                   building_records=_mainland_building_records(epsg),
                   petrol_stations=_osm_petrol_stations(epsg),
                   car_parks=_osm_car_parks(epsg),
+                  sports_grounds=_osm_sports_grounds(epsg),
                   streets=_osm_streets(epsg),
                   paths=_osm_paths(epsg),
                   fences=_osm_fences(epsg),
