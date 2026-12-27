@@ -190,8 +190,8 @@ def test_they_are_paved_without_a_map_of_the_ground(tmp_path, monkeypatch):
 
     x0, y0 = 520_000.0, 5_250_000.0
     region = SimpleNamespace(
-        epsg=28355, grass=None, speed_limits=None, speed_limits_attributions={}, bridge_register=None,
-        bridge_register_attribution=None, streets=lambda b, st: [],
+        epsg=28355, grass=None, speed_limits=None, speed_limits_attributions={}, bridge_register=None, bridge_register_attribution=None,
+        streets=lambda b, st: [],
         buildings=lambda b, st: [], elevation=lambda st: SimpleNamespace(
             resolution_m=2.0, load_corridor=lambda xy, m: 1, sample=lambda x, y: np.full(np.broadcast(x, y).shape, 30.0)),
         to_lonlat=lambda: Transformer.from_crs(28355, 4326, always_xy=True))
