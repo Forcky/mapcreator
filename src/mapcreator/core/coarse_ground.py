@@ -1,10 +1,10 @@
 """The ground beside a road on coarse heights, brought to the road.
 
 A road profiled on a coarse DEM (30 m cells over much of South Australia, Western Australia and Queensland) is smoothed
-over 480 m of its length, because at that size the DEM's bumps are mostly its own error, not the road's
-(`profile.coarse_cutoff`). So the road runs metres above or below the DEM it was read from: on 300 km of random roads on
-coarse heights (Dec 2026) 9% of the way by over 2 m, up to 5 m on a road in the Adelaide Hills. Built on the DEM's own
-heights, the ground then stands beside the road as a sheer bank or drops into a pit that isn't there.
+over hundreds of metres of its length, because at that size the DEM's bumps are mostly its own error, not the road's
+(`profile.coarse_stretches`). So the road runs above or below the DEM it was read from: on 300 km of random roads on
+coarse heights (Dec 2026) 9% of the way by over 2 m, and by 5 m on a road in the Adelaide Hills. Built on the DEM's own
+heights, the ground then stands beside the road as a sheer bank, or a roundabout's island is a pit.
 
 The DEM is as wrong beside the road as on it, by much the same: its error is smooth over a cell or more. So the ground
 near the road is raised or lowered by what the road was, all of it out to FULL_M past the road's edge, fading to none
