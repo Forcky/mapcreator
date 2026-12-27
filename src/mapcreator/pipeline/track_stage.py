@@ -1450,7 +1450,7 @@ TIMBER_LINE = ("The timber bridges on this road are listed as timber by the road
 
 
 # In the description of a track with the lighter trees (`Job.lighter_trees`), which goes by the same name.
-LIGHTER_TREES = " With lighter trees, for VR and older PCs."
+LIGHTER_TREES = " With lighter trees, for lower end PCs and VR."
 # And of a track with deciduous trees (`treefx.seasons`).
 SEASONS_LINE = ("The deciduous trees' autumn colour follows the date set in the game (with CSP's Weather FX on), on "
                 "estimated dates. Where no source names a tree's species, whether it's deciduous is estimated too.")
