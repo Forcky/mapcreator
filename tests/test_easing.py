@@ -71,10 +71,10 @@ def divided_with_a_short_cut() -> dict:
     return {"elements": data["elements"] + more["elements"]}
 
 
-def block() -> dict:
-    """A town block 1 km square, with a 60 m side street into it halfway along its south side."""
+def block(side_m: float = 60) -> dict:
+    """A town block 1 km square, with a side street into it halfway along its south side."""
     main = {"highway": "secondary"}
-    return roads({1: (0, 0), 2: (500, 0), 3: (1000, 0), 4: (1000, 1000), 5: (0, 1000), 6: (500, 60)},
+    return roads({1: (0, 0), 2: (500, 0), 3: (1000, 0), 4: (1000, 1000), 5: (0, 1000), 6: (500, side_m)},
                  ((1, 2, 3), {**main, "name": "South Street"}), ((3, 4), {**main, "name": "East Street"}),
                  ((4, 5), {**main, "name": "North Street"}), ((5, 1), {**main, "name": "West Street"}),
                  ((2, 6), {"highway": "residential", "name": "Side Street"}))
@@ -113,6 +113,13 @@ def test_a_finish_on_the_wrong_side_of_a_divided_road_moves_across(tmp_path, mon
     assert preview["length_m"] == pytest.approx(2100, abs=30)
     assert preview["waypoints"][0] == points[0].model_dump()
     builds(preview, divided(), tmp_path, monkeypatch)
+
+
+def test_what_the_router_said_is_kept(monkeypatch):
+    router = dev(divided())
+    route = router._route
+    monkeypatch.setattr(router, "_route", lambda *a, **how: {**route(*a, **how), "eased": [routing.BY_ROAD]})
+    assert router.preview([at(1700, 9), at(3500, 0)])["eased"] == [routing.BY_ROAD, easing.START_MOVED]
 
 
 def test_both_ends_can_be_on_the_wrong_side():
@@ -165,17 +172,57 @@ def test_a_circuit_s_first_point_moves_at_both_ends():
     router = dev(block())
     assert "turns_back" in router._route(points, routing.check_region(points), circuit=True)
     preview = router.preview(points, circuit=True)
-    assert "turns_back" not in preview and preview["eased"] == [easing.moved_message(1)]
+    assert "turns_back" not in preview and preview["eased"] == [easing.mouth_message(1)]
     got = [Waypoint(**w) for w in preview["waypoints"]]
     assert got[0] == got[-1] and got[1:-1] == points[1:-1]
     Job(track_id="lap", waypoints=got, circuit=True)
 
 
+def test_a_point_up_a_side_street_moves_back_to_the_corner(tmp_path, monkeypatch):
+    points = [at(100, 0), at(1000, 180), at(1900, 0)]
+    preview = dev(side_street(300)).preview(points)
+    assert "turns_back" not in preview and preview["eased"] == [easing.mouth_message(2)]
+    start, moved, finish = (Waypoint(**w) for w in preview["waypoints"])
+    assert [start, finish] == [points[0], points[2]]
+    assert moved.lat == pytest.approx(at(0, 0).lat, abs=1e-6)
+    assert abs(moved.lon - points[1].lon) * M_LON < easing.CLEAR_M + 2 * easing._Line.STEP_M
+    builds(preview, side_street(300), tmp_path, monkeypatch)
+
+
+def test_a_circuit_s_points_up_side_streets_move_back_to_the_corners():
+    for first, points in ((False, [at(0, 300), at(500, 170), at(1000, 600), at(400, 1000), at(0, 300)]),
+                          (True, [at(500, 170), at(1000, 500), at(500, 1000), at(0, 500), at(500, 170)])):
+        preview = dev(block(200)).preview(points, circuit=True)
+        assert "turns_back" not in preview and preview["eased"] == [easing.mouth_message(1 if first else 2)]
+        got = [Waypoint(**w) for w in preview["waypoints"]]
+        assert got[0] == got[-1] and len(got) == len(points)
+        assert (got[0] != points[0]) == first
+
+
 def test_a_point_well_up_a_side_street_is_still_refused():
-    # 200 m up it, the person may well have meant to go there: they get the build's own words.
-    preview = dev(side_street(300)).preview([at(100, 0), at(1000, 200), at(1900, 0)])
+    # 280 m up it, the person may well have meant to go there: they get the build's own words.
+    preview = dev(side_street(300)).preview([at(100, 0), at(1000, 280), at(1900, 0)])
     assert "eased" not in preview and "waypoints" not in preview
-    assert "drives 200 m in and back out" in preview["turns_back"]["message"]
+    assert "drives 280 m in and back out" in preview["turns_back"]["message"]
+
+
+def test_a_point_a_metre_into_a_gap_in_the_median_moves_back_onto_the_road(tmp_path, monkeypatch):
+    # As on North Shore Boulevard, Townsville: the route goes in through the gap, up the far side, back through the next
+    # gap and on. Without the point the shortest way is East Road, and the nearest other place on the route is the gap
+    # itself, 4 m on.
+    main, cross = {"highway": "secondary", "oneway": "yes", "name": "Main Road"}, {"highway": "service"}
+    data = roads({1: (0, 600), 2: (0, 16), 3: (0, 0), 4: (0, -1000), 5: (-16, 0), 6: (-16, 16), 7: (-16, 600),
+                  8: (-16, -1000), 9: (500, 600), 10: (500, -1000)},
+                 ((1, 2, 3, 4), main), ((8, 5, 6, 7), main), ((3, 5), cross), ((6, 2), cross), ((4, 8), cross),
+                 ((1, 9), {"highway": "residential", "name": "North Road"}),
+                 ((9, 10), {"highway": "residential", "name": "East Road"}),
+                 ((10, 4), {"highway": "residential", "name": "South Road"}))
+    points = [at(500, 500), at(-1, 0), at(250, -1000)]
+    preview = dev(data).preview(points)
+    assert "turns_back" not in preview and preview["eased"] == [easing.moved_message(2)]
+    moved = Waypoint(**preview["waypoints"][1])
+    assert moved.lon == pytest.approx(at(0, 0).lon, abs=1e-6) and abs(moved.lat - points[1].lat) * M_LAT < 10
+    builds(preview, data, tmp_path, monkeypatch)
 
 
 def test_a_there_and_back_drive_isn_t_cut_short():

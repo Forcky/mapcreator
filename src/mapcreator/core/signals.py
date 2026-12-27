@@ -944,12 +944,13 @@ class _Road:
     def left(self, i: int) -> np.ndarray:
         return np.array([-math.sin(self.heading[i]), math.cos(self.heading[i])])
 
-    def place(self, i: int, side: str, beyond: float) -> tuple[float, float, float]:
+    def place(self, i: int, side: str, beyond: float,
+              behind: float = kerbs_core.POST_BEHIND_M) -> tuple[float, float, float]:
         """A post's place `beyond` the road's edge on the verge at station i, and the ground's height there; on a
-        kerbed stretch, on the footpath `kerbs.POST_BEHIND_M` behind the kerb face instead (Q10)."""
+        kerbed stretch, on the footpath `behind` the kerb face instead (Q10)."""
         sign = 1.0 if side == "L" else -1.0
         edge_h = self.z[i] - self.slope[side][i] * self.half[side][i]
-        kerbed = self.kerbs.offset(side, i, kerbs_core.POST_BEHIND_M) if self.kerbs is not None else None
+        kerbed = self.kerbs.offset(side, i, behind) if self.kerbs is not None else None
         if kerbed is not None:
             beyond = kerbed
             self.kerbs.placed.add((side, int(i)))

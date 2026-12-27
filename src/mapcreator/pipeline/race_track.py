@@ -434,8 +434,8 @@ def cut_patches(place: race.Venue, c, sec, frame, meshes: list) -> tuple[race.Co
     patches = [p for _, item in race.items() if hasattr(item, "patches") for p in item.patches(place, ctx)]
     if not patches:
         return ctx, meshes
-    kept, made = ground_patches.cut(meshes, patches, frame, ctx.ground, ctx.tarmac)
     shapes = ground_patches.shapes(patches, ctx.tarmac)
+    kept, made = ground_patches.cut(meshes, patches, frame, ctx.ground, ctx.tarmac, shapes)
     log.info("race track: %d patches cut into the ground, %.0f m2", len(patches), sum(g.area for g in shapes))
     meshes = kept + made
     ctx = context(place, c, sec, frame, meshes)

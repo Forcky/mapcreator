@@ -92,6 +92,29 @@ def test_the_generic_parapet_and_the_footbridge_railing_stand_at_their_heights()
     assert inner == pytest.approx([1.067 / 2, 1.067 / 2])
 
 
+@pytest.mark.parametrize("turn", [35.0, 90.0, 120.0, -90.0, -150.0, 180.0])
+def test_a_railing_round_a_sharp_corner_runs_on_without_turning_back(turn):
+    # A footbridge near Blackheath, NSW, has a station of its deck closer to a corner than half its width: the railing
+    # inside the corner ran back on itself there, with no normal, and the build failed (Dec 2026).
+    a = math.radians(turn)
+    along = np.array([math.cos(a), math.sin(a)])
+    line = np.vstack([[0.0, 0.0], [9.5, 0.0], [10.0, 0.0], np.array([10.0, 0.0]) + 0.5 * along,
+                      np.array([10.0, 0.0]) + 8.0 * along])
+    top = np.linspace(0.0, 1.0, len(line))
+    pieces = decks.railing(line, top, 2.3) + [p for ps in decks.barrier(line, top, 2.3) for p in ps]
+    for p in pieces:
+        assert np.allclose(np.linalg.norm(p.nrm, axis=1), 1.0)
+    if abs(turn) < 150:
+        for by in (1.0, -1.0):
+            edge, height = decks.beside(line, top, by)
+            assert len(edge) == len(height) and np.all(np.diff(height) > 0)
+            step = np.diff(edge, axis=0)
+            assert np.all(step[:, 0] * np.interp(np.arange(len(step)), [0, len(step) - 1], [1.0, along[0]])
+                          + step[:, 1] * np.interp(np.arange(len(step)), [0, len(step) - 1], [0.0, along[1]]) > 0)
+    straight, same = decks.beside(line[:3], top[:3], 1.0)
+    assert np.allclose(straight, line[:3] + [0.0, 1.0]) and np.array_equal(same, top[:3])
+
+
 def test_the_textures_are_our_own():
     for material in (rail_and_paths.CONCRETE, rail_and_paths.BALLAST, "path_asphalt", "path_ground"):
         im = textures.LIBRARY[rail_and_paths.TEXTURES[material]]()
