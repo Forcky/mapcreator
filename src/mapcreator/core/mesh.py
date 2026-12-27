@@ -613,8 +613,8 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
     `shade` is True for each quad under a roof (a tunnel's box, `core.tunnels`): the road there is chunked on its own
     and named with SHADED_PREFIX after the KEY (`1ROAD_TN000`), so CSP can light it as an inside surface.
     `lanes` is True for each row whose lanes are painted on their own (`core.lane_marks`): the sealed road between two
-    of them has no centre line. It's chunked on its own, its right half textured with the left half's mirror image, both
-    short of the line down the texture's middle.
+    of them has no centre line. So has a street with no lines at all (`section.unmarked_street`). It's chunked on its
+    own, its right half textured with the left half's mirror image, both short of the line down the texture's middle.
     `unpainted`, per side, is True for each row of a stretch with no painted edge line: unlike at `edge_break`, whose line
     runs out over a quad, the line ends square at the stretch's first and last rows, on chunks of their own.
     """
@@ -654,7 +654,7 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
                         if on[r0]:
                             u.reshape(nr, nc)[:, 0 if side == "L" else nc - 1] = inside if side == "L" else 1.0 - inside
                 if lanes is not None and not gravel and lanes[r0:last].all():
-                    u = np.minimum(np.minimum(u, 1.0 - u), 0.5 - textures.CENTRE_CLEAR_U)
+                    u = no_centre_line(u)
                 v = np.repeat(s[sl] / (gravel_uv_m if gravel else road_uv_m), nc)
                 name = f"{mesh_key(style[r0])}_{name_prefix}{SHADED_PREFIX if shaded else ''}{k:03d}"
                 out.append(_mesh(name, material, pos, tri, np.column_stack([u, v])))
@@ -677,6 +677,18 @@ def ribbon_meshes(rb: Ribbon, s: np.ndarray, frame: LocalFrame, *, style: np.nda
     return out
 
 
+def no_centre_line(u: np.ndarray) -> np.ndarray:
+    """A sealed road's texture coordinates with its right half drawn as its left half's mirror image, both short of the
+    line down the texture's middle."""
+    return np.minimum(np.minimum(u, 1.0 - u), 0.5 - textures.CENTRE_CLEAR_U)
+
+
+def unpainted_u(u: np.ndarray, edge_u: float) -> np.ndarray:
+    """The texture coordinates of a sealed road with no lines at all: short of its edge lines, `edge_u` in
+    (`textures.edge_line_u`), too."""
+    return np.maximum(no_centre_line(u), edge_u + EDGE_BREAK_MARGIN_U)
+
+
 def compact(pos: np.ndarray, uv: np.ndarray, tri: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """A mesh's vertices and texture coordinates with only those its triangles use, and the triangles renumbered."""
     used, local = np.unique(tri, return_inverse=True)
@@ -687,9 +699,9 @@ def soup_meshes(name: str, material: str, pieces: list[tuple[np.ndarray, np.ndar
                 frame: LocalFrame) -> list[Mesh]:
     """Pieces of one material, each (positions (n, 3) as easting, northing, height; texture coordinates (n, 2);
     triangles (m, 3)), packed in order into meshes under the vertex limit: `name`, then `name_1` and so on. A piece's
-    vertices no triangle uses are left out."""
+    vertices no triangle uses are left out, and so is a piece with no triangles."""
     out, batch, held = [], [], 0
-    pieces = [compact(*piece) for piece in pieces]
+    pieces = [compact(*piece) for piece in pieces if len(piece[2])]
 
     def flush():
         if not batch:
