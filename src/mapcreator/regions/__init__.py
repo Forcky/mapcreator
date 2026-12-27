@@ -73,6 +73,8 @@ class Region:
     car_parks: Callable[[tuple, Settings], list] | None = None
     # Sports grounds by bbox (`core.sports_grounds.Pitch`es), or None.
     sports_grounds: Callable[[tuple, Settings], list] | None = None
+    # Benches, bins, post boxes and the like by bbox (`core.street_items.Item`s), or None.
+    street_items: Callable[[tuple, Settings], list] | None = None
     # Beaches and other sand by bbox (`core.sand.Sand`s), or None.
     sand: Callable[[tuple, Settings], list] | None = None
     # The streets, driveways and tracks by bbox (`core.streets.Street`s), or None: the look of the ground beside the road.
@@ -588,7 +590,8 @@ def _mainland_speed_limits_attributions() -> dict[str, Attribution]:
 
 # The road authorities' surveys (`core.road_survey`): each state's outline (`regions.states`), the setting that names its
 # mirror and the provider that reads it, which has `read(path, bbox, epsg, source)` and `ATTRIBUTION`.
-_ROAD_SURVEYS = {"VICTORIA": ("vic_road_survey", "vic.road_survey"),
+_ROAD_SURVEYS = {"NSW": ("nsw_road_widths", "nsw.road_widths"),
+                 "VICTORIA": ("vic_road_survey", "vic.road_survey"),
                  "WESTERN_AUSTRALIA": ("wa_road_survey", "wa.road_survey"),
                  "ACT": ("act_assets", "act.road_survey")}
 
@@ -824,6 +827,25 @@ def _osm_car_parks(epsg: int) -> Callable[[tuple, Settings], list]:
     return parks
 
 
+def _osm_street_items(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's benches, bins, post boxes and the like in a box, from the local index. None without an index, or from one built
+    before they were indexed."""
+
+    def items(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import street_items
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return street_items.street_items(settings, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's benches, bins and post boxes unavailable: %s", e)
+            return []
+
+    return items
+
+
 def _osm_sand(epsg: int) -> Callable[[tuple, Settings], list]:
     """OSM's beaches and sand in a box, from the local index. None without an index, or from one built before they were
     indexed."""
@@ -1038,6 +1060,7 @@ TASMANIA = Region(
     car_parks=_osm_car_parks(TASMANIA_EPSG),
     sports_grounds=_osm_sports_grounds(TASMANIA_EPSG),
     sand=_osm_sand(TASMANIA_EPSG),
+    street_items=_osm_street_items(TASMANIA_EPSG),
     streets=_osm_streets(TASMANIA_EPSG),
     paths=_osm_paths(TASMANIA_EPSG),
     asphalt_footpaths=True,
@@ -1686,6 +1709,7 @@ def australia(zone: int) -> Region:
                   car_parks=_osm_car_parks(epsg),
                   sports_grounds=_osm_sports_grounds(epsg),
                   sand=_osm_sand(epsg),
+                  street_items=_osm_street_items(epsg),
                   streets=_osm_streets(epsg),
                   # With the City of Moreton Bay's own (`providers.councils.footpath_lines`), in MGA zone 56.
                   paths=_paths_with_councils(epsg) if zone == 56 else _osm_paths(epsg),
@@ -1726,8 +1750,9 @@ def australia(zone: int) -> Region:
                   speed_limits=_mainland_speed_limits(epsg) if zone in _SPEED_ZONE_MGA else None,
                   speed_limits_attributions=(_mainland_speed_limits_attributions() if zone in _SPEED_ZONE_MGA
                                              else {}),
-                  # The road authorities' surveys (`_ROAD_SURVEYS`): Victoria's (`providers.vic.road_survey`),
-                  # Western Australia's (`providers.wa.road_survey`) and the ACT's (`providers.act.road_survey`).
+                  # The road authorities' surveys (`_ROAD_SURVEYS`): Sydney's State roads (`providers.nsw.road_widths`),
+                  # Victoria's (`providers.vic.road_survey`), Western Australia's (`providers.wa.road_survey`) and the
+                  # ACT's (`providers.act.road_survey`).
                   road_survey=_mainland_road_survey(epsg),
                   road_survey_attributions=_mainland_road_survey_attributions(),
                   # The City of Gold Coast's and Waverley Council's kerb lines (`providers.councils.kerb_lines`), in MGA zone
