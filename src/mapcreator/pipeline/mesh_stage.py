@@ -1038,7 +1038,7 @@ def _bus_stops(work: WorkDir, job: Job, c, sec, frame: LocalFrame, meshes: list,
     planned = section_stage.bus_stops(work, job)
     if not planned or not planned["stops"]:
         return bus_core.Built([], None, {})
-    road = section_stage.verge_road(c, sec, kerb.kerbs if kerb is not None else None)
+    road = section_stage.verge_road(c, sec, kerb.kerbs if kerb is not None else None, shoulders.posts_clear(shoulder))
     at = [road.xy[road.index(sp["station_m"])] for r in planned["stops"] for sp in r.get("spots") or []]
     reach = float(max(sec["half_left"].max(), sec["half_right"].max())) + 20.0
     ground = stub_closures.TopSurface(meshes, frame, [(x - reach, y - reach, x + reach, y + reach) for x, y in at],

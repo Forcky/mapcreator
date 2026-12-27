@@ -362,12 +362,13 @@ def road_survey(work: WorkDir) -> survey_core.Along | None:
         return survey_core.Along.from_arrays({k: f[k] for k in f.files})
 
 
-def verge_road(c, section, kerbs: kerbs_core.Kerbs | None = None) -> signals._Road:
+def verge_road(c, section, kerbs: kerbs_core.Kerbs | None = None, clear=None) -> signals._Road:
     """The road as whatever stands beside it needs it (`signals._Road`), from the centreline and section.npz, with the
-    section's own kerbs or `kerbs`."""
+    section's own kerbs or `kerbs`. `clear`: how far out a post stands behind a sealed shoulder
+    (`shoulders.posts_clear`)."""
     return signals._Road(c["s"], c["xy"], c["z"], c["heading"], section["half_left"], section["half_right"],
                          section["slope_left"], section["slope_right"],
-                         kerbs if kerbs is not None else kerbs_core.Kerbs.from_section(section))
+                         kerbs if kerbs is not None else kerbs_core.Kerbs.from_section(section), clear)
 
 
 def _bus_stops(work: WorkDir, job: Job, settings: Settings, region, c) -> dict | None:
