@@ -49,7 +49,8 @@ def test_what_the_map_says_of_a_row_comes_before_what_grows_there():
     rows = [row((0, 0), (30, 0), family=species.PINE, height_m=12.0), row((0, 50), (30, 50))]
     got = mapped_trees.planted(rows, gums, ANYWHERE)
     pines = got.family == species.PINE
-    assert pines.sum() == 5 and np.allclose(got.height[pines], 12, rtol=0.35) and (got.family[~pines] == species.DRY_SMOOTH).all()
+    assert pines.sum() == 5 and np.allclose(got.height[pines], 12, rtol=0.35)
+    assert (got.family[~pines] == species.DRY_SMOOTH).all()
     one = mapped_trees.planted([mapped_trees.Mapped(shapely.Point(5, 6), height_m=9.0)], gums, ANYWHERE)
     assert one.xy.tolist() == [[5, 6]] and one.height.tolist() == [9] and not one.row.any()
 
@@ -89,7 +90,8 @@ def test_a_made_up_tree_gives_way_to_a_mapped_one_near_it():
 @pytest.mark.parametrize("tags, want", [
     ({"genus": "Pinus"}, species.PINE), ({"species": "Populus nigra", "leaf_type": "broadleaved"}, species.DECIDUOUS),
     ({"leaf_type": "needleleaved"}, species.CONIFER), ({"leaf_cycle": "deciduous"}, species.DECIDUOUS),
-    ({"leaf_type": "broadleaved"}, None), ({"genus": "Unknownia", "leaf_type": "needleleaved"}, species.CONIFER), ({}, None)])
+    ({"leaf_type": "broadleaved"}, None), ({}, None),
+    ({"genus": "Unknownia", "leaf_type": "needleleaved"}, species.CONIFER)])
 def test_the_map_s_words_for_a_tree(tags, want):
     assert trees.family(tags) == want
 
@@ -107,7 +109,8 @@ def _extract(path):
             nodes.append(f'<node id="{len(nodes) + 1}" lon="{lon:.7f}" lat="{lat:.7f}"/>')
             refs.append(f'<nd ref="{len(nodes)}"/>')
         if len(points) == 1:
-            nodes[-1] = nodes[-1].replace("/>", ">" + "".join(f'<tag k="{k}" v="{v}"/>' for k, v in tags.items()) + "</node>")
+            tagged = "".join(f'<tag k="{k}" v="{v}"/>' for k, v in tags.items())
+            nodes[-1] = nodes[-1].replace("/>", f">{tagged}</node>")
             continue
         body.append(f'<way id="{len(body) + 1}">' + "".join(refs)
                     + "".join(f'<tag k="{k}" v="{v}"/>' for k, v in tags.items()) + "</way>")
@@ -121,7 +124,8 @@ def test_the_region_s_trees_come_from_the_index_and_from_no_public_server(tmp_pa
     settings = replace(config.load(), cache_dir=tmp_path, osm_index=str(out))
     got, tree = australia(55).mapped_trees(bbox, settings)
     assert (tree.family, tree.shape.geom_type) == (species.DECIDUOUS, "Point")
-    assert (got.family, got.height_m, got.number) == (species.PINE, 15.0, 2) and got.shape.length == pytest.approx(100, abs=0.1)
+    assert (got.family, got.height_m, got.number) == (species.PINE, 15.0, 2)
+    assert got.shape.length == pytest.approx(100, abs=0.1)
     assert australia(55).mapped_trees(bbox, replace(settings, osm_index="")) == []
     assert australia(55).mapped_trees(bbox, replace(settings, osm_index=str(tmp_path / "none.sqlite"))) == []
     assert region_for(147.3, -42.8).mapped_trees is None  # Tasmania's canopy model has the crowns themselves
@@ -132,7 +136,7 @@ def test_an_index_from_before_the_single_trees_has_the_rows(tmp_path):
     index.build_index(_extract(tmp_path / "x.osm"), out, reader="xml")
     with closing(sqlite3.connect(out)) as con, con:
         kinds = json.loads(con.execute("SELECT value FROM meta WHERE key = 'feature_kinds'").fetchone()[0])
-        kinds = {k: v for k, v in kinds.items() if k != "tree"} if isinstance(kinds, dict) else [k for k in kinds if k != "tree"]
+        del kinds["tree"]
         con.execute("UPDATE meta SET value = ? WHERE key = 'feature_kinds'", (json.dumps(kinds),))
     settings = replace(config.load(), cache_dir=tmp_path, osm_index=str(out))
     assert [t.shape.geom_type for t in australia(55).mapped_trees(bbox, settings)] == ["LineString"]

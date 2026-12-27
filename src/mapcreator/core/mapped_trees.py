@@ -1,15 +1,16 @@
-"""Trees and rows of trees where a map has them (`providers.osm.trees`): windbreaks between paddocks, avenues, street trees.
+"""Trees and rows of trees where a map has them (`providers.osm.trees`): street trees, parks, windbreaks, avenues.
 
 Only where no canopy model shows the real crowns, which is everywhere but Tasmania. There the other trees are made up:
-ESA WorldCover says which 10 m cells have trees, which misses most rows a tree or two wide, and nobody knows where in a cell
-each one stands.
+ESA WorldCover says which 10 m cells have trees, which misses most rows a tree or two wide, and nobody knows where in a
+cell each one stands.
 
 **A row** (`planted`) has a tree about every ROW_SPACING_M: where both a row and its trees are mapped (174 rows across
-Australia, Dec 2026) the middle case is 7.5 m, and four in five are 4 to 14.5 m. All of a row is one kind and about one height, as
-a row is planted at one time. Its draws are its own, from its number in the map, so a row looks the same from every track.
+Australia, Dec 2026) the middle case is 7.5 m, and four in five are 4 to 14.5 m. All of a row is one kind and about one
+height, as a row is planted at one time. Its draws are its own, from its number in the map, so a row looks the same from
+every track. A row whose trees are mapped one by one too is left out (`without_twins`).
 
-**What kind:** the mapped genus or species (one tree in nine has either, hardly any row), else what's said of its leaves, else
-the kind that grows there (the vegetation map's), or a street tree in a town.
+**What kind:** the mapped genus or species (one tree in nine has either, hardly any row), else what's said of its leaves,
+else a street tree in a town, or the kind that grows there (the vegetation map's).
 
 **How many:** every one within NEAR_M of the road. Past that a city park's hundreds cost more frame rate than they show, so
 FAR_SHARE of the single trees stand there, and every row, which shows from afar.

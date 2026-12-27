@@ -1,7 +1,7 @@
 """OpenStreetMap's trees and rows of trees (ODbL), from the local index, for `core.mapped_trees`.
 
-Australia has 791,000 trees and 56,000 rows, 26,000 km of them (14 Dec 2026). One tree in nine says its species or genus, and hardly
-any row does; one in ten says whether it's broadleaved or needleleaved, and 6 rows in 100.
+Australia has 791,000 trees and 56,000 rows, 26,000 km of them (14 Dec 2026). One tree in nine says its species or genus,
+and hardly any row does; one in ten says whether it's broadleaved or needleleaved, and 6 rows in 100.
 """
 
 from __future__ import annotations
