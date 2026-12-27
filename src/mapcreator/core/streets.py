@@ -117,10 +117,14 @@ def grounds(streets: list[Street], centre_xy: np.ndarray, footprints=(), sealed=
 
 
 def beside_road(centre_xy: np.ndarray, heading: np.ndarray, left: np.ndarray, right: np.ndarray) -> shapely.Geometry:
-    """The ground from `left` to `right` metres either side of the route's line."""
+    """The ground from `left` to `right` metres either side of the route's line. Where it has no width at two stations
+    running, nothing: a line there for each metre of a long road would make a collection of it, which GEOS can't index,
+    and asking which points are in it took minutes."""
     xy, side = np.asarray(centre_xy, float)[:, :2], np.column_stack([-np.sin(heading), np.cos(heading)])
-    a, b = xy + side * np.asarray(left, float)[:, None], xy - side * np.asarray(right, float)[:, None]
-    quads = shapely.polygons(np.stack([a[:-1], a[1:], b[1:], b[:-1]], axis=1))
+    left, right = np.asarray(left, float), np.asarray(right, float)
+    a, b = xy + side * left[:, None], xy - side * right[:, None]
+    wide = left + right != 0.0
+    quads = shapely.polygons(np.stack([a[:-1], a[1:], b[1:], b[:-1]], axis=1)[wide[:-1] | wide[1:]])
     return shapely.union_all(shapely.make_valid(quads))
 
 

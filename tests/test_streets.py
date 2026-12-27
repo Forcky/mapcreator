@@ -254,6 +254,14 @@ def test_a_source_that_fails_costs_the_streets_not_the_track():
 
 # -- footpaths and bike paths --------------------------------------------------------------------------------------------
 
+def test_the_ground_beside_a_road_is_nothing_where_it_has_no_width():
+    n = len(ROAD)
+    town = np.where((np.arange(n) >= 50) & (np.arange(n) <= 60), 8.0, 0.0)  # 20 m of 300, and in to nothing each end
+    ground = streets.beside_road(ROAD, np.zeros(n), town, np.zeros(n))
+    assert ground.geom_type == "Polygon" and ground.area == pytest.approx(8 * 20 + 8 * 2)
+    assert streets.beside_road(ROAD, np.zeros(n), np.zeros(n), np.zeros(n)).is_empty
+
+
 def path(*xy, width=2.0, ground=""):
     return streets.Street(line(*xy), width, streets.PATH, ground)
 

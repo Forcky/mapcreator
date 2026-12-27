@@ -506,7 +506,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 ## The country past 700 m (the far ground)
 
-- **It ends 8 km from the road.** On four Tasmanian roads 1% to 9% of the views have more than half a degree of hill beyond that, so a high range far off is still missing.
+- **Past 8 km it's only the plain shape of the land,** in steps of 450 m to 1 km out to 40 km (Dec 2026), so a peak far off is rounded, and nobody has yet seen it in game: how far the game draws, and what its haze leaves of it, are still to be checked from a mountain road (Hobart's Pinnacle Road, about 5.2 km, looking right).
 - **It has no trees or buildings on it.** A forest is a dark texture, a town one of roofs and gardens, and past 1.6 km the edges of its patches of forest are only as true as its triangles, 220 m: a smooth line, but one that rounds off anything smaller. Nearer, and on the track's own ground, they're finer (`core/class_edges.py`, Dec 2026).
 
 ## Open roofs and petrol stations
@@ -567,6 +567,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 - **To check in game:** the frame rate on a street with most yards fenced (8,000 triangles on a kilometre of John Fawkner Drive, Endeavour Hills); how chain link, bars and pickets look at a distance (alpha test; bars are kept in every mip, chain link fades to its posts and pipe from about 20 m); a car against a fence.
 - **Fences between houses and behind them** are made up where OSM has none (`core/yard_fences.py`), so a real one can stand a metre or two to the side, and the back fence a few metres nearer or further. **To check in game:** the frame rate on a street with a house on every block.
+- **Letterboxes are made up** (`core/letterboxes.py`), one for each house that faces the road: where they stand follows Australia Post's rules, not a survey, and a block of flats gets one, not a row. Not seen in game.
 - **Yards that back onto the road have no fence there** unless it's mapped: along main roads in seven cities, 5 to 17% of the length has one. None is made up: tried on Melbourne's main roads (Dec 2026), a rule for which yards back onto a road was right for about one in three.
 - **What a fence looks like is a guess** wherever it isn't mapped, so a real timber fence can be steel here, and a front fence that's really high can be low.
 - **No gates,** and a gap at a driveway only where OSM maps the driveway.
@@ -864,6 +865,24 @@ Hobart's parking bays, yellow no-stopping lines and parking signs from the counc
 - **Speed limits in Western Australia: Main Roads' where mirrored, OSM elsewhere** (26 Dec 2026; `wa_speed_limits`, `providers/wa/speed_zones.py`, CC BY 4.0). The same rule as the other states': they set only the speed signs and the CAMs' limit. The State's default limits are left to OSM's tag, as in NSW. On Mundaring Weir Road in the Perth Hills (12.4 km) they cover all of it and agree with OSM on 93%; on 883 m OSM says 60 and Main Roads 70. Not yet driven in game.
 ## Elevation
 
+- **Roads on 30 m heights had false pitches** (found 27 Dec 2026 on Gorge Road in the Adelaide Hills: 13-15% ramps in six places on a road that follows a river).
+  - Cause: a 30 m cell on a hillside holds the slope above and below as well as the road's bench, so the heights along a winding road wander by several metres over a few hundred. The 240 m filter kept those as hills.
+  - Fix: a 480 m filter on models of 25 m cells or more (`profile.coarse_cutoff`). On nine roads of 11-23 km that also have 1 m or 5 m heights, the 50 m grades built from the 30 m model alone are 2.2 points off those of the finer heights (RMS, in points of grade), 2.8 before; none got worse by over 0.1.
+
+    | Road | Grade error, 240 m filter | 480 m |
+    |---|---|---|
+    | Great Ocean Road, Lorne to Wye River | 4.3 | 2.4 |
+    | Macquarie Pass | 3.2 | 2.2 |
+    | Old Pacific Highway, Hawkesbury River to Calga | 2.7 | 1.9 |
+    | Mount Glorious Road | 3.9 | 2.8 |
+    | Paddys River Road | 2.7 | 2.7 |
+    | Jamberoo Mountain Road | 2.4 | 2.3 |
+    | Mount Samson Road | 2.0 | 1.8 |
+    | Kangaloon Road | 2.5 | 2.2 |
+    | Tidbinbilla Road | 1.4 | 1.5 |
+
+  - What it costs: the road stands further off the 30 m model (over 2 m for 36% of Gorge Road, 13% before), so the ground beside it has to follow (next entry). A longer filter still, or one that trusts the model less where the hillside is steep, gained at most 0.1 point more.
+  - Not changed: Victoria's 10 m model (80 m filter), and the coarse stretches inside a finer model (200 m). Neither was compared with finer heights.
 - **Cliffs and pits beside roads on coarse heights** (found 27 Dec 2026 on random roads in South Australia and Western Australia).
   - Cause: a road on 30 m heights is smoothed over the model's bumps, since at that size they're mostly error, but the ground beside it kept them. Where the road ran through a false hump it stood between sheer walls, and over a false dip beside a pit, inside a roundabout too. With today's smoothing (200 m) that's up to 3.5 m on a 29 km road in the Adelaide Hills; smoothed over 480 m, which gives better grades, such roads stand over 2 m off the ground's height for 9% of the way, by up to 5 m.
   - Fix: the section, mesh and scenery stages raise or lower the ground near such a road by as much as the road was, fading out over 40 to 150 m (`core/coarse_ground.py`). The road's own heights don't change, nor does anything on fine heights, over a bridge's gully or on a tunnel's hill.

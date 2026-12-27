@@ -35,7 +35,7 @@ from mapcreator.core import bridges as bridges_core
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import fences as fences_core
 from mapcreator.core import gates as gates_core
-from mapcreator.core import canopies, car_parks, farm_gates, sports_grounds, street_items
+from mapcreator.core import canopies, car_parks, farm_gates, letterboxes, sports_grounds, street_items
 from mapcreator.core import between_roads, circuit, coarse_ground, combined, furniture, grass, junctions, mesh, own_legs, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
@@ -755,7 +755,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
                                       cut=grass.CUT_MATERIAL if getattr(gmap, "cuts", True) else None,
                                       laid=grass.LAID, under=partial(gmap.materials, laid=False))
     mesh.dress_steps(meshes)
-    meshes += mesh.path_hems(meshes)
+    meshes += mesh.ground_hems(meshes, grass.CUT_MATERIAL)
     mesh.share_ground_normals(meshes)  # nor where the strip behind a footpath meets a bank
     meshes += water_core.meshes(water, frame, footprint=water_clear)
     if decks:
@@ -833,9 +833,10 @@ def _level_crossings(work: WorkDir, c, sec, frame: LocalFrame, runs: list[dict],
 
 
 def _rail_wires(work: WorkDir, region, settings: Settings, c, sec, frame: LocalFrame, meshes: list, rails: list,
-                roads) -> rail_wires.Built:
+                roads, decks: list) -> rail_wires.Built:
     """The overhead wires over the electric railways drawn near the route (`core.rail_wires`). The streets and buildings beside
-    the route keep the masts off them: where they can't be read there are none."""
+    the route keep the masts off them: where they can't be read there are none. `decks`: the railways' own over the route, as
+    drawn (`rail_and_paths.Built.decks`)."""
     doc = route_stage.rail_lines(work)
     if not rails or not rail_wires.wired(doc):
         return rail_wires.Built()
@@ -851,7 +852,8 @@ def _rail_wires(work: WorkDir, region, settings: Settings, c, sec, frame: LocalF
     shut = [band for key in ("bridge", "tunnel") if key in c and np.asarray(c[key], bool).any()
             for band in streets_core.bands(c["xy"], c["heading"], -half, half, np.asarray(c[key], bool))]
     shut += section_stage.decks_over(work, railways=False)  # an electric railway's own bridge has its wires over it
-    planned = rail_wires.plan(doc, c["xy"], roads, near or [], buildings or [], shapely.union_all(shut) if shut else None)
+    planned = rail_wires.plan(doc, c["xy"], roads, near or [], buildings or [], shapely.union_all(shut) if shut else None,
+                              own=decks)
     return rail_wires.build(planned, frame, _TopNear(rails, frame, (railways.TRACK_PREFIX,)),
                             _TopNear(meshes, frame, ("1GRASS", *PAVED)), c["xy"])
 
@@ -2100,7 +2102,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                              solid_ok=solid_ok)
     rail_meshes, line_stats = _railways(work, c, sec, frame, meshes, off_lines, lines_built.banks)
     level = draw_crossings() if draw_crossings is not None else railways.Built([], None, {})
-    rail_wired = _rail_wires(work, region, settings, c, sec, frame, meshes, rail_meshes, off_lines)
+    rail_wired = _rail_wires(work, region, settings, c, sec, frame, meshes, rail_meshes, off_lines, lines_built.decks)
     meshes += lines_built.meshes + rail_meshes + level.meshes + rail_wired.meshes
     for name, image in rail_wired.textures().items():
         textures[name] = str(out / f"{name}.png")
@@ -2231,7 +2233,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     for name, image in items.textures.items():
         textures[name] = str(out / f"{name}.png")
         image.save(textures[name])
-    meshes += mapped.meshes + fenced.meshes + items.meshes
+    # The letterboxes, on the same ground (`core.letterboxes`).
+    boxes = letterboxes.build(section_stage.letterboxes(work), frame, _TopNear(meshes, frame, ("1GRASS",)))
+    for name, image in boxes.textures.items():
+        textures[name] = str(out / f"{name}.png")
+        image.save(textures[name])
+    meshes += mapped.meshes + fenced.meshes + boxes.meshes + items.meshes
     if fence_lines:
         parcel_credits, fence_credits = fence_credits, [*fence_credits, OSM_BARRIERS]
         work.write_json(STAGE, MAPPED_FENCES, {"version": mapped_core.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}",
@@ -2402,6 +2409,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             **(gates_core.water_materials() if ford_water else {}),
             **fenced.materials,
             **mapped.materials,
+            **boxes.materials,
             **items.materials,
             **fade_materials,
             **race_materials,
@@ -2474,6 +2482,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         "signs": sgn.stats,
         "fences": fenced.stats,
         "mapped_fences": mapped.stats,
+        **({"letterboxes": boxes.stats} if boxes.meshes else {}),
         **({"street_items": items.stats} if items.stats else {}),
         **({"solid_banks": bank_stats} if bank_stats is not None else {}),
         "water": water_summary,
