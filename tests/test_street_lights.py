@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core import bridges, kerbs, package, signals, street_lights as sl, stub_closures, validate
+from mapcreator.core import bridges, kerbs, package, power, signals, street_lights as sl, stub_closures, validate
 from mapcreator.core.layout import RoadModel
 from mapcreator.core.scene import LocalFrame, Mesh, Scene
 from mapcreator.pipeline import mesh_stage, scenery_stage, track_stage
@@ -421,7 +421,7 @@ def test_the_councils_lights_go_through_the_mirror_to_their_own_regions(tmp_path
     settings = SimpleNamespace(kerb_lines=str(path))
     box = (390900.0, 6462900.0, 391100.0, 6463100.0)
     got = regions.australia(50).street_lights([box, box], settings)  # in two boxes, once
-    assert np.array_equal(got, [(391000, 6463000, np.nan, np.nan), (391020, 6463000, csl.POST_TOP_M, 0)],
+    assert np.array_equal(got[:, :4], [(391000, 6463000, np.nan, np.nan), (391020, 6463000, csl.POST_TOP_M, 0)],
                           equal_nan=True)
     assert regions.australia(50).street_lights_attribution.holder == "City of Perth"
     assert len(regions.TASMANIA.street_lights([(510900.0, 5410900.0, 511100.0, 5411100.0)], settings)) == 1
@@ -757,3 +757,55 @@ def test_on_the_arc_a_light_may_stand_right_up_to_a_side_road_s_mouth(monkeypatc
     assert (got[side][arc] == (mouth(middle, 0.0)[side] | ramp[side])[arc]).all()
     assert (got[side][~arc] == wide[side][~arc]).all() and got[side][~arc].any()
     assert got["L" if side == "R" else "R"][arc].all()  # the island's side
+
+
+# -- mapped lights on timber poles -------------------------------------------------------------------------------------
+
+def drawn_poles(*xy, height=11.0):
+    """Power poles as the scenery stage draws them, standing on level ground 10 m up."""
+    lines = [power.Line(np.array(xy, float), "distribution", 11.0)]
+    plan = power.plan(lines, np.column_stack([S, np.zeros(N)]), 4.0)
+    built, _ = power.meshes(plan, lambda e, n: np.full(np.shape(e), 10.0), FRAME, np.full(len(plan.supports), 5.0))
+    return [m for m in built if m.name.startswith("POWER_POLES")]
+
+
+def test_the_power_poles_are_read_back_from_their_meshes_one_row_each():
+    got = sl.power_poles(drawn_poles((40.0, 7.0), (90.0, 8.0), (140.0, 7.5)), FRAME)
+    got = got[np.argsort(got[:, 0])]
+    assert got[:, :2] == pytest.approx(np.array([(40.0, 7.0), (90.0, 8.0), (140.0, 7.5)]), abs=0.02)
+    assert (got[:, 2] > 20.9).all()  # 11 m poles
+    assert sl.power_poles([], FRAME).shape == (0, 3)
+
+
+def test_a_mapped_light_on_a_timber_pole_hangs_from_the_power_pole_drawn_there():
+    p = with_columns([(50.0, 7.0, 8.0, 1.5, 1.0)])
+    (light,), missed = sl.place(p, road(), poles=[(52.0, 8.0, 21.0)], standing=[(52.0, 8.0)], ground=lambda e, n: 10.0)
+    assert (light.e, light.n, light.kind.height_m, light.on_power_pole, missed) == (52.0, 8.0, 8.0, True, 0)
+    built = sl.build([light], 0, FRAME)
+    assert built.stats["on_power_poles"] == 1 and built.records(S)[0]["pole"] == "power"
+    assert all(m.renderable for m in built.meshes)  # the pole has a collider of its own
+    low = min(float(m.positions[:, 1].min()) for m in built.meshes)
+    assert low > 17.0  # and nothing but the arm and the lantern is drawn
+
+
+def test_a_light_never_hangs_above_a_power_pole_s_crossarm():
+    p = with_columns([(50.0, 7.0, 12.0, 3.0, 1.0)])
+    (light,), _ = sl.place(p, road(), poles=[(50.0, 7.0, 19.0)], ground=lambda e, n: 10.0)
+    assert light.h + light.kind.height_m == pytest.approx(19.0 - sl.POLE_CLEAR_M)
+
+
+@pytest.mark.parametrize("poles", [(), [(50.0, 7.0 + sl.POLE_REACH_M + 0.5, 21.0)], [(50.0, -3.0, 21.0)]])
+def test_without_a_power_pole_beside_it_a_timber_light_has_a_timber_pole_of_its_own(poles):
+    p = with_columns([(50.0, 7.0, 8.0, 1.5, 1.0)])
+    (light,), _ = sl.place(sl.Plan.from_arrays(p.arrays()), road(), poles=poles, ground=lambda e, n: 10.0)
+    assert (light.e, light.n, light.timber, light.on_power_pole) == (50.0, 7.0, True, False)
+    built = sl.build([light], 0, FRAME)
+    assert built.stats["on_timber_poles"] == 1 and any(not m.renderable for m in built.meshes)
+    top = max(float(m.positions[:, 1].max()) for m in built.meshes if m.renderable)
+    assert top == pytest.approx(18.0 + sl.POLE_OVER_M, abs=0.01)
+
+
+def test_a_steel_column_keeps_clear_of_a_power_pole_and_never_hangs_from_it():
+    p = with_columns([(50.0, 7.0, 8.0, 1.5)])
+    (light,), _ = sl.place(p, road(), poles=[(50.0, 7.5, 21.0)], standing=[(50.0, 7.5)])
+    assert not light.timber and np.hypot(light.e - 50.0, light.n - 7.5) >= sl.CLEAR_M

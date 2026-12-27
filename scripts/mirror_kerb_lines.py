@@ -55,6 +55,14 @@ It reads:
   `INF_RD_ROADSEAL_PV`, `PS_AST_PARKINGBAYSEXPLODED_PV`, `PKS_AST_TREESMASTER_PV` and `INF_PWR_LIGHTING_TVW_PV` of
   https://services7.arcgis.com/v8XBa2naYNQGOjlG/arcgis/rest/services (about 33,000 features), in EPSG:28350 (CC BY 4.0)
   (`providers/councils/perth_bays.py`). Another host (`services7.arcgis.com`): the mirror job needs it allowed;
+- the City of Moreton Bay's street lights, layer 1 of
+  https://services-ap1.arcgis.com/152ojN3Ts9H3cdtl/arcgis/rest/services/CMB_Council_Assets/FeatureServer (about 47,000
+  points), 2,000 a page, in EPSG:7856, moved to EPSG:28356 (CC BY 4.0) (`providers/councils/street_lights.py`): the host
+  of Latrobe's trees and three councils' road widths. And its footpaths, layer 3 of the same service (about 16,500
+  lines), moved as its lights are, with the council's boundary, one feature of layer 1 of
+  https://spatial-gis.information.qld.gov.au/arcgis/rest/services/Boundaries/AdministrativeBoundaries/MapServer (CC BY
+  4.0) (`providers/councils/footpath_lines.py`). One more host (`spatial-gis.information.qld.gov.au`): the mirror job
+  needs it allowed;
 - Waverley Council's kerbs and on-street parking, the zipped shapefile "On street car parking bays v2" on
   https://opendata.transport.nsw.gov.au/data/dataset/waverley-council-data (0.7 MB, 9,996 lines, EPSG:28356; CC BY 4.0;
   released May 2021) (`providers/councils/waverley.py`). The host of NSW's speed zones: the mirror job needs it allowed;
@@ -97,6 +105,7 @@ import datetime as dt
 import sys
 from pathlib import Path
 
+from mapcreator.providers.councils import footpath_lines as fl
 from mapcreator.providers.councils import kerb_lines as kl
 from mapcreator.providers.councils import kerb_use as ku
 from mapcreator.providers.councils import launceston_bays as lb
@@ -168,6 +177,10 @@ def main(argv=None) -> int:
     perth_lights = sl.perth_lights()
     print(f"Perth: {len(perth)} kerb lines, {len(perth_bays)} parking bays, {len(perth_trees)} trees, "
           f"{len(perth_lights)} street lights", flush=True)
+    moreton_bay_lights = sl.moreton_bay_lights()
+    print(f"Moreton Bay: {len(moreton_bay_lights)} street lights", flush=True)
+    moreton_bay_paths, moreton_bay_area, moreton_bay_modified = fl.moreton_bay_paths()
+    print(f"Moreton Bay: {len(moreton_bay_paths)} footpaths (last edited {moreton_bay_modified})", flush=True)
     waverley, waverley_parking = wv.waverley()
     print(f"Waverley: {len(waverley)} kerb lines, {len(waverley_parking)} lengths of parking (released {wv.RELEASED})",
           flush=True)
@@ -196,6 +209,9 @@ def main(argv=None) -> int:
         pb.PERTH_BAYS: {"url": pb.BAYS, "licence": "CC BY 4.0", "fetched": now},
         sl.LAUNCESTON_LIGHTS: {"url": sl.LAUNCESTON_LAYER, "licence": "CC BY 4.0", "fetched": now},
         sl.PERTH_LIGHTS: {"url": sl.PERTH_LAYER, "licence": "CC BY 4.0", "fetched": now},
+        sl.MORETON_BAY_LIGHTS: {"url": sl.MORETON_BAY_LAYER, "licence": "CC BY 4.0", "fetched": now},
+        fl.MORETON_BAY_PATHS: {"url": fl.MORETON_BAY_LAYER, "licence": "CC BY 4.0", "fetched": now,
+                               "modified": moreton_bay_modified},
         st.PERTH_TREES: {"url": st.PERTH_LAYER, "licence": "CC BY 4.0", "fetched": now},
         st.HOBART_TREES: {"url": st.HOBART_TREES_LAYER, "licence": "CC BY 4.0", "fetched": now,
                           "modified": trees_modified},
@@ -228,8 +244,9 @@ def main(argv=None) -> int:
         parking_lines={pl.BRISBANE_PARKING_LINES: brisbane}, melbourne_bays={mb.MELBOURNE_BAYS: melbourne},
         walls={rw.GOLD_COAST_WALLS: gold_coast_walls}, waverley_bays=waverley_parking,
         kerb_bays={lb.LAUNCESTON_BAYS: launceston_bays, pb.PERTH_BAYS: perth_bays},
-        lights={sl.LAUNCESTON_LIGHTS: launceston_lights, sl.PERTH_LIGHTS: perth_lights},
-        road_widths=road_widths)
+        lights={sl.LAUNCESTON_LIGHTS: launceston_lights, sl.PERTH_LIGHTS: perth_lights,
+                sl.MORETON_BAY_LIGHTS: moreton_bay_lights},
+        road_widths=road_widths, footpath_lines={fl.MORETON_BAY_PATHS: (moreton_bay_paths, moreton_bay_area)})
     print(f"wrote {args.out} ({args.out.stat().st_size / 1e6:.1f} MB)")
     return 0
 

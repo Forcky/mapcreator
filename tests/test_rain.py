@@ -18,6 +18,7 @@ from mapcreator.core.rail_and_paths import TEXTURES as PATHS
 from mapcreator.core.scene import Mesh
 from mapcreator.core.sprites import POWER_COLOURS
 from mapcreator.core.stone_arches import MATERIAL_TABLE
+from mapcreator.core.timber_bridges import MATERIAL_TABLE as TIMBER
 from mapcreator.pipeline import track_stage
 
 
@@ -25,7 +26,7 @@ def every_material() -> set[str]:
     """The names of the materials our modules make, from their own constants."""
     out = {*railways.SLEEPER_KINDS.values(), railways.RUST, railways.FLUSH, railways.FLUSH_OLD, railways.BED,
            RACE_ROAD, "grass", "water", "walls", "soffit", "parapet", "footpath_asphalt", "footpath_concrete",
-           *ROAD_TEXTURE, *(f"{r}_fade" for r in ROAD_TEXTURE), *PATHS, *POWER_COLOURS, *MATERIAL_TABLE,
+           *ROAD_TEXTURE, *(f"{r}_fade" for r in ROAD_TEXTURE), *PATHS, *POWER_COLOURS, *MATERIAL_TABLE, *TIMBER,
            *(c.material for c in grass.CLASSES), *(f"wall_{k}" for k in buildings.BAY_M), "roof_membrane",
            *street_lights.LENS.values(), *barriers.KN5, ripple_strips._look({"colours": ["red", "white"]}),
            *(footbridges.STEEL + c for c in footbridges.COLOURS), *(f"{start_lights.LENS}_{k}" for k in range(3)),
