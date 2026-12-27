@@ -93,6 +93,17 @@ def test_an_estimated_post_keeps_off_osms_ways_and_behind_its_walls():
         assert ring.distance(hut) > 7.0  # past the wall on the inside, or outside where there's none
 
 
+def test_an_estimated_post_keeps_off_a_road_that_leads_on_from_the_lap():
+    """The Bend's drift stadium: OSM's own way for the lap ran on past it, and a post stood on that road."""
+    ctx = oval()
+    first = mp.plan(venue(), ctx)[0]
+    road = shapely.LineString([(first["e"] - 20.0, first["n"]), (first["e"] + 20.0, first["n"])]).buffer(5.0)
+    ctx.patches = [race.Patch("raceway_w1", road, ctx.ground, "PADDOCK", "asphalt")]
+    posts = mp.plan(venue(ways=[{"id": 1, "role": "circuit", "tags": {}, "xy": ctx.xy.tolist()}]), ctx)
+    assert posts
+    assert all(mp._footprint(ctx, p["e"], p["n"], p["d_m"]).distance(road) > 4.5 for p in posts)
+
+
 def test_a_real_place_is_kept_and_only_moved_off_the_tarmac():
     facts = {"marshal_posts": [{"number": "2", "xy": [100.0, -36.0], "source": "photo"},
                                {"number": "1", "xy": [20.0, -45.5], "source": "photo"},
