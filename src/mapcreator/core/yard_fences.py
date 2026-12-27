@@ -17,7 +17,7 @@ often low or left out, so these begin level with the front of the nearer house.
 **Which houses:** detached ones (`house_drives.HOUSE_M2`) SETBACK_M behind the route's edge, one of the two at least facing it,
 with every other street `house_drives.CORNER_M` or more further from its middle; the other may be on a corner. A gap with a
 mapped fence keeps that one; and on a route where MAPPED_SHARE of the gaps have theirs mapped, none is made up, as the rest
-then really have none.
+then really have none. None crosses a sports ground or a car park: a back fence stops at its edge.
 
 **Checked** on 220 streets whose fences are mapped, by leaving those out and making them up: in the five cities 83 to 93 in 100
 of the side fences stand within 2 m of the real one (the middle case 0.4 to 1.0 m off), and the back fences are 1.8 to 3.6 m
@@ -96,11 +96,12 @@ def _homes(s, xy, away, half: dict, buildings: list, streets: shapely.STRtree) -
     return {side: sorted(homes, key=lambda h: h.lo + h.hi) for side, homes in out.items()}
 
 
-def plan(s, xy, heading, half_l, half_r, buildings: list, ways: list = (), fences: list = (), drives: list = ()
-         ) -> tuple[list[shapely.LineString], dict]:
+def plan(s, xy, heading, half_l, half_r, buildings: list, ways: list = (), fences: list = (), drives: list = (),
+         grounds: list = ()) -> tuple[list[shapely.LineString], dict]:
     """The lines of the fences made up beside a route, from the road back or along the backs, to be placed and built with the
     mapped ones; and how many gaps between houses it has. `ways`: the streets and driveways mapped beside it
-    (`streets.Street`s); `fences`: the mapped fences and walls, as lines; `drives`: the ground of the made-up driveways."""
+    (`streets.Street`s); `fences`: the mapped fences and walls, as lines; `drives`: the ground of the made-up driveways;
+    `grounds`: sports grounds and car parks, which belong to no house."""
     s, xy, heading = np.asarray(s, float), np.asarray(xy, float)[:, :2], np.asarray(heading, float)
     stats = {"gaps": 0, "mapped": 0, "made_up": 0}
     buildings = [b for b in buildings if b.geom_type == "Polygon" and not b.is_empty]
@@ -114,14 +115,15 @@ def plan(s, xy, heading, half_l, half_r, buildings: list, ways: list = (), fence
     lanes = [w.line.buffer(DRIVE_M) for w in ways if w.kind not in (streets_core.ROAD, streets_core.PATH)] + list(drives)
     big = [b for b in buildings if b.area >= HOUSE_M2[0]]
     near = {"L": np.asarray(half_l, float), "R": np.asarray(half_r, float)}
-    find = (shapely.STRtree(big), shapely.STRtree(roads), shapely.STRtree(lanes), shapely.STRtree(list(fences)))
+    grounds = [g for g in grounds if not g.is_empty]
+    find = tuple(shapely.STRtree(list(k)) for k in (big, roads, lanes, fences, grounds))
     out: list[shapely.LineString] = []
     rows = []
     for side, homes in _homes(s, xy, away, near, buildings, others).items():
         row: list = []  # the fences of one unbroken row of houses, each with the houses it's between
         for a, b in zip(homes, homes[1:]):
             gap = None if a.corner and b.corner else _gap(
-                a, b, 1.0 if side == "R" else -1.0, find, big, roads, lanes, fences)
+                a, b, 1.0 if side == "R" else -1.0, find, big, roads, lanes, fences, grounds)
             if gap is None:
                 rows.append(row)
                 row = []
@@ -139,14 +141,18 @@ def plan(s, xy, heading, half_l, half_r, buildings: list, ways: list = (), fence
     for row in rows:
         out += _row(row, xy)
         stats["made_up"] += len(row)
+    if grounds:
+        around = shapely.union_all(grounds).buffer(-0.2)
+        out = [part for f in out for part in shapely.get_parts(f.difference(around)) if part.length > 1.0]
     return out, stats
 
 
-def _gap(a: _Home, b: _Home, hand: float, find: tuple, big: list, roads: list, lanes: list, fences: list):
+def _gap(a: _Home, b: _Home, hand: float, find: tuple, big: list, roads: list, lanes: list, fences: list,
+         grounds: list):
     """The fence down the gap between two neighbours: its front end, the way it runs (away from the road), the way along the
     street, and how far back it goes. None where there's no room or no gap, and "mapped" where one is mapped. `hand`: 1 where
     the way along the route is to the left of the way away from the road."""
-    solid, streets, driven, mapped = find
+    solid, streets, driven, mapped, flat = find
     turns = [h.turn for h in (a, b) if abs(h.turn) <= np.radians(SKEW_DEG)]
     d = a.away + b.away
     d /= max(np.hypot(*d), 1e-9)
@@ -185,6 +191,7 @@ def _gap(a: _Home, b: _Home, hand: float, find: tuple, big: list, roads: list, l
 
     depth = [far(big[j]) / 2 for j in solid.query(behind, "intersects") if big[j] is not a.shape and big[j] is not b.shape]
     depth += [far(roads[j]) - STREET_M for j in streets.query(behind, "intersects")]
+    depth += [far(grounds[j]) for j in flat.query(behind, "intersects")]
     deep = float(np.clip(min(depth) if depth else BACK_M, BACK_LEAST_M, BACK_MOST_M))
     return middle + d * front, d, t, max(back + deep, float(max(va.max(), vb.max())) + 1.0) - front
 

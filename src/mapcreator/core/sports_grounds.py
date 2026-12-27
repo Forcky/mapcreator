@@ -83,7 +83,7 @@ ROADSIDE_M = 8.0  # and its ground keeps this far from the middle of the road
 FENCED_M, FENCED_SHARE = 5.0, 0.6  # a court with a mapped fence this near round so much of it has its own
 
 NOTE = ("The sports grounds' outlines and sports are OpenStreetMap's. Where their posts, nets and lines are is worked out",
-        "from each sport's own sizes.")
+        "from each sport's own sizes, and a tennis court with no fence on the map has one made up.")
 
 
 @dataclass(frozen=True)
@@ -398,7 +398,7 @@ def plan(pitches: list[Pitch], blocked: shapely.Geometry | None = None) -> Kit:
                out.panels[clear(*out.panels[:, :4].T)])
 
 
-def _to_the_fence(p: Pitch) -> shapely.Geometry | None:
+def to_the_fence(p: Pitch) -> shapely.Geometry | None:
     """A tennis court's or a row's whole area, to its fence: as mapped, or each court with its run-off. None where it isn't
     one, or is shared with other sports: most of those are a school's or a park's, and open."""
     long, short, *_ = COURTS[TENNIS]
@@ -426,7 +426,7 @@ def _together(areas: list[shapely.Geometry]) -> list[shapely.Polygon]:
 def fences(pitches: list[Pitch], mapped: list[shapely.Geometry] = ()) -> list[shapely.LineString]:
     """The fences round the tennis courts (`settled`) that have none among the `mapped` ones. Courts beside each other are
     in one."""
-    areas = [a for p in pitches if (a := _to_the_fence(p)) is not None]
+    areas = [a for p in pitches if (a := to_the_fence(p)) is not None]
     own = shapely.union_all(list(mapped)).buffer(FENCED_M) if areas and len(mapped) else shapely.Polygon()
     out = []
     for part in _together(areas) if areas else ():
@@ -444,7 +444,7 @@ def run_offs(pitches: list[Pitch], road: shapely.Geometry, taken: list[shapely.G
     out = []
     for ground in (COURT, SEALED, CONCRETE):
         courts = [p for p in pitches if p.ground == ground]
-        areas = [a for p in courts if (a := _to_the_fence(p)) is not None]
+        areas = [a for p in courts if (a := to_the_fence(p)) is not None]
         if not areas:
             continue
         rest = shapely.union_all(_together(areas)).difference(road.buffer(ROADSIDE_M))

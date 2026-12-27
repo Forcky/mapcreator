@@ -110,6 +110,15 @@ def test_it_keeps_clear_of_a_driveway_down_the_gap():
     assert down and all(f.distance(w.line) > yard_fences.DRIVE_M for f in down for w in mapped)
 
 
+def test_none_crosses_a_sports_ground_or_a_car_park():
+    court = shapely.box(200, 30, 260, 60)
+    lines, _ = plan(houses(), grounds=[court])
+    down, _ = split(lines)
+    assert not any(f.intersects(court.buffer(-0.3)) for f in lines)
+    assert [round(f.coords[-1][1], 1) for f in down if 210 < f.coords[0][0] < 250] == [30.0, 30.0]
+    assert {round(f.coords[-1][1], 1) for f in down if f.coords[0][0] > 300} == {36.0}
+
+
 def test_a_house_on_a_corner_has_one_beside_its_neighbour_but_not_across_the_side_street():
     built = houses(count=2)  # 30-45 and 49-64
     side = Street(shapely.LineString([(22, 3), (22, 100)]), 7.0, ROAD)
@@ -150,7 +159,8 @@ def test_the_section_stage_writes_them_and_the_mesh_stage_builds_them(tmp_path):
     assert built.lines == []  # not the map's, so not published as the map's
 
     # A stale file goes.
-    assert section_stage._yard_fences(work, config.load(), SimpleNamespace(**(FLAT | {"yard_fences": False})), c, HALF, HALF) is None
+    off = SimpleNamespace(**(FLAT | {"yard_fences": False}))
+    assert section_stage._yard_fences(work, config.load(), off, c, HALF, HALF) is None
     assert section_stage.yard_fences(work) == []
 
 
