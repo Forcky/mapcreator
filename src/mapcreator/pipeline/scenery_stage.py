@@ -31,13 +31,14 @@ import hashlib
 import json
 import logging
 from collections import Counter
-from dataclasses import asdict
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
 
 import numpy as np
 import shapely
 
 from mapcreator.config import Settings
-from mapcreator.core import canopies, car_parks, sports_grounds
+from mapcreator.core import canopies, car_parks, house_drives, sports_grounds
 from mapcreator.core import coarse_ground, combined
 from mapcreator.core import damp as damp_core
 from mapcreator.core import mesh as base_mesh
@@ -53,13 +54,14 @@ from mapcreator.core import crossing_roads
 from mapcreator.core import gates as gates_core
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import mapped_trees as mapped_core
-from mapcreator.core import parked_cars
+from mapcreator.core import parked_cars, police_car
 from mapcreator.core import pram_ramps as pram_core
-from mapcreator.core import railways
+from mapcreator.core import railways, roof_panels
 from mapcreator.core import streets as streets_core
 from mapcreator.core import retaining_walls
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
+from mapcreator.core import tram_wires
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import water as water_core
 from mapcreator.core.race import barriers as race_barriers
@@ -85,8 +87,8 @@ def _seed(job: Job) -> int:
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     region = job_region(job.waypoints)
     combined.clear(work.stage(STAGE))
-    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
-    sec = np.load(work.root / section_stage.STAGE / "section.npz")
+    c = work.arrays(profile_stage.STAGE, "centreline.npz")
+    sec = work.arrays(section_stage.STAGE, "section.npz")
     # The mesh stage's frame, worked out the same way, so the two stages can run side by side (runner.py).
     frame = mesh_stage.frame_for(c["xy"], c["z"])
     rng = np.random.default_rng(_seed(job))
@@ -157,7 +159,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             pitches = mesh_stage.mapped_sports_grounds(region, settings, xy)
             beside = mesh_stage.beside_streets(region, settings, xy, everything)
             streets = beside[streets_core.SEALED] + beside[streets_core.BARE]
-            streets += [g for kind in mesh_stage.beside_paths(region, settings, c, sec).values() for g in kind]
+            streets += [g for kind in mesh_stage.beside_paths(
+                region, settings, c, sec, section_stage.house_drives(work)).values() for g in kind]
         records = scenery.select_buildings(records, xy, building_clear, scenery.BUILDING_REACH_M)
         footprints = [b.poly for b in records]
         stations = mesh_stage.petrol_stations(region, settings, xy) if records else []
@@ -360,8 +363,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~on_ramp if keep_trees is None else keep_trees & ~on_ramp
         pram_cleared = before - int(keep_trees.sum())
-    # Bus stops (`core.bus_stops`, the section stage's plan): no tree through a shelter or a stop's post.
-    stops_zone = bus_core.zone(section_stage.bus_stops(work, job), section_stage.verge_road(c, sec))
+    # Bus stops (`core.bus_stops`, the section stage's plan): no tree through a shelter or a stop's post, nor through a
+    # tram wire's pole (`core.tram_wires`).
+    stops_zone = _with(bus_core.zone(section_stage.bus_stops(work, job), section_stage.verge_road(c, sec)),
+                       tram_wires.zone(section_stage.tram_poles(work)))
     stops_cleared = 0
     if stops_zone is not None and len(trees):
         shapely.prepare(stops_zone)
@@ -413,8 +418,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Silos, tanks, towers, wind turbines and the like (`core.landmarks`): one standing on its own outline takes the
     # place of the building there, and no tree stands in one.
     on_ways = _with(_with(_with(side_roads_zone(power.ON_ROAD_MARGIN_M), ramps_zone), stops_zone), race_area)
+    country, country_meshes, country_summary = _far_country(region, settings, c, dem, frame, attributions)
     landmark_meshes, landmark_summary, standing = _landmarks(region, settings, job, c, sec, dem, frame, out,
-                                                             attributions, on_ways, records)
+                                                             attributions, on_ways, records, country)
     if standing and footprints:
         same = landmarks.standing_in(records, standing)
         keep_buildings = ~same if keep_buildings is None else keep_buildings & ~same
@@ -453,11 +459,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     meshes = scenery.building_meshes(records, dem.sample, frame, rng, keep=keep_buildings, summary=building_summary,
                                      centre_xy=xy, drawn_ground=base_mesh.beside_road(
                                          xy, c["z"], c["heading"], sec, kerbed.ribbon() if kerbed else None,
-                                         dem.sample), boards=boards)
+                                         dem.sample), boards=boards, solar=_solar_share(region, xy))
 
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,
                                          blocked=_with(on_ways, island_edges))
-    meshes += power_meshes + landmark_meshes
+    meshes += power_meshes + landmark_meshes + country_meshes
     where = vmap.at(trees.xy) if vmap is not None else None
     capped = 0
     if vmap is not None:
@@ -597,9 +603,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     parked_blocked = [g for g in (
         building_clear, side_roads_zone(scenery.BUILDING_CLEAR_M),
         junctions.zone(drive, c["s"], xy, FARM_DRIVE_CLEAR_M) if drive else None, ramps_zone, stops_zone, rail_zone, bases,
-        shapely.union_all([b.poly for b in records if b.kind != buildings_core.CANOPY]) if records else None,
-        shapely.union_all(canopies.forecourts(stations, records)) if stations else None) if g is not None]
-    car_park_summary = _car_parks(parks, xy, trees.xy, out, attributions, sight, parked_blocked)
+        *(b.poly for b in records if b.kind != buildings_core.CANOPY),
+        *(canopies.forecourts(stations, records) if stations else ())) if g is not None] if parks or pitches else []
+    car_park_summary = _car_parks(parks, xy, trees.xy, out, attributions, sight, parked_blocked) | _house_cars(
+        section_stage.house_drives(work), xy, out, sight)
     sports_summary = _sports_grounds(pitches, out, attributions, parked_blocked)
     damp_summary = _damp_road(region, settings, vmap, job, work, c, trees, ground, dem.sample, tunnel_plan, out,
                               attributions)
@@ -611,14 +618,14 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         buildings_core.texture(name).save(textures[name])
         materials[name] = Material(name, name, properties=buildings_core.MATERIAL_PROPS.get(name))
     for name in sorted({m.material for m in power_meshes + landmark_meshes}):
-        if name in far_ground.MATERIALS:
-            materials[name] = far_ground.material(name)
-            if name != far_ground.WATER:
-                continue  # its texture is the library's
-        else:
-            materials[name] = landmarks.material(name)
+        materials[name] = landmarks.material(name)
         textures[name] = out / f"{name}.png"
-        (far_ground.water_texture() if name == far_ground.WATER else landmarks.texture(name)).save(textures[name])
+        landmarks.texture(name).save(textures[name])
+    for name in sorted({m.material for m in country_meshes}):
+        materials[name] = far_ground.material(name)
+        if name in far_ground.DRAWN:
+            textures[name] = out / f"{name}.png"
+            far_ground.texture(name).save(textures[name])
 
     scene = Scene(frame=frame, meshes=meshes, materials=materials, textures={k: str(v) for k, v in textures.items()})
     scene.save(out)
@@ -652,6 +659,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         **({"building_models": building_summary} if building_summary else {}),
         "power": power_summary,
         **({"landmarks": landmark_summary} if landmark_summary else {}),
+        "far_ground": country_summary,
         "meshes": len(meshes),
         "vertices": int(sum(len(m.positions) for m in meshes)),
         "triangles": int(sum(len(m.triangles) for m in meshes)),
@@ -675,6 +683,15 @@ def _clear_of_spawns(xy: np.ndarray, radius: np.ndarray, job: Job, c, sec) -> np
     layout (`layout.spawn_xy`), as the validator measures it: the collider's corners to the spawns' positions."""
     from scipy.spatial import cKDTree
 
+    spots = _spawn_xy(job, c, sec)
+    if not len(xy) or not len(spots):
+        return np.ones(len(xy), bool)
+    gap, _ = cKDTree(spots).query(np.asarray(xy, float))
+    return gap - np.asarray(radius, float) >= SPAWN_CLEAR_M
+
+
+def _spawn_xy(job: Job, c, sec) -> np.ndarray:
+    """Every spawn of every layout (`layout.spawn_xy`), as (east, north) in the region's CRS."""
     from mapcreator.core.layout import RoadModel, layouts_for, spawn_xy
 
     n = len(c["s"])
@@ -684,11 +701,7 @@ def _clear_of_spawns(xy: np.ndarray, radius: np.ndarray, job: Job, c, sec) -> np
         road = RoadModel.from_arrays(c["s"], c["xy"], zero, c["heading"], zero, zero, sec["half_left"],
                                      sec["half_right"], zero, zero, lay.reverse)
         spots.append(spawn_xy(road))
-    spots = np.vstack(spots)
-    if not len(xy) or not len(spots):
-        return np.ones(len(xy), bool)
-    gap, _ = cKDTree(spots).query(np.asarray(xy, float))
-    return gap - np.asarray(radius, float) >= SPAWN_CLEAR_M
+    return np.vstack(spots)
 
 
 def _with(zone, extra):
@@ -700,7 +713,17 @@ def _with(zone, extra):
 
 GARDEN_SEED = 0x6A4DE  # the deciduous garden trees' own generator: `_seed(job)` xor this
 STREET_SEED = 0x57EE7  # the street trees' own generator: `_seed(job)` xor this
+BESIDE_M = 50.0  # round a car park or a sports ground: past the furthest of its bays, posts and nets
 STREET_BUILDING_CLEAR_M = 0.5  # a street tree is left out within this of a building chosen (generic trees keep 3 m)
+
+
+def _at_buildings(xy: np.ndarray, footprints: list) -> np.ndarray:
+    """Whether each of some trees' places is within STREET_BUILDING_CLEAR_M of a building. Only the buildings a tree is
+    at are drawn round and joined: with all of a town's, that took two seconds."""
+    at = shapely.STRtree(footprints).query(shapely.points(xy), "dwithin", 2 * STREET_BUILDING_CLEAR_M)[1]
+    near = shapely.union_all([footprints[k].buffer(STREET_BUILDING_CLEAR_M) for k in np.unique(at).tolist()])
+    shapely.prepare(near)
+    return shapely.contains_xy(near, xy[:, 0], xy[:, 1])
 
 
 def _standard_paths(work: WorkDir, kerbed) -> bool:
@@ -741,9 +764,7 @@ def _mapped_trees(region, settings: Settings, trees: scenery.Trees, vmap, c, roa
         return trees, None, None
     new.xy, keep = mapped_core.off_the_road(new.xy, road_clear)
     if footprints:
-        near = shapely.union_all([b.buffer(STREET_BUILDING_CLEAR_M) for b in footprints])
-        shapely.prepare(near)
-        keep &= ~shapely.contains_xy(near, new.xy[:, 0], new.xy[:, 1])
+        keep &= ~_at_buildings(new.xy, footprints)
     if water is not None:
         new.xy, dry = water_core.onto_banks(water, new.xy, xy)
         keep &= dry
@@ -841,9 +862,7 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
         ok &= ~shapely.contains_xy(road_clear, placed.xy[:, 0], placed.xy[:, 1])
     clear = int((~ok).sum())
     if footprints and ok.any():
-        near = shapely.unary_union([b.buffer(STREET_BUILDING_CLEAR_M) for b in footprints])
-        shapely.prepare(near)
-        ok &= ~shapely.contains_xy(near, placed.xy[:, 0], placed.xy[:, 1])
+        ok &= ~_at_buildings(placed.xy, footprints)
     idx = placed.index[ok]
     where = st.zone(xy, heading, sec["half_left"], sec["half_right"], kerbed, sides, verge_m)
     if verge_m:
@@ -954,6 +973,12 @@ LANDMARKS = "landmarks.json"  # written where the track has any: each one's plac
 LANDMARK_CLEAR_M = 2.0  # no tree's trunk this near a landmark's base
 
 
+def _solar_share(region, xy: np.ndarray) -> float:
+    """How many of the houses here have solar panels, by the state most of the route is in."""
+    lonlat = region.to_lonlat().transform(xy[::50, 0], xy[::50, 1])
+    return roof_panels.share(police_car.jurisdiction_for(region, list(zip(*lonlat))))
+
+
 def _building_credits(b: buildings_core.Building, region) -> list:
     own = buildings_core.credits({b.source}, region)
     return own + [OSM_BUILDING_HEIGHTS] * (b.osm and OSM_BUILDINGS not in own)
@@ -985,11 +1010,18 @@ def _combined_landmarks(found: list, outlines: dict, region) -> list[combined.It
     return items
 
 
+@dataclass
+class Country:
+    """The country past the track's own ground (`core.far_ground`)."""
+    far: far_ground.FarGround
+    ground: Callable  # the elevation all the way out: the track's own, and the far model past it
+
+
 def _landmarks(region, settings: Settings, job: Job, c, sec, dem, frame, out, attributions: list, blocked,
-               records: list) -> tuple[list, dict, list]:
-    """The region's mapped silos, tanks, towers, turbines and the like (`core.landmarks`), with the far ground under
-    those past the track's own (`core.far_ground`): the meshes, a summary ({} where there are none), and the ones
-    standing on the track's own ground."""
+               records: list, country: Country | None) -> tuple[list, dict, list]:
+    """The region's mapped silos, tanks, towers, turbines and the like (`core.landmarks`), those past the track's own
+    ground standing on the `country` there (none without it): the meshes, a summary ({} where there are none), and the
+    ones standing on the track's own ground."""
     (out / LANDMARKS).unlink(missing_ok=True)
     if getattr(region, "landmarks", None) is None:
         return [], {}, []
@@ -999,19 +1031,18 @@ def _landmarks(region, settings: Settings, job: Job, c, sec, dem, frame, out, at
     except Exception as e:  # noqa: BLE001 - any source failure costs the landmarks, not the track
         log.warning("silos, towers and turbines unavailable (%s: %s); building without them", type(e).__name__, e)
         return [], {"source": "unavailable"}, []
+    found = landmarks.out_of_town(found, np.array([b.poly.centroid.coords[0] for b in records]).reshape(-1, 2),
+                                  country.far.town if country is not None else None)
     found = landmarks.once(landmarks.complete(landmarks.adopt_footprints(found, records)))
     outlines = {shapely.to_wkb(b.poly): b for b in records}
     p = landmarks.plan(found, xy, reach.POWER_M,
                        lambda q: scenery.edge_distance(q, xy, c["heading"], sec["half_left"], sec["half_right"])[0],
                        blocked)
-    country, country_meshes = None, []
     if p.far:
-        try:
-            country, country_meshes = _far_country(region, settings, c, dem, frame, p, attributions)
-        except Exception as e:  # noqa: BLE001 - without the ground under them, the far ones aren't built
-            log.warning("no ground past the track's edge (%s: %s); nothing is drawn there", type(e).__name__, e)
-            p.far, p.far_m = [], []
-    built = landmarks.build(p, dem.sample, country.height if country is not None else None, frame,
+        ok = (landmarks.seen(p.far, np.column_stack([xy, c["z"]]), country.ground) if country is not None
+              else [False] * len(p.far))
+        p.far, p.far_m = [a for a, k in zip(p.far, ok) if k], [m for m, k in zip(p.far_m, ok) if k]
+    built = landmarks.build(p, dem.sample, country.far.height if country is not None else None, frame,
                             lambda q, r: _clear_of_spawns(q, r, job, c, sec))
     if not built.records:
         return [], {}, []
@@ -1023,42 +1054,40 @@ def _landmarks(region, settings: Settings, job: Job, c, sec, dem, frame, out, at
     (out / LANDMARKS).write_text(json.dumps({"note": landmarks.ATTRIBUTION_NOTE, **summary, "drawn": built.records},
                                             indent=1), encoding="utf-8")
     log.info("landmarks: %s", json.dumps(summary))
-    return country_meshes + built.meshes, summary, p.near
+    return built.meshes, summary, p.near
 
 
-def _far_country(region, settings: Settings, c, dem, frame, p: landmarks.Plan, attributions: list):
-    """The ground out to the far landmarks the road sees, and its meshes; (None, []) where it sees none. Takes those it
-    doesn't see out of the plan."""
+def _far_country(region, settings: Settings, c, dem, frame, attributions: list) -> tuple[Country | None, list, dict]:
+    """The country past the track's own ground (`core.far_ground`), its meshes and a summary. Where its elevation model
+    can't be read the track ends at the edge of its own ground: (None, [], ...)."""
     from mapcreator.providers.ga import dem_s
 
     xy = c["xy"]
-    far = dem_s.GaDemS(settings.cache_dir, region.epsg)
-    far.load_corridor(xy, max(p.far_m) + far_ground.PAST_M)
+    try:
+        far = dem_s.GaDemS(settings.cache_dir, region.epsg)
+        far.load_corridor(xy, far_ground.OUT_M + far_ground.COARSE_M)
+    except Exception as e:  # noqa: BLE001 - it costs the track its skyline, not the track
+        log.warning("no country past the track's edge (%s: %s)", type(e).__name__, e)
+        return None, [], {"source": "unavailable"}
+    cover = {}
+    try:
+        classes = worldcover.WorldCover(settings.cache_dir, region.epsg)
+        classes.load_corridor(xy, far_ground.OUT_M + far_ground.COARSE_M)
+        cover = {name: far_ground.mostly(classes.classes, k) for name, k in
+                 (("trees", worldcover.TREE), ("town", worldcover.BUILT), ("water", worldcover.WATER))}
+        attributions.append(worldcover.LAND_COVER)
+    except Exception as e:  # noqa: BLE001 - it only colours the hills
+        log.warning("WorldCover unavailable for the far ground (%s: %s); all open country", type(e).__name__, e)
+    country = far_ground.plan(xy, far.sample, dem.sample, **cover)
+    attributions.append(dem_s.ATTRIBUTION)
 
     def ground(e, n):
         own = np.asarray(dem.sample(e, n), float)
         return np.where(np.isfinite(own), own, far.sample(e, n))
 
-    ok = landmarks.seen(p.far, np.column_stack([xy, c["z"]]), ground)
-    p.far, p.far_m = [a for a, k in zip(p.far, ok) if k], [m for m, k in zip(p.far_m, ok) if k]
-    if not p.far:
-        return None, []
-    out_m = max(p.far_m) + far_ground.PAST_M
-
-    def nowhere(e, n):
-        return np.zeros(np.shape(e), bool)
-
-    trees = water = nowhere
-    try:
-        cover = worldcover.WorldCover(settings.cache_dir, region.epsg)
-        cover.load_corridor(xy, out_m + far_ground.COARSE_M)
-        trees, water = (far_ground.mostly(cover.classes, k) for k in (worldcover.TREE, worldcover.WATER))
-        attributions.append(worldcover.LAND_COVER)
-    except Exception as e:  # noqa: BLE001 - it only colours the hills
-        log.warning("WorldCover unavailable for the far ground (%s: %s); all open country", type(e).__name__, e)
-    country = far_ground.plan(xy, out_m, far.sample, dem.sample, trees, water)
-    attributions.append(dem_s.ATTRIBUTION)
-    return country, far_ground.meshes(country, frame)
+    return Country(country, ground), far_ground.meshes(country, frame), {
+        "source": dem_s.ATTRIBUTION.dataset, "reach_m": far_ground.OUT_M, "triangles": len(country.tri),
+        "share": {m: round(float((country.kind == m).mean()), 3) for m in far_ground.MATERIALS}}
 
 
 def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Generator, out,
@@ -1168,6 +1197,12 @@ def _mapped_water(region, settings: Settings, xy: np.ndarray, dem):
     except Exception as e:  # noqa: BLE001 - scenery; the mesh stage draws none then either
         log.warning("trees not kept out of mapped water: %s: %s", type(e).__name__, e)
         return None
+
+
+def _beside(shapes: list, blocked: list) -> shapely.Geometry:
+    """All of `blocked` that's within BESIDE_M of one of `shapes`, joined: what can matter to what stands on them."""
+    parts = shapely.get_parts(np.array(blocked, dtype=object))
+    return shapely.union_all(parts[np.unique(shapely.STRtree(parts).query(shapes, "dwithin", BESIDE_M)[1])])
 
 
 def _clear_of(area: shapely.Geometry, blocked: list) -> shapely.Geometry:
@@ -1416,6 +1451,19 @@ def _farm_rows(farmed, region, job: Job, c, sec, trees_xy: np.ndarray, ground, f
 
 
 CAR_PARKS = "car_parks.npz"  # the bays as planned, for the track stage; written where the track has any
+HOUSE_CARS = "house_cars.npz"  # and the cars on the houses' driveways (`core.house_drives`)
+
+
+def _house_cars(drives: list, xy: np.ndarray, out, sight) -> dict:
+    """The cars on the houses' made-up driveways, planned for the track stage (`HOUSE_CARS`): a summary, {} without any."""
+    (out / HOUSE_CARS).unlink(missing_ok=True)
+    cars = house_drives.parked(drives, xy)
+    if sight is not None and len(cars):
+        cars = cars.subset(~stub_closures.sight_blocked(sight, cars.xy, np.full(len(cars), parked_cars.TALLEST_M)))
+    if not len(cars):
+        return {}
+    car_parks.save(out / HOUSE_CARS, cars)
+    return {"house_cars": len(cars)}
 
 
 SPORTS = "sports_grounds.npz"  # the sports grounds' posts, nets and lines, for the track stage
@@ -1427,7 +1475,7 @@ def _sports_grounds(pitches: list, out, attributions: list, blocked: list) -> di
     if not pitches:
         return {}
     attributions.append(OSM_SPORTS)
-    kit = sports_grounds.plan(pitches, shapely.union_all(blocked))
+    kit = sports_grounds.plan(pitches, _beside([p.shape for p in pitches], blocked))
     if len(kit):
         sports_grounds.save(out / SPORTS, kit)
     summary = {"by_sport": dict(Counter(p.sports[0] if p.sports else "" for p in pitches).most_common()),
@@ -1442,7 +1490,7 @@ def _car_parks(parks: list, xy: np.ndarray, trees_xy: np.ndarray, out, attributi
     if not parks:
         return {}
     attributions.append(OSM_PARKING)
-    planned = car_parks.plan(parks, xy, shapely.union_all(blocked), trees_xy)
+    planned = car_parks.plan(parks, xy, _beside([p.shape for p in parks], blocked), trees_xy)
     if sight is not None and len(planned):
         hidden = stub_closures.sight_blocked(sight, planned.xy, np.full(len(planned), parked_cars.TALLEST_M))
         planned.car[hidden] = -1

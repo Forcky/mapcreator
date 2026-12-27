@@ -67,7 +67,8 @@ def test_a_race_track_s_verge_meets_the_pasture_beside_it_without_a_line():
     verge = Mesh("1GRASS_V000L", "grass", pos, np.tile(np.float32([0, 1, 0]), (3, 1)), pos[:, [0, 2]] / 6.0,
                  np.array([[0, 1, 2]]))
     mesh.race_road([verge])
-    assert np.allclose(verge.uvs, pos[:, [0, 2]] / pasture.tile_m)  # as `mesh.terrain_meshes` lays pasture's
+    assert pasture.warp
+    assert np.allclose(verge.uvs, mesh.warped_uv(pos[:, 0], pos[:, 2], pasture.tile_m))  # as the terrain's pasture
     verge.validate()
     assert mesh.race_verge(grass.TASMANIA.verge) == pasture.texture
     assert mesh.race_verge(grass.SAVANNA_LOOK.verge) == grass.SAVANNA_LOOK.verge
