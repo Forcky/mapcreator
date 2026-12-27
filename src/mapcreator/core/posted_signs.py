@@ -16,7 +16,8 @@ really face.
 MATCH_M of its centreline, not past its ends. With `faces`, its reader must travel within FACES_DEG of the route's
 heading, one way or the other: a sign on a crossing road is neither. Without, a sign left of the road faces the
 traffic that drives on the left of it, and one nearer another road (`others`) than the route is that road's; one
-within ON_LINE_M of the centreline can't be told, and is left out. Without `side`, the point's own side is taken.
+within ON_LINE_M of the centreline can't be told, and is left out. One known only to be on its reader's right, as in a
+median, is the route's where all its traffic goes one way and has the sign on that side. Without `side`, the point's own side is taken.
 
 Only the distance along the road is kept from the point. The sign stands on the road as built, on its verge or
 footpath where every other sign does: points are good to a few metres, which would put some of them on the road.
@@ -143,7 +144,9 @@ def match(signs: Sequence[Sign], s, xy, heading, others: Sequence[shapely.LineSt
         else:
             if abs(left) < ON_LINE_M or (tree is not None and len(tree.query(p, predicate="dwithin", distance=d))):
                 continue
-            facing = 1 if left > 0 else -1
+            if r.side == "right" and (left > 0 or oneway is None or not oneway[i]):
+                continue
+            facing = 1 if left > 0 or r.side == "right" else -1
         if facing < 0 and oneway is not None and oneway[i]:
             continue
         own = "L" if facing > 0 else "R"  # the reader's left

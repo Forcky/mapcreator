@@ -620,7 +620,8 @@ def _mainland_road_survey_attributions() -> dict[str, Attribution]:
 # `ATTRIBUTION` and `COMPLETE`, whether it has every speed sign in the state, and `COMPLETE_RULES` where it has every
 # stop, give way and turn sign too.
 _POSTED_SIGNS = {"VICTORIA": ("vic_speed_signs", "vic.speed_signs"),
-                 "WESTERN_AUSTRALIA": ("wa_road_signs", "wa.road_signs")}
+                 "WESTERN_AUSTRALIA": ("wa_road_signs", "wa.road_signs"),
+                 "ACT": ("act_assets", "act.road_signs")}
 
 
 def _posted_signs_provider(state: str):
@@ -1616,7 +1617,7 @@ def australia(zone: int) -> Region:
                   level_crossings_attribution=(_nsw_level_crossings_attribution() if zone in (54, 55, 56) else
                                                _wa_level_crossings_attribution() if zone in (49, 50, 51, 52) else None),
                   # The road authorities' own signs (`_POSTED_SIGNS`): Victoria's speed signs, and
-                  # Western Australia's regulatory and warning signs.
+                  # Western Australia's and the ACT's regulatory and warning signs.
                   posted_signs=_mainland_posted_signs(epsg),
                   posted_signs_attributions={k: _posted_signs_provider(k).ATTRIBUTION for k in _POSTED_SIGNS},
                   road_points=_road_points(epsg) if zone in (54, 55, 56) else None,

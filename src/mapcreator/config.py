@@ -102,8 +102,8 @@ class Settings:
     # `scripts/mirror_road_survey.py --state wa` writes. On the roads it covers, lanes and shoulders are as wide as it says. Empty
     # means the usual width for the class of road.
     wa_road_survey: str = ""
-    # The ACT Government's speed zones, kerbs, street trees, street lights, safety barriers and land
-    # parcels (`providers/act/assets.py`): the local mirror `scripts/mirror_act.py` writes. Empty means a road in the ACT
+    # The ACT Government's speed zones, kerbs, street trees, street lights, safety barriers, road signs
+    # and land parcels (`providers/act/assets.py`): the local mirror `scripts/mirror_act.py` writes. Empty means a road in the ACT
     # is built from the national data alone.
     act_assets: str = ""
     # The State's bridge records (`providers/tas_list/structures.py`): the local mirror `scripts/mirror_structures.py`
