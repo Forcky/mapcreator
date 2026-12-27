@@ -9,6 +9,8 @@ The roundabouts are planned first: a side road's stub keeps off a ring the route
 
 from __future__ import annotations
 
+from dataclasses import asdict
+
 import numpy as np
 
 from mapcreator.config import Settings
@@ -29,6 +31,7 @@ from mapcreator.core import retaining_walls as retaining_walls_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import profile as pf
 from mapcreator.core import ramps as ramps_core
+from mapcreator.core import road_survey as survey_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import section as sec
 from mapcreator.core import signals
@@ -61,6 +64,8 @@ RETAINING_WALLS = "retaining_walls.json"
 LANES = "lanes.json"
 # The mapped bus stops, and where each one's shelter or bench may stand (`core.bus_stops`).
 BUS_STOPS = "bus_stops.json"
+# A road authority's survey along the route (`core.road_survey`): its barriers for the mesh stage, its lane widths.
+ROAD_SURVEY = "road_survey.npz"
 
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
@@ -76,6 +81,21 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     raw_width = np.array([r.width_m for r in per_run])[c["run"]] * job.width.factor
     width = wrap.back(sec.eased(wrap.s, wrap.out(raw_width)))
     half = width / 2
+    # A road authority's own survey, where the region has one: how wide a lane is. The number of lanes, and a width that's
+    # tagged, stay OSM's. The width without it is kept for centreline.geojson, which is OSM's alone.
+    survey, survey_credits = _road_survey(settings, region, work, c, half)
+    unsurveyed = None
+    if survey is not None:
+        lane_m = np.array([sec.lane_width(r["tags"], p.width_source, sec.loose(p.surface))
+                           for r, p in zip(runs, per_run)])[c["run"]]
+        lanes_wide = raw_width * survey_core.lane_factor(survey, lane_m)
+        least = np.minimum(raw_width, sec.MIN_LANES_WIDTH_M * job.width.factor)
+        lanes_wide = np.maximum(lanes_wide, least)
+        surveyed = wrap.back(sec.eased(wrap.s, wrap.out(lanes_wide)))
+        _combined_widths(work, region, c, lanes_wide, np.isfinite(survey.lane[0]) & np.isfinite(lane_m), survey_credits)
+        if not np.allclose(surveyed, width):
+            unsurveyed, width = width, surveyed
+            half = width / 2
     style = np.array([r.style for r in per_run], dtype=np.int8)[c["run"]]
     unsealed = sec.is_unsealed(style)
     crown = wrap.back(sec.eased(wrap.s, wrap.out(np.where(unsealed, sec.CROWN_UNSEALED, sec.CROWN))))
@@ -85,6 +105,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                              closed=job.circuit)
     beside = any(np.isfinite(d).any() for d in legs.values())
     kerb_plan = _kerbs(job, settings, region, work, c, runs, half, unsealed, legs if beside else None)
+    if survey_credits:  # beside the kerbs' (`_plan_kerbs` writes the file afresh)
+        have = work.read_json(STAGE, ATTRIBUTIONS) if (work.stage(STAGE) / ATTRIBUTIONS).exists() else []
+        work.write_json(STAGE, ATTRIBUTIONS, have + [asdict(a) for a in survey_credits])
     if beside:
         step = float(np.median(np.diff(c["s"])))
         for side, d in legs.items():
@@ -111,8 +134,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     as_it_is = racing and cell_m <= sec.RACE_READ_AS_IS_M
     read_across = racing and cell_m <= sec.RACE_READ_ACROSS_M
 
+    xy = c["xy"]  # once: every look in the file unpacks the array again
+
     def sample_across(rows, offsets):
-        p = c["xy"][rows, None] + n[rows, None] * offsets[..., None]
+        p = xy[rows, None] + n[rows, None] * offsets[..., None]
         return np.asarray(dem.sample(p[..., 0].ravel(), p[..., 1].ravel()), float).reshape(offsets.shape)
 
     if read_across:
@@ -171,6 +196,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                         slope_left=slope_l, slope_right=slope_r, superelevation=e, crown=crown, style=style,
                         unsealed=unsealed, camber_limit=limit,
                         **({"leg_left": legs["L"], "leg_right": legs["R"]} if beside else {}),
+                        **({"unsurveyed_width": unsurveyed} if unsurveyed is not None else {}),
                         **({"lane_marked": lane_marks.rows(marked, c["s"])} if marked["stretches"] else {}),
                         **(kerbs_core.arrays(kerb_plan) if kerb_plan.any() else {}))
     found = route_stage.junctions(work, job)
@@ -292,6 +318,43 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"retaining_walls": wall_summary} if wall_summary is not None else {})
 
 
+def _road_survey(settings: Settings, region, work: WorkDir, c, half) -> tuple[survey_core.Along | None, list]:
+    """The region's road authorities' surveys along the route (`core.road_survey`), and the credits of those used; saved
+    as road_survey.npz for the mesh stage. None on a race track, where no survey covers the road, and where one can't be
+    read: barriers then come from the ground's slope and widths from OSM, as without it."""
+    import logging
+
+    from mapcreator.core import speed_zones
+
+    path = work.stage(STAGE) / ROAD_SURVEY
+    path.unlink(missing_ok=True)
+    source = getattr(region, "road_survey", None)
+    if source is None or race_track.venue(work) is not None:
+        return None, []
+    try:
+        got = source(speed_zones.boxes(c["xy"], pad=SURVEY_PAD_M), settings)
+        if not got:
+            return None, []
+        along = survey_core.project(c["s"], c["xy"], c["heading"], half, half, got)
+    except Exception as e:  # noqa: BLE001 - the road is built as without a survey
+        logging.getLogger(__name__).warning("road survey unavailable (%s: %s); barriers from the ground's slope, lane "
+                                            "widths from the road's class", type(e).__name__, e)
+        return None, []
+    if not along.sources:
+        return None, []
+    np.savez_compressed(path, **along.arrays())
+    return along, [region.road_survey_attributions[k] for k in sorted(along.sources)]
+
+
+def road_survey(work: WorkDir) -> survey_core.Along | None:
+    """The road authorities' surveys along the route, as the section stage found them, or None."""
+    path = work.root / STAGE / ROAD_SURVEY
+    if not path.exists():
+        return None
+    with np.load(path) as f:
+        return survey_core.Along.from_arrays({k: f[k] for k in f.files})
+
+
 def verge_road(c, section, kerbs: kerbs_core.Kerbs | None = None) -> signals._Road:
     """The road as whatever stands beside it needs it (`signals._Road`), from the centreline and section.npz, with the
     section's own kerbs or `kerbs`."""
@@ -410,6 +473,20 @@ def _kerb_use(work: WorkDir, job: Job, settings: Settings, region, c, runs: list
                 credits.append(asdict(a))
         work.write_json(STAGE, ATTRIBUTIONS, credits)
     return zones, summary
+
+
+def _combined_widths(work: WorkDir, region, c, width, surveyed, credits) -> None:
+    """The road's width along the route, for the track's combined data (`core.combined`): OSM's lanes and tagged widths,
+    with a road authority's lane width where it gave one (`surveyed`)."""
+    s = np.asarray(c["s"], float)
+    items = []
+    for a, b in combined.runs(np.round(width, 2), surveyed):
+        from_m, to_m = float(s[a]), float(s[min(b + 1, len(s) - 1)])  # up to the next stretch's first station
+        items.append(combined.Item(combined.along(c["xy"], s, from_m, to_m),
+                                   [OSM, *credits] if surveyed[a] else [OSM],
+                                   {"from_m": round(from_m, 1), "to_m": round(to_m, 1),
+                                    "width_m": round(float(width[a]), 2)}))
+    combined.write(work.stage(STAGE), "road_widths", items, region.to_lonlat())
 
 
 def _retaining_walls(work: WorkDir, settings: Settings, region, c, half_l, half_r) -> dict | None:
@@ -579,6 +656,7 @@ def stubs(work: WorkDir, job: Job) -> list[dict]:
 # Another leg of the route is looked for this far past the road's own half width (`core.own_legs`), twice over: past
 # that, both have room for a kerb, a footpath and the ground behind it.
 LEGS_BESIDE_M = 6.0
+SURVEY_PAD_M = survey_core.DRIFT_M + 50.0  # the surveys are read this far round the route
 # The kerb plan's summary and its sources' credits (`core.kerbs`), for the later stages.
 KERBS = "kerbs.json"
 ATTRIBUTIONS = "attributions.json"

@@ -71,6 +71,7 @@ ALONG_M = 2.0  # a council tree further than this along the road from its neares
 ON_ROAD_M = 1.0  # a council tree up to this inside our kerb face is the reserve's (a build-out the kerb smooths over)
 MAX_MOVE_M = 1.5  # moved further than this to where a tree may stand, it's left out (estimate)
 PAST_BACK_M = 0.3
+PAVING_BACK_M = 0.7  # a generic tree's trunk, up to about 0.6 m in radius, stands this far behind such a path
 VERGE_PATH_M = 2.5  # with verges (`verge_m`), a footpath no wider than this has grass behind it, where its trees go
 VERGE_MOVE_M = 3.0  # and they may move this far to get there: from ON_ROAD_M inside the face to behind a 1.5 m path
 EDGE_M = 0.03  # a tree moved into the band stands this far inside it, clear of the clear zones' edges between stations
@@ -178,7 +179,7 @@ def paving(xy, heading, half_l, half_r, kerbs: kc.Kerbs) -> shapely.Geometry:
         on = (kerbs.k[side] > 0.5) & (kerbs.path[side] <= VERGE_PATH_M)
         if on.any():
             _, back, _ = _outer(half, kerbs, side)
-            parts.append(kc.band(xy, heading, on, side, zero, back + PAST_BACK_M))
+            parts.append(kc.band(xy, heading, on, side, zero, back + PAVING_BACK_M))
     return shapely.union_all(parts) if parts else shapely.Polygon()
 
 
