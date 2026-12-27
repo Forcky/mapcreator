@@ -1661,8 +1661,8 @@ class _TopNear:
 
     BLOCK_M = 100.0
 
-    def __init__(self, meshes: list, frame: LocalFrame, prefixes: tuple[str, ...]):
-        self.frame, self.prefixes = frame, prefixes
+    def __init__(self, meshes: list, frame: LocalFrame, prefixes: tuple[str, ...], block_m: float = BLOCK_M):
+        self.frame, self.prefixes, self.BLOCK_M = frame, prefixes, block_m
         self.meshes = [m for m in meshes if m.name.startswith(prefixes) and len(m.positions)]
         self.lo = np.array([m.positions[:, [0, 2]].min(axis=0) for m in self.meshes]).reshape(-1, 2)
         self.hi = np.array([m.positions[:, [0, 2]].max(axis=0) for m in self.meshes]).reshape(-1, 2)
