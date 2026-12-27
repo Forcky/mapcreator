@@ -19,7 +19,8 @@ A job with `"layouts": "both"` produces:
   ui/reverse/(same)
   ATTRIBUTION.txt
   centreline.geojson             ODbL: the centreline, heights, widths and surface runs the track was built from,
-                                 and the side roads' stubs
+                                 and the side roads' stubs (where a road survey changed the width, the width
+                                 without it: "Lane widths", below)
   combined_data.geojson          ODbL, where OSM's data is put together with another source's: those lists
                                  (docs/data-sources.md)
 ```
@@ -719,7 +720,7 @@ Built in the mesh stage, visual only, in `FURNITURE_n` meshes and a texture atla
 ## Safety barriers (`core/roadside.py`, `core/road_survey.py`)
 
 - **By the ground's slope,** where no survey covers the road: a W-beam rail 1 m beyond the road's edge where the ground 7 m out lies more than 2 m below it, on fine elevation data only.
-- **By a road authority's survey,** where there is one (Victoria's arterial roads, and the barriers the ACT maps), on any elevation data and before the slope rule:
+- **By a road authority's survey,** where there is one (Victoria's arterial roads, and the barriers the ACT maps; Sydney's gives lane widths alone), on any elevation data and before the slope rule:
   - a stretch surveyed with a barrier has one from end to end; where a run of such stretches starts or stops, the slope rule places the end, within the run's last 100 m;
   - a stretch where a barrier is coded as ending carries the slope rule's rail, or the last stretch's barrier for 50 m;
   - a stretch surveyed with none has none, however steep it is;
@@ -729,7 +730,7 @@ Built in the mesh stage, visual only, in `FURNITURE_n` meshes and a texture atla
 - None in a side road's or driveway's mouth, at a level crossing, or on a bridge (its parapet) or in a tunnel, as before.
 - **Mapped barriers side by side:** the one nearer the road is drawn. Where the nearer one starts or ends beside another, the two aren't joined across the verge: the outer one stops there. A barrier seen crossing OSM's line, because that line is metres off, stays on the side most of it is on.
 - **Files:** `03_section/road_survey.npz` (the survey along the stations; `Along.arrays`), and the mesh stage's summary `guard_rails.survey`: metres coded, mapped, by the slope alone, and where the slope wanted a rail the survey says isn't there.
-- **Lane widths** (`core/section.py`, `lane_width`): the survey moves our own lane width, by road class, to the nearer end of its band (or to the measured figure, on Western Australia's State roads), on a sealed road with no `width` in OSM. `section.npz` then also holds `unsurveyed_width`, which is what `centreline.geojson` ships.
+- **Lane widths** (`core/section.py`, `lane_width`): the survey moves our own lane width, by road class, to the nearer end of its band (or to the measured figure, on Western Australia's State roads), on a sealed road with no `width` in OSM. `section.npz` then also holds `unsurveyed_width`, which is what `centreline.geojson` ships: the width from OSM and the road's class, before any kerbs. Sydney's record is many short lines, so a width there over less than 30 m is dropped and a gap of up to 120 m runs evenly from one side to the other (`_hold_lanes`).
 - **Sealed shoulders** (`core/shoulders.py`): seal between the edge line and the grass, in the inner part of the verge and on its slope, named as road (`1ROAD_SH###L`/`R`, or `1ROAD_SHN###` on a road with no centre line; the grass left beside it is `1GRASS_SH###`). The road's own edge stays at the line, so the lanes, the AI's line and `section.npz` don't change. As wide as the middle of the survey's band, an estimate (or as measured, on Western Australia's State roads), but never within 0.3 m of the verge's outer edge: 1.7 m at the most, though the survey has some of 2.4 m and more. Guide posts and barriers stand at least 0.2 m behind it, the posts of signals, signs, bus stops and street lights 0.35 m, and the timing gates and stage boards reach past it. None on gravel, beside a kerb, on a bridge, in a tunnel or in a side road's mouth: it narrows to nothing over 15 m before one.
 
 ## Traffic signals and street-name blades (`core/signals.py`)

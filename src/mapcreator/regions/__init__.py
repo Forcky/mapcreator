@@ -583,7 +583,8 @@ def _mainland_speed_limits_attributions() -> dict[str, Attribution]:
 
 # The road authorities' surveys (`core.road_survey`): each state's outline (`regions.states`), the setting that names its
 # mirror and the provider that reads it, which has `read(path, bbox, epsg, source)` and `ATTRIBUTION`.
-_ROAD_SURVEYS = {"VICTORIA": ("vic_road_survey", "vic.road_survey"),
+_ROAD_SURVEYS = {"NSW": ("nsw_road_widths", "nsw.road_widths"),
+                 "VICTORIA": ("vic_road_survey", "vic.road_survey"),
                  "WESTERN_AUSTRALIA": ("wa_road_survey", "wa.road_survey"),
                  "ACT": ("act_assets", "act.road_survey")}
 
@@ -1673,8 +1674,9 @@ def australia(zone: int) -> Region:
                   speed_limits=_mainland_speed_limits(epsg) if zone in _SPEED_ZONE_MGA else None,
                   speed_limits_attributions=(_mainland_speed_limits_attributions() if zone in _SPEED_ZONE_MGA
                                              else {}),
-                  # The road authorities' surveys (`_ROAD_SURVEYS`): Victoria's (`providers.vic.road_survey`),
-                  # Western Australia's (`providers.wa.road_survey`) and the ACT's (`providers.act.road_survey`).
+                  # The road authorities' surveys (`_ROAD_SURVEYS`): Sydney's State roads (`providers.nsw.road_widths`),
+                  # Victoria's (`providers.vic.road_survey`), Western Australia's (`providers.wa.road_survey`) and the
+                  # ACT's (`providers.act.road_survey`).
                   road_survey=_mainland_road_survey(epsg),
                   road_survey_attributions=_mainland_road_survey_attributions(),
                   # The City of Gold Coast's and Waverley Council's kerb lines (`providers.councils.kerb_lines`), in MGA zone

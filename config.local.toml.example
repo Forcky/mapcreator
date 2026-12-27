@@ -47,6 +47,9 @@
 # Victoria's safety barriers and lane widths (DTP's AusRAP survey, CC BY 4.0), made into one file by
 # `python scripts/mirror_road_survey.py`. Empty: guard rails from the ground's slope, lane widths from the road's class.
 # vic_road_survey = "D:/mirror/vic_road_survey.sqlite"                    # MAPCREATOR_VIC_ROAD_SURVEY
+# How wide the lanes of Sydney's State roads are: the local file written by
+# `python scripts/mirror_road_survey.py --state nsw`. Empty: lane widths from the road's class.
+# nsw_road_widths = "D:/mirror/nsw_road_widths.sqlite"                    # MAPCREATOR_NSW_ROAD_WIDTHS
 # Western Australia's State roads' measured lane widths, sealed shoulders and kerbs (Main Roads WA, CC BY 4.0), made into one file by
 # `python scripts/mirror_road_survey.py --state wa`. Empty: lane widths from the road's class, no shoulders.
 # wa_road_survey = "D:/mirror/wa_road_survey.sqlite"                      # MAPCREATOR_WA_ROAD_SURVEY
