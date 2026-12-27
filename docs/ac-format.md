@@ -19,7 +19,8 @@ A job with `"layouts": "both"` produces:
   ui/reverse/(same)
   ATTRIBUTION.txt
   centreline.geojson             ODbL: the centreline, heights, widths and surface runs the track was built from,
-                                 and the side roads' stubs
+                                 and the side roads' stubs (where a road survey changed the width, the width
+                                 without it: "Lane widths", below)
   combined_data.geojson          ODbL, where OSM's data is put together with another source's: those lists
                                  (docs/data-sources.md)
 ```
@@ -624,6 +625,11 @@ Every footprint within the scenery reach, clear of the road, from 6 m² to 40,00
   - Bare ground on the vegetation map within 30 m of one is sand too, because the mapped outline seldom ends just where the water starts.
   - One whose `surface` is pebbles, gravel or rock stays as the map has it. So does sand in red country (the arid look) that isn't a beach: the ground there is red sand already.
   - No made-up tree stands on a beach, or in a patch of sand up to 2,000 m². Only the look: a car drives on sand as on the grass it replaces.
+- **Benches, bins, post boxes, phone boxes, picnic tables and flagpoles** (`core/street_items.py`) stand where OSM has them, within 40 m of the road's edge. Built by the mesh stage, on the ground and footpaths as drawn.
+  - **Moved** straight out by up to 2.5 m where the road as built is wider than the real one, to 0.9 m behind the kerb or 2 m past the edge of a road with none; left out if that isn't enough. None in a building, a side road's mouth, a driveway or a bus shelter, or on a bridge.
+  - **Facing** as mapped, which 1 in 50 near a road says. The rest have their back to the road, as two mapped benches in three within 8 m of one do.
+  - **Meshes:** `STREET_ITEMS_<k>`, material `street_item`, one for each 250 m of road, 12 to 84 triangles a thing, not drawn past 300 m. Not solid.
+  - **Estimates:** what they look like, one plain shape a kind, with nobody's name or livery.
 - **Solar panels** (`core/roof_panels.py`) lie on the pitched roofs of houses within 250 m of the road: made up, because OSM has them on only 8,000 of the country's buildings.
   - **Which houses:** a share by state, from 67 in 100 in Queensland and South Australia to 27 in Tasmania, drawn by where the house stands. It's the share of homes with them, over the share of homes that are houses, less a tenth for systems that replaced another or are on a business. None on sheds, flats, city blocks, or a footprint of 500 m² or more.
   - **How many and where:** measured on OSM's 6,511 mapped houses of 90 to 500 m² (14 Dec 2026): 22 m² in the middle case, on one to three slopes, the north side more often than any other. An array is whole panels, 1.13 x 1.76 m, one to three rows, 0.3 m clear of the slope's edges.
@@ -719,7 +725,7 @@ Built in the mesh stage, visual only, in `FURNITURE_n` meshes and a texture atla
 ## Safety barriers (`core/roadside.py`, `core/road_survey.py`)
 
 - **By the ground's slope,** where no survey covers the road: a W-beam rail 1 m beyond the road's edge where the ground 7 m out lies more than 2 m below it, on fine elevation data only.
-- **By a road authority's survey,** where there is one (Victoria's arterial roads, and the barriers the ACT maps), on any elevation data and before the slope rule:
+- **By a road authority's survey,** where there is one (Victoria's arterial roads, and the barriers the ACT maps; Sydney's gives lane widths alone), on any elevation data and before the slope rule:
   - a stretch surveyed with a barrier has one from end to end; where a run of such stretches starts or stops, the slope rule places the end, within the run's last 100 m;
   - a stretch where a barrier is coded as ending carries the slope rule's rail, or the last stretch's barrier for 50 m;
   - a stretch surveyed with none has none, however steep it is;
@@ -729,7 +735,7 @@ Built in the mesh stage, visual only, in `FURNITURE_n` meshes and a texture atla
 - None in a side road's or driveway's mouth, at a level crossing, or on a bridge (its parapet) or in a tunnel, as before.
 - **Mapped barriers side by side:** the one nearer the road is drawn. Where the nearer one starts or ends beside another, the two aren't joined across the verge: the outer one stops there. A barrier seen crossing OSM's line, because that line is metres off, stays on the side most of it is on.
 - **Files:** `03_section/road_survey.npz` (the survey along the stations; `Along.arrays`), and the mesh stage's summary `guard_rails.survey`: metres coded, mapped, by the slope alone, and where the slope wanted a rail the survey says isn't there.
-- **Lane widths** (`core/section.py`, `lane_width`): the survey moves our own lane width, by road class, to the nearer end of its band (or to the measured figure, on Western Australia's State roads), on a sealed road with no `width` in OSM. `section.npz` then also holds `unsurveyed_width`, which is what `centreline.geojson` ships.
+- **Lane widths** (`core/section.py`, `lane_width`): the survey moves our own lane width, by road class, to the nearer end of its band (or to the measured figure, on Western Australia's State roads), on a sealed road with no `width` in OSM. `section.npz` then also holds `unsurveyed_width`, which is what `centreline.geojson` ships: the width from OSM and the road's class, before any kerbs. Sydney's record is many short lines, so a width there over less than 30 m is dropped and a gap of up to 120 m runs evenly from one side to the other (`_hold_lanes`).
 - **Sealed shoulders** (`core/shoulders.py`): seal between the edge line and the grass, in the inner part of the verge and on its slope, named as road (`1ROAD_SH###L`/`R`, or `1ROAD_SHN###` on a road with no centre line; the grass left beside it is `1GRASS_SH###`). The road's own edge stays at the line, so the lanes, the AI's line and `section.npz` don't change. As wide as the middle of the survey's band, an estimate (or as measured, on Western Australia's State roads), but never within 0.3 m of the verge's outer edge: 1.7 m at the most, though the survey has some of 2.4 m and more. Guide posts and barriers stand at least 0.2 m behind it, the posts of signals, signs, bus stops and street lights 0.35 m, and the timing gates and stage boards reach past it. None on gravel, beside a kerb, on a bridge, in a tunnel or in a side road's mouth: it narrows to nothing over 15 m before one.
 
 ## Traffic signals and street-name blades (`core/signals.py`)
@@ -961,6 +967,16 @@ OSM has few of the fences round suburban yards, so the gap between two houses sh
 - **What they look like:** a yard's mapped fence without a kind of its own, timber palings or steel sheet in the state's own share, 1.8 m high. An **estimate**, as where they stand is.
 - **Not drawn:** the last metres to the street, which real ones often run on to, low or not at all, and the gates beside the houses: hardly any are mapped.
 - **Files:** `03_section/yard_fences.json` has the counts (`gaps`, `mapped`, `made_up`) and `lines`, in the track's CRS. `04_mesh/mapped_fences.json` counts them in `made_up_m`, and leaves them out of `lines`, so the list published with the track has only fences somebody mapped.
+
+## Letterboxes (`core/letterboxes.py`)
+
+One for each house along a kerbed street, and one where a farm's driveway meets a country road, in every state. Planned by the section stage and built by the mesh stage. **Made up:** no open data has them. Where they stand follows Australia Post's rules for mail delivery points (Appendix 2 of its terms, read 27 Dec 2026): one box "on the property boundary with the footpath or road", facing it, "at the junction of the driveway with the road" where there's a driveway, with the slot 0.9 to 1.2 m above the ground.
+
+- **In town:** 0.3 m inside the back of the footpath as built, 0.55 m beside the house's driveway (mapped or made up) on the side nearer the middle of the house, or in front of the house where it has none. For 95 in 100 of the houses of 60 to 600 m² that face the route and stand 3 to 25 m behind the road's edge. None for a house within 1.5 m of the footpath (it has a slot in its door), on a corner, or where the kerb is broken.
+- **In the country:** beside a mapped driveway (`driveways.json`, `kind` `driveway`) off a stretch with no kerb, 2.7 m from the road's edge, for 80 in 100 of them.
+- **The looks:** in town a brick, rendered or stone pillar 1.2 m high, or a steel box on a post; in the country a drum or a bigger box on a timber post. Which one comes from the house's own place, so it's the same from every road. The shares, the looks and the colours are estimates.
+- **Not solid.** 16 to 60 triangles each, in meshes `LETTERBOX_<k>_<n>`, one per 250 m of road, on the `letterbox` material and its own atlas. Made-up trees keep off them.
+- **Files:** `03_section/letterboxes.json` has the counts (`town`, `country`) and `letterboxes`: `at_m`, `xy`, `faces` (a unit vector), `look` and `colour`.
 
 ## Garage doors (`core/garage_doors.py`)
 

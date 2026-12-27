@@ -381,9 +381,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         keep_trees = ~at_wall if keep_trees is None else keep_trees & ~at_wall
         walls_cleared = before - int(keep_trees.sum())
     # Nor in a street, a driveway or a track beside the road (`core.streets`), or in a fence or wall, mapped or made up
-    # (`core.mapped_fences`, `core.yard_fences`, `sports_grounds.fences`), but for a council's street trees; and no made-up
-    # one in a car park, on a sports ground or on a beach (`core.sand`). A real one stands there, and no car is parked against it. A mapped tree often
-    # stands at a fence, or among parked cars.
+    # (`core.mapped_fences`, `core.yard_fences`, `sports_grounds.fences`), or at a letterbox (`core.letterboxes`), but for a
+    # council's street trees; and no made-up one in a car park, on a sports ground or on a beach (`core.sand`). A real one
+    # stands there, and no car is parked against it. A mapped tree often stands at a fence, or among parked cars.
     streets_zone = shapely.union_all(streets).buffer(STREET_CLEAR_M) if streets else None
     grounds = parks + pitches + sports_grounds.run_offs(pitches, shapely.LineString(xy))
     grounds += [s for s in mesh_stage.mapped_sand(region, settings, xy) if s.treeless] if race_area is None else []
@@ -393,6 +393,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         fences = mesh_stage.mapped_fences(region, settings, c, sec)[0]
         fenced = [f.line for f in fences] + section_stage.yard_fences(work)
         fenced += mesh_stage.court_fences(region, settings, c, fences)
+        fenced += [shapely.Point(b.xy) for b in section_stage.letterboxes(work)]
     yards_zone = _with(yards_zone, shapely.union_all(fenced).buffer(FENCE_CLEAR_M) if fenced else None)
     if streets:
         attributions.append(OSM_STREETS)

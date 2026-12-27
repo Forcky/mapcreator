@@ -102,6 +102,9 @@ class Settings:
     # `scripts/mirror_road_survey.py` writes. On the roads it covers, safety barriers stand where it has them and lanes
     # are as wide as it says (`core/road_survey.py`). Empty means barriers come from the ground's slope alone.
     vic_road_survey: str = ""
+    # How wide the lanes of Sydney's State roads are (`providers/nsw/road_widths.py`): the local mirror
+    # `scripts/mirror_road_survey.py --state nsw` writes. Empty means lane widths come from the road's class alone.
+    nsw_road_widths: str = ""
     # Western Australia's State roads as Main Roads records them (`providers/wa/road_survey.py`): the local mirror
     # `scripts/mirror_road_survey.py --state wa` writes. On the roads it covers, lanes and shoulders are as wide as it says. Empty
     # means the usual width for the class of road.
@@ -176,6 +179,7 @@ def load() -> Settings:
         nsw_speed_limits=get("MAPCREATOR_NSW_SPEED_LIMITS", "nsw_speed_limits", "").strip(),
         wa_speed_limits=get("MAPCREATOR_WA_SPEED_LIMITS", "wa_speed_limits", "").strip(),
         vic_road_survey=get("MAPCREATOR_VIC_ROAD_SURVEY", "vic_road_survey", "").strip(),
+        nsw_road_widths=get("MAPCREATOR_NSW_ROAD_WIDTHS", "nsw_road_widths", "").strip(),
         wa_road_survey=get("MAPCREATOR_WA_ROAD_SURVEY", "wa_road_survey", "").strip(),
         act_assets=get("MAPCREATOR_ACT_ASSETS", "act_assets", "").strip(),
         structures=get("MAPCREATOR_STRUCTURES", "structures", "").strip(),
