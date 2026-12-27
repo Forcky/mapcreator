@@ -57,8 +57,8 @@ class Cadastre:
 
 
 def _get(url: str, params: dict, settings: Settings, tries: int = 4) -> httpx.Response:
-    return patience.ask(url, lambda timeout: httpx.get(url, params=params, timeout=timeout,
-                                                       headers={"User-Agent": settings.user_agent}),
+    return patience.ask(url, lambda timeout: patience.get(url, params=params, timeout=timeout,
+                                                          headers={"User-Agent": settings.user_agent}),
                         lambda r: r, tries=tries)
 
 
