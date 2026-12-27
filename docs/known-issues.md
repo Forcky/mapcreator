@@ -557,7 +557,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Footpaths are where OSM maps them** (`docs/ac-format.md`, "Kerbs and footpaths on town roads"), and from a fifth of main roads' sides (Sydney) to nine in ten (Logan) have none mapped. Those are given one behind a nature strip, as most are, but which streets have a wider strip, or a footpath on one side only, isn't known unless OSM's `sidewalk` tag says so. In Tasmania they stay at the kerb.
 - **A mapped footpath starts and ends where it's mapped,** so it can stop short of a side street's corner, and none crosses a side road or the route.
 - **A street on a bridge or in a tunnel** isn't drawn, so it stops at the abutment.
-- **Driveways OSM doesn't map** are made up for the houses along a kerbed street (`core/house_drives.py`, `docs/ac-format.md`), but not for houses on corners, in Tasmania, or on side streets. Their houses have a window where a garage door should be. **To check in game:** whether the cars on them look right from the road, and what a street full of them costs in frame rate.
+- **Driveways OSM doesn't map** are made up for the houses along a kerbed street (`core/house_drives.py`, `docs/ac-format.md`), but not for houses on corners, in Tasmania, or on side streets. **To check in game:** whether the cars on them look right from the road, and what a street full of them costs in frame rate.
 - **Sealed or gravel** is a guess for most driveways (`docs/ac-format.md`), and 28% of guesses are wrong where it could be checked.
 - **In a region with no ground classes** none is drawn.
 
@@ -566,7 +566,8 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 `core/mapped_fences.py`, `docs/ac-format.md` "Mapped fences, walls and hedges" (Dec 2026). Built and looked at in drawn views on six roads in Melbourne, Geelong and Sydney; not seen in game.
 
 - **To check in game:** the frame rate on a street with most yards fenced (8,000 triangles on a kilometre of John Fawkner Drive, Endeavour Hills); how chain link, bars and pickets look at a distance (alpha test; bars are kept in every mip, chain link fades to its posts and pipe from about 20 m); a car against a fence.
-- **Most yards have no fence:** few towns are mapped as fully as Geelong. Along main roads in seven cities, 5 to 17% of the length has one mapped. None is made up: tried on Melbourne's main roads (Dec 2026), a rule for which yards back onto a road was right for about one in three.
+- **Fences between houses and behind them** are made up where OSM has none (`core/yard_fences.py`), so a real one can stand a metre or two to the side, and the back fence a few metres nearer or further. **To check in game:** the frame rate on a street with a house on every block.
+- **Yards that back onto the road have no fence there** unless it's mapped: along main roads in seven cities, 5 to 17% of the length has one. None is made up: tried on Melbourne's main roads (Dec 2026), a rule for which yards back onto a road was right for about one in three.
 - **What a fence looks like is a guess** wherever it isn't mapped, so a real timber fence can be steel here, and a front fence that's really high can be low.
 - **No gates,** and a gap at a driveway only where OSM maps the driveway.
 - **They stand where OSM has them,** traced from aerial photos, so a metre or two off, and one can run a little into a house or stand off its corner.
