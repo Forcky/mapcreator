@@ -625,6 +625,14 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **The route can make a banned turn.** The router doesn't read turn bans, so a track can turn right under its own NO RIGHT TURN sign.
 - **Side-entry pits aren't drawn.** OSM doesn't map them, and theLIST's stormwater layers (TasWater's) hold none in Hobart (checked 23 Dec 2026).
 
+## Speed humps (`core/speed_humps.py`)
+
+- **AI cars take them too fast** (in game, 27 Dec 2026): 80 to 111 km/h at best, with the slowest pace hint tried, and the faster cars leave the ground. All five finished the race. So they're off unless the job asks for them. A road car takes them well at up to 63 km/h (0.4 g at 38 km/h, 0.6 g at 63).
+- **The height is a guess:** 75 mm for every one, the least the councils' drawings allow. OpenStreetMap doesn't say how high one is.
+- **Only what's mapped.** OpenStreetMap has about 25,000 on Australia's public roads, unevenly: a street with none here may have some.
+- **Not built:** islands, chicanes, chokers, dips and rumble strips, and anything on a side road.
+- **The kerb runs past a hump at its usual height,** so where a real raised crossing meets the footpath at one level, ours has a step of about 75 mm.
+
 ## Lane arrows (`core/lane_marks.py`)
 
 - **Not seen in the game yet.** To check: the arrows read right from the driver's seat, the paint doesn't flicker at a distance (15 mm over the road), and the road's texture shows no seam where its centre line stops.

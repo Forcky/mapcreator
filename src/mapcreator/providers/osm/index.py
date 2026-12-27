@@ -126,7 +126,7 @@ ROAD_CLASSES = frozenset(DRIVABLE.split("|"))
 # The nodes of drivable roads the index keeps, with their tags (layout 4): those tagged `highway` with one of these,
 # or carrying any `crossing` or `traffic_sign` tag. Traffic signals and the crossings at them (and their
 # `traffic_signals:direction`), stop and give-way signs, and mapped signs, for the signals and signs a track draws. Since
-# December 2026 any `traffic_calming` tag too, for speed humps, which nothing draws yet: an index built before says so in
+# December 2026 any `traffic_calming` tag too, for the speed humps (`core.speed_humps`): an index built before says so in
 # its metadata (`has_traffic_calming`) and answers everything else.
 ROAD_NODE_HIGHWAY = frozenset({"traffic_signals", "stop", "give_way", "crossing"})
 TRAFFIC_CALMING = "traffic_calming"

@@ -233,7 +233,8 @@ def drawn_zone(records: Sequence[dict], road: signals._Road, clear_m: float):
 def _post_xy(road: signals._Road, side: str, i: int) -> np.ndarray:
     """Where the stop's post stands at station i, as `signals._Road.place` puts it (which also records it as drawn)."""
     kerbed = road.kerbs.offset(side, i, kerbs_core.POST_BEHIND_M) if road.kerbs is not None else None
-    return road.xy[i] + _axes(road, side, i)[1] * (road.half[side][i] + (POST_OFFSET_M if kerbed is None else kerbed))
+    beyond = road.verge(i, side, POST_OFFSET_M) if kerbed is None else kerbed
+    return road.xy[i] + _axes(road, side, i)[1] * (road.half[side][i] + beyond)
 
 
 # =====================================================================================================================
