@@ -75,10 +75,18 @@ MATERIALS = {"bark": ("bark.dds", "bark_nm.dds"), "leaves": ("leaves.dds", "leav
 LOD_SIDES = ((10, 6, 4), (7, 4, 3), (5, 3, 0))
 LOD_CARDS = (1.0, 0.5, 0.22)
 LOD_CARD_SCALE = (1.0, 1.3, 1.85)
+
+
+def _street_atlas():
+    from mapcreator.core import street_models  # it imports this module
+
+    return street_models.atlas()
+
+
 # Materials drawn on square cards, and the picture each wears: their cards are written cut to what's on them
 # (`leaf_outline`), in every LOD but the last, whose cards are too small on the screen to be worth the triangles. Not the
 # bushes': their picture fills its square, so a cut takes off an eighth for twice the triangles.
-CARDS = {"leaves": sprites.leaf_sprays}
+CARDS = {"leaves": sprites.leaf_sprays, "street": _street_atlas}
 # The lighter trees, for VR and older PCs (`Job.lighter_trees`): fewer of them away from the road (`thinned`).
 LIGHTER_KEEP_M = 25.0  # every tree this near the road's edge stays: further than a trunk is solid (`scenery.TRUNK_REACH_M`)
 # How near a taller tree that stays one goes, as a share of its own height: at LIGHTER_KEEP_M, and from LIGHTER_SPACED_M.

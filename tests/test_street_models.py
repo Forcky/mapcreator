@@ -6,7 +6,7 @@ import zipfile
 import numpy as np
 import pytest
 
-from mapcreator.core import scenery, species, sprites, street_models, treefx
+from mapcreator.core import leaf_outline, scenery, species, sprites, street_models, treefx
 from mapcreator.core import street_trees as st
 
 NAMES = treefx.STREET_MODELS
@@ -24,9 +24,9 @@ def tex():
 
 
 def _card_area(model, height: float) -> float:
-    """The leaf cards' area at the nearest LOD, m², drawn `height` tall: what costs frame rate (overdraw)."""
+    """The leaf cards' area at the nearest LOD, m², as written and drawn `height` tall: what costs frame rate (overdraw)."""
     total = 0.0
-    for material, g in model.lods[0].items():
+    for material, g in treefx.written(model)[0].items():
         if material != "bark":
             p = g.pos[g.tri]
             total += np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1).sum() / 2
@@ -37,12 +37,52 @@ def test_the_models_are_light(lib):
     for name, model in lib.items():
         tris = model.triangles
         assert tris[0] <= 850 and tris == sorted(tris, reverse=True) and tris[-1] < tris[0] / 3, (name, tris)
-        assert _card_area(model, 12.0) <= 800, name
+        assert _card_area(model, 12.0) <= 400, name
     # Lighter than what drew the same tree before: a young street tree was a small wattle crown, 2,120 triangles.
     small = treefx.model("deciduous_small")
     for name in ("plane_tree", "shade_tree", "evergreen_tree", "jacaranda", "she_oak_tree"):
         assert lib[name].triangles[0] < small.triangles[0] / 2.5, name
-        assert _card_area(lib[name], 7.0) < 0.5 * _card_area(small, 7.0), name
+        assert _card_area(lib[name], 7.0) < 0.3 * _card_area(small, 7.0), name
+
+
+def test_leaves_are_cut_from_their_cards_and_none_that_shows_is_lost(lib):
+    levels = leaf_outline._alphas(street_models.atlas())
+    for cell in (street_models.SHADE, street_models.EVERGREEN, street_models.FERNY, street_models.NEEDLES):
+        shape = leaf_outline.outline(levels, street_models.uv_cell(cell))
+        assert shape is not None and len(shape) <= leaf_outline.SIDES, cell  # a clump too near its cell's edge can't be cut
+    for name in street_models.CROWNS:
+        whole, cut = lib[name].lods, treefx.written(lib[name])
+        for lod in (0, 1):
+            assert len(cut[lod]["street"].tri) == 2 * len(whole[lod]["street"].tri), name
+        assert cut[2]["street"] is whole[2]["street"] and cut[0]["bark"] is whole[0]["bark"]
+    palm = lib["palm_feather"]  # its fronds are strips, not cards
+    assert treefx.written(palm)[0]["street"] is palm.lods[0]["street"]
+
+
+def test_a_crown_has_no_gap_through_it_and_little_drawn_twice(lib):
+    """Dec 2026: with a leaf card on every side of every clump, planes cost 3.9% of the frame rate on Lygon Street. The ones
+    inside the crown are left out, and from the ground a crown must look as full as with them."""
+    atlas = np.asarray(street_models.atlas())[..., 3] > 127
+    grid = (np.arange(24) + 0.5) / 24
+    across, down = (v.reshape(1, -1, 1) for v in np.meshgrid(grid, grid))
+    for name in street_models.CROWNS:
+        g = lib[name].lods[0]["street"]
+        height = lib[name].box[0]
+        (a, b, _, d), (ta, tb, _, td) = (v.reshape(-1, 4, v.shape[1]).transpose(1, 0, 2)[:, :, None] for v in (g.pos, g.uv))
+        uv = ta + across * (tb - ta) + down * (td - ta)
+        leaf = atlas[(uv[..., 1] * atlas.shape[0]).astype(int), (uv[..., 0] * atlas.shape[1]).astype(int)]
+        at = a + across * (b - a) + down * (d - a)
+        card = np.broadcast_to(np.arange(len(at))[:, None], leaf.shape)[leaf]
+        for turn in np.arange(0, np.pi, np.pi / 6):  # from the side, in squares a sixtieth of the height across
+            side = at[leaf] @ [np.cos(turn), 0, np.sin(turn)]
+            pixel = np.column_stack([side, at[leaf][:, 1]]) // (height / 60)
+            seen = np.unique(pixel, axis=0)
+            layers = len(np.unique(np.column_stack([pixel, card]), axis=0)) / len(seen)
+            middle = np.abs(seen[:, 0]) <= 5  # up the crown's middle: a gap there shows the sky through the whole tree
+            low, high = np.percentile(seen[middle][:, 1], (5, 95))
+            here = seen[middle & (seen[:, 1] >= low) & (seen[:, 1] <= high)]
+            assert len(here) > 0.85 * 11 * (high - low + 1), (name, turn)
+            assert layers < 4.2, (name, turn, layers)
 
 
 def test_every_lod_keeps_the_outline(lib):

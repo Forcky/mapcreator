@@ -98,12 +98,13 @@ def _tier(d, w: int, h: int, rng) -> None:
     d.line([(w / 2, 0), (w / 2, 0.93 * h)], fill=(96, 82, 62, 255), width=int(0.045 * w))
 
 
-def _clump(d, size: int, name: str, rng, *, leaves: int, length: float, width: float) -> None:
-    """A rounded clump of overlapping leaves, dark ones first and light ones over them, with a ragged edge."""
+def _clump(d, size: int, name: str, rng, *, leaves: int, length: float, width: float, reach: float) -> None:
+    """A rounded clump of overlapping leaves, dark ones first and light ones over them, with a ragged edge. `reach`: how far
+    from the middle they go; far enough inside the cell that its corners can be cut off (`leaf_outline`)."""
     lumps = rng.uniform(0.86, 1.06, 9)
     for k in range(leaves):
         a, r = rng.uniform(0, 2 * np.pi), np.sqrt(rng.random())
-        edge = (0.42 - length / 2) * np.interp(a, np.linspace(0, 2 * np.pi, 10), np.r_[lumps, lumps[0]])
+        edge = (reach - length / 2) * np.interp(a, np.linspace(0, 2 * np.pi, 10), np.r_[lumps, lumps[0]])
         x, y = size * (0.5 + r * edge * np.cos(a)), size * (0.5 + r * edge * np.sin(a))
         lit = 0.62 + 0.5 * k / leaves + 0.12 * (0.5 - y / size)
         out = np.arctan2(y - 0.5 * size, x - 0.5 * size) + rng.normal(0, 0.9)
@@ -167,8 +168,8 @@ def atlas(seed: int = 37) -> Image.Image:
             _needles(d, w, rng)
         else:
             broad = name == SHADE
-            _clump(d, w, name, rng, leaves=210 if broad else 260, length=0.12 if broad else 0.105,
-                   width=0.085 if broad else 0.05)
+            _clump(d, w, name, rng, leaves=400 if broad else 260, length=0.082 if broad else 0.105,
+                   width=0.056 if broad else 0.05, reach=0.4 if broad else 0.42)
         out.paste(sprites._downsample(img, (x1 - x0, y1 - y0)), (x0, y0))
     return sprites.solid_fill(out)
 
@@ -288,7 +289,11 @@ def _tiers(name: str, seed: int) -> TreeModel:
     return TreeModel(name, lods)
 
 
-BURIED = 0.5  # a leaf card nearer than this to a clump's middle, a share of its radius, is inside it: left out
+# Leaf cards left out, as others stand in front of them from every side: each one drawn costs the graphics card its leaves'
+# pixels again, behind the ones that show.
+BURIED = 0.5  # nearer than this to a clump's middle, a share of its radius
+INWARD = -0.5  # on the side of its own clump towards the crown's middle: the cosine from straight out. Not in the last LOD,
+# whose few cards show gaps without them
 
 
 @dataclass(frozen=True)
@@ -348,7 +353,7 @@ def _lobes(name: str, c: Crown, seed: int) -> TreeModel:
                 way = np.array([flat * np.cos(a), z[k], flat * np.sin(a)])
                 centre = at + way * size * [1, c.flat, 1] * rng.uniform(0.62, 0.82)
                 near = np.linalg.norm((centre - middles) / (sizes[:, None] * [1, c.flat, 1]), axis=1)
-                hidden = (near < BURIED).any()
+                hidden = (near < BURIED).any() or (lod < 2 and way @ _unit(at - middle + 1e-9) < INWARD)
                 face = _unit(way + 0.35 * _unit(at - middle + 1e-9) + rng.normal(0, 0.28, 3))
                 if c.droop:
                     face = _unit(face * [1, 1 - c.droop, 1] + 1e-6)
@@ -382,7 +387,7 @@ PALMS = {
 CROWNS = {
     # A plane: a clean pale trunk and a broad, full crown.
     "plane_tree": Crown(9.7, 0.24, 0.17, sprites.SMOOTH_BARK, SHADE,
-                        ((6, 0.45, 0.24, 0.15), (5, 0.66, 0.19, 0.155), (3, 0.84, 0.075, 0.135)), (11, 7, 4), 1.08),
+                        ((6, 0.45, 0.24, 0.15), (5, 0.66, 0.19, 0.155), (3, 0.84, 0.075, 0.135)), (11, 7, 4), 1.12),
     # Figs, brush box, lilly pillies: a dense dark dome.
     "evergreen_tree": Crown(9.7, 0.2, 0.17, sprites.GREY_BARK, EVERGREEN,
                             ((6, 0.42, 0.2, 0.15), (5, 0.58, 0.18, 0.165), (3, 0.77, 0.08, 0.16)), (11, 7, 4), 1.05),
