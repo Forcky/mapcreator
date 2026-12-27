@@ -447,7 +447,7 @@ A CSP Lua app that shows the road's name and number, its speed limit and the dis
   With them go `version` (the app takes only 1), `length_m`, the licence and the credits. A race track has no such file.
 - **A camera counts as on the road** within 20 m of its middle, if no other road is nearer by 2 m or the nearer one has the same name (a divided road's other carriageway). Cameras within 60 m of each other are one, and each is warned of both ways: the map doesn't say reliably which way one looks.
 - **The warning** comes 12 seconds ahead, never under 200 m or over 500. The flash is for more than 3 km/h over the limit there, or over the camera's own where the road's isn't known.
-- **To confirm in game:** the app has been run only outside it, its Lua against real tracks' files with the game's calls stood in for (`tests/test_road_guide.py`).
+- **Seen in game** (28 Dec 2026, CSP 0.2.11): Content Manager installs the zip, and the names, limits, distance left, camera warning and flash work on both layouts of a road, its tick boxes too. School zones and circuits have only been run outside the game (`tests/test_road_guide.py`). The settings window opens on top of the app's own until it's moved.
 
 ### Grass FX (`core/grass.py`, `core/grassfx.py`)
 
