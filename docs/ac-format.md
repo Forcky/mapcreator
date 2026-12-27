@@ -38,7 +38,7 @@ A job with `"layouts": "both"` produces:
   - The exception is a mesh a track script turns (a wind turbine's rotor, "Silos, towers and wind turbines"): it's the one child of a dummy `MC_ROTOR_<k>` at its hub, with its vertices about that point, because CSP can move and turn nodes but not meshes (acc-lua-sdk `lib_scene.lua`).
 - **Meshes:**
   - At most 65,535 vertices each, because indices are u16.
-  - Each vertex is 44 bytes: position, normal, uv, tangent. Normals and tangents are rounded to 1/1024 (`kn5.DIRECTION_STEP`), at most 0.05 of a degree, because their last digits were a third of a download.
+  - Each vertex is 44 bytes: position, normal, uv, tangent. Normals are rounded to 1/1024 (`kn5.DIRECTION_STEP`), at most 0.05 of a degree, because their last digits were a third of a download. So are the tangents of a material with more textures than `txDiffuse`; only a shader with a normal map reads them, so those of the rest (all of ours) are rounded to 1/64 (`kn5.UNREAD_STEP`), at most 0.8 of a degree.
   - Triangles wind counter-clockwise when seen from above, so face normals point up.
   - lodIn and lodOut are both 0, meaning always drawn, but for the lodOut of paddock fences and spectators, which showed no effect in game ("Paddock fences").
 - **Axes:** AC x = east, y = up, z = −north, in metres around a local origin. That's a rotation, not a mirror, so winding is preserved.
