@@ -134,7 +134,9 @@ def test_the_ground_stays_under_the_road_and_meets_what_s_beside_it():
     under = laid - z
     assert np.allclose(under[60, np.abs(x[60]) == 5], ground.UNDER_M[0], atol=1e-4)
     assert np.allclose(under[60, np.abs(x[60]) <= 3], ground.UNDER_M[2], atol=1e-4)
-    assert np.allclose((z - data)[60, (np.abs(x[60]) > 5) & (np.abs(x[60]) < 40)], 1, atol=1e-4)  # the track's own ground
+    assert np.allclose((z - data)[60, (np.abs(x[60]) > 6) & (np.abs(x[60]) < 40)], 1, atol=1e-4)  # the track's own ground
+    # That's a bank half a metre over the road: next to it, it starts level with the road, and never comes up through it.
+    assert np.allclose(z[60, np.abs(x[60]) == 6], (10.5 + 0.05 * x[60])[np.abs(x[60]) == 6], atol=1e-4)
     assert np.allclose((z - data)[60, np.abs(x[60]) > 100], 0, atol=1e-4)  # the height data's
 
 
@@ -194,6 +196,12 @@ def test_grass_takes_the_ground_s_colour_and_keeps_its_own_stalks():
     assert np.array_equal(im[..., 3], np.asarray(atlas, float)[..., 3])
 
 
+def test_light_comes_through_a_leaf():
+    m = formats.material("grass", "/c.png", leaf=True)
+    assert m["Stages"][0]["subSurface"] is True and m["invertBackFaceNormals"] is True
+    assert "subSurface" not in formats.material("road", "/c.png")["Stages"][0]
+
+
 def test_ground_cover_grows_where_grass_does():
     look = grass.TASMANIA
     assert plants.cover("c", "l", "m", grass.BY_KEY[grass.FOREST], look) is None
@@ -239,17 +247,20 @@ def test_the_ground_never_comes_through_the_road(level):
     stored, *_ = formats.read_ter((root / "theTerrain.ter").read_bytes())
     z = stored * (block["maxHeight"] / formats.HEIGHT_STEPS) + block["position"][2]
     grid = ground.Grid(*block["position"][:2], block["squareSize"], len(stored))
-    seen = 0
+    seen, verges = 0, set()
     for o in check.objects(root):
         if o["class"] == "TSStatic" and o["name"].startswith("built"):
             assert o["collisionType"] == "Visible Mesh Final"
             for p in formats.read_dae((root / o["shapeName"].removeprefix("/levels/the_block/")).read_text(encoding="utf-8")).values():
+                if p.material.startswith("the_block_grass"):
+                    verges.add(p.material)
                 if p.material == "the_block_road":
                     pos = p.pos + o["position"]
                     middle = pos[p.tri].mean(axis=1)
                     seen += len(middle)
                     assert (middle[:, 2] - grid.height(z, middle)).min() > 0
     assert seen > 1000
+    assert any("_by_terrain" in v for v in verges)  # its grass is coloured for the ground beside it
 
 
 def test_a_player_starts_on_the_road_and_the_traffic_knows_it(level):
@@ -268,6 +279,11 @@ def test_a_player_starts_on_the_road_and_the_traffic_knows_it(level):
     assert sum(o["class"] == "DecalRoad" for o in objects) > 1
     geo = json.loads((root / "side_roads.geojson").read_text(encoding="utf-8"))
     assert geo["features"] and all(f["properties"]["license"] == "ODbL-1.0" for f in geo["features"])
+
+
+def test_it_s_morning_as_the_game_counts_time_today(level):
+    day = next(o for o in check.objects(level[0] / "levels" / "the_block") if o["class"] == "TimeOfDay")
+    assert day["enableStartTimeFallBack"] is False and day["startTime"] == day["time"] == 0.9
 
 
 def test_the_check_finds_what_s_wrong(level, tmp_path):

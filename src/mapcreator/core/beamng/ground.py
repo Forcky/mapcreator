@@ -16,6 +16,7 @@ from mapcreator.core.beamng import formats
 UNDER_M = 0.03, 0.15, 0.3
 # The meshes' ground, cut and built up for the road, gives way to the height data over these distances from the road.
 MESH_TO_M, DATA_FROM_M = 40.0, 90.0
+HELD_SLOPE = 0.4  # the most (m a post) a verge is carried on up or down past its edge
 WATER_BED = 0.25, 0.15, 2.0  # how fast it deepens from the shore (m a metre), and its least and greatest depth
 
 
@@ -105,6 +106,22 @@ def filled(z: np.ndarray) -> np.ndarray:
     return z[tuple(near)]
 
 
+def _held_down(z: np.ndarray, laid: np.ndarray) -> np.ndarray:
+    """`z` with the posts just outside the laid meshes no higher than the mesh beside them would be, carried on that far.
+    A bank that rises straight from the verge would otherwise come up through it, a square at a time, in a jagged line."""
+    top = np.pad(laid, 2, constant_values=np.nan)
+    size = laid.shape
+    most = np.full(size, np.inf, np.float32)
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            if not dx and not dy:
+                continue
+            next_to, past = (top[2 + k * dy:2 + k * dy + size[0], 2 + k * dx:2 + k * dx + size[1]] for k in (1, 2))
+            slope = np.clip(np.nan_to_num(next_to - past), -HELD_SLOPE, HELD_SLOPE)
+            most = np.fmin(most, next_to + slope)
+    return np.where(np.isfinite(laid), z, np.minimum(z, most))
+
+
 def heights(grid: Grid, data: np.ndarray, built: np.ndarray, laid: np.ndarray, water: np.ndarray) -> np.ndarray:
     """The ground at every post (level z). `data`: the height data's; `built`: the track's own ground meshes'; `laid`: the
     top of the road and everything else drawn over the ground; `water`: the ponds' and rivers' surface. NaN where any has
@@ -116,7 +133,7 @@ def heights(grid: Grid, data: np.ndarray, built: np.ndarray, laid: np.ndarray, w
         near = np.clip((DATA_FROM_M - away) / (DATA_FROM_M - MESH_TO_M), 0, 1)
         z = np.where(np.isfinite(built), near * np.nan_to_num(built) + (1 - near) * data, data)
         within = ndimage.distance_transform_edt(on).astype(np.float32)  # in posts: 1 at the outermost
-        z = np.where(on, np.nan_to_num(laid) - np.select([within < 2, within < 3], UNDER_M[:2], UNDER_M[2]), z)
+        z = np.where(on, np.nan_to_num(laid) - np.select([within < 2, within < 3], UNDER_M[:2], UNDER_M[2]), _held_down(z, laid))
     else:
         z = data
     wet = np.isfinite(water) & ~on

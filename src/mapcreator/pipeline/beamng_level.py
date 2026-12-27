@@ -47,6 +47,11 @@ GROUND_MODELS = (("road", "ASPHALT"), ("kerb", "CONCRETE"), ("footpath_concrete"
                  ("gravel", "GRAVEL"), ("dirt", "DIRT"), ("terrain_paved", "ASPHALT"), ("terrain_street", "ASPHALT"),
                  ("terrain_gravel", "GRAVEL"), ("terrain_sand", "SAND"), ("terrain_cut", "DIRT"), ("terrain_bare", "DIRT"),
                  ("terrain_forest", "DIRT"), ("terrain", "GRASS"), ("grass", "GRASS"), ("rail", "METAL"))
+# The verges' own grass is greener than most ground beside it, which shows where no tufts stand on the edge between them:
+# how far (0 to 1) its colour goes to that ground's, on ground where things grow, and how much darker the game draws ground.
+VERGE = "grass"
+VERGE_LIKE_GROUND, GROUND_SHADE = 0.75, 0.93
+GREEN_GROUND = ("terrain", "terrain_tussock", "terrain_woodland", "terrain_rough", "terrain_forest", "terrain_bracken")
 ROUGHNESS = (("water", 0.05), ("far_water", 0.05), ("rail", 0.45), ("solar", 0.2), ("wall_office_glass", 0.25),
              ("wall_shopfront", 0.35), ("roof", 0.7), ("power", 0.6))
 METALLIC = (("rail", 0.8), ("power_metal", 0.6))
@@ -135,6 +140,32 @@ def _part(m, material: str) -> formats.Part:
     return formats.Part(material, from_ac(m.positions), from_ac(m.normals), np.asarray(m.uvs, float), np.asarray(m.triangles))
 
 
+def _verge_parts(level: Level, scene: Scene, part: formats.Part, grid: ground.Grid, beside: np.ndarray, names: list[str]) -> list[formats.Part]:
+    """A piece of verge as one part for each kind of ground beside it, its grass coloured towards that ground's. `beside`:
+    the nearest ground at every post, as an index into `names`."""
+    at = np.round((part.pos[part.tri].mean(axis=1)[:, :2] - (grid.x0, grid.y0)) / grid.cell).astype(int).clip(0, grid.size - 1)
+    kind, out = beside[at[:, 1], at[:, 0]], []
+    for k in np.unique(kind):
+        name = names[k] if k < len(names) else ""
+        used, tri = np.unique(part.tri[kind == k], return_inverse=True)
+        out.append(formats.Part(_verge_material(level, scene, name) if name in GREEN_GROUND else part.material,
+                                part.pos[used], part.nrm[used], part.uv[used], tri.reshape(-1, 3)))
+    return out
+
+
+def _verge_material(level: Level, scene: Scene, ground_name: str) -> str:
+    name = f"{level.name}_{VERGE}_by_{ground_name}"
+    if name in level.materials.get("art/shapes/world", {}):
+        return name
+    im = _picture_of(scene, scene.materials[VERGE].texture).convert("RGB")
+    texture = scene.materials[ground_name].texture if ground_name in scene.materials else grass.BY_MATERIAL[ground_name].texture
+    want = np.array(textures.mean_colour(_picture_of(scene, texture).convert("RGB"))) * GROUND_SHADE
+    tint = 1 + VERGE_LIKE_GROUND * (want / np.maximum(textures.mean_colour(im), 1) - 1)
+    im = Image.fromarray(np.clip(np.asarray(im, float) * tint, 0, 255).round().astype(np.uint8))
+    return level.material("art/shapes/world", formats.material(
+        name, level.picture(f"{VERGE}_by_{ground_name}", im), ground=_first(GROUND_MODELS, VERGE, "")))
+
+
 def _joined(parts: list[formats.Part]) -> formats.Part:
     at = np.cumsum([0] + [len(p.pos) for p in parts])
     return formats.Part(parts[0].material, *(np.concatenate([getattr(p, k) for p in parts]) for k in ("pos", "nrm", "uv")),
@@ -192,8 +223,9 @@ def _height_data(dem, frame, grid: ground.Grid) -> np.ndarray:
     return z
 
 
-def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> tuple[dict, np.ndarray, list[str]]:
-    """The terrain block, its files and materials. Returns (the object, its heights, its materials' names)."""
+def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> tuple[dict, np.ndarray, list[str], np.ndarray]:
+    """The terrain block, its files and materials. Returns (the object, its heights, its materials' names, the nearest
+    ground's at every post, under the road too)."""
     own = [m for m in scene.meshes if m.name.startswith("1GRASS_T")]
     built, _ = ground.rasterise(grid, _corners(own))
     laid, _ = ground.rasterise(grid, _corners(m for m in scene.meshes if m.renderable and m.name.startswith(LAID)))
@@ -217,10 +249,10 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
             layers = np.where(got != 255, got, layers)
     on = np.isfinite(laid)
     deep = ndimage.distance_transform_edt(on) >= 2 if on.any() else on
-    gap = (layers == 255) & ~deep
-    if gap.any():  # beside the road and between the two grounds: whatever's nearest
+    if (layers == 255).any():  # beside the road and between the two grounds: whatever's nearest
         near = ndimage.distance_transform_edt(layers == 255, return_distances=False, return_indices=True)
         layers = layers[tuple(near)]
+    beside = layers.copy()
     names.append(UNDER)
     layers[deep] = len(names) - 1
 
@@ -233,7 +265,7 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
              "terrainFile": level.path("theTerrain.ter"), "materialTextureSet": f"{level.name}_texture_set", "squareSize": grid.cell,
              "maxHeight": span, "screenError": 16, "castShadows": True}
     # What the game has after rounding, for everything that stands on it.
-    return block, (stored.astype(np.float32) * (span / formats.HEIGHT_STEPS) + low), names
+    return block, (stored.astype(np.float32) * (span / formats.HEIGHT_STEPS) + low), names, beside
 
 
 TERRAIN_PX = 1024
@@ -343,7 +375,8 @@ def _grass(level: Level, scene: Scene, look: grass.Look, names: list[str]) -> li
         im = plants.tinted(atlas, textures.mean_colour(_picture_of(scene, texture).convert("RGB")))
         material = level.material(folder, formats.material(
             f"{level.name}_grass_{name}", level.picture(f"grass_{name}", im, folder),
-            opacity=level.picture("grass_o", im.getchannel("A"), folder, "data"), alpha_ref=100, both_sides=True, roughness=0.95))
+            opacity=level.picture("grass_o", im.getchannel("A"), folder, "data"), alpha_ref=100, both_sides=True, roughness=0.95,
+            leaf=True))
         out.append(plants.cover(f"cover_{name}", _layer(level, name), material, ground_class, look))
     return out
 
@@ -445,13 +478,14 @@ def _spawns(c, frame, title: str) -> list[tuple[str, str, np.ndarray, np.ndarray
             ("spawns_top", f"{title}: the highest point", *at(int(np.argmax(z)))), ("spawns_end", f"{title}: the end", *at(end, True))]
 
 
-def _sky(level: Level, lat: float, lon: float) -> list[dict]:
-    return [{"class": "TimeOfDay", "name": "tod", "startTime": 0.9, "time": 0.9, "play": False, "axisTilt": 23.44,
-             "latitude": round(lat, 4), "longitude": round(lon, 4), "year": 2026, "month": 1, "day": 15, "celestialProfile": "earth"},
+def _sky(lat: float, lon: float) -> list[dict]:
+    """A clear morning. Without `enableStartTimeFallBack` turned off, the game takes a quarter of a day off the start time."""
+    return [{"class": "TimeOfDay", "name": "tod", "version": 2, "enableStartTimeFallBack": False, "startTime": 0.9, "time": 0.9,
+             "play": False, "axisTilt": 23.44, "latitude": round(lat, 4), "longitude": round(lon, 4), "year": 2026,
+             "month": 1, "day": 15, "celestialProfile": "earth"},
             {"class": "LevelInfo", "name": "theLevelInfo", "fogDensity": 0.0004, "fogAtmosphereHeight": 800, "visibleDistance": 30000,
-             "nearClip": 0.1, "gravity": -9.80665},
-            {"class": "ScatterSky", "name": "sunsky"},
-            {"class": "CloudLayer", "name": "clouds", "coverage": 0.2, "windSpeed": 0.03, "windDirection": [1, 0], "altitudeKm": 4}]
+             "nearClip": 0.1, "gravity": -9.80665, "globalEnviromentMap": "BNG_Sky_02_cubemap"},  # the game's own spelling, and sky
+            {"class": "ScatterSky", "name": "sunsky"}]
 
 
 # -- the level -----------------------------------------------------------------------------
@@ -486,7 +520,7 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
 
     grid = ground.fitting(c["xy"] - (frame.e0, frame.n0))
     log.info("terrain: %d squares of %g m a side", grid.size, grid.cell)
-    block, z, names = _terrain(level, grid, region.elevation(settings), scene, far)
+    block, z, names, beside = _terrain(level, grid, region.elevation(settings), scene, far)
 
     with tempfile.TemporaryDirectory() as scratch:
         farms = track_stage._FarmGround(work, c, scene)
@@ -506,14 +540,16 @@ def build(work: WorkDir, settings: Settings, out: Path, name: str = "", picture:
                         wide.append(left)
                 elif not m.name.startswith(LEFT_OUT):
                     felt = not m.name.startswith(NOT_FELT) and s not in extras
-                    (solid if felt else small).append(_part(m, _mesh_material(level, s, s.materials[m.material])))
+                    part = _part(m, _mesh_material(level, s, s.materials[m.material]))
+                    of_verge = s is scene and m.material == VERGE
+                    (solid if felt else small).extend(_verge_parts(level, s, part, grid, beside, names) if of_verge else [part])
     roads, side_roads = _roads(level, settings, region, scene, c, sec, grid, z)
     trees = _forest(level, work, scene, far, grid, z)
     cover = _grass(level, scene, look, names)
     spawns = _spawns(c, frame, title)
 
     level.objects("terrain", [block])
-    level.objects("sky_and_sun", _sky(level, lat, lon))
+    level.objects("sky_and_sun", _sky(lat, lon))
     level.objects("built", _statics(level, "built", solid, felt=True, px=SOLID_PX) + _statics(level, "small", small, felt=False, px=SMALL_PX))
     level.objects("far", _statics(level, "far", wide, felt=False, px=1, tile_m=20_000.0) + _statics(level, "water", water, felt=False, px=1, tile_m=2_000.0))
     level.objects("roads", roads)

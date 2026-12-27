@@ -59,7 +59,8 @@ PIECE_M = {"base": (0.12, 0.3), "poa": (0.4, 0.75), "poa_2": (0.4, 0.75), "theme
 OTHER_PIECE_M = (0.4, 0.8)
 BASE_PIECES = 4  # of the eight clumps of fine blades: the game takes eight kinds of plant in a cover
 MOST_KINDS = 8
-COVER_RADIUS_M, COVER_ELEMENTS = 70.0, 40_000
+COVER_RADIUS_M, COVER_ELEMENTS = 70.0, 400_000
+THINNED = {"bracken": 0.3, "bracken_brown": 0.3}  # of what the ordinary track has: a whole plant to a picture
 
 
 def tinted(atlas: Image.Image, ground: np.ndarray) -> Image.Image:
@@ -83,7 +84,8 @@ def cover(name: str, layer: str, material: str, ground: grass.GroundClass, look:
     for i, group in enumerate(look.groups):
         chance = float(settings.get(f"TEXTURE_GROUP_{i}_CHANCE", 0)) * weight
         if chance and group:
-            pieces += [(p, 0.6 * chance * (1.0 if c is None else c) / len(group)) for p, c, _ in group]
+            pieces += [(p, 0.6 * chance * (1.0 if c is None else c) / len(group) * THINNED.get(p.name, 1.0))
+                       for p, c, _ in group]
     pieces = sorted(pieces, key=lambda p: -p[1])[:MOST_KINDS]
     width, height = grassfx.SIZE
     boxes = [p.pixels() for p, _ in pieces]

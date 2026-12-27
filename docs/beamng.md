@@ -12,8 +12,8 @@ python scripts/beamng_level.py WORK_FOLDER OUT_FOLDER
 `OUT_FOLDER/<name>.zip` goes in the `mods` folder of the game's user folder, as it is. The script then checks the level's
 files against each other (`core/beamng/check.py`) and says what it found.
 
-**It hasn't been opened in the game yet.** The files follow the game's public documentation. What that leaves open was settled
-by reading how the levels that come with the game (version 0.41) are written, or is listed at the end.
+**It opens in the game** (version 0.41, 28 December 2026). The files follow the game's public documentation. What that leaves
+open was settled by reading how the levels that come with the game are written, and by trying it.
 
 ## What it's made from
 
@@ -42,8 +42,12 @@ fits when it spans under about 4 km from corner to corner of the map. A longer o
 (`ground.fitting`), which is coarser beside the road; the road itself is a mesh and stays as fine.
 
 The road and its verges lie over the terrain, which is sunk under them (`ground.heights`): 3 cm at the first post in from
-their edge, then 15 cm, then 30 cm. Measured on Grasstree Hill Road at 480,000 points, the ground
-comes through the road at one of them, by 3 mm. Where a bank rises straight from the verge it covers the verge's outer edge.
+their edge, then 15 cm, then 30 cm. The first post outside is never higher than the verge would be there, carried on that far;
+otherwise a bank that rises straight from the verge comes up through it in a jagged line. Measured on Grasstree Hill Road at
+480,000 points, the ground comes through the road nowhere, and through the verges at one point in 10,000. In the game, the first
+thing a wheel meets is within 7 mm of the road's height.
+
+The verges are a mesh, where the game grows no grass, so their picture is tinted towards the ground beside them.
 
 ## Licences
 
@@ -62,8 +66,8 @@ how the game's own levels do it.
 - **Axes:** z is up and y is north, in metres. `core.beamng.from_ac` turns our axes; it's a rotation, so triangles keep their
   winding.
 - **`theTerrain.ter`, version 9:** a byte of version, four of size, the heights (two bytes a post), the layers (one byte a
-  post), then the materials' names, each after its length in one byte †. The first row is the south edge. A height in metres is the stored one times `maxHeight`
-  over 65,536.
+  post), then the materials' names, each after its length in one byte †. The first row is the south edge. A height in metres
+  is the stored one times `maxHeight` over 65,536.
 - **`main/.../items.level.json`:** one JSON object a line. A `SimGroup` loads the folder of its name.
 - **Materials:** version 1.5. A terrain material needs all fifteen of its pictures, and each must have exactly the size the
   level's texture set gives.
@@ -74,11 +78,12 @@ how the game's own levels do it.
 - **`GroundCover`:** a list of `Types`, one object a kind of plant †.
 - **`collisionType`:** `Visible Mesh Final` for a shape a car feels as it's drawn †. `groundType` in a mesh's material says how it
   feels under a tyre †.
+- **`TimeOfDay`** needs `"enableStartTimeFallBack": false`; without it the game takes a quarter of a day off the start time †.
+- **`subSurface`** in a grass material lets light through the blades. Without it they're nearly black †.
 
 ## Not confirmed in the game
 
 - Which way a start faces: the game's own levels don't all agree. The first start is where the road heads nearly due north or
   south, so either way it faces along the road.
-- The sky's clouds: the game's own levels describe theirs with other fields than ours.
 - How strongly the terrain's middle and fine pictures show over ours.
 - Frame rates.
