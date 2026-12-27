@@ -23,7 +23,7 @@ vertices as it shares the ribbon's.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import shapely
@@ -31,7 +31,7 @@ from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.spatial import Delaunay, cKDTree
 
 from mapcreator import cpus, memory
-from mapcreator.core import circuit, classmap, textures
+from mapcreator.core import circuit, class_edges, classmap, textures
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
 from mapcreator.core.section import STYLES, is_unsealed, mesh_key
 from mapcreator.core.textures import GRAVEL_TILE_M, ROAD_TILE_M
@@ -49,8 +49,12 @@ SKIRT_STEPS_M = (2.0, 5.0, 10.0)  # beyond the verge
 CHUNK_M = 200.0
 # Terrain lattice spacing by distance from the centreline: (up to metres, spacing).
 LATTICE = ((60.0, 4.0), (140.0, 8.0), (300.0, 16.0))
-CUT_LEAST_M2 = 0.02  # `cut_along` leaves off, or leaves on, less than this of a triangle
+CUT_WITHIN_M = 50.0  # from the road's middle: its half width and `classmap.CUT_REACH_M`
+# `cut_along` leaves off, or leaves on, less than this of a triangle. At 0.02 a triangle was often left whole where the one
+# beside it was cut: the new point lay on its edge, and hairs of sky showed along footpaths (Dec 2026).
+CUT_LEAST_M2 = 1e-4
 POINT_CLEAR_M = 2.0
+CLASS_EDGE_M = 24.0  # where two ground classes meet, longer edges than this are halved (`core.class_edges`)
 OUTER_LATTICE_M = 32.0  # spacing beyond the last ring, out to the corridor's edge: distant hills, far towers
 LATTICE_BLOCK_M = 512.0  # the lattice is made in blocks this size, skipping those far from the road
 TOUCH_CELL_M, TOUCH_CELLS = 8.0, 1e6  # `may_touch`'s grid: its cells' size, larger where that would be more cells than this
@@ -68,6 +72,18 @@ CROSSING_REACH_M = 12.0
 CROSSING_INSET_M = 0.02
 # Where only one edge runs on into the footprint, its end there is taken within this.
 CROSSING_TAKE_M = 2.0
+# Where the two edges cross further apart in height than this, faces close the gaps the sky would show through
+# (`_step_faces`). On fourteen town and country roads (Dec 2026) 6 of 275 crossings were over 3 cm, the worst 0.2 m; a
+# footpath's square corner over its neighbour's skirt gives 0.1 to 0.3 m.
+STEP_FACE_M = 0.02
+STEP_MESH = "GROUND_STEPS"
+STEP_POINT_M = 0.002  # a face's corner this near a footpath's is the footpath's (32-bit floats, as above)
+# The faces under footpaths' edges that stand over other ground (`path_hems`): this far below them, no less and no more
+# (a deck's path stands higher over the ground), looked for this far outside the edge.
+HEM_MIN_M, HEM_MAX_M = 0.02, 0.6
+HEM_OUT_M = 0.02
+HEM_NEAR_M = 6.0  # a footpath's triangles are no longer than this from their middles
+HEM_UV_M = 3.0
 # Terrain in ground classes (`terrain_meshes(ground=...)`): a class's mesh gathers its triangles from consecutive
 # 400 m chunks until it holds about CLASS_MESH_TRIANGLES, or spans CLASS_MESH_CHUNKS chunks (3.2 km) with at least a
 # quarter of that. So the track has about as many terrain meshes as without classes, not a mesh per class per chunk
@@ -480,7 +496,7 @@ ROAD_TEXTURE = {"road": "road_marked", "road_plain": "road_plain", "gravel": "gr
                 "gravel_narrow": "gravel_road_narrow", "dirt": "dirt_road", "dirt_narrow": "dirt_road_narrow"}
 # A sealed race track's material and texture, in place of `road_plain`'s (`race_road`).
 RACE_ROAD = "road_race"
-RACE_VERGE_TILE_M = 8.0  # pasture's (`grass.CLASSES`)
+RACE_VERGE_TILE_M = 16.0  # pasture's (`grass.CLASSES`)
 
 
 def race_road(meshes: list[Mesh]) -> None:
@@ -495,7 +511,8 @@ def race_road(meshes: list[Mesh]) -> None:
 
 
 def race_verge_uv(pos: np.ndarray) -> np.ndarray:
-    return (np.asarray(pos)[:, [0, 2]] / RACE_VERGE_TILE_M).astype(np.float32)
+    pos = np.asarray(pos)
+    return warped_uv(pos[:, 0], pos[:, 2], RACE_VERGE_TILE_M).astype(np.float32)
 
 
 def race_verge(texture: str) -> str:
@@ -1148,7 +1165,8 @@ def _outline_segments(footprint: shapely.Geometry) -> np.ndarray:
 def _crossings(footprint: shapely.Geometry, pts: np.ndarray, hts: np.ndarray) -> dict:
     """Where the terrain meets two pieces whose outlines cross (a stub's skirt reaching over the road's): by the
     (easting, northing) of each footprint outline vertex that isn't among `pts`, (the point of `pts` the terrain takes
-    there, or None; where else its own point stands; the height at the crossing).
+    there, or None; where else its own point stands; the height at the crossing; each piece's edge there, as its height
+    at the crossing, the point of `pts` the terrain follows it to, and the next one the other way, inside the footprint).
 
     The crossing is neither piece's vertex. A terrain point on it would meet both pieces' edges in T-junctions, and
     rounding to the KN5's 32-bit floats opens those into cracks a fraction of a millimetre wide (Esperance Coast Road,
@@ -1179,7 +1197,8 @@ def _crossings(footprint: shapely.Geometry, pts: np.ndarray, hts: np.ndarray) ->
             at, h = np.concatenate([at - loop, at, at + loop]), np.tile(h, 3)  # round the ring either way
             for k in np.flatnonzero(~known):
                 x = c[k]
-                edges = []  # (height at the crossing, the edge's next point beyond it, how far on, its direction)
+                edges = []  # (height at the crossing, the edge's next point beyond it, how far on, its direction, and
+                #              its next point back, where the terrain runs along it)
                 near = np.asarray(tree.query_ball_point(x, CROSSING_REACH_M), dtype=np.int64)
                 v = pts[near] - x
                 for nb in ((k - 1) % len(c), (k + 1) % len(c)):
@@ -1192,7 +1211,7 @@ def _crossings(footprint: shapely.Geometry, pts: np.ndarray, hts: np.ndarray) ->
                         i = int(np.argmax(np.where(behind, along, -np.inf)))
                         h0, h1 = hts[near[i]], hts[near[j]]
                         edges.append((h0 + (h1 - h0) * -along[i] / (along[j] - along[i]), int(near[j]),
-                                      float(along[j]), u))
+                                      float(along[j]), u, int(near[i])))
                 height = float(np.mean([e[0] for e in edges])) if edges else float(np.interp(s[k], at, h))
                 take, stand = None, x
                 # The ends the terrain may take: inside the footprint, their edges running to them through it all the
@@ -1201,7 +1220,7 @@ def _crossings(footprint: shapely.Geometry, pts: np.ndarray, hts: np.ndarray) ->
                 into = [e for e in edges if shapely.contains_xy(footprint, *pts[e[1]])
                         and shapely.contains(footprint, shapely.LineString([x, pts[e[1]]]))]
                 if into:
-                    _, j, a, _ = min(into, key=lambda e: e[2])
+                    _, j, a, *_ = min(into, key=lambda e: e[2])
                     if len(into) == 2:
                         u1, u2 = into[0][3], into[1][3]
                         half_sin = float(np.sqrt(max(0.0, (1.0 - float(u1 @ u2)) / 2)))  # sin of half their angle
@@ -1214,18 +1233,33 @@ def _crossings(footprint: shapely.Geometry, pts: np.ndarray, hts: np.ndarray) ->
                                 stand = x + bisector / np.hypot(*bisector) * step
                     elif a <= CROSSING_TAKE_M:
                         take = j
-                out[(float(x[0]), float(x[1]))] = (take, stand, height)
+                out[(float(x[0]), float(x[1]))] = (take, stand, height, [(float(e[0]), e[4], e[1]) for e in edges])
     return out
 
 
+def _step_faces(at: tuple[float, float], crossing: tuple, pts: np.ndarray, hts: np.ndarray) -> list:
+    """The faces that close the step where two pieces' edges cross more than STEP_FACE_M apart in height, at `at`
+    (`crossing` as `_crossings` gives it). The sky shows through at two places. The terrain's point stands below one edge
+    and above the other: a gap between it and each, narrowing to nothing at the edge's next point. And the upper piece
+    runs on over the lower one: a gap under its edge, which a strip as deep as the step closes."""
+    _, stand, height, edges = crossing
+    if len(edges) != 2 or abs(edges[0][0] - edges[1][0]) <= STEP_FACE_M:
+        return []
+    faces = [[(*stand, height), (*at, h), (*pts[i], hts[i])] for h, i, _ in edges]
+    (low, *_), (high, _, j) = sorted(edges)
+    on = (*pts[j], hts[j])
+    return faces + [[(*at, low), (*at, high), on], [(*at, low), on, (*pts[j], hts[j] - (high - low))]]
+
+
 def _place(pts: np.ndarray, hts: np.ndarray, xy: np.ndarray, made: np.ndarray, new: np.ndarray, crossings: dict,
-           cross_xy: np.ndarray, cross_tri: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+           cross_xy: np.ndarray, cross_tri: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """The re-triangulated patches' corners that aren't points of `pts` (`new`, indices into the corners of `xy`, (n,
     3, 2), whose others `made` numbers already): placed as `crossings` says, or, for a point the triangulation made
     off the outline, left where it is at the height of the plain triangle it's in (`cross_xy`, corners `cross_tri`).
     Where two crossings on one edge take the same point (a corner of one piece poking through the other's edge), the
     triangle between them closes up and goes. A crossing whose move would turn one of its triangles over, or flatten
-    it, stays on the crossing. Returns the points and heights, new ones after the others, and the triangles (n, 3)."""
+    it, stays on the crossing. Returns the points and heights, new ones after the others, the triangles (n, 3), and the
+    faces that close the steps at crossings (n, 3, 3), easting, northing and height (`_step_faces`)."""
     flat = xy.reshape(-1, 2)
     keys = [(float(x), float(y)) for x, y in flat[new].tolist()]
     order = list(dict.fromkeys(keys))  # each once
@@ -1245,7 +1279,7 @@ def _place(pts: np.ndarray, hts: np.ndarray, xy: np.ndarray, made: np.ndarray, n
         return ((q[:, 1, 0] - q[:, 0, 0]) * (q[:, 2, 1] - q[:, 0, 1])
                 - (q[:, 2, 0] - q[:, 0, 0]) * (q[:, 1, 1] - q[:, 0, 1]))
 
-    plan = {k: crossings.get(k) or (None, np.asarray(k), plain_height(np.asarray(k))) for k in order}
+    plan = {k: crossings.get(k) or (None, np.asarray(k), plain_height(np.asarray(k)), []) for k in order}
     before = signed(xy)
     numbers = made.copy()
     while True:
@@ -1262,9 +1296,10 @@ def _place(pts: np.ndarray, hts: np.ndarray, xy: np.ndarray, made: np.ndarray, n
         if not back:
             break
         for k in back:  # on the crossing itself, as the triangulation drew it
-            plan[k] = (None, np.asarray(k), plan[k][2])
+            plan[k] = (None, np.asarray(k), *plan[k][2:])
+    faces = [f for k in added for f in _step_faces(k, plan[k], pts, hts)]
     hts = np.concatenate([hts, [plan[k][2] for k in added]]) if added else hts
-    return at, hts, tri[~closed]
+    return at, hts, tri[~closed], np.array(faces, float).reshape(-1, 3, 3)
 
 
 def _may_enter(corners: np.ndarray, seg: np.ndarray) -> np.ndarray:
@@ -1283,7 +1318,7 @@ def _may_enter(corners: np.ndarray, seg: np.ndarray) -> np.ndarray:
 
 
 def _constrain(pts: np.ndarray, hts: np.ndarray, tri: np.ndarray, keep: np.ndarray, corridor: shapely.Geometry,
-               footprint: shapely.Geometry) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+               footprint: shapely.Geometry) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """The terrain's triangles: those of its Delaunay triangulation it keeps (`keep`), with every edge of the
     footprint's outline one of their edges.
 
@@ -1295,19 +1330,20 @@ def _constrain(pts: np.ndarray, hts: np.ndarray, tri: np.ndarray, keep: np.ndarr
     So every triangle the outline passes through is taken out, and the ground they covered, less the footprint, is
     triangulated again over its own outline (shapely's constrained Delaunay triangulation): no new points, except
     where two pieces' outlines cross, which the terrain meets overlapping both pieces, never in a T-junction
-    (`_crossings`, `_place`). Returns the points and heights, any new ones after the others, and the triangles. Should
-    GEOS fail on the geometry, the triangles are left as Delaunay made them, and the validator's hole check
-    (`validate.ground_holes`) has the last word."""
+    (`_crossings`, `_place`). Returns the points and heights, any new ones after the others, the triangles, and the
+    faces that close the steps where outlines cross. Should GEOS fail on the geometry, the triangles are left
+    as Delaunay made them, and the validator's hole check (`validate.ground_holes`) has the last word."""
     try:
         return _constrained(pts, hts, tri, keep, corridor, footprint)
     except shapely.errors.GEOSException:
-        return pts, hts, tri[keep]
+        return pts, hts, tri[keep], np.zeros((0, 3, 3))
 
 
 def _constrained(pts, hts, tri, keep, corridor, footprint):
+    faces = np.zeros((0, 3, 3))
     seg = _outline_segments(footprint)
     if not len(seg) or not len(tri):
-        return pts, hts, tri[keep]
+        return pts, hts, tri[keep], faces
     corners = pts[tri]
     cen = corners.mean(axis=1)
     reach = np.hypot(*(corners - cen[:, None, :]).transpose(2, 0, 1)).max(axis=1)
@@ -1323,24 +1359,135 @@ def _constrained(pts, hts, tri, keep, corridor, footprint):
     cross = np.zeros(len(tri), bool)
     cross[near[i[through]]] = True
     if not cross.any():
-        return pts, hts, tri[keep]
+        return pts, hts, tri[keep], faces
     cavity = shapely.union_all(shapely.polygons(corners[cross])).difference(footprint)
     patches = shapely.get_parts(shapely.constrained_delaunay_triangles(cavity))
     if not len(patches):
-        return pts, hts, tri[keep & ~cross]
+        return pts, hts, tri[keep & ~cross], faces
     xy = shapely.get_coordinates(patches).reshape(-1, 4, 2)[:, :3]
     gap, made = cKDTree(pts).query(xy.reshape(-1, 2))
     new = np.flatnonzero(gap > SAME_POINT_M)
     if len(new):  # where two pieces' outlines cross (`_crossings`)
-        pts, hts, made = _place(pts, hts, xy, made, new, _crossings(footprint, pts, hts), corners[cross], tri[cross])
+        pts, hts, made, faces = _place(pts, hts, xy, made, new, _crossings(footprint, pts, hts), corners[cross],
+                                       tri[cross])
     made = made.reshape(-1, 3)
     c = pts[made].mean(axis=1)
     made = made[shapely.contains_xy(corridor, c[:, 0], c[:, 1])]
-    return pts, hts, np.vstack([tri[keep & ~cross], made])
+    return pts, hts, np.vstack([tri[keep & ~cross], made]), faces
+
+
+def _step_mesh(faces: np.ndarray, frame: LocalFrame, uv_m: float) -> list[Mesh]:
+    """The faces closing the steps where two pieces' outlines cross (`_step_faces`), as one mesh in the plain ground's
+    material (`dress_steps` gives a footpath's its own), lit as level ground and seen from both sides. For the eye only:
+    a car crosses the step as it is."""
+    if not len(faces):
+        return []
+    pos = frame.to_ac(*faces.reshape(-1, 3).T)
+    tri = np.arange(len(pos)).reshape(-1, 3)
+    uvs = np.column_stack([pos[:, 0], pos[:, 2] + pos[:, 1]]) / uv_m
+    return [Mesh(STEP_MESH, "terrain", pos, np.tile([0.0, 1.0, 0.0], (len(pos), 1)), uvs,
+                 np.vstack([tri, tri[:, ::-1]]))]
+
+
+def dress_steps(meshes: list[Mesh]) -> None:
+    """The faces closing the terrain's steps (`_step_mesh`) that hang from a footpath's edge, in its own material: in the
+    ground's they'd draw a line of grass across the paving. `meshes` is changed in place."""
+    paths = [m for m in meshes if m.name.startswith("1FOOTWAY")]
+    steps = [m for m in meshes if m.name == STEP_MESH]
+    if not paths or not steps:
+        return
+    tree = cKDTree(np.concatenate([m.positions for m in paths]))
+    whose = np.repeat(np.arange(len(paths)), [len(m.positions) for m in paths])
+    for m in steps:
+        gap, at = tree.query(m.positions)
+        gap, at = gap.reshape(-1, 3), at.reshape(-1, 3)  # each face has three points of its own
+        near = np.argmin(gap, axis=1)
+        k = np.arange(len(near))
+        material = np.array([paths[whose[i]].material if d < STEP_POINT_M else m.material
+                             for i, d in zip(at[k, near], gap[k, near])])
+        del meshes[next(i for i, other in enumerate(meshes) if other is m)]
+        for name in dict.fromkeys(material.tolist()):
+            mine = np.repeat(material == name, 3)
+            tri = np.arange(int(mine.sum())).reshape(-1, 3)
+            suffix = "" if name == m.material else "_" + name.rpartition("_")[2].upper()
+            meshes.append(replace(m, name=m.name + suffix, material=name, positions=m.positions[mine],
+                                  normals=m.normals[mine], uvs=m.uvs[mine], triangles=np.vstack([tri, tri[:, ::-1]])))
+
+
+def path_hems(meshes: list[Mesh]) -> list[Mesh]:
+    """The faces under the edges of footpaths that stand over other ground: where a corner's path runs on over the next
+    road's, a step lower, the sky showed through the step (`_step_faces` closes the ground's own, at the crossing).
+    Every edge of a footpath that no other piece of ground shares, with ground HEM_MIN_M to HEM_MAX_M below it just
+    outside, gets a face down to it in the path's material, seen from both sides and for the eye only."""
+    drawn = [m for m in meshes if m.renderable and m.name.startswith(("1FOOTWAY", "1GRASS", "1ROAD", "KERB_"))]
+    paths = [m for m in drawn if m.name.startswith("1FOOTWAY")]
+    if not paths:
+        return []
+    out = []
+    at = np.concatenate([m.positions[m.triangles][:, :, [0, 2]].mean(axis=1) for m in paths])
+    near_path, corners = cKDTree(at), []
+    for m in drawn:  # the ground near a footpath, which is all that can lie beside one
+        t = np.asarray(m.positions, float)[m.triangles]
+        reach = np.hypot(*(t[:, :, [0, 2]] - t[:, :, [0, 2]].mean(axis=1, keepdims=True)).transpose(2, 0, 1)).max(axis=1)
+        gap, _ = near_path.query(t[:, :, [0, 2]].mean(axis=1), workers=cpus.count())
+        corners.append(t[gap < reach + HEM_NEAR_M])
+    ground = np.concatenate(corners)
+
+    def edges(t: np.ndarray) -> np.ndarray:
+        """Each triangle's edges as whole millimetres, (3 n, 6), its ends in order."""
+        e = np.rint(np.stack([t, np.roll(t, -1, axis=1)], axis=2).reshape(-1, 2, 3) * 1000).astype(np.int64)
+        swap = (e[:, 0, 0] > e[:, 1, 0]) | ((e[:, 0, 0] == e[:, 1, 0]) & (e[:, 0, 2] > e[:, 1, 2]))
+        e[swap] = e[swap][:, ::-1]
+        return e.reshape(-1, 6)
+
+    key, n = np.unique(edges(ground), axis=0, return_counts=True)
+    single = {k.tobytes() for k in key[n == 1]}
+    flat = shapely.polygons(ground[:, :, [0, 2]])
+    tree = shapely.STRtree(flat)
+    pieces: dict[str, list] = {}
+    for m in paths:
+        t = np.asarray(m.positions, float)[m.triangles]
+        open_ = np.array([k.tobytes() in single for k in edges(t)], bool).reshape(-1, 3)
+        k, c = np.nonzero(open_)
+        if not len(k):
+            continue
+        a, b, inner = t[k, c], t[k, (c + 1) % 3], t[k, (c + 2) % 3]
+        along = b - a
+        length = np.hypot(along[:, 0], along[:, 2])
+        normal = np.column_stack([-along[:, 2], along[:, 0]]) / np.maximum(length, 1e-9)[:, None]
+        away = np.einsum("ij,ij->i", normal, (a - inner)[:, [0, 2]])
+        normal[away < 0] *= -1
+        drop = np.zeros(len(a))
+        for f in (0.1, 0.5, 0.9):
+            p = a + f * along
+            q = p[:, [0, 2]] + HEM_OUT_M * normal
+            i, j = tree.query(shapely.points(q), predicate="intersects")
+            g = ground[j]
+            d1, d2, dq = g[:, 1] - g[:, 0], g[:, 2] - g[:, 0], q[i] - g[:, 0][:, [0, 2]]
+            den = d1[:, 0] * d2[:, 2] - d1[:, 2] * d2[:, 0]
+            ok = np.abs(den) > 1e-9
+            den = np.where(ok, den, 1.0)
+            u, v = (dq[:, 0] * d2[:, 2] - dq[:, 1] * d2[:, 0]) / den, (d1[:, 0] * dq[:, 1] - d1[:, 2] * dq[:, 0]) / den
+            top = np.full(len(a), -np.inf)
+            np.maximum.at(top, i[ok], (g[:, 0, 1] + u * d1[:, 1] + v * d2[:, 1])[ok])
+            drop = np.maximum(drop, np.where(np.isfinite(top), p[:, 1] - top, 0.0))
+        hung = (drop > HEM_MIN_M) & (drop < HEM_MAX_M) & (length > 0.01)
+        a, b, deep = a[hung], b[hung], np.zeros((int(hung.sum()), 3))
+        deep[:, 1] = drop[hung] + HEM_MIN_M
+        pieces.setdefault(m.material, []).append(np.stack([a, b, b - deep, a, b - deep, a - deep], axis=1).reshape(-1, 3))
+    for material, found in pieces.items():
+        pos = np.concatenate(found)
+        if len(pos):
+            tri = np.arange(len(pos)).reshape(-1, 3)
+            uvs = np.column_stack([pos[:, 0], pos[:, 2] + pos[:, 1]]) / HEM_UV_M
+            out += [Mesh(f"GROUND_HEMS_{material.rpartition('_')[2].upper()}", material, pos.astype(np.float32),
+                         np.tile(np.float32([0.0, 1.0, 0.0]), (len(pos), 1)), uvs.astype(np.float32),
+                         np.vstack([tri, tri[:, ::-1]]))]
+    return out
 
 
 def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame, *,
-                   uv_m: float = 8.0, ground=None, classes: dict[str, tuple[str, float, bool]] | None = None,
+                   uv_m: float = 16.0, ground=None, classes: dict[str, tuple[str, float, bool]] | None = None,
                    fold_skirt: bool = False, extra: Footprint | None = None, cut: str | None = None,
                    points: np.ndarray | None = None, certain=None, edges: list[list] = ()) -> list[Mesh]:
     """Terrain from the skirt's outer edge out to `corridor_m`, chunked under the vertex limit.
@@ -1357,10 +1504,12 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
         100 m^2 merged. With `cut` (a material in `classes`), the cut batters above the road take it, with texture
         coordinates along the road and up the face (`classmap.road_uv`).
       - Vertex normals are the whole terrain's, so two classes' meshes meet without a change of shading.
+      - Where two classes meet, triangles with edges over CLASS_EDGE_M are divided first, and once tidied the edge is
+        cut across the triangles in a smooth line (`core.class_edges`).
     - `points`: more points (n, 2) for the terrain, clear of the footprint: a river's banks (`water.banks`). The lattice
       keeps POINT_CLEAR_M off them.
     - `certain`: with `ground`, a function of points (n, 2) telling where its class ends on a sharp line (a petrol
-      station's paving): there it isn't smoothed into its neighbours, nor they into it.
+      station's paving): there it isn't smoothed into its neighbours, nor they into it, but on a cut batter.
     - `edges`: lists of shapes to cut the triangles along, one list after another (`cut_along`), so that such a line is one.
     - `extra`: the stubs' ground (`Footprint`). The terrain then leaves room for them too, sharing their outlines.
     """
@@ -1394,7 +1543,8 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
     shapely.prepare(corridor)
     shapely.prepare(footprint)
     keep = shapely.contains_xy(corridor, cen[:, 0], cen[:, 1]) & ~shapely.contains_xy(footprint, cen[:, 0], cen[:, 1])
-    pts, hts, tri = _constrain(pts, hts, tri, keep, corridor, footprint)  # every outline edge a triangle's edge
+    pts, hts, tri, faces = _constrain(pts, hts, tri, keep, corridor, footprint)  # every outline edge a triangle's edge
+    steps = _step_mesh(faces, frame, uv_m if classes is None else classes["terrain"][1])
     if fold_skirt:
         skirt_xy, skirt_h, skirt_tri = (_skirt_triangles(rb, len(pts)) if extra is None
                                         else _fold_skirts(rb, extra, index, len(pts)))
@@ -1402,11 +1552,18 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
     for shapes in edges:
         pts, tri, hts = cut_along(pts, tri, shapes, hts)
 
-    # Chunk along the road: each triangle goes with its nearest centreline station.
     cxy = centre_xy
+    near = cKDTree(cxy)
+    if ground is not None:
+        # One set of normals over the whole terrain: each mesh takes its points' own.
+        normals = _vertex_normals(frame.to_ac(pts[:, 0], pts[:, 1], hts), tri)
+        pts, tri, _, hts, normals = class_edges.refine(
+            pts, tri, lambda at: ground(at, near.query(at, workers=cpus.count())[0]), CLASS_EDGE_M, hts, normals)
+        normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    # Chunk along the road: each triangle goes with its nearest centreline station.
     s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(cxy, axis=0).T))])
     cen = pts[tri].mean(axis=1)
-    dist, station = cKDTree(cxy).query(cen, workers=cpus.count())
+    dist, station = near.query(cen, workers=cpus.count())
     chunk = (s[station] // (CHUNK_M * 2)).astype(int)
     if ground is not None:
         material = np.asarray(ground(cen, dist), dtype=object)
@@ -1417,20 +1574,30 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
     if material is None:
         for k in np.unique(chunk):
             out.extend(_split_by_vertex_limit(f"1GRASS_T{k:03d}", tri[chunk == k], pts, hts, frame, uv_m))
-        return out
+        return out + steps
     road = classmap.Road.from_ribbon(rb)
     loose = ~np.asarray(certain(cen), bool) if certain is not None else np.ones(len(tri), bool)
+    face = np.zeros(len(tri), bool)
+    if cut is not None and not loose.all():  # a driveway ends at the top of a cutting: it isn't painted down the face
+        beside = np.flatnonzero(dist < CUT_WITHIN_M)
+        face[beside] = classmap.on_cut(tri[beside], pts, hts, road)
+        loose |= face
     material[loose] = classmap.tidy(material[loose], tri[loose], pts, hts, road, cut=cut)
+    rank = {n: i for i, n in enumerate(classes)}
+    sharp = np.zeros(len(pts), bool)
+    sharp[tri[~loose]] = True
+    sharp[tri[face]] = False
+    pts, tri, parent, code, hts, normals = class_edges.smooth(
+        pts, tri, np.fromiter((rank[m] for m in material), np.int64, len(material)), sharp[tri].any(axis=1), hts, normals)
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    material, chunk = np.array(list(classes), dtype=object)[code], chunk[parent]
     if rb.closed and cut is not None:
         # A cut's texture runs along the road, from 0 to the whole lap: a face across the join would have all of it.
         at = s[cKDTree(cxy[:-1]).query(pts, workers=cpus.count())[1]][tri]
         across = (material == cut) & (np.ptp(at, axis=1) > s[-1] / 2)
         if across.any():
             material = np.where(across, next(m for m in classes if m != cut), material)
-    # One set of normals over the whole terrain: each mesh takes its points' own.
-    normals = _vertex_normals(frame.to_ac(pts[:, 0], pts[:, 1], hts), tri)
     # Meshes of each material in `classes` order, each of a few chunks; then sorted along the road.
-    rank = {n: i for i, n in enumerate(classes)}
     code = np.fromiter((rank[m] for m in material), np.int64, len(material))
     order = np.argsort(code, kind="stable")
     meshes = []
@@ -1452,7 +1619,7 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
                 warp=tile if warp else None, normals=normals, uvs=group_uvs)))
     for _, _, ms in sorted(meshes, key=lambda m: m[:2]):
         out.extend(ms)
-    return out
+    return out + steps
 
 
 def warped_uv(x: np.ndarray, z: np.ndarray, tile_m: float) -> np.ndarray:

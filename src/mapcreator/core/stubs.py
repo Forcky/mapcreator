@@ -347,7 +347,7 @@ def _candidate(j: dict, m: _Mainline, dem_sample, width_factor: float, scale: di
             return None, "skew"
         # A kerbed town junction's flare follows its kerb return (`core.kerbs`, set by the section stage).
         radius = max(min(float(j.get("flare_radius_m", FLARE_RADIUS_M)), FLARE_MAX_M * half_tan) * scale[name],
-                     FLARE_MIN_RADIUS_M)
+                     float(j.get("flare_min_radius_m", FLARE_MIN_RADIUS_M)))
         tangent = radius / half_tan
         if tangent > FLARE_MAX_TANGENT_M:
             return None, "skew"
@@ -1079,10 +1079,17 @@ def ground_height(stub: dict, d: float, lateral: float, dem_sample=None) -> floa
 
 # -- the meshes -------------------------------------------------------------------------------------------------------
 
+SKIRTS_APART_M = 0.1  # each of two roads' skirts stops this far short of half way between them
+
+
 def side_caps(xy: np.ndarray, nrm: np.ndarray, others: np.ndarray, radius: float) -> tuple[np.ndarray, np.ndarray]:
     """How far from each centreline point its skirt may reach on each side so it stays nearer its own centreline than
     any of `others` (another road's centreline points): for a point q at distance D, off to the side by a, at most
-    D^2 / 2a. Points further than `radius` don't count. Inf where nothing is near."""
+    D^2 / 2a, less SKIRTS_APART_M. Points further than `radius` don't count. Inf where nothing is near.
+
+    The terrain fills the strip that leaves, and shares every point of both skirts' edges. Meeting half way, the two
+    edges ran along each other with their points at different places, so they were up to 5 cm apart in height: slits of
+    sky a metre or two long (Dec 2026: 31 on 8 km of coast road)."""
     n = len(xy)
     cap_l, cap_r = np.full(n, np.inf), np.full(n, np.inf)
     others = np.asarray(others, float).reshape(-1, 2)
@@ -1096,9 +1103,9 @@ def side_caps(xy: np.ndarray, nrm: np.ndarray, others: np.ndarray, radius: float
         d2 = (dv * dv).sum(axis=1)
         a = dv @ nrm[i]
         if (a > 1e-6).any():
-            cap_l[i] = float((d2[a > 1e-6] / (2 * a[a > 1e-6])).min())
+            cap_l[i] = float((d2[a > 1e-6] / (2 * a[a > 1e-6])).min()) - SKIRTS_APART_M
         if (a < -1e-6).any():
-            cap_r[i] = float((d2[a < -1e-6] / (-2 * a[a < -1e-6])).min())
+            cap_r[i] = float((d2[a < -1e-6] / (-2 * a[a < -1e-6])).min()) - SKIRTS_APART_M
     return cap_l, cap_r
 
 
@@ -1212,7 +1219,7 @@ class _Leg:
     inner: np.ndarray  # its own cross-section's points inside the throat, and their heights
     inner_h: np.ndarray
     heading: float  # at its first row, for the throat's texture coordinates
-    kerb: np.ndarray | None = None  # its ribbon's kerb weight row by row, where it leaves a kerbed stretch
+    kerb: dict[str, np.ndarray] | None = None  # its ribbon's kerb weight on each side row by row, where it's kerbed
 
 
 class _NoCluster(Exception):
@@ -1224,7 +1231,8 @@ def _verge_cols(sb: mesh.Ribbon, skirt: bool) -> tuple[slice, slice]:
     return (sb.left_cols, sb.right_cols) if skirt else mesh._verge_strips(sb)
 
 
-def _leg(st: dict, rb: mesh.Ribbon, dem_sample, skirt: bool, others: np.ndarray) -> _Leg:
+def _leg(st: dict, rb: mesh.Ribbon, dem_sample, skirt: bool, others: np.ndarray, rising: str = "") -> _Leg:
+    """`rising`: its sides ("L", "R") whose kerb rises from nothing at its first row, with no return to run on from."""
     side = jn.SIDE_CODE[st["side"]]
     a, b = st["mouth"]["rows"]
     r = st["rows"]
@@ -1236,11 +1244,14 @@ def _leg(st: dict, rb: mesh.Ribbon, dem_sample, skirt: bool, others: np.ndarray)
     sel = ribbon_rows
     cap_l, cap_r = side_caps(xy[sel], cl.normals(heading[sel]), others, REACH_M)
     # A stub leaving a kerbed stretch (`core.kerbs`): its kerb runs on up its edges past the returns, then tapers off.
-    kerb = kerbs_core.stub_weights(ribbon_rows - ribbon_rows[0], True) if st.get("kerb") else None
-    path = kerbs_core.stub_ribbon(kerb) if kerb is not None else None
+    kerb = path = None
+    if st.get("kerb"):
+        kerb = {sd: kerbs_core.stub_weights(ribbon_rows - ribbon_rows[0], True, rising=sd in rising) for sd in "LR"}
+        path = {sd: kerbs_core.stub_ribbon(k) for sd, k in kerb.items()}
     sb = mesh.build_ribbon(xy[sel], z[sel], heading[sel], curv[sel], half[sel], half[sel],
                            (z[sel] - zl[sel]) / half[sel], (z[sel] - zr[sel]) / half[sel], dem_sample,
-                           skirt_cap_l=cap_l, skirt_cap_r=cap_r, path_l=path, path_r=path)
+                           skirt_cap_l=cap_l, skirt_cap_r=cap_r,
+                           **({"path_l": path["L"], "path_r": path["R"]} if path else {}))
     material = st["style"]
     tile = sec.tile_m(st["surface"], textures.ROAD_TILE_M, textures.GRAVEL_TILE_M)
 
@@ -1254,11 +1265,11 @@ def _leg(st: dict, rb: mesh.Ribbon, dem_sample, skirt: bool, others: np.ndarray)
     uv = np.column_stack([np.tile(u, nr), np.repeat(ribbon_rows / tile, nc)])
     pieces = [(np.column_stack([e.ravel(), n.ravel(), h.ravel()]), uv, mesh._grid_triangles(nr, nc))]
     left, right = _verge_cols(sb, skirt)
-    kerbed = None if kerb is None else (kerb[:-1] > 0) | (kerb[1:] > 0)
     for side_, cols in (("L", left), ("R", right)):
         e, n, h = sb.e[:, cols], sb.n[:, cols], sb.h[:, cols]
         nr, nc = e.shape
         tri = mesh._grid_triangles(nr, nc)
+        kerbed = None if kerb is None else (kerb[side_][:-1] > 0) | (kerb[side_][1:] > 0)
         if kerbed is not None and kerbed.any():  # the kerb (`kerb_pieces`) in place of the verge there
             gone = np.zeros((nr - 1, nc - 1), bool)
             gone[:, nc - 2 if side_ == "L" else 0] = kerbed
@@ -1405,7 +1416,7 @@ def _flare_verge(leg: _Leg, rb: mesh.Ribbon, name: str, main_kerb: tuple[float, 
     outer = fxy + perp * (w0 + (w1 - w0) * frac)[:, None]
     outer_h = fh - mesh.VERGE_M * mesh.VERGE_FALL
     k_main, paved_main = main_kerb if main_kerb is not None else (0.0, 0.0)
-    k_stub = float(leg.kerb[0]) if leg.kerb is not None else 0.0
+    k_stub = float(leg.kerb["L" if es > 0 else "R"][0]) if leg.kerb is not None else 0.0
     if k_main > 0 or k_stub > 0:
         k = k_main + (k_stub - k_main) * frac
         k[0], k[-1] = k_main, k_stub  # exactly the mainline's and the stub's own, so their vertices are shared
@@ -1528,11 +1539,11 @@ def _corner_banks(legs: list[_Leg], returns: list, rb: mesh.Ribbon, s: np.ndarra
             h.append(rb.h[near, col])
             lift_w.append(k[near])
         if leg.kerb is not None:
-            on = leg.kerb > 0
-            for col in (leg.sb.road_cols.start - 1, leg.sb.road_cols.stop):
+            for sd, col in (("L", leg.sb.road_cols.start - 1), ("R", leg.sb.road_cols.stop)):
+                on = leg.kerb[sd] > 0
                 xy.append(np.column_stack([leg.sb.e[on, col], leg.sb.n[on, col]]))
                 h.append(leg.sb.h[on, col])
-                lift_w.append(leg.kerb[on])
+                lift_w.append(leg.kerb[sd][on])
         mid = (leg.a + leg.b) // 2
         apart = np.hypot(*(line - line[mid]).T)
         away.append(line[circuit.gap(s, s[mid], s[-1], rb.closed) > mesh.OTHER_PART_RATIO * apart + CORNER_M])
@@ -1549,6 +1560,16 @@ def _corner_banks(legs: list[_Leg], returns: list, rb: mesh.Ribbon, s: np.ndarra
     away = np.vstack(away)
     room = cKDTree(away).query(xy)[0] / 2 if len(away) else np.full(len(xy), np.inf)
     return mesh.CornerBanks(xy, lift, room)
+
+
+def _rising(leg: _Leg, i: int, outer, leg_of, legs: list[_Leg]) -> _Leg:
+    """A cluster's `i`th leg with its kerb rising from nothing on each side whose flare isn't one of the cluster's
+    `outer` ones. With no return to run on from, a full kerb's end stood open there: a wedge of sky 2 m long and 10 cm
+    high over the edge of the ground between the two side roads (until Dec 2026)."""
+    if leg.kerb is None:
+        return leg
+    sides = "".join("L" if es > 0 else "R" for name, (es, *_) in leg.flares.items() if (i, name) not in outer)
+    return leg_of(next(k for k, other in enumerate(legs) if other is leg), sides) if sides else leg
 
 
 def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, dem_sample, *, skirt: bool,
@@ -1586,10 +1607,14 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
     # centrelines.
     whole = [np.asarray(st["rows"]["xy"], float) if st.get("cluster") is not None else c
              for st, c in zip(stubs, centres)]
-    legs = [_leg(st, rb, dem_sample, skirt, np.vstack(
-        [main_xy] + [whole[i] if st.get("cluster") is not None and other.get("cluster") == st["cluster"] else c
-                     for i, (other, c) in enumerate(zip(stubs, centres)) if i != k]))
-            for k, st in enumerate(stubs)]
+
+    def leg_of(k: int, rising: str = "") -> _Leg:
+        st = stubs[k]
+        return _leg(st, rb, dem_sample, skirt, np.vstack(
+            [main_xy] + [whole[i] if st.get("cluster") is not None and other.get("cluster") == st["cluster"] else c
+                         for i, (other, c) in enumerate(zip(stubs, centres)) if i != k]), rising)
+
+    legs = [leg_of(k) for k in range(len(stubs))]
     groups: dict[tuple, list[_Leg]] = {}
     for k, leg in enumerate(legs):
         key = ("cluster", leg.st["cluster"]) if leg.st.get("cluster") is not None else ("own", k)
@@ -1598,10 +1623,9 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
     def drawn(leg: _Leg) -> None:
         if leg.kerb is not None:  # its kerb up its edges past the returns (`core.kerbs`)
             d = np.asarray(_ribbon_rows(leg.st), float)
-            q = (leg.kerb[:-1] > 0) | (leg.kerb[1:] > 0)
-            zero = np.zeros(len(leg.kerb))
-            for sd in "LR":
-                cols = kerbs_core.ribbon_columns(leg.sb, sd, leg.kerb, zero, zero)
+            for sd, k in leg.kerb.items():
+                q, zero = (k[:-1] > 0) | (k[1:] > 0), np.zeros(len(k))
+                cols = kerbs_core.ribbon_columns(leg.sb, sd, k, zero, zero)
                 kerbs_core.add_strip(kerb_pieces, cols, q, d, np.full(len(q), leg.window), np.zeros(len(q), bool))
         legs_drawn.append(leg)
         cut[leg.side][leg.a:leg.b] = True
@@ -1656,6 +1680,8 @@ def build(stubs: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
             except (_NoCluster, ValueError, shapely.errors.GEOSException):
                 group = [lead]  # the others aren't drawn, and the checks leave them out
             else:
+                # A side with no return, between two of the side roads: its kerb rises from nothing there.
+                group = [_rising(leg, i, outer, leg_of, legs) for i, leg in enumerate(group)]
                 for leg in group:
                     drawn(leg)
                 throat(lead, ring, ring_h, inner, inner_h)

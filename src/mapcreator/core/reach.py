@@ -1,8 +1,8 @@
 """How far the world reaches either side of the road, from the centreline: one set, so the stages agree.
 
 - **Scenery** (`SCENERY_M`): trees and buildings stand within it.
-- **Terrain** (`TERRAIN_M`): the ground mesh reaches `TERRAIN_MARGIN_M` further, and the world ends there. So no
-  tree or house at the scenery's edge stands at the edge of the world.
+- **Terrain** (`TERRAIN_M`): the ground mesh reaches `TERRAIN_MARGIN_M` further, so no tree or house at the scenery's edge
+  stands at the edge of the track's own ground. The coarse far ground carries on from there (`core.far_ground`).
 - **Power** (`POWER_M`): power-line supports stand anywhere on the terrain, their whole base within
   `POWER_MARGIN_M` of its edge. Towers are tall, few and cheap to draw, so they reach past the trees (the
   maintainer's decision, 4 Nov 2026).
