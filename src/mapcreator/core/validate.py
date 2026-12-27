@@ -941,6 +941,10 @@ def _grid_in(area: shapely.Geometry, step: float) -> np.ndarray:
 # quarters of its length; and only within GROUND_NEAR_M of a road, which keeps the world's edge, hundreds of metres out
 # (`core.reach.TERRAIN_M`), out of it.
 GROUND_PROBE_M = 0.02
+# Two triangles that meet along a line where only one of them has a corner part there by the rounding of the file's 32-bit
+# numbers, a tenth of a millimetre. A point that falls right on such a line isn't in a hole: this far to each side it's on
+# the ground.
+GROUND_SEAM_M = 0.001
 GROUND_NEAR_M = 100.0
 
 
@@ -985,7 +989,10 @@ def ground_holes(data: dict, near_m: float = GROUND_NEAR_M) -> tuple[np.ndarray,
         reach = np.hypot(*(xz - cen[:, None, :]).transpose(2, 0, 1)).max(axis=1)
         reachable.append(tri[beyond.query(cen, workers=cpus.count())[0] <= reach + 0.01])
     cover = _Cover(np.concatenate(reachable))
-    return probes[np.isnan(cover.top(probes))], len(p)
+    holes = probes[np.isnan(cover.top(probes))]
+    around = holes[:, None, :] + GROUND_SEAM_M * np.array([(1, 0), (-1, 0), (0, 1), (0, -1)])
+    bare = np.isnan(cover.top(around.reshape(-1, 2))).reshape(-1, 4)  # two of the four are, on a seam along an axis
+    return holes[bare.sum(axis=1) > 2], len(p)
 
 
 def _covering(nd: dict) -> np.ndarray:
