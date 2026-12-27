@@ -933,6 +933,28 @@ Where a council maps a retaining wall above the road, the ground stands up behin
 - **Trees** we make up keep off the wall and the ground before it; a council's own street trees stay where they are.
 - **Files:** `03_section/retaining_walls.json` has `walls`: `side`, `row0` and `row1` (stations), `from_m`, `to_m`, `d_m` (the face's distance from the centreline at each), `height_m` and `look`. The mesh stage's summary counts those drawn.
 
+## Houses' driveways (`core/house_drives.py`)
+
+OSM has a driveway for few houses, so along a kerbed street outside Tasmania the others get one made up. Planned by the section stage, before the pram ramps, which keep clear of them.
+
+- **How they run** was measured where nearly every driveway of a street is mapped (225 streets with about 4,000 houses in Geelong, Casey, Canberra, Logan and Fremantle, Dec 2026). 85 in 100 houses have one. It goes to the front wall, 3 m in from the side of the house, or past the house, 2 m out from its side wall, which 45 in 100 do where there's a gap of 4 m or more to the next house.
+- **Which houses:** footprints of 60 to 600 m² and at least 8 m wide, with their front 4 to 25 m behind the kerb and every other street at least 8 m further from their middle. Houses on a corner get none: which street they face can't be told.
+- **None** where the map has a driveway within 2 m of the house, across a mapped fence or wall, within about 1 m of a listed tree or a power pole, within 6 m of a pedestrian crossing or 10 m of a bus stop, in a side road's mouth, beside a retaining wall, on a route where 7 in 10 of the houses or more have theirs mapped, or where a council's own record of its kerbs has the driveways.
+- **What's drawn:** a vehicular crossing in the kerb, 3.6 m wide, as at a mapped driveway, and concrete on the ground behind it: 3.2 m wide, and 5 m at the wall of a house 12 m wide or more. It drives like the grass it replaces. Made-up trees keep off it.
+- **A car** stands on 4 in 10 of those long enough to keep the footpath clear, drawn and solid as the car parks' are (`core/parked_cars.py`).
+- The widths and the share of cars are **estimates**. Which way each driveway goes comes from the house's own place, so it's the same from every road.
+- **Files:** `03_section/house_drives.json` has the counts (`houses`, `mapped`, `made_up`, `beside`, `cars`) and `drives`: `side`, `from_m`, `to_m`, `beside`, `ring` (its outline in the track's CRS) and `car` (east, north, the way in, and four draws for its look), or null. `04b_scenery/house_cars.npz` has the cars, as `car_parks.npz` does.
+
+## Garage doors (`core/garage_doors.py`)
+
+Where a driveway ends at the wall of a house or a shed, mapped or made up, the wall has a garage door instead of a window.
+
+- **A mapped driveway** ends at a wall where it runs into one within 4 m, within 45 degrees of square, or has run through one in its last 3 m. In Geelong, Casey, Canberra, Logan, Fremantle and Adelaide 6,500 of 16,900 free ends have a building within 6 m ahead, and 98 in 100 of those meet its wall square on (Dec 2026).
+- **Sizes:** 2.15 m high, and 4.8 m wide on a wall of 5.3 to 8 m (a garage's own front) or a house at least 12 m wide, else 2.6 m. A made-up driveway's door is as wide as the driveway is there.
+- **The wall** is cut round it: plain over and under the door, and its windows shared out again on what's left either side. The door stands on the highest ground across it, under the floor of a house on a slope. The invisible collider doesn't change.
+- **Material** `wall_garage_door`, one texture with four colours side by side. The widths and the colours' shares are **estimates**.
+- `04b_scenery`'s summary counts them (`building_models.garage_doors`).
+
 ## Trees where the map has them (`core/mapped_trees.py`)
 
 OSM's single trees (`natural=tree`) and rows of them (`natural=tree_row`) within the scenery's reach: street trees, parks, windbreaks between paddocks, avenues. Outside Tasmania only, whose canopy model shows the real crowns. Planned by the scenery stage, after the made-up trees and before any council's street trees.
