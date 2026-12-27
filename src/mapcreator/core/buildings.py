@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
+from functools import partial
 
 import numpy as np
 import shapely
@@ -44,6 +45,7 @@ from shapely import STRtree
 from shapely.errors import GEOSException
 
 from mapcreator.core import canopies, garage_doors
+from mapcreator.core.in_parts import in_parts
 from mapcreator.core.scene import MAX_VERTICES, Z_SIGN, LocalFrame, Mesh
 
 # -- what a building is --------------------------------------------------------
@@ -212,7 +214,7 @@ def _coverage(everything: np.ndarray, area: np.ndarray, own: np.ndarray, centre:
     shapely.prepare(discs)
     inside = area[of]
     cut = ~shapely.contains(discs[at], everything[of])
-    inside[cut] = shapely.area(shapely.intersection(discs[at[cut]], everything[of[cut]]))
+    inside[cut] = shapely.area(in_parts(shapely.intersection, discs[at[cut]], everything[of[cut]]))
     ground = (shapely.Point(0, 0).buffer(COVERAGE_M, quad_segs=8).area
               - shapely.area(shapely.intersection(discs, everything[own])))
     under = np.bincount(at, weights=inside, minlength=len(own))
@@ -1056,7 +1058,7 @@ def _hips(polys: np.ndarray, pitch: np.ndarray, max_rise: np.ndarray) -> list[np
         ds = np.arange(RING_STEP_M, min(cap, r) + 1e-9, RING_STEP_M)
         steps.append(np.append(ds[ds < cap - 1e-6], cap) if cap <= r else ds)
     of = np.repeat(np.arange(len(polys)), [len(ds) for ds in steps])
-    offsets = shapely.buffer(polys[of], -np.concatenate(steps), join_style="mitre", mitre_limit=50.0)
+    offsets = in_parts(partial(shapely.buffer, join_style="mitre", mitre_limit=50.0), polys[of], -np.concatenate(steps))
     offsets, offset_rings = _clean_rings(offsets)
     traced = []
     start = 0
@@ -1115,7 +1117,10 @@ def _merge_planes(roofs: list[np.ndarray]) -> list[np.ndarray]:
     planes = np.split(order, np.cumsum(count)[:-1])
     polys = shapely.polygons(np.concatenate([tri[:, :, :2], tri[:, :1, :2]], axis=1))
     several = np.flatnonzero(count > 2)
-    merged = np.array([shapely.union_all(polys[planes[g]]) for g in several.tolist()], dtype=object)
+    merged = np.empty(len(several), dtype=object)
+    for n in np.unique(count[several]).tolist():  # those of as many triangles together: a call for each took a second
+        same = np.flatnonzero(count[several] == n)
+        merged[same] = shapely.union_all(polys[np.stack([planes[g] for g in several[same].tolist()])], axis=1)
     parts, owner = shapely.get_parts(merged, return_index=True)
     big = shapely.area(parts) > 1e-6
     owner = several[owner[big]]
