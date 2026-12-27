@@ -88,7 +88,6 @@ A job with `"layouts": "both"` produces:
 | `FOOTBRIDGE_<n>_STEEL`, `RAILBRIDGE_<n>_STEEL` (a railing; a barrier's rail and the running rails), `RAILBRIDGE_<n>_BALLAST` | visual only | `rail`: `steel`; `ballast`: `ballast` |
 | `FOOTBRIDGE_<n>_ON_<MATERIAL>`, `RAILBRIDGE_<n>_ON_<MATERIAL>` (their approaches, on the ground), `PATH_UNDER_<n>_<MATERIAL>`, `RAILWAY_UNDER_<n>_<MATERIAL>` (under the route's bridges) | visual only | `path_asphalt`: `asphalt`, `path_ground`: `ground`, `bridge_concrete`: `kerb`, `ballast`, `rail` |
 | `RAILWAY_n` (railway lines and trams: beds, sleepers, rails, and the rails across a road), `XING_n` (a level crossing's signs, signals, booms and holding lines) | visual only | `track_timber`, `track_concrete`, `track_old`, `ballast`, `rail` (`steel`), `rail_rust`, `rail_flush`, `rail_flush_old` (see-through at their sides); `crossing`, `crossing_retro`, `crossing_paint`: `level_crossing` |
-| `RAILWIRE_WIRES_<cell>`, `RAILWIRE_POLES_<cell>` (the overhead wires over electric railways, see "Overhead wires over railways") | visual only | `rail_wire`, `rail_mast` |
 | `TRAMWIRE_WIRES_<cell>`, `TRAMWIRE_POLES_<cell>` (the overhead wires over trams, see "Overhead wires over trams") | visual only | `tram_wire`, `tram_pole` |
 | `1WALL_BANK_###`, `1WALL_BANK_U###` (steep cuttings beside the road, the face and an upright wall in it: see "Steep cuttings" below) (invisible, `isRenderable` 0) | solid barrier, as the other `1WALL_*` | |
 
@@ -945,6 +944,18 @@ OSM has a driveway for few houses, so along a kerbed street outside Tasmania the
 - The widths and the share of cars are **estimates**. Which way each driveway goes comes from the house's own place, so it's the same from every road.
 - **Files:** `03_section/house_drives.json` has the counts (`houses`, `mapped`, `made_up`, `beside`, `cars`) and `drives`: `side`, `from_m`, `to_m`, `beside`, `ring` (its outline in the track's CRS) and `car` (east, north, the way in, and four draws for its look), or null. `04b_scenery/house_cars.npz` has the cars, as `car_parks.npz` does.
 
+## Fences between houses (`core/yard_fences.py`)
+
+OSM has few of the fences round suburban yards, so the gap between two houses showed the open ground behind. Along a street, in every state, the houses get them made up. Planned by the section stage, and built with the mapped ones by the mesh stage ("Mapped fences, walls and hedges").
+
+- **Where they run** was measured on the 600 street sides in Geelong, Casey, Ballarat, Fremantle and Launceston where most of the gaps between houses have a fence mapped (6,600 gaps, Dec 2026). 89 to 98 in 100 gaps have one, anywhere between the two walls, and a back fence about halfway to the building behind. So 95 in 100 gaps get one down the middle, from the front of the nearer house to a back fence halfway to the building behind (3 to 30 m behind the houses), 7 m short of the middle of a street there, or 12 m back where there's neither. The back fences join up along the row.
+- **Checked** against the mapped ones on 220 of those streets, with these left out: 83 to 93 in 100 side fences stand within 2 m of the real one, and the middle back fence is 1.8 to 3.6 m off.
+- **Which gaps:** 0.6 to 14 m wide, between two houses of 60 to 600 m² that stand 3 to 25 m behind the road's edge and side by side for 3 m or more. One of the two may be on a corner, but not both.
+- **None** where a mapped fence runs down the gap, on a route where 7 in 10 of the gaps or more have theirs mapped, where a driveway leaves no room, through a building, or across a street, a sports ground or a car park, or on a race track. Made-up trees keep off them.
+- **What they look like:** a yard's mapped fence without a kind of its own, timber palings or steel sheet in the state's own share, 1.8 m high. An **estimate**, as where they stand is.
+- **Not drawn:** the last metres to the street, which real ones often run on to, low or not at all, and the gates beside the houses: hardly any are mapped.
+- **Files:** `03_section/yard_fences.json` has the counts (`gaps`, `mapped`, `made_up`) and `lines`, in the track's CRS. `04_mesh/mapped_fences.json` counts them in `made_up_m`, and leaves them out of `lines`, so the list published with the track has only fences somebody mapped.
+
 ## Garage doors (`core/garage_doors.py`)
 
 Where a driveway ends at the wall of a house or a shed, mapped or made up, the wall has a garage door instead of a window.
@@ -1240,7 +1251,7 @@ Everything OSM has as `barrier=fence`, `wall` or `hedge` within 60 m of the road
 - **Where:** where it's mapped, but one along the road that comes nearer than the verge's or the footpath's outer edge is moved out to it, by up to 2.5 m. Anything else there is left out, as is what crosses a side road, a street, a driveway, a railway, water or a building, or stands on ground steeper than 80%. None on a race circuit. No tree stands within 0.7 m of one, but for a council's own street trees.
 - **Meshes:** `FENCING_<k>_<n>` (material `fencing`, opaque: timber, sheet, brick, stone, render, noise wall, hedge) and `FENCING_OPEN_<k>_<n>` (material `fencing_open`, alpha test: chain link, bars, pickets, rails), one of each per 250 m of road. Flat-sided, following the ground, 0.15 m into it; the open ones are a single sheet seen from both sides. Each look is a band across the texture, repeating every 4.8 m along. `lodOut` 700 m, or 350 m for the open ones. Bars and pickets keep their share of whole pixels in every mip (`textures.to_dds(uprights=)`): averaged, a 24 mm bar is under half solid past about 40 m, where alpha test draws nothing, and the top rail floated by itself.
 - **Solid** (`1WALL_FENCE_<k>_<n>`, unseen, 1.2 m high or more) within 25 m of the road's edge, but for post and rail, post and wire, and anything under 0.6 m.
-- **`04_mesh/mapped_fences.json`** (version 1): `crs`; `mapped`, the lines near the road; `moved_m`, `on_the_road_m` (left out); `built_m`, `looks_m` by look, `fences`, `meshes`, `triangles`; and `lines`, each fence as built, with its `looks`.
+- **`04_mesh/mapped_fences.json`** (version 1): `crs`; `mapped`, the lines near the road; `moved_m`, `on_the_road_m` (left out); `built_m`, `looks_m` by look, `fences`, `meshes`, `triangles`, all with the ones made up between houses ("Fences between houses"), whose length is `made_up_m`; and `lines`, each mapped fence as built, with its `looks`.
 
 ### `01_route/driveways.json`
 
@@ -1661,17 +1672,6 @@ Over every electrified tram and light rail track within 120 m of the route. **Th
 - **On a bend** the supports stand closer, down to 6 m.
 - **Meshes and materials:** `TRAMWIRE_WIRES_<cell>` (`tram_wire`, to 350 m) and `TRAMWIRE_POLES_<cell>` (`tram_pole`, to 700 m), a 250 m square each, all visual only. A wire is drawn twice as thick as a real one, or it breaks into dashes.
 - **Files:** `03_section/tram_wires.json` has `supports` (`kind`: `span`, `centre` or `side`; `poles` and `holds`, the wires' places on it) and `wires`, each a list of places from support to support. The heights come from the finished ground, in the mesh stage. If the streets or buildings beside the road can't be read, there are none.
-
-## Overhead wires over railways (`core/rail_wires.py`)
-
-Over every electric railway track drawn within 250 m of the route. **The tracks and which of them are electric come from OpenStreetMap; the masts are placed by a rule,** measured on the 1,971 mapped ones that stand beside such a track (14 Dec 2026), and ATTRIBUTION.txt says so.
-
-- **Masts:** 3.2 m from the middle of the nearest track (half of the mapped ones are 2.9 to 3.5 m), 50 m apart (the middle case is 48 m, and half are 36 to 61 m), one either side of a pair of tracks (six in ten of the mapped ones have another straight across). Each has an arm over the track beside it. Three tracks or more have a beam across them, from a mast on one side to a mast on the other. Tracks over 7 m apart count as two lines.
-- **Wires:** the contact wire hangs 5.2 m above the rails, the nominal height in [ARTC's rolling stock standard WOS 01](https://extranet.artc.com.au/docs/eng/rolling-stock/procedures/WOS01.E.pdf). Over it a second wire sags between supports and holds it by droppers no more than 10 m apart; no span is over 75 m (both from TS 00103.3 of [Transport for NSW's standards](https://standards.transport.nsw.gov.au/)). The 1.3 m between the two at a mast is an estimate. The droppers are drawn within 120 m of the route.
-- **Clear of** roads, streets, driveways, tracks and buildings: a mast moves along the line to keep clear. None stand on a bridge, but the wires run across one shorter than a span. They stop at the route's own bridges and tunnels, and where the line itself isn't drawn. Trees already keep 4 m off a track.
-- **On a bend** they stand closer, down to 20 m, so the wires stay within 0.6 m of the track's middle.
-- **Meshes and materials:** `RAILWIRE_WIRES_<cell>` (`rail_wire`, to 350 m) and `RAILWIRE_POLES_<cell>` (`rail_mast`, to 900 m), a 250 m square each, all visual only.
-- **Heights** come from the railway's bed as built, or from the bed beside the road at a level crossing. If the streets or buildings near the road can't be read, there are none.
 
 ## Closure props (`core/closures.py`)
 

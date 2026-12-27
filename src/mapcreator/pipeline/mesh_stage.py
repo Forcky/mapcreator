@@ -49,7 +49,7 @@ from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import hold_lines, signal_lines
 from mapcreator.core import sign_boards
 from mapcreator.core import signs as signs_core
-from mapcreator.core import rail_wires, speed_humps, tram_wires
+from mapcreator.core import speed_humps, tram_wires
 from mapcreator.core import street_lights as lights_core
 from mapcreator.core import centreline as cl
 from mapcreator.core import crossing_roads, rail_and_paths, railways, retaining_walls, road_survey, shoulders
@@ -762,29 +762,6 @@ def _level_crossings(work: WorkDir, c, sec, frame: LocalFrame, runs: list[dict],
     return planned, draw
 
 
-def _rail_wires(work: WorkDir, region, settings: Settings, c, sec, frame: LocalFrame, meshes: list, rails: list,
-                roads) -> rail_wires.Built:
-    """The overhead wires over the electric railways drawn near the route (`core.rail_wires`). The streets and buildings beside
-    the route keep the masts off them: where they can't be read there are none."""
-    doc = route_stage.rail_lines(work)
-    if not rails or not rail_wires.wired(doc):
-        return rail_wires.Built()
-    try:  # the scenery stage's own boxes, so one read serves both
-        source = getattr(region, "buildings", None)
-        buildings = source(reach.scenery_box(c["xy"]), settings) if source is not None else []
-        source = getattr(region, "streets", None)
-        near = source(shapely.LineString(c["xy"]).buffer(streets_core.REACH_M).bounds, settings) if source is not None else []
-    except Exception as e:  # noqa: BLE001 - any source failure costs the wires, not the track
-        log.warning("no railway wires: what's beside the road is unavailable (%s: %s)", type(e).__name__, e)
-        return rail_wires.Built()
-    half = np.maximum(sec["half_left"], sec["half_right"]) + mesh.VERGE_M
-    shut = [band for key in ("bridge", "tunnel") if key in c and np.asarray(c[key], bool).any()
-            for band in streets_core.bands(c["xy"], c["heading"], -half, half, np.asarray(c[key], bool))]
-    planned = rail_wires.plan(doc, c["xy"], roads, near or [], buildings or [], shapely.union_all(shut) if shut else None)
-    return rail_wires.build(planned, frame, _TopNear(rails, frame, (railways.TRACK_PREFIX,)),
-                            _TopNear(meshes, frame, ("1GRASS", *PAVED)), c["xy"])
-
-
 def _railways(work: WorkDir, c, sec, frame: LocalFrame, meshes: list, footprint, banks: list) -> tuple[list, dict]:
     """The railway lines near the route (`core.railways`), on the ground and roads as built."""
     doc = route_stage.rail_lines(work)
@@ -1335,12 +1312,13 @@ def mapped_fences(region, settings: Settings, c, sec) -> tuple[list, shapely.Geo
 
 
 def _mapped_fences(region, settings: Settings, c, sec, kerbs, frame: LocalFrame, state: str, meshes: list, *, zones: list,
-                   blocked: np.ndarray) -> tuple[mapped_core.Built, list]:
+                   blocked: np.ndarray, yards: list = ()) -> tuple[mapped_core.Built, list]:
     """The fences, walls and hedges mapped beside the route (`core.mapped_fences`), on the ground as built, and the
     post-and-wire ones as `fences.Run`s. `kerbs`: the kerbs and footpaths as built, or None; `state`: the police cars' code;
-    `zones` and `blocked` as `_fences` has them. What can't be read costs the fences, not the track."""
+    `zones` and `blocked` as `_fences` has them; `yards`: the lines of those made up between houses (`core.yard_fences`),
+    built with the mapped ones. What can't be read costs the fences, not the track."""
     found, corridor = mapped_fences(region, settings, c, sec)
-    if not found:
+    if not found and not yards:
         return mapped_core.Built(), []
     footprints = []
     if region.buildings is not None:
@@ -1348,7 +1326,7 @@ def _mapped_fences(region, settings: Settings, c, sec, kerbs, frame: LocalFrame,
             footprints = region.buildings(reach.scenery_box(c["xy"]), settings)
         except Exception as e:  # noqa: BLE001 - nor do the buildings
             log.warning("mapped fences not matched to the buildings: footprints unavailable (%s: %s)", type(e).__name__, e)
-    settled = mapped_core.settled(found, c["xy"], footprints, state)
+    settled = mapped_core.settled(found, c["xy"], footprints, state) + [mapped_core.made_up(line, state) for line in yards]
     if not settled:
         return mapped_core.Built(), []
     verge = {side: np.full(len(c["s"]), mesh.VERGE_M) for side in "LR"}
@@ -2014,11 +1992,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                              solid_ok=solid_ok)
     rail_meshes, line_stats = _railways(work, c, sec, frame, meshes, off_lines, lines_built.banks)
     level = draw_crossings() if draw_crossings is not None else railways.Built([], None, {})
-    rail_wired = _rail_wires(work, region, settings, c, sec, frame, meshes, rail_meshes, off_lines)
-    meshes += lines_built.meshes + rail_meshes + level.meshes + rail_wired.meshes
-    for name, image in rail_wired.textures().items():
-        textures[name] = str(out / f"{name}.png")
-        image.save(textures[name])
+    meshes += lines_built.meshes + rail_meshes + level.meshes
     (out / RAILWAYS).unlink(missing_ok=True)
     if rail_meshes or level.records:
         work.write_json(STAGE, RAILWAYS, {"version": railways.FORMAT_VERSION, "lines": line_stats, **level.stats,
@@ -2129,7 +2103,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if place is None:
         mapped, wires = _mapped_fences(
             region, settings, c, sec, kerb.kerbs if kerb is not None else None, frame, jurisdiction, meshes,
-            blocked=off_ground, zones=not_here + [w.polygon for w in water] + (
+            blocked=off_ground, yards=section_stage.yard_fences(work), zones=not_here + [w.polygon for w in water] + (
                 [streets_beside.buffer(mapped_core.CUT_M)] if streets_beside is not None else []))
     fence_lines = mapped.lines + [w.xy for w in wires]
     fenced, fence_credits = _fences(
@@ -2296,7 +2270,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                if lane_paint.meshes or sig_lines.meshes or held.meshes else {}),
              **speed_humps.materials(used),
             **wired.materials(),
-            **rail_wired.materials(),
             # The bus stops' (`core.bus_stops`): the signs' faces brighter at night, no specular.
             **{name: m for name, m in bus_core.materials().items() if any(x.material == name for x in bus.meshes)},
             # The closures' (closure, closure_retro) and the police cars' (with their own KN5 and night values).
@@ -2387,7 +2360,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"bus_stops": bus.stats} if bus.records else {}) | (
         {"speed_humps": humps.stats} if humps.records else {}) | (
         {"tram_wires": wired.stats} if wired.meshes else {}) | (
-        {"rail_wires": rail_wired.stats} if rail_wired.meshes else {}) | (
         {"retaining_walls": walls.stats()} if walls is not None else {}) | (
         {"speed_limits": {k: v for k, v in speed_summary.items() if k != "disagree"}
          | ({"disagree_stretches": len(speed_summary["disagree"])} if "disagree" in speed_summary else {})}
