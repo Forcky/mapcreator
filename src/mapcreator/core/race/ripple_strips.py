@@ -9,7 +9,8 @@ records are marked `estimated`:
 - one on the outside on the way out, from OUTSIDE_AFTER_M past the tightest place, OUTSIDE_M long. It stops
   BETWEEN_M short of the next strip on that side, and is left out if that makes it under SHORTEST_M;
 - none on the way in, where Baskerville has none;
-- neither at a corner the venue's facts say has none (`no_ripple_strips`).
+- neither at a corner the venue's facts say has none (`no_ripple_strips`), nor anywhere up a hillclimb, whose narrow road
+  is nothing like Baskerville's, or round an oval (`banking`).
 
 **Shape.** A strip starts level at the road's edge and rises evenly to its back, or as far as clears the ground there,
 then slopes down to the verge. Where that ground is a bank it stops short. There's
@@ -69,7 +70,8 @@ PAINT = {"ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.04, "ksSpecularEX
 
 def plan(venue: Venue, ctx: Context) -> list[dict]:
     facts = venue.facts.get("ripple_strips")
-    records = [_from_fact(f, ctx) for f in facts] if facts else _by_rule(venue, ctx)
+    ruled = ctx.closed and "banking" not in venue.facts
+    records = [_from_fact(f, ctx) for f in facts] if facts else _by_rule(venue, ctx) if ruled else []
     return [part for r in records for part in _clear(r, venue, ctx)]
 
 

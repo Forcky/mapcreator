@@ -50,9 +50,14 @@ def layout(ctx: Context, lay) -> Built:
     found = []
     for r in records:
         a, b = _stretch(ctx, r["xy"])
-        first = ((ctx.start_m - b) if lay.reverse else (a - ctx.start_m)) % lap
+        if ctx.closed:
+            first = ((ctx.start_m - b) if lay.reverse else (a - ctx.start_m)) % lap
+        else:  # from the end the layout starts at
+            first = max(lap - b if lay.reverse else a, 0.0)
         last = first + b - a
-        if last > lap:  # over the start line
+        if last > lap and not ctx.closed:
+            last = lap
+        elif last > lap:  # over the start line
             first, last = (first, lap) if lap - first >= last - lap else (0.0, last - lap)
         found.append((along(first), along(last), r["name"]))
     return Built(data={FILE: ini([(f"SECTION_{k}", {"IN": f"{a:.4f}", "OUT": f"{b:.4f}", "TEXT": name})
