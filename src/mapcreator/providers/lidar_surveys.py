@@ -25,6 +25,7 @@ the 5 m DEM beyond them, over 40 m (`feathered`).
 from __future__ import annotations
 
 import hashlib
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,10 +34,20 @@ import shapely
 from pyproj import Transformer
 from shapely.geometry import LineString
 
+from mapcreator.providers import cache
 from mapcreator.providers.base import LONLAT_CRS, Attribution
 from mapcreator.providers.feathered import Feathered, laid
 from mapcreator.providers.tas_list.lidar_projects import TileMosaic
 
+log = logging.getLogger(__name__)
+
+GB = 1_000_000_000
+# What's read of the tiles is kept in the cache, about 14 MB for each km of road: it saves each stage reading them again
+# (5 s for 8 km). At most this much, and never the disk's last LEAVE_FREE: the oldest goes first, and is read again if a
+# build wants it.
+CACHE = "lidar_surveys"
+MOST_KEPT = 3 * GB
+LEAVE_FREE = 3 * GB
 CREDIT_M = 2000.0  # surveys this near the road are credited (past the terrain and the preview's hillshade)
 QUEENSLAND = "© The State of Queensland 2025"
 TABLELANDS = "© Tablelands Regional Council 2016"
@@ -91,7 +102,9 @@ class LidarSurveys:
 
     resolution_m = 1.0
 
-    def __init__(self, state: str, surveys: list[tuple[Survey, TileMosaic]], region_epsg: int, *, beyond):
+    def __init__(self, state: str, surveys: list[tuple[Survey, TileMosaic]], region_epsg: int, *, beyond,
+                 kept: Path):
+        self.kept = kept
         # What's on hand is in the name, which `NationalElevation` keys its decisions by: surveys ordered later make a
         # road decide again.
         held = hashlib.sha256(",".join(m.cache.name for _, m in surveys).encode()).hexdigest()[:8]
@@ -130,6 +143,7 @@ class LidarSurveys:
                 tiles += f.mosaic.load_corridor(line_xy, buffer_m)
                 for key in list(f.mosaic.blocks_for(f.mosaic._to_raster_geom(corridor))):
                     f.weigh(key)
+        cache.trim(self.kept, most=MOST_KEPT, leave_free=LEAVE_FREE)
         return tiles + self.beyond.load_corridor(line_xy, buffer_m)
 
     def sample(self, x, y) -> np.ndarray:
@@ -141,17 +155,30 @@ class LidarSurveys:
 
 
 def sources(root: str, cache_dir: Path, region_epsg: int, *, beyond: dict) -> list[LidarSurveys]:
-    """Each state's surveys in the folder for this zone, over `beyond[state]`; none with no folder set. A folder that's
-    set and wrong fails the build, rather than quietly leaving its roads on coarser heights."""
+    """Each state's surveys in the folder for this zone, over `beyond[state]`; none with no folder set. What can't be
+    read is left out with a warning, and its roads are built on the heights they'd have without it."""
     if not root:
         return []
-    if not Path(root).is_dir():
-        raise FileNotFoundError(f"lidar_surveys: {root} isn't a folder")
+    folders = {s: Path(root) / s.folder for s in SURVEYS}
+    try:
+        there = {s for s, folder in folders.items() if folder.is_dir()}
+    except OSError as e:
+        log.warning("lidar_surveys: %s can't be read (%s: %s); building without it", root, type(e).__name__, e)
+        return []
+    if not there:
+        log.warning("lidar_surveys: %s isn't there, or holds none of the surveys; building without it", root)
+        return []
     out = []
     for state, dem in beyond.items():
-        found = [(s, TileMosaic(Path(root) / s.folder, cache_dir, region_epsg=region_epsg, cache_name="lidar_surveys"))
-                 for s in SURVEYS
-                 if s.state == state and s.epsg == region_epsg and (Path(root) / s.folder).is_dir()]
+        found = []
+        for s in SURVEYS:
+            if s.state != state or s.epsg != region_epsg or s not in there:
+                continue
+            try:
+                found.append((s, TileMosaic(folders[s], cache_dir, region_epsg=region_epsg, cache_name=CACHE)))
+            except (OSError, ValueError) as e:  # NoTiles is a ValueError
+                log.warning("lidar_surveys: %s can't be read (%s: %s); building without it", s.folder,
+                            type(e).__name__, e)
         if found:
-            out.append(LidarSurveys(state, found, region_epsg, beyond=dem))
+            out.append(LidarSurveys(state, found, region_epsg, beyond=dem, kept=Path(cache_dir) / CACHE))
     return out

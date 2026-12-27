@@ -1,6 +1,7 @@
 """Queensland's and the ACT's 1 m LiDAR surveys: which roads take them, how they meet, their credits, and ELVIS's zips."""
 
 import importlib.util
+import os
 import zipfile
 from dataclasses import replace
 from pathlib import Path
@@ -12,7 +13,7 @@ from pyproj import Transformer
 from rasterio.transform import from_origin
 
 from mapcreator import config
-from mapcreator.providers import lidar_surveys
+from mapcreator.providers import cache, lidar_surveys
 from mapcreator.providers.base import Attribution
 from mapcreator.providers.ga.dem_5m import NationalElevation, fine_sources
 
@@ -115,7 +116,7 @@ def test_a_survey_on_the_newer_datum_is_put_on_the_builds_grid(tmp_path):
     assert src.attributions[0].holder == "© Australian Capital Territory and Aerometrex Limited"
 
 
-def test_only_the_surveys_listed_are_read_and_a_wrong_folder_fails_the_build(root, tmp_path):
+def test_only_the_surveys_listed_are_read(tmp_path):
     names = [s.folder for s in lidar_surveys.SURVEYS]
     closed = ("Moreton_Bay_2023_LGA", "Somerset_2023_LGA", "Toowoomba_2023_LGA", "Scenic_Rim_2023_LGA",
               "Toowoomba_Cooby_2020_Prj", "Townsville_2025")
@@ -123,8 +124,62 @@ def test_only_the_surveys_listed_are_read_and_a_wrong_folder_fails_the_build(roo
     tile(tmp_path / "t" / "Toowoomba_2023_LGA", EAST, 1.0)
     assert lidar_surveys.sources(str(tmp_path / "t"), tmp_path / "c", EPSG, beyond={"qld": None}) == []
     assert lidar_surveys.sources("", tmp_path / "c", EPSG, beyond={"qld": None}) == []
-    with pytest.raises(FileNotFoundError):
-        lidar_surveys.sources(str(tmp_path / "nowhere"), tmp_path / "c", EPSG, beyond={"qld": None})
+
+
+@pytest.mark.parametrize("wrong", ["nowhere", "empty", "a_file"])
+def test_a_wrong_folder_is_a_warning_and_the_road_is_built_as_without_it(wrong, tmp_path, caplog):
+    (tmp_path / "empty").mkdir()  # what Docker makes of a mount whose folder isn't there
+    (tmp_path / "a_file").write_text("x")
+    dem, xy = national(tmp_path / wrong, tmp_path), line(EAST + 50, EAST + 450)
+    dem.load_corridor(xy, 60)
+    assert dem.resolution_m == 5.0 and dem.sample(*xy.T) == pytest.approx(90)
+    assert "building without it" in caplog.text and wrong in caplog.text
+
+
+def test_a_survey_that_cant_be_read_leaves_the_others(root, tmp_path, caplog):
+    (root / "Ipswich_2019_LGA").mkdir()  # no tiles
+    bad = root / "Brisbane_2019_Prj"
+    bad.mkdir()
+    (bad / "Brisbane_2019_Prj_SW_1_1_1K_DEM_1m.tif").write_bytes(b"not a tile")
+    dem, xy = national(root, tmp_path), line(EAST + 50, EAST + 450)
+    dem.load_corridor(xy, 60)
+    assert dem.resolution_m == 1.0
+    assert "Ipswich_2019_LGA can't be read" in caplog.text and "Brisbane_2019_Prj can't be read" in caplog.text
+
+
+def test_a_tile_cut_short_leaves_the_road_on_the_5_m_dem(root, tmp_path):
+    for path in root.rglob("*.tif"):
+        path.write_bytes(path.read_bytes()[:20_000])  # it still opens
+    dem, xy = national(root, tmp_path), line(EAST + 50, EAST + 450)
+    dem.load_corridor(xy, 60)
+    assert dem.resolution_m == 5.0 and dem.sample(*xy.T) == pytest.approx(90)
+
+
+def test_what_is_kept_of_the_tiles_is_capped_and_read_again(root, tmp_path, monkeypatch):
+    kept, xy = tmp_path / "cache" / lidar_surveys.CACHE, line(EAST + 50, EAST + 450)
+    dem = national(root, tmp_path)
+    dem.load_corridor(xy, 60)
+    before, blocks = dem.sample(*xy.T), list(kept.rglob("*.npy"))
+    one = blocks[0].stat().st_size
+    assert len(blocks) > 2
+    monkeypatch.setattr(lidar_surveys, "MOST_KEPT", 2 * one)
+    again = national(root, tmp_path)
+    again.load_corridor(xy, 60)
+    assert len(list(kept.rglob("*.npy"))) == 2 and np.array_equal(again.sample(*xy.T), before)
+    monkeypatch.setattr(lidar_surveys, "LEAVE_FREE", 10**18)  # a disk with no room to spare
+    last = national(root, tmp_path)
+    last.load_corridor(xy, 60)
+    assert not list(kept.rglob("*.npy")) and np.array_equal(last.sample(*xy.T), before)
+
+
+def test_trimming_takes_the_oldest_and_leaves_a_file_being_written(tmp_path):
+    for i, name in enumerate(("a.npy", "b.npy", "c.npy", ".d.npy")):
+        (tmp_path / name).write_bytes(b"x" * 100)
+        if name[0] != ".":
+            os.utime(tmp_path / name, (1000 + i, 1000 + i))
+    (tmp_path / "scan.json").write_text("{}")
+    assert cache.trim(tmp_path, most=200, leave_free=0) == 1
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".d.npy", "b.npy", "c.npy", "scan.json"]
 
 
 def test_the_setting_puts_them_first_and_empty_leaves_them_out(root, tmp_path, monkeypatch):
