@@ -18,6 +18,7 @@ from __future__ import annotations
 import numpy as np
 from PIL import Image
 
+from mapcreator.core import garage_doors
 from mapcreator.core.textures import tileable_noise
 
 SIZE = 256
@@ -177,6 +178,23 @@ def shopfront(bay_m: float = 5.0, storey_m: float = 4.4) -> Image.Image:
     return _finish(img)
 
 
+def garage_door(colours) -> Image.Image:
+    """Sectional garage doors, a colour each side by side: four panels high in a frame, a dark seal along the ground."""
+    img = _canvas((255, 255, 255), 0.03, 19)
+    for k, colour in enumerate(colours):
+        x0, x1 = SIZE * k // len(colours), SIZE * (k + 1) // len(colours)
+        img[:, x0:x1] *= np.asarray(colour, float) / 255.0
+        for panel in range(4):
+            y0, y1 = SIZE * panel // 4, SIZE * (panel + 1) // 4
+            img[y0:y0 + 3, x0:x1] *= 0.6
+            img[y0 + 3:y0 + 8, x0:x1] *= 1.05
+            for y in range(y0 + 20, y1 - 8, 15):  # the pressed ribs across it
+                img[y:y + 2, x0:x1] *= 0.88
+        img[:6, x0:x1] *= 0.55  # the lintel's shade
+    img[-5:] = (52, 52, 54)
+    return _finish(img)
+
+
 def carpark(bay_m: float = 8.0, storey_m: float = 2.9, window: bool = True) -> Image.Image:
     """A storey of a multi-storey car park: a concrete wall to a bonnet's height, and the dark, open deck above it
     between columns."""
@@ -240,6 +258,8 @@ def draw(material: str, bay_m: float) -> Image.Image:
         return tiltpanel(bay_m)
     if look.startswith("office_"):
         return office(look, bay_m, window=window)
+    if material == "garage_door":
+        return garage_door([colour for _, colour in garage_doors.COLOURS])
     if material == "shopfront":
         return shopfront(bay_m)
     if look == "carpark":
