@@ -96,11 +96,11 @@ class Scene:
         arrays = {}
         for i, m in enumerate(self.meshes):
             m.validate()
-            arrays[f"{i}_pos"] = m.positions.astype(np.float32)
-            arrays[f"{i}_nrm"] = m.normals.astype(np.float32)
-            arrays[f"{i}_uv"] = m.uvs.astype(np.float32)
-            arrays[f"{i}_tri"] = m.triangles.astype(np.uint32)
-        np.savez_compressed(folder / "scene.npz", **arrays)
+            arrays[f"{i}_pos"] = m.positions.astype(np.float32, copy=False)
+            arrays[f"{i}_nrm"] = m.normals.astype(np.float32, copy=False)
+            arrays[f"{i}_uv"] = m.uvs.astype(np.float32, copy=False)
+            arrays[f"{i}_tri"] = m.triangles.astype(np.uint32, copy=False)
+        np.savez(folder / "scene.npz", **arrays)  # not compressed: only the stages after this read it
         meta = {
             "frame": asdict(self.frame),
             "meshes": [{"name": m.name, "material": m.material, "renderable": m.renderable,

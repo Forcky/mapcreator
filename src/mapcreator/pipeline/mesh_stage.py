@@ -1058,10 +1058,16 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                          jurisdiction=jurisdiction, reverses=reverses)
         return rb, built, water, ground_meshes, closed
 
+    found_wrong = {}  # what `all_faults` last looked at, and found
+
     def all_faults(stubs_now, result, extra=()):
-        """`stubs.faults` with the ramps' checks alongside: their closures count as on a stub, their faults theirs."""
-        return stubs.faults(stubs_now, result[3], result[4].meshes if result[4] is not None else [], c, sec, frame,
-                            extra=list(extra) + ramps_core.checks(ramp_state["ramps"], c, sec, frame))
+        """`stubs.faults` with the ramps' checks alongside: their closures count as on a stub, their faults theirs.
+        The side roads' settling and then the ramps' ask it of the same build, which is looked at once."""
+        if found_wrong.get("result") is not result:
+            found_wrong.update(result=result, faults=stubs.faults(
+                stubs_now, result[3], result[4].meshes if result[4] is not None else [], c, sec, frame,
+                extra=list(extra) + ramps_core.checks(ramp_state["ramps"], c, sec, frame)))
+        return found_wrong["faults"]
 
     def check(stubs_now, result):
         return ramps_core.without_ramps(all_faults(stubs_now, result))
@@ -1106,6 +1112,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
         plan, (rb, built, water, meshes, closed), dropped = ramps_core.settle(
             ramp_state, lambda: stubs.settle(plan, build, check, STUB_REBUILDS, log), ramp_faults, STUB_REBUILDS, log)
+    found_wrong.clear()  # or it would hold on to the meshes
     bridge_faults = bridges_core.faults(decks.records(rb), meshes, frame) if decks and decks.spans else {}
 
     def rebuild():
