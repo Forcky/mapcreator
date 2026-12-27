@@ -110,6 +110,9 @@ TURN_KMH = (60.0, 70.0, 80.0)
 TURN_RAD_S = (0.04, 0.035, 0.025)
 TURN_TIMES = 2.0
 TURN_SLOWEST_MS = 8.0
+# Nor faster than 7 points in 20 m, however slow the road: cars take a hill road faster than its planned speed, and
+# Springbrook Road, Queensland, rolled them at 10.8 degrees a second in the game where one half turned 8.7 points.
+TURN_MOST = 0.07 / 20.0  # per metre
 # The camber limit by carriageway width: NARROW_CAMBER at or under NARROW_CAMBER_WIDTH_M, MAX_SUPERELEVATION at or
 # over FULL_CAMBER_WIDTH_M, straight between (`camber_limit`). On a 4 m road the DEM's two camber samples are 3 m
 # apart and catch the hillside and the cut and fill beside the road: over a third of Lower Swamp Road read 7% or
@@ -585,10 +588,36 @@ def _changing_slowly(e: np.ndarray, ramp: np.ndarray) -> np.ndarray:
 def steady_camber(s: np.ndarray, e: np.ndarray, speed: np.ndarray) -> np.ndarray:
     """The camber `e` changing no faster than a car at `speed` (m/s, per station) can be turned about its length
     (TURN_RAD_S, TURN_TIMES), and rounded where it starts and stops changing."""
+    return eased(s, _changing_slowly(e, _ramp(s, _turning(speed))), MOTORWAY_ROUND_M)
+
+
+def _turning(speed: np.ndarray) -> np.ndarray:
+    """The fastest the camber may change, per metre, at `speed` (m/s, per station)."""
     speed = np.asarray(speed, dtype=float)
-    rate = TURN_TIMES * np.interp(speed * 3.6, TURN_KMH, TURN_RAD_S) / np.maximum(speed, TURN_SLOWEST_MS)
-    ramp = np.r_[0.0, np.cumsum((rate[1:] + rate[:-1]) / 2 * np.diff(s))]
-    return eased(s, _changing_slowly(e, ramp), MOTORWAY_ROUND_M)
+    return np.minimum(TURN_TIMES * np.interp(speed * 3.6, TURN_KMH, TURN_RAD_S) / np.maximum(speed, TURN_SLOWEST_MS),
+                      TURN_MOST)
+
+
+def _ramp(s: np.ndarray, rate: np.ndarray) -> np.ndarray:
+    """What `rate` (per metre, per station) adds up to along `s`."""
+    return np.r_[0.0, np.cumsum((rate[1:] + rate[:-1]) / 2 * np.diff(s))]
+
+
+def steady_crown(s: np.ndarray, e: np.ndarray, crown: np.ndarray, speed: np.ndarray) -> np.ndarray:
+    """The crown to give `half_slopes` with the camber `e`, so that neither half of the road turns faster than a car at
+    `speed` can be turned (`steady_camber`).
+
+    Each half turns by the camber's change and the crown's together. So the crown may only change by what the camber
+    leaves over: where the road goes quickly from leaning one way to leaning the other, it goes over as one plane, as
+    a road between two opposite bends does, and the crown comes back where the camber is steady."""
+    lean = np.abs(e)
+    left_over = np.maximum(_turning(speed) - np.abs(np.gradient(e, s)), 0.0)
+    ramp = _ramp(s, left_over)
+    shape = np.maximum(crown - lean, 0.0)  # how far the halves fall below one plane (`half_slopes`)
+    ahead = np.minimum.accumulate(shape - ramp) + ramp
+    behind = np.minimum.accumulate((shape + ramp)[::-1])[::-1] - ramp
+    # Where the road is one plane already, `crown` as it was.
+    return np.where(lean < crown, np.minimum(ahead, behind) + lean, crown)
 
 
 def crown_kept(width) -> np.ndarray:

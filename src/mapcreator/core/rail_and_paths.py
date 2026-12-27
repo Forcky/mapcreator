@@ -88,7 +88,10 @@ STAIR_SLAB_M = 0.25
 STAIRS_FROM_M = 0.6  # a deck's end this far above the ground has stairs
 STAIRS_MAX = 80  # more steps than this aren't a footbridge's
 MIN_DEPTH_M = 0.5  # a deck drawn at a signed height under CLEARANCE_M is at least this deep (estimate)
-MAX_RAISE_M = 2.0  # nor is a rail bridge's deck raised more than this over the DEM's line to reach its signed height
+MAX_RAISE_M = 2.0  # nor is a rail bridge's deck raised more than this over the DEM's line to reach the height it needs
+# A railway's own bank beyond its bridge's mapped ends: looked for this far on, as the first place within BANK_NEAR_M of
+# the height the bank further on has there, falling towards the bridge at a railway's grade.
+BANK_REACH_M, BANK_NEAR_M, BANK_STEP_M = 25.0, 0.5, 1.0
 LOW_ABUT_CLEAR_M = 0.5  # a low bridge's abutments stand at least this far beyond the road's edge (not its verge)
 ROAD_CLEAR_M = 1.5  # piers and abutments stand at least this far beyond a road's verge (research Part 4c)
 VERGE_M = 2.0  # a road's verge, beyond its carriageway (`mesh.VERGE_M`)
@@ -454,6 +457,39 @@ def _end_height(dem_sample, deck_line: np.ndarray, at_start: bool) -> float:
     return float(np.nanmean(h)) if np.isfinite(h).any() else float("nan")
 
 
+def _bank_from(dem_sample, line: np.ndarray) -> float | None:
+    """How far along a railway, on from its bridge's end, its own bank starts: 0 where it's there already, None where
+    there's none within BANK_REACH_M. The DEM rounds the end of a bank off, so for some metres before that it's too low."""
+    if len(line) < 2:
+        return None
+    at = np.arange(0.0, min(float(cumulative(line)[-1]), APPROACH_M) + 1e-9, BANK_STEP_M)
+    h = np.asarray(dem_sample(*_points_at(line, at).T), float)
+    if not np.isfinite(h).all():
+        return None
+    # The bank's height at each place, as the ground further on has it.
+    bank = np.maximum.accumulate((h - RAILBRIDGE.ramp_grade * at)[::-1])[::-1] + RAILBRIDGE.ramp_grade * at
+    there = np.flatnonzero((h >= bank - BANK_NEAR_M) & (at <= BANK_REACH_M))
+    return float(at[there[0]]) if len(there) else None
+
+
+def _to_its_banks(cr: dict, dem_sample) -> dict | None:
+    """A railway's crossing with its bridge carried on at both ends to the railway's own banks (`_bank_from`), or None where
+    they start at its ends already. An end with no bank near it is left."""
+    st = cr["structure"]
+    deck = np.asarray(st["deck"], float)
+    on = [np.asarray(a, float).reshape(-1, 2) for a in (st.get("approaches") or [[], []])]
+    more = [_bank_from(dem_sample, a) or 0.0 for a in on]
+    if not any(more):
+        return None
+    parts = [_cut(a, 0.0, m) if m else np.zeros((0, 2)) for a, m in zip(on, more)]
+    line = np.vstack([parts[0][::-1], deck, parts[1]])
+    line = line[np.r_[True, np.hypot(*np.diff(line, axis=0).T) > 0.01]]
+    beyond = [_cut(a, m, np.inf).tolist() if m else a.tolist() for a, m in zip(on, more)]
+    return {**cr, "structure": {**st, "deck": line.tolist(), "deck_at_m": float(st["deck_at_m"]) + more[0],
+                                "approaches": beyond, "on_banks_m": more, "carried_on": [p for p in parts if len(p) > 1]},
+            "roads_crossed": [{**r, "line_at_m": r["line_at_m"] + more[0]} for r in cr.get("roads_crossed") or []]}
+
+
 def _piers(a: float, b: float, max_span: float, spans: list[tuple[float, float]]) -> list[float]:
     """Pier stations between supports at `a` and `b`, so no span is longer than `max_span` where the gaps between
     the keep-out stretches allow: as few as that takes, spread as evenly as the free places allow. A span that can't
@@ -601,7 +637,13 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
     low = signed is not None and crossings_core.SIGNED_FLOOR_M <= signed < CLEARANCE_M  # a real low bridge
     needed = signed if low else CLEARANCE_M
     clearance = round(float((underside(under_at) - under_h).min()), 2) if np.isfinite([za, zb]).all() else None
+    if kind == "railway" and "on_banks_m" not in st and (clearance is None or clearance < needed):
+        longer = _to_its_banks(cr, dem_sample)
+        if longer is not None:
+            return _over(longer, route, frame, dem_sample, ground, road, footprint, out, lines, solid_ok)
     rec |= {"clearance_m": clearance, "height_from": "dem_ends"}
+    if "on_banks_m" in st:
+        rec["on_banks_m"] = st["on_banks_m"]
     over_road = (float(under_at.min()) - LEVEL_MARGIN_M, float(under_at.max()) + LEVEL_MARGIN_M)
     usual = FOOTBRIDGE_CLEAR_M if kind != "railway" and signed is None else None
     stands = signed if signed is not None else usual
@@ -614,26 +656,24 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
         rec |= {"clearance_m": round(float((underside(under_at) - under_h).min()), 2),
                 "height_from": "maxheight" if signed is not None else "usual", "dem_clearance_m": clearance}
         clearance = rec["clearance_m"]
-    elif low and (clearance is None or clearance < signed):
-        # A real low bridge, drawn at its signed height. Where the DEM's top stands far enough above that, the deck
-        # keeps its top and is thinner; else it's raised to a thin deck over the road and falls back to the DEM's line.
-        dem_clearance = clearance
-        thin = float((top(under_at) - under_h).min()) - signed if clearance is not None else -np.inf
-        if thin >= MIN_DEPTH_M:
-            depth = min(thin, spec.depth_m)
+    elif (low or kind == "railway" and signed is None) and (clearance is None or clearance < needed):
+        # A real low bridge, drawn at its signed height, or a railway's over a road with no sign, which a bridge under
+        # CLEARANCE_M would have. Where the DEM's top stands far enough above that, the deck keeps its top and is
+        # thinner; else it's raised to a thin deck over the road and falls back to the DEM's line.
+        thin = float((top(under_at) - under_h).min()) - needed if clearance is not None else -np.inf
+        top_h = float(under_h.max()) + needed + MIN_DEPTH_M
+        rise = max(top_h - float(straight(max(over_road[0], 0.0))), top_h - float(straight(min(over_road[1], deck_len))))
+        if thin < MIN_DEPTH_M and kind == "railway" and not rise <= MAX_RAISE_M + MIN_DEPTH_M:  # nor with no DEM there
+            if low:
+                return _left_out(rec, f"its road is signed for {signed:g} m, but the elevation data puts the bridge's "
+                                      "ends too low for that (data older than the bridge, perhaps)",
+                                 "dem", fine=bool(route.fine[route.station(cr["xy"])]))
         else:
-            depth = MIN_DEPTH_M
-            top_h = float(under_h.max()) + signed + depth
-            level |= {"top": top_h, "over": over_road, "grades": falls(top_h)}
-            if kind == "railway":
-                lo, hi = max(over_road[0], 0.0), min(over_road[1], deck_len)
-                rise = max(level["top"] - float(straight(lo)), level["top"] - float(straight(hi)))
-                if not np.isfinite([za, zb]).all() or rise > MAX_RAISE_M + depth:
-                    return _left_out(rec, f"its road is signed for {signed:g} m, but the elevation data puts the "
-                                          "bridge's ends too low for that (data older than the bridge, perhaps)",
-                                     "dem", fine=bool(route.fine[route.station(cr["xy"])]))
-        clearance = round(float((underside(under_at) - under_h).min()), 2)
-        rec |= {"clearance_m": clearance, "height_from": "signed", "dem_clearance_m": dem_clearance}
+            depth = min(max(thin, MIN_DEPTH_M), spec.depth_m)
+            if thin < MIN_DEPTH_M:
+                level |= {"top": top_h, "over": over_road, "grades": falls(top_h)}
+            rec |= {"dem_clearance_m": clearance, "height_from": "signed" if low else "raised" if level else "dem_ends"}
+            clearance = rec["clearance_m"] = round(float((underside(under_at) - under_h).min()), 2)
     if clearance is None:
         return _left_out(rec, "no elevation data at the bridge's ends")
     rec["fine"] = bool(route.fine[route.station(cr["xy"])])
@@ -665,8 +705,10 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
         piers += _piers(a, b, spec.max_span_m, pier_out)
     if not supports:
         return _left_out(rec, "the ground comes up to the deck all along it")
+    # Beside a road, where the ground itself comes up to the deck, the bank carries it: there's no room for an abutment.
+    supports = [x for x in supports if not (_inside(x, abut_out) and contact[int(round(min(x, xs1[-1])))])]
     if any(_inside(x, abut_out) for x in supports):
-        return _left_out(rec, "the ground comes up to the deck beside a road, with no room there for an abutment")
+        return _left_out(rec, "it ends beside a road, clear of the ground, with no room there for an abutment")
 
     prefix, short = ("RAILBRIDGE", "RB") if kind == "railway" else ("FOOTBRIDGE", "FB")
     name = f"{prefix}_{cr['id']}"
@@ -763,6 +805,7 @@ def _over(cr: dict, route: _Route, frame, dem_sample, ground, road, footprint, o
 
     approach_m = 0.0
     strips: dict[str, list[decks.Piece]] = {}
+    out.banks += [shapely.LineString(p).buffer(1.5, cap_style="flat") for p in st.get("carried_on") or []]
     for end, line_xy in zip((0.0, deck_len), st.get("approaches") or []):
         if len(line_xy) >= 2:
             # A raised rail deck ending above the DEM's line carries the rest of its rise onto its approach.

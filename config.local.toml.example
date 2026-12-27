@@ -47,6 +47,9 @@
 # Victoria's safety barriers and lane widths (DTP's AusRAP survey, CC BY 4.0), made into one file by
 # `python scripts/mirror_road_survey.py`. Empty: guard rails from the ground's slope, lane widths from the road's class.
 # vic_road_survey = "D:/mirror/vic_road_survey.sqlite"                    # MAPCREATOR_VIC_ROAD_SURVEY
+# How wide the lanes of Sydney's State roads are: the local file written by
+# `python scripts/mirror_road_survey.py --state nsw`. Empty: lane widths from the road's class.
+# nsw_road_widths = "D:/mirror/nsw_road_widths.sqlite"                    # MAPCREATOR_NSW_ROAD_WIDTHS
 # Western Australia's State roads' measured lane widths, sealed shoulders and kerbs (Main Roads WA, CC BY 4.0), made into one file by
 # `python scripts/mirror_road_survey.py --state wa`. Empty: lane widths from the road's class, no shoulders.
 # wa_road_survey = "D:/mirror/wa_road_survey.sqlite"                      # MAPCREATOR_WA_ROAD_SURVEY
@@ -68,7 +71,7 @@
 # Western Australia's legal speed limits (Main Roads WA, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_speed_limits.py --state wa <file>. "live" downloads the whole file: development only.
 # wa_speed_limits = "D:/mirror/wa_speed_zones.sqlite"                      # MAPCREATOR_WA_SPEED_LIMITS
-# The ACT Government's speed zones, kerbs, street trees and land parcels: the file written by
+# The ACT Government's speed zones, kerbs, street trees, street lights, safety barriers, road signs and land parcels: the file written by
 # python scripts/mirror_act.py <file>.
 # act_assets = "D:/mirror/act.sqlite"                                      # MAPCREATOR_ACT_ASSETS
 # Tasmania's bridge records (State Growth's structures and low bridge clearances), mirrored into one file by
@@ -83,6 +86,9 @@
 # NSW's 1 m LiDAR for Mount Panorama, from an ELVIS order's zips (docs/data-sources.md, "NSW's 1 m LiDAR"):
 # python scripts/mirror_nsw_lidar.py <folder> <zip> ... Without it, the circuit is built on NSW's 5 m DEM.
 # nsw_lidar = "D:/mirror/nsw-lidar"                                        # MAPCREATOR_NSW_LIDAR
+# Queensland's and the ACT's 1 m LiDAR tiles, ordered from ELVIS by hand and laid out by
+# python scripts/mirror_lidar_surveys.py <folder> <zip> ... Without them, their roads are built on the 5 m DEMs.
+# lidar_surveys = "D:/mirror/lidar-surveys"                                # MAPCREATOR_LIDAR_SURVEYS
 
 # Where the code you run is published. ATTRIBUTION.txt points there for how the OSM data was selected (ODbL 4.6).
 # Empty (the default) leaves the address out.
