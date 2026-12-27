@@ -212,7 +212,7 @@ def ease(route: Route, waypoints: Sequence[Waypoint], to_xy, errors: tuple[type[
     except _Spent:
         return first
     log.info("route preview eased: %d changes, %d more requests", len(notes), asks)
-    return {**preview, "eased": notes, "waypoints": [{"lon": w.lon, "lat": w.lat} for _, w in points]}
+    return {**preview, "eased": [*preview.get("eased", []), *notes], "waypoints": [{"lon": w.lon, "lat": w.lat} for _, w in points]}
 
 
 class _Spent(Exception):

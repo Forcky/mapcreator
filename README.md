@@ -27,10 +27,10 @@ What stands on and beside the road:
 - **Bridges and tunnels:** open decks with piers, stone arches on old masonry bridges, footbridges, fords, and the roads and railways that cross over or under.
 - **Town streets:** kerbs, footpaths, parking bays, bus stops and street lights.
 - **Country roads:** guard rails, guide posts, speed signs, paddock fences, gates, cattle grids and floodway signs; vineyards, orchards and crops in rows.
-- **Trees and ground:** trees typed from vegetation maps, tree ferns, heath and gorse, and grass to match. Deciduous trees turn in autumn, by the date set in the game. Dry inland farmland and the tropical savanna have looks of their own.
-- **Further off:** buildings with roofs, petrol stations, car parks with parked cars, rivers, lakes and the sea, power lines, railway lines and level crossings, silos, towers, lighthouses and wind turbines.
+- **Trees and ground:** trees typed from vegetation maps, street trees, windbreaks and avenues where the map has them, tree ferns, heath and gorse, and grass to match. Deciduous trees turn in autumn, by the date set in the game. Dry inland farmland and the tropical savanna have looks of their own.
+- **Further off:** side streets and driveways, footpaths and bike paths, fences, hedges and noise walls, buildings with roofs, petrol stations, car parks with parked cars, rivers, lakes and the sea, power lines, railway lines and level crossings, silos, towers, lighthouses and wind turbines.
 
-Where no data says exactly where something stands (fences, street lights, bushes, crop rows and the like), it's placed by a rule, and the track's `ATTRIBUTION.txt` says it's an estimate.
+Where no data says exactly where something stands (farm fences, street lights, bushes, crop rows and the like), it's placed by a rule, and the track's `ATTRIBUTION.txt` says it's an estimate.
 
 ## Coverage
 
@@ -39,7 +39,7 @@ Any road in Australia can be built. How close it comes to the real thing depends
 | | Tasmania | Rest of Australia |
 |---|---|---|
 | Elevation | The State's 2 m model, LiDAR where it's been flown | Geoscience Australia's 5 m LiDAR where it covers the road; else New South Wales' 5 m or Victoria's 10 m model, or 30 m |
-| Trees | Each crown at its measured height, typed by TASVEG | ESA WorldCover, checked against Meta and WRI's canopy map; typed by the NSW and Queensland vegetation maps, or NVIS |
+| Trees | Each crown at its measured height, typed by TASVEG | In Melbourne, the Dandenongs and four Victorian towns, the state's own map of each tree and its height. Elsewhere ESA WorldCover, checked against Meta and WRI's canopy map. Typed by the NSW and Queensland vegetation maps, or NVIS |
 | Ground | TASVEG and the State's land use map | Victoria's, NSW's and Queensland's vegetation maps, or NVIS, with ABARES land use |
 | Buildings and power lines | theLIST and TasNetworks, with OpenStreetMap's building heights | OpenStreetMap; in Queensland, the State's measured building outlines and roof heights as well |
 | Water | theLIST's rivers and lakes | OpenStreetMap, with Geoscience Australia's year-round rivers |
@@ -47,7 +47,7 @@ Any road in Australia can be built. How close it comes to the real thing depends
 | Footpath widths and fences | Land parcels | Land parcels in Victoria, Queensland and New South Wales; standard widths and no fences elsewhere |
 | Gates, cattle grids and fords | OpenStreetMap | NSW's own records where they hold more, else OpenStreetMap |
 | Speed signs | The State's speed limits on State roads, else OpenStreetMap | Victoria's and NSW's posted zones, else OpenStreetMap |
-| Council street detail | Hobart (kerbs, parking, street trees) and Glenorchy (kerbs) | Brisbane (parking lines), Melbourne (parking bays, street trees), Sydney (accessible bays, street trees), Waverley, which has Bondi (kerbs, parking), Gold Coast (kerbs, street trees, retaining walls), Geelong, the Latrobe Valley and Wodonga (street trees), Sunshine Coast, Logan, Rockhampton and Palmerston (street widths) |
+| Council street detail | Hobart (kerbs, parking, street trees), Launceston (kerbs, parking, street lights) and Glenorchy (kerbs) | Brisbane (parking lines), Melbourne (parking bays, street trees), Sydney (accessible bays, street trees), Waverley, which has Bondi (kerbs, parking), Gold Coast (kerbs, street trees, retaining walls), the City of Perth (kerbs, parking, street trees, street lights), Geelong, the Latrobe Valley and Wodonga (street trees), Sunshine Coast, Logan, Rockhampton and Palmerston (street widths) |
 
 Several of these are read from local copies that you make once with the scripts in `scripts/`. Without one, the build uses the next best source and says so in its log. [docs/deploy.md](docs/deploy.md) and [docs/data-sources.md](docs/data-sources.md) have the details.
 
