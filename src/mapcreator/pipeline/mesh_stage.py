@@ -501,7 +501,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     (`bridges.Decks`): the route's own bridges. `ramps`: the slip ramps (`ramps_core.build`), built before the
     crossing roads, which keep off them too; what was built goes in `ramp_out["built"]`. `kerb`: the kerbs on town
     stretches (`_Kerbed`), or None. `tunnels` (`tunnels.Tunnels`): the route's own tunnels' boxes, or None.
-    `unpainted`: per side, the stations whose edge line stops (`race_track.edge_gaps`), or None.
+    `unpainted`: per side, the stations with no edge line (`race_track.edge_gaps`, `section.unmarked_street`), or None.
     `verge_climb`: how steeply a verge may climb to a bank beside the road (`mesh.build_ribbon`), or None.
     `walls` (`retaining_walls.Walls`): the walls the ground stands up behind, or None; what was drawn goes in its
     `records`. `shoulder`: the sealed shoulders' widths per side (`shoulders.widths`), or None."""
@@ -610,8 +610,10 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
         kerb_meshes, kerb.stats = kerb.meshes(rb, c["s"], frame, cut)
         on = {k: kerb.kerbs.k[k] > 0 for k in "LR"}
         edge_break = on if edge_break is None else {k: np.asarray(edge_break[k], bool) | on[k] for k in "LR"}
-    if "lane_marked" in sec:  # no centre line where the lanes are painted one by one (`core.lane_marks`)
-        deck_kw = deck_kw | {"lanes": sec["lane_marked"]}
+    # No centre line where the lanes are painted one by one (`core.lane_marks`), nor on a street with no lines at all.
+    no_centre = [sec[k] for k in ("lane_marked", "bare") if k in sec]
+    if no_centre:
+        deck_kw = deck_kw | {"lanes": np.logical_or.reduce(no_centre)}
     if tunnels:  # the road under a box's roof in chunks of its own, which CSP lights as inside (`core.tunnels`)
         deck_kw = deck_kw | {"shade": tunnels.shade()}
     shoulder_meshes = []
@@ -1290,7 +1292,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     kerb = _kerbed(work, job, found, plan, ramp_plan, section_stage.roundabouts(work, job), c, sec)
     # A race track (`core.race`) has none of a country road's furniture; what it has instead is built last.
     place = race_track.venue(work)
-    unpainted = race_track.unpainted(place, c, sec, frame) if place is not None else None
+    unpainted = (race_track.unpainted(place, c, sec, frame) if place is not None
+                 else {side: sec["bare"] for side in "LR"} if "bare" in sec else None)
 
     # A road authority's survey (`core.road_survey`): its sealed shoulders, and further down its barriers.
     survey = section_stage.road_survey(work) if place is None else None
@@ -1602,13 +1605,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if bus.atlas is not None:
         textures[bus_core.TEXTURE] = str(out / f"{bus_core.TEXTURE}.png")
         bus.atlas.image.save(textures[bus_core.TEXTURE])
-    # Lane arrows and lines (`core.lane_marks`) where OSM maps the lanes one by one, between the junctions' mouths.
+    # Lane arrows (`core.lane_marks`) where OSM maps the lanes one by one, and the lines of three lanes or more.
     (out / LANES).unlink(missing_ok=True)
     in_mouth = mouths["L"] | mouths["R"] if mouths is not None else np.zeros(len(c["s"]), bool)
+    on_ring = rb_core.cam_mask(rings, c["s"]) if rings else None
     if rings:
-        in_mouth = in_mouth | rb_core.cam_mask(rings, c["s"])
+        in_mouth = in_mouth | on_ring
     lane_paint = lane_marks.build(
-        section_stage.lanes(work), rb, c["s"], frame, blocked=in_mouth, zones=section_stage.kerb_use(work),
+        section_stage.lanes(work), rb, c["s"], frame, blocked=in_mouth, ring=on_ring,
+        zones=section_stage.kerb_use(work),
         crossings=[junctions._station(c["xy"], c["s"], np.asarray(r["xy"], float), float(r["at_m"]))
                    for r in route_stage.pedestrian_crossings(work, job)])
     meshes += lane_paint.meshes
