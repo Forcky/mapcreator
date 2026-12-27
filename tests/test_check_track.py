@@ -20,7 +20,8 @@ HALF = 3.0
 def quad(x0, x1, z0, z1, y=0.0, y1=None):
     """A level sheet, or one that goes from `y` at x0 to `y1` at x1."""
     y1 = y if y1 is None else y1
-    return np.array([[x0, y, z0], [x1, y1, z0], [x1, y1, z1], [x0, y, z1]], np.float32), np.array([[0, 2, 1], [0, 3, 2]])
+    p = np.array([[x0, y, z0], [x1, y1, z0], [x1, y1, z1], [x0, y, z1]], np.float32)
+    return p, np.array([[0, 2, 1], [0, 3, 2]])
 
 
 def sheet(z0, z1, y=0.0, *, x1=200.0, step=5.0):
@@ -31,7 +32,8 @@ def sheet(z0, z1, y=0.0, *, x1=200.0, step=5.0):
 
 def box(x, z, y0, y1, w=0.1):
     p = np.array([[x + a, y, z + b] for y in (y0, y1) for a, b in ((-w, -w), (w, -w), (w, w), (-w, w))], np.float32)
-    return p, np.array([[0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7], [4, 5, 6], [4, 6, 7]])
+    sides = [[k, (k + 1) % 4, (k + 1) % 4 + 4] for k in range(4)] + [[k, (k + 1) % 4 + 4, k + 4] for k in range(4)]
+    return p, np.array([*sides, [4, 5, 6], [4, 6, 7]])
 
 
 def track(root: Path, meshes: dict, *, bridge=(0.0, 0.0)) -> Path:
@@ -75,9 +77,9 @@ def test_each_fault_is_found_where_it_is(tmp_path):
 
 
 def test_a_hole_a_kink_and_a_tree_in_the_air(tmp_path):
-    root = track(tmp_path, {"1ROAD_000": (np.vstack([quad(0, 100, -HALF, HALF)[0], quad(101.2, 104, -HALF, HALF, 0.0, 0.3)[0],
-                                                     quad(104, 200, -HALF, HALF, 0.3)[0]]),
-                                          np.vstack([quad(0, 1, 0, 1)[1] + 4 * k for k in range(3)]))})
+    parts = [quad(0, 100, -HALF, HALF), quad(101.2, 104, -HALF, HALF, 0.0, 0.3), quad(104, 200, -HALF, HALF, 0.3)]
+    root = track(tmp_path, {"1ROAD_000": (np.vstack([p for p, _ in parts]),
+                                          np.vstack([t + 4 * k for k, (_, t) in enumerate(parts)]))})
     (root / "05_track/t/extension/trees.txt").write_text(
         "\n".join(f"tree;{x};{0 if x != 60 else 5};{-20};0;1" for x in range(10, 100, 10)), encoding="utf-8")
     faults = check_track.check(root)
@@ -94,7 +96,10 @@ def test_rails_are_a_fault_only_on_the_routes_own_bridge(tmp_path):
 
 
 def test_the_ranking_puts_the_commonest_fault_first():
-    a = {"road_kink": [{"s": 5.0, "worst": 0.1}], "floating": {"SIGNAL": {"n": 1, "of": 9, "worst": [{"s": 7.0, "worst": 1.0}]}}}
-    b = {"floating": {"SIGNAL": {"n": 2, "of": 9, "worst": [{"s": 9.0, "worst": 2.0}]}}, "texture_missing": ["t.kn5: m: a.dds"]}
-    assert check_track.ranked({"a": a, "b": b}) == [("floating: SIGNAL", [("b", 2.0, 9.0), ("a", 1.0, 7.0)]),
-                                                    ("road_kink", [("a", 0.1, 5.0)]), ("texture_missing", [("b", 0.0, 0.0)])]
+    a = {"road_kink": [{"s": 5.0, "worst": 0.1}],
+         "floating": {"SIGNAL": {"n": 1, "of": 9, "worst": [{"s": 7.0, "worst": 1.0}]}}}
+    b = {"floating": {"SIGNAL": {"n": 2, "of": 9, "worst": [{"s": 9.0, "worst": 2.0}]}},
+         "texture_missing": ["t.kn5: m: a.dds"]}
+    assert check_track.ranked({"a": a, "b": b}) == [
+        ("floating: SIGNAL", [("b", 2.0, 9.0), ("a", 1.0, 7.0)]), ("road_kink", [("a", 0.1, 5.0)]),
+        ("texture_missing", [("b", 0.0, 0.0)])]
