@@ -253,7 +253,7 @@ def beside_paths(region, settings: Settings, c, sec, drives=()) -> dict[str, lis
         except Exception as e:  # noqa: BLE001 - scenery, not the road
             log.warning("paths beside the route unavailable (%s: %s)", type(e).__name__, e)
     kerbs = kerbs_core.Kerbs.from_section(sec)
-    made = {streets_core.CONCRETE: [d.shape for d in drives], streets_core.SEALED: []}
+    made = {streets_core.CONCRETE: [d.shape for d in drives], streets_core.SEALED: [], streets_core.BARE: []}
     if kerbs is not None and "walk_left" in sec:
         for side, name, sign in (("L", "left", 1), ("R", "right", -1)):
             back, walk = sec[f"half_{name}"] + kerbs_core.CHANNEL_M + kerbs.path[side], sec[f"walk_{name}"]

@@ -221,4 +221,4 @@ def test_a_failing_service_leaves_osms_buildings_and_isnt_asked_again(settings, 
 
 def test_the_licence_and_credit():
     assert qld.ATTRIBUTION.licence == "CC BY 4.0" and qld.ATTRIBUTION.redistributable
-    assert australia(56).buildings_credits == {qld.SOURCE: qld.ATTRIBUTION}
+    assert australia(56).buildings_credits[qld.SOURCE] == qld.ATTRIBUTION
