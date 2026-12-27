@@ -19,6 +19,12 @@
   const JOB_HASH = /^#job=([A-Za-z0-9_-]{16,64})$/;
   const TRACK_HASH = /^#track=([a-z0-9-]{1,40})$/; // a race track by name, for links to it
   const RACE_HASH = "#race-tracks"; // the list of them
+  // A road's points, for sending to someone: each one's latitude and longitude, all in a row. Only digits, dots, commas
+  // and minus signs, so that no chat app cuts the link short.
+  const ROUTE_HASH = /^#(road|circuit)=([-0-9.,]{1,900})$/;
+  const PLACE_DELAY_MS = 150;
+  const PLACES_SHOWN = 30;
+  const LOCAL_ZOOM = 9; // zoomed in this far, what's on the map comes first in a search
   const AUSTRALIA = [[112.5, -44], [154, -10]];
   const ON_TRACK_M = 40; // a point this near a race track's lap was meant for it
   // What each build stage does, in words (the API reports the stage's name, number and count).
@@ -59,6 +65,14 @@
     roadPanel: $("road-panel"),
     racePanel: $("race-panel"),
     pointsPanel: $("points-panel"),
+    placeFinder: $("place-finder"),
+    placeSearch: $("place-search"),
+    placeStatus: $("place-status"),
+    placeList: $("place-list"),
+    share: $("share"),
+    shareCopy: $("share-copy"),
+    shareLink: $("share-link"),
+    shareStatus: $("share-status"),
     trackPicker: $("track-picker"),
     trackSearch: $("track-search"),
     trackList: $("track-list"),
@@ -113,6 +127,9 @@
     tracks: [], // the race tracks offered by name, as /api/race-tracks lists them
     race: false, // choosing a race track by name, rather than drawing a road; the road's points are kept meanwhile
     track: null, // the race track chosen
+    placeTimer: null,
+    placeSeq: 0,
+    placeMarker: null, // the name on the map of the road or place found by it
     points: [], // { lng, lat, marker, node }
     route: null, // [[lon, lat], ...] of the latest preview
     routeUsable: false, // the preview found a route within the length limit, or the preview service is down
@@ -395,23 +412,9 @@
       const text = [t.name, t.place, t.state, t.climb ? "hillclimb" : "", ...t.also].join(" ").toLowerCase();
       return words.every((word) => text.includes(word));
     });
-    el.trackList.replaceChildren(...found.map((track) => {
-      const item = document.createElement("li");
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "track-item";
-      const name = document.createElement("span");
-      name.className = "track-item-name";
-      name.textContent = track.name;
-      const about = document.createElement("span");
-      about.className = "track-item-about";
-      about.textContent = [track.place, track.state, formatKm(track.length_m).replace(" ", "\u00a0"),
-        ...(track.climb ? ["hillclimb"] : [])].join(" · ");
-      button.append(name, about);
-      button.addEventListener("click", () => chooseTrack(track));
-      item.append(button);
-      return item;
-    }));
+    el.trackList.replaceChildren(...found.map((track) => listItem(track.name,
+      [track.place, track.state, formatKm(track.length_m).replace(" ", "\u00a0"),
+        ...(track.climb ? ["hillclimb"] : [])].join(" · "), () => chooseTrack(track))));
     el.trackNone.hidden = found.length > 0;
   }
 
@@ -462,12 +465,7 @@
     state.track = track;
     setMode(true);
     setHash(`#track=${track.key}`);
-    if (state.map) {
-      const lons = track.lap.map((p) => p[0]);
-      const lats = track.lap.map((p) => p[1]);
-      state.map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]],
-        { padding: 48 });
-    }
+    fitMap(track.lap);
     // The button pressed is gone from the page, so the focus goes to what it opened.
     el.trackTitle.focus({ preventScroll: true });
   }
@@ -501,12 +499,175 @@
     el.knownTrackButton.onclick = () => chooseTrack(track);
   }
 
-  // The page as its address says: a race track, the list of them, or neither.
+  // The page as its address says: someone's route, a race track, the list of them, or none of these.
   function openAddress() {
-    const named = TRACK_HASH.exec(window.location.hash);
+    const hash = window.location.hash.replace(/%2C/gi, ","); // as some apps write a comma
+    if (/^#(road|circuit)=/.test(hash)) {
+      openRoute(ROUTE_HASH.exec(hash));
+      return;
+    }
+    if (!state.tracks.length) return;
+    const named = TRACK_HASH.exec(hash);
     const track = named && state.tracks.find((t) => t.key === named[1]);
     if (track) chooseTrack(track);
-    else if (named || window.location.hash === RACE_HASH) pickMode(true);
+    else if (named || hash === RACE_HASH) pickMode(true);
+  }
+
+  // ----- a route sent as a link -----
+
+  // What the page's address would be with this route in it, or this race track.
+  function routeHash() {
+    if (state.race) return `#track=${state.track.key}`;
+    return `#${el.circuit.checked ? "circuit" : "road"}=${state.points.map((p) => `${p.lat},${p.lng}`).join(",")}`;
+  }
+
+  // Put the points of a link on the map. `parts` is what ROUTE_HASH made of the address, or null.
+  function openRoute(parts) {
+    const numbers = parts ? parts[2].split(",").map((n) => (n === "" ? NaN : Number(n))) : [];
+    const points = [];
+    for (let i = 0; i + 1 < numbers.length; i += 2) points.push({ lat: numbers[i], lng: numbers[i + 1] });
+    const [[west, south], [east, north]] = AUSTRALIA;
+    const circuit = Boolean(parts) && parts[1] === "circuit" && Boolean(state.config.circuits);
+    const good = numbers.length % 2 === 0 && points.length >= (circuit ? 3 : 2) &&
+      points.length <= state.config.max_waypoints - (circuit ? 1 : 0) &&
+      points.every((p) => p.lng >= west && p.lng <= east && p.lat >= south && p.lat <= north);
+    if (!good) {
+      showError("That link doesn't hold a route this page can read. Ask for it to be copied again.");
+      return;
+    }
+    clearError();
+    state.points.forEach((p) => p.marker && p.marker.remove());
+    state.points = [];
+    el.circuit.checked = circuit;
+    el.circuitHint.hidden = !circuit;
+    points.forEach(placePoint);
+    setMode(false); // finds the route, too
+    renderPoints();
+    fitMap(points.map((p) => [p.lng, p.lat]));
+  }
+
+  function fitMap(coordinates) {
+    if (!state.map) return;
+    const lons = coordinates.map((p) => p[0]);
+    const lats = coordinates.map((p) => p[1]);
+    state.map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]],
+      { padding: 48, maxZoom: 16 });
+  }
+
+  // Offer the link once there's a route to send. The address keeps up with the points only if it holds a route already:
+  // it may hold a job, and nobody should send their own street on by copying the page's address.
+  function updateShare() {
+    el.share.hidden = !isDrawn();
+    el.shareCopy.textContent = `Copy a link to this ${state.race ? "race track" : "route"}`;
+    el.shareLink.hidden = true;
+    el.shareStatus.textContent = "";
+    if (!state.race && /^#(road|circuit)=/.test(window.location.hash)) setHash(isDrawn() ? routeHash() : "");
+  }
+
+  async function copyLink() {
+    const link = window.location.href.split("#")[0] + routeHash();
+    try {
+      await navigator.clipboard.writeText(link);
+      el.shareStatus.textContent = state.race ? "Copied. Whoever opens it sees this race track, ready to build."
+        : "Copied. Whoever opens it sees these points on the map, ready to build.";
+    } catch (_) {
+      el.shareLink.value = link; // the browser won't copy for us: the person can
+      el.shareLink.hidden = false;
+      el.shareLink.select();
+      el.shareStatus.textContent = "Copy the link above and send it.";
+    }
+  }
+
+  // ----- finding a road or a place by name (names.js) -----
+
+  function onTheMap() {
+    if (!state.map || state.map.getZoom() < LOCAL_ZOOM) return null;
+    const bounds = state.map.getBounds();
+    return (row) => bounds.contains([row.lon, row.lat]);
+  }
+
+  function clearPlaces() {
+    clearTimeout(state.placeTimer);
+    state.placeSeq += 1;
+    el.placeList.replaceChildren();
+    el.placeStatus.textContent = "";
+  }
+
+  function removePlaceMarker() {
+    if (state.placeMarker) state.placeMarker.remove();
+    state.placeMarker = null;
+  }
+
+  // Look up what's typed. Resolves to what was found, or null if more has been typed since or there's nothing to show.
+  async function findPlaces() {
+    const text = el.placeSearch.value;
+    if (placeNames.words(text).join("").length < 2) {
+      clearPlaces();
+      return null;
+    }
+    clearTimeout(state.placeTimer);
+    state.placeSeq += 1; // what's listed stays until there's something newer to list
+    const seq = state.placeSeq;
+    let found;
+    try {
+      found = await placeNames.search(text, onTheMap());
+    } catch (_) {
+      if (seq === state.placeSeq) {
+        clearPlaces();
+        el.placeStatus.textContent = "The search isn't working right now. You can still find the road on the map.";
+      }
+      return null;
+    }
+    if (seq !== state.placeSeq) return null;
+    const n = found.rows.length;
+    el.placeList.replaceChildren(...found.rows.slice(0, PLACES_SHOWN).map((row) => (
+      listItem(row.name, row.where, () => showPlace(row)))));
+    if (n > PLACES_SHOWN) {
+      el.placeStatus.textContent = `The first ${PLACES_SHOWN} of ${n.toLocaleString("en-AU")}${found.more ? " or more" : ""}. ` +
+        "Add the suburb or town to narrow it down.";
+    } else if (found.more) {
+      el.placeStatus.textContent = n ? "Keep typing to find more." : "Keep typing.";
+    } else {
+      el.placeStatus.textContent = n ? "" : "No road, suburb or town has that name on OpenStreetMap. It may be spelled another way.";
+    }
+    return found.rows;
+  }
+
+  function showPlace(row) {
+    clearPlaces();
+    removePlaceMarker();
+    el.placeSearch.value = row.name;
+    el.placeStatus.textContent = `On the map now: ${row.name}, ${row.where}.`;
+    const up = row.reach_m / 111195;
+    const across = up / Math.cos((row.lat * Math.PI) / 180);
+    fitMap([[row.lon - across, row.lat - up], [row.lon + across, row.lat + up]]);
+    const node = document.createElement("div");
+    node.className = "found";
+    node.textContent = row.name;
+    state.placeMarker = new maplibregl.Marker({ element: node, anchor: "bottom", offset: [0, -10] })
+      .setLngLat([row.lon, row.lat])
+      .addTo(state.map);
+    // On a phone the map is above the panel. The button pressed is gone, so the focus goes to the map, which the arrow
+    // keys move.
+    el.map.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    state.map.getCanvas().focus({ preventScroll: true });
+  }
+
+  // A button in a list: a name, and a line about it.
+  function listItem(name, about, choose) {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "track-item";
+    for (const [part, text] of [["name", name], ["about", about]]) {
+      const line = document.createElement("span");
+      line.className = `track-item-${part}`;
+      line.textContent = text;
+      button.append(line);
+    }
+    button.addEventListener("click", choose);
+    item.append(button);
+    return item;
   }
 
   // Whether a hillclimb is chosen from the list: it runs from bottom to top, and has no laps.
@@ -555,6 +716,14 @@
       return;
     }
     clearError();
+    removePlaceMarker(); // found, and used
+    placePoint(lngLat);
+    renderPoints();
+    schedulePreview();
+  }
+
+  // One more point on the map and in the list, which `renderPoints` then shows.
+  function placePoint(lngLat) {
     const point = { lng: round6(lngLat.lng), lat: round6(lngLat.lat), marker: null, node: null };
     if (state.map) {
       const node = document.createElement("div");
@@ -573,8 +742,6 @@
       point.node = node;
     }
     state.points.push(point);
-    renderPoints();
-    schedulePreview();
   }
 
   function removePoint(index) {
@@ -740,6 +907,7 @@
     state.routeUsable = false;
     state.easedPoints = null;
     showTurnBack(null);
+    updateShare();
     // A point has moved: the ring round the one a build refused no longer marks the spot.
     state.points.forEach((p) => p.node && p.node.classList.remove("marker-problem"));
     if (!isDrawn()) {
@@ -1148,6 +1316,23 @@
       if (buttons.length === 1) buttons[0].click();
     });
     el.trackChange.addEventListener("click", changeTrack);
+    el.placeSearch.addEventListener("focus", () => {
+      placeNames.open().catch(() => {}); // ready by the first letters
+      // On a phone, with the panel under the map, leave room for what's found above the keyboard.
+      if (window.matchMedia("(max-width: 899px)").matches) {
+        el.placeFinder.scrollIntoView({ block: "start", behavior: "smooth" });
+      }
+    });
+    el.placeSearch.addEventListener("input", () => {
+      clearTimeout(state.placeTimer);
+      state.placeTimer = setTimeout(findPlaces, PLACE_DELAY_MS);
+    });
+    el.placeSearch.addEventListener("keydown", async (event) => {
+      if (event.key !== "Enter") return;
+      const rows = await findPlaces();
+      if (rows && rows.length) showPlace(rows[0]);
+    });
+    el.shareCopy.addEventListener("click", copyLink);
     el.trackByHand.addEventListener("click", trackByHand);
     el.trackName.addEventListener("input", updateTrackId);
     el.form.addEventListener("submit", submitJob);
@@ -1160,6 +1345,7 @@
     renderPoints();
     updateSubmit();
     state.map = initMap();
+    el.placeFinder.hidden = !state.map || typeof placeNames === "undefined";
 
     try {
       Object.assign(state.config, await api("/api/config"));
@@ -1174,12 +1360,12 @@
       try {
         setTracks(await api("/api/race-tracks"));
         el.modeChoice.hidden = false;
-        openAddress();
-        window.addEventListener("hashchange", openAddress);
       } catch (_) {
         /* the page still builds roads */
       }
     }
+    openAddress();
+    window.addEventListener("hashchange", openAddress);
     if (state.config.turnstile_site_key) loadTurnstile(state.config.turnstile_site_key);
     updateSubmit();
     checkBuilder();

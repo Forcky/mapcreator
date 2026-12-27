@@ -1,0 +1,437 @@
+"""Make the files the build page's search box reads: the name of every road, suburb and town in Australia, and where each
+one is. They're plain files on our own site, so nobody else sees what people look up.
+
+    osmium's Python package is needed: pip install -e ".[osm]"
+    python scripts/make_place_names.py australia-latest.osm.pbf
+
+It takes about three minutes and 8 GB of memory, and writes `src/mapcreator/service/static/vendor/osm-names/`. Commit what
+it writes. Run it again every few months: OpenStreetMap's names change slowly.
+
+**What's in them.** Roads a route may use (`overpass.DRIVABLE`, without ramps) and tracks, if they have a name and aren't
+marked private, under their other name (`alt_name`) as well: the Black Spur is one, and so is a highway where it runs along a
+town's main street. Pieces of one road are put together: they carry the same name and lie within a few hundred metres of each
+other, or a few kilometres on a main road, which often has another name through a town. Each road knows the suburbs it
+passes, from OpenStreetMap's boundaries (`admin_level=9`), so that 300 George Streets can be told apart. Places are the
+cities, towns, villages, suburbs, hamlets and named spots, and the suburbs that have a boundary alone.
+
+**How they're cut up.** By word, in order, like the volumes of an encyclopaedia: one file runs from "gem" to "gib", say,
+and holds everything with a word between those. So a phone fetches a few small files for a search, not the whole country.
+`index.json` has the first word of each, and the suburbs' names, which the others give by number. A road is found by its
+rarest words: "Old Creek Road" is under "old" or "creek", whichever fewer roads have, and never under "road". The page
+(`names.js`) looks up the words typed and then checks the rest of each name.
+
+Contains information from OpenStreetMap, © OpenStreetMap contributors, made available under the Open Database Licence
+(ODbL) 1.0: https://www.openstreetmap.org/copyright
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import concurrent.futures
+import json
+import math
+import re
+import sys
+import unicodedata
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+import shapely
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
+
+from mapcreator.providers.osm.overpass import DRIVABLE
+
+NOTICE = """The names of roads, suburbs and towns in Australia, and where they are, for the map page's search box.
+Written by scripts/make_place_names.py from {source}: don't edit them by hand.
+
+Contains information from OpenStreetMap, (c) OpenStreetMap contributors (https://www.openstreetmap.org/copyright),
+made available here under the Open Database Licence (ODbL) 1.0: https://opendatacommons.org/licenses/odbl/1-0/
+"""
+OUT = Path(__file__).parent.parent / "src/mapcreator/service/static/vendor/osm-names"
+ROADS = frozenset(c for c in DRIVABLE.split("|") if not c.endswith("_link")) | {"track"}
+MAIN_ROADS = frozenset(("motorway", "trunk", "primary", "secondary"))
+CLOSED = frozenset(("private", "no"))
+# The kinds of place, the most important first, and how far round one to show, in 100 m. A locality is any named spot
+# without houses: The Sideling and Galston Gorge are two.
+PLACES = {"city": 60, "town": 25, "village": 12, "suburb": 12, "hamlet": 10, "locality": 10}
+SUBURB_LEVEL = "9"
+
+M_PER_DEG = 111_195.0
+SAMPLE_M = 100.0  # along each road, to tell which pieces lie near each other
+NEAR_DEG = 0.0025  # about 250 m: pieces in the same square or the next are one road
+NEAR_MAIN_DEG = 0.02  # about 2 km, for main roads
+EDGE_DEG = 0.0003  # about 30 m: a road along a boundary is in the suburbs on both sides
+MAX_BYTES = 60_000  # of one file, unless one word has more; a bit under half that once compressed
+COMMON = 400  # a word in more roads than this is only used to find a road with nothing rarer in its name
+MAX_SUBURBS = 60  # of one road
+CITY_M = 60_000  # a suburb this near a city can be found by the city's name
+TOWN_M = 100_000  # a place this near a town says so
+
+
+@dataclass
+class Extract:
+    """What's read from OpenStreetMap."""
+
+    roads: list[tuple[str, str, np.ndarray]] = field(default_factory=list)  # name, class, lon and lat of each point
+    places: list[tuple[str, str, float, float]] = field(default_factory=list)  # kind, name, lon, lat
+    suburbs: list[tuple[str, object, str]] = field(default_factory=list)  # name, polygon, `place` tag
+    states: list[tuple[str, object]] = field(default_factory=list)  # code (NSW), polygon
+
+
+@dataclass
+class Road:
+    name: str
+    lon: float  # of a point on it, near its middle
+    lat: float
+    reach_m: float  # from there to its furthest point
+    suburbs: list[int]  # the most of it first, or its two ends first if it's long
+
+
+# ----- words -----
+
+def words(name: str) -> list[str]:
+    """A name's words as they're looked up: lower case, no accents or apostrophes. `names.js` has the same rule."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c))
+    return re.findall(r"[a-z0-9]+", re.sub(r"['’‘`]", "", plain).lower())
+
+
+def road_keys(names: collections.Counter) -> dict[str, list[str]]:
+    """Each road name -> the words it's found by. `names` counts the roads with each name."""
+    count: collections.Counter = collections.Counter()
+    split = {name: list(dict.fromkeys(words(name))) for name in names}
+    for name, ws in split.items():
+        for w in ws:
+            count[w] += names[name]
+    return {name: [w for w in ws if count[w] <= COMMON and len(w) > 2] or sorted(ws, key=lambda w: (count[w], w))[:1]
+            for name, ws in split.items()}
+
+
+# ----- roads -----
+
+def _pieces(cell: np.ndarray, name: np.ndarray, way: np.ndarray, n_ways: int) -> np.ndarray:
+    """Which road each way belongs to: ways of one name in the same grid square or neighbouring ones are joined.
+
+    `cell` (x, y), `name` and `way` are one row for each point sampled along the ways."""
+    x, y = cell[:, 0] - cell[:, 0].min() + 1, cell[:, 1] - cell[:, 1].min() + 1
+    wide = int(y.max()) + 2
+    tall = int(x.max()) + 2
+    key = (name.astype(np.int64) * tall + x) * wide + y
+    order = np.argsort(key, kind="stable")
+    key, way = key[order], way[order]
+    same = key[1:] == key[:-1]
+    links = [(way[1:][same], way[:-1][same])]
+    first = np.flatnonzero(np.r_[True, ~same])
+    squares, holder = key[first], way[first]
+    for dx, dy in ((0, 1), (1, -1), (1, 0), (1, 1)):
+        at = np.searchsorted(squares, squares + dx * wide + dy)
+        hit = at < len(squares)
+        hit[hit] = squares[at[hit]] == (squares + dx * wide + dy)[hit]
+        links.append((holder[hit], holder[at[hit]]))
+    a, b = (np.concatenate(side) for side in zip(*links, strict=True))
+    graph = coo_matrix((np.ones(len(a), bool), (a, b)), shape=(n_ways, n_ways))
+    return connected_components(graph, directed=False)[1]
+
+
+def _sampled(roads: list[tuple[str, str, np.ndarray]]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Points every `SAMPLE_M` or less along the ways, the way each is on, and how much road each stands for, in metres."""
+    sizes = np.array([len(p) for _, _, p in roads])
+    points = np.concatenate([p for _, _, p in roads])
+    way = np.repeat(np.arange(len(roads)), sizes)
+    step = np.flatnonzero(way[1:] == way[:-1])  # the start of each segment
+    a, b = points[step], points[step + 1]
+    length = np.hypot((b[:, 0] - a[:, 0]) * np.cos(np.radians(a[:, 1])), b[:, 1] - a[:, 1]) * M_PER_DEG
+    parts = np.maximum(1, np.ceil(length / SAMPLE_M)).astype(int)
+    seg = np.repeat(np.arange(len(step)), parts)
+    k = np.arange(len(seg)) - np.repeat(np.cumsum(parts) - parts, parts)
+    f = ((k + 0.5) / parts[seg])[:, None]
+    return a[seg] * (1 - f) + b[seg] * f, way[step][seg], (length / parts)[seg]
+
+
+def _in_suburbs(points: np.ndarray, polygons: list) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(point, suburb, weight) rows: 1 for the suburb a point is in, less for one whose edge it's by."""
+    tree = shapely.STRtree(shapely.points(points))
+    inside = tree.query(polygons, predicate="intersects")
+    near = tree.query(shapely.buffer(polygons, EDGE_DEG, quad_segs=2), predicate="intersects")
+    return (np.concatenate([inside[1], near[1]]), np.concatenate([inside[0], near[0]]),
+            np.concatenate([np.ones(inside.shape[1]), np.full(near.shape[1], 0.3)]))
+
+
+def join_roads(roads: list[tuple[str, str, np.ndarray]], suburbs: list) -> list[Road]:
+    """The ways put together as roads, each with the suburbs (polygons) it passes, as numbers in `suburbs`."""
+    names, name_of = np.unique([name for name, _, _ in roads], return_inverse=True)
+    points, way, metres = _sampled(roads)
+    piece = _pieces(np.floor(points / NEAR_DEG).astype(np.int64), name_of[way], way, len(roads))
+    # A main road's pieces again, further apart.
+    main = np.zeros(piece.max() + 1, bool)
+    main[piece[[cls in MAIN_ROADS for _, cls, _ in roads]]] = True
+    sel = main[piece[way]] & ~np.char.endswith(names, " Street")[name_of[way]]
+    if sel.any():
+        piece = _pieces(np.floor(points[sel] / NEAR_MAIN_DEG).astype(np.int64), name_of[way[sel]], piece[way[sel]],
+                        piece.max() + 1)[piece]
+    # The suburbs each point is in, summed up by piece.
+    point, suburb, weight = _in_suburbs(points, suburbs)
+    n = len(suburbs)
+    share_key, back = np.unique(piece[way[point]].astype(np.int64) * n + suburb, return_inverse=True)
+    share = np.bincount(back, weights=weight * metres[point])
+    held: dict[int, dict[int, float]] = collections.defaultdict(dict)
+    for key, amount in zip(share_key.tolist(), share.tolist(), strict=True):
+        held[key // n][key % n] = amount
+    # Pieces of one name in one suburb are one road to someone looking for it.
+    label: dict[tuple, int] = {}
+    merged = np.arange(piece.max() + 1)
+    piece_name = np.zeros(len(merged), int)
+    piece_name[piece] = name_of
+    for p in range(len(merged)):
+        if held.get(p):
+            most = max(held[p], key=held[p].get)
+            if held[p][most] >= 0.7 * sum(held[p].values()):
+                merged[p] = label.setdefault((piece_name[p], most), p)
+    for p, q in enumerate(merged.tolist()):
+        if p != q:
+            for s, amount in held[p].items():
+                held[q][s] = held[q].get(s, 0.0) + amount
+    of_point = merged[piece[way]]
+    best = np.full(len(points), -1)  # the suburb each point is in
+    is_in = weight == 1.0
+    best[point[is_in]] = suburb[is_in]
+    order = np.argsort(of_point, kind="stable")
+    starts = np.flatnonzero(np.r_[True, np.diff(of_point[order]) > 0])
+    out = []
+    for i, start in enumerate(starts):
+        rows = order[start:starts[i + 1] if i + 1 < len(starts) else len(order)]
+        p, xy = int(of_point[rows[0]]), points[rows]
+        flat = xy * [np.cos(np.radians(xy[0, 1])), 1.0] * M_PER_DEG
+        middle = int(np.argmin(((flat - np.average(flat, axis=0, weights=metres[rows] + 1e-6)) ** 2).sum(axis=1)))
+        away = np.hypot(*(flat - flat[middle]).T)
+        reach = float(away.max())
+        total = sum(held[p].values()) if p in held else 0.0
+        passed = [s for s, amount in sorted(held.get(p, {}).items(), key=lambda kv: (-kv[1], kv[0]))
+                  if amount >= min(0.1 * total, 300.0)]
+        if reach >= 2000 and len(passed) > 1:
+            one = int(away.argmax())
+            other = int(np.hypot(*(flat - flat[one]).T).argmax())
+            ends = [int(best[rows[e]]) for e in (one, other) if best[rows[e]] >= 0]
+            passed = list(dict.fromkeys(ends + passed))
+        out.append(Road(str(names[name_of[way[rows[0]]]]), float(xy[middle, 0]), float(xy[middle, 1]), reach,
+                        passed[:MAX_SUBURBS]))
+    return out
+
+
+# ----- places -----
+
+def nearest(towns: list[tuple[str, float, float]], lon: float, lat: float) -> tuple[int, float]:
+    """The nearest of `towns` (name, lon, lat), as its number and how far away it is in metres."""
+    if not towns:
+        return -1, math.inf
+    away = [math.hypot((x - lon) * math.cos(math.radians(lat)), y - lat) for _, x, y in towns]
+    i = min(range(len(towns)), key=away.__getitem__)
+    return i, away[i] * M_PER_DEG
+
+
+def list_places(extract: Extract, state_of: list[str]) -> list[list]:
+    """Each place's name, kind (its number in `PLACES`), lon and lat (0.0001 degrees), how far round it to show (100 m),
+    state, and the nearest city or town, if it isn't one itself."""
+    tree = shapely.STRtree([shape for _, shape, _ in extract.suburbs])
+    shapes = [shape for _, shape, _ in extract.suburbs]
+    kind_of = lambda place: place if place in PLACES else "hamlet"  # noqa: E731  (half the boundaries don't say)
+    towns = [(name, lon, lat) for kind, name, lon, lat in extract.places if kind in ("city", "town")]
+    states = shapely.STRtree([shape for _, shape in extract.states])
+    out, have = [], set()
+
+    def add(name: str, kind: str, lon: float, lat: float, reach: int, state: str) -> None:
+        near = ""
+        if kind not in ("city", "town"):
+            i, away = nearest(towns, lon, lat)
+            if away < TOWN_M and towns[i][0] != name:
+                near = towns[i][0]
+        out.append([name, list(PLACES).index(kind), round(lon * 1e4), round(lat * 1e4), reach, state, near])
+
+    for kind, name, lon, lat in extract.places:
+        if kind not in PLACES or not words(name):
+            continue
+        at = shapely.Point(lon, lat)
+        state = [extract.states[i][0] for i in states.query(at, predicate="intersects")]
+        if not state:
+            continue  # over the sea, or another country's
+        inside = [int(i) for i in tree.query(at, predicate="intersects")]
+        have.update(i for i in inside if extract.suburbs[i][0] == name)
+        add(name, kind, lon, lat, PLACES[kind], state[0])
+    for i, (name, _, place) in enumerate(extract.suburbs):
+        if i in have or not state_of[i]:
+            continue
+        at = shapely.point_on_surface(shapes[i])
+        west, south, east, north = shapes[i].bounds
+        reach = max(east - west, north - south) * M_PER_DEG / 2
+        add(name, kind_of(place), at.x, at.y, int(np.clip(reach / 100, 8, 80)), state_of[i])
+    return out
+
+
+# ----- files -----
+
+def _line(row: list) -> str:
+    return json.dumps(row, ensure_ascii=False, separators=(",", ":"))
+
+
+def road_line(name: str, roads: list[Road]) -> str:
+    """The roads with one name: each its middle (in 0.0001 degrees), its reach (100 m) and its suburbs, longest first."""
+    return _line([name, *([round(r.lon * 1e4), round(r.lat * 1e4), max(1, round(r.reach_m / 100)), *r.suburbs]
+                          for r in sorted(roads, key=lambda r: (-r.reach_m, r.lon, r.lat)))])
+
+
+def cut(roads: list[Road], places: list[list]) -> tuple[list[str], list[str]]:
+    """The first word of each file, and what's in each. Words are in order through the files, so a page that knows the
+    first ones knows which file holds a word, or the words starting with some letters."""
+    by_name: dict[str, list[Road]] = collections.defaultdict(list)
+    for r in roads:
+        by_name[r.name].append(r)
+    under: dict[str, tuple[set, set]] = collections.defaultdict(lambda: (set(), set()))
+    for name, found in road_keys(collections.Counter(r.name for r in roads)).items():
+        line = road_line(name, by_name[name])
+        for w in found:
+            under[w][1].add(line)
+    for p in places:
+        for w in words(p[0]):
+            under[w][0].add(_line(p))
+    first: list[str] = []
+    files: list[tuple[set, set]] = []
+    size = MAX_BYTES
+    for w in sorted(under):
+        more = sum(len(line.encode()) + 2 for lines in under[w] for line in lines)
+        if size + more > MAX_BYTES:
+            first.append(w)
+            files.append((set(), set()))
+            size = 0
+        size += more
+        for have, lines in zip(files[-1], under[w], strict=True):
+            have |= lines
+    # A line for each road name and place, so that a refresh changes the lines that changed and git stores little.
+    return first, ['{"places":[\n' + ",\n".join(sorted(ps)) + '\n],"roads":[\n' + ",\n".join(sorted(rs)) + "\n]}\n"
+                   for ps, rs in files]
+
+
+# ----- reading the extract -----
+
+def _polygon(lines: dict[int, np.ndarray], members: list[tuple[int, str]]):
+    def area(role: str):
+        parts = [shapely.linestrings(lines[i]) for i, r in members if (r == "inner") == (role == "inner")
+                 and len(lines.get(i, ())) > 1]
+        return shapely.union_all(shapely.get_parts(shapely.polygonize([shapely.union_all(parts)]))) if parts else None
+
+    outer, inner = area("outer"), area("inner")
+    if outer is None or outer.is_empty:
+        return None
+    return shapely.simplify(outer if inner is None else shapely.difference(outer, inner), 2e-5)
+
+
+def _boundaries(path: str) -> tuple[list, list]:
+    import osmium
+
+    rels = []
+    for o in osmium.FileProcessor(path, osmium.osm.RELATION).with_filter(osmium.filter.KeyFilter("boundary")):
+        t = o.tags
+        state = t.get("ISO3166-2", "").removeprefix("AU-") if t.get("ISO3166-2", "").startswith("AU-") else ""
+        if t.get("boundary") == "administrative" and t.get("name") and (state or t.get("admin_level") == SUBURB_LEVEL):
+            rels.append((state, t["name"], t.get("place", ""), [(m.ref, m.role) for m in o.members if m.type == "w"]))
+    need = {i for *_, members in rels for i, _ in members}
+    lines = {o.id: _coords(o) for o in osmium.FileProcessor(path, osmium.osm.NODE | osmium.osm.WAY)
+             .with_locations("flex_mem").with_filter(osmium.filter.IdFilter(need)) if o.is_way()}
+    shapes = [(state, name, _polygon(lines, members), place) for state, name, place, members in rels]
+    return ([(name, shape, place) for state, name, shape, place in shapes if not state and shape is not None],
+            [(state, shape) for state, _, shape, _ in shapes if state and shape is not None])
+
+
+def _coords(way) -> np.ndarray:
+    return np.array([(n.lon, n.lat) for n in way.nodes if n.location.valid()], dtype=float).reshape(-1, 2)
+
+
+def _roads_and_places(path: str) -> tuple[list, list]:
+    import osmium
+
+    roads, places = [], []
+    for o in (osmium.FileProcessor(path, osmium.osm.NODE | osmium.osm.WAY).with_locations("flex_mem")
+              .with_filter(osmium.filter.KeyFilter("highway", "place"))):
+        t = o.tags
+        name = t.get("name")
+        if not name:
+            continue
+        if o.is_node():
+            if t.get("place") in PLACES:
+                places.append((t["place"], name, o.location.lon, o.location.lat))
+        elif t.get("highway") in ROADS and t.get("access") not in CLOSED:
+            points = _coords(o)
+            if len(points) > 1:
+                both = dict.fromkeys(n.strip() for n in f"{name};{t.get('alt_name', '')}".split(";"))
+                roads.extend((n, t["highway"], points) for n in both if words(n))
+    return roads, places
+
+
+def read(path: str) -> Extract:
+    with concurrent.futures.ProcessPoolExecutor(2) as pool:
+        areas = pool.submit(_boundaries, path)
+        roads, places = pool.submit(_roads_and_places, path).result()
+        suburbs, states = areas.result()
+    return Extract(roads, places, suburbs, states)
+
+
+def source(path: str) -> str:
+    """The extract's name, with the date of its data when it says."""
+    import osmium
+
+    with osmium.io.Reader(path, osmium.osm.osm_entity_bits.NOTHING) as reader:
+        date = reader.header().get("osmosis_replication_timestamp", "")[:10]
+    return Path(path).name + (f" (OpenStreetMap as it was on {date})" if date else "")
+
+
+def make(extract: Extract) -> dict[str, str]:
+    """Every file, by its name."""
+    states = shapely.STRtree([shape for _, shape in extract.states])
+    middles = shapely.point_on_surface([shape for _, shape, _ in extract.suburbs])
+    state_of = [""] * len(extract.suburbs)
+    for i, s in states.query(middles, predicate="intersects").T.tolist():
+        state_of[i] = extract.states[s][0]
+    roads = [r for r in join_roads(extract.roads, [shape for _, shape, _ in extract.suburbs]) if r.suburbs]
+    places = list_places(extract, state_of)
+    # The suburbs by name, so that their numbers change little from one refresh to the next.
+    labels = [f"{name} {state}".strip() for (name, _, _), state in zip(extract.suburbs, state_of, strict=True)]
+    named = sorted(set(labels))
+    # The city each is in or near, for people who type "Burke Road Melbourne" about a road in Camberwell.
+    cities = [(name, lon, lat) for kind, name, lon, lat in extract.places if kind == "city"]
+    city_of: dict[str, int] = {}
+    for label, at in zip(labels, middles.tolist(), strict=True):
+        i, away = nearest(cities, at.x, at.y)
+        if away < CITY_M:
+            city_of.setdefault(label, i)
+    number = {label: i for i, label in enumerate(named)}
+    for r in roads:
+        r.suburbs = list(dict.fromkeys(number[labels[i]] for i in r.suburbs))
+    first, files = cut(roads, places)
+    out = {f"{i:03}.json": text for i, text in enumerate(files)}
+    out["index.json"] = ('{"first":' + _line(first) + ',"cities":' + _line([name for name, _, _ in cities])
+                         + ',"suburbs":[\n' + ",\n".join(_line([s, *([city_of[s]] if s in city_of else [])])
+                                                         for s in named) + "\n]}\n")
+    print(f"{len(roads):,} roads, {len(places):,} places, {len(out):,} files, "
+          f"{sum(len(t.encode()) for t in out.values()) / 1e6:.1f} MB", file=sys.stderr)
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("extract", help="OpenStreetMap's extract for Australia (.osm.pbf)")
+    ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument("--source", help="what to call the extract in LICENCE.txt, if not by its file's name and date")
+    args = ap.parse_args()
+    files = make(read(args.extract))
+    files["LICENCE.txt"] = NOTICE.format(source=args.source or source(args.extract))
+    args.out.mkdir(parents=True, exist_ok=True)
+    for old in args.out.glob("*.json"):
+        old.unlink()
+    for name, text in files.items():
+        (args.out / name).write_text(text, encoding="utf-8", newline="\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -14,7 +14,7 @@ Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md). Developing on a machine wi
 
 ## What it builds
 
-Three kinds of track, from points on a map:
+Three kinds of track, from points on a map. A search box finds a road, suburb or town by name, and a link sends the points to someone else:
 
 - **A road with two ends**, sealed or gravel, from 130 m to 64 km on the hosted service, in either direction or both. It takes up to 24 cars where there's room for them behind the start, against the computer or [online](docs/online.md). Rally stage boards stand at the start and finish, and side roads are closed off with barriers, tape and the odd police car. Made-up spectators are optional.
 - **A circuit on public roads**, with a start/finish line and counted laps.
