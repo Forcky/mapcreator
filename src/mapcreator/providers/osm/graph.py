@@ -33,6 +33,10 @@ from mapcreator.providers.osm.overpass import RACEWAY, public_service
 
 # A snapped waypoint this close to a node is on it.
 ON_NODE_M = 1.0
+# And one this close to a junction, on a road that meets others there, is at the junction: it's still on the crossing
+# road's own seal, so a point that misses a road's middle by a metre or two isn't up the side street that ends there,
+# to be driven into and back out of. (A two-lane road's half width, with room for a turning lane.)
+AT_JUNCTION_M = 8.0
 
 # Mild preference for bigger roads, so a route between sparse waypoints follows
 # the main road rather than a parallel residential street of equal length.
@@ -297,6 +301,31 @@ def _nearest_segment(g: RoadGraph, p: np.ndarray,
     return i, float(t[i]), proj[i], float(dist[i])
 
 
+def _junctions(g: RoadGraph, ok: np.ndarray) -> np.ndarray:
+    """Per node: whether three or more pieces of road a route may use meet there (`ok`, per segment)."""
+    ends = np.concatenate([g.seg_a[ok], g.seg_b[ok]])
+    return np.bincount(ends, minlength=len(g.xy)) >= 3
+
+
+def _node_at(g: RoadGraph, k: int, p: np.ndarray, junction: np.ndarray | None) -> int | None:
+    """The node a waypoint snapped to `p` on segment `k` stands on, or None: an end of the segment within
+    ON_NODE_M, else the nearest junction of the same way within AT_JUNCTION_M. With no `junction` only the first counts,
+    as on a racing circuit, whose points give the start line's place."""
+    ends = np.array([g.seg_a[k], g.seg_b[k]])
+    far = np.hypot(*(g.xy[ends] - p).T)
+    if far.min() < ON_NODE_M:
+        return int(ends[np.argmin(far)])
+    if junction is None or g.ways[g.seg_way[k]]["tags"].get("highway") == RACEWAY:
+        return None
+    of_way = g.seg_way == g.seg_way[k]
+    near = np.unique(np.concatenate([g.seg_a[of_way], g.seg_b[of_way]]))
+    near = near[junction[near]]
+    if not len(near):
+        return None
+    far = np.hypot(*(g.xy[near] - p).T)
+    return int(near[np.argmin(far)]) if far.min() < AT_JUNCTION_M else None
+
+
 def usable(g: RoadGraph) -> np.ndarray:
     """Per segment: whether a route may use its way (`RoadGraph.refused`)."""
     if not g.refused:
@@ -337,6 +366,7 @@ def route(g: RoadGraph, waypoints_xy: np.ndarray, *, max_snap_m: float = MAX_SNA
             add(v, u, cost[k], wi)
 
     # Splice each waypoint in as a virtual node on its nearest segment.
+    junction = _junctions(g, ok)
     xy = [g.xy]
     virtual = []
     on_segment: dict[int, list[tuple[float, int]]] = {}
@@ -354,6 +384,16 @@ def route(g: RoadGraph, waypoints_xy: np.ndarray, *, max_snap_m: float = MAX_SNA
                              kind="far_from_road", point=j)
         vi = n + j
         virtual.append(vi)
+        # A waypoint that lands on a node is that node, whichever of the segments meeting there was nearest first:
+        # join it both ways, or a one-way slip road listed first at a junction would force the route down the slip (or
+        # find none at all).
+        # The route's own ends stay where they were put: up a side street, it starts or ends there.
+        at = _node_at(g, k, proj, junction if 0 < j < len(waypoints_xy) - 1 else None)
+        if at is not None:
+            xy.append(g.xy[at][None, :])
+            add(at, vi, 0.0, int(g.seg_way[k]))
+            add(vi, at, 0.0, int(g.seg_way[k]))
+            continue
         on_segment.setdefault(k, []).append((t, vi))
         xy.append(proj[None, :])
         u, v, wi = int(g.seg_a[k]), int(g.seg_b[k]), int(g.seg_way[k])
@@ -364,13 +404,6 @@ def route(g: RoadGraph, waypoints_xy: np.ndarray, *, max_snap_m: float = MAX_SNA
         if g.seg_rev[k]:
             add(v, vi, cv, wi)
             add(vi, u, cu, wi)
-        # A waypoint that lands on a node is that node, whichever of the segments meeting there was nearest
-        # first: join it both ways, or a one-way slip road listed first at a junction would force the route
-        # down the slip (or find none at all).
-        for end, along in ((u, seg_len[k] * t), (v, seg_len[k] * (1 - t))):
-            if along < ON_NODE_M:
-                add(end, vi, 0.0, wi)
-                add(vi, end, 0.0, wi)
     # Waypoints sharing a segment connect directly, or the route would overshoot and come back.
     for k, members in on_segment.items():
         members.sort()

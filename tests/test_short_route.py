@@ -4,13 +4,14 @@ preview, not left to fail in the layouts with an internal error."""
 import re
 from dataclasses import replace
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
 from mapcreator import config
 from mapcreator.core import layout
 from mapcreator.job import Job, Waypoint
-from mapcreator.pipeline import route_stage
+from mapcreator.pipeline import profile_stage, route_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import graph, overpass
 from mapcreator.service import worker
@@ -72,6 +73,20 @@ def test_the_route_stage_takes_a_route_long_enough(tmp_path, monkeypatch):
     monkeypatch.setattr(route_stage.osm_roads, "for_bbox", lambda bbox, settings: street())
     out = route_stage.run(Job(track_id="long_enough", waypoints=FAR_ENOUGH), OVERPASS, WorkDir(tmp_path / "work"))
     assert out["length_m"] >= route_stage.MIN_LENGTH_M
+
+
+def test_the_profile_stage_refuses_a_route_that_smoothing_leaves_too_short(tmp_path):
+    # 160 m of tight zigzag as mapped, under 120 m once its bends are smoothed.
+    xy = np.column_stack([526000.0 + np.arange(21) * 4.0, 5251000.0 + np.arange(21) % 2 * 6.9])
+    assert np.hypot(*np.diff(xy, axis=0).T).sum() > route_stage.MIN_LENGTH_M
+    work = WorkDir(tmp_path / "work")
+    np.savez(work.stage(route_stage.STAGE) / "route.npz", xy=xy, seg_run=np.zeros(20, int))
+    work.write_json(route_stage.STAGE, "runs.json", [{"way_id": 1, "tags": {"highway": "residential"}}])
+    with pytest.raises(route_stage.RouteTooShort) as caught:
+        profile_stage.run(Job(track_id="zigzag", waypoints=FAR_ENOUGH), OVERPASS, work)
+    assert str(caught.value).endswith("needs at least 130 m of road for its start and finish gates. Move the points "
+                                      "further apart.") and caught.value.kind == "too_short"
+    assert worker.public_error(caught.value) == str(caught.value)
 
 
 def test_the_preview_says_it_is_too_short():

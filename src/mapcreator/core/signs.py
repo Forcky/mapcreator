@@ -1246,6 +1246,16 @@ def _beside(line, d0, half, lateral, h_sign, faces, registry: _Posts, keep, tree
     return None
 
 
+def zebra_rows(stations: Sequence[float], s) -> np.ndarray:
+    """The road's rows under the zebras at `stations`, and the one outside each end: no centre line there."""
+    s = np.asarray(s, float)
+    out = np.zeros(len(s), bool)
+    for at in stations:
+        lo, hi = at - ZEBRA_LENGTH_M / 2, at + ZEBRA_LENGTH_M / 2
+        out[max(int(np.searchsorted(s, lo, side="right")) - 1, 0):int(np.searchsorted(s, hi)) + 1] = True
+    return out
+
+
 def _zebra(b: signals._Builder, centre, along, width: float, road_height, expect: float | None) -> int:
     """A zebra's stripes across a carriageway `width` wide centred on `centre`, along `along`: each a grid following
     the road's surface ZEBRA_LIFT_M above it. Returns how many were drawn (a stripe with no road under every vertex,
