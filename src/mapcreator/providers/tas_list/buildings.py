@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import time
 from pathlib import Path
 
 import httpx
@@ -18,6 +17,7 @@ import shapely
 
 from mapcreator.config import Settings
 from mapcreator.providers import cache as cache_io
+from mapcreator.providers import patience
 from mapcreator.providers.base import Attribution
 
 ATTRIBUTION = Attribution(
@@ -39,20 +39,16 @@ def _fetch_page(bbox, offset: int, settings: Settings) -> dict:
         "outFields": "BUILD_TY", "returnGeometry": "true", "outSR": EPSG, "f": "json",
         "resultOffset": offset, "resultRecordCount": PAGE,
     }
-    for attempt in range(4):
-        try:
-            r = httpx.get(URL, params=params, timeout=90, headers={"User-Agent": settings.user_agent})
-            r.raise_for_status()
-            page = r.json()
-            # ArcGIS reports a failed query as HTTP 200 with an "error" object instead of features.
-            if "error" in page or "features" not in page:
-                raise ServiceError(f"theLIST buildings query failed: {str(page.get('error'))[:200]}")
-            return page
-        except (httpx.HTTPError, ServiceError, ValueError):
-            if attempt == 3:
-                raise
-            time.sleep(5 * (attempt + 1))
-    raise RuntimeError("unreachable")
+    return patience.ask(URL, lambda timeout: httpx.get(URL, params=params, timeout=timeout,
+                                                       headers={"User-Agent": settings.user_agent}), _read)
+
+
+def _read(r: httpx.Response) -> dict:
+    page = r.json()
+    # ArcGIS reports a failed query as HTTP 200 with an "error" object instead of features.
+    if "error" in page or "features" not in page:
+        raise ServiceError(f"theLIST buildings query failed: {str(page.get('error'))[:200]}")
+    return page
 
 
 class ServiceError(RuntimeError):
