@@ -69,6 +69,12 @@ CROSSING_TAKE_M = 2.0
 STEP_FACE_M = 0.02
 STEP_MESH = "GROUND_STEPS"
 STEP_POINT_M = 0.002  # a face's corner this near a footpath's is the footpath's (32-bit floats, as above)
+# The faces under footpaths' edges that stand over other ground (`path_hems`): this far below them, no less and no more
+# (a deck's path stands higher over the ground), looked for this far outside the edge.
+HEM_MIN_M, HEM_MAX_M = 0.02, 0.6
+HEM_OUT_M = 0.02
+HEM_NEAR_M = 6.0  # a footpath's triangles are no longer than this from their middles
+HEM_UV_M = 3.0
 # Terrain in ground classes (`terrain_meshes(ground=...)`): a class's mesh gathers its triangles from consecutive
 # 400 m chunks until it holds about CLASS_MESH_TRIANGLES, or spans CLASS_MESH_CHUNKS chunks (3.2 km) with at least a
 # quarter of that. So the track has about as many terrain meshes as without classes, not a mesh per class per chunk
@@ -1279,6 +1285,78 @@ def dress_steps(meshes: list[Mesh]) -> None:
             suffix = "" if name == m.material else "_" + name.rpartition("_")[2].upper()
             meshes.append(replace(m, name=m.name + suffix, material=name, positions=m.positions[mine],
                                   normals=m.normals[mine], uvs=m.uvs[mine], triangles=np.vstack([tri, tri[:, ::-1]])))
+
+
+def path_hems(meshes: list[Mesh]) -> list[Mesh]:
+    """The faces under the edges of footpaths that stand over other ground: where a corner's path runs on over the next
+    road's, a step lower, the sky showed through the step (`_step_faces` closes the ground's own, at the crossing).
+    Every edge of a footpath that no other piece of ground shares, with ground HEM_MIN_M to HEM_MAX_M below it just
+    outside, gets a face down to it in the path's material, seen from both sides and for the eye only."""
+    drawn = [m for m in meshes if m.renderable and m.name.startswith(("1FOOTWAY", "1GRASS", "1ROAD", "KERB_"))]
+    paths = [m for m in drawn if m.name.startswith("1FOOTWAY")]
+    if not paths:
+        return []
+    out = []
+    at = np.concatenate([m.positions[m.triangles][:, :, [0, 2]].mean(axis=1) for m in paths])
+    near_path, corners = cKDTree(at), []
+    for m in drawn:  # the ground near a footpath, which is all that can lie beside one
+        t = np.asarray(m.positions, float)[m.triangles]
+        reach = np.hypot(*(t[:, :, [0, 2]] - t[:, :, [0, 2]].mean(axis=1, keepdims=True)).transpose(2, 0, 1)).max(axis=1)
+        gap, _ = near_path.query(t[:, :, [0, 2]].mean(axis=1), workers=cpus.count())
+        corners.append(t[gap < reach + HEM_NEAR_M])
+    ground = np.concatenate(corners)
+
+    def edges(t: np.ndarray) -> np.ndarray:
+        """Each triangle's edges as whole millimetres, (3 n, 6), its ends in order."""
+        e = np.rint(np.stack([t, np.roll(t, -1, axis=1)], axis=2).reshape(-1, 2, 3) * 1000).astype(np.int64)
+        swap = (e[:, 0, 0] > e[:, 1, 0]) | ((e[:, 0, 0] == e[:, 1, 0]) & (e[:, 0, 2] > e[:, 1, 2]))
+        e[swap] = e[swap][:, ::-1]
+        return e.reshape(-1, 6)
+
+    key, n = np.unique(edges(ground), axis=0, return_counts=True)
+    single = {k.tobytes() for k in key[n == 1]}
+    flat = shapely.polygons(ground[:, :, [0, 2]])
+    tree = shapely.STRtree(flat)
+    pieces: dict[str, list] = {}
+    for m in paths:
+        t = np.asarray(m.positions, float)[m.triangles]
+        open_ = np.array([k.tobytes() in single for k in edges(t)], bool).reshape(-1, 3)
+        k, c = np.nonzero(open_)
+        if not len(k):
+            continue
+        a, b, inner = t[k, c], t[k, (c + 1) % 3], t[k, (c + 2) % 3]
+        along = b - a
+        length = np.hypot(along[:, 0], along[:, 2])
+        normal = np.column_stack([-along[:, 2], along[:, 0]]) / np.maximum(length, 1e-9)[:, None]
+        away = np.einsum("ij,ij->i", normal, (a - inner)[:, [0, 2]])
+        normal[away < 0] *= -1
+        drop = np.zeros(len(a))
+        for f in (0.1, 0.5, 0.9):
+            p = a + f * along
+            q = p[:, [0, 2]] + HEM_OUT_M * normal
+            i, j = tree.query(shapely.points(q), predicate="intersects")
+            g = ground[j]
+            d1, d2, dq = g[:, 1] - g[:, 0], g[:, 2] - g[:, 0], q[i] - g[:, 0][:, [0, 2]]
+            den = d1[:, 0] * d2[:, 2] - d1[:, 2] * d2[:, 0]
+            ok = np.abs(den) > 1e-9
+            den = np.where(ok, den, 1.0)
+            u, v = (dq[:, 0] * d2[:, 2] - dq[:, 1] * d2[:, 0]) / den, (d1[:, 0] * dq[:, 1] - d1[:, 2] * dq[:, 0]) / den
+            top = np.full(len(a), -np.inf)
+            np.maximum.at(top, i[ok], (g[:, 0, 1] + u * d1[:, 1] + v * d2[:, 1])[ok])
+            drop = np.maximum(drop, np.where(np.isfinite(top), p[:, 1] - top, 0.0))
+        hung = (drop > HEM_MIN_M) & (drop < HEM_MAX_M) & (length > 0.01)
+        a, b, deep = a[hung], b[hung], np.zeros((int(hung.sum()), 3))
+        deep[:, 1] = drop[hung] + HEM_MIN_M
+        pieces.setdefault(m.material, []).append(np.stack([a, b, b - deep, a, b - deep, a - deep], axis=1).reshape(-1, 3))
+    for material, found in pieces.items():
+        pos = np.concatenate(found)
+        if len(pos):
+            tri = np.arange(len(pos)).reshape(-1, 3)
+            uvs = np.column_stack([pos[:, 0], pos[:, 2] + pos[:, 1]]) / HEM_UV_M
+            out += [Mesh(f"GROUND_HEMS_{material.rpartition('_')[2].upper()}", material, pos.astype(np.float32),
+                         np.tile(np.float32([0.0, 1.0, 0.0]), (len(pos), 1)), uvs.astype(np.float32),
+                         np.vstack([tri, tri[:, ::-1]]))]
+    return out
 
 
 def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame, *,
