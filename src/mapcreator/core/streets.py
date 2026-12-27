@@ -131,9 +131,10 @@ def bands(centre_xy: np.ndarray, heading: np.ndarray, inner: np.ndarray, outer: 
     return [beside_road(xy[a:b], heading[a:b], outer[a:b], -inner[a:b]) for a, b in ends if b - a > 1]
 
 
-def paths(found: list[Street], centre_xy: np.ndarray, built: shapely.Geometry | None = None) -> dict[str, list]:
+def paths(found: list[Street], centre_xy: np.ndarray, built: shapely.Geometry | None = None, sand: list = ()) -> dict[str, list]:
     """The ground the footpaths and bike paths beside the route cover, by CONCRETE, SEALED (asphalt) and BARE. `built`: the
-    road with its verges and footpaths (`beside_road`), which keep their own."""
+    road with its verges and footpaths (`beside_road`), which keep their own. `sand`: the beaches, where a way nobody has said
+    is paved is a walk along the sand."""
     out: dict[str, list] = {CONCRETE: [], SEALED: [], BARE: []}
     xy = np.asarray(centre_xy, float)[:, :2]
     if len(xy) < 2 or not found:
@@ -141,6 +142,9 @@ def paths(found: list[Street], centre_xy: np.ndarray, built: shapely.Geometry | 
     near = shapely.LineString(xy).buffer(PATH_REACH_M)
     shapely.prepare(near)
     lines = [(s, s.line.intersection(near)) for s in found if near.intersects(s.line)]
+    if len(sand):
+        beach = shapely.union_all(sand)
+        lines = [(s, line if s.ground else line.difference(beach)) for s, line in lines]
     if built is not None:
         shapely.prepare(built)
     for s, line in lines:
