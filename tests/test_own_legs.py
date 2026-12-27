@@ -99,6 +99,20 @@ def test_a_hairpin_a_crossing_and_legs_that_meet_are_left_alone():
     assert not np.isfinite(own_legs.half_way(s, apart, heading, np.where(s > s[-1] / 2, 6.0, 0.0), 9.7)["L"]).any()
 
 
+def test_legs_that_come_a_little_nearer_for_a_few_metres_are_still_two_legs():
+    # A divided street in Ballarat (Dec 2026): 5.4 m apart, and 4.85 m for a few metres. One leg's grass covered half the
+    # other's lane for 70 m, as neither knew of the other.
+    xy = out_and_back(5.4)
+    s, heading, z = road(xy)
+    near = np.exp(-((s - 100.0) / 6.0) ** 2)
+    xy = xy + np.column_stack([0 * s, np.sign(xy[len(xy) // 2, 1] - xy[0, 1]) * 0.55 * near])
+    legs = own_legs.half_way(s, xy, heading, z, 9.7)["L"]
+    assert np.isfinite(legs[(s > 20) & (s < 280)]).all()
+    assert legs.min() == pytest.approx(4.85 / 2, abs=0.02)
+    half = own_legs.narrowed(np.full(len(s), 2.0), legs, 1.0)
+    assert np.all(half < legs) and half.min() > 1.9  # its verge has room, and the lane keeps nearly all its width
+
+
 def test_a_road_with_one_leg_is_as_it_was():
     half = np.full(50, 3.2)
     assert own_legs.narrowed(half, np.full(50, np.inf), 1.0) is half

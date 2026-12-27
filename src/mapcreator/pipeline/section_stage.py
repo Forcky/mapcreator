@@ -9,6 +9,7 @@ The roundabouts are planned first: a side road's stub keeps off a ring the route
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 
 import numpy as np
@@ -674,6 +675,9 @@ def _kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: list[di
     return p
 
 
+PARCEL_READERS = 4  # boxes asked for at a time: each takes a server a second or so, and a town has twenty
+
+
 def read_parcels(region, settings: Settings, boxes) -> tuple[list | None, list]:
     """The region's land parcels in some boxes, and the sources to credit: for the footpaths' back edges here, and the
     mesh stage's fences (`core.fences`). None where the region has no parcels, or no box is in a state with a cadastre.
@@ -682,8 +686,13 @@ def read_parcels(region, settings: Settings, boxes) -> tuple[list | None, list]:
     if source is None:
         return None, []
     out, got_any, sources = [], False, []
-    for box in boxes:
-        got = source(box, settings)
+    with ThreadPoolExecutor(PARCEL_READERS) as pool:
+        try:
+            answers = list(pool.map(lambda box: source(box, settings), boxes))
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)  # the source is down: don't ask for the rest
+            raise
+    for got in answers:
         if got is None:  # a box outside any cadastre (`providers.parcels`)
             continue
         got_any = True
