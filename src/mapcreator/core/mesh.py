@@ -1604,19 +1604,21 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
     for idx in np.split(order, np.flatnonzero(np.diff(code[order])) + 1):
         name = material[idx[0]]
         letter, tile, warp = classes[name]
-        uvs = None
+        faces, at, height, normal, uvs = tri[idx], pts, hts, normals, None
         if name == cut:  # along the road and up the face; whole repeats off each group's, to keep them small
-            used = np.unique(tri[idx])
-            uvs = np.zeros((len(pts), 2))
-            uvs[used] = classmap.road_uv(pts[used], hts[used], road, tile)
+            used, local = np.unique(faces, return_inverse=True)
+            faces, uvs, added = classmap.unsmeared(local.reshape(-1, 3), pts[used], hts[used],
+                                                   classmap.road_uv(pts[used], hts[used], road, tile), tile)
+            used = np.append(used, used[added])
+            at, height, normal = pts[used], hts[used], normals[used]
         for first, mine in _class_groups(chunk[idx]):
-            t = tri[idx[mine]]
+            t = faces[mine]
             group_uvs = None
             if uvs is not None:
                 group_uvs = uvs - np.floor(uvs[np.unique(t)].min(axis=0))
             meshes.append((first, rank[name], _split_by_vertex_limit(
-                f"1GRASS_T{first:03d}{letter}", t, pts, hts, frame, tile, name,
-                warp=tile if warp else None, normals=normals, uvs=group_uvs)))
+                f"1GRASS_T{first:03d}{letter}", t, at, height, frame, tile, name,
+                warp=tile if warp else None, normals=normal, uvs=group_uvs)))
     for _, _, ms in sorted(meshes, key=lambda m: m[:2]):
         out.extend(ms)
     return out + steps
