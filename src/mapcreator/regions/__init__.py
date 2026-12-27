@@ -72,6 +72,11 @@ class Region:
     car_parks: Callable[[tuple, Settings], list] | None = None
     # The streets, driveways and tracks by bbox (`core.streets.Street`s), or None: the look of the ground beside the road.
     streets: Callable[[tuple, Settings], list] | None = None
+    # The footpaths and bike paths by bbox, as `core.streets.Street`s too, or None; and whether a street's footpath is
+    # asphalt where nobody says (`core.kerbs`): of those OSM has a surface for, 75 to 92 in 100 are concrete in every state
+    # but Tasmania, where 56 are asphalt (Dec 2026).
+    paths: Callable[[tuple, Settings], list] | None = None
+    asphalt_footpaths: bool = False
     # Mapped fences, walls and hedges by bbox (`core.mapped_fences.Mapped`s), or None.
     fences: Callable[[tuple, Settings], list] | None = None
     # Overhead power lines (`core.power.Line`s) by bbox in the region's CRS, or None; one source per region.
@@ -749,9 +754,9 @@ def _osm_car_parks(epsg: int) -> Callable[[tuple, Settings], list]:
     return parks
 
 
-def _osm_streets(epsg: int) -> Callable[[tuple, Settings], list]:
+def _osm_streets(epsg: int, what: str = "ways") -> Callable[[tuple, Settings], list]:
     """OSM's streets, driveways and tracks in a box, from the local index; none without one, so no public server is asked for
-    what's only scenery."""
+    what's only scenery. `what`: which of `providers.osm.streets`' lists."""
 
     def streets(bbox: tuple, settings: Settings) -> list:
         if not settings.osm_index:
@@ -760,12 +765,17 @@ def _osm_streets(epsg: int) -> Callable[[tuple, Settings], list]:
         from mapcreator.providers.osm.roads import INDEX_ERRORS
 
         try:
-            return osm.ways(settings, bbox, epsg)
+            return getattr(osm, what)(settings, bbox, epsg)
         except INDEX_ERRORS as e:
-            log.warning("OSM's streets beside the route unavailable: %s", e)
+            log.warning("OSM's %s beside the route unavailable: %s", "streets" if what == "ways" else what, e)
             return []
 
     return streets
+
+
+def _osm_paths(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's footpaths and bike paths in a box, as `_osm_streets` has its streets."""
+    return _osm_streets(epsg, "paths")
 
 
 def _osm_fences(epsg: int) -> Callable[[tuple, Settings], list]:
@@ -832,6 +842,8 @@ TASMANIA = Region(
     petrol_stations=_osm_petrol_stations(TASMANIA_EPSG),
     car_parks=_osm_car_parks(TASMANIA_EPSG),
     streets=_osm_streets(TASMANIA_EPSG),
+    paths=_osm_paths(TASMANIA_EPSG),
+    asphalt_footpaths=True,
     fences=_osm_fences(TASMANIA_EPSG),
     power=_tas_power,
     power_attribution=_tas_power_attribution(),
@@ -1433,6 +1445,7 @@ def australia(zone: int) -> Region:
                   petrol_stations=_osm_petrol_stations(epsg),
                   car_parks=_osm_car_parks(epsg),
                   streets=_osm_streets(epsg),
+                  paths=_osm_paths(epsg),
                   fences=_osm_fences(epsg),
                   buildings_credits=_mainland_buildings_credits(),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),

@@ -176,9 +176,13 @@ def _ground(region, c, settings: Settings, dem=None):
     return (gmap, "ok") if len(gmap) else (None, "empty")
 
 
-def _city_ground(region, settings: Settings, xy: np.ndarray):
+LAWN_M = 40.0  # how far back from a street with a nature strip its houses and gardens go
+
+
+def _city_ground(region, settings: Settings, xy: np.ndarray, paths: dict[str, list] | None = None, lawns=None):
     """Which ground is a city centre's, a petrol station's or a car park's, paved (`core.paved.Roofs`), from the region's
-    building footprints and its mapped stations and car parks; None without any.
+    building footprints and its mapped stations and car parks; None without any. `paths`: `beside_paths`;
+    `lawns`: `_lawns`.
     The ground is only scenery, so footprints that can't be read cost the paving, not the track."""
     if region.buildings is None:
         return None
@@ -197,7 +201,25 @@ def _city_ground(region, settings: Settings, xy: np.ndarray):
     streets = beside_streets(region, settings, xy, footprints, yards + sealed)
     sealed += streets[streets_core.SEALED]
     bare = streets[streets_core.BARE] + car_parks.grounds(parks, car_parks.BARE)
-    return paved_core.Roofs(footprints, yards, bare, sealed) if len(footprints) or yards or bare or sealed else None
+    if paths:
+        yards += paths[streets_core.CONCRETE]
+        sealed += paths[streets_core.SEALED]
+        bare += paths[streets_core.BARE]
+    if not (len(footprints) or yards or bare or sealed):
+        return None
+    return paved_core.Roofs(footprints, yards, bare, sealed, lawns)
+
+
+def _lawns(c, sec):
+    """The ground behind the route's nature strips (kerbed, with no footpath at the kerb), or None without any."""
+    kerbs = kerbs_core.Kerbs.from_section(sec)
+    if kerbs is None:
+        return None
+    back = {side: np.where(kerbs.kerbed(side) & (kerbs.paved[side] <= 0), half + LAWN_M, 0.0)
+            for side, half in (("L", sec["half_left"]), ("R", sec["half_right"]))}
+    if not any(b.any() for b in back.values()):
+        return None
+    return streets_core.beside_road(c["xy"], c["heading"], back["L"], back["R"])
 
 
 def beside_streets(region, settings: Settings, xy: np.ndarray, footprints, sealed=()) -> dict[str, list]:
@@ -210,6 +232,28 @@ def beside_streets(region, settings: Settings, xy: np.ndarray, footprints, seale
         except Exception as e:  # noqa: BLE001 - scenery, not the road
             log.warning("streets beside the route unavailable (%s: %s)", type(e).__name__, e)
     return streets_core.grounds(found, xy, footprints, sealed)
+
+
+def beside_paths(region, settings: Settings, c, sec) -> dict[str, list]:
+    """The ground under the footpaths and bike paths beside the route (`core.streets.paths`); none where they can't be read,
+    and none on the road's own verges and footpaths."""
+    found = []
+    if getattr(region, "paths", None) is not None:
+        try:
+            found = region.paths(shapely.LineString(c["xy"]).buffer(streets_core.PATH_REACH_M).bounds, settings)
+        except Exception as e:  # noqa: BLE001 - scenery, not the road
+            log.warning("paths beside the route unavailable (%s: %s)", type(e).__name__, e)
+    if not found:
+        return {}
+    out = {}
+    kerbs = kerbs_core.Kerbs.from_section(sec)
+    for side, half in (("L", sec["half_left"]), ("R", sec["half_right"])):
+        verge = np.full(len(c["xy"]), mesh.VERGE_M)
+        if kerbs is not None:
+            behind = np.where(kerbs.paved[side] > 0, streets_core.BEHIND_M, 0.0)
+            verge = np.where(kerbs.kerbed(side), kerbs_core.CHANNEL_M + kerbs.path[side] + behind, verge)
+        out[side] = half + verge
+    return streets_core.paths(found, c["xy"], streets_core.beside_road(c["xy"], c["heading"], out["L"], out["R"]))
 
 
 def mapped_car_parks(region, settings: Settings, xy: np.ndarray, footprints) -> list:
@@ -1154,7 +1198,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     gmap, ground_note = _ground(region, c, settings, dem)
     if gmap is not None:
         gmap.cuts = cut_batters(dem)
-        city = _city_ground(region, settings, c["xy"]) if race_track.venue(work) is None else None
+        city = (_city_ground(region, settings, c["xy"], beside_paths(region, settings, c, sec), _lawns(c, sec))
+                if race_track.venue(work) is None else None)
         if city is not None:
             gmap.paved, gmap.yards = city.paved, city if city.forecourts or city.bare or city.streets else None
     out = work.stage(STAGE)

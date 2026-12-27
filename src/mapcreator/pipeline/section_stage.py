@@ -41,7 +41,7 @@ from mapcreator.core.layout import layouts_for
 from mapcreator.job import Job, Junctions, Kerbs
 from mapcreator.pipeline import profile_stage, race_track, route_stage
 from mapcreator.pipeline.workdir import WorkDir
-from mapcreator.providers.base import OSM
+from mapcreator.providers.base import OSM, OSM_STREETS
 from mapcreator.regions import FINE_DEM_M, job_region
 
 STAGE = "03_section"
@@ -802,6 +802,21 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
             log.warning("councils' road widths unavailable (%s: %s); widths from the town-road rule", type(e).__name__, e)
             return None
 
+    path_source = getattr(region, "paths", None)
+
+    def footpaths(boxes):
+        """The footpaths mapped beside the kerbed stretches (`core.streets`); none where they can't be read."""
+        if path_source is None:
+            return []
+        try:
+            found = [p for box in boxes for p in path_source(box, settings)]
+        except Exception as e:  # noqa: BLE001 - the standard footpaths instead
+            log.warning("mapped footpaths unavailable (%s: %s); standard ones", type(e).__name__, e)
+            return []
+        if found:
+            credits.append(OSM_STREETS)
+        return found
+
     wrap = circuit_core.Wrap(c["s"], job.circuit)
     no_kerb = None
     if legs is not None:
@@ -812,7 +827,8 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
                         [r["tags"] for r in runs], wrap.out(half), wrap.out(half),
                         unsealed=wrap.out(unsealed), blocked=wrap.out(blocked), centroids=centroids, buildings=footprints,
                         parcels=parcels, reversed_runs=[bool(r.get("reversed")) for r in runs], council=council,
-                        divided_runs=[bool(r.get("divided")) for r in runs], widths=widths, no_kerb=no_kerb)
+                        divided_runs=[bool(r.get("divided")) for r in runs], widths=widths, no_kerb=no_kerb,
+                        footpaths=footpaths, concrete_paths=not getattr(region, "asphalt_footpaths", False))
     if job.circuit:
         p = kerbs_core.unwrapped(p, wrap)
     p.summary["parcels"] = state["parcels"]
