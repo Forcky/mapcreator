@@ -5,11 +5,12 @@ that, so a track that stopped there would show bare sky where the hills are, and
 (`core.landmarks`) would hang in it. This builds the land out to `OUT_M`: coarse, never touched by a car, casting no
 shadow.
 
-Heights are a national 30 m elevation model's, on a lattice of `FINE_M` near the edge and `COARSE_M` beyond
-`FINE_TO_M`. Its inner edge tucks `TUCK_M` under the track's own ground, `SINK_M` lower, so the two don't show a gap or
-fight over the same place. Each triangle is open country, trees, town or water (`MATERIALS`), by whichever the land cover
-says, and where the elevation model has nothing it's the sea. No trees or houses stand on it: past 700 m a forest is a
-dark texture, and a town one of roofs and gardens.
+Heights are a national 30 m elevation model's, on a lattice of `FINE_M` near the edge and `COARSE_M` beyond `FINE_TO_M`.
+Its inner edge tucks `TUCK_M` under the track's own ground, `SINK_M` lower, so the two don't show a gap or fight over
+the same place. The sea isn't lowered there: the track's own water ends in an open edge, and from a road that curves
+round a bay the sky showed under it, a bright line right across the water (Dec 2026). Each triangle is open country,
+trees, town or water (`MATERIALS`), by whichever the land cover says, and where the elevation model has nothing it's the
+sea. No trees or houses stand on it: past 700 m a forest is a dark texture, and a town one of roofs and gardens.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ FINE_M, COARSE_M, FINE_TO_M = 90.0, 220.0, 1600.0
 EDGE_M = 60.0
 SPECK_M2 = 25_000.0  # a patch of one material smaller than this takes the one beside it
 TUCK_M, SINK_M = 12.0, 3.0
+SEA_M = 1.5  # water no higher than this is the sea (as `water.SEA_LEVEL_M`)
 RIM_STEP_M = 40.0
 MESH_M = 8000.0  # a mesh per square of this, so the game can skip those out of view
 PROPERTIES = {OPEN: {"ksAmbient": 0.36, "ksDiffuse": 0.44, "ksSpecular": 0.0, "ksSpecularEXP": 18.0},
@@ -116,7 +118,6 @@ def plan(centre_xy: np.ndarray, ground: Callable, near_ground: Callable, *, tree
 
     h = elevation(p)
     own = np.asarray(near_ground(p[:rim, 0], p[:rim, 1]), float)
-    h[:rim] = np.where(np.isfinite(own), own, h[:rim]) - SINK_M
     tri = Delaunay(p - p.mean(axis=0)).simplices
     c = p[tri].mean(axis=1)
     shapely.prepare(inner)
@@ -129,6 +130,9 @@ def plan(centre_xy: np.ndarray, ground: Callable, near_ground: Callable, *, tree
             kind[np.asarray(there(xy[:, 0], xy[:, 1]), bool)] = MATERIALS.index(name)
         kind[~np.isfinite(np.asarray(ground(xy[:, 0], xy[:, 1]), float))] = MATERIALS.index(WATER)
         return kind
+
+    sea = (kind_at(p[:rim]) == MATERIALS.index(WATER)) & (h[:rim] <= SEA_M)
+    h[:rim] = np.where(sea, h[:rim], np.where(np.isfinite(own), own, h[:rim]) - SINK_M)
 
     c = p[tri].mean(axis=1)
     shapely.prepare(fine_area)

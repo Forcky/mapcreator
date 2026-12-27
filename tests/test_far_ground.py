@@ -85,6 +85,21 @@ def test_where_the_elevation_model_ends_is_the_sea():
     assert level.mean() > 0.98  # the sea doesn't climb to the first point on land
 
 
+def test_the_sea_is_level_up_to_the_tracks_own_water_and_land_tucks_under_its_ground():
+    """Lowered there like the land, it left a gap under the open edge of the track's own water: from a road round a bay,
+    a bright line of sky right across the sea."""
+    def coast(e, n):
+        return np.where(np.asarray(n) > N0 - 300, 20.0, np.nan)
+
+    far = far_ground.plan(road(), coast, coast, out_m=3000.0)
+    d = shapely.distance(shapely.LineString(road()), shapely.points(far.pts))
+    rim = np.abs(d - (reach.TERRAIN_M - far_ground.TUCK_M)) < 0.5
+    sea = far.pts[:, 1] < N0 - 300 - far_ground.COARSE_M
+    assert (rim & sea).sum() > 10 and np.allclose(far.h[sea], 0.0)
+    land = rim & (far.pts[:, 1] > N0)
+    assert land.sum() > 10 and np.allclose(far.h[land], 20.0 - far_ground.SINK_M)
+
+
 def test_a_speck_takes_after_what_is_round_it():
     spot = np.array([E0 + 1000, N0 + 2500])
 
