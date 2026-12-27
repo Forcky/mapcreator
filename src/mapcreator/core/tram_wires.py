@@ -139,7 +139,7 @@ def spacing(line: Line, most_m: float = SPACING_M, stray_m: float = STRAY_M, lea
 
 
 class _Planner:
-    def __init__(self, lines, tracks, s, xy, heading, half, kerbs, streets, buildings, clear, keep_out):
+    def __init__(self, lines, tracks, s, xy, heading, half, kerbs, streets, buildings, clear, keep_out, blocked=None):
         self.lines, self.xy = lines, np.asarray(xy, float)[:, :2]
         self.away = np.column_stack([-np.sin(heading), np.cos(heading)])  # to the left
         self.along = np.column_stack([np.cos(heading), np.sin(heading)])
@@ -158,6 +158,8 @@ class _Planner:
         self.keep_out = shapely.Polygon() if keep_out is None else keep_out
         shapely.prepare(self.keep_out)
         self.tracks = shapely.STRtree(tracks)
+        self.decks = shapely.Polygon() if blocked is None else blocked
+        shapely.prepare(self.decks)
 
     def free(self, p: np.ndarray) -> bool:
         q = shapely.Point(p)
@@ -199,7 +201,14 @@ class _Planner:
         return None
 
     def at(self, line: Line, j: int) -> Support | None:
-        """The support for a track at a place, or None where there's no room for one."""
+        """The support for a track at a place, or None where there's no room for one, or a bridge between its poles and wires."""
+        got, p = self._support(line, j), line.xy[j]
+        if got is None:
+            return None
+        far = [2 * got.poles[0] - p] if got.kind == CENTRE else []  # the other track, past a pole between the two
+        return None if shapely.intersects(self.decks, shapely.LineString([p, *got.poles, *far, p])) else got
+
+    def _support(self, line: Line, j: int) -> Support | None:
         p, way = line.xy[j], line.way[j]
         left = np.array([-way[1], way[0]])
         i = self._on_route(p, way)
@@ -278,11 +287,11 @@ def plan(doc: dict | None, s, xy, heading, half_l, half_r, kerbs=None, streets: 
     every = [shapely.LineString(p["xy"]) for pieces in doc["lines"] for p in pieces if len(p["xy"]) >= 2]
     half = {"L": np.asarray(half_l, float), "R": np.asarray(half_r, float)}
     way = _Planner(lines, every, s, xy, np.asarray(heading, float), half, kerbs, streets, buildings,
-                   clear or {k: np.ones(n, bool) for k in "LR"}, keep_out)
+                   clear or {k: np.ones(n, bool) for k in "LR"}, keep_out, blocked)
     supports = []
     for line in sorted(lines, key=lambda v: -sum(way._on_route(p, w) is not None for p, w in zip(v.xy[::10], v.way[::10]))):
         supports += along_track(line, spacing(line), way.at, way.attach)
-    return supports, wires_between(lines)
+    return supports, wires_between(lines, blocked=blocked)
 
 
 def along_track(line: Line, gap: np.ndarray, support_at: Callable, attach: Callable) -> list:
@@ -321,9 +330,13 @@ def along_track(line: Line, gap: np.ndarray, support_at: Callable, attach: Calla
     return supports
 
 
-def wires_between(lines: list[Line], most_m: float = MAX_GAP_M, stray_m: float = MAX_STRAY_M) -> list[np.ndarray]:
-    """The wire over each track, from support to support: none over a longer gap, or where it would stray from the track."""
+def wires_between(lines: list[Line], most_m: float = MAX_GAP_M, stray_m: float = MAX_STRAY_M,
+                  blocked: shapely.Geometry | None = None) -> list[np.ndarray]:
+    """The wire over each track, from support to support: none over a longer gap, where it would stray from the track, or
+    across `blocked`."""
     out = []
+    if blocked is not None:
+        shapely.prepare(blocked)
     for line in lines:
         marks = np.sort(line.marks)
         run = []
@@ -332,7 +345,8 @@ def wires_between(lines: list[Line], most_m: float = MAX_GAP_M, stray_m: float =
             p, q = (np.array(line.shape.interpolate(m).coords[0]) for m in (a, b))
             d = (q - p) / max(np.hypot(*(q - p)), 1e-9)
             stray = np.abs((line.xy[i:j + 1] - p) @ np.array([-d[1], d[0]])).max(initial=0.0)
-            if b - a <= most_m and stray <= stray_m and line.hung[i:j + 1].all():
+            clear = blocked is None or not shapely.intersects(blocked, shapely.LineString([p, q]))
+            if b - a <= most_m and stray <= stray_m and line.hung[i:j + 1].all() and clear:
                 run = run or [p]
                 run.append(q)
             elif run:
