@@ -34,7 +34,7 @@ from mapcreator.core import bridges as bridges_core
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import fences as fences_core
 from mapcreator.core import gates as gates_core
-from mapcreator.core import canopies, car_parks, farm_gates, sports_grounds
+from mapcreator.core import canopies, car_parks, farm_gates, sports_grounds, street_items
 from mapcreator.core import between_roads, circuit, coarse_ground, combined, furniture, grass, junctions, mesh, own_legs, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
@@ -65,7 +65,7 @@ from mapcreator.job import Job, Signals
 from mapcreator.pipeline import profile_stage, race_track, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import masonry_bridges
-from mapcreator.providers.base import OSM, OSM_BARRIERS, OSM_LINES, OSM_SAND, OSM_STREET_LIGHTS
+from mapcreator.providers.base import OSM, OSM_BARRIERS, OSM_LINES, OSM_SAND, OSM_STREET_ITEMS, OSM_STREET_LIGHTS
 from mapcreator.regions import FINE_DEM_M, job_region
 
 STAGE = "04_mesh"
@@ -319,6 +319,33 @@ def mapped_sand(region, settings: Settings, xy: np.ndarray, look: grass.Look | N
         log.warning("beaches and sand unavailable (%s: %s)", type(e).__name__, e)
         return []
     return sand_core.settled([s for s in found if s.beach or look is not grass.ARID], xy)
+
+
+def _street_items(region, settings: Settings, c, sec, kerbs, frame: LocalFrame, meshes: list, blocked: np.ndarray, zones: list
+                  ) -> street_items.Built:
+    """The benches, bins, post boxes and the like mapped beside the route (`core.street_items`); none where they can't be
+    read."""
+    if getattr(region, "street_items", None) is None:
+        return street_items.Built()
+    line = shapely.LineString(c["xy"])
+    try:
+        found = region.street_items(line.buffer(street_items.REACH_M + float(max(sec["half_left"].max(),
+                                                                                  sec["half_right"].max()))).bounds, settings)
+        corridor = line.buffer(2 * street_items.REACH_M)
+        shapely.prepare(corridor)
+        footprints = [p for p in region.buildings(reach.scenery_box(c["xy"]), settings) if corridor.intersects(p)] if (
+            found and region.buildings is not None) else []
+    except Exception as e:  # noqa: BLE001 - scenery, not the road
+        log.warning("benches, bins and post boxes unavailable (%s: %s)", type(e).__name__, e)
+        return street_items.Built()
+    placed, planned = street_items.plan(found, c["s"], c["xy"], c["heading"], sec["half_left"], sec["half_right"],
+                                        {side: kerbs.kerbed(side) for side in "LR"} if kerbs is not None else None,
+                                        footprints, zones, blocked)
+    built = street_items.build(placed, frame, _TopNear(meshes, frame, (*stub_closures.GROUND_PREFIXES, *PAVED)))
+    if found:
+        built.stats = {**planned, **built.stats}
+        log.info("street items: %s", built.stats)
+    return built
 
 
 def petrol_stations(region, settings: Settings, xy: np.ndarray) -> list:
@@ -2138,7 +2165,14 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         signs=farm_gates.closure_signs(taped.records) if taped is not None else None, zones=not_here + (
             [streets_beside.buffer(fences_core.DRIVE_CLEAR_M)] if streets_beside is not None else []) + (
             [shapely.MultiLineString(fence_lines).buffer(mapped_core.INSTEAD_M)] if fence_lines else []))
-    meshes += mapped.meshes + fenced.meshes
+    (out / f"{street_items.TEXTURE}.png").unlink(missing_ok=True)
+    items = street_items.Built()
+    if place is None:
+        items = _street_items(region, settings, c, sec, kerb.kerbs if kerb is not None else None, frame, meshes, off_ground, not_here)
+    for name, image in items.textures.items():
+        textures[name] = str(out / f"{name}.png")
+        image.save(textures[name])
+    meshes += mapped.meshes + fenced.meshes + items.meshes
     if fence_lines:
         parcel_credits, fence_credits = fence_credits, [*fence_credits, OSM_BARRIERS]
         work.write_json(STAGE, MAPPED_FENCES, {"version": mapped_core.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}",
@@ -2307,6 +2341,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             **(gates_core.water_materials() if ford_water else {}),
             **fenced.materials,
             **mapped.materials,
+            **items.materials,
             **fade_materials,
             **race_materials,
         },
@@ -2342,6 +2377,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         credit = region.waterways_credits.get(source) if source else region.waterways_attribution
         if credit is not None:
             credits.append(credit)
+    if items.meshes:
+        credits.append(OSM_STREET_ITEMS)
     if sand and gmap.yards is not None:
         credits.append(OSM_SAND)
         # A vegetation map has bare sand of its own (TASVEG's `OSM`), so the two make up one list of it.
@@ -2374,6 +2411,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         "signs": sgn.stats,
         "fences": fenced.stats,
         "mapped_fences": mapped.stats,
+        **({"street_items": items.stats} if items.stats else {}),
         **({"solid_banks": bank_stats} if bank_stats is not None else {}),
         "water": water_summary,
         "ground": ground_summary,
