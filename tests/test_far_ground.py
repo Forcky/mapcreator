@@ -53,6 +53,24 @@ def test_it_starts_under_the_tracks_own_ground_and_reaches_out():
         assert not m.cast_shadows and not m.name[:1].isdigit()  # never physics
 
 
+def test_a_woods_edge_is_finer_than_the_lattice_near_the_track():
+    def wood(e, n):
+        return np.asarray(n) - N0 > 1100 + 150 * np.sin(np.asarray(e) / 130.0)
+
+    far = far_ground.plan(road(), flat, flat, out_m=3000.0, trees=wood)
+    corner = far.pts[far.tri]
+    c = corner.mean(axis=1)
+    near = shapely.distance(shapely.LineString(road()), shapely.points(c)) < far_ground.FINE_TO_M - far_ground.COARSE_M
+    side = np.linalg.norm(corner - np.roll(corner, -1, axis=1), axis=2).max(axis=1)
+    beside = near & (np.abs(c[:, 1] - N0 - 1100 - 150 * np.sin(c[:, 0] / 130.0)) < 5.0)
+    assert beside.sum() > 20 and side[beside].max() <= far_ground.EDGE_M
+    open_ground = near & (c[:, 1] < N0)
+    assert np.median(side[open_ground]) > far_ground.EDGE_M  # no finer than before elsewhere
+    area = shapely.area(shapely.polygons(corner))
+    right = (far.kind == far_ground.TREES) == wood(c[:, 0], c[:, 1])
+    assert np.average(right[near], weights=area[near]) > 0.99
+
+
 def test_where_the_elevation_model_ends_is_the_sea():
     """The land cover's files stop at the coast's too, so its own word for water isn't enough out there."""
     def coast(e, n):
@@ -63,6 +81,8 @@ def test_where_the_elevation_model_ends_is_the_sea():
     sea = c[:, 1] < N0 - 1000 - far_ground.COARSE_M
     assert sea.any() and (far.kind[sea] == far_ground.WATER).all() and (far.kind[c[:, 1] > N0] == far_ground.OPEN).all()
     assert np.allclose(far.h[far.pts[:, 1] < N0 - 1000], 0.0)
+    level = np.ptp(far.h[far.tri[far.kind == far_ground.WATER]], axis=1) == 0
+    assert level.mean() > 0.98  # the sea doesn't climb to the first point on land
 
 
 def test_a_speck_takes_after_what_is_round_it():

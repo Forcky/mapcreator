@@ -20,9 +20,9 @@ import numpy as np
 import shapely
 from PIL import Image
 from scipy.interpolate import LinearNDInterpolator
-from scipy.spatial import Delaunay
+from scipy.spatial import Delaunay, cKDTree
 
-from mapcreator.core import reach, sprites
+from mapcreator.core import class_edges, classmap, reach, sprites
 from mapcreator.core.mesh import warped_uv
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Material, Mesh
 
@@ -37,6 +37,10 @@ TILE_M = {OPEN: 16.0, TREES: 32.0, TOWN: 256.0, WATER: 60.0}
 # to 22%, and stopping at 8 km in 1% to 9%, by over 2 degrees in under 2%.
 OUT_M = 8000.0
 FINE_M, COARSE_M, FINE_TO_M = 90.0, 220.0, 1600.0
+# Where two materials meet up to FINE_TO_M, longer edges than this are halved (`core.class_edges`). Doing it all the way
+# out made four times the triangles, for hills too far off for it to show.
+EDGE_M = 60.0
+SPECK_M2 = 25_000.0  # a patch of one material smaller than this takes the one beside it
 TUCK_M, SINK_M = 12.0, 3.0
 RIM_STEP_M = 40.0
 MESH_M = 8000.0  # a mesh per square of this, so the game can skip those out of view
@@ -56,6 +60,12 @@ class FarGround:
 
     def height(self, e, n) -> np.ndarray:
         return self._surface(np.column_stack([np.atleast_1d(e), np.atleast_1d(n)]) - self._mid)
+
+    def town(self, e, n) -> np.ndarray:
+        """Whether each point is in a town: the nearest triangle is, within the lattice's spacing."""
+        d, k = cKDTree(self.pts[self.tri].mean(axis=1)).query(np.column_stack([np.atleast_1d(e), np.atleast_1d(n)]))
+        at = np.minimum(k, len(self.kind) - 1)
+        return (np.asarray(self.kind)[at] == MATERIALS.index(TOWN)) & (d < COARSE_M)
 
 
 def _lattice(area, step: float) -> np.ndarray:
@@ -99,26 +109,44 @@ def plan(centre_xy: np.ndarray, ground: Callable, near_ground: Callable, *, tree
         pts.append(_lattice(line.buffer(out_m).difference(line.buffer(fine_to + 0.4 * COARSE_M)), COARSE_M))
     rim = len(pts[0])
     p = np.vstack(pts)
-    sea = 0.0
-    h = np.asarray(ground(p[:, 0], p[:, 1]), float)
-    h = np.where(np.isfinite(h), h, sea)
+
+    def elevation(xy: np.ndarray) -> np.ndarray:
+        h = np.asarray(ground(xy[:, 0], xy[:, 1]), float)
+        return np.where(np.isfinite(h), h, 0.0)  # the sea
+
+    h = elevation(p)
     own = np.asarray(near_ground(p[:rim, 0], p[:rim, 1]), float)
     h[:rim] = np.where(np.isfinite(own), own, h[:rim]) - SINK_M
-    whole = Delaunay(p - p.mean(axis=0))
-    tri, beside = whole.simplices, whole.neighbors
+    tri = Delaunay(p - p.mean(axis=0)).simplices
     c = p[tri].mean(axis=1)
     shapely.prepare(inner)
-    keep = ~shapely.contains_xy(inner, c[:, 0], c[:, 1])
-    now = np.append(np.where(keep, np.cumsum(keep) - 1, -1), -1)  # each kept triangle's new number, -1 for the rest
-    tri, c, beside = tri[keep], c[keep], now[beside[keep]]
-    kind = np.zeros(len(tri), int)  # of MATERIALS
-    for name, there in ((TREES, trees), (TOWN, town), (WATER, water)):
-        kind[np.asarray(there(c[:, 0], c[:, 1]), bool)] = MATERIALS.index(name)
-    kind[~np.isfinite(np.asarray(ground(c[:, 0], c[:, 1]), float))] = MATERIALS.index(WATER)
-    # A triangle unlike every one beside it is a speck: it takes after most of them.
-    around = np.sort(np.where(beside >= 0, kind[beside], -1), axis=1)
-    alone = (around != kind[:, None]).all(axis=1) & (around[:, 2] >= 0)
-    kind = np.where(alone, np.where(around[:, 1] >= 0, around[:, 1], around[:, 2]), kind)
+    tri = tri[~shapely.contains_xy(inner, c[:, 0], c[:, 1])]
+
+    def kind_at(xy: np.ndarray) -> np.ndarray:
+        """Which of MATERIALS each place is, by number."""
+        kind = np.zeros(len(xy), int)
+        for name, there in ((TREES, trees), (TOWN, town), (WATER, water)):
+            kind[np.asarray(there(xy[:, 0], xy[:, 1]), bool)] = MATERIALS.index(name)
+        kind[~np.isfinite(np.asarray(ground(xy[:, 0], xy[:, 1]), float))] = MATERIALS.index(WATER)
+        return kind
+
+    c = p[tri].mean(axis=1)
+    shapely.prepare(fine_area)
+    close = shapely.contains_xy(fine_area, c[:, 0], c[:, 1])
+    p, finer, _ = class_edges.refine(p, tri[close], kind_at, EDGE_M)
+    tri = np.vstack([finer, tri[~close]])
+    h = np.append(h, elevation(p[len(h):]))
+    corner = p[tri]
+    kind = classmap.merge_small(kind_at(corner.mean(axis=1)), classmap.slopes(np.dstack([corner, h[tri]]))[1],
+                                *classmap.adjacency(tri, p), min_m2=SPECK_M2)
+    before = len(p)
+    p, tri, _, kind, h = class_edges.smooth(p, tri, kind, np.zeros(len(tri), bool), h)
+    # Water is level up to its shore, or the sea would climb towards the first point on land.
+    wet = tri[kind == MATERIALS.index(WATER)]
+    level = np.where(wet < before, h[wet], np.inf).min(axis=1)
+    shore = np.full(len(h), np.inf)
+    np.minimum.at(shore, wet.ravel(), np.repeat(level, 3))
+    h = np.where(np.isfinite(shore), shore, h)
     return FarGround(p, h, tri, np.array(MATERIALS)[kind])
 
 

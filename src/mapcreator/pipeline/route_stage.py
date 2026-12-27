@@ -327,7 +327,7 @@ def gates_message(fords: int = 0) -> str:
     the build draws gates open and fords as a shallow wet dip (`core.gates`)."""
     counted = f"The route goes through {fords} ford{'s' if fords != 1 else ''}. " if fords else ""
     return (f"{counted}Gates and cattle grids mapped on the route are drawn open, and fords as a shallow dip with water "
-            "in it.")
+            "in it (dry in the outback).")
 
 
 def uses_restricted_roads(runs: list[dict]) -> bool:

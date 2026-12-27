@@ -28,7 +28,7 @@ from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import railways, road_survey, shoulders
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
-from mapcreator.core import (damp, far_ground, farm_rows, ferns, landmarks, marshal_flags, race, sprites,
+from mapcreator.core import (damp, far_ground, farm_rows, ferns, hold_lines, landmarks, marshal_flags, race, sprites,
                              tunnels)
 from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core.race import crowd as race_crowd, rubber
@@ -158,7 +158,8 @@ def _materials_and_textures(settings: Settings, scenes: list[Scene]):
 
                     with Image.open(src) as im:
                         # A cut-out's clear pixels take its own colour at every size, as the trees' leaves do.
-                        tex[tex_name] = textures.to_dds(im, fmt, fill=sprites.solid_fill if alpha else None)
+                        tex[tex_name] = textures.to_dds(im, fmt, fill=sprites.solid_fill if alpha else None,
+                                                         uprights=mat.uprights)
                 else:
                     tex[tex_name] = drawn_once.kept(settings, f"{mat.texture}_{fmt}.dds",
                                                     lambda: textures.to_dds(textures.LIBRARY[mat.texture](), fmt))
@@ -650,7 +651,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        surveyed_widths="unsurveyed_width" in sec,
                        notes=_railway_notes(work)
                        + [note for note, name in ((lane_marks.ATTRIBUTION_NOTE, mesh_stage.LANES),
-                                                  (signal_lines.ATTRIBUTION_NOTE, mesh_stage.SIGNAL_LINES))
+                                                  (signal_lines.ATTRIBUTION_NOTE, mesh_stage.SIGNAL_LINES),
+                                                  (hold_lines.ATTRIBUTION_NOTE, mesh_stage.HOLD_LINES))
                           if (work.root / mesh_stage.STAGE / name).exists()]
                        + [bus_stops.ATTRIBUTION_NOTE] * (bus_stops.MATERIAL in mat_index)
                        + _survey_notes(work)

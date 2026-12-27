@@ -234,6 +234,18 @@ def cut_batters(slope: np.ndarray, area: np.ndarray, cen: np.ndarray, out: np.nd
     return drop_small(flag, area, i, j)
 
 
+def on_cut(tri: np.ndarray, pts: np.ndarray, hts: np.ndarray, road: Road) -> np.ndarray:
+    """Which triangles are a cut batter beside `road` (`cut_batters`), whatever their material."""
+    if not len(tri):
+        return np.zeros(0, bool)
+    p3 = np.column_stack([pts, hts])[tri]
+    slope, area = slopes(p3)
+    cen = p3[:, :, :2].mean(axis=1)
+    i, j, _ = adjacency(tri, np.column_stack([pts, hts]))
+    _, out, above = road.beside(cen, p3[:, :, 2].mean(axis=1))
+    return cut_batters(slope, area, cen, out, above, i, j)
+
+
 def tidy(material: np.ndarray, tri: np.ndarray, pts: np.ndarray, hts: np.ndarray, road: Road | None = None,
          cut: str | None = None) -> np.ndarray:
     """Each terrain triangle's material, tidied: the majority within MAJORITY_M, then `cut` (a material name) on the

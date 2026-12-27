@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core import kn5, reach, validate
+from mapcreator.core import far_ground, kn5, reach, validate
 from mapcreator.core import landmarks as lm
 from mapcreator.core.buildings import Building
 from mapcreator.core.scene import LocalFrame, Mesh, Scene
@@ -255,6 +255,21 @@ def test_the_stage_builds_what_is_mapped_and_credits_only_what_it_used(tmp_path)
     assert kept["drawn"][0]["estimated"] == ["diameter", "height"]
 
 
+def test_a_turbine_of_no_known_size_in_a_town_is_left_out():
+    unsized, sized = lm.Landmark(lm.TURBINE, at(0, 0)), lm.Landmark(lm.TURBINE, at(50, 0), rotor=90.0)
+    mast = lm.Landmark(lm.MAST, at(0, 50))
+    found = [unsized, sized, mast]
+    street = np.array([at(15.0 * k, 40.0) for k in range(lm.TOWN_BUILDINGS)])
+    assert lm.out_of_town(found, street) == [sized, mast]
+    assert lm.out_of_town(found, street[1:]) == lm.out_of_town(found, np.zeros((0, 2))) == found
+    # Past the buildings read, by the far ground there.
+    pts = np.array([at(x, y) for x, y in ((-90, -90), (90, -90), (0, 90), (900, 0), (990, 0), (900, 90))])
+    far = far_ground.FarGround(pts, np.zeros(6), np.array([[0, 1, 2], [3, 4, 5]]),
+                               np.array([far_ground.MATERIALS.index(far_ground.TOWN), 0]))
+    assert far.town(*at(0, 0)).all() and not far.town(*at(930, 30)).any() and not far.town(*at(0, 5000)).any()
+    assert lm.out_of_town(found, np.zeros((0, 2)), far.town) == [sized, mast]
+
+
 def test_a_source_that_fails_or_has_nothing_costs_the_track_nothing(tmp_path):
     job, c, sec, dem = stage_inputs()
     (tmp_path / scenery_stage.LANDMARKS).write_text("{}")
@@ -273,7 +288,7 @@ def test_far_landmarks_stand_on_the_far_ground_and_are_left_out_without_it(tmp_p
     job, c, sec, dem = stage_inputs()
     region = SimpleNamespace(epsg=28355, to_lonlat=australia(55).to_lonlat, landmarks=lambda b, s: [
         lm.Landmark(lm.TURBINE, at(300, 3000)), lm.Landmark(lm.TANK, at(300, 60))])
-    far = scenery_stage.Country(SimpleNamespace(height=flat), flat) if country else None
+    far = scenery_stage.Country(SimpleNamespace(height=flat, town=lambda e, n: np.zeros(1, bool)), flat) if country else None
     _, summary, _ = scenery_stage._landmarks(region, None, job, c, sec, dem, FRAME, tmp_path, [], None, [], far)
     assert summary["by_kind"] == kinds
 

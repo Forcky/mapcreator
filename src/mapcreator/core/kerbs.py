@@ -243,10 +243,11 @@ WINDOW_M = 400.0  # packed by material per this much of the road, as the stubs' 
 KERB_TILE_M = 1.0
 PATH_TILE_M = 3.0
 # The grass behind a kerb is the ground behind it, not the mown verge: a town's ground (`core.grass`'s pasture and urban
-# class, and the one material of a track without a vegetation map), its texture laid as the terrain's is, so the two run
-# into each other. As mown verge it was a lime band with a hard edge at the reserve's edge (in game, New Town, Dec 2026).
+# class, and the one material of a track without a vegetation map), its texture laid as the terrain's is (`ground_uv`),
+# so the two run into each other. As mown verge it was a lime band with a hard edge at the reserve's edge (in game, New
+# Town, Dec 2026).
 GRASS_MATERIAL = "terrain"
-GRASS_TILE_M = 8.0
+GRASS_TILE_M = 16.0
 KERB_MATERIAL = "kerb"  # the roundabout island's concrete (`core.roundabouts`)
 PATH_MATERIALS = {False: "footpath_asphalt", True: "footpath_concrete"}
 PATH_TEXTURES = {"footpath_asphalt": "asphalt", "footpath_concrete": "kerb"}
@@ -1524,6 +1525,17 @@ def ribbon_columns(rb, side: str, k: np.ndarray, x: np.ndarray, paved: np.ndarra
     return columns(lip, out, k, x, paved, p)
 
 
+def ground_uv(parts: list, frame) -> list:
+    """`parts` (points, texture coordinates, triangles) with the coordinates the town's ground has there."""
+    from mapcreator.core import mesh
+
+    out = []
+    for p, _, t in parts:
+        at = frame.to_ac(p[:, 0], p[:, 1], p[:, 2])
+        out.append((p, mesh.warped_uv(at[:, 0], at[:, 2], GRASS_TILE_M), t))
+    return out
+
+
 def meshes(pieces: Pieces, frame, tag: str = "") -> list:
     """The kerb pieces as meshes, packed by kind and material per window: `KERB_<tag>###` (drawn, not physical),
     `1ROAD_<tag>KB###` (the hidden ramp), `1FOOTWAY_<tag>###A` or `C` (asphalt or concrete), `1GRASS_<tag>K###`, and
@@ -1553,7 +1565,7 @@ def meshes(pieces: Pieces, frame, tag: str = "") -> list:
         out += mesh.soup_meshes(f"{FOOTWAY}{tag}{w:03d}{'C' if material.endswith('concrete') else 'A'}", material,
                                 laid(ps, PATH_TILE_M), frame)
     for w, ps in sorted(pieces.grass.items()):
-        out += mesh.soup_meshes(f"1GRASS_{tag}K{w:03d}", GRASS_MATERIAL, laid(ps, GRASS_TILE_M), frame)
+        out += mesh.soup_meshes(f"1GRASS_{tag}K{w:03d}", GRASS_MATERIAL, ground_uv(ps, frame), frame)
     return out
 
 

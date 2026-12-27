@@ -21,13 +21,16 @@ class is worked out per point from what each raster says there, by these rules, 
    recreation (550-559) are ignored: CLUM maps road reserves at 50 m, a tenth to a quarter of a 250 m corridor, and
    a ski resort as recreation; neither says what's on the ground.
 4. **NVIS "cleared" under bush:** where NVIS says cleared, WorldCover sees trees and CLUM says conservation or
-   native forest (110-229), it's forest: a road reserve generalised into a 100 m cell.
+   native forest (110-229), it's forest: a road reserve generalised into a 100 m cell. Where CLUM has no word on it (a
+   road, a reserve for recreation, or no CLUM) it's grassy woodland, not a lawn under the trees.
 5. **WorldCover at 10 m:** grassland or cropland inside a woody class where CLUM says pasture or crop is a paddock;
+   any other grassland in a forest is a clearing, with grassy woodland's ground: the scenery stage stands no trees
+   there, and a forest's bare floor lay in the open sun;
    bare is bare ground, but for a crop's paddock and a dry climate's cleared land; herbaceous wetland is wetland; built-up is pasture; water is bare (the water mesh covers it).
    Trees in an open class leave it alone: trees come from the scenery stage.
 6. **Gaps** are pasture, as in Tasmania.
-7. **Alpine:** tussock, wetland, heath or bare ground at or above ALPINE_FROM_M, and WorldCover's moss and lichen
-   up there, are alpine.
+7. **Alpine:** tussock, wetland, heath, bare ground and cleared land that isn't farmed or a town at or above
+   ALPINE_FROM_M, and WorldCover's moss and lichen up there, are alpine.
 
 **State maps** (phase 2), where a state's own map is finer than NVIS, take NVIS's place in step 1 wherever they
 class a point (`classify`'s `state`): NSW's State Vegetation Type Map (5 m Plant Community Types, by formation and
@@ -411,6 +414,7 @@ def classify(nvis: np.ndarray, worldcover: np.ndarray, elevation: np.ndarray | N
     if tropical:
         k[~by_state & np.isin(np.asarray(nvis), SAVANNA_NVIS)] = SAVANNA
     bush = SAVANNA if tropical else forest  # native trees on a cell NVIS calls cleared
+    grassy = MULGA if arid else SAVANNA if tropical else WOODLAND
     lu = land_use(clum) if clum is not None else np.full(len(k), "", dtype=object)
     if clum is not None:
         k[lu == USE_PLANTATION] = forest
@@ -418,11 +422,13 @@ def classify(nvis: np.ndarray, worldcover: np.ndarray, elevation: np.ndarray | N
         k[cleared & (lu == USE_CROP)] = CROP
         k[cleared & (lu == USE_PASTURE)] = pasture
         town = cleared & (lu == USE_TOWN)
-        k[town] = np.where(wc[town] == WC_TREE, MULGA if arid else SAVANNA if tropical else WOODLAND, pasture)
+        k[town] = np.where(wc[town] == WC_TREE, grassy, pasture)
         k[(base == PASTURE) & (wc == WC_TREE) & (lu == USE_NATIVE)] = bush
         paddock = (np.isin(k, WOODY) & np.isin(wc, (WC_GRASS, WC_CROP, WC_BARE))
                    & np.isin(lu, [USE_PASTURE, USE_CROP]))
         k[paddock] = np.where(lu[paddock] == USE_CROP, CROP, pasture)
+    k[(base == PASTURE) & (wc == WC_TREE) & (lu == "")] = grassy
+    k[(k == forest) & (wc == WC_GRASS)] = grassy  # a clearing
     # A bare paddock is ploughed or grazed out, not rock: a crop stays one, and dry pasture has its own bare soil.
     soil = (k == CROP) | (dry & (k == PASTURE_DRY))
     k[(wc == WC_BARE) & (k != SALT) & ~soil] = BARE_RED if arid else BARE
@@ -432,7 +438,10 @@ def classify(nvis: np.ndarray, worldcover: np.ndarray, elevation: np.ndarray | N
     k[(k == WATER) | (wc == WC_WATER)] = BARE_RED if arid else BARE
     if elevation is not None:  # where a state map doesn't say: it names alpine vegetation itself
         high = np.nan_to_num(np.asarray(elevation, dtype=float), nan=-1e9) >= ALPINE_FROM_M
-        k[high & ~by_state & (np.isin(k, ALPINE_FROM) | (wc == WC_MOSS))] = ALPINE
+        # Ground the vegetation maps call cleared up there, or WorldCover built, is a road's or a ski run's surrounds, not
+        # a paddock, unless the land use says one: Kosciuszko Road ran through a strip of pasture 200 m wide.
+        cleared_top = (k == pasture) & ~np.isin(lu, [USE_PASTURE, USE_CROP, USE_TOWN])
+        k[high & ~by_state & (np.isin(k, ALPINE_FROM) | cleared_top | (wc == WC_MOSS))] = ALPINE
     if state is not None:  # bare rock in a state map's alpine country: alpine ground has its own rock
         k[by_state & (base == ALPINE) & (k == (BARE_RED if arid else BARE))] = ALPINE
     return k

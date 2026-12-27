@@ -120,6 +120,7 @@ def test_transport_and_recreation_leave_nvis_and_worldcover_to_decide():
     for code in (572, 553):
         assert _classify(3, TREE, code) == FOREST  # a road reserve through forest stays forest
         assert _classify(98, GRASS_WC, code) == PASTURE
+        assert _classify(98, TREE, code) == WOODLAND  # trees along a road through cleared land don't stand on a lawn
         assert _classify(36, GRASS_WC, code) == TUSSOCK
 
 
@@ -132,7 +133,9 @@ def test_plantations_are_forest_and_cleared_cells_under_bush_too():
 
 def test_worldcover_finds_paddocks_bare_ground_wetland_towns_and_water():
     assert _classify(3, GRASS_WC, 325) == PASTURE and _classify(3, CROP_WC, 331) == CROP  # a paddock in a forest cell
-    assert _classify(3, GRASS_WC, 113) == FOREST  # grass in a national park's forest isn't a paddock
+    # Grass in a national park's forest isn't a paddock but a clearing: no trees stand there, so no bare forest floor.
+    assert _classify(3, GRASS_WC, 113) == WOODLAND and _classify(3, GRASS_WC, 113, arid=True) == MULGA
+    assert _classify(3, SHRUB, 113) == FOREST and _classify(36, GRASS_WC, 113) == TUSSOCK
     assert _classify(36, TREE, 325) == TUSSOCK  # trees in an open class leave it alone
     assert _classify(36, BARE_WC) == BARE and _classify(36, BARE_WC, arid=True) == BARE_RED
     assert _classify(43, BARE_WC, arid=True) == SALT  # a salt pan stays salt
@@ -179,6 +182,16 @@ def test_open_ground_from_1300_m_is_alpine():
     assert _classify(3, TREE, elevation=1700.0) == FOREST
     assert _classify(59, MOSS, elevation=1700.0) == ALPINE and _classify(59, MOSS, elevation=900.0) == WOODLAND
     assert _classify(36, SHRUB, elevation=np.nan) == TUSSOCK and _classify(36, SHRUB) == TUSSOCK  # no height: no rule
+
+
+def test_cleared_ground_up_there_is_alpine_unless_it_s_farmed_or_a_town():
+    assert _classify(98, GRASS_WC, elevation=1700.0) == ALPINE and _classify(98, GRASS_WC, elevation=1200.0) == PASTURE
+    for code in (111, 553, 572):  # a national park, a resort, a road
+        assert _classify(98, GRASS_WC, code, elevation=1700.0) == ALPINE
+    for code in (325, 541):  # grazing (New England's tops), a village's lawns
+        assert _classify(98, GRASS_WC, code, elevation=1350.0) == PASTURE
+    assert _classify(98, TREE, 572, elevation=1700.0) == WOODLAND
+    assert _classify(36, BUILT, elevation=1700.0) == ALPINE  # WorldCover's built-up cells along the road itself
 
 
 # -- the cut batters' DEM gate (Q9) ------------------------------------------------------------------------------------

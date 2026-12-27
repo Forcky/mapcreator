@@ -1009,6 +1009,8 @@ def _landmarks(region, settings: Settings, job: Job, c, sec, dem, frame, out, at
     except Exception as e:  # noqa: BLE001 - any source failure costs the landmarks, not the track
         log.warning("silos, towers and turbines unavailable (%s: %s); building without them", type(e).__name__, e)
         return [], {"source": "unavailable"}, []
+    found = landmarks.out_of_town(found, np.array([b.poly.centroid.coords[0] for b in records]).reshape(-1, 2),
+                                  country.far.town if country is not None else None)
     found = landmarks.once(landmarks.complete(landmarks.adopt_footprints(found, records)))
     outlines = {shapely.to_wkb(b.poly): b for b in records}
     p = landmarks.plan(found, xy, reach.POWER_M,

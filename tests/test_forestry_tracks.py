@@ -231,7 +231,7 @@ def test_access_kinds_and_the_preview_notes():
         "gates. In the game it's a closed road; the real one may not be open to the public.")
     assert route_stage.access_message("track", 0, 800).startswith("The first 800 m of this route is a track.")
     assert route_stage.gates_message() == ("Gates and cattle grids mapped on the route are drawn open, and fords as a "
-                                           "shallow dip with water in it.")
+                                           "shallow dip with water in it (dry in the outback).")
     assert route_stage.gates_message(2).startswith("The route goes through 2 fords. Gates and cattle grids")
 
 

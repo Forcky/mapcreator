@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core import kerbs, mesh, package, section, signals, streets, stubs, validate
+from mapcreator.core import grass, kerbs, mesh, package, section, signals, streets, stubs, validate
 from mapcreator.core.layout import RoadModel
 from mapcreator.core.scene import LocalFrame
 from mapcreator.job import Job
@@ -558,10 +558,13 @@ def test_a_footpath_s_and_its_grass_s_texture_lies_on_the_ground_at_any_easting_
     kerbs.add_strip(pieces, cols, np.ones(n - 1, bool), s, kerbs.windows(s), np.zeros(n - 1, bool))
     out = {m.name: m for m in kerbs.meshes(pieces, LocalFrame(e0, n0, 0.0))}
     assert out["1GRASS_K000"].material == "terrain"  # the ground behind it, not the mown verge
-    for name, tile in (("1FOOTWAY_000A", kerbs.PATH_TILE_M), ("1GRASS_K000", kerbs.GRASS_TILE_M)):
-        m = out[name]
-        assert np.abs(m.uvs * tile - m.positions[:, [0, 2]]).max() < 1e-3
-        assert np.spacing(np.abs(m.uvs).max()) < 1e-4
+    path, ground = out["1FOOTWAY_000A"], out["1GRASS_K000"]
+    assert np.abs(path.uvs * kerbs.PATH_TILE_M - path.positions[:, [0, 2]]).max() < 1e-3
+    # Laid as the terrain's pasture is, so the texture runs on from one to the other.
+    pasture = grass.BY_KEY[grass.PASTURE]
+    assert pasture.warp and pasture.material == ground.material
+    assert np.abs(ground.uvs - mesh.warped_uv(*ground.positions[:, [0, 2]].T, pasture.tile_m)).max() < 1e-4
+    assert all(np.spacing(np.abs(m.uvs).max()) < 1e-4 for m in (path, ground))
 
 
 def test_the_ramp_is_hidden_road_sharing_the_road_s_edge_and_the_footpath_s_vertices():

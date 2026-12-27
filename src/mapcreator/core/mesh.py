@@ -31,7 +31,7 @@ from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.spatial import Delaunay, cKDTree
 
 from mapcreator import cpus, memory
-from mapcreator.core import circuit, classmap, textures
+from mapcreator.core import circuit, class_edges, classmap, textures
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
 from mapcreator.core.section import STYLES, is_unsealed, mesh_key
 from mapcreator.core.textures import GRAVEL_TILE_M, ROAD_TILE_M
@@ -49,8 +49,10 @@ SKIRT_STEPS_M = (2.0, 5.0, 10.0)  # beyond the verge
 CHUNK_M = 200.0
 # Terrain lattice spacing by distance from the centreline: (up to metres, spacing).
 LATTICE = ((60.0, 4.0), (140.0, 8.0), (300.0, 16.0))
+CUT_WITHIN_M = 50.0  # from the road's middle: its half width and `classmap.CUT_REACH_M`
 CUT_LEAST_M2 = 0.02  # `cut_along` leaves off, or leaves on, less than this of a triangle
 POINT_CLEAR_M = 2.0
+CLASS_EDGE_M = 24.0  # where two ground classes meet, longer edges than this are halved (`core.class_edges`)
 OUTER_LATTICE_M = 32.0  # spacing beyond the last ring, out to the corridor's edge: distant hills, far towers
 LATTICE_BLOCK_M = 512.0  # the lattice is made in blocks this size, skipping those far from the road
 TOUCH_CELL_M, TOUCH_CELLS = 8.0, 1e6  # `may_touch`'s grid: its cells' size, larger where that would be more cells than this
@@ -496,7 +498,7 @@ ROAD_TEXTURE = {"road": "road_marked", "road_plain": "road_plain", "gravel": "gr
                 "gravel_narrow": "gravel_road_narrow", "dirt": "dirt_road", "dirt_narrow": "dirt_road_narrow"}
 # A sealed race track's material and texture, in place of `road_plain`'s (`race_road`).
 RACE_ROAD = "road_race"
-RACE_VERGE_TILE_M = 8.0  # pasture's (`grass.CLASSES`)
+RACE_VERGE_TILE_M = 16.0  # pasture's (`grass.CLASSES`)
 
 
 def race_road(meshes: list[Mesh]) -> None:
@@ -511,7 +513,8 @@ def race_road(meshes: list[Mesh]) -> None:
 
 
 def race_verge_uv(pos: np.ndarray) -> np.ndarray:
-    return (np.asarray(pos)[:, [0, 2]] / RACE_VERGE_TILE_M).astype(np.float32)
+    pos = np.asarray(pos)
+    return warped_uv(pos[:, 0], pos[:, 2], RACE_VERGE_TILE_M).astype(np.float32)
 
 
 def race_verge(texture: str) -> str:
@@ -1486,7 +1489,7 @@ def path_hems(meshes: list[Mesh]) -> list[Mesh]:
 
 
 def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame, *,
-                   uv_m: float = 8.0, ground=None, classes: dict[str, tuple[str, float, bool]] | None = None,
+                   uv_m: float = 16.0, ground=None, classes: dict[str, tuple[str, float, bool]] | None = None,
                    fold_skirt: bool = False, extra: Footprint | None = None, cut: str | None = None,
                    points: np.ndarray | None = None, certain=None, edges: list[list] = ()) -> list[Mesh]:
     """Terrain from the skirt's outer edge out to `corridor_m`, chunked under the vertex limit.
@@ -1503,10 +1506,12 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
         100 m^2 merged. With `cut` (a material in `classes`), the cut batters above the road take it, with texture
         coordinates along the road and up the face (`classmap.road_uv`).
       - Vertex normals are the whole terrain's, so two classes' meshes meet without a change of shading.
+      - Where two classes meet, triangles with edges over CLASS_EDGE_M are divided first, and once tidied the edge is
+        cut across the triangles in a smooth line (`core.class_edges`).
     - `points`: more points (n, 2) for the terrain, clear of the footprint: a river's banks (`water.banks`). The lattice
       keeps POINT_CLEAR_M off them.
     - `certain`: with `ground`, a function of points (n, 2) telling where its class ends on a sharp line (a petrol
-      station's paving): there it isn't smoothed into its neighbours, nor they into it.
+      station's paving): there it isn't smoothed into its neighbours, nor they into it, but on a cut batter.
     - `edges`: lists of shapes to cut the triangles along, one list after another (`cut_along`), so that such a line is one.
     - `extra`: the stubs' ground (`Footprint`). The terrain then leaves room for them too, sharing their outlines.
     """
@@ -1549,11 +1554,18 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
     for shapes in edges:
         pts, tri, hts = cut_along(pts, tri, shapes, hts)
 
-    # Chunk along the road: each triangle goes with its nearest centreline station.
     cxy = centre_xy
+    near = cKDTree(cxy)
+    if ground is not None:
+        # One set of normals over the whole terrain: each mesh takes its points' own.
+        normals = _vertex_normals(frame.to_ac(pts[:, 0], pts[:, 1], hts), tri)
+        pts, tri, _, hts, normals = class_edges.refine(
+            pts, tri, lambda at: ground(at, near.query(at, workers=cpus.count())[0]), CLASS_EDGE_M, hts, normals)
+        normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    # Chunk along the road: each triangle goes with its nearest centreline station.
     s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(cxy, axis=0).T))])
     cen = pts[tri].mean(axis=1)
-    dist, station = cKDTree(cxy).query(cen, workers=cpus.count())
+    dist, station = near.query(cen, workers=cpus.count())
     chunk = (s[station] // (CHUNK_M * 2)).astype(int)
     if ground is not None:
         material = np.asarray(ground(cen, dist), dtype=object)
@@ -1567,17 +1579,27 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
         return out + steps
     road = classmap.Road.from_ribbon(rb)
     loose = ~np.asarray(certain(cen), bool) if certain is not None else np.ones(len(tri), bool)
+    face = np.zeros(len(tri), bool)
+    if cut is not None and not loose.all():  # a driveway ends at the top of a cutting: it isn't painted down the face
+        beside = np.flatnonzero(dist < CUT_WITHIN_M)
+        face[beside] = classmap.on_cut(tri[beside], pts, hts, road)
+        loose |= face
     material[loose] = classmap.tidy(material[loose], tri[loose], pts, hts, road, cut=cut)
+    rank = {n: i for i, n in enumerate(classes)}
+    sharp = np.zeros(len(pts), bool)
+    sharp[tri[~loose]] = True
+    sharp[tri[face]] = False
+    pts, tri, parent, code, hts, normals = class_edges.smooth(
+        pts, tri, np.fromiter((rank[m] for m in material), np.int64, len(material)), sharp[tri].any(axis=1), hts, normals)
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    material, chunk = np.array(list(classes), dtype=object)[code], chunk[parent]
     if rb.closed and cut is not None:
         # A cut's texture runs along the road, from 0 to the whole lap: a face across the join would have all of it.
         at = s[cKDTree(cxy[:-1]).query(pts, workers=cpus.count())[1]][tri]
         across = (material == cut) & (np.ptp(at, axis=1) > s[-1] / 2)
         if across.any():
             material = np.where(across, next(m for m in classes if m != cut), material)
-    # One set of normals over the whole terrain: each mesh takes its points' own.
-    normals = _vertex_normals(frame.to_ac(pts[:, 0], pts[:, 1], hts), tri)
     # Meshes of each material in `classes` order, each of a few chunks; then sorted along the road.
-    rank = {n: i for i, n in enumerate(classes)}
     code = np.fromiter((rank[m] for m in material), np.int64, len(material))
     order = np.argsort(code, kind="stable")
     meshes = []

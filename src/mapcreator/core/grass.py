@@ -109,20 +109,19 @@ class GroundClass:
     letter: str
     config: str | None  # its Grass FX configuration: "" the base [GRASS_FX], "A" to "D", None for no grass
     weight: float = 1.0  # the configuration's share (MAP = X, weight); the rest is the base configuration
-    # Metres per repeat of its texture. Pasture keeps today's 8 m; the others repeat every 16 m.
-    tile_m: float = 16.0
+    tile_m: float = 16.0  # metres per repeat of its texture
 
     @property
     def warp(self) -> bool:
-        """Whether its texture coordinates are warped (`mesh.warped_uv`): where grass grows, other than pasture, so
-        the repeat doesn't line tussocks up in rows across an open plain (Lyell Highway's moorland, in game, 9 Nov
-        2026). Not where none grows: warped coordinates deflate worse, about 3 MB more in each of Lyell Highway's
-        KN5s for all of its ground."""
-        return self.config is not None and self.material != "terrain"
+        """Whether its texture coordinates are warped (`mesh.warped_uv`): where grass grows, so the repeat doesn't
+        line tussocks up in rows across an open plain (Lyell Highway's moorland, in game, 9 Nov 2026) or a paddock.
+        Not where none grows: warped coordinates deflate worse, about 3 MB more in each of Lyell Highway's KN5s for
+        all of its ground."""
+        return self.config is not None
 
 
 CLASSES = (
-    GroundClass(PASTURE, "terrain", "ground", "P", "", tile_m=8.0),
+    GroundClass(PASTURE, "terrain", "ground", "P", ""),
     GroundClass(SHORT, "terrain_short", "ground_short", "S", "A"),
     GroundClass(TUSSOCK, "terrain_tussock", "ground_tussock", "T", "B"),
     GroundClass(WOODLAND, "terrain_woodland", "ground_woodland", "G", "B", 0.5),
