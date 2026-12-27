@@ -632,6 +632,11 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **A timber pole of its own carries no wires** where OpenStreetMap has no power line there.
 - **A dark street of over 120 m is lit by the rule**, as elsewhere: the council's list doesn't say where it's complete.
 
+## Moreton Bay's footpaths (`providers/councils/footpath_lines.py`)
+
+- **Not seen in the game yet.** Looked at in drawn views on MacDonnell Road, Margate, and Bounty Boulevard, North Lakes.
+- **A footpath may be missing on a main road:** one the State built isn't on the council's list, and where OpenStreetMap doesn't have it either that side is grass.
+
 ## Retaining walls (`core/retaining_walls.py`)
 
 - **Not seen in the game yet.** To check: a car stops at a wall's face and isn't thrown by its top edge, and Grass FX doesn't grow through it.

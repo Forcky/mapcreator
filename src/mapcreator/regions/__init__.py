@@ -79,6 +79,10 @@ class Region:
     # asphalt where nobody says (`core.kerbs`): of those OSM has a surface for, 75 to 92 in 100 are concrete in every state
     # but Tasmania, where 56 are asphalt (Dec 2026).
     paths: Callable[[tuple, Settings], list] | None = None
+    # A council's footpaths are among them where its mirror has them: the credits of each such `Street.source`, and the
+    # area by bbox (one geometry in the region's CRS, or None) they're whole in, where a side with none mapped has none.
+    paths_attributions: dict[str, list[Attribution]] = field(default_factory=dict)
+    whole_paths: Callable[[tuple, Settings], object] | None = None
     asphalt_footpaths: bool = False
     # Mapped fences, walls and hedges by bbox (`core.mapped_fences.Mapped`s), or None.
     fences: Callable[[tuple, Settings], list] | None = None
@@ -859,6 +863,51 @@ def _osm_paths(epsg: int) -> Callable[[tuple, Settings], list]:
     return _osm_streets(epsg, "paths")
 
 
+def _council_paths(bbox: tuple, epsg: int, settings: Settings):
+    """The City of Moreton Bay's footpaths in a box and the area they're whole in (`providers.councils.footpath_lines`), from
+    the kerb lines' mirror (`kerb_lines`; or, in development, `live` from its server); None where it's not set, the mirror
+    has none or can't be read, or the box isn't near its area."""
+    from mapcreator.providers.councils import footpath_lines as fl
+
+    if not settings.kerb_lines or not fl.sources_for(bbox, epsg):
+        return None
+    try:
+        return (fl.live(bbox, settings.cache_dir, settings.user_agent, epsg) if settings.kerb_lines == "live"
+                else fl.read(settings.kerb_lines, bbox, epsg))
+    except Exception as e:  # noqa: BLE001 - OSM's alone, as without a mirror
+        log.warning("council footpaths unavailable (%s: %s); OSM's", type(e).__name__, e)
+        return None
+
+
+def _paths_with_councils(epsg: int) -> Callable[[tuple, Settings], list]:
+    """The footpaths and bike paths in a box: a council's own, and OSM's where it has none."""
+    osm = _osm_paths(epsg)
+
+    def paths(bbox: tuple, settings: Settings) -> list:
+        from mapcreator.providers.councils import footpath_lines as fl
+
+        got = _council_paths(bbox, epsg, settings)
+        return osm(bbox, settings) if got is None else fl.with_osm(got[0], osm(bbox, settings))
+
+    return paths
+
+
+def _whole_paths(epsg: int) -> Callable[[tuple, Settings], object]:
+    """Where a council's footpaths are whole, by box."""
+
+    def area(bbox: tuple, settings: Settings):
+        got = _council_paths(bbox, epsg, settings)
+        return None if got is None else got[1]
+
+    return area
+
+
+def _paths_attributions() -> dict[str, list[Attribution]]:
+    from mapcreator.providers.councils.footpath_lines import ATTRIBUTIONS
+
+    return ATTRIBUTIONS
+
+
 def _osm_fences(epsg: int) -> Callable[[tuple, Settings], list]:
     """OSM's fences, walls and hedges in a box, from the local index. None without an index, or from one built before they
     were indexed."""
@@ -1612,7 +1661,10 @@ def australia(zone: int) -> Region:
                   car_parks=_osm_car_parks(epsg),
                   sports_grounds=_osm_sports_grounds(epsg),
                   streets=_osm_streets(epsg),
-                  paths=_osm_paths(epsg),
+                  # With the City of Moreton Bay's own (`providers.councils.footpath_lines`), in MGA zone 56.
+                  paths=_paths_with_councils(epsg) if zone == 56 else _osm_paths(epsg),
+                  paths_attributions=_paths_attributions() if zone == 56 else {},
+                  whole_paths=_whole_paths(epsg) if zone == 56 else None,
                   fences=_osm_fences(epsg),
                   mapped_trees=_osm_trees(epsg),
                   house_drives=True, yard_fences=True,

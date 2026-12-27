@@ -251,16 +251,40 @@ def beside_streets(region, settings: Settings, xy: np.ndarray, footprints, seale
     return streets_core.grounds(found, xy, footprints, sealed)
 
 
-def beside_paths(region, settings: Settings, c, sec, drives=()) -> dict[str, list]:
+def mapped_paths(region, settings: Settings, xy: np.ndarray) -> list:
+    """The footpaths and bike paths mapped beside the route (`core.streets.Street`s); none where they can't be read."""
+    if getattr(region, "paths", None) is None:
+        return []
+    try:
+        return region.paths(shapely.LineString(xy).buffer(streets_core.PATH_REACH_M).bounds, settings)
+    except Exception as e:  # noqa: BLE001 - scenery, not the road
+        log.warning("paths beside the route unavailable (%s: %s)", type(e).__name__, e)
+        return []
+
+
+def paths_used(region, found: list, xy: np.ndarray, out: Path) -> list:
+    """The credits of the councils' footpaths among those `found` beside the route, and the list of them and OSM's
+    written, where it has both (`core.combined`)."""
+    near = shapely.LineString(xy).buffer(streets_core.PATH_REACH_M)
+    shapely.prepare(near)
+    used = [p for p in found if near.intersects(p.line)]
+    councils = sorted({p.source for p in used if p.source})
+    if not councils:
+        return []
+    combined.write(out, "paths", [
+        combined.Item(part, section_stage.path_credits_of(region, p.source),
+                      {"width_m": round(p.width_m, 1), "surface": p.ground or streets_core.CONCRETE})
+        for p in used for part in shapely.get_parts(p.line.intersection(near)) if part.geom_type == "LineString"],
+        region.to_lonlat())
+    return [a for source in councils for a in region.paths_attributions[source]]
+
+
+def beside_paths(region, settings: Settings, c, sec, drives=(), found: list | None = None) -> dict[str, list]:
     """The ground under the footpaths and bike paths beside the route (`core.streets.paths`); none where they can't be read,
     and none on the road's own verges and footpaths. And under the made-up ones behind its nature strips (`Plan.walk`),
-    and the houses' made-up driveways (`drives`: `core.house_drives`)."""
-    found = []
-    if getattr(region, "paths", None) is not None:
-        try:
-            found = region.paths(shapely.LineString(c["xy"]).buffer(streets_core.PATH_REACH_M).bounds, settings)
-        except Exception as e:  # noqa: BLE001 - scenery, not the road
-            log.warning("paths beside the route unavailable (%s: %s)", type(e).__name__, e)
+    and the houses' made-up driveways (`drives`: `core.house_drives`). `found`: the paths, if they're read already."""
+    if found is None:
+        found = mapped_paths(region, settings, c["xy"])
     kerbs = kerbs_core.Kerbs.from_section(sec)
     made = {streets_core.CONCRETE: [d.shape for d in drives], streets_core.SEALED: [], streets_core.BARE: []}
     if kerbs is not None and "walk_left" in sec:
@@ -1474,11 +1498,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     frame = frame_for(c["xy"], c["z"])
     gmap, ground_note = _ground(region, c, settings, dem)
+    path_credits = []
     if gmap is not None:
         gmap.cuts = cut_batters(dem)
-        city = (_city_ground(region, settings, c["xy"], beside_paths(region, settings, c, sec, section_stage.house_drives(work)),
-                             _lawns(c, sec))
-                if race_track.venue(work) is None else None)
+        city = None
+        if race_track.venue(work) is None:
+            mapped = mapped_paths(region, settings, c["xy"])
+            path_credits = paths_used(region, mapped, c["xy"], work.stage(STAGE))
+            city = _city_ground(region, settings, c["xy"], beside_paths(
+                region, settings, c, sec, section_stage.house_drives(work), mapped), _lawns(c, sec))
         if city is not None:
             gmap.paved, gmap.yards = city.paved, city if city.edges else None
     out = work.stage(STAGE)
@@ -2316,6 +2344,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if credit is not None:
             credits.append(credit)
     combined.write(out, "water", _combined_water(water, region), region.to_lonlat())
+    credits += path_credits  # a council's footpaths, where any runs beside the road
     credits += fence_credits
     credits += light_credits  # the mapped street lights, where any stands beside the road
     credits += speed_credits  # the speed zones, where the signs used one
