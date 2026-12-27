@@ -139,7 +139,7 @@ NIGHT_DIFFUSE = {MATERIAL: 0.35}  # as the closures' plain grey, which the headl
 
 # What's already standing beside the road, by mesh name, for `obstacles`; paint lies on the road.
 STANDING = ("FURNITURE_", "SIGNAL_", "SIGN_", "PARKING_", "STAGEBOARD_", "CLOSURE_", "POLICE_", "TRACKTAPE_", "GATE",
-            "POWER_POLES", "POWER_TOWERS", "BUSSTOP_", "SPECTATORS_")
+            "POWER_POLES", "POWER_TOWERS", "TRAMWIRE_POLES", "BUSSTOP_", "SPECTATORS_")
 PAINT = ("parking_paint", "sign_paint")
 
 # -- mapped columns ----------------------------------------------------------------------------------------------------

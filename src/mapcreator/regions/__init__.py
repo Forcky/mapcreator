@@ -619,7 +619,8 @@ def _mainland_road_survey_attributions() -> dict[str, Attribution]:
 # `ATTRIBUTION` and `COMPLETE`, whether it has every speed sign in the state, and `COMPLETE_RULES` where it has every
 # stop, give way and turn sign too.
 _POSTED_SIGNS = {"VICTORIA": ("vic_speed_signs", "vic.speed_signs"),
-                 "WESTERN_AUSTRALIA": ("wa_road_signs", "wa.road_signs")}
+                 "WESTERN_AUSTRALIA": ("wa_road_signs", "wa.road_signs"),
+                 "SOUTH_AUSTRALIA": ("sa_road_signs", "sa.road_signs")}
 
 
 def _posted_signs_provider(state: str):
@@ -1525,10 +1526,12 @@ def _mainland_parcels(epsg: int) -> Callable[[tuple, Settings], object]:
 
 
 def _mainland_road_points() -> tuple:
-    """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South Wales."""
+    """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South
+    Wales, and Victoria (gates and cattle grids)."""
     from mapcreator.providers.nsw.road_points import ROAD_POINTS as NSW
+    from mapcreator.providers.vic.road_points import ROAD_POINTS as VICTORIA
 
-    return (NSW,)
+    return (NSW, VICTORIA)
 
 
 def _road_points(epsg: int) -> Callable[[object, Settings], list]:
