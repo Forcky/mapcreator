@@ -9,7 +9,10 @@ Australia, Dec 2026) the middle case is 7.5 m, and four in five are 4 to 14.5 m.
 a row is planted at one time. Its draws are its own, from its number in the map, so a row looks the same from every track.
 
 **What kind:** the mapped genus or species (one tree in nine has either, hardly any row), else what's said of its leaves, else
-the kind that grows there (the vegetation map's), or a street tree beside a kerb.
+the kind that grows there (the vegetation map's), or a street tree in a town.
+
+**How many:** every one within NEAR_M of the road. Past that a city park's hundreds cost more frame rate than they show, so
+FAR_SHARE of the single trees stand there, and every row, which shows from afar.
 
 **Where** (`off_the_road`): at its own point. One closer to the road than trees may stand moves straight out, by MOVE_M at
 the most (a line drawn from the air is a metre or two out), and past that it's left out.
@@ -37,6 +40,9 @@ HEIGHT_GUESS_M = 18.0  # for a vegetation map that tells kinds apart by height, 
 MOVE_M = 2.5
 MOVED_CLEAR_M = 0.05
 REPLACE_M = 5.0
+ON_ROW_M, TWIN_GAP_M = 3.0, 25.0
+NEAR_M = 250.0  # as `scenery.NEAR_M`
+FAR_SHARE = 0.3
 
 
 @dataclass
@@ -74,12 +80,25 @@ def row_points(line: shapely.LineString, rng: np.random.Generator) -> np.ndarray
     return shapely.get_coordinates(shapely.line_interpolate_point(line, s)) + rng.normal(0, ACROSS_JITTER_M, (len(s), 2))
 
 
-def planted(found: list[Mapped], kind_at: Callable[[np.ndarray], np.ndarray], reach: shapely.Geometry) -> Trees:
+def without_twins(found: list[Mapped]) -> list[Mapped]:
+    """Without the rows whose trees are mapped one by one too: those with one within ON_ROW_M every TWIN_GAP_M."""
+    single = shapely.STRtree([f.shape for f in found if f.shape.geom_type == "Point"])
+    return [f for f in found if f.shape.geom_type == "Point"
+            or len(single.query(f.shape, "dwithin", distance=ON_ROW_M)) < max(f.shape.length / TWIN_GAP_M, 2)]
+
+
+def planted(found: list[Mapped], kind_at: Callable[[np.ndarray], np.ndarray], reach: shapely.Geometry,
+            near: shapely.Geometry | None = None) -> Trees:
     """Each mapped tree and each of a row's, within `reach`, with its kind and height. `kind_at`: the family that grows at
-    each point, for those the map says nothing of."""
+    each point, for those the map says nothing of. `near`: where every single tree stands, not FAR_SHARE of them."""
     xy, height, family, row = [], [], [], []
     shapely.prepare(reach)
     found = [f for f in found if f.shape.geom_type in ("Point", "LineString") and reach.intersects(f.shape)]
+    if near is not None:
+        shapely.prepare(near)
+        found = [f for f in found if f.shape.geom_type == "LineString" or near.intersects(f.shape)
+                 or np.random.default_rng([f.number, 1]).random() < FAR_SHARE]
+    found = without_twins(found)
     middles = np.array([f.shape.interpolate(0.5, normalized=True).coords[0] if f.shape.geom_type == "LineString"
                         else f.shape.coords[0] for f in found], float).reshape(-1, 2)
     grows = kind_at(middles) if len(found) else []

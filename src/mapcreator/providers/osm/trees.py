@@ -1,29 +1,46 @@
-"""OpenStreetMap's rows of trees (ODbL), from the local index, for `core.mapped_trees`.
+"""OpenStreetMap's trees and rows of trees (ODbL), from the local index, for `core.mapped_trees`.
 
-Australia has 56,000 rows, 26,000 km of them (14 Dec 2026), nearly all without a word on what grows there: 6 in 100 say
-whether it's broadleaved or needleleaved, and 1 in 1,000 names a genus or a species.
+Australia has 791,000 trees and 56,000 rows, 26,000 km of them (14 Dec 2026). One tree in nine says its species or genus, and hardly
+any row does; one in ten says whether it's broadleaved or needleleaved, and 6 rows in 100.
 """
 
 from __future__ import annotations
 
+import logging
+
 from mapcreator.core import mapped_trees, species
-from mapcreator.providers.osm import features
+from mapcreator.providers.osm import features, index
 from mapcreator.providers.osm.barriers import height_m
+
+log = logging.getLogger(__name__)
+
+NAMES = ("species", "genus", "taxon", "species:en", "genus:en")
+NOT_OUTSIDE = (("indoor", ("no",)), ("level", ("0",)), ("layer", ("0",)), ("location", ("outdoor", "surface")))
 
 
 def trees(settings, bbox: tuple[float, float, float, float], epsg: int) -> list[mapped_trees.Mapped]:
-    """The rows crossing `bbox` (EPSG:`epsg`). An index from before they were kept raises `index.IndexUnavailable`
-    (`features.query`)."""
-    return [mapped_trees.Mapped(f.shape, family(f.tags), height_m(f.tags.get("height")), f.osm_id)
-            for f in features.query(settings.osm_index, "tree_row", bbox, epsg) if f.shape.geom_type == "LineString"]
+    """The rows and the single trees in `bbox` (EPSG:`epsg`). An index from before the rows were kept raises
+    `index.IndexUnavailable` (`features.query`); one from before the single trees were has the rows alone."""
+    found = features.query(settings.osm_index, "tree_row", bbox, epsg)
+    try:
+        found = found + features.query(settings.osm_index, "tree", bbox, epsg)
+    except index.IndexUnavailable as e:
+        log.info("no single trees of OSM's: %s", e)
+    return [mapped_trees.Mapped(f.shape, family(f.tags), height_m(f.tags.get("height")), f.osm_id) for f in found
+            if f.shape.geom_type in ("Point", "LineString") and outside(f.tags)]
+
+
+def outside(tags: dict) -> bool:
+    """Whether it stands on the ground outdoors, not on a roof or in an atrium."""
+    return all(k not in tags or tags[k] in ok for k, ok in NOT_OUTSIDE)
 
 
 def family(tags: dict) -> str | None:
     """What a tree or a row is, or None where the tags don't say."""
-    name = tags.get("species") or tags.get("genus")
-    known = species.street_family(name) if name else species.STREET
-    if known != species.STREET:
-        return known
+    for name in (tags[k] for k in NAMES if tags.get(k)):
+        known = species.street_family(name)
+        if known != species.STREET:
+            return known
     if tags.get("leaf_type") == "needleleaved":
         return species.CONIFER
     if tags.get("leaf_cycle") == "deciduous":

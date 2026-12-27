@@ -120,9 +120,9 @@ OSM_BARRIERS = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
-# Rows of trees from the local OSM index (`osm.trees`), planted one by one.
+# Trees and rows of trees from the local OSM index (`osm.trees`).
 OSM_TREES = Attribution(
-    dataset="Rows of trees",
+    dataset="Trees and rows of trees",
     holder="© OpenStreetMap contributors",
     licence="ODbL 1.0",
     licence_url="https://www.openstreetmap.org/copyright",

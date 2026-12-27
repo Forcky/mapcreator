@@ -1,6 +1,9 @@
-"""Rows of trees as OpenStreetMap maps them (`core.mapped_trees`, `providers.osm.trees`, the scenery stage's
+"""Trees and rows of trees as OpenStreetMap maps them (`core.mapped_trees`, `providers.osm.trees`, the scenery stage's
 `_mapped_trees`)."""
 
+import json
+import sqlite3
+from contextlib import closing
 from dataclasses import replace
 
 import numpy as np
@@ -15,7 +18,6 @@ from mapcreator.providers.osm import index, trees
 from mapcreator.providers.osm.features import LONLAT_CRS
 from mapcreator.regions import australia, region_for
 from tests.test_kerbs import plan_of, straight
-from tests.test_street_trees import kerbed_road
 
 E0, N0 = 500000.0, 5250000.0
 ANYWHERE = shapely.box(-5000, -5000, 5000, 5000)
@@ -58,6 +60,19 @@ def test_only_the_part_within_reach_is_planted():
     assert len(mapped_trees.planted([], gums, ANYWHERE)) == 0
 
 
+def test_a_row_whose_trees_are_mapped_too_is_planted_once():
+    single = [mapped_trees.Mapped(shapely.Point(x, 20.5), number=x) for x in range(0, 301, 10)]
+    line = row((0, 20), (300, 20), number=1000)
+    assert not mapped_trees.planted([*single, line], gums, ANYWHERE).row.any()
+    assert mapped_trees.planted([*single[:3], line], gums, ANYWHERE).row.any()
+
+
+def test_far_from_the_road_some_of_the_single_trees_stand():
+    single = [mapped_trees.Mapped(shapely.Point(x, y), number=int(x + y)) for y in (0, 400) for x in range(0, 2000, 10)]
+    got = mapped_trees.planted(single, gums, ANYWHERE, shapely.box(-10, -10, 2010, 250))
+    assert (got.xy[:, 1] == 0).sum() == 200 and 30 < (got.xy[:, 1] == 400).sum() < 90
+
+
 def test_a_tree_on_the_verge_moves_out_and_one_on_the_road_is_left_out():
     clear = shapely.LineString([(0, 0), (100, 0)]).buffer(7.0)
     xy, keep = mapped_trees.off_the_road([[50, 9], [50, 5.5], [50, -6], [50, 2]], clear)
@@ -75,7 +90,7 @@ def test_a_made_up_tree_gives_way_to_a_mapped_one_near_it():
     ({"genus": "Pinus"}, species.PINE), ({"species": "Populus nigra", "leaf_type": "broadleaved"}, species.DECIDUOUS),
     ({"leaf_type": "needleleaved"}, species.CONIFER), ({"leaf_cycle": "deciduous"}, species.DECIDUOUS),
     ({"leaf_type": "broadleaved"}, None), ({"genus": "Unknownia", "leaf_type": "needleleaved"}, species.CONIFER), ({}, None)])
-def test_the_map_s_words_for_a_row(tags, want):
+def test_the_map_s_words_for_a_tree(tags, want):
     assert trees.family(tags) == want
 
 
@@ -83,27 +98,44 @@ def _extract(path):
     to_lonlat = Transformer.from_crs(28355, LONLAT_CRS, always_xy=True)
     nodes, body = [], []
     for points, tags in (([(0, 0), (300, 0)], {"highway": "residential"}),
-                         ([(10, 20), (110, 20)], {"natural": "tree_row", "genus": "Pinus", "height": "15 m"})):
+                         ([(10, 20), (110, 20)], {"natural": "tree_row", "genus": "Pinus", "height": "15 m"}),
+                         ([(200, 30)], {"natural": "tree", "species:en": "English Oak"}),
+                         ([(210, 30)], {"natural": "tree", "level": "2"})):
         refs = []
         for x, y in points:
             lon, lat = to_lonlat.transform(E0 + x, N0 + y)
             nodes.append(f'<node id="{len(nodes) + 1}" lon="{lon:.7f}" lat="{lat:.7f}"/>')
             refs.append(f'<nd ref="{len(nodes)}"/>')
+        if len(points) == 1:
+            nodes[-1] = nodes[-1].replace("/>", ">" + "".join(f'<tag k="{k}" v="{v}"/>' for k, v in tags.items()) + "</node>")
+            continue
         body.append(f'<way id="{len(body) + 1}">' + "".join(refs)
                     + "".join(f'<tag k="{k}" v="{v}"/>' for k, v in tags.items()) + "</way>")
     path.write_text('<osm version="0.6">' + "".join(nodes + body) + "</osm>", encoding="utf-8")
     return path
 
 
-def test_the_region_s_rows_come_from_the_index_and_from_no_public_server(tmp_path):
+def test_the_region_s_trees_come_from_the_index_and_from_no_public_server(tmp_path):
     out, bbox = tmp_path / "i.sqlite", (E0 - 200, N0 - 200, E0 + 500, N0 + 200)
     index.build_index(_extract(tmp_path / "x.osm"), out, reader="xml")
     settings = replace(config.load(), cache_dir=tmp_path, osm_index=str(out))
-    (got,) = australia(55).mapped_trees(bbox, settings)
+    got, tree = australia(55).mapped_trees(bbox, settings)
+    assert (tree.family, tree.shape.geom_type) == (species.DECIDUOUS, "Point")
     assert (got.family, got.height_m, got.number) == (species.PINE, 15.0, 2) and got.shape.length == pytest.approx(100, abs=0.1)
     assert australia(55).mapped_trees(bbox, replace(settings, osm_index="")) == []
     assert australia(55).mapped_trees(bbox, replace(settings, osm_index=str(tmp_path / "none.sqlite"))) == []
     assert region_for(147.3, -42.8).mapped_trees is None  # Tasmania's canopy model has the crowns themselves
+
+
+def test_an_index_from_before_the_single_trees_has_the_rows(tmp_path):
+    out, bbox = tmp_path / "i.sqlite", (E0 - 200, N0 - 200, E0 + 500, N0 + 200)
+    index.build_index(_extract(tmp_path / "x.osm"), out, reader="xml")
+    with closing(sqlite3.connect(out)) as con, con:
+        kinds = json.loads(con.execute("SELECT value FROM meta WHERE key = 'feature_kinds'").fetchone()[0])
+        kinds = {k: v for k, v in kinds.items() if k != "tree"} if isinstance(kinds, dict) else [k for k in kinds if k != "tree"]
+        con.execute("UPDATE meta SET value = ? WHERE key = 'feature_kinds'", (json.dumps(kinds),))
+    settings = replace(config.load(), cache_dir=tmp_path, osm_index=str(out))
+    assert [t.shape.geom_type for t in australia(55).mapped_trees(bbox, settings)] == ["LineString"]
 
 
 # -- the scenery stage -------------------------------------------------------------------------------------------------
@@ -122,7 +154,7 @@ class Region:
 def test_the_rows_join_the_other_trees_and_take_the_place_of_those_among_them():
     made_up = scenery.Trees(np.array([[100.0, 21.0], [100.0, 60.0]]), np.array([18.0, 20.0]))
     house = shapely.box(180, 15, 200, 30)
-    got, family, gone = scenery_stage._mapped_trees(Region(row((50, 20), (350, 20))), None, made_up, None, C, SEC, None,
+    got, family, gone = scenery_stage._mapped_trees(Region(row((50, 20), (350, 20))), None, made_up, None, C,
                                                     CLEAR, [house], None)
     assert np.array_equal(got.xy[:2], made_up.xy) and gone.tolist()[:2] == [True, False] and not gone[2:].any()
     assert family[:2].tolist() == [None, None] and set(family[2:]) == {species.DRY_SMOOTH}
@@ -130,17 +162,17 @@ def test_the_rows_join_the_other_trees_and_take_the_place_of_those_among_them():
     assert not shapely.contains_xy(house, *got.xy[2:].T).any()
 
 
-def test_a_row_beside_a_kerb_is_of_street_trees():
-    p, _, _, _, kb = kerbed_road()
-    sec = {"half_left": p.half["L"], "half_right": p.half["R"]}
-    clear, _ = kerbs.clear_zones(XY, HEADING, p.half["L"], p.half["R"], kb, 4.0, 2.0)
+def test_a_tree_in_a_town_is_a_street_tree():
+    houses = [shapely.box(x, 20, x + 10, 30) for x in range(400, 600, 18)]
     none = scenery.Trees(np.zeros((0, 2)), np.zeros(0))
-    rows = [row((450, 8), (550, 8)), row((450, 80), (550, 80), number=8)]
-    got, family, _ = scenery_stage._mapped_trees(Region(*rows), None, none, None, C, sec, kb, clear, [], None)
-    assert set(family[got.xy[:, 1] < 20]) == {species.STREET} and set(family[got.xy[:, 1] > 20]) == {species.DRY_SMOOTH}
+    found = [row((450, 12), (550, 12)), row((450, 500), (550, 500), number=8), mapped_trees.Mapped(shapely.Point(500, 45)),
+             mapped_trees.Mapped(shapely.Point(520, 45), family=species.PINE)]
+    got, family, _ = scenery_stage._mapped_trees(Region(*found), None, none, None, C, CLEAR, houses, None)
+    town = got.xy[:, 1] < 100
+    assert set(family[town]) == {species.STREET, species.PINE} and set(family[~town]) == {species.DRY_SMOOTH}
 
 
-def test_without_rows_the_trees_are_as_they_were():
+def test_without_mapped_trees_the_others_are_as_they_were():
     made_up = scenery.Trees(np.array([[100.0, 21.0]]), np.array([18.0]))
 
     def broken(bbox, settings):
@@ -149,7 +181,7 @@ def test_without_rows_the_trees_are_as_they_were():
     failing = Region()
     failing.mapped_trees = broken
     for region in (object(), Region(), failing):
-        assert scenery_stage._mapped_trees(region, None, made_up, None, C, SEC, None, CLEAR, [], None) == (made_up, None, None)
+        assert scenery_stage._mapped_trees(region, None, made_up, None, C, CLEAR, [], None) == (made_up, None, None)
 
 
 def test_trees_may_stand_anywhere_on_a_nature_strip_but_not_on_a_footpath():

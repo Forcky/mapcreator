@@ -79,7 +79,7 @@ class Region:
     asphalt_footpaths: bool = False
     # Mapped fences, walls and hedges by bbox (`core.mapped_fences.Mapped`s), or None.
     fences: Callable[[tuple, Settings], list] | None = None
-    # Mapped rows of trees by bbox (`core.mapped_trees.Mapped`s), or None: where no canopy model shows them.
+    # Mapped trees and rows of trees by bbox (`core.mapped_trees.Mapped`s), or None: where no canopy model shows them.
     mapped_trees: Callable[[tuple, Settings], list] | None = None
     # Overhead power lines (`core.power.Line`s) by bbox in the region's CRS, or None; one source per region.
     power: Callable[[tuple, Settings], list] | None = None
@@ -800,7 +800,8 @@ def _osm_fences(epsg: int) -> Callable[[tuple, Settings], list]:
 
 
 def _osm_trees(epsg: int) -> Callable[[tuple, Settings], list]:
-    """OSM's rows of trees in a box, from the local index; none without an index, or from one built before layout 8."""
+    """OSM's trees and rows of trees in a box, from the local index; none without an index, or from one built before
+    layout 8."""
 
     def mapped_trees(bbox: tuple, settings: Settings) -> list:
         if not settings.osm_index:
@@ -811,7 +812,7 @@ def _osm_trees(epsg: int) -> Callable[[tuple, Settings], list]:
         try:
             return trees.trees(settings, bbox, epsg)
         except INDEX_ERRORS as e:
-            log.warning("OSM's rows of trees unavailable: %s", e)
+            log.warning("OSM's trees unavailable: %s", e)
             return []
 
     return mapped_trees
