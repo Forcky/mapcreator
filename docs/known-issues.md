@@ -45,6 +45,7 @@ These need the in-game harness on a machine with Assetto Corsa (`docs/dev-handov
   - No gravel or dirt road has been built with it, only made-up ones in the tests.
   - **Damp and dry layouts** work in game (26 Dec 2026, Murchison Highway, CSP 0.2.11): all four load from their two KN5s with nothing missing or doubled, and the shared one's grass, rails and tree trunks hold a car. At the same bend the grip is 0.82 g damp and 0.96 g dry. With 6 AI cars each, every car finished, on average 11 s sooner in the dry (about 276 s against 287). Not checked: night, and the frame rate.
 - heath and gorse bushes (`core/shrubs.py`), tried on Coles Bay Road (`examples/coles_bay_road.json`, heath) and Lower Marshes Road (`examples/lower_marshes_road.json`, gorse) in Dec 2026 (GTX 1660 Ti, 1440p). They cost 4 to 7% of the average frame rate by day where they stand, plus about 1% for the skirts added since (medians of three runs, parked views; the slowest spot went from 64 to 61 without them), and nothing elsewhere. None stands over the road, AI cars pass clear of them, gorse reaches the ground on steep banks, nothing glares in high beam, and a recording at 80 km/h shows no jump where heath turned to billboards. Billboards of gorse on a slope showed grass under them, as they leave out the skirt, so they now start at 150 m, not 60: no gap from 50 to 170 m in game, at no measurable cost. The foot of tall heath is still very dark in shade, as the trees behind it are. Not checked: driving into a bush, and the change to billboards on the move since it was moved out. They stop at 3.2 m and trees start at 4 m, so tall scrub may show a step
+- trees where OSM has them (`core/mapped_trees.py`, Dec 2026): seen only in drawn views of built tracks. In game, look at how a windbreak's even spacing reads from the road, and at the frame rate beside a park whose trees are all mapped (3 in 10 of those past 250 m stand). A row says where the trees are but hardly ever what they are, so a pine windbreak may be drawn as the gums that grow round it.
 - whether NVIS-typed trees on the mainland look right: one subgroup per 100 m cell, so a stretch of road takes its family from the dominant vegetation around it, and mallee borrows `euc_young` until it has its own multi-stemmed model. The mainland's dry forests are drawn rough-barked where NVIS calls them open forest with a shrubby understorey, and smooth in grassy forests and woodlands: a rule of thumb, not species data
 - whether SVTM-typed trees in NSW look right: a tree takes one of the trees its Plant Community Type's name lists, in equal shares, so an ironbark-cypress-buloke forest is a third of each. Names are read for common names ("Snow Gum", "Cypress Pine", "Buloke", "Paperbark", "Mulga"); the eucalypts' bark is a rule of thumb (stringybarks, ironbarks, boxes and bloodwoods rough, gums and apples smooth). A PCT that names none takes its vegetation class's family. Cleared land and plantations are 0 in the SVTM, so plantation pines are typed by the native vegetation nearest them
 - whether Queensland's RE-typed trees look right (Dec 2026; checked against the REDD's 3,900 descriptions and a mirrored window over Cunninghams Gap, not built into a track: the laptop has no NVIS mirror). A tree takes one of the species its RE's description names, in equal shares, so "Eucalyptus crebra +/- E. tereticornis, Corymbia tessellaris" is two thirds smooth though the ironbark dominates: the "+/-" species may be over-weighted. The eucalypts' bark is EUCLID's, by species; a box or woollybutt smooth above a rough stocking is drawn rough, and Moreton Bay ash (a short tessellated stocking) smooth. Non-remnant land is two thirds of the ground within 600 m of a line from Aratula to the Gap, and a tree there more than 200 m from remnant vegetation is a paddock gum. **To check in game:** on the Cunningham Highway, do the Fassifern valley's paddock trees and the range's ironbark and box woodland (12.8.14, 12.8.16, 12.9-10.7) read right, the brush box (12.8.9) and vine forest (12.8.5) near the Gap as wet forest and rainforest, and does the smooth-barked share on the lower slopes look like blue gum country or too pale?
@@ -524,6 +525,16 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **A car park mapped only as a point** (12,600) has nothing.
 - **In a region with no ground classes** a car park has its cars, but no paving and no lines.
 
+## Sports grounds
+
+`core/sports_grounds.py`, `docs/ac-format.md` "Buildings" (Dec 2026). Built and looked at in drawn views on four streets in Geelong, Logan and Casey; not seen in game.
+
+- **To check in game:** the lines from a distance (they're 25 mm over the ground), and whether an oval's green suits the grass round it in every season.
+- **They lie on the ground as the height data has it**, so a court on a slope slopes, and an oval cut into a hill isn't quite level.
+- **No fences are made up** round tennis courts, and no rails round ovals: only those OSM maps are there (`core/mapped_fences.py`).
+- **No floodlights, grandstands, scoreboards or cricket nets' cages.** Baseball diamonds, bowling greens, skate parks and athletics tracks have their ground at most.
+- **In a region with no ground classes** a sports ground has its posts and lines, but no ground of its own.
+
 ## Streets and driveways beside the road
 
 `core/streets.py`, `docs/ac-format.md` "Grass FX" (Dec 2026). Built and looked at in drawn views on ten roads in Melbourne, Geelong, Logan, Adelaide and Sydney, and with footpaths and bike paths on six, two of them in Canberra; not seen in game.
@@ -617,7 +628,10 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 ## Lane arrows (`core/lane_marks.py`)
 
 - **Not seen in the game yet.** To check: the arrows read right from the driver's seat, the paint doesn't flicker at a distance (15 mm over the road), and the road's texture shows no seam where its centre line stops.
-- **Only where `turn:lanes` is mapped.** A road with three or more lanes and no turn tags keeps its single dashed centre line, so lane lines can start and stop along a street.
+- **Arrows only where `turn:lanes` is mapped.** Other roads with three lanes or more have their lane lines, from how many lanes are mapped.
+- **A two-way road with three lanes, and no tag for which way the third runs,** keeps its single dashed centre line.
+- **A local street that does have a centre line** is drawn without one unless that's mapped (`lane_markings=yes`): most have none (`section.unmarked_street`).
+- **Where the number of lanes changes, the lines stop and start square.** No taper is mapped, so none is painted.
 - **Only on the route.** A side road's own approach lanes aren't painted.
 - **No stop line** is painted at the end of an approach.
 - **An approach that lies wholly in another road's mouth** (one leaving at a shallow angle beside it) has neither the lines nor the road's own centre line.
@@ -691,6 +705,14 @@ Phase 1 of the kerbs and footpaths research (`docs/ac-format.md`, "Kerbs and foo
 - **Wheels on kerbs aren't damaged:** AC's damage is the body's (Q3). A kerb can only jolt a car.
 - **Not on:** a roundabout outside a town (a town one is kerbed round its outer edge: "Roundabouts", "Kerbs round a town roundabout"), slip ramps and forks, bridges (their kerb strip), tunnels, unsealed roads, motorways and fast trunk roads.
 - **The rest of the road stays as it was.** On Grasstree Hill only Risdon Vale's edge is kerbed (1.06-1.35 km), on Brinktop Road Richmond's streets (0-1.2 km), on the Esperance coast road Dover's: the AI line moves only on those stretches. The terrain's triangulation is one Delaunay over the whole corridor, so a few hundred terrain vertices far from a town can differ (diagonals of the lattice's squares, where four points are on a circle); the ground's shape doesn't.
+
+### Street lights from OpenStreetMap
+
+In use where the OSM index was built since they were added. Built on Halifax Street in Adelaide (all 31 lights at their own places), Redfern Street in Canberra (12 of 19) and Northgate Road in Brisbane (none: OSM has seven beside its 1.1 km, so the rule lights it) on 27 Dec 2026; not yet driven in the game.
+
+- **A mapper's light may be a few metres off,** and a street traced only on one side is lit only on that side.
+- **Heights and arms are estimates** for nearly all: OSM has a height for about 1 in 90.
+- **A light on a power pole gets a column of its own.** Where we draw the pole too, the light moves 1.5 m clear of it.
 
 ### Launceston's and the City of Perth's streets (kerbs, parking, street lights, Perth's trees)
 

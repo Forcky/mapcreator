@@ -70,6 +70,8 @@ class Region:
     petrol_stations: Callable[[tuple, Settings], list] | None = None
     # Car parks by bbox (`core.car_parks.CarPark`s), or None.
     car_parks: Callable[[tuple, Settings], list] | None = None
+    # Sports grounds by bbox (`core.sports_grounds.Pitch`es), or None.
+    sports_grounds: Callable[[tuple, Settings], list] | None = None
     # The streets, driveways and tracks by bbox (`core.streets.Street`s), or None: the look of the ground beside the road.
     streets: Callable[[tuple, Settings], list] | None = None
     # The footpaths and bike paths by bbox, as `core.streets.Street`s too, or None; and whether a street's footpath is
@@ -79,6 +81,8 @@ class Region:
     asphalt_footpaths: bool = False
     # Mapped fences, walls and hedges by bbox (`core.mapped_fences.Mapped`s), or None.
     fences: Callable[[tuple, Settings], list] | None = None
+    # Mapped trees and rows of trees by bbox (`core.mapped_trees.Mapped`s), or None: where no canopy model shows them.
+    mapped_trees: Callable[[tuple, Settings], list] | None = None
     # Overhead power lines (`core.power.Line`s) by bbox in the region's CRS, or None; one source per region.
     power: Callable[[tuple, Settings], list] | None = None
     power_attribution: Attribution | None = None
@@ -97,6 +101,8 @@ class Region:
     # stand at their own places beside the road (`core.street_lights`). The callable returns None without a mirror.
     street_lights: Callable[[list, Settings], object] | None = None
     street_lights_attribution: Attribution | None = None
+    # And OSM's, mapped here and there: used where they run along a road (`core.street_lights.with_traced`).
+    traced_lights: Callable[[list, Settings], object] | None = None
     # A state's own map of its towns' trees near a centreline (`centre_xy`, `reach_m`, settings), as
     # `core.scenery.MappedTrees` and the source to credit, or None out of its reach. They stand instead of the made-up
     # trees from tree cover where they are (`core.scenery.with_mapped`); the made-up trees stay beyond them.
@@ -800,6 +806,25 @@ def _osm_car_parks(epsg: int) -> Callable[[tuple, Settings], list]:
     return parks
 
 
+def _osm_sports_grounds(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's sports grounds in a box, from the local index. None without an index, or from one built before they were
+    indexed."""
+
+    def grounds(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import sports
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return sports.sports_grounds(settings, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's sports grounds unavailable: %s", e)
+            return []
+
+    return grounds
+
+
 def _osm_streets(epsg: int, what: str = "ways") -> Callable[[tuple, Settings], list]:
     """OSM's streets, driveways and tracks in a box, from the local index; none without one, so no public server is asked for
     what's only scenery. `what`: which of `providers.osm.streets`' lists."""
@@ -841,6 +866,48 @@ def _osm_fences(epsg: int) -> Callable[[tuple, Settings], list]:
             return []
 
     return fences
+
+
+def _osm_trees(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's trees and rows of trees in a box, from the local index; none without an index, or from one built before
+    layout 8."""
+
+    def mapped_trees(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import trees
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return trees.trees(settings, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's trees unavailable: %s", e)
+            return []
+
+    return mapped_trees
+
+
+def _osm_street_lights(epsg: int) -> Callable[[list, Settings], object]:
+    """OSM's street lights in the boxes (in `epsg`), each once (`providers.osm.street_lamps`), from the local index; None
+    without one, or from one built before they were indexed."""
+
+    def lights(boxes, settings: Settings):
+        if not settings.osm_index:
+            return None
+        import numpy as np
+
+        from mapcreator.providers.osm import street_lamps
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            got = [street_lamps.query(settings.osm_index, box, epsg) for box in boxes]
+        except INDEX_ERRORS as e:
+            log.warning("OSM's street lights unavailable: %s", e)
+            return None
+        every = np.concatenate(got) if got else np.zeros((0, 4))
+        return every[np.unique(every[:, :2], axis=0, return_index=True)[1]]
+
+    return lights
 
 
 def _tas_landmarks(bbox, settings: Settings) -> list:
@@ -887,6 +954,7 @@ TASMANIA = Region(
     building_records=_tas_building_records,
     petrol_stations=_osm_petrol_stations(TASMANIA_EPSG),
     car_parks=_osm_car_parks(TASMANIA_EPSG),
+    sports_grounds=_osm_sports_grounds(TASMANIA_EPSG),
     streets=_osm_streets(TASMANIA_EPSG),
     paths=_osm_paths(TASMANIA_EPSG),
     asphalt_footpaths=True,
@@ -906,6 +974,7 @@ TASMANIA = Region(
     kerb_use=_tas_kerb_use,
     street_lights=_council_street_lights(28355),
     street_lights_attribution=_council_lights_attribution("launceston_lights"),
+    traced_lights=_osm_street_lights(TASMANIA_EPSG),
     speed_limits=_tas_speed_limits,
     speed_limits_attributions=_tas_speed_limits_attributions(),
     structures=_tas_structures,
@@ -946,9 +1015,10 @@ def _mainland_building_records(epsg: int) -> Callable[[tuple, Settings], list]:
         return measured_buildings.combine(building_outlines.measured(bbox, epsg, settings, _building_outlines()), osm)
 
     def records(bbox: tuple, settings: Settings) -> list:
+        from mapcreator.core import reach
         from mapcreator.providers import corridor_memo
 
-        key = ("buildings", epsg, tuple(bbox), str(settings.osm_index), str(settings.cache_dir))
+        key = ("buildings", epsg, tuple(bbox), isinstance(bbox, reach.Box), str(settings.osm_index), str(settings.cache_dir))
         return corridor_memo.shared(key, lambda: load(bbox, settings), downloads_to=settings.cache_dir)
 
     return records
@@ -1504,12 +1574,15 @@ def australia(zone: int) -> Region:
                   building_records=_mainland_building_records(epsg),
                   petrol_stations=_osm_petrol_stations(epsg),
                   car_parks=_osm_car_parks(epsg),
+                  sports_grounds=_osm_sports_grounds(epsg),
                   streets=_osm_streets(epsg),
                   paths=_osm_paths(epsg),
                   fences=_osm_fences(epsg),
+                  mapped_trees=_osm_trees(epsg),
                   buildings_credits=_mainland_buildings_credits(),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
+                  traced_lights=_osm_street_lights(epsg),
                   landmarks=_mainland_landmarks(epsg), landmarks_attributions=_mainland_landmarks_attributions(),
                   waterways_credits=_mainland_waterways_credits(),
                   level_crossings=(_nsw_level_crossings if zone in (54, 55, 56) else
