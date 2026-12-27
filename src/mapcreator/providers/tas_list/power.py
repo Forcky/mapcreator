@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import time
 
 import httpx
 import numpy as np
@@ -27,6 +26,7 @@ from scipy.spatial import cKDTree
 from mapcreator.config import Settings
 from mapcreator.core import power
 from mapcreator.providers import cache as cache_io
+from mapcreator.providers import patience
 from mapcreator.providers.base import Attribution
 
 ATTRIBUTION = Attribution(
@@ -47,6 +47,20 @@ class ServiceError(RuntimeError):
     """theLIST answered, but not with features."""
 
 
+def _page(layer: int, params: dict, settings: Settings) -> dict:
+    url = f"{SERVICE}/{layer}/query"
+
+    def read(r: httpx.Response) -> dict:
+        page = r.json()
+        # ArcGIS reports a failed query as HTTP 200 with an "error" object instead of features.
+        if "error" in page or "features" not in page:
+            raise ServiceError(f"theLIST layer {layer} query failed: {str(page.get('error'))[:200]}")
+        return page
+
+    return patience.ask(url, lambda timeout: httpx.get(url, params=params, timeout=timeout,
+                                                       headers={"User-Agent": settings.user_agent}), read)
+
+
 def _fetch(layer: int, bbox, fields: str, settings: Settings) -> list[dict]:
     features, offset = [], 0
     while True:
@@ -57,21 +71,7 @@ def _fetch(layer: int, bbox, fields: str, settings: Settings) -> list[dict]:
             "outFields": fields, "returnGeometry": "true", "outSR": EPSG, "f": "json",
             "resultOffset": offset, "resultRecordCount": PAGE,
         }
-        page = None
-        for attempt in range(4):
-            try:
-                r = httpx.get(f"{SERVICE}/{layer}/query", params=params, timeout=90,
-                              headers={"User-Agent": settings.user_agent})
-                r.raise_for_status()
-                page = r.json()
-                # ArcGIS reports a failed query as HTTP 200 with an "error" object instead of features.
-                if "error" in page or "features" not in page:
-                    raise ServiceError(f"theLIST layer {layer} query failed: {str(page.get('error'))[:200]}")
-                break
-            except (httpx.HTTPError, ServiceError, ValueError):
-                if attempt == 3:
-                    raise
-                time.sleep(5 * (attempt + 1))
+        page = _page(layer, params, settings)
         got = page.get("features", [])
         features.extend(got)
         if not page.get("exceededTransferLimit") or not got:
