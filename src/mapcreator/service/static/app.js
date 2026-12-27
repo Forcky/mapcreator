@@ -133,6 +133,7 @@
     turnMarker: null, // where the previewed route goes back over its own road
     fallbackId: "track_" + randomSuffix(6),
   };
+  const report = window.faultReport({ api, state, mapElement: el.map }); // faults on a finished track (report.js)
 
   // ----- talking to the API -----
 
@@ -280,6 +281,7 @@
       // Clicks on (or the end of a drag of) a marker are not new points.
       const target = event.originalEvent && event.originalEvent.target;
       if (target instanceof Element && target.closest(".maplibregl-marker")) return;
+      if (report.click(event.lngLat)) return;
       if (state.race) {
         const near = trackNear(event.lngLat);
         if (near) chooseTrack(near);
@@ -911,6 +913,7 @@
     el.override.hidden = true;
     el.bendNote.hidden = true;
     showProblem(null);
+    report.show(null);
     el.jobStatus.textContent = "Checking on your track…";
     // The job section sits below the form: bring it into view, or a new or resumed job looks like nothing.
     el.job.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -982,6 +985,7 @@
       el.download.hidden = false;
       showSummary(job.summary || {});
     }
+    report.show(job);
   }
 
   // Say why a build failed, how to fix it, and mark where on the map; or clear all that. The words are the
@@ -1180,6 +1184,7 @@
         /* the page still builds roads */
       }
     }
+    if (state.config.report_kinds) report.offer(state.config.report_kinds);
     if (state.config.turnstile_site_key) loadTurnstile(state.config.turnstile_site_key);
     updateSubmit();
     checkBuilder();

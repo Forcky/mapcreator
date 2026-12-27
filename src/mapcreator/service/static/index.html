@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="vendor/maplibre-gl/maplibre-gl.css">
   <link rel="stylesheet" href="style.css">
   <script src="vendor/maplibre-gl/maplibre-gl.js" defer></script>
+  <script src="report.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -26,6 +27,7 @@
     <section class="map-wrap" aria-label="Map">
       <div id="map" class="map"></div>
       <p id="map-error" class="map-error" role="alert" hidden></p>
+      <p id="report-prompt" class="map-prompt" hidden>Click the spot where something's wrong</p>
       <noscript>
         <p class="map-error">The map needs JavaScript. mapcreator turns a stretch of real Australian road into a track for Assetto Corsa on PC: click a start and a finish on the map, and it builds the road on real elevation with its junctions, signs, fences, trees, buildings, timing gates and an AI line, ready to install with Content Manager. <a href="about.html">How it works, the data it uses and privacy</a>.</p>
       </noscript>
@@ -159,6 +161,26 @@
           <a id="cm-link" class="button button-primary" href="#">Install with Content Manager</a>
           <a id="download-link" class="button" href="#" download>Download the track (.zip)</a>
           <p class="hint">In Content Manager, the ☰ icon at the top right turns green. Click it, then choose Install. The track needs Custom Shaders Patch (CSP). First track? <a href="https://mapcreator.com.au/help/install" target="_blank" rel="noopener">How to set up and install</a> (opens in a new tab).</p>
+        </div>
+        <div id="report" class="report" hidden>
+          <button type="button" id="report-open" class="button button-small button-quiet">Something's wrong on this track</button>
+          <form id="report-form" novalidate hidden>
+            <h4 id="report-title" class="report-title" tabindex="-1">Report a fault on this track</h4>
+            <p id="report-spot" class="hint" role="status"></p>
+            <button type="button" id="report-centre" class="button button-small button-quiet">Mark the map's centre</button>
+            <label for="report-kind" class="field-label">What's wrong there?</label>
+            <select id="report-kind" class="text-input">
+              <option value="">Choose one</option>
+            </select>
+            <div id="report-check" class="turnstile" hidden></div>
+            <div class="row">
+              <button type="submit" id="report-send" class="button button-primary" disabled>Send the report</button>
+              <button type="button" id="report-close" class="button button-quiet">Close</button>
+            </div>
+            <p id="report-status" class="notice" role="status" hidden></p>
+            <p id="report-error" class="error" role="alert" hidden></p>
+            <p class="hint">We keep the spot and your choice for 90 days, and nothing that says who you are. <a href="about.html#privacy">Privacy</a>.</p>
+          </form>
         </div>
         <p class="hint">To install by hand, unzip the download into <code>assettocorsa/content/tracks</code>. Built tracks need the original Assetto Corsa on PC with Custom Shaders Patch.</p>
       </div>

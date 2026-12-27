@@ -153,6 +153,24 @@ code {
   border-left: 4px solid var(--danger);
 }
 
+/* What to do on the map, over it: on a phone, the words that say so are further down the page. */
+.map-prompt {
+  position: absolute;
+  left: 50%;
+  top: 1rem;
+  width: max-content;
+  max-width: calc(100% - 7.5rem);
+  margin: 0;
+  padding: 0.4rem 0.8rem;
+  transform: translateX(-50%);
+  border-radius: 6px;
+  background: var(--header);
+  color: #ffffff;
+  font-weight: 600;
+  text-align: center;
+  pointer-events: none;
+}
+
 .panel {
   padding: 1rem;
   background: var(--panel);
@@ -586,9 +604,15 @@ input[type="radio"] {
   clip-path: none;
 }
 
-/* A road's points wait out of sight while a race track is chosen. */
-.map-race .marker {
+/* A road's points wait out of sight while a race track is chosen, and while a fault on a built track is reported. */
+.map-race .marker,
+.map-report .marker,
+.map-report .track-flag {
   display: none;
+}
+
+.map-report .maplibregl-canvas-container.maplibregl-interactive {
+  cursor: crosshair;
 }
 
 /* ----- the job ----- */
@@ -625,6 +649,31 @@ input[type="radio"] {
 
 .summary dd {
   margin: 0;
+}
+
+/* Reporting a fault on a finished track (report.js). */
+.report {
+  margin: 0.75rem 0;
+}
+
+.report form {
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.report-title {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.report-title:focus {
+  outline: none;
+}
+
+.report select {
+  background: #ffffff;
+  color: var(--fg);
 }
 
 @media (prefers-reduced-motion: reduce) {

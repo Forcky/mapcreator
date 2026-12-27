@@ -73,7 +73,7 @@ def test_page_references_only_files_that_exist():
     local = [ref for ref in re.findall(r'(?:src|href)="([^"]+)"', html)
              if not ref.startswith(("https://", "#", "data:"))]
     assert local
-    assert [ref for ref in local if not (STATIC / ref).is_file()] == []
+    assert [ref for ref in local if not (STATIC / ref.partition("#")[0]).is_file()] == []
 
 
 def test_script_never_parses_api_text_as_html():
