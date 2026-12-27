@@ -79,6 +79,38 @@ ROAD_CIRCUITS = {
     # Adelaide's two circuits from 2027, for motorcycles and for Supercars: each lap all the venue's own piece.
     4053959731: frozenset({4053959731}),
     4053959732: frozenset({4053959732}),
+    # Nuriootpa, South Australia: the 4.6 km lap of 1949 and 1950, from the roads it ran on.
+    98872170: frozenset({23336116, 25847575, 98872130, 98872170, 98872260, 98872267, 101940254, 101940258, 101940270,
+                         101940291, 118892243, 218268839, 218268840, 218550734, 218550735, 219403271, 219403272,
+                         219403273, 219403274, 279024554, 377881075, 584287153, 739888455, 740432144, 797503463,
+                         797503464, 1529548979}),
+    # Southport, Gold Coast, Queensland: the 9 km lap of 1954 and 1955, from the roads it ran on.
+    742989622: frozenset({19594759, 19595049, 19595348, 19597254, 41444486, 51433046, 51434071, 51434124, 56237955,
+                          122527277, 122527278, 179781497, 180075078, 180075087, 180075092, 319408528, 354707372,
+                          354707377, 354707381, 354707780, 354707783, 354735452, 571409736, 571409744, 576101803,
+                          576102496, 739611754, 740401781, 740814966, 740846342, 742657247, 742989622, 743081643,
+                          743378654, 769474321, 769997935, 769997937, 770015039, 775192252, 784738754, 784744093,
+                          786278170, 786278171, 786596079, 788671777, 794386311, 794386312, 1168873200, 1168873213,
+                          1168873214, 1168873218, 1168873223, 1168873224, 1168873228, 1168873232, 1168873234,
+                          1212186385, 1212186386, 1212186397, 1212186398, 1212186401, 1429645357, 1429645358,
+                          1493867416, 1493867433, 1493867455, 1493867457, 1494157407, 1494198487, 1494247380,
+                          1495966882, 1495966908, 1495966912, 1495966925, 1495967050}),
+    # Victor Harbor, South Australia: the 12.8 km lap of December 1936, from the roads it ran on.
+    192355328: frozenset({23075193, 23075199, 23075249, 33914362, 33914367, 33914368, 53706687, 53706689, 74654896,
+                          173449379, 173449380, 192355328, 388250466, 489185635, 542602112, 542602116, 542602117,
+                          601834298, 637187576, 637195515, 1551446249, 1551446250}),
+    # Applecross, Perth, Western Australia: the 4 km lap of 1940, from the streets it ran on.
+    241460156: frozenset({25521758, 25521951, 25521989, 25522158, 31094197, 179131934, 179131995, 179132004, 241460156,
+                          261710014, 261710015, 261710017, 499577482, 499577490, 499577498, 539589119, 657499087,
+                          668219188, 668219195, 668219197, 668219198, 668824438, 668824443, 668824447, 668824454,
+                          668825245, 668825248}),
+    # Middle Ridge, Toowoomba, Queensland: the 4.4 km lap of 1958 to 1961, from the streets it ran on.
+    155375974: frozenset({143202195, 143202507, 143202509, 154996562, 155375974, 173131993, 173132008, 173132009,
+                          173132013, 173135284, 173135294, 652004370, 652004374, 1185177050, 1291597672}),
+    # Woodside, South Australia: the 4.7 km lap of 1947 to 1951, from the roads it ran on.
+    10045930: frozenset({10045894, 10045930, 173273041, 173273047, 181690925, 181915807, 181915808, 198031631,
+                         393290873, 475101540, 703968779, 740805910, 740807110, 741002057, 790385227, 1181348529,
+                         1181348530, 1181348531}),
 }
 
 # A place's other laps: each shares road with the track that's named for its longest way, but goes round without that
@@ -87,6 +119,12 @@ ROAD_CIRCUITS = {
 # which it drives. Which way round it goes is its start line's to say: some of these ways are driven the other way by
 # another lap.
 OTHER_LAPS: dict[int, tuple[frozenset[int], frozenset[int]]] = {
+    # The Bend's East Circuit, South Australia: the GT Circuit's eastern half, back along the International's link.
+    1091735177: (frozenset({542888895, 542888894, 1091735177, 1091735178}), frozenset({1091735177, 1091735178})),
+    # The Bend's North Circuit: the top of the West Plus Circuit.
+    1091735175: (frozenset({542888897, 1092252218, 1091735176, 1091735175}), frozenset({1091735175, 1091735176})),
+    # The Bend's South West Circuit: the bottom of the West Circuit.
+    1327036502: (frozenset({542888897, 1327036502}), frozenset({1327036502})),
     # The Bend's stadium, where its drift events run: the way round the outside of the kart track's roads.
     1177244958: (frozenset({1177244954, 1177244955, 1177244958}), frozenset({1177244955, 1177244958})),
 }

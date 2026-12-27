@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="style.css">
   <script src="vendor/maplibre-gl/maplibre-gl.js" defer></script>
   <script src="report.js" defer></script>
+  <script src="names.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -63,6 +64,12 @@
       </div>
 
       <div id="road-panel">
+      <div id="place-finder" hidden>
+        <label for="place-search" class="field-label">Find a road, suburb or town</label>
+        <input type="search" id="place-search" class="text-input" autocomplete="off" spellcheck="false" placeholder="Name, and suburb if you know it" aria-describedby="place-status">
+        <p id="place-status" class="hint" role="status"></p>
+        <ul id="place-list" class="track-list" aria-label="Roads, suburbs and towns found"></ul>
+      </div>
       <p class="hint">Click the map to add a start, then a finish. Each further click adds a point and becomes the new finish. Drag points to move them. <span id="circuit-invite" hidden>For a circuit with laps, tick Circuit and put at least three points round a loop of road or a real race track.</span></p>
       <p class="hint">With a keyboard: select the map, move it with the arrow keys and zoom with + and −, then use Add point at map centre.</p>
       </div>
@@ -93,6 +100,11 @@
       </div>
       </div>
       <p id="route-info" class="route-info" role="status" aria-live="polite"></p>
+      <div id="share" hidden>
+        <button type="button" id="share-copy" class="button button-small">Copy a link to this route</button>
+        <input type="text" id="share-link" class="text-input share-link" readonly aria-label="Link to this route" hidden>
+        <p id="share-status" class="hint" role="status"></p>
+      </div>
 
       <form id="job-form" class="job-form" novalidate>
         <fieldset id="width-choice">

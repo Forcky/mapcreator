@@ -3,6 +3,7 @@ them today: humps under a road crossing over are bridged (`core.profile.humps_un
 own bridges carry crown only (the section stage) and get rails on both sides over a real gap (`roadside.bridge_mask`,
 the mesh stage)."""
 
+import types
 from dataclasses import replace
 
 import numpy as np
@@ -15,7 +16,7 @@ from mapcreator.core import profile as pf
 from mapcreator.core import section as sec
 from mapcreator.core.scene import LocalFrame
 from mapcreator.job import Job
-from mapcreator.pipeline import profile_stage, route_stage, section_stage
+from mapcreator.pipeline import profile_stage, race_track, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import graph, overpass
 
@@ -280,6 +281,30 @@ def test_the_profile_stage_bridges_the_hump_under_a_crossing_and_keeps_it_withou
     assert 0.06 < grades["without"] < 0.16 and grades["with"] < 0.06  # rebuilt, but not as well as with the crossing
 
 
+def test_an_old_lap_goes_straight_on_where_the_ground_was_built_up_after_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(profile_stage, "job_region", lambda waypoints: _Region())
+    built = {"xy": [[420.0, 1.0], [500.0, -1.0]]}
+    elsewhere = {"xy": [[420.0, 1.0], [500.0, 90.0]]}  # on another layout: this road isn't there at both its ends
+    place = types.SimpleNamespace(facts={"raised_since": [elsewhere, built]})
+    monkeypatch.setattr(profile_stage.race_track, "venue", lambda work: place)
+    work = WorkDir(tmp_path)
+    _route(work)
+    profile_stage.run(Job(track_id="t", waypoints=HOBART), config.load(), work)
+    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
+    assert np.flatnonzero(c["mended"]).tolist() == list(range(420, 501)) and not c["under"].any()
+    assert np.abs(c["z"] - (30.0 + 0.05 * c["s"]))[300:700].max() < 0.2
+
+
+def test_a_built_up_stretch_takes_the_short_way_round_a_lap():
+    a = np.linspace(0, 2 * np.pi, 361)
+    lap = 100.0 * np.column_stack([np.cos(a), np.sin(a)])
+    lap[-1] = lap[0]
+    place = types.SimpleNamespace(facts={"raised_since": [{"xy": [lap[350].tolist(), lap[8].tolist()]}]})
+    on = race_track.raised_since(place, lap)
+    assert on[:9].all() and on[350:].all() and not on[9:350].any()
+    assert not race_track.raised_since(None, lap).any()
+
+
 def test_the_profile_stage_takes_the_road_straight_over_a_railway_tunnelled_under_it(tmp_path, monkeypatch):
     class Dem(_Dem):
         def sample(self, x, y):
@@ -385,7 +410,7 @@ def test_a_race_track_takes_a_bank_for_banking_only_where_the_heights_are_fine_e
     monkeypatch.setattr(_Region, "elevation", lambda self, settings: Bank())
     monkeypatch.setattr(profile_stage, "job_region", lambda waypoints: _Region())
     monkeypatch.setattr(section_stage, "job_region", lambda waypoints: _Region())
-    monkeypatch.setattr(section_stage.race_track, "venue", lambda work: object())
+    monkeypatch.setattr(section_stage.race_track, "venue", lambda work: types.SimpleNamespace(facts={}))
     job = Job(track_id="t", waypoints=HOBART)
     work = WorkDir(tmp_path / "work")
     _route(work)
@@ -410,7 +435,7 @@ def test_a_walls_foot_under_a_race_tracks_edge_does_not_tip_it_on_1_m_heights(tm
     monkeypatch.setattr(_Region, "elevation", lambda self, settings: Wall())
     monkeypatch.setattr(profile_stage, "job_region", lambda waypoints: _Region())
     monkeypatch.setattr(section_stage, "job_region", lambda waypoints: _Region())
-    monkeypatch.setattr(section_stage.race_track, "venue", lambda work: object())
+    monkeypatch.setattr(section_stage.race_track, "venue", lambda work: types.SimpleNamespace(facts={}))
     job = Job(track_id="t", waypoints=HOBART)
     work = WorkDir(tmp_path / "work")
     _route(work)
