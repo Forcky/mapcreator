@@ -659,7 +659,7 @@ Built in the mesh stage, visual only, in `FURNITURE_n` meshes and a texture atla
 ## Safety barriers (`core/roadside.py`, `core/road_survey.py`)
 
 - **By the ground's slope,** where no survey covers the road: a W-beam rail 1 m beyond the road's edge where the ground 7 m out lies more than 2 m below it, on fine elevation data only.
-- **By a road authority's survey,** where there is one (Victoria's arterial roads so far), on any elevation data and before the slope rule:
+- **By a road authority's survey,** where there is one (Victoria's arterial roads, and the barriers the ACT maps), on any elevation data and before the slope rule:
   - a stretch surveyed with a barrier has one from end to end; where a run of such stretches starts or stops, the slope rule places the end, within the run's last 100 m;
   - a stretch where a barrier is coded as ending carries the slope rule's rail, or the last stretch's barrier for 50 m;
   - a stretch surveyed with none has none, however steep it is;
