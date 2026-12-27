@@ -96,6 +96,14 @@ OSM_FUEL = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Car parks from the local OSM index (`osm.car_parks`), paved and marked out: a Produced Work, so attribution is enough.
+OSM_PARKING = Attribution(
+    dataset="Car parks",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 # Vineyards and orchards from the local OSM index (`osm.crops`), planted in rows: a Produced Work, so attribution is enough.
 OSM_CROPS = Attribution(
     dataset="Vineyards and orchards",
