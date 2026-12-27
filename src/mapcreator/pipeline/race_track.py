@@ -407,11 +407,22 @@ def finish_m(place: race.Venue, xy: np.ndarray) -> float | None:
     return along(xy, line["xy"]) if line and not is_closed(xy) else None
 
 
-def later_banks(place: race.Venue | None, xy: np.ndarray) -> list[float]:
-    """Where banks of earth cross the lap that weren't there when it was raced (Longford's flood levee), along the
-    centreline as built, from the venue's `later_banks`: each a `line` along the bank's top, its middle on the road."""
-    found = [along(xy, b["xy"]) for b in place.facts.get("later_banks", ())] if place else []
-    return [at for at in found if at is not None]
+def raised_since(place: race.Venue | None, xy: np.ndarray) -> np.ndarray:
+    """The centreline's stations where today's ground isn't the lap's: earth moved since it was last raced (Longford's
+    flood levee, and a highway's embankment), from the venue's `raised_since`. Each has a `line`, its two ends on the road,
+    and takes the shorter way round between them."""
+    xy = np.asarray(xy, dtype=float)
+    out = np.zeros(len(xy), dtype=bool)
+    for part in place.facts.get("raised_since", ()) if place else ():
+        gaps = [np.hypot(*(xy - p).T) for p in np.asarray(part["xy"], dtype=float)]
+        if max(g.min() for g in gaps) > LINE_REACH_M:  # another lap's
+            continue
+        a, b = sorted(int(np.argmin(g)) for g in gaps)
+        if is_closed(xy) and b - a > len(xy) / 2:
+            out[:a + 1] = out[b:] = True
+        else:
+            out[a:b + 1] = True
+    return out
 
 
 def layouts_on(route: osm_graph.Route, tracks: dict, to_xy) -> dict | None:

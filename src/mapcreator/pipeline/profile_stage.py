@@ -127,11 +127,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     crossed = route_stage.crossings(work) + route_stage.crossing_lines(work)
     over = crossings_core.over(crossed)
     over_at = crossing_stations(line, route["xy"], over)
-    # So is a bank built across an old lap since it was raced on (its venue's `later_banks`).
-    place = race_track.venue(work)
-    over_at = np.append(over_at, race_track.later_banks(place, line.xy))
     under = pf.humps_under(wrap.s, wrap.out(z_raw) if coarse else strip.z, wrap.at(over_at))
-    fill = wrap.out(_fill_mask(run_idx, runs)) | under
+    # So is an old lap's road where the ground has been built up since it was raced on.
+    place = race_track.venue(work)
+    raised = race_track.raised_since(place, line.xy)
+    fill = wrap.out(_fill_mask(run_idx, runs) | raised) | under
     mended, roof = np.zeros((2, len(wrap.s)), dtype=bool)
     if not coarse:  # the batter in front of a bridge's abutment isn't road either
         ends = pf.abutments(wrap.s, strip.z, wrap.out(on_bridge), wrap.out(fine) & ~strip.coarse)
@@ -160,7 +160,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         capped = pf.cap_grade(wrap.s, first.z)
         prof = pf.smooth_profile(wrap.s, capped, np.zeros(len(wrap.s), bool), cutoff_m=pf.DEFAULT_CUTOFF_M)
         prof.filled = first.filled
-    under, mended = wrap.back(under), wrap.back(mended)
+    under, mended = wrap.back(under), wrap.back(mended) | raised
     prof = pf.Profile(z_raw=z_raw, z=wrap.back(prof.z), grade=wrap.back(prof.grade),
                       vertical_curvature=wrap.back(prof.vertical_curvature), filled=wrap.back(prof.filled))
     if strip is not None:

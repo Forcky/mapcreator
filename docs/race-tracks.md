@@ -35,7 +35,7 @@ An oval's banking comes from its venue's facts instead (`banking`, `core/banking
 
 A circuit whose link goes round such an oval names it in its facts' `ovals`, with its width and banking (`banking.Oval`). The oval is then cut into the ground whole, all the way round, before the link roads are, and they join it at its own height and lean as they do the loop. The link follows the oval's own smooth line and turns on and off it at a radius of 16 m (an estimate). Calder Park's Road and Oval is the one there is: 4.24 km as built, 4.216 as published. The oval's wall opens where the link roads come in. Not driven in the game yet.
 
-**A bank built since.** An old lap on public roads may have had a bank of earth built across it after its last race. The venue's `later_banks` give a line along the bank's top, and the road goes straight on at its old level, as it does under a crossing road (`profile.humps_under`). Longford is the one there is: the town's flood levee of 2007 crosses the lap just after King's Bridge, and made a hump that AI cars took at 1.1 g.
+**Ground built up since.** An old lap on public roads may have had earth banked across it after its last race. The venue's `raised_since` give the two ends of each such stretch, and the road goes straight on between them, whatever today's ground does. Longford has two: the town's flood levee of 2007, just after King's Bridge, and today's main road, which crosses the lap on a bank of its own. Its cars took them at about 1 g.
 
 **Verges** climb to a bank beside the road, by at most 25% (the most FIA's Appendix O gives for run-off), and fall away from the road everywhere else (`verge_climb` in `core/mesh.py`). A country road's verge always falls, which leaves a bank beside it as a step.
 
@@ -178,7 +178,7 @@ Where they stand comes from the first of these that knows:
 
 The two standards were read as summaries, so check their wording before quoting them.
 
-An estimated post also keeps off the pit lane, service roads and buildings OpenStreetMap has, whether or not they're built.
+An estimated post also keeps off the pit lane, service roads and buildings OpenStreetMap has, whether or not they're built. Where the ground under it would fall more than a metre from one corner of the hut to another, it stands on fairly level ground up to 30 m along instead, if there is any.
 
 Seen in game at both tracks (23 Dec 2026): the numbers read the right way round, no hut stands on the road or has anything through it, and Baskerville's post 5 stopped a car at 39 km/h. Whether a number can be read in headlights isn't known, and the marshals were added after that test. Baskerville's seven huts stand where they were measured, but for three that move 0.7 to 1.5 m out of the tyre walls where those are built too. All are clear of the road, and each sees the next over the ground. Symmons Plains' seven are estimates: from 3 to 4 is 614 m and from 4 to 5 is 689 m, over the FIA's 500 m, and 3 doesn't see 4. They're left so because the club that races there numbers only seven points.
 

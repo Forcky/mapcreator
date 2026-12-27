@@ -19,10 +19,16 @@ FACTS = {
     # Australasia). The tower isn't in OpenStreetMap, so this is a kilometre back from the viaduct.
     "start_line": {"line": [[147.1371735, -41.579108], [147.1371007, -41.579061]],
                    "source": "Our estimate", "licence": "none needed: our own", "estimated": True},
-    # The town's flood levee, finished in 2007, crosses the lap just after King's Bridge, its top 3 to 4 m above the road.
-    "later_banks": [{"line": [[147.1226398, -41.5879167], [147.1227422, -41.5881688]],
-                     "source": "Northern Midlands Council, \"Longford Flood Levee\" (media release, 2019); its place from "
-                               "Tasmania's 2 m heights", "licence": "none needed: a fact", "estimated": False}],
+    # Earth moved since the last race in 1968, where the road goes straight on between the ground either side. The town's
+    # flood levee, finished in 2007, crosses the lap after King's Bridge, with a pad of fill behind it. Further on the lap
+    # crosses today's main road, on a bank of its own beside a roundabout.
+    "raised_since": [
+        {"line": [[147.1231743, -41.587829], [147.1214674, -41.5886672]],
+         "source": "Northern Midlands Council, \"Longford Flood Levee\" (media release, 2019); its extent from Tasmania's "
+                   "2 m heights", "licence": "none needed: a fact", "estimated": False},
+        {"line": [[147.1167029, -41.5849578], [147.1153591, -41.5833579]],
+         "source": "Motor Sport, \"Track visit: Longford\" (October 2005): the revised main road bisects the track; its "
+                   "extent from Tasmania's 2 m heights", "licence": "none needed: a fact", "estimated": False}],
 }
 
 # The pieces that aren't a road today, the two bridges among them. Those with an 11-figure number have it from us.
