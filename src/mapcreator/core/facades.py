@@ -195,6 +195,22 @@ def garage_door(colours) -> Image.Image:
     return _finish(img)
 
 
+def carpark(bay_m: float = 8.0, storey_m: float = 2.9, window: bool = True) -> Image.Image:
+    """A storey of a multi-storey car park: a concrete wall to a bonnet's height, and the dark, open deck above it
+    between columns."""
+    img = _canvas((184, 180, 172), 0.06, 43)
+    if window:
+        top, bottom = SIZE - _px(2.5, storey_m), SIZE - _px(1.1, storey_m)
+        t = np.linspace(0, 1, bottom - top)[:, None, None]
+        img[top:bottom] = np.asarray((44, 46, 48), float) * (0.7 + 0.6 * t)  # darkest under the slab
+        pier = _px(0.2, bay_m)
+        _rect(img, 0, top, pier, bottom, (164, 160, 152))
+        _rect(img, SIZE - pier, top, SIZE, bottom, (164, 160, 152))
+        _rect(img, 0, bottom, SIZE, bottom + 2, (206, 202, 194))
+        _rect(img, 0, SIZE - _px(FOOT_M, storey_m), SIZE, SIZE, (168, 164, 156))  # the slab's edge
+    return _finish(img)
+
+
 def roof_sheet(colour) -> Image.Image:
     x = np.arange(SIZE)[None, :]
     ribs = 0.85 + 0.15 * (0.5 + 0.5 * np.cos(2 * np.pi * x / 16.0))
@@ -246,6 +262,8 @@ def draw(material: str, bay_m: float) -> Image.Image:
         return garage_door([colour for _, colour in garage_doors.COLOURS])
     if material == "shopfront":
         return shopfront(bay_m)
+    if look == "carpark":
+        return carpark(bay_m, window=window)
     if material in ROOF_SHEETS:
         return roof_sheet(ROOF_SHEETS[material])
     if material in ROOF_TILES:
