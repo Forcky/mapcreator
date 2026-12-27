@@ -38,7 +38,7 @@ A job with `"layouts": "both"` produces:
   - The exception is a mesh a track script turns (a wind turbine's rotor, "Silos, towers and wind turbines"): it's the one child of a dummy `MC_ROTOR_<k>` at its hub, with its vertices about that point, because CSP can move and turn nodes but not meshes (acc-lua-sdk `lib_scene.lua`).
 - **Meshes:**
   - At most 65,535 vertices each, because indices are u16.
-  - Each vertex is 44 bytes: position, normal, uv, tangent.
+  - Each vertex is 44 bytes: position, normal, uv, tangent. Normals and tangents are rounded to 1/1024 (`kn5.DIRECTION_STEP`), at most 0.05 of a degree, because their last digits were a third of a download.
   - Triangles wind counter-clockwise when seen from above, so face normals point up.
   - lodIn and lodOut are both 0, meaning always drawn, but for the lodOut of paddock fences and spectators, which showed no effect in game ("Paddock fences").
 - **Axes:** AC x = east, y = up, z = −north, in metres around a local origin. That's a rotation, not a mirror, so winding is preserved.
@@ -657,6 +657,10 @@ Built in the mesh stage, visual only, in `FURNITURE_n` meshes and a texture atla
     - **`04_mesh/speed_limits.json`** (`version` 1), written where the region has speed zones: `state` (`ok`, `not_configured` or `unavailable`; with the last two, nothing else, and every limit is OSM's), and in metres of stations `route_m`, `covered_m` (a zone matched), `agree_m` (OSM's `maxspeed` equals the zone's limit both ways), `one_direction_m` (one way only: a buffer zone), `disagree_m`, `disagree_at_zone_ends_m` (disagreeing stretches under 50 m, where the two put a zone's end in different places), `filled_m` (a zone where OSM has no `maxspeed`), `osm_only_m`, `neither_m`; and `disagree`, each disagreeing stretch of 50 m or more: `from_m`, `to_m`, `length_m`, `osm_kmh`, `state_kmh` (one number, or `[forward, backward]` where they differ) and `road` (the zone's name and road number). The mesh stage's summary carries the same as `speed_limits`, with the stretches counted (`disagree_stretches`).
     - Without the mirror (not configured, or it can't be read) every limit is OSM's, with a warning where the route has a motorway, trunk, primary or secondary way, or a `ref`. The zones are credited in `ATTRIBUTION.txt` only on a track where one was used.
   - One near each layout's start (70 m in), where the limit there is known.
+  - **An authority's own signs** (`core/posted_signs.py`) stand instead where a region has them: in Victoria, the Department of Transport and Planning's where `vic_speed_signs` names their mirror (`providers/vic/speed_signs.py`). A record is the route's own within 15 m of its centreline when the traffic its face looks at travels within 45 degrees of the route, either way. It keeps its distance along the road, its reader's side (or both), its limit and its board's size, and stands on the road as built like any other sign. None stands within 70 m of either end.
+    - A 50 AREA or 40 AREA sign has its own face, 0.6 x 1.0 m.
+    - Where the source has every sign, as Victoria's says it does, none is made up, even where a limit changes with no sign near. Elsewhere a made-up one gives way to a real one facing the same traffic within 250 m.
+    - The furniture's summary has `posted_signs`: `state` (`ok` or `unavailable`), `near` (records in the boxes round the route), `signs` drawn, and those left out as `at_ends`, `no_value` or `repeated`; `differ` counts signs that read otherwise than the zone at their place.
   - Unknown or non-km/h limits make no sign. The numerals are in Overpass SemiBold (SIL OFL 1.1, `core/lettering.py`), the sign font of the traffic lights research (its Q7); they were in Pillow's built-in Aileron (CC0) before.
 
 ## Traffic signals and street-name blades (`core/signals.py`)
