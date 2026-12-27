@@ -332,6 +332,29 @@ def test_a_footpath_s_edge_over_lower_ground_has_a_face_under_it():
     assert mesh.ground_hems([road, piece("1GRASS_T000", "terrain", 50.0, 52.0, 10.0), piece("1GRASS_K000", "terrain", 47.0, 51.0, 9.8)]) == []
 
 
+def test_an_upright_bank_between_two_levels_of_a_road_has_its_face():
+    """Two legs of a hairpin road against each other: the bank between them is a line in plan, and the sky showed there."""
+    def piece(name, x0, x1, y, material="terrain"):
+        pos = np.array([(x0, y, 0.0), (x0, y, 9.0), (x1, y, 0.0), (x1, y, 9.0)], np.float32)
+        return mesh._mesh(name, material, pos, np.array([[0, 1, 2], [1, 3, 2]]), pos[:, [0, 2]])
+
+    # The upper road's verge is wide, so the bank is well off its edge; and such a road is often gravel.
+    road, upper = piece("1GRAVEL_000", 14.0, 18.0, 10.0, "gravel"), piece("1GRASS_T000", 0.0, 2.0, 10.0)
+    hem, = mesh.ground_hems([road, upper, piece("1GRASS_T001", -3.0, 0.01, 4.0)])
+    hem.validate()
+    assert hem.material == "terrain" and len(hem.triangles) == 4
+    assert np.allclose(hem.positions[:, 0], 0.0) and np.allclose(np.ptp(hem.positions, axis=0), [0.0, 6.02, 9.0])
+    # Rock, where the track has some: grass doesn't stand on a wall.
+    batter = piece("1GRASS_T002C", 30.0, 34.0, 10.0, "terrain_cut")
+    hem, = mesh.ground_hems([road, upper, batter, piece("1GRASS_T001", -3.0, 0.01, 4.0)], cut="terrain_cut")
+    assert hem.material == "terrain_cut" and len(hem.triangles) == 4
+    assert np.allclose(hem.normals, [-1.0, 0.0, 0.0])  # lit as the wall it is
+    # Not where the lower ground runs on under it, nor over a road or at a tunnel's mouth, nor off a cliff.
+    for lower in (piece("1GRASS_T001", -3.0, 1.0, 4.0), piece("1ROAD_001", -3.0, 0.01, 4.0, "road"),
+                  piece("1GRASS_TU00", -3.0, 0.01, 4.0), piece("1GRASS_T001", -3.0, 0.01, -8.0)):
+        assert mesh.ground_hems([road, upper, lower]) == []
+
+
 def test_ground_that_folds_over_itself_shows_its_other_side_too():
     """A verge that doubles back a few centimetres as it steps up, at a side road's mouth: every triangle faces up, and
     the one between the two layers shows the road its back."""
