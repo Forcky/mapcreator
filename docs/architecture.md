@@ -21,7 +21,7 @@ section   03_section   sealed or unsealed (OSM surface, short runs merged), widt
                        width, less so on race tracks; crown only on bridges and tunnels), crown; kerbs and footpaths on town stretches,
                        the road kerb to kerb there (kerbs.json; building footprints and cadastral parcels); the roundabouts the route drives (roundabouts.json), then the side roads'
                        stubs (stubs.json), the slip ramps and the shallow forks' gore stubs (ramps.json) and the
-                       roads crossing it (crossing_roads.json), the pram ramps on the kerbs (pram_ramps.json) and the parking restrictions along them (kerb_use.json), and the lanes to paint (lanes.json), planned
+                       roads crossing it (crossing_roads.json), the pram ramps on the kerbs (pram_ramps.json) and the parking restrictions along them (kerb_use.json), the houses' made-up driveways (house_drives.json), and the lanes to paint (lanes.json), planned
 mesh      04_mesh      road chunks (≤ 65,535 vertices each), verges, the side roads' 100 m stubs joined to the road by
                        their flares, each roundabout's ring, island and closed exits, each slip ramp's
                        taper, painted gore, nose island and 60 m stub (and each shallow fork's, its stub to 100 m
@@ -36,8 +36,10 @@ mesh      04_mesh      road chunks (≤ 65,535 vertices each), verges, the side 
                        cars at some major ones (closures.json), the roads crossing it and the bridges over it, with their
                        piers and abutments (crossing_roads.json), footbridges and rail bridges over the route and paths
                        and railways under its bridges (rail_and_paths.json), railway lines and level crossings
-                       (railways.json), the fences, walls and hedges OSM has
-                       (mapped_fences.json) and paddock fences along the parcels' boundary (fences.json), AC dummies
+                       (railways.json), the overhead wires over trams (planned by the section stage,
+                       tram_wires.json) and over electric railways, the fences, walls and hedges OSM has
+                       (mapped_fences.json) and paddock fences along the parcels' boundary with
+                       their gates (fences.json), AC dummies
 scenery   04b_scenery  trees (canopy model, else ESA WorldCover masked by Meta/WRI canopy, with Victoria's mapped town trees in its place, and the trees and rows of trees OSM maps), typed by TASVEG in Tasmania, trunk colliders, orchards' trees and the rows of vines and crops planned (farm_rows.npz, built by the track stage), buildings from footprints (none on a side road's first 100 m or its stub, on a roundabout's ring or small island, on a road crossing the route or under a bridge over it)
                        and silos, tanks, towers and wind turbines where they're mapped, with the country out to those past the
                        terrain's edge that the road sees (landmarks.json)

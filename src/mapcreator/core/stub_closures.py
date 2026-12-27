@@ -871,7 +871,7 @@ def place_tracks(driveways: list[dict], c, section, frame: LocalFrame, top: TopS
         if mouth is not None:
             mouths.append(mouth)
         records.append({"driveway": rec["id"], "name": rec.get("name"), "at_m": rec["at_m"], "side": rec.get("side"),
-                        "level": "limited", "origin_m": round(origin, 1),
+                        "level": "limited", "edge_m": round(edge, 1), "origin_m": round(origin, 1),
                         **({"batter_m": round(foot, 1)} if foot is not None else {}),
                         "elements": {name: {"d_m": round(origin + zz, 1),
                                             "width_m": round(spans[name][1] - spans[name][0], 2),

@@ -23,6 +23,14 @@ LEAST_HEIGHT_M = 1.0
 MOST_PASSES = 12
 # No cut closer to an edge's end than this share of it, or it leaves a sliver.
 LEAST_CUT = 0.1
+_MOST_POINTS = 2**31  # so that two points' numbers make one int64
+
+
+def _edges(tri: np.ndarray) -> np.ndarray:
+    """Each triangle's edges (0-1, 1-2, 2-0) as one number each, the same from both sides; in order of their lower point,
+    then their higher. `np.divmod(edge, _MOST_POINTS)` gives the two back."""
+    a, b = tri.astype(np.int64), np.roll(tri, -1, axis=1)
+    return np.minimum(a, b) * _MOST_POINTS + np.maximum(a, b)
 
 
 def _split(tri: np.ndarray, split: np.ndarray, mid: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -31,6 +39,8 @@ def _split(tri: np.ndarray, split: np.ndarray, mid: np.ndarray) -> tuple[np.ndar
     triangles, and which of the old ones each came from."""
     count = split.sum(axis=1)
     out, parent = [tri[count == 0]], [np.flatnonzero(count == 0)]
+    those = np.flatnonzero(count)  # few of them: the rest needn't be gone through seven times
+    tri, split, mid, count = tri[those], split[those], mid[those], count[those]
     for n in (1, 2, 3):
         for turn in range(3 if n < 3 else 1):  # each triangle turned so that its split edges come first
             at = np.flatnonzero((count == n) & np.roll(split, -turn, axis=1)[:, :n].all(axis=1))
@@ -39,7 +49,7 @@ def _split(tri: np.ndarray, split: np.ndarray, mid: np.ndarray) -> tuple[np.ndar
             made = {1: ((a, ab, c), (ab, b, c)), 2: ((ab, b, bc), (a, ab, bc), (a, bc, c)),
                     3: ((a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca))}[n]
             out += [np.column_stack(t) for t in made]
-            parent += [at] * len(made)
+            parent += [those[at]] * len(made)
     return np.vstack(out), np.concatenate(parent)
 
 
@@ -68,33 +78,42 @@ def refine(pts: np.ndarray, tri: np.ndarray, kind_at: Callable[[np.ndarray], np.
         found, code = np.unique(np.asarray(kind_at(xy)).astype(str), return_inverse=True)
         return np.array([names.setdefault(k, len(names)) for k in found], dtype=np.int64)[code]
 
-    kind = np.zeros(0, dtype=np.int64)
+    def measured(t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The triangles' edges, and which are too long."""
+        return _edges(t), np.linalg.norm(pts[t] - pts[np.roll(t, -1, axis=1)], axis=2) > longest_m
+
+    kind = kinds(pts)
+    edge, long = measured(tri)
+    new = np.flatnonzero(long.any(axis=1))
     # The triangles given that aren't divided for their own sake, as halving their edges would never end: those with a
     # long edge that has to stay, and those that are next to no more than a line (their corners in a row: 27 Dec 2026,
     # 20 cm high and 205 m long on the Canning Highway, whose pieces' edges only ever came nearer the limit).
-    whole = None
+    whole = np.zeros(len(tri), bool)
+    _, which, sides = np.unique(edge[long], return_inverse=True, return_counts=True)
+    whole[np.nonzero(long)[0][sides[which] != 2]] = True
+    whole[new] |= _height(pts[tri[new]]) < LEAST_HEIGHT_M
     for _ in range(MOST_PASSES):
-        kind = np.concatenate([kind, kinds(pts[len(kind):])])
-        a, b = tri, np.roll(tri, -1, axis=1)
-        long = np.linalg.norm(pts[a] - pts[b], axis=2) > longest_m
-        edges, inverse, sides = np.unique(np.minimum(a, b) * len(pts) + np.maximum(a, b), return_inverse=True,
-                                          return_counts=True)
-        inverse = inverse.reshape(tri.shape)
-        if whole is None:
-            whole = (long & (sides[inverse] != 2)).any(axis=1) | (_height(pts[tri]) < LEAST_HEIGHT_M)
-        large = np.flatnonzero(long.any(axis=1) & ~whole[given])
-        mixed = (kind[tri[large]] != kinds(pts[tri[large]].mean(axis=1))[:, None]).any(axis=1)
-        halved = np.zeros(len(edges), bool)
-        halved[inverse[large[mixed]][long[large[mixed]]]] = True
-        if not halved.any():
+        # Each triangle is looked at once: one of a single kind stays so until a neighbour's edge divides it.
+        new = new[~whole[given[new]]]
+        mixed = new[(kind[tri[new]] != kinds(pts[tri[new]].mean(axis=1))[:, None]).any(axis=1)]
+        halved = np.unique(edge[mixed][long[mixed]])
+        if not len(halved):
             break
-        i, j = np.divmod(edges[halved], len(pts))
-        middle = np.full(len(edges), -1)
-        middle[halved] = len(pts) + np.arange(len(i))
-        tri, parent = _split(tri, halved[inverse], middle[inverse])
-        given = given[parent]
+        of, side = np.nonzero(long)
+        at = np.minimum(np.searchsorted(halved, edge[of, side]), len(halved) - 1)
+        hit = halved[at] == edge[of, side]
+        split, middle = np.zeros(tri.shape, bool), np.full(tri.shape, -1)
+        split[of[hit], side[hit]], middle[of[hit], side[hit]] = True, len(pts) + at[hit]
+        i, j = np.divmod(halved, _MOST_POINTS)
         pts = np.concatenate([pts, (pts[i] + pts[j]) / 2])
         values = tuple(np.concatenate([v, (v[i] + v[j]) / 2]) for v in values)
+        kind = np.concatenate([kind, kinds(pts[len(kind):])])
+        tri, parent = _split(tri, split, middle)
+        given = given[parent]
+        same = parent[:len(split) - int(split.any(axis=1).sum())]  # those left as they were come first
+        more_edge, more_long = measured(tri[len(same):])
+        edge, long = np.concatenate([edge[same], more_edge]), np.concatenate([long[same], more_long])
+        new = len(same) + np.flatnonzero(more_long.any(axis=1))
     return pts, tri, given, *values
 
 
@@ -111,9 +130,8 @@ def smooth(pts: np.ndarray, tri: np.ndarray, code: np.ndarray, fixed: np.ndarray
 
     Returns the points, the triangles, which of those given each came from, each one's kind, and `values` for the
     points, those of a new point taken from its place along its edge."""
-    edges = np.unique(np.sort(np.stack([tri, np.roll(tri, -1, axis=1)], axis=2), axis=2).reshape(-1, 2), axis=0,
-                      return_inverse=True, return_counts=True)
-    (i, j), inverse, sides = edges[0].T, edges[1].reshape(tri.shape), edges[2]
+    edges, inverse, sides = np.unique(_edges(tri), return_inverse=True, return_counts=True)
+    (i, j), inverse = np.divmod(edges, _MOST_POINTS), inverse.reshape(tri.shape)
     kinds, own = np.unique(code, return_inverse=True)
     a, b, c = (pts[tri[:, k]] for k in range(3))
     area = np.abs((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0])
@@ -125,13 +143,13 @@ def smooth(pts: np.ndarray, tri: np.ndarray, code: np.ndarray, fixed: np.ndarray
     share = (share + (round_it @ share) / np.maximum(np.diff(round_it.indptr), 1)[:, None]) / 2
     lean = share.argmax(axis=1)
 
-    kept = np.zeros(len(edges[0]), bool)
+    kept = np.zeros(len(edges), bool)
     kept[inverse[fixed]] = True
     at = np.flatnonzero((lean[i] != lean[j]) & (sides == 2) & ~kept)
     u, v = i[at], j[at]
     ahead, behind = share[u, lean[u]] - share[u, lean[v]], share[v, lean[v]] - share[v, lean[u]]
     along = np.clip(ahead / np.maximum(ahead + behind, 1e-12), LEAST_CUT, 1 - LEAST_CUT)
-    cut, point = np.zeros(len(edges[0]), bool), np.full(len(edges[0]), -1)
+    cut, point = np.zeros(len(edges), bool), np.full(len(edges), -1)
     cut[at], point[at] = True, len(pts) + np.arange(len(at))
     out, parent = _split(tri, cut[inverse], point[inverse])
 
