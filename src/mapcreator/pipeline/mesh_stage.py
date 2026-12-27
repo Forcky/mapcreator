@@ -24,6 +24,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import asdict, replace
+from functools import partial
 
 import numpy as np
 import shapely
@@ -699,7 +700,8 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
                                       classes=grass.MESHES, fold_skirt=True, extra=extra, points=bank_points,
                                       certain=yards.on_yard if yards is not None else None,
                                       edges=yards.edges if yards is not None else (),
-                                      cut=grass.CUT_MATERIAL if getattr(gmap, "cuts", True) else None)
+                                      cut=grass.CUT_MATERIAL if getattr(gmap, "cuts", True) else None,
+                                      laid=grass.LAID, under=partial(gmap.materials, laid=False))
     mesh.dress_steps(meshes)
     meshes += mesh.path_hems(meshes)
     mesh.share_ground_normals(meshes)  # nor where the strip behind a footpath meets a bank
