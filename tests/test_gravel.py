@@ -111,7 +111,8 @@ def test_widths(tags, unsealed, expected, source):
 @pytest.mark.parametrize("tags,unsealed,single", [
     ({"highway": "secondary", "lanes": "1"}, False, True),
     ({"highway": "secondary", "lane_markings": "no"}, False, True),
-    ({"highway": "unclassified"}, False, False),  # a sealed unclassified road keeps its centre line
+    ({"highway": "unclassified"}, False, False),  # drawn as wide as two lanes, though with no lines (`bare`)
+    ({"highway": "residential", "lane_markings": "no"}, False, False),
     ({"highway": "unclassified"}, True, True),  # 5.0 m of gravel: one pair of wheel paths
     ({"highway": "tertiary"}, True, False),  # 5.5 m
     ({"highway": "secondary", "narrow": "yes"}, True, True),
@@ -121,6 +122,49 @@ def test_widths(tags, unsealed, expected, source):
 def test_what_looks_like_one_lane(tags, unsealed, single):
     w, _ = sec.width_from_tags(tags, unsealed)
     assert sec.single_lane(tags, w, unsealed) is single
+
+
+@pytest.mark.parametrize("tags,none", [
+    ({"highway": "residential"}, True),
+    ({"highway": "residential", "lanes": "2"}, True),
+    ({"highway": "residential", "lanes": "2", "lane_markings": "yes"}, False),
+    ({"highway": "residential", "lanes": "4"}, False),
+    ({"highway": "residential", "lanes": "2", "turn:lanes:forward": "left|right"}, False),
+    ({"highway": "living_street"}, True),
+    ({"highway": "unclassified"}, True),
+    ({"highway": "unclassified", "lanes": "1"}, True),
+    ({"highway": "unclassified", "lanes": "2"}, False),
+    ({"highway": "unclassified", "lanes": "2", "lane_markings": "no"}, True),
+    ({"highway": "tertiary"}, False),
+    ({"highway": "tertiary", "lane_markings": "no"}, False),  # its edge lines stay
+])
+def test_a_local_street_has_no_painted_lines(tags, none):
+    assert sec.unmarked_street(tags) is none
+    assert sec.run_sections([tags], [500.0])[0].bare is none
+    assert not sec.run_sections([{**tags, "surface": "gravel"}], [500.0])[0].bare
+
+
+def test_a_short_piece_of_street_is_painted_as_the_road_either_side_is():
+    tags = [{"highway": "tertiary"}, {"highway": "residential"}, {"highway": "tertiary"}, {"highway": "residential"}]
+    assert [r.bare for r in sec.run_sections(tags, [500.0, 30.0, 500.0, 200.0])] == [False, False, False, True]
+
+
+def test_a_street_with_no_lines_shows_none_of_the_texture_s():
+    n = 201
+    s = np.arange(n, dtype=float)
+    flat, half = np.zeros(n), np.full(n, 3.0)
+    rb = mesh.build_ribbon(np.column_stack([s, flat]), flat, flat, flat, half, half, flat, flat,
+                           lambda e, _n: np.zeros(np.shape(e)))
+    on = s >= 100
+    roads = [m for m in mesh.ribbon_meshes(rb, s, LocalFrame(0.0, 0.0, 0.0), lanes=on, unpainted={"L": on, "R": on})
+             if m.name.startswith("1ROAD")]
+    edge, middle = textures.edge_line_u("road_marked"), textures.LINE_W_M / 2 / textures.ROAD_MARKED_WIDTH_M
+    ends = {}
+    for m in roads:
+        u = np.asarray(m.uvs)[:, 0]
+        ends[bool(np.asarray(m.positions)[:, 0].min() >= 100)] = (float(u.min()), float(u.max()))
+    assert ends[False] == (0.0, 1.0)
+    assert edge < ends[True][0] < ends[True][1] < 0.5 - middle
 
 
 def test_gravel_crown_is_steeper_and_eased_across_a_change():

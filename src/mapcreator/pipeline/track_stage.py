@@ -12,6 +12,7 @@ import types
 import zipfile
 from collections import Counter
 from collections.abc import Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 
 import numpy as np
 import shapely
@@ -19,7 +20,7 @@ import shapely
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
-from mapcreator.core import canopies, car_parks, combined
+from mapcreator.core import canopies, car_parks, combined, sports_grounds
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
@@ -133,44 +134,49 @@ def _preview_raster(dem, frame, pframe, road_xy) -> tuple[np.ndarray, np.ndarray
     return package.hillshade(heights, cell), fade
 
 
+def _dds(settings: Settings, name: str, fmt: str, src: str | None, cut_out: bool) -> bytes:
+    """One texture as it's embedded: the PNG `src`, or without one the procedural library's `name`."""
+    if src is None:
+        return drawn_once.kept(settings, f"{name}_{fmt}.dds", lambda: textures.to_dds(textures.LIBRARY[name](), fmt))
+    from PIL import Image
+
+    with Image.open(src) as im:
+        # A cut-out's clear pixels take its own colour at every size, as the trees' leaves do.
+        return textures.to_dds(im, fmt, fill=sprites.solid_fill if cut_out else None)
+
+
 def _materials_and_textures(settings: Settings, scenes: list[Scene]):
     """KN5 materials and embedded DDS textures for every material used by the scenes.
 
     A scene texture is either a PNG the scenery stage wrote, or a name from the
     procedural library. Alpha-tested materials get DXT5 and ksPerPixelAT;
-    everything else gets DXT1 and ksPerPixel. The library's are drawn once for every track (`pipeline.drawn_once`).
+    everything else gets DXT1 and ksPerPixel. The library's are drawn once for every track (`pipeline.drawn_once`),
+    and as many at a time as there are CPUs: a country road's first build has 20 of them, a second each.
     """
-    tex: dict[str, bytes] = {}
+    tex: dict[str, Future[bytes]] = {}
     mats: list[kn5.Kn5Material] = []
     index: dict[str, int] = {}
-    for scene in scenes:
-        for name, mat in scene.materials.items():
-            if name in index:
-                continue
-            alpha, blend = mat.kind == "alpha_test", mat.kind == "alpha_blend"
-            fmt = "DXT5" if alpha or blend else "DXT1"
-            tex_name = f"{mat.texture}.dds"
-            if tex_name not in tex:
-                src = scene.textures.get(mat.texture)
-                if src is not None:
-                    from PIL import Image
-
-                    with Image.open(src) as im:
-                        # A cut-out's clear pixels take its own colour at every size, as the trees' leaves do.
-                        tex[tex_name] = textures.to_dds(im, fmt, fill=sprites.solid_fill if alpha else None)
-                else:
-                    tex[tex_name] = drawn_once.kept(settings, f"{mat.texture}_{fmt}.dds",
-                                                    lambda: textures.to_dds(textures.LIBRARY[mat.texture](), fmt))
-            props = dict(mat.properties or MATERIAL_PROPS.get(name, MATERIAL_PROPS.get(name.split("_")[0],
-                                                                                       MATERIAL_PROPS["walls"])))
-            props |= {"ksEmissive": (0.0, 0.0, 0.0), "ksAlphaRef": ALPHA_REF if alpha else 0.0}
-            if blend:
-                props["alpha"] = 1.0  # ksPerPixelAlpha's own: scales the texture's alpha
-            index[name] = len(mats)
-            shader = "ksPerPixelAT" if alpha else "ksPerPixelAlpha" if blend else "ksPerPixel"
-            mats.append(kn5.Kn5Material(name=name, shader=shader, properties=props, textures={"txDiffuse": tex_name},
-                                        alpha_tested=alpha, blend=1 if blend else 0))
-    return tex, mats, index
+    with ThreadPoolExecutor(cpus.count()) as pool:
+        for scene in scenes:
+            for name, mat in scene.materials.items():
+                if name in index:
+                    continue
+                alpha, blend = mat.kind == "alpha_test", mat.kind == "alpha_blend"
+                tex_name = f"{mat.texture}.dds"
+                if tex_name not in tex:
+                    tex[tex_name] = pool.submit(_dds, settings, mat.texture, "DXT5" if alpha or blend else "DXT1",
+                                                scene.textures.get(mat.texture), alpha)
+                props = dict(mat.properties or MATERIAL_PROPS.get(name, MATERIAL_PROPS.get(name.split("_")[0],
+                                                                                           MATERIAL_PROPS["walls"])))
+                props |= {"ksEmissive": (0.0, 0.0, 0.0), "ksAlphaRef": ALPHA_REF if alpha else 0.0}
+                if blend:
+                    props["alpha"] = 1.0  # ksPerPixelAlpha's own: scales the texture's alpha
+                index[name] = len(mats)
+                shader = "ksPerPixelAT" if alpha else "ksPerPixelAlpha" if blend else "ksPerPixel"
+                mats.append(kn5.Kn5Material(name=name, shader=shader, properties=props,
+                                            textures={"txDiffuse": tex_name}, alpha_tested=alpha,
+                                            blend=1 if blend else 0))
+    return {name: made.result() for name, made in tex.items()}, mats, index
 
 
 def _tunnel_materials(meshes: list, mats: list[kn5.Kn5Material], index: dict[str, int]) -> None:
@@ -445,6 +451,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     parked = farm_ground.car_parks(out_root, summary)
     if parked is not None:
         scenes.append(parked)
+    sports = farm_ground.sports_grounds(out_root, summary)
+    if sports is not None:
+        scenes.append(sports)
     # Damp road under wet forest (`core.damp`), last: all that reads the road by its meshes' names has. Such a track has
     # each layout twice, damp and dry, so the player picks the one that suits the day's weather.
     damp_doc = _damp(work)
@@ -771,7 +780,7 @@ def _kn5_mesh(m, mat_index: dict[str, int], blended: bool = False) -> kn5.Kn5Mes
 
 # Ground that isn't open country: what the far ground's never takes after.
 NOT_OPEN_GROUND = {grass.BY_KEY[k].material for k in (grass.FOREST, grass.CANOPY, grass.WOODLAND, grass.BARE, grass.CUT,
-                                                      grass.PAVED, grass.STREET, grass.GRAVEL)}
+                                                      grass.PAVED, grass.STREET, grass.GRAVEL, grass.OVAL, grass.COURT)}
 
 
 def _match_far_ground(scenes: list[Scene]) -> None:
@@ -1034,7 +1043,8 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
         spawns=np.vstack([spawn_xy(r) for r in roads]),
         standing=street_lights.obstacles(meshes + [m for b in boards.values() for m in b.meshes], frame),
         under=(lambda e, n: bool(np.isfinite(over(e, n)))) if len(over.tri) else None, on_road=on_road,
-        ground=ground, mouths=mouths, indoors=(lambda en: np.isfinite(roofs(*en.T))) if roofs is not None else None)
+        ground=ground, mouths=mouths, indoors=(lambda en: np.isfinite(roofs(*en.T))) if roofs is not None else None,
+        parapets=bridges_core.masks(mesh_stage.built_bridges(work), len(c["s"])))
     built = street_lights.build(lights, missed, frame)
     work.write_json(STAGE, STREET_LIGHTS, {"version": street_lights.FORMAT_VERSION, **built.stats,
                                            "drawn": built.records(c["s"])})
@@ -1343,8 +1353,11 @@ def _farm_note(work: WorkDir) -> tuple:
 
 
 def _parked_note(work: WorkDir) -> tuple:
-    """The same for its car parks' bays and cars (`core.car_parks.NOTE`)."""
-    return car_parks.NOTE if (work.root / scenery_stage.STAGE / scenery_stage.CAR_PARKS).exists() else ()
+    """The same for its car parks' bays and cars (`core.car_parks.NOTE`), and its sports grounds
+    (`core.sports_grounds.NOTE`)."""
+    stage = work.root / scenery_stage.STAGE
+    return (car_parks.NOTE if (stage / scenery_stage.CAR_PARKS).exists() else ()) + (
+        sports_grounds.NOTE if (stage / scenery_stage.SPORTS).exists() else ())
 
 
 class _FarmGround:
@@ -1411,16 +1424,30 @@ class _FarmGround:
         hard = {grass.BY_KEY[k].material for k in (grass.PAVED, grass.STREET)}
         paved = mesh_stage._TopNear([m for m in self.road if m.material in hard], self.frame, ("1GRASS",))
         meshes, stats = car_parks.build(car_parks.load(path), self.frame, self.ground, self.water, paved)
+        summary["car_parks"] = stats
+        log.info("car parks built: %s", json.dumps(stats))
+        return self._scene(meshes, car_parks.materials(), out_root)
+
+    def sports_grounds(self, out_root, summary: dict) -> Scene | None:
+        """The sports grounds' posts, nets and lines (`core.sports_grounds`), or None."""
+        path = self.stage / scenery_stage.SPORTS
+        if not path.exists():
+            return None
+        meshes, stats = sports_grounds.build(sports_grounds.load(path), self.c["xy"], self.frame, self.ground)
+        summary["sports_grounds"] = stats
+        log.info("sports grounds built: %s", json.dumps(stats))
+        return self._scene(meshes, sports_grounds.materials(), out_root)
+
+    def _scene(self, meshes: list, made: dict, out_root) -> Scene | None:
+        """The meshes with those of the materials they use, their textures drawn; None without any."""
         if not meshes:
             return None
         meshes, _ = validate.drop_colliders_on_road(meshes, [m for m in self.road if validate.is_road_mesh(m.name)])
         used, materials, paths = {m.material for m in meshes}, {}, {}
-        for name, (material, image) in car_parks.materials().items():
+        for name, (material, image) in made.items():
             if name in used:
                 materials[name], paths[name] = material, str(out_root / f"{name}.png")
                 image.save(paths[name])
-        summary["car_parks"] = stats
-        log.info("car parks built: %s", json.dumps(stats))
         return Scene(self.frame, meshes, materials, textures=paths)
 
 
