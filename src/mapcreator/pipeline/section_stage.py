@@ -23,6 +23,7 @@ from mapcreator.core import crossing_roads as crossing_roads_core
 from mapcreator.core import dem_age
 from mapcreator.core import forks as forks_core
 from mapcreator.core import house_drives as drives_core
+from mapcreator.core import letterboxes as boxes_core
 from mapcreator.core import yard_fences as yards_core
 from mapcreator.core import junctions as jn
 from mapcreator.core import kerbs as kerbs_core
@@ -68,6 +69,8 @@ RETAINING_WALLS = "retaining_walls.json"
 HOUSE_DRIVES = "house_drives.json"
 # The fences made up between neighbouring houses and behind them (`core.yard_fences`).
 YARD_FENCES = "yard_fences.json"
+# The letterboxes of the houses facing the route and the farms along it (`core.letterboxes`).
+LETTERBOXES = "letterboxes.json"
 # The stretches whose lanes are mapped one by one, for the painted lane arrows (`core.lane_marks`).
 LANES = "lanes.json"
 # The mapped bus stops, and where each one's shelter or bench may stand (`core.bus_stops`).
@@ -191,6 +194,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Less camber on a narrow road, and always a little crown (core/section.py).
     limit = sec.camber_limit(width, most)
     e = np.clip(e, -limit, limit)
+    speed = None  # where the tilt is kept steady
     if read_across or not as_it_is:
         speed = ai_line.speed_profile(wrap.s, wrap.out(c["curvature"]), wrap.out(c["grade"]),
                                       wrap.out(profile_stage._fit_speeds(c["run"], runs)))
@@ -199,7 +203,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     motorway = np.array([r["tags"].get("highway") == "motorway" for r in runs], dtype=bool)[c["run"]]
     e = wrap.back(sec.motorway_camber(wrap.s, wrap.out(e), wrap.out(c["curvature"]), wrap.out(motorway)))
     kept = crown if read_across else sec.crown_kept(width)  # a crown that was read is the road's at any camber
-    slope_l, slope_r = sec.half_slopes(e, crown, keep=kept, most=most)
+    folding = crown if speed is None else wrap.back(sec.steady_crown(wrap.s, wrap.out(e), wrap.out(crown), speed))
+    slope_l, slope_r = sec.half_slopes(e, folding, keep=kept, most=most)
 
     (work.stage(STAGE) / LANES).unlink(missing_ok=True)
     marked = (lane_marks.plan(c["s"], c["run"], runs, half_l, half_r, unsealed,
@@ -309,6 +314,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     pram_summary = _pram_ramps(work, job, region, c, half_l, half_r, kerbed, found, *built_on,
                                parking_core.driveways(zones) + house_drives(work))
     yard_summary = _yard_fences(work, settings, region, c, half_l, half_r)
+    box_summary = _letterboxes(work, job, settings, region, c, half_l, half_r, kerbed, *built_on[1:])
     wire_summary = _tram_wires(work, job, settings, region, c, half_l, half_r, kerbed, found, *built_on[1:])
     sources: dict[str, float] = {}
     inherited: dict[str, float] = {}
@@ -341,6 +347,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"forks": fork_summary} if fork_summary is not None else {}) | {"kerbs": kerb_plan.summary} | (
         {"house_drives": drive_summary} if drive_summary is not None else {}) | (
         {"yard_fences": yard_summary} if yard_summary is not None else {}) | (
+        {"letterboxes": box_summary} if box_summary is not None else {}) | (
         {"pram_ramps": pram_summary} if pram_summary is not None else {}) | (
         {"parking": parking_summary} if parking_summary is not None else {}) | (
         {"bus_stops": bus_summary} if bus_summary is not None else {}) | (
@@ -745,6 +752,48 @@ def _yard_fences(work: WorkDir, settings: Settings, region, c, half_l, half_r) -
         work.write_json(STAGE, YARD_FENCES, {"version": yards_core.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}", **stats,
                                              "lines": [np.round(shapely.get_coordinates(f), 2).tolist() for f in lines]})
     return stats
+
+
+def _letterboxes(work: WorkDir, job: Job, settings: Settings, region, c, half_l, half_r, kerbed, ramp_plan: list,
+                 rings: list) -> dict | None:
+    """Plan the letterboxes of the houses facing the route, and of the driveways leaving it in the country
+    (`core.letterboxes`), and write letterboxes.json, or remove a stale one. None where the region wants none, and on a race
+    track."""
+    import shapely
+
+    from mapcreator.core import scenery
+
+    path = work.stage(STAGE) / LETTERBOXES
+    path.unlink(missing_ok=True)
+    if not getattr(region, "letterboxes", False) or race_track.venue(work) is not None:
+        return None
+
+    def read(what: str, get: str, box) -> list:
+        return _read_beside(region, settings, what, get, box, "letterboxes")
+
+    line = shapely.LineString(c["xy"])
+    near = line.buffer(yards_core.REACH_M)
+    shapely.prepare(near)
+    kerbs = pram_core.built_kerbs(kerbed, np.asarray(c["s"], float), ramp_plan, rings) if kerbed is not None else None
+    # The scenery stage's own box, so one read serves both.
+    footprints = [b for b in read("buildings", "buildings", line.buffer(scenery.BUILDING_REACH_M).bounds) if near.intersects(b)]
+    off_ground = np.zeros(len(c["s"]), bool)
+    for key in ("bridge", "tunnel"):
+        off_ground |= np.asarray(c[key], bool) if key in c else False
+    boxes, stats = boxes_core.plan(
+        c["s"], c["xy"], c["heading"], half_l, half_r, kerbs, footprints,
+        read("streets", "streets", near.bounds) if kerbs is not None else [], [d.shape for d in house_drives(work)],
+        route_stage.driveways(work, job), off_ground)
+    if boxes:
+        work.write_json(STAGE, LETTERBOXES, {"version": boxes_core.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}", **stats,
+                                             "letterboxes": [b.record() for b in boxes]})
+    return stats
+
+
+def letterboxes(work: WorkDir) -> list:
+    """The letterboxes the section stage planned (`core.letterboxes.Box`es), as letterboxes.json has them."""
+    path = work.root / STAGE / LETTERBOXES
+    return [boxes_core.from_record(r) for r in work.read_json(STAGE, LETTERBOXES)["letterboxes"]] if path.exists() else []
 
 
 def yard_fences(work: WorkDir) -> list:
