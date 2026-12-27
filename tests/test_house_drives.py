@@ -90,7 +90,7 @@ def test_a_mapped_driveway_is_the_house_s_own():
     some = [Street(shapely.LineString([(b.centroid.x, 4), (b.centroid.x, 16)]), 3.0, DRIVEWAY) for b in built]
     made, stats = drives(built, ways=some[:20])
     assert stats["mapped"] == 20 and made and all(d.s0 > built[19].bounds[2] for d in made)
-    assert drives(built, ways=some[: len(built) * 6 // 10])[0] == []  # whoever mapped those has seen the rest
+    assert drives(built, ways=some[: len(built) * 3 // 4])[0] == []  # whoever mapped those has seen the rest
 
 
 def test_none_crosses_a_fence_or_a_listed_tree():

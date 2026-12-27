@@ -579,8 +579,8 @@ def _house_drives(work: WorkDir, job: Job, settings: Settings, region, c, half_l
                   stub_plan: list, ramp_plan: list, rings: list, zones: list[dict]) -> dict | None:
     """Make up the driveways of the houses along the kerbed stretches that have none mapped (`core.house_drives`) and
     write house_drives.json, or remove a stale one. None where the region wants none, and where a council's own record of
-    its kerbs has the driveways. Clear of the side roads' mouths, the mapped crossings, the bus stops, the walls and the
-    listed trees."""
+    its kerbs has the driveways. Clear of the side roads' mouths, the mapped crossings, the bus stops, the walls, the
+    listed trees and the power poles."""
     import logging
 
     import shapely
@@ -612,7 +612,8 @@ def _house_drives(work: WorkDir, job: Job, settings: Settings, region, c, half_l
     kerbs = pram_core.built_kerbs(kerbed, s, ramp_plan, rings)
     trees = [t.shape.coords[0] for t in read("mapped trees", "mapped_trees", near.bounds) if t.shape.geom_type == "Point"]
     listed = read("council's trees", "street_trees", kerbs_core.stretch_boxes(c["xy"], (kerbs.k["L"] > 0.5) | (kerbs.k["R"] > 0.5)))
-    trees = np.vstack([np.reshape(trees, (-1, 2)), listed.xy if len(listed) else np.zeros((0, 2))])
+    poles = [line.xy for line in read("power lines", "power", near.bounds)]
+    trees = np.vstack([np.reshape(trees, (-1, 2)), listed.xy if len(listed) else np.zeros((0, 2)), *poles])
     clear = {side: np.zeros(len(s), bool) for side in "LR"}
     if found:
         from mapcreator.core import stubs

@@ -12,10 +12,11 @@ Logan and Fremantle, Dec 2026) they go one of two ways, and `plan` gives each ho
 SHARE of the houses have one. Which way each goes, and at which end of the house, comes from the house's own place, so it's
 the same from every road.
 
-**Which houses:** those of HOUSE_M2 whose front is SETBACK_M behind the kerb with nothing between, on a kerbed stretch, with no
-other street within CORNER_M of their middle. In Adelaide, Melbourne and Geelong 94 to 97% of such houses have their address
-in the road they stand on, on main roads too (Logan: 75% on primary roads, 91 to 97% on lesser ones); of those on a corner
-only about two in three, so they get none. None is made up where the map has a driveway already, across a mapped fence or
+**Which houses:** those of HOUSE_M2 whose front is SETBACK_M behind the kerb with nothing between, on a kerbed stretch, with
+every other street at least CORNER_M further from their middle. Of 249,000 addresses 10 to 30 m from a street in Geelong,
+Logan and Adelaide, 96 to 98% are in it where no other street is near (on a primary road 75% in Logan, 84 to 96% elsewhere),
+and 78% where another is 8 to 12 m further off (56% in Adelaide). Nearer than that it's about two in three, so a house on a
+corner gets none. None is made up where the map has a driveway already, across a mapped fence or
 wall, or within TREE_M of a listed tree; nor on a route where MAPPED_SHARE of the houses have theirs mapped, as the rest
 then really have none.
 
@@ -49,10 +50,10 @@ GARAGE_M, GARAGE_HOUSE_M = 5.0, 12.0  # as wide as a double garage at the wall o
 HOUSE_M2 = (60.0, 600.0)
 HOUSE_WIDTH_M = 8.0  # a narrower one is a terrace or a shed
 SETBACK_M = (4.0, 25.0)
-CORNER_M = 32.0
+CORNER_M = 8.0
 TREE_M = 2.2  # from the driveway's middle line's edge: a trunk and a little room
 OTHER_GAP_M = 0.3
-MAPPED_SHARE = 0.5
+MAPPED_SHARE = 0.7
 MAPPED_NEAR_M = 2.0
 PARKED = 0.4  # an estimate
 CAR_M, CAR_GAP_M = 4.9, 0.6
@@ -105,7 +106,7 @@ def plan(s, xy, heading, half_l, half_r, kerbs: kc.Kerbs, buildings: list, ways:
     along = np.column_stack([np.cos(heading), np.sin(heading)])
     streets = [p for w in ways if w.kind == streets_core.ROAD for p in streets_core.beside(w.line, route, along)]
     drives = [w.line for w in ways if w.kind != streets_core.ROAD]
-    solid = shapely.STRtree(buildings)
+    solid, line = shapely.STRtree(buildings), shapely.LineString(xy)
     streets, drives, fences = (shapely.STRtree(list(g)) for g in (streets, drives, fences))
     trunks = cKDTree(np.asarray(trees, float).reshape(-1, 2)) if len(trees) else None
     houses = []
@@ -124,7 +125,7 @@ def plan(s, xy, heading, half_l, half_r, kerbs: kc.Kerbs, buildings: list, ways:
         middle = b.centroid
         if (not SETBACK_M[0] <= setback <= SETBACK_M[1] or s[e] - s[a] < HOUSE_WIDTH_M or s[e] - s[a] > 45.0
                 or a == 0 or e == len(s) - 1 or not (kerbs.k[side][a:e + 1] >= 0.99).all()
-                or len(streets.query(middle, "dwithin", distance=CORNER_M))):
+                or len(streets.query(middle, "dwithin", distance=line.distance(middle) + CORNER_M))):
             continue
         houses.append((n, b, side, sign, s[a], s[e], sign * out[near]))
     stats["houses"] = len(houses)
