@@ -76,6 +76,10 @@ class Settings:
     # `scripts/mirror_speed_signs.py` writes. On Victoria's roads they stand instead of the made-up speed signs
     # (`core/posted_signs.py`). Empty means the signs are made up from the limits, as elsewhere.
     vic_speed_signs: str = ""
+    # Western Australia's regulatory and warning signs, one by one (`providers/wa/road_signs.py`): the local mirror
+    # `scripts/mirror_road_signs.py` writes. On WA's roads they stand instead of the made-up speed signs and the
+    # stop, give way and no-turn signs OpenStreetMap maps (`core/sign_boards.py`). Empty means those stay.
+    wa_road_signs: str = ""
     # Microsoft's building outlines, as Overture Maps publishes them (`providers/overture/buildings.py`): the local file
     # `scripts/mirror_building_outlines.py` writes. Outside Tasmania they stand where neither OpenStreetMap nor a state's
     # own outlines have a building. Empty means those places stay open ground.
@@ -154,6 +158,7 @@ def load() -> Settings:
         speed_limits=get("MAPCREATOR_SPEED_LIMITS", "speed_limits", "").strip(),
         vic_speed_limits=get("MAPCREATOR_VIC_SPEED_LIMITS", "vic_speed_limits", "").strip(),
         vic_speed_signs=get("MAPCREATOR_VIC_SPEED_SIGNS", "vic_speed_signs", "").strip(),
+        wa_road_signs=get("MAPCREATOR_WA_ROAD_SIGNS", "wa_road_signs", "").strip(),
         building_outlines=get("MAPCREATOR_BUILDING_OUTLINES", "building_outlines", "").strip(),
         nsw_speed_limits=get("MAPCREATOR_NSW_SPEED_LIMITS", "nsw_speed_limits", "").strip(),
         wa_speed_limits=get("MAPCREATOR_WA_SPEED_LIMITS", "wa_speed_limits", "").strip(),
