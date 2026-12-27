@@ -573,12 +573,18 @@ def _divided(net: _Net, k: int) -> bool:
 
 
 def divided_at(g, p, travel, tags: dict, reach: float = DIVIDED_M) -> bool:
-    """Is a road with these `tags`, driven along `travel` at the point `p`, one carriageway of a divided road: is
+    """Whether `_opposite` finds the road's other carriageway at the point `p`: is a road with these `tags`, driven along `travel` at the point `p`, one carriageway of a divided road: is
     there a road of the same name (or ref) in the graph `g` (`osm_graph.RoadGraph`), one-way the other way, within
     `reach`? Its ONE WAY signs (`_divided`) and its kerbs' width (`divided_carriageway`, `core.kerbs`) both ask."""
+    return bool(_opposite(g, p, travel, tags, reach))
+
+
+def _opposite(g, p, travel, tags: dict, reach: float) -> list[int]:
+    """The graph's segments that are the other carriageway of the road at `p` (`divided_at`)."""
     keys = {(key, tags[key]) for key in ("name", "ref") if tags.get(key)}
     if not keys or not len(g.seg_a):
-        return False
+        return []
+    out = []
     p = np.asarray(p, float)
     t = _unit(travel)
     xy = np.asarray(g.xy, float)
@@ -595,8 +601,8 @@ def divided_at(g, p, travel, tags: dict, reach: float = DIVIDED_M) -> bool:
             continue
         drive = _unit(ab[j]) if fwd else -_unit(ab[j])
         if float(drive @ t) < -0.5:
-            return True
-    return False
+            out.append(j)
+    return out
 
 
 DIVIDED_STEP_M = 20.0  # a way is asked about every this far along it (`divided_carriageway`)
@@ -627,6 +633,19 @@ def divided_carriageway(g, xy, tags: dict) -> bool:
         p = xy[i] + (xy[i + 1] - xy[i]) * f
         votes += divided_at(g, p, xy[i + 1] - xy[i], tags)
     return 2 * votes >= len(at)
+
+
+def other_carriageway(g, xy, tags: dict) -> list[list[list[float]]]:
+    """The lines of the road's other carriageway beside a way drawn by `xy` (one `divided_carriageway` says is divided):
+    its segments within DIVIDED_M of points DIVIDED_STEP_M apart, each once."""
+    xy = np.asarray(xy, float)
+    s = cumulative(xy)
+    found: dict[int, None] = {}
+    for m in np.linspace(0.0, float(s[-1]), max(int(s[-1] // DIVIDED_STEP_M), 1) + 1).tolist():
+        i = int(np.clip(np.searchsorted(s, m, side="right") - 1, 0, len(xy) - 2))
+        p = xy[i] + (xy[i + 1] - xy[i]) * (m - s[i]) / max(s[i + 1] - s[i], 1e-9)
+        found.update(dict.fromkeys(_opposite(g, p, xy[i + 1] - xy[i], tags, DIVIDED_M)))
+    return [np.round(np.asarray(g.xy, float)[[g.seg_a[j], g.seg_b[j]]], 2).tolist() for j in sorted(found)]
 
 
 def _turn_bans(net: _Net, bans: Sequence[dict], nodes: Sequence[dict], length: float, out: dict) -> None:
@@ -1225,6 +1244,16 @@ def _beside(line, d0, half, lateral, h_sign, faces, registry: _Posts, keep, tree
                     return got[0], got[1], t
         d += STEP_M
     return None
+
+
+def zebra_rows(stations: Sequence[float], s) -> np.ndarray:
+    """The road's rows under the zebras at `stations`, and the one outside each end: no centre line there."""
+    s = np.asarray(s, float)
+    out = np.zeros(len(s), bool)
+    for at in stations:
+        lo, hi = at - ZEBRA_LENGTH_M / 2, at + ZEBRA_LENGTH_M / 2
+        out[max(int(np.searchsorted(s, lo, side="right")) - 1, 0):int(np.searchsorted(s, hi)) + 1] = True
+    return out
 
 
 def _zebra(b: signals._Builder, centre, along, width: float, road_height, expect: float | None) -> int:

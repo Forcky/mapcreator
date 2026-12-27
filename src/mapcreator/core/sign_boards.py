@@ -55,6 +55,7 @@ SAME_BAN_M = 30.0  # OSM gives a ban's junction or a give way's node, not its si
 # traffic, is the same
 SAME_BAN_DEG = 45.0
 YIELDING = frozenset({"R1-1", "R1-2", "R1-3"})
+AT_AN_END = frozenset({"R1-1", "R1-2"})  # stop and give way: a side road's, unless the record says who reads it
 SIDE_REACH_M = 40.0  # a side road's sign this far, along it, from the route
 POST_TOP_M = 4.2  # a diamond and two plates
 APART_M = 1.5  # along the road, between posts of different signs
@@ -524,10 +525,11 @@ def without_doubled(doc: dict, boards: Sequence[Board], heading) -> dict:
 
 
 def sort_out(signs_: Sequence[Sign], s, xy, heading, sides: dict, others=(), oneway=None,
-             no_yield=None) -> tuple[list[Board], dict]:
+             no_yield=None, divided=None) -> tuple[list[Board], dict]:
     """The boards to put up from the authority's records, on the route and on its side roads (`sides`: junction id ->
     the side road's line, outwards from the route), and a count of those left out. `no_yield`: the stations on a highway,
-    where a sign to give way is for a slip lane beside it that nothing here tells apart."""
+    where a sign to give way is for a slip lane beside it that nothing here tells apart. `divided` as
+    `posted_signs.match` takes it."""
     count = {"at_ends": 0, "not_drawn": 0, "not_drawn_by_kind": {}, "plates_alone": 0}
     mine = [r for r in signs_ if r.kind not in posted_signs.BOARD]
     route = shapely.LineString(np.asarray(xy, float)) if len(xy) > 1 else None
@@ -546,10 +548,13 @@ def sort_out(signs_: Sequence[Sign], s, xy, heading, sides: dict, others=(), one
             at = shapely.Point(q.sign.xy)
             if q.sign.kind in YIELDING and no_yield is not None and no_yield[q.station]:
                 return False
+            if q.sign.kind in AT_AN_END and q.sign.faces is None:
+                return False  # a side road's or driveway's, often nearer the route's line than its own
             return (q.sign.kind not in YIELDING or near_other is None or not len(near_other.query(
                 at, predicate="dwithin", distance=shapely.distance(route, at))))
 
-        offer([q for q in posted_signs.match(mine, s, xy, heading, others, oneway=oneway) if routes(q)], route, None,
+        offer([q for q in posted_signs.match(mine, s, xy, heading, others, oneway=oneway,
+                                                   divided=divided) if routes(q)], route, None,
               lambda i: 0.0)
     for jid, line in sides.items():
         line = np.asarray(line, float)

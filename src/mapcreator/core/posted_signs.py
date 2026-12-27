@@ -16,8 +16,10 @@ really face.
 MATCH_M of its centreline, not past its ends. With `faces`, its reader must travel within FACES_DEG of the route's
 heading, one way or the other: a sign on a crossing road is neither. Without, a sign left of the road faces the
 traffic that drives on the left of it, and one nearer another road (`others`) than the route is that road's; one
-within ON_LINE_M of the centreline can't be told, and is left out. One known only to be on its reader's right, as in a
-median, is the route's where all its traffic goes one way and has the sign on that side. Without `side`, the point's own side is taken.
+within ON_LINE_M of the centreline can't be told, and is left out. On one carriageway of a divided road (`divided`),
+whose other one is among `others`, it faces the route's traffic on either side: 39% of South Australia's stand on the
+median. One known only to be on its reader's right, as in a median, is the route's where all its traffic goes one way
+and has the sign on that side. Without `side`, the point's own side is taken.
 
 Only the distance along the road is kept from the point. The sign stands on the road as built, on its verge or
 footpath where every other sign does: points are good to a few metres, which would put some of them on the road.
@@ -25,6 +27,10 @@ footpath where every other sign does: points are good to a few metres, which wou
 **Speed signs** (`speed_boards`). A record with no value takes the zone's limit for the traffic it faces, and is left
 out where there's none. The zones still decide the limit itself (`core.speed_zones`), so a sign that reads otherwise
 changes only its own board, and is counted (`differ`).
+
+**Two limits on one post** (`_back_to_back`), where the source doesn't say which way each faces: they stand back to back
+where the limit changes, so each faces the traffic its limit begins for, as the zones have it BEYOND_M on. Where the
+zones don't tell, neither is drawn, and they're counted (`undecided`).
 
 **Never a real sign and a made-up one for the same thing.** A source may say an area is complete (`Posted.complete`):
 on the road inside it no sign is made up, even where a limit changes with no sign near. Elsewhere a made-up one is
@@ -35,7 +41,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import shapely
@@ -46,6 +52,7 @@ ON_LINE_M = 1.0
 END_CLEAR_M = 70.0  # no sign this near either end of the route: the grid and the start and finish gates stand there
 SAME_M = 5.0  # two records of one sign, facing the same way on the same side, this near each other are one
 NEAR_M = 250.0
+BEYOND_M = 60.0  # the limit a sign begins is looked for this far past it
 
 SPEED, AREA = "speed", "area"  # a speed limit sign, and one whose limit is a whole area's ("40 AREA")
 BOARD = {SPEED: (0.6, 0.8), AREA: (0.6, 1.0)}  # where the record gives none: Victoria's commonest sizes
@@ -116,9 +123,10 @@ class Board:
 
 
 def match(signs: Sequence[Sign], s, xy, heading, others: Sequence[shapely.LineString] = (),
-          oneway=None) -> list[Placed]:
+          oneway=None, divided=None) -> list[Placed]:
     """The records that are the route's own, in order along it; a pair (`both`) is two. Where `oneway` (a mask of the
-    stations) says all its traffic goes as the stations run, one facing the other way is another carriageway's."""
+    stations) says all its traffic goes as the stations run, one facing the other way is another carriageway's.
+    `divided`: a mask of the stations on one carriageway of a road whose other one is in `others`."""
     xy = np.asarray(xy, float)
     if len(xy) < 2 or not signs:
         return []
@@ -146,7 +154,7 @@ def match(signs: Sequence[Sign], s, xy, heading, others: Sequence[shapely.LineSt
                 continue
             if r.side == "right" and (left > 0 or oneway is None or not oneway[i]):
                 continue
-            facing = 1 if left > 0 or r.side == "right" else -1
+            facing = 1 if left > 0 or r.side == "right" or (divided is not None and divided[i]) else -1
         if facing < 0 and oneway is not None and oneway[i]:
             continue
         own = "L" if facing > 0 else "R"  # the reader's left
@@ -161,7 +169,8 @@ def speed_boards(placed: Sequence[Placed], s, limits, back) -> tuple[list[Board]
     at each station for the traffic going as the stations run and the other way (NaN where unknown)."""
     s = np.asarray(s, float)
     out: list[Board] = []
-    count = {"signs": 0, "at_ends": 0, "no_value": 0, "repeated": 0, "differ": 0}
+    count = {"signs": 0, "at_ends": 0, "no_value": 0, "repeated": 0, "differ": 0, "undecided": 0}
+    placed, count["undecided"] = _back_to_back(placed, s, limits, back)
     for q in placed:
         if q.sign.kind not in BOARD:
             continue
@@ -182,6 +191,30 @@ def speed_boards(placed: Sequence[Placed], s, limits, back) -> tuple[list[Board]
                          q.sign.source, q.sign.value is None))
     count["signs"] = len(out)
     return out, count
+
+
+def _back_to_back(placed: Sequence[Placed], s, limits, back) -> tuple[list[Placed], int]:
+    """The records with each post of two limits, neither saying which way it faces, turned to the traffic each begins
+    for, and how many were left out because the zones don't tell."""
+    posts: dict[str, list[Placed]] = {}
+    for q in placed:
+        if q.sign.kind in BOARD and q.sign.faces is None and q.sign.post and q.sign.value is not None:
+            posts.setdefault(q.sign.post, []).append(q)
+    turned: dict[int, Placed] = {}
+    left_out: set[int] = set()
+    for members in posts.values():
+        values = sorted({q.sign.value for q in members})
+        if len(values) < 2:
+            continue
+        i = members[0].station
+        ahead = limits[int(np.argmin(np.abs(s - (s[i] + BEYOND_M))))]
+        behind = back[int(np.argmin(np.abs(s - (s[i] - BEYOND_M))))]
+        if len(values) == 2 and {int(v) for v in (ahead, behind) if np.isfinite(v)} == set(values):
+            for q in members:
+                turned[id(q)] = replace(q, facing=1 if q.sign.value == int(ahead) else -1)
+        else:
+            left_out.update(id(q) for q in members)
+    return [turned.get(id(q), q) for q in placed if id(q) not in left_out], len(left_out)
 
 
 def complete_at(xy, area: shapely.Geometry | None) -> np.ndarray:
