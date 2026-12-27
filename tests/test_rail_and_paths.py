@@ -296,9 +296,9 @@ def over_crossing(kind="path", tags=None, maxheight=None, roads=None, x=200.0, h
                                                               "route": True, "tags": {"highway": "secondary"}}]}
 
 
-def _build(crossings, dem, footprint=None):
+def _build(crossings, dem, footprint=None, **kw):
     c, sec = route_arrays()
-    return rail_and_paths.build(crossings, c, sec, FRAME, dem, built_ground(dem), built_road, footprint)
+    return rail_and_paths.build(crossings, c, sec, FRAME, dem, built_ground(dem), built_road, footprint, **kw)
 
 
 def _deck_vertices(built, name):
@@ -431,6 +431,58 @@ def test_a_rail_bridge_carries_ballast_and_rails_and_an_abandoned_one_has_lost_i
     assert rec["approach_m"] == pytest.approx(80.0, abs=2.0)
     bed = _deck_vertices(live, "RAILBRIDGE_0_ON_BALLAST")
     assert bed[:, 1].max() == pytest.approx(ROAD_Z + 7.0 + 0.02 + decks.BALLAST[2], abs=0.01)
+
+
+def test_a_rail_bridge_mapped_shorter_than_the_gap_in_its_bank_is_carried_on_to_the_bank():
+    """Four tracks over a road in Queensland (Dec 2026): the elevation data rounds a bank's end off, so it stood 5 m too low at
+    the bridge's mapped ends, and the bridge was left out."""
+    cr = over_crossing("railway", half_len=12.0)  # the bank starts 10 m from the road's middle and is up at 20 m
+    roads = cr["roads_crossed"]
+    built = _build([cr], embankment(7.0), lines=False)
+    (rec,) = built.records
+    assert rec["drawn"] and rec["height_from"] == "dem_ends" and rec["depth_m"] == rail_and_paths.RAILBRIDGE.depth_m
+    assert rec["on_banks_m"] == pytest.approx([8.0, 8.0], abs=1.0) and rec["deck_m"] == pytest.approx(40.0, abs=2.0)
+    assert rec["clearance_m"] == pytest.approx(7.0 - 1.4, abs=0.3)
+    assert cr["roads_crossed"] is roads and roads[0]["line_at_m"] == 12.0  # what the route stage found is left as it was
+    pier = [m for m in built.meshes if m.name.startswith("1WALL_PIER")]  # still off the road, whose place on it moved
+    assert all(np.abs(m.positions[:, 2]).min() > HALF + 1.5 for m in pier)
+    # The railway's own line, on the ground, stops where the longer bridge starts.
+    assert [round(b.area) for b in built.banks] == pytest.approx([round(3 * m) for m in rec["on_banks_m"]], abs=1)
+    # Its bank already there at its ends: nothing changes. No bank within reach: left out, as the data's older than it.
+    (there,) = _build([over_crossing("railway")], embankment(7.0)).records
+    assert there["drawn"] and "on_banks_m" not in there
+    (none,) = _build([over_crossing("railway", half_len=12.0)], embankment(1.0)).records
+    assert not none["drawn"] and none["reason_code"] == "dem"
+
+
+def test_a_rail_bridge_with_no_sign_clears_the_road_as_one_with_none_does():
+    # Under 4.6 m a bridge has a sign, so without one the elevation data is a little out, or the deck is a thinner one.
+    (thin,) = _build([over_crossing("railway")], embankment(5.6)).records
+    assert thin["drawn"] and thin["height_from"] == "dem_ends" and thin["top_m"] == pytest.approx([105.6, 105.6])
+    assert thin["clearance_m"] == pytest.approx(4.6) and thin["depth_m"] == pytest.approx(1.0)
+    (up,) = _build([over_crossing("railway")], embankment(4.0)).records
+    assert up["drawn"] and up["height_from"] == "raised" and up["clearance_m"] == pytest.approx(4.6)
+    assert up["dem_clearance_m"] == pytest.approx(2.6) and up["depth_m"] == rail_and_paths.MIN_DEPTH_M
+    (old,) = _build([over_crossing("railway")], embankment(2.0)).records
+    assert not old["drawn"] and old["reason_code"] == "dem" and "isn't signed" in old["reason"]
+
+
+def test_a_bank_that_comes_up_to_the_deck_beside_the_road_carries_it():
+    """A road cut down under a railway (Emu Plains and Wollongong, Dec 2026): no room for an abutment, and no need of one."""
+    def steep(e, n):
+        return ROAD_Z + 7.0 * np.clip((np.abs(np.asarray(n, float)) - 4.0) / 2.0, 0.0, 1.0) + 0.0 * np.asarray(e, float)
+
+    built = _build([over_crossing("railway")], steep)
+    (rec,) = built.records
+    assert rec["drawn"] and rec["supports_m"] == [] and rec["piers"] == 0
+    assert not [m for m in built.meshes if m.name.startswith("1WALL")]
+    # One that ends there in the air has nothing to stand on, and is left out.
+    cr = over_crossing("railway", half_len=5.0)
+    cr["structure"]["approaches"] = [[], []]
+    high = lambda e, n: ROAD_Z + 7.0 * (np.abs(np.asarray(n, float)) >= 5.0) + 0 * np.asarray(e)  # noqa: E731
+    c, sec = route_arrays()
+    (rec,) = rail_and_paths.build([cr], c, sec, FRAME, high, lambda e, n: high(e, n) * 0 + ROAD_Z, built_road, None).records
+    assert not rec["drawn"] and "no room there for an abutment" in rec["reason"]
 
 
 def test_piers_keep_off_every_road_the_bridge_passes_over():
