@@ -101,7 +101,7 @@ def test_an_estimated_post_keeps_off_a_road_that_leads_on_from_the_lap():
     ctx.patches = [race.Patch("raceway_w1", road, ctx.ground, "PADDOCK", "asphalt")]
     posts = mp.plan(venue(ways=[{"id": 1, "role": "circuit", "tags": {}, "xy": ctx.xy.tolist()}]), ctx)
     assert posts
-    assert all(mp._footprint(ctx, p["e"], p["n"], p["d_m"]).distance(road) >= mp.ROAD_CLEAR_M - 0.1 for p in posts)
+    assert all(mp._footprint(ctx, p["e"], p["n"], p["d_m"]).distance(road) > 4.5 for p in posts)
 
 
 def test_a_real_place_is_kept_and_only_moved_off_the_tarmac():
