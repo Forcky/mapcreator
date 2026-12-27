@@ -54,6 +54,7 @@ from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import parked_cars
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import railways
+from mapcreator.core import streets as streets_core
 from mapcreator.core import retaining_walls
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
@@ -66,7 +67,7 @@ from mapcreator.pipeline import drawn_once, mesh_stage, profile_stage, race_trac
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.esa import worldcover
 from mapcreator.providers.meta import canopy as meta_canopy
-from mapcreator.providers.base import OSM_BUILDING_HEIGHTS, OSM_BUILDINGS, OSM_FUEL, OSM_PARKING
+from mapcreator.providers.base import OSM_BUILDING_HEIGHTS, OSM_BUILDINGS, OSM_FUEL, OSM_PARKING, OSM_STREETS
 from mapcreator.regions import job_region
 
 log = logging.getLogger(__name__)
@@ -135,6 +136,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     buildings_note = None
     stations: list = []  # petrol stations, as mapped (`core.canopies`)
     parks: list = []  # and car parks (`core.car_parks`)
+    streets: list = []  # the ground of the streets, driveways and tracks beside the road (`core.streets`)
     if region.buildings is not None:
         bbox = centre.buffer(scenery.BUILDING_REACH_M).bounds
         try:
@@ -146,7 +148,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             log.warning("building footprints unavailable (%s: %s); building without them", type(e).__name__, e)
             records, buildings_note = [], "unavailable"
         if buildings_note is None and race_track.venue(work) is None:  # as the mesh stage paves them
-            parks = mesh_stage.mapped_car_parks(region, settings, xy, [b.poly for b in records])
+            everything = [b.poly for b in records]
+            parks = mesh_stage.mapped_car_parks(region, settings, xy, everything)
+            beside = mesh_stage.beside_streets(region, settings, xy, everything)
+            streets = beside[streets_core.SEALED] + beside[streets_core.BARE]
         records = scenery.select_buildings(records, xy, building_clear, scenery.BUILDING_REACH_M)
         footprints = [b.poly for b in records]
         stations = mesh_stage.petrol_stations(region, settings, xy) if records else []
@@ -216,11 +221,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         cand = cand[is_tree]
         trees = scenery.Trees(cand, scenery.heights_for_cover(len(cand), rng))
 
-    # A made-up tree doesn't stand in a car park either. A real one does, and no car is parked against it.
-    clear = _with(built, shapely.union_all([p.shape for p in parks]) if parks and canopy is None else None)
-    if clear is not None and len(trees):
-        shapely.prepare(clear)
-        trees = trees.subset(~shapely.contains_xy(clear, trees.xy[:, 0], trees.xy[:, 1]))
+    if built is not None and len(trees):
+        shapely.prepare(built)
+        trees = trees.subset(~shapely.contains_xy(built, trees.xy[:, 0], trees.xy[:, 1]))
     trees = scenery.keep_trees(trees, xy, float(c["s"][-1]), rng, real_crowns=canopy is not None)
     if vmap is not None and canopy is None and len(trees):
         # Made-up trees go where the vegetation map says there are none, and thin out in paddocks and towns. After
@@ -343,6 +346,21 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~at_wall if keep_trees is None else keep_trees & ~at_wall
         walls_cleared = before - int(keep_trees.sum())
+    # Nor in a street, a driveway or a track beside the road (`core.streets`), but for a council's street trees; and no
+    # made-up one in a car park. A real one stands there, and no car is parked against it.
+    streets_zone = shapely.union_all(streets).buffer(STREET_CLEAR_M) if streets else None
+    yards_zone = _with(streets_zone, shapely.union_all([p.shape for p in parks]) if parks and canopy is None else None)
+    if streets:
+        attributions.append(OSM_STREETS)
+    yards_cleared = 0
+    if yards_zone is not None and len(trees):
+        shapely.prepare(yards_zone)
+        in_yard = shapely.contains_xy(yards_zone, trees.xy[:, 0], trees.xy[:, 1])
+        if street_fam is not None:
+            in_yard &= np.array([f is None for f in street_fam], bool)
+        before = len(trees) if keep_trees is None else int(keep_trees.sum())
+        keep_trees = ~in_yard if keep_trees is None else keep_trees & ~in_yard
+        yards_cleared = before - int(keep_trees.sum())
     # Nor on a railway, or within reach of its trains (`core.railways`).
     rail_zone = railways.zone(route_stage.rail_lines(work), railways.TREE_CLEAR_M)
     rail_cleared = 0
@@ -386,7 +404,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     boards = []  # petrol stations' price boards, clear of all that's kept clear for a side road or a driveway too
     if stations and race_area is None:
-        beside = [building_clear, junctions.zone(drive, c["s"], xy, 1.0)]
+        beside = [building_clear, junctions.zone(drive, c["s"], xy, 1.0), streets_zone]
         if mouths or rings or crossing or ramps:
             beside.append(side_roads_zone(scenery.BUILDING_CLEAR_M))
         kept = records if keep_buildings is None else [b for b, k in zip(records, keep_buildings) if k]
@@ -490,7 +508,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # every other tree is exactly as it would be without them. They keep clear of all that the trees do.
     beyond = scenery.CLEAR_OF_VERGE_M + ferns_core.ROAD_EXTRA_M
     blocked = [g for g in (road_clear.buffer(ferns_core.ROAD_EXTRA_M), side_roads_zone(base_mesh.VERGE_M + beyond),
-                           junctions.zone(drive, c["s"], xy, beyond) if drive else None, ramps_zone, built,
+                           junctions.zone(drive, c["s"], xy, beyond) if drive else None, ramps_zone, built, streets_zone,
                            race_area.buffer(beyond) if race_area is not None else None, rail_zone,
                            stops_zone.buffer(max(shrubs_core.CLUMP_M)) if stops_zone is not None else None)
                if g is not None]
@@ -506,7 +524,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # list here; the rest is only planned, and the track stage builds it on the finished ground.
     farm_blocked = [g for g in (
         centre.buffer(half + farm_rows.ROAD_CLEAR_M), side_roads_zone(farm_rows.ROAD_CLEAR_M),
-        junctions.zone(drive, c["s"], xy, FARM_DRIVE_CLEAR_M) if drive else None, ramps_zone, built,
+        junctions.zone(drive, c["s"], xy, FARM_DRIVE_CLEAR_M) if drive else None, ramps_zone, built, streets_zone,
         race_area.buffer(farm_rows.ROAD_CLEAR_M) if race_area is not None else None, stops_zone,
         rail_zone, bases) if g is not None]
     farm_summary, orchard_colliders = _farm_rows(farmed, region, job, c, sec, trees.xy, on_ground, frame, out, attributions,
@@ -562,6 +580,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         **({"bus_stops_cleared_of_trees": stops_cleared} if stops_cleared else {}),
         **({"walls_cleared_of_trees": walls_cleared} if walls_cleared else {}),
         **({"railways_cleared_of_trees": rail_cleared} if rail_cleared else {}),
+        **({"yards_cleared_of_trees": yards_cleared} if yards_cleared else {}),
         "trunk_colliders": sum(len(m.positions) for m in colliders) // (2 * scenery.TRUNK_SIDES),
         "trunk_collider_meshes": len(colliders),
         "buildings": len(footprints) if keep_buildings is None else int(keep_buildings.sum()),
@@ -581,6 +600,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"race_track_cleared_of": race_cleared} if race_cleared else {})
 
 
+STREET_CLEAR_M = 0.5
 RACE_OVERLAP_M2 = 1.0  # an ordinary building over a race track's own things by more than this is left out
 SPAWN_CLEAR_M = 3.3  # a trunk's edge at least this from every spawn: the validator's 3 m, and slack
 
@@ -1226,7 +1246,8 @@ def _car_parks(parks: list, xy: np.ndarray, trees_xy: np.ndarray, out, attributi
         planned.car[hidden] = -1
     if len(planned):
         car_parks.save(out / CAR_PARKS, planned)
-    summary = {"car_parks": {k: sum(p.ground == k for p in parks) for k in (car_parks.SEALED, car_parks.BARE, car_parks.GRASS)},
+    grounds = (car_parks.SEALED, car_parks.CONCRETE, car_parks.BARE, car_parks.GRASS)
+    summary = {"car_parks": {k: sum(p.ground == k for p in parks) for k in grounds},
                "marked_bays": int(planned.marked.sum()), "cars": int((planned.car >= 0).sum())}
     log.info("car parks: %s", json.dumps(summary))
     return summary

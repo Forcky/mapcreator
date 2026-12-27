@@ -764,7 +764,7 @@ def _kn5_mesh(m, mat_index: dict[str, int], blended: bool = False) -> kn5.Kn5Mes
 
 # Ground that isn't open country: what the far ground's never takes after.
 NOT_OPEN_GROUND = {grass.BY_KEY[k].material for k in (grass.FOREST, grass.CANOPY, grass.WOODLAND, grass.BARE, grass.CUT,
-                                                      grass.PAVED)}
+                                                      grass.PAVED, grass.STREET, grass.GRAVEL)}
 
 
 def _match_far_ground(scenes: list[Scene]) -> None:
@@ -1363,8 +1363,8 @@ class _FarmGround:
         if not path.exists():
             return None
         # Where the region has no ground classes a car park isn't paved, and has no lines.
-        paved = mesh_stage._TopNear([m for m in self.road if m.material == grass.BY_KEY[grass.PAVED].material], self.frame,
-                                    ("1GRASS",))
+        hard = {grass.BY_KEY[k].material for k in (grass.PAVED, grass.STREET)}
+        paved = mesh_stage._TopNear([m for m in self.road if m.material in hard], self.frame, ("1GRASS",))
         meshes, stats = car_parks.build(car_parks.load(path), self.frame, self.ground, self.water, paved)
         if not meshes:
             return None
