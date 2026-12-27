@@ -49,6 +49,7 @@ CHUNK_M = 200.0
 # Terrain lattice spacing by distance from the centreline: (up to metres, spacing).
 LATTICE = ((60.0, 4.0), (140.0, 8.0), (300.0, 16.0))
 CUT_LEAST_M2 = 0.05  # `cut_along` leaves off, or leaves on, less than this of a triangle
+TOUCH_CELL_M, TOUCH_CELLS = 8.0, 1e6  # `may_touch`'s grid: its cells' size, larger where that would be more cells than this
 POINT_CLEAR_M = 2.0
 OUTER_LATTICE_M = 32.0  # spacing beyond the last ring, out to the corridor's edge: distant hills, far towers
 LATTICE_BLOCK_M = 512.0  # the lattice is made in blocks this size, skipping those far from the road
@@ -1007,6 +1008,34 @@ def _skirt_triangles(rb: Ribbon, first: int) -> tuple[np.ndarray, np.ndarray, np
             np.vstack(tris))
 
 
+def may_touch(shapes, low: np.ndarray, high: np.ndarray) -> np.ndarray:
+    """Which of the boxes from `low` to `high` (n, 2) could touch one of the `shapes`: False only where none does. A few
+    car parks beside a long road are near few of its two million triangles, and this finds those in a fraction of the time
+    it takes to ask shapely about each. The shapes' own boxes are drawn on a coarse grid."""
+    out = np.zeros(len(low), bool)
+    box = shapely.bounds(shapes)
+    if not len(low) or not len(box):
+        return out
+    start = np.fmax(np.fmin.reduce(low), np.fmin.reduce(box[:, :2]))  # what the two have in common
+    size = np.fmin(np.fmax.reduce(high), np.fmax.reduce(box[:, 2:])) - start
+    if not (size >= 0.0).all():
+        return out
+    cell = max(TOUCH_CELL_M, float(np.sqrt(size.prod() / TOUCH_CELLS)), float(size.max() / TOUCH_CELLS))
+    n = np.floor(size / cell).astype(int) + 1
+
+    def cells(low, high):
+        """The first cell of each box, and the one after its last, both ways."""
+        for v, more in ((low, 0.0), (high, 1.0)):
+            yield np.fmax(np.fmin((v - start) / cell + more, n), 0.0).astype(np.intp).T
+
+    near = np.zeros(n + 1, np.int32)
+    for i, j, i2, j2 in np.vstack([*cells(box[:, :2], box[:, 2:])]).T:
+        near[i + 1:i2 + 1, j + 1:j2 + 1] = 1
+    near = near.cumsum(axis=0).cumsum(axis=1)
+    (i, j), (i2, j2) = cells(low, high)
+    return near[i2, j2] - near[i, j2] - near[i2, j] + near[i, j] > 0
+
+
 def cut_along(xy: np.ndarray, tri: np.ndarray, shapes: list, *values: np.ndarray) -> tuple[np.ndarray, ...]:
     """The triangles `tri` (m, 3) of the points `xy` (n, 2), those an edge of one of the `shapes` crosses cut in two along
     it, so what's drawn inside ends on that line. Returns `xy`, `tri` and each of `values` (one row a point), the new
@@ -1014,7 +1043,11 @@ def cut_along(xy: np.ndarray, tri: np.ndarray, shapes: list, *values: np.ndarray
     shapes = [g for g in shapes if not g.is_empty]
     if not shapes or not len(tri):
         return xy, tri, *values
-    faces = shapely.polygons(xy[tri])
+    corners = xy[tri]
+    close = np.flatnonzero(may_touch(shapes, corners.min(axis=1), corners.max(axis=1)))
+    if not len(close):
+        return xy, tri, *values
+    faces = shapely.polygons(corners[close])
     area = shapely.area(faces)
     face, k = shapely.STRtree(faces).query(shapes, predicate="intersects")[::-1]
     shapes = np.array(shapes, dtype=object)
@@ -1031,6 +1064,7 @@ def cut_along(xy: np.ndarray, tri: np.ndarray, shapes: list, *values: np.ndarray
     if not len(each):
         return xy, tri, *values
     parts = np.concatenate([inside, shapely.difference(faces[each], inside)])
+    each = close[each]
     pieces, part = shapely.get_parts(shapely.constrained_delaunay_triangles(parts), return_index=True)
     corners = shapely.get_coordinates(pieces).reshape(-1, 4, 2)[:, :3]
     x, y = np.moveaxis(corners - corners[:, :1], -1, 0)
