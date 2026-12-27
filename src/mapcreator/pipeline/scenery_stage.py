@@ -54,9 +54,9 @@ from mapcreator.core import crossing_roads
 from mapcreator.core import gates as gates_core
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import mapped_trees as mapped_core
-from mapcreator.core import parked_cars
+from mapcreator.core import parked_cars, police_car
 from mapcreator.core import pram_ramps as pram_core
-from mapcreator.core import railways
+from mapcreator.core import railways, roof_panels
 from mapcreator.core import streets as streets_core
 from mapcreator.core import retaining_walls
 from mapcreator.core import ramps as ramps_core
@@ -455,7 +455,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     meshes = scenery.building_meshes(records, dem.sample, frame, rng, keep=keep_buildings, summary=building_summary,
                                      centre_xy=xy, drawn_ground=base_mesh.beside_road(
                                          xy, c["z"], c["heading"], sec, kerbed.ribbon() if kerbed else None,
-                                         dem.sample), boards=boards)
+                                         dem.sample), boards=boards, solar=_solar_share(region, xy))
 
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,
                                          blocked=_with(on_ways, island_edges))
@@ -966,6 +966,12 @@ def _power(region, settings: Settings, xy: np.ndarray, half: float, dem, frame, 
 
 LANDMARKS = "landmarks.json"  # written where the track has any: each one's place and size, and which are estimates
 LANDMARK_CLEAR_M = 2.0  # no tree's trunk this near a landmark's base
+
+
+def _solar_share(region, xy: np.ndarray) -> float:
+    """How many of the houses here have solar panels, by the state most of the route is in."""
+    lonlat = region.to_lonlat().transform(xy[::50, 0], xy[::50, 1])
+    return roof_panels.share(police_car.jurisdiction_for(region, list(zip(*lonlat))))
 
 
 def _building_credits(b: buildings_core.Building, region) -> list:

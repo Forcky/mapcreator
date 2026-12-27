@@ -517,6 +517,14 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Every station looks alike** but for its size and colours. More than half have no price board, since OSM maps them only as a point.
 - **Stations with no canopy mapped** (about half of the 7,700) get their paving where their ground is mapped, and no pumps.
 
+## Solar panels on roofs
+
+`core/roof_panels.py`, `docs/ac-format.md` "Buildings" (Dec 2026). Looked at in drawn views on a street in Logan; not seen in game.
+
+- **Which houses have them is a guess,** at the state's average: a new estate and an old suburb get the same share. The Clean Energy Regulator counts systems by postcode (CC BY 4.0), which would do better with the number of homes in each.
+- **The mapped ones aren't used.** OSM has them on about 8,000 buildings, and the local index doesn't keep them.
+- **To check in game:** the glass's shine in low sun, and flicker against the roof from far off.
+
 ## Car parks
 
 `core/car_parks.py`, `docs/ac-format.md` "Buildings" (Dec 2026). Built and looked at in drawn views on four roads in Melbourne and Adelaide; not seen in game.
