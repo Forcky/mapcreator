@@ -144,6 +144,9 @@ COUNCIL_PARALLEL_DEG = 45.0
 COUNCIL_CENTRE_M = 1.2  # a road this far or less off the middle of its two outer kerbs is centred between them
 COUNCIL_CENTRE_HOLD_M = 150.0  # ...and by as much where only one of them is found, this near to where both are
 COUNCIL_MIN_HALF_M = 2.0
+COUNCIL_LANE_M = 3.0  # a lane left narrower than this between the road's line and a council's kerb is the line's error
+COUNCIL_SPARE_M = 3.5  # a divided road's carriageway this much wider than its lanes has the other one's kerb: a lane more
+COUNCIL_TAPER = 0.4  # and a side moves out or in no faster than this, metres a metre: a build-out's own corner
 COUNCIL_EASE_M = 6.0  # a council's kerb follows the street's own changes of width (build-outs), smoothed this much
 # -- kerb to kerb from the rule (`kerb_to_kerb`): calibrated 25 Nov 2026 against the councils' kerb lines on Hobart's
 # and Glenorchy's town roads (docs/known-issues.md, "Kerbs and footpaths"): each the median measured on a random 70%
@@ -574,6 +577,8 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     # The councils' own kerb lines, where there are any (phase 2's data): they say, and the rule fills in.
     one_way = np.array([_oneway(t) for t in run_tags], bool)[run]
     faces, bare, council_sources = _council(s, xy, heading, speed_ok & ~hard, council, one_way)
+    divided = np.array(divided_runs, bool)[run] if len(run_tags) else np.zeros(n, bool)
+    faces = _own_carriageway(faces, divided, half_l + half_r)
     said = np.isfinite(faces["L"]) | np.isfinite(faces["R"])
     unkerbed = bare["L"] & bare["R"]
     town = (town & ~unkerbed) | said
@@ -616,10 +621,17 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     share_l = np.where(today > 0, half_l / np.maximum(today, 1e-9), 0.5)
     target_l = np.maximum(share_l * kk - CHANNEL_M, half_l)
     target_r = np.maximum((1 - share_l) * kk - CHANNEL_M, half_r)
+    # On a divided road with a council's kerb on one side alone, the other is a carriageway's width from it.
+    has_l, has_r = np.isfinite(faces["L"]), np.isfinite(faces["R"])
+    target_l = np.where(divided & has_r & ~has_l, np.maximum(kk - faces["R"] - CHANNEL_M, half_l), target_l)
+    target_r = np.where(divided & has_l & ~has_r, np.maximum(kk - faces["L"] - CHANNEL_M, half_r), target_r)
     # Where the council has the kerb, the road reaches its channel's lip, each side its own (Q6: the kerb sets where the
     # road's edge is drawn; the centreline stays OSM's), never under COUNCIL_MIN_HALF_M.
     target_l = np.where(np.isfinite(faces["L"]), np.maximum(faces["L"] - CHANNEL_M, COUNCIL_MIN_HALF_M), target_l)
     target_r = np.where(np.isfinite(faces["R"]), np.maximum(faces["R"] - CHANNEL_M, COUNCIL_MIN_HALF_M), target_r)
+    if council_sources:
+        target_l, target_r = _laned(target_l, target_r, has_l, has_r)
+        target_l, target_r = (_tapered(target, COUNCIL_TAPER * step) for target in (target_l, target_r))
     # A change of width within a stretch (from one OSM way to the next) eased over WIDTH_EASE_M too, as the road's own
     # changes are (`section.eased`), so the kerb never steps; never narrower than the road was.
     floor_l = np.where(np.isfinite(faces["L"]), 0.0, half_l)  # a council's kerb may stand inside the road as mapped
@@ -730,6 +742,38 @@ def _council(s, xy, heading, candidates: np.ndarray, council, one_way: np.ndarra
         faces[side] = np.where(candidates & within, sample[near], np.nan)
         bare[side] = candidates & within & (bare_share[near] >= 0.5) & ~np.isfinite(faces[side])
     return faces, bare, set(got.sources)
+
+
+def _own_carriageway(faces: dict, divided: np.ndarray, today: np.ndarray) -> dict:
+    """`_council`'s faces without those of a divided road's other carriageway. Where a council has no kerb round the
+    median (Launceston's), the first one out on that side is across it, and the road was drawn over both. So where a
+    carriageway comes out more than COUNCIL_SPARE_M wider than its lanes (`today`, lip to lip) or than
+    DIVIDED_KERB_TO_KERB_M, the further kerb isn't its own; one found alone counts as if the other were the nearest it
+    could be."""
+    most = np.maximum(DIVIDED_KERB_TO_KERB_M, today + 2 * CHANNEL_M) + COUNCIL_SPARE_M
+    left, right = (np.nan_to_num(faces[side], nan=COUNCIL_NEAR_M) for side in "LR")
+    over = divided & (left + right > most)
+    return {"L": np.where(over & (left >= right), np.nan, faces["L"]),
+            "R": np.where(over & (right > left), np.nan, faces["R"])}
+
+
+def _laned(left: np.ndarray, right: np.ndarray, has_l: np.ndarray, has_r: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The halves moved over, both alike, where a council's kerb would leave a lane under COUNCIL_LANE_M: the map's line
+    is good to about a metre (`_centred`). By no more than it takes, than reaches the middle, or than
+    COUNCIL_CENTRE_M."""
+    room = np.minimum(np.abs(right - left) / 2, COUNCIL_CENTRE_M)
+    out_l = np.where(has_l & (left < right), np.clip(COUNCIL_LANE_M - left, 0.0, room), 0.0)
+    out_r = np.where(has_r & (right < left), np.clip(COUNCIL_LANE_M - right, 0.0, room), 0.0)
+    return left + out_l - out_r, right + out_r - out_l
+
+
+def _tapered(half: np.ndarray, rate: float) -> np.ndarray:
+    """`half` brought in where it would change by more than `rate` from one station to the next: a road opens out and
+    closes in along its length, not at once where another kerb is the first one found."""
+    rise = np.arange(len(half)) * rate
+    ahead = np.minimum.accumulate(half - rise) + rise
+    behind = (np.minimum.accumulate((half + rise)[::-1]) - rise[::-1])[::-1]
+    return np.minimum(ahead, behind)
 
 
 def _centred(sides: dict, at: np.ndarray) -> dict:

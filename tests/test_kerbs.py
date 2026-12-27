@@ -868,3 +868,42 @@ def test_a_kerb_on_a_verge_narrowing_to_the_channel_s_width_leaves_no_sliver_unc
             left_out = ~kerbs._area_ok(a, b, quads)
             gap = np.hypot(*(b - a)[:, :2].T)
             assert not (left_out & (np.maximum(gap[:-1], gap[1:]) > 0)).any(), widths
+
+
+# -- a council's kerbs that aren't quite this road's --------------------------------------------------------------------
+
+def council_at(left, right):
+    """A council's plain kerbs `left` and `right` metres from the road's line, along all of it; None for none."""
+    from mapcreator.providers.councils.kerb_lines import KERB, KerbLines
+
+    lines = [("launceston", KERB, shapely.LineString([(0, y), (1000, y)])) for y in (left, right and -right) if y]
+    return lambda boxes: KerbLines(lines, {"launceston"})
+
+
+def test_a_divided_road_doesn_t_take_the_far_carriageway_s_kerb_for_its_own():
+    p = plan_of(half=3.5, council=council_at(3.6, 12.0), divided_runs=[True])
+    assert p.half["L"][500] == pytest.approx(3.6 - kerbs.CHANNEL_M, abs=0.05)
+    assert p.half["L"][500] + p.half["R"][500] + 2 * kerbs.CHANNEL_M == pytest.approx(kerbs.DIVIDED_KERB_TO_KERB_M, abs=0.1)
+    assert not p.council_kerb["R"].any() and p.council_kerb["L"][500]
+    alone = plan_of(half=3.5, council=council_at(None, 12.0), divided_runs=[True])
+    assert not alone.council_kerb or not alone.council_kerb["R"].any()
+    both_ways = plan_of(half=3.5, council=council_at(3.6, 12.0))  # not divided: a wide road is as wide as it is
+    assert both_ways.half["R"][500] == pytest.approx(12.0 - kerbs.CHANNEL_M, abs=0.05)
+
+
+def test_a_lane_left_too_narrow_by_the_map_s_line_is_given_its_width_from_the_other():
+    p = plan_of(half=3.5, council=council_at(2.7, 5.5))
+    assert p.half["L"][500] == pytest.approx(kerbs.COUNCIL_LANE_M, abs=0.05)
+    assert p.half["L"][500] + p.half["R"][500] == pytest.approx(2.7 + 5.5 - 2 * kerbs.CHANNEL_M, abs=0.05)
+    narrow = plan_of(half=2.0, council=council_at(2.7, 2.9))  # a narrow street: shared alike, no wider
+    assert narrow.half["L"][500] == pytest.approx(2.8 - kerbs.CHANNEL_M, abs=0.05)
+
+
+def test_a_council_s_edge_opens_out_along_the_road_not_at_once():
+    from mapcreator.providers.councils.kerb_lines import KERB, KerbLines
+
+    lines = [("launceston", KERB, shapely.LineString(p))
+             for p in ([(0, 4), (1000, 4)], [(0, -4), (500, -4)], [(500, -12), (1000, -12)])]
+    half = plan_of(half=3.5, council=lambda boxes: KerbLines(lines, {"launceston"})).half["R"]
+    assert half[300] == pytest.approx(4 - kerbs.CHANNEL_M, abs=0.05) and half[600] == pytest.approx(12 - kerbs.CHANNEL_M, abs=0.05)
+    assert np.abs(np.diff(half[350:650])).max() <= kerbs.COUNCIL_TAPER + 1e-6
