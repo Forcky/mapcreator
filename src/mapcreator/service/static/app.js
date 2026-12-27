@@ -50,6 +50,8 @@
     circuitInvite: $("circuit-invite"),
     humps: $("humps-toggle"),
     humpsChoice: $("humps-choice"),
+    lighter: $("lighter-toggle"),
+    lighterChoice: $("lighter-choice"),
     spectators: $("spectators-toggle"),
     spectatorsChoice: $("spectators-choice"),
     forwardLabel: $("forward-label"),
@@ -873,6 +875,7 @@
     }
     if (el.spectators.checked && !el.spectatorsChoice.hidden) job.spectators = true;
     if (el.humps.checked && !el.humpsChoice.hidden) job.speed_humps = true;
+    if (el.lighter.checked && !el.lighterChoice.hidden) job.lighter_trees = true;
     await send(job, el.submit, "Build my track");
   }
 
@@ -1161,6 +1164,7 @@
     el.circuit.checked = false; // a reload can keep the box ticked, before the page knows circuits can be built
     el.spectators.checked = false;
     el.humps.checked = false;
+    el.lighter.checked = false;
     renderPoints();
     updateSubmit();
     state.map = initMap();
@@ -1173,6 +1177,7 @@
     el.circuitChoice.hidden = el.circuitInvite.hidden = !state.config.circuits;
     el.trackOther.hidden = !state.config.raceways;
     el.examplesLink.hidden = !state.config.example_tracks;
+    el.lighterChoice.hidden = !state.config.lighter_trees;
     showSpectatorsChoice();
     if (state.config.circuits) {
       try {
