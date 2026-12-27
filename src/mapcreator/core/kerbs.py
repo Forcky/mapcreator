@@ -79,7 +79,8 @@ and the footpath ends at the return.
 **Driveways** (Q9): each driveway, service road, track or private road OSM maps leaving a kerbed stretch gets a KC
 vehicular crossing: CROSSOVER_M wide (or the way's own width, if wider) with WING_M transitions, the kerb's face sloped
 over CROSSOVER_KC_M from a 20 mm lip and its ramp lower and longer, the footpath across it concrete. Wings are joined
-where less than CROSSOVER_JOIN_M of kerb would be left between two. None is inferred from the parcels.
+where less than CROSSOVER_JOIN_M of kerb would be left between two. None is inferred from the parcels; the
+houses' made-up ones (`core.house_drives`) get the same.
 
 **Pram ramps** (phase 3, Q8): LGAT TSD-R18's type A, a third weight `p` along the kerb beside the crossover's `x`. Where
 it's 1 the face drops flush with the channel and the kerb's back moves out to PRAM_RAMP_M behind the face, so the ramp

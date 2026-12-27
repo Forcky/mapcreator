@@ -20,14 +20,14 @@ import shapely
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
-from mapcreator.core import canopies, car_parks, combined, sports_grounds
+from mapcreator.core import canopies, car_parks, combined, house_drives, sports_grounds
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import police_car
-from mapcreator.core import railways, road_survey, roof_panels, shoulders
+from mapcreator.core import rail_wires, railways, road_survey, roof_panels, shoulders
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import (damp, far_ground, farm_rows, ferns, hold_lines, landmarks, marshal_flags, race, sprites,
@@ -38,7 +38,7 @@ from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furni
                              lane_marks, package, parking, pit_boxes, rain, scenery, shrubs, sign_boards, signal_lines, signals,
                              signs, spectators, speed_humps, stage_boards, start_line, street_lights, street_trees,
                              stub_closures, stubs, textures,
-                             treefx, validate)
+                             tram_wires, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
                                     RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
                                     logic_dummies, spawn_xy)
@@ -675,6 +675,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                                   (hold_lines.ATTRIBUTION_NOTE, mesh_stage.HOLD_LINES))
                           if (work.root / mesh_stage.STAGE / name).exists()]
                        + [m.ATTRIBUTION_NOTE for m in (bus_stops, speed_humps) if m.MATERIAL in mat_index]
+                       + [m.ATTRIBUTION_NOTE for m in (tram_wires, rail_wires) if m.WIRE_MATERIAL in mat_index]
                        + _survey_notes(work)
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
@@ -1395,10 +1396,12 @@ def _farm_note(work: WorkDir) -> tuple:
 
 
 def _parked_note(work: WorkDir) -> tuple:
-    """The same for its car parks' bays and cars (`core.car_parks.NOTE`), and its sports grounds
-    (`core.sports_grounds.NOTE`)."""
+    """The same for its car parks' bays, its houses' made-up driveways, the cars on both (`core.car_parks.NOTE`,
+    `core.house_drives.NOTE`), and its sports grounds (`core.sports_grounds.NOTE`)."""
     stage = work.root / scenery_stage.STAGE
-    return (car_parks.NOTE if (stage / scenery_stage.CAR_PARKS).exists() else ()) + (
+    parked = (car_parks.NOTE if (stage / scenery_stage.CAR_PARKS).exists() else
+              car_parks.CARS_NOTE if (stage / scenery_stage.HOUSE_CARS).exists() else ())
+    return (house_drives.NOTE if section_stage.house_drives(work) else ()) + parked + (
         sports_grounds.NOTE if (stage / scenery_stage.SPORTS).exists() else ())
 
 
@@ -1458,14 +1461,14 @@ class _FarmGround:
         return Scene(self.frame, meshes, built.materials, textures=paths)
 
     def car_parks(self, out_root, summary: dict) -> Scene | None:
-        """The car parks' painted bays and parked cars (`core.car_parks`), or None."""
-        path = self.stage / scenery_stage.CAR_PARKS
-        if not path.exists():
+        """The car parks' painted bays and parked cars, and the cars on the houses' driveways (`core.car_parks`), or None."""
+        found = [p for p in (self.stage / f for f in (scenery_stage.CAR_PARKS, scenery_stage.HOUSE_CARS)) if p.exists()]
+        if not found:
             return None
         # Where the region has no ground classes a car park isn't paved, and has no lines.
         hard = {grass.BY_KEY[k].material for k in (grass.PAVED, grass.STREET)}
         paved = mesh_stage._TopNear([m for m in self.road if m.material in hard], self.frame, ("1GRASS",))
-        meshes, stats = car_parks.build(car_parks.load(path), self.frame, self.ground, self.water, paved)
+        meshes, stats = car_parks.build(car_parks.joined(*map(car_parks.load, found)), self.frame, self.ground, self.water, paved)
         summary["car_parks"] = stats
         log.info("car parks built: %s", json.dumps(stats))
         return self._scene(meshes, car_parks.materials(), out_root)
@@ -1537,7 +1540,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         *(["", route_stage.ACCESS_LINE] if access_note else []),
         *(["", *notes] if notes else []),
         *(["", "The farm fences are an estimate: they follow the property boundaries beside farmland, and no survey says",
-           "where the real ones stand."] if fences else []),
+           "where the real ones stand. A gate in one is an estimate too, unless OpenStreetMap has it."] if fences else []),
         *(["", street_lights] if street_lights else []),
         *(["", RACE_ESTIMATES_LINE] if race_estimates else []),
         *(["", *fern_note] if fern_note else []),

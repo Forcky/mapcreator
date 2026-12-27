@@ -18,6 +18,7 @@ from __future__ import annotations
 import numpy as np
 from PIL import Image
 
+from mapcreator.core import garage_doors
 from mapcreator.core.textures import tileable_noise
 
 SIZE = 256
@@ -177,6 +178,39 @@ def shopfront(bay_m: float = 5.0, storey_m: float = 4.4) -> Image.Image:
     return _finish(img)
 
 
+def garage_door(colours) -> Image.Image:
+    """Sectional garage doors, a colour each side by side: four panels high in a frame, a dark seal along the ground."""
+    img = _canvas((255, 255, 255), 0.03, 19)
+    for k, colour in enumerate(colours):
+        x0, x1 = SIZE * k // len(colours), SIZE * (k + 1) // len(colours)
+        img[:, x0:x1] *= np.asarray(colour, float) / 255.0
+        for panel in range(4):
+            y0, y1 = SIZE * panel // 4, SIZE * (panel + 1) // 4
+            img[y0:y0 + 3, x0:x1] *= 0.6
+            img[y0 + 3:y0 + 8, x0:x1] *= 1.05
+            for y in range(y0 + 20, y1 - 8, 15):  # the pressed ribs across it
+                img[y:y + 2, x0:x1] *= 0.88
+        img[:6, x0:x1] *= 0.55  # the lintel's shade
+    img[-5:] = (52, 52, 54)
+    return _finish(img)
+
+
+def carpark(bay_m: float = 8.0, storey_m: float = 2.9, window: bool = True) -> Image.Image:
+    """A storey of a multi-storey car park: a concrete wall to a bonnet's height, and the dark, open deck above it
+    between columns."""
+    img = _canvas((184, 180, 172), 0.06, 43)
+    if window:
+        top, bottom = SIZE - _px(2.5, storey_m), SIZE - _px(1.1, storey_m)
+        t = np.linspace(0, 1, bottom - top)[:, None, None]
+        img[top:bottom] = np.asarray((44, 46, 48), float) * (0.7 + 0.6 * t)  # darkest under the slab
+        pier = _px(0.2, bay_m)
+        _rect(img, 0, top, pier, bottom, (164, 160, 152))
+        _rect(img, SIZE - pier, top, SIZE, bottom, (164, 160, 152))
+        _rect(img, 0, bottom, SIZE, bottom + 2, (206, 202, 194))
+        _rect(img, 0, SIZE - _px(FOOT_M, storey_m), SIZE, SIZE, (168, 164, 156))  # the slab's edge
+    return _finish(img)
+
+
 def roof_sheet(colour) -> Image.Image:
     x = np.arange(SIZE)[None, :]
     ribs = 0.85 + 0.15 * (0.5 + 0.5 * np.cos(2 * np.pi * x / 16.0))
@@ -224,8 +258,12 @@ def draw(material: str, bay_m: float) -> Image.Image:
         return tiltpanel(bay_m)
     if look.startswith("office_"):
         return office(look, bay_m, window=window)
+    if material == "garage_door":
+        return garage_door([colour for _, colour in garage_doors.COLOURS])
     if material == "shopfront":
         return shopfront(bay_m)
+    if look == "carpark":
+        return carpark(bay_m, window=window)
     if material in ROOF_SHEETS:
         return roof_sheet(ROOF_SHEETS[material])
     if material in ROOF_TILES:
