@@ -23,6 +23,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
+from functools import cached_property
 
 import numpy as np
 import shapely
@@ -31,6 +32,7 @@ from PIL import Image, ImageDraw
 from scipy.ndimage import gaussian_filter1d
 
 from mapcreator.core import ai_line
+from mapcreator.core.along import Along
 from mapcreator.core.buildings import _Builder
 from mapcreator.core.layout import SPAWN_HEIGHT_M
 from mapcreator.core.race import Built, Context, Patch, Venue
@@ -105,13 +107,17 @@ class Line:
         self.way = d / np.maximum(np.hypot(*d.T), 1e-9)[:, None]
         self.left = np.column_stack([-self.way[:, 1], self.way[:, 0]])
 
+    @cached_property
+    def _along(self) -> Along:
+        return Along(self.xy)
+
     @property
     def length(self) -> float:
         return float(self.t[-1])
 
     def locate(self, e, n) -> tuple[np.ndarray, np.ndarray]:
         p = np.column_stack([np.ravel(e), np.ravel(n)]).astype(float)
-        t = shapely.line_locate_point(self.geom, shapely.points(p))
+        t = self._along(p)
         away = p - self.at(t)
         i = np.clip(np.rint(t / max(self.length, 1e-9) * (len(self.t) - 1)).astype(int), 0, len(self.t) - 1)
         return t, np.copysign(np.hypot(*away.T), (away * self.left[i]).sum(axis=1))

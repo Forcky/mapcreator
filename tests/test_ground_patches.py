@@ -119,3 +119,18 @@ def test_a_patch_with_folds_is_shaped_along_them_and_not_the_grid():
     assert {31.0, 34.0, 37.0} & set(np.round(inner + 0.0, 3).tolist())
     for a, b in _open_edges(kept + made):
         assert any(abs(a[k] - v) < 0.01 and abs(b[k] - v) < 0.01 for k, v in ((0, 0.0), (0, side), (1, 0.0), (1, -side)))
+
+
+def test_quick_answers_are_the_slow_ones():
+    rng = np.random.default_rng(2)
+    shapes = [shapely.Point(x, y).buffer(r) for x, y, r in rng.uniform((0, 0, 2), (100, 100, 15), (12, 3))]
+    shapes += [shapely.box(0, 0, 10, 10), shapely.Polygon(), shapely.box(10, 0, 20, 10)]  # two that share an edge
+    at = np.vstack([rng.uniform(-20, 120, (400, 2)), [[10.0, y] for y in range(11)]])
+    away = shapely.distance(np.array(shapes)[:, None], shapely.points(at))
+    np.testing.assert_array_equal(ground_patches._nearest_of(shapes, at), np.nanargmin(away, axis=0))
+    zone = shapely.union_all(shapes[:6])
+    shapely.prepare(zone)
+    boxes = shapely.box(*(np.vstack([at, [[*zone.bounds[2:]]]]).T), *(np.vstack([at, [[*zone.bounds[2:]]]]).T + 6))
+    np.testing.assert_array_equal(ground_patches._overlaps(boxes, zone), shapely.relate_pattern(boxes, zone, "T********"))
+    touching = shapely.box(20, 0, 30, 10)
+    assert not ground_patches._overlaps(np.array([touching]), shapes[-1]).any()

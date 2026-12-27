@@ -30,7 +30,7 @@ import shapely
 from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.spatial import Delaunay, cKDTree
 
-from mapcreator import cpus
+from mapcreator import cpus, memory
 from mapcreator.core import circuit, classmap, textures
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
 from mapcreator.core.section import STYLES, is_unsealed, mesh_key
@@ -38,6 +38,7 @@ from mapcreator.core.textures import GRAVEL_TILE_M, ROAD_TILE_M
 
 VERGE_M = 2.0
 LEG_REACH_M = 0.25  # the least verge and skirt beside another leg of the route (`build_ribbon`'s `leg_l`)
+DECK_SKIRT_M = 0.15  # ...and the least skirt past a bridge's kerb strip there
 BANK_RUN = 12.0  # a footpath standing above the ground behind it eases down to it over this many times its height...
 BANK_MAX_M = 10.0  # ...and this far at most, on top of the ground's own fall (`_ease_to_path`)
 BANK_TAPER = 0.5  # how fast that run may change along the road
@@ -47,6 +48,7 @@ SKIRT_STEPS_M = (2.0, 5.0, 10.0)  # beyond the verge
 CHUNK_M = 200.0
 # Terrain lattice spacing by distance from the centreline: (up to metres, spacing).
 LATTICE = ((60.0, 4.0), (140.0, 8.0), (300.0, 16.0))
+CUT_LEAST_M2 = 0.05  # `cut_along` leaves off, or leaves on, less than this of a triangle
 POINT_CLEAR_M = 2.0
 OUTER_LATTICE_M = 32.0  # spacing beyond the last ring, out to the corridor's edge: distant hills, far towers
 LATTICE_BLOCK_M = 512.0  # the lattice is made in blocks this size, skipping those far from the road
@@ -321,6 +323,11 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
             verge = np.where(use, np.minimum(np.where(use, width, 0.0), verge), verge)
             verge_h = np.where(use, edge_h + np.where(use, rise, 0.0), verge_h)
         wide = np.zeros(len(half), bool)
+        beside = np.zeros(len(half), bool)
+        if leg is not None and override is not None:  # past a deck's kerb strip, no further than half way either
+            beside = np.isfinite(override[0]) & np.isfinite(leg)
+            room = np.where(beside, leg, half) - half
+            reach = np.where(beside, np.minimum(reach, np.maximum(room, verge + DECK_SKIRT_M)), reach)
         ease = np.zeros(len(half))
         if path is not None:
             width, rise = (np.asarray(a, dtype=float) for a in path[:2])
@@ -335,8 +342,8 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
             for d in SKIRT_STEPS_M:
                 frac = (VERGE_M + d) / full
                 plain = half + reach * frac
-                if wide.any():  # from the footpath's back edge out to where the skirt reaches
-                    plain = np.where(wide, half + verge + (reach - verge) * (d / SKIRT_STEPS_M[-1]), plain)
+                if (wide | beside).any():  # from the footpath's or the kerb strip's back edge out to where the skirt reaches
+                    plain = np.where(wide | beside, half + verge + (reach - verge) * (d / SKIRT_STEPS_M[-1]), plain)
                 offs.append(plain)
                 hs.append(None)  # from the DEM
             return offs, hs, ease
@@ -846,6 +853,25 @@ def _span_ring(rb: Ribbon, a: int, b: int) -> list[tuple[int, int]]:
             + [(r, cols - 1) for r in range(b - 1, a - 1, -1)] + [(a, c) for c in range(cols - 2, 0, -1)])
 
 
+# Under the route's own deck, less ground than this is where the deck meets its own approach on a bend.
+UNDER_DECK_MIN_M2 = 1.0
+
+
+def under_own_decks(rb: Ribbon, spans) -> shapely.Geometry:
+    """The ground the ribbon covers under its own open spans, where the route comes round and passes under itself. A
+    deck and the road at its end share an edge, which isn't ground: only areas count."""
+    on_ground = [shapely.Polygon([(rb.e[r, c], rb.n[r, c]) for r, c in _span_ring(rb, a, b)]).buffer(0)
+                 for a, b in _runs(~span_quads(rb.e.shape[0], spans))]
+    decks = [shapely.Polygon([(rb.e[r, c], rb.n[r, c]) for r, c in _span_ring(rb, a, b)]).buffer(0) for a, b, *_ in spans]
+    return _areas(shapely.unary_union(on_ground).intersection(shapely.unary_union(decks)))
+
+
+def _areas(geom: shapely.Geometry) -> shapely.Geometry:
+    """`geom` without the lines and slivers left where edges all but meet."""
+    return shapely.union_all([p for p in shapely.get_parts(geom)
+                              if shapely.get_dimensions(p) == 2 and p.area > UNDER_DECK_MIN_M2])
+
+
 def _footprint(rb: Ribbon, fp: Footprint) -> tuple[dict, np.ndarray, np.ndarray, shapely.Geometry]:
     """The terrain's inner boundary with stubs: every outline vertex of the road's ribbon (less those cut away) and
     of each other piece, each once, as (index by (easting, northing), points, heights), and the ground they all
@@ -926,6 +952,8 @@ def _footprint(rb: Ribbon, fp: Footprint) -> tuple[dict, np.ndarray, np.ndarray,
     road = _covered(rb)
     if cut_rings:
         road = road.difference(shapely.unary_union(cut_rings))
+    if fp.spans and not (own := under_own_decks(rb, fp.spans)).is_empty:  # the route passes under its own deck, there
+        road = _areas(road.union(own))
     return index, np.array(xy), np.array(hs), shapely.unary_union([road, *polygons])
 
 
@@ -979,16 +1007,56 @@ def _skirt_triangles(rb: Ribbon, first: int) -> tuple[np.ndarray, np.ndarray, np
             np.vstack(tris))
 
 
-def _quad_centres(pts: np.ndarray, tri: np.ndarray) -> np.ndarray:
-    """The middle of the quad each of a skirt's triangles is half of (`_grid_triangles`: one half's second and third
-    corners are the other's second and first), and the triangle's own middle where the other half isn't there."""
-    n = len(pts)
-    first, second = tri[:, 1] * n + tri[:, 2], tri[:, 1] * n + tri[:, 0]
-    out = pts[tri].mean(axis=1)
-    halves, others = np.isin(first, second), np.isin(second, first)
-    out[halves] = (pts[tri[halves, 1]] + pts[tri[halves, 2]]) / 2
-    out[others] = (pts[tri[others, 1]] + pts[tri[others, 0]]) / 2
-    return out
+def cut_along(xy: np.ndarray, tri: np.ndarray, shapes: list, *values: np.ndarray) -> tuple[np.ndarray, ...]:
+    """The triangles `tri` (m, 3) of the points `xy` (n, 2), those an edge of one of the `shapes` crosses cut in two along
+    it, so what's drawn inside ends on that line. Returns `xy`, `tri` and each of `values` (one row a point), the new
+    points' after the old, each new value as its triangle had it there."""
+    shapes = [g for g in shapes if not g.is_empty]
+    if not shapes or not len(tri):
+        return xy, tri, *values
+    faces = shapely.polygons(xy[tri])
+    area = shapely.area(faces)
+    face, k = shapely.STRtree(faces).query(shapes, predicate="intersects")[::-1]
+    shapes = np.array(shapes, dtype=object)
+    whole = shapely.covered_by(faces[face], shapes[k])
+    some = ~np.isin(face, face[whole]) & (area[face] > CUT_LEAST_M2)
+    face, k = face[some], k[some]
+    order = np.argsort(face, kind="stable")
+    face, inside = face[order], shapely.intersection(faces[face[order]], shapes[k[order]])
+    each, first = np.unique(face, return_index=True)
+    inside = np.array([p[0] if len(p) == 1 else shapely.union_all(p) for p in np.split(inside, first[1:])], dtype=object)
+    got = shapely.area(inside)
+    cut = (got > CUT_LEAST_M2) & (area[each] - got > CUT_LEAST_M2)
+    each, inside = each[cut], inside[cut]
+    if not len(each):
+        return xy, tri, *values
+    parts = np.concatenate([inside, shapely.difference(faces[each], inside)])
+    pieces, part = shapely.get_parts(shapely.constrained_delaunay_triangles(parts), return_index=True)
+    corners = shapely.get_coordinates(pieces).reshape(-1, 4, 2)[:, :3]
+    x, y = np.moveaxis(corners - corners[:, :1], -1, 0)
+    size = x[:, 1] * y[:, 2] - x[:, 2] * y[:, 1]
+    ok = np.abs(size) > 1e-6
+    corners, parent, size = corners[ok], tri[np.tile(each, 2)[part[ok]]], size[ok]
+    a, b, c = np.moveaxis(xy[parent], 1, 0)
+    wound = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
+    corners = np.where((size * wound < 0)[:, None, None], corners[:, ::-1], corners)
+    # Each corner's share of its triangle's own three, and one new point for all that fall on a spot.
+    at, own = corners.reshape(-1, 2), np.repeat(parent, 3, axis=0)
+    a, b, c, whole = *np.moveaxis(xy[own], 1, 0), np.repeat(wound, 3)
+    share_b = ((at[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (at[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])) / whole
+    share_c = ((b[:, 0] - a[:, 0]) * (at[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (at[:, 0] - a[:, 0])) / whole
+    share = np.clip(np.column_stack([1.0 - share_b - share_c, share_b, share_c]), 0.0, 1.0)
+    share /= share.sum(axis=1, keepdims=True)
+    corner = share.max(axis=1) > 1.0 - 1e-6  # an old point
+    index = own[np.arange(len(own)), share.argmax(axis=1)]
+    new = np.flatnonzero(~corner)
+    _, one, where = np.unique(np.round(at[new] - xy[0], 4), axis=0, return_index=True, return_inverse=True)
+    index[new] = len(xy) + where.ravel()
+    one = new[one]
+    out = np.vstack([np.delete(tri, each, axis=0), index.reshape(-1, 3)])
+    out = out[(out[:, 0] != out[:, 1]) & (out[:, 1] != out[:, 2]) & (out[:, 0] != out[:, 2])]
+    more = [np.concatenate([v, np.einsum("ij,ij...->i...", share[one], v[own[one]]).astype(v.dtype)]) for v in values]
+    return np.vstack([xy, at[one]]), out, *more
 
 
 def _fold_skirts(rb: Ribbon, fp: Footprint, index: dict, first: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -1232,7 +1300,7 @@ def _constrained(pts, hts, tri, keep, corridor, footprint):
 def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame, *,
                    uv_m: float = 8.0, ground=None, classes: dict[str, tuple[str, float, bool]] | None = None,
                    fold_skirt: bool = False, extra: Footprint | None = None, cut: str | None = None,
-                   points: np.ndarray | None = None, certain=None) -> list[Mesh]:
+                   points: np.ndarray | None = None, certain=None, edges: list[list] = ()) -> list[Mesh]:
     """Terrain from the skirt's outer edge out to `corridor_m`, chunked under the vertex limit.
 
     - `fold_skirt` adds the skirt (verge edge outwards) to the terrain, for verge meshes made without it
@@ -1250,8 +1318,8 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
     - `points`: more points (n, 2) for the terrain, clear of the footprint: a river's banks (`water.banks`). The lattice
       keeps POINT_CLEAR_M off them.
     - `certain`: with `ground`, a function of points (n, 2) telling where its class ends on a sharp line (a petrol
-      station's paving): there it isn't smoothed into its neighbours, nor they into it. With it, both triangles of each
-      of the skirt's quads take the class at the quad's middle, or the line would be a row of teeth.
+      station's paving): there it isn't smoothed into its neighbours, nor they into it.
+    - `edges`: lists of shapes to cut the triangles along, one list after another (`cut_along`), so that such a line is one.
     - `extra`: the stubs' ground (`Footprint`). The terrain then leaves room for them too, sharing their outlines.
     """
     if extra is None:
@@ -1278,17 +1346,19 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
     # (northings of 5 to 7 million metres) that rounds away enough to join a point to a far one past a nearer one: an
     # open deck's abutment corner, at the deck's level, to a point 3 m into the span (Springwood Road, NSW, Dec 2026).
     tri = Delaunay(pts - pts.mean(axis=0)).simplices
+    memory.give_back()  # a long road's triangulation took a gigabyte
     cen = pts[tri].mean(axis=1)
     # Keep triangles in the corridor but outside the road footprint.
     shapely.prepare(corridor)
     shapely.prepare(footprint)
     keep = shapely.contains_xy(corridor, cen[:, 0], cen[:, 1]) & ~shapely.contains_xy(footprint, cen[:, 0], cen[:, 1])
     pts, hts, tri = _constrain(pts, hts, tri, keep, corridor, footprint)  # every outline edge a triangle's edge
-    folded = len(tri)
     if fold_skirt:
         skirt_xy, skirt_h, skirt_tri = (_skirt_triangles(rb, len(pts)) if extra is None
                                         else _fold_skirts(rb, extra, index, len(pts)))
         pts, hts, tri = np.vstack([pts, skirt_xy]), np.concatenate([hts, skirt_h]), np.vstack([tri, skirt_tri])
+    for shapes in edges:
+        pts, tri, hts = cut_along(pts, tri, shapes, hts)
 
     # Chunk along the road: each triangle goes with its nearest centreline station.
     cxy = centre_xy
@@ -1297,10 +1367,7 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
     dist, station = cKDTree(cxy).query(cen, workers=cpus.count())
     chunk = (s[station] // (CHUNK_M * 2)).astype(int)
     if ground is not None:
-        at = cen
-        if certain is not None and fold_skirt:
-            at = np.vstack([cen[:folded], _quad_centres(pts, tri[folded:])])
-        material = np.asarray(ground(at, dist), dtype=object)
+        material = np.asarray(ground(cen, dist), dtype=object)
     else:
         material = None
 
@@ -1310,7 +1377,7 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
             out.extend(_split_by_vertex_limit(f"1GRASS_T{k:03d}", tri[chunk == k], pts, hts, frame, uv_m))
         return out
     road = classmap.Road.from_ribbon(rb)
-    loose = ~np.asarray(certain(at), bool) if certain is not None else np.ones(len(tri), bool)
+    loose = ~np.asarray(certain(cen), bool) if certain is not None else np.ones(len(tri), bool)
     material[loose] = classmap.tidy(material[loose], tri[loose], pts, hts, road, cut=cut)
     if rb.closed and cut is not None:
         # A cut's texture runs along the road, from 0 to the whole lap: a face across the join would have all of it.

@@ -202,8 +202,8 @@ def _graded(ground):
     def height(e, n):
         h = np.asarray(ground(e, n), dtype=float)
         total, shares = np.zeros(h.shape), np.zeros(h.shape)
-        for dx, dy, w in zip(x, y, weight):
-            g = np.asarray(ground(e + dx, n + dy), dtype=float)
+        many = (-1,) + (1,) * h.ndim
+        for g, w in zip(np.asarray(ground(e + x.reshape(many), n + y.reshape(many)), dtype=float), weight):
             known = np.isfinite(g)
             total += np.where(known, g, 0.0) * w
             shares += known * w
@@ -216,19 +216,20 @@ def _graded(ground):
 def _height(ctx: race.Context, others: list[race.Patch]):
     """The graded ground's height, coming to that of each road in `others` over the last EASE_M before it."""
     ground = _graded(ctx.ground)
+    for p in others:
+        shapely.prepare(p.outline)
 
     def height(e, n):
         e, n = np.broadcast_arrays(np.asarray(e, dtype=float), np.asarray(n, dtype=float))
         h = np.array(ground(e, n), dtype=float)
         points = shapely.points(e, n)
         for p in others:
-            away = shapely.distance(p.outline, points)
-            near = away < EASE_M
+            near = shapely.dwithin(p.outline, points, EASE_M)
             if not near.any():
                 continue
             edge = shapely.get_coordinates(shapely.shortest_line(points[near], p.outline))[1::2]
             step = np.asarray(p.height(*edge.T), float) - ground(*edge.T)
-            x = away[near] / EASE_M
+            x = shapely.distance(p.outline, points[near]) / EASE_M
             h[near] += np.where(np.isfinite(step), step, 0.0) * (1 - x * x * (3 - 2 * x))
         return h
 

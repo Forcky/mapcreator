@@ -199,7 +199,7 @@ def test_the_paving_ends_on_the_station_s_edge_in_the_terrain_and_beside_the_roa
     z, half = np.full(n, 10.0), np.full(n, 3.2)
     rb = mesh.build_ribbon(line.xy, z, line.heading, line.curvature, half, half, *sec.half_slopes(np.zeros(n)), flat)
     frame = frame_for(line.xy, z)
-    yard = box(-20, 6, 25, 47)  # its near side is on the road's own ground, which reaches further out
+    yard = shapely.affinity.rotate(box(-20, 6, 25, 47), 20)  # its near side is on the road's own ground
     roofs = paved.Roofs([], [yard])
     gmap = grass.GroundMap([(box(-800, -800, 800, 800), grass.PASTURE)])
     gmap.paved = roofs.paved
@@ -214,15 +214,12 @@ def test_the_paving_ends_on_the_station_s_edge_in_the_terrain_and_beside_the_roa
         faces = shapely.polygons(np.column_stack([e, n]).reshape(-1, 3, 2))
         return shapely.union_all(shapely.buffer(faces, 1e-3, join_style="mitre"))
 
-    corridor, footprint = mesh.terrain_region(rb, 200.0)
-    points = roofs.edge_points(corridor, footprint)
-    assert len(points) and shapely.distance(shapely.points(points), yard.boundary).max() < 0.6
-    before, after = paving(terrain()), paving(terrain(points=points, certain=roofs.on_forecourt))
-    wrong = [shapely.area(p.symmetric_difference(yard)) for p in (before, after)]
-    assert wrong[1] < 0.06 * yard.area and wrong[1] < wrong[0] / 2
-    # Beside the road it ends along whole quads: no row of teeth, one a metre.
-    teeth = [len(shapely.get_coordinates(p.simplify(0.1))) for p in (before, after)]
-    assert teeth[1] <= 12 < teeth[0]
+    _, footprint = mesh.terrain_region(rb, 200.0)
+    before, after = paving(terrain()), paving(terrain(edges=roofs.edges, certain=roofs.on_forecourt))
+    assert yard.intersects(footprint)
+    ground = yard.difference(shapely.LineString(line.xy).buffer(half[0] + mesh.VERGE_M, cap_style="flat"))
+    wrong = [shapely.area(p.symmetric_difference(ground)) for p in (before, after)]
+    assert wrong[0] > 50 and wrong[1] < 2.0
 
 
 # -- the stations ----------------------------------------------------------------------------------------------------------

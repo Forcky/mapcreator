@@ -59,12 +59,12 @@ KINDS = {
                      "paddock_concrete"), PUDDLES),
     **dict.fromkeys(("gravel", "gravel_narrow", "dirt", "dirt_narrow", "dirt_track", "paddock_gravel",
                      "paddock_gravel_road", "paddock_dirt_road"), LOOSE),
-    **dict.fromkeys(("footpath_asphalt", "path_asphalt", "marshal_flag"), SOAKING),
+    **dict.fromkeys(("terrain_street", "footpath_asphalt", "path_asphalt", "marshal_flag"), SOAKING),
     **dict.fromkeys(("rail", "gate", "bus_stop_retro", "race_cone", "marshal_post", "brakeboard", "pit_glass", "pit_doors",
                      "pit_boards", "power_metal", "power_cable", "wall_office_glass", "wall_shopfront", "stand_frame",
-                     "canopy"), SMOOTH),
+                     "canopy", "parked_car"), SMOOTH),
     **dict.fromkeys(("grass", "gravel_trap", "ballast", "path_ground", "spectators", "fence", "walls", "parapet",
-                     "power_timber",
+                     "power_timber", "carpark_paint",  # as the ground it's on
                      "farm_rows", "farm_crops", "farm_orchards", "farm_posts"), ROUGH),
     # Under cover. A bus shelter is one mesh, so its roof stays dry with its bench and slab.
     **dict.fromkeys(("bridge_soffit", "soffit", "tunnel_light", "bus_stop", "canopy_light"), DRY),
