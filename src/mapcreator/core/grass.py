@@ -287,6 +287,7 @@ class GroundMap:
         # land beside it: no shards of bare rock between the water and the grass.
         self.water_areas: list[shapely.Geometry] = []
         self.water = None
+        self._made_of, self._made = (), ()  # `_waters`, and the water they were made from
         self.notes: tuple[str, ...] = ()  # sources that were missing, for grass.json
         self.cuts = True  # whether the cut batters are marked (only on a fine DEM: `mesh_stage.cut_batters`)
         # The grass in each month, January first (GREEN, FADING or STRAW), where it follows the game's date
@@ -314,21 +315,31 @@ class GroundMap:
         out[pts[first]] = keys[polys[first]]
         return out
 
+    def _waters(self) -> tuple[shapely.Geometry, ...]:
+        """The map's water, its shore and what's near it, and the track's water with its strip of shore and without its
+        shallows. Made once: the ground is asked about in turns, more than ten for a long road (`class_edges.refine`)."""
+        given = (self.water, *self.water_areas)
+        if len(given) != len(self._made_of) or any(a is not b for a, b in zip(given, self._made_of)):
+            wet = shapely.union_all(self.water_areas)
+            made = (wet, wet.boundary, wet.buffer(5 * EDGE_DITHER_M), self.water.buffer(WATER_STRIP_M),
+                    self.water.buffer(-WATER_SHALLOWS_M))
+            for g in made:
+                shapely.prepare(g)
+            self._made_of, self._made = given, made
+        return self._made
+
     def _beside_water(self, xy: np.ndarray, keys: np.ndarray) -> np.ndarray:
         if self.water is None or not self.water_areas:
             return keys
         bare = np.flatnonzero(keys == BARE)
         if not len(bare):
             return keys
-        wet, dry = shapely.union_all(self.water_areas), self.water.buffer(WATER_STRIP_M)
-        deep = self.water.buffer(-WATER_SHALLOWS_M)
-        for g in (wet, dry, deep):
-            shapely.prepare(g)
+        wet, shore, near, dry, deep = self._waters()
         x, y = xy[bare].T
-        strip = bare[shapely.contains_xy(wet.buffer(5 * EDGE_DITHER_M), x, y) & shapely.contains_xy(dry, x, y)
+        strip = bare[shapely.contains_xy(near, x, y) & shapely.contains_xy(dry, x, y)
                      & ~shapely.contains_xy(deep, x, y)]
         if len(strip):
-            ends = shapely.get_coordinates(shapely.shortest_line(shapely.points(xy[strip]), wet.boundary))
+            ends = shapely.get_coordinates(shapely.shortest_line(shapely.points(xy[strip]), shore))
             ends = ends.reshape(-1, 2, 2)
             way = ends[:, 1] - ends[:, 0]
             inside = shapely.contains_xy(wet, *xy[strip].T)

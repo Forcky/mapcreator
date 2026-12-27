@@ -22,6 +22,9 @@ HEAD = '''"""The lap of each race track in `catalogue`, as the route preview giv
 
 Contains information from OpenStreetMap, © OpenStreetMap contributors, made available under the Open Database Licence
 (ODbL) 1.0: https://www.openstreetmap.org/copyright
+
+Adelaide's circuits from 2027 are traced from "Circuit maps", © Government of South Australia, Department for
+Infrastructure and Transport, CC BY 4.0: `adelaide.py` has the link.
 """
 
 '''

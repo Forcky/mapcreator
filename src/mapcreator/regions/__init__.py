@@ -619,7 +619,8 @@ def _mainland_road_survey_attributions() -> dict[str, Attribution]:
 # `ATTRIBUTION` and `COMPLETE`, whether it has every speed sign in the state, and `COMPLETE_RULES` where it has every
 # stop, give way and turn sign too.
 _POSTED_SIGNS = {"VICTORIA": ("vic_speed_signs", "vic.speed_signs"),
-                 "WESTERN_AUSTRALIA": ("wa_road_signs", "wa.road_signs")}
+                 "WESTERN_AUSTRALIA": ("wa_road_signs", "wa.road_signs"),
+                 "SOUTH_AUSTRALIA": ("sa_road_signs", "sa.road_signs")}
 
 
 def _posted_signs_provider(state: str):
@@ -1247,7 +1248,7 @@ def _mainland_grass(epsg: int) -> Callable:
 
         import numpy as np
 
-        from mapcreator.core import grass as grass_core, landcover
+        from mapcreator.core import grass as grass_core, landcover, savanna
         from mapcreator.providers.dcceew import nvis
         from mapcreator.providers.silo import dry_country
 
@@ -1290,15 +1291,20 @@ def _mainland_grass(epsg: int) -> Callable:
         except Exception as e:  # noqa: BLE001 - WorldCover refines the classes at 10 m; NVIS still works
             log.warning("WorldCover unavailable for the ground classes (%s: %s)", type(e).__name__, e)
             cover, notes = None, notes + ["WorldCover unavailable"]
-        savanna_cover = landcover.savanna_cover(around, _latitude(centre_xy, epsg))
-        summer, months = (_grass_dryness(centre_xy, epsg, race) if savanna_cover is None and not landcover.is_arid(share)
+        lon, lat = _middle(centre_xy, epsg)
+        savanna_cover = landcover.savanna_cover(around, lat)
+        temperate = not dry_country.is_dry(lon, lat) and lat <= savanna.SAVANNA_SOUTH_LAT
+        arid = landcover.is_arid(share) and not temperate
+        summer, months = (_grass_dryness(centre_xy, epsg, race) if savanna_cover is None and not arid
                           else (grass_core.GREEN, None))
-        if summer != grass_core.GREEN or any(months or ()):
+        # Where the climate decided the look, or what the arid classes are drawn as.
+        if summer != grass_core.GREEN or any(months or ()) or temperate and share > 0:
             credits.append(dry_country.ATTRIBUTION)
         out = landcover.RasterGroundMap(
             source.subgroups, worldcover=cover.classes if cover is not None else None, elevation=elevation,
             clum=clum.codes if clum is not None else None, states=tuple(states), arid_share=share,
-            savanna_cover=savanna_cover, summer=summer, attributions=tuple(credits), notes=tuple(notes))
+            savanna_cover=savanna_cover, summer=summer, temperate=temperate, attributions=tuple(credits),
+            notes=tuple(notes))
         out.months = months
         return out
 
@@ -1554,10 +1560,12 @@ def _mainland_parcels(epsg: int) -> Callable[[tuple, Settings], object]:
 
 
 def _mainland_road_points() -> tuple:
-    """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South Wales."""
+    """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South
+    Wales, and Victoria (gates and cattle grids)."""
     from mapcreator.providers.nsw.road_points import ROAD_POINTS as NSW
+    from mapcreator.providers.vic.road_points import ROAD_POINTS as VICTORIA
 
-    return (NSW,)
+    return (NSW, VICTORIA)
 
 
 def _road_points(epsg: int) -> Callable[[object, Settings], list]:

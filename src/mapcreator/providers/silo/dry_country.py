@@ -56,6 +56,11 @@ def summer_grass(lon: float, lat: float) -> int:
     return int(_grid()[row, col]) if 0 <= row < ROWS and 0 <= col < COLS else GREEN
 
 
+def is_dry(lon: float, lat: float) -> bool:
+    """Whether a place's climate is arid or semi-arid."""
+    return summer_grass(lon, lat) == DRY
+
+
 def year_grass(lon: float, lat: float) -> tuple[int, ...]:
     """The grass at a place in each month, January first: GREEN, FADING or STRAW, in a dry climate too. GREEN all year off
     the grid."""
