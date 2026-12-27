@@ -737,7 +737,7 @@ def _power(region, settings: Settings, xy: np.ndarray, half: float, dem, frame, 
     edge, station = scenery.edge_distance(sxy, xy, c["heading"], sec["half_left"], sec["half_right"])
     s_m = c["s"][station] if len(sxy) else np.zeros(0)
     near_grid = (s_m < power.GRID_ZONE_M) | (s_m > float(c["s"][-1]) - power.GRID_ZONE_M)
-    built, info = power.meshes(p, dem.sample, frame, edge, near_grid)
+    built, info = power.meshes(p, dem.sample, frame, edge, near_grid, scenery.road_heights(xy, c["z"], half))
     if p.spans:
         attributions.append(region.power_attribution)
         if region.power_attribution.licence.startswith("ODbL"):
@@ -936,6 +936,14 @@ def _mapped_water(region, settings: Settings, xy: np.ndarray, dem):
         return None
 
 
+def _clear_of(area: shapely.Geometry, blocked: list) -> shapely.Geometry:
+    """`area` less all of `blocked`. Only what touches it is taken: the houses near a city road go ten times further out
+    than its ferns and bushes, and joining thousands of them took seconds."""
+    parts = shapely.get_parts(np.array(blocked, dtype=object))
+    shapely.prepare(area)
+    return area.difference(shapely.union_all(parts[shapely.intersects(area, parts)]))
+
+
 def _tree_ferns(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.ndarray, ground, frame, out,
                 attributions: list, kerbed, sight, blocked: list, fords=(), water=None) -> tuple[dict, list]:
     """Tree ferns added to the Tree FX list already written, with a collider for each trunk a car can reach: a summary
@@ -955,7 +963,7 @@ def _tree_ferns(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np
     refined, source = source is not None, source if source is not None else vmap
     if source is None:
         return {}, []
-    where = shapely.LineString(xy).buffer(ferns_core.REACH_M).difference(shapely.unary_union(blocked))
+    where = _clear_of(shapely.LineString(xy).buffer(ferns_core.REACH_M), blocked)
     rng = np.random.default_rng(_seed(job) ^ FERN_SEED)
     placed = ferns_core.place(where, source.ferns_per_ha, ground, trees_xy, xy, c["s"], rng)
     model = drawn_once.tree(settings, treefx.TREE_FERN)
@@ -1075,7 +1083,7 @@ def _shrubs(region, settings: Settings, vmap, job: Job, c, sec, trees_xy: np.nda
     cover = _shrub_cover(region, settings, vmap, xy, dem)
     if cover is None:
         return {}
-    where = shapely.LineString(xy).buffer(shrubs_core.REACH_M).difference(shapely.unary_union(blocked))
+    where = _clear_of(shapely.LineString(xy).buffer(shrubs_core.REACH_M), blocked)
     rng = np.random.default_rng(_seed(job) ^ SHRUB_SEED)
     placed = shrubs_core.place(where, cover, ground, trees_xy, xy, c["s"], rng)
     ok = _clear_of_spawns(placed.xy, placed.radius, job, c, sec)

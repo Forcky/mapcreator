@@ -877,6 +877,14 @@ def side_band(m: Mouth, s: np.ndarray, xy: np.ndarray, width_m: float | None = N
     return shapely.LineString(along).buffer(w if m.side == "L" else -w, single_sided=True)
 
 
+def mouth_area(m: Mouth, s: np.ndarray, xy: np.ndarray, half_l: np.ndarray, half_r: np.ndarray) -> shapely.Geometry:
+    """What must stand clear of posts and columns in a mouth, as the validator checks it: the side road's corridor out to
+    MOUTH_BAND_M beyond the road's edge."""
+    near = np.abs(s - m.station_m) <= m.s1 - m.s0 + 30.0
+    edge = float((half_l if m.side == "L" else half_r)[near].max())
+    return m.corridor().intersection(side_band(m, s, xy, edge + MOUTH_BAND_M))
+
+
 def side_road(m: Mouth, s: np.ndarray, xy: np.ndarray, beyond_m: float = 0.0) -> shapely.Geometry:
     """A side road's carriageway widened by `beyond_m` either side, kept to its own side of the mainline; and its
     stub's paved outline widened as much, whole: a stub is on its own side by construction, and on a bending road
