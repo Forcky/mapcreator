@@ -27,7 +27,7 @@ from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import police_car
-from mapcreator.core import railways, road_survey, shoulders
+from mapcreator.core import railways, road_survey, roof_panels, shoulders
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import (damp, far_ground, farm_rows, ferns, hold_lines, landmarks, marshal_flags, race, sprites,
@@ -38,7 +38,7 @@ from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furni
                              lane_marks, package, parking, pit_boxes, rain, scenery, shrubs, sign_boards, signal_lines, signals,
                              signs, spectators, speed_humps, stage_boards, start_line, street_lights, street_trees,
                              stub_closures, stubs, textures,
-                             treefx, validate)
+                             tram_wires, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
                                     RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
                                     logic_dummies, spawn_xy)
@@ -675,13 +675,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                                   (hold_lines.ATTRIBUTION_NOTE, mesh_stage.HOLD_LINES))
                           if (work.root / mesh_stage.STAGE / name).exists()]
                        + [m.ATTRIBUTION_NOTE for m in (bus_stops, speed_humps) if m.MATERIAL in mat_index]
+                       + [tram_wires.ATTRIBUTION_NOTE] * (tram_wires.WIRE_MATERIAL in mat_index)
                        + _survey_notes(work)
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
                        + [SPECTATORS_LINE] * (crowd_scene is not None)
                        + [landmarks.ATTRIBUTION_NOTE] * (work.root / scenery_stage.STAGE
                                                          / scenery_stage.LANDMARKS).exists()
-                       + [rubber.ATTRIBUTION_NOTE] * (rubber.ITEM in mat_index),
+                       + [rubber.ATTRIBUTION_NOTE] * (rubber.ITEM in mat_index)
+                       + [roof_panels.ATTRIBUTION_NOTE] * (roof_panels.MATERIAL in mat_index),
                        fences=_fenced(work), street_lights=_lights_note(work) if lamp_scene is not None else "",
                        race_estimates=any(r.get("estimated") for r in race_track.records(work, mesh_stage.STAGE)),
                        fern_note=_fern_note(work),
@@ -1540,7 +1542,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         *(["", route_stage.ACCESS_LINE] if access_note else []),
         *(["", *notes] if notes else []),
         *(["", "The farm fences are an estimate: they follow the property boundaries beside farmland, and no survey says",
-           "where the real ones stand."] if fences else []),
+           "where the real ones stand. A gate in one is an estimate too, unless OpenStreetMap has it."] if fences else []),
         *(["", street_lights] if street_lights else []),
         *(["", RACE_ESTIMATES_LINE] if race_estimates else []),
         *(["", *fern_note] if fern_note else []),
