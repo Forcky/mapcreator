@@ -11,6 +11,8 @@ from pyproj import Transformer
 
 from mapcreator.core import kerbs
 from mapcreator.core import street_trees as st
+from mapcreator.core.road_survey import CONCRETE, RAIL, WIRE
+from mapcreator.providers import parcels
 from mapcreator.providers.act import assets
 from mapcreator.providers.act import speed_zones as act_zones
 from mapcreator.providers.councils import kerb_lines as kl
@@ -93,6 +95,22 @@ def test_lights_are_columns_with_a_height():
     assert [r[2:] for r in got] == [(12.0, 4.5), (6.5, 0.0), (3.5, 0.0)]
 
 
+def test_barriers_are_read_from_web_mercator_too():
+    """Their layer says it's in MGA like the others, but its coordinates are Web Mercator's, over GDA94."""
+    def barrier(kind, path):
+        return {"attributes": {"ASSET_SUB_TYPE": kind}, "geometry": {"paths": [path]}}
+
+    ends = [(X, Y), (X + 100, Y)]
+    lon, lat = Transformer.from_crs(7855, 4283, always_xy=True).transform(*zip(*ends))
+    mercator = [list(p) for p in zip(*Transformer.from_crs(4326, 3857, always_xy=True).transform(lon, lat))]
+    assert mercator[0][0] > assets.MGA_MOST_M
+    got = assets.barriers_from([barrier("CORRUGATED METAL GUARDRAIL", mercator), barrier("CONCRETE BARRIER", ends),
+                                barrier("CABLE GUARDRAIL", ends), barrier("GATE", ends), barrier(None, ends)])
+    assert [kind for kind, _ in got] == [RAIL, CONCRETE, WIRE]
+    a, b = (shapely.get_coordinates(line) for _, line in got[:2])
+    assert a == pytest.approx(b, abs=0.01) and got[0][1].length == pytest.approx(100, abs=0.1)
+
+
 # -- the mirror --------------------------------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -104,7 +122,7 @@ def mirror(tmp_path):
         path, zones=[Zone(1, "", "", "Duffy Street", 60, 50, line), Zone(2, "", "", "Far", 80, None, far)],
         kerbs=[(kl.OUTER, line), (kl.ISLAND, line), (kl.EDGE, far)],
         trees=[(7, X, Y, "Quercus palustris"), (None, X + 1, Y, None), (9, X + 5000, Y, None)],
-        lights=[(X, Y + 6, 10.5, 3.0), (X + 5000, Y, 6.5, 1.5)],
+        lights=[(X, Y + 6, 10.5, 3.0), (X + 5000, Y, 6.5, 1.5)], barriers=[(WIRE, line), (RAIL, far)],
         parcels=[shapely.box(X, Y, X + 20, Y + 30)], meta={"zones": {"fetched": "2026-12-26", "modified": "2026-12-01"}})
     return path
 
@@ -120,6 +138,7 @@ def test_the_mirror_is_read_by_box(mirror):
     trees = assets.street_trees(mirror, BOX)
     assert trees.species.tolist() == ["Quercus palustris", None] and trees.sources == {stp.ACT_TREES}
     assert assets.street_lights(mirror, BOX).tolist() == [[X, Y + 6, 10.5, 3.0]]
+    assert [(kind, line.length) for kind, line in assets.barriers(mirror, BOX)] == [(WIRE, 100.0)]
     (lot,) = assets.lots(BOX, 28355, SimpleNamespace(act_assets=str(mirror)))
     assert lot.area == 600
     nowhere = (0, 0, 1, 1)
@@ -165,6 +184,12 @@ def test_a_layer_is_paged_and_a_short_answer_refused():
 
 # -- the regions -------------------------------------------------------------------------------------------------------
 
+@pytest.fixture
+def no_nsw_lots(monkeypatch):
+    """New South Wales's lots are asked for too, as Canberra is near its border: from its server, which can be down."""
+    monkeypatch.setattr(parcels, "arcgis_features", lambda *a, **k: [])
+
+
 def _settings(**kw):
     from dataclasses import replace
 
@@ -173,7 +198,7 @@ def _settings(**kw):
     return replace(config.load(), act_assets="", nsw_speed_limits="", vic_speed_limits="", kerb_lines="", **kw)
 
 
-def test_the_region_reads_and_credits_the_act_s_data(mirror):
+def test_the_region_reads_and_credits_the_act_s_data(mirror, no_nsw_lots):
     region = australia(55)
     from dataclasses import replace
 
@@ -183,17 +208,23 @@ def test_the_region_reads_and_credits_the_act_s_data(mirror):
     assert region.speed_limits_attributions["ACT"].holder == "© Australian Capital Territory"
     assert len(region.kerb_lines([BOX], s).lines) == 2 and len(region.street_trees([BOX], s)) == 2
     assert region.street_lights([BOX, BOX], s).shape == (1, 4)  # a column in two boxes is one
+    survey = region.road_survey([BOX], s)
+    assert [(b.kind, b.source) for b in survey.barriers] == [(WIRE, "ACT")] and not survey.stretches
+    assert not survey.complete  # other agencies' barriers may be missing from it
+    assert region.road_survey_attributions["ACT"] is assets.BARRIERS_ATTRIBUTION
     lots = region.parcels(BOX, s)
     assert len(lots) == 1 and [a.dataset for a in lots.attributions] == [assets.PARCELS_ATTRIBUTION.dataset]
-    for a in (region.street_lights_attribution, assets.ZONES_ATTRIBUTION, assets.PARCELS_ATTRIBUTION, kl.ATTRIBUTIONS[kl.ACT],
+    for a in (region.street_lights_attribution, assets.ZONES_ATTRIBUTION, assets.PARCELS_ATTRIBUTION,
+              assets.BARRIERS_ATTRIBUTION, kl.ATTRIBUTIONS[kl.ACT],
               stp.ATTRIBUTIONS[stp.ACT_TREES]):
         assert a.licence == "CC BY 4.0" and a.redistributable and a.holder == "© Australian Capital Territory"
 
 
-def test_without_the_mirror_the_act_is_built_as_before():
+def test_without_the_mirror_the_act_is_built_as_before(no_nsw_lots):
     region, s = australia(55), _settings()
     assert region.speed_limits([BOX], s) is None and region.street_trees([BOX], s) is None
     assert region.street_lights([BOX], s) is None and region.kerb_lines([BOX], s) is None and not region.parcels(BOX, s)
+    assert region.road_survey([BOX], s) is None
 
 
 def test_the_act_s_outline_holds_canberra_and_not_its_neighbours():
@@ -223,9 +254,9 @@ def test_a_road_off_the_middle_of_its_own_kerbs_is_centred_between_them():
     # Further off than the map's line can be: the rest is the road's own (a parking lane).
     p = plan_of(council=lambda boxes: lines((kl.OUTER, 8.0), (kl.OUTER, -3.0)))
     assert faces(p) == pytest.approx((8.0 - kerbs.COUNCIL_CENTRE_M, 3.0 + kerbs.COUNCIL_CENTRE_M), abs=0.05)
-    # Where a source doesn't tell a road's own kerbs from its islands', they stay where they are, as Hobart's do.
+    # So is one whose source doesn't tell a road's own kerbs from its islands'.
     p = plan_of(council=lambda boxes: lines((kl.KERB, 5.0), (kl.KERB, -2.8)))
-    assert faces(p) == pytest.approx((5.0, 2.8), abs=0.05)
+    assert faces(p) == pytest.approx((3.9, 3.9), abs=0.05)
 
 
 def test_a_road_with_one_kerb_missing_for_a_while_moves_as_beside_it():

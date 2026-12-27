@@ -224,6 +224,28 @@ def abutments(s: np.ndarray, z: np.ndarray, bridge: np.ndarray, fine: np.ndarray
     return out & ~np.asarray(bridge, dtype=bool)
 
 
+# Where a railway, a road or a path is mapped in a tunnel under the route, the route's road is its roof, and often isn't
+# mapped as a bridge. A bare-earth DEM has taken that roof off and shows the cutting below: Cleveland Street in Sydney
+# dropped 8 m into the railway and climbed out again, over 1 g at the AI's speed.
+UNDERPASS_HALF_M = 6.0  # the road is a roof this far either side of the way under it, then as far as the batters go
+UNDERPASS_MIN_M = 0.5  # the ground there must dip more than this under the road, or it's left alone
+
+
+def dips_over(s: np.ndarray, z: np.ndarray, at_m, fine: np.ndarray | None = None) -> np.ndarray:
+    """Stations of the dips in the profile `z` where something passes under the route in a tunnel (`at_m`, stations along
+    `s`), out to the top of the batters either side (`abutments`): the road goes straight over them."""
+    s, z = np.asarray(s, dtype=float), np.asarray(z, dtype=float)
+    out = np.zeros(len(s), dtype=bool)
+    for at in np.asarray(list(at_m), dtype=float):
+        out |= np.abs(s - at) <= UNDERPASS_HALF_M
+    out |= abutments(s, z, out, fine)
+    for a, b in _runs(out):
+        across = np.interp(s[a:b], [s[a - 1], s[b]], [z[a - 1], z[b]]) if a > 0 and b < len(s) else z[a:b]
+        if np.max(across - z[a:b]) <= UNDERPASS_MIN_M:
+            out[a:b] = False
+    return out
+
+
 # Ground no road could follow (`mend`): earthworks caught half-built, ground older than the road, the end of an
 # embankment. What tells them from a real crest or dip is the road's own speed. Austroads designs sags for about
 # 0.05 g of vertical acceleration and crests flatter still, for sight distance; old hill roads do worse, but over
@@ -403,6 +425,20 @@ TEXTURE_PATCH_M = 40.0
 TEXTURE_GRID_M = 2.0
 TEXTURE_OFFSET_M = 15.0  # patch centres this far either side of the centreline: beside the road, not on it
 COARSE_LIKE_M = 25.0  # how the coarse parts behave: their smoothing cutoff is 8 cells of this
+
+# DEM-S's 30 m cells hold a hillside, not the road cut into it, so its heights along a winding road wander by several
+# metres over a few hundred, and a filter of 8 cells (240 m) kept false pitches of 13-15%. On nine roads of 11-23 km
+# with 1 m or 5 m heights too (Dec 2026: the Illawarra, Hawkesbury, Otways, Samford and Canberra), its 50 m grades are
+# this far off theirs (RMS, in points): 2.8 at 8 cells, 2.4 at 12, 2.2 at 16 and at 21. On Macquarie Pass and the
+# Great Ocean Road 16 cells leave nothing over 12% where the finer heights show nothing; 8 left 3.6% and 1.7% of it.
+HILLSIDE_CELL_M = 25.0  # from this cell size up
+HILLSIDE_CELLS = 16.0
+COARSE_CELLS = 8.0  # a 10 m model still sees most of the road's bench
+
+
+def coarse_cutoff(resolution_m: float) -> float:
+    """The smoothing cutoff (m) for a road profiled wholly on a model this coarse."""
+    return max(DEFAULT_CUTOFF_M, resolution_m * (HILLSIDE_CELLS if resolution_m >= HILLSIDE_CELL_M else COARSE_CELLS))
 
 
 def limit_grade(s: np.ndarray, z: np.ndarray, max_grade: float = COARSE_MAX_GRADE, *,
@@ -617,7 +653,9 @@ def cross_slope(
 OFF_ROAD_STEP_M = 5.0  # cross-sections this far apart
 OFF_ROAD_REACH_M = 20.0  # sampled this far either side of the line, every metre
 OFF_ROAD_FALL = 0.20  # cross-fall over the road strip's width about the line above which it isn't on a road
-OFF_ROAD_MIN_M = 30.0  # stretches shorter than this are left alone (a driveway cutting, a culvert headwall)
+OFF_ROAD_MIN_M = 30.0  # shorter stretches may be the road's own ground (a driveway cutting, a culvert headwall)...
+OFF_ROAD_CLIP_M = 10.0  # ...but from this long, the line clips a bank if...
+OFF_ROAD_CLIP_GAIN_M = 1.0  # ...the way beside it is this much less uneven (`_unevenness`): a false hump of 0.5 m
 OFF_ROAD_PAD_M = 15.0
 OFF_ROAD_JOIN_M = 35.0  # past the pad, how much further along the road's own heights are looked for, either end
 # A road strip is 2 x half + 1 one-metre samples across, where half is the road's width halved, in whole metres
@@ -656,7 +694,7 @@ class RoadStrip:
 
 def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sample, z_raw: np.ndarray,
                        fine: np.ndarray, width: np.ndarray | None = None,
-                       roofed: np.ndarray | None = None) -> RoadStrip:
+                       roofed: np.ndarray | None = None, bridge: np.ndarray | None = None) -> RoadStrip:
     """Where the mapped line runs up a cutting or embankment beside the road, the road's own height.
 
     OSM's line can sit 10 m or more off the road. On a LiDAR DEM it then reads the batter above or below
@@ -668,7 +706,8 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
     6.4 m road, +-2 m on a 4-5.9 m one). Without it every strip is +-STRIP_HALF_M.
 
     `roofed` marks the stations in a tunnel. The DEM shows the ground over it there, so the road isn't looked for in
-    it, nor joined to its heights: a ramp down to a portal in Sydney climbed 17 m to the street above.
+    it, nor joined to its heights: a ramp down to a portal in Sydney climbed 17 m to the street above. `bridge` marks
+    those on the route's own bridges, whose DEM is the gully's (rule 6).
 
     On fine (LiDAR) stations only:
     1. Every OFF_ROAD_STEP_M, find where the cross-fall over the strip's width about the line exceeds
@@ -686,11 +725,17 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
        they are put 2 m rises along Lady Wakehurst Drive that aren't there.
     5. Under OFF_ROAD_MIN_M between two such stretches is `coarse` too. The line is on the hillside either side
        of it, and pinning both to a reading or two there bent Macquarie Pass to 36% on a 5 m DEM.
+    6. A stretch of OFF_ROAD_CLIP_M or more, but under OFF_ROAD_MIN_M, may be the road's own, or its line may clip a
+       bank. It takes the strip beside it only where that way is OFF_ROAD_CLIP_GAIN_M less uneven than the line's own
+       heights, and is never `coarse`. Not beside a bridge: its gully's banks are as steep. Nor at the route's own
+       end or a tunnel's: with no height there to come back to, any way beside the line is even. One ran on along a
+       terrace into a pit 6.6 m deep, under a new street that climbs to the route's end.
     """
     n = len(s)
     out = RoadStrip(z_raw.astype(float).copy(), np.zeros(n, bool), np.zeros(n, bool), np.full(n, np.nan))
     roofed = np.zeros(n, bool) if roofed is None else np.asarray(roofed, bool)
     fine = fine & ~roofed
+    bridge = np.zeros(n, bool) if bridge is None else np.asarray(bridge, bool)
     if n < 2 or not fine.any():
         return out
     step = float(s[1] - s[0])
@@ -705,19 +750,24 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
         rows, near = half == hw, np.abs(offsets) <= hw
         fall[rows] = np.abs(_slopes(offsets[near], h[rows][:, near]))
     steep = (fall > OFF_ROAD_FALL) & fine[idx]
-    flagged = np.zeros(n, bool)
+    flagged, clips = np.zeros((2, n), bool)  # off the road, and perhaps off it (rule 6)
     for a, b in _runs(steep):
         lo, hi = s[idx[a]], s[idx[b - 1]]
-        if hi - lo + OFF_ROAD_STEP_M < OFF_ROAD_MIN_M:
-            continue
-        flagged |= (s >= lo - OFF_ROAD_PAD_M) & (s <= hi + OFF_ROAD_PAD_M)
+        long = hi - lo + OFF_ROAD_STEP_M
+        if long >= OFF_ROAD_CLIP_M:
+            mask = flagged if long >= OFF_ROAD_MIN_M else clips
+            mask |= (s >= lo - OFF_ROAD_PAD_M) & (s <= hi + OFF_ROAD_PAD_M)
     flagged &= fine
-    if not flagged.any():
-        return out
+    clips &= fine
     out.off_road = flagged
     more = int(round(OFF_ROAD_JOIN_M / step))
-    joined = np.convolve(flagged, np.ones(2 * more + 1), "same") > 0
-    for a, b in _runs(joined & fine):
+
+    def joined(mask):
+        return (np.convolve(mask, np.ones(2 * more + 1), "same") > 0) & fine
+
+    near = joined(flagged)
+    clips = joined(clips) & ~near  # the road is looked for beside those near a longer one with it
+    for a, b in [*_runs(near), *_runs(clips)]:
         sel = np.flatnonzero((idx >= a) & (idx < b))
         ends = (z_raw[a - 1] if a and not roofed[a - 1] else np.nan,
                 z_raw[b] if b < n and not roofed[b] else np.nan)
@@ -726,16 +776,27 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
         rows, picked = _road_path([np.vstack([[o] if np.isfinite(o).all() else np.zeros((0, 3)),
                                               _strips(offsets, h[j], int(half[j]))]) for o, j in zip(own, sel)], ends)
         beside = picked[:, 0] != 0.0
+        # The way's heights, from the road's own at one end to those at the other.
+        at = way_s = s[idx[sel[rows]]]
+        way_z = picked[:, 1]
+        if np.isfinite(ends[0]):
+            way_s, way_z = np.r_[s[a - 1], way_s], np.r_[ends[0], way_z]
+        if np.isfinite(ends[1]):
+            way_s, way_z = np.r_[way_s, s[b]], np.r_[way_z, ends[1]]
+        if clips[a]:  # the line's own ground may be the road here: only for a clearly gentler way
+            line = z_raw[idx[sel]]
+            if (bridge[a:b].any() or not beside.any() or not np.isfinite([*ends, *line]).all()
+                    or _unevenness(line) - _unevenness(np.interp(s[idx[sel]], way_s, way_z)) < OFF_ROAD_CLIP_GAIN_M):
+                continue
         # Enough of them: use them. Otherwise profile it as coarse.
-        if beside[flagged[idx[sel[rows]]]].sum() < max(3, flagged[idx[sel]].sum() // 3):
+        elif beside[flagged[idx[sel[rows]]]].sum() < max(3, flagged[idx[sel]].sum() // 3):
             out.coarse[a:b] = flagged[a:b]
             continue
-        at = s[idx[sel[rows]]]
         stations = np.arange(a, b)
         # Between two cross-sections where the road is the line itself, the line's own heights stay.
         k = np.clip(np.searchsorted(at, s[stations], side="right") - 1, 0, len(at) - 1)
         off = beside[k] | beside[np.minimum(k + 1, len(at) - 1)]
-        out.z[stations[off]] = np.interp(s[stations[off]], at, picked[:, 1])
+        out.z[stations[off]] = np.interp(s[stations[off]], way_s, way_z)
         out.strip_offset[stations[off]] = np.interp(s[stations[off]], at, picked[:, 0])
         # The rest are on the line itself. Where that's steep across for long, it's on a bank with no road in reach.
         for i, j in _runs(flagged[stations] & ~off):
@@ -746,6 +807,13 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
             out.coarse[a:b] = True
             out.strip_offset[a:b] = np.nan
     return out
+
+
+def _unevenness(z: np.ndarray) -> float:
+    """How far evenly spaced heights climb and fall about the straight grade from the first to the last: twice a hump's
+    height, on the level or on a hill."""
+    step = np.diff(z)
+    return float(np.abs(step - step.mean()).sum()) if len(step) else 0.0
 
 
 def _strips(offsets: np.ndarray, h: np.ndarray, half: int) -> np.ndarray:

@@ -53,7 +53,7 @@ import shapely
 import shapely.prepared
 from scipy.spatial import cKDTree
 
-from mapcreator.core import closures, police_car
+from mapcreator.core import closures, kerbs, police_car
 from mapcreator.core import mesh as mesh_core
 from mapcreator.core import stubs as stubs_core
 from mapcreator.core.scene import Z_SIGN, LocalFrame, Material, Mesh
@@ -95,13 +95,17 @@ class TopSurface:
         for m in meshes:
             if not m.name.startswith(prefixes) or not len(boxes):
                 continue
-            t = m.positions.astype(float)[np.asarray(m.triangles)]
-            lo, hi = t[:, :, [0, 2]].min(axis=1), t[:, :, [0, 2]].max(axis=1)
-            near = np.zeros(len(t), bool)
-            a, z = lo.min(axis=0, initial=np.inf), hi.max(axis=0, initial=-np.inf)  # the mesh's own box, to skip most
-            for b in boxes[(boxes[:, 0] <= z[0]) & (boxes[:, 2] >= a[0]) & (boxes[:, 1] <= z[1]) & (boxes[:, 3] >= a[1])]:
-                near |= (lo[:, 0] <= b[2]) & (hi[:, 0] >= b[0]) & (lo[:, 1] <= b[3]) & (hi[:, 1] >= b[1])
-            tris.append(t[near])
+            x, z = (m.positions[:, k].astype(float) for k in (0, 2))
+            mine = boxes[(boxes[:, 0] <= x.max(initial=-np.inf)) & (boxes[:, 2] >= x.min(initial=np.inf))
+                         & (boxes[:, 1] <= z.max(initial=-np.inf)) & (boxes[:, 3] >= z.min(initial=np.inf))]
+            if not len(mine):  # the mesh's own box is off them all, as most are
+                continue
+            tri = np.asarray(m.triangles)
+            (x_lo, x_hi), (z_lo, z_hi) = _spans(x, tri), _spans(z, tri)
+            near = np.zeros(len(tri), bool)
+            for b in mine:
+                near |= (x_lo <= b[2]) & (x_hi >= b[0]) & (z_lo <= b[3]) & (z_hi >= b[1])
+            tris.append(m.positions[tri[near]].astype(float))
         self.tri = np.concatenate(tris) if tris else np.zeros((0, 3, 3))
         # Which triangles each cell has, all in arrays: the cells in order, and each one's stretch of `_of`. (Lists filled
         # triangle by triangle took a minute of a town's build with trams, Dec 2026.)
@@ -156,6 +160,13 @@ class TopSurface:
             h = np.maximum.reduceat(np.where(inside, h, -np.inf), start)
             out[idx] = np.where(np.isfinite(h), h + self.frame.h0, np.nan)
         return out.reshape(shape)
+
+
+def _spans(v: np.ndarray, tri: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The least and the most of `v` at each triangle's corners: a corner at a time, as numpy takes ten times as long over
+    an axis of three."""
+    a, b, c = v[tri[:, 0]], v[tri[:, 1]], v[tri[:, 2]]
+    return np.minimum(np.minimum(a, b), c), np.maximum(np.maximum(a, b), c)
 
 
 # -- the rules ---------------------------------------------------------------------------------------------------
@@ -223,6 +234,14 @@ def _road_near(c, section, centre: np.ndarray, tree: cKDTree) -> shapely.Geometr
     return shapely.union_all(shapely.make_valid(quads))
 
 
+def _kerb_m(section, centre: np.ndarray, tree: cKDTree) -> float:
+    """How far past the carriageway the road's own surface goes on within REACH_M of a point: a kerb's hidden ramp
+    (`kerbs.RAMP_M`), which is driven on like the rest of the road, or 0 where no kerb is near."""
+    near = tree.query_ball_point(centre, REACH_M)
+    kerbed = any(name in section and np.asarray(section[name], float)[near].any() for name in ("kerb_left", "kerb_right"))
+    return kerbs.RAMP_M if kerbed else 0.0
+
+
 @dataclass
 class _Stub:
     """A stub, as its closure needs it."""
@@ -232,6 +251,12 @@ class _Stub:
     pose: object  # stubs.pose
     half: float
     mates: shapely.Geometry | None = None  # the other side roads' carriageways in its cluster (`stubs._merge`)
+    kerb_m: float = 0.0  # how far the road's surface goes on past `road` (`_kerb_m`)
+
+    @property
+    def solid_clear_m(self) -> float:
+        """How far from `road` a solid thing stands: SOLID_CLEAR_M from the edge of all that's driven on."""
+        return SOLID_CLEAR_M + SOLID_SLACK_M + self.kerb_m
 
     def frame_at(self, d: float) -> tuple[np.ndarray, np.ndarray, float]:
         e, n, _, hd = self.pose(d)
@@ -421,7 +446,6 @@ def place(stubs: list[dict], junctions: list[dict], c, section, frame: LocalFram
         return road
 
     kits, records, closure_meshes, candidates = [], [], [], []
-    clear = SOLID_CLEAR_M + SOLID_SLACK_M
     carriageways = {id(rec): _carriageway(rec) for rec in stubs if rec.get("cluster") is not None}
 
     def mates_of(rec):
@@ -434,8 +458,9 @@ def place(stubs: list[dict], junctions: list[dict], c, section, frame: LocalFram
     for k, rec in enumerate(sorted(stubs, key=lambda r: (r["station_m"], r["junction"]))):
         j = by_id.get(rec["junction"], {"id": rec["junction"]})
         outline = shapely.Polygon(rec["outline"]).buffer(0)
-        st = _Stub(rec, outline, road_for(rec, np.asarray(outline.centroid.coords[0])),
-                   stubs_core.pose(rec), float(rec["rows"]["half_m"][0]), mates_of(rec))
+        middle = np.asarray(outline.centroid.coords[0])
+        st = _Stub(rec, outline, road_for(rec, middle), stubs_core.pose(rec), float(rec["rows"]["half_m"][0]),
+                   mates_of(rec), _kerb_m(section, middle, tree))
         level = rec.get("closure") if rec.get("closure") in closures.LEVELS else "minor"
         overshoot = is_overshoot(j, rec, s, heading, reverses) if "angle_deg" in j else False
         origin = st.origin()
@@ -449,7 +474,7 @@ def place(stubs: list[dict], junctions: list[dict], c, section, frame: LocalFram
             half_depth = closures.BALE[2] / 2 + closures.BALE_STAGGER_M
             z = origin + lines["obstacle"]
             near = min(st.clearance(z + dz, lo, hi) for dz in (-half_depth, half_depth))
-            if not whole or near < clear:
+            if not whole or near < st.solid_clear_m:
                 obstacle, note = "boards", f"bales within {SOLID_CLEAR_M:.0f} m of the road: boards instead"
 
         def centre_of(z, st=st, spans=spans, lines=lines, origin=origin):
@@ -500,7 +525,7 @@ def place(stubs: list[dict], junctions: list[dict], c, section, frame: LocalFram
             copy = _place_car(car, e, n, hd, top, frame, len(cars))
             xy = _xy([m for m in copy if not m.renderable], frame)
             pts = shapely.points(xy)
-            far = st.road.is_empty or float(shapely.distance(st.road, pts).min()) >= clear
+            far = st.road.is_empty or float(shapely.distance(st.road, pts).min()) >= st.solid_clear_m
             on_stub = bool(shapely.contains_xy(st.outline.buffer(CAR_ON_STUB_M), xy[:, 0], xy[:, 1]).all())
             if far and on_stub:
                 cars += copy
@@ -853,7 +878,7 @@ def place_tracks(driveways: list[dict], c, section, frame: LocalFrame, top: TopS
         if mouth is not None:
             mouths.append(mouth)
         records.append({"driveway": rec["id"], "name": rec.get("name"), "at_m": rec["at_m"], "side": rec.get("side"),
-                        "level": "limited", "origin_m": round(origin, 1),
+                        "level": "limited", "edge_m": round(edge, 1), "origin_m": round(origin, 1),
                         **({"batter_m": round(foot, 1)} if foot is not None else {}),
                         "elements": {name: {"d_m": round(origin + zz, 1),
                                             "width_m": round(spans[name][1] - spans[name][0], 2),

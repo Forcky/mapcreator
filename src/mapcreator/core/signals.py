@@ -420,7 +420,9 @@ def _legs(g, node: int, route_xy: np.ndarray, k: int) -> list[dict]:
         legs.append({"way_id": int(g.ways[int(g.seg_way[j])]["id"]), "highway": tags.get("highway"),
                      "name": tags.get("name"), "route": route, "side": side,
                      "heading": round(math.atan2(vec[1], vec[0]), 4), "inbound": inbound,
-                     "lanes": lanes_in(tags, inbound_along_way), "crossing": False, "stop_m": None})
+                     "outbound": bool(g.seg_rev[j]) if inbound_along_way else bool(g.seg_fwd[j]),
+                     "lanes": lanes_in(tags, inbound_along_way), "crossing": False, "crossing_m": None,
+                     "stop_m": None})
     return legs
 
 
@@ -445,6 +447,8 @@ def _crossings_on_legs(site: dict, here: np.ndarray, crossings: list[dict], cxy:
         leg = _leg_for(site, p - here)
         if leg is not None:
             leg["crossing"] = True
+            if leg["crossing_m"] is None or dist < leg["crossing_m"]:
+                leg["crossing_m"] = round(float(dist), 2)
             site["crossings"].append(int(m["id"]))
     site["crossings"].sort()
     site["crossings_mapped"] = bool(site["crossings"])
@@ -926,7 +930,7 @@ class Built:
 class _Road:
     """The centreline's stations and what a post needs from them."""
 
-    def __init__(self, s, xy, z, heading, half_l, half_r, slope_l, slope_r, kerbs=None):
+    def __init__(self, s, xy, z, heading, half_l, half_r, slope_l, slope_r, kerbs=None, clear=None):
         self.s, self.xy, self.z = np.asarray(s, float), np.asarray(xy, float), np.asarray(z, float)
         self.heading = np.asarray(heading, float)
         self.half = {"L": np.asarray(half_l, float), "R": np.asarray(half_r, float)}
@@ -934,6 +938,11 @@ class _Road:
         # Kerbed town stretches (`core.kerbs.Kerbs`), or None: there every post stands on the footpath,
         # `kerbs.POST_BEHIND_M` behind the kerb face, whatever it would stand at on a verge.
         self.kerbs = kerbs
+        # How far beyond the road's edge a post stands on the verge at the least, per side and station, or None: behind
+        # a sealed shoulder (`shoulders.posts`).
+        self.clear = clear
+        # And how much further just past where the road narrows (`furniture.narrowing`).
+        self.back = {side: furniture.narrowing(self.s, half) for side, half in self.half.items()}
 
     def index(self, station: float) -> int:
         return int(np.clip(np.searchsorted(self.s, station), 0, len(self.s) - 1))
@@ -944,17 +953,24 @@ class _Road:
     def left(self, i: int) -> np.ndarray:
         return np.array([-math.sin(self.heading[i]), math.cos(self.heading[i])])
 
-    def place(self, i: int, side: str, beyond: float) -> tuple[float, float, float]:
-        """A post's place `beyond` the road's edge on the verge at station i, and the ground's height there; on a
-        kerbed stretch, on the footpath `kerbs.POST_BEHIND_M` behind the kerb face instead (Q10)."""
+    def verge(self, i: int, side: str, beyond: float) -> float:
+        """How far beyond the road's edge a post meant to stand `beyond` it stands on the verge at station i."""
+        return beyond if self.clear is None else max(beyond, float(self.clear[side][i]))
+
+    def place(self, i: int, side: str, beyond: float,
+              behind: float = kerbs_core.POST_BEHIND_M) -> tuple[float, float, float]:
+        """A post's place `beyond` the road's edge on the verge at station i (`verge`), and the ground's height there; on
+        a kerbed stretch, on the footpath `behind` the kerb face instead (Q10). Further out just past where the road
+        narrows: a street name post in Adelaide stood in the way of cars along the wider road's edge."""
         sign = 1.0 if side == "L" else -1.0
         edge_h = self.z[i] - self.slope[side][i] * self.half[side][i]
-        kerbed = self.kerbs.offset(side, i, kerbs_core.POST_BEHIND_M) if self.kerbs is not None else None
+        kerbed = self.kerbs.offset(side, i, behind) if self.kerbs is not None else None
         if kerbed is not None:
-            beyond = kerbed
+            beyond = kerbed + float(self.back[side][i])
             self.kerbs.placed.add((side, int(i)))
             h = edge_h + self.kerbs.rise(side, i, beyond)
         else:
+            beyond = self.verge(i, side, beyond) + float(self.back[side][i])
             h = edge_h - beyond * VERGE_FALL
         off = self.half[side][i] + beyond
         e, n = self.xy[i] + self.left(i) * sign * off

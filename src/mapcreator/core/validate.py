@@ -148,7 +148,9 @@ JUNCTION_CLEAR = (("guard rails", ("RAIL_", "1WALL_RAIL_"), "mouth"),
                   ("bus stop colliders", ("1WALL_BUSSTOP_",), "mouth"),
                   # The street lights' columns, kept off the same mouths (`core.street_lights`); their arms reach over
                   # the road.
-                  ("street light column colliders", ("1WALL_STREETLIGHT_",), "mouth"))
+                  ("street light column colliders", ("1WALL_STREETLIGHT_",), "mouth"),
+                  # The mapped fences and walls, cut where a side road opens (`core.mapped_fences`).
+                  ("fences", ("FENCING_", "1WALL_FENCE_"), "mouth"))
 
 
 # The closures on the stubs (`core.stub_closures`): their visual meshes, and their colliders, which are solid (WALL).
@@ -316,7 +318,7 @@ AI_KERB_MIN_M = racing_line.EDGE_MARGIN_M + kerbs.AI_EXTRA_M - kerbs.CHANNEL_M -
 SPAWN_KERB_MIN_M = 0.5  # every spawn at least this clear of a kerb's ramp, between the kerbs
 # What stands on a footpath and must keep off the ramp: tree trunks', signal posts' and signs' colliders.
 KERB_COLLIDERS = (TRUNK_MESH, "1WALL_SIGNAL_", "1WALL_SIGN_", "1WALL_PARKING_", "1WALL_BUSSTOP_",
-                  "1WALL_STREETLIGHT_")
+                  "1WALL_STREETLIGHT_", "1WALL_FENCE_")
 
 
 def kerb_checks(rep: Report, label: str, data: dict, dummies: dict, line: ai_line.AiLine) -> None:
@@ -720,6 +722,14 @@ def pit_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine, *, 
                             "lap: there's no room beside the road")
 
 
+def numbering_checks(rep: Report, label: str, names) -> None:
+    """The pit boxes and grid spots are numbered from 0 with none missing: an online server lets in no more cars than come
+    before a gap (https://assettocorsamods.net/threads/problem-my-project-map-in-multiplayer.1980/)."""
+    for kind in ("AC_PIT_", "AC_START_"):
+        numbers = sorted(int(n.removeprefix(kind)) for n in names if re.fullmatch(kind + r"\d+", n))
+        rep.check(numbers == list(range(len(numbers))), f"{label}: {kind}0 to {len(numbers) - 1}, with no number missing")
+
+
 def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: Path, *,
                    allow_tight_bends: bool = False, road_radius: tuple[np.ndarray, np.ndarray] | None = None,
                    signed_decks: dict[str, float] | None = None) -> None:
@@ -742,6 +752,7 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
         h = road.height(x, z, below=y + 1.0)  # the road under it, not one under the route's bridge
         ok = h is not None and SPAWN_HEIGHT[0] <= y - h <= SPAWN_HEIGHT[1]
         rep.check(ok, f"{label}: {name} sits {('%.2f m' % (y - h)) if h is not None else 'off the road'} above the road")
+    numbering_checks(rep, label, dummies)
     starts = np.array([d["matrix"][3, :3] for n, d in sorted(dummies.items()) if re.fullmatch(r"AC_START_\d+", n)])
     if len(starts) > 1:
         gaps = np.linalg.norm(starts[:, None, [0, 2]] - starts[None, :, [0, 2]], axis=2)
@@ -753,7 +764,7 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
         if not found:
             continue
         # Every corner, not just the trunk's or pole's centre: a prism standing on the road edge is caught too.
-        xz = np.unique(np.concatenate([m["vertices"]["pos"][:, [0, 2]] for m in found]).round(2), axis=0)
+        xz = np.unique(np.concatenate([_corners(m["vertices"]["pos"]) for m in found]), axis=0)
         on_road = int(road.covers(xz).sum())
         rep.check(on_road == 0, f"{label}: {what} colliders clear of the road ({on_road} corners over it)")
         spawns = np.array([d["matrix"][3, [0, 2]] for n, d in dummies.items() if SPAWN.match(n)])
@@ -944,6 +955,10 @@ def _grid_in(area: shapely.Geometry, step: float) -> np.ndarray:
 # quarters of its length; and only within GROUND_NEAR_M of a road, which keeps the world's edge, hundreds of metres out
 # (`core.reach.TERRAIN_M`), out of it.
 GROUND_PROBE_M = 0.02
+# Two triangles that meet along a line where only one of them has a corner part there by the rounding of the file's 32-bit
+# numbers, a tenth of a millimetre. A point that falls right on such a line isn't in a hole: this far to each side it's on
+# the ground.
+GROUND_SEAM_M = 0.001
 GROUND_NEAR_M = 100.0
 
 
@@ -959,26 +974,18 @@ def ground_holes(data: dict, near_m: float = GROUND_NEAR_M) -> tuple[np.ndarray,
     Pieces of ground meet along shared vertices, so an edge only one triangle has (an open edge, its corners matched
     to the millimetre) is the world's edge, an edge of a piece lying over another (covered beyond it), or a hole's.
     Returns the uncovered points (AC x/z) and how many open edges were looked at."""
-    tris = [nd["vertices"]["pos"].astype(float)[nd["indices"].reshape(-1, 3)] for nd in data["nodes"]
-            if nd["class"] == 2 and is_ground_mesh(nd["name"])]
+    ground = [nd for nd in data["nodes"] if nd["class"] == 2 and is_ground_mesh(nd["name"])]
     roads = [nd["vertices"]["pos"][:, [0, 2]].astype(float) for nd in data["nodes"]
              if nd["class"] == 2 and is_road_mesh(nd["name"])]
-    if not tris or not roads:
+    if not ground or not roads:
         return np.zeros((0, 2)), 0
-    tri = np.concatenate(tris)
-    xz = tri[:, :, [0, 2]]
-    area = ((xz[:, 1, 0] - xz[:, 0, 0]) * (xz[:, 2, 1] - xz[:, 0, 1])
-            - (xz[:, 2, 0] - xz[:, 0, 0]) * (xz[:, 1, 1] - xz[:, 0, 1]))
-    flat = tri[np.abs(area) > 1e-9]  # a wall standing in the ground covers nothing in plan
-    vid = _same_corners(np.round(flat.reshape(-1, 3) * 1000).astype(np.int64)).reshape(-1, 3)
-    a, b = vid, np.roll(vid, -1, axis=1)  # each triangle's edges k -> k + 1
-    lo, hi = np.minimum(a, b).ravel(), np.maximum(a, b).ravel()
-    key = lo * (int(vid.max()) + 1) + hi
-    _, inv, count = np.unique(key, return_inverse=True, return_counts=True)
-    edge = np.flatnonzero(count[inv] == 1)  # as (triangle * 3 + k)
-    t, k = edge // 3, edge % 3
-    fxz = flat[:, :, [0, 2]]
-    p, q, r = fxz[t, k], fxz[t, (k + 1) % 3], fxz[t, (k + 2) % 3]
+    # A long road's ground has millions of triangles, so what's worked out for all of them at once is kept to a few
+    # numbers each: their corners as places in one list of points, and never the corners' positions.
+    pos = np.concatenate([nd["vertices"]["pos"] for nd in ground])  # float32, as in the file
+    first = np.cumsum([0] + [len(nd["vertices"]["pos"]) for nd in ground])
+    flat = np.concatenate([_covering(nd) + at for nd, at in zip(ground, first)]).astype(np.int32)
+    p, q, r = (pos[c][:, [0, 2]].astype(float) for c in _open_edges(pos, flat))
+    del flat
     near = cKDTree(np.concatenate(roads)).query((p + q) / 2, distance_upper_bound=near_m, workers=cpus.count())[0]
     p, q, r = p[near <= near_m], q[near <= near_m], r[near <= near_m]
     if not len(p):
@@ -988,11 +995,46 @@ def ground_holes(data: dict, near_m: float = GROUND_NEAR_M) -> tuple[np.ndarray,
     out *= np.where(((r - p) * out).sum(axis=1) > 0, -1.0, 1.0)[:, None]  # away from the triangle
     probes = np.concatenate([p + d * f + out * GROUND_PROBE_M for f in (0.25, 0.5, 0.75)])
     # Only the triangles that could cover a probe.
-    cen = xz.mean(axis=1)
-    reach = np.hypot(*(xz - cen[:, None, :]).transpose(2, 0, 1)).max(axis=1)
-    gap = cKDTree(probes).query(cen, workers=cpus.count())[0]
-    cover = _Cover(tri[gap <= reach + 0.01])
-    return probes[np.isnan(cover.top(probes))], len(p)
+    beyond, reachable = cKDTree(probes), []
+    for nd in ground:
+        tri = nd["vertices"]["pos"].astype(float)[nd["indices"].reshape(-1, 3)]
+        xz = tri[:, :, [0, 2]]
+        cen = xz.mean(axis=1)
+        reach = np.hypot(*(xz - cen[:, None, :]).transpose(2, 0, 1)).max(axis=1)
+        reachable.append(tri[beyond.query(cen, workers=cpus.count())[0] <= reach + 0.01])
+    cover = _Cover(np.concatenate(reachable))
+    holes = probes[np.isnan(cover.top(probes))]
+    around = holes[:, None, :] + GROUND_SEAM_M * np.array([(1, 0), (-1, 0), (0, 1), (0, -1)])
+    bare = np.isnan(cover.top(around.reshape(-1, 2))).reshape(-1, 4)  # two of the four are, on a seam along an axis
+    return holes[bare.sum(axis=1) > 2], len(p)
+
+
+def _covering(nd: dict) -> np.ndarray:
+    """A mesh's triangles, as three places each in its vertices, but for those that cover nothing in plan (a wall
+    standing in the ground)."""
+    idx = nd["indices"].reshape(-1, 3).astype(np.int64)
+    xz = nd["vertices"]["pos"][:, [0, 2]].astype(float)[idx]
+    area = ((xz[:, 1, 0] - xz[:, 0, 0]) * (xz[:, 2, 1] - xz[:, 0, 1])
+            - (xz[:, 2, 0] - xz[:, 0, 0]) * (xz[:, 1, 1] - xz[:, 0, 1]))
+    return idx[np.abs(area) > 1e-9]
+
+
+def _open_edges(pos: np.ndarray, tri: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The edges only one triangle has, matched to the millimetre: each one's two ends and its triangle's third corner,
+    as places in `pos`, in the triangles' order."""
+    used = np.unique(tri)
+    at = np.zeros(len(pos), dtype=np.int64)
+    at[used] = _same_corners(np.round(pos[used].astype(float) * 1000).astype(np.int64))
+    many = int(at.max(initial=0)) + 1
+    a, b = at[tri], at[np.roll(tri, -1, axis=1)]  # each triangle's edges k -> k + 1
+    key = np.minimum(a, b).ravel() * many + np.maximum(a, b).ravel()
+    del a, b
+    order = np.argsort(key)
+    key = key[order]
+    new = np.concatenate([[True], key[1:] != key[:-1], [True]])  # where a run of the same edge begins
+    edge = np.sort(order[new[1:] & new[:-1]])  # as (triangle * 3 + k)
+    t, k = edge // 3, edge % 3
+    return tri[t, k], tri[t, (k + 1) % 3], tri[t, (k + 2) % 3]
 
 
 def _same_corners(corners: np.ndarray) -> np.ndarray:
@@ -1060,6 +1102,7 @@ def stub_check(st: dict, s, xy, heading, half_l, half_r, frame) -> StubCheck:
 # round the road, and one on it is a fault to fix, not to hide.
 NET_COLLIDERS = (("tree", TRUNK_MESH), ("power", POWER_COLLIDER), ("signal post", "1WALL_SIGNAL_"),
                  ("regulatory sign post", "1WALL_SIGN_"), ("parking sign post", "1WALL_PARKING_"),
+                 ("parked car", "1WALL_PARKED_"), ("goal post", "1WALL_SPORTS_"),
                  ("bus stop post and shelter", "1WALL_BUSSTOP_"), ("silo, tank and tower", LANDMARK_COLLIDER))
 
 
@@ -1075,12 +1118,26 @@ def _components(tri: np.ndarray, n: int) -> np.ndarray:
     return connected_components(graph, directed=False)[1]
 
 
+def _corners(pos: np.ndarray) -> np.ndarray:
+    """A scenery collider's corners in x/z as they're checked against the road: as the file has them (32-bit floats), to
+    the centimetre."""
+    return np.asarray(pos, np.float32)[:, [0, 2]].astype(float).round(2)
+
+
+def keeps_off_spawns(meshes: list) -> np.ndarray:
+    """The corners (AC x and z) of every collider of a track's scene meshes that has to stand TRUNK_SPAWN_CLEARANCE_M or
+    more from a spawn, as the checks take them."""
+    prefixes = tuple(prefix for _, prefix in SCENERY_COLLIDERS + CLOSURE_COLLIDERS)
+    found = [_corners(m.positions) for m in meshes if m.name.startswith(prefixes)]
+    return np.concatenate(found) if found else np.zeros((0, 2))
+
+
 def drop_colliders_on_road(meshes: list, road_meshes: list) -> tuple[list, list[dict]]:
     """A safety net before validation, so a public build never fails on a misplaced tree or post: `meshes` (scene
-    meshes, AC axes) less every piece of a scenery collider (`NET_COLLIDERS`: one trunk's prism, one post's box) with a
-    corner over the drivable road (`road_meshes`' road surfaces, as `RoadSurface` reads them), the check the validator
-    makes. Returns the meshes, a mesh with nothing left dropped, and a record of each piece dropped: what it was, its
-    mesh and its centre (AC x, y, z)."""
+    meshes, AC axes) less every piece of a scenery collider (`NET_COLLIDERS`: one trunk's prism, one post's box, its
+    faces' corners shared or not) with a corner over the drivable road (`road_meshes`' road surfaces, as `RoadSurface`
+    reads them), the check the validator makes, at the corners it takes (`_corners`) too. Returns the meshes, a mesh with
+    nothing left dropped, and a record of each piece dropped: what it was, its mesh and its centre (AC x, y, z)."""
     road = RoadSurface(mesh_nodes(road_meshes)["nodes"])
     if road.tree is None:
         return list(meshes), []
@@ -1091,8 +1148,10 @@ def drop_colliders_on_road(meshes: list, road_meshes: list) -> tuple[list, list[
             out.append(m)
             continue
         pos = np.asarray(m.positions, float)
-        label = _components(m.triangles, len(pos))
-        over = road.covers(pos[:, [0, 2]])
+        # A box's faces have corners of their own at the same places: one piece, dropped whole.
+        same = np.unique(pos.round(3), axis=0, return_inverse=True)[1].reshape(-1)
+        label = _components(same[np.asarray(m.triangles)], int(same.max()) + 1)[same]
+        over = road.covers(pos[:, [0, 2]]) | road.covers(_corners(pos))
         bad = np.unique(label[over])
         if not len(bad):
             out.append(m)
@@ -1148,6 +1207,20 @@ def mesh_nodes(meshes) -> dict:
                        "indices": np.asarray(m.triangles).ravel(), "renderable": int(m.renderable)} for m in meshes]}
 
 
+def _triangles_near(node: dict, boxes: np.ndarray) -> np.ndarray:
+    """A mesh node's triangles (n, 3 corners, x y z) whose own box in plan meets one of `boxes` (minx, minz, maxx,
+    maxz)."""
+    p = node["vertices"]["pos"].astype(float)
+    a, z = p.min(axis=0, initial=np.inf), p.max(axis=0, initial=-np.inf)  # the mesh's own box, to skip most
+    boxes = boxes[(boxes[:, 0] <= z[0]) & (boxes[:, 2] >= a[0]) & (boxes[:, 1] <= z[2]) & (boxes[:, 3] >= a[2])]
+    if not len(boxes):
+        return np.zeros((0, 3, 3))
+    t = p[node["indices"].reshape(-1, 3)]
+    lo, hi = t[:, :, [0, 2]].min(axis=1), t[:, :, [0, 2]].max(axis=1)
+    return t[((lo[:, None, 0] <= boxes[None, :, 2]) & (hi[:, None, 0] >= boxes[None, :, 0])
+              & (lo[:, None, 1] <= boxes[None, :, 3]) & (hi[:, None, 1] >= boxes[None, :, 1])).any(axis=1)]
+
+
 def stub_failures(data: dict, stubs: list[tuple[object, StubCheck]]) -> dict[object, list[str]]:
     """What's wrong with each stub, by its key: `STUB_FAULTS`' keys, none if it's sound. Each is drawn as road along
     its centreline; joined to the mainline's road and its own ribbon with no gap and no step across the seam; has no
@@ -1157,15 +1230,7 @@ def stub_failures(data: dict, stubs: list[tuple[object, StubCheck]]) -> dict[obj
     boxes = np.array([j.paved.buffer(STUB_GROUND_REACH_M + 2.0).bounds for _, j in stubs])
 
     def triangles(select) -> np.ndarray:
-        out = []
-        for nd in data["nodes"]:
-            if nd["class"] != 2 or not select(nd["name"]):
-                continue
-            t = nd["vertices"]["pos"].astype(float)[nd["indices"].reshape(-1, 3)]
-            lo, hi = t[:, :, [0, 2]].min(axis=1), t[:, :, [0, 2]].max(axis=1)
-            near = ((lo[:, None, 0] <= boxes[None, :, 2]) & (hi[:, None, 0] >= boxes[None, :, 0])
-                    & (lo[:, None, 1] <= boxes[None, :, 3]) & (hi[:, None, 1] >= boxes[None, :, 1])).any(axis=1)
-            out.append(t[near])
+        out = [_triangles_near(nd, boxes) for nd in data["nodes"] if nd["class"] == 2 and select(nd["name"])]
         return np.concatenate(out) if out else np.zeros((0, 3, 3))
 
     road = _Cover(triangles(is_road_mesh))
@@ -1190,6 +1255,31 @@ def stub_failures(data: dict, stubs: list[tuple[object, StubCheck]]) -> dict[obj
     return out
 
 
+def ground_near_decks(data: dict, bridges: list[tuple[object, BridgeCheck]]) -> dict[object, np.ndarray]:
+    """Where the ground (verge, skirt or terrain) stands within BRIDGE_GROUND_CLEAR_M of each open deck's underside, by
+    the bridge's key: the rows of its `underside` nearest those places, in order. Only the decks with any."""
+    decks = [b.deck for _, b in bridges if b.deck is not None]
+    if not decks:
+        return {}
+    boxes = np.array([d.bounds for d in decks])
+    tris = [_triangles_near(nd, boxes) for nd in data["nodes"]
+            if nd["class"] == 2 and nd["name"][:1].isdigit() and "GRASS" in nd["name"]]
+    ground = _Cover(np.concatenate(tris) if tris else np.zeros((0, 3, 3)))
+    out = {}
+    for key, b in bridges:
+        if b.deck is None or b.underside is None:
+            continue
+        pts = _grid_in(b.deck, BRIDGE_SAMPLE_M)
+        if len(pts):
+            along, under = b.underside
+            _, i = cKDTree(along).query(pts)
+            top = ground.top(pts)
+            near = np.isfinite(top) & (top > under[i] - BRIDGE_GROUND_CLEAR_M)
+            if near.any():
+                out[key] = np.unique(i[near])
+    return out
+
+
 def bridge_failures(data: dict, bridges: list[tuple[object, BridgeCheck]]) -> dict[object, list[str]]:
     """What's wrong with each of the route's own bridges, by its key: `BRIDGE_FAULTS`' keys, none if it's sound. Every
     row of each parapet's face has a collider vertex on it (`collider_gap`), and over an open deck's plan no ground
@@ -1199,20 +1289,7 @@ def bridge_failures(data: dict, bridges: list[tuple[object, BridgeCheck]]) -> di
     walls = [nd["vertices"]["pos"][:, [0, 2]].astype(float) for nd in data["nodes"]
              if nd["class"] == 2 and nd["name"].startswith(BRIDGE_COLLIDER)]
     wall_tree = cKDTree(np.vstack(walls)) if walls else None
-    decks = [b.deck for _, b in bridges if b.deck is not None]
-    ground = None
-    if decks:
-        boxes = np.array([d.bounds for d in decks])
-        tris = []
-        for nd in data["nodes"]:
-            if nd["class"] != 2 or not (nd["name"][:1].isdigit() and "GRASS" in nd["name"]):
-                continue
-            tri = nd["vertices"]["pos"].astype(float)[nd["indices"].reshape(-1, 3)]
-            lo, hi = tri[:, :, [0, 2]].min(axis=1), tri[:, :, [0, 2]].max(axis=1)
-            near = ((lo[:, None, 0] <= boxes[None, :, 2]) & (hi[:, None, 0] >= boxes[None, :, 0])
-                    & (lo[:, None, 1] <= boxes[None, :, 3]) & (hi[:, None, 1] >= boxes[None, :, 1])).any(axis=1)
-            tris.append(tri[near])
-        ground = _Cover(np.concatenate(tris) if tris else np.zeros((0, 3, 3)))
+    near = ground_near_decks(data, bridges)
     out: dict[object, list[str]] = {}
     for key, b in bridges:
         faults = []
@@ -1222,14 +1299,8 @@ def bridge_failures(data: dict, bridges: list[tuple[object, BridgeCheck]]) -> di
             if (gap > BRIDGE_COLLIDER_GAP_M).any():
                 faults.append("collider_gap")
                 break
-        if b.deck is not None and b.underside is not None and ground is not None:
-            pts = _grid_in(b.deck, BRIDGE_SAMPLE_M)
-            if len(pts):
-                along, under = b.underside
-                _, i = cKDTree(along).query(pts)
-                top = ground.top(pts)
-                if (np.isfinite(top) & (top > under[i] - BRIDGE_GROUND_CLEAR_M)).any():
-                    faults.append("ground_above")
+        if key in near:
+            faults.append("ground_above")
         out[key] = faults
     return out
 

@@ -108,6 +108,12 @@ class Job(BaseModel):
     # Made-up spectators, only where asked for: groups beside a rally stage (`core.spectators`), or a crowd on a race
     # track's banks and stands (`core.race.crowd`). A circuit on public roads gets none.
     spectators: bool = False
+    # The speed humps, raised tables and speed cushions mapped on the road (`core.speed_humps`), only where asked for: AI
+    # cars take them far too fast. A race track has none.
+    speed_humps: bool = False
+    # Lighter trees, for VR and older PCs: fewer away from the road (`treefx.thinned`). Only the tree list differs: the road
+    # and everything a car can hit are the same, so are lap times, and a server takes players with either.
+    lighter_trees: bool = False
     # A closed circuit (`core.circuit`): the waypoints go round a loop and end where they began (the last is the first
     # again), and the track has counted laps instead of a start and a finish.
     circuit: bool = False
@@ -163,6 +169,17 @@ def public_track_id(slug: str, route_hash: str) -> str:
     """
     base = re.sub(r"[^a-z0-9_]", "", slug.removeprefix(PUBLIC_PREFIX))[:20].strip("_") or "road"
     return f"{PUBLIC_PREFIX}{base}_{route_hash[:8]}"
+
+
+# The page's name for a road nobody named (`fallbackId` in app.js), and `public_track_id`'s.
+_NAMELESS = re.compile(r"track_[a-z0-9]{6}|road")
+
+
+def name_from_id(track_id: str) -> str:
+    """What to call a road with no name on the map: the name its track was given, or that it has none. A hosted build's
+    id has a prefix and a hash round it (`public_track_id`), which belong to the folder and not in the game's menu."""
+    base = re.sub(rf"^{PUBLIC_PREFIX}(.+)_[0-9a-f]{{8}}$", r"\1", track_id)
+    return "Unnamed road" if _NAMELESS.fullmatch(base) else base.replace("_", " ").title()
 
 
 def load_job(path: Path) -> Job:

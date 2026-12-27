@@ -110,6 +110,9 @@ TURN_KMH = (60.0, 70.0, 80.0)
 TURN_RAD_S = (0.04, 0.035, 0.025)
 TURN_TIMES = 2.0
 TURN_SLOWEST_MS = 8.0
+# Nor faster than 7 points in 20 m, however slow the road: cars take a hill road faster than its planned speed, and
+# Springbrook Road, Queensland, rolled them at 10.8 degrees a second in the game where one half turned 8.7 points.
+TURN_MOST = 0.07 / 20.0  # per metre
 # The camber limit by carriageway width: NARROW_CAMBER at or under NARROW_CAMBER_WIDTH_M, MAX_SUPERELEVATION at or
 # over FULL_CAMBER_WIDTH_M, straight between (`camber_limit`). On a 4 m road the DEM's two camber samples are 3 m
 # apart and catch the hillside and the cut and fill beside the road: over a third of Lower Swamp Road read 7% or
@@ -326,10 +329,34 @@ def settle(labels: list, lengths: list[float], fallback: list, min_run_m: float 
         out[st[k][1]:st[k][2]] = [max(beside, key=lambda s: s[3])[0]] * (st[k][2] - st[k][1])
 
 
+# The roads that have no painted lines unless something mapped says so (`unmarked_street`).
+LOCAL_STREETS = ("residential", "living_street", "unclassified")
+
+
+def unmarked_street(tags: dict) -> bool:
+    """Whether a sealed road is a local street with no painted lines, down its middle or along its edges:
+    `lane_markings=no`, or nothing mapped that says it has any.
+
+    Where OpenStreetMap says either way, 5,030 of 5,056 km of residential streets with no `lanes` tag have no lane
+    markings, and 525 of 538 km of unclassified roads, much the same in every state. With `lanes=2` it's 2,159 of 2,386
+    km of residential streets, but only 150 of 235 km of unclassified roads, so those keep their line. (Dec 2026, the
+    sealed roads round random places in every state.) Edge lines aren't mapped: that such a street has none is an
+    estimate.
+    """
+    if tags.get("highway") not in LOCAL_STREETS:
+        return False
+    if tags.get("lane_markings"):
+        return tags["lane_markings"] == "no"
+    if any(tags.get(k) for k in tags if k.startswith(("turn:lanes", "lanes:"))):
+        return False
+    return str(tags.get("lanes") or "") in ("", "1") + (("2",) if tags["highway"] != "unclassified" else ())
+
+
 def single_lane(tags: dict, width_m: float, unsealed: bool) -> bool:
     """Whether a run looks like one lane.
 
-    - On a seal that means no centre line: `lanes=1` or `lane_markings=no`. The edge lines stay.
+    - On a seal that means no centre line: `lanes=1`, or `lane_markings=no` on a road that isn't a local street
+      (`unmarked_street`: as wide as two lanes, and drawn as such with no lines). The edge lines stay.
     - On gravel it means one pair of wheel paths with a grass strip between them: `lanes=1`, `narrow=yes`, or no
       `lanes` tag and narrower than SINGLE_LANE_BELOW_M as mapped (the unclassified default, 5.0 m, is; tertiary,
       5.5 m, isn't). OSM's lanes page likewise assumes one lane for unclassified roads and tracks.
@@ -340,7 +367,7 @@ def single_lane(tags: dict, width_m: float, unsealed: bool) -> bool:
     if tags.get("highway") == "raceway":
         return not unsealed  # no centre line on a sealed one; on dirt no pair of wheel paths either
     if not unsealed:
-        return lanes == "1" or tags.get("lane_markings") == "no"
+        return lanes == "1" or tags.get("lane_markings") == "no" and tags.get("highway") not in LOCAL_STREETS
     if lanes.isdigit():
         return int(lanes) == 1
     return tags.get("narrow") == "yes" or width_m < SINGLE_LANE_BELOW_M
@@ -353,6 +380,7 @@ class RunSection:
     width_m: float  # as mapped, before the job's width option
     width_source: str
     style: int  # index into STYLES
+    bare: bool = False  # sealed, with no painted lines at all (`unmarked_street`)
 
 
 def run_sections(tags: list[dict], lengths: list[float]) -> list[RunSection]:
@@ -374,10 +402,12 @@ def run_sections(tags: list[dict], lengths: list[float]) -> list[RunSection]:
     surface = settle(labels, lengths, fallback)
     widths = [width_from_tags(t, loose(s)) for t, s in zip(tags, surface)]
     single = [single_lane(t, w, loose(s)) for t, (w, _), s in zip(tags, widths, surface)]
+    bare = [unmarked_street(t) for t in tags]
     for _, a, b, _ in _stretches(surface, lengths):
         single[a:b] = settle(single[a:b], lengths[a:b], single[a:b])
-    return [RunSection(s, o is not None, w, src, style_for(s, one))
-            for s, o, (w, src), one in zip(surface, own, widths, single)]
+        bare[a:b] = settle(bare[a:b], lengths[a:b], bare[a:b])
+    return [RunSection(s, o is not None, w, src, style_for(s, one), none and not loose(s))
+            for s, o, (w, src), one, none in zip(surface, own, widths, single, bare)]
 
 
 def run_lengths(s: np.ndarray, run: np.ndarray, n_runs: int) -> np.ndarray:
@@ -558,10 +588,36 @@ def _changing_slowly(e: np.ndarray, ramp: np.ndarray) -> np.ndarray:
 def steady_camber(s: np.ndarray, e: np.ndarray, speed: np.ndarray) -> np.ndarray:
     """The camber `e` changing no faster than a car at `speed` (m/s, per station) can be turned about its length
     (TURN_RAD_S, TURN_TIMES), and rounded where it starts and stops changing."""
+    return eased(s, _changing_slowly(e, _ramp(s, _turning(speed))), MOTORWAY_ROUND_M)
+
+
+def _turning(speed: np.ndarray) -> np.ndarray:
+    """The fastest the camber may change, per metre, at `speed` (m/s, per station)."""
     speed = np.asarray(speed, dtype=float)
-    rate = TURN_TIMES * np.interp(speed * 3.6, TURN_KMH, TURN_RAD_S) / np.maximum(speed, TURN_SLOWEST_MS)
-    ramp = np.r_[0.0, np.cumsum((rate[1:] + rate[:-1]) / 2 * np.diff(s))]
-    return eased(s, _changing_slowly(e, ramp), MOTORWAY_ROUND_M)
+    return np.minimum(TURN_TIMES * np.interp(speed * 3.6, TURN_KMH, TURN_RAD_S) / np.maximum(speed, TURN_SLOWEST_MS),
+                      TURN_MOST)
+
+
+def _ramp(s: np.ndarray, rate: np.ndarray) -> np.ndarray:
+    """What `rate` (per metre, per station) adds up to along `s`."""
+    return np.r_[0.0, np.cumsum((rate[1:] + rate[:-1]) / 2 * np.diff(s))]
+
+
+def steady_crown(s: np.ndarray, e: np.ndarray, crown: np.ndarray, speed: np.ndarray) -> np.ndarray:
+    """The crown to give `half_slopes` with the camber `e`, so that neither half of the road turns faster than a car at
+    `speed` can be turned (`steady_camber`).
+
+    Each half turns by the camber's change and the crown's together. So the crown may only change by what the camber
+    leaves over: where the road goes quickly from leaning one way to leaning the other, it goes over as one plane, as
+    a road between two opposite bends does, and the crown comes back where the camber is steady."""
+    lean = np.abs(e)
+    left_over = np.maximum(_turning(speed) - np.abs(np.gradient(e, s)), 0.0)
+    ramp = _ramp(s, left_over)
+    shape = np.maximum(crown - lean, 0.0)  # how far the halves fall below one plane (`half_slopes`)
+    ahead = np.minimum.accumulate(shape - ramp) + ramp
+    behind = np.minimum.accumulate((shape + ramp)[::-1])[::-1] - ramp
+    # Where the road is one plane already, `crown` as it was.
+    return np.where(lean < crown, np.minimum(ahead, behind) + lean, crown)
 
 
 def crown_kept(width) -> np.ndarray:

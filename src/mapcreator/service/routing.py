@@ -18,7 +18,8 @@ Region checks happen before either router is asked anything, so a point in
 an unsupported state costs nothing. A preview that drives road twice says
 where it turns back (`turns_back`), in the words the build would refuse it
 with, so the page can stop it before anyone submits; but first `easing` tries to put it right within the person's
-points, and says what it changed (`eased`, `waypoints`). A preview through a small
+points, and says what it changed (`eased`, `waypoints`). GraphHopper's car also crosses on ferries, which no build
+does: such a preview is asked for again by road, and refused where no road goes round. A preview through a small
 roundabout says so (`roundabouts`, `core.roundabouts.preview_notes`): the
 route's path round a ring of 10.3 m radius or less may bend tighter than the
 5 m a build accepts. GraphHopper names the stretches on a roundabout as a path
@@ -55,6 +56,7 @@ from mapcreator.core import tunnels
 from mapcreator.core.centreline import cumulative
 from mapcreator.job import MAX_GUIDE_POINTS, MAX_SNAP_M, Waypoint
 from mapcreator.pipeline import race_track, route_stage
+from mapcreator.providers import venues
 from mapcreator.providers.osm import graph as osm_graph
 from mapcreator.providers.osm import index as osm_index
 from mapcreator.providers.osm import overpass
@@ -159,7 +161,8 @@ class RoutePreview(TypedDict):
     tunnels: NotRequired[list[TunnelNote]]  # only where the route goes through a tunnel
     race_track: NotRequired[RaceTrackNote]  # only for a circuit driven mostly on raceways, where the router knows them
     tracks: NotRequired[list[TrackNote]]  # only where it uses a track or a forestry, permit or farm road
-    # Only where the points as placed gave a route that turns back, and a small change to them didn't (`easing`):
+    # Only where the points as placed gave a route that turns back, and a small change to them didn't (`easing`), or one
+    # over a ferry, and there's a way round by road:
     eased: NotRequired[list[str]]  # what changed, for the person
     waypoints: NotRequired[list[dict]]  # the points the route goes through, to build from in place of theirs
 
@@ -335,9 +338,9 @@ def tunnel_message(along_m: float, length_m: float) -> str:
             "of a junction: then it's an open cutting with no roof.")
 
 
-def race_track_message(name: str | None, layouts: Sequence[str]) -> str:
-    """The preview's note about a race track and the layouts the build makes of it."""
-    what = f"{name} is built as a race track" if name else "It's built as a race track"
+def race_track_message(name: str | None, layouts: Sequence[str], *, climb: bool = False) -> str:
+    """The preview's note about a race track and the layouts the build makes of it, or about a hillclimb."""
+    what = (f"{name} is" if name else "It's") + (" built as a hillclimb" if climb else " built as a race track")
     if len(layouts) < 2:
         return what + "."
     return f"{what} with {len(layouts)} layouts to pick from in the game: {', '.join(layouts[:-1])} and {layouts[-1]}."
@@ -423,6 +426,8 @@ class DevRouter:
         tracks, routable = route_stage.tracks_for(bbox, settings, fetch=self._fetch)
         if circuit:
             data = race_track.as_raceways(data, np.column_stack([wx, wy]), to_xy, tracks)
+        else:
+            data = race_track.with_lanes(data, tracks, np.column_stack([wx, wy]), to_xy)
         try:
             route, graph, _ = route_stage.find_route(data, tracks, routable, to_xy, np.column_stack([wx, wy]))
         except osm_graph.RouteError as e:
@@ -440,6 +445,11 @@ class DevRouter:
             if found is not None:
                 out["race_track"] = {"layouts": found["layouts"], "one_way": found["one_way"],
                                      "message": race_track_message(found["name"], found["layouts"])}
+        elif not circuit and not out.keys() & {"too_short", "turns_back"}:
+            way = race_track.circuit_way(route)
+            if way is not None:  # a race track with two ends: a hillclimb, a drag strip
+                name = (venues.load(way).get("name") or {}).get("value")
+                out["race_track"] = {"layouts": [], "one_way": True, "message": race_track_message(name, (), climb=way in venues.HILLCLIMBS)}
         return out
 
 
@@ -483,19 +493,21 @@ class CircuitRouter:
 
 
 class CatalogueRouter:
-    """The race tracks the page offers by name (`providers.venues.catalogue`), from their laps routed ahead of time;
+    """The race tracks and hillclimbs the page offers by name (`providers.venues.catalogue`), routed ahead of time;
     every other route by `roads`. So they can be shown and built with no raceway index, and without asking a router."""
 
     def __init__(self, roads: Router):
         self._roads = roads
-        self._laps = {tuple(t.waypoints): t.preview for t in catalogue.TRACKS}
+        self._laps = {(tuple(t.waypoints), not t.climb): t.preview for t in catalogue.TRACKS}
 
     def preview(self, waypoints: Sequence[Waypoint], *, circuit: bool = False) -> RoutePreview:
-        if not circuit:
-            return self._roads.preview(waypoints)
-        lap = self._laps.get(tuple(waypoints))
-        return dict(lap) if lap is not None else self._roads.preview(waypoints, circuit=True)
+        lap = self._laps.get((tuple(waypoints), circuit))
+        if lap is not None:
+            return dict(lap)
+        return self._roads.preview(waypoints, circuit=True) if circuit else self._roads.preview(waypoints)
 
+
+BY_ROAD = "The route goes round by road, because a track can't cross on a ferry."
 
 # GraphHopper names the reason for a 400 in hints[].details (Java exception class names).
 _GH_REASONS = {
@@ -541,6 +553,23 @@ class GraphHopperRouter:
 
     def _route(self, waypoints: Sequence[Waypoint], region: Region,
                avoid: Sequence[tuple[float, float]] = (), *, circuit: bool = False) -> RoutePreview:
+        r = self._ask(waypoints, avoid)
+        ferry = self._ferry(r)
+        if ferry:  # the router's car takes one, and no build does
+            r = self._ask(waypoints, avoid, ferries=False)
+            if "ConnectionNotFoundException" in r.text:
+                raise NoRoute(f"The only way between these points crosses on {ferry}, and a track can't. Put every "
+                              "point on the same side of the water.", reason="only a ferry connects the points")
+        if r.status_code == 200:
+            preview = self._parse(r, region, waypoints, circuit)
+            return {**preview, "eased": [BY_ROAD]} if ferry else preview
+        if 400 <= r.status_code < 500:
+            raise self._error(r)
+        raise RouterUnavailable("The route preview service is having trouble. Try again in a minute.",
+                                reason=f"router answered HTTP {r.status_code}")
+
+    def _ask(self, waypoints: Sequence[Waypoint], avoid: Sequence[tuple[float, float]] = (), *,
+             ferries: bool = True) -> httpx.Response:
         body = {
             "points": [[w.lon, w.lat] for w in waypoints],  # GraphHopper's POST body takes [lon, lat]
             "profile": self._profile,
@@ -550,7 +579,7 @@ class GraphHopperRouter:
             # Every point of the road's line, as the build has it: by default points under half a metre off it are
             # dropped, which can turn a corner too sharp to build into one that passes here.
             "way_point_max_distance": 0,
-            **(self._keep_off(avoid) if avoid else {}),
+            **(self._keep_off(avoid, ferries) if avoid or not ferries else {}),
         }
         try:
             r = self._client.post(self._url, json={**body, "details": self._details} if self._details else body)
@@ -561,25 +590,37 @@ class GraphHopperRouter:
         except httpx.HTTPError as e:
             raise RouterUnavailable("The route preview service didn't answer. Try again in a minute.",
                                     reason=f"router: {_failure(e)}") from e
-        if r.status_code == 200:
-            return self._parse(r, region, waypoints, circuit)
-        if 400 <= r.status_code < 500:
-            raise self._error(r)
-        raise RouterUnavailable("The route preview service is having trouble. Try again in a minute.",
-                                reason=f"router answered HTTP {r.status_code}")
+        return r
 
     @staticmethod
-    def _keep_off(spots: Sequence[tuple[float, float]]) -> dict:
-        """The request's extra fields for a route that uses none of the roads at `spots` (lon, lat). GraphHopper shuts
+    def _keep_off(spots: Sequence[tuple[float, float]], ferries: bool = True) -> dict:
+        """The request's extra fields for a route that uses none of the roads at `spots` (lon, lat), and without
+        `ferries` no ferry, nor a point put on one. GraphHopper shuts
         every edge that touches an area, so a square a metre or so across shuts one road from junction to junction. It
         needs the slower search without contraction hierarchies."""
         d = 1e-5
         areas = [{"type": "Feature", "id": f"off{i}", "properties": {}, "geometry": {
             "type": "Polygon", "coordinates": [[[x - d, y - d], [x + d, y - d], [x + d, y + d], [x - d, y + d],
                                                 [x - d, y - d]]]}} for i, (x, y) in enumerate(spots)]
-        return {"ch.disable": True, "custom_model": {
-            "priority": [{"if": f"in_off{i}", "multiply_by": "0"} for i in range(len(spots))],
-            "areas": {"type": "FeatureCollection", "features": areas}}}
+        shut = [f"in_off{i}" for i in range(len(spots))] + ([] if ferries else ["road_environment == FERRY"])
+        return {"ch.disable": True, **({} if ferries else {"snap_preventions": ["ferry"]}), "custom_model": {
+            "priority": [{"if": where, "multiply_by": "0"} for where in shut],
+            **({"areas": {"type": "FeatureCollection", "features": areas}} if areas else {})}}
+
+    @staticmethod
+    def _ferry(r: httpx.Response) -> str | None:
+        """The first ferry an answer's path crosses on, for the person ("a ferry (Moggill Ferry)"), or None."""
+        try:
+            path = r.json()["paths"][0] if r.status_code == 200 else {}
+            segments = len(path["points"]["coordinates"]) - 1 if path else 0
+        except (ValueError, KeyError, IndexError, TypeError):
+            return None  # `_parse` says what's wrong with it
+        env = GraphHopperRouter._spans_of(path, GraphHopperRouter.ENVIRONMENT_DETAIL, segments) or []
+        at = next((k for k, v in enumerate(env) if str(v).lower() == "ferry"), None)
+        if at is None:
+            return None
+        name = (GraphHopperRouter._names(path, segments) or [None] * segments)[at]
+        return f"a ferry ({name})" if name else "a ferry"
 
     @staticmethod
     def _lacks_detail(r: httpx.Response) -> bool:

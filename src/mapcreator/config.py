@@ -76,6 +76,18 @@ class Settings:
     # `scripts/mirror_speed_signs.py` writes. On Victoria's roads they stand instead of the made-up speed signs
     # (`core/posted_signs.py`). Empty means the signs are made up from the limits, as elsewhere.
     vic_speed_signs: str = ""
+    # Western Australia's regulatory and warning signs, one by one (`providers/wa/road_signs.py`): the local mirror
+    # `scripts/mirror_road_signs.py` writes. On WA's roads they stand instead of the made-up speed signs and the
+    # stop, give way and no-turn signs OpenStreetMap maps (`core/sign_boards.py`). Empty means those stay.
+    wa_road_signs: str = ""
+    # South Australia's regulatory and warning signs on State maintained roads, one by one
+    # (`providers/sa/road_signs.py`): the local mirror `scripts/mirror_road_signs.py --state sa` writes. They stand
+    # where they really are, and signs are made up or OpenStreetMap's only elsewhere. Empty means those stay everywhere.
+    sa_road_signs: str = ""
+    # Microsoft's building outlines, as Overture Maps publishes them (`providers/overture/buildings.py`): the local file
+    # `scripts/mirror_building_outlines.py` writes. Outside Tasmania they stand where neither OpenStreetMap nor a state's
+    # own outlines have a building. Empty means those places stay open ground.
+    building_outlines: str = ""
     # New South Wales' speed zones (`providers/nsw/speed_zones.py`): the local mirror
     # `scripts/mirror_speed_limits.py --state nsw` writes. On the roads whose limit is posted in NSW, the speed signs
     # and curve markers follow its zones instead of OSM's `maxspeed`. Empty means they follow OSM alone. `live` downloads
@@ -90,8 +102,15 @@ class Settings:
     # `scripts/mirror_road_survey.py` writes. On the roads it covers, safety barriers stand where it has them and lanes
     # are as wide as it says (`core/road_survey.py`). Empty means barriers come from the ground's slope alone.
     vic_road_survey: str = ""
-    # The ACT Government's speed zones, kerbs, street trees, street lights and land parcels
-    # (`providers/act/assets.py`): the local mirror `scripts/mirror_act.py` writes. Empty means a road in the ACT
+    # How wide the lanes of Sydney's State roads are (`providers/nsw/road_widths.py`): the local mirror
+    # `scripts/mirror_road_survey.py --state nsw` writes. Empty means lane widths come from the road's class alone.
+    nsw_road_widths: str = ""
+    # Western Australia's State roads as Main Roads records them (`providers/wa/road_survey.py`): the local mirror
+    # `scripts/mirror_road_survey.py --state wa` writes. On the roads it covers, lanes and shoulders are as wide as it says. Empty
+    # means the usual width for the class of road.
+    wa_road_survey: str = ""
+    # The ACT Government's speed zones, kerbs, street trees, street lights, safety barriers, road signs
+    # and land parcels (`providers/act/assets.py`): the local mirror `scripts/mirror_act.py` writes. Empty means a road in the ACT
     # is built from the national data alone.
     act_assets: str = ""
     # The State's bridge records (`providers/tas_list/structures.py`): the local mirror `scripts/mirror_structures.py`
@@ -107,6 +126,10 @@ class Settings:
     # survey, only those `providers/nsw/lidar_1m.py` lists (Mount Panorama's for now). A road wholly inside one is built
     # on it. Empty (the default) leaves such a road on NSW's 5 m DEM.
     nsw_lidar: str = ""
+    # A local folder of Queensland's and the ACT's 1 m LiDAR tiles, as `scripts/mirror_lidar_surveys.py` lays out ELVIS's
+    # zips: one sub-folder a survey, only those `providers/lidar_surveys.py` lists. A road with their data under it is
+    # built on them. Empty (the default) leaves it on the 5 m DEMs.
+    lidar_surveys: str = ""
 
 
 DEFAULT_TAS_DEM = (
@@ -150,11 +173,17 @@ def load() -> Settings:
         speed_limits=get("MAPCREATOR_SPEED_LIMITS", "speed_limits", "").strip(),
         vic_speed_limits=get("MAPCREATOR_VIC_SPEED_LIMITS", "vic_speed_limits", "").strip(),
         vic_speed_signs=get("MAPCREATOR_VIC_SPEED_SIGNS", "vic_speed_signs", "").strip(),
+        wa_road_signs=get("MAPCREATOR_WA_ROAD_SIGNS", "wa_road_signs", "").strip(),
+        sa_road_signs=get("MAPCREATOR_SA_ROAD_SIGNS", "sa_road_signs", "").strip(),
+        building_outlines=get("MAPCREATOR_BUILDING_OUTLINES", "building_outlines", "").strip(),
         nsw_speed_limits=get("MAPCREATOR_NSW_SPEED_LIMITS", "nsw_speed_limits", "").strip(),
         wa_speed_limits=get("MAPCREATOR_WA_SPEED_LIMITS", "wa_speed_limits", "").strip(),
         vic_road_survey=get("MAPCREATOR_VIC_ROAD_SURVEY", "vic_road_survey", "").strip(),
+        nsw_road_widths=get("MAPCREATOR_NSW_ROAD_WIDTHS", "nsw_road_widths", "").strip(),
+        wa_road_survey=get("MAPCREATOR_WA_ROAD_SURVEY", "wa_road_survey", "").strip(),
         act_assets=get("MAPCREATOR_ACT_ASSETS", "act_assets", "").strip(),
         structures=get("MAPCREATOR_STRUCTURES", "structures", "").strip(),
         tas_lidar_projects=get("MAPCREATOR_TAS_LIDAR", "tas_lidar_projects", "").strip(),
         nsw_lidar=get("MAPCREATOR_NSW_LIDAR", "nsw_lidar", "").strip(),
+        lidar_surveys=get("MAPCREATOR_LIDAR_SURVEYS", "lidar_surveys", "").strip(),
     )

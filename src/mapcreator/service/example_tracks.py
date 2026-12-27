@@ -14,6 +14,7 @@ itself. Add only a track someone has looked at in the game.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -21,6 +22,7 @@ from html import escape
 from urllib.parse import quote
 
 from mapcreator.job import Job, public_track_id
+from mapcreator.service import road_of_the_week
 from mapcreator.service.db import JobRecord, route_hash
 
 DAY_S = 86400.0
@@ -73,6 +75,26 @@ EXAMPLES: tuple[Example, ...] = (
         points=((147.2500984, -41.6580373), (147.2510125, -41.6595341), (147.2569299, -41.66328),
                 (147.2518133, -41.6557668), (147.2500984, -41.6580373)),
         options=RACE_TRACK, picker="symmons-plains"),
+    Example(
+        name="mount_panorama", title="Mount Panorama", kind="Race track, Bathurst, New South Wales",
+        text="A lap of public road, driven anticlockwise. It climbs the mountain, winds across the top between concrete "
+             "walls and drops back to the long run down Conrod Straight. It has its pit lane, a painted grid for 26 "
+             "cars, start lights, marshal posts and grandstands.",
+        picture="The road over the top of Mount Panorama, bending downhill between concrete walls, with ripple strips "
+                "and the plains beyond.",
+        points=((149.5588033, -33.439344), (149.5552908, -33.4410508), (149.554339, -33.4456266),
+                (149.5521158, -33.4488313), (149.5495063, -33.4493528), (149.5467707, -33.4530872),
+                (149.5505126, -33.4556976), (149.5553476, -33.4573247), (149.5582128, -33.4558193),
+                (149.5590597, -33.4512293), (149.559986, -33.4466591), (149.5606454, -33.4424024),
+                (149.5588033, -33.439344)),
+        options=RACE_TRACK, picker="mount-panorama"),
+    Example(
+        name="gorge_road", title="Gorge Road", kind="Sealed road, Athelstone to Cudlee Creek, South Australia",
+        text="The road up the Torrens gorge in the Adelaide Hills, winding beside the river, then climbing past the "
+             "Kangaroo Creek dam and along its reservoir. It has a layout for each direction.",
+        picture="Gorge Road running beside a reservoir, with a steep cutting on the left.",
+        points=((138.703877, -34.869464), (138.731248, -34.856497), (138.751733, -34.867612),
+                (138.779822, -34.864083), (138.799095, -34.848006), (138.81511, -34.840272)), options=ROAD),
     Example(
         name="grasstree_hill", title="Grasstree Hill Road", kind="Sealed road, Risdon Vale to Richmond, Tasmania",
         text="A flowing road over the hills north-east of Hobart, from Risdon Vale through bushland and out into the "
@@ -130,7 +152,7 @@ def _facts(record: JobRecord) -> list[tuple[str, str]]:
     return facts
 
 
-def _card(example: Example, record: JobRecord | None, link: Callable[[JobRecord], str]) -> str:
+def _card(example: Example, record: JobRecord | None, link: Callable[[JobRecord], str], reports: bool) -> str:
     name, title = escape(example.name), escape(example.title)
     out = [f'<article class="example" id="{name}">',
            f'<img src="examples/{name}.jpg" width="1280" height="720" loading="lazy" alt="{escape(example.picture)}">',
@@ -148,12 +170,19 @@ def _card(example: Example, record: JobRecord | None, link: Callable[[JobRecord]
                    f'aria-label="Install {title} with Content Manager">Install with Content Manager</a>'
                    f'<a class="button" href="{escape(url)}" aria-label="Download {title} as a zip" download>'
                    "Download the zip</a></div>")
+        if reports:
+            out.append(f'<p class="hint">Something wrong on this track? <a href="./#job={record.id}" '
+                       f'aria-label="Report a fault on {title}">Show us where</a>.</p>')
     if example.picker:
         out.append(f'<p class="hint"><a href="./#track={example.picker}">Build your own version</a> to choose its width '
                    "and options.</p>")
     return "\n".join([*out, "</div>", "</article>"])
 
 
-def render(html: str, good: dict[str, JobRecord], link: Callable[[JobRecord], str]) -> str:
-    """The page with every example in it. `good` has each one's newest good build, `link` gives a build's download."""
-    return html.replace(MARK, "\n".join(_card(e, good.get(e.name), link) for e in EXAMPLES), 1)
+def render(html: str, good: dict[str, JobRecord], link: Callable[[JobRecord], str], now: float | None = None, *,
+           reports: bool = False) -> str:
+    """The page with the road of the week and every example in it. `good` has each one's newest good build, `link` gives
+    a build's download, `now` is the time (this moment's, if not given). With `reports`, each links to its build's own
+    page, where a fault can be reported (`service.reports`)."""
+    html = road_of_the_week.render(html, good, link, _facts, time.time() if now is None else now, reports=reports)
+    return html.replace(MARK, "\n".join(_card(e, good.get(e.name), link, reports) for e in EXAMPLES), 1)

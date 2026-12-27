@@ -6,6 +6,8 @@ arm out over the track. Anywhere else, and for a layout driven the other way rou
 (Motorsport Australia, Track Control and Flag Signalling 2025, 5.1). Its posts stand clear of all tarmac, the pit
 lane's included, and of what the items before this one built. With room on one side only it's a mast there.
 
+A hillclimb has none: its cars go one at a time, and there's no race for the game to start.
+
 **How they work.** The game looks for meshes called `KS_START_LIGHT_0` to `_4` and a `data/startinglights.ini`, lights
 them one after another before a race, and puts them all out at the start. That comes from modders' accounts, not from a
 published format (overtake.gg, "How can i add working start lights to my track mod?"), and it worked in game on 23 Dec
@@ -96,6 +98,8 @@ def _by_rule(ctx: Context, reverse: bool, taken) -> dict | None:
 
 def plan(venue: Venue, ctx: Context) -> list[dict]:
     """One record each way round the track; `layout` builds the one that's its own."""
+    if not ctx.closed:
+        return []
     taken = shapely.union_all([ctx.tarmac, *ctx.zones.values(),
                                *(shapely.Polygon(b["xy"]).buffer(0) for b in venue.buildings if len(b["xy"]) > 3)])
     fact, out = venue.facts.get("start_lights"), []

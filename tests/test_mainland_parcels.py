@@ -1,12 +1,18 @@
 """The mainland states' parcels for the footpaths (`providers.parcels`): which state a box asks, what each state's
 cadastre counts as land beside a road reserve, the paging, and the credits the section stage writes."""
 
+import threading
+import time
+from types import SimpleNamespace
+
 import httpx
 import pytest
 import shapely
 
 from mapcreator import config
+from mapcreator.pipeline import section_stage
 from mapcreator.providers import parcels as par
+from mapcreator.providers import patience
 from mapcreator.providers.nsw import cadastre as nsw
 from mapcreator.providers.qld import cadastre as qld
 from mapcreator.providers.vic import cadastre as vic
@@ -87,7 +93,7 @@ def test_queensland_keeps_only_base_lots():
 
 
 class _Responses:
-    """Stands in for httpx.get: each call takes the next JSON body, and the params are kept."""
+    """Stands in for `patience.get`: each call takes the next JSON body, and the params are kept."""
 
     def __init__(self, *bodies):
         self.bodies, self.params = list(bodies), []
@@ -104,7 +110,7 @@ def test_queensland_pages_on_the_transfer_limit_not_the_page_length_and_caches_t
             "geometry": {"rings": [square_ring(10, 0, 20, 10)]}}
     fake = _Responses({"features": [lot], "exceededTransferLimit": True},  # a short page with more to come
                       {"features": [road, lot]})
-    monkeypatch.setattr(httpx, "get", fake)
+    monkeypatch.setattr(patience, "get", fake)
     got = qld.lots((0, 0, 100, 100), 28356, settings)
     assert len(got) == 2 and all(p.area == pytest.approx(100) for p in got)
     assert [p["resultOffset"] for p in fake.params] == [0, 1]
@@ -117,7 +123,7 @@ def test_queensland_pages_on_the_transfer_limit_not_the_page_length_and_caches_t
 def test_an_arcgis_error_is_not_cached_and_raises(settings, monkeypatch):
     monkeypatch.setattr(par.time, "sleep", lambda s: None)
     fake = _Responses(*[{"error": {"code": 500}}] * 4)
-    monkeypatch.setattr(httpx, "get", fake)
+    monkeypatch.setattr(patience, "get", fake)
     with pytest.raises(par.ServiceError):
         qld.lots((0, 0, 100, 100), 28356, settings)
     assert not list(settings.cache_dir.glob("qld_parcels/*.json"))
@@ -130,7 +136,7 @@ def test_victoria_takes_every_parcel_and_pages_on_number_matched(settings, monke
 
     fake = _Responses({"type": "FeatureCollection", "numberMatched": 3, "features": [feat(0), feat(10)]},
                       {"type": "FeatureCollection", "numberMatched": 3, "features": [feat(20)]})
-    monkeypatch.setattr(httpx, "get", fake)
+    monkeypatch.setattr(patience, "get", fake)
     monkeypatch.setattr(vic, "PAGE", 2)
     got = vic.lots((0, 0, 100, 100), 28355, settings)
     assert len(got) == 3 and [p["startIndex"] for p in fake.params] == [0, 2]
@@ -142,7 +148,7 @@ def test_nsw_asks_for_standard_lots_only(settings, monkeypatch):
     lot = {"attributes": {"classsubtype": 1}, "geometry": {"rings": [square_ring(0, 0, 10, 10)]}}
     fake = _Responses({"features": [lot] * 2, "exceededTransferLimit": True},  # its pages are shorter than asked for
                       {"features": [lot]})
-    monkeypatch.setattr(httpx, "get", fake)
+    monkeypatch.setattr(patience, "get", fake)
     assert len(nsw.lots((0, 0, 100, 100), 28356, settings)) == 3
     assert [p["resultOffset"] for p in fake.params] == [0, 2]
     assert fake.params[0]["where"] == "classsubtype IN (1, 2)"
@@ -167,3 +173,31 @@ def test_the_section_stage_credits_the_states_that_gave_parcels_and_none_outside
     assert [c["dataset"] for c in credits].count("Vicmap") == 1
     p = _section_kerbs(tmp_path / "b", _Region(buildings=lambda b, st: houses, parcels=lambda b, st: None))
     assert p.summary["parcels"] == "none" and p.summary["footpath_source_m"]["parcels"] == 0
+
+
+def test_a_road_s_boxes_are_asked_for_side_by_side_and_answered_in_order():
+    asked, together = [], threading.Barrier(2, timeout=5)
+
+    def slowest_first(box, settings):
+        asked.append(box)
+        if box[0] < 2:
+            together.wait()  # the first two are out at the same time, or this fails
+        time.sleep(0.02 * (6 - box[0]))
+        return None if box[0] == 3 else par.Parcels([shapely.Point(box[0], 0)], ("a" if box[0] % 2 else "b",))
+
+    lots, sources = section_stage.read_parcels(SimpleNamespace(parcels=slowest_first), None,
+                                               [(i, 0, i + 1, 1) for i in range(6)])
+    assert [p.x for p in lots] == [0, 1, 2, 4, 5] and sources == ["b", "a"] and len(asked) == 6
+
+
+def test_a_source_that_is_down_is_not_asked_for_the_rest():
+    asked = []
+
+    def down(box, settings):
+        asked.append(box)
+        time.sleep(0.02)
+        raise ConnectionError("unreachable")
+
+    with pytest.raises(ConnectionError):
+        section_stage.read_parcels(SimpleNamespace(parcels=down), None, [(i, 0, i + 1, 1) for i in range(40)])
+    assert len(asked) < 40

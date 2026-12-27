@@ -191,3 +191,34 @@ def test_a_source_that_fails_leaves_the_banks_and_no_stale_plan(tmp_path, caplog
         work, summary = stage(tmp_path, down)
     assert summary == {"source": "unavailable"} and "banks instead" in caplog.text
     assert section_stage.retaining_walls(work) == []
+
+
+def test_launceston_s_walls_have_their_look_from_how_they_are_built(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from mapcreator import regions
+    from mapcreator.core import retaining_walls as core
+    from mapcreator.providers.councils import kerb_lines as kl
+    from mapcreator.providers.councils import retaining_walls as rw
+
+    x, y = 511000.0, 5411000.0
+    kinds = [("PLROCGRT", "BLUESTON", "0.89999997", "Footpath"), (None, "Bluesto*", 1.5, "Verge"),
+             ("PINCRIB", "CONCRETE", 2, "Road"), (None, "TIMBSTL", "1", None), ("MODBLOCK", "CONCRETE", None, "Road"),
+             ("BOULDERS", "STONE", 1, "Erosion Control"), (None, "NOTRECOR", 1, "Road")]
+
+    def get(url, params=None, **kw):
+        return SimpleNamespace(json=lambda: {"features": [
+            {"attributes": {"Constructiontype": built, "Material": made, "Height_m": h, "Class": what},
+             "geometry": {"paths": [[[x + 20 * k, y], [x + 20 * k + 9, y]]]}}
+            for k, (built, made, h, what) in enumerate(kinds)]})
+
+    monkeypatch.setattr(kl, "_get", get)
+    walls = rw.launceston_walls()
+    assert [(w.look, round(w.height_m, 1)) for w in walls] == [
+        (core.ROCK, 0.9), (core.ROCK, 1.5), (core.CONCRETE, 2.0), (core.SLEEPER, 1.0)]
+    path, box = tmp_path / "kerbs.sqlite", (x - 5, y - 5, x + 25, y + 5)
+    kl.write_mirror(path, {}, {}, walls={rw.LAUNCESTON_WALLS: walls})
+    for source in (str(path), "live"):
+        got, credits = regions.TASMANIA.retaining_walls([box, box], SimpleNamespace(
+            kerb_lines=source, cache_dir=tmp_path, user_agent="test"))
+        assert len(got) == (2 if source != "live" else 4) and [a.holder for a in credits] == ["City of Launceston"]

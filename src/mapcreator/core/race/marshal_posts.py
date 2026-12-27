@@ -41,7 +41,7 @@ from PIL import Image, ImageDraw
 
 from mapcreator.core import closures, lettering, marshal_flags, spectators
 from mapcreator.core.circuit import is_closed
-from mapcreator.core.race import Built, Context, Venue
+from mapcreator.core.race import Built, Context, Venue, paddock
 from mapcreator.core.scene import Z_SIGN, LocalFrame, Material, Mesh
 
 FORMAT_VERSION = 1
@@ -59,6 +59,7 @@ ROAD_CLEAR_M = 1.0  # between a hut and any tarmac
 OTHER_CLEAR_M = 0.3  # and anything else built
 WAY_HALF_M = 6.0  # a pit lane or service road OSM maps as a line: half its width, about
 BARRIER_HALF_M = 0.3
+FALL_MAX_M = 1.0  # under a hut: on a steeper bank it stands half buried, or on a tall slab
 MOVE_MAX_M = 4.0  # a real post is moved off the tarmac by at most this
 NUDGE_MAX_M = 1.5  # and clear of a barrier's own drawn width by at most this
 EYE_M = 1.7  # a standing marshal's
@@ -142,9 +143,12 @@ def _barriers(venue: Venue, ctx: Context) -> shapely.Geometry:
 
 
 def _taken(venue: Venue, ctx: Context, barriers: shapely.Geometry) -> shapely.Geometry:
-    """What an estimated post keeps off: everything built so far, and the ways and buildings OSM has, built or not."""
+    """What an estimated post keeps off: everything built so far, and the ways and buildings OSM has, built or not. The
+    lap's own ways may lead on past it, on a road that's built too (`paddock.raceways`): a car driven round there is
+    left as much room as one on the lap."""
     ways = [w for w in venue.ways if w["role"] != "circuit"]
     return shapely.union_all([*(g for g in ctx.zones.values() if g is not None), barriers,
+                              *(g.buffer(BESIDE_M - HUT_M / 2) for g in paddock.raceways(ctx)),
                               *_shapes(ways, WAY_HALF_M), *_shapes(venue.buildings, 0.0)])
 
 
@@ -170,13 +174,20 @@ def _on_side(ctx: Context, d: float, side: str, taken: shapely.Geometry, barrier
 
 
 def _spot(ctx: Context, d: float, side: str, taken: shapely.Geometry, barriers: shapely.Geometry) -> _Spot | None:
-    """A clear place near `d`, on `side` if there is one within reach and else on the other."""
+    """A clear place near `d`, on `side` if there is one within reach and else on the other: the nearest where the ground
+    is fairly level, or the nearest of all where none is."""
     for s in (side, "R" if side == "L" else "L"):
-        for shift in SHIFTS_M:
-            found = _on_side(ctx, _wrap(ctx, d + shift), s, taken, barriers)
-            if found is not None:
-                return found
+        clear = [f for shift in SHIFTS_M if (f := _on_side(ctx, _wrap(ctx, d + shift), s, taken, barriers)) is not None]
+        if clear:
+            return next((f for f in clear if _fall(ctx, f) <= FALL_MAX_M), clear[0])
     return None
+
+
+def _fall(ctx: Context, spot: _Spot) -> float:
+    """How far the ground falls from the highest corner of a hut there to the lowest; 0 where it isn't known."""
+    e, n = np.array(_footprint(ctx, spot.e, spot.n, spot.d_m).exterior.coords[:4]).T
+    h = np.asarray(ctx.ground(e, n), float)
+    return float(np.ptp(h)) if np.isfinite(h).all() else 0.0
 
 
 def _real(ctx: Context, e: float, n: float) -> _Spot | None:

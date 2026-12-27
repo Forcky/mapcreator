@@ -108,3 +108,10 @@ def test_no_camera_stands_in_a_building_or_behind_one():
     inside = shapely.Polygon(hut["xy"])
     assert records and not any(inside.contains(shapely.Point(r["at"][:2])) for r in records)
     assert min(r["seen"] for r in records) > 0.9
+
+
+def test_a_hillclimb_is_left_to_any_road_s_cameras():
+    ctx = context()
+    half = len(ctx.s) // 2
+    ctx.s, ctx.xy = ctx.s[:half], ctx.xy[:half]
+    assert cameras.plan(venue(), ctx) == []

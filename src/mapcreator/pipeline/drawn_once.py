@@ -71,7 +71,8 @@ def _drop_old(new: Path) -> None:
     on one that goes draws it again."""
     if not new.parent.exists():
         return
-    others = sorted((p for p in new.parent.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True)
+    others = sorted((p for p in new.parent.iterdir() if p.is_dir() and p != new), key=lambda p: p.stat().st_mtime,
+                    reverse=True)
     for old in others[KEEP_VERSIONS - 1:]:
         shutil.rmtree(old, ignore_errors=True)
 
@@ -94,7 +95,8 @@ def tree(settings: Settings | None, name: str) -> Tree:
     def sizes() -> bytes:
         return json.dumps({"box": model().box, "trunk_radius": treefx.trunk_radius(model())}).encode()
 
-    own = {treefx.TREE_FERN: treefx.fern_textures}.get(name, treefx.shrub_textures if name in treefx.SHRUBS else dict)
+    own = (treefx.fern_textures if name == treefx.TREE_FERN else treefx.shrub_textures if name in treefx.SHRUBS
+           else treefx.street_textures if name in treefx.STREET_MODELS else dict)
     size = json.loads(kept(settings, f"tree_{name}.json", sizes))
     data = kept(settings, f"tree_{name}.bin", lambda: treefx.model_bin(model(), _tree_textures() | own()))
     return Tree(name, tuple(size["box"]), size["trunk_radius"], data)

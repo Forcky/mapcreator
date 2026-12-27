@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core import closures, police_car, section, stub_closures, stubs, validate
+from mapcreator.core import closures, kerbs, police_car, section, stub_closures, stubs, validate
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Material, Mesh, Scene
 from mapcreator.pipeline import track_stage
 
@@ -153,6 +153,23 @@ def test_bales_stand_solid_across_a_minor_road_and_become_boards_near_the_road(m
     assert not [m for m in p.meshes if m.name.startswith("1WALL_")]
 
 
+def test_a_kerbs_hidden_ramp_counts_as_road_for_what_is_solid(monkeypatch):
+    """A track was refused at its last check: its bales stood 5.25 m from the carriageway, but 5 m less a hair from the
+    ramp under the kerb, which is road as well."""
+    k = bales_obstacle_junction()
+    _, p = placed([junction(300.0, 90.0, jid=k)])
+    walls = shapely.points(xy_of([m for m in p.meshes if m.name.startswith("1WALL_CLOSURE_")]))
+    c, sec = road()
+    edge = stub_closures._road_near(c, sec, np.array([300.0, 0.0]), stub_closures.cKDTree(c["xy"]))
+    gap = float(shapely.distance(edge, walls).min())
+    # Just far enough from the carriageway, with less to spare than a kerb takes.
+    monkeypatch.setattr(stub_closures, "SOLID_CLEAR_M", gap - stub_closures.SOLID_SLACK_M - kerbs.RAMP_M / 2)
+    for kerb, want in ((0.0, "bales"), (1.0, "boards")):
+        sec["kerb_left"] = np.full(len(c["s"]), kerb)
+        _, p = placed([junction(300.0, 90.0, jid=k)], c=c, sec=sec)
+        assert p.records[0]["obstacle"] == want
+
+
 def turning_road(n=1201, at=600.0, turn_deg=90.0):
     """A road east to `at`, then turning left by `turn_deg` on a tight curve: a junction at the corner."""
     s = np.arange(n, dtype=float)
@@ -244,6 +261,21 @@ def test_merged_meshes_carry_the_validator_s_names_under_the_vertex_limit():
     assert body.properties["ksSpecular"] == police_car.PAINT_PROPS["ksSpecular"]
     assert body.night_diffuse == police_car.NIGHT_DIFFUSE_BY_PART["body"]
     assert set(p.textures) == {closures.TEXTURE, "police_tas"}
+
+
+def test_the_ground_keeps_the_triangles_whose_box_meets_an_area_s():
+    rng = np.random.default_rng(5)
+    at = rng.uniform(-60.0, 60.0, (400, 1, 3)) + rng.uniform(-6.0, 6.0, (400, 3, 3))
+    ground = Mesh("1GRASS_T000", "grass", at.reshape(-1, 3).astype(np.float32), np.zeros((1200, 3), np.float32),
+                  np.zeros((1200, 2), np.float32), rng.permutation(1200).reshape(-1, 3))
+    areas = [(FRAME.e0 - 30.0, FRAME.n0 - 40.0, FRAME.e0 - 10.0, FRAME.n0 + 5.0),
+             (FRAME.e0 + 20.0, FRAME.n0 + 10.0, FRAME.e0 + 25.0, FRAME.n0 + 12.0)]
+    every = ground.positions[ground.triangles].astype(float)
+    kept = [t for t in every if any(t[:, 0].min() <= x1 - FRAME.e0 and t[:, 0].max() >= x0 - FRAME.e0
+                                    and -t[:, 2].max() <= y1 - FRAME.n0 and -t[:, 2].min() >= y0 - FRAME.n0
+                                    for x0, y0, x1, y1 in areas)]
+    assert 20 < len(kept) < 400
+    assert np.array_equal(stub_closures.TopSurface([ground], FRAME, areas).tri, kept)
 
 
 def test_top_surface_gives_the_highest_ground_under_each_point():

@@ -8,7 +8,8 @@ The maintainer's answers to the flyovers research (17 Nov 2026) this follows:
 - **Q3:** one generic style: a concrete beam deck with a concrete barrier and one steel rail. Since Dec 2026 an old
   masonry arch bridge that a source says is one has its own (`core.stone_arches`: `plan(masonry=)`): the same open
   span, kerb strip, colliders and ground, with stone parapets, arches and piers in place of the concrete ones, no
-  steel rail and no reflectors.
+  steel rail and no reflectors. One that a road authority's register lists as timber is drawn as timber
+  (`core.timber_bridges`: `plan(timber=)`), its piers closer together.
 - **Q4:** the parapet is solid, and its collider is flush with the barrier's face, so the collision is where the eye
   sees it, with no invisible wall above it: 1.0 m high on the barrier's line, as the guard rails' are
   (`core.roadside`).
@@ -87,11 +88,11 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 import shapely
-from scipy.ndimage import binary_dilation
+from scipy.ndimage import binary_dilation, distance_transform_edt
 from scipy.spatial import cKDTree
 
 from mapcreator import cpus
-from mapcreator.core import crossing_roads, decks, mesh, stone_arches
+from mapcreator.core import crossing_roads, decks, mesh, stone_arches, timber_bridges
 from mapcreator.core.scene import LocalFrame, Mesh
 
 FORMAT_VERSION = 1
@@ -125,6 +126,7 @@ GROUND_ACROSS_M = 4.0  # and at most this far apart across it
 GROUND_END_M = 1.0  # starting this far from each abutment (the terrain's lattice keeps 2.5 m from the footprint)
 UNDER_CLEAR_OF_M = 1.5  # and this far from any other piece of ground under the deck (a road crossing under it)
 UNDER_CLEAR_OF_TIGHT_M = 0.5  # or this far, on a second try at a deck the ground stood too near (`Decks.tighten`)
+SHORTEN_OFF_M = 5.0  # a deck cut short stops this far from ground too near it (`Decks.shorten`)
 COLLIDER = (-0.3, 1.0)  # the parapet's collider, below and above the kerb (as `roadside.COLLIDER`)
 REFLECTOR_SPACING_M = 18.0  # a reflector on each parapet every this many metres (12-24 m, the research's 4a)
 REFLECTOR_POST = (0.08, 0.04, 0.22)  # its post on the parapet's top: across, along, high
@@ -133,6 +135,7 @@ BATTER = 0.5  # a fill's side falls 1 m in 2 (Q2)
 BATTER_PAD_M = 5.0  # the batter reaches this far along the road past a fill
 BATTER_APPROACH_M = 30.0  # and this far past a bridge, whose approaches are usually embankments
 BATTER_REACH_M = 40.0  # and at most this far from the centreline
+BATTER_END_M = 5.0  # its ends fade into the ground over this far, but not at an open deck, whose abutment holds it
 BATTER_ALONG_M = 2.0  # beside its nearest station, never further along the road than this (so not past its ends)
 PIER_HEADSTOCK = (1.0, 1.2)  # a pier's headstock: deep (below the underside), along the road
 PIER_EDGE_M = 1.5  # its columns stand at least this far in from the deck's edges
@@ -209,16 +212,46 @@ def under_stations(c, crossings: list[dict]) -> np.ndarray:
     records with `relation` "under"): each its point's nearest station, within UNDER_MATCH_M."""
     xy = np.asarray(c["xy"], float)
     out = np.zeros(len(xy), bool)
-    pts = [r["xy"] for r in crossings if r.get("relation") == "under" and r.get("xy") is not None]
+    out[[r["row"] for r in crossings if "row" in r]] = True
+    pts = [r["xy"] for r in crossings if r.get("relation") == "under" and r.get("xy") is not None and "row" not in r]
     if pts and len(xy):
         d, i = cKDTree(xy).query(np.asarray(pts, float).reshape(-1, 2), distance_upper_bound=UNDER_MATCH_M)
         out[i[np.isfinite(d)]] = True
     return out
 
 
+def own_crossings(c, half: np.ndarray | float = 5.0) -> list[dict]:
+    """Where the route comes round and passes under its own bridge, as a loop ramp does: records as `crossings.json`
+    has for other roads under it, for `under_stations` and `pier_keep_out`, with the bridge's station there (`row`:
+    the lower road's may be as near). `half`: the route's half-width."""
+    s, xy, z = (np.asarray(c[k], float) for k in ("s", "xy", "z"))
+    bridge = np.asarray(c["bridge"], bool) if "bridge" in c else np.zeros(len(s), bool)
+    half = np.broadcast_to(np.asarray(half, float), s.shape)
+    out = []
+    for a, b in _runs(bridge):
+        if b <= a:
+            continue
+        deck = shapely.LineString(xy[a:b + 1])
+        away = np.abs(s - np.clip(s, s[a], s[b])) > UNDER_REACH_M  # not the bridge's own approaches
+        for i, j in _runs(away & ~bridge):
+            if j <= i:
+                continue
+            hit = shapely.get_coordinates(shapely.intersection(deck, shapely.LineString(xy[i:j + 1])))
+            for p in hit:
+                k = i + int(np.argmin(np.hypot(*(xy[i:j + 1] - p).T)))
+                top = a + int(np.argmin(np.hypot(*(xy[a:b + 1] - p).T)))
+                if z[k] < z[top]:
+                    near = np.abs(s - s[k]) <= UNDER_REACH_M
+                    out.append({"relation": "under", "xy": p.tolist(), "row": top, "line": xy[near].tolist(),
+                                "half_m": float(half[near].max())})
+    return out
+
+
 def _under_half(r: dict) -> float:
     """Half the width of a road, railway or path crossing under the route (a `crossings.json` or
     `crossing_lines.json` record): a road's by the route's rules (`section.width_from_tags`)."""
+    if "half_m" in r:  # the route's own (`own_crossings`)
+        return r["half_m"]
     from mapcreator.core import rail_and_paths
     from mapcreator.core import section as sec
 
@@ -250,7 +283,7 @@ def pier_keep_out(c, crossings: list[dict], half: float | np.ndarray = 10.0) -> 
         line = (r.get("road") or {}).get("line") or r.get("line")
         if not line or len(line) < 2:
             continue
-        _, i = tree.query(np.asarray(r["xy"], float))
+        i = r["row"] if "row" in r else tree.query(np.asarray(r["xy"], float))[1]
         near = np.flatnonzero(np.abs(s - s[int(i)]) <= UNDER_REACH_M)
         if len(near) < 2:
             continue
@@ -277,14 +310,15 @@ def rows(c) -> list[tuple[int, int]]:
 
 def plan(c, *, mouths: dict[str, np.ndarray] | None = None, names: list[str] | None = None,
          under: np.ndarray | None = None, keep_out: list[tuple[float, float]] | None = None,
-         masonry: dict[int, dict] | None = None) -> list[dict]:
+         masonry: dict[int, dict] | None = None, timber: dict[int, dict] | None = None) -> list[dict]:
     """The route's bridges, as bridges.json lists them (without the geometry `Decks.records` adds). `c` is the
     centreline (`centreline.npz`: s, bridge, z, z_raw, run, fine), `mouths` the side roads' mouths per side
     (`junctions.masks`), `names` each run's way name (or None), `under` the stations where something crosses under
     the route (`under_stations`). On coarse ground the gap is at least the assumed one (`assumed_gap`). `keep_out`:
     the stretches where no pier stands (`pier_keep_out`: over a road, railway or path crossing under the deck).
     `masonry`: the style of each bridge that's an old masonry arch one, by its first station (`stone_arches.styles`):
-    its open span is as long as its published arches need, and it has `arches` in place of `piers_m`."""
+    its open span is as long as its published arches need, and it has `arches` in place of `piers_m`.
+    `timber`: the same for the timber ones (`timber_bridges.styles`): their piers stand a girder log apart."""
     s = np.asarray(c["s"], float)
     n = len(s)
     if "bridge" not in c or not np.asarray(c["bridge"]).any():
@@ -317,6 +351,9 @@ def plan(c, *, mouths: dict[str, np.ndarray] | None = None, names: list[str] | N
         style = (masonry or {}).get(i0)
         if style is not None:
             rec["masonry"] = {k: style[k] for k in ("stone", "by", "name", "source") if k in style}
+        wood = (timber or {}).get(i0) if style is None else None
+        if wood is not None:
+            rec["timber"] = wood
         deep = np.flatnonzero(g >= OPEN_GAP_M)
         if len(deep):
             a, b = i0 + int(deep[0]), i0 + int(deep[-1])
@@ -339,21 +376,23 @@ def plan(c, *, mouths: dict[str, np.ndarray] | None = None, names: list[str] | N
                     if placed:
                         rec["arches"] = placed
                     else:
-                        rec["piers_m"] = _piers(s, gap, a, b, keep_out or [])
+                        rec["piers_m"] = _piers(s, gap, a, b, keep_out or [], *(
+                            (timber_bridges.SPAN_M, timber_bridges.PIER_GAP_M) if wood is not None else ()))
                         rec.pop("masonry", None)  # no pier would clear what runs under it: a beam deck after all
         out.append(rec)
     return out
 
 
-def _piers(s: np.ndarray, gap: np.ndarray, a: int, b: int, keep_out: list[tuple[float, float]] = ()) -> list[float]:
-    """The piers' stations in the open span from row a to b: about every PIER_SPAN_M where the gap is over PIER_GAP_M.
+def _piers(s: np.ndarray, gap: np.ndarray, a: int, b: int, keep_out: list[tuple[float, float]] = (),
+           span_m: float = PIER_SPAN_M, gap_m: float = PIER_GAP_M) -> list[float]:
+    """The piers' stations in the open span from row a to b: about every `span_m` where the gap is over `gap_m`.
     A pier that would stand in a `keep_out` stretch (over a road, railway or path crossing under the deck) moves to
     the nearest station clear of them within half a span's length, keeping PIER_END_M from the abutments and from
     its neighbours; with none, it isn't built and the span stays long."""
     length = float(s[b] - s[a])
-    if length <= PIER_SPAN_M or np.nanmax(gap[a:b + 1]) <= PIER_GAP_M:
+    if length <= span_m or np.nanmax(gap[a:b + 1]) <= gap_m:
         return []
-    parts = max(int(round(length / PIER_SPAN_M)), 2)
+    parts = max(int(round(length / span_m)), 2)
     blocked = np.zeros(len(s), bool)
     for lo, hi in keep_out:
         blocked |= (s >= lo) & (s <= hi)
@@ -367,7 +406,7 @@ def _piers(s: np.ndarray, gap: np.ndarray, a: int, b: int, keep_out: list[tuple[
             if not free:
                 continue
             i = min(free, key=lambda j: (abs(s[j] - at), j))
-        if gap[i] > PIER_GAP_M and s[i] - s[a] >= PIER_END_M and s[b] - s[i] >= PIER_END_M \
+        if gap[i] > gap_m and s[i] - s[a] >= PIER_END_M and s[b] - s[i] >= PIER_END_M \
                 and all(abs(s[i] - p) >= PIER_END_M for p in out):
             out.append(round(float(s[i]), 1))
     return out
@@ -449,11 +488,25 @@ def batter_rows(c, bridges: list[dict]) -> np.ndarray:
     return (padded(fill, BATTER_PAD_M) | padded(deck, BATTER_APPROACH_M)) & ~open_rows(bridges, n)
 
 
-def embanked(sample, c, sec, rows: np.ndarray, kerb: dict[str, np.ndarray] | None = None):
+def _batter_share(s: np.ndarray, rows: np.ndarray, held: np.ndarray | None) -> np.ndarray:
+    """How much of the batter stands at each of `rows` (0 to 1): all of it but over the last BATTER_END_M of a run,
+    where it fades out. Not where the run ends at `held` stations or at the route's end."""
+    on = rows if held is None else rows | held
+    if on.all():
+        return np.ones(len(rows))
+    step = float(s[1] - s[0]) if len(s) > 1 else 1.0
+    return np.clip(distance_transform_edt(on) * step / (BATTER_END_M + step), 0.0, 1.0)
+
+
+def embanked(sample, c, sec, rows: np.ndarray, kerb: dict[str, np.ndarray] | None = None,
+             held: np.ndarray | None = None):
     """`sample` (a DEM sampler) with the ground beside the road on `rows` raised to a 1:2 batter from the verge's
     edge: `max(ground, verge - BATTER x distance past the verge's edge)`, out to BATTER_REACH_M from the centreline.
-    `kerb`: where the verge is a bridge's kerb strip, per side (its edge KERB_M out, KERB_RISE_M up). `sample` itself
-    where `rows` is empty."""
+    Where the ground falls away so far that the batter would still stand over it there (a gully down a steep hillside),
+    it falls evenly to the ground at that reach instead, so it never ends in a cliff. Nor along the road: it fades out
+    over BATTER_END_M (`_batter_share`), but for where it ends at a station of `held`, the open decks. `kerb`: where
+    the verge is a bridge's kerb strip, per side (its edge KERB_M out, KERB_RISE_M up). `sample` itself where `rows`
+    is empty."""
     rows = np.asarray(rows, bool)
     if not rows.any():
         return sample
@@ -461,6 +514,7 @@ def embanked(sample, c, sec, rows: np.ndarray, kerb: dict[str, np.ndarray] | Non
     nrm = _normals(np.asarray(c["heading"], float))
     z = np.asarray(c["z"], float)
     tree = cKDTree(xy)
+    share = _batter_share(np.asarray(c["s"], float), rows, held)
     edge = {}
     for side, half, slope in (("L", sec["half_left"], sec["slope_left"]), ("R", sec["half_right"], sec["slope_right"])):
         half, slope = np.asarray(half, float), np.asarray(slope, float)
@@ -469,7 +523,11 @@ def embanked(sample, c, sec, rows: np.ndarray, kerb: dict[str, np.ndarray] | Non
         if kerb is not None:
             k = np.asarray(kerb[side], bool)
             out, h = np.where(k, half + KERB_M, out), np.where(k, edge_h + KERB_RISE_M, h)
-        edge[side] = (out, h)
+        fall = np.full(len(xy), BATTER)
+        at = xy[rows] + nrm[rows] * (BATTER_REACH_M if side == "L" else -BATTER_REACH_M)
+        foot = np.asarray(sample(at[:, 0], at[:, 1]), float)
+        fall[rows] = np.fmax(BATTER, (h[rows] - foot) / np.maximum(BATTER_REACH_M - out[rows], 1.0))
+        edge[side] = (out, h, fall)
 
     def raised(x, y):
         x, y = np.asarray(x, float), np.asarray(y, float)
@@ -492,9 +550,11 @@ def embanked(sample, c, sec, rows: np.ndarray, kerb: dict[str, np.ndarray] | Non
         left = lateral > 0
         out = np.where(left, edge["L"][0][k], edge["R"][0][k])
         top = np.where(left, edge["L"][1][k], edge["R"][1][k])
-        batter = top - BATTER * np.maximum(np.abs(lateral) - out, 0.0)
+        fall = np.where(left, edge["L"][2][k], edge["R"][2][k])
+        batter = top - fall * np.maximum(np.abs(lateral) - out, 0.0)
         flat = h.reshape(-1)
-        flat[near] = np.fmax(flat[near], batter)
+        flat[near] = np.fmax(flat[near], np.where(np.isfinite(flat[near]),
+                                                  flat[near] + share[k] * (batter - flat[near]), batter))
         return flat.reshape(h.shape)
 
     return raised
@@ -614,6 +674,7 @@ class Decks:
         self._abutments: list[np.ndarray] = []  # the abutments' faces in plan, as `footprint` added them to `patches`
         self.stats: dict = {}
         self.tight: set[int] = set()  # the bridges (by id) whose ground is held closer (`tighten`)
+        self.short: set[int] = set()  # and those whose open span is cut short (`shorten`)
 
     def __bool__(self) -> bool:
         """Anything to build: a bridge, or a fill to batter."""
@@ -628,12 +689,40 @@ class Decks:
         self.tight |= again
         return bool(again)
 
+    def shorten(self, faults: dict[int, list[str]], near: dict[int, np.ndarray]) -> bool:
+        """Cut short the open decks in `faults` (by id) that the ground still stands too near after `tighten`. Each
+        keeps its longest stretch at least SHORTEN_OFF_M clear of those places (`near`, the open span's rows by id:
+        `ground_near`), and only the rest is built on the ground: one spot under a long viaduct used to bring all of it
+        down. Returns whether any was. A deck isn't cut short if it has another fault, has arches (they're placed for
+        the whole span), would have no stretch of MIN_OPEN_M left, or was cut short before."""
+        s = np.asarray(self.c["s"], float)
+        done = False
+        for b in self.bridges:
+            k = b["id"]
+            if faults.get(k) != ["ground_above"] or k not in near or k in self.short or b.get("arches"):
+                continue
+            a, bb = b["open_rows"]
+            at = s[a + np.asarray(near[k], int)]
+            clear = np.abs(s[a:bb + 1, None] - at[None, :]).min(axis=1) >= SHORTEN_OFF_M
+            free = [(a + p, a + q) for p, q in _runs(clear) if s[a + q] - s[a + p] >= MIN_OPEN_M]
+            if not free:
+                continue
+            p, q = max(free, key=lambda pq: pq[1] - pq[0])
+            b.update(open_rows=[int(p), int(q)], cut_short_from=[int(a), int(bb)],
+                     piers_m=[m for m in b["piers_m"] if s[p] + PIER_END_M <= m <= s[q] - PIER_END_M])
+            self.short.add(k)
+            done = True
+        if done:
+            self.batter = batter_rows(self.c, self.bridges)
+        return done
+
     def close(self, faults: dict[int, list[str]]) -> None:
         """Build the bridges in `faults` (by id) on the ground with their parapets, saying why (`on_ground`)."""
         for b in self.bridges:
             if b["id"] in faults:
                 b.update(look="parapets", open_rows=None, piers_m=[], on_ground=list(faults[b["id"]]))
                 b.pop("arches", None)
+                b.pop("cut_short_from", None)
         self.batter = batter_rows(self.c, self.bridges)
 
     # The ribbon.
@@ -647,7 +736,7 @@ class Decks:
 
     def embanked(self, sample):
         """The DEM sampler with 1:2 batters on fills and bridges' closed stretches (`embanked`)."""
-        return embanked(sample, self.c, self.sec, self.batter, self.parapet)
+        return embanked(sample, self.c, self.sec, self.batter, self.parapet, open_rows(self.bridges, self.n))
 
     def kerb(self) -> dict[str, np.ndarray]:
         """`mesh.ribbon_meshes(kerb=)`: the quads whose verge is the kerb strip, per side."""
@@ -813,6 +902,9 @@ class Decks:
         pieces = [shapely.Polygon(np.column_stack([r.e[i, k], r.n[i, k]])) for r in fp.ribbons
                   for i, k in [mesh._outline_index(r)]] + [shapely.Polygon(ring) for ring in fp.patches
                                                            if not any(ring is p for p in own)]
+        own_road = mesh.under_own_decks(rb, fp.spans)  # the route's, where it passes under its own deck
+        if not own_road.is_empty:
+            pieces.append(own_road)
         taken = shapely.unary_union([g.buffer(0) for g in pieces]) if pieces else None
         blocked = taken.buffer(UNDER_CLEAR_OF_M) if pieces else None
         if blocked is not None:
@@ -875,12 +967,14 @@ class Decks:
             sp = spans.get(k)
             concrete, under, steel, colliders = [], [], [], []
             stone = {part: [] for part in stone_arches.KN5} if b.get("masonry") else None
+            wood = {part: [] for part in timber_bridges.MESH} if b.get("timber") else None
             for side in "LR":
                 quads = np.zeros(self.n - 1, bool)
                 quads[i0:i1] = kerb[side][i0:i1]
                 for q0, q1 in _runs(quads):
                     out.append(_kerb_mesh(f"1ROAD_BK{k}{side}" + (f"_{q0}" if len(_runs(quads)) > 1 else ""),
-                                          rb, side, q0, q1 + 1, frame))
+                                          rb, side, q0, q1 + 1, frame,
+                                          None if wood is None else np.asarray(self.c["s"], float)))
                 rows = np.zeros(self.n, bool)
                 rows[i0:i1 + 1] = self.parapet[side][i0:i1 + 1]
                 for r0, r1 in _runs(rows):
@@ -890,6 +984,10 @@ class Decks:
                         built, coll = self._stone_parapet(rb, side, r0, r1, sp)
                         for part, pieces in built.items():
                             stone[part] += pieces
+                    elif wood is not None:
+                        built, coll = self._timber_parapet(rb, side, r0, r1, sp)
+                        for part, pieces in built.items():
+                            wood[part] += pieces
                     else:
                         face, rail, coll = self._parapet(rb, side, r0, r1, sp)
                         concrete += face
@@ -903,6 +1001,13 @@ class Decks:
                     stone[part] += pieces
                 stone[stone_arches.FACE] += [self._abutment(rb, sp, row) for row in (sp.a, sp.b)]
                 stats["arches"] = stats.get("arches", 0) + len(b["arches"])
+            elif sp is not None and wood is not None:
+                left, right = self._fascias(rb, sp, timber_bridges.KERB[0])
+                for part, pieces in timber_bridges.build(np.asarray(self.c["s"], float)[sp.a:sp.b + 1], left, right,
+                                                         sp.top, b["piers_m"], ground).items():
+                    wood[part] += pieces
+                wood[timber_bridges.DECK] += [self._abutment(rb, sp, row) for row in (sp.a, sp.b)]
+                stats["piers"] += len(b["piers_m"])
             elif sp is not None:
                 under.append(self._underside(rb, sp))
                 for row in (sp.a, sp.b):
@@ -916,6 +1021,8 @@ class Decks:
             for part, pieces in (stone or {}).items():
                 out += decks.meshes(f"BRIDGE_{k}{STONE_MESH[part]}", f"bridge_{b['masonry']['stone']}{part}", pieces,
                                     frame)
+            for part, pieces in (wood or {}).items():
+                out += decks.meshes(f"BRIDGE_{k}{timber_bridges.MESH[part]}", part, pieces, frame)
             for name, (line, base) in colliders:
                 out.append(_collider(name, line, base, frame))
         stats["meshes"] = len(out)
@@ -979,13 +1086,33 @@ class Decks:
                     (hb[j], hb[j] - EDGE_BEAM_M)))
         return built, (base, hb)
 
-    def _fascias(self, rb: mesh.Ribbon, sp: _Span) -> tuple[np.ndarray, np.ndarray]:
-        """The open span's outer faces, left and right, at each of its rows: the barriers' carried on down, offset
-        along the whole bridge's kerb lines, as its parapets are."""
+    def _timber_parapet(self, rb: mesh.Ribbon, side: str, r0: int, r1: int, sp: _Span | None):
+        """One run of a timber bridge's kerb and rails on `side`, rows r0..r1 (`timber_bridges.parapet`), with a
+        plank face under it where the bridge isn't open; and its collider's line and base."""
+        k = rb.road_cols.start - 1 if side == "L" else rb.road_cols.stop
+        sign = 1.0 if side == "L" else -1.0
+        rows = np.arange(r0, r1 + 1)
+        base = np.column_stack([rb.e[rows, k], rb.n[rows, k]])
+        hb = rb.h[rows, k]
+        built = timber_bridges.parapet(base, hb, sign)
+        outer = decks.offset(base, sign * timber_bridges.KERB[0])
+        _, left = decks.frames(base)
+        out = np.column_stack([decks._unit(left) * sign, np.zeros(len(rows))])
+        s = np.asarray(self.c["s"], float)[rows]
+        closed = np.ones(len(rows), bool) if sp is None else (rows <= sp.a) | (rows >= sp.b)
+        built[timber_bridges.DECK] = [
+            _face(np.column_stack([outer[j], hb[j]]), np.column_stack([outer[j], hb[j] - EDGE_BEAM_M]), out[j], s[j],
+                  (hb[j], hb[j] - EDGE_BEAM_M))
+            for j in (slice(q0, q1 + 1) for q0, q1 in _runs(closed) if q1 > q0)]
+        return built, (base, hb)
+
+    def _fascias(self, rb: mesh.Ribbon, sp: _Span, wide: float = PARAPET_W) -> tuple[np.ndarray, np.ndarray]:
+        """The open span's outer faces, left and right, at each of its rows: the barriers' (`wide` across) carried on
+        down, offset along the whole bridge's kerb lines, as its parapets are."""
         i0, i1 = sp.bridge["rows"]
         rows = np.arange(sp.a, sp.b + 1)
         return tuple(decks.offset(np.column_stack([rb.e[i0:i1 + 1, k], rb.n[i0:i1 + 1, k]]),
-                                  sign * PARAPET_W)[rows - i0]
+                                  sign * wide)[rows - i0]
                      for k, sign in ((rb.road_cols.start - 1, 1.0), (rb.road_cols.stop, -1.0)))
 
     def _underside(self, rb: mesh.Ribbon, sp: _Span):
@@ -1110,12 +1237,17 @@ def _ring(centre: np.ndarray, radius: float, sides: int) -> np.ndarray:
     return np.asarray(centre, float) + radius * np.column_stack([np.cos(a), np.sin(a)])
 
 
-def _kerb_mesh(name: str, rb: mesh.Ribbon, side: str, r0: int, r1: int, frame: LocalFrame) -> Mesh:
-    """The kerb strip on `side`, rows r0..r1: the ribbon's road edge and verge columns, so it shares their vertices."""
+def _kerb_mesh(name: str, rb: mesh.Ribbon, side: str, r0: int, r1: int, frame: LocalFrame,
+               planks: np.ndarray | None = None) -> Mesh:
+    """The kerb strip on `side`, rows r0..r1: the ribbon's road edge and verge columns, so it shares their vertices.
+    `planks`: the stations, where it's a timber deck's planks (`core.timber_bridges`), which lie across the road."""
     cols = [rb.road_cols.start - 1, rb.road_cols.start] if side == "L" else [rb.road_cols.stop - 1, rb.road_cols.stop]
     sl = slice(r0, r1 + 1)
     pos = frame.to_ac(rb.e[sl][:, cols], rb.n[sl][:, cols], rb.h[sl][:, cols]).reshape(-1, 3)
     tri = mesh._grid_triangles(r1 - r0 + 1, 2)
+    if planks is not None:
+        uv = np.column_stack([np.repeat(planks[sl], 2), np.tile([0.0, KERB_M], r1 - r0 + 1)]) / decks.UV_M
+        return mesh._mesh(name, timber_bridges.DECK, pos, tri, uv)
     return mesh._mesh(name, KERB_MATERIAL, pos, tri, pos[:, [0, 2]] / CONCRETE_TILE_M)
 
 
@@ -1155,10 +1287,11 @@ def reflectors(decks: Decks, rb: mesh.Ribbon, frame: LocalFrame, atlas) -> list[
     heading = np.asarray(decks.c["heading"], float)
     w, d, hgt = REFLECTOR_POST
     rw, rh = REFLECTOR_SIZE
-    stone = np.zeros(decks.n, bool)
+    stone, timber = np.zeros(decks.n, bool), np.zeros(decks.n, bool)
     for b in decks.bridges:
-        if b.get("masonry"):
-            stone[b["rows"][0]:b["rows"][1] + 1] = True
+        for style, rows in (("masonry", stone), ("timber", timber)):
+            if b.get(style):
+                rows[b["rows"][0]:b["rows"][1] + 1] = True
     for side in "LR":
         k = rb.road_cols.start - 1 if side == "L" else rb.road_cols.stop
         outer = decks._outer(rb, side)
@@ -1167,8 +1300,11 @@ def reflectors(decks: Decks, rb: mesh.Ribbon, frame: LocalFrame, atlas) -> list[
                 continue
             for at in np.arange(s[r0] + 1.0, s[r1] - 0.5, REFLECTOR_SPACING_M):
                 i = int(np.clip(np.searchsorted(s, at), r0, r1))
-                e, n = (np.array([rb.e[i, k], rb.n[i, k]]) + outer[i]) / 2
-                top = float(rb.h[i, k]) + PARAPET_H
+                # On the barrier's top, or a timber bridge's top rail.
+                share, high = ((timber_bridges.RAIL_U / PARAPET_W, timber_bridges.RAILS[-1][1]) if timber[i]
+                               else (0.5, PARAPET_H))
+                e, n = np.array([rb.e[i, k], rb.n[i, k]]) * (1 - share) + outer[i] * share
+                top = float(rb.h[i, k]) + high
                 along = np.array([math.cos(heading[i]), math.sin(heading[i])])
                 builder._box(e, n, top, top + hgt, along, w, d, ("white", "white", "white"))
                 front, back = (("reflector_red", "reflector_white") if side == "L"
@@ -1227,6 +1363,15 @@ def faults(records: list[dict], ground: list[Mesh], frame: LocalFrame) -> dict[i
     chk = checks(records, frame)
     found = validate.bridge_failures(validate.mesh_nodes(ground), [(r["id"], c) for r, c in zip(records, chk)])
     return {k: v for k, v in found.items() if v}
+
+
+def ground_near(records: list[dict], ground: list[Mesh], frame: LocalFrame) -> dict[int, np.ndarray]:
+    """Where the ground as built stands too near each open deck, by the bridge's id: rows of its open span, counted
+    from its first (`validate.ground_near_decks`). For `Decks.shorten`."""
+    from mapcreator.core import validate
+
+    return validate.ground_near_decks(validate.mesh_nodes(ground),
+                                      [(r["id"], c) for r, c in zip(records, checks(records, frame))])
 
 
 def holes_beside(decks: Decks, ground: list[Mesh], frame: LocalFrame) -> dict[int, list[str]]:

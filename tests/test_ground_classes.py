@@ -1,12 +1,14 @@
 """The ground classes over the terrain's triangles (`core.classmap`): the warp, the 8 m majority and the small-region
 merge, normals shared across a class edge, and the cut batters above the road with their texture up the face."""
 
+from functools import partial
+
 import numpy as np
 import pytest
 import shapely
 
 from mapcreator.core import centreline as cl
-from mapcreator.core import classmap, grass, mesh, package, textures, validate
+from mapcreator.core import classmap, grass, mesh, package, paved, textures, validate
 from mapcreator.core import section as sec
 from mapcreator.core.species import Community
 from mapcreator.pipeline.mesh_stage import frame_for
@@ -197,6 +199,65 @@ def test_the_cut_batters_texture_runs_up_the_face_unstretched(cut_road):
     assert up > 0.9
 
 
+def test_a_cliff_is_rock_above_the_road_and_below_it():
+    """Seacliff Bridge's had grass stretched down it from 25 m out, and Jacob's Ladder's banks moor on their top half."""
+    def cliffs(e, n):
+        y = np.asarray(n, float) - N0
+        return 100.0 + np.tan(np.radians(65.0)) * (np.clip(y - 30, 0, 30) - np.clip(-y - 8, 0, 20))
+
+    t = np.linspace(0, 400, 60)
+    line = cl.smooth(np.column_stack([E0 + t, np.full(len(t), N0)]))
+    half = np.full(len(line.s), 3.2)
+    sl, sr = sec.half_slopes(np.zeros(len(line.s)))
+    z = np.full(len(line.s), 100.0)
+    rb = mesh.build_ribbon(line.xy, z, line.heading, line.curvature, half, half, sl, sr, cliffs)
+    frame = frame_for(line.xy, z)
+    gmap = grass.GroundMap(grass.tasveg_areas([Community(box(-500, -500, 900, 500), "FAL")]))
+    meshes = mesh.terrain_meshes(rb, 120.0, cliffs, frame, ground=gmap.materials, classes=grass.MESHES,
+                                 fold_skirt=True, cut=grass.CUT_MATERIAL)
+    _, x, y, _, slope, area = _triangles(meshes, frame, grass.CUT_MATERIAL)
+    along = (x > 20) & (x < 380)
+    for near, far in ((32.0, 58.0), (-26.0, -10.0)):
+        rock = along & (y > near) & (y < far)
+        assert area[rock].sum() == pytest.approx(360 * (far - near) / np.cos(np.radians(65.0)), rel=0.1)
+        _, xo, yo, _, _, other = _triangles(meshes, frame, "terrain")
+        assert other[(xo > 20) & (xo < 380) & (yo > near) & (yo < far)].sum() < 0.05 * area[rock].sum()
+
+
+@pytest.mark.parametrize("facing", [0.0, 0.7, np.pi / 2, 3.0])
+def test_a_face_beside_one_place_on_the_road_has_texture_of_its_own(facing):
+    """A bank round a hairpin's outside: every metre along it is beside the same metre of road, so `road_uv` drew the
+    texture's streaks out into level bands."""
+    a, up = np.meshgrid(np.arange(0.0, 31.0), np.arange(0.0, 9.0), indexing="ij")
+    a, up = a.ravel(), up.ravel()
+    _, _, tri = grid(31, 9, 1.0)
+    out = 0.1 * up  # nearly upright
+    xy = np.array([E0, N0]) + np.outer(a, [-np.sin(facing), np.cos(facing)]) + np.outer(out, [np.cos(facing), np.sin(facing)])
+    tile = 6.0
+    uv = np.column_stack([1200.0 + 0.05 * a, np.hypot(5.0 + out, up + 0.2 * a)]) / tile  # and the road climbs past it
+
+    def least(tri, uv, point):
+        p = np.column_stack([xy, up])[point][tri]
+        e, w = p[:, 1:] - p[:, :1], (uv[tri][:, 1:] - uv[tri][:, :1]) * tile
+        metres = np.linalg.cholesky(np.einsum("nij,nkj->nik", e, e))  # the edges in the face's own plane
+        return np.linalg.svd(np.linalg.solve(metres, w), compute_uv=False)[:, 1]
+
+    own = np.arange(len(xy))
+    assert np.median(least(tri, uv, own)) < 0.1
+    faces, new, added = classmap.unsmeared(tri, xy, up, uv, tile)
+    assert len(new) == len(uv) + len(added) and np.array_equal(new[:len(uv)], uv)
+    assert np.array_equal(np.append(own, added)[faces], tri)  # the same faces
+    assert least(faces, new, np.append(own, added)).min() > classmap.SMEARED
+    # So does one with its top beside another leg of the road, a hundred metres on.
+    legs = np.column_stack([1200.0 + a + np.where(up > 4.0, 100.0, 0.0), np.hypot(5.0 + out, up)]) / tile
+    faces, new, added = classmap.unsmeared(tri, xy, up, legs, tile)
+    p, w = np.column_stack([xy, up])[np.append(own, added)][faces], new[faces] * tile
+    assert (np.linalg.norm(np.diff(w, axis=1), axis=2) < 3.0 * np.linalg.norm(np.diff(p, axis=1), axis=2)).all()
+    # And one that isn't smeared along the road keeps the road's, though it's squeezed up the foot of so steep a face.
+    fine = np.column_stack([1200.0 + a, np.hypot(5.0 + out, up)]) / tile
+    assert classmap.unsmeared(tri, xy, up, fine, tile)[1] is fine
+
+
 def _batter_uv(centre, tangent, outward, edge_xy, out):
     """A 50-degree batter beside a road, from 4 m to 16 m out and 40 m along, and its texture (`road_uv`).
     `centre` (n, 2) is the road's centreline and `edge_xy` (n, 2, 2) its left and right carriageway edges;
@@ -277,6 +338,88 @@ def test_without_a_cut_material_steep_ground_keeps_its_class(cut_road):
     assert {m.material for m in meshes} == {"terrain_forest"}
 
 
+def test_a_driveway_ends_at_the_top_of_a_cutting(cut_road):
+    # Latrobe Terrace, Brisbane (Dec 2026): one ran down a bare 5 m face to the footpath.
+    frame, _ = cut_road
+    t = np.linspace(0, 1200, 120)
+    line = cl.smooth(np.column_stack([E0 + t, np.full(len(t), N0)]))
+    z = cutting(line.xy[:, 0], line.xy[:, 1])
+    half = np.full(len(line.s), 3.2)
+    rb = mesh.build_ribbon(line.xy, z, line.heading, line.curvature, half, half,
+                           *sec.half_slopes(np.zeros(len(line.s))), cutting)
+    drives = [box(x, 0, x + 4, 38) for x in (500, 1100)]  # one off the cutting
+    roofs = paved.Roofs([], streets=drives)
+    gmap = grass.GroundMap(grass.tasveg_areas([Community(box(-500, -500, 1700, 500), "FAL")]))
+    gmap.yards = roofs
+    meshes = mesh.terrain_meshes(rb, 120.0, cutting, frame, ground=gmap.materials, classes=grass.MESHES, fold_skirt=True,
+                                 cut=grass.CUT_MATERIAL, edges=roofs.edges, certain=roofs.on_yard)
+    _, x, y, _, _, area = _triangles(meshes, frame, "terrain_street")
+    high, level = x < 800, x > 800
+    assert y[level].min() < 8 and area[level].sum() == pytest.approx(4 * (38 - 3.2 - mesh.VERGE_M), rel=0.05)
+    assert y[high].min() > CUT_TO - 3.0 and area[high].sum() == pytest.approx(4 * (38 - CUT_TO), rel=0.15)
+
+
+@pytest.mark.parametrize("slope, stays", [(12.0, True), (19.0, True), (40.0, False)])
+def test_nothing_is_laid_on_a_bank_too_steep_for_a_street(slope, stays):
+    """Trevallyn Road, Launceston (Dec 2026): asphalt up a 45-degree bank and down the slope below the road, where the
+    side streets' mapped lines cross it."""
+    def bank(e, n):  # level to 12 m either side of the road, then up on the left and down on the right for 30 m
+        y = np.asarray(n, float) - N0
+        return 100.0 + np.tan(np.radians(slope)) * np.sign(y) * np.clip(np.abs(y) - 12, 0, 30)
+
+    t = np.linspace(0, 400, 60)
+    line = cl.smooth(np.column_stack([E0 + t, np.full(len(t), N0)]))
+    half = np.full(len(line.s), 3.2)
+    z = np.full(len(line.s), 100.0)
+    rb = mesh.build_ribbon(line.xy, z, line.heading, line.curvature, half, half, *sec.half_slopes(np.zeros(len(line.s))),
+                           bank)
+    frame = frame_for(line.xy, z)
+    roofs = paved.Roofs([], streets=[box(100, -70, 107, 70)], bare=[box(200, -70, 204, 70)],
+                        forecourts=[box(300, -60, 330, 60)])
+    gmap = grass.GroundMap(grass.tasveg_areas([Community(box(-500, -500, 900, 500), "FAL")]))
+    gmap.paved, gmap.yards = roofs.paved, roofs
+    meshes = mesh.terrain_meshes(rb, 120.0, bank, frame, ground=gmap.materials, classes=grass.MESHES, fold_skirt=True,
+                                 edges=roofs.edges, certain=roofs.on_yard, laid=grass.LAID,
+                                 under=partial(gmap.materials, laid=False))
+    for material, wide in (("terrain_street", 7), ("terrain_gravel", 4), ("terrain_paved", 30)):
+        _, _, y, _, _, area = _triangles(meshes, frame, material)
+        off = np.abs(y)
+        face = (off > 14) & (off < 40)
+        whole = 2 * wide * 26 / np.cos(np.radians(slope))
+        assert area[face].sum() == pytest.approx(whole if stays else 0.0, abs=0.05 * whole), material
+        level = off < 10
+        assert area[level].sum() == pytest.approx(2 * wide * (10 - 3.2 - mesh.VERGE_M), rel=0.05), material
+        assert area[off > 44].sum() > wide * 2 * 12, material  # and it goes on past the bank
+    assert gmap.materials(np.array([[E0 + 103, N0 + 20.0]]), np.zeros(1), laid=False)[0] not in grass.LAID
+
+
+def test_a_narrow_bank_across_a_town_centres_paving_is_not_paved():
+    # A step 3 m wide between two level parts of a town: under the 100 m^2 a region of one class needs elsewhere.
+    def step(e, n):
+        return 100.0 + 1.5 * np.clip(np.asarray(n, float) - N0 - 20, 0, 3)
+
+    t = np.linspace(0, 400, 60)
+    line = cl.smooth(np.column_stack([E0 + t, np.full(len(t), N0)]))
+    half = np.full(len(line.s), 3.2)
+    z = np.full(len(line.s), 100.0)
+    rb = mesh.build_ribbon(line.xy, z, line.heading, line.curvature, half, half, *sec.half_slopes(np.zeros(len(line.s))),
+                           step)
+    frame = frame_for(line.xy, z)
+    gmap = grass.GroundMap(grass.tasveg_areas([Community(box(-500, -500, 900, 500), "FAL")]))
+    gmap.paved = lambda xy, town=box(200, 5, 215, 60): shapely.contains_xy(town, xy[:, 0], xy[:, 1])
+
+    def steep(**more):
+        meshes = mesh.terrain_meshes(rb, 120.0, step, frame, ground=gmap.materials, classes=grass.MESHES, fold_skirt=True,
+                                     **more)
+        _, _, _, _, slope, area = _triangles(meshes, frame, "terrain_paved")
+        return area[slope > 40].sum(), area[slope < 10].sum()
+
+    was, level = steep()
+    now, still = steep(laid=grass.LAID, under=partial(gmap.materials, laid=False))
+    assert was > 40 and now < 0.2 * was  # what is left is along its edges
+    assert still == pytest.approx(level, rel=0.15)  # the 8 m majority rounds the new edges
+
+
 # -- shared normals and tidy class edges on real-looking ground -----------------------------------------------------
 
 def hills(e, n):
@@ -348,11 +491,10 @@ def test_no_class_region_under_100_m2_is_left(classed):
 
 # -- the cut's texture and its part of ext_config.ini --------------------------------------------------------------
 
-def test_ground_class_textures_are_1024_px_and_the_mainlands_ground_is_unchanged():
+def test_ground_class_textures_are_1024_px():
     assert textures.GROUND_COVER_PX == 1024
-    for name in [*textures.GROUND_COVERS, "ground_cut"]:
+    for name in [*textures.GROUND_COVERS, "ground_cut", "ground"]:
         assert textures.LIBRARY[name]().size == (1024, 1024), name
-    assert textures.LIBRARY["ground"]().size == (512, 512)
     assert textures.LIBRARY["grass"]().size == (512, 512)
     assert grass.BY_KEY[grass.CUT].texture == "ground_cut" and grass.BY_KEY[grass.CUT].material == "terrain_cut"
 

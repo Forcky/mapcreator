@@ -67,6 +67,30 @@ def test_canopy_counts_within_reach_and_is_cached(tmp_path):
     assert again.canopy_near(x, y).tolist() == [True, True, False]
 
 
+def test_a_corridor_over_many_chunks_reads_as_the_whole_file_does(tmp_path, monkeypatch):
+    from scipy.ndimage import maximum_filter
+    monkeypatch.setattr(mc, "CHUNK", 64)
+    monkeypatch.setattr(mc, "READ_ROWS", 25)
+    path = _tile(tmp_path / "tiles", size=300)
+    data = (np.random.default_rng(3).random((300, 300)) > 0.995).astype(np.uint8) * 9
+    with rasterio.open(path, "r+") as d:
+        d.write(data, 1)
+    meta = mc.MetaCanopy(tmp_path / "cache", MGA55, url_template=str(tmp_path / "tiles" / "{quadkey}.tif"))
+    # Down past the file's edge, with one chunk already read: it isn't read again.
+    line = np.array([[POINT[0] - 20, POINT[1] + 400], [POINT[0] + 60, POINT[1] - 100]])
+    meta.load_corridor(np.array([[POINT[0], POINT[1] + 60], [POINT[0] + 5, POINT[1] + 60]]), 5)
+    before = dict(meta.chunks)
+    meta.load_corridor(line, 20)
+    assert 0 < len(before) < len(meta.chunks) < 25 and all(meta.chunks[k] is v for k, v in before.items())
+    reach = 6  # pixels: 5 m at this latitude
+    near = maximum_filter(np.pad(data > mc.CANOPY_M, reach), size=2 * reach + 1)[reach:-reach, reach:-reach]
+    for (_, cx, cy), chunk in meta.chunks.items():
+        assert np.array_equal(chunk, near[cy * 64:(cy + 1) * 64, cx * 64:(cx + 1) * 64])
+    again = mc.MetaCanopy(tmp_path / "cache", MGA55, url_template="nowhere/{quadkey}")
+    again.load_corridor(line, 20)  # from the cache
+    assert again.chunks and all(np.array_equal(v, meta.chunks[k]) for k, v in again.chunks.items())
+
+
 def test_low_vegetation_is_not_canopy(tmp_path):
     _tile(tmp_path / "tiles", value_at_point=2)  # 2 m: not above CANOPY_M
     meta = mc.MetaCanopy(tmp_path / "cache", MGA55, url_template=str(tmp_path / "tiles" / "{quadkey}.tif"))
@@ -87,6 +111,17 @@ def test_a_failed_read_is_an_error_not_an_empty_forest(tmp_path):
     meta = mc.MetaCanopy(tmp_path / "cache", MGA55, url_template=str(tmp_path / "tiles" / "{quadkey}.tif"))
     with pytest.raises(rasterio.errors.RasterioIOError):
         meta.load_corridor(_line(), 30)  # the scenery stage catches this and keeps WorldCover alone
+
+
+@pytest.mark.parametrize("message, missing", [
+    ("HTTP response code: 404", True),
+    ("/tmp/tiles/31.tif: No such file or directory", True),
+    ("HTTP response code: 503", False),
+    ("'/tmp/run-404/31.tif' not recognized as being in a supported file format.", False),
+    ("Read failed: got 404 bytes, wanted 65536", False),
+])
+def test_only_an_answer_that_there_is_no_file_counts_as_none(message, missing):
+    assert mc._missing(rasterio.errors.RasterioIOError(message)) is missing
 
 
 def test_the_mask_can_be_switched_off(monkeypatch):

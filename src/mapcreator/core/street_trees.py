@@ -22,7 +22,8 @@ its trunk). A council tree is a real tree at its trunk; a crown there is the sam
 need (`core.kerbs.clear_zones`, #45): at least TREE_BEHIND_M behind the kerb face, and no further than TREE_INTO_PATH_M
 into the footpath unless past its back edge (by PAST_BACK_M). A taller tree stands further back in that band
 (`min_behind`), so its trunk's collider (`core.scenery.trunk_colliders`) never reaches the kerb's hidden ramp: a
-trunk is drawn up to TRUNK_PER_M wide for each metre of height. A council tree further than MAX_MOVE_M from such a
+trunk is drawn up to TRUNK_PER_M wide for each metre of height, but for a date palm's or a fig's, which counts as a
+taller tree's here (`treefx.street_trunks`). A council tree further than MAX_MOVE_M from such a
 place is left out, as is one outside the reserve (`ON_ROAD_M` inside the face to the zone's outer edge).
 Where neither the kerb nor the footpath's back edge was measured (`assumed`: the rule's kerb and a standard-width path,
 as in Sydney, with no kerb lines or land parcels to read), a tree 2 m behind our kerb face says that the kerb is
@@ -37,8 +38,11 @@ behind it (`on_verges`). There the real footpath is usually well back from the k
 but ours is drawn at the kerb: so a tree that would stand on it moves out onto the grass behind, its whole trunk clear
 of the paving. Where the paving is wider than VERGE_PATH_M (a shopping street) it stands at the kerb, as elsewhere.
 
-**Its kind and size** (the scenery stage): a species from the layer if it ever names one (`core.species.
-street_family`), else `species.STREET`; its height from the layer, else from the canopy-model crown it replaces
+On a nature strip (`core.kerbs`: grass from the kerb to a footpath drawn behind it) a tree stands where it does, clear
+of the kerb and STRIP_EDGE_M short of the footpath, or past the footpath, whichever is nearer.
+
+**Its kind and size** (the scenery stage): a species from the layer where it names one (`core.species.
+street_look`), else `species.STREET`; its height from the layer, else from the canopy-model crown it replaces
 (within MATCH_M), else drawn from its family's range; never above MAX_HEIGHT_M, the tallest whose trunk still clears
 the ramp from TREE_INTO_PATH_M back.
 
@@ -73,6 +77,7 @@ PAST_BACK_M = 0.3
 PAVING_BACK_M = 0.7  # a generic tree's trunk, up to about 0.6 m in radius, stands this far behind such a path
 VERGE_PATH_M = 2.5  # with verges (`verge_m`), a footpath no wider than this has grass behind it, where its trees go
 VERGE_MOVE_M = 3.0  # and they may move this far to get there: from ON_ROAD_M inside the face to behind a 1.5 m path
+STRIP_EDGE_M = 0.4
 EDGE_M = 0.03  # a tree moved into the band stands this far inside it, clear of the clear zones' edges between stations
 KERB_BACK_M = kc.KC_WIDTH_M - kc.CHANNEL_M  # the kerb's back, where its hidden ramp ends, behind the face
 TRUNK_PER_M = 0.026  # a trunk's drawn radius per metre of height: the street models' up to 0.022, times width 1.15
@@ -95,8 +100,8 @@ def clear_of_ramps(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs)
     """Whether each tree's trunk collider clears the kerb's hidden ramp (a road mesh) by TRUNK_SLACK_M: always, off a
     kerbed side; on one, where it stands KERB_BACK_M + TRUNK_SLACK_M + TRUNK_PER_M x its height or more behind the kerb
     face, as a council tree does (`min_behind`). The clear zones (`kerbs.clear_zones`) let any tree stand from
-    TREE_BEHIND_M behind the face, and a big trunk there reached the ramp. TRUNK_PER_M bounds every Tree FX model's
-    trunk, not just the street ones'; a tree too short to be drawn at its own height (`treefx.SIZE_CLIP`) is drawn with a
+    TREE_BEHIND_M behind the face, and a big trunk there reached the ramp. TRUNK_PER_M bounds the trunk of every
+    Tree FX model that draws a generic tree (`treefx.KINDS`), not just the street ones'; a tree too short to be drawn at its own height (`treefx.SIZE_CLIP`) is drawn with a
     trunk under 0.35 m, which clears the ramp from TREE_BEHIND_M."""
     points, height = np.asarray(points, float).reshape(-1, 2), np.asarray(height, float)
     xy, heading = np.asarray(xy, float), np.asarray(heading, float)
@@ -146,8 +151,10 @@ def covered_near(xy, kerbs: kc.Kerbs, trees_xy, reach_m: float = AREA_REACH_M) -
 
 
 def on_verges(kerbs: kc.Kerbs) -> kc.Kerbs:
-    """The kerbs with each footpath ending at its paving, so that trees may stand on the grass behind it."""
-    return replace(kerbs, path={side: np.minimum(kerbs.path[side], kerbs.paved[side]) for side in "LR"})
+    """The kerbs with each footpath ending at its paving, so that trees may stand on the grass behind it. A nature strip
+    keeps its width."""
+    return replace(kerbs, path={side: np.where(kerbs.paved[side] > 0, np.minimum(kerbs.path[side], kerbs.paved[side]),
+                                               kerbs.path[side]) for side in "LR"})
 
 
 def _outer(half: np.ndarray, kerbs: kc.Kerbs, side: str,
@@ -177,8 +184,9 @@ def paving(xy, heading, half_l, half_r, kerbs: kc.Kerbs) -> shapely.Geometry:
     for side, half in (("L", half_l), ("R", half_r)):
         on = (kerbs.k[side] > 0.5) & (kerbs.path[side] <= VERGE_PATH_M)
         if on.any():
-            _, back, _ = _outer(half, kerbs, side)
-            parts.append(kc.band(xy, heading, on, side, zero, back + PAVING_BACK_M))
+            face, back, _ = _outer(half, kerbs, side)
+            back = np.where(kerbs.paved[side] > 0, back + PAVING_BACK_M, face)
+            parts.append(kc.band(xy, heading, on, side, zero, back))
     return shapely.union_all(parts) if parts else shapely.Polygon()
 
 
@@ -222,6 +230,7 @@ def place(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: d
         return a[j0] * (1 - w) + a[j0 + 1] * w
 
     geo = {side: [at(a) for a in _outer(h, kerbs, side, verge_m)] for side, h in (("L", half_l), ("R", half_r))}
+    on_strip = np.where(left, kerbs.paved["L"][i] <= 0, kerbs.paved["R"][i] <= 0)
     face = np.where(left, geo["L"][0], geo["R"][0])
     back = np.where(left, geo["L"][1], geo["R"][1])
     outer = np.where(left, geo["L"][2], geo["R"][2])
@@ -243,6 +252,11 @@ def place(points, height, xy, heading, half_l, half_r, kerbs: kc.Kerbs, sides: d
         clear = np.where(path > 0, path + np.maximum(PAST_BACK_M, height * TRUNK_PER_M + TRUNK_SLACK_M), 0.0)
         target = np.where(grass, np.maximum(behind, np.maximum(clear, min_behind(height) + EDGE_M)), target)
         furthest[grass] = VERGE_MOVE_M
+    if on_strip.any():
+        in_strip = np.clip(behind, lo, np.maximum(path - STRIP_EDGE_M, lo))
+        beyond = np.maximum(behind, path + kc.USUAL_PATH_M + STRIP_EDGE_M)
+        nearer = np.where(np.abs(in_strip - behind) <= np.abs(beyond - behind), in_strip, beyond)
+        target = np.where(on_strip, np.where(face + beyond <= outer, nearer, in_strip), target)
     moved = np.abs(target - behind)
     far = mine & ~rule & (moved > furthest)
     keep = mine & ~far

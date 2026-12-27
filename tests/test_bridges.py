@@ -70,7 +70,7 @@ def far(dem, origin):
 
 
 def built(dem=None, rows=(165, 235), skirt=True, mouths=None, corridor=120.0, angle=0.0, fine=None, radius=None,
-          origin=None, grade=0.0, masonry=None):
+          origin=None, grade=0.0, masonry=None, timber=None):
     """Everything the mesh stage builds for the road and its bridge, in its order. `fine`: the centreline's `fine`
     (all of it, or a mask), or None for a profile without it. `radius`: the road on a curve (`road`). `origin`: the
     road and `dem` moved there (a projected CRS's coordinates, as a build has them), with the frame's origin there.
@@ -82,8 +82,14 @@ def built(dem=None, rows=(165, 235), skirt=True, mouths=None, corridor=120.0, an
     c, sec = road(dem, rows, angle=angle, radius=radius, origin=origin or (0.0, 0.0), grade=grade)
     if fine is not None:
         c["fine"] = np.broadcast_to(np.asarray(fine, bool), (N,)).copy()
-    plan = bridges.plan(c, mouths=mouths, names=["Test Road"], masonry=masonry)
+    plan = bridges.plan(c, mouths=mouths, names=["Test Road"], masonry=masonry, timber=timber)
     decks = bridges.Decks(plan, c, sec, mouths)
+    return c, sec, plan, decks, *built_again(decks, dem, frame, corridor, skirt)
+
+
+def built_again(decks, dem, frame=FRAME, corridor=120.0, skirt=True):
+    """The road, the ground and `decks` as they now stand: the ribbon, its and the ground's meshes, and the decks'."""
+    c, sec = decks.c, decks.sec
     rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
                            sec["slope_left"], sec["slope_right"], decks.embanked(dem), **decks.verges())
     extra = decks.footprint(rb, None)
@@ -92,7 +98,7 @@ def built(dem=None, rows=(165, 235), skirt=True, mouths=None, corridor=120.0, an
     meshes = mesh.ribbon_meshes(rb, c["s"], frame, skirt=skirt, cut=decks.cut(None), kerb=decks.kerb())
     meshes += mesh.terrain_meshes(rb, corridor, ground, frame, fold_skirt=not skirt, extra=extra)
     deck_meshes, stats = decks.meshes(rb, frame, ground)
-    return c, sec, plan, decks, rb, meshes, deck_meshes, stats
+    return rb, meshes, deck_meshes, stats
 
 
 def triangles(meshes, prefix=None):
@@ -470,6 +476,63 @@ def test_a_deck_tried_again_has_its_ground_held_closer_and_no_other_does():
     assert len(decks.clear_of(beside, only_tight=True)) == 1
 
 
+def a_spot_of_ground(decks, rb, row, over=0.0):
+    """A small piece of ground `over` m over the deck's underside about its centreline at `row`."""
+    e, n = decks.c["xy"][row]
+    h = float(rb.h[row, rb.road_cols].min()) - bridges.DECK_DEPTH_M + over
+    pos = ac(np.array([[e - 1.5, n - 1.5], [e + 1.5, n - 1.5], [e, n + 1.5]]), np.full(3, h)).astype(np.float32)
+    return mesh.Mesh("1GRASS_SPOT", "terrain", pos, np.tile([0.0, 1.0, 0.0], (3, 1)).astype(np.float32),
+                     np.zeros((3, 2), np.float32), np.array([[0, 2, 1]]))
+
+
+def test_a_deck_the_ground_stands_too_near_in_one_spot_is_cut_short_there_not_built_on_the_ground():
+    # CityLink's viaduct in Melbourne (28 Dec 2026): three spots 0.2 m under its underside near its far end put all
+    # 2 km of it on the ground, with the railway under it drawn across its lanes.
+    dem = gully()
+    c, sec, plan, decks, rb, meshes, deck_meshes, stats = built(dem)
+    (b,) = plan
+    k, (a, bb) = b["id"], b["open_rows"]
+    ground = meshes + deck_meshes + [a_spot_of_ground(decks, rb, bb - 12)]
+    records = decks.records(rb)
+    found = bridges.faults(records, ground, FRAME)
+    assert found == {k: ["ground_above"]}
+    near = bridges.ground_near(records, ground, FRAME)
+    assert set(near) == {k} and np.abs(a + near[k] - (bb - 12)).max() <= 2
+    assert bridges.ground_near(records, meshes + deck_meshes, FRAME) == {}
+    piers = list(b["piers_m"])
+
+    assert not decks.shorten({k: ["collider_gap", "ground_above"]}, near) and b["open_rows"] == [a, bb]
+    assert decks.shorten(found, near)
+    assert b["look"] == "open" and b["cut_short_from"] == [a, bb]
+    p, q = b["open_rows"]
+    assert p == a and q < bb - 12 and c["s"][bb - 12] - c["s"][q] >= bridges.SHORTEN_OFF_M - 1.0
+    assert b["piers_m"] and set(b["piers_m"]) <= set(piers) and max(b["piers_m"]) <= c["s"][q] - bridges.PIER_END_M
+    assert not decks.shorten(found, near)  # once only
+
+    # Built again, the rest of the span is on the ground: no fault, no hole, and the parapets run on over both.
+    rb, meshes, deck_meshes, _ = built_again(decks, dem)
+    records = decks.records(rb)
+    assert bridges.faults(records, meshes + deck_meshes, FRAME) == {}
+    assert len(records[0]["deck"]["underside"]) == q - p + 1 and len(records[0]["parapets"]["L"]) == 71
+    holes, _ = validate.ground_holes(validate.mesh_nodes(meshes + deck_meshes))
+    assert not len(holes), holes[:5]
+
+    # Still wrong: all of it on the ground, as before.
+    decks.close({k: ["ground_above"]})
+    assert b["look"] == "parapets" and b["on_ground"] == ["ground_above"] and "cut_short_from" not in b
+
+
+def test_a_deck_with_no_stretch_clear_of_the_ground_is_not_cut_short():
+    c, sec, plan, decks, rb, meshes, deck_meshes, stats = built()
+    (b,) = plan
+    a, bb = b["open_rows"]
+    everywhere = np.arange(0, bb - a, 10)
+    assert not decks.shorten({b["id"]: ["ground_above"]}, {b["id"]: everywhere})
+    assert b["open_rows"] == [a, bb] and "cut_short_from" not in b
+    b["arches"] = [{"from_m": 1.0, "to_m": 2.0, "rise_m": 1.0}]  # an arch bridge's arches fill the whole span
+    assert not decks.shorten({b["id"]: ["ground_above"]}, {b["id"]: np.array([2])})
+
+
 def test_a_hole_beside_a_deck_tried_again_is_found():
     c, sec, plan, decks, rb, meshes, deck_meshes, stats = built()
     (sp,) = decks.spans
@@ -579,6 +642,39 @@ def test_a_fill_takes_a_1_in_2_batter_from_the_verge():
                            sec["slope_left"], sec["slope_right"], raised)
     off = rb.n[200, 0] - (HALF + mesh.VERGE_M)
     assert rb.h[200, 0] == pytest.approx(max(verge_h - 0.5 * off, DECK - 3.0), abs=1e-6)
+
+
+def test_a_fill_over_a_steep_hillside_comes_down_to_the_ground_within_its_reach():
+    def hillside(x, y):  # level at the road on the left, falling at 60% on the right
+        y = np.asarray(y, float)
+        return np.where(y > 0, DECK - 4.0, DECK - 4.0 + 0.6 * y) + 0 * np.asarray(x, float)
+    c, sec = road(hillside, rows=None)
+    c["filled"][192:209] = True
+    raised = bridges.embanked(hillside, c, sec, bridges.batter_rows(c, []))
+    off = np.arange(HALF + mesh.VERGE_M, 60.0, 0.5)
+    right, left = (raised(np.full(len(off), 200.0), side * off) for side in (-1.0, 1.0))
+    ground = hillside(0.0, -off)
+    assert right[0] > ground[0] + 4.0 and (right >= ground - 1e-9).all()
+    assert (np.abs(np.diff(right)) / 0.5).max() < 1.0  # no cliff where the bank ends, 40 m out: at 1:2 it was 10 m high
+    assert right[off >= bridges.BATTER_REACH_M] == pytest.approx(ground[off >= bridges.BATTER_REACH_M])
+    verge_h = DECK - CROWN * HALF - mesh.VERGE_M * mesh.VERGE_FALL  # where 1:2 does reach the ground, it's 1:2
+    assert left == pytest.approx(np.maximum(verge_h - 0.5 * (off - off[0]), DECK - 4.0))
+
+
+def test_a_fills_bank_fades_out_along_the_road_but_not_at_an_open_deck():
+    def low(x, y):  # 4 m below the road all along
+        return np.full(np.shape(x), DECK - 4.0)
+    c, sec = road(low, rows=None)
+    c["filled"][192:209] = True
+    rows = bridges.batter_rows(c, [])
+    x = np.arange(180.0, 222.0)
+    side = np.full(len(x), HALF + mesh.VERGE_M)
+    bank = bridges.embanked(low, c, sec, rows)(x, side) - (DECK - 4.0)
+    assert bank[(x >= 192) & (x <= 208)] == pytest.approx(bank.max()) and bank.max() > 3.5
+    assert np.abs(np.diff(bank)).max() < 0.7 and bank[0] == bank[-1] == 0  # it was a wall at each end
+    held = np.arange(N) > 213  # an open deck from there on: its abutment holds the bank's end
+    bank = bridges.embanked(low, c, sec, rows, held=held)(x, side) - (DECK - 4.0)
+    assert bank[(x >= 192) & (x <= 213)] == pytest.approx(bank.max()) and bank[x == 214] == 0
 
 
 # -- meshes, names, budget ---------------------------------------------------------------------------------------------
@@ -834,3 +930,47 @@ def test_the_route_s_own_piers_keep_off_every_road_under_its_deck_drawn_or_not()
     assert not (lo <= after[0] <= hi)
     # Nothing under it: the same piers as before.
     assert bridges._piers(s, gap, 10, 110, []) == before
+
+
+def loop(radius=100.0):
+    """A road over `gully` on a bridge and round to the left through 270 degrees, down to pass under it at 200 m, along
+    the gully's floor, as a loop ramp does."""
+    straight, arc = np.arange(0.0, 300.0), np.arange(0.0, 1.5 * np.pi * radius)
+    after = np.arange(0.0, 200.0)
+    heading = np.concatenate([np.zeros(300), arc / radius, np.full(200, 1.5 * np.pi)])
+    xy = np.vstack([np.column_stack([straight, np.zeros(300)]),
+                    np.column_stack([300 + radius * np.sin(arc / radius), radius * (1 - np.cos(arc / radius))]),
+                    np.column_stack([np.full(200, 300 - radius), radius - after])])
+    n = len(xy)
+    c, sec = road(gully(), n=n)
+    z = np.interp(np.arange(n), [0, 300, 300 + len(arc) - 60, n], [DECK, DECK, DECK - 10, DECK - 10])
+    c |= {"xy": xy, "heading": heading, "curvature": np.gradient(heading), "z": z}
+    return c, sec
+
+
+def test_a_route_that_passes_under_its_own_bridge_has_no_ground_over_it_and_no_pier_on_it():
+    c, sec = loop()
+    dem, half = gully(), sec["half_left"]
+    own = bridges.own_crossings(c, half)
+    assert [np.round(r["xy"]).tolist() for r in own] == [[200.0, 0.0]] and own[0]["half_m"] == HALF
+    under = np.flatnonzero(bridges.under_stations(c, own))
+    assert under.tolist() == [200]  # the deck's station, not the lower road's
+    plan = bridges.plan(c, under=bridges.under_stations(c, own), keep_out=bridges.pier_keep_out(c, own, half))
+    (b,) = plan
+    assert b["piers_m"] and all(abs(p - 200.0) > HALF + bridges.UNDER_PIER_CLEAR_M - 0.5 for p in b["piers_m"])
+    decks = bridges.Decks(plan, c, sec)
+    rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], half, half, sec["slope_left"],
+                           sec["slope_right"], decks.embanked(dem), **decks.verges())
+    ground = decks.ground(dem)
+    extra = decks.footprint_points(decks.footprint(rb, None), ground)
+    meshes = mesh.ribbon_meshes(rb, c["s"], FRAME, skirt=False, cut=decks.cut(None), kerb=decks.kerb())
+    meshes += mesh.terrain_meshes(rb, 120.0, ground, FRAME, fold_skirt=True, extra=extra)
+    grass = validate._Cover(triangles([m for m in meshes if "_T" in m.name], "1GRASS"))
+    on_road = ac([[200.0 + d, y] for y in np.arange(-12.0, 12.1, 0.5) for d in (-2.8, 0.0, 2.8)])[:, [0, 2]]
+    assert np.isnan(grass.top(on_road)).all()  # the road is a hole in the ground under the deck too
+    around = validate._grid_in(shapely.box(185.0, -20.0, 215.0, 20.0), 0.37)
+    assert np.isfinite(validate._Cover(triangles(meshes)).top(ac(around)[:, [0, 2]])).all()  # with no gap beside it
+    # Only the road below: a deck's edge against its own approach isn't ground under it.
+    spans = decks.footprint(rb, None).spans
+    found = mesh.under_own_decks(rb, spans)
+    assert found.geom_type == "Polygon" and found.bounds[0] > 180.0 and found.bounds[2] < 220.0

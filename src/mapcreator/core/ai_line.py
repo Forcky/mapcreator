@@ -37,7 +37,7 @@ from scipy.ndimage import gaussian_filter1d, uniform_filter1d
 from mapcreator.core import racing_line
 from mapcreator.core.furniture import CAM_SIDE_FRICTION
 from mapcreator.core.layout import (AI_END_SHORT_M, AI_GRAVEL_PACE, AI_RUNOFF_RAMP, AI_STOP_AFTER_FINISH_M,
-                                   AI_STOP_BEFORE_BOARD_M, RoadModel, finish_distance)
+                                   AI_STOP_BEFORE_BOARD_M, GATE_FROM_END_M, RoadModel)
 from mapcreator.core.scene import LocalFrame
 
 LIFT_M = 0.4
@@ -167,11 +167,11 @@ def pace_hints(length: float, finish: float, *, unsealed=(), bends=(), end_short
         total = max(float(line.length[-1]), 1.0)
         cut = spline_fraction(length, end_short_m=end_short_m, line=line)(finish)
         steps = [(a / total, min(b / total, cut), p) for bend in bends for a, b, p in bend.sections(total)]
-        before = _lowest(before + [(a, b, p) for a, b, p in steps if b > a])
+        before = lowest(before + [(a, b, p) for a, b, p in steps if b > a])
     return before + runoff_hints(length, finish, end_short_m=end_short_m, line=line, stop_board=stop_board)
 
 
-def _lowest(sections) -> list[tuple[float, float, float]]:
+def lowest(sections) -> list[tuple[float, float, float]]:
     """(start, end, pace) sections that may overlap, as sections that don't: the lowest pace wherever two overlap,
     and neighbours of the same pace joined. In order along the line."""
     cuts = sorted({x for a, b, _ in sections for x in (a, b)})
@@ -585,7 +585,7 @@ def lap_hints(line: AiLine, road: RoadModel, *, unsealed=(), bends=()) -> list[t
                 lo, hi = max(a + shift, 0.0), min(b + shift, lap)
                 if hi > lo:
                     out.append((lo, hi, pace))
-    return _lowest([(a / lap, b / lap, p) for a, b, p in out])
+    return lowest([(a / lap, b / lap, p) for a, b, p in out])
 
 
 # Exit clearance. In game (10 Nov) AC's AI came into three of Lyell Highway reverse's bends, at 18.5, 24.4 and
@@ -848,7 +848,9 @@ def _racing(road: RoadModel, centre: CubicSpline, first: float, last: float, isl
     throughout (`ring_clearance`). `hold_from`: from here on the line stays on the centreline (by default from
     HOLD_BEFORE_FINISH_M before the finish gate)."""
     if hold_from is None:
-        hold_from = finish_distance(road.length) - racing_line.HOLD_BEFORE_FINISH_M
+        hold_from = road.finish - racing_line.HOLD_BEFORE_FINISH_M
+    # Over a longer grid too, as far past its start gate as past the usual one (`layout.start_place`).
+    hold_until = max(racing_line.HOLD_START_M, road.start_m + racing_line.HOLD_START_M - GATE_FROM_END_M)
     rings = ring_clearance(road, islands) if islands else None
 
     def solve(margin, start=None, clearance=None):
@@ -856,7 +858,7 @@ def _racing(road: RoadModel, centre: CubicSpline, first: float, last: float, isl
             clearance = rings if clearance is None else (np.maximum(clearance[0], rings[0]),
                                                          np.maximum(clearance[1], rings[1]))
         return racing_line.offsets(road.d, road.e, road.n, road.heading, road.curvature, road.line_left,
-                                   road.line_right, hold_until=racing_line.HOLD_START_M,
+                                   road.line_right, hold_until=hold_until,
                                    hold_from=hold_from,
                                    margin=margin, start=start, clearance=clearance)
 
@@ -972,6 +974,29 @@ def build(road: RoadModel, frame: LocalFrame, step: float = AI_POINT_SPACING_M, 
              for a0, a1, r, short in getattr(line, "exits", []) if lead is None or arc0 <= a0 < arc1]
     return AiLine(pos=pos, length=cumulative, extra=extra, station=d if lead is None else d - lead + float(start or 0.0),
                   offset=a, centre_radius=tightest_near(d, road.d, radius_of(road.curvature, road_step)), exits=exits)
+
+
+# AC's AI never sees a speed hump (`core.speed_humps`). It ignores the radius and the speed written beside the line's points,
+# and a small bend in the line at each one hardly slows it: in game, 27 Dec 2026, five cars over 13 devices, each with a
+# bend, a pace or both. A pace alone slowed them most: at this one they crossed at 80 to 111 km/h, where they'd held 80 to
+# 200. The faster ones still leave the ground, so humps are only built where the job asks for them.
+HUMP_PACE = 0.3
+HUMP_BEFORE_M, HUMP_AFTER_M = 60.0, 10.0  # how far it holds either side of one
+
+
+def hump_paces(line: AiLine, humps, *, closed: bool = False) -> list[tuple[float, float, float]]:
+    """The pace sections at the speed humps (`package.ai_hints_ini`'s fractions of the line, or of the whole lap of a
+    `closed` one). `humps` holds each one's place in AC's x and z; one further than PLACE_NEAR_M from the line isn't on
+    this layout."""
+    total = line.lap if closed else float(line.length[-1])
+    out = []
+    for x, z in humps:
+        gap = np.hypot(line.pos[:, 0] - x, line.pos[:, 2] - z)
+        i = int(np.argmin(gap))
+        if gap[i] <= PLACE_NEAR_M:
+            at = float(line.length[i])
+            out.append((max(at - HUMP_BEFORE_M, 0.0) / total, min(at + HUMP_AFTER_M, total) / total, HUMP_PACE))
+    return lowest(sorted(out))
 
 
 def _laps(a: float, b: float, lap: float, offset: float, length: float) -> list[float]:

@@ -294,7 +294,8 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
                    night_glow: dict[str, str] | None = None,
                    flashing: tuple[list[str], dict[str, str], str] | None = None,
                    scripts: list[str] | tuple[str, ...] = (), tunnel_lights: bool = False, tunnel_inside: list[str] | tuple[str, ...] = (),
-                   street_lights: list | tuple = (), other_materials: list[str] | tuple[str, ...] = (),
+                   street_lights: list | tuple = (), canopy_lights: bool = False,
+                   other_materials: list[str] | tuple[str, ...] = (),
                    tree_seasons: tuple[list[tuple[str, dict[str, str]]], dict[str, str]] = ((), {})) -> str:
     """Custom Shaders Patch track config (`extension/ext_config.ini`). Vanilla AC ignores it.
 
@@ -359,6 +360,8 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
     - `street_lights` (`core.street_lights.Kind`s) lights the street lights at night: a `[LIGHT_SERIES_...]` per class
       from its lens material, and a `[MATERIAL_ADJUSTMENT_n]` of ksEmissive so the lenses glow, both under
       NIGHT_SMOOTH from `common/conditions.ini`, so they're off by day.
+    - `canopy_lights`: the panels under petrol stations' canopies (`core.canopies`) glow at night the same way. They only
+      look lit: no light is made of them.
     """
     water = [("INCLUDE: common/materials_track.ini", {}),
              ("Material_Water", {"Materials": ", ".join(water_materials), "Type": water_type})] if water_materials else []
@@ -369,7 +372,7 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
     occluding = list(road_materials) + [m for m in gravel_materials if m not in grassy_gravel] + list(
         grass_free)
     pack_keys, pack_sections = grass_fx or ({}, [])
-    retro = [("INCLUDE: common/conditions.ini", {})] if retro_materials or street_lights else []
+    retro = [("INCLUDE: common/conditions.ini", {})] if retro_materials or street_lights or canopy_lights else []
     retro += [
         (f"MATERIAL_ADJUSTMENT_{i}", {
             "ACTIVE": "1", "DESCRIPTION": "how brightly it shows in the headlights at night",
@@ -400,6 +403,14 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
             "MATERIALS": ", ".join(lamps.LENS[k.key] for k in street_lights), "KEY_0": "ksEmissive",
             "VALUE_0": lamps.EMISSIVE, "VALUE_0_OFF": "0, 0, 0", "CONDITION": lamps.CONDITION})]
         retro += [("LIGHT_SERIES_...", lamps.light_series(k)) for k in street_lights]
+    if canopy_lights:
+        from mapcreator.core import canopies
+
+        count = sum(name.startswith("MATERIAL_ADJUSTMENT_") for name, _ in retro)
+        retro += [(f"MATERIAL_ADJUSTMENT_{count}", {
+            "ACTIVE": "1", "DESCRIPTION": "petrol stations' canopy lights: lit at night", "MATERIALS": canopies.LIGHT,
+            "KEY_0": "ksEmissive", "VALUE_0": canopies.LIGHT_EMISSIVE, "VALUE_0_OFF": "0, 0, 0",
+            "CONDITION": "NIGHT_SMOOTH"})]
     if tunnel_inside:
         from mapcreator.core import tunnels
 
@@ -415,15 +426,15 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
     return text
 
 
-RALLY_SHARE = 0.5  # a track more than this share unsealed is tagged `rally` as well as `gravel`
+RALLY_SHARE = 0.5  # a circuit more than this share unsealed is tagged `rally` as well as `gravel`
 
 
-def surface_tags(unsealed_m: float, length_m: float) -> list[str]:
-    """`ui_track.json` tags for the road's surface: `gravel` with any unsealed road, and `rally` too when more
-    than half of it is unsealed."""
-    if unsealed_m <= 0:
-        return []
-    return ["gravel"] + (["rally"] if unsealed_m > RALLY_SHARE * length_m else [])
+def stage_tags(unsealed_m: float, length_m: float, circuit: bool = False) -> list[str]:
+    """`ui_track.json` tags for what a track can be driven as: `gravel` with any unsealed road, and `rally` for every
+    road with two ends, sealed or not, as Content Manager lists only tracks tagged so for CSP's Rally Stage mode. A
+    circuit has no stage to drive, and is `rally` only when more than half of it is unsealed."""
+    rally = not circuit or unsealed_m > RALLY_SHARE * length_m
+    return ["gravel"] * (unsealed_m > 0) + ["rally"] * rally
 
 
 def ui_track_json(*, name: str, description: str, tags: list[str], lat: float, lon: float, country: str,

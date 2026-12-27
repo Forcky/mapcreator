@@ -22,6 +22,7 @@ from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import venues
 from mapcreator.providers.osm import graph, index, overpass
 from mapcreator.providers.osm import roads as osm_roads
+from mapcreator.providers.venues import catalogue
 from mapcreator.service import api, routing
 from mapcreator.service.settings import ServiceSettings
 
@@ -569,10 +570,139 @@ def test_a_road_circuit_takes_in_its_own_raceways_and_the_pieces_no_route_is_fou
     assert race_track.as_raceways(data, np.column_stack([x, y]), to_xy) is data  # without its own raceways, no lap
 
 
+def test_a_track_that_s_gone_is_made_of_its_own_pieces_and_a_lost_bridge_is_one(monkeypatch):
+    half = len(LOOP) // 2
+    lon, lat = regions.region_for(147.0, -42.0).to_xy().transform(*(np.array([E0, N0])[:, None] + LOOP.T),
+                                                                  direction="INVERSE")
+    ids = [*range(100, 99 + len(LOOP)), 100]
+    nodes = list(zip(ids, lon.tolist(), lat.tolist(), strict=True))
+    monkeypatch.setattr(venues, "ROAD_CIRCUITS", {7: frozenset({7, 71})})
+    monkeypatch.setattr(venues, "joins", lambda way: [
+        {"way": 7, "nodes": nodes[:half + 1]}, {"way": 71, "tags": {"bridge": "yes"}, "nodes": nodes[half:]}])
+    x, y = np.array([E0, N0])[:, None] + LOOP[:-1:4].T
+    got = race_track.as_raceways({"elements": []}, np.column_stack([x, y]), regions.region_for(147.0, -42.0).to_xy())
+    tags = {w["id"]: w["tags"] for w in got["elements"] if w["type"] == "way"}
+    assert tags == {7: {"highway": "raceway", "surface": "asphalt"},
+                    71: {"highway": "raceway", "surface": "asphalt", "bridge": "yes"}}
+
+
+def test_a_roundabout_the_lap_goes_straight_across_is_left_out(monkeypatch):
+    lon, lat = regions.region_for(147.0, -42.0).to_xy().transform(E0 + LOOP[:, 0], N0 + LOOP[:, 1], direction="INVERSE")
+    ids = [*range(100, 99 + len(LOOP)), 100]
+    nodes = list(zip(ids, lon.tolist(), lat.tolist(), strict=True))
+    monkeypatch.setattr(venues, "ROAD_CIRCUITS", {7: frozenset({7})})
+    monkeypatch.setattr(venues, "_joins", lambda way: {"ways": [{"way": 7, "nodes": nodes}], "gone": [8]})
+    ring = [{"type": "way", "id": w, "nodes": ids[:3], "tags": {"highway": "primary", "junction": "roundabout"}}
+            for w in (7, 8, 9)]
+    x, y = np.array([E0, N0])[:, None] + LOOP[:-1:4].T
+    got = race_track.as_raceways({"elements": ring}, np.column_stack([x, y]), regions.region_for(147.0, -42.0).to_xy())
+    ways = {w["id"]: w for w in got["elements"] if w["type"] == "way"}
+    assert set(ways) == {7, 9} and ways[7]["nodes"] == ids and ways[9]["tags"]["highway"] == "primary"
+
+
+def test_of_two_laps_of_one_place_the_points_mean_the_nearer(monkeypatch):
+    """Adelaide's from 2027: the motorcycles' and the Supercars' differ by 20 m at three corners."""
+    to_xy = regions.region_for(147.0, -42.0).to_xy()
+    wide = LOOP + np.where(LOOP[:, :1] > 0, [[20.0, 0.0]], 0.0)
+
+    def nodes(first, loop):
+        lon, lat = to_xy.transform(E0 + loop[:, 0], N0 + loop[:, 1], direction="INVERSE")
+        return list(zip([*range(first, first + len(loop) - 1), first], lon.tolist(), lat.tolist(), strict=True))
+
+    joins = {7: {"ways": [{"way": 7, "nodes": nodes(100, LOOP)}]},
+             8: {"ways": [{"way": 8, "nodes": nodes(500, wide)}], "gone": [3],
+                 "beside": [{"way": 9, "nodes": nodes(500, wide)[:3], "tags": {"name": "Pit lane"}},
+                            {"way": 4, "nodes": nodes(900, wide)[:2], "tags": {"highway": "residential"}}]}}
+    monkeypatch.setattr(venues, "ROAD_CIRCUITS", {7: frozenset({7}), 8: frozenset({8})})
+    monkeypatch.setattr(venues, "_joins", lambda way: joins.get(way, {}))
+    streets = {"elements": [{"type": "way", "id": w, "nodes": [1, 2], "tags": {"highway": "residential"}}
+                            for w in (3, 4, 5)]}
+    for loop, ways in ((LOOP, {7, 3, 4, 5}), (wide, {8, 9, 4, 5})):
+        x, y = np.array([E0, N0])[:, None] + loop[:-1:4].T
+        got = race_track.as_raceways(streets, np.column_stack([x, y]), to_xy)["elements"]
+        assert {e["id"] for e in got if e["type"] == "way"} == ways
+    tags = {e["id"]: e["tags"] for e in got if e["type"] == "way"}
+    assert tags[9] == {"highway": "raceway", "surface": "asphalt", "name": "Pit lane"}
+    assert tags[4]["highway"] == "residential"  # drawn as the venue has it: up to the walls
+    assert {n for e in got if e["type"] == "way" and e["id"] in (4, 8, 9) for n in e["nodes"]} <= {
+        e["id"] for e in got if e["type"] == "node"}
+
+
+def test_a_planned_circuit_has_its_own_pits_and_none_of_today_s_barriers(monkeypatch, tmp_path):
+    region = regions.region_for(147.0, -42.0)
+    said = {"source": "the plan", "licence": "CC BY 4.0", "estimated": False}
+    lon, lat = region.to_lonlat().transform([E0, E0 + 30.0, E0 + 30.0], [N0, N0, N0 + 10.0])
+    facts = {"planned": {"value": True, **said}, "pit_buildings": [
+        {"way": 77, "kind": "garages", "outline": np.column_stack([lon, lat]).tolist(), **said}]}
+    monkeypatch.setattr(venues, "load", lambda way, to_xy=None: venues._placed(facts, to_xy))
+    monkeypatch.setattr(venues, "gone", lambda way: frozenset({3}))
+    for ask in ("service_ways_for_bbox", "railways_and_paths_for_bbox"):
+        monkeypatch.setattr(osm_roads, ask, lambda box, settings: EMPTY)
+    route = graph.Route(xy=LOOP + (E0, N0), seg_way=np.zeros(len(LOOP) - 1, dtype=int),
+                        ways=[{"id": 1, "tags": RACEWAY}], retraced_m=0.0)
+    old = {"highway": "raceway", "name": "Old Raceway"}
+    data = osm((LOOP, RACEWAY), (LOOP[:9] * 0.9, old), (LOOP[:9] * 0.8, old))
+    near = [{"id": 5, "tags": tags, "xy": LOOP[:4] + (E0, N0)}
+            for tags in ({"barrier": "fence"}, {"natural": "sand"}, {"building": "yes"})]
+    work = WorkDir(tmp_path)
+    race_track.write_venue(1, (data,), route, region, None, work, near_it=(near, None))
+    v = race_track.venue(work)
+    assert v.barriers == [] and v.areas == [] and [b["id"] for b in v.buildings] == [5, 77]
+    assert np.hypot(*(np.array(v.buildings[1]["xy"]) - (E0, N0)).T).max() < 32
+    assert v.buildings[1]["xy"][0] == v.buildings[1]["xy"][-1]
+    assert [w["id"] for w in v.ways] == [1, 2]  # the third isn't there any more
+
+
+@pytest.mark.parametrize("key", [4053959731, 4053959732])
+def test_adelaide_from_2027_is_credited_to_the_map_it_s_traced_from(key):
+    assert venues.attributions(venues.load(key)) == [venues.ADELAIDE_MAP]
+    lane = venues.beside(key)[0]
+    lap = {n[0] for n in venues.joins(key)[0]["nodes"]}
+    assert lane["way"] in venues.load(key)["pit_lane"]["ways"]
+    assert {lane["nodes"][0][0], lane["nodes"][-1][0]} <= lap  # it leaves the lap and comes back to it
+    assert not {w["way"] for w in venues.beside(key)} & venues.gone(key)
+
+
+def test_a_place_s_other_lap_is_a_track_of_its_own(monkeypatch):
+    """A lap back along another one's road the wrong way, closed by a service road the public can't use."""
+    third = len(LOOP) // 3
+    cut = [LOOP[third], LOOP[third] * 0.3, LOOP[0]]
+    data = osm((LOOP, RACEWAY), (cut, {"highway": "service", "access": "no"}))
+    monkeypatch.setattr(venues, "ROAD_CIRCUITS", {})
+    monkeypatch.setattr(venues, "OTHER_LAPS", {2: (frozenset({1, 2}), frozenset({2}))})
+    to_xy = regions.region_for(147.0, -42.0).to_xy()
+
+    def ways(points):
+        x, y = np.array([E0, N0])[:, None] + np.array(points).T
+        got = race_track.as_raceways(EMPTY, np.column_stack([x, y]), to_xy, data)
+        assert {n for e in got["elements"] if e["type"] == "way" for n in e["nodes"]} <= {
+            e["id"] for e in got["elements"] if e["type"] == "node"}
+        return {e["id"]: e["tags"] for e in got["elements"] if e["type"] == "way"}
+
+    assert ways([LOOP[0], LOOP[third // 2], LOOP[third] * 0.5]) == {
+        1: {"highway": "raceway", "name": "Test Raceway", "surface": "asphalt"}, 2: {"highway": "raceway"}}
+    assert ways([LOOP[0], LOOP[third // 2], LOOP[third]]) == {}  # no point on the road that only it drives
+    assert ways([LOOP[0], LOOP[third] * 0.5, LOOP[third] * -1.6]) == {}  # one point somewhere else
+
+    def route(*driven):
+        return graph.Route(xy=np.array([[0.0, 0.0], [900.0, 0.0], [1000.0, 0.0]]), seg_way=np.array([0, 1]),
+                           ways=[{"id": i, "tags": {"highway": "raceway"}} for i in driven], retraced_m=0.0)
+
+    assert race_track.circuit_way(route(1, 2)) == 2 and race_track.circuit_way(route(1, 3)) == 1
+
+
+@pytest.mark.parametrize("key", venues.OTHER_LAPS)
+def test_another_lap_has_its_facts_and_a_start_line_that_says_which_way_it_goes(key):
+    ways, only = venues.OTHER_LAPS[key]
+    assert key in only and only < ways and "start_line" in venues.load(key)
+    assert not any(only <= other for k, (_, other) in venues.OTHER_LAPS.items() if k != key)
+
+
 @pytest.mark.parametrize("key", [k for k in venues.ROAD_CIRCUITS if venues.joins(k)])
 def test_the_joins_belong_to_their_circuit(key):
     assert {w["way"] for w in venues.joins(key)} <= venues.ROAD_CIRCUITS[key]
     assert all(len(w["nodes"]) > 1 for w in venues.joins(key))
+    assert not venues.gone(key) & venues.ROAD_CIRCUITS[key]
 
 
 def test_a_track_is_driven_the_way_its_start_line_says(monkeypatch):
@@ -600,9 +730,10 @@ def test_a_race_track_with_one_way_round_lists_no_layouts(monkeypatch):
     assert found["race_track"] == {"layouts": [], "one_way": False, "message": "It's built as a race track."}
 
 
-def test_only_a_race_track_driven_all_round_is_previewed_as_one(monkeypatch):
+def test_a_preview_says_when_the_road_is_a_race_track(monkeypatch):
     assert "race_track" not in preview(monkeypatch, EMPTY, ROUND, roads=osm((LOOP, {"highway": "tertiary"})))
-    assert "race_track" not in preview(monkeypatch, tracks(), (0, 15), circuit=False)
+    part = preview(monkeypatch, tracks(), (0, 15), circuit=False)["race_track"]
+    assert part["message"] == "It's built as a race track." and not part["layouts"]
     refused = preview(monkeypatch, osm((LOOP * 0.05, RACEWAY)), ROUND, scale=0.05)  # under 300 m round
     assert "too_short" in refused and "race_track" not in refused
 
@@ -632,3 +763,20 @@ def test_a_verge_climbs_to_a_bank_beside_the_road_and_no_steeper_than_run_off_ma
     assert right[[20, 120, 180]] == pytest.approx([0.2, fall, fall]), "elsewhere it falls as any verge does"
     assert np.abs(np.diff(right)).max() < 0.05, "eased along the road"
     assert np.concatenate(verges()) == pytest.approx(np.full(2 * n, fall)), "and on any other road everywhere"
+
+
+def test_a_circuit_on_public_roads_is_named_for_the_venue_not_its_streets():
+    runs = [{"from_m": 0.0, "to_m": 3000.0, "tags": {"name": "Aughtie Drive"}},
+            {"from_m": 3000.0, "to_m": 5000.0, "tags": {"name": "Lakeside Drive"}}]
+    assert track_stage._title(runs, "x", race.Venue(1, "Albert Park Circuit")) == "Albert Park Circuit"
+    assert track_stage._title(runs, "x", race.Venue(1, None)) == track_stage._title(runs, "x") == "Aughtie Drive"
+    assert all((venues.load(way).get("name") or {}).get("value") for way in venues.ROAD_CIRCUITS)
+
+
+def test_a_hillclimb_on_a_public_road_is_named_for_the_climb():
+    runs = [{"from_m": 0.0, "to_m": 1000.0, "tags": {"name": "Avondale Road"}}]
+    climb = next(t for t in catalogue.TRACKS if t.key == "huntley")
+    for points in (climb.waypoints, climb.waypoints[::-1]):
+        assert track_stage._title(runs, "x", None, points) == "Huntley Hillclimb"
+    moved = [Waypoint(lon=climb.waypoints[0].lon + 1e-4, lat=climb.waypoints[0].lat), *climb.waypoints[1:]]
+    assert track_stage._title(runs, "x", None, moved) == "Avondale Road", "any other stretch is that road"

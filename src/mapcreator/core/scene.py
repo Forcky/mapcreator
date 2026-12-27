@@ -81,6 +81,7 @@ class Material:
     # track stage otherwise looks them up by name (`track_stage.MATERIAL_PROPS`).
     properties: dict[str, float] | None = None
     night_diffuse: float | None = None  # its ksDiffuse at night, where CSP should change it (a retroreflective face)
+    uprights: tuple[float, float] | None = None  # which part of a cut-out's height shows upright bars (`textures.to_dds`)
 
 
 @dataclass
@@ -132,6 +133,11 @@ class Scene:
             dummies=[Dummy(**d) for d in meta["dummies"]],
             textures=meta["textures"],
         )
+
+    @staticmethod
+    def load_frame(folder: Path) -> LocalFrame:
+        """The saved scene's local frame alone, without reading its meshes: a long road's are hundreds of megabytes."""
+        return LocalFrame(**json.loads((folder / "scene.json").read_text(encoding="utf-8"))["frame"])
 
     def write_obj(self, path: Path) -> None:
         """Wavefront OBJ (Y up) for eyeballing in any 3D viewer."""

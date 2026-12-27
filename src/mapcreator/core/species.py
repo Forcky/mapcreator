@@ -71,9 +71,16 @@ BROADLEAF, STREET = "broadleaf", "street"
 DECIDUOUS = "deciduous"
 # The tropical savanna's (`core.savanna`): its open canopy, rough or smooth at eye level, and the small trees below it.
 SAVANNA_ROUGH, SAVANNA_SMOOTH, SAVANNA_LOW = "savanna_rough", "savanna_smooth", "savanna_low"
+# What a street tree looks like where its council names its species (`street_look`): each a model of its own, or one of
+# those at another width (`treefx.STREET_WIDTH`).
+PALM_FEATHER, PALM_DATE, PALM_FAN, NORFOLK_PINE = "palm_feather", "palm_date", "palm_fan", "norfolk_pine"
+PLANE, SHADE_TREE, UPRIGHT, EVERGREEN = "plane", "shade_tree", "upright", "evergreen"
+FIG, JACARANDA, POINCIANA, STREET_SHE_OAK = "fig", "jacaranda", "poinciana", "street_she_oak"
+STREET_LOOKS = (PALM_FEATHER, PALM_DATE, PALM_FAN, NORFOLK_PINE, PLANE, SHADE_TREE, UPRIGHT, EVERGREEN, FIG, JACARANDA,
+                POINCIANA, STREET_SHE_OAK)
 FAMILIES = (DRY_SMOOTH, DRY_ROUGH, SNOW_GUM, WET, RAINFOREST, CONIFER, TEA_TREE, WATTLE, BLACKWOOD, SHE_OAK,
             BANKSIA, REGROWTH, PINE, PLANTATION, WILLOW, MALLEE, BROADLEAF, STREET, SAVANNA_ROUGH, SAVANNA_SMOOTH,
-            SAVANNA_LOW, DECIDUOUS)
+            SAVANNA_LOW, DECIDUOUS, *STREET_LOOKS)
 # A made-up tree's height by family: (mean, spread, lowest, highest) in metres. Canopy-model crowns keep their
 # measured heights.
 HEIGHT_M = {
@@ -89,6 +96,14 @@ HEIGHT_M = {
     # The canopy's mean is that of four sites down the Northern Territory's rainfall gradient, its tallest Litchfield's
     # 25 m (the sources are in `core.savanna`); the spreads and the lower layer's mean are estimates.
     SAVANNA_ROUGH: (15.0, 3.0, 10.0, 25.0), SAVANNA_SMOOTH: (15.0, 3.0, 10.0, 25.0), SAVANNA_LOW: (6.5, 1.8, 4.0, 10.0),
+    # Street trees by their look, for a council that gives no height (Melbourne, Adelaide's neighbours). Means and spreads
+    # are round figures from the trees Sydney, the Gold Coast and Adelaide measured (Dec 2026): 9.3 and 7.7 m for feather
+    # palms, 8.4 and 11.5 m for fan palms, 13 m for Norfolk pines, 16 and 10 m for planes, 9 and 6 m for jacarandas,
+    # 14 and 11 m for she-oaks. Shade trees keep DECIDUOUS's.
+    PALM_FEATHER: (8.0, 3.5, 3.0, 18.0), PALM_DATE: (7.5, 3.5, 3.0, 15.0), PALM_FAN: (10.0, 4.0, 3.5, 22.0),
+    NORFOLK_PINE: (13.5, 6.0, 3.0, 27.0), PLANE: (13.0, 4.5, 4.0, 25.0), SHADE_TREE: (10.0, 3.0, 4.0, 20.0),
+    UPRIGHT: (6.5, 2.5, 3.0, 16.0), EVERGREEN: (8.5, 3.0, 3.0, 20.0), FIG: (12.0, 4.5, 4.0, 25.0),
+    JACARANDA: (7.5, 2.5, 3.0, 16.0), POINCIANA: (6.0, 2.5, 3.0, 14.0), STREET_SHE_OAK: (11.5, 4.0, 3.5, 22.0),
 }
 
 MIXED_SPLIT = 0.6  # share of the local tallest crown above which a crown in mixed wet forest is the eucalypt
@@ -808,7 +823,7 @@ STREET_GENERA = {
     BANKSIA: "banksia",
     CONIFER: ("hesperocyparis thuja "
               "cupressus araucaria agathis afrocarpus sequoia sequoiadendron cedrus chamaecyparis podocarpus taxodium "
-              "metasequoia callitris"),
+              "metasequoia callitris platycladus juniperus cupressocyparis xcupressocyparis"),
     PINE: "pinus",
     RAINFOREST: "nothofagus atherosperma",
     WILLOW: "salix",
@@ -819,9 +834,11 @@ STREET_GENERA = {
                 "buckinghamia xanthostemon pittosporum sapium triadica flindersia glochidion backhousia "
                 "harpephyllum caesalpinia stenocarpus acmena koelreutaria cinnamomum "
                 "castanospermum hibiscus auranticarpa lagunaria melia murraya persea toona nyssa michelia "
+                "sophora styphnolobium ailanthus morus geijera citharexylum viburnum photinia citrus cotoneaster "
                 "waterhousia syzigium peltophorum delonix melicope alectryon tabebuia caesalpininia plumeria "
                 "rhodosphaera grevillea tipuana metrosideros diploglottis cassia "
                 "alphitonia spathodea acronychia lepiderema synoum nerium "
+                "erythrina citharexylum ceratonia calodendrum macadamia notelaea laurus hakea "
                 "arbutus ligustrum euonymus coprosma eriobotrya alnus syncarpia "
                 "schefflera bauhinia tibouchina mangifera macaranga guioa terminalia"),
 }
@@ -859,7 +876,7 @@ def street_family(name: str | None) -> str:
 DECIDUOUS_GENERA = frozenset(
     "platanus pyrus prunus malus ulmus quercus acer fraxinus liquidambar tilia betula celtis zelkova gleditsia ginkgo "
     "lagerstroemia robinia cercis sorbus crataegus populus pistacia koelreuteria koelreutaria carpinus fagus aesculus "
-    "liriodendron sapium triadica melia toona nyssa".split())
+    "liriodendron sapium triadica melia toona nyssa sophora styphnolobium ailanthus morus".split())
 DECIDUOUS_COMMON = frozenset(
     "plane pear cherry plum apple elm oak maple ash liquidambar sweetgum linden lime birch hackberry ginkgo crepe "
     "crabapple rowan hawthorn poplar pistachio hornbeam beech chestnut".split())
@@ -878,6 +895,63 @@ def turns(name: str | None) -> bool:
     if words[0] in _GENUS:
         return words[0] in DECIDUOUS_GENERA
     return next((w in DECIDUOUS_COMMON for w in reversed(words) if w in _COMMON), False)
+
+
+# Which look a named street tree takes (`street_look`), by genus, then by the words of a common name. Only trees whose
+# outline is unlike the general street crowns are here; two misspellings are the councils' own.
+_LOOK_GENERA = {
+    # Bangalow, queen, foxtail, royal, kentia, coconut, golden cane, fishtail...
+    PALM_FEATHER: ("archontophoenix syagrus arecastrum wodyetia roystonea howea cocos cocus ptychosperma dypsis "
+                   "chrysalidocarpus caryota hyophorbe carpentaria adonidia veitchia dictyosperma euterpe normanbya "
+                   "arecaceae"),  # the family, for a palm named no further
+    PALM_FAN: "livistona washingtonia trachycarpus sabal brahea bismarckia chamaerops corypha licuala",
+    PALM_DATE: "phoenix butia jubaea",
+    NORFOLK_PINE: "araucaria",  # Norfolk Island, Cook, hoop and bunya pines
+    PLANE: "platanus",
+    FIG: "ficus",
+    UPRIGHT: "pyrus populus",  # street pears and poplars, half as wide as they're tall
+    JACARANDA: "jacaranda",
+    POINCIANA: "delonix peltophorum caesalpinia caesalpininia tipuana albizia cassia",
+    STREET_SHE_OAK: "casuarina allocasuarina",
+}
+_LOOK_COMMON = {
+    PALM_FEATHER: "palm",  # any palm that isn't one of those below
+    NORFOLK_PINE: "norfolk hoop bunya araucaria",
+    PLANE: "plane",
+    FIG: "fig",
+    UPRIGHT: "pear poplar",
+    JACARANDA: "jacaranda",
+    POINCIANA: "poinciana tipu",
+    STREET_SHE_OAK: "she-oak sheoak casuarina",
+}
+_LOOK_GENUS = {g: look for look, names in _LOOK_GENERA.items() for g in names.split()}
+_LOOK_WORD = {w: look for look, names in _LOOK_COMMON.items() for w in names.split()}
+# Date palms no bigger than a feather palm, thin in the trunk (dwarf, Senegal and cliff date palms).
+_SLENDER_DATES = ("roebelenii", "roebelinii", "reclinata", "rupicola")
+_FAN_PALMS = ("fan palm", "cabbage tree palm", "cabbage palm", "cotton palm")
+_NOT_PALMS = ("sago palm", "palm lily")  # a cycad and a cordyline
+
+
+def street_look(name: str | None) -> str:
+    """The family a council's street tree is drawn by. A palm, an araucaria, a plane, a fig, a jacaranda and the like has a
+    look of its own, the other planted broadleaves are shade trees (those that turn) or evergreens, and gums, wattles,
+    bottlebrushes and conifers stay as `street_family` has them. So does every tree without a species: one of
+    unknown species, and one its council calls only "unnamed"."""
+    words = re.findall(r"[a-z][a-z\-]*", str(name or "").lower())
+    if not words or "unnamed" in words:
+        return street_family(name)
+    text = " ".join(words)
+    if (look := _LOOK_GENUS.get(words[0])) is not None:
+        return PALM_FEATHER if look == PALM_DATE and any(w in words for w in _SLENDER_DATES) else look
+    family = street_family(name)
+    if words[0] not in _GENUS and not any(n in text for n in _NOT_PALMS):  # a common name
+        if any(n in text for n in _FAN_PALMS):
+            return PALM_FAN
+        if "date palm" in text:
+            return PALM_DATE
+        if (look := next((_LOOK_WORD[w] for w in words if w in _LOOK_WORD), None)) is not None:
+            return look
+    return {DECIDUOUS: SHADE_TREE, BROADLEAF: EVERGREEN}.get(family, family)
 
 
 def garden_trees(urban: np.ndarray, families: np.ndarray, height: np.ndarray, rng: np.random.Generator) -> np.ndarray:

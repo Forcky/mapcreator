@@ -39,6 +39,21 @@ def tileable_noise(size: int | tuple[int, int], beta: float, seed: int) -> np.nd
     return out / max(out.max(), 1e-12)
 
 
+def even_noise(size: int | tuple[int, int], beta: float, seed: int, least: float, like: np.ndarray) -> np.ndarray:
+    """1/f^beta noise as `tileable_noise`'s, but with no patch much wider than half of 1/`least` of the texture, and as
+    much of every value as `like` has. Patches as big as the texture show its repeat as a checkerboard over open ground,
+    and as bands along a verge."""
+    rows, cols = (int(size), int(size)) if np.ndim(size) == 0 else (int(size[0]), int(size[1]))
+    cycles = np.hypot(*np.meshgrid(np.fft.fftfreq(cols) * cols, np.fft.fftfreq(rows) * rows))
+    cycles[0, 0] = 1.0
+    # What's coarser than `least` cycles goes to where that is, then fades out below it.
+    gain = np.minimum(cycles / least, 1.0) ** (beta + 1.5)
+    even = np.real(np.fft.ifft2(np.fft.fft2(tileable_noise(size, beta, seed)) * gain)).ravel()
+    out, held = np.empty(even.size), np.sort(like, axis=None)
+    out[np.argsort(even, kind="stable")] = held[(np.arange(even.size) * held.size) // even.size]
+    return out.reshape(rows, cols)
+
+
 def _mix(base: np.ndarray, variation: np.ndarray, amount: np.ndarray) -> np.ndarray:
     rgb = base[None, None, :] * (1 + (variation[..., None] - 0.5) * amount[None, None, :])
     return np.clip(rgb, 0, 255).astype(np.uint8)
@@ -51,11 +66,16 @@ def asphalt(size: int = 512, seed: int = 1) -> Image.Image:
     return Image.fromarray(_mix(np.array([92.0, 92.0, 96.0]), v, np.array([0.45, 0.45, 0.42])))
 
 
+# The verge's and the pasture's patches (`even_noise`): at least this many across their texture, with ragged edges. How
+# much of each is green, and how green, is as it was with one big patch: CSP's grass grows by it.
+PATCHES, PATCH_BETA = 4.0, 1.2
+
+
 def _grass_rgb(size: int | tuple[int, int], seed: int) -> np.ndarray:
-    patches = tileable_noise(size, 1.6, seed)
+    patches = even_noise(size, PATCH_BETA, seed, PATCHES, tileable_noise(size, 1.6, seed))
     blades = tileable_noise(size, 0.4, seed + 1)
     v = 0.6 * patches + 0.4 * blades
-    dry = tileable_noise(size, 2.0, seed + 2)[..., None]
+    dry = even_noise(size, PATCH_BETA, seed + 2, PATCHES, tileable_noise(size, 2.0, seed + 2))[..., None]
     green = _mix(np.array([88.0, 118.0, 58.0]), v, np.array([0.5, 0.45, 0.5])).astype(float)
     straw = _mix(np.array([150.0, 140.0, 88.0]), v, np.array([0.35, 0.35, 0.4])).astype(float)
     t = np.clip((dry - 0.55) * 3, 0, 1)
@@ -68,15 +88,15 @@ def grass(size: int = 512, seed: int = 2) -> Image.Image:
 
 def _ground_layers(size: int, seed: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The terrain texture's bare soil, its vegetation, and how much vegetation covers each pixel."""
-    soil = tileable_noise(size, 1.4, seed)
-    cover = tileable_noise(size, 1.8, seed + 1)[..., None]
+    soil = even_noise(size, PATCH_BETA, seed, PATCHES, tileable_noise(512, 1.4, seed))
+    cover = even_noise(size, PATCH_BETA, seed + 1, PATCHES, tileable_noise(512, 1.8, seed + 1))[..., None]
     v = 0.5 * soil + 0.5 * tileable_noise(size, 0.5, seed + 2)
     dirt = _mix(np.array([120.0, 104.0, 78.0]), v, np.array([0.45, 0.45, 0.45])).astype(float)
     veg = _mix(np.array([84.0, 104.0, 60.0]), v, np.array([0.45, 0.4, 0.45])).astype(float)
     return dirt, veg, np.clip((cover - 0.4) * 2.5, 0, 1)
 
 
-def ground(size: int = 512, seed: int = 3) -> Image.Image:
+def ground(size: int = 1024, seed: int = 3) -> Image.Image:
     dirt, veg, t = _ground_layers(size, seed)
     return Image.fromarray((dirt * (1 - t) + veg * t).astype(np.uint8))
 
@@ -149,12 +169,20 @@ GROUND_COVERS = {
     # A city centre's ground (`core.paved`): worn concrete and asphalt, patched and stained. An estimate.
     "ground_paved": ((126, 125, 121), (((112, 112, 110), 0.35, 1.5), ((140, 138, 132), 0.15, 1.4),
                                        ((102, 100, 96), 0.04, 1.0))),
+    # Streets, driveways and car parks beside the road (`core.streets`): asphalt, the road's own grey, with older patches.
+    "ground_street": ((90, 90, 94), (((82, 82, 85), 0.3, 1.5), ((98, 98, 101), 0.15, 1.3))),
+    # And the unsealed ones: the gravel road's colour.
+    "ground_gravel": ((150, 134, 107), (((134, 120, 95), 0.3, 1.3), ((160, 146, 120), 0.12, 1.1))),
+    # Sports grounds (`core.sports_grounds`): a mown oval, watered greener than the paddocks, in patches small enough
+    # not to show the repeat; and a painted court.
+    "ground_oval": ((88, 122, 58), (((104, 132, 68), 0.3, 0.7), ((126, 130, 80), 0.05, 0.6))),
+    "ground_court": ((72, 108, 88), (((66, 101, 82), 0.3, 1.6), ((80, 114, 94), 0.12, 1.3))),
+    # Beaches and other mapped sand (`core.sand`): pale quartz sand, a little darker where it's damp or trodden.
+    "ground_sand": ((206, 190, 156), (((192, 174, 138), 0.3, 1.4), ((216, 203, 174), 0.15, 1.2))),
 }
 PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked across it
-# The ground classes' textures are 1024 px: at their 16 m repeat that's 1.6 cm a texel, as dense as pasture's 8 m
-# on 512 px (today's `ground`, which the mainland's single terrain material shares, stays as it is). At 512 px a
-# forest floor on a steep cutting showed 5-7 cm texels and DXT1 blocks of 20-30 cm. Each is about 0.5 MB deflated
-# in each KN5 that uses it.
+# The ground classes' textures are 1024 px: 1.6 cm a texel at their 16 m repeat. At 512 px a forest floor on a steep
+# cutting showed 5-7 cm texels and DXT1 blocks of 20-30 cm. Each is about 0.5 MB deflated in each KN5 that uses it.
 GROUND_COVER_PX = 1024
 
 
@@ -162,10 +190,11 @@ def ground_cover(name: str, size: int | tuple[int, int] = GROUND_COVER_PX, seed:
     """The ground texture `name` from GROUND_COVERS: tileable, a base colour with each patch layer over it."""
     base, patches = GROUND_COVERS[name]
     seed = 50 + 20 * list(GROUND_COVERS).index(name) if seed is None else seed
-    grain = 0.55 * tileable_noise(size, 1.5, seed) + 0.45 * tileable_noise(size, 0.4, seed + 1)
+    coarse = tileable_noise(size, 1.5, seed)
+    grain = 0.55 * even_noise(size, 1.5, seed, PATCHES, coarse) + 0.45 * tileable_noise(size, 0.4, seed + 1)
     rgb = _mix(np.array(base, dtype=float), grain, np.full(3, 0.4)).astype(float)
     for k, (colour, share, beta) in enumerate(patches):
-        rank = _uniform(tileable_noise(size, beta, seed + 2 + k))
+        rank = _uniform(even_noise(size, beta, seed + 2 + k, PATCHES, tileable_noise(size, beta, seed + 2 + k)))
         t = np.clip((rank - (1 - share)) / PATCH_EDGE + 0.5, 0.0, 1.0)[..., None]  # about `share` of the pixels
         rgb = rgb * (1 - t) + _mix(np.array(colour, dtype=float), grain, np.full(3, 0.35)) * t
     return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
@@ -225,13 +254,33 @@ def _blocks(im: Image.Image, fmt: str) -> bytes:
     return data[header:]
 
 
-def to_dds(im: Image.Image, fmt: str = "DXT1", fill=None) -> bytes:
+BETWEEN_ALPHA = 64
+
+
+def _uprights(level: Image.Image, solid: Image.Image, top: float, foot: float) -> Image.Image:
+    """`level`, one of a cut-out's smaller sizes, with its bars still there from `top` to `foot` of its height.
+
+    A bar narrower than one of its pixels leaves that pixel mostly clear, and the game draws nothing where a cut-out is
+    under half solid: from 40 m a fence's bars were gone and its top rail floated along by itself. Here whole pixels are
+    solid, as many in a row as the share of it that's solid in the full-size alpha (`solid`), each as near as can be to
+    a real bar. The rest are BETWEEN_ALPHA solid: the game blends one size into the next, whose bars stand elsewhere, and
+    between two sizes most would drop under half again."""
+    share = np.asarray(solid.convert("F").resize(level.size, Image.Resampling.BOX), float) / 255.0
+    so_far = np.floor(np.cumsum(share, axis=1) + 0.5 + 1e-4)
+    a = np.asarray(level).copy()
+    rows = slice(round(top * len(a)), round(foot * len(a)))
+    a[rows, :, 3] = np.where(np.diff(so_far, axis=1, prepend=0.0) > 0, 255, BETWEEN_ALPHA)[rows]
+    return Image.fromarray(a, "RGBA")
+
+
+def to_dds(im: Image.Image, fmt: str = "DXT1", fill=None, uprights=None) -> bytes:
     """DXT1 (opaque) or DXT5 (with alpha) DDS with a mip chain down to 4 px.
 
     For DXT5 each level is downsized with alpha premultiplied and then
     un-premultiplied, so transparent pixels never bleed dark into a sprite's edges.
     `fill`, if given, takes each level's image and returns it with its transparent pixels' colour set, before
     it's encoded: the samples beside a sprite's edge then blend into its own colour, not black.
+    `uprights`, if given, is the part of a cut-out's height (from, to; 0 to 1) that shows upright bars (`_uprights`).
     """
     if fmt not in ("DXT1", "DXT5"):
         raise ValueError(f"unsupported DDS format {fmt}")
@@ -244,7 +293,8 @@ def to_dds(im: Image.Image, fmt: str = "DXT1", fill=None) -> bytes:
     while True:
         if fill is not None:
             cur = fill(cur)
-        levels.append(_blocks(cur, fmt))
+        shown = cur if uprights is None or not levels else _uprights(cur, im.getchannel("A"), *uprights)
+        levels.append(_blocks(shown, fmt))
         if min(cur.size) <= 4:
             break
         size = (max(4, cur.size[0] // 2), max(4, cur.size[1] // 2))
@@ -825,7 +875,48 @@ def dressed_stone(stone: str, size: int = 256, seed: int = 431) -> Image.Image:
     return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
 
 
-LIBRARY = {"asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_plain": road_plain,
+PLANK_ROWS = 9  # planks in the tile: `timber_bridges`' 228 mm ones, near enough, over its 2 m
+
+
+def _grain(size: int, beta: float, seed: int, stretch: int = 8) -> np.ndarray:
+    """Wood grain running along the columns: noise drawn out `stretch` times that way. It wraps both ways."""
+    noise = tileable_noise((size, size // stretch), beta, seed)
+    at = np.arange(size) / stretch
+    k, f = at.astype(int), at % 1.0
+    return noise[:, k] * (1 - f) + noise[:, (k + 1) % noise.shape[1]] * f
+
+
+def timber_planks(size: int = 512, seed: int = 661) -> Image.Image:
+    """A timber bridge's deck (`core.timber_bridges`), 2 m square: weathered hardwood planks across the road, side by
+    side along the columns, each its own tone, with dark gaps between."""
+    rng = np.random.default_rng(seed)
+    pos = np.arange(size) * PLANK_ROWS / size
+    k, f = pos.astype(int), pos % 1.0
+    tone = rng.uniform(0.82, 1.14, PLANK_ROWS)[k]
+    grain = _grain(size, 0.7, seed + 1).T
+    worn = tileable_noise(size, 1.6, seed + 2)
+    out = np.array([124.0, 114.0, 100.0]) * (tone[None, :] * (0.72 + 0.4 * grain + 0.2 * worn))[..., None]
+    out[:, f < 0.05] *= 0.35
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
+
+
+def timber_log(size: int = 512, seed: int = 671) -> Image.Image:
+    """A timber bridge's girders, piles and headstocks: grey weathered hardwood, its grain and splits along the
+    columns."""
+    grain, long = _grain(size, 0.6, seed), _grain(size, 1.1, seed + 1, 32)
+    worn = tileable_noise(size, 1.5, seed + 2)
+    v = 0.62 + 0.35 * grain + 0.25 * long + 0.2 * worn
+    v = np.where(long < 0.2, v * 0.6, v)
+    return Image.fromarray(np.clip(np.array([112.0, 103.0, 92.0]) * v[..., None], 0, 255).astype(np.uint8))
+
+
+def timber_white(size: int = 256, seed: int = 681) -> Image.Image:
+    """White paint on a timber bridge's kerb and rails, weathered along the grain."""
+    v = 0.86 + 0.1 * _grain(size, 0.7, seed) + 0.08 * tileable_noise(size, 1.6, seed + 1)
+    return Image.fromarray(np.clip(np.array([226.0, 224.0, 214.0]) * v[..., None], 0, 255).astype(np.uint8))
+
+
+LIBRARY = {"timber_planks": timber_planks, "timber_log": timber_log, "timber_white": timber_white, "asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_plain": road_plain,
            "road_race": road_race, "gravel_road": gravel_road,
            "gravel_road_narrow": gravel_road_narrow, "dirt_road": dirt_road, "dirt_road_narrow": dirt_road_narrow,
            "track_mouth": track_mouth, "grass": grass, "ground": ground, "steel": steel, "water": water,

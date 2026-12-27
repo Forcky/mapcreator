@@ -101,9 +101,9 @@ def gate_blocked_by_bend(failed: list[str], bends: list) -> str | None:
     return ends.pop() if len(ends) == 1 else "both"
 
 
-# A gate stands about 50 m from its end of the route and may move 150 m (`core.layout`): a bend further from that end
-# than this isn't what blocks it.
-GATE_BEND_M = 250.0
+# A gate stands 50 to about 200 m from its end of the route and may move 150 m (`core.layout`): a bend further from that
+# end than this isn't what blocks it.
+GATE_BEND_M = 350.0
 
 
 def bend_by_end(end: str, along_m: float, length_m: float) -> bool:
@@ -114,11 +114,29 @@ def bend_by_end(end: str, along_m: float, length_m: float) -> bool:
     return min(gaps.values() if end == "both" else [gaps[end]]) <= GATE_BEND_M
 
 
+def refuse_tight_bend(job: Job, s: np.ndarray, xy: np.ndarray, curvature: np.ndarray) -> None:
+    """Raise `TightBend` for the road's smoothed centreline, before the build goes on, where the check of the finished
+    track is bound to: it reads the same radius (`ai_line.road_radius`). (27 Dec 2026: a 2.8 m bend 19 km along was
+    refused eleven minutes into its build, nine of them spent after its centreline was known.) A bend within
+    GATE_BEND_M of either end is left to that check, which knows if it blocks a gate."""
+    d = np.arange(ai_line.END_INSET_M, float(s[-1]) - ai_line.END_INSET_M, ai_line.PROFILE_M)
+    if not len(d):
+        return
+    radius = ai_line.radius_of(np.interp(d, s, curvature))
+    radius[(d < GATE_BEND_M) | (d > float(s[-1]) - GATE_BEND_M)] = np.inf
+    i = int(np.argmin(radius))
+    r = float(radius[i])
+    if r >= (validate.FLOOR_RADIUS_M if job.allow_tight_bends else validate.MIN_RADIUS_M):
+        return
+    lon, lat = job_region(job.waypoints).to_lonlat().transform(*(np.interp(d[i], s, xy[:, k]) for k in (0, 1)))
+    raise TightBend(r, float(d[i]), float(lon), float(lat), r >= validate.FLOOR_RADIUS_M)
+
+
 def _where(job: Job, work: WorkDir, bend: validate.TightBend) -> tuple[float, float, float]:
     """Distance along the route as drawn (whichever layout the bend was found in), longitude, latitude."""
-    frame = Scene.load(work.root / mesh_stage.STAGE).frame
+    frame = Scene.load_frame(work.root / mesh_stage.STAGE)
     e, n, _ = frame.from_ac(np.array([bend.x, 0.0, bend.z]))
-    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
+    c = work.arrays(profile_stage.STAGE, "centreline.npz")
     _, i = cKDTree(c["xy"]).query([float(e), float(n)])
     lon, lat = job_region(job.waypoints).to_lonlat().transform(float(e), float(n))
     return float(c["s"][i]), float(lon), float(lat)
@@ -128,9 +146,9 @@ def road_radius(job: Job, work: WorkDir) -> dict[str, tuple[np.ndarray, np.ndarr
     """Each layout's centreline radius every metre over its AI line, with the AC x/z of each point: what the
     route check judges. The AI file's points are 5 m apart and its radius is the racing line's, so it isn't read
     for this."""
-    frame = Scene.load(work.root / mesh_stage.STAGE).frame
-    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
-    sec = np.load(work.root / section_stage.STAGE / "section.npz")
+    frame = Scene.load_frame(work.root / mesh_stage.STAGE)
+    c = work.arrays(profile_stage.STAGE, "centreline.npz")
+    sec = work.arrays(section_stage.STAGE, "section.npz")
     out = {}
     place = race_track.venue(work) if job.circuit else None
     drives = None
@@ -173,9 +191,9 @@ def roundabout_checks(job: Job, work: WorkDir) -> tuple[list[validate.Roundabout
     rings = mesh_stage.built_roundabouts(work, job)
     if not rings:
         return [], []
-    frame = Scene.load(work.root / mesh_stage.STAGE).frame
-    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
-    sec = np.load(work.root / section_stage.STAGE / "section.npz")
+    frame = Scene.load_frame(work.root / mesh_stage.STAGE)
+    c = work.arrays(profile_stage.STAGE, "centreline.npz")
+    sec = work.arrays(section_stage.STAGE, "section.npz")
     parts: dict = {}
     exits: dict = {}
     for key, chk in rb_core.checks(rings, c, sec, frame):
@@ -197,11 +215,7 @@ def roundabout_checks(job: Job, work: WorkDir) -> tuple[list[validate.Roundabout
         bare = island.difference(island.buffer(-clear)) if r["island"]["trees"] else island
         out.append(validate.RoundaboutCheck(f"{name} ({r['radius_m']:.0f} m radius)", tuple(parts.get(r["id"], [])),
                                             to_ac(road), to_ac(bare)))
-        by_id = {j["id"]: j for j in r.get("exit_junctions") or []}
-        for st in r.get("exits") or []:
-            j = by_id.get(st["junction"], {})
-            line = shapely.LineString(np.asarray(j.get("line") or st["rows"]["xy"], float))
-            road = line.buffer(float(st["width_m"]) / 2, cap_style="flat")
+        for st, road in rb_core.exit_roads(r):
             label = (f"{st.get('name') or 'an unnamed road'} ({st['highway']}, {st['closure']}) off the roundabout "
                      f"({name})")
             juncs.append(validate.JunctionCheck(label, shapely.Polygon(), to_ac(road), exits.get(st["junction"])))
@@ -218,7 +232,7 @@ def crossing_check(work: WorkDir) -> validate.CrossingCheck | None:
     doc = work.read_json(mesh_stage.STAGE, mesh_stage.CROSSING_ROADS)
     if not doc["roads"] and not doc["decks"]:
         return None
-    frame = Scene.load(work.root / mesh_stage.STAGE).frame
+    frame = Scene.load_frame(work.root / mesh_stage.STAGE)
 
     def ac(p):
         p = np.asarray(p, float).reshape(-1, 2)
@@ -248,9 +262,9 @@ def junction_checks(job: Job, work: WorkDir) -> list[validate.JunctionCheck]:
     found = route_stage.junctions(work, job)
     if not found:
         return []
-    frame = Scene.load(work.root / mesh_stage.STAGE).frame
-    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
-    sec = np.load(work.root / section_stage.STAGE / "section.npz")
+    frame = Scene.load_frame(work.root / mesh_stage.STAGE)
+    c = work.arrays(profile_stage.STAGE, "centreline.npz")
+    sec = work.arrays(section_stage.STAGE, "section.npz")
     s, xy = c["s"], c["xy"]
     plan = stubs.by_junction(mesh_stage.built_stubs(work, job))
 
@@ -371,7 +385,7 @@ def bridge_checks(work: WorkDir) -> list[validate.BridgeCheck]:
     records = mesh_stage.built_bridges(work)
     if not records:
         return []
-    return bridges.checks(records, Scene.load(work.root / mesh_stage.STAGE).frame)
+    return bridges.checks(records, Scene.load_frame(work.root / mesh_stage.STAGE))
 
 
 def ramp_checks(job: Job, work: WorkDir) -> list[validate.JunctionCheck]:
@@ -381,9 +395,9 @@ def ramp_checks(job: Job, work: WorkDir) -> list[validate.JunctionCheck]:
     ramps = mesh_stage.built_ramps(work, job)
     if not ramps:
         return []
-    frame = Scene.load(work.root / mesh_stage.STAGE).frame
-    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
-    sec = np.load(work.root / section_stage.STAGE / "section.npz")
+    frame = Scene.load_frame(work.root / mesh_stage.STAGE)
+    c = work.arrays(profile_stage.STAGE, "centreline.npz")
+    sec = work.arrays(section_stage.STAGE, "section.npz")
 
     def to_ac(geom):
         return shapely.transform(geom, lambda p: frame.to_ac(p[:, 0], p[:, 1], np.zeros(len(p)))[:, [0, 2]])

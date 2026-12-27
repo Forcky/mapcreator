@@ -125,9 +125,12 @@ _SUPPORT_CODE = {"tower": "T", "portal": "T", "pole": "P"}
 ROAD_CLASSES = frozenset(DRIVABLE.split("|"))
 # The nodes of drivable roads the index keeps, with their tags (layout 4): those tagged `highway` with one of these,
 # or carrying any `crossing` or `traffic_sign` tag. Traffic signals and the crossings at them (and their
-# `traffic_signals:direction`), stop and give-way signs, and mapped signs, for the signals and signs a track draws.
+# `traffic_signals:direction`), stop and give-way signs, and mapped signs, for the signals and signs a track draws. Since
+# December 2026 any `traffic_calming` tag too, for the speed humps (`core.speed_humps`): an index built before says so in
+# its metadata (`has_traffic_calming`) and answers everything else.
 ROAD_NODE_HIGHWAY = frozenset({"traffic_signals", "stop", "give_way", "crossing"})
-ROAD_NODE_KEYS = ("crossing", "traffic_sign")
+TRAFFIC_CALMING = "traffic_calming"
+ROAD_NODE_KEYS = ("crossing", "traffic_sign", TRAFFIC_CALMING)
 # And from layout 6, on the roads and on the tracks a route may use: the gates and cattle grids a road passes through
 # (`barrier` with one of these), and the fords mapped on a node (`ford` with anything but `no`), which a build draws
 # (`core.gates`).
@@ -137,7 +140,8 @@ ROAD_NODE_FORD = "ford"
 ROAD_NODE_RAILWAY = frozenset({"level_crossing", "tram_level_crossing"})
 # What a kept node keeps of its tags: these keys, and any key starting with one of the prefixes.
 ROAD_NODE_TAGS = ("highway", "crossing", "crossing_ref", "traffic_signals", "traffic_sign", "button_operated",
-                  "railway", "supervised", "direction", "stop", "give_way", "barrier", "ford", "access", "width", "maxwidth")
+                  "railway", "supervised", "direction", "stop", "give_way", "barrier", "ford", "access", "width", "maxwidth",
+                  TRAFFIC_CALMING)
 ROAD_NODE_PREFIXES = ("crossing:", "traffic_signals:", "traffic_sign:")
 # The bus stops the index keeps (layout 7), and what it keeps of their tags: which stop it is and what stands at it.
 BUS_STOP = "bus_stop"
@@ -146,9 +150,11 @@ BUS_STOP_TAGS = ("highway", "name", "ref", "local_ref", "shelter", "bench", "bin
 # The turn bans it keeps (layout 7): `overpass.TURN_BANS` through one node, and what decides whether a sign says so.
 TURN_BAN_KINDS = frozenset(TURN_BANS.split("|"))
 TURN_BAN_TAGS = ("restriction", "except", "implicit", "day_on", "day_off", "hour_on", "hour_off")
-# pyosmium's node location store. flex_mem keeps every node location in memory, a few GB for a
-# national extract; `sparse_file_array,<file>` keeps them in a file instead, for small machines.
-DEFAULT_LOCATIONS = "flex_mem"
+# pyosmium's node location store, the first of these it has. Both keep every node's location in memory, 2.3 GB for
+# Australia. `sparse_mmap_array` (Linux only) grows in place; flex_mem copies itself to grow, so it needs twice that for a
+# moment. `sparse_file_array,<file>` keeps them in a file, but every way looks its nodes up all over it: it's only as good
+# as the room the system has to cache the file, and with less it all but stops.
+LOCATIONS = ("sparse_mmap_array", "flex_mem")
 XML_SUFFIXES = (".osm", ".osm.gz", ".osm.bz2", ".xml")
 _BATCH = 20_000
 _REPORT_EVERY = 500_000
@@ -305,13 +311,13 @@ def _counted(tags) -> bool:
 # ----- building -----
 
 def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: str = "auto",
-                locations: str = DEFAULT_LOCATIONS,
+                locations: str | None = None,
                 progress: Callable[[dict[str, int]], None] | None = None) -> dict[str, int]:
     """Index the drivable roads, railways, paths, service roads and tracks, building footprints and power lines of an
     OSM file into a new SQLite file.
 
     `reader` is "osmium" (pyosmium: .pbf or XML), "xml" (standard library: XML only) or "auto"
-    (pyosmium when installed, else XML). `locations` picks pyosmium's node location store.
+    (pyosmium when installed, else XML). `locations` picks pyosmium's node location store (else `LOCATIONS`).
     `progress`, if given, is called with running counts every few hundred thousand ways.
     Returns the counts: roads, buildings, power lines, railways, paths and service ways stored, other tagged ways
     skipped, the tagged nodes kept on the roads (`road_nodes`), the bus stops, the turn bans
@@ -385,7 +391,7 @@ def build_index(source: str | os.PathLike, out: str | os.PathLike, *, reader: st
             con.executemany("INSERT INTO turn_bans (id, via, from_way, to_way, tags_json) VALUES (?, ?, ?, ?, ?)",
                             ((i, *ban[:3], _compact(_only(ban[3], TURN_BAN_TAGS))) for i, ban in sorted(bans.items())))
             del ways  # and with it the first pass's node locations: the next pass needs as much memory again
-            found = (_xml_features(src) if header["reader"] == "xml" else features.from_osmium(src, locations))
+            found = (_xml_features(src) if header["reader"] == "xml" else features.from_osmium(src, _location_store(locations)))
             counts |= features.store(con, found)
             meta = {
                 "schema": SCHEMA_VERSION,
@@ -504,7 +510,14 @@ def _insert(con: sqlite3.Connection, kind: str, rows: list[tuple]) -> None:
                         hi[:, 1].tolist()))
 
 
-def _open_reader(src: Path, reader: str, locations: str) -> tuple[Iterator[_Way | None], dict[str, str]]:
+def _location_store(locations: str | None) -> str:
+    import osmium.index
+
+    has = osmium.index.map_types()
+    return locations or next(t for t in LOCATIONS if t in has)
+
+
+def _open_reader(src: Path, reader: str, locations: str | None) -> tuple[Iterator[_Way | None], dict[str, str]]:
     if reader not in ("auto", "osmium", "xml"):
         raise ValueError(f"reader must be auto, osmium or xml, not {reader!r}")
     if reader == "auto":
@@ -527,7 +540,7 @@ def _open_reader(src: Path, reader: str, locations: str) -> tuple[Iterator[_Way 
     return _read_osmium(src, locations)
 
 
-def _read_osmium(src: Path, locations: str) -> tuple[Iterator[_Way | None], dict[str, str]]:
+def _read_osmium(src: Path, locations: str | None) -> tuple[Iterator[_Way | None], dict[str, str]]:
     """Ways through pyosmium. Yields None for a highway, railway, building or power way that isn't kept."""
     try:
         import osmium
@@ -548,7 +561,7 @@ def _read_osmium(src: Path, locations: str) -> tuple[Iterator[_Way | None], dict
     # Every node goes through the location store before the filters, so ways get their
     # coordinates; only ways tagged highway, railway, building or power ever reach Python.
     fp = (osmium.FileProcessor(str(src))
-          .with_locations(locations)
+          .with_locations(_location_store(locations))
           .with_filter(osmium.filter.EntityFilter(osmium.osm.WAY))
           .with_filter(osmium.filter.KeyFilter("highway", "railway", "building", "power", "barrier", "natural",
                                                "building:part")))
@@ -848,6 +861,13 @@ def has_road_nodes(con: sqlite3.Connection) -> bool:
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'road_nodes'").fetchone() is not None
 
 
+def has_traffic_calming(index_path: str | os.PathLike) -> bool:
+    """Whether an index was built since the road nodes' `traffic_calming` tags were kept (its `road_node_keys`)."""
+    with closing(_connect(index_path)) as con:
+        found = con.execute("SELECT value FROM meta WHERE key = 'road_node_keys'").fetchone()
+    return found is not None and TRAFFIC_CALMING in found[0].split("|")
+
+
 _IN_BATCH = 900  # node ids per query, under SQLite's older limit of 999 parameters
 
 
@@ -1113,9 +1133,8 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("extract", type=Path)
     b.add_argument("out", type=Path)
     b.add_argument("--reader", choices=("auto", "osmium", "xml"), default="auto")
-    b.add_argument("--locations", default=DEFAULT_LOCATIONS,
-                   help="pyosmium node location store: flex_mem (default, in memory) or "
-                        "sparse_file_array,<file> to keep node locations on disk")
+    b.add_argument("--locations", help="pyosmium node location store (default: in memory, the leanest it has); "
+                                       "sparse_file_array,<file> keeps them in a file, slow without room to cache it")
     q = sub.add_parser("query", help="count the roads, railways, paths, service ways and buildings in a box, "
                                      "for debugging")
     q.add_argument("index", type=Path)

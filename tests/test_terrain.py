@@ -8,6 +8,7 @@ from scipy.spatial import Delaunay, cKDTree
 from mapcreator.core import centreline as cl
 from mapcreator.core import mesh
 from mapcreator.core import section as sec
+from mapcreator.core.scene import LocalFrame
 from mapcreator.pipeline import mesh_stage, profile_stage
 from mapcreator.pipeline.mesh_stage import frame_for
 
@@ -96,15 +97,16 @@ def test_a_narrower_corridor_needs_no_outer_ring():
     assert _uncovered(tris, region, mesh.LATTICE[-1][1]) == 0 and _plan_area(tris) <= region.area * 1.001
 
 
-def _triangulate(ring, others, footprint, corridor):
+def _triangulate(ring, others, footprint, corridor, hts=None, faces=False):
     """The terrain's two steps over `ring` (the footprint's outline points) and `others` (lattice points): a Delaunay
-    triangulation less what lies inside the footprint, then `mesh._constrain`. Returns both."""
+    triangulation less what lies inside the footprint, then `mesh._constrain`. Returns both, the second with `faces` as
+    well (the steps where outlines cross) or without."""
     pts = np.vstack([ring, others])
-    hts = np.arange(len(pts), dtype=float)
+    hts = np.arange(len(pts), dtype=float) if hts is None else hts
     tri = Delaunay(pts).simplices
     cen = pts[tri].mean(axis=1)
     keep = shapely.contains_xy(corridor, cen[:, 0], cen[:, 1]) & ~shapely.contains_xy(footprint, cen[:, 0], cen[:, 1])
-    return pts, tri[keep], mesh._constrain(pts, hts, tri, keep, corridor, footprint)
+    return pts, tri[keep], mesh._constrain(pts, hts, tri, keep, corridor, footprint)[:4 if faces else 3]
 
 
 def test_a_point_near_a_long_outline_edge_no_longer_leaves_a_hole_beside_it():
@@ -151,6 +153,50 @@ def test_where_two_pieces_outlines_cross_the_terrain_stands_just_inside_both():
     # (6, 3) is half way along a's edge from point 1 (height 1) to point 2 (height 2), and a third of the way along b's
     # from point 4 (height 4) to point 5 (height 5).
     assert new_h[order][1] == pytest.approx((1.5 + 4 + 1 / 3) / 2)
+
+
+def test_a_step_where_two_pieces_outlines_cross_is_closed_with_faces():
+    """A footpath's corner over its neighbour's skirt, 0.3 m lower: the terrain meets both at the crossing half way up,
+    and the sky showed through the gaps, which narrow to nothing at each edge's next point (drawn views, Dec 2026)."""
+    a = np.array([[0.0, 0.0], [6.0, 0.0], [6.0, 6.0], [0.0, 6.0]])
+    b = a + [4.0, 3.0]
+    ring = np.vstack([a, b])
+    footprint = shapely.union(shapely.Polygon(a), shapely.Polygon(b))
+    corridor = shapely.box(-20.0, -20.0, 30.0, 30.0)
+    others = np.array([[-20.0, -20.0], [30.0, -20.0], [30.0, 30.0], [-20.0, 30.0]])
+
+    def faces(step):
+        hts = np.r_[np.full(4, 10.0), np.full(4, 10.0 + step), np.full(4, 10.0)]
+        *_, (pts2, hts2, _, found) = _triangulate(ring, others, footprint, corridor, hts=hts, faces=True)
+        return pts2[len(ring) + 4:], hts2[len(ring) + 4:], found
+
+    new, new_h, found = faces(0.3)
+    assert len(found) == 8 and np.allclose(new_h, 10.15)  # two crossings, a face to each piece's edge, and two under b's
+    for own, across, on in found.reshape(2, 4, 3, 3)[:, :2].reshape(-1, 3, 3):
+        k = np.argmin(np.hypot(*(new - own[:2]).T))
+        assert np.allclose(own, [*new[k], new_h[k]])  # from the terrain's own point
+        assert np.hypot(*(across - own)[:2]) < 2 * mesh.CROSSING_INSET_M  # up or down to the piece's edge there
+        assert abs(across[2] - own[2]) == pytest.approx(0.15)
+        piece = a if across[2] < own[2] else b
+        assert np.hypot(*(piece - on[:2]).T).min() == 0 and on[2] == across[2]  # and along it to its next point
+        assert not shapely.contains_xy(footprint, *on[:2])  # the way the terrain goes
+    for hung in found.reshape(2, 4, 3, 3)[:, 2:].reshape(2, 6, 3):  # from the crossing to b's corner, 0.3 m deep
+        assert np.hypot(*(hung[:, :2] - b[0]).T).min() == 0
+        assert np.ptp(hung[:, 2]) == pytest.approx(0.3) and hung[:, 2].max() == pytest.approx(10.3)
+    assert not len(faces(0.01)[2])  # none for a step nobody could see
+    drawn, = mesh._step_mesh(found, LocalFrame(0.0, 0.0, 0.0), 8.0)
+    drawn.validate()
+    assert not drawn.name[0].isdigit() and len(drawn.triangles) == 16  # for the eye only, seen from both sides
+    # Those hung from a footpath's edge, or ending on it, are drawn in its paving.
+    corner = LocalFrame(0.0, 0.0, 0.0).to_ac(*b.T, np.full(4, 10.3))
+    path = mesh._mesh("1FOOTWAY_000A", "footpath_asphalt", corner, np.array([[0, 1, 2], [0, 2, 3]]), corner[:, [0, 2]])
+    dressed = [path, drawn]
+    mesh.dress_steps(dressed)
+    assert [(m.name, m.material, len(m.triangles)) for m in dressed[1:]] == [
+        ("GROUND_STEPS_ASPHALT", "footpath_asphalt", 12), ("GROUND_STEPS", "terrain", 4)]
+    for m in dressed[1:]:
+        m.validate()
+    assert mesh._step_mesh(found[:0], LocalFrame(0.0, 0.0, 0.0), 8.0) == []
 
 
 def test_a_corner_poking_a_centimetre_into_another_piece_is_the_terrain_s_point_there():
@@ -259,3 +305,72 @@ def test_a_circuit_s_bank_runs_out_the_same_either_side_of_its_join():
     (_, lift, far), = rb.banks
     assert far[0] == far[-1] and lift[0] == pytest.approx(lift[-1])
     assert far.max() > 1.0 and np.abs(np.diff(far)).max() <= mesh.BANK_TAPER * 1.2  # held short on both sides of it
+
+
+def test_a_footpath_s_edge_over_lower_ground_has_a_face_under_it():
+    """At a sharp corner one road's footpath runs on over the next road's, a step lower: the sky showed through."""
+    def piece(name, material, x0, x1, y, z1=9.0):
+        pos = np.array([(x0, y, 0.0), (x0, y, z1), (x1, y, 0.0), (x1, y, z1)], np.float32)
+        return mesh._mesh(name, material, pos, np.array([[0, 1, 2], [1, 3, 2]]), pos[:, [0, 2]])
+
+    path = piece("1FOOTWAY_000A", "footpath_asphalt", 0.0, 2.0, 10.0)
+    behind = piece("1GRASS_K000", "terrain", 2.0, 5.0, 10.0)  # shares the path's back edge
+    lower = piece("1FOOTWAY_001A", "footpath_asphalt", -3.0, 1.0, 9.8)  # the next road's, from under the path's front
+    hem, = mesh.ground_hems([path, behind, lower])
+    hem.validate()
+    assert hem.name == "GROUND_HEMS_ASPHALT" and hem.material == "footpath_asphalt"
+    assert len(hem.triangles) == 4  # one edge, two triangles, both ways round
+    assert np.allclose(hem.positions[:, 0], 0.0) and np.allclose(np.ptp(hem.positions, axis=0), [0.0, 0.22, 9.0])
+    for y in (9.99, 8.0):  # a step too small to see, and ground far under a deck
+        assert mesh.ground_hems([path, behind, piece("1GRASS_T000", "terrain", -3.0, 1.0, y)]) == []
+    assert mesh.ground_hems([behind]) == []
+    # So has the grass's over a side street's ground, drawn as a pale line across it...
+    road = piece("1ROAD_000", "road", -6.0, -3.0, 9.8)
+    hem, = mesh.ground_hems([road, piece("1GRASS_T000", "terrain", 0.0, 2.0, 10.0), piece("1GRASS_K000", "terrain_street", -3.0, 1.0, 9.8)])
+    assert hem.material == "terrain" and len(hem.triangles) == 4
+    # ...but not out in the paddocks, where nobody drives by it.
+    assert mesh.ground_hems([road, piece("1GRASS_T000", "terrain", 50.0, 52.0, 10.0), piece("1GRASS_K000", "terrain", 47.0, 51.0, 9.8)]) == []
+
+
+def test_an_upright_bank_between_two_levels_of_a_road_has_its_face(monkeypatch):
+    """Two legs of a hairpin road against each other: the bank between them is a line in plan, and the sky showed there."""
+    def piece(name, x0, x1, y, material="terrain"):
+        pos = np.array([(x0, y, 0.0), (x0, y, 9.0), (x1, y, 0.0), (x1, y, 9.0)], np.float32)
+        return mesh._mesh(name, material, pos, np.array([[0, 1, 2], [1, 3, 2]]), pos[:, [0, 2]])
+
+    # The upper road's verge is wide, so the bank is well off its edge; and such a road is often gravel.
+    road, upper = piece("1GRAVEL_000", 14.0, 18.0, 10.0, "gravel"), piece("1GRASS_T000", 0.0, 2.0, 10.0)
+    hem, = mesh.ground_hems([road, upper, piece("1GRASS_T001", -3.0, 0.01, 4.0)])
+    hem.validate()
+    assert hem.material == "terrain" and len(hem.triangles) == 4
+    assert np.allclose(hem.positions[:, 0], 0.0) and np.allclose(np.ptp(hem.positions, axis=0), [0.0, 6.02, 9.0])
+    # Rock, where the track has some: grass doesn't stand on a wall.
+    batter = piece("1GRASS_T002C", 30.0, 34.0, 10.0, "terrain_cut")
+    hem, = mesh.ground_hems([road, upper, batter, piece("1GRASS_T001", -3.0, 0.01, 4.0)], cut="terrain_cut")
+    assert hem.material == "terrain_cut" and len(hem.triangles) == 4
+    assert np.allclose(hem.normals, [-1.0, 0.0, 0.0])  # lit as the wall it is
+    # The same however few of the ground's triangles are looked through at a time.
+    monkeypatch.setattr(mesh, "HEM_TRIANGLES", 1)
+    again, = mesh.ground_hems([road, upper, batter, piece("1GRASS_T001", -3.0, 0.01, 4.0)], cut="terrain_cut")
+    assert np.array_equal(again.positions, hem.positions) and np.array_equal(again.normals, hem.normals)
+    # Not where the lower ground runs on under it, nor over a road or at a tunnel's mouth, nor off a cliff.
+    for lower in (piece("1GRASS_T001", -3.0, 1.0, 4.0), piece("1ROAD_001", -3.0, 0.01, 4.0, "road"),
+                  piece("1GRASS_TU00", -3.0, 0.01, 4.0), piece("1GRASS_T001", -3.0, 0.01, -8.0)):
+        assert mesh.ground_hems([road, upper, lower]) == []
+
+
+def test_ground_that_folds_over_itself_shows_its_other_side_too():
+    """A verge that doubles back a few centimetres as it steps up, at a side road's mouth: every triangle faces up, and
+    the one between the two layers shows the road its back."""
+    pos = np.array([(0.0, 9.0, 0.0), (0.0, 9.0, 3.0), (2.0, 9.0, 0.0), (2.0, 9.0, 3.0),  # up to 2.0...
+                    (1.9, 9.2, 0.0), (1.9, 9.2, 3.0), (4.0, 9.2, 0.0), (4.0, 9.2, 3.0)], np.float32)  # ...on from 1.9
+    tri = np.array([[0, 1, 2], [1, 3, 2], [2, 4, 3], [3, 4, 5], [4, 5, 6], [5, 7, 6]])
+    a, b = (pos[tri[:, k]] - pos[tri[:, 0]] for k in (1, 2))
+    tri[a[:, 2] * b[:, 0] < a[:, 0] * b[:, 2]] = tri[a[:, 2] * b[:, 0] < a[:, 0] * b[:, 2]][:, ::-1]  # all face up
+    road = mesh._mesh("1ROAD_000", "road", pos[:4] - np.float32([2.0, 0.0, 0.0]), tri[:2], pos[:4, [0, 2]])
+    hem, = mesh.ground_hems([road, mesh._mesh("1GRASS_J000", "grass", pos, tri, pos[:, [0, 2]])])
+    hem.validate()
+    corners = hem.positions[hem.triangles]
+    down = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])[:, 1] < 0
+    middle = np.ptp(corners[:, :, 0], axis=1) < 0.11
+    assert (middle & down).sum() == 2 and hem.material == "grass"

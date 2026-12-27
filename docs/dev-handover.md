@@ -51,7 +51,7 @@ mkdir data\osm                                      # data\ is gitignored
 Then set `osm_index` in `config.local.toml` (or `MAPCREATOR_OSM_INDEX`) to the index's full path. The route stage, the dev route previews and the national fallback's buildings all read it, and Overpass is no longer asked.
 
 - **Check it:** `.venv\Scripts\python -m mapcreator.providers.osm.index query data\osm\australia.sqlite 147.30 -42.82 147.34 -42.79` prints the source file, the OSM data timestamp, and how many roads and buildings are in the box.
-- **Memory:** node locations are kept in memory while building. On a small machine, add `--locations sparse_file_array,data\osm\nodes.cache` to keep them in a file (delete it afterwards).
+- **Memory:** node locations are kept in memory while building. For Australia, allow 6 GB on Windows; Linux has a leaner way, and takes 3.9 GB. `--locations sparse_file_array,data\osm\nodes.cache` keeps them in a file (delete it afterwards), but it needs 2.3 GB free to cache that file, or it all but stops.
 - **Refreshing:** download a newer extract and build again. The new index is written as `<name>.partial` and replaces the old one only when it's complete.
 - **How long it takes:** the full Australia extract took 26 minutes in December 2026 (layout 8), peaked at 3.7 GiB of memory and made a 3.3 GB index.
 - **Windows:** a Python process that had called `osmium.apply()` could take many minutes to exit, or not exit at all. The builder and the tests don't use it; don't use it in scripts either.
@@ -134,7 +134,7 @@ These are written down as defaults in the code. Change them in one place if the 
 
 - **Nothing private in this repo:** no hostnames, IPs, personal paths or account details. `tests/test_private_markers.py` enforces this.
 - **The game and its tools are for testing only.** AC, Content Manager and the AC SDK never run as part of a public build, because the game's licence is personal use only.
-- **No Google, Esri, Bing or Mapbox content.** See `docs/data-sources.md`.
+- **No Google, Esri, Bing or Mapbox content,** but for Microsoft's building outlines, which Microsoft itself gives away under the ODbL (`providers/overture/buildings.py`). See `docs/data-sources.md`.
 - **One commit per reviewable step.** Run the tests before each commit.
 
 ## Where to go next

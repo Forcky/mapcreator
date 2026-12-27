@@ -3,8 +3,8 @@
 Canopy heights estimated by machine learning from Maxar satellite imagery: about 1 m pixels in Web Mercator
 (EPSG:3857), uint8 whole metres, one GeoTIFF per zoom-9 quadkey on public cloud storage
 (https://registry.opendata.aws/dataforgood-fb-forests). The files are deflated in one-row strips 65,536 px
-wide, not in tiles, so a corridor is read through one open file per quadkey, in chunks along the road, and
-only the answer this module gives is cached.
+wide, not in tiles, so a pixel costs its whole row: a 50 km road down a tile is over 600 MB. A corridor is read a
+few rows at a time over several connections, and only the answer this module gives is cached.
 
 Checked against theLIST's 2 m LiDAR canopy model on two Tasmanian roads (mapcreator#8): it matches only
 12-13% of real crowns, reads about 0.6 of their height and much less in tall forest, so it never places or
@@ -15,8 +15,11 @@ share of 10 m cells classed right from 0.74-0.77 to 0.81. That mask is its only 
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
+import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +31,7 @@ from rasterio.windows import Window
 from scipy.ndimage import maximum_filter
 from shapely.geometry import LineString, box
 
+from mapcreator.providers import cache as cache_io
 from mapcreator.providers.base import Attribution
 
 ATTRIBUTION = Attribution(
@@ -40,14 +44,16 @@ URL = "/vsicurl/https://dataforgood-fb-data.s3.amazonaws.com/forests/v1/alsgedi_
 ZOOM = 9
 CANOPY_M = 2.0  # a pixel above this is canopy...
 REACH_M = 5.0  # ...and counts for every point within this distance (a 10 m square), as checked in #8
-CHUNK = 1024  # pixels; read and cached in chunks this size
+CHUNK = 1024  # pixels; cached in chunks this size
+READ_ROWS = 128  # read at a time, over the columns wanted: 8 MB at most
+# Connections to the file at once. One brought 2 MB/s over the Pacific, and a long road took nine minutes (Dec 2026).
+READERS = 8
 GDAL_ENV = {
     "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
     "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif",
     "GDAL_HTTP_MULTIRANGE": "YES",
     "GDAL_HTTP_MERGE_CONSECUTIVE_RANGES": "YES",
-    # A chunk's rows are whole strips; neighbouring chunks along the road reuse them from this cache.
-    "GDAL_CACHEMAX": 512 * 1024 * 1024,  # bytes
+    "GDAL_CACHEMAX": 16 * 1024 * 1024,  # bytes; each strip is read once
 }
 
 
@@ -68,9 +74,10 @@ def quadkey(x: int, y: int, zoom: int = ZOOM) -> str:
 
 
 def _missing(e: Exception) -> bool:
-    """The dataset has no file for this quadkey (open sea, no imagery), as opposed to a failed read."""
+    """The dataset has no file for this quadkey (open sea, no imagery), as opposed to a failed read. A 404 counts only as
+    the server's answer: the message can hold the file's path and byte counts too."""
     text = str(e)
-    return "404" in text or "No such file" in text or "does not exist" in text
+    return re.search(r"code\W*404\b", text) is not None or "No such file" in text or "does not exist" in text
 
 
 class MetaCanopy:
@@ -116,13 +123,8 @@ class MetaCanopy:
         if meta.exists():
             info = json.loads(meta.read_text(encoding="utf-8"))
             self.tiles[qk] = (Affine(*info["transform"]), info["width"], info["height"])
-            wanted = self._wanted(qk, merc)
-            cached = {(cx, cy): self._chunk(None, self._window(qk, cx, cy), 0, cache / f"{cx}_{cy}.npy")
-                      for cx, cy in wanted}
-            if all(v is not None for v in cached.values()):
-                for (cx, cy), v in cached.items():  # a rebuild: all cached, nothing read over the network
-                    self.chunks[(qk, cx, cy)] = v
-                return
+            if self._from_cache(qk, self._wanted(qk, merc), cache):
+                return  # a rebuild: nothing read over the network
         try:
             with rasterio.Env(**GDAL_ENV), rasterio.open(self.url_template.format(quadkey=qk)) as ds:
                 self.tiles[qk] = (ds.transform, ds.width, ds.height)
@@ -130,9 +132,7 @@ class MetaCanopy:
                 meta.write_text(json.dumps({"transform": list(ds.transform)[:6], "width": ds.width,
                                             "height": ds.height}), encoding="utf-8")
                 reach_px = max(1, math.ceil(REACH_M / (abs(ds.transform.a) * math.cos(math.radians(mid_lat)))))
-                for cx, cy in self._wanted(qk, merc):  # row by row, so neighbouring chunks share strips
-                    self.chunks[(qk, cx, cy)] = self._chunk(ds, self._window(qk, cx, cy), reach_px,
-                                                            cache / f"{cx}_{cy}.npy")
+            self._read(qk, self._wanted(qk, merc), reach_px, cache)
         except rasterio.errors.RasterioIOError as e:
             if not _missing(e):
                 raise
@@ -153,27 +153,56 @@ class MetaCanopy:
                     out.append((cx, cy))
         return out
 
-    @staticmethod
-    def _chunk(ds, win: Window, reach_px: int, path: Path) -> np.ndarray | None:
-        """A chunk's "canopy near" mask, from the cache or, with `ds` open, read and cached. None if `ds` is None
-        and the cache doesn't hold it."""
-        if path.exists():
+    def _from_cache(self, qk: str, wanted: list[tuple[int, int]], cache: Path) -> bool:
+        """Take the chunks the cache holds; whether they're all held now."""
+        for cx, cy in wanted:
+            if (qk, cx, cy) in self.chunks:
+                continue
+            win = self._window(qk, cx, cy)
             try:
-                packed = np.load(path)
-                return np.unpackbits(packed, count=win.height * win.width).reshape(win.height, win.width).astype(bool)
+                packed = np.load(cache / f"{cx}_{cy}.npy")
+                self.chunks[(qk, cx, cy)] = np.unpackbits(packed, count=win.height * win.width).reshape(
+                    win.height, win.width).astype(bool)
             except (OSError, ValueError, EOFError):
-                pass  # cut short by an older writer: read it again
-        if ds is None:
-            return None
-        # read with a border, so canopy just over a chunk edge still counts
-        pad = Window(win.col_off - reach_px, win.row_off - reach_px, win.width + 2 * reach_px, win.height + 2 * reach_px)
-        raw = ds.read(1, window=pad, boundless=True, fill_value=0)
-        near = maximum_filter(raw > CANOPY_M, size=2 * reach_px + 1)[reach_px:-reach_px, reach_px:-reach_px]
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp.npy")
-        np.save(tmp, np.packbits(near))
-        tmp.replace(path)
-        return near
+                pass  # not there, or cut short by an older writer: read it again
+        return all((qk, cx, cy) in self.chunks for cx, cy in wanted)
+
+    def _read(self, qk: str, wanted: list[tuple[int, int]], reach_px: int, cache: Path) -> None:
+        """Read the chunks not held yet, each a "canopy near" mask, and cache them."""
+        rows: dict[int, list[int]] = {}
+        for cx, cy in wanted:
+            if (qk, cx, cy) not in self.chunks:
+                rows.setdefault(cy, []).append(cx)
+        _, width, height = self.tiles[qk]
+        bands = []  # (cy, first row, end row, first column, end column): a chunk's rows, over the columns wanted there
+        for cy, cxs in rows.items():
+            # Each chunk with a border, so canopy just over its edge still counts.
+            r0, r1 = max(cy * CHUNK - reach_px, 0), min((cy + 1) * CHUNK + reach_px, height)
+            c0, c1 = max(min(cxs) * CHUNK - reach_px, 0), min((max(cxs) + 1) * CHUNK + reach_px, width)
+            bands += [(cy, r, min(r + READ_ROWS, r1), c0, c1) for r in range(r0, r1, READ_ROWS)]
+
+        def read(band) -> np.ndarray:
+            _, r0, r1, c0, c1 = band
+            with rasterio.Env(**GDAL_ENV), rasterio.open(self.url_template.format(quadkey=qk)) as ds:
+                return ds.read(1, window=Window(c0, r0, c1 - c0, r1 - r0)) > CANOPY_M
+
+        with ThreadPoolExecutor(READERS) as pool:
+            got = zip(bands, pool.map(read, bands))
+            for cy, those in itertools.groupby(got, key=lambda pair: pair[0][0]):
+                those = list(those)
+                (_, r0, _, c0, _), _ = those[0]
+                canopy = np.concatenate([part for _, part in those])
+                for cx in rows[cy]:
+                    win = self._window(qk, cx, cy)
+                    # Nothing past the file's edge is canopy.
+                    raw = np.zeros((win.height + 2 * reach_px, win.width + 2 * reach_px), bool)
+                    top, left = win.row_off - reach_px, win.col_off - reach_px  # of the chunk with its border
+                    y0, x0 = max(top, 0), max(left, 0)
+                    part = canopy[y0 - r0:top + raw.shape[0] - r0, x0 - c0:left + raw.shape[1] - c0]
+                    raw[y0 - top:y0 - top + part.shape[0], x0 - left:x0 - left + part.shape[1]] = part
+                    near = maximum_filter(raw, size=2 * reach_px + 1)[reach_px:-reach_px, reach_px:-reach_px]
+                    cache_io.save_npy(cache / f"{cx}_{cy}.npy", np.packbits(near))
+                    self.chunks[(qk, cx, cy)] = near
 
     def canopy_near(self, x, y) -> np.ndarray:
         """True where Meta sees canopy above CANOPY_M within REACH_M of the point. Where it has no data (no file

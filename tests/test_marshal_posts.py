@@ -70,6 +70,22 @@ def test_posts_out_of_sight_of_each_other_get_one_between():
     assert len(mp.plan(venue(), ctx)) > len(mp.plan(venue(), oval()))
 
 
+def test_an_estimated_post_keeps_off_a_steep_bank_where_level_ground_is_near():
+    first = mp.plan(venue(), oval())[0]
+
+    def levee(e, n):  # 3 m high across the track, its sides 1 in 2, its middle 4 m past where the post would stand
+        return np.clip(3.0 - np.abs(np.asarray(e, float) - first["e"] - 4.0) / 2, 0.0, None)
+
+    ctx = oval(ground=levee)
+    post = min(mp.plan(venue(), ctx), key=lambda p: abs(p["d_m"] - first["d_m"]))
+    assert mp._fall(ctx, mp._Spot(first["e"], first["n"], first["d_m"], "L")) > mp.FALL_MAX_M
+    assert mp._fall(ctx, mp._Spot(post["e"], post["n"], post["d_m"], "L")) <= mp.FALL_MAX_M
+    assert 0 < abs(post["d_m"] - first["d_m"]) <= 30.0 and post["side"] == first["side"]
+
+    steep = oval(ground=lambda e, n: 0.6 * np.asarray(e, float))  # nowhere level: where it was
+    assert [p["d_m"] for p in mp.plan(venue(), steep)][:1] == [first["d_m"]]
+
+
 def test_a_post_stands_behind_the_first_barrier():
     ctx = oval()
     ring = shapely.LineString(ctx.xy)
@@ -91,6 +107,17 @@ def test_an_estimated_post_keeps_off_osms_ways_and_behind_its_walls():
         hut = mp._footprint(ctx, p["e"], p["n"], p["d_m"])
         assert hut.distance(shapely.LineString(lane)) > mp.WAY_HALF_M
         assert ring.distance(hut) > 7.0  # past the wall on the inside, or outside where there's none
+
+
+def test_an_estimated_post_keeps_off_a_road_that_leads_on_from_the_lap():
+    """The Bend's drift stadium: OSM's own way for the lap ran on past it, and a post stood on that road."""
+    ctx = oval()
+    first = mp.plan(venue(), ctx)[0]
+    road = shapely.LineString([(first["e"] - 20.0, first["n"]), (first["e"] + 20.0, first["n"])]).buffer(5.0)
+    ctx.patches = [race.Patch("raceway_w1", road, ctx.ground, "PADDOCK", "asphalt")]
+    posts = mp.plan(venue(ways=[{"id": 1, "role": "circuit", "tags": {}, "xy": ctx.xy.tolist()}]), ctx)
+    assert posts
+    assert all(mp._footprint(ctx, p["e"], p["n"], p["d_m"]).distance(road) > 4.5 for p in posts)
 
 
 def test_a_real_place_is_kept_and_only_moved_off_the_tarmac():

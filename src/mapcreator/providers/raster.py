@@ -37,21 +37,22 @@ GDAL_ENV = {
 
 class BlockRaster:
     def __init__(self, source: str, cache_dir: Path, *, region_epsg: int | None = None, block: int | None = None,
-                 categorical: bool = False, workers: int = 8, cache_name: str = "raster"):
+                 categorical: bool = False, workers: int = 8, cache_name: str = "raster", overview: int = 0):
+        """`overview`: read the file's own smaller copy, its cells this many times as wide (a power of two it has), for
+        land seen from kilometres off: one tile of it covers what hundreds would."""
         self.source = source
+        self.level = {"overview_level": overview.bit_length() - 2} if overview else {}
         self.workers = workers
         self.categorical = categorical
-        self.cache = cache_dir / cache_name / hashlib.sha256(source.encode()).hexdigest()[:12]
+        self.cache = cache_dir / cache_name / hashlib.sha256(
+            f"{source}#{overview}".encode() if overview else source.encode()).hexdigest()[:12]
         self.cache.mkdir(parents=True, exist_ok=True)
-        with rasterio.Env(**GDAL_ENV), rasterio.open(source) as ds:
-            t = ds.transform
-            if abs(t.b) > 1e-12 or abs(t.d) > 1e-12:
-                raise ValueError("rotated raster transforms are not supported")
-            self.x0, self.y0, self.res_x, self.res_y = t.c, t.f, t.a, t.e  # res_y is negative
-            self.width, self.height = ds.width, ds.height
-            self.nodata = ds.nodata
-            self.block = block or ds.block_shapes[0][0]
-            raster_epsg = ds.crs.to_epsg() if ds.crs else None
+        header = self._header()
+        self.x0, self.y0, self.res_x, self.res_y = header["grid"]  # res_y is negative
+        self.width, self.height = header["size"]
+        self.nodata = header["nodata"]
+        self.block = block or header["block"]
+        raster_epsg = header["epsg"]
         self.to_raster = None
         if raster_epsg == 4326:
             # WGS84 rasters (DEM-S, WorldCover) are GDA2020 to within decimetres: take the same datum shift
@@ -60,6 +61,24 @@ class BlockRaster:
         if region_epsg and raster_epsg and region_epsg != raster_epsg:
             self.to_raster = Transformer.from_crs(region_epsg, raster_epsg, always_xy=True)
         self.blocks: dict[tuple[int, int], np.ndarray] = {}
+
+    def _header(self) -> dict:
+        """The file's grid, size and so on. A remote file's is kept with the tiles read from it: asking for it took a
+        second or more of each stage that reads one, and a build that has the tiles needs nothing else from there."""
+        path = self.cache / "header.json"
+        remote = self.source.startswith("/vsi")
+        kept = cache.read_json(path) if remote else None
+        if kept is not None:
+            return kept
+        with rasterio.Env(**GDAL_ENV), rasterio.open(self.source, **self.level) as ds:
+            t = ds.transform
+            if abs(t.b) > 1e-12 or abs(t.d) > 1e-12:
+                raise ValueError("rotated raster transforms are not supported")
+            header = {"grid": [t.c, t.f, t.a, t.e], "size": [ds.width, ds.height], "nodata": ds.nodata,
+                      "block": ds.block_shapes[0][0], "epsg": ds.crs.to_epsg() if ds.crs else None}
+        if remote:
+            cache.write_json(path, header)
+        return header
 
     # -- tiles ---------------------------------------------------------------
 
@@ -74,7 +93,7 @@ class BlockRaster:
         b = self.block
         col0, row0 = bx * b, by * b
         w, h = min(b, self.width - col0), min(b, self.height - row0)
-        with rasterio.Env(**GDAL_ENV), rasterio.open(self.source) as ds:
+        with rasterio.Env(**GDAL_ENV), rasterio.open(self.source, **self.level) as ds:
             raw = ds.read(1, window=Window(col0, row0, w, h))
         dtype = raw.dtype if self.categorical else np.float32
         arr = raw.astype(dtype)

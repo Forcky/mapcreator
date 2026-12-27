@@ -36,6 +36,9 @@ QUEENSLAND = shapely.Polygon(_QLD_NSW[::-1] + [(140.99, -26.0), (138.0, -26.0), 
 # Western Australia: the 129th meridian, and the sea round the rest.
 WESTERN_AUSTRALIA = shapely.box(112.0, -36.0, 129.0, -13.0)
 
+# South Australia: the 129th to the 141st meridian, the 26th parallel and the sea.
+SOUTH_AUSTRALIA = shapely.box(129.0, -38.5, 141.0, -26.0)
+
 
 def may_be_in(area: shapely.Polygon, lon: np.ndarray, lat: np.ndarray, margin: float = 0.0) -> bool:
     """Whether any of the points is inside a state's coarse outline, or within `margin` degrees of it."""

@@ -17,7 +17,7 @@ from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.osm import graph
 from mapcreator.regions import REGIONS
 from mapcreator.service import worker
-from mapcreator.service.routing import DevRouter, GraphHopperRouter
+from mapcreator.service.routing import DevRouter, GraphHopperRouter, check_region
 from mapcreator.providers.osm import overpass
 IDENT = Transformer.from_crs(4326, 4326, always_xy=True)
 HOBART = [Waypoint(lon=147.301, lat=-42.8001), Waypoint(lon=147.319, lat=-42.7999)]
@@ -175,7 +175,7 @@ def test_turn_back_place_finds_the_point_in_a_side_street():
     other[-1] = "Far Road"
     assert route_stage.turn_back_place(r.xy, back, retraced_m, points, other)["side_street"] is False
     # Nor when it then goes back along the main road the way it came: it's not the side street that's wrong.
-    back_again = np.array([[0.0, 0.0], [100.0, 5.0], [20.0, 0.0]])
+    back_again = np.array([[0.0, 0.0], [100.0, 15.0], [20.0, 0.0]])
     r = graph.route(side_street_graph(), back_again)
     back, retraced_m = route_stage.turn_back(r.xy)
     assert route_stage.turn_back_place(r.xy, back, retraced_m, back_again, route_stage.segment_names(r)) == {
@@ -214,8 +214,9 @@ def test_the_build_names_the_point_in_a_side_street(tmp_path, monkeypatch):
 
 
 def test_dev_router_preview_names_the_point_in_a_side_street():
-    turn = DevRouter(settings=OVERPASS, fetch=lambda q, s: road_with_side_street()).preview(
-        INTO_THE_SIDE_STREET)["turns_back"]
+    # Before it moves the point back to the corner (`easing`).
+    router = DevRouter(settings=OVERPASS, fetch=lambda q, s: road_with_side_street())
+    turn = router._route(INTO_THE_SIDE_STREET, check_region(INTO_THE_SIDE_STREET))["turns_back"]
     assert [turn["lon"], turn["lat"]] == pytest.approx([SIDE_STREET_LON, -42.7995], abs=1e-6)
     assert re.match(r"^Point 2 is in a side road or track \(Side Street\), so the route drives 5\d m in and back out\.",
                     turn["message"])

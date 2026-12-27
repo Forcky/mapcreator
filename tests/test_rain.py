@@ -18,6 +18,7 @@ from mapcreator.core.rail_and_paths import TEXTURES as PATHS
 from mapcreator.core.scene import Mesh
 from mapcreator.core.sprites import POWER_COLOURS
 from mapcreator.core.stone_arches import MATERIAL_TABLE
+from mapcreator.core.timber_bridges import MATERIAL_TABLE as TIMBER
 from mapcreator.pipeline import track_stage
 
 
@@ -25,15 +26,14 @@ def every_material() -> set[str]:
     """The names of the materials our modules make, from their own constants."""
     out = {*railways.SLEEPER_KINDS.values(), railways.RUST, railways.FLUSH, railways.FLUSH_OLD, railways.BED,
            RACE_ROAD, "grass", "water", "walls", "soffit", "parapet", "footpath_asphalt", "footpath_concrete",
-           *ROAD_TEXTURE, *(f"{r}_fade" for r in ROAD_TEXTURE), *PATHS, *POWER_COLOURS, *MATERIAL_TABLE,
+           *ROAD_TEXTURE, *(f"{r}_fade" for r in ROAD_TEXTURE), *PATHS, *POWER_COLOURS, *MATERIAL_TABLE, *TIMBER,
            *(c.material for c in grass.CLASSES), *(f"wall_{k}" for k in buildings.BAY_M), "roof_membrane",
            *street_lights.LENS.values(), *barriers.KN5, ripple_strips._look({"colours": ["red", "white"]}),
            *(footbridges.STEEL + c for c in footbridges.COLOURS), *(f"{start_lights.LENS}_{k}" for k in range(3)),
            start_lights.STEEL, start_lights.BLACK, start_lights.GREEN, "kerb_lip", "racepaint", "brakeboard",
            pit_lane.ASPHALT, pit_lane.CONCRETE, pit_lane.WALLS, pit_lane.BOARDS,
            pit_buildings.DOORS, pit_buildings.PANEL, pit_buildings.GLASS, pit_buildings.ROOF,
-           far_ground.OPEN, far_ground.TREES, far_ground.WATER, landmarks.WHITE, landmarks.STEEL, landmarks.CONCRETE,
-           landmarks.BRICK, landmarks.DARK,
+           *far_ground.MATERIALS, landmarks.WHITE, landmarks.STEEL, landmarks.CONCRETE, landmarks.BRICK, landmarks.DARK,
            "gravel_trap", "run_off", "race_link", "race_cone", "marshal_post", rubber.ITEM, stands.FRAME, stands.BENCH,
            paddock.SEAL, paddock.CONCRETE, paddock.GRAVEL, paddock.GRAVEL_ROAD, paddock.DIRT_ROAD}
     for code in police_car.JURISDICTIONS:
@@ -61,7 +61,8 @@ def test_only_road_surfaces_hold_puddles_and_nothing_loose_or_growing_shines():
     assert not any(n.startswith(("grass", "terrain", "wall", "roof", "bridge", "bus_stop", "fence")) for n in puddles)
     rough = set(got["ROUGH_MATERIALS"])
     assert {"gravel", "gravel_narrow", "dirt", "dirt_narrow", "dirt_track", "gravel_trap", "gravel_fade", "grass"} <= rough
-    assert {c.material for c in grass.CLASSES} <= rough
+    streets = {"terrain_street"}  # asphalt, which darkens as a footpath's does
+    assert {c.material for c in grass.CLASSES} - streets <= rough and streets <= set(got["SOAKING_MATERIALS"]) - rough
     # Kerbs and paint puddle as the road under them does, and get no darker than anything else.
     assert {"kerb", "kerb_lip", "lane_paint", "racepaint", "startline"}.isdisjoint(got["SOAKING_MATERIALS"])
     assert {"road", RACE_ROAD, "road_fade"} <= set(got["SOAKING_MATERIALS"])

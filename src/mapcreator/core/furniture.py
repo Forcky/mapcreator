@@ -36,20 +36,23 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+import shapely
 from PIL import Image, ImageDraw
-from scipy.ndimage import uniform_filter1d
+from scipy.ndimage import maximum_filter1d, uniform_filter1d
 
 from mapcreator.core import kerbs as kerbs_core
-from mapcreator.core import lettering, posted_signs
+from mapcreator.core import lettering, own_legs, posted_signs
 from mapcreator.core.scene import MAX_VERTICES, Z_SIGN, LocalFrame, Mesh
 
 # (radius up to, metres; spacing on the outside of the curve; on the inside). Straights: 150 m.
 GUIDE_POST_SPACING = ((100, 6, 12), (200, 10, 20), (300, 15, 30), (400, 20, 40), (600, 40, 40), (800, 50, 50),
                       (1200, 60, 60), (2000, 90, 90), (np.inf, 150, 150))
 GUIDE_POST_OFFSET_M = 0.8  # beyond the road's edge, on the verge
+POST_BEHIND_SHOULDER_M = 0.2
 GUIDE_POST_HEIGHT_M = 1.0
 GUIDE_POST_W, GUIDE_POST_D = 0.10, 0.05
 VERGE_FALL = 0.06  # the verge falls this much per metre from the road's edge (as `roadside` assumes)
+VERGE_M = 2.0  # as `mesh.VERGE_M`
 CURVATURE_SMOOTH_M = 20.0
 
 CAM_SPEED_DROP_KMH = 15.0  # a curve gets CAMs when its advisory speed is at least this far below the limit
@@ -68,6 +71,8 @@ DEFAULT_LIMIT_KMH = 80.0  # where no zone and no OSM tag gives a limit: the spee
 SIGN_BOARD = (0.45, 0.6)
 SIGN_BOTTOM_M = 1.5
 SIGN_OFFSET_M = 2.0
+NARROWS_M, NARROWS_MOST_M = 20.0, 1.0  # `narrowing` (estimates)
+RAMP_SHIFT_M = 12.0  # a CAM or a speed sign due on a pram ramp moves along by at most this, or isn't put up
 SIGN_FROM_START_M = 70.0  # the repeater near each layout's start: past the start gate (50 m)
 FLOODWAY_ADVANCE_M = 120.0  # what the drawing's two lower speed bands share
 FLOODWAY_SIDE_M = 0.75  # the diamond's side
@@ -75,6 +80,11 @@ FLOODWAY_BOTTOM_M = 1.2  # its lowest corner above the verge
 GAUGE_BOARD = (0.3, 2.0)  # marked every GAUGE_STEP_M
 GAUGE_STEP_M = 0.2
 FLOODWAY_CELLS = 4  # the atlas rows its faces take
+HUMP_SIDE_M = 0.6  # a road hump sign's side: size A in Transport for NSW's register of signs
+HUMP_ADVISORY = (0.45, 0.45)  # its advisory speed's plate, an estimate
+HUMP_ADVISORY_KMH = 25  # what Central Coast Council's SD0907 and SD0908 put on it
+HUMP_MOVE_M = 12.0  # a hump's sign that can't stand within this of it isn't put up
+HUMP_CELLS = 2  # the atlas rows its two faces take
 SIGNS_APART_M = 6.0  # a floodway's sign keeps this far along the road from any other sign on its side
 POST_R = 0.04
 # A guide post's reflector, on each of its two faces (a separate quad for the reflective material): its width, its
@@ -112,12 +122,14 @@ class Atlas:
     cells: dict  # name -> (u0, v0, u1, v1)
 
 
-def atlas(limits: list[int], floodways: bool = False, areas: list[int] = ()) -> Atlas:
+def atlas(limits: list[int], floodways: bool = False, areas: list[int] = (), humps: bool = False) -> Atlas:
     """Every face the furniture needs, in one texture: guide post faces, CAM chevrons, speed signs (`areas`: the
-    limits of those that read AREA), and with `floodways` the FLOODWAY sign and the depth gauge."""
+    limits of those that read AREA), with `floodways` the FLOODWAY sign and the depth gauge, and with `humps` the road
+    hump sign and its advisory speed."""
     faces = [(f"speed_{v}", v) for v in limits] + [(f"area_{v}", v) for v in areas]
     limit_rows = 1 + (len(faces) + COLS - 1) // COLS
-    rows = limit_rows + (FLOODWAY_CELLS if floodways else 0)
+    hump_row = limit_rows + (FLOODWAY_CELLS if floodways else 0)
+    rows = hump_row + (HUMP_CELLS if humps else 0)
     img = Image.new("RGB", (COLS * CELL, rows * CELL), (240, 240, 236))
     d = ImageDraw.Draw(img)
     cells = {}
@@ -176,6 +188,22 @@ def atlas(limits: list[int], floodways: bool = False, areas: list[int] = ()) -> 
             label = f"{k * GAUGE_STEP_M:.1f}"
             d.text(((x0 + x1) / 2, y + GAUGE_STEP_M * per_m / 2 + 2), label, fill=(15, 15, 15), anchor="mm",
                    font=lettering.fit(d, label, (x1 - x0) * 0.8, GAUGE_STEP_M * per_m * 0.62))
+    if humps:
+        # The symbol is our own drawing of the usual one, a bump on a line: no drawing of the sign's face was to be had.
+        x0, y0, x1, y1 = cell("hump", 0, hump_row, 2.0, 2.0)
+        d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 210, 0))
+        cx, cy, r = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2
+        ring = r * 0.93
+        d.polygon([(cx, cy + ring), (cx + ring, cy), (cx, cy - ring), (cx - ring, cy)], outline=(15, 15, 15), width=5)
+        base, wide, high = cy + r * 0.16, r * 0.58, r * 0.3
+        d.rectangle([cx - wide, base, cx + wide, base + r * 0.1], fill=(15, 15, 15))
+        d.pieslice([cx - r * 0.34, base - high, cx + r * 0.34, base + high], 180, 360, fill=(15, 15, 15))
+        x0, y0, x1, y1 = cell("hump_speed", 2, hump_row, 2.0, 2.0)
+        d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 210, 0))
+        d.rectangle([x0 + 8, y0 + 8, x1 - 9, y1 - 9], outline=(15, 15, 15), width=5)
+        cx, w = (x0 + x1) / 2, x1 - x0
+        for text, y, high in ((str(HUMP_ADVISORY_KMH), y0 + w * 0.4, 0.42), ("km/h", y0 + w * 0.76, 0.2)):
+            d.text((cx, y), text, fill=(15, 15, 15), font=lettering.fit(d, text, w * 0.7, w * high), anchor="mm")
     return Atlas(img, cells)
 
 
@@ -199,10 +227,20 @@ def _spacing(radius: float, outside: bool) -> float:
     return 150.0
 
 
+def narrowing(s, half) -> np.ndarray:
+    """How much further from the middle the road's edge is at its furthest within NARROWS_M of each station, NARROWS_MOST_M
+    at most: what a post stands back where the road narrows, out of the line of a car still at the wider road's edge."""
+    s, half = np.asarray(s, float), np.asarray(half, float)
+    if len(s) < 2:
+        return np.zeros(len(s))
+    near = 2 * int(round(NARROWS_M / max(float(np.median(np.diff(s))), 0.1))) + 1
+    return np.minimum(maximum_filter1d(half, near, mode="nearest") - half, NARROWS_MOST_M)
+
+
 def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, superelevation, limits,
               frame: LocalFrame, rail_l=None, rail_r=None, unsealed=None, mouth_l=None,
-              mouth_r=None, no_cams=None, kerbs=None, limits_reverse=None,
-              floodways=(), posted=None) -> tuple[list[Mesh], dict, Atlas]:
+              mouth_r=None, no_cams=None, kerbs=None, limits_reverse=None, shoulder=None,
+              floodways=(), posted=None, ramps=None, legs=None, humps=()) -> tuple[list[Mesh], dict, Atlas]:
     """Guide posts, CAMs and speed signs along the road: meshes (in AC axes), a summary, and the texture atlas
     their material uses.
 
@@ -216,10 +254,16 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     `no_cams`: stations where no CAM stands on either side, the route's arc of a roundabout (`core.roundabouts`):
     nothing on a ring points the way to go. Guide posts there stand as anywhere.
     `kerbs` (`core.kerbs.Kerbs`): on a kerbed town stretch there are no guide posts (Q10), and CAMs and speed signs
-    stand on the footpath, `kerbs.POST_BEHIND_M` behind the kerb face.
+    stand on the footpath, `kerbs.POST_BEHIND_M` behind the kerb face. `ramps`: the ground the pram ramps on those
+    kerbs take (`core.pram_ramps.zone`): a CAM or a speed sign due on one moves along to the nearest station clear of it,
+    by at most RAMP_SHIFT_M.
+    `shoulder`: the sealed shoulders' widths per side (`core.shoulders`), which guide posts stand behind.
     `floodways`: the stations of the floodways on the road (`core.gates`), which get their signs and depth gauges.
     `posted`: the authority's own speed signs (`core.posted_signs.Board`s) and the stations where it has them all, which
     get no made-up ones; or None.
+    `humps`: the stations of the speed humps with a sign (`core.speed_humps.signed`), one facing each way's traffic.
+    `legs`: {"L", "R"}, half way to another leg of the route beside the road (`core.own_legs.half_way`), or None: in the
+    narrow median between them everything stands short of half way, not on the other leg's road.
     """
     n = len(s)
     step = float(s[1] - s[0]) if n > 1 else 1.0
@@ -245,25 +289,57 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     floods = sorted(int(np.argmin(np.abs(np.asarray(s) - f))) for f in floodways)
     boards, complete = posted if posted is not None else ((), np.zeros(n, bool))
     tex = atlas(sorted({*known, *(b.value for b in boards if b.kind == posted_signs.SPEED)}), bool(floods),
-                sorted({b.value for b in boards if b.kind == posted_signs.AREA}))
+                sorted({b.value for b in boards if b.kind == posted_signs.AREA}), len(humps) > 0)
     builder = _Builder(tex)
 
     def kerbed(i, side) -> bool:
         return kerbs is not None and kerbs.k[side][i] > 0.5
 
-    def point(i, side, beyond):
+    def post_offset(i, side) -> float:
+        behind = 0.0 if shoulder is None else float(shoulder[side][i]) + POST_BEHIND_SHOULDER_M
+        return float(np.clip(behind, GUIDE_POST_OFFSET_M, VERGE_M))
+
+    aside = {side: narrowing(s, half[side]) for side in ("L", "R")}
+
+    def point(i, side, beyond, aside=aside):
         """Region (e, n) and verge height `beyond` metres past the edge on `side`, at station i; on a kerbed stretch,
-        on the footpath behind the kerb instead."""
+        on the footpath behind the kerb instead. Further out just past where the road narrows (`narrowing`)."""
         edge_h = z[i] - slope[side][i] * half[side][i]
+        if aside is not None:
+            beyond += aside[side][i]
         if kerbed(i, side):
-            beyond = kerbs.offset(side, i, kerbs_core.POST_BEHIND_M)
+            beyond = kerbs.offset(side, i, kerbs_core.POST_BEHIND_M) + (aside[side][i] if aside is not None else 0.0)
             h = edge_h + kerbs.rise(side, i, beyond)
             on_paths[0] += 1
         else:
+            if legs is not None:
+                beyond = float(own_legs.barrier_beyond(half[side][i], legs[side][i], beyond))
             h = edge_h - beyond * VERGE_FALL
         off = half[side][i] + beyond
         e, nn = xy[i] + left[i] * (sign[side] * off)
         return e, nn, h
+
+    ramp_moves = {"moved": 0, "left_out": 0}
+
+    def off_ramps(i, side, taken=(), blocked=None) -> int | None:
+        """The station nearest `i` where a board on `side` stands off the pram ramps, `i` itself if it does there; None
+        with none within RAMP_SHIFT_M. A move keeps off `taken`, the stations of the bend's other boards, and `blocked`."""
+        def on_one(j):
+            if not kerbed(j, side):
+                return False
+            out = sign[side] * (half[side][j] + kerbs.offset(side, j, kerbs_core.POST_BEHIND_M) + aside[side][j])
+            return shapely.distance(ramps, shapely.Point(xy[j] + left[j] * out)) <= SIGN_BOARD[0] / 2
+
+        if ramps is None or not on_one(i):
+            return i
+        for d in range(1, int(RAMP_SHIFT_M / step) + 1):
+            for j in (i - d, i + d):
+                if (0 <= j < n and j not in taken and not (mouths is not None and mouths[side][j])
+                        and not (blocked is not None and blocked[j]) and not on_one(j)):
+                    ramp_moves["moved"] += 1
+                    return j
+        ramp_moves["left_out"] += 1
+        return None
 
     # CAMs first: the outside of a qualifying curve has them instead of guide posts.
     either = np.fmax(limits, back)  # the higher of the two directions' limits, NaN only where both are
@@ -298,6 +374,9 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
             if no_cams is not None and no_cams[i]:
                 on_rings += 1
                 continue
+            i = off_ramps(i, side, taken=idx, blocked=gravel | no_cams if no_cams is not None else gravel)
+            if i is None:
+                continue
             e, nn, h = point(i, side, CAM_OFFSET_M)
             builder.sign(e, nn, h, tangent[i], CAM_BOARD, CAM_BOTTOM_M,
                          front="cam_left" if turn_left else "cam_right",  # seen by forward traffic
@@ -326,7 +405,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
             if kerbed(i, side):  # a kerbed town street has no guide posts
                 kerb_posts[0] += 1
                 continue
-            e, nn, h = point(i, side, GUIDE_POST_OFFSET_M)
+            e, nn, h = point(i, side, post_offset(i, side), aside=None)
             # The forward traffic has a left-side post on its left (red) and a right-side one on its right (white).
             builder.guide_post(e, nn, h, tangent[i], front="reflector_red" if side == "L" else "reflector_white",
                                back="reflector_white" if side == "L" else "reflector_red")
@@ -334,6 +413,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
 
     signs = 0
     standing = {"L": [], "R": []}  # the stations of the signs put up on each side
+    sign_posts = []  # (e, n) of each speed sign
     known_at, back_at = np.isfinite(limits), np.isfinite(back)
     changes = [i for i in range(1, n) if known_at[i] and known_at[i - 1] and limits[i] != limits[i - 1]]
     back_changes = [i for i in range(1, n) if back_at[i] and back_at[i - 1] and back[i] != back[i - 1]]
@@ -352,25 +432,35 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         if mouths is not None and mouths[side][i]:
             i = _clear_station(i, mouths[side])
             in_mouth["signs_moved"] += 1
+        i = off_ramps(i, side)
+        if i is None:
+            continue
         standing[side].append(float(s[i]))
         e, nn, h = point(i, side, SIGN_OFFSET_M)
+        sign_posts.append((float(e), float(nn)))
         builder.sign(e, nn, h, tangent[i] * facing, board, SIGN_BOTTOM_M, front=face,
                      back="metal", back_reflects=False)
         signs += 1
     flood_stats = _floodway_signs(floods, s, z, half, slope, tangent, mouths, standing, point, builder) if floods else None
+    hump_signs = _hump_signs(humps, np.asarray(s, float), tangent, mouths, standing, point, builder)
     meshes = builder.meshes(frame)
-    stats = {"guide_posts": posts, "cam_curves": curves, "cams": cams, "speed_signs": signs, "speed_limits": known}
+    stats = {"guide_posts": posts, "cam_curves": curves, "cams": cams, "speed_signs": signs, "speed_limits": known,
+             "sign_posts": sign_posts}
     if posted is not None:
         stats["made_up_speed_signs"] = [(i, int(facing), int(face.removeprefix("speed_")))
                                         for i, _, face, facing, _ in made_up]
     if flood_stats is not None:
         stats["floodways"] = flood_stats
+    if len(humps):
+        stats["hump_signs"] = hump_signs
     if mouths is not None:
         stats["side_road_mouths"] = in_mouth
     if no_cams is not None:
         stats["cams_left_off_roundabouts"] = on_rings
     if kerbs is not None:
         stats["kerbed"] = {"guide_posts_left_out": kerb_posts[0], "on_footpath": on_paths[0]}
+    if ramps is not None:
+        stats["off_pram_ramps"] = ramp_moves
     return meshes, stats, tex
 
 
@@ -408,6 +498,31 @@ def _floodway_signs(floods: list[int], s, z, half, slope, tangent, mouths, stand
                 s[-1] - s[i] >= FLOODWAY_ADVANCE_M):
             put(int(np.searchsorted(s, s[i] + FLOODWAY_ADVANCE_M)), "R", -1.0, diamond, "signs")
     return out
+
+
+def _hump_signs(humps, s, tangent, mouths, standing, point, builder) -> int:
+    """The road hump sign, with its advisory speed under it, at each of the stations `humps`, for either way's traffic on
+    its left; how many. One moves along the road off a mouth or away from another sign, HUMP_MOVE_M at most, or is left
+    out."""
+    count = 0
+    for at in humps:
+        for side, facing in (("L", 1.0), ("R", -1.0)):
+            clear = np.abs(s - at) <= HUMP_MOVE_M
+            if mouths is not None:
+                clear &= ~mouths[side]
+            for other in standing[side]:
+                clear &= np.abs(s - other) >= SIGNS_APART_M
+            if not clear.any():
+                continue
+            i = _clear_station(int(np.argmin(np.abs(s - at))), ~clear)
+            standing[side].append(float(s[i]))
+            e, n, h = point(i, side, SIGN_OFFSET_M)
+            along = tangent[i] * facing
+            builder.sign(e, n, h, along, HUMP_ADVISORY, SIGN_BOTTOM_M, front="hump_speed", back="metal",
+                         back_reflects=False)
+            builder.diamond(e, n, h, along, HUMP_SIDE_M, SIGN_BOTTOM_M + HUMP_ADVISORY[1] + 0.02, "hump")
+            count += 1
+    return count
 
 
 def _clear_station(i: int, blocked: np.ndarray) -> int:

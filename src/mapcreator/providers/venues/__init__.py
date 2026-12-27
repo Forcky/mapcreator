@@ -14,7 +14,8 @@ shipped are used, and nothing is measured from another person's game track. An `
 a rule's, and says so.
 
 A few circuits are public roads the rest of the year, which OpenStreetMap rightly maps as roads. `ROAD_CIRCUITS` lists
-them: a circuit driven round one is built as a race track (`pipeline.race_track.as_raceways`).
+them: a circuit driven round one is built as a race track (`pipeline.race_track.as_raceways`). `OTHER_LAPS` has the laps
+that share a track's roads but not its start line.
 """
 
 from __future__ import annotations
@@ -46,6 +47,99 @@ ROAD_CIRCUITS = {
     # Reid Park, Townsville, Queensland: the 2.86 km lap. OpenStreetMap has no relation for it.
     170745937: frozenset({1091992617, 170745936, 1091992616, 170745935, 170745937, 1132132006, 308753777, 186238469,
                           308753778, 135744264, 204370861}),
+    # Surfers Paradise, Gold Coast, Queensland: the 2.96 km lap (OSM relation 9325885).
+    22915200: frozenset({22915022, 22915039, 22915040, 22915126, 22915200, 22915201, 24314788, 24314826, 27768096,
+                         252989001, 258848231, 520180668, 670483883, 670483885, 670483887, 670483895, 737489998,
+                         737489999, 1452178841, 1452178842, 1452178843, 1452193831, 1452193841, 1452193842}),
+    # Canberra: the 3.9 km lap of 2000 to 2002, from the streets it ran on. OpenStreetMap has no relation for it.
+    23035339: frozenset({4364698, 4941888, 5640616, 5640620, 22272341, 22272343, 23035339, 23043833, 23043835, 51798997,
+                         73739108, 213444937, 215982278, 307292449, 307292450, 307690652, 402932300, 439002528,
+                         546709141, 546709204, 572902340, 666675189, 668442650, 668442652, 668488697, 668488698,
+                         668488699, 668488700, 668488701, 668488704, 723526777, 738342502, 738345369, 754137824,
+                         770017484, 770017485, 784277207, 784277208, 784279862, 1017660295, 1017660296, 1123061429,
+                         1123203469, 1216129067, 1216129069, 1287326428, 1287326429, 1546658624, 1548848610}),
+    # Gnoo Blas, Orange, NSW: the 6.0 km lap of the 1950s, from the roads it ran on.
+    1526686533: frozenset({13129570, 76845339, 87966671, 87966672, 230000856, 230000857, 230000859, 230000872,
+                           720210611, 720210613, 724556267, 783216230, 783216232, 783216248, 783216251, 783216256,
+                           783216260, 785302049, 785302050, 1180444611, 1371662297, 1371662313, 1371662314,
+                           1526686533}),
+    # Lobethal, South Australia: the 14 km lap of the 1930s and 1940s, from the roads it ran on.
+    173273044: frozenset({173273040, 173273042, 173273043, 173273044, 173273045, 173273046, 178628048, 179283194,
+                          179295031, 179295039, 179295047, 179414588, 179414591, 179415468, 198024984, 198025191,
+                          204208624, 475093207, 494333285, 503890085, 519093145, 519093147, 519093148, 722977304,
+                          734321528, 739919269, 739919270, 765548923, 773886276, 790024608, 822262132, 822262136,
+                          822383029, 1106305518, 1181539242, 1181539243, 1453455590, 1529544445, 1529544446,
+                          1529544447}),
+    # Longford, Tasmania: the 7 km lap of the 1950s and 1960s, in today's roads and the venue's own pieces between them.
+    679757508: frozenset({
+        679757508, 712165997, 305851947, 6797575081, 6797575082, 271439233, 1304935961, 554131949, 784079892, 6797575083,
+        682631099, 296447379, 6797575084, 6797575085, 305852054, 37860795}),
+    # Port Wakefield, South Australia: the 2 km lap of the 1950s, all of it the venue's own piece.
+    868515069: frozenset({868515069}),
+    # Adelaide's two circuits from 2027, for motorcycles and for Supercars: each lap all the venue's own piece.
+    4053959731: frozenset({4053959731}),
+    4053959732: frozenset({4053959732}),
+    # Nuriootpa, South Australia: the 4.6 km lap of 1949 and 1950, from the roads it ran on.
+    98872170: frozenset({23336116, 25847575, 98872130, 98872170, 98872260, 98872267, 101940254, 101940258, 101940270,
+                         101940291, 118892243, 218268839, 218268840, 218550734, 218550735, 219403271, 219403272,
+                         219403273, 219403274, 279024554, 377881075, 584287153, 739888455, 740432144, 797503463,
+                         797503464, 1529548979}),
+    # Southport, Gold Coast, Queensland: the 9 km lap of 1954 and 1955, from the roads it ran on.
+    742989622: frozenset({19594759, 19595049, 19595348, 19597254, 41444486, 51433046, 51434071, 51434124, 56237955,
+                          122527277, 122527278, 179781497, 180075078, 180075087, 180075092, 319408528, 354707372,
+                          354707377, 354707381, 354707780, 354707783, 354735452, 571409736, 571409744, 576101803,
+                          576102496, 739611754, 740401781, 740814966, 740846342, 742657247, 742989622, 743081643,
+                          743378654, 769474321, 769997935, 769997937, 770015039, 775192252, 784738754, 784744093,
+                          786278170, 786278171, 786596079, 788671777, 794386311, 794386312, 1168873200, 1168873213,
+                          1168873214, 1168873218, 1168873223, 1168873224, 1168873228, 1168873232, 1168873234,
+                          1212186385, 1212186386, 1212186397, 1212186398, 1212186401, 1429645357, 1429645358,
+                          1493867416, 1493867433, 1493867455, 1493867457, 1494157407, 1494198487, 1494247380,
+                          1495966882, 1495966908, 1495966912, 1495966925, 1495967050}),
+    # Victor Harbor, South Australia: the 12.8 km lap of December 1936, from the roads it ran on.
+    192355328: frozenset({23075193, 23075199, 23075249, 33914362, 33914367, 33914368, 53706687, 53706689, 74654896,
+                          173449379, 173449380, 192355328, 388250466, 489185635, 542602112, 542602116, 542602117,
+                          601834298, 637187576, 637195515, 1551446249, 1551446250}),
+    # Applecross, Perth, Western Australia: the 4 km lap of 1940, from the streets it ran on.
+    241460156: frozenset({25521758, 25521951, 25521989, 25522158, 31094197, 179131934, 179131995, 179132004, 241460156,
+                          261710014, 261710015, 261710017, 499577482, 499577490, 499577498, 539589119, 657499087,
+                          668219188, 668219195, 668219197, 668219198, 668824438, 668824443, 668824447, 668824454,
+                          668825245, 668825248}),
+    # Middle Ridge, Toowoomba, Queensland: the 4.4 km lap of 1958 to 1961, from the streets it ran on.
+    155375974: frozenset({143202195, 143202507, 143202509, 154996562, 155375974, 173131993, 173132008, 173132009,
+                          173132013, 173135284, 173135294, 652004370, 652004374, 1185177050, 1291597672}),
+    # Woodside, South Australia: the 4.7 km lap of 1947 to 1951, from the roads it ran on.
+    10045930: frozenset({10045894, 10045930, 173273041, 173273047, 181690925, 181915807, 181915808, 198031631,
+                         393290873, 475101540, 703968779, 740805910, 740807110, 741002057, 790385227, 1181348529,
+                         1181348530, 1181348531}),
+}
+
+# A place's other laps: each shares road with the track that's named for its longest way, but goes round without that
+# track's start line, so it can't be one of its layouts (`core.race.layouts`) and is a race track of its own. By the way
+# its module is named for: all the ways it's driven on, and the ones that tell it from the place's other laps, all of
+# which it drives. Which way round it goes is its start line's to say: some of these ways are driven the other way by
+# another lap.
+OTHER_LAPS: dict[int, tuple[frozenset[int], frozenset[int]]] = {
+    # The Bend's East Circuit, South Australia: the GT Circuit's eastern half, back along the International's link.
+    1091735177: (frozenset({542888895, 542888894, 1091735177, 1091735178}), frozenset({1091735177, 1091735178})),
+    # The Bend's North Circuit: the top of the West Plus Circuit.
+    1091735175: (frozenset({542888897, 1092252218, 1091735176, 1091735175}), frozenset({1091735175, 1091735176})),
+    # The Bend's South West Circuit: the bottom of the West Circuit.
+    1327036502: (frozenset({542888897, 1327036502}), frozenset({1327036502})),
+    # The Bend's stadium, where its drift events run: the way round the outside of the kart track's roads.
+    1177244958: (frozenset({1177244954, 1177244955, 1177244958}), frozenset({1177244955, 1177244958})),
+}
+
+# The ways of each hillclimb with a road of its own, or one closed to cars, bottom to top, by the one its module is named
+# for: the climb itself (`highway=raceway`), and with it the lane that leads to its start and the one on from its finish,
+# where OpenStreetMap has them. A run up one is built as a race track all the way (`pipeline.race_track.with_lanes`). A
+# hillclimb on a public road is built as that road, and isn't here.
+HILLCLIMBS: dict[int, tuple[int, ...]] = {
+    # Rob Roy, Christmas Hills, Victoria: the climb, and Rob Roy Road on from its top.
+    370401713: (370401713, 370401715, 628895593),
+    # Collingrove, near Angaston, South Australia: the paddock's lane, the climb in six pieces, and the return road.
+    1423017738: (1423017734, 1423017738, 1423017742, 1423017739, 1423017740, 1423017733, 1423017741, 1423017736),
+    # Noosa, Queensland: Gyndier Drive, closed to cars the rest of the year.
+    84983277: (895076722, 84983277, 895076723),
 }
 
 # Tasmania's 2024 aerial photo mosaic, which facts are measured from by eye: no pixels of it are in a track. The 2020 and
@@ -57,19 +151,48 @@ THELIST_PHOTOS = Attribution(
     licence_url="https://creativecommons.org/licenses/by/3.0/au/",
 )
 
+# The South Australian government's map of Adelaide's circuits from 2027 (`adelaide.py`), which their laps, walls, run-off
+# and pits are traced from. Its page's terms ask that nothing suggest the department endorses the use.
+ADELAIDE_MAP = Attribution(
+    dataset="The circuit's lap, walls, run-off and pits, traced from \"Circuit maps\" (30 August 2026)",
+    holder="© Government of South Australia, Department for Infrastructure and Transport",
+    licence="CC BY 4.0",
+    licence_url="https://creativecommons.org/licenses/by/4.0/",
+    note="From https://dit.sa.gov.au/__data/assets/pdf_file/0009/1643985/circuit-maps.pdf, changed: placed on"
+         " OpenStreetMap's streets, and simplified. The department doesn't endorse this track.",
+)
+
 
 def circuit(way_id: int) -> int:
-    """The way the track's module is named for, from any way of a circuit on public roads; any other way as it is."""
-    return next((key for key, ways in ROAD_CIRCUITS.items() if way_id in ways), way_id)
+    """The way the track's module is named for, from any way of a circuit on public roads or of a hillclimb; any other way
+    as it is."""
+    return next((key for places in (ROAD_CIRCUITS, HILLCLIMBS) for key, ways in places.items() if way_id in ways), way_id)
 
 
 def joins(way_id: int) -> list[dict]:
     """The pieces of a circuit on public roads that no route is found on (a raceway mapped as disused, a cycleway): each
     a `way` and its `nodes`, as (id, longitude, latitude), from its module's `JOINS`. None for most."""
+    return _joins(way_id).get("ways", [])
+
+
+def beside(way_id: int) -> list[dict]:
+    """The other roads that come with a circuit OpenStreetMap hasn't got, each as `joins` has them: its pit lane, and the
+    public roads that end at its walls. From its module's `JOINS` too."""
+    return _joins(way_id).get("beside", [])
+
+
+def gone(way_id: int) -> frozenset[int]:
+    """The ways left out beside a circuit on public roads: the rest of a roundabout that one of its `joins` goes straight
+    across, where OpenStreetMap has it in pieces, or whatever stands where a circuit will be built. From its module's
+    `JOINS` too."""
+    return frozenset(_joins(way_id).get("gone", ()))
+
+
+def _joins(way_id: int) -> dict:
     name = f"{__name__}.w{int(way_id)}"
     if importlib.util.find_spec(name) is None:
-        return []
-    return getattr(importlib.import_module(name), "JOINS", {}).get("ways", [])
+        return {}
+    return getattr(importlib.import_module(name), "JOINS", {})
 
 
 def load(way_id: int, to_xy=None) -> dict:
@@ -107,4 +230,5 @@ def attributions(facts: dict) -> list[Attribution]:
         for x in v:
             yield from sources(x)
 
-    return [THELIST_PHOTOS] if any("AerialPhoto" in s for s in sources(facts)) else []
+    said = list(sources(facts))
+    return [a for a, words in ((THELIST_PHOTOS, "AerialPhoto"), (ADELAIDE_MAP, '"Circuit maps"')) if any(words in s for s in said)]

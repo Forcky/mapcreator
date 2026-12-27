@@ -12,6 +12,8 @@
   <link rel="stylesheet" href="vendor/maplibre-gl/maplibre-gl.css">
   <link rel="stylesheet" href="style.css">
   <script src="vendor/maplibre-gl/maplibre-gl.js" defer></script>
+  <script src="report.js" defer></script>
+  <script src="names.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -26,6 +28,7 @@
     <section class="map-wrap" aria-label="Map">
       <div id="map" class="map"></div>
       <p id="map-error" class="map-error" role="alert" hidden></p>
+      <p id="report-prompt" class="map-prompt" hidden>Click the spot where something's wrong</p>
       <noscript>
         <p class="map-error">The map needs JavaScript. mapcreator turns a stretch of real Australian road into a track for Assetto Corsa on PC: click a start and a finish on the map, and it builds the road on real elevation with its junctions, signs, fences, trees, buildings, timing gates and an AI line, ready to install with Content Manager. <a href="about.html">How it works, the data it uses and privacy</a>.</p>
       </noscript>
@@ -41,7 +44,7 @@
 
       <div id="race-panel" hidden>
         <div id="track-picker">
-          <label for="track-search" class="field-label">Find a race track</label>
+          <label for="track-search" class="field-label">Find a race track or hillclimb</label>
           <input type="search" id="track-search" class="text-input" autocomplete="off" spellcheck="false" placeholder="Name, city or state" aria-describedby="track-search-hint">
           <p id="track-search-hint" class="hint">Choose one here, or click its flag on the map.</p>
           <ul id="track-list" class="track-list" aria-label="Race tracks"></ul>
@@ -52,7 +55,7 @@
           <h3 id="track-title" class="track-title" tabindex="-1"></h3>
           <p id="track-place" class="track-place"></p>
           <dl class="summary">
-            <dt>Lap</dt><dd id="track-lap"></dd>
+            <dt id="track-lap-label">Lap</dt><dd id="track-lap"></dd>
             <dt>Layouts</dt><dd id="track-layouts"></dd>
           </dl>
           <p id="track-note" class="hint" hidden></p>
@@ -61,6 +64,12 @@
       </div>
 
       <div id="road-panel">
+      <div id="place-finder" hidden>
+        <label for="place-search" class="field-label">Find a road, suburb or town</label>
+        <input type="search" id="place-search" class="text-input" autocomplete="off" spellcheck="false" placeholder="Name, and suburb if you know it" aria-describedby="place-status">
+        <p id="place-status" class="hint" role="status"></p>
+        <ul id="place-list" class="track-list" aria-label="Roads, suburbs and towns found"></ul>
+      </div>
       <p class="hint">Click the map to add a start, then a finish. Each further click adds a point and becomes the new finish. Drag points to move them. <span id="circuit-invite" hidden>For a circuit with laps, tick Circuit and put at least three points round a loop of road or a real race track.</span></p>
       <p class="hint">With a keyboard: select the map, move it with the arrow keys and zoom with + and −, then use Add point at map centre.</p>
       </div>
@@ -91,6 +100,11 @@
       </div>
       </div>
       <p id="route-info" class="route-info" role="status" aria-live="polite"></p>
+      <div id="share" hidden>
+        <button type="button" id="share-copy" class="button button-small">Copy a link to this route</button>
+        <input type="text" id="share-link" class="text-input share-link" readonly aria-label="Link to this route" hidden>
+        <p id="share-status" class="hint" role="status"></p>
+      </div>
 
       <form id="job-form" class="job-form" novalidate>
         <fieldset id="width-choice">
@@ -113,10 +127,22 @@
           <label class="radio"><input type="radio" name="signals" value="cycling"> Cycling: green, amber, red (AI cars don't stop)</label>
         </fieldset>
 
+        <fieldset id="humps-choice" hidden>
+          <legend>Speed humps</legend>
+          <label class="check"><input type="checkbox" id="humps-toggle" aria-describedby="humps-hint"> <span>Add the road's real speed humps</span></label>
+          <p id="humps-hint" class="hint">Humps, raised crossings and speed cushions, where they're mapped. Best for driving on your own: AI cars take them too fast and leave the ground.</p>
+        </fieldset>
+
         <fieldset id="spectators-choice" hidden>
           <legend>Spectators</legend>
           <label class="check"><input type="checkbox" id="spectators-toggle" aria-describedby="spectators-hint"> <span>Add spectators</span></label>
           <p id="spectators-hint" class="hint">Made-up people: small groups behind tape beside a road, or a crowd on a race track's viewing banks. Cars pass through them.</p>
+        </fieldset>
+
+        <fieldset id="lighter-choice" hidden>
+          <legend>Lower end PCs and VR</legend>
+          <label class="check"><input type="checkbox" id="lighter-toggle" aria-describedby="lighter-hint"> <span>Lighter trees, for a higher frame rate</span></label>
+          <p id="lighter-hint" class="hint">Leaves out some of the trees away from the road, so a lower end PC or a VR headset has less to draw. On our test PC a forest road ran 15 to 19% faster and looked a little more open. A road with few trees gains little. The road and everything a car can hit stay the same, so you can still race online with people who have all the trees.</p>
         </fieldset>
 
         <label for="track-name" class="field-label">Track name <span class="optional">(optional)</span></label>
@@ -141,6 +167,7 @@
             <summary>What the builder found</summary>
             <p id="problem-message"></p>
           </details>
+          <p class="hint"><a href="https://mapcreator.com.au/help/problems#refused" target="_blank" rel="noopener">Help with a refused build</a> (opens in a new tab)</p>
         </div>
         <div id="override" class="downloads" hidden>
           <button type="button" id="override-button" class="button">Generate anyway</button>
@@ -151,7 +178,27 @@
         <div id="download" class="downloads" hidden>
           <a id="cm-link" class="button button-primary" href="#">Install with Content Manager</a>
           <a id="download-link" class="button" href="#" download>Download the track (.zip)</a>
-          <p class="hint">Content Manager asks you to confirm before it installs the track. The track needs Custom Shaders Patch (CSP).</p>
+          <p class="hint">In Content Manager, the ☰ icon at the top right turns green. Click it, then choose Install. The track needs Custom Shaders Patch (CSP). First track? <a href="https://mapcreator.com.au/help/install" target="_blank" rel="noopener">How to set up and install</a> (opens in a new tab).</p>
+        </div>
+        <div id="report" class="report" hidden>
+          <button type="button" id="report-open" class="button button-small button-quiet">Something's wrong on this track</button>
+          <form id="report-form" novalidate hidden>
+            <h4 id="report-title" class="report-title" tabindex="-1">Report a fault on this track</h4>
+            <p id="report-spot" class="hint" role="status"></p>
+            <button type="button" id="report-centre" class="button button-small button-quiet">Mark the map's centre</button>
+            <label for="report-kind" class="field-label">What's wrong there?</label>
+            <select id="report-kind" class="text-input">
+              <option value="">Choose one</option>
+            </select>
+            <div id="report-check" class="turnstile" hidden></div>
+            <div class="row">
+              <button type="submit" id="report-send" class="button button-primary" disabled>Send the report</button>
+              <button type="button" id="report-close" class="button button-quiet">Close</button>
+            </div>
+            <p id="report-status" class="notice" role="status" hidden></p>
+            <p id="report-error" class="error" role="alert" hidden></p>
+            <p class="hint">We keep the spot and your choice for 90 days, and nothing that says who you are. <a href="about.html#privacy">Privacy</a>.</p>
+          </form>
         </div>
         <p class="hint">To install by hand, unzip the download into <code>assettocorsa/content/tracks</code>. Built tracks need the original Assetto Corsa on PC with Custom Shaders Patch.</p>
       </div>

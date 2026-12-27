@@ -54,25 +54,28 @@ KINDS = {
     **dict.fromkeys(("crossing", "crossing_retro"), SMOOTH),
     **dict.fromkeys(("track_timber", "track_old"), ROUGH),
     **dict.fromkeys(("track_concrete", "rail_rust"), PLAIN),
-    **dict.fromkeys(("road", "road_plain", "road_race", "race_link", "pit_asphalt", "run_off", "paddock_seal"), SEAL),
+    **dict.fromkeys(("road", "road_plain", "road_race", "race_link", "pit_asphalt", "run_off", "paddock_seal",
+                     "road_hump"), SEAL),
     **dict.fromkeys(("kerb", "kerb_lip", "lane_paint", "sign_paint", "parking_paint", "startline", "racepaint", "rubber",
-                     "paddock_concrete"), PUDDLES),
+                     "paddock_concrete", "hump_paint"), PUDDLES),
     **dict.fromkeys(("gravel", "gravel_narrow", "dirt", "dirt_narrow", "dirt_track", "paddock_gravel",
                      "paddock_gravel_road", "paddock_dirt_road"), LOOSE),
-    **dict.fromkeys(("footpath_asphalt", "path_asphalt", "marshal_flag"), SOAKING),
+    **dict.fromkeys(("terrain_street", "footpath_asphalt", "path_asphalt", "marshal_flag"), SOAKING),
     **dict.fromkeys(("rail", "gate", "bus_stop_retro", "race_cone", "marshal_post", "brakeboard", "pit_glass", "pit_doors",
-                     "pit_boards", "power_metal", "power_cable", "wall_office_glass", "wall_shopfront", "stand_frame"), SMOOTH),
-    **dict.fromkeys(("grass", "gravel_trap", "ballast", "path_ground", "spectators", "fence", "walls", "parapet",
-                     "power_timber",
+                     "pit_boards", "power_metal", "power_cable", "wall_office_glass", "wall_shopfront", "stand_frame",
+                     "canopy", "parked_car", "tram_pole", "tram_wire", "rail_mast",
+                     "rail_wire", "solar_panel", "street_item"), SMOOTH),
+    **dict.fromkeys(("grass", "gravel_trap", "ballast", "path_ground", "spectators", "fence", "walls", "parapet", "letterbox",
+                     "power_timber", "carpark_paint",  # as the ground it's on
                      "farm_rows", "farm_crops", "farm_orchards", "farm_posts"), ROUGH),
     # Under cover. A bus shelter is one mesh, so its roof stays dry with its bench and slab.
-    **dict.fromkeys(("bridge_soffit", "soffit", "tunnel_light", "bus_stop"), DRY),
+    **dict.fromkeys(("bridge_soffit", "soffit", "tunnel_light", "bus_stop", "canopy_light"), DRY),
     # Bare concrete and rubber; and water, which has CSP's own shader.
     **dict.fromkeys(("bridge_concrete", "footpath_concrete", "tgsi", "barrier_concrete", "barrier_tyre", "pit_concrete",
                      "pit_wall", "pit_panel", "pit_roof", "stand_bench", "water", "ford_water"), PLAIN),
     # Landmarks, and the far ground under them (`core.landmarks`, `core.far_ground`).
     **dict.fromkeys(("lm_white", "lm_steel"), SMOOTH),
-    **dict.fromkeys(("far_open", "far_trees", "lm_brick"), ROUGH),
+    **dict.fromkeys(("far_open", "far_trees", "far_town", "lm_brick"), ROUGH),
     **dict.fromkeys(("far_water", "lm_concrete", "lm_dark"), PLAIN),
 }
 # By the start of the name, for the families; the longest that fits wins.
@@ -81,6 +84,7 @@ FAMILIES = {
     "wall_": ROUGH, "wall_shed_": PLAIN,  # masonry, render and weatherboard; painted steel
     "bridge_sandstone": ROUGH, "bridge_bluestone": ROUGH, "bridge_brick": ROUGH,
     "retaining_": ROUGH,
+    "bridge_timber_": ROUGH,
     "ripple_": PUDDLES,
     **dict.fromkeys(("furniture", "sign", "signal", "parking", "closure", "stageboard", "street_light", "police_",
                      "barrier_rail", "barrier_mesh", "footbridge_", "startlight_"), SMOOTH),
