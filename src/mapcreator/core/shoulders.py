@@ -48,6 +48,12 @@ def behind(width: np.ndarray) -> np.ndarray:
     return np.clip(np.minimum(width, VERGE_M - GRASS_M) + BEHIND_M, STANDARD_M, VERGE_M)
 
 
+def posts_clear(width: dict[str, np.ndarray] | None) -> dict[str, np.ndarray] | None:
+    """Per side and station, how far beyond the road's edge a sign's or a signal's post stands at the least (`behind`),
+    and 0 where there's no shoulder."""
+    return None if width is None else {k: np.where(w >= LEAST_M, behind(w), 0.0) for k, w in width.items()}
+
+
 def intervals(s, width: dict[str, np.ndarray], reverse: bool) -> list[tuple[float, float, float]]:
     """(from, to, metres) along a layout of each stretch with a shoulder on either side, and how wide it's drawn at the
     most: the ground a timing gate and a stage board reach past (`layout.gate_ends`' `wider`)."""

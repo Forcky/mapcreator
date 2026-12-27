@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core import furniture, mesh, shoulders
+from mapcreator.core import furniture, mesh, shoulders, signals
 from mapcreator.core import road_survey as rs
 from mapcreator.core.road_survey import Side, Stretch, Survey
 from mapcreator.core.scene import LocalFrame
@@ -109,3 +109,14 @@ def test_a_gate_reaches_past_the_shoulder_whichever_way_the_layout_runs():
     w = {"L": np.where((S >= 100) & (S <= 200), 2.4, 0.0), "R": np.where((S >= 150) & (S <= 220), 0.5, 0.0)}
     assert shoulders.intervals(S, w, False) == [(99.0, 221.0, pytest.approx(1.7))]
     assert shoulders.intervals(S, w, True) == [(79.0, 201.0, pytest.approx(1.7))]
+
+
+def test_a_post_stands_behind_the_shoulder():
+    width = shoulders.widths(S, survey((1.5, 1.5)))
+    clear = shoulders.posts_clear(width)
+    half = np.full(N, HALF)
+    road = signals._Road(S, XY, FLAT, FLAT, half, half, FLAT, FLAT, clear=clear)
+    assert road.place(75, "L", 1.0)[1] == pytest.approx(HALF + 1.5 + shoulders.BEHIND_M)
+    assert road.place(75, "R", 1.0)[1] == pytest.approx(-(HALF + 1.0))  # no shoulder that side
+    assert road.place(250, "L", 1.0)[1] == pytest.approx(HALF + 1.0)  # nor past the survey's end
+    assert shoulders.posts_clear(None) is None

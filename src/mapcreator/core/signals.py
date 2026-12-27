@@ -926,7 +926,7 @@ class Built:
 class _Road:
     """The centreline's stations and what a post needs from them."""
 
-    def __init__(self, s, xy, z, heading, half_l, half_r, slope_l, slope_r, kerbs=None):
+    def __init__(self, s, xy, z, heading, half_l, half_r, slope_l, slope_r, kerbs=None, clear=None):
         self.s, self.xy, self.z = np.asarray(s, float), np.asarray(xy, float), np.asarray(z, float)
         self.heading = np.asarray(heading, float)
         self.half = {"L": np.asarray(half_l, float), "R": np.asarray(half_r, float)}
@@ -934,6 +934,13 @@ class _Road:
         # Kerbed town stretches (`core.kerbs.Kerbs`), or None: there every post stands on the footpath,
         # `kerbs.POST_BEHIND_M` behind the kerb face, whatever it would stand at on a verge.
         self.kerbs = kerbs
+        # How far beyond the edge a post on the verge stands at the least, per side and station: behind a sealed
+        # shoulder (`shoulders.posts_clear`). None: no shoulders.
+        self.clear = clear
+
+    def beyond(self, i: int, side: str, wanted: float) -> float:
+        """How far beyond the road's edge a post on the verge stands: as far as `wanted`, or behind a sealed shoulder."""
+        return wanted if self.clear is None else max(wanted, float(self.clear[side][i]))
 
     def index(self, station: float) -> int:
         return int(np.clip(np.searchsorted(self.s, station), 0, len(self.s) - 1))
@@ -956,6 +963,7 @@ class _Road:
             self.kerbs.placed.add((side, int(i)))
             h = edge_h + self.kerbs.rise(side, i, beyond)
         else:
+            beyond = self.beyond(i, side, beyond)
             h = edge_h - beyond * VERGE_FALL
         off = self.half[side][i] + beyond
         e, n = self.xy[i] + self.left(i) * sign * off
