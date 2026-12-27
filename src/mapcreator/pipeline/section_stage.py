@@ -818,6 +818,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
             credits.append(OSM_STREETS)
         return found
 
+    at_kerb = getattr(region, "asphalt_footpaths", False)  # Tasmania's: asphalt, and hard against the kerb
     wrap = circuit_core.Wrap(c["s"], job.circuit)
     no_kerb = None
     if legs is not None:
@@ -832,8 +833,8 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
                         unsealed=wrap.out(unsealed), blocked=wrap.out(blocked), centroids=centroids, buildings=footprints,
                         parcels=parcels, reversed_runs=[bool(r.get("reversed")) for r in runs], council=council,
                         divided_runs=[bool(r.get("divided")) for r in runs], widths=widths, no_kerb=no_kerb,
-                        surveyed=surveyed,
-                        footpaths=footpaths, concrete_paths=not getattr(region, "asphalt_footpaths", False))
+                        footpaths=footpaths, concrete_paths=not at_kerb, strips=not at_kerb,
+                        surveyed=surveyed)
     if job.circuit:
         p = kerbs_core.unwrapped(p, wrap)
     p.summary["parcels"] = state["parcels"]
@@ -887,16 +888,19 @@ def _combined_kerbs(p: kerbs_core.Plan, c, survey_credits: list = ()) -> list[co
 
 def _combined_footpaths(p: kerbs_core.Plan, c, parcels: list) -> list[combined.Item]:
     """The back edges of the ground at the kerb, for the track's combined data (`core.combined`): a footpath's, which the
-    land parcels give, or a nature strip's, no wider than OSM's own footpath behind it leaves room for."""
+    land parcels give, or a nature strip's, no wider than OSM's own footpath behind it leaves room for. A strip made up
+    where no footpath is mapped is as wide as the mapped ones' on its side, where there are any."""
     s, items = np.asarray(c["s"], float), []
     for side, sign, name in (("L", 1, "left"), ("R", -1, "right")):
-        on, strip = p.path[side] > 0, p.strip.get(side, np.zeros(len(s), bool))
+        on, mapped = p.path[side] > 0, p.strip.get(side, np.zeros(len(s), bool))
+        strip = mapped | (p.walk[side] > 0) if p.walk else mapped
         offset = sign * (p.half[side] + kerbs_core.CHANNEL_M + p.path[side])
-        for a, b in combined.runs(on, strip):
+        for a, b in combined.runs(on, strip, mapped):
             end = s[min(b + 1, len(s) - 1)]
             line = combined.along(c["xy"], s, s[a], end, c["heading"], offset) if on[a] else None
             if line is not None:
-                items.append(combined.Item(line.simplify(0.05), [OSM_STREETS, *parcels] if strip[a] else parcels, {
+                items.append(combined.Item(line.simplify(0.05), [OSM_STREETS, *parcels] if strip[a] and mapped.any()
+                                           else parcels, {
                     "side": name, "from_m": round(float(s[a]), 1), "to_m": round(float(end), 1),
                     "edge_of": "nature strip" if strip[a] else "footpath" if p.paved[side][a] > 0 else "verge"}))
     return items

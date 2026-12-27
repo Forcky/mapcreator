@@ -237,24 +237,31 @@ def beside_streets(region, settings: Settings, xy: np.ndarray, footprints, seale
 
 def beside_paths(region, settings: Settings, c, sec) -> dict[str, list]:
     """The ground under the footpaths and bike paths beside the route (`core.streets.paths`); none where they can't be read,
-    and none on the road's own verges and footpaths."""
+    and none on the road's own verges and footpaths. And under the made-up ones behind its nature strips (`Plan.walk`)."""
     found = []
     if getattr(region, "paths", None) is not None:
         try:
             found = region.paths(shapely.LineString(c["xy"]).buffer(streets_core.PATH_REACH_M).bounds, settings)
         except Exception as e:  # noqa: BLE001 - scenery, not the road
             log.warning("paths beside the route unavailable (%s: %s)", type(e).__name__, e)
-    if not found:
-        return {}
-    out = {}
     kerbs = kerbs_core.Kerbs.from_section(sec)
+    made = {streets_core.CONCRETE: [], streets_core.SEALED: []}
+    if kerbs is not None and "walk_left" in sec:
+        for side, name, sign in (("L", "left", 1), ("R", "right", -1)):
+            back, walk = sec[f"half_{name}"] + kerbs_core.CHANNEL_M + kerbs.path[side], sec[f"walk_{name}"]
+            for kind, on in ((streets_core.CONCRETE, kerbs.concrete[side]), (streets_core.SEALED, ~kerbs.concrete[side])):
+                made[kind] += streets_core.bands(c["xy"], c["heading"], sign * back, sign * (back + walk), on & (walk > 0))
+    if not found:
+        return made if any(made.values()) else {}
+    out = {}
     for side, half in (("L", sec["half_left"]), ("R", sec["half_right"])):
         verge = np.full(len(c["xy"]), mesh.VERGE_M)
         if kerbs is not None:
             behind = np.where(kerbs.paved[side] > 0, streets_core.BEHIND_M, 0.0)
             verge = np.where(kerbs.kerbed(side), kerbs_core.CHANNEL_M + kerbs.path[side] + behind, verge)
         out[side] = half + verge
-    return streets_core.paths(found, c["xy"], streets_core.beside_road(c["xy"], c["heading"], out["L"], out["R"]))
+    drawn = streets_core.paths(found, c["xy"], streets_core.beside_road(c["xy"], c["heading"], out["L"], out["R"]))
+    return {kind: shapes + made.get(kind, []) for kind, shapes in drawn.items()}
 
 
 def mapped_car_parks(region, settings: Settings, xy: np.ndarray, footprints) -> list:
