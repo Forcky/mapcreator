@@ -619,7 +619,8 @@ def _mainland_road_survey_attributions() -> dict[str, Attribution]:
 # `ATTRIBUTION` and `COMPLETE`, whether it has every speed sign in the state, and `COMPLETE_RULES` where it has every
 # stop, give way and turn sign too.
 _POSTED_SIGNS = {"VICTORIA": ("vic_speed_signs", "vic.speed_signs"),
-                 "WESTERN_AUSTRALIA": ("wa_road_signs", "wa.road_signs")}
+                 "WESTERN_AUSTRALIA": ("wa_road_signs", "wa.road_signs"),
+                 "SOUTH_AUSTRALIA": ("sa_road_signs", "sa.road_signs")}
 
 
 def _posted_signs_provider(state: str):
