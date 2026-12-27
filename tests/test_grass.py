@@ -67,9 +67,9 @@ def test_no_grass_in_forest_and_sparse_tussock_in_grassy_woodland():
 
 
 def test_every_class_has_its_own_material_texture_and_mesh_letter():
-    # Pasture is today's ground: the `terrain` material and texture, repeating every 8 m as before.
+    # Pasture is the single ground of a track without a vegetation map: the `terrain` material and its texture.
     assert (grass.BY_KEY[grass.PASTURE].material, grass.BY_KEY[grass.PASTURE].texture) == ("terrain", "ground")
-    assert grass.BY_KEY[grass.PASTURE].tile_m == 8.0 and grass.BY_KEY[grass.UNKNOWN] is grass.BY_KEY[grass.PASTURE]
+    assert grass.BY_KEY[grass.UNKNOWN] is grass.BY_KEY[grass.PASTURE] and {c.tile_m for c in grass.CLASSES} == {16.0}
     assert "terrain" not in grass.PACK_MATERIALS
     for field in ("key", "material", "texture", "letter"):
         # Spinifex and saltbush under trees share their open forms' ground; nothing else shares a texture.
@@ -174,13 +174,12 @@ def test_classed_terrain_takes_the_skirt_and_leaves_the_verge_a_2m_strip(road):
     # every chunk by class.
     assert len(terrain) <= len([m for m in before if m.name.startswith("1GRASS_T")]) + 3
     # Each class's texture coordinates are a function of position alone (at its class's repeat, warped where grass
-    # grows), so two meshes of one class meet without a seam. Pasture's are today's.
+    # grows), so two meshes of one class meet without a seam.
     for m in terrain:
         x, z = m.positions[:, 0].astype(float), m.positions[:, 2].astype(float)
         _, tile, warp = grass.MESHES[m.material]
         uv = mesh.warped_uv(x, z, tile) if warp else np.column_stack([x, z]) / tile
         assert np.allclose(m.uvs, uv, atol=1e-4)
-    assert not grass.MESHES["terrain"][2] and grass.MESHES["terrain"][1] == 8.0
     # The verge meshes now hold only the 2 m mown strip.
     verge = np.vstack([m.positions for m in after if m.name.startswith("1GRASS_V")]).astype(float)
     en = np.column_stack([verge[:, 0] + frame.e0, -verge[:, 2] + frame.n0])
@@ -426,9 +425,8 @@ def test_open_ground_doesnt_line_up_in_rows():
         return max(out)
 
     flat = np.column_stack([x.ravel(), z.ravel()])
-    # Every class that grows grass, pasture aside, is warped; those that grow none aren't (they deflate better).
-    assert {c.material for c in grass.CLASSES if c.warp} == {c.material for c in grass.CLASSES
-                                                             if c.config is not None and c.material != "terrain"}
+    # Every class that grows grass is warped; those that grow none aren't (they deflate better).
+    assert {c.material for c in grass.CLASSES if c.warp} == {c.material for c in grass.CLASSES if c.config is not None}
     for c in grass.CLASSES:
         if not c.warp:
             continue
@@ -438,6 +436,26 @@ def test_open_ground_doesnt_line_up_in_rows():
     # The warp moves a texture by no more than about UV_WARP_M, smoothly.
     shift = mesh.warped_uv(flat[:, 0], flat[:, 1], 1.0) - flat
     assert np.abs(shift).max() <= mesh.UV_WARP_M + 1e-6
+
+
+def test_a_paddock_and_a_verge_have_no_patch_as_big_as_their_texture():
+    # One big green patch and one brown patch in each repeat made a checkerboard of every far paddock, and bands along
+    # every verge. Now next to none of the pattern is coarser than PATCHES across, and there's as much green as before,
+    # which is what CSP's grass grows by.
+    def coarse(a):
+        f = np.abs(np.fft.fft2(a - a.mean())) ** 2
+        n = np.hypot(*np.meshgrid(*[np.fft.fftfreq(k) * k for k in a.shape[::-1]]))
+        return f[n < textures.PATCHES * 0.75].sum() / f.sum()
+
+    for name, green in (("ground", 0.53), ("grass", 0.85)):
+        a = np.asarray(textures.LIBRARY[name]()).astype(float)
+        assert coarse(a[..., 0]) < 0.1, name
+        assert (a[..., 1] > a[..., 0]).mean() == pytest.approx(green, abs=0.01)
+        assert np.abs(a[0] - a[-1]).mean() < 2 * np.abs(np.diff(a, axis=0)).mean() + 1  # still tileable
+    old = textures.tileable_noise(256, 1.8, 4)
+    even = textures.even_noise(256, 1.2, 4, 4.0, old)
+    assert coarse(old) > 0.5 and coarse(even) < 0.05
+    assert np.array_equal(np.sort(even, axis=None), np.sort(old, axis=None))  # as much of every value
 
 
 def test_the_shore_of_the_track_s_water_takes_the_land_s_class_not_the_map_s_water():

@@ -170,6 +170,19 @@ def test_a_councils_kerbs_beside_the_rules():
     assert np.allclose(shapely.get_coordinates(theirs.geometry)[:, 1] - Y, 4.0 + kerbs.CHANNEL_M)
 
 
+def test_a_surveyed_kerb_is_the_survey_s_and_openstreetmap_s():
+    n = 101
+    s = np.arange(n, dtype=float)
+    c = {"xy": np.column_stack([X + s, np.full(n, Y)]), "s": s, "heading": np.zeros(n)}
+    plan = kerbs.none_plan(np.full(n, 4.0), np.full(n, 4.0))
+    plan.kerb = {"L": np.ones(n), "R": np.zeros(n)}
+    plan.survey_kerb = {"L": s >= 50, "R": s >= 0}
+    survey = Attribution("Road survey", "A road authority", "CC BY 4.0", "https://example.org/by")
+    rule, surveyed = section_stage._combined_kerbs(plan, c, [survey])
+    assert rule.credits == [OSM] and surveyed.credits == [OSM, survey]
+    assert (surveyed.properties["side"], surveyed.properties["from_m"]) == ("left", 50)
+
+
 def test_nature_strips_before_mapped_footpaths_beside_the_land_parcels(tmp_path):
     n = 101
     s = np.arange(n, dtype=float)

@@ -523,10 +523,13 @@ FAR = LocalFrame(-4000.0, 4400.0, 0.0)
 
 @pytest.mark.parametrize("skirt", [True, False])
 @pytest.mark.parametrize("x, deg", [(301.6, 45.0), (300.0, 90.0), (300.0, 145.0)])
-def test_where_a_stub_s_skirt_crosses_the_road_s_the_terrain_meets_both_without_a_crack(x, deg, skirt):
+def test_where_a_stub_s_skirt_crosses_the_road_s_the_terrain_meets_both_without_a_crack(x, deg, skirt, monkeypatch):
     """Esperance Coast Road (18 Nov 2026): the hole check found ground missing where a stub's skirt reached over the
     road's. The terrain had a point on the crossing, which neither skirt has: rounded to 32-bit floats 4.4 km from the
-    origin, its edges and the skirts' no longer met, and cracks a fraction of a millimetre wide opened between them."""
+    origin, its edges and the skirts' no longer met, and cracks a fraction of a millimetre wide opened between them.
+    Skirts stop short of each other now, and cross only where two roads' verges are within a metre: here they meet half
+    way, as they did."""
+    monkeypatch.setattr(stubs, "SKIRTS_APART_M", 0.0)
     c, sec = road()
     dem = flat(GROUND - 0.4)
     plan = stubs.plan([junction(x, deg)], c, sec, dem)["stubs"]
@@ -575,6 +578,18 @@ def test_stub_meshes_are_named_by_surface_and_packed_by_material():
     for m in b.meshes:
         m.validate()
         assert np.allclose(np.linalg.norm(m.normals, axis=1), 1.0, atol=1e-3)
+
+
+def test_a_side_street_has_no_painted_lines_and_a_bigger_side_road_has():
+    edge, middle = textures.edge_line_u("road_marked"), textures.LINE_W_M / 2 / textures.ROAD_MARKED_WIDTH_M
+    for highway, tags, bare in (("residential", {}, True), ("residential", {"lane_markings": "yes"}, False),
+                                ("tertiary", {}, False)):
+        _, _, plan, _, b = built([junction(300.0, 90.0, highway=highway, tags=tags)])
+        assert plan[0].get("bare", False) is bare
+        m = next(m for m in b.meshes if m.name.startswith("1ROAD_J"))
+        u = np.asarray(m.uvs)[:, 0][np.asarray(m.triangles)]
+        assert bool(u.min() > edge) is bare
+        assert bool(((u.min(axis=1) < 0.5 - middle) & (u.max(axis=1) >= 0.5)).any()) is not bare
 
 
 def test_ribbon_skirt_caps_hold_the_skirt_short_and_leave_the_verge_alone():
@@ -717,8 +732,29 @@ def test_side_caps_keep_each_skirt_nearer_its_own_centreline():
     xy = np.column_stack([np.arange(10.0), np.zeros(10)])
     nrm = np.tile([0.0, 1.0], (10, 1))
     cap_l, cap_r = stubs.side_caps(xy, nrm, np.array([[5.0, 10.0]]), 30.0)
-    assert cap_l[5] == pytest.approx(5.0) and np.isinf(cap_r).all()  # half way, straight across
-    assert cap_l[0] == pytest.approx((25 + 100) / 20)  # D^2 / 2a, further along
+    short = stubs.SKIRTS_APART_M
+    assert cap_l[5] == pytest.approx(5.0 - short) and np.isinf(cap_r).all()  # half way, straight across
+    assert cap_l[0] == pytest.approx((25 + 100) / 20 - short)  # D^2 / 2a, further along
+
+
+@pytest.mark.parametrize("deg", [45.0, 90.0, 145.0])
+def test_the_ground_between_two_skirts_shares_every_point_of_both_edges(deg):
+    """Meeting half way, the two skirts' edges crossed and ran along each other with their points at different places,
+    up to 5 cm apart in height on uneven ground: slits of sky. So neither reaches the other, and every edge of theirs is
+    an edge of the terrain's."""
+    c, sec = road()
+
+    def dem(e, n):
+        return GROUND - 1.5 + 0.8 * np.sin(np.asarray(e, float) / 1.7) * np.cos(np.asarray(n, float) / 2.3)
+
+    plan = stubs.plan([junction(300.0, deg)], c, sec, dem)["stubs"]
+    caps = stubs.mainline_caps(plan, c["xy"], c["heading"])
+    rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
+                           sec["slope_left"], sec["slope_right"], dem, skirt_cap_l=caps[0], skirt_cap_r=caps[1])
+    b = stubs.build(plan, rb, c["s"], FRAME, dem, skirt=True, main_xy=c["xy"])
+    index, _, _, footprint = mesh._footprint(rb, b.footprint)
+    corners = [tuple(map(float, p)) for ring in [footprint.exterior, *footprint.interiors] for p in ring.coords]
+    assert all(p in index for p in corners)
 
 
 # -- validation --------------------------------------------------------------------------------------------------------
@@ -781,7 +817,8 @@ def test_the_validator_fails_a_hole_in_the_ground_beside_a_stub_and_passes_the_g
     validate.ground_checks(rep, "main", kn5_nodes(holed))
     assert len(rep.failed) == 1 and "no hole in the ground" in rep.failed[0] and "points uncovered" in rep.failed[0]
     # It would have caught the holes a plain Delaunay triangulation left at this sharp corner.
-    monkeypatch.setattr(mesh, "_constrain", lambda pts, hts, tri, keep, corridor, footprint: (pts, hts, tri[keep]))
+    monkeypatch.setattr(mesh, "_constrain", lambda pts, hts, tri, keep, corridor, footprint: (
+        pts, hts, tri[keep], np.zeros((0, 3, 3))))
     *_, plain = ground_round([junction(*SHARP_CORNERS[0])], corridor_m=260.0)
     rep = validate.Report()
     validate.ground_checks(rep, "main", kn5_nodes(plain))
@@ -1118,3 +1155,12 @@ def test_ribbons_geos_cannot_intersect_are_still_compared(monkeypatch):
 
     monkeypatch.setattr(shapely, "intersection", refuse)
     assert stubs._overlapping(bow, other).tolist() == [True, False]
+
+
+def test_a_piece_with_no_triangles_makes_no_mesh():
+    """27 Dec 2026, a Canberra route: a roundabout exit's verge cut to nothing, and a KN5 takes no empty mesh."""
+    corners = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, 1.0, 1.0]])
+    nothing = (corners, corners[:, :2], np.empty((0, 3), int))
+    assert mesh.soup_meshes("1GRASS_J", "grass", [nothing, nothing], FRAME) == []
+    both = mesh.soup_meshes("1GRASS_J", "grass", [nothing, (corners, corners[:, :2], np.array([[0, 1, 2]]))], FRAME)
+    assert [len(m.triangles) for m in both] == [1]

@@ -72,7 +72,7 @@ ROAD_SURVEY = "road_survey.npz"
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     region = job_region(job.waypoints)
     combined.clear(work.stage(STAGE))
-    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
+    c = work.arrays(profile_stage.STAGE, "centreline.npz")
     runs = work.read_json(route_stage.STAGE, "runs.json")
 
     # A circuit's widths, crown and camber are eased round past the join (`core.circuit`).
@@ -98,6 +98,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             unsurveyed, width = width, surveyed
             half = width / 2
     style = np.array([r.style for r in per_run], dtype=np.int8)[c["run"]]
+    bare = np.array([r.bare for r in per_run], dtype=bool)[c["run"]]
     unsealed = sec.is_unsealed(style)
     crown = wrap.back(sec.eased(wrap.s, wrap.out(np.where(unsealed, sec.CROWN_UNSEALED, sec.CROWN))))
     # Kerbs and footpaths on town roads (`core.kerbs`): the road kerb to kerb there. Elsewhere nothing changes.
@@ -105,7 +106,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     legs = own_legs.half_way(c["s"], c["xy"], c["heading"], c["z"], float(half.max()) + LEGS_BESIDE_M,
                              closed=job.circuit)
     beside = any(np.isfinite(d).any() for d in legs.values())
-    kerb_plan = _kerbs(job, settings, region, work, c, runs, half, unsealed, legs if beside else None)
+    met = own_legs.met(c["s"], c["xy"], c["heading"], c["z"], _to_kerb(half), closed=job.circuit)
+    kerb_plan = _kerbs(job, settings, region, work, c, runs, half, unsealed, legs if beside else None, met,
+                       survey)
     if survey_credits:  # beside the kerbs' (`_plan_kerbs` writes the file afresh)
         have = work.read_json(STAGE, ATTRIBUTIONS) if (work.stage(STAGE) / ATTRIBUTIONS).exists() else []
         work.write_json(STAGE, ATTRIBUTIONS, have + [asdict(a) for a in survey_credits])
@@ -202,6 +205,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                         **({"leg_left": legs["L"], "leg_right": legs["R"]} if beside else {}),
                         **({"unsurveyed_width": unsurveyed} if unsurveyed is not None else {}),
                         **({"lane_marked": lane_marks.rows(marked, c["s"])} if marked["stretches"] else {}),
+                        **({"bare": bare} if bare.any() else {}),
                         **(kerbs_core.arrays(kerb_plan) if kerb_plan.any() else {}))
     found = route_stage.junctions(work, job)
     rings = route_stage.roundabouts(work, job)
@@ -218,6 +222,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # A town roundabout's kerb and footpath round its outer edge, joined to the route's kerb (`kerb_fill`): the
         # route's kerb carried on to its mouths, and along the arc on the road's outer side.
         filled = rb_core.kerb_fill(ring_plan["roundabouts"], kerbed, c["s"])
+        # Along the arc of a ring that isn't drawn, the route's kerbs are carried straight on.
+        arcs = _ring_arcs(work, job, c)
+        filled = rb_core.kerb_through([arcs[sk["roundabout"]] for sk in ring_plan["skipped"]
+                                       if sk["roundabout"] in arcs], filled, c["s"])
         if filled is not kerbed:
             kerbed = filled
             _save_kerbs(work, kerbed)
@@ -359,12 +367,13 @@ def road_survey(work: WorkDir) -> survey_core.Along | None:
         return survey_core.Along.from_arrays({k: f[k] for k in f.files})
 
 
-def verge_road(c, section, kerbs: kerbs_core.Kerbs | None = None) -> signals._Road:
-    """The road as whatever stands beside it needs it (`signals._Road`), from the centreline and section.npz, with the
-    section's own kerbs or `kerbs`."""
+def verge_road(c, section, kerbs: kerbs_core.Kerbs | None = None,
+               clear: dict[str, np.ndarray] | None = None) -> signals._Road:
+    """The road as whatever stands beside it needs it (`signals._Road`, `clear` its own), from the centreline and
+    section.npz, with the section's own kerbs or `kerbs`."""
     return signals._Road(c["s"], c["xy"], c["z"], c["heading"], section["half_left"], section["half_right"],
                          section["slope_left"], section["slope_right"],
-                         kerbs if kerbs is not None else kerbs_core.Kerbs.from_section(section))
+                         kerbs if kerbs is not None else kerbs_core.Kerbs.from_section(section), clear)
 
 
 def _bus_stops(work: WorkDir, job: Job, settings: Settings, region, c) -> dict | None:
@@ -380,13 +389,11 @@ def _bus_stops(work: WorkDir, job: Job, settings: Settings, region, c) -> dict |
         return None
     footprints, source = [], getattr(region, "buildings", None)
     if any(r["shelter"] or r["bench"] for r in found["stops"]):
-        import shapely
-
-        from mapcreator.core import scenery
+        from mapcreator.core import reach
 
         try:  # the scenery stage's own box, so its read of the same footprints is a cache hit
             if source is not None:
-                footprints = source(shapely.LineString(c["xy"]).buffer(scenery.BUILDING_REACH_M).bounds, settings)
+                footprints = source(reach.scenery_box(c["xy"]), settings)
         except Exception as e:  # noqa: BLE001 - any source failure costs the shelters, not the track
             logging.getLogger(__name__).warning("no bus shelters: building footprints unavailable (%s: %s)",
                                                 type(e).__name__, e)
@@ -666,13 +673,19 @@ KERBS = "kerbs.json"
 ATTRIBUTIONS = "attributions.json"
 
 
+def _to_kerb(half: np.ndarray) -> np.ndarray:
+    """How far out a kerb would stand at least, for keeping it off another leg of the route."""
+    return np.maximum(half, kerbs_core.DIVIDED_KERB_TO_KERB_M / 2 - kerbs_core.CHANNEL_M)
+
+
 def _kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: list[dict], half: np.ndarray,
-           unsealed: np.ndarray, legs: dict | None = None) -> kerbs_core.Plan:
+           unsealed: np.ndarray, legs: dict | None = None, met: np.ndarray | None = None,
+           survey=None) -> kerbs_core.Plan:
     """`_plan_kerbs`, and its summary in one INFO line of the build's log (`core.kerbs.summary_line`): the work folder
     holding kerbs.json is deleted when a production job ends, and its log is kept."""
     import logging
 
-    p = _plan_kerbs(job, settings, region, work, c, runs, half, unsealed, legs)
+    p = _plan_kerbs(job, settings, region, work, c, runs, half, unsealed, legs, met, survey)
     logging.getLogger(__name__).info("%s", kerbs_core.summary_line(p.summary))
     return p
 
@@ -709,12 +722,14 @@ def read_parcels(region, settings: Settings, boxes) -> tuple[list | None, list]:
 
 
 def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: list[dict], half: np.ndarray,
-                unsealed: np.ndarray, legs: dict | None = None) -> kerbs_core.Plan:
+                unsealed: np.ndarray, legs: dict | None = None, met: np.ndarray | None = None,
+                survey=None) -> kerbs_core.Plan:
     """The town stretches' kerbs and footpaths (`core.kerbs.plan`), from the region's building footprints and land
     parcels. Writes kerbs.json and the sources' credits (attributions.json). Without footprints (none for the region, or
     they can't be read) there's no telling a town, so nothing is kerbed; without parcels, footpaths take the standard
     widths. Either is logged as a warning, and the build goes on. `legs`: how far half way to another leg of the route
-    is (`own_legs.half_way`), or None where it's nowhere beside itself."""
+    is (`own_legs.half_way`), or None where it's nowhere beside itself; `met`: where another leg crosses or meets the road
+    (`own_legs.met`). `survey`: the road authority's (`road_survey.Along`), or None."""
     import logging
     from dataclasses import asdict
 
@@ -729,11 +744,11 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     import shapely
 
     from mapcreator.core import buildings as buildings_core
-    from mapcreator.core import scenery
+    from mapcreator.core import reach
 
     centre = shapely.LineString(c["xy"])
     try:  # the scenery stage's own box, so its later read of the same footprints is a cache hit
-        footprints = buildings(centre.buffer(scenery.BUILDING_REACH_M).bounds, settings)
+        footprints = buildings(reach.scenery_box(c["xy"]), settings)
     except Exception as e:  # noqa: BLE001 - any source failure costs the kerbs, not the track
         log.warning("no kerbs: building footprints unavailable (%s: %s)", type(e).__name__, e)
         return kerbs_core.none_plan(half, half, {"kerbed_m": 0.0, "off": "buildings_unavailable"})
@@ -820,16 +835,21 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     at_kerb = getattr(region, "asphalt_footpaths", False)  # Tasmania's: asphalt, and hard against the kerb
     wrap = circuit_core.Wrap(c["s"], job.circuit)
     no_kerb = None
+    if met is not None:
+        blocked |= met
     if legs is not None:
-        lip = np.maximum(half, kerbs_core.DIVIDED_KERB_TO_KERB_M / 2 - kerbs_core.CHANNEL_M)
-        no_kerb = {side: wrap.out(own_legs.no_kerb(lip, d)) for side, d in legs.items()}
+        no_kerb = {side: wrap.out(own_legs.no_kerb(_to_kerb(half), d)) for side, d in legs.items()}
+    surveyed = None
+    if survey is not None and any(np.isfinite(v).any() for v in survey.kerb.values()):
+        surveyed = {side: wrap.out(v) for side, v in survey.kerb.items()}
     # A town stretch runs on past a circuit's join, so its kerbs are planned on the line wrapped past both ends.
     p = kerbs_core.plan(wrap.s, wrap.out(c["xy"]), wrap.out(c["heading"]), wrap.out(c["run"]),
                         [r["tags"] for r in runs], wrap.out(half), wrap.out(half),
                         unsealed=wrap.out(unsealed), blocked=wrap.out(blocked), centroids=centroids, buildings=footprints,
                         parcels=parcels, reversed_runs=[bool(r.get("reversed")) for r in runs], council=council,
                         divided_runs=[bool(r.get("divided")) for r in runs], widths=widths, no_kerb=no_kerb,
-                        footpaths=footpaths, concrete_paths=not at_kerb, strips=not at_kerb)
+                        footpaths=footpaths, concrete_paths=not at_kerb, strips=not at_kerb,
+                        surveyed=surveyed)
     if job.circuit:
         p = kerbs_core.unwrapped(p, wrap)
     p.summary["parcels"] = state["parcels"]
@@ -838,8 +858,9 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     if p.any():
         credits[:0] = buildings_core.credits(building_sources, region)
         work.write_json(STAGE, KERBS, {"version": kerbs_core.FORMAT_VERSION, **p.summary})
-        if p.council_kerb:
-            combined.write(work.stage(STAGE), "kerbs", _combined_kerbs(p, c), region.to_lonlat())
+        if p.council_kerb or p.survey_kerb:
+            by = [region.road_survey_attributions[k] for k in sorted(survey.sources)] if p.survey_kerb else []
+            combined.write(work.stage(STAGE), "kerbs", _combined_kerbs(p, c, by), region.to_lonlat())
         if state["parcels"] == "ok":
             combined.write(work.stage(STAGE), "footpaths", _combined_footpaths(p, c, state["parcel_credits"]),
                            region.to_lonlat())
@@ -857,19 +878,24 @@ def _council_credits(p: kerbs_core.Plan) -> list:
     return [known[name] for name in sorted(p.council) if name in known]
 
 
-def _combined_kerbs(p: kerbs_core.Plan, c) -> list[combined.Item]:
+def _combined_kerbs(p: kerbs_core.Plan, c, survey_credits: list = ()) -> list[combined.Item]:
     """The kerbs planned, for the track's combined data (`core.combined`): a council's (its kerb lines, or its road's
     width), and the town-road rule's where it has none, which stand by OSM's `width` or the kind of road OSM says it is.
-    They're one thing, how wide the road is between its kerbs, from two sources."""
+    They're one thing, how wide the road is between its kerbs, from two sources. A kerb a road authority's survey says
+    is there (`survey_credits`) stands by the rule too, so it's both's."""
     councils = _council_credits(p)
     s, items = np.asarray(c["s"], float), []
+    no = np.zeros(len(s), bool)
     for side, sign, name in (("L", 1, "left"), ("R", -1, "right")):
         on = p.kerb[side] > 0
+        of_council = p.council_kerb.get(side, no)
+        surveyed = p.survey_kerb.get(side, no) & ~of_council
         offset = sign * (p.half[side] + kerbs_core.CHANNEL_M)
-        for a, b in combined.runs(on, p.council_kerb[side]):
+        for a, b in combined.runs(on, of_council, surveyed):
             line = combined.along(c["xy"], s, s[a], s[min(b + 1, len(s) - 1)], c["heading"], offset) if on[a] else None
             if line is not None:
-                items.append(combined.Item(line.simplify(0.05), councils if p.council_kerb[side][a] else [OSM],
+                credits = councils if of_council[a] else [OSM, *survey_credits] if surveyed[a] else [OSM]
+                items.append(combined.Item(line.simplify(0.05), credits,
                                            {"side": name, "from_m": round(float(s[a]), 1),
                                             "to_m": round(float(s[min(b + 1, len(s) - 1)]), 1)}))
     return items
@@ -895,13 +921,9 @@ def _combined_footpaths(p: kerbs_core.Plan, c, parcels: list) -> list[combined.I
     return items
 
 
-def _ring_and_ramp_stations(work: WorkDir, job: Job, c) -> np.ndarray:
-    """The stations no kerb is drawn on for a roundabout or a slip ramp (`core.kerbs`): each roundabout's arc the route
-    drives, each slip ramp's junction RAMP_BLOCK_M either side, and each shallow side road's (a fork's gore) as much.
-    Found from the route stage's records, before any stub, ring or ramp is planned (they're planned on the widths the
-    kerbs set)."""
+def _station_of(work: WorkDir, c):
+    """A distance along the route as the route stage recorded it, as a station of the centreline."""
     s, xy = np.asarray(c["s"], float), np.asarray(c["xy"], float)
-    out = np.zeros(len(s), bool)
     route_xy = np.load(work.root / route_stage.STAGE / "route.npz")["xy"]
     route_s = cl.cumulative(route_xy)
 
@@ -909,11 +931,32 @@ def _ring_and_ramp_stations(work: WorkDir, job: Job, c) -> np.ndarray:
         p = np.array([np.interp(m, route_s, route_xy[:, 0]), np.interp(m, route_s, route_xy[:, 1])])
         return jn._station(xy, s, p, m)
 
+    return station
+
+
+def _ring_arcs(work: WorkDir, job: Job, c) -> dict[int, tuple[int, int]]:
+    """The route's arc of each roundabout it drives, by the ring's id: its first and last rows."""
+    s, station = np.asarray(c["s"], float), _station_of(work, c)
+    out = {}
     for r in route_stage.roundabouts(work, job):
         if r.get("route_from_m") is None:
             continue
         a, b = sorted((station(float(r["route_from_m"])), station(float(r["route_to_m"]))))
-        out |= (s >= a) & (s <= b)
+        rows = np.flatnonzero((s >= a) & (s <= b))
+        if len(rows):
+            out[r["id"]] = int(rows[0]), int(rows[-1])
+    return out
+
+
+def _ring_and_ramp_stations(work: WorkDir, job: Job, c) -> np.ndarray:
+    """The stations no kerb is drawn on for a roundabout or a slip ramp (`core.kerbs`): each roundabout's arc the route
+    drives, each slip ramp's junction RAMP_BLOCK_M either side, and each shallow side road's (a fork's gore) as much.
+    Found from the route stage's records, before any stub, ring or ramp is planned (they're planned on the widths the
+    kerbs set)."""
+    s, xy = np.asarray(c["s"], float), np.asarray(c["xy"], float)
+    out = np.zeros(len(s), bool)
+    for a, b in _ring_arcs(work, job, c).values():
+        out[a:b + 1] = True
     shallow = [j for j in route_stage.junctions(work, job) if jn.gore_only(j)]
     for r in route_stage.ramps(work, job) + shallow:
         at = jn._station(xy, s, np.asarray(r["xy"], float), float(r["at_m"]))

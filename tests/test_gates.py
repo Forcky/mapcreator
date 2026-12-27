@@ -13,7 +13,7 @@ import pytest
 import shapely
 
 from mapcreator import config, regions
-from mapcreator.core import gates, package
+from mapcreator.core import gates, grass, package
 from mapcreator.job import Job, Waypoint
 from mapcreator.pipeline import route_stage
 from mapcreator.pipeline.workdir import WorkDir
@@ -458,6 +458,16 @@ def test_the_mesh_stage_draws_the_gates_and_the_fords_water(tmp_path, monkeypatc
     assert {"GATE_0", "1WALL_GATE_1", "FORD_0"} <= names
     assert scene.materials[gates.MATERIAL].texture == gates.TEXTURE
     assert scene.materials[gates.WATER_MATERIAL].texture == gates.WATER_TEXTURE
+
+
+def test_a_ford_where_the_creek_only_runs_after_rain_is_dry():
+    plain, tagged = {"ford": "yes"}, {"ford": "yes", "seasonal": "yes"}
+    for look, sealed, loose in ((grass.TASMANIA, False, False), (grass.TEMPERATE, False, False),
+                                (grass.TEMPERATE_DRY, True, False), (grass.SAVANNA_LOOK, True, False),
+                                (grass.ARID, True, True)):
+        assert (gates.runs_dry(plain, look, True), gates.runs_dry(plain, look, False)) == (sealed, loose), look.key
+        assert gates.runs_dry(tagged, look, False)
+    assert not gates.runs_dry({"seasonal": "no"}, grass.TEMPERATE, True)
 
 
 def test_the_gates_faces_point_out_and_the_grid_s_pit_and_rails_face_up():
