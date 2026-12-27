@@ -769,7 +769,7 @@ In use where the councils' mirror (`kerb_lines`) holds them. Built on St John St
 - **Some brick walls on Aberdeen Street** (near 160 m and 290 m) show stretched bricks in their lowest metre.
 - **Perth means the inner city.** The City of Perth's data stops at its boundary, and the suburbs are other councils'. They're built by the rules, as before.
 - **Launceston's street trees aren't the council's.** It publishes them with no licence, so they aren't used.
-- **Launceston's retaining walls** are drawn only where the ground stands above the road: on Forest Road and Trevallyn Road, 15 of the 48 recorded beside them. The rest hold the road up, or stand where the 2 m heights show no rise.
+- **Launceston's retaining walls** are drawn only where the ground stands above the road: on Forest Road and Trevallyn Road, 13 of the 45 stretches recorded beside them. The rest hold the road up, or stand where the 2 m heights show no rise.
 - **Launceston's traffic islands, speed humps and road markings aren't drawn.** The council maps them, but an island in the middle of a road isn't something our roads can have yet, and the markings cover only some streets.
 - **A light's height and arm are estimates** in both cities, by the class of road; only its place is the council's.
 - **Palms are drawn as ordinary street trees** (about 5% of Perth's), since there's no palm model yet.
