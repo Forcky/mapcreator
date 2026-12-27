@@ -1,0 +1,20 @@
+{
+ "nsw": [
+  {"place": "mount-panorama", "job": 189032, "bytes": 49103204, "surveys": ["Bathurst_202302"], "files": 11, "sha256": "747ba911e4406526d8a3457acf51b2194725faf7c5de484677e3d6edcfaad04c"},
+  {"place": "mount-panorama-east", "job": 189044, "bytes": 9754129, "surveys": ["Bathurst_202302"], "files": 3, "sha256": "477d1ee8a01682c3371702fa2780f215f8ac1209dfa2a6983125e7f6bbf3ba53"}
+ ],
+ "surveys": [
+  {"place": "queensland-raceway", "job": 190170, "bytes": 115712229, "surveys": ["Ipswich_2019_LGA"], "files": 42, "sha256": "f0dd6694b39b8f9934a1c1b907ed16de55dae8abeb42764b4694406e1eb1be0b"},
+  {"place": "morgan-park", "job": 190173, "bytes": 297978797, "surveys": ["SouthernDowns_2010_Rgn"], "files": 56, "sha256": "ca677356c6feae34c1e3efcfbd2ad3d04b02e2c3d0b5483a6d88be676ba3ce45"},
+  {"place": "toowoomba", "job": 190180, "bytes": 666236398, "surveys": ["Lockyer_Valley_2022_LGA", "Toowoomba_2015_Prj"], "files": 168, "sha256": "48a983fd6da224e1a1650f76c59b2da3741a3a4c66a4ac2b31fdb26bbaa6ef8d"},
+  {"place": "cunninghams-gap", "job": 190183, "bytes": 623452374, "surveys": ["MaryvaletoGoomburra_2012_Rgn", "ScenicRim_2011_LGA"], "files": 117, "sha256": "7cf4bb4f669bdf7fa598c5c555f8840fb082ccc24a286d0c20cd8b72aaa0c0cb"},
+  {"place": "tamborine", "job": 190185, "bytes": 990541611, "surveys": ["GoldCoast_2014_LGA", "ScenicRim_2011_LGA"], "files": 186, "sha256": "4b6c7056a914e0251d2671138d1f30578f29b90a18420a228da3524e84804faa"},
+  {"place": "springbrook", "job": 190187, "bytes": 1106903887, "surveys": ["GoldCoast_2014_LGA", "ScenicRim_2011_LGA"], "files": 208, "sha256": "7495ebb31c6916e616ae364a834ceecfa082e7354608cbc6bc3c12df63216b53"},
+  {"place": "kuranda", "job": 190189, "bytes": 548848538, "surveys": ["BarronRivKuranda_2013_Prj", "Speewah_2011_Loc", "Cairns_2010_Prj"], "files": 103, "sha256": "c5ff0a3656faaffcd4332cf629a170e4f9a165a8936cc6200e3ab9473d61521e"},
+  {"place": "gillies-range", "job": 190193, "bytes": 319742648, "surveys": ["Cairns_2010_Prj"], "files": 60, "sha256": "617dd8405772baa68f557d12bc0bc56d58f952e3fde76dba693ffde3b38f107c"},
+  {"place": "townsville", "job": 190196, "bytes": 303167433, "surveys": ["Townsville_2018_Prj"], "files": 103, "sha256": "9a4ca2a346be65b013994698a399fb7088ef6a7aacd51f09e0906829bee4ec7e"},
+  {"place": "cotter", "job": 190203, "bytes": 1860393533, "surveys": ["ACT2020_DEM"], "files": 175, "sha256": "50bac41db026cdab09317bbfc34bf9316beac13e56e5f794e616ef6c2f8da48c"},
+  {"place": "mount-glorious", "job": 190200, "bytes": 1806558702, "surveys": ["Brisbane_2019_Prj", "Moreton_Bay_2018_LGA", "Somerset_2009_Prj"], "files": 597, "sha256": "2ccabca7b98b6a9f1a2003d72da95d1743e8f3885111f4049ba724578ff1f6ca"},
+  {"place": "canberra", "job": 190206, "bytes": 5868182265, "surveys": ["ACT2020_DEM"], "files": 552, "sha256": "6d5e54fb775182190d3c1f0bcc6d2b7dafe2a6db3b396f842c1af54552d48a7a"}
+ ]
+}

@@ -169,7 +169,7 @@ def test_one_bend_s_banking_is_not_carried_on_into_the_next_which_turns_the_othe
     assert sec.no_outward_guess(s, e, unread, bend)[290] == pytest.approx(-0.06)
 
 
-@pytest.mark.parametrize("kmh, rate", [(100.0, 0.0018), (80.0, 0.00225), (40.0, 0.0072)])
+@pytest.mark.parametrize("kmh, rate", [(100.0, 0.0018), (80.0, 0.00225), (40.0, 0.0035)])
 def test_the_camber_changes_no_faster_than_the_road_s_speed_allows(kmh, rate):
     s = np.arange(1000.0)
     e = np.where((s > 480) & (s < 500), 0.07, np.where(s >= 500, -0.07, 0.0))  # a flip half way along
@@ -178,6 +178,25 @@ def test_the_camber_changes_no_faster_than_the_road_s_speed_allows(kmh, rate):
     assert np.allclose(out[:250], 0.0, atol=1e-9) and np.allclose(out[750:], -0.07)
     bend = 0.06 * np.clip((s - 300) / 100, 0, 1)  # one that changes slowly is left as it is, but for the rounding
     assert np.abs(sec.steady_camber(s, bend, np.full(1000, kmh / 3.6)) - bend).max() < 0.002
+
+
+@pytest.mark.parametrize("ends", [(0.07, -0.07), (0.0, 0.07), (0.0, -0.07), (0.05, 0.0)])
+def test_neither_half_of_the_road_turns_faster_than_the_camber_may(ends):
+    s, slow = np.arange(400.0), np.full(400, 40 / 3.6)
+    metres = abs(ends[1] - ends[0]) / 0.0033  # as quickly as the camber may go over
+    e = np.interp(s, [200 - metres / 2, 200 + metres / 2], ends)
+    crown = np.full(400, sec.CROWN)
+
+    def turning(slopes):
+        return max(np.abs(half[20:] - half[:-20]).max() for half in slopes)  # in 20 m
+
+    assert turning(sec.half_slopes(e, crown)) > 0.0749  # the crown folding over in the same few metres
+    left, right = sec.half_slopes(e, sec.steady_crown(s, e, crown, slow))
+    assert turning((left, right)) <= sec.TURN_MOST * 20 * 1.001
+    assert np.allclose((left - right) / 2, -e)  # the lean itself stays
+    before = sec.half_slopes(e, crown)
+    for now, was in zip((left, right), before):  # as it was away from there, crown and all
+        assert np.allclose(now[:120], was[:120], atol=2e-4) and np.allclose(now[280:], was[280:], atol=2e-4)
 
 
 def test_only_the_stretches_longer_than_the_length_are_kept():
