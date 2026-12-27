@@ -65,7 +65,7 @@ These are used across the country:
 - **The road** and its surface, junctions and bridges come from OpenStreetMap.
 - **Heights** come from Geoscience Australia: its 5 m LiDAR model where that covers the whole road, or its 30 m model where nothing finer does.
 - **Trees and grass** come from ESA WorldCover's tree cover, checked against Meta and WRI's canopy map, and from vegetation and land use maps: NVIS and ABARES, or the state's own.
-- **Buildings, rivers and power lines** come from OpenStreetMap, with Geoscience Australia's year-round rivers, and Microsoft's building outlines where OpenStreetMap has none.
+- **Buildings, rivers and power lines** come from OpenStreetMap, with Geoscience Australia's year-round rivers and, outside Tasmania, Microsoft's building outlines where neither OpenStreetMap nor the state has a building.
 
 Each state and territory adds to that, or has something better:
 
@@ -110,8 +110,8 @@ Each stage writes its output to disk and can be rerun on its own. See [docs/arch
 
 ## Data principles
 
-- Only sources whose licences allow building and redistributing derived tracks: OpenStreetMap (ODbL), Creative Commons BY government data, CC0 textures. See [docs/data-sources.md](docs/data-sources.md).
-- No Google, Esri, Bing or Mapbox content. Their terms forbid this use whether or not anyone pays. The one exception is Microsoft's building outlines, which Microsoft itself gives away under the ODbL (`providers/overture/buildings.py`).
+- Only sources whose licences allow building and redistributing derived tracks: OpenStreetMap and Microsoft's building outlines (both ODbL), Creative Commons BY data, most of it governments', and CC0 textures. See [docs/data-sources.md](docs/data-sources.md).
+- No Google, Esri, Bing or Mapbox content. Their terms forbid this use whether or not anyone pays. The one exception is Microsoft's building outlines, used for houses nobody else has mapped. Microsoft traced them from satellite pictures, its Bing Maps' among them, and gives the outlines away under the ODbL (`providers/overture/buildings.py`). The pictures themselves aren't used.
 - Every track carries an `ATTRIBUTION.txt` and a `centreline.geojson` (ODbL) for the road data it was built from, and a `combined_data.geojson` (ODbL) where it mixes OpenStreetMap's data with other sources'. If you share a track, keep those files with it.
 
 ## Run your own copy of the site
