@@ -38,6 +38,7 @@ from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
+from mapcreator.core.unique_rows import unique_rows
 
 GRID_M = 10.0  # WorldCover's own cell size
 SMOOTH_M = 6.0  # opening and closing radius: drops single-cell specks and rounds the 10 m staircase
@@ -417,8 +418,8 @@ def _river(poly, corridor, dem_sample: Sampler, lakes, coarse: bool = False) -> 
     ring = shapely.get_coordinates(shapely.segmentize(poly.boundary, 2.0))
     offsets = np.arange(-SHORE_BAND_M, SHORE_BAND_M + 0.1, 2.0)
     ox, oy = np.meshgrid(offsets, offsets)
-    near = np.unique(np.round((ring[:, None, :] + np.column_stack([ox.ravel(), oy.ravel()])[None]).reshape(-1, 2) / 2.0),
-                     axis=0) * 2.0
+    near = (ring[:, None, :] + np.column_stack([ox.ravel(), oy.ravel()])[None]).reshape(-1, 2)
+    near = unique_rows(np.round(near / 2.0).astype(np.int64)) * 2.0
     shapely.prepare(poly)
     inside = shapely.contains_xy(poly, near[:, 0], near[:, 1])
     wet = np.vstack([near[inside], xy])
@@ -595,15 +596,23 @@ def lowered(dem_sample: Sampler, water: list[WaterBody]) -> Sampler:
         x, y = np.asarray(x, float), np.asarray(y, float)
         if tree is None or not x.size:
             return h
-        # Only the bodies near these points: a long road has hundreds.
-        for i in np.sort(tree.query(shapely.box(np.min(x), np.min(y), np.max(x), np.max(y)))):
+        # Only the bodies near these points, and of the points those abreast of each: a long road has hundreds of the one
+        # and a million of the other.
+        found = np.sort(tree.query(shapely.box(np.min(x), np.min(y), np.max(x), np.max(y))))
+        if not len(found):
+            return h
+        east, north = x.ravel(), y.ravel()
+        order = np.argsort(east)
+        for i in found:
             poly, b = zones[i]
             x0, y0, x1, y1 = poly.bounds
-            near = np.flatnonzero(((x >= x0) & (x <= x1) & (y >= y0) & (y <= y1)).ravel())
-            near = near[shapely.contains_xy(poly, x.ravel()[near], y.ravel()[near])]
+            first, end = np.searchsorted(east, (x0, np.nextafter(x1, np.inf)), sorter=order)
+            near = np.sort(order[first:end])
+            near = near[(north[near] >= y0) & (north[near] <= y1)]
+            near = near[shapely.contains_xy(poly, east[near], north[near])]
             if not len(near):
                 continue
-            level, flat = b.level_at(x.ravel()[near], y.ravel()[near]), h.reshape(-1)
+            level, flat = b.level_at(east[near], north[near]), h.reshape(-1)
             if i < len(inners):
                 flat[near] = np.fmin(flat[near], level - DEPTH_M)
             else:

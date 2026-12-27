@@ -27,6 +27,7 @@ from scipy.ndimage import distance_transform_edt, gaussian_filter
 
 from mapcreator.core import grass, mesh
 from mapcreator.core.scene import LocalFrame, Mesh
+from mapcreator.core.unique_rows import unique_rows
 
 ROUND_M = 30.0  # the standard deviation of what's "round about"
 PAVED_SHARE = 0.40
@@ -107,7 +108,7 @@ class Roofs:
         if not len(xy) or not len(self.footprints):
             return out
         tile = np.floor(xy / TILE_M).astype(int)
-        for key in np.unique(tile, axis=0):
+        for key in unique_rows(tile):
             paved = self._tile((int(key[0]), int(key[1])))
             if paved is None:
                 continue

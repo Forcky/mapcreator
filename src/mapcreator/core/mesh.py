@@ -35,6 +35,7 @@ from mapcreator.core import circuit, classmap, textures
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
 from mapcreator.core.section import STYLES, is_unsealed, mesh_key
 from mapcreator.core.textures import GRAVEL_TILE_M, ROAD_TILE_M
+from mapcreator.core.unique_rows import unique_rows
 
 VERGE_M = 2.0
 LEG_REACH_M = 0.25  # the least verge and skirt beside another leg of the route (`build_ribbon`'s `leg_l`)
@@ -519,8 +520,7 @@ def share_road_normals(meshes: list[Mesh], within_deg: float = 30.0, prefixes: t
     pos = np.vstack([m.positions for m in roads]).astype(np.float64)
     nrm = np.vstack([m.normals for m in roads]).astype(np.float64)
     key = np.round(pos * 1000.0).astype(np.int64)
-    _, inv, count = np.unique(key, axis=0, return_inverse=True, return_counts=True)
-    inv = inv.ravel()
+    _, inv, count = unique_rows(key, return_inverse=True, return_counts=True)
     shared = count[inv] > 1
     if not shared.any():
         return 0
