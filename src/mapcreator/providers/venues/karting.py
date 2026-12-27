@@ -11,6 +11,11 @@ may use. They're sealed ground, with no lap of their own.
 
 **The start line** is a guess: on the longest straight, 80 m before its end where there's room, as section B, 5(c) asks.
 A track raced either way, or one whose direction we couldn't find, says so (`either_way`), and the person picks.
+
+**The game's cars** are held back where a track climbs to a crest and tightens just past it (`over_a_crest`). They brake
+for the bend as if they had their whole weight on the tyres, and come in too fast. At Oakleigh all four ran off there, at 72
+to 79 km/h in a bend that takes 48 (in game, 28 Dec 2026). By the same reckoning three more of the 32 have such a bend,
+and the rest don't.
 """
 
 from __future__ import annotations
@@ -37,3 +42,11 @@ def facts(name: str, source: str, line: list[list[float]], *, width_m: float | N
         "other_links": {"built": False, **OURS},
         "other_roads": {"width_m": width_m or WIDTH_M, **OURS},
         **more}
+
+
+def over_a_crest(*places: tuple[list[float], list[float], float], raced: bool = False) -> list[dict]:
+    """`ai_paces` for those bends: each from one point on the road to another, as driven, and the pace between them.
+    `raced`: where our own races showed the fault, not only a reckoning."""
+    return [{"line": [first, last], "pace": pace, "licence": "none needed: our own", "estimated": True,
+             "source": "our own races against the game's AI" if raced else "Our reckoning of the game's AI, not raced"}
+            for first, last, pace in places]
