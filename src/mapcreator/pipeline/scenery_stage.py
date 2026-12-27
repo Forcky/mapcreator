@@ -37,7 +37,7 @@ import shapely
 
 from mapcreator.config import Settings
 from mapcreator.core import canopies, car_parks
-from mapcreator.core import combined
+from mapcreator.core import coarse_ground, combined
 from mapcreator.core import damp as damp_core
 from mapcreator.core import mesh as base_mesh
 from mapcreator.core import farm_rows
@@ -127,6 +127,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     dem = region.elevation(settings)
     dem.load_corridor(xy, profile_stage.CORRIDOR_M)
+    dem = coarse_ground.to_road(dem, c)
 
     # Buildings first: trees must not grow through roofs.
     footprints: list = []

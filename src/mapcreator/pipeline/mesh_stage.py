@@ -35,7 +35,7 @@ from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import fences as fences_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import canopies, car_parks
-from mapcreator.core import circuit, combined, furniture, grass, junctions, mesh, police_car, reach, roadside, signals, stub_closures, stubs
+from mapcreator.core import circuit, coarse_ground, combined, furniture, grass, junctions, mesh, own_legs, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import lane_marks
@@ -626,15 +626,18 @@ def _level_crossings(work: WorkDir, c, sec, frame: LocalFrame, runs: list[dict],
     return planned, draw
 
 
-def _railways(work: WorkDir, c, frame: LocalFrame, meshes: list, footprint, banks: list) -> tuple[list, dict]:
+def _railways(work: WorkDir, c, sec, frame: LocalFrame, meshes: list, footprint, banks: list) -> tuple[list, dict]:
     """The railway lines near the route (`core.railways`), on the ground and roads as built."""
     doc = route_stage.rail_lines(work)
     if doc is None:
         return [], {}
+    half = np.maximum(sec["half_left"], sec["half_right"]) + mesh.VERGE_M
+    decks = [shapely.LineString(c["xy"][a:b + 1]).buffer(float(half[a:b + 1].max()), cap_style="flat")
+             for a, b in bridges_core.rows(c)]
     return railways.build_tracks(
         railways.tracks(doc, c["xy"], reach_m=min(railways.REACH_M, TERRAIN_CORRIDOR_M), roads=footprint), frame,
         _TopNear(meshes, frame, ("1GRASS",)), _TopNear(meshes, frame, (*mesh.ROAD_PREFIXES, *PAVED)), footprint,
-        taken=shapely.unary_union(banks) if banks else None)
+        taken=shapely.unary_union(banks) if banks else None, decks=shapely.unary_union(decks) if decks else None)
 
 
 PAVED = (kerbs_core.FOOTWAY,)  # a footpath: a railway crosses it as it does the road
@@ -789,6 +792,21 @@ def _surveyed_places(survey: road_survey.Along, masks: dict, behind: dict | None
             lost = rows[~np.isfinite(up[rows])]  # no ground there: on the verge's own slope
             up[lost] = -off[lost] * roadside.VERGE_FALL
         out[k] = (off, up)
+    return out
+
+
+def _short_of_legs(behind: dict | None, sec) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """`roadside.guard_rails(behind=)` with every rail short of half way to another leg of the route beside it
+    (`own_legs.barrier_beyond`), at the height it had on the verge or behind the footpath."""
+    out = {}
+    for k, name in (("L", "left"), ("R", "right")):
+        half, leg = sec[f"half_{name}"], sec[f"leg_{name}"]
+        off, up = (np.array(a, float) for a in behind[k]) if behind is not None else np.full((2, len(half)), np.nan)
+        was = np.where(np.isfinite(off), off, roadside.RAIL_OFFSET_M)
+        now = own_legs.barrier_beyond(half, leg, was)
+        moved = now < was
+        up = np.where(moved & ~np.isfinite(off), -now * roadside.VERGE_FALL, up)
+        out[k] = (np.where(moved, now, off), up)
     return out
 
 
@@ -1063,6 +1081,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     sec = np.load(work.root / section_stage.STAGE / "section.npz")
     dem = region.elevation(settings)
     dem.load_corridor(c["xy"], profile_stage.CORRIDOR_M)
+    dem = coarse_ground.to_road(dem, c)
 
     frame = frame_for(c["xy"], c["z"])
     gmap, ground_note = _ground(region, c, settings, dem)
@@ -1323,6 +1342,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if survey is not None:
             fixed = {k: (decks.parapet[k] if decks else no_rail) | (tun.walls[k] if tun else no_rail) for k in "LR"}
             behind = _surveyed_places(survey, masks, behind, c, sec, meshes, frame, fixed)
+        if "leg_left" in sec:  # nor on the road of another leg of the route beside this one
+            behind = _short_of_legs(behind, sec)
         rails, rail_stats = roadside.guard_rails(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"],
                                                  sec["half_right"], sec["slope_left"], sec["slope_right"],
                                                  dem.sample, frame, allowed=fine, masks=masks,
@@ -1352,7 +1373,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         mouth_r=furn_mouths["R"] if furn_mouths is not None else None,
         **({"no_cams": rb_core.cam_mask(rings, c["s"])} if rings else {}),
         kerbs=kerb.kerbs if kerb is not None else None, limits_reverse=limits_back,
-        **({"floodways": floodways} if floodways else {}), **({"posted": posted} if posted is not None else {}))
+        **({"floodways": floodways} if floodways else {}), **({"posted": posted} if posted is not None else {}),
+        **({"legs": {"L": sec["leg_left"], "R": sec["leg_right"]}} if "leg_left" in sec else {}))
     if posted_stats is not None:
         furn_stats["posted_signs"] = posted_stats
     if posted is not None:
@@ -1470,7 +1492,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     lines_built, off_lines = _rail_and_paths(work, c, sec, frame, dem, meshes, rb, built, crossed.get("built"),
                                              extra=crossed.get("footprint"), ramps=ramps_now, lines=not has_rail,
                                              solid_ok=solid_ok)
-    rail_meshes, line_stats = _railways(work, c, frame, meshes, off_lines, lines_built.banks)
+    rail_meshes, line_stats = _railways(work, c, sec, frame, meshes, off_lines, lines_built.banks)
     level = draw_crossings() if draw_crossings is not None else railways.Built([], None, {})
     meshes += lines_built.meshes + rail_meshes + level.meshes
     (out / RAILWAYS).unlink(missing_ok=True)

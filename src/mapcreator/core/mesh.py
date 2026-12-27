@@ -38,6 +38,7 @@ from mapcreator.core.textures import GRAVEL_TILE_M, ROAD_TILE_M
 
 VERGE_M = 2.0
 LEG_REACH_M = 0.25  # the least verge and skirt beside another leg of the route (`build_ribbon`'s `leg_l`)
+DECK_SKIRT_M = 0.15  # ...and the least skirt past a bridge's kerb strip there
 BANK_RUN = 12.0  # a footpath standing above the ground behind it eases down to it over this many times its height...
 BANK_MAX_M = 10.0  # ...and this far at most, on top of the ground's own fall (`_ease_to_path`)
 BANK_TAPER = 0.5  # how fast that run may change along the road
@@ -321,6 +322,11 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
             verge = np.where(use, np.minimum(np.where(use, width, 0.0), verge), verge)
             verge_h = np.where(use, edge_h + np.where(use, rise, 0.0), verge_h)
         wide = np.zeros(len(half), bool)
+        beside = np.zeros(len(half), bool)
+        if leg is not None and override is not None:  # past a deck's kerb strip, no further than half way either
+            beside = np.isfinite(override[0]) & np.isfinite(leg)
+            room = np.where(beside, leg, half) - half
+            reach = np.where(beside, np.minimum(reach, np.maximum(room, verge + DECK_SKIRT_M)), reach)
         ease = np.zeros(len(half))
         if path is not None:
             width, rise = (np.asarray(a, dtype=float) for a in path[:2])
@@ -335,8 +341,8 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
             for d in SKIRT_STEPS_M:
                 frac = (VERGE_M + d) / full
                 plain = half + reach * frac
-                if wide.any():  # from the footpath's back edge out to where the skirt reaches
-                    plain = np.where(wide, half + verge + (reach - verge) * (d / SKIRT_STEPS_M[-1]), plain)
+                if (wide | beside).any():  # from the footpath's or the kerb strip's back edge out to where the skirt reaches
+                    plain = np.where(wide | beside, half + verge + (reach - verge) * (d / SKIRT_STEPS_M[-1]), plain)
                 offs.append(plain)
                 hs.append(None)  # from the DEM
             return offs, hs, ease
