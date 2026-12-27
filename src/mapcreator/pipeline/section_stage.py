@@ -822,8 +822,9 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     at_kerb = getattr(region, "asphalt_footpaths", False)  # Tasmania's: asphalt, and hard against the kerb
     wrap = circuit_core.Wrap(c["s"], job.circuit)
     no_kerb = None
+    lip = np.maximum(half, kerbs_core.DIVIDED_KERB_TO_KERB_M / 2 - kerbs_core.CHANNEL_M)
+    blocked |= own_legs.met(c["s"], c["xy"], c["heading"], c["z"], lip, closed=job.circuit)
     if legs is not None:
-        lip = np.maximum(half, kerbs_core.DIVIDED_KERB_TO_KERB_M / 2 - kerbs_core.CHANNEL_M)
         no_kerb = {side: wrap.out(own_legs.no_kerb(lip, d)) for side, d in legs.items()}
     # A town stretch runs on past a circuit's join, so its kerbs are planned on the line wrapped past both ends.
     p = kerbs_core.plan(wrap.s, wrap.out(c["xy"]), wrap.out(c["heading"]), wrap.out(c["run"]),
