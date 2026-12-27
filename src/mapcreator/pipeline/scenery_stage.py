@@ -85,8 +85,8 @@ def _seed(job: Job) -> int:
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     region = job_region(job.waypoints)
     combined.clear(work.stage(STAGE))
-    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
-    sec = np.load(work.root / section_stage.STAGE / "section.npz")
+    c = work.arrays(profile_stage.STAGE, "centreline.npz")
+    sec = work.arrays(section_stage.STAGE, "section.npz")
     # The mesh stage's frame, worked out the same way, so the two stages can run side by side (runner.py).
     frame = mesh_stage.frame_for(c["xy"], c["z"])
     rng = np.random.default_rng(_seed(job))

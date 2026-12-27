@@ -260,8 +260,8 @@ def _title(runs: list[dict], track_id: str, place: race.Venue | None = None) -> 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     region = job_region(job.waypoints)
     scene = Scene.load(work.root / mesh_stage.STAGE)
-    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
-    sec = np.load(work.root / section_stage.STAGE / "section.npz")
+    c = work.arrays(profile_stage.STAGE, "centreline.npz")
+    sec = work.arrays(section_stage.STAGE, "section.npz")
     runs = work.read_json(route_stage.STAGE, "runs.json")
     place = race_track.venue(work)
     title = _title(runs, job.track_id, place)
