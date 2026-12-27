@@ -75,7 +75,7 @@ ROAD_SURVEY = "road_survey.npz"
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     region = job_region(job.waypoints)
     combined.clear(work.stage(STAGE))
-    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
+    c = work.arrays(profile_stage.STAGE, "centreline.npz")
     runs = work.read_json(route_stage.STAGE, "runs.json")
 
     # A circuit's widths, crown and camber are eased round past the join (`core.circuit`).
