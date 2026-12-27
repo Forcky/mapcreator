@@ -1073,7 +1073,7 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
     over = stub_closures.TopSurface(meshes, frame, [(*lo, *hi)], prefixes=OVER_THE_ROAD)
     built_road = validate.RoadSurface([_physics_node(m) for m in meshes if validate.is_road_mesh(m.name)])
 
-    # Set back from where cars run wide, a column is out where buildings may be, and on ground of any shape, as a mapped
+    # Set back from where cars run wide or cut in, a column is out where buildings may be, and on ground of any shape, as a mapped
     # one is at its own place.
     wide = np.flatnonzero(plan.wide["L"] | plan.wide["R"]) if plan.wide is not None else []
     around = [(*c["xy"][i] - WIDE_REACH_M, *c["xy"][i] + WIDE_REACH_M) for i in wide[::5]]
