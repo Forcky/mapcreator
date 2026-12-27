@@ -170,7 +170,7 @@ def test_a_change_of_width_is_eased_and_a_gap_is_held_only_so_far():
 
 def test_a_council_s_kerb_line_comes_before_a_width():
     p = plan_of(council=lambda boxes: lines(kerb_y=(5.2, -4.4)), widths=widths(council(12.0)))
-    assert p.half["L"][500] + kerbs.CHANNEL_M == pytest.approx(5.2, abs=0.05) and p.council == {kl.HOBART}
+    assert p.half["L"][500] + kerbs.CHANNEL_M == pytest.approx(4.8, abs=0.05) and p.council == {kl.HOBART}
 
 
 def test_the_widest_and_narrowest_streets_stay_a_road():

@@ -317,6 +317,31 @@ def test_a_faulty_ring_is_left_out_whole_and_a_faulty_exit_alone():
     assert rings_kept == [] and dropped_rings[0]["faults"] == ["joining: seam"]
 
 
+def test_what_can_t_be_built_is_left_out_and_never_fails_the_build():
+    _, _, _, p = divided()
+    (r,) = p["roundabouts"]
+
+    def build(state, bad=("joining",)):
+        for ring in state[1]:
+            for sp in ring["splitters"]:
+                if sp["end"] in bad:
+                    raise roundabouts.RingFault(ring["id"], f"its {sp['end']} splitter isn't simple", splitter=sp["end"])
+        return state
+
+    _, (kept,), result, _, dropped = roundabouts.settle(([], [r]), build, lambda *a: {})
+    assert [sp["end"] for sp in kept["splitters"]] == ["leaving"] and result[1] == [kept]
+    joining = next(sp for sp in r["splitters"] if sp["end"] == "joining")
+    assert [(d["reason"], d["junction"]) for d in dropped] == [("build", joining["junction"])]
+
+    def no_ring(state):
+        if state[1]:
+            raise roundabouts.RingFault(state[1][0]["id"], "no room for its island inside the kerb")
+        return state
+
+    _, kept, _, _, dropped = roundabouts.settle(([], [r]), no_ring, lambda *a: {})
+    assert kept == [] and [d["faults"] for d in dropped] == [["no room for its island inside the kerb"]]
+
+
 def test_masks_and_gate_intervals_cover_the_ring_s_stretch_of_the_road():
     found, c, sec, p = planned()
     r = p["roundabouts"][0]

@@ -13,7 +13,8 @@ junctions, which are built as pasture, afterwards (`strips`).
 
 PAVED_SHARE was set by OSM's land use beside 45 random roads (Dec 2026). It's reached on 41% of the ground mapped as
 retail, 22% of commercial, 12% of industrial, 6% of residential (terraces, mostly) and 0.1% of parks; at 0.35 residential
-is 11%. An estimate, and only of the look: it drives like the grass it replaces."""
+is 11%. An estimate, and only of the look: it drives like the grass it replaces. A street of close-set houses passes it too,
+so where a street has a nature strip (`core.kerbs`), what's behind that isn't a city centre's (`lawns`)."""
 
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ from scipy.ndimage import distance_transform_edt, gaussian_filter
 
 from mapcreator.core import grass, mesh
 from mapcreator.core.scene import LocalFrame, Mesh
+from mapcreator.core.unique_rows import unique_rows
 
 ROUND_M = 30.0  # the standard deviation of what's "round about"
 PAVED_SHARE = 0.40
@@ -40,9 +42,17 @@ REACH = 3.0  # of ROUND_M: how far the average looks
 class Roofs:
     """Which ground is a city centre's, from building footprints in metres. Worked out a tile at a time, for the tiles
     asked about. `forecourts`: other ground that's paved whatever stands about it, as shapes (petrol stations' and some car
-    parks'). `streets`: asphalt (`core.streets`, and car parks). `bare`: the same, unsealed."""
+    parks'). `streets`: asphalt (`core.streets`, and car parks). `bare`: the same, unsealed. `lawns`: the ground that isn't a
+    city centre's however much of it is under roofs, or None. `courts`, `ovals`: sports grounds, painted and mown."""
 
-    def __init__(self, footprints, forecourts=(), bare=(), streets=()) -> None:
+    def __init__(self, footprints, forecourts=(), bare=(), streets=(), lawns=None, courts=(), ovals=()) -> None:
+        self.courts = [g for g in courts if not g.is_empty]
+        self._courts = shapely.STRtree(self.courts)
+        self.ovals = [g for g in ovals if not g.is_empty]
+        self._ovals = shapely.STRtree(self.ovals)
+        self.lawns = lawns
+        if lawns is not None:
+            shapely.prepare(lawns)
         self.forecourts = [g for g in forecourts if not g.is_empty]
         self._yards = shapely.STRtree(self.forecourts)
         self.bare = [g for g in bare if not g.is_empty]
@@ -79,7 +89,7 @@ class Roofs:
     @property
     def edges(self) -> list[list]:
         """The shapes whose edges the ground is cut along (`mesh.cut_along`), those that lie on top first."""
-        return [self.streets, self.forecourts, self.bare]
+        return [g for g in (self.courts, self.streets, self.forecourts, self.bare, self.ovals) if g]
 
     def on_forecourt(self, xy: np.ndarray) -> np.ndarray:
         """Whether each point is on a petrol station's ground or a paved car park."""
@@ -87,15 +97,27 @@ class Roofs:
 
     def on_bare(self, xy: np.ndarray) -> np.ndarray:
         """Whether each point is on an unsealed car park, driveway or track."""
-        return _on(self._bare, xy) & ~self.on_street(xy)
+        xy = np.asarray(xy, dtype=float).reshape(-1, 2)
+        out = _on(self._bare, xy)
+        out[out] = ~self.on_street(xy[out])
+        return out
 
     def on_street(self, xy: np.ndarray) -> np.ndarray:
         """Whether each point is on asphalt."""
         return _on(self._streets, xy)
 
+    def on_court(self, xy: np.ndarray) -> np.ndarray:
+        """Whether each point is on a painted court."""
+        return _on(self._courts, xy)
+
+    def on_oval(self, xy: np.ndarray) -> np.ndarray:
+        """Whether each point is on a sports ground's grass."""
+        return _on(self._ovals, xy)
+
     def on_yard(self, xy: np.ndarray) -> np.ndarray:
         """Whether each point is on any of them."""
-        return self.on_forecourt(xy) | self.on_street(xy) | self.on_bare(xy)
+        return (self.on_forecourt(xy) | self.on_street(xy) | _on(self._bare, xy) | self.on_court(xy)
+                | self.on_oval(xy))
 
     def paved(self, xy: np.ndarray) -> np.ndarray:
         """Whether the ground at each point is a city centre's or a forecourt's."""
@@ -104,21 +126,25 @@ class Roofs:
         if not len(xy) or not len(self.footprints):
             return out
         tile = np.floor(xy / TILE_M).astype(int)
-        for key in np.unique(tile, axis=0):
+        for key in unique_rows(tile):
             paved = self._tile((int(key[0]), int(key[1])))
             if paved is None:
                 continue
             on = np.flatnonzero((tile == key).all(axis=1))
             col, row = np.minimum(((xy[on] - key * TILE_M) / CELL_M).astype(int), len(paved) - 1).T
-            out[on] |= paved[row, col]
+            here = paved[row, col] & ~self.on_oval(xy[on])
+            if self.lawns is not None:
+                here &= ~shapely.contains_xy(self.lawns, xy[on, 0], xy[on, 1])
+            out[on] |= here
         return out
 
 
 def _on(tree: shapely.STRtree, xy: np.ndarray) -> np.ndarray:
     xy = np.asarray(xy, dtype=float).reshape(-1, 2)
     out = np.zeros(len(xy), bool)
-    if len(tree) and len(xy):
-        out[tree.query(shapely.points(xy), "intersects")[0]] = True
+    near = np.flatnonzero(mesh.may_touch(tree.geometries, xy, xy))
+    if len(near):
+        out[near[tree.query(shapely.points(xy[near]), "intersects")[0]]] = True
     return out
 
 

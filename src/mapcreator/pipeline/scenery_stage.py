@@ -30,13 +30,14 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections import Counter
 from dataclasses import asdict
 
 import numpy as np
 import shapely
 
 from mapcreator.config import Settings
-from mapcreator.core import canopies, car_parks
+from mapcreator.core import canopies, car_parks, sports_grounds
 from mapcreator.core import coarse_ground, combined
 from mapcreator.core import damp as damp_core
 from mapcreator.core import mesh as base_mesh
@@ -51,6 +52,7 @@ from mapcreator.core import buildings as buildings_core
 from mapcreator.core import crossing_roads
 from mapcreator.core import gates as gates_core
 from mapcreator.core import kerbs as kerbs_core
+from mapcreator.core import mapped_trees as mapped_core
 from mapcreator.core import parked_cars
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import railways
@@ -67,7 +69,8 @@ from mapcreator.pipeline import drawn_once, mesh_stage, profile_stage, race_trac
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.esa import worldcover
 from mapcreator.providers.meta import canopy as meta_canopy
-from mapcreator.providers.base import OSM_BUILDING_HEIGHTS, OSM_BUILDINGS, OSM_FUEL, OSM_PARKING, OSM_STREETS
+from mapcreator.providers.base import (OSM_BUILDING_HEIGHTS, OSM_BUILDINGS, OSM_FUEL, OSM_PARKING, OSM_SPORTS, OSM_STREETS,
+                                       OSM_TREES)
 from mapcreator.regions import job_region
 
 log = logging.getLogger(__name__)
@@ -136,9 +139,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     buildings_note = None
     stations: list = []  # petrol stations, as mapped (`core.canopies`)
     parks: list = []  # and car parks (`core.car_parks`)
-    streets: list = []  # the ground of the streets, driveways and tracks beside the road (`core.streets`)
+    pitches: list = []  # and sports grounds (`core.sports_grounds`)
+    streets: list = []  # the ground of the streets, driveways, tracks and paths beside the road (`core.streets`)
     if region.buildings is not None:
-        bbox = centre.buffer(scenery.BUILDING_REACH_M).bounds
+        bbox = reach.scenery_box(xy)
         try:
             if region.building_records is not None:
                 records = region.building_records(bbox, settings)
@@ -150,8 +154,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if buildings_note is None and race_track.venue(work) is None:  # as the mesh stage paves them
             everything = [b.poly for b in records]
             parks = mesh_stage.mapped_car_parks(region, settings, xy, everything)
+            pitches = mesh_stage.mapped_sports_grounds(region, settings, xy)
             beside = mesh_stage.beside_streets(region, settings, xy, everything)
             streets = beside[streets_core.SEALED] + beside[streets_core.BARE]
+            streets += [g for kind in mesh_stage.beside_paths(region, settings, c, sec).values() for g in kind]
         records = scenery.select_buildings(records, xy, building_clear, scenery.BUILDING_REACH_M)
         footprints = [b.poly for b in records]
         stations = mesh_stage.petrol_stations(region, settings, xy) if records else []
@@ -189,6 +195,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             vegetation_note = "unavailable"
 
     canopy = region.canopy(settings) if region.canopy else None
+    tree_credits = []  # what the made-up trees stand by
     tree_region = centre.buffer(scenery.TREE_REACH_M).difference(road_clear)
     dropped = 0
     if canopy is not None:
@@ -206,6 +213,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         is_tree = cover.classes(cand[:, 0], cand[:, 1]) == worldcover.TREE
         source = "ESA WorldCover"
         attributions.append(worldcover.ATTRIBUTION)
+        tree_credits.append(worldcover.ATTRIBUTION)
         if settings.meta_canopy and is_tree.any():
             # WorldCover's 10 m tree class over-calls forest by about half; Meta/WRI's canopy map trims it to
             # within about 20% of LiDAR (mapcreator#8). Only a mask: it's too coarse to place or size a tree.
@@ -215,6 +223,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                 is_tree &= meta.canopy_near(cand[:, 0], cand[:, 1])
                 source = "ESA WorldCover + Meta/WRI canopy"
                 attributions.append(meta_canopy.ATTRIBUTION)
+                tree_credits.append(meta_canopy.ATTRIBUTION)
             except Exception as e:  # noqa: BLE001 - the mask only refines WorldCover; without it, WorldCover alone
                 log.warning("Meta/WRI canopy unavailable (%s: %s); trees from WorldCover alone", type(e).__name__, e)
                 source = "ESA WorldCover (Meta/WRI canopy unavailable)"
@@ -232,10 +241,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         keep = vmap.keep_made_up(trees.xy, tree_region, rng, mask_agreed=source.endswith("Meta/WRI canopy"))
         dropped, trees = int((~keep).sum()), trees.subset(keep)
     # Where the state has mapped its towns' trees one by one, those stand instead (`with_mapped`).
-    town_trees = None
+    town_trees, credited = None, len(attributions)
     if canopy is None:
         trees, town_trees = _town_trees(region, settings, trees, xy, tree_region, built, attributions,
                                          np.random.default_rng(_seed(job) ^ TOWN_SEED))
+    town_credits = attributions[credited:]
     # Mapped rivers, lakes and dams (`core.water`, drawn by the mesh stage, which runs beside this one): trees stand on
     # their banks.
     water, water_moved = _mapped_water(region, settings, xy, dem), 0
@@ -245,15 +255,33 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         trees, water_left_out = trees.moved_to(places).subset(dry), int((~dry).sum())
     else:
         water_left_out = 0
+    # Trees and rows of trees as OpenStreetMap maps them (`core.mapped_trees`), where no canopy model shows the real crowns,
+    # added after the made-up ones and in place of those they stand among. Their draws are their own, so no other changes.
+    mapped_fam, mapped_gone = None, None
+    if canopy is None:
+        trees, mapped_fam, mapped_gone = _mapped_trees(region, settings, trees, vmap, c, road_clear, footprints, water)
     # A council's street trees beside its own kerbs (`core.street_trees`), added after the others, and the generic
     # trees they replace in the reserve there, left out as a side road's are: after every tree has had its random draws.
     # The street trees draw from their own generator. So every other tree is exactly as it would be without them, and a
     # road without them is built exactly as before.
     street_rng = np.random.default_rng(_seed(job) ^ STREET_SEED)
+    credited = len(attributions)
     trees, street_fam, replaced, street_summary = _street_trees(region, settings, trees, c, sec, kerbed, road_clear,
                                                                 footprints, canopy is not None or trees.is_measured,
                                                                 attributions,
                                                                 street_rng, _standard_paths(work, kerbed))
+    council_credits = attributions[credited:]
+    council = street_fam != None if street_fam is not None else np.zeros(len(trees), bool)  # noqa: E711 - an array's None
+    as_mapped = np.zeros(len(trees), bool)
+    if mapped_fam is not None:  # each keeps the kind and the height it was given, as a council's tree does
+        as_mapped[:len(mapped_fam)] = mapped_fam != None  # noqa: E711
+        fixed = np.empty(len(trees), dtype=object)
+        fixed[:len(mapped_fam)] = mapped_fam
+        if street_fam is not None:
+            fixed[council] = street_fam[council]
+        street_fam = fixed
+        gone = np.r_[mapped_gone, np.zeros(len(trees) - len(mapped_gone), bool)]
+        replaced = gone if replaced is None else replaced | gone
     # On coarse ground the mesh stage carves the gully under a bridge's open span (`bridges.carved`): the trees there
     # stand on it. It runs beside this stage, so its plan is worked out here again, without side roads' mouths, which
     # only ever shorten an open span.
@@ -269,6 +297,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     ok = np.isfinite(ground)
     trees, ground = trees.subset(ok), ground[ok]
     street_fam = street_fam[ok] if street_fam is not None else None
+    council, as_mapped = council[ok], as_mapped[ok]
     replaced = replaced[ok] if replaced is not None else None
     street = street_fam != None if street_fam is not None else None  # noqa: E711 - an object array's None
     keep_trees = island_edges = None
@@ -346,17 +375,16 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     walls_cleared = 0
     if not walls_zone.is_empty and len(trees):
         shapely.prepare(walls_zone)
-        at_wall = shapely.contains_xy(walls_zone, trees.xy[:, 0], trees.xy[:, 1])
-        if street_fam is not None:
-            at_wall &= np.array([f is None for f in street_fam], bool)
+        at_wall = shapely.contains_xy(walls_zone, trees.xy[:, 0], trees.xy[:, 1]) & ~council
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~at_wall if keep_trees is None else keep_trees & ~at_wall
         walls_cleared = before - int(keep_trees.sum())
     # Nor in a street, a driveway or a track beside the road (`core.streets`), or in a mapped fence or wall
-    # (`core.mapped_fences`), but for a council's street trees; and no made-up one in a car park. A real one stands there,
-    # and no car is parked against it.
+    # (`core.mapped_fences`), but for a council's street trees; and no made-up one in a car park or on a sports ground. A
+    # real one stands there, and no car is parked against it. A mapped tree often stands at a fence, or among parked cars.
     streets_zone = shapely.union_all(streets).buffer(STREET_CLEAR_M) if streets else None
-    yards_zone = _with(streets_zone, shapely.union_all([p.shape for p in parks]) if parks and canopy is None else None)
+    yards_zone = _with(streets_zone, shapely.union_all([p.shape for p in parks + pitches])
+                       if parks + pitches and canopy is None else None)
     fenced = mesh_stage.mapped_fences(region, settings, c, sec)[0] if race_area is None else []
     yards_zone = _with(yards_zone, shapely.union_all([f.line for f in fenced]).buffer(FENCE_CLEAR_M) if fenced else None)
     if streets:
@@ -364,9 +392,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     yards_cleared = 0
     if yards_zone is not None and len(trees):
         shapely.prepare(yards_zone)
-        in_yard = shapely.contains_xy(yards_zone, trees.xy[:, 0], trees.xy[:, 1])
-        if street_fam is not None:
-            in_yard &= np.array([f is None for f in street_fam], bool)
+        in_yard = shapely.contains_xy(yards_zone, trees.xy[:, 0], trees.xy[:, 1]) & ~council
+        if as_mapped.any():
+            in_yard[as_mapped] = (shapely.contains_xy(streets_zone, *trees.xy[as_mapped].T) if streets_zone is not None
+                                  else False)
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~in_yard if keep_trees is None else keep_trees & ~in_yard
         yards_cleared = before - int(keep_trees.sum())
@@ -455,8 +484,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # was placed clear of it already.
         from mapcreator.core import street_trees as st
 
-        near = generic & ~st.clear_of_ramps(trees.xy, trees.height, xy, c["heading"], sec["half_left"],
-                                            sec["half_right"], kerbed)
+        near = ~council & ~st.clear_of_ramps(trees.xy, trees.height, xy, c["heading"], sec["half_left"],
+                                             sec["half_right"], kerbed)
         if keep_trees is not None:
             near &= keep_trees
         kerb_ramps_cleared = int(near.sum())
@@ -507,18 +536,29 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         narrowed = (trees.is_measured, edge - scenery.LANE_CLEAR_M[1], c["z"][station] - ground)
     fx, trunk_r, folded, hanging = _tree_fx(trees, ground, frame, rng, out, families, keep=keep_trees,
                                    street_families=street_fam, street_rng=street_rng, gardens=gardens,
-                                   garden_rng=garden_rng, settings=settings, narrowed=narrowed)
+                                    garden_rng=garden_rng, settings=settings, narrowed=narrowed)
     if hanging is not None:
         town_trees["over_the_road"] = int(hanging.sum())
         keep_trees = ~hanging if keep_trees is None else keep_trees & ~hanging
-    if street is not None:
-        kept = street if keep_trees is None else street[keep_trees]
-        street_summary["placed"] = int(kept.sum())
-        street_summary["cleared_by_side_roads"] = int(street.sum() - kept.sum())
-        fams = street_fam[street] if keep_trees is None else street_fam[street & keep_trees]
-        street_summary["by_family"] = species.counts(fams)
+    stand = np.ones(len(trees), bool) if keep_trees is None else keep_trees
+    if council.any():
+        street_summary["placed"] = int((council & stand).sum())
+        street_summary["cleared_by_side_roads"] = int((council & ~stand).sum())
+        street_summary["by_family"] = species.counts(street_fam[council & stand])
     if street_summary is not None and "placed" in street_summary:
         log.info("street trees: %s", _street_line(street_summary))
+    mapped_summary = {}
+    if (as_mapped & stand).any():
+        attributions.append(OSM_TREES)
+        mapped_summary = {"trees": int((as_mapped & stand).sum()), "made_up_replaced": int(mapped_gone.sum()),
+                          "by_family": species.counts(street_fam[as_mapped & stand])}
+        combined.write(out, "trees", [
+            combined.Item(shapely.MultiPoint(trees.xy[mine & stand]), credits, {"placed": how}) for mine, credits, how in (
+                (as_mapped, [OSM_TREES], "where mapped, or along a mapped row"), (council, council_credits, "as listed"),
+                (trees.is_measured, town_credits, "where the State has it"),
+                (~as_mapped & ~council & ~trees.is_measured, tree_credits, "made up within the mapped tree cover"))
+            if (mine & stand).any()],
+            region.to_lonlat())
     if keep_trees is not None:
         trees, ground = trees.subset(keep_trees), ground[keep_trees]
     edge, station = scenery.edge_distance(trees.xy, xy, c["heading"], sec["half_left"], sec["half_right"])
@@ -557,9 +597,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     parked_blocked = [g for g in (
         building_clear, side_roads_zone(scenery.BUILDING_CLEAR_M),
         junctions.zone(drive, c["s"], xy, FARM_DRIVE_CLEAR_M) if drive else None, ramps_zone, stops_zone, rail_zone, bases,
-        shapely.union_all([b.poly for b in records if b.kind != buildings_core.CANOPY]) if records else None,
-        shapely.union_all(canopies.forecourts(stations, records)) if stations else None) if g is not None]
+        *(b.poly for b in records if b.kind != buildings_core.CANOPY),
+        *(canopies.forecourts(stations, records) if stations else ())) if g is not None] if parks or pitches else []
     car_park_summary = _car_parks(parks, xy, trees.xy, out, attributions, sight, parked_blocked)
+    sports_summary = _sports_grounds(pitches, out, attributions, parked_blocked)
     damp_summary = _damp_road(region, settings, vmap, job, work, c, trees, ground, dem.sample, tunnel_plan, out,
                               attributions)
     textures = {"walls": out / "walls.png"}
@@ -593,8 +634,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         **({"shrubs": shrub_summary} if shrub_summary else {}),
         **({"farm_rows": farm_summary} if farm_summary else {}),
         **({"car_parks": car_park_summary} if car_park_summary else {}),
+        **({"sports_grounds": sports_summary} if sports_summary else {}),
         **({"damp_road": damp_summary} if damp_summary else {}),
         **({"street_trees": street_summary} if street_summary is not None else {}),
+        **({"mapped_trees": mapped_summary} if mapped_summary else {}),
         **({"kerb_ramps_cleared_of_trees": kerb_ramps_cleared} if kerb_ramps_cleared else {}),
         **({"spawns_cleared_of_trees": spawns_cleared} if spawns_cleared else {}),
         **({"pram_ramps_cleared_of_trees": pram_cleared} if pram_cleared else {}),
@@ -657,7 +700,17 @@ def _with(zone, extra):
 
 GARDEN_SEED = 0x6A4DE  # the deciduous garden trees' own generator: `_seed(job)` xor this
 STREET_SEED = 0x57EE7  # the street trees' own generator: `_seed(job)` xor this
+BESIDE_M = 50.0  # round a car park or a sports ground: past the furthest of its bays, posts and nets
 STREET_BUILDING_CLEAR_M = 0.5  # a street tree is left out within this of a building chosen (generic trees keep 3 m)
+
+
+def _at_buildings(xy: np.ndarray, footprints: list) -> np.ndarray:
+    """Whether each of some trees' places is within STREET_BUILDING_CLEAR_M of a building. Only the buildings a tree is
+    at are drawn round and joined: with all of a town's, that took two seconds."""
+    at = shapely.STRtree(footprints).query(shapely.points(xy), "dwithin", 2 * STREET_BUILDING_CLEAR_M)[1]
+    near = shapely.union_all([footprints[k].buffer(STREET_BUILDING_CLEAR_M) for k in np.unique(at).tolist()])
+    shapely.prepare(near)
+    return shapely.contains_xy(near, xy[:, 0], xy[:, 1])
 
 
 def _standard_paths(work: WorkDir, kerbed) -> bool:
@@ -666,6 +719,52 @@ def _standard_paths(work: WorkDir, kerbed) -> bool:
         return False
     found = work.read_json(section_stage.STAGE, section_stage.KERBS).get("footpath_source_m")
     return found is not None and not found["parcels"]
+
+
+def _mapped_trees(region, settings: Settings, trees: scenery.Trees, vmap, c, road_clear, footprints: list, water):
+    """The region's mapped trees and rows of trees (`core.mapped_trees`): `trees` with those added at the end; each tree's
+    family (None for the others), or None where there are none; and which of the trees they stand in place of."""
+    from scipy.spatial import cKDTree
+
+    if getattr(region, "mapped_trees", None) is None:
+        return trees, None, None
+    xy, line = c["xy"], shapely.LineString(c["xy"])
+    reach_zone = line.buffer(scenery.TREE_REACH_M)
+    try:
+        found = region.mapped_trees(reach_zone.bounds, settings)
+    except Exception as e:  # noqa: BLE001 - scenery, not the road
+        log.warning("mapped trees unavailable (%s: %s)", type(e).__name__, e)
+        return trees, None, None
+
+    def kind_at(points: np.ndarray) -> np.ndarray:
+        """The vegetation map's, and a street tree in a town (the kerbs' rule for one: `kerbs.TOWN_BUILDINGS`)."""
+        kinds = (vmap.families(points, np.full(len(points), mapped_core.HEIGHT_GUESS_M)) if vmap is not None
+                 else np.full(len(points), species.DRY_SMOOTH, dtype=object))
+        if len(footprints) < kerbs_core.TOWN_BUILDINGS or not len(points):
+            return kinds
+        houses = cKDTree(shapely.get_coordinates(shapely.centroid(footprints)))
+        count = houses.query_ball_point(points, kerbs_core.TOWN_RADIUS_M, return_length=True)
+        return np.where(count >= kerbs_core.TOWN_BUILDINGS, species.STREET, kinds)
+
+    new = mapped_core.planted(found, kind_at, reach_zone, line.buffer(mapped_core.NEAR_M))
+    if not len(new):
+        return trees, None, None
+    new.xy, keep = mapped_core.off_the_road(new.xy, road_clear)
+    if footprints:
+        keep &= ~_at_buildings(new.xy, footprints)
+    if water is not None:
+        new.xy, dry = water_core.onto_banks(water, new.xy, xy)
+        keep &= dry
+    if trees.is_measured.any():  # the State's own map has the trees there, each with its height
+        keep &= cKDTree(trees.xy[trees.is_measured]).query(new.xy)[0] > scenery.MAPPED_M
+    new = new.subset(keep)
+    if not len(new):
+        return trees, None, None
+    family = np.empty(len(trees) + len(new), dtype=object)
+    family[len(trees):] = new.family
+    gone = np.r_[mapped_core.replaced(trees.xy, new.xy), np.zeros(len(new), bool)]
+    return scenery.Trees(np.vstack([trees.xy, new.xy]), np.r_[trees.height, new.height],
+                         np.r_[trees.is_measured, np.zeros(len(new), bool)]), family, gone
 
 
 def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerbed, road_clear, footprints: list,
@@ -750,9 +849,7 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
         ok &= ~shapely.contains_xy(road_clear, placed.xy[:, 0], placed.xy[:, 1])
     clear = int((~ok).sum())
     if footprints and ok.any():
-        near = shapely.unary_union([b.buffer(STREET_BUILDING_CLEAR_M) for b in footprints])
-        shapely.prepare(near)
-        ok &= ~shapely.contains_xy(near, placed.xy[:, 0], placed.xy[:, 1])
+        ok &= ~_at_buildings(placed.xy, footprints)
     idx = placed.index[ok]
     where = st.zone(xy, heading, sec["half_left"], sec["half_right"], kerbed, sides, verge_m)
     if verge_m:
@@ -1079,6 +1176,12 @@ def _mapped_water(region, settings: Settings, xy: np.ndarray, dem):
         return None
 
 
+def _beside(shapes: list, blocked: list) -> shapely.Geometry:
+    """All of `blocked` that's within BESIDE_M of one of `shapes`, joined: what can matter to what stands on them."""
+    parts = shapely.get_parts(np.array(blocked, dtype=object))
+    return shapely.union_all(parts[np.unique(shapely.STRtree(parts).query(shapes, "dwithin", BESIDE_M)[1])])
+
+
 def _clear_of(area: shapely.Geometry, blocked: list) -> shapely.Geometry:
     """`area` less all of `blocked`. Only what touches it is taken: the houses near a city road go ten times further out
     than its ferns and bushes, and joining thousands of them took seconds."""
@@ -1327,13 +1430,31 @@ def _farm_rows(farmed, region, job: Job, c, sec, trees_xy: np.ndarray, ground, f
 CAR_PARKS = "car_parks.npz"  # the bays as planned, for the track stage; written where the track has any
 
 
+SPORTS = "sports_grounds.npz"  # the sports grounds' posts, nets and lines, for the track stage
+
+
+def _sports_grounds(pitches: list, out, attributions: list, blocked: list) -> dict:
+    """The sports grounds' posts, nets and lines planned for the track stage (`SPORTS`): a summary, {} without any."""
+    (out / SPORTS).unlink(missing_ok=True)
+    if not pitches:
+        return {}
+    attributions.append(OSM_SPORTS)
+    kit = sports_grounds.plan(pitches, _beside([p.shape for p in pitches], blocked))
+    if len(kit):
+        sports_grounds.save(out / SPORTS, kit)
+    summary = {"by_sport": dict(Counter(p.sports[0] if p.sports else "" for p in pitches).most_common()),
+               "by_ground": dict(Counter(p.ground for p in pitches).most_common())}
+    log.info("sports grounds: %s", json.dumps(summary))
+    return summary
+
+
 def _car_parks(parks: list, xy: np.ndarray, trees_xy: np.ndarray, out, attributions: list, sight, blocked: list) -> dict:
     """The car parks' bays planned for the track stage (`CAR_PARKS`): a summary, {} where the track has no car park."""
     (out / CAR_PARKS).unlink(missing_ok=True)
     if not parks:
         return {}
     attributions.append(OSM_PARKING)
-    planned = car_parks.plan(parks, xy, shapely.union_all(blocked), trees_xy)
+    planned = car_parks.plan(parks, xy, _beside([p.shape for p in parks], blocked), trees_xy)
     if sight is not None and len(planned):
         hidden = stub_closures.sight_blocked(sight, planned.xy, np.full(len(planned), parked_cars.TALLEST_M))
         planned.car[hidden] = -1

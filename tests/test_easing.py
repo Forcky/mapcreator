@@ -115,6 +115,13 @@ def test_a_finish_on_the_wrong_side_of_a_divided_road_moves_across(tmp_path, mon
     builds(preview, divided(), tmp_path, monkeypatch)
 
 
+def test_what_the_router_said_is_kept(monkeypatch):
+    router = dev(divided())
+    route = router._route
+    monkeypatch.setattr(router, "_route", lambda *a, **how: {**route(*a, **how), "eased": [routing.BY_ROAD]})
+    assert router.preview([at(1700, 9), at(3500, 0)])["eased"] == [routing.BY_ROAD, easing.START_MOVED]
+
+
 def test_both_ends_can_be_on_the_wrong_side():
     preview = dev(divided()).preview([at(900, 9), at(3000, 9)])
     # West all the way would be the wrong way: east needs both ends moved.
