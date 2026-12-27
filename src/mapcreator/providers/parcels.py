@@ -116,12 +116,12 @@ def arcgis_features(url: str, bbox, epsg: int, out_fields: str, settings: Settin
     return features
 
 
-def wfs_features(url: str, type_name: str, bbox, epsg: int, properties: str, settings: Settings, *, cache: str,
+def wfs_features(url: str, type_name: str, bbox, epsg: int, properties: str, settings: Settings, *, cache: str | None,
                  page: int, sort_by: str) -> list[dict]:
     """A WFS 2.0 feature type's features (GeoJSON) intersecting the box, in `epsg`, paged with startIndex and
-    cached. GeoServer reports a failed request as an XML exception, which raises `ServiceError` after the retries."""
-    path = cache_path(settings, cache, bbox, epsg, type_name + properties)
-    features = cache_io.read_json(path)
+    cached (`cache` None: not, where the caller keeps its own). GeoServer reports a failed request as an XML exception, which raises `ServiceError` after the retries."""
+    path = cache_path(settings, cache, bbox, epsg, type_name + properties) if cache else None
+    features = cache_io.read_json(path) if path else None
     if features is not None:
         return features
     features, start = [], 0
@@ -148,7 +148,8 @@ def wfs_features(url: str, type_name: str, bbox, epsg: int, properties: str, set
         if not batch or (len(features) >= matched if isinstance(matched, int) else len(batch) < page):
             break
         start += len(batch)
-    cache_io.write_json(path, features)
+    if path:
+        cache_io.write_json(path, features)
     return features
 
 
