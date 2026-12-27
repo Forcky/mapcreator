@@ -38,7 +38,7 @@ This repository is written to be published, and `tests/test_private_markers.py` 
 Every track is built only from data that may be redistributed. `docs/data-sources.md` has the rules and the sources in use. In short:
 
 - Each data source is a provider under `src/mapcreator/providers/`. It declares its licence, its attribution text, and whether derived content may ship in a track.
-- No Google, Esri, Bing or Mapbox content. No NoDerivatives (ND) imagery as textures, and no NonCommercial data.
+- No Google, Esri, Bing or Mapbox content, but for Microsoft's building outlines, which Microsoft itself gives away under the ODbL (`providers/overture/buildings.py`). No NoDerivatives (ND) imagery as textures, and no NonCommercial data.
 - Check licences, attribution wording and file formats against primary sources: the licence text, the dataset's own page, the format's reference. Say in the pull request where you checked.
 - Code ported from another project keeps a provenance header (source URL, licence, commit) and gets an entry in `THIRD_PARTY_NOTICES.md`. Don't copy code from a repository without a licence. For MS-PL sources such as Content Manager's AcTools, re-implement the format from a description; don't copy the code.
 
