@@ -148,7 +148,9 @@ JUNCTION_CLEAR = (("guard rails", ("RAIL_", "1WALL_RAIL_"), "mouth"),
                   ("bus stop colliders", ("1WALL_BUSSTOP_",), "mouth"),
                   # The street lights' columns, kept off the same mouths (`core.street_lights`); their arms reach over
                   # the road.
-                  ("street light column colliders", ("1WALL_STREETLIGHT_",), "mouth"))
+                  ("street light column colliders", ("1WALL_STREETLIGHT_",), "mouth"),
+                  # The mapped fences and walls, cut where a side road opens (`core.mapped_fences`).
+                  ("fences", ("FENCING_", "1WALL_FENCE_"), "mouth"))
 
 
 # The closures on the stubs (`core.stub_closures`): their visual meshes, and their colliders, which are solid (WALL).
@@ -316,7 +318,7 @@ AI_KERB_MIN_M = racing_line.EDGE_MARGIN_M + kerbs.AI_EXTRA_M - kerbs.CHANNEL_M -
 SPAWN_KERB_MIN_M = 0.5  # every spawn at least this clear of a kerb's ramp, between the kerbs
 # What stands on a footpath and must keep off the ramp: tree trunks', signal posts' and signs' colliders.
 KERB_COLLIDERS = (TRUNK_MESH, "1WALL_SIGNAL_", "1WALL_SIGN_", "1WALL_PARKING_", "1WALL_BUSSTOP_",
-                  "1WALL_STREETLIGHT_")
+                  "1WALL_STREETLIGHT_", "1WALL_FENCE_")
 
 
 def kerb_checks(rep: Report, label: str, data: dict, dummies: dict, line: ai_line.AiLine) -> None:
@@ -939,6 +941,10 @@ def _grid_in(area: shapely.Geometry, step: float) -> np.ndarray:
 # quarters of its length; and only within GROUND_NEAR_M of a road, which keeps the world's edge, hundreds of metres out
 # (`core.reach.TERRAIN_M`), out of it.
 GROUND_PROBE_M = 0.02
+# Two triangles that meet along a line where only one of them has a corner part there by the rounding of the file's 32-bit
+# numbers, a tenth of a millimetre. A point that falls right on such a line isn't in a hole: this far to each side it's on
+# the ground.
+GROUND_SEAM_M = 0.001
 GROUND_NEAR_M = 100.0
 
 
@@ -954,26 +960,18 @@ def ground_holes(data: dict, near_m: float = GROUND_NEAR_M) -> tuple[np.ndarray,
     Pieces of ground meet along shared vertices, so an edge only one triangle has (an open edge, its corners matched
     to the millimetre) is the world's edge, an edge of a piece lying over another (covered beyond it), or a hole's.
     Returns the uncovered points (AC x/z) and how many open edges were looked at."""
-    tris = [nd["vertices"]["pos"].astype(float)[nd["indices"].reshape(-1, 3)] for nd in data["nodes"]
-            if nd["class"] == 2 and is_ground_mesh(nd["name"])]
+    ground = [nd for nd in data["nodes"] if nd["class"] == 2 and is_ground_mesh(nd["name"])]
     roads = [nd["vertices"]["pos"][:, [0, 2]].astype(float) for nd in data["nodes"]
              if nd["class"] == 2 and is_road_mesh(nd["name"])]
-    if not tris or not roads:
+    if not ground or not roads:
         return np.zeros((0, 2)), 0
-    tri = np.concatenate(tris)
-    xz = tri[:, :, [0, 2]]
-    area = ((xz[:, 1, 0] - xz[:, 0, 0]) * (xz[:, 2, 1] - xz[:, 0, 1])
-            - (xz[:, 2, 0] - xz[:, 0, 0]) * (xz[:, 1, 1] - xz[:, 0, 1]))
-    flat = tri[np.abs(area) > 1e-9]  # a wall standing in the ground covers nothing in plan
-    vid = _same_corners(np.round(flat.reshape(-1, 3) * 1000).astype(np.int64)).reshape(-1, 3)
-    a, b = vid, np.roll(vid, -1, axis=1)  # each triangle's edges k -> k + 1
-    lo, hi = np.minimum(a, b).ravel(), np.maximum(a, b).ravel()
-    key = lo * (int(vid.max()) + 1) + hi
-    _, inv, count = np.unique(key, return_inverse=True, return_counts=True)
-    edge = np.flatnonzero(count[inv] == 1)  # as (triangle * 3 + k)
-    t, k = edge // 3, edge % 3
-    fxz = flat[:, :, [0, 2]]
-    p, q, r = fxz[t, k], fxz[t, (k + 1) % 3], fxz[t, (k + 2) % 3]
+    # A long road's ground has millions of triangles, so what's worked out for all of them at once is kept to a few
+    # numbers each: their corners as places in one list of points, and never the corners' positions.
+    pos = np.concatenate([nd["vertices"]["pos"] for nd in ground])  # float32, as in the file
+    first = np.cumsum([0] + [len(nd["vertices"]["pos"]) for nd in ground])
+    flat = np.concatenate([_covering(nd) + at for nd, at in zip(ground, first)]).astype(np.int32)
+    p, q, r = (pos[c][:, [0, 2]].astype(float) for c in _open_edges(pos, flat))
+    del flat
     near = cKDTree(np.concatenate(roads)).query((p + q) / 2, distance_upper_bound=near_m, workers=cpus.count())[0]
     p, q, r = p[near <= near_m], q[near <= near_m], r[near <= near_m]
     if not len(p):
@@ -983,11 +981,46 @@ def ground_holes(data: dict, near_m: float = GROUND_NEAR_M) -> tuple[np.ndarray,
     out *= np.where(((r - p) * out).sum(axis=1) > 0, -1.0, 1.0)[:, None]  # away from the triangle
     probes = np.concatenate([p + d * f + out * GROUND_PROBE_M for f in (0.25, 0.5, 0.75)])
     # Only the triangles that could cover a probe.
-    cen = xz.mean(axis=1)
-    reach = np.hypot(*(xz - cen[:, None, :]).transpose(2, 0, 1)).max(axis=1)
-    gap = cKDTree(probes).query(cen, workers=cpus.count())[0]
-    cover = _Cover(tri[gap <= reach + 0.01])
-    return probes[np.isnan(cover.top(probes))], len(p)
+    beyond, reachable = cKDTree(probes), []
+    for nd in ground:
+        tri = nd["vertices"]["pos"].astype(float)[nd["indices"].reshape(-1, 3)]
+        xz = tri[:, :, [0, 2]]
+        cen = xz.mean(axis=1)
+        reach = np.hypot(*(xz - cen[:, None, :]).transpose(2, 0, 1)).max(axis=1)
+        reachable.append(tri[beyond.query(cen, workers=cpus.count())[0] <= reach + 0.01])
+    cover = _Cover(np.concatenate(reachable))
+    holes = probes[np.isnan(cover.top(probes))]
+    around = holes[:, None, :] + GROUND_SEAM_M * np.array([(1, 0), (-1, 0), (0, 1), (0, -1)])
+    bare = np.isnan(cover.top(around.reshape(-1, 2))).reshape(-1, 4)  # two of the four are, on a seam along an axis
+    return holes[bare.sum(axis=1) > 2], len(p)
+
+
+def _covering(nd: dict) -> np.ndarray:
+    """A mesh's triangles, as three places each in its vertices, but for those that cover nothing in plan (a wall
+    standing in the ground)."""
+    idx = nd["indices"].reshape(-1, 3).astype(np.int64)
+    xz = nd["vertices"]["pos"][:, [0, 2]].astype(float)[idx]
+    area = ((xz[:, 1, 0] - xz[:, 0, 0]) * (xz[:, 2, 1] - xz[:, 0, 1])
+            - (xz[:, 2, 0] - xz[:, 0, 0]) * (xz[:, 1, 1] - xz[:, 0, 1]))
+    return idx[np.abs(area) > 1e-9]
+
+
+def _open_edges(pos: np.ndarray, tri: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The edges only one triangle has, matched to the millimetre: each one's two ends and its triangle's third corner,
+    as places in `pos`, in the triangles' order."""
+    used = np.unique(tri)
+    at = np.zeros(len(pos), dtype=np.int64)
+    at[used] = _same_corners(np.round(pos[used].astype(float) * 1000).astype(np.int64))
+    many = int(at.max(initial=0)) + 1
+    a, b = at[tri], at[np.roll(tri, -1, axis=1)]  # each triangle's edges k -> k + 1
+    key = np.minimum(a, b).ravel() * many + np.maximum(a, b).ravel()
+    del a, b
+    order = np.argsort(key)
+    key = key[order]
+    new = np.concatenate([[True], key[1:] != key[:-1], [True]])  # where a run of the same edge begins
+    edge = np.sort(order[new[1:] & new[:-1]])  # as (triangle * 3 + k)
+    t, k = edge // 3, edge % 3
+    return tri[t, k], tri[t, (k + 1) % 3], tri[t, (k + 2) % 3]
 
 
 def _same_corners(corners: np.ndarray) -> np.ndarray:
@@ -1055,6 +1088,7 @@ def stub_check(st: dict, s, xy, heading, half_l, half_r, frame) -> StubCheck:
 # round the road, and one on it is a fault to fix, not to hide.
 NET_COLLIDERS = (("tree", TRUNK_MESH), ("power", POWER_COLLIDER), ("signal post", "1WALL_SIGNAL_"),
                  ("regulatory sign post", "1WALL_SIGN_"), ("parking sign post", "1WALL_PARKING_"),
+                 ("parked car", "1WALL_PARKED_"),
                  ("bus stop post and shelter", "1WALL_BUSSTOP_"), ("silo, tank and tower", LANDMARK_COLLIDER))
 
 

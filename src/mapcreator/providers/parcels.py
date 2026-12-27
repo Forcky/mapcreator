@@ -29,6 +29,7 @@ import shapely
 
 from mapcreator.config import Settings
 from mapcreator.providers import cache as cache_io
+from mapcreator.providers import refused
 from mapcreator.providers.base import Attribution
 
 
@@ -61,8 +62,8 @@ def _get(url: str, params: dict, settings: Settings, what: str, tries: int = 4) 
             r = httpx.get(url, params=params, timeout=90, headers={"User-Agent": settings.user_agent})
             r.raise_for_status()
             return r
-        except httpx.HTTPError:
-            if attempt == tries - 1:
+        except httpx.HTTPError as e:
+            if attempt == tries - 1 or refused.by_proxy(e):
                 raise
             time.sleep(5 * (attempt + 1))
     raise RuntimeError(f"unreachable ({what})")

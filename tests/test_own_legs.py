@@ -51,8 +51,32 @@ def test_two_legs_closer_than_their_widths_keep_off_each_other(apart):
         return strip(out, ribbon.road_cols).intersection(strip(back, slice(None))).area
 
     plain = mesh.build_ribbon(xy, z, heading, straight, half, half, **kw)
-    kept = mesh.build_ribbon(xy, z, heading, straight, left, half, **kw, leg_l=legs["L"], leg_r=legs["R"])
+    beside = dict(leg_l=legs["L"], leg_r=legs["R"])
+    kept = mesh.build_ribbon(xy, z, heading, straight, left, half, **kw, **beside)
     assert over(plain) > 50.0 and over(kept) < 0.01
+
+
+def test_a_bridge_s_skirt_and_the_guard_rails_stop_half_way_to_the_other_leg_too():
+    # The City West Link in Sydney, up one side and back down the other (Dec 2026): grass covered 2 m of the other
+    # leg's lane along a bridge, and its guard rails stood half a metre in the lane.
+    xy = out_and_back(7.4)
+    s, heading, z = road(xy)
+    legs = own_legs.half_way(s, xy, heading, z, 9.7)
+    half = np.full(len(s), 3.7)
+    left = own_legs.narrowed(half, legs["L"], 1.0)
+    straight, slope = np.zeros(len(s)), np.full(len(s), 0.03)
+    strip = (np.where((s > 80) & (s < 220), 1.0, np.nan), np.zeros(len(s)))  # its kerb strip, under the parapet
+    rb = mesh.build_ribbon(xy, z, heading, straight, left, half, slope, slope, lambda e, n: np.zeros(len(e)),
+                           verge_l=strip, leg_l=legs["L"], leg_r=legs["R"])
+    on = (s > 90) & (s < 210)
+    past = np.hypot(rb.e[:, 0] - xy[:, 0], rb.n[:, 0] - xy[:, 1])[on]  # the skirt's outer edge
+    assert np.all(past < (2 * legs["L"] - left)[on])  # short of the other leg's road
+    across = np.hypot(rb.e - xy[:, :1], rb.n - xy[:, 1:])[on][:, :rb.road_cols.start + 1]
+    assert np.all(np.diff(across, axis=1) < 0)  # its columns still in order
+
+    beyond = own_legs.barrier_beyond(left, legs["L"], 1.0)
+    assert np.all((left + beyond)[on] < legs["L"][on]) and beyond.min() >= own_legs.BARRIER_CLEAR_M
+    assert np.all(own_legs.barrier_beyond(half, legs["R"], 1.0) == 1.0)  # where nothing's beside, as it was
 
 
 def test_a_hairpin_a_crossing_and_legs_that_meet_are_left_alone():
@@ -73,6 +97,20 @@ def test_a_hairpin_a_crossing_and_legs_that_meet_are_left_alone():
     apart = out_and_back(6.7)
     s, heading, z = road(apart)
     assert not np.isfinite(own_legs.half_way(s, apart, heading, np.where(s > s[-1] / 2, 6.0, 0.0), 9.7)["L"]).any()
+
+
+def test_legs_that_come_a_little_nearer_for_a_few_metres_are_still_two_legs():
+    # A divided street in Ballarat (Dec 2026): 5.4 m apart, and 4.85 m for a few metres. One leg's grass covered half the
+    # other's lane for 70 m, as neither knew of the other.
+    xy = out_and_back(5.4)
+    s, heading, z = road(xy)
+    near = np.exp(-((s - 100.0) / 6.0) ** 2)
+    xy = xy + np.column_stack([0 * s, np.sign(xy[len(xy) // 2, 1] - xy[0, 1]) * 0.55 * near])
+    legs = own_legs.half_way(s, xy, heading, z, 9.7)["L"]
+    assert np.isfinite(legs[(s > 20) & (s < 280)]).all()
+    assert legs.min() == pytest.approx(4.85 / 2, abs=0.02)
+    half = own_legs.narrowed(np.full(len(s), 2.0), legs, 1.0)
+    assert np.all(half < legs) and half.min() > 1.9  # its verge has room, and the lane keeps nearly all its width
 
 
 def test_a_road_with_one_leg_is_as_it_was():
