@@ -46,6 +46,8 @@ KINDS = (TURBINE, MAST, WATER_TOWER, TANK, SILO, LIGHTHOUSE, WINDPUMP, WINDMILL,
 VIEW_M = {TURBINE: 6000.0, MAST: 3000.0, CHIMNEY: 3000.0, COOLING_TOWER: 5000.0, LIGHTHOUSE: 3000.0, SILO: 2000.0,
           WATER_TOWER: 2000.0}
 VIEW_PER_M = 40.0
+# A wind turbine with this many buildings this near is one on a city roof, never a wind farm's (`out_of_town`).
+TOWN_BUILDINGS, TOWN_M = 15, 250.0
 MAX_FAR = 200  # past the track's own ground, the nearest this many
 FAR_DETAIL_M = 900.0  # a lattice further than this from the road is drawn with fewer, thicker members
 
@@ -228,6 +230,22 @@ def complete(found: Sequence[Landmark]) -> list[Landmark]:
 def view_m(a: Landmark) -> float:
     """How far from the road it's drawn, past the track's own ground; 0 for a kind that isn't."""
     return min(VIEW_M.get(a.kind, 0.0), VIEW_PER_M * a.height)
+
+
+def out_of_town(found: Sequence[Landmark], buildings: np.ndarray, town: Callable | None = None) -> list[Landmark]:
+    """`found`, before `complete`, less the wind turbines nothing says the size of among TOWN_BUILDINGS or more
+    `buildings` (their middles) within TOWN_M, or where the country past them (`town`: easting, northing to whether
+    there) is a town's: small ones on roofs. Two of them in central Perth stood 145 m tall at a wind farm's typical
+    size."""
+    tree = cKDTree(buildings) if len(buildings) else None
+
+    def on_a_roof(a: Landmark) -> bool:
+        if a.kind != TURBINE or a.rotor or a.hub or a.height:
+            return False
+        near = len(tree.query_ball_point(a.xy, TOWN_M)) if tree is not None else 0
+        return near >= TOWN_BUILDINGS or (town is not None and bool(np.any(town(*a.xy))))
+
+    return [a for a in found if not on_a_roof(a)]
 
 
 def once(found: Sequence[Landmark]) -> list[Landmark]:

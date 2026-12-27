@@ -15,7 +15,8 @@ like any other, so `core.stubs` closes it. The rest are this module's.
 **The plan** (`plan`, run by the section stage; `03_section/roundabouts.json`, its format in docs/ac-format.md):
 - **The ring's line:** the mapped ring from where the route leaves it, round to where it joins it, carried on
   EXTEND_M back along the route's own arc at each end, and smoothed as the route is (`centreline.smooth`). At each
-  end its first EASE_M are moved so its inner edge starts just inside the road's edge (FIT_INSIDE_M): where the
+  end its first EASE_M are moved so its inner edge starts just inside the road's edge (FIT_INSIDE_M; further in where
+  the smoothing pulls it out again, FIT_TRIES): where the
   route leaves the ring the two part along the inner edge, not with a step (the route's line is up to 3 m off the
   mapped ring on small rings). Its rows are a metre apart.
 - **Width, surface and look** by the road's rules (`core.section`): each of the ring's ways' tagged or class-default
@@ -25,9 +26,12 @@ like any other, so `core.stubs` closes it. The rest are this module's.
   cross-fall near the road (`stubs.BLEND_M`, longer where the ring sits well above or below the road), so where they
   meet the ring is the road's surface carried on.
 - **The two ends** (`_end`) are joined to the road as a side road's stub is (`core.stubs`): where each of the ring's
-  edges leaves the road's edge, a flare tangent to both (8 m, the route's corner radius; capped as a stub's are),
+  edges leaves the road's edge, a flare tangent to both (a splitter's nose, 4 m; capped as a stub's are),
   and between them the throat, triangulated over the road's own edge vertices. The road's edge rows between the
   flares are the mouth. The flare on the island's side is short: there the ring's inner edge peels off the road's.
+- **Small rings** (`FITS`): most town roundabouts are too small for those flares and still have ribbon left for their
+  exits. A ring is planned with less and less room for its ends and exits until every exit fits, and drawn with the
+  roomiest that has them all, else the one with the most.
 - **The island:** inside the ring's inner edge and the road's island-side edge, between the two ends. Its edge is
   every vertex of the road's edge, the island-side flares and the ring's inner edge, shared exactly. Its first
   ISLAND_APRON_M is a concrete apron, flush with the road's edge and falling ISLAND_APRON_FALL towards the island (a
@@ -105,17 +109,33 @@ FORMAT_VERSION = 1
 EXTEND_M = 25.0  # the ring's line carries on this far back along the route's arc at each end, at most
 EXTEND_SHARE = 0.4  # and never more than this share of the route's arc
 FIT_INSIDE_M = 0.3  # at each end the ring's inner edge starts this far inside the road's edge
+FIT_TRIES = 4  # smoothed, the line may start further out than that: its ends are aimed further in, this often at most
 EASE_M = 15.0  # and eases back onto the mapped ring over this, past where the route leaves it
 DEM_SMOOTH_M = stubs.DEM_SMOOTH_M
 WIDTH_EASE_M = 30.0
-MIN_RIBBON_M = 10.0  # a ring with less than this of its own ribbon between its ends isn't drawn
 CORNER_WITHIN_M = 40.0  # each of the ring's edges must leave the road's edge within this of its centreline
-# The flares where the ring meets the road are a splitter island's nose, tighter than a side road's corner (8 m): so
-# the throats stay short and leave the ring's own ribbon room for its exits. Not under stubs.FLARE_MIN_RADIUS_M, or
-# a flare's verge would fold over itself.
-END_FLARE_RADIUS_M = 4.0
-# An exit that doesn't fit on the ring with a side road's 8 m flares tries again with these shares of them.
-EXIT_FLARE_SCALES = (1.0, 0.5)
+
+
+@dataclass(frozen=True)
+class Fit:
+    """How much room a ring's ends and exits are given (`FITS`)."""
+    ribbon_m: float  # the least of its own ribbon between its ends
+    end_radius_m: float  # the flares where the ring meets the road: a splitter island's nose, tighter than a side
+    # road's corner (8 m), so the throats stay short and leave the ring's own ribbon room for its exits
+    exit_scales: tuple[float, ...]  # an exit tries a side road's flares (8 m), then these shares of them
+    least_radius_m: float  # and no flare is tighter than this
+    extend_share: float = EXTEND_SHARE  # the ring's line reaches back along the route's arc by no more of it than this
+
+
+# A ring is drawn by the first of these that has room for all its exits, else the one with room for the most. Town
+# roundabouts are small, most of 5 to 11 m radius: of 69 driven by test routes (Canberra, Hobart, Launceston and the
+# towns round them, Dec 2026) the first alone drew 27, only 10 of them with every exit; the five draw 67, 62 with every
+# exit.
+FITS = (Fit(10.0, 4.0, (1.0, 0.5), stubs.FLARE_MIN_RADIUS_M),
+        Fit(4.0, 2.0, (1.0, 0.5, 0.3), 2.0),
+        Fit(2.0, 1.0, (1.0, 0.5, 0.3, 0.15), 1.0),
+        Fit(2.0, 1.0, (1.0, 0.5, 0.3, 0.15), 1.0, extend_share=0.2),
+        Fit(1.0, 0.4, (1.0, 0.5, 0.3, 0.15, 0.05), 0.4, extend_share=0.15))
 # The island's apron: a concrete band this wide inside its edge, flush with the road there and falling this much a
 # metre towards the island, before the kerb. In game (11 Nov), with the kerb flush against the road's edge, a car on
 # Sugarloaf Road's 10 m ring took its inside wheels onto the kerb at the apex, where the racing line comes within
@@ -130,6 +150,8 @@ ISLAND_LATTICE_M = 3.0  # the island's grass has a point every this many metres 
 ISLAND_POINT_CLEAR_M = 1.0  # kept this far from the kerb, so no sliver triangles
 TREES_INNER_RADIUS_M = 15.0  # an island at least this big (its inner radius) may have trees, clear of its edge
 SMALL_RING_M = 10.3  # the preview warns of a ring this small or smaller: the largest that failed in the survey
+# An exit skipped for one of these had no room on the ring: a ring with one tries the next of `FITS`.
+NO_ROOM = ("road_end", "corner", "skew", "flare", "short", "overlaps")
 EXIT_ID_BASE = 100000  # the ring's exits are side roads too; their ids are this plus 100 times the ring's, plus k
 KERB_MATERIAL = "kerb"
 KERB_TEXTURE = "kerb"
@@ -169,10 +191,17 @@ def _ring_widths(ring: dict, width_factor: float) -> tuple[np.ndarray, list[dict
         unsealed = sec.loose(surface)
         width, source = sec.width_from_tags(tags, unsealed=unsealed)
         looks.append({"surface": surface, "width_m": width * width_factor, "mapped_m": width, "source": source,
-                      "style": sec.style_for(surface, sec.single_lane(tags, width, unsealed))})
+                      "style": sec.style_for(surface, _one_lane(tags) if not unsealed else
+                                             sec.single_lane(tags, width, unsealed))})
     n = len(ring["ring"]) - (1 if ring.get("closed") else 0)
     seg_way = ring.get("segment_way") or [0] * n
     return np.array([looks[k]["width_m"] for k in seg_way], float), looks
+
+
+def _one_lane(tags: dict) -> bool:
+    """Whether a ring is one lane round: it has no line down its middle, unless it's mapped as two lanes or more."""
+    lanes = str(tags.get("lanes") or "")
+    return not (lanes.isdigit() and int(lanes) >= 2)
 
 
 @dataclass
@@ -200,7 +229,7 @@ class _Rows:
 
 # -- one end: where the ring leaves the road ------------------------------------------------------------------------
 
-def _end(rows: _Rows, m: stubs._Mainline, near: stubs._Near, side: str, island_es: float,
+def _end(rows: _Rows, m: stubs._Mainline, near: stubs._Near, side: str, island_es: float, fit: Fit,
          scale: float = 1.0) -> tuple[dict | None, str | None]:
     """Where the ring (its rows from deep in the road outwards) leaves the road on `side`: as a side road's stub does
     (`stubs._candidate`), a flare either side between the road's edge and the ring's, and the throat between them.
@@ -234,7 +263,7 @@ def _end(rows: _Rows, m: stubs._Mainline, near: stubs._Near, side: str, island_e
         half_tan = math.tan(alpha / 2)
         if half_tan < 1e-3:
             return None, "skew"
-        radius = max(min(END_FLARE_RADIUS_M, stubs.FLARE_MAX_M * half_tan) * scale, stubs.FLARE_MIN_RADIUS_M)
+        radius = max(min(fit.end_radius_m, stubs.FLARE_MAX_M * half_tan) * scale, fit.least_radius_m)
         tangent = radius / half_tan
         if tangent > stubs.FLARE_MAX_TANGENT_M:
             return None, "skew"
@@ -284,7 +313,7 @@ def _end(rows: _Rows, m: stubs._Mainline, near: stubs._Near, side: str, island_e
             or not all(f["shape_ok"] for f in flares.values())
             or not shapely.union(throat, road).buffer(0.01).contains(shapely.MultiPoint(inside or [rows.xy[first]]))):
         if scale > stubs.SHRINK ** 2 - 1e-9:
-            return _end(rows, m, near, side, island_es, scale * stubs.SHRINK)
+            return _end(rows, m, near, side, island_es, fit, scale * stubs.SHRINK)
         return None, "flare"
     p0 = np.array([np.interp(d0, de, rows.xy[:, 0]), np.interp(d0, de, rows.xy[:, 1])])
     return {"d0": float(d0), "first": int(first), "mouth": (int(a), int(b)), "flares": flares, "throat": throat,
@@ -299,26 +328,26 @@ def _smoothstep(x):
 
 
 def _fit_line(line: np.ndarray, near: stubs._Near, side: str, island_es: float, half: np.ndarray,
-              hold: float) -> np.ndarray:
-    """The ring's extended line moved sideways at each end so its island-side edge starts FIT_INSIDE_M inside the
-    road's edge: by as much as that takes over its first and last `hold` metres (the extension along the route's arc),
-    easing back onto the mapped ring over the next EASE_M."""
+              hold: float, inside: tuple[float, float]) -> np.ndarray:
+    """The ring's extended line moved sideways at each end so its island-side edge starts `inside` metres (at its
+    first point, at its last) inside the road's edge: by as much as that takes over its first and last `hold` metres
+    (the extension along the route's arc), easing back onto the mapped ring over the next EASE_M."""
     s = cl.cumulative(line)
     d = np.gradient(line, axis=0)
     nl = cl.normals(np.arctan2(d[:, 1], d[:, 0]))
     sign_side = 1.0 if side == "L" else -1.0
     offset = np.zeros(len(line))
-    for k, dist in ((0, s), (len(line) - 1, s[-1] - s)):
+    for k, dist, by in ((0, s, inside[0]), (len(line) - 1, s[-1] - s, inside[1])):
         edge = line[k] + island_es * half[k] * nl[k]
         sp, o = near.project(edge[None])
-        target = sign_side * (float(np.interp(sp[0], near.m.s, near.m.half[side])) - FIT_INSIDE_M)
+        target = sign_side * (float(np.interp(sp[0], near.m.s, near.m.half[side])) - by)
         # The road's left and the ring's left agree where the ring runs along the road at its ends.
         offset += (target - float(o[0])) * (1.0 - _smoothstep((dist - hold) / EASE_M))
     return line + nl * offset[:, None]
 
 
-def _rows_for(ring: dict, near: stubs._Near, side: str, island_es: float,
-              width_factor: float) -> tuple[_Rows, list[dict], np.ndarray] | tuple[None, str, None]:
+def _rows_for(ring: dict, near: stubs._Near, side: str, island_es: float, width_factor: float,
+              fit: Fit) -> tuple[_Rows, list[dict], np.ndarray] | tuple[None, str, None]:
     """The ring's rows from the route's arc, round the rest of the ring, and back onto the route's arc; each way's look,
     and the style at each row."""
     pts = np.asarray(ring["ring"], float)
@@ -328,9 +357,9 @@ def _rows_for(ring: dict, near: stubs._Near, side: str, island_es: float,
     at = np.concatenate([[0.0], np.cumsum(seg)])
     per = float(at[-1])
     arc = (float(at[leave]) - float(at[entry])) % per  # the route's arc, joining to leaving
-    if arc < 1.0 or per - arc < 2 * MIN_RIBBON_M:
+    if arc < 1.0 or per - arc < 2 * fit.ribbon_m:
         return None, "touches", None
-    ext = min(EXTEND_M, EXTEND_SHARE * arc)
+    ext = min(EXTEND_M, fit.extend_share * arc)
     start = float(at[leave]) - ext
     line = _loop_sample(loop, start, start + (per - arc) + 2 * ext)
     seg_w, looks = _ring_widths(ring, width_factor)
@@ -339,11 +368,21 @@ def _rows_for(ring: dict, near: stubs._Near, side: str, island_es: float,
     # Each point's segment of the loop (the midpoint between two points decides, so a node takes the segment after it).
     mid = (start + np.concatenate([(s_line[:-1] + s_line[1:]) / 2, s_line[-1:]])) % per
     k_seg = np.clip(np.searchsorted(at, mid, side="right") - 1, 0, len(seg_w) - 1)
-    line = _fit_line(line, near, side, island_es, seg_w[k_seg] / 2, ext)
-    try:
-        sm = cl.smooth(line)
-    except ValueError:
-        return None, "short", None
+    # Smoothing the line can pull its ends back out: an end whose island-side edge no longer starts inside the road's is
+    # aimed further in, by what it missed by.
+    inside = [FIT_INSIDE_M, FIT_INSIDE_M]
+    for _ in range(FIT_TRIES):
+        try:
+            sm = cl.smooth(_fit_line(line, near, side, island_es, seg_w[k_seg] / 2, ext, tuple(inside)))
+        except ValueError:
+            return None, "short", None
+        reach = max(int(ext), 1)
+        out = near.beyond(sm.xy + island_es * np.interp(sm.s, s_line, seg_w[k_seg] / 2)[:, None]
+                          * cl.normals(sm.heading), side)
+        missed = [float(out[:reach].min()), float(out[-reach:].min())]
+        if max(missed) < 0:
+            break
+        inside = [by + (miss + FIT_INSIDE_M if miss >= 0 else 0.0) for by, miss in zip(inside, missed)]
     pick = np.clip(np.searchsorted(s_line, sm.s, side="right") - 1, 0, len(k_seg) - 1)
     width = sec.eased(sm.s, seg_w[k_seg][pick], WIDTH_EASE_M)
     style = np.array([looks[seg_way[k]]["style"] for k in k_seg[pick]], np.int8)
@@ -390,6 +429,23 @@ def plan(rings: list[dict], c, section, dem_sample, *, width_factor: float = 1.0
 
 def _plan_ring(ring: dict, m: stubs._Mainline, c, section, dem_sample, width_factor: float,
                layouts: tuple[bool, ...]) -> tuple[dict | None, str | None]:
+    """A ring's record, or why there's none: by the first of `FITS` with room for all its exits, else the one with room
+    for the most."""
+    best, why = None, None
+    for fit in FITS:
+        rec, why = _ring_with(ring, m, dem_sample, width_factor, fit)
+        if rec is None:
+            continue
+        drawn = len(rec["exits"]) + len(rec["splitters"])
+        if best is None or drawn > best[0]:
+            best = drawn, rec
+        if not any(sk["reason"] in NO_ROOM for sk in rec["exits_skipped"]):
+            break
+    return (best[1], None) if best is not None else (None, why)
+
+
+def _ring_with(ring: dict, m: stubs._Mainline, dem_sample, width_factor: float,
+               fit: Fit) -> tuple[dict | None, str | None]:
     if not ring.get("on_route") or not ring.get("closed") or ring.get("route_ring_index") is None:
         return None, "not_driven"
     if not ring.get("oneway"):
@@ -401,20 +457,20 @@ def _plan_ring(ring: dict, m: stubs._Mainline, c, section, dem_sample, width_fac
     at = jn._station(m.xy, m.s, centre, float(ring.get("route_from_m") or 0.0))
     reach = 2 * float(ring["radius_m"]) + 2 * EXTEND_M + stubs.MAIN_REACH_M
     near = m.near(at, reach)
-    rows, looks, style = _rows_for(ring, near, side, island_es, width_factor)
+    rows, looks, style = _rows_for(ring, near, side, island_es, width_factor, fit)
     if rows is None:
         return None, looks
     # Each end, from deep in the road outwards: the leaving end forwards, the joining end backwards.
-    end1, why = _end(rows, m, near, side, island_es)
+    end1, why = _end(rows, m, near, side, island_es, fit)
     if end1 is None:
         return None, f"leaving_{why}"
     back = rows.reversed()
-    end2, why = _end(back, m, near, side, -island_es)
+    end2, why = _end(back, m, near, side, -island_es, fit)
     if end2 is None:
         return None, f"joining_{why}"
     n = len(rows.s)
     k0, k1 = end1["first"], n - 1 - end2["first"]
-    if rows.s[k1] - rows.s[k0] < MIN_RIBBON_M:
+    if rows.s[k1] - rows.s[k0] < fit.ribbon_m:
         return None, "short"
     # The mouths, in the road's stations: the joining end's is the earlier.
     a2, b2 = end2["mouth"]
@@ -541,7 +597,8 @@ def _plan_ring(ring: dict, m: stubs._Mainline, c, section, dem_sample, width_fac
             keep_off = shapely.union_all([keep_off, shapely.Polygon(sp["island"]).buffer(stubs.CLEAR_M),
                                           shapely.Polygon(sp["paved"]).buffer(mesh.VERGE_M + stubs.CLEAR_M)])
         planned = None
-        for scale in EXIT_FLARE_SCALES:
+        exits = [{**j, "flare_min_radius_m": fit.least_radius_m} for j in exits]
+        for scale in fit.exit_scales:
             attempt = stubs.plan(exits, ring_c, ring_sec, dem_sample, width_factor=width_factor, layouts=(),
                                  flare_scale=scale, avoid=keep_off, clusters=False)
             if planned is None or len(attempt["stubs"]) > len(planned["stubs"]):
@@ -670,6 +727,7 @@ SPLIT_FLARE_ROWS = (4, 2, 0)  # the carriageway's outer edge leaves the ring's t
 # (the first of these whose outline is simple: a carriageway meeting the ring at a shallow angle may need less)
 SPLIT_MERGE_TOL_M = 1.0  # an outer edge that never quite reaches the road's edge merges where it's nearest, within this
 SPLIT_CORNER_ROWS = 1  # and the island's corner on the ring is cut back this many rows towards the end
+SPLIT_RING_CLEAR_M = 0.02  # and past where it leaves the ring, its outer edge this far from it
 SPLIT_EDGE_CLEAR_M = 0.3  # a carriageway edge's own points keep this far from the road's and the ring's edges
 SPLIT_INNER_CLEAR_M = 0.6  # its centreline's points inside it keep this far from its outline
 SPLIT_BLEND_M = 10.0  # its surface is the ring's outer edge's height at the ring, the road's edge's this far out
@@ -818,6 +876,10 @@ def _splitter(e: dict, jid: int, which: str, m: stubs._Mainline, near: stubs._Ne
                         np.array([ring_v(j) for j in rng(jo, ji)]), inner_c[1:-1]])
         poly = shapely.Polygon(pv)
         if not poly.is_valid or poly.area < SPLIT_MIN_AREA_M2:
+            return None
+        # Nor may it graze the ring past where it leaves: once rounded to the mesh's vertices the two would cross.
+        beside = shapely.LineString([ring_v(j) for j in rng(jo + to_end, ji)])
+        if shapely.LineString(oc).distance(beside) < SPLIT_RING_CLEAR_M:
             return None
         return jo, oc, pv, poly
 
@@ -981,6 +1043,17 @@ def cam_mask(rings: list[dict], s: np.ndarray) -> np.ndarray:
     return out
 
 
+def unlined(rings: list[dict], s: np.ndarray) -> np.ndarray:
+    """The stations of the route's arc of each ring that's one lane round (`_one_lane`), from one end's mouth to the
+    other's: the road is drawn there with no centre line, as the ring is."""
+    s = np.asarray(s, float)
+    out = np.zeros(len(s), bool)
+    for r in rings:
+        if r["rows"]["style"][0] == "road_plain":
+            out |= (s >= r["mouth"]["from_m"]) & (s <= r["mouth"]["to_m"])
+    return out
+
+
 def layout_intervals(rings: list[dict], s: np.ndarray, reverse: bool,
                      margin_m: float = jn.MOUTH_MARGIN_M) -> list[tuple[float, float]]:
     """The rings' stretches of the road, their splitters' included, as (from, to) metres from a layout's start: no
@@ -1092,6 +1165,35 @@ def kerb_fill(rings: list[dict], kerbs: "kerbs_core.Kerbs | None", s: np.ndarray
     if not filled:
         return kerbs
     return kerbs_core.Kerbs(k, path, paved, concrete)
+
+
+def kerb_through(spans: list[tuple[int, int]], kerbs: "kerbs_core.Kerbs | None",
+                 s: np.ndarray) -> "kerbs_core.Kerbs | None":
+    """The route's kerbs carried on along its arc of each ring that isn't drawn (`spans`: its first and last rows), on
+    each side whose kerb the kerb plan's gap there cut (`kerbs.BLOCK_MARGIN_M`): a full-height kerb within
+    KERB_NEAR_M of both ends of the arc. Between them the footpath is the nearer end's. `kerbs` as it was if there's
+    none such."""
+    if kerbs is None or not spans:
+        return kerbs
+    s = np.asarray(s, float)
+    n = len(s)
+    near = max(int(round(KERB_NEAR_M / (float(s[1] - s[0]) if n > 1 else 1.0))), 1)
+    own = [{x: np.asarray(v[x]).copy() for x in "LR"} for v in (kerbs.k, kerbs.path, kerbs.paved, kerbs.concrete)]
+    filled = False
+    for a, b in spans:
+        for x in "LR":
+            up = [i for i in range(max(a - near, 0), a + 1) if kerbs.k[x][i] >= 0.99]
+            down = [i for i in range(b, min(b + near, n - 1) + 1) if kerbs.k[x][i] >= 0.99]
+            if not up or not down or kerbs.k[x][up[-1]:down[0] + 1].min() >= 0.99:
+                continue
+            filled = True
+            i0, i1 = up[-1], down[0]
+            rows = np.arange(i0 + 1, i1)
+            nearer = np.where(rows - i0 <= i1 - rows, i0, i1)
+            own[0][x][rows] = 1.0
+            for mine in own[1:]:
+                mine[x][rows] = mine[x][nearer]
+    return kerbs_core.Kerbs(*own) if filled else kerbs
 
 
 def kerbed(r: dict) -> bool:
