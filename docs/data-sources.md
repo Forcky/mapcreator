@@ -250,6 +250,7 @@ ODbL obligations, checked against the licence text (opendatacommons.org, ODbL 1.
   | `water` | OSM's with Geoscience Australia's rivers and ESA WorldCover's water | mesh stage |
   | `speed_limits` | a state's speed zones with OSM's `maxspeed` | mesh stage |
   | `kerbs` | a council's or the ACT's kerbs, or a council's road widths, with the town-road rule's, which stand by OSM's `width` or kind of road | section stage |
+  | `footpaths` | the back edges the land parcels give the footpaths, with those of the nature strips before OSM's own footpaths | section stage |
   | `speed_signs` | a road authority's own speed signs with those made up from OSM's `maxspeed` | mesh stage |
   | `parking` | a council's kerb restrictions and driveways with OSM's | section stage |
   | `road_widths` | OSM's lanes and tagged widths with a road authority's lane width | section stage |
@@ -257,7 +258,7 @@ ODbL obligations, checked against the licence text (opendatacommons.org, ODbL 1.
   | `fences` | OSM's fences, walls and hedges with the paddock fences along a state's land parcels | mesh stage |
   | `gates_and_fords` | a state's, picked over OSM's for having more on the route | route stage |
 
-  Footpaths aren't on the list: which side has one, and what it's paved with, comes from OSM's tags or the rule alone, never from a council, and its back edge from the land parcels or the rule, never from OSM. They're properties each from OSM or not at all, beside kerbs that say nothing about them. A source that starts giving any of them beside OSM's puts them on it.
+  Which side has a footpath, and what it's paved with, comes from OSM or the rule alone, never from a council. A source that starts giving either beside OSM's puts it on the list.
 
   A list from one source alone isn't written. **A new feature that puts OSM and another source together needs its list here too**: give `combined.write` its items and their credits. Bridge records (off, licence unconfirmed) aren't written, and need to be before they're turned on.
 - **§4.6, Derivative Databases.** Treat the index as a Derivative Database: it is a filtered, rearranged copy of the extract. Publicly using a Derivative Database, or a Produced Work from one, means offering recipients either the whole Derivative Database or "the method of making the alterations to the Database (such as an algorithm)". The method is `providers/osm/index.py` in this repository, applied to the Geofabrik extract named in the index, and the centreline each track uses ships as `centreline.geojson` (with `power.geojson` for any OSM power lines).
