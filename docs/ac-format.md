@@ -962,6 +962,16 @@ OSM has few of the fences round suburban yards, so the gap between two houses sh
 - **Not drawn:** the last metres to the street, which real ones often run on to, low or not at all, and the gates beside the houses: hardly any are mapped.
 - **Files:** `03_section/yard_fences.json` has the counts (`gaps`, `mapped`, `made_up`) and `lines`, in the track's CRS. `04_mesh/mapped_fences.json` counts them in `made_up_m`, and leaves them out of `lines`, so the list published with the track has only fences somebody mapped.
 
+## Letterboxes (`core/letterboxes.py`)
+
+One for each house along a kerbed street, and one where a farm's driveway meets a country road, in every state. Planned by the section stage and built by the mesh stage. **Made up:** no open data has them. Where they stand follows Australia Post's rules for mail delivery points (Appendix 2 of its terms, read 27 Dec 2026): one box "on the property boundary with the footpath or road", facing it, "at the junction of the driveway with the road" where there's a driveway, with the slot 0.9 to 1.2 m above the ground.
+
+- **In town:** 0.3 m inside the back of the footpath as built, 0.55 m beside the house's driveway (mapped or made up) on the side nearer the middle of the house, or in front of the house where it has none. For 95 in 100 of the houses of 60 to 600 m² that face the route and stand 3 to 25 m behind the road's edge. None for a house within 1.5 m of the footpath (it has a slot in its door), on a corner, or where the kerb is broken.
+- **In the country:** beside a mapped driveway (`driveways.json`, `kind` `driveway`) off a stretch with no kerb, 2.7 m from the road's edge, for 80 in 100 of them.
+- **The looks:** in town a brick, rendered or stone pillar 1.2 m high, or a steel box on a post; in the country a drum or a bigger box on a timber post. Which one comes from the house's own place, so it's the same from every road. The shares, the looks and the colours are estimates.
+- **Not solid.** 16 to 60 triangles each, in meshes `LETTERBOX_<k>_<n>`, one per 250 m of road, on the `letterbox` material and its own atlas. Made-up trees keep off them.
+- **Files:** `03_section/letterboxes.json` has the counts (`town`, `country`) and `letterboxes`: `at_m`, `xy`, `faces` (a unit vector), `look` and `colour`.
+
 ## Garage doors (`core/garage_doors.py`)
 
 Where a driveway ends at the wall of a house or a shed, mapped or made up, the wall has a garage door instead of a window.

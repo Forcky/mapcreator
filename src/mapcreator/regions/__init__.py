@@ -86,6 +86,8 @@ class Region:
     house_drives: bool = False
     # Whether neighbouring houses with no fence mapped between them get one made up (`core.yard_fences`).
     yard_fences: bool = False
+    # Whether the houses and farms along the road get a letterbox (`core.letterboxes`).
+    letterboxes: bool = False
     # Mapped trees and rows of trees by bbox (`core.mapped_trees.Mapped`s), or None: where no canopy model shows them.
     mapped_trees: Callable[[tuple, Settings], list] | None = None
     # Overhead power lines (`core.power.Line`s) by bbox in the region's CRS, or None; one source per region.
@@ -1011,6 +1013,7 @@ TASMANIA = Region(
     asphalt_footpaths=True,
     fences=_osm_fences(TASMANIA_EPSG),
     yard_fences=True,
+    letterboxes=True,
     power=_tas_power,
     power_attribution=_tas_power_attribution(),
     parcels=_tas_parcels,
@@ -1657,7 +1660,7 @@ def australia(zone: int) -> Region:
                   paths=_osm_paths(epsg),
                   fences=_osm_fences(epsg),
                   mapped_trees=_osm_trees(epsg),
-                  house_drives=True, yard_fences=True,
+                  house_drives=True, yard_fences=True, letterboxes=True,
                   buildings_credits=_mainland_buildings_credits(),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
