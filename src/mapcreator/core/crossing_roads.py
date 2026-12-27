@@ -1849,10 +1849,15 @@ def deck_meshes(d: dict, frame: LocalFrame, ground_sample) -> tuple[list[Mesh], 
     return out, stats
 
 
-def decks(doc: dict | None, frame: LocalFrame, ground_sample) -> tuple[list[Mesh], dict]:
-    """Every deck's meshes (`deck_meshes`), and their numbers."""
+def decks(doc: dict | None, frame: LocalFrame, ground_sample, built=None) -> tuple[list[Mesh], dict]:
+    """Every deck's meshes (`deck_meshes`), and their numbers. `built(e, n)`: the ground as built, NaN where there's none.
+    Beside the route its verge and skirt lie lower than the DEM, and an abutment's corner there hung in the air."""
     if not doc or not doc["decks"]:
         return [], {"decks": 0}
+    dem_sample = ground_sample
+    if built is not None:
+        def ground_sample(e, n):
+            return np.fmin(dem_sample(e, n), built(e, n))
     meshes, verts, piers = [], 0, 0
     for d in doc["decks"]:
         ms, st = deck_meshes(d, frame, ground_sample)
