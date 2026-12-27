@@ -45,7 +45,6 @@ from scipy.ndimage import gaussian_filter1d, maximum_filter1d, minimum_filter1d
 from scipy.spatial import cKDTree
 
 from mapcreator.core import decks, power, textures
-from mapcreator.core.layout import RACE_CAR_BACK_M
 from mapcreator.core.race import Built, Context, Venue, layouts
 from mapcreator.core.roadside import _strip
 from mapcreator.core.scene import Material, Mesh
@@ -79,7 +78,7 @@ RAY_MIN = 3
 TYRE_MIN_M = 10.0
 TYRE_GAP_M = 25.0
 
-BOX_CLEAR_M = 3.3  # from the middle of a pit box or a car on the grid: validation asks for 3 m of each
+BOX_CLEAR_M = 3.3  # from the middle of a pit box; validation asks for 3 m from where a car is put down
 LAP_M = 4.0  # the rule's barrier runs on this far behind the end of one close to the road
 MIN_PIECE_M = 3.0
 MIN_RULE_PIECE_M = 24.0
@@ -311,11 +310,9 @@ def _kept_off(ctx: Context, deep: float) -> tuple[shapely.Geometry, shapely.Geom
     """The ground a barrier this deep keeps its middle off, all tarmac and the pit lane's, and the same drawn in by
     0.1 m, which its line is cut with."""
     taken = [ctx.tarmac] + [z for k, z in ctx.zones.items() if k == "pit_lane" and z is not None]
-    # Nor so near a pit box, or a spot on the grid, that a car put down there stands against it.
-    spots = [(r["e"], r["n"]) for r in ctx.records.get("pit_lane", []) if r["item"] == "box"]
-    spots += [ctx.beside(ctx.start_m - r["behind_line_m"] - RACE_CAR_BACK_M, r["offset_m"])
-              for r in ctx.records.get("markings", []) if r["kind"] == "car_box"]
-    boxes = [shapely.Point(p).buffer(BOX_CLEAR_M + deep / 2) for p in spots]
+    # Nor so near a pit box that a car put down there stands against it.
+    boxes = [shapely.Point(r["e"], r["n"]).buffer(BOX_CLEAR_M + deep / 2)
+             for r in ctx.records.get("pit_lane", []) if r["item"] == "box"]
     road = shapely.union_all([shapely.buffer(shapely.union_all(taken), deep / 2 + TARMAC_GAP_M), *boxes])
     out = road, shapely.buffer(road, -0.1)
     shapely.prepare(out)
