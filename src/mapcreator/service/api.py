@@ -46,7 +46,7 @@ from mapcreator.job import (MAX_SNAP_M, MAX_WAYPOINTS, Job, Waypoint, check_circ
 from mapcreator.pipeline import STAGE_NAMES
 from mapcreator.providers.venues import catalogue
 from mapcreator.regions import REGIONS
-from mapcreator.service import example_tracks, refusals
+from mapcreator.service import example_tracks, refusals, road_of_the_week
 from mapcreator.service.db import JobRecord, JobStore, track_hash
 from mapcreator.service.routing import (CatalogueRouter, CircuitRouter, DevRouter, GraphHopperRouter, OutOfArea,
                                         RoutePreview, Router, RouterUnavailable, RoutingError, check_region)
@@ -845,7 +845,8 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
         store.requeue_stale(settings.stale_after_minutes * 60)
         record = store.claim_next(builds=builds)
         if record is None and settings.example_tracks:
-            example = store.queue_due_example(example_jobs, rebuild_s=example_tracks.REBUILD_S,
+            due = {**road_of_the_week.jobs(store.good_examples(), store.clock()), **example_jobs}
+            example = store.queue_due_example(due, rebuild_s=example_tracks.REBUILD_S,
                                               retry_s=example_tracks.RETRY_S, builds=builds)
             if example is not None:
                 log.info("job %s queued: rebuilding the ready-made track %s", example.id, store.example_name(example.id))
@@ -935,7 +936,8 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
     def tracks_page(request: Request) -> HTMLResponse:
         if not settings.example_tracks:
             raise HTTPException(404)
-        html = example_tracks.render(pages[TRACKS_PAGE], store.good_examples(), lambda r: download_url(r, request))
+        html = example_tracks.render(pages[TRACKS_PAGE], store.good_examples(), lambda r: download_url(r, request),
+                                     store.clock())
         return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
