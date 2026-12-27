@@ -40,15 +40,17 @@ WIDE = ("1GRASS_T", *FAR)  # ground the terrain takes the place of, but for what
 # Drawn, and driven through: thin or small things, whose shapes would cost the game more to feel than they're worth.
 NOT_FELT = ("FURNITURE", "SIGNAL", "SIGN", "BUSSTOP", "FENCE", "LETTERBOX", "TGSI", "POWER_WIRES", "LANDMARK_FAR")
 SOLID_PX, SMALL_PX = 1, 150  # the least height on screen, in pixels, a 500 m tile of each is drawn at
+SOFT = ("grass", "terrain")  # the materials of what's laid that grass may come up through
 LAID = ("1ROAD", "1GRAVEL", "1DIRT", "1FOOTWAY", "KERB", "1GRASS_V", "1GRASS_K", "1GRASS_J")
-UNDER = "under_road"  # the terrain material under the road and its verges: out of sight, and no grass comes up through it
+UNDER = "under_road"  # the terrain material under the road and all that's paved: out of sight, and no grass grows through it
 # How a surface feels under a tyre: the game's own ground models, by what our materials' names begin with.
 GROUND_MODELS = (("road", "ASPHALT"), ("kerb", "CONCRETE"), ("footpath_concrete", "CONCRETE"), ("footpath", "ASPHALT"),
                  ("gravel", "GRAVEL"), ("dirt", "DIRT"), ("terrain_paved", "ASPHALT"), ("terrain_street", "ASPHALT"),
                  ("terrain_gravel", "GRAVEL"), ("terrain_sand", "SAND"), ("terrain_cut", "DIRT"), ("terrain_bare", "DIRT"),
                  ("terrain_forest", "DIRT"), ("terrain", "GRASS"), ("grass", "GRASS"), ("rail", "METAL"))
 # The verges' own grass is greener than most ground beside it, which shows where no tufts stand on the edge between them:
-# how far (0 to 1) its colour goes to that ground's, on ground where things grow, and how much darker the game draws ground.
+# how far (0 to 1) its colour goes to that ground's, and how much darker the game draws ground. Beside bare or paved ground
+# it goes to the pasture's.
 VERGE = "grass"
 VERGE_LIKE_GROUND, GROUND_SHADE = 0.75, 0.93
 GREEN_GROUND = ("terrain", "terrain_tussock", "terrain_woodland", "terrain_rough", "terrain_forest", "terrain_bracken")
@@ -146,10 +148,9 @@ def _verge_parts(level: Level, scene: Scene, part: formats.Part, grid: ground.Gr
     at = np.round((part.pos[part.tri].mean(axis=1)[:, :2] - (grid.x0, grid.y0)) / grid.cell).astype(int).clip(0, grid.size - 1)
     kind, out = beside[at[:, 1], at[:, 0]], []
     for k in np.unique(kind):
-        name = names[k] if k < len(names) else ""
+        name = names[k] if k < len(names) and names[k] in GREEN_GROUND else GREEN_GROUND[0]
         used, tri = np.unique(part.tri[kind == k], return_inverse=True)
-        out.append(formats.Part(_verge_material(level, scene, name) if name in GREEN_GROUND else part.material,
-                                part.pos[used], part.nrm[used], part.uv[used], tri.reshape(-1, 3)))
+        out.append(formats.Part(_verge_material(level, scene, name), part.pos[used], part.nrm[used], part.uv[used], tri.reshape(-1, 3)))
     return out
 
 
@@ -228,7 +229,9 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
     ground's at every post, under the road too)."""
     own = [m for m in scene.meshes if m.name.startswith("1GRASS_T")]
     built, _ = ground.rasterise(grid, _corners(own))
-    laid, _ = ground.rasterise(grid, _corners(m for m in scene.meshes if m.renderable and m.name.startswith(LAID)))
+    over = [m for m in scene.meshes if m.renderable and m.name.startswith(LAID)]
+    laid, _ = ground.rasterise(grid, _corners(over))
+    hard, _ = ground.rasterise(grid, _corners(m for m in over if m.material not in SOFT))
     water, _ = ground.rasterise(grid, _corners(m for m in scene.meshes if m.name.startswith("WATER")))
     z = ground.heights(grid, _height_data(dem, scene.frame, grid), built, laid, water)
 
@@ -247,14 +250,12 @@ def _terrain(level: Level, grid: ground.Grid, dem, scene: Scene, far: Scene) -> 
             value = np.concatenate([np.full(len(m.triangles), names.index(name), np.uint8) for m, name in some if len(m.triangles)])
             _, got = ground.rasterise(grid, tri, value)
             layers = np.where(got != 255, got, layers)
-    on = np.isfinite(laid)
-    deep = ndimage.distance_transform_edt(on) >= 2 if on.any() else on
     if (layers == 255).any():  # beside the road and between the two grounds: whatever's nearest
         near = ndimage.distance_transform_edt(layers == 255, return_distances=False, return_indices=True)
         layers = layers[tuple(near)]
     beside = layers.copy()
     names.append(UNDER)
-    layers[deep] = len(names) - 1
+    layers[ndimage.binary_dilation(np.isfinite(hard), np.ones((3, 3), bool)) & np.isfinite(laid)] = len(names) - 1
 
     stored, low, span = ground.stored(z)
     called = [_layer(level, n) for n in names]
@@ -350,7 +351,7 @@ def _forest(level: Level, work: WorkDir, scene: Scene, far: Scene, grid: ground.
             opacity = level.picture(f"{m}_o", im.convert("RGBA").getchannel("A"), folder, "data") if cut else ""
             materials[m] = level.material(folder, formats.material(
                 f"{level.name}_{m}", level.picture(m, im, folder), opacity=opacity, alpha_ref=127 if cut else 0, both_sides=cut,
-                roughness=0.85, ground="" if cut else "WOOD"))
+                roughness=0.85, ground="" if cut else "WOOD", leaf=cut))
         name = f"{level.name}_{kind}"
         level.files[f"art/shapes/trees/{kind}.dae"] = plants.shape(model, materials)
         definitions[name] = plants.definition(name, level.path(f"art/shapes/trees/{kind}.dae"), model) | {

@@ -201,14 +201,12 @@ def material(name: str, colour: str, *, opacity: str = "", normal: str = "", rou
              leaf: bool = False) -> dict:
     """A mesh or decal material. `colour`, `opacity` and `normal` are texture paths; `alpha_ref` (1 to 255) cuts the
     opacity out there, `blend` fades by it. `ground`: how it feels under a tyre, one of the game's own ground models.
-    `leaf`: light comes through it. Without that, blades of grass seen against the sun are nearly black."""
+    `leaf`: light comes through it. Without that, grass seen against the sun is nearly black."""
     stage = {"baseColorMap": colour, "roughnessFactor": roughness, "metallicFactor": metallic}
     if opacity:
         stage["opacityMap"] = opacity
     if normal:
         stage["normalMap"] = normal
-    if leaf:
-        stage |= {"subSurface": True, "subSurfaceIntensity": 1.0}
     out = {"name": name, "mapTo": name, "class": "Material", "persistentId": persistent_id("material", name),
            "version": 1.5, "Stages": [stage, {}, {}, {}]}
     if alpha_ref:
@@ -218,7 +216,7 @@ def material(name: str, colour: str, *, opacity: str = "", normal: str = "", rou
     if both_sides:
         out["doubleSided"] = True
     if leaf:
-        out["invertBackFaceNormals"] = True
+        out |= {"invertBackFaceNormals": True, "subSurface": True, "subSurfaceIntensity": 1.0}
     if ground:
         out["groundType"] = ground
     return out
