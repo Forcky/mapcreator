@@ -30,7 +30,7 @@ import shapely
 from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.spatial import Delaunay, cKDTree
 
-from mapcreator import cpus
+from mapcreator import cpus, memory
 from mapcreator.core import circuit, classmap, textures
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
 from mapcreator.core.section import STYLES, is_unsealed, mesh_key
@@ -846,6 +846,25 @@ def _span_ring(rb: Ribbon, a: int, b: int) -> list[tuple[int, int]]:
             + [(r, cols - 1) for r in range(b - 1, a - 1, -1)] + [(a, c) for c in range(cols - 2, 0, -1)])
 
 
+# Under the route's own deck, less ground than this is where the deck meets its own approach on a bend.
+UNDER_DECK_MIN_M2 = 1.0
+
+
+def under_own_decks(rb: Ribbon, spans) -> shapely.Geometry:
+    """The ground the ribbon covers under its own open spans, where the route comes round and passes under itself. A
+    deck and the road at its end share an edge, which isn't ground: only areas count."""
+    on_ground = [shapely.Polygon([(rb.e[r, c], rb.n[r, c]) for r, c in _span_ring(rb, a, b)]).buffer(0)
+                 for a, b in _runs(~span_quads(rb.e.shape[0], spans))]
+    decks = [shapely.Polygon([(rb.e[r, c], rb.n[r, c]) for r, c in _span_ring(rb, a, b)]).buffer(0) for a, b, *_ in spans]
+    return _areas(shapely.unary_union(on_ground).intersection(shapely.unary_union(decks)))
+
+
+def _areas(geom: shapely.Geometry) -> shapely.Geometry:
+    """`geom` without the lines and slivers left where edges all but meet."""
+    return shapely.union_all([p for p in shapely.get_parts(geom)
+                              if shapely.get_dimensions(p) == 2 and p.area > UNDER_DECK_MIN_M2])
+
+
 def _footprint(rb: Ribbon, fp: Footprint) -> tuple[dict, np.ndarray, np.ndarray, shapely.Geometry]:
     """The terrain's inner boundary with stubs: every outline vertex of the road's ribbon (less those cut away) and
     of each other piece, each once, as (index by (easting, northing), points, heights), and the ground they all
@@ -926,6 +945,8 @@ def _footprint(rb: Ribbon, fp: Footprint) -> tuple[dict, np.ndarray, np.ndarray,
     road = _covered(rb)
     if cut_rings:
         road = road.difference(shapely.unary_union(cut_rings))
+    if fp.spans and not (own := under_own_decks(rb, fp.spans)).is_empty:  # the route passes under its own deck, there
+        road = _areas(road.union(own))
     return index, np.array(xy), np.array(hs), shapely.unary_union([road, *polygons])
 
 
@@ -1278,6 +1299,7 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
     # (northings of 5 to 7 million metres) that rounds away enough to join a point to a far one past a nearer one: an
     # open deck's abutment corner, at the deck's level, to a point 3 m into the span (Springwood Road, NSW, Dec 2026).
     tri = Delaunay(pts - pts.mean(axis=0)).simplices
+    memory.give_back()  # a long road's triangulation took a gigabyte
     cen = pts[tri].mean(axis=1)
     # Keep triangles in the corridor but outside the road footprint.
     shapely.prepare(corridor)
