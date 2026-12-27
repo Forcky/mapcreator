@@ -37,8 +37,8 @@ behind it (`on_verges`). There the real footpath is usually well back from the k
 but ours is drawn at the kerb: so a tree that would stand on it moves out onto the grass behind, its whole trunk clear
 of the paving. Where the paving is wider than VERGE_PATH_M (a shopping street) it stands at the kerb, as elsewhere.
 
-On a nature strip (`core.kerbs`: grass from the kerb to a footpath drawn behind it) a tree stands where it does, clear of the
-kerb and STRIP_EDGE_M short of the footpath, or past the footpath, whichever is nearer.
+On a nature strip (`core.kerbs`: grass from the kerb to a footpath drawn behind it) a tree stands where it does, clear
+of the kerb and STRIP_EDGE_M short of the footpath, or past the footpath, whichever is nearer.
 
 **Its kind and size** (the scenery stage): a species from the layer if it ever names one (`core.species.
 street_family`), else `species.STREET`; its height from the layer, else from the canopy-model crown it replaces
