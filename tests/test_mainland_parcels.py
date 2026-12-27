@@ -1,11 +1,16 @@
 """The mainland states' parcels for the footpaths (`providers.parcels`): which state a box asks, what each state's
 cadastre counts as land beside a road reserve, the paging, and the credits the section stage writes."""
 
+import threading
+import time
+from types import SimpleNamespace
+
 import httpx
 import pytest
 import shapely
 
 from mapcreator import config
+from mapcreator.pipeline import section_stage
 from mapcreator.providers import parcels as par
 from mapcreator.providers.nsw import cadastre as nsw
 from mapcreator.providers.qld import cadastre as qld
@@ -167,3 +172,31 @@ def test_the_section_stage_credits_the_states_that_gave_parcels_and_none_outside
     assert [c["dataset"] for c in credits].count("Vicmap") == 1
     p = _section_kerbs(tmp_path / "b", _Region(buildings=lambda b, st: houses, parcels=lambda b, st: None))
     assert p.summary["parcels"] == "none" and p.summary["footpath_source_m"]["parcels"] == 0
+
+
+def test_a_road_s_boxes_are_asked_for_side_by_side_and_answered_in_order():
+    asked, together = [], threading.Barrier(2, timeout=5)
+
+    def slowest_first(box, settings):
+        asked.append(box)
+        if box[0] < 2:
+            together.wait()  # the first two are out at the same time, or this fails
+        time.sleep(0.02 * (6 - box[0]))
+        return None if box[0] == 3 else par.Parcels([shapely.Point(box[0], 0)], ("a" if box[0] % 2 else "b",))
+
+    lots, sources = section_stage.read_parcels(SimpleNamespace(parcels=slowest_first), None,
+                                               [(i, 0, i + 1, 1) for i in range(6)])
+    assert [p.x for p in lots] == [0, 1, 2, 4, 5] and sources == ["b", "a"] and len(asked) == 6
+
+
+def test_a_source_that_is_down_is_not_asked_for_the_rest():
+    asked = []
+
+    def down(box, settings):
+        asked.append(box)
+        time.sleep(0.02)
+        raise ConnectionError("unreachable")
+
+    with pytest.raises(ConnectionError):
+        section_stage.read_parcels(SimpleNamespace(parcels=down), None, [(i, 0, i + 1, 1) for i in range(40)])
+    assert len(asked) < 40

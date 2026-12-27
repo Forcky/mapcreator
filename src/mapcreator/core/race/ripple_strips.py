@@ -132,17 +132,21 @@ def _nearest_corner(xy, ctx: Context) -> int | None:
 def _clear(r: dict, venue: Venue, ctx: Context) -> list[dict]:
     """The strip less where a pit lane or a link road leaves the edge it lies on, and, for one put there by the rule,
     where a barrier OSM maps stands on it or right behind it."""
-    # A patch's outline may run over the road, and a little out of its far side: only what's beside the road counts.
-    own = shapely.LineString(ctx.xy).buffer(float(max(ctx.half_left.max(), ctx.half_right.max())))
-    roads = [part for p in ctx.patches if p.key and p.key not in RUN_OFF_KEYS
-             for part in shapely.get_parts(p.outline.difference(own)) if not part.buffer(-SLIVER_M).is_empty]
-    walls = [shapely.LineString(b["xy"]) for b in venue.barriers if len(b["xy"]) > 1] if r["estimated"] else []
-    if not roads and not walls:
-        return [r]
     d = _rows(r, ctx)
     e, n, _, out = _edge(r["side"], d, ctx)
     mid = r["width_m"] / 2
     points = shapely.points(e + out[:, 0] * mid, n + out[:, 1] * mid)
+    near = [p.outline for p in ctx.patches if p.key and p.key not in RUN_OFF_KEYS
+            and shapely.dwithin(p.outline, points, r["width_m"]).any()]
+    roads = []
+    if near:
+        # A patch's outline may run over the road, and a little out of its far side: only what's beside the road counts.
+        own = shapely.LineString(ctx.xy).buffer(float(max(ctx.half_left.max(), ctx.half_right.max())))
+        roads = [part for g in near for part in shapely.get_parts(g.difference(own))
+                 if not part.buffer(-SLIVER_M).is_empty]
+    walls = [shapely.LineString(b["xy"]) for b in venue.barriers if len(b["xy"]) > 1] if r["estimated"] else []
+    if not roads and not walls:
+        return [r]
     free = (shapely.distance(shapely.union_all(roads), points) > r["width_m"]) if roads else np.ones(len(d), bool)
     if walls:
         free &= shapely.distance(shapely.union_all(walls), points) > mid + WALL_GAP_M

@@ -17,8 +17,8 @@ Regions are checked in order, best data first:
   building footprints and power lines when a local OSM index is configured (none without one), Queensland's
   measured building outlines (`providers.building_outlines`), and
   Victoria's, Queensland's and New South Wales' land parcels for the footpaths' back edges
-  (`providers.parcels`). In the ACT its own speed zones, kerbs, street trees and land parcels are
-  used where mirrored (`providers.act.assets`).
+  (`providers.parcels`). In the ACT its own speed zones, kerbs, street trees, street lights and land
+  parcels are used where mirrored (`providers.act.assets`).
   That region works in the MGA zone of the
   route's mean longitude, so a route may cross a zone boundary (the Great
   Ocean Road crosses 144°E); over a route of tens of kilometres the extra
@@ -66,6 +66,14 @@ class Region:
     building_records: Callable[[tuple, Settings], list] | None = None
     # The credits of the measured outlines among them, by `Building.source` ("" is `buildings_attribution`'s).
     buildings_credits: dict[str, Attribution] = field(default_factory=dict, hash=False)
+    # Petrol stations by bbox (`shapely` points, or the ground or building of each), or None (`core.canopies`).
+    petrol_stations: Callable[[tuple, Settings], list] | None = None
+    # Car parks by bbox (`core.car_parks.CarPark`s), or None.
+    car_parks: Callable[[tuple, Settings], list] | None = None
+    # The streets, driveways and tracks by bbox (`core.streets.Street`s), or None: the look of the ground beside the road.
+    streets: Callable[[tuple, Settings], list] | None = None
+    # Mapped fences, walls and hedges by bbox (`core.mapped_fences.Mapped`s), or None.
+    fences: Callable[[tuple, Settings], list] | None = None
     # Overhead power lines (`core.power.Line`s) by bbox in the region's CRS, or None; one source per region.
     power: Callable[[tuple, Settings], list] | None = None
     power_attribution: Attribution | None = None
@@ -80,9 +88,20 @@ class Region:
     # in the nature strips and footpaths beside that council's own kerbs (`core.street_trees`). The callable returns
     # None without a mirror, or with one that has no trees.
     street_trees: Callable[[list, Settings], object] | None = None
+    # A government's street light columns for a list of bboxes, a row each (e, n, height, arm; metres), or None: they
+    # stand at their own places beside the road (`core.street_lights`). The callable returns None without a mirror.
+    street_lights: Callable[[list, Settings], object] | None = None
+    street_lights_attribution: Attribution | None = None
+    # A state's own map of its towns' trees near a centreline (`centre_xy`, `reach_m`, settings), as
+    # `core.scenery.MappedTrees` and the source to credit, or None out of its reach. They stand instead of the made-up
+    # trees from tree cover where they are (`core.scenery.with_mapped`); the made-up trees stay beyond them.
+    town_trees: Callable[..., tuple | None] | None = None
     # A council's retaining walls for a list of bboxes: (`core.retaining_walls.Wall`s, their attributions), or None where
     # there are none to be had; the callable returns None without its mirror.
     retaining_walls: Callable[[list, Settings], object] | None = None
+    # The councils' own road widths for a list of bboxes (`providers.councils.road_widths.Width`s), or None where there's
+    # no mirror or no council gives them; the section stage makes a kerbed street that wide (`core.kerbs.measured_widths`).
+    road_widths: Callable[[list, Settings], object] | None = None
     # A council's kerb restrictions for a list of bboxes (`providers.councils.kerb_use.KerbUse`), or None: the parking
     # bays, yellow lines and parking signs along its kerbs, and its driveways (`core.parking`). The callable returns
     # None without a mirror, or with one that has none.
@@ -93,6 +112,11 @@ class Region:
     # one of its zones was used.
     speed_limits: Callable[[list, Settings], object] | None = None
     speed_limits_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
+    # A road authority's survey of its roads for a list of bboxes (`core.road_survey.Survey`), or None: the safety
+    # barriers beside them and how wide their lanes are, never the road's line or tags. The callable returns None without
+    # a mirror; `road_survey_attributions` has each `source`'s, credited where something of its was used.
+    road_survey: Callable[[list, Settings], object] | None = None
+    road_survey_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
     # A road authority's bridge records for a list of bboxes (`providers.tas_list.structures.Records`), or None: the
     # structures and the clearances under them, matched to OSM's bridges by the route stage (`core.bridge_records`) and
     # kept beside OSM's tags. The callable returns None without a mirror (`structures` in the settings).
@@ -130,6 +154,10 @@ class Region:
     # `providers.road_points.near` gives them, or None; and each `source`'s credit, for those the route used
     # (`core.gates`).
     road_points: Callable[[object, Settings], list] | None = None
+    # A road authority's own signs for a list of bboxes (`core.posted_signs.Posted`), or None: they stand instead of the
+    # made-up speed signs. The callable returns None without a mirror. And each `source`'s credit.
+    posted_signs: Callable[[list, Settings], object] | None = None
+    posted_signs_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
     road_points_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
     country: str = "Australia"
     state: str = ""
@@ -168,19 +196,25 @@ def _tas_canopy(settings: Settings):
     return TasCanopy(settings.tas_chm_source, settings.cache_dir)
 
 
-def _tas_buildings(bbox, settings: Settings):
-    from mapcreator.providers.tas_list.buildings import footprints
+def _tas_footprints(bbox, settings: Settings) -> list:
+    """theLIST's footprints with their building types. The stages ask for the same box, so it's read once a build."""
+    from mapcreator.providers import corridor_memo
+    from mapcreator.providers.tas_list.buildings import records
 
-    return footprints(bbox, settings)
+    key = ("tas_buildings", tuple(bbox), str(settings.cache_dir))
+    return corridor_memo.shared(key, lambda: records(bbox, settings), downloads_to=settings.cache_dir)
+
+
+def _tas_buildings(bbox, settings: Settings):
+    return [poly for poly, _ in _tas_footprints(bbox, settings)]
 
 
 def _tas_building_records(bbox, settings: Settings):
     """theLIST's footprints with their building types; with a local OSM index, each takes the levels, height and roof
     shape of the OSM building over it (`core.buildings.join_osm`), never OSM's outline."""
     from mapcreator.core import buildings as bc
-    from mapcreator.providers.tas_list.buildings import records
 
-    out = [bc.Building(poly, bc.LIST_KINDS.get(kind, "unknown")) for poly, kind in records(bbox, settings)]
+    out = [bc.Building(poly, bc.LIST_KINDS.get(kind, "unknown")) for poly, kind in _tas_footprints(bbox, settings)]
     if settings.osm_index and out:
         from mapcreator.providers.osm import index
 
@@ -237,6 +271,30 @@ def _council_kerb_lines(epsg: int) -> Callable[[list, Settings], object]:
 
 
 _tas_kerb_lines = _council_kerb_lines(28355)
+
+
+def _council_road_widths(epsg: int) -> Callable[[list, Settings], object]:
+    """The councils' own road widths in the boxes (in `epsg`), each length once, from the kerb lines' mirror (`kerb_lines`;
+    or, in development, `live` from their servers): the Sunshine Coast's, Logan's and Rockhampton's in MGA zone 56, and
+    Palmerston's in zone 52 (`providers.councils.road_widths.SOURCES`). None where it's not set, no box is in a council's
+    area, or the mirror has none."""
+
+    def widths(boxes, settings: Settings):
+        from mapcreator.providers.councils import road_widths as rw
+
+        boxes = [b for b in boxes if rw.areas_for(b, epsg)]
+        if not settings.kerb_lines or not boxes:
+            return None
+        out = {}
+        for box in boxes:
+            got = (rw.live(box, settings.cache_dir, settings.user_agent, epsg) if settings.kerb_lines == "live"
+                   else rw.read(settings.kerb_lines, box, epsg))
+            if got is None:
+                return None
+            out |= {(w.source, w.line.wkb): w for w in got}
+        return list(out.values())
+
+    return widths
 
 
 def _council_retaining_walls(epsg: int) -> Callable[[list, Settings], object]:
@@ -324,6 +382,24 @@ def _act_kerb_lines(boxes, settings: Settings):
         out.lines += got.lines
         out.sources |= got.sources
     return out
+
+
+def _act_street_lights(boxes, settings: Settings):
+    """The ACT's street light columns in the boxes, from its mirror (`act_assets`), each once; None without it."""
+    if not settings.act_assets:
+        return None
+    import numpy as np
+
+    from mapcreator.providers.act import assets
+
+    got = [assets.street_lights(settings.act_assets, box) for box in boxes]
+    return np.unique(np.concatenate(got), axis=0) if got else None
+
+
+def _act_lights_attribution() -> Attribution:
+    from mapcreator.providers.act.assets import LIGHTS_ATTRIBUTION
+
+    return LIGHTS_ATTRIBUTION
 
 
 def _tas_kerb_use(boxes, settings: Settings):
@@ -445,6 +521,85 @@ def _mainland_speed_limits_attributions() -> dict[str, Attribution]:
     return {state: _speed_zone_provider(state).ATTRIBUTION for state in _SPEED_ZONES}
 
 
+# The road authorities' surveys (`core.road_survey`): each state's outline (`regions.states`), the setting that names its
+# mirror and the provider that reads it, which has `read(path, bbox, epsg, source)` and `ATTRIBUTION`.
+_ROAD_SURVEYS = {"VICTORIA": ("vic_road_survey", "vic.road_survey")}
+
+
+def _road_survey_provider(state: str):
+    from importlib import import_module
+
+    return import_module(f"mapcreator.providers.{_ROAD_SURVEYS[state][1]}")
+
+
+def _mainland_road_survey(epsg: int) -> Callable[[list, Settings], object]:
+    """The road authorities' surveys in the boxes (in `epsg`), from the mirrors their settings name. None where the
+    road is in none of their states, or none of those it's in has a mirror."""
+
+    def survey(boxes, settings: Settings):
+        from mapcreator.core.road_survey import Survey
+        from mapcreator.regions.states import COARSE_DEG
+
+        if not boxes:
+            return None
+        centres = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for b in boxes]
+        out = None
+        for state, (setting, _) in _ROAD_SURVEYS.items():
+            path = getattr(settings, setting, "")
+            if path and _may_be_in(centres, epsg, state, COARSE_DEG):
+                out = out or Survey()
+                for box in boxes:
+                    out = out.merged(_road_survey_provider(state).read(path, box, epsg, state))
+        return out
+
+    return survey
+
+
+def _mainland_road_survey_attributions() -> dict[str, Attribution]:
+    return {state: _road_survey_provider(state).ATTRIBUTION for state in _ROAD_SURVEYS}
+
+
+# The road authorities that record their signs one by one (`core.posted_signs`): each state's outline (`regions.states`),
+# the setting that names its mirror and the provider that reads it, which has `read(path, bbox, epsg, source)`,
+# `ATTRIBUTION` and `COMPLETE`, whether it has every sign in the state.
+_POSTED_SIGNS = {"VICTORIA": ("vic_speed_signs", "vic.speed_signs")}
+
+
+def _posted_signs_provider(state: str):
+    from importlib import import_module
+
+    return import_module(f"mapcreator.providers.{_POSTED_SIGNS[state][1]}")
+
+
+def _mainland_posted_signs(epsg: int) -> Callable[[list, Settings], object]:
+    """The road authorities' signs in the boxes (in `epsg`), from the mirrors their settings name. None where the road is
+    in none of their states, or none of those it's in has a mirror."""
+
+    def signs(boxes, settings: Settings):
+        import numpy as np
+
+        from mapcreator.core.posted_signs import Posted
+        from mapcreator.regions import states
+
+        centres = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for b in boxes]
+        out = None
+        for state, (setting, _) in _POSTED_SIGNS.items():
+            path = getattr(settings, setting, "")
+            if not path or not centres or not _may_be_in(centres, epsg, state, states.COARSE_DEG):
+                continue
+            provider = _posted_signs_provider(state)
+            out = out or Posted()
+            for box in boxes:
+                out = out.merged(Posted(provider.read(path, box, epsg, state)))
+            if provider.COMPLETE:
+                to = Transformer.from_crs(LONLAT_CRS, epsg, always_xy=True)
+                area = shapely.transform(getattr(states, state), lambda p: np.column_stack(to.transform(p[:, 0], p[:, 1])))
+                out = out.merged(Posted([], area))
+        return out
+
+    return signs
+
+
 def _tas_structures(boxes, settings: Settings):
     """State Growth's bridge records in the boxes, from the mirror `structures` names (or, in development, `live` from
     its services); None where it's not set. Their licences are unconfirmed: the setting stays empty on a worker."""
@@ -558,6 +713,84 @@ def _osm_landmarks(bbox, settings: Settings, epsg: int) -> list:
         return []
 
 
+def _osm_petrol_stations(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's petrol stations in a box, from the local index: those a car can use, still there. None without an index, or
+    from one built before they were indexed."""
+
+    def stations(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import features
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            found = features.query(settings.osm_index, "fuel", bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's petrol stations unavailable: %s", e)
+            return []
+        return [f.shape for f in found
+                if not any(f.tags.get(k, "no") != "no" for k in ("disused", "abandoned", "aeroway", "waterway"))
+                and f.tags.get("location") not in ("underground", "indoor")]
+
+    return stations
+
+
+def _osm_car_parks(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's car parks in a box, from the local index. None without an index, or from one built before they were indexed."""
+
+    def parks(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import car_parks
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return car_parks.car_parks(settings, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's car parks unavailable: %s", e)
+            return []
+
+    return parks
+
+
+def _osm_streets(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's streets, driveways and tracks in a box, from the local index; none without one, so no public server is asked for
+    what's only scenery."""
+
+    def streets(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import streets as osm
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return osm.ways(settings, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's streets beside the route unavailable: %s", e)
+            return []
+
+    return streets
+
+
+def _osm_fences(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's fences, walls and hedges in a box, from the local index. None without an index, or from one built before they
+    were indexed."""
+
+    def fences(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import barriers
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return barriers.fences(settings, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's fences and walls unavailable: %s", e)
+            return []
+
+    return fences
+
+
 def _tas_landmarks(bbox, settings: Settings) -> list:
     """theLIST's landmarks, with OSM's sizes on those both have, and those only OSM has."""
     from mapcreator.core import landmarks as lm
@@ -600,6 +833,10 @@ TASMANIA = Region(
     buildings=_tas_buildings,
     buildings_attribution=_tas_buildings_attribution(),
     building_records=_tas_building_records,
+    petrol_stations=_osm_petrol_stations(TASMANIA_EPSG),
+    car_parks=_osm_car_parks(TASMANIA_EPSG),
+    streets=_osm_streets(TASMANIA_EPSG),
+    fences=_osm_fences(TASMANIA_EPSG),
     power=_tas_power,
     power_attribution=_tas_power_attribution(),
     parcels=_tas_parcels,
@@ -656,7 +893,7 @@ def _mainland_building_records(epsg: int) -> Callable[[tuple, Settings], list]:
         from mapcreator.providers import corridor_memo
 
         key = ("buildings", epsg, tuple(bbox), str(settings.osm_index), str(settings.cache_dir))
-        return corridor_memo.shared(key, lambda: load(bbox, settings))
+        return corridor_memo.shared(key, lambda: load(bbox, settings), downloads_to=settings.cache_dir)
 
     return records
 
@@ -1157,6 +1394,18 @@ def mga_zone(lon: float) -> int:
     return int(math.floor((lon + 180) / 6)) + 1
 
 
+def _vic_town_trees(epsg: int) -> Callable:
+    """Victoria's mapped town trees (`providers.vic.town_trees`), or None where the road is outside them."""
+
+    def town_trees(centre_xy, reach_m: float, settings: Settings):
+        from mapcreator.providers.vic import town_trees as vic
+
+        found = vic.trees(centre_xy, reach_m, epsg, settings)
+        return (found, vic.ATTRIBUTION) if found is not None and len(found) else None
+
+    return town_trees
+
+
 def _nsw_level_crossings(bbox, settings: Settings):
     """New South Wales' crossings (`providers.nsw.level_crossings`); none are in the other states."""
     from mapcreator.providers.nsw.level_crossings import records
@@ -1197,6 +1446,10 @@ def australia(zone: int) -> Region:
     return Region(key=f"au{zone}", name="Australia", epsg=epsg, bbox=AUSTRALIA_BBOX, elevation=elevation,
                   attributions=(OSM, DEM_S), buildings=_mainland_buildings(epsg), buildings_attribution=OSM_BUILDINGS,
                   building_records=_mainland_building_records(epsg),
+                  petrol_stations=_osm_petrol_stations(epsg),
+                  car_parks=_osm_car_parks(epsg),
+                  streets=_osm_streets(epsg),
+                  fences=_osm_fences(epsg),
                   buildings_credits=_mainland_buildings_credits(),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
@@ -1206,6 +1459,9 @@ def australia(zone: int) -> Region:
                                    _wa_level_crossings if zone in (49, 50, 51, 52) else None),
                   level_crossings_attribution=(_nsw_level_crossings_attribution() if zone in (54, 55, 56) else
                                                _wa_level_crossings_attribution() if zone in (49, 50, 51, 52) else None),
+                  # The road authorities' own signs (`_POSTED_SIGNS`): Victoria's speed signs.
+                  posted_signs=_mainland_posted_signs(epsg),
+                  posted_signs_attributions={k: _posted_signs_provider(k).ATTRIBUTION for k in _POSTED_SIGNS},
                   road_points=_road_points(epsg) if zone in (54, 55, 56) else None,
                   road_points_attributions={p.source: p.attribution for p in _mainland_road_points()},
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),
@@ -1223,14 +1479,25 @@ def australia(zone: int) -> Region:
                   speed_limits=_mainland_speed_limits(epsg) if zone in _SPEED_ZONE_MGA else None,
                   speed_limits_attributions=(_mainland_speed_limits_attributions() if zone in _SPEED_ZONE_MGA
                                              else {}),
+                  # The road authorities' surveys (`_ROAD_SURVEYS`): Victoria's (`providers.vic.road_survey`).
+                  road_survey=_mainland_road_survey(epsg),
+                  road_survey_attributions=_mainland_road_survey_attributions(),
                   # The City of Gold Coast's and Waverley Council's kerb lines (`providers.councils.kerb_lines`), in MGA zone
                   # 56, and the ACT's (`providers.act.assets`), in zone 55.
                   kerb_lines={55: _act_kerb_lines, 56: _council_kerb_lines(28356)}.get(zone),
+                  # How wide the Sunshine Coast's, Logan's, Rockhampton's and Palmerston's councils say their streets are
+                  # (`providers.councils.road_widths`), in MGA zones 56 and 52.
+                  road_widths=_council_road_widths(epsg) if zone in (52, 56) else None,
                   # The City of Gold Coast's retaining walls (`providers.councils.retaining_walls`).
                   retaining_walls=_council_retaining_walls(epsg) if zone == 56 else None,
                   # Melbourne's, three more Victorian councils', Sydney's and the Gold Coast's street trees
                   # (`providers.councils.street_trees`), in MGA zones 55 and 56, and the ACT's, in zone 55.
-                  street_trees={55: _au55_street_trees, 56: _council_street_trees(28356)}.get(zone))
+                  street_trees={55: _au55_street_trees, 56: _council_street_trees(28356)}.get(zone),
+                  # The ACT's street lights (`providers.act.assets`).
+                  street_lights=_act_street_lights if zone == 55 else None,
+                  street_lights_attribution=_act_lights_attribution() if zone == 55 else None,
+                  # Victoria's town trees, one by one with their heights (`providers.vic.town_trees`).
+                  town_trees=_vic_town_trees(epsg) if zone in (54, 55) else None)
 
 
 # What users are told is supported (names and extents for the map page): Tasmania with
