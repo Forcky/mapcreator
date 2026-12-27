@@ -40,6 +40,8 @@ from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import lane_marks
 from mapcreator.core import paved as paved_core
 from mapcreator.core import parking as parking_core
+from mapcreator.core import posted_signs
+from mapcreator.core import speed_zones as speed_zones_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import signs as signs_core
 from mapcreator.core import speed_humps
@@ -742,6 +744,45 @@ def speed_limits(region, settings: Settings, c, runs: list[dict], out=None):
     return forward, backward, summary, [region.speed_limits_attributions[k] for k in sorted(used)]
 
 
+def _posted_signs(region, settings: Settings, c, found, limits, back):
+    """The road authority's own speed signs along the route (`core.posted_signs`): what the furniture draws instead of its
+    made-up ones, a summary, and the credits of those drawn. (None, None, []) where the region has none, or no mirror is
+    configured; a mirror that can't be read leaves the made-up signs, with a warning."""
+    source = getattr(region, "posted_signs", None)
+    if source is None:
+        return None, None, []
+    try:
+        got = source(speed_zones_core.boxes(c["xy"]), settings)
+    except Exception as e:  # noqa: BLE001 - the signs are made up from the limits instead
+        log.warning("the road authority's own signs unavailable (%s: %s); speed signs made up where the limit changes",
+                    type(e).__name__, e)
+        return None, {"state": "unavailable"}, []
+    if got is None:
+        return None, None, []
+    others = [shapely.LineString(j["line"]) for j in found or [] if len(j.get("line") or ()) >= 2]
+    placed = posted_signs.match(got.signs, c["s"], c["xy"], c["heading"], others)
+    boards, stats = posted_signs.speed_boards(placed, c["s"], limits, back)
+    complete = posted_signs.complete_at(c["xy"], got.complete)
+    credits = [region.posted_signs_attributions[k] for k in sorted({q.sign.source for q in placed})] if boards else []
+    return (boards, complete), {"state": "ok", "near": len(got.signs), **stats}, credits
+
+
+def _combined_signs(region, c, boards, made_up, limit_credits: list) -> list[combined.Item]:
+    """The speed signs drawn, for the track's combined data: the authority's own (`boards`), and those made up from the
+    road's limits (`made_up`: station, facing, limit), which are OSM's but where a speed zone (`limit_credits`) covers it.
+    An own sign whose record gives no limit reads the road's, so it has both credits."""
+    limits = [OSM, *limit_credits]
+
+    def item(i: int, facing: int, value: int, credits: list, kind: str) -> combined.Item:
+        return combined.Item(shapely.Point(c["xy"][i]), credits,
+                             {"at_m": round(float(c["s"][i]), 1), "faces": "forward" if facing > 0 else "backward",
+                              "limit_kmh": int(value), "kind": kind})
+
+    own = [item(b.station, b.facing, b.value,
+                [region.posted_signs_attributions[b.source], *(limits if b.borrowed else ())], b.kind) for b in boards]
+    return own + [item(i, facing, value, limits, "made up") for i, facing, value in made_up]
+
+
 def _signals(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, runs,
              blocked: dict[str, np.ndarray] | None, kerb: _Kerbed | None = None) -> signals.Built:
     """The traffic signals along the route and the street-name blades at its named junctions (`core.signals`), their
@@ -1249,6 +1290,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     furn_mouths = furniture_mouths(mouths, drive_masks, decks.parapet if decks and decks.bridges else None,
                                    tun.walls if tun else None, crossing_plan.masks)
     floodways = _floodways(work, c)
+    posted, posted_stats, posted_credits = (_posted_signs(region, settings, c, found, limits, limits_back)
+                                            if place is None else (None, None, []))
     furn, furn_stats, atlas = ([], {"skipped": "race track"}, None) if place is not None else furniture.furniture(
         c["s"], c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
         sec["slope_left"], sec["slope_right"], sec["superelevation"], limits, frame, masks["L"], masks["R"],
@@ -1257,7 +1300,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         mouth_r=furn_mouths["R"] if furn_mouths is not None else None,
         **({"no_cams": rb_core.cam_mask(rings, c["s"])} if rings else {}),
         kerbs=kerb.kerbs if kerb is not None else None, limits_reverse=limits_back,
-        **({"floodways": floodways} if floodways else {}), **({"humps": hump_signs} if hump_signs else {}))
+        **({"floodways": floodways} if floodways else {}), **({"posted": posted} if posted is not None else {}),
+        **({"humps": hump_signs} if hump_signs else {}))
+    if posted_stats is not None:
+        furn_stats["posted_signs"] = posted_stats
+    if posted is not None:
+        made_up = furn_stats.pop("made_up_speed_signs")
+        posted_stats["made_up"] = len(made_up)
+        combined.write(out, "speed_signs", _combined_signs(region, c, posted[0], made_up, speed_credits),
+                       region.to_lonlat())
     if decks and decks.bridges and atlas is not None:
         furn += bridges_core.reflectors(decks, rb, frame, atlas)
     meshes += furn
@@ -1634,6 +1685,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     credits += fence_credits
     credits += light_credits  # the mapped street lights, where any stands beside the road
     credits += speed_credits  # the speed zones, where the signs used one
+    credits += posted_credits  # the road authority's own signs, where one was drawn
     work.write_json(STAGE, "attributions.json", [asdict(a) for a in credits])
     if settings.preview_obj:
         scene.write_obj(out / "preview.obj")
