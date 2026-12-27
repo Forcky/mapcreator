@@ -100,7 +100,8 @@ class Held:
 
 
 class _Planner:
-    def __init__(self, lines: list, tracks: list, roads, streets: Sequence, buildings: Sequence, blocked=None):
+    def __init__(self, lines: list, tracks: list, roads, streets: Sequence, buildings: Sequence, blocked=None,
+                 own: Sequence = ()):
         self.lines = lines
         self.tracks = shapely.STRtree(tracks)
         self.roads = shapely.Polygon() if roads is None else roads
@@ -109,10 +110,12 @@ class _Planner:
         self.walls = shapely.STRtree([b for b in buildings if not b.is_empty])
         self.decks = shapely.Polygon() if blocked is None else blocked.buffer(DECK_CLEAR_M)
         shapely.prepare(self.decks)
+        self.own = shapely.STRtree(list(own))
 
     def free(self, p: np.ndarray) -> bool:
         q = shapely.Point(p)
         return not (shapely.intersects(self.roads, q) or shapely.intersects(self.decks, q)
+                    or len(self.own.query(q, "dwithin", distance=DECK_CLEAR_M))
                     or len(self.streets.query(q, "dwithin", distance=ROAD_CLEAR_M))
                     or len(self.walls.query(q, "dwithin", distance=WALL_CLEAR_M))
                     or len(self.tracks.query(q, "dwithin", distance=TRACK_CLEAR_M)))
@@ -171,18 +174,19 @@ class _Planner:
 
 
 def plan(doc: dict | None, route_xy: np.ndarray, roads: shapely.Geometry | None = None, streets: Sequence = (),
-         buildings: Sequence = (), blocked: shapely.Geometry | None = None) -> Plan:
+         buildings: Sequence = (), blocked: shapely.Geometry | None = None, own: Sequence = ()) -> Plan:
     """The masts along the electric tracks near a route, and the wires' places from support to support. `doc`: railways.json;
     `roads`: the ground of the route and its side roads, verges and all; `streets` and `buildings`: what's mapped beside it;
     `blocked`: the ground with no wires over it, nor masts, arms or beams (the route's bridges and tunnels, and the bridges
-    over it)."""
+    over it); `own`: the railways' own decks over the route as drawn, further than they're mapped where the bank starts
+    further off. A mast stands on the ground, so none in one; the wires and beams go over."""
     if not wired(doc):
         return Plan([], [])
     lines = tw.lines_near(doc, np.asarray(route_xy, float)[:, :2], blocked, KINDS, REACH_M)
     if not lines:
         return Plan([], [])
     tracks = [shapely.LineString(p["xy"]) for pieces in doc["lines"] for p in pieces if len(p["xy"]) >= 2]
-    way = _Planner(lines, tracks, roads, streets, buildings, blocked)
+    way = _Planner(lines, tracks, roads, streets, buildings, blocked, own)
     supports = []
     for line in sorted(lines, key=lambda v: -len(v.s)):
         for held in tw.along_track(line, tw.spacing(line, SPACING_M, STRAY_M, LEAST_M), way.at, way.attach):

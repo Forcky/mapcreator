@@ -104,6 +104,16 @@ def test_nothing_comes_up_through_a_viaduct_over_the_tracks():
     assert (masts(planned)[:, 1] < 40.0).all() and len(planned.supports) == 13
 
 
+def test_no_mast_stands_in_the_railways_own_deck_where_it_is_carried_on_past_the_mapped_bridge():
+    """Dec 2026, Brisbane: a portal's mast came up from the bank through the edge of the next track's deck."""
+    tracks = [straight(40.0), straight(44.0), straight(48.0)]
+    deck = shapely.box(270.0, 45.5, 330.0, 50.5)  # the far track's: a mast beyond it would stand 3 m from the rails
+    plain, planned = (rw.plan(doc(*tracks), ROUTE, own=own) for own in ((), [deck]))
+    assert any(shapely.distance(deck, shapely.Point(p)) < rw.DECK_CLEAR_M for p in masts(plain))
+    assert all(shapely.distance(deck, shapely.Point(p)) >= rw.DECK_CLEAR_M for p in masts(planned))
+    assert len(planned.wires) == len(plain.wires) == 3  # they run on over it
+
+
 def test_a_mast_stands_on_no_road_street_or_building():
     road = shapely.box(95.0, 20.0, 107.0, 60.0)
     street = SimpleNamespace(line=shapely.LineString([(200.0, 0.0), (200.0, 80.0)]), width_m=8.0, kind=streets.ROAD)
