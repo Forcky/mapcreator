@@ -1285,6 +1285,25 @@ def _qld_bridges_attribution() -> Attribution:
     return ATTRIBUTION
 
 
+def _wa_bridges(epsg: int) -> Callable[[tuple, Settings], list[dict]]:
+    """Western Australia's timber bridges, and those beside them (`providers.wa.bridges`), placed in `epsg`."""
+
+    def register(bbox: tuple, settings: Settings) -> list[dict]:
+        from mapcreator.providers.wa import bridges
+
+        to_xy = Transformer.from_crs(LONLAT_CRS, epsg, always_xy=True)
+        box = to_xy.transform_bounds(*bbox, direction="INVERSE")
+        return [{**b, "xy": to_xy.transform(b["lon"], b["lat"])} for b in bridges.bridges(box)]
+
+    return register
+
+
+def _wa_bridges_attribution() -> Attribution:
+    from mapcreator.providers.wa.bridges import ATTRIBUTION
+
+    return ATTRIBUTION
+
+
 def _mainland_road_points() -> tuple:
     """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South Wales."""
     from mapcreator.providers.nsw.road_points import ROAD_POINTS as NSW
@@ -1348,8 +1367,10 @@ def australia(zone: int) -> Region:
                   building_records=_mainland_building_records(epsg),
                   buildings_credits=_mainland_buildings_credits(),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
-                  bridge_register=_qld_bridges(epsg) if zone in (54, 55, 56) else None,
-                  bridge_register_attribution=_qld_bridges_attribution() if zone in (54, 55, 56) else None,
+                  bridge_register=(_qld_bridges(epsg) if zone in (54, 55, 56) else
+                                   _wa_bridges(epsg) if zone in (49, 50, 51, 52) else None),
+                  bridge_register_attribution=(_qld_bridges_attribution() if zone in (54, 55, 56) else
+                                               _wa_bridges_attribution() if zone in (49, 50, 51, 52) else None),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
                   landmarks=_mainland_landmarks(epsg), landmarks_attributions=_mainland_landmarks_attributions(),
                   waterways_credits=_mainland_waterways_credits(),

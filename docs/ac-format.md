@@ -1239,7 +1239,7 @@ These follow the maintainer's answers of 17 Nov 2026 (the flyovers research, Q2-
 
 ### Timber bridges (`core/timber_bridges.py`)
 
-- **Which bridges:** those a road authority's register lists as timber (`Region.bridge_register`; Queensland's State roads, `providers/qld/state_bridges.py`). The record nearest the route's bridge decides, within 30 m of it and about as long (within 15 m, or half its length). No register, or a failed one: the generic concrete bridge.
+- **Which bridges:** those a road authority's register lists as timber (`Region.bridge_register`; Queensland's State roads, `providers/qld/state_bridges.py`, and Western Australia's roads, `providers/wa/bridges.py`). The record nearest the route's bridge decides, within 30 m of it and about as long (within 15 m, or half its length). No register, or a failed one: the generic concrete bridge.
 - **What's sourced:** that it's timber, and the common form in Queensland's Timber Bridge Maintenance Manual (parts 1 and 2): round log girders about 9 m long, hardwood planks 127 mm deep, a white 200 x 200 mm kerb, and double timber rails on timber posts. **What's estimated:** the piers' places (about every 9 m), piles, headstocks, corbels, bracing, abutment sheeting, and the rails' sizes and paint. ATTRIBUTION.txt says so.
 - **Meshes:** `BRIDGE_<k>` (logs, `bridge_timber_log`), `_DECK` (planks' ends and abutments, `bridge_timber_deck`), `_WHITE` (kerb, posts and rails, `bridge_timber_white`) and `_U` (the planks' underside, `bridge_timber_under`). The kerb strips `1ROAD_BK<k><side>` are bare planks. The kerb strip's shape, the colliders, and the ground and its clearances are the generic bridge's.
 
