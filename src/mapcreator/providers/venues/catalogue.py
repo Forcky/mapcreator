@@ -153,8 +153,7 @@ TRACKS: tuple[Track, ...] = (
         (144.756754, -37.6702853), (144.7565416, -37.6715997), (144.7564303, -37.6729211), (144.7563197, -37.6742515),
         (144.7563793, -37.6755706), (144.7576872, -37.6762556), (144.7589996, -37.6755431), (144.7597558, -37.6743639),
     ), also=("NASCAR", "AUSCAR", "oval"),
-          note=f"{NOT_DRIVEN} It's driven anticlockwise, as NASCAR did. How wide it is and where its wall stands are "
-               "estimates."),
+          note="It's driven anticlockwise, as NASCAR did. How wide it is and where its wall stands are estimates."),
     Track("broadford", "Broadford Road Circuit", "Broadford", "Victoria", (
         (145.0823354, -37.2136866), (145.0832715, -37.2151258), (145.0843441, -37.2165046), (145.0851086, -37.2180077),
         (145.0837694, -37.2190033), (145.082044, -37.2185009), (145.0812898, -37.217015), (145.082495, -37.2175245),
@@ -274,7 +273,7 @@ TRACKS: tuple[Track, ...] = (
         (149.1220758, -35.3018974), (149.1219023, -35.3004431), (149.1225206, -35.2990715), (149.1232298, -35.2977126),
         (149.1239485, -35.2963567), (149.1248797, -35.2951134), (149.1265975, -35.294811), (149.1279023, -35.2956347),
     ), also=("Canberra 400",),
-          note=f"{NOT_DRIVEN} {STREETS} It was raced from 2000 to 2002, and it's built on today's roads."),
+          note=f"{STREETS} It was raced from 2000 to 2002, and it's built on today's roads."),
     Track("gnoo-blas", "Gnoo Blas", "Orange", "New South Wales", (
         (149.1004074, -33.3064707), (149.1022637, -33.3089834), (149.1023274, -33.3120166), (149.1024191, -33.3150495),
         (149.1029679, -33.3180113), (149.1029555, -33.320207), (149.099881, -33.3217928), (149.0967572, -33.3232684),
@@ -299,7 +298,7 @@ TRACKS: tuple[Track, ...] = (
         (147.114098, -41.5713448), (147.1181448, -41.5723157), (147.1223863, -41.5736654), (147.1269565, -41.5742547),
         (147.131531, -41.574825), (147.1361028, -41.5754072),
     ), also=("Tasman Series", "1965 Australian Grand Prix"),
-          note=f"{NOT_DRIVEN} {OLD_ROADS} The two river bridges are gone, so we put plain ones back. The railway "
+          note=f"{OLD_ROADS} The two river bridges are gone, so we put plain ones back. The railway "
                f"viaduct over the road isn't built. {NO_PITS}"),
     Track("port-wakefield", "Port Wakefield", "north of Adelaide", "South Australia", (
         (138.1755649, -34.1830444), (138.1770102, -34.1821716), (138.1779732, -34.1821074), (138.1775953, -34.1835518),
@@ -311,8 +310,7 @@ TRACKS: tuple[Track, ...] = (
         (145.2863317, -37.6398312), (145.2867024, -37.6390901), (145.2875719, -37.6390509), (145.28814, -37.6397149),
         (145.2888561, -37.6402529), (145.2898336, -37.6403728), (145.2907927, -37.6401574), (145.2915475, -37.6396221),
         (145.292231, -37.639029), (145.2920933, -37.6382753),
-    ), climb=True,
-          note=NOT_DRIVEN),
+    ), climb=True),
     Track("collingrove", "Collingrove Hillclimb", "near Angaston, Barossa Valley", "South Australia", (
         (139.098485, -34.5556423), (139.0991823, -34.5559989), (139.100112, -34.5562838), (139.1009205, -34.5558296),
         (139.1016353, -34.5553638), (139.1019056, -34.5560368), (139.1016496, -34.5567515), (139.1018541, -34.5572277),
@@ -342,7 +340,7 @@ TRACKS: tuple[Track, ...] = (
         (144.0462784, -36.9906076), (144.0447939, -36.9923183), (144.0449771, -36.9946013), (144.0467172, -36.9962226),
         (144.0495059, -36.9958795),
     ), also=("Mt Tarrengower",), climb=True,
-          note=f"{NOT_DRIVEN} {ENDS}"),
+          note=ENDS),
     Track("mount-leura", "Mount Leura Hillclimb", "Camperdown", "Victoria", (
         (143.1500259, -38.2405913), (143.1526591, -38.2410097), (143.1541852, -38.241114), (143.1522117, -38.2424414),
         (143.1547319, -38.2420842), (143.1570455, -38.243107), (143.1586513, -38.2447202), (143.1584588, -38.2468185),
