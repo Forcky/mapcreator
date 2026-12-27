@@ -142,7 +142,16 @@ A job with `"layouts": "both"` produces:
   - `AC_HOTLAP_START_0` sits 30 m before the start gate.
   - Spawns are 0.3 m above the road and face the driving direction. Confirmed in game at M3: the car lands on all four wheels, facing along the road. Each stands 0.13 m along and 0.07 m across off where it was planned (a centreline spot to the left, a pair's outward), off the road mesh's vertices (`layout.SPAWN_NUDGE_ALONG_M`): the mesh has a row every metre and a vertex on the crown, and Lyell Highway forward's pole, on that vertex on its first bridge, fell through the deck at every start (15 Dec 2026) though the collider under it was whole; moved off it, it held.
 - **Pits:** `pitboxes` in `ui_track.json` must equal the number of `AC_PIT_n` dummies (up to 24, or 26 on a race track). Content Manager offers that many cars less one as AI opponents, so with one pit box there were none (M3).
-- **Tags:** `ui_track.json` carries `point to point`, `real road`, the country and the state (on the mainland, the one most of the route runs in; `city` is the state too), plus `gravel` on a track with any unsealed road and `rally` when more than half of it is unsealed. The description says how much is unsealed ("5.2 km of 6.8 km unsealed."). When the route uses a track, a road whose first access key says `forestry`, `permit` or `agricultural`, or a forestry road closed to other motor vehicles (`access=forestry` with `motor_vehicle=no`), the description and ATTRIBUTION.txt add: "Includes forestry roads and tracks, built as closed roads. The real roads may be closed, gated or private: don't drive them without permission." How CSP decides a track is a rally track (for its Rally Stage mode, and for picking street tyres) isn't documented: it may be these tags or the surfaces. **To confirm in game.**
+- **Tags:** `ui_track.json` carries `point to point`, `real road`, the country and the state (on the mainland, the one most of the route runs in; `city` is the state too), plus `gravel` on a track with any unsealed road and `rally` on every road with two ends, sealed or not. CSP's Rally Stage mode lists only tracks with `rally` or `hillclimb` in their text or tags, and two named ones, so without the tag nobody could pick a sealed stage there ("Rally Stage mode" below). A circuit has the tag `circuit` in place of `point to point`, and `rally` only when more than half of it is unsealed. The description says how much is unsealed ("5.2 km of 6.8 km unsealed."). When the route uses a track, a road whose first access key says `forestry`, `permit` or `agricultural`, or a forestry road closed to other motor vehicles (`access=forestry` with `motor_vehicle=no`), the description and ATTRIBUTION.txt add: "Includes forestry roads and tracks, built as closed roads. The real roads may be closed, gated or private: don't drive them without permission." The tag doesn't change the AI's tyres: on Hellyer Gorge every car was on the same ones with and without it (in game, 28 Dec 2026).
+
+## Rally Stage mode
+
+CSP's Rally Stage mode (Quick Drive) calls itself version 0.1, "early tests". What it asks of a track, from its own manifest and script as installed with CSP on 27 Dec 2026. Tested in game on 28 Dec 2026 on Hellyer Gorge (sealed, 21.2 km): Content Manager listed the road, the start procedure and the clock worked, and the whole stage was driven and timed ("Stage is complete", with its sectors). The result also showed one cut and no lap time, which wasn't looked into. The Rally Copilot app wasn't installed, so whether it reads pace notes from our AI line is still **to confirm in game**.
+
+- **Which tracks it lists:** any with `rally` or `hillclimb` in their text or tags, and two by name. Nothing about the type of layout.
+- **Start and finish:** the `AC_AB_START` and `AC_AB_FINISH` gates, if they're over 50 m apart. On a track without them, the AI line's ends, or a finish up to 100 m short of its end.
+- **Length and progress** come from the AI line, so it needs one. The splits are at 25, 50 and 75% of it. A track can use its own `AC_TIME` gates for them, with `RALLY_STAGE_READY` under `[_EXTENSION]` in `surfaces.ini`; ours don't.
+- **The start:** the driver takes the car up to the line, stops with its nose within 2 m before it and holds a brake. Until then the session ends if the car gets more than 30 m further from the line than where it was first put down. Our hot-lap spawn, 30 m before the start gate or more where the gate moved clear of a side road's mouth, only makes that drive longer. The car does start there (in game, 28 Dec 2026).
 
 ## Closed circuits (`core/circuit.py`)
 
@@ -211,6 +220,18 @@ Small groups of made-up people beside a point-to-point track, only where the job
 - **Meshes:** `SPECTATORS_<k>`, one a group with its tape, on one material (`spectators`, no specular, ksDiffuse 0.35 at night). Their KN5 `lodOut` is 400 m, but in game they were still drawn at 420 m (as the fences are past theirs), a few pixels tall. **No collider:** cars pass through, as with the stage boards.
 - **`05_track/spectators.json`** lists each group: its kind, distance along the first layout, side, offset, people and in how many of the three places it's seen.
 - **Validation** (`validate.spectator_checks`): failures unless they have no collider and stand 4 m or more from the road's meshes.
+
+## Replay cameras (`core/road_cameras.py`)
+
+Every layout has `data/cameras.ini`, a set of trackside cameras for replays. A race track's are its own (`docs/race-tracks.md`, "Replay cameras", which also says what's known of the file); these are for every other road. All of their places are estimates.
+
+- **Where:** one at the start, one at the finish, one by each bend (bends under 90 m apart share one), one at the end of a run-off longer than 100 m, and more between them so that they're no more than 260 m apart. On a road long enough to need about 200, both distances grow with it. On a circuit the one over the start line is written twice, first and last.
+- **Which place:** of those 3.5 to 15 m from the road's edge, on either side, up to 40 m along and 3 or 5 m up, the one that sees most of its stretch over the ground as built, past buildings, tree trunks, leaves and bushes. Standing within 2.5 m of a trunk or leaves counts against a place. Beside a bridge or a drop the camera stays at the road's height.
+- **Where trees hide the cars** for more than 40% of a stretch, one more camera goes halfway back to the one before.
+- **The view** is about 6 m high at the car, narrowest at the far end of the stretch.
+- **`05_track/cameras.json`** lists each layout's cameras: place, stretch along the AI line in metres, the share of it in view (`seen`) and the angles of view.
+- **In game** (28 Dec 2026, Hellyer Gorge, 117 cameras in one set): a replay followed an AI car for five minutes over the first 53, each for 3 to 8 seconds at 7 to 226 m, without sticking, skipping or crashing. The car was in all 120 pictures taken, a good size, and mostly behind a bank in two. The rest of the 117 weren't watched.
+- **Not looked at:** posts, signs, fences and spectators. In a tunnel the cars are out of sight.
 
 ## Surfaces (`data/surfaces.ini`)
 

@@ -74,6 +74,7 @@ Each layout gets `data/cameras.ini`, a set of trackside cameras for replays. All
 - One stands by each corner (corners under 90 m apart share one), with more between them so that they're no more than 260 m apart.
 - Of the places it could stand, each takes the one that sees most of its stretch past the ground and the venue's buildings. Trees aren't looked at.
 - Their stretches are fractions of the AI line, end to end from 0 to 1. The camera over the start line is written twice, first and last.
+- A race track with two ends, such as a hillclimb, gets any road's cameras instead (`docs/ac-format.md`, "Replay cameras").
 - The file follows modders' guides. In game (23 Dec 2026), the game found one set for each layout and switched cameras where the file says.
 
 ### Adding an item
