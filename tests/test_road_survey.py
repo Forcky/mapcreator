@@ -17,6 +17,7 @@ from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import road_survey as mirror
 from mapcreator.providers.nsw import road_widths as nsw
 from mapcreator.providers.vic import road_survey as vic
+from mapcreator.providers.wa import road_survey as wa
 from mapcreator.regions import australia
 
 HALF = 3.5
@@ -287,6 +288,51 @@ def test_victoria_s_file_is_found_in_the_portal_s_record():
         vic.csv_url({"result": {"resources": []}})
 
 
+def wa_length(**over):
+    p = {"CWY": "Single", "NO_OF_LANES": 2, "TRAFFICABLE_SURF_WIDTH": 7.0, "UNSEALED": "No", "SHOULDER_SEALED_L": "Yes",
+         "SEALED_SHOULDER_L": 1.5, "SHOULDER_SEALED_R": "No", "SEALED_SHOULDER_R": None,
+         "KERB_L": "No", "KERB_R": "Yes"}
+    return {"properties": p | over, "geometry": {"type": "LineString", "coordinates": [[116.0, -32.0], [116.001, -32.0]]}}
+
+
+def test_western_australia_s_lanes_are_its_measured_width_over_its_own_count():
+    st = wa.stretch(wa_length())
+    assert st.lane_m == (3.5, 3.5) and not st.one_way
+    assert st.left == Side(None, None, (1.5, 1.5), False) and st.right == Side(None, None, (0.0, 0.0), True)
+    assert wa.stretch(wa_length(TRAFFICABLE_SURF_WIDTH=12.4)).lane_m is None  # not one lane's width
+    assert wa.stretch(wa_length(NO_OF_LANES=None)).lane_m is None
+    assert wa.stretch(wa_length(SEALED_SHOULDER_L=9.0)).left.shoulder_m is None
+    assert wa.stretch(wa_length(UNSEALED="Yes")) is None
+    assert wa.stretch({"properties": {}, "geometry": None}) is None
+
+
+def test_western_australia_s_right_carriageway_runs_with_its_traffic():
+    left, right = wa.stretch(wa_length(CWY="Left")), wa.stretch(wa_length(CWY="Right"))
+    assert left.one_way and right.one_way
+    assert list(right.line.coords) == list(left.line.coords)[::-1]
+    assert (right.left, right.right) == (left.right, left.left)
+
+
+def test_western_australia_s_widths_reach_the_road_and_leave_its_barriers_to_the_slope(tmp_path):
+    region = australia(50)
+    e, n = region.to_xy().transform(116.2, -31.9)
+    to = region.to_lonlat()
+    s, xy, h = straight()
+    xy = xy + (e, n)
+    f = wa_length(TRAFFICABLE_SURF_WIDTH=6.2)
+    f["geometry"]["coordinates"] = [to.transform(*xy[100]), to.transform(*xy[200])]
+    path = tmp_path / "wa.sqlite"
+    assert wa.write_mirror(path, [wa.stretch(f)], {}) == 1
+    got, credits = section_stage._road_survey(SimpleNamespace(wa_road_survey=str(path)), region, WorkDir(tmp_path),
+                                              {"s": s, "xy": xy, "heading": h}, np.full(N, HALF))
+    assert credits == [wa.ATTRIBUTION] and got.sources == {"WESTERN_AUSTRALIA"}
+    np.testing.assert_allclose(got.lane[0][105:195], 3.1, atol=1e-5)
+    np.testing.assert_allclose(got.lane[1][105:195], 3.1, atol=1e-5)
+    assert (got.barrier["L"] == rs.UNKNOWN).all() and (got.barrier["R"] == rs.UNKNOWN).all()
+    assert (got.kerb["L"][105:195] == 0).all() and (got.kerb["R"][105:195] == 1).all() and np.isnan(got.kerb["R"][300])
+    assert rs.notes(got) == [rs.MEASURED_NOTE]
+
+
 def _stage(tmp_path, region, settings):
     s, xy, h = straight()
     return section_stage._road_survey(settings, region, WorkDir(tmp_path), {"s": s, "xy": xy, "heading": h},
@@ -337,19 +383,24 @@ def test_a_measured_lane_width_holds_over_short_gaps_and_scraps_but_not_long_one
     def lane(x0, x1, w):
         return Stretch(shapely.LineString([(x0, 0), (x1, 0)]), lane_m=(w, w))
 
-    lo, hi = along(Survey([lane(10, 150, 3.0), lane(151, 170, 3.6), lane(200, 300, 3.4), lane(440, 600, 2.8)])).lane
+    lo, hi = along(Survey([lane(10, 150, 3.0), lane(151, 170, 3.6), lane(200, 300, 3.4), lane(440, 600, 2.8)],
+                          broken={""})).lane
     assert np.array_equal(lo, hi, equal_nan=True)
     assert (lo[:150] == 3.0).all() and (lo[205:296] == 3.4).all() and (lo[445:] == 2.8).all()
     assert (np.diff(lo[150:200]) > 0).all() and lo[175] == pytest.approx(3.2, abs=0.05)  # not the side road's 3.6
     assert np.isnan(lo[305:435]).all()
-    band = along(Survey([Stretch(shapely.LineString([(0, 0), (20, 0)]), lane_m=(2.75, 3.25))])).lane
-    assert (band[0][:20] == 2.75).all() and np.isnan(band[0][25:]).all()  # a coded band stays as it is
+    whole = along(Survey([lane(0, 20, 3.0), lane(100, 300, 3.4)])).lane[0]  # any other survey stays as it is
+    assert (whole[:20] == 3.0).all() and np.isnan(whole[25:95]).all()
 
 
-def test_the_notes_say_which_lane_widths_were_measured():
-    line = shapely.LineString([(0, 0), (600, 0)])
-    assert rs.notes(along(Survey([Stretch(line, lane_m=(3.0, 3.0))]))) == [rs.LANE_NOTE]
-    assert rs.notes(along(Survey([Stretch(line, lane_m=(2.75, 3.25))]))) == [rs.ATTRIBUTION_NOTE]
+def test_the_notes_say_where_a_lane_width_was_filled_in():
+    def lane(x0, x1):
+        return Stretch(shapely.LineString([(x0, 0), (x1, 0)]), lane_m=(3.0, 3.0))
+
+    held = along(Survey([lane(0, 200), lane(250, 600)], broken={""}))
+    assert rs.notes(held) == [rs.MEASURED_NOTE, rs.HELD_NOTE]
+    assert rs.Along.from_arrays(held.arrays()).held
+    assert rs.notes(along(Survey([lane(0, 600)], broken={""}))) == [rs.MEASURED_NOTE]
 
 
 def test_sydney_s_lanes_are_the_through_width_over_their_number_where_that_is_a_lane_s():
@@ -373,7 +424,7 @@ def test_a_sydney_road_takes_its_lanes_from_the_mirror(tmp_path):
     region = australia(56)
     settings = SimpleNamespace(nsw_road_widths=str(path), vic_road_survey="")
     got = region.road_survey([(x - 100, y - 100, x + 400, y + 100)], settings)
-    assert [st.lane_m for st in got.stretches] == [(3.05, 3.05)] and got.stretches[0].source == "NSW"
+    assert [st.lane_m for st in got.stretches] == [(3.05, 3.05)] and got.stretches[0].source == "NSW" and got.broken == {"NSW"}
     assert region.road_survey_attributions["NSW"].licence == "CC BY 4.0"
     assert region.road_survey([(x, y, x + 1, y + 1)], SimpleNamespace(nsw_road_widths="", vic_road_survey="")) is None
 

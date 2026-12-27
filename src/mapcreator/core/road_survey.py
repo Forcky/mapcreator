@@ -43,13 +43,16 @@ import shapely
 from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.spatial import cKDTree
 
-LANE_NOTE = ("The road authority's records say how wide the lanes are. Over gaps in them of up to 120 m, the width "
-             "is an estimate from the road either side.")
+HELD_NOTE = ("Over gaps of up to 120 m in the road authority's record, the lanes' width is an estimate from the road either "
+             "side.")
 ATTRIBUTION_NOTE = (
     "The road authority's survey says which stretches of road have a safety barrier, on which side, of what kind, and "
     "roughly how far from the road; and how wide the lanes and the sealed shoulders are, as ranges. Where in its stretch "
     "each barrier starts and stops, and every exact distance and width inside those ranges, are estimates. The widest "
     "shoulders are drawn narrower than they are.")
+MEASURED_NOTE = (
+    "The lanes and the sealed shoulders are as wide as the road authority measured them, where it did, but the widest "
+    "shoulders are drawn narrower than they are. How many lanes there are is OpenStreetMap's or an estimate.")
 MAPPED_NOTE = "The safety barriers a road authority has mapped stand where it maps them; their heights and shapes are typical ones."
 
 # What a side's barrier can be. "none": surveyed, and none there. "end": a barrier starts or ends somewhere in the
@@ -93,10 +96,12 @@ Band = tuple[float, float]
 @dataclass(frozen=True)
 class Side:
     """One side of a stretch: its barrier (NONE, END or one of KINDS; None where not surveyed), and in metres beyond the
-    road's edge, (least, most), where the barrier stands and how wide the sealed shoulder is (0, 0 for none)."""
+    road's edge, (least, most), where the barrier stands and how wide the sealed shoulder is (0, 0 for none). `kerb`: whether
+    the road's edge has a kerb; None where not surveyed."""
     barrier: str | None = None
     barrier_m: Band | None = None
     shoulder_m: Band | None = None
+    kerb: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -125,10 +130,12 @@ class Barrier:
 @dataclass
 class Survey:
     """The stretches and barriers near a route, in its CRS. `complete`: areas (`{source: polygon}`) where every barrier
-    is mapped, so a road there with none beside it has none."""
+    is mapped, so a road there with none beside it has none. `broken`: the sources whose lane widths come as many short
+    lines with gaps between them (`_hold_lanes`)."""
     stretches: list[Stretch] = field(default_factory=list)
     barriers: list[Barrier] = field(default_factory=list)
     complete: dict[str, shapely.Geometry] = field(default_factory=dict)
+    broken: set[str] = field(default_factory=set)
 
     def __bool__(self) -> bool:
         return bool(self.stretches or self.barriers or self.complete)
@@ -136,14 +143,15 @@ class Survey:
     def merged(self, other: "Survey") -> "Survey":
         """Both, each stretch and barrier once (two boxes' reads overlap)."""
         return Survey(list(dict.fromkeys(self.stretches + other.stretches)),
-                      list(dict.fromkeys(self.barriers + other.barriers)), {**self.complete, **other.complete})
+                      list(dict.fromkeys(self.barriers + other.barriers)), {**self.complete, **other.complete},
+                      self.broken | other.broken)
 
 
 @dataclass
 class Along:
     """A survey along the route, per station. Per side ("L", "R"): `barrier` (CODES, UNKNOWN), `near`/`far` its band
-    beyond the road's edge, `mapped` a mapped barrier's own distance from the centreline, `shoulder` (least, most).
-    `lane`: (least, most). NaN where the survey has none. `sources`: those whose data the route's stations took."""
+    beyond the road's edge, `mapped` a mapped barrier's own distance from the centreline, `shoulder` (least, most),
+    `kerb` 1 for a kerb and 0 for none. `lane`: (least, most). NaN where the survey has none. `sources`: those whose data the route's stations took."""
     barrier: dict[str, np.ndarray]
     near: dict[str, np.ndarray]
     far: dict[str, np.ndarray]
@@ -151,6 +159,8 @@ class Along:
     shoulder: dict[str, tuple[np.ndarray, np.ndarray]]
     lane: tuple[np.ndarray, np.ndarray]
     sources: set[str] = field(default_factory=set)
+    kerb: dict[str, np.ndarray] = field(default_factory=dict)
+    held: bool = False  # whether a gap between lane widths was filled (`_hold_lanes`)
 
     @classmethod
     def empty(cls, n: int) -> "Along":
@@ -158,15 +168,17 @@ class Along:
             return np.full(n, np.nan)
 
         return cls({k: np.full(n, UNKNOWN, np.int8) for k in "LR"}, {k: nan() for k in "LR"}, {k: nan() for k in "LR"},
-                   {k: nan() for k in "LR"}, {k: (nan(), nan()) for k in "LR"}, (nan(), nan()))
+                   {k: nan() for k in "LR"}, {k: (nan(), nan()) for k in "LR"}, (nan(), nan()),
+                   kerb={k: nan() for k in "LR"})
 
     def arrays(self) -> dict[str, np.ndarray]:
         """For an npz file (`from_arrays` reads it back)."""
-        out = {"lane_near": self.lane[0], "lane_far": self.lane[1], "sources": np.array(sorted(self.sources), dtype=str)}
+        out = {"lane_near": self.lane[0], "lane_far": self.lane[1], "sources": np.array(sorted(self.sources), dtype=str),
+               "held": np.array(self.held)}
         for k in "LR":
             out |= {f"barrier_{k}": self.barrier[k], f"near_{k}": self.near[k], f"far_{k}": self.far[k],
                     f"mapped_{k}": self.mapped[k], f"shoulder_near_{k}": self.shoulder[k][0],
-                    f"shoulder_far_{k}": self.shoulder[k][1]}
+                    f"shoulder_far_{k}": self.shoulder[k][1], f"kerb_{k}": self.kerb[k]}
         return out
 
     @classmethod
@@ -174,7 +186,8 @@ class Along:
         return cls({k: a[f"barrier_{k}"] for k in "LR"}, {k: a[f"near_{k}"] for k in "LR"},
                    {k: a[f"far_{k}"] for k in "LR"}, {k: a[f"mapped_{k}"] for k in "LR"},
                    {k: (a[f"shoulder_near_{k}"], a[f"shoulder_far_{k}"]) for k in "LR"},
-                   (a["lane_near"], a["lane_far"]), {str(v) for v in a["sources"]})
+                   (a["lane_near"], a["lane_far"]), {str(v) for v in a["sources"]},
+                   {k: a[f"kerb_{k}"] for k in "LR"}, bool(a["held"]))
 
 
 def _runs(mask) -> list[tuple[int, int]]:
@@ -290,6 +303,7 @@ def project(s, xy, heading, half_l, half_r, survey: Survey) -> Along:
         return out
     tree = cKDTree(xy)
     nearest = np.full(len(s), np.inf)
+    broken = np.zeros(len(s), bool)
 
     def take(st: Stretch, i: int, j: int, d: float) -> None:
         if st.one_way and j < i:
@@ -299,12 +313,14 @@ def project(s, xy, heading, half_l, half_r, survey: Survey) -> Along:
         if not len(rows):
             return
         nearest[rows] = d
+        broken[rows] = st.source in survey.broken
         out.sources.add(st.source)
         out.lane[0][rows], out.lane[1][rows] = st.lane_m or (np.nan, np.nan)
         for k, side in (("L", st.left), ("R", st.right)) if j > i else (("L", st.right), ("R", st.left)):
             out.barrier[k][rows] = CODES.get(side.barrier, UNKNOWN)
             out.near[k][rows], out.far[k][rows] = side.barrier_m or (np.nan, np.nan)
             out.shoulder[k][0][rows], out.shoulder[k][1][rows] = side.shoulder_m or (np.nan, np.nan)
+            out.kerb[k][rows] = np.nan if side.kerb is None else float(side.kerb)
 
     placed = {}
     for n, st in enumerate(survey.stretches):
@@ -317,18 +333,18 @@ def project(s, xy, heading, half_l, half_r, survey: Survey) -> Along:
             placed[n] = (got[0][0], got[-1][1])
     for st, i, j, d in _by_distance(s, xy, survey.stretches, placed):
         take(st, i, j, max(d, MATCH_M))  # one matched by where it is comes first
-    _hold_lanes(s, out)
+    _hold_lanes(s, out, broken)
     _mapped(s, xy, heading, {"L": np.asarray(half_l, float), "R": np.asarray(half_r, float)}, tree, survey, out)
     return out
 
 
-def _hold_lanes(s, out: Along) -> None:
-    """Measured lane widths (`lane`'s least and most equal) without the scraps and gaps a survey of many short lines
-    leaves: a width over less than LANE_RUN_M is dropped, then a gap of up to LANE_GAP_M runs evenly from the width
+def _hold_lanes(s, out: Along, broken: np.ndarray) -> None:
+    """The lane widths of a source of many short lines (`broken`: its stations) without the scraps and gaps those leave:
+    a width over less than LANE_RUN_M is dropped, then a gap of up to LANE_GAP_M runs evenly from the width
     before it to the one after, or keeps the one there is at the route's end. So the road doesn't jump in and out over
-    a few metres. Bands stay as they were coded. In place."""
+    a few metres. In place."""
     lo, hi = out.lane
-    measured = np.isfinite(lo) & (lo == hi)
+    measured = np.isfinite(lo) & broken
     if not measured.any():
         return
     value = np.where(measured, lo, -1.0)
@@ -336,7 +352,7 @@ def _hold_lanes(s, out: Along) -> None:
     for a, b in zip(edges[:-1], edges[1:]):
         if measured[a] and s[b - 1] - s[a] < LANE_RUN_M:
             lo[a:b] = hi[a:b] = np.nan
-    known = np.isfinite(lo) & (lo == hi)
+    known = np.isfinite(lo) & broken
     if not known.any():
         return
     even = np.interp(s, s[known], lo[known])
@@ -344,6 +360,7 @@ def _hold_lanes(s, out: Along) -> None:
         before, after = a == 0 or known[a - 1], b == len(s) - 1 or known[b + 1]
         if before and after and s[b] - s[a] <= LANE_GAP_M:
             lo[a:b + 1] = hi[a:b + 1] = even[a:b + 1]
+            out.held = True
 
 
 def _mapped(s, xy, heading, half, tree, survey: Survey, out: Along) -> None:
@@ -449,11 +466,13 @@ def _end(slope, code, mapped, at: int, other: int, reach: int, step: float, way:
 
 def notes(along: Along) -> list[str]:
     """The lines a track's ATTRIBUTION.txt says about its survey: what of it was surveyed and what is an estimate."""
-    lo, hi = along.lane
-    measured = (np.isfinite(lo) & (lo == hi)).any()
-    coded = (np.isfinite(lo) & (lo != hi)).any() or any(np.isfinite(along.near[k]).any() for k in "LR")
+    lane, most = along.lane
+    known = np.isfinite(lane)
+    measured = known.any() and np.array_equal(lane[known], most[known])
+    coded = (known.any() and not measured) or any(np.isfinite(along.near[k]).any() for k in "LR")
     mapped = any(np.isfinite(along.mapped[k]).any() for k in "LR")
-    return [ATTRIBUTION_NOTE] * bool(coded) + [LANE_NOTE] * bool(measured) + [MAPPED_NOTE] * bool(mapped)
+    return ([ATTRIBUTION_NOTE] * bool(coded) + [MEASURED_NOTE] * bool(measured) + [HELD_NOTE] * along.held
+            + [MAPPED_NOTE] * bool(mapped))
 
 
 def beyond_edge(s, along: Along, half: dict[str, np.ndarray]) -> dict[str, np.ndarray]:

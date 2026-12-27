@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from mapcreator import config
-from mapcreator.providers import parcels, refused, road_points, tiled
+from mapcreator.providers import parcels, patience, refused, road_points, tiled
 from mapcreator.providers.base import OSM
 
 REFUSED, NO_ANSWER = "403 Forbidden", "502 Bad Gateway"
@@ -30,7 +30,7 @@ def heights(proxy, settings, monkeypatch):
 
 
 def land_parcels(proxy, settings, monkeypatch):
-    monkeypatch.setattr(httpx, "get", proxy)
+    monkeypatch.setattr(patience, "get", proxy)
     parcels.arcgis_features("https://example.org/0", (0, 0, 100, 100), 28356, "kind", settings, cache="lots", page=10)
 
 
@@ -39,8 +39,8 @@ def points(proxy, settings, monkeypatch):
     POST("https://example.org/0/query", {}, settings)
 
 
-@pytest.mark.parametrize("ask, module, tries", [(heights, tiled, tiled.FETCH_TRIES), (land_parcels, parcels, 4),
-                                                (points, road_points, road_points.TRIES)])
+@pytest.mark.parametrize("ask, module, tries", [(heights, tiled, tiled.FETCH_TRIES), (land_parcels, patience, 4),
+                                                (points, patience, road_points.TRIES)])
 def test_a_refused_site_is_asked_once_and_an_unanswered_one_again(ask, module, tries, tmp_path, monkeypatch):
     monkeypatch.setenv("MAPCREATOR_CACHE_DIR", str(tmp_path / "cache"))
     waits = []

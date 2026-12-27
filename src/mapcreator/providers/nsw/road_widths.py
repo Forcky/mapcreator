@@ -106,4 +106,6 @@ def write_mirror(path: str | Path, found: list[Stretch], meta: dict) -> int:
 
 def read(path: str | Path, bbox: tuple[float, float, float, float], epsg: int, source: str = "") -> Survey:
     """The mirror's stretches meeting `bbox` (in `epsg`, the route's CRS), their lines in `epsg`."""
-    return mirror.read(path, bbox, epsg, source)
+    found = mirror.read(path, bbox, epsg, source)
+    found.broken.add(source)
+    return found
