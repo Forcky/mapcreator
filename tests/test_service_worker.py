@@ -421,13 +421,12 @@ def test_heartbeats_while_building(env):
     assert record.heartbeat_at > record.started_at
 
 
-def test_a_job_taken_away_is_neither_uploaded_nor_reported(env, tmp_path):
+def test_a_job_taken_away_is_neither_uploaded_nor_reported(env, tmp_path, caplog):
     store = env[3]
     job_id = submit(env)
     gate = tmp_path / "gate"
     gate.mkdir()
-    # Long enough after the stage for a heartbeat to learn the job has gone.
-    builder = threading.Thread(target=work, args=(env, Build(stages=("route",), gate=str(gate), sleep_s=0.5)),
+    builder = threading.Thread(target=work, args=(env, Build(stages=("route",), gate=str(gate))),
                                kwargs={"heartbeat_s": 0.05, "max_jobs": 1})
     builder.start()
     try:
@@ -436,6 +435,10 @@ def test_a_job_taken_away_is_neither_uploaded_nor_reported(env, tmp_path):
             time.sleep(0.02)
         store.clock = lambda: time.time() + 3600  # the web app decides this worker has gone quiet
         store.requeue_stale(600)
+        # The build goes on once a heartbeat has learnt that the job has gone, however long a busy machine takes: half
+        # a second wasn't always enough on GitHub.
+        while "was taken away" not in caplog.text and time.monotonic() < deadline:
+            time.sleep(0.02)
     finally:
         (gate / "route").touch()
         builder.join(60)
