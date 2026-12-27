@@ -45,8 +45,9 @@ from scipy.spatial import cKDTree
 
 ATTRIBUTION_NOTE = (
     "The road authority's survey says which stretches of road have a safety barrier, on which side, of what kind, and "
-    "roughly how far from the road; and how wide the lanes are, as a range. Where in its stretch each barrier starts and "
-    "stops, and its exact distance and the lanes' exact widths inside those ranges, are estimates.")
+    "roughly how far from the road; and how wide the lanes and the sealed shoulders are, as ranges. Where in its stretch "
+    "each barrier starts and stops, and every exact distance and width inside those ranges, are estimates. The widest "
+    "shoulders are drawn narrower than they are.")
 MAPPED_NOTE = "The safety barriers a road authority has mapped stand where it maps them; their heights and shapes are typical ones."
 
 # What a side's barrier can be. "none": surveyed, and none there. "end": a barrier starts or ends somewhere in the
@@ -77,6 +78,8 @@ MOST_M = 5.0  # and no further out than this unless it was measured there
 LEVEL_STEP_M = 0.5
 FLARE_M = 10.0  # a barrier comes in to a bridge's parapet by 1 m over this
 LEVEL_M = 0.6  # the ground a coded barrier stands on is within this of the road's edge in height
+BANK_M = 0.2  # and what's just behind it (BACK_M) no more than this above it: it stands before a bank, not in it
+BACK_M = 0.3
 EASE_M = 20.0  # a barrier's distance from the road changes over this, not in a step
 
 
@@ -454,22 +457,25 @@ def towards(s, beyond, fixed) -> np.ndarray:
     return np.minimum(beyond, STANDARD_M + near / FLARE_M)
 
 
-def on_level(s, rows, beyond, mapped, rise) -> np.ndarray:
+def on_level(s, rows, beyond, mapped, rise, least=STANDARD_M) -> np.ndarray:
     """How far beyond the road's edge the barrier stands at stations `rows`: `beyond`, or nearer the road where the ground
-    between is further than LEVEL_M above or below its edge, eased over EASE_M so the barrier bends and never jumps.
-    One that's `mapped` stays where it is. `rise(rows, d)`: the ground's height `d` metres beyond the edge, over it."""
+    between is further than LEVEL_M above or below its edge, or a bank starts right behind it (BANK_M), eased over EASE_M
+    so the barrier bends and never jumps.
+    One that's `mapped` stays where it is, and none comes nearer than `least`, on the verge. `rise(rows, d)`: the
+    ground's height `d` metres beyond the edge, over it."""
     rows, beyond = np.asarray(rows, int), np.asarray(beyond, float)
     out = beyond.copy()
-    bound = ~np.asarray(mapped, bool) & (beyond > STANDARD_M)
+    least = np.broadcast_to(np.asarray(least, float), beyond.shape)
+    bound = ~np.asarray(mapped, bool) & (beyond > least)
     going = bound.copy()
-    out[bound] = STANDARD_M
-    d = STANDARD_M
+    out[bound] = least[bound]
+    d = least.copy()
     while going.any():  # outwards a step at a time, as far as the ground stays level
-        d += LEVEL_STEP_M
+        d = d + LEVEL_STEP_M
         at = np.flatnonzero(going)
-        to = np.minimum(beyond[at], d)
+        to = np.minimum(beyond[at], d[at])
         with np.errstate(invalid="ignore"):
-            level = np.abs(rise(rows[at], to)) <= LEVEL_M
+            level = (np.abs(rise(rows[at], to)) <= LEVEL_M) & ~(rise(rows[at], to + BACK_M) > BANK_M)
         out[at[level]] = to[level]
         going[at] = level & (to < beyond[at])
     step = float(np.median(np.diff(s))) if len(s) > 1 else 1.0
@@ -478,7 +484,7 @@ def on_level(s, rows, beyond, mapped, rise) -> np.ndarray:
         if len(g) and bound[g].any() and (out[g] < beyond[g]).any():
             # The least of its neighbours', then their mean: never further out than its own ground allows.
             eased = uniform_filter1d(minimum_filter1d(out[g], size, mode="nearest"), size, mode="nearest")
-            out[g] = np.where(bound[g], eased, out[g])
+            out[g] = np.where(bound[g], np.maximum(eased, least[g]), out[g])
     return out
 
 
