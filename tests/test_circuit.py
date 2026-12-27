@@ -426,11 +426,19 @@ def test_a_circuit_builds_and_passes_the_track_s_own_checks(built):
     assert {v["name"] for v in layouts.values()} == {"Block Street (clockwise)", "Block Street (anticlockwise)"}
     assert all(v["stage_boards"] == 0 for v in layouts.values())
     ui = work.read_json(track_stage.STAGE, "block/ui/forward/ui_track.json")
-    assert "circuit" in ui["tags"] and "point to point" not in ui["tags"]
+    assert "circuit" in ui["tags"] and "point to point" not in ui["tags"] and "rally" not in ui["tags"]
+    planned = work.read_json(track_stage.STAGE, track_stage.CAMERAS)["layouts"]
+    for layout, views in planned.items():
+        text = (work.root / track_stage.STAGE / "block" / layout / "data" / "cameras.ini").read_text(encoding="ascii")
+        assert views and f"CAMERA_COUNT={len(views) + 1}" in text  # the one over the start line comes twice
     ring_ = work.read_json(track_stage.STAGE, "block/centreline.geojson")
     line = ring_["features"][0]["geometry"]["coordinates"]
     assert line[0] == line[-1]
     track = work.root / track_stage.STAGE / "block"
+    guide = work.read_json(track_stage.STAGE, "block/road_guide.json")  # what the on-screen app reads
+    assert guide["closed"] and {name for _, name, _ in guide["roads"]} == {"Block Street"}
+    assert guide["line"][0][:3] == guide["line"][-1][:3] and set(guide["finish_m"]) == {"forward", "back"}
+    assert "road_guide.json" in (track / "ATTRIBUTION.txt").read_text(encoding="utf-8")
     text = (track / online.FILE).read_text(encoding="utf-8")
     for key, v in layouts.items():  # what a server needs is there, under the names it's told to look for
         assert f"{v['name']}: {v['grid']}" in text

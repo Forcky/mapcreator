@@ -13,13 +13,13 @@ pip install -e ".[service,s3,osm,dev]"   # the same extras CI installs
 python -m pytest -q
 ```
 
-Tests that need the public data services are marked `network` and skipped by default. Run them with `python -m pytest -q -m network`, sparingly: those services are shared.
+Tests that need the public data services are marked `network` and skipped by default. Run them with `python -m pytest -q -m network`, sparingly: those services are shared. Any other test that asks another machine for something fails (`tests/conftest.py`): stub the provider's request instead.
 
 To build a track, see the quick start in `README.md`. To develop on a Windows PC with Assetto Corsa, read `docs/dev-handover.md` and `harness/README.md`. For how the code fits together, read `docs/architecture.md` and `docs/data-flows.md`.
 
 ## Before you open a pull request
 
-- Run `python -m pytest -q`. CI runs the same suite on Linux, and scans every commit for secrets with [gitleaks](https://github.com/gitleaks/gitleaks).
+- Run `python -m pytest -q`. CI runs the same suite on Linux, and scans every commit for secrets with [gitleaks](https://github.com/gitleaks/gitleaks). It sees only what you committed, so check `git status` for a file you haven't added. A file under `src/` or `tests/` that `.gitignore` leaves out fails a test.
 - To run gitleaks on each commit before it's made, install the hook once: `pip install pre-commit && pre-commit install`.
 - Keep each commit to one reviewable step, and say in its message what changed and why.
 - If the change alters what a track looks like or how it drives, say how you checked it: static validation (`mapcreator validate`), or in game (which CSP version).

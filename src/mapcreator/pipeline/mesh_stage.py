@@ -53,7 +53,7 @@ from mapcreator.core import sand as sand_core
 from mapcreator.core import sign_boards
 from mapcreator.core import signs as signs_core
 from mapcreator.core import stage_boards
-from mapcreator.core import distance_signs, rail_wires, school_zones, speed_humps, town_names, tram_wires
+from mapcreator.core import distance_signs, rail_wires, road_guide, school_zones, speed_humps, town_names, tram_wires
 from mapcreator.core import street_lights as lights_core
 from mapcreator.core import centreline as cl
 from mapcreator.core import crossing_roads, rail_and_paths, rail_ground, railways, retaining_walls, road_survey, shoulders
@@ -71,7 +71,8 @@ from mapcreator.job import Job, Signals
 from mapcreator.pipeline import profile_stage, race_track, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import masonry_bridges
-from mapcreator.providers.base import OSM, OSM_BARRIERS, OSM_LINES, OSM_PLACES, OSM_SAND, OSM_STREET_ITEMS, OSM_STREET_LIGHTS
+from mapcreator.providers.base import (OSM, OSM_BARRIERS, OSM_LINES, OSM_PLACES, OSM_SAND, OSM_SPEED_CAMERAS, OSM_STREET_ITEMS,
+                                       OSM_STREET_LIGHTS)
 from mapcreator.regions import FINE_DEM_M, job_region
 
 STAGE = "04_mesh"
@@ -137,6 +138,8 @@ STREET_LIGHTS = "street_lights.npz"  # where a street light may stand (`core.str
 # The speed limits the furniture used (`core.speed_zones`): where a government's speed zones covered the route, and
 # where they and OSM's `maxspeed` agree or disagree, with the disagreeing stretches.
 SPEED_LIMITS = "speed_limits.json"
+# What the on-screen app tells the driver, in metres of stations (`core.road_guide`); none on a race track.
+ROAD_GUIDE = "road_guide.json"
 # A route on a road OSM classes this high, or with a `ref`, is likely on a State road: going without the State roads'
 # speed zones there gets a warning.
 STATE_ROAD_CLASSES = ("motorway", "trunk", "primary", "secondary", "motorway_link", "trunk_link", "primary_link",
@@ -1141,6 +1144,17 @@ def speed_limits(region, settings: Settings, c, runs: list[dict], out=None):
     return forward, backward, summary, [region.speed_limits_attributions[k] for k in sorted(used)]
 
 
+def _road_guide(region, settings: Settings, c, runs: list[dict], limits, limits_back, limit_credits) -> dict:
+    """The road's names, limits, school zones and speed cameras for the on-screen app (`core.road_guide`), and whose they are."""
+    xy, s, source = np.asarray(c["xy"], float)[:, :2], c["s"], getattr(region, "speed_cameras", None)
+    found = source(shapely.LineString(xy), settings) if source is not None else []
+    cameras = road_guide.cameras(found, runs, c["run"], xy, s)
+    credits = [OSM, *limit_credits, *[OSM_SPEED_CAMERAS] * bool(cameras)]
+    return {"version": road_guide.FORMAT_VERSION, "credits": [a.line() for a in credits],
+            "roads": road_guide.roads(runs, c["run"], s), "limits": road_guide.limits(limits, limits_back, s),
+            "schools": road_guide.schools(runs, c["run"], s), "cameras": cameras}
+
+
 def _signal_line_plan(work: WorkDir, job: Job, found, c, sec) -> list[dict]:
     """Where the stop and crossing lines at the route's traffic signals go (`core.signal_lines.plan`), kept off the side
     roads' bare carriageways."""
@@ -1698,8 +1712,8 @@ class _TopNear:
 
     BLOCK_M = 100.0
 
-    def __init__(self, meshes: list, frame: LocalFrame, prefixes: tuple[str, ...]):
-        self.frame, self.prefixes = frame, prefixes
+    def __init__(self, meshes: list, frame: LocalFrame, prefixes: tuple[str, ...], block_m: float = BLOCK_M):
+        self.frame, self.prefixes, self.BLOCK_M = frame, prefixes, block_m
         self.meshes = [m for m in meshes if m.name.startswith(prefixes) and len(m.positions)]
         self.lo = np.array([m.positions[:, [0, 2]].min(axis=0) for m in self.meshes]).reshape(-1, 2)
         self.hi = np.array([m.positions[:, [0, 2]].max(axis=0) for m in self.meshes]).reshape(-1, 2)
@@ -1945,6 +1959,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         rb, (built, ring_built), water, meshes, closed = rebuild()
         bridge_faults = (bridges_core.faults(decks.records(rb), meshes, frame)
                          | bridges_core.holes_beside(decks, meshes, frame))
+    if bridge_faults and decks.shorten(bridge_faults, bridges_core.ground_near(decks.records(rb), meshes, frame)):
+        # Then with only the stretch by those places on the ground, the rest of it left open.
+        log.info("open decks cut short where the ground stands too near them: %s",
+                 {b["id"]: [b["cut_short_from"], b["open_rows"]] for b in decks.bridges if b["id"] in decks.short})
+        rb, (built, ring_built), water, meshes, closed = rebuild()
+        bridge_faults = (bridges_core.faults(decks.records(rb), meshes, frame)
+                         | bridges_core.holes_beside(decks, meshes, frame))
     if bridge_faults:
         # An open deck that still fails its checks is built on the ground, with its parapets.
         log.warning("bridges built on the ground, their open decks failing checks: %s", bridge_faults)
@@ -2007,6 +2028,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # The speed signs and the CAMs' limit: a State road's own speed zones where they cover, else OSM's `maxspeed`.
     limits, limits_back, speed_summary, speed_credits = (speed_limits(region, settings, c, runs, out) if place is None
                                                          else (None, None, None, []))
+    (out / ROAD_GUIDE).unlink(missing_ok=True)
+    guide = _road_guide(region, settings, c, runs, limits, limits_back, speed_credits) if place is None else None
+    if guide is not None:
+        work.write_json(STAGE, ROAD_GUIDE, guide)
     # The speed humps, raised tables and cushions (`core.speed_humps`), on the road as settled above: before whatever is
     # painted on the road or stands on it, which goes by its highest surface.
     crossings_at = [junctions._station(c["xy"], c["s"], np.asarray(r["xy"], float), float(r["at_m"]))
@@ -2682,6 +2707,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     credits += light_credits  # the mapped street lights, where any stands beside the road
     credits += speed_credits  # the speed zones, where the signs used one
     credits += posted_credits  # the road authority's own signs, where one was drawn
+    credits += [OSM_SPEED_CAMERAS] * bool(guide and guide["cameras"])
     work.write_json(STAGE, "attributions.json", [asdict(a) for a in credits])
     if settings.preview_obj:
         scene.write_obj(out / "preview.obj")
