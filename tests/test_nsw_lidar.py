@@ -93,12 +93,24 @@ def test_only_the_surveys_listed_are_read(root):
     assert [s.name for s in lidar_1m.sources(str(root), root / "c", EPSG, beyond=None)] == ["nsw_lidar_bathurst_202302"]
 
 
-def test_tiles_without_their_date_or_a_wrong_folder_fail_the_build(root, tmp_path):
-    (root / "Bathurst_202302" / "source.json").write_text("{}")
-    with pytest.raises(ValueError, match="when the tiles were extracted"):
-        lidar_1m.sources(str(root), tmp_path / "c", EPSG, beyond=None)
-    with pytest.raises(FileNotFoundError):
-        lidar_1m.sources(str(tmp_path / "nowhere"), tmp_path / "c", EPSG, beyond=None)
+@pytest.mark.parametrize("fault, says", [
+    ("no date", "when the tiles were extracted"), ("no tiles", "no GeoTIFF"), ("empty", "isn't there"),
+    ("nowhere", "isn't there")])
+def test_a_folder_that_cant_be_used_is_a_warning_and_the_circuit_is_built_as_without_it(
+        fault, says, root, tmp_path, caplog):
+    survey = root / "Bathurst_202302"
+    if fault == "no date":  # the licence wants it in the credit
+        (survey / "source.json").write_text("{}")
+    elif fault == "no tiles":
+        next(survey.glob("*.tif")).unlink()
+    else:
+        root = tmp_path / fault
+        if fault == "empty":  # what Docker makes of a mount whose folder isn't there
+            root.mkdir()
+    dem, xy = national(root, tmp_path), line(737050, 737130)
+    dem.load_corridor(xy, 50)
+    assert dem.resolution_m == 5.0 and dem.sample(*xy.T) == pytest.approx(650)
+    assert says in caplog.text and "building without it" in caplog.text
 
 
 def test_the_setting_puts_them_first_and_empty_leaves_them_out(root, tmp_path, monkeypatch):

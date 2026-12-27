@@ -177,3 +177,48 @@ def test_the_ground_under_them_is_concrete():
     ground = mesh_stage.beside_paths(SimpleNamespace(paths=None), None, {"xy": XY, "heading": HEADING}, sec, made)
     assert ground["concrete"] == [d.shape for d in made]
     assert mesh_stage.beside_paths(SimpleNamespace(paths=None), None, {"xy": XY, "heading": HEADING}, sec) == {}
+
+
+def test_they_are_paved_without_a_map_of_the_ground(tmp_path, monkeypatch):
+    """A worker without a vegetation map still draws the concrete, and nothing else of the ground changes."""
+    from pyproj import Transformer
+
+    from mapcreator.core import grass
+    from mapcreator.core.scene import Scene
+    from mapcreator.job import Waypoint
+    from mapcreator.pipeline import profile_stage, route_stage
+
+    x0, y0 = 520_000.0, 5_250_000.0
+    region = SimpleNamespace(
+        epsg=28355, grass=None, speed_limits=None, speed_limits_attributions={}, streets=lambda b, st: [],
+        buildings=lambda b, st: [], elevation=lambda st: SimpleNamespace(
+            resolution_m=2.0, load_corridor=lambda xy, m: 1, sample=lambda x, y: np.full(np.broadcast(x, y).shape, 30.0)),
+        to_lonlat=lambda: Transformer.from_crs(28355, 4326, always_xy=True))
+    for stage in (profile_stage, section_stage, mesh_stage):
+        monkeypatch.setattr(stage, "job_region", lambda waypoints: region)
+    job = Job(track_id="t", waypoints=[Waypoint(lon=147.30, lat=-42.80), Waypoint(lon=147.31, lat=-42.80)])
+    work = WorkDir(tmp_path / "work")
+    xy = np.column_stack([x0 + np.arange(0, 401.0, 10.0), np.full(41, y0)])
+    np.savez_compressed(work.stage(route_stage.STAGE) / "route.npz", xy=xy, seg_run=np.zeros(40, np.int64), epsg=28355)
+    work.write_json(route_stage.STAGE, "runs.json", [{"from_m": 0.0, "to_m": 400.0, "way_id": 1,
+                                                     "tags": {"highway": "residential", "surface": "asphalt", "width": "8"}}])
+    profile_stage.run(job, config.load(), work)
+    section_stage.run(job, config.load(), work)
+
+    def ground():
+        mesh_stage.run(job, config.load(), work)
+        meshes = [m for m in Scene.load(work.root / mesh_stage.STAGE).meshes if m.name.startswith("1GRASS")]
+        return meshes, work.read_json(mesh_stage.STAGE, "grass.json")
+
+    paved = grass.BY_KEY[grass.PAVED].material
+    before, doc = ground()
+    assert paved not in {m.material for m in before} and doc == {"source": "none"}
+
+    drive = house_drives.Drive("L", 198.0, 202.0, shapely.box(x0 + 198, y0 + 5, x0 + 202, y0 + 20), False)
+    work.write_json(section_stage.STAGE, section_stage.HOUSE_DRIVES, {"drives": [drive.record()]})
+    after, doc = ground()
+    assert {m.material for m in after} - {m.material for m in before} == {paved}
+    assert doc["source"] == "none" and doc["areas"] == 0
+    corners = np.concatenate([m.positions[m.triangles] for m in after if m.material == paved])[:, :, [0, 2]]
+    a, b = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
+    assert np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2 == pytest.approx(4 * 15, abs=6)

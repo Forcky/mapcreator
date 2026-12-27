@@ -83,6 +83,16 @@ def test_a_start_at_the_road_s_end_leaves_room_for_one_car_and_the_finish_for_it
     assert all(0 < d < layout.START_LEAST_M for _, d, _ in spots)
 
 
+def test_the_first_car_of_a_start_further_in_still_stands_in_the_middle():
+    """A road's own long grid has pairs from the front; a hillclimb's cars leave one at a time."""
+    road = road_model(1500)
+    assert layout.grid(road)[0][1] > 0  # as any road's
+    road.run_between(120.0, 1400.0)
+    assert layout.grid(road)[0] == (120.0 - layout.SPAWN_BEFORE_GATE_M, 0.0)
+    assert len(layout.grid(road)) == layout.GRID_MAX
+    assert layout.queue_m(road) == 0
+
+
 # -- its ways ----------------------------------------------------------------------------------------------------------
 
 def osm(*ways):

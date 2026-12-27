@@ -23,6 +23,7 @@ from mapcreator.core import crossing_roads as crossing_roads_core
 from mapcreator.core import dem_age
 from mapcreator.core import forks as forks_core
 from mapcreator.core import house_drives as drives_core
+from mapcreator.core import letterboxes as boxes_core
 from mapcreator.core import yard_fences as yards_core
 from mapcreator.core import junctions as jn
 from mapcreator.core import kerbs as kerbs_core
@@ -68,12 +69,15 @@ RETAINING_WALLS = "retaining_walls.json"
 HOUSE_DRIVES = "house_drives.json"
 # The fences made up between neighbouring houses and behind them (`core.yard_fences`).
 YARD_FENCES = "yard_fences.json"
+# The letterboxes of the houses facing the route and the farms along it (`core.letterboxes`).
+LETTERBOXES = "letterboxes.json"
 # The stretches whose lanes are mapped one by one, for the painted lane arrows (`core.lane_marks`).
 LANES = "lanes.json"
 # The mapped bus stops, and where each one's shelter or bench may stand (`core.bus_stops`).
 BUS_STOPS = "bus_stops.json"
 # The poles and overhead wires along the tram tracks (`core.tram_wires`).
 TRAM_WIRES = tram_wires.FILE
+DECK_HALF_M = 3.0  # of a footbridge or a single track's bridge over the route, and its railings
 # A road authority's survey along the route (`core.road_survey`): its barriers for the mesh stage, its lane widths.
 ROAD_SURVEY = "road_survey.npz"
 
@@ -191,6 +195,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Less camber on a narrow road, and always a little crown (core/section.py).
     limit = sec.camber_limit(width, most)
     e = np.clip(e, -limit, limit)
+    speed = None  # where the tilt is kept steady
     if read_across or not as_it_is:
         speed = ai_line.speed_profile(wrap.s, wrap.out(c["curvature"]), wrap.out(c["grade"]),
                                       wrap.out(profile_stage._fit_speeds(c["run"], runs)))
@@ -204,7 +209,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     motorway = np.array([r["tags"].get("highway") == "motorway" for r in runs], dtype=bool)[c["run"]]
     e = wrap.back(sec.motorway_camber(wrap.s, wrap.out(e), wrap.out(c["curvature"]), wrap.out(motorway)))
     kept = crown if read_across else sec.crown_kept(width)  # a crown that was read is the road's at any camber
-    slope_l, slope_r = sec.half_slopes(e, crown, keep=kept, most=most)
+    folding = crown if speed is None else wrap.back(sec.steady_crown(wrap.s, wrap.out(e), wrap.out(crown), speed))
+    slope_l, slope_r = sec.half_slopes(e, folding, keep=kept, most=most)
 
     (work.stage(STAGE) / LANES).unlink(missing_ok=True)
     marked = (lane_marks.plan(c["s"], c["run"], runs, half_l, half_r, unsealed,
@@ -314,6 +320,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     pram_summary = _pram_ramps(work, job, region, c, half_l, half_r, kerbed, found, *built_on,
                                parking_core.driveways(zones) + house_drives(work))
     yard_summary = _yard_fences(work, settings, region, c, half_l, half_r)
+    box_summary = _letterboxes(work, job, settings, region, c, half_l, half_r, kerbed, *built_on[1:])
     wire_summary = _tram_wires(work, job, settings, region, c, half_l, half_r, kerbed, found, *built_on[1:])
     sources: dict[str, float] = {}
     inherited: dict[str, float] = {}
@@ -346,6 +353,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         {"forks": fork_summary} if fork_summary is not None else {}) | {"kerbs": kerb_plan.summary} | (
         {"house_drives": drive_summary} if drive_summary is not None else {}) | (
         {"yard_fences": yard_summary} if yard_summary is not None else {}) | (
+        {"letterboxes": box_summary} if box_summary is not None else {}) | (
         {"pram_ramps": pram_summary} if pram_summary is not None else {}) | (
         {"parking": parking_summary} if parking_summary is not None else {}) | (
         {"bus_stops": bus_summary} if bus_summary is not None else {}) | (
@@ -468,9 +476,7 @@ def _tram_wires(work: WorkDir, job: Job, settings: Settings, region, c, half_l, 
         if key in c and np.asarray(c[key], bool).any():
             on = np.asarray(c[key], bool)
             shut += streets_core.bands(xy, c["heading"], -half, half, on)
-    over = crossing_roads(work)
-    shut += [shapely.LineString(np.asarray(d["xy"], float)[:, :2]).buffer(8.0, cap_style="flat")
-             for d in (over or {}).get("decks", []) if len(d.get("xy", ())) >= 2]
+    shut += decks_over(work)
     supports, wires = tram_wires.plan(lines, s, xy, c["heading"], half_l, half_r, kerbs, beside or [], footprints or [],
                                       {k: ~mouths[k] for k in "LR"}, shapely.union_all(shut) if shut else None,
                                       shapely.union_all(kept) if kept else None)
@@ -754,6 +760,48 @@ def _yard_fences(work: WorkDir, settings: Settings, region, c, half_l, half_r) -
     return stats
 
 
+def _letterboxes(work: WorkDir, job: Job, settings: Settings, region, c, half_l, half_r, kerbed, ramp_plan: list,
+                 rings: list) -> dict | None:
+    """Plan the letterboxes of the houses facing the route, and of the driveways leaving it in the country
+    (`core.letterboxes`), and write letterboxes.json, or remove a stale one. None where the region wants none, and on a race
+    track."""
+    import shapely
+
+    from mapcreator.core import scenery
+
+    path = work.stage(STAGE) / LETTERBOXES
+    path.unlink(missing_ok=True)
+    if not getattr(region, "letterboxes", False) or race_track.venue(work) is not None:
+        return None
+
+    def read(what: str, get: str, box) -> list:
+        return _read_beside(region, settings, what, get, box, "letterboxes")
+
+    line = shapely.LineString(c["xy"])
+    near = line.buffer(yards_core.REACH_M)
+    shapely.prepare(near)
+    kerbs = pram_core.built_kerbs(kerbed, np.asarray(c["s"], float), ramp_plan, rings) if kerbed is not None else None
+    # The scenery stage's own box, so one read serves both.
+    footprints = [b for b in read("buildings", "buildings", line.buffer(scenery.BUILDING_REACH_M).bounds) if near.intersects(b)]
+    off_ground = np.zeros(len(c["s"]), bool)
+    for key in ("bridge", "tunnel"):
+        off_ground |= np.asarray(c[key], bool) if key in c else False
+    boxes, stats = boxes_core.plan(
+        c["s"], c["xy"], c["heading"], half_l, half_r, kerbs, footprints,
+        read("streets", "streets", near.bounds) if kerbs is not None else [], [d.shape for d in house_drives(work)],
+        route_stage.driveways(work, job), off_ground)
+    if boxes:
+        work.write_json(STAGE, LETTERBOXES, {"version": boxes_core.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}", **stats,
+                                             "letterboxes": [b.record() for b in boxes]})
+    return stats
+
+
+def letterboxes(work: WorkDir) -> list:
+    """The letterboxes the section stage planned (`core.letterboxes.Box`es), as letterboxes.json has them."""
+    path = work.root / STAGE / LETTERBOXES
+    return [boxes_core.from_record(r) for r in work.read_json(STAGE, LETTERBOXES)["letterboxes"]] if path.exists() else []
+
+
 def yard_fences(work: WorkDir) -> list:
     """The lines of the fences the section stage made up (`core.yard_fences`), as yard_fences.json has them."""
     import shapely
@@ -821,6 +869,19 @@ def _crossing_roads(work: WorkDir, job: Job, region, c, section: dict, dem,
         return None
     work.write_json(STAGE, CROSSING_ROADS, {"version": doc.pop("version"), "crs": f"EPSG:{region.epsg}", **doc})
     return crossing_roads_core.summary(doc)
+
+
+def decks_over(work: WorkDir, railways: bool = True) -> list:
+    """The bridges over the route in plan, as no overhead wire may cross them: the roads', the paths' and, unless told not to,
+    the railways'."""
+    import shapely
+
+    out = [shapely.Polygon(d["outline"]).buffer(0) for d in (crossing_roads(work) or {}).get("decks", [])]
+    for r in route_stage.crossing_lines(work):
+        deck = (r.get("structure") or {}).get("deck")
+        if r["relation"] == "over" and deck and len(deck) >= 2 and (railways or r["kind"] == "path"):
+            out.append(shapely.LineString(deck).buffer(DECK_HALF_M, cap_style="flat"))
+    return out
 
 
 def crossing_roads(work: WorkDir) -> dict | None:
@@ -954,7 +1015,8 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     for key in ("bridge", "tunnel", "under"):
         if key in c:
             blocked |= np.asarray(c[key], bool)
-    blocked |= _ring_and_ramp_stations(work, job, c)
+    rings, gores = _ring_and_ramp_stations(work, job, c)
+    blocked |= rings
     credits = []
     state = {"parcels": "none"}
 
@@ -1041,8 +1103,8 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
                         unsealed=wrap.out(unsealed), blocked=wrap.out(blocked), centroids=centroids, buildings=footprints,
                         parcels=parcels, reversed_runs=[bool(r.get("reversed")) for r in runs], council=council,
                         divided_runs=[bool(r.get("divided")) for r in runs], widths=widths, no_kerb=no_kerb,
-                        footpaths=footpaths, concrete_paths=not at_kerb, strips=not at_kerb,
-                        surveyed=surveyed)
+                        gores={side: wrap.out(on) for side, on in gores.items()}, footpaths=footpaths,
+                        concrete_paths=not at_kerb, strips=not at_kerb, surveyed=surveyed)
     if job.circuit:
         p = kerbs_core.unwrapped(p, wrap)
     p.summary["parcels"] = state["parcels"]
@@ -1141,20 +1203,20 @@ def _ring_arcs(work: WorkDir, job: Job, c) -> dict[int, tuple[int, int]]:
     return out
 
 
-def _ring_and_ramp_stations(work: WorkDir, job: Job, c) -> np.ndarray:
+def _ring_and_ramp_stations(work: WorkDir, job: Job, c) -> tuple[np.ndarray, dict]:
     """The stations no kerb is drawn on for a roundabout or a slip ramp (`core.kerbs`): each roundabout's arc the route
-    drives, each slip ramp's junction RAMP_BLOCK_M either side, and each shallow side road's (a fork's gore) as much.
-    Found from the route stage's records, before any stub, ring or ramp is planned (they're planned on the widths the
-    kerbs set)."""
+    drives; and per side ("L", "R"), where each slip ramp and each shallow side road (a fork's gore) runs beside the
+    road on its way off, RAMP_BLOCK_M the way it goes. The other side of the street keeps its kerb. Found from the route
+    stage's records, before any stub, ring or ramp is planned (they're planned on the widths the kerbs set)."""
     s, xy = np.asarray(c["s"], float), np.asarray(c["xy"], float)
     out = np.zeros(len(s), bool)
     for a, b in _ring_arcs(work, job, c).values():
         out[a:b + 1] = True
-    shallow = [j for j in route_stage.junctions(work, job) if jn.gore_only(j)]
-    for r in route_stage.ramps(work, job) + shallow:
+    beside = []
+    for r in route_stage.ramps(work, job) + [j for j in route_stage.junctions(work, job) if jn.gore_only(j)]:
         at = jn._station(xy, s, np.asarray(r["xy"], float), float(r["at_m"]))
-        out |= np.abs(s - at) <= kerbs_core.RAMP_BLOCK_M
-    return out
+        beside.append((at, r["side"], r.get("along") or (r.get("fork") or {}).get("along")))
+    return out, kerbs_core.gores(s, beside)
 
 
 def _with_return(j: dict, c, runs: list[dict], kerbed: kerbs_core.Kerbs) -> dict:

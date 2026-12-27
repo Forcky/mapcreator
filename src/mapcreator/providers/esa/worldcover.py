@@ -50,17 +50,18 @@ def tile_name(lon: float, lat: float) -> str:
 
 
 class WorldCover:
-    def __init__(self, cache_dir: Path, region_epsg: int, *, url_template: str = URL):
+    def __init__(self, cache_dir: Path, region_epsg: int, *, url_template: str = URL, overview: int = 0):
         self.cache_dir = cache_dir
         self.region_epsg = region_epsg
-        self.url_template = url_template
+        self.url_template, self.overview = url_template, overview
         self.to_lonlat = Transformer.from_crs(region_epsg, LONLAT_CRS, always_xy=True)
         self.tiles: dict[str, BlockRaster] = {}
 
     def _tile(self, name: str) -> BlockRaster:
         if name not in self.tiles:
             self.tiles[name] = BlockRaster(self.url_template.format(tile=name), self.cache_dir,
-                                           region_epsg=self.region_epsg, categorical=True, cache_name="worldcover")
+                                           region_epsg=self.region_epsg, categorical=True, cache_name="worldcover",
+                                           overview=self.overview)
         return self.tiles[name]
 
     def load_corridor(self, line_xy: np.ndarray, buffer_m: float) -> None:
