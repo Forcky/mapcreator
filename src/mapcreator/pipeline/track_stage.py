@@ -20,7 +20,7 @@ import shapely
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
-from mapcreator.core import canopies, car_parks, combined, house_drives, sports_grounds, yard_fences
+from mapcreator.core import canopies, car_parks, combined, house_drives, letterboxes, sports_grounds, yard_fences
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
@@ -1368,14 +1368,15 @@ def _farm_note(work: WorkDir) -> tuple:
 
 def _parked_note(work: WorkDir) -> tuple:
     """The same for its car parks' bays, its houses' made-up driveways, the cars on both (`core.car_parks.NOTE`,
-    `core.house_drives.NOTE`), its sports grounds (`core.sports_grounds.NOTE`) and the fences made up between its houses
-    (`core.yard_fences.NOTE`)."""
+    `core.house_drives.NOTE`), its sports grounds (`core.sports_grounds.NOTE`), the fences made up between its houses
+    (`core.yard_fences.NOTE`) and their letterboxes (`core.letterboxes.NOTE`)."""
     stage = work.root / scenery_stage.STAGE
     parked = (car_parks.NOTE if (stage / scenery_stage.CAR_PARKS).exists() else
               car_parks.CARS_NOTE if (stage / scenery_stage.HOUSE_CARS).exists() else ())
     return (house_drives.NOTE if section_stage.house_drives(work) else ()) + parked + (
         sports_grounds.NOTE if (stage / scenery_stage.SPORTS).exists() else ()) + (
-        yard_fences.NOTE if section_stage.yard_fences(work) else ())
+        yard_fences.NOTE if section_stage.yard_fences(work) else ()) + (
+        letterboxes.NOTE if section_stage.letterboxes(work) else ())
 
 
 class _FarmGround:
