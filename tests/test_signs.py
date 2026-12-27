@@ -382,25 +382,35 @@ def test_a_side_roads_sign_stands_off_the_ground_paved_between_two_side_roads(mo
     assert faces == [] and built.stats["left_out_by_reason"] == {"no_clear_place": 1}
 
 
-def test_a_side_roads_sign_stands_off_the_asphalt_drawn_under_the_streets_beside(monkeypatch):
-    # Belconnen, Canberra, Dec 2026: crossing signs on slip lanes stood on their asphalt, wider than the mapped width.
+def test_a_side_roads_sign_stands_off_the_streets_and_footpaths_drawn_beside_the_route(monkeypatch):
+    # The sample of release 10, Dec 2026: a GIVE WAY in Gippsland stood on the next road's asphalt, 1.4 m from its edge,
+    # and Canberra's crossing signs on the footpaths to their crossings.
     m = _mouth("L", 200.0, 190.0, 210.0)
     found = {"signs": [{"kind": "give_way", "on": "side_road", "node": 4, "junction": 0, "at_m": 200.0, "d_m": 10.0,
                         "xy": [200.0, 10.0], "travel": -math.pi / 2}]}
-    slip, path = shapely.box(196.0, 5.0, 205.5, 60.0), shapely.box(203.5, 5.0, 205.5, 60.0)
+    slip = shapely.box(196.0, 5.0, 205.5, 60.0)
 
     def at(**ground):
-        yards = SimpleNamespace(**{"streets": [], "bare": []} | ground)
-        off = mesh_stage._off_streets(yards, [(150.0, -50.0, 250.0, 50.0)])
-        keep = [m.corridor(signs.SIDE_CLEAR_M)] + ([off] if off is not None else [])
-        _, faces = _drawn(monkeypatch, found, mouths={0: m}, all_mouths=[m], keep_out=keep)
+        yards = SimpleNamespace(**{"streets": [], "bare": [], "forecourts": []} | ground)
+        streets, paved = mesh_stage._off_paved(yards, [(150.0, -50.0, 250.0, 50.0)])
+        keep = [m.corridor(signs.SIDE_CLEAR_M)] + ([streets] if streets is not None else [])
+        _, faces = _drawn(monkeypatch, found, mouths={0: m}, all_mouths=[m], keep_out=keep, paved=paved)
         return [(f["e"], f["n"]) for f in faces]
 
-    assert at() == [(204.5, 10.0)]
+    assert at() == at(streets=[shapely.box(900.0, 0.0, 950.0, 50.0)]) == [(204.5, 10.0)]
     assert at(streets=[slip]) == at(bare=[slip]) == [(206.0, 10.0)]
-    # A footpath or a house's driveway is narrower: the sign stands where it would. As with a street far from any sign.
-    assert at(streets=[path]) == at(streets=[shapely.box(900.0, 0.0, 950.0, 50.0)]) == [(204.5, 10.0)]
-    assert mesh_stage._off_streets(None, [(0.0, 0.0, 1.0, 1.0)]) is None
+    # Too wide a street to stand beyond, as far as a sign may move: it isn't put up.
+    assert at(streets=[shapely.box(196.0, 5.0, 230.0, 60.0)]) == []
+    # The footpath to the crossing: the sign moves along the side road, off it.
+    to_crossing = shapely.box(190.0, 9.0, 240.0, 11.0)
+    assert at(streets=[to_crossing]) == at(forecourts=[to_crossing]) == [(204.5, 11.5)]
+    # So does one that has moved out already, to clear the route's edge.
+    found["signs"][0]["d_m"] = 0.0
+    assert at() == [(204.5, 5.0)] and at(streets=[shapely.box(190.0, 4.0, 240.0, 7.5)]) == [(204.5, 8.0)]
+    found["signs"][0]["d_m"] = 10.0
+    # A forecourt as far as it looks for such a place: the sign stands where it would.
+    assert at(forecourts=[shapely.box(190.0, 5.0, 240.0, 60.0)]) == [(204.5, 10.0)]
+    assert mesh_stage._off_paved(None, [(0.0, 0.0, 1.0, 1.0)]) == (None, None)
 
 
 def test_one_way_stands_across_from_the_side_road_its_arrow_along_the_flow(monkeypatch):
