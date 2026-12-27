@@ -7,10 +7,12 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from PIL import Image
 
 from mapcreator import config
-from mapcreator.core import treefx
-from mapcreator.pipeline import drawn_once
+from mapcreator.core import textures, treefx
+from mapcreator.core.scene import Material, Scene
+from mapcreator.pipeline import drawn_once, track_stage
 
 
 @pytest.fixture
@@ -114,3 +116,27 @@ def test_a_kept_tree_is_the_model_itself(settings, name, own):
         got = drawn_once.tree(settings, name)
         assert (got.name, got.box, got.trunk_radius) == (name, tuple(model.box), treefx.trunk_radius(model))
         assert got.data == want
+
+
+def test_a_tracks_textures_drawn_together_are_as_drawn_one_by_one(settings, tmp_path, monkeypatch):
+    monkeypatch.setattr(track_stage.cpus, "count", lambda: 4)
+    Image.new("RGBA", (16, 16), (200, 40, 40, 128)).save(tmp_path / "sign.png")
+    library = ["kerb", "grass", "asphalt", "road_plain", "water", "steel"]
+    used = [Material(f"m_{name}", name) for name in library]
+    used += [Material("m_sign", "sign", kind="alpha_test"), Material("m_kerb_again", "kerb")]
+    scene = Scene(None, materials={m.name: m for m in used}, textures={"sign": str(tmp_path / "sign.png")})
+    tex, mats, index = track_stage._materials_and_textures(settings, [scene])
+    assert list(tex) == [f"{name}.dds" for name in library + ["sign"]]  # in the materials' order, whichever is done first
+    assert all(tex[f"{name}.dds"] == textures.to_dds(textures.LIBRARY[name]()) for name in library)
+    assert tex["sign.dds"][84:88] == b"DXT5"
+    assert [m.name for m in mats] == list(index) == list(scene.materials)
+    assert mats[index["m_kerb_again"]].textures == {"txDiffuse": "kerb.dds"}
+
+
+def test_a_texture_that_cant_be_drawn_stops_the_build(settings, monkeypatch):
+    def broken():
+        raise RuntimeError("no such colour")
+
+    monkeypatch.setitem(textures.LIBRARY, "kerb", broken)
+    with pytest.raises(RuntimeError, match="no such colour"):
+        track_stage._materials_and_textures(settings, [Scene(None, materials={"kerb": Material("kerb", "kerb")})])
