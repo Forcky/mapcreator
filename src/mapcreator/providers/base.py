@@ -112,6 +112,14 @@ OSM_STREETS = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Fences, walls and hedges from the local OSM index (`osm.barriers`), built into models: a Produced Work.
+OSM_BARRIERS = Attribution(
+    dataset="Fences, walls and hedges",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 # Vineyards and orchards from the local OSM index (`osm.crops`), planted in rows: a Produced Work, so attribution is enough.
 OSM_CROPS = Attribution(
     dataset="Vineyards and orchards",

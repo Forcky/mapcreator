@@ -1083,7 +1083,23 @@ Post-and-wire fences between a country road and the paddocks beside it, built by
 - Meshes `FENCE_POSTS_<k>_<n>` and `FENCE_WIRES_<k>_<n>`, one of each per 250 m of road, on the `fence` material and its own atlas (`fence.png`: timber, picket, wire). With the spectators, they're the only meshes with a KN5 `lodOut`: 500 m for posts and 250 m for wires. **It has had no visible effect in game** (free camera, CSP, Dec 2026): both were still drawn at about 900 m. The driver's view isn't checked, and nothing depends on it. Wires cast no shadow.
 - **`04_mesh/fences.json`** (version 1): `crs`; `fence_m` and `runs` planned, and `set_back_m`, how much of it was set back from a closer boundary; `left_out_m`, the metres of boundary left out and why (`behind_another_parcel`, `too_near`, `small_parcel`, `not_farmland`, `in_town`, `kept_clear`, `short`); `built_m`, `broken_m`, `posts`, `vertices`; and `fences`, each with its `side`, `from_s`, `to_s`, `length_m`, `posts` and `line` (its timber posts). `off` says why there are none at all: `no_ground_classes`, `no_farmland`, `no_parcels` or `parcels_unavailable` (which also logs a warning; the build goes on).
 - **An estimate, and labelled as one:** a track with fences says so in its `ATTRIBUTION.txt`.
-- OSM's `barrier=fence` isn't used: few farm fences are mapped, the OSM index doesn't hold them, and mixing two sources for one feature would put ODbL terms on the parcels' lines.
+- **Beside a mapped fence, wall or hedge** (below) none is made up, within 8 m. The mapped post-and-wire ones are built here too: their `side` in `fences.json` is empty.
+
+### Mapped fences, walls and hedges (`core.mapped_fences`)
+
+Everything OSM has as `barrier=fence`, `wall` or `hedge` within 60 m of the road's edge: yards, schools, sports grounds, railways, and the noise walls beside freeways. Built by the mesh stage. **Where they stand is real; what most look like is an estimate,** since 92 in 100 fences say nothing of their kind (Dec 2026).
+
+- **What each is:** as mapped (`fence_type`, `wall`, `material`, in whatever words the mapper chose: `providers/osm/barriers.py`). Otherwise by what's round it, from the ones that do say, in seven cities:
+  - round a pitch, a railway or industrial land, chain link; round a school or a playground, steel bars;
+  - with homes within 15 m of 40% of its length, a yard's: timber palings or steel sheet, in the state's own share (30% steel sheet in Tasmania, 60% in Victoria, 84% in the Northern Territory), one kind and colour a line;
+  - otherwise chain link in a town (`core.fences`' rule for one), and post and wire outside it;
+  - a wall is brick or render.
+- **Front fences:** a yard's fence along the road with a house 4 to 12 m behind it is low (pickets, bars or brick, at most 1.2 m). In Geelong 60 to 76% of those stand before a house whose address is that road, against 13 to 38% of those nearer the house or further from it.
+- **Heights** not mapped are the middle of those that are: 1.8 m for timber, sheet and bars, 2 m chain link, 4 m noise walls, 1.5 m hedges, 1 m walls.
+- **Where:** where it's mapped, but one along the road that comes nearer than the verge's or the footpath's outer edge is moved out to it, by up to 2.5 m. Anything else there is left out, as is what crosses a side road, a street, a driveway, a railway, water or a building, or stands on ground steeper than 80%. None on a race circuit. No tree stands within 0.7 m of one, but for a council's own street trees.
+- **Meshes:** `FENCING_<k>_<n>` (material `fencing`, opaque: timber, sheet, brick, stone, render, noise wall, hedge) and `FENCING_OPEN_<k>_<n>` (material `fencing_open`, alpha test: chain link, bars, pickets, rails), one of each per 250 m of road. Flat-sided, following the ground, 0.15 m into it; the open ones are a single sheet seen from both sides. Each look is a band across the texture, repeating every 4.8 m along. `lodOut` 700 m, or 350 m for the open ones.
+- **Solid** (`1WALL_FENCE_<k>_<n>`, unseen, 1.2 m high or more) within 25 m of the road's edge, but for post and rail, post and wire, and anything under 0.6 m.
+- **`04_mesh/mapped_fences.json`** (version 1): `crs`; `mapped`, the lines near the road; `moved_m`, `on_the_road_m` (left out); `built_m`, `looks_m` by look, `fences`, `meshes`, `triangles`; and `lines`, each fence as built, with its `looks`.
 
 ### `01_route/driveways.json`
 
