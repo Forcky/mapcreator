@@ -92,6 +92,10 @@ class Region:
     # stand at their own places beside the road (`core.street_lights`). The callable returns None without a mirror.
     street_lights: Callable[[list, Settings], object] | None = None
     street_lights_attribution: Attribution | None = None
+    # A state's own map of its towns' trees near a centreline (`centre_xy`, `reach_m`, settings), as
+    # `core.scenery.MappedTrees` and the source to credit, or None out of its reach. They stand instead of the made-up
+    # trees from tree cover where they are (`core.scenery.with_mapped`); the made-up trees stay beyond them.
+    town_trees: Callable[..., tuple | None] | None = None
     # A council's retaining walls for a list of bboxes: (`core.retaining_walls.Wall`s, their attributions), or None where
     # there are none to be had; the callable returns None without its mirror.
     retaining_walls: Callable[[list, Settings], object] | None = None
@@ -1391,6 +1395,18 @@ def mga_zone(lon: float) -> int:
     return int(math.floor((lon + 180) / 6)) + 1
 
 
+def _vic_town_trees(epsg: int) -> Callable:
+    """Victoria's mapped town trees (`providers.vic.town_trees`), or None where the road is outside them."""
+
+    def town_trees(centre_xy, reach_m: float, settings: Settings):
+        from mapcreator.providers.vic import town_trees as vic
+
+        found = vic.trees(centre_xy, reach_m, epsg, settings)
+        return (found, vic.ATTRIBUTION) if found is not None and len(found) else None
+
+    return town_trees
+
+
 def _nsw_level_crossings(bbox, settings: Settings):
     """New South Wales' crossings (`providers.nsw.level_crossings`); none are in the other states."""
     from mapcreator.providers.nsw.level_crossings import records
@@ -1480,7 +1496,9 @@ def australia(zone: int) -> Region:
                   street_trees={55: _au55_street_trees, 56: _council_street_trees(28356)}.get(zone),
                   # The ACT's street lights (`providers.act.assets`).
                   street_lights=_act_street_lights if zone == 55 else None,
-                  street_lights_attribution=_act_lights_attribution() if zone == 55 else None)
+                  street_lights_attribution=_act_lights_attribution() if zone == 55 else None,
+                  # Victoria's town trees, one by one with their heights (`providers.vic.town_trees`).
+                  town_trees=_vic_town_trees(epsg) if zone in (54, 55) else None)
 
 
 # What users are told is supported (names and extents for the map page): Tasmania with
