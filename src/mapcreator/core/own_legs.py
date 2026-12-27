@@ -5,7 +5,8 @@ side are two carriageways, but each is built to its class's width, not to what's
 6.7 m apart were drawn 8.3 m kerb to kerb, so each one's kerb stood on the other's road for 80 m, and an AI car's line
 met one. So along such a stretch the road stops short of half way to the other leg (`narrowed`), it has no kerb or
 footpath on that side unless there's room for one (`no_kerb`), and its verge, a bridge's skirt, its guard rails and its
-roadside furniture stop half way too (`mesh.build_ribbon`'s `leg_l`, `leg_r`; `barrier_beyond`).
+roadside furniture stop half way too (`mesh.build_ribbon`'s `leg_l`, `leg_r`; `barrier_beyond`). Where legs cross or
+meet at an angle, neither has a kerb across the other's road (`met`).
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ LEVEL_M = 2.5
 MEET_M = 3.5
 NOSE_M = 0.3  # from the road's edge to half way, at least
 KERB_ROOM_M = 2.5  # from the road's edge to half way, for a kerb and the least footpath and ground behind it
+MEET_ROOM_M = 1.0  # a kerb ends this far short of the road of a leg that crosses this one (`met`)
 BARRIER_CLEAR_M = 0.1  # a barrier's line stops this short of half way: the other leg's own stands as far the other side
 
 
@@ -55,6 +57,25 @@ def half_way(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, z: np.ndarray, 
         for k in range(1, count + 1):
             if out[side][runs == k].min() < MEET_M / 2:
                 out[side][runs == k] = np.inf
+    return out
+
+
+def met(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, z: np.ndarray, half: np.ndarray, *,
+        closed: bool = False) -> np.ndarray:
+    """The stations where the road reaches another leg of the route that crosses or meets it, level with it: no kerb runs
+    along there, since it would stand across the other leg's road. `half`: the road's half width to a kerb's foot. A
+    route in Brisbane (Dec 2026) finished at a junction it had already driven through, with its last kerb 1.2 m from an
+    AI car's line, and was refused at its last check."""
+    s, xy, z, half = (np.asarray(a, float) for a in (s, xy, z, half))
+    out = np.zeros(len(s), bool)
+    pairs = cKDTree(xy).query_pairs(2 * float(half.max()) + MEET_ROOM_M, output_type="ndarray")
+    if len(pairs):
+        i, j = pairs.T
+        d = np.hypot(*(xy[j] - xy[i]).T)
+        across = ((circuit.gap(s[i], s[j], float(s[-1] - s[0]), closed) >= np.maximum(GAP_M, 2 * d))
+                  & (d <= half[i] + half[j] + MEET_ROOM_M) & (np.abs(z[i] - z[j]) <= LEVEL_M)
+                  & (np.abs(np.cos(heading[i] - heading[j])) < PARALLEL_COS))
+        out[pairs[across].ravel()] = True
     return out
 
 

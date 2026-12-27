@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from mapcreator.job import Job, Signals, WidthOption, straight_line_m
+from mapcreator.job import Job, Signals, WidthOption, name_from_id, public_track_id, straight_line_m
 
 WP = [{"lon": 147.33, "lat": -42.81}, {"lon": 147.42, "lat": -42.74}]
 
@@ -59,3 +59,11 @@ def test_points_too_far_apart_for_the_length_limit_are_refused_before_any_build(
 
 def test_the_limit_is_a_fifth_more_than_targas_longest_stage():
     assert Job.model_fields["max_length_km"].default == pytest.approx(53 * 1.2, abs=0.5)
+
+
+def test_a_road_with_no_name_takes_its_tracks_and_not_its_folders():
+    assert name_from_id("back_road") == "Back Road"
+    assert name_from_id(public_track_id("back_road", "0123abcdef")) == "Back Road"
+    # Nobody named the track either: the page then makes up an id, and one with nothing usable in it becomes "road".
+    for track_id in ("track_a1b2c3", public_track_id("track_a1b2c3", "0123abcdef"), public_track_id("", "0123abcdef")):
+        assert name_from_id(track_id) == "Unnamed road"
