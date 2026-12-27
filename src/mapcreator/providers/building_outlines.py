@@ -8,7 +8,8 @@ As with the land parcels (`providers.parcels`), a box is first placed in a state
 The outlines cover surveyed ground only. Elsewhere, and in a state without any, OSM's buildings stay as they were.
 
 The box is asked for in TILE_M squares of a fixed grid, a few at a time, and each square is cached, so roads near one
-another share them. An outline across a square's edge comes with both and is kept once (`Outline.ref`).
+another share them. An outline across a square's edge comes with both and is kept once (`Outline.ref`). Of a box round a
+road (`core.reach.Box`) only the squares within NEAR_M of the road are asked for: of Cunningham's Gap's 55 km, 36 of 102.
 
 A service that fails costs the measured outlines, never the build: the box falls back on OSM's buildings, and the
 service isn't asked again for DOWN_S, so a build's later stages don't each wait for it.
@@ -25,15 +26,18 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
+import shapely
 from pyproj import Transformer
 
 from mapcreator.config import Settings
+from mapcreator.core import reach
 from mapcreator.core.buildings import Building
 from mapcreator.providers.base import LONLAT_CRS, Attribution
 
 log = logging.getLogger(__name__)
 
 TILE_M = 3000.0
+NEAR_M = reach.TERRAIN_M + 300.0  # the ground's edge, and the roofs that say whether it's a city's (`core.paved`)
 WORKERS = 4
 DOWN_S = 900.0
 
@@ -60,10 +64,13 @@ _lock = threading.Lock()
 
 
 def tiles(bbox) -> list[tuple[float, float, float, float]]:
-    """The grid's squares a box touches."""
+    """The grid's squares a box touches, those near the road if it's a road's."""
     x0, y0, x1, y1 = (math.floor(v / TILE_M) for v in bbox)
-    return [(i * TILE_M, j * TILE_M, (i + 1) * TILE_M, (j + 1) * TILE_M)
-            for i in range(x0, x1 + 1) for j in range(y0, y1 + 1)]
+    squares = [(i * TILE_M, j * TILE_M, (i + 1) * TILE_M, (j + 1) * TILE_M)
+               for i in range(x0, x1 + 1) for j in range(y0, y1 + 1)]
+    if not isinstance(bbox, reach.Box):
+        return squares
+    return [s for s, near in zip(squares, shapely.dwithin(bbox.line, shapely.box(*np.array(squares).T), NEAR_M)) if near]
 
 
 def _read(source: Source, bbox, epsg: int, settings: Settings) -> list[Building]:

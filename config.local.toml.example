@@ -31,7 +31,8 @@
 # evc_source = "D:/mirror/evc/nv2005_evcbcs_10m_3111.tif"                 # MAPCREATOR_EVC
 # qld_re_source = "D:/mirror/qld_re/qld_re_v13_1_remnant_10m_3577.tif"    # MAPCREATOR_QLD_RE
 
-# The councils' kerb lines (Hobart, Glenorchy, Launceston, Gold Coast, Perth), mirrored into one file by
+# The councils' kerb lines (Hobart, Glenorchy, Launceston, Gold Coast, Perth, City of Adelaide, Port Adelaide Enfield)
+# and street trees, mirrored into one file by
 # python scripts/mirror_kerb_lines.py <file>. Without it, town roads' kerbs come from the rules alone.
 # "live" reads the councils' servers directly: development only, never on a worker.
 # kerb_lines = "D:/mirror/kerb_lines.sqlite"                               # MAPCREATOR_KERB_LINES
@@ -49,6 +50,9 @@
 # Victoria's speed limit signs, one by one (DTP, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_speed_signs.py <file>. Without it, speed signs are made up where the limit changes.
 # vic_speed_signs = "D:/mirror/vic_speed_signs.sqlite"                     # MAPCREATOR_VIC_SPEED_SIGNS
+# Building outlines where OpenStreetMap has none (Microsoft's, via Overture Maps, ODbL), cut out of a release into one
+# file by python scripts/mirror_building_outlines.py <file>. Without it, unmapped suburbs are open ground.
+# building_outlines = "D:/mirror/building_outlines.sqlite"                 # MAPCREATOR_BUILDING_OUTLINES
 # New South Wales' posted speed zones (Transport for NSW, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_speed_limits.py --state nsw <file>. "live" downloads the whole file: development only.
 # nsw_speed_limits = "D:/mirror/nsw_speed_zones.sqlite"                    # MAPCREATOR_NSW_SPEED_LIMITS

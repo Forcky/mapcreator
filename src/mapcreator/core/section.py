@@ -326,10 +326,34 @@ def settle(labels: list, lengths: list[float], fallback: list, min_run_m: float 
         out[st[k][1]:st[k][2]] = [max(beside, key=lambda s: s[3])[0]] * (st[k][2] - st[k][1])
 
 
+# The roads that have no painted lines unless something mapped says so (`unmarked_street`).
+LOCAL_STREETS = ("residential", "living_street", "unclassified")
+
+
+def unmarked_street(tags: dict) -> bool:
+    """Whether a sealed road is a local street with no painted lines, down its middle or along its edges:
+    `lane_markings=no`, or nothing mapped that says it has any.
+
+    Where OpenStreetMap says either way, 5,030 of 5,056 km of residential streets with no `lanes` tag have no lane
+    markings, and 525 of 538 km of unclassified roads, much the same in every state. With `lanes=2` it's 2,159 of 2,386
+    km of residential streets, but only 150 of 235 km of unclassified roads, so those keep their line. (Dec 2026, the
+    sealed roads round random places in every state.) Edge lines aren't mapped: that such a street has none is an
+    estimate.
+    """
+    if tags.get("highway") not in LOCAL_STREETS:
+        return False
+    if tags.get("lane_markings"):
+        return tags["lane_markings"] == "no"
+    if any(tags.get(k) for k in tags if k.startswith(("turn:lanes", "lanes:"))):
+        return False
+    return str(tags.get("lanes") or "") in ("", "1") + (("2",) if tags["highway"] != "unclassified" else ())
+
+
 def single_lane(tags: dict, width_m: float, unsealed: bool) -> bool:
     """Whether a run looks like one lane.
 
-    - On a seal that means no centre line: `lanes=1` or `lane_markings=no`. The edge lines stay.
+    - On a seal that means no centre line: `lanes=1`, or `lane_markings=no` on a road that isn't a local street
+      (`unmarked_street`: as wide as two lanes, and drawn as such with no lines). The edge lines stay.
     - On gravel it means one pair of wheel paths with a grass strip between them: `lanes=1`, `narrow=yes`, or no
       `lanes` tag and narrower than SINGLE_LANE_BELOW_M as mapped (the unclassified default, 5.0 m, is; tertiary,
       5.5 m, isn't). OSM's lanes page likewise assumes one lane for unclassified roads and tracks.
@@ -340,7 +364,7 @@ def single_lane(tags: dict, width_m: float, unsealed: bool) -> bool:
     if tags.get("highway") == "raceway":
         return not unsealed  # no centre line on a sealed one; on dirt no pair of wheel paths either
     if not unsealed:
-        return lanes == "1" or tags.get("lane_markings") == "no"
+        return lanes == "1" or tags.get("lane_markings") == "no" and tags.get("highway") not in LOCAL_STREETS
     if lanes.isdigit():
         return int(lanes) == 1
     return tags.get("narrow") == "yes" or width_m < SINGLE_LANE_BELOW_M
@@ -353,6 +377,7 @@ class RunSection:
     width_m: float  # as mapped, before the job's width option
     width_source: str
     style: int  # index into STYLES
+    bare: bool = False  # sealed, with no painted lines at all (`unmarked_street`)
 
 
 def run_sections(tags: list[dict], lengths: list[float]) -> list[RunSection]:
@@ -374,10 +399,12 @@ def run_sections(tags: list[dict], lengths: list[float]) -> list[RunSection]:
     surface = settle(labels, lengths, fallback)
     widths = [width_from_tags(t, loose(s)) for t, s in zip(tags, surface)]
     single = [single_lane(t, w, loose(s)) for t, (w, _), s in zip(tags, widths, surface)]
+    bare = [unmarked_street(t) for t in tags]
     for _, a, b, _ in _stretches(surface, lengths):
         single[a:b] = settle(single[a:b], lengths[a:b], single[a:b])
-    return [RunSection(s, o is not None, w, src, style_for(s, one))
-            for s, o, (w, src), one in zip(surface, own, widths, single)]
+        bare[a:b] = settle(bare[a:b], lengths[a:b], bare[a:b])
+    return [RunSection(s, o is not None, w, src, style_for(s, one), none and not loose(s))
+            for s, o, (w, src), one, none in zip(surface, own, widths, single, bare)]
 
 
 def run_lengths(s: np.ndarray, run: np.ndarray, n_runs: int) -> np.ndarray:
