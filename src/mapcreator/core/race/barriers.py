@@ -45,6 +45,7 @@ from scipy.ndimage import gaussian_filter1d, maximum_filter1d, minimum_filter1d
 from scipy.spatial import cKDTree
 
 from mapcreator.core import decks, power, textures
+from mapcreator.core.layout import RACE_CAR_BACK_M
 from mapcreator.core.race import Built, Context, Venue, layouts
 from mapcreator.core.roadside import _strip
 from mapcreator.core.scene import Material, Mesh
@@ -78,7 +79,8 @@ RAY_MIN = 3
 TYRE_MIN_M = 10.0
 TYRE_GAP_M = 25.0
 
-BOX_CLEAR_M = 3.3  # from the middle of a pit box; validation asks for 3 m from where a car is put down
+BOX_CLEAR_M = 3.3  # from the middle of a pit box or a car on the grid: validation asks for 3 m of each
+GRID_CLEAR_M = 3.05  # a barrier moved out round the grid is cut only where it's still nearer than this
 LAP_M = 4.0  # the rule's barrier runs on this far behind the end of one close to the road
 MIN_PIECE_M = 3.0
 MIN_RULE_PIECE_M = 24.0
@@ -306,15 +308,31 @@ def _smooth(xy, every_m: float = SAMPLE_M) -> np.ndarray:
     return np.vstack(out)
 
 
+def _grid(ctx: Context) -> shapely.Geometry | None:
+    """Each column of cars on the grid as a line through their middles, on past the start line to where a reversed
+    layout has its own, so a barrier beside it moves out in one piece."""
+    columns: dict[float, set[float]] = {}
+    for r in ctx.records.get("markings", []):
+        if r["kind"] == "car_box":
+            d = r["behind_line_m"] + RACE_CAR_BACK_M
+            columns.setdefault(r["offset_m"], set()).update((-d, d))
+    return shapely.union_all([shapely.LineString([ctx.beside(ctx.start_m + d, off) for d in sorted(at)])
+                              for off, at in columns.items()]) if columns else None
+
+
 def _kept_off(ctx: Context, deep: float) -> tuple[shapely.Geometry, shapely.Geometry]:
-    """The ground a barrier this deep keeps its middle off, all tarmac and the pit lane's, and the same drawn in by
-    0.1 m, which its line is cut with."""
+    """The ground a barrier this deep keeps its middle off, all tarmac and the pit lane's, and the same drawn in a
+    little, which its line is cut with."""
     taken = [ctx.tarmac] + [z for k, z in ctx.zones.items() if k == "pit_lane" and z is not None]
     # Nor so near a pit box that a car put down there stands against it.
     boxes = [shapely.Point(r["e"], r["n"]).buffer(BOX_CLEAR_M + deep / 2)
              for r in ctx.records.get("pit_lane", []) if r["item"] == "box"]
     road = shapely.union_all([shapely.buffer(shapely.union_all(taken), deep / 2 + TARMAC_GAP_M), *boxes])
-    out = road, shapely.buffer(road, -0.1)
+    inner = shapely.buffer(road, -0.1)
+    if cars := _grid(ctx):  # nor a car on the grid
+        road = shapely.union(road, shapely.buffer(cars, BOX_CLEAR_M + deep / 2))
+        inner = shapely.union(inner, shapely.buffer(cars, GRID_CLEAR_M + deep / 2))
+    out = road, inner
     shapely.prepare(out)
     return out
 
