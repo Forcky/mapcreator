@@ -1,9 +1,10 @@
 name: tests
 
-# Every push and pull request: the whole test suite, including the check that nothing private is committed,
+# Every pull request, and every push to main: the whole test suite, including the check that nothing private is committed,
 # and a scan of every commit for secrets.
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
