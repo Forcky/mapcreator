@@ -780,6 +780,8 @@ def _rail_wires(work: WorkDir, region, settings: Settings, c, sec, frame: LocalF
     half = np.maximum(sec["half_left"], sec["half_right"]) + mesh.VERGE_M
     shut = [band for key in ("bridge", "tunnel") if key in c and np.asarray(c[key], bool).any()
             for band in streets_core.bands(c["xy"], c["heading"], -half, half, np.asarray(c[key], bool))]
+    over = section_stage.crossing_roads(work) or {}
+    shut += [shapely.Polygon(d["outline"]).buffer(0) for d in over.get("decks", [])]
     planned = rail_wires.plan(doc, c["xy"], roads, near or [], buildings or [], shapely.union_all(shut) if shut else None)
     return rail_wires.build(planned, frame, _TopNear(rails, frame, (railways.TRACK_PREFIX,)),
                             _TopNear(meshes, frame, ("1GRASS", *PAVED)), c["xy"])

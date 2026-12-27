@@ -125,6 +125,12 @@ def test_the_wires_stop_at_a_bridge():
     assert len(wires) == 4
 
 
+def test_no_span_wire_crosses_a_bridge_between_the_tracks():
+    supports, wires = plan(doc(straight(1.7), straight(-1.7)), kerbs=kerbed(), blocked=shapely.box(200, -0.5, 300, 0.5))
+    held = np.array([q for sup in supports for q in sup.holds])[:, 0]
+    assert len(supports) > 6 and not ((held > 200) & (held < 300)).any()
+
+
 # -- bends --------------------------------------------------------------------------------------------------------------
 
 def test_on_a_bend_the_supports_stand_closer_so_the_wire_stays_over_the_track():
