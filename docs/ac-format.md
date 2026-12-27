@@ -87,6 +87,7 @@ A job with `"layouts": "both"` produces:
 | `FOOTBRIDGE_<n>_STEEL`, `RAILBRIDGE_<n>_STEEL` (a railing; a barrier's rail and the running rails), `RAILBRIDGE_<n>_BALLAST` | visual only | `rail`: `steel`; `ballast`: `ballast` |
 | `FOOTBRIDGE_<n>_ON_<MATERIAL>`, `RAILBRIDGE_<n>_ON_<MATERIAL>` (their approaches, on the ground), `PATH_UNDER_<n>_<MATERIAL>`, `RAILWAY_UNDER_<n>_<MATERIAL>` (under the route's bridges) | visual only | `path_asphalt`: `asphalt`, `path_ground`: `ground`, `bridge_concrete`: `kerb`, `ballast`, `rail` |
 | `RAILWAY_n` (railway lines and trams: beds, sleepers, rails, and the rails across a road), `XING_n` (a level crossing's signs, signals, booms and holding lines) | visual only | `track_timber`, `track_concrete`, `track_old`, `ballast`, `rail` (`steel`), `rail_rust`, `rail_flush`, `rail_flush_old` (see-through at their sides); `crossing`, `crossing_retro`, `crossing_paint`: `level_crossing` |
+| `TRAMWIRE_WIRES_<cell>`, `TRAMWIRE_POLES_<cell>` (the overhead wires over trams, see "Overhead wires over trams") | visual only | `tram_wire`, `tram_pole` |
 | `1WALL_BANK_###`, `1WALL_BANK_U###` (steep cuttings beside the road, the face and an upright wall in it: see "Steep cuttings" below) (invisible, `isRenderable` 0) | solid barrier, as the other `1WALL_*` | |
 
 - Each physics mesh name matches exactly one KEY. There is deliberately no `WALL` KEY, because defining one is reported to make walls driveable. No KEY contains another (`GRAVEL` and `DIRT` overlap neither `ROAD` nor `GRASS`, nor each other), and the validator checks both rules, and that the layout's `surfaces.ini` defines the KEY of every physics mesh.
@@ -1622,6 +1623,18 @@ The railways beside the route, out to the edge of the ground (700 m), and what a
 ### `04_mesh/railways.json`
 
 `lines` (how many, and metres of `track_m`, `disused_m`, `tram_m` and `flush_m`, across roads), the crossings' counts, and `drawn`: each crossing with its `approaches` (`ahead`: for traffic driving the route's way; `line_s`, `line`, `posts`, `warning`).
+
+## Overhead wires over trams (`core/tram_wires.py`)
+
+Over every electrified tram and light rail track within 120 m of the route. **The tracks and which of them have a wire come from OpenStreetMap; the poles are placed by a rule,** since only 94 are mapped in the whole country, and ATTRIBUTION.txt says so.
+
+- **Heights and sizes** come from two tram companies' published standards, [Yarra Trams' for Melbourne](https://yarratrams.com.au/media/poglwhnj/infrastructure-overhead-network-design-and-construction-1.pdf) and [Torrens Connect's for Adelaide](https://torrensconnect.com.au/wp-content/uploads/TP2-DOC-003519-Tram-System-Overhead-wiring-system-requirements-for-the-600v-DC-Tram-Network-Engineering-Standard-1.pdf): a contact wire 5.6 m above the track, within 300 mm of its middle, on span wires that rise 1 in 10 to 11 m steel poles. 30 m between supports is the usual gap between the mapped ones.
+- **On a street** a span wire crosses from a pole behind one kerb (0.5 m behind its face, or 1.2 m from the edge of a road without one) to a pole behind the other. Where only one side has room, that pole has an arm.
+- **On its own ground** a pole stands between two tracks 3.5 m or more apart, with an arm over each; else one either side of the pair, or one beside a single track.
+- **Clear of** roads, driveways, tracks, buildings, bus stops and pram ramps. A pole moves along up to 18 m to keep clear. A wire spans 65 m at most, and stops where that isn't enough. There are none in tunnels, on bridges, under a bridge over the road, or on a race track. Trees keep 1.2 m from a pole, and the street lights keep off them as they do power poles.
+- **On a bend** the supports stand closer, down to 6 m.
+- **Meshes and materials:** `TRAMWIRE_WIRES_<cell>` (`tram_wire`, to 350 m) and `TRAMWIRE_POLES_<cell>` (`tram_pole`, to 700 m), a 250 m square each, all visual only. A wire is drawn twice as thick as a real one, or it breaks into dashes.
+- **Files:** `03_section/tram_wires.json` has `supports` (`kind`: `span`, `centre` or `side`; `poles` and `holds`, the wires' places on it) and `wires`, each a list of places from support to support. The heights come from the finished ground, in the mesh stage. If the streets or buildings beside the road can't be read, there are none.
 
 ## Closure props (`core/closures.py`)
 
