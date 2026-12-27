@@ -31,6 +31,20 @@ def solid(*meshes, on_road=lambda xz: np.zeros(len(xz), bool)):
     return banks.solid(meshes, ROAD, HALF, S, on_road)
 
 
+def upright(walls):
+    """The upright walls among `walls`, and the rest."""
+    return [m for m in walls if m.name.startswith("1WALL_BANK_U")], [m for m in walls if "_U" not in m.name]
+
+
+def corners(walls):
+    return FRAME.from_ac(np.concatenate([m.positions for m in walls]).astype(float))
+
+
+def facing(m):
+    p = m.positions.astype(float)[m.triangles]
+    return np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+
+
 CUTTING = [(3.0, 10.0), (5.0, 9.9), (7.0, 17.9), (30.0, 18.0)]  # a verge, 4 up to 1 across, the hill's top
 
 
@@ -39,19 +53,58 @@ def test_a_steep_cutting_gets_an_unseen_wall_just_inside_its_face():
     assert walls and all(m.name.startswith("1WALL_BANK_") and not m.renderable for m in walls)
     for m in walls:
         m.validate()
-    assert len({m.name for m in walls}) == len(walls) == 3  # grouped along the road
+    assert len({m.name for m in walls}) == len(walls)
+    walls = upright(walls)[1]
+    assert len(walls) == 3  # grouped along the road
     assert stats["banks"] == 1 and stats["length_m"] == pytest.approx(180.0)  # a station beside each triangle
-    e, n, h = FRAME.from_ac(np.concatenate([m.positions for m in walls]).astype(float))
+    _, n, h = corners(walls)
     foot = h < 10.0
     assert n[foot] == pytest.approx(5.0 + banks.INSET_M) and n[~foot] == pytest.approx(7.0 + banks.INSET_M)
     # Facing the road, as a wall must to stop a car from there, with no hole along it.
     area = 0.0
     for m in walls:
-        p = m.positions.astype(float)[m.triangles]
-        out = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+        out = facing(m)
         assert (out[:, 2] > 0).all()  # AC's z is south
         area += np.linalg.norm(out, axis=1).sum() / 2
     assert area == pytest.approx(900.0 * np.hypot(2.0, 8.0), rel=1e-3)
+
+
+def test_an_upright_wall_stands_at_bumper_height_in_the_face():
+    walls, stats = solid(strip("1GRASS_T000", CUTTING))
+    walls = upright(walls)[0]
+    assert stats["upright_m"] == pytest.approx(900.0, abs=0.1)
+    e, n, h = corners(walls)
+    assert (e.min(), e.max()) == pytest.approx((0.0, 900.0), abs=0.01)
+    # The face climbs 4 up to 1 across from 9.9 m, 5 m out; the road is at 10 m.
+    assert n == pytest.approx(5.0 + (0.1 + banks.BUMPER_M) / 4, abs=0.001)
+    line = 10.0 + banks.BUMPER_M
+    assert (h.min(), h.max()) == pytest.approx((line - banks.UPRIGHT_M, line + banks.UPRIGHT_M), abs=0.001)
+    out = np.concatenate([facing(m) for m in walls])
+    assert out[:, 1] == pytest.approx(0.0, abs=1e-3) and (out[:, 2] > 0).all()
+    assert np.linalg.norm(out, axis=1).sum() / 2 == pytest.approx(900.0 * 2 * banks.UPRIGHT_M, rel=1e-3)
+
+
+@pytest.mark.parametrize("rise,on", [(0.7, banks.ON_M), (0.3, 0.0)])  # 35 degrees, 17
+def test_the_upright_wall_starts_before_the_steep_part_where_the_bank_would_be_climbed(rise, on):
+    before = [(3.0, 10.0), (5.0, 9.9), (25.0, 9.9 + 20.0 * rise)]
+    walls, _ = solid(strip("1GRASS_T000", before, x1=400.0, step=0.5), strip("1GRASS_T001", CUTTING, x0=400.0, step=0.5))
+    up, face = upright(walls)
+    assert corners(face)[0].min() == pytest.approx(400.0)
+    # Measured from the steep part's nearest wall, across the corner too.
+    e = corners(up)[0]
+    assert e.min() == pytest.approx(400.0 - on, abs=0.8)
+
+
+def test_the_upright_wall_takes_its_height_from_the_road_beside_it():
+    """Where a hill's face lies between two legs of a road, 6 m apart in height, each corner of a wide triangle must
+    not take its own leg's."""
+    road = np.concatenate([FRAME.to_ac(S, np.zeros(len(S)), np.full(len(S), 10.0)),
+                           FRAME.to_ac(S[::-1], np.full(len(S), 12.0), np.full(len(S), 16.0))])
+    s = np.arange(float(len(road)))
+    bank = strip("1GRASS_T000", [(3.0, 10.0), (4.0, 10.0), (7.5, 16.0), (9.0, 16.0)])
+    walls, _ = banks.solid([bank], road, np.full(len(road), 3.0), s, lambda xz: np.zeros(len(xz), bool))
+    _, n, h = corners(upright(walls)[0])
+    assert n == pytest.approx(4.0 + banks.BUMPER_M * 3.5 / 6.0, abs=0.001) and h.max() < 11.5
 
 
 @pytest.mark.parametrize("why,profile", [
@@ -72,6 +125,7 @@ def test_only_ground_is_made_solid_and_nothing_over_a_road():
         return (xz[:, 0] > 400.0) & (xz[:, 0] < 420.0)
 
     walls, _ = solid(strip("1GRASS_T000", CUTTING), on_road=side_road)
+    assert all(upright(walls))
     x = np.concatenate([m.positions[m.triangles][:, :, 0] for m in walls])
     assert not ((x.max(axis=1) > 400.0) & (x.min(axis=1) < 420.0)).any()
     assert (x.max(axis=1) == 400.0).any() and (x.min(axis=1) == 420.0).any()
@@ -85,4 +139,4 @@ def test_a_big_cutting_is_split_under_the_vertex_limit():
 
 
 def test_a_road_with_no_ground_has_none():
-    assert solid() == ([], {"banks": 0, "length_m": 0.0, "area_m2": 0.0})
+    assert solid() == ([], {"banks": 0, "length_m": 0.0, "area_m2": 0.0, "upright_m": 0.0})
