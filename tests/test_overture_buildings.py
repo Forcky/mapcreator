@@ -11,6 +11,7 @@ from pyproj import Transformer
 from mapcreator import config, regions
 from mapcreator.core import buildings as bc
 from mapcreator.core import measured_buildings as mb
+from mapcreator.core import reach
 from mapcreator.core.buildings import Building
 from mapcreator.providers.base import LONLAT_CRS
 from mapcreator.providers.overture import buildings as ob
@@ -53,6 +54,14 @@ def test_an_outline_in_the_next_square_that_reaches_into_the_box_is_found(tmp_pa
     ob.write_mirror(path, _squares([long]), {})
     assert len(ob.read(path, _box(138.6084, LAT - 0.0001, 138.6088, LAT + 0.0003), EPSG)) == 1
     assert ob.read(path, _box(138.600, LAT - 0.0001, 138.6080, LAT + 0.0003), EPSG) == []
+
+
+def test_of_a_box_round_a_road_only_the_outlines_near_the_road_are_kept(tmp_path):
+    path = tmp_path / "outlines.sqlite"
+    ob.write_mirror(path, _squares([_house(LON, LAT), _house(LON + 0.03, LAT)]), {})
+    west, south, _, _ = _box(LON, LAT, LON + 0.01, LAT)
+    box = reach.scenery_box([(west, south), (west, south + 5000), (west + 5000, south + 5000)])
+    assert len(ob.read(path, box, EPSG)) == 1 and len(ob.read(path, tuple(box), EPSG)) == 2
 
 
 def test_courtyards_and_shapes_too_big_for_a_building_are_left_out():

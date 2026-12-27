@@ -36,8 +36,10 @@ import numpy as np
 import shapely
 from pyproj import Transformer
 
+from mapcreator.core import reach
 from mapcreator.core.buildings import Building
 from mapcreator.providers.base import LONLAT_CRS, Attribution
+from mapcreator.providers.building_outlines import NEAR_M
 
 BUCKET = "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/"
 DATASET = "Microsoft ML Buildings"
@@ -113,7 +115,8 @@ def write_mirror(path: str | Path, tiles: Iterable[tuple[tuple[int, int], list[n
 
 
 def read(path: str | Path, bbox: tuple[float, float, float, float], epsg: int) -> list[Building]:
-    """The outlines touching `bbox` (in `epsg`), in `epsg`. The file is opened read-only and immutable."""
+    """The outlines touching `bbox` (in `epsg`), in `epsg`, and of a box round a road (`core.reach.Box`) those within
+    `building_outlines.NEAR_M` of the road, as the states' own are read. The file is opened read-only and immutable."""
     x0, y0, x1, y1 = bbox
     edge = np.linspace(0.0, 1.0, 9)
     ex = np.concatenate([x0 + (x1 - x0) * edge] * 2 + [np.full(9, x0), np.full(9, x1)])
@@ -139,4 +142,7 @@ def read(path: str | Path, bbox: tuple[float, float, float, float], epsg: int) -
     ring = np.repeat(np.arange(len(found)), [len(r) for r in found])
     polys = shapely.polygons(shapely.linearrings(np.column_stack([x, y]), indices=ring))
     polys = polys[shapely.intersects(polys, shapely.box(*bbox)) & shapely.is_valid(polys)]
+    if isinstance(bbox, reach.Box):
+        shapely.prepare(bbox.line)
+        polys = polys[shapely.dwithin(bbox.line, polys, NEAR_M)]
     return [Building(p, source=SOURCE) for p in polys]

@@ -8,6 +8,7 @@ import shapely
 from mapcreator import config
 from mapcreator.core import buildings as bc
 from mapcreator.core import measured_buildings as mb
+from mapcreator.core import reach
 from mapcreator.core.scene import LocalFrame
 from mapcreator.providers import building_outlines as bo
 from mapcreator.providers import corridor_memo
@@ -175,6 +176,18 @@ def around(lon, lat, half=100.0):
     region = region_for(lon, lat)
     x, y = region.to_xy().transform(lon, lat)
     return region, x, y, (x - half, y - half, x + half, y + half)
+
+
+def test_of_a_roads_box_only_the_squares_near_the_road_are_asked_for():
+    """A road slantwise across country: its box is mostly far from it. Every square a building within the scenery's reach
+    could be in is asked for, and those that say whether the ground at the terrain's edge is a city's."""
+    road = np.column_stack([np.linspace(1500.0, 40_500.0, 200), np.linspace(1500.0, 28_500.0, 200)])
+    round_road = reach.scenery_box(road)
+    assert round_road == shapely.LineString(road).buffer(reach.SCENERY_M).bounds
+    every, near = bo.tiles(tuple(round_road)), bo.tiles(round_road)
+    assert len(every) == 140 and len(near) < 60 and near == [t for t in every if t in near]
+    asked = shapely.union_all([box(*t) for t in near])
+    assert asked.covers(shapely.LineString(road).buffer(reach.TERRAIN_M + 150.0).intersection(box(*round_road)))
 
 
 def test_a_queensland_box_gets_them_with_their_credit_and_another_states_isnt_asked(settings, monkeypatch):
