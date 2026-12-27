@@ -6,7 +6,7 @@ import json
 import numpy as np
 import pytest
 
-from mapcreator.core import layout, online, package
+from mapcreator.core import layout, online, package, stage_boards
 from mapcreator.core.layout import RoadModel, grid, logic_dummies
 from mapcreator.core.scene import LocalFrame
 
@@ -209,3 +209,28 @@ def test_a_start_gate_further_in_moves_out_of_a_side_road_s_mouth_and_stays_ahea
     # Back to 5.5 m would be nearer, but it would put the front row less than 4 m behind the line.
     assert layout.gate_distances(road, [(usual - 5.0, usual + 20.0)])[0] == usual + 20.5
     assert grid(road) == spots and usual + 20.5 - max(d for d, _ in spots) >= 4.0
+
+
+def board(road: RoadModel) -> tuple[float, float]:
+    """The finish gate's place, and how far past it the STOP board stands."""
+    start, finish = layout.gate_distances(road)
+    at = {x.kind: x.d_m for x in stage_boards.plan(road.length, start, finish, (), layout.queue_m(road))}
+    return finish, at["stop"] - finish
+
+
+def test_a_narrow_road_has_room_for_all_its_cars_between_the_finish_and_the_stop_board():
+    # Blackfish Road, in game, 27 Dec 2026: fifteen cars filled the 124 m, and the last six of 24 never finished.
+    road = straight(2.2, 4075.0)
+    finish, room = board(road)
+    assert len(grid(road)) == 24 and room == pytest.approx(24 * layout.QUEUE_CAR_M)
+    assert road.length - finish == pytest.approx(room + layout.RUNOFF_AFTER_BOARD_M)
+    for length in (1000.0, 2000.0, 3000.0):
+        road = straight(2.2, length)
+        assert board(road)[1] >= len(grid(road)) * layout.QUEUE_CAR_M - 0.5
+
+
+def test_a_wide_or_a_short_road_s_finish_stays_where_it_was():
+    for half, length in ((3.2, 450.0), (3.2, 1200.0), (3.2, 4075.0), (2.2, 450.0)):
+        road = straight(half, length)
+        assert road.finish == layout.finish_distance(road.length) and layout.queue_m(road) == 0
+    assert board(straight(3.2, 4075.0))[1] == pytest.approx(125.0)

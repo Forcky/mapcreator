@@ -102,7 +102,11 @@ Answered at M4 (AI opponents; Grasstree Hill, both layouts, and Brinktop Road; 8
 - **AC's own behaviour:**
   - A race ends when the last car still running finishes, and AC puts everyone back on the grid. With a close field, as on Grasstree Hill (all within 6 s), that comes before the leaders have stopped. Practice always shows the run-off. There, AC sends a stopped AI car back to its pit box after about 20–25 s.
   - In practice the AI leave their pit boxes at random times. The pit boxes are our grid spots on the road, so in one of the two practice runs (forward) cars bumped the ones still standing ahead. The damage was light, but two of the bumped cars went back to their boxes and stayed there for the rest of the session.
-- **More than 8 cars on a road with two ends** (since 27 Dec 2026: `docs/ac-format.md`, "Grid") hasn't been driven yet. To check in game: that 23 AI cars leave from a road's grid, how far the queue at the STOP board reaches back with that many, that a car at the back drives out past parked ones, and that a server lets the 24th player in.
+- **More than 8 cars on a road with two ends** (`docs/ac-format.md`, "Grid") (27 Dec 2026, 24 Abarth 500s, 23 of them the AI's):
+  - **Races start cleanly** two abreast on Grasstree Hill and in one line on Blackfish Road, with no contact. On Grasstree Hill all 24 finished, and the queue at the STOP board ended 70 m short of the finish.
+  - **On Blackfish Road, one lane, 18 finished:** the queue reached back over the finish line. One-lane roads now have more road between the two ("Grid"). **To check in game.**
+  - **In practice 6 of 24 AI cars never got away** (Grasstree Hill, 5 minutes). Nothing much moved for 45 s, then several pulled out at once and jammed. The game put those six back in their places and they stayed there, as two of 8 did at M4 above. Cars at the back do pass parked ones.
+  - **Not tried:** that a server lets the 24th player in.
 - **Frame rate:** 7 AI opponents cost about 1% on the GTX 1660 Ti at 1440p. On the reverse layout, the median was 63 fps with 8 cars against 64 alone (slowest 10%: 48 against 49), and each kilometre's median stayed within 7%. The worst single samples dipped further: 26 fps against 41.
 
 ## Closed circuits

@@ -47,6 +47,13 @@ GATE_FROM_END_M = 50.0  # the start gate, from the layout's start; also the shor
 MIN_LENGTH_M = 2 * GATE_FROM_END_M + 20  # the shortest layout with room for its start and finish gates
 RUNOFF_M = 250.0  # road left after the finish gate, to brake and stop on
 RUNOFF_SHARE = 0.15  # at most this share of a short route
+# Where the road past the finish is too narrow for two abreast, the cars that have finished wait one behind the other from
+# the STOP board back, this far apart: with 24, fifteen filled the 124 m between Blackfish Road's finish and its board and
+# the last six never crossed the line (in game, 27 Dec 2026). So the board stands far enough past the finish for all of them
+# (`queue_m`), with this much road after it, as after any other's, the run-off at most this share of the road.
+QUEUE_CAR_M = 8.5
+RUNOFF_AFTER_BOARD_M = 125.0
+QUEUE_RUNOFF_SHARE = 0.2
 AI_END_SHORT_M = 40.0  # the AI line stops this far before the road's end, short of the end wall
 # The AI's pace from the finish on, as (metres before the end of its line, pace): it eases off after the finish
 # and stops for good 60 m before the end of its line. A hint scales the speed AC allows for the line's curvature,
@@ -183,6 +190,12 @@ class RoadModel:
     start_m: float = GATE_FROM_END_M  # the start gate's place, before anything in its way moves it
     race_grid: RaceGrid | None = None  # a race track's painted grid
     taken: frozenset[int] = frozenset()  # grid spots left out, as something solid stands too near (`leave_out_taken`)
+    finish_m: float | None = None  # the finish gate's place where it isn't `finish_distance`'s
+
+    @property
+    def finish(self) -> float:
+        """The finish gate's place, before anything in its way moves it."""
+        return finish_distance(self.length) if self.finish_m is None else self.finish_m
 
     @classmethod
     def from_arrays(cls, s, xy, z, heading, curvature, grade, half_l, half_r, slope_l, slope_r,
@@ -198,6 +211,10 @@ class RoadModel:
                        kerb_r[r] if kerb_r is not None else None, kerb_l[r] if kerb_l is not None else None, closed)
         if not closed:
             road.start_m = start_place(road)
+            queue = queue_m(road)
+            runoff = min(queue + RUNOFF_AFTER_BOARD_M, QUEUE_RUNOFF_SHARE * road.length)
+            if queue and runoff > road.length - road.finish:
+                road.finish_m = road.length - runoff
         return road
 
     def unrolled(self, start: float, before_m: float, after_m: float) -> tuple["RoadModel", float]:
@@ -277,6 +294,18 @@ def start_place(road: RoadModel) -> float:
         if cars >= CARS_MAX:
             break
     return best
+
+
+def queue_m(road: RoadModel) -> float:
+    """The road a long grid's cars need between the finish gate and the STOP board, to wait at it one behind the other; 0
+    where the run-off is wide enough for two abreast all along, as they queue closer there (24 cars took 53 m on Grasstree
+    Hill), and for the usual grid."""
+    if road.closed or road.start_m <= GATE_FROM_END_M:
+        return 0.0
+    past = np.arange(finish_distance(road.length), road.length - AI_END_SHORT_M, GRID_ROW_M)
+    if min(_room(road, float(d)) for d in past) >= GRID_SIDE_M:
+        return 0.0
+    return QUEUE_CAR_M * len(grid(road))
 
 
 def grid(road: RoadModel) -> list[tuple[float, float]]:
@@ -415,7 +444,7 @@ def _nearest_clear(d: float, avoid: list[tuple[float, float]], lo: float, hi: fl
 
 def gate_distances(road: RoadModel, avoid: list[tuple[float, float]] = (),
                    fits: Callable[[float], bool] | None = None) -> tuple[float, ...]:
-    """The start and finish gates, as metres from the layout's start: `road.start_m` and `finish_distance`, each
+    """The start and finish gates, as metres from the layout's start: `road.start_m` and `road.finish`, each
     moved a few metres where it would stand in a side road's mouth (`avoid`), or where `fits` (a gate's distance) says
     an end would stand on the road as built. The start gate stays ahead of the grid's front spot and the finish leaves
     at least GATE_FROM_END_M of run-off. A circuit's: its start/finish line, placed as a start gate is, and its two
@@ -427,7 +456,7 @@ def gate_distances(road: RoadModel, avoid: list[tuple[float, float]] = (),
         sectors = [(start + k * third) % road.length for k in range(1, SECTORS)]
         return start, *(clear_gate(d, list(avoid), d - SECTOR_REACH * third, min(d + SECTOR_REACH * third, road.length),
                                    third * SECTOR_REACH, fits) for d in sectors)
-    finish = clear_gate(finish_distance(road.length), list(avoid), road.length / 2, road.length - GATE_FROM_END_M,
+    finish = clear_gate(road.finish, list(avoid), road.length / 2, road.length - GATE_FROM_END_M,
                         fits=fits)
     return start, finish
 

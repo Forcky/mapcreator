@@ -39,8 +39,8 @@ from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furni
                              signals, signs, spectators, speed_humps, stage_boards, start_line, street_lights, street_trees,
                              stub_closures, stubs, textures, tram_wires, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_OUTSIDE_EDGE_M, Layout, RaceGrid, RoadModel,
-                                    finish_distance, gate_distances, gate_ends, grid, layouts_for, leave_out_taken,
-                                    logic_dummies, spawn_xy)
+                                    gate_distances, gate_ends, grid, layouts_for, leave_out_taken,
+                                    logic_dummies, queue_m, spawn_xy)
 from mapcreator.core.scene import Scene
 from mapcreator.job import Job, name_from_id
 from mapcreator.pipeline import (drawn_once, mesh_stage, profile_stage, race_track, route_stage, scenery_stage,
@@ -542,7 +542,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             usual_places = (road.start_m, *((placed[0] + k * road.length / len(placed)) % road.length for k in (1, 2)))
         else:
             gates = dict(zip(("start", "finish"), placed))
-            usual_places = (road.start_m, finish_distance(road.length))
+            usual_places = (road.start_m, road.finish)
         extra = race_built.get(lay.key)
         if extra is not None:
             dummies = race_track.with_dummies(dummies, extra.dummies)
@@ -923,7 +923,7 @@ def _stage_boards(logic: list, scene: Scene, work: WorkDir) -> dict[str, stage_b
     plans = {}
     areas = []
     for lay, road, _avoid, _wider, board_avoid, (start, finish) in logic:
-        spots = stage_boards.plan(road.length, start, finish, board_avoid)
+        spots = stage_boards.plan(road.length, start, finish, board_avoid, queue_m(road))
         plans[lay.key] = (spots, start, finish)
         for sp in spots:
             if sp.d_m is not None:
