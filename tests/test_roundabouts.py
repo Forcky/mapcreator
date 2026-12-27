@@ -373,6 +373,31 @@ def test_a_faulty_ring_is_left_out_whole_and_a_faulty_exit_alone():
     assert rings_kept == [] and dropped_rings[0]["faults"] == ["joining: seam"]
 
 
+def test_what_can_t_be_built_is_left_out_and_never_fails_the_build():
+    _, _, _, p = divided()
+    (r,) = p["roundabouts"]
+
+    def build(state, bad=("joining",)):
+        for ring in state[1]:
+            for sp in ring["splitters"]:
+                if sp["end"] in bad:
+                    raise roundabouts.RingFault(ring["id"], f"its {sp['end']} splitter isn't simple", splitter=sp["end"])
+        return state
+
+    _, (kept,), result, _, dropped = roundabouts.settle(([], [r]), build, lambda *a: {})
+    assert [sp["end"] for sp in kept["splitters"]] == ["leaving"] and result[1] == [kept]
+    joining = next(sp for sp in r["splitters"] if sp["end"] == "joining")
+    assert [(d["reason"], d["junction"]) for d in dropped] == [("build", joining["junction"])]
+
+    def no_ring(state):
+        if state[1]:
+            raise roundabouts.RingFault(state[1][0]["id"], "no room for its island inside the kerb")
+        return state
+
+    _, kept, _, _, dropped = roundabouts.settle(([], [r]), no_ring, lambda *a: {})
+    assert kept == [] and [d["faults"] for d in dropped] == [["no room for its island inside the kerb"]]
+
+
 def test_masks_and_gate_intervals_cover_the_ring_s_stretch_of_the_road():
     found, c, sec, p = planned()
     r = p["roundabouts"][0]
@@ -767,6 +792,24 @@ def test_a_divided_approach_s_other_carriageway_is_planned_with_a_splitter_islan
     assert roundabouts.avoid(p["roundabouts"]).contains(shapely.Polygon(sps["leaving"]["island"]).buffer(-0.01))
     m = roundabouts.masks(p["roundabouts"], c["s"])
     assert m["R"][sps["leaving"]["road_rows"][1]] and m["R"][sps["joining"]["road_rows"][1]]
+
+
+def test_a_carriageway_s_outer_edge_keeps_off_the_ring_past_where_it_leaves(monkeypatch):
+    """Margaret River's Boodjidup Road Rotary: the edge grazed the ring's next vertex, and once rounded to the mesh's
+    vertices the two crossed, which failed the build."""
+    def least():
+        _, _, _, p = divided(radius=36.0, gap=9.0, into_deg=-15.0)
+        out = []
+        for sp in p["roundabouts"][0]["splitters"]:
+            ji, jo = sp["ring_rows"]
+            ring = np.asarray(sp["paved"], float)[-(len(sp["inner"]) - 2) - abs(jo - ji):-(len(sp["inner"]) - 2)]
+            out.append(shapely.LineString(np.asarray(sp["outer"], float)[:, :2]).distance(shapely.LineString(ring)))
+        return out
+
+    near, = least()
+    assert roundabouts.SPLIT_RING_CLEAR_M <= near < 0.05
+    monkeypatch.setattr(roundabouts, "SPLIT_RING_CLEAR_M", near + 0.01)
+    assert all(d > near + 0.005 for d in least())  # nearer than allowed: it leaves the ring elsewhere, or isn't drawn
 
 
 def test_carriageways_too_close_for_an_island_are_left_as_before():

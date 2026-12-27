@@ -727,6 +727,7 @@ SPLIT_FLARE_ROWS = (4, 2, 0)  # the carriageway's outer edge leaves the ring's t
 # (the first of these whose outline is simple: a carriageway meeting the ring at a shallow angle may need less)
 SPLIT_MERGE_TOL_M = 1.0  # an outer edge that never quite reaches the road's edge merges where it's nearest, within this
 SPLIT_CORNER_ROWS = 1  # and the island's corner on the ring is cut back this many rows towards the end
+SPLIT_RING_CLEAR_M = 0.02  # and past where it leaves the ring, its outer edge this far from it
 SPLIT_EDGE_CLEAR_M = 0.3  # a carriageway edge's own points keep this far from the road's and the ring's edges
 SPLIT_INNER_CLEAR_M = 0.6  # its centreline's points inside it keep this far from its outline
 SPLIT_BLEND_M = 10.0  # its surface is the ring's outer edge's height at the ring, the road's edge's this far out
@@ -875,6 +876,10 @@ def _splitter(e: dict, jid: int, which: str, m: stubs._Mainline, near: stubs._Ne
                         np.array([ring_v(j) for j in rng(jo, ji)]), inner_c[1:-1]])
         poly = shapely.Polygon(pv)
         if not poly.is_valid or poly.area < SPLIT_MIN_AREA_M2:
+            return None
+        # Nor may it graze the ring past where it leaves: once rounded to the mesh's vertices the two would cross.
+        beside = shapely.LineString([ring_v(j) for j in rng(jo + to_end, ji)])
+        if shapely.LineString(oc).distance(beside) < SPLIT_RING_CLEAR_M:
             return None
         return jo, oc, pv, poly
 
@@ -1661,7 +1666,7 @@ def build(rings: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
             material = sec.STYLES[int(style[row])]
             got = _throat(end, rb, side, rr, row, looking, material)
             if got is None:
-                raise ValueError(f"roundabout {r['id']}: its {end['end']} end's throat isn't a simple polygon")
+                raise RingFault(r["id"], f"its {end['end']} end's throat isn't a simple polygon")
             piece, ring_pts, flares = got
             roads.append((material, piece))
             patches.append(ring_pts)
@@ -1712,7 +1717,7 @@ def build(rings: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
             bxy, bh = bxy[:-1], bh[:-1]
         concrete, island_grass = _island(bxy, bh, frame)
         if concrete is None:
-            raise ValueError(f"roundabout {r['id']}: no room for its island inside the kerb")
+            raise RingFault(r["id"], "no room for its island inside the kerb")
         meshes += mesh.soup_meshes(f"1ROAD_RB{r['id']}_K", KERB_MATERIAL, concrete, frame)
         # The splitter islands and the carriageways beside them (`_splitter`).
         ring_oc = rr.road_cols.start if side == "R" else rr.road_cols.stop - 1
@@ -1721,7 +1726,7 @@ def build(rings: list[dict], rb: mesh.Ribbon, s: np.ndarray, frame: LocalFrame, 
             got = _splitter_pieces(sp, split_flares[which], rb, edge_col, rr, ring_oc, frame,
                                    sec.STYLES[int(style[0 if which == "leaving" else n_rows - 1])])
             if got is None:
-                raise ValueError(f"roundabout {r['id']}: its {which} splitter isn't simple")
+                raise RingFault(r["id"], f"its {which} splitter isn't simple", splitter=which)
             concrete_s, grass_s, paved_piece, material, outlines, face = got
             split_kerb += concrete_s
             island_grass += grass_s
@@ -1817,17 +1822,45 @@ def checks(rings: list[dict], c, section, frame: LocalFrame) -> list:
     return out
 
 
+class RingFault(ValueError):
+    """A ring `build` can't draw as planned, or one of its splitters (its end): `settle` leaves that out."""
+
+    def __init__(self, ring: int, why: str, splitter: str | None = None):
+        super().__init__(f"roundabout {ring}: {why}")
+        self.ring, self.why, self.splitter = ring, why, splitter
+
+
 def settle(state: tuple[list[dict], list[dict]], build, check, rebuilds: int = 3, log=None):
     """`stubs.settle` with roundabouts: build with (stubs, rings), check, and build again without any stub, ring exit
     or ring the check finds faulty (a fault in a ring's end, ribbon or island leaves the whole ring out; its exits go
-    with it; an exit's fault, only that exit), until nothing is. After `rebuilds` rounds all of them go, so neither
+    with it; an exit's fault, only that exit), until nothing is. What `build` itself can't draw goes too (`RingFault`):
+    a splitter and its carriageway, or the ring. After `rebuilds` rounds all of them go, so neither
     a side road nor a roundabout ever fails a build. Returns the stubs and rings kept, the last result, and what was
     left out: stubs.json's `skipped` records for the stubs, and roundabouts.json's for the rings and exits."""
     stubs_now, rings_now = state
     dropped_stubs: list[dict] = []
     dropped_rings: list[dict] = []
+
+    def built(stubs_now, rings_now):
+        while True:
+            try:
+                return rings_now, build((stubs_now, rings_now))
+            except RingFault as fault:
+                r = next(r for r in rings_now if r["id"] == fault.ring)
+                gone = {"roundabout": r["id"], "name": r.get("name"), "reason": "build", "faults": [fault.why]}
+                less = [sp for sp in r.get("splitters") or [] if sp["end"] != fault.splitter]
+                if fault.splitter is not None and len(less) < len(r["splitters"]):
+                    dropped_rings.append(gone | {"junction": next(sp["junction"] for sp in r["splitters"]
+                                                                  if sp["end"] == fault.splitter)})
+                    rings_now = [{**x, "splitters": less} if x is r else x for x in rings_now]
+                else:
+                    dropped_rings.append(gone)
+                    rings_now = [x for x in rings_now if x is not r]
+                if log is not None:
+                    log.warning("part of %s left out: %s", r.get("label") or "a roundabout", fault.why)
+
     for attempt in range(rebuilds + 2):
-        result = build((stubs_now, rings_now))
+        rings_now, result = built(stubs_now, rings_now)
         found = check((stubs_now, rings_now), result) if (stubs_now or rings_now) else {}
         if not found:
             return stubs_now, rings_now, result, dropped_stubs, dropped_rings
@@ -1868,7 +1901,8 @@ def settle(state: tuple[list[dict], list[dict]], build, check, rebuilds: int = 3
         else:
             stubs_now = [st for st in stubs_now if st["junction"] not in found]
         rings_now = kept_rings
-    return stubs_now, rings_now, build((stubs_now, rings_now)), dropped_stubs, dropped_rings
+    rings_now, result = built(stubs_now, rings_now)
+    return stubs_now, rings_now, result, dropped_stubs, dropped_rings
 
 
 # -- the preview's warning --------------------------------------------------------------------------------------------
