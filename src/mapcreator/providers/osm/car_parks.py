@@ -13,7 +13,9 @@ import numpy as np
 import shapely
 from pyproj import Transformer
 
-from mapcreator.core.car_parks import CarPark
+from mapcreator.core.car_parks import BARE, SEALED, CarPark
+from mapcreator.core.car_parks import CONCRETE as SOLID
+from mapcreator.core.car_parks import GRASS as GRASSY
 from mapcreator.providers.base import LONLAT_CRS
 from mapcreator.providers.osm import features, roads
 
@@ -21,21 +23,24 @@ log = logging.getLogger(__name__)
 
 NOT_OPEN = frozenset({"street_side", "lane", "on_kerb", "half_on_kerb", "shoulder", "multi-storey", "underground", "rooftop",
                       "garage", "garages", "garage_boxes", "carport", "carports", "sheds"})
-SEALED = frozenset({"asphalt", "concrete", "concrete:plates", "concrete:lanes", "paved", "paving_stones", "sett", "chipseal",
-                    "bricks", "brick", "cobblestone", "unhewn_cobblestone", "metal", "interlock", "tiles"})
+ASPHALT = frozenset({"asphalt", "paved", "chipseal"})
+CONCRETE = frozenset({"concrete", "concrete:plates", "concrete:lanes", "paving_stones", "sett", "bricks", "brick",
+                      "cobblestone", "unhewn_cobblestone", "metal", "interlock", "tiles"})
 GRASS = frozenset({"grass", "grass_paver", "woodchips", "artificial_turf"})
 GONE = ("disused", "abandoned", "construction", "proposed")
 
 
 def kind_of(tags: dict) -> str | None:
-    """A car park's ground, "sealed", "bare", "grass" or "" where OSM doesn't say; None for one that isn't on the ground
-    in the open."""
+    """A car park's ground (`core.car_parks`), "" where OSM doesn't say; None for one that isn't on the ground in the
+    open."""
     if (tags.get("parking") in NOT_OPEN or tags.get("building", "no") != "no" or tags.get("covered") == "yes"
             or tags.get("location", "surface") not in ("surface", "outdoor", "overground")
             or tags.get("layer", "0").lstrip("+") not in ("0", "") or any(tags.get(k, "no") != "no" for k in GONE)):
         return None
     surface = tags.get("surface", "").split(";")[0].strip()
-    return "" if not surface else "sealed" if surface in SEALED else "grass" if surface in GRASS else "bare"
+    if not surface:
+        return ""
+    return SEALED if surface in ASPHALT else SOLID if surface in CONCRETE else GRASSY if surface in GRASS else BARE
 
 
 def car_parks(settings, bbox: tuple[float, float, float, float], epsg: int) -> list[CarPark]:
