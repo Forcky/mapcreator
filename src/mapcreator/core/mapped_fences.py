@@ -88,7 +88,7 @@ class Mapped:
     line: shapely.LineString
     look: str = ""  # one of the above; "" where the map doesn't say
     height_m: float | None = None
-    made_up: bool = False  # not on the map (`core.yard_fences`)
+    made_up: bool = False  # not on the map (`core.yard_fences`, `core.sports_grounds.fences`)
 
 
 @dataclass(frozen=True)
@@ -192,6 +192,11 @@ def yard_look(at: np.ndarray, state: str) -> tuple[str, float]:
 def made_up(line: shapely.LineString, state: str) -> Mapped:
     """A yard's fence that isn't on the map (`core.yard_fences`)."""
     return Mapped(line, *yard_look(shapely.get_coordinates(line)[0], state), made_up=True)
+
+
+def round_a_court(line: shapely.LineString, height_m: float) -> Mapped:
+    """A tennis court's, which isn't either (`core.sports_grounds.fences`)."""
+    return Mapped(line, MESH, height_m, made_up=True)
 
 
 def _pick(at: np.ndarray, n: int, salt: int) -> int:
