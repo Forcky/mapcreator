@@ -197,6 +197,65 @@ def test_the_cut_batters_texture_runs_up_the_face_unstretched(cut_road):
     assert up > 0.9
 
 
+def test_a_cliff_is_rock_above_the_road_and_below_it():
+    """Seacliff Bridge's had grass stretched down it from 25 m out, and Jacob's Ladder's banks moor on their top half."""
+    def cliffs(e, n):
+        y = np.asarray(n, float) - N0
+        return 100.0 + np.tan(np.radians(65.0)) * (np.clip(y - 30, 0, 30) - np.clip(-y - 8, 0, 20))
+
+    t = np.linspace(0, 400, 60)
+    line = cl.smooth(np.column_stack([E0 + t, np.full(len(t), N0)]))
+    half = np.full(len(line.s), 3.2)
+    sl, sr = sec.half_slopes(np.zeros(len(line.s)))
+    z = np.full(len(line.s), 100.0)
+    rb = mesh.build_ribbon(line.xy, z, line.heading, line.curvature, half, half, sl, sr, cliffs)
+    frame = frame_for(line.xy, z)
+    gmap = grass.GroundMap(grass.tasveg_areas([Community(box(-500, -500, 900, 500), "FAL")]))
+    meshes = mesh.terrain_meshes(rb, 120.0, cliffs, frame, ground=gmap.materials, classes=grass.MESHES,
+                                 fold_skirt=True, cut=grass.CUT_MATERIAL)
+    _, x, y, _, slope, area = _triangles(meshes, frame, grass.CUT_MATERIAL)
+    along = (x > 20) & (x < 380)
+    for near, far in ((32.0, 58.0), (-26.0, -10.0)):
+        rock = along & (y > near) & (y < far)
+        assert area[rock].sum() == pytest.approx(360 * (far - near) / np.cos(np.radians(65.0)), rel=0.1)
+        _, xo, yo, _, _, other = _triangles(meshes, frame, "terrain")
+        assert other[(xo > 20) & (xo < 380) & (yo > near) & (yo < far)].sum() < 0.05 * area[rock].sum()
+
+
+@pytest.mark.parametrize("facing", [0.0, 0.7, np.pi / 2, 3.0])
+def test_a_face_beside_one_place_on_the_road_has_texture_of_its_own(facing):
+    """A bank round a hairpin's outside: every metre along it is beside the same metre of road, so `road_uv` drew the
+    texture's streaks out into level bands."""
+    a, up = np.meshgrid(np.arange(0.0, 31.0), np.arange(0.0, 9.0), indexing="ij")
+    a, up = a.ravel(), up.ravel()
+    _, _, tri = grid(31, 9, 1.0)
+    out = 0.1 * up  # nearly upright
+    xy = np.array([E0, N0]) + np.outer(a, [-np.sin(facing), np.cos(facing)]) + np.outer(out, [np.cos(facing), np.sin(facing)])
+    tile = 6.0
+    uv = np.column_stack([1200.0 + 0.05 * a, np.hypot(5.0 + out, up + 0.2 * a)]) / tile  # and the road climbs past it
+
+    def least(tri, uv, point):
+        p = np.column_stack([xy, up])[point][tri]
+        e, w = p[:, 1:] - p[:, :1], (uv[tri][:, 1:] - uv[tri][:, :1]) * tile
+        metres = np.linalg.cholesky(np.einsum("nij,nkj->nik", e, e))  # the edges in the face's own plane
+        return np.linalg.svd(np.linalg.solve(metres, w), compute_uv=False)[:, 1]
+
+    own = np.arange(len(xy))
+    assert np.median(least(tri, uv, own)) < 0.1
+    faces, new, added = classmap.unsmeared(tri, xy, up, uv, tile)
+    assert len(new) == len(uv) + len(added) and np.array_equal(new[:len(uv)], uv)
+    assert np.array_equal(np.append(own, added)[faces], tri)  # the same faces
+    assert least(faces, new, np.append(own, added)).min() > classmap.SMEARED
+    # So does one with its top beside another leg of the road, a hundred metres on.
+    legs = np.column_stack([1200.0 + a + np.where(up > 4.0, 100.0, 0.0), np.hypot(5.0 + out, up)]) / tile
+    faces, new, added = classmap.unsmeared(tri, xy, up, legs, tile)
+    p, w = np.column_stack([xy, up])[np.append(own, added)][faces], new[faces] * tile
+    assert (np.linalg.norm(np.diff(w, axis=1), axis=2) < 3.0 * np.linalg.norm(np.diff(p, axis=1), axis=2)).all()
+    # And one that isn't smeared along the road keeps the road's, though it's squeezed up the foot of so steep a face.
+    fine = np.column_stack([1200.0 + a, np.hypot(5.0 + out, up)]) / tile
+    assert classmap.unsmeared(tri, xy, up, fine, tile)[1] is fine
+
+
 def _batter_uv(centre, tangent, outward, edge_xy, out):
     """A 50-degree batter beside a road, from 4 m to 16 m out and 40 m along, and its texture (`road_uv`).
     `centre` (n, 2) is the road's centreline and `edge_xy` (n, 2, 2) its left and right carriageway edges;
