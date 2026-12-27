@@ -1,5 +1,8 @@
 """The kinds of features the local OSM index keeps (`providers.osm.features`), read from a small extract."""
 
+import sqlite3
+from contextlib import closing
+
 import pytest
 
 from mapcreator.providers.osm import features, index
@@ -58,3 +61,11 @@ def test_what_isnt_in_the_open_can_be_told(tmp_path):
     got = features.query(_extract(tmp_path, {"amenity": "bench", "level": "2", "indoor": "yes", "operator": "x"}, "point"),
                          "street_item", NEAR, EPSG)
     assert [f.tags for f in got] == [{"amenity": "bench", "level": "2", "indoor": "yes"}]
+
+
+def test_the_places_are_found_without_reading_the_rest(tmp_path):
+    """A sign names towns 200 km off: they have an index of their own among the millions of trees and fences."""
+    with closing(sqlite3.connect(_extract(tmp_path, {"place": "town", "name": "Ross"}, "point"))) as con:
+        asked = "SELECT tags_json, geom FROM features WHERE kind = 'place'"
+        assert "feature_places" in con.execute(f"EXPLAIN QUERY PLAN {asked}").fetchone()[-1]
+        assert len(con.execute(asked).fetchall()) == 1

@@ -143,6 +143,7 @@ CREATE TABLE features (
     geom BLOB NOT NULL        -- WKB, lon/lat
 );
 CREATE VIRTUAL TABLE feature_rtree USING rtree(id, minx, maxx, miny, maxy);
+CREATE INDEX feature_places ON features (id) WHERE kind = 'place';  -- a few among millions, wanted from far off
 """
 
 
