@@ -35,7 +35,7 @@ same (free camera, 23 Dec 2026), at no measurable cost. Wires cast no shadow.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -335,6 +335,7 @@ class Built:
     meshes: list[Mesh]
     records: list[dict]
     stats: dict
+    gates: list[dict] = field(default_factory=list)  # the gates in them (`core.farm_gates.build`'s records)
 
     @property
     def materials(self) -> dict[str, Material]:
@@ -345,10 +346,13 @@ class Built:
         return {TEXTURE: atlas()} if self.meshes else {}
 
 
-def build(p: Plan, frame: LocalFrame, ground: Sampler, road: Sampler | None = None) -> Built:
+def build(p: Plan, frame: LocalFrame, ground: Sampler, road: Sampler | None = None, gates: Sequence = ()) -> Built:
     """The planned fences standing on the ground as built: `ground` gives its height at points (NaN where there's
-    none), `road` the height of any road built there (NaN off it), which a fence never crosses."""
+    none), `road` the height of any road built there (NaN off it), which a fence never crosses. `gates` are the pieces of
+    the gates in them, each with its station (`core.farm_gates.build`): they're put in with the posts."""
     parts: dict[tuple[str, int], list] = {}
+    for s, pieces in gates:
+        parts.setdefault(("POSTS", int(s // CHUNK_M)), []).extend(pieces)
     records, posts, wires_m, broken = [], 0, 0.0, 0.0
     for run in p.runs:
         xy, strainer = _posts(run.xy)
