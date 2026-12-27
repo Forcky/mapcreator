@@ -148,7 +148,9 @@ JUNCTION_CLEAR = (("guard rails", ("RAIL_", "1WALL_RAIL_"), "mouth"),
                   ("bus stop colliders", ("1WALL_BUSSTOP_",), "mouth"),
                   # The street lights' columns, kept off the same mouths (`core.street_lights`); their arms reach over
                   # the road.
-                  ("street light column colliders", ("1WALL_STREETLIGHT_",), "mouth"))
+                  ("street light column colliders", ("1WALL_STREETLIGHT_",), "mouth"),
+                  # The mapped fences and walls, cut where a side road opens (`core.mapped_fences`).
+                  ("fences", ("FENCING_", "1WALL_FENCE_"), "mouth"))
 
 
 # The closures on the stubs (`core.stub_closures`): their visual meshes, and their colliders, which are solid (WALL).
@@ -316,7 +318,7 @@ AI_KERB_MIN_M = racing_line.EDGE_MARGIN_M + kerbs.AI_EXTRA_M - kerbs.CHANNEL_M -
 SPAWN_KERB_MIN_M = 0.5  # every spawn at least this clear of a kerb's ramp, between the kerbs
 # What stands on a footpath and must keep off the ramp: tree trunks', signal posts' and signs' colliders.
 KERB_COLLIDERS = (TRUNK_MESH, "1WALL_SIGNAL_", "1WALL_SIGN_", "1WALL_PARKING_", "1WALL_BUSSTOP_",
-                  "1WALL_STREETLIGHT_")
+                  "1WALL_STREETLIGHT_", "1WALL_FENCE_")
 
 
 def kerb_checks(rep: Report, label: str, data: dict, dummies: dict, line: ai_line.AiLine) -> None:
