@@ -48,6 +48,7 @@ from mapcreator.core import posted_signs
 from mapcreator.core import speed_zones as speed_zones_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import hold_lines, signal_lines
+from mapcreator.core import sand as sand_core
 from mapcreator.core import sign_boards
 from mapcreator.core import signs as signs_core
 from mapcreator.core import rail_wires, speed_humps, tram_wires
@@ -65,7 +66,7 @@ from mapcreator.job import Job, Signals
 from mapcreator.pipeline import profile_stage, race_track, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import masonry_bridges
-from mapcreator.providers.base import OSM, OSM_BARRIERS, OSM_LINES, OSM_STREET_LIGHTS
+from mapcreator.providers.base import OSM, OSM_BARRIERS, OSM_LINES, OSM_SAND, OSM_STREET_LIGHTS
 from mapcreator.regions import FINE_DEM_M, job_region
 
 STAGE = "04_mesh"
@@ -192,8 +193,8 @@ def _ground(region, c, settings: Settings, dem=None):
 LAWN_M = 40.0  # how far back from a street with a nature strip its houses and gardens go
 
 
-def _city_ground(region, settings: Settings, xy: np.ndarray, paths: dict[str, list] | None = None, lawns=None):
-    """Which ground is a city centre's, a petrol station's or a car park's, paved, and which a sports ground's
+def _city_ground(region, settings: Settings, xy: np.ndarray, paths: dict[str, list] | None = None, lawns=None, sand=()):
+    """Which ground is a city centre's, a petrol station's or a car park's, paved, and which a sports ground's or `sand`
     (`core.paved.Roofs`), from the region's building footprints and what's mapped; None without any. `paths`: `beside_paths`;
     `lawns`: `_lawns`.
     The ground is only scenery, so footprints that can't be read cost the paving, not the track."""
@@ -223,10 +224,10 @@ def _city_ground(region, settings: Settings, xy: np.ndarray, paths: dict[str, li
     yards += sports_grounds.grounds(pitches, sports_grounds.CONCRETE)
     sealed += sports_grounds.grounds(pitches, sports_grounds.SEALED)
     bare += sports_grounds.grounds(pitches, sports_grounds.BARE)
-    if not (len(footprints) or yards or bare or sealed or pitches):
+    if not (len(footprints) or yards or bare or sealed or pitches or sand):
         return None
     return paved_core.Roofs(footprints, yards, bare, sealed, lawns, sports_grounds.grounds(pitches, sports_grounds.COURT),
-                            sports_grounds.grounds(pitches, sports_grounds.GRASS))
+                            sports_grounds.grounds(pitches, sports_grounds.GRASS), [s.shape for s in sand])
 
 
 def _lawns(c, sec):
@@ -281,10 +282,11 @@ def paths_used(region, found: list, xy: np.ndarray, out: Path) -> list:
     return [a for source in councils for a in region.paths_attributions[source]]
 
 
-def beside_paths(region, settings: Settings, c, sec, drives=(), found: list | None = None) -> dict[str, list]:
+def beside_paths(region, settings: Settings, c, sec, drives=(), found: list | None = None, sand=()) -> dict[str, list]:
     """The ground under the footpaths and bike paths beside the route (`core.streets.paths`); none where they can't be read,
     and none on the road's own verges and footpaths. And under the made-up ones behind its nature strips (`Plan.walk`),
-    and the houses' made-up driveways (`drives`: `core.house_drives`). `found`: the paths, if they're read already."""
+    and the houses' made-up driveways (`drives`: `core.house_drives`). `found`: the paths, if they're read already.
+    `sand`: `mapped_sand`."""
     if found is None:
         found = mapped_paths(region, settings, c["xy"])
     kerbs = kerbs_core.Kerbs.from_section(sec)
@@ -303,7 +305,8 @@ def beside_paths(region, settings: Settings, c, sec, drives=(), found: list | No
             behind = np.where(kerbs.paved[side] > 0, streets_core.BEHIND_M, 0.0)
             verge = np.where(kerbs.kerbed(side), kerbs_core.CHANNEL_M + kerbs.path[side] + behind, verge)
         out[side] = half + verge
-    drawn = streets_core.paths(found, c["xy"], streets_core.beside_road(c["xy"], c["heading"], out["L"], out["R"]))
+    drawn = streets_core.paths(found, c["xy"], streets_core.beside_road(c["xy"], c["heading"], out["L"], out["R"]),
+                               [s.shape for s in sand])
     return {kind: shapes + made.get(kind, []) for kind, shapes in drawn.items()}
 
 
@@ -329,6 +332,19 @@ def mapped_sports_grounds(region, settings: Settings, xy: np.ndarray) -> list:
         log.warning("sports grounds unavailable (%s: %s)", type(e).__name__, e)
         return []
     return sports_grounds.settled(found, xy)
+
+
+def mapped_sand(region, settings: Settings, xy: np.ndarray, look: grass.Look | None = None) -> list:
+    """The beaches and sand beside the route (`core.sand.settled`), and in red country (`look`) the beaches alone; none
+    where they can't be read."""
+    if getattr(region, "sand", None) is None:
+        return []
+    try:
+        found = region.sand(shapely.LineString(xy).buffer(TERRAIN_CORRIDOR_M).bounds, settings)
+    except Exception as e:  # noqa: BLE001 - scenery, not the road
+        log.warning("beaches and sand unavailable (%s: %s)", type(e).__name__, e)
+        return []
+    return sand_core.settled([s for s in found if s.beach or look is not grass.ARID], xy)
 
 
 def petrol_stations(region, settings: Settings, xy: np.ndarray) -> list:
@@ -1533,11 +1549,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     frame = frame_for(c["xy"], c["z"])
     gmap, ground_note = _ground(region, c, settings, dem)
-    city, mapped, path_credits = None, [], []
+    sand, city, mapped, path_credits = [], None, [], []
     if race_track.venue(work) is None:
+        sand = mapped_sand(region, settings, c["xy"], gmap.look if gmap is not None else None)
         mapped = mapped_paths(region, settings, c["xy"])
-        city = _city_ground(region, settings, c["xy"], beside_paths(
-            region, settings, c, sec, section_stage.house_drives(work), mapped), _lawns(c, sec))
+        paths = beside_paths(region, settings, c, sec, section_stage.house_drives(work), mapped, sand)
+        city = _city_ground(region, settings, c["xy"], paths, _lawns(c, sec), sand)
     if gmap is None and city is not None and city.edges:  # driveways, side streets and yards need no map of the rest
         gmap = grass.GroundMap([])
     if gmap is not None:
@@ -2255,6 +2272,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         meshes = paved_core.strips(meshes, frame, gmap.paved, edges=yards.forecourts if yards is not None else ())
         if yards is not None:
             meshes = paved_core.strips(meshes, frame, yards.on_oval, grass.OVAL, yards.ovals)
+            meshes = paved_core.strips(meshes, frame, yards.on_sand, grass.SAND, yards.sand)
     if gmap is not None:  # what's left of the grass at a kerb is straw where the ground behind it is
         meshes = paved_core.strips(meshes, frame, paved_core.cured(gmap), grass.PASTURE_DRY)
     # The steep cuttings beside the road made solid (`core.banks`), on all the ground and road as built. Not a race
@@ -2385,6 +2403,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         credit = region.waterways_credits.get(source) if source else region.waterways_attribution
         if credit is not None:
             credits.append(credit)
+    if sand and gmap is not None and gmap.yards is not None:
+        credits.append(OSM_SAND)
+        # A vegetation map has bare sand of its own (TASVEG's `OSM`), so the two make up one list of it.
+        combined.write(out, "sand", [combined.Item(s.shape, [OSM_SAND], {"kind": "beach" if s.beach else "sand"})
+                                     for s in sand], region.to_lonlat(), chosen=True)
     combined.write(out, "water", _combined_water(water, region), region.to_lonlat())
     credits += path_credits  # a council's footpaths, where any runs beside the road
     credits += fence_credits
