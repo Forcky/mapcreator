@@ -599,6 +599,41 @@ def test_a_roundabout_the_lap_goes_straight_across_is_left_out(monkeypatch):
     assert set(ways) == {7, 9} and ways[7]["nodes"] == ids and ways[9]["tags"]["highway"] == "primary"
 
 
+def test_a_place_s_other_lap_is_a_track_of_its_own(monkeypatch):
+    """A lap back along another one's road the wrong way, closed by a service road the public can't use."""
+    third = len(LOOP) // 3
+    cut = [LOOP[third], LOOP[third] * 0.3, LOOP[0]]
+    data = osm((LOOP, RACEWAY), (cut, {"highway": "service", "access": "no"}))
+    monkeypatch.setattr(venues, "ROAD_CIRCUITS", {})
+    monkeypatch.setattr(venues, "OTHER_LAPS", {2: (frozenset({1, 2}), frozenset({2}))})
+    to_xy = regions.region_for(147.0, -42.0).to_xy()
+
+    def ways(points):
+        x, y = np.array([E0, N0])[:, None] + np.array(points).T
+        got = race_track.as_raceways(EMPTY, np.column_stack([x, y]), to_xy, data)
+        assert {n for e in got["elements"] if e["type"] == "way" for n in e["nodes"]} <= {
+            e["id"] for e in got["elements"] if e["type"] == "node"}
+        return {e["id"]: e["tags"] for e in got["elements"] if e["type"] == "way"}
+
+    assert ways([LOOP[0], LOOP[third // 2], LOOP[third] * 0.5]) == {
+        1: {"highway": "raceway", "name": "Test Raceway", "surface": "asphalt"}, 2: {"highway": "raceway"}}
+    assert ways([LOOP[0], LOOP[third // 2], LOOP[third]]) == {}  # no point on the road that only it drives
+    assert ways([LOOP[0], LOOP[third] * 0.5, LOOP[third] * -1.6]) == {}  # one point somewhere else
+
+    def route(*driven):
+        return graph.Route(xy=np.array([[0.0, 0.0], [900.0, 0.0], [1000.0, 0.0]]), seg_way=np.array([0, 1]),
+                           ways=[{"id": i, "tags": {"highway": "raceway"}} for i in driven], retraced_m=0.0)
+
+    assert race_track.circuit_way(route(1, 2)) == 2 and race_track.circuit_way(route(1, 3)) == 1
+
+
+@pytest.mark.parametrize("key", venues.OTHER_LAPS)
+def test_another_lap_has_its_facts_and_a_start_line_that_says_which_way_it_goes(key):
+    ways, only = venues.OTHER_LAPS[key]
+    assert key in only and only < ways and "start_line" in venues.load(key)
+    assert not any(only <= other for k, (_, other) in venues.OTHER_LAPS.items() if k != key)
+
+
 @pytest.mark.parametrize("key", [k for k in venues.ROAD_CIRCUITS if venues.joins(k)])
 def test_the_joins_belong_to_their_circuit(key):
     assert {w["way"] for w in venues.joins(key)} <= venues.ROAD_CIRCUITS[key]

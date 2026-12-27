@@ -104,6 +104,26 @@ def test_a_link_that_can_t_make_a_lap_makes_no_layout():
     assert len(layouts.walks(venue(way(7, BUMP)), context(start_m=150.0))) == 1
 
 
+def test_other_links_can_be_left_out():
+    ctx = context()
+    v = venue(way(3, BUMP), way(4, CUT), layouts=[{"way": 4, "key": "cut", "name": "Cut"}])
+    assert [w.key for w in layouts.walks(v, ctx)] == ["main", "layout_2", "cut"]
+    v.facts["other_links"] = {"built": False}
+    assert [w.key for w in layouts.walks(v, ctx)] == ["main", "cut"]
+
+
+def test_a_named_link_square_to_the_loop_is_driven_the_way_that_keeps_the_start_line():
+    # From the north side's middle to the south side's, leaning a little along the loop at both ends. That way it
+    # leaves out the start line, and the other way it leans back.
+    xy = np.array([[345, 300], [340, 280], [340, 20], [345, 0]], float) + [E0, N0]
+    ctx = context(start_m=1400.0)
+    assert [w.key for w in layouts.walks(venue(way(4, xy)), ctx)] == ["main"]
+    found = layouts.walks(venue(way(4, xy), layouts=[{"way": 4, "key": "short", "name": "Short"}]), ctx)
+    assert [w.key for w in found] == ["main", "short"]
+    swap = found[1].swap
+    assert (ctx.start_m - swap.leave_m) % ctx.length > (swap.join_m - swap.leave_m) % ctx.length
+
+
 @pytest.mark.parametrize("xy, start_m", [(BUMP, 20.0), (CUT, 20.0), (OVER_SEAM, 500.0)])
 def test_a_layout_is_a_closed_even_smooth_line_and_the_loop_s_own_away_from_the_link(xy, start_m):
     ctx = context(start_m)

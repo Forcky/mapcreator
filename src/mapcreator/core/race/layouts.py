@@ -14,7 +14,8 @@ loop's do. Within EASE_M of the link it's smoothed from one onto the other.
 
 The names come from the venue's facts, `layouts`: a list of {"way", "key", "name", "width_m"}, `way` being the link's
 or the raceway's own; a link of several ways (`pieces`) goes by `ways`, in the order they're driven. One that says
-`built: False` makes none: it's no circuit anybody races. Without them a layout has its link's name in OpenStreetMap, where it has one of its own, and else
+`built: False` makes none: it's no circuit anybody races, and nor does any link they don't name where the fact
+`other_links` says `built: False`. Without them a layout has its link's name in OpenStreetMap, where it has one of its own, and else
 the layouts are "Main circuit" and "Layout 2" on. Each layout is a whole track file, so of the links no fact names only
 the longest are used, up to LINKS_MAX in all.
 
@@ -152,15 +153,23 @@ def _unit(v: np.ndarray) -> np.ndarray:
     return v / max(float(np.hypot(*v)), 1e-9)
 
 
-def _swap(way: dict, ctx: Context, width: float | None) -> Swap | None:
-    """The link as the loop's direction drives it, or None where that can't be."""
+def _swap(way: dict, ctx: Context, width: float | None, named: bool = False) -> Swap | None:
+    """The link as the loop's direction drives it, or None where that can't be. One that meets the loop square on could
+    be driven either way: it's the way its ends suit better, unless the facts name it (`named`) and that way leaves out
+    the start line."""
     xy = np.asarray(way["xy"], dtype=float)
     loop = shapely.LineString(ctx.xy)
     if len(xy) < 2 or max(loop.distance(shapely.Point(p)) for p in (xy[0], xy[-1])) > MEETS_M:
         return None
     best = None
+
+    def starts(a: float, b: float) -> bool:
+        return (ctx.start_m - a) % ctx.length > (b - a) % ctx.length
+
     for pts in (xy, xy[::-1]):
         a, b = ctx.station(*pts[0])[0], ctx.station(*pts[-1])[0]
+        if named and not starts(a, b):
+            continue
         own = shapely.LineString(pts)
         reach = min(HEADING_OVER_M, own.length)
         out = _unit(np.array(own.interpolate(reach).coords[0]) - pts[0])
@@ -172,7 +181,7 @@ def _swap(way: dict, ctx: Context, width: float | None) -> Swap | None:
         return None
     swap = best[1]
     left_out = (swap.join_m - swap.leave_m) % ctx.length
-    if left_out < 1.0 or (ctx.start_m - swap.leave_m) % ctx.length <= left_out:
+    if left_out < 1.0 or not starts(swap.leave_m, swap.join_m):
         return None
     if ctx.length - left_out + _length(swap.xy) < MIN_LAP_M:
         return None
@@ -202,11 +211,12 @@ def walks(venue: Venue, ctx: Context, both: bool = False) -> list[Walk]:
         way = f["way"] if "way" in f else next((w["id"] for w in links if _along(w, f["ways"])), None)
         if way is not None:
             facts[way] = f
+    others = venue.facts.get("other_links") or {}
     swaps, joined = [], {w["id"] for w in links if "pieces" in w}
     for way in links:
-        if facts.get(way["id"], {}).get("built") is False:
+        if facts.get(way["id"], others).get("built") is False:
             continue
-        swap = _swap(way, ctx, _width(way, facts.get(way["id"], {})))
+        swap = _swap(way, ctx, _width(way, facts.get(way["id"], {})), way["id"] in facts)
         if swap is None:
             log.info("link %s makes no layout: it can't be driven from the loop to the loop", way["id"])
         else:
@@ -499,11 +509,17 @@ def _outline(walk: Walk, ctx: Context) -> shapely.Geometry:
 def mouths(walk: Walk, ctx: Context) -> list[tuple[str, float, float]]:
     """Where a link opens off the loop's edge: (side, from, to), "L" or "R" of the route and metres along it, `to` past
     the lap's length for a mouth over the route's own join. The loop's painted edge line stops there."""
-    tarmac = shapely.buffer(_outline(walk, ctx), -MOUTH_IN_M)
+    step = ctx.length / (len(ctx.s) - 1)
+    # Counted from well before the link, so no mouth is cut in two.
+    return opened(_outline(walk, ctx), ctx, int(walk.swap.leave_m / step) - (len(ctx.s) - 1) // 4)
+
+
+def opened(tarmac: shapely.Geometry, ctx: Context, first: int = 0) -> list[tuple[str, float, float]]:
+    """Where the loop's edge is inside some other tarmac, as `mouths` gives it, looked for from station `first` on."""
+    tarmac = shapely.buffer(tarmac, -MOUTH_IN_M)
     shapely.prepare(tarmac)
     left = np.column_stack([-np.sin(ctx.heading), np.cos(ctx.heading)])
     n, step = len(ctx.s) - 1, ctx.length / (len(ctx.s) - 1)
-    first = int(walk.swap.leave_m / step) - n // 4  # count from well before the link, so no mouth is cut in two
     out = []
     for side, sign, half in (("L", 1.0, ctx.half_left), ("R", -1.0, ctx.half_right)):
         edge = (ctx.xy + left * (sign * half)[:, None])[:-1]

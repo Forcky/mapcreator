@@ -26,6 +26,9 @@ NOT_DRIVEN = "We haven't driven this one in the game yet."
 STREETS = "It's on public streets, so where its walls stand and how wide it is are estimates."
 HUMP = "The height data puts a hump on one straight, and we don't think the real track has one."
 NO_PITS = "It has no pit lane: the map data doesn't show one."
+PITS_ELSEWHERE = "It has no pit lane of its own: the main one comes out past where this lap turns off."
+DRIFT = ("It's the stadium where the drift events run: a web of roads, all open, so pick your own line. How wide they are is an "
+         "estimate.")
 OLD_ROADS = "It's the old lap on today's roads, so how wide it was and where its rails stand are estimates."
 ENDS = "Its start and finish may be a little off the event's own."
 KARTS = "It's a kart track: narrow, and tight for a car."
@@ -123,6 +126,30 @@ TRACKS: tuple[Track, ...] = (
         (139.5201497, -35.3131533), (139.5163875, -35.3101696), (139.5183629, -35.3088855), (139.5131278, -35.3074958),
         (139.51375, -35.3125875), (139.5111215, -35.308449), (139.5116045, -35.3026474), (139.5139061, -35.3043442),
     ), also=("Shell V-Power Motorsport Park",)),
+    Track("the-bend-east", "The Bend Motorsport Park: East", "Tailem Bend", "South Australia", (
+        (139.5197741, -35.3036983), (139.5176757, -35.3018542), (139.5206339, -35.3018665),
+        (139.5213319, -35.3046659), (139.5219373, -35.3070306), (139.5218352, -35.3096768),
+        (139.5203697, -35.3120595), (139.5186863, -35.3123424), (139.5158, -35.3110839),
+        (139.5181228, -35.3103947), (139.519543, -35.3090478), (139.5196604, -35.3066289),
+    ), also=("Shell V-Power Motorsport Park",), note=NOT_DRIVEN),
+    Track("the-bend-south-west", "The Bend Motorsport Park: South West", "Tailem Bend", "South Australia", (
+        (139.5125955, -35.3085935), (139.5136196, -35.3096199), (139.5137853, -35.3109866),
+        (139.5139258, -35.312355), (139.5124944, -35.3123024), (139.5109559, -35.3118031),
+        (139.5109563, -35.3104484), (139.5110713, -35.3090781), (139.5111784, -35.3077073),
+        (139.5112961, -35.3063371), (139.5120858, -35.3061429), (139.5127315, -35.3073038),
+    ), also=("Shell V-Power Motorsport Park",), note=f"{PITS_ELSEWHERE} {NOT_DRIVEN}"),
+    Track("the-bend-north", "The Bend Motorsport Park: North", "Tailem Bend", "South Australia", (
+        (139.5115395, -35.3035446), (139.5116166, -35.3025252), (139.5127224, -35.3022967),
+        (139.5135449, -35.3015858), (139.5144563, -35.3018036), (139.5145293, -35.3028226),
+        (139.5137902, -35.3033182), (139.5132703, -35.3028689), (139.5131856, -35.3038746),
+        (139.5138198, -35.3045044), (139.5128077, -35.3046913), (139.5121122, -35.3040796),
+    ), also=("Shell V-Power Motorsport Park",), note=f"{NO_PITS} {NOT_DRIVEN}"),
+    Track("the-bend-stadium", "The Bend Motorsport Park: Stadium (drift)", "Tailem Bend", "South Australia", (
+        (139.5111529, -35.3142552), (139.5104215, -35.313692), (139.5100907, -35.3129714),
+        (139.5108459, -35.3127749), (139.5106562, -35.313485), (139.5115754, -35.3135869),
+        (139.5123515, -35.3131038), (139.5130218, -35.3135675), (139.5130564, -35.3143681),
+        (139.5134255, -35.3150996), (139.512628, -35.3153328), (139.5118771, -35.3148237),
+    ), also=("Shell V-Power Motorsport Park", "drifting"), note=f"{DRIFT} {NOT_DRIVEN}"),
     Track("mallala", "Mallala Motorsport Park", "near Adelaide", "South Australia", (
         (138.5068058, -34.415261), (138.5044849, -34.4152587), (138.5026629, -34.4143092), (138.5028188, -34.4158217),
         (138.503985, -34.4174769), (138.5026188, -34.4171892), (138.50152, -34.4155048), (138.5016396, -34.4136558),

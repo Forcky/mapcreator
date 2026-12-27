@@ -14,7 +14,8 @@ shipped are used, and nothing is measured from another person's game track. An `
 a rule's, and says so.
 
 A few circuits are public roads the rest of the year, which OpenStreetMap rightly maps as roads. `ROAD_CIRCUITS` lists
-them: a circuit driven round one is built as a race track (`pipeline.race_track.as_raceways`).
+them: a circuit driven round one is built as a race track (`pipeline.race_track.as_raceways`). `OTHER_LAPS` has the laps
+that share a track's roads but not its start line.
 """
 
 from __future__ import annotations
@@ -107,6 +108,22 @@ ROAD_CIRCUITS = {
     10045930: frozenset({10045894, 10045930, 173273041, 173273047, 181690925, 181915807, 181915808, 198031631,
                          393290873, 475101540, 703968779, 740805910, 740807110, 741002057, 790385227, 1181348529,
                          1181348530, 1181348531}),
+}
+
+# A place's other laps: each shares road with the track that's named for its longest way, but goes round without that
+# track's start line, so it can't be one of its layouts (`core.race.layouts`) and is a race track of its own. By the way
+# its module is named for: all the ways it's driven on, and the ones that tell it from the place's other laps, all of
+# which it drives. Which way round it goes is its start line's to say: some of these ways are driven the other way by
+# another lap.
+OTHER_LAPS: dict[int, tuple[frozenset[int], frozenset[int]]] = {
+    # The Bend's East Circuit, South Australia: the GT Circuit's eastern half, back along the International's link.
+    1091735177: (frozenset({542888895, 542888894, 1091735177, 1091735178}), frozenset({1091735177, 1091735178})),
+    # The Bend's North Circuit: the top of the West Plus Circuit.
+    1091735175: (frozenset({542888897, 1092252218, 1091735176, 1091735175}), frozenset({1091735175, 1091735176})),
+    # The Bend's South West Circuit: the bottom of the West Circuit.
+    1327036502: (frozenset({542888897, 1327036502}), frozenset({1327036502})),
+    # The Bend's stadium, where its drift events run: the way round the outside of the kart track's roads.
+    1177244958: (frozenset({1177244954, 1177244955, 1177244958}), frozenset({1177244955, 1177244958})),
 }
 
 # The ways of each hillclimb with a road of its own, or one closed to cars, bottom to top, by the one its module is named
