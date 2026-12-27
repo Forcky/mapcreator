@@ -228,11 +228,11 @@ Every layout has `data/cameras.ini`, a set of trackside cameras for replays. A r
 
 - **Where:** one at the start, one at the finish, one by each bend (bends under 90 m apart share one), one at the end of a run-off longer than 100 m, and more between them so that they're no more than 260 m apart. On a road long enough to need about 200, both distances grow with it. On a circuit the one over the start line is written twice, first and last.
 - **Which place:** of those 3.5 to 15 m from the road's edge, on either side, up to 40 m along and 3 or 5 m up, the one that sees most of its stretch over the ground as built, past buildings, tree trunks, leaves and bushes. Standing within 2.5 m of a trunk or leaves counts against a place. Beside a bridge or a drop the camera stays at the road's height.
-- **Where trees hide the cars** for more than 40% of a stretch, one more camera goes halfway back to the one before.
+- **Where trees hide the cars** for more than 40% of a stretch, one more camera goes halfway back to the one before. One that would see a tenth of its stretch or less, as on the hill over a tunnel, is left out, and the cameras before and after it take its stretch.
 - **The view** is about 6 m high at the car, narrowest at the far end of the stretch.
 - **`05_track/cameras.json`** lists each layout's cameras: place, stretch along the AI line in metres, the share of it in view (`seen`) and the angles of view.
 - **In game** (28 Dec 2026, Hellyer Gorge, 117 cameras in one set): a replay followed an AI car for five minutes over the first 53, each for 3 to 8 seconds at 7 to 226 m, without sticking, skipping or crashing. The car was in all 120 pictures taken, a good size, and mostly behind a bank in two. The rest of the 117 weren't watched.
-- **Not looked at:** posts, signs, fences and spectators. In a tunnel the cars are out of sight.
+- **Not looked at:** posts, signs, fences and spectators. In a tunnel the cars are out of sight, and the picture stays on the end they come out of.
 
 ## Surfaces (`data/surfaces.ini`)
 
