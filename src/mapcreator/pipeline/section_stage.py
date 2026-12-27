@@ -620,6 +620,29 @@ def retaining_walls(work: WorkDir) -> list[dict]:
     return work.read_json(STAGE, RETAINING_WALLS)["walls"] if path.exists() else []
 
 
+def _combined_paving(p: kerbs_core.Plan, c, council: list) -> list[combined.Item]:
+    """Each side's footpaths as a council's areas and OSM's `sidewalk` tags have them (`Plan.path_by`), for the track's
+    combined data (`core.combined`): along the kerb, a new item wherever the source, the surface or the half metre of
+    the width changes. Where neither says, the rules decide, and there's nothing to list."""
+    s = np.asarray(c["s"], float)
+    items = []
+    for side, by in p.path_by.items():
+        wide = p.paved[side]
+        offset = np.asarray(p.half[side], float) * (1 if side == "L" else -1)
+        for a, b in combined.runs(by, p.concrete[side], np.round(wide * 2)):
+            if not by[a] or b <= a:
+                continue
+            m = float(wide[a:b + 1].mean())
+            credits = council * bool(by[a] & kerbs_core.PATH_COUNCIL) + [OSM] * bool(by[a] & kerbs_core.PATH_TAGS)
+            items.append(combined.Item(
+                combined.along(c["xy"], s, s[a], s[b], c["heading"], offset), credits,
+                {"side": {"L": "left", "R": "right"}[side], "from_m": round(float(s[a]), 1),
+                 "to_m": round(float(s[b]), 1), "footpath": "yes" if m > 0 else "no",
+                 "width_m": round(m, 1) if m > 0 else None,
+                 "surface": ("concrete" if p.concrete[side][a] else "asphalt") if m > 0 else None}))
+    return items
+
+
 def _combined_parking(work: WorkDir, job: Job, region, c, half_l, half_r, kerbed, council: list[dict],
                       osm: list[dict], credits) -> None:
     """A council's kerb restrictions and driveways with OSM's parking bays and driveways, for the track's combined data
@@ -1033,6 +1056,20 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
         credits.extend(a for a in sources if a not in credits)
         return out
 
+    def footways(boxes):
+        """A council's footpaths as areas in the boxes (`providers.councils.footpaths`). Without them (no mirror, one
+        without them, or it can't be read) the parcels and the rules decide."""
+        source = getattr(region, "footpaths", None)
+        if source is None:
+            return None
+        try:
+            got = source(boxes, settings)
+        except Exception as e:  # noqa: BLE001 - the parcels and the rules decide
+            log.warning("council footpaths unavailable (%s: %s)", type(e).__name__, e)
+            return None
+        state["footpaths"] = got.sources if got is not None else set()
+        return got
+
     council_source = getattr(region, "kerb_lines", None)
 
     def council(boxes):
@@ -1114,7 +1151,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
                         unsealed=wrap.out(unsealed), blocked=wrap.out(blocked), centroids=centroids, buildings=footprints,
                         parcels=parcels, reversed_runs=[bool(r.get("reversed")) for r in runs], council=council,
                         divided_runs=[bool(r.get("divided")) for r in runs], widths=widths, no_kerb=no_kerb,
-                        gores={side: wrap.out(on) for side, on in gores.items()}, footpaths=footpaths,
+                        gores={side: wrap.out(on) for side, on in gores.items()}, footpaths=footpaths, footways=footways,
                         concrete_paths=not at_kerb, strips=not at_kerb, surveyed=surveyed,
                         whole=all_mapped)
     if job.circuit:
@@ -1122,16 +1159,25 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     p.summary["parcels"] = state["parcels"]
     p.summary["council_lines"] = state.get("council", "none")
     credits += _council_credits(p)
+    paved_by = []
+    if any((p.summary.get("council_footpath_m") or {}).values()):
+        from mapcreator.providers.councils import footpaths as fp
+
+        paved_by = [fp.ATTRIBUTIONS[name] for name in sorted(state["footpaths"]) if name in fp.ATTRIBUTIONS]
+        credits += paved_by
     if p.any():
         credits[:0] = buildings_core.credits(building_sources, region)
         work.write_json(STAGE, KERBS, {"version": kerbs_core.FORMAT_VERSION, **p.summary})
         if p.council_kerb or p.survey_kerb:
             by = [region.road_survey_attributions[k] for k in sorted(survey.sources)] if p.survey_kerb else []
             combined.write(work.stage(STAGE), "kerbs", _combined_kerbs(p, c, by), region.to_lonlat())
+        edges = []
         if state["parcels"] == "ok":
-            combined.write(work.stage(STAGE), "footpaths",
-                           _combined_footpaths(p, c, state["parcel_credits"], path_credits or [OSM_STREETS]),
-                           region.to_lonlat())
+            edges += _combined_footpaths(p, c, state["parcel_credits"], path_credits or [OSM_STREETS])
+        if paved_by:
+            edges += _combined_paving(p, c, paved_by)
+        if edges:
+            combined.write(work.stage(STAGE), "footpaths", edges, region.to_lonlat())
     if credits:
         work.write_json(STAGE, ATTRIBUTIONS, [asdict(a) for a in credits])
     return p

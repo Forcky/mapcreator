@@ -74,6 +74,8 @@ from mapcreator.regions import FINE_DEM_M, job_region
 
 STAGE = "04_mesh"
 IN_STREET_M = 0.4  # a bench or a letterbox this far inside the asphalt beside the route is left out (`_well_inside`)
+STREET_MIN_M = 3.2  # estimated: ground narrower than this is a path or a house's driveway (`_off_paved`)
+POST_OFF_PAVED_M = 0.3  # a side road's sign stands this far off the ground that's paved beside the route
 # Terrain reaches this far either side of the road: the world's edge, 100 m beyond the scenery (`core.reach`).
 # Beyond 300 m its lattice is coarse (mesh.OUTER_LATTICE_M). The DEM corridor covers it (profile_stage).
 TERRAIN_CORRIDOR_M = reach.TERRAIN_M
@@ -355,6 +357,21 @@ def _well_inside(streets) -> shapely.Geometry | None:
     """The asphalt and gravel drawn beside the route, less its edges: a bench beside a path stands on its edge, but nothing
     small stands in a side street or a car park."""
     return streets.buffer(-IN_STREET_M) if streets is not None else None
+
+
+def _off_paved(yards, areas) -> tuple[shapely.Geometry | None, shapely.Geometry | None]:
+    """Where no side road's sign stands, near `areas` (boxes): on the asphalt or gravel drawn under the streets beside the
+    route, as a slip lane's spreads over what its own mapped width leaves clear. And where one only stands if it must: on
+    any ground that's paved there, such as the footpath to a crossing."""
+    if yards is None or not areas:
+        return None, None
+    near = shapely.union_all([shapely.box(*a) for a in areas])
+    ground = [g for g in [*yards.streets, *yards.bare] if g.intersects(near)]
+    paved = ground + [g for g in yards.forecourts if g.intersects(near)]
+    if not paved:
+        return None, None
+    streets = shapely.union_all(ground).buffer(-STREET_MIN_M / 2).buffer(STREET_MIN_M / 2 + POST_OFF_PAVED_M)
+    return None if streets.is_empty else streets, shapely.union_all(paved).buffer(POST_OFF_PAVED_M)
 
 
 def _street_items(region, settings: Settings, c, sec, kerbs, frame: LocalFrame, meshes: list, blocked: np.ndarray, zones: list
@@ -1384,14 +1401,15 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
            ramp_zone=None, recorded: posted_signs.Posted | None = None, speed=(),
            oneway=None, no_yield=None, carriageways=(None, ()),
            clear: dict[str, np.ndarray] | None = None, names: list = (),
-           standing: list = ()) -> tuple[signs_core.Built, sign_boards.Built]:
+           standing: list = (), yards=None) -> tuple[signs_core.Built, sign_boards.Built]:
     """The regulatory signs and zebra crossings (`core.signs`): on the route's verge clear of `blocked` and
     behind its sealed shoulders (`clear`), as the signals' posts are; beside the side roads that have stubs, outside every side road's and driveway's carriageway
     and stub, and off the pram ramps (`ramp_zone`); on the signals' and blades' posts where theirs would stand beside
     one; standing on the ground built (`meshes`), the zebras on the road's surface. And the signs the road authority
     records one by one (`recorded`, `core.sign_boards`), which replace some of those kinds where it has them all, clear
     of its speed signs (`speed`: station and side of each). `names`: the made-up signs with a town's name
-    (`core.town_names`); `standing`: where the furniture's signs stand."""
+    (`core.town_names`); `standing`: where the furniture's signs stand; `yards`: the ground map's streets and
+    paths beside the route, which the side roads' signs keep off."""
     doc = route_stage.signs(work, job)
     mine = recorded.signs if recorded is not None else []
     if recorded is not None:
@@ -1418,6 +1436,9 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
         doc = sign_boards.without_doubled(doc, boards, c["heading"])
         areas += [(x - reach, y - reach, x + reach, y + reach)
                   for x, y in (b.placed.sign.xy for b in boards if b.junction is not None)]
+    streets, paved = _off_paved(yards, areas)
+    if streets is not None:
+        keep_out.append(streets)
     ground = stub_closures.TopSurface(meshes, frame, areas)
     road_top = stub_closures.TopSurface([m for m in meshes if m.name.startswith(mesh.ROAD_PREFIXES)], frame, areas)
 
@@ -1431,13 +1452,13 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
     road = signals._Road(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"], sec["half_right"],
                          sec["slope_left"], sec["slope_right"], kerb.kerbs if kerb is not None else None, clear)
     built = signs_core.build(doc, road, frame, mouths=with_stub, all_mouths=every, keep_out=keep_out, blocked=blocked,
-                             posts=sig.posts, height=height, road_height=road_top, station_of=station)
+                             posts=sig.posts, height=height, road_height=road_top, station_of=station, paved=paved)
     boards += sign_boards.named(names)
     if not boards:
         return built, nothing
     real = sign_boards.build(boards, road, frame, mouths=with_stub, keep_out=keep_out, blocked=blocked, posts=sig.posts,
                              speed=speed, standing=[(r["e"], r["n"]) for r in built.records if "e" in r] + list(standing),
-                             height=height)
+                             height=height, paved=paved)
     real.stats |= left_out
     return built, real
 
@@ -2098,7 +2119,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     sgn, real = _signs(work, job, found, plan, c, sec, frame, meshes, dem, drive, post_mouths, sig, kerb,
                        ramp_zone=ramp_zone, clear=post_clear,
                        recorded=recorded, speed=speed_at, oneway=_one_way(c, runs), carriageways=_carriageways(c, runs),
-                       names=names + schools + far, standing=speed_posts,
+                       names=names + schools + far, standing=speed_posts, yards=getattr(gmap, "yards", None),
                        no_yield=np.array([str(r["tags"].get("highway")).split("_")[0] in ("motorway", "trunk")
                                           for r in runs], bool)[np.asarray(c["run"], int)])
     meshes += sgn.meshes + real.meshes
