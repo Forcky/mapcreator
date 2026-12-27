@@ -23,6 +23,7 @@ AC shows it as a glossy blue-green surface.
 
 from __future__ import annotations
 
+import functools
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -173,12 +174,22 @@ def mask_polygons(is_water: Callable[[np.ndarray, np.ndarray], np.ndarray], regi
     return [p for p in parts if p.area >= MIN_AREA_M2]
 
 
+@functools.lru_cache(maxsize=2)
+def _cut_edge(region) -> shapely.Geometry:
+    """The strip along the corridor's own edge, where water is cut, not at a shore. Kept: a long road has hundreds of
+    bodies of water, and a corridor's outline is slow to buffer."""
+    edge = region.boundary.buffer(SHORE_M + GRID_M)
+    shapely.prepare(edge)
+    return edge
+
+
 def _shore_points(poly, region) -> np.ndarray:
     """Points just inside the natural shoreline: the outline moved SHORE_M inwards, minus any stretch along the
     corridor's own edge (a cut across open water, not a shore)."""
     inner = poly.buffer(-SHORE_M)
     line = (inner if not inner.is_empty else poly).boundary
-    natural = line.difference(region.boundary.buffer(SHORE_M + GRID_M))
+    cut = _cut_edge(region)
+    natural = line.difference(cut) if cut.intersects(line) else line
     use = natural if natural.length >= 4 * SHORE_SAMPLE_M else line
     parts = [g for g in getattr(use, "geoms", [use]) if g.length > 0]
     pts = [shapely.line_interpolate_point(g, np.arange(0.0, g.length, SHORE_SAMPLE_M)) for g in parts]
@@ -540,13 +551,18 @@ def banks(water: list[WaterBody], corridor, footprint) -> np.ndarray:
         return np.zeros((0, 2))
     every = shapely.union_all([b.polygon for b in water])
     close = footprint.buffer(BANK_FAR_M, quad_segs=2)
+    shapely.prepare(close)
     out = []
     for poly in mine:
         wide = 2 * poly.area / poly.length  # and no further apart than the river is wide
         for line in (poly.buffer(-BANK_IN_M).boundary, poly.buffer(BANK_OUT_M).boundary):
             if not line.is_empty:
                 line = line.simplify(0.2)
-                for part, step in ((line.intersection(close), BANK_STEP_M), (line.difference(close), BANK_FAR_STEP_M)):
+                if not close.intersects(line):  # all of it far from the road: most of a long road's
+                    parts = ((line, BANK_FAR_STEP_M),)
+                else:
+                    parts = ((line.intersection(close), BANK_STEP_M), (line.difference(close), BANK_FAR_STEP_M))
+                for part, step in parts:
                     if not part.is_empty:
                         out.append(shapely.get_coordinates(shapely.segmentize(part, float(np.clip(wide, 2.5, step)))))
     pts = np.unique(np.round(np.vstack(out), 3), axis=0)
@@ -555,8 +571,9 @@ def banks(water: list[WaterBody], corridor, footprint) -> np.ndarray:
     shapely.prepare(corridor)
     pts = pts[shapely.contains_xy(corridor, pts[:, 0], pts[:, 1]) & ~shapely.contains_xy(clear, pts[:, 0], pts[:, 1])]
     # Buffers put points closer than they need be on the inside of a bend, and an outer one may lie on other water.
-    d = shapely.distance(every.boundary, shapely.points(pts))
-    pts = pts[d >= 0.5 * min(BANK_IN_M, BANK_OUT_M)]
+    shore = every.boundary
+    shapely.prepare(shore)
+    pts = pts[~shapely.dwithin(shore, shapely.points(pts), 0.5 * min(BANK_IN_M, BANK_OUT_M))]
     _, first = np.unique(np.round(pts / 1.0), axis=0, return_index=True)
     return pts[np.sort(first)]
 
@@ -599,21 +616,20 @@ def lowered(dem_sample: Sampler, water: list[WaterBody]) -> Sampler:
     return sample
 
 
-def _drawn(b: WaterBody, water: list[WaterBody], footprint) -> list[shapely.Polygon]:
+def _drawn(b: WaterBody, water: list[WaterBody], beside, under) -> list[shapely.Polygon]:
     """What's drawn of a body. The terrain rises from the bed to the bank across a mapped shoreline, so it's below the
     water right at it, and the surface goes on EDGE_M to where the ground has come up through it. Beside a road's bank,
     where the terrain has no points of its own (`banks`), it goes on to the bank and BANK_UNDER_M in under it. Not onto
-    other water."""
+    other water. `beside` and `under`: the road's own ground BANK_CLEAR_M wider, and BANK_UNDER_M in; None without."""
     if not b.mapped:
         return [b.polygon]
     wide = b.polygon.buffer(EDGE_M, quad_segs=2)
-    if footprint is not None:
-        foot = b.polygon.buffer(ROAD_EDGE_M, quad_segs=2).intersection(footprint.buffer(BANK_CLEAR_M, quad_segs=2))
-        wide = wide.union(foot)
+    if beside is not None:
+        wide = wide.union(b.polygon.buffer(ROAD_EDGE_M, quad_segs=2).intersection(beside))
     others = [o.polygon for o in water if o is not b and o.polygon.intersects(wide)]
-    if footprint is not None:
-        others.append(footprint.buffer(-BANK_UNDER_M))
-    return _polygons(wide.difference(shapely.union_all(others)).simplify(0.05)) if others else [wide]
+    if under is not None:
+        others.extend(under[shapely.intersects(under, wide)])
+    return _polygons(wide.difference(shapely.union_all(others)).simplify(0.05)) if others or under is not None else [wide]
 
 
 def meshes(water: list[WaterBody], frame: LocalFrame, material: str = "water", footprint=None) -> list[Mesh]:
@@ -623,8 +639,11 @@ def meshes(water: list[WaterBody], frame: LocalFrame, material: str = "water", f
     if footprint is not None and water:  # only what's near the water: a long road's is large
         near = shapely.union_all([b.polygon.envelope.buffer(20) for b in water])
         footprint = footprint.intersection(near.buffer(0))
+    beside = under = None
+    if footprint is not None:
+        beside, under = footprint.buffer(BANK_CLEAR_M, quad_segs=2), shapely.get_parts(footprint.buffer(-BANK_UNDER_M))
     for b in water:
-        shape = shapely.MultiPolygon(_drawn(b, water, footprint))
+        shape = shapely.MultiPolygon(_drawn(b, water, beside, under))
         tris = [np.asarray(t.exterior.coords)[:3] for t in shapely.constrained_delaunay_triangles(
             shape if b.surface is None else shapely.segmentize(shape, STEP_M)).geoms]
         if not tris:

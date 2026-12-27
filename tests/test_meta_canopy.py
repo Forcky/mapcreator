@@ -22,6 +22,12 @@ def test_quadkeys_name_the_datasets_tiles(lon, lat, qk):
     assert mc.quadkey(*mc.tile_xy(lon, lat)) == qk
 
 
+def test_many_points_tiles_are_named_as_one_s_is():
+    lon, lat = np.random.default_rng(2).uniform([112, -44], [155, -10], (500, 2)).T
+    many = mc.MetaCanopy("unused", MGA55)._quadkeys(lon, lat)
+    assert many.tolist() == [mc.quadkey(*mc.tile_xy(a, b)) for a, b in zip(lon, lat)]
+
+
 def _tile(folder, value_at_point=12, size=600, corrupt=False):
     """A small stand-in for the dataset's GeoTIFF, named by the point's quadkey, with a 4 x 4 px crown on the point."""
     lon, lat = Transformer.from_crs(MGA55, 4326, always_xy=True).transform(*POINT)

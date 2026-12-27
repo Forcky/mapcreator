@@ -19,13 +19,13 @@ import shapely
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
-from mapcreator.core import combined
+from mapcreator.core import canopies, combined
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
-from mapcreator.core import railways
+from mapcreator.core import railways, road_survey
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import (damp, far_ground, farm_rows, ferns, grass_year, landmarks, marshal_flags, race, sprites,
@@ -205,6 +205,14 @@ def _railway_notes(work: WorkDir) -> list[str]:
     return [railways.ATTRIBUTION_NOTE] + [railways.ESTIMATED_NOTE] * bool(guessed)
 
 
+def _survey_notes(work: WorkDir) -> list[str]:
+    """What's surveyed and what's estimated of the barriers and lane widths a road authority's survey gave."""
+    along = section_stage.road_survey(work)
+    if along is None:
+        return []
+    return road_survey.notes(along)
+
+
 def _attributions(region, work: WorkDir):
     from mapcreator.providers.base import Attribution
 
@@ -229,7 +237,11 @@ def _attributions(region, work: WorkDir):
     return out
 
 
-def _title(runs: list[dict], track_id: str) -> str:
+def _title(runs: list[dict], track_id: str, place: race.Venue | None = None) -> str:
+    """The track's name: its venue's own where it's a race track, else that of the road most of it runs on. A circuit on
+    public roads is Albert Park, not Aughtie Drive."""
+    if place is not None and place.name:
+        return place.name
     names = Counter()
     for r in runs:
         if r["tags"].get("name"):
@@ -243,7 +255,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     sec = np.load(work.root / section_stage.STAGE / "section.npz")
     runs = work.read_json(route_stage.STAGE, "runs.json")
-    title = _title(runs, job.track_id)
+    place = race_track.venue(work)
+    title = _title(runs, job.track_id, place)
     lonlat = region.to_lonlat()
 
     out_root = work.stage(STAGE)
@@ -322,7 +335,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # (`validate.gate_problems`, the rule validation checks), wherever the mouths above leave one.
     built_road = validate.RoadSurface([_physics_node(m) for m in scenes[0].meshes if validate.is_road_mesh(m.name)])
     logic = []
-    place = race_track.venue(work)
     line_at = race_track.start_m(place, c["xy"]) if place is not None else None
     race_ctx = drives = pits = None
     if place is not None:
@@ -413,8 +425,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         summary["spectators"] = crowd
     # The street lights (`core.street_lights`), last: clear of all that stands beside the road, the boards included.
     # A circuit's pit boxes are placed after them, clear of them.
+    light_mouths = shapely.unary_union(
+        [junctions.mouth_area(m, c["s"], c["xy"], sec["half_left"], sec["half_right"]) for m in mouths]
+        + [ramps_core.mouth_area(r, c["xy"], c["heading"], sec["half_left"], sec["half_right"]) for r in ramps])
     lamp_scene = _street_lights(work, c, sec, kerbs, scenes, boards, [road for _, road, *_ in logic], out_root,
-                                rings)
+                                rings, light_mouths)
     if lamp_scene is not None:
         scenes.append(lamp_scene)
     farm_scene = farm_ground.scene(sec, out_root, summary)
@@ -618,14 +633,16 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                         source_url=settings.source_url)
     _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), mixes=mixes, osm_note=osm_note,
                        side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note,
+                       surveyed_widths="unsurveyed_width" in sec,
                        notes=_railway_notes(work) + [m.ATTRIBUTION_NOTE for m in (lane_marks, bus_stops) if m.MATERIAL in mat_index]
+                       + _survey_notes(work)
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
                        + [SPECTATORS_LINE] * (crowd_scene is not None)
                        + [landmarks.ATTRIBUTION_NOTE] * (work.root / scenery_stage.STAGE
                                                          / scenery_stage.LANDMARKS).exists()
                        + [rubber.ATTRIBUTION_NOTE] * (rubber.ITEM in mat_index),
-                       fences=_fenced(work), street_lights=lamp_scene is not None,
+                       fences=_fenced(work), street_lights=_lights_note(work) if lamp_scene is not None else "",
                        race_estimates=any(r.get("estimated") for r in race_track.records(work, mesh_stage.STAGE)),
                        fern_note=_fern_note(work),
                        shrub_note=_shrub_note(work), farm_note=_farm_note(work),
@@ -699,6 +716,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         tunnel_lights=tunnels.LIGHT_MATERIAL in mat_index,
         tunnel_inside=tunnels.inside_meshes(m.name for m in scene.meshes),
         street_lights=street_lights.kinds_lit(mat_index),
+        canopy_lights=canopies.LIGHT in mat_index,
         other_materials=list(mat_index)),  # how the rest take rain (`core.rain`)
         encoding="ascii")
     _write_centreline(track_dir, job, c, sec, region, lonlat, attributions, plan, rings, ramps)
@@ -964,12 +982,12 @@ def _race_scene(built: dict, frame, out_root) -> Scene:
 
 
 def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: dict, roads: list[RoadModel],
-                   out_root, rings: list[dict] = ()) -> Scene | None:
+                   out_root, rings: list[dict] = (), mouths=None) -> Scene | None:
     """The street lights (`core.street_lights`) as a scene, from the mesh stage's plan of where a column may stand; None
     without one. `rings`: the roundabouts as built, lit round their outer edge. Kept clear of what stands beside the
     road in `scenes` and `boards`, of the trees' trunks, of every layout's spawns, off the road as built (every side
-    road, kerb ramp and pram ramp of it), and out from under the bridges over the route. Their records go to
-    `STREET_LIGHTS`."""
+    road, kerb ramp and pram ramp of it) and out of the `mouths` of side roads and slip ramps, and out from under the
+    bridges over the route. Their records go to `STREET_LIGHTS`."""
     (out_root / STREET_LIGHTS).unlink(missing_ok=True)
     path = work.root / mesh_stage.STAGE / mesh_stage.STREET_LIGHTS
     if not path.exists():
@@ -996,11 +1014,18 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
         x, _, z = np.asarray(frame.to_ac(en[:, 0], en[:, 1], np.zeros(len(en)))).T
         return built_road.covers(np.column_stack([x, z]))
 
+    ground = None
+    if len(plan.columns):
+        reach = street_lights.COLUMN_NUDGE_M + 1.0
+        ground = stub_closures.TopSurface(meshes, frame, [(e - reach, n - reach, e + reach, n + reach)
+                                                          for e, n in plan.columns[:, 2:4]], prefixes=stub_closures.GROUND_PREFIXES
+                                          + (kerbs_core.FOOTWAY,))
     lights, missed = street_lights.place(
         plan, road, rings=street_lights.rings_for(rings, plan), trunks=trunks,
         spawns=np.vstack([spawn_xy(r) for r in roads]),
         standing=street_lights.obstacles(meshes + [m for b in boards.values() for m in b.meshes], frame),
-        under=(lambda e, n: bool(np.isfinite(over(e, n)))) if len(over.tri) else None, on_road=on_road)
+        under=(lambda e, n: bool(np.isfinite(over(e, n)))) if len(over.tri) else None, on_road=on_road,
+        ground=ground, mouths=mouths)
     built = street_lights.build(lights, missed, frame)
     work.write_json(STAGE, STREET_LIGHTS, {"version": street_lights.FORMAT_VERSION, **built.stats,
                                            "drawn": built.records(c["s"])})
@@ -1013,6 +1038,14 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
     used = {m.material for m in built.meshes}
     return Scene(frame, built.meshes, {k: v for k, v in street_lights.materials().items() if k in used},
                  textures={street_lights.TEXTURE: str(png)})
+
+
+def _lights_note(work: WorkDir) -> str:
+    """What ATTRIBUTION.txt says of the street lights as placed: nothing where every one is a mapped column."""
+    placed = work.read_json(STAGE, STREET_LIGHTS)
+    if placed["mapped"] >= placed["lights"]:
+        return ""
+    return STREET_LIGHTS_PART_LINE if placed["mapped"] else STREET_LIGHTS_LINE
 
 
 def _unsealed(sec) -> np.ndarray:
@@ -1241,6 +1274,8 @@ def _fenced(work: WorkDir) -> bool:
 # What ATTRIBUTION.txt says of a track with street lights.
 STREET_LIGHTS_LINE = ("The street lights' positions are estimated: they're spaced by a rule along town roads, "
                       "not where the real lights are.")
+STREET_LIGHTS_PART_LINE = ("Some of the street lights' positions are estimated: where no real ones are mapped near a "
+                           "town road, they're spaced by a rule.")
 # And of one with spectators.
 SPECTATORS_LINE = ("The spectators are made up: they stand where a rule puts them, not where anyone is known to stand, "
                    "and depict nobody real.")
@@ -1346,20 +1381,21 @@ class _FarmGround:
 
 def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bool = False, mixes: Sequence[str] = (),
                        osm_note: str = "", side_roads: bool = False, rings: bool = False,
-                       access_note: bool = False, fences: bool = False, street_lights: bool = False,
+                       access_note: bool = False, fences: bool = False, street_lights: str = "",
                        race_estimates: bool = False, fern_note: tuple = (),
                        shrub_note: tuple = (), farm_note: tuple = (), damp_note: tuple = (),
-                       notes: Sequence[str] = ()) -> None:
+                       surveyed_widths: bool = False, notes: Sequence[str] = ()) -> None:
     """`osm_note` says how the OpenStreetMap data was selected (`osm_roads.selection_note`, ODbL 4.6). `side_roads`:
     the track has side roads' stubs, whose centrelines centreline.geojson holds too; `rings`: and roundabouts' rings
     (`core.roundabouts`). `access_note`: its route uses a track or a forestry, permit or farm road, so it says the real
     roads may be closed (`route_stage.ACCESS_LINE`). `fences`: it has paddock fences (`core.fences`), so it says they're
-    an estimate. `street_lights`: it has street lights, whose places are a rule's (`core.street_lights`), not data.
+    an estimate. `street_lights`: what to say of its street lights' places where a rule gives them (`_lights_note`).
     `race_estimates`: a race track with things no source gives (`core.race`'s records marked `estimated`).
     `fern_note`, `shrub_note` and `farm_note`: the lines that say its tree ferns, its bushes and its rows of vines,
     fruit trees and crops are modelled; `damp_note`: and its damp road.
     `mixes`: the kinds of feature combined_data.geojson holds (`core.combined`).
-    `notes`: a line for each thing on the track whose place is partly an estimate."""
+    `surveyed_widths`: a road authority's survey set how wide the lanes are (`core.road_survey`), which
+    centreline.geojson leaves out. `notes`: a line for each thing on the track whose place is partly an estimate."""
     held = ("." if not (side_roads or rings) else ", and those of the side roads' first metres." if not rings
             else ", and those of the roundabouts' rings and the side roads' first metres.")
     lines = [
@@ -1373,6 +1409,8 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         "and smoothed, and turned into 3D geometry.",
         "",
         "centreline.geojson holds the road centreline, heights and widths used to build this track" + held,
+        *(["Its widths are OpenStreetMap's and the road class's alone: the road authority's survey, which changed the width",
+           "of the road as built, isn't part of that file."] if surveyed_widths else []),
         "It is a derivative of OpenStreetMap data and is available under the Open Database License (ODbL) 1.0",
         "(https://opendatacommons.org/licenses/odbl/1-0/).",
         *(["power.geojson holds the OpenStreetMap power lines used to place this track's towers, poles and wires,",
@@ -1385,7 +1423,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         *(["", *notes] if notes else []),
         *(["", "The farm fences are an estimate: they follow the property boundaries beside farmland, and no survey says",
            "where the real ones stand."] if fences else []),
-        *(["", STREET_LIGHTS_LINE] if street_lights else []),
+        *(["", street_lights] if street_lights else []),
         *(["", RACE_ESTIMATES_LINE] if race_estimates else []),
         *(["", *fern_note] if fern_note else []),
         *(["", *shrub_note] if shrub_note else []),
@@ -1412,7 +1450,8 @@ def _write_centreline(track_dir, job: Job, c, sec, region, lonlat, attributions,
     if job.circuit and idx[-1] != len(c["s"]) - 1:  # the line closes
         idx = np.append(idx, len(c["s"]) - 1)
     lon, lat = lonlat.transform(c["xy"][idx, 0], c["xy"][idx, 1])
-    width = (sec["half_left"] + sec["half_right"])[idx]
+    # Without what a road authority's survey changed (`core.road_survey`): this file is OpenStreetMap's derivative.
+    width = np.asarray(sec["unsurveyed_width"] if "unsurveyed_width" in sec else sec["half_left"] + sec["half_right"])[idx]
     feature = {
         "type": "Feature",
         "geometry": {"type": "LineString",

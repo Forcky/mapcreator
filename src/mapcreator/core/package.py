@@ -294,7 +294,8 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
                    night_glow: dict[str, str] | None = None,
                    flashing: tuple[list[str], dict[str, str], str] | None = None,
                    scripts: list[str] | tuple[str, ...] = (), tunnel_lights: bool = False, tunnel_inside: list[str] | tuple[str, ...] = (),
-                   street_lights: list | tuple = (), other_materials: list[str] | tuple[str, ...] = (),
+                   street_lights: list | tuple = (), canopy_lights: bool = False,
+                   other_materials: list[str] | tuple[str, ...] = (),
                    tree_seasons: tuple[list[tuple[str, dict[str, str]]], dict[str, str]] = ((), {})) -> str:
     """Custom Shaders Patch track config (`extension/ext_config.ini`). Vanilla AC ignores it.
 
@@ -360,6 +361,8 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
     - `street_lights` (`core.street_lights.Kind`s) lights the street lights at night: a `[LIGHT_SERIES_...]` per class
       from its lens material, and a `[MATERIAL_ADJUSTMENT_n]` of ksEmissive so the lenses glow, both under
       NIGHT_SMOOTH from `common/conditions.ini`, so they're off by day.
+    - `canopy_lights`: the panels under petrol stations' canopies (`core.canopies`) glow at night the same way. They only
+      look lit: no light is made of them.
     """
     water = [("INCLUDE: common/materials_track.ini", {}),
              ("Material_Water", {"Materials": ", ".join(water_materials), "Type": water_type})] if water_materials else []
@@ -370,7 +373,7 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
     occluding = list(road_materials) + [m for m in gravel_materials if m not in grassy_gravel] + list(
         grass_free)
     pack_keys, pack_sections = grass_fx or ({}, [])
-    retro = [("INCLUDE: common/conditions.ini", {})] if retro_materials or street_lights else []
+    retro = [("INCLUDE: common/conditions.ini", {})] if retro_materials or street_lights or canopy_lights else []
     retro += [
         (f"MATERIAL_ADJUSTMENT_{i}", {
             "ACTIVE": "1", "DESCRIPTION": "how brightly it shows in the headlights at night",
@@ -401,6 +404,14 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
             "MATERIALS": ", ".join(lamps.LENS[k.key] for k in street_lights), "KEY_0": "ksEmissive",
             "VALUE_0": lamps.EMISSIVE, "VALUE_0_OFF": "0, 0, 0", "CONDITION": lamps.CONDITION})]
         retro += [("LIGHT_SERIES_...", lamps.light_series(k)) for k in street_lights]
+    if canopy_lights:
+        from mapcreator.core import canopies
+
+        count = sum(name.startswith("MATERIAL_ADJUSTMENT_") for name, _ in retro)
+        retro += [(f"MATERIAL_ADJUSTMENT_{count}", {
+            "ACTIVE": "1", "DESCRIPTION": "petrol stations' canopy lights: lit at night", "MATERIALS": canopies.LIGHT,
+            "KEY_0": "ksEmissive", "VALUE_0": canopies.LIGHT_EMISSIVE, "VALUE_0_OFF": "0, 0, 0",
+            "CONDITION": "NIGHT_SMOOTH"})]
     if tunnel_inside:
         from mapcreator.core import tunnels
 

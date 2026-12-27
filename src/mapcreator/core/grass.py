@@ -286,6 +286,7 @@ class GroundMap:
         # (`core.grass_year`).
         self.months: tuple[int, ...] | None = None
         self.paved: Callable[[np.ndarray], np.ndarray] | None = None  # whether points are paved (`paved.Roofs.paved`)
+        self.yards = None  # petrol stations' ground, whose edge is a sharp line (`paved.Roofs`)
 
     def __len__(self) -> int:
         return len(self.areas)
