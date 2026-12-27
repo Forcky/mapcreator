@@ -74,6 +74,8 @@ def test_page_references_only_files_that_exist():
              if not ref.startswith(("https://", "#", "data:"))]
     assert local
     assert [ref for ref in local if not (STATIC / ref.partition("#")[0]).is_file()] == []
+    for page, _, place in (ref.partition("#") for ref in local):
+        assert not place or f'id="{place}"' in (STATIC / page).read_text(encoding="utf-8"), place
 
 
 def test_script_never_parses_api_text_as_html():

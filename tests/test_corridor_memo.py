@@ -20,7 +20,7 @@ from mapcreator.providers import corridor_memo
 from mapcreator.providers.dcceew import nvis
 from mapcreator.providers.esa import worldcover
 from mapcreator.providers.nsw import svtm
-from mapcreator.providers.tas_list import tasveg
+from mapcreator.providers.tas_list import land_use, tasveg
 
 MGA56 = 28356
 TREES_M = reach.SCENERY_M + 10  # the scenery stage's reach for the vegetation map
@@ -320,6 +320,7 @@ def test_tasveg_asks_once_a_build_and_the_trees_get_their_own_querys_polygons(ta
         time.sleep(0.02)
         return fetch(geometry, settings)
 
+    monkeypatch.setattr(land_use, "_page", lambda *a: {"features": []})  # no paddocks: the ground asks for them too
     settings = SimpleNamespace(cache_dir=tmp_path / "cache", user_agent="test")
     # The old way: each stage queries its own reach.
     monkeypatch.setattr(tasveg, "_fetch", fetch)

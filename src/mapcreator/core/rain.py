@@ -60,7 +60,7 @@ KINDS = {
     **dict.fromkeys(("road", "road_plain", "road_race", "race_link", "pit_asphalt", "run_off", "paddock_seal",
                      "road_hump"), SEAL),
     **dict.fromkeys(("kerb", "kerb_lip", "lane_paint", "sign_paint", "parking_paint", "startline", "racepaint", "rubber",
-                     "paddock_concrete", "hump_paint"), PUDDLES),
+                     "road_wear", "paddock_concrete", "hump_paint"), PUDDLES),
     **dict.fromkeys(("gravel", "gravel_narrow", "dirt", "dirt_narrow", "dirt_track", "paddock_gravel",
                      "paddock_gravel_road", "paddock_dirt_road"), LOOSE),
     **dict.fromkeys(("terrain_street", "footpath_asphalt", "path_asphalt", "marshal_flag"), SOAKING),

@@ -675,6 +675,13 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Not built:** islands, chicanes, chokers, dips and rumble strips, and anything on a side road.
 - **The kerb runs past a hump at its usual height,** so where a real raised crossing meets the footpath at one level, ours has a step of about 75 mm.
 
+## Worn roads (`core/road_wear.py`)
+
+- **All of it is made up** but how much there is where OpenStreetMap has the road's `smoothness`. A road that was resurfaced last year can have patches here.
+- **Side roads have none,** nor has the part of a side road's mouth beyond the route's own edge, so the wear stops at the route.
+- **Drawn, never felt.** A patch or a sealed crack has no bump.
+- **Wheel tracks don't follow a queue or a turn lane that isn't mapped,** and run straight on past a junction.
+
 ## Lane arrows (`core/lane_marks.py`)
 
 - **Not seen in the game yet.** To check: the arrows read right from the driver's seat, the paint doesn't flicker at a distance (15 mm over the road), and the road's texture shows no seam where its centre line stops.

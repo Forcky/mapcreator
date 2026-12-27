@@ -30,7 +30,9 @@ What stands on and beside the road:
 - **Trees and ground:** trees typed from vegetation maps, street trees, windbreaks and avenues where the map has them, tree ferns, heath and gorse, and grass to match. Deciduous trees turn in autumn, and snow lies on the high country in winter, by the date set in the game. Dry inland farmland and the tropical savanna have looks of their own.
 - **Further off:** side streets and driveways, footpaths and bike paths, fences, hedges and noise walls, buildings with roofs and solar panels, petrol stations, car parks with parked cars, sports ovals and courts, beaches, rivers, lakes and the sea, power lines, railway lines and level crossings, the overhead wires over trams and electric trains, silos, towers, lighthouses and wind turbines.
 
-Where no data says exactly where something stands (farm fences, the fences, driveways and letterboxes of houses, street lights, solar panels, bushes, crop rows and the like), it's placed by a rule, and the track's `ATTRIBUTION.txt` says it's an estimate.
+An optional app for the game, [MapCreator Roads](app/MapCreatorRoads), shows the road's name, speed limit and distance left as you drive, and warns of fixed speed cameras.
+
+Where no data says exactly where something stands (farm fences, the fences, driveways and letterboxes of houses, street lights, solar panels, bushes, crop rows, the patches and cracks on a sealed road and the like), it's placed by a rule, and the track's `ATTRIBUTION.txt` says it's an estimate.
 
 ## Coverage
 

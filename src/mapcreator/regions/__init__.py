@@ -131,6 +131,9 @@ class Region:
     # The places ahead on a numbered road (`providers.osm.ahead.along`: from where, which way, the road's number), or None:
     # what's on the green distance signs (`core.distance_signs`).
     places_ahead: Callable[[tuple, tuple, str, Settings], list] | None = None
+    # The fixed speed cameras beside a route, a line in the region's CRS (`core.road_guide.Camera`s), or None: what the
+    # on-screen app warns of.
+    speed_cameras: Callable[[object, Settings], list] | None = None
     # Whether a school zone at a place (in the region's CRS) ends with END SCHOOL ZONE (`core.school_zones`): New South
     # Wales' own sign. None: nowhere in the region.
     school_zone_end_signs: Callable[[tuple], bool] | None = None
@@ -1107,6 +1110,25 @@ def _osm_places(epsg: int) -> Callable[[tuple, Settings], list]:
     return places
 
 
+def _osm_speed_cameras(epsg: int) -> Callable[[object, Settings], list]:
+    """OSM's fixed speed cameras (`providers.osm.speed_cameras`) from the local index; none without one, or from one built
+    before they were indexed."""
+
+    def speed_cameras(route, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import speed_cameras as osm_cameras
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return osm_cameras.speed_cameras(settings.osm_index, route, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's speed cameras unavailable: %s", e)
+            return []
+
+    return speed_cameras
+
+
 def _tas_landmarks(bbox, settings: Settings) -> list:
     """theLIST's landmarks, with OSM's sizes on those both have, and those only OSM has."""
     from mapcreator.core import landmarks as lm
@@ -1191,6 +1213,7 @@ TASMANIA = Region(
     traced_lights=_osm_street_lights(TASMANIA_EPSG),
     places=_osm_places(TASMANIA_EPSG),
     places_ahead=_osm_places_ahead(TASMANIA_EPSG),
+    speed_cameras=_osm_speed_cameras(TASMANIA_EPSG),
     speed_limits=_tas_speed_limits,
     speed_limits_attributions=_tas_speed_limits_attributions(),
     structures=_tas_structures,
@@ -1885,6 +1908,7 @@ def australia(zone: int) -> Region:
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
                   traced_lights=_osm_street_lights(epsg),
                   places=_osm_places(epsg), places_ahead=_osm_places_ahead(epsg), school_zone_end_signs=_in_nsw(epsg),
+                  speed_cameras=_osm_speed_cameras(epsg),
                   landmarks=_mainland_landmarks(epsg), landmarks_attributions=_mainland_landmarks_attributions(),
                   waterways_credits=_mainland_waterways_credits(),
                   level_crossings=(_nsw_level_crossings if zone in (54, 55, 56) else
