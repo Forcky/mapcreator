@@ -1379,7 +1379,8 @@ def _fences(region, settings: Settings, c, sec, frame: LocalFrame, gmap, meshes:
     ones, on the ground as built, and the land parcels' credits where they gave any. `drives`: the driveways, tracks and
     service roads leaving the road, which go through them by a gate (`core.farm_gates`); `signs`: where the tracks'
     closure signs stand (`farm_gates.closure_signs`)."""
-    planned, credits = _paddock_fences(region, settings, c, sec, gmap, water, zones=zones, blocked=blocked)
+    known = gmap if gmap is not None and len(gmap) else None  # a map of driveways alone says nothing of the paddocks
+    planned, credits = _paddock_fences(region, settings, c, sec, known, water, zones=zones, blocked=blocked)
     if not planned.runs:
         credits = []
     planned, gates = farm_gates.in_fences(planned, drives, c, signs)
@@ -1404,7 +1405,7 @@ def _paddock_fences(region, settings: Settings, c, sec, gmap, water, *, zones: l
     classes, and the parcels' credits. `zones`: ground kept clear (side roads, driveways and the rest; None among them is
     skipped); `blocked`: stations with none beside them. A source that can't be read costs the fences, not the track."""
     none = fences_core.Plan([], {})
-    if gmap is None or not len(gmap):
+    if gmap is None:
         return replace(none, stats={"off": "no_ground_classes"}), []
     farmed = fences_core.farmed_stations(c, sec, gmap.classes) & ~blocked
     if not farmed.any():
