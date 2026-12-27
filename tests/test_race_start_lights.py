@@ -14,11 +14,15 @@ FORWARD, REVERSE = types.SimpleNamespace(reverse=False), types.SimpleNamespace(r
 
 
 def context(half=5.0, tarmac=None, zones=None, height=100.0, lap=600.0):
-    """A straight road east along n = 0, its start line at 300 m, on level ground."""
-    s = np.arange(0.0, lap + 1)
+    """A lap on level ground: a straight road east along n = 0, its start line at 300 m, and back well to the south."""
+    out = np.arange(0.0, lap + 1)
+    down = np.arange(1.0, 200.0)
+    xy = np.concatenate([np.column_stack([out, out * 0]), np.column_stack([down * 0 + lap, -down]),
+                         np.column_stack([out[::-1], out * 0 - 200]), np.column_stack([down * 0, down - 200]), [[0, 0]]])
+    s = np.arange(len(xy), dtype=float)
     flat = np.zeros(len(s))
     return race.Context(
-        s, np.column_stack([s, flat]), flat + height, flat, flat, flat + half, flat + half, flat, flat,
+        s, xy, flat + height, flat, flat, flat + half, flat + half, flat, flat,
         LocalFrame(0, 0, 0), lambda e, n: np.full(np.shape(e), height), 300.0,
         tarmac if tarmac is not None else shapely.box(0, -half, lap, half), zones=zones or {})
 
@@ -50,6 +54,12 @@ def test_a_gantry_stands_past_the_line_and_faces_the_grid(lay, x, facing):
     # From the driver's left to the right.
     across = [found[f"KS_START_LIGHT_{k}"].positions[:, 2].mean() * -facing for k in range(5)]
     assert across == sorted(across)
+
+
+def test_a_hillclimb_has_none():
+    ctx = context()
+    ctx.xy = ctx.xy[:601]
+    assert start_lights.plan(venue(), ctx) == []
 
 
 def test_nothing_hangs_lower_than_the_rule_over_the_road():

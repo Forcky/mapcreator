@@ -8,6 +8,8 @@ a session adds to it is the game's (`data/groove.ini`).
 driving and cornering together, against GRIP_FULL. On a straight at a steady speed it's faint. The two values and the
 band's width are our choices, set to look like the bands in Baskerville's 2024 aerial photo.
 
+A hillclimb's band stops where its AI line does, rather than joining up with its start.
+
 **How it's drawn.** A strip LIFT_M over the road, under the paint, on a see-through material. Its texture runs
 across the band one way and from faint to dark the other, so each row of points picks its darkness by `v`.
 """
@@ -38,12 +40,12 @@ ATTRIBUTION_NOTE = ("The dark rubber on the racing line is an estimate: it follo
                     "marks on the real track.")
 
 
-def strength(speed: np.ndarray, radius: np.ndarray, step: float) -> np.ndarray:
-    """How dark the band is, FAINT to 1, at points `step` metres apart round a lap, from the speed there and the line's
-    radius."""
-    along = speed * (np.roll(speed, -1) - np.roll(speed, 1)) / (2 * step)
-    grip = np.hypot(along, speed ** 2 / np.maximum(radius, 1.0))
-    grip = gaussian_filter1d(grip, SMOOTH_M / step, mode="wrap")
+def strength(speed: np.ndarray, radius: np.ndarray, step: float, closed: bool = True) -> np.ndarray:
+    """How dark the band is, FAINT to 1, at points `step` metres apart round a lap (or up a run, if not `closed`), from
+    the speed there and the line's radius."""
+    change = (np.roll(speed, -1) - np.roll(speed, 1)) / (2 * step) if closed else np.gradient(speed, step)
+    grip = np.hypot(speed * change, speed ** 2 / np.maximum(radius, 1.0))
+    grip = gaussian_filter1d(grip, SMOOTH_M / step, mode="wrap" if closed else "nearest")
     return FAINT + (1 - FAINT) * np.clip(grip / GRIP_FULL, 0.0, 1.0)
 
 
@@ -51,18 +53,19 @@ def layout(ctx: Context, lay) -> Built:
     line = ctx.line
     if line is None or len(line.pos) < 3:
         return Built()
-    lap = line.lap
+    closed = ctx.closed
+    lap = line.lap if closed else float(line.length[-1])
     n = max(int(round(lap / STEP_M)), 3)
-    u = np.arange(n) * lap / n
+    u = np.arange(n) * lap / (n if closed else n - 1)
 
     def lapped(a: np.ndarray) -> np.ndarray:
-        return np.interp(u, line.length, a, period=lap)
+        return np.interp(u, line.length, a, period=lap if closed else None)
 
     e, north, _ = ctx.frame.from_ac(np.asarray(line.pos, dtype=float))
     xy = np.column_stack([lapped(e), lapped(north)])
-    way = np.roll(xy, -1, axis=0) - np.roll(xy, 1, axis=0)
+    way = np.roll(xy, -1, axis=0) - np.roll(xy, 1, axis=0) if closed else np.gradient(xy, axis=0)
     left = np.column_stack([-way[:, 1], way[:, 0]]) / np.hypot(*way.T)[:, None]
-    dark = strength(lapped(line.extra[:, 0]), lapped(line.extra[:, 4]), lap / n)
+    dark = strength(lapped(line.extra[:, 0]), lapped(line.extra[:, 4]), u[1], closed)
     # The room to each edge. The route's left is the line's right where the layout is driven the other way.
     room = np.zeros((n, 2))
     for i, p in enumerate(xy):
@@ -80,7 +83,7 @@ def layout(ctx: Context, lay) -> Built:
     pos = np.array([ctx.frame.to_ac(a, b, z + LIFT_M) for (a, b), z in zip(points.reshape(-1, 2), h)])
 
     first = np.arange(n)[:, None] * COLUMNS + np.arange(COLUMNS - 1)
-    after = np.roll(first, -1, axis=0)
+    first, after = (first, np.roll(first, -1, axis=0)) if closed else (first[:-1], first[1:])
     tri = np.stack([first, after + 1, first + 1, first, after, after + 1], axis=-1).reshape(-1, 3)
     tri = tri[np.isfinite(h)[tri].all(axis=1)]
     corner = pos[tri]

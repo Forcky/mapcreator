@@ -15,7 +15,7 @@ from dataclasses import asdict
 import numpy as np
 
 from mapcreator.config import Settings
-from mapcreator.core import ai_line
+from mapcreator.core import ai_line, banking
 from mapcreator.core import circuit as circuit_core
 from mapcreator.core import centreline as cl
 from mapcreator.core import coarse_ground, combined
@@ -145,7 +145,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     zr = dem.sample(*(c["xy"] - n * probe[:, None]).T)
     fine = c["fine"] if "fine" in c else np.full(len(c["s"]), getattr(dem, "resolution_m", 2.0) <= FINE_DEM_M)
     most, unread = sec.MAX_SUPERELEVATION, np.zeros(len(c["s"]), dtype=bool)
-    racing = race_track.venue(work) is not None
+    place = race_track.venue(work)
+    racing = place is not None
     if racing:
         most = sec.RACE_SUPERELEVATION
     # A race track's banking is read as the ground shows it, but only off a DEM that can see the road: in 5 m cells the
@@ -199,6 +200,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         speed = ai_line.speed_profile(wrap.s, wrap.out(c["curvature"]), wrap.out(c["grade"]),
                                       wrap.out(profile_stage._fit_speeds(c["run"], runs)))
         e = np.clip(wrap.back(sec.steady_camber(wrap.s, wrap.out(e), speed)), -limit, limit)
+    # An oval leans as its venue's facts say (`core.banking`).
+    if racing and job.circuit and "banking" in place.facts:
+        e = banking.camber(c["s"], c["xy"], place.facts["banking"]["stretches"])
+        most = max(most, float(np.abs(e).max()))
+        limit = np.full(len(e), most)
     # A motorway's camber as it's built, not as the DEM's noise has it.
     motorway = np.array([r["tags"].get("highway") == "motorway" for r in runs], dtype=bool)[c["run"]]
     e = wrap.back(sec.motorway_camber(wrap.s, wrap.out(e), wrap.out(c["curvature"]), wrap.out(motorway)))

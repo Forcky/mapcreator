@@ -71,6 +71,7 @@
     trackTitle: $("track-title"),
     trackPlace: $("track-place"),
     trackLap: $("track-lap"),
+    trackLapLabel: $("track-lap-label"),
     trackLayouts: $("track-layouts"),
     trackNote: $("track-note"),
     trackChange: $("track-change"),
@@ -393,7 +394,7 @@
   function renderTracks() {
     const words = el.trackSearch.value.toLowerCase().split(/\s+/).filter(Boolean);
     const found = state.tracks.filter((t) => {
-      const text = [t.name, t.place, t.state, ...t.also].join(" ").toLowerCase();
+      const text = [t.name, t.place, t.state, t.climb ? "hillclimb" : "", ...t.also].join(" ").toLowerCase();
       return words.every((word) => text.includes(word));
     });
     el.trackList.replaceChildren(...found.map((track) => {
@@ -406,7 +407,8 @@
       name.textContent = track.name;
       const about = document.createElement("span");
       about.className = "track-item-about";
-      about.textContent = [track.place, track.state, formatKm(track.length_m).replace(" ", "\u00a0")].join(" · ");
+      about.textContent = [track.place, track.state, formatKm(track.length_m).replace(" ", "\u00a0"),
+        ...(track.climb ? ["hillclimb"] : [])].join(" · ");
       button.append(name, about);
       button.addEventListener("click", () => chooseTrack(track));
       item.append(button);
@@ -450,6 +452,7 @@
     if (!track) return;
     el.trackTitle.textContent = track.name;
     el.trackPlace.textContent = `${track.place}, ${track.state}`;
+    el.trackLapLabel.textContent = track.climb ? "Road" : "Lap";
     el.trackLap.textContent = formatKm(track.length_m);
     el.trackLayouts.textContent = track.layouts.length
       ? `${track.layouts.join(", ")}. You get them all, and pick one in the game.` : "One";
@@ -508,9 +511,14 @@
     else if (named || window.location.hash === RACE_HASH) pickMode(true);
   }
 
+  // Whether a hillclimb is chosen from the list: it runs from bottom to top, and has no laps.
+  function isClimb() {
+    return Boolean(state.race && state.track && state.track.climb);
+  }
+
   // Whether what's drawn is a circuit: a race track, or points joined round a loop.
   function isCircuit() {
-    return state.race || el.circuit.checked;
+    return state.race ? !isClimb() : el.circuit.checked;
   }
 
   // Whether there's enough to make a road of.
@@ -651,15 +659,21 @@
     el.forwardLabel.textContent = raced ? "The way it's raced only"
       : circuit ? "In the order of the points only" : "Start to finish only";
     el.reverseLabel.textContent = circuit ? "The other way round only" : "Finish to start only";
+    if (isClimb()) {
+      el.forwardLabel.textContent = "Up the hill only, as it's raced";
+      el.reverseLabel.textContent = "Down the hill only";
+    }
   }
 
   // A race track is raced one way, so it's built the other way round only when asked for: until the person has picked a
-  // direction themselves, a race track is one way and any other road both. `raceTrack` is the preview's note, or null.
+  // direction themselves, a race track or a hillclimb is one way and any other road both. `raceTrack` is the preview's
+  // note, or null.
   function setRaceTrack(raceTrack) {
-    if (Boolean(raceTrack) !== Boolean(state.raceTrack) && !state.layoutsPicked) {
-      document.querySelector(`input[name="layouts"][value="${raceTrack ? "forward" : "both"}"]`).checked = true;
-    }
     state.raceTrack = raceTrack;
+    if (!state.layoutsPicked) {
+      const oneWay = raceTrack || isClimb();
+      document.querySelector(`input[name="layouts"][value="${oneWay ? "forward" : "both"}"]`).checked = true;
+    }
     labelLayouts();
     showSpectatorsChoice();
   }

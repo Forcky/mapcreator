@@ -223,7 +223,8 @@ def test_a_race_track_is_built_the_other_way_round_only_when_asked_for():
     script = (STATIC / "app.js").read_text(encoding="utf-8")
     start = script.index("function setRaceTrack(")
     body = script[start:script.index("\n  }\n", start)]
-    assert "!state.layoutsPicked" in body and 'raceTrack ? "forward" : "both"' in body
+    assert "!state.layoutsPicked" in body and 'oneWay ? "forward" : "both"' in body
+    assert "const oneWay = raceTrack || isClimb();" in body
     assert "setRaceTrack(preview.race_track || null)" in script and "state.layoutsPicked = true" in script
 
 
