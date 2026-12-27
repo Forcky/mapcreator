@@ -63,7 +63,7 @@ KINDS = {
     **dict.fromkeys(("terrain_street", "footpath_asphalt", "path_asphalt", "marshal_flag"), SOAKING),
     **dict.fromkeys(("rail", "gate", "bus_stop_retro", "race_cone", "marshal_post", "brakeboard", "pit_glass", "pit_doors",
                      "pit_boards", "power_metal", "power_cable", "wall_office_glass", "wall_shopfront", "stand_frame",
-                     "canopy", "parked_car"), SMOOTH),
+                     "canopy", "parked_car", "solar_panel"), SMOOTH),
     **dict.fromkeys(("grass", "gravel_trap", "ballast", "path_ground", "spectators", "fence", "walls", "parapet",
                      "power_timber", "carpark_paint",  # as the ground it's on
                      "farm_rows", "farm_crops", "farm_orchards", "farm_posts"), ROUGH),
@@ -74,7 +74,7 @@ KINDS = {
                      "pit_wall", "pit_panel", "pit_roof", "stand_bench", "water", "ford_water"), PLAIN),
     # Landmarks, and the far ground under them (`core.landmarks`, `core.far_ground`).
     **dict.fromkeys(("lm_white", "lm_steel"), SMOOTH),
-    **dict.fromkeys(("far_open", "far_trees", "lm_brick"), ROUGH),
+    **dict.fromkeys(("far_open", "far_trees", "far_town", "lm_brick"), ROUGH),
     **dict.fromkeys(("far_water", "lm_concrete", "lm_dark"), PLAIN),
 }
 # By the start of the name, for the families; the longest that fits wins.

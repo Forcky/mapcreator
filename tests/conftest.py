@@ -36,6 +36,14 @@ def _offline_road_points(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _every_site_answers():
+    """Each test starts with no site given up on (`providers.patience`)."""
+    from mapcreator.providers import patience
+
+    patience.forget()
+
+
+@pytest.fixture(autouse=True)
 def _fresh_corridor_memo():
     """Each test reads its own mirrors: nothing a test loaded through `providers.corridor_memo` reaches the next."""
     from mapcreator.providers import corridor_memo

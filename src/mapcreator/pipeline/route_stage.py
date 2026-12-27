@@ -21,6 +21,7 @@ from mapcreator.core import centreline
 from mapcreator.core import circuit as circuit_core
 from mapcreator.core import combined
 from mapcreator.core import crossings as crossings_core
+from mapcreator.core import farm_gates
 from mapcreator.core import gates as gates_core
 from mapcreator.core import junctions as junctions_core
 from mapcreator.core import layout as layout_core
@@ -331,7 +332,7 @@ def gates_message(fords: int = 0) -> str:
     the build draws gates open and fords as a shallow wet dip (`core.gates`)."""
     counted = f"The route goes through {fords} ford{'s' if fords != 1 else ''}. " if fords else ""
     return (f"{counted}Gates and cattle grids mapped on the route are drawn open, and fords as a shallow dip with water "
-            "in it.")
+            "in it (dry in the outback).")
 
 
 def uses_restricted_roads(runs: list[dict]) -> bool:
@@ -870,7 +871,8 @@ def runs(route: osm_graph.Route, g: osm_graph.RoadGraph | None = None) -> list[d
     whose tags say which side of the way something is on (`sidewalk=left`, `sidewalk:right=...`), or which of its lanes
     run which way (`turn:lanes`, `lanes:forward`), also says whether
     the route drives the way against its drawn direction (`reversed`), so the side can be turned round; and a run on
-    one carriageway of a divided road says so (`divided`, `core.signs.divided_carriageway`), for its kerbs' width."""
+    one carriageway of a divided road says so (`divided`, `core.signs.divided_carriageway`), for its kerbs' width, and
+    gives the other one's lines (`other_carriageway`)."""
     s = cumulative(route.xy)
     out: list[dict] = []
     start = 0
@@ -888,6 +890,8 @@ def runs(route: osm_graph.Route, g: osm_graph.RoadGraph | None = None) -> list[d
                 out[-1]["reversed"] = _reversed(route, order, start, i)
             if g is not None and signs_core.divided_carriageway(g, route.xy[start:i + 1], way["tags"]):
                 out[-1]["divided"] = True  # one carriageway of a divided road: its kerbs' width (`core.kerbs`)
+                # And the other one, which signs on the median are told from (`core.posted_signs`).
+                out[-1]["other_carriageway"] = signs_core.other_carriageway(g, route.xy[start:i + 1], way["tags"])
             start = i
     return out
 
@@ -1067,7 +1071,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, RAMPS, {"version": found_ramps.pop("version"), "crs": f"EPSG:{region.epsg}",
                                        **found_ramps})
         summary |= {"ramps": len(found_ramps["ramps"])}
-        summary |= _write_driveways(data, route, region, settings, work, moved)
+        summary |= _write_driveways(data, route, region, settings, work, road_nodes[0], moved)
         summary |= _write_signals(road_nodes, g, route, region, work)
         details = _street_details(region, settings, _bbox(job, 0.02))
         if details[0] is not None and not settings.osm_index:  # from Overpass: ATTRIBUTION.txt names their filters
@@ -1267,12 +1271,13 @@ def _write_speed_humps(road_nodes: tuple[list | None, str | None], route: osm_gr
 
 
 def _write_driveways(data: dict, route: osm_graph.Route, region, settings: Settings, work: WorkDir,
-                     moved=None) -> dict:
+                     road_nodes: list | None = None, moved=None) -> dict:
     """Write driveways.json (`core.junctions.find_driveways`): the driveways, other service roads, tracks and private
     roads leaving the route, whose mouths are kept clear. They're found on a network of their own (the route's ways,
     the private roads touching them and the service roads and tracks), never the one the route was found on. Without
     them (an OSM index built before they were kept, or Overpass not answering) the file lists none and says why, and
-    the build goes on as before."""
+    the build goes on as before. `road_nodes`: the tagged nodes on the roads (`_road_nodes`), which give the gates mapped
+    on them (`core.farm_gates.on_ways`)."""
     head = {"version": junctions_core.DRIVEWAY_FORMAT_VERSION, "crs": f"EPSG:{region.epsg}"}
     lon, lat = region.to_lonlat().transform(route.xy[:, 0], route.xy[:, 1])
     m = LINES_MARGIN_DEG
@@ -1308,6 +1313,7 @@ def _write_driveways(data: dict, route: osm_graph.Route, region, settings: Setti
     nodes = {e["id"]: e for e in data["elements"] + service["elements"] if e["type"] == "node" and e["id"] in used}
     net = osm_graph.build({"elements": list(nodes.values()) + road_ways + service_ways}, region.to_xy())
     found = junctions_core.find_driveways(net, route.xy, to_lonlat=region.to_lonlat())
+    found["driveways"] = farm_gates.on_ways(found["driveways"], road_nodes or [])
     work.write_json(STAGE, DRIVEWAYS, {**head, "version": found.pop("version"), **found})
     kinds = [d["kind"] for d in found["driveways"]]
     return {"driveways": {k: kinds.count(k) for k in ("driveway", "service", "track", "private_road")}}

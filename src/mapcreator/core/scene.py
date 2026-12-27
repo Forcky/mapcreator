@@ -81,6 +81,7 @@ class Material:
     # track stage otherwise looks them up by name (`track_stage.MATERIAL_PROPS`).
     properties: dict[str, float] | None = None
     night_diffuse: float | None = None  # its ksDiffuse at night, where CSP should change it (a retroreflective face)
+    uprights: tuple[float, float] | None = None  # which part of a cut-out's height shows upright bars (`textures.to_dds`)
 
 
 @dataclass
