@@ -47,6 +47,9 @@
 # Victoria's safety barriers and lane widths (DTP's AusRAP survey, CC BY 4.0), made into one file by
 # `python scripts/mirror_road_survey.py`. Empty: guard rails from the ground's slope, lane widths from the road's class.
 # vic_road_survey = "D:/mirror/vic_road_survey.sqlite"                    # MAPCREATOR_VIC_ROAD_SURVEY
+# Western Australia's State roads' measured lane widths, sealed shoulders and kerbs (Main Roads WA, CC BY 4.0), made into one file by
+# `python scripts/mirror_road_survey.py --state wa`. Empty: lane widths from the road's class, no shoulders.
+# wa_road_survey = "D:/mirror/wa_road_survey.sqlite"                      # MAPCREATOR_WA_ROAD_SURVEY
 # Victoria's speed limit signs, one by one (DTP, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_speed_signs.py <file>. Without it, speed signs are made up where the limit changes.
 # vic_speed_signs = "D:/mirror/vic_speed_signs.sqlite"                     # MAPCREATOR_VIC_SPEED_SIGNS
