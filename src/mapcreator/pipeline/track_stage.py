@@ -27,7 +27,7 @@ from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import police_car
-from mapcreator.core import rail_wires, railways, road_survey, roof_panels, shoulders
+from mapcreator.core import rail_wires, railways, road_guide, road_survey, roof_panels, shoulders
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import (damp, far_ground, farm_rows, ferns, hold_lines, landmarks, marshal_flags, race, sprites,
@@ -702,12 +702,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     power_geo = work.root / scenery_stage.STAGE / "power.geojson"
     if power_geo.exists():
         shutil.copyfile(power_geo, track_dir / "power.geojson")
+    guided = _write_road_guide(work, track_dir, c, scene.frame, closed=job.circuit,
+                               finish={-1 if lay.reverse else 1: road.length - d if lay.reverse else d
+                                       for lay, road, *_, placed in logic for d in [placed[0 if job.circuit else 1]]})
     mixes = combined.gather([work.root / m.STAGE for m in (route_stage, section_stage, mesh_stage, scenery_stage)],
                             track_dir / combined.FILE)
     osm_note = osm_roads.selection_note(route_stage.osm_selection(work, settings), build=buildinfo.version(),
                                         source_url=settings.source_url)
-    _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), mixes=mixes, osm_note=osm_note,
-                       side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note,
+    _write_attribution(track_dir, attributions, title, power_geojson=power_geo.exists(), guided=guided, mixes=mixes,
+                       osm_note=osm_note, side_roads=bool(plan) or bool(ramps), rings=bool(rings), access_note=access_note,
                        surveyed_widths="unsurveyed_width" in sec,
                        notes=_railway_notes(work)
                        + [note for note, name in ((lane_marks.ATTRIBUTION_NOTE, mesh_stage.LANES),
@@ -1628,8 +1631,20 @@ class _FarmGround:
         return Scene(self.frame, meshes, materials, textures=paths)
 
 
-def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bool = False, mixes: Sequence[str] = (),
-                       osm_note: str = "", side_roads: bool = False, rings: bool = False,
+def _write_road_guide(work: WorkDir, track_dir, c, frame, *, closed: bool, finish: dict[int, float]) -> bool:
+    """What the on-screen app reads (`core.road_guide`), beside the track's other lists; none on a race track."""
+    if not (work.root / mesh_stage.STAGE / mesh_stage.ROAD_GUIDE).exists():
+        return False
+    start = float(c["s"][0])
+    plan = work.read_json(mesh_stage.STAGE, mesh_stage.ROAD_GUIDE)
+    points = frame.to_ac(c["xy"][:, 0], c["xy"][:, 1], c["z"])
+    road_guide.write(track_dir / road_guide.FILE, road_guide.document(
+        plan, points, c["s"], closed=closed, finish={way: start + at for way, at in finish.items()}))
+    return True
+
+
+def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bool = False, guided: bool = False,
+                       mixes: Sequence[str] = (), osm_note: str = "", side_roads: bool = False, rings: bool = False,
                        access_note: bool = False, fences: bool = False, street_lights: str = "",
                        race_estimates: bool = False, fern_note: tuple = (),
                        shrub_note: tuple = (), farm_note: tuple = (), parked_note: tuple = (), damp_note: tuple = (),
@@ -1665,6 +1680,8 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         "(https://opendatacommons.org/licenses/odbl/1-0/).",
         *(["power.geojson holds the OpenStreetMap power lines used to place this track's towers, poles and wires,",
             "also under the ODbL 1.0."] if power_geojson else []),
+        *([f"{road_guide.FILE} holds the road's names, speed limits, school zones and speed cameras for the on-screen app,",
+           "also under the ODbL 1.0."] if guided else []),
         *([f"{combined.FILE} holds the lists this track was built from that put OpenStreetMap's data together with",
            f"other sources' ({', '.join(m.replace('_', ' ') for m in mixes)}), also under the ODbL 1.0. Each item names",
            "its sources, whose own licences and credits the file gives."] if mixes else []),

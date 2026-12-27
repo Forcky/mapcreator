@@ -24,6 +24,7 @@ A job with `"layouts": "both"` produces:
                                  without it: "Lane widths", below)
   combined_data.geojson          ODbL, where OSM's data is put together with another source's: those lists
                                  (docs/data-sources.md)
+  road_guide.json                ODbL: what the on-screen app reads ("Road names on screen", below)
 ```
 
 - **Single layout:** a job with `forward` or `reverse` gets `<track_id>.kn5` plus `data/`, `ai/`, `map.png` and `ui/` at the track root, with no `models_*.ini`.
@@ -424,6 +425,29 @@ Vanilla AC ignores this folder. `ext_config.ini` holds:
   - The `configure:` lines at the top switch off CSP's own random variation.
   - No comment lines. CSP 0.2.11 read a `;` line without a colon as a model name, then loaded no trees at all (`Tree manifest is missing`).
 - **`<model>.bin`:** a zip of `tree.ini`, one `.mesh` per LOD and the DDS textures. The byte layout is in `core/treefx.py`. It was re-implemented from Content Manager's tree converter, which is the reference writer.
+
+### Road names on screen (`app/MapCreatorRoads`, `core/road_guide.py`)
+
+A CSP Lua app that shows the road's name and number, its speed limit and the distance left, and warns of fixed speed cameras. The player installs it once, in `assettocorsa/apps/lua/MapCreatorRoads/`, and opens it from the app bar.
+
+- **Why an app, not a script in the track.** A track's own script (`[SCRIPT_...]` in `ext_config.ini`) runs for everyone who drives it, so it couldn't be off unless a player wants it. The track carries only data, `road_guide.json`, which the game never opens and which isn't among the files a server compares.
+- **The app** needs `manifest.ini` and `<folder>.lua`. With `[CORE] LAZY=FULL` nothing of it runs until its window is open. It finds the car on the road's line from its position, and which way it goes from the way it faces, so one file does for both layouts. It reads the track's folder through `ac.getFolder` and `io.load`.
+- **The website serves it** as a zip from `apps/lua` down, made by `scripts/pack_app.py`: run that after any change to the app, and commit the zip (a test compares the two).
+- **`road_guide.json`** has everything in metres of stations along the road as built, whichever layout is driven:
+
+  | Key | Each item |
+  |---|---|
+  | `roads` | from, name, number ("" for none), each up to where the next begins |
+  | `limits` | from, km/h for traffic going as the stations run, km/h for the other way (0: not known) |
+  | `schools` | from, to, km/h, the hours |
+  | `cameras` | at, km/h (0: not mapped) |
+  | `line` | x, y, z in the game's axes, station: within 0.5 m of the road's middle |
+  | `finish_m` | the finish gate's station for a run `forward` and `back`; on a circuit (`closed`), the line's |
+
+  With them go `version` (the app takes only 1), `length_m`, the licence and the credits. A race track has no such file.
+- **A camera counts as on the road** within 20 m of its middle, if no other road is nearer by 2 m or the nearer one has the same name (a divided road's other carriageway). Cameras within 60 m of each other are one, and each is warned of both ways: the map doesn't say reliably which way one looks.
+- **The warning** comes 12 seconds ahead, never under 200 m or over 500. The flash is for more than 3 km/h over the limit there, or over the camera's own where the road's isn't known.
+- **Seen in game** (28 Dec 2026, CSP 0.2.11): Content Manager installs the zip, and the names, limits, distance left, camera warning and flash work on both layouts of a road, its tick boxes too. School zones and circuits have only been run outside the game (`tests/test_road_guide.py`). The settings window opens on top of the app's own until it's moved.
 
 ### Grass FX (`core/grass.py`, `core/grassfx.py`)
 
