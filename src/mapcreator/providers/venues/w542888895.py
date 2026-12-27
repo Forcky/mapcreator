@@ -8,6 +8,8 @@ FACTS = {
              "estimated": False},
     # The 300 m building along the pit lane, which OpenStreetMap doesn't name.
     "pit_buildings": [{"way": 814089393, "kind": "garages", **OSM}],
+    # The rest of the venue's roads beside it, at the width the lap is built.
+    "other_roads": {"width_m": 10.0, "source": "Our estimate", "licence": "none needed: our own", "estimated": True},
     # Published lengths: 7.77, 4.95 and 3.41 km. No published circuit is the GT with West Plus's loop.
     "layouts": [{"way": 542888895, "key": "gt", "name": "GT Circuit", **OPERATOR},
                 {"way": 542888894, "key": "int", "name": "International Circuit", **OPERATOR},

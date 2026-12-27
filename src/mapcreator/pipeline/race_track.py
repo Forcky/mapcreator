@@ -407,6 +407,24 @@ def finish_m(place: race.Venue, xy: np.ndarray) -> float | None:
     return along(xy, line["xy"]) if line and not is_closed(xy) else None
 
 
+def raised_since(place: race.Venue | None, xy: np.ndarray) -> np.ndarray:
+    """The centreline's stations where today's ground isn't the lap's: earth moved since it was last raced (Longford's
+    flood levee, and a highway's embankment), from the venue's `raised_since`. Each has a `line`, its two ends on the road,
+    and takes the shorter way round between them."""
+    xy = np.asarray(xy, dtype=float)
+    out = np.zeros(len(xy), dtype=bool)
+    for part in place.facts.get("raised_since", ()) if place else ():
+        gaps = [np.hypot(*(xy - p).T) for p in np.asarray(part["xy"], dtype=float)]
+        if max(g.min() for g in gaps) > LINE_REACH_M:  # another lap's
+            continue
+        a, b = sorted(int(np.argmin(g)) for g in gaps)
+        if is_closed(xy) and b - a > len(xy) / 2:
+            out[:a + 1] = out[b:] = True
+        else:
+            out[a:b + 1] = True
+    return out
+
+
 def layouts_on(route: osm_graph.Route, tracks: dict, to_xy) -> dict | None:
     """What the map page says of a race track before it's built: its name, its layouts' names the way it's raced, and
     whether OSM or its start line says which way that is (`one_way`; if not, it's the order of the person's points). None for any other
@@ -516,10 +534,10 @@ def context(place: race.Venue, c, sec, frame, meshes: list) -> race.Context:
         corners=race.corners(s, c["curvature"], start, is_closed(xy)))
 
 
-def cut_patches(place: race.Venue, c, sec, frame, meshes: list) -> tuple[race.Context, list]:
+def cut_patches(place: race.Venue, c, sec, frame, meshes: list, bare=None) -> tuple[race.Context, list]:
     """Cut every item's ground (`patches`) into `meshes`: the context as built then, with the sealed patches among its
-    tarmac, and the meshes."""
-    ctx = context(place, c, sec, frame, meshes)
+    tarmac, and the meshes. `bare`: the elevation data's own heights (`core.race.Context`)."""
+    ctx = dataclasses.replace(context(place, c, sec, frame, meshes), bare=bare)
     patches = [p for _, item in race.items() if hasattr(item, "patches") for p in item.patches(place, ctx)]
     if not patches:
         return ctx, meshes
