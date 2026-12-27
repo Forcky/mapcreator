@@ -14,6 +14,7 @@ itself. Add only a track someone has looked at in the game.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -21,6 +22,7 @@ from html import escape
 from urllib.parse import quote
 
 from mapcreator.job import Job, public_track_id
+from mapcreator.service import road_of_the_week
 from mapcreator.service.db import JobRecord, route_hash
 
 DAY_S = 86400.0
@@ -177,7 +179,10 @@ def _card(example: Example, record: JobRecord | None, link: Callable[[JobRecord]
     return "\n".join([*out, "</div>", "</article>"])
 
 
-def render(html: str, good: dict[str, JobRecord], link: Callable[[JobRecord], str], *, reports: bool = False) -> str:
-    """The page with every example in it. `good` has each one's newest good build, `link` gives a build's download.
-    With `reports`, each links to its build's own page, where a fault can be reported (`service.reports`)."""
+def render(html: str, good: dict[str, JobRecord], link: Callable[[JobRecord], str], now: float | None = None, *,
+           reports: bool = False) -> str:
+    """The page with the road of the week and every example in it. `good` has each one's newest good build, `link` gives
+    a build's download, `now` is the time (this moment's, if not given). With `reports`, each links to its build's own
+    page, where a fault can be reported (`service.reports`)."""
+    html = road_of_the_week.render(html, good, link, _facts, time.time() if now is None else now, reports=reports)
     return html.replace(MARK, "\n".join(_card(e, good.get(e.name), link, reports) for e in EXAMPLES), 1)
