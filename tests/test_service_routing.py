@@ -90,6 +90,38 @@ def test_graphhopper_request_and_response():
     assert preview == {"coordinates": [[147.301, -42.8], [147.31, -42.8], [147.319, -42.8]], "length_m": 1234.6}
 
 
+def _by_ferry(round_by_road: httpx.Response, asked: list):
+    """A router whose shortest way crosses on a ferry, and what it answers when told to keep off ferries."""
+    line = [[147.301, -42.8], [147.31, -42.8], [147.319, -42.8]]
+    over = {"paths": [{"distance": 1500.0, "points": {"coordinates": line},
+                       "details": {"road_environment": [[0, 1, "road"], [1, 2, "ferry"]],
+                                   "street_name": [[0, 1, "Quay Road"], [1, 2, "Moggill Ferry"]]}}]}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(json.loads(request.content))
+        return round_by_road if "custom_model" in asked[-1] else httpx.Response(200, json=over)
+
+    return handler
+
+
+def test_a_route_over_a_ferry_goes_round_by_road():
+    """The router's car takes ferries and no build does: it used to preview, then fail on the worker."""
+    asked = []
+    road = [[147.301, -42.8], [147.31, -42.81], [147.319, -42.8]]
+    preview = gh(_by_ferry(httpx.Response(200, json={"paths": [{"distance": 9000.0, "points": {"coordinates": road}}]}),
+                           asked)).preview(HOBART)
+    assert preview["coordinates"] == road and preview["eased"] == [routing.BY_ROAD]
+    assert len(asked) == 2 and asked[1]["points"] == asked[0]["points"] and asked[1]["ch.disable"] is True
+    assert asked[1]["custom_model"] == {"priority": [{"if": "road_environment == FERRY", "multiply_by": "0"}]}
+    assert asked[1]["snap_preventions"] == ["ferry"]
+
+
+def test_a_route_only_a_ferry_makes_says_so():
+    none = {"message": "x", "hints": [{"details": "com.graphhopper.util.exceptions.ConnectionNotFoundException"}]}
+    with pytest.raises(NoRoute, match=r"crosses on a ferry \(Moggill Ferry\), and a track can't"):
+        gh(_by_ferry(httpx.Response(400, json=none), [])).preview(HOBART)
+
+
 @pytest.mark.parametrize("details, index, kind, text", [
     ("com.graphhopper.util.exceptions.PointOutOfBoundsException", 1, OutOfArea, "Point 2 is outside"),
     ("com.graphhopper.util.exceptions.PointNotFoundException", 0, NoRoute, "Point 1 isn't near a road"),

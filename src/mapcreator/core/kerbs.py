@@ -32,7 +32,9 @@ Never narrower than the road as it was plus its two channels: a multi-lane road'
 `core.section` sets it) is its floor, and adds nothing more (`kerb_to_kerb`). The widening eases in over WIDTH_EASE_M
 from each end of a stretch; outside a stretch nothing changes. The road drawn as road (`half_left` and `half_right` in
 section.npz, and the ribbon) reaches the channel's lip, CHANNEL_M inside the kerb face: the 450 mm channel is drivable,
-part of kerb to kerb.
+part of kerb to kerb. Where the council publishes how wide its streets are but not where their kerbs stand
+(`measured_widths`), a stretch the rule kerbs is that wide, its seal from lip to lip, evenly about the road's line: the
+width is the council's, and that there's a kerb is still the rule's. A road with OSM's `width` keeps it.
 
 **The kerb** (Q2): Tasmania's type KC (LGAT TSD-R14-v3), drawn from its dimensions: a 450 mm channel, a 150 mm face
 battered 40 mm and a 110 mm top falling 1 in 30, 600 mm overall, in grey concrete. No drawing is copied.
@@ -50,9 +52,18 @@ a wider reserve is footpath, not grass, as on Melbourne's Collins Street with OS
 than PATH_MIN_M: an awning mapped as a building, or a footprint off its place); else PATH_CBD_M where
 it's CBD-dense and PATH_DEFAULT_M elsewhere. Wider than WIDE_VERGE_M outside the CBD, it's a PATH_DEFAULT_M path at the
 kerb and mown grass behind (LGAT TSD-R06's first arrangement). It starts level with the kerb's top and rises
-PATH_FALL away from the road (TSD-R11). Concrete where CBD-dense, asphalt elsewhere (Hobart's commonest), or as OSM's
+PATH_FALL away from the road (TSD-R11). Concrete, but asphalt outside the CBD in Tasmania (Hobart's commonest), or as OSM's
 `sidewalk:surface` says. On both sides, unless OSM's `sidewalk` says `left`, `right` or `no`; a side without one is a
 grass strip at kerb height.
+
+Where OSM has the footpath itself (`core.streets.alongside`), it's built where that is. With its near edge more than
+NATURE_STRIP_MIN_M behind the kerb's face there's a nature strip in front of it: the ground at the kerb is grass, no wider
+than that, and the footpath is drawn behind (`core.streets.paths`). Nearer, it's the footpath at the kerb, in the mapped
+one's material. Where shops stand on it (walls within SHOP_M of its back edge along most of SHOP_RUN_M) there's no strip:
+all the ground from the kerb is footpath. A side with none mapped is given the commonest of these kinds (`usual_strip`):
+outside Tasmania a nature strip as wide as the mapped ones' on that side, or USUAL_STRIP_M, with a USUAL_PATH_M footpath
+behind it (`Plan.walk`), where there's room for both before the reserve's edge and SHOP_M off the buildings; else, and where
+CBD-dense, a footpath at the kerb.
 
 **Junctions** (Q8): where a side road leaves a kerbed stretch its stub's flares follow a kerb return of RETURN_M (or
 RETURN_MAJOR_M where either road is secondary or above), the kerb runs round it and STUB_KERB_M up the stub's edges,
@@ -89,6 +100,7 @@ from scipy.ndimage import binary_dilation, maximum_filter1d, minimum_filter1d, u
 from scipy.spatial import cKDTree
 
 from mapcreator.core import section as sec
+from mapcreator.core import streets
 
 FORMAT_VERSION = 1
 
@@ -110,6 +122,14 @@ PATH_MAX_M = 6.0  # a reserve edge further than this behind the kerb isn't the f
 PATH_CBD_MAX_M = 10.0  # where CBD-dense: Collins Street east's reserve is 5.5-7.5 m behind the kerb (in game, 21 Dec 2026)
 PATH_DEFAULT_M = 1.5  # TSD-R11: "Generally 'W' = 1.5m when footpath is adjacent to kerb"
 PATH_CBD_M = 2.4  # commercial footpaths, preferably ([B] 3.6)
+# A footpath mapped with its near edge this far behind the kerb's face has a nature strip in front of it; nearer, it's the
+# footpath at the kerb, as OSM's lines are a metre or so out. Further than the most, it isn't the street's.
+NATURE_STRIP_MIN_M, NATURE_STRIP_MAX_M = 1.0, 9.0
+# A made-up nature strip and the footpath behind it: in seven cities (Dec 2026) 69 to 90% of main roads' mapped footpaths
+# stand behind one, 2.7 to 4.1 m wide in the middle case; footpaths are 1.2 m wide in the middle case.
+USUAL_STRIP_M, USUAL_PATH_M = 3.2, 1.2
+STRIP_RUN_M = 40.0  # room for one over less than this along the road isn't used
+SHOP_M, SHOP_RUN_M = 2.5, 40.0
 WIDE_VERGE_M = 3.0  # wider than this outside the CBD: a PATH_DEFAULT_M path and grass behind
 RAY_START_M = 0.3  # rays for the reserve's edge start this far out from the centreline (the research's)
 RAY_REACH_M = 30.0
@@ -144,7 +164,18 @@ COUNCIL_PARALLEL_DEG = 45.0
 COUNCIL_CENTRE_M = 1.2  # a road this far or less off the middle of its two outer kerbs is centred between them
 COUNCIL_CENTRE_HOLD_M = 150.0  # ...and by as much where only one of them is found, this near to where both are
 COUNCIL_MIN_HALF_M = 2.0
+COUNCIL_LANE_M = 3.0  # a lane left narrower than this between the road's line and a council's kerb is the line's error
+COUNCIL_SPARE_M = 3.5  # a divided road's carriageway this much wider than its lanes has the other one's kerb: a lane more
+COUNCIL_TAPER = 0.4  # and a side moves out or in no faster than this, metres a metre: a build-out's own corner
 COUNCIL_EASE_M = 6.0  # a council's kerb follows the street's own changes of width (build-outs), smoothed this much
+# -- the councils' own road widths (`providers.councils.road_widths`), where they publish no kerb lines -------------
+# 27 Dec 2026, OSM's streets against four councils' lines: 95% of the lines are within 4.2 m of the street's.
+WIDTH_REACH_M = 6.0  # a council's road line this near the centreline may be this road's
+WIDTH_OFF_M = 1.0  # and no further off it than half its own width and this: else it's another road's
+WIDTH_ONE_WAY_SHARE = 0.25  # on a one-way road, this share of its width: else it's the line of both carriageways
+WIDTH_PARALLEL_DEG = 25.0
+WIDTH_LANE_M = 2.5  # a width with less than this for each of OSM's `lanes` isn't this road's (one carriageway's, or a slip)
+WIDTH_HOLD_M = 40.0  # held this far where none is found (a junction, a line that ends short)
 # -- kerb to kerb from the rule (`kerb_to_kerb`): calibrated 25 Nov 2026 against the councils' kerb lines on Hobart's
 # and Glenorchy's town roads (docs/known-issues.md, "Kerbs and footpaths"): each the median measured on a random 70%
 # of the streets, to 0.1 m, and tested on the other 30%
@@ -526,9 +557,28 @@ class Plan:
     summary: dict
     council: set = field(default_factory=set)  # the councils whose kerb lines were used (`providers.councils`)
     council_kerb: dict = field(default_factory=dict)  # side -> the stations whose kerb is a council's; {} without any
+    # The road's width without the councils' road widths, for centreline.geojson, or None where none was used: those
+    # come from another road dataset, which isn't merged with OpenStreetMap's (`docs/data-sources.md`).
+    unsurveyed_width: np.ndarray | None = None
+    strip: dict = field(default_factory=dict)  # side -> where `path` is a nature strip before a mapped footpath
+    walk: dict = field(default_factory=dict)  # side -> metres of made-up footpath from `path` outwards; {} without any
 
     def any(self) -> bool:
         return bool(self.kerb["L"].any() or self.kerb["R"].any())
+
+
+def usual_strip(s: np.ndarray, free: np.ndarray, room: np.ndarray, usual: float) -> np.ndarray:
+    """How wide a made-up nature strip is at each station, 0 for none: `usual`, or as wide as there's `room` for, over at
+    least NATURE_STRIP_MIN_M and only on `free` stations. It never comes and goes within STRIP_RUN_M."""
+    step = float(s[1] - s[0]) if len(s) > 1 else 1.0
+    m = max(int(round(STRIP_RUN_M / step)), 1)
+    fits = free & (room >= NATURE_STRIP_MIN_M)
+    for a, b in _runs(free & ~fits):  # a lack of room, with the metres either side
+        fits[max(a - m // 2, 0):b + m // 2] = False
+    for a, b in _runs(fits):
+        if b - a < m:
+            fits[a:b] = False
+    return np.where(fits, np.minimum(room, usual), 0.0)
 
 
 def none_plan(half_l: np.ndarray, half_r: np.ndarray, summary: dict | None = None) -> Plan:
@@ -540,8 +590,8 @@ def none_plan(half_l: np.ndarray, half_r: np.ndarray, summary: dict | None = Non
 
 
 def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=None, blocked=None,
-         centroids=(), buildings=(), parcels=None, reversed_runs=None, council=None, divided_runs=None,
-         no_kerb=None) -> Plan:
+         centroids=(), buildings=(), parcels=None, reversed_runs=None, council=None, divided_runs=None, widths=None,
+         no_kerb=None, footpaths=None, concrete_paths: bool = False, strips: bool = False) -> Plan:
     """Kerbs and footpaths along the route (module notes). `run` is each station's OSM run, `run_tags` each run's
     tags, `reversed_runs` whether the route drives each against its drawn direction (for its sides) and `divided_runs`
     whether each is one carriageway of a divided road (for its width, `kerb_to_kerb`). `half_l`,
@@ -552,8 +602,12 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     then take PATH_CBD_M or PATH_DEFAULT_M). `council`: a callable giving the councils' kerb lines for a list of boxes
     (`providers.councils.kerb_lines.KerbLines`, or None where there are none to be had): where it has a kerb beside a
     station, the station is kerbed and the kerb stands there; where it marks an edge unkerbed, that side isn't;
-    elsewhere the rule decides (`council_sides`). `no_kerb`: per side, the stations with no room for a kerb there
-    (`own_legs.no_kerb`), or None."""
+    elsewhere the rule decides (`council_sides`). `widths`: a callable giving the councils' own road widths for a list of
+    boxes (`providers.councils.road_widths.Width`s, or None): a stretch the rule kerbs, with no kerb line of a council's
+    on either side, is that wide (`measured_widths`). `no_kerb`: per side, the stations with no room for a kerb there
+    (`own_legs.no_kerb`), or None. `footpaths`: a callable giving the footpaths mapped in a list of boxes
+    (`core.streets.Street`s), or None; `concrete_paths`: whether a footpath nobody says the surface of is concrete;
+    `strips`: whether one nobody has mapped stands behind a nature strip."""
     s, xy, heading = np.asarray(s, float), np.asarray(xy, float), np.asarray(heading, float)
     run = np.asarray(run, int)
     n = len(s)
@@ -574,12 +628,25 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     # The councils' own kerb lines, where there are any (phase 2's data): they say, and the rule fills in.
     one_way = np.array([_oneway(t) for t in run_tags], bool)[run]
     faces, bare, council_sources = _council(s, xy, heading, speed_ok & ~hard, council, one_way)
+    divided = np.array(divided_runs, bool)[run] if len(run_tags) else np.zeros(n, bool)
+    faces = _own_carriageway(faces, divided, half_l + half_r)
     said = np.isfinite(faces["L"]) | np.isfinite(faces["R"])
     unkerbed = bare["L"] & bare["R"]
     town = (town & ~unkerbed) | said
     kerbed = stretches(town, s, hard=hard)
     if not kerbed.any():
         return none_plan(half_l, half_r, {"kerbed_m": 0.0, "rule_m": rule_m})
+    # How wide the council says the road is, where it doesn't say where its kerbs stand.
+    lined = bool(council_sources)  # by its kerb lines, not its widths
+    width_ease_m = COUNCIL_EASE_M if lined else WIDTH_EASE_M
+    kept = np.array([_width_tagged(t) for t in run_tags], bool)[run] | divided
+    least_m = np.array([_lanes(t) * WIDTH_LANE_M for t in run_tags], float)[run]
+    measured, width_sources = measured_widths(s, xy, heading, kerbed & ~said & ~kept, widths, one_way, least_m)
+    kerb_lines = dict(faces)  # the councils' kerb lines alone
+    if width_sources:
+        for side in "LR":
+            faces[side] = np.where(np.isfinite(measured), measured / 2 + CHANNEL_M, faces[side])
+        council_sources = council_sources | width_sources
     if callable(parcels):  # fetched only now, for the kerbed stretches alone (None if they can't be had)
         parcels = parcels(stretch_boxes(xy, kerbed))
     # The reserve's edge and the first building wall out from the centreline, each side, every PATH_SAMPLE_M.
@@ -616,25 +683,36 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     share_l = np.where(today > 0, half_l / np.maximum(today, 1e-9), 0.5)
     target_l = np.maximum(share_l * kk - CHANNEL_M, half_l)
     target_r = np.maximum((1 - share_l) * kk - CHANNEL_M, half_r)
-    # Where the council has the kerb, the road reaches its channel's lip, each side its own (Q6: the kerb sets where the
-    # road's edge is drawn; the centreline stays OSM's), never under COUNCIL_MIN_HALF_M.
-    target_l = np.where(np.isfinite(faces["L"]), np.maximum(faces["L"] - CHANNEL_M, COUNCIL_MIN_HALF_M), target_l)
-    target_r = np.where(np.isfinite(faces["R"]), np.maximum(faces["R"] - CHANNEL_M, COUNCIL_MIN_HALF_M), target_r)
-    # A change of width within a stretch (from one OSM way to the next) eased over WIDTH_EASE_M too, as the road's own
-    # changes are (`section.eased`), so the kerb never steps; never narrower than the road was.
-    floor_l = np.where(np.isfinite(faces["L"]), 0.0, half_l)  # a council's kerb may stand inside the road as mapped
-    floor_r = np.where(np.isfinite(faces["R"]), 0.0, half_r)
-    target_l = np.maximum(sec.eased(s, target_l, COUNCIL_EASE_M if council_sources else WIDTH_EASE_M), floor_l)
-    target_r = np.maximum(sec.eased(s, target_r, COUNCIL_EASE_M if council_sources else WIDTH_EASE_M), floor_r)
-    new_l = half_l + (target_l - half_l) * ease
-    new_r = half_r + (target_r - half_r) * ease
-    # Inside a tight bend the kerb stands no further out than leaves the bend's middle clear of it and a footpath, and
-    # comes in to that gently, but never inside the road as mapped: a real corner's wide apron there can't be drawn as
-    # the road's own width.
     reach = bend_reach(heading, step)
-    new_l, new_r = (np.maximum(flared(new, np.maximum(reach[side] - KC_WIDTH_M - PATH_DEFAULT_M, least), step), least)
-                    for side, new, least in (("L", new_l, np.minimum(half_l, new_l)),
-                                             ("R", new_r, np.minimum(half_r, new_r))))
+
+    def drawn(faces: dict, ease_m: float) -> tuple[np.ndarray, np.ndarray]:
+        """The road's halves as drawn, to the channels' lips, with the councils' kerb `faces`."""
+        # Where the council has the kerb, the road reaches its channel's lip, each side its own (Q6: the kerb sets where
+        # the road's edge is drawn; the centreline stays OSM's), never under COUNCIL_MIN_HALF_M. On a divided road with a
+        # council's kerb on one side alone, the other is a carriageway's width from it.
+        has_kerb = {side: np.isfinite(faces[side]) for side in "LR"}
+        targets = {}
+        for side, other, half, target in (("L", "R", half_l, target_l), ("R", "L", half_r, target_r)):
+            target = np.where(divided & has_kerb[other], np.maximum(kk - faces[other] - CHANNEL_M, half), target)
+            targets[side] = np.where(has_kerb[side], np.maximum(faces[side] - CHANNEL_M, COUNCIL_MIN_HALF_M), target)
+        if lined:
+            moved = _laned(targets["L"], targets["R"], has_kerb["L"] & divided, has_kerb["R"] & divided)
+            targets = {side: _tapered(target, COUNCIL_TAPER * step) for side, target in zip("LR", moved)}
+        out = []
+        for side, half in (("L", half_l), ("R", half_r)):
+            theirs, target = has_kerb[side], targets[side]
+            # A change of width within a stretch (from one OSM way to the next) eased over WIDTH_EASE_M too, as the
+            # road's own changes are (`section.eased`), so the kerb never steps; never narrower than the road was,
+            # except that a council's kerb may stand inside the road as mapped.
+            new = half + (np.maximum(sec.eased(s, target, ease_m), np.where(theirs, 0.0, half)) - half) * ease
+            # Inside a tight bend the kerb stands no further out than leaves the bend's middle clear of it and a footpath,
+            # and comes in to that gently, but never inside the road as mapped: a real corner's wide apron there can't be
+            # drawn as the road's own width.
+            least = np.minimum(half, new)
+            out.append(np.maximum(flared(new, np.maximum(reach[side] - KC_WIDTH_M - PATH_DEFAULT_M, least), step), least))
+        return out[0], out[1]
+
+    new_l, new_r = drawn(faces, width_ease_m)
 
     # Footpaths.
     sides = [footpath_sides(t, rv) for t, rv in zip(run_tags, reversed_runs)]
@@ -643,6 +721,9 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
                              dtype=object)[run] for side in "LR"}
     path, paved, concrete = {}, {}, {}
     sources = {"parcels": 0.0, "standard": 0.0}
+    mapped = streets.alongside(footpaths(stretch_boxes(xy, kerbed)) if footpaths is not None else [], xy, heading, s,
+                               {"L": new_l + CHANNEL_M + NATURE_STRIP_MAX_M, "R": new_r + CHANNEL_M + NATURE_STRIP_MAX_M})
+    strip, walk = {}, {}
     for side, half in (("L", new_l), ("R", new_r)):
         face = half + CHANNEL_M
         bound, wall = rays[side]
@@ -665,13 +746,38 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
         if len(idx):
             width = np.interp(s, s[idx], sample)
             width = uniform_filter1d(width, max(int(round(PATH_SMOOTH_M / step)), 1), mode="nearest")
+        # A footpath mapped behind a nature strip is drawn there, on the ground (`core.streets.paths`): here its strip alone.
+        near, made = mapped[side]
+        behind = kerbed & ~cbd & (near - face > NATURE_STRIP_MIN_M)
+        shops, walk[side] = np.zeros(n, bool), np.zeros(n)
+        most = np.where(behind, np.maximum(near - face, PATH_MIN_M), PATH_CBD_MAX_M)
+        if len(idx):
+            walls = np.interp(s, s[idx], np.nan_to_num(wall, nan=RAY_REACH_M))
+        if behind.any():
+            close = (walls - near < USUAL_PATH_M + SHOP_M).astype(float)
+            shops = behind & (uniform_filter1d(close, max(int(round(SHOP_RUN_M / step)), 1), mode="nearest") > 0.5)
+            width = np.where(shops, np.maximum(np.minimum(near + USUAL_PATH_M, walls) - face, PATH_MIN_M), width)
+            most = np.where(shops, PATH_CBD_MAX_M, most)
+        strip[side] = behind & ~shops
+        if strips and len(idx):
+            edge = np.interp(s, s[idx], np.nan_to_num(bound, nan=RAY_REACH_M))
+            room = np.minimum(np.minimum(edge, walls - SHOP_M), reach[side]) - face - USUAL_PATH_M
+            usual = float(np.median((near - face)[strip[side]])) if strip[side].any() else USUAL_STRIP_M
+            up = usual_strip(s, kerbed & ~cbd & has[side] & ~np.isfinite(near), room, usual)
+            width, most = (np.where(up > 0, up, w) for w in (width, most))
+            walk[side] = np.where(up > 0, USUAL_PATH_M, 0.0)
+            strip[side] |= up > 0
         width = np.minimum(width, np.maximum(reach[side] - KC_WIDTH_M - half, PATH_MIN_M))
+        if strip[side].any():
+            m = max(int(round(PATH_SMOOTH_M / step)), 1)
+            width = np.minimum(width, uniform_filter1d(minimum_filter1d(most, m, mode="nearest"), m, mode="nearest"))
         width = np.where(kerbed, width, 0.0)
-        wide_suburb = ~cbd & (width > WIDE_VERGE_M)
+        wide_suburb = ~cbd & ~shops & (width > WIDE_VERGE_M)
         pv = np.where(wide_suburb, PATH_DEFAULT_M, width)
-        pv = np.where(has[side], pv, 0.0)
+        pv = np.where(has[side] & ~strip[side], pv, 0.0)
         mat = np.array([t if t is not None else None for t in tagged[side]], dtype=object)
-        conc = np.where(mat == None, cbd, mat == True).astype(bool)  # noqa: E711 - an object array's None
+        unsaid = np.where(np.isfinite(near), made, concrete_paths | cbd)
+        conc = np.where(mat == None, unsaid, mat == True).astype(bool)  # noqa: E711 - an object array's None
         path[side], paved[side], concrete[side] = width, np.where(kerbed, pv, 0.0), conc & kerbed
 
     kerbed_m = float(kerbed.sum() * step)
@@ -686,18 +792,25 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
         "footpath_m": {side: _stats(path[side][kerbed]) for side in "LR"},
         "footpath_source_m": {k_: round(v, 1) for k_, v in sources.items()},
         "no_footpath_m": {side: round(float((kerbed & ~has[side]).sum() * step), 1) for side in "LR"},
+        "nature_strip_m": {side: round(float(strip[side].sum() * step), 1) for side in "LR"},
+        "made_up_strip_m": {side: round(float((walk[side] > 0).sum() * step), 1) for side in "LR"},
         "concrete_m": {side: round(float((concrete[side] & (paved[side] > 0)).sum() * step), 1) for side in "LR"},
     }
-    on_divided = kerbed & np.array(divided_runs, bool)[run] if len(run_tags) else np.zeros(n, bool)
+    on_divided = kerbed & divided
     if on_divided.any():  # kerbed on one carriageway of a divided road (DIVIDED_KERB_TO_KERB_M)
         summary["divided_m"] = round(float(on_divided.sum() * step), 1)
     if council_sources:
         summary["council"] = sorted(council_sources)
         summary["council_m"] = {side: round(float((kerbed & np.isfinite(faces[side])).sum() * step), 1)
                                 for side in "LR"}
+        if width_sources:
+            summary["measured_width_m"] = round(float((kerbed & np.isfinite(measured)).sum() * step), 1)
         summary["council_bare_m"] = {side: round(float((kerbed & bare[side]).sum() * step), 1) for side in "LR"}
     return Plan(k, path, paved, concrete, {"L": new_l, "R": new_r}, cbd, summary, council_sources,
-                {side: np.isfinite(faces[side]) for side in "LR"} if council_sources else {})
+                {side: np.isfinite(faces[side]) for side in "LR"} if council_sources else {},
+                sum(drawn(kerb_lines, width_ease_m)) if width_sources else None,
+                {side: strip[side] & (walk[side] <= 0) for side in "LR"},
+                walk if any(w.any() for w in walk.values()) else {})
 
 
 def _council(s, xy, heading, candidates: np.ndarray, council, one_way: np.ndarray) -> tuple[dict, dict, set]:
@@ -730,6 +843,86 @@ def _council(s, xy, heading, candidates: np.ndarray, council, one_way: np.ndarra
         faces[side] = np.where(candidates & within, sample[near], np.nan)
         bare[side] = candidates & within & (bare_share[near] >= 0.5) & ~np.isfinite(faces[side])
     return faces, bare, set(got.sources)
+
+
+def _own_carriageway(faces: dict, divided: np.ndarray, today: np.ndarray) -> dict:
+    """`_council`'s faces without those of a divided road's other carriageway. Where a council has no kerb round the
+    median (Launceston's), the first one out on that side is across it, and the road was drawn over both. So where a
+    carriageway comes out more than COUNCIL_SPARE_M wider than its lanes (`today`, lip to lip) or than
+    DIVIDED_KERB_TO_KERB_M, the further kerb isn't its own; one found alone counts as if the other were the nearest it
+    could be."""
+    most = np.maximum(DIVIDED_KERB_TO_KERB_M, today + 2 * CHANNEL_M) + COUNCIL_SPARE_M
+    left, right = (np.nan_to_num(faces[side], nan=COUNCIL_NEAR_M) for side in "LR")
+    over = divided & (left + right > most)
+    return {"L": np.where(over & (left >= right), np.nan, faces["L"]),
+            "R": np.where(over & (right > left), np.nan, faces["R"])}
+
+
+def _laned(left: np.ndarray, right: np.ndarray, has_l: np.ndarray, has_r: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The halves moved over, both alike, where a council's kerb (`has_l`, `has_r`: on a divided road's carriageway, whose
+    lanes are all its own) would leave a lane under COUNCIL_LANE_M: the map's line is good to about a metre (`_centred`).
+    Elsewhere a kerb that may be an island's stays where it is. By no more than it takes, than reaches the middle, or than
+    COUNCIL_CENTRE_M."""
+    room = np.minimum(np.abs(right - left) / 2, COUNCIL_CENTRE_M)
+    out_l = np.where(has_l & (left < right), np.clip(COUNCIL_LANE_M - left, 0.0, room), 0.0)
+    out_r = np.where(has_r & (right < left), np.clip(COUNCIL_LANE_M - right, 0.0, room), 0.0)
+    return left + out_l - out_r, right + out_r - out_l
+
+
+def _tapered(half: np.ndarray, rate: float) -> np.ndarray:
+    """`half` brought in where it would change by more than `rate` from one station to the next: a road opens out and
+    closes in along its length, not at once where another kerb is the first one found."""
+    rise = np.arange(len(half)) * rate
+    ahead = np.minimum.accumulate(half - rise) + rise
+    behind = (np.minimum.accumulate((half + rise)[::-1]) - rise[::-1])[::-1]
+    return np.minimum(ahead, behind)
+
+
+def _width_tagged(tags: dict) -> bool:
+    w = sec._parse_metres(tags.get("width"))
+    return w is not None and 0 < w <= sec.MAX_WIDTH
+
+
+def measured_widths(s, xy, heading, candidates: np.ndarray, widths, one_way: np.ndarray, least_m: np.ndarray
+                    ) -> tuple[np.ndarray, set]:
+    """How wide a council says the road's seal is at each of the stations `candidates`, NaN where it doesn't, and the
+    sources used. The council's line of the road is the nearest within WIDTH_REACH_M that runs the road's way
+    (WIDTH_PARALLEL_DEG) and has the centreline on its own width (WIDTH_OFF_M; near its middle on a `one_way` road,
+    WIDTH_ONE_WAY_SHARE), if it's at least `least_m` wide there (what OSM's `lanes` need). Settled over PATH_WINDOW
+    samples, as the footpaths are, and held WIDTH_HOLD_M past where it's found."""
+    n = len(s)
+    out = np.full(n, np.nan)
+    got = widths(stretch_boxes(xy, candidates)) if widths is not None and candidates.any() else None
+    if not got:
+        return out, set()
+    step = float(s[1] - s[0]) if n > 1 else 1.0
+    idx = np.flatnonzero(candidates)[::max(int(round(PATH_SAMPLE_M / step)), 1)]
+    lines = np.array([w.line for w in got], dtype=object)
+    at = shapely.points(xy[idx])
+    i, j = shapely.STRtree(lines).query(at, predicate="dwithin", distance=WIDTH_REACH_M)
+    along = shapely.line_locate_point(lines[j], at[i])
+    d = (shapely.get_coordinates(shapely.line_interpolate_point(lines[j], along + 1.0))
+         - shapely.get_coordinates(shapely.line_interpolate_point(lines[j], np.maximum(along - 1.0, 0.0))))
+    h = heading[idx[i]]
+    share = np.abs(d[:, 0] * np.cos(h) + d[:, 1] * np.sin(h)) / np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-9)
+    off, wide = shapely.distance(at[i], lines[j]), np.array([w.width_m for w in got])[j]
+    reach = np.where(one_way[idx[i]], wide * WIDTH_ONE_WAY_SHARE, wide / 2 + WIDTH_OFF_M)
+    own = np.flatnonzero((share >= np.cos(np.radians(WIDTH_PARALLEL_DEG))) & (off <= reach))
+    own = own[np.lexsort((off[own], i[own]))]
+    own = own[np.r_[True, np.diff(i[own]) > 0]] if len(own) else own  # each sample's nearest
+    own = own[wide[own] >= least_m[idx[i[own]]]]
+    sample = np.full(len(idx), np.nan)
+    sample[i[own]] = wide[own]
+    settled, found = _settled(sample, np.isfinite(sample))
+    if not found.any():
+        return out, set()
+    known = idx[found]
+    before = np.clip(np.searchsorted(known, np.arange(n), side="right") - 1, 0, len(known) - 1)
+    after = np.minimum(before + 1, len(known) - 1)
+    near = np.where(np.abs(known[after] - np.arange(n)) < np.abs(known[before] - np.arange(n)), after, before)
+    held = candidates & (np.abs(known[near] - np.arange(n)) * step <= WIDTH_HOLD_M)
+    out[held] = settled[found][near[held]]
+    return out, {got[k].source for k in np.unique(j[own])}
 
 
 def _centred(sides: dict, at: np.ndarray) -> dict:
@@ -857,6 +1050,8 @@ def summary_line(summary: dict) -> str:
     if summary.get("divided_m"):
         parts.append(f"divided carriageways {summary['divided_m']:.0f} m")
     parts.append(f"council {', '.join(summary.get('council') or ['none'])} ({summary.get('council_lines', 'none')})")
+    if summary.get("measured_width_m"):
+        parts.append(f"as wide as the council measured {summary['measured_width_m']:.0f} m")
     bare = summary.get("council_bare_m")
     if bare:
         parts.append(f"bare L {bare.get('L', 0.0):.0f} m / R {bare.get('R', 0.0):.0f} m")
@@ -877,12 +1072,12 @@ def _stats(a: np.ndarray) -> dict:
 # -- section.npz -------------------------------------------------------------------------------------------------------
 
 KEYS = ("kerb_left", "kerb_right", "path_left", "path_right", "paved_left", "paved_right", "concrete_left",
-        "concrete_right")
+        "concrete_right", "walk_left", "walk_right")
 
 
 # The summary's lengths of road (its other values are widths).
-SUMMARY_LENGTHS = ("rule_m", "footpath_source_m", "no_footpath_m", "concrete_m", "divided_m", "council_m",
-                   "council_bare_m")
+SUMMARY_LENGTHS = ("rule_m", "footpath_source_m", "no_footpath_m", "nature_strip_m", "made_up_strip_m",
+                   "concrete_m", "divided_m", "council_m", "council_bare_m", "measured_width_m")
 
 
 def unwrapped(p: Plan, wrap) -> Plan:
@@ -892,7 +1087,8 @@ def unwrapped(p: Plan, wrap) -> Plan:
         return {side: wrap.back(np.asarray(v)) for side, v in sides.items()}
 
     out = Plan(back(p.kerb), back(p.path), back(p.paved), back(p.concrete), back(p.half), wrap.back(np.asarray(p.cbd)),
-               dict(p.summary), p.council, back(p.council_kerb))
+               dict(p.summary), p.council, back(p.council_kerb),
+               None if p.unsurveyed_width is None else wrap.back(p.unsurveyed_width), back(p.strip), back(p.walk))
     on = (out.kerb["L"][:-1] > 0) | (out.kerb["R"][:-1] > 0)  # the last station is the first again
     kerbed_m = round(float(on.sum() * wrap.step), 1)
     share = kerbed_m / max(float(p.summary.get("kerbed_m", 0.0)), 1e-9)
@@ -912,7 +1108,7 @@ def arrays(p: Plan) -> dict[str, np.ndarray]:
     """The plan's arrays as section.npz keeps them."""
     return {"kerb_left": p.kerb["L"], "kerb_right": p.kerb["R"], "path_left": p.path["L"], "path_right": p.path["R"],
             "paved_left": p.paved["L"], "paved_right": p.paved["R"], "concrete_left": p.concrete["L"],
-            "concrete_right": p.concrete["R"]}
+            "concrete_right": p.concrete["R"], **({"walk_left": p.walk["L"], "walk_right": p.walk["R"]} if p.walk else {})}
 
 
 @dataclass
@@ -1380,11 +1576,11 @@ def clear_zones(xy, heading, half_l, half_r, kerbs: Kerbs, tree_beyond: float,
     """(where no tree stands, where no building may reach) along a road with kerbed stretches. Off them, as without
     kerbs: the road's widest half there plus `tree_beyond` or `building_beyond`, round the centreline. On them, per
     side: trees TREE_BEHIND_M or more behind the kerb face, and none from TREE_INTO_PATH_M behind it to the footpath's
-    back edge (a street tree stands at the kerb, and the footpath stays walkable); buildings off the footpath, give or
-    take BUILDING_SLACK_M (in the CBD half the walls stand on the reserve's edge). A side with no kerb where the other
-    side has one (a council's Edge of Formation, a taper) is kept clear as a plain road's is, from its own edge: that
-    edge is the one drawn, which a council's kerb line or the kerb-to-kerb width may have moved well past the plain
-    stretches' widest."""
+    back edge (a street tree stands at the kerb, and the footpath stays walkable), but anywhere on a nature strip;
+    buildings off the footpath, give or take BUILDING_SLACK_M (in the CBD half the walls stand on the reserve's edge).
+    A side with no kerb where the other side has one (a council's Edge of Formation, a taper) is kept clear as a plain
+    road's is, from its own edge: that edge is the one drawn, which a council's kerb line or the kerb-to-kerb width may
+    have moved well past the plain stretches' widest."""
     xy, heading = np.asarray(xy, float), np.asarray(heading, float)
     half = {"L": np.asarray(half_l, float), "R": np.asarray(half_r, float)}
     kerbed = (kerbs.k["L"] > 0.5) | (kerbs.k["R"] > 0.5)
@@ -1405,7 +1601,8 @@ def clear_zones(xy, heading, half_l, half_r, kerbs: Kerbs, tree_beyond: float,
         face = half[side] + CHANNEL_M
         back = face + kerbs.path[side]
         trees.append(band(xy, heading, on, side, zero, face + TREE_BEHIND_M))
-        trees.append(band(xy, heading, on, side, face + TREE_INTO_PATH_M, np.maximum(back, face + TREE_INTO_PATH_M)))
+        trees.append(band(xy, heading, on & (kerbs.paved[side] > 0), side, face + TREE_INTO_PATH_M,
+                          np.maximum(back, face + TREE_INTO_PATH_M)))
         buildings.append(band(xy, heading, on, side, zero, back - BUILDING_SLACK_M))
         bare = kerbed & ~on  # this side unkerbed, the other kerbed: the plain clearance, from this side's own edge
         trees.append(band(xy, heading, bare, side, zero, half[side] + tree_beyond))

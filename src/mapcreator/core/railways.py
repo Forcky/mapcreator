@@ -535,17 +535,21 @@ Height = Callable[[np.ndarray, np.ndarray], np.ndarray]
 
 
 def build_tracks(all_tracks: Sequence[Track], frame: LocalFrame, ground: Height, road: Height,
-                 footprint: shapely.Geometry | None, *, taken: shapely.Geometry | None = None) -> tuple[list[Mesh], dict]:
+                 footprint: shapely.Geometry | None, *, taken: shapely.Geometry | None = None,
+                 decks: shapely.Geometry | None = None) -> tuple[list[Mesh], dict]:
     """The lines as meshes. `ground` and `road`: the built ground's and road's heights, NaN where there's none.
-    `footprint`: the roads' ribbons in plan, verges and all. `taken`: where `core.rail_and_paths` has drawn a line."""
+    `footprint`: the roads' ribbons in plan, verges and all. `taken`: where `core.rail_and_paths` has drawn a line.
+    `decks`: the route's own bridges in plan: a line there that isn't on a bridge itself runs under them."""
     strips = _Strips()
     stats = {"lines": 0, "track_m": 0.0, "disused_m": 0.0, "tram_m": 0.0, "flush_m": 0.0}
     if footprint is not None:
         shapely.prepare(footprint)
     if taken is not None:
         shapely.prepare(taken)
+    if decks is not None:
+        shapely.prepare(decks)
     for t in all_tracks:
-        got = _build_track(t, strips, ground, road, footprint, taken)
+        got = _build_track(t, strips, ground, road, footprint, taken, decks)
         if got["track_m"] + got["flush_m"] > 0:
             stats["lines"] += 1
         for key, v in got.items():
@@ -604,7 +608,7 @@ def heights(s: np.ndarray, low: np.ndarray, high: np.ndarray, mid: np.ndarray,
     return np.minimum(bed, head - RAIL_MIN_M), head
 
 
-def _build_track(t: Track, strips: _Strips, ground: Height, road: Height, footprint, taken) -> dict:
+def _build_track(t: Track, strips: _Strips, ground: Height, road: Height, footprint, taken, decks=None) -> dict:
     left = _left(t.xy)
     offs = np.linspace(BED_TOP_M / 2, -BED_TOP_M / 2, BED_COLUMNS)
     mid = BED_COLUMNS // 2
@@ -620,6 +624,10 @@ def _build_track(t: Track, strips: _Strips, ground: Height, road: Height, footpr
     for m in t.meets:
         near |= np.abs(t.s - m) <= BESIDE_ROAD_M
     on_road = paved[:, mid]
+    if decks is not None and tram.any():
+        # Racecourse Road's trams in Melbourne (Dec 2026) pass under a freeway whose bridge stood 2 m above the ground
+        # there: they were drawn across the freeway.
+        tram &= bridge | ~shapely.intersects_xy(decks, t.xy[:, 0], t.xy[:, 1])
     # On a road only where the two meet: the stretch of road the meeting point is on. A tram runs along any.
     flush = np.zeros(len(t.s), bool)
     for i0, i1 in runs(on_road):
