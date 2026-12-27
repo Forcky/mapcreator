@@ -370,6 +370,44 @@ def test_mapped_columns_stand_at_their_own_places_and_the_rule_lights_only_what_
     assert built.stats["mapped"] == 2 and built.records(S)[0]["height_m"] == 12.0
 
 
+@pytest.mark.parametrize("tags, half, kind", [(RESIDENTIAL, HALF, sl.LOCAL), ({"highway": "primary"}, HALF, sl.MAIN)])
+def test_a_column_of_unknown_height_and_arm_has_its_road_s_usual_ones(tags, half, kind):
+    p = with_columns([(50.0, 7.0, np.nan, np.nan), (100.0, 7.0, 5.0, 0.0)], planned(tags))
+    assert p.columns.shape[0] == 2 and not np.isnan(p.columns).any()
+    first, second = (q for q in sl.place(p, road())[0] if q.mapped)
+    assert (first.kind.height_m, first.kind.arm_m) == (kind.height_m, kind.arm_m)
+    assert (second.kind.height_m, second.kind.arm_m) == (5.0, sl.POST_TOP_ARM_M)
+
+
+def test_the_councils_lights_go_through_the_mirror_to_their_own_regions(tmp_path):
+    from types import SimpleNamespace
+
+    from mapcreator import regions
+    from mapcreator.providers.councils import kerb_lines as kl
+    from mapcreator.providers.councils import street_lights as csl
+
+    perth = csl.rows([({"LIGHT_CATEGORY": "Pole singl"}, {"x": 391000.0, "y": 6463000.0}),
+                      ({"LIGHT_CATEGORY": "Heritage l"}, {"x": 391020.0, "y": 6463000.0}),
+                      ({"LIGHT_CATEGORY": "Bollard"}, {"x": 391030.0, "y": 6463000.0}),
+                      ({"LIGHT_CATEGORY": "Pole singl"}, {})], csl.PERTH_POLES)
+    launceston = csl.rows([({}, {"x": 511000.0, "y": 5411000.0})])
+    path = tmp_path / "kerbs.sqlite"
+    kl.write_mirror(path, {}, {}, lights={csl.PERTH_LIGHTS: perth, csl.LAUNCESTON_LIGHTS: launceston})
+    settings = SimpleNamespace(kerb_lines=str(path))
+    box = (390900.0, 6462900.0, 391100.0, 6463100.0)
+    got = regions.australia(50).street_lights([box, box], settings)  # in two boxes, once
+    assert np.array_equal(got, [(391000, 6463000, np.nan, np.nan), (391020, 6463000, csl.POST_TOP_M, 0)],
+                          equal_nan=True)
+    assert regions.australia(50).street_lights_attribution.holder == "City of Perth"
+    assert len(regions.TASMANIA.street_lights([(510900.0, 5410900.0, 511100.0, 5411100.0)], settings)) == 1
+    assert regions.TASMANIA.street_lights_attribution.holder == "City of Launceston"
+    assert regions.TASMANIA.street_lights([(526000.0, 5251000.0, 526500.0, 5251500.0)], settings) is None  # Hobart
+    old = tmp_path / "old.sqlite"
+    kl.write_mirror(old, {}, {})
+    assert regions.australia(50).street_lights([box], SimpleNamespace(kerb_lines=str(old))) is None
+    assert regions.australia(50).street_lights([box], SimpleNamespace(kerb_lines="")) is None
+
+
 def test_columns_light_a_road_the_rule_leaves_dark():
     dark = planned(kerb=weights(0.0, 0.0))
     assert dark is None
