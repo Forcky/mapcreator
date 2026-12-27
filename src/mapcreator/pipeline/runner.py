@@ -15,20 +15,16 @@ TASVEG) are read once, by whichever stage asks first, and the other takes its pa
 the build's stages do, so a worker keeps nothing from one job to the next. Both write their own stage folder,
 and the on-disk caches they share write atomically.
 
-A stage's memory is handed back to the system when it ends (`give_memory_back`). Freed arrays otherwise stay with
-the process, in case it asks again: after the mesh and scenery stages of a 63 km road that was 1.7 GB with nothing in
-it (Dec 2026), and the track and validate stages' own came on top.
+What a stage frees is handed back to the system as it ends (`mapcreator.memory`), so the next doesn't work on top of it.
 """
 
 from __future__ import annotations
 
-import ctypes
-import functools
-import sys
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
+from mapcreator import memory
 from mapcreator.config import Settings
 from mapcreator.job import Job
 from mapcreator.pipeline import race_track
@@ -61,38 +57,21 @@ def run_stages(stages: dict[str, Stage], names: list[str], job: Job, settings: S
                         results[n] = result
                         on_result(n, result, seconds)
                 corridor_memo.clear()  # only these two share reads; the later stages needn't hold them
-                give_memory_back()
+                memory.give_back()
                 i += len(TOGETHER)
                 continue
             on_stage(name)
             result, seconds = _timed(stages[name], job, settings, work)
             results[name] = result
             on_result(name, result, seconds)
-            give_memory_back()
             i += 1
         return results
     finally:
         corridor_memo.clear()  # the shared reads are this build's alone
 
 
-def give_memory_back() -> None:
-    """Hand the memory this process has freed back to the system, where the C library can (glibc's, on Linux)."""
-    trim = _malloc_trim()
-    if trim is not None:
-        trim(0)
-
-
-@functools.cache
-def _malloc_trim() -> Callable[[int], int] | None:
-    if not sys.platform.startswith("linux"):
-        return None
-    try:
-        return ctypes.CDLL(None).malloc_trim
-    except (OSError, AttributeError):  # another C library (musl)
-        return None
-
-
 def _timed(stage: Stage, job: Job, settings: Settings, work: WorkDir) -> tuple[dict, float]:
     t0 = time.perf_counter()
     result = stage(job, settings, work)
+    memory.give_back()
     return result, time.perf_counter() - t0

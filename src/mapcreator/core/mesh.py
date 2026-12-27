@@ -30,7 +30,7 @@ import shapely
 from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.spatial import Delaunay, cKDTree
 
-from mapcreator import cpus
+from mapcreator import cpus, memory
 from mapcreator.core import circuit, classmap, textures
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
 from mapcreator.core.section import STYLES, is_unsealed, mesh_key
@@ -1263,6 +1263,7 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
     # (northings of 5 to 7 million metres) that rounds away enough to join a point to a far one past a nearer one: an
     # open deck's abutment corner, at the deck's level, to a point 3 m into the span (Springwood Road, NSW, Dec 2026).
     tri = Delaunay(pts - pts.mean(axis=0)).simplices
+    memory.give_back()  # a long road's triangulation took a gigabyte
     cen = pts[tri].mean(axis=1)
     # Keep triangles in the corridor but outside the road footprint.
     shapely.prepare(corridor)

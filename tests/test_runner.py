@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from mapcreator.pipeline import runner
+from mapcreator import memory
 from mapcreator.pipeline.runner import run_stages
 
 
@@ -67,16 +67,16 @@ def test_a_race_track_s_scenery_waits_for_its_mesh(tmp_path):
     assert events == ["mesh", "mesh", "scenery", "scenery"]
 
 
-def test_each_stage_s_memory_is_handed_back_when_it_ends(monkeypatch):
+def test_what_a_stage_frees_is_handed_back_as_it_ends(monkeypatch):
     events = []
-    monkeypatch.setattr(runner, "give_memory_back", lambda: events.append("back"))
+    monkeypatch.setattr(memory, "give_back", lambda: events.append("back"))
     stages = {n: lambda job, settings, work, n=n: events.append(n) or {} for n in ("route", "mesh", "scenery", "track")}
     run_stages(stages, list(stages), None, None, None)
-    assert events[:2] == ["route", "back"] and set(events[2:4]) == {"mesh", "scenery"}
-    assert events[4:] == ["back", "track", "back"]
+    assert events[:2] == ["route", "back"] and events[-3:] == ["back", "track", "back"]
+    assert sorted(events[2:-3]) == ["back", "back", "mesh", "scenery"]
 
 
 def test_handing_memory_back_never_fails_a_build(monkeypatch):
-    runner.give_memory_back()  # whatever this system's C library has
-    monkeypatch.setattr(runner, "_malloc_trim", lambda: None)  # one without it
-    runner.give_memory_back()
+    memory.give_back()  # whatever this system's C library has
+    monkeypatch.setattr(memory, "_malloc_trim", lambda: None)  # one without it
+    memory.give_back()
