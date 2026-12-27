@@ -106,6 +106,9 @@ class Region:
     traced_lights: Callable[[list, Settings], object] | None = None
     # The towns, villages and hamlets by bbox (`core.town_names.Place`s), or None: the names on the signs at their edges.
     places: Callable[[tuple, Settings], list] | None = None
+    # Whether a school zone at a place (in the region's CRS) ends with END SCHOOL ZONE (`core.school_zones`): New South
+    # Wales' own sign. None: nowhere in the region.
+    school_zone_end_signs: Callable[[tuple], bool] | None = None
     # A state's own map of its towns' trees near a centreline (`centre_xy`, `reach_m`, settings), as
     # `core.scenery.MappedTrees` and the source to credit, or None out of its reach. They stand instead of the made-up
     # trees from tree cover where they are (`core.scenery.with_mapped`); the made-up trees stay beyond them.
@@ -919,6 +922,22 @@ def _osm_street_lights(epsg: int) -> Callable[[list, Settings], object]:
     return lights
 
 
+def _in_nsw(epsg: int) -> Callable[[tuple], bool]:
+    """Whether a point (in `epsg`) is in New South Wales, by the coarse outlines."""
+
+    def inside(xy: tuple) -> bool:
+        import shapely
+        from pyproj import Transformer
+
+        from mapcreator.providers.base import LONLAT_CRS
+        from mapcreator.regions import states
+
+        at = Transformer.from_crs(epsg, LONLAT_CRS, always_xy=True).transform(*xy)
+        return bool(shapely.contains_xy(states.NSW, *at) and not shapely.contains_xy(states.ACT, *at))
+
+    return inside
+
+
 def _osm_places(epsg: int) -> Callable[[tuple, Settings], list]:
     """OSM's towns, villages and hamlets (`providers.osm.places`) from the local index; none without one, or from one built
     before they were indexed."""
@@ -1635,7 +1654,7 @@ def australia(zone: int) -> Region:
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
                   traced_lights=_osm_street_lights(epsg),
-                  places=_osm_places(epsg),
+                  places=_osm_places(epsg), school_zone_end_signs=_in_nsw(epsg),
                   landmarks=_mainland_landmarks(epsg), landmarks_attributions=_mainland_landmarks_attributions(),
                   waterways_credits=_mainland_waterways_credits(),
                   level_crossings=(_nsw_level_crossings if zone in (54, 55, 56) else

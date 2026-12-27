@@ -5,6 +5,7 @@ stand: give way, stop, roundabout and turn signs, the yellow diamonds, and the p
 state's lists use, and the few of Western Australia's own (`MR-...`) that are common there. Anything else is left out and
 counted, never drawn as something it isn't:
 - **A town's or a creek's name** (`core.town_names`): South Australia's own, and elsewhere a town's by a rule.
+- **A school zone's** (`core.school_zones`), with its limit and hours, where OpenStreetMap has the zone.
 - **Plates that say something of their own** (an advisory speed, a distance, a street name) take it from the record's
   text, and are left out where it doesn't say. A plate is drawn only under a sign that is.
 - **Not here:** speed signs (`posted_signs.speed_boards`), level crossings' (`core.railways`), and those that follow from
@@ -39,7 +40,7 @@ from scipy.spatial import cKDTree
 from shapely.affinity import rotate, scale, translate
 from shapely.ops import substring
 
-from mapcreator.core import lettering, posted_signs, signals, signs, town_names
+from mapcreator.core import lettering, posted_signs, school_zones, signals, signs, town_names
 from mapcreator.core.centreline import cumulative
 from mapcreator.core.posted_signs import Placed, Sign
 from mapcreator.core.scene import LocalFrame, Mesh
@@ -60,6 +61,7 @@ POST_TOP_M = 4.2  # a diamond and two plates
 APART_M = 1.5  # along the road, between posts of different signs
 GAP_M = 0.03  # between a post's boards
 YELLOW, RED, WHITE, BLACK = (246, 196, 12), signs.RED, signs.WHITE, signs.BLACK
+YELLOW_GREEN = (196, 226, 38)  # the fluorescent one, on school zones' signs
 KN5_PROPERTIES = {MATERIAL: signs.KN5_PROPERTIES[signs.MATERIAL],
                   RETRO_MATERIAL: signs.KN5_PROPERTIES[signs.RETRO_MATERIAL]}
 NIGHT_DIFFUSE = {RETRO_MATERIAL: signs.NIGHT_DIFFUSE[signs.RETRO_MATERIAL]}
@@ -368,6 +370,8 @@ def face_of(sign: Sign) -> Face | None:
         if sign.kind == "W8-5":
             return Face(f"distance_{v}", "rect", (0.75, 0.25), True, words=((-0.8, -0.66, 0.8, 0.66, said),))
         return Face(f"next_{said}", "rect", (0.75, 0.5), True, words=_rows(("NEXT", said)))
+    if sign.kind in school_zones.KINDS:
+        return _school_face(sign)
     if sign.kind in town_names.KINDS:  # a town's or a creek's name, one line, black on white
         name = town_names.name_on(text)
         if name is None:
@@ -408,6 +412,36 @@ def _outline(shape: str, w: float, h: float) -> np.ndarray:
 CELL_PX = 160  # a diamond's box, about 1.06 m
 ATLAS_W = 1024
 SCALE = 4
+
+
+def _ring(cx: float, cy: float, r_m: float, size: tuple[float, float]) -> tuple:
+    """A speed limit's red ring on a board of `size`, `r_m` its radius, and the box its number goes in."""
+    rx, ry = 2 * r_m / size[0], 2 * r_m / size[1]
+    ring = _oval(cx, cy, rx, ry).difference(_oval(cx, cy, 0.8 * rx, 0.8 * ry))
+    return (ring, RED), (cx - 0.62 * rx, cy - 0.46 * ry, cx + 0.62 * rx, cy + 0.46 * ry)
+
+
+def _school_face(sign: Sign) -> Face:
+    """A school zone's sign (`core.school_zones`): the limit in its ring with the hours, the end of the zone, or the usual
+    limit's own sign after it."""
+    size, value = sign.board, sign.value
+    if sign.kind == school_zones.LIMIT:
+        ring, box = _ring(0.0, 0.0, 0.26, size)
+        return Face(f"limit_{value}", "rect", size, ground=WHITE, marks=(ring,), words=((*box, str(value)),))
+    if sign.kind == school_zones.END and value is None:
+        return Face("school_end", "rect", size, ground=YELLOW_GREEN, words=_rows(("END SCHOOL", "ZONE")))
+    band = ((shapely.box(-0.94, 0.36, 0.94, 0.40), BLACK), (shapely.box(-0.93, 0.40, 0.93, 0.93), YELLOW_GREEN))
+    if sign.kind == school_zones.END:
+        ring, box = _ring(0.0, -0.28, 0.24 * size[0], size)
+        return Face(f"school_end_{value}", "rect", size, ground=WHITE, marks=(*band, ring),
+                    words=((-0.82, 0.45, 0.82, 0.88, "END SCHOOL ZONE"), (*box, str(value))))
+    hours = [*str(sign.text).split("|"), "SCHOOL", "DAYS"]
+    ring, box = _ring(-0.43, -0.28, 0.22 * size[0], size)
+    tall = 1.1 / len(hours)
+    lines = tuple((x, 0.27 - (k + 0.9) * tall, 0.93 - x, 0.27 - (k + 0.1) * tall, t) for k, t in enumerate(hours)
+                  for x in (0.2 if t == "DAYS" else 0.07,))
+    return Face(f"school_{value}_{sign.text}", "rect", size, ground=WHITE, marks=(*band, ring),
+                words=((-0.82, 0.45, 0.82, 0.88, "SCHOOL ZONE"), (*box, str(value)), *lines))
 
 
 def atlas(faces: Sequence[tuple[Face, tuple[float, float]]]) -> signals.Atlas:
@@ -609,7 +643,8 @@ def sort_out(signs_: Sequence[Sign], s, xy, heading, sides: dict, others=(), one
 # =====================================================================================================================
 
 def named(placed: Sequence[Placed]) -> list[Board]:
-    """The boards of the made-up name signs (`core.town_names.plan`)."""
+    """The boards of the signs no authority lists: those with a town's name and those at school zones
+    (`core.town_names.plan`, `core.school_zones.plan`)."""
     return [Board(q, [(face_of(q.sign), q.sign.board)]) for q in placed]
 
 

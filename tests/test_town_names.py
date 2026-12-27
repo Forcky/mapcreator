@@ -188,10 +188,10 @@ def test_the_track_says_where_the_made_up_ones_stand_is_estimated(tmp_path):
     folder = tmp_path / mesh_stage.STAGE
     folder.mkdir()
     work = SimpleNamespace(root=tmp_path, read_json=lambda stage, name: json.loads((tmp_path / stage / name).read_text()))
-    assert not track_stage._made_up_names(work)
-    for count, said in ((0, False), (2, True)):
+    assert track_stage._sign_notes(work) == []
+    for count, said in ((0, []), (2, [town_names.ATTRIBUTION_NOTE])):
         (folder / mesh_stage.SIGN_BOARDS).write_text(json.dumps({"made_up_names": count}))
-        assert track_stage._made_up_names(work) is said
+        assert track_stage._sign_notes(work) == said
 
 
 def test_the_made_up_ones_are_credited_to_openstreetmap_in_the_combined_list(tmp_path):

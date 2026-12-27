@@ -37,7 +37,7 @@ from mapcreator.core.race import crowd as race_crowd, rubber
 from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, furniture, grass, grassfx, junctions, kn5,
                              lane_marks, package, parking, pit_boxes, rain, scenery, shrubs, sign_boards, signal_lines, signals,
                              signs, spectators, speed_humps, stage_boards, start_line, street_lights, street_trees,
-                             stub_closures, stubs, textures, town_names,
+                             school_zones, stub_closures, stubs, textures, town_names,
                              tram_wires, treefx, validate)
 from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_M, GATE_OUTSIDE_EDGE_M, Layout,
                                     RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
@@ -225,10 +225,13 @@ def _railway_notes(work: WorkDir) -> list[str]:
     return [railways.ATTRIBUTION_NOTE] + [railways.ESTIMATED_NOTE] * bool(guessed)
 
 
-def _made_up_names(work: WorkDir) -> bool:
-    """Whether a sign with a town's name stands by the rule (`core.town_names`)."""
+def _sign_notes(work: WorkDir) -> list[str]:
+    """What's estimated of the signs with a town's name (`core.town_names`) and those at school zones
+    (`core.school_zones`), where there are any."""
     path = work.root / mesh_stage.STAGE / mesh_stage.SIGN_BOARDS
-    return path.exists() and bool(work.read_json(mesh_stage.STAGE, mesh_stage.SIGN_BOARDS).get("made_up_names"))
+    stats = work.read_json(mesh_stage.STAGE, mesh_stage.SIGN_BOARDS) if path.exists() else {}
+    return [m.ATTRIBUTION_NOTE for m, key in ((town_names, "made_up_names"), (school_zones, "school_zones"))
+            if stats.get(key)]
 
 
 def _survey_notes(work: WorkDir) -> list[str]:
@@ -682,7 +685,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                           if (work.root / mesh_stage.STAGE / name).exists()]
                        + [m.ATTRIBUTION_NOTE for m in (bus_stops, speed_humps) if m.MATERIAL in mat_index]
                        + [m.ATTRIBUTION_NOTE for m in (tram_wires, rail_wires) if m.WIRE_MATERIAL in mat_index]
-                       + [town_names.ATTRIBUTION_NOTE] * _made_up_names(work)
+                       + _sign_notes(work)
                        + _survey_notes(work)
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
