@@ -513,6 +513,18 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Every station looks alike** but for its size and colours. More than half have no price board, since OSM maps them only as a point.
 - **Stations with no canopy mapped** (about half of the 7,700) get their paving where their ground is mapped, and no pumps.
 
+## Car parks
+
+`core/car_parks.py`, `docs/ac-format.md` "Buildings" (Dec 2026). Built and looked at in drawn views on four roads in Melbourne and Adelaide; not seen in game.
+
+- **To check in game:** the frame rate beside a big car park; the bays' lines from a distance (they're 20 mm over the ground); how the cars look by day and at night; hitting one.
+- **The cars never move**, even when hit, and nothing about them lights up.
+- **No driveway joins a car park to the road**, as with petrol stations. A side road's stub ends short of it.
+- **Bays are all square to the aisle.** Real ones at 45 or 60 degrees, along a kerb or for people with disability aren't told apart, and OSM's `capacity` isn't used.
+- **Bays mapped along a street** (`parking=street_side`, 20,500 in Australia) are left out: the footpath behind a kerb would run through them.
+- **A car park mapped only as a point** (12,600) has nothing.
+- **In a region with no ground classes** a car park has its cars, but no paving and no lines.
+
 ## Traffic signals and street-name blades
 
 - **To check in game** (CSP 0.2.11), on `examples/hobart_cbd_signals.json`:
