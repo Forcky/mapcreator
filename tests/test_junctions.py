@@ -399,8 +399,8 @@ def test_trees_on_a_side_road_go_and_every_other_tree_keeps_its_model_angle_and_
     keep = rng.random(300) > 0.1
     (tmp_path / "all").mkdir()
     (tmp_path / "some").mkdir()
-    _, r_all, _ = scenery_stage._tree_fx(trees, ground, FRAME, np.random.default_rng(5), tmp_path / "all")
-    _, r_some, _ = scenery_stage._tree_fx(trees, ground, FRAME, np.random.default_rng(5), tmp_path / "some", keep=keep)
+    _, r_all, *_ = scenery_stage._tree_fx(trees, ground, FRAME, np.random.default_rng(5), tmp_path / "all")
+    _, r_some, *_ = scenery_stage._tree_fx(trees, ground, FRAME, np.random.default_rng(5), tmp_path / "some", keep=keep)
     every = np.load(tmp_path / "all" / "treefx" / "placement.npz")
     some = np.load(tmp_path / "some" / "treefx" / "placement.npz")
     assert len(some["pos"]) == keep.sum() and np.allclose(r_some, r_all[keep])
