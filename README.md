@@ -8,7 +8,7 @@ Generate drivable [Assetto Corsa](https://www.assettocorsa.it/) tracks from real
 
 **Requirements:** the tracks need Assetto Corsa on PC with [Custom Shaders Patch](https://acstuff.club/patch/) (CSP), which draws their trees, grass, water and night lighting. They aren't built to work without it (see "Without CSP" in `docs/known-issues.md`). Tested with CSP 0.2.11.
 
-**Hosted service:** running at [mapcreator.com.au](https://mapcreator.com.au). It can also offer a few ready-made tracks, rebuilt weekly (`src/mapcreator/service/example_tracks.py`). The map page, job queue and build worker are in `src/mapcreator/service/`; [docs/deploy.md](docs/deploy.md) says how to run your own.
+**Hosted service:** running at [mapcreator.com.au](https://mapcreator.com.au). It can also offer a few ready-made tracks, rebuilt weekly (`src/mapcreator/service/example_tracks.py`). The map page, job queue and build worker are in `src/mapcreator/service/`; [docs/deploy.md](docs/deploy.md) says how to run your own. New to track mods? Start with the [help pages](https://mapcreator.com.au/help/).
 
 Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md). Developing on a machine with Assetto Corsa: start with [docs/dev-handover.md](docs/dev-handover.md).
 
@@ -25,10 +25,10 @@ What stands on and beside the road:
 - **The road:** width, lanes and surface from OpenStreetMap, on real elevation, with camber. Unsealed roads have less grip. In the shade of wet forest the road is damp and a little slippery. Such a track also comes with a dry version of each layout, for a hot day.
 - **Junctions:** side roads, roundabouts with splitter islands, slip lanes and forks; traffic lights, street names, lane arrows, and the signs that are mapped.
 - **Bridges and tunnels:** open decks with piers, stone arches on old masonry bridges, footbridges, fords, and the roads and railways that cross over or under.
-- **Town streets:** kerbs, footpaths, parking bays, bus stops and street lights.
+- **Town streets:** kerbs, footpaths, parking bays, bus stops and street lights. Where a council lists its street trees, each is drawn as its species: palms, Norfolk Island pines, planes, jacarandas.
 - **Country roads:** guard rails, guide posts, speed signs, paddock fences, gates, cattle grids and floodway signs; vineyards, orchards and crops in rows.
-- **Trees and ground:** trees typed from vegetation maps, tree ferns, heath and gorse, and grass to match. Street trees by species where a council lists them: palms, Norfolk Island pines, planes, jacarandas. Deciduous trees turn in autumn, by the date set in the game. Dry inland farmland and the tropical savanna have looks of their own.
-- **Further off:** buildings with roofs, petrol stations, rivers, lakes and the sea, power lines, railway lines and level crossings, silos, towers, lighthouses and wind turbines.
+- **Trees and ground:** trees typed from vegetation maps, tree ferns, heath and gorse, and grass to match. Deciduous trees turn in autumn, by the date set in the game. Dry inland farmland and the tropical savanna have looks of their own.
+- **Further off:** buildings with roofs, petrol stations, car parks with parked cars, rivers, lakes and the sea, power lines, railway lines and level crossings, silos, towers, lighthouses and wind turbines.
 
 Where no data says exactly where something stands (fences, street lights, bushes, crop rows and the like), it's placed by a rule, and the track's `ATTRIBUTION.txt` says it's an estimate.
 
