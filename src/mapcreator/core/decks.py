@@ -23,6 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+import shapely
 
 from mapcreator.core import crossing_roads as style
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
@@ -70,6 +71,8 @@ def frames(line: np.ndarray, max_miter: float = 2.0) -> tuple[np.ndarray, np.nda
     line = np.asarray(line, float)
     seg = _unit(np.diff(line, axis=0))
     t = np.vstack([seg[:1], seg[:-1] + seg[1:], seg[-1:]]) if len(seg) > 1 else np.vstack([seg, seg])
+    back = np.linalg.norm(t, axis=1) < 1e-6  # the line turns straight back: as it came
+    t[back] = np.vstack([seg[:1], seg])[back]
     t = _unit(t)
     left = np.column_stack([-t[:, 1], t[:, 0]])
     seg_left = np.column_stack([-seg[:, 1], seg[:, 0]])
@@ -234,6 +237,16 @@ def offset(line: np.ndarray, by: float) -> np.ndarray:
     return np.asarray(line, float) + left * by
 
 
+def beside(line: np.ndarray, top: np.ndarray, by: float) -> tuple[np.ndarray, np.ndarray]:
+    """`offset` and its heights, less the points that would run back past a corner: on the inside of a sharp one, a point
+    nearer it than `by` comes out beyond the corner's own."""
+    line, top = np.asarray(line, float), np.asarray(top, float)
+    moved = offset(line, by)
+    keep = shapely.distance(shapely.LineString(line), shapely.points(moved)) > abs(by) - 1e-3
+    keep[[0, -1]] = True
+    return moved[keep], top[keep]
+
+
 def stations(line: np.ndarray, every_m: float) -> np.ndarray:
     """Points along a plan line about `every_m` apart, its ends and corners included."""
     line = np.asarray(line, float)
@@ -265,7 +278,7 @@ def barrier(line: np.ndarray, top: np.ndarray, width: float) -> tuple[list[Piece
         z0 = top_h + BARRIER_RAIL_ABOVE_M
         steel.append(sweep(line, top, ((mid - bar_w / 2, z0), (mid + bar_w / 2, z0), (mid + bar_w / 2, z0 + bar_h),
                                        (mid - bar_w / 2, z0 + bar_h))))
-        steel += _posts(offset(line, mid), top, BARRIER_POST_M, BARRIER_POST_W, top_h, z0)
+        steel += _posts(*beside(line, top, mid), BARRIER_POST_M, BARRIER_POST_W, top_h, z0)
     return concrete, steel
 
 
@@ -274,11 +287,11 @@ def railing(line: np.ndarray, top: np.ndarray, width: float) -> list[Piece]:
     out = []
     for side in (1.0, -1.0):
         mid = side * (width / 2 - RAILING_POST_W)
-        edge = offset(line, mid)
+        edge, edge_top = beside(line, top, mid)
         for h in RAILING_BARS:
             w = RAILING_BAR_W / 2
-            out.append(sweep(edge, top, ((-w, h - w), (w, h - w), (w, h + w), (-w, h + w))))
-        out += _posts(edge, top, RAILING_POST_M, RAILING_POST_W, 0.0, RAILING_H)
+            out.append(sweep(edge, edge_top, ((-w, h - w), (w, h - w), (w, h + w), (-w, h + w))))
+        out += _posts(edge, edge_top, RAILING_POST_M, RAILING_POST_W, 0.0, RAILING_H)
     return out
 
 

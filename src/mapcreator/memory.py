@@ -21,6 +21,15 @@ def give_back() -> None:
         trim(0)
 
 
+def peak() -> int | None:
+    """The most memory this process has held at once, in bytes, where the system says (Linux)."""
+    try:
+        with open("/proc/self/status", encoding="ascii") as f:
+            return next(int(line.split()[1]) * 1024 for line in f if line.startswith("VmHWM:"))
+    except (OSError, StopIteration):
+        return None
+
+
 @functools.cache
 def _malloc_trim() -> Callable[[int], int] | None:
     if not sys.platform.startswith("linux"):
