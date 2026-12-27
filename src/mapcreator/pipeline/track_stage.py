@@ -586,9 +586,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             wet = _damp_runs(damp_doc, c["s"], unsealed, dirt, reverse=lay.reverse)
             hints = damp.slower(hints, ai_line.lap_hints(line, road, unsealed=wet) if job.circuit else
                                 ai_line.gravel_hints(wet, road.length, gates["finish"], line=line))
+        if humps:  # last, so no other hint is worked out from the small bend that stands for one
+            swayed, paces = ai_line.over_humps(line, humps, closed=job.circuit)
+            ai_line.write(layout_dir / "ai" / "fast_lane.ai", swayed)
+            hints = ai_line.lowest([*hints, *paces])
         _write_text(data / "ai_hints.ini", package.ai_hints_ini(hints), encoding="ascii")
-        if humps:  # last, so no hint is worked out from the radius that stands for one
-            ai_line.write(layout_dir / "ai" / "fast_lane.ai", ai_line.over_humps(line, humps))
 
         if job.circuit:
             direction = package.turning(road.e, road.n)

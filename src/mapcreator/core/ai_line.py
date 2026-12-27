@@ -24,6 +24,7 @@ line is solved again once they're known. sideLeft and sideRight are the distance
 
 from __future__ import annotations
 
+import itertools
 import math
 import struct
 from dataclasses import dataclass, replace
@@ -166,11 +167,11 @@ def pace_hints(length: float, finish: float, *, unsealed=(), bends=(), end_short
         total = max(float(line.length[-1]), 1.0)
         cut = spline_fraction(length, end_short_m=end_short_m, line=line)(finish)
         steps = [(a / total, min(b / total, cut), p) for bend in bends for a, b, p in bend.sections(total)]
-        before = _lowest(before + [(a, b, p) for a, b, p in steps if b > a])
+        before = lowest(before + [(a, b, p) for a, b, p in steps if b > a])
     return before + runoff_hints(length, finish, end_short_m=end_short_m, line=line, stop_board=stop_board)
 
 
-def _lowest(sections) -> list[tuple[float, float, float]]:
+def lowest(sections) -> list[tuple[float, float, float]]:
     """(start, end, pace) sections that may overlap, as sections that don't: the lowest pace wherever two overlap,
     and neighbours of the same pace joined. In order along the line."""
     cuts = sorted({x for a, b, _ in sections for x in (a, b)})
@@ -455,7 +456,7 @@ def lap_hints(line: AiLine, road: RoadModel, *, unsealed=(), bends=()) -> list[t
                 lo, hi = max(a + shift, 0.0), min(b + shift, lap)
                 if hi > lo:
                     out.append((lo, hi, pace))
-    return _lowest([(a / lap, b / lap, p) for a, b, p in out])
+    return lowest([(a / lap, b / lap, p) for a, b, p in out])
 
 
 # Exit clearance. In game (10 Nov) AC's AI came into three of Lyell Highway reverse's bends, at 18.5, 24.4 and
@@ -844,37 +845,44 @@ def build(road: RoadModel, frame: LocalFrame, step: float = AI_POINT_SPACING_M, 
                   offset=a, centre_radius=tightest_near(d, road.d, radius_of(road.curvature, road_step)), exits=exits)
 
 
-# AC's AI plans its speed from the line's radius and never sees a speed hump (`core.speed_humps`), and a pace hint scales
-# a corner speed, so on a straight it does nothing. So the points this near a hump are given the radius of a bend taken at
-# the hump's own speed, and the AI brakes for it as for a bend.
-HUMP_REACH_M = 7.5
+# AC's AI plans its speed from the bends it finds in the line's own points and never sees a speed hump
+# (`core.speed_humps`). It ignores the radius and the speed written beside them (in game, 27 Dec 2026: the same 80-200 km/h
+# over 13 devices with either), and a pace hint only scales a bend's speed. So the line is given a small bend at each one:
+# the nearest point moves aside by `sway` and the points either side half as far the other way.
+# TRIAL, for one race on a street with 13 devices: each gets its own sway (metres) and pace, in order along the line, to see
+# what the AI answers to. The settled pair takes this list's place before the change is merged.
+HUMP_TRIAL = ((0.2, 1.0), (0.4, 1.0), (0.2, 0.4), (0.4, 0.4), (0.8, 1.0), (0.0, 0.3), (0.6, 0.4), (0.4, 0.6), (0.6, 1.0),
+              (0.4, 0.4), (0.2, 0.4), (0.8, 1.0), (0.4, 1.0))
+HUMP_BEFORE_M, HUMP_AFTER_M = 15.0, 10.0  # how far the pace holds either side of one
+HUMP_ALONE_M = 60.0  # before one that has a pace and no sway
 
 
-def over_humps(line: AiLine, humps) -> AiLine:
-    """The line slowed over speed humps: `humps` holds (east-west, north-south, km/h) of each in AC's x and z. The
-    points within HUMP_REACH_M of one get the radius the AI takes at that speed, and the speeds, gas and brake written
-    follow. Only the file changes: the line runs where it did."""
-    extra = line.extra.copy()
-    s = np.asarray(line.length, float)
-    v = extra[:, 0].copy()
-    for x, z, kmh in humps:
+def over_humps(line: AiLine, humps, *, closed: bool = False) -> tuple[AiLine, list[tuple[float, float, float]]]:
+    """The line with a small bend at each speed hump, and the pace sections there (`package.ai_hints_ini`'s fractions of
+    the line, or of the whole lap of a `closed` one). `humps` holds (east-west, north-south, km/h) of each in AC's x and z; one further than PLACE_NEAR_M from the
+    line isn't on this layout."""
+    pos, extra = line.pos.copy(), line.extra.copy()
+    left = np.column_stack([extra[:, 15], np.zeros(len(pos)), -extra[:, 13]])
+    left /= np.maximum(np.linalg.norm(left, axis=1, keepdims=True), 1e-9)
+    at = []
+    for x, z, _ in humps:
         gap = np.hypot(line.pos[:, 0] - x, line.pos[:, 2] - z)
-        near = np.abs(s - s[int(np.argmin(gap))]) <= HUMP_REACH_M
-        if gap.min() > PLACE_NEAR_M:
-            continue
-        extra[near, 4] = np.minimum(extra[near, 4], (kmh / 3.6) ** 2 / G)
-        v[near] = np.minimum(v[near], kmh / 3.6)
-    ds = np.diff(s)
-    for i in range(1, len(v)):
-        v[i] = min(v[i], math.sqrt(v[i - 1] ** 2 + 2 * 4.5 * ds[i - 1]))
-    for i in range(len(v) - 2, -1, -1):
-        v[i] = min(v[i], math.sqrt(v[i + 1] ** 2 + 2 * BRAKE * ds[i]))
-    slower = v < extra[:, 0] - 1e-9
-    dv = np.gradient(v, s) if len(s) > 1 else np.zeros(len(s))
-    extra[slower, 0] = v[slower]
-    extra[slower, 1] = np.where(dv >= -0.01, np.clip(0.4 + 6 * dv, 0, 1), 0.0)[slower]
-    extra[slower, 2] = np.where(dv < -0.01, np.clip(-4 * dv, 0, 1), 0.0)[slower]
-    return replace(line, extra=extra)
+        i = int(np.argmin(gap))
+        if gap[i] <= PLACE_NEAR_M and 2 <= i < len(pos) - 2:
+            at.append(i)
+    paces = []
+    for i, (sway, pace) in zip(sorted(set(at)), itertools.cycle(HUMP_TRIAL)):
+        for k, by in ((i - 1, -sway / 2), (i, sway), (i + 1, -sway / 2)):
+            pos[k] += by * left[k]
+            extra[k, 5:7] += (-by, by)
+        if pace < 1.0:
+            paces.append((i, HUMP_BEFORE_M if sway else HUMP_ALONE_M, pace))
+    seg = np.linalg.norm(np.diff(pos, axis=0), axis=1)
+    extra[:-1, 12] = seg
+    out = replace(line, pos=pos, extra=extra, length=np.concatenate([[0.0], np.cumsum(seg)]))
+    total = out.lap if closed else float(out.length[-1])
+    return out, [(max(out.length[i] - before, 0.0) / total, min(out.length[i] + HUMP_AFTER_M, total) / total, pace)
+                 for i, before, pace in paces]
 
 
 def _laps(a: float, b: float, lap: float, offset: float, length: float) -> list[float]:

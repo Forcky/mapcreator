@@ -195,21 +195,24 @@ def test_an_index_says_whether_it_keeps_speed_humps(tmp_path):
     assert not index.has_traffic_calming(old)
 
 
-def test_ai_cars_slow_down_for_a_hump_on_a_straight_and_the_line_stays_put():
+def test_the_ai_line_has_a_small_bend_and_a_slower_pace_at_a_hump(monkeypatch):
     n = 201
     pos = np.column_stack([np.arange(n) * 5.0, np.zeros(n), np.zeros(n)])
     extra = np.zeros((n, ai_line.EXTRA_FIELDS))
-    extra[:, 0], extra[:, 1], extra[:, 4] = 36.0, 0.4, 1000.0
+    extra[:, 5], extra[:, 6], extra[:, 12], extra[:, 13] = 3.0, 4.0, 5.0, 1.0  # driven east: north, AC's -z, is on its left
     line = ai_line.AiLine(pos=pos, length=pos[:, 0].copy(), extra=extra)
-    out = ai_line.over_humps(line, [(502.0, 0.5, 45.0), (502.0, 300.0, 45.0)])  # the second isn't on this layout
-    slow = np.flatnonzero(out.extra[:, 4] < 1000)
-    assert pos[slow, 0].tolist() == [495.0, 500.0, 505.0]
-    assert out.extra[slow, 4] == pytest.approx(12.5 ** 2 / 9.81) and out.extra[slow, 0] == pytest.approx(12.5)
-    braking = (pos[:, 0] > 440) & (pos[:, 0] < 490)
-    assert (out.extra[braking, 2] > 0).all() and (out.extra[braking, 1] == 0).all()
-    assert out.extra[pos[:, 0] < 420, 0] == pytest.approx(36.0) and out.extra[-1, 0] == pytest.approx(36.0)
-    assert np.array_equal(out.pos, line.pos) and (line.extra[:, 4] == 1000).all()
-    assert np.array_equal(ai_line.over_humps(line, []).extra, line.extra)
+    monkeypatch.setattr(ai_line, "HUMP_TRIAL", ((0.4, 0.5),))
+    out, paces = ai_line.over_humps(line, [(502.0, 0.5, 45.0), (502.0, 300.0, 45.0)])  # the second isn't on this layout
+    moved = np.flatnonzero(np.abs(out.pos - pos).max(axis=1) > 0)
+    assert pos[moved, 0].tolist() == [495.0, 500.0, 505.0]
+    assert out.pos[moved, 2] == pytest.approx([0.2, -0.4, 0.2]) and np.array_equal(out.pos[:, :2], pos[:, :2])
+    assert out.extra[100, 5:7] == pytest.approx([2.6, 4.4])  # the same edges, from where the line is now
+    assert out.length[-1] == pytest.approx(1000.0, abs=0.1) and (np.diff(out.length) >= 5.0 - 1e-9).all()
+    ((a, b, pace),) = paces
+    assert pace == 0.5 and (a * 1000, b * 1000) == pytest.approx((485.0, 510.0), abs=0.2)
+    assert (line.pos == pos).all()
+    alone, none = ai_line.over_humps(line, [])
+    assert np.array_equal(alone.pos, pos) and none == []
 
 
 def test_the_speed_ai_cars_cross_each_kind_at():
