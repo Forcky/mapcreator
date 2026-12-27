@@ -123,6 +123,14 @@ def beside_road(centre_xy: np.ndarray, heading: np.ndarray, left: np.ndarray, ri
     return shapely.union_all(shapely.make_valid(quads))
 
 
+def bands(centre_xy: np.ndarray, heading: np.ndarray, inner: np.ndarray, outer: np.ndarray, on: np.ndarray) -> list:
+    """The ground from `inner` to `outer` metres left of the route's line (right of it, where they're negative), a shape for
+    each run of the stations `on`."""
+    xy, side = np.asarray(centre_xy, float)[:, :2], np.column_stack([-np.sin(heading), np.cos(heading)])
+    ends = np.flatnonzero(np.diff(np.concatenate([[False], on, [False]]).astype(int))).reshape(-1, 2)
+    return [beside_road(xy[a:b], heading[a:b], outer[a:b], -inner[a:b]) for a, b in ends if b - a > 1]
+
+
 def paths(found: list[Street], centre_xy: np.ndarray, built: shapely.Geometry | None = None) -> dict[str, list]:
     """The ground the footpaths and bike paths beside the route cover, by CONCRETE, SEALED (asphalt) and BARE. `built`: the
     road with its verges and footpaths (`beside_road`), which keep their own."""

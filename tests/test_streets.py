@@ -312,6 +312,21 @@ def test_a_path_starts_behind_a_street_s_built_footpath():
     assert ground.intersects(box(149, -5.1, 151, 0)) and not ground.intersects(box(149, -4.99, 151, 0))
 
 
+def test_a_made_up_footpath_is_drawn_behind_its_nature_strip():
+    n = len(ROAD)
+    on = (np.arange(n) > 20) & (np.arange(n) < 60)
+    sec = {"half_left": np.full(n, 3.0), "half_right": np.full(n, 3.0), "kerb_left": np.ones(n), "kerb_right": np.ones(n),
+           "path_left": np.full(n, 3.0), "path_right": np.full(n, 2.0), "paved_left": np.zeros(n), "paved_right": np.zeros(n),
+           "concrete_left": np.ones(n, bool), "concrete_right": np.zeros(n, bool),
+           "walk_left": np.where(on, 1.2, 0.0), "walk_right": np.where(on, 1.2, 0.0)}
+    drawn = mesh_stage.beside_paths(object(), None, {"xy": ROAD, "heading": np.zeros(n)}, sec)
+    near = 3 + kerbs.CHANNEL_M
+    for kind, a, b in ((streets.CONCRETE, near + 3, near + 4.2), (streets.SEALED, -near - 3.2, -near - 2)):
+        (shape,) = drawn[kind]
+        x0, y0, x1, y1 = shape.bounds
+        assert np.allclose((y0 - ROAD[0, 1], y1 - ROAD[0, 1]), (a, b)) and np.allclose((x0, x1), ROAD[[21, 59], 0])
+
+
 def test_a_source_that_fails_costs_the_paths_not_the_track():
     class Region:
         @staticmethod
