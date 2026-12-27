@@ -26,7 +26,7 @@ Tracks are made by rules, not by hand, and most roads haven't been driven in the
 - **The detail depends on the data.** Where the only height data is on a 30 m grid, the road comes out smoother than the real one.
 - **What isn't mapped is estimated,** such as farm fences and houses' driveways. Each track's `ATTRIBUTION.txt` says what's an estimate.
 
-[docs/known-issues.md](docs/known-issues.md) lists what we know about. If you find something wrong on a track, [open an issue](https://github.com/Forcky/mapcreator/issues) and say which road it is.
+[docs/known-issues.md](docs/known-issues.md) lists what we know about. If you find something wrong on a track you've built, use the "Something's wrong on this track" button on its page, or [open an issue](https://github.com/Forcky/mapcreator/issues) and say which road it is.
 
 ## What you need to drive one
 
