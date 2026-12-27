@@ -36,6 +36,7 @@ import numpy as np
 import shapely
 
 from mapcreator.config import Settings
+from mapcreator.core import canopies
 from mapcreator.core import combined
 from mapcreator.core import damp as damp_core
 from mapcreator.core import mesh as base_mesh
@@ -64,7 +65,7 @@ from mapcreator.pipeline import drawn_once, mesh_stage, profile_stage, race_trac
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.esa import worldcover
 from mapcreator.providers.meta import canopy as meta_canopy
-from mapcreator.providers.base import OSM_BUILDING_HEIGHTS, OSM_BUILDINGS
+from mapcreator.providers.base import OSM_BUILDING_HEIGHTS, OSM_BUILDINGS, OSM_FUEL
 from mapcreator.regions import job_region
 
 log = logging.getLogger(__name__)
@@ -130,6 +131,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     footprints: list = []
     records: list = []  # the footprints as `core.buildings.Building`s: kind, levels, height, roof shape
     buildings_note = None
+    stations: list = []  # petrol stations, as mapped (`core.canopies`)
     if region.buildings is not None:
         bbox = centre.buffer(scenery.BUILDING_REACH_M).bounds
         try:
@@ -142,13 +144,17 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             records, buildings_note = [], "unavailable"
         records = scenery.select_buildings(records, xy, building_clear, scenery.BUILDING_REACH_M)
         footprints = [b.poly for b in records]
+        stations = mesh_stage.petrol_stations(region, settings, xy) if records else []
+        if canopies.mark_fuel(records, stations) or canopies.grounds(stations):
+            attributions.append(OSM_FUEL)
         if footprints:
             attributions += buildings_core.credits({b.source for b in records}, region)
             if any(b.osm for b in records) and OSM_BUILDINGS not in attributions:
                 attributions.append(OSM_BUILDING_HEIGHTS)
             combined.write(work.stage(STAGE), "buildings", _combined_buildings(records, region), region.to_lonlat())
     # Trees stay out of every footprint chosen, even one a side road takes out, so the trees elsewhere don't change.
-    built = shapely.unary_union([b.buffer(3.0) for b in footprints]) if footprints else None
+    built = (shapely.unary_union([b.buffer(3.0) for b in footprints] + canopies.forecourts(stations, records))
+             if footprints else None)
     keep_buildings = None
     if (mouths or rings or crossing or ramps) and footprints:
         side_roads = side_roads_zone(scenery.BUILDING_CLEAR_M)
@@ -370,11 +376,19 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         keep_trees = ~in_rows if keep_trees is None else keep_trees & ~in_rows
         own_rows = before - int(keep_trees.sum())
 
+    boards = []  # petrol stations' price boards, clear of all that's kept clear for a side road or a driveway too
+    if stations and race_area is None:
+        beside = [building_clear, junctions.zone(drive, c["s"], xy, 1.0)]
+        if mouths or rings or crossing or ramps:
+            beside.append(side_roads_zone(scenery.BUILDING_CLEAR_M))
+        kept = records if keep_buildings is None else [b for b, k in zip(records, keep_buildings) if k]
+        boards = canopies.price_boards(stations, kept, xy, shapely.union_all([z for z in beside if z is not None]),
+                                       [b.poly for b in kept])
     building_summary: dict = {}
     meshes = scenery.building_meshes(records, dem.sample, frame, rng, keep=keep_buildings, summary=building_summary,
                                      centre_xy=xy, drawn_ground=base_mesh.beside_road(
                                          xy, c["z"], c["heading"], sec, kerbed.ribbon() if kerbed else None,
-                                         dem.sample))
+                                         dem.sample), boards=boards)
 
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,
                                          blocked=_with(on_ways, island_edges))
@@ -1140,9 +1154,9 @@ def _farm_rows(farmed, region, job: Job, c, sec, trees_xy: np.ndarray, ground, f
     track stage (`FARM_STRIPS`): a summary, {} where there are none, and the trunks' colliders."""
     for name in (FARM_ROWS, FARM_STRIPS):
         (out / name).unlink(missing_ok=True)
-    if farmed is None:
+    if farmed is None or not farm_rows.within_reach(farmed.farms, c["xy"]):
         return {}, []
-    xy, off = c["xy"], shapely.unary_union(blocked)
+    xy, off = c["xy"], shapely.unary_union(blocked)  # seconds in a town
     planned = farm_rows.strips(farmed.farms, xy, off, trees_xy)
     rng = np.random.default_rng(_seed(job) ^ FARM_SEED)
     placed = farm_rows.trees(farmed.farms, xy, c["s"], off, trees_xy, rng)

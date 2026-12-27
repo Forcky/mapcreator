@@ -14,6 +14,8 @@ TASVEG) are read once, by whichever stage asks first, and the other takes its pa
 (`providers.corridor_memo`, which loads under a lock per map). It's cleared when the two finish, and again when
 the build's stages do, so a worker keeps nothing from one job to the next. Both write their own stage folder,
 and the on-disk caches they share write atomically.
+
+What a stage frees is handed back to the system as it ends (`mapcreator.memory`), so the next doesn't work on top of it.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
+from mapcreator import memory
 from mapcreator.config import Settings
 from mapcreator.job import Job
 from mapcreator.pipeline import race_track
@@ -54,6 +57,7 @@ def run_stages(stages: dict[str, Stage], names: list[str], job: Job, settings: S
                         results[n] = result
                         on_result(n, result, seconds)
                 corridor_memo.clear()  # only these two share reads; the later stages needn't hold them
+                memory.give_back()
                 i += len(TOGETHER)
                 continue
             on_stage(name)
@@ -69,4 +73,5 @@ def run_stages(stages: dict[str, Stage], names: list[str], job: Job, settings: S
 def _timed(stage: Stage, job: Job, settings: Settings, work: WorkDir) -> tuple[dict, float]:
     t0 = time.perf_counter()
     result = stage(job, settings, work)
+    memory.give_back()
     return result, time.perf_counter() - t0
