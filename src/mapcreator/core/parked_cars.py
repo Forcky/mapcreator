@@ -94,6 +94,7 @@ def model(b: int, c: int, far: bool = False) -> tuple[np.ndarray, np.ndarray, np
         roofed = [s.roof is not None for s in st]
         st = [s for k, s in enumerate(st) if k in (0, len(st) - 1) or any(roofed[max(0, k - 1):k + 2])]
     pos, uv, faces, groups = [], [], [], []
+    above = []  # the faces of the bonnet, roof, boot and glass
 
     def quad(pts, uvs, group=None) -> None:
         k = len(pos)
@@ -127,6 +128,7 @@ def model(b: int, c: int, far: bool = False) -> tuple[np.ndarray, np.ndarray, np
         glass = (f.roof is None) != (r.roof is None)
         tray = body.name in TRAY and f.z <= TRAY[body.name][0] and r.z >= TRAY[body.name][1]
         quad(top, flat("glass" if glass else "dark" if tray else f"paint{c}", 4), None if glass else "top")
+        above.extend((len(faces) - 2, len(faces) - 1))
     for s, end in ((st[0], "front"), (st[-1], "rear")):
         half = ring(s)[:-1]
         for (xa, ya), (xb, yb) in zip(half[:-1], half[1:]):
@@ -162,6 +164,7 @@ def model(b: int, c: int, far: bool = False) -> tuple[np.ndarray, np.ndarray, np
     out[:, 2] *= 0.35  # a car is longer than it's wide: a side's outward is sideways, not to its end
     ends = np.abs(n[:, 2]) > 0.8 * np.linalg.norm(n, axis=1)
     towards = np.where(ends, n[:, 2] * out[:, 2], n[:, 0] * out[:, 0] + n[:, 1] * out[:, 1])
+    towards[above] = n[above, 1]  # a low nose is under the car's middle, and still faces up
     n[towards < 0] *= -1
     t[towards < 0] = t[towards < 0][:, ::-1]
     # Smooth over each group's shared corners; flat elsewhere.
