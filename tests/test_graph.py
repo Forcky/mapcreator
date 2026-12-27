@@ -80,3 +80,44 @@ def test_a_lap_of_a_raceway_takes_no_short_cut_over_its_service_roads():
     assert {on_it.ways[i]["id"] for i in on_it.seg_way} == {10}
     from_the_road = graph.route(g, np.array([[50.0, 0.0], [200.0, 40.0]]))  # a point on the service road wants it
     assert 11 in {from_the_road.ways[i]["id"] for i in from_the_road.seg_way}
+
+
+# A side street up from the middle of the main road, and one further point on it 30 m up.
+MOUTH = {1: (0, 0), 2: (100, 0), 3: (200, 0), 4: (100, 60)}
+SIDE = [(12, [4, 2], {"highway": "service"}), (10, [1, 2, 3], {"highway": "secondary"})]
+
+
+@pytest.mark.parametrize("up", [0.3, 3.0, 7.0])
+def test_a_waypoint_at_a_side_streets_mouth_is_on_the_road_it_leaves(up):
+    """27 Dec 2026: a point 0.2 m from the middle of Hawkesbury Road, by a car park's entrance, was put on the entrance,
+    and the build refused the route for driving in and back out of it."""
+    g = graph.build(_osm(MOUTH, SIDE), IDENT)
+    r = graph.route(g, np.array([[10.0, 0.0], [100.0, up], [190.0, 0.0]]))
+    assert np.abs(r.xy[:, 1]).max() == 0
+    assert np.hypot(*np.diff(r.xy, axis=0).T).sum() == pytest.approx(180.0)
+    assert r.retraced_m == 0
+
+
+def test_a_waypoint_further_up_a_side_street_stays_there():
+    g = graph.build(_osm(MOUTH, SIDE), IDENT)
+    r = graph.route(g, np.array([[10.0, 0.0], [100.0, 20.0]]))
+    assert r.xy[-1] == pytest.approx([100.0, 20.0])
+    r = graph.route(g, np.array([[10.0, 0.0], [100.0, 20.0], [190.0, 0.0]]))
+    assert np.hypot(*np.diff(r.xy, axis=0).T).sum() == pytest.approx(220.0)
+
+
+def test_a_waypoint_near_a_bend_or_a_road_running_alongside_stays_where_it_is():
+    """Only a junction of the point's own road takes it: not a corner of the line, nor another road's junction."""
+    g = graph.build(_osm({**MOUTH, 5: (50, 4), 6: (150, 4)}, [*SIDE, (13, [5, 6], {"highway": "service"})]), IDENT)
+    r = graph.route(g, np.array([[60.0, 4.0], [98.0, 4.0]]))
+    assert r.xy[-1] == pytest.approx([98.0, 4.0])
+    g = graph.build(_osm(MOUTH, [(10, [1, 2, 3], {"highway": "secondary"})]), IDENT)
+    r = graph.route(g, np.array([[10.0, 0.0], [95.0, 0.0]]))
+    assert r.xy[-1] == pytest.approx([95.0, 0.0])
+
+
+def test_a_circuits_points_keep_their_place_near_a_link():
+    """They give the start line's place: only a point on the junction itself (ON_NODE_M) is moved to it."""
+    g = graph.build(_osm(MOUTH, [(10, [1, 2, 3], {"highway": "raceway"}), (12, [4, 2], {"highway": "raceway"})]), IDENT)
+    r = graph.route(g, np.array([[95.0, 0.0], [190.0, 0.0]]))
+    assert r.xy[0] == pytest.approx([95.0, 0.0])
