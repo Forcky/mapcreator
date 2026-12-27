@@ -573,6 +573,19 @@ def test_a_deck_is_visual_with_invisible_colliders_on_its_piers_and_abutments():
     assert stats["vertices"] < 4000  # about the research's estimate for a 50 m deck
 
 
+def test_an_abutment_reaches_the_ground_as_built_where_it_lies_lower_than_the_dem():
+    """The corner of one over a road in Queensland (Dec 2026) hung 1.6 m over the slope beside the road."""
+    p = over_plan()
+    ground = cr.GroundUnderDecks(type("Dem", (), {"sample": staticmethod(embankment())})(), p["decks"])
+    foot = {}
+    for name, built in (("dem", None), ("cut", lambda e, n: ground.sample(e, n) - 1.6), ("none", lambda e, n: np.nan * e),
+                        ("higher", lambda e, n: ground.sample(e, n) + 1.0)):
+        ms, _ = cr.decks(p, FRAME, ground.sample, built)
+        foot[name] = [m.positions[:, 1].min() for m in ms if m.name in ("1WALL_ABUT_X0", "BRIDGE_X0_CONCRETE")]
+    assert foot["cut"] == pytest.approx([h - 1.6 for h in foot["dem"]], abs=0.01)
+    assert foot["none"] == foot["dem"] == foot["higher"]
+
+
 def test_a_deck_s_faces_point_outwards_and_its_underside_down():
     _, _, _, ms, _ = deck_scene()
     by = {m.name: m for m in ms}
