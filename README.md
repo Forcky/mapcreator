@@ -26,7 +26,7 @@ Tracks are made by rules, not by hand, and most roads haven't been driven in the
 - **The detail depends on the data.** Where the only height data is on a 30 m grid, the road comes out smoother than the real one.
 - **What isn't mapped is estimated,** such as farm fences and houses' driveways. Each track's `ATTRIBUTION.txt` says what's an estimate.
 
-[docs/known-issues.md](docs/known-issues.md) lists what we know about. If you find something wrong on a track you've built, use the "Something's wrong on this track" button on its page, or [open an issue](https://github.com/Forcky/mapcreator/issues).
+[docs/known-issues.md](docs/known-issues.md) lists what we know about. If you find something wrong on a track, [open an issue](https://github.com/Forcky/mapcreator/issues) and say which road it is.
 
 ## What you need to drive one
 
@@ -44,7 +44,7 @@ The site keeps some [ready-made tracks](https://app.mapcreator.com.au/tracks.htm
 
 ## What's on a track
 
-- **The road:** width, lanes and surface from OpenStreetMap, on real elevation, with camber. Unsealed roads have less grip. In the shade of wet forest the road is damp and a little slippery. Such a track also comes with a dry version of each layout, for a hot day.
+- **The road:** width, lanes and surface from OpenStreetMap, on real elevation, with camber. Sealed roads show their wear, such as wheel tracks, patches and sealed cracks. Unsealed roads have less grip. In the shade of wet forest the road is damp and a little slippery. Such a track also comes with a dry version of each layout, for a hot day.
 - **Junctions:** side roads, roundabouts with splitter islands, slip lanes and forks; traffic lights, street names, lane arrows, school zones, and the signs that are mapped.
 - **Bridges and tunnels:** open decks with piers, stone arches on old masonry bridges, footbridges, fords, and the roads and railways that cross over or under.
 - **Town streets:** kerbs, footpaths, driveways, letterboxes, parking bays, bus stops, benches, post boxes, street lights, and, if you ask for them, the speed humps and raised crossings on the map. A street tree is drawn as its species where a council or the map names it: palms, Norfolk Island pines, planes, jacarandas.
@@ -111,7 +111,7 @@ Each stage writes its output to disk and can be rerun on its own. See [docs/arch
 ## Data principles
 
 - Only sources whose licences allow building and redistributing derived tracks: OpenStreetMap and Microsoft's building outlines (both ODbL), Creative Commons BY data, most of it governments', and CC0 textures. See [docs/data-sources.md](docs/data-sources.md).
-- No Google, Esri, Bing or Mapbox content. Their terms forbid this use whether or not anyone pays. The one exception is Microsoft's building outlines, used for houses nobody else has mapped. Microsoft traced them from satellite pictures, its Bing Maps' among them, and gives the outlines away under the ODbL (`providers/overture/buildings.py`). The pictures themselves aren't used.
+- No Google, Esri, Bing or Mapbox content. Their terms forbid this use whether or not anyone pays. The one exception is Microsoft's building outlines, used for buildings nobody else has mapped. Microsoft traced them from satellite pictures, its Bing Maps' among them, and gives the outlines away under the ODbL (`providers/overture/buildings.py`). The pictures themselves aren't used.
 - Every track carries an `ATTRIBUTION.txt` and a `centreline.geojson` (ODbL) for the road data it was built from, and a `combined_data.geojson` (ODbL) where it mixes OpenStreetMap's data with other sources'. If you share a track, keep those files with it.
 
 ## Run your own copy of the site
