@@ -721,7 +721,7 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
     # The councils' own kerb lines, where there are any (phase 2's data): they say, and the rule fills in.
     one_way = np.array([_oneway(t) for t in run_tags], bool)[run]
     divided = np.array(divided_runs, bool)[run] if len(run_tags) else np.zeros(n, bool)
-    faces, bare, council_sources = _council(s, xy, heading, speed_ok & ~hard, council, one_way, divided, half_l + half_r)
+    faces, bare, council_sources, moved_l = _council(s, xy, heading, speed_ok & ~hard, council, one_way, divided, half_l + half_r)
     said = np.isfinite(faces["L"]) | np.isfinite(faces["R"])
     unkerbed = bare["L"] & bare["R"]
     # Then a road authority's survey of which sides have one, where no council line says.
@@ -832,7 +832,9 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
         footways = footways(stretch_boxes(xy, kerbed))
     if footways is not None and footways.areas and len(idx):
         for side, sign, half in (("L", 1.0, new_l), ("R", -1.0, new_r)):
-            wide, made, starts = council_paths(xy[idx], sign * nrm[idx], (half + CHANNEL_M)[idx], footways)
+            # From the council's own kerb, where the road was moved to the middle of its kerbs (`_centred`).
+            theirs = (half + CHANNEL_M + sign * moved_l)[idx]
+            wide, made, starts = council_paths(xy[idx], sign * nrm[idx], theirs, footways)
             wide, there = _settled(wide, np.isfinite(wide))
             made, said_so = _settled(made, np.isfinite(made))
             starts, _ = _settled(starts, np.isfinite(starts))
@@ -965,10 +967,11 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
 
 
 def _council(s, xy, heading, candidates: np.ndarray, council, one_way: np.ndarray, divided: np.ndarray,
-             today: np.ndarray) -> tuple[dict, dict, set]:
+             today: np.ndarray) -> tuple[dict, dict, set, np.ndarray]:
     """The councils' kerb faces (distance from the centreline, NaN where none) and unkerbed edges per side and station,
     settled over PATH_WINDOW samples as the footpaths are, along `candidates` (the stations a kerb may stand on); and
-    the councils they came from. Nothing (all NaN, none bare) without council lines. A `divided` road's other carriageway
+    the councils they came from; and how far to the left of a kerb's place here the council's own line is (`_centred`).
+    Nothing (all NaN, none bare) without council lines. A `divided` road's other carriageway
     has its own (`_own_carriageway`; `today`: the road's width, lip to lip), the road is centred between those left
     (`_centred`) and short breaks are bridged (`_bridged`). Where a source tells its islands' kerbs apart, they count on a
     one-way road alone (`one_way`: the median beside a divided road's carriageway): in the middle of a two-way road an
@@ -976,11 +979,12 @@ def _council(s, xy, heading, candidates: np.ndarray, council, one_way: np.ndarra
     n = len(s)
     faces = {side: np.full(n, np.nan) for side in "LR"}
     bare = {side: np.zeros(n, bool) for side in "LR"}
+    moved = np.zeros(n)
     if council is None or not candidates.any():
-        return faces, bare, set()
+        return faces, bare, set(), moved
     got = council(stretch_boxes(xy, candidates))
     if got is None or not got.lines:
-        return faces, bare, set()
+        return faces, bare, set(), moved
     step = float(s[1] - s[0]) if n > 1 else 1.0
     every = max(int(round(PATH_SAMPLE_M / step)), 1)
     idx = np.flatnonzero(candidates)[::every]
@@ -988,6 +992,10 @@ def _council(s, xy, heading, candidates: np.ndarray, council, one_way: np.ndarra
                           got.kind("island"), one_way[idx])
     own = _own_carriageway({side: face for side, (face, _) in sides.items()}, divided[idx], today[idx])
     sides = _centred({side: (own[side], edge) for side, (_, edge) in sides.items()}, idx * step)
+    off = np.where(np.isfinite(own["L"]), own["L"] - sides["L"][0], sides["R"][0] - own["R"])
+    if np.isfinite(off).any():
+        at = np.flatnonzero(np.isfinite(off))
+        moved = np.where(candidates, np.interp(np.arange(n), idx[at], off[at]), 0.0)
     for side, (face, edge) in sides.items():
         settled, ok = _settled(face, np.isfinite(face))
         sample = _bridged(np.where(ok, settled, np.nan), edge, idx * step)
@@ -996,7 +1004,7 @@ def _council(s, xy, heading, candidates: np.ndarray, council, one_way: np.ndarra
         within = np.abs(idx[near] - np.arange(n)) <= every  # held only between samples, not past a candidate's end
         faces[side] = np.where(candidates & within, sample[near], np.nan)
         bare[side] = candidates & within & (bare_share[near] >= 0.5) & ~np.isfinite(faces[side])
-    return faces, bare, set(got.sources)
+    return faces, bare, set(got.sources), moved
 
 
 def _own_carriageway(faces: dict, divided: np.ndarray, today: np.ndarray) -> dict:

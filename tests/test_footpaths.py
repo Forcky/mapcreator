@@ -13,7 +13,7 @@ from mapcreator.pipeline import section_stage
 from mapcreator.providers.base import OSM
 from mapcreator.providers.councils import footpaths as fp
 from mapcreator.providers.councils import kerb_lines as kl
-from tests.test_kerbs import plan_of
+from tests.test_kerbs import council_at, plan_of
 
 FACE = plan_of().half["L"][500] + kerbs.CHANNEL_M
 
@@ -71,6 +71,18 @@ def test_a_footpath_osm_has_behind_a_nature_strip_stays_there():
     assert p.summary["no_footpath_m"]["L"] == 0
     surveyed = planned(strip(0, 2.4), footpaths=lambda boxes: mapped)  # the council has it at the kerb
     assert not surveyed.strip["L"].any() and surveyed.paved["L"][500] == pytest.approx(2.4, abs=0.05)
+
+
+def test_footpaths_are_measured_from_the_council_s_kerb_where_the_road_is_centred_between_them():
+    def at(near, far, side):
+        y = sorted((side * near, side * far))
+        return shapely.box(0, y[0], 1000, y[1]), True
+
+    p = planned(at(5.0, 7.4, 1), at(2.8, 5.3, -1), council=council_at(5.0, 2.8), footpaths=lambda boxes: [
+        streets.Street(shapely.LineString([(0, 7.5), (1000, 7.5)]), 1.5, streets.PATH, streets.SEALED)])
+    assert p.half["L"][500] == pytest.approx(3.9 - kerbs.CHANNEL_M, abs=0.05)  # 1.1 m in from the council's line
+    assert not p.strip["L"].any() and p.paved["L"][500] == pytest.approx(2.4, abs=0.05)
+    assert p.paved["R"][500] == pytest.approx(2.5, abs=0.05)
 
 
 def test_without_areas_the_plan_is_as_it_was():
