@@ -1674,8 +1674,8 @@ class _TopNear:
 
     BLOCK_M = 100.0
 
-    def __init__(self, meshes: list, frame: LocalFrame, prefixes: tuple[str, ...]):
-        self.frame, self.prefixes = frame, prefixes
+    def __init__(self, meshes: list, frame: LocalFrame, prefixes: tuple[str, ...], block_m: float = BLOCK_M):
+        self.frame, self.prefixes, self.BLOCK_M = frame, prefixes, block_m
         self.meshes = [m for m in meshes if m.name.startswith(prefixes) and len(m.positions)]
         self.lo = np.array([m.positions[:, [0, 2]].min(axis=0) for m in self.meshes]).reshape(-1, 2)
         self.hi = np.array([m.positions[:, [0, 2]].max(axis=0) for m in self.meshes]).reshape(-1, 2)
@@ -1918,6 +1918,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if bridge_faults and decks.tighten(bridge_faults):
         # An open deck the ground stands too near is tried once more with the ground beside it held closer.
         log.info("open decks tried again, the ground beside them held closer: %s", bridge_faults)
+        rb, (built, ring_built), water, meshes, closed = rebuild()
+        bridge_faults = (bridges_core.faults(decks.records(rb), meshes, frame)
+                         | bridges_core.holes_beside(decks, meshes, frame))
+    if bridge_faults and decks.shorten(bridge_faults, bridges_core.ground_near(decks.records(rb), meshes, frame)):
+        # Then with only the stretch by those places on the ground, the rest of it left open.
+        log.info("open decks cut short where the ground stands too near them: %s",
+                 {b["id"]: [b["cut_short_from"], b["open_rows"]] for b in decks.bridges if b["id"] in decks.short})
         rb, (built, ring_built), water, meshes, closed = rebuild()
         bridge_faults = (bridges_core.faults(decks.records(rb), meshes, frame)
                          | bridges_core.holes_beside(decks, meshes, frame))
