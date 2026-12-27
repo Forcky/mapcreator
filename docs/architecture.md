@@ -87,12 +87,14 @@ src/mapcreator/
                wa/: Main Roads WA's open road data: speed limits
                dcceew/: NVIS vegetation; abares/: land use; silo/: climate (national)
                councils/: kerbs, parking and street trees from five city councils
+               linz/, nzta/, landcare/: New Zealand's heights, trees, buildings and parcels, speed limits, and land cover
                ga/: DEM-S and 5 m LiDAR elevation, rivers (national); esa/: WorldCover (national tree cover); meta/: canopy extent mask
                osm/: graph (routing), index (local SQLite index), roads (index or Overpass), overpass (development),
                features (rivers, landmarks, vineyards and the like)
                venues/: facts about particular race tracks, a module each
                parcels, speed_zones, road_survey: what the states' parcel, speed zone and road survey readers share
   regions/     bounding box → providers and CRS; Tasmania, then the national fallback by MGA zone
+               new_zealand: a trial, for job files only (`docs/new-zealand.md`)
   pipeline/    one module per stage, wiring providers to core; STAGE_NAMES
   cli/         `mapcreator build job.json` and per-stage commands
   service/     the hosted service: web API + job queue (api, db), route previews (routing), settings,

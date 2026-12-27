@@ -24,6 +24,8 @@ Regions are checked in order, best data first:
   route's mean longitude, so a route may cross a zone boundary (the Great
   Ocean Road crosses 144°E); over a route of tens of kilometres the extra
   scale error is a few parts in 10,000.
+- New Zealand (`regions.new_zealand`), as a trial: `job_region` knows it, and `region_for`, which the hosted
+  service asks first, doesn't.
 
 Every stage asks `job_region(job.waypoints)`, so they all agree on the CRS.
 """
@@ -40,6 +42,8 @@ import shapely
 from pyproj import Transformer
 
 from mapcreator.config import Settings
+from mapcreator.core.road_rules import AUSTRALIA as AUSTRALIAN_RULES
+from mapcreator.core.road_rules import RoadRules
 from mapcreator.providers.base import (LONLAT_CRS, OSM, OSM_BUILDINGS, OSM_CROPS, OSM_LANDMARKS, OSM_POWER, OSM_WATER,
                                           Attribution)
 
@@ -203,6 +207,11 @@ class Region:
     # The sources among them that list the signs with towns' names too: no name is made up where one has any sign.
     posted_signs_with_names: frozenset[str] = frozenset()
     road_points_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
+    # The heights of the land past the track's own ground (settings, the region's CRS, how many of the model's cells to one:
+    # `scenery_stage.HORIZON_CELLS`; 0 as it is), and their credit; None: Geoscience Australia's DEM-S.
+    far_heights: Callable[[Settings, int, int], tuple] | None = None
+    # The country's own marker posts and speed signs (`core.furniture`), and whether Australia's signs stand.
+    rules: RoadRules = AUSTRALIAN_RULES
     country: str = "Australia"
     state: str = ""
     height_datum: str = "AHD"
@@ -1620,10 +1629,11 @@ def _osm_power(epsg: int) -> Callable[[tuple, Settings], list]:
     return lines
 
 
-def _osm_waterways(epsg: int) -> Callable[..., list]:
+def _osm_waterways(epsg: int, australian: bool = True) -> Callable[..., list]:
     """Rivers, lakes and dams from the local OSM index (`providers.osm.waterways`), less those ESA WorldCover sees as
     dry; none without an index. Without WorldCover, only those tagged as dry are left out. Then the rivers Geoscience
-    Australia's map says run all year (`providers.ga.watercourses`), where OSM has no water area and doesn't say."""
+    Australia's map says run all year (`providers.ga.watercourses`), where OSM has no water area and doesn't say, unless
+    the region isn't `australian`."""
 
     def waterways(centre_xy, reach_m: float, settings: Settings) -> list:
         if not settings.osm_index:
@@ -1633,7 +1643,7 @@ def _osm_waterways(epsg: int) -> Callable[..., list]:
         near = shapely.LineString(centre_xy).buffer(reach_m)
         found = osm_water.query(settings.osm_index, near.bounds, epsg)
         drawn = select(found, near, centre_xy, reach_m, settings)
-        return drawn + perennial(found, drawn, near, settings)
+        return drawn + perennial(found, drawn, near, settings) if australian else drawn
 
     def perennial(found, drawn, near, settings: Settings) -> list:
         from mapcreator.providers.ga import watercourses as ga
@@ -1966,5 +1976,12 @@ def same_region(points: list[tuple[float, float]]) -> Region:
 
 
 def job_region(waypoints) -> Region:
-    """The region a job's pipeline works in, from its waypoints (anything with .lon and .lat)."""
-    return same_region([(w.lon, w.lat) for w in waypoints])
+    """The region a job's pipeline works in, from its waypoints (anything with .lon and .lat). New Zealand
+    (`regions.new_zealand`) is only here: a job file can ask for a road there, and the service, which asks `region_for` first,
+    refuses one until it's opened."""
+    points = [(w.lon, w.lat) for w in waypoints]
+    from mapcreator.regions import new_zealand
+
+    if points and all(new_zealand.NEW_ZEALAND.contains(*p) for p in points):
+        return new_zealand.NEW_ZEALAND
+    return same_region(points)
