@@ -33,8 +33,7 @@ def every_material() -> set[str]:
            start_lights.STEEL, start_lights.BLACK, start_lights.GREEN, "kerb_lip", "racepaint", "brakeboard",
            pit_lane.ASPHALT, pit_lane.CONCRETE, pit_lane.WALLS, pit_lane.BOARDS,
            pit_buildings.DOORS, pit_buildings.PANEL, pit_buildings.GLASS, pit_buildings.ROOF,
-           far_ground.OPEN, far_ground.TREES, far_ground.WATER, landmarks.WHITE, landmarks.STEEL, landmarks.CONCRETE,
-           landmarks.BRICK, landmarks.DARK,
+           *far_ground.MATERIALS, landmarks.WHITE, landmarks.STEEL, landmarks.CONCRETE, landmarks.BRICK, landmarks.DARK,
            "gravel_trap", "run_off", "race_link", "race_cone", "marshal_post", rubber.ITEM, stands.FRAME, stands.BENCH,
            paddock.SEAL, paddock.CONCRETE, paddock.GRAVEL, paddock.GRAVEL_ROAD, paddock.DIRT_ROAD}
     for code in police_car.JURISDICTIONS:

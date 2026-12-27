@@ -29,7 +29,8 @@ the road under them is what a car drives on), with a solid post either side and 
 cosine over FORD_SHOULDER_M either side of the ford's stretch, so its vertical curves stay gentle (0.3 m over 15 m pulls
 0.33 g at 80 km/h, under the validator's 0.5 g warning). The mesh stage lays a level water surface WATER_DEPTH_M above
 the dip's lowest point, facing up, over the road and out to its banks, easing down under the ground where there's no
-bank near (`water_meshes`); it isn't physical. Grass FX's blades are kept off it (`package.ext_config_ini`).
+bank near (`water_meshes`); it isn't physical. Grass FX's blades are kept off it (`package.ext_config_ini`). In dry
+country the creek only runs after rain, so its bed is drawn dry (`runs_dry`).
 
 **A floodway** is a stretch of road made to be flooded now and then. It's dry and its profile is left as it is; the
 furniture stands its signs (`core.furniture`).
@@ -51,7 +52,7 @@ import shapely.ops
 from PIL import Image
 from scipy import ndimage
 
-from mapcreator.core import closures
+from mapcreator.core import closures, grass
 from mapcreator.core import mesh as mesh_core
 from mapcreator.core import section
 from mapcreator.core.scene import LocalFrame, Material, Mesh
@@ -113,6 +114,7 @@ WATER_FLAT_M = 1.0  # the water is level this far beyond the road that's under i
 WATER_OUT_M = 10.0  # and where no bank has stopped it, it has eased down under the ground by this far
 WATER_SINK_M = 0.15  # how far under the ground it ends
 WATER_TILE_M = 8.0  # the water texture's repeat
+COMES_AND_GOES = ("intermittent", "seasonal")  # OSM's tags for water that isn't there all year
 
 PREFIX = "GATE"  # GATE_k visual, 1WALL_GATE_k colliders (`closures.merge`)
 FORD_PREFIX = "FORD"
@@ -251,7 +253,7 @@ def find(route_xy: np.ndarray, seg_tags: Sequence[dict], nodes, *, records: Sequ
         tags = n.get("tags") or {}
         rec = {"node": int(n["id"]), "kind": kind, "at_m": round(float(s[k]), 2),
                "xy": [round(float(v), 2) for v in n["xy"]],
-               **{t: tags[t] for t in ("barrier", "ford", "access") if t in tags}}
+               **{t: tags[t] for t in ("barrier", "ford", "access", *COMES_AND_GOES) if t in tags}}
         if to_lonlat is not None:
             lon, lat = to_lonlat.transform(*n["xy"])
             rec["lonlat"] = [round(float(lon), 7), round(float(lat), 7)]
@@ -271,7 +273,8 @@ def find(route_xy: np.ndarray, seg_tags: Sequence[dict], nodes, *, records: Sequ
             out["fords"].append({"way": int(seg_tags[k].get("id") or 0) if "id" in seg_tags[k] else None,
                                  "kind": "ford", "from_m": round(float(s[k]), 2), "to_m": round(float(s[e + 1]), 2),
                                  "at_m": round(float((s[k] + s[e + 1]) / 2), 2),
-                                 "xy": [round(float(v), 2) for v in mid]})
+                                 "xy": [round(float(v), 2) for v in mid],
+                                 **{t: seg_tags[k][t] for t in COMES_AND_GOES if t in seg_tags[k]}})
             k = e + 1
         else:
             k += 1
@@ -608,6 +611,16 @@ def in_water(fords: Sequence[dict], c: dict, sec: dict, pts: np.ndarray, ground:
         d = shapely.distance(road, shapely.points(pts))
         out |= (d < WATER_OUT_M) & (_water_height(d, ground, float(f["level"])) > ground)
     return out
+
+
+def runs_dry(ford: dict, look: grass.Look, sealed: bool) -> bool:
+    """Whether a ford's bed (one of gates.json's `fords`) is dry most of the year: OSM says so; or it's in arid country,
+    where rivers run a few days a year (every one of the 70 fords mapped round Alice Springs); or it's on a `sealed` road
+    where the grass is straw, which is a floodway. A track's ford in the tropics keeps its water: the bigger rivers there
+    run all through the dry season (the Pentecost's on the Gibb River Road)."""
+    if any(str(ford.get(t) or "no").strip().lower() not in ("no", "") for t in COMES_AND_GOES):
+        return True
+    return look.key == grass.ARID.key or (sealed and look.key in (grass.SAVANNA_LOOK.key, grass.TEMPERATE_DRY.key))
 
 
 def water_meshes(fords: Sequence[dict], c: dict, sec: dict, frame: LocalFrame,
