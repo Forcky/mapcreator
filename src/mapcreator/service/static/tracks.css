@@ -63,3 +63,44 @@
   margin-top: auto;
   padding-top: 0.75rem;
 }
+
+/* The road of the week: a card as wide as the page, its shape beside its text where there's room. */
+
+.week {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  overflow: hidden;
+  margin: 1.5rem 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.week-line {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--bg);
+}
+
+.week-line path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.week-line .from {
+  fill: var(--start);
+}
+
+.week-line .to {
+  fill: var(--finish);
+}
+
+.week .week-label {
+  margin: 0 0 0.25rem;
+  color: var(--muted);
+  font-weight: 600;
+}
