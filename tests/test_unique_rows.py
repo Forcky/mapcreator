@@ -18,7 +18,8 @@ TABLES = {
 
 
 @pytest.mark.parametrize("table", TABLES.values(), ids=TABLES)
-@pytest.mark.parametrize("wanted", [{}, {"return_inverse": True}, {"return_inverse": True, "return_counts": True}])
+@pytest.mark.parametrize("wanted", [{}, {"return_inverse": True}, {"return_inverse": True, "return_counts": True},
+                                    {"return_index": True}, {"return_index": True, "return_inverse": True}])
 def test_the_rows_their_order_inverse_and_counts_are_numpy_s(table, wanted):
     want, got = np.unique(table, axis=0, **wanted), unique_rows(table, **wanted)
     if not wanted:
