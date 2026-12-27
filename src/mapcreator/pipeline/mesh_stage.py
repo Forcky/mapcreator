@@ -1017,6 +1017,13 @@ def _one_way(c, runs) -> np.ndarray:
     return np.array([kerbs_core._oneway(r["tags"]) for r in runs], bool)[np.asarray(c["run"], int)]
 
 
+def _carriageways(c, runs) -> tuple[np.ndarray, list]:
+    """The stations on one carriageway of a divided road, and the lines of the other one."""
+    lines = [r.get("other_carriageway") or [] for r in runs]
+    return (np.array([bool(v) for v in lines], bool)[np.asarray(c["run"], int)],
+            [shapely.LineString(v) for r in lines for v in r])
+
+
 def _recorded_signs(region, settings: Settings, c) -> posted_signs.Posted | None:
     """Every sign the road authority records near the route, or None where it records none, or they can't be read."""
     source = getattr(region, "posted_signs", None)
@@ -1084,7 +1091,7 @@ def _short_of_legs(behind: dict | None, sec) -> dict[str, tuple[np.ndarray, np.n
     return out
 
 
-def _posted_signs(region, settings: Settings, c, found, limits, back, oneway=None):
+def _posted_signs(region, settings: Settings, c, found, limits, back, runs=()):
     """The road authority's own speed signs along the route (`core.posted_signs`): what the furniture draws instead of its
     made-up ones, a summary, and the credits of those drawn. (None, None, []) where the region has none, or no mirror is
     configured; a mirror that can't be read leaves the made-up signs, with a warning."""
@@ -1100,7 +1107,9 @@ def _posted_signs(region, settings: Settings, c, found, limits, back, oneway=Non
     if got is None:
         return None, None, []
     others = [shapely.LineString(j["line"]) for j in found or [] if len(j.get("line") or ()) >= 2]
-    placed = posted_signs.match(got.signs, c["s"], c["xy"], c["heading"], others, oneway=oneway)
+    divided, beside = _carriageways(c, runs) if runs else (None, [])
+    placed = posted_signs.match(got.signs, c["s"], c["xy"], c["heading"], others + beside,
+                                oneway=_one_way(c, runs) if runs else None, divided=divided)
     boards, stats = posted_signs.speed_boards(placed, c["s"], limits, back)
     complete = posted_signs.complete_at(c["xy"], got.complete)
     credits = [region.posted_signs_attributions[k] for k in sorted({q.sign.source for q in placed})] if boards else []
@@ -1156,7 +1165,7 @@ def _signals(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, ru
 def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, meshes: list, dem, drive: list,
            blocked: dict[str, np.ndarray] | None, sig: signals.Built, kerb: _Kerbed | None = None,
            ramp_zone=None, recorded: posted_signs.Posted | None = None, speed=(),
-           oneway=None, no_yield=None,
+           oneway=None, no_yield=None, carriageways=(None, ()),
            clear: dict[str, np.ndarray] | None = None) -> tuple[signs_core.Built, sign_boards.Built]:
     """The regulatory signs and zebra crossings (`core.signs`): on the route's verge clear of `blocked` and
     behind its sealed shoulders (`clear`), as the signals' posts are; beside the side roads that have stubs, outside every side road's and driveway's carriageway
@@ -1185,8 +1194,8 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
     if mine:
         others = [shapely.LineString(j["line"]) for j in found or [] if len(j.get("line") or ()) >= 2]
         boards, left_out = sign_boards.sort_out(mine, c["s"], c["xy"], c["heading"],
-                                                {k: m.line for k, m in with_stub.items()}, others, oneway,
-                                                no_yield)
+                                                {k: m.line for k, m in with_stub.items()},
+                                                others + list(carriageways[1]), oneway, no_yield, carriageways[0])
         doc = sign_boards.without_doubled(doc, boards, c["heading"])
         areas += [(x - reach, y - reach, x + reach, y + reach)
                   for x, y in (b.placed.sign.xy for b in boards if b.junction is not None)]
@@ -1775,7 +1784,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                sec["half_left"], sec["half_right"], plan)
     floodways = _floodways(work, c)
     posted, posted_stats, posted_credits = (_posted_signs(region, settings, c, found, limits, limits_back,
-                                                           _one_way(c, runs))
+                                                           runs)
                                             if place is None else (None, None, []))
     furn, furn_stats, atlas = ([], {"skipped": "race track"}, None) if place is not None else furniture.furniture(
         c["s"], c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
@@ -1831,7 +1840,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     sgn, real = _signs(work, job, found, plan, c, sec, frame, meshes, dem, drive, post_mouths, sig, kerb,
                        ramp_zone=ramp_zone, clear=post_clear,
                        recorded=recorded, speed=[(b.station, b.side) for b in posted[0]] if posted else (),
-                       oneway=_one_way(c, runs),
+                       oneway=_one_way(c, runs), carriageways=_carriageways(c, runs),
                        no_yield=np.array([str(r["tags"].get("highway")).split("_")[0] in ("motorway", "trunk")
                                           for r in runs], bool)[np.asarray(c["run"], int)])
     meshes += sgn.meshes + real.meshes
