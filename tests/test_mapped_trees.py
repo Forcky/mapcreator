@@ -176,6 +176,14 @@ def test_a_tree_in_a_town_is_a_street_tree():
     assert set(family[town]) == {species.STREET, species.PINE} and set(family[~town]) == {species.DRY_SMOOTH}
 
 
+def test_where_the_state_has_its_own_map_its_trees_stand():
+    states = scenery.Trees(np.array([[200.0, 20.0], [150.0, 60.0]]), np.array([9.0, 7.0]), np.array([True, False]))
+    found = [mapped_trees.Mapped(shapely.Point(x, 25), number=x) for x in (180, 240, 300)]
+    got, family, gone = scenery_stage._mapped_trees(Region(*found), None, states, None, C, CLEAR, [], None)
+    assert got.xy[:, 0].tolist() == [200, 150, 300] and got.is_measured.tolist() == [True, False, False]
+    assert len(family) == len(gone) == 3 and not gone.any()
+
+
 def test_without_mapped_trees_the_others_are_as_they_were():
     made_up = scenery.Trees(np.array([[100.0, 21.0]]), np.array([18.0]))
 
