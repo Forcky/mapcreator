@@ -20,7 +20,7 @@ import shapely
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
-from mapcreator.core import canopies, car_parks, combined, house_drives, sports_grounds, yard_fences
+from mapcreator.core import canopies, car_parks, combined, house_drives, letterboxes, sports_grounds, street_items, yard_fences
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
@@ -812,7 +812,8 @@ def _kn5_mesh(m, mat_index: dict[str, int], blended: bool = False) -> kn5.Kn5Mes
 
 # Ground that isn't open country: what the far ground's never takes after.
 NOT_OPEN_GROUND = {grass.BY_KEY[k].material for k in (grass.FOREST, grass.CANOPY, grass.WOODLAND, grass.BARE, grass.CUT,
-                                                      grass.PAVED, grass.STREET, grass.GRAVEL, grass.OVAL, grass.COURT)}
+                                                      grass.PAVED, grass.STREET, grass.GRAVEL, grass.OVAL, grass.COURT,
+                                                      grass.SAND)}
 
 
 # Wooded country far off, in the looks where trees stand apart on ground that shows between them: that ground's texture,
@@ -1072,7 +1073,7 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
     over = stub_closures.TopSurface(meshes, frame, [(*lo, *hi)], prefixes=OVER_THE_ROAD)
     built_road = validate.RoadSurface([_physics_node(m) for m in meshes if validate.is_road_mesh(m.name)])
 
-    # Set back from where cars run wide, a column is out where buildings may be, and on ground of any shape, as a mapped
+    # Set back from where cars run wide or cut in, a column is out where buildings may be, and on ground of any shape, as a mapped
     # one is at its own place.
     wide = np.flatnonzero(plan.wide["L"] | plan.wide["R"]) if plan.wide is not None else []
     around = [(*c["xy"][i] - WIDE_REACH_M, *c["xy"][i] + WIDE_REACH_M) for i in wide[::5]]
@@ -1407,14 +1408,17 @@ def _farm_note(work: WorkDir) -> tuple:
 
 def _parked_note(work: WorkDir) -> tuple:
     """The same for its car parks' bays, its houses' made-up driveways, the cars on both (`core.car_parks.NOTE`,
-    `core.house_drives.NOTE`), its sports grounds (`core.sports_grounds.NOTE`) and the fences made up between its houses
-    (`core.yard_fences.NOTE`)."""
+    `core.house_drives.NOTE`), its sports grounds (`core.sports_grounds.NOTE`), the fences made up between its houses
+    (`core.yard_fences.NOTE`) and their letterboxes (`core.letterboxes.NOTE`), and the benches and post boxes along it
+    (`core.street_items.NOTE`)."""
     stage = work.root / scenery_stage.STAGE
     parked = (car_parks.NOTE if (stage / scenery_stage.CAR_PARKS).exists() else
               car_parks.CARS_NOTE if (stage / scenery_stage.HOUSE_CARS).exists() else ())
     return (house_drives.NOTE if section_stage.house_drives(work) else ()) + parked + (
         sports_grounds.NOTE if (stage / scenery_stage.SPORTS).exists() else ()) + (
-        yard_fences.NOTE if section_stage.yard_fences(work) else ())
+        yard_fences.NOTE if section_stage.yard_fences(work) else ()) + (
+        letterboxes.NOTE if section_stage.letterboxes(work) else ()) + (
+        street_items.NOTE if (work.root / mesh_stage.STAGE / f"{street_items.TEXTURE}.png").exists() else ())
 
 
 class _FarmGround:

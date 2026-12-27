@@ -308,12 +308,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         side_roads = side_roads_zone(base_mesh.VERGE_M + scenery.CLEAR_OF_VERGE_M)
         shapely.prepare(side_roads)
         keep_trees = ~shapely.contains_xy(side_roads, trees.xy[:, 0], trees.xy[:, 1])
-        # Further in on a big roundabout's island a trunk may stand, but none so thick that it reaches the clear edge.
+        # The clear edge of each big roundabout's island: its trees are looked at below, once their heights are known.
         island_edges = rb_core.island_edges(rings, base_mesh.VERGE_M + scenery.CLEAR_OF_VERGE_M)
-        if island_edges is not None and len(trees):
-            from mapcreator.core import street_trees as st
-
-            keep_trees &= shapely.distance(island_edges, shapely.points(trees.xy)) > st.TRUNK_PER_M * trees.height
         cleared["trees"] = int((~keep_trees).sum())
     driveways_cleared = None
     if drive:
@@ -385,17 +381,19 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         keep_trees = ~at_wall if keep_trees is None else keep_trees & ~at_wall
         walls_cleared = before - int(keep_trees.sum())
     # Nor in a street, a driveway or a track beside the road (`core.streets`), or in a fence or wall, mapped or made up
-    # (`core.mapped_fences`, `core.yard_fences`, `sports_grounds.fences`), but for a council's street trees; and no made-up
-    # one in a car park or on a sports ground. A real one stands there, and no car is parked against it. A mapped tree often
-    # stands at a fence, or among parked cars.
+    # (`core.mapped_fences`, `core.yard_fences`, `sports_grounds.fences`), or at a letterbox (`core.letterboxes`), but for a
+    # council's street trees; and no made-up one in a car park, on a sports ground or on a beach (`core.sand`). A real one
+    # stands there, and no car is parked against it. A mapped tree often stands at a fence, or among parked cars.
     streets_zone = shapely.union_all(streets).buffer(STREET_CLEAR_M) if streets else None
     grounds = parks + pitches + sports_grounds.run_offs(pitches, shapely.LineString(xy))
+    grounds += [s for s in mesh_stage.mapped_sand(region, settings, xy) if s.treeless] if race_area is None else []
     yards_zone = _with(streets_zone, shapely.union_all([p.shape for p in grounds]) if grounds and canopy is None else None)
     fenced = []
     if race_area is None:
         fences = mesh_stage.mapped_fences(region, settings, c, sec)[0]
         fenced = [f.line for f in fences] + section_stage.yard_fences(work)
         fenced += mesh_stage.court_fences(region, settings, c, fences)
+        fenced += [shapely.Point(b.xy) for b in section_stage.letterboxes(work)]
     yards_zone = _with(yards_zone, shapely.union_all(fenced).buffer(FENCE_CLEAR_M) if fenced else None)
     if streets:
         attributions.append(OSM_STREETS)
@@ -490,6 +488,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         made_up = generic & ~trees.is_measured
         height[made_up] = species.made_up_heights(families[made_up], rng)
         trees = trees.with_heights(height)
+    if island_edges is not None and len(trees):
+        # Only now: a made-up tree has just been given its family's height, and a tall wet forest gum's trunk is thick.
+        too_near = keep_trees & ~rb_core.off_the_edges(island_edges, trees.xy, trees.height)
+        cleared["trees"] += int(too_near.sum())
+        keep_trees = keep_trees & ~too_near
     kerb_ramps_cleared = 0
     if kerbed is not None and len(trees):
         # Beside a kerb, a tree whose trunk's collider would reach the kerb's hidden ramp (a road mesh) is left out, as
@@ -1064,6 +1067,9 @@ def _landmarks(region, settings: Settings, job: Job, c, sec, dem, frame, out, at
     return built.meshes, summary, p.near
 
 
+HORIZON_CELLS = {"heights": 8, "cover": 32}  # past far_ground.OUT_M: the sources' own copies at 240 m and 320 m
+
+
 def _far_country(region, settings: Settings, c, dem, frame, attributions: list) -> tuple[Country | None, list, dict]:
     """The country past the track's own ground (`core.far_ground`), its meshes and a summary. Where its elevation model
     can't be read the track ends at the edge of its own ground: (None, [], ...)."""
@@ -1085,7 +1091,21 @@ def _far_country(region, settings: Settings, c, dem, frame, attributions: list) 
         attributions.append(worldcover.LAND_COVER)
     except Exception as e:  # noqa: BLE001 - it only colours the hills
         log.warning("WorldCover unavailable for the far ground (%s: %s); all open country", type(e).__name__, e)
-    country = far_ground.plan(xy, far.sample, dem.sample, **cover)
+    heights, horizon_m = far.sample, 0.0
+    try:
+        whole = dem_s.GaDemS(settings.cache_dir, region.epsg, overview=HORIZON_CELLS["heights"])
+        whole.load_corridor(xy, far_ground.HORIZON_M + 1000.0)
+        heights = far_ground.past(xy, far_ground.OUT_M, far.sample, whole.sample)
+        if cover:
+            coarse = worldcover.WorldCover(settings.cache_dir, region.epsg, overview=HORIZON_CELLS["cover"])
+            coarse.load_corridor(xy, far_ground.HORIZON_M + 1000.0)
+            cover = {name: far_ground.past(xy, far_ground.OUT_M, cover[name],
+                                           far_ground.mostly(coarse.classes, k, spread_m=300.0))
+                     for name, k in (("trees", worldcover.TREE), ("town", worldcover.BUILT), ("water", worldcover.WATER))}
+        horizon_m = far_ground.HORIZON_M
+    except Exception as e:  # noqa: BLE001 - it costs the track the land past 8 km, not the track
+        log.warning("no country past %.0f km (%s: %s)", far_ground.OUT_M / 1000, type(e).__name__, e)
+    country = far_ground.plan(xy, heights, dem.sample, **cover, horizon_m=horizon_m)
     attributions.append(dem_s.ATTRIBUTION)
 
     def ground(e, n):
@@ -1093,7 +1113,7 @@ def _far_country(region, settings: Settings, c, dem, frame, attributions: list) 
         return np.where(np.isfinite(own), own, far.sample(e, n))
 
     return Country(country, ground), far_ground.meshes(country, frame), {
-        "source": dem_s.ATTRIBUTION.dataset, "reach_m": far_ground.OUT_M, "triangles": len(country.tri),
+        "source": dem_s.ATTRIBUTION.dataset, "reach_m": horizon_m or far_ground.OUT_M, "triangles": len(country.tri),
         "share": {m: round(float((country.kind == m).mean()), 3) for m in far_ground.MATERIALS}}
 
 

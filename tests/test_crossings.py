@@ -3,6 +3,8 @@ them today: humps under a road crossing over are bridged (`core.profile.humps_un
 own bridges carry crown only (the section stage) and get rails on both sides over a real gap (`roadside.bridge_mask`,
 the mesh stage)."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from pyproj import Transformer
@@ -298,6 +300,38 @@ def test_the_profile_stage_takes_the_road_straight_over_a_railway_tunnelled_unde
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     assert np.abs(c["z"] - (30.0 + 0.03 * c["s"]))[300:700].max() < 0.2  # not 8 m down and up again
     assert c["mended"][446:495].all()  # its camber isn't read from the cutting, and its sides are filled
+
+
+def test_a_strip_that_crosses_the_cutting_from_part_way_down_its_sides_starts_at_the_top_instead(tmp_path, monkeypatch):
+    """Cleveland Street, Sydney: the strip beside the line carried it over the railway, but from 1.5 m down a batter
+    the 5 m heights had rounded off. The road fell 9% to the roof and levelled out within 12 m."""
+    def road(x):
+        return 30.0 + 0.03 * np.asarray(x, float)
+
+    class Dem(_Dem):
+        def sample(self, x, y):
+            return road(x) - _cutting(np.asarray(x, float))
+
+    class Region(_Region):
+        def elevation(self, settings):
+            return Dem()
+
+    found = pf.road_strip_heights
+
+    def low_strip(s, *args, **kwargs):
+        low = np.interp(np.abs(s - 470.0), [18.0, 24.0], [1.0, 0.0])  # 1 m low over the cutting, at 1 in 6 each side
+        return replace(found(s, *args, **kwargs), z=road(s) - low)
+
+    monkeypatch.setattr(pf, "road_strip_heights", low_strip)
+    monkeypatch.setattr(profile_stage, "job_region", lambda waypoints: Region())
+    work = WorkDir(tmp_path / "w")
+    _route(work)
+    work.write_json(route_stage.STAGE, route_stage.CROSSING_LINES, {"version": 1, "unresolved": [], "crossings": [
+        {"at_m": 470.0, "xy": [470.0, 0.0], "relation": "under", "tunnel": True,
+         "route": {"bridge": False, "tunnel": False}}]})
+    profile_stage.run(Job(track_id="t", waypoints=HOBART), config.load(), work)
+    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
+    assert np.abs(c["z"] - road(c["s"]))[300:700].max() < 0.2
 
 
 def test_the_section_stage_gives_the_route_s_bridge_and_the_bridged_hump_crown_only(tmp_path, monkeypatch):
