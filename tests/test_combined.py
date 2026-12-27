@@ -176,3 +176,20 @@ def test_the_attribution_says_what_the_file_is(tmp_path):
     assert "combined_data.geojson holds the lists" in text and "(buildings, speed limits), also under the ODbL 1.0" in text
     track_stage._write_attribution(tmp_path, [OSM], "A road")
     assert "combined_data" not in (tmp_path / "ATTRIBUTION.txt").read_text(encoding="utf-8")
+
+
+def test_road_widths_name_the_survey_only_where_it_gave_the_lane(tmp_path):
+    survey = Attribution("Road survey", "A road authority", "CC BY 4.0", "https://example.org/by")
+    s = np.arange(0.0, 101.0, 10.0)
+    c = {"s": s, "xy": np.column_stack([s, 0 * s]) + [X, Y]}
+    work = WorkDir(tmp_path)
+    region = REGION
+    width, on = np.where(s < 50, 7.0, 6.0), s < 50
+    section_stage._combined_widths(work, region, c, width, on, [survey])
+    got = read(work.stage(section_stage.STAGE) / "combined_road_widths.geojson")["features"]
+    assert [(f["properties"]["from_m"], f["properties"]["to_m"], f["properties"]["width_m"]) for f in got] == [
+        (0.0, 50.0, 7.0), (50.0, 100.0, 6.0)]
+    assert [len(f["properties"]["sources"]) for f in got] == [2, 1]
+    (work.stage(section_stage.STAGE) / "combined_road_widths.geojson").unlink()
+    section_stage._combined_widths(work, region, c, width, on & False, [survey])  # OSM's alone: no list
+    assert not (work.stage(section_stage.STAGE) / "combined_road_widths.geojson").exists()
