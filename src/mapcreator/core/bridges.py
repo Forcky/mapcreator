@@ -126,6 +126,7 @@ GROUND_ACROSS_M = 4.0  # and at most this far apart across it
 GROUND_END_M = 1.0  # starting this far from each abutment (the terrain's lattice keeps 2.5 m from the footprint)
 UNDER_CLEAR_OF_M = 1.5  # and this far from any other piece of ground under the deck (a road crossing under it)
 UNDER_CLEAR_OF_TIGHT_M = 0.5  # or this far, on a second try at a deck the ground stood too near (`Decks.tighten`)
+SHORTEN_OFF_M = 5.0  # a deck cut short stops this far from ground too near it (`Decks.shorten`)
 COLLIDER = (-0.3, 1.0)  # the parapet's collider, below and above the kerb (as `roadside.COLLIDER`)
 REFLECTOR_SPACING_M = 18.0  # a reflector on each parapet every this many metres (12-24 m, the research's 4a)
 REFLECTOR_POST = (0.08, 0.04, 0.22)  # its post on the parapet's top: across, along, high
@@ -673,6 +674,7 @@ class Decks:
         self._abutments: list[np.ndarray] = []  # the abutments' faces in plan, as `footprint` added them to `patches`
         self.stats: dict = {}
         self.tight: set[int] = set()  # the bridges (by id) whose ground is held closer (`tighten`)
+        self.short: set[int] = set()  # and those whose open span is cut short (`shorten`)
 
     def __bool__(self) -> bool:
         """Anything to build: a bridge, or a fill to batter."""
@@ -687,12 +689,40 @@ class Decks:
         self.tight |= again
         return bool(again)
 
+    def shorten(self, faults: dict[int, list[str]], near: dict[int, np.ndarray]) -> bool:
+        """Cut short the open decks in `faults` (by id) that the ground still stands too near after `tighten`. Each
+        keeps its longest stretch at least SHORTEN_OFF_M clear of those places (`near`, the open span's rows by id:
+        `ground_near`), and only the rest is built on the ground: one spot under a long viaduct used to bring all of it
+        down. Returns whether any was. A deck isn't cut short if it has another fault, has arches (they're placed for
+        the whole span), would have no stretch of MIN_OPEN_M left, or was cut short before."""
+        s = np.asarray(self.c["s"], float)
+        done = False
+        for b in self.bridges:
+            k = b["id"]
+            if faults.get(k) != ["ground_above"] or k not in near or k in self.short or b.get("arches"):
+                continue
+            a, bb = b["open_rows"]
+            at = s[a + np.asarray(near[k], int)]
+            clear = np.abs(s[a:bb + 1, None] - at[None, :]).min(axis=1) >= SHORTEN_OFF_M
+            free = [(a + p, a + q) for p, q in _runs(clear) if s[a + q] - s[a + p] >= MIN_OPEN_M]
+            if not free:
+                continue
+            p, q = max(free, key=lambda pq: pq[1] - pq[0])
+            b.update(open_rows=[int(p), int(q)], cut_short_from=[int(a), int(bb)],
+                     piers_m=[m for m in b["piers_m"] if s[p] + PIER_END_M <= m <= s[q] - PIER_END_M])
+            self.short.add(k)
+            done = True
+        if done:
+            self.batter = batter_rows(self.c, self.bridges)
+        return done
+
     def close(self, faults: dict[int, list[str]]) -> None:
         """Build the bridges in `faults` (by id) on the ground with their parapets, saying why (`on_ground`)."""
         for b in self.bridges:
             if b["id"] in faults:
                 b.update(look="parapets", open_rows=None, piers_m=[], on_ground=list(faults[b["id"]]))
                 b.pop("arches", None)
+                b.pop("cut_short_from", None)
         self.batter = batter_rows(self.c, self.bridges)
 
     # The ribbon.
@@ -1333,6 +1363,15 @@ def faults(records: list[dict], ground: list[Mesh], frame: LocalFrame) -> dict[i
     chk = checks(records, frame)
     found = validate.bridge_failures(validate.mesh_nodes(ground), [(r["id"], c) for r, c in zip(records, chk)])
     return {k: v for k, v in found.items() if v}
+
+
+def ground_near(records: list[dict], ground: list[Mesh], frame: LocalFrame) -> dict[int, np.ndarray]:
+    """Where the ground as built stands too near each open deck, by the bridge's id: rows of its open span, counted
+    from its first (`validate.ground_near_decks`). For `Decks.shorten`."""
+    from mapcreator.core import validate
+
+    return validate.ground_near_decks(validate.mesh_nodes(ground),
+                                      [(r["id"], c) for r, c in zip(records, checks(records, frame))])
 
 
 def holes_beside(decks: Decks, ground: list[Mesh], frame: LocalFrame) -> dict[int, list[str]]:
