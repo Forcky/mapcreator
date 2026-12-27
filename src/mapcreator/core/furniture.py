@@ -13,7 +13,8 @@ cite it), the way the road markings are:
 - **Speed limit signs** where the limit changes along the route, and once near each layout's start, on the left
   for each direction of travel. The limit is a State road's own speed zone where one covers the route, else
   OpenStreetMap's `maxspeed` (`core.speed_zones`); a zone may differ by direction (a buffer zone before a town),
-  so each direction's signs follow its own limit.
+  so each direction's signs follow its own limit. Where a road authority records its signs one by one, its own stand
+  instead, at their real places and sizes (`core.posted_signs`).
 - **Floodway signs** where a state records a stretch made to be flooded (`core.gates`): a yellow FLOODWAY diamond facing
   each way's traffic FLOODWAY_ADVANCE_M before it, and a depth gauge on each side of the road at the floodway, its zero
   at the road's lowest edge there. After Wingecarribee Shire Council's standard drawing SD160 (issue A, 2021, following
@@ -39,7 +40,7 @@ from PIL import Image, ImageDraw
 from scipy.ndimage import uniform_filter1d
 
 from mapcreator.core import kerbs as kerbs_core
-from mapcreator.core import lettering
+from mapcreator.core import lettering, posted_signs
 from mapcreator.core.scene import MAX_VERTICES, Z_SIGN, LocalFrame, Mesh
 
 # (radius up to, metres; spacing on the outside of the curve; on the inside). Straights: 150 m.
@@ -111,10 +112,11 @@ class Atlas:
     cells: dict  # name -> (u0, v0, u1, v1)
 
 
-def atlas(limits: list[int], floodways: bool = False) -> Atlas:
-    """Every face the furniture needs, in one texture: guide post faces, CAM chevrons, speed signs, and with
-    `floodways` the FLOODWAY sign and the depth gauge."""
-    limit_rows = 1 + (len(limits) + COLS - 1) // COLS
+def atlas(limits: list[int], floodways: bool = False, areas: list[int] = ()) -> Atlas:
+    """Every face the furniture needs, in one texture: guide post faces, CAM chevrons, speed signs (`areas`: the
+    limits of those that read AREA), and with `floodways` the FLOODWAY sign and the depth gauge."""
+    faces = [(f"speed_{v}", v) for v in limits] + [(f"area_{v}", v) for v in areas]
+    limit_rows = 1 + (len(faces) + COLS - 1) // COLS
     rows = limit_rows + (FLOODWAY_CELLS if floodways else 0)
     img = Image.new("RGB", (COLS * CELL, rows * CELL), (240, 240, 236))
     d = ImageDraw.Draw(img)
@@ -145,13 +147,18 @@ def atlas(limits: list[int], floodways: bool = False) -> Atlas:
         d.polygon([(back, y0 + 0.1 * h), (tip, y0 + 0.5 * h), (back, y0 + 0.9 * h), (back - sign * thick, y0 + 0.9 * h),
                    (tip - sign * thick, y0 + 0.5 * h), (back - sign * thick, y0 + 0.1 * h)], fill=(15, 15, 15))
     font = lettering.font(int(CELL * 0.36))
-    for i, limit in enumerate(limits):
-        x0, y0, x1, y1 = cell(f"speed_{limit}", i % COLS, 1 + i // COLS, 0.75, 1.0)
+    for i, (name, limit) in enumerate(faces):
+        area = name.startswith("area")
+        x0, y0, x1, y1 = cell(name, i % COLS, 1 + i // COLS, 0.6 if area else 0.75, 1.0)
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 250, 250), outline=(20, 20, 20), width=3)
         w = x1 - x0
-        cx, cy, r = (x0 + x1) / 2, y0 + (y1 - y0) / 2, w * 0.44
+        cx, cy, r = (x0 + x1) / 2, y0 + (y1 - y0) * (0.36 if area else 0.5), w * 0.44
         d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(210, 20, 30), width=int(w * 0.09))
-        d.text((cx, cy), str(limit), fill=(15, 15, 15), font=font, anchor="mm")
+        d.text((cx, cy), str(limit), fill=(15, 15, 15), anchor="mm",
+               font=lettering.fit(d, str(limit), r * 1.3, r * 0.95) if area else font)
+        if area:
+            d.text((cx, y0 + (y1 - y0) * 0.84), "AREA", fill=(15, 15, 15), anchor="mm",
+                   font=lettering.fit(d, "AREA", w * 0.8, (y1 - y0) * 0.16))
     if floodways:
         x0, y0, x1, y1 = cell("floodway", 0, limit_rows, 4.0, 4.0)
         d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(250, 210, 0))
@@ -195,7 +202,7 @@ def _spacing(radius: float, outside: bool) -> float:
 def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, superelevation, limits,
               frame: LocalFrame, rail_l=None, rail_r=None, unsealed=None, mouth_l=None,
               mouth_r=None, no_cams=None, kerbs=None, limits_reverse=None,
-              floodways=()) -> tuple[list[Mesh], dict, Atlas]:
+              floodways=(), posted=None) -> tuple[list[Mesh], dict, Atlas]:
     """Guide posts, CAMs and speed signs along the road: meshes (in AC axes), a summary, and the texture atlas
     their material uses.
 
@@ -211,6 +218,8 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     `kerbs` (`core.kerbs.Kerbs`): on a kerbed town stretch there are no guide posts (Q10), and CAMs and speed signs
     stand on the footpath, `kerbs.POST_BEHIND_M` behind the kerb face.
     `floodways`: the stations of the floodways on the road (`core.gates`), which get their signs and depth gauges.
+    `posted`: the authority's own speed signs (`core.posted_signs.Board`s) and the stations where it has them all, which
+    get no made-up ones; or None.
     """
     n = len(s)
     step = float(s[1] - s[0]) if n > 1 else 1.0
@@ -234,7 +243,9 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     back = limits if limits_reverse is None else np.asarray(limits_reverse, dtype=float)
     known = sorted({int(v) for v in np.concatenate([limits, back]) if np.isfinite(v)})
     floods = sorted(int(np.argmin(np.abs(np.asarray(s) - f))) for f in floodways)
-    tex = atlas(known, bool(floods))
+    boards, complete = posted if posted is not None else ((), np.zeros(n, bool))
+    tex = atlas(sorted({*known, *(b.value for b in boards if b.kind == posted_signs.SPEED)}), bool(floods),
+                sorted({b.value for b in boards if b.kind == posted_signs.AREA}))
     builder = _Builder(tex)
 
     def kerbed(i, side) -> bool:
@@ -334,18 +345,24 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         placements.append((first, "L", float(limits[first]), 1.0))
     if 0 < last < n and back_at[last]:
         placements.append((last, "R", float(back[last]), -1.0))
-    for i, side, value, facing in placements:
+    made_up = [(i, side, f"speed_{int(value)}", facing, SIGN_BOARD) for i, side, value, facing in placements
+               if posted_signs.made_up_ok(i, int(facing), s, boards, complete)]
+    real = [(b.station, b.side, f"{b.kind}_{b.value}", float(b.facing), b.size) for b in boards]
+    for i, side, face, facing, board in made_up + real:
         if mouths is not None and mouths[side][i]:
             i = _clear_station(i, mouths[side])
             in_mouth["signs_moved"] += 1
         standing[side].append(float(s[i]))
         e, nn, h = point(i, side, SIGN_OFFSET_M)
-        builder.sign(e, nn, h, tangent[i] * facing, SIGN_BOARD, SIGN_BOTTOM_M, front=f"speed_{int(value)}",
+        builder.sign(e, nn, h, tangent[i] * facing, board, SIGN_BOTTOM_M, front=face,
                      back="metal", back_reflects=False)
         signs += 1
     flood_stats = _floodway_signs(floods, s, z, half, slope, tangent, mouths, standing, point, builder) if floods else None
     meshes = builder.meshes(frame)
     stats = {"guide_posts": posts, "cam_curves": curves, "cams": cams, "speed_signs": signs, "speed_limits": known}
+    if posted is not None:
+        stats["made_up_speed_signs"] = [(i, int(facing), int(face.removeprefix("speed_")))
+                                        for i, _, face, facing, _ in made_up]
     if flood_stats is not None:
         stats["floodways"] = flood_stats
     if mouths is not None:
