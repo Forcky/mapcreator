@@ -52,6 +52,9 @@
 # Western Australia's road signs, one by one (Main Roads WA, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_road_signs.py <file>. Without it, they're made up or OpenStreetMap's, as elsewhere.
 # wa_road_signs = "D:/mirror/wa_road_signs.sqlite"                         # MAPCREATOR_WA_ROAD_SIGNS
+# South Australia's signs on State maintained roads, one by one (Department for Infrastructure and Transport, CC BY 4.0),
+# mirrored into one file by python scripts/mirror_road_signs.py --state sa <file>. Without it, as elsewhere.
+# sa_road_signs = "D:/mirror/sa_road_signs.sqlite"                         # MAPCREATOR_SA_ROAD_SIGNS
 # New South Wales' posted speed zones (Transport for NSW, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_speed_limits.py --state nsw <file>. "live" downloads the whole file: development only.
 # nsw_speed_limits = "D:/mirror/nsw_speed_zones.sqlite"                    # MAPCREATOR_NSW_SPEED_LIMITS

@@ -864,7 +864,8 @@ def runs(route: osm_graph.Route, g: osm_graph.RoadGraph | None = None) -> list[d
     whose tags say which side of the way something is on (`sidewalk=left`, `sidewalk:right=...`), or which of its lanes
     run which way (`turn:lanes`, `lanes:forward`), also says whether
     the route drives the way against its drawn direction (`reversed`), so the side can be turned round; and a run on
-    one carriageway of a divided road says so (`divided`, `core.signs.divided_carriageway`), for its kerbs' width."""
+    one carriageway of a divided road says so (`divided`, `core.signs.divided_carriageway`), for its kerbs' width, and
+    gives the other one's lines (`other_carriageway`)."""
     s = cumulative(route.xy)
     out: list[dict] = []
     start = 0
@@ -882,6 +883,8 @@ def runs(route: osm_graph.Route, g: osm_graph.RoadGraph | None = None) -> list[d
                 out[-1]["reversed"] = _reversed(route, order, start, i)
             if g is not None and signs_core.divided_carriageway(g, route.xy[start:i + 1], way["tags"]):
                 out[-1]["divided"] = True  # one carriageway of a divided road: its kerbs' width (`core.kerbs`)
+                # And the other one, which signs on the median are told from (`core.posted_signs`).
+                out[-1]["other_carriageway"] = signs_core.other_carriageway(g, route.xy[start:i + 1], way["tags"])
             start = i
     return out
 
