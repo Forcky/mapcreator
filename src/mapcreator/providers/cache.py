@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import tempfile
+import time
 from pathlib import Path
 
 import numpy as np
@@ -63,3 +65,31 @@ def save_npy(path: Path, array: np.ndarray) -> None:
         if os.path.exists(tmp):
             os.unlink(tmp)
         raise
+
+
+def trim(folder: Path, *, most: int, leave_free: int) -> int:
+    """Remove the oldest .npy files under `folder` until it holds at most `most` bytes and its disk has `leave_free`
+    free, or none are left; how many went. Only for a cache whose readers read again what isn't there."""
+    kept = []
+    for path in folder.rglob("*.npy"):
+        try:
+            st = path.stat()
+        except OSError:
+            continue  # another build's, just moved into place or removed
+        if path.name.startswith(".") and st.st_mtime > time.time() - 3600:
+            continue  # being written
+        kept.append((st.st_mtime, st.st_size, path))
+    if not kept:
+        return 0
+    over = max(sum(size for _, size, _ in kept) - most, leave_free - shutil.disk_usage(folder).free)
+    gone = 0
+    for _, size, path in sorted(kept):
+        if over <= 0:
+            break
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            continue  # open in another build (Windows)
+        over -= size
+        gone += 1
+    return gone

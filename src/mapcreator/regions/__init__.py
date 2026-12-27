@@ -73,6 +73,10 @@ class Region:
     car_parks: Callable[[tuple, Settings], list] | None = None
     # Sports grounds by bbox (`core.sports_grounds.Pitch`es), or None.
     sports_grounds: Callable[[tuple, Settings], list] | None = None
+    # Benches, bins, post boxes and the like by bbox (`core.street_items.Item`s), or None.
+    street_items: Callable[[tuple, Settings], list] | None = None
+    # Beaches and other sand by bbox (`core.sand.Sand`s), or None.
+    sand: Callable[[tuple, Settings], list] | None = None
     # The streets, driveways and tracks by bbox (`core.streets.Street`s), or None: the look of the ground beside the road.
     streets: Callable[[tuple, Settings], list] | None = None
     # The footpaths and bike paths by bbox, as `core.streets.Street`s too, or None; and whether a street's footpath is
@@ -817,6 +821,44 @@ def _osm_car_parks(epsg: int) -> Callable[[tuple, Settings], list]:
     return parks
 
 
+def _osm_street_items(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's benches, bins, post boxes and the like in a box, from the local index. None without an index, or from one built
+    before they were indexed."""
+
+    def items(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import street_items
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return street_items.street_items(settings, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's benches, bins and post boxes unavailable: %s", e)
+            return []
+
+    return items
+
+
+def _osm_sand(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's beaches and sand in a box, from the local index. None without an index, or from one built before they were
+    indexed."""
+
+    def areas(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import sand
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return sand.sand(settings, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's beaches and sand unavailable: %s", e)
+            return []
+
+    return areas
+
+
 def _osm_sports_grounds(epsg: int) -> Callable[[tuple, Settings], list]:
     """OSM's sports grounds in a box, from the local index. None without an index, or from one built before they were
     indexed."""
@@ -966,6 +1008,8 @@ TASMANIA = Region(
     petrol_stations=_osm_petrol_stations(TASMANIA_EPSG),
     car_parks=_osm_car_parks(TASMANIA_EPSG),
     sports_grounds=_osm_sports_grounds(TASMANIA_EPSG),
+    sand=_osm_sand(TASMANIA_EPSG),
+    street_items=_osm_street_items(TASMANIA_EPSG),
     streets=_osm_streets(TASMANIA_EPSG),
     paths=_osm_paths(TASMANIA_EPSG),
     asphalt_footpaths=True,
@@ -1603,7 +1647,8 @@ def australia(zone: int) -> Region:
     def elevation(settings: Settings):
         from mapcreator.providers.ga.dem_5m import NationalElevation
 
-        return NationalElevation(settings.cache_dir, epsg, nsw_lidar=settings.nsw_lidar)
+        return NationalElevation(settings.cache_dir, epsg, nsw_lidar=settings.nsw_lidar,
+                                 lidar_surveys=settings.lidar_surveys)
 
     from mapcreator.providers.ga.dem_s import ATTRIBUTION as DEM_S
 
@@ -1613,6 +1658,8 @@ def australia(zone: int) -> Region:
                   petrol_stations=_osm_petrol_stations(epsg),
                   car_parks=_osm_car_parks(epsg),
                   sports_grounds=_osm_sports_grounds(epsg),
+                  sand=_osm_sand(epsg),
+                  street_items=_osm_street_items(epsg),
                   streets=_osm_streets(epsg),
                   paths=_osm_paths(epsg),
                   fences=_osm_fences(epsg),

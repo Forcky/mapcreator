@@ -64,7 +64,7 @@ KINDS = {
     **dict.fromkeys(("rail", "gate", "bus_stop_retro", "race_cone", "marshal_post", "brakeboard", "pit_glass", "pit_doors",
                      "pit_boards", "power_metal", "power_cable", "wall_office_glass", "wall_shopfront", "stand_frame",
                      "canopy", "parked_car", "tram_pole", "tram_wire", "rail_mast",
-                     "rail_wire", "solar_panel"), SMOOTH),
+                     "rail_wire", "solar_panel", "street_item"), SMOOTH),
     **dict.fromkeys(("grass", "gravel_trap", "ballast", "path_ground", "spectators", "fence", "walls", "parapet", "letterbox",
                      "power_timber", "carpark_paint",  # as the ground it's on
                      "farm_rows", "farm_crops", "farm_orchards", "farm_posts"), ROUGH),
