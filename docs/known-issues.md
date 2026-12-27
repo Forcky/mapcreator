@@ -6,7 +6,7 @@ Found in a code review in November 2026 and not fixed yet, or only answerable in
 
 - **The worker API isn't versioned.** A newer worker copes with an older web app (it drops build stages from its heartbeats when refused), but deploy both from the same commit.
 - **Points drawn round Mount Panorama by hand don't preview as a race track.** Its road is public, so the car router previews it (6,195 m) rather than the raceway index, and the page keeps both directions ticked. The page offers the race track itself as soon as the points are on it, and that one is previewed right; a build of the drawn points still recognises it (`venues.ROAD_CIRCUITS`).
-- **A single build's memory is now the limit.** Each job is built in a process of its own, so the worker no longer carries memory from one job to the next. On a laptop under Linux (11 Nov 2026), five builds in one process left it holding 2.3 GiB after the first and 4.2 GiB after the fifth, peaking at 4.9 GiB. Now the worker process stays at 40 MiB. What's left is each build's own peak, which has grown with each feature: Lyell Highway (63 km, the longest allowed) peaked at 2.5-2.7 GiB, Esperance Coast Road and Brinktop Road at 0.9-1.2 GiB. The worker logs every build's peak (`build process peak … GiB`). The container's memory limit has to cover the largest, plus the worker process.
+- **A single build's memory is now the limit.** Each job is built in a process of its own, so the worker no longer carries memory from one job to the next. On a laptop under Linux (11 Nov 2026), five builds in one process left it holding 2.3 GiB after the first and 4.2 GiB after the fifth, peaking at 4.9 GiB. Now the worker process stays at 40 MiB. What's left is each build's own peak, which has grown with each feature: Lyell Highway (63 km, the longest allowed) peaked at 2.5-2.7 GiB, Esperance Coast Road and Brinktop Road at 0.9-1.2 GiB. By late December 2026 Lyell Highway had grown to 4.1 GiB. It went back to 2.2 GiB (27 Dec) when each stage began handing back what it had freed (`mapcreator.memory`) and the check for holes in the ground stopped copying every triangle; the peak is now in the mesh stage, at the terrain's triangulation. The worker logs every build's peak (`build process peak … GiB`). The container's memory limit has to cover the largest, plus the worker process.
 - **A U-turn between unnamed carriageways isn't refused before the build.** The route stage and the preview refuse a U-turn through a divided road's median (`route_stage.u_turn`) only when the route leaves the road and comes back onto it by name, so a hairpin on one road stays buildable. They also refuse a route that comes back alongside itself (`route_stage.alongside`: another part of it within 5 m, at least 30 m further along, for 10 m or more), as when it goes all the way round a roundabout and back up the other carriageway. A U-turn between unnamed carriageways, or one that ends before running back alongside, isn't refused early. Validation then decides on the bend, as for any tight corner: it stops the build with its tight-bend message, which can be overridden down to 2.5 m. A U-turn that tight once failed the build outright (12 Nov 2026): one stub's geometry made GEOS raise an exception, and now it's left out instead.
 
 ## Only the game can answer
@@ -513,6 +513,18 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **The canopy lights light nothing:** the panels glow, but the ground under them stays dark at night.
 - **Every station looks alike** but for its size and colours. More than half have no price board, since OSM maps them only as a point.
 - **Stations with no canopy mapped** (about half of the 7,700) get their paving where their ground is mapped, and no pumps.
+
+## Car parks
+
+`core/car_parks.py`, `docs/ac-format.md` "Buildings" (Dec 2026). Built and looked at in drawn views on four roads in Melbourne and Adelaide; not seen in game.
+
+- **To check in game:** the frame rate beside a big car park; the bays' lines from a distance (they're 20 mm over the ground); how the cars look by day and at night; hitting one.
+- **The cars never move**, even when hit, and nothing about them lights up.
+- **No driveway joins a car park to the road**, as with petrol stations. A side road's stub ends short of it.
+- **Bays are all square to the aisle.** Real ones at 45 or 60 degrees, along a kerb or for people with disability aren't told apart, and OSM's `capacity` isn't used.
+- **Bays mapped along a street** (`parking=street_side`, 20,500 in Australia) are left out: the footpath behind a kerb would run through them.
+- **A car park mapped only as a point** (12,600) has nothing.
+- **In a region with no ground classes** a car park has its cars, but no paving and no lines.
 
 ## Traffic signals and street-name blades
 

@@ -34,7 +34,7 @@ from mapcreator.core import bridges as bridges_core
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import fences as fences_core
 from mapcreator.core import gates as gates_core
-from mapcreator.core import canopies
+from mapcreator.core import canopies, car_parks
 from mapcreator.core import circuit, combined, furniture, grass, junctions, mesh, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
@@ -176,8 +176,8 @@ def _ground(region, c, settings: Settings, dem=None, race: bool = False):
 
 
 def _city_ground(region, settings: Settings, xy: np.ndarray):
-    """Which ground is a city centre's or a petrol station's, paved (`core.paved.Roofs`), from the region's building
-    footprints and its mapped stations; None without either.
+    """Which ground is a city centre's, a petrol station's or a car park's, paved (`core.paved.Roofs`), from the region's
+    building footprints and its mapped stations and car parks; None without any.
     The ground is only scenery, so footprints that can't be read cost the paving, not the track."""
     if region.buildings is None:
         return None
@@ -190,8 +190,22 @@ def _city_ground(region, settings: Settings, xy: np.ndarray):
         log.warning("city centres' ground not paved: footprints unavailable (%s: %s)", type(e).__name__, e)
         return None
     canopies.mark_fuel(roofs, stations)
-    yards = canopies.forecourts(stations, roofs)
-    return paved_core.Roofs(footprints, yards) if len(footprints) or yards else None
+    parks = mapped_car_parks(region, settings, xy, footprints)
+    yards = canopies.forecourts(stations, roofs) + car_parks.grounds(parks, car_parks.SEALED)
+    bare = car_parks.grounds(parks, car_parks.BARE)
+    return paved_core.Roofs(footprints, yards, bare) if len(footprints) or yards or bare else None
+
+
+def mapped_car_parks(region, settings: Settings, xy: np.ndarray, footprints) -> list:
+    """The car parks beside the route (`core.car_parks.settled`); none where they can't be read."""
+    if getattr(region, "car_parks", None) is None:
+        return []
+    try:
+        found = region.car_parks(shapely.LineString(xy).buffer(car_parks.CARS_REACH_M).bounds, settings)
+    except Exception as e:  # noqa: BLE001 - scenery, not the road
+        log.warning("car parks unavailable (%s: %s)", type(e).__name__, e)
+        return []
+    return car_parks.settled(found, xy, footprints)
 
 
 def petrol_stations(region, settings: Settings, xy: np.ndarray) -> list:
@@ -525,7 +539,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     meshes += ramp_built.meshes if ramp_built is not None else []
     mesh.share_road_normals(meshes)  # no line of another tone where two road meshes meet
     yards = getattr(gmap, "yards", None)
-    if yards is not None:  # so a petrol station's paving ends cleanly
+    if yards is not None:  # so a petrol station's or a car park's paving ends cleanly
         edges = yards.edge_points(*mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra))
         if len(edges) and bank_points is not None and len(bank_points):
             from scipy.spatial import cKDTree
@@ -538,7 +552,7 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     else:
         meshes += mesh.terrain_meshes(rb, TERRAIN_CORRIDOR_M, ground, frame, ground=gmap.materials,
                                       classes=grass.MESHES, fold_skirt=True, extra=extra, points=bank_points,
-                                      certain=yards.on_forecourt if yards is not None else None,
+                                      certain=yards.on_yard if yards is not None else None,
                                       cut=grass.CUT_MATERIAL if getattr(gmap, "cuts", True) else None)
     mesh.share_ground_normals(meshes)  # nor where the strip behind a footpath meets a bank
     meshes += water_core.meshes(water, frame, footprint=water_clear)
@@ -1059,7 +1073,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         gmap.cuts = cut_batters(dem)
         city = _city_ground(region, settings, c["xy"]) if race_track.venue(work) is None else None
         if city is not None:
-            gmap.paved, gmap.yards = city.paved, city if city.forecourts else None
+            gmap.paved, gmap.yards = city.paved, city if city.forecourts or city.bare else None
     out = work.stage(STAGE)
     found = route_stage.junctions(work, job)
     # Side roads' stubs (`core.stubs`): the road's skirt is held short of them, its verge and skirt cut across their
@@ -1074,7 +1088,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if ramp_plan:  # and of the slip ramps' tapers, gores and nose islands (`core.ramps`)
         planned_mouths = ramps_core.with_masks(planned_mouths, ramp_plan, c["s"])
     # On coarse ground a bridge's gap is assumed (`bridges.assumed_gap`), unless a road, railway or path crosses under it.
-    crossed_under = route_stage.crossings(work) + route_stage.crossing_lines(work)
+    crossed_under = (route_stage.crossings(work) + route_stage.crossing_lines(work)
+                     + bridges_core.own_crossings(c, np.maximum(sec["half_left"], sec["half_right"])))
     under = bridges_core.under_stations(c, crossed_under)
     # Its piers keep off every road, railway and path crossing under it, drawn or not (`bridges.pier_keep_out`).
     deck_half = np.maximum(sec["half_left"], sec["half_right"]) + bridges_core.KERB_M + bridges_core.PARAPET_W

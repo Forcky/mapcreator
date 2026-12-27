@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+from mapcreator import memory
 from mapcreator.pipeline.runner import run_stages
 
 
@@ -64,3 +65,18 @@ def test_a_race_track_s_scenery_waits_for_its_mesh(tmp_path):
 
     run_stages({n: stage(n) for n in ("mesh", "scenery")}, ["mesh", "scenery"], None, None, work)
     assert events == ["mesh", "mesh", "scenery", "scenery"]
+
+
+def test_what_a_stage_frees_is_handed_back_as_it_ends(monkeypatch):
+    events = []
+    monkeypatch.setattr(memory, "give_back", lambda: events.append("back"))
+    stages = {n: lambda job, settings, work, n=n: events.append(n) or {} for n in ("route", "mesh", "scenery", "track")}
+    run_stages(stages, list(stages), None, None, None)
+    assert events[:2] == ["route", "back"] and events[-3:] == ["back", "track", "back"]
+    assert sorted(events[2:-3]) == ["back", "back", "mesh", "scenery"]
+
+
+def test_handing_memory_back_never_fails_a_build(monkeypatch):
+    memory.give_back()  # whatever this system's C library has
+    monkeypatch.setattr(memory, "_malloc_trim", lambda: None)  # one without it
+    memory.give_back()

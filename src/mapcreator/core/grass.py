@@ -286,7 +286,7 @@ class GroundMap:
         # (`core.grass_year`).
         self.months: tuple[int, ...] | None = None
         self.paved: Callable[[np.ndarray], np.ndarray] | None = None  # whether points are paved (`paved.Roofs.paved`)
-        self.yards = None  # petrol stations' ground, whose edge is a sharp line (`paved.Roofs`)
+        self.yards = None  # petrol stations' and car parks' ground, whose edge is a sharp line (`paved.Roofs`)
 
     def __len__(self) -> int:
         return len(self.areas)
@@ -334,12 +334,15 @@ class GroundMap:
     def materials(self, xy: np.ndarray, dist: np.ndarray) -> np.ndarray:
         """The terrain material at each point, `dist` metres from the centreline: the class of a point near it
         (`warped`), with forest far from the road drawn as canopy (beyond CANOPY_FROM_M, moved in or out by up to
-        half CANOPY_BLEND_M in long waves), and a city centre paved whatever the map says. Over the terrain's
+        half CANOPY_BLEND_M in long waves), and a city centre, a petrol station and a car park
+        paved whatever the map says (an unsealed car park bare). Over the terrain's
         triangles `classmap.tidy` then clears what speckle is left and merges small regions."""
         xy = np.asarray(xy, dtype=float).reshape(-1, 2)
         keys = self._beside_water(xy, self.classes(warped(xy, dist)))
         far = np.asarray(dist, dtype=float) + CANOPY_BLEND_M / 2 * _canopy_wave(xy) > CANOPY_FROM_M
         keys[(keys == FOREST) & far] = CANOPY
+        if self.yards is not None:
+            keys[self.yards.on_bare(xy)] = BARE
         if self.paved is not None:
             keys[self.paved(xy)] = PAVED
         found, code = np.unique(keys.astype(str), return_inverse=True)
