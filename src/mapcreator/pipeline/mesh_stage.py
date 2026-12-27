@@ -34,7 +34,7 @@ from mapcreator.core import bridges as bridges_core
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import fences as fences_core
 from mapcreator.core import gates as gates_core
-from mapcreator.core import canopies, car_parks
+from mapcreator.core import canopies, car_parks, sports_grounds
 from mapcreator.core import circuit, coarse_ground, combined, furniture, grass, junctions, mesh, own_legs, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
@@ -182,8 +182,8 @@ LAWN_M = 40.0  # how far back from a street with a nature strip its houses and g
 
 
 def _city_ground(region, settings: Settings, xy: np.ndarray, paths: dict[str, list] | None = None, lawns=None):
-    """Which ground is a city centre's, a petrol station's or a car park's, paved (`core.paved.Roofs`), from the region's
-    building footprints and its mapped stations and car parks; None without any. `paths`: `beside_paths`;
+    """Which ground is a city centre's, a petrol station's or a car park's, paved, and which a sports ground's
+    (`core.paved.Roofs`), from the region's building footprints and what's mapped; None without any. `paths`: `beside_paths`;
     `lawns`: `_lawns`.
     The ground is only scenery, so footprints that can't be read cost the paving, not the track."""
     if region.buildings is None:
@@ -207,9 +207,14 @@ def _city_ground(region, settings: Settings, xy: np.ndarray, paths: dict[str, li
         yards += paths[streets_core.CONCRETE]
         sealed += paths[streets_core.SEALED]
         bare += paths[streets_core.BARE]
-    if not (len(footprints) or yards or bare or sealed):
+    pitches = mapped_sports_grounds(region, settings, xy)
+    yards += sports_grounds.grounds(pitches, sports_grounds.CONCRETE)
+    sealed += sports_grounds.grounds(pitches, sports_grounds.SEALED)
+    bare += sports_grounds.grounds(pitches, sports_grounds.BARE)
+    if not (len(footprints) or yards or bare or sealed or pitches):
         return None
-    return paved_core.Roofs(footprints, yards, bare, sealed, lawns)
+    return paved_core.Roofs(footprints, yards, bare, sealed, lawns, sports_grounds.grounds(pitches, sports_grounds.COURT),
+                            sports_grounds.grounds(pitches, sports_grounds.GRASS))
 
 
 def _lawns(c, sec):
@@ -275,6 +280,18 @@ def mapped_car_parks(region, settings: Settings, xy: np.ndarray, footprints) -> 
         log.warning("car parks unavailable (%s: %s)", type(e).__name__, e)
         return []
     return car_parks.settled(found, xy, footprints)
+
+
+def mapped_sports_grounds(region, settings: Settings, xy: np.ndarray) -> list:
+    """The sports grounds beside the route (`core.sports_grounds.settled`); none where they can't be read."""
+    if getattr(region, "sports_grounds", None) is None:
+        return []
+    try:
+        found = region.sports_grounds(shapely.LineString(xy).buffer(sports_grounds.REACH_M).bounds, settings)
+    except Exception as e:  # noqa: BLE001 - scenery, not the road
+        log.warning("sports grounds unavailable (%s: %s)", type(e).__name__, e)
+        return []
+    return sports_grounds.settled(found, xy)
 
 
 def petrol_stations(region, settings: Settings, xy: np.ndarray) -> list:
@@ -1223,7 +1240,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         city = (_city_ground(region, settings, c["xy"], beside_paths(region, settings, c, sec), _lawns(c, sec))
                 if race_track.venue(work) is None else None)
         if city is not None:
-            gmap.paved, gmap.yards = city.paved, city if city.forecourts or city.bare or city.streets else None
+            gmap.paved, gmap.yards = city.paved, city if city.edges else None
     out = work.stage(STAGE)
     found = route_stage.junctions(work, job)
     # Side roads' stubs (`core.stubs`): the road's skirt is held short of them, its verge and skirt cut across their
@@ -1817,9 +1834,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if gmap is not None and gmap.paved is not None:
         yards = gmap.yards
         if yards is not None:
+            meshes = paved_core.strips(meshes, frame, yards.on_court, grass.COURT, yards.courts)
             meshes = paved_core.strips(meshes, frame, yards.on_street, grass.STREET, yards.streets, verges=True)
             meshes = paved_core.strips(meshes, frame, yards.on_bare, grass.GRAVEL, yards.bare, verges=True)
         meshes = paved_core.strips(meshes, frame, gmap.paved, edges=yards.forecourts if yards is not None else ())
+        if yards is not None:
+            meshes = paved_core.strips(meshes, frame, yards.on_oval, grass.OVAL, yards.ovals)
     # The steep cuttings beside the road made solid (`core.banks`), on all the ground and road as built. Not a race
     # track's: its barriers and run-offs say what stops a car there.
     bank_stats = None
