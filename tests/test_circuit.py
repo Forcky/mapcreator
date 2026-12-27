@@ -561,13 +561,15 @@ def test_a_road_with_damp_stretches_gets_damp_and_dry_layouts_that_share_their_s
     faces = {}
     for lay in summary["layouts"]:
         files = re.findall(r"^FILE=(\S+)", (track / f"models_{lay}.ini").read_text(), re.M)
-        assert files == [f"block_{lay}.kn5", "block_shared.kn5"]
-        mine = kn5.read(track / files[0])
-        keys = package.surface_keys((track / lay / "data" / "surfaces.ini").read_text())
         wet = lay in ("forward", "reverse")
+        # The damp road, or the dry one, is one KN5 for both ways round.
+        assert files == [f"block_{lay}.kn5", f"block_road_{'damp' if wet else 'dry'}.kn5", "block_shared.kn5"]
+        mine, surface = (kn5.read(track / f) for f in files[:2])
+        assert not any("ROAD" in n["name"] for n in mine["nodes"]) and all(n["class"] == 2 for n in surface["nodes"][1:])
+        keys = package.surface_keys((track / lay / "data" / "surfaces.ini").read_text())
         assert bool(keys & set(damp.KEYS)) is wet
-        assert any(m["name"].endswith("_damp") for m in mine["materials"]) is wet
-        faces[lay] = sum(len(n["indices"]) for d in (mine, shared) for n in d["nodes"] if n["class"] == 2)
+        assert any(m["name"].endswith("_damp") for m in surface["materials"]) is wet
+        faces[lay] = sum(len(n["indices"]) for d in (mine, surface, shared) for n in d["nodes"] if n["class"] == 2)
     # The same road and scenery, however it's split, as a build without any damp has.
     assert faces["forward"] == faces["forward_dry"] == sum(len(n["indices"]) for n in old["nodes"] if n["class"] == 2)
     # The dry road drives as it did before there was any damp; the damp one's AI is slower.
