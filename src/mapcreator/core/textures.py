@@ -673,6 +673,17 @@ def water(size: int = 512, seed: int = 31) -> Image.Image:
     return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB")
 
 
+def ford_water(size: int = 256, seed: int = 33) -> Image.Image:
+    """The water in a ford (`gates.water_meshes`): a creek with the sky in it. Across (u) it repeats; down it (v) is how deep the
+    water is, from nothing at v = 0 to `gates.WATER_TEXTURE_DEPTH_M`, where little of the ground shows. Blended (RGBA).
+    The colours and how fast it hides the ground are estimates."""
+    ripple = np.repeat(tileable_noise(size, beta=1.6, seed=seed)[:1], size, axis=0)[..., None]
+    deep = ((np.arange(size) + 0.5) / size)[:, None, None]
+    rgb = np.array([92.0, 106.0, 112.0]) * (1 - deep) + np.array([46.0, 62.0, 66.0]) * deep + 34.0 * (ripple - 0.5)
+    alpha = np.broadcast_to(0.88 * (1 - np.exp(-deep / 0.12)), (size, size, 1)) * 255
+    return Image.fromarray(np.clip(np.dstack([rgb, alpha]), 0, 255).astype(np.uint8), "RGBA")
+
+
 def kerb(size: int = 256, seed: int = 61) -> Image.Image:
     """Weathered concrete for a roundabout island's kerb (`core.roundabouts`): a mid grey, a little warm, with fine
     grain and darker stains. Not near white, which would clip in the headlights at night."""
@@ -837,6 +848,7 @@ LIBRARY = {"asphalt": asphalt, "tgsi": tgsi, "road_marked": road_marked, "road_p
            "road_race": road_race, "gravel_road": gravel_road,
            "gravel_road_narrow": gravel_road_narrow, "dirt_road": dirt_road, "dirt_road_narrow": dirt_road_narrow,
            "track_mouth": track_mouth, "grass": grass, "ground": ground, "steel": steel, "water": water,
+           "ford_water": ford_water,
            "kerb": kerb, "ballast": ballast, "rail_rust": rust, "rail_flush": rail_flush,
            "rail_flush_old": partial(rail_flush, old=True),
            **{f"track_{kind}": partial(sleepers, kind) for kind in ("timber", "concrete", "old")},
