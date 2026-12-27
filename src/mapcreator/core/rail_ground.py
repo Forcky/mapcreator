@@ -1,9 +1,9 @@
 """The ground under a railway: level across it, and across the tracks side by side.
 
-Tracks beside each other stand on one level bank or cutting floor. The DEM shows that where it's fine and the line is mapped
-to the metre. Where the line is a few metres out, or the DEM's cells are too wide, the ground under it slopes across, and each
-track stood at its own height: four tracks in Elimbah, Queensland (Dec 2026), were four steps with a wall between each and
-the next. Up to a third of such pairs were over 0.3 m apart on a road there and in Ashfield, New South Wales.
+Tracks beside each other stand on one level bank or cutting floor. The DEM shows that where it's fine and the line is
+mapped to the metre. Where the line is a few metres out, or the DEM's cells are too wide, the ground under it slopes across,
+and each track stood at its own height: four in Elimbah, Queensland (Dec 2026), were four steps with a wall between each and
+the next. There 6 in 10 of the tracks side by side were over 0.3 m apart, and in Ashfield, New South Wales, 8 in 10.
 
 So the ground is made level out to HALF_M from a track's middle, at the mean of what the DEM has under the tracks side by
 side, smoothed along them. From there it may climb or fall from that level by SLOPE at most until it's the DEM's again. A
@@ -14,6 +14,7 @@ changed. Trams run on the street and need none of it.
 from __future__ import annotations
 
 import numpy as np
+import shapely
 from scipy.sparse import coo_matrix, diags
 from scipy.spatial import cKDTree
 
@@ -29,8 +30,8 @@ ALONG_DEG = 15.0  # and they run the same way
 SMOOTH_M = 10.0
 ROUNDS = 4
 CLEAR_M, EASE_M = 2.0, 6.0  # past the route's edge the ground is the DEM's, and wholly the railway's this much further
-MIN_M = 0.05
-ONE_THREAD = 300
+POINTS_M, POINTS_CLEAR_M = 6.0, 2.0  # the terrain's points along a bed's foot, and how far they keep off others
+ONE_THREAD = 300  # points: fewer are found sooner by one thread than several take to start
 
 
 def level(dem, doc: dict | None, xy: np.ndarray, half: np.ndarray, reach_m: float):
@@ -108,6 +109,23 @@ class LevelGround:
 
     def __getattr__(self, name):
         return getattr(self._dem, name)
+
+    def rail_edges(self, corridor, footprint, beside: np.ndarray) -> np.ndarray:
+        """Points for the terrain along the foot of the outer tracks' beds, so that its triangles, 16 m wide far from the
+        road, follow the level ground: inside `corridor`, off the roads' own `footprint` and off the points of `beside`."""
+        left = np.column_stack([-self._along[:, 1], self._along[:, 0]])
+        near = self._route.query(self._at)[0] <= railways.RAILS_M
+        pts = np.concatenate([(self._at + side * HALF_M * left)[near] for side in (1, -1)])
+        pts = pts[self._tree.query(pts, workers=cpus.count())[0] >= HALF_M - 0.5]  # not between two tracks
+        if len(pts):
+            _, first = np.unique(np.floor(pts / POINTS_M), axis=0, return_index=True)
+            pts = pts[np.sort(first)]
+        if len(pts) and len(beside):
+            pts = pts[cKDTree(beside).query(pts)[0] >= POINTS_CLEAR_M]
+        clear = footprint.buffer(POINTS_CLEAR_M)
+        for g in (corridor, clear):
+            shapely.prepare(g)
+        return pts[shapely.contains_xy(corridor, *pts.T) & ~shapely.contains_xy(clear, *pts.T)]
 
     def sample(self, x, y):
         ground = self._dem.sample(x, y)

@@ -621,6 +621,9 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     if decks:  # on fine ground only beside a deck being tried again (`bridges.Decks.tighten`)
         bank_points = decks.clear_of(bank_points, only_tight=not carved)
     water_clear = mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra)[1] if water else None  # the roads' own ground
+    rail_edges = getattr(dem, "rail_edges", None)
+    if rail_edges is not None:  # the ground is level under the railways (`core.rail_ground`)
+        bank_points = np.vstack([bank_points, rail_edges(*mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra), bank_points)])
     if gmap is not None and any(w.mapped for w in water):
         gmap.water = shapely.union_all([w.polygon for w in water])
     # Inside water the terrain sits just under the surface, so the land never shows through it.
