@@ -1487,9 +1487,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, ROUNDABOUTS, {**doc, "roundabouts": rings, "skipped": doc["skipped"] + dropped_rings})
     # Side roads' mouths (`core.junctions`): no guard rail, guide post, curve marker or sign stands in one; nor on a
     # roundabout's island side, between its ends (`rb_core.masks`).
-    mouths = junctions.masks(junctions.mouths(found, c["s"], c["xy"], c["heading"], sec["half_left"],
-                                              sec["half_right"], stubs=stubs.by_junction(plan)),
-                             c["s"]) if found else None
+    road_mouths = junctions.mouths(found, c["s"], c["xy"], c["heading"], sec["half_left"], sec["half_right"],
+                                   stubs=stubs.by_junction(plan)) if found else []
+    mouths = junctions.masks(road_mouths, c["s"]) if found else None
     if rings:
         ring_masks = rb_core.masks(rings, c["s"])
         mouths = ring_masks if mouths is None else {k: mouths[k] | ring_masks[k] for k in "LR"}
@@ -1575,6 +1575,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             behind = _surveyed_places(survey, masks, behind, c, sec, meshes, frame, fixed, shoulder)
         if "leg_left" in sec:  # nor on the road of another leg of the route beside this one
             behind = _short_of_legs(behind, sec)
+        if road_mouths:  # nor on a side road: one behind a footpath stands further out than a mouth is judged at
+            reached = junctions.on_side_roads(road_mouths, c["s"], c["xy"], roadside.rail_places(
+                c["xy"], c["heading"], sec["half_left"], sec["half_right"], behind), roadside.SIDE_ROAD_CLEAR_M)
+            masks, more = roadside.clear_mouths(masks, {k: reached[k] & ~on_bridge for k in "LR"}, c["s"])
+            junction_stats["rail_m_removed"] = {k: round(v + more[k], 1)
+                                                for k, v in junction_stats["rail_m_removed"].items()}
         rails, rail_stats = roadside.guard_rails(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"],
                                                  sec["half_right"], sec["slope_left"], sec["slope_right"],
                                                  dem.sample, frame, allowed=fine, masks=masks,
