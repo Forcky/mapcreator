@@ -87,6 +87,10 @@ KINDS: dict[str, Kind] = {
                     ("barrier", "fence_type", "fence:type", "wall", "wall:type", "material", "height", "layer", "location",
                      "tunnel", "bridge", "indoor", "leisure", "amenity", "landuse", "power", "man_made", "noise_barrier",
                      "disused", "abandoned", "proposed", "construction")),
+    # Street lights mapped one by one (`osm.street_lamps`).
+    "street_lamp": Kind((("highway", "street_lamp"),), frozenset({POINT}),
+                        ("highway", "height", "support", "lamp_mount", "lamp_type", "light:count", "location", "layer",
+                         "tunnel", "indoor", "disused", "abandoned", "power")),
 }
 
 SCHEMA = """

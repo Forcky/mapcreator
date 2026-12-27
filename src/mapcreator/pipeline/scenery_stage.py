@@ -142,7 +142,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     pitches: list = []  # and sports grounds (`core.sports_grounds`)
     streets: list = []  # the ground of the streets, driveways, tracks and paths beside the road (`core.streets`)
     if region.buildings is not None:
-        bbox = centre.buffer(scenery.BUILDING_REACH_M).bounds
+        bbox = reach.scenery_box(xy)
         try:
             if region.building_records is not None:
                 records = region.building_records(bbox, settings)
@@ -600,8 +600,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     parked_blocked = [g for g in (
         building_clear, side_roads_zone(scenery.BUILDING_CLEAR_M),
         junctions.zone(drive, c["s"], xy, FARM_DRIVE_CLEAR_M) if drive else None, ramps_zone, stops_zone, rail_zone, bases,
-        shapely.union_all([b.poly for b in records if b.kind != buildings_core.CANOPY]) if records else None,
-        shapely.union_all(canopies.forecourts(stations, records)) if stations else None) if g is not None]
+        *(b.poly for b in records if b.kind != buildings_core.CANOPY),
+        *(canopies.forecourts(stations, records) if stations else ())) if g is not None] if parks or pitches else []
     car_park_summary = _car_parks(parks, xy, trees.xy, out, attributions, sight, parked_blocked) | _house_cars(
         section_stage.house_drives(work), xy, out, sight)
     sports_summary = _sports_grounds(pitches, out, attributions, parked_blocked)
@@ -704,7 +704,17 @@ def _with(zone, extra):
 
 GARDEN_SEED = 0x6A4DE  # the deciduous garden trees' own generator: `_seed(job)` xor this
 STREET_SEED = 0x57EE7  # the street trees' own generator: `_seed(job)` xor this
+BESIDE_M = 50.0  # round a car park or a sports ground: past the furthest of its bays, posts and nets
 STREET_BUILDING_CLEAR_M = 0.5  # a street tree is left out within this of a building chosen (generic trees keep 3 m)
+
+
+def _at_buildings(xy: np.ndarray, footprints: list) -> np.ndarray:
+    """Whether each of some trees' places is within STREET_BUILDING_CLEAR_M of a building. Only the buildings a tree is
+    at are drawn round and joined: with all of a town's, that took two seconds."""
+    at = shapely.STRtree(footprints).query(shapely.points(xy), "dwithin", 2 * STREET_BUILDING_CLEAR_M)[1]
+    near = shapely.union_all([footprints[k].buffer(STREET_BUILDING_CLEAR_M) for k in np.unique(at).tolist()])
+    shapely.prepare(near)
+    return shapely.contains_xy(near, xy[:, 0], xy[:, 1])
 
 
 def _standard_paths(work: WorkDir, kerbed) -> bool:
@@ -745,9 +755,7 @@ def _mapped_trees(region, settings: Settings, trees: scenery.Trees, vmap, c, roa
         return trees, None, None
     new.xy, keep = mapped_core.off_the_road(new.xy, road_clear)
     if footprints:
-        near = shapely.union_all([b.buffer(STREET_BUILDING_CLEAR_M) for b in footprints])
-        shapely.prepare(near)
-        keep &= ~shapely.contains_xy(near, new.xy[:, 0], new.xy[:, 1])
+        keep &= ~_at_buildings(new.xy, footprints)
     if water is not None:
         new.xy, dry = water_core.onto_banks(water, new.xy, xy)
         keep &= dry
@@ -845,9 +853,7 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
         ok &= ~shapely.contains_xy(road_clear, placed.xy[:, 0], placed.xy[:, 1])
     clear = int((~ok).sum())
     if footprints and ok.any():
-        near = shapely.unary_union([b.buffer(STREET_BUILDING_CLEAR_M) for b in footprints])
-        shapely.prepare(near)
-        ok &= ~shapely.contains_xy(near, placed.xy[:, 0], placed.xy[:, 1])
+        ok &= ~_at_buildings(placed.xy, footprints)
     idx = placed.index[ok]
     where = st.zone(xy, heading, sec["half_left"], sec["half_right"], kerbed, sides, verge_m)
     if verge_m:
@@ -1174,6 +1180,12 @@ def _mapped_water(region, settings: Settings, xy: np.ndarray, dem):
         return None
 
 
+def _beside(shapes: list, blocked: list) -> shapely.Geometry:
+    """All of `blocked` that's within BESIDE_M of one of `shapes`, joined: what can matter to what stands on them."""
+    parts = shapely.get_parts(np.array(blocked, dtype=object))
+    return shapely.union_all(parts[np.unique(shapely.STRtree(parts).query(shapes, "dwithin", BESIDE_M)[1])])
+
+
 def _clear_of(area: shapely.Geometry, blocked: list) -> shapely.Geometry:
     """`area` less all of `blocked`. Only what touches it is taken: the houses near a city road go ten times further out
     than its ferns and bushes, and joining thousands of them took seconds."""
@@ -1456,7 +1468,7 @@ def _sports_grounds(pitches: list, out, attributions: list, blocked: list) -> di
     if not pitches:
         return {}
     attributions.append(OSM_SPORTS)
-    kit = sports_grounds.plan(pitches, shapely.union_all(blocked))
+    kit = sports_grounds.plan(pitches, _beside([p.shape for p in pitches], blocked))
     if len(kit):
         sports_grounds.save(out / SPORTS, kit)
     summary = {"by_sport": dict(Counter(p.sports[0] if p.sports else "" for p in pitches).most_common()),
@@ -1471,7 +1483,7 @@ def _car_parks(parks: list, xy: np.ndarray, trees_xy: np.ndarray, out, attributi
     if not parks:
         return {}
     attributions.append(OSM_PARKING)
-    planned = car_parks.plan(parks, xy, shapely.union_all(blocked), trees_xy)
+    planned = car_parks.plan(parks, xy, _beside([p.shape for p in parks], blocked), trees_xy)
     if sight is not None and len(planned):
         hidden = stub_closures.sight_blocked(sight, planned.xy, np.full(len(planned), parked_cars.TALLEST_M))
         planned.car[hidden] = -1
