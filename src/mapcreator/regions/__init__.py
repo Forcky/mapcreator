@@ -79,6 +79,8 @@ class Region:
     asphalt_footpaths: bool = False
     # Mapped fences, walls and hedges by bbox (`core.mapped_fences.Mapped`s), or None.
     fences: Callable[[tuple, Settings], list] | None = None
+    # Whether the houses along a kerbed street that have no driveway mapped get one made up (`core.house_drives`).
+    house_drives: bool = False
     # Mapped trees and rows of trees by bbox (`core.mapped_trees.Mapped`s), or None: where no canopy model shows them.
     mapped_trees: Callable[[tuple, Settings], list] | None = None
     # Overhead power lines (`core.power.Line`s) by bbox in the region's CRS, or None; one source per region.
@@ -1469,6 +1471,7 @@ def australia(zone: int) -> Region:
                   paths=_osm_paths(epsg),
                   fences=_osm_fences(epsg),
                   mapped_trees=_osm_trees(epsg),
+                  house_drives=True,
                   buildings_credits=_mainland_buildings_credits(),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
