@@ -108,11 +108,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             fine, fine_source = pf.fine_stations(line.s, line.xy, line.heading, dem.sample), "texture"
     else:
         fine = np.ones(len(line.s), dtype=bool)
+    in_tunnel = _tagged(run_idx, runs, crossings_core.is_tunnel)
     # Where the mapped line runs up a cutting beside the road, profile the road's own strip instead: a strip as
     # wide as the road is mapped (its width tags, or the class default for its surface; core/section.py).
     width = sec.mapped_width([r["tags"] for r in runs], line.s, run_idx)
     strip = pf.road_strip_heights(wrap.s, wrap.out(line.xy), wrap.out(line.heading), dem.sample, wrap.out(z_raw),
-                                  wrap.out(fine), width=wrap.out(width)) if not coarse else None
+                                  wrap.out(fine), width=wrap.out(width),
+                                  roofed=wrap.out(in_tunnel)) if not coarse else None
     # Where a road, a railway or a path crosses over the route, a hump the DEM shows there is bridged like the route's
     # own bridges.
     over = crossings_core.over(route_stage.crossings(work) + route_stage.crossing_lines(work))
@@ -148,7 +150,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if strip is not None:
         strip = pf.RoadStrip(*(wrap.back(a) for a in (strip.z, strip.off_road, strip.coarse, strip.strip_offset)))
     prof = _oval(job, race_track.venue(work), line, wrap, width * job.width.factor / 2, dem, prof)
-    in_tunnel = _tagged(run_idx, runs, crossings_core.is_tunnel)
     fords = _fords(work, line, prof, on_bridge | in_tunnel)
     st = pf.stats(line.s, prof)
 

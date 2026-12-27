@@ -43,11 +43,14 @@ from scipy.spatial import cKDTree
 from shapely import STRtree
 from shapely.errors import GEOSException
 
+from mapcreator.core import canopies
 from mapcreator.core.scene import MAX_VERTICES, Z_SIGN, LocalFrame, Mesh
 
 # -- what a building is --------------------------------------------------------
 
-KINDS = ("house", "shed", "commercial", "industrial", "civic", "apartments", "structure", "unknown")
+KINDS = ("house", "shed", "commercial", "industrial", "civic", "apartments", "structure", "canopy", "unknown")
+
+CANOPY = "canopy"  # an open roof on posts, not a building with walls (`core.canopies`)
 
 # theLIST's BUILD_TY (Dec 2026's values across Tasmania's caches).
 LIST_KINDS = {
@@ -65,7 +68,7 @@ LIST_KINDS = {
 OSM_KINDS = {
     **{k: "house" for k in ("house", "detached", "semidetached_house", "bungalow", "terrace", "hut", "cabin",
                             "farm", "static_caravan")},
-    **{k: "shed" for k in ("shed", "garage", "garages", "carport", "barn", "farm_auxiliary", "stable", "cowshed",
+    **{k: "shed" for k in ("shed", "garage", "garages", "barn", "farm_auxiliary", "stable", "cowshed",
                            "greenhouse", "boathouse", "hangar", "sty")},
     **{k: "commercial" for k in ("commercial", "retail", "office", "supermarket", "hotel", "kiosk", "service",
                                  "pub", "restaurant")},
@@ -74,7 +77,8 @@ OSM_KINDS = {
                             "hospital", "public", "civic", "government", "fire_station", "library", "museum",
                             "sports_hall", "train_station", "transportation")},
     **{k: "apartments" for k in ("apartments", "dormitory", "residential")},
-    **{k: "structure" for k in ("roof", "ruins", "water_tower", "toilets", "bunker", "container")},
+    **{k: CANOPY for k in ("roof", "canopy", "carport")},
+    **{k: "structure" for k in ("ruins", "water_tower", "toilets", "bunker", "container")},
 }
 OSM_ROOFS = {"flat": "flat", "gabled": "gable", "hipped": "hip", "half-hipped": "hip", "pyramidal": "hip",
              "side_hipped": "hip", "mansard": "hip", "gambrel": "gable", "saltbox": "gable", "skillion": "flat"}
@@ -92,6 +96,7 @@ class Building:
     # A measured building (`core.measured_buildings`): the eaves' height above the ground at the footprint's middle, with
     # `height` its highest point above the same. None where the source has no such survey.
     eave: float | None = None
+    fuel: bool = False  # a petrol station's canopy (`canopies.mark_fuel`)
     source: str = ""  # where the outline or its heights came from, if not the region's one source (`buildings_credits`)
 
 
@@ -158,9 +163,12 @@ def join_osm(buildings: list[Building], osm: list[tuple[shapely.Polygon, dict]])
         tags = osm[best][1]
         before = (b.levels, b.height, b.roof, b.kind)
         _take_osm(b, tags)
-        if b.kind == "unknown":
-            b.kind = OSM_KINDS.get(tags.get("building", ""), "unknown")
-            b.osm |= b.kind != "unknown"
+        kind = OSM_KINDS.get(tags.get("building", ""), "unknown")
+        # A source that calls everything a building doesn't know an open roof: OSM's word for one is taken over it.
+        open_roof = kind == CANOPY and best_area >= 0.6 * max(b.poly.area, polys[best].area)
+        if b.kind == "unknown" and kind != CANOPY or open_roof:
+            b.osm |= kind not in ("unknown", b.kind)
+            b.kind = kind
         joined += (b.levels, b.height, b.roof, b.kind) != before
     return joined
 
@@ -326,7 +334,7 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
     if kind == "unknown":
         kind = "house" if area < 300 and b.coverage < CBD_COVERAGE else (
             "shed" if area < 60 else "commercial")
-    if kind == "structure":
+    if kind in ("structure", CANOPY):
         kind = "shed"
     wide = HOUSE_WIDTH_M if b.eave is None else MEASURED_HOUSE_WIDTH_M
     if kind == "house" and (width > wide or area > 700):
@@ -472,7 +480,8 @@ MATERIAL_PROPS = {
 
 
 def materials_used(meshes: list[Mesh]) -> list[str]:
-    """The scene materials the building meshes use: `wall_<look>`, `roof_<look>`, `soffit` and `parapet`."""
+    """The scene materials the building meshes use: `wall_<look>`, `roof_<look>`, `soffit`, `parapet`, and the open roofs'
+    own (`canopies.MATERIAL` and `canopies.LIGHT`)."""
     return sorted({m.material for m in meshes if m.name.startswith("BUILDING_")})
 
 
@@ -480,6 +489,8 @@ def texture(material: str):
     """The texture for a scene material `materials_used` names (`core.facades`)."""
     from mapcreator.core import facades
 
+    if material in (canopies.MATERIAL, canopies.LIGHT):
+        return canopies.texture() if material == canopies.MATERIAL else canopies.light_texture()
     look = material.removeprefix("roof_").removeprefix("wall_")
     return facades.draw(look, BAY_M.get(look, ROOF_TILE_M))
 
@@ -559,12 +570,12 @@ class _Builder:
 
 def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rng: np.random.Generator,
                     keep: np.ndarray | None = None, summary: dict | None = None,
-                    centre_xy: np.ndarray | None = None, drawn_ground=None) -> list[Mesh]:
+                    centre_xy: np.ndarray | None = None, drawn_ground=None, boards: list | tuple = ()) -> list[Mesh]:
     """Walls, roofs and colliders for the buildings. Those `keep` marks False aren't built, but take their random
     draws all the same, so every other building (and everything drawn from `rng` after them) is as it would be. Given
     the centreline (`centre_xy`), only buildings within COLLIDER_REACH_M of it get a collider; else all do.
     `drawn_ground`: a sampler of the ground as drawn beside the road (`street_ground`), where it isn't the elevation
-    model's: floors stand above that too."""
+    model's: floors stand above that too. `boards`: petrol stations' price boards (`canopies.price_boards`)."""
     near = None
     if centre_xy is not None and len(buildings):
         line = shapely.LineString(np.asarray(centre_xy)[:, :2])
@@ -573,7 +584,8 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     groups: dict[tuple, _Builder] = {}
     collider = _Builder()
     counts = {"roof": {"hip": 0, "gable": 0, "flat": 0}, "roof_fallback": 0, "roof_skipped": 0,
-              "storeys_from_source": 0, "storeys_guessed": 0, "measured": 0, "max_storeys": 0, "kinds": {}}
+              "storeys_from_source": 0, "storeys_guessed": 0, "measured": 0, "max_storeys": 0, "kinds": {},
+              "open_roofs": 0, "fuel_canopies": 0, "pumps": 0, "price_boards": 0}
 
     def ac(e, n, h):
         """`frame.to_ac`, but as three values: called for every corner, and making an array each time was slow."""
@@ -597,13 +609,17 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     hipped = [k for k in built.tolist() if plans[k].roof == "hip"]
     roofs = dict(zip(hipped, hips([buildings[k].poly for k in hipped], [plans[k].pitch for k in hipped],
                                   [plans[k].overhang for k in hipped])))
-    for k, along, ground, shown in zip(built.tolist(), *(np.split(x, cuts) for x in (points, under, above))):
-        b, p = buildings[k], plans[k]
-        ring = np.asarray(b.poly.exterior.coords)[:-1]
-        if not np.isfinite(ground).any():
-            continue
-        c = b.poly.centroid
-        cell = (int(np.floor((c.x - frame.e0) / CHUNK_M)), int(np.floor((c.y - frame.n0) / CHUNK_M)))
+    walled = [k for k in built.tolist() if buildings[k].kind != CANOPY]
+    walls = STRtree([buildings[k].poly for k in walled])
+
+    def heights(e, n):
+        """The elevation model's ground at some points, and that as drawn: for what stands under an open roof."""
+        low = dem_sample(e, n)
+        return low, low if drawn_ground is None else np.fmax(low, drawn_ground(e, n))
+
+    def grouped(e: float, n: float):
+        """The builders for what stands at a place: a kind of face and its material to one mesh a cell."""
+        cell = (int(np.floor((e - frame.e0) / CHUNK_M)), int(np.floor((n - frame.n0) / CHUNK_M)))
 
         def group(kind: str, material: str) -> _Builder:
             key = (kind, ("roof_" if kind == "roof" else "wall_" if kind == "wall" else "") + material, cell)
@@ -611,12 +627,27 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
                 groups[key] = _Builder()
             return groups[key]
 
+        return group
+
+    for k, along, ground, shown in zip(built.tolist(), *(np.split(x, cuts) for x in (points, under, above))):
+        b, p = buildings[k], plans[k]
+        ring = np.asarray(b.poly.exterior.coords)[:-1]
+        if not np.isfinite(ground).any():
+            continue
+        c = b.poly.centroid
+        group = grouped(c.x, c.y)
         counts["roof"][p.roof] += 1
         counts["storeys_from_source" if b.levels is not None or b.height is not None else "storeys_guessed"] += 1
         counts["measured"] += b.eave is not None
         counts["kinds"][b.kind] = counts["kinds"].get(b.kind, 0) + 1
         base = float(np.nanmin(ground)) - SINK_M
         floor = float(np.nanmax(shown))
+        if b.kind == CANOPY:
+            draw = canopies.Drawer(group, collider if near is None or near[k] else None, heights, ac, ac_dir)
+            beside = [walled[j] for j in np.sort(walls.query(b.poly, "dwithin", canopies.TOUCHING_M)).tolist()]
+            shop = any(plans[j].ground_m > plans[j].storey_m for j in beside)  # or offices, or a public building
+            _open_roof(b, p, floor, [buildings[j].poly for j in beside], shop, roofs.get(k), draw, counts)
+            continue
         if b.eave is not None:
             # Measured from the ground under the middle; the floor is at the highest ground round the walls.
             middle = float(np.ravel(dem_sample(np.array([c.x]), np.array([c.y])))[0])
@@ -643,10 +674,14 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
         else:
             counts["roof_fallback"] += 1  # a footprint GEOS can't skeletonise gets a flat roof, not a failed build
             _flat_or_none(roof, b.poly, eave, ac, counts)
+    for board in boards:
+        counts["price_boards"] += canopies.draw_board(
+            canopies.Drawer(grouped(*board[0]), collider, heights, ac, ac_dir), board)
     out = []
     if collider.count:
         out.append(collider.mesh("1WALL_BUILDINGS", "walls", renderable=False))  # solid: cars stop at buildings
-    names = {"wall": "BUILDING_WALL", "roof": "BUILDING_ROOF", "soffit": "BUILDING_SOFFIT"}
+    names = {"wall": "BUILDING_WALL", "roof": "BUILDING_ROOF", "soffit": "BUILDING_SOFFIT", "canopy": "BUILDING_OPEN",
+             "light": "BUILDING_LIGHT"}
     for (kind, material, cell), g in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2])):
         if g.count:
             short = material.removeprefix("roof_").removeprefix("wall_").upper()
@@ -654,6 +689,46 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     if summary is not None:
         summary.update(counts)
     return split(out)
+
+
+def _open_roof(b: Building, p: Plan, floor: float, touching: list, shop: bool, hip: Hip | None, draw: canopies.Drawer,
+               counts: dict) -> None:
+    """A roof with no walls under it (`core.canopies`): a petrol station's canopy or an awning as a flat deck, any other
+    with the roof a shed of its shape has. One that's mostly over a building is that building's own: not drawn again.
+    `touching`: the outlines of the buildings it's against, and `shop` whether one of them has a street storey."""
+    over = shapely.union_all(touching) if touching else None
+    if over is not None and shapely.area(shapely.intersection(over, b.poly)) > 0.5 * b.poly.area:
+        return
+    clear = canopies.clear_height(b, over is not None)
+    under = floor + clear
+    counts["open_roofs"] += 1
+    if b.fuel or over is not None or p.roof == "flat":
+        top = under + (canopies.FUEL_DECK_M if b.fuel else canopies.DECK_M)
+        colour = canopies.scheme(b.poly)
+        draw.edge(b.poly, under, top, f"edge_{colour}" if b.fuel else "deck")
+        _flat_or_none(draw.group("roof", "zincalume"), b.poly, top, draw.ac, counts)
+    else:
+        q = canopies.without(p, clear)
+        try:
+            if p.roof == "gable":
+                _gable(draw.group("roof", p.roof_material), draw.group("wall", p.wall), draw.group("soffit", "soffit"),
+                       b.poly, under, q, draw.ac, draw.ac_dir)
+            elif hip is not None:
+                _hipped(draw.group("roof", p.roof_material), draw.group("soffit", "soffit"), b.poly, hip, under, q, draw.ac)
+            else:
+                _flat_or_none(draw.group("roof", p.roof_material), b.poly, under, draw.ac, counts)
+        except GEOSException:
+            counts["roof_fallback"] += 1
+            _flat_or_none(draw.group("roof", p.roof_material), b.poly, under, draw.ac, counts)
+    ceiling = _corners(shapely.constrained_delaunay_triangles(b.poly))
+    _level(draw.group("soffit", "soffit"), ceiling, under, -1.0, (ceiling - np.floor(b.poly.bounds[:2])) / 4, draw.ac)
+    if b.fuel:
+        counts["fuel_canopies"] += 1
+        counts["pumps"] += draw.pumps(b.poly, under, colour)
+        return
+    size = canopies.BIG_POST_M if b.poly.area > canopies.BIG_M2 else canopies.POST_M
+    for at in canopies.posts(b, over, shop):
+        draw.post(at, size, under)
 
 
 def _cell_name(cell: tuple[int, int]) -> str:

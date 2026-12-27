@@ -24,7 +24,6 @@ SIMPLER_DEG = 0.00001  # about a metre: the lap as the page draws it before the 
 
 NOT_DRIVEN = "We haven't driven this one in the game yet."
 STREETS = "It's on public streets, so where its walls stand and how wide it is are estimates."
-HUMP = "The height data puts a hump on one straight, and we don't think the real track has one."
 NO_PITS = "It has no pit lane: the map data doesn't show one."
 OLD_ROADS = "It's the old lap on today's roads, so how wide it was and where its rails stand are estimates."
 ENDS = "Its start and finish may be a little off the event's own."
@@ -190,8 +189,7 @@ TRACKS: tuple[Track, ...] = (
         (138.5604049, -34.7010788), (138.5591518, -34.7001059), (138.560394, -34.6994199), (138.562238, -34.6998253),
         (138.5641062, -34.6995166), (138.5659879, -34.6995014), (138.5667665, -34.6983737), (138.5683704, -34.6976588),
         (138.5701506, -34.6977183), (138.5696212, -34.6989451),
-    ), also=("AIR",),
-          note=HUMP),
+    ), also=("AIR",)),
     Track("mcnamara-park", "McNamara Park", "Mount Gambier", "South Australia", (
         (140.6504, -37.832813), (140.6481189, -37.8327976), (140.6484794, -37.8332827), (140.6498339, -37.8345913),
         (140.6477658, -37.8339481), (140.6459674, -37.833031), (140.6466738, -37.8314946), (140.6489415, -37.8314471),

@@ -1,11 +1,11 @@
 """Where a route runs back beside itself: down one side of a divided road and up the other, a narrow median between.
 
-The route stage refuses two legs within 5 m of each other (`route_stage.alongside`). Legs further apart than that are
-two carriageways, but each is built to its class's width, not to what's there: in Perth (Dec 2026) two of them 6.7 m
-apart were drawn 8.3 m kerb to kerb, so each one's kerb stood on the other's road for 80 m, and an AI car's line met
-one. So along such a stretch the road stops short of half way to the other leg (`narrowed`), it has no kerb or
-footpath on that side unless there's room for one (`no_kerb`), and its verge stops half way too
-(`mesh.build_ribbon`'s `leg_l`, `leg_r`).
+The route stage refuses two legs within 5 m of each other for over 10 m (`route_stage.alongside`). Other legs side by
+side are two carriageways, but each is built to its class's width, not to what's there: in Perth (Dec 2026) two of them
+6.7 m apart were drawn 8.3 m kerb to kerb, so each one's kerb stood on the other's road for 80 m, and an AI car's line
+met one. So along such a stretch the road stops short of half way to the other leg (`narrowed`), it has no kerb or
+footpath on that side unless there's room for one (`no_kerb`), and its verge, a bridge's skirt, its guard rails and its
+roadside furniture stop half way too (`mesh.build_ribbon`'s `leg_l`, `leg_r`; `barrier_beyond`).
 """
 
 from __future__ import annotations
@@ -22,10 +22,13 @@ GAP_M = 30.0
 # It runs within about 35 degrees of this one's line, either way, and at about its height: not a road crossing over.
 PARALLEL_COS = 0.8
 LEVEL_M = 2.5
-# Legs that come nearer than this meet or cross. That isn't a median, and it's left as it is.
-MEET_M = 5.0
+# Legs that come nearer than this meet or cross. That isn't a median, and it's left as it is. The route stage lets two
+# legs within 5 m of each other through for up to 10 m (`ALONGSIDE_RUN_M`): on a street in Ballarat (Dec 2026) they came
+# to 4.85 m, and one's grass lay on the other's lane for 70 m.
+MEET_M = 3.5
 NOSE_M = 0.3  # from the road's edge to half way, at least
 KERB_ROOM_M = 2.5  # from the road's edge to half way, for a kerb and the least footpath and ground behind it
+BARRIER_CLEAR_M = 0.1  # a barrier's line stops this short of half way: the other leg's own stands as far the other side
 
 
 def half_way(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, z: np.ndarray, within_m: float, *,
@@ -58,6 +61,13 @@ def half_way(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, z: np.ndarray, 
 def no_kerb(half: np.ndarray, to_half_way: np.ndarray) -> np.ndarray:
     """The stations with no room for a kerb and footpath between the road's edge and half way to the other leg."""
     return np.asarray(to_half_way) < np.asarray(half) + KERB_ROOM_M
+
+
+def barrier_beyond(half: np.ndarray, to_half_way: np.ndarray, beyond: np.ndarray | float) -> np.ndarray:
+    """How far past the road's edge a guard rail, a guide post or a sign stands: `beyond`, but never past half way to the
+    other leg. The verge is narrower there than its usual distance, which would put it on the other leg's road."""
+    room = np.maximum(np.asarray(to_half_way, float) - np.asarray(half, float) - BARRIER_CLEAR_M, BARRIER_CLEAR_M)
+    return np.minimum(beyond, room)
 
 
 def narrowed(half: np.ndarray, to_half_way: np.ndarray, step: float, ease_m: float = sec.WIDTH_EASE_M) -> np.ndarray:
