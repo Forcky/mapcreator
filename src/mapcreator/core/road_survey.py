@@ -72,6 +72,7 @@ SAMPLE_M = 2.0  # a mapped barrier's line is read this often
 BARRIER_REACH_M = 15.0  # a mapped barrier further beyond the road's edge isn't this road's
 BARRIER_BEARING_DEG = 35.0
 BARRIER_GAP_M = 6.0  # samples of one line this close along the route are one barrier
+JUMP = 1.0  # a barrier's distance from the road changes by less than this per metre along it: more is another barrier
 END_M = 50.0  # how far a barrier runs into a stretch it ends in, where the ground doesn't say: half of it
 FAR_M = 10.0  # a barrier coded as this far out or more isn't drawn: nothing says where it stands
 STANDARD_M = 1.0  # beyond the road's edge: `roadside.RAIL_OFFSET_M`
@@ -326,6 +327,18 @@ def project(s, xy, heading, half_l, half_r, survey: Survey) -> Along:
     return out
 
 
+def _one_way(at: np.ndarray) -> list[slice]:
+    """The parts of a line whose stations `at`, in its own order, only rise or only fall."""
+    out, start, way = [], 0, 0
+    for i in range(1, len(at)):
+        step = int(np.sign(at[i] - at[i - 1]))
+        if step and way and step != way:
+            out.append(slice(start, i))
+            start, way = i, 0
+        way = step or way
+    return [*out, slice(start, len(at))]
+
+
 def _mapped(s, xy, heading, half, tree, survey: Survey, out: Along) -> None:
     """The barriers mapped where they stand, over whatever a stretch says of the same stations. In place."""
     found = {k: np.zeros(len(s), bool) for k in "LR"}
@@ -345,19 +358,33 @@ def _mapped(s, xy, heading, half, tree, survey: Survey, out: Along) -> None:
         off = -rel[:, 0] * np.sin(h) + rel[:, 1] * np.cos(h)
         # Past either end of the route the nearest station is its last, and the barrier isn't beside it.
         ok &= np.abs(rel[:, 0] * np.cos(h) + rel[:, 1] * np.sin(h)) <= 2 * SAMPLE_M
-        for k, sign in (("L", 1.0), ("R", -1.0)):
-            mine = ok & (sign * off > 0) & (np.abs(off) - half[k][at] <= BARRIER_REACH_M)
-            order = np.argsort(at[mine], kind="stable")
-            stations, dist = at[mine][order], np.abs(off[mine][order])
-            for g in np.split(np.arange(len(stations)), np.flatnonzero(np.diff(s[stations]) > BARRIER_GAP_M) + 1):
-                if len(g) < 2 or stations[g[0]] == stations[g[-1]]:
-                    continue
-                rows = np.arange(stations[g[0]], stations[g[-1]] + 1)
-                where = np.interp(rows, stations[g], dist[g])
-                better = ~found[k][rows] | (where < out.mapped[k][rows])
-                rows, where = rows[better], where[better]
-                out.mapped[k][rows], out.barrier[k][rows], found[k][rows] = where, CODES[bar.kind], True
-                out.sources.add(bar.source)
+        if not ok.any():
+            continue
+        # No barrier crosses the road. Where OSM's line is metres off, one may seem to run inside it, even over its middle:
+        # what's inside stays on the side most of the barrier is on.
+        on_left = off > 0
+        inside = np.abs(off) < np.where(on_left, half["L"][at], half["R"][at])
+        on_left = np.where(inside, np.median(off[ok]) > 0, on_left)
+        for k, sign, here in (("L", 1.0, on_left), ("R", -1.0, ~on_left)):
+            mine = np.flatnonzero(ok & here & (sign * off - half[k][at] <= BARRIER_REACH_M))
+            if len(mine) < 2:
+                continue
+            # Along the line in one go, as long as it keeps going the same way: one that doubles back on itself, round
+            # the end of a median, is two beside each other.
+            gaps = np.abs(np.diff(s[at[mine]])) > BARRIER_GAP_M
+            for part in np.split(mine, np.flatnonzero(gaps) + 1):
+                for g in _one_way(at[part]):
+                    stations, dist = at[part][g], sign * off[part][g]
+                    if stations[0] > stations[-1]:
+                        stations, dist = stations[::-1], dist[::-1]
+                    if stations[0] == stations[-1]:
+                        continue
+                    rows = np.arange(stations[0], stations[-1] + 1)
+                    where = np.interp(rows, stations, dist)
+                    better = ~found[k][rows] | (where < out.mapped[k][rows])
+                    rows, where = rows[better], where[better]
+                    out.mapped[k][rows], out.barrier[k][rows], found[k][rows] = where, CODES[bar.kind], True
+                    out.sources.add(bar.source)
     points = shapely.points(xy)
     for source, area in survey.complete.items():
         inside = shapely.contains(area, points)
@@ -395,6 +422,13 @@ def rails(s, along: Along, by_slope: dict[str, np.ndarray]) -> tuple[dict[str, n
             mask[first:last + 1] = True
             kind[first:a], kind[b + 1:last + 1] = code[a], code[b]
         mask |= mapped
+        # From one mapped barrier to another further out or nearer: each ends there, with nothing drawn between them.
+        with np.errstate(invalid="ignore"):
+            over = np.flatnonzero(np.abs(np.diff(along.mapped[k])) > JUMP * np.diff(s))
+        mask[np.where(along.mapped[k][over] > along.mapped[k][over + 1], over, over + 1)] = False
+        for a, b in _runs(mask):
+            if (b - a) * step < SAMPLE_M and (mapped[a:b + 1]).all():  # what such a cut leaves over
+                mask[a:b + 1] = False
         masks[k], kinds[k] = mask, kind
         on = code >= CODES[RAIL]
         stats[k] = {"mapped_m": round(float(mapped.sum() * step), 1),
