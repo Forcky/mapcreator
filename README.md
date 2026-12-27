@@ -43,7 +43,7 @@ Any road in Australia can be built. How close it comes to the real thing depends
 | Ground | TASVEG and the State's land use map | Victoria's, NSW's and Queensland's vegetation maps, or NVIS, with ABARES land use |
 | Buildings and power lines | theLIST and TasNetworks, with OpenStreetMap's building heights | OpenStreetMap; in Queensland, the State's measured building outlines and roof heights as well |
 | Water | theLIST's rivers and lakes | OpenStreetMap, with Geoscience Australia's year-round rivers |
-| Guard rails and lane widths | The ground's slope; OpenStreetMap and the road's class | On Victoria's arterial roads, the State's road survey; elsewhere the ground's slope, and OpenStreetMap and the road's class |
+| Guard rails and lane widths | The ground's slope; OpenStreetMap and the road's class | On Victoria's arterial roads, the State's road survey; in the ACT, guard rails where the ACT Government maps them; elsewhere the ground's slope, and OpenStreetMap and the road's class |
 | Footpath widths and fences | Land parcels | Land parcels in Victoria, Queensland and New South Wales; standard widths and no fences elsewhere |
 | Gates, cattle grids and fords | OpenStreetMap | NSW's own records where they hold more, else OpenStreetMap |
 | Speed signs | The State's speed limits on State roads, else OpenStreetMap | Victoria's and NSW's posted zones, else OpenStreetMap |

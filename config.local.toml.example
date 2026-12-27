@@ -52,7 +52,7 @@
 # Western Australia's legal speed limits (Main Roads WA, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_speed_limits.py --state wa <file>. "live" downloads the whole file: development only.
 # wa_speed_limits = "D:/mirror/wa_speed_zones.sqlite"                      # MAPCREATOR_WA_SPEED_LIMITS
-# The ACT Government's speed zones, kerbs, street trees and land parcels: the file written by
+# The ACT Government's speed zones, kerbs, street trees, street lights, safety barriers and land parcels: the file written by
 # python scripts/mirror_act.py <file>.
 # act_assets = "D:/mirror/act.sqlite"                                      # MAPCREATOR_ACT_ASSETS
 # Tasmania's bridge records (State Growth's structures and low bridge clearances), mirrored into one file by

@@ -86,8 +86,8 @@ class Settings:
     # `scripts/mirror_road_survey.py` writes. On the roads it covers, safety barriers stand where it has them and lanes
     # are as wide as it says (`core/road_survey.py`). Empty means barriers come from the ground's slope alone.
     vic_road_survey: str = ""
-    # The ACT Government's speed zones, kerbs, street trees, street lights and land parcels
-    # (`providers/act/assets.py`): the local mirror `scripts/mirror_act.py` writes. Empty means a road in the ACT
+    # The ACT Government's speed zones, kerbs, street trees, street lights, safety barriers
+    # and land parcels (`providers/act/assets.py`): the local mirror `scripts/mirror_act.py` writes. Empty means a road in the ACT
     # is built from the national data alone.
     act_assets: str = ""
     # The State's bridge records (`providers/tas_list/structures.py`): the local mirror `scripts/mirror_structures.py`

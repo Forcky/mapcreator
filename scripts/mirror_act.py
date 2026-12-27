@@ -1,5 +1,5 @@
-"""Mirror the ACT Government's speed zones, kerbs, street trees, street lights and land parcels into one local file
-for the build worker (`providers/act/assets.py`).
+"""Mirror the ACT Government's speed zones, kerbs, street trees, street lights, safety barriers and land parcels into
+one local file for the build worker (`providers/act/assets.py`).
 
     python scripts/mirror_act.py D:/mirror/act.sqlite
 
@@ -35,6 +35,7 @@ def main(argv=None) -> int:
         print(f"{name}: {len(got[name])} features (last edited {modified})", flush=True)
     rows = {"zones": assets.zones_from(got["zones"]), "kerbs": assets.kerbs_from(got["kerbs"], got["islands"]),
             "trees": assets.trees_from(got["trees"]), "lights": assets.lights_from(got["lights"]),
+            "barriers": assets.barriers_from(got["barriers"]),
             "parcels": assets.parcels_from(got["parcels"])}
     empty = [name for name, r in rows.items() if not r]
     if empty:
