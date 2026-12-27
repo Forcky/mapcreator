@@ -116,10 +116,6 @@ def test_a_kept_tree_is_the_model_itself(settings, name, own):
         got = drawn_once.tree(settings, name)
         assert (got.name, got.box, got.trunk_radius) == (name, tuple(model.box), treefx.trunk_radius(model))
         assert got.data == want
-    lighter = drawn_once.tree(settings, name, lighter=True)  # kept beside it, never in its place
-    assert (lighter.box, lighter.trunk_radius) == (got.box, got.trunk_radius)
-    assert lighter.data == treefx.model_bin(model, treefx.texture_files() | own(), lighter=True)
-    assert drawn_once.tree(settings, name).data == want
 
 
 def test_a_tracks_textures_drawn_together_are_as_drawn_one_by_one(settings, tmp_path, monkeypatch):

@@ -1261,6 +1261,16 @@ def _stand_trunks(scenes: list[Scene], ground) -> None:
                  scenery.MOVED_M)
 
 
+def _lighter_trees(work: WorkDir, frame, p: dict, model_height: np.ndarray) -> np.ndarray:
+    """Which of the trees `p` (as `placement.npz` has them) the lighter trees keep (`treefx.thinned`)."""
+    c, sec = work.arrays(profile_stage.STAGE, "centreline.npz"), work.arrays(section_stage.STAGE, "section.npz")
+    e, n, h = frame.from_ac(np.asarray(p["pos"], float))
+    xy = np.column_stack([e, n])
+    edge, station = scenery.edge_distance(xy, c["xy"], c["heading"], sec["half_left"], sec["half_right"])
+    rise = (h - c["z"][station]) / np.maximum(edge, 1.0)
+    return treefx.thinned(xy, model_height[p["model"]] * p["size"], edge, rise)
+
+
 def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (), scene: Scene | None = None, ground=None,
                    settings: Settings | None = None, lighter: bool = False) -> tuple[str, int, list[str]] | None:
     """Copy the 3D tree models into extension/trees and write their list. Returns (list path, trees, models). `without`: AC
@@ -1268,7 +1278,7 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (), 
     stood on `ground` (`_tree_ground`), as their trunks' colliders are: the scenery stage, which places them on the height
     data, runs beside the mesh stage, which raises and cuts the ground along the road. With the mesh stage's `scene`, the
     bushes are stood on its ground by their whole spread (`_stand_bushes`). `lighter`: the job's lighter trees, fewer away
-    from the road (`treefx.thinned`) and drawn with less (`drawn_once.tree`)."""
+    from the road (`_lighter_trees`)."""
     fx = work.root / scenery_stage.STAGE / "treefx"
     placement = fx / "placement.npz"
     if not placement.exists():
@@ -1291,22 +1301,14 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (), 
     if not len(p["model"]):
         return None
     names = [str(n) for n in p["names"]]
-    out = ext / "trees"
-    out.mkdir()
     if lighter:
-        models = [drawn_once.tree(settings, name, lighter=True) for name in names]
-        for m in models:
-            (out / f"{m.name}.bin").write_bytes(m.data)
-        e, n, _ = scene.frame.from_ac(np.asarray(p["pos"], float))
-        c, sec = work.arrays(profile_stage.STAGE, "centreline.npz"), work.arrays(section_stage.STAGE, "section.npz")
-        xy = np.column_stack([e, n])
-        edge, _ = scenery.edge_distance(xy, c["xy"], c["heading"], sec["half_left"], sec["half_right"])
-        keep = treefx.thinned(xy, np.array([m.box[0] for m in models])[p["model"]] * p["size"], edge)
+        keep = _lighter_trees(work, scene.frame, p, np.array([drawn_once.tree(settings, name).box[0] for name in names]))
         p |= {key: p[key][keep] for key in ("pos", "model", "angle", "size", "width")}
         log.info("lighter trees: %d of %d", int(keep.sum()), len(keep))
-    else:
-        for name in names:
-            shutil.copyfile(fx / f"{name}.bin", out / f"{name}.bin")
+    out = ext / "trees"
+    out.mkdir()
+    for name in names:
+        shutil.copyfile(fx / f"{name}.bin", out / f"{name}.bin")
     _write_text(out / "trees.txt", treefx.trees_txt(names, p["model"], p["pos"], p["angle"], p["size"], p["width"]))
     return "trees/trees.txt", int(len(p["model"])), names
 
