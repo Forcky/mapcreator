@@ -1,7 +1,8 @@
 """Mirror the councils' kerb lines, street trees, retaining walls, street lights, parking bays and kerb restrictions
 into one local file for the build worker (`providers/councils/kerb_lines.py`, `street_trees.py`, `retaining_walls.py`,
 `street_lights.py`, `footpaths.py`, `kerb_use.py`, `parking_lines.py`, `melbourne_bays.py`, `sydney_bays.py`,
-`launceston_bays.py`, `perth_bays.py`, `waverley.py`, `victoria_trees.py`), and four councils' road widths (`road_widths.py`).
+`launceston_bays.py`, `perth_bays.py`, `waverley.py`, `victoria_trees.py`, `south_australia.py`), and four councils' road
+widths (`road_widths.py`).
 
     python scripts/mirror_kerb_lines.py D:/mirror/kerb_lines.sqlite
 
@@ -61,6 +62,13 @@ It reads:
 - Waverley Council's kerbs and on-street parking, the zipped shapefile "On street car parking bays v2" on
   https://opendata.transport.nsw.gov.au/data/dataset/waverley-council-data (0.7 MB, 9,996 lines, EPSG:28356; CC BY 4.0;
   released May 2021) (`providers/councils/waverley.py`). The host of NSW's speed zones: the mirror job needs it allowed;
+- two Adelaide councils' kerbs and three's street trees (CC BY 4.0) (`providers/councils/south_australia.py`): the City of
+  Adelaide's kerbs (2,993 lines, a zipped shapefile) and trees (6,031, a CSV) from
+  https://s3.ap-southeast-2.amazonaws.com/dmzweb.adelaidecitycouncil.com/OpenData/, Burnside's trees (38,599, GeoJSON) and
+  Prospect's (about 11,000, a CSV) from https://data.sa.gov.au/data/dataset/, and Port Adelaide Enfield's kerbs (about
+  14,800 lines), layer 0 of https://services1.arcgis.com/o2uOINLfbzW2zEYE/arcgis/rest/services/Kerbs/FeatureServer, all
+  in or projected to EPSG:28354. Two more hosts (`s3.ap-southeast-2.amazonaws.com` and `data.sa.gov.au`): the mirror job
+  needs them allowed;
 - three Victorian councils' trees (`providers/councils/victoria_trees.py`), in EPSG:28355. The City of Greater Geelong's
   "Trees", the portal's GeoJSON export of its `unittype = 'STREET'` points
   (https://www.geelongdataexchange.com.au/api/explore/v2.1/catalog/datasets/plaprodplacestreepoints_prod/exports/geojson,
@@ -102,6 +110,7 @@ from mapcreator.providers.councils import parking_lines as pl
 from mapcreator.providers.councils import perth_bays as pb
 from mapcreator.providers.councils import retaining_walls as rw
 from mapcreator.providers.councils import road_widths as rd
+from mapcreator.providers.councils import south_australia as sa
 from mapcreator.providers.councils import street_lights as sl
 from mapcreator.providers.councils import street_trees as st
 from mapcreator.providers.councils import sydney_bays as sb
@@ -126,6 +135,16 @@ def main(argv=None) -> int:
     print(f"Gold Coast: {len(gold_coast)} lines", flush=True)
     gold_coast_trees, gold_coast_trees_modified = st.gold_coast_trees()
     print(f"Gold Coast: {len(gold_coast_trees)} trees (last edited {gold_coast_trees_modified})", flush=True)
+    adelaide = sa.adelaide_lines()
+    print(f"Adelaide: {len(adelaide)} lines", flush=True)
+    port_adelaide = sa.port_adelaide_lines()
+    print(f"Port Adelaide Enfield: {len(port_adelaide)} lines", flush=True)
+    adelaide_trees, adelaide_trees_modified = sa.adelaide_trees()
+    print(f"Adelaide: {len(adelaide_trees)} street trees (last changed {adelaide_trees_modified})", flush=True)
+    burnside_trees, burnside_trees_modified = sa.burnside_trees()
+    print(f"Burnside: {len(burnside_trees)} street trees (last changed {burnside_trees_modified})", flush=True)
+    prospect_trees, prospect_trees_modified = sa.prospect_trees()
+    print(f"Prospect: {len(prospect_trees)} street trees (last changed {prospect_trees_modified})", flush=True)
     gold_coast_walls = rw.gold_coast_walls()
     print(f"Gold Coast: {len(gold_coast_walls)} retaining walls", flush=True)
     geelong_trees, geelong_trees_modified = vt.geelong_trees()
@@ -165,7 +184,8 @@ def main(argv=None) -> int:
     glenorchy = kl.glenorchy_lines()
     print(f"Glenorchy: {len(glenorchy)} lines", flush=True)
     kl.write_mirror(args.out, {kl.HOBART: hobart, kl.GLENORCHY: glenorchy, kl.GOLD_COAST: gold_coast,
-                               kl.LAUNCESTON: launceston, kl.PERTH: perth, kl.WAVERLEY: waverley}, {
+                               kl.LAUNCESTON: launceston, kl.PERTH: perth, kl.WAVERLEY: waverley,
+                               kl.ADELAIDE: adelaide, kl.PORT_ADELAIDE: port_adelaide}, {
         kl.HOBART: {"url": kl.HOBART_LAYER, "licence": "CC BY 4.0", "fetched": now},
         kl.GLENORCHY: {"url": kl.GLENORCHY_ZIP, "licence": "CC BY 3.0 AU", "fetched": now},
         kl.GOLD_COAST: {"url": kl.GOLD_COAST_LAYER, "licence": "CC BY 3.0", "fetched": now},
@@ -174,6 +194,14 @@ def main(argv=None) -> int:
         fp.HOBART_FOOTPATHS: {"url": fp.HOBART_LAYER, "licence": "CC BY 4.0", "fetched": now},
         rw.LAUNCESTON_WALLS: {"url": rw.LAUNCESTON_LAYER, "licence": "CC BY 4.0", "fetched": now},
         kl.WAVERLEY: {"url": wv.PAGE, "licence": "CC BY 4.0", "fetched": now, "modified": wv.RELEASED},
+        kl.ADELAIDE: {"url": sa.ADELAIDE_KERBS_ZIP, "licence": "CC BY 4.0", "fetched": now},
+        kl.PORT_ADELAIDE: {"url": sa.PORT_ADELAIDE_LAYER, "licence": "CC BY 4.0", "fetched": now},
+        st.ADELAIDE_TREES: {"url": sa.ADELAIDE_TREES_CSV, "licence": "CC BY 4.0", "fetched": now,
+                            "modified": adelaide_trees_modified},
+        st.BURNSIDE_TREES: {"url": f"{sa.DATA_SA}/dataset/{sa.BURNSIDE_DATASET}", "licence": "CC BY 4.0", "fetched": now,
+                            "modified": burnside_trees_modified},
+        st.PROSPECT_TREES: {"url": f"{sa.DATA_SA}/dataset/{sa.PROSPECT_DATASET}", "licence": "CC BY 4.0", "fetched": now,
+                            "modified": prospect_trees_modified},
         lb.LAUNCESTON_BAYS: {"url": lb.BAYS, "licence": "CC BY 4.0", "fetched": now},
         pb.PERTH_BAYS: {"url": pb.BAYS, "licence": "CC BY 4.0", "fetched": now},
         sl.LAUNCESTON_LIGHTS: {"url": sl.LAUNCESTON_LAYER, "licence": "CC BY 4.0", "fetched": now},
@@ -204,7 +232,8 @@ def main(argv=None) -> int:
            for name, src in rd.SOURCES.items()},
     }, trees={st.HOBART_TREES: trees, st.MELBOURNE_TREES: melbourne_trees, st.SYDNEY_TREES: sydney_trees,
               st.GOLD_COAST_TREES: gold_coast_trees, st.GEELONG_TREES: geelong_trees, st.LATROBE_TREES: latrobe_trees,
-              st.WODONGA_TREES: wodonga_trees, st.PERTH_TREES: perth_trees},
+              st.WODONGA_TREES: wodonga_trees, st.PERTH_TREES: perth_trees, st.ADELAIDE_TREES: adelaide_trees,
+              st.BURNSIDE_TREES: burnside_trees, st.PROSPECT_TREES: prospect_trees},
         kerb_use={ku.HOBART_KERB_USE: kerb_use}, sydney_bays={sb.SYDNEY_BAYS: sydney},
         parking_lines={pl.BRISBANE_PARKING_LINES: brisbane}, melbourne_bays={mb.MELBOURNE_BAYS: melbourne},
         walls={rw.GOLD_COAST_WALLS: gold_coast_walls, rw.LAUNCESTON_WALLS: launceston_walls},
