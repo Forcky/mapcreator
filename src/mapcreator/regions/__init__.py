@@ -73,6 +73,10 @@ class Region:
     car_parks: Callable[[tuple, Settings], list] | None = None
     # Sports grounds by bbox (`core.sports_grounds.Pitch`es), or None.
     sports_grounds: Callable[[tuple, Settings], list] | None = None
+    # Benches, bins, post boxes and the like by bbox (`core.street_items.Item`s), or None.
+    street_items: Callable[[tuple, Settings], list] | None = None
+    # Beaches and other sand by bbox (`core.sand.Sand`s), or None.
+    sand: Callable[[tuple, Settings], list] | None = None
     # The streets, driveways and tracks by bbox (`core.streets.Street`s), or None: the look of the ground beside the road.
     streets: Callable[[tuple, Settings], list] | None = None
     # The footpaths and bike paths by bbox, as `core.streets.Street`s too, or None; and whether a street's footpath is
@@ -82,6 +86,12 @@ class Region:
     asphalt_footpaths: bool = False
     # Mapped fences, walls and hedges by bbox (`core.mapped_fences.Mapped`s), or None.
     fences: Callable[[tuple, Settings], list] | None = None
+    # Whether the houses along a kerbed street that have no driveway mapped get one made up (`core.house_drives`).
+    house_drives: bool = False
+    # Whether neighbouring houses with no fence mapped between them get one made up (`core.yard_fences`).
+    yard_fences: bool = False
+    # Whether the houses and farms along the road get a letterbox (`core.letterboxes`).
+    letterboxes: bool = False
     # Mapped trees and rows of trees by bbox (`core.mapped_trees.Mapped`s), or None: where no canopy model shows them.
     mapped_trees: Callable[[tuple, Settings], list] | None = None
     # Overhead power lines (`core.power.Line`s) by bbox in the region's CRS, or None; one source per region.
@@ -577,7 +587,10 @@ def _mainland_speed_limits_attributions() -> dict[str, Attribution]:
 
 # The road authorities' surveys (`core.road_survey`): each state's outline (`regions.states`), the setting that names its
 # mirror and the provider that reads it, which has `read(path, bbox, epsg, source)` and `ATTRIBUTION`.
-_ROAD_SURVEYS = {"VICTORIA": ("vic_road_survey", "vic.road_survey")}
+_ROAD_SURVEYS = {"NSW": ("nsw_road_widths", "nsw.road_widths"),
+                 "VICTORIA": ("vic_road_survey", "vic.road_survey"),
+                 "WESTERN_AUSTRALIA": ("wa_road_survey", "wa.road_survey"),
+                 "ACT": ("act_assets", "act.road_survey")}
 
 
 def _road_survey_provider(state: str):
@@ -615,8 +628,12 @@ def _mainland_road_survey_attributions() -> dict[str, Attribution]:
 
 # The road authorities that record their signs one by one (`core.posted_signs`): each state's outline (`regions.states`),
 # the setting that names its mirror and the provider that reads it, which has `read(path, bbox, epsg, source)`,
-# `ATTRIBUTION` and `COMPLETE`, whether it has every sign in the state.
-_POSTED_SIGNS = {"VICTORIA": ("vic_speed_signs", "vic.speed_signs")}
+# `ATTRIBUTION` and `COMPLETE`, whether it has every speed sign in the state, and `COMPLETE_RULES` where it has every
+# stop, give way and turn sign too.
+_POSTED_SIGNS = {"VICTORIA": ("vic_speed_signs", "vic.speed_signs"),
+                 "WESTERN_AUSTRALIA": ("wa_road_signs", "wa.road_signs"),
+                 "SOUTH_AUSTRALIA": ("sa_road_signs", "sa.road_signs"),
+                 "ACT": ("act_assets", "act.road_signs")}
 
 
 def _posted_signs_provider(state: str):
@@ -648,7 +665,7 @@ def _mainland_posted_signs(epsg: int) -> Callable[[list, Settings], object]:
             if provider.COMPLETE:
                 to = Transformer.from_crs(LONLAT_CRS, epsg, always_xy=True)
                 area = shapely.transform(getattr(states, state), lambda p: np.column_stack(to.transform(p[:, 0], p[:, 1])))
-                out = out.merged(Posted([], area))
+                out = out.merged(Posted([], area, area if getattr(provider, "COMPLETE_RULES", False) else None))
         return out
 
     return signs
@@ -807,6 +824,44 @@ def _osm_car_parks(epsg: int) -> Callable[[tuple, Settings], list]:
     return parks
 
 
+def _osm_street_items(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's benches, bins, post boxes and the like in a box, from the local index. None without an index, or from one built
+    before they were indexed."""
+
+    def items(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import street_items
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return street_items.street_items(settings, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's benches, bins and post boxes unavailable: %s", e)
+            return []
+
+    return items
+
+
+def _osm_sand(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's beaches and sand in a box, from the local index. None without an index, or from one built before they were
+    indexed."""
+
+    def areas(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import sand
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return sand.sand(settings, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's beaches and sand unavailable: %s", e)
+            return []
+
+    return areas
+
+
 def _osm_sports_grounds(epsg: int) -> Callable[[tuple, Settings], list]:
     """OSM's sports grounds in a box, from the local index. None without an index, or from one built before they were
     indexed."""
@@ -956,10 +1011,14 @@ TASMANIA = Region(
     petrol_stations=_osm_petrol_stations(TASMANIA_EPSG),
     car_parks=_osm_car_parks(TASMANIA_EPSG),
     sports_grounds=_osm_sports_grounds(TASMANIA_EPSG),
+    sand=_osm_sand(TASMANIA_EPSG),
+    street_items=_osm_street_items(TASMANIA_EPSG),
     streets=_osm_streets(TASMANIA_EPSG),
     paths=_osm_paths(TASMANIA_EPSG),
     asphalt_footpaths=True,
     fences=_osm_fences(TASMANIA_EPSG),
+    yard_fences=True,
+    letterboxes=True,
     power=_tas_power,
     power_attribution=_tas_power_attribution(),
     parcels=_tas_parcels,
@@ -1217,7 +1276,7 @@ def _mainland_grass(epsg: int) -> Callable:
 
         import numpy as np
 
-        from mapcreator.core import landcover
+        from mapcreator.core import landcover, savanna
         from mapcreator.providers.dcceew import nvis
         from mapcreator.providers.silo import dry_country
 
@@ -1260,15 +1319,17 @@ def _mainland_grass(epsg: int) -> Callable:
         except Exception as e:  # noqa: BLE001 - WorldCover refines the classes at 10 m; NVIS still works
             log.warning("WorldCover unavailable for the ground classes (%s: %s)", type(e).__name__, e)
             cover, notes = None, notes + ["WorldCover unavailable"]
-        savanna_cover = landcover.savanna_cover(around, _latitude(centre_xy, epsg))
-        dry = (savanna_cover is None and not landcover.is_arid(share)
-               and dry_country.is_dry(*_middle(centre_xy, epsg)))
-        if dry:
+        lon, lat = _middle(centre_xy, epsg)
+        savanna_cover = landcover.savanna_cover(around, lat)
+        dry_climate = dry_country.is_dry(lon, lat)
+        dry = savanna_cover is None and not landcover.is_arid(share) and dry_climate
+        temperate = not dry_climate and lat <= savanna.SAVANNA_SOUTH_LAT
+        if dry or temperate and share > 0:  # where the climate decided the look, or what the arid classes are drawn as
             credits.append(dry_country.ATTRIBUTION)
         return landcover.RasterGroundMap(
             source.subgroups, worldcover=cover.classes if cover is not None else None, elevation=elevation,
             clum=clum.codes if clum is not None else None, states=tuple(states), arid_share=share,
-            savanna_cover=savanna_cover, dry=dry, attributions=tuple(credits), notes=tuple(notes))
+            savanna_cover=savanna_cover, dry=dry, temperate=temperate, attributions=tuple(credits), notes=tuple(notes))
 
     return ground
 
@@ -1522,10 +1583,12 @@ def _mainland_parcels(epsg: int) -> Callable[[tuple, Settings], object]:
 
 
 def _mainland_road_points() -> tuple:
-    """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South Wales."""
+    """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South
+    Wales, and Victoria (gates and cattle grids)."""
     from mapcreator.providers.nsw.road_points import ROAD_POINTS as NSW
+    from mapcreator.providers.vic.road_points import ROAD_POINTS as VICTORIA
 
-    return (NSW,)
+    return (NSW, VICTORIA)
 
 
 def _road_points(epsg: int) -> Callable[[object, Settings], list]:
@@ -1587,7 +1650,8 @@ def australia(zone: int) -> Region:
     def elevation(settings: Settings):
         from mapcreator.providers.ga.dem_5m import NationalElevation
 
-        return NationalElevation(settings.cache_dir, epsg, nsw_lidar=settings.nsw_lidar)
+        return NationalElevation(settings.cache_dir, epsg, nsw_lidar=settings.nsw_lidar,
+                                 lidar_surveys=settings.lidar_surveys)
 
     from mapcreator.providers.ga.dem_s import ATTRIBUTION as DEM_S
 
@@ -1597,10 +1661,13 @@ def australia(zone: int) -> Region:
                   petrol_stations=_osm_petrol_stations(epsg),
                   car_parks=_osm_car_parks(epsg),
                   sports_grounds=_osm_sports_grounds(epsg),
+                  sand=_osm_sand(epsg),
+                  street_items=_osm_street_items(epsg),
                   streets=_osm_streets(epsg),
                   paths=_osm_paths(epsg),
                   fences=_osm_fences(epsg),
                   mapped_trees=_osm_trees(epsg),
+                  house_drives=True, yard_fences=True, letterboxes=True,
                   buildings_credits=_mainland_buildings_credits(),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
@@ -1611,7 +1678,8 @@ def australia(zone: int) -> Region:
                                    _wa_level_crossings if zone in (49, 50, 51, 52) else None),
                   level_crossings_attribution=(_nsw_level_crossings_attribution() if zone in (54, 55, 56) else
                                                _wa_level_crossings_attribution() if zone in (49, 50, 51, 52) else None),
-                  # The road authorities' own signs (`_POSTED_SIGNS`): Victoria's speed signs.
+                  # The road authorities' own signs (`_POSTED_SIGNS`): Victoria's speed signs, and
+                  # Western Australia's and the ACT's regulatory and warning signs.
                   posted_signs=_mainland_posted_signs(epsg),
                   posted_signs_attributions={k: _posted_signs_provider(k).ATTRIBUTION for k in _POSTED_SIGNS},
                   road_points=_road_points(epsg) if zone in (54, 55, 56) else None,
@@ -1632,7 +1700,9 @@ def australia(zone: int) -> Region:
                   speed_limits=_mainland_speed_limits(epsg) if zone in _SPEED_ZONE_MGA else None,
                   speed_limits_attributions=(_mainland_speed_limits_attributions() if zone in _SPEED_ZONE_MGA
                                              else {}),
-                  # The road authorities' surveys (`_ROAD_SURVEYS`): Victoria's (`providers.vic.road_survey`).
+                  # The road authorities' surveys (`_ROAD_SURVEYS`): Sydney's State roads (`providers.nsw.road_widths`),
+                  # Victoria's (`providers.vic.road_survey`), Western Australia's (`providers.wa.road_survey`) and the
+                  # ACT's (`providers.act.road_survey`).
                   road_survey=_mainland_road_survey(epsg),
                   road_survey_attributions=_mainland_road_survey_attributions(),
                   # The City of Gold Coast's and Waverley Council's kerb lines (`providers.councils.kerb_lines`), in MGA zone

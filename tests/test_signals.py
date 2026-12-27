@@ -130,6 +130,18 @@ def test_each_approach_gets_a_primary_secondary_and_tertiary_face_on_the_right_c
     assert len(plan) == 9
 
 
+def test_a_post_just_past_a_narrower_road_stands_back_as_if_it_were_still_wide():
+    # Portrush Road, Adelaide: from 4.5 to 3.9 m each side, and a street name post in the way of a car on the edge.
+    s = np.arange(0.0, 200.0, 2.0)
+    half = np.interp(s, [100.0, 110.0], [4.5, 3.9])
+    flat = np.zeros_like(s)
+    road = signals._Road(s, np.column_stack([s, flat]), flat, flat, half, half, flat, flat)
+    out = lambda m: -road.place(road.index(m), "R", signals.BLADE_OFFSET_M)[1]  # noqa: E731
+    assert out(60.0) == pytest.approx(5.5) and out(112.0) == pytest.approx(5.5) and out(118.0) == pytest.approx(5.5)
+    assert out(160.0) == pytest.approx(4.9)  # well past it, as close as ever
+    assert furniture.narrowing(s, half * 3).max() == furniture.NARROWS_MOST_M  # never far out in a paddock
+
+
 def _road(length=400.0):
     s = np.arange(0.0, length + 0.5, 1.0)
     xy = np.column_stack([s, np.zeros_like(s)])

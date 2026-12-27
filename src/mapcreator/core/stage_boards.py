@@ -153,11 +153,14 @@ def padded(intervals: Sequence[tuple[float, float]], why: str) -> list[tuple[flo
     return [(float(a) - pad, float(b) + pad, why) for a, b in intervals]
 
 
-def plan(length: float, start: float, finish: float, avoid: Sequence[tuple[float, float, str]] = ()) -> list[Spot]:
+def plan(length: float, start: float, finish: float, avoid: Sequence[tuple[float, float, str]] = (),
+         queue_m: float = 0.0) -> list[Spot]:
     """The layout's boards, in driving order, from its timing gates (`start`, `finish`: metres from its start, as
-    `layout.gate_distances` places them) on a layout `length` metres long. Each moved clear of `avoid` or left out."""
+    `layout.gate_distances` places them) on a layout `length` metres long. Each moved clear of `avoid` or left out.
+    `queue_m`: the road the cars need to wait at the STOP board, short of the finish (`layout.queue_m`)."""
     runoff = length - finish
     stop_at = finish + min(STOP_AFTER_M, STOP_RUNOFF_SHARE * runoff)
+    stop_at = max(stop_at, min(finish + queue_m, length - AI_STOPPED_FROM_END_M))
     stop_hi = length - AI_STOPPED_FROM_END_M if length - AI_STOPPED_FROM_END_M >= stop_at else length - END_CLEAR_M
     wanted = [("start", start, END_CLEAR_M, finish - MIN_GAP_M),
               ("control_end", start + CONTROL_END_AFTER_M, start + MIN_GAP_M, finish - MIN_GAP_M),

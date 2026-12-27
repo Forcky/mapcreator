@@ -146,6 +146,49 @@ def test_a_long_bank_with_no_road_in_reach_is_coarse_even_beside_one_where_the_r
     assert got.coarse[(S > 235) & (S < 305)].all()
 
 
+LEVEL = [(-20.0, 0.0), (-3.5, 0.0), (6.0, 0.0), (20.0, 0.5)]
+CLIPPED = [(-20.0, 0.0), (-3.5, 0.0), (6.0, 4.0), (20.0, 4.5)]  # the line is 1.5 m up the bank beside its road
+CLIP = across({0.0: LEVEL, 190.0: LEVEL, 197.0: CLIPPED, 203.0: CLIPPED, 210.0: LEVEL, 400.0: LEVEL})
+
+
+def test_a_line_that_clips_a_bank_for_a_few_metres_keeps_to_its_road():
+    z_raw, got = strip_of(CLIP)
+    assert z_raw.max() > 1.4 and np.abs(got.z).max() < 0.2  # a false hump of 1.5 m
+    assert np.nanmin(got.strip_offset) < -5 and not got.coarse.any()
+
+
+def test_a_short_steep_place_is_left_alone_on_a_bridge_or_where_the_road_beside_it_is_no_smoother():
+    z_raw, got = strip_of(CLIP, bridge=np.abs(S - 200) < 8)  # the ground there is the gully's
+    assert np.array_equal(got.z, z_raw)
+    # The line stays level along a bank; there's a ledge 2 m below it, which it would have to drop to.
+    ledge = [(-20.0, -2.0), (-8.0, -2.0), (6.0, 1.5), (20.0, 5.0)]
+    z_raw, got = strip_of(across({0.0: LEVEL, 190.0: LEVEL, 197.0: ledge, 203.0: ledge, 210.0: LEVEL, 400.0: LEVEL}))
+    assert np.array_equal(got.z, z_raw) and not got.coarse.any()
+
+
+def test_a_street_that_climbs_to_the_route_s_end_isn_t_held_down_to_a_terrace_beside_it():
+    # It cuts across a slope for a few metres, above a terrace that stops short of the route's end.
+    slope = [(-20.0, 0.0), (-8.0, 0.0), (6.0, 4.0), (20.0, 8.0)]
+    top = [(-20.0, 9.0), (-8.0, 9.0), (6.0, 9.0), (20.0, 9.0)]
+    z_raw, got = strip_of(across({0.0: LEVEL, 340.0: LEVEL, 352.0: slope, 368.0: slope, 380.0: top, 400.0: top}))
+    assert np.array_equal(got.z, z_raw)  # it ended level, 3.6 m under the street
+
+
+def test_what_a_longer_stretch_leaves_of_a_clip_is_judged_too():
+    # What's left of one beside a longer stretch can be a single cross-section, which has no bank to be cleared of.
+    assert profile._unevenness(np.array([5.0])) == 0.0
+    assert profile._unevenness(np.array([0.0, 1.0, 0.0])) == pytest.approx(2.0)  # twice a hump's height
+
+
+def test_a_steep_street_beside_its_line_isn_t_level_at_the_ends_of_the_stretch():
+    def street(x, y):  # down at 28%, the road 10 m left of the line between 150 and 250 m
+        return batter(10.0)(x, y) - 0.35 * np.asarray(x, float)
+
+    _, got = strip_of(street)
+    away = (S < 145) | (S > 255) | ((S > 155) & (S < 245))
+    assert np.abs(got.z + 0.28 * S)[away].max() < 0.3
+
+
 def test_a_road_down_to_a_tunnel_doesn_t_climb_to_the_street_over_it():
     # A ramp in a cutting, the road 4 m right of the line. Towards the portal the DEM has rounded its floor too narrow
     # for a strip; past it there's only the flat street, 18 m up.

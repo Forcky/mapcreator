@@ -85,7 +85,7 @@ from mapcreator.core import mesh
 from mapcreator.core import profile as pf
 from mapcreator.core import section as sec
 from mapcreator.core import textures
-from mapcreator.core.kerbs import GRASS_MATERIAL, GRASS_TILE_M
+from mapcreator.core.kerbs import GRASS_MATERIAL, ground_uv
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Material, Mesh
 
 FORMAT_VERSION = 1
@@ -1573,10 +1573,11 @@ def build(doc: dict, taken: shapely.Geometry, frame: LocalFrame, ground_sample, 
     for (material, window), parts in sorted(road_parts.items(), key=lambda kv: (kv[0][1], kv[0][0])):
         key = sec.mesh_key(sec.STYLES.index(material))
         meshes += mesh.soup_meshes(f"{key}_X{window:03d}{letter[material]}", material, parts, frame)
-    for name, material, tile, by_window in (("", "grass", 6.0, grass), ("F", GRASS_MATERIAL, GRASS_TILE_M, under)):
-        for window, parts in sorted(by_window.items()):
-            parts = [(p, frame.to_ac(p[:, 0], p[:, 1], p[:, 2])[:, [0, 2]] / tile, t) for p, _, t in parts]
-            meshes += mesh.soup_meshes(f"1GRASS_X{window:03d}{name}", material, parts, frame)
+    for window, parts in sorted(grass.items()):
+        parts = [(p, frame.to_ac(p[:, 0], p[:, 1], p[:, 2])[:, [0, 2]] / 6.0, t) for p, _, t in parts]
+        meshes += mesh.soup_meshes(f"1GRASS_X{window:03d}", "grass", parts, frame)
+    for window, parts in sorted(under.items()):
+        meshes += mesh.soup_meshes(f"1GRASS_X{window:03d}F", GRASS_MATERIAL, ground_uv(parts, frame), frame)
     meshes += extra_meshes
     stats = {"pieces": len(pieces), "left_out": len(left_out), "meshes": len(meshes),
              "vertices": int(sum(len(m.positions) for m in meshes)),
@@ -1848,10 +1849,15 @@ def deck_meshes(d: dict, frame: LocalFrame, ground_sample) -> tuple[list[Mesh], 
     return out, stats
 
 
-def decks(doc: dict | None, frame: LocalFrame, ground_sample) -> tuple[list[Mesh], dict]:
-    """Every deck's meshes (`deck_meshes`), and their numbers."""
+def decks(doc: dict | None, frame: LocalFrame, ground_sample, built=None) -> tuple[list[Mesh], dict]:
+    """Every deck's meshes (`deck_meshes`), and their numbers. `built(e, n)`: the ground as built, NaN where there's none.
+    Beside the route its verge and skirt lie lower than the DEM, and an abutment's corner there hung in the air."""
     if not doc or not doc["decks"]:
         return [], {"decks": 0}
+    dem_sample = ground_sample
+    if built is not None:
+        def ground_sample(e, n):
+            return np.fmin(dem_sample(e, n), built(e, n))
     meshes, verts, piers = [], 0, 0
     for d in doc["decks"]:
         ms, st = deck_meshes(d, frame, ground_sample)

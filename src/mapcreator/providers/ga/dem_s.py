@@ -31,5 +31,5 @@ URL = ("/vsicurl/https://dea-public-data.s3.ap-southeast-2.amazonaws.com/project
 class GaDemS(BlockRaster):
     resolution_m = 30.0
 
-    def __init__(self, cache_dir: Path, region_epsg: int, *, source: str = URL):
-        super().__init__(source, cache_dir, region_epsg=region_epsg, cache_name="ga_dem_s")
+    def __init__(self, cache_dir: Path, region_epsg: int, *, source: str = URL, overview: int = 0):
+        super().__init__(source, cache_dir, region_epsg=region_epsg, cache_name="ga_dem_s", overview=overview)

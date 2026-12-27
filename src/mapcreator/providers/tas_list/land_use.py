@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import time
 
 import httpx
 import shapely
@@ -27,6 +26,7 @@ from mapcreator.config import Settings
 from mapcreator.core import farm_rows
 from mapcreator.providers import cache as cache_io
 from mapcreator.providers import corridor_memo
+from mapcreator.providers import patience
 from mapcreator.providers.base import Attribution
 from mapcreator.providers.tas_list import tasveg
 
@@ -57,20 +57,17 @@ def _page(geometry: dict, offset: int, settings: Settings) -> dict:
         "geometryPrecision": 1, "f": "json", "resultOffset": offset, "resultRecordCount": PAGE,
         "orderByFields": "OBJECTID",
     }
-    for attempt in range(4):
-        try:
-            r = httpx.post(URL, data=data, timeout=120, headers={"User-Agent": settings.user_agent})
-            r.raise_for_status()
-            page = r.json()
-            # ArcGIS reports a failed query as HTTP 200 with an "error" object instead of features.
-            if "error" in page or "features" not in page:
-                raise ServiceError(f"theLIST land use query failed: {str(page.get('error'))[:200]}")
-            return page
-        except (httpx.HTTPError, ServiceError, ValueError):
-            if attempt == 3:
-                raise
-            time.sleep(5 * (attempt + 1))
-    raise RuntimeError("unreachable")
+    return patience.ask(URL, lambda timeout: httpx.post(URL, data=data, timeout=timeout,
+                                                        headers={"User-Agent": settings.user_agent}), _read,
+                        timeout_s=120)
+
+
+def _read(r: httpx.Response) -> dict:
+    page = r.json()
+    # ArcGIS reports a failed query as HTTP 200 with an "error" object instead of features.
+    if "error" in page or "features" not in page:
+        raise ServiceError(f"theLIST land use query failed: {str(page.get('error'))[:200]}")
+    return page
 
 
 def _answer(geometry: dict, settings: Settings) -> list[dict]:

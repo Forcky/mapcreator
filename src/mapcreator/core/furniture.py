@@ -38,7 +38,7 @@ from dataclasses import dataclass
 import numpy as np
 import shapely
 from PIL import Image, ImageDraw
-from scipy.ndimage import uniform_filter1d
+from scipy.ndimage import maximum_filter1d, uniform_filter1d
 
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import lettering, own_legs, posted_signs
@@ -71,6 +71,7 @@ DEFAULT_LIMIT_KMH = 80.0  # where no zone and no OSM tag gives a limit: the spee
 SIGN_BOARD = (0.45, 0.6)
 SIGN_BOTTOM_M = 1.5
 SIGN_OFFSET_M = 2.0
+NARROWS_M, NARROWS_MOST_M = 20.0, 1.0  # `narrowing` (estimates)
 RAMP_SHIFT_M = 12.0  # a CAM or a speed sign due on a pram ramp moves along by at most this, or isn't put up
 SIGN_FROM_START_M = 70.0  # the repeater near each layout's start: past the start gate (50 m)
 FLOODWAY_ADVANCE_M = 120.0  # what the drawing's two lower speed bands share
@@ -226,6 +227,16 @@ def _spacing(radius: float, outside: bool) -> float:
     return 150.0
 
 
+def narrowing(s, half) -> np.ndarray:
+    """How much further from the middle the road's edge is at its furthest within NARROWS_M of each station, NARROWS_MOST_M
+    at most: what a post stands back where the road narrows, out of the line of a car still at the wider road's edge."""
+    s, half = np.asarray(s, float), np.asarray(half, float)
+    if len(s) < 2:
+        return np.zeros(len(s))
+    near = 2 * int(round(NARROWS_M / max(float(np.median(np.diff(s))), 0.1))) + 1
+    return np.minimum(maximum_filter1d(half, near, mode="nearest") - half, NARROWS_MOST_M)
+
+
 def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, superelevation, limits,
               frame: LocalFrame, rail_l=None, rail_r=None, unsealed=None, mouth_l=None,
               mouth_r=None, no_cams=None, kerbs=None, limits_reverse=None, shoulder=None,
@@ -288,12 +299,16 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         behind = 0.0 if shoulder is None else float(shoulder[side][i]) + POST_BEHIND_SHOULDER_M
         return float(np.clip(behind, GUIDE_POST_OFFSET_M, VERGE_M))
 
-    def point(i, side, beyond):
+    aside = {side: narrowing(s, half[side]) for side in ("L", "R")}
+
+    def point(i, side, beyond, aside=aside):
         """Region (e, n) and verge height `beyond` metres past the edge on `side`, at station i; on a kerbed stretch,
-        on the footpath behind the kerb instead."""
+        on the footpath behind the kerb instead. Further out just past where the road narrows (`narrowing`)."""
         edge_h = z[i] - slope[side][i] * half[side][i]
+        if aside is not None:
+            beyond += aside[side][i]
         if kerbed(i, side):
-            beyond = kerbs.offset(side, i, kerbs_core.POST_BEHIND_M)
+            beyond = kerbs.offset(side, i, kerbs_core.POST_BEHIND_M) + (aside[side][i] if aside is not None else 0.0)
             h = edge_h + kerbs.rise(side, i, beyond)
             on_paths[0] += 1
         else:
@@ -312,7 +327,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         def on_one(j):
             if not kerbed(j, side):
                 return False
-            out = sign[side] * (half[side][j] + kerbs.offset(side, j, kerbs_core.POST_BEHIND_M))
+            out = sign[side] * (half[side][j] + kerbs.offset(side, j, kerbs_core.POST_BEHIND_M) + aside[side][j])
             return shapely.distance(ramps, shapely.Point(xy[j] + left[j] * out)) <= SIGN_BOARD[0] / 2
 
         if ramps is None or not on_one(i):
@@ -390,7 +405,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
             if kerbed(i, side):  # a kerbed town street has no guide posts
                 kerb_posts[0] += 1
                 continue
-            e, nn, h = point(i, side, post_offset(i, side))
+            e, nn, h = point(i, side, post_offset(i, side), aside=None)
             # The forward traffic has a left-side post on its left (red) and a right-side one on its right (white).
             builder.guide_post(e, nn, h, tangent[i], front="reflector_red" if side == "L" else "reflector_white",
                                back="reflector_white" if side == "L" else "reflector_red")
@@ -398,6 +413,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
 
     signs = 0
     standing = {"L": [], "R": []}  # the stations of the signs put up on each side
+    sign_posts = []  # (e, n) of each speed sign
     known_at, back_at = np.isfinite(limits), np.isfinite(back)
     changes = [i for i in range(1, n) if known_at[i] and known_at[i - 1] and limits[i] != limits[i - 1]]
     back_changes = [i for i in range(1, n) if back_at[i] and back_at[i - 1] and back[i] != back[i - 1]]
@@ -421,13 +437,15 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
             continue
         standing[side].append(float(s[i]))
         e, nn, h = point(i, side, SIGN_OFFSET_M)
+        sign_posts.append((float(e), float(nn)))
         builder.sign(e, nn, h, tangent[i] * facing, board, SIGN_BOTTOM_M, front=face,
                      back="metal", back_reflects=False)
         signs += 1
     flood_stats = _floodway_signs(floods, s, z, half, slope, tangent, mouths, standing, point, builder) if floods else None
     hump_signs = _hump_signs(humps, np.asarray(s, float), tangent, mouths, standing, point, builder)
     meshes = builder.meshes(frame)
-    stats = {"guide_posts": posts, "cam_curves": curves, "cams": cams, "speed_signs": signs, "speed_limits": known}
+    stats = {"guide_posts": posts, "cam_curves": curves, "cams": cams, "speed_signs": signs, "speed_limits": known,
+             "sign_posts": sign_posts}
     if posted is not None:
         stats["made_up_speed_signs"] = [(i, int(facing), int(face.removeprefix("speed_")))
                                         for i, _, face, facing, _ in made_up]

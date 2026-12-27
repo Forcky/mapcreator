@@ -160,17 +160,28 @@ def bend(radius, a=150, b=200):
     return k
 
 
-def test_cars_run_wide_outside_a_bend_well_under_the_limit_and_a_little_past_it():
+@pytest.mark.parametrize("turn,inside,outside", [(1.0, "L", "R"), (-1.0, "R", "L")])
+def test_cars_run_wide_and_cut_in_at_a_bend_well_under_the_limit_and_a_little_past_it(turn, inside, outside):
     flat = np.zeros(N)
-    got = sl.runs_wide(S, bend(25.0), flat, np.full(N, 60.0))  # a left-hander for about 33 km/h
-    assert not got["L"].any()
-    on = np.flatnonzero(got["R"])
-    assert on[0] == pytest.approx(150 - sl.RUN_OUT_M, abs=5) and on[-1] == pytest.approx(200 + sl.RUN_OUT_M, abs=5)
-    assert sl.runs_wide(S, -bend(25.0), flat, np.full(N, 60.0))["L"].any()
+    got = sl.runs_wide(S, turn * bend(25.0), flat, np.full(N, 60.0))  # a bend for about 33 km/h
+    for side, past in ((outside, sl.RUN_OUT_M), (inside, sl.CUT_IN_M)):
+        on = np.flatnonzero(got[side])
+        assert on[0] == pytest.approx(150 - past, abs=5) and on[-1] == pytest.approx(200 + past, abs=5)
+        assert len(on) == on[-1] - on[0] + 1
     # A bend for 47 km/h: under 80% of 60, not of 50, which is also what a street with no limit is taken to have.
     for limit, wide in ((60.0, True), (50.0, False), (np.nan, False)):
-        assert sl.runs_wide(S, bend(49.0), flat, np.full(N, limit))["R"].any() == wide
-    assert not sl.runs_wide(S, bend(25.0, 150, 153), flat)["R"].any()  # a kink in the centreline
+        got = sl.runs_wide(S, turn * bend(49.0), flat, np.full(N, limit))
+        assert got[inside].any() == got[outside].any() == wide
+    got = sl.runs_wide(S, turn * bend(25.0, 150, 153), flat)  # a kink in the centreline
+    assert not got["L"].any() and not got["R"].any()
+
+
+def test_a_column_inside_a_street_corner_stands_back_from_the_cars_that_cut_it():
+    wide = sl.runs_wide(S, bend(11.0, 70, 80), np.zeros(N))
+    lights, missed = sl.place(planned(wide=wide), road())
+    corner = [p for p in lights if p.side == "L" and 60 <= p.i <= 90]
+    assert missed == 0 and [p.set_back for p in corner] == [True]
+    assert corner[0].n == pytest.approx(4.0 + kerbs.CHANNEL_M + sl.SET_BACK_M)
 
 
 def test_cars_run_wide_all_along_a_roundabout_s_arc_on_its_outer_side():
@@ -312,8 +323,9 @@ def flat(name, x0, x1, y0, y1, h):
                 np.zeros((4, 2), np.float32), np.array([[0, 1, 2], [1, 3, 2]]))
 
 
-def beside_a_house(tmp_path, monkeypatch, p):
-    """The lights the track stage makes of the plan `p` on a flat street with raised ground beside it and a house."""
+def beside_a_house(tmp_path, monkeypatch, p, *more):
+    """The lights the track stage makes of the plan `p` on a flat street with raised ground beside it and a house, and
+    the meshes `more`."""
     lights, build = [], sl.build
     monkeypatch.setattr(sl, "build", lambda got, *rest: lights.extend(got) or build(got, *rest))
     work = WorkDir(tmp_path)
@@ -325,7 +337,7 @@ def beside_a_house(tmp_path, monkeypatch, p):
     out = tmp_path / track_stage.STAGE
     out.mkdir(exist_ok=True)
     scene = Scene(FRAME, [flat("1GRASS_T000", 0, 400, 4, 40, 10.75), flat("1FOOTWAY_000A", 0, 400, 4, 6, 10.25),
-                          flat("BUILDING_ROOF_RED_E0N", 20, 32, 6.2, 20, 16.0)])
+                          flat("BUILDING_ROOF_RED_E0N", 20, 32, 6.2, 20, 16.0), *more])
     track_stage._street_lights(work, c, sec, r.kerbs, [scene], {}, [model], out)
     return lights, json.loads((out / track_stage.STREET_LIGHTS).read_text())
 
@@ -347,6 +359,19 @@ def test_columns_set_back_and_mapped_ones_both_stand_on_the_built_ground(tmp_pat
     assert (real.e, real.n, real.h) == (25.0, 7.0, pytest.approx(10.75)) and not real.set_back
     assert back and all(q.h == pytest.approx(10.75) and q.e > 200 for q in back)
     assert told["mapped"] == 1 and told["set_back"] == len(back)
+
+
+def test_no_column_stands_in_a_street_drawn_on_the_ground_beside_the_road(tmp_path, monkeypatch):
+    """In Brisbane (Dec 2026) one in thirty stood in the asphalt of a street alongside."""
+    street = flat("1GRASS_T001", 65, 85, 4, 12, 10.75)
+    street.material = "terrain_street"
+    in_it = {}
+    for name, more in (("grass", ()), ("street", (street,))):
+        (tmp_path / name).mkdir()
+        _, told = beside_a_house(tmp_path / name, monkeypatch, planned(), *more)
+        in_it[name] = sum(64.9 < d["e"] < 85.1 and d["n"] > 0 for d in told["drawn"])
+        assert told["no_clear_place"] == 0
+    assert in_it == {"grass": 1, "street": 0}
 
 
 # -- mapped columns ----------------------------------------------------------------------------------------------------

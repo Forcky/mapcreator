@@ -462,7 +462,8 @@ def test_single_lane_seal_has_edge_lines_and_no_centre_line():
 
 # --- The grid on a narrow road ---------------------------------------------------------------------------------
 
-def _straight(half: float, crown: float, length: float = 1000.0) -> RoadModel:
+def _straight(half: float, crown: float, length: float = layout.GRID_LONG_ROAD_M - 50) -> RoadModel:
+    """A road too short for its start gate to go further in for more cars (`tests/test_grid.py` has those)."""
     s = np.arange(0.0, length)
     flat = np.zeros(s.size)
     return RoadModel.from_arrays(s, np.column_stack([s, flat]), np.full(s.size, 100.0), flat, flat, flat,
@@ -473,7 +474,7 @@ def _straight(half: float, crown: float, length: float = 1000.0) -> RoadModel:
 @pytest.mark.parametrize("tags", [{"highway": "unclassified", "lanes": "1"}, {"highway": "unclassified",
                                                                               "narrow": "yes"},
                                   {"highway": "unclassified"}])
-def test_a_4_to_5_m_gravel_road_gets_five_spots_in_single_file(tags):
+def test_a_short_4_to_5_m_gravel_road_gets_five_spots_in_single_file(tags):
     w, _ = sec.width_from_tags(tags, unsealed=True)
     assert 4.0 <= w <= 5.0
     spots = grid(_straight(w / 2, sec.CROWN_UNSEALED))

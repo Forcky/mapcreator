@@ -5,10 +5,11 @@ Drawn in code, like the rest of the scenery's textures, so there's no licensing 
 A wall texture is one storey high and one window bay wide (`buildings.BAY_M`): its top row is the storey's ceiling
 and its bottom row the floor, so it repeats up a building storey by storey and along a wall bay by bay. Every wall
 texture keeps:
-- a plain band across its top (`buildings.GABLE_V`), which a gable end and a parapet use;
-- a plain band across its bottom (`buildings.PLINTH_V`), which a wall's part below the floor uses (a house on a
-  slope);
-- a plain margin at each side, which a wall too short for a window uses.
+- a plain band across its top (`buildings.GABLE_V`), which a gable end and a parapet use, but those of brick, boards,
+  render or sandstone: they have the same texture with no window (`buildings.PLAIN`);
+- a plain band across its bottom (`buildings.PLINTH_V`), which a shop's or an office's part below the floor uses
+  where it's low, and a shed's or a factory's (the rest stand on brick, `base`);
+- a plain margin at each side, which a wall too short for a window uses, but where it has a texture with none.
 Roof textures are ROOF_TILE_M square, with the fall down the image: a sheet's ribs and a tile's courses run that way.
 """
 
@@ -17,6 +18,7 @@ from __future__ import annotations
 import numpy as np
 from PIL import Image
 
+from mapcreator.core import garage_doors
 from mapcreator.core.textures import tileable_noise
 
 SIZE = 256
@@ -89,12 +91,13 @@ def _brick_base(colour, mortar, storey_m: float, bay_m: float, seed: int) -> np.
     return img
 
 
-# The wall below the ground floor of a building on a slope is the storey's foot drawn out (`buildings.PLINTH_V`), up to a
-# storey high, so that much of every texture is plain: bricks or a window's edge there became streaks a storey tall.
+# The part of a shop's, an office's or a shed's wall below its floor on a slope is the storey's foot drawn out
+# (`buildings.PLINTH_V`), so that much of their textures is plain: bricks there became streaks. The rest stand on
+# brick (`base`).
 FOOT_M = 0.18
 
 
-def house(material: str, bay_m: float = 4.5, storey_m: float = 3.0) -> Image.Image:
+def house(material: str, bay_m: float = 4.5, storey_m: float = 3.0, window: bool = True) -> Image.Image:
     if material == "weatherboard":
         img = _weatherboard_base((226, 220, 204), storey_m, 11)
     elif material == "brick_red":
@@ -103,9 +106,14 @@ def house(material: str, bay_m: float = 4.5, storey_m: float = 3.0) -> Image.Ima
         img = _brick_base((206, 186, 150), (220, 214, 200), storey_m, bay_m, 13)
     else:  # render
         img = _canvas((222, 218, 208), 0.04, 14)
-    _window(img, bay_m, storey_m, 1.8, 0.95, 2.15, frame=(238, 238, 234), bars=1)
-    _rect(img, 0, SIZE - _px(FOOT_M, storey_m), SIZE, SIZE, (110, 100, 92))  # the footing
+    if window:
+        _window(img, bay_m, storey_m, 1.8, 0.95, 2.15, frame=(238, 238, 234), bars=1)
     return _finish(img)
+
+
+def base(bay_m: float) -> Image.Image:
+    """The brick a building on a slope stands on, below its floor: 24 courses of it, with no window."""
+    return _finish(_brick_base((116, 84, 68), (146, 138, 126), 24 * 0.086, bay_m, 15))
 
 
 def shed(colour, bay_m: float = 4.0) -> Image.Image:
@@ -124,7 +132,7 @@ def tiltpanel(bay_m: float = 6.0, storey_m: float = 6.0) -> Image.Image:
     return _finish(img)
 
 
-def office(material: str, bay_m: float, storey_m: float = 3.6) -> Image.Image:
+def office(material: str, bay_m: float, storey_m: float = 3.6, window: bool = True) -> Image.Image:
     if material == "office_glass":
         img = _canvas((70, 92, 108), 0.03, 23)
         t = np.linspace(0, 1, SIZE)[:, None, None]
@@ -138,17 +146,20 @@ def office(material: str, bay_m: float, storey_m: float = 3.6) -> Image.Image:
         return _finish(img)
     if material == "office_brick":
         img = _brick_base((140, 70, 50), (185, 175, 160), storey_m, bay_m, 29)
-        _window(img, bay_m, storey_m, 1.4, 0.8, 2.7, frame=(226, 222, 210), bars=1, lintel=(205, 196, 176))
-        _rect(img, 0, SIZE - _px(FOOT_M, storey_m), SIZE, SIZE, (168, 162, 150))  # the floor slab's edge
+        if window:
+            _window(img, bay_m, storey_m, 1.4, 0.8, 2.7, frame=(226, 222, 210), bars=1, lintel=(205, 196, 176))
+            _rect(img, 0, SIZE - _px(FOOT_M, storey_m), SIZE, SIZE, (168, 162, 150))  # the floor slab's edge
     elif material == "office_sandstone":
         img = _canvas((198, 172, 128), 0.08, 31)
         course = SIZE // round(storey_m / 0.45)
         for y in range(0, SIZE, course):
             _rect(img, 0, y, SIZE, y + 1, (160, 138, 100))
-        _window(img, bay_m, storey_m, 1.3, 0.85, 2.8, frame=(232, 226, 212), bars=1, lintel=(178, 154, 112))
+        if window:
+            _window(img, bay_m, storey_m, 1.3, 0.85, 2.8, frame=(232, 226, 212), bars=1, lintel=(178, 154, 112))
     else:  # office_render
         img = _canvas((214, 208, 196), 0.04, 37)
-        _window(img, bay_m, storey_m, 2.2, 0.9, 2.6, frame=(90, 94, 98), bars=1)
+        if window:
+            _window(img, bay_m, storey_m, 2.2, 0.9, 2.6, frame=(90, 94, 98), bars=1)
     return _finish(img)
 
 
@@ -164,6 +175,39 @@ def shopfront(bay_m: float = 5.0, storey_m: float = 4.4) -> Image.Image:
     _rect(img, SIZE // 2 + door // 2, top + 3, SIZE // 2 + door // 2 + 3, bottom, (70, 74, 76))
     _rect(img, 0, top - _px(0.7, storey_m), SIZE, top, (58, 60, 64))  # the signboard and awning's fascia
     _rect(img, 0, top - _px(0.7, storey_m), SIZE, top - _px(0.62, storey_m), (200, 200, 196))
+    return _finish(img)
+
+
+def garage_door(colours) -> Image.Image:
+    """Sectional garage doors, a colour each side by side: four panels high in a frame, a dark seal along the ground."""
+    img = _canvas((255, 255, 255), 0.03, 19)
+    for k, colour in enumerate(colours):
+        x0, x1 = SIZE * k // len(colours), SIZE * (k + 1) // len(colours)
+        img[:, x0:x1] *= np.asarray(colour, float) / 255.0
+        for panel in range(4):
+            y0, y1 = SIZE * panel // 4, SIZE * (panel + 1) // 4
+            img[y0:y0 + 3, x0:x1] *= 0.6
+            img[y0 + 3:y0 + 8, x0:x1] *= 1.05
+            for y in range(y0 + 20, y1 - 8, 15):  # the pressed ribs across it
+                img[y:y + 2, x0:x1] *= 0.88
+        img[:6, x0:x1] *= 0.55  # the lintel's shade
+    img[-5:] = (52, 52, 54)
+    return _finish(img)
+
+
+def carpark(bay_m: float = 8.0, storey_m: float = 2.9, window: bool = True) -> Image.Image:
+    """A storey of a multi-storey car park: a concrete wall to a bonnet's height, and the dark, open deck above it
+    between columns."""
+    img = _canvas((184, 180, 172), 0.06, 43)
+    if window:
+        top, bottom = SIZE - _px(2.5, storey_m), SIZE - _px(1.1, storey_m)
+        t = np.linspace(0, 1, bottom - top)[:, None, None]
+        img[top:bottom] = np.asarray((44, 46, 48), float) * (0.7 + 0.6 * t)  # darkest under the slab
+        pier = _px(0.2, bay_m)
+        _rect(img, 0, top, pier, bottom, (164, 160, 152))
+        _rect(img, SIZE - pier, top, SIZE, bottom, (164, 160, 152))
+        _rect(img, 0, bottom, SIZE, bottom + 2, (206, 202, 194))
+        _rect(img, 0, SIZE - _px(FOOT_M, storey_m), SIZE, SIZE, (168, 164, 156))  # the slab's edge
     return _finish(img)
 
 
@@ -203,16 +247,23 @@ SHED_WALLS = {"shed_zincalume": (178, 182, 184), "shed_green": (82, 106, 84), "s
 
 def draw(material: str, bay_m: float) -> Image.Image:
     """The texture for one of `buildings`' materials."""
-    if material in ("weatherboard", "brick_red", "brick_cream", "render"):
-        return house(material, bay_m)
+    look, window = material.removeprefix("plain_"), not material.startswith("plain_")
+    if look in ("weatherboard", "brick_red", "brick_cream", "render"):
+        return house(look, bay_m, window=window)
+    if material == "base_brick":
+        return base(bay_m)
     if material in SHED_WALLS:
         return shed(SHED_WALLS[material], bay_m)
     if material == "tiltpanel":
         return tiltpanel(bay_m)
-    if material.startswith("office_"):
-        return office(material, bay_m)
+    if look.startswith("office_"):
+        return office(look, bay_m, window=window)
+    if material == "garage_door":
+        return garage_door([colour for _, colour in garage_doors.COLOURS])
     if material == "shopfront":
         return shopfront(bay_m)
+    if look == "carpark":
+        return carpark(bay_m, window=window)
     if material in ROOF_SHEETS:
         return roof_sheet(ROOF_SHEETS[material])
     if material in ROOF_TILES:

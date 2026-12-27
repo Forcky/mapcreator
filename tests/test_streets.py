@@ -116,7 +116,7 @@ def test_triangles_are_cut_exactly_along_a_shape_s_edge_and_nothing_else_moves()
     ends = got_xy[edges] - (E0, N0)
     rim = (np.isclose(ends, 0.0) | np.isclose(ends, 100.0)).all(axis=1).any(axis=1)
     _, times = np.unique(edges[~rim], axis=0, return_counts=True)
-    assert (times == 2).mean() > 0.97
+    assert (times == 2).mean() > 0.985  # leaving 0.02 m2 slivers uncut it was 0.978, and the gaps showed
 
 
 def test_a_shape_that_misses_or_covers_the_triangles_cuts_none():
@@ -236,7 +236,7 @@ def test_the_region_s_streets_come_from_the_index_and_from_no_public_server(tmp_
     found = australia(55).streets(bbox, settings)
     assert sorted((s.kind, s.ground, round(s.line.length)) for s in found) == [("driveway", "bare", 60), ("road", "", 300)]
     walks = australia(55).paths(bbox, settings)
-    assert [(s.kind, s.ground, round(s.line.length)) for s in walks] == [("path", "concrete", 60)]
+    assert [(s.kind, s.ground, round(s.line.length)) for s in walks] == [("path", "", 60)]
     assert australia(55).streets(bbox, replace(settings, osm_index="")) == []
     assert australia(55).streets(bbox, replace(settings, osm_index=str(tmp_path / "none.sqlite"))) == []
 
@@ -253,6 +253,14 @@ def test_a_source_that_fails_costs_the_streets_not_the_track():
 
 
 # -- footpaths and bike paths --------------------------------------------------------------------------------------------
+
+def test_the_ground_beside_a_road_is_nothing_where_it_has_no_width():
+    n = len(ROAD)
+    town = np.where((np.arange(n) >= 50) & (np.arange(n) <= 60), 8.0, 0.0)  # 20 m of 300, and in to nothing each end
+    ground = streets.beside_road(ROAD, np.zeros(n), town, np.zeros(n))
+    assert ground.geom_type == "Polygon" and ground.area == pytest.approx(8 * 20 + 8 * 2)
+    assert streets.beside_road(ROAD, np.zeros(n), np.zeros(n), np.zeros(n)).is_empty
+
 
 def path(*xy, width=2.0, ground=""):
     return streets.Street(line(*xy), width, streets.PATH, ground)
@@ -394,9 +402,9 @@ def test_no_city_centre_behind_a_nature_strip():
 
 
 @pytest.mark.parametrize("tags,want", [
-    ({"highway": "footway"}, (1.2, streets.CONCRETE)),
+    ({"highway": "footway"}, (1.2, "")),  # not said: concrete, but on a beach
     ({"highway": "footway", "footway": "sidewalk", "surface": "asphalt"}, (1.2, streets.SEALED)),
-    ({"highway": "cycleway"}, (2.0, streets.CONCRETE)),
+    ({"highway": "cycleway"}, (2.0, "")),
     ({"highway": "cycleway", "surface": "asphalt", "width": "3"}, (3.0, streets.SEALED)),
     ({"highway": "pedestrian", "surface": "paving_stones"}, (5.0, streets.CONCRETE)),
     ({"highway": "path", "surface": "fine_gravel", "width": "0.3"}, (0.8, streets.BARE)),

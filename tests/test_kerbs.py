@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core import kerbs, mesh, package, section, signals, streets, stubs, validate
+from mapcreator.core import grass, kerbs, mesh, package, section, signals, streets, stubs, validate
 from mapcreator.core.layout import RoadModel
 from mapcreator.core.scene import LocalFrame
 from mapcreator.job import Job
@@ -60,9 +60,38 @@ def test_gaps_under_100_m_close_and_stretches_under_150_m_drop():
     assert out[100:450].all()  # the 60 m gap closed, so the 90 m piece joins the first
     assert not out[700:800].any()  # 100 m on its own: dropped
     hard = np.zeros(1000, bool)
-    hard[320] = True  # a bridge in the gap stays bare, and splits it: the 129 m beyond it is then too short
+    hard[320] = True  # a bridge in the gap stays bare, and the street carries on past it
     out = kerbs.stretches(m, s, hard=hard)
-    assert out[100:320].all() and not out[320:450].any()
+    assert out[100:320].all() and not out[320] and out[321:450].all()
+    hard[320:440] = True  # but not for the last 10 m
+    out = kerbs.stretches(m, s, hard=hard)
+    assert out[100:320].all() and not out[320:].any()
+
+
+def test_a_longer_gap_closes_where_the_road_still_looks_like_a_street():
+    s = np.arange(1500, dtype=float)
+    m = (s < 300) | (s >= 640) & (s < 900) | (s >= 1310)
+    street = (s >= 300) & (s < 640) & (s % 10 != 0)  # nine tenths of the first gap
+    street |= (s >= 900) & (s < 1310)  # and all of the second, too long
+    assert not kerbs.stretches(m, s)[300:640].any()
+    out = kerbs.stretches(m, s, street=street)
+    assert out[:900].all() and not out[900:1310].any()
+    assert not kerbs.stretches(m, s, street=street & (s % 3 == 0))[300:640].any()
+
+
+def test_a_city_street_with_few_buildings_keeps_its_kerbs_and_a_country_road_doesn_t():
+    """Hobart's waterfront (27 Dec 2026): 346 m of a one-way street with four lanes had none, between two kerbed ones."""
+    s = np.arange(800, dtype=float)
+    xy = np.column_stack([s, np.zeros(800)])
+    houses = [(x, y) for x in (*range(0, 250, 20), *range(550, 800, 20)) for y in (-20.0, 20.0)]
+
+    def kerbed(tags):
+        p = kerbs.plan(s, xy, np.zeros(800), np.zeros(800, int), [tags], np.full(800, 6.0), np.full(800, 6.0),
+                       centroids=houses)
+        return p.kerb["L"][300:500]
+
+    assert kerbed({"highway": "trunk", "maxspeed": "50", "oneway": "yes", "lanes": "4"}).min() == 1.0
+    assert kerbed({"highway": "tertiary", "maxspeed": "50"}).max() == 0.0
 
 
 def test_a_town_stretch_is_kerbed_and_the_country_either_side_is_not():
@@ -93,6 +122,37 @@ def test_a_bridge_and_its_margin_stay_bare_inside_a_town():
     k = plan_of(blocked=blocked).kerb["L"]
     assert k[490:510].max() == 0.0  # the bridge and BLOCK_MARGIN_M either side
     assert k[400:470].min() == 1.0 and k[530:600].min() == 1.0
+
+
+def test_a_slip_lane_takes_the_kerb_off_its_own_side_and_only_the_way_it_goes():
+    """Fremantle's Marine Terrace: three slip lanes in 800 m took it off both sides for 220 m each, so the street went
+    from kerbs and footpaths to a country road's verges and guide posts and back three times."""
+    s, _, _ = straight()
+    beside = kerbs.gores(s, [(500.0, "right", "ahead")])
+    p = plan_of(gores=beside)
+    whole = plan_of()
+    assert (p.kerb["L"] == whole.kerb["L"]).all()
+    assert p.kerb["R"][490:611].max() == 0.0
+    assert p.kerb["R"][400:485].min() == 1.0 and p.kerb["R"][615:660].min() == 1.0
+    assert (p.half["L"] == whole.half["L"]).all()
+    # As wide as mapped there, or its island has no room and the slip lane isn't built.
+    assert p.half["R"][490:611] == pytest.approx(3.0) and p.half["R"][400:450] == pytest.approx(whole.half["R"][400:450])
+
+    back = kerbs.gores(s, [(500.0, "left", "back")])
+    assert np.flatnonzero(back["L"])[[0, -1]].tolist() == [390, 510] and not back["R"].any()
+    either = kerbs.gores(s, [(500.0, "left", None)])
+    assert np.flatnonzero(either["L"])[[0, -1]].tolist() == [390, 610]
+    # 15 m of kerb between two isn't built.
+    two = kerbs.gores(s, [(300.0, "left", "ahead"), (435.0, "left", "ahead")])
+    assert two["L"][290:546].all()
+
+
+def test_a_councils_kerb_along_a_slip_lane_is_not_the_roads_own():
+    s, _, _ = straight()
+    p = plan_of(half=3.5, council=council_at(4.5, 9.0), gores=kerbs.gores(s, [(500.0, "right", "ahead")]))
+    without = plan_of(half=3.5, council=council_at(4.5, 9.0))
+    assert p.kerb["R"][495:605].max() == 0.0 and p.kerb["L"][495:605].min() == 1.0
+    assert p.half["R"][550] < without.half["R"][550] - 1.0
 
 
 # -- width -------------------------------------------------------------------------------------------------------------
@@ -529,10 +589,13 @@ def test_a_footpath_s_and_its_grass_s_texture_lies_on_the_ground_at_any_easting_
     kerbs.add_strip(pieces, cols, np.ones(n - 1, bool), s, kerbs.windows(s), np.zeros(n - 1, bool))
     out = {m.name: m for m in kerbs.meshes(pieces, LocalFrame(e0, n0, 0.0))}
     assert out["1GRASS_K000"].material == "terrain"  # the ground behind it, not the mown verge
-    for name, tile in (("1FOOTWAY_000A", kerbs.PATH_TILE_M), ("1GRASS_K000", kerbs.GRASS_TILE_M)):
-        m = out[name]
-        assert np.abs(m.uvs * tile - m.positions[:, [0, 2]]).max() < 1e-3
-        assert np.spacing(np.abs(m.uvs).max()) < 1e-4
+    path, ground = out["1FOOTWAY_000A"], out["1GRASS_K000"]
+    assert np.abs(path.uvs * kerbs.PATH_TILE_M - path.positions[:, [0, 2]]).max() < 1e-3
+    # Laid as the terrain's pasture is, so the texture runs on from one to the other.
+    pasture = grass.BY_KEY[grass.PASTURE]
+    assert pasture.warp and pasture.material == ground.material
+    assert np.abs(ground.uvs - mesh.warped_uv(*ground.positions[:, [0, 2]].T, pasture.tile_m)).max() < 1e-4
+    assert all(np.spacing(np.abs(m.uvs).max()) < 1e-4 for m in (path, ground))
 
 
 def test_the_ramp_is_hidden_road_sharing_the_road_s_edge_and_the_footpath_s_vertices():
@@ -612,6 +675,39 @@ def test_a_kerbed_junction_s_stub_flares_at_its_return_and_its_kerb_runs_round_i
     w = kerbs.stub_weights(d, True)
     assert w[:10].min() == 1.0 and w[13:].max() == 0.0
     assert not kerbs.stub_weights(d, False).any()
+
+
+def test_between_two_side_roads_that_leave_together_each_kerb_rises_from_nothing():
+    """No return leads to a kerb there: at full height from its first row, its end stood open over the ground, a wedge
+    of sky 2 m long."""
+    from tests.test_stubs import CLUSTERS, FRAME as SFRAME, flat, road
+
+    c, sec = road()
+    pair = [{**j, "flare_radius_m": kerbs.RETURN_M} for j in CLUSTERS["one_node"]]
+    plan = stubs.plan(pair, c, sec, flat())["stubs"]
+    assert len(plan) == 2 and plan[0]["cluster"] == plan[1]["cluster"]
+    for st in plan:
+        st["kerb"] = True
+    n = len(c["s"])
+    kb = kerbs.Kerbs({"L": np.ones(n), "R": np.ones(n)}, {"L": np.full(n, 2.5), "R": np.full(n, 2.5)},
+                     {"L": np.full(n, 2.5), "R": np.full(n, 2.5)}, {"L": np.zeros(n, bool), "R": np.zeros(n, bool)})
+    rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"],
+                           sec["slope_left"], sec["slope_right"], flat(), **kb.ribbon())
+    b = stubs.build(plan, rb, c["s"], SFRAME, flat(), skirt=True, main_xy=c["xy"], kerbs=kb)
+    assert b.stats["clusters"] == 1 and b.stats["kerb_returns"] == 2
+    behind = kerbs.RAMP_RISE_M + kerbs.PATH_FALL * (mesh.VERGE_M - kerbs.KC_WIDTH_M)
+    other = [sb.e[0].mean() for sb in b.footprint.ribbons][::-1]
+    for sb, away in zip(b.footprint.ribbons, other):
+        rise = {col: sb.h[:, col] - sb.h[:, edge] for col, edge in ((sb.road_cols.start - 1, sb.road_cols.start),
+                                                                    (sb.road_cols.stop, sb.road_cols.stop - 1))}
+        inner, outer = sorted(rise, key=lambda col: abs(sb.e[0, col] - away))
+        assert rise[inner][0] == pytest.approx(-mesh.VERGE_M * mesh.VERGE_FALL, abs=1e-6)  # a plain verge's
+        assert rise[outer][0] == pytest.approx(behind, abs=1e-6)  # its return's
+        assert rise[inner][3:7] == pytest.approx(behind, abs=1e-6) and rise[outer][:7] == pytest.approx(behind, abs=1e-6)
+    w = kerbs.stub_weights(np.arange(30.0), True, rising=True)
+    assert w[0] == 0.0 and w[2:10].min() == 1.0 and w[13:].max() == 0.0
+    short = kerbs.stub_weights(np.arange(7.0), True)  # a stub that ends before its kerb would
+    assert short[:5].min() == 1.0 and short[-1] == 0.0
 
 
 def _kerbed_junction(drop, **kw):
@@ -883,6 +979,31 @@ def _road_square(frame, x0=0.0, x1=40.0, y0=-4.0, y1=4.0):
                 np.zeros((4, 2), np.float32), np.array([[0, 1, 2], [0, 2, 3]]))
 
 
+def test_a_post_whose_corner_rounds_onto_the_road_is_dropped_whole():
+    """The finished track's check takes a collider's corners to the centimetre. A signal post in Ballarat stood 4 mm off
+    the road, and its box's faces, each with corners of its own, went one at a time (Dec 2026)."""
+    from mapcreator.core.scene import LocalFrame, Mesh
+
+    frame = LocalFrame(0.0, 0.0, 0.0)
+    road = _road_square(frame)
+
+    def box(name, x, near):
+        """A post's box, its near face `near` north of the origin: four walls, no corner shared between them."""
+        ring = [(x, near), (x + 0.1, near), (x + 0.1, near + 0.1), (x, near + 0.1)]
+        pos, tri = [], []
+        for (e0, n0), (e1, n1) in zip(ring, ring[1:] + ring[:1]):
+            tri += [[len(pos), len(pos) + 1, len(pos) + 2], [len(pos), len(pos) + 2, len(pos) + 3]]
+            pos += [frame.to_ac(e, n, h) for e, n, h in ((e0, n0, 0.0), (e1, n1, 0.0), (e1, n1, 2.5), (e0, n0, 2.5))]
+        pos = np.array(pos, np.float32).reshape(-1, 3)
+        return Mesh(name, "x", pos, np.zeros_like(pos), np.zeros((len(pos), 2), np.float32), np.array(tri))
+
+    near, clear = box("1WALL_SIGNAL_0", 10.0, 4.004), box("1WALL_SIGNAL_1", 20.0, 4.02)
+    assert not validate.RoadSurface(validate.mesh_nodes([road])["nodes"]).covers(near.positions[:, [0, 2]]).any()
+    kept, dropped = validate.drop_colliders_on_road([road, near, clear], [road])
+    assert [(d["what"], round(d["x"], 2)) for d in dropped] == [("signal post", 10.05)]
+    assert [m.name for m in kept] == ["1ROAD_000", "1WALL_SIGNAL_1"] and len(kept[1].positions) == 16
+
+
 def test_a_tree_or_post_collider_on_the_road_is_dropped_and_the_rest_kept(tmp_path, caplog):
     from mapcreator.core import scenery
     from mapcreator.core.scene import LocalFrame, Scene
@@ -967,6 +1088,58 @@ def test_a_kerb_on_a_verge_narrowing_to_the_channel_s_width_leaves_no_sliver_unc
             left_out = ~kerbs._area_ok(a, b, quads)
             gap = np.hypot(*(b - a)[:, :2].T)
             assert not (left_out & (np.maximum(gap[:-1], gap[1:]) > 0)).any(), widths
+
+
+def test_a_suburb_s_footpath_doesn_t_bulge_where_the_reserve_s_depth_changes():
+    """Paved to the reserve up to 3 m deep and 1.5 m wide past that, it widened for the few metres the reserve's edge
+    took from one depth to the other: 535 places in 95 km of town kerbs (Dec 2026)."""
+    def deep(*spans, n=200):
+        w = np.full(n, 1.5)
+        for a, b, m in spans:
+            w[a:b] = m
+        return np.convolve(np.pad(w, 3, mode="edge"), np.full(7, 1 / 7), mode="valid")
+
+    town, cbd = np.zeros(200, bool), np.ones(200, bool)
+    width = deep((60, 140, 5.5))  # a wide verge from 60 to 140 m
+    assert ((width > 1.6) & (width <= 3.0)).any()
+    assert np.allclose(kerbs._paved(width, town, 1.0), 1.5)
+    assert np.array_equal(kerbs._paved(width, cbd, 1.0), width)  # a CBD's is paved to the reserve
+    width = deep((60, 140, 2.6), (95, 103, 5.0))  # paved to a reserve 2.6 m deep, past a gap in it
+    paved = kerbs._paved(width, town, 1.0)
+    assert np.allclose(paved[70:130], 2.6, atol=0.05) and np.allclose(paved[:50], 1.5) and np.allclose(paved[150:], 1.5)
+    assert np.abs(np.diff(paved)).max() < 0.35 and (paved <= width).all()
+    width = deep((60, 70, 1.2))  # where the reserve is shallower the path is as narrow as that, however short
+    assert kerbs._paved(width, town, 1.0)[64] == pytest.approx(1.2)
+    width = np.where(np.arange(200) < 80, 0.0, 2.4)  # no kerb, then a stretch of one width: that, to its end
+    assert np.array_equal(kerbs._paved(width, town, 1.0), width)
+
+
+# -- a road authority's survey of which sides have a kerb --------------------------------------------------------------
+
+def surveyed(left, right, n=1001):
+    return {"L": np.full(n, float(left)), "R": np.full(n, float(right))}
+
+
+def test_a_survey_says_where_a_kerb_is_instead_of_the_town_rule():
+    s = straight()[0]
+    assert not plan_of(surveyed=surveyed(0, 0)).any()  # a town the survey has no kerb in
+    one = plan_of(surveyed=surveyed(1, 0))
+    assert (one.kerb["L"][10:-10] == 1).all() and not one.kerb["R"].any()  # with no buildings too, on that side alone
+    unsaid = plan_of(surveyed=surveyed(np.nan, np.nan))
+    np.testing.assert_array_equal(unsaid.kerb["L"], plan_of().kerb["L"])
+    # Only the town's own part has a footpath, unless OSM tags one.
+    town_part = (s > 320) & (s < 680)
+    assert (one.paved["L"][town_part] > 0).all() and not one.paved["L"][(s > 20) & (s < 200)].any()
+    tagged = plan_of({"highway": "residential", "sidewalk": "left"}, surveyed=surveyed(1, 1))
+    assert (tagged.paved["L"][20:-20] > 0).all() and not tagged.paved["R"].any()
+    assert one.summary["surveyed_m"] == {"kerb": {"L": 1001.0, "R": 0.0}, "none": {"L": 0.0, "R": 1001.0}}
+
+
+@pytest.mark.parametrize("cls, limit, kerbed", [("primary", "80", True), ("primary", "90", False), ("trunk", "80", True),
+                                                ("motorway", "80", False)])
+def test_a_surveyed_kerb_stands_on_roads_up_to_80_km_h(cls, limit, kerbed):
+    p = plan_of({"highway": cls, "maxspeed": limit}, centroids=np.zeros((0, 2)), surveyed=surveyed(1, 1))
+    assert p.any() == kerbed
 
 
 # -- a council's kerbs that aren't quite this road's --------------------------------------------------------------------

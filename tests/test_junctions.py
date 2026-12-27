@@ -311,6 +311,44 @@ def test_a_rail_run_that_never_meets_a_mouth_is_left_as_it_was():
     assert np.array_equal(kept["L"], rail["L"]) and removed == {"L": 0.0, "R": 0.0}
 
 
+@pytest.mark.parametrize("deg", [176.5, -176.5])
+def test_a_rail_behind_a_footpath_ends_short_of_a_shallow_side_road(deg):
+    """A road in Brisbane, Dec 2026: a rail behind a footpath stands further out than a mouth is judged at, so a slip
+    road running in at a few degrees was still under it before the mouth began. The road widens there too, and the
+    final check measures the mouth from its widest, so it found the rail's end in the mouth and refused the track."""
+    s, xy, heading, hl, hr = straight()
+    half = np.interp(s, [270.0, 300.0], [3.7, 5.95])
+    side = "L" if deg > 0 else "R"
+    ms = junctions.mouths([junction(300.0, deg, width=4.0, length=180.0)], s, xy, heading, half, half)
+    out = np.full(len(s), 3.44)  # behind a 2.7 m footpath
+    behind = {k: (out, np.zeros(len(s))) for k in "LR"}
+    rail = {k: s <= 500.0 for k in "LR"}
+    masks, _ = roadside.clear_mouths(rail, junctions.masks(ms, s), s)
+    places = roadside.rail_places(xy, heading, half, half, behind)
+    checked = junctions.mouth_area(ms[0], s, xy, half, half)
+
+    def standing(m):
+        return shapely.contains_xy(checked, *places[side][m[side]].T).sum()
+
+    assert standing(masks) > 0  # what the mouth alone leaves
+    reached = junctions.on_side_roads(ms, s, xy, places, roadside.SIDE_ROAD_CLEAR_M)
+    kept, removed = roadside.clear_mouths(masks, reached, s)
+    assert standing(kept) == 0 and 0 < removed[side] < 20.0
+    road = junctions.side_road(ms[0], s, xy)
+    gap = shapely.distance(road, shapely.points(places[side][kept[side]])).min()
+    assert roadside.SIDE_ROAD_CLEAR_M - 0.01 <= gap < 1.0
+    other = "R" if side == "L" else "L"
+    assert np.array_equal(kept[other], rail[other]) and removed[other] == 0.0
+
+    # And that's where the rails are built.
+    flat = np.zeros(len(s))
+    meshes, _ = roadside.guard_rails(s, xy, flat, heading, half, half, flat, flat, None, FRAME, masks=kept,
+                                     behind=behind)
+    pos = np.vstack([m.positions for m in meshes if m.name.startswith(f"1WALL_RAIL_{side}")]).astype(float)
+    e, n, _ = FRAME.from_ac(pos)
+    assert not shapely.contains_xy(checked, e, n).any() and not shapely.contains_xy(road, e, n).any()
+
+
 def furn(n=1001, mouth_l=None, mouth_r=None, curvature=None, limits=None):
     s = np.arange(n, dtype=float)
     k = np.zeros(n) if curvature is None else curvature
@@ -414,9 +452,11 @@ def test_trees_on_a_side_road_go_and_every_other_tree_keeps_its_model_angle_and_
 def road_model(length=1000.0):
     s = np.arange(0.0, length + 1)
     zero = np.zeros(len(s))
-    return RoadModel.from_arrays(s, np.column_stack([s, zero]), np.full(len(s), 100.0), zero, zero, zero,
+    road = RoadModel.from_arrays(s, np.column_stack([s, zero]), np.full(len(s), 100.0), zero, zero, zero,
                                  np.full(len(s), HALF), np.full(len(s), HALF), np.full(len(s), 0.025),
                                  np.full(len(s), 0.025), False)
+    road.start_m = layout.GATE_FROM_END_M  # its usual place: how far in a longer grid puts it is `tests/test_grid.py`'s
+    return road
 
 
 def test_a_gate_in_a_mouth_moves_to_the_nearest_clear_place():
