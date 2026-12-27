@@ -328,9 +328,10 @@ def _ground_shares(meshes, frame: LocalFrame, centre_xy: np.ndarray) -> dict:
     out = {}
     for key, weight in (("all", area), ("within_250m", area * near)):
         per_mesh = np.bincount(which, weights=weight, minlength=len(ground))
+        whole = float(weight.sum())
         shares: dict[str, float] = {}
         for m, a_m in zip(ground, per_mesh):
-            shares[m.material] = shares.get(m.material, 0.0) + float(a_m) / float(weight.sum())
+            shares[m.material] = shares.get(m.material, 0.0) + float(a_m) / whole
         out[key] = {name: round(v, 4) for name, v in sorted(shares.items(), key=lambda kv: -kv[1])}
     return out
 
@@ -1255,8 +1256,8 @@ def _asked_once(region):
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     region = _asked_once(job_region(job.waypoints))
     combined.clear(work.stage(STAGE))
-    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
-    sec = np.load(work.root / section_stage.STAGE / "section.npz")
+    c = work.arrays(profile_stage.STAGE, "centreline.npz")
+    sec = work.arrays(section_stage.STAGE, "section.npz")
     dem = region.elevation(settings)
     dem.load_corridor(c["xy"], profile_stage.CORRIDOR_M)
     dem = coarse_ground.to_road(dem, c)

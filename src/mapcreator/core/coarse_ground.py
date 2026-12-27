@@ -28,6 +28,7 @@ FADE_PER_M, FADE_MIN_M, FADE_MAX_M = 15.0, 40.0, 150.0
 NEIGHBOURS = 40  # stations a point's shift is weighed from, so that two legs of a hairpin blend between them
 NEAR_M = 2.0
 CHUNK = 100_000
+ONE_THREAD = 300  # points: fewer are found sooner by one thread than several take to start
 
 
 def to_road(dem, c):
@@ -81,7 +82,7 @@ class GroundToRoad:
         n = min(NEIGHBOURS, len(self._off))
         for a in range(0, len(p), CHUNK):
             d, k = self._tree.query(p[a:a + CHUNK], k=n, distance_upper_bound=self._full + FADE_MAX_M + n * STEP_M,
-                                    workers=cpus.count())
+                                    workers=cpus.count() if len(p) > ONE_THREAD else 1)
             d, k = d.reshape(-1, n), k.reshape(-1, n)
             near = np.flatnonzero(d[:, 0] < self._full + FADE_MAX_M)
             d, k = d[near], k[near]
