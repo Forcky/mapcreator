@@ -102,34 +102,48 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
                                                     np.linspace(-HALF_WIDTH_M, HALF_WIDTH_M, 4), indexing="ij"))
     level = np.column_stack([along, across, np.ones(len(along))])
 
-    def fits(d: float, side: float, off: float) -> tuple | None:
-        """How flat the box is (its place in `ROLLS`), its middle, its ground's height, the road there, how far along it
-        is and how far from the road's middle (+ left), where a car can stand `off` metres past the road's edge."""
-        p = road.at(d)
+    def stand(p: dict, side: float) -> list[tuple]:
+        """The offsets where a box beside the road at `p` is clear of the road and on the side the AI line bends to: each
+        with its middle and the ground's height under the car and on the way to the road. The heights are asked for all at
+        once: one place at a time took most of a hilly circuit's track stage (Dec 2026)."""
         way = np.array([np.cos(p["heading"]), np.sin(p["heading"])])
         out = side * np.array([-way[1], way[0]])
         edge = p["half_left"] if side > 0 else p["half_right"]
-        xy = np.array([p["e"], p["n"]]) + out * (edge + off)
-        # Clear of the road everywhere, not only beside this place: the inside of a corner reaches its other leg.
-        i = centre.query_ball_point(xy, float(half.max()) + min(OFFSETS_M))
-        if len(i) and (np.hypot(*(middle_xy[i] - xy).T) < half[i] + min(OFFSETS_M) - 0.05).any():
-            return None
-        feet = xy + along[:, None] * way + across[:, None] * out
-        path = xy - np.arange(0.0, off + 0.5, PATH_STEP_M)[:, None] * out
-        both = np.vstack([feet, path])
-        h = cover.top(plan(both))
+        found, asked = [], []
+        for off in OFFSETS_M:
+            xy = np.array([p["e"], p["n"]]) + out * (edge + off)
+            # Clear of the road everywhere, not only beside this place: the inside of a corner reaches its other leg.
+            i = centre.query_ball_point(xy, float(half.max()) + min(OFFSETS_M))
+            if len(i) and (np.hypot(*(middle_xy[i] - xy).T) < half[i] + min(OFFSETS_M) - 0.05).any():
+                continue
+            i = line_points.query(plan(xy))[1]
+            towards = side * turns[[i - 1, i, (i + 1) % len(turns)]]  # and either side, should the game take the next one
+            if towards[1] < BENDS_MIN or towards.min() <= 0:
+                continue
+            feet = xy + along[:, None] * way + across[:, None] * out
+            path = xy - np.arange(0.0, off + 0.5, PATH_STEP_M)[:, None] * out
+            found.append((off, xy))
+            asked.append(np.vstack([feet, path]))
+        if not found:
+            return []
+        h = cover.top(plan(np.vstack(asked)))
+        return [(*f, own) for f, own in zip(found, np.split(h, np.cumsum([len(a) for a in asked])[:-1]), strict=True)]
+
+    def fits(d: float, p: dict, side: float, off: float, xy: np.ndarray, h: np.ndarray) -> tuple | None:
+        """How flat the box is (its place in `ROLLS`), its middle, its ground's height, the road there, how far along it
+        is and how far from the road's middle (+ left), where a car can stand `off` metres past the road's edge (one of
+        `stand`'s places)."""
+        way = np.array([np.cos(p["heading"]), np.sin(p["heading"])])
+        out = side * np.array([-way[1], way[0]])
+        edge = p["half_left"] if side > 0 else p["half_right"]
         if not np.isfinite(h).all():
             return None
-        h, way_out = h[:len(feet)], h[len(feet):]
+        h, way_out = h[:len(level)], h[len(level):]
         fit = np.linalg.lstsq(level, h, rcond=None)[0]
         if np.abs(fit[:2]).max() > SLOPE_MAX or np.abs(level @ fit - h).max() > ROUGH_MAX_M \
                 or np.abs(np.diff(way_out)).max() > RISE_MAX_M:
             return None
         at = plan(xy)
-        i = line_points.query(at)[1]
-        towards = side * turns[[i - 1, i, (i + 1) % len(turns)]]  # and either side, should the game take the next one
-        if towards[1] < BENDS_MIN or towards.min() <= 0:
-            return None
         if len(stands):
             corners = xy + np.array([[-HALF_LENGTH_M, -HALF_WIDTH_M], [HALF_LENGTH_M + NOSE_CLEAR_M, -HALF_WIDTH_M],
                                      [HALF_LENGTH_M + NOSE_CLEAR_M, HALF_WIDTH_M],
@@ -163,17 +177,18 @@ def place(road: RoadModel, frame: LocalFrame, meshes: list[Mesh], line: AiLine, 
     for d in start_m + places:
         if bend[int(round((d % road.length) / step)) % n]:
             continue
+        p, before = road.at(float(d)), len(boxes)
         for side in (1.0, -1.0):
             best = None
-            for off in OFFSETS_M:
-                box = fits(float(d), side, off)
+            for off, xy, h in stand(p, side):
+                box = fits(float(d), p, side, off, xy, h)
                 if box is not None and (best is None or box[0] < best[0]):
                     best = box
                 if best is not None and best[0] == 0:
                     break
             if best is not None:
                 boxes.append(best)
-        if len(spread([b for b in boxes if b[0] == 0])) >= want:
+        if any(b[0] == 0 for b in boxes[before:]) and len(spread([b for b in boxes if b[0] == 0])) >= want:
             break
     found = []
     for k, (_, at, y, p, _, _) in enumerate(spread(boxes)):

@@ -19,6 +19,7 @@ drawn: Grass FX takes each blade's colour from the ground under it.
 | Forest seen from afar | `terrain_canopy` | none |
 | Sand, mud, rock, water | `terrain_bare` | none |
 | A cut batter above the road (not from the map) | `terrain_cut` | none |
+| A city centre, everywhere in Australia (not from the map: `core.paved`) | `terrain_paved` | none |
 
 - Only four extra configurations exist ("only up to a D config is possible atm", CSP's Grass FX docs), so wetland
   shares C with moorland, and its own ground tells them apart.
@@ -73,7 +74,7 @@ its changelogs, each as used in CSP's own shipped track configs (acc-extension-c
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -91,6 +92,7 @@ SCRUB_RED, MULGA, BARE_RED, SALT = "scrub_red", "mulga", "bare_red", "salt"
 PASTURE_DRY, CROP, HEATH, ALPINE = "pasture_dry", "crop", "heath", "alpine"
 CROP_GREEN = "crop_green"  # a leafy crop, from a land use map (`core.farm_rows`)
 SAVANNA = "savanna"  # eucalypts over tall grass in the tropical north (`core.savanna`)
+PAVED = "paved"  # a city centre's forecourts, lanes and car parks, by how much of it is under roofs (`core.paved`)
 
 
 @dataclass(frozen=True)
@@ -98,7 +100,9 @@ class GroundClass:
     key: str
     material: str
     texture: str  # `textures.LIBRARY` name
-    letter: str  # ends its terrain meshes' names: `1GRASS_T012P`. One capital letter never spells a surface KEY
+    # Ends its terrain meshes' names: `1GRASS_T012P`. One capital letter never spells a surface KEY, and nor does the
+    # two of the one class that came when all the letters were taken.
+    letter: str
     config: str | None  # its Grass FX configuration: "" the base [GRASS_FX], "A" to "D", None for no grass
     weight: float = 1.0  # the configuration's share (MAP = X, weight); the rest is the base configuration
     # Metres per repeat of its texture. Pasture keeps today's 8 m; the others repeat every 16 m.
@@ -151,6 +155,7 @@ CLASSES = (
     GroundClass(ALPINE, "terrain_alpine", "ground_alpine", "Z", "B", 0.6),
     GroundClass(SAVANNA, "terrain_savanna", "ground_savanna", "Y", "B"),
     GroundClass(CROP_GREEN, "terrain_crop_green", "ground_crop_green", "I", None),
+    GroundClass(PAVED, "terrain_paved", "ground_paved", "PV", None),
 )
 # A point no area of the map holds (a gap between polygons) is drawn as pasture: today's ground.
 BY_KEY = {**{c.key: c for c in CLASSES}, UNKNOWN: CLASSES[0]}
@@ -270,6 +275,8 @@ class GroundMap:
         self.water = None
         self.notes: tuple[str, ...] = ()  # sources that were missing, for grass.json
         self.cuts = True  # whether the cut batters are marked (only on a fine DEM: `mesh_stage.cut_batters`)
+        self.paved: Callable[[np.ndarray], np.ndarray] | None = None  # whether points are paved (`paved.Roofs.paved`)
+        self.yards = None  # petrol stations' and car parks' ground, whose edge is a sharp line (`paved.Roofs`)
 
     def __len__(self) -> int:
         return len(self.areas)
@@ -317,12 +324,17 @@ class GroundMap:
     def materials(self, xy: np.ndarray, dist: np.ndarray) -> np.ndarray:
         """The terrain material at each point, `dist` metres from the centreline: the class of a point near it
         (`warped`), with forest far from the road drawn as canopy (beyond CANOPY_FROM_M, moved in or out by up to
-        half CANOPY_BLEND_M in long waves). Over the terrain's triangles `classmap.tidy` then clears what speckle
-        is left and merges small regions."""
+        half CANOPY_BLEND_M in long waves), and a city centre, a petrol station and a car park
+        paved whatever the map says (an unsealed car park bare). Over the terrain's
+        triangles `classmap.tidy` then clears what speckle is left and merges small regions."""
         xy = np.asarray(xy, dtype=float).reshape(-1, 2)
         keys = self._beside_water(xy, self.classes(warped(xy, dist)))
         far = np.asarray(dist, dtype=float) + CANOPY_BLEND_M / 2 * _canopy_wave(xy) > CANOPY_FROM_M
         keys[(keys == FOREST) & far] = CANOPY
+        if self.yards is not None:
+            keys[self.yards.on_bare(xy)] = BARE
+        if self.paved is not None:
+            keys[self.paved(xy)] = PAVED
         found, code = np.unique(keys.astype(str), return_inverse=True)
         return np.array([BY_KEY[k].material for k in found], dtype=object)[code]
 

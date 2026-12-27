@@ -69,6 +69,46 @@ def test_tiles_are_stitched_and_sampled_exactly(tmp_path):
     assert again.sample(xy[:, 0], xy[:, 1]) == pytest.approx(plane(lon, lat), abs=1e-3)
 
 
+@pytest.mark.parametrize("lon, lat, shift", [
+    (150.3, -33.7, dem_5m.SHIFT_SOUTH_EAST),  # the Blue Mountains
+    (143.6, -38.7, dem_5m.SHIFT_SOUTH_EAST),  # the Great Ocean Road
+    (138.7, -35.0, dem_5m.SHIFT_SOUTH_EAST),  # the Adelaide Hills
+    (152.9, -27.4, dem_5m.SHIFT_QUEENSLAND),
+    (145.7, -16.9, dem_5m.SHIFT_NORTH_QUEENSLAND),  # Cairns
+    (150.4, -23.3, (0.15, 1.4)),  # Rockhampton, half way between
+    (116.0, -32.0, (0.0, 0.0)),  # Perth
+    (130.9, -12.5, (0.0, 0.0)),  # Darwin, not measured
+    (147.3, -42.9, (0.0, 0.0)),  # Hobart, which doesn't use it
+])
+def test_the_service_s_ground_is_put_back_where_it_is_by_state(tmp_path, lon, lat, shift):
+    """The service shows a hill `shift` metres from where it stands: a road there reads the hill's own height."""
+    epsg = 28300 + int((lon + 180) // 6 + 1)
+    to_xy = Transformer.from_crs(dem_5m.CRS, epsg, always_xy=True)
+    x0, y0 = to_xy.transform(lon, lat)
+
+    def hill(x, y):
+        return 300.0 + 0.4 * (x - x0) - 0.3 * (y - y0)
+
+    def service(bbox, size):
+        w, s, e, n = bbox
+        cell = (e - w) / size
+        lo, la = np.meshgrid(w + (np.arange(size) + 0.5) * cell, n - (np.arange(size) + 0.5) * cell)
+        x, y = to_xy.transform(lo, la)
+        return hill(np.asarray(x) - shift[0], np.asarray(y) - shift[1]).astype(np.float32)
+
+    dem = Ga5mDem(tmp_path, epsg, fetch=service)
+    xy = np.column_stack([np.linspace(x0 - 200, x0 + 200, 50), np.full(50, y0)])
+    dem.load_corridor(xy, 50.0)
+    assert dem.sample(*xy.T) == pytest.approx(hill(*xy.T), abs=0.01)
+    assert dem.sample(*(xy + [0.0, 50.0]).T) == pytest.approx(hill(*(xy + [0.0, 50.0]).T), abs=0.01)
+
+
+def test_a_road_over_a_border_takes_one_shift_throughout():
+    lat = np.linspace(-28.6, -27.9, 100)  # the Pacific Motorway, mostly in NSW, then mostly in Queensland
+    assert dem_5m.shift_at(np.full(100, 153.4), lat) == dem_5m.SHIFT_SOUTH_EAST
+    assert dem_5m.shift_at(np.full(100, 153.4), lat + 0.4) == dem_5m.SHIFT_QUEENSLAND
+
+
 class FakeCoarse:
     resolution_m = 30.0
 

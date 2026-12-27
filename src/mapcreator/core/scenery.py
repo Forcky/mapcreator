@@ -93,8 +93,29 @@ def candidates_from_cover(region: shapely.Geometry, rng: np.random.Generator,
                 continue
             gx, gy = np.meshgrid(bx, by)
             pts = np.column_stack([gx.ravel(), gy.ravel()]) + rng.uniform(-0.45, 0.45, (gx.size, 2)) * spacing
-            out.append(pts[shapely.contains_xy(region, pts[:, 0], pts[:, 1])])
+            out.append(pts[_in_region(region, pts, bx, by, spacing)])
     return np.vstack(out) if out else np.zeros((0, 2))
+
+
+COVER_PATCH = 16  # a block's points are looked at this many by this many together first
+
+
+def _in_region(region: shapely.Geometry, pts: np.ndarray, bx: np.ndarray, by: np.ndarray, spacing: float) -> np.ndarray:
+    """Which of a block's points (a jittered grid, a row to each of `by`) are inside `region`, a prepared geometry. A
+    patch of the grid all inside it, or all outside, is settled at once: along a road, most of a block's are."""
+    x, y = bx[::COVER_PATCH] - spacing, by[::COVER_PATCH] - spacing
+    gx, gy = np.meshgrid(x, y)
+    reach = (COVER_PATCH + 1) * spacing
+    patches = shapely.box(gx, gy, gx + reach, gy + reach)
+    some = shapely.intersects(region, patches)
+    every = some & shapely.contains_properly(region, patches)
+
+    def spread(mask):  # each point's patch
+        return np.repeat(np.repeat(mask, COVER_PATCH, axis=0), COVER_PATCH, axis=1)[:len(by), :len(bx)].ravel()
+
+    inside, look = spread(every), np.flatnonzero(spread(some & ~every))
+    inside[look] = shapely.contains_xy(region, pts[look, 0], pts[look, 1])
+    return inside
 
 
 def heights_for_cover(n: int, rng: np.random.Generator) -> np.ndarray:
@@ -141,6 +162,9 @@ def band_share(d: np.ndarray) -> np.ndarray:
     return share
 
 
+ROAD_PAD_M = 5.0  # beyond its edge, the road is still under a wire whose points are up to 10 m apart
+
+
 # -- trunk colliders ---------------------------------------------------------
 
 def edge_distance(xy: np.ndarray, centre_xy: np.ndarray, heading: np.ndarray, half_left: np.ndarray,
@@ -152,6 +176,18 @@ def edge_distance(xy: np.ndarray, centre_xy: np.ndarray, heading: np.ndarray, ha
     nrm = np.column_stack([-np.sin(heading[i]), np.cos(heading[i])])
     left = ((xy - centre_xy[i]) * nrm).sum(axis=1) > 0
     return d - np.where(left, half_left[i], half_right[i]), i
+
+
+def road_heights(centre_xy: np.ndarray, z: np.ndarray, half_m: float):
+    """The road's height at points (e, n), as a function: its nearest station's, within `half_m` of the centreline and
+    ROAD_PAD_M, else NaN."""
+    tree = cKDTree(centre_xy)
+
+    def at(e, n):
+        d, i = tree.query(np.column_stack([np.ravel(e), np.ravel(n)]), distance_upper_bound=half_m + ROAD_PAD_M)
+        return np.where(np.isfinite(d), np.append(z, np.nan)[i], np.nan).reshape(np.shape(e))
+
+    return at
 
 
 def trunk_colliders(xy: np.ndarray, ground: np.ndarray, radius: np.ndarray, edge_m: np.ndarray,
@@ -220,10 +256,10 @@ def select_buildings(polys: list, centre_xy: np.ndarray, road_clear: shapely.Geo
 
 def building_meshes(polys: list, dem_sample, frame: LocalFrame, rng: np.random.Generator,
                     keep: np.ndarray | None = None, summary: dict | None = None,
-                    centre_xy: np.ndarray | None = None, drawn_ground=None) -> list[Mesh]:
+                    centre_xy: np.ndarray | None = None, drawn_ground=None, boards: list | tuple = ()) -> list[Mesh]:
     """Walls, roofs and colliders for the footprints (`buildings.building_meshes`). Those `keep` marks False aren't
     built, but take their random draws all the same, so every other building (and everything drawn from `rng` after
     them) is exactly as it would be."""
     records = [p if isinstance(p, buildings.Building) else buildings.Building(p) for p in polys]
     return buildings.building_meshes(records, dem_sample, frame, rng, keep=keep, summary=summary,
-                                     centre_xy=centre_xy, drawn_ground=drawn_ground)
+                                     centre_xy=centre_xy, drawn_ground=drawn_ground, boards=boards)

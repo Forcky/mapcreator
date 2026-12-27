@@ -4,6 +4,8 @@
 populated coastal zone, the Murray-Darling floodplains, and towns large and small (236 surveys, 2001-2015).
 It's read through GA's WCS service in small tiles (GDA94 lon/lat), cached on disk like the other rasters.
 Where there's no LiDAR the service answers 0.0 rather than no-data, so an exact 0.0 counts as no data.
+Its ground lies a few metres from its true place, by a steady amount in each state: heights are read that much to
+the side (`shift_at`).
 
 `NationalElevation` is what the national regions use. It has a ranked list of fine sources (finest first:
 state LiDAR where a state publishes it, then this 5 m DEM) and DEM-S (~30 m) behind them all. It decides
@@ -22,10 +24,13 @@ import logging
 from pathlib import Path
 
 import numpy as np
+import shapely
+from pyproj import Transformer
 
 from mapcreator.providers import cache
-from mapcreator.providers.base import Attribution
+from mapcreator.providers.base import LONLAT_CRS, Attribution
 from mapcreator.providers.tiled import Fetcher, TiledDem
+from mapcreator.regions.states import QUEENSLAND
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +45,19 @@ WCS_URL = "https://services.ga.gov.au/gis/services/DEM_LiDAR_5m_2025/MapServer/W
 CRS = 4283  # GDA94 lon/lat, the service's own
 RES_DEG = 0.00005  # about 5 m
 TILE_DEG = 0.02  # 400 x 400 cells a request
+# How far the service's ground lies from its true place, east and north in metres, by state. GA merged the surveys
+# "into a single dataset for each State", and each of those sits off by its own steady amount. NSW's was measured
+# against NSW's 5 m DEM (which lies within 0.1 m of its 1 m LiDAR) in 17 places from Deniliquin to Lismore: 3.2 to 5.7
+# m east, 4.3 to 6.9 m south. Queensland's was measured against its 1 m LiDAR: in 33 patches of hilly ground from Mount
+# Glorious to Morgan Park (27.3 to 28.3 S) it lies 1.5 to 2.9 m north, and in six from Kuranda to Townsville (16.8 to
+# 19.3 S) 0.1 m south to 0.9 m north. Between them it's taken to change evenly. Elsewhere it's the shift at which about
+# 90 km of mapped roads an area lie flattest, less what that gives for a DEM known to be right (0.8 m east, 0.3 m
+# north). Geelong, Melbourne and Adelaide agree with NSW, Perth and Bunbury have none, and the Northern Territory
+# wasn't measured (26 and 27 Dec 2026).
+SHIFT_SOUTH_EAST = (4.2, -5.4)
+SHIFT_QUEENSLAND = (0.1, 2.1)  # its south
+SHIFT_NORTH_QUEENSLAND = (0.2, 0.7)
+QUEENSLAND_LAT = (-27.3, -19.3)  # the south's from here down, the north's from here up
 # Share of the centreline a fine DEM must cover for a build to use it.
 MIN_COVERAGE = 0.98
 # Round a point in a hole of the fine DEM, where it's compared with DEM-S (`NationalElevation._step`).
@@ -70,11 +88,35 @@ def wcs_fetch(bbox: tuple[float, float, float, float], size: int, *, user_agent:
 
 
 class Ga5mDem(TiledDem):
-    """GA's 5 m DEM in 0.02 degree tiles, sampled in a region's projected CRS."""
+    """GA's 5 m DEM in 0.02 degree tiles, sampled in a region's projected CRS, put back where its ground is."""
 
     def __init__(self, cache_dir: Path, region_epsg: int, *, fetch: Fetcher | None = None):
         super().__init__(cache_dir, region_epsg, name="ga_dem_5m", crs=CRS, cell=RES_DEG, tile=TILE_DEG,
                          fetch=fetch or wcs_fetch, resolution_m=5.0, attribution=ATTRIBUTION)
+        self._to_lonlat = Transformer.from_crs(region_epsg, LONLAT_CRS, always_xy=True)
+        self.shift = (0.0, 0.0)
+
+    def load_corridor(self, line_xy, buffer_m: float) -> int:
+        """One shift a road, that of the state most of it is in: two would put a step in it at the border."""
+        self.shift = shift_at(*self._to_lonlat.transform(*np.asarray(line_xy, dtype=float).T))
+        return super().load_corridor(line_xy, buffer_m + max(map(abs, self.shift)))
+
+    def sample(self, x, y) -> np.ndarray:
+        east, north = self.shift
+        return super().sample(np.asarray(x, dtype=float) + east, np.asarray(y, dtype=float) + north)
+
+
+def shift_at(lon, lat) -> tuple[float, float]:
+    """How far the service's ground lies from its true place for a road through these points."""
+    lon, lat = np.asarray(lon, dtype=float), np.asarray(lat, dtype=float)
+    if np.mean(shapely.contains_xy(QUEENSLAND, lon, lat)) > 0.5:
+        north = np.clip((np.mean(lat) - QUEENSLAND_LAT[0]) / (QUEENSLAND_LAT[1] - QUEENSLAND_LAT[0]), 0.0, 1.0)
+        return tuple(float(a + north * (b - a)) for a, b in zip(SHIFT_QUEENSLAND, SHIFT_NORTH_QUEENSLAND))
+    # NSW, the ACT, Victoria and South Australia: east of the 129th meridian, south of the 26th parallel. Tasmania has
+    # its own DEM (its share of this one lies 3.6 m south).
+    if np.mean((lon > 129.0) & (lat < -26.0) & (lat > -39.3)) > 0.5:
+        return SHIFT_SOUTH_EAST
+    return 0.0, 0.0
 
 
 def fine_sources(cache_dir: Path, region_epsg: int, *, nsw_lidar: str = "") -> list:
@@ -113,10 +155,6 @@ class NationalElevation:
         self.fines = fines
         self.coarse = coarse if coarse is not None else GaDemS(cache_dir, region_epsg)
         self.decisions = cache_dir / "ga_dem_5m" / "decisions"
-        from pyproj import Transformer
-
-        from mapcreator.providers.base import LONLAT_CRS
-
         self._to_lonlat = Transformer.from_crs(region_epsg, LONLAT_CRS, always_xy=True)
         self.chosen = None
         self.coverage = 0.0  # the chosen source's, or the best any source reached

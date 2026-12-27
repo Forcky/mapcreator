@@ -92,6 +92,29 @@ def test_the_generic_parapet_and_the_footbridge_railing_stand_at_their_heights()
     assert inner == pytest.approx([1.067 / 2, 1.067 / 2])
 
 
+@pytest.mark.parametrize("turn", [35.0, 90.0, 120.0, -90.0, -150.0, 180.0])
+def test_a_railing_round_a_sharp_corner_runs_on_without_turning_back(turn):
+    # A footbridge near Blackheath, NSW, has a station of its deck closer to a corner than half its width: the railing
+    # inside the corner ran back on itself there, with no normal, and the build failed (Dec 2026).
+    a = math.radians(turn)
+    along = np.array([math.cos(a), math.sin(a)])
+    line = np.vstack([[0.0, 0.0], [9.5, 0.0], [10.0, 0.0], np.array([10.0, 0.0]) + 0.5 * along,
+                      np.array([10.0, 0.0]) + 8.0 * along])
+    top = np.linspace(0.0, 1.0, len(line))
+    pieces = decks.railing(line, top, 2.3) + [p for ps in decks.barrier(line, top, 2.3) for p in ps]
+    for p in pieces:
+        assert np.allclose(np.linalg.norm(p.nrm, axis=1), 1.0)
+    if abs(turn) < 150:
+        for by in (1.0, -1.0):
+            edge, height = decks.beside(line, top, by)
+            assert len(edge) == len(height) and np.all(np.diff(height) > 0)
+            step = np.diff(edge, axis=0)
+            assert np.all(step[:, 0] * np.interp(np.arange(len(step)), [0, len(step) - 1], [1.0, along[0]])
+                          + step[:, 1] * np.interp(np.arange(len(step)), [0, len(step) - 1], [0.0, along[1]]) > 0)
+    straight, same = decks.beside(line[:3], top[:3], 1.0)
+    assert np.allclose(straight, line[:3] + [0.0, 1.0]) and np.array_equal(same, top[:3])
+
+
 def test_the_textures_are_our_own():
     for material in (rail_and_paths.CONCRETE, rail_and_paths.BALLAST, "path_asphalt", "path_ground"):
         im = textures.LIBRARY[rail_and_paths.TEXTURES[material]]()
@@ -309,10 +332,57 @@ def test_a_footbridge_on_embankments_is_drawn_with_abutments_where_the_ground_me
     assert (soffit.normals[:, 1] < -0.99).all()  # only the faces looking down
 
 
-def test_a_footbridge_the_dem_cannot_place_is_left_out_unless_the_road_is_signed_for_its_clearance():
+def test_a_footbridge_the_dem_cannot_place_stands_at_the_usual_height_with_stairs_at_its_ends():
     flat = embankment(0.0)
-    (rec,) = _build([over_crossing()], flat).records
-    assert not rec["drawn"] and "under 4.6 m" in rec["reason"] and "isn't signed" in rec["reason"]
+    built = _build([over_crossing()], flat)
+    (rec,) = built.records
+    assert rec["drawn"] and rec["height_from"] == "usual" and rec["stairs"] == 2
+    assert rec["clearance_m"] == pytest.approx(rail_and_paths.FOOTBRIDGE_CLEAR_M) and rec["dem_clearance_m"] < 0
+    assert built.stats["footbridges_at_usual_height"] == 1
+    v = _deck_vertices(built, "FOOTBRIDGE_0_DECK")
+    over = np.abs(v[:, 2]) <= HALF
+    assert v[over, 1].min() - ROAD_Z == pytest.approx(rail_and_paths.FOOTBRIDGE_CLEAR_M, abs=0.01)
+    # The stairs go on from the deck's ends, along the path there, and come down to the ground.
+    stairs = v[np.abs(v[:, 2]) > 30.6]
+    assert stairs[:, 1].max() > ROAD_Z + 3.5 and stairs[:, 1].min() == pytest.approx(ROAD_Z, abs=0.5)
+    steps = np.unique(stairs[(stairs[:, 2] > 0) & (stairs[:, 0] < 200.0), 1].round(3))
+    assert len(steps) > 40  # each step's top and underside
+    # Solid to a car, and off the road.
+    (wall,) = [m for m in built.meshes if m.name == "1WALL_STAIRS_FB0"]
+    assert not wall.renderable and np.abs(wall.positions[:, 2]).min() > 29.0
+    # A rail bridge over a road that isn't signed is still left out: a railway comes to its bridge on a bank.
+    (rail,) = _build([over_crossing("railway")], flat).records
+    assert not rail["drawn"] and "under 4.6 m" in rail["reason"] and "isn't signed" in rail["reason"]
+
+
+def test_a_long_footbridge_s_ramps_come_down_to_the_ground_at_its_ends():
+    built = _build([over_crossing(half_len=60.0)], embankment(0.0))
+    (rec,) = built.records
+    assert rec["drawn"] and "stairs" not in rec and rec["top_m"] == pytest.approx([ROAD_Z, ROAD_Z], abs=0.05)
+    assert "1WALL_STAIRS_FB0" not in {m.name for m in built.meshes}
+    v = _deck_vertices(built, "FOOTBRIDGE_0_DECK")
+    near = np.abs(np.abs(v[:, 2]) - 30.0) < 1.5  # half way down
+    assert v[near, 1].max() < v[np.abs(v[:, 2]) <= HALF, 1].max() - 1.0
+
+
+def test_a_footbridge_s_stairs_keep_off_a_road_beside_its_end():
+    """The path goes on along another road: the stairs go down the other side."""
+    def road(e, n):
+        n, e = np.asarray(n, float), np.asarray(e, float)
+        return np.where((np.abs(n) <= HALF) | ((n > 31.0) & (n < 38.0)), ROAD_Z, np.nan)
+
+    c, sec = route_arrays()
+    flat = embankment(0.0)
+    built = rail_and_paths.build([over_crossing()], c, sec, FRAME, flat, built_ground(flat), road, None)
+    (rec,) = built.records
+    assert rec["drawn"] and rec["stairs"] == 2
+    (wall,) = [m for m in built.meshes if m.name == "1WALL_STAIRS_FB0"]
+    north = wall.positions[wall.positions[:, 2] < 0]
+    assert (-north[:, 2]).max() < 31.0 and np.ptp(north[:, 0]) > 8.0  # to one side of the deck
+
+
+def test_a_footbridge_stands_at_the_height_its_road_is_signed_for():
+    flat = embankment(0.0)
     built = _build([over_crossing(maxheight="5.3")], flat)
     (rec,) = built.records
     assert rec["drawn"] and rec["height_from"] == "maxheight" and rec["clearance_m"] == pytest.approx(5.3)

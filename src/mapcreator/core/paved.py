@@ -1,0 +1,149 @@
+"""City centres' ground: paved, not grass.
+
+The vegetation maps call a city "cleared land", the same as a paddock, so the ground between a city's buildings was drawn
+as pasture, long grass and all: towers on a green field, with a farm's texture up to the footpath. No open dataset maps
+paving across the country, but roofs give it away. A suburb's houses cover up to about a third of its ground and gardens
+the rest; where roofs cover more than PAVED_SHARE of what's round about, what's left is forecourt, lane and car park.
+
+That share is the footprints' cover averaged about a point with a Gaussian of ROUND_M, so a small gap between towers
+counts with them and a park beside them doesn't. A gap of up to twice GAP_M between two paved parts is paved too: a wide
+street, or a junction. `Roofs.paved` is the ground this makes PAVED:
+the terrain's as its classes are given out (`grass.GroundMap.materials`), and the strips behind the kerbs and round the
+junctions, which are built as pasture, afterwards (`strips`).
+
+PAVED_SHARE was set by OSM's land use beside 45 random roads (Dec 2026). It's reached on 41% of the ground mapped as
+retail, 22% of commercial, 12% of industrial, 6% of residential (terraces, mostly) and 0.1% of parks; at 0.35 residential
+is 11%. An estimate, and only of the look: it drives like the grass it replaces."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+from dataclasses import replace
+
+import numpy as np
+import shapely
+from PIL import Image, ImageDraw
+from scipy.ndimage import distance_transform_edt, gaussian_filter
+
+from mapcreator.core import grass
+from mapcreator.core.scene import LocalFrame, Mesh
+
+ROUND_M = 30.0  # the standard deviation of what's "round about"
+PAVED_SHARE = 0.40
+GAP_M = 30.0
+CELL_M = 2.5
+TILE_M = 1000.0
+EDGE_STEP_M = 2.0  # between the terrain's points along a forecourt's edge
+EDGE_CLEAR_M = 1.0  # and none nearer the road's own ground than this
+REACH = 3.0  # of ROUND_M: how far the average looks
+
+
+class Roofs:
+    """Which ground is a city centre's, from building footprints in metres. Worked out a tile at a time, for the tiles
+    asked about. `forecourts`: other ground that's paved whatever stands about it, as shapes (petrol stations' and car
+    parks'). `bare`: car parks that are neither paved nor grass."""
+
+    def __init__(self, footprints, forecourts=(), bare=()) -> None:
+        self.forecourts = [g for g in forecourts if not g.is_empty]
+        self._yards = shapely.STRtree(self.forecourts)
+        self.bare = [g for g in bare if not g.is_empty]
+        self._bare = shapely.STRtree(self.bare)
+        self.footprints = np.array([p for p in footprints if p is not None and not p.is_empty], dtype=object)
+        self._tree = shapely.STRtree(self.footprints)
+        self._tiles: dict[tuple[int, int], np.ndarray | None] = {}
+
+    def _tile(self, key: tuple[int, int]) -> np.ndarray | None:
+        """What's paved in tile `key`, a row to each CELL_M north, or None where nothing is."""
+        if key not in self._tiles:
+            margin = int(np.ceil((REACH * ROUND_M + 2 * GAP_M) / CELL_M))
+            n = int(round(TILE_M / CELL_M)) + 2 * margin
+            x0, y0 = (k * TILE_M - margin * CELL_M for k in key)
+            near = self._tree.query(shapely.box(x0, y0, x0 + n * CELL_M, y0 + n * CELL_M))
+            paved = np.zeros((n, n), bool)
+            if len(near):
+                roofs = Image.new("L", (n, n), 0)
+                draw = ImageDraw.Draw(roofs)
+                for poly in shapely.get_parts(self.footprints[near]):
+                    ring = (shapely.get_coordinates(poly.exterior) - (x0, y0)) / CELL_M - 0.5
+                    draw.polygon([tuple(p) for p in ring], fill=1)
+                share = gaussian_filter(np.asarray(roofs, dtype=np.float32), ROUND_M / CELL_M, truncate=REACH)
+                paved = share >= PAVED_SHARE
+                if paved.any():  # grown by GAP_M and shrunk again, so what's between two parts of it joins them
+                    grown = distance_transform_edt(~paved) * CELL_M <= GAP_M
+                    paved |= distance_transform_edt(np.pad(grown, 1, constant_values=True))[1:-1, 1:-1] * CELL_M > GAP_M
+            paved = paved[margin:-margin, margin:-margin]
+            self._tiles[key] = paved if paved.any() else None
+        return self._tiles[key]
+
+    def edge_points(self, corridor, footprint) -> np.ndarray:
+        """Points (n, 2) for the terrain along the edges of the forecourts and bare car parks, so its triangles end there: in
+        the `corridor`, and clear of the road's own ground (`footprint`)."""
+        yards = self.forecourts + self.bare
+        if not yards:
+            return np.zeros((0, 2))
+        edge = shapely.union_all(yards).simplify(EDGE_STEP_M / 4).boundary
+        pts = shapely.get_coordinates(shapely.segmentize(edge, EDGE_STEP_M))
+        near = footprint.buffer(EDGE_CLEAR_M)
+        for g in (corridor, near):
+            shapely.prepare(g)
+        pts = pts[shapely.contains_xy(corridor, *pts.T) & ~shapely.contains_xy(near, *pts.T)]
+        _, first = np.unique(np.round(pts), axis=0, return_index=True)
+        return pts[np.sort(first)]
+
+    def on_forecourt(self, xy: np.ndarray) -> np.ndarray:
+        """Whether each point is on a petrol station's ground or a paved car park."""
+        return _on(self._yards, xy)
+
+    def on_bare(self, xy: np.ndarray) -> np.ndarray:
+        """Whether each point is on an unsealed car park."""
+        return _on(self._bare, xy)
+
+    def on_yard(self, xy: np.ndarray) -> np.ndarray:
+        """Whether each point is on either."""
+        return self.on_forecourt(xy) | self.on_bare(xy)
+
+    def paved(self, xy: np.ndarray) -> np.ndarray:
+        """Whether the ground at each point is a city centre's or a forecourt's."""
+        xy = np.asarray(xy, dtype=float).reshape(-1, 2)
+        out = self.on_forecourt(xy)
+        if not len(xy) or not len(self.footprints):
+            return out
+        tile = np.floor(xy / TILE_M).astype(int)
+        for key in np.unique(tile, axis=0):
+            paved = self._tile((int(key[0]), int(key[1])))
+            if paved is None:
+                continue
+            on = np.flatnonzero((tile == key).all(axis=1))
+            col, row = np.minimum(((xy[on] - key * TILE_M) / CELL_M).astype(int), len(paved) - 1).T
+            out[on] |= paved[row, col]
+        return out
+
+
+def _on(tree: shapely.STRtree, xy: np.ndarray) -> np.ndarray:
+    xy = np.asarray(xy, dtype=float).reshape(-1, 2)
+    out = np.zeros(len(xy), bool)
+    if len(tree) and len(xy):
+        out[tree.query(shapely.points(xy), "intersects")[0]] = True
+    return out
+
+
+def strips(meshes: Iterable[Mesh], frame: LocalFrame, paved: Callable[[np.ndarray], np.ndarray]) -> list[Mesh]:
+    """The meshes, with the pasture among them that isn't terrain (the strips behind kerbs and round junctions) paved where
+    `paved` says the ground is. A mesh partly on it is split in two, the paved part's name ending as the terrain's do."""
+    pasture, city = grass.BY_KEY[grass.PASTURE], grass.BY_KEY[grass.PAVED]
+    out = []
+    for m in meshes:
+        if m.material != pasture.material or m.name.startswith("1GRASS_T") or not len(m.triangles):
+            out.append(m)
+            continue
+        e, n, _ = frame.from_ac(np.asarray(m.positions, float)[m.triangles].mean(axis=1))
+        on = np.asarray(paved(np.column_stack([e, n])), bool)
+        for part, take in ((m, ~on), (replace(m, name=m.name + city.letter, material=city.material,
+                                              uvs=m.uvs * np.float32(pasture.tile_m / city.tile_m)), on)):
+            if take.all():
+                out.append(part)
+            elif take.any():
+                used, tri = np.unique(m.triangles[take], return_inverse=True)
+                out.append(replace(part, positions=part.positions[used], normals=part.normals[used], uvs=part.uvs[used],
+                                   triangles=tri.reshape(-1, 3)))
+    return out

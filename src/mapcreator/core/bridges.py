@@ -209,16 +209,46 @@ def under_stations(c, crossings: list[dict]) -> np.ndarray:
     records with `relation` "under"): each its point's nearest station, within UNDER_MATCH_M."""
     xy = np.asarray(c["xy"], float)
     out = np.zeros(len(xy), bool)
-    pts = [r["xy"] for r in crossings if r.get("relation") == "under" and r.get("xy") is not None]
+    out[[r["row"] for r in crossings if "row" in r]] = True
+    pts = [r["xy"] for r in crossings if r.get("relation") == "under" and r.get("xy") is not None and "row" not in r]
     if pts and len(xy):
         d, i = cKDTree(xy).query(np.asarray(pts, float).reshape(-1, 2), distance_upper_bound=UNDER_MATCH_M)
         out[i[np.isfinite(d)]] = True
     return out
 
 
+def own_crossings(c, half: np.ndarray | float = 5.0) -> list[dict]:
+    """Where the route comes round and passes under its own bridge, as a loop ramp does: records as `crossings.json`
+    has for other roads under it, for `under_stations` and `pier_keep_out`, with the bridge's station there (`row`:
+    the lower road's may be as near). `half`: the route's half-width."""
+    s, xy, z = (np.asarray(c[k], float) for k in ("s", "xy", "z"))
+    bridge = np.asarray(c["bridge"], bool) if "bridge" in c else np.zeros(len(s), bool)
+    half = np.broadcast_to(np.asarray(half, float), s.shape)
+    out = []
+    for a, b in _runs(bridge):
+        if b <= a:
+            continue
+        deck = shapely.LineString(xy[a:b + 1])
+        away = np.abs(s - np.clip(s, s[a], s[b])) > UNDER_REACH_M  # not the bridge's own approaches
+        for i, j in _runs(away & ~bridge):
+            if j <= i:
+                continue
+            hit = shapely.get_coordinates(shapely.intersection(deck, shapely.LineString(xy[i:j + 1])))
+            for p in hit:
+                k = i + int(np.argmin(np.hypot(*(xy[i:j + 1] - p).T)))
+                top = a + int(np.argmin(np.hypot(*(xy[a:b + 1] - p).T)))
+                if z[k] < z[top]:
+                    near = np.abs(s - s[k]) <= UNDER_REACH_M
+                    out.append({"relation": "under", "xy": p.tolist(), "row": top, "line": xy[near].tolist(),
+                                "half_m": float(half[near].max())})
+    return out
+
+
 def _under_half(r: dict) -> float:
     """Half the width of a road, railway or path crossing under the route (a `crossings.json` or
     `crossing_lines.json` record): a road's by the route's rules (`section.width_from_tags`)."""
+    if "half_m" in r:  # the route's own (`own_crossings`)
+        return r["half_m"]
     from mapcreator.core import rail_and_paths
     from mapcreator.core import section as sec
 
@@ -250,7 +280,7 @@ def pier_keep_out(c, crossings: list[dict], half: float | np.ndarray = 10.0) -> 
         line = (r.get("road") or {}).get("line") or r.get("line")
         if not line or len(line) < 2:
             continue
-        _, i = tree.query(np.asarray(r["xy"], float))
+        i = r["row"] if "row" in r else tree.query(np.asarray(r["xy"], float))[1]
         near = np.flatnonzero(np.abs(s - s[int(i)]) <= UNDER_REACH_M)
         if len(near) < 2:
             continue
@@ -813,6 +843,9 @@ class Decks:
         pieces = [shapely.Polygon(np.column_stack([r.e[i, k], r.n[i, k]])) for r in fp.ribbons
                   for i, k in [mesh._outline_index(r)]] + [shapely.Polygon(ring) for ring in fp.patches
                                                            if not any(ring is p for p in own)]
+        own_road = mesh.under_own_decks(rb, fp.spans)  # the route's, where it passes under its own deck
+        if not own_road.is_empty:
+            pieces.append(own_road)
         taken = shapely.unary_union([g.buffer(0) for g in pieces]) if pieces else None
         blocked = taken.buffer(UNDER_CLEAR_OF_M) if pieces else None
         if blocked is not None:

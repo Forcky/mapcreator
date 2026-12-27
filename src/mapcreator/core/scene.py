@@ -96,11 +96,11 @@ class Scene:
         arrays = {}
         for i, m in enumerate(self.meshes):
             m.validate()
-            arrays[f"{i}_pos"] = m.positions.astype(np.float32)
-            arrays[f"{i}_nrm"] = m.normals.astype(np.float32)
-            arrays[f"{i}_uv"] = m.uvs.astype(np.float32)
-            arrays[f"{i}_tri"] = m.triangles.astype(np.uint32)
-        np.savez_compressed(folder / "scene.npz", **arrays)
+            arrays[f"{i}_pos"] = m.positions.astype(np.float32, copy=False)
+            arrays[f"{i}_nrm"] = m.normals.astype(np.float32, copy=False)
+            arrays[f"{i}_uv"] = m.uvs.astype(np.float32, copy=False)
+            arrays[f"{i}_tri"] = m.triangles.astype(np.uint32, copy=False)
+        np.savez(folder / "scene.npz", **arrays)  # not compressed: only the stages after this read it
         meta = {
             "frame": asdict(self.frame),
             "meshes": [{"name": m.name, "material": m.material, "renderable": m.renderable,
@@ -132,6 +132,11 @@ class Scene:
             dummies=[Dummy(**d) for d in meta["dummies"]],
             textures=meta["textures"],
         )
+
+    @staticmethod
+    def load_frame(folder: Path) -> LocalFrame:
+        """The saved scene's local frame alone, without reading its meshes: a long road's are hundreds of megabytes."""
+        return LocalFrame(**json.loads((folder / "scene.json").read_text(encoding="utf-8"))["frame"])
 
     def write_obj(self, path: Path) -> None:
         """Wavefront OBJ (Y up) for eyeballing in any 3D viewer."""
