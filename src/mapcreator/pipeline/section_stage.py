@@ -74,6 +74,7 @@ LANES = "lanes.json"
 BUS_STOPS = "bus_stops.json"
 # The poles and overhead wires along the tram tracks (`core.tram_wires`).
 TRAM_WIRES = tram_wires.FILE
+DECK_HALF_M = 3.0  # of a footbridge or a single track's bridge over the route, and its railings
 # A road authority's survey along the route (`core.road_survey`): its barriers for the mesh stage, its lane widths.
 ROAD_SURVEY = "road_survey.npz"
 
@@ -190,6 +191,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Less camber on a narrow road, and always a little crown (core/section.py).
     limit = sec.camber_limit(width, most)
     e = np.clip(e, -limit, limit)
+    speed = None  # where the tilt is kept steady
     if read_across or not as_it_is:
         speed = ai_line.speed_profile(wrap.s, wrap.out(c["curvature"]), wrap.out(c["grade"]),
                                       wrap.out(profile_stage._fit_speeds(c["run"], runs)))
@@ -198,7 +200,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     motorway = np.array([r["tags"].get("highway") == "motorway" for r in runs], dtype=bool)[c["run"]]
     e = wrap.back(sec.motorway_camber(wrap.s, wrap.out(e), wrap.out(c["curvature"]), wrap.out(motorway)))
     kept = crown if read_across else sec.crown_kept(width)  # a crown that was read is the road's at any camber
-    slope_l, slope_r = sec.half_slopes(e, crown, keep=kept, most=most)
+    folding = crown if speed is None else wrap.back(sec.steady_crown(wrap.s, wrap.out(e), wrap.out(crown), speed))
+    slope_l, slope_r = sec.half_slopes(e, folding, keep=kept, most=most)
 
     (work.stage(STAGE) / LANES).unlink(missing_ok=True)
     marked = (lane_marks.plan(c["s"], c["run"], runs, half_l, half_r, unsealed,
@@ -462,9 +465,7 @@ def _tram_wires(work: WorkDir, job: Job, settings: Settings, region, c, half_l, 
         if key in c and np.asarray(c[key], bool).any():
             on = np.asarray(c[key], bool)
             shut += streets_core.bands(xy, c["heading"], -half, half, on)
-    over = crossing_roads(work)
-    shut += [shapely.LineString(np.asarray(d["xy"], float)[:, :2]).buffer(8.0, cap_style="flat")
-             for d in (over or {}).get("decks", []) if len(d.get("xy", ())) >= 2]
+    shut += decks_over(work)
     supports, wires = tram_wires.plan(lines, s, xy, c["heading"], half_l, half_r, kerbs, beside or [], footprints or [],
                                       {k: ~mouths[k] for k in "LR"}, shapely.union_all(shut) if shut else None,
                                       shapely.union_all(kept) if kept else None)
@@ -815,6 +816,19 @@ def _crossing_roads(work: WorkDir, job: Job, region, c, section: dict, dem,
         return None
     work.write_json(STAGE, CROSSING_ROADS, {"version": doc.pop("version"), "crs": f"EPSG:{region.epsg}", **doc})
     return crossing_roads_core.summary(doc)
+
+
+def decks_over(work: WorkDir, railways: bool = True) -> list:
+    """The bridges over the route in plan, as no overhead wire may cross them: the roads', the paths' and, unless told not to,
+    the railways'."""
+    import shapely
+
+    out = [shapely.Polygon(d["outline"]).buffer(0) for d in (crossing_roads(work) or {}).get("decks", [])]
+    for r in route_stage.crossing_lines(work):
+        deck = (r.get("structure") or {}).get("deck")
+        if r["relation"] == "over" and deck and len(deck) >= 2 and (railways or r["kind"] == "path"):
+            out.append(shapely.LineString(deck).buffer(DECK_HALF_M, cap_style="flat"))
+    return out
 
 
 def crossing_roads(work: WorkDir) -> dict | None:

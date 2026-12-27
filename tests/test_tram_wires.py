@@ -125,6 +125,12 @@ def test_the_wires_stop_at_a_bridge():
     assert len(wires) == 4
 
 
+def test_no_span_wire_crosses_a_bridge_between_the_tracks():
+    supports, wires = plan(doc(straight(1.7), straight(-1.7)), kerbs=kerbed(), blocked=shapely.box(200, -0.5, 300, 0.5))
+    held = np.array([q for sup in supports for q in sup.holds])[:, 0]
+    assert len(supports) > 6 and not ((held > 200) & (held < 300)).any()
+
+
 # -- bends --------------------------------------------------------------------------------------------------------------
 
 def test_on_a_bend_the_supports_stand_closer_so_the_wire_stays_over_the_track():
@@ -255,3 +261,19 @@ def test_the_stages_plan_them_and_build_them_on_the_road_as_drawn(tmp_path, monk
     assert {m.material for m in mine} == {tw.WIRE_MATERIAL, tw.POLE_MATERIAL} <= set(scene.materials)
     wire = np.concatenate([m.positions for m in mine if m.material == tw.WIRE_MATERIAL])
     assert scene.frame.h0 + wire[:, 1].min() == pytest.approx(30.0 + tw.CONTACT_M, abs=0.3)
+
+
+def test_the_bridges_over_the_route_that_no_wire_may_cross(tmp_path):
+    from mapcreator.pipeline import route_stage, section_stage
+    from mapcreator.pipeline.workdir import WorkDir
+
+    work = WorkDir(tmp_path)
+    assert section_stage.decks_over(work) == []
+    lines = [{"relation": "over", "kind": kind, "structure": {"deck": [[x, -20.0], [x, 20.0]]}}
+             for kind, x in (("path", 100.0), ("railway", 200.0))]
+    lines += [{"relation": "under", "kind": "path", "structure": None}, {"relation": "over", "kind": "path", "structure": None}]
+    work.write_json(route_stage.STAGE, "crossing_lines.json", {"version": 1, "crossings": lines})
+    work.write_json(section_stage.STAGE, section_stage.CROSSING_ROADS,
+                    {"roads": [], "decks": [{"outline": [[290, -9], [310, -9], [310, 9], [290, 9]]}]})
+    assert [g.centroid.x for g in section_stage.decks_over(work)] == [300.0, 100.0, 200.0]
+    assert [g.centroid.x for g in section_stage.decks_over(work, railways=False)] == [300.0, 100.0]
