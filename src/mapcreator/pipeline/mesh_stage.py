@@ -1403,7 +1403,7 @@ def _paddock_fences(region, settings: Settings, c, sec, gmap, water, *, zones: l
     classes, and the parcels' credits. `zones`: ground kept clear (side roads, driveways and the rest; None among them is
     skipped); `blocked`: stations with none beside them. A source that can't be read costs the fences, not the track."""
     none = fences_core.Plan([], {})
-    if gmap is None:
+    if gmap is None or not len(gmap):
         return replace(none, stats={"off": "no_ground_classes"}), []
     farmed = fences_core.farmed_stations(c, sec, gmap.classes) & ~blocked
     if not farmed.any():
@@ -1505,11 +1505,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     frame = frame_for(c["xy"], c["z"])
     gmap, ground_note = _ground(region, c, settings, dem)
+    city = (_city_ground(region, settings, c["xy"], beside_paths(region, settings, c, sec, section_stage.house_drives(work)),
+                         _lawns(c, sec))
+            if race_track.venue(work) is None else None)
+    if gmap is None and city is not None and city.edges:  # driveways, side streets and yards need no map of the rest
+        gmap = grass.GroundMap([])
     if gmap is not None:
         gmap.cuts = cut_batters(dem)
-        city = (_city_ground(region, settings, c["xy"], beside_paths(region, settings, c, sec, section_stage.house_drives(work)),
-                             _lawns(c, sec))
-                if race_track.venue(work) is None else None)
         if city is not None:
             gmap.paved, gmap.yards = city.paved, city if city.edges else None
     out = work.stage(STAGE)
@@ -2326,7 +2328,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     scene.save(out)
     water_summary = water_core.summary(water)
     work.write_json(STAGE, "water.json", water_summary)
-    ground_summary = {"source": " + ".join(a.dataset for a in gmap.attributions) if gmap is not None else ground_note}
+    ground_summary = {"source": " + ".join(a.dataset for a in gmap.attributions) if gmap is not None and len(gmap)
+                      else ground_note}
     if gmap is not None:
         ground_summary |= {"areas": len(gmap), **_ground_shares(meshes, frame, c["xy"])}
         if look is grass.TASMANIA:  # Tasmania's heath where heath outweighs moorland near the road
