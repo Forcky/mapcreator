@@ -354,7 +354,7 @@ def bend_hints(line: AiLine, banking: np.ndarray | None = None) -> list[BendHint
     (`grip_hints`), and those its cars still can't brake enough for while they turn, with those hints in place
     (`entry_hints`)."""
     found = grip_hints(line, banking)
-    return sorted(found + entry_hints(line, found), key=lambda b: b.at)
+    return sorted(found + entry_hints(line, found, banking), key=lambda b: b.at)
 
 
 def grip_hints(line: AiLine, banking: np.ndarray | None = None) -> list[BendHint]:
@@ -405,22 +405,27 @@ ENTRY_MEAN_M = 50
 # 19 to 28% of the passes there, and in 1% of those in the rest.
 ENTRY_TRIGGER = 1.28
 ENTRY_AIM = 1.1  # a hint brings the car down to this: what it reaches in bends it holds without trouble
-ENTRY_HELD = 1.02  # the hint covers the stretch where the car is this far over the corner speed
+ENTRY_HELD = 1.02  # the hint covers the stretch where the car is this far over the corner speed of the radius there
+# Banking counts only over this much, into the bend: the logged roads' bends had up to about as much, so the figures
+# above hold it already. The Thunderdome's 24 degrees do count: 8 cars held its bends in game.
+ENTRY_BANKING = 0.07
 ENTRY_CREST_M = 2000.0  # a crest is named where its vertical radius is under this
 ENTRY_REACH_M = 350.0  # the hint is worked out over this much of the line before it, and ENTRY_PAST_M after
 ENTRY_PAST_M = 250.0
 
 
-def entry_speeds(radius: np.ndarray, grade: np.ndarray, crest: np.ndarray, hint: np.ndarray,
-                 start: float = 0.0) -> np.ndarray:
+def entry_speeds(radius: np.ndarray, grade: np.ndarray, crest: np.ndarray, hint: np.ndarray, start: float = 0.0,
+                 banked: np.ndarray | None = None) -> np.ndarray:
     """The speeds (m/s) AC's cars reach every PROFILE_M of a line of this `radius`, `grade` and `crest` (1/m), from
     `start`, with the AI's pace at `hint`. The AI plans to be at the corner speed of every radius, braking at
-    ENTRY_PLAN_BRAKE for the next one. The car follows, braking with what turning and a crest leave the tyres. A
-    hint of h acts on the corner speed as its square root here: McNamara Park's 0.86 brought the cars to 0.92 of
-    theirs. That came nearest for the logged hints under 0.75, and leaves the cars 1 to 3 km/h too fast above that."""
+    ENTRY_PLAN_BRAKE for the next one. The car follows, braking with what turning and a crest leave the tyres, with
+    `banked` the banking into the bend that helps them turn, as a fraction. A hint of h acts on the corner speed as
+    its square root here: McNamara Park's 0.86 brought the cars to 0.92 of theirs. That came nearest for the logged
+    hints under 0.75, and leaves the cars 1 to 3 km/h too fast above that."""
     plan = np.sqrt(ENTRY_PLAN_G * G * radius * hint)
     plan = np.minimum(plan, BEND_TOP_KMH / 3.6).tolist()
     r, gr, k = radius.tolist(), np.asarray(grade, dtype=float).tolist(), np.asarray(crest, dtype=float).tolist()
+    e = [0.0] * len(r) if banked is None else banked.tolist()
     for i in range(len(plan) - 2, -1, -1):
         plan[i] = min(plan[i], math.sqrt(plan[i + 1] ** 2 + 2 * ENTRY_PLAN_BRAKE * PROFILE_M))
     pull = np.interp(np.arange(0.0, BEND_TOP_KMH + 1.0), ENTRY_PULL_KMH, ENTRY_PULL).tolist()
@@ -430,7 +435,7 @@ def entry_speeds(radius: np.ndarray, grade: np.ndarray, crest: np.ndarray, hint:
         aim = plan[i + 1]
         if v > aim:
             load = max(1.0 - v * v * k[i] / G, 0.05)
-            side = min(v * v / r[i] / (ENTRY_TYRE_G * G * load), 0.98)
+            side = min(max(v * v / r[i] / G - e[i], 0.0) / (ENTRY_TYRE_G * load), 0.98)
             brake = ENTRY_BRAKE * load * math.sqrt(1.0 - side * side) + G * gr[i]
             v = max(math.sqrt(max(v * v - 2 * brake * PROFILE_M, 1.0)), aim)
         else:
@@ -450,13 +455,14 @@ def _hint_paces(grid: np.ndarray, hints: Sequence[BendHint]) -> np.ndarray:
     return pace
 
 
-def entry_hints(line: AiLine, others: Sequence[BendHint] = ()) -> list[BendHint]:
+def entry_hints(line: AiLine, others: Sequence[BendHint] = (), banking: np.ndarray | None = None) -> list[BendHint]:
     """The bends AC's cars come into too fast because they have to brake for them while they turn, with the `others`
     already hinted, each with its hint. Read from the line as written to fast_lane.ai, as `bend_paces` is. A bend
     counts where the car (`entry_speeds`) is ENTRY_TRIGGER or more over the corner speed at BEND_GRIP of the line's
-    curvature averaged over ENTRY_MEAN_M. The hint covers the stretch round its worst where the car is over the corner
-    speed, and its pace is the highest that brings the car down to ENTRY_AIM there, never under the advisory speed's
-    (`bend_paces`)."""
+    curvature averaged over ENTRY_MEAN_M, and somewhere in the bend as far over that of the radius itself: just before
+    a hairpin the average alone sees it while the car still has the room to slow. The hint covers the stretch round
+    its worst where the car is over the corner speed, and its pace is the highest that brings the car down to
+    ENTRY_AIM there, never under the advisory speed's (`bend_paces`). `banking` as there, over ENTRY_BANKING."""
     s = np.asarray(line.length, dtype=float)
     if len(s) < 3 or s[-1] < ENTRY_MEAN_M:
         return []
@@ -464,14 +470,17 @@ def entry_hints(line: AiLine, others: Sequence[BendHint] = ()) -> list[BendHint]
     radius = np.maximum(np.interp(grid, s, line.extra[:, 4]), 1.0)
     grade = np.interp(grid, s, line.extra[:, 17])
     crest = np.maximum(-vertical_curvature(s, np.asarray(line.pos, dtype=float)[:, 1], grid), 0.0)
-    corner = np.sqrt(BEND_GRIP * G * radius)
-    mean = np.sqrt(BEND_GRIP * G / uniform_filter1d(1.0 / radius, ENTRY_MEAN_M + 1, mode="nearest"))
+    into = np.zeros(len(s)) if banking is None else -np.sign(line.extra[:, 8]) * banking
+    banked = np.maximum(np.interp(grid, s, into) - ENTRY_BANKING, 0.0)
+    corner = np.sqrt((BEND_GRIP + banked) * G * radius)
+    mean = np.sqrt((BEND_GRIP + banked) * G / uniform_filter1d(1.0 / radius, ENTRY_MEAN_M + 1, mode="nearest"))
     given = _hint_paces(grid, others)
-    car = entry_speeds(radius, grade, crest, given)
+    car = entry_speeds(radius, grade, crest, given, banked=banked)
     over = car / mean
     inside = (radius <= BEND_MAX_RADIUS_M) & (grid >= BEND_EDGE_M) & (grid <= grid[-1] - BEND_EDGE_M)
-    flagged = np.r_[False, (over >= ENTRY_TRIGGER) & inside, False].astype(np.int8)
-    held = car / corner > ENTRY_HELD
+    here = car / corner
+    held = here > ENTRY_HELD
+    flagged = np.r_[False, (over >= ENTRY_TRIGGER) & held & inside, False].astype(np.int8)
     least = math.floor(math.sqrt(BEND_ADVISORY_FRICTION / BEND_GRIP) * 100) / 100
     out: list[BendHint] = []
     for i0, i1 in zip(np.flatnonzero(np.diff(flagged) == 1), np.flatnonzero(np.diff(flagged) == -1)):
@@ -483,6 +492,8 @@ def entry_hints(line: AiLine, others: Sequence[BendHint] = ()) -> list[BendHint]
             a -= 1
         while b < len(grid) - 1 and held[b + 1]:
             b += 1
+        if here[a:b + 1].max() < ENTRY_TRIGGER:
+            continue
         lo, hi = max(a - int(ENTRY_REACH_M), 0), min(b + int(ENTRY_PAST_M), len(grid))
         crest_there = float(crest[max(a - int(ENTRY_MEAN_M), 0):b + 1].max())
         tight = a + int(np.argmin(radius[a:b + 1]))
@@ -493,7 +504,7 @@ def entry_hints(line: AiLine, others: Sequence[BendHint] = ()) -> list[BendHint]
         for hundredths in range(95, round(least * 100) - 1, -1):
             hint = replace(hint, pace=hundredths / 100)
             pace = np.minimum(given[lo:hi], _hint_paces(grid[lo:hi], [hint]))
-            slowed = entry_speeds(radius[lo:hi], grade[lo:hi], crest[lo:hi], pace, float(car[lo]))
+            slowed = entry_speeds(radius[lo:hi], grade[lo:hi], crest[lo:hi], pace, float(car[lo]), banked[lo:hi])
             if np.max((slowed / mean[lo:hi])[a - lo:b - lo + 1]) <= ENTRY_AIM:
                 break
         out.append(hint)

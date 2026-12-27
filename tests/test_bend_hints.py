@@ -312,6 +312,23 @@ def test_neither_the_crest_nor_the_tightening_is_enough_alone():
                                             **OVER_A_CREST)) == []
 
 
+def test_a_hairpin_the_car_has_room_to_slow_for_gets_no_hint():
+    # A 40 m bend that closes to a 10 m hairpin within 15 m: averaged over 50 m, the hairpin's curvature reaches back
+    # to where the car is still slowing for it, but at no place is the car far over the radius there.
+    line = closing_line(radii=(1000, 1000, 40, 40, 10, 10, 1000), where=(560, 660, 690, 740, 755, 770, 805))
+    assert ai_line.bend_hints(line) == []
+
+
+def test_steep_banking_holds_the_car():
+    # A speedway's banked bend (24 degrees and over): the cars hold it. A road's 7% is in the figures already.
+    line = closing_line(**CLOSING, **OVER_A_CREST)
+    left = np.ones(len(line.length))  # a left-hander, so banked into it is the right edge higher
+    unbanked = ai_line.entry_hints(line)
+    assert [h.pace for h in ai_line.entry_hints(line, banking=-0.07 * left)] == [h.pace for h in unbanked]
+    assert ai_line.entry_hints(line, banking=-0.45 * left) == []
+    assert [h.pace for h in ai_line.entry_hints(line, banking=0.45 * left)] == [h.pace for h in unbanked]
+
+
 def test_a_car_brakes_less_as_it_turns_over_a_crest_and_downhill():
     n = 400
     level, one = np.zeros(n), np.ones(n)
@@ -476,6 +493,20 @@ def test_the_validator_says_when_a_crest_cuts_the_braking(tmp_path):
             f"{bend.car_kmh:.0f} km/h, where AC's AI plans {bend.ai_kmh:.0f} km/h and the grip left allows "
             f"{bend.road_kmh:.0f} km/h ({bend.pace:g} of the ") in warning
     assert warning.endswith(f"a hint of {bend.pace:g} is written there")
+
+
+def test_the_validator_sees_steep_banking_on_the_way_into_a_bend(tmp_path):
+    line = closing_line(**CLOSING, **OVER_A_CREST, total=2400.0)
+    line.pos[:, 2] = 0.0
+
+    class Banked:
+        def height(self, x, z, below=None, within=None):  # the line runs along +x: z is to its right
+            return 0.45 * float(z)
+
+    written, ini = _layout(tmp_path, line, [])
+    rep = validate.Report()
+    validate.bend_hint_checks(rep, "main", written, Banked(), ini)
+    assert rep.warnings == [] and rep.passed == ["main: no bend the AI would take faster than the road allows"]
 
 
 def test_the_validator_passes_a_level_bend(tmp_path):

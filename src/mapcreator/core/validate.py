@@ -396,12 +396,19 @@ def bend_hint_checks(rep: Report, label: str, line: ai_line.AiLine, road: RoadSu
     says where the bend is, the speeds, and what hint `data/ai_hints.ini` holds there. The bends are found from the
     AI file, as the track stage found them, with the banking read from the road's triangles (`_banking`). Only where
     the car is over the grip on a level road: elsewhere even 7% of banking away from the bend leaves the pace over
-    0.96, nowhere near BEND_TRIGGER."""
+    0.96, nowhere near BEND_TRIGGER. And on the way into a bend the car has to brake for while it turns."""
     level = ai_line.bend_paces(line)
     short = np.interp(np.asarray(line.length, dtype=float), level["s"], level["pace"]) < 1.0
     short[1:] |= short[:-1].copy()
     short[:-1] |= short[1:].copy()
-    bends = (ai_line.lap_bend_hints if circuit else ai_line.bend_hints)(line, _banking(line, road, short))
+    # And on the way into each bend a car has to brake for while it turns: steep banking there helps it.
+    find, lap = ai_line.lap_bend_hints if circuit else ai_line.bend_hints, line.lap if circuit else 0.0
+    along = np.asarray(line.length, dtype=float)
+    for b in find(line):
+        if b.turning:
+            for t in {-lap, 0.0, lap}:
+                short |= (along + t >= b.start - BANKING_BEFORE_M) & (along + t <= b.end + ai_line.PROFILE_M)
+    bends = find(line, _banking(line, road, short))
     if not bends:
         rep.passed.append(f"{label}: no bend the AI would take faster than the road allows")
         return
@@ -471,6 +478,7 @@ def exit_clearance_checks(rep: Report, label: str, line: ai_line.AiLine, hints_i
 
 
 BANKING_INSET_M = 0.25  # the banking is read this far inside each road edge, to be sure of hitting the road
+BANKING_BEFORE_M = 150.0  # and from this far before a bend the car has to brake for while it turns
 
 
 def _banking(line: ai_line.AiLine, road: RoadSurface, where: np.ndarray) -> np.ndarray:
