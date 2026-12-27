@@ -87,6 +87,7 @@ A job with `"layouts": "both"` produces:
 | `FOOTBRIDGE_<n>_STEEL`, `RAILBRIDGE_<n>_STEEL` (a railing; a barrier's rail and the running rails), `RAILBRIDGE_<n>_BALLAST` | visual only | `rail`: `steel`; `ballast`: `ballast` |
 | `FOOTBRIDGE_<n>_ON_<MATERIAL>`, `RAILBRIDGE_<n>_ON_<MATERIAL>` (their approaches, on the ground), `PATH_UNDER_<n>_<MATERIAL>`, `RAILWAY_UNDER_<n>_<MATERIAL>` (under the route's bridges) | visual only | `path_asphalt`: `asphalt`, `path_ground`: `ground`, `bridge_concrete`: `kerb`, `ballast`, `rail` |
 | `RAILWAY_n` (railway lines and trams: beds, sleepers, rails, and the rails across a road), `XING_n` (a level crossing's signs, signals, booms and holding lines) | visual only | `track_timber`, `track_concrete`, `track_old`, `ballast`, `rail` (`steel`), `rail_rust`, `rail_flush`, `rail_flush_old` (see-through at their sides); `crossing`, `crossing_retro`, `crossing_paint`: `level_crossing` |
+| `RAILWIRE_WIRES_<cell>`, `RAILWIRE_POLES_<cell>` (the overhead wires over electric railways, see "Overhead wires over railways") | visual only | `rail_wire`, `rail_mast` |
 | `TRAMWIRE_WIRES_<cell>`, `TRAMWIRE_POLES_<cell>` (the overhead wires over trams, see "Overhead wires over trams") | visual only | `tram_wire`, `tram_pole` |
 | `1WALL_BANK_###`, `1WALL_BANK_U###` (steep cuttings beside the road, the face and an upright wall in it: see "Steep cuttings" below) (invisible, `isRenderable` 0) | solid barrier, as the other `1WALL_*` | |
 
@@ -1670,6 +1671,17 @@ Over every electrified tram and light rail track within 120 m of the route. **Th
 - **On a bend** the supports stand closer, down to 6 m.
 - **Meshes and materials:** `TRAMWIRE_WIRES_<cell>` (`tram_wire`, to 350 m) and `TRAMWIRE_POLES_<cell>` (`tram_pole`, to 700 m), a 250 m square each, all visual only. A wire is drawn twice as thick as a real one, or it breaks into dashes.
 - **Files:** `03_section/tram_wires.json` has `supports` (`kind`: `span`, `centre` or `side`; `poles` and `holds`, the wires' places on it) and `wires`, each a list of places from support to support. The heights come from the finished ground, in the mesh stage. If the streets or buildings beside the road can't be read, there are none.
+
+## Overhead wires over railways (`core/rail_wires.py`)
+
+Over every electric railway track drawn within 250 m of the route. **The tracks and which of them are electric come from OpenStreetMap; the masts are placed by a rule,** measured on the 1,971 mapped ones that stand beside such a track (14 Dec 2026), and ATTRIBUTION.txt says so.
+
+- **Masts:** 3.2 m from the middle of the nearest track (half of the mapped ones are 2.9 to 3.5 m), 50 m apart (the middle case is 48 m, and half are 36 to 61 m), one either side of a pair of tracks (six in ten of the mapped ones have another straight across). Each has an arm over the track beside it. Three tracks or more have a beam across them, from a mast on one side to a mast on the other. Tracks over 7 m apart count as two lines.
+- **Wires:** the contact wire hangs 5.2 m above the rails, the nominal height in [ARTC's rolling stock standard WOS 01](https://extranet.artc.com.au/docs/eng/rolling-stock/procedures/WOS01.E.pdf). Over it a second wire sags between supports and holds it by droppers no more than 10 m apart; no span is over 75 m (both from [Transport for NSW's TS 00103.3](https://standards.transport.nsw.gov.au/_entity/annotation/357a9b05-b5f6-ee11-a1fe-002248100552)). The 1.3 m between the two at a mast is an estimate. The droppers are drawn within 120 m of the route.
+- **Clear of** roads, streets, driveways, tracks and buildings: a mast moves along the line to keep clear. None stand on a bridge, but the wires run across one shorter than a span. They stop at the route's own bridges and tunnels, and where the line itself isn't drawn. Trees already keep 4 m off a track.
+- **On a bend** they stand closer, down to 20 m, so the wires stay within 0.6 m of the track's middle.
+- **Meshes and materials:** `RAILWIRE_WIRES_<cell>` (`rail_wire`, to 350 m) and `RAILWIRE_POLES_<cell>` (`rail_mast`, to 900 m), a 250 m square each, all visual only.
+- **Heights** come from the railway's bed as built, or from the bed beside the road at a level crossing. If the streets or buildings near the road can't be read, there are none.
 
 ## Closure props (`core/closures.py`)
 
