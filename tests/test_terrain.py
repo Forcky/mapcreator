@@ -348,6 +348,7 @@ def test_an_upright_bank_between_two_levels_of_a_road_has_its_face():
     batter = piece("1GRASS_T002C", 30.0, 34.0, 10.0, "terrain_cut")
     hem, = mesh.ground_hems([road, upper, batter, piece("1GRASS_T001", -3.0, 0.01, 4.0)], cut="terrain_cut")
     assert hem.material == "terrain_cut" and len(hem.triangles) == 4
+    assert np.allclose(hem.normals, [-1.0, 0.0, 0.0])  # lit as the wall it is
     # Not where the lower ground runs on under it, nor over a road or at a tunnel's mouth, nor off a cliff.
     for lower in (piece("1GRASS_T001", -3.0, 1.0, 4.0), piece("1ROAD_001", -3.0, 0.01, 4.0, "road"),
                   piece("1GRASS_TU00", -3.0, 0.01, 4.0), piece("1GRASS_T001", -3.0, 0.01, -8.0)):

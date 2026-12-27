@@ -1487,7 +1487,7 @@ def ground_hems(meshes: list[Mesh], cut: str | None = None) -> list[Mesh]:
         if not hem:
             continue
         if fold.any():
-            pieces.setdefault(m.material, []).append(t[fold].reshape(-1, 3))
+            pieces.setdefault(m.material, []).append((t[fold].reshape(-1, 3), np.tile([0.0, 1.0, 0.0], (3 * fold.sum(), 1))))
         k, c = np.nonzero(open_ if grassy else open_ & close[:, None])
         if not len(k):
             continue
@@ -1519,17 +1519,18 @@ def ground_hems(meshes: list[Mesh], cut: str | None = None) -> list[Mesh]:
         deep[:, 1] = drop[hung] + HEM_MIN_M
         faces = np.stack([a, b, b - deep, a, b - deep, a - deep], axis=1)
         rock = tall[hung] & any(other.material == cut for other in drawn)
+        # A low face is lit as the ground above it, or it would show as a line; a bank as what it is.
+        lit = np.where(tall[hung, None], np.insert(normal[hung], 1, 0.0, axis=1), [0.0, 1.0, 0.0])
         for material, mine in ((m.material, ~rock), (cut, rock)):
             if mine.any():
-                pieces.setdefault(material, []).append(faces[mine].reshape(-1, 3))
+                pieces.setdefault(material, []).append((faces[mine].reshape(-1, 3), np.repeat(lit[mine], 6, axis=0)))
     for material, found in pieces.items():
-        pos = np.concatenate(found)
+        pos, normals = (np.concatenate(part) for part in zip(*found))
         if len(pos):
             tri = np.arange(len(pos)).reshape(-1, 3)
             uvs = np.column_stack([pos[:, 0], pos[:, 2] + pos[:, 1]]) / HEM_UV_M
             out += [Mesh(f"GROUND_HEMS_{material.rpartition('_')[2].upper()}", material, pos.astype(np.float32),
-                         np.tile(np.float32([0.0, 1.0, 0.0]), (len(pos), 1)), uvs.astype(np.float32),
-                         np.vstack([tri, tri[:, ::-1]]))]
+                         normals.astype(np.float32), uvs.astype(np.float32), np.vstack([tri, tri[:, ::-1]]))]
     return out
 
 
