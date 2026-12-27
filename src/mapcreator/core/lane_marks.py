@@ -330,6 +330,15 @@ def _bare(s: np.ndarray, stretches: Sequence[dict], blocked, ring) -> np.ndarray
     return out
 
 
+def _split(s: np.ndarray, st: dict, bare) -> list[dict]:
+    """A stretch without arrows as the pieces of it that have lines."""
+    if _arrowed(st) or bare is None:
+        return [st]
+    clear = np.flatnonzero((s >= st["from_m"] - 0.02) & (s <= st["to_m"] + 0.02) & ~bare)
+    pieces = [p for p in np.split(clear, np.flatnonzero(np.diff(clear) > 1) + 1) if len(p) > 1]
+    return [{**st, "from_m": round(float(s[p[0]]), 2), "to_m": round(float(s[p[-1]]), 2)} for p in pieces] or [st]
+
+
 def _margins(st: dict, zones: Sequence[dict], width: float) -> tuple[float, float]:
     """What marked parking bays take off the left and the right of a stretch's carriageway; nothing where the lanes
     wouldn't fit beside them (a clearway's lanes run over its bays)."""
@@ -375,7 +384,7 @@ def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, ring=None, zon
         stats["lines_m"] += t1 - t0
 
     bare = _bare(s, stretches, blocked, ring)
-    for st in stretches:
+    for st in [piece for st in stretches for piece in _split(s, st, bare)]:
         record = {"from_m": st["from_m"], "to_m": st["to_m"], "way_ids": st["way_ids"], "lanes": len(st["lanes"])}
         free = _free(s, st["from_m"], st["to_m"], blocked if _arrowed(st) else bare)
         if free is None:

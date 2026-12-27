@@ -106,6 +106,8 @@ def test_lanes_with_no_arrows_have_dashes_to_the_end_and_run_on_past_a_side_road
     # A roundabout ends them.
     ring = _lines(lm.build(_plan({"lanes": "4"}), rb, s, frame, blocked=mouth, ring=s >= 185), frame)
     assert ring[0.0] == [(0.0, 184.0)] and ring[2.5] == dashes[:16]
+    on_the_way = _lines(lm.build(_plan({"lanes": "4"}), rb, s, frame, ring=(s >= 90) & (s <= 110)), frame)
+    assert on_the_way[0.0] == [(0.0, 89.0), (111.0, 200.0)]
 
 
 def test_no_lines_cross_a_junction_that_an_approach_with_arrows_ends_at():
