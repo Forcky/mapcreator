@@ -102,6 +102,14 @@ def test_a_link_that_can_t_make_a_lap_makes_no_layout():
     assert len(layouts.walks(venue(way(7, BUMP)), context(start_m=150.0))) == 1
 
 
+def test_other_links_can_be_left_out():
+    ctx = context()
+    v = venue(way(3, BUMP), way(4, CUT), layouts=[{"way": 4, "key": "cut", "name": "Cut"}])
+    assert [w.key for w in layouts.walks(v, ctx)] == ["main", "layout_2", "cut"]
+    v.facts["other_links"] = {"built": False}
+    assert [w.key for w in layouts.walks(v, ctx)] == ["main", "cut"]
+
+
 @pytest.mark.parametrize("xy, start_m", [(BUMP, 20.0), (CUT, 20.0), (OVER_SEAM, 500.0)])
 def test_a_layout_is_a_closed_even_smooth_line_and_the_loop_s_own_away_from_the_link(xy, start_m):
     ctx = context(start_m)

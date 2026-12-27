@@ -1,9 +1,10 @@
 """The buildings of a race track's pits: garages with a roller door a bay, and the control tower.
 
 Only mapped buildings are built: OSM's footprints, told apart by name ("Pit Garages") or by the facts' `pit_buildings`
-([{"way", "kind": "garages" or "tower", "storeys"}]). Their storeys come from the facts, else OSM's `building:levels`,
-else an estimate, which is two at least where a mapped footbridge over the track runs into the building. An OSM
-`building:part` over one of them, with more levels, is the storeys above it.
+([{"way", "kind": "garages" or "tower", "storeys"}], with an `outline` where OpenStreetMap hasn't got the building). Their
+storeys come from the facts, else OSM's `building:levels`, else an estimate, which is two at least where a mapped
+footbridge over the track runs into the building. An OSM `building:part` over one of them, with more levels, is the
+storeys above it.
 
 A footprint built here is this item's zone, so the track's ordinary buildings leave it out.
 """
