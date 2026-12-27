@@ -31,7 +31,7 @@ from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.spatial import Delaunay, cKDTree
 
 from mapcreator import cpus, memory
-from mapcreator.core import circuit, classmap, in_parts, textures
+from mapcreator.core import circuit, classmap, textures
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Mesh
 from mapcreator.core.section import STYLES, is_unsealed, mesh_key
 from mapcreator.core.textures import GRAVEL_TILE_M, ROAD_TILE_M
@@ -1316,7 +1316,7 @@ def _constrained(pts, hts, tri, keep, corridor, footprint):
     near = np.flatnonzero(gap <= reach + half)  # only these can meet an outline edge
     polys = shapely.polygons(corners[near])
     lines = shapely.linestrings(seg)
-    i, j = in_parts.query(shapely.STRtree(lines), polys, "intersects")
+    i, j = shapely.STRtree(lines).query(polys, predicate="intersects")
     maybe = _may_enter(corners[near[i]], seg[j])
     i, j = i[maybe], j[maybe]
     through = shapely.relate_pattern(lines[j], polys[i], "T********")  # through the triangle's inside, not along it
