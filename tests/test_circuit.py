@@ -536,6 +536,24 @@ def test_the_road_and_the_ground_meet_at_the_join_without_a_step_or_a_hole(built
     assert covered.all()
 
 
+def test_the_menu_gives_a_mainland_track_its_state(built, tmp_path, monkeypatch):
+    """The mainland is one region with no state of its own: its tracks said "australia" twice and had no city."""
+    work, _ = built
+    monkeypatch.setattr(track_stage, "job_region",
+                        lambda w: dataclasses.replace(made_up_region(w), name="australia", state=""))
+    root = tmp_path / "mainland"
+    shutil.copytree(work.root, root)
+    track_stage.run(Job(track_id="block", waypoints=ROUND_THE_BLOCK, circuit=True),
+                    dataclasses.replace(config.load(), meta_canopy=False), WorkDir(root))
+    for made in (root, work.root):
+        pages = list((made / track_stage.STAGE / "block" / "ui").rglob("ui_track.json"))
+        assert pages
+        for page in pages:
+            ui = json.loads(page.read_text(encoding="utf-8"))
+            assert (ui["country"], ui["city"]) == ("Australia", "Tasmania")
+            assert [ui["tags"].count(t) for t in ("australia", "tasmania")] == [1, 1]
+
+
 def test_a_road_with_damp_stretches_gets_damp_and_dry_layouts_that_share_their_scenery(built, tmp_path, monkeypatch):
     work, _ = built
     for stage in (track_stage, validate_stage):

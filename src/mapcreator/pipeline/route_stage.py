@@ -24,7 +24,7 @@ from mapcreator.core import crossings as crossings_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import junctions as junctions_core
 from mapcreator.core import layout as layout_core
-from mapcreator.core import pram_ramps
+from mapcreator.core import police_car, pram_ramps
 from mapcreator.core import rail_and_paths, railways
 from mapcreator.core import section as section_core
 from mapcreator.core import ramps as ramps_core
@@ -32,6 +32,7 @@ from mapcreator.core import signals as signals_core
 from mapcreator.core import lane_marks
 from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import signs as signs_core
+from mapcreator.core import speed_humps
 from mapcreator.core.centreline import cumulative
 from mapcreator.job import Job, Junctions
 from mapcreator.pipeline import race_track
@@ -72,6 +73,9 @@ BUS_STOPS = "bus_stops.json"
 # The pedestrian crossings mapped on the route, where pram ramps go (`core.pram_ramps`; the format is in
 # docs/ac-format.md).
 PEDESTRIAN_CROSSINGS = "pedestrian_crossings.json"
+# The speed humps, raised tables and speed cushions mapped on the route (`core.speed_humps`; the format is in
+# docs/ac-format.md).
+SPEED_HUMPS = "speed_humps.json"
 # A road authority's bridge records matched to OSM's bridges, and where OSM's clearances and theirs disagree
 # (`core.bridge_records`): written only where the build reads records (`structures` in the settings).
 BRIDGE_RECORDS = "bridge_records.json"
@@ -327,7 +331,7 @@ def gates_message(fords: int = 0) -> str:
     the build draws gates open and fords as a shallow wet dip (`core.gates`)."""
     counted = f"The route goes through {fords} ford{'s' if fords != 1 else ''}. " if fords else ""
     return (f"{counted}Gates and cattle grids mapped on the route are drawn open, and fords as a shallow dip with water "
-            "in it.")
+            "in it (dry in the outback).")
 
 
 def uses_restricted_roads(runs: list[dict]) -> bool:
@@ -840,6 +844,8 @@ def _distance(m: float) -> str:
 
 KEEP_TAGS = ("highway", "ref", "name", "lanes", "width", "surface", "oneway", "maxspeed", "bridge", "tunnel", "layer",
              "narrow", "lane_markings",
+             # A raised table mapped as the way over it (`core.speed_humps`).
+             "traffic_calming",
              # Whether a bridge is an old masonry arch one (`core.stone_arches`).
              "bridge:structure", *stone_arches.MATERIAL_TAGS,
              # A track's grade (its width, `core.section`) and who may drive a road or track, for the access notes
@@ -1016,6 +1022,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         summary |= _write_gates(road_nodes, route, region, settings, work)
     else:
         (work.stage(STAGE) / gates_core.FILE).unlink(missing_ok=True)
+    if job.speed_humps and raceway is None:
+        summary |= _write_speed_humps(road_nodes, route, route_runs, region, settings, work)
+    else:
+        (work.stage(STAGE) / SPEED_HUMPS).unlink(missing_ok=True)
     if job.junctions == Junctions.CLOSED and raceway is None:
         found = junctions_core.find(g, route.xy, to_lonlat=region.to_lonlat())
         work.write_json(STAGE, JUNCTIONS, {"version": found.pop("version"), "crs": f"EPSG:{region.epsg}", **found})
@@ -1206,6 +1216,21 @@ def _write_pedestrian_crossings(road_nodes: tuple[list | None, str | None], rout
     head = {"version": found.pop("version"), "crs": f"EPSG:{region.epsg}"}
     work.write_json(STAGE, PEDESTRIAN_CROSSINGS, {**head, **({"unavailable": why} if why is not None else {}), **found})
     return {"pedestrian_crossings": len(found["crossings"])}
+
+
+def _write_speed_humps(road_nodes: tuple[list | None, str | None], route: osm_graph.Route, route_runs: list[dict],
+                       region, settings: Settings, work: WorkDir) -> dict:
+    """Write speed_humps.json (`core.speed_humps.find`): the humps, raised tables and cushions mapped on the route, as a
+    node or as the way it follows. An OSM index built before the nodes' `traffic_calming` was kept gives the ways' alone,
+    and the file says so."""
+    nodes, why = road_nodes
+    if why is None and settings.osm_index and not osm_index.has_traffic_calming(settings.osm_index):
+        why = "the OSM index was built before speed humps were kept: rebuild it"
+    found = speed_humps.find(route.xy, nodes or [], [(r["tags"], r["from_m"], r["to_m"]) for r in route_runs],
+                             to_lonlat=region.to_lonlat())
+    head = {"version": found.pop("version"), "crs": f"EPSG:{region.epsg}"}
+    work.write_json(STAGE, SPEED_HUMPS, {**head, **({"unavailable": why} if why is not None else {}), **found})
+    return {"speed_humps": len(found["devices"])}
 
 
 def _write_driveways(data: dict, route: osm_graph.Route, region, settings: Settings, work: WorkDir) -> dict:
@@ -1423,11 +1448,12 @@ def _write_railways(ways: dict, data: dict, route: osm_graph.Route, route_nodes:
     to_xy = region.to_xy()
     nodes = [e for e in data["elements"] if e["type"] == "node"]
     x, y = to_xy.transform([e["lon"] for e in nodes], [e["lat"] for e in nodes])
+    middle = region.to_lonlat().transform(*route.xy[len(route.xy) // 2])
     doc = railways.find(
         rail, dict(zip((e["id"] for e in nodes), zip(x, y))), route.xy, route_nodes,
         node_tags={n["id"]: n["tags"] for n in tagged or []}, unresolved=unresolved,
         records=[{"xy": to_xy.transform(r["lon"], r["lat"]), "control": r["control"]} for r in records],
-        default_gauge=railways.state_gauge(region.state))
+        default_gauge=railways.state_gauge(police_car.state_name(region, [middle])))
     if not doc["lines"]:
         return {}
     work.write_json(STAGE, railways.FILE, {"version": doc.pop("version"), "crs": f"EPSG:{region.epsg}", **doc})
@@ -1497,6 +1523,13 @@ def pedestrian_crossings(work: WorkDir, job: Job) -> list[dict]:
     if job.junctions != Junctions.CLOSED or not path.exists():
         return []
     return work.read_json(STAGE, PEDESTRIAN_CROSSINGS)["crossings"]
+
+
+def speed_humps_found(work: WorkDir) -> dict:
+    """The speed humps, tables and cushions on the route (`core.speed_humps.find`), as speed_humps.json lists them: none
+    for a race track, or a route stage run before they were found."""
+    path = work.root / STAGE / SPEED_HUMPS
+    return work.read_json(STAGE, SPEED_HUMPS) if path.exists() else {"devices": []}
 
 
 def signs(work: WorkDir, job: Job) -> dict:

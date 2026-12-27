@@ -113,11 +113,43 @@ def test_the_region_reads_a_council_s_lines_in_its_own_zone_only(tmp_path):
     assert regions.TASMANIA.kerb_lines([box], settings) is None
 
 
+def test_the_seal_s_edge_is_a_kerb_only_where_no_kerb_line_is_near():
+    seals = [shapely.box(0, 0, 50, 8), shapely.box(50, 0, 100, 8)]  # one road, in two pieces
+    kerb = shapely.LineString([(0, 8.4), (100, 8.4)])
+    (edge,) = kl.seal_edges(seals, [kerb])
+    assert edge.bounds == pytest.approx((0, 0, 100, 8.4 - kl.PERTH_SEAL_CLEAR_M), abs=0.05)  # not across the join
+    assert kl.seal_edges([], [kerb]) == [] and sum(e.length for e in kl.seal_edges(seals, [])) == pytest.approx(216, abs=0.01)
+
+
+def test_an_esri_polygon_s_hole_is_cut_out():
+    outer, hole = [[0, 0], [0, 10], [10, 10], [10, 0], [0, 0]], [[4, 4], [6, 4], [6, 6], [4, 6], [4, 4]]
+    assert kl.polygon({"rings": [outer, hole]}).area == 96 and kl.polygon({"rings": [hole, outer]}).area == 96
+    assert kl.polygon({}) is None and kl.polygon({"rings": [[[0, 0], [1, 1], [0, 0]]]}) is None
+
+
+def test_launceston_s_and_perth_s_lines_are_all_kerbs(monkeypatch):
+    from types import SimpleNamespace
+
+    def get(url, params=None, **kw):
+        seal = kl.PERTH_SEAL_LAYER in url
+        g = ({"rings": [[[0, 0], [0, 8], [90, 8], [90, 0], [0, 0]]]} if seal else
+             {"paths": [[[0, 8], [90, 8]]]})
+        return SimpleNamespace(json=lambda: {"features": [{"attributes": {}, "geometry": g}, {"attributes": {}}]})
+
+    monkeypatch.setattr(kl, "_get", get)
+    assert [(k, line.length) for k, line in kl.launceston_lines()] == [(kl.KERB, 90.0)]
+    first, *more = kl.perth_lines((0, 0, 90, 8))
+    assert first[1].length == 90 and [k for k, _ in more] == [kl.KERB] and more[0][1].length == pytest.approx(100, abs=.2)
+    assert kl.areas_for((511000, 5411000, 512000, 5412000)) == [kl.LAUNCESTON]
+    assert kl.areas_for((391000, 6463000, 392000, 6464000), 28350) == [kl.PERTH]
+
+
 def test_council_kerb_lines_set_the_kerb_faces_even_with_no_buildings():
     p = plan_of(centroids=np.zeros((0, 2)), council=lambda boxes: lines(kerb_y=(5.2, -4.4)))
     assert p.any()
-    assert p.half["L"][500] + kerbs.CHANNEL_M == pytest.approx(5.2, abs=0.05)
-    assert p.half["R"][500] + kerbs.CHANNEL_M == pytest.approx(4.4, abs=0.05)  # unequal halves, as the street is
+    # The width is the council's, 9.6 m, with the road in the middle of it.
+    assert p.half["L"][500] + kerbs.CHANNEL_M == pytest.approx(4.8, abs=0.05)
+    assert p.half["R"][500] + kerbs.CHANNEL_M == pytest.approx(4.8, abs=0.05)
     assert p.summary["council_m"]["L"] > 900
 
 
@@ -139,13 +171,56 @@ def test_without_council_lines_the_rule_kerbs_the_town_as_in_phase_1():
                                   {"highway": "primary"}, {"highway": "trunk", "lanes": "4", "oneway": "yes"},
                                   {"highway": "secondary", "parking:both": "no"}])
 def test_council_lines_override_the_calibrated_rule_on_every_class(tags):
-    """Where a council has the kerb, it stands there, whatever the rule's class width (8.0 m to 14.9 m here)."""
+    """Where a council has the kerbs, the road is as wide as they stand apart, whatever the rule's class width (8.0 m to
+    14.9 m here)."""
     p = plan_of(tags, council=lambda boxes: lines(kerb_y=(3.6, -3.9)), half=2.0)
-    assert p.half["L"][500] + kerbs.CHANNEL_M == pytest.approx(3.6, abs=0.05)
-    assert p.half["R"][500] + kerbs.CHANNEL_M == pytest.approx(3.9, abs=0.05)
+    assert p.half["L"][500] + kerbs.CHANNEL_M == pytest.approx(3.75, abs=0.05)
+    assert p.half["R"][500] + kerbs.CHANNEL_M == pytest.approx(3.75, abs=0.05)
     rule = plan_of(tags, half=2.0)
     assert (rule.half["L"][500] + rule.half["R"][500] + 2 * kerbs.CHANNEL_M ==
             pytest.approx(kerbs.kerb_to_kerb(tags, 4.0, False)))
+
+
+def broken(y, *breaks, x1=1000.0):
+    """A kerb line at `y` along the whole road, but for its breaks: (from, to)."""
+    ends = [0.0, *(v for b in breaks for v in b), x1]
+    return [(kl.HOBART, "kerb", shapely.LineString([(a, y), (b, y)])) for a, b in zip(ends[::2], ends[1::2])]
+
+
+def test_a_line_that_wanders_between_two_straight_kerbs_doesn_t_bend_them():
+    """OSM's line over a 7.4 m street is a metre to one side here and a metre to the other there."""
+    s, xy, heading = straight()
+    off = np.sin(s / 40.0)
+    kerb_lines = [shapely.LineString(np.column_stack([xy[:, 0], y - off])) for y in (3.7, -3.7)]
+    p = plan_of(council=lambda boxes: kl.KerbLines([(kl.HOBART, "kerb", k) for k in kerb_lines], {kl.HOBART}))
+    for side in "LR":
+        assert np.abs(p.half[side][50:950] + kerbs.CHANNEL_M - 3.7).max() < 0.1
+
+
+def test_a_kerb_runs_straight_on_across_a_side_street_s_mouth():
+    p = plan_of(council=lambda boxes: kl.KerbLines([*broken(7.0, (400.0, 440.0)), *broken(-7.0, (400.0, 440.0))],
+                                                   {kl.HOBART}))
+    assert np.abs(p.half["L"][300:600] + kerbs.CHANNEL_M - 7.0).max() < 0.05  # and not the rule's 4.0 m for the break
+    assert p.council_kerb["L"][300:600].all()
+
+
+def test_a_long_break_and_one_the_council_marks_unkerbed_aren_t_bridged():
+    at = np.arange(0.0, 200.0, 2.0)
+    face, edge = np.where((at < 60) | (at > 100), 5.0, np.nan), np.zeros(len(at), bool)
+    assert np.isfinite(kerbs._bridged(face, edge, at)).all()
+    assert np.isnan(kerbs._bridged(np.where((at < 60) | (at > 130), 5.0, np.nan), edge, at)).any()
+    edge[40] = True
+    assert np.isnan(kerbs._bridged(face, edge, at)).any()
+
+
+def test_two_kerbs_too_unlike_to_be_one_road_s_don_t_shift_it():
+    """A divided road's own kerb on the left, the other carriageway's far one on the right for 40 m: no pair to centre in."""
+    at = np.arange(0.0, 200.0, 2.0)
+    left, bare = np.full(len(at), 4.6), np.zeros(len(at), bool)
+    right = np.where((at >= 80) & (at < 120), 13.0, 4.0)
+    out = kerbs._centred({"L": (left, bare), "R": (right, bare)}, at)
+    assert np.allclose(out["L"][0], 4.3)
+    assert np.allclose(out["R"][0], right + 0.3)
 
 
 def test_council_lines_far_from_the_road_or_across_it_aren_t_its_kerb():

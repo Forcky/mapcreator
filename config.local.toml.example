@@ -31,7 +31,8 @@
 # evc_source = "D:/mirror/evc/nv2005_evcbcs_10m_3111.tif"                 # MAPCREATOR_EVC
 # qld_re_source = "D:/mirror/qld_re/qld_re_v13_1_remnant_10m_3577.tif"    # MAPCREATOR_QLD_RE
 
-# The councils' kerb lines (City of Hobart, Glenorchy, City of Gold Coast), mirrored into one file by
+# The councils' kerb lines (Hobart, Glenorchy, Launceston, Gold Coast, Perth, City of Adelaide, Port Adelaide Enfield)
+# and street trees, mirrored into one file by
 # python scripts/mirror_kerb_lines.py <file>. Without it, town roads' kerbs come from the rules alone.
 # "live" reads the councils' servers directly: development only, never on a worker.
 # kerb_lines = "D:/mirror/kerb_lines.sqlite"                               # MAPCREATOR_KERB_LINES
@@ -46,9 +47,18 @@
 # Victoria's safety barriers and lane widths (DTP's AusRAP survey, CC BY 4.0), made into one file by
 # `python scripts/mirror_road_survey.py`. Empty: guard rails from the ground's slope, lane widths from the road's class.
 # vic_road_survey = "D:/mirror/vic_road_survey.sqlite"                    # MAPCREATOR_VIC_ROAD_SURVEY
+# Western Australia's State roads' measured lane widths, sealed shoulders and kerbs (Main Roads WA, CC BY 4.0), made into one file by
+# `python scripts/mirror_road_survey.py --state wa`. Empty: lane widths from the road's class, no shoulders.
+# wa_road_survey = "D:/mirror/wa_road_survey.sqlite"                      # MAPCREATOR_WA_ROAD_SURVEY
 # Victoria's speed limit signs, one by one (DTP, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_speed_signs.py <file>. Without it, speed signs are made up where the limit changes.
 # vic_speed_signs = "D:/mirror/vic_speed_signs.sqlite"                     # MAPCREATOR_VIC_SPEED_SIGNS
+# Western Australia's road signs, one by one (Main Roads WA, CC BY 4.0), mirrored into one file by
+# python scripts/mirror_road_signs.py <file>. Without it, they're made up or OpenStreetMap's, as elsewhere.
+# wa_road_signs = "D:/mirror/wa_road_signs.sqlite"                         # MAPCREATOR_WA_ROAD_SIGNS
+# Building outlines where OpenStreetMap has none (Microsoft's, via Overture Maps, ODbL), cut out of a release into one
+# file by python scripts/mirror_building_outlines.py <file>. Without it, unmapped suburbs are open ground.
+# building_outlines = "D:/mirror/building_outlines.sqlite"                 # MAPCREATOR_BUILDING_OUTLINES
 # New South Wales' posted speed zones (Transport for NSW, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_speed_limits.py --state nsw <file>. "live" downloads the whole file: development only.
 # nsw_speed_limits = "D:/mirror/nsw_speed_zones.sqlite"                    # MAPCREATOR_NSW_SPEED_LIMITS

@@ -57,6 +57,7 @@ import numpy as np
 import shapely
 from PIL import Image, ImageDraw
 from scipy.ndimage import gaussian_filter1d
+from scipy.spatial import cKDTree
 
 from mapcreator.core import signals, signs
 from mapcreator.core.centreline import cumulative
@@ -366,6 +367,7 @@ class Track:
     piece: np.ndarray
     meets: np.ndarray  # how far along it meets a road
     off: np.ndarray  # how far each station is from the route
+    own: np.ndarray  # on the route's own road or verge
 
     @property
     def bridge(self) -> np.ndarray:
@@ -376,10 +378,12 @@ class Track:
 
 
 def tracks(doc: dict, route_xy: np.ndarray, reach_m: float = REACH_M,
-           roads: shapely.Geometry | None = None) -> list[Track]:
+           roads: shapely.Geometry | None = None, half: np.ndarray | None = None) -> list[Track]:
     """railways.json's lines as stations: STEP_M apart, FINE_STEP_M where a line meets a road, and none past the ground's
     reach (a line that leaves it and comes back is two). `roads`: the roads that are drawn, in plan. A city's trams meet
-    a thousand others within the ground's reach, and a line needs no closer stations where it meets one of those."""
+    a thousand others within the ground's reach, and a line needs no closer stations where it meets one of those.
+    `half`: half the route's width at each of its points, verge and all."""
+    nearest = cKDTree(np.asarray(route_xy, float)) if half is not None else None
     if roads is not None:
         shapely.prepare(roads)
     route = shapely.LineString(np.asarray(route_xy, float)).simplify(2.0)
@@ -413,11 +417,13 @@ def tracks(doc: dict, route_xy: np.ndarray, reach_m: float = REACH_M,
         pts = _rounded(stations, pts)
         which = owner[np.clip(np.searchsorted(s, stations - 1e-6), 0, len(s) - 1)]
         off = shapely.distance(shapely.points(pts), route)
+        own = np.zeros(len(pts), bool) if nearest is None else off <= np.asarray(half, float)[nearest.query(pts)[1]]
         for i0, i1 in runs(off <= reach_m):
             if i1 - i0 >= 3:
                 sub = stations[i0:i1]
                 out.append(Track(pieces, pts[i0:i1], sub, which[i0:i1],
-                                 np.array([a for a in at if sub[0] - 1 <= a <= sub[-1] + 1]), off[i0:i1]))
+                                 np.array([a for a in at if sub[0] - 1 <= a <= sub[-1] + 1]), off[i0:i1],
+                                 own[i0:i1]))
     return out
 
 
@@ -633,7 +639,12 @@ def _build_track(t: Track, strips: _Strips, ground: Height, road: Height, footpr
     for i0, i1 in runs(on_road):
         if any(t.s[i0] - 3.0 <= m <= t.s[i1 - 1] + 3.0 for m in t.meets):
             flush[i0:i1] = True
-    flush = (flush & near) | (on_road & tram)
+    # Gold Coast Highway's light rail (Dec 2026) runs in the median, and its rails lay along the kerb from one side street
+    # to the next: a line that never gets to the route's middle only runs beside it.
+    beside_route = np.zeros(len(t.s), bool)
+    for i0, i1 in runs(t.own & ~tram):
+        beside_route[i0:i1] = t.off[i0:i1].min() >= 1.0
+    flush = (flush & near & ~beside_route) | (on_road & tram)
     points = shapely.points(t.xy)
     beside = shapely.intersects(footprint, points) if footprint is not None else np.zeros(len(t.s), bool)
     if footprint is not None:  # the bed's own width clear of a road's ribbon it only runs beside
@@ -667,11 +678,12 @@ def _build_track(t: Track, strips: _Strips, ground: Height, road: Height, footpr
                 if paved[i].all():
                     break
                 i += step
+    no = skip | beside_route
     for i0, i1 in runs(flush & ~skip):
         out["flush_m"] += float(t.s[i1 - 1] - t.s[i0])
-        while i0 > 0 and paved[i0 - 1].any() and not skip[i0 - 1]:  # where only a corner of the bed is on the road
+        while i0 > 0 and paved[i0 - 1].any() and not no[i0 - 1]:  # where only a corner of the bed is on the road
             i0 -= 1
-        while i1 < len(t.s) and paved[i1].any() and not skip[i1]:
+        while i1 < len(t.s) and paved[i1].any() and not no[i1]:
             i1 += 1
         _flush(strips, t, slice(i0, i1), left, road, _over(road, ground), tram & on_road)
     drawn = open_ground | span | tucked

@@ -430,7 +430,7 @@ def test_the_regions_read_their_own_council_s_trees():
     from mapcreator import regions
 
     assert regions.australia(55).street_trees is not None and regions.australia(56).street_trees is not None
-    assert regions.australia(50).street_trees is None
+    assert regions.australia(50).street_trees is not None and regions.australia(51).street_trees is None
     assert regions.TASMANIA.street_trees is not None
 
 
@@ -520,6 +520,19 @@ def test_the_gold_coast_s_layer_is_read_by_its_object_id(monkeypatch):
     assert asked == ["0", "10", "20"] and [r[0] for r in rows] == ["10", "20", "30"] and modified == "2021-08-18"
 
 
+def test_perth_s_trees_are_taken_without_planting_heights_or_what_isn_t_a_tree():
+    def f(name, height, x=391000.0):
+        return {"TREE_ID": 5, "BOTANICAL_NAME": name, "COMMON_NAME": "Sea box", "TREE_HEIGHT": height}, {"x": x, "y": 1.0}
+
+    rows = stp.perth_rows([f("Platanus x acerifolia", 2), f("Erythrina x sykesii", "12"), f(None, None),
+                           f("Xanthorrhoea preissii", 6), f("Olea europaea", 6, x="NaN")])
+    assert [(r[0], *r[3:]) for r in rows] == [("5", "Platanus x acerifolia", None, None),
+                                              ("5", "Erythrina x sykesii", 12.0, None), ("5", "Sea box", None, None)]
+    assert species.street_family("Erythrina x sykesii") == species.BROADLEAF
+    source = stp.OWN_KERBS[stp.PERTH_TREES]
+    assert stp.AREAS[stp.PERTH_TREES] == (kl.EPSGS[source], kl.AREAS[source])
+
+
 # -- clear of signs -----------------------------------------------------------------------------------------------------
 
 def test_a_street_tree_crowding_a_sign_or_hiding_a_speed_sign_is_left_out_with_its_trunk(tmp_path):
@@ -560,3 +573,26 @@ def test_a_street_tree_crowding_a_sign_or_hiding_a_speed_sign_is_left_out_with_i
     assert left == pytest.approx([80.0, 92.0, 100.5, 108.0, 192.0])
     np.savez(fx / "placement.npz", pos=pos)  # a placement written before this
     assert track_stage._trees_crowding_signs(work, scenes) == []
+
+
+def test_a_tree_on_a_nature_strip_stands_where_it_does():
+    """The strip is grass from the kerb to the footpath drawn behind it: only the kerb and that footpath are kept clear."""
+    n = 1001
+    s, xy, heading = straight(n)
+    half = np.full(n, 4.0)
+    face = 4.0 + kerbs.CHANNEL_M
+    kb = kerbs.Kerbs({side: np.ones(n) for side in "LR"}, {"L": np.full(n, 3.2), "R": np.full(n, 1.5)},
+                     {"L": np.zeros(n), "R": np.full(n, 1.5)}, {side: np.ones(n, bool) for side in "LR"})
+    on = {side: np.ones(n, bool) for side in "LR"}
+    behind = np.array([1.9, 0.3, 3.1])
+    points = np.column_stack([[200.0, 300.0, 400.0], face + behind])
+    for assumed in (None, on):
+        got = st.place(points, np.full(3, 8.0), xy, heading, half, half, kb, on, assumed)
+        assert got.index.tolist() == [0, 1, 2]
+        assert np.allclose(got.behind_m, [1.9, st.min_behind(8.0) + st.EDGE_M, 3.2 - st.STRIP_EDGE_M])
+    right = st.place(points * [1, -1], np.full(3, 8.0), xy, heading, half, half, kb, on, None)
+    assert right.behind_m[0] >= 1.5 + st.PAST_BACK_M - 1e-9 or right.behind_m[0] <= kerbs.TREE_INTO_PATH_M
+    # A council with wide verges has trees past the footpath too.
+    far = st.place([[500.0, face + 3.9], [600.0, face + 7.0]], np.full(2, 8.0), xy, heading, half, half, st.on_verges(kb), on,
+                   None, 10.0)
+    assert np.allclose(far.behind_m, [3.2 + kerbs.USUAL_PATH_M + st.STRIP_EDGE_M, 7.0])

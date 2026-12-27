@@ -22,6 +22,7 @@ import importlib
 import importlib.util
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from functools import cached_property
 from types import ModuleType
 
 import numpy as np
@@ -154,6 +155,11 @@ class Context:
     def length(self) -> float:
         return float(self.s[-1])
 
+    @cached_property
+    def _turned(self) -> np.ndarray:
+        """The heading, on past half a turn: made once, as `at` is asked thousands of times."""
+        return np.unwrap(self.heading)
+
     def at(self, d: float) -> dict:
         """The road at `d` metres along the route, round again past the end of a lap."""
         d = float(d) % self.length if is_closed(self.xy) else float(d)
@@ -162,7 +168,7 @@ class Context:
             return float(np.interp(d, self.s, a))
 
         return {"e": f(self.xy[:, 0]), "n": f(self.xy[:, 1]), "z": f(self.z),
-                "heading": f(np.unwrap(self.heading)), "half_left": f(self.half_left),
+                "heading": f(self._turned), "half_left": f(self.half_left),
                 "half_right": f(self.half_right), "slope_left": f(self.slope_left),
                 "slope_right": f(self.slope_right)}
 

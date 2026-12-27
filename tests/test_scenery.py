@@ -1,3 +1,4 @@
+import dataclasses
 import io
 import struct
 
@@ -100,6 +101,24 @@ def test_a_dense_forest_is_split_under_the_vertex_limit():
 def test_no_trees_no_colliders():
     edge, station = _edge(np.zeros((0, 2)))
     assert scenery.trunk_colliders(np.zeros((0, 2)), np.zeros(0), np.zeros(0), edge, station, FRAME) == []
+
+
+def test_trunks_are_stood_on_the_ground_as_built():
+    xy = np.array([[10.0, 5.0], [20.0, 5.0], [30.0, 5.0], [40.0, 5.0]])
+    (trunks,) = scenery.trunk_colliders(xy, np.full(4, 20.0), np.full(4, 0.3), np.zeros(4), np.zeros(4), FRAME)
+    other = dataclasses.replace(trunks, name="1WALL_POWER_0")
+    base = 20.0 - FRAME.h0
+
+    def ground(xz):  # raised 6 m under one, cut 0.2 m under another, none under the last
+        return np.where(xz[:, 0] < FRAME.to_ac(15.0, 0.0, 0.0)[0], base + 6.0,
+                        np.where(xz[:, 0] < FRAME.to_ac(25.0, 0.0, 0.0)[0], base - 0.2,
+                                 np.where(xz[:, 0] < FRAME.to_ac(35.0, 0.0, 0.0)[0], base, np.nan)))
+
+    (got, same), moved = scenery.stand_trunks([trunks, other], ground)
+    assert moved == 1 and same is other  # past half a metre; nothing but trunks
+    by = (got.positions - trunks.positions).reshape(4, 2 * scenery.TRUNK_SIDES, 3)
+    assert np.allclose(by[:, :, [0, 2]], 0) and np.allclose(by[:, :, 1], [[6.0], [-0.2], [0.0], [0.0]], atol=1e-4)
+    assert (got.triangles == trunks.triangles).all() and got.positions.dtype == np.float32
 
 
 def test_buildings_get_walls_and_roofs_and_skip_the_road():

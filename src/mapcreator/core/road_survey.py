@@ -45,8 +45,12 @@ from scipy.spatial import cKDTree
 
 ATTRIBUTION_NOTE = (
     "The road authority's survey says which stretches of road have a safety barrier, on which side, of what kind, and "
-    "roughly how far from the road; and how wide the lanes are, as a range. Where in its stretch each barrier starts and "
-    "stops, and its exact distance and the lanes' exact widths inside those ranges, are estimates.")
+    "roughly how far from the road; and how wide the lanes and the sealed shoulders are, as ranges. Where in its stretch "
+    "each barrier starts and stops, and every exact distance and width inside those ranges, are estimates. The widest "
+    "shoulders are drawn narrower than they are.")
+MEASURED_NOTE = (
+    "The lanes and the sealed shoulders are as wide as the road authority measured them, where it did, but the widest "
+    "shoulders are drawn narrower than they are. How many lanes there are is OpenStreetMap's or an estimate.")
 MAPPED_NOTE = "The safety barriers a road authority has mapped stand where it maps them; their heights and shapes are typical ones."
 
 # What a side's barrier can be. "none": surveyed, and none there. "end": a barrier starts or ends somewhere in the
@@ -77,6 +81,8 @@ MOST_M = 5.0  # and no further out than this unless it was measured there
 LEVEL_STEP_M = 0.5
 FLARE_M = 10.0  # a barrier comes in to a bridge's parapet by 1 m over this
 LEVEL_M = 0.6  # the ground a coded barrier stands on is within this of the road's edge in height
+BANK_M = 0.2  # and what's just behind it (BACK_M) no more than this above it: it stands before a bank, not in it
+BACK_M = 0.3
 EASE_M = 20.0  # a barrier's distance from the road changes over this, not in a step
 
 
@@ -86,10 +92,12 @@ Band = tuple[float, float]
 @dataclass(frozen=True)
 class Side:
     """One side of a stretch: its barrier (NONE, END or one of KINDS; None where not surveyed), and in metres beyond the
-    road's edge, (least, most), where the barrier stands and how wide the sealed shoulder is (0, 0 for none)."""
+    road's edge, (least, most), where the barrier stands and how wide the sealed shoulder is (0, 0 for none). `kerb`: whether
+    the road's edge has a kerb; None where not surveyed."""
     barrier: str | None = None
     barrier_m: Band | None = None
     shoulder_m: Band | None = None
+    kerb: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -135,8 +143,8 @@ class Survey:
 @dataclass
 class Along:
     """A survey along the route, per station. Per side ("L", "R"): `barrier` (CODES, UNKNOWN), `near`/`far` its band
-    beyond the road's edge, `mapped` a mapped barrier's own distance from the centreline, `shoulder` (least, most).
-    `lane`: (least, most). NaN where the survey has none. `sources`: those whose data the route's stations took."""
+    beyond the road's edge, `mapped` a mapped barrier's own distance from the centreline, `shoulder` (least, most),
+    `kerb` 1 for a kerb and 0 for none. `lane`: (least, most). NaN where the survey has none. `sources`: those whose data the route's stations took."""
     barrier: dict[str, np.ndarray]
     near: dict[str, np.ndarray]
     far: dict[str, np.ndarray]
@@ -144,6 +152,7 @@ class Along:
     shoulder: dict[str, tuple[np.ndarray, np.ndarray]]
     lane: tuple[np.ndarray, np.ndarray]
     sources: set[str] = field(default_factory=set)
+    kerb: dict[str, np.ndarray] = field(default_factory=dict)
 
     @classmethod
     def empty(cls, n: int) -> "Along":
@@ -151,7 +160,8 @@ class Along:
             return np.full(n, np.nan)
 
         return cls({k: np.full(n, UNKNOWN, np.int8) for k in "LR"}, {k: nan() for k in "LR"}, {k: nan() for k in "LR"},
-                   {k: nan() for k in "LR"}, {k: (nan(), nan()) for k in "LR"}, (nan(), nan()))
+                   {k: nan() for k in "LR"}, {k: (nan(), nan()) for k in "LR"}, (nan(), nan()),
+                   kerb={k: nan() for k in "LR"})
 
     def arrays(self) -> dict[str, np.ndarray]:
         """For an npz file (`from_arrays` reads it back)."""
@@ -159,7 +169,7 @@ class Along:
         for k in "LR":
             out |= {f"barrier_{k}": self.barrier[k], f"near_{k}": self.near[k], f"far_{k}": self.far[k],
                     f"mapped_{k}": self.mapped[k], f"shoulder_near_{k}": self.shoulder[k][0],
-                    f"shoulder_far_{k}": self.shoulder[k][1]}
+                    f"shoulder_far_{k}": self.shoulder[k][1], f"kerb_{k}": self.kerb[k]}
         return out
 
     @classmethod
@@ -167,7 +177,8 @@ class Along:
         return cls({k: a[f"barrier_{k}"] for k in "LR"}, {k: a[f"near_{k}"] for k in "LR"},
                    {k: a[f"far_{k}"] for k in "LR"}, {k: a[f"mapped_{k}"] for k in "LR"},
                    {k: (a[f"shoulder_near_{k}"], a[f"shoulder_far_{k}"]) for k in "LR"},
-                   (a["lane_near"], a["lane_far"]), {str(v) for v in a["sources"]})
+                   (a["lane_near"], a["lane_far"]), {str(v) for v in a["sources"]},
+                   {k: a[f"kerb_{k}"] for k in "LR"})
 
 
 def _runs(mask) -> list[tuple[int, int]]:
@@ -298,6 +309,7 @@ def project(s, xy, heading, half_l, half_r, survey: Survey) -> Along:
             out.barrier[k][rows] = CODES.get(side.barrier, UNKNOWN)
             out.near[k][rows], out.far[k][rows] = side.barrier_m or (np.nan, np.nan)
             out.shoulder[k][0][rows], out.shoulder[k][1][rows] = side.shoulder_m or (np.nan, np.nan)
+            out.kerb[k][rows] = np.nan if side.kerb is None else float(side.kerb)
 
     placed = {}
     for n, st in enumerate(survey.stretches):
@@ -417,9 +429,12 @@ def _end(slope, code, mapped, at: int, other: int, reach: int, step: float, way:
 
 def notes(along: Along) -> list[str]:
     """The lines a track's ATTRIBUTION.txt says about its survey: what of it was surveyed and what is an estimate."""
-    coded = np.isfinite(along.lane[0]).any() or any(np.isfinite(along.near[k]).any() for k in "LR")
+    lane, most = along.lane
+    known = np.isfinite(lane)
+    measured = known.any() and np.array_equal(lane[known], most[known])
+    coded = (known.any() and not measured) or any(np.isfinite(along.near[k]).any() for k in "LR")
     mapped = any(np.isfinite(along.mapped[k]).any() for k in "LR")
-    return [ATTRIBUTION_NOTE] * bool(coded) + [MAPPED_NOTE] * bool(mapped)
+    return [ATTRIBUTION_NOTE] * bool(coded) + [MEASURED_NOTE] * bool(measured) + [MAPPED_NOTE] * bool(mapped)
 
 
 def beyond_edge(s, along: Along, half: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
@@ -454,22 +469,25 @@ def towards(s, beyond, fixed) -> np.ndarray:
     return np.minimum(beyond, STANDARD_M + near / FLARE_M)
 
 
-def on_level(s, rows, beyond, mapped, rise) -> np.ndarray:
+def on_level(s, rows, beyond, mapped, rise, least=STANDARD_M) -> np.ndarray:
     """How far beyond the road's edge the barrier stands at stations `rows`: `beyond`, or nearer the road where the ground
-    between is further than LEVEL_M above or below its edge, eased over EASE_M so the barrier bends and never jumps.
-    One that's `mapped` stays where it is. `rise(rows, d)`: the ground's height `d` metres beyond the edge, over it."""
+    between is further than LEVEL_M above or below its edge, or a bank starts right behind it (BANK_M), eased over EASE_M
+    so the barrier bends and never jumps.
+    One that's `mapped` stays where it is, and none comes nearer than `least`, on the verge. `rise(rows, d)`: the
+    ground's height `d` metres beyond the edge, over it."""
     rows, beyond = np.asarray(rows, int), np.asarray(beyond, float)
     out = beyond.copy()
-    bound = ~np.asarray(mapped, bool) & (beyond > STANDARD_M)
+    least = np.broadcast_to(np.asarray(least, float), beyond.shape)
+    bound = ~np.asarray(mapped, bool) & (beyond > least)
     going = bound.copy()
-    out[bound] = STANDARD_M
-    d = STANDARD_M
+    out[bound] = least[bound]
+    d = least.copy()
     while going.any():  # outwards a step at a time, as far as the ground stays level
-        d += LEVEL_STEP_M
+        d = d + LEVEL_STEP_M
         at = np.flatnonzero(going)
-        to = np.minimum(beyond[at], d)
+        to = np.minimum(beyond[at], d[at])
         with np.errstate(invalid="ignore"):
-            level = np.abs(rise(rows[at], to)) <= LEVEL_M
+            level = (np.abs(rise(rows[at], to)) <= LEVEL_M) & ~(rise(rows[at], to + BACK_M) > BANK_M)
         out[at[level]] = to[level]
         going[at] = level & (to < beyond[at])
     step = float(np.median(np.diff(s))) if len(s) > 1 else 1.0
@@ -478,7 +496,7 @@ def on_level(s, rows, beyond, mapped, rise) -> np.ndarray:
         if len(g) and bound[g].any() and (out[g] < beyond[g]).any():
             # The least of its neighbours', then their mean: never further out than its own ground allows.
             eased = uniform_filter1d(minimum_filter1d(out[g], size, mode="nearest"), size, mode="nearest")
-            out[g] = np.where(bound[g], eased, out[g])
+            out[g] = np.where(bound[g], np.maximum(eased, least[g]), out[g])
     return out
 
 

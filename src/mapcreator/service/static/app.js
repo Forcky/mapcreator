@@ -48,6 +48,8 @@
     circuitChoice: $("circuit-choice"),
     examplesLink: $("examples-link"),
     circuitInvite: $("circuit-invite"),
+    humps: $("humps-toggle"),
+    humpsChoice: $("humps-choice"),
     spectators: $("spectators-toggle"),
     spectatorsChoice: $("spectators-choice"),
     forwardLabel: $("forward-label"),
@@ -643,9 +645,10 @@
   }
 
   // Spectators are offered for a road with two ends and for a race track, once the builder can add them. A circuit on
-  // public roads has no safe rule for where they'd stand.
+  // public roads has no safe rule for where they'd stand. Speed humps are for any public road.
   function showSpectatorsChoice() {
     el.spectatorsChoice.hidden = !state.config.spectators || (isCircuit() && !state.raceTrack);
+    el.humpsChoice.hidden = !state.config.speed_humps || Boolean(state.raceTrack);
   }
 
   function labelLayouts() {
@@ -867,6 +870,7 @@
       delete job.signals;
     }
     if (el.spectators.checked && !el.spectatorsChoice.hidden) job.spectators = true;
+    if (el.humps.checked && !el.humpsChoice.hidden) job.speed_humps = true;
     await send(job, el.submit, "Build my track");
   }
 
@@ -1152,6 +1156,7 @@
     updateTrackId();
     el.circuit.checked = false; // a reload can keep the box ticked, before the page knows circuits can be built
     el.spectators.checked = false;
+    el.humps.checked = false;
     renderPoints();
     updateSubmit();
     state.map = initMap();

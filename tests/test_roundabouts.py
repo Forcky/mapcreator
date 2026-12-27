@@ -210,6 +210,61 @@ def test_a_small_ring_is_still_drawn_and_its_island_has_no_trees():
     assert not roundabouts.zone(big, 4.0).contains(shapely.Point(480.0, 0.0))  # a big island's middle may have trees
 
 
+def left_turn(radius, ring_lanes=None):
+    """`ring_network` with a route that takes the ring's first exit, a left turn: from the west, off at the north."""
+    g = ring_network(radius)
+    xy = graph.route(g, np.array([[10.0, 0.0], [450.0 + radius, radius + 175.0]])).xy
+    found = junctions.find(g, xy)
+    if ring_lanes is not None:
+        for w in found["roundabouts"][0]["ways"]:
+            w["tags"]["lanes"] = str(ring_lanes)
+    c, sec = arrays(xy)
+    return found, c, sec, roundabouts.plan(found["roundabouts"], c, sec, flat)
+
+
+@pytest.mark.parametrize("radius", [8.0, 9.0, 12.0])
+def test_a_town_s_small_ring_is_drawn_with_every_exit(radius):
+    """Most town rings are 5 to 11 m in radius (27 Dec 2026): with a big ring's flares they had no room for their exits,
+    or weren't drawn at all."""
+    (r,) = planned(radius)[3]["roundabouts"]
+    assert [x["name"] for x in r["exits"]] == ["South Road"]
+    assert shapely.Polygon(r["island"]["outline"]).area > 10.0
+
+
+@pytest.mark.parametrize("radius", [8.0, 10.0, 15.0])
+def test_a_ring_left_by_its_first_exit_is_drawn(radius):
+    """The ring's line, smoothed, started a few centimetres outside the road's edge there, and the ring was left out."""
+    found, c, sec, p = left_turn(radius)
+    assert p["skipped"] == []
+    (r,) = p["roundabouts"]
+    assert len(r["exits"]) == 2  # east and south
+
+
+@pytest.mark.parametrize("radius", [8.0, 9.0, 11.0])
+def test_a_small_ring_is_built_joined_to_the_road_with_no_hole(radius):
+    found, c, sec, rings, plan, ring, meshes, checks = built(radius)
+    assert len(rings) == 1 and len(rings[0]["exits"]) == 1
+    faults = validate.stub_failures(validate.mesh_nodes(meshes), checks)
+    assert not {k: v for k, v in faults.items() if v}
+
+
+def test_a_big_ring_keeps_its_flares():
+    (r,) = planned(30.0)[3]["roundabouts"]
+    assert r["ends"][0]["flares"]["upstream"]["radius_m"] > 3.0 and r["exits"][0]["flares"]["upstream"]["radius_m"] > 6.0
+
+
+def test_the_centre_line_stops_round_a_one_lane_ring_and_not_round_a_two_lane_one():
+    found, c, sec, p = left_turn(15.0)
+    (r,) = p["roundabouts"]
+    assert set(r["rows"]["style"]) == {"road_plain"}
+    bare = roundabouts.unlined(p["roundabouts"], c["s"])
+    at = c["s"][bare]
+    assert at[0] == pytest.approx(r["mouth"]["from_m"], abs=1.0) and at[-1] == pytest.approx(r["mouth"]["to_m"], abs=1.0)
+    found, c, sec, p = left_turn(15.0, ring_lanes=2)
+    assert set(p["roundabouts"][0]["rows"]["style"]) == {"road"}
+    assert not roundabouts.unlined(p["roundabouts"], c["s"]).any()
+
+
 def test_a_power_pole_on_a_big_islands_edge_is_left_out_and_one_in_its_middle_stays():
     """Dec 2026, near Bungendore: a mapped pole 3 m in from an island's kerb failed the finished track's checks."""
     from mapcreator.core import power
@@ -240,7 +295,7 @@ def test_side_roads_stubs_keep_off_the_ring():
 def test_the_ring_island_and_exit_are_built_and_pass_the_stub_checks():
     found, c, sec, rings, plan, ring, meshes, checks = built()
     names = {m.name for m in meshes}
-    assert {"1ROAD_RB0_000", "1ROAD_RB0_T", "1ROAD_RB0_K", "1GRASS_RB0_I", "1GRASS_RB0_V000L", "1ROAD_JR0_000"} <= names
+    assert {"1ROAD_RB0_000", "1ROAD_RB0_TN", "1ROAD_RB0_K", "1GRASS_RB0_I", "1GRASS_RB0_V000L", "1ROAD_JR0_000"} <= names
     assert not any(n.startswith("1GRASS_RB0_V") and n.endswith("R") for n in names)  # no verge on the island's side
     faults = validate.stub_failures(validate.mesh_nodes(meshes), checks)
     assert faults and all(v == [] for v in faults.values())
@@ -288,7 +343,8 @@ def test_the_road_s_island_side_loses_its_verge_and_edge_line_between_the_ring_s
     assert ring.cut["R"][a:b].all() and not ring.cut["R"][:a].any() and not ring.cut["R"][b:].any()
     assert ring.edge_break["R"][a + 1:b].all() and not ring.edge_break["L"].any()
     road = [m for m in meshes if m.name.startswith("1ROAD_RB0_0")]
-    inside = textures.edge_line_u("road_marked") + mesh.EDGE_BREAK_MARGIN_U
+    assert {m.material for m in road} == {"road_plain"}  # one lane round: no line down its middle
+    inside = textures.edge_line_u("road_plain") + mesh.EDGE_BREAK_MARGIN_U
     u = np.concatenate([m.uvs[:, 0] for m in road])
     assert np.isclose(u, 1.0 - inside, atol=1e-6).any()  # the ring's island-side edge: no line
     assert np.isclose(u, 0.0, atol=1e-6).any()  # its outer edge keeps the painted line
@@ -315,6 +371,31 @@ def test_a_faulty_ring_is_left_out_whole_and_a_faulty_exit_alone():
 
     _, rings_kept, _, _, dropped_rings = roundabouts.settle(([], rings), build, check_ring)
     assert rings_kept == [] and dropped_rings[0]["faults"] == ["joining: seam"]
+
+
+def test_what_can_t_be_built_is_left_out_and_never_fails_the_build():
+    _, _, _, p = divided()
+    (r,) = p["roundabouts"]
+
+    def build(state, bad=("joining",)):
+        for ring in state[1]:
+            for sp in ring["splitters"]:
+                if sp["end"] in bad:
+                    raise roundabouts.RingFault(ring["id"], f"its {sp['end']} splitter isn't simple", splitter=sp["end"])
+        return state
+
+    _, (kept,), result, _, dropped = roundabouts.settle(([], [r]), build, lambda *a: {})
+    assert [sp["end"] for sp in kept["splitters"]] == ["leaving"] and result[1] == [kept]
+    joining = next(sp for sp in r["splitters"] if sp["end"] == "joining")
+    assert [(d["reason"], d["junction"]) for d in dropped] == [("build", joining["junction"])]
+
+    def no_ring(state):
+        if state[1]:
+            raise roundabouts.RingFault(state[1][0]["id"], "no room for its island inside the kerb")
+        return state
+
+    _, kept, _, _, dropped = roundabouts.settle(([], [r]), no_ring, lambda *a: {})
+    assert kept == [] and [d["faults"] for d in dropped] == [["no room for its island inside the kerb"]]
 
 
 def test_masks_and_gate_intervals_cover_the_ring_s_stretch_of_the_road():
@@ -528,6 +609,25 @@ def test_a_town_ring_is_kerbed_and_the_route_s_kerb_carried_to_its_mouths_and_al
     assert ring.stats["kerbed"] == 1 and ring.stats["kerb_returns"] == 2
 
 
+def test_the_route_s_kerbs_run_on_past_a_ring_that_isn_t_drawn():
+    from mapcreator.core import kerbs
+
+    s = np.arange(200.0)
+    full = np.ones(200)
+    full[90:120] = 0.0
+    right = full.copy()
+    right[120:] = 0.0  # no kerb on the right past the ring: nothing to carry it on to
+    path = np.where(s < 100, 2.0, 3.0)
+    on = {"L": full, "R": right}
+    k = kerbs.Kerbs(on, {"L": path, "R": path}, {"L": path, "R": path},
+                    {"L": np.zeros(200, bool), "R": np.zeros(200, bool)})
+    out = roundabouts.kerb_through([(100, 110)], k, s)
+    assert out.k["L"].min() == 1.0 and out.path["L"][95] == 2.0 and out.path["L"][115] == 3.0
+    np.testing.assert_array_equal(out.k["R"], right)
+    assert roundabouts.kerb_through([(30, 40)], k, s) is k and roundabouts.kerb_through([], k, s) is k
+    assert roundabouts.kerb_through([(100, 110)], None, s) is None
+
+
 def test_an_untown_ring_is_left_as_it_was():
     from mapcreator.core import kerbs
 
@@ -694,6 +794,24 @@ def test_a_divided_approach_s_other_carriageway_is_planned_with_a_splitter_islan
     assert m["R"][sps["leaving"]["road_rows"][1]] and m["R"][sps["joining"]["road_rows"][1]]
 
 
+def test_a_carriageway_s_outer_edge_keeps_off_the_ring_past_where_it_leaves(monkeypatch):
+    """Margaret River's Boodjidup Road Rotary: the edge grazed the ring's next vertex, and once rounded to the mesh's
+    vertices the two crossed, which failed the build."""
+    def least():
+        _, _, _, p = divided(radius=36.0, gap=9.0, into_deg=-15.0)
+        out = []
+        for sp in p["roundabouts"][0]["splitters"]:
+            ji, jo = sp["ring_rows"]
+            ring = np.asarray(sp["paved"], float)[-(len(sp["inner"]) - 2) - abs(jo - ji):-(len(sp["inner"]) - 2)]
+            out.append(shapely.LineString(np.asarray(sp["outer"], float)[:, :2]).distance(shapely.LineString(ring)))
+        return out
+
+    near, = least()
+    assert roundabouts.SPLIT_RING_CLEAR_M <= near < 0.05
+    monkeypatch.setattr(roundabouts, "SPLIT_RING_CLEAR_M", near + 0.01)
+    assert all(d > near + 0.005 for d in least())  # nearer than allowed: it leaves the ring elsewhere, or isn't drawn
+
+
 def test_carriageways_too_close_for_an_island_are_left_as_before():
     found, c, sec, p = divided(gap=5.0)
     (r,) = p["roundabouts"]
@@ -717,7 +835,7 @@ def divided_built(town=False):
 def test_a_splitter_and_its_carriageway_are_built_joined_to_the_road_and_ring_with_no_hole():
     found, c, sec, rings, plan, ring, meshes, checks = divided_built()
     names = {m.name for m in meshes}
-    assert {"1ROAD_RB0_S", "1ROAD_RB0_SK", "1GRASS_RB0_I"} <= names
+    assert {"1ROAD_RB0_SN", "1ROAD_RB0_SK", "1GRASS_RB0_I"} <= names
     faults = validate.stub_failures(validate.mesh_nodes(meshes), checks)
     assert ("ring", 0, "splitter_leaving_paved") in faults and all(v == [] for v in faults.values()), faults
     holes = validate.ground_holes(validate.mesh_nodes(meshes), near_m=40.0)[0]

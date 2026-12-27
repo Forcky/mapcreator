@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core import kerbs, package, signals, street_lights as sl, stub_closures, validate
+from mapcreator.core import bridges, kerbs, package, signals, street_lights as sl, stub_closures, validate
 from mapcreator.core.layout import RoadModel
 from mapcreator.core.scene import LocalFrame, Mesh, Scene
 from mapcreator.pipeline import mesh_stage, scenery_stage, track_stage
@@ -152,6 +152,70 @@ def test_no_column_stands_on_the_road_as_built():
     assert not paved(np.array([[p.e, p.n] for p in lights])).any()
 
 
+# -- where cars run wide -----------------------------------------------------------------------------------------------
+
+def bend(radius, a=150, b=200):
+    k = np.zeros(N)
+    k[a:b + 1] = 1.0 / radius
+    return k
+
+
+def test_cars_run_wide_outside_a_bend_well_under_the_limit_and_a_little_past_it():
+    flat = np.zeros(N)
+    got = sl.runs_wide(S, bend(25.0), flat, np.full(N, 60.0))  # a left-hander for about 33 km/h
+    assert not got["L"].any()
+    on = np.flatnonzero(got["R"])
+    assert on[0] == pytest.approx(150 - sl.RUN_OUT_M, abs=5) and on[-1] == pytest.approx(200 + sl.RUN_OUT_M, abs=5)
+    assert sl.runs_wide(S, -bend(25.0), flat, np.full(N, 60.0))["L"].any()
+    # A bend for 47 km/h: under 80% of 60, not of 50, which is also what a street with no limit is taken to have.
+    for limit, wide in ((60.0, True), (50.0, False), (np.nan, False)):
+        assert sl.runs_wide(S, bend(49.0), flat, np.full(N, limit))["R"].any() == wide
+    assert not sl.runs_wide(S, bend(25.0, 150, 153), flat)["R"].any()  # a kink in the centreline
+
+
+def test_cars_run_wide_all_along_a_roundabout_s_arc_on_its_outer_side():
+    got = sl.runs_wide(S, np.zeros(N), np.zeros(N), arcs=[("L", 100, 140)])
+    assert np.flatnonzero(got["L"]).tolist() == list(range(100 - int(sl.RUN_OUT_M), 141 + int(sl.RUN_OUT_M)))
+    assert not got["R"].any()
+
+
+@pytest.mark.parametrize("tags,arm", [(RESIDENTIAL, 3.0), ({"highway": "secondary"}, 4.5)])
+def test_a_column_where_cars_run_wide_stands_past_the_footpath_with_a_longer_arm(tags, arm):
+    wide = {"L": S <= 100.0, "R": np.zeros(N, bool)}
+    seen = []
+
+    def ground(e, n):
+        seen.append((e, n))
+        return 11.5 if e < 50.0 else np.nan
+
+    lights, missed = sl.place(planned(tags, wide=wide), road(), ground=ground)
+    back = [p for p in lights if p.set_back]
+    assert missed == 0 and back and {id(p) for p in back} == {id(p) for p in lights if p.side == "L" and p.i <= 100}
+    for p in back:
+        assert p.n == pytest.approx(4.0 + kerbs.CHANNEL_M + sl.SET_BACK_M) and p.kind.arm_m == arm
+        # On the ground as built; where that has a hole, on the footpath as the kerbs have it.
+        assert p.h == pytest.approx(11.5) if p.e < 50.0 else 10.0 < p.h < 10.5
+    assert all(p.kind in (sl.MAIN, sl.LOCAL) for p in lights if not p.set_back)
+    made = sl.build(lights, missed, FRAME)
+    assert made.stats["set_back"] == len(back) == sum("set_back" in d for d in made.records(S))
+    assert made.stats["local"] + made.stats["main"] == len(lights)
+
+
+def test_on_a_verge_too_it_stands_further_back():
+    wide = {side: np.ones(N, bool) for side in "LR"}
+    p = planned({"highway": "trunk", "lit": "yes"}, kerb=weights(0.0, 0.0), wide=wide)
+    (first, *_), _ = sl.place(p, road(weights(0.0, 0.0)))
+    assert abs(first.n) == pytest.approx(4.0 + sl.VERGE_BACK_M) and first.kind.arm_m == 4.5
+
+
+def test_the_plan_s_file_keeps_where_cars_run_wide_and_one_from_before_it_has_none():
+    wide = {"L": S < 50.0, "R": S > 300.0}
+    a = planned(wide=wide).arrays()
+    got = sl.Plan.from_arrays(a).wide
+    assert (got["L"] == wide["L"]).all() and (got["R"] == wide["R"]).all()
+    assert sl.Plan.from_arrays(planned().arrays()).wide is None
+
+
 # -- meshes ------------------------------------------------------------------------------------------------------------
 
 def built(tags):
@@ -242,6 +306,63 @@ def test_the_track_stage_places_them_clear_of_trees_and_signs_and_writes_where(t
     assert not (out / track_stage.STREET_LIGHTS).exists()  # a stale one from an earlier run goes
 
 
+def flat(name, x0, x1, y0, y1, h):
+    corner = FRAME.to_ac(np.array([x0, x1, x0, x1], float), np.array([y0, y0, y1, y1], float), np.full(4, float(h)))
+    return Mesh(name, "x", corner.astype(np.float32), np.tile(np.float32([0, 1, 0]), (4, 1)),
+                np.zeros((4, 2), np.float32), np.array([[0, 1, 2], [1, 3, 2]]))
+
+
+def beside_a_house(tmp_path, monkeypatch, p, *more):
+    """The lights the track stage makes of the plan `p` on a flat street with raised ground beside it and a house, and
+    the meshes `more`."""
+    lights, build = [], sl.build
+    monkeypatch.setattr(sl, "build", lambda got, *rest: lights.extend(got) or build(got, *rest))
+    work = WorkDir(tmp_path)
+    np.savez(work.stage(mesh_stage.STAGE) / mesh_stage.STREET_LIGHTS, **p.arrays())
+    r, zero = road(), np.zeros(N)
+    c = {"s": S, "xy": r.xy, "z": r.z, "heading": r.heading}
+    sec = {"half_left": HALF, "half_right": HALF, "slope_left": zero, "slope_right": zero}
+    model = RoadModel.from_arrays(S, r.xy, r.z, zero, zero, zero, HALF, HALF, zero, zero, False)
+    out = tmp_path / track_stage.STAGE
+    out.mkdir(exist_ok=True)
+    scene = Scene(FRAME, [flat("1GRASS_T000", 0, 400, 4, 40, 10.75), flat("1FOOTWAY_000A", 0, 400, 4, 6, 10.25),
+                          flat("BUILDING_ROOF_RED_E0N", 20, 32, 6.2, 20, 16.0), *more])
+    track_stage._street_lights(work, c, sec, r.kerbs, [scene], {}, [model], out)
+    return lights, json.loads((out / track_stage.STREET_LIGHTS).read_text())
+
+
+def test_a_column_set_back_stands_on_the_built_ground_and_never_in_a_building(tmp_path, monkeypatch):
+    wide = {"L": np.ones(N, bool), "R": np.zeros(N, bool)}
+    (first, second, *_), told = beside_a_house(tmp_path, monkeypatch, planned(wide=wide))
+    assert first.side == "L" and first.set_back and not 19.8 < first.e < 32.2  # due at 25 m, in the house
+    assert second.e == pytest.approx(75.0) and second.n == pytest.approx(4.0 + kerbs.CHANNEL_M + sl.SET_BACK_M)
+    assert second.h == pytest.approx(10.75) and told["drawn"][1]["set_back"] and told["set_back"] == told["lights"]
+
+
+def test_columns_set_back_and_mapped_ones_both_stand_on_the_built_ground(tmp_path, monkeypatch):
+    """A mapped one at its own place, in an awning's shade or not, and the rest where the rule has them."""
+    wide = {"L": S > 200, "R": np.zeros(N, bool)}
+    p = with_columns([(25.0, 7.0, 6.5, 1.5)], planned(wide=wide))
+    lights, told = beside_a_house(tmp_path, monkeypatch, p)
+    (real,), back = [q for q in lights if q.mapped], [q for q in lights if q.set_back]
+    assert (real.e, real.n, real.h) == (25.0, 7.0, pytest.approx(10.75)) and not real.set_back
+    assert back and all(q.h == pytest.approx(10.75) and q.e > 200 for q in back)
+    assert told["mapped"] == 1 and told["set_back"] == len(back)
+
+
+def test_no_column_stands_in_a_street_drawn_on_the_ground_beside_the_road(tmp_path, monkeypatch):
+    """In Brisbane (Dec 2026) one in thirty stood in the asphalt of a street alongside."""
+    street = flat("1GRASS_T001", 65, 85, 4, 12, 10.75)
+    street.material = "terrain_street"
+    in_it = {}
+    for name, more in (("grass", ()), ("street", (street,))):
+        (tmp_path / name).mkdir()
+        _, told = beside_a_house(tmp_path / name, monkeypatch, planned(), *more)
+        in_it[name] = sum(64.9 < d["e"] < 85.1 and d["n"] > 0 for d in told["drawn"])
+        assert told["no_clear_place"] == 0
+    assert in_it == {"grass": 1, "street": 0}
+
+
 # -- mapped columns ----------------------------------------------------------------------------------------------------
 
 def with_columns(columns, p=None, half=HALF):
@@ -261,6 +382,44 @@ def test_mapped_columns_stand_at_their_own_places_and_the_rule_lights_only_what_
     assert ruled and min(ruled) > 100.0 + sl.COVER_M - sl.MAX_SHIFT_M
     built = sl.build(lights, missed, FRAME)
     assert built.stats["mapped"] == 2 and built.records(S)[0]["height_m"] == 12.0
+
+
+@pytest.mark.parametrize("tags, half, kind", [(RESIDENTIAL, HALF, sl.LOCAL), ({"highway": "primary"}, HALF, sl.MAIN)])
+def test_a_column_of_unknown_height_and_arm_has_its_road_s_usual_ones(tags, half, kind):
+    p = with_columns([(50.0, 7.0, np.nan, np.nan), (100.0, 7.0, 5.0, 0.0)], planned(tags))
+    assert p.columns.shape[0] == 2 and not np.isnan(p.columns).any()
+    first, second = (q for q in sl.place(p, road())[0] if q.mapped)
+    assert (first.kind.height_m, first.kind.arm_m) == (kind.height_m, kind.arm_m)
+    assert (second.kind.height_m, second.kind.arm_m) == (5.0, sl.POST_TOP_ARM_M)
+
+
+def test_the_councils_lights_go_through_the_mirror_to_their_own_regions(tmp_path):
+    from types import SimpleNamespace
+
+    from mapcreator import regions
+    from mapcreator.providers.councils import kerb_lines as kl
+    from mapcreator.providers.councils import street_lights as csl
+
+    perth = csl.rows([({"LIGHT_CATEGORY": "Pole singl"}, {"x": 391000.0, "y": 6463000.0}),
+                      ({"LIGHT_CATEGORY": "Heritage l"}, {"x": 391020.0, "y": 6463000.0}),
+                      ({"LIGHT_CATEGORY": "Bollard"}, {"x": 391030.0, "y": 6463000.0}),
+                      ({"LIGHT_CATEGORY": "Pole singl"}, {})], csl.PERTH_POLES)
+    launceston = csl.rows([({}, {"x": 511000.0, "y": 5411000.0})])
+    path = tmp_path / "kerbs.sqlite"
+    kl.write_mirror(path, {}, {}, lights={csl.PERTH_LIGHTS: perth, csl.LAUNCESTON_LIGHTS: launceston})
+    settings = SimpleNamespace(kerb_lines=str(path))
+    box = (390900.0, 6462900.0, 391100.0, 6463100.0)
+    got = regions.australia(50).street_lights([box, box], settings)  # in two boxes, once
+    assert np.array_equal(got, [(391000, 6463000, np.nan, np.nan), (391020, 6463000, csl.POST_TOP_M, 0)],
+                          equal_nan=True)
+    assert regions.australia(50).street_lights_attribution.holder == "City of Perth"
+    assert len(regions.TASMANIA.street_lights([(510900.0, 5410900.0, 511100.0, 5411100.0)], settings)) == 1
+    assert regions.TASMANIA.street_lights_attribution.holder == "City of Launceston"
+    assert regions.TASMANIA.street_lights([(526000.0, 5251000.0, 526500.0, 5251500.0)], settings) is None  # Hobart
+    old = tmp_path / "old.sqlite"
+    kl.write_mirror(old, {}, {})
+    assert regions.australia(50).street_lights([box], SimpleNamespace(kerb_lines=str(old))) is None
+    assert regions.australia(50).street_lights([box], SimpleNamespace(kerb_lines="")) is None
 
 
 def test_columns_light_a_road_the_rule_leaves_dark():
@@ -291,6 +450,26 @@ def test_a_mapped_column_moves_only_as_far_as_it_must_and_goes_if_that_isn_t_eno
     assert light.n >= 7.0  # never towards the road
     lights, missed = sl.place(p, road(), on_road=lambda en: np.ones(len(en), bool))
     assert not lights and missed == 1
+
+
+def test_a_mapped_column_on_a_bridge_stands_on_its_parapet_at_the_deck_s_height():
+    """The ground at its place is the river's, 12 m down; one mapped well past the parapet lights the road below."""
+    p = with_columns([(50.0, 7.5, 6.5, 1.5), (100.0, -12.0, 6.5, 1.5), (200.0, 7.5, 6.5, 1.5)])
+    deck = {side: (S >= 30.0) & (S <= 120.0) for side in "LR"}
+    lights, missed = sl.place(p, road(), ground=lambda e, n: -2.0 if e < 150.0 else 10.0, parapets=deck)
+    assert missed == 1 and [q.e for q in lights] == [50.0, 200.0]
+    on, past = lights
+    strip = HALF[0] + bridges.KERB_M  # the kerb strip is drivable, so the column's collider keeps off it
+    assert strip + on.kind.column_d / 2 < on.n < strip + bridges.PARAPET_W
+    assert on.h == pytest.approx(10.0 + bridges.KERB_RISE_M) and on.mapped and past.n == 7.5
+
+
+@pytest.mark.parametrize("below, arm, moved", [(1.0, 1.5, 0.0), (3.0, 0.2, 0.0), (3.0, 1.5, 1.0), (3.0, 4.5, None)])
+def test_a_mapped_column_down_a_bank_never_hangs_its_lantern_low_over_the_road(below, arm, moved):
+    """It moves out until the lantern is off the road, and goes where that's too far."""
+    p = with_columns([(50.0, HALF[0] + 1.0, 6.5, arm)])
+    lights, missed = sl.place(p, road(), ground=lambda e, n: 10.0 - below)
+    assert ([q.shift_m for q in lights], missed) == (([], 1) if moved is None else ([moved], 0))
 
 
 def test_a_mapped_column_stands_clear_of_a_mouth_the_road_as_built_doesn_t_cover():
@@ -328,6 +507,131 @@ def test_a_map_that_can_t_be_read_leaves_the_rule_s_lights(caplog):
         street_lights=lambda boxes, settings: np.ones((1, 4)), street_lights_attribution="credit"), None, c)
     assert len(got) == 1 and credits == ["credit"]
     assert mesh_stage.street_light_columns(SimpleNamespace(), None, c) == ((), [])
+
+
+# -- OpenStreetMap's lights --------------------------------------------------------------------------------------------
+
+def with_traced(columns, p=None, half=HALF):
+    r = road()
+    return sl.with_traced(p, S, r.xy, r.heading, half, half, columns)
+
+
+def traced(*xs, n=6.0):
+    """OSM's lights at these places along the road, their heights and arms not known."""
+    return [(x, n if k % 2 else -n, np.nan, np.nan) for k, x in enumerate(xs)]
+
+
+def test_a_run_of_osm_s_lights_stand_at_their_own_places_and_the_rule_takes_over_past_its_ends():
+    p = with_traced(traced(100, 140, 180, 220), planned())
+    assert np.flatnonzero(~p.lit).tolist() == list(range(75, 246))
+    lights, _ = sl.place(p, road())
+    assert [(q.e, q.n) for q in lights if q.mapped] == [(100, -6), (140, 6), (180, -6), (220, 6)]
+    ruled = [q.e for q in lights if not q.mapped]
+    assert min(ruled) < 100 and max(ruled) > 300
+    assert min(abs(e - x) for e in ruled for x in (100, 220)) >= sl.TRACED_EDGE_M - sl.MAX_SHIFT_M
+    assert {q.kind.height_m for q in lights} == {sl.LOCAL.height_m}
+
+
+@pytest.mark.parametrize("columns", [
+    [], traced(100, 140, 180),  # too few
+    traced(20, 60, 100, 200, 240, 280),  # too few either side of a gap
+    traced(100, 140, 180, 220, n=4.0 + sl.COLUMN_REACH_M + 1), traced(100, 140, 180, 220, n=0.5)])  # another road's; on it
+def test_a_few_of_osm_s_lights_or_another_road_s_change_nothing(columns):
+    p = planned()
+    assert with_traced(columns, p) is p
+    assert with_traced(columns, None) is None
+
+
+def test_osm_s_lights_light_a_road_the_rule_leaves_dark_and_may_stand_a_little_inside_its_edge():
+    p = with_traced(traced(100, 140, 180, 220, n=4.0 - sl.TRACED_INSIDE_M + 0.1))
+    assert not p.lit.any() and len(p.columns) == 4
+    lights, _ = sl.place(p, road(weights(0.0, 0.0)), on_road=lambda en: np.abs(en[:, 1]) < 3.0)
+    assert len(lights) == 4 and all(q.mapped and abs(q.n) > 3.0 for q in lights)  # moved off the road as built
+
+
+def test_a_council_s_lights_stand_first_and_osm_s_only_far_from_them():
+    council = with_columns([(20.0, 7.0, 10.0, 3.0)], planned())
+    p = with_traced(traced(40, 80, 120, 160, 200, 240, 280), council)
+    assert p.columns[0].tolist() == council.columns[0].tolist()  # so the first are the council's, for the lists
+    assert p.columns[1:, 2].tolist() == [160, 200, 240, 280]
+    near = with_traced(traced(40, 60, 80, 100), council)
+    assert near is council
+
+
+def test_osm_s_lights_come_from_the_index_with_their_heights_and_only_those_on_a_column(tmp_path, monkeypatch, caplog):
+    from types import SimpleNamespace
+
+    from pyproj import Transformer
+
+    from mapcreator import regions
+    from mapcreator.providers.base import LONLAT_CRS
+    from mapcreator.providers.osm import features, index
+
+    east, north = 500_000.0, 5_800_000.0
+    to = Transformer.from_crs(28355, LONLAT_CRS, always_xy=True)
+    lamps = [{}, {"height": "10.5 m", "lamp_mount": "bent_mast"}, {"height": "tall", "lamp_mount": "straight_mast"},
+             {"height": "0"}, {"support": "power_pole"}, {"lamp_mount": "high_mast"}, {"support": "wall"},
+             {"tunnel": "yes"}, {"lamp_type": "floodlight"}, {"disused": "yes"}, {"indoor": "no"}]
+    nodes = []
+    for k, tags in enumerate(lamps):
+        lon, lat = to.transform(east + 20 * k, north)
+        nodes.append(f'<node id="{k + 1}" lon="{lon:.7f}" lat="{lat:.7f}"><tag k="highway" v="street_lamp"/>'
+                     + "".join(f'<tag k="{a}" v="{b}"/>' for a, b in tags.items()) + "</node>")
+    source, out = tmp_path / "x.osm", tmp_path / "i.sqlite"
+    source.write_text('<osm version="0.6">' + "".join(nodes) + "</osm>", encoding="utf-8")
+    index.build_index(source, out, reader="xml")
+    boxes = [(east - 5, north - 5, east + 205, north + 5), (east + 15, north - 5, east + 45, north + 5)]  # overlapping
+    for region in (regions.australia(55), regions.TASMANIA):
+        got = region.traced_lights(boxes, SimpleNamespace(osm_index=str(out)))
+        assert np.round((got[:, 0] - east) / 20).tolist() == [0, 1, 2, 3, 4, 10]
+        nan = np.nan
+        assert np.array_equal(got[:, 2:], [(nan, nan), (10.5, nan), (nan, 0), (nan, nan), (nan, nan), (nan, nan)],
+                              equal_nan=True)
+    lights = regions.australia(55).traced_lights
+    assert lights(boxes, SimpleNamespace(osm_index="")) is None
+    # An index from before they were kept: the rule alone.
+    monkeypatch.setattr(features, "query", lambda *a: (_ for _ in ()).throw(index.IndexUnavailable("old")))
+    assert lights(boxes, SimpleNamespace(osm_index=str(out))) is None and "old" in caplog.text
+
+
+def test_osm_s_lights_that_can_t_be_read_leave_the_rule_s(caplog):
+    from types import SimpleNamespace
+
+    def down(boxes, settings):
+        raise OSError("no such file")
+
+    c = {"xy": np.column_stack([S, np.zeros(N)])}
+    assert len(mesh_stage.traced_lights(SimpleNamespace(traced_lights=down), None, c)) == 0
+    assert "spaced by the rule" in caplog.text
+    assert len(mesh_stage.traced_lights(SimpleNamespace(), None, c)) == 0
+    assert len(mesh_stage.traced_lights(SimpleNamespace(traced_lights=lambda b, s: np.ones((2, 4))), None, c)) == 2
+
+
+def test_a_track_with_a_council_s_lights_and_osm_s_credits_both_and_ships_the_list_of_them(tmp_path):
+    from mapcreator.providers.base import OSM_STREET_LIGHTS
+    from mapcreator.providers.councils import street_lights as csl
+    from mapcreator.regions import australia
+
+    at = np.array([500_000.0, 5_800_000.0])
+    c = {"s": S, "xy": np.column_stack([S, np.zeros(N)]) + at, "heading": np.zeros(N)}
+    sec = {"half_left": HALF, "half_right": HALF}
+    moved = lambda rows: [(e + at[0], n + at[1], h, a) for e, n, h, a in rows]  # noqa: E731
+    council = sl.with_columns(planned(), S, c["xy"], c["heading"], HALF, HALF, moved([(20.0, 7.0, 10.0, 3.0)]))
+    credit, run = csl.ATTRIBUTIONS[csl.LAUNCESTON_LIGHTS], moved(traced(200, 240, 280, 320))
+    listed = tmp_path / "combined_street_lights.geojson"
+
+    def added(plan, credits, lights):
+        return mesh_stage.with_traced_lights(plan, credits, lights, c, sec, australia(55), tmp_path)
+
+    assert added(council, [credit], ()) == (council, [credit])
+    assert added(council, [credit], run[:3]) == (council, [credit])  # too few to use
+    plan, credits = added(planned(), [], run)  # OSM's alone: credited, and no list to ship
+    assert len(plan.columns) == 4 and credits == [OSM_STREET_LIGHTS] and not listed.exists()
+    plan, credits = added(council, [credit], run)
+    assert len(plan.columns) == 5 and credits == [credit, OSM_STREET_LIGHTS]
+    doc = json.loads(listed.read_text(encoding="utf-8"))
+    assert [f["properties"]["sources"][0] == credit.dataset for f in doc["features"]] != [] and len(doc["features"]) == 5
+    assert len(doc["sources"]) == 2 and doc["features"][0]["properties"]["height_m"] == 10.0
 
 
 # -- roundabouts -------------------------------------------------------------------------------------------------------

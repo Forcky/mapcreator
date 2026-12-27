@@ -223,9 +223,9 @@ def test_a_road_off_the_middle_of_its_own_kerbs_is_centred_between_them():
     # Further off than the map's line can be: the rest is the road's own (a parking lane).
     p = plan_of(council=lambda boxes: lines((kl.OUTER, 8.0), (kl.OUTER, -3.0)))
     assert faces(p) == pytest.approx((8.0 - kerbs.COUNCIL_CENTRE_M, 3.0 + kerbs.COUNCIL_CENTRE_M), abs=0.05)
-    # Where a source doesn't tell a road's own kerbs from its islands', they stay where they are, as Hobart's do.
+    # So is one whose source doesn't tell a road's own kerbs from its islands'.
     p = plan_of(council=lambda boxes: lines((kl.KERB, 5.0), (kl.KERB, -2.8)))
-    assert faces(p) == pytest.approx((5.0, 2.8), abs=0.05)
+    assert faces(p) == pytest.approx((3.9, 3.9), abs=0.05)
 
 
 def test_a_road_with_one_kerb_missing_for_a_while_moves_as_beside_it():
