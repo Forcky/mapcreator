@@ -543,7 +543,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 - **To check in game:** the lines from a distance (they're 25 mm over the ground), and whether an oval's green suits the grass round it in every season.
 - **They lie on the ground as the height data has it**, so a court on a slope slopes, and an oval cut into a hill isn't quite level.
-- **No fences are made up** round tennis courts, and no rails round ovals: only those OSM maps are there (`core/mapped_fences.py`).
+- **A tennis court with no fence mapped gets one made up** (`docs/ac-format.md`), so an open court has a fence it shouldn't: 7 in 100 of Australia's courts have theirs mapped, and about 7 in 10 of a club's in Geelong, where nearly every yard's is. It has no gate, and is as high beside the court as behind it. None is made up round netball and basketball courts, and no rails round ovals.
 - **No floodlights, grandstands, scoreboards or cricket nets' cages.** Baseball diamonds, bowling greens, skate parks and athletics tracks have their ground at most.
 - **In a region with no ground classes** a sports ground has its posts and lines, but no ground of its own.
 

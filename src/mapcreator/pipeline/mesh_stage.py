@@ -218,6 +218,7 @@ def _city_ground(region, settings: Settings, xy: np.ndarray, paths: dict[str, li
         sealed += paths[streets_core.SEALED]
         bare += paths[streets_core.BARE]
     pitches = mapped_sports_grounds(region, settings, xy)
+    pitches += sports_grounds.run_offs(pitches, shapely.LineString(xy), yards + sealed + bare)
     yards += sports_grounds.grounds(pitches, sports_grounds.CONCRETE)
     sealed += sports_grounds.grounds(pitches, sports_grounds.SEALED)
     bare += sports_grounds.grounds(pitches, sports_grounds.BARE)
@@ -1335,14 +1336,20 @@ def mapped_fences(region, settings: Settings, c, sec) -> tuple[list, shapely.Geo
     return [f for f in found if near.intersects(f.line)], near
 
 
+def court_fences(region, settings: Settings, c, mapped: list) -> list:
+    """The fences round the tennis courts beside the route that have none `mapped` (`core.sports_grounds.fences`)."""
+    return sports_grounds.fences(mapped_sports_grounds(region, settings, c["xy"]), [f.line for f in mapped])
+
+
 def _mapped_fences(region, settings: Settings, c, sec, kerbs, frame: LocalFrame, state: str, meshes: list, *, zones: list,
                    blocked: np.ndarray, yards: list = ()) -> tuple[mapped_core.Built, list]:
     """The fences, walls and hedges mapped beside the route (`core.mapped_fences`), on the ground as built, and the
     post-and-wire ones as `fences.Run`s. `kerbs`: the kerbs and footpaths as built, or None; `state`: the police cars' code;
     `zones` and `blocked` as `_fences` has them; `yards`: the lines of those made up between houses (`core.yard_fences`),
-    built with the mapped ones. What can't be read costs the fences, not the track."""
+    built with the mapped ones, as tennis courts' are. What can't be read costs the fences, not the track."""
     found, corridor = mapped_fences(region, settings, c, sec)
-    if not found and not yards:
+    courts = court_fences(region, settings, c, found)
+    if not (found or yards or courts):
         return mapped_core.Built(), []
     footprints = []
     if region.buildings is not None:
@@ -1351,6 +1358,7 @@ def _mapped_fences(region, settings: Settings, c, sec, kerbs, frame: LocalFrame,
         except Exception as e:  # noqa: BLE001 - nor do the buildings
             log.warning("mapped fences not matched to the buildings: footprints unavailable (%s: %s)", type(e).__name__, e)
     settled = mapped_core.settled(found, c["xy"], footprints, state) + [mapped_core.made_up(line, state) for line in yards]
+    settled += [mapped_core.round_a_court(line, sports_grounds.FENCE_M) for line in courts]
     if not settled:
         return mapped_core.Built(), []
     verge = {side: np.full(len(c["s"]), mesh.VERGE_M) for side in "LR"}
