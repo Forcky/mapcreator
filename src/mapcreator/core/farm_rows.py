@@ -219,6 +219,14 @@ def _region(farm: Farm, spec: Spec, reach: shapely.Geometry, blocked: shapely.Ge
     return shapely.difference(region, blocked) if blocked is not None and not region.is_empty else region
 
 
+def within_reach(farms: list[Farm], centre_xy: np.ndarray) -> bool:
+    """Whether any of them is large and near enough for `strips` or `trees` to draw something on, if nothing's in the
+    way there."""
+    line = shapely.LineString(centre_xy)
+    return any(f.kind in SPECS and f.polygon.area >= MIN_AREA_M2 and shapely.dwithin(line, f.polygon, REACH_M)
+               for f in farms)
+
+
 def strips(farms: list[Farm], centre_xy: np.ndarray, blocked: shapely.Geometry | None,
            trunks_xy: np.ndarray) -> dict[str, Rows]:
     """The vine, berry and crop rows by kind, and the orchards' past FRONT_M, in lengths of CELL_M (twice that past

@@ -40,7 +40,7 @@ from PIL import Image, ImageDraw
 from scipy.ndimage import uniform_filter1d
 
 from mapcreator.core import kerbs as kerbs_core
-from mapcreator.core import lettering, posted_signs
+from mapcreator.core import lettering, own_legs, posted_signs
 from mapcreator.core.scene import MAX_VERTICES, Z_SIGN, LocalFrame, Mesh
 
 # (radius up to, metres; spacing on the outside of the curve; on the inside). Straights: 150 m.
@@ -204,7 +204,7 @@ def _spacing(radius: float, outside: bool) -> float:
 def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, superelevation, limits,
               frame: LocalFrame, rail_l=None, rail_r=None, unsealed=None, mouth_l=None,
               mouth_r=None, no_cams=None, kerbs=None, limits_reverse=None, shoulder=None,
-              floodways=(), posted=None) -> tuple[list[Mesh], dict, Atlas]:
+              floodways=(), posted=None, legs=None) -> tuple[list[Mesh], dict, Atlas]:
     """Guide posts, CAMs and speed signs along the road: meshes (in AC axes), a summary, and the texture atlas
     their material uses.
 
@@ -223,6 +223,8 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     `floodways`: the stations of the floodways on the road (`core.gates`), which get their signs and depth gauges.
     `posted`: the authority's own speed signs (`core.posted_signs.Board`s) and the stations where it has them all, which
     get no made-up ones; or None.
+    `legs`: {"L", "R"}, half way to another leg of the route beside the road (`core.own_legs.half_way`), or None: in the
+    narrow median between them everything stands short of half way, not on the other leg's road.
     """
     n = len(s)
     step = float(s[1] - s[0]) if n > 1 else 1.0
@@ -267,6 +269,8 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
             h = edge_h + kerbs.rise(side, i, beyond)
             on_paths[0] += 1
         else:
+            if legs is not None:
+                beyond = float(own_legs.barrier_beyond(half[side][i], legs[side][i], beyond))
             h = edge_h - beyond * VERGE_FALL
         off = half[side][i] + beyond
         e, nn = xy[i] + left[i] * (sign[side] * off)
