@@ -129,6 +129,17 @@ def test_unsealed_unmarked_or_narrow_roads_are_left_out():
     assert _plan({**ONE_WAY, "lane_markings": "no"})["skipped"][0]["reason"] == "unmarked_road"
 
 
+def test_lanes_end_where_the_road_narrows_to_its_neighbours_width():
+    s = np.arange(N, dtype=float)
+    half = np.interp(s, [0, 20, 180, 200], [3.0, 5.0, 5.0, 4.0])  # 10 m, eased to 6 and to 8 m
+    found = lm.plan(s, np.zeros(N, int), [{"way_id": 7, "tags": ONE_WAY}], half, half, np.zeros(N, bool))
+    assert [(st["from_m"], st["to_m"]) for st in found["stretches"]] == [(8.0, 200.0)]
+    for x in ([0, 90, 110, 200], [0, 40, 41, 200]):  # narrow in the middle, or for longer than a width is eased over
+        half = np.interp(s, x, [5.0, 3.0, 3.0, 5.0] if x[1] == 90 else [3.0, 3.0, 5.0, 5.0])
+        found = lm.plan(s, np.zeros(N, int), [{"way_id": 7, "tags": ONE_WAY}], half, half, np.zeros(N, bool))
+        assert not found["stretches"] and found["skipped"][0]["reason"] == "too_narrow"
+
+
 def test_neighbouring_ways_with_the_same_lanes_are_one_stretch():
     s = np.arange(N, dtype=float)
     run = (s >= 80).astype(int) + (s >= 150)

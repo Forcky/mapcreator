@@ -10,7 +10,7 @@ all with one line down the middle, so down the middle lane of three. A run is le
 don't add up (the lists and `lanes`, `lanes:forward`, `lanes:backward` and `lanes:both_ways` disagree, or a side's count
 isn't known), where a `turn:lanes` with no direction is on a two-way road, where every lane of fewer than MIN_COUNTED is
 blank, where a two-way road has an odd number of lanes and nothing says which way the odd one runs, or where the road as
-built leaves a lane under MIN_LANE_M.
+built leaves a lane under MIN_LANE_M, but for its ends where it narrows to the next run's width.
 
 **Where the lanes lie:** side by side, equally wide, at most MAX_LANE_M each, as a block in the middle of the
 carriageway as built, less marked parking bays where the lanes still fit beside them. Traffic keeps left: the lanes
@@ -44,6 +44,7 @@ import shapely
 from PIL import Image
 
 from mapcreator.core.scene import LocalFrame, Mesh
+from mapcreator.core.section import WIDTH_EASE_M
 from mapcreator.core.textures import ROAD_TILE_M
 
 FORMAT_VERSION = 1
@@ -201,10 +202,16 @@ def plan(s, run, runs: Sequence[dict], half_l, half_r, unsealed, junctions: Sequ
         lanes, why = lanes_of(tags, bool(r.get("reversed")))
         last = min(b, len(s) - 1)  # up to the next run's first station
         if lanes is not None:
+            wide = width[a:b] >= len(lanes) * MIN_LANE_M
+            fits = np.flatnonzero(wide)
             if unsealed[a:b].any() or tags.get("lane_markings") == "no":
                 lanes, why = None, "unmarked_road"
-            elif float(width[a:b].min()) < len(lanes) * MIN_LANE_M:
+            elif not len(fits) or not wide[fits[0]:fits[-1] + 1].all() or max(
+                    s[a + fits[0]] - s[a], s[b - 1] - s[a + fits[-1]]) > WIDTH_EASE_M / 2:
                 lanes, why = None, "too_narrow"
+            else:  # not the ends eased to a narrower neighbour's width (`section.eased`)
+                last = last if wide[-1] else a + int(fits[-1])
+                a += int(fits[0])
         if lanes is None:
             if why is not None:
                 out["skipped"].append({"way_id": r.get("way_id"), "from_m": round(float(s[a]), 2),
