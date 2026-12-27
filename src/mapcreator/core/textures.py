@@ -680,7 +680,8 @@ def ford_water(size: int = 256, seed: int = 33) -> Image.Image:
     ripple = np.repeat(tileable_noise(size, beta=1.6, seed=seed)[:1], size, axis=0)[..., None]
     deep = ((np.arange(size) + 0.5) / size)[:, None, None]
     rgb = np.array([92.0, 106.0, 112.0]) * (1 - deep) + np.array([46.0, 62.0, 66.0]) * deep + 34.0 * (ripple - 0.5)
-    alpha = np.broadcast_to(0.88 * (1 - np.exp(-deep / 0.12)), (size, size, 1)) * 255
+    # Quick to rise at the shore, so the water has an edge, then slow: the road shows through a hand's depth of it.
+    alpha = np.broadcast_to(0.68 * (1 - np.exp(-deep / 0.04)) + 0.2 * deep, (size, size, 1)) * 255
     return Image.fromarray(np.clip(np.dstack([rgb, alpha]), 0, 255).astype(np.uint8), "RGBA")
 
 

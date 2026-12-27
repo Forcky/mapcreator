@@ -288,6 +288,7 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
                    grass_fx: tuple[dict[str, str], list[tuple[str, dict[str, str]]]] | None = None,
                    dirt_colours: dict[str, str] | None = None,
                    water_materials: list[str] | None = None, water_type: str = "LAKE",
+                   shallow_water: list[str] | tuple[str, ...] = (),
                    grass_free: list[str] | tuple[str, ...] = (),
                    tree_list: str | None = None, tree_surfaces: list[str] | None = None,
                    retro_materials: dict[str, tuple[float, float]] | None = None,
@@ -319,7 +320,9 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
     - No tiling fix (`ksPerPixel_tilingfix`) on the gravel: it offsets the texture at random and would break the
       wheel paths that run along it.
     - Water surfaces get CSP's water shader (waves, reflections), as LAKE or SEA. The shader's template
-      comes from CSP's own common/materials_track.ini.
+      comes from CSP's own common/materials_track.ini. `shallow_water` (a ford's) takes the same shader as a POND that
+      lets the ground show through by its texture's alpha (`UseAlphaFromDiffuse`), so its material and meshes must be
+      blended; and it runs downhill, which `UnevenWaterFix` is for.
     - Tree FX draws the 3D trees in `tree_list` (relative to the extension folder), standing them on
       `tree_surfaces`. They are the track's only trees. `tree_seasons` (`treefx.seasons`) colours the deciduous
       ones in autumn: the conditions it needs, and the keys [TREES] gains.
@@ -363,8 +366,12 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
     - `canopy_lights`: the panels under petrol stations' canopies (`core.canopies`) glow at night the same way. They only
       look lit: no light is made of them.
     """
-    water = [("INCLUDE: common/materials_track.ini", {}),
-             ("Material_Water", {"Materials": ", ".join(water_materials), "Type": water_type})] if water_materials else []
+    water = [("Material_Water", {"Materials": ", ".join(water_materials), "Type": water_type})] if water_materials else []
+    if shallow_water:
+        water.append(("Material_Water", {"Materials": ", ".join(shallow_water), "Type": "POND", "UseAlphaFromDiffuse": 1,
+                                         "UnevenWaterFix": 1}))
+    if water:
+        water.insert(0, ("INCLUDE: common/materials_track.ini", {}))
     trees = [*tree_seasons[0],
              ("TREES", {"LIST_0": tree_list, **({"SURFACE_MATERIALS": ", ".join(tree_surfaces)} if tree_surfaces else {}),
                         **tree_seasons[1]})] if tree_list else []

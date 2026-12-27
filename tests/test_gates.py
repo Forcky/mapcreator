@@ -348,12 +348,12 @@ def test_a_ford_dips_gently_and_the_water_lies_in_its_bottom():
     c2 = dict(c, z=z + d.dz)
     water = gates.water_meshes(d.records, c2, sec, FRAME, ground=_ground(c2))
     assert len(water) == 2 and {m.material for m in water} == {gates.WATER_MATERIAL}
-    level = GROUND - gates.FORD_DIP_M + gates.WATER_DEPTH_M
+    level = GROUND - gates.FORD_DIP_M + gates.WATER_DEPTH_M  # over the dip's lowest point
     e, n, h = FRAME.from_ac(water[0].positions.astype(float))
     on_road = np.abs(n) <= HALF
-    assert on_road.any() and np.allclose(h[on_road], level, atol=1e-4) and h.max() <= level + 1e-4
+    assert on_road.any() and h.max() == pytest.approx(level, abs=1e-3)
     road_e = e[on_road & (h > _ground(c2)(e, n))]
-    assert 490 < road_e.min() < 500 < road_e.max() < 510
+    assert 496.5 < road_e.min() < 498.5 and 501.5 < road_e.max() < 503.5
     # Every triangle faces up, as the lakes' and the road's do, or AC culls it from above (in game, 14 Dec).
     for m in water:
         p = m.positions.astype(float)[m.triangles]
@@ -410,9 +410,22 @@ def test_a_hollow_beside_the_ford_that_isnt_joined_to_it_stays_dry():
 
 def test_grass_fx_keeps_off_the_fords_water():
     text = package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="t",
-                                  water_materials=["water", gates.WATER_MATERIAL],
+                                  water_materials=["water"], shallow_water=[gates.WATER_MATERIAL],
                                   grass_free=[gates.WATER_MATERIAL])
     assert f"OCCLUDING_MATERIALS=road, {gates.WATER_MATERIAL}\r\n" in text
+
+
+def test_the_fords_water_takes_csps_shader_with_the_ground_showing_through():
+    def text(**kw):
+        return package.ext_config_ini(grass_materials=["grass"], road_materials=["road"], version="t", **kw)
+
+    own = "[Material_Water]\r\nMaterials=ford_water\r\nType=POND\r\nUseAlphaFromDiffuse=1\r\n"
+    include = "[INCLUDE: common/materials_track.ini]"
+    both = text(water_materials=["water"], shallow_water=[gates.WATER_MATERIAL])
+    assert own in both and "Materials=water\r\nType=LAKE\r\n" in both and both.count(include) == 1
+    ford = text(shallow_water=[gates.WATER_MATERIAL])
+    assert own in ford and ford.index(include) < ford.index(own)
+    assert "UseAlphaFromDiffuse" not in text(water_materials=["water"]) and include not in text()
 
 
 def test_a_ford_the_ground_already_dips_is_left_and_one_on_a_bridge_or_at_an_end_is_skipped():
@@ -552,7 +565,7 @@ def test_running_water_isnt_drawn_up_a_high_bank():
     assert n[wet].max() < HALF + 1.0 and n[wet].min() < -HALF - 2.0
 
 
-def test_still_water_doesnt_hang_over_a_bank_that_falls_away():
+def test_the_water_doesnt_hang_over_a_bank_that_falls_away():
     """In game (27 Dec) it stood 1.0-1.5 m above the ground, 6 to 9 m from the road's middle."""
     c, sec = road()
     d = gates.dip(c["s"], c["z"], [(500.0, 500.0)])
@@ -560,7 +573,7 @@ def test_still_water_doesnt_hang_over_a_bank_that_falls_away():
     ground = _ground(c2, lambda e, n, road: road - 1.0 - 0.3 * (np.abs(n) - HALF))
     (w,) = gates.water_meshes(d.records, c2, sec, FRAME, ground=ground)
     e, n, h = FRAME.from_ac(w.positions.astype(float))
-    assert (h - ground(e, n)).max() <= gates.WATER_DEEPEST_M + 1e-3
+    assert (h - ground(e, n)).max() <= gates.RUN_DEPTH_M + 1e-3
 
 
 def test_the_fords_water_shows_the_ground_by_how_deep_it_is():
