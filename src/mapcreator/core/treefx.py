@@ -48,7 +48,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from mapcreator.core import package, reach, sprites, textures
+from mapcreator.core import leaf_outline, package, reach, sprites, textures
 from mapcreator.core.kn5 import tangents
 
 UP = np.array([0.0, 1.0, 0.0])
@@ -73,6 +73,10 @@ MATERIALS = {"bark": ("bark.dds", "bark_nm.dds"), "leaves": ("leaves.dds", "leav
 LOD_SIDES = ((10, 6, 4), (7, 4, 3), (5, 3, 0))
 LOD_CARDS = (1.0, 0.5, 0.22)
 LOD_CARD_SCALE = (1.0, 1.3, 1.85)
+# Materials drawn on square cards, and the picture each wears: their cards are written cut to what's on them
+# (`leaf_outline`), in every LOD but the last, whose cards are too small on the screen to be worth the triangles. Not the
+# bushes': their picture fills its square, so a cut takes off an eighth for twice the triangles.
+CARDS = {"leaves": sprites.leaf_sprays}
 
 
 # -- xxHash32 ------------------------------------------------------------------------
@@ -772,6 +776,13 @@ def _texture_hash(data: bytes) -> int:
     return xxh32(data) or 1
 
 
+def written(model: TreeModel) -> list[dict[str, Geometry]]:
+    """The model's LODs as its file has them: the leaf cards cut to the leaves. The model itself keeps its square cards,
+    so its box, and with it every tree's size and place, is what it was."""
+    return [{material: leaf_outline.trimmed(g, CARDS[material]) if material in CARDS and lod is not model.lods[-1] else g
+             for material, g in lod.items()} for lod in model.lods]
+
+
 def model_bin(model: TreeModel, tex: dict[str, bytes]) -> bytes:
     """The model as a Tree FX `.bin`: tree.ini, one .mesh per LOD, and those of the textures its materials use."""
     height, half_w = model.box
@@ -785,7 +796,7 @@ def model_bin(model: TreeModel, tex: dict[str, bytes]) -> bytes:
             z.writestr(zipfile.ZipInfo(name, ZIP_DATE), data, compress_type=zipfile.ZIP_DEFLATED)
 
         put("tree.ini", tree_ini(height, half_w, meshes, model.name).encode("utf-8"))
-        for mesh, lod in zip(meshes, model.lods):
+        for mesh, lod in zip(meshes, written(model)):
             put(mesh, mesh_file(lod, names, hashes, height, half_w))
         for n in names:
             put(n, tex[n])

@@ -279,6 +279,32 @@ def test_a_power_pole_on_a_big_islands_edge_is_left_out_and_one_in_its_middle_st
     assert sorted(s.xy[1] for s in p.supports) == [0.0, 200.0]
 
 
+def test_a_trunk_further_in_on_a_big_island_stands_only_where_it_clears_the_island_s_edge():
+    """Dec 2026, Coffs Harbour: a made-up gum 0.8 m in from the clear edge was kept by the height a dry forest's tree
+    has, then drawn 62 m tall with a trunk 2.8 m through, and failed the finished track's checks."""
+    from mapcreator.core import street_trees
+
+    big = planned(radius=30.0)[3]["roundabouts"]
+    edges = roundabouts.island_edges(big, 4.0)
+    west = shapely.Polygon(big[0]["island"]["outline"]).bounds[0]
+    xy = np.array([[west + 4.8, 0.0], [west + 4.8, 0.0], [west + 6.0, 0.0], [west + 3.0, 0.0]])
+    height = np.array([62.0, 25.0, 62.0, 5.0])
+    keep = roundabouts.off_the_edges(edges, xy, height)
+    assert keep.tolist() == [False, True, True, False]
+    trunks = shapely.buffer(shapely.points(xy[keep]), street_trees.TRUNK_PER_M * height[keep])
+    assert not shapely.intersects(trunks, edges).any()
+    assert roundabouts.off_the_edges(None, xy, height).all()
+
+
+def test_an_island_s_trunks_are_looked_at_once_the_trees_have_their_own_heights():
+    import inspect
+
+    from mapcreator.pipeline import scenery_stage
+
+    code = inspect.getsource(scenery_stage.run)
+    assert code.rindex("with_heights(") < code.index("off_the_edges(") < code.index("_tree_fx(")
+
+
 def test_side_roads_stubs_keep_off_the_ring():
     found, c, sec, p = planned()
     avoid = roundabouts.avoid(p["roundabouts"])

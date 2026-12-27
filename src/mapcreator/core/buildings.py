@@ -668,9 +668,11 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     (`roof_panels.share`)."""
     near = line = None
     if centre_xy is not None and len(buildings):
-        line = shapely.LineString(np.asarray(centre_xy)[:, :2])
+        xy = np.asarray(centre_xy)[:, :2]
+        line = shapely.LineString(xy)
         shapely.prepare(line)
         near = shapely.dwithin(line, [b.poly for b in buildings], COLLIDER_REACH_M)
+        stretches = STRtree(shapely.linestrings(np.stack([xy[:-1], xy[1:]], axis=1)))
     groups: dict[tuple, _Builder] = {}
     collider = _Builder()
     counts = {"roof": {"hip": 0, "gable": 0, "flat": 0}, "roof_fallback": 0, "roof_skipped": 0,
@@ -740,7 +742,7 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
             _open_roof(b, p, floor, [buildings[j].poly for j in beside], shop, roofs.get(k), draw, counts)
             continue
         if line is not None and p.ground_m > p.storey_m:
-            floor = _street_floor(along, shown, floor, line)
+            floor = _street_floor(along, shown, floor, stretches)
         if b.eave is not None:
             # Measured from the ground under the middle; the floor is at the highest ground round the walls, or a shop's
             # at the street.
@@ -792,14 +794,16 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     return split(out)
 
 
-def _street_floor(along: np.ndarray, shown: np.ndarray, floor: float, route) -> float:
+def _street_floor(along: np.ndarray, shown: np.ndarray, floor: float, stretches: STRtree) -> float:
     """The floor of a building with a shop's or an office's front beside the route: the street's height at its front, not
     the highest ground round it (`floor`), which is often out the back. On a flat street in Geelong the shop windows
-    stood on a brick base a metre high for it. The ground then hides the foot of the walls behind, SUNK_M at most."""
-    off = shapely.distance(route, shapely.points(along))
-    if off.min() > FRONT_M:
+    stood on a brick base a metre high for it. The ground then hides the foot of the walls behind, SUNK_M at most.
+    `stretches`: the route's, from each of its points to the next. A town has thousands of shops, few of them near it."""
+    (at, _), off = stretches.query_nearest(shapely.points(along), max_distance=FRONT_M + FRONT_DEEP_M,
+                                           return_distance=True, all_matches=False)
+    if not len(off) or off.min() > FRONT_M:
         return floor
-    front = shown[off <= off.min() + FRONT_DEEP_M]
+    front = shown[at[off <= off.min() + FRONT_DEEP_M]]
     return max(float(np.nanmax(front)), floor - SUNK_M) if np.isfinite(front).any() else floor
 
 
