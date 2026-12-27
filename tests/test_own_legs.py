@@ -99,6 +99,24 @@ def test_a_hairpin_a_crossing_and_legs_that_meet_are_left_alone():
     assert not np.isfinite(own_legs.half_way(s, apart, heading, np.where(s > s[-1] / 2, 6.0, 0.0), 9.7)["L"]).any()
 
 
+def test_no_kerb_runs_across_a_leg_that_crosses_or_meets_this_one():
+    a = np.arange(0.0, 200.0)
+    loop = np.vstack([np.column_stack([a, 0 * a]), np.column_stack([200 + 0 * a, a]),
+                      np.column_stack([200 - a / 2, 200 + 0 * a]), np.column_stack([100 + 0 * a, 200 - 2 * a])])
+    for line in (loop, loop[loop[:, 1] >= 0]):  # over its way out at a right angle, or finishing on it
+        s, heading, z = road(line)
+        half = np.full(len(s), 3.7)
+        met = own_legs.met(s, line, heading, z, half)
+        near = np.hypot(line[:, 0] - 100, line[:, 1])
+        assert met[near <= 8.0].all() and not met[near > 9.0].any()
+        # Not where one goes over the other.
+        assert not own_legs.met(s, line, heading, np.where(s > s[-1] / 2, 6.0, 0.0), half).any()
+    # Two sides of a divided road have their own rule (`no_kerb`), and a bend doesn't meet itself.
+    beside = out_and_back(6.7)
+    s, heading, z = road(beside)
+    assert not own_legs.met(s, beside, heading, z, np.full(len(s), 3.7)).any()
+
+
 def test_legs_that_come_a_little_nearer_for_a_few_metres_are_still_two_legs():
     # A divided street in Ballarat (Dec 2026): 5.4 m apart, and 4.85 m for a few metres. One leg's grass covered half the
     # other's lane for 70 m, as neither knew of the other.

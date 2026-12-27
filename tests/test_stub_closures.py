@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import shapely
 
-from mapcreator.core import closures, police_car, section, stub_closures, stubs, validate
+from mapcreator.core import closures, kerbs, police_car, section, stub_closures, stubs, validate
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Material, Mesh, Scene
 from mapcreator.pipeline import track_stage
 
@@ -151,6 +151,23 @@ def test_bales_stand_solid_across_a_minor_road_and_become_boards_near_the_road(m
     (rec,) = p.records
     assert rec["obstacle"] == "boards" and "boards instead" in rec["note"]
     assert not [m for m in p.meshes if m.name.startswith("1WALL_")]
+
+
+def test_a_kerbs_hidden_ramp_counts_as_road_for_what_is_solid(monkeypatch):
+    """A track was refused at its last check: its bales stood 5.25 m from the carriageway, but 5 m less a hair from the
+    ramp under the kerb, which is road as well."""
+    k = bales_obstacle_junction()
+    _, p = placed([junction(300.0, 90.0, jid=k)])
+    walls = shapely.points(xy_of([m for m in p.meshes if m.name.startswith("1WALL_CLOSURE_")]))
+    c, sec = road()
+    edge = stub_closures._road_near(c, sec, np.array([300.0, 0.0]), stub_closures.cKDTree(c["xy"]))
+    gap = float(shapely.distance(edge, walls).min())
+    # Just far enough from the carriageway, with less to spare than a kerb takes.
+    monkeypatch.setattr(stub_closures, "SOLID_CLEAR_M", gap - stub_closures.SOLID_SLACK_M - kerbs.RAMP_M / 2)
+    for kerb, want in ((0.0, "bales"), (1.0, "boards")):
+        sec["kerb_left"] = np.full(len(c["s"]), kerb)
+        _, p = placed([junction(300.0, 90.0, jid=k)], c=c, sec=sec)
+        assert p.records[0]["obstacle"] == want
 
 
 def turning_road(n=1201, at=600.0, turn_deg=90.0):
