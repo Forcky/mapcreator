@@ -17,7 +17,7 @@ ground point, so no building floats on a slope.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import shapely
@@ -47,6 +47,23 @@ MAX_TREES_PER_KM = 2500
 # only stops artefacts, not tall trees (it was 45 m before vegetation maps typed the tall eucalypts). Where the
 # region has a vegetation map, crowns outside forest are capped lower (`species.height_caps`).
 CROWN_HEIGHT_M = (4.0, 90.0)
+# A state's map of its trees (`with_mapped`; all three estimates). A made-up tree this near a mapped one is where the map
+# has been. It stands between the mapped ones at a distance or more (in closed canopy, and elsewhere: the map finds under a
+# third of the tree cover on open hills in the Dandenongs), this share of the nearest one's height.
+MAPPED_M = 60.0
+FILL_CLEAR_M = 4.0
+FILL_GAP_M = 12.0
+FILL_HEIGHT = (0.55, 1.0)
+# Mapped trees are as many far off as near, and in forest taller than made-up ones, so they're thinned to what a made-up
+# forest at their distance costs to draw (`as_a_forest`). A tree FOREST_TREE_M high, about a made-up one's height, counts as
+# one; a taller one as more, by its height to LEAF_POWER: between its one trunk and its leaf area (an estimate).
+FOREST_TREE_M = 17.0
+LEAF_POWER = 1.5
+THIN_CELL_M = 50.0
+# The space over a road kept clear of the mapped trees' branches, above the road and out from its edge, and the
+# narrowest a crown is drawn to keep out of it (estimates; a truck and its load may be 4.3 m high).
+LANE_CLEAR_M = (4.6, 0.3)
+CROWN_NARROWEST = 0.7
 # Trunk colliders (`trunk_colliders`). The reach is from the road edge: in run-offs leaving the road at 5-30
 # degrees, 80-90% of first hits on a trunk were within 20 m of the edge (Grasstree Hill, Esperance Coast Road,
 # Dandenong Tourist Rd; 4 Nov 2026), and each 5 m beyond added about a quarter more colliders for 5-7% more.
@@ -56,18 +73,89 @@ TRUNK_SIDES = 8
 TRUNK_COLLIDER = (-1.0, 3.0)  # metres from the tree's ground: below any terrain mesh there, above a bonnet
 TRUNK_CHUNK_M = 400.0  # trunks are grouped into meshes by where they stand along the road, like the terrain
 TRUNK_MESH = "1WALL_TRUNK"
+MOVED_M = 0.5  # a trunk stood on the ground as built is counted as moved past this (`stand_trunks`)
 
 
 @dataclass
 class Trees:
     xy: np.ndarray  # (n, 2) region CRS
     height: np.ndarray  # (n,)
+    measured: np.ndarray | None = None  # (n,) bool: whether its height was measured (`with_mapped`); None: not known
 
     def __len__(self) -> int:
         return len(self.height)
 
     def subset(self, mask: np.ndarray) -> "Trees":
-        return Trees(self.xy[mask], self.height[mask])
+        return Trees(self.xy[mask], self.height[mask], None if self.measured is None else self.measured[mask])
+
+    def moved_to(self, xy: np.ndarray) -> "Trees":
+        return replace(self, xy=xy)
+
+    def with_heights(self, height: np.ndarray) -> "Trees":
+        return replace(self, height=height)
+
+    @property
+    def is_measured(self) -> np.ndarray:
+        return np.zeros(len(self), bool) if self.measured is None else self.measured
+
+
+@dataclass
+class MappedTrees:
+    """A state's own map of its trees, one point each: `closed` marks those in closed canopy, where a map drawn from
+    above misses the trees whose crowns run together."""
+    xy: np.ndarray  # (n, 2) region CRS
+    height: np.ndarray  # (n,)
+    closed: np.ndarray  # (n,) bool
+
+    def __len__(self) -> int:
+        return len(self.height)
+
+    def subset(self, mask: np.ndarray) -> "MappedTrees":
+        return MappedTrees(self.xy[mask], self.height[mask], self.closed[mask])
+
+
+def with_mapped(made_up: Trees, mapped: MappedTrees, rng: np.random.Generator) -> tuple[Trees, int]:
+    """A state's mapped trees put in place of the made-up ones where it has mapped any, and how many made-up ones stay
+    among them.
+
+    A made-up tree stands where there's tree cover. Within MAPPED_M of a mapped one it goes, unless it's in a gap between
+    them: FILL_CLEAR_M from any where the nearest stands in closed canopy, FILL_GAP_M elsewhere. There it fills in for the
+    trees the map misses, at a share (FILL_HEIGHT) of the nearest one's height. Every mapped tree is kept, at its own
+    height and after the others. A road the map doesn't reach keeps `made_up` as it was."""
+    if not len(mapped):
+        return made_up, 0
+    share = rng.uniform(*FILL_HEIGHT, len(made_up))
+    d, near = (cKDTree(mapped.xy).query(made_up.xy, workers=cpus.count()) if len(made_up)
+               else (np.zeros(0), np.zeros(0, np.int64)))
+    beyond = d > MAPPED_M
+    fill = ~beyond & (d >= np.where(mapped.closed[near], FILL_CLEAR_M, FILL_GAP_M))
+    height = np.where(fill, np.maximum(mapped.height[near] * share, CROWN_HEIGHT_M[0]), made_up.height)
+    kept = Trees(made_up.xy, height, fill).subset(beyond | fill)
+    return Trees(np.vstack([kept.xy, mapped.xy]), np.r_[kept.height, mapped.height],
+                 np.r_[kept.measured, np.ones(len(mapped), bool)]), int(fill.sum())
+
+
+def as_a_forest(trees: Trees, centre_xy: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Which measured trees to keep so that no THIN_CELL_M square costs more to draw than made-up forest does at its distance
+    (TREE_BANDS), chosen at random. Every other tree is kept."""
+    keep = np.ones(len(trees), bool)
+    if not trees.is_measured.any():
+        return keep
+    d, _ = cKDTree(centre_xy).query(trees.xy, workers=cpus.count())
+    of = np.flatnonzero(trees.is_measured)
+    cell = np.floor(trees.xy[of] / THIN_CELL_M).astype(np.int64)
+    _, cell = np.unique(cell, axis=0, return_inverse=True)
+    order = np.lexsort((rng.random(len(of)), cell.ravel()))
+    of, cell = of[order], cell.ravel()[order]
+    # Its share of what its square may hold; the running total starts again in each square.
+    leaf = np.maximum(1.0, (trees.height[of] / FOREST_TREE_M) ** LEAF_POWER)
+    may = band_share(d[of]) * (THIN_CELL_M / COVER_SPACING_M) ** 2
+    part = np.divide(leaf, may, out=np.full(len(of), np.inf), where=may > 0)
+    before = np.r_[0.0, np.cumsum(part)[:-1]]
+    first = np.r_[True, cell[1:] != cell[:-1]] if len(cell) else np.zeros(0, bool)
+    before -= before[np.maximum.accumulate(np.where(first, np.arange(len(cell)), 0))]
+    keep[of] = before + part / 2 <= 1.0
+    return keep
 
 
 COVER_BLOCK_M = 512.0  # candidate grid made in blocks this size
@@ -93,8 +181,29 @@ def candidates_from_cover(region: shapely.Geometry, rng: np.random.Generator,
                 continue
             gx, gy = np.meshgrid(bx, by)
             pts = np.column_stack([gx.ravel(), gy.ravel()]) + rng.uniform(-0.45, 0.45, (gx.size, 2)) * spacing
-            out.append(pts[shapely.contains_xy(region, pts[:, 0], pts[:, 1])])
+            out.append(pts[_in_region(region, pts, bx, by, spacing)])
     return np.vstack(out) if out else np.zeros((0, 2))
+
+
+COVER_PATCH = 16  # a block's points are looked at this many by this many together first
+
+
+def _in_region(region: shapely.Geometry, pts: np.ndarray, bx: np.ndarray, by: np.ndarray, spacing: float) -> np.ndarray:
+    """Which of a block's points (a jittered grid, a row to each of `by`) are inside `region`, a prepared geometry. A
+    patch of the grid all inside it, or all outside, is settled at once: along a road, most of a block's are."""
+    x, y = bx[::COVER_PATCH] - spacing, by[::COVER_PATCH] - spacing
+    gx, gy = np.meshgrid(x, y)
+    reach = (COVER_PATCH + 1) * spacing
+    patches = shapely.box(gx, gy, gx + reach, gy + reach)
+    some = shapely.intersects(region, patches)
+    every = some & shapely.contains_properly(region, patches)
+
+    def spread(mask):  # each point's patch
+        return np.repeat(np.repeat(mask, COVER_PATCH, axis=0), COVER_PATCH, axis=1)[:len(by), :len(bx)].ravel()
+
+    inside, look = spread(every), np.flatnonzero(spread(some & ~every))
+    inside[look] = shapely.contains_xy(region, pts[look, 0], pts[look, 1])
+    return inside
 
 
 def heights_for_cover(n: int, rng: np.random.Generator) -> np.ndarray:
@@ -141,6 +250,9 @@ def band_share(d: np.ndarray) -> np.ndarray:
     return share
 
 
+ROAD_PAD_M = 5.0  # beyond its edge, the road is still under a wire whose points are up to 10 m apart
+
+
 # -- trunk colliders ---------------------------------------------------------
 
 def edge_distance(xy: np.ndarray, centre_xy: np.ndarray, heading: np.ndarray, half_left: np.ndarray,
@@ -152,6 +264,18 @@ def edge_distance(xy: np.ndarray, centre_xy: np.ndarray, heading: np.ndarray, ha
     nrm = np.column_stack([-np.sin(heading[i]), np.cos(heading[i])])
     left = ((xy - centre_xy[i]) * nrm).sum(axis=1) > 0
     return d - np.where(left, half_left[i], half_right[i]), i
+
+
+def road_heights(centre_xy: np.ndarray, z: np.ndarray, half_m: float):
+    """The road's height at points (e, n), as a function: its nearest station's, within `half_m` of the centreline and
+    ROAD_PAD_M, else NaN."""
+    tree = cKDTree(centre_xy)
+
+    def at(e, n):
+        d, i = tree.query(np.column_stack([np.ravel(e), np.ravel(n)]), distance_upper_bound=half_m + ROAD_PAD_M)
+        return np.where(np.isfinite(d), np.append(z, np.nan)[i], np.nan).reshape(np.shape(e))
+
+    return at
 
 
 def trunk_colliders(xy: np.ndarray, ground: np.ndarray, radius: np.ndarray, edge_m: np.ndarray,
@@ -178,6 +302,26 @@ def trunk_colliders(xy: np.ndarray, ground: np.ndarray, radius: np.ndarray, edge
             name = f"{mesh}_{k:03d}" + (f"_{p}" if len(starts) > 1 else "")
             out.append(_prisms(name, xy[sel], ground[sel], radius[sel], frame))
     return out
+
+
+def stand_trunks(meshes: list[Mesh], ground) -> tuple[list[Mesh], int]:
+    """`meshes` with each trunk's collider stood on the ground as built, and how many moved by over MOVED_M. `ground`:
+    heights (AC y) at AC x/z points, NaN where there's none, whose trunks stay as they are. The scenery stage stands
+    trees on the height data, and the mesh stage, which runs beside it, may raise a road's bank over that or cut into
+    it: a trunk left where it was is buried, for a car to drive over, or hangs in the air."""
+    out, moved = [], 0
+    for m in meshes:
+        if not m.name.startswith(TRUNK_MESH) or not len(m.triangles):
+            out.append(m)
+            continue
+        pos = np.asarray(m.positions, float).reshape(-1, 2 * TRUNK_SIDES, 3)
+        by = ground(pos[:, :, [0, 2]].mean(axis=1)) + TRUNK_COLLIDER[0] - pos[:, :, 1].min(axis=1)
+        by = np.where(np.isfinite(by), by, 0.0)
+        moved += int((np.abs(by) > MOVED_M).sum())
+        pos = pos.copy()
+        pos[:, :, 1] += by[:, None]
+        out.append(replace(m, positions=pos.reshape(-1, 3).astype(np.asarray(m.positions).dtype)))
+    return out, moved
 
 
 def _prisms(name: str, xy: np.ndarray, ground: np.ndarray, radius: np.ndarray, frame: LocalFrame) -> Mesh:
@@ -220,10 +364,10 @@ def select_buildings(polys: list, centre_xy: np.ndarray, road_clear: shapely.Geo
 
 def building_meshes(polys: list, dem_sample, frame: LocalFrame, rng: np.random.Generator,
                     keep: np.ndarray | None = None, summary: dict | None = None,
-                    centre_xy: np.ndarray | None = None, drawn_ground=None) -> list[Mesh]:
+                    centre_xy: np.ndarray | None = None, drawn_ground=None, boards: list | tuple = ()) -> list[Mesh]:
     """Walls, roofs and colliders for the footprints (`buildings.building_meshes`). Those `keep` marks False aren't
     built, but take their random draws all the same, so every other building (and everything drawn from `rng` after
     them) is exactly as it would be."""
     records = [p if isinstance(p, buildings.Building) else buildings.Building(p) for p in polys]
     return buildings.building_meshes(records, dem_sample, frame, rng, keep=keep, summary=summary,
-                                     centre_xy=centre_xy, drawn_ground=drawn_ground)
+                                     centre_xy=centre_xy, drawn_ground=drawn_ground, boards=boards)

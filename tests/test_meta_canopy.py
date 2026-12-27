@@ -22,6 +22,12 @@ def test_quadkeys_name_the_datasets_tiles(lon, lat, qk):
     assert mc.quadkey(*mc.tile_xy(lon, lat)) == qk
 
 
+def test_many_points_tiles_are_named_as_one_s_is():
+    lon, lat = np.random.default_rng(2).uniform([112, -44], [155, -10], (500, 2)).T
+    many = mc.MetaCanopy("unused", MGA55)._quadkeys(lon, lat)
+    assert many.tolist() == [mc.quadkey(*mc.tile_xy(a, b)) for a, b in zip(lon, lat)]
+
+
 def _tile(folder, value_at_point=12, size=600, corrupt=False):
     """A small stand-in for the dataset's GeoTIFF, named by the point's quadkey, with a 4 x 4 px crown on the point."""
     lon, lat = Transformer.from_crs(MGA55, 4326, always_xy=True).transform(*POINT)
@@ -59,6 +65,30 @@ def test_canopy_counts_within_reach_and_is_cached(tmp_path):
     again = mc.MetaCanopy(tmp_path / "cache", MGA55, url_template=url)
     again.load_corridor(_line(), 30)
     assert again.canopy_near(x, y).tolist() == [True, True, False]
+
+
+def test_a_corridor_over_many_chunks_reads_as_the_whole_file_does(tmp_path, monkeypatch):
+    from scipy.ndimage import maximum_filter
+    monkeypatch.setattr(mc, "CHUNK", 64)
+    monkeypatch.setattr(mc, "READ_ROWS", 25)
+    path = _tile(tmp_path / "tiles", size=300)
+    data = (np.random.default_rng(3).random((300, 300)) > 0.995).astype(np.uint8) * 9
+    with rasterio.open(path, "r+") as d:
+        d.write(data, 1)
+    meta = mc.MetaCanopy(tmp_path / "cache", MGA55, url_template=str(tmp_path / "tiles" / "{quadkey}.tif"))
+    # Down past the file's edge, with one chunk already read: it isn't read again.
+    line = np.array([[POINT[0] - 20, POINT[1] + 400], [POINT[0] + 60, POINT[1] - 100]])
+    meta.load_corridor(np.array([[POINT[0], POINT[1] + 60], [POINT[0] + 5, POINT[1] + 60]]), 5)
+    before = dict(meta.chunks)
+    meta.load_corridor(line, 20)
+    assert 0 < len(before) < len(meta.chunks) < 25 and all(meta.chunks[k] is v for k, v in before.items())
+    reach = 6  # pixels: 5 m at this latitude
+    near = maximum_filter(np.pad(data > mc.CANOPY_M, reach), size=2 * reach + 1)[reach:-reach, reach:-reach]
+    for (_, cx, cy), chunk in meta.chunks.items():
+        assert np.array_equal(chunk, near[cy * 64:(cy + 1) * 64, cx * 64:(cx + 1) * 64])
+    again = mc.MetaCanopy(tmp_path / "cache", MGA55, url_template="nowhere/{quadkey}")
+    again.load_corridor(line, 20)  # from the cache
+    assert again.chunks and all(np.array_equal(v, meta.chunks[k]) for k, v in again.chunks.items())
 
 
 def test_low_vegetation_is_not_canopy(tmp_path):

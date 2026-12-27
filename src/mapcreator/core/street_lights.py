@@ -24,14 +24,23 @@ for public lighting (columns of 6.5, 9, 10.5 and 12 m; outreach arms of 1.5, 3 a
 A column stands where the traffic signals' posts do (`signals._Road.place`): `kerbs.POST_BEHIND_M` behind the kerb
 face, or VERGE_OFFSET_M beyond the edge of a road without kerbs.
 
+**Where cars run wide** (`runs_wide`) it stands further back: SET_BACK_M behind the kerb face, past a usual footpath, or
+VERGE_BACK_M beyond the edge of a road without kerbs, with the next longer arms that bring its lantern back over the road.
+That's the outside of each bend whose advisory speed is WIDE_SHARE of the limit or less, the outer edge of a
+roundabout's arc, and RUN_OUT_M past either end of both. Queensland's road design manual (the supplement to Austroads'
+Guide to Road Design Part 6B, 4.1.3) keeps poles that don't give way off the outside of just such bends, and has those
+in kerbed streets as far behind the kerb as they'll go, on the property side of the footpath for choice. Beside the
+kerb there, one after a roundabout stopped most of a race's cars. A mapped column stays at its own place.
+
 **Keeping clear.** The mesh stage says which stations are free on each side (`Plan`): off side roads', roundabouts'
 and slip ramps' mouths, driveways and their crossings, pram ramps, bridges and tunnels, and BLOCK_MARGIN_M either side
 of each (Geelong's Engineering Design Note 14 keeps a pole 1 m from a driveway), and off guard rails where there's no
 kerb. The track stage then places them, last, when everything else beside the road is known: CLEAR_M from every sign,
 signal, blade, parking, stage-board and power post, TREE_CLEAR_M from every trunk, SPAWN_CLEAR_M from every spawn,
-never under a bridge over the road, and never on the road as built, kerbs' ramps included (at a sharp bend or a
-junction, the footpath beside one stretch can be the road of another). A column due somewhere taken moves along the road by up to MAX_SHIFT_M, then tries
-the other side, and is left out if neither has room. So a real street tree never gives way to an estimated column.
+never under a bridge over the road, never in a building where it's set back, and never on the road as built, kerbs'
+ramps included (at a sharp bend or a junction, the footpath beside one stretch can be the road of another). A column
+due somewhere taken moves along the road by up to MAX_SHIFT_M, then tries the other side, and is left out if neither
+has room. So a real street tree never gives way to an estimated column.
 
 **Roundabouts** (`rings_for`, `core.roundabouts`): one whose arc the route drives is lit (its `lit` tag, a kerb, or a
 lit street either side) has lights of its own about every RING_SPACING_M, at least one due on each part, all on its
@@ -57,10 +66,10 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 import shapely
 from PIL import Image, ImageDraw
-from scipy.ndimage import binary_dilation
+from scipy.ndimage import binary_dilation, binary_opening, uniform_filter1d
 from scipy.spatial import cKDTree
 
-from mapcreator.core import roundabouts, signals
+from mapcreator.core import furniture, kerbs, roundabouts, signals
 from mapcreator.core.scene import LocalFrame, Material, Mesh
 
 FORMAT_VERSION = 1
@@ -91,6 +100,16 @@ KINDS = {k.key: k for k in (MAIN, LOCAL)}
 GAP_M = 250.0  # an unkerbed break this long or shorter in a lit street is lit too (estimate)
 VERGE_OFFSET_M = 1.5  # beyond the road's edge without a kerb: behind the guide posts, on the 2 m verge
 BLOCK_MARGIN_M = 1.0
+# Where cars run wide (`runs_wide`).
+WIDE_SHARE = 0.8  # of the limit, TMR's; the bend's speed is the furniture's advisory speed (`furniture.CAM_SIDE_FRICTION`)
+WIDE_LIMIT_KMH = 50.0  # where nothing gives a limit: a town street's
+WIDE_SMOOTH_M = 10.0
+WIDE_MIN_M = 8.0  # a shorter tight spot is a kink in the centreline
+RUN_OUT_M = 20.0  # a car still runs wide this far past a bend, whichever way it's driven (estimate)
+SET_BACK_M = 2.0  # behind the kerb face: a usual footpath is 1.5 m (`kerbs.PATH_DEFAULT_M`)
+VERGE_BACK_M = 3.0
+ARMS_M = (1.5, 3.0, 4.5)  # MIS 14's outreach arms
+ARM_SHORT_M = 0.5  # an arm this much short of bringing the lantern back to its usual place will do
 MAX_SHIFT_M = 12.0
 CLEAR_M = 1.5
 TREE_CLEAR_M = 1.5  # between the column's and the trunk's middles
@@ -168,16 +187,19 @@ class Plan:
     lit: np.ndarray  # lit at all, whether or not a column may stand just there
     # The mapped columns beside the road, a row each: station, side (1 left, -1 right), e, n, height, arm.
     columns: np.ndarray = field(default_factory=lambda: np.zeros((0, 6)))
+    wide: dict | None = None  # on each side, where cars run wide (`runs_wide`)
 
     def arrays(self) -> dict[str, np.ndarray]:
         return {"free_left": self.free["L"], "free_right": self.free["R"], "main": self.main, "lit": self.lit,
-                "kerb_left": self.kerb["L"], "kerb_right": self.kerb["R"], "columns": self.columns}
+                "kerb_left": self.kerb["L"], "kerb_right": self.kerb["R"], "columns": self.columns,
+                **({"wide_left": self.wide["L"], "wide_right": self.wide["R"]} if self.wide is not None else {})}
 
     @classmethod
     def from_arrays(cls, a) -> "Plan":
         return cls({"L": a["free_left"], "R": a["free_right"]}, a["main"],
                    {"L": a["kerb_left"], "R": a["kerb_right"]}, a["lit"],
-                   np.asarray(a.get("columns", np.zeros((0, 6))), float).reshape(-1, 6))
+                   np.asarray(a.get("columns", np.zeros((0, 6))), float).reshape(-1, 6),
+                   {"L": a["wide_left"], "R": a["wide_right"]} if "wide_left" in a else None)
 
 
 def lit_sides(s, run, run_tags: Sequence[dict], kerbed: dict) -> dict:
@@ -196,10 +218,32 @@ def lit_sides(s, run, run_tags: Sequence[dict], kerbed: dict) -> dict:
     return out
 
 
+def runs_wide(s, curvature, superelevation, limits=None, arcs: Sequence[tuple[str, int, int]] = ()) -> dict:
+    """Per side, the stations where a car running wide reaches the kerb or the verge (module notes). `curvature`: left
+    turns positive; `limits`: km/h, the higher of the two directions', NaN where nothing gives one; `arcs`: the
+    roundabouts' arcs, (outer side, first station, last)."""
+    s, k = np.asarray(s, float), np.asarray(curvature, float)
+    step = float(s[1] - s[0]) if len(s) > 1 else 1.0
+    k = uniform_filter1d(k, max(int(round(WIDE_SMOOTH_M / step)), 1), mode="nearest")
+    radius = 1.0 / np.maximum(np.abs(k), 1e-6)
+    speed = np.sqrt(127.0 * radius * (np.abs(np.asarray(superelevation, float)) + furniture.CAM_SIDE_FRICTION))
+    limit = np.full(len(s), np.nan) if limits is None else np.asarray(limits, float)
+    tight = speed <= WIDE_SHARE * np.where(np.isfinite(limit), limit, WIDE_LIMIT_KMH)
+    out = {}
+    for side, turn in (("R", k > 0), ("L", k < 0)):  # turning left, the outside is on the right
+        on = binary_opening(tight & turn, np.ones(max(int(round(WIDE_MIN_M / step)), 1), bool))
+        for outer, a, b in arcs:
+            if outer == side:
+                on[a:b + 1] = True
+        out[side] = binary_dilation(on, iterations=max(int(round(RUN_OUT_M / step)), 1)) if on.any() else on
+    return out
+
+
 def plan(s, run, run_tags: Sequence[dict], half_l, half_r, kerb: dict | None, *, blocked: dict | None = None,
-         rails: dict | None = None) -> Plan | None:
+         rails: dict | None = None, wide: dict | None = None) -> Plan | None:
     """The stations a column may stand at, or None where the whole route is dark. `kerb`: the kerbs' weights per side as
-    built; `blocked`: where nothing may stand; `rails`: guard rails, which stand behind a footpath but on a verge."""
+    built; `blocked`: where nothing may stand; `rails`: guard rails, which stand behind a footpath but on a verge;
+    `wide`: where cars run wide (`runs_wide`)."""
     s = np.asarray(s, float)
     n = len(s)
     kerb = kerb if kerb is not None else {side: np.zeros(n) for side in "LR"}
@@ -208,7 +252,7 @@ def plan(s, run, run_tags: Sequence[dict], half_l, half_r, kerb: dict | None, *,
     if not (sides["L"].any() or sides["R"].any()):
         return None
     step = float(s[1] - s[0]) if n > 1 else 1.0
-    wide = np.ones(2 * int(math.ceil(BLOCK_MARGIN_M / step)) + 1, bool)
+    margin = np.ones(2 * int(math.ceil(BLOCK_MARGIN_M / step)) + 1, bool)
     free = {}
     for side in "LR":
         no = np.zeros(n, bool) if blocked is None else np.asarray(blocked[side], bool).copy()
@@ -216,10 +260,11 @@ def plan(s, run, run_tags: Sequence[dict], half_l, half_r, kerb: dict | None, *,
             no |= np.asarray(rails[side], bool) & ~kerbed[side]
         # Where a kerb starts or ends the ground is part footpath, part verge.
         no |= (np.asarray(kerb[side], float) > 0) & (np.asarray(kerb[side], float) < 0.99)
-        free[side] = sides[side] & ~binary_dilation(no, structure=wide)
+        free[side] = sides[side] & ~binary_dilation(no, structure=margin)
     main = np.array([main_road(t) for t in run_tags], bool)[np.asarray(run, int)]
     main |= np.asarray(half_l, float) + np.asarray(half_r, float) >= MAIN_WIDTH_M
-    return Plan(free, main, {side: np.asarray(kerb[side], float) for side in "LR"}, sides["L"] | sides["R"])
+    return Plan(free, main, {side: np.asarray(kerb[side], float) for side in "LR"}, sides["L"] | sides["R"],
+                wide=wide)
 
 
 def with_columns(p: Plan | None, s, xy, heading, half_l, half_r, columns) -> Plan | None:
@@ -267,6 +312,7 @@ class Light:
     shift_m: float = 0.0
     ring: int | None = None  # the roundabout whose own ribbon it stands on, `i` then a row of that
     ring_m: float = 0.0  # and how far round it, from where the route leaves the ring
+    set_back: bool = False  # further from the road, where cars run wide
     mapped: bool = False  # a real column, at its own place
 
 
@@ -281,6 +327,7 @@ class Built:
                  **({"station_m": round(float(s[p.i]), 1)} if p.ring is None else
                     {"ring": p.ring, "ring_m": round(p.ring_m, 1)}),
                  "e": round(p.e, 2), "n": round(p.n, 2), "shift_m": round(p.shift_m, 1),
+                 **({"set_back": True} if p.set_back else {}),
                  **({"mapped": True, "height_m": p.kind.height_m} if p.mapped else {})} for p in self.lights]
 
 
@@ -388,24 +435,34 @@ def obstacles(meshes: Sequence[Mesh], frame: LocalFrame, prefixes: tuple = STAND
 
 
 def place(p: Plan, road: signals._Road, *, rings: Sequence[Ring] = (), standing=(), trunks=(), spawns=(),
-          under=None, on_road=None, ground=None) -> tuple[list[Light], int]:
+          under=None, on_road=None, ground=None, mouths=None, indoors=None) -> tuple[list[Light], int]:
     """The lights (module notes), and how many had no clear place. `rings`: the roundabouts to light
     (`rings_for`). `standing`, `trunks` and `spawns`: places (e, n) to keep CLEAR_M, TREE_CLEAR_M and SPAWN_CLEAR_M
     from; `under(e, n)`: whether a bridge stands over a place; `on_road(en)`: whether each of those places is on the
-    road as built, any level of it; `ground(e, n)`: the built ground's height there, NaN off it."""
+    road as built, any level of it; `ground(e, n)`: the built ground's height there, NaN off it; `mouths`: the
+    ground of the side roads' and slip ramps' mouths, nose islands included, which the validator wants clear of columns
+    (`junctions.mouth_area`, `ramps.mouth_area`): a real one may stand on a gore the road as built doesn't cover;
+    `indoors(en)`: whether each of those places is in a building, where no column set back from the road goes."""
     s = road.s
+    if mouths is not None:
+        shapely.prepare(mouths)
     keep = [(cKDTree(np.asarray(pts, float).reshape(-1, 2)), gap)
             for pts, gap in ((standing, CLEAR_M), (trunks, TREE_CLEAR_M), (spawns, SPAWN_CLEAR_M)) if len(pts)]
     out: list[Light] = []
     missed, turn = 0, "L"
+
+    def about(e: float, n: float, r: float) -> np.ndarray:
+        """The column's foot, `r` to each side of its middle."""
+        return np.array([[e + a * r, n + b * r] for a in (-1, 0, 1) for b in (-1, 0, 1)])
 
     def at(on: signals._Road, i: int, side: str, kind: Kind, own=None) -> Light | None:
         e, n, h = on.place(i, side, VERGE_OFFSET_M) if own is None else own
         if any(tree.query((e, n))[0] < gap for tree, gap in keep):
             return None
         r = (kind.column_d + COLLIDER_OVER_M) / 2 + ROAD_CLEAR_M
-        if on_road is not None and np.any(on_road(np.array([[e + a * r, n + b * r] for a in (-1, 0, 1)
-                                                            for b in (-1, 0, 1)]))):
+        if on_road is not None and np.any(on_road(about(e, n, r))):
+            return None
+        if mouths is not None and shapely.dwithin(mouths, shapely.Point(e, n), r * math.sqrt(2.0)):
             return None
         inward = on.left(i) * (-1.0 if side == "L" else 1.0)
         reach_m = kind.arm_m + kind.lantern[0]
@@ -413,13 +470,28 @@ def place(p: Plan, road: signals._Road, *, rings: Sequence[Ring] = (), standing=
             return None
         return Light(kind, side, i, e, n, h, inward)
 
+    def back(on: signals._Road, i: int, side: str, kind: Kind) -> Light | None:
+        """A light set back from where cars run wide: on the ground as built, its arm long enough for that."""
+        e, n, h = on.place(i, side, VERGE_BACK_M, SET_BACK_M)
+        if indoors is not None and np.any(indoors(about(e, n, (kind.column_d + COLLIDER_OVER_M) / 2 + ROAD_CLEAR_M))):
+            return None
+        built = float(ground(e, n)) if ground is not None else math.nan
+        kerbed = on.kerbs is not None and on.kerbs.offset(side, i, 0.0) is not None
+        arm = kind.arm_m + (SET_BACK_M - kerbs.POST_BEHIND_M if kerbed else VERGE_BACK_M - VERGE_OFFSET_M)
+        longer = replace(kind, arm_m=next((a for a in ARMS_M if a >= arm - ARM_SHORT_M), ARMS_M[-1]))
+        got = at(on, i, side, longer, (e, n, built if math.isfinite(built) else h))
+        if got is not None:
+            got.set_back = True
+        return got
+
     def nearest(on: signals._Road, station: float, side: str, kind: Kind, free) -> Light | None:
         """The light nearest `station` on `side` where `free(i)`, up to MAX_SHIFT_M along."""
         i0, step = on.index(station), float(on.s[1] - on.s[0]) if len(on.s) > 1 else 1.0
         reach = int(MAX_SHIFT_M / step)
         for k in sorted(range(-reach, reach + 1), key=lambda k: (abs(k), k)):
             if 0 <= i0 + k < len(on.s) and free(i0 + k):
-                got = at(on, i0 + k, side, kind)
+                wide = on is road and p.wide is not None and p.wide[side][i0 + k]
+                got = (back if wide else at)(on, i0 + k, side, kind)
                 if got is not None:
                     got.shift_m = k * step
                     return got
@@ -518,6 +590,7 @@ def build(lights: Sequence[Light], missed: int, frame: LocalFrame) -> Built:
     stats = {"lights": len(lights), "no_clear_place": missed,
              **{key: sum(p.kind.key == key for p in lights) for key in KINDS},
              "moved": sum(p.shift_m != 0 for p in lights), "on_rings": sum(p.ring is not None for p in lights),
+             "set_back": sum(p.set_back for p in lights),
              "mapped": sum(p.mapped for p in lights),
              "vertices": int(sum(len(m.positions) for m in meshes))}
     return Built(meshes, list(lights), stats)

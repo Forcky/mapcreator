@@ -5,6 +5,7 @@ import json
 
 import numpy as np
 import pytest
+import shapely
 
 from mapcreator.core import kerbs, package, signals, street_lights as sl, stub_closures, validate
 from mapcreator.core.layout import RoadModel
@@ -151,6 +152,70 @@ def test_no_column_stands_on_the_road_as_built():
     assert not paved(np.array([[p.e, p.n] for p in lights])).any()
 
 
+# -- where cars run wide -----------------------------------------------------------------------------------------------
+
+def bend(radius, a=150, b=200):
+    k = np.zeros(N)
+    k[a:b + 1] = 1.0 / radius
+    return k
+
+
+def test_cars_run_wide_outside_a_bend_well_under_the_limit_and_a_little_past_it():
+    flat = np.zeros(N)
+    got = sl.runs_wide(S, bend(25.0), flat, np.full(N, 60.0))  # a left-hander for about 33 km/h
+    assert not got["L"].any()
+    on = np.flatnonzero(got["R"])
+    assert on[0] == pytest.approx(150 - sl.RUN_OUT_M, abs=5) and on[-1] == pytest.approx(200 + sl.RUN_OUT_M, abs=5)
+    assert sl.runs_wide(S, -bend(25.0), flat, np.full(N, 60.0))["L"].any()
+    # A bend for 47 km/h: under 80% of 60, not of 50, which is also what a street with no limit is taken to have.
+    for limit, wide in ((60.0, True), (50.0, False), (np.nan, False)):
+        assert sl.runs_wide(S, bend(49.0), flat, np.full(N, limit))["R"].any() == wide
+    assert not sl.runs_wide(S, bend(25.0, 150, 153), flat)["R"].any()  # a kink in the centreline
+
+
+def test_cars_run_wide_all_along_a_roundabout_s_arc_on_its_outer_side():
+    got = sl.runs_wide(S, np.zeros(N), np.zeros(N), arcs=[("L", 100, 140)])
+    assert np.flatnonzero(got["L"]).tolist() == list(range(100 - int(sl.RUN_OUT_M), 141 + int(sl.RUN_OUT_M)))
+    assert not got["R"].any()
+
+
+@pytest.mark.parametrize("tags,arm", [(RESIDENTIAL, 3.0), ({"highway": "secondary"}, 4.5)])
+def test_a_column_where_cars_run_wide_stands_past_the_footpath_with_a_longer_arm(tags, arm):
+    wide = {"L": S <= 100.0, "R": np.zeros(N, bool)}
+    seen = []
+
+    def ground(e, n):
+        seen.append((e, n))
+        return 11.5 if e < 50.0 else np.nan
+
+    lights, missed = sl.place(planned(tags, wide=wide), road(), ground=ground)
+    back = [p for p in lights if p.set_back]
+    assert missed == 0 and back and {id(p) for p in back} == {id(p) for p in lights if p.side == "L" and p.i <= 100}
+    for p in back:
+        assert p.n == pytest.approx(4.0 + kerbs.CHANNEL_M + sl.SET_BACK_M) and p.kind.arm_m == arm
+        # On the ground as built; where that has a hole, on the footpath as the kerbs have it.
+        assert p.h == pytest.approx(11.5) if p.e < 50.0 else 10.0 < p.h < 10.5
+    assert all(p.kind in (sl.MAIN, sl.LOCAL) for p in lights if not p.set_back)
+    made = sl.build(lights, missed, FRAME)
+    assert made.stats["set_back"] == len(back) == sum("set_back" in d for d in made.records(S))
+    assert made.stats["local"] + made.stats["main"] == len(lights)
+
+
+def test_on_a_verge_too_it_stands_further_back():
+    wide = {side: np.ones(N, bool) for side in "LR"}
+    p = planned({"highway": "trunk", "lit": "yes"}, kerb=weights(0.0, 0.0), wide=wide)
+    (first, *_), _ = sl.place(p, road(weights(0.0, 0.0)))
+    assert abs(first.n) == pytest.approx(4.0 + sl.VERGE_BACK_M) and first.kind.arm_m == 4.5
+
+
+def test_the_plan_s_file_keeps_where_cars_run_wide_and_one_from_before_it_has_none():
+    wide = {"L": S < 50.0, "R": S > 300.0}
+    a = planned(wide=wide).arrays()
+    got = sl.Plan.from_arrays(a).wide
+    assert (got["L"] == wide["L"]).all() and (got["R"] == wide["R"]).all()
+    assert sl.Plan.from_arrays(planned().arrays()).wide is None
+
+
 # -- meshes ------------------------------------------------------------------------------------------------------------
 
 def built(tags):
@@ -241,6 +306,49 @@ def test_the_track_stage_places_them_clear_of_trees_and_signs_and_writes_where(t
     assert not (out / track_stage.STREET_LIGHTS).exists()  # a stale one from an earlier run goes
 
 
+def flat(name, x0, x1, y0, y1, h):
+    corner = FRAME.to_ac(np.array([x0, x1, x0, x1], float), np.array([y0, y0, y1, y1], float), np.full(4, float(h)))
+    return Mesh(name, "x", corner.astype(np.float32), np.tile(np.float32([0, 1, 0]), (4, 1)),
+                np.zeros((4, 2), np.float32), np.array([[0, 1, 2], [1, 3, 2]]))
+
+
+def beside_a_house(tmp_path, monkeypatch, p):
+    """The lights the track stage makes of the plan `p` on a flat street with raised ground beside it and a house."""
+    lights, build = [], sl.build
+    monkeypatch.setattr(sl, "build", lambda got, *rest: lights.extend(got) or build(got, *rest))
+    work = WorkDir(tmp_path)
+    np.savez(work.stage(mesh_stage.STAGE) / mesh_stage.STREET_LIGHTS, **p.arrays())
+    r, zero = road(), np.zeros(N)
+    c = {"s": S, "xy": r.xy, "z": r.z, "heading": r.heading}
+    sec = {"half_left": HALF, "half_right": HALF, "slope_left": zero, "slope_right": zero}
+    model = RoadModel.from_arrays(S, r.xy, r.z, zero, zero, zero, HALF, HALF, zero, zero, False)
+    out = tmp_path / track_stage.STAGE
+    out.mkdir(exist_ok=True)
+    scene = Scene(FRAME, [flat("1GRASS_T000", 0, 400, 4, 40, 10.75), flat("1FOOTWAY_000A", 0, 400, 4, 6, 10.25),
+                          flat("BUILDING_ROOF_RED_E0N", 20, 32, 6.2, 20, 16.0)])
+    track_stage._street_lights(work, c, sec, r.kerbs, [scene], {}, [model], out)
+    return lights, json.loads((out / track_stage.STREET_LIGHTS).read_text())
+
+
+def test_a_column_set_back_stands_on_the_built_ground_and_never_in_a_building(tmp_path, monkeypatch):
+    wide = {"L": np.ones(N, bool), "R": np.zeros(N, bool)}
+    (first, second, *_), told = beside_a_house(tmp_path, monkeypatch, planned(wide=wide))
+    assert first.side == "L" and first.set_back and not 19.8 < first.e < 32.2  # due at 25 m, in the house
+    assert second.e == pytest.approx(75.0) and second.n == pytest.approx(4.0 + kerbs.CHANNEL_M + sl.SET_BACK_M)
+    assert second.h == pytest.approx(10.75) and told["drawn"][1]["set_back"] and told["set_back"] == told["lights"]
+
+
+def test_columns_set_back_and_mapped_ones_both_stand_on_the_built_ground(tmp_path, monkeypatch):
+    """A mapped one at its own place, in an awning's shade or not, and the rest where the rule has them."""
+    wide = {"L": S > 200, "R": np.zeros(N, bool)}
+    p = with_columns([(25.0, 7.0, 6.5, 1.5)], planned(wide=wide))
+    lights, told = beside_a_house(tmp_path, monkeypatch, p)
+    (real,), back = [q for q in lights if q.mapped], [q for q in lights if q.set_back]
+    assert (real.e, real.n, real.h) == (25.0, 7.0, pytest.approx(10.75)) and not real.set_back
+    assert back and all(q.h == pytest.approx(10.75) and q.e > 200 for q in back)
+    assert told["mapped"] == 1 and told["set_back"] == len(back)
+
+
 # -- mapped columns ----------------------------------------------------------------------------------------------------
 
 def with_columns(columns, p=None, half=HALF):
@@ -328,6 +436,20 @@ def test_a_mapped_column_moves_only_as_far_as_it_must_and_goes_if_that_isn_t_eno
     assert light.n >= 7.0  # never towards the road
     lights, missed = sl.place(p, road(), on_road=lambda en: np.ones(len(en), bool))
     assert not lights and missed == 1
+
+
+def test_a_mapped_column_stands_clear_of_a_mouth_the_road_as_built_doesn_t_cover():
+    """A slip ramp's nose island, or the ground just beyond a side road's mouth: the validator wants both clear."""
+    p = with_columns([(50.0, 7.0, 6.5, 1.5)])
+    gore = shapely.box(40.0, 4.0, 51.0, 8.0)
+    (light,), missed = sl.place(p, road(), mouths=gore)
+    half = (light.kind.column_d + sl.COLLIDER_OVER_M) / 2
+    assert missed == 0 and light.mapped and 0 < light.shift_m <= sl.COLUMN_NUDGE_M
+    assert not shapely.box(light.e - half, light.n - half, light.e + half, light.n + half).intersects(gore)
+    lights, missed = sl.place(p, road(), mouths=shapely.box(40.0, 4.0, 60.0, 12.0))
+    assert not lights and missed == 1
+    (light,), _ = sl.place(p, road(), mouths=shapely.unary_union([]))
+    assert light.shift_m == 0
 
 
 def test_the_track_says_which_lights_are_estimated(tmp_path):

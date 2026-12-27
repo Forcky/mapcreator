@@ -6,12 +6,12 @@ from types import SimpleNamespace
 import numpy as np
 import shapely
 
-from mapcreator.core import combined, landmarks, measured_buildings, parking, water
+from mapcreator.core import combined, kerbs, landmarks, measured_buildings, parking, water
 from mapcreator.core.buildings import Building
 from mapcreator.core.combined import Item
 from mapcreator.pipeline import mesh_stage, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
-from mapcreator.providers.base import OSM, OSM_BUILDING_HEIGHTS, OSM_BUILDINGS, OSM_WATER, Attribution
+from mapcreator.providers.base import OSM, OSM_BUILDING_HEIGHTS, OSM_BUILDINGS, OSM_STREETS, OSM_WATER, Attribution
 from mapcreator.regions import australia
 
 STATE = Attribution("State buildings", "© State", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/")
@@ -156,9 +156,56 @@ def test_a_councils_parking_beside_osms(tmp_path, monkeypatch):
     assert not path.exists()
 
 
+def test_a_councils_kerbs_beside_the_rules():
+    n = 101
+    s = np.arange(n, dtype=float)
+    c = {"xy": np.column_stack([X + s, np.full(n, Y)]), "s": s, "heading": np.zeros(n)}
+    z, half = np.zeros(n), np.full(n, 4.0)
+    plan = kerbs.none_plan(half, half)
+    plan.kerb = {"L": np.where(s >= 20, 1.0, 0.0), "R": z}
+    plan.council, plan.council_kerb = {"waverley"}, {"L": s >= 60, "R": s < 0}
+    rule, theirs = section_stage._combined_kerbs(plan, c)
+    assert rule.credits == [OSM] and [a.holder for a in theirs.credits] == ["© Waverley Council"]
+    assert (rule.properties["from_m"], rule.properties["to_m"], theirs.properties["to_m"]) == (20, 60, 100)
+    assert np.allclose(shapely.get_coordinates(theirs.geometry)[:, 1] - Y, 4.0 + kerbs.CHANNEL_M)
+
+
+def test_nature_strips_before_mapped_footpaths_beside_the_land_parcels(tmp_path):
+    n = 101
+    s = np.arange(n, dtype=float)
+    c = {"xy": np.column_stack([X + s, np.full(n, Y)]), "s": s, "heading": np.zeros(n)}
+    plan = kerbs.none_plan(np.full(n, 4.0), np.full(n, 4.0))
+    plan.path = {"L": np.where(s >= 20, 2.5, 0.0), "R": np.zeros(n)}
+    plan.paved = {"L": np.where((s >= 20) & (s < 60), 2.5, 0.0), "R": np.zeros(n)}
+    plan.strip = {"L": s >= 60, "R": s < 0}
+    footpath, strip = section_stage._combined_footpaths(plan, c, [STATE])
+    assert footpath.credits == [STATE] and strip.credits == [OSM_STREETS, STATE]
+    assert (footpath.properties["edge_of"], strip.properties["edge_of"], strip.properties["from_m"]) == (
+        "footpath", "nature strip", 60)
+    assert np.allclose(shapely.get_coordinates(strip.geometry)[:, 1] - Y, 4.0 + kerbs.CHANNEL_M + 2.5)
+    assert combined.mixed([footpath, strip]) and not combined.mixed([footpath])
+
+
 def test_the_attribution_says_what_the_file_is(tmp_path):
     track_stage._write_attribution(tmp_path, [OSM], "A road", mixes=["buildings", "speed_limits"])
     text = " ".join((tmp_path / "ATTRIBUTION.txt").read_text(encoding="utf-8").split())
     assert "combined_data.geojson holds the lists" in text and "(buildings, speed limits), also under the ODbL 1.0" in text
     track_stage._write_attribution(tmp_path, [OSM], "A road")
     assert "combined_data" not in (tmp_path / "ATTRIBUTION.txt").read_text(encoding="utf-8")
+
+
+def test_road_widths_name_the_survey_only_where_it_gave_the_lane(tmp_path):
+    survey = Attribution("Road survey", "A road authority", "CC BY 4.0", "https://example.org/by")
+    s = np.arange(0.0, 101.0, 10.0)
+    c = {"s": s, "xy": np.column_stack([s, 0 * s]) + [X, Y]}
+    work = WorkDir(tmp_path)
+    region = REGION
+    width, on = np.where(s < 50, 7.0, 6.0), s < 50
+    section_stage._combined_widths(work, region, c, width, on, [survey])
+    got = read(work.stage(section_stage.STAGE) / "combined_road_widths.geojson")["features"]
+    assert [(f["properties"]["from_m"], f["properties"]["to_m"], f["properties"]["width_m"]) for f in got] == [
+        (0.0, 50.0, 7.0), (50.0, 100.0, 6.0)]
+    assert [len(f["properties"]["sources"]) for f in got] == [2, 1]
+    (work.stage(section_stage.STAGE) / "combined_road_widths.geojson").unlink()
+    section_stage._combined_widths(work, region, c, width, on & False, [survey])  # OSM's alone: no list
+    assert not (work.stage(section_stage.STAGE) / "combined_road_widths.geojson").exists()

@@ -8,7 +8,7 @@ import pytest
 import shapely
 
 from mapcreator import regions
-from mapcreator.core import combined, kerbs
+from mapcreator.core import combined, kerbs, streets
 from mapcreator.pipeline import section_stage
 from mapcreator.providers.base import OSM
 from mapcreator.providers.councils import footpaths as fp
@@ -63,6 +63,16 @@ def test_a_side_with_none_has_none_unless_osm_says_so_or_it_is_only_a_mouth():
     assert gap.paved["R"][500] > 0
 
 
+def test_a_footpath_osm_has_behind_a_nature_strip_stays_there():
+    mapped = [streets.Street(shapely.LineString([(0, FACE + 3), (1000, FACE + 3)]), 1.5, streets.PATH, streets.SEALED)]
+    p = planned(strip(2.2, 3.8), strip(0, 2.5, side=-1), footpaths=lambda boxes: mapped)
+    assert p.strip["L"][500] and p.paved["L"][500] == 0 and p.path_by["L"][500] == 0
+    assert p.paved["R"][500] == pytest.approx(2.5, abs=0.05) and p.path_by["R"][500] == kerbs.PATH_COUNCIL
+    assert p.summary["no_footpath_m"]["L"] == 0
+    surveyed = planned(strip(0, 2.4), footpaths=lambda boxes: mapped)  # the council has it at the kerb
+    assert not surveyed.strip["L"].any() and surveyed.paved["L"][500] == pytest.approx(2.4, abs=0.05)
+
+
 def test_without_areas_the_plan_is_as_it_was():
     rule = plan_of()
     for footways in (None, lambda boxes: None, lambda boxes: kerbs.Footways()):
@@ -105,10 +115,10 @@ def test_the_track_lists_which_footpaths_are_the_council_s_and_which_are_osm_s()
     c = {"s": np.arange(n, dtype=float), "xy": np.column_stack([np.arange(n, dtype=float), np.zeros(n)]),
          "heading": np.zeros(n)}
     council = [fp.ATTRIBUTIONS[fp.HOBART_FOOTPATHS]]
-    items = section_stage._combined_footpaths(c, p, council)
+    items = section_stage._combined_paving(p, c, council)
     assert combined.mixed(items)
     left = next(i for i in items if i.properties["side"] == "left" and i.properties["from_m"] <= 500 <= i.properties["to_m"])
     right = next(i for i in items if i.properties["side"] == "right" and i.properties["from_m"] <= 500 <= i.properties["to_m"])
     assert left.credits == council and left.properties["width_m"] == pytest.approx(2.5, abs=0.1)
     assert right.credits == [OSM] and left.geometry.centroid.y > 0 > right.geometry.centroid.y
-    assert not combined.mixed(section_stage._combined_footpaths(c, planned(strip(0, 2.5)), council))
+    assert not combined.mixed(section_stage._combined_paving(planned(strip(0, 2.5)), c, council))

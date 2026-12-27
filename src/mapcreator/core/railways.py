@@ -23,7 +23,7 @@ down to the road's height over EASE_M, fills the verge, and runs in under the ro
 lies in the road wherever it runs along one.
 
 **What stands at the route's crossings** (`plan`, `furnish`). The control comes from, in order: the state's own record of
-the crossing (`Region.level_crossings`: theLIST's in Tasmania, Transport for NSW's), then OSM's tags on the crossing's
+the crossing (`Region.level_crossings`: theLIST's in Tasmania, Transport for NSW's, Main Roads' in WA), then OSM's tags on the crossing's
 node (`control_of`). Where it's known:
 - **STOP or GIVE WAY**: the sign under a RAILWAY CROSSING crossbuck, on the left of each approach at its holding line,
   HOLD_M (3.5 m) from the nearest rail. Where a source says only that there are no signals, GIVE WAY is drawn, the
@@ -113,7 +113,12 @@ BESIDE_ROAD_M = 60.0  # a line inside a road's verge is drawn only this near a c
 FLUSH_M = 0.02  # the rails' tops above the road, as the painted zebras are (`signs.ZEBRA_LIFT_M`)
 GROOVE_W = 0.065
 FLUSH_W = 0.6  # the strip a rail and its groove are drawn on across a road, clear at both sides
-CHUNK_M = 250.0  # a mesh is at most this long, so the game draws only what's in view
+CHUNK_M = 250.0  # a mesh holds what's in a square of this size, so the game draws only what's in view
+# A line is worked out at closer stations than it needs. One is dropped where the strip without it stays this near its
+# place in plan (a third of that in height): 1 cm by the route, and half a pixel's width further off.
+LOOSE_M = (0.01, 0.15)
+LOOSE_PER_M = 0.0005  # by the distance from the route
+RAILS_M = 250.0  # rails further than this from the route are a quarter of a pixel wide: only their bed is drawn
 SLEEPER_M = 0.65
 SLEEPERS = 4  # in one repeat of the sleepers' texture
 
@@ -360,6 +365,7 @@ class Track:
     s: np.ndarray
     piece: np.ndarray
     meets: np.ndarray  # how far along it meets a road
+    off: np.ndarray  # how far each station is from the route
 
     @property
     def bridge(self) -> np.ndarray:
@@ -369,9 +375,13 @@ class Track:
         return np.array([p["railway"] == kind for p in self.pieces])[self.piece]
 
 
-def tracks(doc: dict, route_xy: np.ndarray, reach_m: float = REACH_M) -> list[Track]:
+def tracks(doc: dict, route_xy: np.ndarray, reach_m: float = REACH_M,
+           roads: shapely.Geometry | None = None) -> list[Track]:
     """railways.json's lines as stations: STEP_M apart, FINE_STEP_M where a line meets a road, and none past the ground's
-    reach (a line that leaves it and comes back is two)."""
+    reach (a line that leaves it and comes back is two). `roads`: the roads that are drawn, in plan. A city's trams meet
+    a thousand others within the ground's reach, and a line needs no closer stations where it meets one of those."""
+    if roads is not None:
+        shapely.prepare(roads)
     route = shapely.LineString(np.asarray(route_xy, float)).simplify(2.0)
     shapely.prepare(route)
     meets: dict[int, list] = {}
@@ -392,7 +402,9 @@ def tracks(doc: dict, route_xy: np.ndarray, reach_m: float = REACH_M) -> list[Tr
         s = cumulative(xy)
         line = shapely.LineString(xy)
         at = sorted({float(line.project(shapely.Point(q))) for p in pieces for q in meets.get(p["way_id"], [])})
-        tram = any(p["railway"] == TRAM for p in pieces)
+        if roads is not None and at:
+            at = [a for a, d in zip(at, shapely.dwithin(roads, line.interpolate(at), 1.0)) if d]
+        tram = any(p["railway"] == TRAM for p in pieces) and (roads is None or line.intersects(roads))
         fine = [np.arange(max(a - FINE_REACH_M, 0.0), min(a + FINE_REACH_M, s[-1]), FINE_STEP_M) for a in at]
         stations = np.unique(np.round(np.concatenate(
             [s, np.arange(0.0, s[-1], 1.0 if tram else STEP_M), [s[-1]], *fine]), 3))
@@ -400,12 +412,12 @@ def tracks(doc: dict, route_xy: np.ndarray, reach_m: float = REACH_M) -> list[Tr
         pts = np.column_stack([np.interp(stations, s, xy[:, 0]), np.interp(stations, s, xy[:, 1])])
         pts = _rounded(stations, pts)
         which = owner[np.clip(np.searchsorted(s, stations - 1e-6), 0, len(s) - 1)]
-        inside = shapely.distance(shapely.points(pts), route) <= reach_m
-        for i0, i1 in runs(inside):
+        off = shapely.distance(shapely.points(pts), route)
+        for i0, i1 in runs(off <= reach_m):
             if i1 - i0 >= 3:
                 sub = stations[i0:i1]
                 out.append(Track(pieces, pts[i0:i1], sub, which[i0:i1],
-                                 np.array([a for a in at if sub[0] - 1 <= a <= sub[-1] + 1])))
+                                 np.array([a for a in at if sub[0] - 1 <= a <= sub[-1] + 1]), off[i0:i1]))
     return out
 
 
@@ -441,19 +453,43 @@ def _smoothed(s: np.ndarray, h: np.ndarray, sigma: float) -> np.ndarray:
     return np.interp(s, grid, gaussian_filter1d(np.interp(grid, s, h), sigma, mode="nearest"))
 
 
+def needed(along: np.ndarray, pts: np.ndarray, off: np.ndarray) -> np.ndarray:
+    """Which stations of a strip to keep (`pts`: stations, edges, 3; `off`: their distance from the route), so that each
+    one dropped lies on the strip between those kept, within LOOSE_M. The furthest out goes back in until all do."""
+    keep = np.zeros(len(along), bool)
+    keep[[0, -1]] = True
+    loose = np.clip(off * LOOSE_PER_M, *LOOSE_M)[:, None, None] * np.array([1.0, 1.0, 1 / 3])
+    i = np.arange(len(along))
+    while True:
+        at = np.flatnonzero(keep)
+        k = np.clip(np.searchsorted(at, i, side="right") - 1, 0, len(at) - 2)
+        a, b = at[k], at[k + 1]
+        w = ((along - along[a]) / (along[b] - along[a]))[:, None, None]
+        out = np.linalg.norm((pts - pts[a] - w * (pts[b] - pts[a])) / loose, axis=2).max(axis=1)
+        worst = np.maximum.reduceat(out[:-1], at[:-1])
+        back = (out > 1.0) & (out == worst[k])
+        if not back.any():
+            return keep
+        keep |= back
+
+
 class _Strips:
-    """Strips along the lines, gathered by material and by place."""
+    """Strips along the lines, gathered by material and by place: a rail yard's forty lines are drawn together."""
 
     def __init__(self):
-        self.parts: dict[tuple[str, int], list] = {}
+        self.parts: dict[tuple[str, tuple[int, int]], list] = {}
 
-    def add(self, material: str, chunk: int, pts: np.ndarray, along: np.ndarray, across, uv_along_m: float,
+    def add(self, material: str, pts: np.ndarray, along: np.ndarray, off: np.ndarray, across, uv_along_m: float,
             uv_across_m: float) -> None:
         """A strip through `pts` (stations, edges, 3): (easting, northing, height), its edges left to right as you look
-        along it, so it faces up (or out to the side its first edge is on)."""
-        k, m = pts.shape[:2]
-        if k < 2:
+        along it, so it faces up (or out to the side its first edge is on). `off`: the stations' distance from the
+        route."""
+        if len(pts) < 2:
             return
+        keep = needed(along, pts, off)
+        pts, along = pts[keep], along[keep]
+        k, m = pts.shape[:2]
+        x, y = np.floor(pts[[0, -1], 0, :2].mean(axis=0) / CHUNK_M)
         d_along = np.gradient(pts, axis=0)
         d_across = np.gradient(pts, axis=1)
         nrm = np.cross(d_across, d_along)
@@ -463,7 +499,7 @@ class _Strips:
         i, j = np.meshgrid(np.arange(k - 1), np.arange(m - 1), indexing="ij")
         a = (i * m + j).ravel()
         tri = np.concatenate([np.column_stack([a, a + 1, a + m + 1]), np.column_stack([a, a + m + 1, a + m])])
-        self.parts.setdefault((material, chunk), []).append(
+        self.parts.setdefault((material, (int(x), int(y))), []).append(
             (pts.reshape(-1, 3), nrm.reshape(-1, 3), uv.reshape(-1, 2), tri))
 
     def meshes(self, frame: LocalFrame) -> list[Mesh]:
@@ -499,17 +535,21 @@ Height = Callable[[np.ndarray, np.ndarray], np.ndarray]
 
 
 def build_tracks(all_tracks: Sequence[Track], frame: LocalFrame, ground: Height, road: Height,
-                 footprint: shapely.Geometry | None, *, taken: shapely.Geometry | None = None) -> tuple[list[Mesh], dict]:
+                 footprint: shapely.Geometry | None, *, taken: shapely.Geometry | None = None,
+                 decks: shapely.Geometry | None = None) -> tuple[list[Mesh], dict]:
     """The lines as meshes. `ground` and `road`: the built ground's and road's heights, NaN where there's none.
-    `footprint`: the roads' ribbons in plan, verges and all. `taken`: where `core.rail_and_paths` has drawn a line."""
+    `footprint`: the roads' ribbons in plan, verges and all. `taken`: where `core.rail_and_paths` has drawn a line.
+    `decks`: the route's own bridges in plan: a line there that isn't on a bridge itself runs under them."""
     strips = _Strips()
     stats = {"lines": 0, "track_m": 0.0, "disused_m": 0.0, "tram_m": 0.0, "flush_m": 0.0}
     if footprint is not None:
         shapely.prepare(footprint)
     if taken is not None:
         shapely.prepare(taken)
-    for k, t in enumerate(all_tracks):
-        got = _build_track(k, t, strips, ground, road, footprint, taken)
+    if decks is not None:
+        shapely.prepare(decks)
+    for t in all_tracks:
+        got = _build_track(t, strips, ground, road, footprint, taken, decks)
         if got["track_m"] + got["flush_m"] > 0:
             stats["lines"] += 1
         for key, v in got.items():
@@ -568,7 +608,7 @@ def heights(s: np.ndarray, low: np.ndarray, high: np.ndarray, mid: np.ndarray,
     return np.minimum(bed, head - RAIL_MIN_M), head
 
 
-def _build_track(index: int, t: Track, strips: _Strips, ground: Height, road: Height, footprint, taken) -> dict:
+def _build_track(t: Track, strips: _Strips, ground: Height, road: Height, footprint, taken, decks=None) -> dict:
     left = _left(t.xy)
     offs = np.linspace(BED_TOP_M / 2, -BED_TOP_M / 2, BED_COLUMNS)
     mid = BED_COLUMNS // 2
@@ -584,6 +624,10 @@ def _build_track(index: int, t: Track, strips: _Strips, ground: Height, road: He
     for m in t.meets:
         near |= np.abs(t.s - m) <= BESIDE_ROAD_M
     on_road = paved[:, mid]
+    if decks is not None and tram.any():
+        # Racecourse Road's trams in Melbourne (Dec 2026) pass under a freeway whose bridge stood 2 m above the ground
+        # there: they were drawn across the freeway.
+        tram &= bridge | ~shapely.intersects_xy(decks, t.xy[:, 0], t.xy[:, 1])
     # On a road only where the two meet: the stretch of road the meeting point is on. A tram runs along any.
     flush = np.zeros(len(t.s), bool)
     for i0, i1 in runs(on_road):
@@ -629,7 +673,7 @@ def _build_track(index: int, t: Track, strips: _Strips, ground: Height, road: He
             i0 -= 1
         while i1 < len(t.s) and paved[i1].any() and not skip[i1]:
             i1 += 1
-        _flush(strips, index, t, slice(i0, i1), left, road, _over(road, ground), tram & on_road)
+        _flush(strips, t, slice(i0, i1), left, road, _over(road, ground), tram & on_road)
     drawn = open_ground | span | tucked
     for i0, i1 in runs(drawn):
         if i1 - i0 < 3 or t.s[i1 - 1] - t.s[i0] < 1.0:
@@ -655,7 +699,7 @@ def _build_track(index: int, t: Track, strips: _Strips, ground: Height, road: He
         out["track_m"] += float(step.sum())
         out["disused_m"] += float(step[old[sl][:-1]].sum())
         out["tram_m"] += float(step[tram[sl][:-1]].sum())
-        _bed_and_rails(strips, index, t, sl, left, bed, head, _over(road, ground), sp, road, meets, tucked[sl],
+        _bed_and_rails(strips, t, sl, left, bed, head, _over(road, ground), sp, road, meets, tucked[sl],
                        (tram & on_road)[sl])
     return out
 
@@ -677,11 +721,11 @@ def _over(road: Height, ground: Height) -> Height:
     return top
 
 
-def _chunks(s: np.ndarray, piece: np.ndarray) -> list[tuple[int, int, int]]:
-    """Stretches of one way and one CHUNK_M, sharing their end stations: (from, to, chunk)."""
+def _chunks(s: np.ndarray, piece: np.ndarray) -> list[tuple[int, int]]:
+    """Stretches of one way and at most CHUNK_M, sharing their end stations: (from, to)."""
     key = np.floor(s / CHUNK_M).astype(int) * 10_000 + piece
     cut = np.r_[0, np.flatnonzero(np.diff(key)) + 1, len(s)]
-    return [(int(a), int(min(b + 1, len(s))), int(s[a] // CHUNK_M)) for a, b in zip(cut[:-1], cut[1:]) if b > a]
+    return [(int(a), int(min(b + 1, len(s)))) for a, b in zip(cut[:-1], cut[1:]) if b > a]
 
 
 def _rail_offsets(gauge: float) -> list[tuple[float, float, float]]:
@@ -690,10 +734,10 @@ def _rail_offsets(gauge: float) -> list[tuple[float, float, float]]:
     return [(a + RAIL_W, a, -1.0), (-a, -a - RAIL_W, 1.0)]
 
 
-def _bed_and_rails(strips, index, t, sl, left, bed, head, ground, bridge, road, meets, tucked, street) -> None:
+def _bed_and_rails(strips, t, sl, left, bed, head, ground, bridge, road, meets, tucked, street) -> None:
     """The bed (`bed`: its top's height at BED_COLUMNS points across it), and the rails on it (`head`: the line's own
     height) as far as each one's own first station on a road, where `_flush` goes on at the same height."""
-    xy, s, piece, lf = t.xy[sl], t.s[sl], t.piece[sl], left[sl]
+    xy, s, piece, lf, away = t.xy[sl], t.s[sl], t.piece[sl], left[sl], t.off[sl]
 
     def edge(off, h):
         return np.column_stack([xy + lf * off, h])
@@ -710,17 +754,17 @@ def _bed_and_rails(strips, index, t, sl, left, bed, head, ground, bridge, road, 
     out_off = np.where(bridge, half + 0.05, base)[:, None]
     sides = {side: np.column_stack([xy + lf * out_off * side, foot[side]]) for side in (1.0, -1.0)}
     tops = np.stack([edge(o, bed[:, k]) for k, o in enumerate(offs)], axis=1)
-    for a, b, chunk in _chunks(s, piece):
+    for a, b in _chunks(s, piece):
         if b - a < 2:
             continue
-        key = index * 1000 + chunk
         p = t.pieces[piece[a]]
         kind = "old" if p["railway"] == DISUSED else (
             "concrete" if p["electrified"] and p["gauge_m"] > 1.2 else "timber")
         c = slice(a, b)
-        strips.add(SLEEPER_KINDS[kind], key, tops[c], s[c], np.linspace(0.0, 1.0, BED_COLUMNS), SLEEPER_M * SLEEPERS, 1.0)
-        strips.add(BED, key, np.stack([sides[1.0], tops[:, 0]], axis=1)[c], s[c], (0.0, 1.0), 2.0, 2.0)
-        strips.add(BED, key, np.stack([tops[:, -1], sides[-1.0]], axis=1)[c], s[c], (0.0, 1.0), 2.0, 2.0)
+        strips.add(SLEEPER_KINDS[kind], tops[c], s[c], away[c], np.linspace(0.0, 1.0, BED_COLUMNS),
+                   SLEEPER_M * SLEEPERS, 1.0)
+        strips.add(BED, np.stack([sides[1.0], tops[:, 0]], axis=1)[c], s[c], away[c], (0.0, 1.0), 2.0, 2.0)
+        strips.add(BED, np.stack([tops[:, -1], sides[-1.0]], axis=1)[c], s[c], away[c], (0.0, 1.0), 2.0, 2.0)
         steel = RUST if p["railway"] == DISUSED else RAIL
         for l_off, r_off, _ in _rail_offsets(p["gauge_m"]):
             middle = (l_off + r_off) / 2
@@ -731,14 +775,15 @@ def _bed_and_rails(strips, index, t, sl, left, bed, head, ground, bridge, road, 
             mine = _own_level(s, head, own, on, meets)
             mine = np.where(on & np.isfinite(own), own + FLUSH_M, np.maximum(mine, under + RAIL_MIN_M))
             lo = np.minimum(under, mine) - 0.02
-            for i0, i1 in runs(~on[c]):
+            for i0, i1 in runs((~on & (away <= RAILS_M))[c]):
                 i0, i1 = a + max(i0 - 1, 0), a + min(i1 + 1, b - a)
                 if i1 - i0 < 2:
                     continue
                 e = slice(i0, i1)
                 for material, pair in ((steel, ((l_off, mine), (r_off, mine))), (RUST, ((l_off, lo), (l_off, mine))),
                                        (RUST, ((r_off, mine), (r_off, lo)))):
-                    strips.add(material, key, np.stack([edge(o, h)[e] for o, h in pair], axis=1), s[e], (0.0, 1.0), 1.0, 1.0)
+                    strips.add(material, np.stack([edge(o, h)[e] for o, h in pair], axis=1), s[e], away[e],
+                               (0.0, 1.0), 1.0, 1.0)
     # The bed's own ends, but where it runs in under a road.
     for i, back in ((0, False), (len(s) - 1, True)):
         if tucked[i]:
@@ -747,8 +792,8 @@ def _bed_and_rails(strips, index, t, sl, left, bed, head, ground, bridge, road, 
         down = face.copy()
         down[:, 2] = min(foot[1.0][i], foot[-1.0][i]) - 0.05
         across = np.linspace(0.0, 1.0, len(face))
-        strips.add(BED, index * 1000 + int(s[i] // CHUNK_M), np.stack([face, down] if back else [down, face]),
-                   np.array([0.0, 0.5]), across, 1.0, 1.0)
+        strips.add(BED, np.stack([face, down] if back else [down, face]), np.array([0.0, 0.5]), away[[i, i]], across,
+                   1.0, 1.0)
 
 
 def _across(bed: np.ndarray, off: float) -> np.ndarray:
@@ -773,10 +818,10 @@ def _own_level(s: np.ndarray, head: np.ndarray, own: np.ndarray, on: np.ndarray,
     return out
 
 
-def _flush(strips, index, t, sl, left, road, top, street) -> None:
+def _flush(strips, t, sl, left, road, top, street) -> None:
     """The rails across a road, each painted with its groove on a strip just over the surface."""
-    xy, s, piece, lf = t.xy[sl], t.s[sl], t.piece[sl], left[sl]
-    for a, b, chunk in _chunks(s, piece):
+    xy, s, piece, lf, away = t.xy[sl], t.s[sl], t.piece[sl], left[sl], t.off[sl]
+    for a, b in _chunks(s, piece):
         if b - a < 2:
             continue
         p = t.pieces[piece[a]]
@@ -788,9 +833,9 @@ def _flush(strips, index, t, sl, left, road, top, street) -> None:
             h = np.asarray(top(pts[..., 0], pts[..., 1]), float)
             for i0, i1 in runs(on & np.isfinite(h).all(axis=1)):
                 if i1 - i0 >= 2:
-                    strips.add(FLUSH_OLD if p["railway"] == DISUSED else FLUSH, index * 1000 + chunk,
+                    strips.add(FLUSH_OLD if p["railway"] == DISUSED else FLUSH,
                                np.concatenate([pts[i0:i1], h[i0:i1, :, None] + FLUSH_M], axis=2), s[a:b][i0:i1],
-                               (0.0, 1.0) if inside < 0 else (1.0, 0.0), 1.0, 1.0)
+                               away[a:b][i0:i1], (0.0, 1.0) if inside < 0 else (1.0, 0.0), 1.0, 1.0)
 
 
 # =====================================================================================================================

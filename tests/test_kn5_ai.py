@@ -53,6 +53,24 @@ def test_vertex_layout_is_44_bytes_pos_normal_uv_tangent(tmp_path):
     assert np.allclose(np.linalg.norm(v["tangent"], axis=1), 1)
 
 
+def test_normals_and_tangents_are_rounded_too_little_to_see(tmp_path):
+    rng = np.random.default_rng(4)
+    m = _quad()
+    m.positions, m.uvs = rng.normal(0, 9, (3000, 3)).astype(np.float32), rng.normal(0, 1, (3000, 2)).astype(np.float32)
+    n = rng.normal(size=(3000, 3))
+    m.normals = (n / np.linalg.norm(n, axis=1, keepdims=True)).astype(np.float32)
+    m.triangles = np.arange(3000).reshape(-1, 3)
+    v = kn5.read(_write(tmp_path, meshes=[m]))["nodes"][1]["vertices"]
+    exact = kn5.tangents(*(a.astype(float) for a in (m.positions, m.normals, m.uvs)), m.triangles)
+    for got, want in ((v["normal"], m.normals), (v["tangent"], exact)):
+        got = got.astype(float)
+        assert np.array_equal(got * 1024, np.round(got * 1024))
+        length = np.linalg.norm(got, axis=1)
+        assert np.abs(length - 1).max() < 1e-3  # as the validator wants them
+        assert np.degrees(np.arccos(np.clip((got * want).sum(axis=1) / length, -1, 1))).max() < 0.06
+    assert np.array_equal(v["pos"], m.positions) and np.array_equal(v["uv"], m.uvs)  # the ground itself isn't touched
+
+
 def test_writer_refuses_known_crash_causes(tmp_path):
     with pytest.raises(ValueError, match="duplicate node"):
         _write(tmp_path, meshes=[_quad("1ROAD_A"), _quad("1ROAD_A")])

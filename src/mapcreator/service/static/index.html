@@ -125,7 +125,7 @@
 
         <div id="turnstile" class="turnstile" hidden></div>
 
-        <p id="builder-offline" class="notice" role="status" hidden>The track builder is offline right now. You can still send yours: it waits in the queue and builds when the builder is back.</p>
+        <p id="builder-offline" class="notice" role="status" data-nosnippet hidden>The track builder is offline right now. You can still send yours: it waits in the queue and builds when the builder is back.</p>
 
         <button type="submit" id="submit" class="button button-primary" disabled>Build my track</button>
       </form>
@@ -141,6 +141,7 @@
             <summary>What the builder found</summary>
             <p id="problem-message"></p>
           </details>
+          <p class="hint"><a href="https://mapcreator.com.au/help/problems#refused" target="_blank" rel="noopener">Help with a refused build</a> (opens in a new tab)</p>
         </div>
         <div id="override" class="downloads" hidden>
           <button type="button" id="override-button" class="button">Generate anyway</button>
@@ -151,7 +152,7 @@
         <div id="download" class="downloads" hidden>
           <a id="cm-link" class="button button-primary" href="#">Install with Content Manager</a>
           <a id="download-link" class="button" href="#" download>Download the track (.zip)</a>
-          <p class="hint">Content Manager asks you to confirm before it installs the track. The track needs Custom Shaders Patch (CSP).</p>
+          <p class="hint">In Content Manager, the ☰ icon at the top right turns green. Click it, then choose Install. The track needs Custom Shaders Patch (CSP). First track? <a href="https://mapcreator.com.au/help/install" target="_blank" rel="noopener">How to set up and install</a> (opens in a new tab).</p>
         </div>
         <p class="hint">To install by hand, unzip the download into <code>assettocorsa/content/tracks</code>. Built tracks need the original Assetto Corsa on PC with Custom Shaders Patch.</p>
       </div>

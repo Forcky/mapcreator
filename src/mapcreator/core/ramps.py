@@ -943,6 +943,23 @@ def paved(r: dict) -> shapely.Geometry:
     return shapely.Polygon(r["outline"]).buffer(0)
 
 
+def whole(r: dict) -> shapely.Geometry:
+    """A ramp's paved outline and its nose island."""
+    return shapely.union(paved(r), shapely.Polygon(r["island"]["outline"]).buffer(0))
+
+
+def mouth_area(r: dict, xy: np.ndarray, heading: np.ndarray, half_l: np.ndarray, half_r: np.ndarray) -> shapely.Geometry:
+    """What must stand clear of posts and columns in a ramp's mouth, as the validator checks it: its taper, gore and nose
+    island beside the road, out to MOUTH_BAND_M beyond the road's edge."""
+    a, b = r["mouth"]["rows"]
+    rows = np.arange(a, b + 1)
+    sign, half = (1.0, half_l) if r["side"] == "left" else (-1.0, half_r)
+    nrm = np.column_stack([-np.sin(heading[rows]), np.cos(heading[rows])]) * sign
+    edge = xy[rows] + nrm * half[rows][:, None]
+    band = shapely.Polygon(np.vstack([edge, (edge + nrm * jn.MOUTH_BAND_M)[::-1]])).buffer(0)
+    return whole(r).intersection(band)
+
+
 def ground(ramps: list[dict]) -> shapely.Geometry:
     """The ground the ramps take: each one's paved outline and its verges, and its nose island."""
     return shapely.unary_union([paved(r).buffer(mesh.VERGE_M) for r in ramps]
