@@ -89,6 +89,16 @@ def combine(measured: list[Building], osm: list[tuple[shapely.Polygon, dict]]) -
     return out
 
 
+def fill(there: list[Building], outlines: list[Building]) -> list[Building]:
+    """`there` and those of the `outlines` that touch none of them: outlines traced by machine from pictures, which know
+    less than a survey or a mapper and stand only where neither has a building."""
+    if not there or not outlines:
+        return [*there, *outlines]
+    taken = np.zeros(len(outlines), bool)
+    taken[STRtree([b.poly for b in there]).query([b.poly for b in outlines], predicate="intersects")[0]] = True
+    return [*there, *(b for b, on in zip(outlines, taken) if not on)]
+
+
 def _one(b: Building, osm: list) -> list[Building]:
     """What one outline is drawn as, given the OSM buildings over it: [(footprint, tags, ground shared), ...]."""
     area = b.poly.area

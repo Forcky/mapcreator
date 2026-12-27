@@ -179,6 +179,10 @@ GROUND_COVERS = {
     "ground_street": ((90, 90, 94), (((82, 82, 85), 0.3, 1.5), ((98, 98, 101), 0.15, 1.3))),
     # And the unsealed ones: the gravel road's colour.
     "ground_gravel": ((150, 134, 107), (((134, 120, 95), 0.3, 1.3), ((160, 146, 120), 0.12, 1.1))),
+    # Sports grounds (`core.sports_grounds`): a mown oval, watered greener than the paddocks, in patches small enough
+    # not to show the repeat; and a painted court.
+    "ground_oval": ((88, 122, 58), (((104, 132, 68), 0.3, 0.7), ((126, 130, 80), 0.05, 0.6))),
+    "ground_court": ((72, 108, 88), (((66, 101, 82), 0.3, 1.6), ((80, 114, 94), 0.12, 1.3))),
 }
 PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked across it
 # The ground classes' textures are 1024 px: at their 16 m repeat that's 1.6 cm a texel, as dense as pasture's 8 m
