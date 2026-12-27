@@ -1,5 +1,7 @@
 """Guard rail, walls, tyres and debris fences on race tracks (`core.race.barriers`)."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 import shapely
@@ -275,6 +277,22 @@ def test_a_traced_bend_is_smooth_and_a_sharp_corner_stays():
     assert turns.max() < 12 and shapely.LineString(bend).distance(shapely.Point(25, 0)) < 1e-9
     square = barriers._smooth([[0, 0], [20, 0], [20, 20]])
     assert shapely.LineString(square).length == pytest.approx(40)
+
+
+WAYS = sorted(int(p.stem[1:]) for p in Path(venues.__file__).parent.glob("w[0-9]*.py"))
+TRACED = [way for way in WAYS if any("line" in b for b in venues.load(way).get("barriers", []))]
+
+
+@pytest.mark.parametrize("way", TRACED)
+def test_a_traced_wall_is_built_where_its_points_say(way):
+    """A long straight stretch beside a short one bows out, as far as onto the road, unless points hold it straight."""
+    for f in venues.load(way)["barriers"]:
+        if "line" not in f:
+            continue
+        lon, lat = np.asarray(f["line"], float).T
+        xy = np.column_stack([(lon - lon[0]) * 111320 * np.cos(np.radians(lat[0])), (lat - lat[0]) * 110900])
+        off = shapely.distance(shapely.LineString(xy), shapely.points(barriers._smooth(xy)))
+        assert off.max() < 1.5, f["id"]
 
 
 def test_a_rail_beside_the_pit_lane_faces_the_road():
