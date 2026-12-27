@@ -671,7 +671,9 @@ def _yard_fences(work: WorkDir, settings: Settings, region, c, half_l, half_r) -
         return None
     lines, stats = yards_core.plan(
         c["s"], c["xy"], c["heading"], half_l, half_r, footprints, read("streets", "streets", near.bounds),
-        [f.line for f in read("fences", "fences", near.bounds)], [d.shape for d in house_drives(work)])
+        [f.line for f in read("fences", "fences", near.bounds)], [d.shape for d in house_drives(work)],
+        [p.shape for what, get in (("sports grounds", "sports_grounds"), ("car parks", "car_parks"))
+         for p in read(what, get, near.bounds)])
     if lines:
         work.write_json(STAGE, YARD_FENCES, {"version": yards_core.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}", **stats,
                                              "lines": [np.round(shapely.get_coordinates(f), 2).tolist() for f in lines]})
