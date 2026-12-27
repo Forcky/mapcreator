@@ -53,6 +53,7 @@ OWN_M = 2.0  # a raceway this near the lap's middle is the lap: smoothing moves 
 MIN_M2 = 4.0  # scraps smaller than this are left as ground
 CURVE_M = 3.0  # a mapped road's corners are rounded over this much
 FLAT_REPEAT_M = 4.0
+RACEWAY = "raceway_w"  # how the ids of `_other_roads` start, with OSM's way after it
 
 
 def _surface(tags: dict) -> str | None:
@@ -121,11 +122,16 @@ def _other_roads(venue: race.Venue, ctx: race.Context) -> list[dict]:
         off = shapely.get_parts(shapely.line_merge(_smooth(np.asarray(w["xy"], dtype=float)).difference(own)))
         off = [g for g in off if shapely.distance(lap, shapely.points(shapely.get_coordinates(g))).max(initial=0) > half]
         for k, line in enumerate(off):
-            out.append({"id": f"raceway_w{w['id']}" + (f"_{k + 1}" if k else ""), "kind": "road", "line": line,
+            out.append({"id": f"{RACEWAY}{w['id']}" + (f"_{k + 1}" if k else ""), "kind": "road", "line": line,
                         "width_m": width if "width" in tags else float(fact["width_m"]),
                         "surface": _surface(tags) if "surface" in tags else "asphalt", "source": "OpenStreetMap",
                         "licence": "ODbL", "estimated": guess or "surface" not in tags})
     return out
+
+
+def raceways(ctx: race.Context) -> list[shapely.Polygon]:
+    """The ground of `_other_roads` as cut: a car can drive there, so nothing we make up may stand on it."""
+    return [p.outline for p in ctx.patches if p.id.startswith(RACEWAY)]
 
 
 def mouths(venue: race.Venue, ctx: race.Context) -> list[tuple[str, float, float]]:

@@ -41,7 +41,7 @@ from PIL import Image, ImageDraw
 
 from mapcreator.core import closures, lettering, marshal_flags, spectators
 from mapcreator.core.circuit import is_closed
-from mapcreator.core.race import Built, Context, Venue
+from mapcreator.core.race import Built, Context, Venue, paddock
 from mapcreator.core.scene import Z_SIGN, LocalFrame, Material, Mesh
 
 FORMAT_VERSION = 1
@@ -142,9 +142,11 @@ def _barriers(venue: Venue, ctx: Context) -> shapely.Geometry:
 
 
 def _taken(venue: Venue, ctx: Context, barriers: shapely.Geometry) -> shapely.Geometry:
-    """What an estimated post keeps off: everything built so far, and the ways and buildings OSM has, built or not."""
+    """What an estimated post keeps off: everything built so far, and the ways and buildings OSM has, built or not. The
+    lap's own ways may lead on past it, on a road that's built too (`paddock.raceways`)."""
     ways = [w for w in venue.ways if w["role"] != "circuit"]
     return shapely.union_all([*(g for g in ctx.zones.values() if g is not None), barriers,
+                              *(g.buffer(ROAD_CLEAR_M) for g in paddock.raceways(ctx)),
                               *_shapes(ways, WAY_HALF_M), *_shapes(venue.buildings, 0.0)])
 
 
