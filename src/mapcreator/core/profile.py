@@ -826,12 +826,12 @@ def _road_path(strips: list[np.ndarray], ends: tuple[float, float]) -> tuple[np.
         if not len(c):
             continue
         if j <= STRIP_END_GAP:
-            cost[j] = np.nan_to_num(_climb_cost(np.abs(c[:, 1] - ends[0]), j + 1)) + STRIP_SKIP_COST * j
+            cost[j] = np.nan_to_num(np.abs(c[:, 1] - ends[0])) + STRIP_SKIP_COST * j
         for i in range(max(j - STRIP_GAP - 1, 0), j):
             if not len(strips[i]):
                 continue
             climb = np.abs(c[:, None, 1] - strips[i][None, :, 1])
-            step = (cost[i] + _climb_cost(climb, j - i)
+            step = (cost[i] + climb + STEEP_COST * np.maximum(climb - STEEP_GRADE * OFF_ROAD_STEP_M * (j - i), 0.0)
                     + STRIP_SHIFT_COST * np.abs(c[:, None, 0] - strips[i][None, :, 0]) + STRIP_SKIP_COST * (j - i - 1))
             k = step.argmin(axis=1)
             best = step[np.arange(len(c)), k]
@@ -841,8 +841,7 @@ def _road_path(strips: list[np.ndarray], ends: tuple[float, float]) -> tuple[np.
     last = None
     for j in range(max(n - STRIP_END_GAP - 1, 0), n):
         if len(strips[j]):
-            whole = (cost[j] + np.nan_to_num(_climb_cost(np.abs(strips[j][:, 1] - ends[1]), n - j))
-                     + STRIP_SKIP_COST * (n - 1 - j))
+            whole = cost[j] + np.nan_to_num(np.abs(strips[j][:, 1] - ends[1])) + STRIP_SKIP_COST * (n - 1 - j)
             m = int(whole.argmin())
             if np.isfinite(whole[m]) and (last is None or whole[m] < last[0]):
                 last = float(whole[m]), (j, m)
@@ -853,11 +852,6 @@ def _road_path(strips: list[np.ndarray], ends: tuple[float, float]) -> tuple[np.
         at = back[at[0]][at[1]]
     way.reverse()
     return np.array([j for j, _ in way], int), np.array([strips[j][m] for j, m in way]).reshape(-1, 3)
-
-
-def _climb_cost(climb: np.ndarray, sections: int) -> np.ndarray:
-    """What climbing or falling this far within so many cross-sections costs a way through the strips."""
-    return climb + STEEP_COST * np.maximum(climb - STEEP_GRADE * OFF_ROAD_STEP_M * sections, 0.0)
 
 
 def _slopes(x: np.ndarray, h: np.ndarray) -> np.ndarray:
