@@ -625,6 +625,11 @@ Every footprint within the scenery reach, clear of the road, from 6 m² to 40,00
   - Bare ground on the vegetation map within 30 m of one is sand too, because the mapped outline seldom ends just where the water starts.
   - One whose `surface` is pebbles, gravel or rock stays as the map has it. So does sand in red country (the arid look) that isn't a beach: the ground there is red sand already.
   - No made-up tree stands on a beach, or in a patch of sand up to 2,000 m². Only the look: a car drives on sand as on the grass it replaces.
+- **Benches, bins, post boxes, phone boxes, picnic tables and flagpoles** (`core/street_items.py`) stand where OSM has them, within 40 m of the road's edge. Built by the mesh stage, on the ground and footpaths as drawn.
+  - **Moved** straight out by up to 2.5 m where the road as built is wider than the real one, to 0.9 m behind the kerb or 2 m past the edge of a road with none; left out if that isn't enough. None in a building, a side road's mouth, a driveway or a bus shelter, or on a bridge.
+  - **Facing** as mapped, which 1 in 50 near a road says. The rest have their back to the road, as two mapped benches in three within 8 m of one do.
+  - **Meshes:** `STREET_ITEMS_<k>`, material `street_item`, one for each 250 m of road, 12 to 84 triangles a thing, not drawn past 300 m. Not solid.
+  - **Estimates:** what they look like, one plain shape a kind, with nobody's name or livery.
 - **Solar panels** (`core/roof_panels.py`) lie on the pitched roofs of houses within 250 m of the road: made up, because OSM has them on only 8,000 of the country's buildings.
   - **Which houses:** a share by state, from 67 in 100 in Queensland and South Australia to 27 in Tasmania, drawn by where the house stands. It's the share of homes with them, over the share of homes that are houses, less a tenth for systems that replaced another or are on a business. None on sheds, flats, city blocks, or a footprint of 500 m² or more.
   - **How many and where:** measured on OSM's 6,511 mapped houses of 90 to 500 m² (14 Dec 2026): 22 m² in the middle case, on one to three slopes, the north side more often than any other. An array is whole panels, 1.13 x 1.76 m, one to three rows, 0.3 m clear of the slope's edges.
