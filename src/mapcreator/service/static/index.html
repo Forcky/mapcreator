@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="vendor/maplibre-gl/maplibre-gl.css">
   <link rel="stylesheet" href="style.css">
   <script src="vendor/maplibre-gl/maplibre-gl.js" defer></script>
+  <script src="names.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -61,6 +62,12 @@
       </div>
 
       <div id="road-panel">
+      <div id="place-finder" hidden>
+        <label for="place-search" class="field-label">Find a road, suburb or town</label>
+        <input type="search" id="place-search" class="text-input" autocomplete="off" spellcheck="false" placeholder="Name, and suburb if you know it" aria-describedby="place-status">
+        <p id="place-status" class="hint" role="status"></p>
+        <ul id="place-list" class="track-list" aria-label="Roads, suburbs and towns found"></ul>
+      </div>
       <p class="hint">Click the map to add a start, then a finish. Each further click adds a point and becomes the new finish. Drag points to move them. <span id="circuit-invite" hidden>For a circuit with laps, tick Circuit and put at least three points round a loop of road or a real race track.</span></p>
       <p class="hint">With a keyboard: select the map, move it with the arrow keys and zoom with + and −, then use Add point at map centre.</p>
       </div>
@@ -91,6 +98,11 @@
       </div>
       </div>
       <p id="route-info" class="route-info" role="status" aria-live="polite"></p>
+      <div id="share" hidden>
+        <button type="button" id="share-copy" class="button button-small">Copy a link to this route</button>
+        <input type="text" id="share-link" class="text-input share-link" readonly aria-label="Link to this route" hidden>
+        <p id="share-status" class="hint" role="status"></p>
+      </div>
 
       <form id="job-form" class="job-form" novalidate>
         <fieldset id="width-choice">
@@ -123,6 +135,12 @@
           <legend>Spectators</legend>
           <label class="check"><input type="checkbox" id="spectators-toggle" aria-describedby="spectators-hint"> <span>Add spectators</span></label>
           <p id="spectators-hint" class="hint">Made-up people: small groups behind tape beside a road, or a crowd on a race track's viewing banks. Cars pass through them.</p>
+        </fieldset>
+
+        <fieldset id="lighter-choice" hidden>
+          <legend>Lower end PCs and VR</legend>
+          <label class="check"><input type="checkbox" id="lighter-toggle" aria-describedby="lighter-hint"> <span>Lighter trees, for a higher frame rate</span></label>
+          <p id="lighter-hint" class="hint">Leaves out some of the trees away from the road, so a lower end PC or a VR headset has less to draw. On our test PC a forest road ran 15 to 19% faster and looked a little more open. A road with few trees gains little. The road and everything a car can hit stay the same, so you can still race online with people who have all the trees.</p>
         </fieldset>
 
         <label for="track-name" class="field-label">Track name <span class="optional">(optional)</span></label>

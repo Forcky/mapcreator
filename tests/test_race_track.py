@@ -22,6 +22,7 @@ from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import venues
 from mapcreator.providers.osm import graph, index, overpass
 from mapcreator.providers.osm import roads as osm_roads
+from mapcreator.providers.venues import catalogue
 from mapcreator.service import api, routing
 from mapcreator.service.settings import ServiceSettings
 
@@ -770,3 +771,12 @@ def test_a_circuit_on_public_roads_is_named_for_the_venue_not_its_streets():
     assert track_stage._title(runs, "x", race.Venue(1, "Albert Park Circuit")) == "Albert Park Circuit"
     assert track_stage._title(runs, "x", race.Venue(1, None)) == track_stage._title(runs, "x") == "Aughtie Drive"
     assert all((venues.load(way).get("name") or {}).get("value") for way in venues.ROAD_CIRCUITS)
+
+
+def test_a_hillclimb_on_a_public_road_is_named_for_the_climb():
+    runs = [{"from_m": 0.0, "to_m": 1000.0, "tags": {"name": "Avondale Road"}}]
+    climb = next(t for t in catalogue.TRACKS if t.key == "huntley")
+    for points in (climb.waypoints, climb.waypoints[::-1]):
+        assert track_stage._title(runs, "x", None, points) == "Huntley Hillclimb"
+    moved = [Waypoint(lon=climb.waypoints[0].lon + 1e-4, lat=climb.waypoints[0].lat), *climb.waypoints[1:]]
+    assert track_stage._title(runs, "x", None, moved) == "Avondale Road", "any other stretch is that road"

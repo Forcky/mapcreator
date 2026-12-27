@@ -18,6 +18,16 @@ Any ported code carries a provenance header (source URL, licence, commit) and an
 
 To update: download the same three files for the new version, delete the `sourceMappingURL` line, update the version and hashes here and the hash check in `tests/test_service_static.py`.
 
+### Names of roads, suburbs and towns, from OpenStreetMap
+
+- Where: `src/mapcreator/service/static/vendor/osm-names/` (what the map page's search box looks through)
+- Source: OpenStreetMap, as in the planet file of 14 December 2026, https://planet.openstreetmap.org/
+- © OpenStreetMap contributors, https://www.openstreetmap.org/copyright
+- Licence: Open Database Licence (ODbL) 1.0, https://opendatacommons.org/licenses/odbl/1-0/, with a notice in `LICENCE.txt` beside the files. The licence of this repository's code doesn't cover them.
+- Change: names and positions picked out, pieces of one road put together, and sorted by word, by `scripts/make_place_names.py`
+
+To update: run that script on a newer extract (its docstring says how) and commit what it writes.
+
 ### Overpass font (SemiBold), release 3.0.5
 
 - Where: `src/mapcreator/core/fonts/Overpass-SemiBold.ttf`, with its licence `OFL.txt` beside it (`core/lettering.py` loads it)
