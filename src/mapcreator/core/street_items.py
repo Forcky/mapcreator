@@ -2,8 +2,8 @@
 
 **Where they stand:** where OpenStreetMap has them, within REACH_M of the road's edge. The road as built is rarely as wide as
 the real one to the decimetre, so one that would stand on it, or closer than KERB_M to the kerb (EDGE_M to the edge of a road
-with none), is moved straight out by at most SHIFT_M, or left out. None in a building, a side road or a driveway, against
-another, or on a bridge or in a tunnel.
+with none), is moved straight out by at most SHIFT_M, or left out. None in a building, a side road, a driveway or a car park, on a
+kerb ramp, against another, or on a bridge or in a tunnel.
 
 **Which way they face:** as mapped (`direction`). Only 1 in 50 near a road says, so the rest go by those: two benches in three
 within 8 m of a road have their back to it. The others open on to the footpath the same way.
@@ -74,7 +74,8 @@ class Placed:
 def plan(found: list[Item], s, xy, heading, half_l, half_r, kerbed: dict[str, np.ndarray] | None = None, buildings: list = (),
          zones: list = (), blocked: np.ndarray | None = None) -> tuple[list[Placed], dict]:
     """Where those `found` beside the route stand, and why the rest don't. `kerbed`: whether each side ("L", "R") has a kerb at
-    each station; `zones`: ground they keep off (side roads' mouths, driveways, bus shelters); `blocked`: stations with none beside them."""
+    each station; `zones`: ground they keep off (side roads' mouths, driveways, bus shelters, kerb ramps, other streets);
+    `blocked`: stations with none beside them."""
     s, xy, heading = np.asarray(s, float), np.asarray(xy, float)[:, :2], np.asarray(heading, float)
     out: list[Placed] = []
     left: Counter = Counter()

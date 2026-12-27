@@ -8,7 +8,7 @@ for 230 x 330 x 160 mm.
 **In town** (`plan`), a house facing the route (`yard_fences._homes`: detached, no other street about as near) has its box just
 inside the front boundary, which is the back of the footpath as built, beside its driveway, mapped or made up, on the side
 nearer the front door; or before the house's middle where it has none. None where the house stands within ROOM_M of that
-boundary: a terrace has a slot in its door.
+boundary: a terrace has a slot in its door. Nor where a car park or a side street is drawn (`off`).
 
 **In the country**, a mapped driveway (`junctions.driveway_kind`) that leaves an unkerbed stretch has its box beside it,
 ROADSIDE_M off the road's edge, where the mail van pulls up.
@@ -252,6 +252,14 @@ class Built:
     @property
     def textures(self) -> dict[str, Image.Image]:
         return {TEXTURE: atlas()} if self.meshes else {}
+
+
+def off(boxes: list[Box], streets: shapely.Geometry | None) -> list[Box]:
+    """Those not standing in `streets`: a house behind a car park had its box in one of the bays (Belair Road, Adelaide)."""
+    if not boxes or streets is None or streets.is_empty:
+        return boxes
+    in_one = shapely.contains_xy(streets, np.array([b.xy for b in boxes]))
+    return [b for b, inside in zip(boxes, in_one) if not inside]
 
 
 def build(boxes: list[Box], frame: LocalFrame, ground) -> Built:

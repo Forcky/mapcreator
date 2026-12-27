@@ -42,6 +42,21 @@ def test_a_long_stage_gets_all_five_boards_at_their_distances_from_the_gates():
     assert all(s.shift_m == 0.0 and s.left_out is None for s in got.values())
 
 
+def test_wide_signs_keep_off_the_stretches_where_a_board_would_hide_them():
+    length = 3233.0  # Elimbah's: its STOP board stood at 3,108 m, 9 m before a sign with the towns ahead
+    off = stage_boards.keeps_wide_signs_off(length)
+
+    def clear(d):
+        return not any(a <= d <= b for a, b in off)
+
+    assert not clear(3117.0) and clear(3080.0) and not clear(3200.0)
+    boards = stage_boards.plan(length, GATE_FROM_END_M, finish_distance(length))
+    assert not any(clear(b.planned_m + m) for b in boards for m in (-19.0, 0.0, 44.0))
+    assert clear(length / 2) and clear(10.0) and clear(finish_distance(length) - 30.0)
+    # With the start gate as far in as the most cars need.
+    assert off[0][1] == pytest.approx(50.0 + 96.0 + stage_boards.CONTROL_END_AFTER_M + stage_boards.WIDE_SIGN_PAST_M)
+
+
 def test_the_boards_follow_gates_that_moved_out_of_a_mouth():
     length = 2000.0
     start, finish = 46.5, finish_distance(length) + 12.0
