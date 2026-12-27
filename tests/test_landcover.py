@@ -221,9 +221,10 @@ def test_cut_batters_only_where_the_dem_is_fine():
 # -- the providers and the region (Q1; CLUM mirrored, missing CLUM) ----------------------------------------------------
 
 @pytest.fixture
-def mirrors(tmp_path):
+def mirrors(tmp_path, monkeypatch):
     """Small NVIS and CLUM rasters round an MGA55 point. NVIS: 3 km of cleared land (98) with 1 km of spinifex (33)
-    to the east. CLUM: dryland cropping (331) west of the centre, transport (572) east of it."""
+    to the east. CLUM: dryland cropping (331) west of the centre, transport (572) east of it. The climate is dry."""
+    monkeypatch.setattr(dry_country, "is_dry", lambda lon, lat: True)
     centre = np.array([500_000.0, 5_200_000.0])
     ex, ny = Transformer.from_crs(28355, nvis.EPSG, always_xy=True).transform(*centre)
     cells = np.full((60, 60), 98, dtype=np.uint8)
@@ -314,6 +315,29 @@ def test_the_look_is_judged_on_the_region_not_the_corridor(mirrors, tmp_path, no
     gmap = regions._mainland_grass(28355)(line, 300.0, settings)
     near = np.column_stack([centre[0] + np.linspace(-2700, -1300, 50), np.full(50, centre[1])])
     assert set(gmap.classes(near).tolist()) <= {CROP, PASTURE_DRY} and gmap.look is grass.ARID
+
+
+def test_no_red_ground_where_the_climate_is_neither_dry_nor_tropical(mirrors, tmp_path, no_network, monkeypatch, caplog):
+    # Round Toukley, on the coast north of Sydney, NVIS counts the lagoons among the salt lakes: a quarter of the native
+    # vegetation, so its streets ran through a red desert.
+    nv, cl, centre = mirrors
+    settings = SimpleNamespace(nvis_source=str(nv), clum_source=str(cl), cache_dir=tmp_path)
+    monkeypatch.setattr(dry_country, "is_dry", lambda lon, lat: False)
+    gmap = _ground(settings, centre, caplog)
+    assert gmap.look is grass.TEMPERATE and gmap.arid_share == 1.0 and dry_country.ATTRIBUTION in gmap.attributions
+    xy = np.column_stack([centre[0] + np.array([-800.0, 800.0, 2000.0]), np.full(3, centre[1])])
+    assert gmap.classes(xy).tolist() == [CROP, PASTURE, TUSSOCK]
+    # The spinifex on the sandstone of the wet and dry tropics does stand on red ground.
+    monkeypatch.setattr(regions, "_middle", lambda centre_xy, epsg: (126.0, -15.5))
+    assert _ground(settings, centre, caplog).look is grass.ARID
+
+    def one(mvs, **kw):
+        return landcover.classify(np.array([mvs]), np.array([SHRUB]), **kw)[0]
+
+    # Mallee, mulga and "eucalyptus woodlands with a hummock grass understorey" (farms near Edenhope, Victoria).
+    assert [one(k, temperate=True) for k in (29, 61, 10)] == [FOREST, WOODLAND, WOODLAND]
+    assert [one(k) for k in (29, 61, 10)] == [SCRUB_RED, MULGA, HUMMOCK_W]
+    assert one(31, temperate=True) == CHENOPOD and one(43, temperate=True) == one(43)  # samphire and lagoons stay
 
 
 def test_the_ground_map_keeps_tasmanias_warp_and_canopy():
