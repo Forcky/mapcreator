@@ -465,3 +465,9 @@ def test_every_sign_s_face_has_the_one_brightness_at_night():
 
     for part in (furniture, signals, signs, parking, bus_stops):
         assert part.NIGHT_DIFFUSE[part.RETRO_MATERIAL] == furniture.SIGN_FACE_NIGHT < 2.0  # at 2.0 they washed out white
+
+
+def test_the_road_has_no_centre_line_under_a_zebra():
+    s = np.arange(0.0, 101.0)
+    assert np.flatnonzero(signs.zebra_rows([50.2], s)).tolist() == [48, 49, 50, 51, 52]
+    assert not signs.zebra_rows([], s).any()

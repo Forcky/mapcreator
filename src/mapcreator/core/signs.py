@@ -575,12 +575,18 @@ def _divided(net: _Net, k: int) -> bool:
 
 
 def divided_at(g, p, travel, tags: dict, reach: float = DIVIDED_M) -> bool:
-    """Is a road with these `tags`, driven along `travel` at the point `p`, one carriageway of a divided road: is
+    """Whether `_opposite` finds the road's other carriageway at the point `p`: is a road with these `tags`, driven along `travel` at the point `p`, one carriageway of a divided road: is
     there a road of the same name (or ref) in the graph `g` (`osm_graph.RoadGraph`), one-way the other way, within
     `reach`? Its ONE WAY signs (`_divided`) and its kerbs' width (`divided_carriageway`, `core.kerbs`) both ask."""
+    return bool(_opposite(g, p, travel, tags, reach))
+
+
+def _opposite(g, p, travel, tags: dict, reach: float) -> list[int]:
+    """The graph's segments that are the other carriageway of the road at `p` (`divided_at`)."""
     keys = {(key, tags[key]) for key in ("name", "ref") if tags.get(key)}
     if not keys or not len(g.seg_a):
-        return False
+        return []
+    out = []
     p = np.asarray(p, float)
     t = _unit(travel)
     xy = np.asarray(g.xy, float)
@@ -597,8 +603,8 @@ def divided_at(g, p, travel, tags: dict, reach: float = DIVIDED_M) -> bool:
             continue
         drive = _unit(ab[j]) if fwd else -_unit(ab[j])
         if float(drive @ t) < -0.5:
-            return True
-    return False
+            out.append(j)
+    return out
 
 
 DIVIDED_STEP_M = 20.0  # a way is asked about every this far along it (`divided_carriageway`)
@@ -629,6 +635,19 @@ def divided_carriageway(g, xy, tags: dict) -> bool:
         p = xy[i] + (xy[i + 1] - xy[i]) * f
         votes += divided_at(g, p, xy[i + 1] - xy[i], tags)
     return 2 * votes >= len(at)
+
+
+def other_carriageway(g, xy, tags: dict) -> list[list[list[float]]]:
+    """The lines of the road's other carriageway beside a way drawn by `xy` (one `divided_carriageway` says is divided):
+    its segments within DIVIDED_M of points DIVIDED_STEP_M apart, each once."""
+    xy = np.asarray(xy, float)
+    s = cumulative(xy)
+    found: dict[int, None] = {}
+    for m in np.linspace(0.0, float(s[-1]), max(int(s[-1] // DIVIDED_STEP_M), 1) + 1).tolist():
+        i = int(np.clip(np.searchsorted(s, m, side="right") - 1, 0, len(xy) - 2))
+        p = xy[i] + (xy[i + 1] - xy[i]) * (m - s[i]) / max(s[i + 1] - s[i], 1e-9)
+        found.update(dict.fromkeys(_opposite(g, p, xy[i + 1] - xy[i], tags, DIVIDED_M)))
+    return [np.round(np.asarray(g.xy, float)[[g.seg_a[j], g.seg_b[j]]], 2).tolist() for j in sorted(found)]
 
 
 def _turn_bans(net: _Net, bans: Sequence[dict], nodes: Sequence[dict], length: float, out: dict) -> None:
@@ -908,9 +927,10 @@ class _Post:
     own: bool  # ours, or a signal, mast or blade post (`signals.Built.posts`)
     signs: list = field(default_factory=list)  # (bottom, top, facing (2D)) above the ground
 
-    def slot(self, height: float, facing: np.ndarray) -> float | None:
-        """Where a sign `height` tall facing `facing` goes on this post (its bottom, above the ground), or None."""
-        cap = OWN_POST_TOP_M if self.own else SIGNAL_POST_TOP_M
+    def slot(self, height: float, facing: np.ndarray, top: float | None = None) -> float | None:
+        """Where a sign `height` tall facing `facing` goes on this post (its bottom, above the ground), or None. `top`:
+        how high our own post may reach, `OWN_POST_TOP_M` by default."""
+        cap = (top or OWN_POST_TOP_M) if self.own else SIGNAL_POST_TOP_M
         bottom = SIGN_BOTTOM_M
         for b0, b1, f in sorted(self.signs, key=lambda t: t[0]):
             overlaps = bottom < b1 + STACK_GAP_M and bottom + height > b0 - STACK_GAP_M
@@ -931,18 +951,19 @@ class _Posts:
                 best, dist = p, d
         return best
 
-    def mount(self, e: float, n: float, h: float, height: float, facing) -> tuple[_Post, float] | None:
+    def mount(self, e: float, n: float, h: float, height: float, facing,
+              top: float | None = None) -> tuple[_Post, float] | None:
         """A post for a sign at (e, n): the one within SNAP_M if it has room, else a new one; None where the near one
         has no room."""
         p = self.near(e, n)
         if p is None:
             p = _Post(e, n, h, True)
-            bottom = p.slot(height, facing)
+            bottom = p.slot(height, facing, top)
             if bottom is None:
                 return None
             self.posts.append(p)
         else:
-            bottom = p.slot(height, facing)
+            bottom = p.slot(height, facing, top)
             if bottom is None:
                 return None
         p.signs.append((bottom, bottom + height, np.asarray(facing, float)))
@@ -1119,8 +1140,8 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
             outs = ([-1.0] if ways in ("both", "ahead") else []) + ([1.0] if ways in ("both", "back") else [])
             places = [(1.0, outs), (-1.0, outs)]
         for lateral, faces in places:
-            got = _beside(line, float(rec.get("d_m") or 0.0), m.half_m, lateral, kind, faces, registry, keep, tree,
-                          half_max, height, road_height)
+            got = _beside(line, float(rec.get("d_m") or 0.0), m.half_m, lateral, FACES[kind][2], faces, registry,
+                          keep, tree, half_max, height, road_height=road_height)
             if got is None:
                 left_out(rec, "no_clear_place")
                 continue
@@ -1198,11 +1219,11 @@ def _on_road(xy: np.ndarray, road_height: Callable | None) -> np.ndarray:
     return np.isfinite(road_height(at[:, 0], at[:, 1])).reshape(len(xy), -1).any(axis=1)
 
 
-def _beside(line, d0, half, lateral, kind, faces, registry: _Posts, keep, tree, half_max, height, road_height=None):
+def _beside(line, d0, half, lateral, h_sign, faces, registry: _Posts, keep, tree, half_max, height, top=None,
+            road_height=None):
     """A post beside a side road (module docstring): `lateral` +1 on the left of its outward line, -1 on the right,
-    from `d0` metres out, moving out by at most MAX_SHIFT_M; with room for the sign facing each of `faces` (+1
-    outwards, -1 back towards the route). Returns (post, bottom, outward direction there) or None."""
-    h_sign = FACES[kind][2]
+    from `d0` metres out, moving out by at most MAX_SHIFT_M; with room for a sign `h_sign` tall facing each of
+    `faces` (+1 outwards, -1 back towards the route). Returns (post, bottom, outward direction there) or None."""
     reach = float(cumulative(line)[-1])
     d = max(d0, 0.0)
     while d <= min(d0 + MAX_SHIFT_M, reach):
@@ -1227,14 +1248,24 @@ def _beside(line, d0, half, lateral, kind, faces, registry: _Posts, keep, tree, 
             facings = [t * sgn for sgn in faces]
             post = registry.near(q[0], q[1])
             trial = post or _Post(float(q[0]), float(q[1]), h, True)
-            if all(trial.slot(h_sign, f) is not None for f in facings):
-                got = registry.mount(float(q[0]), float(q[1]), h, h_sign, facings[0])
+            if all(trial.slot(h_sign, f, top) is not None for f in facings):
+                got = registry.mount(float(q[0]), float(q[1]), h, h_sign, facings[0], top)
                 if got is not None:
                     for f in facings[1:]:
                         got[0].signs.append((got[1], got[1] + h_sign, np.asarray(f, float)))
                     return got[0], got[1], t
         d += STEP_M
     return None
+
+
+def zebra_rows(stations: Sequence[float], s) -> np.ndarray:
+    """The road's rows under the zebras at `stations`, and the one outside each end: no centre line there."""
+    s = np.asarray(s, float)
+    out = np.zeros(len(s), bool)
+    for at in stations:
+        lo, hi = at - ZEBRA_LENGTH_M / 2, at + ZEBRA_LENGTH_M / 2
+        out[max(int(np.searchsorted(s, lo, side="right")) - 1, 0):int(np.searchsorted(s, hi)) + 1] = True
+    return out
 
 
 def _zebra(b: signals._Builder, centre, along, width: float, road_height, expect: float | None) -> int:

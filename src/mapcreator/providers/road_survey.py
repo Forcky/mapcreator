@@ -25,11 +25,11 @@ FORMAT_VERSION = 1
 
 
 def _side(side: Side) -> list:
-    return [side.barrier, side.barrier_m, side.shoulder_m]
+    return [side.barrier, side.barrier_m, side.shoulder_m, side.kerb]
 
 
 def _to_side(v: list) -> Side:
-    return Side(v[0], *(tuple(b) if b is not None else None for b in v[1:]))
+    return Side(v[0], *(tuple(b) if b is not None else None for b in v[1:3]), *v[3:4])  # `kerb` came later
 
 
 def write_mirror(path: str | Path, survey: Survey | Iterable[Stretch], meta: dict, *, epsg: int) -> int:

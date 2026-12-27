@@ -16,6 +16,7 @@ a fence. Only the boundary facing the route is fenced, never the ones between pa
 - Fewer than TOWN_BUILDINGS buildings stand within TOWN_M: grass among more than that is a park, a school, a golf course
   or railway land, whatever the ground map calls it.
 - It's beside the route, not past either end of it.
+- The sea isn't within FORESHORE_M behind it: a strip of grass between a road and the sea is a foreshore.
 - It's outside the ground kept clear (`keep_out`: side roads, driveways, tracks, water, buildings, bus shelters) and off the stations
   marked `blocked` (bridges, tunnels, fords, towns).
 Gaps of up to CLASS_GAP_M in the farmland alone are fenced across, and a piece under MIN_RUN_M is dropped.
@@ -35,7 +36,7 @@ same (free camera, 23 Dec 2026), at no measurable cost. Wires cast no shadow.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -68,6 +69,7 @@ NUDGE_M = 0.5  # how far off the boundary a point is tested for being inside a p
 ROAD_CLEAR_M = 2.5  # from a side road's edge
 DRIVE_CLEAR_M = 1.0  # from a driveway's or a track's: its gateway
 WATER_CLEAR_M = 1.0
+FORESHORE_M = 80.0
 BUILDING_CLEAR_M = 1.0
 SHELTER_CLEAR_M = 0.5  # from a bus shelter or bench
 
@@ -164,14 +166,14 @@ def _set_back(pts: np.ndarray, c, sec, at: np.ndarray, edge: np.ndarray) -> tupl
 
 def plan(c, sec, lots: list, classes: Callable[[np.ndarray], np.ndarray], *,
          keep_out: shapely.Geometry | None = None, blocked: np.ndarray | None = None,
-         buildings: np.ndarray | None = None) -> Plan:
+         buildings: np.ndarray | None = None, sea: shapely.Geometry | None = None) -> Plan:
     """The fence lines along a route: `c` its centreline (s, xy, heading), `sec` its half widths, `lots` the land
     parcels beside it, `classes` the ground's class at points (`grass.GroundMap.classes`), `keep_out` ground no fence
-    may cross, `blocked` the stations with none beside them, and `buildings` the middles (x, y) of the buildings round
-    about."""
+    may cross, `blocked` the stations with none beside them, `buildings` the middles (x, y) of the buildings round about,
+    and `sea` the sea."""
     s, xy = np.asarray(c["s"], float), np.asarray(c["xy"], float)
-    left_out = {k: 0.0 for k in ("behind_another_parcel", "too_near", "small_parcel", "not_farmland", "in_town",
-                                 "kept_clear", "short")}
+    left_out = {k: 0.0 for k in ("behind_another_parcel", "too_near", "small_parcel", "not_farmland", "foreshore",
+                                 "in_town", "kept_clear", "short")}
     out = Plan(stats={"fence_m": 0.0, "set_back_m": 0.0, "runs": 0, "left_out_m": left_out})
     lots = np.array([p for p in lots if p is not None and not p.is_empty], dtype=object)
     if not len(lots) or len(xy) < 2:
@@ -183,8 +185,9 @@ def plan(c, sec, lots: list, classes: Callable[[np.ndarray], np.ndarray], *,
     tree = shapely.STRtree(lots)
     shrunk = shapely.STRtree(shapely.buffer(lots, -NUDGE_M))
     area = shapely.area(lots)
-    if keep_out is not None:
-        shapely.prepare(keep_out)
+    for g in (keep_out, sea):
+        if g is not None:
+            shapely.prepare(g)
     houses = cKDTree(buildings) if buildings is not None and len(buildings) else None
     for line in lines:
         edge, at = scenery.edge_distance(line, xy, c["heading"], sec["half_left"], sec["half_right"])
@@ -248,6 +251,12 @@ def plan(c, sec, lots: list, classes: Callable[[np.ndarray], np.ndarray], *,
         left_out["not_farmland"] += float(seg[ok & ~farmed].sum())
         ok &= farmed
         idx = np.flatnonzero(ok)
+        if sea is not None and len(idx):
+            strip = shapely.linestrings(np.stack([line[idx], line[idx] + FORESHORE_M * inward[idx]], axis=1))
+            shore = idx[shapely.intersects(sea, strip)]
+            left_out["foreshore"] += float(seg[shore].sum())
+            ok[shore] = False
+            idx = np.flatnonzero(ok)
         if houses is not None and len(idx):
             town = idx[houses.query_ball_point(fence[idx], TOWN_M, return_length=True) >= TOWN_BUILDINGS]
             left_out["in_town"] += float(seg[town].sum())
@@ -335,6 +344,7 @@ class Built:
     meshes: list[Mesh]
     records: list[dict]
     stats: dict
+    gates: list[dict] = field(default_factory=list)  # the gates in them (`core.farm_gates.build`'s records)
 
     @property
     def materials(self) -> dict[str, Material]:
@@ -345,10 +355,13 @@ class Built:
         return {TEXTURE: atlas()} if self.meshes else {}
 
 
-def build(p: Plan, frame: LocalFrame, ground: Sampler, road: Sampler | None = None) -> Built:
+def build(p: Plan, frame: LocalFrame, ground: Sampler, road: Sampler | None = None, gates: Sequence = ()) -> Built:
     """The planned fences standing on the ground as built: `ground` gives its height at points (NaN where there's
-    none), `road` the height of any road built there (NaN off it), which a fence never crosses."""
+    none), `road` the height of any road built there (NaN off it), which a fence never crosses. `gates` are the pieces of
+    the gates in them, each with its station (`core.farm_gates.build`): they're put in with the posts."""
     parts: dict[tuple[str, int], list] = {}
+    for s, pieces in gates:
+        parts.setdefault(("POSTS", int(s // CHUNK_M)), []).extend(pieces)
     records, posts, wires_m, broken = [], 0, 0.0, 0.0
     for run in p.runs:
         xy, strainer = _posts(run.xy)

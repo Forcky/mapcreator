@@ -6,6 +6,7 @@ import rasterio
 from rasterio.transform import from_origin
 from shapely.geometry import LineString
 
+from mapcreator.providers.raster import BlockRaster
 from mapcreator.providers.tas_list.dem import BLOCK, TasDem
 
 X0, Y0, RES = 500000.0, 5300000.0, 2.0
@@ -53,3 +54,31 @@ def test_nodata_reads_as_nan(plane_dem, tmp_path):
     dem = TasDem(str(plane_dem), tmp_path / "cache", workers=1)
     dem.load_corridor(LineString([(X0, Y0 - 1), (X0 + 300, Y0 - 1)]).coords, 200)
     assert np.isnan(dem.sample([X0 + 110], [Y0 - 110]))[0]
+
+
+def test_a_peak_that_is_not_ground_is_taken_off_where_it_is_named(tmp_path):
+    from mapcreator.providers.tas_list.dem import NOT_GROUND
+
+    e, n, r = NOT_GROUND[0]
+    x0, y0 = round(e) - 400.0, round(n) + 400.0
+    cols, rows = np.meshgrid(np.arange(400), np.arange(400))
+    x, y = x0 + (cols + 0.5) * RES, y0 - (rows + 0.5) * RES
+    ground = 21 + 0.03 * (y - n) - 0.02 * (x - e)
+
+    def cone(cx, cy):
+        return np.maximum(0.0, 20 * (1 - np.hypot(x - cx, y - cy) / 12))
+
+    # The named peak, and one just like it 200 m away, which may be rock.
+    path = tmp_path / "hobart.tif"
+    with rasterio.open(path, "w", driver="GTiff", width=400, height=400, count=1, dtype="float32", crs="EPSG:28355",
+                       transform=from_origin(x0, y0, RES, RES), nodata=-9999) as ds:
+        ds.write((ground + cone(e, n) + cone(e + 200, n)).astype(np.float32), 1)
+    dem = TasDem(str(path), tmp_path / "cache", workers=1)
+    dem.load_corridor(np.array([[e - 300, n], [e + 300, n]]), 200)
+    at = np.linspace(-r - 10, r + 10, 101)
+    across = dem.sample(e + at, np.full(101, n))
+    assert across == pytest.approx(21 - 0.02 * at, abs=0.05)
+    assert float(dem.sample(e, n)) == pytest.approx(21, abs=0.05)
+    assert dem.sample([e + 200], [n])[0] > 30
+    # Never raised.
+    assert (dem.sample(e + at, np.full(101, n)) <= BlockRaster.sample(dem, e + at, np.full(101, n)) + 1e-9).all()
