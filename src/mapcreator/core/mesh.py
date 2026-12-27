@@ -61,6 +61,7 @@ TOUCH_CELL_M, TOUCH_CELLS = 8.0, 1e6  # `may_touch`'s grid: its cells' size, lar
 FOLD_FRACTION = 0.8  # skirt may reach at most this share of the local radius on the inside of a bend
 # Road distance over straight distance above which a nearby centreline point is another part of the route.
 OTHER_PART_RATIO = 1.4
+LIMITS_AT_ONCE = 5000  # stations whose neighbours are looked at together
 # A corner of the terrain's re-triangulated patches (`_constrain`) this close to one of its points is that point.
 SAME_POINT_M = 1e-6
 # Where two pieces' outlines cross, each piece's edge is followed on to its next point within this (`_crossings`).
@@ -229,21 +230,16 @@ def _neighbour_limits(xy: np.ndarray, nrm: np.ndarray, reach_m: float,
         return left, right
     s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
     tree = cKDTree(xy)
-    for i, near in enumerate(tree.query_ball_point(xy, r=2 * reach_m)):
-        if len(near) < 2:
-            continue
-        near = np.asarray(near)
-        d_vec = xy[near] - xy[i]
+    for first in range(0, n, LIMITS_AT_ONCE):
+        of, near = classmap._neighbours(tree, xy[first:first + LIMITS_AT_ONCE], 2 * reach_m)
+        of += first
+        d_vec = xy[near] - xy[of]
         d = np.hypot(d_vec[:, 0], d_vec[:, 1])
-        other = (d > 1e-6) & (circuit.gap(s[near], s[i], s[-1], closed) > OTHER_PART_RATIO * d)
-        if not other.any():
-            continue
-        side = d_vec[other] @ nrm[i]
-        half = d[other] / 2
-        if (side > 0).any():
-            left[i] = half[side > 0].min()
-        if (side < 0).any():
-            right[i] = half[side < 0].min()
+        other = (d > 1e-6) & (circuit.gap(s[near], s[of], s[-1], closed) > OTHER_PART_RATIO * d)
+        of, half = of[other], d[other] / 2
+        side = (d_vec[other] * nrm[of]).sum(axis=1)
+        np.minimum.at(left, of[side > 0], half[side > 0])
+        np.minimum.at(right, of[side < 0], half[side < 0])
     return left, right
 
 
