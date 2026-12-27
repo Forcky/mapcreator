@@ -87,7 +87,7 @@ window.faultReport = ({ api, state, mapElement }) => {
   // ----- the spot -----
 
   function mark(lngLat) {
-    at = lngLat;
+    at = lngLat && lngLat.wrap(); // the map repeats sideways, and a longitude past 180 isn't one
     if (marker) marker.remove();
     marker = null;
     if (at) {
@@ -126,6 +126,7 @@ window.faultReport = ({ api, state, mapElement }) => {
     el.status.hidden = !message;
     el.error.textContent = problem;
     el.error.hidden = !problem;
+    if (message || problem) (problem ? el.error : el.status).scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
 
   // An anti-robot check of its own: a token is good for one use, and the one above belongs to the build button.
