@@ -100,8 +100,9 @@ class Region:
     # in the nature strips and footpaths beside that council's own kerbs (`core.street_trees`). The callable returns
     # None without a mirror, or with one that has no trees.
     street_trees: Callable[[list, Settings], object] | None = None
-    # A government's street light columns for a list of bboxes, a row each (e, n, height, arm; metres), or None: they
-    # stand at their own places beside the road (`core.street_lights`). The callable returns None without a mirror.
+    # A government's street light columns for a list of bboxes, a row each (e, n, height, arm; metres; then 1 for one
+    # on a timber pole, where that's known), or None: they stand at their own places beside the road
+    # (`core.street_lights`). The callable returns None without a mirror.
     street_lights: Callable[[list, Settings], object] | None = None
     street_lights_attribution: Attribution | None = None
     # And OSM's, mapped here and there: used where they run along a road (`core.street_lights.with_traced`).
@@ -414,7 +415,7 @@ def _act_street_lights(boxes, settings: Settings):
 
 def _council_street_lights(epsg: int) -> Callable[[list, Settings], object]:
     """A council's street lights in the boxes (in `epsg`), each once, from the kerb lines' mirror (`kerb_lines`; or, in
-    development, `live` from its server): Launceston's in Tasmania, the City of Perth's in MGA zone 50
+    development, `live` from its server): Launceston's in Tasmania, the City of Perth's in MGA zone 50, the City of Moreton Bay's in zone 56
     (`providers.councils.street_lights.AREAS`). None where it's not set, the mirror has none, or no box is in its area."""
 
     def lights(boxes, settings: Settings):
@@ -1664,10 +1665,12 @@ def australia(zone: int) -> Region:
                   street_trees={50: _council_street_trees(28350), 54: _council_street_trees(28354),
                                 55: _au55_street_trees,
                                 56: _council_street_trees(28356)}.get(zone),
-                  # The ACT's street lights, and the City of Perth's.
-                  street_lights={50: _council_street_lights(28350), 55: _act_street_lights}.get(zone),
+                  # The ACT's street lights, and the Cities of Perth's and Moreton Bay's.
+                  street_lights={50: _council_street_lights(28350), 55: _act_street_lights,
+                                 56: _council_street_lights(28356)}.get(zone),
                   street_lights_attribution=_act_lights_attribution() if zone == 55 else
-                  _council_lights_attribution("perth_lights") if zone == 50 else None,
+                  _council_lights_attribution({50: "perth_lights", 56: "moreton_bay_lights"}[zone])
+                  if zone in (50, 56) else None,
                   # Victoria's town trees, one by one with their heights (`providers.vic.town_trees`).
                   town_trees=_vic_town_trees(epsg) if zone in (54, 55) else None)
 
