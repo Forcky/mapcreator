@@ -42,6 +42,12 @@ def test_a_limit_is_read_only_where_the_message_plainly_gives_one(message, value
     assert sa.value_of(message) == value
 
 
+def test_a_guide_sign_is_kept_only_for_a_town_s_or_a_creek_s_name():
+    got = sa.signs_from([feature("G6-1B", "Echunga", kind="Guide"), feature("G6-2A", "ONKAPARINGA RIVER", kind="Guide"),
+                         feature("G6-1A", "Town Name", kind="Guide"), feature("G1-1", "MEADOWS", kind="Guide")])
+    assert [(r.kind, r.text) for r in got] == [("G6-1", "Echunga"), ("G6-2", "ONKAPARINGA RIVER")]
+
+
 def test_only_regulatory_and_warning_signs_that_are_there_are_kept():
     assert read(feature("W1-3B (L)", "CURVE LEFT", kind="Warning"), feature("G6-1A", "60", kind="Guide"),
                 feature("W1-3B (R)", "MISSING CURVE RIGHT", kind="Warning"), feature("", "SIDE ROAD", kind="Warning"),

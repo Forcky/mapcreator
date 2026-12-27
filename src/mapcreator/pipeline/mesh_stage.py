@@ -49,7 +49,7 @@ from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import hold_lines, signal_lines
 from mapcreator.core import sign_boards
 from mapcreator.core import signs as signs_core
-from mapcreator.core import rail_wires, speed_humps, tram_wires
+from mapcreator.core import rail_wires, school_zones, speed_humps, town_names, tram_wires
 from mapcreator.core import street_lights as lights_core
 from mapcreator.core import centreline as cl
 from mapcreator.core import crossing_roads, rail_and_paths, railways, retaining_walls, road_survey, shoulders
@@ -64,7 +64,7 @@ from mapcreator.job import Job, Signals
 from mapcreator.pipeline import profile_stage, race_track, route_stage, section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import masonry_bridges
-from mapcreator.providers.base import OSM, OSM_BARRIERS, OSM_LINES, OSM_STREET_LIGHTS
+from mapcreator.providers.base import OSM, OSM_BARRIERS, OSM_LINES, OSM_PLACES, OSM_STREET_LIGHTS
 from mapcreator.regions import FINE_DEM_M, job_region
 
 STAGE = "04_mesh"
@@ -1061,6 +1061,32 @@ def _recorded_signs(region, settings: Settings, c) -> posted_signs.Posted | None
         return None
 
 
+def _town_names(region, settings: Settings, c, runs, limits, limits_back,
+                recorded: posted_signs.Posted | None) -> list[posted_signs.Placed]:
+    """The signs with a town's name to put up by the rule (`core.town_names.plan`): none on a road whose authority lists
+    its own signs, those among them."""
+    source = getattr(region, "places", None)
+    listed = getattr(region, "posted_signs_with_names", ())
+    if source is None or recorded is not None and any(r.source in listed for r in recorded.signs):
+        return []
+    lo, hi = c["xy"].min(axis=0) - town_names.REACH_M[1], c["xy"].max(axis=0) + town_names.REACH_M[1]
+    return town_names.plan(source((*lo, *hi), settings), c["s"], c["xy"], c["heading"], limits, limits_back,
+                           _one_way(c, runs))
+
+
+def _beside_route(posts, c) -> list[tuple[int, str]]:
+    """The nearest station to each post (e, n), and the side of the route it's on."""
+    from scipy.spatial import cKDTree
+
+    if not posts:
+        return []
+    at = np.asarray(posts, float)
+    k = cKDTree(np.asarray(c["xy"], float)[:, :2]).query(at)[1]
+    off, h = at - np.asarray(c["xy"], float)[k, :2], np.asarray(c["heading"], float)[k]
+    left = np.cos(h) * off[:, 1] - np.sin(h) * off[:, 0] > 0
+    return [(int(i), "L" if v else "R") for i, v in zip(k, left)]
+
+
 def _surveyed_places(survey: road_survey.Along, masks: dict, behind: dict | None, c, sec, meshes: list,
                      frame: LocalFrame, fixed: dict[str, np.ndarray],
                      shoulder: dict[str, np.ndarray]) -> dict[str, tuple[np.ndarray, np.ndarray]]:
@@ -1161,11 +1187,18 @@ def _combined_signs(region, c, boards, made_up, limit_credits: list) -> list[com
 def _combined_boards(region, drawn: list[dict], real: list[dict], recorded: posted_signs.Posted | None
                      ) -> list[combined.Item]:
     """The signs drawn other than speed signs, for the track's combined data: OpenStreetMap's (`drawn`, `core.signs`'
-    records) and the road authority's own (`real`, `core.sign_boards`' records of `recorded`)."""
+    records), the road authority's own (`real`, `core.sign_boards`' records of `recorded`), and among those the made-up
+    ones with a town's name and those at school zones."""
     by_id = {r.id: r for r in recorded.signs} if recorded is not None else {}
     return [combined.Item(shapely.Point(r["e"], r["n"]), [OSM], {"kind": r["kind"]}) for r in drawn if "e" in r] + [
         combined.Item(shapely.Point(by_id[r["id"]].xy), [region.posted_signs_attributions[by_id[r["id"]].source]],
-                      {"kind": by_id[r["id"]].kind, "faces": r["faces"]}) for r in real]
+                      {"kind": by_id[r["id"]].kind, "faces": r["faces"]}) for r in real if r["id"] in by_id] + [
+        combined.Item(shapely.Point(r["e"], r["n"]), [OSM if _at_school(r) else OSM_PLACES],
+                      {"kind": "made up", "faces": r["faces"]}) for r in real if r["id"] not in by_id and "e" in r]
+
+
+def _at_school(record: dict) -> bool:
+    return record["id"].startswith(school_zones.KINDS)
 
 
 def _signals(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, runs,
@@ -1192,19 +1225,21 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
            blocked: dict[str, np.ndarray] | None, sig: signals.Built, kerb: _Kerbed | None = None,
            ramp_zone=None, recorded: posted_signs.Posted | None = None, speed=(),
            oneway=None, no_yield=None, carriageways=(None, ()),
-           clear: dict[str, np.ndarray] | None = None) -> tuple[signs_core.Built, sign_boards.Built]:
+           clear: dict[str, np.ndarray] | None = None, names: list = (),
+           standing: list = ()) -> tuple[signs_core.Built, sign_boards.Built]:
     """The regulatory signs and zebra crossings (`core.signs`): on the route's verge clear of `blocked` and
     behind its sealed shoulders (`clear`), as the signals' posts are; beside the side roads that have stubs, outside every side road's and driveway's carriageway
     and stub, and off the pram ramps (`ramp_zone`); on the signals' and blades' posts where theirs would stand beside
     one; standing on the ground built (`meshes`), the zebras on the road's surface. And the signs the road authority
     records one by one (`recorded`, `core.sign_boards`), which replace some of those kinds where it has them all, clear
-    of its speed signs (`speed`: station and side of each)."""
+    of its speed signs (`speed`: station and side of each). `names`: the made-up signs with a town's name
+    (`core.town_names`); `standing`: where the furniture's signs stand."""
     doc = route_stage.signs(work, job)
     mine = recorded.signs if recorded is not None else []
     if recorded is not None:
         doc = sign_boards.without_replaced(doc, recorded.complete_rules)
     nothing = sign_boards.Built([], None, {})
-    if not doc.get("signs") and not doc.get("zebras") and not mine:
+    if not doc.get("signs") and not doc.get("zebras") and not mine and not names:
         return signs_core.Built([], None, {}), nothing
     by_id = stubs.by_junction(plan)
     every = junctions.mouths(found, c["s"], c["xy"], c["heading"], sec["half_left"], sec["half_right"],
@@ -1239,10 +1274,12 @@ def _signs(work: WorkDir, job: Job, found, plan, c, sec, frame: LocalFrame, mesh
                          sec["slope_left"], sec["slope_right"], kerb.kerbs if kerb is not None else None, clear)
     built = signs_core.build(doc, road, frame, mouths=with_stub, all_mouths=every, keep_out=keep_out, blocked=blocked,
                              posts=sig.posts, height=height, road_height=road_top, station_of=station)
+    boards += sign_boards.named(names)
     if not boards:
         return built, nothing
     real = sign_boards.build(boards, road, frame, mouths=with_stub, keep_out=keep_out, blocked=blocked, posts=sig.posts,
-                             speed=speed, standing=[(r["e"], r["n"]) for r in built.records if "e" in r], height=height)
+                             speed=speed, standing=[(r["e"], r["n"]) for r in built.records if "e" in r] + list(standing),
+                             height=height)
     real.stats |= left_out
     return built, real
 
@@ -1883,11 +1920,17 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Regulatory signs and zebra crossings (`core.signs`): GIVE WAY and STOP where OSM tags them, ONE WAY and NO ENTRY
     # from `oneway`, pedestrian crossings' signs and stripes; kept out of the same mouths as the signals' posts.
     # And the signs the road authority records one by one (`core.sign_boards`), which stand instead where it has all.
+    # And those with a town's name (`core.town_names`), made up where the authority's list has none.
     recorded = _recorded_signs(region, settings, c) if place is None else None
+    names = _town_names(region, settings, c, runs, limits, limits_back, recorded) if place is None else []
+    speed_at = [(b.station, b.side) for b in posted[0]] if posted else []
+    schools = school_zones.plan(runs, c["run"], c["s"], c["xy"], limits, limits_back, _one_way(c, runs),
+                                _beside_route(speed_posts, c),
+                                getattr(region, "school_zone_end_signs", None)) if place is None else []
     sgn, real = _signs(work, job, found, plan, c, sec, frame, meshes, dem, drive, post_mouths, sig, kerb,
                        ramp_zone=ramp_zone, clear=post_clear,
-                       recorded=recorded, speed=[(b.station, b.side) for b in posted[0]] if posted else (),
-                       oneway=_one_way(c, runs), carriageways=_carriageways(c, runs),
+                       recorded=recorded, speed=speed_at, oneway=_one_way(c, runs), carriageways=_carriageways(c, runs),
+                       names=names + schools, standing=speed_posts,
                        no_yield=np.array([str(r["tags"].get("highway")).split("_")[0] in ("motorway", "trunk")
                                           for r in runs], bool)[np.asarray(c["run"], int)])
     meshes += sgn.meshes + real.meshes
@@ -1898,6 +1941,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         textures[signs_core.TEXTURE] = str(out / f"{signs_core.TEXTURE}.png")
         sgn.atlas.image.save(textures[signs_core.TEXTURE])
     (out / SIGN_BOARDS).unlink(missing_ok=True)
+    if names:
+        ids = {q.sign.id for q in names}
+        real.stats["made_up_names"] = sum(r["id"] in ids and "e" in r for r in real.records)
+    if schools:
+        real.stats["school_zones"] = sum(_at_school(r) and "e" in r for r in real.records)
     if real.records:
         work.write_json(STAGE, SIGN_BOARDS, {"version": sign_boards.FORMAT_VERSION, **real.stats, "drawn": real.records})
         combined.write(out, "road_signs", _combined_boards(region, sgn.records, real.records, recorded),
@@ -1906,7 +1954,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         textures[sign_boards.TEXTURE] = str(out / f"{sign_boards.TEXTURE}.png")
         real.atlas.image.save(textures[sign_boards.TEXTURE])
         posted_credits += [a for a in (region.posted_signs_attributions[k] for k in sorted(
-            {r.source for r in recorded.signs})) if a not in posted_credits]
+            {r.source for r in (recorded.signs if recorded is not None else ())})) if a not in posted_credits]
+        posted_credits += [OSM_PLACES] * bool(real.stats.get("made_up_names"))
     # Parking bays, yellow lines and parking signs (`core.parking`), on the road as built and on the footpaths, clear of
     # every post standing.
     standing = ([(e, n) for e, n, _ in sig.posts]
