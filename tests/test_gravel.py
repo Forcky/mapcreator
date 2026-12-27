@@ -288,14 +288,15 @@ def test_ext_config_tyres_fx_and_gravel_materials():
     assert "TYRES_FX" not in sealed and sealed["GRASS_FX"]["OCCLUDING_MATERIALS"] == "road"
 
 
-@pytest.mark.parametrize("unsealed,length,tags", [
-    (0.0, 6800.0, []), (5200.0, 6800.0, ["gravel", "rally"]), (100.0, 6800.0, ["gravel"]),
-    (3400.0, 6800.0, ["gravel"]),  # exactly half: not more than half
+@pytest.mark.parametrize("unsealed,length,circuit,tags", [
+    (0.0, 6800.0, False, ["rally"]), (100.0, 6800.0, False, ["gravel", "rally"]),  # any road with two ends is a stage
+    (0.0, 6800.0, True, []), (5200.0, 6800.0, True, ["gravel", "rally"]), (100.0, 6800.0, True, ["gravel"]),
+    (3400.0, 6800.0, True, ["gravel"]),  # exactly half: not more than half
 ])
-def test_ui_track_tags(unsealed, length, tags):
-    assert package.surface_tags(unsealed, length) == tags
-    text = package.ui_track_json(name="x", description="y", tags=["point to point", *package.surface_tags(
-        unsealed, length)], lat=-42.0, lon=147.0, country="Australia", city="Tasmania", length_m=length,
+def test_ui_track_tags(unsealed, length, circuit, tags):
+    assert package.stage_tags(unsealed, length, circuit) == tags
+    text = package.ui_track_json(name="x", description="y", tags=["point to point", *package.stage_tags(
+        unsealed, length, circuit)], lat=-42.0, lon=147.0, country="Australia", city="Tasmania", length_m=length,
         width_m=(4.0, 4.0), run="point-to-point", version="t", year=2026, pitboxes=5)
     assert json.loads(text)["tags"] == ["point to point", *tags]
 
@@ -461,7 +462,8 @@ def test_single_lane_seal_has_edge_lines_and_no_centre_line():
 
 # --- The grid on a narrow road ---------------------------------------------------------------------------------
 
-def _straight(half: float, crown: float, length: float = 1000.0) -> RoadModel:
+def _straight(half: float, crown: float, length: float = layout.GRID_LONG_ROAD_M - 50) -> RoadModel:
+    """A road too short for its start gate to go further in for more cars (`tests/test_grid.py` has those)."""
     s = np.arange(0.0, length)
     flat = np.zeros(s.size)
     return RoadModel.from_arrays(s, np.column_stack([s, flat]), np.full(s.size, 100.0), flat, flat, flat,
@@ -472,7 +474,7 @@ def _straight(half: float, crown: float, length: float = 1000.0) -> RoadModel:
 @pytest.mark.parametrize("tags", [{"highway": "unclassified", "lanes": "1"}, {"highway": "unclassified",
                                                                               "narrow": "yes"},
                                   {"highway": "unclassified"}])
-def test_a_4_to_5_m_gravel_road_gets_five_spots_in_single_file(tags):
+def test_a_short_4_to_5_m_gravel_road_gets_five_spots_in_single_file(tags):
     w, _ = sec.width_from_tags(tags, unsealed=True)
     assert 4.0 <= w <= 5.0
     spots = grid(_straight(w / 2, sec.CROWN_UNSEALED))

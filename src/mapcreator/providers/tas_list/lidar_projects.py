@@ -61,7 +61,7 @@ log = logging.getLogger(__name__)
 SUFFIXES = (".tif", ".tiff", ".asc")
 SIDECAR = "source.json"
 REGION_EPSG = 28355  # the Tasmanian region's grid (GDA94 / MGA55)
-BLOCK = 256  # cells a block side: 256 m at 1 m, well over the seams' feather (`elevation.FEATHER_M`)
+BLOCK = 256  # cells a block side: 256 m at 1 m, well over the seams' feather (`feathered.FEATHER_M`)
 SCAN_VERSION = 1
 ALIGN_TOL = 0.01  # a tile's origin may sit this far off the project's grid, in cells
 

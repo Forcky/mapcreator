@@ -62,10 +62,11 @@ CHUNK_M = 200.0
 PAINT = "carpark_paint"
 CAR_MESH, LINE_MESH, COLLIDER_MESH = "CARPARK_CARS", "CARPARK_LINES", "1WALL_PARKED"
 
+CARS_NOTE = ("The shares of the cars' colours and shapes are from \"Registered Vehicles by Colour\" at 30 June 2026,",
+             "Department for Infrastructure and Transport, South Australia, CC BY 4.0",
+             "(https://creativecommons.org/licenses/by/4.0/).")
 NOTE = ("The car parks' outlines and aisles are OpenStreetMap's. Their bays, and which have a car in them, are an estimate.",
-        "The shares of the cars' colours and shapes are from \"Registered Vehicles by Colour\" at 30 June 2026,",
-        "Department for Infrastructure and Transport, South Australia, CC BY 4.0",
-        "(https://creativecommons.org/licenses/by/4.0/).")
+        *CARS_NOTE)
 
 
 @dataclass(frozen=True)
@@ -244,7 +245,7 @@ def plan(parks: list[CarPark], centre_xy: np.ndarray, blocked: shapely.Geometry 
                                 nose[:, 0] * np.sin(turn) + nose[:, 1] * np.cos(turn)])
         parts.append(Bays(xy, into, car, colour, nose, away,
                           np.full(len(xy), park.ground in (SEALED, CONCRETE)) & (away <= LINES_REACH_M)))
-    out = Bays(**{f.name: np.concatenate([getattr(p, f.name) for p in parts]) for f in fields(Bays)})
+    out = joined(*parts)
     if not len(out):
         return out
     # Two car parks mapped over each other would park two cars in one place.
@@ -256,6 +257,10 @@ def plan(parks: list[CarPark], centre_xy: np.ndarray, blocked: shapely.Geometry 
     if len(cars) > MAX_CARS:
         out.car[cars[np.argsort(out.away[cars], kind="stable")[MAX_CARS:]]] = -1
     return out.subset((out.car >= 0) | out.marked)
+
+
+def joined(*parts: Bays) -> Bays:
+    return Bays(**{f.name: np.concatenate([getattr(p, f.name) for p in parts]) for f in fields(Bays)})
 
 
 def save(path, planned: Bays) -> None:

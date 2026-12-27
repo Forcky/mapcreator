@@ -21,8 +21,8 @@ section   03_section   sealed or unsealed (OSM surface, short runs merged), widt
                        width, less so on race tracks; crown only on bridges and tunnels), crown; kerbs and footpaths on town stretches,
                        the road kerb to kerb there (kerbs.json; building footprints and cadastral parcels); the roundabouts the route drives (roundabouts.json), then the side roads'
                        stubs (stubs.json), the slip ramps and the shallow forks' gore stubs (ramps.json) and the
-                       roads crossing it (crossing_roads.json), the pram ramps on the kerbs (pram_ramps.json) and the parking restrictions along them (kerb_use.json), and the lanes to paint (lanes.json), planned
-mesh      04_mesh      road chunks (≤ 65,535 vertices each), verges, the side roads' 100 m stubs joined to the road by
+                       roads crossing it (crossing_roads.json), the pram ramps on the kerbs (pram_ramps.json) and the parking restrictions along them (kerb_use.json), the houses' made-up driveways (house_drives.json), fences (yard_fences.json) and letterboxes (letterboxes.json), and the lanes to paint (lanes.json), planned
+mesh      04_mesh      road chunks (≤ 65,535 vertices each), the wear drawn on the sealed ones (road_wear.json), verges, the side roads' 100 m stubs joined to the road by
                        their flares, each roundabout's ring, island and closed exits, each slip ramp's
                        taper, painted gore, nose island and 60 m stub (and each shallow fork's, its stub to 100 m
                        in from the road's edge), adaptive terrain corridor (in
@@ -36,14 +36,16 @@ mesh      04_mesh      road chunks (≤ 65,535 vertices each), verges, the side 
                        cars at some major ones (closures.json), the roads crossing it and the bridges over it, with their
                        piers and abutments (crossing_roads.json), footbridges and rail bridges over the route and paths
                        and railways under its bridges (rail_and_paths.json), railway lines and level crossings
-                       (railways.json), the fences, walls and hedges OSM has
-                       (mapped_fences.json) and paddock fences along the parcels' boundary (fences.json), AC dummies
+                       (railways.json), the overhead wires over trams (planned by the section stage,
+                       tram_wires.json) and over electric railways, the fences, walls and hedges OSM has
+                       (mapped_fences.json) and paddock fences along the parcels' boundary with
+                       their gates (fences.json), AC dummies
 scenery   04b_scenery  trees (canopy model, else ESA WorldCover masked by Meta/WRI canopy, with Victoria's mapped town trees in its place, and the trees and rows of trees OSM maps), typed by TASVEG in Tasmania, trunk colliders, orchards' trees and the rows of vines and crops planned (farm_rows.npz, built by the track stage), buildings from footprints (none on a side road's first 100 m or its stub, on a roundabout's ring or small island, on a road crossing the route or under a bridge over it)
                        and silos, tanks, towers and wind turbines where they're mapped, with the country out to those past the
                        terrain's edge that the road sees (landmarks.json)
 track     05_track     numpy KN5 writer (timing gates clear of side roads' mouths, past a bridge's kerb strip; each layout's rally
-                       stage boards at its own gates, in its KN5 alone: stage_boards.json), DDS textures, fast_lane.ai per layout, ini files, ui, ATTRIBUTION.txt,
-                       centreline.geojson and combined_data.geojson (ODbL), the zip
+                       stage boards at its own gates, in its KN5 alone: stage_boards.json; replay cameras: cameras.json), DDS textures, fast_lane.ai per layout, ini files, ui, ATTRIBUTION.txt,
+                       centreline.geojson, combined_data.geojson and road_guide.json (ODbL), the zip
 validate  06_validate  static checks (report.json); the in-game harness is for development only
 ```
 
@@ -119,6 +121,8 @@ build worker ── runs the pipeline against local data mirrors (OSM index, DEM
 - **Track ids** are `mc_<slug>_<first 8 of the route hash>`. Two people's tracks with the same name can't overwrite each other in a player's AC install, and rebuilding the same road keeps its id, so Content Manager treats the new zip as an update.
 - **Retention:** every hour, piggy-backed on traffic, the web app deletes finished jobs and their downloads after `MAPCREATOR_KEEP_DAYS` (30) and blanks client-IP hashes after `MAPCREATOR_IP_HASH_DAYS` (2).
 - **Ready-made tracks** (`example_tracks.py`, off unless `MAPCREATOR_EXAMPLE_TRACKS` is true): `tracks.html` offers a few well-known tracks to download. The site builds them through its own queue. When a worker asks for a job and nobody is waiting, it's given the track whose last good build is a week old, one at a time. The page links each track's newest build that succeeded, so a failed one changes nothing there; it's logged as an error and tried again a day later. The list is in the module and each job also in `examples/`, which a test compares.
+- **Road of the week** (`road_of_the_week.py`, with the ready-made tracks): a new road at the top of `tracks.html` every Monday, eastern Australia's time, with nobody picking it. Each week takes the next of the roads in `weekly_roads.py`, a list of twisty sealed roads, each checked before it went on. The road is built through the same queue from three days ahead. If the build fails it's tried again a day later, and on the last day two spares from the list are tried too. The page shows the newest week whose road was built, so at worst last week's stays up. The list came from `scripts/find_twisty_roads.py`, which ranks every named public road by how far it turns in its bends (`core/twistiness.py`).
+- **Fault reports** (`reports.py`, off unless `MAPCREATOR_REPORTS_TOKEN` is set): on a finished track's page people click a spot on the map and choose what's wrong there from a list. Each is a row in a second table of the job database, which code from before it leaves alone. `/reports.html` lists them for whoever holds the key. They're kept 90 days, longer than the job, so a fault can be found again by building the road at that spot.
 - **`mapcreator-worker`** (`worker.py`) polls the API, validates the job again, runs every stage from `cli.main.STAGES` in a fresh temporary folder, uploads the zip through `storage.py` and reports back. Only errors about the road reach the public; anything else is a generic line.
 - **Each job is built in a process of its own**, started fresh (`spawn`) for that job. The worker process claims the job, heartbeats and reports, as it always has; the build process runs the stages and the upload, and ends with the job, taking all of the build's memory with it. A long-lived Python process doesn't hand freed memory back to the system, so while builds ran in the worker's own process it grew with every long track. Within a build the runner asks for it back at the end of each stage (`mapcreator.memory`), so the later stages don't work on top of the earlier ones' leavings. Over a pipe, the build process sends the stage it's on (for the heartbeats), its log records (which the worker logs as its own, at their own levels) and a small result: the summary and the uploaded key, or the failure already sorted into road problem or internal error. Before uploading it asks whether the job is still this worker's. A build process that dies without a result (a crash, or the kernel's out-of-memory killer) fails the job as an internal error, and the worker carries on. One that runs past the hour's limit is killed, with anything it started, and nothing is reported, so the job goes stale and is requeued; only if it won't die does the worker exit for the container to restart it. A build process whose worker dies ends itself.
 - **Downloads** are zip attachments with a quoted `<track_id>.zip` filename and support Range requests, so Content Manager can install them from an `acmanager://install?url=…` link on the job page. In production they live in an S3-compatible bucket (Cloudflare R2) behind a public custom domain. The worker uploads with a bucket-scoped key (`MAPCREATOR_STORAGE=s3`); the web app holds no key (`public`) and only builds links, and the bucket's lifecycle rule expires old tracks. They're uploaded with the same headers, so the bucket serves exactly what Content Manager needs; locally the web app serves a folder.
@@ -127,6 +131,6 @@ Security:
 
 - The worker pulls jobs and pushes results. Nothing calls into the worker.
 - The worker API needs a bearer token, checked before routing; without a token configured it doesn't exist (404).
-- The map page runs under a content security policy with no inline script or style, loads MapLibre from the app itself, and names the map tile hosts it may fetch from.
+- The map page runs under a content security policy with no inline script or style, loads MapLibre and the names its search box looks through from the app itself, and names the map tile hosts it may fetch from.
 - The worker runs in a hardened container: read-only root, no capabilities, non-root user, resource limits.
 - The worker's only network path is an egress allowlist proxy that refuses private address ranges. A source whose site isn't on the list is asked once, not again and again (`providers/refused.py`), and the build goes on without it. See `deploy/examples/`.

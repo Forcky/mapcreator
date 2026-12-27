@@ -1,5 +1,5 @@
 """Councils' retaining walls beside their roads (`core.retaining_walls`), read from the kerb lines' mirror: the City of
-Gold Coast's.
+Gold Coast's and the City of Launceston's.
 
 **City of Gold Coast Retaining Wall** (ArcGIS Online, "Creative Commons Attribution 3.0 Unported License", the layer's own
 item record, credited "City of Gold Coast", read 26 Dec 2026): layer 0 of
@@ -9,6 +9,12 @@ FRESHWATER, which aren't taken), a greatest height (`MAXIMUM_HEIGHT`, never blan
 material (`RETAINING_WALL_MATERIAL`). Two fifths of their length stands within 6 m of a council road. Beside the roads
 round Robina, where the ground rises behind one, the 5 m elevation model rises 1.4 m across it and the record says
 1.25 m (medians).
+
+**City of Launceston Retaining_Walls** (ArcGIS Online, item "RoadAssets", CC BY 4.0, credited "City of Launceston", read
+26 Dec 2026): layer 3 of `services.arcgis.com/yeXpdyjk3azbqItW/arcgis/rest/services/RoadAssets/FeatureServer`, 690 lines
+in EPSG:28355, each with what it's for (`Class`: a footpath, road, verge, property boundary; erosion control ones, on
+river banks, aren't taken), how it's built (`Constructiontype`, else `Material`: `LAUNCESTON_BUILT`,
+`LAUNCESTON_MATERIALS`) and, for 597, a height (`Height_m`). One with no height isn't taken.
 
 **Where it comes from.** Not fetched by a build: the kerb lines' mirror job (`scripts/mirror_kerb_lines.py`) writes the
 walls into the same SQLite file (`kerb_lines` in the settings), in tables of their own (`walls` and `walls_rtree`,
@@ -29,6 +35,7 @@ from mapcreator.providers.base import Attribution
 
 WALLS_FORMAT_VERSION = 1
 GOLD_COAST_WALLS = "gold_coast_walls"
+LAUNCESTON_WALLS = "launceston_walls"
 ATTRIBUTIONS = {
     GOLD_COAST_WALLS: Attribution(
         dataset='"Retaining Wall" from the City of Gold Coast',
@@ -36,14 +43,27 @@ ATTRIBUTIONS = {
         licence="CC BY 3.0",
         licence_url="https://creativecommons.org/licenses/by/3.0/",
     ),
+    LAUNCESTON_WALLS: Attribution(
+        dataset='"RoadAssets" (retaining walls) from the City of Launceston',
+        holder="City of Launceston",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
+    ),
 }
+LAUNCESTON_LAYER = "https://services.arcgis.com/yeXpdyjk3azbqItW/arcgis/rest/services/RoadAssets/FeatureServer/3"
 GOLD_COAST_LAYER = "https://services.arcgis.com/3vStCH7NDoBOZ5zn/arcgis/rest/services/Retaining_Wall/FeatureServer/0"
 PAGE = 1000  # the layer's maxRecordCount
 TALLEST_M = 15.0  # one recorded taller is drawn to this (26 Dec 2026: 99% are 5 m or lower, the tallest 27.8 m)
-# Each source's extent, (EPSG, box) in that CRS: the Gold Coast's is its kerb lines' (`kerb_lines.AREAS`).
-AREAS = {GOLD_COAST_WALLS: (28356, (517400.0, 6877000.0, 554300.0, 6935900.0))}
+# Each source's extent, (EPSG, box) in that CRS: their kerb lines' (`kerb_lines.AREAS`).
+AREAS = {GOLD_COAST_WALLS: (28356, (517400.0, 6877000.0, 554300.0, 6935900.0)),
+         LAUNCESTON_WALLS: (28355, (499500.0, 5405000.0, 519400.0, 5433800.0))}
 GOLD_COAST_LOOKS = {"ROCK": ROCK, "ROCK AND MORTAR": ROCK, "GABION BASKET": ROCK, "INTERLOCKING BLOCKS": BLOCK,
                     "MASONRY": BLOCK, "TIMBER SLEEPER": SLEEPER, "CONCRETE": CONCRETE, "CONCRETE CRIB": CONCRETE}
+
+LAUNCESTON_BUILT = {"PLROCGRT": ROCK, "PLROCFRE": ROCK, "BOULDERS": ROCK, "MODBLOCK": BLOCK, "TIMBER": SLEEPER,
+                    "TTYPE": CONCRETE, "LTYPE": CONCRETE, "PLINTH": CONCRETE, "PINCRIB": CONCRETE, "MINICRIB": CONCRETE}
+LAUNCESTON_MATERIALS = (("BLUESTO", ROCK), ("STONE", ROCK), ("ROCK", ROCK), ("CONC", CONCRETE), ("TIM", SLEEPER),
+                        ("BRICK", BLOCK))
 
 
 def areas_for(bbox: tuple[float, float, float, float], epsg: int) -> list[str]:
@@ -65,6 +85,26 @@ def gold_coast_walls(bbox: tuple[float, float, float, float] | None = None, user
         height = a.get("MAXIMUM_HEIGHT")
         if look and height:  # the few of clay or sandbags aren't walls to look at
             out.append(Wall(line, min(float(height), TALLEST_M), look))
+    return out
+
+
+def launceston_walls(bbox: tuple[float, float, float, float] | None = None, user_agent: str = "mapcreator mirror"
+                     ) -> list[Wall]:
+    """Launceston's retaining walls beside its streets, all of them or those meeting `bbox` (MGA55)."""
+    from mapcreator.providers.councils.kerb_lines import layer_features
+
+    out = []
+    for a, line in layer_features(LAUNCESTON_LAYER, "Height_m,Class,Material,Constructiontype", "1=1",
+                                  AREAS[LAUNCESTON_WALLS][0], PAGE, bbox, user_agent, "Launceston's retaining walls"):
+        made = str(a.get("Material") or "").strip().upper()
+        look = LAUNCESTON_BUILT.get(str(a.get("Constructiontype") or "").strip().upper()) or next(
+            (look for words, look in LAUNCESTON_MATERIALS if made.startswith(words)), None)
+        try:
+            height = float(a.get("Height_m") or 0)
+        except ValueError:
+            height = 0.0
+        if look and height > 0 and "erosion" not in str(a.get("Class") or "").lower():
+            out.append(Wall(line, min(height, TALLEST_M), look))
     return out
 
 
@@ -112,15 +152,17 @@ def write_tables(con: sqlite3.Connection, walls: dict[str, list[Wall]], meta: di
 def live(bbox: tuple[float, float, float, float], cache_dir: Path, user_agent: str, epsg: int) -> tuple[list[Wall], set]:
     """Development only (`MAPCREATOR_KERB_LINES=live`): the walls in a box straight from the council's host, cached per
     box. A worker reads the mirror."""
-    if GOLD_COAST_WALLS not in areas_for(bbox, epsg):
-        return [], set()
     folder = Path(cache_dir) / "kerb_lines"
     folder.mkdir(parents=True, exist_ok=True)
     key = hashlib.sha256(json.dumps([round(v) for v in bbox]).encode()).hexdigest()[:16]
-    f = folder / f"{GOLD_COAST_WALLS}_{key}.json"
-    if f.exists():
-        got = [Wall(shapely.from_wkb(bytes.fromhex(wkb)), h, look) for h, look, wkb in json.loads(f.read_text())]
-    else:
-        got = gold_coast_walls(bbox, user_agent)
-        f.write_text(json.dumps([(w.height_m, w.look, shapely.to_wkb(w.line, hex=True)) for w in got]))
-    return got, {GOLD_COAST_WALLS} if got else set()
+    out, sources = [], set()
+    for name in areas_for(bbox, epsg):
+        f = folder / f"{name}_{key}.json"
+        if f.exists():
+            got = [Wall(shapely.from_wkb(bytes.fromhex(wkb)), h, look) for h, look, wkb in json.loads(f.read_text())]
+        else:
+            got = {GOLD_COAST_WALLS: gold_coast_walls, LAUNCESTON_WALLS: launceston_walls}[name](bbox, user_agent)
+            f.write_text(json.dumps([(w.height_m, w.look, shapely.to_wkb(w.line, hex=True)) for w in got]))
+        out += got
+        sources |= {name} if got else set()
+    return out, sources

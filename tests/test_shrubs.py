@@ -112,7 +112,7 @@ def test_heath_leaves_pass_tree_fxs_leaf_test():
 
 def _stage(tmp_path, codes=(("SCH", ""), ("FWU", "GO")), vmap=True, ground_map=None, kerbed=None, sight=None, fords=()):
     n = len(S)
-    c = {"s": S, "xy": ROAD, "z": np.zeros(n), "heading": np.zeros(n)}
+    c = {"s": S, "xy": ROAD, "z": np.zeros(n), "heading": np.zeros(n), "curvature": np.zeros(n)}
     sec = {"half_left": np.full(n, 3.0), "half_right": np.full(n, 3.0)}
     step = 2000 / len(codes)
     vmap = species.VegetationMap([species.Community(shapely.box(i * step, -60, (i + 1) * step, 60), code, weed=weed)

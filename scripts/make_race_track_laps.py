@@ -1,10 +1,12 @@
-"""Route the lap of every race track the map page offers (`providers.venues.catalogue`) and write them to
-`src/mapcreator/providers/venues/laps.py`.
+"""Route the lap of every race track and the run of every hillclimb the map page offers (`providers.venues.catalogue`) and
+write them to `src/mapcreator/providers/venues/laps.py`.
 
     python scripts/make_race_track_laps.py raceways.sqlite
+    python scripts/make_race_track_laps.py some.sqlite rob-roy collingrove    # these alone: the rest stay as they are
 
-The index needs the raceways and the ways of the circuits on public roads (`venues.ROAD_CIRCUITS`), so either index in
-docs/deploy.md will do if those roads are in it. Run it after adding a track, or when OpenStreetMap has changed one.
+The index needs the raceways and the ways of the circuits and hillclimbs on public roads (`venues.ROAD_CIRCUITS`), so
+either index in docs/deploy.md will do if those roads are in it. Run it after adding a track, or when OpenStreetMap has
+changed one.
 """
 
 from __future__ import annotations
@@ -34,24 +36,30 @@ KEPT = ("length_m", "race_track", "coordinates")
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("index", type=Path, help="an OSM index holding the tracks (mapcreator.providers.osm.index)")
+    ap.add_argument("keys", nargs="*", help="route only these tracks, by their keys in the catalogue")
     args = ap.parse_args()
     # The catalogue reads the file this writes, which may not be there yet.
-    sys.modules.setdefault("mapcreator.providers.venues.laps", types.SimpleNamespace(LAPS={}))
+    if not OUT.exists():
+        sys.modules["mapcreator.providers.venues.laps"] = types.SimpleNamespace(LAPS={})
     from mapcreator import config
-    from mapcreator.providers.venues.catalogue import TRACKS
+    from mapcreator.providers.venues.catalogue import LAPS, TRACKS
     from mapcreator.service.routing import DevRouter
 
     router = DevRouter(dataclasses.replace(config.load(), osm_index=str(args.index)))
     lines = [HEAD, "LAPS = {\n"]
     for track in TRACKS:
-        lap = router.preview(track.waypoints, circuit=True)
-        wrong = lap.keys() - set(KEPT) or ({"race_track"} - lap.keys())
+        keep = args.keys and track.key not in args.keys
+        lap = LAPS[track.key] if keep else router.preview(track.waypoints, circuit=not track.climb)
+        wrong = lap.keys() - set(KEPT) or (set() if track.climb else {"race_track"} - lap.keys())
         if wrong:
             print(f"{track.key}: not a plain lap of a race track ({', '.join(sorted(wrong))})", file=sys.stderr)
             return 1
-        print(f"{track.key}: {lap['length_m']:.0f} m, {', '.join(lap['race_track']['layouts']) or 'one layout'}")
+        note = lap.get("race_track")  # a hillclimb on a public road has none
+        if not keep:
+            print(f"{track.key}: {lap['length_m']:.0f} m, {', '.join((note or {}).get('layouts', ())) or 'one layout'}")
         lines.append(f"    {json.dumps(track.key)}: {{\n        \"length_m\": {lap['length_m']},\n")
-        lines.append(f"        \"race_track\": {lap['race_track']!r},\n        \"coordinates\": [\n")
+        lines += [f"        \"race_track\": {note!r},\n"] if note else []
+        lines.append("        \"coordinates\": [\n")
         points = [f"[{lon}, {lat}]" for lon, lat in lap["coordinates"]]
         lines += [f"            {', '.join(points[i:i + 4])},\n" for i in range(0, len(points), 4)]
         lines.append("        ],\n    },\n")

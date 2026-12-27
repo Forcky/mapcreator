@@ -1,5 +1,7 @@
 """A race track's layouts (`core.race.layouts`): walks over the loop and its links."""
 
+import dataclasses
+
 import numpy as np
 import pytest
 import shapely
@@ -108,6 +110,18 @@ def test_other_links_can_be_left_out():
     assert [w.key for w in layouts.walks(v, ctx)] == ["main", "layout_2", "cut"]
     v.facts["other_links"] = {"built": False}
     assert [w.key for w in layouts.walks(v, ctx)] == ["main", "cut"]
+
+
+def test_a_named_link_square_to_the_loop_is_driven_the_way_that_keeps_the_start_line():
+    # From the north side's middle to the south side's, leaning a little along the loop at both ends. That way it
+    # leaves out the start line, and the other way it leans back.
+    xy = np.array([[345, 300], [340, 280], [340, 20], [345, 0]], float) + [E0, N0]
+    ctx = context(start_m=1400.0)
+    assert [w.key for w in layouts.walks(venue(way(4, xy)), ctx)] == ["main"]
+    found = layouts.walks(venue(way(4, xy), layouts=[{"way": 4, "key": "short", "name": "Short"}]), ctx)
+    assert [w.key for w in found] == ["main", "short"]
+    swap = found[1].swap
+    assert (ctx.start_m - swap.leave_m) % ctx.length > (swap.join_m - swap.leave_m) % ctx.length
 
 
 @pytest.mark.parametrize("xy, start_m", [(BUMP, 20.0), (CUT, 20.0), (OVER_SEAM, 500.0)])
@@ -364,3 +378,63 @@ def test_links_a_third_one_joins_within_metres_come_nearer_each_other():
     assert which == 1 and much == pytest.approx(-0.4, abs=0.02)
     assert layouts._too_sharp(d, step, off, np.zeros(101, int), xy) == []
     assert layouts._too_sharp(d, 0.02 * d, off, lies_on, xy) == []
+
+
+def test_a_link_leans_into_its_bends_and_as_the_loop_does_where_they_meet():
+    ctx = context()
+    v = venue(way(7, BUMP))
+    (patch,) = layouts.patches(v, ctx)
+    at = layouts.line(layouts.walks(v, ctx)[1], ctx)
+    own = shapely.LineString(at.xy[at.link])
+
+    def lean(d):  # its rise to the left per metre, beyond the ground's own
+        p, q = (np.array(own.interpolate(d + k).coords[0]) for k in (-0.5, 0.5))
+        left = np.array([-(q - p)[1], (q - p)[0]]) * 3.0
+        a, b = ((p + q) / 2 + left, (p + q) / 2 - left)
+        return float(patch.height(*a) - patch.height(*b)) / 6.0
+
+    # Off the loop to the left, round to the right over the top of the bump, and left again to join.
+    middle = own.length / 2
+    assert lean(middle) == pytest.approx(layouts.LEAN, abs=0.004)  # down to the right, the bend's inside
+    # At the ends it's the loop's own: level here, where the ground falls along the road and 1% across it.
+    assert abs(lean(1.0) - 0.01) < 0.01 and abs(lean(own.length - 1.0) - 0.01) < 0.01
+    # It turns over gently: no more than 5 points in 20 m, a race track's limit being 7.5.
+    leans = np.array([lean(d) for d in np.arange(1.0, own.length - 1.0, 1.0)])
+    assert np.abs(leans[20:] - leans[:-20]).max() < 0.05
+
+
+def test_a_link_round_a_banked_oval_has_all_of_it_and_joins_it_with_no_step():
+    from tests.test_race_banking import FACT, oval
+
+    ctx = context()
+    # North of the loop, joined to its north side (which runs west) by two short roads: off, round it and back.
+    middle = [E0 + 300, N0 + 460]
+    ring = oval()[1] * 0.6 + middle
+    stretches = [{**f, "xy": np.asarray(f["xy"]) * 0.6 + middle} for f in FACT]
+    leave, join = (int(np.argmin(np.hypot(*(ring[:-1] - (E0 + x, N0 + 388)).T))) for x in (335, 270))
+    way = np.roll(ring[:-1], -leave, axis=0)[:(join - leave) % (len(ring) - 1) + 1][::15]
+    link = np.vstack([[E0 + 350, N0 + 300], [E0 + 335, N0 + 330], way, [E0 + 270, N0 + 330], [E0 + 255, N0 + 300]])
+    own = {"id": 9, "tags": {}, "meets": []}
+    v = race.Venue(1, "Made up", ways=[{**own, "role": "raceway", "xy": np.vstack([ring[::15], ring[-1:]])},
+                                       {**own, "role": "link", "pieces": [7, 9, 8], "xy": link}],
+                   facts={"ovals": [{"way": 9, "width_m": 18.0, "banking": {"stretches": stretches}}]})
+    (_, walk) = layouts.walks(v, ctx)
+    assert walk.swap.oval.way == 9
+    at = layouts.line(walk, ctx)
+    far = at.link & (at.xy[:, 1] > N0 + 440)
+    assert np.allclose(at.half_left[far] + at.half_right[far], 18.0)  # as wide as the oval on it
+    found = layouts.patches(v, ctx)
+    assert [p.id for p in found][:1] == ["oval_0"] and found[0].folds and found[0].outline.interiors
+    # Its flat is read from the elevation data where there is some: the ground as built is coarse this far from the road.
+    raised = layouts.patches(v, dataclasses.replace(ctx, bare=lambda e, n: ground(e, n) + 2.0))[0]
+    assert float(raised.height(*at.xy[far][0]) - found[0].height(*at.xy[far][0])) == pytest.approx(2.0, abs=0.01)
+    assert layouts.on_oval(walk, at.xy)[far].all()
+    # Along the drive line, over whichever is there: no step where the roads meet.
+    p = shapely.get_coordinates(shapely.LineString(at.xy[at.link]).interpolate(np.arange(0.0, 900.0, 0.5)))
+    z = np.full(len(p), np.nan)
+    for patch in found:
+        on = shapely.intersects_xy(patch.outline, *p.T)
+        z[on] = patch.height(*p[on].T)
+    on = shapely.intersects_xy(ctx.tarmac, *p.T)
+    z[on] = ground(*p[on].T)
+    assert np.isfinite(z).all() and np.abs(np.diff(z)).max() < 0.08  # 16% at the very most, off the bank's side

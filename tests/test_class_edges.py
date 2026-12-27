@@ -42,6 +42,16 @@ def test_a_woods_edge_is_as_fine_as_asked_and_the_rest_stays_coarse():
     assert len(fine) < 4 * len(tri)
 
 
+def test_the_ground_is_asked_about_each_triangle_once():
+    # A long road has two million triangles and takes ten passes, and most of its triangles are long since settled.
+    pts, tri, h = _plain()
+    asked = []
+    class_edges.refine(pts, tri, lambda xy: asked.append(xy) or _wood(xy), 4.0, h)
+    every = np.concatenate(asked)
+    # The middle one of a triangle's four pieces has the same middle as the triangle.
+    assert len(asked) > 6 and len(every) < 1.2 * len(np.unique(every, axis=0))
+
+
 def test_the_surface_stays_as_it_was_and_no_point_lies_on_a_neighbours_edge():
     pts, tri, h = _plain()
     new, fine, came, up = class_edges.refine(pts, tri, _wood, 12.0, h)

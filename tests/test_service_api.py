@@ -182,6 +182,26 @@ def test_same_road_returns_the_same_job(client):
     assert submit(client, job(width="plus_15")).status_code == 201
 
 
+def test_lighter_trees_are_a_job_of_their_own_under_the_same_track_name(client):
+    """The road is the same file for file, so a server takes players with either: only if the track goes by one id."""
+    # Not offered, and refused, until a worker that builds them has asked for work.
+    assert client.get("/api/config").json()["lighter_trees"] is False
+    refused = submit(client, job(lighter_trees=True))
+    assert refused.status_code == 503 and "Lighter trees" in refused.json()["detail"]
+    client.post("/api/worker/claim", headers=AUTH, json={"builds": ["lighter_trees"]})
+    assert client.get("/api/config").json()["lighter_trees"] is True
+    full, light = submit(client, job()), submit(client, job(lighter_trees=True))
+    assert full.status_code == light.status_code == 201 and full.json()["id"] != light.json()["id"]
+    jobs = [client.post("/api/worker/claim", headers=AUTH, json={"builds": ["lighter_trees"]}).json()["job"]
+            for _ in range(2)]
+    assert jobs[0]["track_id"] == jobs[1]["track_id"]
+    assert [j.get("lighter_trees", False) for j in jobs] == [False, True]
+    # Another road, or other options, still has another name.
+    assert submit(client, job(width="plus_15")).status_code == 201
+    other = client.post("/api/worker/claim", headers=AUTH, json={"builds": []}).json()["job"]
+    assert other["track_id"] != jobs[0]["track_id"]
+
+
 def test_a_road_built_by_older_code_is_built_again(client):
     first = submit(client, job(track_id="mine"))
     lease = claim(client)

@@ -13,7 +13,8 @@ once per road: the first fine source that covers (nearly) all of the centreline 
 filling any small holes, and the build gets the fine-DEM treatment (DEM camber, guard rails). If none
 covers the road, the whole build uses DEM-S, so a road never steps between two models where coverage ends.
 The decision is kept in the cache, keyed by the centreline, so every stage of a build agrees even if a
-service fails halfway through.
+service fails halfway through. One made while a finer source couldn't be asked is kept for that build only
+(`OUTAGE_S`), so the road gets the finer heights when it's built again.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import time
 from pathlib import Path
 
 import numpy as np
@@ -60,6 +62,8 @@ SHIFT_NORTH_QUEENSLAND = (0.2, 0.7)
 QUEENSLAND_LAT = (-27.3, -19.3)  # the south's from here down, the north's from here up
 # Share of the centreline a fine DEM must cover for a build to use it.
 MIN_COVERAGE = 0.98
+# How long after its last use a choice made with a source down is kept: longer than a build may take (`worker.BUILD_TIMEOUT_S`).
+OUTAGE_S = 2 * 3600.0
 # Round a point in a hole of the fine DEM, where it's compared with DEM-S (`NationalElevation._step`).
 HOLE_RINGS_M = (5.0, 10.0, 20.0, 40.0, 80.0, 160.0, 320.0)
 HOLE_WAYS = 8
@@ -119,39 +123,45 @@ def shift_at(lon, lat) -> tuple[float, float]:
     return 0.0, 0.0
 
 
-def fine_sources(cache_dir: Path, region_epsg: int, *, nsw_lidar: str = "") -> list:
+def fine_sources(cache_dir: Path, region_epsg: int, *, nsw_lidar: str = "", lidar_surveys: str = "") -> list:
     """The DEMs to try ahead of DEM-S for a road outside Tasmania, finest first. Each one only answers
     roads inside its own extent.
 
     `nsw_lidar` is the local folder of NSW's 1 m LiDAR tiles (`providers.nsw.lidar_1m`): with it, a road wholly inside
     one of the surveys approved there, Mount Panorama's for now, is built on those heights.
 
+    `lidar_surveys` is the local folder of Queensland's and the ACT's 1 m surveys (`providers.lidar_surveys`): a road
+    with their data under it is built on them.
+
     NSW's statewide 5 m (and the ACT's) fills GA's holes at Mount Panorama, in Canberra, the Blue Mountains and the
     Putty Road. It comes after GA's, which is LiDAR throughout where NSW's is partly photogrammetry.
 
     One more is written, tested against the live service, and left out until its licence is settled:
-    `providers.qld.dem_1m.QldDem1m`, Queensland's 1 m LiDAR. The service says CC BY-SA, the surveys CC BY 4.0;
+    `providers.qld.dem_1m.QldDem1m`, Queensland's 1 m LiDAR as a live service. The service says CC BY-SA, the surveys CC BY 4.0;
     share-alike would carry into every track. It would go first of all.
     """
+    from mapcreator.providers import lidar_surveys as surveys
     from mapcreator.providers.nsw import lidar_1m
     from mapcreator.providers.nsw.dem_5m import NswDem5m
     from mapcreator.providers.vic.dem_10m import VicDem10m
 
-    nsw = NswDem5m(cache_dir, region_epsg)
-    return [*lidar_1m.sources(nsw_lidar, cache_dir, region_epsg, beyond=nsw), Ga5mDem(cache_dir, region_epsg), nsw,
-            VicDem10m(cache_dir, region_epsg)]
+    ga, nsw = Ga5mDem(cache_dir, region_epsg), NswDem5m(cache_dir, region_epsg)
+    return [*lidar_1m.sources(nsw_lidar, cache_dir, region_epsg, beyond=nsw),
+            *surveys.sources(lidar_surveys, cache_dir, region_epsg, beyond={"qld": ga, "act": nsw}),
+            ga, nsw, VicDem10m(cache_dir, region_epsg)]
 
 
 class NationalElevation:
     """The finest DEM that covers the whole road, else DEM-S (see the module docstring)."""
 
     def __init__(self, cache_dir: Path, region_epsg: int, *, fines: list | None = None, fine=None, coarse=None,
-                 nsw_lidar: str = ""):
+                 nsw_lidar: str = "", lidar_surveys: str = ""):
         from mapcreator.providers.ga.dem_s import ATTRIBUTION as DEM_S
         from mapcreator.providers.ga.dem_s import GaDemS
 
         if fines is None:
-            fines = [fine] if fine is not None else fine_sources(cache_dir, region_epsg, nsw_lidar=nsw_lidar)
+            fines = [fine] if fine is not None else fine_sources(cache_dir, region_epsg, nsw_lidar=nsw_lidar,
+                                                                 lidar_surveys=lidar_surveys)
         self.fines = fines
         self.coarse = coarse if coarse is not None else GaDemS(cache_dir, region_epsg)
         self.decisions = cache_dir / "ga_dem_5m" / "decisions"
@@ -175,7 +185,13 @@ class NationalElevation:
         # (a decision made before Victoria's DEM existed would otherwise keep the Dandenongs on DEM-S).
         sources = ",".join(f.name for f in self.fines).encode()
         key = hashlib.sha256(np.round(line_xy, 2).tobytes() + b"|" + sources).hexdigest()[:24]
-        decided = cache.read_json(self.decisions / f"{key}.json")
+        path = self.decisions / f"{key}.json"
+        decided = cache.read_json(path)
+        if decided is not None and None in decided.get("tried", {}).values():  # a source was down
+            if time.time() - path.stat().st_mtime > OUTAGE_S:
+                decided = None
+            else:
+                path.touch()  # in use: the build that reads it now must find it to its end
         if decided is not None:
             chosen = self._by_name(decided.get("source"))
             if chosen is not None:
@@ -194,15 +210,17 @@ class NationalElevation:
                     log.warning("%s unavailable (%s: %s); trying the next source", fine.name, type(e).__name__, e)
                     tried[fine.name] = None
                     continue
-                heights = fine.sample(line_xy[:, 0], line_xy[:, 1])
-                share = float(np.isfinite(heights).mean()) if len(heights) else 0.0
+                # A source that's filled in beyond its own data says where that is (`lidar_surveys`).
+                has = (fine.has(line_xy) if hasattr(fine, "has")
+                       else np.isfinite(fine.sample(line_xy[:, 0], line_xy[:, 1])))
+                share = float(has.mean()) if len(has) else 0.0
                 tried[fine.name] = round(share, 4)
                 coverage = max(coverage, share)
                 if share >= MIN_COVERAGE:
                     chosen, coverage = fine, share
                     break
             decided = {"source": chosen.name if chosen else None, "coverage": round(coverage, 4), "tried": tried}
-            cache.write_json(self.decisions / f"{key}.json", decided)
+            cache.write_json(path, decided)
 
         self.chosen, self.coverage = chosen, coverage
         if chosen is not None:

@@ -4,7 +4,8 @@ local mirror.
 **The dataset** (Data.SA's `regulatory-signs-on-state-maintained-roads`; CC BY 4.0 on its record, CC BY 3.0 AU in the
 file's own `License.txt`, both read 27 Dec 2026): 138,885 signs of every type beside the roads the State maintains, a
 point each in GDA2020, with a design code (AS 1742's, with a letter for its size: `R4-1B`) and a message. The regulatory
-and warning ones are kept (`signs_from`). Signs at one point share a post.
+and warning ones are kept (`signs_from`), and the guide signs with the towns ahead (`core.distance_signs`) or a town's or a creek's name (`core.town_names`), 550 and
+515 of them. Signs at one point share a post.
 
 **The way a sign faces isn't recorded,** so `faces` is None and `core.posted_signs` takes it from the side of the road. On
 2,213 curve and turn signs more than 2 m off OpenStreetMap's line, whose road bends within 250 m, that points 96% the way
@@ -39,6 +40,7 @@ from collections.abc import Iterable, Iterator
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
+from mapcreator.core import distance_signs, town_names
 from mapcreator.core.posted_signs import AREA, SPEED, Sign, plain_code
 from mapcreator.providers import posted_signs as mirror
 from mapcreator.providers.base import LONLAT_CRS, Attribution
@@ -60,6 +62,7 @@ ATTRIBUTION = Attribution(
          "from its side of the road.",
 )
 TYPES = ("Regulatory", "Warning")
+NAMED = town_names.KINDS  # and of the guide signs, those with a town's or a creek's name
 SPEED_CODES = {"R4-1": SPEED, "R4-10": AREA}
 PART_TIME = ("R9-1", "R4-8", "R4-9", "R3-SA", "R4-SA")  # time plates and school zones, by how the code begins
 _NOT_ALWAYS = re.compile(r"\bEND\b|BLANK|ELECTRONIC|VMS|FOLDING|SLOW DOWN|CHILDREN|SCHOOL", re.IGNORECASE)
@@ -97,7 +100,14 @@ def signs_from(features: Iterable[dict]) -> Iterator[Sign]:
         for p, at in members:
             text = " ".join(str(p.get("message") or "").split())
             code = plain_code(p.get("signcode"))
-            if p.get("signtype") not in TYPES or not code or "MISSING" in text.upper():
+            if code == distance_signs.KIND:
+                text = distance_signs.listed(text)
+                if text is None:
+                    continue
+            elif code in NAMED:  # some records say only what kind of sign it is
+                if town_names.name_on(text) is None:
+                    continue
+            elif p.get("signtype") not in TYPES or not code or "MISSING" in text.upper():
                 continue
             kind, value = SPEED_CODES.get(code), None
             if some_hours and code.startswith("R") and not code.startswith("R1"):

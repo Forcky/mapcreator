@@ -57,6 +57,7 @@ class Street:
     width_m: float
     kind: str  # ROAD, SERVICE, DRIVEWAY, TRACK or PATH
     ground: str = ""  # SEALED or BARE, or a path's CONCRETE; "" where the map doesn't say
+    source: str = ""  # whose it is, where it's not OSM's: a council's (`Region.paths_attributions`)
 
 
 def settled(street: Street, roofs: tuple[cKDTree, np.ndarray] | None = None, sealed: shapely.STRtree | None = None) -> str:
@@ -116,10 +117,14 @@ def grounds(streets: list[Street], centre_xy: np.ndarray, footprints=(), sealed=
 
 
 def beside_road(centre_xy: np.ndarray, heading: np.ndarray, left: np.ndarray, right: np.ndarray) -> shapely.Geometry:
-    """The ground from `left` to `right` metres either side of the route's line."""
+    """The ground from `left` to `right` metres either side of the route's line. Where it has no width at two stations
+    running, nothing: a line there for each metre of a long road would make a collection of it, which GEOS can't index,
+    and asking which points are in it took minutes."""
     xy, side = np.asarray(centre_xy, float)[:, :2], np.column_stack([-np.sin(heading), np.cos(heading)])
-    a, b = xy + side * np.asarray(left, float)[:, None], xy - side * np.asarray(right, float)[:, None]
-    quads = shapely.polygons(np.stack([a[:-1], a[1:], b[1:], b[:-1]], axis=1))
+    left, right = np.asarray(left, float), np.asarray(right, float)
+    a, b = xy + side * left[:, None], xy - side * right[:, None]
+    wide = left + right != 0.0
+    quads = shapely.polygons(np.stack([a[:-1], a[1:], b[1:], b[:-1]], axis=1)[wide[:-1] | wide[1:]])
     return shapely.union_all(shapely.make_valid(quads))
 
 
@@ -131,9 +136,10 @@ def bands(centre_xy: np.ndarray, heading: np.ndarray, inner: np.ndarray, outer: 
     return [beside_road(xy[a:b], heading[a:b], outer[a:b], -inner[a:b]) for a, b in ends if b - a > 1]
 
 
-def paths(found: list[Street], centre_xy: np.ndarray, built: shapely.Geometry | None = None) -> dict[str, list]:
+def paths(found: list[Street], centre_xy: np.ndarray, built: shapely.Geometry | None = None, sand: list = ()) -> dict[str, list]:
     """The ground the footpaths and bike paths beside the route cover, by CONCRETE, SEALED (asphalt) and BARE. `built`: the
-    road with its verges and footpaths (`beside_road`), which keep their own."""
+    road with its verges and footpaths (`beside_road`), which keep their own. `sand`: the beaches, where a way nobody has said
+    is paved is a walk along the sand."""
     out: dict[str, list] = {CONCRETE: [], SEALED: [], BARE: []}
     xy = np.asarray(centre_xy, float)[:, :2]
     if len(xy) < 2 or not found:
@@ -141,6 +147,9 @@ def paths(found: list[Street], centre_xy: np.ndarray, built: shapely.Geometry | 
     near = shapely.LineString(xy).buffer(PATH_REACH_M)
     shapely.prepare(near)
     lines = [(s, s.line.intersection(near)) for s in found if near.intersects(s.line)]
+    if len(sand):
+        beach = shapely.union_all(sand)
+        lines = [(s, line if s.ground else line.difference(beach)) for s, line in lines]
     if built is not None:
         shapely.prepare(built)
     for s, line in lines:

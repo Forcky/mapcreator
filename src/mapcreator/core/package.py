@@ -432,15 +432,15 @@ def ext_config_ini(*, grass_materials: list[str], road_materials: list[str], ver
     return text
 
 
-RALLY_SHARE = 0.5  # a track more than this share unsealed is tagged `rally` as well as `gravel`
+RALLY_SHARE = 0.5  # a circuit more than this share unsealed is tagged `rally` as well as `gravel`
 
 
-def surface_tags(unsealed_m: float, length_m: float) -> list[str]:
-    """`ui_track.json` tags for the road's surface: `gravel` with any unsealed road, and `rally` too when more
-    than half of it is unsealed."""
-    if unsealed_m <= 0:
-        return []
-    return ["gravel"] + (["rally"] if unsealed_m > RALLY_SHARE * length_m else [])
+def stage_tags(unsealed_m: float, length_m: float, circuit: bool = False) -> list[str]:
+    """`ui_track.json` tags for what a track can be driven as: `gravel` with any unsealed road, and `rally` for every
+    road with two ends, sealed or not, as Content Manager lists only tracks tagged so for CSP's Rally Stage mode. A
+    circuit has no stage to drive, and is `rally` only when more than half of it is unsealed."""
+    rally = not circuit or unsealed_m > RALLY_SHARE * length_m
+    return ["gravel"] * (unsealed_m > 0) + ["rally"] * rally
 
 
 def ui_track_json(*, name: str, description: str, tags: list[str], lat: float, lon: float, country: str,

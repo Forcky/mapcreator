@@ -21,6 +21,7 @@ from mapcreator.core import centreline
 from mapcreator.core import circuit as circuit_core
 from mapcreator.core import combined
 from mapcreator.core import crossings as crossings_core
+from mapcreator.core import farm_gates
 from mapcreator.core import gates as gates_core
 from mapcreator.core import junctions as junctions_core
 from mapcreator.core import layout as layout_core
@@ -32,7 +33,7 @@ from mapcreator.core import signals as signals_core
 from mapcreator.core import lane_marks
 from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import signs as signs_core
-from mapcreator.core import speed_humps
+from mapcreator.core import school_zones, speed_humps
 from mapcreator.core.centreline import cumulative
 from mapcreator.job import Job, Junctions
 from mapcreator.pipeline import race_track
@@ -844,8 +845,11 @@ def _distance(m: float) -> str:
 
 KEEP_TAGS = ("highway", "ref", "name", "lanes", "width", "surface", "oneway", "maxspeed", "bridge", "tunnel", "layer",
              "narrow", "lane_markings",
+             "sport",  # a kart track's width (`core.section`)
              # A raised table mapped as the way over it (`core.speed_humps`).
              "traffic_calming",
+             # A school zone's limit and hours (`core.school_zones`).
+             school_zones.TAG,
              # Whether a bridge is an old masonry arch one (`core.stone_arches`).
              "bridge:structure", *stone_arches.MATERIAL_TAGS,
              # A track's grade (its width, `core.section`) and who may drive a road or track, for the access notes
@@ -943,6 +947,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # are what the rest of the build sees.
     if job.circuit:
         data = race_track.as_raceways(data, np.column_stack([wx, wy]), to_xy, tracks)
+    else:
+        data = race_track.with_lanes(data, tracks, np.column_stack([wx, wy]), to_xy)
     guide = None
     if job.guide:
         guide = [np.column_stack(to_xy.transform([w.lon for w in leg], [w.lat for w in leg])) if leg
@@ -1035,7 +1041,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, RAMPS, {"version": found_ramps.pop("version"), "crs": f"EPSG:{region.epsg}",
                                        **found_ramps})
         summary |= {"ramps": len(found_ramps["ramps"])}
-        summary |= _write_driveways(data, route, region, settings, work)
+        summary |= _write_driveways(data, route, region, settings, work, road_nodes[0])
         summary |= _write_signals(road_nodes, g, route, region, work)
         details = _street_details(region, settings, _bbox(job, 0.02))
         if details[0] is not None and not settings.osm_index:  # from Overpass: ATTRIBUTION.txt names their filters
@@ -1234,12 +1240,14 @@ def _write_speed_humps(road_nodes: tuple[list | None, str | None], route: osm_gr
     return {"speed_humps": len(found["devices"])}
 
 
-def _write_driveways(data: dict, route: osm_graph.Route, region, settings: Settings, work: WorkDir) -> dict:
+def _write_driveways(data: dict, route: osm_graph.Route, region, settings: Settings, work: WorkDir,
+                     road_nodes: list | None = None) -> dict:
     """Write driveways.json (`core.junctions.find_driveways`): the driveways, other service roads, tracks and private
     roads leaving the route, whose mouths are kept clear. They're found on a network of their own (the route's ways,
     the private roads touching them and the service roads and tracks), never the one the route was found on. Without
     them (an OSM index built before they were kept, or Overpass not answering) the file lists none and says why, and
-    the build goes on as before."""
+    the build goes on as before. `road_nodes`: the tagged nodes on the roads (`_road_nodes`), which give the gates mapped
+    on them (`core.farm_gates.on_ways`)."""
     head = {"version": junctions_core.DRIVEWAY_FORMAT_VERSION, "crs": f"EPSG:{region.epsg}"}
     lon, lat = region.to_lonlat().transform(route.xy[:, 0], route.xy[:, 1])
     m = LINES_MARGIN_DEG
@@ -1274,6 +1282,7 @@ def _write_driveways(data: dict, route: osm_graph.Route, region, settings: Setti
     nodes = {e["id"]: e for e in data["elements"] + service["elements"] if e["type"] == "node" and e["id"] in used}
     net = osm_graph.build({"elements": list(nodes.values()) + road_ways + service_ways}, region.to_xy())
     found = junctions_core.find_driveways(net, route.xy, to_lonlat=region.to_lonlat())
+    found["driveways"] = farm_gates.on_ways(found["driveways"], road_nodes or [])
     work.write_json(STAGE, DRIVEWAYS, {**head, "version": found.pop("version"), **found})
     kinds = [d["kind"] for d in found["driveways"]]
     return {"driveways": {k: kinds.count(k) for k in ("driveway", "service", "track", "private_road")}}

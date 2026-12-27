@@ -47,9 +47,11 @@ so from the route you see its back beside the closure; a closure's own signs and
 - **Beside a side road:** `SIDE_OFFSET_M` beyond its carriageway at the node (further out where its stub's paved
   edge is wider, by at most `SIDE_WIDER_M`), and outside its stub's paved outline, flares included, by
   `SIDE_CLEAR_M`, which keeps it clear of the closure's tape and boards (they reach `stub_closures.VERGE_SPAN_M` onto
-  the verge); outside every other side road's and driveway's, and clear of the route's edge by `SIGN_OFFSET_M`. One
-  that can't stand there moves out along the side road by at most `MAX_SHIFT_M`. Only on a side road with a stub:
-  one left out (or never drawn) gets none, nor a ONE WAY facing it.
+  the verge); outside every other side road's and driveway's, clear of the route's edge by `SIGN_OFFSET_M`, and off the
+  road as built by `ROAD_CLEAR_M` (between two side roads that leave together it's paved, in neither's outline) and
+  the asphalt drawn under the streets beside the route (`keep_out`); and off the footpaths there, where there's such a
+  place within `OFF_PAVED_M`. One that can't stand there moves out along the side road by at most `MAX_SHIFT_M`. Only on
+  a side road with a stub: one left out (or never drawn) gets none, nor a ONE WAY facing it.
 - **Posts:** a sign within `SNAP_M` of a signal, mast or blade post (`signals.Built.posts`) goes on that post, as
   real ones do, below its lanterns and blades; signs within `SNAP_M` of each other share one. Otherwise each has its
   own 60 mm galvanised post, solid as the signal posts are (Q5: `1WALL_SIGN_k`). Signs facing opposite ways share a
@@ -103,7 +105,9 @@ SIGN_OFFSET_M = 1.0  # beyond the route's edge, as the blades' own posts (`signa
 SIDE_OFFSET_M = 1.5  # beyond a side road's carriageway
 SIDE_CLEAR_M = 1.3  # outside a stub's paved outline: past the closure's lines, which reach 1 m onto the verge
 SIDE_WIDER_M = 3.0  # a stub's paved edge may lie this much beyond its mapped width: the sign moves out with it
+ROAD_CLEAR_M = 0.5  # off the road as built
 MAX_SHIFT_M = 15.0  # how far a sign may move to stand clear (`signals.MAX_SHIFT_M`)
+OFF_PAVED_M = 4.0  # how far it moves along a side road for a place off the footpaths there (estimate)
 STEP_M = 0.5
 SNAP_M = 1.0  # a sign this near a post goes on it
 SIGN_BOTTOM_M = 1.5  # a sign's lower edge above the ground under it, as the speed signs (`furniture.SIGN_BOTTOM_M`)
@@ -1004,14 +1008,16 @@ def _arrow_right(facing, flow) -> bool:
 def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict | None = None,
           all_mouths: Sequence = (), keep_out: Sequence = (), blocked: dict | None = None,
           posts: Sequence[tuple[float, float, float]] = (), height: Callable | None = None,
-          road_height: Callable | None = None, station_of: Callable | None = None) -> Built:
+          road_height: Callable | None = None, station_of: Callable | None = None,
+          paved: shapely.Geometry | None = None) -> Built:
     """The signs and zebras of `found` (signs.json) as meshes in AC axes, their atlas, a summary and a record of each.
     `mouths`: the junctions' mouths (`core.junctions.Mouth`) by junction id, only those whose side road has a stub
     (`core.stubs`); `all_mouths`, every junction's, for the corners (`signals.junction_spans`); `keep_out`: geometry a
     sign beside a side road keeps out of (every side road's and driveway's carriageway and stub, `SIDE_CLEAR_M`
     wider); `blocked`: per side, the stations no sign on the route's verge stands at (the furniture's); `posts`: the
     signal, mast and blade posts; `height(e, n)`: the ground; `road_height(e, n)`: the road's surface, for the zebras;
-    `station_of(rec)`: a record's station on the centreline."""
+    `station_of(rec)`: a record's station on the centreline; `paved`: footpaths and other paved ground, where a sign
+    beside a side road stands only if there's no place off them within OFF_PAVED_M."""
     mouths = mouths or {}
     stats = {"signs": 0, "by_kind": {}, "left_out": 0, "left_out_by_reason": {}, "posts": 0,
              "on_signal_posts": 0, "zebras": 0, "zebra_stripes": 0, "zebras_left_out": 0}
@@ -1024,9 +1030,8 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
     b = signals._Builder(tex, (MATERIAL, RETRO_MATERIAL, PAINT_MATERIAL))
     registry = _Posts(posts)
     spans = signals.junction_spans(all_mouths)
-    keep = shapely.unary_union(list(keep_out)) if keep_out else None
-    if keep is not None:
-        shapely.prepare(keep)
+    keep = _prepared(keep_out)
+    shapely.prepare(paved)
     half_max = np.maximum(road.half["L"], road.half["R"])
     tree = cKDTree(road.xy)
 
@@ -1139,7 +1144,7 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
             places = [(1.0, outs), (-1.0, outs)]
         for lateral, faces in places:
             got = _beside(line, float(rec.get("d_m") or 0.0), m.half_m, lateral, FACES[kind][2], faces, registry,
-                          keep, tree, half_max, height)
+                          keep, tree, half_max, height, road_height=road_height, paved=paved)
             if got is None:
                 left_out(rec, "no_clear_place")
                 continue
@@ -1208,42 +1213,67 @@ def _at(line: np.ndarray, d: float) -> tuple[np.ndarray, np.ndarray]:
     return line[i] + t * (d - s[i]), t
 
 
-def _beside(line, d0, half, lateral, h_sign, faces, registry: _Posts, keep, tree, half_max, height, top=None):
+def _on_road(xy: np.ndarray, road_height: Callable | None) -> np.ndarray:
+    """Which of the points have the road as built (`road_height`: NaN off it) under them or within ROAD_CLEAR_M."""
+    if road_height is None or not len(xy):
+        return np.zeros(len(xy), bool)
+    round_it = np.array([[0.0, 0.0], [1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]]) * ROAD_CLEAR_M
+    at = (xy[:, None, :] + round_it[None]).reshape(-1, 2)
+    return np.isfinite(road_height(at[:, 0], at[:, 1])).reshape(len(xy), -1).any(axis=1)
+
+
+def _prepared(keep_out: Sequence) -> list:
+    """The geometry no sign beside a side road stands in, as one and ready to be asked; none without any."""
+    keep = [shapely.unary_union(list(keep_out))] if keep_out else []
+    shapely.prepare(keep)
+    return keep
+
+
+def _beside(line, d0, half, lateral, h_sign, faces, registry: _Posts, keep, tree, half_max, height, top=None,
+            road_height=None, paved=None):
     """A post beside a side road (module docstring): `lateral` +1 on the left of its outward line, -1 on the right,
     from `d0` metres out, moving out by at most MAX_SHIFT_M; with room for a sign `h_sign` tall facing each of
-    `faces` (+1 outwards, -1 back towards the route). Returns (post, bottom, outward direction there) or None."""
-    reach = float(cumulative(line)[-1])
-    d = max(d0, 0.0)
-    while d <= min(d0 + MAX_SHIFT_M, reach):
+    `faces` (+1 outwards, -1 back towards the route); out of `keep` (`_prepared`), and off `paved` where there's such a
+    place within OFF_PAVED_M of the first clear one. Returns (post, bottom, outward direction there) or None."""
+    def clear(out, t):
+        """The first of the points `out` if a post may stand there, with the ground's height."""
+        if not len(out):
+            return None
+        q = out[0]
+        gap, i = tree.query(q)
+        if gap < half_max[i] + SIGN_OFFSET_M + 0.5:
+            return None
+        h = float(height(np.array([q[0]]), np.array([q[1]]))[0]) if height is not None else 0.0
+        if not math.isfinite(h):
+            return None
+        trial = registry.near(q[0], q[1]) or _Post(float(q[0]), float(q[1]), h, True)
+        return (q, h, t) if all(trial.slot(h_sign, t * sgn, top) is not None for sgn in faces) else None
+
+    end = min(d0 + MAX_SHIFT_M, float(cumulative(line)[-1]))
+    d, found = max(d0, 0.0), None
+    while d <= end:
         p, t = _at(line, d)
         across = np.array([-t[1], t[0]]) * lateral
         # The nearest place out from the side road's line that's clear of its paved outline (a stub can be wider than
-        # its mapped width), by at most SIDE_WIDER_M more.
-        q = None
-        for x in np.arange(half + SIDE_OFFSET_M, half + SIDE_OFFSET_M + SIDE_WIDER_M + 1e-9, STEP_M / 2):
-            c = p + across * x
-            if keep is None or not shapely.contains_xy(keep, c[0], c[1]):
-                q = c
-                break
-        ok = q is not None
-        if ok:
-            gap, i = tree.query(q)
-            ok = gap >= half_max[i] + SIGN_OFFSET_M + 0.5
-        if ok:
-            h = float(height(np.array([q[0]]), np.array([q[1]]))[0]) if height is not None else 0.0
-            ok = math.isfinite(h)
-        if ok:
-            facings = [t * sgn for sgn in faces]
-            post = registry.near(q[0], q[1])
-            trial = post or _Post(float(q[0]), float(q[1]), h, True)
-            if all(trial.slot(h_sign, f, top) is not None for f in facings):
-                got = registry.mount(float(q[0]), float(q[1]), h, h_sign, facings[0], top)
-                if got is not None:
-                    for f in facings[1:]:
-                        got[0].signs.append((got[1], got[1] + h_sign, np.asarray(f, float)))
-                    return got[0], got[1], t
+        # its mapped width) and of the road as built, by at most SIDE_WIDER_M more.
+        beyond = half + SIDE_OFFSET_M
+        out = p + across * np.arange(beyond, beyond + SIDE_WIDER_M + 1e-9, STEP_M / 2)[:, None]
+        for area in keep:
+            out = out[~shapely.contains_xy(area, out[:, 0], out[:, 1])]
+        out = out[~_on_road(out, road_height)]
+        off = clear(out if paved is None else out[~shapely.contains_xy(paved, out[:, 0], out[:, 1])], t)
+        if off is not None:
+            found = off
+            break
+        if found is None and (found := clear(out, t)) is not None:
+            end = min(end, d + OFF_PAVED_M)
         d += STEP_M
-    return None
+    if found is None:
+        return None
+    q, h, t = found
+    post, bottom = registry.mount(float(q[0]), float(q[1]), h, h_sign, t * faces[0], top)
+    post.signs += [(bottom, bottom + h_sign, t * sgn) for sgn in faces[1:]]
+    return post, bottom, t
 
 
 def zebra_rows(stations: Sequence[float], s) -> np.ndarray:

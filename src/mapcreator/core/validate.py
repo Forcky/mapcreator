@@ -717,6 +717,14 @@ def pit_checks(rep: Report, label: str, dummies: dict, line: ai_line.AiLine, *, 
                             "lap: there's no room beside the road")
 
 
+def numbering_checks(rep: Report, label: str, names) -> None:
+    """The pit boxes and grid spots are numbered from 0 with none missing: an online server lets in no more cars than come
+    before a gap (https://assettocorsamods.net/threads/problem-my-project-map-in-multiplayer.1980/)."""
+    for kind in ("AC_PIT_", "AC_START_"):
+        numbers = sorted(int(n.removeprefix(kind)) for n in names if re.fullmatch(kind + r"\d+", n))
+        rep.check(numbers == list(range(len(numbers))), f"{label}: {kind}0 to {len(numbers) - 1}, with no number missing")
+
+
 def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: Path, *,
                    allow_tight_bends: bool = False, road_radius: tuple[np.ndarray, np.ndarray] | None = None,
                    signed_decks: dict[str, float] | None = None) -> None:
@@ -739,6 +747,7 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
         h = road.height(x, z, below=y + 1.0)  # the road under it, not one under the route's bridge
         ok = h is not None and SPAWN_HEIGHT[0] <= y - h <= SPAWN_HEIGHT[1]
         rep.check(ok, f"{label}: {name} sits {('%.2f m' % (y - h)) if h is not None else 'off the road'} above the road")
+    numbering_checks(rep, label, dummies)
     starts = np.array([d["matrix"][3, :3] for n, d in sorted(dummies.items()) if re.fullmatch(r"AC_START_\d+", n)])
     if len(starts) > 1:
         gaps = np.linalg.norm(starts[:, None, [0, 2]] - starts[None, :, [0, 2]], axis=2)
@@ -1110,6 +1119,14 @@ def _corners(pos: np.ndarray) -> np.ndarray:
     return np.asarray(pos, np.float32)[:, [0, 2]].astype(float).round(2)
 
 
+def keeps_off_spawns(meshes: list) -> np.ndarray:
+    """The corners (AC x and z) of every collider of a track's scene meshes that has to stand TRUNK_SPAWN_CLEARANCE_M or
+    more from a spawn, as the checks take them."""
+    prefixes = tuple(prefix for _, prefix in SCENERY_COLLIDERS + CLOSURE_COLLIDERS)
+    found = [_corners(m.positions) for m in meshes if m.name.startswith(prefixes)]
+    return np.concatenate(found) if found else np.zeros((0, 2))
+
+
 def drop_colliders_on_road(meshes: list, road_meshes: list) -> tuple[list, list[dict]]:
     """A safety net before validation, so a public build never fails on a misplaced tree or post: `meshes` (scene
     meshes, AC axes) less every piece of a scenery collider (`NET_COLLIDERS`: one trunk's prism, one post's box, its
@@ -1233,6 +1250,31 @@ def stub_failures(data: dict, stubs: list[tuple[object, StubCheck]]) -> dict[obj
     return out
 
 
+def ground_near_decks(data: dict, bridges: list[tuple[object, BridgeCheck]]) -> dict[object, np.ndarray]:
+    """Where the ground (verge, skirt or terrain) stands within BRIDGE_GROUND_CLEAR_M of each open deck's underside, by
+    the bridge's key: the rows of its `underside` nearest those places, in order. Only the decks with any."""
+    decks = [b.deck for _, b in bridges if b.deck is not None]
+    if not decks:
+        return {}
+    boxes = np.array([d.bounds for d in decks])
+    tris = [_triangles_near(nd, boxes) for nd in data["nodes"]
+            if nd["class"] == 2 and nd["name"][:1].isdigit() and "GRASS" in nd["name"]]
+    ground = _Cover(np.concatenate(tris) if tris else np.zeros((0, 3, 3)))
+    out = {}
+    for key, b in bridges:
+        if b.deck is None or b.underside is None:
+            continue
+        pts = _grid_in(b.deck, BRIDGE_SAMPLE_M)
+        if len(pts):
+            along, under = b.underside
+            _, i = cKDTree(along).query(pts)
+            top = ground.top(pts)
+            near = np.isfinite(top) & (top > under[i] - BRIDGE_GROUND_CLEAR_M)
+            if near.any():
+                out[key] = np.unique(i[near])
+    return out
+
+
 def bridge_failures(data: dict, bridges: list[tuple[object, BridgeCheck]]) -> dict[object, list[str]]:
     """What's wrong with each of the route's own bridges, by its key: `BRIDGE_FAULTS`' keys, none if it's sound. Every
     row of each parapet's face has a collider vertex on it (`collider_gap`), and over an open deck's plan no ground
@@ -1242,13 +1284,7 @@ def bridge_failures(data: dict, bridges: list[tuple[object, BridgeCheck]]) -> di
     walls = [nd["vertices"]["pos"][:, [0, 2]].astype(float) for nd in data["nodes"]
              if nd["class"] == 2 and nd["name"].startswith(BRIDGE_COLLIDER)]
     wall_tree = cKDTree(np.vstack(walls)) if walls else None
-    decks = [b.deck for _, b in bridges if b.deck is not None]
-    ground = None
-    if decks:
-        boxes = np.array([d.bounds for d in decks])
-        tris = [_triangles_near(nd, boxes) for nd in data["nodes"]
-                if nd["class"] == 2 and nd["name"][:1].isdigit() and "GRASS" in nd["name"]]
-        ground = _Cover(np.concatenate(tris) if tris else np.zeros((0, 3, 3)))
+    near = ground_near_decks(data, bridges)
     out: dict[object, list[str]] = {}
     for key, b in bridges:
         faults = []
@@ -1258,14 +1294,8 @@ def bridge_failures(data: dict, bridges: list[tuple[object, BridgeCheck]]) -> di
             if (gap > BRIDGE_COLLIDER_GAP_M).any():
                 faults.append("collider_gap")
                 break
-        if b.deck is not None and b.underside is not None and ground is not None:
-            pts = _grid_in(b.deck, BRIDGE_SAMPLE_M)
-            if len(pts):
-                along, under = b.underside
-                _, i = cKDTree(along).query(pts)
-                top = ground.top(pts)
-                if (np.isfinite(top) & (top > under[i] - BRIDGE_GROUND_CLEAR_M)).any():
-                    faults.append("ground_above")
+        if key in near:
+            faults.append("ground_above")
         out[key] = faults
     return out
 

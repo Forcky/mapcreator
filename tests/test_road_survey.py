@@ -15,6 +15,7 @@ from mapcreator.core.scene import LocalFrame
 from mapcreator.pipeline import section_stage
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers import road_survey as mirror
+from mapcreator.providers.nsw import road_widths as nsw
 from mapcreator.providers.vic import road_survey as vic
 from mapcreator.providers.wa import road_survey as wa
 from mapcreator.regions import australia
@@ -143,6 +144,32 @@ def test_a_mapped_barrier_stands_where_it_is_mapped():
     assert spans(masks["L"]) == [(120, 180)] and kinds["L"][150] == rs.CODES[WIRE] and not masks["R"].any()
     half = {k: np.full(N, HALF) for k in "LR"}
     assert rs.beyond_edge(np.arange(N, dtype=float), a, half)["L"][150] == pytest.approx(2.5)
+
+
+def test_a_barrier_seen_inside_the_road_stays_on_its_own_side():
+    """Where OSM's line is metres off, a right-hand rail can cross it for a while: it's still the right-hand rail."""
+    right = Barrier(shapely.LineString([(100, -2.0), (140, 0.5), (150, 0.5), (200, -3.0)]))
+    left = Barrier(shapely.LineString([(100, 8.0), (200, 8.0)]))
+    a = along(Survey([], [right, left]))
+    masks, _, _ = rs.rails(np.arange(N, dtype=float), a, slopes())
+    assert spans(masks["L"]) == spans(masks["R"]) == [(100, 200)]
+    beyond = rs.beyond_edge(np.arange(N, dtype=float), a, {k: np.full(N, HALF) for k in "LR"})
+    assert np.allclose(beyond["L"][100:201], 8.0 - HALF) and np.allclose(beyond["R"][100:201], 0.3)
+
+
+def test_a_barrier_that_doubles_back_is_the_nearer_of_its_two_sides():
+    loop = Barrier(shapely.LineString([(100, 5.0), (200, 6.0), (203, 9.0), (200, 12.0), (100, 12.0)]))
+    a = along(Survey([], [loop]))
+    assert np.allclose(a.mapped["L"][100:198], np.linspace(5.0, 6.0, 101)[:98], atol=0.05)
+
+
+def test_two_barriers_that_overlap_are_not_joined_across():
+    near, far = (Barrier(shapely.LineString([(a, y), (b, y)])) for a, b, y in ((100, 200, 5.0), (150, 300, 9.0)))
+    a = along(Survey([], [near, far]))
+    masks, _, _ = rs.rails(np.arange(N, dtype=float), a, slopes())
+    assert spans(masks["L"]) == [(100, 200), (202, 300)]
+    flared = along(Survey([], [Barrier(shapely.LineString([(100, 5.0), (120, 9.0), (300, 9.0)]))]))
+    assert spans(rs.rails(np.arange(N, dtype=float), flared, slopes())[0]["L"]) == [(100, 300)]
 
 
 def test_where_every_barrier_is_mapped_a_road_without_one_has_none():
@@ -376,3 +403,65 @@ def test_the_track_says_what_was_surveyed_and_what_is_estimated():
     assert rs.notes(coded) == [rs.ATTRIBUTION_NOTE]
     mapped = along(Survey(barriers=[Barrier(shapely.LineString([(120, 6.0), (180, 6.0)]))]))
     assert rs.notes(mapped) == [rs.MAPPED_NOTE]
+
+
+def test_a_measured_lane_width_holds_over_short_gaps_and_scraps_but_not_long_ones():
+    def lane(x0, x1, w):
+        return Stretch(shapely.LineString([(x0, 0), (x1, 0)]), lane_m=(w, w))
+
+    lo, hi = along(Survey([lane(10, 150, 3.0), lane(151, 170, 3.6), lane(200, 300, 3.4), lane(440, 600, 2.8)],
+                          broken={""})).lane
+    assert np.array_equal(lo, hi, equal_nan=True)
+    assert (lo[:150] == 3.0).all() and (lo[205:296] == 3.4).all() and (lo[445:] == 2.8).all()
+    assert (np.diff(lo[150:200]) > 0).all() and lo[175] == pytest.approx(3.2, abs=0.05)  # not the side road's 3.6
+    assert np.isnan(lo[305:435]).all()
+    whole = along(Survey([lane(0, 20, 3.0), lane(100, 300, 3.4)])).lane[0]  # any other survey stays as it is
+    assert (whole[:20] == 3.0).all() and np.isnan(whole[25:95]).all()
+
+
+def test_the_notes_say_where_a_lane_width_was_filled_in():
+    def lane(x0, x1):
+        return Stretch(shapely.LineString([(x0, 0), (x1, 0)]), lane_m=(3.0, 3.0))
+
+    held = along(Survey([lane(0, 200), lane(250, 600)], broken={""}))
+    assert rs.notes(held) == [rs.MEASURED_NOTE, rs.HELD_NOTE]
+    assert rs.Along.from_arrays(held.arrays()).held
+    assert rs.notes(along(Survey([lane(0, 600)], broken={""}))) == [rs.MEASURED_NOTE]
+
+
+def test_sydney_s_lanes_are_the_through_width_over_their_number_where_that_is_a_lane_s():
+    assert [nsw.lane_m(*v) for v in ((3, 9.0), (2, 12.0), (2, 4.0), (0, 0), (0, 7.0), (4, 0), (None, 7.0),
+                                     (float("nan"), 7.0), (2, float("nan")))] == [3.0] + [None] * 8
+    a, b, c = ([(0, 0), (5, 0)], [(5, 0), (90, 0)], [(90, 0), (200, 0)])
+    got = nsw.stretches([(shapely.MultiLineString([a]), 3, 9.0), (shapely.MultiLineString([b]), 2, 6.0),
+                         (shapely.MultiLineString([c]), 2, 12.0), (None, 2, 6.0)])
+    assert [(st.line.length, st.lane_m, st.left.barrier) for st in got] == [(90.0, (3.0, 3.0), None)]
+
+
+def test_a_sydney_road_takes_its_lanes_from_the_mirror(tmp_path):
+    from pyproj import Transformer
+
+    path = tmp_path / "nsw.sqlite"
+    lon, lat = 151.21, -33.90
+    e, n = Transformer.from_crs(4326, nsw.SOURCE_EPSG, always_xy=True).transform(np.array([lon, lon + 0.004]),
+                                                                                [lat, lat])
+    nsw.write_mirror(path, [Stretch(shapely.LineString(np.column_stack([e, n])), lane_m=(3.05, 3.05))], {})
+    x, y = Transformer.from_crs(4326, 28356, always_xy=True).transform(lon, lat)
+    region = australia(56)
+    settings = SimpleNamespace(nsw_road_widths=str(path), vic_road_survey="")
+    got = region.road_survey([(x - 100, y - 100, x + 400, y + 100)], settings)
+    assert [st.lane_m for st in got.stretches] == [(3.05, 3.05)] and got.stretches[0].source == "NSW" and got.broken == {"NSW"}
+    assert region.road_survey_attributions["NSW"].licence == "CC BY 4.0"
+    assert region.road_survey([(x, y, x + 1, y + 1)], SimpleNamespace(nsw_road_widths="", vic_road_survey="")) is None
+
+
+def test_sydney_s_zip_is_found_in_the_hub_s_record_and_needs_a_geodatabase(tmp_path):
+    import zipfile
+
+    record = {"result": {"resources": [{"format": "PDF", "url": "a"}, {"format": "ZIP", "url": "b"}]}}
+    assert nsw.zip_url(record) == "b"
+    pytest.importorskip("pyogrio")
+    with zipfile.ZipFile(tmp_path / "z.zip", "w") as z:
+        z.writestr("readme.txt", "no roads")
+    with pytest.raises(ValueError, match="no file geodatabase"):
+        nsw.parse(tmp_path / "z.zip")

@@ -40,6 +40,9 @@ class Kind:
         return any(tags.get(k) == v for k, v in self.wants)
 
 
+# What says a thing isn't in the open air on the ground, or isn't there.
+_WHERE = ("layer", "level", "location", "indoor", "tunnel", "disused", "abandoned", "construction", "proposed")
+
 # Adding a kind, or changing one, needs an index rebuilt from the extract before a build finds it.
 KINDS: dict[str, Kind] = {
     # Rivers, lakes and dams (`osm.waterways`), and the lines of the rivers.
@@ -91,6 +94,42 @@ KINDS: dict[str, Kind] = {
     "street_lamp": Kind((("highway", "street_lamp"),), frozenset({POINT}),
                         ("highway", "height", "support", "lamp_mount", "lamp_type", "light:count", "location", "layer",
                          "tunnel", "indoor", "disused", "abandoned", "power")),
+    # Cities, towns, villages and hamlets (`osm.places`), for the signs with their names.
+    "place": Kind((("place", "city"), ("place", "town"), ("place", "village"), ("place", "hamlet")), frozenset({POINT}),
+                  ("place", "name", "population")),
+    # Kept ahead of what will draw them, so that an index is built again once for them all, and not once for each:
+    # railway platforms,
+    "platform": Kind((("railway", "platform"),), frozenset({LINE, AREA}),
+                     ("railway", "public_transport", "name", "surface", "height", "width", "covered", "shelter", "train", "tram",
+                      "light_rail", "area", "bridge", *_WHERE)),
+    # guard rails, concrete barriers and retaining walls,
+    "road_barrier": Kind((("barrier", "guard_rail"), ("barrier", "jersey_barrier"), ("barrier", "cable_barrier"),
+                          ("barrier", "retaining_wall")), frozenset({LINE}),
+                         ("barrier", "material", "height", "bridge", *_WHERE)),
+    # playgrounds,
+    "playground": Kind((("leisure", "playground"),), frozenset({POINT, AREA}),
+                       ("leisure", "surface", "access", "covered", "building", *_WHERE)),
+    # shelters: a park's, a rest area's, a bus stop's,
+    "shelter": Kind((("amenity", "shelter"),), frozenset({POINT, AREA}),
+                    ("amenity", "shelter_type", "building", "height", "roof:shape", "roof:colour", "roof:material", "material",
+                     "access", *_WHERE)),
+    # what stands on a footpath or in a park,
+    "street_item": Kind((("amenity", "post_box"), ("amenity", "telephone"), ("amenity", "bench"), ("amenity", "waste_basket"),
+                         ("leisure", "picnic_table"), ("man_made", "flagpole"), ("advertising", "billboard")),
+                        frozenset({POINT}),
+                        ("amenity", "leisure", "man_made", "advertising", "direction", "backrest", "material", "colour", "height",
+                         "booth", "covered", "support", "access", *_WHERE)),
+    # memorials and monuments,
+    "memorial": Kind((("historic", "memorial"), ("historic", "monument")), frozenset({POINT, AREA}),
+                     ("historic", "memorial", "memorial:type", "material", "height", "building", *_WHERE)),
+    # rest areas and picnic grounds,
+    "rest_area": Kind((("highway", "rest_area"), ("tourism", "picnic_site")), frozenset({POINT, AREA}),
+                      ("highway", "tourism", "name", "toilets", "drinking_water", "access", *_WHERE)),
+    # fixed speed cameras,
+    "speed_camera": Kind((("highway", "speed_camera"),), frozenset({POINT}), ("highway", "maxspeed", "direction", *_WHERE)),
+    # and beaches, sand, dunes and bare rock.
+    "bare_ground": Kind((("natural", "beach"), ("natural", "sand"), ("natural", "dune"), ("natural", "shingle"),
+                         ("natural", "scree"), ("natural", "bare_rock")), frozenset({AREA}), ("natural", "surface")),
 }
 
 SCHEMA = """
@@ -104,6 +143,7 @@ CREATE TABLE features (
     geom BLOB NOT NULL        -- WKB, lon/lat
 );
 CREATE VIRTUAL TABLE feature_rtree USING rtree(id, minx, maxx, miny, maxy);
+CREATE INDEX feature_places ON features (id) WHERE kind = 'place';  -- a few among millions, wanted from far off
 """
 
 

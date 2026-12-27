@@ -1021,6 +1021,17 @@ def island_edges(rings: list[dict], beyond_m: float) -> shapely.Geometry | None:
     return shapely.unary_union(parts) if parts else None
 
 
+def off_the_edges(edges: shapely.Geometry | None, xy: np.ndarray, height: np.ndarray) -> np.ndarray:
+    """Whether each tree's trunk keeps off the islands' edges (`island_edges`): further in on a big island a trunk may
+    stand, but none so thick that it reaches the edge. `height` is the tree's as it will be drawn, since its trunk
+    grows with it (`street_trees.TRUNK_PER_M`)."""
+    from mapcreator.core import street_trees
+
+    if edges is None or not len(xy):
+        return np.ones(len(xy), bool)
+    return shapely.distance(edges, shapely.points(xy)) > street_trees.TRUNK_PER_M * np.asarray(height, float)
+
+
 def masks(rings: list[dict], s: np.ndarray, margin_m: float = jn.MOUTH_MARGIN_M) -> dict[str, np.ndarray]:
     """Which centreline stations a ring takes on the road's island side, from one end's mouth to the other's (on past
     its splitters), and `margin_m` either side: no guard rail, guide post, curve marker or sign stands there."""
