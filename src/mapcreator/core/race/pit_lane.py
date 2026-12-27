@@ -34,6 +34,7 @@ from scipy.ndimage import gaussian_filter1d
 from mapcreator.core import ai_line
 from mapcreator.core.along import Along
 from mapcreator.core.buildings import _Builder
+from mapcreator.core.in_parts import in_parts
 from mapcreator.core.layout import SPAWN_HEIGHT_M
 from mapcreator.core.race import Built, Context, Patch, Venue
 from mapcreator.core.scene import Dummy, Material
@@ -101,7 +102,7 @@ class Line:
         xy = np.asarray(xy, dtype=float)[:, :2]
         ring = shapely.LineString(xy)
         self.t = np.linspace(0.0, ring.length, max(int(round(ring.length / step)), 1) + 1)
-        self.xy = shapely.get_coordinates(shapely.line_interpolate_point(ring, self.t))
+        self.xy = shapely.get_coordinates(in_parts(lambda t: shapely.line_interpolate_point(ring, t), self.t))
         self.geom = shapely.LineString(self.xy)
         d = np.gradient(self.xy, axis=0)
         self.way = d / np.maximum(np.hypot(*d.T), 1e-9)[:, None]

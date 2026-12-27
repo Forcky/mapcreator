@@ -678,6 +678,7 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             # Whether a circuit's points can go on any raceway in OpenStreetMap, not only the tracks offered by name.
             "raceways": settings.raceway_index is not None or settings.router == "dev",
             "spectators": store.builds("spectators"),
+            "speed_humps": store.builds("speed_humps"),
             "example_tracks": settings.example_tracks,  # whether tracks.html is there to link to
             "turnstile_site_key": settings.turnstile_site_key if turnstile is not None else None,
         }
@@ -718,6 +719,8 @@ def create_app(settings: ServiceSettings, *, router: Router | None = None, turns
             raise HTTPException(503, "Circuits can't be built right now. Please try again later.")
         if body.job.spectators and not store.builds("spectators"):
             raise HTTPException(503, "Spectators can't be added right now. Untick them, or try again later.")
+        if body.job.speed_humps and not store.builds("speed_humps"):
+            raise HTTPException(503, "Speed humps can't be added right now. Untick them, or try again later.")
         if turnstile is not None and not turnstile.verify(body.turnstile_token or ""):
             raise HTTPException(403, "The anti-robot check didn't pass. Reload the page and try again.")
         try:

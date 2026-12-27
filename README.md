@@ -25,7 +25,7 @@ What stands on and beside the road:
 - **The road:** width, lanes and surface from OpenStreetMap, on real elevation, with camber. Unsealed roads have less grip. In the shade of wet forest the road is damp and a little slippery. Such a track also comes with a dry version of each layout, for a hot day.
 - **Junctions:** side roads, roundabouts with splitter islands, slip lanes and forks; traffic lights, street names, lane arrows, and the signs that are mapped.
 - **Bridges and tunnels:** open decks with piers, stone arches on old masonry bridges, footbridges, fords, and the roads and railways that cross over or under.
-- **Town streets:** kerbs, footpaths, parking bays, bus stops and street lights.
+- **Town streets:** kerbs, footpaths, parking bays, bus stops, street lights, and, if you ask for them, the speed humps and raised crossings on the map.
 - **Country roads:** guard rails, guide posts, speed signs, paddock fences, gates, cattle grids and floodway signs; vineyards, orchards and crops in rows.
 - **Trees and ground:** trees typed from vegetation maps, street trees, windbreaks and avenues where the map has them, tree ferns, heath and gorse, and grass to match. Deciduous trees turn in autumn, by the date set in the game. Dry inland farmland and the tropical savanna have looks of their own.
 - **Further off:** side streets and driveways, footpaths and bike paths, fences, hedges and noise walls, buildings with roofs, petrol stations, car parks with parked cars, sports ovals and courts, rivers, lakes and the sea, power lines, railway lines and level crossings, silos, towers, lighthouses and wind turbines.
@@ -41,9 +41,9 @@ Any road in Australia can be built. How close it comes to the real thing depends
 | Elevation | The State's 2 m model, LiDAR where it's been flown | Geoscience Australia's 5 m LiDAR where it covers the road; else New South Wales' 5 m or Victoria's 10 m model, or 30 m |
 | Trees | Each crown at its measured height, typed by TASVEG | In Melbourne, the Dandenongs and four Victorian towns, the state's own map of each tree and its height. Elsewhere ESA WorldCover, checked against Meta and WRI's canopy map. Typed by the NSW and Queensland vegetation maps, or NVIS |
 | Ground | TASVEG and the State's land use map | Victoria's, NSW's and Queensland's vegetation maps, or NVIS, with ABARES land use |
-| Buildings and power lines | theLIST and TasNetworks, with OpenStreetMap's building heights | OpenStreetMap; in Queensland, the State's measured building outlines and roof heights as well |
+| Buildings and power lines | theLIST and TasNetworks, with OpenStreetMap's building heights | OpenStreetMap; in Queensland, the State's measured building outlines and roof heights as well; elsewhere, Microsoft's building outlines where OpenStreetMap has none, if mirrored |
 | Water | theLIST's rivers and lakes | OpenStreetMap, with Geoscience Australia's year-round rivers |
-| Guard rails, lane widths and sealed shoulders | The ground's slope; OpenStreetMap and the road's class; no shoulders | On Victoria's arterial roads, the State's road survey; elsewhere the ground's slope, OpenStreetMap and the road's class, and no shoulders |
+| Guard rails, lane widths and sealed shoulders | The ground's slope; OpenStreetMap and the road's class; no shoulders | On Victoria's arterial roads, the State's road survey; on Western Australia's State roads, Main Roads' lane widths, shoulders and kerbs; elsewhere the ground's slope, OpenStreetMap and the road's class, and no shoulders |
 | Footpath widths and fences | Land parcels | Land parcels in Victoria, Queensland and New South Wales; standard widths and no fences elsewhere |
 | Gates, cattle grids and fords | OpenStreetMap | NSW's own records where they hold more, else OpenStreetMap |
 | Speed signs | The State's speed limits on State roads, else OpenStreetMap | Victoria's and NSW's posted zones, else OpenStreetMap |
@@ -78,7 +78,7 @@ Each stage writes its output to disk and can be rerun on its own. See [docs/arch
 ## Data principles
 
 - Only sources whose licences allow building and redistributing derived tracks: OpenStreetMap (ODbL), Creative Commons BY government data, CC0 textures. See [docs/data-sources.md](docs/data-sources.md).
-- No Google, Esri, Bing or Mapbox content. Their terms forbid this use whether or not anyone pays.
+- No Google, Esri, Bing or Mapbox content. Their terms forbid this use whether or not anyone pays. The one exception is Microsoft's building outlines, which Microsoft itself gives away under the ODbL (`providers/overture/buildings.py`).
 - Every track carries an `ATTRIBUTION.txt` and a `centreline.geojson` (ODbL) for the road data it was built from, and a `combined_data.geojson` (ODbL) where it mixes OpenStreetMap's data with other sources'.
 
 ## Running the hosted service locally

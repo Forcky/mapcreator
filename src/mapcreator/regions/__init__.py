@@ -15,7 +15,8 @@ Regions are checked in order, best data first:
   NSW's and WA's speed zones for the speed signs where mirrored (`providers.vic.speed_zones`,
   `providers.nsw.speed_zones`, `providers.wa.speed_zones`), and OSM
   building footprints and power lines when a local OSM index is configured (none without one), Queensland's
-  measured building outlines (`providers.building_outlines`), and
+  measured building outlines (`providers.building_outlines`) and, where mirrored, Microsoft's outlines where
+  neither has a building (`providers.overture.buildings`), and
   Victoria's, Queensland's and New South Wales' land parcels for the footpaths' back edges
   (`providers.parcels`). In the ACT its own speed zones, kerbs, street trees, street lights and land
   parcels are used where mirrored (`providers.act.assets`).
@@ -597,7 +598,8 @@ def _mainland_speed_limits_attributions() -> dict[str, Attribution]:
 
 # The road authorities' surveys (`core.road_survey`): each state's outline (`regions.states`), the setting that names its
 # mirror and the provider that reads it, which has `read(path, bbox, epsg, source)` and `ATTRIBUTION`.
-_ROAD_SURVEYS = {"VICTORIA": ("vic_road_survey", "vic.road_survey")}
+_ROAD_SURVEYS = {"VICTORIA": ("vic_road_survey", "vic.road_survey"),
+                 "WESTERN_AUSTRALIA": ("wa_road_survey", "wa.road_survey")}
 
 
 def _road_survey_provider(state: str):
@@ -635,8 +637,10 @@ def _mainland_road_survey_attributions() -> dict[str, Attribution]:
 
 # The road authorities that record their signs one by one (`core.posted_signs`): each state's outline (`regions.states`),
 # the setting that names its mirror and the provider that reads it, which has `read(path, bbox, epsg, source)`,
-# `ATTRIBUTION` and `COMPLETE`, whether it has every sign in the state.
-_POSTED_SIGNS = {"VICTORIA": ("vic_speed_signs", "vic.speed_signs")}
+# `ATTRIBUTION` and `COMPLETE`, whether it has every speed sign in the state, and `COMPLETE_RULES` where it has every
+# stop, give way and turn sign too.
+_POSTED_SIGNS = {"VICTORIA": ("vic_speed_signs", "vic.speed_signs"),
+                 "WESTERN_AUSTRALIA": ("wa_road_signs", "wa.road_signs")}
 
 
 def _posted_signs_provider(state: str):
@@ -668,7 +672,7 @@ def _mainland_posted_signs(epsg: int) -> Callable[[list, Settings], object]:
             if provider.COMPLETE:
                 to = Transformer.from_crs(LONLAT_CRS, epsg, always_xy=True)
                 area = shapely.transform(getattr(states, state), lambda p: np.column_stack(to.transform(p[:, 0], p[:, 1])))
-                out = out.merged(Posted([], area))
+                out = out.merged(Posted([], area, area if getattr(provider, "COMPLETE_RULES", False) else None))
         return out
 
     return signs
@@ -1020,14 +1024,33 @@ def _building_outlines() -> tuple:
 
 
 def _mainland_buildings_credits() -> dict[str, Attribution]:
-    return {s.name: s.attribution for s in _building_outlines()}
+    from mapcreator.providers.overture import buildings as traced
+
+    return {**{s.name: s.attribution for s in _building_outlines()}, traced.SOURCE: traced.ATTRIBUTION}
+
+
+def _traced_buildings(bbox: tuple, epsg: int, settings: Settings) -> list:
+    """Microsoft's outlines in a box, from the file `building_outlines` names. A file that can't be read costs them,
+    never the build."""
+    import sqlite3
+
+    from mapcreator.providers.overture import buildings as traced
+
+    if not settings.building_outlines:
+        return []
+    try:
+        return traced.read(settings.building_outlines, bbox, epsg)
+    except (OSError, ValueError, sqlite3.Error) as e:
+        log.warning("building outlines unavailable (%s: %s); OpenStreetMap's buildings only", type(e).__name__, e)
+        return []
 
 
 def _mainland_building_records(epsg: int) -> Callable[[tuple, Settings], list]:
     """The buildings in a box as `core.buildings.Building`s: a state's measured outlines and the local OSM index's
-    footprints with their `building=*`, levels, height and roof shape, put together (`core.measured_buildings`).
-    Without outlines, OSM's alone; without an index, the outlines alone: public Overpass is for light development use,
-    so it isn't asked for buildings at all. The stages ask for the same box, so it's put together once a build."""
+    footprints with their `building=*`, levels, height and roof shape, put together (`core.measured_buildings`), and
+    Microsoft's outlines where neither has a building (`_traced_buildings`). Without outlines, OSM's alone; without an
+    index, the outlines alone: public Overpass is for light development use, so it isn't asked for buildings at all.
+    The stages ask for the same box, so it's put together once a build."""
 
     def load(bbox: tuple, settings: Settings) -> list:
         from mapcreator.core import measured_buildings
@@ -1035,13 +1058,15 @@ def _mainland_building_records(epsg: int) -> Callable[[tuple, Settings], list]:
         from mapcreator.providers.osm import index
 
         osm = index.building_records(settings.osm_index, bbox, epsg) if settings.osm_index else []
-        return measured_buildings.combine(building_outlines.measured(bbox, epsg, settings, _building_outlines()), osm)
+        there = measured_buildings.combine(building_outlines.measured(bbox, epsg, settings, _building_outlines()), osm)
+        return measured_buildings.fill(there, _traced_buildings(bbox, epsg, settings))
 
     def records(bbox: tuple, settings: Settings) -> list:
         from mapcreator.core import reach
         from mapcreator.providers import corridor_memo
 
-        key = ("buildings", epsg, tuple(bbox), isinstance(bbox, reach.Box), str(settings.osm_index), str(settings.cache_dir))
+        key = ("buildings", epsg, tuple(bbox), isinstance(bbox, reach.Box), str(settings.osm_index),
+               str(settings.building_outlines), str(settings.cache_dir))
         return corridor_memo.shared(key, lambda: load(bbox, settings), downloads_to=settings.cache_dir)
 
     return records
@@ -1612,7 +1637,8 @@ def australia(zone: int) -> Region:
                                    _wa_level_crossings if zone in (49, 50, 51, 52) else None),
                   level_crossings_attribution=(_nsw_level_crossings_attribution() if zone in (54, 55, 56) else
                                                _wa_level_crossings_attribution() if zone in (49, 50, 51, 52) else None),
-                  # The road authorities' own signs (`_POSTED_SIGNS`): Victoria's speed signs.
+                  # The road authorities' own signs (`_POSTED_SIGNS`): Victoria's speed signs, and
+                  # Western Australia's regulatory and warning signs.
                   posted_signs=_mainland_posted_signs(epsg),
                   posted_signs_attributions={k: _posted_signs_provider(k).ATTRIBUTION for k in _POSTED_SIGNS},
                   road_points=_road_points(epsg) if zone in (54, 55, 56) else None,
@@ -1633,7 +1659,8 @@ def australia(zone: int) -> Region:
                   speed_limits=_mainland_speed_limits(epsg) if zone in _SPEED_ZONE_MGA else None,
                   speed_limits_attributions=(_mainland_speed_limits_attributions() if zone in _SPEED_ZONE_MGA
                                              else {}),
-                  # The road authorities' surveys (`_ROAD_SURVEYS`): Victoria's (`providers.vic.road_survey`).
+                  # The road authorities' surveys (`_ROAD_SURVEYS`): Victoria's (`providers.vic.road_survey`)
+                  # and Western Australia's (`providers.wa.road_survey`).
                   road_survey=_mainland_road_survey(epsg),
                   road_survey_attributions=_mainland_road_survey_attributions(),
                   # The City of Gold Coast's and Waverley Council's kerb lines (`providers.councils.kerb_lines`), in MGA zone
