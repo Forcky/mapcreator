@@ -47,9 +47,11 @@ from mapcreator.core.scene import MAX_VERTICES, Z_SIGN, LocalFrame, Mesh
 GUIDE_POST_SPACING = ((100, 6, 12), (200, 10, 20), (300, 15, 30), (400, 20, 40), (600, 40, 40), (800, 50, 50),
                       (1200, 60, 60), (2000, 90, 90), (np.inf, 150, 150))
 GUIDE_POST_OFFSET_M = 0.8  # beyond the road's edge, on the verge
+POST_BEHIND_SHOULDER_M = 0.2
 GUIDE_POST_HEIGHT_M = 1.0
 GUIDE_POST_W, GUIDE_POST_D = 0.10, 0.05
 VERGE_FALL = 0.06  # the verge falls this much per metre from the road's edge (as `roadside` assumes)
+VERGE_M = 2.0  # as `mesh.VERGE_M`
 CURVATURE_SMOOTH_M = 20.0
 
 CAM_SPEED_DROP_KMH = 15.0  # a curve gets CAMs when its advisory speed is at least this far below the limit
@@ -201,7 +203,7 @@ def _spacing(radius: float, outside: bool) -> float:
 
 def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, superelevation, limits,
               frame: LocalFrame, rail_l=None, rail_r=None, unsealed=None, mouth_l=None,
-              mouth_r=None, no_cams=None, kerbs=None, limits_reverse=None,
+              mouth_r=None, no_cams=None, kerbs=None, limits_reverse=None, shoulder=None,
               floodways=(), posted=None) -> tuple[list[Mesh], dict, Atlas]:
     """Guide posts, CAMs and speed signs along the road: meshes (in AC axes), a summary, and the texture atlas
     their material uses.
@@ -217,6 +219,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     nothing on a ring points the way to go. Guide posts there stand as anywhere.
     `kerbs` (`core.kerbs.Kerbs`): on a kerbed town stretch there are no guide posts (Q10), and CAMs and speed signs
     stand on the footpath, `kerbs.POST_BEHIND_M` behind the kerb face.
+    `shoulder`: the sealed shoulders' widths per side (`core.shoulders`), which guide posts stand behind.
     `floodways`: the stations of the floodways on the road (`core.gates`), which get their signs and depth gauges.
     `posted`: the authority's own speed signs (`core.posted_signs.Board`s) and the stations where it has them all, which
     get no made-up ones; or None.
@@ -250,6 +253,10 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
 
     def kerbed(i, side) -> bool:
         return kerbs is not None and kerbs.k[side][i] > 0.5
+
+    def post_offset(i, side) -> float:
+        behind = 0.0 if shoulder is None else float(shoulder[side][i]) + POST_BEHIND_SHOULDER_M
+        return float(np.clip(behind, GUIDE_POST_OFFSET_M, VERGE_M))
 
     def point(i, side, beyond):
         """Region (e, n) and verge height `beyond` metres past the edge on `side`, at station i; on a kerbed stretch,
@@ -326,7 +333,7 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
             if kerbed(i, side):  # a kerbed town street has no guide posts
                 kerb_posts[0] += 1
                 continue
-            e, nn, h = point(i, side, GUIDE_POST_OFFSET_M)
+            e, nn, h = point(i, side, post_offset(i, side))
             # The forward traffic has a left-side post on its left (red) and a right-side one on its right (white).
             builder.guide_post(e, nn, h, tangent[i], front="reflector_red" if side == "L" else "reflector_white",
                                back="reflector_white" if side == "L" else "reflector_red")
