@@ -45,6 +45,7 @@ CLIFF_SLOPE_DEG, CLIFF_REACH_M = 55.0, 80.0
 # steep is the bank beside one, which its mapped line or its width laps over (Launceston, Dec 2026). At 25 degrees streets
 # and tracks along a hillside, whose own bench is too narrow for the heights to show, had gaps in them.
 LAID_SLOPE_DEG = 30.0
+LAID_MEAN_M = 2.0  # averaged over this: a bank between two streets can be a metre or two wide
 LAID_LEAST_M2 = 6.0
 SMEARED = 0.45  # a metre across a face with less than this many metres of texture along it is smeared, and one with
 # more than its inverse squeezed (`unsmeared`)
@@ -264,7 +265,7 @@ def on_cut(tri: np.ndarray, pts: np.ndarray, hts: np.ndarray, road: Road) -> np.
 
 def too_steep(tri: np.ndarray, pts: np.ndarray, hts: np.ndarray) -> np.ndarray:
     """Which triangles, all of ground something is laid on (asphalt, gravel, paving), are too steep for it: the slope
-    averaged by area over CUT_MEAN_M is over LAID_SLOPE_DEG, with patches and holes under LAID_LEAST_M2 turned over."""
+    averaged by area over LAID_MEAN_M is over LAID_SLOPE_DEG, with patches and holes under LAID_LEAST_M2 turned over."""
     if not len(tri):
         return np.zeros(0, bool)
     p3 = np.column_stack([pts, hts])[tri]
@@ -275,7 +276,7 @@ def too_steep(tri: np.ndarray, pts: np.ndarray, hts: np.ndarray) -> np.ndarray:
     cen = p3[:, :, :2].mean(axis=1)
     tree = cKDTree(cen)
     for b in range(0, len(tri), BLOCK):
-        owner, other = _neighbours(tree, cen[b:b + BLOCK], CUT_MEAN_M)
+        owner, other = _neighbours(tree, cen[b:b + BLOCK], LAID_MEAN_M)
         n = len(cen[b:b + BLOCK])
         flag[b:b + BLOCK] = (np.bincount(owner, weights=slope[other] * area[other], minlength=n)
                              > LAID_SLOPE_DEG * np.bincount(owner, weights=area[other], minlength=n))

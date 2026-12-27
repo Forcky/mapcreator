@@ -1585,13 +1585,17 @@ def terrain_meshes(rb: Ribbon, corridor_m: float, dem_sample, frame: LocalFrame,
         beside = np.flatnonzero(dist < CUT_WITHIN_M)
         face[beside] = classmap.on_cut(tri[beside], pts, hts, road)
         loose |= face
+    bank = np.zeros(0, np.int64)
     if under is not None and len(on := np.flatnonzero(np.isin(material.astype(str), list(laid)))):
         face[on[classmap.too_steep(tri[on], pts, hts)]] = True
         bank = on[face[on]]
-        if len(bank):
-            material[bank] = under(cen[bank], dist[bank])
-            loose[bank] = True
+    if len(bank):
+        material[bank] = land = np.asarray(under(cen[bank], dist[bank]), dtype=object)
+        loose[bank] = True
     material[loose] = classmap.tidy(material[loose], tri[loose], pts, hts, road, cut=cut)
+    if len(bank):  # one too small to be a region of its own is still no place for asphalt
+        back = np.isin(material[bank].astype(str), list(laid))
+        material[bank[back]] = land[back]
     rank = {n: i for i, n in enumerate(classes)}
     sharp = np.zeros(len(pts), bool)
     sharp[tri[~loose]] = True
