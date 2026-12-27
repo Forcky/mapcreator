@@ -142,7 +142,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     pitches: list = []  # and sports grounds (`core.sports_grounds`)
     streets: list = []  # the ground of the streets, driveways, tracks and paths beside the road (`core.streets`)
     if region.buildings is not None:
-        bbox = centre.buffer(scenery.BUILDING_REACH_M).bounds
+        bbox = reach.scenery_box(xy)
         try:
             if region.building_records is not None:
                 records = region.building_records(bbox, settings)
