@@ -117,6 +117,7 @@ RAY_REACH_M = 30.0
 PATH_SAMPLE_M = 2.0  # the reserve's edge is measured this often
 PATH_WINDOW = 9  # samples in the running median that settles it
 PATH_SMOOTH_M = 6.0
+PATH_STEADY_M = 20.0  # a suburb's paved footpath keeps a width for this far or doesn't take it (`_paved`)
 CONCRETE_SURFACES = frozenset({"concrete", "concrete:plates", "concrete:lanes", "paving_stones", "sett", "paved",
                                "bricks", "cobblestone"})
 ASPHALT_SURFACES = frozenset({"asphalt", "chipseal"})
@@ -321,6 +322,25 @@ def ramp_in(mask: np.ndarray, s: np.ndarray, metres: float) -> np.ndarray:
     for a, b in _runs(mask):
         d = np.minimum(s[a:b] - s[a], s[b - 1] - s[a:b])
         out[a:b] = _smoothstep(d / metres) if metres > 0 else 1.0
+    return out
+
+
+def _paved(width: np.ndarray, cbd: np.ndarray, step: float) -> np.ndarray:
+    """How much of each station's footpath, `width` from the kerb face to the reserve's edge (0 where there's none), is
+    paved: all of it in a CBD, and in a suburb where the reserve is no more than WIDE_VERGE_M deep; else the standard
+    path, and grass behind. In a suburb it widens, or narrows again, only for PATH_STEADY_M or more. Where the
+    reserve's depth changes, from a standard path to a wide verge say, it passes through the depths between in a few
+    metres, and the paving bulged out there and back by up to 1.5 m: 535 places in 95 km of town kerbs (Dec 2026)."""
+    width = np.asarray(width, float)
+    out = width.copy()
+    steady = 2 * int(round(PATH_STEADY_M / step / 2)) + 1
+    smooth = max(int(round(PATH_SMOOTH_M / step)), 1)
+    for a, b in _runs(~cbd & (width > 0)):
+        w = width[a:b]
+        pv = np.where(w > WIDE_VERGE_M, PATH_DEFAULT_M, w)
+        pv = maximum_filter1d(minimum_filter1d(pv, steady, mode="nearest"), steady, mode="nearest")
+        pv = minimum_filter1d(maximum_filter1d(pv, steady, mode="nearest"), steady, mode="nearest")
+        out[a:b] = np.minimum(uniform_filter1d(np.minimum(pv, w), smooth, mode="nearest"), w)
     return out
 
 
@@ -690,8 +710,7 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
             width = uniform_filter1d(width, max(int(round(PATH_SMOOTH_M / step)), 1), mode="nearest")
         width = np.minimum(width, np.maximum(reach[side] - KC_WIDTH_M - half, PATH_MIN_M))
         width = np.where(kerbed, width, 0.0)
-        wide_suburb = ~cbd & (width > WIDE_VERGE_M)
-        pv = np.where(wide_suburb, PATH_DEFAULT_M, width)
+        pv = _paved(width, cbd, step)
         pv = np.where(has[side], pv, 0.0)
         mat = np.array([t if t is not None else None for t in tagged[side]], dtype=object)
         conc = np.where(mat == None, cbd, mat == True).astype(bool)  # noqa: E711 - an object array's None

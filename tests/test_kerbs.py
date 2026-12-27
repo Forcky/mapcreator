@@ -897,3 +897,27 @@ def test_a_kerb_on_a_verge_narrowing_to_the_channel_s_width_leaves_no_sliver_unc
             left_out = ~kerbs._area_ok(a, b, quads)
             gap = np.hypot(*(b - a)[:, :2].T)
             assert not (left_out & (np.maximum(gap[:-1], gap[1:]) > 0)).any(), widths
+
+
+def test_a_suburb_s_footpath_doesn_t_bulge_where_the_reserve_s_depth_changes():
+    """Paved to the reserve up to 3 m deep and 1.5 m wide past that, it widened for the few metres the reserve's edge
+    took from one depth to the other: 535 places in 95 km of town kerbs (Dec 2026)."""
+    def deep(*spans, n=200):
+        w = np.full(n, 1.5)
+        for a, b, m in spans:
+            w[a:b] = m
+        return np.convolve(np.pad(w, 3, mode="edge"), np.full(7, 1 / 7), mode="valid")
+
+    town, cbd = np.zeros(200, bool), np.ones(200, bool)
+    width = deep((60, 140, 5.5))  # a wide verge from 60 to 140 m
+    assert ((width > 1.6) & (width <= 3.0)).any()
+    assert np.allclose(kerbs._paved(width, town, 1.0), 1.5)
+    assert np.array_equal(kerbs._paved(width, cbd, 1.0), width)  # a CBD's is paved to the reserve
+    width = deep((60, 140, 2.6), (95, 103, 5.0))  # paved to a reserve 2.6 m deep, past a gap in it
+    paved = kerbs._paved(width, town, 1.0)
+    assert np.allclose(paved[70:130], 2.6, atol=0.05) and np.allclose(paved[:50], 1.5) and np.allclose(paved[150:], 1.5)
+    assert np.abs(np.diff(paved)).max() < 0.35 and (paved <= width).all()
+    width = deep((60, 70, 1.2))  # where the reserve is shallower the path is as narrow as that, however short
+    assert kerbs._paved(width, town, 1.0)[64] == pytest.approx(1.2)
+    width = np.where(np.arange(200) < 80, 0.0, 2.4)  # no kerb, then a stretch of one width: that, to its end
+    assert np.array_equal(kerbs._paved(width, town, 1.0), width)
