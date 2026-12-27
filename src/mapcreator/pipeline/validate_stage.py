@@ -197,11 +197,7 @@ def roundabout_checks(job: Job, work: WorkDir) -> tuple[list[validate.Roundabout
         bare = island.difference(island.buffer(-clear)) if r["island"]["trees"] else island
         out.append(validate.RoundaboutCheck(f"{name} ({r['radius_m']:.0f} m radius)", tuple(parts.get(r["id"], [])),
                                             to_ac(road), to_ac(bare)))
-        by_id = {j["id"]: j for j in r.get("exit_junctions") or []}
-        for st in r.get("exits") or []:
-            j = by_id.get(st["junction"], {})
-            line = shapely.LineString(np.asarray(j.get("line") or st["rows"]["xy"], float))
-            road = line.buffer(float(st["width_m"]) / 2, cap_style="flat")
+        for st, road in rb_core.exit_roads(r):
             label = (f"{st.get('name') or 'an unnamed road'} ({st['highway']}, {st['closure']}) off the roundabout "
                      f"({name})")
             juncs.append(validate.JunctionCheck(label, shapely.Polygon(), to_ac(road), exits.get(st["junction"])))

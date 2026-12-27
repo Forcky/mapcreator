@@ -95,10 +95,8 @@ def test_the_ground_is_paved_or_bare_where_a_car_park_is():
     yards = paved.Roofs([], [box(0, 20, 40, 40)], [box(60, 20, 100, 40)])
     gmap.paved, gmap.yards = yards.paved, yards
     xy = np.array([(E0 + 20, N0 + 30), (E0 + 80, N0 + 30), (E0 + 50, N0 + 30)])
-    assert gmap.materials(xy, np.full(3, 30.0)).tolist() == ["terrain_paved", "terrain_bare", "terrain"]
+    assert gmap.materials(xy, np.full(3, 30.0)).tolist() == ["terrain_paved", "terrain_gravel", "terrain"]
     assert yards.on_yard(xy).tolist() == [True, True, False]
-    edge = yards.edge_points(box(-300, -300, 300, 300), box(-300, -5, 300, 25))
-    assert (edge[:, 1] >= N0 + 26 - 0.01).all() and {round(x - E0) for x in edge[:, 0]} >= {0, 40, 60, 100}
 
 
 def test_a_source_that_fails_costs_the_car_parks_not_the_track(tmp_path):
@@ -272,7 +270,7 @@ def test_only_cars_near_the_road_are_solid_and_the_validator_s_net_knows_them():
 
 @pytest.mark.parametrize("tags, ground", [
     ({}, ""), ({"surface": "asphalt"}, "sealed"), ({"surface": "gravel"}, "bare"), ({"surface": "grass"}, "grass"),
-    ({"parking": "surface", "surface": "concrete:plates"}, "sealed"), ({"parking": "street_side"}, None),
+    ({"parking": "surface", "surface": "concrete:plates"}, "concrete"), ({"parking": "street_side"}, None),
     ({"parking": "multi-storey"}, None), ({"building": "yes"}, None), ({"layer": "-1"}, None), ({"layer": "0"}, ""),
     ({"location": "underground"}, None), ({"disused": "yes"}, None), ({"covered": "yes"}, None)])
 def test_only_open_car_parks_on_the_ground_are_taken(tags, ground):

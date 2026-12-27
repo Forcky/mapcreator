@@ -11,7 +11,7 @@ from mapcreator.core.buildings import Building
 from mapcreator.core.combined import Item
 from mapcreator.pipeline import mesh_stage, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
-from mapcreator.providers.base import OSM, OSM_BUILDING_HEIGHTS, OSM_BUILDINGS, OSM_WATER, Attribution
+from mapcreator.providers.base import OSM, OSM_BUILDING_HEIGHTS, OSM_BUILDINGS, OSM_STREETS, OSM_WATER, Attribution
 from mapcreator.regions import australia
 
 STATE = Attribution("State buildings", "© State", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/")
@@ -181,6 +181,22 @@ def test_a_surveyed_kerb_is_the_survey_s_and_openstreetmap_s():
     rule, surveyed = section_stage._combined_kerbs(plan, c, [survey])
     assert rule.credits == [OSM] and surveyed.credits == [OSM, survey]
     assert (surveyed.properties["side"], surveyed.properties["from_m"]) == ("left", 50)
+
+
+def test_nature_strips_before_mapped_footpaths_beside_the_land_parcels(tmp_path):
+    n = 101
+    s = np.arange(n, dtype=float)
+    c = {"xy": np.column_stack([X + s, np.full(n, Y)]), "s": s, "heading": np.zeros(n)}
+    plan = kerbs.none_plan(np.full(n, 4.0), np.full(n, 4.0))
+    plan.path = {"L": np.where(s >= 20, 2.5, 0.0), "R": np.zeros(n)}
+    plan.paved = {"L": np.where((s >= 20) & (s < 60), 2.5, 0.0), "R": np.zeros(n)}
+    plan.strip = {"L": s >= 60, "R": s < 0}
+    footpath, strip = section_stage._combined_footpaths(plan, c, [STATE])
+    assert footpath.credits == [STATE] and strip.credits == [OSM_STREETS, STATE]
+    assert (footpath.properties["edge_of"], strip.properties["edge_of"], strip.properties["from_m"]) == (
+        "footpath", "nature strip", 60)
+    assert np.allclose(shapely.get_coordinates(strip.geometry)[:, 1] - Y, 4.0 + kerbs.CHANNEL_M + 2.5)
+    assert combined.mixed([footpath, strip]) and not combined.mixed([footpath])
 
 
 def test_the_attribution_says_what_the_file_is(tmp_path):

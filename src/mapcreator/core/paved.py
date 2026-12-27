@@ -13,7 +13,8 @@ junctions, which are built as pasture, afterwards (`strips`).
 
 PAVED_SHARE was set by OSM's land use beside 45 random roads (Dec 2026). It's reached on 41% of the ground mapped as
 retail, 22% of commercial, 12% of industrial, 6% of residential (terraces, mostly) and 0.1% of parks; at 0.35 residential
-is 11%. An estimate, and only of the look: it drives like the grass it replaces."""
+is 11%. An estimate, and only of the look: it drives like the grass it replaces. A street of close-set houses passes it too,
+so where a street has a nature strip (`core.kerbs`), what's behind that isn't a city centre's (`lawns`)."""
 
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ import shapely
 from PIL import Image, ImageDraw
 from scipy.ndimage import distance_transform_edt, gaussian_filter
 
-from mapcreator.core import grass
+from mapcreator.core import grass, mesh
 from mapcreator.core.scene import LocalFrame, Mesh
 
 ROUND_M = 30.0  # the standard deviation of what's "round about"
@@ -33,21 +34,26 @@ PAVED_SHARE = 0.40
 GAP_M = 30.0
 CELL_M = 2.5
 TILE_M = 1000.0
-EDGE_STEP_M = 2.0  # between the terrain's points along a forecourt's edge
-EDGE_CLEAR_M = 1.0  # and none nearer the road's own ground than this
+VERGE, ISLANDS = "grass", "1GRASS_RB"  # the mown verge's material, and the roundabouts' meshes, whose islands have it too
 REACH = 3.0  # of ROUND_M: how far the average looks
 
 
 class Roofs:
     """Which ground is a city centre's, from building footprints in metres. Worked out a tile at a time, for the tiles
-    asked about. `forecourts`: other ground that's paved whatever stands about it, as shapes (petrol stations' and car
-    parks'). `bare`: car parks that are neither paved nor grass."""
+    asked about. `forecourts`: other ground that's paved whatever stands about it, as shapes (petrol stations' and some car
+    parks'). `streets`: asphalt (`core.streets`, and car parks). `bare`: the same, unsealed. `lawns`: the ground that isn't a
+    city centre's however much of it is under roofs, or None."""
 
-    def __init__(self, footprints, forecourts=(), bare=()) -> None:
+    def __init__(self, footprints, forecourts=(), bare=(), streets=(), lawns=None) -> None:
+        self.lawns = lawns
+        if lawns is not None:
+            shapely.prepare(lawns)
         self.forecourts = [g for g in forecourts if not g.is_empty]
         self._yards = shapely.STRtree(self.forecourts)
         self.bare = [g for g in bare if not g.is_empty]
         self._bare = shapely.STRtree(self.bare)
+        self.streets = [g for g in streets if not g.is_empty]
+        self._streets = shapely.STRtree(self.streets)
         self.footprints = np.array([p for p in footprints if p is not None and not p.is_empty], dtype=object)
         self._tree = shapely.STRtree(self.footprints)
         self._tiles: dict[tuple[int, int], np.ndarray | None] = {}
@@ -75,32 +81,26 @@ class Roofs:
             self._tiles[key] = paved if paved.any() else None
         return self._tiles[key]
 
-    def edge_points(self, corridor, footprint) -> np.ndarray:
-        """Points (n, 2) for the terrain along the edges of the forecourts and bare car parks, so its triangles end there: in
-        the `corridor`, and clear of the road's own ground (`footprint`)."""
-        yards = self.forecourts + self.bare
-        if not yards:
-            return np.zeros((0, 2))
-        edge = shapely.union_all(yards).simplify(EDGE_STEP_M / 4).boundary
-        pts = shapely.get_coordinates(shapely.segmentize(edge, EDGE_STEP_M))
-        near = footprint.buffer(EDGE_CLEAR_M)
-        for g in (corridor, near):
-            shapely.prepare(g)
-        pts = pts[shapely.contains_xy(corridor, *pts.T) & ~shapely.contains_xy(near, *pts.T)]
-        _, first = np.unique(np.round(pts), axis=0, return_index=True)
-        return pts[np.sort(first)]
+    @property
+    def edges(self) -> list[list]:
+        """The shapes whose edges the ground is cut along (`mesh.cut_along`), those that lie on top first."""
+        return [self.streets, self.forecourts, self.bare]
 
     def on_forecourt(self, xy: np.ndarray) -> np.ndarray:
         """Whether each point is on a petrol station's ground or a paved car park."""
         return _on(self._yards, xy)
 
     def on_bare(self, xy: np.ndarray) -> np.ndarray:
-        """Whether each point is on an unsealed car park."""
-        return _on(self._bare, xy)
+        """Whether each point is on an unsealed car park, driveway or track."""
+        return _on(self._bare, xy) & ~self.on_street(xy)
+
+    def on_street(self, xy: np.ndarray) -> np.ndarray:
+        """Whether each point is on asphalt."""
+        return _on(self._streets, xy)
 
     def on_yard(self, xy: np.ndarray) -> np.ndarray:
-        """Whether each point is on either."""
-        return self.on_forecourt(xy) | self.on_bare(xy)
+        """Whether each point is on any of them."""
+        return self.on_forecourt(xy) | self.on_street(xy) | self.on_bare(xy)
 
     def paved(self, xy: np.ndarray) -> np.ndarray:
         """Whether the ground at each point is a city centre's or a forecourt's."""
@@ -115,7 +115,10 @@ class Roofs:
                 continue
             on = np.flatnonzero((tile == key).all(axis=1))
             col, row = np.minimum(((xy[on] - key * TILE_M) / CELL_M).astype(int), len(paved) - 1).T
-            out[on] |= paved[row, col]
+            here = paved[row, col]
+            if self.lawns is not None:
+                here &= ~shapely.contains_xy(self.lawns, xy[on, 0], xy[on, 1])
+            out[on] |= here
         return out
 
 
@@ -127,19 +130,28 @@ def _on(tree: shapely.STRtree, xy: np.ndarray) -> np.ndarray:
     return out
 
 
-def strips(meshes: Iterable[Mesh], frame: LocalFrame, paved: Callable[[np.ndarray], np.ndarray]) -> list[Mesh]:
+def strips(meshes: Iterable[Mesh], frame: LocalFrame, paved: Callable[[np.ndarray], np.ndarray],
+           key: str = grass.PAVED, edges: list = (), verges: bool = False) -> list[Mesh]:
     """The meshes, with the pasture among them that isn't terrain (the strips behind kerbs and round junctions) paved where
-    `paved` says the ground is. A mesh partly on it is split in two, the paved part's name ending as the terrain's do."""
-    pasture, city = grass.BY_KEY[grass.PASTURE], grass.BY_KEY[grass.PAVED]
+    `paved` says the ground is, or of another class (`key`). A mesh partly on it is split in two, the paved part's name ending
+    as the terrain's do. `edges`: shapes whose edges the meshes are cut along first (`mesh.cut_along`). `verges`: the mown
+    verge too, which a driveway crosses to the road."""
+    pasture, city = grass.BY_KEY[grass.PASTURE], grass.BY_KEY[key]
     out = []
     for m in meshes:
-        if m.material != pasture.material or m.name.startswith("1GRASS_T") or not len(m.triangles):
+        verge = verges and m.material == VERGE and not m.name.startswith(ISLANDS)
+        if (m.material != pasture.material and not verge) or m.name.startswith("1GRASS_T") or not len(m.triangles):
             out.append(m)
             continue
-        e, n, _ = frame.from_ac(np.asarray(m.positions, float)[m.triangles].mean(axis=1))
-        on = np.asarray(paved(np.column_stack([e, n])), bool)
+        e, n, _ = frame.from_ac(m.positions)
+        xy, tri, pos, up, uv = mesh.cut_along(np.column_stack([e, n]), m.triangles, edges,
+                                              m.positions, m.normals, m.uvs)
+        if tri is not m.triangles:
+            up = (up / np.maximum(np.linalg.norm(up, axis=1, keepdims=True), 1e-9)).astype(np.float32)
+            m = replace(m, positions=pos, normals=up, uvs=uv, triangles=tri)
+        on = np.asarray(paved(xy[tri].mean(axis=1)), bool)
         for part, take in ((m, ~on), (replace(m, name=m.name + city.letter, material=city.material,
-                                              uvs=m.uvs * np.float32(pasture.tile_m / city.tile_m)), on)):
+                                              uvs=(m.positions[:, [0, 2]] / city.tile_m).astype(np.float32)), on)):
             if take.all():
                 out.append(part)
             elif take.any():
