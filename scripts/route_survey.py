@@ -10,6 +10,9 @@ build does, so keep the sample modest.
     python scripts/route_survey.py run survey.jsonl results.jsonl --router http://127.0.0.1:8989 --jobs 4
     python scripts/route_survey.py report results.jsonl
 
+With `--check`, each finished track is also looked over for faults the validator passes (`scripts/check_track.py`), and
+`report` ranks those by how many tracks have each.
+
 A sampled route is what a person clicks: points on roads in one of `AREAS`, each a few metres off the road's line, in
 five styles: both ends on one named road, from one road to another, with points in between, round a loop to a finish
 near the start, and a circuit (`Job.circuit`). Points that shape a route stand on through roads, as a person puts them
@@ -293,7 +296,7 @@ def prepare(rec: dict, router) -> tuple[dict | None, dict]:
     return json.loads(job.model_dump_json()), info
 
 
-def build_one(job_file: Path, result_file: Path, route_only: bool) -> None:
+def build_one(job_file: Path, result_file: Path, route_only: bool, checked: bool = False) -> None:
     """One build, in this process: what the worker would report, written to `result_file`."""
     import logging
 
@@ -323,6 +326,15 @@ def build_one(job_file: Path, result_file: Path, route_only: bool) -> None:
             out = worker.run_pipeline(job, job_file.parent, on_stage)
             length = out.summary["length_m"]
         result = {"outcome": "built", "length_m": length}
+        if checked and not route_only:
+            import check_track  # beside this script
+
+            stage[0] = "check"
+            began.append(("check", time.monotonic()))
+            try:
+                result["faults"] = check_track.check(next(job_file.parent.glob("*/05_track")).parent)
+            except Exception as e:  # noqa: BLE001 - extra data: the track is built all the same
+                result["faults"] = {"check failed": [f"{type(e).__name__}: {str(e)[:300]}"]}
     except Exception as e:  # noqa: BLE001 - every failure is what this is here to count
         code, detail = worker.failure_detail(e)
         shown = worker.public_error(e) != worker.INTERNAL_ERROR
@@ -430,8 +442,9 @@ def run(args) -> None:
             try:
                 (tmp / "job.json").write_text(json.dumps(job), encoding="utf-8")
                 cmd = [sys.executable, __file__, "build-one", str(tmp / "job.json"), str(tmp / "result.json")]
+                cmd += [flag for flag, on in (("--route-only", args.route_only), ("--check", args.check)) if on]
                 with (tmp / "log.txt").open("w", encoding="utf-8") as log:
-                    code, ran = _wait(cmd + (["--route-only"] if args.route_only else []), log, args.timeout, **low)
+                    code, ran = _wait(cmd, log, args.timeout, **low)
                 info["ran_s"] = round(ran, 1)
                 info |= (json.loads((tmp / "result.json").read_text(encoding="utf-8"))
                          if (tmp / "result.json").exists() else {"outcome": "failed", "kind": f"exit {code}"})
@@ -475,6 +488,14 @@ def report(args) -> None:
         print(f"\n{len(rs):4d}  {outcome}: {kind}")
         for r in rs[: args.examples]:
             print(f"        {r['id']} ({r['style']}): {(r.get('message') or '')[:220]}")
+    checked = {r["id"]: r["faults"] for r in rows if "faults" in r}
+    if checked:
+        import check_track
+
+        print(f"\nFaults in the {len(checked)} tracks checked, by how many have each (the worst: how bad @ metres along)")
+        for fault, tracks in check_track.ranked(checked):
+            worst = ", ".join(f"{t} {bad:g} @{at:g}" for t, bad, at in tracks[: args.examples])
+            print(f"{len(tracks):4d}  {fault}: {worst}")
 
 
 def main() -> None:
@@ -498,10 +519,12 @@ def main() -> None:
     p.add_argument("--jobs-file", type=Path, help="a file with how many builds may run at once, read before each")
     p.add_argument("--stop-file", type=Path, help="a file with a time (epoch seconds) after which no build starts")
     p.add_argument("--keep", type=Path, help="copy each build's route, profile and reports to this folder")
+    p.add_argument("--check", action="store_true", help="look each finished track over for faults (check_track.py)")
     p = sub.add_parser("build-one")
     p.add_argument("job", type=Path)
     p.add_argument("result", type=Path)
     p.add_argument("--route-only", action="store_true")
+    p.add_argument("--check", action="store_true")
     p = sub.add_parser("report")
     p.add_argument("results", type=Path)
     p.add_argument("--examples", type=int, default=5)
@@ -525,7 +548,7 @@ def main() -> None:
     elif args.cmd == "run":
         run(args)
     elif args.cmd == "build-one":
-        build_one(args.job, args.result, args.route_only)
+        build_one(args.job, args.result, args.route_only, args.check)
     else:
         report(args)
 
