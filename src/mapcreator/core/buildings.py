@@ -28,8 +28,9 @@ flat lid at the top of its walls, which can't be seen from the road, so they rea
 
 Walls are textured per storey: the texture is one storey high and one window bay wide, and each wall takes a whole
 number of bays, so windows stand whole and floors line up round a building. Shops and offices have a shopfront
-storey at the street. The walls' lowest storey has an invisible collider (`1WALL_BUILDINGS`), so cars stop at
-buildings; everything else is visual only. Meshes are grouped by CHUNK_M cells, so AC leaves out what's off screen.
+storey at the street, and a house a garage door where a driveway ends at it (`core.garage_doors`). The walls' lowest
+storey has an invisible collider (`1WALL_BUILDINGS`), so cars stop at buildings; everything else is visual only. Meshes are
+grouped by CHUNK_M cells, so AC leaves out what's off screen.
 """
 
 from __future__ import annotations
@@ -44,13 +45,13 @@ from scipy.spatial import cKDTree
 from shapely import STRtree
 from shapely.errors import GEOSException
 
-from mapcreator.core import canopies, roof_panels
+from mapcreator.core import canopies, garage_doors, roof_panels
 from mapcreator.core.in_parts import in_parts
 from mapcreator.core.scene import MAX_VERTICES, Z_SIGN, LocalFrame, Mesh
 
 # -- what a building is --------------------------------------------------------
 
-KINDS = ("house", "shed", "commercial", "industrial", "civic", "apartments", "structure", "canopy", "unknown")
+KINDS = ("house", "shed", "commercial", "industrial", "civic", "apartments", "parking", "structure", "canopy", "unknown")
 
 CANOPY = "canopy"  # an open roof on posts, not a building with walls (`core.canopies`)
 
@@ -69,18 +70,23 @@ LIST_KINDS = {
 # OSM's building=* values (the common ones; anything else, and "yes", is unknown).
 OSM_KINDS = {
     **{k: "house" for k in ("house", "detached", "semidetached_house", "bungalow", "terrace", "hut", "cabin",
-                            "farm", "static_caravan")},
+                            "farm", "static_caravan", "cottage", "townhouse", "townhouses", "attached")},
     **{k: "shed" for k in ("shed", "garage", "garages", "barn", "farm_auxiliary", "stable", "cowshed",
-                           "greenhouse", "boathouse", "hangar", "sty")},
-    **{k: "commercial" for k in ("commercial", "retail", "office", "supermarket", "hotel", "kiosk", "service",
-                                 "pub", "restaurant")},
+                           "greenhouse", "boathouse", "hangar", "sty", "outbuilding")},
+    **{k: "commercial" for k in ("commercial", "retail", "office", "supermarket", "hotel", "motel", "kiosk", "pub",
+                                 "restaurant", "theatre", "cinema")},
     **{k: "industrial" for k in ("industrial", "warehouse", "factory", "manufacture", "storage_tank", "silo")},
     **{k: "civic" for k in ("school", "university", "college", "kindergarten", "church", "cathedral", "chapel",
                             "hospital", "public", "civic", "government", "fire_station", "library", "museum",
-                            "sports_hall", "train_station", "transportation")},
-    **{k: "apartments" for k in ("apartments", "dormitory", "residential")},
+                            "sports_hall", "sports_centre", "stadium", "pavilion", "clubhouse", "community_centre",
+                            "hall", "religious", "temple", "mosque", "synagogue", "healthcare", "police",
+                            "train_station", "transportation")},
+    **{k: "apartments" for k in ("apartments", "flats", "units", "dormitory", "residential")},
+    "parking": "parking",  # a multi-storey car park
     **{k: CANOPY for k in ("roof", "canopy", "carport")},
-    **{k: "structure" for k in ("ruins", "water_tower", "toilets", "bunker", "container")},
+    # A "service" building is a pump house or a substation, half of them under 50 m^2: no shopfront belongs on it.
+    **{k: "structure" for k in ("ruins", "water_tower", "toilets", "bunker", "container", "grandstand", "service",
+                                "utility", "substation")},
 }
 OSM_ROOFS = {"flat": "flat", "gabled": "gable", "hipped": "hip", "half-hipped": "hip", "pyramidal": "hip",
              "side_hipped": "hip", "mansard": "hip", "gambrel": "gable", "saltbox": "gable", "skillion": "flat"}
@@ -118,8 +124,16 @@ def credits(sources, region) -> list:
     return [a for a in (own if s == "" else by_name.get(s) for s in sorted(sources)) if a is not None]
 
 
+def osm_kind(tags: dict, area: float) -> str:
+    """Which of KINDS an OSM building is. A big "garage" with floors is a car park (one of seven in Perth, Dec 2026)."""
+    said = str(tags.get("building", "")).strip().lower()
+    if said in ("garage", "garages") and area >= CAR_PARK_M2 and (_number(tags.get("building:levels")) or 0) >= 2:
+        return "parking"
+    return OSM_KINDS.get(said, "unknown")
+
+
 def from_osm_tags(poly: shapely.Polygon, tags: dict) -> Building:
-    b = Building(poly, OSM_KINDS.get(str(tags.get("building", "")).strip().lower(), "unknown"))
+    b = Building(poly, osm_kind(tags, poly.area))
     _take_osm(b, tags)
     if b.kind == "apartments" and tags.get("building") == "residential" and poly.area < 250:
         b.kind = "house"
@@ -165,7 +179,7 @@ def join_osm(buildings: list[Building], osm: list[tuple[shapely.Polygon, dict]])
         tags = osm[best][1]
         before = (b.levels, b.height, b.roof, b.kind)
         _take_osm(b, tags)
-        kind = OSM_KINDS.get(tags.get("building", ""), "unknown")
+        kind = osm_kind(tags, polys[best].area)
         # A source that calls everything a building doesn't know an open roof: OSM's word for one is taken over it.
         open_roof = kind == CANOPY and best_area >= 0.6 * max(b.poly.area, polys[best].area)
         if b.kind == "unknown" and kind != CANOPY or open_roof:
@@ -228,7 +242,10 @@ def _coverage(everything: np.ndarray, area: np.ndarray, own: np.ndarray, centre:
 CBD_COVERAGE = 0.42
 RURAL_COVERAGE = 0.10  # and under this a building stands in the country
 STOREY_M = {"house": 3.0, "apartments": 3.0, "shed": 3.0, "commercial": 3.6, "civic": 3.8, "industrial": 3.6,
-            "structure": 3.0, "unknown": 3.2}
+            "parking": 2.9, "structure": 3.0, "unknown": 3.2}
+TALL_LEVELS, TALL_TOP_M = 4, 16.0  # an outline of unknown kind with this many storeys, or this high, is no shed or house
+FLOORS_LEAST = 3  # a works or a warehouse with this many storeys isn't one tall hall
+CAR_PARK_M2 = 400.0  # a "car park" smaller than this is somebody's garage
 GROUND_EXTRA_M = 0.8  # a shop's or office's ground storey is taller than the rest
 SINK_M = 0.4
 PARAPET_M = 0.9
@@ -250,11 +267,14 @@ OFFICE_WALLS = ("office_glass", "office_render", "office_brick", "office_sandsto
 OFFICE_WALL_P = {"city": (0.3, 0.3, 0.25, 0.15), "town": (0.1, 0.4, 0.35, 0.15), "country": (0.0, 0.45, 0.4, 0.15)}
 SHOPFRONT = "shopfront"
 FACTORY_WALLS = ("shed_zincalume", "tiltpanel")
+CAR_PARK_WALL = "carpark"
+OWN_FOOT = SHED_WALLS + FACTORY_WALLS + (CAR_PARK_WALL,)  # no brick base on a slope: their texture's foot goes down
 HOUSE_ROOFS = ("tiles_terracotta", "tiles_charcoal", "zincalume", "red", "green", "charcoal")
 HOUSE_ROOF_P = (0.18, 0.17, 0.2, 0.15, 0.1, 0.2)
 SHED_ROOFS = ("zincalume", "red", "green", "charcoal")
 SHED_ROOF_P = (0.55, 0.15, 0.15, 0.15)
 FLAT_ROOF = "membrane"
+GARAGE_DOOR = "garage_door"
 
 
 @dataclass
@@ -338,8 +358,12 @@ LONE_COVERAGE = 0.02
 
 
 def guessed_kind(b: Building, rect_like: bool) -> str:
-    """What an outline nobody named or measured is, from its size, its shape and how built-up its surroundings are."""
+    """What an outline nobody named or measured is, from its size, its shape and how built-up its surroundings are, and
+    where it's tall enough to say, its height."""
     area, lone = b.poly.area, b.coverage < LONE_COVERAGE
+    if (b.levels or 0) >= TALL_LEVELS or b.coverage >= RURAL_COVERAGE and (b.height or 0) >= TALL_TOP_M:
+        # Nine storeys on Canberra's Northbourne Avenue were a green tin shed (Dec 2026).
+        return "commercial" if b.coverage >= CBD_COVERAGE or area >= 2500 else "apartments"
     if area < (LONE_SHED_M2 if lone else SHED_M2):
         return "shed"
     if b.coverage >= CBD_COVERAGE:
@@ -366,7 +390,7 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
     rural = b.coverage < RURAL_COVERAGE
     if kind == "commercial" and rural and rect_like and width > BARN_WIDTH_M and b.levels is b.height is None:
         kind = "industrial"  # a packing shed or a depot, not a row of shops
-    if kind in ("structure", CANOPY):
+    if kind in ("structure", CANOPY) or kind == "parking" and area < CAR_PARK_M2:
         kind = "shed"
     wide = HOUSE_WIDTH_M if b.eave is None else MEASURED_HOUSE_WIDTH_M
     if kind == "house" and (width > wide or area > 700):
@@ -377,6 +401,8 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
         tall = b.eave > HOUSE_EAVE_M if b.eave is not None else b.height is not None and b.height > HOUSE_TOP_M
     if tall and kind == "house" and b.kind != "house":
         kind = "apartments"
+    if kind == "industrial" and (b.levels or 0) >= FLOORS_LEAST:
+        kind = "civic"  # an old wool store or a block of storage units: floors with windows, not a hall
     dense = b.coverage >= CBD_COVERAGE
 
     storey_m = STOREY_M.get(kind, 3.2)
@@ -390,6 +416,8 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
         storeys = 1
     elif kind == "industrial":
         storeys = 1
+    elif kind == "parking":
+        storeys = 2 + int(u[1] * 3)
     elif kind == "apartments":
         storeys = 2 + int(u[0] < 0.5) + (int(np.floor(-np.log(max(u[1], 1e-9)) * 1.5)) if dense else 0)
     else:  # commercial, civic
@@ -405,7 +433,10 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
         ground_m = storey_m
     elif kind == "industrial":
         storey_m = ground_m = min(5.0 + area / 800, 9.0)
-    elif kind in ("commercial", "civic") or (kind == "apartments" and dense):
+    if kind in ("shed", "industrial") and storeys > 1:  # floors inside one hall, not halls on top of each other
+        storey_m = ground_m = max(ground_m, STOREY_M[kind] * storeys)
+        storeys = 1
+    if kind in ("commercial", "civic") or (kind == "apartments" and dense):
         ground_m = storey_m + GROUND_EXTRA_M
 
     # Roof.
@@ -450,6 +481,8 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
         wall = street_wall = SHED_WALLS[_pick(u[4], (0.6, 0.2, 0.2))]
     elif kind == "industrial":
         wall = street_wall = FACTORY_WALLS[int(u[4] < 0.5)]
+    elif kind == "parking":
+        wall = street_wall = CAR_PARK_WALL
     else:
         wall = OFFICE_WALLS[_pick(u[4], OFFICE_WALL_P["city" if dense else "country" if rural else "town"])]
         street_wall = SHOPFRONT if kind == "commercial" or dense else wall
@@ -547,7 +580,8 @@ GROUND_STEP_M = 2.0
 SOLAR_MOST_M2 = 500.0  # what the mapped ones were measured up to
 BAY_M = {"weatherboard": 4.5, "brick_red": 4.5, "brick_cream": 4.5, "render": 4.5, "shed_zincalume": 4.0,
          "shed_green": 4.0, "shed_cream": 4.0, "tiltpanel": 6.0, "office_glass": 3.0, "office_render": 3.6,
-         "office_brick": 3.6, "office_sandstone": 3.6, "shopfront": 5.0, "base_brick": 2.4}
+         "office_brick": 3.6, "office_sandstone": 3.6, "shopfront": 5.0, "carpark": 8.0,
+         "base_brick": 2.4}
 ROOF_TILE_M = 4.0
 PLINTH_V = (0.97, 1.0)  # the texture's plain band at its foot, for a wall's part below the floor
 BASE = "base_brick"  # what a house, a shop or an office on a slope stands on
@@ -561,7 +595,8 @@ SHORT_WALL = 0.6  # of a bay: no window fits on less
 GABLE_V = (0.0, 0.06)  # and above them, for a gable end and a parapet
 # Stretched over a gable, that band is a smear of bricks a metre tall, and the side margin on a short wall bricks four
 # times as long: these looks have a texture with no window instead.
-PLAIN = ("weatherboard", "brick_red", "brick_cream", "render", "office_brick", "office_sandstone", "office_render")
+PLAIN = ("weatherboard", "brick_red", "brick_cream", "render", "office_brick", "office_sandstone", "office_render",
+         "carpark")
 
 
 class _Builder:
@@ -623,23 +658,26 @@ class _Builder:
 def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rng: np.random.Generator,
                     keep: np.ndarray | None = None, summary: dict | None = None,
                     centre_xy: np.ndarray | None = None, drawn_ground=None, boards: list | tuple = (),
-                    solar: float = 0.0) -> list[Mesh]:
+                    doors: dict | None = None, solar: float = 0.0) -> list[Mesh]:
     """Walls, roofs and colliders for the buildings. Those `keep` marks False aren't built, but take their random
     draws all the same, so every other building (and everything drawn from `rng` after them) is as it would be. Given
     the centreline (`centre_xy`), only buildings within COLLIDER_REACH_M of it get a collider; else all do.
     `drawn_ground`: a sampler of the ground as drawn beside the road (`street_ground`), where it isn't the elevation
-    model's: floors stand above that too. `boards`: petrol stations' price boards (`canopies.price_boards`). `solar`:
-    the share of houses with solar panels on the roof (`roof_panels.share`)."""
+    model's: floors stand above that too. `boards`: petrol stations' price boards (`canopies.price_boards`). `doors`:
+    the buildings' garage doors (`garage_doors.fit`). `solar`: the share of houses with solar panels on the roof
+    (`roof_panels.share`)."""
     near = line = None
     if centre_xy is not None and len(buildings):
-        line = shapely.LineString(np.asarray(centre_xy)[:, :2])
+        xy = np.asarray(centre_xy)[:, :2]
+        line = shapely.LineString(xy)
         shapely.prepare(line)
         near = shapely.dwithin(line, [b.poly for b in buildings], COLLIDER_REACH_M)
+        stretches = STRtree(shapely.linestrings(np.stack([xy[:-1], xy[1:]], axis=1)))
     groups: dict[tuple, _Builder] = {}
     collider = _Builder()
     counts = {"roof": {"hip": 0, "gable": 0, "flat": 0}, "roof_fallback": 0, "roof_skipped": 0,
               "storeys_from_source": 0, "storeys_guessed": 0, "measured": 0, "max_storeys": 0, "kinds": {},
-              "open_roofs": 0, "fuel_canopies": 0, "pumps": 0, "price_boards": 0,
+              "open_roofs": 0, "fuel_canopies": 0, "pumps": 0, "price_boards": 0, "garage_doors": 0,
               "solar_houses": 0, "solar_arrays": 0}
 
     def ac(e, n, h):
@@ -704,7 +742,7 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
             _open_roof(b, p, floor, [buildings[j].poly for j in beside], shop, roofs.get(k), draw, counts)
             continue
         if line is not None and p.ground_m > p.storey_m:
-            floor = _street_floor(along, shown, floor, line)
+            floor = _street_floor(along, shown, floor, stretches)
         if b.eave is not None:
             # Measured from the ground under the middle; the floor is at the highest ground round the walls, or a shop's
             # at the street.
@@ -713,7 +751,8 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
                 fit_eave(p, b, b.eave - (floor - middle))
         counts["max_storeys"] = max(counts["max_storeys"], p.storeys)
         eave = floor + p.eave_m
-        _walls(ring, base, floor + p.raised, eave, p, group, ac, ac_dir, along, shown)
+        counts["garage_doors"] += _walls(ring, base, floor + p.raised, eave, p, group, ac, ac_dir, along, shown,
+                                         (doors or {}).get(k))
         if near is None or near[k]:
             _collider(ring, base, min(eave, floor + COLLIDER_M), collider, ac, ac_dir)
         roof, slopes = group("roof", p.roof_material), None
@@ -755,14 +794,16 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     return split(out)
 
 
-def _street_floor(along: np.ndarray, shown: np.ndarray, floor: float, route) -> float:
+def _street_floor(along: np.ndarray, shown: np.ndarray, floor: float, stretches: STRtree) -> float:
     """The floor of a building with a shop's or an office's front beside the route: the street's height at its front, not
     the highest ground round it (`floor`), which is often out the back. On a flat street in Geelong the shop windows
-    stood on a brick base a metre high for it. The ground then hides the foot of the walls behind, SUNK_M at most."""
-    off = shapely.distance(route, shapely.points(along))
-    if off.min() > FRONT_M:
+    stood on a brick base a metre high for it. The ground then hides the foot of the walls behind, SUNK_M at most.
+    `stretches`: the route's, from each of its points to the next. A town has thousands of shops, few of them near it."""
+    (at, _), off = stretches.query_nearest(shapely.points(along), max_distance=FRONT_M + FRONT_DEEP_M,
+                                           return_distance=True, all_matches=False)
+    if not len(off) or off.min() > FRONT_M:
         return floor
-    front = shown[off <= off.min() + FRONT_DEEP_M]
+    front = shown[at[off <= off.min() + FRONT_DEEP_M]]
     return max(float(np.nanmax(front)), floor - SUNK_M) if np.isfinite(front).any() else floor
 
 
@@ -837,11 +878,7 @@ def _below(e0, n0, e1, n1, base, floor, bays: int, p: Plan, along, shown) -> lis
     length: bay by bay, each storey's own floor LOWER_CLEAR_M over the highest ground there."""
     if p.wall in SHED_WALLS + FACTORY_WALLS or floor - base < p.storey_m:
         return [(0.0, 1.0, 0)]
-    d = np.array([e1 - e0, n1 - n0])
-    t = (along - [e0, n0]) @ d / (d @ d)
-    on = np.flatnonzero((np.hypot(*(along - [e0, n0] - np.outer(t, d)).T) < 0.05) & (t > -1e-6) & (t < 1 + 1e-6))
-    on = on[np.argsort(t[on])]
-    at, high = t[on], shown[on]
+    at, high = _ground_along(e0, n0, e1, n1, along, shown)
     cuts = np.linspace(0.0, 1.0, bays + 1)
     out: list[tuple[float, float, int]] = []
     for a, b in zip(cuts, cuts[1:]):
@@ -855,36 +892,98 @@ def _below(e0, n0, e1, n1, base, floor, bays: int, p: Plan, along, shown) -> lis
     return out
 
 
-def _walls(ring, base, floor, eave, p: Plan, group, ac, ac_dir, along, shown) -> None:
+def _ground_along(e0, n0, e1, n1, along, shown) -> tuple[np.ndarray, np.ndarray]:
+    """The ground as shown at the points `along` a building's walls that are on one of them: how far along it (0 to 1), and
+    how high."""
+    d = np.array([e1 - e0, n1 - n0])
+    t = (along - [e0, n0]) @ d / (d @ d)
+    on = np.flatnonzero((np.hypot(*(along - [e0, n0] - np.outer(t, d)).T) < 0.05) & (t > -1e-6) & (t < 1 + 1e-6))
+    on = on[np.argsort(t[on])]
+    return t[on], shown[on]
+
+
+def _walls(ring, base, floor, eave, p: Plan, group, ac, ac_dir, along, shown, doors: dict | None = None) -> int:
     """Outward-facing walls (the exterior ring is counter-clockwise): the part below the floor, the street storey, then
     the upper storeys one texture row each. Below the floor are as many storeys as the slope leaves room for (`_below`,
     from the ground as shown at the points `along` the walls), then the base: plain brick, or a shop's or an
-    office's low one, and a shed's or a factory's, the texture's plinth band."""
-    street = floor + p.ground_m
+    office's low one, and a shed's or a factory's, the texture's plinth band. `doors`: the garage doors, by the corner their
+    wall starts at. Returns how many of them it drew."""
+    street, drawn = floor + p.ground_m, 0
     for e0, n0, e1, n1, length in _edges(ring):
         out_n = ac_dir((n1 - n0) / length, -(e1 - e0) / length, 0.0)
-        (look, u1), (upper, wide) = _face(p.street_wall, length), _face(p.wall, length)
-        g = group("wall", look)
-        if floor - base > 0.01:
-            for a, b, storeys in _below(e0, n0, e1, n1, base, floor, max(int(wide), 1), p, along, shown):
-                (ea, na), (eb, nb) = ((e0 + (e1 - e0) * f, n0 + (n1 - n0) * f) for f in (a, b))
-                foot = floor - storeys * p.storey_m
-                plain, uvs = g, [(0.0, PLINTH_V[1]), (u1, PLINTH_V[1]), (u1, PLINTH_V[0]), (0.0, PLINTH_V[0])]
-                if p.wall in HOUSE_WALLS or foot - base > BASE_FROM_M and p.wall not in SHED_WALLS + FACTORY_WALLS:
-                    ua, ub, v = a * length / BAY_M[BASE], b * length / BAY_M[BASE], (foot - base) / BASE_COURSES_M
-                    plain, uvs = group("wall", BASE), [(ua, v), (ub, v), (ub, 0.0), (ua, 0.0)]
-                plain.quad(ac(ea, na, base), ac(eb, nb, base), ac(eb, nb, foot), ac(ea, na, foot), out_n, uvs)
-                if storeys:
-                    group("wall", upper).quad(
-                        ac(ea, na, foot), ac(eb, nb, foot), ac(eb, nb, floor), ac(ea, na, floor), out_n,
-                        [(a * wide, storeys), (b * wide, storeys), (b * wide, 0.0), (a * wide, 0.0)])
-        top = min(street, eave)
-        g.quad(ac(e0, n0, floor), ac(e1, n1, floor), ac(e1, n1, top), ac(e0, n0, top), out_n,
-               [(0.0, 1.0), (u1, 1.0), (u1, 1.0 - (top - floor) / p.ground_m), (0.0, 1.0 - (top - floor) / p.ground_m)])
+        runs = [(e0, n0, e1, n1, length)]
+        door = doors.get((float(e0), float(n0))) if doors and p.street_wall in HOUSE_WALLS + SHED_WALLS else None
+        if door is not None:
+            top = min(street, eave)
+            foot, head = _door_heights(door, length, *_ground_along(e0, n0, e1, n1, along, shown), top)
+            if head - foot >= garage_doors.LOWEST_M:
+                e, n = ((lambda m, a=a, b=b: a + (b - a) * m / length) for a, b in ((e0, e1), (n0, n1)))
+                runs = [(e(a), n(a), e(b), n(b), b - a) for a, b in ((0.0, door.a), (door.b, length)) if b - a >= 0.05]
+                _door(door, e, n, base, foot, head, floor, top, p, group, ac, out_n)
+                drawn += 1
+        for run in runs:
+            _street_wall(*run, base, floor, min(street, eave), p, group, ac, out_n, along, shown)
         if eave > street + 0.01:
             rows = (eave - street) / p.storey_m
+            upper, wide = _face(p.wall, length)
             group("wall", upper).quad(ac(e0, n0, street), ac(e1, n1, street), ac(e1, n1, eave), ac(e0, n0, eave), out_n,
                                       [(0.0, rows), (wide, rows), (wide, 0.0), (0.0, 0.0)])
+    return drawn
+
+
+def _door_heights(door, length: float, at: np.ndarray, high: np.ndarray, top: float) -> tuple[float, float]:
+    """The foot and head of a garage door: on the highest ground across it, and no nearer than 0.1 m to the wall's top."""
+    ends = np.array([door.a, door.b]) / length
+    ok = np.isfinite(high)
+    if not ok.any():
+        return 0.0, 0.0
+    between = high[ok & (at > ends[0]) & (at < ends[1])]
+    foot = float(max(np.interp(ends, at[ok], high[ok]).max(), between.max(initial=-np.inf)))
+    return foot, min(foot + garage_doors.HEIGHT_M, top - 0.1)
+
+
+def _door(door, e, n, base, foot, head, floor, top, p: Plan, group, ac, out_n) -> None:
+    """A garage door, and the wall over and under it, with no window in it."""
+    look, wide = p.street_wall, door.b - door.a
+
+    def band(material: str, low: float, high: float, u1: float, v0: float, v1: float) -> None:
+        if high - low > 0.01:
+            group("wall", material).quad(ac(e(door.a), n(door.a), low), ac(e(door.b), n(door.b), low),
+                                         ac(e(door.b), n(door.b), high), ac(e(door.a), n(door.a), high), out_n,
+                                         [(0.0, v0), (u1, v0), (u1, v1), (0.0, v1)])
+
+    for low, high in ((base, min(foot, floor)), (head, floor)):
+        if look in HOUSE_WALLS:
+            band(BASE, low, high, wide / BAY_M[BASE], (high - low) / BASE_COURSES_M, 0.0)
+        else:
+            band(look, low, high, _bays(wide, BAY_M[look])[1], PLINTH_V[1], PLINTH_V[0])
+    low = max(head, floor)
+    band(_plain(look), low, top, wide / BAY_M[look], 1.0 - (low - floor) / p.ground_m, 1.0 - (top - floor) / p.ground_m)
+    u0, u1 = ((door.colour + x) / len(garage_doors.COLOURS) for x in (0.02, 0.98))
+    group("wall", GARAGE_DOOR).quad(
+        ac(e(door.a), n(door.a), foot), ac(e(door.b), n(door.b), foot), ac(e(door.b), n(door.b), head),
+        ac(e(door.a), n(door.a), head), out_n, [(u0, 1.0), (u1, 1.0), (u1, 0.0), (u0, 0.0)])
+
+
+def _street_wall(e0, n0, e1, n1, length, base, floor, top, p: Plan, group, ac, out_n, along, shown) -> None:
+    """A run of a wall, from its foot to the top of the street storey."""
+    (look, u1), (upper, wide) = _face(p.street_wall, length), _face(p.wall, length)
+    g = group("wall", look)
+    if floor - base > 0.01:
+        for a, b, storeys in _below(e0, n0, e1, n1, base, floor, max(int(wide), 1), p, along, shown):
+            (ea, na), (eb, nb) = ((e0 + (e1 - e0) * f, n0 + (n1 - n0) * f) for f in (a, b))
+            foot = floor - storeys * p.storey_m
+            plain, uvs = g, [(0.0, PLINTH_V[1]), (u1, PLINTH_V[1]), (u1, PLINTH_V[0]), (0.0, PLINTH_V[0])]
+            if p.wall in HOUSE_WALLS or foot - base > BASE_FROM_M and p.wall not in OWN_FOOT:
+                ua, ub, v = a * length / BAY_M[BASE], b * length / BAY_M[BASE], (foot - base) / BASE_COURSES_M
+                plain, uvs = group("wall", BASE), [(ua, v), (ub, v), (ub, 0.0), (ua, 0.0)]
+            plain.quad(ac(ea, na, base), ac(eb, nb, base), ac(eb, nb, foot), ac(ea, na, foot), out_n, uvs)
+            if storeys:
+                group("wall", upper).quad(
+                    ac(ea, na, foot), ac(eb, nb, foot), ac(eb, nb, floor), ac(ea, na, floor), out_n,
+                    [(a * wide, storeys), (b * wide, storeys), (b * wide, 0.0), (a * wide, 0.0)])
+    g.quad(ac(e0, n0, floor), ac(e1, n1, floor), ac(e1, n1, top), ac(e0, n0, top), out_n,
+           [(0.0, 1.0), (u1, 1.0), (u1, 1.0 - (top - floor) / p.ground_m), (0.0, 1.0 - (top - floor) / p.ground_m)])
 
 
 def _plain(look: str) -> str:

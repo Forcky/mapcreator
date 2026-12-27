@@ -47,7 +47,8 @@ so from the route you see its back beside the closure; a closure's own signs and
 - **Beside a side road:** `SIDE_OFFSET_M` beyond its carriageway at the node (further out where its stub's paved
   edge is wider, by at most `SIDE_WIDER_M`), and outside its stub's paved outline, flares included, by
   `SIDE_CLEAR_M`, which keeps it clear of the closure's tape and boards (they reach `stub_closures.VERGE_SPAN_M` onto
-  the verge); outside every other side road's and driveway's, and clear of the route's edge by `SIGN_OFFSET_M`. One
+  the verge); outside every other side road's and driveway's, clear of the route's edge by `SIGN_OFFSET_M`, and off the
+  road as built by `ROAD_CLEAR_M` (between two side roads that leave together it's paved, in neither's outline). One
   that can't stand there moves out along the side road by at most `MAX_SHIFT_M`. Only on a side road with a stub:
   one left out (or never drawn) gets none, nor a ONE WAY facing it.
 - **Posts:** a sign within `SNAP_M` of a signal, mast or blade post (`signals.Built.posts`) goes on that post, as
@@ -103,6 +104,7 @@ SIGN_OFFSET_M = 1.0  # beyond the route's edge, as the blades' own posts (`signa
 SIDE_OFFSET_M = 1.5  # beyond a side road's carriageway
 SIDE_CLEAR_M = 1.3  # outside a stub's paved outline: past the closure's lines, which reach 1 m onto the verge
 SIDE_WIDER_M = 3.0  # a stub's paved edge may lie this much beyond its mapped width: the sign moves out with it
+ROAD_CLEAR_M = 0.5  # off the road as built
 MAX_SHIFT_M = 15.0  # how far a sign may move to stand clear (`signals.MAX_SHIFT_M`)
 STEP_M = 0.5
 SNAP_M = 1.0  # a sign this near a post goes on it
@@ -1139,7 +1141,7 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
             places = [(1.0, outs), (-1.0, outs)]
         for lateral, faces in places:
             got = _beside(line, float(rec.get("d_m") or 0.0), m.half_m, lateral, FACES[kind][2], faces, registry,
-                          keep, tree, half_max, height)
+                          keep, tree, half_max, height, road_height=road_height)
             if got is None:
                 left_out(rec, "no_clear_place")
                 continue
@@ -1208,7 +1210,17 @@ def _at(line: np.ndarray, d: float) -> tuple[np.ndarray, np.ndarray]:
     return line[i] + t * (d - s[i]), t
 
 
-def _beside(line, d0, half, lateral, h_sign, faces, registry: _Posts, keep, tree, half_max, height, top=None):
+def _on_road(xy: np.ndarray, road_height: Callable | None) -> np.ndarray:
+    """Which of the points have the road as built (`road_height`: NaN off it) under them or within ROAD_CLEAR_M."""
+    if road_height is None or not len(xy):
+        return np.zeros(len(xy), bool)
+    round_it = np.array([[0.0, 0.0], [1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]]) * ROAD_CLEAR_M
+    at = (xy[:, None, :] + round_it[None]).reshape(-1, 2)
+    return np.isfinite(road_height(at[:, 0], at[:, 1])).reshape(len(xy), -1).any(axis=1)
+
+
+def _beside(line, d0, half, lateral, h_sign, faces, registry: _Posts, keep, tree, half_max, height, top=None,
+            road_height=None):
     """A post beside a side road (module docstring): `lateral` +1 on the left of its outward line, -1 on the right,
     from `d0` metres out, moving out by at most MAX_SHIFT_M; with room for a sign `h_sign` tall facing each of
     `faces` (+1 outwards, -1 back towards the route). Returns (post, bottom, outward direction there) or None."""
@@ -1218,13 +1230,13 @@ def _beside(line, d0, half, lateral, h_sign, faces, registry: _Posts, keep, tree
         p, t = _at(line, d)
         across = np.array([-t[1], t[0]]) * lateral
         # The nearest place out from the side road's line that's clear of its paved outline (a stub can be wider than
-        # its mapped width), by at most SIDE_WIDER_M more.
-        q = None
-        for x in np.arange(half + SIDE_OFFSET_M, half + SIDE_OFFSET_M + SIDE_WIDER_M + 1e-9, STEP_M / 2):
-            c = p + across * x
-            if keep is None or not shapely.contains_xy(keep, c[0], c[1]):
-                q = c
-                break
+        # its mapped width) and of the road as built, by at most SIDE_WIDER_M more.
+        beyond = half + SIDE_OFFSET_M
+        out = p + across * np.arange(beyond, beyond + SIDE_WIDER_M + 1e-9, STEP_M / 2)[:, None]
+        if keep is not None:
+            out = out[~shapely.contains_xy(keep, out[:, 0], out[:, 1])]
+        out = out[~_on_road(out, road_height)]
+        q = out[0] if len(out) else None
         ok = q is not None
         if ok:
             gap, i = tree.query(q)

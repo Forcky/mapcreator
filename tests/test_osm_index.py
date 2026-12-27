@@ -256,12 +256,14 @@ COUNTS = {"roads": 6, "buildings": 3, "power_lines": 3, "railways": 3, "paths": 
           "raceways": 0, "venue_ways": 0, "skipped": 3, "road_nodes": 4,
           "bus_stops": 2, "turn_bans": 2, "water": 0, "river": 0, "crop": 0, "tree_row": 0, "tree": 0, "pitch": 0,
           "landmark": 0,
-          "fuel": 0, "car_park": 0, "barrier": 0, "street_lamp": 0}
+          "fuel": 0, "car_park": 0, "barrier": 0, "street_lamp": 0, "place": 0,
+          "platform": 1, "road_barrier": 0, "playground": 0, "shelter": 0, "street_item": 0, "memorial": 0, "rest_area": 0,
+          "speed_camera": 0, "bare_ground": 0}
 
 
 def test_build_keeps_drivable_roads_and_closed_buildings(extract, tmp_path):
     counts = index.build_index(extract, tmp_path / "out.sqlite", reader="xml")
-    # Skipped: the unclosed building, the power=cable way and the platform.
+    # Skipped: the unclosed building, the power=cable way and the platform, which is kept as a feature.
     assert counts == COUNTS
     rows = {r[0]: r for r in _ways_table(tmp_path / "out.sqlite")}
     assert {i for i, r in rows.items() if r[1] == "road"} == {10, 11, 12, 14, 15, 56}
@@ -377,6 +379,11 @@ def test_pyosmium_builds_the_same_index_from_xml_and_pbf(extract, osm_index, tmp
         assert index.street_details(out, FAR_AND_NEAR) == index.street_details(osm_index, FAR_AND_NEAR)
         assert index.metadata(out)["reader"].startswith("pyosmium ")
     assert index.metadata(tmp_path / "fixture.osm.pbf.sqlite")["osm_timestamp"] == "2026-11-01T20:21:02Z"
+    # Every way of keeping the nodes' locations gives the same index.
+    for store in ("flex_mem", f"sparse_file_array,{tmp_path / 'nodes.bin'}"):
+        out = tmp_path / "store.sqlite"
+        assert index.build_index(pbf, out, reader="osmium", locations=store) == COUNTS
+        assert _ways_table(out) == expected
 
 
 def test_command_line_builds_and_queries(extract, tmp_path, capsys):

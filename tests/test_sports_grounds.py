@@ -1,6 +1,7 @@
 """Sports grounds (`core.sports_grounds`): their ground, posts, nets and lines, and OSM's from the index."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -9,8 +10,9 @@ from pyproj import Transformer
 
 from mapcreator import config
 from mapcreator.core import grass, paved, validate
+from mapcreator.core import mapped_fences as mf
 from mapcreator.core import sports_grounds as sg
-from mapcreator.core.scene import LocalFrame
+from mapcreator.core.scene import LocalFrame, Mesh
 from mapcreator.pipeline import mesh_stage
 from mapcreator.providers.base import LONLAT_CRS
 from mapcreator.providers.osm import features, index, sports
@@ -181,6 +183,80 @@ def test_a_source_that_fails_costs_the_sports_grounds_not_the_track():
 
     assert mesh_stage.mapped_sports_grounds(Region, None, ROAD) == []
     assert mesh_stage.mapped_sports_grounds(object(), None, ROAD) == []
+
+
+# -- a tennis court's fence --------------------------------------------------------------------------------------------
+
+def fenced(*pitches, mapped=()):
+    return sg.fences(sg.settled(list(pitches), ROAD), list(mapped))
+
+
+def test_a_tennis_court_gets_a_fence_a_usual_distance_out():
+    (ring,) = fenced(sg.Pitch(box(23.8, 11.0), ("tennis",)))
+    assert ring.is_ring
+    west, south, east, north = ring.bounds
+    assert east - west == pytest.approx(23.77 + 2 * 5.9) and north - south == pytest.approx(10.97 + 2 * 3.3)
+
+
+def test_an_area_mapped_to_its_fence_has_it_on_its_edge():
+    area = box(36.0, 34.0)  # two courts side by side
+    (ring,) = fenced(sg.Pitch(area, ("tennis",)))
+    assert ring.hausdorff_distance(area.exterior) < 0.01
+
+
+def test_courts_in_a_row_share_one():
+    row = [sg.Pitch(box(11.0, 23.8, x=x), ("tennis",)) for x in (0, 15, 30, 90)]
+    a, b = sorted(fenced(*row), key=lambda f: f.bounds[0])
+    assert a.bounds[2] - a.bounds[0] == pytest.approx(30 + 11 + 2 * 3.3, abs=0.1) and a.is_ring and b.is_ring
+    assert b.bounds[2] - b.bounds[0] == pytest.approx(10.97 + 2 * 3.3)
+
+
+def test_a_mapped_fence_is_the_court_s_own():
+    court = sg.Pitch(box(23.8, 11.0), ("tennis",))
+    ring = court.shape.buffer(4.0, join_style="mitre").exterior
+    assert fenced(court, mapped=[ring]) == []
+    # Behind one end only, it's left to stand and the rest goes up.
+    (rest,) = fenced(court, mapped=[shapely.LineString([(E0 - 6, N0 + 15), (E0 - 6, N0 + 36)])])
+    assert not rest.is_ring and 60 < rest.length < 100 and rest.bounds[0] > E0 - 5
+
+
+@pytest.mark.parametrize("pitch", [
+    sg.Pitch(box(30.5, 15.3), ("netball",)),
+    sg.Pitch(box(30.5, 15.3), ("tennis", "netball")),  # a school's
+    sg.Pitch(box(8.0, 5.0), ("tennis",)),  # a hitting wall's
+])
+def test_nothing_else_gets_one(pitch):
+    assert fenced(pitch) == [] and sg.run_offs(sg.settled([pitch], ROAD), shapely.LineString(ROAD)) == []
+
+
+def test_the_ground_inside_it_is_paved_as_the_court_is():
+    row = sg.settled([sg.Pitch(box(11.0, 23.8, x=x, y=12.0), ("tennis",)) for x in (0, 15)], ROAD)
+    street = box(4.0, 60.0, x=30.0, y=0.0)
+    (one,) = sg.run_offs(row, shapely.LineString(ROAD), [street])
+    whole = shapely.union_all([one.shape, *(p.shape for p in row)])
+    assert one.ground == sg.COURT and not any(one.shape.intersection(p.shape).area > 0.01 for p in row)
+    assert whole.bounds[1] - N0 == pytest.approx(sg.ROADSIDE_M) and whole.bounds[2] - E0 == pytest.approx(29.3, abs=0.1)
+    (cut,) = sg.run_offs(row, shapely.LineString(ROAD), [box(4.0, 60.0, x=28.0, y=0.0)])
+    assert cut.shape.bounds[2] - E0 == pytest.approx(28.0)
+    # A court mapped to its fence is all there already.
+    assert sg.run_offs([sg.Pitch(box(36.0, 17.0), ("tennis",), sg.COURT)], shapely.LineString(ROAD)) == []
+
+
+def test_the_mesh_stage_builds_it_three_metres_high_and_not_as_a_mapped_one():
+    s = np.arange(501.0)
+    c = {"s": s, "xy": np.column_stack([E0 - 200 + s, np.full(501, N0)]), "heading": np.zeros(501)}
+    sec = {"half_left": np.full(501, 3.5), "half_right": np.full(501, 3.5)}
+    region = SimpleNamespace(buildings=None, fences=None,
+                             sports_grounds=lambda bbox, settings: [sg.Pitch(box(23.8, 11.0), ("tennis",))])
+    e, n = np.array([-300.0, 400.0, 400.0, -300.0]), np.array([-200.0, -200.0, 200.0, 200.0])
+    grass_ = Mesh("1GRASS_00_00", "g", FRAME.to_ac(E0 + e, N0 + n, np.zeros(4)), np.tile([0.0, 1.0, 0.0], (4, 1)),
+                  np.zeros((4, 2)), np.array([[0, 1, 2], [0, 2, 3]]))
+    built, wires = mesh_stage._mapped_fences(region, None, c, sec, None, FRAME, "vic", [grass_], zones=[],
+                                             blocked=np.zeros(501, bool))
+    (mesh_,) = [m for m in built.meshes if m.renderable]
+    assert np.ptp(mesh_.positions[:, 1]) == pytest.approx(3.0 + mf.SINK_M, abs=0.01)
+    assert built.stats["mapped"] == 0 and built.lines == [] and wires == []
+    assert built.stats["made_up_m"] == pytest.approx(2 * (23.77 + 11.8 + 10.97 + 6.6), abs=0.5)
 
 
 # -- OSM's -------------------------------------------------------------------------------------------------------------
