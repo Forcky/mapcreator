@@ -91,7 +91,7 @@ def test_garden_trees_change_no_other_tree(tmp_path):
     def place(name, **kw):
         out = tmp_path / name
         out.mkdir()
-        names, _, _ = scenery_stage._tree_fx(trees, np.zeros(n), Frame(), np.random.default_rng(5), out, families, **kw)
+        names, _, _, _ = scenery_stage._tree_fx(trees, np.zeros(n), Frame(), np.random.default_rng(5), out, families, **kw)
         p = np.load(out / "treefx" / "placement.npz")
         return np.array(names)[p["model"]], p["angle"], p["width"]
 
