@@ -12,6 +12,7 @@ import types
 import zipfile
 from collections import Counter
 from collections.abc import Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 
 import numpy as np
 import shapely
@@ -134,45 +135,51 @@ def _preview_raster(dem, frame, pframe, road_xy) -> tuple[np.ndarray, np.ndarray
     return package.hillshade(heights, cell), fade
 
 
+def _dds(settings: Settings, name: str, fmt: str, src: str | None, cut_out: bool,
+         uprights: tuple[float, float] | None = None) -> bytes:
+    """One texture as it's embedded: the PNG `src`, or without one the procedural library's `name`. `uprights`: the part
+    of a cut-out's height that shows upright bars (`textures.to_dds`)."""
+    if src is None:
+        return drawn_once.kept(settings, f"{name}_{fmt}.dds", lambda: textures.to_dds(textures.LIBRARY[name](), fmt))
+    from PIL import Image
+
+    with Image.open(src) as im:
+        # A cut-out's clear pixels take its own colour at every size, as the trees' leaves do.
+        return textures.to_dds(im, fmt, fill=sprites.solid_fill if cut_out else None, uprights=uprights)
+
+
 def _materials_and_textures(settings: Settings, scenes: list[Scene]):
     """KN5 materials and embedded DDS textures for every material used by the scenes.
 
     A scene texture is either a PNG the scenery stage wrote, or a name from the
     procedural library. Alpha-tested materials get DXT5 and ksPerPixelAT;
-    everything else gets DXT1 and ksPerPixel. The library's are drawn once for every track (`pipeline.drawn_once`).
+    everything else gets DXT1 and ksPerPixel. The library's are drawn once for every track (`pipeline.drawn_once`),
+    and as many at a time as there are CPUs: a country road's first build has 20 of them, a second each.
     """
-    tex: dict[str, bytes] = {}
+    tex: dict[str, Future[bytes]] = {}
     mats: list[kn5.Kn5Material] = []
     index: dict[str, int] = {}
-    for scene in scenes:
-        for name, mat in scene.materials.items():
-            if name in index:
-                continue
-            alpha, blend = mat.kind == "alpha_test", mat.kind == "alpha_blend"
-            fmt = "DXT5" if alpha or blend else "DXT1"
-            tex_name = f"{mat.texture}.dds"
-            if tex_name not in tex:
-                src = scene.textures.get(mat.texture)
-                if src is not None:
-                    from PIL import Image
-
-                    with Image.open(src) as im:
-                        # A cut-out's clear pixels take its own colour at every size, as the trees' leaves do.
-                        tex[tex_name] = textures.to_dds(im, fmt, fill=sprites.solid_fill if alpha else None,
-                                                         uprights=mat.uprights)
-                else:
-                    tex[tex_name] = drawn_once.kept(settings, f"{mat.texture}_{fmt}.dds",
-                                                    lambda: textures.to_dds(textures.LIBRARY[mat.texture](), fmt))
-            props = dict(mat.properties or MATERIAL_PROPS.get(name, MATERIAL_PROPS.get(name.split("_")[0],
-                                                                                       MATERIAL_PROPS["walls"])))
-            props |= {"ksEmissive": (0.0, 0.0, 0.0), "ksAlphaRef": ALPHA_REF if alpha else 0.0}
-            if blend:
-                props["alpha"] = 1.0  # ksPerPixelAlpha's own: scales the texture's alpha
-            index[name] = len(mats)
-            shader = "ksPerPixelAT" if alpha else "ksPerPixelAlpha" if blend else "ksPerPixel"
-            mats.append(kn5.Kn5Material(name=name, shader=shader, properties=props, textures={"txDiffuse": tex_name},
-                                        alpha_tested=alpha, blend=1 if blend else 0))
-    return tex, mats, index
+    with ThreadPoolExecutor(cpus.count()) as pool:
+        for scene in scenes:
+            for name, mat in scene.materials.items():
+                if name in index:
+                    continue
+                alpha, blend = mat.kind == "alpha_test", mat.kind == "alpha_blend"
+                tex_name = f"{mat.texture}.dds"
+                if tex_name not in tex:
+                    tex[tex_name] = pool.submit(_dds, settings, mat.texture, "DXT5" if alpha or blend else "DXT1",
+                                                scene.textures.get(mat.texture), alpha, mat.uprights)
+                props = dict(mat.properties or MATERIAL_PROPS.get(name, MATERIAL_PROPS.get(name.split("_")[0],
+                                                                                           MATERIAL_PROPS["walls"])))
+                props |= {"ksEmissive": (0.0, 0.0, 0.0), "ksAlphaRef": ALPHA_REF if alpha else 0.0}
+                if blend:
+                    props["alpha"] = 1.0  # ksPerPixelAlpha's own: scales the texture's alpha
+                index[name] = len(mats)
+                shader = "ksPerPixelAT" if alpha else "ksPerPixelAlpha" if blend else "ksPerPixel"
+                mats.append(kn5.Kn5Material(name=name, shader=shader, properties=props,
+                                            textures={"txDiffuse": tex_name}, alpha_tested=alpha,
+                                            blend=1 if blend else 0))
+    return {name: made.result() for name, made in tex.items()}, mats, index
 
 
 def _tunnel_materials(meshes: list, mats: list[kn5.Kn5Material], index: dict[str, int]) -> None:
