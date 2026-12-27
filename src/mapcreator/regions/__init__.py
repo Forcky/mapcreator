@@ -101,6 +101,10 @@ class Region:
     # back edge on a kerbed town road (`core.kerbs`). Without them, footpaths take the standard widths.
     parcels: Callable[[tuple, Settings], list] | None = None
     parcels_attribution: Attribution | None = None
+    # What the bridges in a bbox are built of, from a road authority's register, as `core.timber_bridges.styles` takes
+    # them; or None. The route's own timber bridges are drawn as timber.
+    bridge_register: Callable[[tuple, Settings], list[dict]] | None = None
+    bridge_register_attribution: Attribution | None = None
     # The councils' own kerb lines for a list of bboxes (`providers.councils.kerb_lines.KerbLines`), or None: they set
     # where a town road's kerb stands, where they have one (`core.kerbs`). The callable returns None without a mirror.
     kerb_lines: Callable[[list, Settings], object] | None = None
@@ -1648,6 +1652,35 @@ def _mainland_parcels(epsg: int) -> Callable[[tuple, Settings], object]:
     return parcels
 
 
+def _qld_bridges(epsg: int) -> Callable[[tuple, Settings], list[dict]]:
+    """The register of bridges on Queensland's State roads (`providers.qld.state_bridges`), where a box touches
+    Queensland; none elsewhere, or where the service fails (logged): those bridges keep the generic look."""
+
+    def register(bbox: tuple, settings: Settings) -> list[dict]:
+        from mapcreator.providers.qld import state_bridges
+        from mapcreator.regions import states
+
+        x0, y0, x1, y1 = bbox
+        lon, lat = Transformer.from_crs(epsg, LONLAT_CRS, always_xy=True).transform(
+            [x0, x1, x1, x0, (x0 + x1) / 2], [y0, y0, y1, y1, (y0 + y1) / 2])
+        if not states.may_be_in(states.QUEENSLAND, lon, lat):
+            return []
+        try:
+            return state_bridges.bridges(bbox, epsg, settings)
+        except Exception as e:  # noqa: BLE001 - the generic bridge stands in
+            log.warning("%s unavailable (%s: %s); its bridges keep the generic look", state_bridges.SOURCE,
+                        type(e).__name__, e)
+            return []
+
+    return register
+
+
+def _qld_bridges_attribution() -> Attribution:
+    from mapcreator.providers.qld.state_bridges import ATTRIBUTION
+
+    return ATTRIBUTION
+
+
 def _mainland_road_points() -> tuple:
     """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South
     Wales, and Victoria (gates and cattle grids)."""
@@ -1736,6 +1769,8 @@ def australia(zone: int) -> Region:
                   house_drives=True, yard_fences=True, letterboxes=True,
                   buildings_credits=_mainland_buildings_credits(),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
+                  bridge_register=_qld_bridges(epsg) if zone in (54, 55, 56) else None,
+                  bridge_register_attribution=_qld_bridges_attribution() if zone in (54, 55, 56) else None,
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
                   traced_lights=_osm_street_lights(epsg),
                   places=_osm_places(epsg), places_ahead=_osm_places_ahead(epsg), school_zone_end_signs=_in_nsw(epsg),

@@ -61,6 +61,7 @@ from mapcreator.core import stone_arches
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import banks, validate
+from mapcreator.core import timber_bridges
 from mapcreator.core import water as water_core
 from mapcreator.core.layout import layouts_for
 from mapcreator.core.scene import LocalFrame, Material, Scene
@@ -446,6 +447,28 @@ def masonry(c, runs: list[dict], region) -> dict[int, dict]:
     if not rows:
         return {}
     return stone_arches.styles(c, runs, rows, masonry_bridges.near(region.to_xy(), np.asarray(c["xy"], float)))
+
+
+def timber(c, region, settings: Settings) -> dict[int, dict]:
+    """Which of the route's own bridges the region's register says are timber (`timber_bridges.styles`)."""
+    rows = bridges_core.rows(c)
+    if not rows or region.bridge_register is None:
+        return {}
+    at = np.concatenate([np.asarray(c["xy"], float)[i0:i1 + 1] for i0, i1 in rows])
+    near = 2 * timber_bridges.MATCH_M
+    return timber_bridges.styles(c, rows, region.bridge_register((*(at.min(axis=0) - near), *(at.max(axis=0) + near)),
+                                                                 settings))
+
+
+def _combined_bridges(c, of_timber: dict[int, dict], region) -> list[combined.Item]:
+    """The route's own bridges, OpenStreetMap's, with what the register says of them, for the track's combined data
+    (`core.combined`)."""
+    s = np.asarray(c["s"], float)
+    return [combined.Item(combined.along(c["xy"], s, s[a], s[b]),
+                          [OSM] + [region.bridge_register_attribution] * (a in of_timber),
+                          {"from_m": round(float(s[a]), 1), "to_m": round(float(s[b]), 1),
+                           **({"material": "timber", "name": of_timber[a]["name"]} if a in of_timber else {})})
+            for a, b in bridges_core.rows(c)]
 
 
 def built_bridges(work: WorkDir) -> list[dict]:
@@ -1692,9 +1715,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     under = bridges_core.under_stations(c, crossed_under)
     # Its piers keep off every road, railway and path crossing under it, drawn or not (`bridges.pier_keep_out`).
     deck_half = np.maximum(sec["half_left"], sec["half_right"]) + bridges_core.KERB_M + bridges_core.PARAPET_W
+    of_timber = timber(c, region, settings)
+    combined.write(work.stage(STAGE), "bridges", _combined_bridges(c, of_timber, region), region.to_lonlat())
     bridge_plan = bridges_core.plan(c, mouths=planned_mouths, names=[r["tags"].get("name") for r in runs],
                                     under=under, keep_out=bridges_core.pier_keep_out(c, crossed_under, deck_half),
-                                    masonry=masonry(c, runs, region))
+                                    masonry=masonry(c, runs, region),
+                                    timber=of_timber)
     decks = bridges_core.Decks(bridge_plan, c, sec, planned_mouths)
     decks = decks if decks else None  # nothing to build: no bridge, and no fill to batter
     # The route's own tunnels (`core.tunnels`): a covered box each, clear of the same mouths; one left an open cutting
@@ -2449,6 +2475,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             # The retaining walls' faces (`core.retaining_walls`).
             **{name: Material(name, texture=texture, properties=props)
                for name, texture, props in retaining_walls.LOOKS.values() if name in used},
+            # The timber ones' planks, logs and white paint (`core.timber_bridges`).
+            **{name: Material(name, texture=texture, properties=props)
+               for name, (texture, props) in timber_bridges.MATERIAL_TABLE.items() if name in used},
             # The terrain's materials: `terrain` alone, or with a vegetation map those of its ground classes, each
             # with its look's texture (the arid look's cut batters are red, `grass.ARID`).
             **{c.material: Material(c.material, texture=look.texture(c)) for c in grass.CLASSES if c.material in used},
@@ -2535,6 +2564,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                  if b.get("masonry", {}).get("by") == "published"]
     if published:  # the old bridges' arch spans
         credits.append(masonry_bridges.attribution(published))
+    if region.bridge_register_attribution is not None and any(b.get("timber") for b in (decks.bridges if decks else ())):
+        credits.append(region.bridge_register_attribution)
     for source in sorted({s for w in water for s in w.sources}):  # "" is the region's own map
         credit = region.waterways_credits.get(source) if source else region.waterways_attribution
         if credit is not None:

@@ -703,6 +703,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        + _sign_notes(work)
                        + _survey_notes(work)
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
+                       + [TIMBER_LINE] * any(b.get("timber") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
                        + [SPECTATORS_LINE] * (crowd_scene is not None)
                        + [landmarks.ATTRIBUTION_NOTE] * (work.root / scenery_stage.STAGE
@@ -1416,6 +1417,11 @@ RACE_ESTIMATES_LINE = ("Some of the race track's details are estimated: where no
 ARCHES_LINE = ("The stone or brick arches under this road's old bridges are partly estimated: their number, spans and "
                "material are as published or mapped where known, and the piers, rise, heights and stonework aren't "
                "measured.")
+
+
+# And of one that crosses a timber bridge (`core.timber_bridges`).
+TIMBER_LINE = ("The timber bridges on this road are listed as timber by the road authority, and drawn to the common "
+               "form in Queensland's maintenance manual: their piers, piles, girders and rails aren't measured.")
 
 
 # And of a track with deciduous trees (`treefx.seasons`).
