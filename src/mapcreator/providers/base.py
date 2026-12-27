@@ -104,6 +104,14 @@ OSM_PARKING = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Sports grounds from the local OSM index (`osm.sports`), with their posts and lines: a Produced Work too.
+OSM_SPORTS = Attribution(
+    dataset="Sports grounds",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 # The streets, driveways, tracks and paths beside the road (`osm.streets`), drawn on the ground: a Produced Work.
 OSM_STREETS = Attribution(
     dataset="Streets, driveways, tracks and paths beside the road",

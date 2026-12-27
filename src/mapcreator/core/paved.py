@@ -43,9 +43,13 @@ class Roofs:
     """Which ground is a city centre's, from building footprints in metres. Worked out a tile at a time, for the tiles
     asked about. `forecourts`: other ground that's paved whatever stands about it, as shapes (petrol stations' and some car
     parks'). `streets`: asphalt (`core.streets`, and car parks). `bare`: the same, unsealed. `lawns`: the ground that isn't a
-    city centre's however much of it is under roofs, or None."""
+    city centre's however much of it is under roofs, or None. `courts`, `ovals`: sports grounds, painted and mown."""
 
-    def __init__(self, footprints, forecourts=(), bare=(), streets=(), lawns=None) -> None:
+    def __init__(self, footprints, forecourts=(), bare=(), streets=(), lawns=None, courts=(), ovals=()) -> None:
+        self.courts = [g for g in courts if not g.is_empty]
+        self._courts = shapely.STRtree(self.courts)
+        self.ovals = [g for g in ovals if not g.is_empty]
+        self._ovals = shapely.STRtree(self.ovals)
         self.lawns = lawns
         if lawns is not None:
             shapely.prepare(lawns)
@@ -85,7 +89,7 @@ class Roofs:
     @property
     def edges(self) -> list[list]:
         """The shapes whose edges the ground is cut along (`mesh.cut_along`), those that lie on top first."""
-        return [self.streets, self.forecourts, self.bare]
+        return [g for g in (self.courts, self.streets, self.forecourts, self.bare, self.ovals) if g]
 
     def on_forecourt(self, xy: np.ndarray) -> np.ndarray:
         """Whether each point is on a petrol station's ground or a paved car park."""
@@ -102,9 +106,18 @@ class Roofs:
         """Whether each point is on asphalt."""
         return _on(self._streets, xy)
 
+    def on_court(self, xy: np.ndarray) -> np.ndarray:
+        """Whether each point is on a painted court."""
+        return _on(self._courts, xy)
+
+    def on_oval(self, xy: np.ndarray) -> np.ndarray:
+        """Whether each point is on a sports ground's grass."""
+        return _on(self._ovals, xy)
+
     def on_yard(self, xy: np.ndarray) -> np.ndarray:
         """Whether each point is on any of them."""
-        return self.on_forecourt(xy) | self.on_street(xy) | _on(self._bare, xy)
+        return (self.on_forecourt(xy) | self.on_street(xy) | _on(self._bare, xy) | self.on_court(xy)
+                | self.on_oval(xy))
 
     def paved(self, xy: np.ndarray) -> np.ndarray:
         """Whether the ground at each point is a city centre's or a forecourt's."""
@@ -119,7 +132,7 @@ class Roofs:
                 continue
             on = np.flatnonzero((tile == key).all(axis=1))
             col, row = np.minimum(((xy[on] - key * TILE_M) / CELL_M).astype(int), len(paved) - 1).T
-            here = paved[row, col]
+            here = paved[row, col] & ~self.on_oval(xy[on])
             if self.lawns is not None:
                 here &= ~shapely.contains_xy(self.lawns, xy[on, 0], xy[on, 1])
             out[on] |= here

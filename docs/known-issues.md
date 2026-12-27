@@ -525,6 +525,16 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **A car park mapped only as a point** (12,600) has nothing.
 - **In a region with no ground classes** a car park has its cars, but no paving and no lines.
 
+## Sports grounds
+
+`core/sports_grounds.py`, `docs/ac-format.md` "Buildings" (Dec 2026). Built and looked at in drawn views on four streets in Geelong, Logan and Casey; not seen in game.
+
+- **To check in game:** the lines from a distance (they're 25 mm over the ground), and whether an oval's green suits the grass round it in every season.
+- **They lie on the ground as the height data has it**, so a court on a slope slopes, and an oval cut into a hill isn't quite level.
+- **No fences are made up** round tennis courts, and no rails round ovals: only those OSM maps are there (`core/mapped_fences.py`).
+- **No floodlights, grandstands, scoreboards or cricket nets' cages.** Baseball diamonds, bowling greens, skate parks and athletics tracks have their ground at most.
+- **In a region with no ground classes** a sports ground has its posts and lines, but no ground of its own.
+
 ## Streets and driveways beside the road
 
 `core/streets.py`, `docs/ac-format.md` "Grass FX" (Dec 2026). Built and looked at in drawn views on ten roads in Melbourne, Geelong, Logan, Adelaide and Sydney, and with footpaths and bike paths on six, two of them in Canberra; not seen in game.
