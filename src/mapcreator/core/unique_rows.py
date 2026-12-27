@@ -8,8 +8,8 @@ MOST = 2**63 - 1  # an int64's
 
 
 def unique_rows(rows: np.ndarray, **wanted) -> np.ndarray | tuple:
-    """`np.unique(rows, axis=0, **wanted)`, where `wanted` is `return_inverse` or `return_counts`. Numpy sorts the rows
-    themselves; here each is made one number first, in the same order, and those are sorted."""
+    """`np.unique(rows, axis=0, **wanted)`, where `wanted` is `return_index`, `return_inverse` or `return_counts`. Numpy
+    sorts the rows themselves; here each is made one number first, in the same order, and those are sorted."""
     if not len(rows):
         return np.unique(rows, axis=0, **wanted)
     code, size = np.zeros(len(rows), np.int64), 1
@@ -22,5 +22,7 @@ def unique_rows(rows: np.ndarray, **wanted) -> np.ndarray | tuple:
                 return np.unique(rows, axis=0, **wanted)
         size *= high - low + 1
         code = code * (high - low + 1) + (column - low)
-    _, first, *rest = np.unique(code, return_index=True, **wanted)
+    _, first, *rest = np.unique(code, **(wanted | {"return_index": True}))
+    if wanted.get("return_index"):
+        rest = [first, *rest]
     return (rows[first], *rest) if rest else rows[first]

@@ -358,6 +358,28 @@ def test_a_side_roads_sign_stands_beside_it_clear_of_its_stub_facing_its_traffic
     assert faces == [] and built.stats["left_out_by_reason"] == {"side_road_without_stub": 2}
 
 
+def test_a_side_roads_sign_stands_off_the_ground_paved_between_two_side_roads(monkeypatch):
+    # Riverway Drive, Townsville, Dec 2026: two side roads leave together and the ground between them is paved, in
+    # neither one's outline. The NO ENTRY stood on it, and its post lost its collider for standing on the road.
+    m = _mouth("L", 200.0, 190.0, 210.0)
+    found = {"signs": [{"kind": "give_way", "on": "side_road", "node": 4, "junction": 0, "at_m": 200.0, "d_m": 5.0,
+                        "xy": [200.0, 5.0], "travel": -math.pi / 2}]}
+    kw = dict(mouths={0: m}, all_mouths=[m], keep_out=[m.corridor(signs.SIDE_CLEAR_M)])
+
+    def paved(east: float, north: float):
+        return lambda e, n: np.where((e > 190) & (e < east) & (n < north), 0.0, np.nan)
+
+    # Paved a little wider than the side road: it stands beyond that.
+    _, faces = _drawn(monkeypatch, found, road_height=paved(205.0, 100.0), **kw)
+    assert [(f["e"], f["n"]) for f in faces] == [(205.5, 5.0)]
+    # Paved too wide for that, 12 m up the side road: it moves out along the side road, past the paving.
+    _, faces = _drawn(monkeypatch, found, road_height=paved(230.0, 12.0), **kw)
+    assert [(f["e"], f["n"]) for f in faces] == [(204.5, 12.5)]
+    # Paved as far as it may move: it isn't put up.
+    built, faces = _drawn(monkeypatch, found, road_height=paved(230.0, 100.0), **kw)
+    assert faces == [] and built.stats["left_out_by_reason"] == {"no_clear_place": 1}
+
+
 def test_one_way_stands_across_from_the_side_road_its_arrow_along_the_flow(monkeypatch):
     m = _mouth("L", 200.0, 190.0, 210.0)
     found = {"signs": [{"kind": "one_way", "on": "route", "node": 2, "junction": 0, "at_m": 200.0, "xy": [200.0, 0.0],
@@ -443,3 +465,9 @@ def test_every_sign_s_face_has_the_one_brightness_at_night():
 
     for part in (furniture, signals, signs, parking, bus_stops):
         assert part.NIGHT_DIFFUSE[part.RETRO_MATERIAL] == furniture.SIGN_FACE_NIGHT < 2.0  # at 2.0 they washed out white
+
+
+def test_the_road_has_no_centre_line_under_a_zebra():
+    s = np.arange(0.0, 101.0)
+    assert np.flatnonzero(signs.zebra_rows([50.2], s)).tolist() == [48, 49, 50, 51, 52]
+    assert not signs.zebra_rows([], s).any()
