@@ -14,7 +14,7 @@ python scripts/add_traffic.py job.json
 The second command takes a few seconds, and writes to `05b_traffic` in the job's work folder:
 
 - a copy of the track, and its zip, with one more layout, `traffic`, made from the forward one. Install it as any other track.
-- `traffic_cars.zip`: 28 cars for the traffic, 11 MB. Unpack it by hand in Assetto Corsa's own folder. CSP comes without cars for its traffic, and downloads its own the first time unless it finds some there. To go back to CSP's, delete the files starting with `mapcreator` in `extension/lua/tools/csp-traffic-tool/data`.
+- `traffic_cars.zip`: 28 cars for the traffic, 1 MB. Unpack it by hand in Assetto Corsa's own folder. CSP comes without cars for its traffic, and downloads its own the first time unless it finds some there. To go back to CSP's, delete the files starting with `mapcreator` in `extension/lua/tools/csp-traffic-tool/data`.
 
 Then in Content Manager:
 
