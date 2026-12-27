@@ -20,14 +20,14 @@ import shapely
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
-from mapcreator.core import canopies, car_parks, combined, house_drives, sports_grounds
+from mapcreator.core import canopies, car_parks, combined, house_drives, sports_grounds, yard_fences
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import police_car
-from mapcreator.core import rail_wires, railways, road_survey, roof_panels, shoulders
+from mapcreator.core import railways, road_survey, roof_panels, shoulders
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import (damp, far_ground, farm_rows, ferns, hold_lines, landmarks, marshal_flags, race, sprites,
@@ -675,7 +675,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                                   (hold_lines.ATTRIBUTION_NOTE, mesh_stage.HOLD_LINES))
                           if (work.root / mesh_stage.STAGE / name).exists()]
                        + [m.ATTRIBUTION_NOTE for m in (bus_stops, speed_humps) if m.MATERIAL in mat_index]
-                       + [m.ATTRIBUTION_NOTE for m in (tram_wires, rail_wires) if m.WIRE_MATERIAL in mat_index]
+                       + [tram_wires.ATTRIBUTION_NOTE] * (tram_wires.WIRE_MATERIAL in mat_index)
                        + _survey_notes(work)
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))
@@ -1398,12 +1398,14 @@ def _farm_note(work: WorkDir) -> tuple:
 
 def _parked_note(work: WorkDir) -> tuple:
     """The same for its car parks' bays, its houses' made-up driveways, the cars on both (`core.car_parks.NOTE`,
-    `core.house_drives.NOTE`), and its sports grounds (`core.sports_grounds.NOTE`)."""
+    `core.house_drives.NOTE`), its sports grounds (`core.sports_grounds.NOTE`) and the fences made up between its houses
+    (`core.yard_fences.NOTE`)."""
     stage = work.root / scenery_stage.STAGE
     parked = (car_parks.NOTE if (stage / scenery_stage.CAR_PARKS).exists() else
               car_parks.CARS_NOTE if (stage / scenery_stage.HOUSE_CARS).exists() else ())
     return (house_drives.NOTE if section_stage.house_drives(work) else ()) + parked + (
-        sports_grounds.NOTE if (stage / scenery_stage.SPORTS).exists() else ())
+        sports_grounds.NOTE if (stage / scenery_stage.SPORTS).exists() else ()) + (
+        yard_fences.NOTE if section_stage.yard_fences(work) else ())
 
 
 class _FarmGround:
