@@ -2,7 +2,8 @@
 Q1-Q7 and Q10): the bay marks, the yellow no-stopping lines and the parking signs, from a council's kerb restrictions
 (the City of Hobart's Road Kerb Use, `providers.councils.kerb_use`; Brisbane City Council's parking lines,
 `providers.councils.parking_lines`; the City of Melbourne's parking bays, `providers.councils.melbourne_bays`; the City of
-Sydney's accessible bays, `providers.councils.sydney_bays`), and the bay marks OSM's `parking:*` gives.
+Sydney's accessible bays, `providers.councils.sydney_bays`; Launceston's and the City of Perth's bays,
+`providers.councils.kerb_bays`), and the bay marks OSM's `parking:*` gives.
 
 **Paint, not parked cars** (Q1): a closed road's kerbs are cleared, so nothing here stands in the road. The marks are
 drawn only, lifted PAINT_LIFT_M over the road and the kerb's channel, which they follow; the drivable road and the
@@ -72,6 +73,8 @@ PRIORITY = ("roadrive", "roanostd", "roaclwy", "roabus", "roabuszon", "roataxi",
             "roameter", "roaptl", "roamptl", "roamp", "roaresp", "roaothp", "parking")
 PARKING = "parking"  # parking, its restriction unknown (a source of paint alone: `providers.councils.parking_lines`)
 BAY_TYPES = frozenset({"roameter", "roaptl", "roadis", "roaldzn", "roamp", "roamptl", "parking"})
+# Bays too, but only where a source says that they're marked: residents' and permit holders'.
+MARKABLE = BAY_TYPES | {"roaresp", "roaothp"}
 RESTRICTIVE = frozenset({"roanostd", "roanoprk", "roaldzn", "roabuszon", "roabus", "roataxi", "roaclwy"})
 OSM_TYPES = {"parallel": "osm_parallel", "diagonal": "osm_diagonal", "perpendicular": "osm_perpendicular"}
 
@@ -250,7 +253,7 @@ def _fit_angles(zones: list[dict], s: np.ndarray, half_l, half_r) -> None:
     width = np.asarray(half_l, float) + np.asarray(half_r, float) + 2 * kc.CHANNEL_M
     taken = {side: np.zeros(len(s)) for side in "LR"}
     for z in zones:
-        if not z.get("lined") or not (z["type"] in BAY_TYPES):
+        if not z.get("lined") or not (z["type"] in MARKABLE):
             continue
         on = (s >= z["from_m"]) & (s <= z["to_m"])
         depth = ANGLE_BAY_DEPTH_M if z.get("angle") else BAY_WIDTH_M
@@ -636,7 +639,7 @@ def paint(b: signals._Builder, zones: list[dict], rb, s: np.ndarray, k: dict, bl
                     out.yellow_m += along(side, t0, t1, YELLOW_OUT_M, LINE_W_M / 2, yellow)
             continue
         kind = z["type"]
-        if not z.get("lined") or not (kind in BAY_TYPES or kind in OSM_TYPES.values()):
+        if not z.get("lined") or not (kind in MARKABLE or kind in OSM_TYPES.values()):
             continue
         angle = z.get("angle") or {"osm_diagonal": 45.0, "osm_perpendicular": 90.0}.get(kind)
         drew = False
