@@ -147,7 +147,7 @@ Tracks (`highway=track`) of any grade from 1 to 5, or not graded, and public ser
 - **Private roads and tracks are refused, roads included.** Where a way's first access key a car obeys (`motorcar`, `motor_vehicle`, `vehicle`, `access`) says `private` or `no`, no route uses it, so a route that ran up a private unclassified road before now goes round, or is refused by name when a point is on it and nothing else is within 150 m. **Except a forestry road closed to other motor vehicles** (the maintainer's decision, 30 Nov 2026; `graph.forestry_closed`): where the first key says `no` and any of the four says `forestry`, as on many Tasmanian forestry tracks (`access=forestry` with `motor_vehicle=no`), it's routed, with the forestry note and the access line. `private`, and `no` with no forestry tag, are still refused.
 - **Blackfish Road runs through Nursery Road** since public service roads are routed. Rally Tasmania's Blackfish stage runs Blackfish Road, a short stretch of Nursery Road and Blackfish Road again. That stretch of Nursery Road is `highway=service` with no `service=*` subtype, `access=forestry` and `motor_vehicle=no` (a forestry road closed to other motor vehicles, so routed with the forestry note), and `surface=paved`, so it's built sealed. `examples/blackfish_road_oldina.json` now runs the whole 4.1 km: 1.3 km of untagged grade 2, 0.7 km of `access=forestry`, about 0.2 km of Nursery Road (sealed, with its 12 m bridge), then 1.9 km of Blackfish Road south, all forestry (OSM data of 11 Dec 2026, from Overpass). The live preview can't follow it (the forestry closed roads below).
 - **Rows of vines, fruit trees and crops are an estimate** (`core.farm_rows`; `docs/ac-format.md`, "Vineyards, orchards and crops"). The land use map says what a paddock grows, so a vineyard is where it really is, but its rows can run the other way. A block split by a track or a dam that isn't mapped is drawn as one. What a cropping paddock holds is made up: stubble, ripe cereal or a green crop, the same in every build and at any time of year. Tasmania's map draws about a third of its crops and orchards from Google Earth or Esri imagery, and those are left as pasture. Hops, flowers, strawberries and glasshouses aren't drawn. On the mainland, where OpenStreetMap has no vineyard or orchard traced, ABARES' 50 m cells give a paddock a rough edge and join two blocks side by side. Vines and fruit trees stay in leaf all year.
-- **Paddock fences are an estimate** (`core.fences`; `docs/ac-format.md`, "Paddock fences"). They follow the property boundary beside the road where the ground behind is pasture or crop. A real fence can stand off its boundary, a paddock can be unfenced, and a farm entrance nobody has mapped gets fenced across. Native grassland gets none, since the map doesn't say whether it's grazed: on Brinktop Road most of 2.7 to 3.5 km is bare for that reason, though a real farm there may well be fenced. On a lane with a narrow reserve the boundary is often on the verge, and the fence is set back to 3 m from the road's edge, so it can stand a little inside the paddock. Every fence is post and wire: no timber rails, stone walls or hedges, and no gates in the gaps left at driveways. There are none in South Australia, Western Australia, the Northern Territory or the ACT (no parcels in use there), nor on the mainland without the ground classes' mirror. They aren't solid.
+- **Paddock fences are an estimate** (`core.fences`; `docs/ac-format.md`, "Paddock fences"). They follow the property boundary beside the road where the ground behind is pasture or crop. A real fence can stand off its boundary, a paddock can be unfenced, and a farm entrance nobody has mapped gets fenced across. Native grassland gets none, since the map doesn't say whether it's grazed: on Brinktop Road most of 2.7 to 3.5 km is bare for that reason, though a real farm there may well be fenced. On a lane with a narrow reserve the boundary is often on the verge, and the fence is set back to 3 m from the road's edge, so it can stand a little inside the paddock. Every one is post and wire (timber rails, stone walls and hedges are there where they're mapped, below), and there are no gates in the gaps left at driveways. There are none in South Australia, Western Australia, the Northern Territory or the ACT (no parcels in use there), nor on the mainland without the ground classes' mirror. They aren't solid.
   - **In game** (GTX 1660 Ti, 1440p, 23 Dec 2026; Grasstree Hill and Brinktop Road, 12 spots, three runs of each build): no measurable cost. Average frame rates were within 4% of the build without fences at 11 spots, most of them higher, and 9% higher at the other, where the trees differ. Posts stand on the paddocks, gaps line up with driveways and side roads, and on Grasstree Hill a car drives through with no contact. On Brinktop Road the rise at the fence jolts a car, with or without the fence.
   - **Seen there:** wires break into fine dashes further along the fence, so expect a slight crawl. On Grasstree Hill, at about 4,850 to 4,895 m on the left, the fence stands on the bare face of a steep cutting. The meshes' `lodOut` has no visible effect.
   - **Set back to 3 m, in game** (Whitemore loop and Brinktop Road, 24 Dec 2026): the fences stand just behind the verge, and the lane reads as a narrow lane, not a cramped one. Frame rates were within 1% of the build without the set-back fences at 4 spots. Where a boundary steps sideways, so does the fence: on the Whitemore loop at about 770 and 9,600 m on the right, two timber posts stand 3 m apart with wire between them.
@@ -282,7 +282,7 @@ The route stage finds the real side roads that meet the route; each gets its fir
   - **the seams:** drive slowly across each mouth, on and off the edge, along the mainline's edge across the mouth, across the stub's first full row (about 8-30 m in) and along each flare's verge. No bump, no gap to fall through, no ground showing through the asphalt, no flicker where two surfaces meet. Grasstree Hill: Sugarloaf Road (1.34 km, right), the unnamed gravel road at 5.51 km (right, 54°: a long flare on its acute side, closing round a grass gore), Back Tea Tree Road (9.50 km, left, 76°) and Cold Blow Road (12.48 km, left, gravel); Brinktop Road: the Franklin and Edward Street crossroads (0.18 km), Bridge Street (0.50 km, right), Parramore Street (0.84 km, right);
   - **the edge lines** break across each mouth, from one flare's tangent point to the other's, and taper back over a metre either side; the throat is plain asphalt (or loose gravel), and the stub has its own lines from its first full row;
   - **the terrain at the mouths:** the ground meets the flares' verges and the stubs' skirts without a step or a cliff, and a stub climbing or falling away from the road (Sugarloaf Road drops about 12%) reads as a road, not a ramp;
-  - **driving into a stub:** a car that runs wide can turn in on the flare and drive the stub to its end, where the asphalt stops square and the side road carries on as ground. Only straw bales and police cars stop it now (below); whether the stub's end shows past the closures is to judge;
+  - **driving into a stub:** a car that runs wide can turn in on the flare and drive the stub to its end, where its lines stop and the side road carries on as ground that looks like asphalt or gravel (`core/streets.py`) and drives like grass. Only straw bales and police cars stop it now (below); whether the stub's end shows past the closures is to judge;
   - the timing gates: only Brinktop Road's start gate moves, 0.5 m back, clear of Percy Street's flare;
   - as before: nothing stands in a side road's mouth or on its stub, the guide posts either side of a mouth read naturally, and a rail ending at a mouth doesn't look cut off.
   - **clusters** (side roads drawn as one patch, `docs/ac-format.md`, "Side roads' stubs"): Brinktop Road's Gunning Street and Charles Street (0.44 km, left, from one node), Mount Dandenong Tourist Road's Hume Lane and Old Coach Road (about 9.3 km, right, from one node, both gravel), and on `roundabout_algona_road_kingston` Huntingfield Avenue's two arms (about 1.1 km) and Nautilus Grove's (about 2.13 km). Drive along the road's edge across the merged mouth, and from one side road across the throat into the other: no bump where the two stubs' surfaces meet in the one patch, no gap along the inner flares. The ground between two of the side roads is terrain, with no mown verge: does it show a step or a ditch at the asphalt's edge, or tall grass in a small gore? Each closure's tape spans its own side road and stops short of the other's; Old Coach Road's stands 21.5 m in (it leaves at 33°). At Kingston the slip lane of each pair stops square a few metres short of the other arm, as a stub cut short does: does that read as a road's end or a mistake?
@@ -508,7 +508,6 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 `core/canopies.py`, `docs/ac-format.md` "Buildings" (Dec 2026). Built and looked at in drawn views on five roads in Melbourne, Adelaide and Sydney; not seen in game.
 
 - **To check in game:** driving in between the pumps and under a canopy; the paved ground's edge beside the road, and whether grass grows through it; the light panels' glow at night; the price board's text from the road.
-- **No driveway joins the station to the road:** the paving stops at its mapped ground, so the verge or the footpath runs on past it, over the kerb's ramp where OSM maps a driveway.
 - **The canopy lights light nothing:** the panels glow, but the ground under them stays dark at night.
 - **Every station looks alike** but for its size and colours. More than half have no price board, since OSM maps them only as a point.
 - **Stations with no canopy mapped** (about half of the 7,700) get their paving where their ground is mapped, and no pumps.
@@ -519,11 +518,33 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 - **To check in game:** the frame rate beside a big car park; the bays' lines from a distance (they're 20 mm over the ground); how the cars look by day and at night; hitting one.
 - **The cars never move**, even when hit, and nothing about them lights up.
-- **No driveway joins a car park to the road**, as with petrol stations. A side road's stub ends short of it.
 - **Bays are all square to the aisle.** Real ones at 45 or 60 degrees, along a kerb or for people with disability aren't told apart, and OSM's `capacity` isn't used.
 - **Bays mapped along a street** (`parking=street_side`, 20,500 in Australia) are left out: the footpath behind a kerb would run through them.
 - **A car park mapped only as a point** (12,600) has nothing.
 - **In a region with no ground classes** a car park has its cars, but no paving and no lines.
+
+## Streets and driveways beside the road
+
+`core/streets.py`, `docs/ac-format.md` "Grass FX" (Dec 2026). Built and looked at in drawn views on ten roads in Melbourne, Geelong, Logan, Adelaide and Sydney; not seen in game.
+
+- **To check in game:** the frame rate in a suburb with many driveways; the seam where a side road's built part ends and the drawn ground begins; whether a driveway's mouth misleads a driver, since it looks like asphalt and grips like grass.
+- **It lies on the ground as the height data has it,** so a driveway up a bank follows the bank, and a street over a cutting its side.
+- **No kerbs, footpaths or lines** past a side road's built part, and corners between two streets are square.
+- **A street on a bridge or in a tunnel** isn't drawn, so it stops at the abutment.
+- **Driveways OSM doesn't map** aren't there: many suburbs have none.
+- **Sealed or gravel** is a guess for most driveways (`docs/ac-format.md`), and 28% of guesses are wrong where it could be checked.
+- **In a region with no ground classes** none is drawn.
+
+## Mapped fences, walls and hedges
+
+`core/mapped_fences.py`, `docs/ac-format.md` "Mapped fences, walls and hedges" (Dec 2026). Built and looked at in drawn views on six roads in Melbourne, Geelong and Sydney; not seen in game.
+
+- **To check in game:** the frame rate on a street with most yards fenced (8,000 triangles on a kilometre of John Fawkner Drive, Endeavour Hills); how chain link and pickets look at a distance (alpha test); a car against a fence.
+- **Most yards have no fence:** few towns are mapped as fully as Geelong. Along main roads in seven cities, 5 to 17% of the length has one mapped. None is made up: tried on Melbourne's main roads (Dec 2026), a rule for which yards back onto a road was right for about one in three.
+- **What a fence looks like is a guess** wherever it isn't mapped, so a real timber fence can be steel here, and a front fence that's really high can be low.
+- **No gates,** and a gap at a driveway only where OSM maps the driveway.
+- **They stand where OSM has them,** traced from aerial photos, so a metre or two off, and one can run a little into a house or stand off its corner.
+- **A bend in a fence shows no post,** and its boards don't lean: they follow the ground's slope.
 
 ## Traffic signals and street-name blades
 
@@ -593,7 +614,10 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 ## Lane arrows (`core/lane_marks.py`)
 
 - **Not seen in the game yet.** To check: the arrows read right from the driver's seat, the paint doesn't flicker at a distance (15 mm over the road), and the road's texture shows no seam where its centre line stops.
-- **Only where `turn:lanes` is mapped.** A road with three or more lanes and no turn tags keeps its single dashed centre line, so lane lines can start and stop along a street.
+- **Arrows only where `turn:lanes` is mapped.** Other roads with three lanes or more have their lane lines, from how many lanes are mapped.
+- **A two-way road with three lanes, and no tag for which way the third runs,** keeps its single dashed centre line.
+- **A local street that does have a centre line** is drawn without one unless that's mapped (`lane_markings=yes`): most have none (`section.unmarked_street`).
+- **Where the number of lanes changes, the lines stop and start square.** No taper is mapped, so none is painted.
 - **Only on the route.** A side road's own approach lanes aren't painted.
 - **No stop line** is painted at the end of an approach.
 - **An approach that lies wholly in another road's mouth** (one leaving at a shallow angle beside it) has neither the lines nor the road's own centre line.
