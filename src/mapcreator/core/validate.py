@@ -1088,7 +1088,7 @@ def stub_check(st: dict, s, xy, heading, half_l, half_r, frame) -> StubCheck:
 # round the road, and one on it is a fault to fix, not to hide.
 NET_COLLIDERS = (("tree", TRUNK_MESH), ("power", POWER_COLLIDER), ("signal post", "1WALL_SIGNAL_"),
                  ("regulatory sign post", "1WALL_SIGN_"), ("parking sign post", "1WALL_PARKING_"),
-                 ("parked car", "1WALL_PARKED_"),
+                 ("parked car", "1WALL_PARKED_"), ("goal post", "1WALL_SPORTS_"),
                  ("bus stop post and shelter", "1WALL_BUSSTOP_"), ("silo, tank and tower", LANDMARK_COLLIDER))
 
 
@@ -1177,6 +1177,20 @@ def mesh_nodes(meshes) -> dict:
                        "indices": np.asarray(m.triangles).ravel(), "renderable": int(m.renderable)} for m in meshes]}
 
 
+def _triangles_near(node: dict, boxes: np.ndarray) -> np.ndarray:
+    """A mesh node's triangles (n, 3 corners, x y z) whose own box in plan meets one of `boxes` (minx, minz, maxx,
+    maxz)."""
+    p = node["vertices"]["pos"].astype(float)
+    a, z = p.min(axis=0, initial=np.inf), p.max(axis=0, initial=-np.inf)  # the mesh's own box, to skip most
+    boxes = boxes[(boxes[:, 0] <= z[0]) & (boxes[:, 2] >= a[0]) & (boxes[:, 1] <= z[2]) & (boxes[:, 3] >= a[2])]
+    if not len(boxes):
+        return np.zeros((0, 3, 3))
+    t = p[node["indices"].reshape(-1, 3)]
+    lo, hi = t[:, :, [0, 2]].min(axis=1), t[:, :, [0, 2]].max(axis=1)
+    return t[((lo[:, None, 0] <= boxes[None, :, 2]) & (hi[:, None, 0] >= boxes[None, :, 0])
+              & (lo[:, None, 1] <= boxes[None, :, 3]) & (hi[:, None, 1] >= boxes[None, :, 1])).any(axis=1)]
+
+
 def stub_failures(data: dict, stubs: list[tuple[object, StubCheck]]) -> dict[object, list[str]]:
     """What's wrong with each stub, by its key: `STUB_FAULTS`' keys, none if it's sound. Each is drawn as road along
     its centreline; joined to the mainline's road and its own ribbon with no gap and no step across the seam; has no
@@ -1186,15 +1200,7 @@ def stub_failures(data: dict, stubs: list[tuple[object, StubCheck]]) -> dict[obj
     boxes = np.array([j.paved.buffer(STUB_GROUND_REACH_M + 2.0).bounds for _, j in stubs])
 
     def triangles(select) -> np.ndarray:
-        out = []
-        for nd in data["nodes"]:
-            if nd["class"] != 2 or not select(nd["name"]):
-                continue
-            t = nd["vertices"]["pos"].astype(float)[nd["indices"].reshape(-1, 3)]
-            lo, hi = t[:, :, [0, 2]].min(axis=1), t[:, :, [0, 2]].max(axis=1)
-            near = ((lo[:, None, 0] <= boxes[None, :, 2]) & (hi[:, None, 0] >= boxes[None, :, 0])
-                    & (lo[:, None, 1] <= boxes[None, :, 3]) & (hi[:, None, 1] >= boxes[None, :, 1])).any(axis=1)
-            out.append(t[near])
+        out = [_triangles_near(nd, boxes) for nd in data["nodes"] if nd["class"] == 2 and select(nd["name"])]
         return np.concatenate(out) if out else np.zeros((0, 3, 3))
 
     road = _Cover(triangles(is_road_mesh))
@@ -1232,15 +1238,8 @@ def bridge_failures(data: dict, bridges: list[tuple[object, BridgeCheck]]) -> di
     ground = None
     if decks:
         boxes = np.array([d.bounds for d in decks])
-        tris = []
-        for nd in data["nodes"]:
-            if nd["class"] != 2 or not (nd["name"][:1].isdigit() and "GRASS" in nd["name"]):
-                continue
-            tri = nd["vertices"]["pos"].astype(float)[nd["indices"].reshape(-1, 3)]
-            lo, hi = tri[:, :, [0, 2]].min(axis=1), tri[:, :, [0, 2]].max(axis=1)
-            near = ((lo[:, None, 0] <= boxes[None, :, 2]) & (hi[:, None, 0] >= boxes[None, :, 0])
-                    & (lo[:, None, 1] <= boxes[None, :, 3]) & (hi[:, None, 1] >= boxes[None, :, 1])).any(axis=1)
-            tris.append(tri[near])
+        tris = [_triangles_near(nd, boxes) for nd in data["nodes"]
+                if nd["class"] == 2 and nd["name"][:1].isdigit() and "GRASS" in nd["name"]]
         ground = _Cover(np.concatenate(tris) if tris else np.zeros((0, 3, 3)))
     out: dict[object, list[str]] = {}
     for key, b in bridges:

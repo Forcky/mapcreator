@@ -71,7 +71,8 @@ def _drop_old(new: Path) -> None:
     on one that goes draws it again."""
     if not new.parent.exists():
         return
-    others = sorted((p for p in new.parent.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True)
+    others = sorted((p for p in new.parent.iterdir() if p.is_dir() and p != new), key=lambda p: p.stat().st_mtime,
+                    reverse=True)
     for old in others[KEEP_VERSIONS - 1:]:
         shutil.rmtree(old, ignore_errors=True)
 

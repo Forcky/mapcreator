@@ -81,7 +81,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 import shapely
 
-from mapcreator.core import grassfx, scenery
+from mapcreator.core import grassfx, in_parts, scenery
 
 PASTURE, SHORT, TUSSOCK, WOODLAND, MOOR, WET = "pasture", "short", "tussock", "woodland", "moor", "wet"
 BRACKEN, ROUGH, FOREST, CANOPY, BARE, UNKNOWN = "bracken", "rough", "forest", "canopy", "bare", "unknown"
@@ -96,6 +96,7 @@ SAVANNA = "savanna"  # eucalypts over tall grass in the tropical north (`core.sa
 PAVED = "paved"  # a city centre's forecourts, lanes and car parks, by how much of it is under roofs (`core.paved`)
 
 STREET, GRAVEL = "street", "gravel"  # the streets, driveways and car parks beside the road, whatever the map says
+OVAL, COURT = "oval", "court"  # and the sports grounds: mown green grass, and painted courts (`core.sports_grounds`)
 
 
 @dataclass(frozen=True)
@@ -161,6 +162,8 @@ CLASSES = (
     GroundClass(PAVED, "terrain_paved", "ground_paved", "PV", None),
     GroundClass(STREET, "terrain_street", "ground_street", "ST", None),
     GroundClass(GRAVEL, "terrain_gravel", "ground_gravel", "GV", None),
+    GroundClass(OVAL, "terrain_oval", "ground_oval", "OV", "A"),
+    GroundClass(COURT, "terrain_court", "ground_court", "CT", None),
 )
 # A point no area of the map holds (a gap between polygons) is drawn as pasture: today's ground.
 BY_KEY = {**{c.key: c for c in CLASSES}, UNKNOWN: CLASSES[0]}
@@ -294,7 +297,7 @@ class GroundMap:
             return out
         # Each area against an index of the points, as `species.VegetationMap.at` does: shapely prepares the
         # query geometry, so a few hundred detailed polygons against many points is fast.
-        polys, pts = shapely.STRtree(shapely.points(xy)).query([g for g, _ in self.areas], predicate="intersects")
+        polys, pts = in_parts.query(shapely.STRtree(shapely.points(xy)), [g for g, _ in self.areas], "intersects", rows=1)
         order = np.lexsort((polys, pts))
         pts, polys = pts[order], polys[order]
         first = np.unique(pts, return_index=True)[1]
@@ -330,18 +333,20 @@ class GroundMap:
         """The terrain material at each point, `dist` metres from the centreline: the class of a point near it
         (`warped`), with forest far from the road drawn as canopy (beyond CANOPY_FROM_M, moved in or out by up to
         half CANOPY_BLEND_M in long waves), and a city centre, a petrol station, a car park and a street paved, or
-        gravel, whatever the map says. Over the terrain's triangles `classmap.tidy` then clears what speckle is left
+        gravel, and a sports ground mown or painted, whatever the map says. Over the terrain's triangles `classmap.tidy` then clears what speckle is left
         and merges small regions."""
         xy = np.asarray(xy, dtype=float).reshape(-1, 2)
         keys = self._beside_water(xy, self.classes(warped(xy, dist)))
         far = np.asarray(dist, dtype=float) + CANOPY_BLEND_M / 2 * _canopy_wave(xy) > CANOPY_FROM_M
         keys[(keys == FOREST) & far] = CANOPY
         if self.yards is not None:
+            keys[self.yards.on_oval(xy)] = OVAL
             keys[self.yards.on_bare(xy)] = GRAVEL
         if self.paved is not None:
             keys[self.paved(xy)] = PAVED
         if self.yards is not None:
             keys[self.yards.on_street(xy)] = STREET
+            keys[self.yards.on_court(xy)] = COURT
         found, code = np.unique(keys.astype(str), return_inverse=True)
         return np.array([BY_KEY[k].material for k in found], dtype=object)[code]
 
