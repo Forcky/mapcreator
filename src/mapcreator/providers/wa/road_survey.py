@@ -40,7 +40,7 @@ MIRROR_EPSG = 4326  # WA spans four MGA zones
 LANE_M = (2.5, 4.5)  # a width outside this isn't one lane's
 SHOULDER_MOST_M = 4.0  # a "shoulder" wider than this is something else (a stopping bay, a widening)
 ATTRIBUTION = main_roads.attribution(
-    "Pavement and Surfacing State", note="Used for lane widths and for which sides have a kerb, beside the OpenStreetMap road and not merged with it.")
+    "Pavement and Surfacing State", note="Used for lane widths, sealed shoulders and which sides have a kerb, beside the OpenStreetMap road and not merged with it.")
 
 
 def _shoulder(p: dict, side: str) -> tuple[float, float] | None:
