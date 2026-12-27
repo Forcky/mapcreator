@@ -349,18 +349,31 @@ def _at(points, radii, f):
     return points[i] * (1 - w) + points[i + 1] * w, radii[i] * (1 - w) + radii[i + 1] * w
 
 
+# Tree FX stands a trunk's middle on the ground, so on a bank its downhill side needs wood under it, or the flat end
+# shows in the air. A cutting's face where trees stand is 2.2 to 1 at its steepest, nearly always.
+FOOT_M = 0.4  # wood below the ground at least
+FOOT_SLOPE = 2.2
+ROOT_FLARE = 1.25
+
+
+def _foot(kind: Kind) -> float:
+    """How far the trunk goes on below the ground, in model metres."""
+    return max(FOOT_M, FOOT_SLOPE * ROOT_FLARE * kind.radius)
+
+
 def skeleton(kind: Kind, rng: np.random.Generator):
     """Branches [(points, radii, depth)] and leaf clusters [(centre, outward)] in model metres."""
     h = kind.height
     top = 0.82 * h
     n = 10
-    ys = np.r_[-0.4, np.linspace(0.0, top, n)]
+    ys = np.r_[-_foot(kind), np.linspace(0.0, top, n)]
     lean = rng.normal(0, 0.025, 2)
     wig = np.cumsum(rng.normal(0, 0.04 * h / n, (len(ys), 2)), axis=0) * 0.3
     trunk = np.column_stack([lean[0] * ys + wig[:, 0], ys, lean[1] * ys + wig[:, 1]])
     trunk[:, [0, 2]] -= trunk[1, [0, 2]]  # base centred on the origin
+    trunk[0, [0, 2]] = 0.0  # and straight down from there
     r_trunk = kind.radius * (1 - 0.75 * np.clip(ys / top, 0, 1))
-    r_trunk[:2] *= 1.25  # root flare
+    r_trunk[:2] *= ROOT_FLARE
     branches = [(trunk, r_trunk, 0)]
     clusters = [(trunk[-1] + rng.normal(0, 0.4, 3) * [1, 0.3, 1], _unit(UP + rng.normal(0, 0.3, 3)))
                 for _ in range(3)]
@@ -372,7 +385,7 @@ def skeleton(kind: Kind, rng: np.random.Generator):
         az = az0 + i * 2.39996 + rng.normal(0, 0.3)  # golden angle, so limbs spread all round
         el = np.radians(rng.uniform(*kind.limb_angle))
         direction = np.array([np.sin(el) * np.cos(az), np.cos(el), np.sin(el) * np.sin(az)])
-        f = np.clip((y + 0.4) / (top + 0.4), 0, 1)
+        f = np.clip((y + FOOT_M) / (top + FOOT_M), 0, 1)
         start, r_at = _at(trunk, r_trunk, f)
         rise = (y - kind.trunk * h) / max(h * (0.78 - kind.trunk), 1e-6)
         length = kind.limb_length * h * rng.uniform(0.75, 1.1) * (1 - 0.35 * rise)
@@ -401,11 +414,11 @@ def conifer_skeleton(kind: Kind, rng: np.random.Generator):
     branches (`limb_angle` from vertical) that shorten towards the top, so the crown is a cone."""
     h = kind.height
     top = 0.97 * h
-    ys = np.r_[-0.4, np.linspace(0.0, top, 12)]
+    ys = np.r_[-_foot(kind), np.linspace(0.0, top, 12)]
     lean = rng.normal(0, 0.008, 2)
-    trunk = np.column_stack([lean[0] * ys, ys, lean[1] * ys])
+    trunk = np.column_stack([lean[0] * np.maximum(ys, 0), ys, lean[1] * np.maximum(ys, 0)])
     r_trunk = kind.radius * (1 - 0.9 * np.clip(ys / top, 0, 1))
-    r_trunk[:2] *= 1.25  # root flare
+    r_trunk[:2] *= ROOT_FLARE
     branches = [(trunk, r_trunk, 0)]
     clusters = [(trunk[-1].copy(), UP.copy())]
     lowest, highest = kind.trunk * h, 0.92 * h
@@ -414,7 +427,7 @@ def conifer_skeleton(kind: Kind, rng: np.random.Generator):
         rise = (y - lowest) / max(highest - lowest, 1e-6)  # 0 at the lowest whorl, 1 at the top
         length = kind.limb_length * h * (1 - 0.85 * rise) * rng.uniform(0.85, 1.1)
         per = 3 if rise < 0.7 else 2
-        start, r_at = _at(trunk, r_trunk, np.clip((y + 0.4) / (top + 0.4), 0, 1))
+        start, r_at = _at(trunk, r_trunk, np.clip((y + FOOT_M) / (top + FOOT_M), 0, 1))
         for k in range(per):
             az = az0 + w * 1.1 + k * 2 * np.pi / per + rng.normal(0, 0.25)
             el = np.radians(rng.uniform(*kind.limb_angle))
