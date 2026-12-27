@@ -72,6 +72,10 @@ class Settings:
     # markers follow its zones instead of OSM's `maxspeed`. Empty means they follow OSM alone. `live` reads DTP's layer
     # instead: for development only, never on a worker.
     vic_speed_limits: str = ""
+    # Victoria's speed limit signs, one by one (`providers/vic/speed_signs.py`): the local mirror
+    # `scripts/mirror_speed_signs.py` writes. On Victoria's roads they stand instead of the made-up speed signs
+    # (`core/posted_signs.py`). Empty means the signs are made up from the limits, as elsewhere.
+    vic_speed_signs: str = ""
     # New South Wales' speed zones (`providers/nsw/speed_zones.py`): the local mirror
     # `scripts/mirror_speed_limits.py --state nsw` writes. On the roads whose limit is posted in NSW, the speed signs
     # and curve markers follow its zones instead of OSM's `maxspeed`. Empty means they follow OSM alone. `live` downloads
@@ -145,6 +149,7 @@ def load() -> Settings:
         kerb_lines=get("MAPCREATOR_KERB_LINES", "kerb_lines", "").strip(),
         speed_limits=get("MAPCREATOR_SPEED_LIMITS", "speed_limits", "").strip(),
         vic_speed_limits=get("MAPCREATOR_VIC_SPEED_LIMITS", "vic_speed_limits", "").strip(),
+        vic_speed_signs=get("MAPCREATOR_VIC_SPEED_SIGNS", "vic_speed_signs", "").strip(),
         nsw_speed_limits=get("MAPCREATOR_NSW_SPEED_LIMITS", "nsw_speed_limits", "").strip(),
         wa_speed_limits=get("MAPCREATOR_WA_SPEED_LIMITS", "wa_speed_limits", "").strip(),
         vic_road_survey=get("MAPCREATOR_VIC_ROAD_SURVEY", "vic_road_survey", "").strip(),
