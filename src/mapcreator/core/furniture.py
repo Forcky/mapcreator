@@ -36,6 +36,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+import shapely
 from PIL import Image, ImageDraw
 from scipy.ndimage import uniform_filter1d
 
@@ -70,6 +71,7 @@ DEFAULT_LIMIT_KMH = 80.0  # where no zone and no OSM tag gives a limit: the spee
 SIGN_BOARD = (0.45, 0.6)
 SIGN_BOTTOM_M = 1.5
 SIGN_OFFSET_M = 2.0
+RAMP_SHIFT_M = 12.0  # a CAM or a speed sign due on a pram ramp moves along by at most this, or isn't put up
 SIGN_FROM_START_M = 70.0  # the repeater near each layout's start: past the start gate (50 m)
 FLOODWAY_ADVANCE_M = 120.0  # what the drawing's two lower speed bands share
 FLOODWAY_SIDE_M = 0.75  # the diamond's side
@@ -204,7 +206,7 @@ def _spacing(radius: float, outside: bool) -> float:
 def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, superelevation, limits,
               frame: LocalFrame, rail_l=None, rail_r=None, unsealed=None, mouth_l=None,
               mouth_r=None, no_cams=None, kerbs=None, limits_reverse=None, shoulder=None,
-              floodways=(), posted=None, legs=None) -> tuple[list[Mesh], dict, Atlas]:
+              floodways=(), posted=None, ramps=None, legs=None) -> tuple[list[Mesh], dict, Atlas]:
     """Guide posts, CAMs and speed signs along the road: meshes (in AC axes), a summary, and the texture atlas
     their material uses.
 
@@ -218,7 +220,9 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
     `no_cams`: stations where no CAM stands on either side, the route's arc of a roundabout (`core.roundabouts`):
     nothing on a ring points the way to go. Guide posts there stand as anywhere.
     `kerbs` (`core.kerbs.Kerbs`): on a kerbed town stretch there are no guide posts (Q10), and CAMs and speed signs
-    stand on the footpath, `kerbs.POST_BEHIND_M` behind the kerb face.
+    stand on the footpath, `kerbs.POST_BEHIND_M` behind the kerb face. `ramps`: the ground the pram ramps on those
+    kerbs take (`core.pram_ramps.zone`): a CAM or a speed sign due on one moves along to the nearest station clear of it,
+    by at most RAMP_SHIFT_M.
     `shoulder`: the sealed shoulders' widths per side (`core.shoulders`), which guide posts stand behind.
     `floodways`: the stations of the floodways on the road (`core.gates`), which get their signs and depth gauges.
     `posted`: the authority's own speed signs (`core.posted_signs.Board`s) and the stations where it has them all, which
@@ -276,6 +280,28 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         e, nn = xy[i] + left[i] * (sign[side] * off)
         return e, nn, h
 
+    ramp_moves = {"moved": 0, "left_out": 0}
+
+    def off_ramps(i, side, taken=(), blocked=None) -> int | None:
+        """The station nearest `i` where a board on `side` stands off the pram ramps, `i` itself if it does there; None
+        with none within RAMP_SHIFT_M. A move keeps off `taken`, the stations of the bend's other boards, and `blocked`."""
+        def on_one(j):
+            if not kerbed(j, side):
+                return False
+            out = sign[side] * (half[side][j] + kerbs.offset(side, j, kerbs_core.POST_BEHIND_M))
+            return shapely.distance(ramps, shapely.Point(xy[j] + left[j] * out)) <= SIGN_BOARD[0] / 2
+
+        if ramps is None or not on_one(i):
+            return i
+        for d in range(1, int(RAMP_SHIFT_M / step) + 1):
+            for j in (i - d, i + d):
+                if (0 <= j < n and j not in taken and not (mouths is not None and mouths[side][j])
+                        and not (blocked is not None and blocked[j]) and not on_one(j)):
+                    ramp_moves["moved"] += 1
+                    return j
+        ramp_moves["left_out"] += 1
+        return None
+
     # CAMs first: the outside of a qualifying curve has them instead of guide posts.
     either = np.fmax(limits, back)  # the higher of the two directions' limits, NaN only where both are
     limit = np.where(np.isfinite(either), either, DEFAULT_LIMIT_KMH)
@@ -308,6 +334,9 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
                 continue
             if no_cams is not None and no_cams[i]:
                 on_rings += 1
+                continue
+            i = off_ramps(i, side, taken=idx, blocked=gravel | no_cams if no_cams is not None else gravel)
+            if i is None:
                 continue
             e, nn, h = point(i, side, CAM_OFFSET_M)
             builder.sign(e, nn, h, tangent[i], CAM_BOARD, CAM_BOTTOM_M,
@@ -363,6 +392,9 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         if mouths is not None and mouths[side][i]:
             i = _clear_station(i, mouths[side])
             in_mouth["signs_moved"] += 1
+        i = off_ramps(i, side)
+        if i is None:
+            continue
         standing[side].append(float(s[i]))
         e, nn, h = point(i, side, SIGN_OFFSET_M)
         builder.sign(e, nn, h, tangent[i] * facing, board, SIGN_BOTTOM_M, front=face,
@@ -382,6 +414,8 @@ def furniture(s, xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, su
         stats["cams_left_off_roundabouts"] = on_rings
     if kerbs is not None:
         stats["kerbed"] = {"guide_posts_left_out": kerb_posts[0], "on_footpath": on_paths[0]}
+    if ramps is not None:
+        stats["off_pram_ramps"] = ramp_moves
     return meshes, stats, tex
 
 
