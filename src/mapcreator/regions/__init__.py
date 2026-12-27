@@ -886,9 +886,10 @@ def _mainland_building_records(epsg: int) -> Callable[[tuple, Settings], list]:
         return measured_buildings.combine(building_outlines.measured(bbox, epsg, settings, _building_outlines()), osm)
 
     def records(bbox: tuple, settings: Settings) -> list:
+        from mapcreator.core import reach
         from mapcreator.providers import corridor_memo
 
-        key = ("buildings", epsg, tuple(bbox), str(settings.osm_index), str(settings.cache_dir))
+        key = ("buildings", epsg, tuple(bbox), isinstance(bbox, reach.Box), str(settings.osm_index), str(settings.cache_dir))
         return corridor_memo.shared(key, lambda: load(bbox, settings), downloads_to=settings.cache_dir)
 
     return records

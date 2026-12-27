@@ -184,7 +184,7 @@ def _city_ground(region, settings: Settings, xy: np.ndarray):
         return None
     stations = petrol_stations(region, settings, xy)
     try:  # the scenery stage's own box, so one read serves both
-        bbox = shapely.LineString(xy).buffer(reach.SCENERY_M).bounds
+        bbox = reach.scenery_box(xy)
         footprints = region.buildings(bbox, settings)
         roofs = region.building_records(bbox, settings) if stations and region.building_records is not None else []
     except Exception as e:  # noqa: BLE001 - as above
@@ -1013,7 +1013,7 @@ def _mapped_fences(region, settings: Settings, c, sec, kerbs, frame: LocalFrame,
     footprints = []
     if region.buildings is not None:
         try:
-            footprints = region.buildings(shapely.LineString(c["xy"]).buffer(reach.SCENERY_M).bounds, settings)
+            footprints = region.buildings(reach.scenery_box(c["xy"]), settings)
         except Exception as e:  # noqa: BLE001 - nor do the buildings
             log.warning("mapped fences not matched to the buildings: footprints unavailable (%s: %s)", type(e).__name__, e)
     settled = mapped_core.settled(found, c["xy"], footprints, state)
@@ -1072,7 +1072,7 @@ def _paddock_fences(region, settings: Settings, c, sec, gmap, water, *, zones: l
     middles = None
     if region.buildings is not None:
         try:  # the scenery stage's own box, so one read serves both
-            footprints = region.buildings(shapely.LineString(c["xy"]).buffer(reach.SCENERY_M).bounds, settings)
+            footprints = region.buildings(reach.scenery_box(c["xy"]), settings)
             middles = shapely.get_coordinates(shapely.centroid(footprints))
             shapely.prepare(corridor)
             zones += [p.buffer(fences_core.BUILDING_CLEAR_M) for p in footprints if corridor.intersects(p)]
