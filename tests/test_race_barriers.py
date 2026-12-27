@@ -153,16 +153,18 @@ def test_a_barrier_stops_short_of_a_pit_box():
     assert left.length == pytest.approx(200.0, abs=8.0)
 
 
-def test_a_barrier_moves_out_round_a_car_on_the_grid():
+@pytest.mark.parametrize("way, start", [(-1, 100.0), (1, 20.0)])  # as raced, and reversed
+def test_a_barrier_moves_out_round_the_cars_on_the_grid(way, start):
     wall = {"id": 7, "tags": {"barrier": "wall"}, "xy": [[-100.0, -56.5], [100.0, -56.5]]}
     ctx = oval()
-    ctx.start_m = 120.0
-    ctx.records["markings"] = [{"kind": "start_line"}, {"kind": "car_box", "behind_line_m": 20.0, "offset_m": -4.0}]
-    car = shapely.Point(ctx.beside(100.0 - RACE_CAR_BACK_M, -4.0))
-    near = lines(barriers.plan(venue([wall], **DONE), oval())).distance(car)
+    ctx.start_m = start
+    ctx.records["markings"] = [{"kind": "start_line"}] + [
+        {"kind": "car_box", "behind_line_m": 1.0 + 16 * k, "offset_m": -4.0} for k in range(4)]
+    cars = shapely.MultiPoint([ctx.beside(start + way * (1.0 + 16 * k + RACE_CAR_BACK_M), -4.0) for k in range(4)])
+    near = lines(barriers.plan(venue([wall], **DONE), oval())).distance(cars)
     left = lines(barriers.plan(venue([wall], **DONE), ctx))
-    assert near < 3.0 <= left.distance(car)
-    assert left.geom_type == "LineString"  # moved out, not opened
+    assert near < 3.0 <= left.distance(cars)
+    assert left.geom_type == "LineString"  # moved out in one piece, not opened
 
 
 def test_a_barrier_an_earlier_item_builds_is_left_to_it():
