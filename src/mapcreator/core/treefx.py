@@ -47,6 +47,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from mapcreator.core import leaf_outline, package, reach, sprites, textures
 from mapcreator.core.kn5 import tangents
@@ -77,11 +78,14 @@ LOD_CARD_SCALE = (1.0, 1.3, 1.85)
 # (`leaf_outline`), in every LOD but the last, whose cards are too small on the screen to be worth the triangles. Not the
 # bushes': their picture fills its square, so a cut takes off an eighth for twice the triangles.
 CARDS = {"leaves": sprites.leaf_sprays}
-# The lighter trees, for VR and older PCs (`Job.lighter_trees`): half the leaf cards near the road, and each LOD ending at
-# two fifths of its distance, the last no nearer than a tree fern's or a fruit tree's. The road's trunk colliders, and every
-# tree's place and size, are the other trees'.
+# The lighter trees, for VR and older PCs (`Job.lighter_trees`): fewer of them away from the road (`thinned`), and each LOD
+# ending at two fifths of its distance, the last no nearer than a tree fern's or a fruit tree's.
 LIGHTER_REACH = 0.4
 LIGHTER_LAST_M = 45.0
+LIGHTER_KEEP_M = 25.0  # every tree this near the road's edge stays: further than a trunk is solid (`scenery.TRUNK_REACH_M`)
+# How near a taller tree that stays one goes, as a share of the taller one's height: at LIGHTER_KEEP_M, and from this far.
+LIGHTER_SPACING = (0.25, 0.5)
+LIGHTER_SPACED_M = 120.0
 
 
 # -- xxHash32 ------------------------------------------------------------------------
@@ -789,23 +793,38 @@ def _texture_hash(data: bytes) -> int:
     return xxh32(data) or 1
 
 
-def _every_second_card(geometry: Geometry) -> Geometry:
-    """Half the cards: they're made cluster by cluster, so each cluster keeps its share."""
-    return replace(geometry, tri=geometry.tri[(np.arange(len(geometry.tri)) // 2) % 2 == 0])
-
-
 def written(model: TreeModel, lighter: bool = False) -> list[dict[str, Geometry]]:
-    """The model's LODs as its file has them: the leaf cards cut to the leaves, and in the lighter trees only half of them,
-    but in the last LOD, which has one card a cluster. The model itself keeps its square cards, so its box, and with it
-    every tree's size and place, is what it was."""
+    """The model's LODs as its file has them: the leaf cards cut to the leaves, but in the last LOD, unless it's one of the
+    lighter trees. The model itself keeps its square cards, so its box, and with it every tree's size and place, is what it
+    was."""
     lods = []
     for lod in model.lods:
-        last, out = lod is model.lods[-1], dict(lod)
-        for material in CARDS.keys() & lod.keys():
-            g = _every_second_card(lod[material]) if lighter and not last else lod[material]
-            out[material] = leaf_outline.trimmed(g, CARDS[material]) if lighter or not last else g
+        out = dict(lod)
+        if lighter or lod is not model.lods[-1]:
+            out |= {m: leaf_outline.trimmed(lod[m], CARDS[m]) for m in CARDS.keys() & lod.keys()}
         lods.append(out)
     return lods
+
+
+def thinned(xy: np.ndarray, height: np.ndarray, edge_m: np.ndarray) -> np.ndarray:
+    """Which trees the lighter trees keep: all within LIGHTER_KEEP_M of the road's edge (`edge_m`), and beyond it those with
+    no taller one that's kept near them (LIGHTER_SPACING). So a forest keeps its tallest trees and closes over with fewer, and
+    a tree on its own always stays."""
+    keep = np.ones(len(xy), bool)
+    far = np.flatnonzero(edge_m > LIGHTER_KEEP_M)
+    if not len(far):
+        return keep
+    share = np.interp(edge_m, (LIGHTER_KEEP_M, LIGHTER_SPACED_M), LIGHTER_SPACING)
+    tallest_first = np.argsort(-height, kind="stable")
+    rank = np.empty(len(xy), np.int64)
+    rank[tallest_first] = np.arange(len(xy))
+    near = cKDTree(xy[far])
+    for i in tallest_first:
+        if keep[i]:
+            j = far[near.query_ball_point(xy[i], LIGHTER_SPACING[1] * height[i])]
+            j = j[rank[j] > rank[i]]
+            keep[j[np.hypot(*(xy[j] - xy[i]).T) < share[j] * height[i]]] = False
+    return keep
 
 
 def model_bin(model: TreeModel, tex: dict[str, bytes], lighter: bool = False) -> bytes:

@@ -53,21 +53,25 @@ def test_vertex_layout_is_44_bytes_pos_normal_uv_tangent(tmp_path):
     assert np.allclose(np.linalg.norm(v["tangent"], axis=1), 1)
 
 
-def test_normals_and_tangents_are_rounded_too_little_to_see(tmp_path):
+@pytest.mark.parametrize("textures, step, off_deg", [
+    ({"txDiffuse": "a.dds"}, 64, 0.8), ({"txDiffuse": "a.dds", "txNormal": "a.dds"}, 1024, 0.06)])
+def test_normals_and_tangents_are_rounded_too_little_to_see(tmp_path, textures, step, off_deg):
+    """The tangents of a material with no normal map further, since its shader doesn't read them."""
     rng = np.random.default_rng(4)
     m = _quad()
     m.positions, m.uvs = rng.normal(0, 9, (3000, 3)).astype(np.float32), rng.normal(0, 1, (3000, 2)).astype(np.float32)
     n = rng.normal(size=(3000, 3))
     m.normals = (n / np.linalg.norm(n, axis=1, keepdims=True)).astype(np.float32)
     m.triangles = np.arange(3000).reshape(-1, 3)
-    v = kn5.read(_write(tmp_path, meshes=[m]))["nodes"][1]["vertices"]
+    path = _write(tmp_path, meshes=[m], materials=[kn5.Kn5Material("m", textures=textures)])
+    v = kn5.read(path)["nodes"][1]["vertices"]
     exact = kn5.tangents(*(a.astype(float) for a in (m.positions, m.normals, m.uvs)), m.triangles)
-    for got, want in ((v["normal"], m.normals), (v["tangent"], exact)):
+    for got, want, step, off_deg in ((v["normal"], m.normals, 1024, 0.06), (v["tangent"], exact, step, off_deg)):
         got = got.astype(float)
-        assert np.array_equal(got * 1024, np.round(got * 1024))
+        assert np.array_equal(got * step, np.round(got * step))
         length = np.linalg.norm(got, axis=1)
-        assert np.abs(length - 1).max() < 1e-3  # as the validator wants them
-        assert np.degrees(np.arccos(np.clip((got * want).sum(axis=1) / length, -1, 1))).max() < 0.06
+        assert np.abs(length - 1).max() < 1.0 / step  # the normals' as the validator wants them
+        assert np.degrees(np.arccos(np.clip((got * want).sum(axis=1) / length, -1, 1))).max() < off_deg
     assert np.array_equal(v["pos"], m.positions) and np.array_equal(v["uv"], m.uvs)  # the ground itself isn't touched
 
 

@@ -1,9 +1,9 @@
 """Leaf cards cut to the leaves on them.
 
 A tree's crown is a few hundred square cards, each with a picture of a spray of leaves, and most of each square is clear.
-The game still works out every pixel a card covers, clear ones too, and beside a forest road that's most of what a frame
-costs. So each card is cut to the picture's outline, a shape of a few straight sides round everything that shows. Nothing
-that's drawn changes: a corner goes only where the picture is empty.
+The game still works out every pixel a card covers, clear ones too, and beside a forest road the cards cover the screen 15
+times over and more. So each card is cut to the picture's outline, a shape of a few straight sides round everything that
+shows. Nothing that's drawn changes: a corner goes only where the picture is empty.
 """
 
 from __future__ import annotations

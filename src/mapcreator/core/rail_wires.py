@@ -50,6 +50,7 @@ OUT_M = (0.0, 0.6, 1.2, -0.7)  # a mast may stand this much further out, or clos
 TRACK_CLEAR_M = 2.4
 WALL_CLEAR_M = 0.4
 ROAD_CLEAR_M = 1.0
+DECK_CLEAR_M = 1.0  # from a bridge's edge
 
 CONTACT_M = 5.2
 DEPTH_M = 1.3
@@ -99,17 +100,20 @@ class Held:
 
 
 class _Planner:
-    def __init__(self, lines: list, tracks: list, roads, streets: Sequence, buildings: Sequence):
+    def __init__(self, lines: list, tracks: list, roads, streets: Sequence, buildings: Sequence, blocked=None):
         self.lines = lines
         self.tracks = shapely.STRtree(tracks)
         self.roads = shapely.Polygon() if roads is None else roads
         shapely.prepare(self.roads)
         self.streets = shapely.STRtree([w.line.buffer(w.width_m / 2, cap_style="flat") for w in streets if w.kind in STREETS])
         self.walls = shapely.STRtree([b for b in buildings if not b.is_empty])
+        self.decks = shapely.Polygon() if blocked is None else blocked.buffer(DECK_CLEAR_M)
+        shapely.prepare(self.decks)
 
     def free(self, p: np.ndarray) -> bool:
         q = shapely.Point(p)
-        return not (shapely.intersects(self.roads, q) or len(self.streets.query(q, "dwithin", distance=ROAD_CLEAR_M))
+        return not (shapely.intersects(self.roads, q) or shapely.intersects(self.decks, q)
+                    or len(self.streets.query(q, "dwithin", distance=ROAD_CLEAR_M))
                     or len(self.walls.query(q, "dwithin", distance=WALL_CLEAR_M))
                     or len(self.tracks.query(q, "dwithin", distance=TRACK_CLEAR_M)))
 
@@ -133,6 +137,11 @@ class _Planner:
         for edge, f in ((at[-1], 1.0), (at[0], -1.0)):
             sides.append(next((q for out in OUT_M if self.free(q := p + left * (edge + f * (MAST_M + out)))), None))
         stand = [q for q in sides if q is not None]
+        # On a viaduct over inner Melbourne's tracks (Dec 2026) masts came up through the road, and beams crossed it at the
+        # height of a windscreen.
+        reach = shapely.LineString([p + left * at[-1], p + left * at[0], *stand, p + left * at[-1]])
+        if shapely.intersects(self.decks, reach):
+            return None
         if len(at) >= 3:
             return [Support(PORTAL, stand)] if len(stand) == 2 else None
         if not stand:
@@ -165,19 +174,20 @@ def plan(doc: dict | None, route_xy: np.ndarray, roads: shapely.Geometry | None 
          buildings: Sequence = (), blocked: shapely.Geometry | None = None) -> Plan:
     """The masts along the electric tracks near a route, and the wires' places from support to support. `doc`: railways.json;
     `roads`: the ground of the route and its side roads, verges and all; `streets` and `buildings`: what's mapped beside it;
-    `blocked`: the ground with no wires over it (the route's bridges and tunnels)."""
+    `blocked`: the ground with no wires over it, nor masts, arms or beams (the route's bridges and tunnels, and the bridges
+    over it)."""
     if not wired(doc):
         return Plan([], [])
     lines = tw.lines_near(doc, np.asarray(route_xy, float)[:, :2], blocked, KINDS, REACH_M)
     if not lines:
         return Plan([], [])
     tracks = [shapely.LineString(p["xy"]) for pieces in doc["lines"] for p in pieces if len(p["xy"]) >= 2]
-    way = _Planner(lines, tracks, roads, streets, buildings)
+    way = _Planner(lines, tracks, roads, streets, buildings, blocked)
     supports = []
     for line in sorted(lines, key=lambda v: -len(v.s)):
         for held in tw.along_track(line, tw.spacing(line, SPACING_M, STRAY_M, LEAST_M), way.at, way.attach):
             supports += [sup for sup in held.supports if sup.holds]
-    return Plan(supports, tw.wires_between(lines, MAX_GAP_M, MAX_STRAY_M))
+    return Plan(supports, tw.wires_between(lines, MAX_GAP_M, MAX_STRAY_M, blocked))
 
 
 @dataclass

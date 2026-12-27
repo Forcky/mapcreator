@@ -8,7 +8,7 @@ import pytest
 
 from mapcreator.core import kerbs, scenery
 from mapcreator.core.scene import LocalFrame, Mesh, Scene
-from mapcreator.pipeline import scenery_stage, track_stage
+from mapcreator.pipeline import profile_stage, scenery_stage, section_stage, track_stage
 from mapcreator.pipeline.workdir import WorkDir
 
 FRAME = LocalFrame(500.0, 800.0, 90.0)
@@ -44,13 +44,22 @@ def test_trees_and_their_trunks_stand_on_the_ground_as_built(tmp_path, monkeypat
     listed = [line for line in (ext / "trees" / "trees.txt").read_text().splitlines() if line.startswith("tree")]
     at = [float(line.split("pos=")[1].split(",")[1].split(";")[0]) + FRAME.h0 for line in listed]
     assert at == pytest.approx([106.0, 100.3, 100.0, 100.0], abs=0.02)
-    # The lighter trees are the same list with other model files in it, drawn here: the scenery stage knows only one kind.
+    # The lighter trees are the same trees less some away from the road, with other model files, drawn here: the scenery
+    # stage knows only one kind. The road is 5 m wide along the first tree, and the last two are 2 m apart.
+    p = dict(np.load(fx / "placement.npz"))
+    p["pos"][2] = FRAME.to_ac(np.array([568.0]), np.array([800.0]), np.array([100.0]))[0]
+    p["size"] = np.array([1, 1, 0.9, 1.0])
+    np.savez(fx / "placement.npz", **p)
     monkeypatch.setattr(track_stage.drawn_once, "tree", lambda settings, name, lighter: SimpleNamespace(
-        data=f"{name} {lighter}".encode()))
+        name=name, box=(10.0, 3.0), data=f"{name} {lighter}".encode()))
+    np.savez(work.stage(profile_stage.STAGE) / "centreline.npz", xy=np.array([[510.0, 700.0], [510.0, 800.0], [510.0, 900.0]]),
+             heading=np.full(3, np.pi / 2))
+    np.savez(work.stage(section_stage.STAGE) / "section.npz", half_left=np.full(3, 2.5), half_right=np.full(3, 2.5))
     light = tmp_path / "light"
     light.mkdir()
-    track_stage._write_tree_fx(work, light, ground=top, lighter=True)
-    assert (light / "trees" / "trees.txt").read_bytes() == (ext / "trees" / "trees.txt").read_bytes()
+    assert track_stage._write_tree_fx(work, light, scene=built, ground=top, lighter=True)[1] == 3
+    lines = [line for line in (light / "trees" / "trees.txt").read_text().splitlines() if line.startswith("tree")]
+    assert lines == [listed[0], listed[1], listed[3]]
     assert (ext / "trees" / "t.bin").read_bytes() == b"" and (light / "trees" / "t.bin").read_bytes() == b"t True"
     pos = scenes[1].meshes[0].positions.reshape(4, 2 * scenery.TRUNK_SIDES, 3)
     assert pos[:, :, 1].min(axis=1) + FRAME.h0 == pytest.approx(np.array(at) + scenery.TRUNK_COLLIDER[0], abs=0.02)

@@ -90,7 +90,7 @@ class Tree:
 
 def tree(settings: Settings | None, name: str, lighter: bool = False) -> Tree:
     """The Tree FX model `name` (`treefx.model`), with the textures it uses; `lighter`: the same tree as the lighter trees
-    draw it (`treefx.written`)."""
+    draw it (`treefx.written`, `treefx.lod_ends`)."""
     model = functools.cache(lambda: treefx.model(name))
 
     def sizes() -> bytes:

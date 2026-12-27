@@ -363,7 +363,7 @@ class _Dem:
 
 class _Region:
     epsg = 28355
-    grass = None
+    grass = buildings = None
     speed_limits = None
     speed_limits_attributions = {}
 
