@@ -668,7 +668,7 @@ Built in the mesh stage, visual only, in `FURNITURE_n` meshes and a texture atla
 - **Kinds:** W-beam; concrete (an 820 mm F-shape, material `bridge_concrete`); wire rope (four ropes on thin posts). Their heights and shapes are typical ones. Every kind has the same invisible collider (`1WALL_RAIL_*`), and `RAIL_*` meshes whatever it's made of.
 - None in a side road's or driveway's mouth, at a level crossing, or on a bridge (its parapet) or in a tunnel, as before.
 - **Files:** `03_section/road_survey.npz` (the survey along the stations; `Along.arrays`), and the mesh stage's summary `guard_rails.survey`: metres coded, mapped, by the slope alone, and where the slope wanted a rail the survey says isn't there.
-- **Lane widths** (`core/section.py`, `lane_width`): the survey moves our own lane width, by road class, to the nearer end of its band, on a sealed road with no `width` in OSM. `section.npz` then also holds `unsurveyed_width`, which is what `centreline.geojson` ships.
+- **Lane widths** (`core/section.py`, `lane_width`): the survey moves our own lane width, by road class, to the nearer end of its band (or to the measured figure, on Western Australia's State roads), on a sealed road with no `width` in OSM. `section.npz` then also holds `unsurveyed_width`, which is what `centreline.geojson` ships.
 
 ## Traffic signals and street-name blades (`core/signals.py`)
 

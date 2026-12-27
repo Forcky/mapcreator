@@ -104,7 +104,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     legs = own_legs.half_way(c["s"], c["xy"], c["heading"], c["z"], float(half.max()) + LEGS_BESIDE_M,
                              closed=job.circuit)
     beside = any(np.isfinite(d).any() for d in legs.values())
-    kerb_plan = _kerbs(job, settings, region, work, c, runs, half, unsealed, legs if beside else None)
+    kerb_plan = _kerbs(job, settings, region, work, c, runs, half, unsealed, legs if beside else None,
+                       survey)
     if survey_credits:  # beside the kerbs' (`_plan_kerbs` writes the file afresh)
         have = work.read_json(STAGE, ATTRIBUTIONS) if (work.stage(STAGE) / ATTRIBUTIONS).exists() else []
         work.write_json(STAGE, ATTRIBUTIONS, have + [asdict(a) for a in survey_credits])
@@ -661,12 +662,12 @@ ATTRIBUTIONS = "attributions.json"
 
 
 def _kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: list[dict], half: np.ndarray,
-           unsealed: np.ndarray, legs: dict | None = None) -> kerbs_core.Plan:
+           unsealed: np.ndarray, legs: dict | None = None, survey=None) -> kerbs_core.Plan:
     """`_plan_kerbs`, and its summary in one INFO line of the build's log (`core.kerbs.summary_line`): the work folder
     holding kerbs.json is deleted when a production job ends, and its log is kept."""
     import logging
 
-    p = _plan_kerbs(job, settings, region, work, c, runs, half, unsealed, legs)
+    p = _plan_kerbs(job, settings, region, work, c, runs, half, unsealed, legs, survey)
     logging.getLogger(__name__).info("%s", kerbs_core.summary_line(p.summary))
     return p
 
@@ -695,12 +696,12 @@ def read_parcels(region, settings: Settings, boxes) -> tuple[list | None, list]:
 
 
 def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: list[dict], half: np.ndarray,
-                unsealed: np.ndarray, legs: dict | None = None) -> kerbs_core.Plan:
+                unsealed: np.ndarray, legs: dict | None = None, survey=None) -> kerbs_core.Plan:
     """The town stretches' kerbs and footpaths (`core.kerbs.plan`), from the region's building footprints and land
     parcels. Writes kerbs.json and the sources' credits (attributions.json). Without footprints (none for the region, or
     they can't be read) there's no telling a town, so nothing is kerbed; without parcels, footpaths take the standard
     widths. Either is logged as a warning, and the build goes on. `legs`: how far half way to another leg of the route
-    is (`own_legs.half_way`), or None where it's nowhere beside itself."""
+    is (`own_legs.half_way`), or None where it's nowhere beside itself. `survey`: the road authority's (`road_survey.Along`), or None."""
     import logging
     from dataclasses import asdict
 
@@ -780,12 +781,15 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     if legs is not None:
         lip = np.maximum(half, kerbs_core.DIVIDED_KERB_TO_KERB_M / 2 - kerbs_core.CHANNEL_M)
         no_kerb = {side: wrap.out(own_legs.no_kerb(lip, d)) for side, d in legs.items()}
+    surveyed = None
+    if survey is not None and any(np.isfinite(v).any() for v in survey.kerb.values()):
+        surveyed = {side: wrap.out(v) for side, v in survey.kerb.items()}
     # A town stretch runs on past a circuit's join, so its kerbs are planned on the line wrapped past both ends.
     p = kerbs_core.plan(wrap.s, wrap.out(c["xy"]), wrap.out(c["heading"]), wrap.out(c["run"]),
                         [r["tags"] for r in runs], wrap.out(half), wrap.out(half),
                         unsealed=wrap.out(unsealed), blocked=wrap.out(blocked), centroids=centroids, buildings=footprints,
                         parcels=parcels, reversed_runs=[bool(r.get("reversed")) for r in runs], council=council,
-                        divided_runs=[bool(r.get("divided")) for r in runs], no_kerb=no_kerb)
+                        divided_runs=[bool(r.get("divided")) for r in runs], no_kerb=no_kerb, surveyed=surveyed)
     if job.circuit:
         p = kerbs_core.unwrapped(p, wrap)
     p.summary["parcels"] = state["parcels"]
@@ -797,28 +801,34 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
     if p.any():
         credits[:0] = buildings_core.credits(building_sources, region)
         work.write_json(STAGE, KERBS, {"version": kerbs_core.FORMAT_VERSION, **p.summary})
-        if p.council_kerb:
-            combined.write(work.stage(STAGE), "kerbs", _combined_kerbs(p, c), region.to_lonlat())
+        if p.council_kerb or p.survey_kerb:
+            by = [region.road_survey_attributions[k] for k in sorted(survey.sources)] if p.survey_kerb else []
+            combined.write(work.stage(STAGE), "kerbs", _combined_kerbs(p, c, by), region.to_lonlat())
     if credits:
         work.write_json(STAGE, ATTRIBUTIONS, [asdict(a) for a in credits])
     return p
 
 
-def _combined_kerbs(p: kerbs_core.Plan, c) -> list[combined.Item]:
+def _combined_kerbs(p: kerbs_core.Plan, c, survey_credits: list = ()) -> list[combined.Item]:
     """The kerbs planned, for the track's combined data (`core.combined`): a council's, and the town-road rule's where
     it has none, which stand by OSM's `width` or the kind of road OSM says it is. They're one thing, how wide the road
-    is between its kerbs, from two sources."""
+    is between its kerbs, from two sources. A kerb a road authority's survey says is there (`survey_credits`) stands by
+    the rule too, so it's both's."""
     from mapcreator.providers.councils import kerb_lines as kl
 
     councils = [kl.ATTRIBUTIONS[name] for name in sorted(p.council) if name in kl.ATTRIBUTIONS]
     s, items = np.asarray(c["s"], float), []
+    no = np.zeros(len(s), bool)
     for side, sign, name in (("L", 1, "left"), ("R", -1, "right")):
         on = p.kerb[side] > 0
+        of_council = p.council_kerb.get(side, no)
+        surveyed = p.survey_kerb.get(side, no) & ~of_council
         offset = sign * (p.half[side] + kerbs_core.CHANNEL_M)
-        for a, b in combined.runs(on, p.council_kerb[side]):
+        for a, b in combined.runs(on, of_council, surveyed):
             line = combined.along(c["xy"], s, s[a], s[min(b + 1, len(s) - 1)], c["heading"], offset) if on[a] else None
             if line is not None:
-                items.append(combined.Item(line.simplify(0.05), councils if p.council_kerb[side][a] else [OSM],
+                credits = councils if of_council[a] else [OSM, *survey_credits] if surveyed[a] else [OSM]
+                items.append(combined.Item(line.simplify(0.05), credits,
                                            {"side": name, "from_m": round(float(s[a]), 1),
                                             "to_m": round(float(s[min(b + 1, len(s) - 1)]), 1)}))
     return items
