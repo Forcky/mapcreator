@@ -38,7 +38,7 @@ import numpy as np
 import shapely
 
 from mapcreator.config import Settings
-from mapcreator.core import canopies, car_parks, sports_grounds
+from mapcreator.core import canopies, car_parks, garage_doors, house_drives, sports_grounds
 from mapcreator.core import coarse_ground, combined
 from mapcreator.core import damp as damp_core
 from mapcreator.core import mesh as base_mesh
@@ -159,7 +159,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             pitches = mesh_stage.mapped_sports_grounds(region, settings, xy)
             beside = mesh_stage.beside_streets(region, settings, xy, everything)
             streets = beside[streets_core.SEALED] + beside[streets_core.BARE]
-            streets += [g for kind in mesh_stage.beside_paths(region, settings, c, sec).values() for g in kind]
+            streets += [g for kind in mesh_stage.beside_paths(
+                region, settings, c, sec, section_stage.house_drives(work)).values() for g in kind]
         records = scenery.select_buildings(records, xy, building_clear, scenery.BUILDING_REACH_M)
         footprints = [b.poly for b in records]
         stations = mesh_stage.petrol_stations(region, settings, xy) if records else []
@@ -458,7 +459,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     meshes = scenery.building_meshes(records, dem.sample, frame, rng, keep=keep_buildings, summary=building_summary,
                                      centre_xy=xy, drawn_ground=base_mesh.beside_road(
                                          xy, c["z"], c["heading"], sec, kerbed.ribbon() if kerbed else None,
-                                         dem.sample), boards=boards, solar=_solar_share(region, xy))
+                                         dem.sample), boards=boards,
+                                     doors=_garage_doors(region, settings, xy, section_stage.house_drives(work), footprints)
+                                     if race_area is None else None, solar=_solar_share(region, xy))
 
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,
                                          blocked=_with(on_ways, island_edges))
@@ -604,7 +607,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         junctions.zone(drive, c["s"], xy, FARM_DRIVE_CLEAR_M) if drive else None, ramps_zone, stops_zone, rail_zone, bases,
         *(b.poly for b in records if b.kind != buildings_core.CANOPY),
         *(canopies.forecourts(stations, records) if stations else ())) if g is not None] if parks or pitches else []
-    car_park_summary = _car_parks(parks, xy, trees.xy, out, attributions, sight, parked_blocked)
+    car_park_summary = _car_parks(parks, xy, trees.xy, out, attributions, sight, parked_blocked) | _house_cars(
+        section_stage.house_drives(work), xy, out, sight)
     sports_summary = _sports_grounds(pitches, out, attributions, parked_blocked)
     damp_summary = _damp_road(region, settings, vmap, job, work, c, trees, ground, dem.sample, tunnel_plan, out,
                               attributions)
@@ -1449,6 +1453,31 @@ def _farm_rows(farmed, region, job: Job, c, sec, trees_xy: np.ndarray, ground, f
 
 
 CAR_PARKS = "car_parks.npz"  # the bays as planned, for the track stage; written where the track has any
+HOUSE_CARS = "house_cars.npz"  # and the cars on the houses' driveways (`core.house_drives`)
+
+
+def _garage_doors(region, settings, xy: np.ndarray, drives: list, footprints: list) -> dict:
+    """The garage doors where the driveways beside the route end at a building, mapped or made up (`core.garage_doors`)."""
+    ends = garage_doors.made_up(drives)
+    if getattr(region, "streets", None) is not None and footprints:
+        try:
+            ends += garage_doors.mapped(
+                region.streets(shapely.LineString(xy).buffer(streets_core.REACH_M).bounds, settings))
+        except Exception as e:  # noqa: BLE001 - scenery, not the road
+            log.warning("driveways unavailable for the garage doors (%s: %s)", type(e).__name__, e)
+    return garage_doors.fit(ends, footprints) if ends else {}
+
+
+def _house_cars(drives: list, xy: np.ndarray, out, sight) -> dict:
+    """The cars on the houses' made-up driveways, planned for the track stage (`HOUSE_CARS`): a summary, {} without any."""
+    (out / HOUSE_CARS).unlink(missing_ok=True)
+    cars = house_drives.parked(drives, xy)
+    if sight is not None and len(cars):
+        cars = cars.subset(~stub_closures.sight_blocked(sight, cars.xy, np.full(len(cars), parked_cars.TALLEST_M)))
+    if not len(cars):
+        return {}
+    car_parks.save(out / HOUSE_CARS, cars)
+    return {"house_cars": len(cars)}
 
 
 SPORTS = "sports_grounds.npz"  # the sports grounds' posts, nets and lines, for the track stage

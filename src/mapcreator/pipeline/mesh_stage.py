@@ -251,9 +251,10 @@ def beside_streets(region, settings: Settings, xy: np.ndarray, footprints, seale
     return streets_core.grounds(found, xy, footprints, sealed)
 
 
-def beside_paths(region, settings: Settings, c, sec) -> dict[str, list]:
+def beside_paths(region, settings: Settings, c, sec, drives=()) -> dict[str, list]:
     """The ground under the footpaths and bike paths beside the route (`core.streets.paths`); none where they can't be read,
-    and none on the road's own verges and footpaths. And under the made-up ones behind its nature strips (`Plan.walk`)."""
+    and none on the road's own verges and footpaths. And under the made-up ones behind its nature strips (`Plan.walk`),
+    and the houses' made-up driveways (`drives`: `core.house_drives`)."""
     found = []
     if getattr(region, "paths", None) is not None:
         try:
@@ -261,7 +262,7 @@ def beside_paths(region, settings: Settings, c, sec) -> dict[str, list]:
         except Exception as e:  # noqa: BLE001 - scenery, not the road
             log.warning("paths beside the route unavailable (%s: %s)", type(e).__name__, e)
     kerbs = kerbs_core.Kerbs.from_section(sec)
-    made = {streets_core.CONCRETE: [], streets_core.SEALED: [], streets_core.BARE: []}
+    made = {streets_core.CONCRETE: [d.shape for d in drives], streets_core.SEALED: [], streets_core.BARE: []}
     if kerbs is not None and "walk_left" in sec:
         for side, name, sign in (("L", "left", 1), ("R", "right", -1)):
             back, walk = sec[f"half_{name}"] + kerbs_core.CHANNEL_M + kerbs.path[side], sec[f"walk_{name}"]
@@ -480,8 +481,9 @@ def _kerbed(work: WorkDir, job: Job, found, plan, ramp_plan, rings, c, sec) -> _
         return None
     s = np.asarray(c["s"], float)
     kerbs = pram_core.built_kerbs(kerbs, s, ramp_plan, rings)
-    # The driveways OSM maps, and in Hobart the council's own (Q10; `core.parking.driveways`).
-    council = parking_core.driveways(section_stage.kerb_use(work))
+    # The driveways OSM maps, in Hobart the council's own (Q10; `core.parking.driveways`), and those made up for the
+    # houses that have none (`core.house_drives`).
+    council = parking_core.driveways(section_stage.kerb_use(work)) + section_stage.house_drives(work)
     x, records = pram_core.driveway_crossings(kerbs, found, plan, route_stage.driveways(work, job), s, c["xy"],
                                               c["heading"], sec["half_left"], sec["half_right"], council)
     # The pram ramps on the route's kerb (`core.pram_ramps`), as planned on these same kerbs and crossings; any that
@@ -1496,7 +1498,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     gmap, ground_note = _ground(region, c, settings, dem)
     if gmap is not None:
         gmap.cuts = cut_batters(dem)
-        city = (_city_ground(region, settings, c["xy"], beside_paths(region, settings, c, sec), _lawns(c, sec))
+        city = (_city_ground(region, settings, c["xy"], beside_paths(region, settings, c, sec, section_stage.house_drives(work)),
+                             _lawns(c, sec))
                 if race_track.venue(work) is None else None)
         if city is not None:
             gmap.paved, gmap.yards = city.paved, city if city.edges else None
