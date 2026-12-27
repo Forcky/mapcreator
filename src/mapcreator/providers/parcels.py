@@ -29,7 +29,7 @@ import shapely
 
 from mapcreator.config import Settings
 from mapcreator.providers import cache as cache_io
-from mapcreator.providers import refused
+from mapcreator.providers import patience
 from mapcreator.providers.base import Attribution
 
 
@@ -56,17 +56,10 @@ class Cadastre:
     attribution: Attribution
 
 
-def _get(url: str, params: dict, settings: Settings, what: str, tries: int = 4) -> httpx.Response:
-    for attempt in range(tries):
-        try:
-            r = httpx.get(url, params=params, timeout=90, headers={"User-Agent": settings.user_agent})
-            r.raise_for_status()
-            return r
-        except httpx.HTTPError as e:
-            if attempt == tries - 1 or refused.by_proxy(e):
-                raise
-            time.sleep(5 * (attempt + 1))
-    raise RuntimeError(f"unreachable ({what})")
+def _get(url: str, params: dict, settings: Settings, tries: int = 4) -> httpx.Response:
+    return patience.ask(url, lambda timeout: httpx.get(url, params=params, timeout=timeout,
+                                                       headers={"User-Agent": settings.user_agent}),
+                        lambda r: r, tries=tries)
 
 
 def cache_path(settings: Settings, name: str, bbox, epsg: int, extra: str = ""):
@@ -99,7 +92,7 @@ def arcgis_features(url: str, bbox, epsg: int, out_fields: str, settings: Settin
             params["geometryPrecision"] = decimals
         for attempt in range(tries):
             try:
-                got = _get(f"{url}/query", params, settings, url, tries).json()
+                got = _get(f"{url}/query", params, settings, tries).json()
                 if "error" in got or "features" not in got:
                     raise ServiceError(f"{url} query failed: {str(got.get('error'))[:200]}")
                 break
@@ -134,7 +127,7 @@ def wfs_features(url: str, type_name: str, bbox, epsg: int, properties: str, set
         }
         for attempt in range(4):
             try:
-                got = _get(url, params, settings, type_name).json()
+                got = _get(url, params, settings).json()
                 if "features" not in got:
                     raise ServiceError(f"{type_name} query failed: {str(got)[:200]}")
                 break
