@@ -146,6 +146,9 @@ GROUND_COVERS = {
     "ground_crop_green": ((78, 106, 52), (((104, 82, 60), 0.18, 0.7), ((98, 126, 66), 0.2, 0.9))),
     # The arid look's mown verge (`grass.ARID`): cured grass, thin enough that the red soil shows.
     "verge_arid": ((176, 148, 100), (((170, 106, 68), 0.35, 1.2), ((150, 142, 98), 0.1, 1.0))),
+    # A city centre's ground (`core.paved`): worn concrete and asphalt, patched and stained. An estimate.
+    "ground_paved": ((126, 125, 121), (((112, 112, 110), 0.35, 1.5), ((140, 138, 132), 0.15, 1.4),
+                                       ((102, 100, 96), 0.04, 1.0))),
 }
 PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked across it
 # The ground classes' textures are 1024 px: at their 16 m repeat that's 1.6 cm a texel, as dense as pasture's 8 m

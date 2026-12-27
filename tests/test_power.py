@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from pyproj import Transformer
 
-from mapcreator.core import power
+from mapcreator.core import power, scenery
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame
 from mapcreator.providers.tas_list import power as tas_power
 
@@ -141,6 +141,23 @@ def test_wires_sag_less_where_the_ground_rises_under_the_span_and_report_when_th
         mid = wires[np.abs(wires[:, 0] - 335.0) < 6.0]  # samples are 10 m apart
         if not low:
             assert mid[:, 1].min() >= 100.0 + height + power.CLEARANCE_M[power.DISTRIBUTION] - 0.15
+
+
+def test_wires_clear_a_road_on_a_bridge_not_only_the_creek_under_it():
+    line = power.Line(np.array([[500.0, -35.0], [500.0, 35.0]]), power.DISTRIBUTION)  # poles down either bank
+    p = power.plan([line], ROAD, HALF)
+    deck = 104.8
+    road = scenery.road_heights(ROAD, np.full(len(ROAD), deck), HALF)
+    assert road(np.array([505.0, 505.0]), np.array([2.0, 12.0]))[0] == deck
+    assert np.isnan(road(np.array([505.0]), np.array([12.0]))).all()
+
+    def lowest(**kw):
+        meshes, _ = power.meshes(p, flat(), FRAME, edges(p), **kw)
+        wires = np.vstack([m.positions for m in meshes if m.name.startswith("POWER_WIRES")])
+        return wires[np.abs(wires[:, 2]) < 6.0][:, 1].min()
+
+    assert lowest() < deck + power.CLEARANCE_M[power.DISTRIBUTION] - 0.3
+    assert lowest(road_z=road) >= deck + power.CLEARANCE_M[power.DISTRIBUTION] - 0.1
 
 
 def test_power_geojson_groups_the_spans_by_source_line():

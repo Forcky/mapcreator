@@ -525,6 +525,7 @@ class Plan:
     cbd: np.ndarray  # CBD-dense stations
     summary: dict
     council: set = field(default_factory=set)  # the councils whose kerb lines were used (`providers.councils`)
+    council_kerb: dict = field(default_factory=dict)  # side -> the stations whose kerb is a council's; {} without any
 
     def any(self) -> bool:
         return bool(self.kerb["L"].any() or self.kerb["R"].any())
@@ -695,7 +696,8 @@ def plan(s, xy, heading, run, run_tags: list[dict], half_l, half_r, *, unsealed=
         summary["council_m"] = {side: round(float((kerbed & np.isfinite(faces[side])).sum() * step), 1)
                                 for side in "LR"}
         summary["council_bare_m"] = {side: round(float((kerbed & bare[side]).sum() * step), 1) for side in "LR"}
-    return Plan(k, path, paved, concrete, {"L": new_l, "R": new_r}, cbd, summary, council_sources)
+    return Plan(k, path, paved, concrete, {"L": new_l, "R": new_r}, cbd, summary, council_sources,
+                {side: np.isfinite(faces[side]) for side in "LR"} if council_sources else {})
 
 
 def _council(s, xy, heading, candidates: np.ndarray, council, one_way: np.ndarray) -> tuple[dict, dict, set]:
@@ -890,7 +892,7 @@ def unwrapped(p: Plan, wrap) -> Plan:
         return {side: wrap.back(np.asarray(v)) for side, v in sides.items()}
 
     out = Plan(back(p.kerb), back(p.path), back(p.paved), back(p.concrete), back(p.half), wrap.back(np.asarray(p.cbd)),
-               dict(p.summary), p.council)
+               dict(p.summary), p.council, back(p.council_kerb))
     on = (out.kerb["L"][:-1] > 0) | (out.kerb["R"][:-1] > 0)  # the last station is the first again
     kerbed_m = round(float(on.sum() * wrap.step), 1)
     share = kerbed_m / max(float(p.summary.get("kerbed_m", 0.0)), 1e-9)
