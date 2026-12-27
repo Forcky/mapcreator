@@ -19,7 +19,8 @@ A job with `"layouts": "both"` produces:
   ui/reverse/(same)
   ATTRIBUTION.txt
   centreline.geojson             ODbL: the centreline, heights, widths and surface runs the track was built from,
-                                 and the side roads' stubs
+                                 and the side roads' stubs (where a road survey changed the width, the width
+                                 without it: "Lane widths", below)
   combined_data.geojson          ODbL, where OSM's data is put together with another source's: those lists
                                  (docs/data-sources.md)
 ```
@@ -663,7 +664,7 @@ Built in the mesh stage, visual only, in `FURNITURE_n` meshes and a texture atla
 ## Safety barriers (`core/roadside.py`, `core/road_survey.py`)
 
 - **By the ground's slope,** where no survey covers the road: a W-beam rail 1 m beyond the road's edge where the ground 7 m out lies more than 2 m below it, on fine elevation data only.
-- **By a road authority's survey,** where there is one (Victoria's arterial roads so far), on any elevation data and before the slope rule:
+- **By a road authority's survey,** where there is one (Victoria's arterial roads so far; Sydney's gives lane widths alone), on any elevation data and before the slope rule:
   - a stretch surveyed with a barrier has one from end to end; where a run of such stretches starts or stops, the slope rule places the end, within the run's last 100 m;
   - a stretch where a barrier is coded as ending carries the slope rule's rail, or the last stretch's barrier for 50 m;
   - a stretch surveyed with none has none, however steep it is;
@@ -672,7 +673,7 @@ Built in the mesh stage, visual only, in `FURNITURE_n` meshes and a texture atla
 - **Kinds:** W-beam; concrete (an 820 mm F-shape, material `bridge_concrete`); wire rope (four ropes on thin posts). Their heights and shapes are typical ones. Every kind has the same invisible collider (`1WALL_RAIL_*`), and `RAIL_*` meshes whatever it's made of.
 - None in a side road's or driveway's mouth, at a level crossing, or on a bridge (its parapet) or in a tunnel, as before.
 - **Files:** `03_section/road_survey.npz` (the survey along the stations; `Along.arrays`), and the mesh stage's summary `guard_rails.survey`: metres coded, mapped, by the slope alone, and where the slope wanted a rail the survey says isn't there.
-- **Lane widths** (`core/section.py`, `lane_width`): the survey moves our own lane width, by road class, to the nearer end of its band, on a sealed road with no `width` in OSM. `section.npz` then also holds `unsurveyed_width`, which is what `centreline.geojson` ships.
+- **Lane widths** (`core/section.py`, `lane_width`): the survey moves our own lane width, by road class, to the nearer end of its band, on a sealed road with no `width` in OSM. `section.npz` then also holds `unsurveyed_width`, which is what `centreline.geojson` ships: the width from OSM and the road's class, before any kerbs. A measured lane width (its band's two ends equal, as Sydney's are) is dropped over less than 30 m and runs evenly over a gap of up to 120 m (`_hold_lanes`).
 
 ## Traffic signals and street-name blades (`core/signals.py`)
 

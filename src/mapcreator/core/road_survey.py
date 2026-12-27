@@ -43,6 +43,8 @@ import shapely
 from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from scipy.spatial import cKDTree
 
+LANE_NOTE = ("The road authority's records say how wide the lanes are. Over gaps in them of up to 120 m, the width "
+             "is an estimate from the road either side.")
 ATTRIBUTION_NOTE = (
     "The road authority's survey says which stretches of road have a safety barrier, on which side, of what kind, and "
     "roughly how far from the road; and how wide the lanes are, as a range. Where in its stretch each barrier starts and "
@@ -72,6 +74,8 @@ END_M = 50.0  # how far a barrier runs into a stretch it ends in, where the grou
 FAR_M = 10.0  # a barrier coded as this far out or more isn't drawn: nothing says where it stands
 STANDARD_M = 1.0  # beyond the road's edge: `roadside.RAIL_OFFSET_M`
 CLOSE_M = 0.8  # one coded within 1 m of the edge
+LANE_RUN_M = 30.0  # a measured lane width over less than this is a side road's, or a junction's...
+LANE_GAP_M = 120.0  # ...and one missing over up to this is taken from the road either side
 PAST_SHOULDER_M = 0.6  # behind a sealed shoulder
 MOST_M = 5.0  # and no further out than this unless it was measured there
 LEVEL_STEP_M = 0.5
@@ -310,8 +314,33 @@ def project(s, xy, heading, half_l, half_r, survey: Survey) -> Along:
             placed[n] = (got[0][0], got[-1][1])
     for st, i, j, d in _by_distance(s, xy, survey.stretches, placed):
         take(st, i, j, max(d, MATCH_M))  # one matched by where it is comes first
+    _hold_lanes(s, out)
     _mapped(s, xy, heading, {"L": np.asarray(half_l, float), "R": np.asarray(half_r, float)}, tree, survey, out)
     return out
+
+
+def _hold_lanes(s, out: Along) -> None:
+    """Measured lane widths (`lane`'s least and most equal) without the scraps and gaps a survey of many short lines
+    leaves: a width over less than LANE_RUN_M is dropped, then a gap of up to LANE_GAP_M runs evenly from the width
+    before it to the one after, or keeps the one there is at the route's end. So the road doesn't jump in and out over
+    a few metres. Bands stay as they were coded. In place."""
+    lo, hi = out.lane
+    measured = np.isfinite(lo) & (lo == hi)
+    if not measured.any():
+        return
+    value = np.where(measured, lo, -1.0)
+    edges = np.concatenate([[0], np.flatnonzero(np.diff(value)) + 1, [len(value)]])
+    for a, b in zip(edges[:-1], edges[1:]):
+        if measured[a] and s[b - 1] - s[a] < LANE_RUN_M:
+            lo[a:b] = hi[a:b] = np.nan
+    known = np.isfinite(lo) & (lo == hi)
+    if not known.any():
+        return
+    even = np.interp(s, s[known], lo[known])
+    for a, b in _runs(np.isnan(lo)):
+        before, after = a == 0 or known[a - 1], b == len(s) - 1 or known[b + 1]
+        if before and after and s[b] - s[a] <= LANE_GAP_M:
+            lo[a:b + 1] = hi[a:b + 1] = even[a:b + 1]
 
 
 def _mapped(s, xy, heading, half, tree, survey: Survey, out: Along) -> None:
@@ -417,9 +446,11 @@ def _end(slope, code, mapped, at: int, other: int, reach: int, step: float, way:
 
 def notes(along: Along) -> list[str]:
     """The lines a track's ATTRIBUTION.txt says about its survey: what of it was surveyed and what is an estimate."""
-    coded = np.isfinite(along.lane[0]).any() or any(np.isfinite(along.near[k]).any() for k in "LR")
+    lo, hi = along.lane
+    measured = (np.isfinite(lo) & (lo == hi)).any()
+    coded = (np.isfinite(lo) & (lo != hi)).any() or any(np.isfinite(along.near[k]).any() for k in "LR")
     mapped = any(np.isfinite(along.mapped[k]).any() for k in "LR")
-    return [ATTRIBUTION_NOTE] * bool(coded) + [MAPPED_NOTE] * bool(mapped)
+    return [ATTRIBUTION_NOTE] * bool(coded) + [LANE_NOTE] * bool(measured) + [MAPPED_NOTE] * bool(mapped)
 
 
 def beyond_edge(s, along: Along, half: dict[str, np.ndarray]) -> dict[str, np.ndarray]:

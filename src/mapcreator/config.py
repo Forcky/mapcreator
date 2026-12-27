@@ -90,6 +90,9 @@ class Settings:
     # `scripts/mirror_road_survey.py` writes. On the roads it covers, safety barriers stand where it has them and lanes
     # are as wide as it says (`core/road_survey.py`). Empty means barriers come from the ground's slope alone.
     vic_road_survey: str = ""
+    # How wide the lanes of Sydney's State roads are (`providers/nsw/road_widths.py`): the local mirror
+    # `scripts/mirror_road_survey.py --state nsw` writes. Empty means lane widths come from the road's class alone.
+    nsw_road_widths: str = ""
     # The ACT Government's speed zones, kerbs, street trees, street lights and land parcels
     # (`providers/act/assets.py`): the local mirror `scripts/mirror_act.py` writes. Empty means a road in the ACT
     # is built from the national data alone.
@@ -153,6 +156,7 @@ def load() -> Settings:
         nsw_speed_limits=get("MAPCREATOR_NSW_SPEED_LIMITS", "nsw_speed_limits", "").strip(),
         wa_speed_limits=get("MAPCREATOR_WA_SPEED_LIMITS", "wa_speed_limits", "").strip(),
         vic_road_survey=get("MAPCREATOR_VIC_ROAD_SURVEY", "vic_road_survey", "").strip(),
+        nsw_road_widths=get("MAPCREATOR_NSW_ROAD_WIDTHS", "nsw_road_widths", "").strip(),
         act_assets=get("MAPCREATOR_ACT_ASSETS", "act_assets", "").strip(),
         structures=get("MAPCREATOR_STRUCTURES", "structures", "").strip(),
         tas_lidar_projects=get("MAPCREATOR_TAS_LIDAR", "tas_lidar_projects", "").strip(),
