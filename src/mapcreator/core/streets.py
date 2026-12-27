@@ -57,6 +57,7 @@ class Street:
     width_m: float
     kind: str  # ROAD, SERVICE, DRIVEWAY, TRACK or PATH
     ground: str = ""  # SEALED or BARE, or a path's CONCRETE; "" where the map doesn't say
+    source: str = ""  # whose it is, where it's not OSM's: a council's (`Region.paths_attributions`)
 
 
 def settled(street: Street, roofs: tuple[cKDTree, np.ndarray] | None = None, sealed: shapely.STRtree | None = None) -> str:

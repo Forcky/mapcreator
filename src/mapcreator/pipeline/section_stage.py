@@ -1066,7 +1066,7 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
             log.warning("councils' road widths unavailable (%s: %s); widths from the town-road rule", type(e).__name__, e)
             return None
 
-    path_source = getattr(region, "paths", None)
+    path_source, path_credits, paths_read = getattr(region, "paths", None), [], []
 
     def footpaths(boxes):
         """The footpaths mapped beside the kerbed stretches (`core.streets`); none where they can't be read."""
@@ -1077,9 +1077,20 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
         except Exception as e:  # noqa: BLE001 - the standard footpaths instead
             log.warning("mapped footpaths unavailable (%s: %s); standard ones", type(e).__name__, e)
             return []
-        if found:
-            credits.append(OSM_STREETS)
+        for source in sorted({p.source for p in found}):
+            path_credits.extend(path_credits_of(region, source))
+        credits.extend(path_credits)
+        paths_read.append(True)
         return found
+
+    def all_mapped() -> np.ndarray | None:
+        """The stations where every footpath there is is mapped (`Region.whole_paths`); None without any, or where the mapped
+        ones couldn't be read."""
+        source = getattr(region, "whole_paths", None)
+        area = source(shapely.LineString(c["xy"]).bounds, settings) if source is not None and paths_read else None
+        if area is None or area.is_empty:
+            return None
+        return wrap.out(shapely.contains_xy(area, *np.asarray(c["xy"], float).T))
 
     at_kerb = getattr(region, "asphalt_footpaths", False)  # Tasmania's: asphalt, and hard against the kerb
     wrap = circuit_core.Wrap(c["s"], job.circuit)
@@ -1098,7 +1109,8 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
                         parcels=parcels, reversed_runs=[bool(r.get("reversed")) for r in runs], council=council,
                         divided_runs=[bool(r.get("divided")) for r in runs], widths=widths, no_kerb=no_kerb,
                         gores={side: wrap.out(on) for side, on in gores.items()}, footpaths=footpaths,
-                        concrete_paths=not at_kerb, strips=not at_kerb, surveyed=surveyed)
+                        concrete_paths=not at_kerb, strips=not at_kerb, surveyed=surveyed,
+                        whole=all_mapped)
     if job.circuit:
         p = kerbs_core.unwrapped(p, wrap)
     p.summary["parcels"] = state["parcels"]
@@ -1111,7 +1123,8 @@ def _plan_kerbs(job: Job, settings: Settings, region, work: WorkDir, c, runs: li
             by = [region.road_survey_attributions[k] for k in sorted(survey.sources)] if p.survey_kerb else []
             combined.write(work.stage(STAGE), "kerbs", _combined_kerbs(p, c, by), region.to_lonlat())
         if state["parcels"] == "ok":
-            combined.write(work.stage(STAGE), "footpaths", _combined_footpaths(p, c, state["parcel_credits"]),
+            combined.write(work.stage(STAGE), "footpaths",
+                           _combined_footpaths(p, c, state["parcel_credits"], path_credits or [OSM_STREETS]),
                            region.to_lonlat())
     if credits:
         work.write_json(STAGE, ATTRIBUTIONS, [asdict(a) for a in credits])
@@ -1150,10 +1163,16 @@ def _combined_kerbs(p: kerbs_core.Plan, c, survey_credits: list = ()) -> list[co
     return items
 
 
-def _combined_footpaths(p: kerbs_core.Plan, c, parcels: list) -> list[combined.Item]:
+def path_credits_of(region, source: str) -> list:
+    """The credits of one source of the mapped footpaths (`core.streets.Street.source`)."""
+    return region.paths_attributions[source] if source else [OSM_STREETS]
+
+
+def _combined_footpaths(p: kerbs_core.Plan, c, parcels: list, mapped_by: list) -> list[combined.Item]:
     """The back edges of the ground at the kerb, for the track's combined data (`core.combined`): a footpath's, which the
-    land parcels give, or a nature strip's, no wider than OSM's own footpath behind it leaves room for. A strip made up
-    where no footpath is mapped is as wide as the mapped ones' on its side, where there are any."""
+    land parcels give, or a nature strip's, no wider than the mapped footpath behind it leaves room for (`mapped_by`: the
+    credits of those: OSM's, and a council's). A strip made up where no footpath is mapped is as wide as the mapped ones'
+    on its side, where there are any."""
     s, items = np.asarray(c["s"], float), []
     for side, sign, name in (("L", 1, "left"), ("R", -1, "right")):
         on, mapped = p.path[side] > 0, p.strip.get(side, np.zeros(len(s), bool))
@@ -1163,7 +1182,7 @@ def _combined_footpaths(p: kerbs_core.Plan, c, parcels: list) -> list[combined.I
             end = s[min(b + 1, len(s) - 1)]
             line = combined.along(c["xy"], s, s[a], end, c["heading"], offset) if on[a] else None
             if line is not None:
-                items.append(combined.Item(line.simplify(0.05), [OSM_STREETS, *parcels] if strip[a] and mapped.any()
+                items.append(combined.Item(line.simplify(0.05), [*mapped_by, *parcels] if strip[a] and mapped.any()
                                            else parcels, {
                     "side": name, "from_m": round(float(s[a]), 1), "to_m": round(float(end), 1),
                     "edge_of": "nature strip" if strip[a] else "footpath" if p.paved[side][a] > 0 else "verge"}))

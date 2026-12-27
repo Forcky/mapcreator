@@ -8,7 +8,8 @@ The maintainer's answers to the flyovers research (17 Nov 2026) this follows:
 - **Q3:** one generic style: a concrete beam deck with a concrete barrier and one steel rail. Since Dec 2026 an old
   masonry arch bridge that a source says is one has its own (`core.stone_arches`: `plan(masonry=)`): the same open
   span, kerb strip, colliders and ground, with stone parapets, arches and piers in place of the concrete ones, no
-  steel rail and no reflectors.
+  steel rail and no reflectors. One that a road authority's register lists as timber is drawn as timber
+  (`core.timber_bridges`: `plan(timber=)`), its piers closer together.
 - **Q4:** the parapet is solid, and its collider is flush with the barrier's face, so the collision is where the eye
   sees it, with no invisible wall above it: 1.0 m high on the barrier's line, as the guard rails' are
   (`core.roadside`).
@@ -91,7 +92,7 @@ from scipy.ndimage import binary_dilation, distance_transform_edt
 from scipy.spatial import cKDTree
 
 from mapcreator import cpus
-from mapcreator.core import crossing_roads, decks, mesh, stone_arches
+from mapcreator.core import crossing_roads, decks, mesh, stone_arches, timber_bridges
 from mapcreator.core.scene import LocalFrame, Mesh
 
 FORMAT_VERSION = 1
@@ -308,14 +309,15 @@ def rows(c) -> list[tuple[int, int]]:
 
 def plan(c, *, mouths: dict[str, np.ndarray] | None = None, names: list[str] | None = None,
          under: np.ndarray | None = None, keep_out: list[tuple[float, float]] | None = None,
-         masonry: dict[int, dict] | None = None) -> list[dict]:
+         masonry: dict[int, dict] | None = None, timber: dict[int, dict] | None = None) -> list[dict]:
     """The route's bridges, as bridges.json lists them (without the geometry `Decks.records` adds). `c` is the
     centreline (`centreline.npz`: s, bridge, z, z_raw, run, fine), `mouths` the side roads' mouths per side
     (`junctions.masks`), `names` each run's way name (or None), `under` the stations where something crosses under
     the route (`under_stations`). On coarse ground the gap is at least the assumed one (`assumed_gap`). `keep_out`:
     the stretches where no pier stands (`pier_keep_out`: over a road, railway or path crossing under the deck).
     `masonry`: the style of each bridge that's an old masonry arch one, by its first station (`stone_arches.styles`):
-    its open span is as long as its published arches need, and it has `arches` in place of `piers_m`."""
+    its open span is as long as its published arches need, and it has `arches` in place of `piers_m`.
+    `timber`: the same for the timber ones (`timber_bridges.styles`): their piers stand a girder log apart."""
     s = np.asarray(c["s"], float)
     n = len(s)
     if "bridge" not in c or not np.asarray(c["bridge"]).any():
@@ -348,6 +350,9 @@ def plan(c, *, mouths: dict[str, np.ndarray] | None = None, names: list[str] | N
         style = (masonry or {}).get(i0)
         if style is not None:
             rec["masonry"] = {k: style[k] for k in ("stone", "by", "name", "source") if k in style}
+        wood = (timber or {}).get(i0) if style is None else None
+        if wood is not None:
+            rec["timber"] = wood
         deep = np.flatnonzero(g >= OPEN_GAP_M)
         if len(deep):
             a, b = i0 + int(deep[0]), i0 + int(deep[-1])
@@ -370,21 +375,23 @@ def plan(c, *, mouths: dict[str, np.ndarray] | None = None, names: list[str] | N
                     if placed:
                         rec["arches"] = placed
                     else:
-                        rec["piers_m"] = _piers(s, gap, a, b, keep_out or [])
+                        rec["piers_m"] = _piers(s, gap, a, b, keep_out or [], *(
+                            (timber_bridges.SPAN_M, timber_bridges.PIER_GAP_M) if wood is not None else ()))
                         rec.pop("masonry", None)  # no pier would clear what runs under it: a beam deck after all
         out.append(rec)
     return out
 
 
-def _piers(s: np.ndarray, gap: np.ndarray, a: int, b: int, keep_out: list[tuple[float, float]] = ()) -> list[float]:
-    """The piers' stations in the open span from row a to b: about every PIER_SPAN_M where the gap is over PIER_GAP_M.
+def _piers(s: np.ndarray, gap: np.ndarray, a: int, b: int, keep_out: list[tuple[float, float]] = (),
+           span_m: float = PIER_SPAN_M, gap_m: float = PIER_GAP_M) -> list[float]:
+    """The piers' stations in the open span from row a to b: about every `span_m` where the gap is over `gap_m`.
     A pier that would stand in a `keep_out` stretch (over a road, railway or path crossing under the deck) moves to
     the nearest station clear of them within half a span's length, keeping PIER_END_M from the abutments and from
     its neighbours; with none, it isn't built and the span stays long."""
     length = float(s[b] - s[a])
-    if length <= PIER_SPAN_M or np.nanmax(gap[a:b + 1]) <= PIER_GAP_M:
+    if length <= span_m or np.nanmax(gap[a:b + 1]) <= gap_m:
         return []
-    parts = max(int(round(length / PIER_SPAN_M)), 2)
+    parts = max(int(round(length / span_m)), 2)
     blocked = np.zeros(len(s), bool)
     for lo, hi in keep_out:
         blocked |= (s >= lo) & (s <= hi)
@@ -398,7 +405,7 @@ def _piers(s: np.ndarray, gap: np.ndarray, a: int, b: int, keep_out: list[tuple[
             if not free:
                 continue
             i = min(free, key=lambda j: (abs(s[j] - at), j))
-        if gap[i] > PIER_GAP_M and s[i] - s[a] >= PIER_END_M and s[b] - s[i] >= PIER_END_M \
+        if gap[i] > gap_m and s[i] - s[a] >= PIER_END_M and s[b] - s[i] >= PIER_END_M \
                 and all(abs(s[i] - p) >= PIER_END_M for p in out):
             out.append(round(float(s[i]), 1))
     return out
@@ -930,12 +937,14 @@ class Decks:
             sp = spans.get(k)
             concrete, under, steel, colliders = [], [], [], []
             stone = {part: [] for part in stone_arches.KN5} if b.get("masonry") else None
+            wood = {part: [] for part in timber_bridges.MESH} if b.get("timber") else None
             for side in "LR":
                 quads = np.zeros(self.n - 1, bool)
                 quads[i0:i1] = kerb[side][i0:i1]
                 for q0, q1 in _runs(quads):
                     out.append(_kerb_mesh(f"1ROAD_BK{k}{side}" + (f"_{q0}" if len(_runs(quads)) > 1 else ""),
-                                          rb, side, q0, q1 + 1, frame))
+                                          rb, side, q0, q1 + 1, frame,
+                                          None if wood is None else np.asarray(self.c["s"], float)))
                 rows = np.zeros(self.n, bool)
                 rows[i0:i1 + 1] = self.parapet[side][i0:i1 + 1]
                 for r0, r1 in _runs(rows):
@@ -945,6 +954,10 @@ class Decks:
                         built, coll = self._stone_parapet(rb, side, r0, r1, sp)
                         for part, pieces in built.items():
                             stone[part] += pieces
+                    elif wood is not None:
+                        built, coll = self._timber_parapet(rb, side, r0, r1, sp)
+                        for part, pieces in built.items():
+                            wood[part] += pieces
                     else:
                         face, rail, coll = self._parapet(rb, side, r0, r1, sp)
                         concrete += face
@@ -958,6 +971,13 @@ class Decks:
                     stone[part] += pieces
                 stone[stone_arches.FACE] += [self._abutment(rb, sp, row) for row in (sp.a, sp.b)]
                 stats["arches"] = stats.get("arches", 0) + len(b["arches"])
+            elif sp is not None and wood is not None:
+                left, right = self._fascias(rb, sp, timber_bridges.KERB[0])
+                for part, pieces in timber_bridges.build(np.asarray(self.c["s"], float)[sp.a:sp.b + 1], left, right,
+                                                         sp.top, b["piers_m"], ground).items():
+                    wood[part] += pieces
+                wood[timber_bridges.DECK] += [self._abutment(rb, sp, row) for row in (sp.a, sp.b)]
+                stats["piers"] += len(b["piers_m"])
             elif sp is not None:
                 under.append(self._underside(rb, sp))
                 for row in (sp.a, sp.b):
@@ -971,6 +991,8 @@ class Decks:
             for part, pieces in (stone or {}).items():
                 out += decks.meshes(f"BRIDGE_{k}{STONE_MESH[part]}", f"bridge_{b['masonry']['stone']}{part}", pieces,
                                     frame)
+            for part, pieces in (wood or {}).items():
+                out += decks.meshes(f"BRIDGE_{k}{timber_bridges.MESH[part]}", part, pieces, frame)
             for name, (line, base) in colliders:
                 out.append(_collider(name, line, base, frame))
         stats["meshes"] = len(out)
@@ -1034,13 +1056,33 @@ class Decks:
                     (hb[j], hb[j] - EDGE_BEAM_M)))
         return built, (base, hb)
 
-    def _fascias(self, rb: mesh.Ribbon, sp: _Span) -> tuple[np.ndarray, np.ndarray]:
-        """The open span's outer faces, left and right, at each of its rows: the barriers' carried on down, offset
-        along the whole bridge's kerb lines, as its parapets are."""
+    def _timber_parapet(self, rb: mesh.Ribbon, side: str, r0: int, r1: int, sp: _Span | None):
+        """One run of a timber bridge's kerb and rails on `side`, rows r0..r1 (`timber_bridges.parapet`), with a
+        plank face under it where the bridge isn't open; and its collider's line and base."""
+        k = rb.road_cols.start - 1 if side == "L" else rb.road_cols.stop
+        sign = 1.0 if side == "L" else -1.0
+        rows = np.arange(r0, r1 + 1)
+        base = np.column_stack([rb.e[rows, k], rb.n[rows, k]])
+        hb = rb.h[rows, k]
+        built = timber_bridges.parapet(base, hb, sign)
+        outer = decks.offset(base, sign * timber_bridges.KERB[0])
+        _, left = decks.frames(base)
+        out = np.column_stack([decks._unit(left) * sign, np.zeros(len(rows))])
+        s = np.asarray(self.c["s"], float)[rows]
+        closed = np.ones(len(rows), bool) if sp is None else (rows <= sp.a) | (rows >= sp.b)
+        built[timber_bridges.DECK] = [
+            _face(np.column_stack([outer[j], hb[j]]), np.column_stack([outer[j], hb[j] - EDGE_BEAM_M]), out[j], s[j],
+                  (hb[j], hb[j] - EDGE_BEAM_M))
+            for j in (slice(q0, q1 + 1) for q0, q1 in _runs(closed) if q1 > q0)]
+        return built, (base, hb)
+
+    def _fascias(self, rb: mesh.Ribbon, sp: _Span, wide: float = PARAPET_W) -> tuple[np.ndarray, np.ndarray]:
+        """The open span's outer faces, left and right, at each of its rows: the barriers' (`wide` across) carried on
+        down, offset along the whole bridge's kerb lines, as its parapets are."""
         i0, i1 = sp.bridge["rows"]
         rows = np.arange(sp.a, sp.b + 1)
         return tuple(decks.offset(np.column_stack([rb.e[i0:i1 + 1, k], rb.n[i0:i1 + 1, k]]),
-                                  sign * PARAPET_W)[rows - i0]
+                                  sign * wide)[rows - i0]
                      for k, sign in ((rb.road_cols.start - 1, 1.0), (rb.road_cols.stop, -1.0)))
 
     def _underside(self, rb: mesh.Ribbon, sp: _Span):
@@ -1165,12 +1207,17 @@ def _ring(centre: np.ndarray, radius: float, sides: int) -> np.ndarray:
     return np.asarray(centre, float) + radius * np.column_stack([np.cos(a), np.sin(a)])
 
 
-def _kerb_mesh(name: str, rb: mesh.Ribbon, side: str, r0: int, r1: int, frame: LocalFrame) -> Mesh:
-    """The kerb strip on `side`, rows r0..r1: the ribbon's road edge and verge columns, so it shares their vertices."""
+def _kerb_mesh(name: str, rb: mesh.Ribbon, side: str, r0: int, r1: int, frame: LocalFrame,
+               planks: np.ndarray | None = None) -> Mesh:
+    """The kerb strip on `side`, rows r0..r1: the ribbon's road edge and verge columns, so it shares their vertices.
+    `planks`: the stations, where it's a timber deck's planks (`core.timber_bridges`), which lie across the road."""
     cols = [rb.road_cols.start - 1, rb.road_cols.start] if side == "L" else [rb.road_cols.stop - 1, rb.road_cols.stop]
     sl = slice(r0, r1 + 1)
     pos = frame.to_ac(rb.e[sl][:, cols], rb.n[sl][:, cols], rb.h[sl][:, cols]).reshape(-1, 3)
     tri = mesh._grid_triangles(r1 - r0 + 1, 2)
+    if planks is not None:
+        uv = np.column_stack([np.repeat(planks[sl], 2), np.tile([0.0, KERB_M], r1 - r0 + 1)]) / decks.UV_M
+        return mesh._mesh(name, timber_bridges.DECK, pos, tri, uv)
     return mesh._mesh(name, KERB_MATERIAL, pos, tri, pos[:, [0, 2]] / CONCRETE_TILE_M)
 
 
@@ -1210,10 +1257,11 @@ def reflectors(decks: Decks, rb: mesh.Ribbon, frame: LocalFrame, atlas) -> list[
     heading = np.asarray(decks.c["heading"], float)
     w, d, hgt = REFLECTOR_POST
     rw, rh = REFLECTOR_SIZE
-    stone = np.zeros(decks.n, bool)
+    stone, timber = np.zeros(decks.n, bool), np.zeros(decks.n, bool)
     for b in decks.bridges:
-        if b.get("masonry"):
-            stone[b["rows"][0]:b["rows"][1] + 1] = True
+        for style, rows in (("masonry", stone), ("timber", timber)):
+            if b.get(style):
+                rows[b["rows"][0]:b["rows"][1] + 1] = True
     for side in "LR":
         k = rb.road_cols.start - 1 if side == "L" else rb.road_cols.stop
         outer = decks._outer(rb, side)
@@ -1222,8 +1270,11 @@ def reflectors(decks: Decks, rb: mesh.Ribbon, frame: LocalFrame, atlas) -> list[
                 continue
             for at in np.arange(s[r0] + 1.0, s[r1] - 0.5, REFLECTOR_SPACING_M):
                 i = int(np.clip(np.searchsorted(s, at), r0, r1))
-                e, n = (np.array([rb.e[i, k], rb.n[i, k]]) + outer[i]) / 2
-                top = float(rb.h[i, k]) + PARAPET_H
+                # On the barrier's top, or a timber bridge's top rail.
+                share, high = ((timber_bridges.RAIL_U / PARAPET_W, timber_bridges.RAILS[-1][1]) if timber[i]
+                               else (0.5, PARAPET_H))
+                e, n = np.array([rb.e[i, k], rb.n[i, k]]) * (1 - share) + outer[i] * share
+                top = float(rb.h[i, k]) + high
                 along = np.array([math.cos(heading[i]), math.sin(heading[i])])
                 builder._box(e, n, top, top + hgt, along, w, d, ("white", "white", "white"))
                 front, back = (("reflector_red", "reflector_white") if side == "L"
