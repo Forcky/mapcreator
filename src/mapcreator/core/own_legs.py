@@ -4,8 +4,8 @@ The route stage refuses two legs within 5 m of each other for over 10 m (`route_
 side are two carriageways, but each is built to its class's width, not to what's there: in Perth (Dec 2026) two of them
 6.7 m apart were drawn 8.3 m kerb to kerb, so each one's kerb stood on the other's road for 80 m, and an AI car's line
 met one. So along such a stretch the road stops short of half way to the other leg (`narrowed`), it has no kerb or
-footpath on that side unless there's room for one (`no_kerb`), and its verge, a bridge's skirt and its guard rails stop
-half way too (`mesh.build_ribbon`'s `leg_l`, `leg_r`; `barrier_beyond`).
+footpath on that side unless there's room for one (`no_kerb`), and its verge, a bridge's skirt, its guard rails and its
+roadside furniture stop half way too (`mesh.build_ribbon`'s `leg_l`, `leg_r`; `barrier_beyond`).
 """
 
 from __future__ import annotations
@@ -64,8 +64,8 @@ def no_kerb(half: np.ndarray, to_half_way: np.ndarray) -> np.ndarray:
 
 
 def barrier_beyond(half: np.ndarray, to_half_way: np.ndarray, beyond: np.ndarray | float) -> np.ndarray:
-    """How far past the road's edge a guard rail stands: `beyond`, but never past half way to the other leg. The verge
-    is narrower there than a rail's usual distance, which would put it on the other leg's road."""
+    """How far past the road's edge a guard rail, a guide post or a sign stands: `beyond`, but never past half way to the
+    other leg. The verge is narrower there than its usual distance, which would put it on the other leg's road."""
     room = np.maximum(np.asarray(to_half_way, float) - np.asarray(half, float) - BARRIER_CLEAR_M, BARRIER_CLEAR_M)
     return np.minimum(beyond, room)
 
