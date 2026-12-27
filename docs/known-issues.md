@@ -282,7 +282,7 @@ The route stage finds the real side roads that meet the route; each gets its fir
   - **the seams:** drive slowly across each mouth, on and off the edge, along the mainline's edge across the mouth, across the stub's first full row (about 8-30 m in) and along each flare's verge. No bump, no gap to fall through, no ground showing through the asphalt, no flicker where two surfaces meet. Grasstree Hill: Sugarloaf Road (1.34 km, right), the unnamed gravel road at 5.51 km (right, 54°: a long flare on its acute side, closing round a grass gore), Back Tea Tree Road (9.50 km, left, 76°) and Cold Blow Road (12.48 km, left, gravel); Brinktop Road: the Franklin and Edward Street crossroads (0.18 km), Bridge Street (0.50 km, right), Parramore Street (0.84 km, right);
   - **the edge lines** break across each mouth, from one flare's tangent point to the other's, and taper back over a metre either side; the throat is plain asphalt (or loose gravel), and the stub has its own lines from its first full row;
   - **the terrain at the mouths:** the ground meets the flares' verges and the stubs' skirts without a step or a cliff, and a stub climbing or falling away from the road (Sugarloaf Road drops about 12%) reads as a road, not a ramp;
-  - **driving into a stub:** a car that runs wide can turn in on the flare and drive the stub to its end, where the asphalt stops square and the side road carries on as ground. Only straw bales and police cars stop it now (below); whether the stub's end shows past the closures is to judge;
+  - **driving into a stub:** a car that runs wide can turn in on the flare and drive the stub to its end, where its lines stop and the side road carries on as ground that looks like asphalt or gravel (`core/streets.py`) and drives like grass. Only straw bales and police cars stop it now (below); whether the stub's end shows past the closures is to judge;
   - the timing gates: only Brinktop Road's start gate moves, 0.5 m back, clear of Percy Street's flare;
   - as before: nothing stands in a side road's mouth or on its stub, the guide posts either side of a mouth read naturally, and a rail ending at a mouth doesn't look cut off.
   - **clusters** (side roads drawn as one patch, `docs/ac-format.md`, "Side roads' stubs"): Brinktop Road's Gunning Street and Charles Street (0.44 km, left, from one node), Mount Dandenong Tourist Road's Hume Lane and Old Coach Road (about 9.3 km, right, from one node, both gravel), and on `roundabout_algona_road_kingston` Huntingfield Avenue's two arms (about 1.1 km) and Nautilus Grove's (about 2.13 km). Drive along the road's edge across the merged mouth, and from one side road across the throat into the other: no bump where the two stubs' surfaces meet in the one patch, no gap along the inner flares. The ground between two of the side roads is terrain, with no mown verge: does it show a step or a ditch at the asphalt's edge, or tall grass in a small gore? Each closure's tape spans its own side road and stops short of the other's; Old Coach Road's stands 21.5 m in (it leaves at 33°). At Kingston the slip lane of each pair stops square a few metres short of the other arm, as a stub cut short does: does that read as a road's end or a mistake?
@@ -508,7 +508,6 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 `core/canopies.py`, `docs/ac-format.md` "Buildings" (Dec 2026). Built and looked at in drawn views on five roads in Melbourne, Adelaide and Sydney; not seen in game.
 
 - **To check in game:** driving in between the pumps and under a canopy; the paved ground's edge beside the road, and whether grass grows through it; the light panels' glow at night; the price board's text from the road.
-- **No driveway joins the station to the road:** the paving stops at its mapped ground, so the verge or the footpath runs on past it, over the kerb's ramp where OSM maps a driveway.
 - **The canopy lights light nothing:** the panels glow, but the ground under them stays dark at night.
 - **Every station looks alike** but for its size and colours. More than half have no price board, since OSM maps them only as a point.
 - **Stations with no canopy mapped** (about half of the 7,700) get their paving where their ground is mapped, and no pumps.
@@ -519,11 +518,22 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 - **To check in game:** the frame rate beside a big car park; the bays' lines from a distance (they're 20 mm over the ground); how the cars look by day and at night; hitting one.
 - **The cars never move**, even when hit, and nothing about them lights up.
-- **No driveway joins a car park to the road**, as with petrol stations. A side road's stub ends short of it.
 - **Bays are all square to the aisle.** Real ones at 45 or 60 degrees, along a kerb or for people with disability aren't told apart, and OSM's `capacity` isn't used.
 - **Bays mapped along a street** (`parking=street_side`, 20,500 in Australia) are left out: the footpath behind a kerb would run through them.
 - **A car park mapped only as a point** (12,600) has nothing.
 - **In a region with no ground classes** a car park has its cars, but no paving and no lines.
+
+## Streets and driveways beside the road
+
+`core/streets.py`, `docs/ac-format.md` "Grass FX" (Dec 2026). Built and looked at in drawn views on ten roads in Melbourne, Geelong, Logan, Adelaide and Sydney; not seen in game.
+
+- **To check in game:** the frame rate in a suburb with many driveways; the seam where a side road's built part ends and the drawn ground begins; whether a driveway's mouth misleads a driver, since it looks like asphalt and grips like grass.
+- **It lies on the ground as the height data has it,** so a driveway up a bank follows the bank, and a street over a cutting its side.
+- **No kerbs, footpaths or lines** past a side road's built part, and corners between two streets are square.
+- **A street on a bridge or in a tunnel** isn't drawn, so it stops at the abutment.
+- **Driveways OSM doesn't map** aren't there: many suburbs have none.
+- **Sealed or gravel** is a guess for most driveways (`docs/ac-format.md`), and 28% of guesses are wrong where it could be checked.
+- **In a region with no ground classes** none is drawn.
 
 ## Traffic signals and street-name blades
 

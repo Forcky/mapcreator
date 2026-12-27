@@ -40,6 +40,7 @@ from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import lane_marks
 from mapcreator.core import paved as paved_core
+from mapcreator.core import streets as streets_core
 from mapcreator.core import parking as parking_core
 from mapcreator.core import posted_signs
 from mapcreator.core import speed_zones as speed_zones_core
@@ -188,9 +189,24 @@ def _city_ground(region, settings: Settings, xy: np.ndarray):
         return None
     canopies.mark_fuel(roofs, stations)
     parks = mapped_car_parks(region, settings, xy, footprints)
-    yards = canopies.forecourts(stations, roofs) + car_parks.grounds(parks, car_parks.SEALED)
-    bare = car_parks.grounds(parks, car_parks.BARE)
-    return paved_core.Roofs(footprints, yards, bare) if len(footprints) or yards or bare else None
+    yards = canopies.forecourts(stations, roofs) + car_parks.grounds(parks, car_parks.CONCRETE)
+    sealed = car_parks.grounds(parks, car_parks.SEALED)
+    streets = beside_streets(region, settings, xy, footprints, yards + sealed)
+    sealed += streets[streets_core.SEALED]
+    bare = streets[streets_core.BARE] + car_parks.grounds(parks, car_parks.BARE)
+    return paved_core.Roofs(footprints, yards, bare, sealed) if len(footprints) or yards or bare or sealed else None
+
+
+def beside_streets(region, settings: Settings, xy: np.ndarray, footprints, sealed=()) -> dict[str, list]:
+    """The ground under the streets, driveways and tracks beside the route (`core.streets.grounds`); none where they can't
+    be read. `sealed`: the other sealed ground there."""
+    found = []
+    if getattr(region, "streets", None) is not None:
+        try:
+            found = region.streets(shapely.LineString(xy).buffer(streets_core.REACH_M).bounds, settings)
+        except Exception as e:  # noqa: BLE001 - scenery, not the road
+            log.warning("streets beside the route unavailable (%s: %s)", type(e).__name__, e)
+    return streets_core.grounds(found, xy, footprints, sealed)
 
 
 def mapped_car_parks(region, settings: Settings, xy: np.ndarray, footprints) -> list:
@@ -536,20 +552,13 @@ def _road_and_ground(plan, c, sec, frame, dem, gmap, settings, region, rings=(),
     meshes += ramp_built.meshes if ramp_built is not None else []
     mesh.share_road_normals(meshes)  # no line of another tone where two road meshes meet
     yards = getattr(gmap, "yards", None)
-    if yards is not None:  # so a petrol station's or a car park's paving ends cleanly
-        edges = yards.edge_points(*mesh.terrain_region(rb, TERRAIN_CORRIDOR_M, extra))
-        if len(edges) and bank_points is not None and len(bank_points):
-            from scipy.spatial import cKDTree
-
-            edges = edges[cKDTree(bank_points).query(edges)[0] >= mesh.POINT_CLEAR_M]
-        if len(edges):
-            bank_points = edges if bank_points is None else np.vstack([bank_points, edges])
     if gmap is None:
         meshes += mesh.terrain_meshes(rb, TERRAIN_CORRIDOR_M, ground, frame, extra=extra, points=bank_points)
     else:
         meshes += mesh.terrain_meshes(rb, TERRAIN_CORRIDOR_M, ground, frame, ground=gmap.materials,
                                       classes=grass.MESHES, fold_skirt=True, extra=extra, points=bank_points,
                                       certain=yards.on_yard if yards is not None else None,
+                                      edges=yards.edges if yards is not None else (),
                                       cut=grass.CUT_MATERIAL if getattr(gmap, "cuts", True) else None)
     mesh.share_ground_normals(meshes)  # nor where the strip behind a footpath meets a bank
     meshes += water_core.meshes(water, frame, footprint=water_clear)
@@ -1070,7 +1079,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         gmap.cuts = cut_batters(dem)
         city = _city_ground(region, settings, c["xy"]) if race_track.venue(work) is None else None
         if city is not None:
-            gmap.paved, gmap.yards = city.paved, city if city.forecourts or city.bare else None
+            gmap.paved, gmap.yards = city.paved, city if city.forecourts or city.bare or city.streets else None
     out = work.stage(STAGE)
     found = route_stage.junctions(work, job)
     # Side roads' stubs (`core.stubs`): the road's skirt is held short of them, its verge and skirt cut across their
@@ -1559,6 +1568,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     side_mouths = junctions.mouths(found, c["s"], c["xy"], c["heading"], sec["half_left"], sec["half_right"],
                                    stubs=stubs.by_junction(plan)) if found else []
     crossing_now = crossing if crossing and (crossing["roads"] or crossing["decks"]) else None
+    streets_beside = gmap.yards.streets + gmap.yards.bare if getattr(gmap, "yards", None) is not None else []
     fenced, fence_credits = _fences(region, settings, c, sec, frame, gmap, meshes, water, blocked=no_fence, zones=[
         junctions.zone(side_mouths, c["s"], c["xy"], fences_core.ROAD_CLEAR_M),
         junctions.zone(drive, c["s"], c["xy"], fences_core.DRIVE_CLEAR_M),
@@ -1566,7 +1576,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         crossing_roads.zone(crossing_now, fences_core.ROAD_CLEAR_M),
         railways.zone(route_stage.rail_lines(work), fences_core.DRIVE_CLEAR_M),
         bus_core.drawn_zone(bus.records, section_stage.verge_road(c, sec, kerb.kerbs if kerb is not None else None),
-                            fences_core.SHELTER_CLEAR_M)])
+                            fences_core.SHELTER_CLEAR_M),
+        *([shapely.union_all(streets_beside).buffer(fences_core.DRIVE_CLEAR_M)] if streets_beside else [])])
     meshes += fenced.meshes
     for name, image in fenced.textures.items():
         textures[name] = str(out / f"{name}.png")
@@ -1621,7 +1632,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                 image.save(textures[name])
         race_stats = {k: len(v) for k, v in work.read_json(STAGE, race_track.RECORDS)["records"].items()}
     if gmap is not None and gmap.paved is not None:
-        meshes = paved_core.strips(meshes, frame, gmap.paved)
+        yards = gmap.yards
+        if yards is not None:
+            meshes = paved_core.strips(meshes, frame, yards.on_street, grass.STREET, yards.streets, verges=True)
+            meshes = paved_core.strips(meshes, frame, yards.on_bare, grass.GRAVEL, yards.bare, verges=True)
+        meshes = paved_core.strips(meshes, frame, gmap.paved, edges=yards.forecourts if yards is not None else ())
     used = {m.material for m in meshes}
     look = gmap.look if gmap is not None else grass.TASMANIA
     scene = Scene(
