@@ -20,7 +20,7 @@ The second command takes a few seconds, and writes to `05b_traffic` in the job's
 
   To take it out again, delete the folder `extension/lua/new-modes/mapcreator-country-traffic`, and the files starting with `mapcreator` in `extension/lua/tools/csp-traffic-tool/data`.
 
-Then in Content Manager, pick the **Country traffic** mode, the track and its layout "... with traffic". Two settings, there and in the Esc menu while driving:
+Then in Content Manager, pick the **Country traffic** mode, the track and its layout "... with traffic". Two settings, there and, with a recent CSP, in the Esc menu while driving (build 3465 doesn't let a mode add any):
 
 - **Oncoming cars a minute**, 0 to 40. It starts at 10.
 - **Cars ahead, going your way**, 0 to 10. It starts at 3. With 0, nobody holds you up.
@@ -99,7 +99,7 @@ Left for the game: whether our mode loads, whether the CSP release most players 
 
 - **The last kilometre has fewer oncoming cars**, since none start beyond the road's end.
 - **The mode and the cars are unpacked by hand**, once.
-- **Our settings go back to where they start every session**, unless they're set in Content Manager.
+- **What is set in the Esc menu lasts for the session.** Content Manager keeps what is set there.
 
 ## Building it properly
 

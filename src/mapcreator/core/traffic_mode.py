@@ -57,7 +57,7 @@ SAME_WAY={1[0]} ; Cars ahead, going your way; from {1[1]} to {1[2]}
 
 DESCRIPTION = """Drive a road with other cars on it. They keep left, in both directions.
 
-Set how many oncoming cars you meet a minute, and how many cars are ahead of you going your way. Both can be changed while driving, in the Esc menu.
+Set how many oncoming cars you meet a minute, and how many cars are ahead of you going your way. With a recent version of Custom Shaders Patch, both can be changed while driving, in the Esc menu.
 
 For tracks made by mapcreator that have a layout "with traffic". It uses the traffic that comes with Custom Shaders Patch.
 """
@@ -80,12 +80,15 @@ function script.draw3D()
   if running then running.draw3D() end
 end
 
-ac.addMainMenuSettings(function ()
+local function menu()
   ui.pushItemWidth(-0.1)
   settings.ONCOMING = ui.slider('##oncoming', settings.ONCOMING, {ONCOMING_A_MINUTE[1]}, {ONCOMING_A_MINUTE[2]}, 'Oncoming cars a minute: %.0f')
   settings.SAME_WAY = ui.slider('##sameWay', settings.SAME_WAY, {SAME_WAY[1]}, {SAME_WAY[2]}, 'Cars ahead, going your way: %.0f')
   ui.popItemWidth()
-end, nil, 90)
+end
+
+-- Older versions of CSP have no room for a mode in the Esc menu. There, the settings are Content Manager's alone.
+if ac.addMainMenuSettings then ac.addMainMenuSettings(menu, nil, 90) end
 
 -- Changes how CSP's traffic picks where a car starts. An error here means this CSP's is another one.
 local function share()

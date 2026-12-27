@@ -147,6 +147,13 @@ def test_either_kind_can_be_turned_off_while_driving():
     assert {c["way"] for c in cars} == {-1} and len(cars) / 2 == pytest.approx(40, rel=0.3)
 
 
+def test_it_runs_on_an_older_csp_with_no_room_in_the_esc_menu():
+    game = Game("ac.addMainMenuSettings = nil")
+    game.g.player.position.x = 100
+    game.g.drive(60, 20)
+    assert game.g.menu is None and {c["way"] for c in game.started()} == {1, -1}
+
+
 def test_the_slowest_drivers_do_not_go_the_player_s_way():
     game = Game(same_way=10)
     game.g.player.position.x = 100
