@@ -33,6 +33,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from mapcreator.core import snow
+
 # The kinds, each as the lists it goes in.
 SEAL = ("PUDDLES_MATERIALS", "SOAKING_MATERIALS")
 PUDDLES = ("PUDDLES_MATERIALS",)  # kerbs, and paint on the road, or it would lie dry across a puddle
@@ -46,6 +48,7 @@ KEYS = ("PUDDLES_MATERIALS", "SOAKING_MATERIALS", "SMOOTH_MATERIALS", "ROUGH_MAT
 
 TUNNEL_SUFFIX = "_tunnel"  # a material's copy for the meshes inside a tunnel's box (`track_stage`)
 FADE_SUFFIX = "_fade"  # a crossing road's fading end (`crossing_roads.FADE_SUFFIX`): as its road
+# A snowy copy (`core.snow.SUFFIX`) is as its own material.
 
 # By material name.
 KINDS = {
@@ -96,7 +99,7 @@ def kind(name: str) -> tuple[str, ...] | None:
     """The lists material `name` goes in; None for one nobody has sorted, which CSP then treats as `PLAIN`."""
     if name.endswith((TUNNEL_SUFFIX, UNDERSIDE_SUFFIX)):
         return DRY
-    name = name.removesuffix(FADE_SUFFIX)
+    name = snow.base(name.removesuffix(FADE_SUFFIX))
     if name in KINDS:
         return KINDS[name]
     fits = [p for p in FAMILIES if name.startswith(p)]

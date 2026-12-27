@@ -88,6 +88,7 @@ src/mapcreator/
                dcceew/: NVIS vegetation; abares/: land use; silo/: climate (national)
                councils/: kerbs, parking and street trees from five city councils
                ga/: DEM-S and 5 m LiDAR elevation, rivers (national); esa/: WorldCover (national tree cover); meta/: canopy extent mask
+               copernicus/: how high snow lies, by place and month (national)
                osm/: graph (routing), index (local SQLite index), roads (index or Overpass), overpass (development),
                features (rivers, landmarks, vineyards and the like)
                venues/: facts about particular race tracks, a module each
