@@ -48,9 +48,9 @@ class Site:
             assert self.store.fail(self.lease.id, self.lease.worker_id, "It broke.")
         return name
 
-    def page(self) -> str:
+    def page(self, **options) -> str:
         return example_tracks.render(f"{MARK}\n<main>{example_tracks.MARK}</main>", self.store.good_examples(),
-                                     lambda r: f"https://downloads.example.org/{r.id}.zip", self.now)
+                                     lambda r: f"https://downloads.example.org/{r.id}.zip", self.now, **options)
 
     def up(self) -> str | None:
         """The road at the top of the page."""
@@ -122,6 +122,12 @@ def test_the_page_lists_the_roads_before_it(site):
     assert ROADS[1].title not in page
     assert 'href="acmanager://install?url=https%3A%2F%2Fdownloads.example.org%2F' in page
     assert "12.3 km" in page and "21 MB" in page
+
+
+def test_a_fault_can_be_reported_where_reports_are_taken(site):
+    site.build()
+    assert "./#job=" not in site.page()
+    assert f'<a href="./#job={site.lease.id}" aria-label="Report a fault on {ROADS[0].title}">' in site.page(reports=True)
 
 
 def test_a_road_taken_off_the_list_is_replaced(site, monkeypatch):
