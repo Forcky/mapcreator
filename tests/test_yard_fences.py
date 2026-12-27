@@ -150,7 +150,8 @@ def test_the_section_stage_writes_them_and_the_mesh_stage_builds_them(tmp_path):
     assert built.lines == []  # not the map's, so not published as the map's
 
     # A stale file goes.
-    assert section_stage._yard_fences(work, config.load(), SimpleNamespace(**(FLAT | {"yard_fences": False})), c, HALF, HALF) is None
+    off = SimpleNamespace(**(FLAT | {"yard_fences": False}))
+    assert section_stage._yard_fences(work, config.load(), off, c, HALF, HALF) is None
     assert section_stage.yard_fences(work) == []
 
 
