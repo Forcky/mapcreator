@@ -82,6 +82,7 @@ class Material:
     properties: dict[str, float] | None = None
     night_diffuse: float | None = None  # its ksDiffuse at night, where CSP should change it (a retroreflective face)
     uprights: tuple[float, float] | None = None  # which part of a cut-out's height shows upright bars (`textures.to_dds`)
+    depth_write: bool = True  # not where see-through pieces lie over each other at one height (`core.road_wear`)
 
 
 @dataclass
