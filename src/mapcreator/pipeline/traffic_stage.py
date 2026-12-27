@@ -2,8 +2,8 @@
 
 Not a stage of a build: `scripts/add_traffic.py` runs it on a built track's work folder. It reads the track stage's
 folder and writes its own, so the ordinary track and its zip stay as they were, and in the copy every file of the
-ordinary layouts is the same to the byte. The cars themselves go in a zip of their own, as they belong in CSP's folder,
-not in a track's (`core.traffic_cars`).
+ordinary layouts is the same to the byte. The cars themselves (`core.traffic_cars`) and the game mode that shares them
+out (`core.traffic_mode`) go in a zip of their own, as they belong in CSP's folder, not in a track's.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import numpy as np
 
 from mapcreator import __version__
 from mapcreator.config import Settings
-from mapcreator.core import traffic, traffic_cars
+from mapcreator.core import traffic, traffic_cars, traffic_mode
 from mapcreator.core.layout import RoadModel, layouts_for
 from mapcreator.core.scene import Scene
 from mapcreator.job import Job
@@ -28,11 +28,11 @@ from mapcreator.regions import job_region
 
 STAGE = "05b_traffic"
 SOURCE = "forward"  # the ordinary layout the new one is made from
-CARS_ZIP = "traffic_cars.zip"  # to unpack in the game's own folder
+GAME_ZIP = "traffic_mode_and_cars.zip"  # to unpack in the game's own folder
 
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
-    """Write the track with its traffic layout, its zip and the cars' zip, and return what was made. Raises `traffic.NoTraffic`
+    """Write the track with its traffic layout, its zip and the one for the game's folder, and return what was made. Raises `traffic.NoTraffic`
     where the road can't have two-way traffic, or the track has no layouts to put another beside."""
     built = work.root / track_stage.STAGE / job.track_id
     if race_track.venue(work) or job.circuit:
@@ -82,13 +82,15 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         for p in sorted(track.rglob("*")):
             if p.is_file():
                 z.write(p, p.relative_to(out).as_posix())
-    cars_path = out / CARS_ZIP
-    with tempfile.TemporaryDirectory() as made, zipfile.ZipFile(cars_path, "w", zipfile.ZIP_DEFLATED) as z:
+    game_path = out / GAME_ZIP
+    with tempfile.TemporaryDirectory() as made, zipfile.ZipFile(game_path, "w", zipfile.ZIP_DEFLATED) as z:
         for p in traffic_cars.make(Path(made)):
             z.write(p, f"{traffic_cars.DATA}/{p.name}")
+        for name, data in traffic_mode.files().items():
+            z.writestr(name, data)
     return {
         "track": str(track), "zip": str(zip_path), "zip_mb": round(zip_path.stat().st_size / 1e6, 1),
-        "cars_zip": str(cars_path), "cars": len(traffic_cars.names()),
+        "game_zip": str(game_path), "cars": len(traffic_cars.names()),
         "lanes": [{"name": ln.name, "length_m": round(ln.length), "points": len(ln.d),
                    "from_the_middle_m": [round(float(ln.offset.min()), 2), round(float(ln.offset.max()), 2)],
                    "speed_kmh": [int(ln.speed.min()), int(ln.speed.max())]} for ln in found],

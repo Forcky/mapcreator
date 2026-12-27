@@ -3,10 +3,11 @@
 A trial (Dec 2026), in a layout of its own that no ordinary build has: see docs/traffic.md for what it asks of a player,
 offline and online, and for the choices behind it.
 
-**Offline** the cars are Custom Shaders Patch's own, in its "Traffic" mode. A layout is offered there once its
-`ui_track.json` has the tag TAG, its `data/traffic.json` says where the lanes run (`traffic_json`) and its
-`surfaces.ini` lets new modes use physics (`surfaces_ini`). That last change is why the layout is separate: CSP's
-extended physics crash the game without CSP, and a server compares players' `surfaces.ini` with its own.
+**Offline** the cars are driven by Custom Shaders Patch's traffic, in a mode of our own (`core.traffic_mode`) or in CSP's
+"Traffic" mode. A layout is offered there once its `ui_track.json` has their tags (OWN_TAG, TAG), its
+`data/traffic.json` says where the lanes run (`traffic_json`) and its `surfaces.ini` lets new modes use physics
+(`surfaces_ini`). That last change is why the layout is separate: CSP's extended physics crash the game without CSP,
+and a server compares players' `surfaces.ini` with its own.
 
 **Online** the cars are the server's. AssettoServer reads the lanes from `ai/fast_lane.aip` (`aip`); players' files are
 as they were.
@@ -46,9 +47,12 @@ from mapcreator.core.layout import HOTLAP_BEFORE_GATE_M, SPAWN_BEFORE_GATE_M, SP
 from mapcreator.core.scene import LocalFrame
 
 LAYOUT = "traffic"
-TAG = "traffic-planner-ready"
+TAG = "traffic-planner-ready"  # CSP's own Traffic mode lists tracks with this one...
+OWN_TAG = "two-way-traffic"  # ...and ours (`core.traffic_mode`) those with this one
 TRAFFIC_JSON = "traffic.json"
 AIP = "fast_lane.aip"
+
+WITH, ONCOMING = "With the player", "Oncoming"  # the lanes' names; our mode tells them apart by these
 
 POINT_M = 5.0  # between a lane's points; the game puts its own every 3 m along a smooth curve through them
 END_M = 5.0  # a lane stops this far from the road's end, short of its end wall
@@ -200,7 +204,7 @@ def lanes(road: RoadModel, frame: LocalFrame, limit: np.ndarray, limit_oncoming:
         raise NoTraffic(f"{100 * narrow.mean():.0f}% of this road is under {2 * NARROW_HALF_M:.1f} m wide, too narrow "
                         "for two cars to pass")
     first, last = road.start_m + CLEAR_AHEAD_M, road.length - END_M
-    out = [lane(road, frame, first, last, limit, both, stretches, name="With the player")]
+    out = [lane(road, frame, first, last, limit, both, stretches, name=WITH)]
     back = reversed_road(road)
     args = (np.asarray(limit_oncoming, float)[::-1], both[::-1], reversed_stretches(stretches, road.length))
     pieces = [(max(float(back.d[a]), END_M), min(float(back.d[b]), road.length - END_M)) for a, b in _runs(both[::-1])]
@@ -208,7 +212,7 @@ def lanes(road: RoadModel, frame: LocalFrame, limit: np.ndarray, limit_oncoming:
     if not pieces:
         raise NoTraffic(f"no stretch of this road carries traffic both ways for {MIN_LANE_M:.0f} m")
     for k, (a, b) in enumerate(pieces, 1):
-        out.append(lane(back, frame, a, b, *args, name=f"Oncoming {k}", oncoming=True))
+        out.append(lane(back, frame, a, b, *args, name=f"{ONCOMING} {k}", oncoming=True))
     return out
 
 
@@ -266,9 +270,9 @@ def ui_track_json(text: str) -> str:
     """The layout's `ui_track.json` from the ordinary layout's."""
     ui = json.loads(text)
     ui["name"] += " with traffic"
-    ui["tags"] = [*ui.get("tags", []), TAG]
+    ui["tags"] = [*ui.get("tags", []), TAG, OWN_TAG]
     ui["description"] = ("Other cars on the road, keeping left in both directions. In Content Manager, pick the "
-                         "Traffic mode and this layout. Offline only. " + ui["description"])
+                         "Country traffic mode and this layout. Offline only. " + ui["description"])
     ui.pop("priority", None)
     return json.dumps(ui, indent=2)
 

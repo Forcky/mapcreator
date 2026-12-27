@@ -12,7 +12,7 @@ import shapely
 from test_circuit import EMPTY, STAGES, at, made_up_region, no_land_cover, osm
 
 from mapcreator import config
-from mapcreator.core import ai_line, kn5, package, traffic, traffic_cars, validate
+from mapcreator.core import ai_line, kn5, package, traffic, traffic_cars, traffic_mode, validate
 from mapcreator.core.layout import SPAWN_BEFORE_GATE_M, RoadModel
 from mapcreator.core.scene import LocalFrame
 from mapcreator.job import Job
@@ -290,7 +290,7 @@ def test_the_traffic_layout_passes_the_track_s_own_checks(track):
     assert not report.failed
     assert sorted(p.stem for p in copy.glob("models_*.ini")) == ["models_forward", "models_reverse", "models_traffic"]
     ui = json.loads((copy / "ui/traffic/ui_track.json").read_text())
-    assert traffic.TAG in ui["tags"] and ui["name"].endswith("with traffic") and "priority" not in ui
+    assert {traffic.TAG, traffic.OWN_TAG} <= set(ui["tags"]) and ui["name"].endswith("with traffic") and "priority" not in ui
     assert traffic.TAG not in (copy / "ui/forward/ui_track.json").read_text()
     assert [ln["name"] for ln in made["lanes"]] == ["With the player", "Oncoming 1"]
     with zipfile.ZipFile(made["zip"]) as z:
@@ -298,12 +298,14 @@ def test_the_traffic_layout_passes_the_track_s_own_checks(track):
                 "hill/hill_shared.kn5"} <= set(z.namelist())
 
 
-def test_the_cars_come_in_a_zip_of_their_own_for_csp_s_folder(track):
-    with zipfile.ZipFile(track[2]["cars_zip"]) as z:
+def test_the_cars_and_the_mode_come_in_a_zip_of_their_own_for_csp_s_folder(track):
+    with zipfile.ZipFile(track[2]["game_zip"]) as z:
         names = z.namelist()
         told = [json.loads(z.read(n)) for n in names if n.endswith(".json")]
     folder = traffic_cars.DATA + "/"
-    assert all(n.startswith(folder + traffic_cars.PREFIX) for n in names)  # easy to find and take out again
+    mode = {n for n in names if n.startswith(traffic_mode.FOLDER + "/")}
+    assert mode == set(traffic_mode.files())
+    assert all(n.startswith(folder + traffic_cars.PREFIX) for n in names if n not in mode)  # easy to take out again
     assert len(told) == track[2]["cars"] == 28
     assert {folder + t[k] for t in told for k in ("main", "lod", "collider")} <= set(names)
 

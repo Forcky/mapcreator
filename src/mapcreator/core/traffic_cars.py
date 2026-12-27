@@ -43,8 +43,10 @@ WHEELS = (("WHEEL_LF", 1, 0), ("WHEEL_RF", -1, 0), ("WHEEL_LR", 1, 1), ("WHEEL_R
 
 README = """Cars for traffic, made by mapcreator (https://github.com/Forcky/mapcreator).
 
-Unpack the zip in Assetto Corsa's own folder. CSP's Traffic mode then uses these cars, and doesn't download its own.
-To go back, delete every file here whose name starts with "mapcreator".
+Unpack the zip in Assetto Corsa's own folder. CSP's traffic then uses these cars, and doesn't download its own. With
+them comes a game mode, "Country traffic", for tracks with a layout "with traffic".
+To go back, delete every file here whose name starts with "mapcreator", and the folder
+extension/lua/new-modes/mapcreator-country-traffic.
 
 How common each colour is comes from "Registered Vehicles by Colour", Department for Infrastructure and Transport,
 South Australia, CC BY 4.0.
