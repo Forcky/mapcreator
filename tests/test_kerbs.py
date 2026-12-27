@@ -124,6 +124,37 @@ def test_a_bridge_and_its_margin_stay_bare_inside_a_town():
     assert k[400:470].min() == 1.0 and k[530:600].min() == 1.0
 
 
+def test_a_slip_lane_takes_the_kerb_off_its_own_side_and_only_the_way_it_goes():
+    """Fremantle's Marine Terrace: three slip lanes in 800 m took it off both sides for 220 m each, so the street went
+    from kerbs and footpaths to a country road's verges and guide posts and back three times."""
+    s, _, _ = straight()
+    beside = kerbs.gores(s, [(500.0, "right", "ahead")])
+    p = plan_of(gores=beside)
+    whole = plan_of()
+    assert (p.kerb["L"] == whole.kerb["L"]).all()
+    assert p.kerb["R"][490:611].max() == 0.0
+    assert p.kerb["R"][400:485].min() == 1.0 and p.kerb["R"][615:660].min() == 1.0
+    assert (p.half["L"] == whole.half["L"]).all()
+    # As wide as mapped there, or its island has no room and the slip lane isn't built.
+    assert p.half["R"][490:611] == pytest.approx(3.0) and p.half["R"][400:450] == pytest.approx(whole.half["R"][400:450])
+
+    back = kerbs.gores(s, [(500.0, "left", "back")])
+    assert np.flatnonzero(back["L"])[[0, -1]].tolist() == [390, 510] and not back["R"].any()
+    either = kerbs.gores(s, [(500.0, "left", None)])
+    assert np.flatnonzero(either["L"])[[0, -1]].tolist() == [390, 610]
+    # 15 m of kerb between two isn't built.
+    two = kerbs.gores(s, [(300.0, "left", "ahead"), (435.0, "left", "ahead")])
+    assert two["L"][290:546].all()
+
+
+def test_a_councils_kerb_along_a_slip_lane_is_not_the_roads_own():
+    s, _, _ = straight()
+    p = plan_of(half=3.5, council=council_at(4.5, 9.0), gores=kerbs.gores(s, [(500.0, "right", "ahead")]))
+    without = plan_of(half=3.5, council=council_at(4.5, 9.0))
+    assert p.kerb["R"][495:605].max() == 0.0 and p.kerb["L"][495:605].min() == 1.0
+    assert p.half["R"][550] < without.half["R"][550] - 1.0
+
+
 # -- width -------------------------------------------------------------------------------------------------------------
 
 def k2k(tags, cbd=False):
