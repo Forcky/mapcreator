@@ -180,6 +180,17 @@ def test_a_barrier_bends_in_round_uneven_ground_and_never_jumps():
     assert (rs.on_level(s, rows, want, np.ones(len(rows), bool), rise) == 5.0).all()  # one mapped stays
 
 
+def test_a_barrier_stands_before_a_bank_and_not_in_its_foot():
+    s = np.arange(N, dtype=float)
+    rows = np.arange(100, 401)
+
+    def rise(at, d):  # a cutting's side from 2 m out, a metre up for each metre
+        return np.where(d > 2.0, d - 2.0 - 0.12, -0.06 * d)
+
+    off = rs.on_level(s, rows, np.full(len(rows), 2.3), np.zeros(len(rows), bool), rise)
+    assert (off + rs.BACK_M <= 2.0 + 0.12 + rs.BANK_M + 1e-6).all() and (off >= rs.STANDARD_M).all()
+
+
 def test_a_barrier_comes_in_to_meet_a_bridge_s_parapet():
     s = np.arange(N, dtype=float)
     fixed = (s >= 200) & (s <= 250)

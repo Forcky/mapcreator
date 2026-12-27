@@ -120,6 +120,14 @@ OSM_BARRIERS = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Trees and rows of trees from the local OSM index (`osm.trees`).
+OSM_TREES = Attribution(
+    dataset="Trees and rows of trees",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 # Vineyards and orchards from the local OSM index (`osm.crops`), planted in rows: a Produced Work, so attribution is enough.
 OSM_CROPS = Attribution(
     dataset="Vineyards and orchards",
