@@ -70,6 +70,7 @@ from mapcreator.providers.base import OSM, OSM_BARRIERS, OSM_LINES, OSM_SAND, OS
 from mapcreator.regions import FINE_DEM_M, job_region
 
 STAGE = "04_mesh"
+IN_STREET_M = 0.4  # a bench or a letterbox this far inside the asphalt beside the route is left out (`_well_inside`)
 # Terrain reaches this far either side of the road: the world's edge, 100 m beyond the scenery (`core.reach`).
 # Beyond 300 m its lattice is coarse (mesh.OUTER_LATTICE_M). The DEM corridor covers it (profile_stage).
 TERRAIN_CORRIDOR_M = reach.TERRAIN_M
@@ -320,6 +321,12 @@ def mapped_sand(region, settings: Settings, xy: np.ndarray, look: grass.Look | N
         log.warning("beaches and sand unavailable (%s: %s)", type(e).__name__, e)
         return []
     return sand_core.settled([s for s in found if s.beach or look is not grass.ARID], xy)
+
+
+def _well_inside(streets) -> shapely.Geometry | None:
+    """The asphalt and gravel drawn beside the route, less its edges: a bench beside a path stands on its edge, but nothing
+    small stands in a side street or a car park."""
+    return streets.buffer(-IN_STREET_M) if streets is not None else None
 
 
 def _street_items(region, settings: Settings, c, sec, kerbs, frame: LocalFrame, meshes: list, blocked: np.ndarray, zones: list
@@ -2202,12 +2209,14 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     (out / f"{street_items.TEXTURE}.png").unlink(missing_ok=True)
     items = street_items.Built()
     if place is None:
-        items = _street_items(region, settings, c, sec, kerb.kerbs if kerb is not None else None, frame, meshes, off_ground, not_here)
+        items = _street_items(region, settings, c, sec, kerb.kerbs if kerb is not None else None, frame, meshes, off_ground,
+                              [*not_here, ramp_zone, _well_inside(streets_beside)])
     for name, image in items.textures.items():
         textures[name] = str(out / f"{name}.png")
         image.save(textures[name])
     # The letterboxes, on the same ground (`core.letterboxes`).
-    boxes = letterboxes.build(section_stage.letterboxes(work), frame, _TopNear(meshes, frame, ("1GRASS",)))
+    boxes = letterboxes.build(letterboxes.off(section_stage.letterboxes(work), _well_inside(streets_beside)), frame,
+                              _TopNear(meshes, frame, ("1GRASS",)))
     for name, image in boxes.textures.items():
         textures[name] = str(out / f"{name}.png")
         image.save(textures[name])
