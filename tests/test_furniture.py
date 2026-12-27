@@ -104,6 +104,28 @@ def test_no_guide_posts_along_a_guard_rail():
     assert not [s for s in left if 300 <= s < 700] and info["guide_posts"]["R"] == 7
 
 
+def test_in_a_narrow_median_posts_and_signs_stand_short_of_the_other_leg():
+    # A divided street in Ballarat, driven up one side and back down the other (Dec 2026): 1.4 m of median, and a curve
+    # marker 1 m inside the other side's lane.
+    r = bend_road()
+    n = len(r["s"])
+    room = 0.7
+    legs = {"L": np.full(n, np.inf), "R": np.where((r["s"] > 300) & (r["s"] < 900), HALF + room, np.inf)}
+    args = (r["s"], r["xy"], r["z"], r["heading"], r["curvature"], r["half_l"], r["half_r"], r["slope_l"], r["slope_r"],
+            r["superelevation"], np.full(n, 80.0), FRAME)
+    meshes, info, _ = furniture.furniture(*args, legs=legs)
+    assert info == furniture.furniture(*args)[1] and info["cams"] >= furniture.CAM_MIN  # nothing's left out
+    pos = np.vstack([m.positions for m in meshes]).astype(float)
+    e, nn, _ = FRAME.from_ac(pos)
+    i = np.argmin(np.hypot(r["xy"][:, None, 0] - e, r["xy"][:, None, 1] - nn), axis=0)
+    left = np.column_stack([-np.sin(r["heading"]), np.cos(r["heading"])])[i]
+    off = ((np.column_stack([e, nn]) - r["xy"][i]) * left).sum(axis=1)
+    beside = (r["s"][i] > 310) & (r["s"][i] < 890) & (off < 0)
+    board = max(furniture.CAM_BOARD[0], furniture.GUIDE_POST_W) / 2
+    assert beside.any() and off[beside].min() > -(HALF + room + board)
+    assert off[beside].max() < -HALF + 0.05  # nor back on its own road
+
+
 def bend_road():
     k = np.zeros(1201)
     k[600:700] = 1 / 50.0  # a left-hander at 50 m radius: advisory about 54 km/h, against 80

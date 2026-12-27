@@ -19,7 +19,7 @@ import shapely
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
-from mapcreator.core import canopies, combined
+from mapcreator.core import canopies, car_parks, combined
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
@@ -438,6 +438,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     farm_scene = farm_ground.scene(sec, out_root, summary)
     if farm_scene is not None:
         scenes.append(farm_scene)
+    parked = farm_ground.car_parks(out_root, summary)
+    if parked is not None:
+        scenes.append(parked)
     # Damp road under wet forest (`core.damp`), last: all that reads the road by its meshes' names has. Such a track has
     # each layout twice, damp and dry, so the player picks the one that suits the day's weather.
     damp_doc = _damp(work)
@@ -648,7 +651,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        fences=_fenced(work), street_lights=_lights_note(work) if lamp_scene is not None else "",
                        race_estimates=any(r.get("estimated") for r in race_track.records(work, mesh_stage.STAGE)),
                        fern_note=_fern_note(work),
-                       shrub_note=_shrub_note(work), farm_note=_farm_note(work),
+                       shrub_note=_shrub_note(work), farm_note=_farm_note(work), parked_note=_parked_note(work),
                        damp_note=damp.NOTE if damp_doc is not None else ())
     water_file = work.root / mesh_stage.STAGE / "water.json"
     water_type = json.loads(water_file.read_text(encoding="utf-8")).get("type") if water_file.exists() else None
@@ -1332,6 +1335,11 @@ def _farm_note(work: WorkDir) -> tuple:
     return farm_rows.NOTE if (work.root / scenery_stage.STAGE / scenery_stage.FARM_ROWS).exists() else ()
 
 
+def _parked_note(work: WorkDir) -> tuple:
+    """The same for its car parks' bays and cars (`core.car_parks.NOTE`)."""
+    return car_parks.NOTE if (work.root / scenery_stage.STAGE / scenery_stage.CAR_PARKS).exists() else ()
+
+
 class _FarmGround:
     """What the farm rows (`core.farm_rows`) need of the finished track: the ground as built, the water on it and the
     paddock fences. The scenery stage plans them beside the mesh stage, which builds all three."""
@@ -1387,12 +1395,33 @@ class _FarmGround:
         log.info("farm rows built: %s", json.dumps(built.stats))
         return Scene(self.frame, meshes, built.materials, textures=paths)
 
+    def car_parks(self, out_root, summary: dict) -> Scene | None:
+        """The car parks' painted bays and parked cars (`core.car_parks`), or None."""
+        path = self.stage / scenery_stage.CAR_PARKS
+        if not path.exists():
+            return None
+        # Where the region has no ground classes a car park isn't paved, and has no lines.
+        paved = mesh_stage._TopNear([m for m in self.road if m.material == grass.BY_KEY[grass.PAVED].material], self.frame,
+                                    ("1GRASS",))
+        meshes, stats = car_parks.build(car_parks.load(path), self.frame, self.ground, self.water, paved)
+        if not meshes:
+            return None
+        meshes, _ = validate.drop_colliders_on_road(meshes, [m for m in self.road if validate.is_road_mesh(m.name)])
+        used, materials, paths = {m.material for m in meshes}, {}, {}
+        for name, (material, image) in car_parks.materials().items():
+            if name in used:
+                materials[name], paths[name] = material, str(out_root / f"{name}.png")
+                image.save(paths[name])
+        summary["car_parks"] = stats
+        log.info("car parks built: %s", json.dumps(stats))
+        return Scene(self.frame, meshes, materials, textures=paths)
+
 
 def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bool = False, mixes: Sequence[str] = (),
                        osm_note: str = "", side_roads: bool = False, rings: bool = False,
                        access_note: bool = False, fences: bool = False, street_lights: str = "",
                        race_estimates: bool = False, fern_note: tuple = (),
-                       shrub_note: tuple = (), farm_note: tuple = (), damp_note: tuple = (),
+                       shrub_note: tuple = (), farm_note: tuple = (), parked_note: tuple = (), damp_note: tuple = (),
                        surveyed_widths: bool = False, notes: Sequence[str] = ()) -> None:
     """`osm_note` says how the OpenStreetMap data was selected (`osm_roads.selection_note`, ODbL 4.6). `side_roads`:
     the track has side roads' stubs, whose centrelines centreline.geojson holds too; `rings`: and roundabouts' rings
@@ -1401,10 +1430,11 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
     an estimate. `street_lights`: what to say of its street lights' places where a rule gives them (`_lights_note`).
     `race_estimates`: a race track with things no source gives (`core.race`'s records marked `estimated`).
     `fern_note`, `shrub_note` and `farm_note`: the lines that say its tree ferns, its bushes and its rows of vines,
-    fruit trees and crops are modelled; `damp_note`: and its damp road.
+    fruit trees and crops are modelled; `parked_note`: its car parks' bays and cars; `damp_note`: and its damp road.
     `mixes`: the kinds of feature combined_data.geojson holds (`core.combined`).
-    `surveyed_widths`: a road authority's survey set how wide the lanes are (`core.road_survey`), which
-    centreline.geojson leaves out. `notes`: a line for each thing on the track whose place is partly an estimate."""
+    `surveyed_widths`: a road authority's survey set how wide the lanes are (`core.road_survey`), or a council's road widths
+    its streets (`core.kerbs.measured_widths`), which centreline.geojson leaves out.
+    `notes`: a line for each thing on the track whose place is partly an estimate."""
     held = ("." if not (side_roads or rings) else ", and those of the side roads' first metres." if not rings
             else ", and those of the roundabouts' rings and the side roads' first metres.")
     lines = [
@@ -1418,8 +1448,8 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         "and smoothed, and turned into 3D geometry.",
         "",
         "centreline.geojson holds the road centreline, heights and widths used to build this track" + held,
-        *(["Its widths are OpenStreetMap's and the road class's alone: the road authority's survey, which changed the width",
-           "of the road as built, isn't part of that file."] if surveyed_widths else []),
+        *(["Its widths are OpenStreetMap's and the road class's alone: the road authority's or council's own, which changed the",
+           "width of the road as built, aren't part of that file."] if surveyed_widths else []),
         "It is a derivative of OpenStreetMap data and is available under the Open Database License (ODbL) 1.0",
         "(https://opendatacommons.org/licenses/odbl/1-0/).",
         *(["power.geojson holds the OpenStreetMap power lines used to place this track's towers, poles and wires,",
@@ -1437,6 +1467,7 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         *(["", *fern_note] if fern_note else []),
         *(["", *shrub_note] if shrub_note else []),
         *(["", *farm_note] if farm_note else []),
+        *(["", *parked_note] if parked_note else []),
         *(["", *damp_note] if damp_note else []),
         "",
         "Textures, 3D tree models and building materials are procedurally generated by mapcreator.",
@@ -1459,7 +1490,8 @@ def _write_centreline(track_dir, job: Job, c, sec, region, lonlat, attributions,
     if job.circuit and idx[-1] != len(c["s"]) - 1:  # the line closes
         idx = np.append(idx, len(c["s"]) - 1)
     lon, lat = lonlat.transform(c["xy"][idx, 0], c["xy"][idx, 1])
-    # Without what a road authority's survey changed (`core.road_survey`): this file is OpenStreetMap's derivative.
+    # Without what a road authority's survey (`core.road_survey`) or a council's road widths (`core.kerbs.measured_widths`)
+    # changed: this file is OpenStreetMap's derivative.
     width = np.asarray(sec["unsurveyed_width"] if "unsurveyed_width" in sec else sec["half_left"] + sec["half_right"])[idx]
     feature = {
         "type": "Feature",

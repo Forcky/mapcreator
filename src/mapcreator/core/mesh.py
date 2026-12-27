@@ -38,6 +38,7 @@ from mapcreator.core.textures import GRAVEL_TILE_M, ROAD_TILE_M
 
 VERGE_M = 2.0
 LEG_REACH_M = 0.25  # the least verge and skirt beside another leg of the route (`build_ribbon`'s `leg_l`)
+DECK_SKIRT_M = 0.15  # ...and the least skirt past a bridge's kerb strip there
 BANK_RUN = 12.0  # a footpath standing above the ground behind it eases down to it over this many times its height...
 BANK_MAX_M = 10.0  # ...and this far at most, on top of the ground's own fall (`_ease_to_path`)
 BANK_TAPER = 0.5  # how fast that run may change along the road
@@ -321,6 +322,11 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
             verge = np.where(use, np.minimum(np.where(use, width, 0.0), verge), verge)
             verge_h = np.where(use, edge_h + np.where(use, rise, 0.0), verge_h)
         wide = np.zeros(len(half), bool)
+        beside = np.zeros(len(half), bool)
+        if leg is not None and override is not None:  # past a deck's kerb strip, no further than half way either
+            beside = np.isfinite(override[0]) & np.isfinite(leg)
+            room = np.where(beside, leg, half) - half
+            reach = np.where(beside, np.minimum(reach, np.maximum(room, verge + DECK_SKIRT_M)), reach)
         ease = np.zeros(len(half))
         if path is not None:
             width, rise = (np.asarray(a, dtype=float) for a in path[:2])
@@ -335,8 +341,8 @@ def build_ribbon(xy, z, heading, curvature, half_l, half_r, slope_l, slope_r, de
             for d in SKIRT_STEPS_M:
                 frac = (VERGE_M + d) / full
                 plain = half + reach * frac
-                if wide.any():  # from the footpath's back edge out to where the skirt reaches
-                    plain = np.where(wide, half + verge + (reach - verge) * (d / SKIRT_STEPS_M[-1]), plain)
+                if (wide | beside).any():  # from the footpath's or the kerb strip's back edge out to where the skirt reaches
+                    plain = np.where(wide | beside, half + verge + (reach - verge) * (d / SKIRT_STEPS_M[-1]), plain)
                 offs.append(plain)
                 hs.append(None)  # from the DEM
             return offs, hs, ease
@@ -846,6 +852,25 @@ def _span_ring(rb: Ribbon, a: int, b: int) -> list[tuple[int, int]]:
             + [(r, cols - 1) for r in range(b - 1, a - 1, -1)] + [(a, c) for c in range(cols - 2, 0, -1)])
 
 
+# Under the route's own deck, less ground than this is where the deck meets its own approach on a bend.
+UNDER_DECK_MIN_M2 = 1.0
+
+
+def under_own_decks(rb: Ribbon, spans) -> shapely.Geometry:
+    """The ground the ribbon covers under its own open spans, where the route comes round and passes under itself. A
+    deck and the road at its end share an edge, which isn't ground: only areas count."""
+    on_ground = [shapely.Polygon([(rb.e[r, c], rb.n[r, c]) for r, c in _span_ring(rb, a, b)]).buffer(0)
+                 for a, b in _runs(~span_quads(rb.e.shape[0], spans))]
+    decks = [shapely.Polygon([(rb.e[r, c], rb.n[r, c]) for r, c in _span_ring(rb, a, b)]).buffer(0) for a, b, *_ in spans]
+    return _areas(shapely.unary_union(on_ground).intersection(shapely.unary_union(decks)))
+
+
+def _areas(geom: shapely.Geometry) -> shapely.Geometry:
+    """`geom` without the lines and slivers left where edges all but meet."""
+    return shapely.union_all([p for p in shapely.get_parts(geom)
+                              if shapely.get_dimensions(p) == 2 and p.area > UNDER_DECK_MIN_M2])
+
+
 def _footprint(rb: Ribbon, fp: Footprint) -> tuple[dict, np.ndarray, np.ndarray, shapely.Geometry]:
     """The terrain's inner boundary with stubs: every outline vertex of the road's ribbon (less those cut away) and
     of each other piece, each once, as (index by (easting, northing), points, heights), and the ground they all
@@ -926,6 +951,8 @@ def _footprint(rb: Ribbon, fp: Footprint) -> tuple[dict, np.ndarray, np.ndarray,
     road = _covered(rb)
     if cut_rings:
         road = road.difference(shapely.unary_union(cut_rings))
+    if fp.spans and not (own := under_own_decks(rb, fp.spans)).is_empty:  # the route passes under its own deck, there
+        road = _areas(road.union(own))
     return index, np.array(xy), np.array(hs), shapely.unary_union([road, *polygons])
 
 
