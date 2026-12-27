@@ -866,6 +866,14 @@ def exit_junctions(rings: list[dict]) -> list[dict]:
     return [j for r in rings for j in r.get("exit_junctions") or []]
 
 
+def exit_roads(r: dict, beyond_m: float = 0.0) -> list[tuple[dict, shapely.Geometry]]:
+    """Each of a ring's exits' stubs with its road's carriageway as far as it was followed (its junction's line, 100 m
+    at most), `beyond_m` wider either side: it goes on past a stub cut short, as where it meets the route's own road."""
+    lines = {j["id"]: j.get("line") for j in r.get("exit_junctions") or []}
+    return [(st, shapely.LineString(np.asarray(lines.get(st["junction"]) or st["rows"]["xy"], float))
+             .buffer(float(st["width_m"]) / 2 + beyond_m, cap_style="flat")) for st in r.get("exits") or []]
+
+
 def parents(rings: list[dict]) -> dict[str, tuple[dict, dict]]:
     """Each ring's ribbon as a road's arrays (`ribbon_arrays`), by the `parent` its exits' stubs carry."""
     return {f"ring:{r['id']}": ribbon_arrays(r) for r in rings}
@@ -926,14 +934,15 @@ def avoid(rings: list[dict]) -> shapely.Geometry | None:
 
 def zone(rings: list[dict], beyond_m: float) -> shapely.Geometry | None:
     """The ground to keep clear of trees, buildings or power-line supports: `beyond_m` beyond the rings' paved outlines
-    and their exits' stubs; and each island, all of it, or on a big one (`island.trees`) its edge out to `beyond_m` in
-    from the kerb."""
+    and their exits' stubs and roads (`exit_roads`); and each island, all of it, or on a big one (`island.trees`) its
+    edge out to `beyond_m` in from the kerb."""
     if not rings:
         return None
     # A kerbed ring's footpath is behind its kerb (`kerb_fill`): the clearance is from the footpath's back edge.
     parts = [shapely.Polygon(r["outline"]).buffer(beyond_m + (kerbs_core.CHANNEL_M + r["kerb"]["path_m"]
                                                               if r.get("kerb") else 0.0)) for r in rings]
     parts += [shapely.Polygon(st["outline"]).buffer(beyond_m) for st in exit_stubs(rings)]
+    parts += [road for r in rings for _, road in exit_roads(r, beyond_m)]
     parts += [shapely.Polygon(sp["paved"]).buffer(beyond_m) for sp in splitters(rings)]
     parts += [shapely.Polygon(sp["island"]).buffer(0) for sp in splitters(rings)]
     for r in rings:

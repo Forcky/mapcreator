@@ -25,7 +25,7 @@ import shapely
 from pyproj import Transformer
 from shapely.geometry import LineString
 
-from mapcreator.providers import cache
+from mapcreator.providers import cache, refused
 from mapcreator.providers.base import Attribution
 
 log = logging.getLogger(__name__)
@@ -77,7 +77,7 @@ class TiledDem:
                 arr = self.fetch((w, s, w + self.tile, s + self.tile), self.tile_px).astype(np.float32)
                 break
             except Exception as e:  # noqa: BLE001 - whatever the service's client raises
-                if attempt == FETCH_TRIES:
+                if attempt == FETCH_TRIES or refused.by_proxy(e):
                     raise
                 log.info("%s tile %s: %s; asking again", self.name, key, type(e).__name__)
                 time.sleep(RETRY_WAIT_S * attempt)

@@ -125,4 +125,4 @@ Security:
 - The worker API needs a bearer token, checked before routing; without a token configured it doesn't exist (404).
 - The map page runs under a content security policy with no inline script or style, loads MapLibre from the app itself, and names the map tile hosts it may fetch from.
 - The worker runs in a hardened container: read-only root, no capabilities, non-root user, resource limits.
-- The worker's only network path is an egress allowlist proxy that refuses private address ranges. See `deploy/examples/`.
+- The worker's only network path is an egress allowlist proxy that refuses private address ranges. A source whose site isn't on the list is asked once, not again and again (`providers/refused.py`), and the build goes on without it. See `deploy/examples/`.

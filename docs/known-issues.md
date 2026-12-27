@@ -282,7 +282,7 @@ The route stage finds the real side roads that meet the route; each gets its fir
   - **the seams:** drive slowly across each mouth, on and off the edge, along the mainline's edge across the mouth, across the stub's first full row (about 8-30 m in) and along each flare's verge. No bump, no gap to fall through, no ground showing through the asphalt, no flicker where two surfaces meet. Grasstree Hill: Sugarloaf Road (1.34 km, right), the unnamed gravel road at 5.51 km (right, 54°: a long flare on its acute side, closing round a grass gore), Back Tea Tree Road (9.50 km, left, 76°) and Cold Blow Road (12.48 km, left, gravel); Brinktop Road: the Franklin and Edward Street crossroads (0.18 km), Bridge Street (0.50 km, right), Parramore Street (0.84 km, right);
   - **the edge lines** break across each mouth, from one flare's tangent point to the other's, and taper back over a metre either side; the throat is plain asphalt (or loose gravel), and the stub has its own lines from its first full row;
   - **the terrain at the mouths:** the ground meets the flares' verges and the stubs' skirts without a step or a cliff, and a stub climbing or falling away from the road (Sugarloaf Road drops about 12%) reads as a road, not a ramp;
-  - **driving into a stub:** a car that runs wide can turn in on the flare and drive the stub to its end, where the asphalt stops square and the side road carries on as ground. Only straw bales and police cars stop it now (below); whether the stub's end shows past the closures is to judge;
+  - **driving into a stub:** a car that runs wide can turn in on the flare and drive the stub to its end, where its lines stop and the side road carries on as ground that looks like asphalt or gravel (`core/streets.py`) and drives like grass. Only straw bales and police cars stop it now (below); whether the stub's end shows past the closures is to judge;
   - the timing gates: only Brinktop Road's start gate moves, 0.5 m back, clear of Percy Street's flare;
   - as before: nothing stands in a side road's mouth or on its stub, the guide posts either side of a mouth read naturally, and a rail ending at a mouth doesn't look cut off.
   - **clusters** (side roads drawn as one patch, `docs/ac-format.md`, "Side roads' stubs"): Brinktop Road's Gunning Street and Charles Street (0.44 km, left, from one node), Mount Dandenong Tourist Road's Hume Lane and Old Coach Road (about 9.3 km, right, from one node, both gravel), and on `roundabout_algona_road_kingston` Huntingfield Avenue's two arms (about 1.1 km) and Nautilus Grove's (about 2.13 km). Drive along the road's edge across the merged mouth, and from one side road across the throat into the other: no bump where the two stubs' surfaces meet in the one patch, no gap along the inner flares. The ground between two of the side roads is terrain, with no mown verge: does it show a step or a ditch at the asphalt's edge, or tall grass in a small gore? Each closure's tape spans its own side road and stops short of the other's; Old Coach Road's stands 21.5 m in (it leaves at 33°). At Kingston the slip lane of each pair stops square a few metres short of the other arm, as a stub cut short does: does that read as a road's end or a mistake?
@@ -508,7 +508,6 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 `core/canopies.py`, `docs/ac-format.md` "Buildings" (Dec 2026). Built and looked at in drawn views on five roads in Melbourne, Adelaide and Sydney; not seen in game.
 
 - **To check in game:** driving in between the pumps and under a canopy; the paved ground's edge beside the road, and whether grass grows through it; the light panels' glow at night; the price board's text from the road.
-- **No driveway joins the station to the road:** the paving stops at its mapped ground, so the verge or the footpath runs on past it, over the kerb's ramp where OSM maps a driveway.
 - **The canopy lights light nothing:** the panels glow, but the ground under them stays dark at night.
 - **Every station looks alike** but for its size and colours. More than half have no price board, since OSM maps them only as a point.
 - **Stations with no canopy mapped** (about half of the 7,700) get their paving where their ground is mapped, and no pumps.
@@ -519,11 +518,22 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 - **To check in game:** the frame rate beside a big car park; the bays' lines from a distance (they're 20 mm over the ground); how the cars look by day and at night; hitting one.
 - **The cars never move**, even when hit, and nothing about them lights up.
-- **No driveway joins a car park to the road**, as with petrol stations. A side road's stub ends short of it.
 - **Bays are all square to the aisle.** Real ones at 45 or 60 degrees, along a kerb or for people with disability aren't told apart, and OSM's `capacity` isn't used.
 - **Bays mapped along a street** (`parking=street_side`, 20,500 in Australia) are left out: the footpath behind a kerb would run through them.
 - **A car park mapped only as a point** (12,600) has nothing.
 - **In a region with no ground classes** a car park has its cars, but no paving and no lines.
+
+## Streets and driveways beside the road
+
+`core/streets.py`, `docs/ac-format.md` "Grass FX" (Dec 2026). Built and looked at in drawn views on ten roads in Melbourne, Geelong, Logan, Adelaide and Sydney; not seen in game.
+
+- **To check in game:** the frame rate in a suburb with many driveways; the seam where a side road's built part ends and the drawn ground begins; whether a driveway's mouth misleads a driver, since it looks like asphalt and grips like grass.
+- **It lies on the ground as the height data has it,** so a driveway up a bank follows the bank, and a street over a cutting its side.
+- **No kerbs, footpaths or lines** past a side road's built part, and corners between two streets are square.
+- **A street on a bridge or in a tunnel** isn't drawn, so it stops at the abutment.
+- **Driveways OSM doesn't map** aren't there: many suburbs have none.
+- **Sealed or gravel** is a guess for most driveways (`docs/ac-format.md`), and 28% of guesses are wrong where it could be checked.
+- **In a region with no ground classes** none is drawn.
 
 ## Traffic signals and street-name blades
 
@@ -763,6 +773,10 @@ Hobart's parking bays, yellow no-stopping lines and parking signs from the counc
 - **Speed limits in Western Australia: Main Roads' where mirrored, OSM elsewhere** (26 Dec 2026; `wa_speed_limits`, `providers/wa/speed_zones.py`, CC BY 4.0). The same rule as the other states': they set only the speed signs and the CAMs' limit. The State's default limits are left to OSM's tag, as in NSW. On Mundaring Weir Road in the Perth Hills (12.4 km) they cover all of it and agree with OSM on 93%; on 883 m OSM says 60 and Main Roads 70. Not yet driven in game.
 ## Elevation
 
+- **Cliffs and pits beside roads on coarse heights** (found 27 Dec 2026 on random roads in South Australia and Western Australia).
+  - Cause: a road on 30 m heights is smoothed over the model's bumps, since at that size they're mostly error, but the ground beside it kept them. Where the road ran through a false hump it stood between sheer walls, and over a false dip beside a pit, inside a roundabout too. With today's smoothing (200 m) that's up to 3.5 m on a 29 km road in the Adelaide Hills; smoothed over 480 m, which gives better grades, such roads stand over 2 m off the ground's height for 9% of the way, by up to 5 m.
+  - Fix: the section, mesh and scenery stages raise or lower the ground near such a road by as much as the road was, fading out over 40 to 150 m (`core/coarse_ground.py`). The road's own heights don't change, nor does anything on fine heights, over a bridge's gully or on a tunnel's hill.
+  - Still open: the hillside's slope is the 30 m model's, so a real cutting or bench doesn't show.
 - **The grade cap drifted the road off a coarse DEM** (the Great Alpine Road on Vicmap's 10 m DEM, found 30 Nov 2026 while building mainland grass).
   - Cause: on a coarse DEM (or a coarse stretch of Tasmania's) the profile caps the grade at 15%, because a hillside road reads the hillside: up to 52% in 90 pinches over 15% on the climb from Harrietville. The cap clipped each pinch and then spread the height the clipping lost (109 m in all) evenly over the rest of the road, so the road sank below the DEM on the climb and caught up a little at a time over 50 km: up to 64 m off (RMS 35.8 m), with the terrain beside it standing in walls. Lyell Highway's 57.8 km coarse stretch had the same, up to 12.7 m (RMS 4.6 m). The DEM was read right: Vicmap's tiles join without a step, its registration is best at no shift on the Dandenongs and Wallan-Whittlesea Road, and it sits 4-10 m under DEM-S along all three Victorian roads, as bare earth under forest should. GA's 5 m has nothing on the Great Alpine Road.
   - Fix: the cap now takes the nearest profile (least total height difference) whose grade never exceeds 15% (`profile.limit_grade`), so each pinch costs only its own height and the road is back on the DEM within a few hundred metres. Where the cap changed the profile, its corners are rounded over 120 m and the result capped again (`profile.cap_grade`), or it held 15% right up to a crest (62 m vertical radius on the Great Alpine Road).
@@ -821,6 +835,15 @@ Hobart's parking bays, yellow no-stopping lines and parking signs from the counc
 
 Stage 1 of the flyovers work (`core/bridges.py`; `docs/ac-format.md`, "The route's own bridges"), from the maintainer's answers of 17 Nov 2026 (Q2-Q5), built side by side with stages 2 and 3 and to be tried in game with them.
 
+- **Three faults on random roads, fixed 27 Dec 2026:**
+  - Tram tracks were drawn across a freeway's bridge in Melbourne that passes over them, where the height model puts the bridge less than 4 m above the ground: a tram was taken to lie in any road it runs along. One under the route's bridge, and not tagged as on a bridge itself, is now left out there (`railways.build_tracks(decks=)`).
+  - A build failed on trees standing on a roundabout's exit: where the exit's stub was cut short, only the stub was kept clear, but the checks look at the road's first 100 m (`roundabouts.exit_roads`).
+  - A build failed on a footbridge with a point closer to a sharp corner than half its width: its railing ran back on itself inside the corner (`decks.beside`).
+- **Grass and guard rails stood in the lane of a route's other leg** (found 27 Dec 2026 on the City West Link in Sydney, driven up one side of a divided road and back down the other, 7.4 m apart).
+  - Cause: along a bridge built on the ground, the ground past its kerb strip ignored the other leg and covered 2 m of its lane for 60 m. Guard rails stood their usual metre past the road's edge, though half way to the other leg was 0.3 m from it, so they were half a metre into its lane, colliders too.
+  - Fix: both stop short of half way to the other leg, as the verge already did (`mesh.build_ribbon`, `own_legs.barrier_beyond`). So do guide posts, curve markers and speed signs: on a street in Ballarat a marker stood 1 m inside the other leg's lane.
+  - The same street showed that two legs were taken for one crossing the other, and left as they were, if they came nearer than 5 m anywhere: 4.85 m for a few metres there, and grass lay on 70 m of the lane. That's now 3.5 m (`own_legs.MEET_M`).
+  - Left: each leg keeps its own parapet, so two stand side by side where the real bridge may have one, or none.
 - **Open decks fell back to the ground with `ground_above` beside their abutments** (fixed 9 Dec 2026; seen on two live builds: a Huon Highway bridge 12.08 km in, and an unnamed bridge 21.19 km into a build along the Bass Highway, `{0: ['ground_above']}` and `{5: ['ground_above']}` in the mesh stage's log).
   - Cause: the points under the deck that join the terrain (`Decks.footprint_points`) kept 1.5 m off every other piece of ground, the deck's own abutments' faces included. The face reaches 0.1 m into the span, so the row 1 m from each abutment always went, and the first points left were about 3 m in. The terrain's triangles from each abutment's outer corners, which stand at the deck's level, then reached past the checks' first metre, up to about 0.5 m above the checks' line (0.45 m under the underside), in a sliver beside the abutment. The check samples every 1 m, so it failed only on the decks where a point fell in the sliver: every open deck had one (the synthetic decks in `tests/test_bridges.py` by 0.06-0.50 m; `summerleas_road`'s by 0.33 m, unseen).
   - Fix: the deck's own abutments' faces no longer keep the points off (`_under` keeps them 1 m off already), so the rows 1 m from each abutment are kept and the ground is capped right up to them. Other pieces (a road crossing under the deck, a side road's stub) still keep them 1.5 m off.
