@@ -79,6 +79,8 @@ class Region:
     asphalt_footpaths: bool = False
     # Mapped fences, walls and hedges by bbox (`core.mapped_fences.Mapped`s), or None.
     fences: Callable[[tuple, Settings], list] | None = None
+    # Mapped trees and rows of trees by bbox (`core.mapped_trees.Mapped`s), or None: where no canopy model shows them.
+    mapped_trees: Callable[[tuple, Settings], list] | None = None
     # Overhead power lines (`core.power.Line`s) by bbox in the region's CRS, or None; one source per region.
     power: Callable[[tuple, Settings], list] | None = None
     power_attribution: Attribution | None = None
@@ -842,6 +844,25 @@ def _osm_fences(epsg: int) -> Callable[[tuple, Settings], list]:
     return fences
 
 
+def _osm_trees(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's trees and rows of trees in a box, from the local index; none without an index, or from one built before
+    layout 8."""
+
+    def mapped_trees(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import trees
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            return trees.trees(settings, bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's trees unavailable: %s", e)
+            return []
+
+    return mapped_trees
+
+
 def _tas_landmarks(bbox, settings: Settings) -> list:
     """theLIST's landmarks, with OSM's sizes on those both have, and those only OSM has."""
     from mapcreator.core import landmarks as lm
@@ -1506,6 +1527,7 @@ def australia(zone: int) -> Region:
                   streets=_osm_streets(epsg),
                   paths=_osm_paths(epsg),
                   fences=_osm_fences(epsg),
+                  mapped_trees=_osm_trees(epsg),
                   buildings_credits=_mainland_buildings_credits(),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,

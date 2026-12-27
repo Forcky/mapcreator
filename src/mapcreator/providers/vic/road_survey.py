@@ -55,7 +55,7 @@ ATTRIBUTION = Attribution(
     holder="© State of Victoria (Department of Transport and Planning)",
     licence=LICENCE,
     licence_url="https://creativecommons.org/licenses/by/4.0/",
-    note="Used for safety barriers and lane widths, beside the OpenStreetMap road and not merged with it.",
+    note="Used for safety barriers, lane widths and sealed shoulders, beside the OpenStreetMap road and not merged with it.",
 )
 
 BARRIERS = {1: RAIL, 2: CONCRETE, 3: RAIL, 4: WIRE, 15: END}  # a motorcycle-friendly barrier is a rail with a skirt
