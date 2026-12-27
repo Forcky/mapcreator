@@ -43,6 +43,9 @@
 # Victoria's speed zones on every road (DTP, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_speed_limits.py --state vic <file>. "live" reads DTP's layer directly: development only.
 # vic_speed_limits = "D:/mirror/vic_speed_zones.sqlite"                    # MAPCREATOR_VIC_SPEED_LIMITS
+# Victoria's safety barriers and lane widths (DTP's AusRAP survey, CC BY 4.0), made into one file by
+# `python scripts/mirror_road_survey.py`. Empty: guard rails from the ground's slope, lane widths from the road's class.
+# vic_road_survey = "D:/mirror/vic_road_survey.sqlite"                    # MAPCREATOR_VIC_ROAD_SURVEY
 # Victoria's speed limit signs, one by one (DTP, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_speed_signs.py <file>. Without it, speed signs are made up where the limit changes.
 # vic_speed_signs = "D:/mirror/vic_speed_signs.sqlite"                     # MAPCREATOR_VIC_SPEED_SIGNS
