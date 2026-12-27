@@ -834,3 +834,43 @@ def test_the_route_s_own_piers_keep_off_every_road_under_its_deck_drawn_or_not()
     assert not (lo <= after[0] <= hi)
     # Nothing under it: the same piers as before.
     assert bridges._piers(s, gap, 10, 110, []) == before
+
+
+def loop(radius=100.0):
+    """A road over `gully` on a bridge and round to the left through 270 degrees, down to pass under it at 200 m, along
+    the gully's floor, as a loop ramp does."""
+    straight, arc = np.arange(0.0, 300.0), np.arange(0.0, 1.5 * np.pi * radius)
+    after = np.arange(0.0, 200.0)
+    heading = np.concatenate([np.zeros(300), arc / radius, np.full(200, 1.5 * np.pi)])
+    xy = np.vstack([np.column_stack([straight, np.zeros(300)]),
+                    np.column_stack([300 + radius * np.sin(arc / radius), radius * (1 - np.cos(arc / radius))]),
+                    np.column_stack([np.full(200, 300 - radius), radius - after])])
+    n = len(xy)
+    c, sec = road(gully(), n=n)
+    z = np.interp(np.arange(n), [0, 300, 300 + len(arc) - 60, n], [DECK, DECK, DECK - 10, DECK - 10])
+    c |= {"xy": xy, "heading": heading, "curvature": np.gradient(heading), "z": z}
+    return c, sec
+
+
+def test_a_route_that_passes_under_its_own_bridge_has_no_ground_over_it_and_no_pier_on_it():
+    c, sec = loop()
+    dem, half = gully(), sec["half_left"]
+    own = bridges.own_crossings(c, half)
+    assert [np.round(r["xy"]).tolist() for r in own] == [[200.0, 0.0]] and own[0]["half_m"] == HALF
+    under = np.flatnonzero(bridges.under_stations(c, own))
+    assert under.tolist() == [200]  # the deck's station, not the lower road's
+    plan = bridges.plan(c, under=bridges.under_stations(c, own), keep_out=bridges.pier_keep_out(c, own, half))
+    (b,) = plan
+    assert b["piers_m"] and all(abs(p - 200.0) > HALF + bridges.UNDER_PIER_CLEAR_M - 0.5 for p in b["piers_m"])
+    decks = bridges.Decks(plan, c, sec)
+    rb = mesh.build_ribbon(c["xy"], c["z"], c["heading"], c["curvature"], half, half, sec["slope_left"],
+                           sec["slope_right"], decks.embanked(dem), **decks.verges())
+    ground = decks.ground(dem)
+    extra = decks.footprint_points(decks.footprint(rb, None), ground)
+    meshes = mesh.ribbon_meshes(rb, c["s"], FRAME, skirt=False, cut=decks.cut(None), kerb=decks.kerb())
+    meshes += mesh.terrain_meshes(rb, 120.0, ground, FRAME, fold_skirt=True, extra=extra)
+    grass = validate._Cover(triangles([m for m in meshes if "_T" in m.name], "1GRASS"))
+    on_road = ac([[200.0 + d, y] for y in np.arange(-12.0, 12.1, 0.5) for d in (-2.8, 0.0, 2.8)])[:, [0, 2]]
+    assert np.isnan(grass.top(on_road)).all()  # the road is a hole in the ground under the deck too
+    around = validate._grid_in(shapely.box(185.0, -20.0, 215.0, 20.0), 0.37)
+    assert np.isfinite(validate._Cover(triangles(meshes)).top(ac(around)[:, [0, 2]])).all()  # with no gap beside it

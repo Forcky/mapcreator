@@ -846,6 +846,14 @@ def _span_ring(rb: Ribbon, a: int, b: int) -> list[tuple[int, int]]:
             + [(r, cols - 1) for r in range(b - 1, a - 1, -1)] + [(a, c) for c in range(cols - 2, 0, -1)])
 
 
+def under_own_decks(rb: Ribbon, spans) -> shapely.Geometry:
+    """The ground the ribbon covers under its own open spans, where the route comes round and passes under itself."""
+    on_ground = [shapely.Polygon([(rb.e[r, c], rb.n[r, c]) for r, c in _span_ring(rb, a, b)]).buffer(0)
+                 for a, b in _runs(~span_quads(rb.e.shape[0], spans))]
+    decks = [shapely.Polygon([(rb.e[r, c], rb.n[r, c]) for r, c in _span_ring(rb, a, b)]).buffer(0) for a, b, *_ in spans]
+    return shapely.unary_union(on_ground).intersection(shapely.unary_union(decks))
+
+
 def _footprint(rb: Ribbon, fp: Footprint) -> tuple[dict, np.ndarray, np.ndarray, shapely.Geometry]:
     """The terrain's inner boundary with stubs: every outline vertex of the road's ribbon (less those cut away) and
     of each other piece, each once, as (index by (easting, northing), points, heights), and the ground they all
@@ -926,6 +934,8 @@ def _footprint(rb: Ribbon, fp: Footprint) -> tuple[dict, np.ndarray, np.ndarray,
     road = _covered(rb)
     if cut_rings:
         road = road.difference(shapely.unary_union(cut_rings))
+    if fp.spans:  # the route may pass under its own deck: that road is on the ground there
+        road = road.union(under_own_decks(rb, fp.spans))
     return index, np.array(xy), np.array(hs), shapely.unary_union([road, *polygons])
 
 
