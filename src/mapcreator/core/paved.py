@@ -33,14 +33,21 @@ PAVED_SHARE = 0.40
 GAP_M = 30.0
 CELL_M = 2.5
 TILE_M = 1000.0
+EDGE_STEP_M = 2.0  # between the terrain's points along a forecourt's edge
+EDGE_CLEAR_M = 1.0  # and none nearer the road's own ground than this
 REACH = 3.0  # of ROUND_M: how far the average looks
 
 
 class Roofs:
     """Which ground is a city centre's, from building footprints in metres. Worked out a tile at a time, for the tiles
-    asked about."""
+    asked about. `forecourts`: other ground that's paved whatever stands about it, as shapes (petrol stations' and car
+    parks'). `bare`: car parks that are neither paved nor grass."""
 
-    def __init__(self, footprints) -> None:
+    def __init__(self, footprints, forecourts=(), bare=()) -> None:
+        self.forecourts = [g for g in forecourts if not g.is_empty]
+        self._yards = shapely.STRtree(self.forecourts)
+        self.bare = [g for g in bare if not g.is_empty]
+        self._bare = shapely.STRtree(self.bare)
         self.footprints = np.array([p for p in footprints if p is not None and not p.is_empty], dtype=object)
         self._tree = shapely.STRtree(self.footprints)
         self._tiles: dict[tuple[int, int], np.ndarray | None] = {}
@@ -68,10 +75,37 @@ class Roofs:
             self._tiles[key] = paved if paved.any() else None
         return self._tiles[key]
 
+    def edge_points(self, corridor, footprint) -> np.ndarray:
+        """Points (n, 2) for the terrain along the edges of the forecourts and bare car parks, so its triangles end there: in
+        the `corridor`, and clear of the road's own ground (`footprint`)."""
+        yards = self.forecourts + self.bare
+        if not yards:
+            return np.zeros((0, 2))
+        edge = shapely.union_all(yards).simplify(EDGE_STEP_M / 4).boundary
+        pts = shapely.get_coordinates(shapely.segmentize(edge, EDGE_STEP_M))
+        near = footprint.buffer(EDGE_CLEAR_M)
+        for g in (corridor, near):
+            shapely.prepare(g)
+        pts = pts[shapely.contains_xy(corridor, *pts.T) & ~shapely.contains_xy(near, *pts.T)]
+        _, first = np.unique(np.round(pts), axis=0, return_index=True)
+        return pts[np.sort(first)]
+
+    def on_forecourt(self, xy: np.ndarray) -> np.ndarray:
+        """Whether each point is on a petrol station's ground or a paved car park."""
+        return _on(self._yards, xy)
+
+    def on_bare(self, xy: np.ndarray) -> np.ndarray:
+        """Whether each point is on an unsealed car park."""
+        return _on(self._bare, xy)
+
+    def on_yard(self, xy: np.ndarray) -> np.ndarray:
+        """Whether each point is on either."""
+        return self.on_forecourt(xy) | self.on_bare(xy)
+
     def paved(self, xy: np.ndarray) -> np.ndarray:
-        """Whether the ground at each point is a city centre's."""
+        """Whether the ground at each point is a city centre's or a forecourt's."""
         xy = np.asarray(xy, dtype=float).reshape(-1, 2)
-        out = np.zeros(len(xy), bool)
+        out = self.on_forecourt(xy)
         if not len(xy) or not len(self.footprints):
             return out
         tile = np.floor(xy / TILE_M).astype(int)
@@ -81,8 +115,16 @@ class Roofs:
                 continue
             on = np.flatnonzero((tile == key).all(axis=1))
             col, row = np.minimum(((xy[on] - key * TILE_M) / CELL_M).astype(int), len(paved) - 1).T
-            out[on] = paved[row, col]
+            out[on] |= paved[row, col]
         return out
+
+
+def _on(tree: shapely.STRtree, xy: np.ndarray) -> np.ndarray:
+    xy = np.asarray(xy, dtype=float).reshape(-1, 2)
+    out = np.zeros(len(xy), bool)
+    if len(tree) and len(xy):
+        out[tree.query(shapely.points(xy), "intersects")[0]] = True
+    return out
 
 
 def strips(meshes: Iterable[Mesh], frame: LocalFrame, paved: Callable[[np.ndarray], np.ndarray]) -> list[Mesh]:

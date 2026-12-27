@@ -233,6 +233,23 @@ def test_a_tram_lies_in_the_road_it_runs_along():
     assert max(m.positions[:, 1].max() for m in meshes) == pytest.approx(rw.FLUSH_M, abs=1e-4)
 
 
+def test_a_tram_under_the_route_s_bridge_is_not_drawn_on_it():
+    # Racecourse Road's trams in Melbourne (Dec 2026), under a freeway bridge only 2 m above the ground found there.
+    doc = find({1: line([1, 2], [(300.0, -200.0), (300.0, 200.0)], railway="tram"),
+                2: line([3, 4], [(600.0, 1.0), (900.0, 1.0)], railway="tram", bridge="yes")})
+    road = lambda e, n: np.where(np.abs(n) <= HALF, 2.0, np.nan)  # noqa: E731
+    ground = lambda e, n: np.where(np.abs(n) > HALF, 0.0, np.nan)  # noqa: E731
+    footprint = shapely.box(0.0, -HALF - 2.0, 1000.0, HALF + 2.0)
+    lines = rw.tracks(doc, ROUTE)
+    without = rw.build_tracks(lines, FRAME, ground, road, footprint)[1]["flush_m"]
+    meshes, stats = rw.build_tracks(lines, FRAME, ground, road, footprint, decks=footprint)
+    on_deck = np.concatenate([m.positions for m in meshes if m.material == rw.FLUSH])
+    assert without == pytest.approx(300.0 + 2 * HALF, abs=2) and stats["flush_m"] == pytest.approx(300.0, abs=2)
+    assert on_deck[:, 0].min() > 590.0  # the tram along the bridge, tagged as on one, is still there
+    low = np.concatenate([m.positions for m in meshes if m.positions[:, 0].max() < 310.0])
+    assert low[:, 1].max() < 1.0  # and the one below runs up to the bridge at the ground's height
+
+
 def test_a_line_leaves_out_cliffs_and_runs_level_over_its_own_small_bridge():
     ways = {1: line([1, 2], [(0, 100), (400, 100)]), 2: line([2, 3], [(400, 100), (430, 100)], bridge="yes"),
             3: line([3, 4], [(430, 100), (1000, 100)])}

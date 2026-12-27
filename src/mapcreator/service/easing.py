@@ -6,13 +6,15 @@ random routes (`scripts/route_survey.py`, Dec 2026) found 18% of plain two-point
 these:
 
 - a start or finish on the far side of a divided or one-way road, so the route drives off the wrong way and turns round;
-- a point just inside a side street, so the route drives in and straight back out;
+- a point in a side street, so the route drives in and straight back out;
 - a corner between two roads that meet in a narrow V, which the router, counting only distance, takes.
 
 A point says where the road should go, to within the width of a finger on the map. So the route has to pass within
 PASS_M of each point, not touch it: `ease` starts the track where the route comes back past the start, ends it where
 it last passes the finish before the turn, leaves out a point the route passes without it, moves one the route needs
-across the road or back out of a side street, and asks the router for a way that doesn't use a corner no car can take. A
+across the road or back out of a side street, and asks the router for a way that doesn't use a corner no car can take.
+On a map of a whole route a finger covers more than PASS_M, and no track can go up a side street and back, so a point
+up to SPUR_M in moves back to the corner too. A
 circuit's points are all points in between: its first, which is also its last, is moved like the others and never left
 out. Each change is routed again and judged by the same checks as any preview, and nothing about them
 is loosened. If no change gives a route a build accepts, the person gets the first answer: what's wrong, and where.
@@ -37,6 +39,11 @@ log = logging.getLogger(__name__)
 
 # How near a point the route must pass for the point to have been followed.
 PASS_M = 50.0
+# How far up a side street a point may be and still move back to the corner. In a survey of random routes (Dec 2026) one
+# in twenty was refused for a point 20 to 180 m in.
+SPUR_M = 200.0
+AT_TURN_M = 20.0  # ...and it's the point the route turns at when it's this near the turn
+SPUR_SAME_M = 1.0  # a route coming back out of a side street is on the line it went in by, to within this
 # A moved start or finish stands at least this far from the turn it leaves out.
 CLEAR_M = 10.0
 # The most road a moved start or finish may leave out: past that it isn't a stray click. On a route that finishes this
@@ -80,6 +87,11 @@ def moved_message(n: int) -> str:
             "reach it on the far side of the road or in a side street.")
 
 
+def mouth_message(n: int) -> str:
+    return (f"Point {n} is up a side street, so it has moved back to the corner: a track can't go in and come back out "
+            "the same way.")
+
+
 class _Line:
     """A preview's line in metres, sampled every STEP_M, to measure along."""
 
@@ -111,11 +123,24 @@ class _Line:
         near = np.flatnonzero(self._gap(p, after, self.length) <= within_m)
         return float(self.s[near[0]]) if len(near) else None
 
+    def spur(self, turn: float, closed: bool) -> float:
+        """How far back from a turn the line goes on along the road it came by. `closed`: the line's end is its start."""
+        most = self.length / 2 if closed else min(turn, self.length - turn)
+        d = np.arange(0.0, min(most, SPUR_M) + 2 * self.STEP_M, self.STEP_M)
+        came, went = self._xy_at(turn - d), self._xy_at(turn + d)
+        apart = np.flatnonzero(np.hypot(*(came - went).T) > SPUR_SAME_M)
+        return float(d[max(int(apart[0]) - 1, 0)]) if len(apart) else float("inf")
+
+    def _xy_at(self, m: np.ndarray) -> np.ndarray:
+        m = np.mod(m, self.length)
+        return np.column_stack([np.interp(m, self.s, self.xy[:, k]) for k in (0, 1)])
+
     def heading(self, m: float) -> np.ndarray:
-        """The way the line runs just before `m` metres along, a unit vector."""
+        """The way the line runs just before `m` metres along, a unit vector. Not round a corner: a point can be a
+        metre into the road it's on."""
         b = min(max(m, 2 * self.STEP_M), self.length)
-        d = np.array([np.interp(b, self.s, self.xy[:, k]) - np.interp(b - 2 * self.STEP_M, self.s, self.xy[:, k])
-                      for k in (0, 1)])
+        a = max(b - 2 * self.STEP_M, float(self.nodes[max(int(np.searchsorted(self.nodes, b - 0.5)) - 1, 0)]))
+        d = np.array([np.interp(b, self.s, self.xy[:, k]) - np.interp(a, self.s, self.xy[:, k]) for k in (0, 1)])
         return d / max(float(np.hypot(*d)), 1e-9)
 
     def at(self, m: float) -> Waypoint:
@@ -134,6 +159,7 @@ def ease(route: Route, waypoints: Sequence[Waypoint], to_xy, errors: tuple[type[
     points = [(i, w) for i, w in enumerate(waypoints)]  # with the number the person knows each by
     asks = 0
     needed = set()  # points no route without them passes: not worth asking about at the next turn
+    mouths = set()  # points moved to the corner of their side street, (number, place): followed from there
 
     def best(changes, turn: dict, points: list, avoid: list):
         """The first of the changes to give a route that doesn't turn back, or one that only turns further on."""
@@ -149,7 +175,7 @@ def ease(route: Route, waypoints: Sequence[Waypoint], to_xy, errors: tuple[type[
                 continue
             if "too_short" in got:
                 continue
-            if not _follows(got, new_points, waypoints, to_xy):
+            if not _follows(got, new_points, waypoints, to_xy, mouths):
                 needed |= {i for i, _ in points} - {i for i, _ in new_points}
                 continue
             if len(new_avoid) > len(avoid) and got["length_m"] > first["length_m"] * ROUND_SHARE + ROUND_M:
@@ -169,7 +195,8 @@ def ease(route: Route, waypoints: Sequence[Waypoint], to_xy, errors: tuple[type[
     later = []  # the turns where moving a point in between hasn't been tried
     try:
         while "turns_back" in preview:
-            found = best(_changes(preview, points, avoid, needed, to_xy, circuit), preview["turns_back"], points, avoid)
+            found = best(_changes(preview, points, avoid, needed, mouths, to_xy, circuit), preview["turns_back"],
+                         points, avoid)
             if not circuit:
                 later.append((preview, points, avoid, notes))
             # Only once nothing else works, the last turn first: each try is a request, and they run out.
@@ -179,8 +206,9 @@ def ease(route: Route, waypoints: Sequence[Waypoint], to_xy, errors: tuple[type[
             if found is None:
                 return first
             preview, points, avoid, note = found
-            if note not in notes:
-                notes = [*notes, note]
+            # One line for a point, however often it moved: what it came to.
+            about = note.split()[:2] if note.startswith("Point ") else [note]
+            notes = [*(n for n in notes if n != note and n.split()[:2] != about), note]
     except _Spent:
         return first
     log.info("route preview eased: %d changes, %d more requests", len(notes), asks)
@@ -204,8 +232,9 @@ def _turn_points(line: _Line, turn: float, points: list, to_xy, circuit: bool) -
     return xy, at, near
 
 
-def _changes(preview: dict, points: list, avoid: list, needed: set, to_xy, circuit: bool = False):
-    """The changes to try for a preview that turns back, likeliest first: (points, spots to avoid, the note)."""
+def _changes(preview: dict, points: list, avoid: list, needed: set, mouths: set, to_xy, circuit: bool = False):
+    """The changes to try for a preview that turns back, likeliest first: (points, spots to avoid, the note). A point
+    tried at the corner of its side street is added to `mouths`."""
     line = _Line(preview, to_xy)
     total = line.length
     turn = min(float(preview["turns_back"]["along_m"]), total)
@@ -217,6 +246,10 @@ def _changes(preview: dict, points: list, avoid: list, needed: set, to_xy, circu
         if i == 0 or points[i][0] in needed or (circuit and len(points) <= MIN_CIRCUIT_POINTS):
             continue
         yield points[:i] + points[i + 1:], avoid, passed_message(points[i][0] + 1)
+    for m, i in _mouths(line, turn, at, near, circuit):
+        new = _moved(points, i, line.at(m))
+        mouths |= {(new[k][0], new[k][1]) for k in ((0, -1) if i == 0 else (i,))}
+        yield new, avoid, mouth_message(points[i][0] + 1)
     if circuit:
         yield from _moves(preview, points, avoid, to_xy, circuit)
     if not circuit:
@@ -242,11 +275,35 @@ def _moves(preview: dict, points: list, avoid: list, to_xy, circuit: bool = Fals
     twice = float(preview["turns_back"]["retraced_m"]) + MOVE_CLEAR_M
     for i in near:
         for m in _passes(line, xy[i], at, i, turn, twice):
-            moved = (points[i][0], line.at(m))
-            new = points[:i] + [moved] + points[i + 1:]
-            if i == 0:
-                new[-1] = (points[-1][0], moved[1])
-            yield new, avoid, moved_message(points[i][0] + 1)
+            yield _moved(points, i, line.at(m)), avoid, moved_message(points[i][0] + 1)
+
+
+def _moved(points: list, i: int, to: Waypoint) -> list:
+    """The points with the one at `i` moved; a circuit's first (`i` 0) is its last too."""
+    new = points[:i] + [(points[i][0], to)] + points[i + 1:]
+    if i == 0:
+        new[-1] = (points[-1][0], to)
+    return new
+
+
+def _mouths(line: _Line, turn: float, at: list[float], near: list[int], circuit: bool) -> list[tuple[float, int]]:
+    """Where the route goes past the corner of the side street it turns back in, and the point (its place in `points`) it
+    went in for: (metres along, point), just after the corner and just before it. Empty where the point isn't up a side
+    street, or is over SPUR_M in."""
+    def off(i: int) -> float:
+        d = abs(at[i] - turn)
+        return min(d, line.length - d) if circuit else d
+
+    i = min(near, key=off, default=None)
+    if i is None or off(i) > AT_TURN_M:
+        return []
+    spur = line.spur(turn, circuit)
+    if not PASS_M / 10 < spur <= SPUR_M:
+        return []
+    places = [turn + spur + CLEAR_M, turn - spur - CLEAR_M]
+    if circuit:
+        return [(m % line.length, i) for m in places]
+    return [(m, i) for m in places if at[i - 1] < m < at[i + 1]]
 
 
 def _passes(line: _Line, p: np.ndarray, at: list[float], i: int, turn: float, twice: float) -> list[float]:
@@ -273,12 +330,14 @@ def _passes(line: _Line, p: np.ndarray, at: list[float], i: int, turn: float, tw
     return [m for _, m in sorted(found)]
 
 
-def _follows(preview: dict, points: list, asked: Sequence[Waypoint], to_xy) -> bool:
+def _follows(preview: dict, points: list, asked: Sequence[Waypoint], to_xy, mouths: set = frozenset()) -> bool:
     """Whether a route still goes where the person's points say: it starts and finishes within PASS_M of theirs, and
     passes that near each of the others, in order. A point that wasn't changed is the router's to judge: it may move
-    one further onto a road than that (`job.MAX_SNAP_M`)."""
+    one further onto a road than that (`job.MAX_SNAP_M`). One moved to the corner of its side street (`mouths`) is
+    followed there."""
     line = _Line(preview, to_xy)
-    xy = _xy(asked, to_xy)
+    moved = {i: w for i, w in points if (i, w) in mouths}
+    xy = _xy([moved.get(i, w) for i, w in enumerate(asked)], to_xy)
     kept = {i for i, w in points if w == asked[i]}
     last = len(asked) - 1
     if 0 not in kept and np.hypot(*(line.xy[0] - xy[0])) > PASS_M:
