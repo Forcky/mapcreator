@@ -346,10 +346,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~at_wall if keep_trees is None else keep_trees & ~at_wall
         walls_cleared = before - int(keep_trees.sum())
-    # Nor in a street, a driveway or a track beside the road (`core.streets`), but for a council's street trees; and no
-    # made-up one in a car park. A real one stands there, and no car is parked against it.
+    # Nor in a street, a driveway or a track beside the road (`core.streets`), or in a mapped fence or wall
+    # (`core.mapped_fences`), but for a council's street trees; and no made-up one in a car park. A real one stands there,
+    # and no car is parked against it.
     streets_zone = shapely.union_all(streets).buffer(STREET_CLEAR_M) if streets else None
     yards_zone = _with(streets_zone, shapely.union_all([p.shape for p in parks]) if parks and canopy is None else None)
+    fenced = mesh_stage.mapped_fences(region, settings, c, sec)[0] if race_area is None else []
+    yards_zone = _with(yards_zone, shapely.union_all([f.line for f in fenced]).buffer(FENCE_CLEAR_M) if fenced else None)
     if streets:
         attributions.append(OSM_STREETS)
     yards_cleared = 0
@@ -601,6 +604,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
 
 STREET_CLEAR_M = 0.5
+FENCE_CLEAR_M = 0.7  # a tree from a mapped fence, wall or hedge
 RACE_OVERLAP_M2 = 1.0  # an ordinary building over a race track's own things by more than this is left out
 SPAWN_CLEAR_M = 3.3  # a trunk's edge at least this from every spawn: the validator's 3 m, and slack
 

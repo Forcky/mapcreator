@@ -1148,7 +1148,7 @@ def _write_tree_fx(work: WorkDir, ext, without: list[tuple[float, float]] = (),
 
 def _stand_bushes(work: WorkDir, p: dict, scene: Scene) -> dict:
     """A Tree FX list with its bushes (`core.shrubs`) stood on the ground as built, and without those on ground too
-    steep for them (`shrubs.settle`) or whose spread reaches a paddock fence. Done here because the scenery stage, which places them, runs beside the mesh stage, which
+    steep for them (`shrubs.settle`) or whose spread reaches a fence. Done here because the scenery stage, which places them, runs beside the mesh stage, which
     builds the ground and the fences. Every tree stays as it is."""
     names = [str(n) for n in p["names"]]
     size = {k: treefx.shrub_model(n).box for k, n in enumerate(names) if n in treefx.SHRUBS}
@@ -1163,11 +1163,13 @@ def _stand_bushes(work: WorkDir, p: dict, scene: Scene) -> dict:
     z, stays = shrubs.settle(np.column_stack([e, n]), spread, treefx.SHRUB_SKIRT * height, ground)
     steep = int((~stays).sum())
     path = work.root / mesh_stage.STAGE / mesh_stage.FENCES
-    fences = json.loads(path.read_text(encoding="utf-8"))["fences"] if path.exists() else []
+    fences = [f["line"] for f in json.loads(path.read_text(encoding="utf-8"))["fences"]] if path.exists() else []
+    path = path.with_name(mesh_stage.MAPPED_FENCES)
+    fences += json.loads(path.read_text(encoding="utf-8"))["lines"] if path.exists() else []
     if fences:
-        lines = shapely.MultiLineString([f["line"] for f in fences])
+        lines = shapely.MultiLineString(fences)
         stays &= shapely.distance(shapely.points(e, n), lines) > spread
-    log.info("bushes: %d stand; %d left out on ground too steep, %d against a paddock fence", int(stays.sum()), steep,
+    log.info("bushes: %d stand; %d left out on ground too steep, %d against a fence", int(stays.sum()), steep,
              len(mine) - steep - int(stays.sum()))
     pos[mine[stays], 1] = z[stays] - scene.frame.h0
     keep = np.ones(len(pos), bool)
@@ -1240,9 +1242,10 @@ def _trees_crowding_signs(work: WorkDir, scenes: list[Scene]) -> list[tuple[floa
 
 
 def _fenced(work: WorkDir) -> bool:
-    """Whether the mesh stage built any paddock fences (none in a build from before them)."""
+    """Whether the mesh stage built any paddock fences of its own (none in a build from before them): a mapped fence has no
+    side of the road."""
     path = work.root / mesh_stage.STAGE / mesh_stage.FENCES
-    return path.exists() and bool(json.loads(path.read_text(encoding="utf-8"))["fences"])
+    return path.exists() and any(f.get("side") != "" for f in json.loads(path.read_text(encoding="utf-8"))["fences"])
 
 
 # What ATTRIBUTION.txt says of a track with street lights.
@@ -1312,7 +1315,7 @@ class _FarmGround:
         self.water = mesh_stage._TopNear(scene.meshes, scene.frame, ("WATER", gates_core.FORD_PREFIX))
         path = work.root / mesh_stage.STAGE / mesh_stage.FENCES
         fences = json.loads(path.read_text(encoding="utf-8"))["fences"] if path.exists() else []
-        self.fences = [np.asarray(f["line"], float) for f in fences if len(f["line"]) > 1]
+        self.fences = [np.asarray(f["line"], float) for f in fences if len(f["line"]) > 1 and f.get("side") != ""]
 
     def clear(self, xy: np.ndarray) -> np.ndarray:
         return farm_rows.beyond_fences(xy, self.fences, self.c["xy"])
