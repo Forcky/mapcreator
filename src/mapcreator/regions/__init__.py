@@ -66,6 +66,8 @@ class Region:
     building_records: Callable[[tuple, Settings], list] | None = None
     # The credits of the measured outlines among them, by `Building.source` ("" is `buildings_attribution`'s).
     buildings_credits: dict[str, Attribution] = field(default_factory=dict, hash=False)
+    # Petrol stations by bbox (`shapely` points, or the ground or building of each), or None (`core.canopies`).
+    petrol_stations: Callable[[tuple, Settings], list] | None = None
     # Overhead power lines (`core.power.Line`s) by bbox in the region's CRS, or None; one source per region.
     power: Callable[[tuple, Settings], list] | None = None
     power_attribution: Attribution | None = None
@@ -586,6 +588,28 @@ def _osm_landmarks(bbox, settings: Settings, epsg: int) -> list:
         return []
 
 
+def _osm_petrol_stations(epsg: int) -> Callable[[tuple, Settings], list]:
+    """OSM's petrol stations in a box, from the local index: those a car can use, still there. None without an index, or
+    from one built before they were indexed."""
+
+    def stations(bbox: tuple, settings: Settings) -> list:
+        if not settings.osm_index:
+            return []
+        from mapcreator.providers.osm import features
+        from mapcreator.providers.osm.roads import INDEX_ERRORS
+
+        try:
+            found = features.query(settings.osm_index, "fuel", bbox, epsg)
+        except INDEX_ERRORS as e:
+            log.warning("OSM's petrol stations unavailable: %s", e)
+            return []
+        return [f.shape for f in found
+                if not any(f.tags.get(k, "no") != "no" for k in ("disused", "abandoned", "aeroway", "waterway"))
+                and f.tags.get("location") not in ("underground", "indoor")]
+
+    return stations
+
+
 def _tas_landmarks(bbox, settings: Settings) -> list:
     """theLIST's landmarks, with OSM's sizes on those both have, and those only OSM has."""
     from mapcreator.core import landmarks as lm
@@ -628,6 +652,7 @@ TASMANIA = Region(
     buildings=_tas_buildings,
     buildings_attribution=_tas_buildings_attribution(),
     building_records=_tas_building_records,
+    petrol_stations=_osm_petrol_stations(TASMANIA_EPSG),
     power=_tas_power,
     power_attribution=_tas_power_attribution(),
     parcels=_tas_parcels,
@@ -1225,6 +1250,7 @@ def australia(zone: int) -> Region:
     return Region(key=f"au{zone}", name="Australia", epsg=epsg, bbox=AUSTRALIA_BBOX, elevation=elevation,
                   attributions=(OSM, DEM_S), buildings=_mainland_buildings(epsg), buildings_attribution=OSM_BUILDINGS,
                   building_records=_mainland_building_records(epsg),
+                  petrol_stations=_osm_petrol_stations(epsg),
                   buildings_credits=_mainland_buildings_credits(),
                   power=_osm_power(epsg), power_attribution=OSM_POWER, parcels=_mainland_parcels(epsg),
                   waterways=_osm_waterways(epsg), waterways_attribution=OSM_WATER,
