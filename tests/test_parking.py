@@ -208,6 +208,14 @@ def test_bays_are_6_m_t_and_l_marks_2_1_m_out_and_yellow_lines_sit_in_the_channe
     assert parking.paint(b2, zones[:1], rb, s, kb.k, blocked).bays == 2
 
 
+def test_a_permit_bay_is_painted_only_where_its_source_marks_it():
+    s, xy, heading, kb, rb = kerbed_road()
+    clear = {k: np.zeros(len(s), bool) for k in "LR"}
+    for lined, bays in ((True, 3), (False, 0)):
+        z = zone("roaothp", 100.0, 118.0, spaces=3) | {"lined": lined}
+        assert parking.paint(parking.builder([]), [z], rb, s, kb.k, clear).bays == bays
+
+
 def test_posts_at_each_end_shared_where_zones_meet_with_repeaters_and_one_for_a_bus_stop():
     zones = [zone("roameter", 100.0, 170.0), zone("roaldzn", 170.0, 180.0), zone("roabus", 200.0, 215.0),
              zone("roadrive", 230.0, 235.0), zone("roanostd", 240.0, 250.0, notes="yellow line"),
