@@ -1798,6 +1798,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         **({"floodways": floodways} if floodways else {}), **({"posted": posted} if posted is not None else {}),
         **({"legs": {"L": sec["leg_left"], "R": sec["leg_right"]}} if "leg_left" in sec else {}),
         **({"humps": hump_signs} if hump_signs else {}))
+    speed_posts = furn_stats.pop("sign_posts", [])
     if posted_stats is not None:
         furn_stats["posted_signs"] = posted_stats
     if posted is not None:
@@ -1861,7 +1862,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             {r.source for r in recorded.signs})) if a not in posted_credits]
     # Parking bays, yellow lines and parking signs (`core.parking`), on the road as built and on the footpaths, clear of
     # every post standing.
-    standing = [(e, n) for e, n, _ in sig.posts] + [(r["e"], r["n"]) for r in sgn.records + real.records if "e" in r]
+    standing = ([(e, n) for e, n, _ in sig.posts]
+                + [(r["e"], r["n"]) for r in sgn.records + real.records if "e" in r] + speed_posts)
     park = _parking(work, c, sec, frame, rb, runs, kerb, found, plan, post_mouths, standing,
                     [(r["e"], r["n"]) for r in sgn.records if "e" in r and r["kind"] in signs_core.BAN_KINDS])
     meshes += park.meshes

@@ -1526,10 +1526,12 @@ def _mainland_parcels(epsg: int) -> Callable[[tuple, Settings], object]:
 
 
 def _mainland_road_points() -> tuple:
-    """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South Wales."""
+    """The states with their own gates, cattle grids, fords and floodways (`providers.road_points`): New South
+    Wales, and Victoria (gates and cattle grids)."""
     from mapcreator.providers.nsw.road_points import ROAD_POINTS as NSW
+    from mapcreator.providers.vic.road_points import ROAD_POINTS as VICTORIA
 
-    return (NSW,)
+    return (NSW, VICTORIA)
 
 
 def _road_points(epsg: int) -> Callable[[object, Settings], list]:
