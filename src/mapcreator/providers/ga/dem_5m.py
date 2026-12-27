@@ -13,7 +13,8 @@ once per road: the first fine source that covers (nearly) all of the centreline 
 filling any small holes, and the build gets the fine-DEM treatment (DEM camber, guard rails). If none
 covers the road, the whole build uses DEM-S, so a road never steps between two models where coverage ends.
 The decision is kept in the cache, keyed by the centreline, so every stage of a build agrees even if a
-service fails halfway through.
+service fails halfway through. One made while a finer source couldn't be asked is kept for that build only
+(`OUTAGE_S`), so the road gets the finer heights when it's built again.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import time
 from pathlib import Path
 
 import numpy as np
@@ -60,6 +62,8 @@ SHIFT_NORTH_QUEENSLAND = (0.2, 0.7)
 QUEENSLAND_LAT = (-27.3, -19.3)  # the south's from here down, the north's from here up
 # Share of the centreline a fine DEM must cover for a build to use it.
 MIN_COVERAGE = 0.98
+# How long after its last use a choice made with a source down is kept: longer than a build may take (`worker.BUILD_TIMEOUT_S`).
+OUTAGE_S = 2 * 3600.0
 # Round a point in a hole of the fine DEM, where it's compared with DEM-S (`NationalElevation._step`).
 HOLE_RINGS_M = (5.0, 10.0, 20.0, 40.0, 80.0, 160.0, 320.0)
 HOLE_WAYS = 8
@@ -181,7 +185,13 @@ class NationalElevation:
         # (a decision made before Victoria's DEM existed would otherwise keep the Dandenongs on DEM-S).
         sources = ",".join(f.name for f in self.fines).encode()
         key = hashlib.sha256(np.round(line_xy, 2).tobytes() + b"|" + sources).hexdigest()[:24]
-        decided = cache.read_json(self.decisions / f"{key}.json")
+        path = self.decisions / f"{key}.json"
+        decided = cache.read_json(path)
+        if decided is not None and None in decided.get("tried", {}).values():  # a source was down
+            if time.time() - path.stat().st_mtime > OUTAGE_S:
+                decided = None
+            else:
+                path.touch()  # in use: the build that reads it now must find it to its end
         if decided is not None:
             chosen = self._by_name(decided.get("source"))
             if chosen is not None:
@@ -210,7 +220,7 @@ class NationalElevation:
                     chosen, coverage = fine, share
                     break
             decided = {"source": chosen.name if chosen else None, "coverage": round(coverage, 4), "tried": tried}
-            cache.write_json(self.decisions / f"{key}.json", decided)
+            cache.write_json(path, decided)
 
         self.chosen, self.coverage = chosen, coverage
         if chosen is not None:

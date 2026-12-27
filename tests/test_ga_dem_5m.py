@@ -1,5 +1,8 @@
 """GA's 5 m LiDAR DEM over WCS, and the national fallback's choice between it and DEM-S."""
 
+import os
+import time
+
 import numpy as np
 import pytest
 from pyproj import Transformer
@@ -165,6 +168,39 @@ def test_the_service_being_down_means_dem_s_not_a_failed_build(tmp_path):
     xy = road(147.015, -42.815, 147.035, -42.805)
     dem.load_corridor(xy, 300.0)
     assert not dem.use_fine and (dem.sample(xy[:, 0], xy[:, 1]) == 50.0).all()
+
+
+def test_a_road_built_while_the_service_was_down_gets_its_lidar_when_built_again(tmp_path):
+    def down(*a):
+        raise OSError("service unavailable")
+
+    xy = road(147.015, -42.815, 147.035, -42.805)
+    national(tmp_path, down).load_corridor(xy, 300.0)
+    same_build = national(tmp_path, fake_service())
+    same_build.load_corridor(xy, 300.0)
+    assert not same_build.use_fine  # the service is back, but this build began on DEM-S and ends on it
+
+    (decision,) = (tmp_path / "ga_dem_5m" / "decisions").glob("*.json")
+    nearly = time.time() - dem_5m.OUTAGE_S + 60
+    os.utime(decision, (nearly, nearly))
+    national(tmp_path, fake_service()).load_corridor(xy, 300.0)
+    assert decision.stat().st_mtime > nearly + 60  # read by a build, which must find it to its end
+
+    earlier = time.time() - dem_5m.OUTAGE_S - 60
+    os.utime(decision, (earlier, earlier))
+    again = national(tmp_path, fake_service())
+    again.load_corridor(xy, 300.0)
+    assert again.use_fine
+    os.utime(decision, (earlier, earlier))
+    later_stage = national(tmp_path, fake_service(no_lidar_east_of=146.0))
+    later_stage.load_corridor(xy, 300.0)
+    assert later_stage.use_fine  # a choice made with every source answering is kept however old it is
+
+
+def test_a_choice_made_during_an_outage_outlives_the_longest_build():
+    from mapcreator.service.worker import BUILD_TIMEOUT_S
+
+    assert dem_5m.OUTAGE_S > BUILD_TIMEOUT_S
 
 
 # -- several fine sources, ranked ------------------------------------------------------
