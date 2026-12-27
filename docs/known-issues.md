@@ -535,7 +535,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Footpaths are where OSM maps them** (`docs/ac-format.md`, "Kerbs and footpaths on town roads"), and from a fifth of main roads' sides (Sydney) to nine in ten (Logan) have none mapped. Those are given one behind a nature strip, as most are, but which streets have a wider strip, or a footpath on one side only, isn't known unless OSM's `sidewalk` tag says so. In Tasmania they stay at the kerb.
 - **A mapped footpath starts and ends where it's mapped,** so it can stop short of a side street's corner, and none crosses a side road or the route.
 - **A street on a bridge or in a tunnel** isn't drawn, so it stops at the abutment.
-- **Driveways OSM doesn't map** are made up for the houses along a kerbed street (`core/house_drives.py`, `docs/ac-format.md`), but not for houses on corners, in Tasmania, or on side streets. Their houses have a window where a garage door should be. **To check in game:** whether the cars on them look right from the road, and what a street full of them costs in frame rate.
+- **Driveways OSM doesn't map** are made up for the houses along a kerbed street (`core/house_drives.py`, `docs/ac-format.md`), but not for houses on corners, in Tasmania, or on side streets. **To check in game:** whether the cars on them look right from the road, and what a street full of them costs in frame rate.
 - **Sealed or gravel** is a guess for most driveways (`docs/ac-format.md`), and 28% of guesses are wrong where it could be checked.
 - **In a region with no ground classes** none is drawn.
 

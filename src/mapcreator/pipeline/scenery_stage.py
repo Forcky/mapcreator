@@ -36,7 +36,7 @@ import numpy as np
 import shapely
 
 from mapcreator.config import Settings
-from mapcreator.core import canopies, car_parks, house_drives
+from mapcreator.core import canopies, car_parks, garage_doors, house_drives
 from mapcreator.core import coarse_ground, combined
 from mapcreator.core import damp as damp_core
 from mapcreator.core import mesh as base_mesh
@@ -450,7 +450,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     meshes = scenery.building_meshes(records, dem.sample, frame, rng, keep=keep_buildings, summary=building_summary,
                                      centre_xy=xy, drawn_ground=base_mesh.beside_road(
                                          xy, c["z"], c["heading"], sec, kerbed.ribbon() if kerbed else None,
-                                         dem.sample), boards=boards)
+                                         dem.sample), boards=boards,
+                                     doors=_garage_doors(region, settings, xy, section_stage.house_drives(work), footprints)
+                                     if race_area is None else None)
 
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,
                                          blocked=_with(on_ways, island_edges))
@@ -1413,6 +1415,18 @@ def _farm_rows(farmed, region, job: Job, c, sec, trees_xy: np.ndarray, ground, f
 
 CAR_PARKS = "car_parks.npz"  # the bays as planned, for the track stage; written where the track has any
 HOUSE_CARS = "house_cars.npz"  # and the cars on the houses' driveways (`core.house_drives`)
+
+
+def _garage_doors(region, settings, xy: np.ndarray, drives: list, footprints: list) -> dict:
+    """The garage doors where the driveways beside the route end at a building, mapped or made up (`core.garage_doors`)."""
+    ends = garage_doors.made_up(drives)
+    if getattr(region, "streets", None) is not None and footprints:
+        try:
+            ends += garage_doors.mapped(
+                region.streets(shapely.LineString(xy).buffer(streets_core.REACH_M).bounds, settings))
+        except Exception as e:  # noqa: BLE001 - scenery, not the road
+            log.warning("driveways unavailable for the garage doors (%s: %s)", type(e).__name__, e)
+    return garage_doors.fit(ends, footprints) if ends else {}
 
 
 def _house_cars(drives: list, xy: np.ndarray, out, sight) -> dict:
