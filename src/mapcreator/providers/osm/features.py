@@ -94,7 +94,7 @@ KINDS: dict[str, Kind] = {
     "street_lamp": Kind((("highway", "street_lamp"),), frozenset({POINT}),
                         ("highway", "height", "support", "lamp_mount", "lamp_type", "light:count", "location", "layer",
                          "tunnel", "indoor", "disused", "abandoned", "power")),
-    # Cities, towns, villages and hamlets, for the signs with their names.
+    # Cities, towns, villages and hamlets (`osm.places`), for the signs with their names.
     "place": Kind((("place", "city"), ("place", "town"), ("place", "village"), ("place", "hamlet")), frozenset({POINT}),
                   ("place", "name", "population")),
     # Kept ahead of what will draw them, so that an index is built again once for them all, and not once for each:

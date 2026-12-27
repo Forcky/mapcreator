@@ -95,17 +95,17 @@ class TopSurface:
         for m in meshes:
             if not m.name.startswith(prefixes) or not len(boxes):
                 continue
-            p = m.positions.astype(float)
-            a, z = p.min(axis=0, initial=np.inf), p.max(axis=0, initial=-np.inf)  # the mesh's own box, to skip most
-            mine = boxes[(boxes[:, 0] <= z[0]) & (boxes[:, 2] >= a[0]) & (boxes[:, 1] <= z[2]) & (boxes[:, 3] >= a[2])]
-            if not len(mine):
+            x, z = (m.positions[:, k].astype(float) for k in (0, 2))
+            mine = boxes[(boxes[:, 0] <= x.max(initial=-np.inf)) & (boxes[:, 2] >= x.min(initial=np.inf))
+                         & (boxes[:, 1] <= z.max(initial=-np.inf)) & (boxes[:, 3] >= z.min(initial=np.inf))]
+            if not len(mine):  # the mesh's own box is off them all, as most are
                 continue
-            t = p[np.asarray(m.triangles)]
-            lo, hi = t[:, :, [0, 2]].min(axis=1), t[:, :, [0, 2]].max(axis=1)
-            near = np.zeros(len(t), bool)
+            tri = np.asarray(m.triangles)
+            (x_lo, x_hi), (z_lo, z_hi) = _spans(x, tri), _spans(z, tri)
+            near = np.zeros(len(tri), bool)
             for b in mine:
-                near |= (lo[:, 0] <= b[2]) & (hi[:, 0] >= b[0]) & (lo[:, 1] <= b[3]) & (hi[:, 1] >= b[1])
-            tris.append(t[near])
+                near |= (x_lo <= b[2]) & (x_hi >= b[0]) & (z_lo <= b[3]) & (z_hi >= b[1])
+            tris.append(m.positions[tri[near]].astype(float))
         self.tri = np.concatenate(tris) if tris else np.zeros((0, 3, 3))
         # Which triangles each cell has, all in arrays: the cells in order, and each one's stretch of `_of`. (Lists filled
         # triangle by triangle took a minute of a town's build with trams, Dec 2026.)
@@ -160,6 +160,13 @@ class TopSurface:
             h = np.maximum.reduceat(np.where(inside, h, -np.inf), start)
             out[idx] = np.where(np.isfinite(h), h + self.frame.h0, np.nan)
         return out.reshape(shape)
+
+
+def _spans(v: np.ndarray, tri: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The least and the most of `v` at each triangle's corners: a corner at a time, as numpy takes ten times as long over
+    an axis of three."""
+    a, b, c = v[tri[:, 0]], v[tri[:, 1]], v[tri[:, 2]]
+    return np.minimum(np.minimum(a, b), c), np.maximum(np.maximum(a, b), c)
 
 
 # -- the rules ---------------------------------------------------------------------------------------------------
