@@ -133,8 +133,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     if not coarse:  # the batter in front of a bridge's abutment isn't road either
         ends = pf.abutments(wrap.s, strip.z, wrap.out(on_bridge), wrap.out(fine) & ~strip.coarse)
         # Nor is a cutting whose roof the route is, over a railway, road or path in a tunnel.
-        roof = pf.dips_over(wrap.s, strip.z, wrap.at(crossing_stations(
-            line, route["xy"], crossings_core.tunnelled_under(crossed))), wrap.out(fine) & ~strip.coarse)
+        # The strip beside the line may already have carried the road over it, from part-way down its batters: so the
+        # ground along the line is asked too.
+        below = wrap.at(crossing_stations(line, route["xy"], crossings_core.tunnelled_under(crossed)))
+        solid = wrap.out(fine) & ~strip.coarse
+        roof = pf.dips_over(wrap.s, strip.z, below, solid) | pf.dips_over(wrap.s, wrap.out(z_raw), below, solid)
         fill |= ends | roof
     if coarse:
         prof = pf.smooth_profile(wrap.s, wrap.out(z_raw), fill, cutoff_m=cutoff)
