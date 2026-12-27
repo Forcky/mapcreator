@@ -983,8 +983,8 @@ KEYS = ("kerb_left", "kerb_right", "path_left", "path_right", "paved_left", "pav
 
 
 # The summary's lengths of road (its other values are widths).
-SUMMARY_LENGTHS = ("rule_m", "footpath_source_m", "no_footpath_m", "concrete_m", "divided_m", "council_m",
-                   "council_bare_m", "measured_width_m")
+SUMMARY_LENGTHS = ("rule_m", "footpath_source_m", "no_footpath_m", "nature_strip_m", "concrete_m", "divided_m",
+                   "council_m", "council_bare_m", "measured_width_m")
 
 
 def unwrapped(p: Plan, wrap) -> Plan:
