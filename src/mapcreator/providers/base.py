@@ -88,6 +88,62 @@ OSM_LANDMARKS = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Street lights from the local OSM index (`osm.street_lamps`), built into columns: a Produced Work, so attribution is enough.
+OSM_STREET_LIGHTS = Attribution(
+    dataset="Street lights",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
+# Petrol stations from the local OSM index, for their canopies and ground: a Produced Work, so attribution is enough.
+OSM_FUEL = Attribution(
+    dataset="Petrol stations",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
+# Car parks from the local OSM index (`osm.car_parks`), paved and marked out: a Produced Work, so attribution is enough.
+OSM_PARKING = Attribution(
+    dataset="Car parks",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
+# Sports grounds from the local OSM index (`osm.sports`), with their posts and lines: a Produced Work too.
+OSM_SPORTS = Attribution(
+    dataset="Sports grounds",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
+# The streets, driveways, tracks and paths beside the road (`osm.streets`), drawn on the ground: a Produced Work.
+OSM_STREETS = Attribution(
+    dataset="Streets, driveways, tracks and paths beside the road",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
+# Fences, walls and hedges from the local OSM index (`osm.barriers`), built into models: a Produced Work.
+OSM_BARRIERS = Attribution(
+    dataset="Fences, walls and hedges",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
+# Trees and rows of trees from the local OSM index (`osm.trees`).
+OSM_TREES = Attribution(
+    dataset="Trees and rows of trees",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 # Vineyards and orchards from the local OSM index (`osm.crops`), planted in rows: a Produced Work, so attribution is enough.
 OSM_CROPS = Attribution(
     dataset="Vineyards and orchards",

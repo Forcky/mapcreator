@@ -254,7 +254,9 @@ def _road_nodes_table(path) -> list[tuple]:
 FAR_AND_NEAR = (147.28, -42.82, 147.42, -42.78)
 COUNTS = {"roads": 6, "buildings": 3, "power_lines": 3, "railways": 3, "paths": 3, "service_ways": 3,
           "raceways": 0, "venue_ways": 0, "skipped": 3, "road_nodes": 4,
-          "bus_stops": 2, "turn_bans": 2, "water": 0, "river": 0, "crop": 0, "tree_row": 0, "landmark": 0}
+          "bus_stops": 2, "turn_bans": 2, "water": 0, "river": 0, "crop": 0, "tree_row": 0, "tree": 0, "pitch": 0,
+          "landmark": 0,
+          "fuel": 0, "car_park": 0, "barrier": 0, "street_lamp": 0}
 
 
 def test_build_keeps_drivable_roads_and_closed_buildings(extract, tmp_path):
@@ -731,7 +733,7 @@ def test_tagged_road_nodes_round_trip_with_the_tags_the_index_keeps(osm_index):
     assert [e["id"] for e in index.road_nodes(osm_index, (147.39, -42.81, 147.42, -42.79))["elements"]] == [40]
     assert index.road_nodes(osm_index, (147.5, -42.9, 147.6, -42.8))["elements"] == []
     meta = index.metadata(osm_index)
-    assert meta["road_nodes"] == "4" and meta["road_node_keys"] == "crossing|traffic_sign"
+    assert meta["road_nodes"] == "4" and meta["road_node_keys"] == "crossing|traffic_sign|traffic_calming"
     assert meta["road_node_highway"] == "crossing|give_way|stop|traffic_signals"
     # The roads query and the graph are as before: nodes carry no tags.
     assert all("tags" not in e for e in index.query(osm_index, QUERY)["elements"] if e["type"] == "node")
@@ -861,3 +863,21 @@ def test_level_crossings_are_kept_with_what_controls_them():
     assert index.is_road_node(level) and index.is_road_node({"railway": "tram_level_crossing"})
     assert index.road_node_tags(level) == {k: v for k, v in level.items() if k != "operator"}
     assert not index.is_road_node({"railway": "crossing"})  # a path's
+
+
+def test_an_index_says_whether_it_keeps_speed_humps(tmp_path):
+    src = tmp_path / "street.osm"
+    src.write_text('<?xml version="1.0"?><osm version="0.6"><node id="1" lat="-37.8" lon="145.0"/>'
+                   '<node id="2" lat="-37.8" lon="145.001"><tag k="traffic_calming" v="hump"/><tag k="note" v="x"/></node>'
+                   '<node id="3" lat="-37.8" lon="145.002"/><way id="1"><nd ref="1"/><nd ref="2"/><nd ref="3"/>'
+                   '<tag k="highway" v="residential"/></way></osm>', encoding="utf-8")
+    new, old = tmp_path / "new.sqlite", tmp_path / "old.sqlite"
+    index.build_index(src, new, reader="xml")
+    found = index.road_nodes(new, (144.99, -37.81, 145.01, -37.79))["elements"]
+    assert [(e["id"], e["tags"]) for e in found] == [(2, {"traffic_calming": "hump"})]
+    assert index.has_traffic_calming(new)
+    shutil.copyfile(new, old)
+    with closing(sqlite3.connect(old)) as con:
+        con.execute("UPDATE meta SET value = 'crossing|traffic_sign' WHERE key = 'road_node_keys'")
+        con.commit()
+    assert not index.has_traffic_calming(old)

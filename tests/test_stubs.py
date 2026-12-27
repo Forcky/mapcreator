@@ -577,6 +577,18 @@ def test_stub_meshes_are_named_by_surface_and_packed_by_material():
         assert np.allclose(np.linalg.norm(m.normals, axis=1), 1.0, atol=1e-3)
 
 
+def test_a_side_street_has_no_painted_lines_and_a_bigger_side_road_has():
+    edge, middle = textures.edge_line_u("road_marked"), textures.LINE_W_M / 2 / textures.ROAD_MARKED_WIDTH_M
+    for highway, tags, bare in (("residential", {}, True), ("residential", {"lane_markings": "yes"}, False),
+                                ("tertiary", {}, False)):
+        _, _, plan, _, b = built([junction(300.0, 90.0, highway=highway, tags=tags)])
+        assert plan[0].get("bare", False) is bare
+        m = next(m for m in b.meshes if m.name.startswith("1ROAD_J"))
+        u = np.asarray(m.uvs)[:, 0][np.asarray(m.triangles)]
+        assert bool(u.min() > edge) is bare
+        assert bool(((u.min(axis=1) < 0.5 - middle) & (u.max(axis=1) >= 0.5)).any()) is not bare
+
+
 def test_ribbon_skirt_caps_hold_the_skirt_short_and_leave_the_verge_alone():
     c, sec = road(n=201)
     args = (c["xy"], c["z"], c["heading"], c["curvature"], sec["half_left"], sec["half_right"], sec["slope_left"],
@@ -786,6 +798,23 @@ def test_the_validator_fails_a_hole_in_the_ground_beside_a_stub_and_passes_the_g
     rep = validate.Report()
     validate.ground_checks(rep, "main", kn5_nodes(plain))
     assert len(rep.failed) == 1 and "no hole in the ground" in rep.failed[0]
+
+
+def test_the_line_two_pieces_of_ground_meet_along_is_no_hole_but_a_slit_is():
+    def ground(gap):
+        """Two pieces either side of z = 0, the far one's edge with a corner part way along that stands off by `gap`; and a
+        road on top, whose edge is GROUND_PROBE_M short of that corner."""
+        z = gap / 2 - validate.GROUND_PROBE_M
+        corners = [(-9, 0), (9, 0), (0, -9), (-9, 0), (1, gap), (0, 9), (1, gap), (9, 0), (0, 9),
+                   (0.9, z), (1.1, z), (1, -0.5)]
+        pos = np.array([(x, 0.0, z) for x, z in corners], dtype=np.float32)
+        nodes = [{"name": name, "class": 2, "vertices": {"pos": pos[k]}, "indices": np.arange(len(pos[k]))}
+                 for name, k in (("1GRASS_T000", slice(9)), ("1ROAD_000", slice(9, 12)))]
+        return validate.ground_holes({"nodes": nodes}, near_m=3.0)[0]
+
+    assert not len(ground(0.0001))
+    slit = ground(0.004)
+    assert len(slit) and np.allclose(slit[:, 1], 0.002, atol=1e-3)
 
 
 @pytest.mark.parametrize("name", CLUSTERS)
@@ -1101,3 +1130,12 @@ def test_ribbons_geos_cannot_intersect_are_still_compared(monkeypatch):
 
     monkeypatch.setattr(shapely, "intersection", refuse)
     assert stubs._overlapping(bow, other).tolist() == [True, False]
+
+
+def test_a_piece_with_no_triangles_makes_no_mesh():
+    """27 Dec 2026, a Canberra route: a roundabout exit's verge cut to nothing, and a KN5 takes no empty mesh."""
+    corners = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, 1.0, 1.0]])
+    nothing = (corners, corners[:, :2], np.empty((0, 3), int))
+    assert mesh.soup_meshes("1GRASS_J", "grass", [nothing, nothing], FRAME) == []
+    both = mesh.soup_meshes("1GRASS_J", "grass", [nothing, (corners, corners[:, :2], np.array([[0, 1, 2]]))], FRAME)
+    assert [len(m.triangles) for m in both] == [1]
