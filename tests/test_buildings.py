@@ -526,6 +526,25 @@ def test_a_shop_s_floor_is_the_street_s_and_a_house_s_the_highest_ground_round_i
     assert window_foot("house", 1.5) == pytest.approx(1.5, abs=0.01)
 
 
+def test_a_shop_s_floor_is_the_same_as_from_every_wall_s_way_to_the_whole_road():
+    rng = np.random.default_rng(11)
+    road = np.cumsum(rng.normal([4.0, 0.0], 3.0, (400, 2)), axis=0)
+    stretches = shapely.STRtree(shapely.linestrings(np.stack([road[:-1], road[1:]], axis=1)))
+    beside = 0
+    for _ in range(300):
+        along = road[rng.integers(len(road))] + rng.normal(0.0, 25.0, 2) + rng.uniform(-9.0, 9.0, (40, 2))
+        shown = np.where(rng.random(40) < 0.1, np.nan, rng.uniform(0.0, 4.0, 40))
+        off = shapely.distance(shapely.LineString(road), shapely.points(along))
+        floor = expected = float(np.nanmax(shown))
+        if off.min() <= B.FRONT_M:
+            beside += 1
+            expected = max(np.nanmax(shown[off <= off.min() + B.FRONT_DEEP_M], initial=-np.inf), floor - B.SUNK_M)
+            if np.isnan(shown[off <= off.min() + B.FRONT_DEEP_M]).all():
+                expected = floor
+        assert B._street_floor(along, shown, floor, stretches) == expected
+    assert 100 < beside < 300
+
+
 def test_the_ground_beside_a_road_on_a_bank_is_the_road_s_easing_down():
     from mapcreator.core import mesh
 

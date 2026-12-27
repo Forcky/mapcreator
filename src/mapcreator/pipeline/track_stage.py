@@ -27,7 +27,7 @@ from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import police_car
-from mapcreator.core import railways, road_survey, roof_panels, shoulders
+from mapcreator.core import rail_wires, railways, road_survey, roof_panels, shoulders
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import (damp, far_ground, farm_rows, ferns, hold_lines, landmarks, marshal_flags, race, sprites,
@@ -505,19 +505,27 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     conditions = (damp.DAMP, damp.DRY_ROAD) if damp_doc is not None else ("",)
     road_meshes = {condition: [_kn5_mesh(m, mat_index, m.material in blended) for m in own]
                    for condition, own in zip(conditions, (damp_road, dry_road))}
-    own_meshes = {
-        (lay.key, condition): [_kn5_mesh(m, mat_index, m.material in blended)
+    layout_meshes = {lay.key: [_kn5_mesh(m, mat_index, m.material in blended)
                                for m in boards[lay.key].meshes
-                               + (race_built[lay.key].meshes if lay.key in race_built else [])] + road_meshes[condition]
-        for lay in layouts for condition in conditions}
+                               + (race_built[lay.key].meshes if lay.key in race_built else [])] for lay in layouts}
+    # Both ways along a damp road, or a dry one, it's the same road: a KN5 for each condition, where every layout has
+    # something else for its own.
+    road_names = ({condition: f"{job.track_id}_road_{condition}.kn5" for condition in conditions}
+                  if len(conditions) > 1 and len(layouts) > 1 and all(layout_meshes.values()) else {})
+    own_meshes = {(lay.key, condition): layout_meshes[lay.key] + ([] if road_names else road_meshes[condition])
+                  for lay in layouts for condition in conditions}
     # A track with several layouts has what they share once, in a KN5 of its own.
     shared_name = f"{job.track_id}_{SHARED}.kn5" if len(own_meshes) > 1 else None
     if shared_name:
         meshes, own_meshes = _never_empty(meshes, own_meshes)
         # A material no mesh uses stays in the shared one, as ext_config.ini may name it.
-        own_only = {m.material for own in own_meshes.values() for m in own} - {m.material for m in meshes}
+        own_only = {m.material for own in (*own_meshes.values(), *road_meshes.values()) for m in own} - {
+            m.material for m in meshes}
         kn5.write(track_dir / shared_name, root=job.track_id, dummies=[],
                   **_only(tex, mats, meshes, [i for i in range(len(mats)) if i not in own_only]))
+    for condition, name in road_names.items():
+        kn5.write(track_dir / name, root=job.track_id, dummies=[],
+                  **_only(tex, mats, road_meshes[condition], sorted({m.material for m in road_meshes[condition]})))
     for (lay, road, avoid, wider, _, placed), condition in itertools.product(logic, conditions):
         key = damp.layout_key(lay.key, condition)
         dummies = logic_dummies(road, scene.frame, avoid, wider, placed)
@@ -553,7 +561,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             d.mkdir(parents=True, exist_ok=True)
         if key:
             _write_text(track_dir / f"models_{key}.ini",
-                        package.models_ini([kn5_name, shared_name]), encoding="ascii")
+                        package.models_ini([kn5_name, *([road_names[condition]] if road_names else []), shared_name]),
+                        encoding="ascii")
 
         ai_line.write(layout_dir / "ai" / "fast_lane.ai", line)
         for name, other in (extra.ai_lines if extra is not None else {}).items():
@@ -675,7 +684,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                                                   (hold_lines.ATTRIBUTION_NOTE, mesh_stage.HOLD_LINES))
                           if (work.root / mesh_stage.STAGE / name).exists()]
                        + [m.ATTRIBUTION_NOTE for m in (bus_stops, speed_humps) if m.MATERIAL in mat_index]
-                       + [tram_wires.ATTRIBUTION_NOTE] * (tram_wires.WIRE_MATERIAL in mat_index)
+                       + [m.ATTRIBUTION_NOTE for m in (tram_wires, rail_wires) if m.WIRE_MATERIAL in mat_index]
                        + _survey_notes(work)
                        + [ARCHES_LINE] * any(b.get("arches") for b in mesh_stage.built_bridges(work))
                        + [SEASONS_LINE] * bool(tree_list and set(tree_list[2]) & set(treefx.DECIDUOUS))

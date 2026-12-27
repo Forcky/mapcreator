@@ -94,48 +94,52 @@ class Support:
 
 
 @dataclass
-class _Line:
-    """A track at every metre. `on`: where it has a wire that may be held."""
+class Line:
+    """A track at every metre. `on`: where it has a wire that may be held; `hung`: where it may hang."""
 
     xy: np.ndarray
     s: np.ndarray
     on: np.ndarray
+    hung: np.ndarray
     way: np.ndarray  # its direction, a unit vector
     shape: shapely.LineString
     marks: list = field(default_factory=list)  # how far along it each support holds it
 
 
-def _lines(doc: dict, route_xy: np.ndarray, blocked: shapely.Geometry | None) -> list[_Line]:
+def lines_near(doc: dict, route_xy: np.ndarray, blocked: shapely.Geometry | None, kinds: Sequence[str] = KINDS,
+               reach_m: float = REACH_M) -> list[Line]:
     out = []
-    for t in railways.tracks(doc, route_xy, reach_m=REACH_M):
-        wired = np.array([p["railway"] in KINDS and bool(p.get("electrified")) and not p["bridge"] for p in t.pieces])
+    for t in railways.tracks(doc, route_xy, reach_m=reach_m):
+        wired = np.array([p["railway"] in kinds and bool(p.get("electrified")) for p in t.pieces])
         length = t.s[-1] - t.s[0]
         if not wired.any() or length < 10.0:
             continue
         s = np.linspace(0.0, length, int(length / STEP_M) + 1)
         xy = np.column_stack([np.interp(s, t.s - t.s[0], t.xy[:, k]) for k in (0, 1)])
-        on = wired[t.piece[np.clip(np.searchsorted(t.s - t.s[0], s), 0, len(t.s) - 1)]]
+        piece = t.piece[np.clip(np.searchsorted(t.s - t.s[0], s), 0, len(t.s) - 1)]
+        hung = wired[piece]
         if blocked is not None:
-            on &= ~shapely.intersects_xy(blocked, xy[:, 0], xy[:, 1])
+            hung &= ~shapely.intersects_xy(blocked, xy[:, 0], xy[:, 1])
         way = np.gradient(xy, axis=0)
         way /= np.maximum(np.hypot(*way.T), 1e-9)[:, None]
-        out.append(_Line(xy, s, on, way, shapely.LineString(xy)))
+        bridge = np.array([bool(p["bridge"]) for p in t.pieces])[piece]
+        out.append(Line(xy, s, hung & ~bridge, hung, way, shapely.LineString(xy)))
     return out
 
 
-def _spacing(line: _Line) -> np.ndarray:
+def spacing(line: Line, most_m: float = SPACING_M, stray_m: float = STRAY_M, least_m: float = LEAST_M) -> np.ndarray:
     """How far on from each place along a track the next support may stand: nearer on a bend, for the wire's sake."""
     angle = np.unwrap(np.arctan2(line.way[:, 1], line.way[:, 0]))
     k = min(5, max((len(angle) - 1) // 2, 1))
     bend = np.abs(np.gradient(np.convolve(np.pad(angle, k, mode="edge"), np.ones(2 * k + 1) / (2 * k + 1), "valid"), STEP_M))
-    gap = np.clip(np.sqrt(8.0 * STRAY_M / np.maximum(bend, 1e-6)), LEAST_M, SPACING_M)
-    n = int(SPACING_M / STEP_M)
+    gap = np.clip(np.sqrt(8.0 * stray_m / np.maximum(bend, 1e-6)), least_m, most_m)
+    n = int(most_m / STEP_M)
     ahead = np.minimum.accumulate(np.lib.stride_tricks.sliding_window_view(np.pad(gap, (0, n), mode="edge"), n + 1), axis=1)
-    return np.maximum((ahead >= np.arange(n + 1) * STEP_M).sum(axis=1) - 1, LEAST_M / STEP_M) * STEP_M
+    return np.maximum((ahead >= np.arange(n + 1) * STEP_M).sum(axis=1) - 1, least_m / STEP_M) * STEP_M
 
 
 class _Planner:
-    def __init__(self, lines, tracks, s, xy, heading, half, kerbs, streets, buildings, clear, keep_out):
+    def __init__(self, lines, tracks, s, xy, heading, half, kerbs, streets, buildings, clear, keep_out, blocked=None):
         self.lines, self.xy = lines, np.asarray(xy, float)[:, :2]
         self.away = np.column_stack([-np.sin(heading), np.cos(heading)])  # to the left
         self.along = np.column_stack([np.cos(heading), np.sin(heading)])
@@ -154,10 +158,13 @@ class _Planner:
         self.keep_out = shapely.Polygon() if keep_out is None else keep_out
         shapely.prepare(self.keep_out)
         self.tracks = shapely.STRtree(tracks)
+        self.decks = shapely.Polygon() if blocked is None else blocked
+        shapely.prepare(self.decks)
 
     def free(self, p: np.ndarray) -> bool:
         q = shapely.Point(p)
-        return not (shapely.dwithin(self.own, q, ROAD_CLEAR_M) or shapely.intersects(self.keep_out, q) or len(self.ribbon.query(q, "dwithin", distance=ROAD_CLEAR_M))
+        return not (shapely.dwithin(self.own, q, ROAD_CLEAR_M) or shapely.intersects(self.keep_out, q)
+                    or len(self.ribbon.query(q, "dwithin", distance=ROAD_CLEAR_M))
                     or len(self.walls.query(q, "dwithin", distance=WALL_CLEAR_M))
                     or len(self.tracks.query(q, "dwithin", distance=TRACK_CLEAR_M)))
 
@@ -193,8 +200,15 @@ class _Planner:
                 return q, d, width
         return None
 
-    def at(self, line: _Line, j: int) -> Support | None:
-        """The support for a track at a place, or None where there's no room for one."""
+    def at(self, line: Line, j: int) -> Support | None:
+        """The support for a track at a place, or None where there's no room for one, or a bridge between its poles and wires."""
+        got, p = self._support(line, j), line.xy[j]
+        if got is None:
+            return None
+        far = [2 * got.poles[0] - p] if got.kind == CENTRE else []  # the other track, past a pole between the two
+        return None if shapely.intersects(self.decks, shapely.LineString([p, *got.poles, *far, p])) else got
+
+    def _support(self, line: Line, j: int) -> Support | None:
         p, way = line.xy[j], line.way[j]
         left = np.array([-way[1], way[0]])
         i = self._on_route(p, way)
@@ -236,7 +250,7 @@ class _Planner:
                 return Support(SIDE, [q])
         return None
 
-    def attach(self, got: Support, line: _Line, j: int) -> Support:
+    def attach(self, got: Support, line: Line, j: int) -> Support:
         """Hang on a support every track it reaches."""
         p, way = line.xy[j], line.way[j]
         if got.kind == SPAN:
@@ -267,51 +281,62 @@ def plan(doc: dict | None, s, xy, heading, half_l, half_r, kerbs=None, streets: 
     if doc is None:
         return [], []
     n = len(s)
-    lines = _lines(doc, np.asarray(xy, float)[:, :2], blocked)
+    lines = lines_near(doc, np.asarray(xy, float)[:, :2], blocked)
     if not lines:
         return [], []
     every = [shapely.LineString(p["xy"]) for pieces in doc["lines"] for p in pieces if len(p["xy"]) >= 2]
     half = {"L": np.asarray(half_l, float), "R": np.asarray(half_r, float)}
     way = _Planner(lines, every, s, xy, np.asarray(heading, float), half, kerbs, streets, buildings,
-                   clear or {k: np.ones(n, bool) for k in "LR"}, keep_out)
+                   clear or {k: np.ones(n, bool) for k in "LR"}, keep_out, blocked)
     supports = []
     for line in sorted(lines, key=lambda v: -sum(way._on_route(p, w) is not None for p, w in zip(v.xy[::10], v.way[::10]))):
-        gap = _spacing(line)
-        for i0, i1 in railways.runs(line.on):
-            at, end = line.s[i0], line.s[i1 - 1]
-            last = None
-            while True:
-                room = gap[min(int(round(at / STEP_M)), len(gap) - 1)]
-                want = at + (0.0 if last is None else room)
-                if want > end:
-                    break
-                held = [m for m in line.marks if at + 1e-6 < m <= want + 0.2 * room or last is None and abs(m - at) < 0.5 * room]
-                if held:
-                    at = last = max(held)
-                    continue
-                got = None
-                for d in np.arange(0.0, 0.6 * room, 2.0):
-                    for f in (1.0, -1.0) if d else (1.0,):
-                        j = int(round((want + f * d) / STEP_M))
-                        if not (i0 <= j < i1) or got is not None:
-                            continue
-                        got = way.at(line, j)
-                        if got is not None:
-                            got = way.attach(got, line, j)
-                            if got.holds:
-                                supports.append(got)
-                                at = last = float(line.s[j])
-                            else:
-                                got = None
+        supports += along_track(line, spacing(line), way.at, way.attach)
+    return supports, wires_between(lines, blocked=blocked)
+
+
+def along_track(line: Line, gap: np.ndarray, support_at: Callable, attach: Callable) -> list:
+    """The supports along a track, `gap` apart at most where there's room for them, those it shares with another counted."""
+    supports = []
+    for i0, i1 in railways.runs(line.on):
+        at, end = line.s[i0], line.s[i1 - 1]
+        last = None
+        while True:
+            room = gap[min(int(round(at / STEP_M)), len(gap) - 1)]
+            want = at + (0.0 if last is None else room)
+            if want > end:
+                break
+            held = [m for m in line.marks if at + 1e-6 < m <= want + 0.2 * room or last is None and abs(m - at) < 0.5 * room]
+            if held:
+                at = last = max(held)
+                continue
+            got = None
+            for d in np.arange(0.0, 0.6 * room, 2.0):
+                for f in (1.0, -1.0) if d else (1.0,):
+                    j = int(round((want + f * d) / STEP_M))
+                    if not (i0 <= j < i1) or got is not None:
+                        continue
+                    got = support_at(line, j)
                     if got is not None:
-                        break
-                if got is None:
-                    at, last = want + 0.5 * room, -1.0
-    return supports, _wires(lines)
+                        got = attach(got, line, j)
+                        if got.holds:
+                            supports.append(got)
+                            at = last = float(line.s[j])
+                        else:
+                            got = None
+                if got is not None:
+                    break
+            if got is None:
+                at, last = want + 0.5 * room, -1.0
+    return supports
 
 
-def _wires(lines: list[_Line]) -> list[np.ndarray]:
+def wires_between(lines: list[Line], most_m: float = MAX_GAP_M, stray_m: float = MAX_STRAY_M,
+                  blocked: shapely.Geometry | None = None) -> list[np.ndarray]:
+    """The wire over each track, from support to support: none over a longer gap, where it would stray from the track, or
+    across `blocked`."""
     out = []
+    if blocked is not None:
+        shapely.prepare(blocked)
     for line in lines:
         marks = np.sort(line.marks)
         run = []
@@ -320,7 +345,8 @@ def _wires(lines: list[_Line]) -> list[np.ndarray]:
             p, q = (np.array(line.shape.interpolate(m).coords[0]) for m in (a, b))
             d = (q - p) / max(np.hypot(*(q - p)), 1e-9)
             stray = np.abs((line.xy[i:j + 1] - p) @ np.array([-d[1], d[0]])).max(initial=0.0)
-            if b - a <= MAX_GAP_M and stray <= MAX_STRAY_M and line.on[i:j + 1].all():
+            clear = blocked is None or not shapely.intersects(blocked, shapely.LineString([p, q]))
+            if b - a <= most_m and stray <= stray_m and line.hung[i:j + 1].all() and clear:
                 run = run or [p]
                 run.append(q)
             elif run:
@@ -365,6 +391,35 @@ class Built:
         return {m: sprites.plain(COLOURS[m]) for m in sorted({m.material for m in self.meshes})}
 
 
+class Parts:
+    """Rods and wires, gathered by the CHUNK_M square they stand in."""
+
+    def __init__(self, frame: LocalFrame):
+        self.frame = frame
+        self.of: dict[tuple, list] = {}
+
+    def _add(self, what: str, geometry) -> None:
+        e, n = geometry[0][0, :2]
+        cell = (int(np.floor((e - self.frame.e0) / CHUNK_M)), int(np.floor((n - self.frame.n0) / CHUNK_M)))
+        self.of.setdefault((what, cell), []).append(geometry)
+
+    def tube(self, points, radius: float = WIRE_RADIUS_M) -> None:
+        self._add("wire", power._tube(np.asarray(points, float), radius))
+
+    def rod(self, a, b, radius: float, sides: int = 6) -> None:
+        self._add("pole", power._prisms(np.asarray(a, float), np.asarray(b, float), radius, sides))
+
+    def meshes(self, prefix: str, lod_m: dict[str, float], names: tuple[str, str] = (WIRE_MATERIAL, POLE_MATERIAL)) -> list:
+        out = []
+        for (what, cell), group in sorted(self.of.items()):
+            material = names[what != "wire"]
+            name = f"{prefix}_{what.upper()}S_{cell[0]}_{cell[1]}".replace("-", "M")
+            for m in power._meshes(name, material, True, group, self.frame):
+                m.lod_out_m, m.cast_shadows = lod_m[what], what == "pole"
+                out.append(m)
+        return out
+
+
 def build(doc: dict | None, frame: LocalFrame, top: Callable) -> Built:
     """tram_wires.json's supports and wires as meshes. `top`: the height of the ground, the road or the footpath, whichever is
     drawn there; NaN where there's none, and nothing is built."""
@@ -375,19 +430,8 @@ def build(doc: dict | None, frame: LocalFrame, top: Callable) -> Built:
         p = np.asarray(points, float).reshape(-1, 2)
         return np.asarray(top(p[:, 0], p[:, 1]), float)
 
-    parts: dict[tuple, list] = {}
-
-    def add(what: str, geometry) -> None:
-        e, n = geometry[0][0, :2]
-        cell = (int(np.floor((e - frame.e0) / CHUNK_M)), int(np.floor((n - frame.n0) / CHUNK_M)))
-        parts.setdefault((what, cell), []).append(geometry)
-
-    def tube(points, radius: float = WIRE_RADIUS_M) -> None:
-        add("wire", power._tube(np.asarray(points, float), radius))
-
-    def rod(a, b, radius: float, sides: int = 6) -> None:
-        add("pole", power._prisms(np.asarray(a, float), np.asarray(b, float), radius, sides))
-
+    parts = Parts(frame)
+    tube, rod = parts.tube, parts.rod
     poles = 0
     for sup in doc["supports"]:
         feet, under = heights(sup["poles"]), heights(sup["holds"])
@@ -423,12 +467,4 @@ def build(doc: dict | None, frame: LocalFrame, top: Callable) -> Built:
             sag = SAG * length * 4 * t * (1 - t)
             tube(np.column_stack([a + t[:, None] * (b - a), ha + t * (hb - ha) - sag]))
             metres += length
-    out = Built()
-    for (what, cell), group in sorted(parts.items()):
-        material = WIRE_MATERIAL if what == "wire" else POLE_MATERIAL
-        name = f"{PREFIX}_{what.upper()}S_{cell[0]}_{cell[1]}".replace("-", "M")
-        for m in power._meshes(name, material, True, group, frame):
-            m.lod_out_m, m.cast_shadows = LOD_M[what], what == "pole"
-            out.meshes.append(m)
-    out.stats = {"poles": poles, "wire_m": round(metres)}
-    return out
+    return Built(parts.meshes(PREFIX, LOD_M), {"poles": poles, "wire_m": round(metres)})
