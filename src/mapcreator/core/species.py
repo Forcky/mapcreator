@@ -837,6 +837,7 @@ STREET_GENERA = {
                 "waterhousia syzigium peltophorum delonix melicope alectryon tabebuia caesalpininia plumeria "
                 "rhodosphaera grevillea tipuana metrosideros diploglottis cassia "
                 "alphitonia spathodea acronychia lepiderema synoum nerium "
+                "erythrina citharexylum ceratonia calodendrum macadamia notelaea laurus hakea "
                 "arbutus ligustrum euonymus coprosma eriobotrya alnus syncarpia "
                 "schefflera bauhinia tibouchina mangifera macaranga guioa terminalia"),
 }
@@ -900,7 +901,8 @@ def turns(name: str | None) -> bool:
 _LOOK_GENERA = {
     # Bangalow, queen, foxtail, royal, kentia, coconut, golden cane, fishtail...
     PALM_FEATHER: ("archontophoenix syagrus arecastrum wodyetia roystonea howea cocos cocus ptychosperma dypsis "
-                   "chrysalidocarpus caryota hyophorbe carpentaria adonidia veitchia dictyosperma euterpe normanbya"),
+                   "chrysalidocarpus caryota hyophorbe carpentaria adonidia veitchia dictyosperma euterpe normanbya "
+                   "arecaceae"),  # the family, for a palm named no further
     PALM_FAN: "livistona washingtonia trachycarpus sabal brahea bismarckia chamaerops corypha licuala",
     PALM_DATE: "phoenix butia jubaea",
     NORFOLK_PINE: "araucaria",  # Norfolk Island, Cook, hoop and bunya pines

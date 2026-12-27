@@ -214,3 +214,18 @@ def test_the_stage_draws_each_look_at_its_width_and_leaves_the_bush_alone(tmp_pa
     keep[[5, n + 3]] = False
     _, _, k, _ = _stage(tmp_path / "c", looks, np.full(80, 14.0), keep)
     assert np.array_equal(k["width"], p["width"][keep]) and np.array_equal(k["size"], p["size"][keep])
+
+
+def test_a_thick_trunk_stands_clear_as_a_taller_tree_s_does_and_a_mapped_tall_tree_keeps_its_width(tmp_path):
+    from mapcreator.pipeline import scenery_stage
+
+    kinds = np.array([species.FIG, species.PALM_DATE, species.PALM_FEATHER, species.DRY_SMOOTH, None, species.FIG], dtype=object)
+    height = np.array([14.0, 9.0, 9.0, 40.0, 14.0, 40.0])
+    tall = scenery_stage._trunk_heights(height, kinds)
+    assert tall[0] > 14 and tall[1] > 9 and tall[2:].tolist() == [9.0, 40.0, 14.0, 40.0]
+    assert tall[:2].max() <= st.MAX_HEIGHT_M and scenery_stage._trunk_heights(height, None) is height
+    # A map's trees may be taller than a council's (`providers.osm.trees`): no trunk is thicker than its height allows.
+    looks = [species.FIG] * 20 + [species.DRY_SMOOTH] * 20
+    _, trunk, p, n = _stage(tmp_path / "a", looks, np.full(40, 40.0))
+    assert (trunk[n:] <= st.TRUNK_PER_M * 40.0 + 1e-9).all()
+    assert (p["width"][n + 20:] >= 0.85).all()
