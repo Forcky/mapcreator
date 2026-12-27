@@ -162,3 +162,22 @@ def test_a_timber_bridge_is_in_the_track_s_combined_data_and_a_route_with_none_w
     assert (old["properties"]["material"], old["properties"]["name"]) == ("timber", "Old Creek")
     assert len(old["properties"]["sources"]) == 2 and len(other["properties"]["sources"]) == 1
     assert not combined.write(tmp_path, "bridges", mesh_stage._combined_bridges(c, {}, region), region.to_lonlat())
+
+
+# -- Western Australia's register --------------------------------------------------------------------------------------
+
+def test_western_australia_s_timber_bridges_are_drawn_as_timber_and_the_new_one_beside_is_not():
+    from mapcreator.providers.wa import bridges as wa
+
+    everything = wa._all()
+    assert sum(timber for *_, timber, _ in everything) > 700 and not all(timber for *_, timber, _ in everything)
+    assert all(112 < lon < 129.01 and -36 < lat < -13 for lon, lat, *_ in everything)
+    lon, lat, length, _, name = next(b for b in everything if b[3] and 60 <= b[2] <= 75)
+    region = region_for(lon, lat)
+    x, y = region.to_xy().transform(lon, lat)
+    c, _ = road(gully())
+    middle = c["xy"][np.flatnonzero(c["bridge"])].mean(axis=0)
+    found = mesh_stage.timber({**c, "xy": c["xy"] - middle + (x, y)}, region, None)
+    assert [b["name"] for b in found.values()] == [name]
+    assert region.bridge_register_attribution == wa.ATTRIBUTION
+    assert not mesh_stage.timber({**c, "xy": c["xy"] - middle + (x + 5000.0, y + 5000.0)}, region, None)
