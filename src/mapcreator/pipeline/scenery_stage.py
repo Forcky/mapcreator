@@ -1067,6 +1067,9 @@ def _landmarks(region, settings: Settings, job: Job, c, sec, dem, frame, out, at
     return built.meshes, summary, p.near
 
 
+HORIZON_CELLS = {"heights": 8, "cover": 32}  # past far_ground.OUT_M: the sources' own copies at 240 m and 320 m
+
+
 def _far_country(region, settings: Settings, c, dem, frame, attributions: list) -> tuple[Country | None, list, dict]:
     """The country past the track's own ground (`core.far_ground`), its meshes and a summary. Where its elevation model
     can't be read the track ends at the edge of its own ground: (None, [], ...)."""
@@ -1088,7 +1091,21 @@ def _far_country(region, settings: Settings, c, dem, frame, attributions: list) 
         attributions.append(worldcover.LAND_COVER)
     except Exception as e:  # noqa: BLE001 - it only colours the hills
         log.warning("WorldCover unavailable for the far ground (%s: %s); all open country", type(e).__name__, e)
-    country = far_ground.plan(xy, far.sample, dem.sample, **cover)
+    heights, horizon_m = far.sample, 0.0
+    try:
+        whole = dem_s.GaDemS(settings.cache_dir, region.epsg, overview=HORIZON_CELLS["heights"])
+        whole.load_corridor(xy, far_ground.HORIZON_M + 1000.0)
+        heights = far_ground.past(xy, far_ground.OUT_M, far.sample, whole.sample)
+        if cover:
+            coarse = worldcover.WorldCover(settings.cache_dir, region.epsg, overview=HORIZON_CELLS["cover"])
+            coarse.load_corridor(xy, far_ground.HORIZON_M + 1000.0)
+            cover = {name: far_ground.past(xy, far_ground.OUT_M, cover[name],
+                                           far_ground.mostly(coarse.classes, k, spread_m=300.0))
+                     for name, k in (("trees", worldcover.TREE), ("town", worldcover.BUILT), ("water", worldcover.WATER))}
+        horizon_m = far_ground.HORIZON_M
+    except Exception as e:  # noqa: BLE001 - it costs the track the land past 8 km, not the track
+        log.warning("no country past %.0f km (%s: %s)", far_ground.OUT_M / 1000, type(e).__name__, e)
+    country = far_ground.plan(xy, heights, dem.sample, **cover, horizon_m=horizon_m)
     attributions.append(dem_s.ATTRIBUTION)
 
     def ground(e, n):
@@ -1096,7 +1113,7 @@ def _far_country(region, settings: Settings, c, dem, frame, attributions: list) 
         return np.where(np.isfinite(own), own, far.sample(e, n))
 
     return Country(country, ground), far_ground.meshes(country, frame), {
-        "source": dem_s.ATTRIBUTION.dataset, "reach_m": far_ground.OUT_M, "triangles": len(country.tri),
+        "source": dem_s.ATTRIBUTION.dataset, "reach_m": horizon_m or far_ground.OUT_M, "triangles": len(country.tri),
         "share": {m: round(float((country.kind == m).mean()), 3) for m in far_ground.MATERIALS}}
 
 
