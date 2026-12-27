@@ -51,7 +51,7 @@ from mapcreator.core.scene import MAX_VERTICES, Z_SIGN, LocalFrame, Mesh
 
 # -- what a building is --------------------------------------------------------
 
-KINDS = ("house", "shed", "commercial", "industrial", "civic", "apartments", "structure", "canopy", "unknown")
+KINDS = ("house", "shed", "commercial", "industrial", "civic", "apartments", "parking", "structure", "canopy", "unknown")
 
 CANOPY = "canopy"  # an open roof on posts, not a building with walls (`core.canopies`)
 
@@ -70,18 +70,23 @@ LIST_KINDS = {
 # OSM's building=* values (the common ones; anything else, and "yes", is unknown).
 OSM_KINDS = {
     **{k: "house" for k in ("house", "detached", "semidetached_house", "bungalow", "terrace", "hut", "cabin",
-                            "farm", "static_caravan")},
+                            "farm", "static_caravan", "cottage", "townhouse", "townhouses", "attached")},
     **{k: "shed" for k in ("shed", "garage", "garages", "barn", "farm_auxiliary", "stable", "cowshed",
-                           "greenhouse", "boathouse", "hangar", "sty")},
-    **{k: "commercial" for k in ("commercial", "retail", "office", "supermarket", "hotel", "kiosk", "service",
-                                 "pub", "restaurant")},
+                           "greenhouse", "boathouse", "hangar", "sty", "outbuilding")},
+    **{k: "commercial" for k in ("commercial", "retail", "office", "supermarket", "hotel", "motel", "kiosk", "pub",
+                                 "restaurant", "theatre", "cinema")},
     **{k: "industrial" for k in ("industrial", "warehouse", "factory", "manufacture", "storage_tank", "silo")},
     **{k: "civic" for k in ("school", "university", "college", "kindergarten", "church", "cathedral", "chapel",
                             "hospital", "public", "civic", "government", "fire_station", "library", "museum",
-                            "sports_hall", "train_station", "transportation")},
-    **{k: "apartments" for k in ("apartments", "dormitory", "residential")},
+                            "sports_hall", "sports_centre", "stadium", "pavilion", "clubhouse", "community_centre",
+                            "hall", "religious", "temple", "mosque", "synagogue", "healthcare", "police",
+                            "train_station", "transportation")},
+    **{k: "apartments" for k in ("apartments", "flats", "units", "dormitory", "residential")},
+    "parking": "parking",  # a multi-storey car park
     **{k: CANOPY for k in ("roof", "canopy", "carport")},
-    **{k: "structure" for k in ("ruins", "water_tower", "toilets", "bunker", "container")},
+    # A "service" building is a pump house or a substation, half of them under 50 m^2: no shopfront belongs on it.
+    **{k: "structure" for k in ("ruins", "water_tower", "toilets", "bunker", "container", "grandstand", "service",
+                                "utility", "substation")},
 }
 OSM_ROOFS = {"flat": "flat", "gabled": "gable", "hipped": "hip", "half-hipped": "hip", "pyramidal": "hip",
              "side_hipped": "hip", "mansard": "hip", "gambrel": "gable", "saltbox": "gable", "skillion": "flat"}
@@ -119,8 +124,16 @@ def credits(sources, region) -> list:
     return [a for a in (own if s == "" else by_name.get(s) for s in sorted(sources)) if a is not None]
 
 
+def osm_kind(tags: dict, area: float) -> str:
+    """Which of KINDS an OSM building is. A big "garage" with floors is a car park (one of seven in Perth, Dec 2026)."""
+    said = str(tags.get("building", "")).strip().lower()
+    if said in ("garage", "garages") and area >= CAR_PARK_M2 and (_number(tags.get("building:levels")) or 0) >= 2:
+        return "parking"
+    return OSM_KINDS.get(said, "unknown")
+
+
 def from_osm_tags(poly: shapely.Polygon, tags: dict) -> Building:
-    b = Building(poly, OSM_KINDS.get(str(tags.get("building", "")).strip().lower(), "unknown"))
+    b = Building(poly, osm_kind(tags, poly.area))
     _take_osm(b, tags)
     if b.kind == "apartments" and tags.get("building") == "residential" and poly.area < 250:
         b.kind = "house"
@@ -166,7 +179,7 @@ def join_osm(buildings: list[Building], osm: list[tuple[shapely.Polygon, dict]])
         tags = osm[best][1]
         before = (b.levels, b.height, b.roof, b.kind)
         _take_osm(b, tags)
-        kind = OSM_KINDS.get(tags.get("building", ""), "unknown")
+        kind = osm_kind(tags, polys[best].area)
         # A source that calls everything a building doesn't know an open roof: OSM's word for one is taken over it.
         open_roof = kind == CANOPY and best_area >= 0.6 * max(b.poly.area, polys[best].area)
         if b.kind == "unknown" and kind != CANOPY or open_roof:
@@ -229,7 +242,10 @@ def _coverage(everything: np.ndarray, area: np.ndarray, own: np.ndarray, centre:
 CBD_COVERAGE = 0.42
 RURAL_COVERAGE = 0.10  # and under this a building stands in the country
 STOREY_M = {"house": 3.0, "apartments": 3.0, "shed": 3.0, "commercial": 3.6, "civic": 3.8, "industrial": 3.6,
-            "structure": 3.0, "unknown": 3.2}
+            "parking": 2.9, "structure": 3.0, "unknown": 3.2}
+TALL_LEVELS, TALL_TOP_M = 4, 16.0  # an outline of unknown kind with this many storeys, or this high, is no shed or house
+FLOORS_LEAST = 3  # a works or a warehouse with this many storeys isn't one tall hall
+CAR_PARK_M2 = 400.0  # a "car park" smaller than this is somebody's garage
 GROUND_EXTRA_M = 0.8  # a shop's or office's ground storey is taller than the rest
 SINK_M = 0.4
 PARAPET_M = 0.9
@@ -251,6 +267,8 @@ OFFICE_WALLS = ("office_glass", "office_render", "office_brick", "office_sandsto
 OFFICE_WALL_P = {"city": (0.3, 0.3, 0.25, 0.15), "town": (0.1, 0.4, 0.35, 0.15), "country": (0.0, 0.45, 0.4, 0.15)}
 SHOPFRONT = "shopfront"
 FACTORY_WALLS = ("shed_zincalume", "tiltpanel")
+CAR_PARK_WALL = "carpark"
+OWN_FOOT = SHED_WALLS + FACTORY_WALLS + (CAR_PARK_WALL,)  # no brick base on a slope: their texture's foot goes down
 HOUSE_ROOFS = ("tiles_terracotta", "tiles_charcoal", "zincalume", "red", "green", "charcoal")
 HOUSE_ROOF_P = (0.18, 0.17, 0.2, 0.15, 0.1, 0.2)
 SHED_ROOFS = ("zincalume", "red", "green", "charcoal")
@@ -340,8 +358,12 @@ LONE_COVERAGE = 0.02
 
 
 def guessed_kind(b: Building, rect_like: bool) -> str:
-    """What an outline nobody named or measured is, from its size, its shape and how built-up its surroundings are."""
+    """What an outline nobody named or measured is, from its size, its shape and how built-up its surroundings are, and
+    where it's tall enough to say, its height."""
     area, lone = b.poly.area, b.coverage < LONE_COVERAGE
+    if (b.levels or 0) >= TALL_LEVELS or b.coverage >= RURAL_COVERAGE and (b.height or 0) >= TALL_TOP_M:
+        # Nine storeys on Canberra's Northbourne Avenue were a green tin shed (Dec 2026).
+        return "commercial" if b.coverage >= CBD_COVERAGE or area >= 2500 else "apartments"
     if area < (LONE_SHED_M2 if lone else SHED_M2):
         return "shed"
     if b.coverage >= CBD_COVERAGE:
@@ -368,7 +390,7 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
     rural = b.coverage < RURAL_COVERAGE
     if kind == "commercial" and rural and rect_like and width > BARN_WIDTH_M and b.levels is b.height is None:
         kind = "industrial"  # a packing shed or a depot, not a row of shops
-    if kind in ("structure", CANOPY):
+    if kind in ("structure", CANOPY) or kind == "parking" and area < CAR_PARK_M2:
         kind = "shed"
     wide = HOUSE_WIDTH_M if b.eave is None else MEASURED_HOUSE_WIDTH_M
     if kind == "house" and (width > wide or area > 700):
@@ -379,6 +401,8 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
         tall = b.eave > HOUSE_EAVE_M if b.eave is not None else b.height is not None and b.height > HOUSE_TOP_M
     if tall and kind == "house" and b.kind != "house":
         kind = "apartments"
+    if kind == "industrial" and (b.levels or 0) >= FLOORS_LEAST:
+        kind = "civic"  # an old wool store or a block of storage units: floors with windows, not a hall
     dense = b.coverage >= CBD_COVERAGE
 
     storey_m = STOREY_M.get(kind, 3.2)
@@ -392,6 +416,8 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
         storeys = 1
     elif kind == "industrial":
         storeys = 1
+    elif kind == "parking":
+        storeys = 2 + int(u[1] * 3)
     elif kind == "apartments":
         storeys = 2 + int(u[0] < 0.5) + (int(np.floor(-np.log(max(u[1], 1e-9)) * 1.5)) if dense else 0)
     else:  # commercial, civic
@@ -407,7 +433,10 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
         ground_m = storey_m
     elif kind == "industrial":
         storey_m = ground_m = min(5.0 + area / 800, 9.0)
-    elif kind in ("commercial", "civic") or (kind == "apartments" and dense):
+    if kind in ("shed", "industrial") and storeys > 1:  # floors inside one hall, not halls on top of each other
+        storey_m = ground_m = max(ground_m, STOREY_M[kind] * storeys)
+        storeys = 1
+    if kind in ("commercial", "civic") or (kind == "apartments" and dense):
         ground_m = storey_m + GROUND_EXTRA_M
 
     # Roof.
@@ -452,6 +481,8 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
         wall = street_wall = SHED_WALLS[_pick(u[4], (0.6, 0.2, 0.2))]
     elif kind == "industrial":
         wall = street_wall = FACTORY_WALLS[int(u[4] < 0.5)]
+    elif kind == "parking":
+        wall = street_wall = CAR_PARK_WALL
     else:
         wall = OFFICE_WALLS[_pick(u[4], OFFICE_WALL_P["city" if dense else "country" if rural else "town"])]
         street_wall = SHOPFRONT if kind == "commercial" or dense else wall
@@ -549,7 +580,8 @@ GROUND_STEP_M = 2.0
 SOLAR_MOST_M2 = 500.0  # what the mapped ones were measured up to
 BAY_M = {"weatherboard": 4.5, "brick_red": 4.5, "brick_cream": 4.5, "render": 4.5, "shed_zincalume": 4.0,
          "shed_green": 4.0, "shed_cream": 4.0, "tiltpanel": 6.0, "office_glass": 3.0, "office_render": 3.6,
-         "office_brick": 3.6, "office_sandstone": 3.6, "shopfront": 5.0, "base_brick": 2.4}
+         "office_brick": 3.6, "office_sandstone": 3.6, "shopfront": 5.0, "carpark": 8.0,
+         "base_brick": 2.4}
 ROOF_TILE_M = 4.0
 PLINTH_V = (0.97, 1.0)  # the texture's plain band at its foot, for a wall's part below the floor
 BASE = "base_brick"  # what a house, a shop or an office on a slope stands on
@@ -563,7 +595,8 @@ SHORT_WALL = 0.6  # of a bay: no window fits on less
 GABLE_V = (0.0, 0.06)  # and above them, for a gable end and a parapet
 # Stretched over a gable, that band is a smear of bricks a metre tall, and the side margin on a short wall bricks four
 # times as long: these looks have a texture with no window instead.
-PLAIN = ("weatherboard", "brick_red", "brick_cream", "render", "office_brick", "office_sandstone", "office_render")
+PLAIN = ("weatherboard", "brick_red", "brick_cream", "render", "office_brick", "office_sandstone", "office_render",
+         "carpark")
 
 
 class _Builder:
@@ -937,7 +970,7 @@ def _street_wall(e0, n0, e1, n1, length, base, floor, top, p: Plan, group, ac, o
             (ea, na), (eb, nb) = ((e0 + (e1 - e0) * f, n0 + (n1 - n0) * f) for f in (a, b))
             foot = floor - storeys * p.storey_m
             plain, uvs = g, [(0.0, PLINTH_V[1]), (u1, PLINTH_V[1]), (u1, PLINTH_V[0]), (0.0, PLINTH_V[0])]
-            if p.wall in HOUSE_WALLS or foot - base > BASE_FROM_M and p.wall not in SHED_WALLS + FACTORY_WALLS:
+            if p.wall in HOUSE_WALLS or foot - base > BASE_FROM_M and p.wall not in OWN_FOOT:
                 ua, ub, v = a * length / BAY_M[BASE], b * length / BAY_M[BASE], (foot - base) / BASE_COURSES_M
                 plain, uvs = group("wall", BASE), [(ua, v), (ub, v), (ub, 0.0), (ua, 0.0)]
             plain.quad(ac(ea, na, base), ac(eb, nb, base), ac(eb, nb, foot), ac(ea, na, foot), out_n, uvs)
