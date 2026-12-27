@@ -43,7 +43,7 @@ END_AISLE_M = 6.4  # between the rows' ends and the edge, where there are severa
 LEAST_M2 = 60.0
 LEAST_RUN = 3
 BUILT_M = 100.0
-SEALED, BARE, GRASS = "sealed", "bare", "grass"
+SEALED, CONCRETE, BARE, GRASS = "sealed", "concrete", "bare", "grass"  # SEALED: asphalt
 
 CARS_REACH_M = 150.0  # from the road
 LINES_REACH_M = 90.0
@@ -73,7 +73,7 @@ class CarPark:
     shape: shapely.Geometry
     aisles: tuple = ()  # the aisles mapped through it, as lines
     ways: tuple = ()  # and every other way through it
-    ground: str = ""  # SEALED, BARE or GRASS; "" where the map doesn't say (`settled`)
+    ground: str = ""  # SEALED, CONCRETE, BARE or GRASS; "" where the map doesn't say (`settled`)
 
 
 @dataclass
@@ -234,7 +234,7 @@ def plan(parks: list[CarPark], centre_xy: np.ndarray, blocked: shapely.Geometry 
             continue
         x, y = park.shape.centroid.coords[0]
         rng = np.random.default_rng(zlib.crc32(f"{x:.0f},{y:.0f}".encode()))
-        share = rng.uniform(*(FULL if park.ground == SEALED else FULL_UNSEALED))
+        share = rng.uniform(*(FULL if park.ground in (SEALED, CONCRETE) else FULL_UNSEALED))
         u = rng.random((len(xy), 4))
         car = np.where(u[:, 0] < share, parked_cars.pick(u[:, 1], parked_cars.BODY_SHARES), -1)
         colour = parked_cars.pick(u[:, 2], [s for _, s in parked_cars.COLOURS])
@@ -243,7 +243,7 @@ def plan(parks: list[CarPark], centre_xy: np.ndarray, blocked: shapely.Geometry 
         nose = np.column_stack([nose[:, 0] * np.cos(turn) - nose[:, 1] * np.sin(turn),
                                 nose[:, 0] * np.sin(turn) + nose[:, 1] * np.cos(turn)])
         parts.append(Bays(xy, into, car, colour, nose, away,
-                          np.full(len(xy), park.ground == SEALED) & (away <= LINES_REACH_M)))
+                          np.full(len(xy), park.ground in (SEALED, CONCRETE)) & (away <= LINES_REACH_M)))
     out = Bays(**{f.name: np.concatenate([getattr(p, f.name) for p in parts]) for f in fields(Bays)})
     if not len(out):
         return out
