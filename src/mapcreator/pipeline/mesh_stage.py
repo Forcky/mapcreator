@@ -1381,7 +1381,8 @@ def _fences(region, settings: Settings, c, sec, frame: LocalFrame, gmap, meshes:
     ones, on the ground as built, and the land parcels' credits where they gave any. `drives`: the driveways, tracks and
     service roads leaving the road, which go through them by a gate (`core.farm_gates`); `signs`: where the tracks'
     closure signs stand (`farm_gates.closure_signs`)."""
-    planned, credits = _paddock_fences(region, settings, c, sec, gmap, water, zones=zones, blocked=blocked)
+    known = gmap if gmap is not None and len(gmap) else None  # a map of driveways alone says nothing of the paddocks
+    planned, credits = _paddock_fences(region, settings, c, sec, known, water, zones=zones, blocked=blocked)
     if not planned.runs:
         credits = []
     planned, gates = farm_gates.in_fences(planned, drives, c, signs)
@@ -1508,11 +1509,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     frame = frame_for(c["xy"], c["z"])
     gmap, ground_note = _ground(region, c, settings, dem)
+    city = (_city_ground(region, settings, c["xy"], beside_paths(region, settings, c, sec, section_stage.house_drives(work)),
+                         _lawns(c, sec))
+            if race_track.venue(work) is None else None)
+    if gmap is None and city is not None and city.edges:  # driveways, side streets and yards need no map of the rest
+        gmap = grass.GroundMap([])
     if gmap is not None:
         gmap.cuts = cut_batters(dem)
-        city = (_city_ground(region, settings, c["xy"], beside_paths(region, settings, c, sec, section_stage.house_drives(work)),
-                             _lawns(c, sec))
-                if race_track.venue(work) is None else None)
         if city is not None:
             gmap.paved, gmap.yards = city.paved, city if city.edges else None
     out = work.stage(STAGE)
@@ -2329,7 +2332,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     scene.save(out)
     water_summary = water_core.summary(water)
     work.write_json(STAGE, "water.json", water_summary)
-    ground_summary = {"source": " + ".join(a.dataset for a in gmap.attributions) if gmap is not None else ground_note}
+    ground_summary = {"source": " + ".join(a.dataset for a in gmap.attributions) if gmap is not None and len(gmap)
+                      else ground_note}
     if gmap is not None:
         ground_summary |= {"areas": len(gmap), **_ground_shares(meshes, frame, c["xy"])}
         if look is grass.TASMANIA:  # Tasmania's heath where heath outweighs moorland near the road
