@@ -858,6 +858,20 @@ def masks(ms: list[Mouth], s: np.ndarray) -> dict[str, np.ndarray]:
     return out
 
 
+def on_side_roads(ms: list[Mouth], s: np.ndarray, xy: np.ndarray, places: dict[str, np.ndarray],
+                  clear_m: float = 0.0) -> dict[str, np.ndarray]:
+    """Which stations have something standing on a side road's carriageway, or within `clear_m` of it, on each side.
+    `places`, per side: where it stands at each station. A mouth (`masks`) is where the side road crosses the band the
+    verge's furniture stands in (MOUTH_BAND_M); this is for what stands further out than that, which a side road
+    leaving at a shallow angle reaches metres before its mouth starts, or after it ends."""
+    out = {k: np.zeros(len(s), bool) for k in "LR"}
+    for m in ms:
+        road = side_road(m, s, xy, beyond_m=clear_m)
+        shapely.prepare(road)
+        out[m.side] |= shapely.contains_xy(road, places[m.side][:, 0], places[m.side][:, 1])
+    return out
+
+
 def side_band(m: Mouth, s: np.ndarray, xy: np.ndarray, width_m: float | None = None,
               beyond_m: float = 0.0) -> shapely.Geometry:
     """The ground on the mouth's side of the centreline near its junction, as far out as its side road reaches, and
