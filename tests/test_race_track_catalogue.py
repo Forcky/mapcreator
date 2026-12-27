@@ -47,15 +47,24 @@ def test_every_track_has_a_lap_and_every_lap_a_track():
 @pytest.mark.parametrize("track", TRACKS, ids=lambda t: t.key)
 def test_a_tracks_points_are_a_job_on_its_own_lap(track):
     """Points that no longer lie on the kept lap mean the script wasn't run after they changed."""
-    Job(track_id="t", waypoints=track.waypoints, circuit=True, layouts="forward")
+    Job(track_id="t", waypoints=track.waypoints, circuit=not track.climb, layouts="forward")
     assert len(track.waypoints) <= MAX_WAYPOINTS
     lap = metres(track, track.preview["coordinates"])
-    assert np.hypot(*(lap[0] - lap[-1])) < 1
+    assert track.climb or np.hypot(*(lap[0] - lap[-1])) < 1
     assert np.hypot(*np.diff(lap, axis=0).T).sum() == pytest.approx(track.preview["length_m"], rel=0.005)
     points = metres(track, [(w.lon, w.lat) for w in track.waypoints])
     assert shapely.distance(shapely.LineString(lap), shapely.points(points)).max() < 15
-    at = [shapely.LineString(lap).project(shapely.Point(p)) for p in points[1:-1]]
+    at = [shapely.LineString(lap).project(shapely.Point(p)) for p in (points if track.climb else points[1:-1])]
     assert at == sorted(at)  # in the order it's driven
+
+
+def test_a_hillclimb_is_listed_and_answered_as_a_road_with_two_ends():
+    climbs = [t for t in TRACKS if t.climb]
+    assert climbs and all(t.listed()["climb"] and "Hillclimb" in t.name for t in climbs)
+    roads = NoRoads()
+    for track in climbs:
+        assert CatalogueRouter(roads).preview(track.waypoints) == track.preview
+    assert roads.asked == 0
 
 
 @pytest.mark.parametrize("track", TRACKS, ids=lambda t: t.key)
@@ -81,9 +90,11 @@ def test_a_lap_goes_the_way_its_start_line_is_crossed(track):
 
 def test_every_venue_with_facts_is_offered():
     """A track worth keeping facts for is one people look for."""
-    said = " ".join(lap["race_track"]["message"] for lap in LAPS.values())
+    said = " ".join(lap["race_track"]["message"] for lap in LAPS.values() if "race_track" in lap)
     for name in MODULES:
-        assert venues.load(int(name[1:]))["name"]["value"] + " is built as a race track" in said, name
+        way = int(name[1:])
+        kind = "hillclimb" if way in venues.HILLCLIMBS else "race track"
+        assert f"{venues.load(way)['name']['value']} is built as a {kind}" in said, name
 
 
 def test_a_named_track_is_answered_without_a_router_and_anything_else_by_it():
