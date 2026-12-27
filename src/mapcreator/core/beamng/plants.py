@@ -88,12 +88,11 @@ def cover(name: str, layer: str, material: str, ground: grass.GroundClass, look:
     width, height = grassfx.SIZE
     boxes = [p.pixels() for p, _ in pieces]
     sizes = [PIECE_M["base"] if p.name.startswith("base_") else PIECE_M.get(p.name, OTHER_PIECE_M) for p, _ in pieces]
-    n = len(pieces)
+    kinds = [{"layer": layer, "billboardUVs": [x / width, y / height, w / width, h / height], "probability": round(chance, 3),
+              "sizeMin": least, "sizeMax": most, "sizeExponent": 1, "windScale": 0.3, "maxSlope": 45, "minClumpCount": 2,
+              "maxClumpCount": 6, "clumpExponent": 1, "clumpRadius": 0.8}
+             for (_, chance), (x, y, w, h), (least, most) in zip(pieces, boxes, sizes, strict=True)]
     return {"class": "GroundCover", "name": name, "position": [0, 0, 0], "material": material, "radius": COVER_RADIUS_M,
             "dissolveRadius": COVER_RADIUS_M * 0.6, "gridSize": 7, "maxElements": COVER_ELEMENTS, "seed": 7, "zOffset": -0.02,
             "windGustLength": 20, "windGustFrequency": 0.2, "windGustStrength": 0.1, "windTurbulenceFrequency": 1,
-            "windTurbulenceStrength": 0.05, "billboardUVs": [[x / width, y / height, w / width, h / height] for x, y, w, h in boxes],
-            "layer": [layer] * n, "invertLayer": [False] * n, "probability": [round(c, 3) for _, c in pieces],
-            "sizeMin": [s[0] for s in sizes], "sizeMax": [s[1] for s in sizes], "sizeExponent": [1] * n, "windScale": [0.3] * n,
-            "maxSlope": [45] * n, "minClumpCount": [2] * n, "maxClumpCount": [6] * n, "clumpExponent": [1] * n,
-            "clumpRadius": [0.8] * n}
+            "windTurbulenceStrength": 0.05, "Types": kinds}

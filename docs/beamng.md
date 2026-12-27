@@ -12,8 +12,8 @@ python scripts/beamng_level.py WORK_FOLDER OUT_FOLDER
 `OUT_FOLDER/<name>.zip` goes in the `mods` folder of the game's user folder, as it is. The script then checks the level's
 files against each other (`core/beamng/check.py`) and says what it found.
 
-**It hasn't been opened in the game yet.** The files follow the game's public documentation; what that leaves open is listed
-at the end.
+**It hasn't been opened in the game yet.** The files follow the game's public documentation. What that leaves open was settled
+by reading how the levels that come with the game (version 0.41) are written, or is listed at the end.
 
 ## What it's made from
 
@@ -56,25 +56,29 @@ comes through the road at one of them, by 3 mm. Where a bank rises straight from
 
 ## The formats, and where they're from
 
-All from [documentation.beamng.com](https://documentation.beamng.com/), read in December 2026.
+From [documentation.beamng.com](https://documentation.beamng.com/), read in December 2026. What's marked † isn't there: it's
+how the game's own levels do it.
 
 - **Axes:** z is up and y is north, in metres. `core.beamng.from_ac` turns our axes; it's a rotation, so triangles keep their
   winding.
 - **`theTerrain.ter`, version 9:** a byte of version, four of size, the heights (two bytes a post), the layers (one byte a
-  post), then the materials' names. The first row is the south edge. A height in metres is the stored one times `maxHeight`
+  post), then the materials' names, each after its length in one byte †. The first row is the south edge. A height in metres is the stored one times `maxHeight`
   over 65,536.
 - **`main/.../items.level.json`:** one JSON object a line. A `SimGroup` loads the folder of its name.
 - **Materials:** version 1.5. A terrain material needs all fifteen of its pictures, and each must have exactly the size the
   level's texture set gives.
 - **Collada:** `base00/start01`, then meshes whose names end in the height in pixels they're drawn from. `Colmesh-1` is felt
-  and not seen.
+  and not seen. An empty `bb_autobillboard<pixels>` in `base00`, before `start01`, asks for the far picture of a tree †.
+- **`rotationMatrix`** goes column by column: where the object's own x, y and z axes point, one after the other †. A car's front
+  is its start's own -y †.
+- **`GroundCover`:** a list of `Types`, one object a kind of plant †.
+- **`collisionType`:** `Visible Mesh Final` for a shape a car feels as it's drawn †. `groundType` in a mesh's material says how it
+  feels under a tyre †.
 
 ## Not confirmed in the game
 
-- How the names of the ground's materials are stored in the `.ter`: we write each one's length in a byte, then its letters.
-- Whether `rotationMatrix` goes row by row, and which way a start faces. The first start is where the road heads nearly due
-  north or south, so either way it faces along the road.
-- The name of the key that says how a mesh's material feels under a tyre (`groundType`).
-- The empty node that asks the game to draw far trees as pictures (`bb__autobillboard`).
+- Which way a start faces: the game's own levels don't all agree. The first start is where the road heads nearly due north or
+  south, so either way it faces along the road.
+- The sky's clouds: the game's own levels describe theirs with other fields than ours.
 - How strongly the terrain's middle and fine pictures show over ours.
 - Frame rates.

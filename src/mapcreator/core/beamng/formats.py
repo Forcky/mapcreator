@@ -30,8 +30,7 @@ COLLADA = "http://www.collada.org/2005/11/COLLADASchema"
 
 def ter(heights: np.ndarray, layers: np.ndarray, materials: Sequence[str]) -> bytes:
     """The terrain file. `heights` (u16) and `layers` (u8, an index into `materials`) are square, a power of two a side,
-    their first row the south edge and first column the west. Each name goes after its length in one byte, as the engine
-    this game's came from writes a string (not confirmed in the game: the documentation only says "string")."""
+    their first row the south edge and first column the west. Each name goes after its length in one byte."""
     size = len(heights)
     if heights.shape != (size, size) or layers.shape != heights.shape or size & (size - 1) or not size:
         raise ValueError(f"terrain must be a power of two square, not {heights.shape} and {layers.shape}")
@@ -135,9 +134,8 @@ def dae(details: Sequence[tuple[int, Sequence[Part]]], collision: Part | None = 
         nodes.append(f'<node id="{name}" name="{name}" type="NODE"><instance_geometry url="#g{i}"><bind_material>'
                      f'<technique_common><instance_material symbol="{m}" target="#{p.material}"/></technique_common>'
                      "</bind_material></instance_geometry></node>")
-    if billboard_px:
-        name = f"bb__autobillboard{billboard_px}"
-        nodes.append(f'<node id="{name}" name="{name}" type="NODE"/>')
+    picture = f"bb_autobillboard{billboard_px}"
+    picture = f'<node id="{picture}" name="{picture}" type="NODE"/>' if billboard_px else ""
     effects = "".join(f'<effect id="{n}-e"><profile_COMMON><technique sid="common"><lambert/></technique></profile_COMMON></effect>'
                       for n in materials)
     mats = "".join(f'<material id="{n}" name="{n}"><instance_effect url="#{n}-e"/></material>' for n in materials)
@@ -147,7 +145,7 @@ def dae(details: Sequence[tuple[int, Sequence[Part]]], collision: Part | None = 
             f"<library_effects>{effects}</library_effects><library_materials>{mats}</library_materials>"
             f'<library_geometries>{"\n".join(geometry)}</library_geometries>'
             '<library_visual_scenes><visual_scene id="scene" name="scene"><node id="base00" name="base00" type="NODE">'
-            f'<node id="start01" name="start01" type="NODE">{"".join(nodes)}</node></node></visual_scene>'
+            f'{picture}<node id="start01" name="start01" type="NODE">{"".join(nodes)}</node></node></visual_scene>'
             '</library_visual_scenes><scene><instance_visual_scene url="#scene"/></scene></COLLADA>\n')
 
 
@@ -181,16 +179,21 @@ def rounded(values, digits: int = 3) -> list[float]:
     return [round(float(v), digits) + 0.0 for v in np.asarray(values, float).ravel()]
 
 
+def _matrix(x_to, y_to) -> list[float]:
+    """A `rotationMatrix`: where an object's own x, y and z axes point, one after the other (column by column)."""
+    return rounded([*x_to, 0, *y_to, 0, 0, 0, 1], 6)
+
+
 def facing(direction) -> list[float]:
-    """The `rotationMatrix` (row by row) that turns an object's own +y to `direction`, level."""
+    """The `rotationMatrix` of a start whose car faces `direction`, level: a car's front is its own -y."""
     x, y = np.asarray(direction, float)[:2] / np.hypot(*np.asarray(direction, float)[:2])
-    return rounded([y, x, 0, -x, y, 0, 0, 0, 1], 6)
+    return _matrix((-y, x), (-x, -y))
 
 
 def turned(degrees: float) -> list[float]:
     """The `rotationMatrix` of a turn about the vertical, counter-clockwise seen from above."""
     c, s = np.cos(np.radians(degrees)), np.sin(np.radians(degrees))
-    return rounded([c, -s, 0, s, c, 0, 0, 0, 1], 5)
+    return _matrix((c, s), (-s, c))
 
 
 def material(name: str, colour: str, *, opacity: str = "", normal: str = "", roughness: float = 0.9, metallic: float = 0.0,

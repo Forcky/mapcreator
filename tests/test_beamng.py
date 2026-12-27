@@ -5,6 +5,7 @@ import json
 import shutil
 import struct
 import zipfile
+from xml.etree import ElementTree
 
 import numpy as np
 import pytest
@@ -64,7 +65,9 @@ def test_a_shape_reads_back_as_it_was_with_its_details_and_what_s_felt():
     want = square(2.0)
     assert np.allclose(p.pos, want.pos) and np.allclose(p.nrm, want.nrm) and np.allclose(p.uv, want.uv, atol=1e-4)
     assert np.array_equal(p.tri, want.tri)
-    assert "<up_axis>Z_UP</up_axis>" in text and 'name="bb__autobillboard5"' in text
+    assert "<up_axis>Z_UP</up_axis>" in text
+    base = next(n for n in ElementTree.fromstring(text).iter(f"{{{formats.COLLADA}}}node") if n.get("name") == "base00")
+    assert [n.get("name") for n in base] == ["bb_autobillboard5", "start01"]
 
 
 def test_a_big_part_is_cut_into_pieces_that_together_are_the_same():
@@ -77,9 +80,14 @@ def test_a_big_part_is_cut_into_pieces_that_together_are_the_same():
 
 
 @pytest.mark.parametrize("direction", [(0, 1), (0, -1), (1, 0), (-0.6, 0.8)])
-def test_a_start_s_matrix_turns_its_own_y_along_the_road(direction):
-    m = np.array(formats.facing(direction)).reshape(3, 3)
-    assert np.allclose(m @ [0, 1, 0], [*direction, 0]) and np.isclose(np.linalg.det(m), 1)
+def test_a_start_s_matrix_turns_a_car_s_front_along_the_road(direction):
+    m = np.array(formats.facing(direction)).reshape(3, 3).T  # written column by column
+    assert np.allclose(m @ [0, -1, 0], [*direction, 0]) and np.isclose(np.linalg.det(m), 1)
+
+
+def test_a_turn_is_counter_clockwise_seen_from_above():
+    m = np.array(formats.turned(30)).reshape(3, 3).T
+    assert np.allclose(m @ [1, 0, 0], [np.sqrt(3) / 2, 0.5, 0], atol=1e-5) and np.isclose(np.linalg.det(m), 1)
 
 
 def test_every_slot_of_a_terrain_material_is_filled():
@@ -191,11 +199,11 @@ def test_ground_cover_grows_where_grass_does():
     assert plants.cover("c", "l", "m", grass.BY_KEY[grass.FOREST], look) is None
     for kind in (grass.PASTURE, grass.TUSSOCK, grass.ROUGH):
         c = plants.cover("c", "l", "m", grass.BY_KEY[kind], look)
-        n = len(c["layer"])
-        assert 0 < n <= plants.MOST_KINDS
-        assert {len(c[k]) for k in ("billboardUVs", "invertLayer", "probability", "sizeMin", "sizeMax", "sizeExponent", "windScale",
-                                    "maxSlope", "minClumpCount", "maxClumpCount", "clumpExponent", "clumpRadius")} == {n}
-        assert all(0 <= u and u + w <= 1 and 0 <= v and v + h <= 1 for u, v, w, h in c["billboardUVs"])
+        assert 0 < len(c["Types"]) <= plants.MOST_KINDS
+        for t in c["Types"]:
+            u, v, w, h = t["billboardUVs"]
+            assert 0 <= u and u + w <= 1 and 0 <= v and v + h <= 1
+            assert t["layer"] == "l" and t["probability"] > 0 and t["sizeMin"] <= t["sizeMax"]
 
 
 # -- a whole level -----------------------------------------------------------------------------------------------------------
@@ -234,7 +242,7 @@ def test_the_ground_never_comes_through_the_road(level):
     seen = 0
     for o in check.objects(root):
         if o["class"] == "TSStatic" and o["name"].startswith("built"):
-            assert o["collisionType"] == "Visible Mesh"
+            assert o["collisionType"] == "Visible Mesh Final"
             for p in formats.read_dae((root / o["shapeName"].removeprefix("/levels/the_block/")).read_text(encoding="utf-8")).values():
                 if p.material == "the_block_road":
                     pos = p.pos + o["position"]

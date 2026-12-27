@@ -166,7 +166,7 @@ def _statics(level: Level, kind: str, parts: list[formats.Part], *, felt: bool, 
         for p in mine:
             p.pos = p.pos - at
         level.files[f"art/shapes/world/{name}.dae"] = formats.dae([(px, mine)])
-        collision = "Visible Mesh" if felt else "None"
+        collision = "Visible Mesh Final" if felt else "None"
         out.append({"class": "TSStatic", "name": name, "position": formats.rounded(at), "rotationMatrix": formats.turned(0),
                     "scale": [1, 1, 1], "shapeName": level.path(f"art/shapes/world/{name}.dae"), "collisionType": collision,
                     "decalType": "None", "useInstanceRenderData": False})
