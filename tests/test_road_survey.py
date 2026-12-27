@@ -145,6 +145,32 @@ def test_a_mapped_barrier_stands_where_it_is_mapped():
     assert rs.beyond_edge(np.arange(N, dtype=float), a, half)["L"][150] == pytest.approx(2.5)
 
 
+def test_a_barrier_seen_inside_the_road_stays_on_its_own_side():
+    """Where OSM's line is metres off, a right-hand rail can cross it for a while: it's still the right-hand rail."""
+    right = Barrier(shapely.LineString([(100, -2.0), (140, 0.5), (150, 0.5), (200, -3.0)]))
+    left = Barrier(shapely.LineString([(100, 8.0), (200, 8.0)]))
+    a = along(Survey([], [right, left]))
+    masks, _, _ = rs.rails(np.arange(N, dtype=float), a, slopes())
+    assert spans(masks["L"]) == spans(masks["R"]) == [(100, 200)]
+    beyond = rs.beyond_edge(np.arange(N, dtype=float), a, {k: np.full(N, HALF) for k in "LR"})
+    assert np.allclose(beyond["L"][100:201], 8.0 - HALF) and np.allclose(beyond["R"][100:201], 0.3)
+
+
+def test_a_barrier_that_doubles_back_is_the_nearer_of_its_two_sides():
+    loop = Barrier(shapely.LineString([(100, 5.0), (200, 6.0), (203, 9.0), (200, 12.0), (100, 12.0)]))
+    a = along(Survey([], [loop]))
+    assert np.allclose(a.mapped["L"][100:198], np.linspace(5.0, 6.0, 101)[:98], atol=0.05)
+
+
+def test_two_barriers_that_overlap_are_not_joined_across():
+    near, far = (Barrier(shapely.LineString([(a, y), (b, y)])) for a, b, y in ((100, 200, 5.0), (150, 300, 9.0)))
+    a = along(Survey([], [near, far]))
+    masks, _, _ = rs.rails(np.arange(N, dtype=float), a, slopes())
+    assert spans(masks["L"]) == [(100, 200), (202, 300)]
+    flared = along(Survey([], [Barrier(shapely.LineString([(100, 5.0), (120, 9.0), (300, 9.0)]))]))
+    assert spans(rs.rails(np.arange(N, dtype=float), flared, slopes())[0]["L"]) == [(100, 300)]
+
+
 def test_where_every_barrier_is_mapped_a_road_without_one_has_none():
     a = along(Survey(complete={"X": shapely.box(-10, -50, 300, 50)}))
     masks, _, _ = rs.rails(np.arange(N, dtype=float), a, slopes(L=[(100, 200), (400, 500)]))

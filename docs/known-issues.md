@@ -751,13 +751,15 @@ In use where the councils' mirror (`kerb_lines`) holds them. Built on St John St
 - **Signs show one restriction.** A bay that's a loading zone by day and free by night has the day one, and only the first days and hours of it. Launceston's bays were surveyed from 2008 on, so some signs have changed since.
 - **Footpaths in Perth are the standard width**, since Western Australia's land parcels aren't in use.
 
-### The ACT's own data (speed zones, kerbs, street trees, street lights, blocks)
+### The ACT's own data (speed zones, kerbs, street trees, street lights, safety barriers, road signs, blocks)
 
 In use where `act_assets` names the mirror (`providers/act/assets.py`). Built on seven Canberra roads on 26 Dec 2026, with 30 m heights; not yet driven in the game. With and without it: Duffy Street, which has no limit in OSM, gets one along all 2.2 km, a kerb to kerb width of 7.3 m, not 8.0 m, and 192 of its own trees; Limestone Avenue is kerbed for 2.1 km, not 1.0 km.
 
 - **Divided roads can miss their speed zone.** The ACT draws one line for a divided road's two carriageways, and on Limestone Avenue it lies about 19 m from ours, beyond the 15 m a zone is looked for within. OSM's `maxspeed` holds there, as before.
 - **Mountable and layback kerbs are drawn as the standard 150 mm one.** They're common in Canberra's newer suburbs.
 - **Street lights** stand where the ACT has them (Limestone Avenue 45, Streeton Drive 22 where the rule had none). Roads the National Capital Authority looks after, such as State Circle, aren't in its data and follow the rule. A light keeps the colour and reach of its class (main or local), whatever its lamp.
+- **Safety barriers** stand where the ACT maps them. One mapped inside the road we draw, where OSM's line is a few metres off or the road is drawn wider than it is, stands just outside the edge instead. Where two overlap, the one nearer the road is drawn.
+- **Road signs:** the ACT doesn't record which way a sign faces, so it's worked out, and a few will be wrong. Give way and stop signs in medians are left out, as it isn't known whose they are, and so are curve signs where the ACT's line doesn't clearly bend ahead.
 - **Traffic islands in the middle of a road aren't drawn.** Of seven test roads only one has any; the rest of the ACT's islands there are medians, whose kerbs already set the road's edge.
 - **Tree heights are the canopy data's or the species' range.** The ACT has crowns with heights (2020), not used yet.
 - **The data is moved about 1.3 m to where OSM's roads stand** (`act/assets.py`, "Where they're placed"). If roads are ever placed differently, the mirror must be built again.
