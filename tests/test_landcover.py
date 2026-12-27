@@ -318,7 +318,7 @@ def test_the_look_is_judged_on_the_region_not_the_corridor(mirrors, tmp_path, no
 
 
 def test_no_red_ground_where_the_climate_is_neither_dry_nor_tropical(mirrors, tmp_path, no_network, monkeypatch, caplog):
-    # Round Toukley, on the coast north of Sydney, NVIS counts the lagoons among the salt lakes: a quarter of the native
+    # Round Budgewoi, on the coast north of Sydney, NVIS counts the lagoons among the salt lakes: a quarter of the native
     # vegetation, so its streets ran through a red desert.
     nv, cl, centre = mirrors
     settings = SimpleNamespace(nvis_source=str(nv), clum_source=str(cl), cache_dir=tmp_path)

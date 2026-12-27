@@ -11,7 +11,7 @@ class is worked out per point from what each raster says there, by these rules, 
    and pasture take their red-ground forms (`ARID_FORMS`). The test is regional on purpose: a cleared, pastoral
    corridor in the Flinders Ranges is still semi-arid country. But red ground needs a dry or a tropical climate, and in a
    `temperate` one those classes take the forms they have without it (`TEMPERATE_FORMS`): NVIS also puts coastal mallee
-   and lagoons among them, and round Toukley (NSW), Kingscote and Esperance (Dec 2026) that made the ground a red
+   and lagoons among them, and round Budgewoi (NSW), Kingscote and Esperance (Dec 2026) that made the ground a red
    desert's. In the tropical north a savanna track (`savanna_cover`,
    judged on the same region, ahead of the arid test) has its own forms (`SAVANNA_FORMS`). Bush doesn't tell every dry
    place: Longreach's is Mitchell grass and Southern Cross's gum woodland, as in wetter country. So any other track
