@@ -43,11 +43,14 @@ from scipy.spatial import cKDTree
 from shapely import STRtree
 from shapely.errors import GEOSException
 
+from mapcreator.core import canopies
 from mapcreator.core.scene import MAX_VERTICES, Z_SIGN, LocalFrame, Mesh
 
 # -- what a building is --------------------------------------------------------
 
-KINDS = ("house", "shed", "commercial", "industrial", "civic", "apartments", "structure", "unknown")
+KINDS = ("house", "shed", "commercial", "industrial", "civic", "apartments", "structure", "canopy", "unknown")
+
+CANOPY = "canopy"  # an open roof on posts, not a building with walls (`core.canopies`)
 
 # theLIST's BUILD_TY (Dec 2026's values across Tasmania's caches).
 LIST_KINDS = {
@@ -65,7 +68,7 @@ LIST_KINDS = {
 OSM_KINDS = {
     **{k: "house" for k in ("house", "detached", "semidetached_house", "bungalow", "terrace", "hut", "cabin",
                             "farm", "static_caravan")},
-    **{k: "shed" for k in ("shed", "garage", "garages", "carport", "barn", "farm_auxiliary", "stable", "cowshed",
+    **{k: "shed" for k in ("shed", "garage", "garages", "barn", "farm_auxiliary", "stable", "cowshed",
                            "greenhouse", "boathouse", "hangar", "sty")},
     **{k: "commercial" for k in ("commercial", "retail", "office", "supermarket", "hotel", "kiosk", "service",
                                  "pub", "restaurant")},
@@ -74,7 +77,8 @@ OSM_KINDS = {
                             "hospital", "public", "civic", "government", "fire_station", "library", "museum",
                             "sports_hall", "train_station", "transportation")},
     **{k: "apartments" for k in ("apartments", "dormitory", "residential")},
-    **{k: "structure" for k in ("roof", "ruins", "water_tower", "toilets", "bunker", "container")},
+    **{k: CANOPY for k in ("roof", "canopy", "carport")},
+    **{k: "structure" for k in ("ruins", "water_tower", "toilets", "bunker", "container")},
 }
 OSM_ROOFS = {"flat": "flat", "gabled": "gable", "hipped": "hip", "half-hipped": "hip", "pyramidal": "hip",
              "side_hipped": "hip", "mansard": "hip", "gambrel": "gable", "saltbox": "gable", "skillion": "flat"}
@@ -92,6 +96,7 @@ class Building:
     # A measured building (`core.measured_buildings`): the eaves' height above the ground at the footprint's middle, with
     # `height` its highest point above the same. None where the source has no such survey.
     eave: float | None = None
+    fuel: bool = False  # a petrol station's canopy (`canopies.mark_fuel`)
     source: str = ""  # where the outline or its heights came from, if not the region's one source (`buildings_credits`)
 
 
@@ -158,9 +163,12 @@ def join_osm(buildings: list[Building], osm: list[tuple[shapely.Polygon, dict]])
         tags = osm[best][1]
         before = (b.levels, b.height, b.roof, b.kind)
         _take_osm(b, tags)
-        if b.kind == "unknown":
-            b.kind = OSM_KINDS.get(tags.get("building", ""), "unknown")
-            b.osm |= b.kind != "unknown"
+        kind = OSM_KINDS.get(tags.get("building", ""), "unknown")
+        # A source that calls everything a building doesn't know an open roof: OSM's word for one is taken over it.
+        open_roof = kind == CANOPY and best_area >= 0.6 * max(b.poly.area, polys[best].area)
+        if b.kind == "unknown" and kind != CANOPY or open_roof:
+            b.osm |= kind not in ("unknown", b.kind)
+            b.kind = kind
         joined += (b.levels, b.height, b.roof, b.kind) != before
     return joined
 
@@ -178,33 +186,37 @@ def select(buildings: list[Building], centre_xy: np.ndarray, road_clear: shapely
     """The buildings to draw: within `reach` of the centreline, clear of the road, of a plausible size. Each takes
     its block's `coverage`, counted over every footprint given (those beyond the reach too)."""
     line = shapely.LineString(centre_xy)
-    shapely.prepare(road_clear)
-    out, kept_from = [], []
-    for k, b in enumerate(buildings):
-        p = b.poly
-        if p.area < MIN_AREA_M2 or p.area > MAX_AREA_M2:
-            continue
-        if line.distance(p) > reach or road_clear.intersects(p):
-            continue
-        simple = shapely.orient_polygons(p.simplify(SIMPLIFY_M), exterior_cw=False)
-        if simple.is_empty or simple.geom_type != "Polygon":
-            continue
-        out.append(replace(b, poly=simple, coverage=0.0))
-        kept_from.append(k)
-    if out:
-        everything = [b.poly for b in buildings]
-        tree = STRtree(everything)
-        area = np.array([p.area for p in everything])
-        disc_area = shapely.Point(0, 0).buffer(COVERAGE_M, quad_segs=8).area
-        for b, own in zip(out, kept_from):
-            # The building's own footprint is left out of both sides: a school or hospital alone in a suburb would
-            # otherwise cover its own disc and count as CBD.
-            disc = b.poly.centroid.buffer(COVERAGE_M, quad_segs=8)
-            idx = [i for i in tree.query(disc, predicate="intersects") if i != own]
-            inside = [area[i] if disc.contains(everything[i]) else disc.intersection(everything[i]).area for i in idx]
-            ground = disc_area - disc.intersection(everything[own]).area
-            b.coverage = float(min(sum(inside) / max(ground, 1.0), 1.0))
-    return out
+    shapely.prepare([line, road_clear])
+    everything = np.array([b.poly for b in buildings], dtype=object)
+    area = shapely.area(everything)
+    own = np.flatnonzero((area >= MIN_AREA_M2) & (area <= MAX_AREA_M2))
+    own = own[shapely.dwithin(line, everything[own], reach)]
+    own = own[~shapely.intersects(road_clear, everything[own])]
+    simple = shapely.orient_polygons(shapely.simplify(everything[own], SIMPLIFY_M), exterior_cw=False)
+    ok = ~shapely.is_empty(simple) & (shapely.get_type_id(simple) == shapely.GeometryType.POLYGON)
+    own, simple = own[ok], simple[ok]
+    coverage = _coverage(everything, area, own, shapely.centroid(simple))
+    return [replace(buildings[k], poly=p, coverage=c) for k, p, c in zip(own.tolist(), simple, coverage.tolist())]
+
+
+def _coverage(everything: np.ndarray, area: np.ndarray, own: np.ndarray, centre: np.ndarray) -> np.ndarray:
+    """The share of the ground within COVERAGE_M of each `centre` that's under `everything`'s footprints. The building's
+    own footprint (`own`, its index) is left out of both sides: a school or hospital alone in a suburb would otherwise
+    cover its own disc and count as CBD."""
+    if not len(own):
+        return np.zeros(0)
+    discs = shapely.buffer(centre, COVERAGE_M, quad_segs=8)
+    at, of = STRtree(everything).query(discs, predicate="intersects")
+    others = of != own[at]
+    at, of = at[others], of[others]
+    shapely.prepare(discs)
+    inside = area[of]
+    cut = ~shapely.contains(discs[at], everything[of])
+    inside[cut] = shapely.area(shapely.intersection(discs[at[cut]], everything[of[cut]]))
+    ground = (shapely.Point(0, 0).buffer(COVERAGE_M, quad_segs=8).area
+              - shapely.area(shapely.intersection(discs, everything[own])))
+    under = np.bincount(at, weights=inside, minlength=len(own))
+    return np.minimum(under / np.maximum(ground, 1.0), 1.0)
 
 
 # -- what to draw ----------------------------------------------------------------
@@ -267,11 +279,16 @@ def _rect(poly: shapely.Polygon) -> tuple[np.ndarray, np.ndarray, float]:
 
 def _width(poly: shapely.Polygon) -> float:
     """About twice the footprint's inscribed radius: how wide its roof has to span."""
+    return float(_widths(np.array([poly], dtype=object))[0])
+
+
+def _widths(polys: np.ndarray) -> np.ndarray:
     try:
-        r = shapely.maximum_inscribed_circle(poly, 0.25)
-        return 2.0 * float(r.length)
+        return 2.0 * shapely.length(shapely.maximum_inscribed_circle(polys, 0.25))
     except Exception:  # noqa: BLE001 - only an estimate
-        return float(min(_rect(poly)[1]))
+        if len(polys) > 1:
+            return np.concatenate([_widths(polys[k:k + 1]) for k in range(len(polys))])
+        return np.array([min(_rect(polys[0])[1])], float)
 
 
 MEASURED_SHED_M2 = 60.0
@@ -317,7 +334,7 @@ def plan(b: Building, rng: np.random.Generator) -> Plan:
     if kind == "unknown":
         kind = "house" if area < 300 and b.coverage < CBD_COVERAGE else (
             "shed" if area < 60 else "commercial")
-    if kind == "structure":
+    if kind in ("structure", CANOPY):
         kind = "shed"
     wide = HOUSE_WIDTH_M if b.eave is None else MEASURED_HOUSE_WIDTH_M
     if kind == "house" and (width > wide or area > 700):
@@ -463,7 +480,8 @@ MATERIAL_PROPS = {
 
 
 def materials_used(meshes: list[Mesh]) -> list[str]:
-    """The scene materials the building meshes use: `wall_<look>`, `roof_<look>`, `soffit` and `parapet`."""
+    """The scene materials the building meshes use: `wall_<look>`, `roof_<look>`, `soffit`, `parapet`, and the open roofs'
+    own (`canopies.MATERIAL` and `canopies.LIGHT`)."""
     return sorted({m.material for m in meshes if m.name.startswith("BUILDING_")})
 
 
@@ -471,6 +489,8 @@ def texture(material: str):
     """The texture for a scene material `materials_used` names (`core.facades`)."""
     from mapcreator.core import facades
 
+    if material in (canopies.MATERIAL, canopies.LIGHT):
+        return canopies.texture() if material == canopies.MATERIAL else canopies.light_texture()
     look = material.removeprefix("roof_").removeprefix("wall_")
     return facades.draw(look, BAY_M.get(look, ROOF_TILE_M))
 
@@ -493,12 +513,15 @@ GABLE_V = (0.0, 0.06)  # and above them, for a gable end
 
 
 class _Builder:
+    """Faces for one mesh: walls corner by corner, and roofs' many triangles at once, in the order they come."""
+
     def __init__(self) -> None:
         self.pos: list = []
         self.nrm: list = []
         self.uv: list = []
         self.tri: list = []
         self.count = 0
+        self.done: list[tuple[np.ndarray, ...]] = []  # what's already in arrays, before the lists' faces
 
     def quad(self, a, b, c, d, normal, uvs) -> None:
         self.pos.extend([a, b, c, d])
@@ -519,21 +542,24 @@ class _Builder:
     def triangles(self, pos: np.ndarray, normals: np.ndarray, uvs: np.ndarray) -> None:
         """Many at once: corners (n, 3, 3), a normal each (n, 3), and UVs (n, 3, 2)."""
         n = len(pos)
-        self.pos.extend(pos.reshape(-1, 3).tolist())
-        self.nrm.extend(np.repeat(normals, 3, axis=0).tolist())
-        self.uv.extend(uvs.reshape(-1, 2).tolist())
-        self.tri.extend((self.count + np.arange(3 * n).reshape(-1, 3)).tolist())
+        self._settle()
+        self.done.append((pos.reshape(-1, 3), np.repeat(normals, 3, axis=0), uvs.reshape(-1, 2),
+                          self.count + np.arange(3 * n).reshape(-1, 3)))
         self.count += 3 * n
 
+    def _settle(self) -> None:
+        if self.pos:
+            self.done.append((np.array(self.pos, dtype=float), np.array(self.nrm, dtype=float),
+                              np.array(self.uv, dtype=float), np.array(self.tri, dtype=np.int64)))
+            self.pos, self.nrm, self.uv, self.tri = [], [], [], []
+
     def mesh(self, name: str, material: str, renderable: bool = True) -> Mesh:
-        pos = np.array(self.pos, dtype=float)
-        nrm = np.array(self.nrm, dtype=float)
+        self._settle()
+        pos, nrm, uv, tri = (np.concatenate(part) for part in zip(*self.done))
         nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
-        tri = np.array(self.tri, dtype=np.int64)
         p0, p1, p2 = pos[tri[:, 0]], pos[tri[:, 1]], pos[tri[:, 2]]
         flip = (np.cross(p1 - p0, p2 - p0) * nrm[tri].mean(axis=1)).sum(axis=1) < 0
         tri[flip] = tri[flip][:, [0, 2, 1]]
-        uv = np.array(self.uv, dtype=float)
         # One vertex where faces in one plane meet (a roof face's triangles share position, normal and UV).
         rows = np.round(np.column_stack([pos * 1000, nrm * 1000, uv * 1000])).astype(np.int64)
         _, first, inverse = np.unique(rows, axis=0, return_index=True, return_inverse=True)
@@ -542,38 +568,24 @@ class _Builder:
                     uv[first].astype(np.float32), tri, renderable=renderable)
 
 
-class _Sink:
-    """Takes a left-out building's faces and forgets them."""
-
-    def __getitem__(self, _key):
-        return self
-
-    def quad(self, *a) -> None:
-        pass
-
-    def triangle(self, *a) -> None:
-        pass
-
-    def triangles(self, *a) -> None:
-        pass
-
-
 def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rng: np.random.Generator,
                     keep: np.ndarray | None = None, summary: dict | None = None,
-                    centre_xy: np.ndarray | None = None, drawn_ground=None) -> list[Mesh]:
+                    centre_xy: np.ndarray | None = None, drawn_ground=None, boards: list | tuple = ()) -> list[Mesh]:
     """Walls, roofs and colliders for the buildings. Those `keep` marks False aren't built, but take their random
     draws all the same, so every other building (and everything drawn from `rng` after them) is as it would be. Given
-    the centreline (`centre_xy`), only buildings within COLLIDER_REACH_M of it get a collider; else all do. `drawn_ground`: a sampler of the ground
-    as drawn beside the road (`street_ground`), where it isn't the elevation model's: floors stand above that too."""
+    the centreline (`centre_xy`), only buildings within COLLIDER_REACH_M of it get a collider; else all do.
+    `drawn_ground`: a sampler of the ground as drawn beside the road (`street_ground`), where it isn't the elevation
+    model's: floors stand above that too. `boards`: petrol stations' price boards (`canopies.price_boards`)."""
     near = None
     if centre_xy is not None and len(buildings):
         line = shapely.LineString(np.asarray(centre_xy)[:, :2])
-        near = shapely.distance(line, [b.poly for b in buildings]) <= COLLIDER_REACH_M
+        shapely.prepare(line)
+        near = shapely.dwithin(line, [b.poly for b in buildings], COLLIDER_REACH_M)
     groups: dict[tuple, _Builder] = {}
     collider = _Builder()
-    sink = _Sink()
     counts = {"roof": {"hip": 0, "gable": 0, "flat": 0}, "roof_fallback": 0, "roof_skipped": 0,
-              "storeys_from_source": 0, "storeys_guessed": 0, "measured": 0, "max_storeys": 0, "kinds": {}}
+              "storeys_from_source": 0, "storeys_guessed": 0, "measured": 0, "max_storeys": 0, "kinds": {},
+              "open_roofs": 0, "fuel_canopies": 0, "pumps": 0, "price_boards": 0}
 
     def ac(e, n, h):
         """`frame.to_ac`, but as three values: called for every corner, and making an array each time was slow."""
@@ -582,19 +594,32 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     def ac_dir(de, dn, dh):
         return np.array([de, dh, -dn], dtype=float)
 
-    for k, b in enumerate(buildings):
-        p = plan(b, rng)
-        if keep is not None and not keep[k]:
-            continue
-        ring = np.asarray(b.poly.exterior.coords)[:-1]
-        # The ground along the walls, not only at the corners: a long wall over a hump or a dip would otherwise sink
-        # into it or stand off it.
-        along = shapely.get_coordinates(shapely.segmentize(b.poly.exterior, GROUND_STEP_M))
-        ground = dem_sample(along[:, 0], along[:, 1])
-        if not np.isfinite(ground).any():
-            continue
-        c = b.poly.centroid
-        cell = (int(np.floor((c.x - frame.e0) / CHUNK_M)), int(np.floor((c.y - frame.n0) / CHUNK_M)))
+    plans = [plan(b, rng) for b in buildings]
+    built = np.arange(len(buildings)) if keep is None else np.flatnonzero(keep)
+    polys = np.array([buildings[k].poly for k in built.tolist()], dtype=object)
+    # The ground along the walls, not only at the corners: a long wall over a hump or a dip would otherwise sink into it
+    # or stand off it.
+    points, of = shapely.get_coordinates(shapely.segmentize(shapely.get_exterior_ring(polys), GROUND_STEP_M),
+                                         return_index=True)
+    under = dem_sample(points[:, 0], points[:, 1]) if len(built) else np.zeros(0)
+    above = under
+    if drawn_ground is not None and len(built):
+        above = np.fmax(under, drawn_ground(points[:, 0], points[:, 1]))
+    cuts = np.cumsum(np.bincount(of, minlength=len(built)))[:-1]
+    hipped = [k for k in built.tolist() if plans[k].roof == "hip"]
+    roofs = dict(zip(hipped, hips([buildings[k].poly for k in hipped], [plans[k].pitch for k in hipped],
+                                  [plans[k].overhang for k in hipped])))
+    walled = [k for k in built.tolist() if buildings[k].kind != CANOPY]
+    walls = STRtree([buildings[k].poly for k in walled])
+
+    def heights(e, n):
+        """The elevation model's ground at some points, and that as drawn: for what stands under an open roof."""
+        low = dem_sample(e, n)
+        return low, low if drawn_ground is None else np.fmax(low, drawn_ground(e, n))
+
+    def grouped(e: float, n: float):
+        """The builders for what stands at a place: a kind of face and its material to one mesh a cell."""
+        cell = (int(np.floor((e - frame.e0) / CHUNK_M)), int(np.floor((n - frame.n0) / CHUNK_M)))
 
         def group(kind: str, material: str) -> _Builder:
             key = (kind, ("roof_" if kind == "roof" else "wall_" if kind == "wall" else "") + material, cell)
@@ -602,13 +627,27 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
                 groups[key] = _Builder()
             return groups[key]
 
+        return group
+
+    for k, along, ground, shown in zip(built.tolist(), *(np.split(x, cuts) for x in (points, under, above))):
+        b, p = buildings[k], plans[k]
+        ring = np.asarray(b.poly.exterior.coords)[:-1]
+        if not np.isfinite(ground).any():
+            continue
+        c = b.poly.centroid
+        group = grouped(c.x, c.y)
         counts["roof"][p.roof] += 1
         counts["storeys_from_source" if b.levels is not None or b.height is not None else "storeys_guessed"] += 1
         counts["measured"] += b.eave is not None
         counts["kinds"][b.kind] = counts["kinds"].get(b.kind, 0) + 1
         base = float(np.nanmin(ground)) - SINK_M
-        shown = ground if drawn_ground is None else np.fmax(ground, drawn_ground(along[:, 0], along[:, 1]))
         floor = float(np.nanmax(shown))
+        if b.kind == CANOPY:
+            draw = canopies.Drawer(group, collider if near is None or near[k] else None, heights, ac, ac_dir)
+            beside = [walled[j] for j in np.sort(walls.query(b.poly, "dwithin", canopies.TOUCHING_M)).tolist()]
+            shop = any(plans[j].ground_m > plans[j].storey_m for j in beside)  # or offices, or a public building
+            _open_roof(b, p, floor, [buildings[j].poly for j in beside], shop, roofs.get(k), draw, counts)
+            continue
         if b.eave is not None:
             # Measured from the ground under the middle; the floor is at the highest ground round the walls.
             middle = float(np.ravel(dem_sample(np.array([c.x]), np.array([c.y])))[0])
@@ -630,13 +669,19 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
             except GEOSException:
                 counts["roof_fallback"] += 1
                 _flat_or_none(roof, b.poly, eave, ac, counts)
-        elif not _hipped(roof, group("soffit", "soffit"), b.poly, eave, p, ac):
+        elif roofs[k] is not None:
+            _hipped(roof, group("soffit", "soffit"), b.poly, roofs[k], eave, p, ac)
+        else:
             counts["roof_fallback"] += 1  # a footprint GEOS can't skeletonise gets a flat roof, not a failed build
             _flat_or_none(roof, b.poly, eave, ac, counts)
+    for board in boards:
+        counts["price_boards"] += canopies.draw_board(
+            canopies.Drawer(grouped(*board[0]), collider, heights, ac, ac_dir), board)
     out = []
     if collider.count:
         out.append(collider.mesh("1WALL_BUILDINGS", "walls", renderable=False))  # solid: cars stop at buildings
-    names = {"wall": "BUILDING_WALL", "roof": "BUILDING_ROOF", "soffit": "BUILDING_SOFFIT"}
+    names = {"wall": "BUILDING_WALL", "roof": "BUILDING_ROOF", "soffit": "BUILDING_SOFFIT", "canopy": "BUILDING_OPEN",
+             "light": "BUILDING_LIGHT"}
     for (kind, material, cell), g in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2])):
         if g.count:
             short = material.removeprefix("roof_").removeprefix("wall_").upper()
@@ -644,6 +689,46 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     if summary is not None:
         summary.update(counts)
     return split(out)
+
+
+def _open_roof(b: Building, p: Plan, floor: float, touching: list, shop: bool, hip: Hip | None, draw: canopies.Drawer,
+               counts: dict) -> None:
+    """A roof with no walls under it (`core.canopies`): a petrol station's canopy or an awning as a flat deck, any other
+    with the roof a shed of its shape has. One that's mostly over a building is that building's own: not drawn again.
+    `touching`: the outlines of the buildings it's against, and `shop` whether one of them has a street storey."""
+    over = shapely.union_all(touching) if touching else None
+    if over is not None and shapely.area(shapely.intersection(over, b.poly)) > 0.5 * b.poly.area:
+        return
+    clear = canopies.clear_height(b, over is not None)
+    under = floor + clear
+    counts["open_roofs"] += 1
+    if b.fuel or over is not None or p.roof == "flat":
+        top = under + (canopies.FUEL_DECK_M if b.fuel else canopies.DECK_M)
+        colour = canopies.scheme(b.poly)
+        draw.edge(b.poly, under, top, f"edge_{colour}" if b.fuel else "deck")
+        _flat_or_none(draw.group("roof", "zincalume"), b.poly, top, draw.ac, counts)
+    else:
+        q = canopies.without(p, clear)
+        try:
+            if p.roof == "gable":
+                _gable(draw.group("roof", p.roof_material), draw.group("wall", p.wall), draw.group("soffit", "soffit"),
+                       b.poly, under, q, draw.ac, draw.ac_dir)
+            elif hip is not None:
+                _hipped(draw.group("roof", p.roof_material), draw.group("soffit", "soffit"), b.poly, hip, under, q, draw.ac)
+            else:
+                _flat_or_none(draw.group("roof", p.roof_material), b.poly, under, draw.ac, counts)
+        except GEOSException:
+            counts["roof_fallback"] += 1
+            _flat_or_none(draw.group("roof", p.roof_material), b.poly, under, draw.ac, counts)
+    ceiling = _corners(shapely.constrained_delaunay_triangles(b.poly))
+    _level(draw.group("soffit", "soffit"), ceiling, under, -1.0, (ceiling - np.floor(b.poly.bounds[:2])) / 4, draw.ac)
+    if b.fuel:
+        counts["fuel_canopies"] += 1
+        counts["pumps"] += draw.pumps(b.poly, under, colour)
+        return
+    size = canopies.BIG_POST_M if b.poly.area > canopies.BIG_M2 else canopies.POST_M
+    for at in canopies.posts(b, over, shop):
+        draw.post(at, size, under)
 
 
 def _cell_name(cell: tuple[int, int]) -> str:
@@ -749,26 +834,54 @@ def _flat_or_none(roof, poly: shapely.Polygon, height: float, ac, counts: dict) 
 
 def _flat(roof, poly: shapely.Polygon, height: float, ac, tris=None) -> None:
     # UVs from the building's own corner: map coordinates (millions of metres) lose their fraction in float32.
-    e0, n0 = np.floor(poly.bounds[:2])
-    for t in (tris if tris is not None else shapely.constrained_delaunay_triangles(poly)).geoms:
-        c = np.asarray(t.exterior.coords)[:3]
-        roof.triangle(*(ac(e, n, height) for e, n in c), np.array([0.0, 1.0, 0.0]),
-                      [((e - e0) / ROOF_TILE_M, (n - n0) / ROOF_TILE_M) for e, n in c])
+    c = _corners(tris if tris is not None else shapely.constrained_delaunay_triangles(poly))
+    _level(roof, c, height, 1.0, (c - np.floor(poly.bounds[:2])) / ROOF_TILE_M, ac)
 
 
-def _soffit(soffit, outer: shapely.Geometry, inner: shapely.Polygon, height: float, ac) -> None:
+def _corners(tris: shapely.Geometry) -> np.ndarray:
+    """A triangulation's triangles, (n, 3, 2)."""
+    return shapely.get_coordinates(tris).reshape(-1, 4, 2)[:, :3]
+
+
+def _level(b, corners: np.ndarray, height: float, up: float, uvs: np.ndarray, ac) -> None:
+    """Level triangles at `height`, facing up (1) or down (-1)."""
+    if len(corners):
+        at = ac(corners[..., 0], corners[..., 1], np.full(corners.shape[:2], height))
+        b.triangles(at if isinstance(at, np.ndarray) else np.stack(at, axis=-1),  # `LocalFrame.to_ac`, or its values
+                    np.tile([0.0, up, 0.0], (len(corners), 1)), uvs)
+
+
+def _soffits(outer: np.ndarray, inner: np.ndarray) -> list[np.ndarray]:
+    """The undersides of many eaves, each as triangles (n, 3, 2)."""
+    return _each_or_all(_soffit_corners, [outer, inner], np.zeros((0, 3, 2)))
+
+
+def _soffit_corners(outer: np.ndarray, inner: np.ndarray) -> list[np.ndarray]:
+    band = shapely.difference(outer, inner)
+    out = [np.zeros((0, 3, 2))] * len(band)
+    some = np.flatnonzero(~shapely.is_empty(band) & (shapely.area(band) >= 0.05))
+    for k, c in zip(some.tolist(), _split_corners(shapely.constrained_delaunay_triangles(band[some]))):
+        out[k] = c
+    return out
+
+
+def _split_corners(tris: np.ndarray) -> list[np.ndarray]:
+    """Many triangulations' triangles, each (n, 3, 2)."""
+    xy, of = shapely.get_coordinates(tris, return_index=True)
+    return np.split(xy.reshape(-1, 4, 2)[:, :3], np.cumsum(np.bincount(of, minlength=len(tris)) // 4)[:-1])
+
+
+def _each_or_all(work, args: list[np.ndarray], failed) -> list:
+    """`work` over many buildings at once, which returns a list of one result each. Where GEOS fails on one of them,
+    each is done alone and the failing ones get `failed`."""
+    if not len(args[0]):
+        return []
     try:
-        band = outer.difference(inner)
-        if band.is_empty or band.area < 0.05:
-            return
-        tris = shapely.constrained_delaunay_triangles(band)
-    except GEOSException:  # the eaves' underside is a detail: leave it out rather than fail the build
-        return
-    e0, n0 = np.floor(inner.bounds[:2])
-    for t in tris.geoms:
-        c = np.asarray(t.exterior.coords)[:3]
-        soffit.triangle(*(ac(e, n, height) for e, n in c), np.array([0.0, -1.0, 0.0]),
-                        [((e - e0) / 4, (n - n0) / 4) for e, n in c])
+        return work(*args)
+    except GEOSException:
+        if len(args[0]) == 1:
+            return [failed]
+        return [r for k in range(len(args[0])) for r in _each_or_all(work, [a[k:k + 1] for a in args], failed)]
 
 
 def _roof_faces(roof, pts_enh: np.ndarray, poly_origin, ac) -> None:
@@ -810,34 +923,33 @@ def _gable(roof, walls, soffit, poly: shapely.Polygon, eave: float, p: Plan, ac,
     long = (ridge[1] - ridge[0]) / max(np.linalg.norm(ridge[1] - ridge[0]), 1e-9)
 
     def height(pts):
-        """The roof over points (n, 2)."""
-        return eave + slope * (span / 2 - np.abs((np.asarray(pts)[:, :2] - middle) @ across))
+        """The roof over points (..., 2)."""
+        return eave + slope * (span / 2 - np.abs((np.asarray(pts) - middle) @ across))
 
     # The slopes cover the footprint and `p.overhang` past its long walls, never past its ends.
     over = across * p.overhang
-    cover = shapely.union_all([shapely.convex_hull(shapely.MultiPoint(np.vstack([e + over, e - over])))
-                               for e in np.stack([np.asarray(poly.exterior.coords)[:-1],
-                                                  np.asarray(poly.exterior.coords)[1:]], axis=1)] + [poly])
+    ring = np.asarray(poly.exterior.coords)
+    edges = np.stack([ring[:-1], ring[1:]], axis=1)
+    strips = shapely.convex_hull(shapely.multipoints(np.concatenate([edges + over, edges - over], axis=1)))
+    cover = shapely.union_all([*strips, poly])
     origin = np.floor(np.asarray(poly.bounds[:2]))
     far = 2.0 * float(np.hypot(*sides[:2]))
+    past = cover.difference(poly) if p.overhang > 0 else None
     parts = []
     for sign in (1.0, -1.0):
         half = shapely.Polygon(np.vstack([ridge[0] - long * far, ridge[1] + long * far,
                                           ridge[1] + long * far + across * sign * far,
                                           ridge[0] - long * far + across * sign * far]))
-        parts.append((sign, shapely.constrained_delaunay_triangles(_clean(cover.intersection(half))).geoms,
-                      shapely.constrained_delaunay_triangles(_clean(cover.difference(poly).intersection(half))).geoms
-                      if p.overhang > 0 else ()))
+        parts.append((sign, _corners(shapely.constrained_delaunay_triangles(_clean(cover.intersection(half)))),
+                      _corners(shapely.constrained_delaunay_triangles(_clean(past.intersection(half))))
+                      if p.overhang > 0 else np.zeros((0, 3, 2))))
     for sign, tops, unders in parts:
-        for t in tops:
-            pts = np.asarray(t.exterior.coords)[:3, :2]
-            _roof_faces(roof, np.column_stack([pts, height(pts)])[None], origin, ac)
+        _roof_faces(roof, np.concatenate([tops, height(tops)[..., None]], axis=2), origin, ac)
         down = across * -sign * slope  # the slope's underside: it falls away from the ridge
         under = np.array([*down, -1.0]) / np.hypot(slope, 1.0)
-        for t in unders:
-            pts = np.asarray(t.exterior.coords)[:3, :2]
-            soffit.triangle(*(ac(e, n, h) for (e, n), h in zip(pts, height(pts))), ac_dir(*under),
-                            [((e - origin[0]) / 4, (n - origin[1]) / 4) for e, n in pts])
+        if len(unders):
+            soffit.triangles(np.stack(ac(unders[..., 0], unders[..., 1], height(unders)), axis=-1),
+                             np.tile(ac_dir(*under), (len(unders), 1)), (unders - origin) / 4)
     bay = BAY_M[p.wall]
     for e0, n0, e1, n1, length in _edges(np.asarray(poly.exterior.coords)[:-1]):
         p0, p1 = np.array([e0, n0]), np.array([e1, n1])
@@ -862,78 +974,125 @@ def _gable(roof, walls, soffit, poly: shapely.Polygon, eave: float, p: Plan, ac,
 RING_STEP_M = 0.3
 
 
-def hipped_faces(poly: shapely.Polygon, pitch: float, max_rise: float = MAX_RISE_M) -> list[np.ndarray]:
+def hipped_faces(poly: shapely.Polygon, pitch: float, max_rise: float = MAX_RISE_M) -> np.ndarray:
     """A hipped roof over any footprint, as triangles (k, 3, 3) of (along, across, rise above the eaves) in the
     footprint's own coordinates: the straight skeleton's roof, traced as mitred inward offsets of the outline. Between
     two offsets with the same vertices each face is the quad joining them, exactly planar; where the outline's shape
     changes (a hip meets the ridge, a wing splits off) the RING_STEP_M band between is triangulated as it stands.
     Capped flat at `max_rise`."""
+    return _hips(np.array([poly], dtype=object), np.array([pitch]), np.array([max_rise]))[0]
+
+
+def _hips(polys: np.ndarray, pitch: np.ndarray, max_rise: np.ndarray) -> list[np.ndarray]:
+    """`hipped_faces` for many footprints: GEOS and numpy take them all in one call each, which costs a third of a call
+    per footprint."""
     slope = np.tan(pitch)
     d_cap = max_rise / slope
-    inradius = _width(poly) / 2 + RING_STEP_M
-    ds = np.arange(RING_STEP_M, min(d_cap, inradius) + 1e-9, RING_STEP_M)
-    if d_cap <= inradius:
-        ds = np.append(ds[ds < d_cap - 1e-6], d_cap)
-    offsets = shapely.buffer(np.full(len(ds), poly, dtype=object), -ds, join_style="mitre", mitre_limit=50.0)
-    faces: list[np.ndarray] = []
-    last, last_d = _rings(poly), 0.0
+    inradius = _widths(polys) / 2 + RING_STEP_M
+    steps = []
+    for cap, r in zip(d_cap.tolist(), inradius.tolist()):
+        ds = np.arange(RING_STEP_M, min(cap, r) + 1e-9, RING_STEP_M)
+        steps.append(np.append(ds[ds < cap - 1e-6], cap) if cap <= r else ds)
+    of = np.repeat(np.arange(len(polys)), [len(ds) for ds in steps])
+    offsets = shapely.buffer(polys[of], -np.concatenate(steps), join_style="mitre", mitre_limit=50.0)
+    offsets, offset_rings = _clean_rings(offsets)
+    traced = []
+    start = 0
+    for poly, ds, m in zip(polys, steps, slope.tolist()):
+        traced.append(_trace(_rings(poly), ds.tolist(), offsets[start:start + len(ds)],
+                             offset_rings[start:start + len(ds)], m))
+        start += len(ds)
+    # What's left for GEOS: the bands between two outlines whose shapes differ, and each roof's top.
+    bands = [(k, i, piece) for k, pieces in enumerate(traced) for i, piece in enumerate(pieces) if type(piece) is tuple]
+    for (k, i, _), faces in zip(bands, _bands([piece for *_, piece in bands])):
+        traced[k][i] = faces
+    return _merge_planes([np.concatenate(pieces) if pieces else np.zeros((0, 3, 3)) for pieces in traced])
+
+
+def _trace(last: list[np.ndarray], ds: list[float], offsets, offset_rings, slope: float) -> list:
+    """One roof's pieces from the eaves up: arrays of triangles, and where the outline's shape changes, the band
+    between as (rings, their distance in, the outline inside, its distance in, the slope) for `_bands`."""
+    pieces: list = []
+    last_d = 0.0
     prev, prev_d = last, 0.0
-    capped = False
-    for d, g in zip(ds, offsets):
-        cur = _clean(g)
+    for d, cur, rings in zip(ds, offsets, offset_rings):
         if cur is None:
             break
-        rings = _rings(cur)
         if _matches(last, last_d, rings, d):
             prev, prev_d = rings, d
         else:
-            faces += _band_quads(last, last_d, prev, prev_d, slope)
-            faces += _band_cdt(prev, prev_d, cur, d, slope)
+            pieces += _band_quads(last, last_d, prev, prev_d, slope)
+            if prev:
+                pieces.append((prev, prev_d, cur, d, slope))
             last, last_d = rings, d
             prev, prev_d = rings, d
-        capped = d >= d_cap - 1e-9
     # The top: what's left of the last offset, flat at its own height (a ridge's sliver, or a wide roof's cap).
-    faces += _band_quads(last, last_d, prev, prev_d, slope)
-    faces += _cap(prev, prev_d * slope)
-    del capped
-    return _merge_planes([f for f in faces if f is not None])
+    pieces += _band_quads(last, last_d, prev, prev_d, slope)
+    pieces.append((prev, prev_d, None, prev_d, slope))
+    return pieces
 
 
-def _merge_planes(faces: list[np.ndarray]) -> list[np.ndarray]:
-    """The roof's triangles joined face by face and triangulated again: the offsets leave each face in a strip of
+def _merge_planes(roofs: list[np.ndarray]) -> list[np.ndarray]:
+    """Each roof's triangles joined face by face and triangulated again: the offsets leave each face in a strip of
     bands, four to ten times the triangles it needs. Triangles in one plane (to a centimetre) are unioned in plan and
     the outline triangulated; each corner keeps the height it had, so neighbouring faces still meet exactly."""
-    if len(faces) < 3:
-        return faces
-    tri = np.array(faces)
+    roof = np.repeat(np.arange(len(roofs)), [len(f) if len(f) >= 3 else 0 for f in roofs])
+    if not len(roof):
+        return roofs
+    tri = np.concatenate([f for f in roofs if len(f) >= 3])
     u, v = tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]
     n = np.cross(u, v)
     area2 = np.linalg.norm(n, axis=1)
     keep = area2 > 1e-9
-    tri, n, area2 = tri[keep], n[keep], area2[keep]
+    roof, tri, n, area2 = roof[keep], tri[keep], n[keep], area2[keep]
     n = n / area2[:, None] * np.sign(n[:, 2:3] + 1e-12)
     off = (n * tri[:, 0]).sum(axis=1)
-    key = np.column_stack([np.round(n * 200), np.round(off * 50)]).astype(np.int64)
-    corners = tri.reshape(-1, 3)
-    lookup = cKDTree(corners[:, :2])
-    _, group = np.unique(key, axis=0, return_inverse=True)
-    planes = np.split(np.argsort(group.ravel(), kind="stable"), np.cumsum(np.bincount(group.ravel()))[:-1])
+    key = np.column_stack([roof, np.round(n * 200), np.round(off * 50)]).astype(np.int64)
+    plane, count = _groups(key)
+    order = np.argsort(plane, kind="stable")
+    planes = np.split(order, np.cumsum(count)[:-1])
     polys = shapely.polygons(np.concatenate([tri[:, :, :2], tri[:, :1, :2]], axis=1))
-    merged = {g: shapely.union_all(polys[at]) for g, at in enumerate(planes) if len(at) > 2}
-    parts, owner = shapely.get_parts(np.array(list(merged.values()), dtype=object), return_index=True)
+    several = np.flatnonzero(count > 2)
+    merged = np.array([shapely.union_all(polys[planes[g]]) for g in several.tolist()], dtype=object)
+    parts, owner = shapely.get_parts(merged, return_index=True)
     big = shapely.area(parts) > 1e-6
-    owner = np.array(list(merged), dtype=np.int64)[owner[big]]
+    owner = several[owner[big]]
     # The bands' corners along a hip or ridge go: the line runs straight on. Then every face's triangles at once.
     cut = shapely.constrained_delaunay_triangles(shapely.simplify(parts[big], 0.002))
     cut, at = shapely.get_parts(cut, return_index=True)
-    dist, idx = lookup.query(shapely.get_coordinates(cut).reshape(-1, 4, 2)[:, :3])
-    new, of, off_corner = corners[idx], owner[at], dist.max(axis=1, initial=0.0) > 1e-3
-    out: list[np.ndarray] = []
-    for g, rows in enumerate(planes):
-        mine = of == g if g in merged else None
-        better = mine is not None and not off_corner[mine].any() and mine.sum() < len(rows)
-        out.extend(new[mine] if better else tri[rows])
-    return out
+    of = owner[at]
+    # Each new corner takes the nearest old one of its own roof: the roofs are set apart in a third direction.
+    corners = tri.reshape(-1, 3)
+    lookup = cKDTree(np.column_stack([corners[:, :2], np.repeat(roof, 3) * APART_M]))
+    first = order[np.cumsum(count) - count]  # a triangle of each plane
+    ask = np.column_stack([shapely.get_coordinates(cut).reshape(-1, 4, 2)[:, :3].reshape(-1, 2),
+                           np.repeat(roof[first[of]], 3) * APART_M])
+    dist, idx = lookup.query(ask)
+    new = corners[idx].reshape(-1, 3, 3)
+    missed = np.bincount(of, weights=dist.reshape(-1, 3).max(axis=1) > 1e-3, minlength=len(count)) > 0
+    fewer = np.bincount(of, minlength=len(count)) < count
+    better = np.zeros(len(count), bool)
+    better[several] = True
+    better &= fewer & ~missed
+    old_rows, new_rows = order[~better[plane[order]]], np.flatnonzero(better[of])
+    g = np.concatenate([plane[old_rows], of[new_rows]])
+    by_plane = np.argsort(g, kind="stable")
+    out = np.concatenate([tri[old_rows], new[new_rows]])[by_plane]
+    ends = np.cumsum(np.bincount(roof[first[g]], minlength=len(roofs)))[:-1]
+    return [f if len(f) < 3 else joined for f, joined in zip(roofs, np.split(out, ends))]
+
+
+APART_M = 1e5
+
+
+def _groups(rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Which distinct row each row of an integer array is, in the rows' own order, and how many are each."""
+    order = np.lexsort(rows.T[::-1])
+    new = np.ones(len(rows), bool)
+    new[1:] = (rows[order[1:]] != rows[order[:-1]]).any(axis=1)
+    group = np.empty(len(rows), np.int64)
+    group[order] = np.cumsum(new) - 1
+    return group, np.bincount(group)
 
 
 def _clean(g):
@@ -949,27 +1108,51 @@ def _rings(g) -> list[np.ndarray]:
     out = []
     for part in (g.geoms if hasattr(g, "geoms") else [g]):
         for r in [part.exterior, *part.interiors]:
-            xy = _drop_straight(np.asarray(r.coords)[:-1])
+            xy = np.asarray(r.coords)[:-1]
+            xy = _straightened(xy, np.array([len(xy)]))[0]
             if len(xy) >= 3:
                 out.append(xy)
     return out
 
 
-def _drop_straight(xy: np.ndarray, min_edge: float = 0.01, min_turn: float = 1e-3) -> np.ndarray:
-    """The ring without repeated points and points where it runs straight on, which an offset adds and drops at
-    will: they'd read as the outline changing shape."""
+def _clean_rings(offsets: np.ndarray) -> tuple[list, list]:
+    """Each offset cleaned (`_clean`), and its rings (`_rings`)."""
+    geoms: list = [None] * len(offsets)
+    rings: list = [None] * len(offsets)
+    whole = ((shapely.get_type_id(offsets) == shapely.GeometryType.POLYGON) & (shapely.area(offsets) > 1e-4)
+             & (shapely.get_num_interior_rings(offsets) == 0))
+    plain = np.flatnonzero(whole)
+    good = shapely.orient_polygons(offsets[plain], exterior_cw=False)
+    xy, of = shapely.get_coordinates(good, return_index=True)
+    size = np.bincount(of, minlength=len(good))
+    closing = np.cumsum(size) - 1
+    for k, g, ring in zip(plain.tolist(), good, _straightened(np.delete(xy, closing, axis=0), size - 1)):
+        geoms[k], rings[k] = g, [ring] if len(ring) >= 3 else []
+    for k in np.flatnonzero(~whole).tolist():
+        geoms[k] = _clean(offsets[k])
+        rings[k] = _rings(geoms[k]) if geoms[k] is not None else None
+    return geoms, rings
+
+
+def _straightened(xy: np.ndarray, size: np.ndarray, min_edge: float = 0.01, min_turn: float = 1e-3) -> list[np.ndarray]:
+    """Rings (`size` points each, one after another in `xy`) without repeated points and points where they run straight
+    on, which an offset adds and drops at will: they'd read as the outline changing shape."""
     for _ in range(3):
-        if len(xy) < 4:
-            return xy
-        prev = xy - np.roll(xy, 1, axis=0)
-        nxt = np.roll(xy, -1, axis=0) - xy
+        if not len(xy):
+            break
+        some = size[size > 0]
+        end = np.cumsum(some)
+        before, after = np.arange(len(xy)) - 1, np.arange(len(xy)) + 1
+        before[end - some], after[end - 1] = end - 1, end - some
+        prev, nxt = xy - xy[before], xy[after] - xy
         lp, ln = np.linalg.norm(prev, axis=1), np.linalg.norm(nxt, axis=1)
         cross = np.abs(prev[:, 0] * nxt[:, 1] - prev[:, 1] * nxt[:, 0]) / np.maximum(lp * ln, 1e-12)
-        keep = (lp > min_edge) & (cross > min_turn)
+        ring = np.repeat(np.arange(len(size)), size)
+        keep = ((lp > min_edge) & (cross > min_turn)) | (size[ring] < 4)
         if keep.all():
-            return xy
-        xy = xy[keep]
-    return xy
+            break
+        xy, size = xy[keep], np.bincount(ring[keep], minlength=len(size))
+    return np.split(xy, np.cumsum(size)[:-1])
 
 
 def _mitres(ring: np.ndarray) -> np.ndarray:
@@ -999,21 +1182,22 @@ def _mitres_cached(ring: np.ndarray) -> np.ndarray:
 def _correspond(a: list[np.ndarray], a_d: float, b: list[np.ndarray], b_d: float) -> list[np.ndarray] | None:
     """For each ring of `a`, the indices of `b`'s vertices its vertices move to by `b_d`, in order; or None if the
     outline's shape changed between them."""
-    if len(a) != len(b) or any(len(x) != len(y) for x, y in zip(sorted(a, key=len), sorted(b, key=len))):
+    if len(a) != len(b) or sorted(map(len, a)) != sorted(map(len, b)):
         return None
     flat_b = np.concatenate(b)
-    owner = np.concatenate([np.full(len(r), i) for i, r in enumerate(b)])
+    owner = np.repeat(np.arange(len(b)), [len(r) for r in b]) if len(b) > 1 else None
     out = []
     used = set()
     for ring in a:
         target = ring + _mitres_cached(ring) * (b_d - a_d)
-        dist = np.linalg.norm(flat_b[None, :, :] - target[:, None, :], axis=2)
+        dist = np.hypot(flat_b[:, 0] - target[:, :1], flat_b[:, 1] - target[:, 1:])
         j = dist.argmin(axis=1)
-        if dist[np.arange(len(j)), j].max() > 0.02 + 0.02 * (b_d - a_d) or len(set(owner[j])) != 1:
+        if dist.min(axis=1).max() > 0.02 + 0.02 * (b_d - a_d):
             return None
-        if any(int(x) in used for x in j):
+        mine = set(j.tolist())
+        if (len(a) > 1 and len(set(owner[j].tolist())) != 1) or not used.isdisjoint(mine):
             return None
-        used.update(int(x) for x in j)
+        used |= mine
         out.append(j)
     if len(used) != len(flat_b):
         return None
@@ -1031,39 +1215,59 @@ def _band_quads(a, a_d, b, b_d, slope) -> list[np.ndarray]:
     if corr is None:
         return []
     flat_b = np.concatenate(b)
-    faces = []
+    out = []
     for ring, idx in zip(a, corr):
-        n = len(ring)
-        for i in range(n):
-            i1 = (i + 1) % n
-            p0 = [*ring[i], a_d * slope]
-            p1 = [*ring[i1], a_d * slope]
-            q1 = [*flat_b[idx[i1]], b_d * slope]
-            q0 = [*flat_b[idx[i]], b_d * slope]
-            faces.append(np.array([p0, p1, q1]))
-            faces.append(np.array([p0, q1, q0]))
-    return faces
+        p = np.column_stack([ring, np.full(len(ring), a_d * slope)])
+        q = np.column_stack([flat_b[idx], np.full(len(ring), b_d * slope)])
+        on = np.r_[1:len(ring), 0]
+        out.append(np.stack([np.stack([p, p[on], q[on]], axis=1), np.stack([p, q[on], q], axis=1)],
+                            axis=1).reshape(-1, 3, 3))
+    return out
 
 
-def _band_cdt(a_rings, a_d, b_geom, b_d, slope) -> list[np.ndarray]:
-    """The band between two offsets whose shapes differ, triangulated as it stands: each vertex at its own offset's
-    height."""
-    if not a_rings:
-        return []
-    a_poly = _polygon_from_rings(a_rings)
-    band = a_poly.difference(b_geom)
-    if band.is_empty:
-        return []
-    b_bound = b_geom.boundary
-    faces = []
-    tris = shapely.get_coordinates(shapely.constrained_delaunay_triangles(band)).reshape(-1, 4, 2)[:, :3]
-    on_b = shapely.distance(b_bound, shapely.points(tris.reshape(-1, 2))).reshape(-1, 3) < 1e-6
-    h = np.where(on_b, b_d * slope, a_d * slope)
-    return list(np.concatenate([tris, h[..., None]], axis=2))
+def _bands(pieces: list[tuple]) -> list[np.ndarray]:
+    """The bands between two offsets whose shapes differ, triangulated as they stand, each vertex at its own offset's
+    height; with no offset inside, the area the rings bound, flat."""
+    out = [np.zeros((0, 3, 3))] * len(pieces)
+    area = _areas([rings for rings, *_ in pieces])
+    inner = np.array([b for _, _, b, *_ in pieces], dtype=object)
+    band = np.flatnonzero(~shapely.is_missing(inner))
+    area[band] = shapely.difference(area[band], inner[band])
+    some = ~shapely.is_empty(area)
+    some[shapely.is_missing(inner)] &= shapely.area(area[shapely.is_missing(inner)]) >= 1e-4
+    some = np.flatnonzero(some)
+    if not len(some):
+        return out
+    tris, of = shapely.get_coordinates(shapely.constrained_delaunay_triangles(area[some]), return_index=True)
+    tris, of = tris.reshape(-1, 4, 2)[:, :3], of[::4]
+    a_h, b_h = (np.array([pieces[k][i] * pieces[k][4] for k in some.tolist()]) for i in (1, 3))
+    # A piece with nothing inside has no inner outline: every distance to it is NaN, so all its corners are level.
+    edge = shapely.boundary(inner[some])
+    on_b = shapely.distance(np.repeat(edge[of], 3), shapely.points(tris.reshape(-1, 2))).reshape(-1, 3) < 1e-6
+    faces = np.concatenate([tris, np.where(on_b, b_h[of, None], a_h[of, None])[..., None]], axis=2)
+    for k, f in zip(some.tolist(), np.split(faces, np.cumsum(np.bincount(of, minlength=len(some)))[:-1])):
+        out[k] = f
+    return out
+
+
+def _areas(rings: list[list[np.ndarray]]) -> np.ndarray:
+    """The area each set of rings bounds (counter-clockwise exteriors, clockwise holes)."""
+    out = np.empty(len(rings), dtype=object)
+    lone = [k for k, r in enumerate(rings) if len(r) == 1]
+    if lone:
+        rs = [rings[k][0] for k in lone]
+        loops = shapely.linearrings(np.concatenate(rs), indices=np.repeat(np.arange(len(rs)), [len(r) for r in rs]))
+        ccw = shapely.is_ccw(loops)
+        polys = shapely.polygons(loops)
+        polys[~ccw] = None  # a hole in nothing
+        out[lone] = shapely.union_all(polys[:, None], axis=1)
+    for k, r in enumerate(rings):
+        if len(r) != 1:
+            out[k] = _polygon_from_rings(r)
+    return out
 
 
 def _polygon_from_rings(rings: list[np.ndarray]) -> shapely.Geometry:
-    """The area the rings bound (counter-clockwise exteriors, clockwise holes)."""
     shells, holes = [], []
     for r in rings:
         (shells if shapely.LinearRing(r).is_ccw else holes).append(shapely.Polygon(r))
@@ -1073,32 +1277,44 @@ def _polygon_from_rings(rings: list[np.ndarray]) -> shapely.Geometry:
     return g
 
 
-def _cap(rings: list[np.ndarray], h: float) -> list[np.ndarray]:
-    g = _polygon_from_rings(rings)
-    if g.is_empty or g.area < 1e-4:
-        return []
-    return [np.column_stack([np.asarray(t.exterior.coords)[:3], np.full(3, h)])
-            for t in shapely.constrained_delaunay_triangles(g).geoms]
+@dataclass
+class Hip:
+    """A hipped roof ready to draw: its faces (rises above its eaves) and its eaves' underside (`_soffits`)."""
+
+    faces: np.ndarray
+    soffit: np.ndarray
 
 
-def _hipped(roof, soffit, poly: shapely.Polygon, eave: float, p: Plan, ac) -> bool:
-    """Draws the hipped roof and returns True; draws nothing and returns False where GEOS can't build it (a
-    degenerate or self-touching footprint: "Unable to find a convex corner", 21 Dec 2026), for the caller to fall
-    back on a flat roof."""
-    slope = np.tan(p.pitch)
-    try:
-        outer = poly.buffer(p.overhang, join_style="mitre", mitre_limit=3.0) if p.overhang > 0 else poly
-        outer = shapely.orient_polygons(outer, exterior_cw=False)
-        faces = hipped_faces(outer, p.pitch, MAX_RISE_M + p.overhang * slope)
-    except GEOSException:
-        return False
-    lo = eave - p.overhang * slope
-    origin = np.floor(np.asarray(poly.bounds[:2]))
-    if faces:
-        _roof_faces(roof, np.array(faces) + [0.0, 0.0, lo], origin, ac)
-    if p.overhang > 0:
-        _soffit(soffit, outer, poly, lo, ac)
-    return True
+HIPS_AT_ONCE = 200
+
+
+def hips(polys: list[shapely.Polygon], pitch: list[float], overhang: list[float]) -> list[Hip | None]:
+    """Hipped roofs over many footprints; None where GEOS can't build one (a degenerate or self-touching footprint:
+    "Unable to find a convex corner", 21 Dec 2026), for the caller to draw flat."""
+    out: list[Hip | None] = []
+    for i in range(0, len(polys), HIPS_AT_ONCE):
+        part = slice(i, i + HIPS_AT_ONCE)
+        inner = np.array(polys[part], dtype=object)
+        out += _each_or_all(_hips_over, [inner, np.array(pitch[part], float), np.array(overhang[part], float)], None)
+    return out
+
+
+def _hips_over(inner: np.ndarray, pitch: np.ndarray, overhang: np.ndarray) -> list[Hip]:
+    outer, wide = inner.copy(), overhang > 0
+    outer[wide] = shapely.buffer(inner[wide], overhang[wide], join_style="mitre", mitre_limit=3.0)
+    outer = shapely.orient_polygons(outer, exterior_cw=False)
+    faces = _hips(outer, pitch, MAX_RISE_M + overhang * np.tan(pitch))
+    under = [np.zeros((0, 3, 2))] * len(inner)
+    for k, c in zip(np.flatnonzero(wide).tolist(), _soffits(outer[wide], inner[wide])):
+        under[k] = c
+    return [Hip(f, c) for f, c in zip(faces, under)]
+
+
+def _hipped(roof, soffit, poly: shapely.Polygon, hip: Hip, eave: float, p: Plan, ac) -> None:
+    lo = eave - p.overhang * np.tan(p.pitch)
+    if len(hip.faces):
+        _roof_faces(roof, hip.faces + [0.0, 0.0, lo], np.floor(np.asarray(poly.bounds[:2])), ac)
+    _level(soffit, hip.soffit, lo, -1.0, (hip.soffit - np.floor(poly.bounds[:2])) / 4, ac)
 
 
 def split(meshes: list[Mesh]) -> list[Mesh]:

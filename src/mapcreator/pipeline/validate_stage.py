@@ -116,7 +116,7 @@ def bend_by_end(end: str, along_m: float, length_m: float) -> bool:
 
 def _where(job: Job, work: WorkDir, bend: validate.TightBend) -> tuple[float, float, float]:
     """Distance along the route as drawn (whichever layout the bend was found in), longitude, latitude."""
-    frame = Scene.load(work.root / mesh_stage.STAGE).frame
+    frame = Scene.load_frame(work.root / mesh_stage.STAGE)
     e, n, _ = frame.from_ac(np.array([bend.x, 0.0, bend.z]))
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     _, i = cKDTree(c["xy"]).query([float(e), float(n)])
@@ -128,7 +128,7 @@ def road_radius(job: Job, work: WorkDir) -> dict[str, tuple[np.ndarray, np.ndarr
     """Each layout's centreline radius every metre over its AI line, with the AC x/z of each point: what the
     route check judges. The AI file's points are 5 m apart and its radius is the racing line's, so it isn't read
     for this."""
-    frame = Scene.load(work.root / mesh_stage.STAGE).frame
+    frame = Scene.load_frame(work.root / mesh_stage.STAGE)
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     sec = np.load(work.root / section_stage.STAGE / "section.npz")
     out = {}
@@ -173,7 +173,7 @@ def roundabout_checks(job: Job, work: WorkDir) -> tuple[list[validate.Roundabout
     rings = mesh_stage.built_roundabouts(work, job)
     if not rings:
         return [], []
-    frame = Scene.load(work.root / mesh_stage.STAGE).frame
+    frame = Scene.load_frame(work.root / mesh_stage.STAGE)
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     sec = np.load(work.root / section_stage.STAGE / "section.npz")
     parts: dict = {}
@@ -197,11 +197,7 @@ def roundabout_checks(job: Job, work: WorkDir) -> tuple[list[validate.Roundabout
         bare = island.difference(island.buffer(-clear)) if r["island"]["trees"] else island
         out.append(validate.RoundaboutCheck(f"{name} ({r['radius_m']:.0f} m radius)", tuple(parts.get(r["id"], [])),
                                             to_ac(road), to_ac(bare)))
-        by_id = {j["id"]: j for j in r.get("exit_junctions") or []}
-        for st in r.get("exits") or []:
-            j = by_id.get(st["junction"], {})
-            line = shapely.LineString(np.asarray(j.get("line") or st["rows"]["xy"], float))
-            road = line.buffer(float(st["width_m"]) / 2, cap_style="flat")
+        for st, road in rb_core.exit_roads(r):
             label = (f"{st.get('name') or 'an unnamed road'} ({st['highway']}, {st['closure']}) off the roundabout "
                      f"({name})")
             juncs.append(validate.JunctionCheck(label, shapely.Polygon(), to_ac(road), exits.get(st["junction"])))
@@ -218,7 +214,7 @@ def crossing_check(work: WorkDir) -> validate.CrossingCheck | None:
     doc = work.read_json(mesh_stage.STAGE, mesh_stage.CROSSING_ROADS)
     if not doc["roads"] and not doc["decks"]:
         return None
-    frame = Scene.load(work.root / mesh_stage.STAGE).frame
+    frame = Scene.load_frame(work.root / mesh_stage.STAGE)
 
     def ac(p):
         p = np.asarray(p, float).reshape(-1, 2)
@@ -248,7 +244,7 @@ def junction_checks(job: Job, work: WorkDir) -> list[validate.JunctionCheck]:
     found = route_stage.junctions(work, job)
     if not found:
         return []
-    frame = Scene.load(work.root / mesh_stage.STAGE).frame
+    frame = Scene.load_frame(work.root / mesh_stage.STAGE)
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     sec = np.load(work.root / section_stage.STAGE / "section.npz")
     s, xy = c["s"], c["xy"]
@@ -259,12 +255,10 @@ def junction_checks(job: Job, work: WorkDir) -> list[validate.JunctionCheck]:
 
     out = []
     for m in junctions.mouths(found, s, xy, c["heading"], sec["half_left"], sec["half_right"], stubs=plan):
-        near = np.abs(s - m.station_m) <= m.s1 - m.s0 + 30.0
-        edge = float(sec["half_left" if m.side == "L" else "half_right"][near].max())
         j = m.junction
         label = (f"{j.get('name') or 'an unnamed road'} ({j['highway']}, {j['closure']}) at "
                  f"{m.station_m / 1000:.2f} km on the {j['side']}")
-        mouth = m.corridor().intersection(junctions.side_band(m, s, xy, edge + junctions.MOUTH_BAND_M))
+        mouth = junctions.mouth_area(m, s, xy, sec["half_left"], sec["half_right"])
         road = junctions.side_road(m, s, xy)
         stub = plan.get(j["id"])
         out.append(validate.JunctionCheck(label, to_ac(mouth), to_ac(road),
@@ -373,7 +367,7 @@ def bridge_checks(work: WorkDir) -> list[validate.BridgeCheck]:
     records = mesh_stage.built_bridges(work)
     if not records:
         return []
-    return bridges.checks(records, Scene.load(work.root / mesh_stage.STAGE).frame)
+    return bridges.checks(records, Scene.load_frame(work.root / mesh_stage.STAGE))
 
 
 def ramp_checks(job: Job, work: WorkDir) -> list[validate.JunctionCheck]:
@@ -383,7 +377,7 @@ def ramp_checks(job: Job, work: WorkDir) -> list[validate.JunctionCheck]:
     ramps = mesh_stage.built_ramps(work, job)
     if not ramps:
         return []
-    frame = Scene.load(work.root / mesh_stage.STAGE).frame
+    frame = Scene.load_frame(work.root / mesh_stage.STAGE)
     c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
     sec = np.load(work.root / section_stage.STAGE / "section.npz")
 
@@ -392,20 +386,12 @@ def ramp_checks(job: Job, work: WorkDir) -> list[validate.JunctionCheck]:
 
     out = []
     for r in ramps:
-        side = "L" if r["side"] == "left" else "R"
-        a, b = r["mouth"]["rows"]
-        rows = np.arange(a, b + 1)
-        half = sec["half_left" if side == "L" else "half_right"][rows]
-        sign = 1.0 if side == "L" else -1.0
-        nrm = np.column_stack([-np.sin(c["heading"][rows]), np.cos(c["heading"][rows])]) * sign
-        edge = c["xy"][rows] + nrm * half[:, None]
-        band = shapely.Polygon(np.vstack([edge, (edge + nrm * junctions.MOUTH_BAND_M)[::-1]])).buffer(0)
-        road = shapely.union(ramps_core.paved(r), shapely.Polygon(r["island"]["outline"]).buffer(0))
+        mouth = ramps_core.mouth_area(r, c["xy"], c["heading"], sec["half_left"], sec["half_right"])
         what = "gore" if r.get("fork") else "slip ramp"  # a shallow fork's gore stub (`core.forks`), or a ramp
         label = (f"{r.get('name') or 'an unnamed ' + ('road' if r.get('fork') else 'ramp')} ({r['highway']}, "
                  f"{r['closure']}, {what}) at {r['station_m'] / 1000:.2f} km on the {r['side']}")
         ramp, _ = ramps_core.check(r, c, sec, frame)
-        out.append(validate.JunctionCheck(label, to_ac(road.intersection(band)), to_ac(road), ramp))
+        out.append(validate.JunctionCheck(label, to_ac(mouth), to_ac(ramps_core.whole(r)), ramp))
     return out
 
 

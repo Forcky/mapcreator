@@ -42,6 +42,7 @@ car and the next in line may.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import math
 from collections.abc import Callable
@@ -756,15 +757,21 @@ def sight_lines(driveways: list[dict], c, section, ground: Callable | None = Non
     return shapely.MultiLineString(lines) if lines else None
 
 
+@functools.lru_cache(maxsize=1)
+def _sight_zone(lines: shapely.Geometry) -> shapely.Geometry:
+    """The ground a tree could block `lines` from. Kept, as the trees, ferns, shrubs and crops all ask for the same."""
+    zone = lines.buffer(SIGHT_CLEAR_M + SIGHT_CROWN_MAX_M, quad_segs=2)
+    shapely.prepare(zone)
+    return zone
+
+
 def sight_blocked(lines: shapely.Geometry, xy: np.ndarray, height: np.ndarray) -> np.ndarray:
     """Which trees (trunk `xy`, `height`) stand in the way of `sight_lines`: within SIGHT_CLEAR_M of one, and the
     crown's reach (SIGHT_CROWN_PER_M of its height, SIGHT_CROWN_MAX_M at most)."""
     if not len(xy):
         return np.zeros(0, bool)
     reach = SIGHT_CLEAR_M + np.minimum(SIGHT_CROWN_PER_M * np.asarray(height, float), SIGHT_CROWN_MAX_M)
-    zone = lines.buffer(SIGHT_CLEAR_M + SIGHT_CROWN_MAX_M, quad_segs=2)
-    shapely.prepare(zone)
-    out = shapely.contains_xy(zone, xy[:, 0], xy[:, 1])
+    out = shapely.contains_xy(_sight_zone(lines), xy[:, 0], xy[:, 1])
     idx = np.flatnonzero(out)
     if len(idx):
         out[idx] = shapely.distance(lines, shapely.points(xy[idx])) < reach[idx]
