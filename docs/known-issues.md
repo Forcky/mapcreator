@@ -705,8 +705,10 @@ Phase 1 of the kerbs and footpaths research (`docs/ac-format.md`, "Kerbs and foo
 
 ### Launceston's and the City of Perth's streets (kerbs, parking, street lights, Perth's trees)
 
-In use where the councils' mirror (`kerb_lines`) holds them. Built on St John Street in Launceston and Aberdeen Street and Kings Park Road in Perth on 26 Dec 2026; not yet driven in the game. With and without them: St John Street is kerbed for all 1.2 km, not 0.6 km, with 97 painted bays where there were none; Aberdeen Street has 119 bays, 102 of the city's trees and 80 lights at their own places; Kings Park Road, a divided road, is kerbed for 1.1 km where the rule left it bare.
+In use where the councils' mirror (`kerb_lines`) holds them. Built on St John Street in Launceston and Aberdeen Street and Kings Park Road in Perth on 26 Dec 2026, and driven in the game on 27 Dec: six of six AI cars finish, and the kerbs, bays and lines are flat and even. With and without them: St John Street is kerbed for all 1.2 km, not 0.6 km, with 97 painted bays where there were none; Aberdeen Street has 119 bays, 102 of the city's trees and 80 lights at their own places; Kings Park Road, a divided road, is kerbed for 1.1 km where the rule left it bare.
 
+- **Slip lanes at a divided road's side street end bluntly.** On Kings Park Road, Colin Street's slip lane runs back along the road, 11-15 m to its right. It's drawn as a side road, so it stops with a square end in the grass at 602 m, where the 95 m a side road gets run out. Between its opening and the next (684-708 m) there's no kerb, and the asphalt meets the grass. It comes from how side roads are drawn, not from the council's data.
+- **Some brick walls on Aberdeen Street** (near 160 m and 290 m) show stretched bricks in their lowest metre.
 - **Perth means the inner city.** The City of Perth's data stops at its boundary, and the suburbs are other councils'. They're built by the rules, as before.
 - **Launceston's street trees aren't the council's.** It publishes them with no licence, so they aren't used.
 - **Launceston's retaining walls** are drawn only where the ground stands above the road: on Forest Road and Trevallyn Road, 15 of the 48 recorded beside them. The rest hold the road up, or stand where the 2 m heights show no rise.
