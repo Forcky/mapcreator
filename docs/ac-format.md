@@ -87,6 +87,7 @@ A job with `"layouts": "both"` produces:
 | `FOOTBRIDGE_<n>_STEEL`, `RAILBRIDGE_<n>_STEEL` (a railing; a barrier's rail and the running rails), `RAILBRIDGE_<n>_BALLAST` | visual only | `rail`: `steel`; `ballast`: `ballast` |
 | `FOOTBRIDGE_<n>_ON_<MATERIAL>`, `RAILBRIDGE_<n>_ON_<MATERIAL>` (their approaches, on the ground), `PATH_UNDER_<n>_<MATERIAL>`, `RAILWAY_UNDER_<n>_<MATERIAL>` (under the route's bridges) | visual only | `path_asphalt`: `asphalt`, `path_ground`: `ground`, `bridge_concrete`: `kerb`, `ballast`, `rail` |
 | `RAILWAY_n` (railway lines and trams: beds, sleepers, rails, and the rails across a road), `XING_n` (a level crossing's signs, signals, booms and holding lines) | visual only | `track_timber`, `track_concrete`, `track_old`, `ballast`, `rail` (`steel`), `rail_rust`, `rail_flush`, `rail_flush_old` (see-through at their sides); `crossing`, `crossing_retro`, `crossing_paint`: `level_crossing` |
+| `RAILWIRE_WIRES_<cell>`, `RAILWIRE_POLES_<cell>` (the overhead wires over electric railways, see "Overhead wires over railways") | visual only | `rail_wire`, `rail_mast` |
 | `TRAMWIRE_WIRES_<cell>`, `TRAMWIRE_POLES_<cell>` (the overhead wires over trams, see "Overhead wires over trams") | visual only | `tram_wire`, `tram_pole` |
 | `1WALL_BANK_###`, `1WALL_BANK_U###` (steep cuttings beside the road, the face and an upright wall in it: see "Steep cuttings" below) (invisible, `isRenderable` 0) | solid barrier, as the other `1WALL_*` | |
 
@@ -411,7 +412,7 @@ Where the region has a vegetation map for the ground (TASVEG in Tasmania), the t
   - **In the arid look** the cut is red-orange rock and earth (`ground_cut_red`), the same material with another texture.
 - **Texture density:** the ground classes' textures are 1024 px (`textures.GROUND_COVER_PX`), 1.6 cm a texel at their 16 m repeat. At 512 px a forest floor on a 50-degree cutting was 5-7 cm a texel, in DXT1 blocks of 20-30 cm. Each class texture is about 0.5 MB deflated in each KN5 that uses it.
 - **No rows:** each class's texture repeats every 16 m, with patches small beside the repeat, and where grass grows its texture coordinates are warped by up to 4 m in long, smooth waves of world position (`mesh.warped_uv`). With one big patch every 8 m, the repeat lined tussocks up in faint rows across Lyell Highway's moorland plain, and until Dec 2026 made a checkerboard of far paddocks and lawns, and bands along the mown verge. The pasture's and the verge's textures (`ground`, `grass`) now have patches a quarter of the texture across at most (`textures.even_noise`), with as much green as before, since CSP's grass grows by the colour. The warp is a function of position alone, so meshes of a class meet without a seam. Forest, far canopy and bare ground grow no grass and aren't warped: warped coordinates deflate worse (about 3 MB more in each of Lyell Highway's KN5s if all its ground were).
-- **Without a map** (a mainland worker without the NVIS mirror, or a failed read) the terrain is one `terrain` material and Grass FX keeps CSP's defaults: the track is as before.
+- **Without a map** (a mainland worker without the NVIS mirror, or a failed read) the terrain is one `terrain` material and Grass FX keeps CSP's defaults. Driveways, side streets, car parks and sports grounds are paved and painted all the same: they come from other sources.
 
 #### The mainland's ground classes (`core/landcover.py`)
 
@@ -1676,6 +1677,17 @@ Over every electrified tram and light rail track within 120 m of the route. **Th
 - **On a bend** the supports stand closer, down to 6 m.
 - **Meshes and materials:** `TRAMWIRE_WIRES_<cell>` (`tram_wire`, to 350 m) and `TRAMWIRE_POLES_<cell>` (`tram_pole`, to 700 m), a 250 m square each, all visual only. A wire is drawn twice as thick as a real one, or it breaks into dashes.
 - **Files:** `03_section/tram_wires.json` has `supports` (`kind`: `span`, `centre` or `side`; `poles` and `holds`, the wires' places on it) and `wires`, each a list of places from support to support. The heights come from the finished ground, in the mesh stage. If the streets or buildings beside the road can't be read, there are none.
+
+## Overhead wires over railways (`core/rail_wires.py`)
+
+Over every electric railway track drawn within 250 m of the route. **The tracks and which of them are electric come from OpenStreetMap; the masts are placed by a rule,** measured on the 1,971 mapped ones that stand beside such a track (14 Dec 2026), and ATTRIBUTION.txt says so.
+
+- **Masts:** 3.2 m from the middle of the nearest track (half of the mapped ones are 2.9 to 3.5 m), 50 m apart (the middle case is 48 m, and half are 36 to 61 m), one either side of a pair of tracks (six in ten of the mapped ones have another straight across). Each has an arm over the track beside it. Three tracks or more have a beam across them, from a mast on one side to a mast on the other. Tracks over 7 m apart count as two lines.
+- **Wires:** the contact wire hangs 5.2 m above the rails, the nominal height in [ARTC's rolling stock standard WOS 01](https://extranet.artc.com.au/docs/eng/rolling-stock/procedures/WOS01.E.pdf). Over it a second wire sags between supports and holds it by droppers no more than 10 m apart; no span is over 75 m (both from TS 00103.3 of [Transport for NSW's standards](https://standards.transport.nsw.gov.au/)). The 1.3 m between the two at a mast is an estimate. The droppers are drawn within 120 m of the route.
+- **Clear of** roads, streets, driveways, tracks and buildings: a mast moves along the line to keep clear. None stand on a bridge, but the wires run across one shorter than a span. They stop at the route's own bridges and tunnels and at bridges over it, where no mast, arm or beam stands either (one metre clear), and where the line itself isn't drawn. Trees already keep 4 m off a track.
+- **On a bend** they stand closer, down to 20 m, so the wires stay within 0.6 m of the track's middle.
+- **Meshes and materials:** `RAILWIRE_WIRES_<cell>` (`rail_wire`, to 350 m) and `RAILWIRE_POLES_<cell>` (`rail_mast`, to 900 m), a 250 m square each, all visual only.
+- **Heights** come from the railway's bed as built, or from the bed beside the road at a level crossing. If the streets or buildings near the road can't be read, there are none.
 
 ## Closure props (`core/closures.py`)
 
