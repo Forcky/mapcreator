@@ -1223,7 +1223,7 @@ def _mainland_grass(epsg: int) -> Callable:
 
         import numpy as np
 
-        from mapcreator.core import landcover
+        from mapcreator.core import landcover, savanna
         from mapcreator.providers.dcceew import nvis
         from mapcreator.providers.silo import dry_country
 
@@ -1266,15 +1266,17 @@ def _mainland_grass(epsg: int) -> Callable:
         except Exception as e:  # noqa: BLE001 - WorldCover refines the classes at 10 m; NVIS still works
             log.warning("WorldCover unavailable for the ground classes (%s: %s)", type(e).__name__, e)
             cover, notes = None, notes + ["WorldCover unavailable"]
-        savanna_cover = landcover.savanna_cover(around, _latitude(centre_xy, epsg))
-        dry = (savanna_cover is None and not landcover.is_arid(share)
-               and dry_country.is_dry(*_middle(centre_xy, epsg)))
-        if dry:
+        lon, lat = _middle(centre_xy, epsg)
+        savanna_cover = landcover.savanna_cover(around, lat)
+        dry_climate = dry_country.is_dry(lon, lat)
+        dry = savanna_cover is None and not landcover.is_arid(share) and dry_climate
+        temperate = not dry_climate and lat <= savanna.SAVANNA_SOUTH_LAT
+        if dry or temperate and share > 0:  # where the climate decided the look, or what the arid classes are drawn as
             credits.append(dry_country.ATTRIBUTION)
         return landcover.RasterGroundMap(
             source.subgroups, worldcover=cover.classes if cover is not None else None, elevation=elevation,
             clum=clum.codes if clum is not None else None, states=tuple(states), arid_share=share,
-            savanna_cover=savanna_cover, dry=dry, attributions=tuple(credits), notes=tuple(notes))
+            savanna_cover=savanna_cover, dry=dry, temperate=temperate, attributions=tuple(credits), notes=tuple(notes))
 
     return ground
 
