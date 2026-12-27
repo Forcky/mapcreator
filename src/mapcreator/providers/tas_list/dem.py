@@ -19,6 +19,11 @@ depends on which release the source is. `release` reads it from the source:
 2. otherwise, for a local file, a sidecar beside it (`Tas_DEM.tif.json`, or `Tas_DEM.json`) holding
    `{"release": "YYYY-MM-DD"}`: for a mirror renamed without its date;
 3. otherwise the 2021 release (`DEM_DATE`), with one warning that it was assumed.
+
+**What isn't ground.** A bare-earth model should hold no buildings or trees, but the 2021 release has an 18 m cone in a
+level city block beside Macquarie Street, Hobart, where something tall wasn't filtered out. No rule tells such a cone
+from rock by its shape: the Tasman Peninsula's stacks and Queenstown's crags have the same one. So each is named in
+`NOT_GROUND` by its place, and `sample` reads the ground there from the ring round it (`_without`).
 """
 
 from __future__ import annotations
@@ -49,6 +54,13 @@ DEM_DATE = dt.date(2021, 8, 14)
 # Stations this close to the edge of a LiDAR footprint count as coarse: the DEM blends its sources there.
 EDGE_M = 20.0
 SIDECAR_KEY = "release"
+
+# What the model holds as ground and isn't: (easting, northing) of the middle and the radius to its foot, in metres.
+# Looked for on 27 Dec 2026 in 36 km² of Hobart and in Launceston, as lone peaks over 8 m; this is the only one.
+NOT_GROUND = (
+    (526720.0, 5251855.0, 15.0),  # a block beside Macquarie Street, Hobart: a 43 m peak on ground of 20 to 23 m
+)
+RING_POINTS = 48
 
 _ISO = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
 _DMY = re.compile(r"(?<!\d)(\d{2})-(\d{2})-(\d{4})(?!\d)")
@@ -130,11 +142,37 @@ class TasDem(BlockRaster):
         # region's undated `TAS_DEM`).
         self.attributions = (attribution(self.dem_date),)
 
+    def sample(self, x, y) -> np.ndarray:
+        """The heights, less what the model holds as ground and isn't (`NOT_GROUND`)."""
+        return _without(super().sample(x, y), x, y, super().sample)
+
     def lidar_mask(self, xy: np.ndarray) -> np.ndarray:
         return lidar_mask(xy, self._cache_dir, self._user_agent, self.dem_date)
 
     def surveys(self, xy: np.ndarray, *, around: np.ndarray | None = None) -> list[list[dict]]:
         return surveys(xy, self._cache_dir, self._user_agent, around=around, dem_date=self.dem_date)
+
+
+def _without(z: np.ndarray, x, y, sample, places=NOT_GROUND) -> np.ndarray:
+    """`z`, the heights at (x, y), with each of `places` taken off: inside its foot a height is at most the
+    ground's as the ring round the foot has it, each point of the ring weighing by 1/distance² (for a circle that's the
+    smoothest surface through its rim, and it meets the model there without a step). `sample` reads the model. Never
+    raised, so a release without the peak keeps its own ground; left alone where the ring isn't read."""
+    x, y = np.broadcast_arrays(np.asarray(x, dtype=float), np.asarray(y, dtype=float))
+    turn = np.arange(RING_POINTS) * 2 * np.pi / RING_POINTS
+    for e, n, r in places:
+        inside = np.hypot(x - e, y - n) < r
+        if not inside.any():
+            continue
+        ring = np.column_stack([e + r * np.cos(turn), n + r * np.sin(turn)])
+        rim = sample(ring[:, 0], ring[:, 1])
+        if not np.isfinite(rim).all():
+            continue
+        d2 = np.maximum((x[inside][:, None] - ring[:, 0]) ** 2 + (y[inside][:, None] - ring[:, 1]) ** 2, 1e-6)
+        ground = (rim / d2).sum(axis=1) / (1 / d2).sum(axis=1)
+        z = np.array(z, dtype=float)
+        z[inside] = np.fmin(z[inside], ground)
+    return z
 
 
 def _box(xy: np.ndarray) -> tuple[float, float, float, float]:

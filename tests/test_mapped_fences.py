@@ -1,15 +1,18 @@
 """Mapped fences, walls and hedges (`core.mapped_fences`): what each is, where it stands and how it's drawn; and OSM's from
 the index."""
 
+import io
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import shapely
+from PIL import Image
 from pyproj import Transformer
 
 from mapcreator import config
-from mapcreator.core import fences
+from mapcreator.core import fences, textures
 from mapcreator.core import mapped_fences as mf
 from mapcreator.core.scene import LocalFrame, Scene
 from mapcreator.pipeline import mesh_stage
@@ -252,3 +255,32 @@ def test_a_source_that_fails_costs_the_fences_not_the_track():
         built, wires = mesh_stage._mapped_fences(region, None, C, SEC, None, FRAME, "vic", [], zones=[],
                                                  blocked=np.zeros(len(S), bool))
         assert not built.meshes and not built.lines and not wires
+
+
+def test_bars_and_pickets_keep_their_share_of_the_fence_at_every_size_of_the_texture():
+    """A cut-out is drawn where it's at least half solid, so bars averaged into the gaps between them were gone from 40 m."""
+    material = mf.Built(meshes=[SimpleNamespace(material=mf.OPEN)]).materials[mf.OPEN]
+    im = mf.texture(mf.OPEN)
+    sizes = [_alpha(textures.to_dds(im, "DXT5", uprights=u)) for u in (material.uprights, None)]
+    band = {look: sum(mf._bands(mf.OPEN)[(look, 0)]) / 2 for look in (mf.BARS, mf.PICKET)}
+    for look, share in ((mf.BARS, 0.215), (mf.PICKET, 0.6)):
+        for a in sizes[0][:7]:
+            assert (a[int(band[look] * len(a))] >= 128).mean() == pytest.approx(share, abs=0.09)
+    assert not (sizes[1][5][int(band[mf.BARS] * 32)] >= 128).any()  # as it was, and as chain link still is
+    mesh = sum(mf._bands(mf.OPEN)[(mf.MESH, 0)]) / 2
+    for a, b in zip(sizes[0][:7], sizes[1][:7], strict=True):
+        assert (a[int(mesh * len(a))] == b[int(mesh * len(b))]).all()
+
+
+def _alpha(dds: bytes) -> list[np.ndarray]:
+    """How solid each pixel of each size in a DXT5 DDS is."""
+    side, sizes, at = int.from_bytes(dds[12:16], "little"), int.from_bytes(dds[28:32], "little"), 128
+    out = []
+    for i in range(sizes):
+        px = max(4, side >> i)
+        head = bytearray(dds[:128])
+        head[12:16] = head[16:20] = px.to_bytes(4, "little")
+        head[28:32] = (1).to_bytes(4, "little")
+        out.append(np.asarray(Image.open(io.BytesIO(bytes(head) + dds[at:at + px * px])))[..., 3])
+        at += px * px
+    return out

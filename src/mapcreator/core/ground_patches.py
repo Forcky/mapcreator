@@ -29,8 +29,10 @@ import shapely.affinity
 from scipy.spatial import cKDTree
 
 from mapcreator.core.along import Along
+from mapcreator.core.in_parts import in_parts
 from mapcreator.core.mesh import orient_up
 from mapcreator.core.scene import MAX_VERTICES, Z_SIGN, LocalFrame, Mesh
+from mapcreator.core.unique_rows import unique_rows
 
 GROUND = ("1GRASS_V", "1GRASS_T")  # the verge's and terrain's meshes
 GRID_M = 4.0  # between a patch's inner points
@@ -57,7 +59,8 @@ def _grid_lines(area: shapely.Geometry) -> list[shapely.Geometry]:
     ys = np.arange(np.floor(y0 / GRID_M), np.ceil(y1 / GRID_M) + 1) * GRID_M
     lines = [shapely.LineString([(x, y0 - 1), (x, y1 + 1)]) for x in xs]
     lines += [shapely.LineString([(x0 - 1, y), (x1 + 1, y)]) for y in ys]
-    return [g for g in shapely.intersection(np.array(lines, dtype=object), area) if not g.is_empty]
+    within = in_parts(lambda some: shapely.intersection(some, area), np.array(lines, dtype=object), rows=50)
+    return [g for g in within if not g.is_empty]
 
 
 def _triangles(faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -170,8 +173,8 @@ def cut(meshes: list[Mesh], patches: Sequence, frame: LocalFrame, ground: Callab
     flat = corners.reshape(-1, 2).copy()
     near = np.isfinite(far)
     flat[near] = olds[at[near]]
-    nodes, node = np.unique(np.round(flat, 5), axis=0, return_inverse=True)
-    node = node.reshape(-1, 3)
+    nodes, node = unique_rows(np.rint(flat * 1e5).astype(np.int64), return_inverse=True)
+    nodes, node = nodes / 1e5, node.reshape(-1, 3)
 
     # Everything a piece's corner had in the old ground, from the old triangle it was in.
     p = nodes[node]
@@ -211,7 +214,7 @@ def cut(meshes: list[Mesh], patches: Sequence, frame: LocalFrame, ground: Callab
             join = np.flatnonzero(shapely.dwithin(road, q, JOIN_M))
             if len(join):
                 away = from_road(q[join])[0]
-                on = shapely.get_coordinates(shapely.shortest_line(q[join], road))[1::2]
+                on = shapely.get_coordinates(in_parts(lambda some: shapely.shortest_line(some, road), q[join]))[1::2]
                 edge = built(on)
                 own = np.asarray(getattr(patches[k], which)(on[:, 0] + frame.e0, on[:, 1] + frame.n0), float) - frame.h0
                 step = np.where(np.isfinite(edge) & np.isfinite(own), edge - own, 0.0)
@@ -309,13 +312,17 @@ def _nearest_on(area: shapely.Geometry) -> Callable:
     tree = shapely.STRtree(stretches)
     shapely.prepare(area)
 
+    def ask(points):
+        (_, k), d = tree.query_nearest(points, return_distance=True, all_matches=False)  # one for each point
+        return np.column_stack([k, d])
+
     def nearest(points):
         far, at = np.zeros(len(points)), shapely.get_coordinates(points)
         outside = np.flatnonzero(~shapely.intersects(area, points))
         if len(outside):
-            (which, k), d = tree.query_nearest(points[outside], return_distance=True, all_matches=False)
-            far[outside[which]] = d
-            at[outside[which]] = shapely.get_coordinates(shapely.shortest_line(points[outside[which]], stretches[k]))[1::2]
+            k, d = in_parts(ask, points[outside]).T
+            far[outside] = d
+            at[outside] = shapely.get_coordinates(shapely.shortest_line(points[outside], stretches[k.astype(int)]))[1::2]
         return far, at
 
     return nearest
@@ -355,7 +362,7 @@ def _parts(name: str, material: str, pos: np.ndarray, tri: np.ndarray, uv: np.nd
         flip = (t2 != t).any(axis=1)
         u = np.where(flip[:, None, None], u[:, [0, 2, 1]], u)
         key = np.column_stack([t2.ravel(), np.round(u.reshape(-1, 2) * 1e4).astype(np.int64)])
-        _, first, again = np.unique(key, axis=0, return_index=True, return_inverse=True)
+        _, first, again = unique_rows(key, return_index=True, return_inverse=True)
         at = t2.ravel()[first]
         m = Mesh(name + (f"_{i // room}" if len(tri) > room else ""), material, pos[at].astype(np.float32),
                  normal[at].astype(np.float32), u.reshape(-1, 2)[first].astype(np.float32), again.reshape(-1, 3))

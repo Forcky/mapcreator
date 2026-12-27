@@ -1,5 +1,5 @@
-"""Silos, tanks, towers and wind turbines (`core.landmarks`), the ground under far ones (`core.far_ground`), the nodes
-their rotors turn on, and the providers that map them."""
+"""Silos, tanks, towers and wind turbines (`core.landmarks`), the nodes their rotors turn on, and the providers that map
+them."""
 
 import json
 from types import SimpleNamespace
@@ -230,39 +230,6 @@ def test_a_rotor_survives_the_scene_and_has_a_node_of_its_own_in_the_kn5(tmp_pat
     assert any("flat tree" in p for p in rep.passed)
 
 
-# ----- the far ground -----
-
-@pytest.mark.parametrize("out_m", [1200.0, 1600.0, 1601.0, 1687.0, 1689.0])
-def test_the_far_ground_is_there_where_its_coarse_ring_has_no_room(out_m):
-    """Dec 2026: a landmark some 1,100 to 1,190 m off lost it, and every far landmark with it."""
-    far = far_ground.plan(road(), out_m, flat, flat, lambda e, n: np.zeros(np.shape(e), bool),
-                          lambda e, n: np.zeros(np.shape(e), bool))
-    e, n = at(500, out_m - 200.0)
-    assert np.isfinite(far.height(e, n)).all()
-
-
-def test_the_far_ground_starts_under_the_tracks_own_and_reaches_the_landmarks():
-    def hills(e, n):
-        return 40.0 * np.sin((np.asarray(e) - E0) / 700.0)
-
-    xy = road()
-    far = far_ground.plan(xy, 3000.0, hills, hills, lambda e, n: np.asarray(n) > N0 + 1500,
-                          lambda e, n: np.asarray(n) < N0 - 1500)
-    c = far.pts[far.tri].mean(axis=1)
-    d = shapely.distance(shapely.LineString(xy), shapely.points(c))
-    assert d.min() >= reach.TERRAIN_M - far_ground.TUCK_M - 1.0 and d.max() > 2800.0
-    assert set(far.kind) == set(far_ground.MATERIALS)
-    e, n = at(1000, 2000)
-    assert far.height(e, n)[0] == pytest.approx(hills(e, n), abs=3.0)
-    ms = far_ground.meshes(far, FRAME)
-    assert sum(len(m.triangles) for m in ms) == len(far.tri)
-    for m in ms:
-        m.validate()
-        p, t = m.positions.astype(float), m.triangles
-        assert (np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])[:, 1] >= 0).all()
-        assert not m.cast_shadows and not m.name[:1].isdigit()  # never physics
-
-
 # ----- the stage -----
 
 def stage_inputs():
@@ -281,11 +248,26 @@ def test_the_stage_builds_what_is_mapped_and_credits_only_what_it_used(tmp_path)
                              landmarks=lambda bbox, s: [lm.Landmark(lm.TANK, at(300, 60), source="A")],
                              landmarks_attributions={"A": OSM, "B": OSM_LANDMARKS})
     credits = []
-    meshes, summary, near = scenery_stage._landmarks(region, None, job, c, sec, dem, FRAME, tmp_path, credits, None, [])
+    meshes, summary, near = scenery_stage._landmarks(region, None, job, c, sec, dem, FRAME, tmp_path, credits, None, [], None)
     assert meshes and credits == [OSM] and len(near) == 1
     assert summary["placed"] == 1 and summary["size_estimated"] == 1
     kept = json.loads((tmp_path / scenery_stage.LANDMARKS).read_text())
     assert kept["drawn"][0]["estimated"] == ["diameter", "height"]
+
+
+def test_a_turbine_of_no_known_size_in_a_town_is_left_out():
+    unsized, sized = lm.Landmark(lm.TURBINE, at(0, 0)), lm.Landmark(lm.TURBINE, at(50, 0), rotor=90.0)
+    mast = lm.Landmark(lm.MAST, at(0, 50))
+    found = [unsized, sized, mast]
+    street = np.array([at(15.0 * k, 40.0) for k in range(lm.TOWN_BUILDINGS)])
+    assert lm.out_of_town(found, street) == [sized, mast]
+    assert lm.out_of_town(found, street[1:]) == lm.out_of_town(found, np.zeros((0, 2))) == found
+    # Past the buildings read, by the far ground there.
+    pts = np.array([at(x, y) for x, y in ((-90, -90), (90, -90), (0, 90), (900, 0), (990, 0), (900, 90))])
+    far = far_ground.FarGround(pts, np.zeros(6), np.array([[0, 1, 2], [3, 4, 5]]),
+                               np.array([far_ground.MATERIALS.index(far_ground.TOWN), 0]))
+    assert far.town(*at(0, 0)).all() and not far.town(*at(930, 30)).any() and not far.town(*at(0, 5000)).any()
+    assert lm.out_of_town(found, np.zeros((0, 2)), far.town) == [sized, mast]
 
 
 def test_a_source_that_fails_or_has_nothing_costs_the_track_nothing(tmp_path):
@@ -297,21 +279,18 @@ def test_a_source_that_fails_or_has_nothing_costs_the_track_nothing(tmp_path):
 
     for landmarks, summary in ((None, {}), (lambda b, s: [], {}), (broken, {"source": "unavailable"})):
         region = SimpleNamespace(epsg=28355, to_lonlat=australia(55).to_lonlat, landmarks=landmarks)
-        assert scenery_stage._landmarks(region, None, job, c, sec, dem, FRAME, tmp_path, [], None, []) == ([], summary, [])
+        assert scenery_stage._landmarks(region, None, job, c, sec, dem, FRAME, tmp_path, [], None, [], None) == ([], summary, [])
         assert not (tmp_path / scenery_stage.LANDMARKS).exists()
 
 
-def test_far_landmarks_are_left_out_when_the_ground_under_them_cannot_be_read(tmp_path, monkeypatch):
+@pytest.mark.parametrize("country, kinds", [(False, {lm.TANK: 1}), (True, {lm.TANK: 1, lm.TURBINE: 1})])
+def test_far_landmarks_stand_on_the_far_ground_and_are_left_out_without_it(tmp_path, country, kinds):
     job, c, sec, dem = stage_inputs()
-
-    def broken(*a):
-        raise OSError("down")
-
-    monkeypatch.setattr(scenery_stage, "_far_country", broken)
-    region = SimpleNamespace(epsg=28355, to_lonlat=australia(55).to_lonlat, landmarks=lambda b, s: [lm.Landmark(lm.TURBINE, at(300, 3000)),
-                                                                 lm.Landmark(lm.TANK, at(300, 60))])
-    _, summary, _ = scenery_stage._landmarks(region, None, job, c, sec, dem, FRAME, tmp_path, [], None, [])
-    assert summary["by_kind"] == {lm.TANK: 1}
+    region = SimpleNamespace(epsg=28355, to_lonlat=australia(55).to_lonlat, landmarks=lambda b, s: [
+        lm.Landmark(lm.TURBINE, at(300, 3000)), lm.Landmark(lm.TANK, at(300, 60))])
+    far = scenery_stage.Country(SimpleNamespace(height=flat, town=lambda e, n: np.zeros(1, bool)), flat) if country else None
+    _, summary, _ = scenery_stage._landmarks(region, None, job, c, sec, dem, FRAME, tmp_path, [], None, [], far)
+    assert summary["by_kind"] == kinds
 
 
 # ----- providers -----

@@ -37,6 +37,7 @@ RAIL, CONCRETE, WIRE = (road_survey.CODES[k] for k in (road_survey.RAIL, road_su
 PROBE_BEYOND_EDGE_M = 7.0
 DROP_M = 2.0
 RAIL_OFFSET_M = 1.0  # from the road edge, on the verge
+SIDE_ROAD_CLEAR_M = 0.5  # and at least this far from a side road's edge, wherever it stands
 # Sample points per rail mesh: the visual rail has 10 vertices a sample, so this stays well under 65,535.
 MAX_RAIL_POINTS = 4000
 VERGE_FALL = 0.06
@@ -123,6 +124,20 @@ def clear_mouths(masks: dict[str, np.ndarray], mouths: dict[str, np.ndarray], s:
         out[side] = kept
         removed[side] = round(float((mask & ~kept).sum() * step), 1)
     return out, removed
+
+
+def rail_places(xy, heading, half_l, half_r, behind: dict | None = None) -> dict[str, np.ndarray]:
+    """Where a rail stands, or would, at each station on each side: RAIL_OFFSET_M beyond the road's edge, or where
+    `behind` (as `guard_rails` takes it) puts it."""
+    nrm = np.column_stack([-np.sin(heading), np.cos(heading)])
+    out = {}
+    for side, sign, half in (("L", 1.0, half_l), ("R", -1.0, half_r)):
+        beyond = np.full(len(half), RAIL_OFFSET_M)
+        if behind is not None:
+            off = np.asarray(behind[side][0], float)
+            beyond = np.where(np.isfinite(off), off, beyond)
+        out[side] = np.asarray(xy, float) + nrm * (sign * (np.asarray(half, float) + beyond))[:, None]
+    return out
 
 
 def guard_rails(s, xy, z, heading, half_l, half_r, slope_l, slope_r, dem_sample, frame: LocalFrame,
