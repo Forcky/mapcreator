@@ -1092,7 +1092,7 @@ def _trace(last: list[np.ndarray], ds: list[float], offsets, offset_rings, slope
     last_d = 0.0
     prev, prev_d = last, 0.0
     for d, cur, rings in zip(ds, offsets, offset_rings):
-        if cur is None:
+        if not rings:  # nothing left, or a sliver too thin to have an outline
             break
         if _matches(last, last_d, rings, d):
             prev, prev_d = rings, d
