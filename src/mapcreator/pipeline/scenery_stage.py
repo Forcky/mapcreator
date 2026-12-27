@@ -740,7 +740,7 @@ def _power(region, settings: Settings, xy: np.ndarray, half: float, dem, frame, 
     edge, station = scenery.edge_distance(sxy, xy, c["heading"], sec["half_left"], sec["half_right"])
     s_m = c["s"][station] if len(sxy) else np.zeros(0)
     near_grid = (s_m < power.GRID_ZONE_M) | (s_m > float(c["s"][-1]) - power.GRID_ZONE_M)
-    built, info = power.meshes(p, dem.sample, frame, edge, near_grid)
+    built, info = power.meshes(p, dem.sample, frame, edge, near_grid, scenery.road_heights(xy, c["z"], half))
     if p.spans:
         attributions.append(region.power_attribution)
         if region.power_attribution.licence.startswith("ODbL"):

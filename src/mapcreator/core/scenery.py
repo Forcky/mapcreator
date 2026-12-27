@@ -162,6 +162,9 @@ def band_share(d: np.ndarray) -> np.ndarray:
     return share
 
 
+ROAD_PAD_M = 5.0  # beyond its edge, the road is still under a wire whose points are up to 10 m apart
+
+
 # -- trunk colliders ---------------------------------------------------------
 
 def edge_distance(xy: np.ndarray, centre_xy: np.ndarray, heading: np.ndarray, half_left: np.ndarray,
@@ -173,6 +176,18 @@ def edge_distance(xy: np.ndarray, centre_xy: np.ndarray, heading: np.ndarray, ha
     nrm = np.column_stack([-np.sin(heading[i]), np.cos(heading[i])])
     left = ((xy - centre_xy[i]) * nrm).sum(axis=1) > 0
     return d - np.where(left, half_left[i], half_right[i]), i
+
+
+def road_heights(centre_xy: np.ndarray, z: np.ndarray, half_m: float):
+    """The road's height at points (e, n), as a function: its nearest station's, within `half_m` of the centreline and
+    ROAD_PAD_M, else NaN."""
+    tree = cKDTree(centre_xy)
+
+    def at(e, n):
+        d, i = tree.query(np.column_stack([np.ravel(e), np.ravel(n)]), distance_upper_bound=half_m + ROAD_PAD_M)
+        return np.where(np.isfinite(d), np.append(z, np.nan)[i], np.nan).reshape(np.shape(e))
+
+    return at
 
 
 def trunk_colliders(xy: np.ndarray, ground: np.ndarray, radius: np.ndarray, edge_m: np.ndarray,
