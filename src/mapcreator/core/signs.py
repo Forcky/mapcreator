@@ -47,7 +47,8 @@ so from the route you see its back beside the closure; a closure's own signs and
 - **Beside a side road:** `SIDE_OFFSET_M` beyond its carriageway at the node (further out where its stub's paved
   edge is wider, by at most `SIDE_WIDER_M`), and outside its stub's paved outline, flares included, by
   `SIDE_CLEAR_M`, which keeps it clear of the closure's tape and boards (they reach `stub_closures.VERGE_SPAN_M` onto
-  the verge); outside every other side road's and driveway's, and clear of the route's edge by `SIGN_OFFSET_M`. One
+  the verge); outside every other side road's and driveway's, clear of the route's edge by `SIGN_OFFSET_M`, and off the
+  road as built by `ROAD_CLEAR_M` (between two side roads that leave together it's paved, in neither's outline). One
   that can't stand there moves out along the side road by at most `MAX_SHIFT_M`. Only on a side road with a stub:
   one left out (or never drawn) gets none, nor a ONE WAY facing it.
 - **Posts:** a sign within `SNAP_M` of a signal, mast or blade post (`signals.Built.posts`) goes on that post, as
@@ -103,6 +104,7 @@ SIGN_OFFSET_M = 1.0  # beyond the route's edge, as the blades' own posts (`signa
 SIDE_OFFSET_M = 1.5  # beyond a side road's carriageway
 SIDE_CLEAR_M = 1.3  # outside a stub's paved outline: past the closure's lines, which reach 1 m onto the verge
 SIDE_WIDER_M = 3.0  # a stub's paved edge may lie this much beyond its mapped width: the sign moves out with it
+ROAD_CLEAR_M = 0.5  # off the road as built
 MAX_SHIFT_M = 15.0  # how far a sign may move to stand clear (`signals.MAX_SHIFT_M`)
 STEP_M = 0.5
 SNAP_M = 1.0  # a sign this near a post goes on it
@@ -573,12 +575,18 @@ def _divided(net: _Net, k: int) -> bool:
 
 
 def divided_at(g, p, travel, tags: dict, reach: float = DIVIDED_M) -> bool:
-    """Is a road with these `tags`, driven along `travel` at the point `p`, one carriageway of a divided road: is
+    """Whether `_opposite` finds the road's other carriageway at the point `p`: is a road with these `tags`, driven along `travel` at the point `p`, one carriageway of a divided road: is
     there a road of the same name (or ref) in the graph `g` (`osm_graph.RoadGraph`), one-way the other way, within
     `reach`? Its ONE WAY signs (`_divided`) and its kerbs' width (`divided_carriageway`, `core.kerbs`) both ask."""
+    return bool(_opposite(g, p, travel, tags, reach))
+
+
+def _opposite(g, p, travel, tags: dict, reach: float) -> list[int]:
+    """The graph's segments that are the other carriageway of the road at `p` (`divided_at`)."""
     keys = {(key, tags[key]) for key in ("name", "ref") if tags.get(key)}
     if not keys or not len(g.seg_a):
-        return False
+        return []
+    out = []
     p = np.asarray(p, float)
     t = _unit(travel)
     xy = np.asarray(g.xy, float)
@@ -595,8 +603,8 @@ def divided_at(g, p, travel, tags: dict, reach: float = DIVIDED_M) -> bool:
             continue
         drive = _unit(ab[j]) if fwd else -_unit(ab[j])
         if float(drive @ t) < -0.5:
-            return True
-    return False
+            out.append(j)
+    return out
 
 
 DIVIDED_STEP_M = 20.0  # a way is asked about every this far along it (`divided_carriageway`)
@@ -627,6 +635,19 @@ def divided_carriageway(g, xy, tags: dict) -> bool:
         p = xy[i] + (xy[i + 1] - xy[i]) * f
         votes += divided_at(g, p, xy[i + 1] - xy[i], tags)
     return 2 * votes >= len(at)
+
+
+def other_carriageway(g, xy, tags: dict) -> list[list[list[float]]]:
+    """The lines of the road's other carriageway beside a way drawn by `xy` (one `divided_carriageway` says is divided):
+    its segments within DIVIDED_M of points DIVIDED_STEP_M apart, each once."""
+    xy = np.asarray(xy, float)
+    s = cumulative(xy)
+    found: dict[int, None] = {}
+    for m in np.linspace(0.0, float(s[-1]), max(int(s[-1] // DIVIDED_STEP_M), 1) + 1).tolist():
+        i = int(np.clip(np.searchsorted(s, m, side="right") - 1, 0, len(xy) - 2))
+        p = xy[i] + (xy[i + 1] - xy[i]) * (m - s[i]) / max(s[i + 1] - s[i], 1e-9)
+        found.update(dict.fromkeys(_opposite(g, p, xy[i + 1] - xy[i], tags, DIVIDED_M)))
+    return [np.round(np.asarray(g.xy, float)[[g.seg_a[j], g.seg_b[j]]], 2).tolist() for j in sorted(found)]
 
 
 def _turn_bans(net: _Net, bans: Sequence[dict], nodes: Sequence[dict], length: float, out: dict) -> None:
@@ -1120,7 +1141,7 @@ def build(found: dict, road: signals._Road, frame: LocalFrame, *, mouths: dict |
             places = [(1.0, outs), (-1.0, outs)]
         for lateral, faces in places:
             got = _beside(line, float(rec.get("d_m") or 0.0), m.half_m, lateral, FACES[kind][2], faces, registry,
-                          keep, tree, half_max, height)
+                          keep, tree, half_max, height, road_height=road_height)
             if got is None:
                 left_out(rec, "no_clear_place")
                 continue
@@ -1189,7 +1210,17 @@ def _at(line: np.ndarray, d: float) -> tuple[np.ndarray, np.ndarray]:
     return line[i] + t * (d - s[i]), t
 
 
-def _beside(line, d0, half, lateral, h_sign, faces, registry: _Posts, keep, tree, half_max, height, top=None):
+def _on_road(xy: np.ndarray, road_height: Callable | None) -> np.ndarray:
+    """Which of the points have the road as built (`road_height`: NaN off it) under them or within ROAD_CLEAR_M."""
+    if road_height is None or not len(xy):
+        return np.zeros(len(xy), bool)
+    round_it = np.array([[0.0, 0.0], [1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]]) * ROAD_CLEAR_M
+    at = (xy[:, None, :] + round_it[None]).reshape(-1, 2)
+    return np.isfinite(road_height(at[:, 0], at[:, 1])).reshape(len(xy), -1).any(axis=1)
+
+
+def _beside(line, d0, half, lateral, h_sign, faces, registry: _Posts, keep, tree, half_max, height, top=None,
+            road_height=None):
     """A post beside a side road (module docstring): `lateral` +1 on the left of its outward line, -1 on the right,
     from `d0` metres out, moving out by at most MAX_SHIFT_M; with room for a sign `h_sign` tall facing each of
     `faces` (+1 outwards, -1 back towards the route). Returns (post, bottom, outward direction there) or None."""
@@ -1199,13 +1230,13 @@ def _beside(line, d0, half, lateral, h_sign, faces, registry: _Posts, keep, tree
         p, t = _at(line, d)
         across = np.array([-t[1], t[0]]) * lateral
         # The nearest place out from the side road's line that's clear of its paved outline (a stub can be wider than
-        # its mapped width), by at most SIDE_WIDER_M more.
-        q = None
-        for x in np.arange(half + SIDE_OFFSET_M, half + SIDE_OFFSET_M + SIDE_WIDER_M + 1e-9, STEP_M / 2):
-            c = p + across * x
-            if keep is None or not shapely.contains_xy(keep, c[0], c[1]):
-                q = c
-                break
+        # its mapped width) and of the road as built, by at most SIDE_WIDER_M more.
+        beyond = half + SIDE_OFFSET_M
+        out = p + across * np.arange(beyond, beyond + SIDE_WIDER_M + 1e-9, STEP_M / 2)[:, None]
+        if keep is not None:
+            out = out[~shapely.contains_xy(keep, out[:, 0], out[:, 1])]
+        out = out[~_on_road(out, road_height)]
+        q = out[0] if len(out) else None
         ok = q is not None
         if ok:
             gap, i = tree.query(q)
@@ -1225,6 +1256,16 @@ def _beside(line, d0, half, lateral, h_sign, faces, registry: _Posts, keep, tree
                     return got[0], got[1], t
         d += STEP_M
     return None
+
+
+def zebra_rows(stations: Sequence[float], s) -> np.ndarray:
+    """The road's rows under the zebras at `stations`, and the one outside each end: no centre line there."""
+    s = np.asarray(s, float)
+    out = np.zeros(len(s), bool)
+    for at in stations:
+        lo, hi = at - ZEBRA_LENGTH_M / 2, at + ZEBRA_LENGTH_M / 2
+        out[max(int(np.searchsorted(s, lo, side="right")) - 1, 0):int(np.searchsorted(s, hi)) + 1] = True
+    return out
 
 
 def _zebra(b: signals._Builder, centre, along, width: float, road_height, expect: float | None) -> int:

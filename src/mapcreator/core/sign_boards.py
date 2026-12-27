@@ -49,10 +49,13 @@ RETRO_MATERIAL = "sign_board_retro"
 TEXTURE = "sign_boards"
 MESH_PREFIX = "SIGN_BOARD"
 REPLACED = frozenset({"give_way", "stop", *signs.BAN_KINDS})  # `core.signs`' kinds
+YIELDS = {"R1-1": "stop", "R1-2": "give_way"}
 BANS = {"R2-6(L)": "no_left_turn", "R2-6(R)": "no_right_turn", "R2-5": "no_u_turn"}  # the same signs, by code
-SAME_BAN_M = 30.0  # OSM gives a ban's junction, not its sign: a real sign this near it, for the same traffic, is that ban's
+SAME_BAN_M = 30.0  # OSM gives a ban's junction or a give way's node, not its sign: a real one this near it, for the same
+# traffic, is the same
 SAME_BAN_DEG = 45.0
 YIELDING = frozenset({"R1-1", "R1-2", "R1-3"})
+AT_AN_END = frozenset({"R1-1", "R1-2"})  # stop and give way: a side road's, unless the record says who reads it
 SIDE_REACH_M = 40.0  # a side road's sign this far, along it, from the route
 POST_TOP_M = 4.2  # a diamond and two plates
 APART_M = 1.5  # along the road, between posts of different signs
@@ -497,34 +500,36 @@ def without_replaced(doc: dict, complete: shapely.Geometry | None) -> dict:
 
 
 def without_doubled(doc: dict, boards: Sequence[Board], heading) -> dict:
-    """`core.signs`' signs without the turn bans that one of the authority's own signs (`boards`) already shows the same
+    """`core.signs`' signs without the turn bans, stop and give way signs that one of the authority's own signs (`boards`) already shows the same
     traffic. For where its list isn't complete, so that OSM's others stay."""
     real = []
     for b in boards:
         q = b.placed
-        kind = BANS.get(q.sign.kind)
+        kind = BANS.get(q.sign.kind) or YIELDS.get(q.sign.kind)
         if kind is None:
             continue
+        same = frozenset(YIELDS.values()) if kind in YIELDS.values() else frozenset({kind})  # a stop for a give way too
         if q.sign.faces is not None:  # a compass bearing, towards the traffic it's for
             travel = np.radians(270.0 - q.sign.faces)
         elif b.junction is None:
             travel = float(heading[q.station]) + (0.0 if q.facing > 0 else np.pi)
         else:
             continue
-        real.append((kind, q.sign.xy, travel))
+        real.append((same, q.sign.xy, travel))
 
     def shown(r: dict) -> bool:
-        return any(r["kind"] == kind and np.hypot(r["xy"][0] - xy[0], r["xy"][1] - xy[1]) <= SAME_BAN_M
-                   and np.cos(r["travel"] - travel) >= np.cos(np.radians(SAME_BAN_DEG)) for kind, xy, travel in real)
+        return any(r["kind"] in same and np.hypot(r["xy"][0] - xy[0], r["xy"][1] - xy[1]) <= SAME_BAN_M
+                   and np.cos(r["travel"] - travel) >= np.cos(np.radians(SAME_BAN_DEG)) for same, xy, travel in real)
 
-    return {**doc, "signs": [r for r in doc.get("signs") or [] if r["kind"] not in signs.BAN_KINDS or not shown(r)]}
+    return {**doc, "signs": [r for r in doc.get("signs") or [] if r["kind"] not in REPLACED or not shown(r)]}
 
 
 def sort_out(signs_: Sequence[Sign], s, xy, heading, sides: dict, others=(), oneway=None,
-             no_yield=None) -> tuple[list[Board], dict]:
+             no_yield=None, divided=None) -> tuple[list[Board], dict]:
     """The boards to put up from the authority's records, on the route and on its side roads (`sides`: junction id ->
     the side road's line, outwards from the route), and a count of those left out. `no_yield`: the stations on a highway,
-    where a sign to give way is for a slip lane beside it that nothing here tells apart."""
+    where a sign to give way is for a slip lane beside it that nothing here tells apart. `divided` as
+    `posted_signs.match` takes it."""
     count = {"at_ends": 0, "not_drawn": 0, "not_drawn_by_kind": {}, "plates_alone": 0}
     mine = [r for r in signs_ if r.kind not in posted_signs.BOARD]
     route = shapely.LineString(np.asarray(xy, float)) if len(xy) > 1 else None
@@ -543,10 +548,13 @@ def sort_out(signs_: Sequence[Sign], s, xy, heading, sides: dict, others=(), one
             at = shapely.Point(q.sign.xy)
             if q.sign.kind in YIELDING and no_yield is not None and no_yield[q.station]:
                 return False
+            if q.sign.kind in AT_AN_END and q.sign.faces is None:
+                return False  # a side road's or driveway's, often nearer the route's line than its own
             return (q.sign.kind not in YIELDING or near_other is None or not len(near_other.query(
                 at, predicate="dwithin", distance=shapely.distance(route, at))))
 
-        offer([q for q in posted_signs.match(mine, s, xy, heading, others, oneway=oneway) if routes(q)], route, None,
+        offer([q for q in posted_signs.match(mine, s, xy, heading, others, oneway=oneway,
+                                                   divided=divided) if routes(q)], route, None,
               lambda i: 0.0)
     for jid, line in sides.items():
         line = np.asarray(line, float)

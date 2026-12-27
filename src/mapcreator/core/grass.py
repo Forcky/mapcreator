@@ -109,20 +109,19 @@ class GroundClass:
     letter: str
     config: str | None  # its Grass FX configuration: "" the base [GRASS_FX], "A" to "D", None for no grass
     weight: float = 1.0  # the configuration's share (MAP = X, weight); the rest is the base configuration
-    # Metres per repeat of its texture. Pasture keeps today's 8 m; the others repeat every 16 m.
-    tile_m: float = 16.0
+    tile_m: float = 16.0  # metres per repeat of its texture
 
     @property
     def warp(self) -> bool:
-        """Whether its texture coordinates are warped (`mesh.warped_uv`): where grass grows, other than pasture, so
-        the repeat doesn't line tussocks up in rows across an open plain (Lyell Highway's moorland, in game, 9 Nov
-        2026). Not where none grows: warped coordinates deflate worse, about 3 MB more in each of Lyell Highway's
-        KN5s for all of its ground."""
-        return self.config is not None and self.material != "terrain"
+        """Whether its texture coordinates are warped (`mesh.warped_uv`): where grass grows, so the repeat doesn't
+        line tussocks up in rows across an open plain (Lyell Highway's moorland, in game, 9 Nov 2026) or a paddock.
+        Not where none grows: warped coordinates deflate worse, about 3 MB more in each of Lyell Highway's KN5s for
+        all of its ground."""
+        return self.config is not None
 
 
 CLASSES = (
-    GroundClass(PASTURE, "terrain", "ground", "P", "", tile_m=8.0),
+    GroundClass(PASTURE, "terrain", "ground", "P", ""),
     GroundClass(SHORT, "terrain_short", "ground_short", "S", "A"),
     GroundClass(TUSSOCK, "terrain_tussock", "ground_tussock", "T", "B"),
     GroundClass(WOODLAND, "terrain_woodland", "ground_woodland", "G", "B", 0.5),
@@ -169,6 +168,7 @@ CLASSES = (
 BY_KEY = {**{c.key: c for c in CLASSES}, UNKNOWN: CLASSES[0]}
 BY_MATERIAL = {c.material: c for c in CLASSES}
 CUT_MATERIAL = BY_KEY[CUT].material
+LAID = tuple(BY_KEY[k].material for k in (PAVED, STREET, GRAVEL))  # not on a bank (`classmap.too_steep`)
 # What `mesh.terrain_meshes` needs for each material: its mesh-name letter, its texture's repeat in metres, and
 # whether that's warped.
 MESHES = {c.material: (c.letter, c.tile_m, c.warp) for c in CLASSES}
@@ -281,6 +281,7 @@ class GroundMap:
         # land beside it: no shards of bare rock between the water and the grass.
         self.water_areas: list[shapely.Geometry] = []
         self.water = None
+        self._made_of, self._made = (), ()  # `_waters`, and the water they were made from
         self.notes: tuple[str, ...] = ()  # sources that were missing, for grass.json
         self.cuts = True  # whether the cut batters are marked (only on a fine DEM: `mesh_stage.cut_batters`)
         self.paved: Callable[[np.ndarray], np.ndarray] | None = None  # whether points are paved (`paved.Roofs.paved`)
@@ -305,21 +306,31 @@ class GroundMap:
         out[pts[first]] = keys[polys[first]]
         return out
 
+    def _waters(self) -> tuple[shapely.Geometry, ...]:
+        """The map's water, its shore and what's near it, and the track's water with its strip of shore and without its
+        shallows. Made once: the ground is asked about in turns, more than ten for a long road (`class_edges.refine`)."""
+        given = (self.water, *self.water_areas)
+        if len(given) != len(self._made_of) or any(a is not b for a, b in zip(given, self._made_of)):
+            wet = shapely.union_all(self.water_areas)
+            made = (wet, wet.boundary, wet.buffer(5 * EDGE_DITHER_M), self.water.buffer(WATER_STRIP_M),
+                    self.water.buffer(-WATER_SHALLOWS_M))
+            for g in made:
+                shapely.prepare(g)
+            self._made_of, self._made = given, made
+        return self._made
+
     def _beside_water(self, xy: np.ndarray, keys: np.ndarray) -> np.ndarray:
         if self.water is None or not self.water_areas:
             return keys
         bare = np.flatnonzero(keys == BARE)
         if not len(bare):
             return keys
-        wet, dry = shapely.union_all(self.water_areas), self.water.buffer(WATER_STRIP_M)
-        deep = self.water.buffer(-WATER_SHALLOWS_M)
-        for g in (wet, dry, deep):
-            shapely.prepare(g)
+        wet, shore, near, dry, deep = self._waters()
         x, y = xy[bare].T
-        strip = bare[shapely.contains_xy(wet.buffer(5 * EDGE_DITHER_M), x, y) & shapely.contains_xy(dry, x, y)
+        strip = bare[shapely.contains_xy(near, x, y) & shapely.contains_xy(dry, x, y)
                      & ~shapely.contains_xy(deep, x, y)]
         if len(strip):
-            ends = shapely.get_coordinates(shapely.shortest_line(shapely.points(xy[strip]), wet.boundary))
+            ends = shapely.get_coordinates(shapely.shortest_line(shapely.points(xy[strip]), shore))
             ends = ends.reshape(-1, 2, 2)
             way = ends[:, 1] - ends[:, 0]
             inside = shapely.contains_xy(wet, *xy[strip].T)
@@ -329,22 +340,22 @@ class GroundMap:
             keys[strip[use]] = land[use]
         return keys
 
-    def materials(self, xy: np.ndarray, dist: np.ndarray) -> np.ndarray:
+    def materials(self, xy: np.ndarray, dist: np.ndarray, laid: bool = True) -> np.ndarray:
         """The terrain material at each point, `dist` metres from the centreline: the class of a point near it
         (`warped`), with forest far from the road drawn as canopy (beyond CANOPY_FROM_M, moved in or out by up to
         half CANOPY_BLEND_M in long waves), and a city centre, a petrol station, a car park and a street paved, or
         gravel, and a sports ground mown or painted, whatever the map says. Over the terrain's triangles `classmap.tidy` then clears what speckle is left
-        and merges small regions."""
+        and merges small regions. `laid` False: only what the map says."""
         xy = np.asarray(xy, dtype=float).reshape(-1, 2)
         keys = self._beside_water(xy, self.classes(warped(xy, dist)))
         far = np.asarray(dist, dtype=float) + CANOPY_BLEND_M / 2 * _canopy_wave(xy) > CANOPY_FROM_M
         keys[(keys == FOREST) & far] = CANOPY
-        if self.yards is not None:
+        if laid and self.yards is not None:
             keys[self.yards.on_oval(xy)] = OVAL
             keys[self.yards.on_bare(xy)] = GRAVEL
-        if self.paved is not None:
+        if laid and self.paved is not None:
             keys[self.paved(xy)] = PAVED
-        if self.yards is not None:
+        if laid and self.yards is not None:
             keys[self.yards.on_street(xy)] = STREET
             keys[self.yards.on_court(xy)] = COURT
         found, code = np.unique(keys.astype(str), return_inverse=True)

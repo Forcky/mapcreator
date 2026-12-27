@@ -31,13 +31,14 @@ import hashlib
 import json
 import logging
 from collections import Counter
-from dataclasses import asdict
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
 
 import numpy as np
 import shapely
 
 from mapcreator.config import Settings
-from mapcreator.core import canopies, car_parks, sports_grounds
+from mapcreator.core import canopies, car_parks, garage_doors, house_drives, sports_grounds
 from mapcreator.core import coarse_ground, combined
 from mapcreator.core import damp as damp_core
 from mapcreator.core import mesh as base_mesh
@@ -53,13 +54,14 @@ from mapcreator.core import crossing_roads
 from mapcreator.core import gates as gates_core
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import mapped_trees as mapped_core
-from mapcreator.core import parked_cars
+from mapcreator.core import parked_cars, police_car
 from mapcreator.core import pram_ramps as pram_core
-from mapcreator.core import railways
+from mapcreator.core import railways, roof_panels
 from mapcreator.core import streets as streets_core
 from mapcreator.core import retaining_walls
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
+from mapcreator.core import tram_wires
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import water as water_core
 from mapcreator.core.race import barriers as race_barriers
@@ -157,7 +159,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             pitches = mesh_stage.mapped_sports_grounds(region, settings, xy)
             beside = mesh_stage.beside_streets(region, settings, xy, everything)
             streets = beside[streets_core.SEALED] + beside[streets_core.BARE]
-            streets += [g for kind in mesh_stage.beside_paths(region, settings, c, sec).values() for g in kind]
+            streets += [g for kind in mesh_stage.beside_paths(
+                region, settings, c, sec, section_stage.house_drives(work)).values() for g in kind]
         records = scenery.select_buildings(records, xy, building_clear, scenery.BUILDING_REACH_M)
         footprints = [b.poly for b in records]
         stations = mesh_stage.petrol_stations(region, settings, xy) if records else []
@@ -360,8 +363,10 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~on_ramp if keep_trees is None else keep_trees & ~on_ramp
         pram_cleared = before - int(keep_trees.sum())
-    # Bus stops (`core.bus_stops`, the section stage's plan): no tree through a shelter or a stop's post.
-    stops_zone = bus_core.zone(section_stage.bus_stops(work, job), section_stage.verge_road(c, sec))
+    # Bus stops (`core.bus_stops`, the section stage's plan): no tree through a shelter or a stop's post, nor through a
+    # tram wire's pole (`core.tram_wires`).
+    stops_zone = _with(bus_core.zone(section_stage.bus_stops(work, job), section_stage.verge_road(c, sec)),
+                       tram_wires.zone(section_stage.tram_poles(work)))
     stops_cleared = 0
     if stops_zone is not None and len(trees):
         shapely.prepare(stops_zone)
@@ -379,14 +384,19 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         before = len(trees) if keep_trees is None else int(keep_trees.sum())
         keep_trees = ~at_wall if keep_trees is None else keep_trees & ~at_wall
         walls_cleared = before - int(keep_trees.sum())
-    # Nor in a street, a driveway or a track beside the road (`core.streets`), or in a mapped fence or wall
-    # (`core.mapped_fences`), but for a council's street trees; and no made-up one in a car park or on a sports ground. A
-    # real one stands there, and no car is parked against it. A mapped tree often stands at a fence, or among parked cars.
+    # Nor in a street, a driveway or a track beside the road (`core.streets`), or in a fence or wall, mapped or made up
+    # (`core.mapped_fences`, `core.yard_fences`, `sports_grounds.fences`), but for a council's street trees; and no made-up
+    # one in a car park or on a sports ground. A real one stands there, and no car is parked against it. A mapped tree often
+    # stands at a fence, or among parked cars.
     streets_zone = shapely.union_all(streets).buffer(STREET_CLEAR_M) if streets else None
-    yards_zone = _with(streets_zone, shapely.union_all([p.shape for p in parks + pitches])
-                       if parks + pitches and canopy is None else None)
-    fenced = mesh_stage.mapped_fences(region, settings, c, sec)[0] if race_area is None else []
-    yards_zone = _with(yards_zone, shapely.union_all([f.line for f in fenced]).buffer(FENCE_CLEAR_M) if fenced else None)
+    grounds = parks + pitches + sports_grounds.run_offs(pitches, shapely.LineString(xy))
+    yards_zone = _with(streets_zone, shapely.union_all([p.shape for p in grounds]) if grounds and canopy is None else None)
+    fenced = []
+    if race_area is None:
+        fences = mesh_stage.mapped_fences(region, settings, c, sec)[0]
+        fenced = [f.line for f in fences] + section_stage.yard_fences(work)
+        fenced += mesh_stage.court_fences(region, settings, c, fences)
+    yards_zone = _with(yards_zone, shapely.union_all(fenced).buffer(FENCE_CLEAR_M) if fenced else None)
     if streets:
         attributions.append(OSM_STREETS)
     yards_cleared = 0
@@ -413,8 +423,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Silos, tanks, towers, wind turbines and the like (`core.landmarks`): one standing on its own outline takes the
     # place of the building there, and no tree stands in one.
     on_ways = _with(_with(_with(side_roads_zone(power.ON_ROAD_MARGIN_M), ramps_zone), stops_zone), race_area)
+    country, country_meshes, country_summary = _far_country(region, settings, c, dem, frame, attributions)
     landmark_meshes, landmark_summary, standing = _landmarks(region, settings, job, c, sec, dem, frame, out,
-                                                             attributions, on_ways, records)
+                                                             attributions, on_ways, records, country)
     if standing and footprints:
         same = landmarks.standing_in(records, standing)
         keep_buildings = ~same if keep_buildings is None else keep_buildings & ~same
@@ -453,11 +464,13 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     meshes = scenery.building_meshes(records, dem.sample, frame, rng, keep=keep_buildings, summary=building_summary,
                                      centre_xy=xy, drawn_ground=base_mesh.beside_road(
                                          xy, c["z"], c["heading"], sec, kerbed.ribbon() if kerbed else None,
-                                         dem.sample), boards=boards)
+                                         dem.sample), boards=boards,
+                                     doors=_garage_doors(region, settings, xy, section_stage.house_drives(work), footprints)
+                                     if race_area is None else None, solar=_solar_share(region, xy))
 
     power_meshes, power_summary = _power(region, settings, xy, half, dem, frame, out, attributions, c, sec,
                                          blocked=_with(on_ways, island_edges))
-    meshes += power_meshes + landmark_meshes
+    meshes += power_meshes + landmark_meshes + country_meshes
     where = vmap.at(trees.xy) if vmap is not None else None
     capped = 0
     if vmap is not None:
@@ -599,7 +612,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         junctions.zone(drive, c["s"], xy, FARM_DRIVE_CLEAR_M) if drive else None, ramps_zone, stops_zone, rail_zone, bases,
         *(b.poly for b in records if b.kind != buildings_core.CANOPY),
         *(canopies.forecourts(stations, records) if stations else ())) if g is not None] if parks or pitches else []
-    car_park_summary = _car_parks(parks, xy, trees.xy, out, attributions, sight, parked_blocked)
+    car_park_summary = _car_parks(parks, xy, trees.xy, out, attributions, sight, parked_blocked) | _house_cars(
+        section_stage.house_drives(work), xy, out, sight)
     sports_summary = _sports_grounds(pitches, out, attributions, parked_blocked)
     damp_summary = _damp_road(region, settings, vmap, job, work, c, trees, ground, dem.sample, tunnel_plan, out,
                               attributions)
@@ -611,14 +625,14 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         buildings_core.texture(name).save(textures[name])
         materials[name] = Material(name, name, properties=buildings_core.MATERIAL_PROPS.get(name))
     for name in sorted({m.material for m in power_meshes + landmark_meshes}):
-        if name in far_ground.MATERIALS:
-            materials[name] = far_ground.material(name)
-            if name != far_ground.WATER:
-                continue  # its texture is the library's
-        else:
-            materials[name] = landmarks.material(name)
+        materials[name] = landmarks.material(name)
         textures[name] = out / f"{name}.png"
-        (far_ground.water_texture() if name == far_ground.WATER else landmarks.texture(name)).save(textures[name])
+        landmarks.texture(name).save(textures[name])
+    for name in sorted({m.material for m in country_meshes}):
+        materials[name] = far_ground.material(name)
+        if name in far_ground.DRAWN:
+            textures[name] = out / f"{name}.png"
+            far_ground.texture(name).save(textures[name])
 
     scene = Scene(frame=frame, meshes=meshes, materials=materials, textures={k: str(v) for k, v in textures.items()})
     scene.save(out)
@@ -652,6 +666,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         **({"building_models": building_summary} if building_summary else {}),
         "power": power_summary,
         **({"landmarks": landmark_summary} if landmark_summary else {}),
+        "far_ground": country_summary,
         "meshes": len(meshes),
         "vertices": int(sum(len(m.positions) for m in meshes)),
         "triangles": int(sum(len(m.triangles) for m in meshes)),
@@ -965,6 +980,12 @@ LANDMARKS = "landmarks.json"  # written where the track has any: each one's plac
 LANDMARK_CLEAR_M = 2.0  # no tree's trunk this near a landmark's base
 
 
+def _solar_share(region, xy: np.ndarray) -> float:
+    """How many of the houses here have solar panels, by the state most of the route is in."""
+    lonlat = region.to_lonlat().transform(xy[::50, 0], xy[::50, 1])
+    return roof_panels.share(police_car.jurisdiction_for(region, list(zip(*lonlat))))
+
+
 def _building_credits(b: buildings_core.Building, region) -> list:
     own = buildings_core.credits({b.source}, region)
     return own + [OSM_BUILDING_HEIGHTS] * (b.osm and OSM_BUILDINGS not in own)
@@ -996,11 +1017,18 @@ def _combined_landmarks(found: list, outlines: dict, region) -> list[combined.It
     return items
 
 
+@dataclass
+class Country:
+    """The country past the track's own ground (`core.far_ground`)."""
+    far: far_ground.FarGround
+    ground: Callable  # the elevation all the way out: the track's own, and the far model past it
+
+
 def _landmarks(region, settings: Settings, job: Job, c, sec, dem, frame, out, attributions: list, blocked,
-               records: list) -> tuple[list, dict, list]:
-    """The region's mapped silos, tanks, towers, turbines and the like (`core.landmarks`), with the far ground under
-    those past the track's own (`core.far_ground`): the meshes, a summary ({} where there are none), and the ones
-    standing on the track's own ground."""
+               records: list, country: Country | None) -> tuple[list, dict, list]:
+    """The region's mapped silos, tanks, towers, turbines and the like (`core.landmarks`), those past the track's own
+    ground standing on the `country` there (none without it): the meshes, a summary ({} where there are none), and the
+    ones standing on the track's own ground."""
     (out / LANDMARKS).unlink(missing_ok=True)
     if getattr(region, "landmarks", None) is None:
         return [], {}, []
@@ -1010,19 +1038,18 @@ def _landmarks(region, settings: Settings, job: Job, c, sec, dem, frame, out, at
     except Exception as e:  # noqa: BLE001 - any source failure costs the landmarks, not the track
         log.warning("silos, towers and turbines unavailable (%s: %s); building without them", type(e).__name__, e)
         return [], {"source": "unavailable"}, []
+    found = landmarks.out_of_town(found, np.array([b.poly.centroid.coords[0] for b in records]).reshape(-1, 2),
+                                  country.far.town if country is not None else None)
     found = landmarks.once(landmarks.complete(landmarks.adopt_footprints(found, records)))
     outlines = {shapely.to_wkb(b.poly): b for b in records}
     p = landmarks.plan(found, xy, reach.POWER_M,
                        lambda q: scenery.edge_distance(q, xy, c["heading"], sec["half_left"], sec["half_right"])[0],
                        blocked)
-    country, country_meshes = None, []
     if p.far:
-        try:
-            country, country_meshes = _far_country(region, settings, c, dem, frame, p, attributions)
-        except Exception as e:  # noqa: BLE001 - without the ground under them, the far ones aren't built
-            log.warning("no ground past the track's edge (%s: %s); nothing is drawn there", type(e).__name__, e)
-            p.far, p.far_m = [], []
-    built = landmarks.build(p, dem.sample, country.height if country is not None else None, frame,
+        ok = (landmarks.seen(p.far, np.column_stack([xy, c["z"]]), country.ground) if country is not None
+              else [False] * len(p.far))
+        p.far, p.far_m = [a for a, k in zip(p.far, ok) if k], [m for m, k in zip(p.far_m, ok) if k]
+    built = landmarks.build(p, dem.sample, country.far.height if country is not None else None, frame,
                             lambda q, r: _clear_of_spawns(q, r, job, c, sec))
     if not built.records:
         return [], {}, []
@@ -1034,42 +1061,40 @@ def _landmarks(region, settings: Settings, job: Job, c, sec, dem, frame, out, at
     (out / LANDMARKS).write_text(json.dumps({"note": landmarks.ATTRIBUTION_NOTE, **summary, "drawn": built.records},
                                             indent=1), encoding="utf-8")
     log.info("landmarks: %s", json.dumps(summary))
-    return country_meshes + built.meshes, summary, p.near
+    return built.meshes, summary, p.near
 
 
-def _far_country(region, settings: Settings, c, dem, frame, p: landmarks.Plan, attributions: list):
-    """The ground out to the far landmarks the road sees, and its meshes; (None, []) where it sees none. Takes those it
-    doesn't see out of the plan."""
+def _far_country(region, settings: Settings, c, dem, frame, attributions: list) -> tuple[Country | None, list, dict]:
+    """The country past the track's own ground (`core.far_ground`), its meshes and a summary. Where its elevation model
+    can't be read the track ends at the edge of its own ground: (None, [], ...)."""
     from mapcreator.providers.ga import dem_s
 
     xy = c["xy"]
-    far = dem_s.GaDemS(settings.cache_dir, region.epsg)
-    far.load_corridor(xy, max(p.far_m) + far_ground.PAST_M)
+    try:
+        far = dem_s.GaDemS(settings.cache_dir, region.epsg)
+        far.load_corridor(xy, far_ground.OUT_M + far_ground.COARSE_M)
+    except Exception as e:  # noqa: BLE001 - it costs the track its skyline, not the track
+        log.warning("no country past the track's edge (%s: %s)", type(e).__name__, e)
+        return None, [], {"source": "unavailable"}
+    cover = {}
+    try:
+        classes = worldcover.WorldCover(settings.cache_dir, region.epsg)
+        classes.load_corridor(xy, far_ground.OUT_M + far_ground.COARSE_M)
+        cover = {name: far_ground.mostly(classes.classes, k) for name, k in
+                 (("trees", worldcover.TREE), ("town", worldcover.BUILT), ("water", worldcover.WATER))}
+        attributions.append(worldcover.LAND_COVER)
+    except Exception as e:  # noqa: BLE001 - it only colours the hills
+        log.warning("WorldCover unavailable for the far ground (%s: %s); all open country", type(e).__name__, e)
+    country = far_ground.plan(xy, far.sample, dem.sample, **cover)
+    attributions.append(dem_s.ATTRIBUTION)
 
     def ground(e, n):
         own = np.asarray(dem.sample(e, n), float)
         return np.where(np.isfinite(own), own, far.sample(e, n))
 
-    ok = landmarks.seen(p.far, np.column_stack([xy, c["z"]]), ground)
-    p.far, p.far_m = [a for a, k in zip(p.far, ok) if k], [m for m, k in zip(p.far_m, ok) if k]
-    if not p.far:
-        return None, []
-    out_m = max(p.far_m) + far_ground.PAST_M
-
-    def nowhere(e, n):
-        return np.zeros(np.shape(e), bool)
-
-    trees = water = nowhere
-    try:
-        cover = worldcover.WorldCover(settings.cache_dir, region.epsg)
-        cover.load_corridor(xy, out_m + far_ground.COARSE_M)
-        trees, water = (far_ground.mostly(cover.classes, k) for k in (worldcover.TREE, worldcover.WATER))
-        attributions.append(worldcover.LAND_COVER)
-    except Exception as e:  # noqa: BLE001 - it only colours the hills
-        log.warning("WorldCover unavailable for the far ground (%s: %s); all open country", type(e).__name__, e)
-    country = far_ground.plan(xy, out_m, far.sample, dem.sample, trees, water)
-    attributions.append(dem_s.ATTRIBUTION)
-    return country, far_ground.meshes(country, frame)
+    return Country(country, ground), far_ground.meshes(country, frame), {
+        "source": dem_s.ATTRIBUTION.dataset, "reach_m": far_ground.OUT_M, "triangles": len(country.tri),
+        "share": {m: round(float((country.kind == m).mean()), 3) for m in far_ground.MATERIALS}}
 
 
 def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Generator, out,
@@ -1433,6 +1458,31 @@ def _farm_rows(farmed, region, job: Job, c, sec, trees_xy: np.ndarray, ground, f
 
 
 CAR_PARKS = "car_parks.npz"  # the bays as planned, for the track stage; written where the track has any
+HOUSE_CARS = "house_cars.npz"  # and the cars on the houses' driveways (`core.house_drives`)
+
+
+def _garage_doors(region, settings, xy: np.ndarray, drives: list, footprints: list) -> dict:
+    """The garage doors where the driveways beside the route end at a building, mapped or made up (`core.garage_doors`)."""
+    ends = garage_doors.made_up(drives)
+    if getattr(region, "streets", None) is not None and footprints:
+        try:
+            ends += garage_doors.mapped(
+                region.streets(shapely.LineString(xy).buffer(streets_core.REACH_M).bounds, settings))
+        except Exception as e:  # noqa: BLE001 - scenery, not the road
+            log.warning("driveways unavailable for the garage doors (%s: %s)", type(e).__name__, e)
+    return garage_doors.fit(ends, footprints) if ends else {}
+
+
+def _house_cars(drives: list, xy: np.ndarray, out, sight) -> dict:
+    """The cars on the houses' made-up driveways, planned for the track stage (`HOUSE_CARS`): a summary, {} without any."""
+    (out / HOUSE_CARS).unlink(missing_ok=True)
+    cars = house_drives.parked(drives, xy)
+    if sight is not None and len(cars):
+        cars = cars.subset(~stub_closures.sight_blocked(sight, cars.xy, np.full(len(cars), parked_cars.TALLEST_M)))
+    if not len(cars):
+        return {}
+    car_parks.save(out / HOUSE_CARS, cars)
+    return {"house_cars": len(cars)}
 
 
 SPORTS = "sports_grounds.npz"  # the sports grounds' posts, nets and lines, for the track stage

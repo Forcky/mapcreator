@@ -116,7 +116,7 @@ def test_triangles_are_cut_exactly_along_a_shape_s_edge_and_nothing_else_moves()
     ends = got_xy[edges] - (E0, N0)
     rim = (np.isclose(ends, 0.0) | np.isclose(ends, 100.0)).all(axis=1).any(axis=1)
     _, times = np.unique(edges[~rim], axis=0, return_counts=True)
-    assert (times == 2).mean() > 0.97
+    assert (times == 2).mean() > 0.985  # leaving 0.02 m2 slivers uncut it was 0.978, and the gaps showed
 
 
 def test_a_shape_that_misses_or_covers_the_triangles_cuts_none():
