@@ -703,6 +703,17 @@ def reach_below(m: TreeModel, size: np.ndarray, below_m: float) -> np.ndarray:
     return np.where(k >= 0, far[np.maximum(k, 0)], 0.0) * size
 
 
+def reach_between(m: TreeModel, size: float, low_m: float, high_m: float) -> float:
+    """How far from the trunk's middle anything of model `m`, drawn at `size` (less its own `width`), comes between two
+    heights above its base, in metres."""
+    far = 0.0
+    for g in m.lods[0].values():
+        y, r = g.pos[g.tri, 1] * size, np.hypot(g.pos[:, 0], g.pos[:, 2])[g.tri] * size
+        inside = (y.max(axis=1) > low_m) & (y.min(axis=1) < high_m)
+        far = max(far, float(r[inside].max(initial=0.0)))
+    return far
+
+
 def library(seed: int = 5, names=MODEL_NAMES) -> dict[str, TreeModel]:
     """Models by name: every one, or just those in `names`."""
     return {name: model(name, seed) for name in names}

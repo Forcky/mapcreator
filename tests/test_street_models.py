@@ -187,9 +187,9 @@ def _stage(tmp_path, families, height, keep=None):
                           np.r_[rng.uniform(5, 30, n), height])
     street = np.r_[np.full(n, None, dtype=object), np.array(families, dtype=object)]
     tmp_path.mkdir(exist_ok=True)
-    names, trunk, _ = scenery_stage._tree_fx(trees, np.zeros(len(trees)), LocalFrame(0.0, 0.0, 0.0),
-                                             np.random.default_rng(9), tmp_path, None, keep, street,
-                                             np.random.default_rng(11))
+    names, trunk, *_ = scenery_stage._tree_fx(trees, np.zeros(len(trees)), LocalFrame(0.0, 0.0, 0.0),
+                                              np.random.default_rng(9), tmp_path, None, keep, street,
+                                              np.random.default_rng(11))
     with np.load(tmp_path / "treefx" / "placement.npz") as f:
         return names, trunk, dict(f), n
 
