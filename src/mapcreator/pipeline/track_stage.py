@@ -1394,8 +1394,9 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
     `fern_note`, `shrub_note` and `farm_note`: the lines that say its tree ferns, its bushes and its rows of vines,
     fruit trees and crops are modelled; `parked_note`: its car parks' bays and cars; `damp_note`: and its damp road.
     `mixes`: the kinds of feature combined_data.geojson holds (`core.combined`).
-    `surveyed_widths`: a road authority's survey set how wide the lanes are (`core.road_survey`), which
-    centreline.geojson leaves out. `notes`: a line for each thing on the track whose place is partly an estimate."""
+    `surveyed_widths`: a road authority's survey set how wide the lanes are (`core.road_survey`), or a council's road widths
+    its streets (`core.kerbs.measured_widths`), which centreline.geojson leaves out.
+    `notes`: a line for each thing on the track whose place is partly an estimate."""
     held = ("." if not (side_roads or rings) else ", and those of the side roads' first metres." if not rings
             else ", and those of the roundabouts' rings and the side roads' first metres.")
     lines = [
@@ -1409,8 +1410,8 @@ def _write_attribution(track_dir, attributions, title: str, *, power_geojson: bo
         "and smoothed, and turned into 3D geometry.",
         "",
         "centreline.geojson holds the road centreline, heights and widths used to build this track" + held,
-        *(["Its widths are OpenStreetMap's and the road class's alone: the road authority's survey, which changed the width",
-           "of the road as built, isn't part of that file."] if surveyed_widths else []),
+        *(["Its widths are OpenStreetMap's and the road class's alone: the road authority's or council's own, which changed the",
+           "width of the road as built, aren't part of that file."] if surveyed_widths else []),
         "It is a derivative of OpenStreetMap data and is available under the Open Database License (ODbL) 1.0",
         "(https://opendatacommons.org/licenses/odbl/1-0/).",
         *(["power.geojson holds the OpenStreetMap power lines used to place this track's towers, poles and wires,",
@@ -1451,7 +1452,8 @@ def _write_centreline(track_dir, job: Job, c, sec, region, lonlat, attributions,
     if job.circuit and idx[-1] != len(c["s"]) - 1:  # the line closes
         idx = np.append(idx, len(c["s"]) - 1)
     lon, lat = lonlat.transform(c["xy"][idx, 0], c["xy"][idx, 1])
-    # Without what a road authority's survey changed (`core.road_survey`): this file is OpenStreetMap's derivative.
+    # Without what a road authority's survey (`core.road_survey`) or a council's road widths (`core.kerbs.measured_widths`)
+    # changed: this file is OpenStreetMap's derivative.
     width = np.asarray(sec["unsurveyed_width"] if "unsurveyed_width" in sec else sec["half_left"] + sec["half_right"])[idx]
     feature = {
         "type": "Feature",
