@@ -70,6 +70,7 @@ A job with `"layouts": "both"` produces:
 | `1ROAD_BK<k>L/R` (the route's own bridge's kerb and footway strip, `core/bridges.py`) | ROAD | `kerb`: `kerb` |
 | `1ROAD_SH###`, `1ROAD_SH###_n` (a speed hump or raised table, a speed cushion, `core/speed_humps.py`) | ROAD | `road_hump`: `asphalt` |
 | `HUMP_PAINT_###` (the keys painted on its ramps) | visual only | `hump_paint` |
+| `WEAR_###` (the wear on the sealed road: wheel tracks, patches, sealed cracks and skid marks, `core/road_wear.py`) | visual only | `road_wear`: `road_wear` (see-through) |
 | `KERB_###`, `KERB_J###` (a kerbed town road's kerb and channel; its returns' and side roads' kerbs, `core/kerbs.py`) | visual only | `kerb`: `kerb` |
 | `1ROAD_KB###`, `1ROAD_JKB###` (the hidden ramp under each kerb: never drawn) | ROAD | `kerb` |
 | `1ROAD_KP###`, `1ROAD_JKP###` (a pram ramp's level foot, on the route's kerb or a return: drawn, and its own physics) | ROAD | `kerb`: `kerb` |
@@ -985,6 +986,24 @@ Painted turn arrows, with the lane lines they stand between, on every stretch of
 - **Arrows:** one in each lane with a turn, its tip 8 m short of the end of the approach, repeated every 30 m back along it, three at most (estimates: where along a lane an arrow lies isn't mapped, and `ATTRIBUTION.txt` says so). They keep 2.5 m off a pedestrian crossing's middle. 6 m long for straight and combined arrows, 4 m for turns, the least lengths in Brisbane City Council's standard drawing BSD-3157; their other sizes are estimates, drawn from plain shapes. A lane tagged `none` or `merge_to_...` has no arrow.
 - **Mesh:** `LANES_0` (and on, past the vertex limit), visual only, material `lane_paint` (the road's ksAmbient and ksDiffuse, no specular), 15 mm above the road. Every piece is cut at the road mesh's own rows and columns, so it lies flat on its faces. The physics and the AI line are unchanged.
 - **Files:** `03_section/lanes.json` has `version`, `stretches` (each `from_m`, `to_m`, `way_ids` and `lanes`, from the route's left: [direction, arrows], 1 with the route, -1 against it, 0 a centre lane for both) and `skipped`. `04_mesh/lanes.json` has the counts and `drawn`: each stretch's `arrows` and mean `lane_m`, or `left_out` (`in_a_mouth`). `section.npz` has `lane_marked`, the stations without the road's own centre line, only where there are any.
+
+## Worn roads (`core/road_wear.py`)
+
+Darker wheel tracks, patches, sealed cracks and skid marks drawn on the route's own sealed road. Only drawn: the road's surface, its grip and the AI line are the same with it or without. Not on a race track, which has its rubbered line (`race-tracks.md`).
+
+- **Made up,** and `ATTRIBUTION.txt` says so: no record of each patch and crack is used. Every number is our estimate unless a source is named here. The same track is worn the same way each time it's built.
+- **How much** goes by the kind of road (`KINDS`, so many of each a kilometre): little on a motorway or trunk road, more patches on a country road, and the most on a street with kerbs, which also has trenches dug across and along it. It comes and goes over stretches of 150 to 900 m, from none to 2.5 times as much.
+- **OpenStreetMap's `smoothness`** scales it, where a stretch has the tag (about 26,000 road ways in Australia, December 2026), by [what its wiki says](https://wiki.openstreetmap.org/wiki/Key:smoothness) of paved roads: `excellent` is as new, so it has no patches or cracks; `good` has cracks, filled with tar where they're wide; `intermediate` has patches and repairs; `bad` more. Road ways keep all their tags in the OSM index, so any index layout has it.
+- **Wheel tracks:** a pair 0.78 m either side of each lane's middle, and a fainter line of drips between them, darker where cars brake for a bend. The lanes are those painted one by one ("Lane arrows and lane lines"), one down the middle of a single-lane seal, and otherwise one either side of the middle, at most 3.4 m wide. Where the number of lanes changes, one lane's tracks fade out as the next one's fade in.
+- **Patches** are square-cut, most of them darker than the road and some paler: small ones on a wheel track or at the road's edge, whole lanes for 8 to 35 m, trenches, and small round ones where a hole was filled. They keep 0.15 m off a painted line between lanes and 0.35 m or more off the road's edge line, and none overlaps another.
+- **Sealed cracks** run across a lane or the road, or along a wheel track. Austroads' [ATS 3472](https://austroads.gov.au/__data/assets/pdf_file/0024/746142/ATS-3472_Sealing_of_Cracks_in_Flexible_Pavements.pdf) (6.7) has the sealant 35 to 50 mm wide; ours is about 50 mm.
+- **Skid marks,** a pair 1.5 m apart and 6 to 22 m long, lie before some of the bends that need 20 km/h or more less than the road before them, in the lane of the cars that brake there.
+- **Where none goes:** loose road, a tunnel, a timber bridge, a speed hump, a level crossing, a cattle grid, a ford and a roundabout. Any other bridge has wheel tracks only. Side roads have none.
+- **Mesh:** one `WEAR_###` for each 200 m, casting no shadow. Wheel tracks lie 10 mm over the road, patches 11, cracks 12 and skid marks 13, all under the lane paint's 15. A piece is cut at the road's crown, and at its rows wherever leaving one out would put it 2 mm off the road's faces, so a banked bend has more than a straight.
+- **Material:** `road_wear`, `ksPerPixelAlpha`, blended, with the road's own light values. It darkens the road under it and never hides it: the strongest wheel track is 44% of its own colour. Its KN5 depth mode is 1 (draw without writing depth; `scene.Material.depth_write`), so pieces that cross can't flicker against each other.
+- **Texture:** one 1024 x 1024 sheet for everything (`core/wear_pictures.py`), DXT5, drawn once and kept with the shared textures.
+- **What it costs** (28 December 2026): on 12.8 km of Grasstree Hill Road 21,600 triangles in 65 meshes, 0.7 MB of a 39 MB download and half a second of the build; on 1 km of a town street 1,800 triangles in 6 meshes and 0.3 MB, nearly all of it the texture.
+- **File:** `04_mesh/road_wear.json` has `version`, `wheel_tracks_m` (the length of all the lanes' together) and how many there are of each other kind.
 
 ## Stop lines and crossing lines at traffic signals (`core/signal_lines.py`)
 
