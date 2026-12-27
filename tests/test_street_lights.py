@@ -160,17 +160,28 @@ def bend(radius, a=150, b=200):
     return k
 
 
-def test_cars_run_wide_outside_a_bend_well_under_the_limit_and_a_little_past_it():
+@pytest.mark.parametrize("turn,inside,outside", [(1.0, "L", "R"), (-1.0, "R", "L")])
+def test_cars_run_wide_and_cut_in_at_a_bend_well_under_the_limit_and_a_little_past_it(turn, inside, outside):
     flat = np.zeros(N)
-    got = sl.runs_wide(S, bend(25.0), flat, np.full(N, 60.0))  # a left-hander for about 33 km/h
-    assert not got["L"].any()
-    on = np.flatnonzero(got["R"])
-    assert on[0] == pytest.approx(150 - sl.RUN_OUT_M, abs=5) and on[-1] == pytest.approx(200 + sl.RUN_OUT_M, abs=5)
-    assert sl.runs_wide(S, -bend(25.0), flat, np.full(N, 60.0))["L"].any()
+    got = sl.runs_wide(S, turn * bend(25.0), flat, np.full(N, 60.0))  # a bend for about 33 km/h
+    for side, past in ((outside, sl.RUN_OUT_M), (inside, sl.CUT_IN_M)):
+        on = np.flatnonzero(got[side])
+        assert on[0] == pytest.approx(150 - past, abs=5) and on[-1] == pytest.approx(200 + past, abs=5)
+        assert len(on) == on[-1] - on[0] + 1
     # A bend for 47 km/h: under 80% of 60, not of 50, which is also what a street with no limit is taken to have.
     for limit, wide in ((60.0, True), (50.0, False), (np.nan, False)):
-        assert sl.runs_wide(S, bend(49.0), flat, np.full(N, limit))["R"].any() == wide
-    assert not sl.runs_wide(S, bend(25.0, 150, 153), flat)["R"].any()  # a kink in the centreline
+        got = sl.runs_wide(S, turn * bend(49.0), flat, np.full(N, limit))
+        assert got[inside].any() == got[outside].any() == wide
+    got = sl.runs_wide(S, turn * bend(25.0, 150, 153), flat)  # a kink in the centreline
+    assert not got["L"].any() and not got["R"].any()
+
+
+def test_a_column_inside_a_street_corner_stands_back_from_the_cars_that_cut_it():
+    wide = sl.runs_wide(S, bend(11.0, 70, 80), np.zeros(N))
+    lights, missed = sl.place(planned(wide=wide), road())
+    corner = [p for p in lights if p.side == "L" and 60 <= p.i <= 90]
+    assert missed == 0 and [p.set_back for p in corner] == [True]
+    assert corner[0].n == pytest.approx(4.0 + kerbs.CHANNEL_M + sl.SET_BACK_M)
 
 
 def test_cars_run_wide_all_along_a_roundabout_s_arc_on_its_outer_side():

@@ -589,7 +589,8 @@ BASE_COURSES_M = 24 * 0.086  # its texture's height, BAY_M wide
 BASE_FROM_M = 0.6  # a shop's or an office's lower base has the band
 FRONT_M = 25.0  # a shop or office this near the route has its floor at the street...
 FRONT_DEEP_M = 2.0  # ...read along the walls no further back than this from its nearest...
-SUNK_M = 2.5  # ...but no further below the highest ground round it
+SUNK_M = 2.5  # ...but no further below the highest ground round it, or
+WALL_LEFT_M = 1.0  # as far as leaves this much of its walls above that ground: a street cut into a hill
 LOWER_CLEAR_M = 0.2  # a storey under the floor of a house on a slope starts this far above the ground
 SHORT_WALL = 0.6  # of a bay: no window fits on less
 GABLE_V = (0.0, 0.06)  # and above them, for a gable end and a parapet
@@ -668,9 +669,11 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     (`roof_panels.share`)."""
     near = line = None
     if centre_xy is not None and len(buildings):
-        line = shapely.LineString(np.asarray(centre_xy)[:, :2])
+        xy = np.asarray(centre_xy)[:, :2]
+        line = shapely.LineString(xy)
         shapely.prepare(line)
         near = shapely.dwithin(line, [b.poly for b in buildings], COLLIDER_REACH_M)
+        stretches = STRtree(shapely.linestrings(np.stack([xy[:-1], xy[1:]], axis=1)))
     groups: dict[tuple, _Builder] = {}
     collider = _Builder()
     counts = {"roof": {"hip": 0, "gable": 0, "flat": 0}, "roof_fallback": 0, "roof_skipped": 0,
@@ -740,7 +743,7 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
             _open_roof(b, p, floor, [buildings[j].poly for j in beside], shop, roofs.get(k), draw, counts)
             continue
         if line is not None and p.ground_m > p.storey_m:
-            floor = _street_floor(along, shown, floor, line)
+            floor = _street_floor(along, shown, floor, stretches, b.eave if b.eave is not None else p.eave_m)
         if b.eave is not None:
             # Measured from the ground under the middle; the floor is at the highest ground round the walls, or a shop's
             # at the street.
@@ -792,15 +795,19 @@ def building_meshes(buildings: list[Building], dem_sample, frame: LocalFrame, rn
     return split(out)
 
 
-def _street_floor(along: np.ndarray, shown: np.ndarray, floor: float, route) -> float:
+def _street_floor(along: np.ndarray, shown: np.ndarray, floor: float, stretches: STRtree,
+                  eave_m: float = 0.0) -> float:
     """The floor of a building with a shop's or an office's front beside the route: the street's height at its front, not
     the highest ground round it (`floor`), which is often out the back. On a flat street in Geelong the shop windows
-    stood on a brick base a metre high for it. The ground then hides the foot of the walls behind, SUNK_M at most."""
-    off = shapely.distance(route, shapely.points(along))
-    if off.min() > FRONT_M:
+    stood on a brick base a metre high for it. The ground then hides the foot of the walls behind: SUNK_M
+    of it, or more of walls (`eave_m` high) that still show WALL_LEFT_M there.
+    `stretches`: the route's, from each of its points to the next. A town has thousands of shops, few of them near it."""
+    (at, _), off = stretches.query_nearest(shapely.points(along), max_distance=FRONT_M + FRONT_DEEP_M,
+                                           return_distance=True, all_matches=False)
+    if not len(off) or off.min() > FRONT_M:
         return floor
-    front = shown[off <= off.min() + FRONT_DEEP_M]
-    return max(float(np.nanmax(front)), floor - SUNK_M) if np.isfinite(front).any() else floor
+    front = shown[at[off <= off.min() + FRONT_DEEP_M]]
+    return max(float(np.nanmax(front)), floor - max(SUNK_M, eave_m - WALL_LEFT_M)) if np.isfinite(front).any() else floor
 
 
 def _open_roof(b: Building, p: Plan, floor: float, touching: list, shop: bool, hip: Hip | None, draw: canopies.Drawer,

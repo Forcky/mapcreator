@@ -101,9 +101,9 @@ def gate_blocked_by_bend(failed: list[str], bends: list) -> str | None:
     return ends.pop() if len(ends) == 1 else "both"
 
 
-# A gate stands about 50 m from its end of the route and may move 150 m (`core.layout`): a bend further from that end
-# than this isn't what blocks it.
-GATE_BEND_M = 250.0
+# A gate stands 50 to about 200 m from its end of the route and may move 150 m (`core.layout`): a bend further from that
+# end than this isn't what blocks it.
+GATE_BEND_M = 350.0
 
 
 def bend_by_end(end: str, along_m: float, length_m: float) -> bool:

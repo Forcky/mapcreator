@@ -316,11 +316,57 @@ def test_a_footpath_s_edge_over_lower_ground_has_a_face_under_it():
     path = piece("1FOOTWAY_000A", "footpath_asphalt", 0.0, 2.0, 10.0)
     behind = piece("1GRASS_K000", "terrain", 2.0, 5.0, 10.0)  # shares the path's back edge
     lower = piece("1FOOTWAY_001A", "footpath_asphalt", -3.0, 1.0, 9.8)  # the next road's, from under the path's front
-    hem, = mesh.path_hems([path, behind, lower])
+    hem, = mesh.ground_hems([path, behind, lower])
     hem.validate()
     assert hem.name == "GROUND_HEMS_ASPHALT" and hem.material == "footpath_asphalt"
     assert len(hem.triangles) == 4  # one edge, two triangles, both ways round
     assert np.allclose(hem.positions[:, 0], 0.0) and np.allclose(np.ptp(hem.positions, axis=0), [0.0, 0.22, 9.0])
     for y in (9.99, 8.0):  # a step too small to see, and ground far under a deck
-        assert mesh.path_hems([path, behind, piece("1GRASS_T000", "terrain", -3.0, 1.0, y)]) == []
-    assert mesh.path_hems([behind]) == []
+        assert mesh.ground_hems([path, behind, piece("1GRASS_T000", "terrain", -3.0, 1.0, y)]) == []
+    assert mesh.ground_hems([behind]) == []
+    # So has the grass's over a side street's ground, drawn as a pale line across it...
+    road = piece("1ROAD_000", "road", -6.0, -3.0, 9.8)
+    hem, = mesh.ground_hems([road, piece("1GRASS_T000", "terrain", 0.0, 2.0, 10.0), piece("1GRASS_K000", "terrain_street", -3.0, 1.0, 9.8)])
+    assert hem.material == "terrain" and len(hem.triangles) == 4
+    # ...but not out in the paddocks, where nobody drives by it.
+    assert mesh.ground_hems([road, piece("1GRASS_T000", "terrain", 50.0, 52.0, 10.0), piece("1GRASS_K000", "terrain", 47.0, 51.0, 9.8)]) == []
+
+
+def test_an_upright_bank_between_two_levels_of_a_road_has_its_face():
+    """Two legs of a hairpin road against each other: the bank between them is a line in plan, and the sky showed there."""
+    def piece(name, x0, x1, y, material="terrain"):
+        pos = np.array([(x0, y, 0.0), (x0, y, 9.0), (x1, y, 0.0), (x1, y, 9.0)], np.float32)
+        return mesh._mesh(name, material, pos, np.array([[0, 1, 2], [1, 3, 2]]), pos[:, [0, 2]])
+
+    # The upper road's verge is wide, so the bank is well off its edge; and such a road is often gravel.
+    road, upper = piece("1GRAVEL_000", 14.0, 18.0, 10.0, "gravel"), piece("1GRASS_T000", 0.0, 2.0, 10.0)
+    hem, = mesh.ground_hems([road, upper, piece("1GRASS_T001", -3.0, 0.01, 4.0)])
+    hem.validate()
+    assert hem.material == "terrain" and len(hem.triangles) == 4
+    assert np.allclose(hem.positions[:, 0], 0.0) and np.allclose(np.ptp(hem.positions, axis=0), [0.0, 6.02, 9.0])
+    # Rock, where the track has some: grass doesn't stand on a wall.
+    batter = piece("1GRASS_T002C", 30.0, 34.0, 10.0, "terrain_cut")
+    hem, = mesh.ground_hems([road, upper, batter, piece("1GRASS_T001", -3.0, 0.01, 4.0)], cut="terrain_cut")
+    assert hem.material == "terrain_cut" and len(hem.triangles) == 4
+    assert np.allclose(hem.normals, [-1.0, 0.0, 0.0])  # lit as the wall it is
+    # Not where the lower ground runs on under it, nor over a road or at a tunnel's mouth, nor off a cliff.
+    for lower in (piece("1GRASS_T001", -3.0, 1.0, 4.0), piece("1ROAD_001", -3.0, 0.01, 4.0, "road"),
+                  piece("1GRASS_TU00", -3.0, 0.01, 4.0), piece("1GRASS_T001", -3.0, 0.01, -8.0)):
+        assert mesh.ground_hems([road, upper, lower]) == []
+
+
+def test_ground_that_folds_over_itself_shows_its_other_side_too():
+    """A verge that doubles back a few centimetres as it steps up, at a side road's mouth: every triangle faces up, and
+    the one between the two layers shows the road its back."""
+    pos = np.array([(0.0, 9.0, 0.0), (0.0, 9.0, 3.0), (2.0, 9.0, 0.0), (2.0, 9.0, 3.0),  # up to 2.0...
+                    (1.9, 9.2, 0.0), (1.9, 9.2, 3.0), (4.0, 9.2, 0.0), (4.0, 9.2, 3.0)], np.float32)  # ...on from 1.9
+    tri = np.array([[0, 1, 2], [1, 3, 2], [2, 4, 3], [3, 4, 5], [4, 5, 6], [5, 7, 6]])
+    a, b = (pos[tri[:, k]] - pos[tri[:, 0]] for k in (1, 2))
+    tri[a[:, 2] * b[:, 0] < a[:, 0] * b[:, 2]] = tri[a[:, 2] * b[:, 0] < a[:, 0] * b[:, 2]][:, ::-1]  # all face up
+    road = mesh._mesh("1ROAD_000", "road", pos[:4] - np.float32([2.0, 0.0, 0.0]), tri[:2], pos[:4, [0, 2]])
+    hem, = mesh.ground_hems([road, mesh._mesh("1GRASS_J000", "grass", pos, tri, pos[:, [0, 2]])])
+    hem.validate()
+    corners = hem.positions[hem.triangles]
+    down = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])[:, 1] < 0
+    middle = np.ptp(corners[:, :, 0], axis=1) < 0.11
+    assert (middle & down).sum() == 2 and hem.material == "grass"

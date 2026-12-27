@@ -263,6 +263,21 @@ def test_merged_meshes_carry_the_validator_s_names_under_the_vertex_limit():
     assert set(p.textures) == {closures.TEXTURE, "police_tas"}
 
 
+def test_the_ground_keeps_the_triangles_whose_box_meets_an_area_s():
+    rng = np.random.default_rng(5)
+    at = rng.uniform(-60.0, 60.0, (400, 1, 3)) + rng.uniform(-6.0, 6.0, (400, 3, 3))
+    ground = Mesh("1GRASS_T000", "grass", at.reshape(-1, 3).astype(np.float32), np.zeros((1200, 3), np.float32),
+                  np.zeros((1200, 2), np.float32), rng.permutation(1200).reshape(-1, 3))
+    areas = [(FRAME.e0 - 30.0, FRAME.n0 - 40.0, FRAME.e0 - 10.0, FRAME.n0 + 5.0),
+             (FRAME.e0 + 20.0, FRAME.n0 + 10.0, FRAME.e0 + 25.0, FRAME.n0 + 12.0)]
+    every = ground.positions[ground.triangles].astype(float)
+    kept = [t for t in every if any(t[:, 0].min() <= x1 - FRAME.e0 and t[:, 0].max() >= x0 - FRAME.e0
+                                    and -t[:, 2].max() <= y1 - FRAME.n0 and -t[:, 2].min() >= y0 - FRAME.n0
+                                    for x0, y0, x1, y1 in areas)]
+    assert 20 < len(kept) < 400
+    assert np.array_equal(stub_closures.TopSurface([ground], FRAME, areas).tri, kept)
+
+
 def test_top_surface_gives_the_highest_ground_under_each_point():
     def quad(name, h, x0, x1):
         pos = FRAME.to_ac(np.array([x0, x1, x1, x0]), np.array([0.0, 0.0, 10.0, 10.0]), np.full(4, h))
