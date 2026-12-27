@@ -407,6 +407,13 @@ def finish_m(place: race.Venue, xy: np.ndarray) -> float | None:
     return along(xy, line["xy"]) if line and not is_closed(xy) else None
 
 
+def later_banks(place: race.Venue | None, xy: np.ndarray) -> list[float]:
+    """Where banks of earth cross the lap that weren't there when it was raced (Longford's flood levee), along the
+    centreline as built, from the venue's `later_banks`: each a `line` along the bank's top, its middle on the road."""
+    found = [along(xy, b["xy"]) for b in place.facts.get("later_banks", ())] if place else []
+    return [at for at in found if at is not None]
+
+
 def layouts_on(route: osm_graph.Route, tracks: dict, to_xy) -> dict | None:
     """What the map page says of a race track before it's built: its name, its layouts' names the way it's raced, and
     whether OSM or its start line says which way that is (`one_way`; if not, it's the order of the person's points). None for any other

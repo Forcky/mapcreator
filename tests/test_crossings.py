@@ -3,6 +3,7 @@ them today: humps under a road crossing over are bridged (`core.profile.humps_un
 own bridges carry crown only (the section stage) and get rails on both sides over a real gap (`roadside.bridge_mask`,
 the mesh stage)."""
 
+import types
 from dataclasses import replace
 
 import numpy as np
@@ -280,6 +281,20 @@ def test_the_profile_stage_bridges_the_hump_under_a_crossing_and_keeps_it_withou
     assert 0.06 < grades["without"] < 0.16 and grades["with"] < 0.06  # rebuilt, but not as well as with the crossing
 
 
+def test_a_bank_built_across_an_old_lap_since_it_was_raced_is_bridged_the_same_way(tmp_path, monkeypatch):
+    monkeypatch.setattr(profile_stage, "job_region", lambda waypoints: _Region())
+    bank = {"xy": [[455.0, 20.0], [456.0, -24.0]]}  # along its top, across the road
+    elsewhere = {"xy": [[455.0, 400.0], [456.0, 300.0]]}  # another layout's: this road doesn't meet it
+    place = types.SimpleNamespace(facts={"later_banks": [elsewhere, bank]})
+    monkeypatch.setattr(profile_stage.race_track, "venue", lambda work: place)
+    work = WorkDir(tmp_path)
+    _route(work)
+    profile_stage.run(Job(track_id="t", waypoints=HOBART), config.load(), work)
+    c = np.load(work.root / profile_stage.STAGE / "centreline.npz")
+    assert c["under"][440:470].all() and not c["under"][:400].any() and not c["under"][520:].any()
+    assert np.abs(c["z"] - (30.0 + 0.05 * c["s"]))[300:700].max() < 0.2
+
+
 def test_the_profile_stage_takes_the_road_straight_over_a_railway_tunnelled_under_it(tmp_path, monkeypatch):
     class Dem(_Dem):
         def sample(self, x, y):
@@ -385,7 +400,7 @@ def test_a_race_track_takes_a_bank_for_banking_only_where_the_heights_are_fine_e
     monkeypatch.setattr(_Region, "elevation", lambda self, settings: Bank())
     monkeypatch.setattr(profile_stage, "job_region", lambda waypoints: _Region())
     monkeypatch.setattr(section_stage, "job_region", lambda waypoints: _Region())
-    monkeypatch.setattr(section_stage.race_track, "venue", lambda work: object())
+    monkeypatch.setattr(section_stage.race_track, "venue", lambda work: types.SimpleNamespace(facts={}))
     job = Job(track_id="t", waypoints=HOBART)
     work = WorkDir(tmp_path / "work")
     _route(work)
@@ -410,7 +425,7 @@ def test_a_walls_foot_under_a_race_tracks_edge_does_not_tip_it_on_1_m_heights(tm
     monkeypatch.setattr(_Region, "elevation", lambda self, settings: Wall())
     monkeypatch.setattr(profile_stage, "job_region", lambda waypoints: _Region())
     monkeypatch.setattr(section_stage, "job_region", lambda waypoints: _Region())
-    monkeypatch.setattr(section_stage.race_track, "venue", lambda work: object())
+    monkeypatch.setattr(section_stage.race_track, "venue", lambda work: types.SimpleNamespace(facts={}))
     job = Job(track_id="t", waypoints=HOBART)
     work = WorkDir(tmp_path / "work")
     _route(work)

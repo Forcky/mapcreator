@@ -35,6 +35,8 @@ An oval's banking comes from its venue's facts instead (`banking`, `core/banking
 
 A circuit whose link goes round such an oval names it in its facts' `ovals`, with its width and banking (`banking.Oval`). The oval is then cut into the ground whole, all the way round, before the link roads are, and they join it at its own height and lean as they do the loop. The link follows the oval's own smooth line and turns on and off it at a radius of 16 m (an estimate). Calder Park's Road and Oval is the one there is: 4.24 km as built, 4.216 as published. The oval's wall opens where the link roads come in. Not driven in the game yet.
 
+**A bank built since.** An old lap on public roads may have had a bank of earth built across it after its last race. The venue's `later_banks` give a line along the bank's top, and the road goes straight on at its old level, as it does under a crossing road (`profile.humps_under`). Longford is the one there is: the town's flood levee of 2007 crosses the lap just after King's Bridge, and made a hump that AI cars took at 1.1 g.
+
 **Verges** climb to a bank beside the road, by at most 25% (the most FIA's Appendix O gives for run-off), and fall away from the road everywhere else (`verge_climb` in `core/mesh.py`). A country road's verge always falls, which leaves a bank beside it as a step.
 
 ### Venues looked at and left out

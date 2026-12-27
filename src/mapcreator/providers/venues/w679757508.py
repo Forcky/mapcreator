@@ -19,6 +19,10 @@ FACTS = {
     # Australasia). The tower isn't in OpenStreetMap, so this is a kilometre back from the viaduct.
     "start_line": {"line": [[147.1371735, -41.579108], [147.1371007, -41.579061]],
                    "source": "Our estimate", "licence": "none needed: our own", "estimated": True},
+    # The town's flood levee, finished in 2007, crosses the lap just after King's Bridge, its top 3 to 4 m above the road.
+    "later_banks": [{"line": [[147.1226398, -41.5879167], [147.1227422, -41.5881688]],
+                     "source": "Northern Midlands Council, \"Longford Flood Levee\" (media release, 2019); its place from "
+                               "Tasmania's 2 m heights", "licence": "none needed: a fact", "estimated": False}],
 }
 
 # The pieces that aren't a road today, the two bridges among them. Those with an 11-figure number have it from us.

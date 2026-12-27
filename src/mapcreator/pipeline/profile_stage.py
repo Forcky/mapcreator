@@ -127,6 +127,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     crossed = route_stage.crossings(work) + route_stage.crossing_lines(work)
     over = crossings_core.over(crossed)
     over_at = crossing_stations(line, route["xy"], over)
+    # So is a bank built across an old lap since it was raced on (its venue's `later_banks`).
+    place = race_track.venue(work)
+    over_at = np.append(over_at, race_track.later_banks(place, line.xy))
     under = pf.humps_under(wrap.s, wrap.out(z_raw) if coarse else strip.z, wrap.at(over_at))
     fill = wrap.out(_fill_mask(run_idx, runs)) | under
     mended, roof = np.zeros((2, len(wrap.s)), dtype=bool)
@@ -162,7 +165,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                       vertical_curvature=wrap.back(prof.vertical_curvature), filled=wrap.back(prof.filled))
     if strip is not None:
         strip = pf.RoadStrip(*(wrap.back(a) for a in (strip.z, strip.off_road, strip.coarse, strip.strip_offset)))
-    prof = _oval(job, race_track.venue(work), line, wrap, width * job.width.factor / 2, dem, prof)
+    prof = _oval(job, place, line, wrap, width * job.width.factor / 2, dem, prof)
     fords = _fords(work, line, prof, on_bridge | in_tunnel)
     st = pf.stats(line.s, prof)
 
