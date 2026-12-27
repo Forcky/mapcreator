@@ -750,7 +750,7 @@ def _layout_checks(rep: Report, label: str, data: dict, dummies: dict, ai_path: 
         if not found:
             continue
         # Every corner, not just the trunk's or pole's centre: a prism standing on the road edge is caught too.
-        xz = np.unique(np.concatenate([m["vertices"]["pos"][:, [0, 2]] for m in found]).round(2), axis=0)
+        xz = np.unique(np.concatenate([_corners(m["vertices"]["pos"]) for m in found]), axis=0)
         on_road = int(road.covers(xz).sum())
         rep.check(on_road == 0, f"{label}: {what} colliders clear of the road ({on_road} corners over it)")
         spawns = np.array([d["matrix"][3, [0, 2]] for n, d in dummies.items() if SPAWN.match(n)])
@@ -1104,12 +1104,18 @@ def _components(tri: np.ndarray, n: int) -> np.ndarray:
     return connected_components(graph, directed=False)[1]
 
 
+def _corners(pos: np.ndarray) -> np.ndarray:
+    """A scenery collider's corners in x/z as they're checked against the road: as the file has them (32-bit floats), to
+    the centimetre."""
+    return np.asarray(pos, np.float32)[:, [0, 2]].astype(float).round(2)
+
+
 def drop_colliders_on_road(meshes: list, road_meshes: list) -> tuple[list, list[dict]]:
     """A safety net before validation, so a public build never fails on a misplaced tree or post: `meshes` (scene
-    meshes, AC axes) less every piece of a scenery collider (`NET_COLLIDERS`: one trunk's prism, one post's box) with a
-    corner over the drivable road (`road_meshes`' road surfaces, as `RoadSurface` reads them), the check the validator
-    makes. Returns the meshes, a mesh with nothing left dropped, and a record of each piece dropped: what it was, its
-    mesh and its centre (AC x, y, z)."""
+    meshes, AC axes) less every piece of a scenery collider (`NET_COLLIDERS`: one trunk's prism, one post's box, its
+    faces' corners shared or not) with a corner over the drivable road (`road_meshes`' road surfaces, as `RoadSurface`
+    reads them), the check the validator makes, at the corners it takes (`_corners`) too. Returns the meshes, a mesh with
+    nothing left dropped, and a record of each piece dropped: what it was, its mesh and its centre (AC x, y, z)."""
     road = RoadSurface(mesh_nodes(road_meshes)["nodes"])
     if road.tree is None:
         return list(meshes), []
@@ -1120,8 +1126,10 @@ def drop_colliders_on_road(meshes: list, road_meshes: list) -> tuple[list, list[
             out.append(m)
             continue
         pos = np.asarray(m.positions, float)
-        label = _components(m.triangles, len(pos))
-        over = road.covers(pos[:, [0, 2]])
+        # A box's faces have corners of their own at the same places: one piece, dropped whole.
+        same = np.unique(pos.round(3), axis=0, return_inverse=True)[1].reshape(-1)
+        label = _components(same[np.asarray(m.triangles)], int(same.max()) + 1)[same]
+        over = road.covers(pos[:, [0, 2]]) | road.covers(_corners(pos))
         bad = np.unique(label[over])
         if not len(bad):
             out.append(m)
