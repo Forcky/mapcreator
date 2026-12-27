@@ -134,7 +134,7 @@ These are written down as defaults in the code. Change them in one place if the 
 
 - **Nothing private in this repo:** no hostnames, IPs, personal paths or account details. `tests/test_private_markers.py` enforces this.
 - **The game and its tools are for testing only.** AC, Content Manager and the AC SDK never run as part of a public build, because the game's licence is personal use only.
-- **No Google, Esri, Bing or Mapbox content.** See `docs/data-sources.md`.
+- **No Google, Esri, Bing or Mapbox content,** but for Microsoft's building outlines, which Microsoft itself gives away under the ODbL (`providers/overture/buildings.py`). See `docs/data-sources.md`.
 - **One commit per reviewable step.** Run the tests before each commit.
 
 ## Where to go next

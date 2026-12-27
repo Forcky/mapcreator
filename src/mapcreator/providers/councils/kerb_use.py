@@ -91,10 +91,12 @@ class KerbUse:
         return len(self.restrictions)
 
     def attributions(self) -> list[Attribution]:
-        from mapcreator.providers.councils import melbourne_bays, parking_lines, sydney_bays, waverley
+        from mapcreator.providers.councils import (launceston_bays, melbourne_bays, parking_lines, perth_bays,
+                                                   sydney_bays, waverley)
 
         known = (ATTRIBUTIONS | parking_lines.ATTRIBUTIONS | melbourne_bays.ATTRIBUTIONS
-                 | sydney_bays.ATTRIBUTIONS | waverley.ATTRIBUTIONS)
+                 | sydney_bays.ATTRIBUTIONS | launceston_bays.ATTRIBUTIONS | perth_bays.ATTRIBUTIONS
+                 | waverley.ATTRIBUTIONS)
         return [known[s] for s in sorted(self.sources) if s in known]
 
 

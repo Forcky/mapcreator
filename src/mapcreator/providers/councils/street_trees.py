@@ -49,6 +49,16 @@ within 4.5 m of a kerb in one, a tenth in the other). So every tree but the park
 are, not as `species.STREET`, which is mostly planes and elms), `TREE_HEIGHT` and `CANOPY_SPREAD_NORTH_TO_SOUTH` size a fifth (0 is a blank). Most were
 placed from air photos to 2 m.
 
+**Adelaide's, Burnside's and Prospect's trees** (Data.SA, CC BY 4.0), in EPSG:28354: `providers.councils.south_australia`.
+Adelaide's stand beside its own kerb lines; the other two councils publish none, so theirs apply as Melbourne's do.
+
+**The City of Perth's trees.** "Trees in the City" (ArcGIS Online, CC BY 4.0, credited "City of Perth - Data Custodian
+PKS", read 26 Dec 2026): layer 0 of `services7.arcgis.com/v8XBa2naYNQGOjlG/arcgis/rest/services/PKS_AST_TREESMASTER_PV`,
+17,116 points, asked for in EPSG:28350, nearly all with a `BOTANICAL_NAME`. Nothing says which are in parks, so all are
+mirrored, and `core.street_trees` places those in the road reserve beside the city's own kerb lines (half of the
+trees are within 5 m of one). `TREE_HEIGHT` is empty for most and the height at planting for nearly all the rest
+(2 m, 1.5 m), so one under PERTH_GROWN_M isn't taken. Its palms (about 5%) are drawn as STREET, as Sydney's are.
+
 **Geelong's, Latrobe City's and Wodonga's trees**, in MGA zone 55: `providers.councils.victoria_trees`. None of the three
 councils publishes kerbs under an open licence, so their trees apply as Melbourne's do.
 
@@ -64,8 +74,8 @@ CRS never meets another source's points.
 The mirror's tables (TREES_FORMAT_VERSION, in `meta` as `trees_format_version`): `trees` (id, source, asset: the
 council's id, x and y in the source's CRS (`AREAS`), species, height_m and crown_m, NULL where the layer has none) and
 an R*Tree `trees_rtree` on their points; a row in `sources` per source (`hobart_trees`, `melbourne_trees`,
-`sydney_trees`, `gold_coast_trees`, `geelong_trees`, `latrobe_trees`, `wodonga_trees`) with its url, licence and dates.
-A mirror written before a source was added reads as none there.
+`sydney_trees`, `gold_coast_trees`, `perth_trees`, `geelong_trees`, `latrobe_trees`, `wodonga_trees`) with its url,
+licence and dates. A mirror written before a source was added reads as none there.
 """
 
 from __future__ import annotations
@@ -80,6 +90,7 @@ from pathlib import Path
 import numpy as np
 
 from mapcreator.providers.base import LONLAT_CRS, Attribution
+from mapcreator.providers.councils import south_australia as sa
 from mapcreator.providers.councils import victoria_trees as vt
 
 TREES_FORMAT_VERSION = 1
@@ -88,6 +99,10 @@ HOBART_TREES = "hobart_trees"
 MELBOURNE_TREES = "melbourne_trees"
 SYDNEY_TREES = "sydney_trees"
 GOLD_COAST_TREES = "gold_coast_trees"
+ADELAIDE_TREES = "adelaide_trees"
+BURNSIDE_TREES = "burnside_trees"
+PROSPECT_TREES = "prospect_trees"
+PERTH_TREES = "perth_trees"
 GEELONG_TREES = "geelong_trees"
 LATROBE_TREES = "latrobe_trees"
 WODONGA_TREES = "wodonga_trees"
@@ -117,6 +132,30 @@ ATTRIBUTIONS = {
         licence="CC BY 3.0",
         licence_url="https://creativecommons.org/licenses/by/3.0/",
     ),
+    ADELAIDE_TREES: Attribution(
+        dataset='"Street Trees" from the City of Adelaide',
+        holder="© City of Adelaide",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
+    ),
+    BURNSIDE_TREES: Attribution(
+        dataset='"Burnside Street Trees"',
+        holder="© City of Burnside",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
+    ),
+    PROSPECT_TREES: Attribution(
+        dataset='"City of Prospect Street Tree Species"',
+        holder="© City of Prospect",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
+    ),
+    PERTH_TREES: Attribution(
+        dataset='"Trees in the City" (street trees) from the City of Perth',
+        holder="City of Perth - Data Custodian PKS",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
+    ),
     GEELONG_TREES: Attribution(
         dataset='"Trees" (street trees) from the City of Greater Geelong',
         holder="© City of Greater Geelong",
@@ -142,15 +181,19 @@ ATTRIBUTIONS = {
         licence_url="https://creativecommons.org/licenses/by/4.0/",
     ),
 }
-# Each source's extent, (EPSG, box) in that CRS: Hobart's and the Gold Coast's are their kerb lines' areas
+# Each source's extent, (EPSG, box) in that CRS: Hobart's, the Gold Coast's and Perth's are their kerb lines' areas
 # (`kerb_lines.AREAS`: a tree is placed only beside those), Melbourne's the portal's bbox (14 Dec 2026), Sydney's its
-# street trees' (22 Dec 2026), and the ACT's and the Victorian councils' their trees' (26 and 27 Dec 2026), each and 200 m
-# more.
+# street trees' (22 Dec 2026), and the ACT's and the Victorian and Adelaide councils' their trees' (26 and 27 Dec 2026),
+# each and 200 m more.
 AREAS = {
     HOBART_TREES: (28355, (517800.0, 5245600.0, 529700.0, 5256500.0)),
     MELBOURNE_TREES: (28355, (314800.0, 5808400.0, 323500.0, 5817400.0)),
     SYDNEY_TREES: (28356, (331000.0, 6244600.0, 336800.0, 6252900.0)),
     GOLD_COAST_TREES: (28356, (517400.0, 6877000.0, 554300.0, 6935900.0)),
+    ADELAIDE_TREES: (sa.EPSG, (278600.0, 6130500.0, 283100.0, 6135800.0)),  # its kerbs'
+    BURNSIDE_TREES: (sa.EPSG, (282100.0, 6127700.0, 289900.0, 6134400.0)),
+    PROSPECT_TREES: (sa.EPSG, (278900.0, 6135300.0, 282700.0, 6139100.0)),
+    PERTH_TREES: (28350, (387400.0, 6459800.0, 395100.0, 6465800.0)),
     GEELONG_TREES: (vt.EPSG, (258400.0, 5757700.0, 300400.0, 5800800.0)),
     LATROBE_TREES: (vt.EPSG, (432800.0, 5739500.0, 473600.0, 5791900.0)),
     WODONGA_TREES: (vt.EPSG, (471500.0, 5987600.0, 503500.0, 6012900.0)),
@@ -163,7 +206,8 @@ AREAS = {
 # trees beside those streets' kerbs are placed, against 470 of 570.
 VERGES_M = {ACT_TREES: 6.0, GEELONG_TREES: 4.0, LATROBE_TREES: 4.0, WODONGA_TREES: 5.5}
 # Sources whose trees stand beside the council's own kerb lines (`kerb_lines` source); the others' kerbs are the rule's.
-OWN_KERBS = {HOBART_TREES: "hobart", GOLD_COAST_TREES: "gold_coast", ACT_TREES: "act"}
+OWN_KERBS = {HOBART_TREES: "hobart", GOLD_COAST_TREES: "gold_coast", PERTH_TREES: "perth",
+             ADELAIDE_TREES: "adelaide", ACT_TREES: "act"}
 MELBOURNE_PORTAL = ("https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets/"
                     "trees-with-species-and-dimensions-urban-forest")
 MELBOURNE_EXPORT = f"{MELBOURNE_PORTAL}/exports/geojson"
@@ -180,6 +224,9 @@ GOLD_COAST_UNNAMED = "evergreen, unnamed"
 GOLD_COAST_NAMELESS = ("unknown", "not_tree", "_", "<null>")  # what GENUS says where it doesn't know
 GOLD_COAST_TALLEST_M = 45.0  # one listed taller is a slip (26 Dec 2026: 40 m, and crowns 170 and 1,212 m wide)
 GOLD_COAST_WIDEST_M = 35.0
+PERTH_LAYER = "https://services7.arcgis.com/v8XBa2naYNQGOjlG/arcgis/rest/services/PKS_AST_TREESMASTER_PV/FeatureServer/0"
+PERTH_GROWN_M = 5.0  # a height listed lower is mostly the one it was planted at
+PERTH_NOT_TREES = ("xanthorrhoea", "dracaena", "plumbago", "bambusa", "dendrocalamus", "euphorbia", "jacksonia")
 HOBART_TREES_LAYER = "https://services1.arcgis.com/NHqdsnvwfSTg42I8/arcgis/rest/services/TreesWithAssetID/FeatureServer/0"
 ROAD_TREE = "roatree"
 PAGE = 1000  # the layer's maxRecordCount
@@ -473,6 +520,30 @@ def gold_coast_rows(features: list[dict]) -> list[tuple]:
     return out
 
 
+def perth_trees(bbox: tuple[float, float, float, float] | None = None, user_agent: str = "mapcreator mirror"):
+    """The City of Perth's trees, all of them or those in `bbox` (MGA50): (rows, None), each row (asset, x, y, species,
+    height, crown). The layer doesn't say when it was last edited in full."""
+    from mapcreator.providers.councils.kerb_lines import layer_rows
+
+    return perth_rows(layer_rows(PERTH_LAYER, "TREE_ID,BOTANICAL_NAME,COMMON_NAME,TREE_HEIGHT", "1=1",
+                                 AREAS[PERTH_TREES][0], PAGE, bbox, user_agent, "Perth's trees")), None
+
+
+def perth_rows(features) -> list[tuple]:
+    """The layer's features, (attributes, Esri JSON point) each, as rows (asset, x, y, species, height, crown)."""
+    out = []
+    for a, g in features:
+        if not isinstance(g.get("x"), (int, float)) or not isinstance(g.get("y"), (int, float)):
+            continue
+        name = _text(a.get("BOTANICAL_NAME")) or _text(a.get("COMMON_NAME"))
+        if (name or "").lower().startswith(PERTH_NOT_TREES):
+            continue
+        h = _number(a.get("TREE_HEIGHT"))
+        out.append((_text(a.get("TREE_ID")), float(g["x"]), float(g["y"]), name,
+                    h if h is not None and h >= PERTH_GROWN_M else None, None))
+    return out
+
+
 def _text(v) -> str | None:
     v = str(v).strip() if v is not None else ""
     return v or None
@@ -495,7 +566,8 @@ def live(bbox: tuple[float, float, float, float], cache_dir: Path, user_agent: s
 
     fetch = {HOBART_TREES: hobart_trees, MELBOURNE_TREES: melbourne_trees, SYDNEY_TREES: sydney_trees,
              GOLD_COAST_TREES: gold_coast_trees, GEELONG_TREES: vt.geelong_trees, LATROBE_TREES: vt.latrobe_trees,
-             WODONGA_TREES: vt.wodonga_trees}
+             WODONGA_TREES: vt.wodonga_trees, PERTH_TREES: perth_trees, ADELAIDE_TREES: sa.adelaide_trees,
+             BURNSIDE_TREES: sa.burnside_trees, PROSPECT_TREES: sa.prospect_trees}
     folder = Path(cache_dir) / "kerb_lines"
     out, sources = [], set()
     for name in areas_for(bbox, epsg):
