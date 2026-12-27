@@ -27,3 +27,5 @@ cache/
 *.sqlite.partial
 *.kn5
 *.zip
+# The on-screen app, as the site serves it (scripts/pack_app.py).
+!src/mapcreator/service/static/vendor/roads-app/MapCreatorRoads.zip
