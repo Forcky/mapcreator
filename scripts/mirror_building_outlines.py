@@ -7,8 +7,9 @@ local file for the build worker (`providers/overture/buildings.py` says what the
 
 Overture publishes a release a month and keeps the last two or so; the newest is read unless `--release` names another.
 The whole world's buildings are 280 GB of GeoParquet, so only the row groups that meet the area are read, by range
-requests: SIZE. Run it from a host that may reach overturemaps-us-west-2.s3.us-west-2.amazonaws.com, not from the
-worker, which reads the file and needs no egress for it. New suburbs are the reason to run it again: once or twice a year is plenty.
+requests: 2.1 GB in seven minutes in December 2026, for a file of 240 MB with 8.6 million outlines. Run it from a host
+that may reach overturemaps-us-west-2.s3.us-west-2.amazonaws.com, not from the worker, which reads the file and needs
+no egress for it. New suburbs are the reason to run it again: once or twice a year is plenty.
 
 Tasmania is left out, since theLIST has its buildings. The file is written beside the target as `.part` and moved into
 place when complete, so a build never reads half of one, and a download that fails leaves the old file as it was.
