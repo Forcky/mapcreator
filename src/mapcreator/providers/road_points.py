@@ -5,6 +5,7 @@ to OpenStreetMap's 6,269 there, 26 Dec 2026). The mainland is one region per MGA
 state by the states' coarse outlines (`regions.states`), as for the land parcels (`providers.parcels`), and each state
 it touches is asked for its points near the route:
 - New South Wales: Spatial Services' Transport Theme (`providers.nsw.road_points`), CC BY 4.0.
+- Victoria: Vicmap Transport's gates, cattle grids and fords (`providers.vic.road_points`), CC BY 4.0.
 
 A state's points are only near a road, not on OpenStreetMap's line of it, and many belong to a side road or driveway.
 So each record brings the state's own road lines through the point (`roads`), and `core.gates` decides from those whether
