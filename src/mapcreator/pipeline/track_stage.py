@@ -27,7 +27,7 @@ from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
 from mapcreator.core import police_car
-from mapcreator.core import railways, road_survey, shoulders
+from mapcreator.core import railways, road_survey, roof_panels, shoulders
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import (damp, far_ground, farm_rows, ferns, hold_lines, landmarks, marshal_flags, race, sprites,
@@ -681,7 +681,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                        + [SPECTATORS_LINE] * (crowd_scene is not None)
                        + [landmarks.ATTRIBUTION_NOTE] * (work.root / scenery_stage.STAGE
                                                          / scenery_stage.LANDMARKS).exists()
-                       + [rubber.ATTRIBUTION_NOTE] * (rubber.ITEM in mat_index),
+                       + [rubber.ATTRIBUTION_NOTE] * (rubber.ITEM in mat_index)
+                       + [roof_panels.ATTRIBUTION_NOTE] * (roof_panels.MATERIAL in mat_index),
                        fences=_fenced(work), street_lights=_lights_note(work) if lamp_scene is not None else "",
                        race_estimates=any(r.get("estimated") for r in race_track.records(work, mesh_stage.STAGE)),
                        fern_note=_fern_note(work),

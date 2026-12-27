@@ -517,6 +517,14 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **Every station looks alike** but for its size and colours. More than half have no price board, since OSM maps them only as a point.
 - **Stations with no canopy mapped** (about half of the 7,700) get their paving where their ground is mapped, and no pumps.
 
+## Solar panels on roofs
+
+`core/roof_panels.py`, `docs/ac-format.md` "Buildings" (Dec 2026). Looked at in drawn views on a street in Logan; not seen in game.
+
+- **Which houses have them is a guess,** at the state's average: a new estate and an old suburb get the same share. The Clean Energy Regulator counts systems by postcode (CC BY 4.0), which would do better with the number of homes in each.
+- **The mapped ones aren't used.** OSM has them on about 8,000 buildings, and the local index doesn't keep them.
+- **To check in game:** the glass's shine in low sun, and flicker against the roof from far off.
+
 ## Car parks
 
 `core/car_parks.py`, `docs/ac-format.md` "Buildings" (Dec 2026). Built and looked at in drawn views on four roads in Melbourne and Adelaide; not seen in game.
@@ -823,6 +831,7 @@ Hobart's parking bays, yellow no-stopping lines and parking signs from the counc
 - **Speed limits on the mainland: Victoria's zones where mirrored, OSM elsewhere** (14 Dec 2026). The same rule as Tasmania's: DTP's "Speed Zones" (`vic_speed_limits`, `providers/vic/speed_zones.py`, CC BY 4.0) set only the speed signs and the CAMs' limit, on every road they cover in Victoria; the road stays OSM's.
 - **Victoria's real speed signs** (`core/posted_signs.py`, 27 Dec 2026), where mirrored: part-time, electronic, END AREA, shared zone and limit-ahead signs are left out, so a freeway signed only by electronic boards has none. A road with no recorded sign near a layout's start gets none there. Roads within the state's coarse outline but over the border count as Victoria's. Not yet seen in game.
 - **Western Australia's real signs** (`core/sign_boards.py`, 27 Dec 2026), where mirrored: a sign whose design has no face here is left out and counted, as are speed signs that end a limit or hold for some hours. KEEP LEFT signs are left out, as they stand on islands this track doesn't have. ONE WAY, NO ENTRY and pedestrian crossing signs still follow OpenStreetMap. A give way sign recorded on a highway is left out, as it's for a slip lane. Which way a sign faces is worked out, and about 1 in 20 may face the wrong way. Seen in the game on Canning Road, by day and at night (27 Dec 2026): readable, facing the driver and on the ground; the other kinds of sign are checked in the files only.
+- **South Australia's real signs** (`providers/sa/road_signs.py`, 27 Dec 2026), where mirrored: no direction is recorded, so one standing on the wrong side for its traffic faces the wrong way (4% of the curve signs measured). On a post with two limits each goes to the traffic it begins for, and where the zones don't tell which, neither is drawn. Stop and give way signs, and rules with a time plate, are left out. Council roads' signs aren't in the list. Checked in the game on Greenhill Road and Portrush Road (27 Dec 2026).
   - **Part-time zones are left out.** DTP publishes a school or shopping-strip zone with its lowest value only (a 40 at all hours) and no second feature for its usual limit, so those (and seasonal, side-road-activated and "Other" zones) are dropped, and OSM's `maxspeed` holds there. A school zone's 40 is never signed.
   - **Each direction is its own feature,** with a compass `direction`; the line is drawn west to east (or north-west to south-east) whichever way the traffic goes. Most pairs' ends are trimmed 5-20 m apart, so the matching takes each direction from the nearest one-way zone that gives it (`core.speed_zones`). In Tasmania that only changes a station where the nearest zone is one-way and the other carriageway's zone is also within 15 m and in line.
   - **Slivers.** Victoria zones every side street, so the first build of Mount Dandenong Tourist Road caught a side street's or a junction's zone for 1-9 m in five places, and two directions' zone ends a metre apart in others: 26 extra signs, back to back. A run of one pair of limits under 40 m inside a covered stretch now takes its neighbours' limits (`core.speed_zones`).
