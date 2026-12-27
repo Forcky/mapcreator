@@ -18,7 +18,7 @@ Three kinds of track, from points on a map:
 
 - **A road with two ends**, sealed or gravel, from 130 m to 64 km on the hosted service, in either direction or both. Rally stage boards stand at the start and finish, and side roads are closed off with barriers, tape and the odd police car. Made-up spectators are optional.
 - **A circuit on public roads**, with a start/finish line and counted laps.
-- **A real race track.** Choose one by name on the map page, or put a circuit's points on any raceway in OpenStreetMap. It gets a pit lane and pit boxes, a painted grid for up to 26 cars, start lights, ripple strips, gravel traps, barriers, flag marshals, a paddock and its other layouts, each where the data or a published rule supports it. Facts have been gathered for Baskerville and Symmons Plains (Tas), Mount Panorama, Sydney Motorsport Park and the old Wakefield Park (NSW), Phillip Island, Sandown and Winton (Vic), Queensland Raceway and Morgan Park (Qld), The Bend, Mallala, Adelaide International and McNamara Park (SA), Wanneroo and Collie (WA), Lakeside (Qld), Hidden Valley (NT), Calder Park and Broadford (Vic), and the street circuits at Albert Park, Adelaide and Townsville. Mallala, Collie and McNamara Park have no pit lane yet. See [docs/race-tracks.md](docs/race-tracks.md).
+- **A real race track.** Choose one by name on the map page, or put a circuit's points on any raceway in OpenStreetMap. It gets a pit lane and pit boxes, a painted grid for up to 26 cars, start lights, ripple strips, gravel traps, barriers, flag marshals, a paddock and its other layouts, each where the data or a published rule supports it. Facts have been gathered for Baskerville and Symmons Plains (Tas), Mount Panorama, Sydney Motorsport Park and the old Wakefield Park (NSW), Phillip Island, Sandown and Winton (Vic), Queensland Raceway and Morgan Park (Qld), The Bend, Mallala, Adelaide International and McNamara Park (SA), Wanneroo and Collie (WA), Lakeside (Qld), Hidden Valley (NT), Calder Park and Broadford (Vic), and the street circuits at Albert Park, Adelaide and Townsville. So have those for The Bend's drift stadium, and for the two circuits planned for Adelaide from 2027, one for motorcycles and one for Supercars. Mallala, Collie and McNamara Park have no pit lane yet. See [docs/race-tracks.md](docs/race-tracks.md).
 
 What stands on and beside the road:
 
@@ -28,9 +28,9 @@ What stands on and beside the road:
 - **Town streets:** kerbs, footpaths, parking bays, bus stops, street lights, and, if you ask for them, the speed humps and raised crossings on the map.
 - **Country roads:** guard rails, guide posts, speed signs, paddock fences, gates, cattle grids and floodway signs; vineyards, orchards and crops in rows.
 - **Trees and ground:** trees typed from vegetation maps, street trees, windbreaks and avenues where the map has them, tree ferns, heath and gorse, and grass to match. Deciduous trees turn in autumn, by the date set in the game. Dry inland farmland and the tropical savanna have looks of their own.
-- **Further off:** side streets and driveways, footpaths and bike paths, fences, hedges and noise walls, buildings with roofs, petrol stations, car parks with parked cars, sports ovals and courts, rivers, lakes and the sea, power lines, railway lines and level crossings, the overhead wires over trams and electric trains, silos, towers, lighthouses and wind turbines.
+- **Further off:** side streets and driveways, footpaths and bike paths, fences, hedges and noise walls, buildings with roofs and solar panels, petrol stations, car parks with parked cars, sports ovals and courts, rivers, lakes and the sea, power lines, railway lines and level crossings, the overhead wires over trams and electric trains, silos, towers, lighthouses and wind turbines.
 
-Where no data says exactly where something stands (farm fences, street lights, bushes, crop rows and the like), it's placed by a rule, and the track's `ATTRIBUTION.txt` says it's an estimate.
+Where no data says exactly where something stands (farm fences, street lights, solar panels, bushes, crop rows and the like), it's placed by a rule, and the track's `ATTRIBUTION.txt` says it's an estimate.
 
 ## Coverage
 
@@ -45,7 +45,7 @@ Any road in Australia can be built. How close it comes to the real thing depends
 | Water | theLIST's rivers and lakes | OpenStreetMap, with Geoscience Australia's year-round rivers |
 | Guard rails, lane widths and sealed shoulders | The ground's slope; OpenStreetMap and the road's class; no shoulders | On Victoria's arterial roads, the State's road survey; on Western Australia's State roads, Main Roads' lane widths, shoulders and kerbs; elsewhere the ground's slope, OpenStreetMap and the road's class, and no shoulders |
 | Footpath widths and fences | Land parcels | Land parcels in Victoria, Queensland and New South Wales; standard widths and no fences elsewhere |
-| Gates, cattle grids and fords | OpenStreetMap | NSW's own records where they hold more, else OpenStreetMap |
+| Gates, cattle grids and fords | OpenStreetMap | NSW's own records and, but for fords, Victoria's where they hold more, else OpenStreetMap |
 | Speed signs | The State's speed limits on State roads, else OpenStreetMap | Victoria's and NSW's posted zones, else OpenStreetMap |
 | Council street detail | Hobart (kerbs, parking, street trees), Launceston (kerbs, parking, street lights) and Glenorchy (kerbs) | Brisbane (parking lines), Melbourne (parking bays, street trees), Sydney (accessible bays, street trees), Waverley, which has Bondi (kerbs, parking), Gold Coast (kerbs, street trees, retaining walls), the City of Perth (kerbs, parking, street trees, street lights), Geelong, the Latrobe Valley and Wodonga (street trees), Adelaide (kerbs, street trees), Port Adelaide Enfield (kerbs), Burnside and Prospect (street trees), Sunshine Coast, Logan, Rockhampton and Palmerston (street widths) |
 

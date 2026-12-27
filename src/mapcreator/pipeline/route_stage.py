@@ -21,6 +21,7 @@ from mapcreator.core import centreline
 from mapcreator.core import circuit as circuit_core
 from mapcreator.core import combined
 from mapcreator.core import crossings as crossings_core
+from mapcreator.core import farm_gates
 from mapcreator.core import gates as gates_core
 from mapcreator.core import junctions as junctions_core
 from mapcreator.core import layout as layout_core
@@ -1032,7 +1033,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         work.write_json(STAGE, RAMPS, {"version": found_ramps.pop("version"), "crs": f"EPSG:{region.epsg}",
                                        **found_ramps})
         summary |= {"ramps": len(found_ramps["ramps"])}
-        summary |= _write_driveways(data, route, region, settings, work)
+        summary |= _write_driveways(data, route, region, settings, work, road_nodes[0])
         summary |= _write_signals(road_nodes, g, route, region, work)
         details = _street_details(region, settings, _bbox(job, 0.02))
         if details[0] is not None and not settings.osm_index:  # from Overpass: ATTRIBUTION.txt names their filters
@@ -1231,12 +1232,14 @@ def _write_speed_humps(road_nodes: tuple[list | None, str | None], route: osm_gr
     return {"speed_humps": len(found["devices"])}
 
 
-def _write_driveways(data: dict, route: osm_graph.Route, region, settings: Settings, work: WorkDir) -> dict:
+def _write_driveways(data: dict, route: osm_graph.Route, region, settings: Settings, work: WorkDir,
+                     road_nodes: list | None = None) -> dict:
     """Write driveways.json (`core.junctions.find_driveways`): the driveways, other service roads, tracks and private
     roads leaving the route, whose mouths are kept clear. They're found on a network of their own (the route's ways,
     the private roads touching them and the service roads and tracks), never the one the route was found on. Without
     them (an OSM index built before they were kept, or Overpass not answering) the file lists none and says why, and
-    the build goes on as before."""
+    the build goes on as before. `road_nodes`: the tagged nodes on the roads (`_road_nodes`), which give the gates mapped
+    on them (`core.farm_gates.on_ways`)."""
     head = {"version": junctions_core.DRIVEWAY_FORMAT_VERSION, "crs": f"EPSG:{region.epsg}"}
     lon, lat = region.to_lonlat().transform(route.xy[:, 0], route.xy[:, 1])
     m = LINES_MARGIN_DEG
@@ -1271,6 +1274,7 @@ def _write_driveways(data: dict, route: osm_graph.Route, region, settings: Setti
     nodes = {e["id"]: e for e in data["elements"] + service["elements"] if e["type"] == "node" and e["id"] in used}
     net = osm_graph.build({"elements": list(nodes.values()) + road_ways + service_ways}, region.to_xy())
     found = junctions_core.find_driveways(net, route.xy, to_lonlat=region.to_lonlat())
+    found["driveways"] = farm_gates.on_ways(found["driveways"], road_nodes or [])
     work.write_json(STAGE, DRIVEWAYS, {**head, "version": found.pop("version"), **found})
     kinds = [d["kind"] for d in found["driveways"]]
     return {"driveways": {k: kinds.count(k) for k in ("driveway", "service", "track", "private_road")}}
