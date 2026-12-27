@@ -734,9 +734,10 @@ def _footprint(cand: _Candidate) -> shapely.Geometry:
 
 def _fit(cand: _Candidate, m: stubs._Mainline, kept: list[_Candidate], taken: list[tuple[str, tuple, object]],
          avoid: shapely.Geometry | None, piers: shapely.Geometry | None = None) -> tuple[_Candidate | None, str | None]:
-    """The ramp cut short where its ribbon comes within a verge of another part of the route; None, with the reason,
-    if too little is left, or it would overlap a roundabout, a bridge's pier or abutment (`piers`), a side road's stub
-    or a ramp already kept. `taken`: the stubs' and rings' (side, mouth rows, footprint)."""
+    """The ramp cut short where its ribbon comes within a verge of another part of the route, or comes back to the part
+    it left; None, with the reason, if too little is left, or it would overlap a roundabout, a bridge's pier or
+    abutment (`piers`), a side road's stub or a ramp already kept. `taken`: the stubs' and rings' (side, mouth rows,
+    footprint)."""
     at = cand.record["station_m"]
     k = cand.first
     dist, idx = m.tree.query(cand.rows_xy[k:])
@@ -744,8 +745,12 @@ def _fit(cand: _Candidate, m: stubs._Mainline, kept: list[_Candidate], taken: li
     # ramp runs alongside the road for a long way, so its own distance from the road can't say).
     straight = np.hypot(*(m.xy[idx] - m.at(at)).T)
     other = np.abs(m.s[idx] - at) > jn.OTHER_PART_RATIO * straight + jn.OTHER_PART_SLACK_M
-    need = np.maximum(m.half["L"][idx], m.half["R"][idx]) + cand.half + 2 * mesh.VERGE_M + CLEAR_M
-    close = np.flatnonzero(other & (dist < need))
+    room = cand.half + 2 * mesh.VERGE_M + CLEAR_M
+    # And the road it left, once it's past its island and so clear of it: a slip lane round a corner comes back to the
+    # same road, and its verge lay across both lanes (Somerset Drive, Gold Coast, Dec 2026).
+    past = np.arange(len(dist)) > cand.island_row - k
+    back = past & (dist < m.half[jn.SIDE_CODE[cand.record["side"]]][idx] + room)
+    close = np.flatnonzero(back | other & (dist < np.maximum(m.half["L"][idx], m.half["R"][idx]) + room))
     if len(close):
         cand = _clip(cand, int(close[0]) - 2)
         if cand is None:
