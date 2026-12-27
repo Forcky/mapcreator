@@ -714,8 +714,8 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
     6. A stretch of OFF_ROAD_CLIP_M or more, but under OFF_ROAD_MIN_M, may be the road's own, or its line may clip a
        bank. It takes the strip beside it only where that way is OFF_ROAD_CLIP_GAIN_M less uneven than the line's own
        heights, and is never `coarse`. Not beside a bridge: its gully's banks are as steep. Nor at the route's own
-       end or a tunnel: with no height to come back to, the road ran on along a terrace into a pit 6.6 m deep, under a
-       new street that climbs to the end of the route.
+       end or a tunnel's: with no height there to come back to, any way beside the line is even. One ran on along a
+       terrace into a pit 6.6 m deep, under a new street that climbs to the route's end.
     """
     n = len(s)
     out = RoadStrip(z_raw.astype(float).copy(), np.zeros(n, bool), np.zeros(n, bool), np.full(n, np.nan))
