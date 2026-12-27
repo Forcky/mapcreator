@@ -18,6 +18,7 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -73,9 +74,10 @@ def quadkey(x: int, y: int, zoom: int = ZOOM) -> str:
 
 
 def _missing(e: Exception) -> bool:
-    """The dataset has no file for this quadkey (open sea, no imagery), as opposed to a failed read."""
+    """The dataset has no file for this quadkey (open sea, no imagery), as opposed to a failed read. A 404 counts only as
+    the server's answer: the message can hold the file's path and byte counts too."""
     text = str(e)
-    return "404" in text or "No such file" in text or "does not exist" in text
+    return re.search(r"code\W*404\b", text) is not None or "No such file" in text or "does not exist" in text
 
 
 class MetaCanopy:
