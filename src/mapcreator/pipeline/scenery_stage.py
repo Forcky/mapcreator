@@ -30,13 +30,14 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections import Counter
 from dataclasses import asdict
 
 import numpy as np
 import shapely
 
 from mapcreator.config import Settings
-from mapcreator.core import canopies, car_parks, house_drives
+from mapcreator.core import canopies, car_parks, house_drives, sports_grounds
 from mapcreator.core import coarse_ground, combined
 from mapcreator.core import damp as damp_core
 from mapcreator.core import mesh as base_mesh
@@ -68,7 +69,7 @@ from mapcreator.pipeline import drawn_once, mesh_stage, profile_stage, race_trac
 from mapcreator.pipeline.workdir import WorkDir
 from mapcreator.providers.esa import worldcover
 from mapcreator.providers.meta import canopy as meta_canopy
-from mapcreator.providers.base import (OSM_BUILDING_HEIGHTS, OSM_BUILDINGS, OSM_FUEL, OSM_PARKING, OSM_STREETS,
+from mapcreator.providers.base import (OSM_BUILDING_HEIGHTS, OSM_BUILDINGS, OSM_FUEL, OSM_PARKING, OSM_SPORTS, OSM_STREETS,
                                        OSM_TREES)
 from mapcreator.regions import job_region
 
@@ -138,6 +139,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     buildings_note = None
     stations: list = []  # petrol stations, as mapped (`core.canopies`)
     parks: list = []  # and car parks (`core.car_parks`)
+    pitches: list = []  # and sports grounds (`core.sports_grounds`)
     streets: list = []  # the ground of the streets, driveways, tracks and paths beside the road (`core.streets`)
     if region.buildings is not None:
         bbox = centre.buffer(scenery.BUILDING_REACH_M).bounds
@@ -152,6 +154,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if buildings_note is None and race_track.venue(work) is None:  # as the mesh stage paves them
             everything = [b.poly for b in records]
             parks = mesh_stage.mapped_car_parks(region, settings, xy, everything)
+            pitches = mesh_stage.mapped_sports_grounds(region, settings, xy)
             beside = mesh_stage.beside_streets(region, settings, xy, everything)
             streets = beside[streets_core.SEALED] + beside[streets_core.BARE]
             streets += [g for kind in mesh_stage.beside_paths(
@@ -378,10 +381,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         keep_trees = ~at_wall if keep_trees is None else keep_trees & ~at_wall
         walls_cleared = before - int(keep_trees.sum())
     # Nor in a street, a driveway or a track beside the road (`core.streets`), or in a mapped fence or wall
-    # (`core.mapped_fences`), but for a council's street trees; and no made-up one in a car park. A real one stands there,
-    # and no car is parked against it. A mapped tree often stands at a fence, or among parked cars.
+    # (`core.mapped_fences`), but for a council's street trees; and no made-up one in a car park or on a sports ground. A
+    # real one stands there, and no car is parked against it. A mapped tree often stands at a fence, or among parked cars.
     streets_zone = shapely.union_all(streets).buffer(STREET_CLEAR_M) if streets else None
-    yards_zone = _with(streets_zone, shapely.union_all([p.shape for p in parks]) if parks and canopy is None else None)
+    yards_zone = _with(streets_zone, shapely.union_all([p.shape for p in parks + pitches])
+                       if parks + pitches and canopy is None else None)
     fenced = mesh_stage.mapped_fences(region, settings, c, sec)[0] if race_area is None else []
     yards_zone = _with(yards_zone, shapely.union_all([f.line for f in fenced]).buffer(FENCE_CLEAR_M) if fenced else None)
     if streets:
@@ -598,6 +602,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         shapely.union_all(canopies.forecourts(stations, records)) if stations else None) if g is not None]
     car_park_summary = _car_parks(parks, xy, trees.xy, out, attributions, sight, parked_blocked) | _house_cars(
         section_stage.house_drives(work), xy, out, sight)
+    sports_summary = _sports_grounds(pitches, out, attributions, parked_blocked)
     damp_summary = _damp_road(region, settings, vmap, job, work, c, trees, ground, dem.sample, tunnel_plan, out,
                               attributions)
     textures = {"walls": out / "walls.png"}
@@ -631,6 +636,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         **({"shrubs": shrub_summary} if shrub_summary else {}),
         **({"farm_rows": farm_summary} if farm_summary else {}),
         **({"car_parks": car_park_summary} if car_park_summary else {}),
+        **({"sports_grounds": sports_summary} if sports_summary else {}),
         **({"damp_road": damp_summary} if damp_summary else {}),
         **({"street_trees": street_summary} if street_summary is not None else {}),
         **({"mapped_trees": mapped_summary} if mapped_summary else {}),
@@ -1425,6 +1431,24 @@ def _house_cars(drives: list, xy: np.ndarray, out, sight) -> dict:
         return {}
     car_parks.save(out / HOUSE_CARS, cars)
     return {"house_cars": len(cars)}
+
+
+SPORTS = "sports_grounds.npz"  # the sports grounds' posts, nets and lines, for the track stage
+
+
+def _sports_grounds(pitches: list, out, attributions: list, blocked: list) -> dict:
+    """The sports grounds' posts, nets and lines planned for the track stage (`SPORTS`): a summary, {} without any."""
+    (out / SPORTS).unlink(missing_ok=True)
+    if not pitches:
+        return {}
+    attributions.append(OSM_SPORTS)
+    kit = sports_grounds.plan(pitches, shapely.union_all(blocked))
+    if len(kit):
+        sports_grounds.save(out / SPORTS, kit)
+    summary = {"by_sport": dict(Counter(p.sports[0] if p.sports else "" for p in pitches).most_common()),
+               "by_ground": dict(Counter(p.ground for p in pitches).most_common())}
+    log.info("sports grounds: %s", json.dumps(summary))
+    return summary
 
 
 def _car_parks(parks: list, xy: np.ndarray, trees_xy: np.ndarray, out, attributions: list, sight, blocked: list) -> dict:
