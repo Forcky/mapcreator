@@ -655,7 +655,8 @@ class RoadStrip:
 
 
 def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sample, z_raw: np.ndarray,
-                       fine: np.ndarray, width: np.ndarray | None = None) -> RoadStrip:
+                       fine: np.ndarray, width: np.ndarray | None = None,
+                       roofed: np.ndarray | None = None) -> RoadStrip:
     """Where the mapped line runs up a cutting or embankment beside the road, the road's own height.
 
     OSM's line can sit 10 m or more off the road. On a LiDAR DEM it then reads the batter above or below
@@ -665,6 +666,9 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
 
     `width` is the road's width as mapped at each station; it sets the strip's width (`strip_half`: +-3 m on a
     6.4 m road, +-2 m on a 4-5.9 m one). Without it every strip is +-STRIP_HALF_M.
+
+    `roofed` marks the stations in a tunnel. The DEM shows the ground over it there, so the road isn't looked for in
+    it, nor joined to its heights: a ramp down to a portal in Sydney climbed 17 m to the street above.
 
     On fine (LiDAR) stations only:
     1. Every OFF_ROAD_STEP_M, find where the cross-fall over the strip's width about the line exceeds
@@ -677,10 +681,16 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
        2026 it was the nearest, on the side most of them were on: Brown Street in Kiama climbed 11 m out of its
        cutting and fell back at 40%. Its heights replace the line's, interpolated between cross-sections.
     4. A stretch with too few strips on that way (under a third of its cross-sections) stays as it is but is marked
-       `coarse`, to be profiled like a coarse DEM: harder smoothing and the grade cap.
+       `coarse`, to be profiled like a coarse DEM: harder smoothing and the grade cap. So is OFF_ROAD_MIN_M or more
+       within a stretch where the way is the line itself: it's on a bank with no road in reach, and its heights as
+       they are put 2 m rises along Lady Wakehurst Drive that aren't there.
+    5. Under OFF_ROAD_MIN_M between two such stretches is `coarse` too. The line is on the hillside either side
+       of it, and pinning both to a reading or two there bent Macquarie Pass to 36% on a 5 m DEM.
     """
     n = len(s)
     out = RoadStrip(z_raw.astype(float).copy(), np.zeros(n, bool), np.zeros(n, bool), np.full(n, np.nan))
+    roofed = np.zeros(n, bool) if roofed is None else np.asarray(roofed, bool)
+    fine = fine & ~roofed
     if n < 2 or not fine.any():
         return out
     step = float(s[1] - s[0])
@@ -709,7 +719,8 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
     joined = np.convolve(flagged, np.ones(2 * more + 1), "same") > 0
     for a, b in _runs(joined & fine):
         sel = np.flatnonzero((idx >= a) & (idx < b))
-        ends = (z_raw[a - 1] if a else np.nan, z_raw[b] if b < n else np.nan)
+        ends = (z_raw[a - 1] if a and not roofed[a - 1] else np.nan,
+                z_raw[b] if b < n and not roofed[b] else np.nan)
         # The line itself comes first among each cross-section's strips.
         own = [[0.0, z_raw[idx[j]], FALL_COST * fall[j] ** 2] for j in sel]
         rows, picked = _road_path([np.vstack([[o] if np.isfinite(o).all() else np.zeros((0, 3)),
@@ -726,6 +737,14 @@ def road_strip_heights(s: np.ndarray, xy: np.ndarray, heading: np.ndarray, sampl
         off = beside[k] | beside[np.minimum(k + 1, len(at) - 1)]
         out.z[stations[off]] = np.interp(s[stations[off]], at, picked[:, 1])
         out.strip_offset[stations[off]] = np.interp(s[stations[off]], at, picked[:, 0])
+        # The rest are on the line itself. Where that's steep across for long, it's on a bank with no road in reach.
+        for i, j in _runs(flagged[stations] & ~off):
+            if (j - i) * step >= OFF_ROAD_MIN_M:
+                out.coarse[stations[i:j]] = True
+    for a, b in _runs(~out.coarse):
+        if a > 0 and b < n and s[b - 1] - s[a] + step < OFF_ROAD_MIN_M:
+            out.coarse[a:b] = True
+            out.strip_offset[a:b] = np.nan
     return out
 
 

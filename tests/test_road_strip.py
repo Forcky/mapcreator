@@ -134,6 +134,42 @@ def test_with_no_strip_the_stretch_is_profiled_as_coarse():
     assert got.coarse[on].all() and np.array_equal(got.z, z_raw)
 
 
+def test_a_long_bank_with_no_road_in_reach_is_coarse_even_beside_one_where_the_road_is_found():
+    # The road is a flat strip 10 m left of the line at first, then there's only a 25% slope. With enough strips in the
+    # first part, the second kept the bank's own heights, lumps and all.
+    found = [(-20.0, 0.0), (6.0, 0.0), (14.0, 0.0), (20.0, 2.4)]
+    bank = [(-20.0, -5.0), (6.0, 1.5), (14.0, 3.5), (20.0, 5.0)]
+    beside = [(-20.0, 10.4), (6.0, 0.0), (14.0, 0.0), (20.0, 2.4)]
+    z_raw, got = strip_of(across({0.0: found, 60.0: found, 80.0: beside, 200.0: beside, 220.0: bank, 320.0: bank,
+                                  340.0: found, 400.0: found}))
+    assert not got.coarse[S < 180].any() and np.abs(got.z[(S > 90) & (S < 180)]).max() < 0.5
+    assert got.coarse[(S > 235) & (S < 305)].all()
+
+
+def test_a_road_down_to_a_tunnel_doesn_t_climb_to_the_street_over_it():
+    # A ramp in a cutting, the road 4 m right of the line. Towards the portal the DEM has rounded its floor too narrow
+    # for a strip; past it there's only the flat street, 18 m up.
+    floor = [(-20.0, 11.0), (-9.0, 2.0), (-7.5, 2.0), (-0.5, 2.0), (6.0, 7.0), (20.0, 11.0)]
+    round_ = [(-20.0, 13.0), (-9.0, 9.0), (-4.0, 1.5), (0.0, 3.0), (6.0, 9.0), (20.0, 13.0)]
+    street = [(o, 20.0) for o, _ in floor]
+    z_raw, got = strip_of(across({0.0: floor, 140.0: floor, 160.0: round_, 250.0: round_, 252.0: street, 400.0: street}),
+                          roofed=S >= 255.0)
+    assert got.z[S < 245].max() < 3.5  # it climbed all the way from 90 m before the portal
+    assert np.array_equal(got.z[S >= 255], z_raw[S >= 255]) and not got.off_road[S >= 255].any()
+def test_a_few_metres_between_two_stretches_off_the_road_are_coarse_too():
+    # Macquarie Pass on a 5 m DEM: the line crosses the road for 10 m between two stretches on the hillside. Pinned to
+    # the readings there, the coarse profile either side bent to 36%.
+    first, second = batter(None, steep=(100.0, 180.0)), batter(None, steep=(220.0, 300.0))
+
+    def sample(x, y):
+        return np.where(np.asarray(x) < 200, first(x, y), second(x, y))
+
+    z_raw = sample(XY[:, 0], XY[:, 1])
+    got = profile.road_strip_heights(S, XY, HEADING, sample, z_raw, np.ones(len(S), bool))
+    assert got.coarse[(S > 100) & (S < 300)].all()
+    assert not got.coarse[S < 80].any() and not got.coarse[S > 320].any()  # a longer stretch on its road stays fine
+
+
 def test_a_line_on_its_road_and_coarse_dem_stretches_are_left_alone():
     flat = batter(0.0)  # the strip is under the line: it's on the road
     z_raw = flat(XY[:, 0], XY[:, 1])
