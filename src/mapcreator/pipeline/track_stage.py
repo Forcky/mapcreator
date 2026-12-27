@@ -12,6 +12,7 @@ import types
 import zipfile
 from collections import Counter
 from collections.abc import Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 
 import numpy as np
 import shapely
@@ -25,6 +26,7 @@ from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
 from mapcreator.core import ramps as ramps_core
 from mapcreator.core import roundabouts as rb_core
+from mapcreator.core import police_car
 from mapcreator.core import railways, road_survey, shoulders
 from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
@@ -40,7 +42,7 @@ from mapcreator.core.layout import (AI_DIRT_PACE, AI_END_SHORT_M, GATE_FROM_END_
                                     RaceGrid, RoadModel, finish_distance, gate_distances, gate_ends, grid, layouts_for,
                                     logic_dummies, spawn_xy)
 from mapcreator.core.scene import Scene
-from mapcreator.job import Job
+from mapcreator.job import Job, name_from_id
 from mapcreator.pipeline import (drawn_once, mesh_stage, profile_stage, race_track, route_stage, scenery_stage,
                                  section_stage)
 from mapcreator.pipeline.workdir import WorkDir
@@ -133,44 +135,49 @@ def _preview_raster(dem, frame, pframe, road_xy) -> tuple[np.ndarray, np.ndarray
     return package.hillshade(heights, cell), fade
 
 
+def _dds(settings: Settings, name: str, fmt: str, src: str | None, cut_out: bool) -> bytes:
+    """One texture as it's embedded: the PNG `src`, or without one the procedural library's `name`."""
+    if src is None:
+        return drawn_once.kept(settings, f"{name}_{fmt}.dds", lambda: textures.to_dds(textures.LIBRARY[name](), fmt))
+    from PIL import Image
+
+    with Image.open(src) as im:
+        # A cut-out's clear pixels take its own colour at every size, as the trees' leaves do.
+        return textures.to_dds(im, fmt, fill=sprites.solid_fill if cut_out else None)
+
+
 def _materials_and_textures(settings: Settings, scenes: list[Scene]):
     """KN5 materials and embedded DDS textures for every material used by the scenes.
 
     A scene texture is either a PNG the scenery stage wrote, or a name from the
     procedural library. Alpha-tested materials get DXT5 and ksPerPixelAT;
-    everything else gets DXT1 and ksPerPixel. The library's are drawn once for every track (`pipeline.drawn_once`).
+    everything else gets DXT1 and ksPerPixel. The library's are drawn once for every track (`pipeline.drawn_once`),
+    and as many at a time as there are CPUs: a country road's first build has 20 of them, a second each.
     """
-    tex: dict[str, bytes] = {}
+    tex: dict[str, Future[bytes]] = {}
     mats: list[kn5.Kn5Material] = []
     index: dict[str, int] = {}
-    for scene in scenes:
-        for name, mat in scene.materials.items():
-            if name in index:
-                continue
-            alpha, blend = mat.kind == "alpha_test", mat.kind == "alpha_blend"
-            fmt = "DXT5" if alpha or blend else "DXT1"
-            tex_name = f"{mat.texture}.dds"
-            if tex_name not in tex:
-                src = scene.textures.get(mat.texture)
-                if src is not None:
-                    from PIL import Image
-
-                    with Image.open(src) as im:
-                        # A cut-out's clear pixels take its own colour at every size, as the trees' leaves do.
-                        tex[tex_name] = textures.to_dds(im, fmt, fill=sprites.solid_fill if alpha else None)
-                else:
-                    tex[tex_name] = drawn_once.kept(settings, f"{mat.texture}_{fmt}.dds",
-                                                    lambda: textures.to_dds(textures.LIBRARY[mat.texture](), fmt))
-            props = dict(mat.properties or MATERIAL_PROPS.get(name, MATERIAL_PROPS.get(name.split("_")[0],
-                                                                                       MATERIAL_PROPS["walls"])))
-            props |= {"ksEmissive": (0.0, 0.0, 0.0), "ksAlphaRef": ALPHA_REF if alpha else 0.0}
-            if blend:
-                props["alpha"] = 1.0  # ksPerPixelAlpha's own: scales the texture's alpha
-            index[name] = len(mats)
-            shader = "ksPerPixelAT" if alpha else "ksPerPixelAlpha" if blend else "ksPerPixel"
-            mats.append(kn5.Kn5Material(name=name, shader=shader, properties=props, textures={"txDiffuse": tex_name},
-                                        alpha_tested=alpha, blend=1 if blend else 0))
-    return tex, mats, index
+    with ThreadPoolExecutor(cpus.count()) as pool:
+        for scene in scenes:
+            for name, mat in scene.materials.items():
+                if name in index:
+                    continue
+                alpha, blend = mat.kind == "alpha_test", mat.kind == "alpha_blend"
+                tex_name = f"{mat.texture}.dds"
+                if tex_name not in tex:
+                    tex[tex_name] = pool.submit(_dds, settings, mat.texture, "DXT5" if alpha or blend else "DXT1",
+                                                scene.textures.get(mat.texture), alpha)
+                props = dict(mat.properties or MATERIAL_PROPS.get(name, MATERIAL_PROPS.get(name.split("_")[0],
+                                                                                           MATERIAL_PROPS["walls"])))
+                props |= {"ksEmissive": (0.0, 0.0, 0.0), "ksAlphaRef": ALPHA_REF if alpha else 0.0}
+                if blend:
+                    props["alpha"] = 1.0  # ksPerPixelAlpha's own: scales the texture's alpha
+                index[name] = len(mats)
+                shader = "ksPerPixelAT" if alpha else "ksPerPixelAlpha" if blend else "ksPerPixel"
+                mats.append(kn5.Kn5Material(name=name, shader=shader, properties=props,
+                                            textures={"txDiffuse": tex_name}, alpha_tested=alpha,
+                                            blend=1 if blend else 0))
+    return {name: made.result() for name, made in tex.items()}, mats, index
 
 
 def _ai_humps(work: WorkDir, frame) -> list[tuple[float, float]]:
@@ -256,7 +263,7 @@ def _title(runs: list[dict], track_id: str, place: race.Venue | None = None) -> 
     for r in runs:
         if r["tags"].get("name"):
             names[r["tags"]["name"]] += r["to_m"] - r["from_m"]
-    return names.most_common(1)[0][0] if names else track_id.replace("_", " ").title()
+    return names.most_common(1)[0][0] if names else name_from_id(track_id)
 
 
 def run(job: Job, settings: Settings, work: WorkDir) -> dict:
@@ -268,6 +275,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     place = race_track.venue(work)
     title = _title(runs, job.track_id, place)
     lonlat = region.to_lonlat()
+    state = police_car.state_name(region, list(zip(*lonlat.transform(c["xy"][::50, 0], c["xy"][::50, 1]))))
 
     out_root = work.stage(STAGE)
     track_dir = out_root / job.track_id
@@ -615,7 +623,6 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             name = f"{title}: {lay.label}"
         mid = len(road.e) // 2
         lon, lat = lonlat.transform(road.e[mid], road.n[mid])
-        country, city = region.country, region.state
         description = (
             f"{what}, generated from open data by mapcreator.{unsealed_note}{tight}{damp.ABOUT[condition]} "
             + " ".join(a.line().rstrip(".") + "." for a in attributions)
@@ -624,8 +631,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         )
         _write_text(ui_dir / "ui_track.json", package.ui_track_json(
             name=name, description=description,
-            tags=["circuit" if job.circuit else "point to point", "real road", country.lower(), region.name.lower()] + surface_tags,
-            lat=float(lat), lon=float(lon), country=country, city=city, length_m=road.length,
+            tags=["circuit" if job.circuit else "point to point", "real road", region.country.lower(), state.lower()] + surface_tags,
+            lat=float(lat), lon=float(lon), country=region.country, city=state, length_m=road.length,
             width_m=(float(width.min()), float(width.max())), run=run_as, version=__version__,
             year=dt.date.today().year, priority=(1 if key and lay == layouts[0] and condition != damp.DRY_ROAD
                                             and (condition or not lay.reverse) else None), pitboxes=pits),
