@@ -35,7 +35,7 @@ from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import fences as fences_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import canopies
-from mapcreator.core import circuit, coarse_ground, combined, furniture, grass, junctions, mesh, police_car, reach, roadside, signals, stub_closures, stubs
+from mapcreator.core import circuit, coarse_ground, combined, furniture, grass, junctions, mesh, own_legs, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import lane_marks
@@ -778,6 +778,21 @@ def _surveyed_places(survey: road_survey.Along, masks: dict, behind: dict | None
     return out
 
 
+def _short_of_legs(behind: dict | None, sec) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """`roadside.guard_rails(behind=)` with every rail short of half way to another leg of the route beside it
+    (`own_legs.barrier_beyond`), at the height it had on the verge or behind the footpath."""
+    out = {}
+    for k, name in (("L", "left"), ("R", "right")):
+        half, leg = sec[f"half_{name}"], sec[f"leg_{name}"]
+        off, up = (np.array(a, float) for a in behind[k]) if behind is not None else np.full((2, len(half)), np.nan)
+        was = np.where(np.isfinite(off), off, roadside.RAIL_OFFSET_M)
+        now = own_legs.barrier_beyond(half, leg, was)
+        moved = now < was
+        up = np.where(moved & ~np.isfinite(off), -now * roadside.VERGE_FALL, up)
+        out[k] = (np.where(moved, now, off), up)
+    return out
+
+
 def _posted_signs(region, settings: Settings, c, found, limits, back):
     """The road authority's own speed signs along the route (`core.posted_signs`): what the furniture draws instead of its
     made-up ones, a summary, and the credits of those drawn. (None, None, []) where the region has none, or no mirror is
@@ -1310,6 +1325,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         if survey is not None:
             fixed = {k: (decks.parapet[k] if decks else no_rail) | (tun.walls[k] if tun else no_rail) for k in "LR"}
             behind = _surveyed_places(survey, masks, behind, c, sec, meshes, frame, fixed)
+        if "leg_left" in sec:  # nor on the road of another leg of the route beside this one
+            behind = _short_of_legs(behind, sec)
         rails, rail_stats = roadside.guard_rails(c["s"], c["xy"], c["z"], c["heading"], sec["half_left"],
                                                  sec["half_right"], sec["slope_left"], sec["slope_right"],
                                                  dem.sample, frame, allowed=fine, masks=masks,
