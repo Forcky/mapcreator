@@ -166,6 +166,14 @@ def test_a_short_steep_place_is_left_alone_on_a_bridge_or_where_the_road_beside_
     assert np.array_equal(got.z, z_raw) and not got.coarse.any()
 
 
+def test_a_street_that_climbs_to_the_route_s_end_isn_t_held_down_to_a_terrace_beside_it():
+    # It cuts across a slope for a few metres, above a terrace that stops short of the route's end.
+    slope = [(-20.0, 0.0), (-8.0, 0.0), (6.0, 4.0), (20.0, 8.0)]
+    top = [(-20.0, 9.0), (-8.0, 9.0), (6.0, 9.0), (20.0, 9.0)]
+    z_raw, got = strip_of(across({0.0: LEVEL, 340.0: LEVEL, 352.0: slope, 368.0: slope, 380.0: top, 400.0: top}))
+    assert np.array_equal(got.z, z_raw)  # it ended level, 3.6 m under the street
+
+
 def test_what_a_longer_stretch_leaves_of_a_clip_is_judged_too():
     # What's left of one beside a longer stretch can be a single cross-section, which has no bank to be cleared of.
     assert profile._unevenness(np.array([5.0])) == 0.0
