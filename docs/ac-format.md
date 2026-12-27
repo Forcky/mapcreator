@@ -853,6 +853,17 @@ Where a council maps a retaining wall above the road, the ground stands up behin
 - **Trees** we make up keep off the wall and the ground before it; a council's own street trees stay where they are.
 - **Files:** `03_section/retaining_walls.json` has `walls`: `side`, `row0` and `row1` (stations), `from_m`, `to_m`, `d_m` (the face's distance from the centreline at each), `height_m` and `look`. The mesh stage's summary counts those drawn.
 
+## Rows of trees (`core/mapped_trees.py`)
+
+Everything OSM has as `natural=tree_row` within the scenery's reach: windbreaks between paddocks, avenues, street trees. Outside Tasmania only, whose canopy model shows the real crowns. Planned by the scenery stage, after the made-up trees and before any council's street trees.
+
+- **Spacing:** a tree at each end and one about every 7.5 m between, the middle case of the 174 rows whose trees are mapped too (four in five are 4 to 14.5 m).
+- **Kind and height:** the row's `genus` or `species`, else conifers or deciduous trees where its `leaf_type` or `leaf_cycle` says so, else what the vegetation map has there, or a street tree within 10 m of a kerbed street's edge. All of a row is one kind and about one height: its `height`, else its kind's. Its draws come from its OSM id, so a row is the same from every road.
+- **Where:** at its own place, but moved out by up to 2.5 m where that's nearer the road than trees may stand, and left out past that. Not in a building, a side street, a driveway or water. A mapped fence may run through a row.
+- **Made-up trees** within 5 m of one give way to it. Every other tree is as it was without the rows.
+- **Nature strips:** trees may stand anywhere on one, clear of the kerb and the footpath behind it, a council's too.
+- **Files:** the summary's `mapped_rows`, and `combined_data.geojson`'s `trees`.
+
 ## Kerbs and footpaths on town roads (`core/kerbs.py`)
 
 Phase 1 of the kerbs and footpaths research (24 Nov 2026; the maintainer's answer to Q1-Q14: "Yes to all", every proposal as written): kerbs and footpaths from rules, OSM's `sidewalk` tags and theLIST's cadastral parcels; and, where their mirror is configured, phase 2's data, the City of Hobart's, Glenorchy's and Waverley's own kerb lines (below). Hobart's street trees (phase 2) and phase 3's pram ramps and Hobart's parking bays, yellow lines and parking signs (below) are in; a bus stop gets its sign's post, and shelters are later. A job with `"kerbs": "none"` builds every road as before.
