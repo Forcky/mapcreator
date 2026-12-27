@@ -39,6 +39,21 @@ def test_tracks_side_by_side_stand_on_one_level():
     assert ground.resolution_m == 5.0
 
 
+def test_a_yard_of_eight_tracks_across_a_hill_has_one_level():
+    class Hill(Slope):  # Elimbah's: 1 m over the road under the nearest track, 7 m under the sixth, 4 m under the last
+        def sample(self, x, y):
+            x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float))
+            # and a dip across one place that puts two neighbours further apart there than APART_M
+            return np.interp(y, [25.2, 36.4, 47.5, 53.1, 58.7, 64.3], [51.1, 52.6, 56.4, 57.1, 55.9, 53.9]) - 1.5 * (
+                np.abs(x - 300.0) < 5.0) * (y > 62.0)
+
+    rows = 25.2 + 5.59 * np.arange(8)
+    ground = levelled(*(line(y, k + 1) for k, y in enumerate(rows)), dem=Hill())
+    tops = np.array([ground.sample(np.arange(100.0, 501.0, 5.0), y) for y in rows])
+    assert np.ptp(tops, axis=0).max() < 0.1  # each stood up to 2 m from the next, and 1.1 m after the first rule
+    assert 53.0 < tops.mean() < 56.0
+
+
 def test_past_the_bank_it_is_the_dem_s_again():
     ground, dem = levelled(line(40.0)), Slope()
     y = np.arange(0.0, 100.0, 0.25)

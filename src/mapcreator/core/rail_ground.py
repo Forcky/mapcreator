@@ -28,7 +28,9 @@ BESIDE_M = 7.0  # tracks no further apart than this, middle to middle, share a l
 APART_M = 2.5  # but two with this much between them in height are a line and another on its own bank
 ALONG_DEG = 15.0  # and they run the same way
 SMOOTH_M = 10.0
+COMPARE_M = 30.0  # how high two tracks stand is compared over this much of them, not at one place
 ROUNDS = 4
+SHARES = 50  # each round's, from track to track: eight side by side end up within a few centimetres
 CLEAR_M, EASE_M = 2.0, 6.0  # past the route's edge the ground is the DEM's, and wholly the railway's this much further
 POINTS_M, POINTS_CLEAR_M = 6.0, 2.0  # the terrain's points along a bed's foot, and how far they keep off others
 ONE_THREAD = 300  # points: fewer are found sooner by one thread than several take to start
@@ -77,15 +79,18 @@ def _levels(at, along, s, which, ground) -> np.ndarray:
     apart = at[j] - at[i]
     ahead = (apart * along[i]).sum(axis=1)
     across = np.abs(apart[:, 0] * along[i][:, 1] - apart[:, 1] * along[i][:, 0])
+    usual = ground.copy()
+    for run in _runs(which):
+        usual[run] = railways._smoothed(s[run], ground[run], COMPARE_M)
     same_way = np.abs((along[i] * along[j]).sum(axis=1)) >= np.cos(np.radians(ALONG_DEG))
     pair = ((which[i] != which[j]) & same_way & (across <= BESIDE_M) & (np.abs(ahead) <= railways.STEP_M / 2 + 0.01)
-            & (np.abs(ground[i] - ground[j]) <= APART_M))
+            & (np.abs(usual[i] - usual[j]) <= APART_M))
     i, j, n = i[pair], j[pair], len(at)
     share = coo_matrix((np.ones(2 * len(i)), (np.r_[i, j], np.r_[j, i])), (n, n)).tocsr() + diags(np.ones(n)).tocsr()
     share = diags(1.0 / np.asarray(share.sum(axis=1)).ravel()) @ share
     out = ground.copy()
     for _ in range(ROUNDS):
-        for _ in range(8):  # over eight tracks side by side
+        for _ in range(SHARES):
             out = share @ out
         for run in _runs(which):
             out[run] = railways._smoothed(s[run], out[run], SMOOTH_M)
