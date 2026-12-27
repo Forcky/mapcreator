@@ -32,6 +32,7 @@ from mapcreator.core import section as sec_core
 from mapcreator.core import gates as gates_core
 from mapcreator.core import (damp, far_ground, farm_rows, ferns, hold_lines, landmarks, marshal_flags, race, sprites,
                              tunnels)
+from mapcreator.core import road_cameras
 from mapcreator.core.mesh import RACE_ROAD
 from mapcreator.core.race import crowd as race_crowd, rubber
 from mapcreator.core import (ai_line, bus_stops, closures, crossing_roads, distance_signs, furniture, grass, grassfx, junctions, kn5,
@@ -56,6 +57,7 @@ STAGE = "05_track"
 SHARED = "shared"  # the KN5 with what a track's layouts have in common
 STAGE_BOARDS = "stage_boards.json"  # each layout's stage boards (`core.stage_boards`): where each stands, or why not
 STREET_LIGHTS = "street_lights.json"  # the street lights as placed (`core.street_lights`)
+CAMERAS = "cameras.json"  # the replay cameras as placed (`core.road_cameras`); a race track's are with its items
 WIDE_REACH_M = 25.0  # of the road's middle, for what a street light set back from the road may meet
 # The bridges over the route, by mesh name: no street light stands under one.
 OVER_THE_ROAD = (*validate.OVERHEAD_DECKS, crossing_roads.DECK_MESH)
@@ -333,7 +335,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     race_keys = {k for k in package.RACE_SURFACES for m in scene.meshes if m.name[:1].isdigit() and k in m.name}
     has_footway = any(m.name.startswith(kerbs_core.FOOTWAY) for m in scene.meshes)
     unsealed_m = _unsealed_m(c["s"], sec)
-    surface_tags = package.surface_tags(unsealed_m, float(c["s"][-1] - c["s"][0]))
+    stage_tags = package.stage_tags(unsealed_m, float(c["s"][-1] - c["s"][0]), job.circuit)
     unsealed_note = (f" {unsealed_m / 1000:.1f} km of {(c['s'][-1] - c['s'][0]) / 1000:.1f} km unsealed."
                      if unsealed_m > 0 else "")
     # On a track or a forestry, permit or farm road: say the real roads may be closed (the forestry research's Q8).
@@ -513,6 +515,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                 ctx.start_m, ctx.finish_m = (road.length - d if lay.reverse else d for d in placed)
             race_built[lay.key] = race_track.layout(ctx, lay)
         mat_scenes.append(_race_scene(race_built, scene.frame, out_root))
+    # The replay cameras of any other road (`core.road_cameras`); a race circuit's are its own (`core.race.cameras`).
+    (out_root / CAMERAS).unlink(missing_ok=True)
+    replay = _replay_cameras(work, logic, lines, scenes) if place is None or not job.circuit else {}
     tex, mats, mat_index = _materials_and_textures(settings, mat_scenes)
     _tunnel_materials(scene.meshes, mats, mat_index)
     # Tangents once: every layout has the same meshes, but for its stage boards, a race track's own things, and the road
@@ -609,6 +614,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         _write_text(data / "crew.ini", package.crew_ini(), encoding="ascii")
         for name, text in (extra.data if extra is not None else {}).items():
             _write_text(data / name, text)
+        if lay.key in replay:
+            _write_text(data / road_cameras.FILE, replay[lay.key], encoding="ascii")
         # The AI at AI_GRAVEL_PACE over gravel and AI_DIRT_PACE over dirt up to the finish, slower into bends it would
         # take faster than the road allows (a crest, a steep descent, no banking: #63), then ramped down over the
         # run-off after the finish, to all but stopped where its line ends. The hints are fractions of the racing
@@ -665,7 +672,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         )
         _write_text(ui_dir / "ui_track.json", package.ui_track_json(
             name=name, description=description,
-            tags=["circuit" if job.circuit else "point to point", "real road", region.country.lower(), state.lower()] + surface_tags,
+            tags=["circuit" if job.circuit else "point to point", "real road", region.country.lower(), state.lower()] + stage_tags,
             lat=float(lat), lon=float(lon), country=region.country, city=state, length_m=road.length,
             width_m=(float(width.min()), float(width.max())), run=run_as, version=__version__,
             year=dt.date.today().year, priority=(1 if key and lay == layouts[0] and condition != damp.DRY_ROAD
@@ -1097,6 +1104,37 @@ def _race_scene(built: dict, frame, out_root) -> Scene:
             paths[name] = str(out_root / f"{name}.png")
             image.save(paths[name])
     return Scene(frame, materials=materials, textures=paths)
+
+
+VIEW_BLOCK_M = 400.0  # views reach across many of `_TopNear`'s usual blocks: bigger ones take a quarter of the time
+
+
+def _replay_cameras(work: WorkDir, logic: list, lines: dict, scenes: list[Scene]) -> dict[str, str]:
+    """Each layout's `data/cameras.ini` (`core.road_cameras`), by its key. What was planned goes to `CAMERAS`."""
+    frame, meshes = scenes[0].frame, [m for s in scenes for m in s.meshes]
+    trees = np.zeros((0, 5))
+    placement = work.root / scenery_stage.STAGE / "treefx" / "placement.npz"
+    if placement.exists():
+        with np.load(placement) as t:
+            crowns = np.array([road_cameras.crown(treefx.model(str(k))) for k in t["names"]]).reshape(-1, 3)
+            foot = np.column_stack(frame.from_ac(np.asarray(t["pos"], float).reshape(-1, 3)))
+            trees = road_cameras.plants(foot, crowns[t["model"]], t["size"], t["width"])
+    near = road_cameras.Surroundings(
+        ground=mesh_stage._TopNear(meshes, frame, (*stub_closures.GROUND_PREFIXES, kerbs_core.FOOTWAY), VIEW_BLOCK_M),
+        roofs=mesh_stage._TopNear(meshes, frame, ("BUILDING", "LANDMARK"), VIEW_BLOCK_M),
+        plants=trees)
+    files, record = {}, {}
+    for lay, road, *_, placed in logic:
+        views = road_cameras.plan(road, lines[lay.key], placed, near, frame)
+        text = road_cameras.write(views, lines[lay.key], road.closed, frame)
+        if text is not None:
+            files[lay.key] = text
+        record[lay.key or "main"] = [
+            {"at": [round(float(x), 2) for x in v["at"]], "from_m": round(v["from"], 1), "to_m": round(v["to"], 1),
+             "seen": round(v["seen"], 2), "fov": v["fov"]} for v in views]
+    work.write_json(STAGE, CAMERAS, {"version": road_cameras.FORMAT_VERSION, "layouts": record})
+    log.info("replay cameras: %s", {k: len(v) for k, v in record.items()})
+    return files
 
 
 def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: dict, roads: list[RoadModel],
