@@ -57,6 +57,7 @@ These need the in-game harness on a machine with Assetto Corsa (`docs/dev-handov
   - The colour is slightly strong in full sun. The dates and the shares of deciduous trees are estimates, and winter trees keep their leaves, since CSP can't drop them.
 - whether the bark atlas holds up close: a column goes once around a branch, so a thick trunk's bark is stretched across (about 2.6 times on a 1 m-wide trunk)
 - a few canopy-model crowns in paddocks and towns are far taller than any forest beside them (100 m and 65 m on the Huon Highway, where the tallest wet-forest crowns are 57-58 m). They're probably artefacts in the canopy model (a mast, a cliff edge). Crowns outside forest codes are capped at 45 m, so they stand as 45 m trees rather than vanish (`species.height_caps`)
+- the lighter trees (`Job.lighter_trees`, Dec 2026) in a headset, and on roads other than Weldborough Pass, where they gained 15 and 19% on a flat screen
 - whether Tree FX draws trees 600 m out, and what they cost in frame rate (see "Scenery reach" below)
 
 - **how tracks look in the rain** (`core/rain.py`, Dec 2026). Written from CSP's documentation and its published shader source, never seen: the CSP 0.2.11 used for testing logs "Extension `Rain FX` disabled: not available yet". Rain has come with CSP's paid preview builds; whether the public 0.3.0 has it on isn't checked. **To check with a CSP that has rain:**
@@ -102,6 +103,11 @@ Answered at M4 (AI opponents; Grasstree Hill, both layouts, and Brinktop Road; 8
 - **AC's own behaviour:**
   - A race ends when the last car still running finishes, and AC puts everyone back on the grid. With a close field, as on Grasstree Hill (all within 6 s), that comes before the leaders have stopped. Practice always shows the run-off. There, AC sends a stopped AI car back to its pit box after about 20–25 s.
   - In practice the AI leave their pit boxes at random times. The pit boxes are our grid spots on the road, so in one of the two practice runs (forward) cars bumped the ones still standing ahead. The damage was light, but two of the bumped cars went back to their boxes and stayed there for the rest of the session.
+- **More than 8 cars on a road with two ends** (`docs/ac-format.md`, "Grid") (27 Dec 2026, 24 Abarth 500s, 23 of them the AI's):
+  - **Races start cleanly** two abreast on Grasstree Hill and in one line on Blackfish Road, with no contact. On Grasstree Hill all 24 finished, and the queue at the STOP board ended 70 m short of the finish.
+  - **On Blackfish Road, one lane, all 24 finish too,** at 70-96 km/h with no contact, now that one-lane roads have more road between the finish and the STOP board ("Grid"). Before that the queue reached back over the line and 18 finished. The 24 fit with nothing to spare: a car that comes in long after the rest could meet the end of the queue at the line.
+  - **In practice 6 of 24 AI cars never got away** (Grasstree Hill, 5 minutes). Nothing much moved for 45 s, then several pulled out at once and jammed. The game put those six back in their places and they stayed there. It's no worse than with the short grid: with 8 cars, 1 and 1 never got away in two runs, and 5 and 0 on main. Cars at the back do pass parked ones.
+  - **Not tried:** that a server lets the 24th player in.
 - **Frame rate:** 7 AI opponents cost about 1% on the GTX 1660 Ti at 1440p. On the reverse layout, the median was 63 fps with 8 cars against 64 alone (slowest 10%: 48 against 49), and each kilometre's median stayed within 7%. The worst single samples dipped further: 26 fps against 41.
 
 ## Closed circuits
@@ -626,6 +632,18 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 - **On a coarse DEM** (30 m) a bank or cutting isn't in the ground, so a line along a hillside is left out where the ground falls too steeply across it.
 - **Not drawn:** RAIL X on the road, yellow box markings and barrier lines before a crossing (no public source gives their size), pedestrian gates, crossing panels, and booms or signals on side roads.
 - **A level crossing's queue** isn't there: no trains run, so the lamps stay off and the booms up.
+
+## Moreton Bay's street lights (`providers/councils/street_lights.py`)
+
+- **Driven at night** (Dec 2026, MacDonnell Road, Margate): the lights on power poles light the road as those on columns do, and no AI car hit a pole. Where the council's lights are over 70 m apart, the road between is dark.
+- **Arms are estimated.** The council gives none: a metal pole of up to 5.5 m has its lantern on top, others the rule's arm for their height, which from a power pole set well back may not reach the road.
+- **A timber pole of its own carries no wires** where OpenStreetMap has no power line there.
+- **A dark street of over 120 m is lit by the rule**, as elsewhere: the council's list doesn't say where it's complete.
+
+## Moreton Bay's footpaths (`providers/councils/footpath_lines.py`)
+
+- **Driven** (Dec 2026, MacDonnell Road, Margate): only the kerb itself jolts a car that crosses the kerb, strip and footpath, and Grass FX grows on the strip and not on the concrete.
+- **A footpath may be missing on a main road:** one the State built isn't on the council's list, and where OpenStreetMap doesn't have it either that side is grass.
 
 ## Retaining walls (`core/retaining_walls.py`)
 

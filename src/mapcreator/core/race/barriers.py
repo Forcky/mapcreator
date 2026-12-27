@@ -338,14 +338,17 @@ def _kept_off(ctx: Context, deep: float) -> tuple[shapely.Geometry, shapely.Geom
 
 
 def _clear(b: dict, ctx: Context, roads: dict[float, tuple]) -> list[shapely.LineString]:
-    """The pieces of a barrier's line that stand clear of all tarmac and the pit lane's ground, on ground. `roads`:
-    `_kept_off` by depth, filled in here, since it's the slow part on a track with many roads."""
+    """The pieces of a barrier's line that stand clear of all tarmac and the pit lane's ground, on ground. None stands on a
+    road that goes under the track: the bridge over it has parapets of its own. `roads`: `_kept_off` by depth, filled in
+    here, since it's the slow part on a track with many roads."""
     deep = depth(b)
     if deep not in roads:
         roads[deep] = _kept_off(ctx, deep)
     road, inner = roads[deep]
     line = shapely.LineString(_nudged(np.asarray(b["xy"], float), road))
     keep = shapely.difference(line, inner)
+    if ctx.crossing is not None:
+        keep = shapely.difference(keep, shapely.buffer(ctx.crossing, depth(b) / 2 + TARMAC_GAP_M))
     out = []
     for piece in shapely.get_parts(keep):
         xy = decks.stations(shapely.get_coordinates(piece), SAMPLE_M)

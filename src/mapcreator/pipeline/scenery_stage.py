@@ -133,7 +133,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
 
     dem = region.elevation(settings)
     dem.load_corridor(xy, profile_stage.CORRIDOR_M)
-    dem = coarse_ground.to_road(dem, c)
+    dem = mesh_stage.level_railways(coarse_ground.to_road(dem, c), work, c, sec)
 
     # Buildings first: trees must not grow through roofs.
     footprints: list = []
@@ -708,7 +708,7 @@ def _spawn_xy(job: Job, c, sec) -> np.ndarray:
     zero = np.zeros(n)
     spots = []
     for lay in layouts_for(job.layouts.value):
-        road = RoadModel.from_arrays(c["s"], c["xy"], zero, c["heading"], zero, zero, sec["half_left"],
+        road = RoadModel.from_arrays(c["s"], c["xy"], zero, c["heading"], c["curvature"], zero, sec["half_left"],
                                      sec["half_right"], zero, zero, lay.reverse)
         spots.append(spawn_xy(road))
     return np.vstack(spots)

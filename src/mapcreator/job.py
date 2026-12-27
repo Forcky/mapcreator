@@ -111,6 +111,9 @@ class Job(BaseModel):
     # The speed humps, raised tables and speed cushions mapped on the road (`core.speed_humps`), only where asked for: AI
     # cars take them far too fast. A race track has none.
     speed_humps: bool = False
+    # Lighter trees, for VR and older PCs: fewer away from the road (`treefx.thinned`). Only the tree list differs: the road
+    # and everything a car can hit are the same, so are lap times, and a server takes players with either.
+    lighter_trees: bool = False
     # A closed circuit (`core.circuit`): the waypoints go round a loop and end where they began (the last is the first
     # again), and the track has counted laps instead of a start and a finish.
     circuit: bool = False
