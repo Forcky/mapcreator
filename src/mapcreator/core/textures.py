@@ -203,6 +203,8 @@ GROUND_COVERS = {
     # not to show the repeat; and a painted court.
     "ground_oval": ((88, 122, 58), (((104, 132, 68), 0.3, 0.7), ((126, 130, 80), 0.05, 0.6))),
     "ground_court": ((72, 108, 88), (((66, 101, 82), 0.3, 1.6), ((80, 114, 94), 0.12, 1.3))),
+    # Beaches and other mapped sand (`core.sand`): pale quartz sand, a little darker where it's damp or trodden.
+    "ground_sand": ((206, 190, 156), (((192, 174, 138), 0.3, 1.4), ((216, 203, 174), 0.15, 1.2))),
 }
 PATCH_EDGE = 0.12  # how soft a patch's edge is, as a share of the pixels ranked across it
 # The ground classes' textures are 1024 px: 1.6 cm a texel at their 16 m repeat. At 512 px a forest floor on a steep

@@ -285,3 +285,7 @@ def test_a_turn_ban_the_authority_has_a_sign_for_isn_t_drawn_twice():
         doc = {"signs": [ban(off=20.0), *kept], "zebras": []}
         assert sign_boards.without_doubled(doc, boards, H)["signs"] == kept
     assert sign_boards.without_doubled(doc, [], H) == doc
+    give_way = Sign("2", (300.0, 6.0), "R1-2", None, 270.0)
+    real = [sign_boards.Board(posted_signs.Placed(give_way, 300, "L", 1), [])]
+    doc = {"signs": [{**ban(), "kind": "give_way"}, {**ban(), "kind": "stop"}, ban()]}
+    assert sign_boards.without_doubled(doc, real, H)["signs"] == [ban()]  # one place, one sign to give way

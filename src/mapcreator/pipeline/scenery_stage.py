@@ -386,10 +386,11 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         walls_cleared = before - int(keep_trees.sum())
     # Nor in a street, a driveway or a track beside the road (`core.streets`), or in a fence or wall, mapped or made up
     # (`core.mapped_fences`, `core.yard_fences`, `sports_grounds.fences`), but for a council's street trees; and no made-up
-    # one in a car park or on a sports ground. A real one stands there, and no car is parked against it. A mapped tree often
+    # one in a car park, on a sports ground or on a beach (`core.sand`). A real one stands there, and no car is parked against it. A mapped tree often
     # stands at a fence, or among parked cars.
     streets_zone = shapely.union_all(streets).buffer(STREET_CLEAR_M) if streets else None
     grounds = parks + pitches + sports_grounds.run_offs(pitches, shapely.LineString(xy))
+    grounds += [s for s in mesh_stage.mapped_sand(region, settings, xy) if s.treeless] if race_area is None else []
     yards_zone = _with(streets_zone, shapely.union_all([p.shape for p in grounds]) if grounds and canopy is None else None)
     fenced = []
     if race_area is None:
