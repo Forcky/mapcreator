@@ -34,7 +34,7 @@ from mapcreator.core import bridges as bridges_core
 from mapcreator.core import tunnels as tunnels_core
 from mapcreator.core import fences as fences_core
 from mapcreator.core import gates as gates_core
-from mapcreator.core import circuit, combined, furniture, grass, junctions, mesh, police_car, reach, roadside, signals, stub_closures, stubs
+from mapcreator.core import circuit, coarse_ground, combined, furniture, grass, junctions, mesh, police_car, reach, roadside, signals, stub_closures, stubs
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import bus_stops as bus_core
 from mapcreator.core import lane_marks
@@ -984,6 +984,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     sec = np.load(work.root / section_stage.STAGE / "section.npz")
     dem = region.elevation(settings)
     dem.load_corridor(c["xy"], profile_stage.CORRIDOR_M)
+    dem = coarse_ground.to_road(dem, c)
 
     frame = frame_for(c["xy"], c["z"])
     gmap, ground_note = _ground(region, c, settings, dem)
