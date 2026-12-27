@@ -126,7 +126,7 @@ def test_a_tracks_textures_drawn_together_are_as_drawn_one_by_one(settings, tmp_
     used += [Material("m_sign", "sign", kind="alpha_test"), Material("m_kerb_again", "kerb")]
     scene = Scene(None, materials={m.name: m for m in used}, textures={"sign": str(tmp_path / "sign.png")})
     tex, mats, index = track_stage._materials_and_textures(settings, [scene])
-    assert list(tex) == [f"{name}.dds" for name in library + ["sign"]]  # in the materials' order, whichever is done first
+    assert list(tex) == [f"{name}.dds" for name in library + ["sign"]]  # in order, whichever is done first
     assert all(tex[f"{name}.dds"] == textures.to_dds(textures.LIBRARY[name]()) for name in library)
     assert tex["sign.dds"][84:88] == b"DXT5"
     assert [m.name for m in mats] == list(index) == list(scene.materials)
