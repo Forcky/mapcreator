@@ -24,7 +24,6 @@ line is solved again once they're known. sideLeft and sideRight are the distance
 
 from __future__ import annotations
 
-import itertools
 import math
 import struct
 from dataclasses import dataclass, replace
@@ -845,44 +844,27 @@ def build(road: RoadModel, frame: LocalFrame, step: float = AI_POINT_SPACING_M, 
                   offset=a, centre_radius=tightest_near(d, road.d, radius_of(road.curvature, road_step)), exits=exits)
 
 
-# AC's AI plans its speed from the bends it finds in the line's own points and never sees a speed hump
-# (`core.speed_humps`). It ignores the radius and the speed written beside them (in game, 27 Dec 2026: the same 80-200 km/h
-# over 13 devices with either), and a pace hint only scales a bend's speed. So the line is given a small bend at each one:
-# the nearest point moves aside by `sway` and the points either side half as far the other way.
-# TRIAL, for one race on a street with 13 devices: each gets its own sway (metres) and pace, in order along the line, to see
-# what the AI answers to. The settled pair takes this list's place before the change is merged.
-HUMP_TRIAL = ((0.2, 1.0), (0.4, 1.0), (0.2, 0.4), (0.4, 0.4), (0.8, 1.0), (0.0, 0.3), (0.6, 0.4), (0.4, 0.6), (0.6, 1.0),
-              (0.4, 0.4), (0.2, 0.4), (0.8, 1.0), (0.4, 1.0))
-HUMP_BEFORE_M, HUMP_AFTER_M = 15.0, 10.0  # how far the pace holds either side of one
-HUMP_ALONE_M = 60.0  # before one that has a pace and no sway
+# AC's AI never sees a speed hump (`core.speed_humps`). It ignores the radius and the speed written beside the line's points,
+# and a small bend in the line at each one hardly slows it: in game, 27 Dec 2026, five cars over 13 devices, each with a
+# bend, a pace or both. A pace alone slowed them most: at this one they crossed at 80 to 111 km/h, where they'd held 80 to
+# 200. The faster ones still leave the ground, so humps are only built where the job asks for them.
+HUMP_PACE = 0.3
+HUMP_BEFORE_M, HUMP_AFTER_M = 60.0, 10.0  # how far it holds either side of one
 
 
-def over_humps(line: AiLine, humps, *, closed: bool = False) -> tuple[AiLine, list[tuple[float, float, float]]]:
-    """The line with a small bend at each speed hump, and the pace sections there (`package.ai_hints_ini`'s fractions of
-    the line, or of the whole lap of a `closed` one). `humps` holds (east-west, north-south, km/h) of each in AC's x and z; one further than PLACE_NEAR_M from the
-    line isn't on this layout."""
-    pos, extra = line.pos.copy(), line.extra.copy()
-    left = np.column_stack([extra[:, 15], np.zeros(len(pos)), -extra[:, 13]])
-    left /= np.maximum(np.linalg.norm(left, axis=1, keepdims=True), 1e-9)
-    at = []
-    for x, z, _ in humps:
+def hump_paces(line: AiLine, humps, *, closed: bool = False) -> list[tuple[float, float, float]]:
+    """The pace sections at the speed humps (`package.ai_hints_ini`'s fractions of the line, or of the whole lap of a
+    `closed` one). `humps` holds each one's place in AC's x and z; one further than PLACE_NEAR_M from the line isn't on
+    this layout."""
+    total = line.lap if closed else float(line.length[-1])
+    out = []
+    for x, z in humps:
         gap = np.hypot(line.pos[:, 0] - x, line.pos[:, 2] - z)
         i = int(np.argmin(gap))
-        if gap[i] <= PLACE_NEAR_M and 2 <= i < len(pos) - 2:
-            at.append(i)
-    paces = []
-    for i, (sway, pace) in zip(sorted(set(at)), itertools.cycle(HUMP_TRIAL)):
-        for k, by in ((i - 1, -sway / 2), (i, sway), (i + 1, -sway / 2)):
-            pos[k] += by * left[k]
-            extra[k, 5:7] += (-by, by)
-        if pace < 1.0:
-            paces.append((i, HUMP_BEFORE_M if sway else HUMP_ALONE_M, pace))
-    seg = np.linalg.norm(np.diff(pos, axis=0), axis=1)
-    extra[:-1, 12] = seg
-    out = replace(line, pos=pos, extra=extra, length=np.concatenate([[0.0], np.cumsum(seg)]))
-    total = out.lap if closed else float(out.length[-1])
-    return out, [(max(out.length[i] - before, 0.0) / total, min(out.length[i] + HUMP_AFTER_M, total) / total, pace)
-                 for i, before, pace in paces]
+        if gap[i] <= PLACE_NEAR_M:
+            at = float(line.length[i])
+            out.append((max(at - HUMP_BEFORE_M, 0.0) / total, min(at + HUMP_AFTER_M, total) / total, HUMP_PACE))
+    return lowest(sorted(out))
 
 
 def _laps(a: float, b: float, lap: float, offset: float, length: float) -> list[float]:

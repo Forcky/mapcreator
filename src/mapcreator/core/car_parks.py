@@ -43,7 +43,7 @@ END_AISLE_M = 6.4  # between the rows' ends and the edge, where there are severa
 LEAST_M2 = 60.0
 LEAST_RUN = 3
 BUILT_M = 100.0
-SEALED, BARE, GRASS = "sealed", "bare", "grass"
+SEALED, CONCRETE, BARE, GRASS = "sealed", "concrete", "bare", "grass"  # SEALED: asphalt
 
 CARS_REACH_M = 150.0  # from the road
 LINES_REACH_M = 90.0
@@ -73,7 +73,7 @@ class CarPark:
     shape: shapely.Geometry
     aisles: tuple = ()  # the aisles mapped through it, as lines
     ways: tuple = ()  # and every other way through it
-    ground: str = ""  # SEALED, BARE or GRASS; "" where the map doesn't say (`settled`)
+    ground: str = ""  # SEALED, CONCRETE, BARE or GRASS; "" where the map doesn't say (`settled`)
 
 
 @dataclass
@@ -234,7 +234,7 @@ def plan(parks: list[CarPark], centre_xy: np.ndarray, blocked: shapely.Geometry 
             continue
         x, y = park.shape.centroid.coords[0]
         rng = np.random.default_rng(zlib.crc32(f"{x:.0f},{y:.0f}".encode()))
-        share = rng.uniform(*(FULL if park.ground == SEALED else FULL_UNSEALED))
+        share = rng.uniform(*(FULL if park.ground in (SEALED, CONCRETE) else FULL_UNSEALED))
         u = rng.random((len(xy), 4))
         car = np.where(u[:, 0] < share, parked_cars.pick(u[:, 1], parked_cars.BODY_SHARES), -1)
         colour = parked_cars.pick(u[:, 2], [s for _, s in parked_cars.COLOURS])
@@ -243,7 +243,7 @@ def plan(parks: list[CarPark], centre_xy: np.ndarray, blocked: shapely.Geometry 
         nose = np.column_stack([nose[:, 0] * np.cos(turn) - nose[:, 1] * np.sin(turn),
                                 nose[:, 0] * np.sin(turn) + nose[:, 1] * np.cos(turn)])
         parts.append(Bays(xy, into, car, colour, nose, away,
-                          np.full(len(xy), park.ground == SEALED) & (away <= LINES_REACH_M)))
+                          np.full(len(xy), park.ground in (SEALED, CONCRETE)) & (away <= LINES_REACH_M)))
     out = Bays(**{f.name: np.concatenate([getattr(p, f.name) for p in parts]) for f in fields(Bays)})
     if not len(out):
         return out
@@ -280,7 +280,8 @@ def build(planned: Bays, frame: LocalFrame, ground: Callable, water: Callable, p
     return split([m for m, _ in cars + solids + lines]), summary
 
 
-def _cells(xy: np.ndarray, frame: LocalFrame) -> list[tuple[str, np.ndarray]]:
+def cells(xy: np.ndarray, frame: LocalFrame) -> list[tuple[str, np.ndarray]]:
+    """What's at `xy` by CHUNK_M cells, for a mesh each: the cell's name, and which are in it."""
     cell = np.floor((xy - (frame.e0, frame.n0)) / CHUNK_M).astype(int)
     out = []
     for k in np.unique(cell, axis=0):
@@ -309,7 +310,7 @@ def _cars(planned: Bays, frame: LocalFrame, ground: Callable) -> tuple[list, lis
     axes = np.stack([side, up, forward], axis=1)
     at = np.column_stack([p.xy, h.mean(axis=1)])
     cars, solids = [], []
-    for name, here in _cells(p.xy, frame):
+    for name, here in cells(p.xy, frame):
         here = here[sits[here]]
         for made, chosen in ((cars, here), (solids, here[p.away[here] <= SOLID_REACH_M])):
             pos, nrm, uv, tri, count = [], [], [], [], 0
@@ -355,7 +356,7 @@ def _lines(planned: Bays, frame: LocalFrame, ground: Callable) -> list:
     k = np.arange(4)[:, None] * 2
     one = np.concatenate([k + (0, 1, 3), k + (0, 3, 2)])
     out = []
-    for name, here in _cells(middle, frame):
+    for name, here in cells(middle, frame):
         e, n = q[here].reshape(-1, 2).T
         pos = frame.to_ac(e, n, h[here].ravel())
         tri = orient_up(pos, (one[None] + 10 * np.arange(len(here))[:, None, None]).reshape(-1, 3))

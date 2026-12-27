@@ -108,6 +108,9 @@ class Job(BaseModel):
     # Made-up spectators, only where asked for: groups beside a rally stage (`core.spectators`), or a crowd on a race
     # track's banks and stands (`core.race.crowd`). A circuit on public roads gets none.
     spectators: bool = False
+    # The speed humps, raised tables and speed cushions mapped on the road (`core.speed_humps`), only where asked for: AI
+    # cars take them far too fast. A race track has none.
+    speed_humps: bool = False
     # A closed circuit (`core.circuit`): the waypoints go round a loop and end where they began (the last is the first
     # again), and the track has counted laps instead of a start and a finish.
     circuit: bool = False

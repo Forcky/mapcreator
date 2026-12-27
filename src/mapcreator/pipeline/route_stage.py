@@ -1020,7 +1020,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         summary |= _write_gates(road_nodes, route, region, settings, work)
     else:
         (work.stage(STAGE) / gates_core.FILE).unlink(missing_ok=True)
-    if raceway is None:
+    if job.speed_humps and raceway is None:
         summary |= _write_speed_humps(road_nodes, route, route_runs, region, settings, work)
     else:
         (work.stage(STAGE) / SPEED_HUMPS).unlink(missing_ok=True)

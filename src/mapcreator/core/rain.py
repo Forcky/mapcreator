@@ -60,7 +60,7 @@ KINDS = {
                      "paddock_concrete", "hump_paint"), PUDDLES),
     **dict.fromkeys(("gravel", "gravel_narrow", "dirt", "dirt_narrow", "dirt_track", "paddock_gravel",
                      "paddock_gravel_road", "paddock_dirt_road"), LOOSE),
-    **dict.fromkeys(("footpath_asphalt", "path_asphalt", "marshal_flag"), SOAKING),
+    **dict.fromkeys(("terrain_street", "footpath_asphalt", "path_asphalt", "marshal_flag"), SOAKING),
     **dict.fromkeys(("rail", "gate", "bus_stop_retro", "race_cone", "marshal_post", "brakeboard", "pit_glass", "pit_doors",
                      "pit_boards", "power_metal", "power_cable", "wall_office_glass", "wall_shopfront", "stand_frame",
                      "canopy", "parked_car"), SMOOTH),

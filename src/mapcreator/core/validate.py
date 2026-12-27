@@ -148,7 +148,9 @@ JUNCTION_CLEAR = (("guard rails", ("RAIL_", "1WALL_RAIL_"), "mouth"),
                   ("bus stop colliders", ("1WALL_BUSSTOP_",), "mouth"),
                   # The street lights' columns, kept off the same mouths (`core.street_lights`); their arms reach over
                   # the road.
-                  ("street light column colliders", ("1WALL_STREETLIGHT_",), "mouth"))
+                  ("street light column colliders", ("1WALL_STREETLIGHT_",), "mouth"),
+                  # The mapped fences and walls, cut where a side road opens (`core.mapped_fences`).
+                  ("fences", ("FENCING_", "1WALL_FENCE_"), "mouth"))
 
 
 # The closures on the stubs (`core.stub_closures`): their visual meshes, and their colliders, which are solid (WALL).
@@ -316,7 +318,7 @@ AI_KERB_MIN_M = racing_line.EDGE_MARGIN_M + kerbs.AI_EXTRA_M - kerbs.CHANNEL_M -
 SPAWN_KERB_MIN_M = 0.5  # every spawn at least this clear of a kerb's ramp, between the kerbs
 # What stands on a footpath and must keep off the ramp: tree trunks', signal posts' and signs' colliders.
 KERB_COLLIDERS = (TRUNK_MESH, "1WALL_SIGNAL_", "1WALL_SIGN_", "1WALL_PARKING_", "1WALL_BUSSTOP_",
-                  "1WALL_STREETLIGHT_")
+                  "1WALL_STREETLIGHT_", "1WALL_FENCE_")
 
 
 def kerb_checks(rep: Report, label: str, data: dict, dummies: dict, line: ai_line.AiLine) -> None:
@@ -939,6 +941,10 @@ def _grid_in(area: shapely.Geometry, step: float) -> np.ndarray:
 # quarters of its length; and only within GROUND_NEAR_M of a road, which keeps the world's edge, hundreds of metres out
 # (`core.reach.TERRAIN_M`), out of it.
 GROUND_PROBE_M = 0.02
+# Two triangles that meet along a line where only one of them has a corner part there by the rounding of the file's 32-bit
+# numbers, a tenth of a millimetre. A point that falls right on such a line isn't in a hole: this far to each side it's on
+# the ground.
+GROUND_SEAM_M = 0.001
 GROUND_NEAR_M = 100.0
 
 
@@ -983,7 +989,10 @@ def ground_holes(data: dict, near_m: float = GROUND_NEAR_M) -> tuple[np.ndarray,
         reach = np.hypot(*(xz - cen[:, None, :]).transpose(2, 0, 1)).max(axis=1)
         reachable.append(tri[beyond.query(cen, workers=cpus.count())[0] <= reach + 0.01])
     cover = _Cover(np.concatenate(reachable))
-    return probes[np.isnan(cover.top(probes))], len(p)
+    holes = probes[np.isnan(cover.top(probes))]
+    around = holes[:, None, :] + GROUND_SEAM_M * np.array([(1, 0), (-1, 0), (0, 1), (0, -1)])
+    bare = np.isnan(cover.top(around.reshape(-1, 2))).reshape(-1, 4)  # two of the four are, on a seam along an axis
+    return holes[bare.sum(axis=1) > 2], len(p)
 
 
 def _covering(nd: dict) -> np.ndarray:
@@ -1079,7 +1088,7 @@ def stub_check(st: dict, s, xy, heading, half_l, half_r, frame) -> StubCheck:
 # round the road, and one on it is a fault to fix, not to hide.
 NET_COLLIDERS = (("tree", TRUNK_MESH), ("power", POWER_COLLIDER), ("signal post", "1WALL_SIGNAL_"),
                  ("regulatory sign post", "1WALL_SIGN_"), ("parking sign post", "1WALL_PARKING_"),
-                 ("parked car", "1WALL_PARKED_"),
+                 ("parked car", "1WALL_PARKED_"), ("goal post", "1WALL_SPORTS_"),
                  ("bus stop post and shelter", "1WALL_BUSSTOP_"), ("silo, tank and tower", LANDMARK_COLLIDER))
 
 

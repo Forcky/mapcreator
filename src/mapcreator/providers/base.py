@@ -104,6 +104,38 @@ OSM_PARKING = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Sports grounds from the local OSM index (`osm.sports`), with their posts and lines: a Produced Work too.
+OSM_SPORTS = Attribution(
+    dataset="Sports grounds",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
+# The streets, driveways, tracks and paths beside the road (`osm.streets`), drawn on the ground: a Produced Work.
+OSM_STREETS = Attribution(
+    dataset="Streets, driveways, tracks and paths beside the road",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
+# Fences, walls and hedges from the local OSM index (`osm.barriers`), built into models: a Produced Work.
+OSM_BARRIERS = Attribution(
+    dataset="Fences, walls and hedges",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
+# Trees and rows of trees from the local OSM index (`osm.trees`).
+OSM_TREES = Attribution(
+    dataset="Trees and rows of trees",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 # Vineyards and orchards from the local OSM index (`osm.crops`), planted in rows: a Produced Work, so attribution is enough.
 OSM_CROPS = Attribution(
     dataset="Vineyards and orchards",

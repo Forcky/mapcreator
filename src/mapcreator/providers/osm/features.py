@@ -47,11 +47,15 @@ KINDS: dict[str, Kind] = {
                   ("natural", "water", "waterway", "intermittent", "seasonal", "tunnel", "covered")),
     "river": Kind((("waterway", "river"),), frozenset({LINE}),
                   ("waterway", "intermittent", "seasonal", "width", "tunnel", "covered")),
-    # Vineyards and orchards (`osm.crops`), and rows of trees (windbreaks and avenues among them), which nothing draws yet.
+    # Vineyards and orchards (`osm.crops`), rows of trees (`osm.trees`: windbreaks and avenues among them).
     "crop": Kind((("landuse", "vineyard"), ("landuse", "orchard")), frozenset({AREA}),
                  ("landuse", "crop", "trees", "produce", "species", "genus", "leaf_type", "height")),
     "tree_row": Kind((("natural", "tree_row"),), frozenset({LINE}),
                      ("natural", "species", "genus", "leaf_type", "leaf_cycle", "height")),
+    # Single trees (`osm.trees`).
+    "tree": Kind((("natural", "tree"),), frozenset({POINT}),
+                 ("natural", "species", "genus", "taxon", "species:en", "genus:en", "leaf_type", "leaf_cycle", "height",
+                  "level", "layer", "indoor", "location")),
     # Tall things seen from the road (`osm.landmarks`): silos, tanks, water towers, wind turbines, masts, lighthouses,
     # windmills, chimneys and mine headframes, with the tags that say how big each is and whether it's still there.
     "landmark": Kind((*(("man_made", v) for v in ("silo", "storage_tank", "water_tank", "water_tower", "tower", "mast",
@@ -74,6 +78,15 @@ KINDS: dict[str, Kind] = {
     "car_park": Kind((("amenity", "parking"),), frozenset({AREA}),
                      ("amenity", "parking", "surface", "access", "capacity", "building", "covered", "layer", "location",
                       "disused", "abandoned", "construction", "proposed")),
+    # Sports grounds (`osm.sports`), as areas.
+    "pitch": Kind((("leisure", "pitch"),), frozenset({AREA}),
+                  ("leisure", "sport", "surface", "building", "covered", "indoor", "layer", "location", "disused", "abandoned",
+                   "construction", "proposed")),
+    # Fences, walls and hedges (`osm.barriers`), as lines; a closed one's own tags say what it's round.
+    "barrier": Kind((("barrier", "fence"), ("barrier", "wall"), ("barrier", "hedge")), frozenset({LINE}),
+                    ("barrier", "fence_type", "fence:type", "wall", "wall:type", "material", "height", "layer", "location",
+                     "tunnel", "bridge", "indoor", "leisure", "amenity", "landuse", "power", "man_made", "noise_barrier",
+                     "disused", "abandoned", "proposed", "construction")),
 }
 
 SCHEMA = """

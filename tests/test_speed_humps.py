@@ -3,14 +3,27 @@
 import shutil
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 import numpy as np
 import pytest
+from fastapi.testclient import TestClient
 
 from mapcreator.core import ai_line, furniture, mesh
 from mapcreator.core import speed_humps as sh
 from mapcreator.core.scene import LocalFrame
+from mapcreator.job import Job
 from mapcreator.providers.osm import index
+from mapcreator.service import db, worker
+from mapcreator.service.api import create_app
+from mapcreator.service.routing import RouterUnavailable
+from mapcreator.service.settings import ServiceSettings
+
+
+class NoRouter:
+    def preview(self, *a, **k):
+        raise RouterUnavailable("no router in this test")
+
 
 N = 201
 HALF = 4.0
@@ -195,30 +208,51 @@ def test_an_index_says_whether_it_keeps_speed_humps(tmp_path):
     assert not index.has_traffic_calming(old)
 
 
-def test_the_ai_line_has_a_small_bend_and_a_slower_pace_at_a_hump(monkeypatch):
+def test_the_ai_is_asked_to_slow_before_each_hump():
     n = 201
     pos = np.column_stack([np.arange(n) * 5.0, np.zeros(n), np.zeros(n)])
-    extra = np.zeros((n, ai_line.EXTRA_FIELDS))
-    extra[:, 5], extra[:, 6], extra[:, 12], extra[:, 13] = 3.0, 4.0, 5.0, 1.0  # driven east: north, AC's -z, is on its left
-    line = ai_line.AiLine(pos=pos, length=pos[:, 0].copy(), extra=extra)
-    monkeypatch.setattr(ai_line, "HUMP_TRIAL", ((0.4, 0.5),))
-    out, paces = ai_line.over_humps(line, [(502.0, 0.5, 45.0), (502.0, 300.0, 45.0)])  # the second isn't on this layout
-    moved = np.flatnonzero(np.abs(out.pos - pos).max(axis=1) > 0)
-    assert pos[moved, 0].tolist() == [495.0, 500.0, 505.0]
-    assert out.pos[moved, 2] == pytest.approx([0.2, -0.4, 0.2]) and np.array_equal(out.pos[:, :2], pos[:, :2])
-    assert out.extra[100, 5:7] == pytest.approx([2.6, 4.4])  # the same edges, from where the line is now
-    assert out.length[-1] == pytest.approx(1000.0, abs=0.1) and (np.diff(out.length) >= 5.0 - 1e-9).all()
-    ((a, b, pace),) = paces
-    assert pace == 0.5 and (a * 1000, b * 1000) == pytest.approx((485.0, 510.0), abs=0.2)
-    assert (line.pos == pos).all()
-    alone, none = ai_line.over_humps(line, [])
-    assert np.array_equal(alone.pos, pos) and none == []
+    line = ai_line.AiLine(pos=pos, length=pos[:, 0].copy(), extra=np.zeros((n, ai_line.EXTRA_FIELDS)))
+    paces = ai_line.hump_paces(line, [(502.0, 0.5), (502.0, 300.0), (20.0, 0.0)])  # the second isn't on this layout
+    assert [(round(a * 1000), round(b * 1000), p) for a, b, p in paces] == [
+        (0, 30, ai_line.HUMP_PACE), (440, 510, ai_line.HUMP_PACE)]
+    near = ai_line.hump_paces(line, [(500.0, 0.0), (540.0, 0.0)])  # two close together are one stretch
+    assert [(round(a * 1000), round(b * 1000)) for a, b, _ in near] == [(440, 550)]
+    assert ai_line.hump_paces(line, []) == []
 
 
-def test_the_speed_ai_cars_cross_each_kind_at():
-    records = [{"xy": [1.0, 2.0], "drawn_as": "hump", "ramp_m": 1.85, "height_m": 0.075},
-               {"xy": [3.0, 2.0], "drawn_as": "table", "ramp_m": 1.12, "height_m": 0.075},
-               {"xy": [4.0, 2.0], "drawn_as": "table", "ramp_m": 1.5, "height_m": 0.075},
-               {"xy": [5.0, 2.0], "drawn_as": "table", "ramp_m": 1.88, "height_m": 0.075},
-               {"xy": [6.0, 2.0], "left_out": "unsealed"}]
-    assert sh.ai_speeds(records) == [(1.0, 2.0, 45.0), (3.0, 2.0, 45.0), (4.0, 2.0, 60.0), (5.0, 2.0, 70.0)]
+def _job(**kw):
+    return Job(track_id="t", waypoints=[{"lon": 145.0, "lat": -37.8}, {"lon": 145.01, "lat": -37.8}], **kw)
+
+
+def test_they_are_off_unless_asked_for():
+    assert _job().speed_humps is False and "speed_humps" not in db.job_dict(_job())  # earlier jobs keep their hashes
+    assert db.route_hash(_job(speed_humps=True)) != db.route_hash(_job())
+
+
+def test_the_page_offers_them_once_a_worker_that_builds_them_asks_for_work(tmp_path):
+    settings = ServiceSettings(db_path=tmp_path / "jobs.sqlite3", storage_dir=tmp_path / "downloads", ip_salt="salt",
+                               worker_token="w" * 40)
+    client = TestClient(create_app(settings, router=NoRouter(), turnstile=None, storage=None),
+                        client=("203.0.113.7", 50000))
+
+    def ask(*builds):
+        return client.post("/api/worker/claim", headers={"Authorization": f"Bearer {'w' * 40}"},
+                           json={"builds": list(builds)})
+
+    def offered():
+        return client.get("/api/config").json()["speed_humps"]
+
+    points = [{"lon": 147.33, "lat": -42.81}, {"lon": 147.34, "lat": -42.80}]
+    humps = {"job": {"track_id": "humps", "waypoints": points, "speed_humps": True}}
+    assert not offered() and client.post("/api/jobs", json=humps).status_code == 503
+    assert ask("circuit", "spectators").status_code == 204 and not offered()  # a worker from before them
+    assert ask(*worker.BUILDS).status_code == 204 and offered()
+    assert client.post("/api/jobs", json=humps).status_code == 201
+    assert ask("circuit", "spectators").status_code == 204  # it isn't handed one it can't build
+    assert ask(*worker.BUILDS).json()["job"]["speed_humps"] is True
+
+
+def test_the_page_offers_them_on_any_road_but_a_race_track():
+    script = (Path(worker.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+    assert "el.humpsChoice.hidden = !state.config.speed_humps || Boolean(state.raceTrack);" in script
+    assert "if (el.humps.checked && !el.humpsChoice.hidden) job.speed_humps = true;" in script
