@@ -3,8 +3,8 @@
     mapcreator build job.json              # with "layouts": "both", the default
     python scripts/add_traffic.py job.json
 
-Writes a copy of the track with the new layout, and its zip, to `05b_traffic` in the job's work folder. The ordinary
-track isn't touched. For development only: no build runs it.
+Writes a copy of the track with the new layout, its zip, and a zip of the cars that drive on it, to `05b_traffic` in the
+job's work folder. The ordinary track isn't touched. For development only: no build runs it.
 """
 
 from __future__ import annotations

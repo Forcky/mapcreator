@@ -12,7 +12,7 @@ import shapely
 from test_circuit import EMPTY, STAGES, at, made_up_region, no_land_cover, osm
 
 from mapcreator import config
-from mapcreator.core import ai_line, kn5, package, traffic, validate
+from mapcreator.core import ai_line, kn5, package, traffic, traffic_cars, validate
 from mapcreator.core.layout import SPAWN_BEFORE_GATE_M, RoadModel
 from mapcreator.core.scene import LocalFrame
 from mapcreator.job import Job
@@ -296,6 +296,16 @@ def test_the_traffic_layout_passes_the_track_s_own_checks(track):
     with zipfile.ZipFile(made["zip"]) as z:
         assert {"hill/traffic/data/traffic.json", "hill/traffic/ai/fast_lane.aip", "hill/hill_traffic.kn5",
                 "hill/hill_shared.kn5"} <= set(z.namelist())
+
+
+def test_the_cars_come_in_a_zip_of_their_own_for_csp_s_folder(track):
+    with zipfile.ZipFile(track[2]["cars_zip"]) as z:
+        names = z.namelist()
+        told = [json.loads(z.read(n)) for n in names if n.endswith(".json")]
+    folder = traffic_cars.DATA + "/"
+    assert all(n.startswith(folder + traffic_cars.PREFIX) for n in names)  # easy to find and take out again
+    assert len(told) == track[2]["cars"] == 28
+    assert {folder + t[k] for t in told for k in ("main", "lod", "collider")} <= set(names)
 
 
 def test_the_player_starts_in_the_left_lane_and_the_cars_drive_on_the_road(track):

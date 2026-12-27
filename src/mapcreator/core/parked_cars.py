@@ -85,15 +85,18 @@ def _end_uv(b: int, c: int, end: str, x, y) -> np.ndarray:
 
 
 @lru_cache(maxsize=None)
-def model(b: int, c: int, far: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def model(b: int, c: int, far: bool = False,
+          wheels: bool = True) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """A car of body `b` in colour `c`: positions, normals, texture coordinates and triangles, in its own frame. `far`: with
-    about a third of the triangles, for one that's never seen from near by."""
+    about a third of the triangles, for one that's never seen from near by. `wheels`: False leaves them out, for a car
+    whose wheels turn."""
     body = BODIES[b]
     st = body.stations
     if far:
         roofed = [s.roof is not None for s in st]
         st = [s for k, s in enumerate(st) if k in (0, len(st) - 1) or any(roofed[max(0, k - 1):k + 2])]
     pos, uv, faces, groups = [], [], [], []
+    above = []  # the faces of the bonnet, roof, boot and glass
 
     def quad(pts, uvs, group=None) -> None:
         k = len(pos)
@@ -127,6 +130,7 @@ def model(b: int, c: int, far: bool = False) -> tuple[np.ndarray, np.ndarray, np
         glass = (f.roof is None) != (r.roof is None)
         tray = body.name in TRAY and f.z <= TRAY[body.name][0] and r.z >= TRAY[body.name][1]
         quad(top, flat("glass" if glass else "dark" if tray else f"paint{c}", 4), None if glass else "top")
+        above.extend((len(faces) - 2, len(faces) - 1))
     for s, end in ((st[0], "front"), (st[-1], "rear")):
         half = ring(s)[:-1]
         for (xa, ya), (xb, yb) in zip(half[:-1], half[1:]):
@@ -141,7 +145,7 @@ def model(b: int, c: int, far: bool = False) -> tuple[np.ndarray, np.ndarray, np
     sides = 5 if far else WHEEL_SIDES
     theta = np.linspace(0, 2 * np.pi, sides + 1)[:-1] - np.pi / 2 + (0 if far else np.pi / sides)
     x0, y0, x1, y1 = _cell("wheel")
-    for z in body.axles:
+    for z in body.axles if wheels else ():
         for side in (1.0, -1.0):
             at = len(pos)
             out = side * (body.width / 2 + 0.005)
@@ -162,6 +166,7 @@ def model(b: int, c: int, far: bool = False) -> tuple[np.ndarray, np.ndarray, np
     out[:, 2] *= 0.35  # a car is longer than it's wide: a side's outward is sideways, not to its end
     ends = np.abs(n[:, 2]) > 0.8 * np.linalg.norm(n, axis=1)
     towards = np.where(ends, n[:, 2] * out[:, 2], n[:, 0] * out[:, 0] + n[:, 1] * out[:, 1])
+    towards[above] = n[above, 1]  # a low nose is under the car's middle, and still faces up
     n[towards < 0] *= -1
     t[towards < 0] = t[towards < 0][:, ::-1]
     # Smooth over each group's shared corners; flat elsewhere.
@@ -206,7 +211,11 @@ def pick(u: np.ndarray, shares) -> np.ndarray:
 # -- the texture -------------------------------------------------------------------------------------------------------
 
 def texture() -> Image.Image:
-    k = 2  # drawn at twice the size, then scaled down
+    return drawn(2).resize((SIZE, SIZE), Image.Resampling.LANCZOS)  # drawn at twice the size, then scaled down
+
+
+def drawn(k: int) -> Image.Image:
+    """Every car's sides, ends, paint, glass and wheels, at `k` times the texture's size."""
     img = Image.new("RGB", (SIZE * k, SIZE * k), DARK)
     d = ImageDraw.Draw(img)
     for c, (paint, _) in enumerate(COLOURS):
@@ -224,7 +233,7 @@ def texture() -> Image.Image:
         d.ellipse((*(m - r * share), *(m + r * share)), fill=fill)
     for a in np.arange(5) * 2 * np.pi / 5:
         d.line((*m, *(m + 0.6 * r * np.array([np.cos(a), np.sin(a)]))), fill=(150, 154, 158), width=int(0.18 * r))
-    return img.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
+    return img
 
 
 def _shade(colour, by: float):

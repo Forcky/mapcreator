@@ -63,6 +63,7 @@ class Kn5Mesh:
     # The point a track script turns it about: the mesh hangs from a dummy of its own there, which has the mesh's name
     # (CSP: only nodes can move or rotate, not meshes), and is itself named with PIVOT_SUFFIX.
     pivot: tuple[float, float, float] | None = None
+    beside: str | None = None  # the name of a mesh with a pivot, whose dummy this one hangs from too
 
 
 PIVOT_SUFFIX = "_MESH"
@@ -209,16 +210,23 @@ def write(path: Path, *, root: str, textures: dict[str, bytes], materials: list[
             w.i32(slot)
             w.string(tex)
 
+    turned = {m.name: m for m in meshes if m.pivot is not None}
+    hung = {name: [m for m in meshes if m.beside == name] for name in turned}
+    for m in meshes:
+        if m.beside is not None and (m.beside not in turned or m.pivot is not None):
+            raise ValueError(f"{m.name}: {m.beside} isn't a mesh with a pivot to hang beside")
+
     # Root: identity dummy with every mesh and dummy as a flat, childless child, but for a mesh with a pivot, which is
-    # the one child of a dummy at its pivot.
+    # under a dummy at its pivot, with those that hang beside it.
     w.i32(1)
     w.string(root)
-    w.i32(len(meshes) + len(dummies))
+    w.i32(sum(m.beside is None for m in meshes) + len(dummies))
     w.u8(1)
     w.f32(*np.eye(4, dtype=np.float32).ravel())
 
-    for m in meshes:
+    for m in (each for first in meshes if first.beside is None for each in (first, *hung.get(first.name, ()))):
         n = len(m.positions)
+        pivot = turned[m.beside].pivot if m.beside is not None else m.pivot
         if n > MAX_VERTICES:
             raise ValueError(f"{m.name}: {n} vertices > {MAX_VERTICES}")
         if not 0 <= m.material < len(materials):
@@ -227,7 +235,7 @@ def write(path: Path, *, root: str, textures: dict[str, bytes], materials: list[
         if tri.size == 0 or tri.min() < 0 or tri.max() >= n:
             raise ValueError(f"{m.name}: bad triangle indices")
         verts = np.empty(n, dtype=VERTEX_DTYPE)
-        pos = m.positions if m.pivot is None else np.asarray(m.positions, float) - np.asarray(m.pivot, float)
+        pos = m.positions if pivot is None else np.asarray(m.positions, float) - np.asarray(pivot, float)
         verts["pos"] = pos
         verts["normal"] = _rounded(m.normals)
         verts["uv"] = m.uvs
@@ -237,7 +245,7 @@ def write(path: Path, *, root: str, textures: dict[str, bytes], materials: list[
             raise ValueError(f"{m.name}: non-finite positions")
         lo, hi = pos.min(axis=0), pos.max(axis=0)
         # Turned about its pivot, it stays inside the sphere centred there.
-        centre = (lo + hi) / 2 if m.pivot is None else np.zeros(3)
+        centre = (lo + hi) / 2 if pivot is None else np.zeros(3)
         radius = float(np.linalg.norm(pos - centre, axis=1).max())
 
         if m.pivot is not None:
@@ -245,7 +253,7 @@ def write(path: Path, *, root: str, textures: dict[str, bytes], materials: list[
             at[3, :3] = m.pivot
             w.i32(1)
             w.string(m.name)
-            w.i32(1)
+            w.i32(1 + len(hung[m.name]))
             w.u8(1)
             w.f32(*at.ravel())
         w.i32(2)
