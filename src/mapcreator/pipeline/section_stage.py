@@ -98,6 +98,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             unsurveyed, width = width, surveyed
             half = width / 2
     style = np.array([r.style for r in per_run], dtype=np.int8)[c["run"]]
+    bare = np.array([r.bare for r in per_run], dtype=bool)[c["run"]]
     unsealed = sec.is_unsealed(style)
     crown = wrap.back(sec.eased(wrap.s, wrap.out(np.where(unsealed, sec.CROWN_UNSEALED, sec.CROWN))))
     # Kerbs and footpaths on town roads (`core.kerbs`): the road kerb to kerb there. Elsewhere nothing changes.
@@ -202,6 +203,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
                         **({"leg_left": legs["L"], "leg_right": legs["R"]} if beside else {}),
                         **({"unsurveyed_width": unsurveyed} if unsurveyed is not None else {}),
                         **({"lane_marked": lane_marks.rows(marked, c["s"])} if marked["stretches"] else {}),
+                        **({"bare": bare} if bare.any() else {}),
                         **(kerbs_core.arrays(kerb_plan) if kerb_plan.any() else {}))
     found = route_stage.junctions(work, job)
     rings = route_stage.roundabouts(work, job)

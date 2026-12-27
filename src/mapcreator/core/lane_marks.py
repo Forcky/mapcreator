@@ -1,11 +1,16 @@
-"""Painted lane arrows, and the lane lines they stand between, on the approaches OpenStreetMap maps lane by lane.
+"""Painted lane arrows on the approaches OpenStreetMap maps lane by lane, and the lane lines of every road with three
+lanes or more.
 
 **From the map, never from a rule** (`plan`, the section stage): a run whose way carries `turn:lanes` (one-way), or
 `turn:lanes:forward` or `turn:lanes:backward` (two-way), on a sealed road with marked lanes. The tag lists each lane's
 turns from the driver's left to right, so how many lanes there are, which way each runs and what its arrow shows are
-all mapped. A run is left out, with the reason, where the tags don't add up (the lists and `lanes`, `lanes:forward`,
-`lanes:backward` and `lanes:both_ways` disagree, or a side's count isn't known), where a `turn:lanes` with no direction
-is on a two-way road, where every lane is blank, or where the road as built leaves a lane under MIN_LANE_M.
+all mapped. Without it, a run with MIN_COUNTED lanes or more by its `lanes`, `lanes:forward` and `lanes:backward` tags
+has their lines and no arrows (`_counted`): random roads across Australia (Dec 2026) had such lanes for 7% of the way,
+all with one line down the middle, so down the middle lane of three. A run is left out, with the reason, where the tags
+don't add up (the lists and `lanes`, `lanes:forward`, `lanes:backward` and `lanes:both_ways` disagree, or a side's count
+isn't known), where a `turn:lanes` with no direction is on a two-way road, where every lane of fewer than MIN_COUNTED is
+blank, where a two-way road has an odd number of lanes and nothing says which way the odd one runs, or where the road as
+built leaves a lane under MIN_LANE_M, but for its ends where it narrows to the next run's width.
 
 **Where the lanes lie:** side by side, equally wide, at most MAX_LANE_M each, as a block in the middle of the
 carriageway as built, less marked parking bays where the lanes still fit beside them. Traffic keeps left: the lanes
@@ -14,9 +19,10 @@ stretch.
 
 **The lines:** the road's own texture has one dashed line down its middle, wrong for three lanes, so along a stretch
 the road is drawn without it (`mesh.ribbon_meshes(lanes=)`) and its lines are painted here: DASH_M dashes every
-ROAD_TILE_M between lanes running the same way, unbroken over the last SOLID_M of the approach, and an unbroken line
-between opposing lanes. They stop at the mouths of the junctions the stretch starts and ends at, or at the stop line of
-one with traffic signals (`core.signal_lines`).
+ROAD_TILE_M between lanes running the same way, unbroken over the last SOLID_M of an approach with arrows, and an
+unbroken line between opposing lanes. An approach with arrows has its lines stop at the mouths of the junctions it
+starts and ends at, or at the stop line of one with traffic signals (`core.signal_lines`); other lanes' lines run on past
+a side road, as the road's own does (`_bare`).
 
 **The arrows:** one in each lane with a turn or `through` mapped, its tip HOLD_M short of the end of the approach, and
 again every REPEAT_M back along it, at most MAX_SETS in all. Where along the lane an arrow lies isn't mapped, so those
@@ -39,6 +45,7 @@ import shapely
 from PIL import Image
 
 from mapcreator.core.scene import LocalFrame, Mesh
+from mapcreator.core.section import WIDTH_EASE_M
 from mapcreator.core.textures import ROAD_TILE_M
 
 FORMAT_VERSION = 1
@@ -47,6 +54,7 @@ FORMAT_VERSION = 1
 TAGS = ("turn:lanes", "turn:lanes:forward", "turn:lanes:backward", "lanes:forward", "lanes:backward",
         "lanes:both_ways")
 SAME_NODE_M = 5.0  # a side road this near where two runs meet leaves at that node (the smoothed centreline's slack)
+MIN_COUNTED = 3  # the road's own line down the middle is right for two lanes
 MIN_LANE_M = 2.5
 MAX_LANE_M = 3.6
 BAY_M = 1.65  # a marked parallel bay's reach in from the road's edge (2.1 m off the kerb face, less the 0.45 m channel)
@@ -74,8 +82,8 @@ MESH_PREFIX = "LANES_"
 KN5_PROPERTIES = {"ksAmbient": 0.35, "ksDiffuse": 0.42, "ksSpecular": 0.0, "ksSpecularEXP": 28.0}
 PAINT_WHITE = (212, 212, 205)
 # What ATTRIBUTION.txt says of a track with them.
-ATTRIBUTION_NOTE = ("The painted lane arrows follow OpenStreetMap's lane tags. Where along each lane an arrow is painted is "
-                    "estimated.")
+ATTRIBUTION_NOTE = ("The painted lanes and their arrows follow OpenStreetMap's lane tags. Where along each lane an "
+                    "arrow is painted is estimated.")
 
 
 # =====================================================================================================================
@@ -101,11 +109,42 @@ def _count(tags: dict, key: str) -> int | None:
     return int(v) if v.isdigit() else None
 
 
+def _counted(tags: dict, reversed_: bool) -> tuple[list[tuple[int, tuple[str, ...]]] | None, str | None]:
+    """As `lanes_of`, from how many lanes there are each way, with no arrows. A two-way road's even number is half each
+    way where no tag says."""
+    total = _count(tags, "lanes")
+    oneway = str(tags.get("oneway") or "")
+    if tags.get("junction") in ("roundabout", "circular"):
+        return None, None
+    if oneway in ("yes", "true", "1", "-1"):
+        n = total or 0
+        lanes = [(-1 if oneway == "-1" else 1, ())] * n
+    else:
+        both = _count(tags, "lanes:both_ways") or 0
+        ways = {way: _count(tags, f"lanes:{way}") for way in ("forward", "backward")}
+        if total is None and None in ways.values():
+            return None, None
+        n = total if total is not None else both + ways["forward"] + ways["backward"]
+        if n < MIN_COUNTED:
+            return None, None
+        if ways["forward"] is None and ways["backward"] is None:
+            if (n - both) % 2:
+                return None, "odd_lane_unknown"
+            ways = dict.fromkeys(ways, (n - both) // 2)
+        ways = {way: k if k is not None else n - both - sum(v or 0 for v in ways.values()) for way, k in ways.items()}
+        if min(ways.values()) < 1 or both + sum(ways.values()) != n:
+            return None, "lane_counts_disagree"
+        lanes = [(1, ())] * ways["forward"] + [(0, ())] * both + [(-1, ())] * ways["backward"]
+    if n < MIN_COUNTED:
+        return None, None
+    return ([(-d, t) for d, t in reversed(lanes)] if reversed_ else lanes), None
+
+
 def lanes_of(tags: dict, reversed_: bool) -> tuple[list[tuple[int, tuple[str, ...]]] | None, str | None]:
     """A run's lanes from the route's left to its right, each (direction, arrows): direction +1 runs with the route, -1
     against it, 0 is a centre lane for both. Or None and why not (None too where no lane is mapped)."""
     if not any(tags.get(k) for k in TAGS if k.startswith("turn")):
-        return None, None
+        return _counted(tags, reversed_)
     oneway = str(tags.get("oneway") or "")
     if oneway == "-1":
         return None, "oneway_against_its_way"
@@ -142,7 +181,7 @@ def lanes_of(tags: dict, reversed_: bool) -> tuple[list[tuple[int, tuple[str, ..
         # Along the way: forward lanes on its left, each side's from the centre line out being its driver's right to left.
         lanes = ([(1, t) for t in sides["forward"]] + [(0, ())] * both
                  + [(-1, t) for t in reversed(sides["backward"])])
-    if not any(t for _, t in lanes):
+    if len(lanes) < MIN_COUNTED and not any(t for _, t in lanes):
         return None, "all_blank"
     if reversed_:
         lanes = [(-d, t) for d, t in reversed(lanes)]
@@ -164,10 +203,16 @@ def plan(s, run, runs: Sequence[dict], half_l, half_r, unsealed, junctions: Sequ
         lanes, why = lanes_of(tags, bool(r.get("reversed")))
         last = min(b, len(s) - 1)  # up to the next run's first station
         if lanes is not None:
+            wide = width[a:b] >= len(lanes) * MIN_LANE_M
+            fits = np.flatnonzero(wide)
             if unsealed[a:b].any() or tags.get("lane_markings") == "no":
                 lanes, why = None, "unmarked_road"
-            elif float(width[a:b].min()) < len(lanes) * MIN_LANE_M:
+            elif not len(fits) or not wide[fits[0]:fits[-1] + 1].all() or max(
+                    s[a + fits[0]] - s[a], s[b - 1] - s[a + fits[-1]]) > WIDTH_EASE_M / 2:
                 lanes, why = None, "too_narrow"
+            else:  # not the ends eased to a narrower neighbour's width (`section.eased`)
+                last = last if wide[-1] else a + int(fits[-1])
+                a += int(fits[0])
         if lanes is None:
             if why is not None:
                 out["skipped"].append({"way_id": r.get("way_id"), "from_m": round(float(s[a]), 2),
@@ -276,6 +321,34 @@ def _free(s: np.ndarray, a: float, b: float, blocked) -> tuple[float, float] | N
     return (float(s[clear[0]]), float(s[clear[-1]])) if len(clear) > 1 else None
 
 
+def _arrowed(st: dict) -> bool:
+    return any(arrows for _, arrows in st["lanes"])
+
+
+def _bare(s: np.ndarray, stretches: Sequence[dict], blocked, ring) -> np.ndarray | None:
+    """The stations where a stretch without arrows has no lines either: on a roundabout, between a set of signals' lines,
+    and in a mouth that an approach with arrows ends at. Past any other side road its lines run on, as the road's own
+    centre line does."""
+    if blocked is None:
+        return ring
+    blocked = np.asarray(blocked, bool)
+    ends = np.array([x for st in stretches if _arrowed(st) for x in (st["from_m"], st["to_m"])])
+    edges = np.flatnonzero(np.diff(np.concatenate([[False], blocked, [False]]).astype(int))).reshape(-1, 2)
+    out = np.zeros(len(s), bool) if ring is None else np.array(ring, bool)
+    for i, j in edges:
+        out[i:j] |= bool(((ends >= s[i] - 0.02) & (ends <= s[j - 1] + 0.02)).any())
+    return out
+
+
+def _split(s: np.ndarray, st: dict, bare) -> list[dict]:
+    """A stretch without arrows as the pieces of it that have lines."""
+    if _arrowed(st) or bare is None:
+        return [st]
+    clear = np.flatnonzero((s >= st["from_m"] - 0.02) & (s <= st["to_m"] + 0.02) & ~bare)
+    pieces = [p for p in np.split(clear, np.flatnonzero(np.diff(clear) > 1) + 1) if len(p) > 1]
+    return [{**st, "from_m": round(float(s[p[0]]), 2), "to_m": round(float(s[p[-1]]), 2)} for p in pieces] or [st]
+
+
 def _margins(st: dict, zones: Sequence[dict], width: float) -> tuple[float, float]:
     """What marked parking bays take off the left and the right of a stretch's carriageway; nothing where the lanes
     wouldn't fit beside them (a clearway's lanes run over its bays)."""
@@ -288,11 +361,13 @@ def _margins(st: dict, zones: Sequence[dict], width: float) -> tuple[float, floa
     return out["L"], out["R"]
 
 
-def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, zones: Sequence[dict] = (),
+def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, ring=None, zones: Sequence[dict] = (),
           crossings: Sequence[float] = ()) -> Built:
     """The lines and arrows of `found` (`plan`) on the ribbon `rb`, whose rows are at stations `s`. `blocked`: the
-    stations in a side road's, ramp's or roundabout's mouth on either side; `zones`: the parking zones
-    (`core.parking`); `crossings`: the stations of the pedestrian crossings, which an arrow keeps clear of."""
+    stations in a side road's, ramp's or roundabout's mouth on either side; `ring`: those of them on a roundabout or
+    between a set of signals' lines, which end the lines of a stretch without arrows too (`_bare`); `zones`: the
+    parking zones (`core.parking`); `crossings`: the stations of the pedestrian crossings, which an arrow keeps clear
+    of."""
     s = np.asarray(s, float)
     stats = {"stretches": 0, "arrows": 0, "lines_m": 0.0, "left_out": 0}
     records: list = []
@@ -313,9 +388,10 @@ def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, zones: Sequenc
             np.concatenate([np.column_stack([k, k + 1, k + 3]), np.column_stack([k, k + 3, k + 2])]))
         stats["lines_m"] += t1 - t0
 
-    for st in stretches:
+    bare = _bare(s, stretches, blocked, ring)
+    for st in [piece for st in stretches for piece in _split(s, st, bare)]:
         record = {"from_m": st["from_m"], "to_m": st["to_m"], "way_ids": st["way_ids"], "lanes": len(st["lanes"])}
-        free = _free(s, st["from_m"], st["to_m"], blocked)
+        free = _free(s, st["from_m"], st["to_m"], blocked if _arrowed(st) else bare)
         if free is None:
             stats["left_out"] += 1
             records.append({**record, "left_out": "in_a_mouth"})
@@ -332,14 +408,16 @@ def build(found: dict, rb, s, frame: LocalFrame, *, blocked=None, zones: Sequenc
             """The offset of the line `k` lanes from the block's left edge, as a function of the station."""
             return lambda ts: np.interp(ts, s, middle + (n / 2 - k) * lane_w)
 
+        solid_m = SOLID_M if _arrowed(st) else 0.0
         for k in range(1, n):
             d0, d1 = lanes[k - 1][0], lanes[k][0]
             if d0 != d1:
                 line(a, b, across(k))
                 dividers.append((a, b, across(k)))
                 continue
-            solid = (max(a, b - SOLID_M), b) if d0 > 0 else (a, min(b, a + SOLID_M)) if d0 < 0 else (a, b)
-            line(*solid, across(k))
+            solid = (max(a, b - solid_m), b) if d0 > 0 else (a, min(b, a + solid_m)) if d0 < 0 else (a, b)
+            if solid[1] > solid[0]:
+                line(*solid, across(k))
             for j in range(int(a // ROAD_TILE_M), int(b // ROAD_TILE_M) + 1):
                 t0, t1 = max(j * ROAD_TILE_M, a), min(j * ROAD_TILE_M + DASH_M, b)
                 if d0 > 0:
