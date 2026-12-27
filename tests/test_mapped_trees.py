@@ -88,7 +88,11 @@ def test_a_made_up_tree_gives_way_to_a_mapped_one_near_it():
 
 
 @pytest.mark.parametrize("tags, want", [
-    ({"genus": "Pinus"}, species.PINE), ({"species": "Populus nigra", "leaf_type": "broadleaved"}, species.DECIDUOUS),
+    ({"genus": "Pinus"}, species.PINE), ({"species": "Populus nigra", "leaf_type": "broadleaved"}, species.UPRIGHT),
+    ({"species": "Livistona australis"}, species.PALM_FAN), ({"species:en": "Coconut Palm"}, species.PALM_FEATHER),
+    ({"leaf_type": "palm"}, species.PALM_FEATHER), ({"taxon": "Arecaceae"}, species.PALM_FEATHER),
+    ({"species": "Acer palmatum", "taxon:en": "Japanese Maple"}, species.SHADE_TREE),
+    ({"genus": "Araucaria", "leaf_type": "needleleaved"}, species.NORFOLK_PINE),
     ({"leaf_type": "needleleaved"}, species.CONIFER), ({"leaf_cycle": "deciduous"}, species.DECIDUOUS),
     ({"leaf_type": "broadleaved"}, None), ({}, None),
     ({"genus": "Unknownia", "leaf_type": "needleleaved"}, species.CONIFER)])
@@ -123,7 +127,7 @@ def test_the_region_s_trees_come_from_the_index_and_from_no_public_server(tmp_pa
     index.build_index(_extract(tmp_path / "x.osm"), out, reader="xml")
     settings = replace(config.load(), cache_dir=tmp_path, osm_index=str(out))
     got, tree = australia(55).mapped_trees(bbox, settings)
-    assert (tree.family, tree.shape.geom_type) == (species.DECIDUOUS, "Point")
+    assert (tree.family, tree.shape.geom_type) == (species.SHADE_TREE, "Point")
     assert (got.family, got.height_m, got.number) == (species.PINE, 15.0, 2)
     assert got.shape.length == pytest.approx(100, abs=0.1)
     assert australia(55).mapped_trees(bbox, replace(settings, osm_index="")) == []

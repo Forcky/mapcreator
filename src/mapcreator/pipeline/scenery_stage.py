@@ -490,7 +490,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         trees = trees.with_heights(height)
     if island_edges is not None and len(trees):
         # Only now: a made-up tree has just been given its family's height, and a tall wet forest gum's trunk is thick.
-        too_near = keep_trees & ~rb_core.off_the_edges(island_edges, trees.xy, trees.height)
+        too_near = keep_trees & ~rb_core.off_the_edges(island_edges, trees.xy,
+                                                       _trunk_heights(trees.height, street_fam))
         cleared["trees"] += int(too_near.sum())
         keep_trees = keep_trees & ~too_near
     kerb_ramps_cleared = 0
@@ -500,8 +501,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
         # was placed clear of it already.
         from mapcreator.core import street_trees as st
 
-        near = ~council & ~st.clear_of_ramps(trees.xy, trees.height, xy, c["heading"], sec["half_left"],
-                                             sec["half_right"], kerbed)
+        near = ~council & ~st.clear_of_ramps(trees.xy, _trunk_heights(trees.height, street_fam), xy, c["heading"],
+                                             sec["half_left"], sec["half_right"], kerbed)
         if keep_trees is not None:
             near &= keep_trees
         kerb_ramps_cleared = int(near.sum())
@@ -509,12 +510,12 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
             keep_trees = ~near if keep_trees is None else keep_trees & ~near
     # No trunk's collider within SPAWN_CLEAR_M of a spawn of any layout (the validator's TRUNK_SPAWN_CLEARANCE_M, with
     # slack): a street tree at the kerb, or a footpath's tree moved nearer the road, could stand that close to a grid
-    # spot on a narrow road. Bounded by the drawn trunk's radius (`street_trees.TRUNK_PER_M` x its height).
+    # spot on a narrow road. Bounded by the drawn trunk's radius (`_trunk_heights`).
     spawns_cleared = 0
     if len(trees):
         from mapcreator.core import street_trees as st
 
-        near = ~_clear_of_spawns(trees.xy, st.TRUNK_PER_M * trees.height, job, c, sec)
+        near = ~_clear_of_spawns(trees.xy, st.TRUNK_PER_M * _trunk_heights(trees.height, street_fam), job, c, sec)
         if keep_trees is not None:
             near &= keep_trees
         spawns_cleared = int(near.sum())
@@ -725,6 +726,7 @@ GARDEN_SEED = 0x6A4DE  # the deciduous garden trees' own generator: `_seed(job)`
 STREET_SEED = 0x57EE7  # the street trees' own generator: `_seed(job)` xor this
 BESIDE_M = 50.0  # round a car park or a sports ground: past the furthest of its bays, posts and nets
 STREET_BUILDING_CLEAR_M = 0.5  # a street tree is left out within this of a building chosen (generic trees keep 3 m)
+STREET_WIDTHS = (0.85, 1.15)  # a street tree's own width against others of its look
 
 
 def _at_buildings(xy: np.ndarray, footprints: list) -> np.ndarray:
@@ -790,6 +792,18 @@ def _mapped_trees(region, settings: Settings, trees: scenery.Trees, vmap, c, roa
                          np.r_[trees.is_measured, np.zeros(len(new), bool)]), family, gone
 
 
+def _trunk_heights(height: np.ndarray, families: np.ndarray | None) -> np.ndarray:
+    """Each tree's height, by which its trunk's radius is bounded (`street_trees.TRUNK_PER_M` for each metre). A date palm or
+    a fig is thicker in the trunk than other trees of its height, so it stands clear as a taller one does. `families`: None
+    for the trees that aren't drawn as a named kind."""
+    from mapcreator.core import street_trees as st
+
+    if families is None:
+        return height
+    trunks = treefx.street_trunks(families, height, STREET_WIDTHS[1])
+    return np.maximum(height, np.minimum(trunks / st.TRUNK_PER_M, st.MAX_HEIGHT_M))
+
+
 def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerbed, road_clear, footprints: list,
                   real_crowns, attributions: list, rng: np.random.Generator, standard_paths: bool = False):
     """The council's street trees beside its own kerbs (`core.street_trees`): `trees` with the council's added at the
@@ -847,7 +861,7 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
         log.info("street trees: none placed (%d in the boxes, no kerb of the council's own beside the road); trees as "
                  "before", len(data))
         return trees, None, None, summary
-    fam = np.array([species.street_family(s) for s in data.species], dtype=object)
+    fam = np.array([species.street_look(s) for s in data.species], dtype=object)
     # Height: the layer's, else the crown the tree replaces (canopy model), else its family's range.
     height = data.height.copy()
     from_layer = np.isfinite(height)
@@ -864,8 +878,8 @@ def _street_trees(region, settings: Settings, trees: scenery.Trees, c, sec, kerb
         kerbed = st.on_verges(kerbed)
         road_clear, _ = kerbs_core.clear_zones(xy, heading, sec["half_left"], sec["half_right"], kerbed,
                                                base_mesh.VERGE_M + scenery.CLEAR_OF_VERGE_M, 0.0)
-    placed = st.place(data.xy, height, xy, heading, sec["half_left"], sec["half_right"], kerbed, sides,
-                      assumed, verge_m)
+    placed = st.place(data.xy, _trunk_heights(height, fam), xy, heading, sec["half_left"], sec["half_right"], kerbed,
+                      sides, assumed, verge_m)
     ok = np.ones(len(placed.index), bool)
     if len(ok):
         shapely.prepare(road_clear)
@@ -1164,7 +1178,7 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
     width[generic] = rng.uniform(0.85, 1.15, int(generic.sum()))
     if street.any():
         angle[street] = street_rng.uniform(0, 360, int(street.sum()))
-        width[street] = street_rng.uniform(0.85, 1.15, int(street.sum()))
+        width[street] = street_rng.uniform(*STREET_WIDTHS, int(street.sum()))
     hanging = None
     if narrowed is not None:
         hanging, width = _off_the_lanes(trees.height, model, width, every, *narrowed)
@@ -1172,6 +1186,7 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
     if keep is not None:
         trees, ground, model, angle, width = trees.subset(keep), ground[keep], model[keep], angle[keep], width[keep]
         street = street[keep]
+        street_families = street_families[keep] if street_families is not None else None
         n = len(trees)
     used = sorted(set(model.tolist()))
     names = [every[i] for i in used]
@@ -1181,11 +1196,17 @@ def _tree_fx(trees: scenery.Trees, ground: np.ndarray, frame, rng: np.random.Gen
         (fx / f"{name}.bin").write_bytes(models[name].data)
     own_height = np.array([models[name].box[0] for name in names])
     size = np.clip(trees.height / own_height[model], *treefx.SIZE_CLIP) if n else np.zeros(0)
+    trunk = np.array([models[name].trunk_radius for name in names])
+    if street.any():  # as wide as its look, but never a trunk wider than the kerb's band has room for
+        from mapcreator.core import street_trees as st
+
+        wide = width[street] * treefx.street_width(street_families[street], size[street])
+        most = st.TRUNK_PER_M * np.maximum(trees.height[street], st.MAX_HEIGHT_M) / (trunk[model[street]] * size[street])
+        width[street] = np.minimum(wide, most)
     np.savez(fx / "placement.npz",
              pos=frame.to_ac(trees.xy[:, 0], trees.xy[:, 1], ground) if n else np.zeros((0, 3)),
              model=model, size=size, angle=angle, width=width, names=np.array(names),
              street=street)
-    trunk = np.array([models[name].trunk_radius for name in names])
     return names, trunk[model] * size * width, folded, hanging
 
 

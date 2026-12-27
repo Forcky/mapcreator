@@ -47,7 +47,8 @@ def read_mesh(data: bytes):
 
 @pytest.fixture(scope="module")
 def lib():
-    return treefx.library()
+    """The bush's models: the street trees' own are in test_street_models.py."""
+    return treefx.library(names=[*treefx.KINDS, *treefx.VARIANTS])
 
 
 @pytest.fixture(scope="module")
@@ -313,7 +314,7 @@ def test_folding_keeps_pines_scales_and_small_tracks_in_mind():
 
 
 def _own(name: str) -> float:
-    return treefx.KINDS[treefx.VARIANTS[name][0] if name in treefx.VARIANTS else name].height
+    return treefx.model_height(name)
 
 
 def test_every_family_draws_its_made_up_heights_within_the_size_clip():
