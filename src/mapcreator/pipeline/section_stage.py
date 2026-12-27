@@ -190,6 +190,7 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     # Less camber on a narrow road, and always a little crown (core/section.py).
     limit = sec.camber_limit(width, most)
     e = np.clip(e, -limit, limit)
+    speed = None  # where the tilt is kept steady
     if read_across or not as_it_is:
         speed = ai_line.speed_profile(wrap.s, wrap.out(c["curvature"]), wrap.out(c["grade"]),
                                       wrap.out(profile_stage._fit_speeds(c["run"], runs)))
@@ -198,7 +199,8 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     motorway = np.array([r["tags"].get("highway") == "motorway" for r in runs], dtype=bool)[c["run"]]
     e = wrap.back(sec.motorway_camber(wrap.s, wrap.out(e), wrap.out(c["curvature"]), wrap.out(motorway)))
     kept = crown if read_across else sec.crown_kept(width)  # a crown that was read is the road's at any camber
-    slope_l, slope_r = sec.half_slopes(e, crown, keep=kept, most=most)
+    folding = crown if speed is None else wrap.back(sec.steady_crown(wrap.s, wrap.out(e), wrap.out(crown), speed))
+    slope_l, slope_r = sec.half_slopes(e, folding, keep=kept, most=most)
 
     (work.stage(STAGE) / LANES).unlink(missing_ok=True)
     marked = (lane_marks.plan(c["s"], c["run"], runs, half_l, half_r, unsealed,
@@ -719,7 +721,7 @@ def _yard_fences(work: WorkDir, settings: Settings, region, c, half_l, half_r) -
     write yard_fences.json, or remove a stale one. None where the region wants none, and on a race track."""
     import shapely
 
-    from mapcreator.core import scenery
+    from mapcreator.core import scenery, sports_grounds
 
     path = work.stage(STAGE) / YARD_FENCES
     path.unlink(missing_ok=True)
@@ -736,11 +738,12 @@ def _yard_fences(work: WorkDir, settings: Settings, region, c, half_l, half_r) -
     footprints = [b for b in read("buildings", "buildings", line.buffer(scenery.BUILDING_REACH_M).bounds) if near.intersects(b)]
     if not footprints:
         return None
+    open_ground = [sports_grounds.to_the_fence(p) or p.shape
+                   for p in sports_grounds.settled(read("sports grounds", "sports_grounds", near.bounds), c["xy"])]
+    open_ground += [p.shape for p in read("car parks", "car_parks", near.bounds)]
     lines, stats = yards_core.plan(
         c["s"], c["xy"], c["heading"], half_l, half_r, footprints, read("streets", "streets", near.bounds),
-        [f.line for f in read("fences", "fences", near.bounds)], [d.shape for d in house_drives(work)],
-        [p.shape for what, get in (("sports grounds", "sports_grounds"), ("car parks", "car_parks"))
-         for p in read(what, get, near.bounds)])
+        [f.line for f in read("fences", "fences", near.bounds)], [d.shape for d in house_drives(work)], open_ground)
     if lines:
         work.write_json(STAGE, YARD_FENCES, {"version": yards_core.FORMAT_VERSION, "crs": f"EPSG:{region.epsg}", **stats,
                                              "lines": [np.round(shapely.get_coordinates(f), 2).tolist() for f in lines]})
