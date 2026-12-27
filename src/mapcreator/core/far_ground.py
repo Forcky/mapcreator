@@ -27,7 +27,7 @@ from mapcreator.core import class_edges, classmap, reach, sprites
 from mapcreator.core.mesh import warped_uv
 from mapcreator.core.scene import MAX_VERTICES, LocalFrame, Material, Mesh
 
-NAME = "FARGROUND_"
+NAME, HORIZON_NAME = "FARGROUND_", "HORIZON_"
 OPEN, TREES, TOWN, WATER = "far_open", "far_trees", "far_town", "far_water"
 MATERIALS = (OPEN, TREES, TOWN, WATER)
 TEXTURES = {OPEN: "ground", TREES: "ground_canopy", TOWN: TOWN, WATER: WATER}  # `textures.LIBRARY`'s, but for DRAWN
@@ -38,6 +38,10 @@ TILE_M = {OPEN: 16.0, TREES: 32.0, TOWN: 256.0, WATER: 60.0}
 # to 22%, and stopping at 8 km in 1% to 9%, by over 2 degrees in under 2%.
 OUT_M = 8000.0
 FINE_M, COARSE_M, FINE_TO_M = 90.0, 220.0, 1600.0
+# From a mountain road the land goes on well past that: from Hobart's Pinnacle Road the far shore was sky, up to 9 degrees
+# below the horizon (Dec 2026). So the plain shape of it carries on in wider and wider steps: (as far as, the step).
+HORIZON = ((16_000.0, 450.0), (40_000.0, 1000.0))
+HORIZON_M = HORIZON[-1][0]
 # Where two materials meet up to FINE_TO_M, longer edges than this are halved (`core.class_edges`). Doing it all the way
 # out made four times the triangles, for hills too far off for it to show.
 EDGE_M = 60.0
@@ -49,7 +53,7 @@ RIM_STEP_M = 40.0
 # edge would stand clear of the creek there, with sky under it (24 m of it near Jenolan, Dec 2026). So a second rim follows
 # the edge itself, this far under the lowest ground near each of its points.
 EDGE_STEP_M, EDGE_SINK_M = 20.0, 1.5
-MESH_M = 8000.0  # a mesh per square of this, so the game can skip those out of view
+MESH_M, HORIZON_MESH_M = 8000.0, 40_000.0  # a mesh per square of this, so the game can skip those out of view
 PROPERTIES = {OPEN: {"ksAmbient": 0.36, "ksDiffuse": 0.44, "ksSpecular": 0.0, "ksSpecularEXP": 18.0},
               TREES: {"ksAmbient": 0.33, "ksDiffuse": 0.36, "ksSpecular": 0.0, "ksSpecularEXP": 18.0},
               TOWN: {"ksAmbient": 0.36, "ksDiffuse": 0.42, "ksSpecular": 0.0, "ksSpecularEXP": 18.0},
@@ -59,8 +63,9 @@ PROPERTIES = {OPEN: {"ksAmbient": 0.36, "ksDiffuse": 0.44, "ksSpecular": 0.0, "k
 class FarGround:
     """The far ground's triangles (region e, n, h). `height(e, n)`: its surface, NaN off it."""
 
-    def __init__(self, pts: np.ndarray, h: np.ndarray, tri: np.ndarray, kind: np.ndarray):
+    def __init__(self, pts: np.ndarray, h: np.ndarray, tri: np.ndarray, kind: np.ndarray, horizon=None):
         self.pts, self.h, self.tri, self.kind = pts, h, tri, kind
+        self.horizon = np.zeros(len(tri), bool) if horizon is None else horizon  # which triangles are past `out_m`
         self._mid = pts.mean(axis=0)
         self._surface = LinearNDInterpolator(Delaunay(pts - self._mid), h)
 
@@ -107,8 +112,9 @@ def nowhere(e, n) -> np.ndarray:
 
 
 def plan(centre_xy: np.ndarray, ground: Callable, near_ground: Callable, *, trees: Callable = nowhere,
-         town: Callable = nowhere, water: Callable = nowhere, out_m: float = OUT_M) -> FarGround:
-    """The country from the edge of the track's ground out to `out_m` from the centreline. `ground(e, n)`: the far
+         town: Callable = nowhere, water: Callable = nowhere, out_m: float = OUT_M, horizon_m: float = 0.0) -> FarGround:
+    """The country from the edge of the track's ground out to `out_m` from the centreline, or in wider steps to
+    `horizon_m`. `ground(e, n)`: the far
     elevation model, NaN over the sea; `near_ground(e, n)`: the track's own; `trees(e, n)`, `town(e, n)` and
     `water(e, n)`: whether the land cover has them there."""
     line = shapely.LineString(np.asarray(centre_xy, float)[:, :2]).simplify(2.0)
@@ -124,6 +130,11 @@ def plan(centre_xy: np.ndarray, ground: Callable, near_ground: Callable, *, tree
            _lattice(fine_area.difference(line.buffer(reach.TERRAIN_M + 0.4 * FINE_M)), FINE_M)]
     if out_m > fine_to:
         pts.append(_lattice(line.buffer(out_m).difference(line.buffer(fine_to + 0.4 * COARSE_M)), COARSE_M))
+    at = out_m
+    for to, step in HORIZON:
+        if min(to, horizon_m) > at:
+            pts.append(_lattice(line.buffer(min(to, horizon_m)).difference(line.buffer(at + 0.4 * step)), step))
+            at = to
     rim = len(own)
     p = np.vstack(pts)
 
@@ -165,7 +176,20 @@ def plan(centre_xy: np.ndarray, ground: Callable, near_ground: Callable, *, tree
     shore = np.full(len(h), np.inf)
     np.minimum.at(shore, wet.ravel(), np.repeat(level, 3))
     h = np.where(np.isfinite(shore), shore, h)
-    return FarGround(p, h, tri, np.array(MATERIALS)[kind])
+    shapely.prepare(whole := line.buffer(out_m))
+    c = p[tri].mean(axis=1)
+    return FarGround(p, h, tri, np.array(MATERIALS)[kind], ~shapely.contains_xy(whole, c[:, 0], c[:, 1]))
+
+
+def past(centre_xy: np.ndarray, out_m: float, near: Callable, beyond: Callable) -> Callable:
+    """`near(e, n)` up to `out_m` from the centreline and `beyond(e, n)` past it."""
+    whole = shapely.LineString(np.asarray(centre_xy, float)[:, :2]).simplify(2.0).buffer(out_m)
+    shapely.prepare(whole)
+
+    def at(e, n) -> np.ndarray:
+        return np.where(shapely.contains_xy(whole, e, n), near(e, n), beyond(e, n))
+
+    return at
 
 
 def meshes(far: FarGround, frame: LocalFrame) -> list[Mesh]:
@@ -179,17 +203,18 @@ def meshes(far: FarGround, frame: LocalFrame) -> list[Mesh]:
         np.add.at(nrm, t[:, k], face)
     nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)
     nrm[np.linalg.norm(nrm, axis=1) < 0.5] = (0.0, 1.0, 0.0)
-    cell = np.floor(pos[t].mean(axis=1)[:, [0, 2]] / MESH_M).astype(int)
+    size = np.where(far.horizon, HORIZON_MESH_M, MESH_M)
+    cell = np.floor(pos[t].mean(axis=1)[:, [0, 2]] / size[:, None]).astype(int)
     out = []
-    for material in MATERIALS:
-        mine = np.flatnonzero(far.kind == material)
+    for name, material in ((name, material) for name in (NAME, HORIZON_NAME) for material in MATERIALS):
+        mine = np.flatnonzero((far.kind == material) & (far.horizon == (name == HORIZON_NAME)))
         if not len(mine):
             continue
         for key in np.unique(cell[mine], axis=0):
             idx = mine[(cell[mine] == key).all(axis=1)]
             for part in np.array_split(idx, len(idx) * 3 // MAX_VERTICES + 1):
                 used, local = np.unique(t[part], return_inverse=True)
-                out.append(Mesh(f"{NAME}{material.upper()}_{len(out)}", material, pos[used].astype(np.float32),
+                out.append(Mesh(f"{name}{material.upper()}_{len(out)}", material, pos[used].astype(np.float32),
                                 nrm[used].astype(np.float32), warped_uv(pos[used][:, 0], pos[used][:, 2], TILE_M[material]).astype(np.float32),
                                 local.reshape(-1, 3).astype(np.int64), cast_shadows=False))
     return out

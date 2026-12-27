@@ -505,7 +505,7 @@ A side road that leaves the route at a slip angle and isn't a link (under 15°, 
 
 ## The country past 700 m (the far ground)
 
-- **It ends 8 km from the road.** On four Tasmanian roads 1% to 9% of the views have more than half a degree of hill beyond that, so a high range far off is still missing.
+- **Past 8 km it's only the plain shape of the land,** in steps of 450 m to 1 km out to 40 km (Dec 2026), so a peak far off is rounded, and nobody has yet seen it in game: how far the game draws, and what its haze leaves of it, are still to be checked from a mountain road (Hobart's Pinnacle Road, about 5.2 km, looking right).
 - **It has no trees or buildings on it.** A forest is a dark texture, a town one of roofs and gardens, and past 1.6 km the edges of its patches of forest are only as true as its triangles, 220 m: a smooth line, but one that rounds off anything smaller. Nearer, and on the track's own ground, they're finer (`core/class_edges.py`, Dec 2026).
 
 ## Open roofs and petrol stations

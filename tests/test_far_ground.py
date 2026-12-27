@@ -136,7 +136,7 @@ def test_the_drawn_textures_repeat_without_a_seam():
 class Raster:
     """Stands in for a national raster: flat ground, or one class of land cover."""
 
-    def __init__(self, *a):
+    def __init__(self, *a, overview=0):
         pass
 
     def load_corridor(self, line, buffer_m):
@@ -148,7 +148,7 @@ class Raster:
         return np.full(np.shape(e), worldcover.BUILT)
 
 
-def broken(*a):
+def broken(*a, **k):
     raise OSError("down")
 
 
@@ -168,6 +168,34 @@ def test_every_track_gets_it_and_credits_its_sources(monkeypatch):
     assert found is not None and {m.material for m in meshes} == {far_ground.TOWN}
     assert summary["triangles"] == sum(len(m.triangles) for m in meshes) and summary["share"][far_ground.TOWN] == 1.0
     assert credits == [worldcover.LAND_COVER, dem_s.ATTRIBUTION]
+
+
+def test_from_a_mountain_road_the_land_goes_on_to_the_horizon(monkeypatch):
+    """From Hobart's Pinnacle Road the far shore was sky, well below the horizon (Dec 2026)."""
+    xy = road()
+    far = far_ground.plan(xy, flat, flat, horizon_m=far_ground.HORIZON_M)
+    c = far.pts[far.tri].mean(axis=1)
+    d = shapely.distance(shapely.LineString(xy), shapely.points(c))
+    assert d.max() > far_ground.HORIZON_M - 1500.0 and (d[far.horizon] > far_ground.OUT_M - 50.0).all()
+    assert far.horizon.sum() < 20_000  # it's seen from kilometres off: no need of more
+    assert np.isfinite(far.height(E0 + 1000 + 30_000, N0 + 5000)).all()  # no hole between its rings
+    ms = far_ground.meshes(far, FRAME)
+    assert sum(len(m.triangles) for m in ms) == len(far.tri)
+    ring = [m for m in ms if m.name.startswith(far_ground.HORIZON_NAME)]
+    assert sum(len(m.triangles) for m in ring) == far.horizon.sum() and not any(m.cast_shadows for m in ring)
+    # The stage reads the sources' own smaller copies for it, and does without where they can't be read.
+    assert country(monkeypatch)[2]["reach_m"] == far_ground.HORIZON_M
+
+    def near_only(*a, overview=0):
+        return broken() if overview else Raster()
+
+    found, meshes, summary, _ = country(monkeypatch, dem=near_only)
+    assert summary["reach_m"] == far_ground.OUT_M and {m.material for m in meshes} == {far_ground.TOWN}
+
+
+def test_past_some_distance_the_coarse_source_is_asked():
+    at = far_ground.past(road(), 3000.0, lambda e, n: np.full(np.shape(e), 1.0), lambda e, n: np.full(np.shape(e), 2.0))
+    assert at(np.array([E0, E0]), np.array([N0 + 2900.0, N0 + 3100.0])).tolist() == [1.0, 2.0]
 
 
 def test_a_source_that_is_down_costs_the_skyline_or_its_colours_and_not_the_track(monkeypatch):
