@@ -88,6 +88,14 @@ OSM_LANDMARKS = Attribution(
     licence_url="https://www.openstreetmap.org/copyright",
 )
 
+# Street lights from the local OSM index (`osm.street_lamps`), built into columns: a Produced Work, so attribution is enough.
+OSM_STREET_LIGHTS = Attribution(
+    dataset="Street lights",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
 # Petrol stations from the local OSM index, for their canopies and ground: a Produced Work, so attribution is enough.
 OSM_FUEL = Attribution(
     dataset="Petrol stations",
@@ -99,6 +107,14 @@ OSM_FUEL = Attribution(
 # Car parks from the local OSM index (`osm.car_parks`), paved and marked out: a Produced Work, so attribution is enough.
 OSM_PARKING = Attribution(
     dataset="Car parks",
+    holder="© OpenStreetMap contributors",
+    licence="ODbL 1.0",
+    licence_url="https://www.openstreetmap.org/copyright",
+)
+
+# Sports grounds from the local OSM index (`osm.sports`), with their posts and lines: a Produced Work too.
+OSM_SPORTS = Attribution(
+    dataset="Sports grounds",
     holder="© OpenStreetMap contributors",
     licence="ODbL 1.0",
     licence_url="https://www.openstreetmap.org/copyright",

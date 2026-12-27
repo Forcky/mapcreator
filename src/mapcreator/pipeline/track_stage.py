@@ -19,7 +19,7 @@ import shapely
 from mapcreator import __version__, buildinfo, cpus
 from mapcreator.config import Settings
 from mapcreator.core import bridges as bridges_core
-from mapcreator.core import canopies, car_parks, combined
+from mapcreator.core import canopies, car_parks, combined, sports_grounds
 from mapcreator.core import crossing_roads
 from mapcreator.core import kerbs as kerbs_core
 from mapcreator.core import pram_ramps as pram_core
@@ -445,6 +445,9 @@ def run(job: Job, settings: Settings, work: WorkDir) -> dict:
     parked = farm_ground.car_parks(out_root, summary)
     if parked is not None:
         scenes.append(parked)
+    sports = farm_ground.sports_grounds(out_root, summary)
+    if sports is not None:
+        scenes.append(sports)
     # Damp road under wet forest (`core.damp`), last: all that reads the road by its meshes' names has. Such a track has
     # each layout twice, damp and dry, so the player picks the one that suits the day's weather.
     damp_doc = _damp(work)
@@ -771,7 +774,7 @@ def _kn5_mesh(m, mat_index: dict[str, int], blended: bool = False) -> kn5.Kn5Mes
 
 # Ground that isn't open country: what the far ground's never takes after.
 NOT_OPEN_GROUND = {grass.BY_KEY[k].material for k in (grass.FOREST, grass.CANOPY, grass.WOODLAND, grass.BARE, grass.CUT,
-                                                      grass.PAVED, grass.STREET, grass.GRAVEL)}
+                                                      grass.PAVED, grass.STREET, grass.GRAVEL, grass.OVAL, grass.COURT)}
 
 
 def _match_far_ground(scenes: list[Scene]) -> None:
@@ -1034,7 +1037,8 @@ def _street_lights(work: WorkDir, c, sec, kerbs, scenes: list[Scene], boards: di
         spawns=np.vstack([spawn_xy(r) for r in roads]),
         standing=street_lights.obstacles(meshes + [m for b in boards.values() for m in b.meshes], frame),
         under=(lambda e, n: bool(np.isfinite(over(e, n)))) if len(over.tri) else None, on_road=on_road,
-        ground=ground, mouths=mouths, indoors=(lambda en: np.isfinite(roofs(*en.T))) if roofs is not None else None)
+        ground=ground, mouths=mouths, indoors=(lambda en: np.isfinite(roofs(*en.T))) if roofs is not None else None,
+        parapets=bridges_core.masks(mesh_stage.built_bridges(work), len(c["s"])))
     built = street_lights.build(lights, missed, frame)
     work.write_json(STAGE, STREET_LIGHTS, {"version": street_lights.FORMAT_VERSION, **built.stats,
                                            "drawn": built.records(c["s"])})
@@ -1343,8 +1347,11 @@ def _farm_note(work: WorkDir) -> tuple:
 
 
 def _parked_note(work: WorkDir) -> tuple:
-    """The same for its car parks' bays and cars (`core.car_parks.NOTE`)."""
-    return car_parks.NOTE if (work.root / scenery_stage.STAGE / scenery_stage.CAR_PARKS).exists() else ()
+    """The same for its car parks' bays and cars (`core.car_parks.NOTE`), and its sports grounds
+    (`core.sports_grounds.NOTE`)."""
+    stage = work.root / scenery_stage.STAGE
+    return (car_parks.NOTE if (stage / scenery_stage.CAR_PARKS).exists() else ()) + (
+        sports_grounds.NOTE if (stage / scenery_stage.SPORTS).exists() else ())
 
 
 class _FarmGround:
@@ -1411,16 +1418,30 @@ class _FarmGround:
         hard = {grass.BY_KEY[k].material for k in (grass.PAVED, grass.STREET)}
         paved = mesh_stage._TopNear([m for m in self.road if m.material in hard], self.frame, ("1GRASS",))
         meshes, stats = car_parks.build(car_parks.load(path), self.frame, self.ground, self.water, paved)
+        summary["car_parks"] = stats
+        log.info("car parks built: %s", json.dumps(stats))
+        return self._scene(meshes, car_parks.materials(), out_root)
+
+    def sports_grounds(self, out_root, summary: dict) -> Scene | None:
+        """The sports grounds' posts, nets and lines (`core.sports_grounds`), or None."""
+        path = self.stage / scenery_stage.SPORTS
+        if not path.exists():
+            return None
+        meshes, stats = sports_grounds.build(sports_grounds.load(path), self.c["xy"], self.frame, self.ground)
+        summary["sports_grounds"] = stats
+        log.info("sports grounds built: %s", json.dumps(stats))
+        return self._scene(meshes, sports_grounds.materials(), out_root)
+
+    def _scene(self, meshes: list, made: dict, out_root) -> Scene | None:
+        """The meshes with those of the materials they use, their textures drawn; None without any."""
         if not meshes:
             return None
         meshes, _ = validate.drop_colliders_on_road(meshes, [m for m in self.road if validate.is_road_mesh(m.name)])
         used, materials, paths = {m.material for m in meshes}, {}, {}
-        for name, (material, image) in car_parks.materials().items():
+        for name, (material, image) in made.items():
             if name in used:
                 materials[name], paths[name] = material, str(out_root / f"{name}.png")
                 image.save(paths[name])
-        summary["car_parks"] = stats
-        log.info("car parks built: %s", json.dumps(stats))
         return Scene(self.frame, meshes, materials, textures=paths)
 
 
