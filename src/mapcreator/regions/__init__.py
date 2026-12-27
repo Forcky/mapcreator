@@ -139,6 +139,10 @@ class Region:
     # `providers.road_points.near` gives them, or None; and each `source`'s credit, for those the route used
     # (`core.gates`).
     road_points: Callable[[object, Settings], list] | None = None
+    # A road authority's own signs for a list of bboxes (`core.posted_signs.Posted`), or None: they stand instead of the
+    # made-up speed signs. The callable returns None without a mirror. And each `source`'s credit.
+    posted_signs: Callable[[list, Settings], object] | None = None
+    posted_signs_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
     road_points_attributions: dict[str, Attribution] = field(default_factory=dict, hash=False)
     country: str = "Australia"
     state: str = ""
@@ -515,6 +519,47 @@ def _mainland_road_survey(epsg: int) -> Callable[[list, Settings], object]:
 
 def _mainland_road_survey_attributions() -> dict[str, Attribution]:
     return {state: _road_survey_provider(state).ATTRIBUTION for state in _ROAD_SURVEYS}
+
+
+# The road authorities that record their signs one by one (`core.posted_signs`): each state's outline (`regions.states`),
+# the setting that names its mirror and the provider that reads it, which has `read(path, bbox, epsg, source)`,
+# `ATTRIBUTION` and `COMPLETE`, whether it has every sign in the state.
+_POSTED_SIGNS = {"VICTORIA": ("vic_speed_signs", "vic.speed_signs")}
+
+
+def _posted_signs_provider(state: str):
+    from importlib import import_module
+
+    return import_module(f"mapcreator.providers.{_POSTED_SIGNS[state][1]}")
+
+
+def _mainland_posted_signs(epsg: int) -> Callable[[list, Settings], object]:
+    """The road authorities' signs in the boxes (in `epsg`), from the mirrors their settings name. None where the road is
+    in none of their states, or none of those it's in has a mirror."""
+
+    def signs(boxes, settings: Settings):
+        import numpy as np
+
+        from mapcreator.core.posted_signs import Posted
+        from mapcreator.regions import states
+
+        centres = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for b in boxes]
+        out = None
+        for state, (setting, _) in _POSTED_SIGNS.items():
+            path = getattr(settings, setting, "")
+            if not path or not centres or not _may_be_in(centres, epsg, state, states.COARSE_DEG):
+                continue
+            provider = _posted_signs_provider(state)
+            out = out or Posted()
+            for box in boxes:
+                out = out.merged(Posted(provider.read(path, box, epsg, state)))
+            if provider.COMPLETE:
+                to = Transformer.from_crs(LONLAT_CRS, epsg, always_xy=True)
+                area = shapely.transform(getattr(states, state), lambda p: np.column_stack(to.transform(p[:, 0], p[:, 1])))
+                out = out.merged(Posted([], area))
+        return out
+
+    return signs
 
 
 def _tas_structures(boxes, settings: Settings):
@@ -1278,6 +1323,9 @@ def australia(zone: int) -> Region:
                                    _wa_level_crossings if zone in (49, 50, 51, 52) else None),
                   level_crossings_attribution=(_nsw_level_crossings_attribution() if zone in (54, 55, 56) else
                                                _wa_level_crossings_attribution() if zone in (49, 50, 51, 52) else None),
+                  # The road authorities' own signs (`_POSTED_SIGNS`): Victoria's speed signs.
+                  posted_signs=_mainland_posted_signs(epsg),
+                  posted_signs_attributions={k: _posted_signs_provider(k).ATTRIBUTION for k in _POSTED_SIGNS},
                   road_points=_road_points(epsg) if zone in (54, 55, 56) else None,
                   road_points_attributions={p.source: p.attribution for p in _mainland_road_points()},
                   vegetation=_mainland_vegetation(epsg), vegetation_attribution=_nvis_attribution(),

@@ -49,6 +49,9 @@
 # Western Australia's State roads' measured lane widths and kerbs (Main Roads WA, CC BY 4.0), made into one file by
 # `python scripts/mirror_road_survey.py --state wa`. Empty: lane widths from the road's class.
 # wa_road_survey = "D:/mirror/wa_road_survey.sqlite"                      # MAPCREATOR_WA_ROAD_SURVEY
+# Victoria's speed limit signs, one by one (DTP, CC BY 4.0), mirrored into one file by
+# python scripts/mirror_speed_signs.py <file>. Without it, speed signs are made up where the limit changes.
+# vic_speed_signs = "D:/mirror/vic_speed_signs.sqlite"                     # MAPCREATOR_VIC_SPEED_SIGNS
 # New South Wales' posted speed zones (Transport for NSW, CC BY 4.0), mirrored into one file by
 # python scripts/mirror_speed_limits.py --state nsw <file>. "live" downloads the whole file: development only.
 # nsw_speed_limits = "D:/mirror/nsw_speed_zones.sqlite"                    # MAPCREATOR_NSW_SPEED_LIMITS
