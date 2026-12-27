@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from mapcreator import config
-from mapcreator.providers import cache
+from mapcreator.providers import cache, patience
 from mapcreator.providers.osm import overpass
 from mapcreator.providers.tas_list import buildings
 
@@ -40,7 +40,7 @@ def test_an_arcgis_error_is_not_cached_as_no_buildings(settings, monkeypatch):
                               request=httpx.Request("GET", url))
 
     monkeypatch.setattr(buildings.httpx, "get", fake_get)
-    monkeypatch.setattr(buildings.time, "sleep", lambda s: None)
+    monkeypatch.setattr(patience.time, "sleep", lambda s: None)
     with pytest.raises(buildings.ServiceError):
         buildings.footprints((500000, 5250000, 500100, 5250100), settings)
     assert len(calls) == 4  # retried
